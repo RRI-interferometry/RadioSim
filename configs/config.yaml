@@ -19,6 +19,17 @@ beams:
       kind: gaussian
       edge_taper_db: 10.0
 
+# Receptor model. This block is the explicit form of the default: two ideal
+# orthogonal linear feeds per antenna, no feed rotation, and a linear_xy output
+# basis, so the correlation axis is labelled XX, XY, YX, YY. Omitting the whole
+# section is equivalent. See configs/receptor_circular_example.yaml for R/L.
+receptors:
+  default:
+    basis: linear
+    feed_rotation_deg: 0.0
+  overrides: []
+  output_basis: auto
+
 baseline_selection:
   correlations: all
   length_filter: null
