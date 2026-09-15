@@ -1,4 +1,4 @@
-"""Unwired finite transport primitives, sorted-child consumer, frequency-sorted copy, U-sign adaptation, theta/phi pack, pyradiosky wrap, transfer wrapper, export factory, identity-attached materialization export, and staged native skyh5 save/load; no attached-refusal replacement."""
+"""Unwired finite transport primitives, sorted-child consumer, frequency-sorted copy, U-sign adaptation, theta/phi pack, pyradiosky wrap, transfer wrapper, export factory, identity-attached materialization export, staged native skyh5 save/load, and identity-restoring materialization import; no attached-refusal replacement."""
 
 import hashlib
 import importlib
@@ -1482,6 +1482,156 @@ def to_pyradiosky_with_materialization(owner: object) -> NativePyradioskyExport:
     _require(owner.polarization_materialization is evidence, "parent mutated")
     require_native_export(export)
     return export
+
+
+def _unpack_sorted_theta_phi_stokes(payload: object) -> HealpixData:
+    if type(payload) is not SerializedNativePayload:
+        raise ValueError("expected exact endpoint type")
+    _ = bind_serialized_native(payload)
+    parent_words = (
+        payload.frequencies.tobytes(),
+        payload.pixel_ids.tobytes(),
+        payload.stokes.tobytes(),
+    )
+    stokes = payload.stokes
+    owner = HealpixData(
+        maps=_lock(_copy_f64le(stokes[0])),
+        q_maps=_lock(_copy_f64le(stokes[1])),
+        u_maps=_lock(_copy_f64le(stokes[2])),
+        v_maps=_lock(_copy_f64le(stokes[3])),
+        frequencies=_lock(_copy_f64le(payload.frequencies)),
+        nside=payload.nside,
+        hpx_inds=_lock(_copy_i8le(payload.pixel_ids)),
+        coordinate_frame="icrs",
+        ordering="ring",
+        i_brightness_conversion="rayleigh-jeans",
+    )
+    _require(
+        (
+            payload.frequencies.tobytes(),
+            payload.pixel_ids.tobytes(),
+            payload.stokes.tobytes(),
+        )
+        == parent_words,
+        "parent mutated",
+    )
+    _require(owner.polarization_materialization is None, "copy must stay unbound")
+    _require(owner.tangent_polarization_frame is None, "copy must stay unbound")
+    return owner
+
+
+def from_pyradiosky_with_materialization(export: object) -> HealpixData:
+    """Restore identity-attached stored-native HealpixData from a P1-to-E export.
+
+    Wrapped-model science words are not mutated. This does not write HDF5 or
+    replace the attached export refusal.
+    """
+    if not _is_native_export(export):
+        raise ValueError("expected NativePyradioskyExport")
+    require_native_export(export)
+    evidence = export.evidence
+    if not _is_transfer_evidence(evidence):
+        raise ValueError("expected NativeTransferEvidence")
+    chain = evidence.parent_evidence
+    if not _is_chain_evidence(chain):
+        raise ValueError("expected NativeChainEvidence")
+    identity = chain.parent_evidence
+    if not _is_identity_parent(identity):
+        raise ValueError("expected identity parent evidence")
+    frame = chain.tangent_frame
+    if not _is_tangent_frame(frame):
+        raise ValueError("expected a canonical tangent frame")
+    _require(chain.transfer_evidence is None, "sorted child transfer must be empty")
+    _require(identity.tangent_frame == frame, "tangent frame differs")
+    parameters = chain.operation_parameters_json
+    if not _is_exact_tuple(parameters) or len(parameters) != 1:
+        raise ValueError("sorted child requires one frequency permutation")
+    permutation = parameters[0]
+    if type(permutation) is not bytes:
+        raise ValueError("sorted child requires one frequency permutation")
+    observed = _observed_theta_phi_payload(export.model)
+    parent_words = (
+        observed.frequencies.tobytes(),
+        observed.pixel_ids.tobytes(),
+        observed.stokes.tobytes(),
+    )
+    history = _named(export.model, "history")
+    _ = import_declaration_bytes(
+        transfer_id=evidence.record.transfer_id,
+        parent_materialization_id=chain.record.materialization_id,
+        serialized_payload_sha256=evidence.record.output_payload_sha256,
+    )
+    _ = basis_profile_conversion_bytes(direction="import")
+    theta_phi = _unpack_sorted_theta_phi_stokes(observed)
+    p1 = adapt_sorted_healpix_u_sign(theta_phi)
+    child_owner = HealpixData(
+        maps=p1.maps,
+        q_maps=p1.q_maps,
+        u_maps=p1.u_maps,
+        v_maps=p1.v_maps,
+        frequencies=p1.frequencies,
+        nside=p1.nside,
+        hpx_inds=p1.hpx_inds,
+        coordinate_frame=p1.coordinate_frame,
+        ordering=p1.ordering,
+        i_unit=p1.i_unit,
+        q_unit=p1.q_unit,
+        u_unit=p1.u_unit,
+        v_unit=p1.v_unit,
+        i_brightness_conversion=p1.i_brightness_conversion,
+        q_brightness_conversion=p1.q_brightness_conversion,
+        u_brightness_conversion=p1.u_brightness_conversion,
+        v_brightness_conversion=p1.v_brightness_conversion,
+        tangent_polarization_frame=frame,
+        polarization_materialization=chain,
+    )
+    require_native_materialization(
+        child_owner,
+        brightness_conversion=BrightnessConversion.RAYLEIGH_JEANS,
+        expected=chain,
+    )
+    restored = _identity_owner_from_sorted(p1, _permutation_source_indices(permutation))
+    attached = HealpixData(
+        maps=restored.maps,
+        q_maps=restored.q_maps,
+        u_maps=restored.u_maps,
+        v_maps=restored.v_maps,
+        frequencies=restored.frequencies,
+        nside=restored.nside,
+        hpx_inds=restored.hpx_inds,
+        coordinate_frame=restored.coordinate_frame,
+        ordering=restored.ordering,
+        i_unit=restored.i_unit,
+        q_unit=restored.q_unit,
+        u_unit=restored.u_unit,
+        v_unit=restored.v_unit,
+        i_brightness_conversion=restored.i_brightness_conversion,
+        q_brightness_conversion=restored.q_brightness_conversion,
+        u_brightness_conversion=restored.u_brightness_conversion,
+        v_brightness_conversion=restored.v_brightness_conversion,
+        tangent_polarization_frame=frame,
+        polarization_materialization=identity,
+    )
+    require_native_identity(
+        attached,
+        brightness_conversion=BrightnessConversion.RAYLEIGH_JEANS,
+        source_profile=_CANONICAL,
+        tangent_frame=frame,
+        expected=identity,
+    )
+    after = _observed_theta_phi_payload(export.model)
+    _require(
+        (
+            after.frequencies.tobytes(),
+            after.pixel_ids.tobytes(),
+            after.stokes.tobytes(),
+        )
+        == parent_words,
+        "parent mutated",
+    )
+    _require(_named(export.model, "history") == history, "parent mutated")
+    require_native_export(export)
+    return attached
 
 
 def _json_object(blob: object) -> object:
