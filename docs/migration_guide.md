@@ -1215,10 +1215,17 @@ model context; this change does not reinterpret existing option overrides.
 ### Attached native export boundary
 
 `to_pyradiosky` and `save_skyh5` validate a selected attached HEALPix owner
-against its actual model brightness context, then refuse export until child
-materialization and convention serialization are implemented. This applies
-also to I-only attachments and already sorted channels. `clobber=True` does
-not bypass the refusal or authorize overwriting the destination.
+against its actual model brightness context, then export through the P1-to-E
+materialization chain. `to_pyradiosky` returns the wrapped theta/phi
+`pyradiosky.SkyModel` (U sign flipped, frequencies sorted). `save_skyh5`
+writes a staged native skyh5 file with the
+`radiosim_polarization_materialization` transfer attribute, then stashes
+`radiosim_provenance`. `load_skyh5` restores identity-attached stored-native
+HealpixData from that attribute, including original frequency order and IAU U.
+This applies also to I-only attachments only when the native chain accepts
+them; the accepted chain is Rayleigh-Jeans, all-Stokes, ICRS RING, float64.
+`clobber=True` does not overwrite an existing native destination. Loader
+kwargs and non-float64 HEALPix precision are refused on native load.
 
 Raw null/null native owners retain their existing export behavior; this is
 compatibility, not polarization-convention qualification. An explicitly selected
@@ -1226,5 +1233,6 @@ point component of a hybrid retains its existing export path and makes no claim
 to preserve the unselected native component. Missing hybrid selection still
 requires an explicit representation. Exclude mutation or rebinding through all
 payload, frequency-axis and pixel-ID aliases for the whole export/save call;
-read-only flags and shared backing are not exclusive ownership. Successful
-attached export/import and its actual child operation records remain pending.
+read-only flags and shared backing are not exclusive ownership. This is local
+public attached save/load wiring, not a claim of native interoperability,
+SCI-004, exact-SHA CI, or PERF-001.

@@ -158,9 +158,11 @@ def to_pyradiosky(sky: SkyModel, representation: Any = None) -> Any:
 
     ``representation`` is required when both point and HEALPix payloads
     are populated. Selected native attachments are validated against the actual
-    model context, then refused until child export and convention serialization
-    are implemented. Raw native exports and explicit hybrid point selection
-    retain their existing behavior.
+    model context, then exported through the P1-to-E materialization chain as
+    a theta/phi ``pyradiosky.SkyModel``. That object is the wrapped endpoint,
+    not a convention-preserving file: ``save_skyh5`` writes the transfer
+    attribute. Raw unbound exports and explicit hybrid point selection retain
+    their existing behavior.
 
     Exclude mutation or rebinding through all payload, frequency-axis and
     pixel-ID aliases throughout this call. Read-only flags and shared backing
@@ -180,10 +182,11 @@ def to_pyradiosky(sky: SkyModel, representation: Any = None) -> Any:
             brightness_conversion=sky.brightness_conversion
         )
         if healpix.polarization_materialization is not None:
-            raise ValueError(
-                "Native export requires child materialization evidence and "
-                "convention serialization; attached input cannot be exported."
+            from ..containers._native_interchange import (
+                to_pyradiosky_with_materialization,
             )
+
+            return to_pyradiosky_with_materialization(healpix).model
         healpix_maps = healpix.maps
         nside = healpix.nside
         observation_frequencies = healpix.frequencies
@@ -350,17 +353,41 @@ def save_skyh5(
 
     Notes
     -----
-    Selected native attachments are refused before writing, including when
-    ``clobber=True``. The full-call alias exclusion documented by
-    ``to_pyradiosky`` also applies here through completion of the write.
+    Selected native attachments are validated against the actual model
+    context, then written through the staged native skyh5 path. An existing
+    destination is refused even when ``clobber=True``; compression is ignored
+    because the native writer contract does not gzip the Stokes cube. The
+    full-call alias exclusion documented by ``to_pyradiosky`` also applies
+    here through completion of the write.
 
     Point-source fields that pyradiosky cannot represent (rotation measure,
     Gaussian morphology, higher-order log-polynomial spectral terms) are
     dropped; ``to_pyradiosky`` emits a ``UserWarning`` naming exactly what was
     lost. Use ``radiosim.core.sky.write_bbs()`` for lossless export.
     """
-    psky = to_pyradiosky(sky, representation=representation)
-    psky.write_skyh5(filename, clobber=clobber, data_compression=compression)
+    from ..containers.model import SkyFormat
+
+    target = _resolve_serialization_format(sky, representation)
+    wrote_native = False
+    if target == SkyFormat.HEALPIX:
+        if sky.healpix is None:
+            raise ValueError("Cannot serialize missing HEALPix SkyModel payload.")
+        healpix = sky.healpix
+        healpix.validate_polarization_materialization(
+            brightness_conversion=sky.brightness_conversion
+        )
+        if healpix.polarization_materialization is not None:
+            from ..containers._native_interchange import (
+                save_native_pyradiosky_export,
+                to_pyradiosky_with_materialization,
+            )
+
+            export = to_pyradiosky_with_materialization(healpix)
+            save_native_pyradiosky_export(export, filename)
+            wrote_native = True
+    if not wrote_native:
+        psky = to_pyradiosky(sky, representation=representation)
+        psky.write_skyh5(filename, clobber=clobber, data_compression=compression)
 
     # Stash SkyProvenance as a JSON-encoded HDF5 root attribute so that
     # round-tripping a source-subtracted Haslam template (or any sky with
@@ -379,6 +406,27 @@ def save_skyh5(
         fh.attrs["radiosim_provenance"] = json.dumps(payload)
 
     logger.info(f"SkyModel saved to {filename}")
+
+
+def _named(owner: object, name: str) -> object:
+    return getattr(owner, name)
+
+
+_NATIVE_SKYH5_ATTRIBUTE = "radiosim_polarization_materialization"
+
+
+def _has_native_skyh5_attribute(filename: str) -> bool:
+    import importlib
+
+    file_cls: Any = _named(importlib.import_module("h5py"), "File")
+    try:
+        handle: Any = file_cls(filename, "r")
+    except OSError:
+        return False
+    try:
+        return _NATIVE_SKYH5_ATTRIBUTE in handle.attrs
+    finally:
+        handle.close()
 
 
 def _read_skyh5_provenance(filename: str):  # type: ignore[no-untyped-def]
@@ -480,8 +528,37 @@ def load_skyh5(
     ``radiosim_provenance`` HDF5 root attribute; for files written by other
     tools the provenance falls back to whatever pyradiosky/loader defaults
     produce.
+
+    Files carrying ``radiosim_polarization_materialization`` are restored
+    through the identity-preserving native import. That path requires float64
+    HEALPix storage and does not accept loader kwargs.
     """
+    from ..containers.constants import BrightnessConversion
+    from ..containers.model import SkyModel
     from ..loaders.pyradiosky import load_pyradiosky_file
+
+    if _has_native_skyh5_attribute(filename):
+        if kwargs:
+            raise ValueError("native skyh5 load does not accept loader kwargs")
+        healpix_dtype = np.dtype(precision.sky_model.get_dtype("healpix_maps"))
+        if healpix_dtype != np.dtype(np.float64):
+            raise ValueError("native skyh5 requires float64 HEALPix storage")
+        from ..containers._native_interchange import (
+            from_pyradiosky_with_materialization,
+            load_native_pyradiosky_export,
+        )
+
+        export = load_native_pyradiosky_export(filename)
+        healpix = from_pyradiosky_with_materialization(export)
+        sky = SkyModel(
+            healpix=healpix,
+            precision=precision,
+            brightness_conversion=BrightnessConversion.RAYLEIGH_JEANS,
+        )
+        stashed = _read_skyh5_provenance(filename)
+        if stashed is not None:
+            sky = sky.replace(provenance=stashed)
+        return sky
 
     sky = load_pyradiosky_file(
         filename, filetype="skyh5", precision=precision, **kwargs
