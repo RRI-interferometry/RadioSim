@@ -1,9 +1,10 @@
-"""Unwired finite transport primitives, sorted-child consumer, frequency-sorted copy, U-sign adaptation, theta/phi pack, pyradiosky wrap, transfer wrapper, export factory, and identity-attached materialization export; no HDF5 or attached-refusal replacement."""
+"""Unwired finite transport primitives, sorted-child consumer, frequency-sorted copy, U-sign adaptation, theta/phi pack, pyradiosky wrap, transfer wrapper, export factory, identity-attached materialization export, and staged native skyh5 save/load; no attached-refusal replacement."""
 
 import hashlib
 import importlib
 import json
 import math
+import os
 import struct
 from dataclasses import dataclass
 from typing import Any, TypeGuard
@@ -27,6 +28,8 @@ _CANONICAL = "radiosim_ne_iau_v1"
 _DOMAIN = b"RADIOSIM_PYRADIOSKY_HEALPIX_PAYLOAD_V1\n"
 _TRANSFER_DOMAIN = b"RADIOSIM_NATIVE_PYRADIOSKY_TRANSFER_V1\n"
 _MATERIALIZATION_DOMAIN = b"RADIOSIM_POLARIZATION_MATERIALIZATION_V1\n"
+_FILE_SCHEMA = "radiosim-native-skyh5-v1"
+_FILE_ATTRIBUTE = "radiosim_polarization_materialization"
 
 
 @dataclass(frozen=True, slots=True)
@@ -1479,6 +1482,342 @@ def to_pyradiosky_with_materialization(owner: object) -> NativePyradioskyExport:
     _require(owner.polarization_materialization is evidence, "parent mutated")
     require_native_export(export)
     return export
+
+
+def _json_object(blob: object) -> object:
+    if type(blob) is not bytes:
+        raise ValueError("expected json bytes")
+    decoded: object = json.loads(blob.decode("utf-8"))
+    _require(_json(decoded) == blob, "noncanonical json")
+    return decoded
+
+
+def _materialization_from_object(value: object) -> PolarizationMaterialization:
+    if not _is_object_dict(value):
+        raise ValueError("unsupported materialization")
+    expected = {
+        "schema_version",
+        "component_kind",
+        "source_profile",
+        "declaration_origin",
+        "declaration_digest",
+        "source_frame",
+        "output_frame",
+        "input_payload_sha256",
+        "output_payload_sha256",
+        "operations",
+        "parent_materialization_ids",
+        "materialization_id",
+    }
+    _require(set(value) == expected, "unsupported materialization")
+    fields: list[str] = []
+    for key in (
+        "schema_version",
+        "component_kind",
+        "source_profile",
+        "declaration_origin",
+        "declaration_digest",
+        "source_frame",
+        "output_frame",
+        "input_payload_sha256",
+        "output_payload_sha256",
+        "materialization_id",
+    ):
+        item = value[key]
+        if type(item) is not str:
+            raise ValueError("unsupported materialization")
+        fields.append(item)
+    raw_ops = value["operations"]
+    if not _is_object_list(raw_ops):
+        raise ValueError("unsupported materialization")
+    operations: list[PolarizationOperation] = []
+    for item in raw_ops:
+        if not _is_object_dict(item):
+            raise ValueError("unsupported materialization")
+        _require(
+            set(item) == {"kind", "input_sha256", "output_sha256", "parameters_sha256"},
+            "unsupported materialization",
+        )
+        kinds: list[str] = []
+        for key in ("kind", "input_sha256", "output_sha256", "parameters_sha256"):
+            text = item[key]
+            if type(text) is not str:
+                raise ValueError("unsupported materialization")
+            kinds.append(text)
+        operations.append(PolarizationOperation(kinds[0], kinds[1], kinds[2], kinds[3]))
+    raw_parents = value["parent_materialization_ids"]
+    if not _is_object_list(raw_parents):
+        raise ValueError("unsupported materialization")
+    parents: list[str] = []
+    for item in raw_parents:
+        if type(item) is not str:
+            raise ValueError("unsupported materialization")
+        parents.append(item)
+    record = PolarizationMaterialization(
+        fields[0],
+        fields[1],
+        fields[2],
+        fields[3],
+        fields[4],
+        fields[5],
+        fields[6],
+        fields[7],
+        fields[8],
+        tuple(operations),
+        tuple(parents),
+        fields[9],
+    )
+    _require(_json(record.as_mapping()) == _json(value), "unsupported materialization")
+    return record
+
+
+def _native_skyh5_attribute_bytes(evidence: object) -> bytes:
+    if not _is_transfer_evidence(evidence):
+        raise ValueError("expected NativeTransferEvidence")
+    chain = evidence.parent_evidence
+    if not _is_chain_evidence(chain):
+        raise ValueError("expected NativeChainEvidence")
+    identity = chain.parent_evidence
+    if not _is_identity_parent(identity):
+        raise ValueError("expected identity parent evidence")
+    frame = chain.tangent_frame
+    if not _is_tangent_frame(frame):
+        raise ValueError("expected a canonical tangent frame")
+    _require(chain.transfer_evidence is None, "sorted child transfer must be empty")
+    _require(
+        chain.brightness_conversion is BrightnessConversion.RAYLEIGH_JEANS,
+        "sorted child requires rayleigh-jeans",
+    )
+    _require(
+        identity.brightness_conversion is BrightnessConversion.RAYLEIGH_JEANS,
+        "sorted child requires rayleigh-jeans",
+    )
+    _require(identity.tangent_frame == frame, "tangent frame differs")
+    parameters = chain.operation_parameters_json
+    if not _is_exact_tuple(parameters) or len(parameters) != 1:
+        raise ValueError("sorted child requires one frequency permutation")
+    permutation = parameters[0]
+    if type(permutation) is not bytes:
+        raise ValueError("sorted child requires one frequency permutation")
+    return _json(
+        {
+            "schema_version": _FILE_SCHEMA,
+            "transfer": evidence.record.as_mapping(),
+            "parameters": _json_object(evidence.parameters_json),
+            "input_payload_metadata": _json_object(
+                evidence.input_payload_metadata_json
+            ),
+            "output_payload_metadata": _json_object(
+                evidence.output_payload_metadata_json
+            ),
+            "chain_record": chain.record.as_mapping(),
+            "chain_declaration": _json_object(chain.declaration_json),
+            "chain_operation_parameters": [_json_object(permutation)],
+            "chain_input_payload_metadata": _json_object(
+                chain.input_payload_metadata_json
+            ),
+            "chain_output_payload_metadata": _json_object(
+                chain.output_payload_metadata_json
+            ),
+            "identity_record": identity.record.as_mapping(),
+            "identity_declaration": _json_object(identity.declaration_json),
+            "identity_parameters": _json_object(identity.identity_parameters_json),
+            "identity_payload_metadata": _json_object(identity.payload_metadata_json),
+            "tangent_frame": frame.as_mapping(),
+            "brightness_conversion": "rayleigh-jeans",
+        }
+    )
+
+
+def _native_skyh5_evidence_from_bytes(encoded: object) -> NativeTransferEvidence:
+    if type(encoded) is not bytes:
+        raise ValueError("expected json bytes")
+    decoded: object = json.loads(encoded.decode("utf-8"))
+    if not _is_object_dict(decoded):
+        raise ValueError("unsupported native skyh5 attribute")
+    expected = {
+        "schema_version",
+        "transfer",
+        "parameters",
+        "input_payload_metadata",
+        "output_payload_metadata",
+        "chain_record",
+        "chain_declaration",
+        "chain_operation_parameters",
+        "chain_input_payload_metadata",
+        "chain_output_payload_metadata",
+        "identity_record",
+        "identity_declaration",
+        "identity_parameters",
+        "identity_payload_metadata",
+        "tangent_frame",
+        "brightness_conversion",
+    }
+    _require(set(decoded) == expected, "unsupported native skyh5 attribute")
+    _require(
+        decoded["schema_version"] == _FILE_SCHEMA, "unsupported native skyh5 attribute"
+    )
+    _require(
+        decoded["brightness_conversion"] == "rayleigh-jeans",
+        "sorted child requires rayleigh-jeans",
+    )
+    frame = TangentPolarizationFrame.from_mapping(decoded["tangent_frame"])
+    if not _is_tangent_frame(frame):
+        raise ValueError("expected a canonical tangent frame")
+    _require(
+        _json(frame.as_mapping()) == _json(decoded["tangent_frame"]),
+        "expected a canonical tangent frame",
+    )
+    operations = decoded["chain_operation_parameters"]
+    if not _is_object_list(operations) or len(operations) != 1:
+        raise ValueError("sorted child requires one frequency permutation")
+    permutation = _json(operations[0])
+    identity = PolarizationMaterializationEvidence(
+        _materialization_from_object(decoded["identity_record"]),
+        frame,
+        _json(decoded["identity_declaration"]),
+        _json(decoded["identity_parameters"]),
+        _json(decoded["identity_payload_metadata"]),
+        BrightnessConversion.RAYLEIGH_JEANS,
+    )
+    chain = NativeChainEvidence(
+        _materialization_from_object(decoded["chain_record"]),
+        frame,
+        _json(decoded["chain_declaration"]),
+        (permutation,),
+        _json(decoded["chain_input_payload_metadata"]),
+        _json(decoded["chain_output_payload_metadata"]),
+        BrightnessConversion.RAYLEIGH_JEANS,
+        identity,
+        None,
+    )
+    transfer = decoded["transfer"]
+    if not _is_object_dict(transfer):
+        raise ValueError("unsupported transfer record")
+    evidence = NativeTransferEvidence(
+        _transfer_record_from_bytes(_json(transfer)),
+        _json(decoded["parameters"]),
+        _json(decoded["input_payload_metadata"]),
+        _json(decoded["output_payload_metadata"]),
+        chain,
+    )
+    _require(_native_skyh5_attribute_bytes(evidence) == encoded, "attribute differs")
+    return evidence
+
+
+def _require_skyh5_destination(destination: object) -> str:
+    if type(destination) is not str or destination == "" or "\x00" in destination:
+        raise ValueError("expected .skyh5 destination")
+    _require(destination.endswith(".skyh5"), "expected .skyh5 destination")
+    return destination
+
+
+def load_native_pyradiosky_export(destination: object) -> NativePyradioskyExport:
+    """Read a staged native skyh5 file and rebind the P1-to-E transfer.
+
+    This does not replace the attached export refusal.
+    """
+    path = _require_skyh5_destination(destination)
+    if not os.path.isfile(path):
+        raise ValueError("destination missing")
+    file_cls = _load_attr("h5py", "File")
+    handle = file_cls(path, "r")
+    try:
+        _require(_FILE_ATTRIBUTE in handle.attrs, "missing native skyh5 attribute")
+        raw = handle.attrs[_FILE_ATTRIBUTE]
+    finally:
+        handle.close()
+    if type(raw) is str:
+        encoded = raw.encode("utf-8")
+    elif type(raw) is bytes:
+        encoded = raw
+    else:
+        raise ValueError("missing native skyh5 attribute")
+    evidence = _native_skyh5_evidence_from_bytes(encoded)
+    owner = _named(_load_attr("pyradiosky.skymodel", "SkyModel"), "from_skyh5")(path)
+    export = NativePyradioskyExport(owner, evidence)
+    require_native_export(export)
+    return export
+
+
+def save_native_pyradiosky_export(export: object, destination: object) -> None:
+    """Stage a native skyh5 file and verify inverse joins before publish.
+
+    Wrapped-model science words are not mutated. This does not replace the
+    attached export refusal.
+    """
+    if not _is_native_export(export):
+        raise ValueError("expected NativePyradioskyExport")
+    path = _require_skyh5_destination(destination)
+    require_native_export(export)
+    observed = _observed_theta_phi_payload(export.model)
+    parent_words = (
+        observed.frequencies.tobytes(),
+        observed.pixel_ids.tobytes(),
+        observed.stokes.tobytes(),
+    )
+    history = _named(export.model, "history")
+    if os.path.lexists(path):
+        raise ValueError("destination exists")
+    parent_dir = os.path.dirname(path)
+    if parent_dir == "":
+        parent_dir = "."
+    if not os.path.isdir(parent_dir):
+        raise ValueError("destination directory missing")
+    encoded = _native_skyh5_attribute_bytes(export.evidence)
+    token = os.urandom(8).hex()
+    temporary = os.path.join(
+        parent_dir, "." + os.path.basename(path) + "." + token + ".skyh5"
+    )
+    if os.path.lexists(temporary):
+        raise ValueError("destination exists")
+    published = False
+    try:
+        writer = wrap_packed_theta_phi_stokes(observed)
+        _named(writer, "write_skyh5")(temporary, clobber=False, data_compression=None)
+        file_cls = _load_attr("h5py", "File")
+        handle = file_cls(temporary, "a")
+        try:
+            handle.attrs[_FILE_ATTRIBUTE] = encoded.decode("utf-8")
+            handle.flush()
+        finally:
+            handle.close()
+        descriptor = os.open(temporary, os.O_RDONLY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+        staged = load_native_pyradiosky_export(temporary)
+        require_native_export(staged)
+        _require(
+            staged.evidence.record.transfer_id == export.evidence.record.transfer_id,
+            "staged transfer differs",
+        )
+        _require(
+            staged.evidence.record.output_payload_sha256
+            == export.evidence.record.output_payload_sha256,
+            "staged payload differs",
+        )
+        if os.path.lexists(path):
+            raise ValueError("destination exists")
+        os.replace(temporary, path)
+        published = True
+    finally:
+        if not published and os.path.lexists(temporary):
+            os.unlink(temporary)
+    _require(os.path.isfile(path), "publish failed")
+    after = _observed_theta_phi_payload(export.model)
+    _require(
+        (
+            after.frequencies.tobytes(),
+            after.pixel_ids.tobytes(),
+            after.stokes.tobytes(),
+        )
+        == parent_words,
+        "parent mutated",
+    )
+    _require(_named(export.model, "history") == history, "parent mutated")
+    require_native_export(export)
 
 
 def _permutation_source_indices(permutation: bytes) -> tuple[int, ...]:
