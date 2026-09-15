@@ -1,4 +1,4 @@
-"""Unwired finite transport primitives, sorted-child consumer, frequency-sorted copy, U-sign adaptation, theta/phi pack, pyradiosky wrap, transfer wrapper, and export factory; no export release."""
+"""Unwired finite transport primitives, sorted-child consumer, frequency-sorted copy, U-sign adaptation, theta/phi pack, pyradiosky wrap, transfer wrapper, export factory, and identity-attached materialization export; no HDF5 or attached-refusal replacement."""
 
 import hashlib
 import importlib
@@ -1418,6 +1418,65 @@ def build_native_export(
         == parent_words,
         "parent mutated",
     )
+    require_native_export(export)
+    return export
+
+
+def to_pyradiosky_with_materialization(owner: object) -> NativePyradioskyExport:
+    """Export identity-attached stored-native HealpixData through the P1-to-E factory.
+
+    Parent arrays are not mutated. This does not write HDF5 or replace the
+    attached export refusal.
+    """
+    if not _is_healpix(owner):
+        raise ValueError("expected HealpixData")
+    evidence = owner.polarization_materialization
+    if not _is_identity_parent(evidence):
+        raise ValueError("expected identity parent evidence")
+    conversion = evidence.brightness_conversion
+    if not _is_rayleigh_jeans(conversion):
+        raise ValueError("sorted child requires rayleigh-jeans")
+    frame = owner.tangent_polarization_frame
+    if not _is_tangent_frame(frame):
+        raise ValueError("expected a canonical tangent frame")
+    require_native_materialization(
+        owner,
+        brightness_conversion=conversion,
+        expected=evidence,
+    )
+    frequencies = owner.frequencies
+    q_maps = owner.q_maps
+    u_maps = owner.u_maps
+    v_maps = owner.v_maps
+    pixel_ids = owner.hpx_inds
+    parent_words = (
+        owner.maps.tobytes(),
+        None if q_maps is None else q_maps.tobytes(),
+        None if u_maps is None else u_maps.tobytes(),
+        None if v_maps is None else v_maps.tobytes(),
+        frequencies.tobytes(),
+        None if pixel_ids is None else pixel_ids.tobytes(),
+    )
+    export = build_native_export(
+        owner,
+        brightness_conversion=conversion,
+        source_profile=evidence.record.source_profile,
+        tangent_frame=frame,
+        parent_evidence=evidence,
+    )
+    _require(
+        (
+            owner.maps.tobytes(),
+            None if owner.q_maps is None else owner.q_maps.tobytes(),
+            None if owner.u_maps is None else owner.u_maps.tobytes(),
+            None if owner.v_maps is None else owner.v_maps.tobytes(),
+            owner.frequencies.tobytes(),
+            None if owner.hpx_inds is None else owner.hpx_inds.tobytes(),
+        )
+        == parent_words,
+        "parent mutated",
+    )
+    _require(owner.polarization_materialization is evidence, "parent mutated")
     require_native_export(export)
     return export
 

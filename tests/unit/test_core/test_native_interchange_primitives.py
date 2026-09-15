@@ -28,6 +28,7 @@ from radiosim.core.sky.containers._native_interchange import (
     require_bound_theta_phi_endpoint,
     require_native_export,
     require_native_materialization,
+    to_pyradiosky_with_materialization,
     transfer_record_bytes,
     wrap_packed_theta_phi_stokes,
 )
@@ -1988,3 +1989,314 @@ def test_native_export_factory_refuses_invalid_actual_input(mutation: str) -> No
             tangent_frame=tangent,
             parent_evidence=evidence,
         )
+
+
+def test_native_materialization_export_matches_independent_transfer() -> None:
+    owner, parent, frame = _sorted_child_owner()
+    attached = _attach(owner, frame=frame, evidence=parent)
+    parent_maps = attached.maps.tobytes()
+    assert attached.q_maps is not None and attached.u_maps is not None
+    assert attached.v_maps is not None and attached.hpx_inds is not None
+    parent_q = attached.q_maps.tobytes()
+    parent_u = attached.u_maps.tobytes()
+    parent_v = attached.v_maps.tobytes()
+    parent_freq = attached.frequencies.tobytes()
+    parent_ids = attached.hpx_inds.tobytes()
+    p1_digest, p1_metadata = _independent_p1_digest()
+    e_digest, e_metadata = _independent_e_digest()
+    frequencies = (120e6, 80e6, 100e6)
+    words = tuple(struct.pack("<d", value).hex() for value in frequencies)
+    permutation_expected = {
+        "schema_version": "radiosim.native-frequency-permutation.v1",
+        "algorithm": "stable_frequency_sort_v1",
+        "axis": "frequency",
+        "source_indices": [1, 2, 0],
+        "input_frequency_words": list(words),
+        "output_frequency_words": [words[1], words[2], words[0]],
+        "pixel_order": "preserve_physical_id_sequence",
+        "arithmetic": "none",
+    }
+    permutation = json.dumps(
+        permutation_expected,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8")
+    declaration_expected = {
+        "schema_version": "radiosim.native-export-declaration.v1",
+        "parent_materialization_id": parent.record.materialization_id,
+        "source_profile": "radiosim_ne_iau_v1",
+        "output_profile": "pyradiosky_1_1_0_theta_phi_v1",
+        "coordinate_frame": "icrs",
+    }
+    declaration = json.dumps(
+        declaration_expected,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8")
+    incoming = parent.record.output_payload_sha256
+    operation = {
+        "kind": "frequency_selection",
+        "input_sha256": incoming,
+        "output_sha256": p1_digest,
+        "parameters_sha256": hashlib.sha256(permutation).hexdigest(),
+    }
+    body = {
+        "schema_version": "radiosim.polarization-materialization.v1",
+        "component_kind": "healpix",
+        "source_profile": "radiosim_ne_iau_v1",
+        "declaration_origin": "inherited_normalized",
+        "declaration_digest": hashlib.sha256(declaration).hexdigest(),
+        "source_frame": "icrs",
+        "output_frame": "icrs",
+        "input_payload_sha256": incoming,
+        "output_payload_sha256": p1_digest,
+        "operations": [operation],
+        "parent_materialization_ids": [parent.record.materialization_id],
+    }
+    encoded = json.dumps(
+        body,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8")
+    child_id = hashlib.sha256(
+        b"RADIOSIM_POLARIZATION_MATERIALIZATION_V1\n"
+        + struct.pack("<Q", len(encoded))
+        + encoded
+    ).hexdigest()
+    parameters_expected = {
+        "schema_version": "radiosim.native-basis-profile-conversion.v1",
+        "algorithm": "pyradiosky_1_1_0_ne_theta_phi_v1",
+        "direction": "export",
+        "input_profile": "radiosim_ne_iau_v1",
+        "output_profile": "pyradiosky_1_1_0_theta_phi_v1",
+        "coordinate_frame": "icrs",
+        "signs": [1, 1, -1, 1],
+        "stokes_axis_order": ["I", "Q", "U", "V"],
+        "frequency_action": "preserve",
+        "pixel_action": "preserve",
+        "units_action": "preserve_K_RJ",
+        "storage_action": "preserve_f64le",
+        "tensor_layout": "stokes_frequency_pixel",
+    }
+    parameters = json.dumps(
+        parameters_expected,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8")
+    nine = {
+        "schema_version": "radiosim.native-pyradiosky-transfer.v1",
+        "component_kind": "healpix",
+        "input_profile": "radiosim_ne_iau_v1",
+        "output_profile": "pyradiosky_1_1_0_theta_phi_v1",
+        "coordinate_frame": "icrs",
+        "parent_materialization_id": child_id,
+        "input_payload_sha256": p1_digest,
+        "output_payload_sha256": e_digest,
+        "operation": {
+            "kind": "basis_profile_conversion",
+            "input_sha256": p1_digest,
+            "output_sha256": e_digest,
+            "parameters_sha256": hashlib.sha256(parameters).hexdigest(),
+        },
+    }
+    nine_encoded = json.dumps(
+        nine,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8")
+    transfer_id = hashlib.sha256(
+        b"RADIOSIM_NATIVE_PYRADIOSKY_TRANSFER_V1\n"
+        + struct.pack("<Q", len(nine_encoded))
+        + nine_encoded
+    ).hexdigest()
+    export = to_pyradiosky_with_materialization(attached)
+    assert type(export) is NativePyradioskyExport
+    evidence = export.evidence
+    assert type(evidence) is NativeTransferEvidence
+    assert type(evidence.parent_evidence) is NativeChainEvidence
+    assert evidence.parent_evidence.record.materialization_id == child_id
+    assert evidence.parent_evidence.output_payload_metadata_json == p1_metadata
+    assert evidence.input_payload_metadata_json == p1_metadata
+    assert evidence.output_payload_metadata_json == e_metadata
+    assert evidence.parameters_json == parameters
+    assert evidence.record.transfer_id == transfer_id
+    assert evidence.record.input_payload_sha256 == p1_digest
+    assert evidence.record.output_payload_sha256 == e_digest
+    assert evidence.record.parent_materialization_id == child_id
+    require_native_export(export)
+    assert attached.polarization_materialization is parent
+    assert attached.maps.tobytes() == parent_maps
+    assert attached.q_maps.tobytes() == parent_q
+    assert attached.u_maps.tobytes() == parent_u
+    assert attached.v_maps.tobytes() == parent_v
+    assert attached.frequencies.tobytes() == parent_freq
+    assert attached.hpx_inds.tobytes() == parent_ids
+
+
+def test_native_materialization_export_refuses_constructor_mutation() -> None:
+    owner, parent, frame = _sorted_child_owner()
+    attached = _attach(owner, frame=frame, evidence=parent)
+    parent_u = attached.u_maps.tobytes() if attached.u_maps is not None else b""
+    export = to_pyradiosky_with_materialization(attached)
+    _named(_named(export.model, "stokes"), "value")[2, 2, 0] = 3.0
+    with pytest.raises(ValueError):
+        require_native_export(export)
+    assert attached.polarization_materialization is parent
+    assert attached.u_maps is not None and attached.u_maps.tobytes() == parent_u
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "bool_owner",
+        "unbound",
+        "chain_parent",
+        "planck",
+        "missing_frame",
+        "missing_q",
+        "galactic",
+    ],
+)
+def test_native_materialization_export_refuses_invalid_actual_input(
+    mutation: str,
+) -> None:
+    owner, parent, frame = _sorted_child_owner()
+    target: object = _attach(owner, frame=frame, evidence=parent)
+    if mutation == "bool_owner":
+        target = True
+    elif mutation == "unbound":
+        target = owner
+    elif mutation == "chain_parent":
+        indices = (1, 2, 0)
+        sorted_owner = _frequency_sorted_owner(owner, indices)
+        payload = bind_healpix_payload(
+            sorted_owner, brightness_conversion=BrightnessConversion.RAYLEIGH_JEANS
+        )
+        child = bind_sorted_canonical_child(
+            owner,
+            brightness_conversion=BrightnessConversion.RAYLEIGH_JEANS,
+            source_profile="radiosim_ne_iau_v1",
+            tangent_frame=frame,
+            parent_evidence=parent,
+            source_indices=indices,
+            output_payload_sha256=payload.payload_sha256,
+            output_payload_metadata_json=payload.metadata_json,
+        )
+        target = _attach(sorted_owner, frame=frame, evidence=child)
+    elif mutation == "planck":
+        planck = complete_native_identity(
+            owner,
+            brightness_conversion=BrightnessConversion.PLANCK,
+            source_profile="radiosim_ne_iau_v1",
+            tangent_frame=frame,
+        )
+        target = _attach(owner, frame=frame, evidence=planck)
+    elif mutation == "missing_frame":
+        quiet = HealpixData(
+            maps=owner.maps,
+            q_maps=np.zeros_like(owner.maps),
+            u_maps=np.zeros_like(owner.maps),
+            v_maps=owner.v_maps,
+            frequencies=owner.frequencies,
+            nside=owner.nside,
+            hpx_inds=owner.hpx_inds,
+            coordinate_frame="icrs",
+            ordering="ring",
+            i_brightness_conversion="rayleigh-jeans",
+        )
+        quiet_parent = complete_native_identity(
+            quiet,
+            brightness_conversion=BrightnessConversion.RAYLEIGH_JEANS,
+            source_profile="radiosim_ne_iau_v1",
+            tangent_frame=None,
+        )
+        target = HealpixData(
+            maps=quiet.maps,
+            q_maps=quiet.q_maps,
+            u_maps=quiet.u_maps,
+            v_maps=quiet.v_maps,
+            frequencies=quiet.frequencies,
+            nside=quiet.nside,
+            hpx_inds=quiet.hpx_inds,
+            coordinate_frame="icrs",
+            ordering="ring",
+            i_brightness_conversion="rayleigh-jeans",
+            polarization_materialization=quiet_parent,
+        )
+    elif mutation == "missing_q":
+        missing = HealpixData(
+            maps=owner.maps,
+            u_maps=owner.u_maps,
+            v_maps=owner.v_maps,
+            frequencies=owner.frequencies,
+            nside=owner.nside,
+            hpx_inds=owner.hpx_inds,
+            coordinate_frame="icrs",
+            ordering="ring",
+            i_brightness_conversion="rayleigh-jeans",
+        )
+        missing_parent = complete_native_identity(
+            missing,
+            brightness_conversion=BrightnessConversion.RAYLEIGH_JEANS,
+            source_profile="radiosim_ne_iau_v1",
+            tangent_frame=frame,
+        )
+        target = HealpixData(
+            maps=missing.maps,
+            u_maps=missing.u_maps,
+            v_maps=missing.v_maps,
+            frequencies=missing.frequencies,
+            nside=missing.nside,
+            hpx_inds=missing.hpx_inds,
+            coordinate_frame="icrs",
+            ordering="ring",
+            i_brightness_conversion="rayleigh-jeans",
+            tangent_polarization_frame=frame,
+            polarization_materialization=missing_parent,
+        )
+    else:
+        galactic = HealpixData(
+            maps=owner.maps,
+            q_maps=owner.q_maps,
+            u_maps=owner.u_maps,
+            v_maps=owner.v_maps,
+            frequencies=owner.frequencies,
+            nside=owner.nside,
+            hpx_inds=owner.hpx_inds,
+            coordinate_frame="galactic",
+            ordering="ring",
+            i_brightness_conversion="rayleigh-jeans",
+        )
+        galactic_frame = TangentPolarizationFrame.canonical("galactic")
+        galactic_parent = complete_native_identity(
+            galactic,
+            brightness_conversion=BrightnessConversion.RAYLEIGH_JEANS,
+            source_profile="radiosim_ne_iau_v1",
+            tangent_frame=galactic_frame,
+        )
+        target = HealpixData(
+            maps=galactic.maps,
+            q_maps=galactic.q_maps,
+            u_maps=galactic.u_maps,
+            v_maps=galactic.v_maps,
+            frequencies=galactic.frequencies,
+            nside=galactic.nside,
+            hpx_inds=galactic.hpx_inds,
+            coordinate_frame="galactic",
+            ordering="ring",
+            i_brightness_conversion="rayleigh-jeans",
+            tangent_polarization_frame=galactic_frame,
+            polarization_materialization=galactic_parent,
+        )
+    with pytest.raises(ValueError):
+        _ = to_pyradiosky_with_materialization(target)
