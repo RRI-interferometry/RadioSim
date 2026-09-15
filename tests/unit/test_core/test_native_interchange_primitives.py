@@ -11,9 +11,12 @@ import pytest
 
 from radiosim.core.sky.containers._native_interchange import (
     NativeChainEvidence,
+    NativePyradioskyExport,
+    NativeTransferEvidence,
     SerializedNativePayload,
     adapt_sorted_healpix_u_sign,
     basis_profile_conversion_bytes,
+    bind_native_pyradiosky_export,
     bind_serialized_native,
     bind_sorted_canonical_child,
     copy_frequency_sorted_healpix,
@@ -22,6 +25,7 @@ from radiosim.core.sky.containers._native_interchange import (
     import_declaration_bytes,
     pack_sorted_theta_phi_stokes,
     require_bound_theta_phi_endpoint,
+    require_native_export,
     require_native_materialization,
     transfer_record_bytes,
     wrap_packed_theta_phi_stokes,
@@ -1484,3 +1488,198 @@ def test_theta_phi_wrap_refuses_invalid_actual_input(mutation: str) -> None:
         target = replace(payload, stokes=array)
     with pytest.raises(ValueError):
         _ = wrap_packed_theta_phi_stokes(target)
+
+
+def _sorted_child_evidence() -> NativeChainEvidence:
+    owner, parent, frame = _sorted_child_owner()
+    outgoing = "aa" * 32
+    metadata = json.dumps(
+        {"schema_version": "radiosim.sorted-child-output-metadata.v1"},
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8")
+    return bind_sorted_canonical_child(
+        owner,
+        brightness_conversion=BrightnessConversion.RAYLEIGH_JEANS,
+        source_profile="radiosim_ne_iau_v1",
+        tangent_frame=frame,
+        parent_evidence=parent,
+        source_indices=(1, 2, 0),
+        output_payload_sha256=outgoing,
+        output_payload_metadata_json=metadata,
+    )
+
+
+def _independent_e_digest() -> tuple[str, bytes]:
+    expected_stokes = np.array(
+        [
+            [[11.0, 21.0, 31.0], [12.0, 22.0, 32.0], [10.0, 20.0, 30.0]],
+            [[2.1, 0.1, 1.1], [2.2, 0.2, 1.2], [2.0, 0.0, 1.0]],
+            [[-3.1, 1.1, -0.6], [-3.2, 1.2, -0.7], [-3.0, 1.0, -0.5]],
+            [[4.1, 5.1, 6.1], [4.2, 5.2, 6.2], [4.0, 5.0, 6.0]],
+        ],
+        dtype="<f8",
+    )
+    expected_freq = np.array([80e6, 100e6, 120e6], dtype="<f8")
+    expected_ids = np.array([4, 0, 9], dtype="<i8")
+    metadata = {
+        "schema_version": "radiosim.pyradiosky-healpix-payload-metadata.v1",
+        "profile": "pyradiosky_1_1_0_theta_phi_v1",
+        "component_type": "healpix",
+        "spectral_type": "full",
+        "coordinate_frame": "icrs",
+        "ordering": "ring",
+        "nside": 1,
+        "units": {"frequencies": "Hz", "pixel_ids": "1", "stokes": "K"},
+        "brightness_conversion": "rayleigh-jeans",
+        "stokes_axis_order": ["I", "Q", "U", "V"],
+        "arrays": [
+            {"name": "frequencies", "dtype": "<f8", "shape": [3], "byte_count": 24},
+            {"name": "pixel_ids", "dtype": "<i8", "shape": [3], "byte_count": 24},
+            {"name": "stokes", "dtype": "<f8", "shape": [4, 3, 3], "byte_count": 288},
+        ],
+    }
+    encoded = json.dumps(metadata, sort_keys=True, separators=(",", ":")).encode()
+    preimage = b"RADIOSIM_PYRADIOSKY_HEALPIX_PAYLOAD_V1\n"
+    for value in (
+        encoded,
+        expected_freq.tobytes(),
+        expected_ids.tobytes(),
+        expected_stokes.tobytes(),
+    ):
+        preimage += struct.pack("<Q", len(value)) + value
+    return hashlib.sha256(preimage).hexdigest(), encoded
+
+
+def test_native_pyradiosky_export_matches_independent_transfer() -> None:
+    payload = _theta_phi_payload()
+    parent_stokes = payload.stokes.tobytes()
+    owner = wrap_packed_theta_phi_stokes(payload)
+    child = _sorted_child_evidence()
+    e_digest, e_metadata = _independent_e_digest()
+    parameters_expected = {
+        "schema_version": "radiosim.native-basis-profile-conversion.v1",
+        "algorithm": "pyradiosky_1_1_0_ne_theta_phi_v1",
+        "direction": "export",
+        "input_profile": "radiosim_ne_iau_v1",
+        "output_profile": "pyradiosky_1_1_0_theta_phi_v1",
+        "coordinate_frame": "icrs",
+        "signs": [1, 1, -1, 1],
+        "stokes_axis_order": ["I", "Q", "U", "V"],
+        "frequency_action": "preserve",
+        "pixel_action": "preserve",
+        "units_action": "preserve_K_RJ",
+        "storage_action": "preserve_f64le",
+        "tensor_layout": "stokes_frequency_pixel",
+    }
+    parameters = json.dumps(
+        parameters_expected,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8")
+    nine = {
+        "schema_version": "radiosim.native-pyradiosky-transfer.v1",
+        "component_kind": "healpix",
+        "input_profile": "radiosim_ne_iau_v1",
+        "output_profile": "pyradiosky_1_1_0_theta_phi_v1",
+        "coordinate_frame": "icrs",
+        "parent_materialization_id": child.record.materialization_id,
+        "input_payload_sha256": child.record.output_payload_sha256,
+        "output_payload_sha256": e_digest,
+        "operation": {
+            "kind": "basis_profile_conversion",
+            "input_sha256": child.record.output_payload_sha256,
+            "output_sha256": e_digest,
+            "parameters_sha256": hashlib.sha256(parameters).hexdigest(),
+        },
+    }
+    encoded = json.dumps(
+        nine,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8")
+    preimage = (
+        b"RADIOSIM_NATIVE_PYRADIOSKY_TRANSFER_V1\n"
+        + struct.pack("<Q", len(encoded))
+        + encoded
+    )
+    transfer_id = hashlib.sha256(preimage).hexdigest()
+    export = bind_native_pyradiosky_export(owner, payload, child)
+    assert type(export) is NativePyradioskyExport
+    assert export.model is owner
+    evidence = export.evidence
+    assert type(evidence) is NativeTransferEvidence
+    assert evidence.parent_evidence is child
+    assert evidence.parameters_json == parameters
+    assert evidence.output_payload_metadata_json == e_metadata
+    assert evidence.input_payload_metadata_json == child.output_payload_metadata_json
+    assert evidence.record.transfer_id == transfer_id
+    assert evidence.record.output_payload_sha256 == e_digest
+    assert evidence.record.input_payload_sha256 == "aa" * 32
+    assert evidence.record.parent_materialization_id == child.record.materialization_id
+    require_native_export(export)
+    assert payload.stokes.tobytes() == parent_stokes
+
+
+def test_native_export_refuses_constructor_mutation() -> None:
+    payload = _theta_phi_payload()
+    parent_stokes = payload.stokes.tobytes()
+    owner = wrap_packed_theta_phi_stokes(payload)
+    export = bind_native_pyradiosky_export(owner, payload, _sorted_child_evidence())
+    _named(_named(export.model, "stokes"), "value")[2, 2, 0] = 3.0
+    with pytest.raises(ValueError):
+        require_native_export(export)
+    assert payload.stokes.tobytes() == parent_stokes
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "bool_owner",
+        "bool_payload",
+        "bool_parent",
+        "identity_parent",
+        "transfer_already_set",
+        "mutated_model",
+        "wrong_profile",
+    ],
+)
+def test_native_pyradiosky_export_refuses_invalid_actual_input(mutation: str) -> None:
+    payload = _theta_phi_payload()
+    owner: object = wrap_packed_theta_phi_stokes(payload)
+    child: object = _sorted_child_evidence()
+    target: object = payload
+    if mutation == "bool_owner":
+        owner = True
+    elif mutation == "bool_payload":
+        target = True
+    elif mutation == "bool_parent":
+        child = True
+    elif mutation == "identity_parent":
+        _, parent, _ = _sorted_child_owner()
+        child = parent
+    elif mutation == "transfer_already_set":
+        assert type(child) is NativeChainEvidence
+        child = NativeChainEvidence(
+            child.record,
+            child.tangent_frame,
+            child.declaration_json,
+            child.operation_parameters_json,
+            child.input_payload_metadata_json,
+            child.output_payload_metadata_json,
+            child.brightness_conversion,
+            child.parent_evidence,
+            True,
+        )
+    elif mutation == "mutated_model":
+        _named(_named(owner, "stokes"), "value")[2, 2, 0] = 3.0
+    else:
+        target = replace(payload, profile="radiosim_ne_iau_v1")
+    with pytest.raises(ValueError):
+        _ = bind_native_pyradiosky_export(owner, target, child)

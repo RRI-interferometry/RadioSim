@@ -1,4 +1,4 @@
-"""Unwired finite transport primitives, sorted-child consumer, frequency-sorted copy, U-sign adaptation, theta/phi pack, and pyradiosky wrap; no export release."""
+"""Unwired finite transport primitives, sorted-child consumer, frequency-sorted copy, U-sign adaptation, theta/phi pack, pyradiosky wrap, and transfer wrapper; no export release."""
 
 import hashlib
 import importlib
@@ -437,6 +437,63 @@ class NativeChainEvidence:
 
 def _is_chain_evidence(value: object) -> TypeGuard[NativeChainEvidence]:
     return type(value) is NativeChainEvidence
+
+
+@dataclass(frozen=True, slots=True)
+class NativeTransferRecord:
+    """Closed ten-field transfer identity; construction does not bind E."""
+
+    schema_version: str
+    component_kind: str
+    input_profile: str
+    output_profile: str
+    coordinate_frame: str
+    parent_materialization_id: str
+    input_payload_sha256: str
+    output_payload_sha256: str
+    operation: PolarizationOperation
+    transfer_id: str
+
+    def as_mapping(self) -> dict[str, object]:
+        return {
+            "schema_version": self.schema_version,
+            "component_kind": self.component_kind,
+            "input_profile": self.input_profile,
+            "output_profile": self.output_profile,
+            "coordinate_frame": self.coordinate_frame,
+            "parent_materialization_id": self.parent_materialization_id,
+            "input_payload_sha256": self.input_payload_sha256,
+            "output_payload_sha256": self.output_payload_sha256,
+            "operation": self.operation.as_mapping(),
+            "transfer_id": self.transfer_id,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class NativeTransferEvidence:
+    """Untrusted P1-to-E transfer carrier; bind_native_pyradiosky_export validates."""
+
+    record: NativeTransferRecord
+    parameters_json: bytes
+    input_payload_metadata_json: bytes
+    output_payload_metadata_json: bytes
+    parent_evidence: NativeChainEvidence
+
+
+@dataclass(frozen=True, slots=True)
+class NativePyradioskyExport:
+    """Frozen wrapper around a mutable upstream model and transfer evidence."""
+
+    model: object
+    evidence: NativeTransferEvidence
+
+
+def _is_transfer_evidence(value: object) -> TypeGuard[NativeTransferEvidence]:
+    return type(value) is NativeTransferEvidence
+
+
+def _is_native_export(value: object) -> TypeGuard[NativePyradioskyExport]:
+    return type(value) is NativePyradioskyExport
 
 
 def bind_sorted_canonical_child(
@@ -958,14 +1015,7 @@ def _named(owner: object, name: str) -> Any:
     return getattr(owner, name)
 
 
-def require_bound_theta_phi_endpoint(owner: object, payload: object) -> None:
-    """Re-read an actual pyradiosky owner and require exact packed E words.
-
-    This does not wrap a new model, write HDF5, or publish export.
-    """
-    if type(payload) is not SerializedNativePayload:
-        raise ValueError("expected exact endpoint type")
-    binding = bind_serialized_native(payload)
+def _observed_theta_phi_payload(owner: object) -> SerializedNativePayload:
     if type(owner) is not _load_attr("pyradiosky.skymodel", "SkyModel"):
         raise ValueError("expected pyradiosky SkyModel")
     kelvin = _load_attr("astropy.units", "K")
@@ -983,10 +1033,12 @@ def require_bound_theta_phi_endpoint(owner: object, payload: object) -> None:
         raise ValueError("expected exact ndarray")
     if type(pixel_ids) is not np.ndarray:
         raise ValueError("expected exact ndarray")
+    nside = _named(owner, "nside")
+    if type(nside) is not int:
+        raise ValueError("constructor changed nside")
     _require(stokes_value.dtype.str == "<f8", "constructor changed dtype")
     _require(frequency_value.dtype.str == "<f8", "constructor changed dtype")
     _require(pixel_ids.dtype.str == "<i8", "constructor changed dtype")
-    _require(_named(owner, "nside") == payload.nside, "constructor changed nside")
     _require(_named(owner, "hpx_order") == "ring", "constructor changed ordering")
     _require(
         _named(owner, "component_type") == "healpix",
@@ -996,35 +1048,47 @@ def require_bound_theta_phi_endpoint(owner: object, payload: object) -> None:
         _named(owner, "spectral_type") == "full", "constructor changed spectral type"
     )
     _require(_named(owner, "frame") == "icrs", "constructor changed frame")
-    _require(
-        stokes_value.tobytes() == payload.stokes.tobytes(),
-        "constructor changed Stokes words",
-    )
-    _require(
-        frequency_value.tobytes() == payload.frequencies.tobytes(),
-        "constructor changed frequency words",
-    )
-    _require(
-        pixel_ids.tobytes() == payload.pixel_ids.tobytes(),
-        "constructor changed pixel IDs",
-    )
-    rebound = SerializedNativePayload(
-        payload.nside,
+    return SerializedNativePayload(
+        nside,
         _lock(_copy_f64le(frequency_value)),
         _lock(_copy_i8le(pixel_ids)),
         _lock(_copy_f64le(stokes_value)),
-        payload.profile,
-        payload.coordinate_frame,
-        payload.ordering,
-        payload.component_type,
-        payload.spectral_type,
-        payload.frequency_unit,
-        payload.stokes_unit,
-        payload.brightness_conversion,
+        _PROFILE,
+        "icrs",
+        "ring",
+        "healpix",
+        "full",
+        "Hz",
+        "K",
+        "rayleigh-jeans",
     )
-    observed = bind_serialized_native(rebound)
-    _require(observed.payload_sha256 == binding.payload_sha256, "bound digest differs")
-    _require(observed.metadata_json == binding.metadata_json, "bound metadata differs")
+
+
+def require_bound_theta_phi_endpoint(owner: object, payload: object) -> None:
+    """Re-read an actual pyradiosky owner and require exact packed E words.
+
+    This does not wrap a new model, write HDF5, or publish export.
+    """
+    if type(payload) is not SerializedNativePayload:
+        raise ValueError("expected exact endpoint type")
+    binding = bind_serialized_native(payload)
+    observed = _observed_theta_phi_payload(owner)
+    _require(observed.nside == payload.nside, "constructor changed nside")
+    _require(
+        observed.stokes.tobytes() == payload.stokes.tobytes(),
+        "constructor changed Stokes words",
+    )
+    _require(
+        observed.frequencies.tobytes() == payload.frequencies.tobytes(),
+        "constructor changed frequency words",
+    )
+    _require(
+        observed.pixel_ids.tobytes() == payload.pixel_ids.tobytes(),
+        "constructor changed pixel IDs",
+    )
+    rebound = bind_serialized_native(observed)
+    _require(rebound.payload_sha256 == binding.payload_sha256, "bound digest differs")
+    _require(rebound.metadata_json == binding.metadata_json, "bound metadata differs")
 
 
 def wrap_packed_theta_phi_stokes(payload: object) -> object:
@@ -1080,6 +1144,203 @@ def wrap_packed_theta_phi_stokes(payload: object) -> object:
         "parent mutated",
     )
     return owner
+
+
+def _transfer_record_from_bytes(encoded: bytes) -> NativeTransferRecord:
+    decoded: object = json.loads(encoded.decode("utf-8"))
+    if not _is_object_dict(decoded):
+        raise ValueError("expected transfer record object")
+    expected = {
+        "schema_version",
+        "component_kind",
+        "input_profile",
+        "output_profile",
+        "coordinate_frame",
+        "parent_materialization_id",
+        "input_payload_sha256",
+        "output_payload_sha256",
+        "operation",
+        "transfer_id",
+    }
+    _require(set(decoded) == expected, "unsupported transfer record")
+    fields: list[str] = []
+    for key in (
+        "schema_version",
+        "component_kind",
+        "input_profile",
+        "output_profile",
+        "coordinate_frame",
+        "parent_materialization_id",
+        "input_payload_sha256",
+        "output_payload_sha256",
+        "transfer_id",
+    ):
+        value = decoded[key]
+        if type(value) is not str:
+            raise ValueError("unsupported transfer record")
+        fields.append(value)
+    operation = decoded["operation"]
+    if not _is_object_dict(operation):
+        raise ValueError("unsupported transfer record")
+    _require(
+        set(operation)
+        == {"kind", "input_sha256", "output_sha256", "parameters_sha256"},
+        "unsupported transfer record",
+    )
+    kinds: list[str] = []
+    for key in ("kind", "input_sha256", "output_sha256", "parameters_sha256"):
+        value = operation[key]
+        if type(value) is not str:
+            raise ValueError("unsupported transfer record")
+        kinds.append(value)
+    record = NativeTransferRecord(
+        fields[0],
+        fields[1],
+        fields[2],
+        fields[3],
+        fields[4],
+        fields[5],
+        fields[6],
+        fields[7],
+        PolarizationOperation(kinds[0], kinds[1], kinds[2], kinds[3]),
+        fields[8],
+    )
+    _require(_json(record.as_mapping()) == encoded, "unsupported transfer record")
+    return record
+
+
+def require_native_export(export: object) -> None:
+    """Re-read a wrapped model and require the stored P1-to-E transfer joins.
+
+    This does not write HDF5 or replace the attached export refusal.
+    """
+    if not _is_native_export(export):
+        raise ValueError("expected NativePyradioskyExport")
+    evidence = export.evidence
+    if not _is_transfer_evidence(evidence):
+        raise ValueError("expected NativeTransferEvidence")
+    parent = evidence.parent_evidence
+    if not _is_chain_evidence(parent):
+        raise ValueError("expected NativeChainEvidence")
+    _require(parent.transfer_evidence is None, "sorted child transfer must be empty")
+    _require(
+        type(evidence.record) is NativeTransferRecord, "expected NativeTransferRecord"
+    )
+    if type(evidence.parameters_json) is not bytes:
+        raise ValueError("expected conversion parameter bytes")
+    if type(evidence.input_payload_metadata_json) is not bytes:
+        raise ValueError("expected input payload metadata bytes")
+    if type(evidence.output_payload_metadata_json) is not bytes:
+        raise ValueError("expected output payload metadata bytes")
+    parameters = basis_profile_conversion_bytes(direction="export")
+    _require(evidence.parameters_json == parameters, "conversion parameters differ")
+    observed = _observed_theta_phi_payload(export.model)
+    binding = bind_serialized_native(observed)
+    record = evidence.record
+    _require(
+        record.schema_version == "radiosim.native-pyradiosky-transfer.v1",
+        "unsupported transfer record",
+    )
+    _require(record.component_kind == "healpix", "unsupported transfer record")
+    _require(record.input_profile == _CANONICAL, "unsupported transfer record")
+    _require(record.output_profile == _PROFILE, "unsupported transfer record")
+    _require(record.coordinate_frame == "icrs", "unsupported transfer record")
+    _require(
+        record.parent_materialization_id == parent.record.materialization_id,
+        "transfer parent id differs",
+    )
+    _require(
+        record.input_payload_sha256 == parent.record.output_payload_sha256,
+        "transfer input digest differs",
+    )
+    _require(
+        record.output_payload_sha256 == binding.payload_sha256,
+        "transfer output digest differs",
+    )
+    _require(
+        evidence.output_payload_metadata_json == binding.metadata_json,
+        "bound metadata differs",
+    )
+    _require(
+        evidence.input_payload_metadata_json == parent.output_payload_metadata_json,
+        "transfer input metadata differs",
+    )
+    parameters_sha256 = hashlib.sha256(parameters).hexdigest()
+    encoded = transfer_record_bytes(
+        parent_materialization_id=parent.record.materialization_id,
+        input_payload_sha256=parent.record.output_payload_sha256,
+        output_payload_sha256=binding.payload_sha256,
+        parameters_sha256=parameters_sha256,
+    )
+    _require(_json(record.as_mapping()) == encoded, "transfer record differs")
+    _require(
+        record.operation.kind == "basis_profile_conversion",
+        "unsupported transfer record",
+    )
+    _require(
+        record.operation.input_sha256 == record.input_payload_sha256,
+        "operation input differs",
+    )
+    _require(
+        record.operation.output_sha256 == record.output_payload_sha256,
+        "operation output differs",
+    )
+    _require(
+        record.operation.parameters_sha256 == parameters_sha256,
+        "operation parameters differ",
+    )
+
+
+def bind_native_pyradiosky_export(
+    owner: object, payload: object, parent_evidence: object
+) -> NativePyradioskyExport:
+    """Bind an actual wrapped owner to a P1-to-E transfer wrapper.
+
+    Packed payload arrays are not mutated. This does not write HDF5 or replace
+    the attached export refusal.
+    """
+    if type(payload) is not SerializedNativePayload:
+        raise ValueError("expected exact endpoint type")
+    if not _is_chain_evidence(parent_evidence):
+        raise ValueError("expected NativeChainEvidence")
+    _require(
+        parent_evidence.transfer_evidence is None, "sorted child transfer must be empty"
+    )
+    _require(
+        parent_evidence.brightness_conversion is BrightnessConversion.RAYLEIGH_JEANS,
+        "sorted child requires rayleigh-jeans",
+    )
+    _require(
+        parent_evidence.record.source_profile == _CANONICAL,
+        "identity requires the explicit canonical source profile",
+    )
+    _require(
+        parent_evidence.record.component_kind == "healpix",
+        "unsupported transfer record",
+    )
+    _require(parent_evidence.record.output_frame == "icrs", "expected icrs owner")
+    require_bound_theta_phi_endpoint(owner, payload)
+    binding = bind_serialized_native(payload)
+    parameters = basis_profile_conversion_bytes(direction="export")
+    encoded = transfer_record_bytes(
+        parent_materialization_id=parent_evidence.record.materialization_id,
+        input_payload_sha256=parent_evidence.record.output_payload_sha256,
+        output_payload_sha256=binding.payload_sha256,
+        parameters_sha256=hashlib.sha256(parameters).hexdigest(),
+    )
+    record = _transfer_record_from_bytes(encoded)
+    export = NativePyradioskyExport(
+        owner,
+        NativeTransferEvidence(
+            record,
+            parameters,
+            parent_evidence.output_payload_metadata_json,
+            binding.metadata_json,
+            parent_evidence,
+        ),
+    )
+    require_native_export(export)
+    return export
 
 
 def _permutation_source_indices(permutation: bytes) -> tuple[int, ...]:
