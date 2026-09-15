@@ -1,4 +1,4 @@
-"""Unwired finite transport primitives, sorted-child consumer, frequency-sorted copy, U-sign adaptation, theta/phi pack, pyradiosky wrap, and transfer wrapper; no export release."""
+"""Unwired finite transport primitives, sorted-child consumer, frequency-sorted copy, U-sign adaptation, theta/phi pack, pyradiosky wrap, transfer wrapper, and export factory; no export release."""
 
 import hashlib
 import importlib
@@ -1338,6 +1338,85 @@ def bind_native_pyradiosky_export(
             binding.metadata_json,
             parent_evidence,
         ),
+    )
+    require_native_export(export)
+    return export
+
+
+def build_native_export(
+    owner: object,
+    *,
+    brightness_conversion: object,
+    source_profile: object,
+    tangent_frame: object,
+    parent_evidence: object,
+) -> NativePyradioskyExport:
+    """Compose P1 copy, U-sign, pack, wrap, and P1-to-E transfer from identity.
+
+    Parent arrays are not mutated. This does not write HDF5 or replace the
+    attached export refusal.
+    """
+    if not _is_healpix(owner):
+        raise ValueError("expected HealpixData")
+    if not _is_identity_parent(parent_evidence):
+        raise ValueError("expected identity parent evidence")
+    if not _is_rayleigh_jeans(brightness_conversion):
+        raise ValueError("sorted child requires rayleigh-jeans")
+    if type(source_profile) is not str or source_profile != _CANONICAL:
+        raise ValueError("identity requires the explicit canonical source profile")
+    if not _is_tangent_frame(tangent_frame):
+        raise ValueError("expected a canonical tangent frame")
+    frequencies = owner.frequencies
+    q_maps = owner.q_maps
+    u_maps = owner.u_maps
+    v_maps = owner.v_maps
+    pixel_ids = owner.hpx_inds
+    if q_maps is None or u_maps is None or v_maps is None:
+        raise ValueError("sorted child requires all Stokes components")
+    if pixel_ids is None:
+        raise ValueError("sorted child requires explicit pixel IDs")
+    parent_words = (
+        owner.maps.tobytes(),
+        q_maps.tobytes(),
+        u_maps.tobytes(),
+        v_maps.tobytes(),
+        frequencies.tobytes(),
+        pixel_ids.tobytes(),
+    )
+    copied = copy_frequency_sorted_healpix(owner)
+    _require(type(frequencies) is np.ndarray, "expected exact ndarray")
+    blob = bytes(frequencies.tobytes())
+    words = tuple(blob[index : index + 8].hex() for index in range(0, len(blob), 8))
+    values = [struct.unpack("<d", bytes.fromhex(word))[0] for word in words]
+    indices = tuple(sorted(range(len(values)), key=values.__getitem__))
+    payload = bind_healpix_payload(
+        copied, brightness_conversion=BrightnessConversion.RAYLEIGH_JEANS
+    )
+    child = bind_sorted_canonical_child(
+        owner,
+        brightness_conversion=brightness_conversion,
+        source_profile=source_profile,
+        tangent_frame=tangent_frame,
+        parent_evidence=parent_evidence,
+        source_indices=indices,
+        output_payload_sha256=payload.payload_sha256,
+        output_payload_metadata_json=payload.metadata_json,
+    )
+    packed = pack_sorted_theta_phi_stokes(adapt_sorted_healpix_u_sign(copied))
+    export = bind_native_pyradiosky_export(
+        wrap_packed_theta_phi_stokes(packed), packed, child
+    )
+    _require(
+        (
+            owner.maps.tobytes(),
+            q_maps.tobytes(),
+            u_maps.tobytes(),
+            v_maps.tobytes(),
+            owner.frequencies.tobytes(),
+            pixel_ids.tobytes(),
+        )
+        == parent_words,
+        "parent mutated",
     )
     require_native_export(export)
     return export
