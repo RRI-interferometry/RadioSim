@@ -54,6 +54,8 @@ import math
 from typing import Any
 
 import numpy as np
+import pytest
+from numpy.typing import NDArray
 
 #: Section 7.3's fixed tier-1a limits and tier-2 convergence floor.
 HORIZON_FREE_RELATIVE_LIMIT = 1e-8
@@ -1513,3 +1515,541 @@ def test_d36_middle_enclosure_in_alternating_three_event_census(
         tuple(scan.evaluator.per_direction),
         scan.manifest(),
     ) == state
+
+
+def _d38_phase_fixture(
+    monkeypatch: Any,
+    *,
+    frozen_vectors: Any,
+    operational_vectors: Any,
+    baselines_m: Any,
+    frequencies_hz: Any,
+    branch: str,
+) -> Any:
+    """Control directions only; run the real census and exact canonical grid."""
+    from fractions import Fraction
+    from importlib import import_module
+    from types import SimpleNamespace
+
+    from radiosim.core.mmode.frame import build_frozen_frame
+    from radiosim.core.mmode.time import build_canonical_era_grid, installed_iers
+
+    solver: Any = import_module("radiosim.core.mmode.solver")
+    iers: Any = import_module("astropy.utils.iers")
+    frame = build_frozen_frame(
+        start_time="2026-01-01T00:00:00",
+        longitude_deg=0.0,
+        latitude_deg=-30.0,
+        height_m=0.0,
+    )
+    grid = build_canonical_era_grid(
+        sidereal_samples=2,
+        integration_fraction=0.5,
+        start_time="2026-01-01T00:00:00",
+    )
+    first = np.asarray(frozen_vectors, dtype=np.float64)
+    second = np.asarray(operational_vectors, dtype=np.float64)
+    baselines = np.asarray(baselines_m, dtype=np.float64)
+    frequencies = np.asarray(frequencies_hz, dtype=np.float64)
+    assert first.shape == second.shape and first.shape[1] == 3
+    assert 1 <= len(first) <= 2 and branch in ("shared", "owned")
+    assert np.all(np.isfinite(first))
+    np.testing.assert_array_equal(np.sum(first * first, axis=1), np.ones(len(first)))
+    if np.all(np.isfinite(second)):
+        np.testing.assert_array_equal(
+            np.sum(second * second, axis=1), np.ones(len(second))
+        )
+    identifiers = np.eye(3)[: len(first)]
+    directions = [
+        solver.LedgerDirection(
+            f"d38-{index}",
+            "point",
+            0,
+            index,
+            "",
+            0,
+            vector,
+            0.0,
+            0.0,
+            (True,) * len(frequencies),
+            np.tile([1.0, 0.0, 0.0, 0.0], (len(frequencies), 1)),
+            1.0,
+        )
+        for index, vector in enumerate(identifiers)
+    ]
+    context = SimpleNamespace(
+        n_baselines=len(baselines),
+        n_frequencies=len(frequencies),
+        baseline_vectors_enu_m=baselines,
+        frequencies_hz=frequencies,
+    )
+    lo, hi = grid.horizon_domain
+    frozen_roots: list[tuple[Any, ...]] = [
+        (
+            SimpleNamespace(turn_lo=Fraction(1, 7), turn_hi=Fraction(1, 5)),
+            SimpleNamespace(turn_lo=lo - 1, turn_hi=lo),
+        ),
+        (
+            SimpleNamespace(turn_lo=Fraction(1, 5), turn_hi=Fraction(1, 3)),
+            SimpleNamespace(turn_lo=hi, turn_hi=hi + 1),
+        ),
+    ][: len(first)]
+    operational_roots: list[tuple[Any, ...]] = [
+        (SimpleNamespace(turn_lo=Fraction(1, 5), turn_hi=Fraction(2, 7)),),
+        (SimpleNamespace(turn_lo=Fraction(1, 3), turn_hi=Fraction(2, 5)),),
+    ][: len(first)]
+    if branch == "shared":
+        frozen_roots = [() for _ in first]
+        operational_roots = [() for _ in first]
+    frozen = [SimpleNamespace(roots=roots) for roots in frozen_roots]
+    # Independently construct the ledger, including duplicate removal per owner.
+    shared = sorted(
+        {
+            turn
+            for index in range(2)
+            for turn in (grid.center_turn(index), *grid.exposure_turns(index))
+        }
+    )
+    nodes = [
+        sorted(
+            set(shared)
+            | {
+                bound
+                for root in (*frozen_roots[index], *operational_roots[index])
+                for bound in (root.turn_lo, root.turn_hi)
+                if lo <= bound <= hi
+            }
+        )
+        for index in range(len(first))
+    ]
+    owned = [
+        (index, turn)
+        for index, row in enumerate(nodes)
+        for turn in row
+        if turn not in shared
+    ]
+    calls: list[Any] = []
+    frozen_calls: list[Any] = []
+    table = installed_iers().table
+
+    def check_iers() -> None:
+        assert iers.earth_orientation_table.get() is table
+        assert iers.conf.auto_download is False
+
+    class Operational:
+        def __call__(self, turn: Any) -> Any:
+            check_iers()
+            assert type(turn) is Fraction
+            calls.append(("shared", turn))
+            return first.copy() if branch == "owned" else second.copy()
+
+        def at_pairs(self, indices: Any, turns: Any) -> Any:
+            check_iers()
+            assert all(type(turn) is Fraction for turn in turns)
+            calls.append(("owned", tuple(indices), tuple(turns)))
+            assert list(zip(indices, turns, strict=True)) == owned
+            return second[indices].copy()
+
+    def provider(received_frame: Any, received_directions: Any) -> Any:
+        assert received_frame is frame and received_directions is directions
+        return Operational()
+
+    def controlled_frozen(received_frame: Any, vectors: Any, phase: Any) -> Any:
+        check_iers()
+        assert received_frame is frame
+        indices: list[int] = []
+        for vector in vectors:
+            matches = np.flatnonzero(np.all(identifiers == vector, axis=1))
+            assert len(matches) == 1
+            indices.append(int(matches[0]))
+        frozen_calls.append((tuple(indices), phase))
+        return first[indices].copy()
+
+    monkeypatch.setattr(solver, "_operational_directions", provider)
+    monkeypatch.setattr(solver, "frozen_enu_at_phase", controlled_frozen)
+
+    def assert_calls(*, shared_first_only: bool = False) -> None:
+        expected_calls: list[Any] = [("shared", turn) for turn in shared]
+        if owned:
+            expected_calls.append(
+                ("owned", tuple(i for i, _ in owned), tuple(t for _, t in owned))
+            )
+        expected_frozen = [
+            (tuple(range(len(first))), float(turn) * math.tau) for turn in shared
+        ] + [((index,), float(turn) * math.tau) for index, turn in owned]
+        if shared_first_only:
+            expected_calls = expected_calls[:1]
+            expected_frozen = expected_frozen[:1]
+        assert calls == expected_calls
+        assert frozen_calls == expected_frozen
+
+    def run() -> Any:
+        result = solver._phase_census(
+            grid=grid,
+            frame=frame,
+            context=context,
+            directions=directions,
+            frozen=frozen,
+            operational_roots=operational_roots,
+        )
+        expected = len(baselines) * len(frequencies) * sum(map(len, nodes))
+        assert result["expected"] == result["evaluated"] == expected
+        assert_calls()
+        if branch == "owned":
+            assert result["direction_diagnostic_max_rad"] == 0.0
+            assert result["basis_diagnostic_max_rad"] == 0.0
+            assert result["direction_diagnostic_argmax_id"] == ""
+            assert result["basis_diagnostic_argmax_id"] == ""
+        return result
+
+    return SimpleNamespace(
+        run=run,
+        assert_calls=assert_calls,
+        first=first,
+        second=second,
+        baselines=baselines,
+        frequencies=frequencies,
+    )
+
+
+def _d38_geometric_oracle(case: Any) -> Any:
+    """Use public K factors with one common ENU phase-centre convention."""
+    from radiosim.core.jones.geometric import geometric_phase
+
+    cells: list[Any] = []
+    for frequency in case.frequencies:
+        uvw = case.baselines * (frequency / 299792458.0)
+        factors: list[NDArray[np.complex128]] = []
+        for vectors in (case.first, case.second):
+            shifted = vectors.copy()
+            shifted[:, 2] -= 1.0
+            arguments = math.tau * (uvw @ shifted.T)
+            assert np.all(np.abs(arguments) <= 64 * math.pi)
+            factors.append(
+                geometric_phase(
+                    uvw_wavelengths=uvw,
+                    dir_l=vectors[:, 0],
+                    dir_m=vectors[:, 1],
+                    dir_n=vectors[:, 2],
+                    backend=np,
+                )
+            )
+        differential = math.tau * (uvw @ (case.first - case.second).T)
+        assert np.all(np.abs(differential) <= 32 * math.tau)
+        angles = np.angle(factors[0] * np.conj(factors[1]))
+        cells.append(np.abs(angles).T)
+    return np.stack(cells, axis=-1)
+
+
+@pytest.mark.parametrize("branch", ["shared", "owned"])
+def test_d38_principal_phase_multicell(
+    monkeypatch: Any,
+    branch: str,
+) -> None:
+    first = np.asarray([[1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+    second = np.asarray([[0.0, 1.0, 0.0], [1.0, 0.0, 0.0]])
+    baselines = np.asarray([[1.02, 0.0, 0.3], [-0.5, 0.2, 1.1]])
+    frequencies = 299792458.0 * np.asarray([1.0, 1.5])
+    with monkeypatch.context() as patch:
+        case = _d38_phase_fixture(
+            patch,
+            frozen_vectors=first,
+            operational_vectors=second,
+            baselines_m=baselines,
+            frequencies_hz=frequencies,
+            branch=branch,
+        )
+        oracle = _d38_geometric_oracle(case)
+        assert abs((case.run()["phase_max_rad"]) - (float(np.max(oracle)))) <= 5e-13
+
+
+@pytest.mark.parametrize("branch", ["shared", "owned"])
+@pytest.mark.parametrize("direction", [0, 1])
+@pytest.mark.parametrize("baseline", [0, 1])
+@pytest.mark.parametrize("frequency", [0, 1])
+def test_d38_principal_phase_each_cell(
+    monkeypatch: Any,
+    branch: str,
+    direction: int,
+    baseline: int,
+    frequency: int,
+) -> None:
+    first = np.asarray([[1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+    second = np.asarray([[0.0, 1.0, 0.0], [1.0, 0.0, 0.0]])
+    baselines = np.asarray([[1.02, 0.0, 0.3], [-0.5, 0.2, 1.1]])
+    frequencies = 299792458.0 * np.asarray([1.0, 1.5])
+    case = _d38_phase_fixture(
+        monkeypatch,
+        frozen_vectors=first[direction : direction + 1],
+        operational_vectors=second[direction : direction + 1],
+        baselines_m=baselines[baseline : baseline + 1],
+        frequencies_hz=frequencies[frequency : frequency + 1],
+        branch=branch,
+    )
+    assert (
+        abs((case.run()["phase_max_rad"]) - (float(_d38_geometric_oracle(case).item())))
+        <= 5e-13
+    )
+
+
+@pytest.mark.parametrize("branch", ["shared", "owned"])
+@pytest.mark.parametrize(
+    "phase",
+    [
+        0.0,
+        1e-30,
+        -1e-30,
+        0.004,
+        -0.006,
+        math.pi,
+        -math.pi,
+        float(np.nextafter(math.pi, 0.0)),
+        float(np.nextafter(math.pi, math.inf)),
+        float(np.nextafter(-math.pi, 0.0)),
+        float(np.nextafter(-math.pi, -math.inf)),
+        math.tau,
+        -math.tau,
+        math.tau + 0.004,
+        math.tau + 0.006,
+        4 * math.tau - 0.004,
+        -3 * math.tau - 0.006,
+    ],
+)
+def test_d38_principal_phase_seams_and_preservation(
+    monkeypatch: Any,
+    branch: str,
+    phase: float,
+) -> None:
+    case = _d38_phase_fixture(
+        monkeypatch,
+        frozen_vectors=[[1.0, 0.0, 0.0]],
+        operational_vectors=[[0.0, 1.0, 0.0]],
+        baselines_m=[[phase / math.tau, 0.0, 0.0]],
+        frequencies_hz=[299792458.0],
+        branch=branch,
+    )
+    actual = case.run()["phase_max_rad"]
+    raw = float(
+        np.max(
+            np.abs(
+                ((case.first - case.second) @ case.baselines.T)[:, :, None]
+                * (math.tau * case.frequencies / 299792458.0)[None, None, :]
+            )
+        )
+    )
+    if raw <= math.pi:
+        assert actual == raw
+    assert abs((actual) - (float(_d38_geometric_oracle(case).item()))) <= 5e-13
+    assert 0 <= actual <= math.pi
+    if phase in (math.tau + 0.004, math.tau + 0.006):
+        assert (actual <= 5e-3) is (phase == math.tau + 0.004)
+
+
+@pytest.mark.parametrize("branch", ["shared", "owned"])
+@pytest.mark.parametrize("scale", [0.5, 1.0, 2.0, 3.0])
+def test_d38_frequency_scaling_and_baseline_reversal(
+    monkeypatch: Any,
+    branch: str,
+    scale: float,
+) -> None:
+    observed: list[float] = []
+    for sign in (-1.0, 1.0):
+        with monkeypatch.context() as patch:
+            case = _d38_phase_fixture(
+                patch,
+                frozen_vectors=[[1.0, 0.0, 0.0]],
+                operational_vectors=[[0.0, 1.0, 0.0]],
+                baselines_m=[[sign * 1.02, 0.0, sign * 0.3]],
+                frequencies_hz=[299792458.0 * scale],
+                branch=branch,
+            )
+            observed.append(case.run()["phase_max_rad"])
+            assert (
+                abs((observed[-1]) - (float(_d38_geometric_oracle(case).item())))
+                <= 5e-13
+            )
+    assert observed[0] == observed[1]
+
+
+@pytest.mark.parametrize("branch", ["shared", "owned"])
+@pytest.mark.parametrize("kind", ["nan", "positive_inf", "negative_inf", "overflow"])
+def test_d38_nonfinite_phase_refuses_census(
+    monkeypatch: Any,
+    branch: str,
+    kind: str,
+) -> None:
+    first = [[1.0, 0.0, 0.0]]
+    second = [[-1.0, 0.0, 0.0]]
+    baseline = [[1e308 if kind == "overflow" else 1.0, 0.0, 0.0]]
+    if kind != "overflow":
+        second[0][0] = {
+            "nan": math.nan,
+            "positive_inf": math.inf,
+            "negative_inf": -math.inf,
+        }[kind]
+    case = _d38_phase_fixture(
+        monkeypatch,
+        frozen_vectors=first,
+        operational_vectors=second,
+        baselines_m=baseline,
+        frequencies_hz=[299792458.0],
+        branch=branch,
+    )
+    with np.errstate(over="ignore", invalid="ignore"):
+        with pytest.raises(
+            ValueError, match="^m-mode phase census requires finite geometric phases$"
+        ):
+            case.run()
+    case.assert_calls(shared_first_only=branch == "shared")
+
+
+@pytest.mark.parametrize(
+    "phase,expected",
+    [
+        (0.005, True),
+        (float(np.nextafter(0.005, math.inf)), False),
+    ],
+)
+def test_d38_certificate_phase_limit_is_inclusive(
+    monkeypatch: Any,
+    phase: float,
+    expected: bool,
+) -> None:
+    """Assembly-only boundary; arithmetic tests above use the real census."""
+    from importlib import import_module
+
+    solver: Any = import_module("radiosim.core.mmode.solver")
+    frame_tests: Any = import_module("tests.unit.test_core.test_sci004_frame")
+    build = frame_tests.d35_slab_caller.__wrapped__(monkeypatch)
+    original = solver.build_frame_certificate
+
+    def assembly(**arguments: Any) -> Any:
+        census = solver._phase_census
+
+        def boundary(**phase_arguments: Any) -> Any:
+            row = dict(census(**phase_arguments))
+            row["phase_max_rad"] = phase
+            return row
+
+        monkeypatch.setattr(solver, "_phase_census", boundary)
+        return original(**arguments)
+
+    monkeypatch.setattr(solver, "build_frame_certificate", assembly)
+    certificate = build(empty=True).certificate
+    assert certificate.row["phase_max_rad"] == phase
+    assert certificate.row["phase_limit_rad"] == 0.005
+    row = certificate.row
+    for name in (
+        "horizon_root_count_mismatches",
+        "horizon_root_orientation_mismatches",
+        "horizon_membership_mismatches",
+        "horizon_outside_slab_sign_mismatches",
+        "horizon_unresolved_interval_count",
+    ):
+        assert row[name] == 0
+    for value, limit in (
+        ("horizon_root_max_rad", "horizon_root_limit_rad"),
+        ("horizon_mismatch_measure_rad", "horizon_mismatch_measure_limit_rad"),
+        ("direct_gauss_change_max_jy", "direct_gauss_change_limit_jy"),
+        ("cube_max_jy", "cube_limit_jy"),
+        ("cube_l2", "cube_l2_limit"),
+    ):
+        assert row[value] <= row[limit]
+    assert certificate.passed is expected
+
+
+def test_d38_real_astropy_subpi_phase_is_bit_identical() -> None:
+    """A small physical direction case uses the actual installed-IERS owners."""
+    from importlib import import_module
+    from types import SimpleNamespace
+
+    from radiosim.core.mmode.frame import build_frozen_frame
+    from radiosim.core.mmode.time import (
+        build_canonical_era_grid,
+        installed_iers_context,
+    )
+
+    solver: Any = import_module("radiosim.core.mmode.solver")
+    frame = build_frozen_frame(
+        start_time="2026-01-01T00:00:00",
+        longitude_deg=0.0,
+        latitude_deg=-30.0,
+        height_m=0.0,
+    )
+    grid = build_canonical_era_grid(
+        sidereal_samples=2,
+        integration_fraction=0.5,
+        start_time="2026-01-01T00:00:00",
+    )
+    ra = np.asarray([0.4, 1.2])
+    dec = np.asarray([-0.9, -1.1])
+    cirs = frame.cirs_directions(ra, dec)
+    directions = [
+        solver.LedgerDirection(
+            f"d38-astropy-{index}",
+            "point",
+            0,
+            index,
+            "",
+            0,
+            vector,
+            float(ra[index]),
+            float(dec[index]),
+            (True, True),
+            np.tile([1.0, 0.0, 0.0, 0.0], (2, 1)),
+            1.0,
+        )
+        for index, vector in enumerate(cirs)
+    ]
+    context = SimpleNamespace(
+        n_baselines=2,
+        n_frequencies=2,
+        baseline_vectors_enu_m=np.asarray([[3.0, -2.0, 0.5], [1.0, 4.0, -0.2]]),
+        frequencies_hz=np.asarray([100e6, 150e6]),
+    )
+    shared = sorted(
+        {
+            turn
+            for index in range(2)
+            for turn in (grid.center_turn(index), *grid.exposure_turns(index))
+        }
+    )
+    operational = solver._operational_directions(frame, directions)
+    maxima: list[float] = []
+    with installed_iers_context():
+        for turn in shared:
+            first = solver.frozen_enu_at_phase(frame, cirs, float(turn) * math.tau)
+            second = operational(turn)
+            phases = np.abs(
+                ((first - second) @ context.baseline_vectors_enu_m.T)[:, :, None]
+                * (math.tau * context.frequencies_hz / 299792458.0)[None, None, :]
+            )
+            assert np.all(np.isfinite(phases)) and np.all(phases < math.pi)
+            maxima.append(float(np.max(phases)))
+    result = solver._phase_census(
+        grid=grid,
+        frame=frame,
+        context=context,
+        directions=directions,
+        frozen=[SimpleNamespace(roots=()) for _ in directions],
+        operational_roots=[() for _ in directions],
+    )
+    assert result["phase_max_rad"] == max(maxima)
+    assert result["expected"] == result["evaluated"] == 2 * 2 * 2 * len(shared)
+
+
+@pytest.mark.parametrize("branch", ["shared", "owned"])
+def test_d38_identity_directions_have_zero_phase_on_nonzero_baselines(
+    monkeypatch: Any,
+    branch: str,
+) -> None:
+    vectors = [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]
+    case = _d38_phase_fixture(
+        monkeypatch,
+        frozen_vectors=vectors,
+        operational_vectors=vectors,
+        baselines_m=[[3.0, -2.0, 0.5], [1.0, 4.0, -0.2]],
+        frequencies_hz=[100e6, 150e6],
+        branch=branch,
+    )
+    assert case.run()["phase_max_rad"] == 0.0
