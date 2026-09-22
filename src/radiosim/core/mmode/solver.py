@@ -1989,6 +1989,10 @@ def _phase_census(
     retained sample centres, the exposure boundaries, and both models'
     root-enclosure endpoints.  Every ``(baseline, frequency)`` cell of every node
     is compared, which is what ``expected_phase_comparison_count`` counts.
+
+    Finite geometric-phase differences are reduced to absolute principal phases
+    in ``[0, pi]`` before taking the maximum. Nonnegative phases already in that
+    interval are preserved exactly; nonfinite phase arithmetic is refused.
     """
     from radiosim.core.mmode.time import installed_iers_context
 
@@ -2035,6 +2039,10 @@ def _phase_census(
             delta = frozen_enu - operational_enu
             projected = delta @ baselines.T
             phases = np.abs(projected[:, :, None] * wavenumber[None, None, :])
+            if not np.all(np.isfinite(phases)):
+                raise ValueError("m-mode phase census requires finite geometric phases")
+            phases = np.remainder(phases, TAU, out=phases)
+            phases = np.subtract(TAU, phases, out=phases, where=phases > TAU / 2.0)
             if phases.size:
                 phase_max = max(phase_max, float(np.max(phases)))
                 evaluated += int(phases.size)
@@ -2081,6 +2089,10 @@ def _phase_census(
             delta = frozen_enu - operational_enu
             projected = delta @ baselines.T
             phases = np.abs(projected[:, :, None] * wavenumber[None, None, :])
+            if not np.all(np.isfinite(phases)):
+                raise ValueError("m-mode phase census requires finite geometric phases")
+            phases = np.remainder(phases, TAU, out=phases)
+            phases = np.subtract(TAU, phases, out=phases, where=phases > TAU / 2.0)
             phase_max = max(phase_max, float(np.max(phases)))
             evaluated += int(phases.size)
     return {
