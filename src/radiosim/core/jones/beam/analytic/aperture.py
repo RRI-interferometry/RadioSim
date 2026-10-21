@@ -113,9 +113,12 @@ def elliptical_airy_voltage_pattern(
 ) -> np.ndarray:
     """Voltage pattern for an elliptical aperture (direction-dependent Airy).
 
-    The effective diameter varies with azimuth angle phi:
+    The far field of a uniform elliptical pupil with diameters ``Dx`` (along
+    ``phi = 0``) and ``Dy`` (along ``phi = pi/2``) follows from mapping the
+    pupil onto the unit disk: it is the circular Airy pattern of the projected
+    diameter
 
-        D_eff(phi) = 1 / sqrt((cos(phi)/Dx)**2 + (sin(phi)/Dy)**2)
+        D_eff(phi) = sqrt((Dx * cos(phi))**2 + (Dy * sin(phi))**2)
 
     The pattern is then computed as ``airy_voltage_pattern(D_eff * sin(theta) / lambda)``.
 
@@ -142,7 +145,7 @@ def elliptical_airy_voltage_pattern(
     """
     cos_phi = np.cos(phi)
     sin_phi = np.sin(phi)
-    d_eff = 1.0 / np.sqrt((cos_phi / diameter_x) ** 2 + (sin_phi / diameter_y) ** 2)
+    d_eff = np.sqrt((diameter_x * cos_phi) ** 2 + (diameter_y * sin_phi) ** 2)
     u_beam = d_eff * np.sin(theta) / wavelength
     return airy_voltage_pattern(u_beam)
 

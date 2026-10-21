@@ -104,6 +104,23 @@ Reflectors are ``prime_focus`` or ``cassegrain``; Cassegrain magnification must
 be greater than one. Numerical illumination uses a fixed 256-point radial
 resolution, not a user-authored tuning field.
 
+The elliptical aperture is a uniformly illuminated elliptical pupil with
+diameter :math:`D_N` along North and :math:`D_E` along East. Mapping the pupil
+onto the unit disk turns its Fourier transform into the circular Airy pattern
+of the projected diameter, with azimuth :math:`\phi` measured North through
+East:
+
+.. math::
+
+   D_\mathrm{eff}(\phi) = \sqrt{D_N^{2}\cos^{2}\phi + D_E^{2}\sin^{2}\phi},
+   \qquad
+   e(\theta, \phi) = \frac{2 J_1(\pi u)}{\pi u},
+   \quad u = \frac{D_\mathrm{eff}(\phi)\sin\theta}{\lambda}.
+
+This is not the ellipse's own polar radius
+:math:`1/\sqrt{\cos^{2}\phi/D_N^{2} + \sin^{2}\phi/D_E^{2}}`; the two agree
+only on the principal axes.
+
 FITS and assignment modes
 -------------------------
 

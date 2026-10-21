@@ -1872,3 +1872,135 @@ def test_analytic_helpers_compute_at_the_resolved_real_width() -> None:
     result = _uniform_taper(inputs, real_dtype=np.dtype(np.float32))
 
     assert result.dtype == np.dtype(np.float32)
+
+
+def _elliptical_pupil_far_field_oracle(
+    *,
+    north_diameter_m: float,
+    east_diameter_m: float,
+    wavelength_m: float,
+    theta_rad: float,
+    azimuth_rad: float,
+    nodes: int = 400,
+) -> float:
+    """Integrate the uniform elliptical pupil directly, independent of any D_eff.
+
+    The pupil is ``(x_N / a)^2 + (x_E / b)^2 <= 1`` with ``a = D_N / 2`` and
+    ``b = D_E / 2``. The far-field voltage toward ``(theta, az)`` (az North
+    through East) is the area-normalized integral of
+    ``exp(-2 pi i (k_N x_N + k_E x_E))`` with ``k_N = sin(theta) cos(az) /
+    lambda`` and ``k_E = sin(theta) sin(az) / lambda``. The inner East-chord
+    integral is closed form; the outer North integral runs over
+    ``x_N = a sin(phi)`` with Gauss-Legendre nodes so the square-root chord
+    edge is smooth. By symmetry the response is real.
+    """
+    a = 0.5 * north_diameter_m
+    b = 0.5 * east_diameter_m
+    k_north = 2.0 * np.pi * np.sin(theta_rad) * np.cos(azimuth_rad) / wavelength_m
+    k_east = 2.0 * np.pi * np.sin(theta_rad) * np.sin(azimuth_rad) / wavelength_m
+    phi_nodes, phi_weights = np.polynomial.legendre.leggauss(nodes)
+    phi = 0.5 * np.pi * phi_nodes
+    weights = 0.5 * np.pi * phi_weights
+    x_north = a * np.sin(phi)
+    half_chord = b * np.cos(phi)
+    if k_east == 0.0:
+        chord_integral = 2.0 * half_chord
+    else:
+        chord_integral = 2.0 * np.sin(k_east * half_chord) / k_east
+    integrand = np.cos(k_north * x_north) * chord_integral * a * np.cos(phi)
+    return float(np.sum(weights * integrand) / (np.pi * a * b))
+
+
+_ELLIPTICAL_ORACLE_AZIMUTHS_DEG = (0.0, 30.0, 45.0, 60.0, 90.0, 135.0, 210.0)
+
+
+def test_elliptical_pupil_oracle_reduces_to_airy_for_a_circle() -> None:
+    from radiosim.core.jones.beam.analytic.taper import uniform_taper
+
+    theta = 0.08
+    wavelength = 2.0
+    diameter = 14.0
+    expected = float(uniform_taper(np.array(diameter * np.sin(theta) / wavelength)))
+    for azimuth_deg in _ELLIPTICAL_ORACLE_AZIMUTHS_DEG:
+        assert _elliptical_pupil_far_field_oracle(
+            north_diameter_m=diameter,
+            east_diameter_m=diameter,
+            wavelength_m=wavelength,
+            theta_rad=theta,
+            azimuth_rad=np.deg2rad(azimuth_deg),
+        ) == pytest.approx(expected, rel=0.0, abs=1e-12)
+
+
+def test_elliptical_formula_matches_direct_pupil_integration_off_axis() -> None:
+    from radiosim.core.jones.beam.analytic import elliptical_airy_voltage_pattern
+
+    theta = np.full(len(_ELLIPTICAL_ORACLE_AZIMUTHS_DEG), 0.08)
+    azimuth = np.deg2rad(np.array(_ELLIPTICAL_ORACLE_AZIMUTHS_DEG))
+    evaluated = elliptical_airy_voltage_pattern(
+        theta,
+        azimuth,
+        diameter_x=14.0,
+        diameter_y=7.0,
+        wavelength=2.0,
+    )
+    expected = np.array(
+        [
+            _elliptical_pupil_far_field_oracle(
+                north_diameter_m=14.0,
+                east_diameter_m=7.0,
+                wavelength_m=2.0,
+                theta_rad=0.08,
+                azimuth_rad=value,
+            )
+            for value in azimuth
+        ]
+    )
+    np.testing.assert_allclose(evaluated, expected, rtol=0.0, atol=1e-12)
+
+
+def test_elliptical_runtime_matches_direct_pupil_integration_off_axis(
+    tmp_path: Path,
+) -> None:
+    from radiosim.core.instrument import AntennaId
+
+    state, frequencies, precision = _resolved_runtime_state(
+        tmp_path,
+        {
+            "mode": "analytic",
+            "model": {
+                "kind": "elliptical_aperture",
+                "north_diameter_m": 14.0,
+                "east_diameter_m": 7.0,
+            },
+        },
+    )
+    system = _load_system(
+        state,
+        frequencies,
+        precision,
+        loader=_CountingLoader(),
+    )
+    azimuth = np.deg2rad(np.array(_ELLIPTICAL_ORACLE_AZIMUTHS_DEG))
+    altitude = np.full(azimuth.shape, 1.4)
+    result = system.evaluate_jones(
+        AntennaId(0, "ANT0"),
+        altitude_rad=altitude,
+        azimuth_rad=azimuth,
+        frequency_hz=frequencies[0],
+        time_mjd=60_000.0,
+    )
+    wavelength = 299_792_458.0 / frequencies[0]
+    expected = np.array(
+        [
+            _elliptical_pupil_far_field_oracle(
+                north_diameter_m=14.0,
+                east_diameter_m=7.0,
+                wavelength_m=wavelength,
+                theta_rad=np.pi / 2.0 - 1.4,
+                azimuth_rad=value,
+            )
+            for value in azimuth
+        ]
+    )
+    np.testing.assert_allclose(result[:, 0, 0].real, expected, rtol=0.0, atol=1e-12)
+    np.testing.assert_array_equal(result[:, 0, 0].imag, 0.0)

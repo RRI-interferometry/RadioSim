@@ -177,6 +177,14 @@ Fixed
   still honoured and needs the guard. Measured on four pygdsm loads (nside
   128, 50 channels) threads took 26.1 s and a spawn process pool 27.7 s
   (serial 41.4 s).
+- The ``elliptical_aperture`` beam was wrong off the principal axes. Both the
+  runtime evaluator and ``elliptical_airy_voltage_pattern`` used the ellipse's
+  polar radius ``1/sqrt(cos²φ/D_N² + sin²φ/D_E²)`` as the effective diameter;
+  the Fourier transform of a uniform elliptical pupil is the Airy pattern of
+  ``sqrt(D_N² cos²φ + D_E² sin²φ)``. Responses at ``φ = 0°`` and ``90°`` are
+  unchanged; every other azimuth changes (at ``45°`` with ``D_N = 2``,
+  ``D_E = 1`` the effective diameter moves from 1.265 to 1.581). A direct 2-D
+  pupil integration now checks both implementations.
 
 Notes
 ^^^^^

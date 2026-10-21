@@ -753,15 +753,19 @@ class _AnalyticScalarEvaluator:
                     dtype=self._real_dtype,
                 )
             elif type(model) is ResolvedEllipticalApertureBeamModel:
-                effective_diameter = self._real_dtype.type(1.0) / np.sqrt(
+                # Mapping the pupil onto the unit disk (x_N = D_N u / 2,
+                # x_E = D_E v / 2) turns its transform into the Airy pattern of
+                # the projected diameter sqrt(D_N^2 cos^2 az + D_E^2 sin^2 az),
+                # not the ellipse's own polar radius.
+                effective_diameter = np.sqrt(
                     (
-                        np.cos(visible_azimuth)
-                        / self._real_dtype.type(model.north_diameter_m)
+                        self._real_dtype.type(model.north_diameter_m)
+                        * np.cos(visible_azimuth)
                     )
                     ** 2
                     + (
-                        np.sin(visible_azimuth)
-                        / self._real_dtype.type(model.east_diameter_m)
+                        self._real_dtype.type(model.east_diameter_m)
+                        * np.sin(visible_azimuth)
                     )
                     ** 2
                 )
