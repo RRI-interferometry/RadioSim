@@ -617,6 +617,12 @@ class Simulator:
             return False
         p = f"{requirement.baseline_ant1.number}:{requirement.baseline_ant1.name}"
         q = f"{requirement.baseline_ant2.number}:{requirement.baseline_ant2.name}"
+        clamped = (
+            f" (the limit is finer than the retained maximum NSIDE "
+            f"{requirement.recommended_nside}, so the advice is clamped to it)"
+            if requirement.recommended_nside_clamped
+            else ""
+        )
         logger.warning(
             f"HEALPix nside={requirement.actual_nside} has pixel scale "
             f"{requirement.actual_pixel_scale_rad:.6g} rad, above the Tier 3 "
@@ -624,8 +630,8 @@ class Simulator:
             f"(smallest feature "
             f"{requirement.product_feature_scale_rad:.6g} rad, safety factor 5, "
             f"baseline {p}-{q}, frequency {requirement.frequency_hz:.6g} Hz). "
-            f"Use at least nside={requirement.recommended_nside}; the requested "
-            "NSIDE is unchanged."
+            f"Use at least nside={requirement.recommended_nside}{clamped}; the "
+            "requested NSIDE is unchanged."
         )
         return True
 

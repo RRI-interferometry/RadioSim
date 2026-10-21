@@ -1387,6 +1387,70 @@ def test_point_only_setup_derives_once_and_emits_no_nside_warning(
     )
 
 
+def _fine_grid_fits_beams(tmp_path: Path) -> dict[str, object]:
+    """Return a shared FITS beam whose first ZA ring is very finely sampled.
+
+    A 0.25 deg ZA step with a 1 deg azimuth step puts the smallest great-circle
+    step on the first ring at sin(0.25 deg) * 1 deg ~ 7.6e-5 rad, the same as
+    a 0.5 deg x 0.5 deg grid. The native-grid advice for that grid asks for a
+    pixel finer than NSIDE 65536 can provide.
+    """
+    from tests.fixtures.beamfits import efield_grid_axes
+
+    azimuth, zenith_angle = efield_grid_axes(360, 361)
+    beam_path = write_scalar_efield_beamfits(
+        tmp_path,
+        azimuth_uv_rad=azimuth,
+        zenith_angle_rad=zenith_angle,
+    ).path
+    return {"mode": "shared_fits", "beam": {"kind": "fits", "path": beam_path.name}}
+
+
+def test_fine_fits_grid_sampling_advice_never_fails_a_point_only_run(
+    tmp_path,
+    caplog,
+):
+    data = _explicit_data(tmp_path, beams=_fine_grid_fits_beams(tmp_path))
+    simulator = Simulator.from_mapping(data, base_dir=tmp_path)
+
+    with caplog.at_level(logging.WARNING, logger="radiosim.api.simulator"):
+        simulator.setup()
+
+    assert simulator._is_setup is True
+    assert simulator._sky_model.healpix is None
+    assert not any(
+        record.name == "radiosim.api.simulator" and record.levelno == logging.WARNING
+        for record in caplog.records
+    )
+
+
+def test_fine_fits_grid_healpix_run_warns_with_clamped_advice(tmp_path, caplog):
+    data = _explicit_data(
+        tmp_path,
+        beams=_fine_grid_fits_beams(tmp_path),
+        visibility={
+            "sky_representation": "healpix_map",
+            "allow_lossy_point_rasterization": True,
+        },
+    )
+    simulator = Simulator.from_mapping(data, base_dir=tmp_path)
+
+    with caplog.at_level(logging.WARNING, logger="radiosim.api.simulator"):
+        simulator.setup()
+
+    messages = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "radiosim.api.simulator" and record.levelno == logging.WARNING
+    ]
+    assert simulator._is_setup is True
+    assert simulator._sky_model.healpix.nside == 64
+    assert len(messages) == 1
+    assert "Use at least nside=65536" in messages[0]
+    assert "finer than the retained maximum NSIDE 65536" in messages[0]
+    assert messages[0].endswith("the requested NSIDE is unchanged.")
+
+
 def test_approximate_fwhm_advisor_is_absent_from_simulator_source() -> None:
     source = inspect.getsource(importlib.import_module("radiosim.api.simulator"))
 

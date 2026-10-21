@@ -103,6 +103,19 @@ def recommend_nside_for_angular_scale(target_angular_scale_rad: object) -> int:
     return int(nside)
 
 
+def _clamped_recommendation(limit_rad: float) -> tuple[int, bool]:
+    """Return the advisory NSIDE for ``limit_rad`` and whether it was clamped.
+
+    The recommendation never changes the requested NSIDE and never decides
+    whether a run may proceed, so a limit finer than the retained maximum
+    resolves to that maximum instead of raising. Only malformed limits raise.
+    """
+    if _pixel_scale_rad(_MAX_NSIDE) > limit_rad:
+        _ = _positive_finite_float(limit_rad, "pixel_limit_rad")
+        return _MAX_NSIDE, True
+    return recommend_nside_for_angular_scale(limit_rad), False
+
+
 @dataclass(frozen=True, slots=True)
 class BeamSamplingRequirement:
     """Detached immutable provenance for one HEALPix sampling decision.
@@ -112,6 +125,12 @@ class BeamSamplingRequirement:
     engineering safety factor of five. A FITS-involving limiting product uses
     ``native_grid_representation_bound``; this describes the loaded grid
     representation and is not a physical beam bandwidth or measured FWHM.
+
+    The advice is logging-only and must never fail a run. When
+    ``pixel_limit_rad`` is finer than the retained maximum NSIDE can resolve,
+    ``recommended_nside`` is clamped to that maximum and
+    ``recommended_nside_clamped`` is ``True``; otherwise it is the smallest
+    retained NSIDE satisfying the limit and the flag is ``False``.
     """
 
     actual_nside: int
@@ -128,6 +147,7 @@ class BeamSamplingRequirement:
     handler_kind_q: _HandlerKind
     metric_kind: _SamplingMetric
     safety_factor: Literal[5]
+    recommended_nside_clamped: bool = False
 
     def __post_init__(self) -> None:
         if not _valid_nside(self.actual_nside):
@@ -154,10 +174,15 @@ class BeamSamplingRequirement:
             )
         if limit != feature / float(_SAFETY_FACTOR):
             raise ValueError("pixel_limit_rad must equal product_feature_scale_rad / 5")
-        if self.recommended_nside != recommend_nside_for_angular_scale(limit):
+        if type(self.recommended_nside_clamped) is not bool:
+            raise TypeError("recommended_nside_clamped must be an exact bool")
+        if (self.recommended_nside, self.recommended_nside_clamped) != (
+            _clamped_recommendation(limit)
+        ):
             raise ValueError(
                 "recommended_nside must be the smallest retained NSIDE satisfying "
-                "pixel_limit_rad"
+                "pixel_limit_rad, or the retained maximum with "
+                "recommended_nside_clamped when no retained NSIDE satisfies it"
             )
 
         if type(self.baseline_ant1) is not AntennaId:
@@ -230,6 +255,7 @@ class BeamSamplingRequirement:
             "handler_kind_q": self.handler_kind_q,
             "metric_kind": self.metric_kind,
             "safety_factor": self.safety_factor,
+            "recommended_nside_clamped": self.recommended_nside_clamped,
         }
 
 
@@ -484,13 +510,7 @@ def derive_beam_sampling_requirement(
         )
     feature, baseline, frequency, handler_p, handler_q, metric = limiting
     limit = feature / float(_SAFETY_FACTOR)
-    try:
-        recommended = recommend_nside_for_angular_scale(limit)
-    except ValueError as exc:
-        raise BeamSamplingDerivationError(
-            "derived beam-product pixel limit cannot be represented by the retained "
-            "HEALPix NSIDE range."
-        ) from exc
+    recommended, clamped = _clamped_recommendation(limit)
     return BeamSamplingRequirement(
         actual_nside=actual_nside_value,
         recommended_nside=recommended,
@@ -506,4 +526,5 @@ def derive_beam_sampling_requirement(
         handler_kind_q=handlers_by_id[handler_q].kind,
         metric_kind=metric,
         safety_factor=_SAFETY_FACTOR,
+        recommended_nside_clamped=clamped,
     )

@@ -185,6 +185,13 @@ Fixed
   unchanged; every other azimuth changes (at ``45°`` with ``D_N = 2``,
   ``D_E = 1`` the effective diameter moves from 1.265 to 1.581). A direct 2-D
   pupil integration now checks both implementations.
+- HEALPix sampling advice can no longer fail a run. A finely sampled BeamFITS
+  grid (0.5° × 0.5° or finer) asked for a pixel finer than NSIDE 65536, which
+  raised ``BeamSamplingDerivationError`` from ``Simulator.setup()`` even for a
+  point-source run. The recommendation now clamps to 65536, sets the new
+  ``BeamSamplingRequirement.recommended_nside_clamped`` flag (also in
+  ``to_snapshot()``), and a HEALPix run's warning says the advice is clamped.
+  Malformed or inconsistent beam state still raises.
 
 Notes
 ^^^^^

@@ -165,10 +165,10 @@ def _regular_scalar_data(
     *,
     dtype: Any,
     variant: BeamScienceVariant,
+    azimuth: NDArray[np.float64],
+    zenith_angle: NDArray[np.float64],
 ) -> NDArray[np.complexfloating[Any, Any]]:
     """Create the canonical array in pyuvdata's vector/feed/frequency order."""
-    azimuth = canonical_azimuth_grid()
-    zenith_angle = canonical_zenith_angle_grid()
     frequencies = canonical_frequency_grid()
     scalar = scalar_voltage_reference(
         azimuth_uv_rad=azimuth[np.newaxis, np.newaxis, :],
@@ -189,9 +189,13 @@ def build_scalar_efield_uvbeam(
     *,
     dtype: Any = np.complex128,
     variant: BeamScienceVariant = BeamScienceVariant.CANONICAL,
+    azimuth_uv_rad: NDArray[np.float64] | None = None,
+    zenith_angle_rad: NDArray[np.float64] | None = None,
 ) -> UVBeam:
     """Build one independently owned canonical scalar E-field UVBeam.
 
+    ``azimuth_uv_rad`` and ``zenith_angle_rad`` default to the canonical
+    eight-by-five grid; :func:`efield_grid_axes` builds denser accepted ones.
     The explicit ``pixel_coordinate_system="az_za"`` argument is intentionally
     omitted. pyuvdata 3.2.1 checks uninitialized coordinate state when that
     redundant literal is supplied. The working initializer path derives ``az_za``
@@ -199,6 +203,10 @@ def build_scalar_efield_uvbeam(
     """
     variant = _require_science_variant(variant)
     frequencies = canonical_frequency_grid()
+    azimuth = canonical_azimuth_grid() if azimuth_uv_rad is None else azimuth_uv_rad
+    zenith_angle = (
+        canonical_zenith_angle_grid() if zenith_angle_rad is None else zenith_angle_rad
+    )
     beam = UVBeam.new(
         telescope_name="RadioSim deterministic fixture",
         data_normalization="peak",
@@ -210,10 +218,15 @@ def build_scalar_efield_uvbeam(
         feed_array=np.array(["x", "y"]),
         x_orientation="east",
         mount_type="fixed",
-        axis1_array=canonical_azimuth_grid(),
-        axis2_array=canonical_zenith_angle_grid(),
+        axis1_array=azimuth,
+        axis2_array=zenith_angle,
         bandpass_array=np.ones(frequencies.size, dtype=np.float64),
-        data_array=_regular_scalar_data(dtype=dtype, variant=variant),
+        data_array=_regular_scalar_data(
+            dtype=dtype,
+            variant=variant,
+            azimuth=azimuth,
+            zenith_angle=zenith_angle,
+        ),
         history="Deterministic offline RadioSim BeamFITS fixture. ",
     )
     assert beam.pixel_coordinate_system == "az_za"
@@ -235,6 +248,8 @@ def write_scalar_efield_beamfits(
     dtype: Any = np.complex128,
     variant: BeamScienceVariant = BeamScienceVariant.CANONICAL,
     filename: str | None = None,
+    azimuth_uv_rad: NDArray[np.float64] | None = None,
+    zenith_angle_rad: NDArray[np.float64] | None = None,
 ) -> WrittenBeamFITS:
     """Write a fresh BeamFITS file below a caller-provided temporary directory.
 
@@ -248,6 +263,8 @@ def write_scalar_efield_beamfits(
         Canonical or scientifically distinct scalar-voltage model.
     filename
         Optional single basename. Directory traversal and overwriting are rejected.
+    azimuth_uv_rad, zenith_angle_rad
+        Optional grid axes; the canonical eight-by-five grid when omitted.
 
     Returns
     -------
@@ -275,7 +292,12 @@ def write_scalar_efield_beamfits(
     if target.exists() or target.is_symlink():
         raise FileExistsError(target)
 
-    beam = build_scalar_efield_uvbeam(dtype=native_dtype, variant=variant)
+    beam = build_scalar_efield_uvbeam(
+        dtype=native_dtype,
+        variant=variant,
+        azimuth_uv_rad=azimuth_uv_rad,
+        zenith_angle_rad=zenith_angle_rad,
+    )
     result = beam.write_beamfits(target, clobber=True)
     assert result is None
     return WrittenBeamFITS(

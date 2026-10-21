@@ -806,6 +806,14 @@ resampled, mutated, or changed automatically. A coarse grid produces:
    safety factor 5, baseline {p}-{q}, frequency {frequency_hz:.6g} Hz). Use at least
    nside={recommended}; the requested NSIDE is unchanged.
 
+Because the advice is logging-only, it never fails a run. A limit finer than
+NSIDE 65536 can resolve clamps the recommendation to 65536 and sets
+``BeamSamplingRequirement.recommended_nside_clamped``; the warning then says
+the advice is clamped. This happens with finely sampled BeamFITS grids: the
+smallest native-grid step sits on the first zenith-angle ring, at roughly
+:math:`\sin(\Delta\theta)\,\Delta\phi`, so a 0.5° × 0.5° grid already asks for
+a pixel finer than NSIDE 65536. Point-source runs log no NSIDE advice at all.
+
 The baseline, frequency, handler identities, metric kind, feature scale, pixel
 limit, and recommendation identify the exact limiting canonical product.
 Missing, ambiguous, non-finite, non-positive, or unmatched state raises

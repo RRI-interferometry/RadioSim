@@ -548,3 +548,47 @@ def test_requirement_rejects_inconsistent_public_state() -> None:
     ):
         with pytest.raises((TypeError, ValueError)):
             replace(requirement, **changes)
+
+
+def test_limit_finer_than_retained_maximum_clamps_instead_of_failing() -> None:
+    # A FITS-FITS product feature of 2e-5 rad asks for a 4e-6 rad pixel, finer
+    # than NSIDE 65536 can provide. The advice is logging-only, so it clamps.
+    state = _beam_state(
+        ((4e-5, 4e-5), (4e-5, 4e-5)),
+        kinds=("fits", "fits"),
+        handler_keys=("a", "a"),
+    )
+
+    requirement = _derive(state, (_baseline(0, 1),))
+
+    assert requirement.product_feature_scale_rad == pytest.approx(2e-5)
+    assert hp.nside2resol(65536) > requirement.pixel_limit_rad
+    assert requirement.recommended_nside == 65536
+    assert requirement.recommended_nside_clamped is True
+    assert requirement.to_snapshot()["recommended_nside_clamped"] is True
+
+
+def test_representable_limit_is_not_marked_clamped() -> None:
+    state = _beam_state(((1.0, 1.0), (1.0, 1.0)))
+
+    requirement = _derive(state, (_baseline(0, 1),))
+
+    assert requirement.recommended_nside_clamped is False
+    assert requirement.to_snapshot()["recommended_nside_clamped"] is False
+
+
+def test_requirement_rejects_inconsistent_clamp_flag() -> None:
+    representable = _derive(_beam_state(((1.0, 1.0), (1.0, 1.0))), (_baseline(0, 1),))
+    clamped = _derive(
+        _beam_state(((4e-5, 4e-5), (4e-5, 4e-5))),
+        (_baseline(0, 1),),
+    )
+
+    for requirement, changes in (
+        (representable, {"recommended_nside_clamped": True}),
+        (clamped, {"recommended_nside_clamped": False}),
+        (clamped, {"recommended_nside": 32768}),
+        (representable, {"recommended_nside_clamped": 1}),
+    ):
+        with pytest.raises((TypeError, ValueError)):
+            replace(requirement, **changes)
