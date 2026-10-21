@@ -556,3 +556,25 @@ def test_skyh5_multifile_explicit_frequency_cross_check(monkeypatch, tmp_path):
             frequencies=bad,
             precision=PrecisionConfig.standard(),
         )
+
+
+@pytest.mark.parametrize("model", ["gsm2008", "gsm2016", "lfsm", "haslam"])
+def test_load_diffuse_sky_defaults_to_rayleigh_jeans(patched_diffuse, model):
+    """pygdsm maps are RJ (antenna) temperatures, so the default must say so."""
+    from radiosim.core.sky.containers.constants import BrightnessConversion
+    from radiosim.core.sky.loaders.diffuse import load_diffuse_sky
+
+    sky = load_diffuse_sky(
+        model=model,
+        nside=patched_diffuse,
+        frequencies=np.array([100e6]),
+        precision=PrecisionConfig.standard(),
+    )
+    assert sky.brightness_conversion is BrightnessConversion.RAYLEIGH_JEANS
+
+
+def test_gsm2016_is_requested_in_rayleigh_jeans_units():
+    """The RJ default above relies on GSM2016 being asked for ``TRJ`` output."""
+    from radiosim.core.sky.registry.catalogs import DIFFUSE_MODELS
+
+    assert DIFFUSE_MODELS["gsm2016"].init_kwargs["data_unit"] == "TRJ"

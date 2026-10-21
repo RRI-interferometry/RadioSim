@@ -105,6 +105,24 @@ Added
     and a one-block minimum that a smaller budget is rejected against before
     allocation.
 
+Changed
+^^^^^^^
+
+- ``load_diffuse_sky`` (``gsm2008``, ``gsm2016``, ``lfsm``, ``haslam``) and
+  ``load_pysm3`` now default to ``brightness_conversion="rayleigh-jeans"``,
+  the temperature definition their maps actually carry (pygdsm returns
+  antenna temperature and GSM2016 is requested as ``TRJ``; PySM3 output is
+  converted to ``K_RJ``). The old ``"planck"`` default read RJ kelvins as
+  Planck brightness temperatures, lowering flux density by ``x/(e^x - 1)``
+  with ``x = h nu / k T``. Measured on the pygdsm maps (CMB excluded), the
+  whole-sky flux deficit was at most 0.001% at 100-150 MHz, about 0.03% at
+  408 MHz, 0.4-0.8% at 1 GHz, 1-3% at 1.4 GHz and 72-82% at 5 GHz; single
+  cold pixels lost up to 82% already at 1.4 GHz (GSM2016). Combining a diffuse model with a point catalog (default
+  ``planck`` label) through ``prepare_sky_model`` now needs an explicit
+  ``brightness_conversion`` target. YAML runs are unchanged: they still take
+  ``sky_model.brightness_conversion`` (default ``planck``) for every source,
+  so set it to ``rayleigh-jeans`` for a sky containing a diffuse model.
+
 Fixed
 ^^^^^
 

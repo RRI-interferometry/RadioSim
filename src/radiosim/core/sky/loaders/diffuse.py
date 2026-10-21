@@ -169,7 +169,7 @@ def load_diffuse_sky(
     precision: PrecisionConfig,
     region: SkyRegion | None = None,
     memmap_path: str | None = None,
-    brightness_conversion: str = "planck",
+    brightness_conversion: str = "rayleigh-jeans",
     provenance: SkyProvenance | None = None,
 ) -> SkyModel:  # noqa: F821
     """
@@ -202,8 +202,13 @@ def load_diffuse_sky(
         closer to the original paper but can overshoot).
         Raises ``ValueError`` if set for non-GSM2008 models.
         When None, uses the default from ``DIFFUSE_MODELS`` (``"pchip"``).
-    brightness_conversion : str, default="planck"
-        Conversion method for T_b -> Jy: "planck" (exact) or "rayleigh-jeans".
+    brightness_conversion : str, default="rayleigh-jeans"
+        Temperature definition the maps carry, used for T -> Jy:
+        ``"rayleigh-jeans"`` or ``"planck"``. Every pygdsm model returns
+        Rayleigh-Jeans (antenna) temperature: GSM2008, LFSM and Haslam document
+        "antenna temperature units (K)", and GSM2016 is requested with
+        ``data_unit="TRJ"``. ``"planck"`` would reinterpret those RJ values as
+        Planck brightness temperatures.
     provenance : SkyProvenance, optional
         Explicit provenance override. When omitted, provenance is generated
         from diffuse-catalog metadata and the selected region.
@@ -545,7 +550,7 @@ def load_pysm3(
     precision: PrecisionConfig,
     region: SkyRegion | None = None,
     memmap_path: str | None = None,
-    brightness_conversion: str = "planck",
+    brightness_conversion: str = "rayleigh-jeans",
     provenance: SkyProvenance | None = None,
 ) -> SkyModel:  # noqa: F821
     """
@@ -571,9 +576,11 @@ def load_pysm3(
         is forced to ``"rayleigh-jeans"`` when polarization is included.
         Coordinate rotation uses ``rotate_map_alms()`` for correct
         spin-2 handling of Q/U.
-    brightness_conversion : str, default="planck"
-        Conversion method for T_b -> Jy: ``"planck"`` or
-        ``"rayleigh-jeans"``. Overridden to ``"rayleigh-jeans"`` when
+    brightness_conversion : str, default="rayleigh-jeans"
+        Temperature definition the maps carry, used for T -> Jy. PySM3
+        emission is converted to ``K_RJ`` here, so the default matches the
+        data; ``"planck"`` would reinterpret RJ values as Planck brightness
+        temperatures. Forced to ``"rayleigh-jeans"`` when
         ``include_polarization=True``.
     provenance : SkyProvenance, optional
         Explicit provenance override. When omitted, provenance is generated
@@ -608,9 +615,9 @@ def load_pysm3(
         brightness_conversion = "rayleigh-jeans"
     else:
         if brightness_conversion == "planck":
-            logger.debug("Using Planck conversion (Stokes I only, default)")
+            logger.debug("Using Planck conversion (Stokes I only, user override)")
         else:
-            logger.debug("Using Rayleigh-Jeans conversion (user override)")
+            logger.debug("Using Rayleigh-Jeans conversion (K_RJ data, default)")
 
     components_list = [components] if isinstance(components, str) else list(components)
     n_freq = len(frequencies)

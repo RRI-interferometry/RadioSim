@@ -113,3 +113,19 @@ def test_pysm3_accepts_provenance_override(monkeypatch):
     assert sky.healpix is not None
     assert not sky.healpix.is_sparse
     assert sky.provenance == override
+
+
+def test_pysm3_defaults_to_rayleigh_jeans(monkeypatch):
+    """PySM3 emission is converted to K_RJ, so the default must be RJ."""
+    from radiosim.core.sky.containers.constants import BrightnessConversion
+
+    _install_fake_pysm3(monkeypatch)
+
+    sky = load_pysm3(
+        components="s1",
+        nside=8,
+        frequencies=np.array([150e6]),
+        precision=PrecisionConfig.standard(),
+    )
+
+    assert sky.brightness_conversion is BrightnessConversion.RAYLEIGH_JEANS

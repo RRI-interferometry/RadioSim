@@ -62,6 +62,28 @@ Configuration:
        - kind: gsm2008
          nside: 64
 
+Every diffuse model -- ``gsm2008``, ``gsm2016``, ``lfsm``, ``haslam`` and
+``pysm3`` -- delivers Rayleigh-Jeans (antenna) temperature, so
+``load_diffuse_sky`` and ``load_pysm3`` default to
+``brightness_conversion="rayleigh-jeans"``. ``"planck"`` would read the same
+kelvins as Planck brightness temperatures and lower the flux density by
+``x / (e^x - 1)`` with ``x = h nu / k T``. Over the whole CMB-free sky that
+is negligible at 100-150 MHz (at most 0.001%), about 0.03% at 408 MHz,
+0.4-0.8% at 1 GHz and 1-3% at 1.4 GHz, but individual cold pixels can lose
+most of their flux at GHz frequencies.
+
+In a YAML configuration ``sky_model.brightness_conversion`` (default
+``planck``) is the target every source is combined and simulated under, so a
+configuration whose sky contains a diffuse model should set it explicitly:
+
+.. code-block:: yaml
+
+   sky_model:
+     brightness_conversion: rayleigh-jeans
+     sources:
+       - kind: gsm2008
+         nside: 64
+
 Alias forms resolve through the loader registry. For example,
 ``kind: gsm2008`` becomes ``diffuse_sky`` with ``model: gsm2008``,
 and explicit fields still win:
@@ -106,8 +128,14 @@ Combine diffuse and point source emission:
        nside=64,
        frequencies=frequencies,
        mixed_model_policy="warn",
+       brightness_conversion="rayleigh-jeans",
        precision=precision,
    )
+
+The point catalog and the diffuse model carry different
+``brightness_conversion`` labels (``planck`` and ``rayleigh-jeans``), so
+``prepare_sky_model`` needs the explicit target; without one it raises rather
+than pick a convention silently.
 
 Mixing point catalogs with diffuse HEALPix models is blocked by default
 because it can double-count bright sources. If disjointness was verified
