@@ -459,6 +459,48 @@ Sky Model Selection Guide
    * - Custom science
      - ``create_from_arrays()``
 
+Parallel Sky Loading
+--------------------
+
+``execution.sky_loading`` controls how the sources in ``sky_model.sources``
+are loaded concurrently. ``executor: auto`` (the default) uses a thread pool
+for catalog queries, and a process pool for diffuse, synthetic and file
+loaders only when that is safe. Every process pool uses the ``spawn`` start
+method on every platform, and a spawned worker re-executes the script that
+started the run before it loads anything. Whether that script guards its
+top-level code cannot be checked, so whenever a worker would re-execute a
+user script (or a ``python -m`` module) ``auto`` uses threads instead and
+records the reason. The run's history carries the requested and the actual
+executor as a ``RADIOSIM_SKY_LOADER_JSON=`` line, so guard-less scripts such
+as:
+
+.. code-block:: python
+
+   from radiosim.api.simulator import Simulator
+
+   sim = Simulator.from_yaml("config.yaml")
+   sim.run()
+
+work unchanged. On measured diffuse workloads threads were as fast as
+processes (pygdsm, healpy and NumPy release the GIL for most of the work, and
+a process pool pays worker start-up plus pickling every finished map back to
+the parent).
+
+``executor: process`` is always honoured when requested explicitly, so a
+script that sets it must keep its top-level code under a main guard:
+
+.. code-block:: python
+
+   from radiosim.api.simulator import Simulator
+
+   if __name__ == "__main__":
+       sim = Simulator.from_yaml("config_with_process_executor.yaml")
+       sim.run()
+
+Without the guard every worker starts the simulation again and the load fails
+with ``SkyLoadAggregateError``. The ``radiosim`` command line is guarded, so
+``executor: process`` works there.
+
 Performance Considerations
 --------------------------
 

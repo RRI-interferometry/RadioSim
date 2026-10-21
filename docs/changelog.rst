@@ -164,6 +164,19 @@ Fixed
   loading; a list passed as ``bright_catalogs`` is rejected (exactly one
   catalog is loaded). The docstring no longer promises GSM2016: of the
   registered diffuse models only Haslam declares its source subtraction.
+- ``execution.sky_loading.executor: auto`` no longer breaks guard-less user
+  scripts. Process pools now use an explicit ``spawn`` context on every
+  platform (previously the platform default: ``spawn`` on macOS, ``fork`` on
+  Linux), and ``auto`` degrades to a thread pool whenever a spawned worker
+  would re-execute a user ``__main__`` script or ``-m`` module, recording the
+  reason in the ``LoaderExecutionRecord``. Before, a script without an
+  ``if __name__ == "__main__":`` guard that loaded a diffuse, synthetic or
+  file source (for example ``test_sources``) failed on macOS with
+  ``SkyLoadAggregateError``. The ``radiosim`` command line now records an
+  ``auto`` degradation to threads too; an explicit ``executor: process`` is
+  still honoured and needs the guard. Measured on four pygdsm loads (nside
+  128, 50 channels) threads took 26.1 s and a spawn process pool 27.7 s
+  (serial 41.4 s).
 
 Notes
 ^^^^^

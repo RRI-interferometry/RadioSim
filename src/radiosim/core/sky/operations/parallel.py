@@ -17,7 +17,11 @@ from __future__ import annotations
 import concurrent.futures
 import json
 import logging
+import multiprocessing
+import multiprocessing.context
+import os
 import pickle
+import sys
 import traceback
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -154,6 +158,48 @@ class LoaderExecutionRecord:
 _GIL_BOUND_CATEGORIES: frozenset[str] = frozenset({"diffuse", "synthetic", "file"})
 
 
+def _process_pool_context() -> multiprocessing.context.BaseContext:
+    """Return the multiprocessing context every sky-loading process pool uses.
+
+    ``spawn`` is explicit rather than the platform default: it is the default
+    on macOS and Windows already, it is safe in a process that has started
+    threads (``fork`` is not), and it makes a pool behave the same on every
+    platform -- including the ``__main__`` re-execution rule below.
+    """
+    return multiprocessing.get_context("spawn")
+
+
+def _spawn_main_reexecution() -> str | None:
+    """Return the user ``__main__`` a spawned worker would re-execute, or ``None``.
+
+    Mirrors :func:`multiprocessing.spawn.get_preparation_data` and the
+    ``_fixup_main_from_*`` helpers. A spawned worker re-runs the parent's main
+    script (or ``-m`` module) top to bottom before it can run a task; one
+    without an ``if __name__ == "__main__":`` guard then starts the load again
+    and breaks the pool. Package ``__main__`` modules, the IPython launcher and
+    interactive sessions are never re-executed.
+    """
+    main = sys.modules.get("__main__")
+    if main is None:
+        return None
+    spec_name = getattr(getattr(main, "__spec__", None), "name", None)
+    if spec_name is not None:
+        if spec_name == "__main__" or spec_name.endswith(".__main__"):
+            return None
+        return spec_name
+    main_path = getattr(main, "__file__", None)
+    if main_path is None:
+        return None
+    if os.path.splitext(os.path.basename(main_path))[0] == "ipython":
+        return None
+    return main_path
+
+
+def _main_label(reexecuted: str) -> str:
+    """Return a machine-independent label for a re-executed ``__main__``."""
+    return os.path.basename(reexecuted) if os.sep in reexecuted else reexecuted
+
+
 def _run_one_loader(method_name: str, kw: dict, offline: bool) -> SkyModel:
     """Worker entry point reused by both thread and process executors.
 
@@ -251,6 +297,23 @@ def _resolve_executor_policy(
     )
     degraded_reason: str | None = None
 
+    if actual == "process" and requested == "auto":
+        # Whether that script has a main guard cannot be known, so ``auto``
+        # never bets on it; an explicit ``process`` request owns the guard.
+        reexecuted = _spawn_main_reexecution()
+        if reexecuted is not None:
+            actual = "thread"
+            degraded_reason = (
+                "a process worker would re-execute the main module "
+                f"{_main_label(reexecuted)!r} "
+                "(spawn start method); a script without an "
+                "'if __name__ == \"__main__\":' guard would break the pool"
+            )
+            logger.info(
+                "load_models_parallel: executor='auto' uses a thread pool: %s.",
+                degraded_reason,
+            )
+
     if actual == "process":
         failure = _pickle_probe(loaders, precision)
         if failure is not None:
@@ -299,16 +362,19 @@ def load_models_parallel(
     ``diffuse_sky`` (pygdsm regrid + log-poly scaling), ``pyradiosky_file``
     parsing, and large ``healpy.ud_grade`` calls — and run effectively serially
     under a thread pool. ``executor="process"`` dispatches via
-    :class:`ProcessPoolExecutor` instead; the loader name and kwargs must be
-    picklable.
+    :class:`ProcessPoolExecutor` with an explicit ``spawn`` context instead; the
+    loader name and kwargs must be picklable, and because every spawned worker
+    re-executes the calling script, that script must keep its top-level code
+    under ``if __name__ == "__main__":``.
 
     ``executor="auto"`` asks :func:`recommend_executor_for_loaders`, which reads
     the registry category of every request. When ``auto`` lands on a process pool
-    whose kwargs cannot be pickled the call degrades to threads and the reason is
-    recorded in the returned :class:`LoaderExecutionRecord`. When ``"process"``
-    was requested *explicitly* the same failure raises
-    :class:`WorkerPolicyError`: an explicit request must not silently become
-    something else.
+    but a spawned worker would re-execute a user ``__main__`` script or module
+    (whose guard cannot be checked), or the kwargs cannot be pickled, the call
+    degrades to threads and the reason is recorded in the returned
+    :class:`LoaderExecutionRecord`. When ``"process"`` was requested *explicitly*
+    an unpicklable request raises :class:`WorkerPolicyError`: an explicit request
+    must not silently become something else.
 
     Determinism
     -----------
@@ -343,13 +409,15 @@ def load_models_parallel(
     failures: list[SkyLoadError] = []
     offline = offline_policy()
 
-    pool_cls: type[concurrent.futures.Executor] = (
-        concurrent.futures.ProcessPoolExecutor
+    pool: concurrent.futures.Executor = (
+        concurrent.futures.ProcessPoolExecutor(
+            max_workers=pool_size, mp_context=_process_pool_context()
+        )
         if record.actual_executor == "process"
-        else concurrent.futures.ThreadPoolExecutor
+        else concurrent.futures.ThreadPoolExecutor(max_workers=pool_size)
     )
 
-    with pool_cls(max_workers=pool_size) as pool:
+    with pool:
         future_to_loader: dict[concurrent.futures.Future, tuple[int, str]] = {}
         for index, (method_name, kwargs) in enumerate(loaders):
             kw = dict(kwargs)
