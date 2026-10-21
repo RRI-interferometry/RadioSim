@@ -145,6 +145,11 @@ description, not an advantage:
   synthesis -- :func:`radiosim.core.mmode.solver.contract_per_m_block` and
   :func:`radiosim.core.mmode.solver.synthesize_time_series`.
 
+The literal describes those helpers, not the production run.
+:func:`radiosim.core.mmode.solver.solve_mmode` calls neither: it contracts and
+synthesizes in NumPy for every backend, and the selected backend only wraps the
+finished receptor cube.
+
 Harmonic geometry is computed in float64 and reference coefficients in
 complex128; arrays are cast to the resolved accumulation dtype only before the
 dense work, and the final cube uses the resolved output dtype. Complex128 on
@@ -157,10 +162,10 @@ reference. A separately named complex64 row uses the wider ``rtol = 5e-5``,
 ``atol = 5e-6 * max(1, max|reference|)``; it is its own low-precision contract
 and never substitutes for the complex128 one.
 
-``execution.solver.workers`` owns independent frequency-block construction and
-is clamped to the frequency count. Blocks are assembled in canonical frequency
-order, so one worker and many workers meet the same predicate -- the worker
-count is a scheduling choice, never a numerical one.
+``contract_per_m_block`` takes a ``workers`` count that is clamped to the
+frequency count, and assembles its blocks in canonical frequency order, so one
+worker and many workers meet the same predicate. The production run does not
+call it, and ``execution.solver.workers`` has no effect on an m-mode run.
 
 The retained m-mode benchmark record measures that same predicate across the
 three backends for three point-representation fixtures --
@@ -178,21 +183,26 @@ performance remains a roadmap item; the measured JAX-CPU timings in
 workload.
 
 What the public m-mode path accepts is narrower than what the harmonic
-machinery implements. A HEALPix-bearing sky and a non-scalar resolved beam
-system -- a ``beams.squint`` block, or a Stage-3 full-efield UVBeam file -- are
-refused before any solver work with the typed ``mmode_public_components`` and
-``mmode_public_beam`` issues, rather than being solved into a result that
-quietly omits them. Both are recorded as deferred, future work.
+machinery implements. A HEALPix-bearing sky and a ``beams.squint`` block are
+refused at ``run()``, before any solver work, with the typed
+``mmode_public_components`` and ``mmode_public_beam`` issues, rather than being
+solved into a result that quietly omits them. A Stage-3 full-efield UVBeam file
+is meant to be refused the same way, but the guard does not yet catch it. Both
+capabilities are recorded as deferred, future work.
 
 Bounded m-mode memory
 ---------------------
 
-The complete baseline transfer is never materialized. A deterministic scheduler
-orders frequency, signed-``m`` and baseline blocks and takes the largest block
-that fits ``execution.mmode.working_memory_bytes`` under a component-by-component
-estimate, streaming and discarding each transfer block after its contraction.
-It never inspects free RAM and never reorders blocks after an allocation
-failure, so the schedule is a function of the declared budget alone.
+:func:`radiosim.core.mmode.solver.schedule_mmode_blocks` is a deterministic
+scheduler: it orders frequency, signed-``m`` and baseline blocks and takes the
+largest block that fits ``execution.mmode.working_memory_bytes`` under a
+component-by-component estimate. It never inspects free RAM and never reorders
+blocks after an allocation failure, so the schedule is a function of the
+declared budget alone. The production run does not use it yet:
+:func:`radiosim.core.mmode.solver.solve_mmode` builds the complete baseline
+transfer for the whole frequency and harmonic range as one array and contracts
+it in one pass, so ``working_memory_bytes`` bounds the estimate below, not the
+run's actual peak.
 
 :meth:`radiosim.simulator.MModeSimulator.get_memory_estimate` reports seven
 components separately -- sky coefficients, quadrature directions and sampled
