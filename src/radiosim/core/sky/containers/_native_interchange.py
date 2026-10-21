@@ -1,4 +1,20 @@
-"""Unwired finite transport primitives, sorted-child consumer, frequency-sorted copy, U-sign adaptation, theta/phi pack, pyradiosky wrap, transfer wrapper, export factory, identity-attached materialization export, staged native skyh5 save/load, and identity-restoring materialization import; no attached-refusal replacement."""
+"""Native polarization-materialization interchange for HEALPix payloads.
+
+Finite transport primitives, sorted-child consumer, frequency-sorted copy,
+U-sign adaptation, theta/phi pack, pyradiosky wrap, transfer wrapper, export
+factory, identity-attached materialization export, staged native skyh5
+save/load, and identity-restoring materialization import; no attached-refusal
+replacement.
+
+The module is wired into the runtime. ``HealpixData`` uses its evidence type
+and calls :func:`require_native_materialization` from
+``validate_polarization_materialization``, which ``HealpixData.replace``,
+``SkyModel.replace`` and ``prepare_sky_model`` run for every attached
+materialization. ``io/serialization.py`` routes ``to_pyradiosky``,
+``save_skyh5`` and ``load_skyh5`` through its export, staged save/load and
+import whenever a payload carries a materialization or a file carries the
+native attribute.
+"""
 
 import hashlib
 import importlib
