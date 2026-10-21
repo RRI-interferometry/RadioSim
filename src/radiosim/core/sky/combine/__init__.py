@@ -16,7 +16,7 @@ callers; they are not part of the package's top-level public surface.
 
 from __future__ import annotations
 
-from .concat import concat_point_sources
+from .concat import PointSpectrumConcatError, concat_point_sources
 from .disjointness import (
     MixedModelPolicy,
     check_physical_disjointness,
@@ -37,6 +37,7 @@ from .regrid import regrid_healpix_model
 __all__ = [
     "CombineHealpixData",
     "MixedModelPolicy",
+    "PointSpectrumConcatError",
     "PrepareSkyOptions",
     "_combine_models",
     "check_physical_disjointness",

@@ -10,6 +10,7 @@ import numpy as np
 
 from ..containers import empty_source_arrays
 from ..containers.constants import BrightnessConversion
+from ..containers.point import PointSpectrum
 from ..containers.spectral import per_source_reference_frequencies
 from ..operations.operations import materialize_point_sources_model
 from ..support.precision import get_sky_storage_dtype, resolve_combine_precision
@@ -21,6 +22,87 @@ if TYPE_CHECKING:
     from ..containers.point import PointSourceData
 
 logger = logging.getLogger(__name__)
+
+
+class PointSpectrumConcatError(ValueError):
+    """Point models cannot be concatenated without dropping or inventing spectra.
+
+    Raised when some inputs carry a per-channel :class:`PointSpectrum` and
+    others do not, when their channel axes differ, or when they disagree on
+    which per-channel Stokes tables (Q/U pair, V) are present.
+    """
+
+
+def _model_label(index: int, model: SkyModel) -> str:
+    return f"#{index} {model.model_name!r}" if model.model_name else f"#{index}"
+
+
+def _concat_point_spectra(models: list[SkyModel]) -> PointSpectrum | None:
+    """Concatenate per-channel spectra along the source axis, exactly.
+
+    Returns ``None`` when no model carries a spectrum, so spectrum-free inputs
+    are unaffected. Otherwise every model must carry one on an identical
+    channel axis with the same Stokes tables; anything else raises
+    :class:`PointSpectrumConcatError` rather than fabricating a per-channel
+    table for the models without one or dropping the tables that exist.
+    """
+    entries = [
+        (_model_label(i, m), m.point.spectrum)
+        for i, m in enumerate(models)
+        if m.point is not None
+    ]
+    with_spec = [label for label, spec in entries if spec is not None]
+    if not with_spec:
+        return None
+    without_spec = [label for label, spec in entries if spec is None]
+    if without_spec:
+        raise PointSpectrumConcatError(
+            "Cannot concatenate point models when only some carry a per-channel "
+            f"PointSpectrum (with: {', '.join(with_spec)}; without: "
+            f"{', '.join(without_spec)}). Concatenating would either drop the "
+            "per-channel tables or invent them for the other models. Give every "
+            "model a spectrum on the same channel axis, or remove the spectra "
+            "explicitly before combining."
+        )
+
+    spectra = [spec for _, spec in entries if spec is not None]
+    labels = [label for label, _ in entries]
+    reference = spectra[0].frequencies
+    for label, spec in zip(labels[1:], spectra[1:], strict=True):
+        if not np.array_equal(spec.frequencies, reference):
+            raise PointSpectrumConcatError(
+                "Cannot concatenate point spectra on different channel axes: "
+                f"{labels[0]} has {reference.size} channels "
+                f"[{reference[0]:.6g}..{reference[-1]:.6g}] Hz, {label} has "
+                f"{spec.frequencies.size} channels "
+                f"[{spec.frequencies[0]:.6g}..{spec.frequencies[-1]:.6g}] Hz. "
+                "Resample the spectra onto one identical channel axis first."
+            )
+
+    def _stack(name: str) -> np.ndarray | None:
+        tables = [getattr(spec, name) for spec in spectra]
+        if all(table is None for table in tables):
+            return None
+        if any(table is None for table in tables):
+            present = [
+                lab for lab, t in zip(labels, tables, strict=True) if t is not None
+            ]
+            absent = [lab for lab, t in zip(labels, tables, strict=True) if t is None]
+            pair = "stokes_q/stokes_u" if name in ("stokes_q", "stokes_u") else name
+            raise PointSpectrumConcatError(
+                f"Cannot concatenate point spectra that disagree on per-channel "
+                f"{pair} (present: {', '.join(present)}; absent: "
+                f"{', '.join(absent)}). Give every spectrum the same Stokes tables."
+            )
+        return np.concatenate(tables, axis=1)
+
+    return PointSpectrum(
+        flux=np.concatenate([spec.flux for spec in spectra], axis=1),
+        frequencies=reference,
+        stokes_q=_stack("stokes_q"),
+        stokes_u=_stack("stokes_u"),
+        stokes_v=_stack("stokes_v"),
+    )
 
 
 def _metadata_field(
@@ -225,9 +307,17 @@ def concat_point_sources(
         ``spectral_index``, ``stokes_q``, ``stokes_u``, ``stokes_v``,
         ``ref_freq``, ``rotation_measure``, ``major_arcsec``,
         ``minor_arcsec``, ``pa_deg``, ``spectral_coeffs``, ``source_name``,
-        ``source_id``, ``extra_columns``, and ``reference_frequency``.
-        Array values are ``np.ndarray``; optional fields are ``None`` when no
-        model contributes data.  An empty-model result has zero-length arrays.
+        ``source_id``, ``extra_columns``, ``spectrum``, and
+        ``reference_frequency``. Array values are ``np.ndarray``; optional
+        fields are ``None`` when no model contributes data.  An empty-model
+        result has zero-length arrays. ``spectrum`` is the source-axis
+        concatenation of every input's :class:`PointSpectrum`, unchanged.
+
+    Raises
+    ------
+    PointSpectrumConcatError
+        If only some inputs carry a per-channel spectrum, or the spectra
+        differ in channel axis or in which Stokes tables they hold.
     """
     precision = resolve_combine_precision(precision, models)
     src_dt = get_sky_storage_dtype(precision, "source_positions")
@@ -262,8 +352,12 @@ def concat_point_sources(
             "source_name": None,
             "source_id": None,
             "extra_columns": {},
+            "spectrum": None,
             "reference_frequency": None,
         }
+
+    # Checked before any concatenation so an incompatible mix fails fast.
+    spectrum = _concat_point_spectra(populated)
 
     # --- Required arrays (cast to precision dtypes) ---
     ra = np.concatenate(
@@ -381,5 +475,6 @@ def concat_point_sources(
         "source_name": _concat_string_metadata(populated, "source_name"),
         "source_id": _concat_object_metadata(populated, "source_id"),
         "extra_columns": _concat_extra_columns(populated),
+        "spectrum": spectrum,
         "reference_frequency": ref_freq_val,
     }

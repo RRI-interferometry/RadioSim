@@ -121,6 +121,14 @@ Fixed
   file's NEST ``hpx_inds`` instead of reordering it to RING, and a ``region``
   on such a load selects NEST pixels. A NEST model therefore round-trips
   through skyh5 with its values, ``hpx_inds`` and ordering unchanged.
+- Combining point models (``prepare_sky_model`` / ``_combine_models`` with
+  ``point_sources`` output, and the point pile of a hybrid model) no longer
+  drops per-channel ``PointSpectrum`` tables. ``concat_point_sources``
+  concatenates them exactly when every input carries one on an identical
+  channel axis with the same Stokes tables; any other mix (only some inputs
+  with a spectrum, different channel axes, or different Q/U or V tables) now
+  raises ``PointSpectrumConcatError`` (a ``ValueError``) instead of silently
+  falling back to the power law. Inputs without spectra are unaffected.
 
 Notes
 ^^^^^
