@@ -241,8 +241,8 @@ Notes
   reviewed per-fixture budget. Tier 2 reports the truncation deficit against
   the complete frozen-frame direct oracle, gated on strict monotone decrease
   across a quarter and a half of ``lmax`` with a quarter-to-full factor of at
-  least two, and discloses it in the result's provenance record. The deficit is
-  never called agreement: the forward product reconstructs the band-limited
+  least two, and discloses it on the live result as ``result.solver.direct_gate``
+  (it is not hashed or persisted). The deficit is never called agreement: the forward product reconstructs the band-limited
   transfer kernel, so for a delta sky it is exactly ``S*K_L(n_s)`` and the
   residual is a property of the method.
 

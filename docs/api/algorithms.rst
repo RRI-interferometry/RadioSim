@@ -143,8 +143,10 @@ property of the method rather than a defect; for a delta sky it is exactly
 the deficit at a quarter and a half of its ``lmax`` -- as exact block-table
 projections of the retained vectors, never re-transforms -- and requires strict
 monotone decrease with a quarter-to-full factor of at least two. The measured
-deficit enters the result's provenance record, so no consumer can read an m-mode
-result without it.
+deficit is retained on the live result only, as ``result.solver.direct_gate``:
+the stored solver snapshot omits the gate record, so it is neither part of
+``scientific_sha256`` nor written to any result file, and a deserialized m-mode
+result refuses ``direct_gate`` with ``InvalidResultError``.
 
 Because tier 2 gates on convergence rather than equality, an acceptance fixture
 must sit in the convergent regime. The governing conditions are geometric: every
