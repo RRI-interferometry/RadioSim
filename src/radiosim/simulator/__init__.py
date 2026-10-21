@@ -22,6 +22,10 @@ Current Implementations
       ``host_harmonics_backend_native_dense_v1`` splits host-side harmonics from
       backend-native dense work and is **not** an accelerator claim. A
       polarized capability is not a speed claim
+    - The production run computes on NumPy for every backend and only wraps
+      its finished cube with the selected backend
+    - Public scope: point-source skies with scalar beams; a HEALPix-bearing
+      sky and ``beams.squint`` are refused at ``run()``
 
 Registry
 --------
