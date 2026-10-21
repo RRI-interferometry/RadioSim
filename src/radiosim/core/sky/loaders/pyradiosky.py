@@ -326,8 +326,12 @@ def load_pyradiosky_file(
     spectrum = None
     if point_spectrum is not None:
         spectrum = point_spectrum.masked_sources(flux_valid)
-        if region is not None and n < len(spectrum.flux):
-            region_on_flux = region.contains(ra_arr[flux_valid], dec_arr[flux_valid])
+        if region is not None:
+            # Same mask apply_point_region_filter used on the scalar columns;
+            # spectrum.flux is (n_freq, n_sources), so never compare its length.
+            region_on_flux = np.asarray(
+                region.contains(ra_arr[flux_valid], dec_arr[flux_valid]), dtype=bool
+            )
             spectrum = spectrum.masked_sources(region_on_flux)
 
     sky_model = SkyModel(

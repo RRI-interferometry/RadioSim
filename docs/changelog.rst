@@ -105,6 +105,15 @@ Added
     and a one-block minimum that a smaller budget is rejected against before
     allocation.
 
+Fixed
+^^^^^
+
+- ``load_pyradiosky_file`` with a ``region`` now masks a point file's
+  per-channel spectrum (``spectral_type="full"`` or ``"subband"``) exactly like
+  its scalar columns. The region branch compared the filtered source count with
+  the channel count, so a region that kept at least as many sources as there
+  are channels raised ``spectrum has X sources, expected Y``.
+
 Notes
 ^^^^^
 
