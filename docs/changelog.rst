@@ -122,6 +122,13 @@ Changed
   ``brightness_conversion`` target. YAML runs are unchanged: they still take
   ``sky_model.brightness_conversion`` (default ``planck``) for every source,
   so set it to ``rayleigh-jeans`` for a sky containing a diffuse model.
+- ``realistic_foreground_sky`` defaults are now self-consistent. The default
+  ``bright_catalog_flux_min_jy`` (``DEFAULT_BRIGHT_CATALOG_FLUX_MIN_JY``, also
+  the YAML default) rises from 2.0 to 3.3 Jy: the default ``haslam`` template's
+  2 Jy subtraction cut at 408 MHz scales (alpha = -0.7) to 3.294 Jy at the
+  default ``gleam`` catalog's 200 MHz, so the old defaults failed the recipe's
+  own threshold-chain check. The recipe's ``brightness_conversion`` default
+  is now ``rayleigh-jeans``, matching its diffuse templates.
 
 Fixed
 ^^^^^
@@ -147,6 +154,16 @@ Fixed
   with a spectrum, different channel axes, or different Q/U or V tables) now
   raises ``PointSpectrumConcatError`` (a ``ValueError``) instead of silently
   falling back to the power law. Inputs without spectra are unaffected.
+- ``realistic_foreground_sky`` options now either work or fail with a clear
+  message: ``diffuse="pysm3"`` no longer raises ``TypeError`` on
+  ``include_cmb`` (it is forwarded only to loaders that accept it, and
+  ``include_cmb=True`` with PySM3 points to the ``c1`` component); a
+  confusion layer whose ``confusion_dn_ds`` preset is calibrated at a
+  different frequency than the bright catalog is rejected by the recipe with
+  the two frequencies named, and an unknown preset is rejected before any
+  loading; a list passed as ``bright_catalogs`` is rejected (exactly one
+  catalog is loaded). The docstring no longer promises GSM2016: of the
+  registered diffuse models only Haslam declares its source subtraction.
 
 Notes
 ^^^^^

@@ -5,8 +5,10 @@ The flagship recipe is :func:`realistic_foreground_sky`, which builds the
 canonical three-layer low-frequency foreground described in the RadioSim
 realistic-foreground research summary §8 (Jelić 2008 / SKA-Low 2025 style):
 
-- a source-subtracted diffuse template (typically GSM2016 or Haslam);
-- one or more bright point-source catalogs above a chosen flux threshold;
+- a source-subtracted diffuse template (of the registered diffuse models only
+  Haslam declares its source subtraction; any other template needs an explicit
+  ``provenance`` override through ``diffuse_kwargs``);
+- one bright point-source catalog above a chosen flux threshold;
 - a Poisson realisation of the sub-threshold confusion background filling
   the gap between the catalog's completeness limit and the diffuse-map
   subtraction threshold.
@@ -18,7 +20,9 @@ double-counting and the combined sky carries a coherent monopole.
 
 from __future__ import annotations
 
+import inspect
 import logging
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -33,6 +37,7 @@ from ..containers.constants import (
 from ..containers.model import SkyFormat, SkyModel
 from ..loaders.synthetic import load_poisson_confusion
 from ..registry import loader_registry
+from ..support.dnds import resolve_dn_ds
 from ..support.healpix_geometry import scale_flux_power_law
 
 if TYPE_CHECKING:
@@ -60,8 +65,6 @@ def _load_bright_catalog(
     and injects only the kwargs it accepts; user-supplied
     ``extra_kwargs`` always take precedence.
     """
-    import inspect
-
     resolved = loader_registry.resolve_callable(name)
     accepts: set[str]
     try:
@@ -124,8 +127,18 @@ def _load_diffuse(
         "frequencies": np.asarray(frequencies, dtype=np.float64),
         "brightness_conversion": brightness_conversion,
         "precision": precision,
-        "include_cmb": include_cmb,
     }
+    # Only the pygdsm loader has an ``include_cmb`` switch; PySM3 adds the CMB
+    # as a component instead.
+    if "include_cmb" in inspect.signature(loader.definition.loader).parameters:
+        kwargs["include_cmb"] = include_cmb
+    elif include_cmb:
+        raise ValueError(
+            f"Diffuse loader '{name}' has no include_cmb option. For 'pysm3', "
+            "add the CMB as a component instead, e.g. "
+            "diffuse_kwargs={'components': ['s1', 'c1']}, and leave "
+            "include_cmb=False."
+        )
     if region is not None:
         kwargs["region"] = region
     if extra_kwargs:
@@ -136,8 +149,6 @@ def _load_diffuse(
 def _apply_recipe_coverage(
     sky: SkyModel,
     region: SkyRegion | None,
-    *,
-    nside: int | None = None,
 ) -> SkyModel:
     """Normalize recipe components to explicit full/partial sky coverage."""
     if region is None:
@@ -153,8 +164,6 @@ def _apply_recipe_coverage(
         )
     elif sky.provenance.is_full_sky:
         coverage_footprint = region.footprint()
-    elif sky.healpix is not None and nside is not None:
-        coverage_footprint = None
 
     coverage_fraction = (
         coverage_footprint.coverage_fraction if coverage_footprint is not None else None
@@ -192,9 +201,11 @@ def _require_scientific_diffuse_ready(
         raise ValueError(
             "realistic_foreground_sky only accepts pre-subtracted diffuse "
             f"templates in scientific mode. Diffuse '{diffuse_name}' declares "
-            f"source_subtraction={status.value!r}. Use a scientifically "
-            "prepared template such as 'haslam', or compose the layers "
-            "manually outside this recipe."
+            f"source_subtraction={status.value!r}. Of the registered diffuse "
+            "models only 'haslam' declares its source subtraction; for another "
+            "template pass diffuse_kwargs={'provenance': SkyProvenance(...)} "
+            "declaring how it was subtracted, or compose the layers manually "
+            "outside this recipe."
         )
 
 
@@ -319,7 +330,7 @@ def realistic_foreground_sky(
     region: SkyRegion | None = None,
     include_cmb: bool = False,
     seed: int | None = None,
-    brightness_conversion: str = "planck",
+    brightness_conversion: str = "rayleigh-jeans",
     precision: PrecisionConfig,
     mixed_model_policy: MixedModelPolicy = "error",
     memmap_path: str | None = None,
@@ -336,18 +347,26 @@ def realistic_foreground_sky(
     Parameters
     ----------
     diffuse
-        Registered diffuse loader name (``"gsm2016"``, ``"gsm2008"``,
-        ``"haslam"``, ``"lfsm"``, ``"pysm3"`` …).
+        Registered diffuse loader name. The template must declare
+        ``source_subtraction`` ``ABOVE_THRESHOLD`` (or ``ALL`` when the
+        confusion layer is enabled). Of the registered models only
+        ``"haslam"`` does so out of the box; ``"gsm2016"``, ``"gsm2008"``,
+        ``"lfsm"`` and ``"pysm3"`` are rejected unless ``diffuse_kwargs``
+        carries an explicit ``provenance`` that declares their subtraction.
     diffuse_kwargs
         Extra keyword arguments forwarded to the diffuse loader.
     bright_catalogs
-        Registered point-catalog loader name.  The catalog is loaded at
-        ``flux_limit = bright_catalog_flux_min_jy``.
+        One registered point-catalog loader name (despite the plural, exactly
+        one catalog is loaded; several overlapping catalogs would need
+        cross-match deduplication this recipe does not do). The catalog is
+        loaded at ``flux_limit = bright_catalog_flux_min_jy``.
     bright_catalog_kwargs
-        Extra keyword arguments forwarded to *every* bright-catalog loader.
+        Extra keyword arguments forwarded to the bright-catalog loader.
     bright_catalog_flux_min_jy
-        Flux floor (Jy) for the bright catalog(s) at their native reference
-        frequencies.
+        Flux floor (Jy) for the bright catalog at its native reference
+        frequency. Must be at least the diffuse subtraction threshold scaled
+        to that frequency; the default (3.3 Jy) satisfies this for the default
+        ``haslam`` + ``gleam`` pair.
     confusion_flux_range_jy
         Flux band (Jy) over which :func:`load_poisson_confusion` fills the
         sub-threshold population at the catalog's reference frequency.
@@ -359,7 +378,11 @@ def realistic_foreground_sky(
         ``source_subtraction=ALL`` declared); observational diffuse maps
         such as Haslam are rejected in this mode.
     confusion_dn_ds
-        Validated dN/dS preset for the Poisson layer.
+        Validated dN/dS preset for the Poisson layer. The layer is drawn at the
+        bright catalog's reference frequency, which must equal the preset's
+        calibration frequency (``franzen2019_gleam_154mhz`` is 154 MHz; the
+        other presets are 150 MHz), so e.g. the 200 MHz ``gleam`` catalog
+        cannot be paired with any shipped preset.
     confusion_spectral_index_dist
         ``(mean, σ)`` for per-source spectral-index draw in the Poisson layer.
     frequencies
@@ -370,8 +393,14 @@ def realistic_foreground_sky(
         Optional sky region restricting every loader.
     include_cmb
         If True, the diffuse loader is asked to include the CMB directly.
+        Only the pygdsm models accept it; for ``"pysm3"`` add a ``"c1"``
+        component through ``diffuse_kwargs`` instead.
     seed
         RNG seed forwarded to the Poisson loader.
+    brightness_conversion
+        Temperature convention of the combined map. Defaults to
+        ``"rayleigh-jeans"``, the convention every registered diffuse model's
+        kelvins carry.
     mixed_model_policy
         Forwarded to :func:`prepare_sky_model`.  Defaults to ``"error"`` —
         this recipe is constructed to be disjoint and the checker should
@@ -392,6 +421,21 @@ def realistic_foreground_sky(
     freqs = np.asarray(frequencies, dtype=np.float64)
     if freqs.size == 0:
         raise ValueError("frequencies must be non-empty.")
+    if not isinstance(bright_catalogs, str):
+        names = (
+            list(bright_catalogs)
+            if isinstance(bright_catalogs, Sequence)
+            else [bright_catalogs]
+        )
+        raise ValueError(
+            "realistic_foreground_sky loads exactly one bright catalog; "
+            f"bright_catalogs must be a single loader name, got {names!r}. "
+            "Overlapping catalogs would double-count shared sources."
+        )
+    # Validate the preset before any (possibly network) loading.
+    confusion_model = (
+        resolve_dn_ds(confusion_dn_ds) if confusion_flux_range_jy is not None else None
+    )
 
     # --- 1) Diffuse layer ---
     diffuse_sky = _load_diffuse(
@@ -404,7 +448,7 @@ def realistic_foreground_sky(
         precision=precision,
         extra_kwargs=diffuse_kwargs,
     )
-    diffuse_sky = _apply_recipe_coverage(diffuse_sky, region, nside=nside)
+    diffuse_sky = _apply_recipe_coverage(diffuse_sky, region)
     _require_scientific_diffuse_ready(
         diffuse_sky,
         diffuse_name=diffuse,
@@ -422,7 +466,7 @@ def realistic_foreground_sky(
         brightness_conversion=brightness_conversion,
         extra_kwargs=bright_catalog_kwargs,
     )
-    cat_sky = _apply_recipe_coverage(cat_sky, region, nside=nside)
+    cat_sky = _apply_recipe_coverage(cat_sky, region)
     catalog_skies.append(cat_sky)
     nu = cat_sky.provenance.flux_completeness_freq_hz or cat_sky.reference_frequency
     if nu is None or nu <= 0:
@@ -439,10 +483,23 @@ def realistic_foreground_sky(
 
     # --- 4) Poisson confusion layer ---
     confusion_skies: list[SkyModel] = []
-    if confusion_flux_range_jy is not None:
-        # Use the first catalog's reference frequency as the confusion
-        # reference — simplest and most physically meaningful choice.
+    if confusion_flux_range_jy is not None and confusion_model is not None:
+        # The confusion band is defined at the catalog's reference frequency,
+        # and load_poisson_confusion only evaluates a dN/dS at its own
+        # calibration frequency, so the two must coincide.
         conf_freq = catalog_freqs[0]
+        if not np.isclose(
+            conf_freq, confusion_model.reference_frequency_hz, rtol=0.0, atol=1.0
+        ):
+            raise ValueError(
+                "confusion_flux_range_jy is defined at the bright catalog's "
+                f"{conf_freq / 1e6:.3f} MHz reference frequency, but "
+                f"confusion_dn_ds={confusion_model.name!r} is calibrated at "
+                f"{confusion_model.reference_frequency_hz / 1e6:.3f} MHz. Pick a "
+                "dN/dS preset calibrated at the catalog frequency, or a catalog "
+                "whose reference frequency matches the preset (e.g. 'tgss' at "
+                "150 MHz with 'intema2017_tgss_150mhz')."
+            )
         conf_sky = load_poisson_confusion(
             flux_range_jy=tuple(confusion_flux_range_jy),
             reference_frequency=conf_freq,
@@ -454,7 +511,7 @@ def realistic_foreground_sky(
             brightness_conversion=brightness_conversion,
             precision=precision,
         )
-        conf_sky = _apply_recipe_coverage(conf_sky, region, nside=nside)
+        conf_sky = _apply_recipe_coverage(conf_sky, region)
         if conf_sky.n_point_sources > 0:
             confusion_skies.append(conf_sky)
         else:

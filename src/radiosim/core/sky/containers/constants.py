@@ -65,10 +65,13 @@ H_PLANCK = 6.62607015e-34  # Planck constant (J·s)
 SYNCHROTRON_SPECTRAL_INDEX = -0.7
 
 #: Default flux floor (Jy) for the bright point-source catalog layer of
-#: ``realistic_foreground_sky``. This is a low-frequency foreground recipe
-#: convention, not a measured constant; override it per array and band as
-#: needed.
-DEFAULT_BRIGHT_CATALOG_FLUX_MIN_JY = 2.0
+#: ``realistic_foreground_sky``. It is chosen so the recipe's own defaults
+#: satisfy its threshold chain: the default ``haslam`` template has sources
+#: above 2 Jy at 408 MHz removed, which scales with
+#: ``SYNCHROTRON_SPECTRAL_INDEX`` to 3.294 Jy at the default ``gleam``
+#: catalog's 200 MHz, so the floor must be at least that. Override it per
+#: array, band, template and catalog as needed.
+DEFAULT_BRIGHT_CATALOG_FLUX_MIN_JY = 3.3
 
 #: Default ``(mean, sigma)`` for per-source spectral-index draws in the Poisson
 #: sub-threshold confusion layer. The steeper mean reflects the conventional

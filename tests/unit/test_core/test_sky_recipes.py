@@ -304,3 +304,166 @@ class TestBrightCatalogFluxFloorDispatch:
 
         assert result is not None
         assert seen["min_flux_jy"] == pytest.approx(4.0)
+
+
+@pytest.fixture
+def fake_pysm3(monkeypatch):
+    """Install a minimal in-memory pysm3 so the recipe's PySM3 path stays local."""
+    import sys
+    import types
+
+    units = types.ModuleType("pysm3.units")
+    units.Hz = 1.0
+    units.K_RJ = object()
+    units.cmb_equivalencies = lambda _freq: []
+
+    class _Emission:
+        def __init__(self, data):
+            self._data = data
+
+        def to(self, *_args, **_kwargs):
+            return self._data
+
+    class _Sky:
+        def __init__(self, nside, preset_strings):
+            self._npix = hp.nside2npix(nside)
+
+        def get_emission(self, _freq):
+            return _Emission(np.full((3, self._npix), 10.0))
+
+    pysm3 = types.ModuleType("pysm3")
+    pysm3.Sky = _Sky
+    pysm3.units = units
+    monkeypatch.setitem(sys.modules, "pysm3", pysm3)
+    monkeypatch.setitem(sys.modules, "pysm3.units", units)
+
+
+def _smooth_template_provenance():
+    from radiosim.core.sky import SkyProvenance, SourceSubtractionStatus
+
+    return SkyProvenance(
+        monopole_convention=MonopoleConvention.ABSOLUTE_NO_CMB,
+        sky_coverage=SkyCoverage.FULL_SKY,
+        source_subtraction=SourceSubtractionStatus.ALL,
+    )
+
+
+class TestRecipeDefaultsAndOptions:
+    def test_default_floor_covers_default_haslam_cut_at_default_gleam_frequency(self):
+        """Pure threshold arithmetic from registry metadata; no loading."""
+        from radiosim.core.sky.registry.catalogs import (
+            DIFFUSE_MODELS,
+            VIZIER_POINT_CATALOGS,
+        )
+        from radiosim.core.sky.support.healpix_geometry import scale_flux_power_law
+
+        haslam = DIFFUSE_MODELS["haslam"]
+        scaled = scale_flux_power_law(
+            haslam.source_subtracted_above_jy,
+            haslam.source_subtraction_freq_hz,
+            VIZIER_POINT_CATALOGS["gleam_egc"].freq_mhz * 1e6,
+        )
+        assert scaled == pytest.approx(3.2944, abs=1e-4)
+        assert scaled <= DEFAULT_BRIGHT_CATALOG_FLUX_MIN_JY
+
+    def test_default_floor_passes_threshold_chain_at_200_mhz(
+        self, precision, fake_pygdsm
+    ):
+        sky = realistic_foreground_sky(
+            bright_catalogs="test_sources",
+            bright_catalog_kwargs=_catalog_kwargs(reference_frequency=200e6),
+            frequencies=np.array([150e6]),
+            nside=16,
+            precision=precision,
+        )
+        assert sky.healpix is not None
+        assert sky.brightness_conversion.value == "rayleigh-jeans"
+
+    def test_pysm3_does_not_receive_include_cmb(
+        self, precision, fake_pysm3, monkeypatch
+    ):
+        # Without a declared subtraction PySM3 now reaches the readiness check
+        # (previously: TypeError on include_cmb).
+        with pytest.raises(ValueError, match="only accepts pre-subtracted diffuse"):
+            realistic_foreground_sky(
+                diffuse="pysm3",
+                bright_catalogs="test_sources",
+                bright_catalog_kwargs=_catalog_kwargs(),
+                frequencies=np.array([150e6]),
+                nside=16,
+                precision=precision,
+            )
+
+    def test_pysm3_with_declared_provenance_builds(self, precision, fake_pysm3):
+        sky = realistic_foreground_sky(
+            diffuse="pysm3",
+            diffuse_kwargs={"provenance": _smooth_template_provenance()},
+            bright_catalogs="test_sources",
+            bright_catalog_kwargs=_catalog_kwargs(),
+            frequencies=np.array([150e6]),
+            nside=16,
+            precision=precision,
+        )
+        assert sky.healpix is not None
+
+    def test_pysm3_include_cmb_rejected_with_component_hint(
+        self, precision, fake_pysm3
+    ):
+        with pytest.raises(ValueError, match="'c1'"):
+            realistic_foreground_sky(
+                diffuse="pysm3",
+                bright_catalogs="test_sources",
+                bright_catalog_kwargs=_catalog_kwargs(),
+                frequencies=np.array([150e6]),
+                nside=16,
+                include_cmb=True,
+                precision=precision,
+            )
+
+    def test_multiple_bright_catalogs_rejected(self, precision):
+        with pytest.raises(ValueError, match="exactly one bright catalog"):
+            realistic_foreground_sky(
+                bright_catalogs=["gleam", "nvss"],
+                frequencies=np.array([150e6]),
+                precision=precision,
+            )
+
+    def test_unknown_confusion_preset_rejected_before_loading(self, precision):
+        # No fake loaders installed: the preset must fail before any load.
+        with pytest.raises(KeyError, match="no_such_preset"):
+            realistic_foreground_sky(
+                confusion_flux_range_jy=(0.1, 3.3),
+                confusion_dn_ds="no_such_preset",
+                frequencies=np.array([150e6]),
+                precision=precision,
+            )
+
+    def test_confusion_preset_frequency_mismatch_rejected(self, precision, fake_pygdsm):
+        with pytest.raises(ValueError, match="calibrated at 154.000 MHz"):
+            realistic_foreground_sky(
+                diffuse="haslam",
+                diffuse_kwargs={"provenance": _smooth_template_provenance()},
+                bright_catalogs="test_sources",
+                bright_catalog_kwargs=_catalog_kwargs(reference_frequency=200e6),
+                confusion_flux_range_jy=(1.0, 3.3),
+                frequencies=np.array([150e6]),
+                nside=16,
+                precision=precision,
+            )
+
+    def test_confusion_at_matching_preset_frequency_builds(
+        self, precision, fake_pygdsm
+    ):
+        sky = realistic_foreground_sky(
+            diffuse="haslam",
+            diffuse_kwargs={"provenance": _smooth_template_provenance()},
+            bright_catalogs="test_sources",
+            bright_catalog_kwargs=_catalog_kwargs(reference_frequency=154e6),
+            confusion_flux_range_jy=(1.0, 3.3),
+            frequencies=np.array([150e6]),
+            nside=16,
+            region=SkyRegion.cone(180.0, -30.0, 10.0),
+            seed=1,
+            precision=precision,
+        )
+        assert sky.healpix is not None
