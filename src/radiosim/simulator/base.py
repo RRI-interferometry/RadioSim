@@ -1,8 +1,8 @@
 """Abstract base class for visibility simulators.
 
 This module defines the interface that all visibility simulators must implement,
-allowing for different algorithms (direct RIME, FFT-based, matrix-based) to be
-swapped without changing the user-facing API.
+allowing for different algorithms (direct RIME, m-mode harmonic, and any future
+FFT- or matrix-based one) to be swapped without changing the user-facing API.
 
 The design follows the Strategy pattern, enabling runtime selection of simulation
 algorithms based on problem characteristics (source count, array density, etc.).
@@ -128,8 +128,10 @@ class VisibilitySimulator(ABC):
 
     Current Implementations:
         - RIMESimulator: Direct RIME summation, O(N_src × N_bl × N_freq), accurate
+        - MModeSimulator: SCI-004 m-mode full-sidereal harmonic forward model,
+          point-source skies with scalar beams
 
-    It is the only registered one. Other solver families -- an FFT/NUFFT
+    Those two are the registered ones. Other solver families -- an FFT/NUFFT
     solver, a matrix-based solver -- would be future registrations against this
     same interface; no release promises them and nothing here measures what
     they would cost.

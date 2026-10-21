@@ -163,11 +163,12 @@ class RIMESimulator(VisibilitySimulator):
         return "O(N_src × N_bl × N_freq)"
 
     #: Full polarization support.  Declared as a class attribute rather than a
-    #: property so the flag can be read from the class itself: SCI-004 M1 pins
+    #: property so the flag can be read from the class itself: SCI-004 pins
     #: ``RIMESimulator.supports_polarization is True`` beside
-    #: ``MModeSimulator.supports_polarization is False`` in one Tier 7
-    #: characterization assertion, and a property object would answer neither
-    #: (``docs/development/sci004_mmode_design.md`` Section 9).
+    #: ``MModeSimulator.supports_polarization`` (``False`` in M1, ``True`` since
+    #: accepted M2) in one Tier 7 characterization assertion, and a property
+    #: object would answer neither (``docs/development/sci004_mmode_design.md``
+    #: Section 9).
     supports_polarization = True
 
     @property
