@@ -6,7 +6,7 @@ NOTE: Never think about backward compatibility in the code when doing edits, or 
 
 ## Project Overview
 
-**RadioSim** is a Python package for simulating radio interferometer visibilities using the RIME (Radio Interferometer Measurement Equation) with full polarization support and multiple sky models. Version 0.4.0 (Beta), Python 3.11+. Both solvers route their array work through a selectable NumPy/JAX/Dask backend and one kernel is compiled under JAX, but no accelerator has ever been measured — see Implementation Status below.
+**RadioSim** is a Python package for simulating radio interferometer visibilities using the RIME (Radio Interferometer Measurement Equation) with full polarization support and multiple sky models. Version 0.4.0 (Beta), Python 3.11+. Two simulators are registered: the direct-sum `rime` solver, which routes its array work through a selectable NumPy/JAX/Dask backend with one kernel compiled under JAX, and the SCI-004 `mmode` solver, which computes on NumPy. No accelerator has ever been measured — see Implementation Status below.
 
 ## Implementation Status (read this first)
 
@@ -14,8 +14,9 @@ RadioSim is mid-build, but the Jones surface is no longer part of what is missin
 
 - **Jones terms**: every exported term implements real physics and declares `term_status: "implemented"`. There are no identity stubs left — Tier 7 deleted twenty-six classes that returned the 2×2 identity for every input rather than keeping them as scaffolding, and both evaluation contracts (`JonesTerm.compute_jones_batch`, `JonesBaselineTerm.compute_baseline_factor`) are `@abstractmethod`, so a class without physics cannot be constructed. The forward model reflects **K** (geometric phase, a per-baseline *function* `geometric_phase()`, not a class), **E** (the canonical `BeamSystem`, reached through a private solver-owned adapter), **C**/**H** (`ReceptorConfigJones` / `BasisTransformJones`, always in the chain; the default unrotated linear array has `C=P` and `H=I₂`), plus the nine terms a `jones:` config section enables — **G**, **B**, **Rc**, **Kd**, **X**, **D**, **P**, **T**, **Z** — and the two baseline-dependent Hadamard terms **M** and **Q**. Omitting `jones:` selects the empty optional-term inventory; it does not remove **E**, **C**, **H**, or **K**. SCI-006 intentionally changed polarized linear results relative to the pre-Tier-7 model; see `docs/migration_guide.md`. A `jones:` block whose resolved parameters would make its term exactly the identity is *rejected*, not silently accepted.
 - **Cross-validation**: Tier-1 evidence (published closed forms evaluated independently in the test body; astropy and pyuvdata 3.2.1 as independent references) is in the standard gate. Tier-2 evidence — a comparison against the `pyuvsim 1.4.0` simulator — lives in the optional `crossval` pixi environment, never gates, and is recorded in `output/crossvalidation/`. Never write a validation claim without naming the quantity and the tolerance, and never write "validated against pyuvsim" without citing that record.
-- **Backends**: `ArrayBackend` (NumPy/JAX/Dask), `get_backend()`, and `list_backends()` are complete, and **both** solvers — `core/visibility.py` and `core/visibility_healpix.py` — route their Jones chain, geometric phase, coherency construction, contraction, and accumulation through the backend. Accumulation is per-time block assembly (`backend.stack`), not per-cell `set_at`. Exactly one kernel is compiled: `core/contraction.py`'s baseline-batched per-`(time, frequency)` contraction, via `ArrayBackend.compile` (`jax.jit` on the JAX backend), and that module is the only `backend.compile` call site in `src/`. **GPU acceleration is still unrealized and unmeasured**: the time and frequency axes are host-side Python loops, astropy coordinate transforms / horizon masking / Planck conversion / pyuvdata beam interpolation are host-side by design, the standard gates use CPU-only JAX, and the isolated Linux GPU environment is readiness infrastructure rather than accepted evidence. Measured JAX-CPU is *slower* than NumPy on every benchmarked workload (records: `output/benchmarks/reference/`, methodology: `docs/user_guide/backends.rst`, register: `PERF-001`). Backend *correctness* parity is complete (Dask bit-identical to NumPy, JAX-CPU within `rtol=1e-12`); backend *performance* is a roadmap item. Never write a speed or GPU claim without citing a record file.
-- **`visibility.calculation_type`**: removed before v1.0. It validated `direct_sum` and `spherical_harmonic` and nothing read either value; `spherical_harmonic` was rejected during config validation and never reached the runtime. The solver strategy is selected by `execution.simulator`, whose accepted values are exactly the keys of the simulator registry (currently only `rime`). A document that still sets the removed key is rejected with guidance naming the replacement. A spherical-harmonic or m-mode solver is a future simulator registration, not a value on a removed field.
+- **Backends**: `ArrayBackend` (NumPy/JAX/Dask), `get_backend()`, and `list_backends()` are complete, and **both** direct-sum (`rime`) solvers — `core/visibility.py` and `core/visibility_healpix.py` — route their Jones chain, geometric phase, coherency construction, contraction, and accumulation through the backend. Accumulation is per-time block assembly (`backend.stack`), not per-cell `set_at`. Exactly one kernel is compiled: `core/contraction.py`'s baseline-batched per-`(time, frequency)` contraction, via `ArrayBackend.compile` (`jax.jit` on the JAX backend), and that module is the only `backend.compile` call site in `src/`. **GPU acceleration is still unrealized and unmeasured**: the time and frequency axes are host-side Python loops, astropy coordinate transforms / horizon masking / Planck conversion / pyuvdata beam interpolation are host-side by design, the standard gates use CPU-only JAX, and the isolated Linux GPU environment is readiness infrastructure rather than accepted evidence. Measured JAX-CPU is *slower* than NumPy on every benchmarked workload (records: `output/benchmarks/reference/`, methodology: `docs/user_guide/backends.rst`, register: `PERF-001`). Backend *correctness* parity is complete (Dask bit-identical to NumPy, JAX-CPU within `rtol=1e-12`); backend *performance* is a roadmap item. The `mmode` solver does not route through the selected backend at all: `core/mmode/solver.py` hard-codes `get_backend("numpy")` for its work and only wraps the finished receptor cube with `request.backend.asarray`. Never write a speed or GPU claim without citing a record file.
+- **`visibility.calculation_type`**: removed before v1.0. It validated `direct_sum` and `spherical_harmonic` and nothing read either value; `spherical_harmonic` was rejected during config validation and never reached the runtime. The solver strategy is selected by `execution.simulator`, whose accepted values are exactly the keys of the simulator registry (`rime` and `mmode`). A document that still sets the removed key is rejected with guidance naming the replacement. The m-mode solver arrived as exactly that kind of registration (`mmode`), not as a value on the removed field.
+- **m-mode solver (`SCI-004`)**: `execution.simulator: mmode` is registered and runs end to end. Phases M1 (scalar) and M2 (full Stokes) are accepted; M3 was rejected, and the `SCI-004` register row stays `ROADMAP`. The public scope is point-source skies with scalar beams: a HEALPix-bearing or hybrid sky and a non-scalar beam are refused by `UnsupportedConfigError` at `run()` (before solver work, but after config validation), not at config time. The non-scalar guard currently catches only `beams.squint`; it reads the full-efield subset literal from the resolved definition, which never carries it, so a `uvbeam_peak_common_v1` beam is not refused. `core/mmode/{frame,solver,time,transfer}.py` hash their own bytes into the frame certificate, so any edit to them (even a docstring) changes every m-mode `scientific_sha256`, and the SCI-004 C1 reconciliation record pins exact blobs of `core/mmode/solver.py` and `core/result.py`, so its validator refuses a HEAD that changes either. Edits there need a design grant under the SCI-004 correction process (`docs/development/sci004_mmode_design.md` §13.7, `docs/development/completion_ledger.md`).
 
 ## Development Commands
 
@@ -30,7 +31,7 @@ pixi run test -- tests/unit/test_core/test_sky_model.py::TestClassName::test_nam
 pixi run test -- -k "keyword"                        # Filter by keyword
 pixi run test -- -v --tb=short                       # Verbose with short tracebacks
 pixi run test -- -m "not slow"                       # Skip slow tests
-pixi run test -- -m gpu                              # GPU-only tests
+pixi run test -- -m gpu                              # GPU-only tests (currently selects none)
 pixi run test -- -m integration                      # Integration tests
 pixi run test -- --cov=radiosim --cov-report=html      # With coverage (target: 70%)
 
@@ -44,12 +45,14 @@ pixi run doctest                                     # Docstring doctests, scope
 pixi run radiosim --config config.yaml                 # Run simulation from YAML
 pixi run radiosim validate config.yaml                 # Validate config
 pixi run radiosim init                                 # Generate config template
-pixi run radiosim simulate --antenna-layout antenna_layout_examples/hera_5.txt --frequencies 100,150,200 --telescope-name HERA --default-diameter-m 14 --latitude -30.7 --longitude 21.4 --height 1073 --start-time 2025-01-01T00:00:00
+pixi run radiosim simulate --antenna-layout antenna_layout_examples/hera_5.txt --frequencies 100,150,200 --telescope-name HERA --default-diameter-m 14 --latitude -30.7 --longitude 21.4 --height 1073 --start-time 2025-01-01T00:00:00 --channel-widths-mhz 1,1,1
 ```
 
 Shorthand pixi tasks: `pixi run test`, `pixi run lint`, `pixi run fix`, `pixi run format`, `pixi run typecheck`, `pixi run doctest`.
 
 **Note**: Do NOT run `pixi run typecheck` unless explicitly asked — it is slow and not part of the standard workflow.
+
+**Note**: export `PYTHONNOUSERSITE=1` before running tests; `tests/unit/test_sci004_c1_capture_preflight.py` requires it.
 
 ## Architecture
 
@@ -57,7 +60,7 @@ Shorthand pixi tasks: `pixi run test`, `pixi run lint`, `pixi run fix`, `pixi ru
 ┌──────────────────────────────────────────────────────┐
 │  USER API LAYER: api/simulator.py (Simulator class)  │
 ├──────────────────────────────────────────────────────┤
-│  ALGORITHM LAYER: simulator/rime.py (RIMESimulator)  │
+│  ALGORITHM LAYER: simulator/ (rime, mmode)           │
 ├──────────────────────────────────────────────────────┤
 │  PHYSICS LAYER: core/* (RIME, Jones, sky models)     │
 ├──────────────────────────────────────────────────────┤
@@ -82,6 +85,17 @@ Source lives in `src/radiosim/`. Tests live in `tests/` under `unit/`, `integrat
 - **`baseline_resolution.py`** — Generates and selects canonical frozen baselines
 - **`observation.py`** — Observation context (time, location, pointing)
 - **`precision.py`** — `PrecisionConfig` with presets: `.standard()`, `.fast()`, `.precise()`, `.ultra()`
+- **`runtime_config.py`** — deeply immutable post-resolution runtime values (absolute paths, exact frequency samples, frozen precision)
+- **`time_grid.py`** — canonical UTC integration coordinates (`ObservationTimeGrid`)
+- **`phase_center.py`** — canonical phase-centre identity; fixed zenith drift is the only phase centre
+- **`instrument_adapters.py`** — owned runtime instrument state and the narrow solver adapters (`SolverInstrumentView`)
+- **`jones_terms.py`** — `resolve_jones_terms()`, run once in `Simulator.setup()`: the one frozen per-run Jones inventory (`ResolvedJonesTerms`)
+- **`hybrid.py`** — the sky-representation compatibility gate and the hybrid point + HEALPix component summation
+- **`solver_partition.py`** — deterministic time-axis worker partitioning for the direct-sum solvers
+- **`source_bucketing.py`** — private host-side source-axis bucketing for the compiled contraction
+- **`result.py`** — immutable `SimulationResult` models, the tagged solver-provenance record (`rime` / `mmode`), and the `scientific_sha256` / provenance fingerprints
+- **`mmode/`** — the SCI-004 m-mode forward model: `solver.py` (`solve_mmode`, frame certificate, two-tier truncation gate), `frame.py` (frozen CIRS frame and horizon census), `time.py` (exact-turn ERA grid), `harmonics.py`, `sky.py`, `transfer.py`, `types.py`. Governed by SCI-004 records; see Implementation Status
+- **`observability/`** — renderer-neutral observability planner (location + time + beam + sky → plan) behind `Simulator.plot_observability()`
 
 ### Sky Model (`core/sky/`)
 
@@ -156,8 +170,10 @@ To add a new Jones term: extend `JonesTerm` (or `JonesBaselineTerm`), implement 
 
 ### Simulator Layer (`simulator/`)
 
-- `base.py` — `VisibilitySimulator` ABC (Strategy pattern for swappable algorithms)
-- `rime.py` — `RIMESimulator`: direct RIME summation, O(N_src × N_bl × N_freq)
+- `base.py` — `VisibilitySimulator` ABC (Strategy pattern for swappable algorithms) and the whole-`SkyModel` strategy boundary: `Simulator.run()` builds one immutable `SkySolveRequest` (`Simulator.build_solve_request()`) and the selected strategy's `solve(request)` returns one `SkySolveOutcome`
+- `rime.py` — `RIMESimulator`: direct RIME summation, O(N_src × N_bl × N_freq); `solve()` wraps the point/HEALPix/hybrid direct-sum path
+- `mmode.py` — `MModeSimulator`: the SCI-004 m-mode full-sidereal harmonic forward model; `solve()` delegates to `core/mmode/solver.py::solve_mmode`
+- `__init__.py` — the simulator registry; the accepted values of `execution.simulator` equal its keys (`rime`, `mmode`)
 
 ### Backends (`backends/`)
 
@@ -172,7 +188,7 @@ To add a new Jones term: extend `JonesTerm` (or `JonesBaselineTerm`), implement 
 
 - `record.py` — `BenchmarkRecord` (complete or `BenchmarkRecordError`; no partial record), plus `RetracingRecord` and `MemoryScalingRecord`
 - `harness.py` — the timing discipline: setup vs steady state, compile time, `synchronize` before every clock stop, host transfer timed around `to_numpy` alone, `tracemalloc` peak in a separate untimed pass, correctness delta vs NumPy
-- Run with `pixi run bench` (marked `performance` + `slow`, never gates). Output: `output/benchmarks/<UTC timestamp>-<host tag>.json`, gitignored; the committed reference set is `output/benchmarks/reference/`
+- Run with `pixi run bench` (marked `performance` + `slow`, never gates). Output: `output/benchmarks/<UTC timestamp>-<host tag>.json`, gitignored; the committed reference set is `output/benchmarks/reference/`, with the `PERF-001` and `SCI-004` records in its `perf001/` and `sci004/` subdirectories
 
 ### I/O (`io/`)
 
@@ -202,7 +218,7 @@ There is no `io/writers.py`; each writer is its own module in the list above.
 
 ## Code Style
 
-- **Formatter**: Black (88 char line length)
+- **Formatter**: Ruff format (`pixi run format`; 88 char line length)
 - **Linter**: Ruff (E, W, F, I, B, C4, UP rules; E501 ignored)
 - **Type checker**: Pyright in strict mode, pinned `pyright ==1.1.408`, configured under `[tool.pyright]` in `pyproject.toml`. `pixi run typecheck` runs `python tools/check_pyright_baseline.py`, which fails only if the strict error total rises above the checked-in ceiling in `pyright-baseline.json`; `pixi run typecheck-report` prints the plain report and `pixi run typecheck-update` lowers the ceiling (it refuses to raise it). MyPy is not used anywhere in this repository
 - **Commits**: Conventional format (`feat:`, `fix:`, `refactor:`, `test:`, `chore:`). Never include co-authored-by lines.
