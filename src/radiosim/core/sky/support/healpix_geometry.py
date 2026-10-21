@@ -12,6 +12,9 @@ package:
   ``subtraction._gnomonic_patch_coords``.
 * :func:`ring_ordered_row` — the dense RING-ordered scatter of sparse
   values used by the pyradiosky / skyh5 HEALPix loaders (spec item B8).
+* :func:`pyradiosky_hpx_order` / :func:`ordering_from_hpx_order` — the
+  translation between ``HealpixData.ordering`` (``ring`` / ``nest``) and
+  pyradiosky's ``hpx_order`` vocabulary (``ring`` / ``nested``).
 """
 
 from __future__ import annotations
@@ -27,6 +30,36 @@ from .healpy import lazy_healpy as hp
 #: Preserved verbatim from ``subtraction._gnomonic_patch_coords`` so the
 #: extracted helper reproduces the original convention exactly.
 _GNOMONIC_COS_C_FLOOR: float = 1e-12
+
+#: ``HealpixData.ordering`` -> pyradiosky ``hpx_order``. pyradiosky (and the
+#: skyh5 header) spell NEST as ``"nested"`` and reject ``"nest"``.
+_PYRADIOSKY_HPX_ORDER: dict[str, str] = {"ring": "ring", "nest": "nested"}
+
+
+def pyradiosky_hpx_order(ordering: str) -> str:
+    """Return the pyradiosky ``hpx_order`` for a ``HealpixData.ordering``."""
+    try:
+        return _PYRADIOSKY_HPX_ORDER[ordering]
+    except KeyError:
+        raise ValueError(
+            f"HEALPix ordering must be 'ring' or 'nest', got {ordering!r}."
+        ) from None
+
+
+def ordering_from_hpx_order(hpx_order: str | None) -> str:
+    """Return the ``HealpixData.ordering`` for a pyradiosky ``hpx_order``.
+
+    ``None`` is RING, pyradiosky's own default for a missing value.
+    """
+    if hpx_order is None:
+        return "ring"
+    value = str(hpx_order).lower()
+    for ordering, spelled in _PYRADIOSKY_HPX_ORDER.items():
+        if value == spelled:
+            return ordering
+    raise ValueError(
+        f"pyradiosky hpx_order must be 'ring' or 'nested', got {hpx_order!r}."
+    )
 
 
 def scale_flux_power_law(

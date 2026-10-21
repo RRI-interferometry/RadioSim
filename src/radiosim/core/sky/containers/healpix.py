@@ -53,7 +53,9 @@ class HealpixData:
     conversion, combine point-binning, and subtract_bright_sources all thread
     ``nest=`` / ``order_in`` / ``order_out`` from this field.  Diffuse loaders
     (GSM, PySM, etc.) remain ring-native inputs and always emit
-    ``ordering='ring'``; FITS and programmatic builders accept ``ordering=``.
+    ``ordering='ring'``; FITS and programmatic builders accept ``ordering=``,
+    and pyradiosky / skyh5 point-of-entry loads keep the file's ``hpx_order``
+    (pyradiosky spells NEST ``'nested'``).
 
     Frequency-axis dtype policy
     ---------------------------

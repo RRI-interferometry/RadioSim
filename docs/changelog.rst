@@ -113,6 +113,14 @@ Fixed
   its scalar columns. The region branch compared the filtered source count with
   the channel count, so a region that kept at least as many sources as there
   are channels raised ``spectrum has X sources, expected Y``.
+- NEST-ordered HEALPix models now export: ``to_pyradiosky`` and ``save_skyh5``
+  passed ``hpx_order="nest"``, which pyradiosky rejects (it accepts only
+  ``"ring"`` and ``"nested"``), so every NEST ``HealpixData`` failed to
+  serialize. ``load_pyradiosky_file`` / ``load_skyh5`` now keep a
+  ``"nested"`` file's ordering and return a NEST ``HealpixData`` with the
+  file's NEST ``hpx_inds`` instead of reordering it to RING, and a ``region``
+  on such a load selects NEST pixels. A NEST model therefore round-trips
+  through skyh5 with its values, ``hpx_inds`` and ordering unchanged.
 
 Notes
 ^^^^^

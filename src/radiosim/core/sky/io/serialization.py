@@ -213,11 +213,13 @@ def to_pyradiosky(sky: SkyModel, representation: Any = None) -> Any:
 
         from astropy.coordinates import ICRS, Galactic
 
+        from ..support.healpix_geometry import pyradiosky_hpx_order
+
         frame = Galactic() if healpix.coordinate_frame == "galactic" else ICRS()
 
         return PyRadioSkyModel(
             nside=nside,
-            hpx_order=healpix.ordering,
+            hpx_order=pyradiosky_hpx_order(healpix.ordering),
             hpx_inds=(
                 healpix.hpx_inds if healpix.hpx_inds is not None else np.arange(npix)
             ),

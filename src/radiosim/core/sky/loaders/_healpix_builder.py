@@ -59,6 +59,7 @@ def _prepare_pixel_selection(
     hpx_inds: np.ndarray | None,
     region: SkyRegion | None,
     coordinate_frame: str,
+    nest: bool,
 ) -> tuple[np.ndarray | None, np.ndarray | slice, int]:
     full_npix = hp.nside2npix(nside)
     if hpx_inds is not None:
@@ -91,7 +92,7 @@ def _prepare_pixel_selection(
                 output_hpx_inds = None
         return output_hpx_inds, slice(None), input_npix
 
-    mask = region.healpix_mask(nside, coordinate_frame=coordinate_frame)
+    mask = region.healpix_mask(nside, coordinate_frame=coordinate_frame, nest=nest)
     mask = np.asarray(mask, dtype=bool)
     if len(mask) != full_npix:
         raise ValueError(
@@ -167,6 +168,7 @@ def build_healpix_from_stokes_cube(
         hpx_inds=hpx_inds,
         region=region,
         coordinate_frame=coordinate_frame,
+        nest=ordering == "nest",
     )
     input_npix = hp.nside2npix(nside) if hpx_inds is None else len(hpx_inds)
 

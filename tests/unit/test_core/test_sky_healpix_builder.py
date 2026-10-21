@@ -16,9 +16,12 @@ class MaskRegion:
     def __init__(self, mask: np.ndarray) -> None:
         self._mask = np.asarray(mask, dtype=bool)
 
-    def healpix_mask(self, nside: int, coordinate_frame: str = "icrs") -> np.ndarray:
+    def healpix_mask(
+        self, nside: int, coordinate_frame: str = "icrs", *, nest: bool = False
+    ) -> np.ndarray:
         assert nside == 1
         assert coordinate_frame in {"icrs", "galactic"}
+        assert not nest
         return self._mask
 
 

@@ -20,7 +20,7 @@ from ..containers.model import SkyModel
 from ..containers.point import PointSpectrum
 from ..registry import loader_registry
 from ..support.frequencies import validate_observation_frequencies
-from ..support.healpix_geometry import ordered_row
+from ..support.healpix_geometry import ordered_row, ordering_from_hpx_order
 from ..support.healpy import lazy_healpy as hp
 from ..support.point_builder import point_source_data_from_mapping
 from ..support.quantities import to_value
@@ -452,11 +452,9 @@ def _load_pyradiosky_healpix(
                 f"Expected ICRS or Galactic, got {psky_eval.frame!r}."
             )
 
-    # Check for nested ordering
-    is_nested = False
-    if hasattr(psky_eval, "hpx_order") and psky_eval.hpx_order is not None:
-        if psky_eval.hpx_order.lower() == "nested":
-            is_nested = True
+    # The file's own pixel ordering is kept: a NESTED file loads as a NEST
+    # HealpixData, so a save_skyh5/load_skyh5 round trip preserves ordering.
+    ordering = ordering_from_hpx_order(getattr(psky_eval, "hpx_order", None))
 
     # Check for sparse map (partial sky)
     hpx_inds = None
@@ -479,8 +477,6 @@ def _load_pyradiosky_healpix(
     pix = None
     if hpx_inds is not None:
         pix = np.array(hpx_inds, copy=True)
-        if is_nested:
-            pix = hp.nest2ring(nside, pix)
 
     npix = hp.nside2npix(nside)
     builder_hpx_inds = (
@@ -493,7 +489,8 @@ def _load_pyradiosky_healpix(
             builder_handles_scatter=builder_hpx_inds is not None,
             pix=pix,
             npix=npix,
-            is_nested=is_nested,
+            # Rows stay in the file's native ordering; never reorder to RING.
+            is_nested=False,
         )
 
     def _iter_stokes_rows():
@@ -529,6 +526,7 @@ def _load_pyradiosky_healpix(
         region=region,
         precision=precision,
         memmap_path=memmap_path,
+        ordering=ordering,
     )
 
     model_name = f"pyradiosky:{os.path.basename(filename)}"
