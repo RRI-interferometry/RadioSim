@@ -192,6 +192,14 @@ Fixed
   ``BeamSamplingRequirement.recommended_nside_clamped`` flag (also in
   ``to_snapshot()``), and a HEALPix run's warning says the advice is clamped.
   Malformed or inconsistent beam state still raises.
+- ``radiosim --config`` dropped the configuration provenance: it built
+  ``Simulator(bundle.runtime)``, so its saved results carried a null
+  ``configuration_source_json`` and a different ``provenance_sha256`` from
+  ``Simulator.from_yaml()`` on the same file. Config mode now uses the new
+  public ``Simulator.from_resolved(bundle)``, which replaces the private
+  ``_from_bundle`` and keeps the same workflow-free provenance every classmethod
+  entry point keeps. For one document, both paths now produce identical
+  configuration provenance, ``scientific_sha256`` and ``provenance_sha256``.
 
 Notes
 ^^^^^

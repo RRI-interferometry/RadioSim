@@ -211,7 +211,17 @@ class Simulator:
         self._loader_execution: LoaderExecutionRecord | None = None
 
     @classmethod
-    def _from_bundle(cls, bundle: ResolvedConfiguration) -> Simulator:
+    def from_resolved(cls, bundle: ResolvedConfiguration) -> Simulator:
+        """Construct from a resolved configuration bundle, keeping its provenance.
+
+        Every classmethod entry point and ``radiosim --config`` build their
+        simulator here, so a result carries the bundle's workflow-free
+        configuration provenance however the document was resolved.
+        """
+        from radiosim.core.runtime_config import ResolvedConfiguration
+
+        if type(bundle) is not ResolvedConfiguration:
+            raise TypeError("from_resolved accepts only ResolvedConfiguration")
         simulator = cls(bundle.runtime)
         simulator._provenance = bundle.provenance.runtime_only()
         return simulator
@@ -234,7 +244,7 @@ class Simulator:
         """Load and resolve YAML using the document parent as its path base."""
         from radiosim.io.config import load_config
 
-        return cls._from_bundle(load_config(path, overrides=overrides))
+        return cls.from_resolved(load_config(path, overrides=overrides))
 
     @classmethod
     def from_config(
@@ -259,7 +269,7 @@ class Simulator:
             ),
             overrides=overrides,
         )
-        return cls._from_bundle(bundle)
+        return cls.from_resolved(bundle)
 
     @classmethod
     def from_mapping(
@@ -284,7 +294,7 @@ class Simulator:
             ),
             overrides=overrides,
         )
-        return cls._from_bundle(bundle)
+        return cls.from_resolved(bundle)
 
     @classmethod
     def from_parameters(
@@ -353,7 +363,7 @@ class Simulator:
             ),
             overrides=overrides,
         )
-        return cls._from_bundle(bundle)
+        return cls.from_resolved(bundle)
 
     @property
     def config(self) -> ResolvedSimulationConfig:

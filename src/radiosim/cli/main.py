@@ -405,7 +405,7 @@ def run_config_mode(
 
     from radiosim.api.simulator import Simulator
 
-    simulator = Simulator(bundle.runtime)
+    simulator = Simulator.from_resolved(bundle)
     try:
         simulator.run()
     except Exception as error:

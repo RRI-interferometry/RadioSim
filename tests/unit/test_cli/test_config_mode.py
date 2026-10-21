@@ -534,3 +534,53 @@ def test_tier4g_unrenderable_plot_workflow_fails_before_simulator_construction(
     assert "bokeh" in result.output
     assert recording_simulator.instances == []
     assert not output_dir.exists()
+
+
+def _offline_shipped_config_copy(tmp_path: Path) -> Path:
+    """Copy ``configs/config.yaml`` into ``tmp_path`` with every path absolute."""
+    import yaml
+
+    repo_root = Path(__file__).resolve().parents[3]
+    data = yaml.safe_load((repo_root / "configs" / "config.yaml").read_text())
+    source = data["instrument"]["source"]
+    source["path"] = str((repo_root / "configs" / source["path"]).resolve())
+    data["execution"]["offline"] = True
+    data["workflow"]["output_dir"] = str(tmp_path / "output")
+    data["workflow"]["save_results"] = True
+    data["workflow"]["plot_results"] = False
+    data["workflow"]["save_log"] = False
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    return config_path
+
+
+def test_config_mode_result_carries_the_same_provenance_as_from_yaml(tmp_path):
+    from radiosim.io.hdf5 import load_result_hdf5
+
+    config_path = _offline_shipped_config_copy(tmp_path)
+
+    cli_run = _invoke_config(CliRunner(), config_path)
+
+    assert cli_run.exit_code == 0, cli_run.output
+    (saved,) = (tmp_path / "output").rglob("*.h5")
+    cli_result = load_result_hdf5(saved)
+
+    api_simulator = RealSimulator.from_yaml(config_path)
+    api_result = api_simulator.run(progress=False)
+
+    assert cli_result.configuration_provenance_snapshot is not None
+    assert cli_result.configuration_provenance_snapshot == (
+        api_result.configuration_provenance
+    )
+    source = cli_result.configuration_provenance_snapshot["source"]
+    assert source["kind"] == "yaml"
+    assert source["config_path"] == str(config_path.resolve())
+    assert (
+        "workflow"
+        not in (cli_result.configuration_provenance_snapshot["input_snapshot"])
+    )
+    assert cli_result.scientific_sha256 == api_result.scientific_sha256
+    assert cli_result.history == api_result.history
+    assert cli_result.backend_snapshot == api_result.backend.to_snapshot()
+    assert cli_result.resolved_config_snapshot == api_result.resolved_config
+    assert cli_result.provenance_sha256 == api_result.provenance_sha256
