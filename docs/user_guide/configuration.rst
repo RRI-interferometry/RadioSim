@@ -373,7 +373,7 @@ is raised before any beam load, backend allocation, or output path is created:
 ``visibility`` has no ``calculation_type`` field. It was removed before v1.0:
 it validated two values and no module read either of them. The solver strategy
 is selected by ``execution.simulator``, whose accepted values are exactly the
-keys of the simulator registry — currently the single value ``rime``. A document
+keys of the simulator registry — ``rime`` and ``mmode``. A document
 that still sets ``visibility.calculation_type`` is rejected with removed-field
 guidance; see :doc:`../migration_guide`.
 

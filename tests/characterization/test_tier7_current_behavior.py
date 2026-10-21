@@ -1670,7 +1670,7 @@ def test_spherical_harmonic_is_no_longer_a_value_or_a_promise(tmp_path) -> None:
         load_config(path)
     assert (
         "visibility.calculation_type was removed before v1.0; the solver "
-        "strategy is selected by 'execution.simulator' (currently only 'rime')."
+        "strategy is selected by 'execution.simulator' ('rime' or 'mmode')."
     ) in str(excinfo.value)
 
 

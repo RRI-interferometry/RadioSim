@@ -829,14 +829,14 @@ rejected with:
 
 ```text
 visibility.calculation_type was removed before v1.0; the solver strategy is
-selected by 'execution.simulator' (currently only 'rime').
+selected by 'execution.simulator' ('rime' or 'mmode').
 ```
 
 Delete the key. `execution.simulator` is the one strategy selector, its accepted
-values are exactly the keys of the simulator registry (`rime`), and that
-equality is asserted by a standing test so a second, unread selector cannot
-reappear. A spherical-harmonic or m-mode solver is a future simulator
-registration, not a value on a removed field.
+values are exactly the keys of the simulator registry (`rime` and `mmode`), and
+that equality is asserted by a standing test so a second, unread selector cannot
+reappear. The m-mode solver arrived as exactly such a registration
+(`execution.simulator: mmode`), not as a value on the removed field.
 
 ### Parallactic angle and mount types
 

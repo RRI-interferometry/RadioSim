@@ -463,7 +463,7 @@ def test_the_removed_calculation_type_field_carries_the_r1_guidance(tmp_path) ->
     assert matching[0].code == "removed_field"
     assert matching[0].message == (
         "visibility.calculation_type was removed before v1.0; the solver "
-        "strategy is selected by 'execution.simulator' (currently only 'rime')."
+        "strategy is selected by 'execution.simulator' ('rime' or 'mmode')."
     )
 
     path = tmp_path / "removed.yaml"

@@ -190,6 +190,9 @@ Fixed
   ``4 <= lmax <= 4088`` range. The floor was ``2``: ``lmax = 2`` failed with an
   untyped ``ValueError`` after the expensive frame certificate, and
   ``lmax = 3`` ran to a ``MModeTruncationGateFailed``.
+- The removed-field rejection for ``visibility.calculation_type`` names both
+  registered strategies, ``'rime' or 'mmode'``, instead of claiming
+  ``execution.simulator`` accepts only ``rime``.
 - HEALPix sampling advice can no longer fail a run. A finely sampled BeamFITS
   grid (0.5° × 0.5° or finer) asked for a pixel finer than NSIDE 65536, which
   raised ``BeamSamplingDerivationError`` from ``Simulator.setup()`` even for a

@@ -3094,9 +3094,9 @@ _REMOVED_FIELD_GUIDANCE: dict[str, tuple[str, str]] = {
     ),
     "visibility.calculation_type": (
         "visibility.calculation_type was removed before v1.0; the solver "
-        "strategy is selected by 'execution.simulator' (currently only 'rime').",
+        "strategy is selected by 'execution.simulator' ('rime' or 'mmode').",
         "Delete the key; 'execution.simulator: rime' already selects the "
-        "direct-sum RIME solver, and it is the only accepted value.",
+        "direct-sum RIME solver, and 'mmode' selects the m-mode solver.",
     ),
     "workflow.overwrite": (
         "workflow.overwrite: removed before v1.0; use workflow.collision_policy",
