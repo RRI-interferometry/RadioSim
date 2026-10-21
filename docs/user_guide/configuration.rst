@@ -267,12 +267,25 @@ rejected only under ``simulator: mmode``:
      - a ``beams.pointing`` offset displaces the boresight from the canonical
        fixed zenith-drift phase centre.
 
-Two further rules are payload rules rather than document rules and are raised as
-``UnsupportedConfigError``: ``mmode_point_morphology`` for Gaussian point-source
-morphology, whose baseline-dependent envelope is not one common sky field, and
-``mmode_m1_scalar_only`` for any non-zero Stokes ``Q``, ``U`` or ``V``, which
-phase M1 does not accept. Every one of these failures occurs before backend
-allocation, output-path creation, or any harmonic work.
+Every rule in the table fails during config validation, before backend
+allocation, output-path creation, or any harmonic work. A polarized source that
+declares no tangent-polarization frame is likewise rejected at config time with
+``mmode_polarization_frame``.
+
+The public m-mode scope is point-source skies with scalar beams, and two
+payload rules enforce it at ``run()`` rather than at config time, as
+``UnsupportedConfigError``: ``mmode_public_components`` refuses a HEALPix-bearing
+or hybrid sky, and ``mmode_public_beam`` refuses a non-scalar resolved beam. Both
+run after setup has resolved the instrument, loaded the beams and the sky, and
+allocated the backend, but before the frame certificate or any harmonic work.
+``mmode_public_beam`` currently catches ``beams.squint`` only; a full-efield
+``normalization: uvbeam_peak_common_v1`` beam is not yet refused.
+
+``mmode_point_morphology`` and ``mmode_m1_scalar_only`` keep their exact
+messages on ``MModeSimulator`` (``validate_point_morphology`` and
+``validate_scalar_sky_payload``), but the public run path calls neither. Accepted
+phase M2 admits non-zero Stokes ``Q``, ``U`` and ``V``, so
+``mmode_m1_scalar_only`` is no longer raised.
 
 Worker policy
 -------------
