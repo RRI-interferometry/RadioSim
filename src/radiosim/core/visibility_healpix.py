@@ -8,9 +8,14 @@ pixel to a point source.
 
 The key advantages over the point source approach:
 1. Works in brightness temperature (K) - more physical for diffuse emission
-2. No per-pixel Jy conversion overhead
+2. No per-pixel point-source objects
 3. Pixel coordinates pre-computed and cached
-4. Single Rayleigh-Jeans conversion factor applied at the end
+
+Brightness temperature becomes flux density per pixel and channel. Stokes I
+uses the exact Planck law by default, evaluated on the host, and the linear
+Rayleigh-Jeans factor only when the sky model selects
+``brightness_conversion = "rayleigh-jeans"``; Stokes Q, U and V always use
+Rayleigh-Jeans, because they may be negative.
 
 References
 ----------
