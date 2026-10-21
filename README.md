@@ -33,6 +33,9 @@ The current `Simulator` path supports:
   resolved array-wide output polarization basis;
 - point-source, HEALPix, or `hybrid` (summed point + HEALPix) direct-sum
   simulation;
+- the `execution.simulator: mmode` full-sidereal m-mode forward model
+  (`SCI-004`, phases M1 scalar and M2 full Stokes accepted) for point-source
+  skies with scalar beams, computed on NumPy;
 - a typed `jones:` section carrying gains (G), bandpass (B), cable reflection
   (Rc), instrumental delay (Kd), cross-hand phase and delay (X), polarization
   leakage (D), parallactic rotation (P), troposphere (T), ionosphere (Z), and
@@ -45,11 +48,12 @@ The current `Simulator` path supports:
 
 The strict schema still rejects behavior that is not connected: elliptical or
 non-orthogonal feed pairs, single-feed and multi-feed antennas, a
-frequency- or time-dependent receptor basis, arbitrary polarized BeamFITS
-variants, and spherical-harmonic or m-mode simulator modes. Heterogeneous
-beams are active in both visibility paths; observability requires an explicit
-canonical reference antenna unless all assigned handlers are scientifically
-equivalent.
+frequency- or time-dependent receptor basis, and arbitrary polarized BeamFITS
+variants. An m-mode run whose sky carries a HEALPix payload, or whose beam uses
+`beams.squint`, passes config validation and is refused with
+`UnsupportedConfigError` at `run()`. Heterogeneous beams are active in both
+direct-sum visibility paths; observability requires an explicit canonical
+reference antenna unless all assigned handlers are scientifically equivalent.
 
 Every Jones term RadioSim exports implements real physics and declares
 `term_status: "implemented"`. The geometric phase (K), the canonical
