@@ -155,9 +155,12 @@ different string. Integers are strict and booleans are not integers.
 deterministic scheduling; it does not enter the scientific fingerprint, while
 the resolved chunk schedule and the measured peak do enter provenance.
 
-Validation requires ``2 <= lmax <= 4088``, ``0 <= mmax <= lmax``,
+Validation requires ``4 <= lmax <= 4088``, ``0 <= mmax <= lmax``,
 ``lmax <= 2 * quadrature_nside``, and a ``quadrature_nside`` that is a power of
-two, at least 2.
+two, at least 2. The ``4`` floor is the smallest ``lmax`` for which the
+truncation gate's tier-2 convergence levels are well posed; an ``lmax`` outside
+the range is rejected with ``mmode_truncation_check`` when the document is
+validated.
 
 ``quadrature_nside`` names the resolution of the **iso-Gauss** transfer grid:
 ``3 * nside`` Gauss-Legendre colatitude rings, each carrying ``4 * nside``

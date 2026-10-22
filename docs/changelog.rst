@@ -185,6 +185,11 @@ Fixed
   unchanged; every other azimuth changes (at ``45°`` with ``D_N = 2``,
   ``D_E = 1`` the effective diameter moves from 1.265 to 1.581). A direct 2-D
   pupil integration now checks both implementations.
+- ``execution.mmode.lmax`` below ``4`` is now rejected during config
+  validation with ``mmode_truncation_check``, matching the design's
+  ``4 <= lmax <= 4088`` range. The floor was ``2``: ``lmax = 2`` failed with an
+  untyped ``ValueError`` after the expensive frame certificate, and
+  ``lmax = 3`` ran to a ``MModeTruncationGateFailed``.
 - HEALPix sampling advice can no longer fail a run. A finely sampled BeamFITS
   grid (0.5° × 0.5° or finer) asked for a pixel finer than NSIDE 65536, which
   raised ``BeamSamplingDerivationError`` from ``Simulator.setup()`` even for a

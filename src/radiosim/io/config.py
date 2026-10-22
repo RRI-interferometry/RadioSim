@@ -2741,7 +2741,11 @@ MMODE_ISSUE_MESSAGES: dict[str, str] = {
 #: typed rejection rather than a claim of convergence: the ceiling reserves at
 #: least eight additional multipoles inside the fixed 4096 transform ceiling.
 MMODE_LMAX_CEILING = 4088
-MMODE_LMAX_FLOOR = 2
+#: Section 7.3's floor: the smallest ``lmax`` for which the tier-2 convergence
+#: levels satisfy ``L1 < L2 < lmax``.  Below it the two-tier gate is not
+#: well-posed, so the document is rejected here rather than after the frame
+#: certificate.
+MMODE_LMAX_FLOOR = 4
 
 
 def _mmode_issue(path: str, code: str, hint: str | None = None) -> ConfigIssue:
