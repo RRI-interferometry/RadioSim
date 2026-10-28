@@ -1,4 +1,4 @@
-"""Contracts for immutable Tier 4 result models and fingerprints."""
+"""Contracts for immutable result models and fingerprints."""
 
 from __future__ import annotations
 
@@ -703,8 +703,7 @@ def test_scientific_fingerprint_is_independent_of_source_checkout_location(tmp_p
 def test_scientific_fingerprint_is_checkout_independent_for_a_fits_beam(tmp_path):
     """The same guarantee as above, for the FITS beam path.
 
-    Routed here by the ``RUN-005`` standalone acceptance (plan Section 36): the
-    committed analytic-beam test only exercises the antenna-layout path, because
+    The committed analytic-beam test only exercises the antenna-layout path, because
     all three shipped configurations use analytic beams, so the FITS branch of
     ``_scientific_beam_projection`` had no committed regression test.
 
@@ -803,7 +802,7 @@ def test_scientific_fingerprint_is_checkout_independent_for_a_fits_beam(tmp_path
 
 
 def test_solver_provenance_requires_components_matching_the_representation():
-    """Section 9.4: the component list is derivable, so it must be consistent."""
+    """The component list is derivable, so it must be consistent."""
     with pytest.raises(InvalidResultError, match="components do not match"):
         SolverResultProvenance(
             solver="rime",
@@ -855,7 +854,7 @@ def test_solver_provenance_requires_components_matching_the_representation():
 
 
 def test_result_performance_rejects_component_times_exceeding_solver_seconds():
-    """Section 9.4's coherence rule for the two new timings."""
+    """The coherence rule for the component timings."""
     with pytest.raises(InvalidResultError, match="solver component times"):
         ResultPerformance(
             setup_seconds=0.0,
@@ -1020,7 +1019,7 @@ def test_result_factory_rejects_shapes_nonfinite_coordinates_and_model_subclasse
 
 
 # ---------------------------------------------------------------------------
-# Tier 5E: data-driven correlation coordinates
+# Data-driven correlation coordinates
 # ---------------------------------------------------------------------------
 
 CIRCULAR = {"default": {"basis": "circular"}}
@@ -1092,7 +1091,7 @@ def test_stokes_i_recovers_total_intensity_in_both_bases(tmp_path):
 
 
 def test_scientific_fingerprint_records_the_basis_and_the_receptor_state(tmp_path):
-    """S14 and Section 23: basis and receptors enter the scientific hash only.
+    """Basis and receptors enter the scientific hash only.
 
     All three results are built in one directory, so the receptor configuration
     is the *only* difference between them: the instrument snapshot records the
@@ -1292,20 +1291,16 @@ def test_the_receptor_snapshot_schema_version_matches_the_receptor_module():
 
 
 # ==============================================================================
-# SCI-005 Stage 3: the in-memory half of the frozen output matrix
+# Full-efield beams: the in-memory half of the output matrix
 # ==============================================================================
 #
-# ``docs/development/sci005_beam_physics_plan.md`` Section 5.4 freezes the
-# ``in_memory`` equivalence predicate at test level: "The result carries all
-# four correlation products in the single declared ``receptors.output_basis``,
-# its correlation labels are exactly those ``core/polarization_basis.py`` gives
-# that basis, and both cross-hand products are non-zero somewhere in the cube --
-# the last being the whole point of a non-scalar ``E``."  Its first bullet adds
-# the snapshot half: "Its beam snapshot records file content hash, feed and
-# vector basis, normalization convention/factors, and the resolved transform."
-#
-# Section 7.5 makes ``core/result.py`` unwritable at Stage 3, so both halves are
-# statements about what the accepted generic snapshot already carries.
+# The result carries all four correlation products in the single declared
+# ``receptors.output_basis``, its correlation labels are exactly those
+# ``core/polarization_basis.py`` gives that basis, and both cross-hand products
+# are non-zero somewhere in the cube -- the whole point of a non-scalar ``E``.
+# Its beam snapshot records file content hash, feed and vector basis,
+# normalization convention/factors, and the resolved transform.  Both halves
+# are statements about what the generic snapshot already carries.
 
 _STAGE3_OUTPUT_BASES = {"linear": "linear_xy", "circular": "circular_rl"}
 
@@ -1315,7 +1310,7 @@ def test_a_full_efield_result_carries_four_products_in_the_declared_basis(
     tmp_path,
     authored_basis: str,
 ) -> None:
-    """Section 5.4's ``in_memory`` predicate, on both output bases.
+    """The ``in_memory`` predicate, on both output bases.
 
     ``efield_in_memory_linear_xy`` and ``efield_in_memory_circular_rl``. Both
     rows run the same underlying efield transport and differ in exactly one
@@ -1345,13 +1340,13 @@ def test_a_full_efield_beam_snapshot_records_the_frozen_scientific_identity(
     tmp_path,
     authored_basis: str,
 ) -> None:
-    """Section 5.4's first bullet, field by field.
+    """The beam snapshot, field by field.
 
     The recorded content hash is the digest of the committed bytes; the feed and
     vector basis are the resolved feed pair and the Ludwig-3 basis-conversion
     literal; the normalization convention is the authored
     ``uvbeam_peak_common_v1`` literal and its factors are the full-stored-grid
-    per-frequency maxima of Section 5.1.1 item 12; and the resolved transform is
+    per-frequency maxima; and the resolved transform is
     the receptor-conjugated factorization literal.  The declared output basis
     does not move any of them, which is what makes the pair a control on ``H``.
     """
@@ -1392,7 +1387,7 @@ def test_a_full_efield_beam_snapshot_records_the_frozen_scientific_identity(
 def test_a_scalar_peak_result_carries_none_of_the_full_efield_snapshot_fields(
     tmp_path,
 ) -> None:
-    """The disabled control of the same evidence (Sections 2 and 8.1).
+    """The disabled control of the same evidence.
 
     "No absent or disabled beam block changes the resolved configuration,
     assignment/state/scientific fingerprints, result bytes, logs, or output."

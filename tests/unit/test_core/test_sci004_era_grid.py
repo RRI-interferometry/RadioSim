@@ -1,14 +1,14 @@
-r"""SCI-004 phase-M1 red oracles for the canonical exact-turn ERA grid.
+r"""Tests for the canonical exact-turn ERA grid of the m-mode solver.
 
-``docs/development/sci004_mmode_design.md`` Section 3.1 makes the m-mode time
-coordinate the continuously unwrapped number of Earth-rotation turns,
+The m-mode time coordinate is the continuously unwrapped number of
+Earth-rotation turns,
 
 .. math::
 
     u(t)=\frac{\operatorname{ERA}(t)-\operatorname{ERA}(t_0)}{2\pi},
     \qquad u(t_0)=0,
 
-and builds the whole grid in **exact rational arithmetic**: centres
+and the whole grid is built in **exact rational arithmetic**: centres
 ``u_k = reduce(2k/2N)``, edges ``reduce((2k -/+ p_f)/(2N q_f))``, exposure width
 ``reduce(p_f/(N q_f))``, and the cell-centred cycle
 ``H_N = [reduce(-1/(2N)), reduce((2N-1)/(2N)))``. Radians are a *derived view*:
@@ -17,24 +17,21 @@ each value is one final round-to-nearest-ties-to-even of
 float.fromhex("0x1.921fb54442d18p+2")`` and no intermediate binary64 arithmetic.
 
 Two consequences are load-bearing and are pinned below. First, exact-turn
-equality, not rounded-radian subtraction, is the closure authority: Section 3.1
-says explicitly that there is *deliberately no* assertion
-``horizon_hi_rad - horizon_lo_rad == tau``, and Section 14.2 says a predicate
-requiring it "is itself a validation failure". Second, there is no sample at
-``u = 1``; that value exists only as the virtual closure point.
+equality, not rounded-radian subtraction, is the closure authority: there is
+*deliberately no* assertion ``horizon_hi_rad - horizon_lo_rad == tau``. Second,
+there is no sample at ``u = 1``; that value exists only as the virtual closure
+point.
 
-Section 12.2 family 1 adds the transform oracles: the normalized forward
+The transform tests cover the normalized forward
 ``bar_v_m = (1/N) sum_k bar_V_k exp(-i 2 pi m u_k)`` and its inverse for
 positive, negative and zero ``m``, the exposure ``sinc(pi m Delta_u)`` factor,
 and the UTC/UT1 round trip. The analytic complex128 residual limit is
 ``5e-12``; the construction tolerances ``2e-11 rad``, ``2e-11 rad`` and
 ``1e-6 s`` are frozen constants, never YAML fields.
 
-The Section 13.3 owner of all of this is ``radiosim.core.mmode.time``, which
-does not exist at ``G1``. Imports are therefore function-local so that each node
-fails individually with its own recordable Section 14.1 outcome rather than
-collapsing the module into one collection error, which Section 14.1 rejects as
-"collection-only".
+The code under test is ``radiosim.core.mmode.time``. Imports are function-local
+so that each node fails individually rather than collapsing the module into one
+collection error.
 """
 
 from __future__ import annotations
@@ -46,16 +43,16 @@ from typing import Any
 
 import pytest
 
-# --- Section 3.1 frozen literals ---------------------------------------------
+# --- Frozen literals ---------------------------------------------
 
-#: The exact binary64 turn-to-radian constant. Section 3.1 spells it as a hex
+#: The exact binary64 turn-to-radian constant. It is spelled as a hex
 #: literal precisely so that no decimal transcription can perturb it.
 TAU = float.fromhex("0x1.921fb54442d18p+2")
 
 TURN_GRID_SCHEMA = "radiosim.mmode-era-turn-grid.v1"
 RADIAN_GRID_SCHEMA = "radiosim.mmode-era-grid.v2"
 
-#: Section 3.1's exact ``canonical_era_turn_grid`` key order.
+#: Exact ``canonical_era_turn_grid`` key order.
 TURN_GRID_KEYS: tuple[str, ...] = (
     "schema_version",
     "sidereal_samples",
@@ -69,7 +66,7 @@ TURN_GRID_KEYS: tuple[str, ...] = (
     "upper_edge_turns",
 )
 
-#: Section 3.1's exact ``canonical_era_grid`` key order.
+#: Exact ``canonical_era_grid`` key order.
 RADIAN_GRID_KEYS: tuple[str, ...] = (
     "schema_version",
     "canonical_era_turn_grid_sha256",
@@ -85,7 +82,7 @@ RADIAN_GRID_KEYS: tuple[str, ...] = (
     "era_upper_edge_rad_sha256",
 )
 
-#: Section 3.1's eight component digest fields.
+#: Eight component digest fields.
 GRID_DIGEST_FIELDS: tuple[str, ...] = (
     "era_center_turn_sha256",
     "era_lower_edge_turn_sha256",
@@ -97,19 +94,19 @@ GRID_DIGEST_FIELDS: tuple[str, ...] = (
     "canonical_era_grid_sha256",
 )
 
-#: Section 3.1's fixed construction tolerances. Constants, not YAML fields.
+#: Fixed construction tolerances. Constants, not YAML fields.
 ERA_CENTER_LIMIT_RAD = 2e-11
 ERA_STEP_LIMIT_RAD = 2e-11
 UT1_UTC_ROUNDTRIP_LIMIT_SECONDS = 1e-6
 
-#: Section 12.2's analytic complex128 DFT/single-mode residual limit.
+#: Analytic complex128 DFT/single-mode residual limit.
 ANALYTIC_RESIDUAL_LIMIT = 5e-12
 
-#: Section 12.2 family 1's named grid: ``N = 17``, ``f = 1``.
+#: Named grid: ``N = 17``, ``f = 1``.
 EXACT_TURN_SAMPLES = 17
 EXACT_TURN_FRACTION = 1.0
 
-#: The nontrivial binary64 fraction whose exact IEEE ratio family 1 requires be
+#: The nontrivial binary64 fraction whose exact IEEE ratio must be
 #: reconstructed rather than re-parsed from its decimal spelling.
 NONTRIVIAL_FRACTION = 0.3
 
@@ -118,175 +115,12 @@ START_TIME = "2025-01-01T00:00:00"
 
 # --- fixture documents --------------------------------------------------------
 
-_FULL_WIDTH_FIXTURE = f"""\
-sidereal_samples: {EXACT_TURN_SAMPLES}
-integration_fraction: {EXACT_TURN_FRACTION}
-start_time: "{START_TIME}"
-""".encode()
-
-_NONTRIVIAL_FIXTURE = f"""\
-sidereal_samples: {EXACT_TURN_SAMPLES}
-integration_fraction: {NONTRIVIAL_FRACTION}
-start_time: "{START_TIME}"
-""".encode()
-
-_TRANSFORM_FIXTURE = f"""\
-sidereal_samples: {EXACT_TURN_SAMPLES}
-integration_fraction: 0.5
-start_time: "{START_TIME}"
-signed_m: [-3, 0, 5]
-""".encode()
-
-_COLLAPSED_FIXTURE = f"""\
-sidereal_samples: 257
-integration_fraction: 1.0e-308
-start_time: "{START_TIME}"
-""".encode()
-
-
-def _case(
-    case_id: str,
-    requirement_id: str,
-    function: str,
-    fixture: bytes,
-    *,
-    excluded_by: str,
-) -> dict[str, Any]:
-    return {
-        "case_id": case_id,
-        "requirement_id": requirement_id,
-        "test_nodeid": f"tests/unit/test_core/test_sci004_era_grid.py::{function}",
-        "expected_failure_kind": "import",
-        "expected_failure_pattern": (
-            r"ModuleNotFoundError: No module named 'radiosim\.core\.mmode'"
-        ),
-        "fixture_defect_excluded_by": excluded_by,
-        "fixture_bytes": fixture,
-    }
-
-
-_RATIO_ORACLE = (
-    "tests/unit/test_core/test_sci004_era_grid.py::"
-    "test_the_fixture_fraction_reconstructs_its_exact_ieee_ratio"
-)
-_TURN_ORACLE = (
-    "tests/unit/test_core/test_sci004_era_grid.py::"
-    "test_the_exact_turn_construction_is_reproduced_in_the_test_body"
-)
-_DFT_ORACLE = (
-    "tests/unit/test_core/test_sci004_era_grid.py::"
-    "test_the_analytic_single_mode_dft_oracle_closes_in_the_test_body"
-)
-
-SCI004_RED_CASES: tuple[dict[str, Any], ...] = (
-    _case(
-        "m1.era.exact-turn-invariants",
-        "sci004.section-3.1.exact-turn-construction",
-        "test_the_exact_turn_grid_has_unit_width_and_full_containment",
-        _FULL_WIDTH_FIXTURE,
-        excluded_by=_TURN_ORACLE,
-    ),
-    _case(
-        "m1.era.full-width-adjacency",
-        "sci004.section-3.1.full-width-shared-edges",
-        "test_full_width_adjacent_edges_are_the_same_exact_rational",
-        _FULL_WIDTH_FIXTURE,
-        excluded_by=_TURN_ORACLE,
-    ),
-    _case(
-        "m1.era.no-sample-at-closure",
-        "sci004.section-3.1.virtual-closure-point",
-        "test_there_is_no_sample_at_the_virtual_closure_point",
-        _FULL_WIDTH_FIXTURE,
-        excluded_by=_TURN_ORACLE,
-    ),
-    _case(
-        "m1.era.nontrivial-ieee-ratio",
-        "sci004.section-3.1.exact-ieee-integration-fraction",
-        "test_a_nontrivial_binary64_fraction_enters_as_its_exact_ieee_ratio",
-        _NONTRIVIAL_FIXTURE,
-        excluded_by=_RATIO_ORACLE,
-    ),
-    _case(
-        "m1.era.single-final-rn",
-        "sci004.section-3.1.one-final-round-to-nearest",
-        "test_every_derived_radian_is_one_final_round_to_nearest",
-        _NONTRIVIAL_FIXTURE,
-        excluded_by=_TURN_ORACLE,
-    ),
-    _case(
-        "m1.era.rounded-closure-is-not-authority",
-        "sci004.section-3.1.exact-turn-closure-authority",
-        "test_rounded_horizon_endpoints_are_not_the_closure_authority",
-        _FULL_WIDTH_FIXTURE,
-        excluded_by=_TURN_ORACLE,
-    ),
-    _case(
-        "m1.era.turn-grid-schema",
-        "sci004.section-3.1.canonical-era-turn-grid-schema",
-        "test_the_canonical_turn_grid_object_carries_its_exact_key_order",
-        _FULL_WIDTH_FIXTURE,
-        excluded_by=_TURN_ORACLE,
-    ),
-    _case(
-        "m1.era.radian-grid-schema",
-        "sci004.section-3.1.canonical-era-grid-schema",
-        "test_the_canonical_radian_grid_object_carries_its_exact_key_order",
-        _FULL_WIDTH_FIXTURE,
-        excluded_by=_TURN_ORACLE,
-    ),
-    _case(
-        "m1.era.component-digests",
-        "sci004.section-3.1.eight-component-digests",
-        "test_the_grid_publishes_all_eight_component_digests",
-        _FULL_WIDTH_FIXTURE,
-        excluded_by=_TURN_ORACLE,
-    ),
-    _case(
-        "m1.era.utc-ut1-round-trip",
-        "sci004.section-3.1.ut1-utc-round-trip-tolerance",
-        "test_the_utc_ut1_round_trip_stays_inside_the_frozen_tolerance",
-        _FULL_WIDTH_FIXTURE,
-        excluded_by=(
-            "tests/unit/test_core/test_sci004_frame.py::"
-            "test_the_bundled_iers_resource_resolves_and_hashes_today"
-        ),
-    ),
-    _case(
-        "m1.era.analytic-dft",
-        "sci004.section-6.normalized-dft-and-synthesis",
-        "test_the_normalized_transform_reproduces_analytic_single_modes",
-        _TRANSFORM_FIXTURE,
-        excluded_by=_DFT_ORACLE,
-    ),
-    _case(
-        "m1.era.exposure-sinc",
-        "sci004.section-6.exposure-top-hat-sinc",
-        "test_the_exposure_sinc_factor_follows_the_exact_turn_width",
-        _TRANSFORM_FIXTURE,
-        excluded_by=_DFT_ORACLE,
-    ),
-    _case(
-        "m1.era.collapsed-exposure-edges",
-        "sci004.section-3.1.mmode_exposure_resolution",
-        "test_collapsed_binary64_exposure_edges_raise_the_typed_rejection",
-        _COLLAPSED_FIXTURE,
-        excluded_by=_RATIO_ORACLE,
-    ),
-)
-
-SCI004_RED_GREEN_CONTROLS: tuple[str, ...] = (
-    _RATIO_ORACLE,
-    _TURN_ORACLE,
-    _DFT_ORACLE,
-)
-
 
 # --- independent oracles, evaluated in the test body --------------------------
 
 
 def _exact_turns(samples: int, fraction: float) -> dict[str, Any]:
-    """Section 3.1's construction, re-derived here in exact rational arithmetic."""
+    """The grid construction, re-derived in exact rational arithmetic."""
     numerator, denominator = fraction.as_integer_ratio()
     centers = [Fraction(2 * k, 2 * samples) for k in range(samples)]
     lower = [
@@ -308,7 +142,7 @@ def _exact_turns(samples: int, fraction: float) -> dict[str, Any]:
 
 
 def _canonical_ratio(value: Fraction) -> str:
-    """Section 3.1's serialized ``p/q`` form: shortest ASCII, positive ``q``."""
+    """Serialized ``p/q`` form: shortest ASCII, positive ``q``."""
     return f"{value.numerator}/{value.denominator}"
 
 
@@ -317,14 +151,14 @@ def _round_to_nearest(exact: Fraction) -> float:
     return float(Fraction(*TAU.as_integer_ratio()) * exact)
 
 
-# --- green controls -----------------------------------------------------------
+# --- controls -----------------------------------------------------------
 
 
 def test_the_fixture_fraction_reconstructs_its_exact_ieee_ratio() -> None:
-    """Family 1's nontrivial fraction: the decimal spelling is not an input.
+    """The nontrivial fraction: the decimal spelling is not an input.
 
     ``0.3`` is not three tenths. Its exact IEEE-754 value is
-    ``5404319552844595 / 2**54``, and Section 3.1 requires the grid to decode
+    ``5404319552844595 / 2**54``, and the grid must decode
     *that* ratio. This control proves the oracle arithmetic below is sound
     before any production module exists to compare against.
     """
@@ -343,9 +177,9 @@ def test_the_fixture_fraction_reconstructs_its_exact_ieee_ratio() -> None:
 
 
 def test_the_exact_turn_construction_is_reproduced_in_the_test_body() -> None:
-    """Section 3.1's invariants hold for the oracle at ``N = 17``, ``f = 1``.
+    """Invariants hold for the oracle at ``N = 17``, ``f = 1``.
 
-    This is the fixture-defect exclusion for every exact-turn red node: the
+    This is the fixture-defect exclusion for every exact-turn test: the
     construction the production grid must reproduce is proved sound here in
     ``fractions.Fraction`` alone.
     """
@@ -368,7 +202,7 @@ def test_the_exact_turn_construction_is_reproduced_in_the_test_body() -> None:
 
     # The closure authority is exact-turn equality. Whether the rounded endpoint
     # difference happens to equal ``tau`` is a property of this ``N``, not a
-    # predicate -- Section 14.2 makes asserting it a validation failure. What is
+    # predicate. What is
     # always true is that radians cannot *own* the topology: dividing a derived
     # radian by binary64 ``tau`` does not return its exact turn, and
     # accumulating a binary64 step does not reproduce the one-final-RN centres.
@@ -388,7 +222,7 @@ def test_the_exact_turn_construction_is_reproduced_in_the_test_body() -> None:
 
 
 def test_the_analytic_single_mode_dft_oracle_closes_in_the_test_body() -> None:
-    """Section 6's normalized pair and exposure ``sinc``, proved on the oracle.
+    """Normalized pair and exposure ``sinc``, proved on the oracle.
 
     ``bar_v_m = (1/N) sum_k bar_V_k exp(-i 2 pi m u_k)`` and
     ``bar_V_k = sum_m bar_v_m exp(+i 2 pi m u_k)`` are an exact analytic pair for
@@ -421,7 +255,7 @@ def test_the_analytic_single_mode_dft_oracle_closes_in_the_test_body() -> None:
         assert abs(expected) <= 1.0 + ANALYTIC_RESIDUAL_LIMIT, mode
 
 
-# --- Section 3.1 / 12.2 family 1 red oracles ----------------------------------
+# --- Grid construction and transform tests ----------------------------------
 
 
 def _build(samples: int, fraction: float) -> Any:
@@ -435,7 +269,7 @@ def _build(samples: int, fraction: float) -> Any:
 
 
 def test_the_exact_turn_grid_has_unit_width_and_full_containment() -> None:
-    """Section 3.1: exact rational comparison proves containment and width."""
+    """Exact rational comparison proves containment and width."""
     grid = _build(EXACT_TURN_SAMPLES, EXACT_TURN_FRACTION)
     oracle = _exact_turns(EXACT_TURN_SAMPLES, EXACT_TURN_FRACTION)
 
@@ -457,7 +291,7 @@ def test_the_exact_turn_grid_has_unit_width_and_full_containment() -> None:
 
 
 def test_full_width_adjacent_edges_are_the_same_exact_rational() -> None:
-    """Section 3.1: at ``f == 1`` the shared edge is one normalized rational."""
+    """At ``f == 1`` the shared edge is one normalized rational."""
     grid = _build(EXACT_TURN_SAMPLES, EXACT_TURN_FRACTION)
 
     for index in range(EXACT_TURN_SAMPLES - 1):
@@ -469,7 +303,7 @@ def test_full_width_adjacent_edges_are_the_same_exact_rational() -> None:
 
 
 def test_there_is_no_sample_at_the_virtual_closure_point() -> None:
-    """Section 3.1: ``u = 1`` exists only as the virtual closure point."""
+    """``u = 1`` exists only as the virtual closure point."""
     grid = _build(EXACT_TURN_SAMPLES, EXACT_TURN_FRACTION)
 
     assert "1/1" not in grid.center_turns
@@ -478,7 +312,7 @@ def test_there_is_no_sample_at_the_virtual_closure_point() -> None:
 
 
 def test_a_nontrivial_binary64_fraction_enters_as_its_exact_ieee_ratio() -> None:
-    """Section 3.1: the decimal spelling is not an arithmetic input."""
+    """The decimal spelling is not an arithmetic input."""
     grid = _build(EXACT_TURN_SAMPLES, NONTRIVIAL_FRACTION)
     numerator, denominator = NONTRIVIAL_FRACTION.as_integer_ratio()
 
@@ -494,7 +328,7 @@ def test_a_nontrivial_binary64_fraction_enters_as_its_exact_ieee_ratio() -> None
 
 
 def test_every_derived_radian_is_one_final_round_to_nearest() -> None:
-    """Section 3.1: one final ``RN``, and no intermediate binary64 arithmetic."""
+    """One final ``RN``, and no intermediate binary64 arithmetic."""
     grid = _build(EXACT_TURN_SAMPLES, NONTRIVIAL_FRACTION)
     oracle = _exact_turns(EXACT_TURN_SAMPLES, NONTRIVIAL_FRACTION)
 
@@ -512,7 +346,7 @@ def test_every_derived_radian_is_one_final_round_to_nearest() -> None:
 
 
 def test_rounded_horizon_endpoints_are_not_the_closure_authority() -> None:
-    """Section 3.1/14.2: rounded-radian subtraction never owns the topology.
+    """Rounded-radian subtraction never owns the topology.
 
     A consumer may not lift a turn by adding binary64 ``tau`` or recover the
     topology by dividing radians by ``tau``. The grid must therefore *not*
@@ -541,7 +375,7 @@ def test_rounded_horizon_endpoints_are_not_the_closure_authority() -> None:
 
 
 def test_the_canonical_turn_grid_object_carries_its_exact_key_order() -> None:
-    """Section 3.1: the embedded turn grid has exactly these ten keys."""
+    """The embedded turn grid has exactly these ten keys."""
     grid = _build(EXACT_TURN_SAMPLES, EXACT_TURN_FRACTION)
     embedded = grid.canonical_era_turn_grid
 
@@ -554,7 +388,7 @@ def test_the_canonical_turn_grid_object_carries_its_exact_key_order() -> None:
 
 
 def test_the_canonical_radian_grid_object_carries_its_exact_key_order() -> None:
-    """Section 3.1: the embedded radian grid has exactly these twelve keys."""
+    """The embedded radian grid has exactly these twelve keys."""
     grid = _build(EXACT_TURN_SAMPLES, EXACT_TURN_FRACTION)
     embedded = grid.canonical_era_grid
 
@@ -563,7 +397,7 @@ def test_the_canonical_radian_grid_object_carries_its_exact_key_order() -> None:
 
 
 def test_the_grid_publishes_all_eight_component_digests() -> None:
-    """Section 3.1: three turn arrays, three radian arrays and both grid objects."""
+    """Three turn arrays, three radian arrays and both grid objects."""
     grid = _build(EXACT_TURN_SAMPLES, EXACT_TURN_FRACTION)
 
     for field in GRID_DIGEST_FIELDS:
@@ -575,7 +409,7 @@ def test_the_grid_publishes_all_eight_component_digests() -> None:
 
 
 def test_the_utc_ut1_round_trip_stays_inside_the_frozen_tolerance() -> None:
-    """Section 3.1: the round trip is a fixed ``1e-6 s`` constant, not a knob."""
+    """The round trip is a fixed ``1e-6 s`` constant, not a knob."""
     grid = _build(EXACT_TURN_SAMPLES, EXACT_TURN_FRACTION)
 
     assert grid.ut1_utc_roundtrip_seconds <= UT1_UTC_ROUNDTRIP_LIMIT_SECONDS
@@ -586,7 +420,7 @@ def test_the_utc_ut1_round_trip_stays_inside_the_frozen_tolerance() -> None:
 
 
 def test_the_normalized_transform_reproduces_analytic_single_modes() -> None:
-    """Section 6/12.2 family 1: exact sign and normalization for +m, -m and 0."""
+    """Exact sign and normalization for +m, -m and 0."""
     from radiosim.core.mmode.time import forward_m_transform, synthesize_time_series
 
     grid = _build(EXACT_TURN_SAMPLES, 0.5)
@@ -606,7 +440,7 @@ def test_the_normalized_transform_reproduces_analytic_single_modes() -> None:
 
 
 def test_the_exposure_sinc_factor_follows_the_exact_turn_width() -> None:
-    """Section 6: ``w_m = sinc(pi m Delta_u)`` with ``w_0`` exactly one."""
+    """``w_m = sinc(pi m Delta_u)`` with ``w_0`` exactly one."""
     from radiosim.core.mmode.time import exposure_sinc_weights
 
     grid = _build(EXACT_TURN_SAMPLES, 0.5)
@@ -622,7 +456,7 @@ def test_the_exposure_sinc_factor_follows_the_exact_turn_width() -> None:
 
 
 def test_collapsed_binary64_exposure_edges_raise_the_typed_rejection() -> None:
-    """Section 3.1/8: the constructor raises ``mmode_exposure_resolution``."""
+    """The constructor raises ``mmode_exposure_resolution``."""
     from radiosim.io.config_resolution import ConfigSemanticError
 
     with pytest.raises(ConfigSemanticError) as excinfo:

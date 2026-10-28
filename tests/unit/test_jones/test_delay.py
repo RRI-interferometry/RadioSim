@@ -1,17 +1,18 @@
-"""Tier 7E: the ``Kd`` term's physics, flags, and effect on the visibilities.
+"""The ``Kd`` term's physics, flags, and effect on the visibilities.
 
-``Tier7JonesSciencePlan.md`` Section 20.5::
+The model is::
 
     Kd_p(nu) = diag( exp(-2 pi i nu tau_p0), exp(-2 pi i nu tau_p1) )
 
-The negative exponent is not a free choice: Section 20.0 fixes one sign
-convention for the whole tier, matching the geometric phase's own
+The negative exponent is not a free choice: one sign
+convention is used throughout, matching the geometric phase's own
 ``exp(-2 pi i b.s)``, so that a positive delay produces ``exp(-i * positive)``
-everywhere.  That is invariant **I4**, and it is asserted here directly rather
+everywhere.  That sign convention is asserted here directly rather
 than inferred from a difference of two cubes.
 
-Invariants asserted here: **I2**, **I3**, **I4**, **I7**, and Section 20.5's own
-statement -- a delay common to both feeds of every antenna cancels exactly on
+Asserted here: the declared flags, the batched shape, the sign convention, that
+a configured term changes the visibilities, and a statement about the model
+itself -- a delay common to both feeds of every antenna cancels exactly on
 every cross-correlation, which is the cleanest possible "the effect really is
 applied per antenna and conjugated on the second one" test.
 """
@@ -87,7 +88,7 @@ def _evaluate(
 
 
 # ---------------------------------------------------------------------------
-# The closed form (Section 20.5), evaluated independently
+# The closed form, evaluated independently
 # ---------------------------------------------------------------------------
 
 
@@ -107,7 +108,7 @@ def test_the_matrix_is_the_published_delay_phasor(
 ) -> None:
     """``Kd = diag(exp(-2 pi i nu tau_0), exp(-2 pi i nu tau_1))``.
 
-    Written out here from Section 20.5; nothing in this assertion calls the
+    Written out here from the published form; nothing in this assertion calls the
     term's own arithmetic.
     """
     block = _evaluate(_term(delay_0, delay_1), frequency_hz=frequency_hz)
@@ -122,9 +123,9 @@ def test_the_matrix_is_the_published_delay_phasor(
 
 
 def test_a_positive_delay_gives_a_negative_phase(tmp_path) -> None:
-    """I4: the sign convention, asserted directly rather than inferred.
+    """The sign convention, asserted directly rather than inferred.
 
-    Section 20.0 fixes ``exp(-i phi)`` for a positive excess path length, so that
+    The convention is ``exp(-i phi)`` for a positive excess path length, so that
     ``Kd`` composes with the solver's own ``exp(-2 pi i b.s)`` geometric phase
     rather than fighting it.  A term written with the opposite sign would still
     pass every "the delay changes the visibilities" test and every parity test,
@@ -149,7 +150,7 @@ def test_a_positive_delay_gives_a_negative_phase(tmp_path) -> None:
 
 
 def test_the_delay_phase_is_exactly_linear_in_frequency() -> None:
-    """Section 20.5: the phase is linear in frequency, checkable by fitting."""
+    """The phase is linear in frequency, checkable by fitting."""
     delay = 7.0e-9
     term = _term(delay, delay)
 
@@ -163,7 +164,7 @@ def test_the_delay_phase_is_exactly_linear_in_frequency() -> None:
 
 
 def test_a_die_term_returns_one_broadcast_matrix() -> None:
-    """I3: ``(1, 2, 2)``, never ``n_dir`` copies of one constant."""
+    """``(1, 2, 2)``, never ``n_dir`` copies of one constant."""
     term = _term(1.0e-9, 2.0e-9)
 
     assert term.is_direction_dependent is False
@@ -171,12 +172,12 @@ def test_a_die_term_returns_one_broadcast_matrix() -> None:
 
 
 # ---------------------------------------------------------------------------
-# I2 -- declared flags are true, and each declared False has a witness
+# Declared flags are true, and each declared False has a witness
 # ---------------------------------------------------------------------------
 
 
 def test_kd_is_always_diagonal_and_always_unitary() -> None:
-    """Section 20.5: a pure delay is a pure phase, so it preserves power."""
+    """A pure delay is a pure phase, so it preserves power."""
     for delay_0, delay_1 in ((1.0e-9, 2.0e-9), (-3.0e-9, 0.0), (5.0e-9, 5.0e-9)):
         term = _term(delay_0, delay_1)
         assert term.is_diagonal() is True
@@ -190,7 +191,7 @@ def test_kd_is_always_diagonal_and_always_unitary() -> None:
 
 
 def test_scalarity_is_declared_exactly_when_the_two_feeds_share_a_delay() -> None:
-    """I2 in both directions, and ``Kd`` is the term where ``True`` is reachable.
+    """Both directions of the flag check, and ``Kd`` is the term where ``True`` is reachable.
 
     A delay common to both feeds of an antenna is a scalar phase on that
     antenna -- a physically meaningful, non-identity configuration -- so unlike
@@ -226,7 +227,7 @@ def test_kd_declares_the_dependencies_it_actually_has() -> None:
 
 
 def test_the_term_status_is_implemented() -> None:
-    """Section 31 step 5, and the ``"implemented"`` half of invariant I20."""
+    """The term reports ``term_status == "implemented"``."""
     assert _term(1.0e-9).term_status == "implemented"
     assert _term(1.0e-9).name == "Kd"
 
@@ -257,7 +258,7 @@ def test_an_antenna_row_outside_the_array_is_rejected() -> None:
 
 
 # ---------------------------------------------------------------------------
-# I7 and the Section 20.5 RIME invariants, end to end through the solver
+# A configured term changes the visibilities; end to end through the solver
 # ---------------------------------------------------------------------------
 
 
@@ -300,7 +301,7 @@ def _selected_pairs(tmp_path, **section_overrides: Any) -> list[tuple[int, int]]
 
 
 def test_a_configured_delay_changes_the_visibilities(tmp_path) -> None:
-    """I7, made mechanical: ``Fix.md`` Section 16 rule 5.
+    """A configured term changes the visibilities.
 
     The delay is per feed here, because a delay common to both feeds of every
     antenna is exactly the configuration the next test proves has *no* effect --
@@ -325,7 +326,7 @@ def test_a_configured_delay_changes_the_visibilities(tmp_path) -> None:
 def test_a_delay_common_to_every_antenna_cancels_on_every_baseline(
     tmp_path,
 ) -> None:
-    """Section 20.5's own invariant: the zero-differential baseline.
+    """The zero-differential baseline.
 
     ``Kd`` enters as ``exp(-2 pi i nu tau_p)`` on antenna ``p`` and as its
     conjugate on antenna ``q``, so a baseline whose two antennas share a delay
@@ -447,7 +448,7 @@ def test_a_delay_leaves_the_closure_phase_invariant(tmp_path) -> None:
 
 
 def test_a_per_antenna_entry_beats_the_array_wide_default(tmp_path) -> None:
-    """Section 22 rule 5, on the resolved numbers."""
+    """The declared flags, checked on the resolved numbers."""
     resolved = resolve_for(
         tmp_path,
         {

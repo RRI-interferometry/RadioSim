@@ -71,7 +71,7 @@ from radiosim.core.source_bucketing import (
 # The chain builder, the run-constant receptor terms, and the sidereal-time host
 # stage are shared with the point solver rather than reimplemented here.  That
 # sharing is the point: a second private copy of "which terms are in the chain"
-# is exactly the defect (D4) this slice closes, and importing the one builder is
+# is a defect waiting to happen, and importing the one builder is
 # what makes it impossible for the two solvers to disagree about the chain.
 from radiosim.core.visibility import (  # noqa: E402
     _build_jones_chain,
@@ -132,7 +132,7 @@ def _host_preprocess_time_step(
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Named host-preprocessing stage for one time step.
 
-    ``Tier6HybridRuntimePlan.md`` Section 13.3 requires this stage to be named
+    This stage is named
     rather than left implicit: it is the boundary below which the solver runs on
     the host regardless of the selected backend, because it calls into astropy's
     ``ICRS`` -> ``AltAz`` machinery, which has no backend-agnostic form. Its
@@ -158,7 +158,7 @@ def _host_direction_cosines(
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Direction cosines ``(l, m, n)`` in the local ENU frame, on the host.
 
-    The second half of the Section 13.3 host-preprocessing stage: a fixed-cost
+    The second half of the host-preprocessing stage: a fixed-cost
     trigonometric transform of the astropy output, evaluated once per time step
     and then transferred once. ``l`` is East, ``m`` is North, ``n`` is Up.
     """
@@ -175,8 +175,8 @@ def _host_visible_stokes(
 ) -> np.ndarray | None:
     """One host cast of one Stokes map down to the visible pixels.
 
-    This is the single host cast ``Tier6HybridRuntimePlan.md`` Section 13.2
-    allows on the HEALPix sky-data path: boolean-mask a HEALPix map (which is
+    This is the single host cast
+    allowed on the HEALPix sky-data path: boolean-mask a HEALPix map (which is
     always a host NumPy array, because it came from healpy or a FITS reader) and
     promote it to ``float64``. P-b performs the scalar physical-unit conversion
     on this logical host array, appends exact-zero flux, and then crosses the
@@ -197,7 +197,7 @@ def _host_planck_flux_density(
 ) -> np.ndarray:
     """Named host-preprocessing stage for the Planck brightness conversion.
 
-    ``Tier6HybridRuntimePlan.md`` Section 13.2 keeps this stage on the host
+    This stage stays on the host
     deliberately: it is a masked scalar transform of sky data (only strictly
     positive brightness temperatures are converted; the rest stay zero), not a
     hot array operation, and it runs once per (time, frequency) rather than per
@@ -309,11 +309,10 @@ def _calculate_visibility_healpix(
         cross-hands follow the selected basis and the complete configured
         physics; they are not forced to zero.
     jones_terms : ResolvedJonesTerms, optional
-        The run's resolved Jones-term inventory (``Tier7JonesSciencePlan.md``
-        Section 22).  It reaches the chain through the *same*
+        The run's resolved Jones-term inventory.  It reaches the chain through the *same*
         ``_build_jones_chain`` the point solver uses, which is what makes a
         configured term unable to apply to point sources without also applying
-        to the diffuse sky (defect D4).  The default is the empty inventory.
+        to the diffuse sky.  The default is the empty inventory.
     output_units : str, default="Jy"
         Output units: "Jy" (convert to Jansky) or "K.sr" (keep temperature ×
         solid angle). In polarized mode, always "Jy".
@@ -325,8 +324,7 @@ def _calculate_visibility_healpix(
         Resolved solver worker policy. ``workers=1`` (the default) is the exact
         serial path; ``workers=N`` distributes contiguous time blocks over a
         thread pool of ``N`` threads and reassembles them in time order, which
-        is bit-identical to the serial result for every ``N``
-        (``Tier6HybridRuntimePlan.md`` Sections 11.3, 11.5).
+        is bit-identical to the serial result for every ``N``.
 
     Returns
     -------
@@ -365,7 +363,6 @@ def _calculate_visibility_healpix(
 
     # One resolved complex dtype for the whole Jones chain, from the precision
     # model rather than from a literal, exactly as the point solver resolves it
-    # (``Tier7JonesSciencePlan.md`` Section 17.1, defects D8 and D9).
     jones_complex_dtype = backend.get_complex_dtype("accumulation")
 
     # Determine if we should use the polarized path
@@ -413,10 +410,8 @@ def _calculate_visibility_healpix(
 
     # ``C`` and ``H`` are direction, time, and frequency independent, so the two
     # receptor terms are built once for the whole call rather than rebuilt inside
-    # the time loop (Tier 6D's defect D12 property, preserved through Tier 7B's
-    # restructure: what used to be a constant ``H_p @ C_p`` *matrix product* is
-    # now the pair of run-constant chain terms that produce it, hoisted to the
-    # same place).
+    # the time loop (the pair of run-constant chain terms that produce the
+    # constant ``H_p @ C_p`` product, hoisted to the same place).
     selected_numbers = {number for pair in selected_pairs for number in pair}
     ant_nums = tuple(
         number for number in instrument.antenna_numbers if number in selected_numbers
@@ -433,20 +428,18 @@ def _calculate_visibility_healpix(
 
     # The one compiled kernel, built once per call rather than per step: a fresh
     # closure on every step would defeat the compilation cache entirely
-    # (``Tier6HybridRuntimePlan.md`` Section 13.6).
     contraction = baseline_contraction_for(backend)
     baseline_terms = jones_terms.baseline_terms
 
     # ==========================================================================
     # TIME LOOP
     #
-    # Output accumulation follows Section 13.3 of Tier6HybridRuntimePlan.md:
-    # one (B, 2, 2) block per (time, frequency), one (B, F, 2, 2) block per
+    # Output accumulation: one (B, 2, 2) block per (time, frequency), one (B, F, 2, 2) block per
     # time, and exactly one (T, B, F, 2, 2) assembly per call.
     #
     # Every time step reads only run-constant inputs and produces its own
     # independent block, so contiguous time ranges are exactly the unit of
-    # solver worker parallelism (Section 11.3/11.4).
+    # solver worker parallelism.
     # ==========================================================================
     def _time_block(time_idx: int, empty_block: list[Any]) -> Any:
         """Compute the ``(B, F, 2, 2)`` output block for one time index."""
@@ -526,7 +519,7 @@ def _calculate_visibility_healpix(
                     sky_model.healpix.get_stokes_maps_at_frequency(freq)
                 )
 
-                # One logical host cast per map (Section 13.2). Linear RJ data
+                # One logical host cast per map. Linear RJ data
                 # is zero-padded before the backend boundary; nonlinear Planck
                 # data is converted first and then padded as zero flux.
                 I_vis = _host_visible_stokes(I_map, above_horizon)
@@ -605,7 +598,7 @@ def _calculate_visibility_healpix(
             else:
                 # ----- I-ONLY PATH -----
                 full_temp_map = sky_model.healpix.get_map_at_frequency(freq)
-                # One logical host cast (Section 13.2), then domain-safe host
+                # One logical host cast, then domain-safe host
                 # padding before the backend boundary.
                 temp_vis = _host_visible_stokes(full_temp_map, above_horizon)
                 assert temp_vis is not None
@@ -651,7 +644,7 @@ def _calculate_visibility_healpix(
 
             # The same chain the point solver builds, evaluated through the same
             # shared evaluator after every source-bearing host input has its
-            # scheduled kernel shape. This closes defect D4: a Jones term cannot
+            # scheduled kernel shape. A Jones term cannot
             # apply to point sources and silently not apply to diffuse sky.
             # Optional terms are spliced at their canonical positions; the
             # current empty inventory composes exactly ``H @ C @ E``.
@@ -699,7 +692,7 @@ def _calculate_visibility_healpix(
             # Per-baseline antenna Jones batches: (B, n_visible, 2, 2). Routed
             # through the backend's array namespace rather than through
             # ``ArrayBackend.stack``: that method is the solvers' one
-            # *accumulation* primitive (Section 13.3), and this is kernel input
+            # *accumulation* primitive, and this is kernel input
             # batching, not output accumulation.
             J_p = xp.stack(
                 [jones_by_row[row_p] for row_p, _ in selected_row_pairs],
@@ -710,13 +703,13 @@ def _calculate_visibility_healpix(
                 axis=0,
             )
 
-            # The baseline-dependent Hadamard terms (Section 15), through the
+            # The baseline-dependent Hadamard terms, through the
             # same evaluator the point path uses -- which is what stops a
             # configured ``M`` or ``Q`` from corrupting point sources and
-            # silently leaving the diffuse sky clean (defect D4, one axis over).
+            # silently leaving the diffuse sky clean (one axis over).
             # Skipped entirely when the run configured none, so equivalent
             # current runs with the empty optional baseline-term inventory
-            # execute no baseline-factor multiplication (invariant I1).
+            # execute no baseline-factor multiplication.
             baseline_factors = EMPTY_BASELINE_FACTORS
             envelope: Any = 1.0
             if baseline_terms:
@@ -738,7 +731,7 @@ def _calculate_visibility_healpix(
                     # ``Q`` *is* the envelope here rather than a factor of it.
                     envelope = baseline_factors.envelope
 
-            # The one compiled kernel (Section 13.6): one (B, 2, 2) block for
+            # The one compiled kernel: one (B, 2, 2) block for
             # all baselines at this (time, frequency). The HEALPix path always
             # carries an explicit coherency -- the I-only branch builds
             # ``C = (I/2) I_2`` above -- so it never takes the unpolarized

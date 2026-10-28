@@ -28,11 +28,10 @@ from radiosim.backends.base import ArrayBackend, BackendNotAvailableError
 if TYPE_CHECKING:
     from radiosim.core.precision import PrecisionConfig
 
-# JAX is imported lazily. Tier 6H made a CPU-only JAX a declared dependency of
-# every standard pixi gate so backend parity is measured rather than skipped
-# (``Tier6HybridRuntimePlan.md`` Sections 28, 32.8); importing it eagerly here
-# would then put roughly a second of XLA start-up into the import graph of every
-# caller that merely touches ``radiosim.backends``, including point-source runs
+# JAX is imported lazily. A CPU-only JAX is a declared dependency of every
+# standard pixi gate so backend parity is measured rather than skipped; importing
+# it eagerly here would then put roughly a second of XLA start-up into the
+# import graph of every caller that merely touches ``radiosim.backends``, including point-source runs
 # that never select it. ``jax`` is treated like the other heavy optional
 # dependencies (``healpy``, ``pyuvdata``): detected by spec, imported on first
 # construction of this backend.
@@ -220,8 +219,7 @@ class JAXBackend(ArrayBackend):
 
         This is the *only* compilation entry point in RadioSim, and the solvers
         apply it to exactly one function: the per-(time, frequency)
-        baseline-batched contraction (``Tier6HybridRuntimePlan.md``
-        Section 13.6). The uncompiled function remains the reference.
+        baseline-batched contraction. The uncompiled function remains the reference.
         """
         return jax.jit(func)
 
@@ -401,10 +399,10 @@ class JAXBackend(ArrayBackend):
 
         JAX dispatch is asynchronous, so a timing measurement that does not
         block on the array it produced measures dispatch, not computation.
-        Before Tier 6H this method blocked on a freshly constructed throwaway
+        A naive implementation would block on a freshly constructed throwaway
         constant (``jax.block_until_ready(jnp.array(0))``), which completes
         immediately and orders nothing, making every JAX timing number
-        meaningless (``Tier6HybridRuntimePlan.md`` Section 13.6, defect D13).
+        meaningless, so this method blocks on the array itself.
 
         Args:
             arr: Array to block on. Omitting it keeps the previous best-effort

@@ -8,7 +8,7 @@ reflection (Rc).
 whose negative exponent matches the geometric phase's own ``exp(-2 pi i b.s)``
 (``visibility.py``), so that a positive delay produces ``exp(-i * positive)`` on
 both paths.  That is invariant **I4**, and it is the one sign convention the
-whole tier shares (``Tier7JonesSciencePlan.md`` Section 20.0).
+whole tier shares.
 
 ``Rc`` is the standing-wave ripple from a reflection in the RF cable::
 
@@ -30,14 +30,13 @@ zero delay, while a cable reflection puts a discrete secondary peak at exactly
 21 cm power-spectrum analysis actually cares about (Kern et al. 2020), and it is
 what ``tests/unit/test_jones/test_cable_reflection.py`` asserts numerically.
 
-Both terms sit correlator-side of ``C`` (Section 12.2), so their feed indices
+Both terms sit correlator-side of ``C``, so their feed indices
 are the antenna's own 0/1 and not ``x``/``y``.  Their order relative to ``G``,
 ``B`` and ``X`` is a **convention**: all five are diagonal in the same basis and
-therefore commute (Section 12.3).
+therefore commute.
 
 There is no fringe-fitting term: fringe fitting is a *calibration solution*, and
-its forward-model content is exactly ``G`` times ``Kd`` times a phase rate
-(Section 9.1).
+its forward-model content is exactly ``G`` times ``Kd`` times a phase rate.
 
 References
 ----------
@@ -80,7 +79,7 @@ def _per_feed_table(name: str, field: str, values: Any) -> npt.NDArray[np.float6
 
 
 class DelayJones(JonesTerm):
-    """Instrumental delay ``Kd`` (Section 20.5).
+    """Instrumental delay ``Kd``.
 
     Constructed only by
     :func:`~radiosim.core.jones_terms.resolve_jones_terms`, from a validated
@@ -102,7 +101,7 @@ class DelayJones(JonesTerm):
 
     @property
     def term_status(self) -> str:
-        """``"implemented"``: ``Kd`` carries the exact Section 20.5 mathematics."""
+        """``"implemented"``: ``Kd`` carries the exact mathematics."""
         return "implemented"
 
     @property
@@ -129,7 +128,7 @@ class DelayJones(JonesTerm):
 
         Unlike ``X``, this term's scalar case is a real, non-identity
         configuration -- a whole-antenna delay is a scalar phase on that antenna
-        -- so the flag has a witness on both sides of invariant I2's sweep.
+        -- so the flag has a witness on both sides of the numerical sweep.
         """
         return bool(np.array_equal(self._delays_s[:, 0], self._delays_s[:, 1]))
 
@@ -172,9 +171,9 @@ class DelayJones(JonesTerm):
 
         Direction- and time-independent, so ``directions``, ``time_mjd`` and
         ``time_idx`` are accepted and ignored, and the return is the mandated
-        ``(1, 2, 2)`` broadcast form (invariant I3).  The phase is computed on
+        ``(1, 2, 2)`` broadcast form.  The phase is computed on
         the host from Python floats -- no array value is branched on and no
-        device value is read back (Section 17.2).
+        device value is read back.
         """
         row = int(antenna_idx)
         if row < 0 or row >= self._delays_s.shape[0]:
@@ -193,7 +192,7 @@ class DelayJones(JonesTerm):
 
 
 class CableReflectionJones(JonesTerm):
-    """Cable-reflection ripple ``Rc`` (Section 20.6).
+    """Cable-reflection ripple ``Rc``.
 
     Constructed only by
     :func:`~radiosim.core.jones_terms.resolve_jones_terms`, from a validated
@@ -243,7 +242,7 @@ class CableReflectionJones(JonesTerm):
 
     @property
     def term_status(self) -> str:
-        """``"implemented"``: ``Rc`` carries the exact Section 20.6 mathematics."""
+        """``"implemented"``: ``Rc`` carries the exact mathematics."""
         return "implemented"
 
     @property
@@ -286,7 +285,7 @@ class CableReflectionJones(JonesTerm):
     def is_unitary(self) -> bool:
         """``True`` only for a zero reflection.
 
-        Section 20.6: ``Rc`` is non-unitary.  ``|r|`` swings between ``1 - A``
+        ``Rc`` is non-unitary.  ``|r|`` swings between ``1 - A``
         and ``1 + A``, so a real reflection both attenuates and amplifies across
         the band and cannot preserve power at every channel.  R8 makes the
         ``True`` case unreachable from a document.
@@ -333,7 +332,7 @@ class CableReflectionJones(JonesTerm):
 
         Direction- and time-independent, so ``directions``, ``time_mjd`` and
         ``time_idx`` are accepted and ignored, and the return is the mandated
-        ``(1, 2, 2)`` broadcast form (invariant I3).
+        ``(1, 2, 2)`` broadcast form.
         """
         row = int(antenna_idx)
         if row < 0 or row >= self._amplitudes.shape[0]:

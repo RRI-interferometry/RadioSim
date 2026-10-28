@@ -144,8 +144,7 @@ def build_mmode_observation_time_grid(
 ) -> ObservationTimeGrid:
     """Publish an m-mode full-sidereal cycle as the canonical UTC sample grid.
 
-    ``docs/development/sci004_mmode_design.md`` Section 3.1 makes the exact turn
-    coordinate authoritative and UTC an *output and provenance* coordinate: the
+    The exact turn coordinate is authoritative and UTC an *output and provenance* coordinate: the
     centres, exposure boundaries and horizon cuts are all mapped from exact
     turns, and the resulting values are then converted to two-part UTC for the
     existing results and writers.  This factory publishes exactly those already

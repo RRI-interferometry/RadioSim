@@ -1,13 +1,11 @@
 r"""The frozen-CIRS rigid-ERA frame and the frozen analytic horizon oracle.
 
-``docs/development/sci004_mmode_design.md`` Section 4.1 fixes the accepted
-m-mode frame literal ``radiosim.frozen-cirs-rigid-era.v1`` as a *site-specific
+The m-mode frame literal ``radiosim.frozen-cirs-rigid-era.v1`` names a *site-specific
 and executable* construction, not a shorthand for an unspecified Astropy
 transform.  The present direct path transforms ICRS directions to ``AltAz`` at
 every UTC instant and reconstructs an operational apparent direction; that is
 not a one-parameter rigid rotation about a fixed celestial ``z`` axis, and
-calling it m-mode compatible would recreate the frame ambiguity ``SCI-007``
-closed as a bounded limitation.
+calling it m-mode compatible would recreate a frame ambiguity.
 
 Four things are therefore normative here.
 
@@ -20,14 +18,14 @@ Four things are therefore normative here.
    topocentric/diurnal-aberration model.
 3. **The SOFA passive attitude.**  ``[ITRS] = RPOM0 R3(ERA) [CIRS]``, matching
    ``c2tcio``.  Because ``R3(a) R3(b) = R3(a+b)``, ``T(alpha) = T(0) R3(alpha)``
-   and Section 6's ``exp(+i m alpha)`` transfer law follows.  No transpose,
+   and the ``exp(+i m alpha)`` transfer law follows.  No transpose,
    longitude sign, or fitted phase offset is allowed.
 4. **A public-Astropy tangent oracle.**  The one-time ICRS-to-CIRS tangent
    transport is Richardson-extrapolated from public ``SkyCoord`` transforms at
    ``h = 2**-12 rad``.  A private frame-graph helper or a position-angle
    shortcut is explicitly not an equivalent authority.
 
-Section 12.1's frozen half also lives here.  For each frozen CIRS direction the
+The frozen half also lives here.  For each frozen CIRS direction the
 attitude makes
 
 .. math::
@@ -40,9 +38,9 @@ topology decision is taken from the **exact integer ratios** of ``A``, ``B`` and
 are placed in certified sign-changing brackets refined with the exact-rational
 interval kernel in :mod:`radiosim.core.mmode.time`.
 
-The Section 12.1 *operational* half is a separate, and currently blocked,
+The *operational* half is a separate, and currently blocked,
 construction; :class:`OperationalEnclosureUnavailable` documents precisely what
-it requires and why this slice cannot supply it.
+it requires and why this module cannot supply it.
 """
 
 from __future__ import annotations
@@ -103,26 +101,26 @@ __all__ = [
     "passive_r3",
 ]
 
-#: Section 4.1's two exact unit literals.
+#: The two exact unit literals.
 PM_SOURCE_UNIT: Final = "arcsec"
 POM00_ARGUMENT_UNIT: Final = "rad"
 
-#: Section 4.1's fixed Richardson step and halving bound.
+#: The fixed Richardson step and halving bound.
 TANGENT_STEP_RAD: Final[float] = 2.0**-12
 TANGENT_HALVING_LIMIT_RAD: Final[float] = 2e-10
 
-#: Section 12.1's certified frozen root width and numerator residual.  The
+#: The certified frozen root width and numerator residual.  The
 #: frozen analytic census keeps its exact-rational construction unchanged.
 HORIZON_ROOT_WIDTH_RAD: Final[float] = 1e-13
 HORIZON_ROOT_RESIDUAL: Final[float] = 2e-13
 
-# --- Section 12.1 certified-ceiling scan constants ---------------------------
+# --- Certified-ceiling scan constants ---------------------------
 #
 # These are the operational census's own new fixed constants, not a widening of
 # any frozen-model constant.  Each one is a ``constant_rows`` entry of the scan
 # manifest.
 
-#: The design-frozen derivative ceiling, in ``turn**-1``.  The operational
+#: The frozen derivative ceiling, in ``turn**-1``.  The operational
 #: direction is transported by the rigid Earth rotation at exactly one cycle per
 #: turn composed with the operational corrections -- polar-motion drift, UT1
 #: interpolation, precession-nutation evolution, annual and diurnal aberration,
@@ -154,7 +152,7 @@ SCAN_ROOT_RESIDUAL: Final[float] = 5e-12
 #: The scan's schema and algorithm literal.
 SCAN_SCHEMA: Final = "radiosim.mmode-operational-horizon-scan.v1"
 
-#: Section 12.1's three exact terminal-cell classifications.
+#: The three exact terminal-cell classifications.
 SCAN_CLASSIFICATIONS: Final[tuple[str, ...]] = (
     "ceiling_excludes_root",
     "scan_crossing",
@@ -163,7 +161,7 @@ SCAN_CLASSIFICATIONS: Final[tuple[str, ...]] = (
 
 
 class MModeHorizonUnresolved(RuntimeError):
-    """Section 12.1's typed ``mmode_horizon_unresolved`` rejection.
+    """The typed ``mmode_horizon_unresolved`` rejection.
 
     Raised for a trajectory that lies identically on the horizon, for the single
     stationary/tangent equality, and for any cell that proves neither root-free
@@ -183,15 +181,15 @@ class MModeHorizonUnresolved(RuntimeError):
 
 
 # ---------------------------------------------------------------------------
-# Section 6 shared horizon predicate
+# Shared horizon predicate
 # ---------------------------------------------------------------------------
 
-#: Section 14.0's ``horizon_predicate`` convention literal.
+#: The ``horizon_predicate`` convention literal.
 HORIZON_PREDICATE_ID: Final = "sin_altitude_strictly_greater_than_zero"
 
 
 def strict_horizon_visible(local_up: Any) -> np.ndarray:
-    r"""Return Section 6's strict horizon predicate ``1[alt(n) > 0]``.
+    r"""Return the strict horizon predicate ``1[alt(n) > 0]``.
 
     .. math::
 
@@ -201,19 +199,18 @@ def strict_horizon_visible(local_up: Any) -> np.ndarray:
     Equality is **excluded**, matching both maintained direct solvers: no
     epsilon, beam cutoff, or half-weight at the horizon is allowed.
 
-    Section 6 (as corrected) makes this one shared code object normative:
-    "the private direct oracles and the harmonic-transfer kernel construction
+    The private direct oracles and the harmonic-transfer kernel construction
     invoke the identical tested implementation of this horizon predicate -- one
     shared code object, never a re-derivation of the same formula -- so a
     horizon-application defect cannot differ between the compared models and
-    thereby escape the Section 7.3 tier-1a horizon-free shell, the tier-2
-    budgets, and the Section 12 direct machinery simultaneously."
+    thereby escape the tier-1a horizon-free shell, the tier-2
+    budgets, and the direct machinery simultaneously."
 
     Parameters
     ----------
     local_up : array-like
         The direction's component along the fixed local Up column of
-        Section 4.1's ITRS basis -- equivalently ``sin(alt)``.
+        the ITRS basis -- equivalently ``sin(alt)``.
 
     Returns
     -------
@@ -226,14 +223,14 @@ def strict_horizon_visible(local_up: Any) -> np.ndarray:
 def strict_horizon_indicator(local_up: Any) -> np.ndarray:
     """Return :func:`strict_horizon_visible` as a ``0.0``/``1.0`` factor.
 
-    This is the multiplicative form the Section 6 kernel applies, and it is a
+    This is the multiplicative form the kernel applies, and it is a
     thin cast of the one shared predicate rather than a second comparison.
     """
     return strict_horizon_visible(local_up).astype(np.float64)
 
 
 # ---------------------------------------------------------------------------
-# Section 4.1 attitude algebra
+# Attitude algebra
 # ---------------------------------------------------------------------------
 
 
@@ -252,7 +249,7 @@ def passive_r3(theta: float) -> np.ndarray:
 
 
 def _enu_basis(longitude_rad: float, latitude_rad: float) -> dict[str, np.ndarray]:
-    """Return Section 4.1's exact ``(East, North, Up)`` ITRS triad."""
+    """Return the exact ``(East, North, Up)`` ITRS triad."""
     sin_lon = math.sin(longitude_rad)
     cos_lon = math.cos(longitude_rad)
     sin_lat = math.sin(latitude_rad)
@@ -270,11 +267,11 @@ def _enu_basis(longitude_rad: float, latitude_rad: float) -> dict[str, np.ndarra
 
 @dataclass(frozen=True, slots=True)
 class GeocentricCirsAnchor:
-    """The retained record of Section 4.1's geocentric ``CIRS(obstime=t0)``.
+    """The retained record of the geocentric ``CIRS(obstime=t0)``.
 
     ``location`` is the observing location that was **supplied** to the anchor
-    constructor, and it is always ``None``: Section 4.1 forbids passing
-    ``location=site`` here because that would add a different
+    constructor, and it is always ``None``: passing
+    ``location=site`` here is forbidden because it would add a different
     topocentric/diurnal-aberration model.  Astropy's own ``CIRS`` frame carries
     a geocentre default rather than ``None`` for that attribute, so the record
     states the construction rather than re-reading the default; ``astropy_frame``
@@ -301,8 +298,8 @@ class TransportedTangentFrame:
 class FrozenFrame:
     """The one frozen-CIRS rigid-ERA frame object of a run.
 
-    Section 4.1 requires the zenith phase centre, field rotation, beam, fringe,
-    ground-stationary Jones terms and the strict horizon factor to be derived
+    The zenith phase centre, field rotation, beam, fringe,
+    ground-stationary Jones terms and the strict horizon factor are derived
     from *this* object.  The harmonic solver and the private frozen-frame direct
     oracle must receive that identical object; reconstructing the attitude
     independently is a validation failure.
@@ -352,22 +349,22 @@ class FrozenFrame:
 
     @property
     def era_center_limit_rad(self) -> float:
-        """Return Section 3.1's fixed centre-residual limit."""
+        """Return the fixed centre-residual limit."""
         return ERA_CENTER_LIMIT_RAD
 
     @property
     def era_step_limit_rad(self) -> float:
-        """Return Section 3.1's fixed step-residual limit."""
+        """Return the fixed step-residual limit."""
         return ERA_STEP_LIMIT_RAD
 
     @property
     def ut1_utc_roundtrip_limit_seconds(self) -> float:
-        """Return Section 3.1's fixed UT1/UTC round-trip limit."""
+        """Return the fixed UT1/UTC round-trip limit."""
         return UT1_UTC_ROUNDTRIP_LIMIT_SECONDS
 
     @property
     def tangent_halving_limit_rad(self) -> float:
-        """Return Section 4.1's fixed tangent-halving limit."""
+        """Return the fixed tangent-halving limit."""
         return TANGENT_HALVING_LIMIT_RAD
 
     def attitude_at(self, relative_phase_rad: float) -> np.ndarray:
@@ -385,7 +382,7 @@ class FrozenFrame:
     ) -> TransportedTangentFrame:
         """Transport one ICRS direction and its tangent columns into CIRS.
 
-        The Jacobian is the Richardson extrapolation Section 4.1 prints,
+        The Jacobian is the Richardson extrapolation,
 
         .. math::
 
@@ -417,7 +414,7 @@ class FrozenFrame:
 
 
 # ---------------------------------------------------------------------------
-# Section 4.1 construction
+# Construction
 # ---------------------------------------------------------------------------
 
 
@@ -428,10 +425,9 @@ def build_frozen_frame(
     latitude_deg: float,
     height_m: float,
 ) -> FrozenFrame:
-    """Build the one Section 4.1 frozen-CIRS rigid-ERA frame of a run.
+    """Build the one frozen-CIRS rigid-ERA frame of a run.
 
-    Every operation runs inside the installed bundled-IERS context of
-    Section 3.1, so no network lookup or implicit Astropy table selection can
+    Every operation runs inside the installed bundled-IERS context, so no network lookup or implicit Astropy table selection can
     occur.
     """
     import erfa
@@ -449,7 +445,7 @@ def build_frozen_frame(
         tt_two_part = (float(anchor_tt.jd1), float(anchor_tt.jd2))
         utc_two_part = (float(anchor.jd1), float(anchor.jd2))
 
-        # Section 4.1 step 1: polar motion has exactly one unit conversion.
+        # Step 1: polar motion has exactly one unit conversion.
         xp_quantity, yp_quantity = resolved.table.pm_xy(anchor)
         xp0_arcsec = float(xp_quantity.to_value(u.arcsec))
         yp0_arcsec = float(yp_quantity.to_value(u.arcsec))
@@ -461,17 +457,17 @@ def build_frozen_frame(
             erfa.pom00(xp0_rad, yp0_rad, sp0_rad), dtype=np.float64
         ).reshape(3, 3)
 
-        # Section 4.1 step 3: the SOFA passive attitude at the anchor.
+        # Step 3: the SOFA passive attitude at the anchor.
         era0_rad = float(erfa.era00(*ut1_two_part))
         anchor_matrix = rpom0 @ passive_r3(era0_rad)
 
-        # Section 4.1 step 1: the geocentric CIRS frame, deliberately without a
+        # Step 1: the geocentric CIRS frame, deliberately without a
         # site ``location``.
         cirs_frame = GeocentricCirsAnchor(
             obstime=anchor, astropy_frame=CIRS(obstime=anchor)
         )
 
-        # Section 4.1 step 4: the fixed local ITRS basis.
+        # Step 4: the fixed local ITRS basis.
         longitude = float(longitude_deg)
         latitude = float(latitude_deg)
         height = float(height_m)
@@ -580,7 +576,7 @@ def _transform_icrs_cartesian_to_cirs(
 def _transport_tangent_frame(
     frame: FrozenFrame, *, ra_deg: float, dec_deg: float, step_rad: float
 ) -> TransportedTangentFrame:
-    """Evaluate Section 4.1's public-Astropy Richardson tangent oracle."""
+    """Evaluate the public-Astropy Richardson tangent oracle."""
     right_ascension = math.radians(float(ra_deg))
     declination = math.radians(float(dec_deg))
     direction = np.array(
@@ -648,14 +644,14 @@ def _transport_tangent_frame(
 
 
 # ---------------------------------------------------------------------------
-# Section 12.1 certified-ceiling scan (the operational census)
+# Certified-ceiling scan (the operational census)
 # ---------------------------------------------------------------------------
 
 
 class OperationalScanRejected(MModeHorizonUnresolved):
     """A scan cell hit the deep-tangency signature or a probe floor.
 
-    Section 12.1 rejects the entire certificate rather than merging or
+    The entire certificate is rejected rather than merging or
     discarding a root: a cell whose exact width reaches ``2**-44`` turn with
     neither classification, a retained root whose numerator residual exceeds
     ``5e-12``, and a probe magnitude at or below ``1e-10`` all reject as
@@ -666,10 +662,10 @@ class OperationalScanRejected(MModeHorizonUnresolved):
 
 @dataclass(frozen=True, slots=True)
 class OperationalHorizonScan:
-    """The certified-ceiling census, retained in Section 12.1's economy form.
+    """The certified-ceiling census, retained in the economy form.
 
     The full terminal-cell array is of order ten million rows for the bounded
-    driver, so Section 12.1 retains a **bounded projection** of it rather than
+    driver, so a **bounded projection** is retained of it rather than
     the array itself: every ``scan_crossing`` and ``excluded_upper_endpoint``
     row verbatim, plus one per-direction summary row.  The full array's digest
     is computed *streamingly* during the census -- the array is serialized row
@@ -683,7 +679,7 @@ class OperationalHorizonScan:
     ledger_sha256: str
     roots: tuple[tuple[HorizonRootEnclosure, ...], ...]
     #: ``f_o`` at every retained sample centre, shaped ``(sample, direction)``.
-    #: Section 4.2 requires the certificate's *operational* membership to come
+    #: The certificate's *operational* membership comes
     #: from the same public-API evaluations this scan consumes, and every
     #: centre is already one of its shared cell boundaries, so the values are
     #: carried out rather than recomputed through a second path.
@@ -705,7 +701,7 @@ class OperationalHorizonScan:
         return hashlib.sha256(canonical_json(self.manifest())).hexdigest()
 
     def manifest(self) -> dict[str, Any]:
-        """Return Section 12.1's ``horizon_scan_manifest`` object, in key order."""
+        """Return the ``horizon_scan_manifest`` object, in key order."""
         implementation = [
             {
                 "path": path,
@@ -731,9 +727,9 @@ class OperationalHorizonScan:
         }
 
 
-#: Section 12.1's exact terminal-row field order.  This is the sole
+#: The exact terminal-row field order.  This is the sole
 #: discriminated-format exception: the scan row is serialized in *this* order,
-#: not with Section 14's lexicographic object-key sorting.
+#: not with the lexicographic object-key sorting.
 SCAN_ROW_FIELDS: tuple[str, ...] = (
     "direction_id",
     "cell_index",
@@ -751,7 +747,7 @@ SCAN_ROW_FIELDS: tuple[str, ...] = (
     "root_residual_f64be",
 )
 
-#: Section 12.1's exact per-direction summary-row field order.
+#: The exact per-direction summary-row field order.
 SCAN_SUMMARY_FIELDS: tuple[str, ...] = (
     "direction_id",
     "terminal_cell_count",
@@ -762,7 +758,7 @@ SCAN_SUMMARY_FIELDS: tuple[str, ...] = (
 
 
 def scan_row_bytes(row: Mapping[str, Any]) -> bytes:
-    """Serialize one terminal scan row in Section 12.1's exact field order.
+    """Serialize one terminal scan row in the exact field order.
 
     ``ensure_ascii=true``, separators ``(',',':')``, no whitespace, no trailing
     newline.  The three root fields are JSON null exactly for
@@ -785,7 +781,7 @@ def scan_row_bytes(row: Mapping[str, Any]) -> bytes:
 
 
 def scan_constant_rows() -> list[dict[str, str]]:
-    """Return every scan constant as a name-sorted Section 12.1 row.
+    """Return every scan constant as a name-sorted row.
 
     ``constant_rows`` contains every ceiling, spacing, refinement, root-width,
     probe-offset, unresolved-width and residual constant the implementation
@@ -814,7 +810,7 @@ def scan_constant_rows() -> list[dict[str, str]]:
 class _OperationalTrajectory:
     """Batched public-Astropy evaluation of ``f_o(u) = sin(alt_operational(u))``.
 
-    Section 12.1 consumes only public
+    The scan consumes only public
     ``SkyCoord.transform_to(AltAz(obstime=..., location=..., pressure=0))``
     values; a private frame surrogate is never an authority.  Every distinct
     boundary value is computed exactly once and reused, and the evaluation set
@@ -840,7 +836,7 @@ class _OperationalTrajectory:
         )
         self.direction_count = int(self._coords.size)
         self.evaluations = 0
-        #: Section 12.1's per-direction boundary tally.  Every distinct turn at
+        #: The per-direction boundary tally.  Every distinct turn at
         #: which ``f_o`` is evaluated for a direction is counted exactly once,
         #: which is what the summary row's ``boundary_evaluation_count``
         #: reports.
@@ -910,11 +906,11 @@ def scan_operational_horizon(
     frozen_root_bounds: Sequence[Sequence[Fraction]],
     direction_ids: Sequence[str],
 ) -> OperationalHorizonScan:
-    """Run Section 12.1's deterministic certified-ceiling scan.
+    """Run the deterministic certified-ceiling scan.
 
     The initial partition of ``[h_N^-, h_N^+]`` is the uniform exact-turn grid
     of spacing ``h_0 = 2**-12`` turn, refined so that every retained centre and
-    edge turn from the same Section 3.1 grid object and every frozen root bound
+    edge turn from the same grid object and every frozen root bound
     is also a cell boundary.  ``f_o`` is evaluated exactly once at every
     distinct cell boundary; evaluations are batched, each boundary value is
     computed once and reused, and the evaluation set is deterministic.
@@ -928,7 +924,7 @@ def scan_operational_horizon(
     exact width reaches ``2**-44`` turn with neither classification rejects the
     entire certificate.
 
-    Section 12.1's economy projection is produced here rather than downstream:
+    The economy projection is produced here rather than downstream:
     the complete terminal array is serialized one direction at a time straight
     into a streaming SHA-256 and never materialized, while the crossing rows and
     the per-direction summaries -- the bounded projection the evidence embeds --
@@ -1062,7 +1058,7 @@ def scan_operational_horizon(
                 pending.append((direction, middle, high, f_middle, f_high))
 
         target = Fraction(SCAN_ROOT_WIDTH_RAD) / Fraction(*TAU.as_integer_ratio())
-        # Section 12.1: the same-sign sibling produced beside a crossing at each
+        # The same-sign sibling produced beside a crossing at each
         # bisection step is *not* discarded.  It re-enters the bullet-4 queue
         # keyed to the crossing it flanks, so the terminal rows tile the
         # crossing's parent cell together with the retained enclosure, and the
@@ -1309,7 +1305,7 @@ def scan_operational_horizon(
                 }
             )
 
-        # Section 12.1's economy projection.  The complete array is serialized
+        # The economy projection.  The complete array is serialized
         # one direction at a time straight into the hash and never retained;
         # only the crossing rows and the per-direction summaries survive.
         #
@@ -1453,7 +1449,7 @@ def scan_operational_horizon(
             )
         digest.update(b"]")
 
-        # Section 4.2's independent membership: every retained sample centre is
+        # The independent membership: every retained sample centre is
         # one of the shared cell boundaries above, so the operational values the
         # certificate compares are exactly the public-API values this scan
         # already consumed, taken by index rather than recomputed.
@@ -1486,7 +1482,7 @@ def scan_operational_horizon(
 
 
 # ---------------------------------------------------------------------------
-# Section 12.1 frozen analytic horizon oracle
+# Frozen analytic horizon oracle
 # ---------------------------------------------------------------------------
 
 
@@ -1496,7 +1492,7 @@ class HorizonRootEnclosure:
 
     ``guard_turn_lo`` and ``guard_turn_hi`` are the outer bounds of the Section
     12.1 flanking guard intervals, which default to the enclosure itself when
-    the refinement classified every neighbour.  Section 12's exposure machinery
+    the refinement classified every neighbour.  The exposure machinery
     cuts at and error-disks over the *guarded* span, so any structure the
     ceiling rule could not exclude beside a shallow crossing is certified
     bounded rather than assumed absent.  The frozen analytic census owns exact
@@ -1643,7 +1639,7 @@ def frozen_horizon_trajectory(
 ) -> FrozenHorizonTrajectory:
     """Enumerate every frozen analytic horizon root over the exact cycle.
 
-    Section 12.1's exhaustive case analysis is taken from the **exact integer
+    The exhaustive case analysis is taken from the **exact integer
     ratios** of ``A``, ``B`` and ``C``:
 
     1. ``A == B == 0`` and ``C != 0``: constant sign, no root;
@@ -1740,8 +1736,8 @@ def _refine_root(
 
     The *search* is an ordinary binary64 bisection on dyadic turns: the frozen
     trajectory is the closed form ``A cos + B sin + C``, whose binary64
-    evaluation resolves a root far below the ``1e-13 rad`` width Section 12.1
-    asks for.  What the design requires to be **certified** is the retained
+    evaluation resolves a root far below the ``1e-13 rad`` width required.
+    What must be **certified** is the retained
     bracket itself, and that is what the exact-rational interval kernel proves
     here: opposite non-zero endpoint value intervals, and a derivative interval
     over the closed bracket that excludes zero.  No certified evaluation runs

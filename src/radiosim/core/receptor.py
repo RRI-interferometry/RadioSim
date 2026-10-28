@@ -21,10 +21,8 @@ basis.  ``docs/user_guide/jones_matrices`` states that interpretation boundary.
 
 Mount types
 -----------
-Receptor resolution does **not** look at ``mount_type``.  Tier 5 rejected every
-non-``fixed`` mount here, because a time-dependent feed orientation had no term
-to carry it; Tier 7F implements ``P``, and the rule that replaces the blanket
-rejection lives with the term that discharges it
+Receptor resolution does **not** look at ``mount_type``.  A time-dependent feed
+orientation is carried by the ``P`` term, so the mount rule lives with that term
 (:func:`~radiosim.core.jones_terms.resolve_jones_terms`, rejections R12 and
 R15).  A resolved receptor's ``feed_rotation_rad`` is therefore the **static**
 part of the orientation.  With
@@ -83,23 +81,21 @@ class InvalidReceptorConfigError(ReceptorError):
 
 
 class UnsupportedReceptorBasisError(InvalidReceptorConfigError):
-    """A requested receptor basis is outside the two Tier 5 bases."""
+    """A requested receptor basis is outside the two supported bases."""
 
 
 class UnsupportedFeedGeometryError(InvalidReceptorConfigError):
-    """A feed geometry Tier 5 explicitly defers to a later tier.
+    """A feed geometry that is explicitly not supported.
 
-    Tier 5 raised this for a non-``fixed`` ``mount_type``.  Tier 7F implements
-    ``P``, so a rotating mount is no longer a deferral but a configuration
-    question, and it is answered by
+    A rotating mount is not a deferral but a configuration question, answered by
     :class:`~radiosim.core.jones_errors.UnsupportedMountTypeError` (rejections
-    R12 and R15) at Jones resolution.  The remaining deferred geometries --
+    R12 and R15) at Jones resolution.  The remaining unsupported geometries --
     single-feed and multi-feed antennas, elliptical and non-orthogonal feed
     pairs, independent per-feed angles -- have no field in the strict
     ``receptors:`` schema at all and are rejected by Pydantic before resolution,
     so this class currently has no raiser.  It is kept because it is a public
-    exported name that Tier 5's accepted record documents, and because the next
-    receptor geometry RadioSim declines will need exactly it.
+    exported name, and because the next receptor geometry RadioSim declines will
+    need exactly it.
     """
 
 
@@ -129,8 +125,8 @@ def _normalize_rotation_deg(value: object, *, field_name: str) -> float:
 def _require_basis(value: object, *, field_name: str) -> ReceptorBasis:
     if not isinstance(value, str) or value not in _SUPPORTED_BASES:
         raise UnsupportedReceptorBasisError(
-            f"{field_name}={value!r} is not a supported receptor basis; Tier 5 "
-            "supports exactly 'linear' and 'circular'."
+            f"{field_name}={value!r} is not a supported receptor basis; "
+            "only 'linear' and 'circular' are supported."
         )
     return value  # type: ignore[return-value]
 
@@ -382,7 +378,7 @@ def _shown_reference(reference: object) -> str:
         return f"number {reference.number}"
     if type(reference) is AntennaNameReference:
         return f"name {reference.name!r}"
-    raise TypeError("override antenna must be an exact Tier 2 AntennaReference")
+    raise TypeError("override antenna must be an exact AntennaReference")
 
 
 def resolve_receptors(

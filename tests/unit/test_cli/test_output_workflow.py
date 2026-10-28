@@ -1,4 +1,4 @@
-"""Tier 4F owned workflow transaction and collision-policy contracts."""
+"""Workflow transaction and collision-policy contracts."""
 
 from __future__ import annotations
 

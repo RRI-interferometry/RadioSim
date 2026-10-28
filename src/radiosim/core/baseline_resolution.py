@@ -295,7 +295,7 @@ def select_resolved_baselines(
     instrument
         Canonical instrument that owns the baseline identities and fingerprint.
     config
-        Exact frozen Tier 2 baseline-selection input.
+        Exact frozen baseline-selection input.
 
     Returns
     -------

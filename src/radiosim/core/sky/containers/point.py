@@ -845,13 +845,13 @@ class PointSourceData:
 
 
 # ---------------------------------------------------------------------------
-# SCI-004 Section 5.1: canonical tangent-polarization metadata
+# Canonical tangent-polarization metadata
 # ---------------------------------------------------------------------------
 
-#: Section 5.1's exact schema literal.
+#: The exact schema literal.
 TANGENT_POLARIZATION_SCHEMA = "radiosim.sky-tangent-polarization.v1"
 
-#: Section 5.1's exact six-key surface, in the order the design prints it.
+#: The exact six-key surface, in canonical order.
 TANGENT_POLARIZATION_KEYS: tuple[str, ...] = (
     "schema_version",
     "coordinate_frame",
@@ -861,7 +861,7 @@ TANGENT_POLARIZATION_KEYS: tuple[str, ...] = (
     "stokes_v",
 )
 
-#: The two coordinate frames Section 5.1 admits.
+#: The two admitted coordinate frames.
 TANGENT_COORDINATE_FRAMES: frozenset[str] = frozenset({"icrs", "galactic"})
 
 #: The canonical position-angle convention, and the HEALPix/CMB one that must be
@@ -872,13 +872,11 @@ POSITION_ANGLE_NORTH_THROUGH_WEST = "north_through_west"
 
 @dataclass(frozen=True, config=ConfigDict(arbitrary_types_allowed=True))
 class TangentPolarizationFrame:
-    """SCI-004 Section 5.1's strict frozen tangent-polarization record.
+    """The strict frozen tangent-polarization record.
 
-    ``docs/development/sci004_mmode_design.md`` Section 5.1 requires exactly six
-    fields, and requires every point or HEALPix payload with non-zero ``Q`` or
-    ``U`` to carry them: "Today point and HEALPix containers carry numerical
-    ``Q``/``U`` arrays but no complete tangent-basis record. That is insufficient
-    for spin harmonics."
+    Exactly six fields are required, and every point or HEALPix payload with
+    non-zero ``Q`` or ``U`` must carry them: numerical ``Q``/``U`` arrays alone
+    are not a complete tangent-basis record, which spin harmonics need.
 
     Point ``Q``/``U`` are defined in the local tangent plane of each catalogue
     direction and HEALPix ``Q``/``U`` in the local tangent plane of each pixel.
@@ -932,7 +930,7 @@ class TangentPolarizationFrame:
         return cls(coordinate_frame=str(coordinate_frame))
 
     def as_mapping(self) -> dict[str, str]:
-        """Return the exact six-key object, in Section 5.1's order."""
+        """Return the exact six-key object, in canonical order."""
         return {
             "schema_version": self.schema_version,
             "coordinate_frame": self.coordinate_frame,
@@ -966,9 +964,8 @@ class TangentPolarizationFrame:
     ) -> tuple[object, object]:
         r"""Convert a declared source convention to IAU North-through-East.
 
-        Section 5.1: "a HEALPix/CMB ``U`` convention is converted explicitly to
-        RadioSim IAU North-through-East before canonical storage; tests pin the
-        sign with a rotated pure-Q map."  A position angle ``chi`` measured
+        A HEALPix/CMB ``U`` convention is converted explicitly to RadioSim IAU
+        North-through-East before canonical storage.  A position angle ``chi`` measured
         North through East gives ``Q = p cos(2 chi)``, ``U = p sin(2 chi)``;
         measuring it North through West reverses the sense of ``chi`` and
         therefore the sign of ``U`` alone, leaving ``Q`` untouched.
@@ -1000,10 +997,9 @@ class TangentPolarizationFrame:
     ) -> TangentPolarizationFrame | None:
         """Resolve the frame a payload must carry, or reject an undeclared one.
 
-        Section 5.1: "Every point or HEALPix payload with non-zero ``Q`` or ``U``
-        must carry it. ... A programmatic polarized input without a declared
-        source convention is rejected. An I/V-only payload may omit the tangent
-        block."  ``V`` is deliberately not part of the trigger: it is a scalar
+        Every point or HEALPix payload with non-zero ``Q`` or ``U`` must carry it.
+        A programmatic polarized input without a declared source convention is
+        rejected. An I/V-only payload may omit the tangent block.  ``V`` is deliberately not part of the trigger: it is a scalar
         (spin-0) field with no tangent-basis dependence.
         """
         del stokes_v
@@ -1017,7 +1013,7 @@ class TangentPolarizationFrame:
         if frame is None:
             raise ValueError(
                 "a polarized sky payload with non-zero Q or U requires an explicit "
-                "canonical tangent-polarization frame (SCI-004 Section 5.1)"
+                "canonical tangent-polarization frame"
             )
         return TangentPolarizationFrame.from_mapping(frame)
 

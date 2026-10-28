@@ -1,15 +1,14 @@
-"""API-001 regression tests: ``stokes_to_coherency`` broadcasts its inputs.
+"""Regression tests: ``stokes_to_coherency`` broadcasts its inputs.
 
-The register row's words: ``stokes_to_coherency(np.ones(5))`` — "the single
-most basic array-input call" — raised, because the scalar Q/U/V defaults
-could not join the ``stack`` against an array ``I``. These tests pin the
-adopted fix (PostTier8RemediationPlan.md §7): scalar and array Stokes inputs
-broadcast against each other, genuinely incompatible shapes still raise
+``stokes_to_coherency(np.ones(5))`` — "the single most basic array-input
+call" — once raised, because the scalar Q/U/V defaults could not join the
+``stack`` against an array ``I``. These tests pin the fix: scalar and array
+Stokes inputs broadcast against each other, genuinely incompatible shapes still raise
 ``ValueError``, and the matched-shape path is arithmetically untouched.
 
 Expected values are built in the test body from the module's documented
 closed form ``C = (1/2) [[I+Q, U+iV], [U-iV, I-Q]]``, not from RadioSim
-source (Tier-1 style).
+source.
 """
 
 from __future__ import annotations

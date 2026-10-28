@@ -1,27 +1,25 @@
-"""SCI-005 Stage-1 effect-through-``Simulator`` integration.
+"""Beam-physics effects through the public ``Simulator`` entry point.
 
-``docs/development/sci005_beam_physics_plan.md`` Section 2 makes two symmetric
-demands of every stage, and Section 3.5 narrows them for Stage 1:
+Two symmetric demands apply to every beam effect:
 
-* an explicitly enabled effect must reach the visibilities -- "blockage and
-  Zernike each change a visibility when enabled" -- through the whole path:
+* an explicitly enabled effect must reach the visibilities -- blockage and
+  Zernike each change a visibility when enabled -- through the whole path:
   strict parse, resolution, the beam runtime, the ``E`` factor, the
   contraction, and the retained fingerprint; and
-* "No absent or disabled beam block changes the resolved configuration,
-  assignment/state/scientific fingerprints, result bytes, logs, or output", and
-  fingerprints change "only for a workload that explicitly enables the landed
-  effect".
+* no absent or disabled beam block changes the resolved configuration,
+  assignment/state/scientific fingerprints, result bytes, logs, or output, and
+  fingerprints change only for a workload that explicitly enables the effect.
 
-The Ruze diagnostic is deliberately on the other side of that line. Section
-3.4.1: "the existing coherent Ruze term must still change cross-baseline
-visibility exactly, while the new error-beam diagnostic must change the
-retained ensemble-power record and satisfy power balance. A test requiring that
-diagnostic power to change a cross-baseline visibility is itself a design
-violation." Both halves are asserted below.
+The Ruze diagnostic is deliberately on the other side of that line: the
+existing coherent Ruze term must still change cross-baseline visibility
+exactly, while the error-beam diagnostic must change the retained
+ensemble-power record and satisfy power balance. A test requiring that
+diagnostic power to change a cross-baseline visibility would be wrong. Both
+halves are asserted below.
 
-Point and HEALPix routes are both covered (Section 3.5). Workloads are the
-shipped two-antenna fixtures; the point of an integration case here is the
-path, not the size.
+Point and HEALPix routes are both covered. Workloads are the shipped
+two-antenna fixtures; the point of an integration case here is the path, not
+the size.
 """
 
 from __future__ import annotations
@@ -39,7 +37,7 @@ from tests.fixtures.configs import hybrid_config_mapping, valid_config_mapping
 
 _SPEED_OF_LIGHT_M_PER_S = 299792458.0
 
-#: Section 3.3's frozen comparison tolerances at float64 width.
+#: Comparison tolerances at float64 width.
 _EPS = float(np.finfo(np.float64).eps)
 ATOL = max(1e-12, 32.0 * _EPS)
 RTOL = max(1e-10, 32.0 * _EPS)
@@ -47,7 +45,7 @@ RTOL = max(1e-10, 32.0 * _EPS)
 APERTURE_NORMALIZATION = "unmodified_ideal_aperture_v1"
 ZERNIKE_CONVENTION = "radiosim.real_unit_rms_disk_surface_height.v1"
 
-#: A Stage-1 supported pupil: Section 3.1's ``U(rho)`` row.
+#: A supported pupil: the uniform illumination ``U(rho)``.
 UNIFORM_CIRCULAR: dict[str, Any] = {
     "kind": "circular_aperture",
     "taper": {"kind": "uniform"},
@@ -121,8 +119,8 @@ def test_an_enabled_aperture_block_changes_the_visibilities(
     label: str,
     aperture_physics: dict[str, Any],
 ) -> None:
-    """Section 3.5: "blockage and Zernike each change a visibility when
-    enabled", on both the point and HEALPix routes."""
+    """Blockage and Zernike each change a visibility when enabled, on both the
+    point and HEALPix routes."""
     _, control = _run(tmp_path / f"{route}-{label}-off", _beams(), route=route)
     _, enabled = _run(
         tmp_path / f"{route}-{label}-on",
@@ -160,8 +158,8 @@ def test_an_absent_block_leaves_configuration_fingerprints_and_bytes_untouched(
     tmp_path: Path,
     route: str,
 ) -> None:
-    """Section 2: no absent block changes the resolved configuration, the
-    fingerprints, or the result bytes."""
+    """No absent block changes the resolved configuration, the fingerprints, or
+    the result bytes."""
     omitted_simulator, omitted = _run(
         tmp_path / f"{route}-omitted", _beams(), route=route
     )
@@ -179,7 +177,7 @@ def test_an_absent_block_leaves_configuration_fingerprints_and_bytes_untouched(
 def test_the_coherent_ruze_term_still_scales_cross_baseline_visibilities(
     tmp_path: Path,
 ) -> None:
-    """Section 3.4: the accepted coherent-voltage meaning is unchanged, so a
+    """The accepted coherent-voltage meaning is unchanged, so a
     shared surface RMS scales every visibility by exactly ``eta_s``."""
     rms_surface_error_m = 0.02
     control_simulator, control = _run(
@@ -209,7 +207,7 @@ def test_the_coherent_ruze_term_still_scales_cross_baseline_visibilities(
 def test_the_power_diagnostic_changes_the_fingerprint_but_no_visibility(
     tmp_path: Path,
 ) -> None:
-    """Section 3.4.1: the diagnostic is an ensemble-power record, not a Jones
+    """The diagnostic is an ensemble-power record, not a Jones
     voltage, so requiring it to move a cross-baseline visibility would itself be
     a design violation -- while configuring it does change the fingerprint."""
     surface_error = {"default": {"rms_surface_error_m": 0.02}}
@@ -236,8 +234,8 @@ def test_the_power_diagnostic_changes_the_fingerprint_but_no_visibility(
 def test_a_rejected_aperture_block_stops_the_run_before_publishing(
     tmp_path: Path,
 ) -> None:
-    """Section 3.1's exclusions reach the public entry point, and a rejected
-    document publishes nothing."""
+    """The exclusions reach the public entry point, and a rejected document
+    publishes nothing."""
     output_dir = tmp_path / "output"
     data = valid_config_mapping(
         tmp_path,
@@ -259,21 +257,20 @@ def test_a_rejected_aperture_block_stops_the_run_before_publishing(
 
 
 # ==============================================================================
-# SCI-005 Stage 2: beam squint through ``Simulator``
+# Beam squint through ``Simulator``
 # ==============================================================================
 #
-# Sections 4.1 and 4.2.1 make squint an ordinary member of the same two
-# symmetric demands Stage 1 answered above: an enabled block must reach the
-# visibilities on both the point and the HEALPix route and move the retained
-# scientific hash, and an absent block must change nothing at all. Section 4.3
-# adds one composition case that only an integration run can see -- "the Ruze
-# voltage factor applied once to the composed ``E``, with squint composing
-# correctly with the Stage-1 aperture-physics branch".
+# Squint is an ordinary member of the same two symmetric demands answered
+# above: an enabled block must reach the visibilities on both the point and the
+# HEALPix route and move the retained scientific hash, and an absent block must
+# change nothing at all. One composition case only an integration run can see:
+# the Ruze voltage factor is applied once to the composed ``E``, with squint
+# composing correctly with the aperture-physics branch.
 #
 # Every squint fixture is a ``fixed``-mount array: the shipped layout carries
-# no mount type, ``None`` retains its accepted ``fixed`` reading (Section 4.1),
-# and Section 4.2.1 rules the rotating-mount boresight undefined at an exactly
-# zenith pointing, which is what an unpointed fixture has. The rotating-mount
+# no mount type, ``None`` retains its ``fixed`` reading, and the rotating-mount
+# boresight is undefined at an exactly zenith pointing, which is what an
+# unpointed fixture has. The rotating-mount
 # rejection itself lives in ``tests/unit/test_core/test_sci005_beam_squint.py``.
 
 SQUINT: dict[str, Any] = {
@@ -309,12 +306,11 @@ def test_an_enabled_squint_block_changes_the_visibilities(
     tmp_path: Path,
     route: str,
 ) -> None:
-    """Section 4.3: "point and HEALPix paths", and Section 2's rule that
-    "Fingerprints change only for a workload that explicitly enables the
-    landed effect".
+    """Point and HEALPix paths: fingerprints change only for a workload that
+    explicitly enables the effect.
 
     Squint is the first beam effect that makes ``E`` non-diagonal in RadioSim's
-    sky-side space (Section 4.2), so the change here is not a rescaling: the
+    sky-side space, so the change here is not a rescaling: the
     two native feeds sample the pattern at oppositely displaced directions and
     the composed ``C^dagger D_b C`` mixes them.
     """
@@ -339,13 +335,11 @@ def test_an_absent_squint_block_leaves_fingerprints_and_bytes_untouched(
     tmp_path: Path,
     route: str,
 ) -> None:
-    """GREEN CONTROL. Section 2: "No absent or disabled beam block changes the
-    resolved configuration, assignment/state/scientific fingerprints, result
-    bytes, logs, or output", and Section 4.3's "scalar disabled/default byte
-    identity".
+    """Control: no absent or disabled beam block changes the resolved
+    configuration, assignment/state/scientific fingerprints, result bytes,
+    logs, or output, and the scalar disabled/default path is byte-identical.
 
-    The equality form is pinned rather than a digest literal, so this control
-    is meaningful both before and after Stage 2 lands.
+    The equality form is pinned rather than a digest literal.
     """
     omitted_simulator, omitted = _run(
         tmp_path / f"{route}-no-squint", _squint_beams(), route=route
@@ -367,8 +361,8 @@ def test_an_enabled_squint_block_survives_the_whole_save_and_reload_path(
 ) -> None:
     """The effect must reach the retained artifact, not only the in-memory cube.
 
-    Section 8.1's Stage-2 envelope requires "at least one ``in_memory`` row and
-    one ``hdf5`` row for a squint-enabled workload".
+    Both the in-memory result and the HDF5 round trip are checked for a
+    squint-enabled workload.
     """
     from radiosim.io.hdf5 import load_result_hdf5
 
@@ -385,13 +379,12 @@ def test_an_enabled_squint_block_survives_the_whole_save_and_reload_path(
 def test_the_ruze_voltage_factor_is_applied_once_to_the_composed_squint_e(
     tmp_path: Path,
 ) -> None:
-    """Section 4.2.1: the Ruze factor is applied "to the composed ``E`` exactly
-    where the scalar path applies it today (the factor is scalar and
-    commutes)".
+    """The Ruze factor is applied to the composed ``E`` exactly where the scalar
+    path applies it (the factor is scalar and commutes).
 
     Applied once per composed ``E``, a shared surface RMS scales every
     visibility by exactly ``eta_v^2 == eta_s``, the same power efficiency the
-    Stage-1 coherent-Ruze case above asserts. An implementation that applied
+    coherent-Ruze case above asserts. An implementation that applied
     the voltage factor to each of the two native samples ``b_+`` and ``b_-``
     before composing would scale by ``eta_s^2`` instead, which is why the
     scaling and not merely a change is asserted.
@@ -432,13 +425,13 @@ def test_the_ruze_voltage_factor_is_applied_once_to_the_composed_squint_e(
 def test_squint_composes_with_the_stage1_aperture_physics_branch(
     tmp_path: Path,
 ) -> None:
-    """Section 4.2.1: the two displaced evaluations call "the analytic path,
-    including any Stage-1 aperture-physics branch".
+    """The two displaced evaluations call the analytic path, including any
+    aperture-physics branch.
 
-    Section 4.1.1 admits "every analytic model, including the Stage-1
-    aperture-physics branch ... because squint only re-evaluates the existing
-    scalar response at displaced directions", so the two effects must compose
-    rather than exclude one another.
+    Squint admits every analytic model, including the aperture-physics branch,
+    because it only re-evaluates the existing scalar response at displaced
+    directions, so the two effects must compose rather than exclude one
+    another.
     """
     _, aperture_only = _run(
         tmp_path / "aperture", _squint_beams(aperture_physics=BLOCKAGE)
@@ -463,8 +456,8 @@ def test_squint_composes_with_the_stage1_aperture_physics_branch(
 def test_a_rejected_squint_block_stops_the_run_before_publishing(
     tmp_path: Path,
 ) -> None:
-    """Section 4.1.1's exclusions reach the public entry point, and a rejected
-    document publishes nothing."""
+    """The exclusions reach the public entry point, and a rejected document
+    publishes nothing."""
     output_dir = tmp_path / "output"
     data = valid_config_mapping(
         tmp_path,
@@ -483,27 +476,24 @@ def test_a_rejected_squint_block_stops_the_run_before_publishing(
         "beam.squint.unsupported_beam_family"
     ]
     assert error.value.issues[0].message == (
-        "Stage-2 beam squint supports only the analytic beams mode; resolved "
+        "Beam squint supports only the analytic beams mode; resolved "
         "beams mode is 'shared_fits'."
     )
     assert not list(output_dir.glob("**/*.h5"))
 
 
 # ==============================================================================
-# SCI-005 Stage 3: the full efield response through the public entry point
+# The full efield response through the public entry point
 # ==============================================================================
 #
-# ``docs/development/sci005_beam_physics_plan.md`` Section 5.5: "Point and
-# HEALPix solvers consume the same complete ``_ResolvedBeamJones`` batch ...
+# Point and HEALPix solvers consume the same complete resolved beam batch.
 # NumPy and Dask must be byte-identical, and JAX must agree at the existing
-# float64 tolerance after the host matrix is transferred." Section 8.1 fixes
-# ``solver_cases.effect`` as exactly ``efield_point`` or ``efield_healpix``,
-# each appearing at least once, with ``visibility_change_expected`` true and
-# ``visibility_changed_element_count`` positive.
+# float64 tolerance after the host matrix is transferred. The solver cases are
+# exactly ``efield_point`` and ``efield_healpix``, each with a positive count of
+# changed visibility elements.
 #
-# The disabled control is the other half of the same evidence: Section 8.1's
-# ``fingerprint_diff`` "disabled control must include a scalar ``peak`` FITS
-# workload whose old and new digests and cube bytes are equal".
+# The disabled control is the other half of the same evidence: a scalar
+# ``peak`` FITS workload whose old and new digests and cube bytes are equal.
 
 EFIELD_NORMALIZATION = "uvbeam_peak_common_v1"
 
@@ -568,9 +558,8 @@ def test_a_scalar_beamfits_workload_stays_byte_identical(
     tmp_path: Path,
     route: str,
 ) -> None:
-    """Section 5.1.1: "this gate changes no byte of the accepted ``peak``
-    path", and Section 8.1's disabled control requires the scalar ``peak``
-    FITS workload's digests and cube bytes to be equal.
+    """The full-efield gate changes no byte of the scalar ``peak`` path: the
+    scalar ``peak`` FITS workload's digests and cube bytes are equal.
 
     The scalar ``E`` is ``e I2``, so both cross-hand products are exactly zero
     -- which is precisely the property the full-efield subset must break.
@@ -603,12 +592,12 @@ def test_a_full_efield_beam_changes_the_visibilities_and_fills_the_cross_hands(
     tmp_path: Path,
     route: str,
 ) -> None:
-    """Section 8.1's ``efield_point`` and ``efield_healpix`` solver cases.
+    """The ``efield_point`` and ``efield_healpix`` solver cases.
 
-    ``in_memory``'s frozen predicate (Section 5.4) is asserted alongside: the
-    result carries all four correlation products in the single declared output
-    basis "and both cross-hand products are non-zero somewhere in the cube --
-    the last being the whole point of a non-scalar ``E``".
+    The in-memory predicate is asserted alongside: the result carries all four
+    correlation products in the single declared output basis and both
+    cross-hand products are non-zero somewhere in the cube -- the whole point
+    of a non-scalar ``E``.
     """
     scalar = _scalar_transport(tmp_path / "scalar")
     efield = _stage3_transport(tmp_path / "efield")
@@ -639,9 +628,9 @@ def test_a_full_efield_result_reports_the_declared_output_basis(
     tmp_path: Path,
     output_basis: str,
 ) -> None:
-    """Section 5.4's ``in_memory`` predicate, on the two output bases Section
-    8.1 requires: "Both bases are exercised on the same underlying efield
-    fixture so that the pair isolates ``H`` and nothing else"."""
+    """The in-memory predicate on both output bases, exercised on the same
+    underlying efield fixture so that the pair isolates ``H`` and nothing
+    else."""
     from radiosim.core.polarization_basis import PolarizationBasis
 
     efield = _stage3_transport(tmp_path / "efield")
@@ -667,10 +656,10 @@ def test_a_full_efield_result_reports_the_declared_output_basis(
 def test_a_full_efield_workload_survives_the_whole_save_and_reload_path(
     tmp_path: Path,
 ) -> None:
-    """Section 5.4's ``hdf5`` predicate: ``provenance/beam_json`` round-trips
-    the complete beam snapshot, "the reconstructed ``scientific_sha256`` equals
-    the written one, and the reconstructed visibility cube differs from the
-    in-memory cube by exactly zero"."""
+    """``provenance/beam_json`` round-trips the complete beam snapshot, the
+    reconstructed ``scientific_sha256`` equals the written one, and the
+    reconstructed visibility cube differs from the in-memory cube by exactly
+    zero."""
     from radiosim.io.hdf5 import load_result_hdf5
 
     efield = _stage3_transport(tmp_path / "efield")
@@ -690,11 +679,10 @@ def test_a_full_efield_workload_survives_the_whole_save_and_reload_path(
 def test_a_full_efield_workload_agrees_across_the_three_backends(
     tmp_path: Path,
 ) -> None:
-    """Section 5.5: "NumPy and Dask must be byte-identical, and JAX must agree
-    at the existing float64 tolerance after the host matrix is transferred."
+    """NumPy and Dask must be byte-identical, and JAX must agree at the existing
+    float64 tolerance after the host matrix is transferred.
 
-    The existing tolerance is the accepted backend-parity one recorded in
-    ``CLAUDE.md`` and the backend documentation, ``rtol=1e-12``; it is not
+    The existing tolerance is the backend-parity one, ``rtol=1e-12``; it is not
     widened here.
     """
     pytest.importorskip("jax")

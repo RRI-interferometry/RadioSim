@@ -1,41 +1,15 @@
-"""Worker policy: typed in Tier 6B, effective for the loader in 6C, solver in 6E.
+"""Worker policy: loader and solver concurrency are typed, resolved, and effective.
 
-Tier 6B owned configuration and resolution only -- both worker knobs were typed,
-resolved, clamped, and recorded while no loader driver or solver read them.  Tier
-6C makes the *loader* half effective (``Tier6HybridRuntimePlan.md`` Sections 11.2,
-16.1, 32.3) and flips the interim pin that recorded the hard-coded pool size.
-Tier 6E makes the *solver* half effective (Sections 11.3, 11.5, 12.1, 32.5):
-``execution.solver.workers`` now drives a thread pool over contiguous time
-blocks, ``run(n_workers=...)`` is gone, and the 6B interim pin below is flipped
-from "nothing reads the resolved count" to "both solvers do".
+``execution.loader`` drives the sky-loader pool and ``execution.solver.workers``
+drives a thread pool over contiguous time blocks in both direct-sum solvers;
+``run(n_workers=...)`` does not exist.  Both policies are scientifically inert:
+each time index writes a disjoint output block, so no reduction is
+repartitioned and results are bit-identical for any worker count.
 
-Tier 6E evidence record -- Q2 reconfirmation
-============================================
-
-Plan Section 41 Q2 asks whether the FITS beam handlers and the ``BeamSystem``
-are safe to share across solver threads.  Tier 6A answered it provisionally with
-a synthetic probe -- four threads calling ``BeamSystem.evaluate_jones`` directly
-over 64 cases -- and its independent acceptance ruled that **6E must reconfirm
-under its own real workload** rather than inherit the answer.
-
-Reconfirmed here, on ``osx-arm64`` (Apple M1 Max, macOS 26.5.2), pyuvdata 3.2.1,
-in both locked environments (py311 / py312), by
-``test_tier6e_q2_shared_fits_and_analytic_beams_are_thread_safe``: a ``mixed``
-beam configuration -- antenna 0 on an analytic circular-aperture beam, antenna 1
-on a shared ``_LoadedFITSHandler`` wrapping pyuvdata ``UVBeam.interp`` -- driven
-through the *real* ``calculate_visibility`` solver over 8 time samples and 2
-frequencies at 2, 4 and 8 threads, compared against the serial run of byte-
-identical inputs.  Result: **max absolute deviation 0.0 and byte-identical cubes
-at every worker count**, i.e. 3/3 worker counts clean.  The companion
-``test_tier6e_point_solver_...``/``test_tier6e_healpix_solver_...`` matrices
-extend the same comparison to both solvers in both polarization states, 12
-further serial-vs-parallel comparisons, all byte-identical.
-
-The Q2 fallback -- giving each worker its own handler instance -- therefore does
-**not** fire, and ``core/beam/fits.py`` / ``core/beam/runtime.py`` are correctly
-absent from 6E's Section 33 file list.  As in 6A, this is positive evidence from
-one platform and one pyuvdata version, not a proof: a future divergence should
-reopen Q2 rather than be worked around.
+The shared FITS beam handler and the ``BeamSystem`` are exercised from several
+solver threads through the real ``calculate_visibility`` solver (a ``mixed``
+beam configuration with one analytic and one pyuvdata ``UVBeam.interp``
+antenna) and compared byte for byte against the serial run.
 """
 
 from __future__ import annotations
@@ -58,7 +32,7 @@ from tests.fixtures.configs import valid_config_mapping
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 
-# Eight time samples: enough for the Section 27 W3/W4 worker counts to produce
+# Eight time samples: enough for the tested worker counts to produce
 # genuinely different partitions (2, 4 and 8 blocks) instead of clamping.
 _MULTI_TIME_OBS = {
     "start_time": "2025-01-01T00:00:00",
@@ -144,11 +118,9 @@ def test_tier6b_worker_policy_never_changes_the_scientific_fingerprint(tmp_path)
 
 
 def test_tier6c_loader_driver_receives_the_resolved_worker_count(tmp_path, monkeypatch):
-    """Flipped by Tier 6C from the 6B interim pin.
+    """The loader driver receives exactly the resolved worker value.
 
-    The 6B pin asserted ``observed == [8]``: the loader driver was handed a
-    literal while the typed policy sat unread.  Tier 6C removed the literal
-    (plan Section 11.2), so the driver now receives exactly the resolved value.
+    No hard-coded pool size is passed in place of the typed policy.
     """
     parallel = importlib.import_module("radiosim.core.sky.operations.parallel")
     observed: list[object] = []
@@ -174,7 +146,7 @@ def test_tier6c_loader_driver_receives_the_resolved_worker_count(tmp_path, monke
 
 
 def test_tier6c_no_worker_literal_survives_in_the_simulator():
-    """Section 27 W7 -- the api layer names no pool size of its own."""
+    """The api layer names no pool size of its own."""
     import re
 
     source = (_REPO_ROOT / "src" / "radiosim" / "api" / "simulator.py").read_text(
@@ -187,7 +159,7 @@ def test_tier6c_no_worker_literal_survives_in_the_simulator():
 
 
 def test_tier6c_the_loader_execution_record_is_observable_on_the_simulator(tmp_path):
-    """Section 11.2 -- the driver reports what it actually did."""
+    """The driver reports what it actually did."""
     simulator = Simulator.from_mapping(
         valid_config_mapping(
             tmp_path,
@@ -208,7 +180,7 @@ def test_tier6c_the_loader_execution_record_is_observable_on_the_simulator(tmp_p
 
 
 def test_tier6c_auto_loader_policy_records_the_registry_choice(tmp_path):
-    """Section 27 W2 -- the *actual* executor is recorded, not just the request."""
+    """The *actual* executor is recorded, not just the request."""
     result = _run(tmp_path)
     record = LoaderExecutionRecord.from_history(result.history)
 
@@ -222,7 +194,7 @@ def test_tier6c_auto_loader_policy_records_the_registry_choice(tmp_path):
 
 
 def test_tier6c_the_summary_json_execution_block_reports_the_policy(tmp_path):
-    """Section 19 / Section 27 W2 -- resolved policy *and* executed record."""
+    """Resolved policy *and* executed record."""
     result = _run(
         tmp_path,
         execution={
@@ -254,7 +226,7 @@ def test_tier6c_the_summary_json_execution_block_reports_the_policy(tmp_path):
 @pytest.mark.parametrize("max_workers", [1, 2, 4, 8])
 @pytest.mark.parametrize("executor", ["thread", "process"])
 def test_tier6c_loader_worker_invariance(tmp_path, max_workers, executor):
-    """Section 27 W1 / invariant S7 -- the loader policy is scientifically inert.
+    """The loader policy is scientifically inert.
 
     Reference and varied runs share one ``tmp_path`` because the antenna-layout
     path is part of the instrument identity, and therefore of the scientific
@@ -273,7 +245,7 @@ def test_tier6c_loader_worker_invariance(tmp_path, max_workers, executor):
 def test_tier6c_offline_policy_is_installed_before_any_loader_runs(
     tmp_path, monkeypatch
 ):
-    """Section 16.1 policy is installed for loading, then restored."""
+    """The loader policy is installed for loading, then restored."""
     network = importlib.import_module("radiosim.utils.network")
     parallel = importlib.import_module("radiosim.core.sky.operations.parallel")
     events: list[str] = []
@@ -325,13 +297,10 @@ def test_tier6c_offline_policy_is_restored_when_sky_loading_fails(
 
 
 def test_tier6e_both_solvers_consume_the_resolved_solver_execution_policy():
-    """Flipped by Tier 6E from the 6B interim pin.
+    """Both solvers take an exact ``ResolvedSolverExecutionConfig``.
 
-    The 6B pin asserted the opposite -- that no solver named a pool or read the
-    resolved worker count -- because 6B typed the policy and deliberately left
-    it unread.  Tier 6E makes it effective: both solvers take an exact
-    ``ResolvedSolverExecutionConfig`` and hand their time partition to the one
-    shared pool driver in ``core/solver_partition.py`` (plan Section 11.3).
+    They hand their time partition to the one shared pool driver in
+    ``core/solver_partition.py``.
     """
     import inspect
 
@@ -360,7 +329,7 @@ def test_tier6e_both_solvers_consume_the_resolved_solver_execution_policy():
 def test_tier6e_the_simulator_hands_the_resolved_policy_to_the_solver(
     tmp_path, monkeypatch
 ):
-    """Section 12.1 -- one centrally resolved source, no ``run()`` argument."""
+    """One centrally resolved source, no ``run()`` argument."""
     from radiosim.simulator.rime import RIMESimulator
 
     observed: list[Any] = []
@@ -382,7 +351,7 @@ def test_tier6e_the_simulator_hands_the_resolved_policy_to_the_solver(
 
 
 def test_tier6e_run_no_longer_accepts_n_workers(tmp_path):
-    """Section 27 E9 / Section 12.3 -- plain ``TypeError`` naming the parameter."""
+    """Plain ``TypeError`` naming the parameter."""
     import inspect
 
     simulator = Simulator.from_mapping(
@@ -399,7 +368,7 @@ def test_tier6e_run_no_longer_accepts_n_workers(tmp_path):
 
 @pytest.mark.parametrize("workers", [1, 2, 3, 4])
 def test_tier6e_solver_worker_invariance_end_to_end(tmp_path, workers):
-    """Section 27 W3 / invariant S6 -- the solver policy is scientifically inert.
+    """The solver policy is scientifically inert.
 
     Reference and varied runs share one ``tmp_path`` because the antenna-layout
     path is part of the instrument identity, and therefore of the scientific
@@ -433,7 +402,7 @@ def _thread_tracing_driver(observed: set[str]):
 
 
 def test_tier6e_solver_workers_actually_use_more_than_one_thread(tmp_path, monkeypatch):
-    """Section 27 W4 -- with ``workers=4`` and 8 time samples, the knob is real.
+    """With ``workers=4`` and 8 time samples, the knob is real.
 
     A four-party barrier is the deterministic form of "more than one distinct
     worker thread executes time blocks": if the policy were a no-op, or if the
@@ -483,7 +452,7 @@ def test_tier6e_one_worker_never_leaves_the_calling_thread(tmp_path, monkeypatch
 def test_tier6e_a_failing_time_block_propagates_without_partial_results(
     tmp_path, monkeypatch
 ):
-    """Section 20 -- one worker's exception surfaces; nothing partial is built."""
+    """One worker's exception surfaces; nothing partial is built."""
     from radiosim.core import solver_partition
 
     real = solver_partition.execute_time_blocks
@@ -522,11 +491,11 @@ def test_tier6e_a_failing_time_block_propagates_without_partial_results(
 
 
 # =========================================================================
-# Tier 6E -- solver-level serial-vs-parallel bit-identity, both solvers
+# Solver-level serial-vs-parallel bit-identity, both solvers
 #
-# Section 11.5 promises bit-identity for *any* worker count, and Section 11.4
-# explains why it is structural: each time index writes a disjoint output block,
-# so no reduction is repartitioned.  These tests assert the promise directly at
+# Bit-identity holds for *any* worker count, and it is structural: each time
+# index writes a disjoint output block, so no reduction is repartitioned.  These
+# tests assert the promise directly at
 # the solver boundary, where a whole-run digest cannot hide behind result
 # post-processing.
 # =========================================================================
@@ -635,7 +604,7 @@ def _resolved_solver_execution(workers: int):
 def test_tier6e_point_solver_is_bit_identical_under_workers(
     tmp_path, workers, polarized
 ):
-    """Section 11.5 -- the point solver's cube does not depend on worker count."""
+    """The point solver's cube does not depend on worker count."""
     from radiosim.backends import get_backend
     from radiosim.core.visibility import calculate_visibility
 
@@ -670,7 +639,7 @@ def test_tier6e_point_solver_is_bit_identical_under_workers(
 def test_tier6e_healpix_solver_is_bit_identical_under_workers(
     tmp_path, workers, polarized
 ):
-    """Section 11.5 -- the HEALPix solver's cube does not depend on worker count."""
+    """The HEALPix solver's cube does not depend on worker count."""
     from radiosim.backends import get_backend
     from radiosim.core.visibility_healpix import calculate_visibility_healpix
 
@@ -705,12 +674,9 @@ def test_tier6e_healpix_solver_is_bit_identical_under_workers(
 
 @pytest.mark.parametrize("workers", [2, 4, 8])
 def test_tier6e_q2_shared_fits_and_analytic_beams_are_thread_safe(tmp_path, workers):
-    """Plan Section 41 Q2, reconfirmed under Tier 6E's own solver workload.
+    """The shared FITS handler and analytic beams are safe across solver threads.
 
-    Tier 6A answered Q2 provisionally with a synthetic four-thread probe over
-    ``BeamSystem.evaluate_jones``; its acceptance ruled that 6E must reconfirm
-    under the workload it actually ships.  This is that reconfirmation: a
-    ``mixed`` beam configuration -- one antenna on an analytic beam, one on a
+    A ``mixed`` beam configuration -- one antenna on an analytic beam, one on a
     shared ``_LoadedFITSHandler`` wrapping pyuvdata ``UVBeam.interp`` -- driven
     through the real solver at 2, 4 and 8 threads over 8 time samples, compared
     byte for byte against the serial run of the identical inputs.

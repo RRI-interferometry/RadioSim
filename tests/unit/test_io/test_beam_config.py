@@ -1,4 +1,4 @@
-"""Contract tests for the final strict Tier 3 beam input union."""
+"""Contract tests for the final strict beam input union."""
 
 from __future__ import annotations
 
@@ -418,7 +418,7 @@ def test_every_old_field_has_direct_tier3_migration_guidance(tmp_path, field):
     )
 
     assert issue.code == "removed_field"
-    assert issue.message.startswith("removed in Tier 3;")
+    assert issue.message.startswith("removed;")
     assert issue.hint
     assert "beams." in issue.hint
 
@@ -434,7 +434,7 @@ def test_old_ignored_combinations_name_the_historical_noop(tmp_path):
     )
 
     assert (
-        "the old implementation ignored this value; select an active Tier 3 model"
+        "the old implementation ignored this value; select an active model"
         in issue.hint
     )
 
@@ -447,5 +447,5 @@ def test_radio_config_rejects_old_fields_with_actionable_text(tmp_path):
         RadioSimConfig.model_validate(data)
 
     rendered = str(exc_info.value)
-    assert "beams.beam_mode: removed in Tier 3;" in rendered
-    assert "beams.aperture_shape: removed in Tier 3;" in rendered
+    assert "beams.beam_mode: removed;" in rendered
+    assert "beams.aperture_shape: removed;" in rendered

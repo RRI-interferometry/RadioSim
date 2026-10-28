@@ -2,8 +2,7 @@
 
 # You can set these variables from the command line, and also
 # from the environment for the first two.
-# Warnings are errors. Tier 8C fixed all sixteen warnings the build carried and
-# installed this default so `ci.yml`'s `make -C docs html` inherits the gate
+# Warnings are errors. This default is installed so `ci.yml`'s `make -C docs html` inherits the gate
 # without a workflow change. `--keep-going` reports every warning in one build
 # rather than stopping at the first, so a contributor fixes them in one pass.
 # Override on the command line (`make -C docs html SPHINXOPTS=`) only to

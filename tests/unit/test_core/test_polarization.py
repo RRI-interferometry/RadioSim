@@ -1,11 +1,8 @@
-"""Tier 5C scientific invariants for the sky-linear brightness matrix.
+"""Scientific invariants for the sky-linear brightness matrix.
 
-Every oracle in this module is written out from ``Tier5ReceptorFeedPlan.md``
-Sections 10.2, 18.1, 18.4, 18.5, and 18.6, as amended by SCI-006's east-X
-linear binding, rather than derived from RadioSim source.  The assertions are
-therefore checkable without reading the implementation.
-
-Invariants covered here: S2, S3, S4, S5, S7, S8.
+Every oracle in this module is written out from the published closed forms
+(including the east-X linear binding) rather than derived from RadioSim source.
+The assertions are therefore checkable without reading the implementation.
 """
 
 from __future__ import annotations
@@ -20,8 +17,8 @@ from radiosim.core.polarization import (
 )
 
 # ---------------------------------------------------------------------------
-# Plan oracles, transcribed rather than imported: S from Tier 5 Section 18.1
-# and the east-X permutation P from the SCI-006 correction.
+# Oracles, transcribed rather than imported: the circular-feed matrix S and the
+# east-X permutation P.
 # ---------------------------------------------------------------------------
 
 PLAN_S_MATRIX = (1.0 / np.sqrt(2.0)) * np.array(
@@ -34,7 +31,7 @@ ROTATIONS_DEG = (0.0, 30.0, 45.0, 90.0, -15.0)
 
 
 def plan_rotation(chi_rad: float) -> np.ndarray:
-    """Return the Section 18.1 receptor rotation ``R(chi)``."""
+    """Return the receptor rotation ``R(chi)``."""
     cos_chi = np.cos(chi_rad)
     sin_chi = np.sin(chi_rad)
     return np.array(
@@ -49,7 +46,7 @@ def plan_brightness(
     stokes_u: float,
     stokes_v: float,
 ) -> np.ndarray:
-    """Return the Section 10.1 brightness matrix, written out from the plan."""
+    """Return the brightness matrix, written out explicitly."""
     return 0.5 * np.array(
         [
             [stokes_i + stokes_q, stokes_u + 1j * stokes_v],
@@ -59,7 +56,7 @@ def plan_brightness(
     )
 
 
-# The Section 18.4 reference cases: unpolarized, pure Q, pure U, pure V, mixed.
+# The reference cases: unpolarized, pure Q, pure U, pure V, mixed.
 REFERENCE_STOKES = (
     (10.0, 0.0, 0.0, 0.0),
     (10.0, 10.0, 0.0, 0.0),
@@ -123,7 +120,7 @@ def test_half_power_normalization_is_untouched_by_the_v_correction(stokes) -> No
 def test_v_enters_only_the_imaginary_part_of_the_cross_hands() -> None:
     """The correction's blast radius: parallel hands and Re(cross) are unmoved.
 
-    This is the elementwise statement of the Section 10.2 claim that every
+    This is the elementwise statement of the claim that every
     ``V = 0`` result is bit-identical before and after the correction.
     """
     base = (7.5, -1.25, 3.0)
@@ -251,7 +248,7 @@ def test_circular_output_reproduces_the_section_18_4_table(stokes) -> None:
 
 
 def test_a_positive_v_source_is_pure_rr_not_pure_ll() -> None:
-    """S4's headline consequence and the observable defect Section 10.2 names."""
+    """The headline consequence of the IAU V sign, and the observable defect it fixes."""
     total_flux = 4.0
     coherency = np.asarray(stokes_to_coherency(total_flux, 0.0, 0.0, total_flux))
 
@@ -363,7 +360,7 @@ def test_circular_rotation_phases_only_the_cross_hands(rotation_deg: float) -> N
 
 
 def test_section_18_5_rotation_identity_holds_elementwise() -> None:
-    """S R(chi) == diag(e^{-i chi}, e^{+i chi}) S, the analytic Section 18.5 step."""
+    """S R(chi) == diag(e^{-i chi}, e^{+i chi}) S, the analytic step."""
     for rotation_deg in ROTATIONS_DEG:
         chi_rad = np.radians(rotation_deg)
         left = PLAN_S_MATRIX @ plan_rotation(chi_rad)
@@ -391,7 +388,7 @@ def test_module_docstring_records_the_iau_hbs_attribution() -> None:
     assert "C[0,1] = (U + iV) / 2" in docstring
     assert "Hamaker" in docstring
     assert "Smirnov" in docstring
-    # The refuted Tier 5A claim must be gone, not merely amended.
+    # The refuted claim must be gone, not merely amended.
     assert "Africanus/Pauli" not in docstring
     assert "Matches: Codex-Africanus" not in docstring
     assert "NOT: (U + iV) / 2" not in docstring
@@ -406,7 +403,7 @@ def test_module_docstring_records_the_pyradiosky_divergence() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Tier 5H removals (Section 34.8, resolving Section 43 Q4 and Q5)
+# Removed helpers
 # ---------------------------------------------------------------------------
 
 TIER5H_REMOVED_HELPERS = ("visibility_to_correlations", "mueller_from_jones")
@@ -414,7 +411,7 @@ TIER5H_REMOVED_HELPERS = ("visibility_to_correlations", "mueller_from_jones")
 
 @pytest.mark.parametrize("name", TIER5H_REMOVED_HELPERS)
 def test_superseded_helper_is_gone_from_the_module(name: str) -> None:
-    """Section 34.8 removes both on the Tier 5A no-production-caller evidence."""
+    """Both helpers were removed because nothing in production called them."""
     assert not hasattr(polarization_module, name)
     with pytest.raises(AttributeError):
         getattr(polarization_module, name)
@@ -456,7 +453,7 @@ def test_the_module_no_longer_hard_keys_the_linear_correlation_labels() -> None:
 
 
 def test_the_surviving_helpers_are_untouched() -> None:
-    """Section 34.8's ledger names two helpers; their neighbours stay."""
+    """Only two helpers were removed; their neighbours stay."""
     for name in (
         "stokes_to_coherency",
         "coherency_to_stokes",

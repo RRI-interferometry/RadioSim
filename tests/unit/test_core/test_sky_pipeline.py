@@ -123,9 +123,9 @@ class TestPrepareSkyModel:
 
 
 # ---------------------------------------------------------------------------
-# Tier 6C -- the loader driver consumes an explicit, recorded worker policy.
+# The loader driver consumes an explicit, recorded worker policy.
 #
-# ``Tier6HybridRuntimePlan.md`` Section 11.2: no hard-coded pool size survives,
+# No hard-coded pool size survives,
 # ``max_workers`` has no default, ``executor: auto`` keeps the registry-driven
 # choice, an *explicit* process request is rejected rather than silently
 # degraded, and an auto degradation is recorded rather than only logged.
@@ -156,7 +156,7 @@ def _record_pool_sizes(monkeypatch, sizes: list[int]) -> None:
 
 class TestLoaderWorkerPolicy:
     def test_load_models_parallel_has_no_worker_count_default(self):
-        """Section 27 W7 -- no caller can silently inherit a pool size."""
+        """No caller can silently inherit a pool size."""
         signature = inspect.signature(load_models_parallel)
         assert signature.parameters["max_workers"].default is inspect.Parameter.empty
         assert signature.parameters["max_workers"].annotation == "int"
@@ -186,7 +186,7 @@ class TestLoaderWorkerPolicy:
     def test_the_worker_count_never_changes_the_loaded_models(
         self, max_workers, precision
     ):
-        """Section 11.5 -- index-preserving order under any pool size."""
+        """Index-preserving order under any pool size."""
         reference, _ = load_models_parallel(
             _synthetic_requests(4),
             1,
@@ -261,7 +261,7 @@ class TestLoaderWorkerPolicy:
     def test_an_explicit_process_request_is_rejected_when_kwargs_cannot_pickle(
         self, monkeypatch, precision
     ):
-        """Section 27 E8 -- the exact Section 18.3 message, verbatim."""
+        """The exact message, verbatim."""
         monkeypatch.setattr(
             parallel_module,
             "_pickle_probe",

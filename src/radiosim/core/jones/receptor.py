@@ -1,7 +1,7 @@
 """Receptor configuration (``C``) and basis transform (``H``) Jones terms.
 
 Both terms are direction-, time-, and frequency-independent unitary factors in
-the sky-linear basis of ``Tier5ReceptorFeedPlan.md`` Section 10.  Row index is
+the sky-linear basis.  Row index is
 the receptor feed, column index the sky component (``jones[feed, sky_basis]``).
 
 Building blocks
@@ -24,7 +24,7 @@ sky-to-receptor matrices are owned by :mod:`radiosim.core.polarization_basis`::
 
 ``ReceptorConfigJones`` -- what the receptor physically is
 -----------------------------------------------------------
-Tier 5 Section 18.2, as amended by SCI-006, defines::
+The receptor term is defined by::
 
     C_p = M(basis_p) @ R(chi_p)
 
@@ -33,7 +33,7 @@ Tier 5 Section 18.2, as amended by SCI-006, defines::
 
 ``BasisTransformJones`` -- what basis the result is reported in
 ----------------------------------------------------------------
-Tier 5 Section 18.3, as amended by SCI-006, defines::
+The basis transform is defined by::
 
     H_p = T(basis_p -> output_basis)
 
@@ -45,7 +45,7 @@ Tier 5 Section 18.3, as amended by SCI-006, defines::
 ``H_p @ C_p`` collapses to ``S R(chi)`` for a circular output basis regardless
 of the native basis.  The two terms are nonetheless kept separate because they
 answer different questions -- what the receptor physically is, and what basis
-the result is reported in -- and because Tier 7's leakage term ``D`` must be
+the result is reported in -- and because the leakage term ``D`` must be
 inserted *between* them.
 
 Both terms are constructed from a
@@ -107,7 +107,7 @@ _REQUIRED_KEYWORDS: Final = ("receptors", "instrument")
 
 
 def basis_rotation_matrix(chi_rad: float) -> npt.NDArray[np.complex128]:
-    """Return the Section 18.1 receptor rotation ``R(chi)``.
+    """Return the receptor rotation ``R(chi)``.
 
     Parameters
     ----------
@@ -128,7 +128,7 @@ def basis_rotation_matrix(chi_rad: float) -> npt.NDArray[np.complex128]:
 
 
 def receptor_matrix(basis: str, chi_rad: float) -> npt.NDArray[np.complex128]:
-    """Return the SCI-006-amended receptor matrix ``C = M(basis) @ R(chi)``.
+    """Return the receptor matrix ``C = M(basis) @ R(chi)``.
 
     Parameters
     ----------
@@ -145,14 +145,14 @@ def receptor_matrix(basis: str, chi_rad: float) -> npt.NDArray[np.complex128]:
     Raises
     ------
     UnsupportedReceptorBasisError
-        ``basis`` is outside the two bases Tier 5 implements.
+        ``basis`` is outside the two supported bases.
     """
     try:
         leading = SKY_TO_NATIVE_RECEPTOR[basis]
     except (KeyError, TypeError):
         raise UnsupportedReceptorBasisError(
-            f"basis={basis!r} is not a supported receptor basis; Tier 5 "
-            "supports exactly 'linear' and 'circular'."
+            f"basis={basis!r} is not a supported receptor basis; "
+            "only 'linear' and 'circular' are supported."
         ) from None
     return np.asarray(leading @ basis_rotation_matrix(chi_rad), dtype=np.complex128)
 
@@ -178,7 +178,7 @@ def basis_transform_matrix(
     Raises
     ------
     UnsupportedBasisTransformError
-        The requested pair is not one of the four Tier 5 implements.
+        The requested pair is not one of the four supported pairs.
     """
     try:
         native = SKY_TO_NATIVE_RECEPTOR[native_basis]
@@ -203,7 +203,7 @@ def _validate_construction(
     args: tuple[Any, ...],
     kwargs: dict[str, Any],
 ) -> tuple[ResolvedReceptorSet, Any]:
-    """Enforce the Section 24 keyword-only signature and the stub removal."""
+    """Enforce the keyword-only signature."""
     if args:
         raise TypeError(
             f"{class_name} takes no positional arguments; pass "
@@ -289,12 +289,10 @@ class _ReceptorTermBase(JonesTerm):
 
     @property
     def term_status(self) -> str:
-        """``"implemented"``: ``C`` and ``H`` are Tier 5 physics, not scaffolds.
+        """``"implemented"``: ``C`` and ``H`` are real physics, not scaffolds.
 
-        Both carry the exact Tier 5 Section 18 matrices as amended by SCI-006,
-        both change the visibilities for a receptor they are not trivial for,
-        and both are swept numerically by invariant I2.  They are the two terms
-        that were already real when Tier 7 began.
+        Both carry the exact matrices, both change the visibilities for a
+        receptor they are not trivial for, and both are swept numerically.
         """
         return "implemented"
 
@@ -348,23 +346,22 @@ class _ReceptorTermBase(JonesTerm):
         and the frequency and time arguments are accepted and ignored, and the
         return is the mandated ``(1, 2, 2)`` direction-independent form: one
         matrix that broadcasts against the direction batch, never ``n_dir``
-        copies of a constant (invariant I3).
+        copies of a constant.
 
         ``dtype`` comes from the caller.  It used to be a literal
         ``np.complex128`` here, which silently overrode ``PrecisionConfig`` for
-        the two terms that are always in the chain (defect D9).  Under every
+        the two terms that are always in the chain.  Under every
         preset whose accumulation precision is ``float64`` -- which includes
         both ``standard`` and ``fast`` -- the resolved dtype *is* ``complex128``,
         so this is bit-identical for every shipped configuration; a preset that
-        resolves something else is where the fix becomes observable, which is
-        what invariant I17 tests.
+        resolves something else is where the fix becomes observable.
         """
         self._antenna_id(antenna_idx)
         return backend.xp.array(self._matrices[antenna_idx][None, :, :], dtype=dtype)
 
 
 class ReceptorConfigJones(_ReceptorTermBase):
-    """Receptor term ``C`` (Tier 5 Section 18.2, amended by SCI-006).
+    """Receptor term ``C``.
 
     ``C_p = M(basis_p) @ R(chi_p)``, with ``M(linear) = P`` and
     ``M(circular) = S``.
@@ -384,7 +381,7 @@ class ReceptorConfigJones(_ReceptorTermBase):
     ReceptorAssignmentError
         A solver antenna row has no resolved receptor.
     UnsupportedReceptorBasisError
-        A resolved receptor carries a basis Tier 5 does not implement.
+        A resolved receptor carries an unsupported basis.
     """
 
     @property
@@ -410,7 +407,7 @@ class ReceptorConfigJones(_ReceptorTermBase):
 
 
 class BasisTransformJones(_ReceptorTermBase):
-    """Basis transform ``H`` (Tier 5 Section 18.3, amended by SCI-006).
+    """Basis transform ``H``.
 
     ``H_p = T(basis_p -> output_basis)``, taking each antenna's native receptor
     basis into the one array-wide output basis resolved by
@@ -432,7 +429,7 @@ class BasisTransformJones(_ReceptorTermBase):
     ReceptorAssignmentError
         A solver antenna row has no resolved receptor.
     UnsupportedBasisTransformError
-        A native/output basis pair outside the SCI-006-amended Section 18.3
+        A native/output basis pair outside the supported
         table.
     """
 
@@ -446,7 +443,7 @@ class BasisTransformJones(_ReceptorTermBase):
     def is_diagonal(self) -> bool:
         """``True`` only when every antenna's native basis is the output basis.
 
-        Those are exactly the two amended Section 18.3 rows where ``T`` is
+        Those are exactly the two rows where ``T`` is
         ``I2``.
         """
         output_basis = self._receptors.output_basis

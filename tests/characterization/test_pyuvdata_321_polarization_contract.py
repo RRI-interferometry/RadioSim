@@ -1,16 +1,10 @@
 """Characterize pinned pyuvdata 3.2.1 receptor and polarization behavior.
 
-This module resolves `Tier5ReceptorFeedPlan.md` §43 open question **Q3** by
-executing the circular-feed writer round trips the design gate did not run.
 Every probe is offline: no network, no registry, no bundled data file.  All
 artifacts are written under pytest's ``tmp_path``, which is outside the
 repository and is removed by pytest.
 
-Q3 verdict
-==========
-
-The plan's Section 14.2 table and Section 22.1 assumptions **hold**, with one
-construction-form correction:
+Facts pinned about pyuvdata 3.2.1:
 
 * ``Telescope.new(feeds=["r", "l"], feed_angle=..., mount_type="fixed")`` does
   **not** configure circular feeds.  ``feeds`` is consumed only by
@@ -20,29 +14,26 @@ construction-form correction:
   (``pyuvdata/telescopes.py:884-950``).  The working form passes ``feed_array``
   directly, and ``Telescope.new`` requires it with the full ``(Nants, Nfeeds)``
   shape even though ``update_params_from_known_telescopes`` documents a
-  ``(Nfeeds,)`` shorthand.  Tier 5F must therefore write ``feed_array`` and
-  ``feed_angle``, not ``feeds``; the existing linear writer
-  (``src/radiosim/io/standard_visibility.py:887``) only works because it also
-  passes ``x_orientation="east"``.
+  ``(Nfeeds,)`` shorthand.  A writer must therefore pass ``feed_array`` and
+  ``feed_angle``, not ``feeds``.
 * With ``feed_array=[["r","l"], ...]``, ``feed_angle=0``,
   ``mount_type="fixed"``, no ``x_orientation``, and
   ``polarization_array=["rr","rl","lr","ll"]``, ``UVData.check()`` returns
-  ``True`` both before and after phasing, and both writers succeed with no
-  warning beyond the ones Tier 4 already classified.
+  ``True`` both before and after phasing, and both the Measurement Set and
+  UVFITS writers succeed.
 * In-memory codes are ``(-1, -3, -4, -2)`` and the read-back order from both a
-  Measurement Set and a UVFITS file is ``(-1, -2, -3, -4)`` — exactly the
-  Section 14.2 circular row.
+  Measurement Set and a UVFITS file is ``(-1, -2, -3, -4)`` for the circular
+  basis.
 * Measurement Set ``CORR_TYPE`` preserves the **in-memory** order in both bases
   (``[5, 6, 7, 8]`` = RR, RL, LR, LL for circular; ``[9, 10, 11, 12]`` = XX, XY,
-  YX, YY for linear, casacore ``Stokes`` enumeration).  The descending on-disk
-  order the plan tabulates is produced by pyuvdata's *reader*, which
-  canonicalizes the axis, not by the MS layout.  Section 14.3's delegation
-  decision is unaffected; a reviewer inspecting ``CORR_TYPE`` directly must not
-  expect ``(-1, -2, -3, -4)`` there.
+  YX, YY for linear, casacore ``Stokes`` enumeration).  The descending read-back
+  order is produced by pyuvdata's *reader*, which canonicalizes the axis, not by
+  the MS layout, so ``CORR_TYPE`` should not be expected to read
+  ``(-1, -2, -3, -4)``.
 * ``x_orientation`` is *not* required for circular feeds, and is not rejected
   alongside them either.  The deprecated ``Telescope.x_orientation`` accessor
   returns ``"east"`` for ``r``/``l`` feeds at zero feed angle, which is
-  meaningless; Tier 5F must not derive basis information from it.
+  meaningless; basis information must not be derived from it.
 * pyuvdata does **not** cross-validate ``feed_array`` against
   ``polarization_array``: linear polarization codes on circular feeds pass
   ``check()``.  RadioSim must enforce that coupling itself.
@@ -260,10 +251,10 @@ def test_dependency_feed_parameters_accept_both_bases() -> None:
 
 
 def test_dependency_feeds_argument_is_ignored_without_x_orientation() -> None:
-    """Characterizes the Q3 construction-form correction.
+    """Characterizes that ``feeds`` without ``x_orientation`` is ignored.
 
-    The Section 43 Q3 form leaves ``feed_array`` unset, so a Tier 5F writer built
-    on it would emit files with no receptor metadata at all.
+    A writer built on the ``feeds`` form would leave ``feed_array`` unset and
+    emit files with no receptor metadata at all.
     """
     ignored = _telescope(["r", "l"], [0.0, 0.0], use_feed_array=False)
     assert ignored.feed_array is None

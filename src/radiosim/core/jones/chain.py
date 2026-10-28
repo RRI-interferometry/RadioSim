@@ -4,7 +4,7 @@ The JonesChain class manages the ordered chain of per-antenna Jones matrices and
 composes them over one direction batch at a time.  It does not contract
 baselines: that is the compiled kernel's job (``core/contraction.py``), and the
 duplicate per-source contraction this module used to carry had no production
-caller (``Tier7JonesSciencePlan.md`` Section 13.3).
+caller.
 """
 
 from typing import TYPE_CHECKING, Any
@@ -24,8 +24,7 @@ class JonesChain:
     the sky-side factor applied first to the incoming signal and the **first**
     term added is the correlator-side factor applied last.
 
-    The canonical factorization, leftmost nearest the correlator
-    (``Tier7JonesSciencePlan.md`` Section 12.2):
+    The canonical factorization, leftmost nearest the correlator:
 
         J_total = H @ G @ B @ Rc @ Kd @ X @ D @ C @ E @ P @ T @ Z
 
@@ -40,26 +39,25 @@ class JonesChain:
 
     ``Rc``, ``Kd`` and ``X`` sit among ``G`` and ``B`` because all five are
     diagonal in the same basis and therefore commute: their *mutual* order is
-    fixed by the plan so that the chain has one shape, one provenance string and
+    fixed so that the chain has one shape, one provenance string and
     one test, and is explicitly a convention rather than a physical claim.  The
     placements that *are* physical: ``D`` correlator-side of ``C``, ``E``
     between ``C`` and the atmosphere, ``P`` sky-side of both, and ``T`` and
     ``Z`` sky-side of everything.  ``M`` and ``Q`` are not chain terms at all
     (they multiply finished visibilities elementwise).
 
-    ``P``'s placement is the one Tier 7F corrected (defect D12).  Tier 5 Section
-    19.1 fixed ``J = H G B D P C E T Z``, with the field rotation
-    correlator-side of the receptor.  A field rotation acts on the incoming
+    ``P`` sits sky-side of the receptor; the alternative order
+    ``J = H G B D P C E T Z`` would put the field rotation correlator-side of it.
+    A field rotation acts on the incoming
     field in the *linear* topocentric frame, and the receptor is
     ``C = M(basis) R(chi)``, so the physical composite is
     ``M(basis) R(chi_p + alpha_p) = C R(alpha_p)``: ``R(alpha_p)`` belongs
     sky-side of ``C``, where ``alpha_p=eta_p psi_p+nasmyth_p el``.
-    Under the superseded order a circular receptor would see a real 2x2 rotation
+    Under the alternative order a circular receptor would see a real 2x2 rotation
     of the ``(R, L)`` pair, when the correct effect --
-    ``S R(alpha_p) S^H`` -- is a pair of opposite phases.  SCI-006 makes the
-    native linear matrix ``P``
+    ``S R(alpha_p) S^H`` -- is a pair of opposite phases.  The native linear matrix is ``P``
     rather than ``I2``, so the reversed placement is distinguishable for both
-    accepted native bases.
+    native bases.
 
     Order matters because the canonical chain contains non-commuting neighbours;
     its tests use explicit numerical witnesses rather than infer commutation
@@ -123,11 +121,8 @@ class JonesChain:
 
         Raises:
             TypeError: ``term`` is a ``JonesBaselineTerm`` (M, Q), or is not a
-                ``JonesTerm`` at all.  Before Tier 7B this method performed no
-                check at all, contradicting its own class docstring: a baseline
-                term was accepted and then failed with an ``AttributeError``
-                deep inside evaluation rather than with a typed rejection at the
-                point of the mistake (defect D7).
+                ``JonesTerm`` at all.  Rejecting at the point of the mistake avoids an
+                ``AttributeError`` deep inside evaluation.
 
         Example:
             .. code-block:: python
@@ -234,8 +229,7 @@ class JonesChain:
         dtype : dtype
             The resolved complex dtype.  It seeds the identity and is handed to
             every term, so the composed product honours ``PrecisionConfig``
-            instead of the two literal ``np.complex128`` seeds this method used
-            to carry (defect D8).
+            instead of a literal ``np.complex128`` seed.
 
         Returns
         -------

@@ -14,13 +14,12 @@ Hamaker, Bregman & Sault convention, and it is what makes ``D`` reduce to a
 ``tests/unit/test_jones/test_leakage.py`` pins, because a sign or conjugate
 error there is invisible in every other check.
 
-``D`` sits **correlator-side of ``C``** (``Tier7JonesSciencePlan.md``
-Section 12.2), so it is defined per feed *index* 0/1 in the antenna's own
+``D`` sits **correlator-side of ``C``**, so it is defined per feed *index* 0/1 in the antenna's own
 receptor basis and not per ``x``/``y``.  That placement is a physical claim, not
 a convention: leakage is a property of the receiving hardware, which lives in
 the receptor's own frame.
 
-Tier 7E implements it with one ``d_terms`` field whose three kinds subsume what
+It is implemented with one ``d_terms`` field whose three kinds subsume what
 used to be three classes:
 
 ``explicit``
@@ -37,7 +36,7 @@ There is no separate Mueller class -- a Mueller matrix is a derived 4x4 view of
 this same 2x2 Jones -- and no separate frequency-dependent class, because ``D``
 is frequency-capable by construction.  Beam squint is a *beam* property and is
 routed to the beam subsystem rather than modelled as a direction-dependent
-D-term, which would create the second beam pathway Section 4 forbids.
+D-term, which would create the second beam pathway, which is not allowed.
 
 The IXR conversion, and why it is written this way
 --------------------------------------------------
@@ -52,12 +51,9 @@ the Hermitian matrix ``[[1, d], [d^*, 1]]``, whose condition number is
 ``|d| = (kappa - 1)/(kappa + 1) = 1/s``.  A larger IXR is a *smaller* leakage,
 ``|d| -> 0`` as ``IXR_dB -> infinity``, and ``|d| = 1`` at ``IXR_dB = 0``.
 
-The beam subsystem's future-work note and, until this slice,
-``Tier7JonesSciencePlan.md`` Section 20.3 both carried the inverted form
-``(sqrt(IXR_lin) - 1)/(sqrt(IXR_lin) + 1)``, which is what
-``(kappa - 1)/(kappa + 1)`` becomes if ``kappa`` and ``s`` are interchanged.
-The plan was corrected in this slice; the beam note belongs to Tier 7I, which
-owns that file and rewrites it.
+The inverted form ``(sqrt(IXR_lin) - 1)/(sqrt(IXR_lin) + 1)`` is a common
+mistake: it is what ``(kappa - 1)/(kappa + 1)`` becomes if ``kappa`` and ``s``
+are interchanged.
 
 What ``D`` does to a visibility
 -------------------------------
@@ -70,7 +66,7 @@ corrupted cross hand is exactly
     V_01 = c (d_p0 - d_q1)
 
 where ``c=I/2`` in the normalized unit-response case.  ``D_q^H`` contributes
-``-d_q1`` at ``[0, 1]``, not ``+d_q1^*``.  Section 20.3 gives this as a
+``-d_q1`` at ``[0, 1]``, not ``+d_q1^*``.  This is a
 first-order prediction; under this matched setup it is exact, and the tests read
 ``c`` from the leakage-free run and assert the relation at machine precision.
 
@@ -191,13 +187,12 @@ def leakage_from_ixr_db(ixr_db: float, phase_rad: float = 0.0) -> complex:
 
 
 class PolarizationLeakageJones(JonesTerm):
-    """Polarization leakage D-terms ``D`` (Section 20.3).
+    """Polarization leakage D-terms ``D``.
 
     Constructed only by
     :func:`~radiosim.core.jones_terms.resolve_jones_terms`, from a validated
     ``jones.D`` block: the term never parses configuration and never chooses a
-    default, so there is exactly one place a leakage value can come from
-    (Section 22 rule 2).
+    default, so there is exactly one place a leakage value can come from.
 
     Parameters
     ----------
@@ -231,7 +226,7 @@ class PolarizationLeakageJones(JonesTerm):
 
     @property
     def term_status(self) -> str:
-        """``"implemented"``: ``D`` carries the exact Section 20.3 mathematics."""
+        """``"implemented"``: ``D`` carries the exact mathematics."""
         return "implemented"
 
     @property
@@ -239,7 +234,7 @@ class PolarizationLeakageJones(JonesTerm):
         """``False``: receiver cross-coupling is the same for every direction.
 
         A leakage that varied across the beam is *beam squint*, which belongs to
-        the beam subsystem (Section 9.1); modelling it here would create a second
+        the beam subsystem; modelling it here would create a second
         beam pathway.
         """
         return False
@@ -268,7 +263,7 @@ class PolarizationLeakageJones(JonesTerm):
         """``True`` only for a zero leakage, which is exactly ``I2``.
 
         Computed from the resolved numbers rather than hard-coded ``False``: a
-        hard-coded flag is the vacuous claim invariant I2 exists to prevent, and
+        hard-coded flag is a vacuous claim, and
         the zero case really is diagonal.  R7 makes it unreachable from a
         document, so in practice this is ``False``.
         """
@@ -281,7 +276,7 @@ class PolarizationLeakageJones(JonesTerm):
     def is_unitary(self) -> bool:
         """``True`` only for a zero leakage.
 
-        Section 20.3: ``D`` is non-unitary for any non-zero ``d``.
+        ``D`` is non-unitary for any non-zero ``d``.
         ``D D^H = [[1 + |d_0|^2, ...], [..., 1 + |d_1|^2]]``, which is ``I2``
         only when both vanish -- a leaking receptor moves power between the two
         chains, and a matrix that did that while preserving ``J J^H = I`` would
@@ -327,7 +322,7 @@ class PolarizationLeakageJones(JonesTerm):
 
         Direction- and time-independent, so ``directions``, ``time_mjd`` and
         ``time_idx`` are accepted and ignored, and the return is the mandated
-        ``(1, 2, 2)`` broadcast form (invariant I3).  The lookup is keyed on
+        ``(1, 2, 2)`` broadcast form.  The lookup is keyed on
         ``frequency_hz``, the physical value, rather than on ``freq_idx``: a term
         that trusted the index would silently return the wrong channel if it were
         ever evaluated against a different grid.

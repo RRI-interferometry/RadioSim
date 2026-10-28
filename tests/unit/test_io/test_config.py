@@ -1,4 +1,4 @@
-"""Tests for the Tier 1B strict immutable input configuration contract."""
+"""Tests for the strict immutable input configuration contract."""
 
 from __future__ import annotations
 
@@ -339,7 +339,7 @@ def test_removed_beam_mode_field_has_actionable_message(tmp_path, legacy_mode):
     )
 
     assert issue.code == "removed_field"
-    assert issue.message.startswith("removed in Tier 3;")
+    assert issue.message.startswith("removed;")
     assert "beams.mode" in issue.hint
 
 
@@ -758,7 +758,7 @@ def test_tier4g_visibility_phase_unit_replaces_the_removed_plot_fields():
         (
             "sky_model_frequency_hz",
             "workflow.sky_model_frequency_hz: removed before v1.0; "
-            "no Tier 4 sky renderer consumes it",
+            "no sky renderer consumes it",
         ),
     ):
         with pytest.raises(ValidationError) as error:
@@ -810,12 +810,11 @@ def test_unsupported_collector_declares_no_capability_gap(tmp_path):
     """Every accepted setting is implemented, so the collector returns nothing.
 
     Its one entry used to reject
-    ``visibility.calculation_type: spherical_harmonic``.  Tier 7C removed the
-    field rather than implementing it (``Tier7JonesSciencePlan.md``
-    Section 33.2): a value no module read is not a capability gap, and a
+    ``visibility.calculation_type: spherical_harmonic``.  The field was removed
+    rather than implemented: a value no module read is not a capability gap, and a
     spherical-harmonic solver is a future simulator registration.  The
     collector, the ``unsupported`` stage and ``UnsupportedConfigError`` remain
-    part of the Tier 1 validator contract for the next real gap; what this
+    part of the validator contract for the next real gap; what this
     asserts is that there is no such gap today, and in particular that no final
     beam mode and no workflow value declares one.
     """
@@ -846,7 +845,7 @@ def test_precision_default_and_declared_backend_values_are_input_only():
 
 
 def test_tier6h_removed_execution_numba_backend_names_its_replacement(tmp_path):
-    """Section 27 row E4: the removed backend literal, verbatim Section 18.3."""
+    """The removed backend literal names its replacement verbatim."""
     expected = (
         "execution.backend=numba: removed before v1.0; the backend never "
         "compiled any kernel. Use execution.backend=dask for the NumPy/Dask "
@@ -877,11 +876,8 @@ def test_tier6b_execution_declares_two_typed_worker_blocks_with_documented_defau
         "backend",
         "precision",
         "simulator",
-        # WIDENED BY: SCI-004 phase M1.  ``docs/development/
-        # sci004_mmode_design.md`` Section 8 makes ``execution.mmode`` required
-        # with ``simulator='mmode'`` and forbidden with ``rime``, so the block
-        # is a field of this model; Section 13.3 authorizes exactly this
-        # field-set widening and nothing else in this file.
+        # ``execution.mmode`` is required with ``simulator='mmode'`` and
+        # forbidden with ``rime``, so the block is a field of this model.
         "mmode",
         "offline",
         "sky_loading",
@@ -1034,7 +1030,7 @@ def test_explicit_numpy_container_is_owned_by_model():
 
 
 def test_visibility_admits_the_hybrid_solve_mode_and_its_rasterization_opt_in():
-    """Tier 6F additions to ``visibility`` (plan Sections 8.1, 18.1)."""
+    """Additions to ``visibility`` for the hybrid solve mode."""
     literals = set(
         getattr(
             VisibilityConfig.model_fields["sky_representation"].annotation,

@@ -32,8 +32,7 @@ from radiosim.core.jones_terms import EMPTY_JONES_TERMS
 class SkySolveRequest:
     """Every resolved input one registered strategy needs, at the sky boundary.
 
-    ``docs/development/sci004_mmode_design.md`` Section 2 records why the
-    pre-SCI-004 registry was not yet a full-sky strategy boundary:
+    The earlier registry was not a full-sky strategy boundary:
     ``calculate_visibilities`` accepted ``SourceArrays``, so the abstract
     interface described only the point component, ``Simulator.run()`` always
     called ``core.hybrid.solve_sky`` itself, and ``solve_sky`` dispatched point
@@ -74,7 +73,7 @@ class SkySolveOutcome:
     """The one receptor-visibility cube of a run and its solver record.
 
     Point, HEALPix and hybrid remain *solver provenance*, not separate output
-    products (Section 10), so a strategy returns one backend-native
+    products, so a strategy returns one backend-native
     ``(T, B, F, 2, 2)`` receptor cube plus the component identity and element
     counts the result provenance publishes.
     """
@@ -128,7 +127,7 @@ class VisibilitySimulator(ABC):
 
     Current Implementations:
         - RIMESimulator: Direct RIME summation, O(N_src × N_bl × N_freq), accurate
-        - MModeSimulator: SCI-004 m-mode full-sidereal harmonic forward model,
+        - MModeSimulator: m-mode full-sidereal harmonic forward model,
           point-source skies with scalar beams
 
     Those two are the registered ones. Other solver families -- an FFT/NUFFT
@@ -222,9 +221,8 @@ class VisibilitySimulator(ABC):
         library can be imported. RadioSim has measured none: the shipped
         ``RIMESimulator`` overrides this property to return ``False``, the
         standard gates use CPU-only JAX, and the isolated GPU environment is
-        readiness infrastructure rather than accepted evidence. Every measured
-        JAX run is slower than NumPy (records:
-        ``output/benchmarks/reference/``, register row ``PERF-001``).
+        readiness infrastructure rather than accepted evidence. JAX on CPU has
+        not been measured to be faster than NumPy.
 
         The conservative inherited value is ``False``. A subclass may return
         ``True`` only when an independently accepted end-to-end accelerator
@@ -289,14 +287,13 @@ class VisibilitySimulator(ABC):
 
         jones_terms : ResolvedJonesTerms
             The one canonical Jones-term inventory for the run, resolved once in
-            ``Simulator.setup()`` (``Tier7JonesSciencePlan.md`` Section 22).  It
-            replaces the untyped dictionary parameter that no caller could ever
-            populate (defect D3): a solver receives resolved terms and never
+            ``Simulator.setup()``.  It
+            replaces an untyped dictionary parameter that no caller could ever
+            populate: a solver receives resolved terms and never
             parses configuration.  The default is the empty optional-term
             inventory.  Always-present beam, receptor, reporting-basis, and
-            geometric factors still apply; SCI-006 intentionally changed the
-            default polarized linear receptor from the historical identity to
-            the east-X permutation.
+            geometric factors still apply; the default polarized linear receptor
+            is the east-X permutation, not the historical identity.
 
         Returns
         -------
@@ -325,9 +322,9 @@ class VisibilitySimulator(ABC):
         - ^H: Hermitian conjugate
 
         The canonical Jones chain is
-        J = H @ G @ B @ Rc @ Kd @ X @ D @ C @ E @ P @ T @ Z
-        (``Tier7JonesSciencePlan.md`` Section 12.2), leftmost nearest the
-        correlator, with K applied separately as a scalar phase:
+        J = H @ G @ B @ Rc @ Kd @ X @ D @ C @ E @ P @ T @ Z,
+        with the leftmost term nearest the
+        correlator and K applied separately as a scalar phase:
 
         - H: Reporting-basis transform
         - G: Electronic gains
@@ -348,7 +345,7 @@ class VisibilitySimulator(ABC):
     def solve(self, request: SkySolveRequest) -> SkySolveOutcome:
         """Solve one complete run from the whole-``SkyModel`` request.
 
-        This is the Section 2 strategy boundary: the high-level API calls only
+        This is the strategy boundary: the high-level API calls only
         the selected registered strategy, and every representation -- point,
         HEALPix and hybrid -- arrives through this one method.  The inherited
         implementation raises, so a registered strategy that has not adopted the

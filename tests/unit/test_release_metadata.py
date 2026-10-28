@@ -122,18 +122,11 @@ def test_operating_system_classifiers_match_atomic_publication_support() -> None
 def test_no_accelerator_named_extra_is_published() -> None:
     """No installable extra may be named for a device RadioSim never measured.
 
-    ``pip install radiosim[gpu-cuda]`` used to install ``jax[cuda12]`` and
-    deliver a package whose only compiled kernel is a per-(time, frequency)
-    contraction inside host-side Python loops, whose ``auto`` backend selects
-    JAX only when a non-CPU device is present, and whose own documentation
-    records every measured JAX run as slower than NumPy
-    (``output/benchmarks/reference/``). That is a packaging-level capability
-    claim with nothing behind it.
-
-    The four extras and the ``gpu`` keyword were removed in Tier 8E
-    (``Tier8ReleasePlan.md`` Section 15.3). This test keeps them out while
-    ``PERF-001`` is open: a device-named extra may return when a measured
-    accelerator run exists, and the same change closes that register row.
+    The only compiled kernel is a per-(time, frequency) contraction inside
+    host-side Python loops, and measured JAX runs are slower than NumPy, so an
+    extra such as ``gpu-cuda`` would be a packaging-level capability claim with
+    nothing behind it. A device-named extra may return when a measured
+    accelerator run exists.
     """
     pyproject = _read_toml(ROOT / "pyproject.toml")
     project = pyproject["project"]
@@ -148,10 +141,9 @@ def test_no_accelerator_named_extra_is_published() -> None:
     )
     assert not device_named, (
         f"pyproject.toml publishes the extras {device_named}, which name "
-        f"hardware RadioSim has never executed on (PERF-001). Offer the "
+        f"hardware RadioSim has never executed on. Offer the "
         f"library under the `jax` extra instead, and restore a device-named "
-        f"extra only together with a measured record under "
-        f"output/benchmarks/reference/."
+        f"extra only together with a measured accelerator run."
     )
 
     keywords = project["keywords"]
@@ -174,13 +166,10 @@ def test_no_accelerator_named_extra_is_published() -> None:
 def test_the_changelog_has_a_section_for_the_canonical_version() -> None:
     """The version in the metadata must be the version the changelog describes.
 
-    ``0.2.0``'s changelog entry is retracted in place by a corrective note: two
-    of its headline claims did not survive verification. Shipping the
-    remediated package under that same version string would leave a bug report
-    against "radiosim 0.2.0" unanswerable, which is why Tier 8 bumps the
-    version and writes the notes in the same change
-    (``Tier8ReleasePlan.md`` Section 16). This test ties the two together, so a
-    future bump that forgets the notes fails here rather than at a release.
+    Shipping a package under a version string whose changelog entry is missing
+    or retracted leaves bug reports against that version unanswerable. This test
+    ties the two together, so a future bump that forgets the notes fails here
+    rather than at a release.
     """
     canonical = str(_read_toml(ROOT / "pyproject.toml")["project"]["version"])
     changelog = (ROOT / "docs/changelog.rst").read_text(encoding="utf-8")

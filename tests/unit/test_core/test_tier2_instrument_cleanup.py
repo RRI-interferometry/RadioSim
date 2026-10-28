@@ -1,4 +1,4 @@
-"""Regression tests for the Tier 2H legacy instrument cleanup."""
+"""Regression tests for the legacy instrument cleanup."""
 
 from __future__ import annotations
 

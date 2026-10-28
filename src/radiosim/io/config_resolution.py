@@ -1,4 +1,4 @@
-"""Source-aware Tier 1 configuration loading and resolution.
+"""Source-aware configuration loading and resolution.
 
 This module transforms a strict frozen input document into one deeply
 immutable runtime/workflow/provenance bundle.  Source normalization is shared
@@ -682,7 +682,7 @@ def _resolve_sky_loading(
     """Resolve `max_workers` to an integer without executing any loader.
 
     ``None`` means auto and becomes ``min(requests, cpu_count, 8)``: the auto
-    ceiling preserves the pre-Tier-6 hard-coded pool size instead of changing
+    ceiling preserves the historical hard-coded pool size instead of changing
     performance while the value becomes configurable and recorded.
     """
     configured = config.max_workers
@@ -967,7 +967,7 @@ def _resolve_sky_source(
                 "region",
                 "brightness_conversion",
                 "provenance_override",
-                # SCI-004 Section 5.1's declared source convention describes the
+                # The declared source convention describes the
                 # payload's tangent basis, not the loader's inputs.  Every
                 # registered loader signature predates it, so it is consumed by
                 # the container and solver layers rather than passed through as
@@ -1006,7 +1006,7 @@ def _resolve_sky_source(
         region=_source_common_value(source.region),
         brightness_conversion=source.brightness_conversion,
         provenance_override=_source_common_value(source.provenance_override),
-        # SCI-004 Section 5.1's declared convention survives resolution as the
+        # The declared convention survives resolution as the
         # exact six-key object rather than being dropped with the loader-keyword
         # exclusion above; a source that declares none stays ``None``.
         tangent_polarization_frame=(
@@ -1291,9 +1291,8 @@ def _resolve_squint_record(
     """Carry one authored squint record across exactly as authored.
 
     Domain and identity rejections have already been collected as
-    ``ConfigSemanticError`` issues before resolution runs, and Section 4.1.1
-    rules that the mechanical position angle is never wrapped for the author, so
-    this conversion changes no value.
+    ``ConfigSemanticError`` issues before resolution runs, and the mechanical
+    position angle is never wrapped for the author, so this conversion changes no value.
     """
     return resolved_beams.ResolvedSquintRecord(
         record.convention,
@@ -1398,9 +1397,9 @@ def _resolve_beam_input(
 
 
 def resolve_canonical_era_grid(config: Any) -> Any:
-    """Build the Section 3.1 exact-turn ERA grid of a full-sidereal input.
+    """Build the exact-turn ERA grid of a full-sidereal input.
 
-    The grid is the one immutable object Section 3.1 requires every consumer to
+    The grid is the one immutable object every consumer must
     receive *by identity*: the time mapper, the operational isolator, the phase
     ledger, the harmonic window and both direct oracles all read its retained
     rationals rather than reconstructing a turn from ``k``, radians, a width or
@@ -1416,7 +1415,7 @@ def resolve_canonical_era_grid(config: Any) -> Any:
 
 
 def _resolve_time_grid(config: Any) -> ObservationTimeGrid:
-    """Resolve either Section 3.2 time variant into one canonical UTC grid.
+    """Resolve either time variant into one canonical UTC grid.
 
     The untagged UTC interval keeps its existing uniform construction exactly,
     so every old serialized ``rime`` snapshot stays byte-identical.  The

@@ -1,14 +1,14 @@
-"""Tier 7H: the ``Q`` term's two smearing envelopes and their bounds.
+"""The ``Q`` term's two smearing envelopes and their bounds.
 
-``Tier7JonesSciencePlan.md`` Section 20.11 (Bridle & Schwab 1999; TMS 2017
-Section 6.4), with every reference value derived in the test body -- twice over,
+Bridle & Schwab 1999 and TMS 2017 Section 6.4, with every reference value
+derived in the test body -- twice over,
 where it matters: once from the closed form written out by hand, and once from a
 numerical average of the *solver's own* phase over the channel and over the
 integration.  The second oracle is what makes this file more than a restatement
 of the implementation: it decorrelates the visibility the way an instrument
 does, by averaging, and asks whether the analytic envelope agrees.
 
-Invariant **I12** is asserted here in its corrected form (Section 27): ``Q <= 1``
+Asserted here: ``Q <= 1``
 always; ``Q > 0`` below the first sinc zero; ``Q = 1`` exactly at the phase
 centre for the *bandwidth* factor, and for the *time* factor only on a baseline
 with no East-West component, because RadioSim's phase centre is the fixed zenith
@@ -296,12 +296,12 @@ def test_the_two_envelopes_multiply() -> None:
 
 
 # ---------------------------------------------------------------------------
-# I12 -- bounds, the phase centre, and the limits
+# Bounds, the phase centre, and the limits
 # ---------------------------------------------------------------------------
 
 
 def test_the_envelope_never_exceeds_one_anywhere() -> None:
-    """The half of I12 that holds without qualification."""
+    """The bound that holds without qualification."""
     rng = np.random.default_rng(7)
     uvw = rng.normal(scale=2_000.0, size=(11, 3))
     directions = _directions_from_equatorial(
@@ -315,7 +315,7 @@ def test_the_envelope_never_exceeds_one_anywhere() -> None:
 
 
 def test_the_bandwidth_envelope_is_exactly_one_at_the_phase_centre() -> None:
-    """I12's phase-centre clause, for the factor it holds of exactly.
+    """The phase-centre clause, for the factor it holds of exactly.
 
     The phase centre is the zenith: ``l = m = 0``, ``n = 1``.  The residual
     delay is exactly zero there for every baseline, including one with a large
@@ -331,7 +331,7 @@ def test_the_bandwidth_envelope_is_exactly_one_at_the_phase_centre() -> None:
 
 
 def test_the_time_envelope_is_one_at_zenith_only_without_an_east_west_arm() -> None:
-    """I12's corrected clause, and the physics behind the correction.
+    """The time-factor clause, and the physics behind it.
 
     RadioSim's phase centre is the *fixed zenith*, not a tracked source, so a
     source at the zenith still drifts through it during an integration.  The
@@ -415,7 +415,7 @@ def test_the_envelope_approaches_one_as_the_width_and_the_integration_shrink() -
 
 
 def test_a_longer_baseline_decorrelates_more_toward_the_field_edge() -> None:
-    """Section 20.11's structural test: monotonic in baseline length.
+    """A structural test: monotonic in baseline length.
 
     The three baselines here are the same direction at three lengths, so any
     ``u``/``v`` transposition or sign error breaks the ordering rather than
@@ -447,7 +447,7 @@ def test_a_longer_baseline_decorrelates_more_toward_the_field_edge() -> None:
 
 
 def test_each_channel_smears_by_its_own_declared_width() -> None:
-    """Section 41 Q6: the width is per channel, and it is the *declared* one.
+    """The width is per channel, and it is the *declared* one.
 
     The two channels of the fixture grid here carry widths that differ by a
     factor of four while their centres differ by ten percent, so a term that
@@ -537,7 +537,7 @@ def test_the_term_declares_what_it_is() -> None:
 
 
 def test_the_factor_is_returned_in_the_real_dtype_it_was_given() -> None:
-    """The envelope is real and multiplies a real Gaussian envelope (I17)."""
+    """The envelope is real and multiplies a real Gaussian envelope."""
     uvw = np.array([[300.0, 100.0, 0.0]], dtype=np.float64)
     directions = _directions_from_equatorial(np.array([0.2]), np.array([0.1]))
 
@@ -562,7 +562,7 @@ def test_the_factor_is_shaped_by_baseline_and_direction() -> None:
 
 
 def test_a_term_with_both_kinds_disabled_cannot_be_constructed() -> None:
-    """The constructor half of R16: an envelope of ones is not a term."""
+    """The constructor half of the check: an envelope of ones is not a term."""
     with pytest.raises(ValueError):
         SmearingFactorJones(
             bandwidth_smearing=False,
@@ -599,7 +599,7 @@ def test_the_constructor_refuses_the_physics_keyword_a_stub_would_swallow() -> N
 
 
 def test_both_kinds_disabled_is_rejected_with_the_r16_message(tmp_path) -> None:
-    """R16, verbatim."""
+    """The both-disabled message, verbatim."""
     with pytest.raises(InvalidJonesConfigError) as caught:
         resolve_for(
             tmp_path,
@@ -613,7 +613,7 @@ def test_both_kinds_disabled_is_rejected_with_the_r16_message(tmp_path) -> None:
 
 
 def test_a_resolved_q_reads_the_runs_own_grids(tmp_path) -> None:
-    """Section 20.11: neither ``dnu`` nor ``dt`` is a free parameter of the term.
+    """Neither ``dnu`` nor ``dt`` is a free parameter of the term.
 
     The shipped fixture is three 1 MHz channels on a 1-second cadence, and that
     is what the resolved term must carry -- not a default, and not anything the
@@ -632,7 +632,7 @@ def test_a_resolved_q_reads_the_runs_own_grids(tmp_path) -> None:
 
 
 def test_a_nonuniform_frequency_grid_keeps_its_declared_widths(tmp_path) -> None:
-    """Section 41 Q6, at the resolution boundary.
+    """The per-channel width, at the resolution boundary.
 
     An explicit nonuniform array carries a declared width per channel, and those
     are the widths the term smears by -- not the spacing between the centres,
@@ -656,7 +656,7 @@ def test_a_nonuniform_frequency_grid_keeps_its_declared_widths(tmp_path) -> None
 
 
 # ---------------------------------------------------------------------------
-# I7 and I12 through the solver
+# Through the solver
 # ---------------------------------------------------------------------------
 
 
@@ -727,7 +727,7 @@ _SMEARING = {"Q": {"bandwidth_smearing": True, "time_smearing": True}}
 
 
 def test_a_configured_smearing_changes_the_visibilities(tmp_path) -> None:
-    """I7, made mechanical: ``Fix.md`` Section 16 rule 5."""
+    """A configured term changes the visibilities."""
     clean = _cube(tmp_path, None)
     smeared = _cube(tmp_path, _SMEARING)
 
@@ -737,7 +737,7 @@ def test_a_configured_smearing_changes_the_visibilities(tmp_path) -> None:
 
 
 def test_smearing_reduces_amplitude_and_leaves_every_phase_alone(tmp_path) -> None:
-    """I12 at the solver: the envelope is real, positive here, and ``<= 1``.
+    """The envelope at the solver: it is real, positive here, and ``<= 1``.
 
     Asserted on the cube rather than on the factor, because the property that
     matters to a user is about the visibility: a smeared visibility is the clean

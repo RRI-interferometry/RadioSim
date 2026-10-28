@@ -1,7 +1,6 @@
-"""Tier 7B: the backend-parity harness for Jones evaluation.
+"""The backend-parity harness for Jones evaluation.
 
-``Tier7JonesSciencePlan.md`` Section 28 keeps ``Tier6HybridRuntimePlan.md``
-Sections 13.4-13.5's tolerance rule unchanged and applies it per term:
+The tolerance rule is applied per term:
 
 ===========  ===================================  ==============================
 Backend      Tolerance vs NumPy                   Scope
@@ -10,13 +9,13 @@ Dask         **bit-identical**                    full ``(T, B, F, 2, 2)`` cube
 JAX-CPU      ``rtol=1e-12``, ``atol=0``           full cube
 ===========  ===================================  ==============================
 
-7B owns the *harness*, not the per-term cases: :func:`assert_backend_parity` runs
-one cube builder on every available backend and applies the rule, so a later
-slice adds a parity case for its own term in three lines rather than
-re-deriving the fixture.  A term whose parity fails is a defect in the term, not
+This module owns the *harness*, not the per-term cases: :func:`assert_backend_parity`
+runs one cube builder on every available backend and applies the rule, so a new
+term adds a parity case in three lines rather than re-deriving the fixture.
+A term whose parity fails is a defect in the term, not
 a tolerance to widen.
 
-The cases here cover what 7B actually restructured: the shared evaluator on the
+The cases here cover the shared evaluator on the
 point path, on the HEALPix path (scalar and polarized), and the extracted
 geometric phase.
 """
@@ -42,7 +41,7 @@ from tests.characterization.test_tier6_current_behavior import (
     _workload_point_sources,
 )
 
-#: Section 28's tolerance rule, as data.
+#: The tolerance rule, as data.
 PARITY_TOLERANCE: dict[str, dict[str, float]] = {
     "dask": {"rtol": 0.0, "atol": 0.0},
     "jax": {"rtol": 1e-12, "atol": 0.0},
@@ -68,7 +67,7 @@ def assert_backend_parity(
     *,
     backend_name: str,
 ) -> None:
-    """Assert Section 28's parity rule for one cube builder on one backend.
+    """Assert the parity rule for one cube builder on one backend.
 
     Parameters
     ----------
@@ -95,7 +94,7 @@ def assert_backend_parity(
 
 
 # ---------------------------------------------------------------------------
-# The 7B cases
+# The foundational chain cases
 # ---------------------------------------------------------------------------
 
 
@@ -219,18 +218,16 @@ def test_healpix_path_parity_with_a_circular_receptor(
 
 
 # ---------------------------------------------------------------------------
-# The SCI-005 Stage-2 case: native-feed beam squint composes E = C^dagger D_b C
+# The beam-squint case: native-feed beam squint composes E = C^dagger D_b C
 # ---------------------------------------------------------------------------
 #
-# ``docs/development/sci005_beam_physics_plan.md`` Section 4.2 rules that ``E``
-# is generally full when squint is enabled, including for a rotated linear
+# ``E`` is generally full when squint is enabled, including for a rotated linear
 # receptor, so this reuses the established rotated-receptor recipe above rather
 # than the default unrotated one -- a diagonal ``E`` would exercise the same
 # array plumbing every no-squint case already covers.  ``15deg`` at the
 # resolved reference frequency keeps the two displaced feed samples inside the
 # main lobe at both workload channels while still being a physically large
-# native-feed squint, matching Section 28's "large, deliberately" rule for a
-# term's own parity case.
+# native-feed squint, and a term's own parity case is deliberately large.
 
 _PARITY_SQUINT_BEAMS: dict[str, Any] = {
     "mode": "analytic",
@@ -261,10 +258,10 @@ def test_point_path_parity_with_beam_squint(
     tmp_path,
     backend_name: str,
 ) -> None:
-    """SCI-005 Stage 2: the composed squinted ``E`` on the point path.
+    """The composed squinted ``E`` on the point path.
 
     The default fixed-mount antenna (no ``beams.pointing``) keeps the
-    boresight at the topocentric zenith, which Section 4.2.1 fixes as safe for
+    boresight at the topocentric zenith, which is safe for
     a non-rotating mount -- the ``eta_p == 0`` case supplies exactly ``0.0``
     for the parallactic angle regardless of altitude, so this stays a small,
     fast workload without touching the rotating-mount zenith rejection.
@@ -297,21 +294,19 @@ def test_point_path_parity_with_beam_squint(
 
 
 # ---------------------------------------------------------------------------
-# The SCI-005 Stage-3 case: a full efield BeamFITS file composes E = C^dagger J
+# The full-efield case: a full efield BeamFITS file composes E = C^dagger J
 # ---------------------------------------------------------------------------
 #
-# ``docs/development/sci005_beam_physics_plan.md`` Section 5.5: "Point and
-# HEALPix solvers consume the same complete ``_ResolvedBeamJones`` batch ...
-# NumPy and Dask must be byte-identical, and JAX must agree at the existing
-# float64 tolerance after the host matrix is transferred."  Section 8.1 requires
-# the common all-three-backends rule "with the ``float64``/``complex128`` pair
-# for at least one full-efield case"; the harness above already runs NumPy as
-# the reference on every call, and the standard-precision fixture resolves to
-# exactly that dtype pair.
+# Point and HEALPix solvers consume the same complete ``_ResolvedBeamJones``
+# batch.  NumPy and Dask must be byte-identical, and JAX must agree at the
+# existing float64 tolerance after the host matrix is transferred.  At least one
+# full-efield case runs with the ``float64``/``complex128`` pair; the harness
+# above already runs NumPy as the reference on every call, and the
+# standard-precision fixture resolves to exactly that dtype pair.
 #
 # The quadrupolar science is the fixture family's generally full one, so the
 # composed ``E`` has non-zero off-diagonals at the workload directions and the
-# parity case measures the Stage-3 composition rather than the array plumbing
+# parity case measures the full-efield composition rather than the array plumbing
 # every scalar case already covers.  No tolerance is widened.
 
 
@@ -341,7 +336,7 @@ def test_point_path_parity_with_a_full_efield_beam(
     tmp_path,
     backend_name: str,
 ) -> None:
-    """SCI-005 Stage 3: the composed ``E = C^dagger J_native`` on the point path."""
+    """The composed ``E = C^dagger J_native`` on the point path."""
     instrument, beam_system, receptors = _solver_components(
         tmp_path,
         beams=_efield_beams_block(tmp_path),
@@ -374,7 +369,7 @@ def test_healpix_path_parity_with_a_full_efield_beam(
     tmp_path,
     backend_name: str,
 ) -> None:
-    """The diffuse path consuming the same complete Stage-3 batch."""
+    """The diffuse path consuming the same complete full-efield batch."""
     instrument, beam_system, receptors = _solver_components(
         tmp_path,
         beams=_efield_beams_block(tmp_path),
@@ -398,11 +393,11 @@ def test_healpix_path_parity_with_a_full_efield_beam(
 
 
 # ---------------------------------------------------------------------------
-# The 7D and 7E cases: one per implemented term, at a large parameter value
+# One case per implemented term, at a large parameter value
 # ---------------------------------------------------------------------------
 #
-# Section 28 requires each term slice to add a parity case with **that term
-# alone** enabled at a large value.  Large, deliberately: a 1% gain error would
+# Each term gets a parity case with **that term alone** enabled at a large
+# value.  Large, deliberately: a 1% gain error would
 # leave the term's own contribution near the floating-point noise floor, and a
 # parity test that passes because nothing happened is a parity test of nothing.
 
@@ -433,7 +428,7 @@ _PARITY_BANDPASS = {
 }
 
 
-# The Tier 7E cases follow the same rule: one case per term, alone, at a large
+# The delay and reflection cases follow the same rule: one case per term, alone, at a large
 # value.  ``D``'s leakages are 20-40 per cent rather than the physical 1-5, and
 # the delays are tens of nanoseconds rather than one, because a parity test that
 # passes because the term barely moved the numbers is a parity test of nothing.
@@ -505,7 +500,7 @@ def test_point_path_parity_with_a_configured_term(
     label: str,
     jones: dict[str, Any],
 ) -> None:
-    """Each Tier 7D term alone, and both together, on the point path."""
+    """Each gain and bandpass term alone, and both together, on the point path."""
     from tests.unit.test_core.test_jones_resolution import (
         solver_components_with_jones,
     )
@@ -578,13 +573,13 @@ def test_healpix_path_parity_with_a_configured_term(
 
 
 # ---------------------------------------------------------------------------
-# The 7F case: P, on an array whose feeds actually rotate
+# The ``P`` case, on an array whose feeds actually rotate
 # ---------------------------------------------------------------------------
 #
 # ``P`` is the first parity case that needs something from the *instrument*
 # rather than from the document: on the shipped fixture every mount is
-# unspecified, ``P`` is exactly the identity, and rejection R7 refuses the
-# configuration.  The mount types are restamped onto the resolved instrument by
+# unspecified, ``P`` is exactly the identity, and configuration validation
+# refuses it.  The mount types are restamped onto the resolved instrument by
 # the shared helper, so the parity case runs on an alt-az array -- which is also
 # the only array on which the term has anything to be parity-tested about.
 
@@ -684,10 +679,10 @@ def test_healpix_path_parity_with_the_parallactic_term(
 
 
 # ---------------------------------------------------------------------------
-# The 7G cases: T and Z, the two direction-dependent propagation terms
+# The ``T`` and ``Z`` cases, the two direction-dependent propagation terms
 # ---------------------------------------------------------------------------
 #
-# Section 28 requires each term alone at a large parameter value.  These two are
+# Each term is run alone at a large parameter value.  These two are
 # large in the way that matters for a *propagation* term: 60 TECU is a disturbed
 # daytime ionosphere rather than a quiet night, the rotation measure is an order
 # of magnitude above a typical mid-latitude one, and the tropospheric opacity is
@@ -696,7 +691,7 @@ def test_healpix_path_parity_with_the_parallactic_term(
 #
 # ``minimum_elevation_deg`` is ``0`` in every case here, deliberately: the
 # HEALPix workload's direction batch is every visible pixel, including pixels a
-# fraction of a degree above the horizon, and R13 would refuse the whole run at
+# fraction of a degree above the horizon, and the low-elevation guard would refuse the whole run at
 # any positive floor.  That is the guard working, not a tolerance being widened.
 
 _PARITY_TROPOSPHERE: dict[str, Any] = {
@@ -749,12 +744,12 @@ _PARITY_IONOSPHERE_GRADIENT: dict[str, Any] = {
     }
 }
 
-#: Tier 7H's two baseline-dependent terms.  ``M`` carries a full 2x2 -- every
+#: The two baseline-dependent terms.  ``M`` carries a full 2x2 -- every
 #: entry different, and the cross-hand entries not zero -- so a parity failure
 #: in the Hadamard multiply cannot hide in a diagonal; ``Q`` has no parameter to
 #: enlarge, because both its scales come from the observation.
 #: The array-wide entries reach the two autocorrelations the shipped selection
-#: carries, so its *parallel-hand* values are real (R17) while its cross-hands
+#: carries, so its *parallel-hand* values are real while its cross-hands
 #: are not; the per-baseline override on the one cross baseline is complex
 #: throughout, which is where a Hadamard transposition would show.
 _PARITY_CLOSURE_ERROR: dict[str, Any] = {
@@ -877,10 +872,9 @@ def test_point_path_parity_with_every_implemented_term(
 ) -> None:
     """Every configurable term at once -- the whole nine-term chain.
 
-    Section 28 asks for the all-terms case once, at 7K.  It is run here as well
-    because 7G is the slice at which "every implemented term" first means every
-    per-antenna term in the chain, and a parity failure that only appears when
-    the whole chain composes would otherwise surface a whole tier later.
+    A parity failure that only appears when the whole chain composes would
+    otherwise go unnoticed until every term is exercised together, so the
+    all-terms case is run here as well as with each term alone.
     """
     from tests.unit.test_core.test_jones_resolution import (
         solver_components_with_jones,
@@ -920,7 +914,7 @@ def test_point_path_parity_with_every_implemented_term(
 
 
 # ---------------------------------------------------------------------------
-# The 7H cases: the baseline-dependent Hadamard path
+# The baseline-dependent Hadamard path
 # ---------------------------------------------------------------------------
 
 

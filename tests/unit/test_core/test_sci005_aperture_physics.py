@@ -1,7 +1,6 @@
-"""SCI-005 Stage-1 analytic invariants for the one scalar aperture transform.
+"""Analytic invariants for the one scalar aperture transform.
 
-``docs/development/sci005_beam_physics_plan.md`` Sections 3.1--3.3 define a
-single normalized aperture integral
+The aperture response is a single normalized aperture integral
 
 .. math::
 
@@ -22,23 +21,21 @@ Every oracle below is a published closed form evaluated independently in the
 test body: the blocked uniform aperture
 :math:`e_\\epsilon(x)=2[J_1(x)-\\epsilon J_1(\\epsilon x)]/x` with
 :math:`e_\\epsilon(0)=1-\\epsilon^2` and :math:`\\eta_b=(1-\\epsilon^2)^2`
-(Section 3.2; NASA TM X-63186, ITU-R SA.2401-0), the real unit-RMS disk Zernike
+(NASA TM X-63186, ITU-R SA.2401-0), the real unit-RMS disk Zernike
 basis of R. J. Noll, *Zernike polynomials and atmospheric turbulence*, JOSA
 **66**, 207 (1976), DOI 10.1364/JOSA.66.000207, and the three normalized Hankel
 transforms :math:`2J_1(x)/x`, :math:`8J_2(x)/x^2`, :math:`48J_3(x)/x^3` of the
-Section 3.1 pupil-profile table. Mahajan, JOSA **71**, 75 (1981) is why the
+pupil-profile table. Mahajan, JOSA **71**, 75 (1981) is why the
 authored coefficients stay in the *unobscured* disk basis rather than an
 annular one, and why the quadrature sum of coefficients is not the RMS over the
 transmitting annulus.
 
-The comparison tolerances are the ones Section 3.3 freezes,
+The comparison tolerances are
 ``atol = max(1e-12, 32*eps)`` and ``rtol = max(1e-10, 32*eps)``; nothing here
 invents a tolerance.
 
-This module binds the Stage-1 surface of ``radiosim.core.beam.aperture``, the
-Section 7.2 production owner of the pupil profiles, support mask, Zernike
-phase, and frozen diagnostic records. That module does not exist yet, so the
-whole file is red at collection.
+This module exercises ``radiosim.core.beam.aperture``, the owner of the pupil
+profiles, support mask, Zernike phase, and diagnostic records.
 """
 
 from __future__ import annotations
@@ -66,12 +63,12 @@ from tests.fixtures.configs import valid_config_mapping
 
 _SPEED_OF_LIGHT_M_PER_S = 299792458.0
 
-#: Section 3.3's frozen convergence tolerances at float64 width.
+#: The frozen convergence tolerances at float64 width.
 _EPS = float(np.finfo(np.float64).eps)
 ATOL = max(1e-12, 32.0 * _EPS)
 RTOL = max(1e-10, 32.0 * _EPS)
 
-#: Section 8.1 freezes this exact mapping as the Stage-1 convention record.
+#: The exact convention mapping.
 EXPECTED_CONVENTIONS: dict[str, str] = {
     "pupil_profile_set": "radiosim.circular_stage1_pupil_profiles.v1",
     "aperture_normalization": "unmodified_ideal_aperture_v1",
@@ -97,7 +94,7 @@ def _assert_within_frozen_tolerance(
     observed: np.ndarray | complex | float,
     expected: np.ndarray | complex | float,
 ) -> None:
-    """Apply Section 3.3's exact comparison, ``atol + rtol*max(abs(refined))``.
+    """Apply the exact comparison, ``atol + rtol*max(abs(refined))``.
 
     The frozen predicate uses one array-wide limit rather than an elementwise
     relative tolerance, so a direction whose response is near a null is not held
@@ -115,7 +112,7 @@ def _assert_within_frozen_tolerance(
 
 
 def _noll_radial(n: int, m: int, rho: np.ndarray) -> np.ndarray:
-    """Section 3.3's radial polynomial, summed term by term in the test body."""
+    """The radial polynomial, summed term by term in the test body."""
     order = abs(m)
     total = np.zeros_like(np.asarray(rho, dtype=np.float64))
     for s in range((n - order) // 2 + 1):
@@ -133,7 +130,7 @@ def _noll_radial(n: int, m: int, rho: np.ndarray) -> np.ndarray:
 
 
 def _noll_zernike(n: int, m: int, rho: np.ndarray, phi: np.ndarray) -> np.ndarray:
-    """Section 3.3's real unit-RMS basis (Noll 1976), evaluated independently."""
+    """The real unit-RMS basis (Noll 1976), evaluated independently."""
     radial = _noll_radial(n, m, rho)
     if m == 0:
         return math.sqrt(n + 1.0) * radial
@@ -173,7 +170,7 @@ def _aperture_oracle(
     wavelength_m: float,
     modes: tuple[tuple[int, int, float], ...] = (),
 ) -> np.ndarray:
-    """Evaluate Section 3.3's normalized integral for an unmasked disk.
+    """Evaluate the normalized integral for an unmasked disk.
 
     Only the smooth (unmasked) case is used as an oracle: a hard mask needs the
     boundary-fitted panels the production rule owns, and comparing against a
@@ -200,7 +197,7 @@ def _aperture_oracle(
 def _hankel_mixture(
     x: np.ndarray, *, edge_taper_db: float, squared: bool
 ) -> np.ndarray:
-    """Section 3.1's normalized transform of ``p*U + (1-p)*P`` (or ``P2``)."""
+    """The normalized transform of ``p*U + (1-p)*P`` (or ``P2``)."""
     pedestal = 10.0 ** (-edge_taper_db / 20.0)
     uniform = np.ones_like(x)
     tapered = np.ones_like(x)
@@ -214,7 +211,7 @@ def _hankel_mixture(
 
 
 def _blocked_uniform_voltage(x: np.ndarray, epsilon: float) -> np.ndarray:
-    """Section 3.2's exact blocked uniform-aperture oracle."""
+    """The exact blocked uniform-aperture oracle."""
     values = np.full(x.shape, 1.0 - epsilon**2, dtype=np.float64)
     nonzero = x != 0.0
     values[nonzero] = (
@@ -332,17 +329,17 @@ def _voltage(
     return np.asarray(jones[:, 0, 0])
 
 
-# --- Section 3.3: the declared Zernike basis ----------------------------------
+# --- The declared Zernike basis ----------------------------------
 
 
 def test_stage1_scientific_conventions_are_the_frozen_literals() -> None:
-    """Section 8.1 freezes the exact convention record the evidence retains."""
+    """The convention record carries the exact documented mapping."""
     assert dict(STAGE1_SCIENTIFIC_CONVENTIONS) == EXPECTED_CONVENTIONS
 
 
 def test_zernike_upper_radial_order_bound_is_thirty_two() -> None:
-    """Section 3.3: "a v1 computation bound, not a statement that higher
-    physical modes do not exist"."""
+    """A v1 computation bound, not a statement that higher
+    physical modes do not exist."""
     assert ZERNIKE_MAX_RADIAL_ORDER == 32
 
 
@@ -354,7 +351,7 @@ def test_real_unit_rms_zernike_matches_the_declared_closed_form(
     n: int,
     m: int,
 ) -> None:
-    """Section 3.3's radial sum and its ``sqrt(n+1)``/``sqrt(2(n+1))`` scaling."""
+    """The radial sum and its ``sqrt(n+1)``/``sqrt(2(n+1))`` scaling."""
     rho = np.linspace(0.0, 1.0, 37)
     phi = np.linspace(0.0, 2.0 * np.pi, 37, endpoint=False)
     grid_rho, grid_phi = np.meshgrid(rho, phi, indexing="ij")
@@ -381,7 +378,7 @@ def test_declared_zernike_basis_is_orthonormal_on_the_unobscured_disk(
     left: tuple[int, int],
     right: tuple[int, int],
 ) -> None:
-    """Section 3.3: ``(1/pi) * int Z Z' rho drho dphi = delta``, so each
+    """``(1/pi) * int Z Z' rho drho dphi = delta``, so each
     coefficient is a unit-RMS surface height on the *unobscured* disk."""
     rho, phi, weight = _disk_quadrature()
 
@@ -394,8 +391,8 @@ def test_declared_zernike_basis_is_orthonormal_on_the_unobscured_disk(
 
 
 def test_zernike_surface_height_is_the_signed_metre_sum_of_authored_modes() -> None:
-    """Section 3.3: "each coefficient is signed aperture-equivalent reflector
-    surface-height error in metres"."""
+    """Each coefficient is signed aperture-equivalent reflector
+    surface-height error in metres."""
     modes = ((2, 0, 5.0e-4), (3, 1, -2.0e-4), (4, -2, 1.5e-4))
     rho = np.linspace(0.0, 1.0, 23)
     phi = np.linspace(0.0, 2.0 * np.pi, 23, endpoint=False)
@@ -407,7 +404,7 @@ def test_zernike_surface_height_is_the_signed_metre_sum_of_authored_modes() -> N
     for n, m, coefficient in modes:
         expected = expected + coefficient * _noll_zernike(n, m, grid_rho, grid_phi)
     _assert_within_frozen_tolerance(observed, expected)
-    # Section 3.3: sorting modes for a stable fingerprint does not change the sum.
+    # Sorting modes for a stable fingerprint does not change the sum.
     _assert_within_frozen_tolerance(
         zernike_surface_height(tuple(sorted(modes)), grid_rho, grid_phi), observed
     )
@@ -416,7 +413,7 @@ def test_zernike_surface_height_is_the_signed_metre_sum_of_authored_modes() -> N
 def test_surface_height_phase_uses_the_negative_four_pi_over_lambda_convention() -> (
     None
 ):
-    """Section 3.1: the signed excess path is exactly ``2*h``, and RadioSim's
+    """The signed excess path is exactly ``2*h``, and RadioSim's
     positive-delay convention produces ``exp(-i * 4*pi*h/lambda)``."""
     wavelength_m = 2.0
     heights = np.array([0.0, 0.125, 0.25, -0.25, 0.5], dtype=np.float64)
@@ -434,8 +431,8 @@ def test_surface_height_phase_uses_the_negative_four_pi_over_lambda_convention()
 
 
 def test_reversing_every_coefficient_conjugates_the_surface_phase() -> None:
-    """Section 3.3's red list: "the exact defocus/conjugation relation under
-    sign reversal"."""
+    """Reversing every coefficient gives the exact defocus/conjugation
+    relation under sign reversal."""
     modes = ((2, 0, 5.0e-3), (4, 0, -1.0e-3))
     reversed_modes = tuple((n, m, -c) for n, m, c in modes)
     rho = np.linspace(0.0, 1.0, 17)
@@ -457,8 +454,8 @@ def test_reversing_every_coefficient_conjugates_the_surface_phase() -> None:
 def test_authored_height_is_half_reflected_opd_at_any_incidence(
     incidence_deg: float,
 ) -> None:
-    """Section 3.1: ``h = delta_n * cos(i)``, and ``h = delta_n`` only at normal
-    incidence.  Stage 1 never invents ``i`` from the beam model."""
+    """``h = delta_n * cos(i)``, and ``h = delta_n`` only at normal
+    incidence.  The model never invents ``i`` from the beam model."""
     wavelength_m = 3.0
     normal_displacement_m = 0.01
     incidence_rad = math.radians(incidence_deg)
@@ -478,7 +475,7 @@ def test_authored_height_is_half_reflected_opd_at_any_incidence(
         assert height_m < normal_displacement_m
 
 
-# --- Section 3.2: blockage geometry -------------------------------------------
+# --- Blockage geometry -------------------------------------------
 
 
 def _independent_mask(
@@ -489,7 +486,7 @@ def _independent_mask(
     central_diameter_ratio: float,
     support_legs: tuple[tuple[float, float], ...],
 ) -> np.ndarray:
-    """Section 3.2's set definitions, coded independently in the test body."""
+    """The set definitions, coded independently in the test body."""
     radius = 0.5 * diameter_m
     distance = np.hypot(north_m, east_m)
     inside = distance <= radius
@@ -513,8 +510,8 @@ def _independent_mask(
 def test_a_support_leg_is_one_outward_half_strip_not_a_chord(
     angle_deg: float,
 ) -> None:
-    """Section 3.2: "a leg is one outward half-strip, not an infinite chord and
-    not a pair of diametrically opposed legs"."""
+    """A leg is one outward half-strip, not an infinite chord and
+    not a pair of diametrically opposed legs."""
     diameter_m = 14.0
     ratio = 0.2
     width_m = 0.6
@@ -546,8 +543,8 @@ def test_a_support_leg_is_one_outward_half_strip_not_a_chord(
 
 
 def test_a_structure_on_both_sides_is_authored_as_two_records_180_apart() -> None:
-    """Section 3.2: "A physical structure on both sides is authored as two
-    records separated by 180 degrees"."""
+    """A physical structure on both sides is authored as two
+    records separated by 180 degrees."""
     north = np.array([4.0, -4.0])
     east = np.array([0.0, 0.0])
     common = {
@@ -567,7 +564,7 @@ def test_a_structure_on_both_sides_is_authored_as_two_records_180_apart() -> Non
 
 
 def test_the_closed_boundary_rules_are_exactly_as_written() -> None:
-    """Section 3.2's closed sets: ``r <= epsilon R`` and ``|u.p| <= w/2`` are
+    """The closed sets: ``r <= epsilon R`` and ``|u.p| <= w/2`` are
     blocked, and ``r > R`` is outside the ideal pupil."""
     diameter_m = 14.0
     radius = 0.5 * diameter_m
@@ -597,8 +594,8 @@ def test_the_closed_boundary_rules_are_exactly_as_written() -> None:
 
 
 def test_overlapping_support_shadows_are_removed_once_by_set_union() -> None:
-    """Section 3.2: "Masks combine by set union, so overlapping shadows are
-    removed once", and the union is taken before the mask is evaluated."""
+    """Masks combine by set union, so overlapping shadows are
+    removed once, and the union is taken before the mask is evaluated."""
     diameter_m = 14.0
     ratio = 0.15
     legs = ((0.0, 1.2), (6.0, 1.2), (90.0, 0.8))
@@ -643,7 +640,7 @@ def test_overlapping_support_shadows_are_removed_once_by_set_union() -> None:
 def test_support_leg_half_angle_saturates_below_the_width_ratio(
     width_ratio: float,
 ) -> None:
-    """Section 3.3's ``alpha_j(rho)``: exactly ``pi/2`` at and below ``a_j``,
+    """The ``alpha_j(rho)``: exactly ``pi/2`` at and below ``a_j``,
     ``atan2(a, sqrt(rho^2 - a^2))`` above it, and continuous across it."""
     below = np.linspace(0.0, width_ratio, 11)
     above = np.linspace(width_ratio, 1.0, 41)
@@ -677,7 +674,7 @@ def test_gauss_legendre_order_seed_matches_the_frozen_expression(
     panel_length: float,
     degree: int,
 ) -> None:
-    """Section 3.3: ``max(16, 2(d+1), 8 + ceil(8*B*L/pi))``, so an authored
+    """``max(16, 2(d+1), 8 + ceil(8*B*L/pi))``, so an authored
     frequency, diameter, or coefficient cannot create an unseeded oscillation."""
     expected = max(
         16,
@@ -692,7 +689,7 @@ def test_gauss_legendre_order_seed_matches_the_frozen_expression(
 
 
 def test_the_quadrature_seed_grows_with_far_field_and_surface_phase_bandwidth() -> None:
-    """Section 3.3: ``B = Q_max + kappa*H``, so *both* terms move the seed.
+    """``B = Q_max + kappa*H``, so *both* terms move the seed.
 
     The floor case is chosen so that its bandwidth term genuinely does not
     dominate: ``8 + ceil(8*B*L_p/pi) <= 16`` needs ``B*L_p <= pi``, which
@@ -712,7 +709,7 @@ def test_the_quadrature_seed_grows_with_far_field_and_surface_phase_bandwidth() 
     assert surface > far_field > low > 8
 
 
-# --- Section 3.1: normalization and composition through the runtime -----------
+# --- Normalization and composition through the runtime -----------
 
 
 @pytest.mark.parametrize(
@@ -727,7 +724,7 @@ def test_supported_profiles_reproduce_their_normalized_hankel_transform(
     taper: dict[str, Any],
     squared: bool,
 ) -> None:
-    """Section 3.1: ``p`` keeps its existing mixture-weight meaning, so the
+    """``p`` keeps its existing mixture-weight meaning, so the
     table's profile is the current unmodified scalar response."""
     system, frequency_hz = _beam_system(
         tmp_path,
@@ -747,7 +744,7 @@ def test_supported_profiles_reproduce_their_normalized_hankel_transform(
 
 
 def test_uniform_profile_reproduces_two_j1_over_x(tmp_path: Path) -> None:
-    """The ``U(rho)`` row of Section 3.1's table."""
+    """The ``U(rho)`` row of the table."""
     system, frequency_hz = _beam_system(tmp_path, _analytic_beams())
     wavelength_m = _SPEED_OF_LIGHT_M_PER_S / frequency_hz
 
@@ -766,7 +763,7 @@ def test_blocked_uniform_aperture_matches_the_closed_form(
     tmp_path: Path,
     epsilon: float,
 ) -> None:
-    """Section 3.2's exact oracle, including the boresight loss ``1 - eps^2``
+    """The exact oracle, including the boresight loss ``1 - eps^2``
     that a re-peak-normalized beam would have thrown away."""
     system, frequency_hz = _beam_system(
         tmp_path,
@@ -787,7 +784,7 @@ def test_blocked_uniform_aperture_matches_the_closed_form(
     _assert_within_frozen_tolerance(
         observed.real, _blocked_uniform_voltage(argument, epsilon)
     )
-    # Section 3.2: e(0) = 1 - eps^2 and the blockage efficiency is its square.
+    # e(0) = 1 - eps^2 and the blockage efficiency is its square.
     assert argument[0] == 0.0
     _assert_within_frozen_tolerance(observed[0].real, 1.0 - epsilon**2)
     _assert_within_frozen_tolerance(abs(observed[0]) ** 2, (1.0 - epsilon**2) ** 2)
@@ -796,8 +793,8 @@ def test_blocked_uniform_aperture_matches_the_closed_form(
 def test_tapered_blockage_boresight_is_illumination_weighted(
     tmp_path: Path,
 ) -> None:
-    """Section 3.2: "It is not generally ``(1-epsilon**2)`` for tapered
-    illumination"."""
+    """It is not generally ``(1-epsilon**2)`` for tapered
+    illumination."""
     epsilon = 0.25
     edge_taper_db = 12.0
     system, frequency_hz = _beam_system(
@@ -842,7 +839,7 @@ def test_tapered_blockage_boresight_is_illumination_weighted(
 def test_zernike_surface_matches_an_independent_aperture_integral(
     tmp_path: Path,
 ) -> None:
-    """Section 3.1's one integral, evaluated independently on the unmasked disk.
+    """The one integral, evaluated independently on the unmasked disk.
 
     The surface phase makes ``e`` complex, so this also proves the sign of the
     negative-forward transform and of ``exp(-i*4*pi*h/lambda)`` together.
@@ -877,7 +874,7 @@ def test_zernike_surface_matches_an_independent_aperture_integral(
 def test_composed_mask_and_phase_differ_from_a_product_of_far_field_factors(
     tmp_path: Path,
 ) -> None:
-    """Section 3.1: separately evaluated far-field patterns "must never be
+    """Separately evaluated far-field patterns "must never be
     multiplied as if Fourier transformation distributed over aperture
     multiplication"."""
     blockage = {"central_diameter_ratio": 0.2, "support_legs": []}
@@ -912,7 +909,7 @@ def test_composed_mask_and_phase_differ_from_a_product_of_far_field_factors(
 def test_a_single_support_leg_breaks_azimuthal_symmetry_north_through_east(
     tmp_path: Path,
 ) -> None:
-    """Section 3.1: aperture azimuth is measured North through East, matching
+    """Aperture azimuth is measured North through East, matching
     RadioSim's topocentric azimuth, so rotating the leg rotates the pattern."""
     altitude = np.full(4, 0.9)
     azimuth = np.array([0.0, 0.5 * np.pi, np.pi, 1.5 * np.pi])
@@ -951,16 +948,16 @@ def test_a_single_support_leg_breaks_azimuthal_symmetry_north_through_east(
 @pytest.mark.skipif(
     not COMPLEX256_AVAILABLE,
     reason=(
-        "Section 8.1's extended-width predicate: this NumPy runtime exposes no "
+        "the extended-width predicate: this NumPy runtime exposes no "
         "distinct 32-byte clongdouble"
     ),
 )
 def test_extended_precision_composition_never_narrows_to_complex128(
     tmp_path: Path,
 ) -> None:
-    """Section 3.1: "Its target-width quadrature nodes, weights, and
+    """Its target-width quadrature nodes, weights, and
     accumulation may not pass through float64 when the resolved dtype is
-    wider"."""
+    wider."""
     system, frequency_hz = _beam_system(
         tmp_path,
         _analytic_beams(

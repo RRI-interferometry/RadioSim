@@ -1,16 +1,15 @@
 # radiosim/core/solver_partition.py
 """Deterministic time-axis partitioning and worker execution for the solvers.
 
-``Tier6HybridRuntimePlan.md`` Section 11.3 makes the solver's worker policy
-parallelize **the time axis only**: each worker computes a contiguous block of
+The solver's worker policy parallelizes **the time axis only**: each worker computes a contiguous block of
 time indices and returns its own per-time ``(B, F, 2, 2)`` blocks, and the
-orchestrator concatenates them in time order.  Because the Section 13.3
-accumulation restructure already makes each time step produce an independent
+orchestrator concatenates them in time order.  Because the per-time
+accumulation already makes each time step produce an independent
 block, and because no reduction is repartitioned, the result is bit-identical to
 the serial path for any worker count -- a structural property, not a tolerance.
 
 :func:`partition_time_axis` is deliberately separated from any pool so that
-Section 27 W6 can test it as a pure function; :func:`execute_time_blocks` is the
+it can be tested as a pure function; :func:`execute_time_blocks` is the
 one place where a pool is created, so both solvers share exactly one
 concurrency implementation.  Beyond the standard library this module imports
 only the already-eager resolved-configuration dataclass, so importing
@@ -41,8 +40,7 @@ TimePartition = tuple[TimeBlock, ...]
 class SolverPartitionError(RuntimeError):
     """A time partition does not cover ``[0, n_times)`` exactly once.
 
-    This is an internal invariant (``Tier6HybridRuntimePlan.md`` Section 20),
-    never user-triggerable: non-positive worker counts are rejected by the
+    This is an internal invariant, never user-triggerable: non-positive worker counts are rejected by the
     configuration schema and ``workers`` is clamped to the time-sample count
     during resolution, so a partition built by :func:`partition_time_axis` is
     always valid.  The guard exists so that a future change which breaks the
@@ -163,7 +161,7 @@ def execute_time_blocks(
     which is time order, so the assembled sequence does not depend on completion
     order.
 
-    Failure semantics (Section 20): the first failing block in *time* order
+    Failure semantics: the first failing block in *time* order
     raises, blocks that have not started are cancelled, and nothing partial is
     returned -- the caller never sees a half-filled cube.
     """

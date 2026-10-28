@@ -1,4 +1,4 @@
-"""Contract tests for strict Tier 2D instrument source adapters."""
+"""Contract tests for strict instrument source adapters."""
 
 from __future__ import annotations
 

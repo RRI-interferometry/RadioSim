@@ -48,7 +48,7 @@ def _interp(
     frequency_kind: str = "linear",
     return_basis: bool = False,
 ) -> tuple[np.ndarray, np.ndarray | None]:
-    """Call the exact pyuvdata interpolation surface selected for Tier 3."""
+    """Call the exact pyuvdata interpolation surface RadioSim uses."""
     result = beam.interp(
         az_array=azimuth,
         za_array=zenith_angle,
@@ -70,7 +70,7 @@ def test_pyuvdata_version_is_the_pinned_contract() -> None:
 
 
 def test_scalar_voltage_reference_matches_the_accepted_formula() -> None:
-    """Pin the independently evaluable Tier 3 scalar-voltage equation."""
+    """Pin the independently evaluable scalar-voltage equation."""
     azimuth = canonical_azimuth_grid()
     zenith_angle = canonical_zenith_angle_grid()
     frequency = canonical_frequency_grid()
@@ -830,7 +830,7 @@ def test_full_and_partial_beamfits_reads_pin_range_units_and_endpoints(
         rtol=0.0,
         atol=1e-12,
     )
-    # These partial reads are characterized only; Tier 3 intentionally loads full
+    # These partial reads are characterized only; the loader intentionally loads full
     # axes so coverage and interpolation validity can be checked deterministically.
 
 
@@ -1033,7 +1033,7 @@ def test_counting_loader_rejects_invalid_one_based_attempts(
 
 
 # ==============================================================================
-# SCI-005 Stage 3: the pinned dependency's stored-basis behaviour
+# The pinned dependency's stored-basis behaviour
 # ==============================================================================
 #
 # ``UVBeam._prepare_basis_vector_array`` -- the single site both ``az_za``
@@ -1044,11 +1044,10 @@ def test_counting_loader_rejects_invalid_one_based_attempts(
 # that behaviour, and the exact round-trip of a stored identity in both real
 # floating widths, as observed dependency fact.
 #
-# These measurements are the ones the accepted bounded basis-vector and
-# provenance correction rests on. ``docs/development/sci005_beam_physics_plan.md``
-# Section 5.1.1 item 10 now requires a committed ``basis_vector_array`` to be
+# These measurements are the ones the basis-vector handling rests on. A
+# committed ``basis_vector_array`` must be
 # **exactly** the native identity at a real floating stored dtype judged by kind
-# and width, and corrected Section 5.2.1 keeps ``return_basis_vector=True`` only
+# and width, and ``return_basis_vector=True`` is kept only
 # in order to *verify* the returned identity, applying RadioSim's own constant
 # ``M = [[0, 1], [-1, 0]]`` to the native components instead of composing the
 # stored array. The round-trip control is what makes an exactness predicate --
@@ -1109,7 +1108,7 @@ def test_interp_returns_the_identity_basis_whatever_the_file_stored(
 
     ``return_basis_vector=True`` never reports the committed array: the
     dependency rebuilds ``[[1, 0], [0, 1]]`` per point from
-    ``theta hat``/``phi hat``. A Stage-3 conversion that multiplies the
+    ``theta hat``/``phi hat``. A conversion that multiplies the
     *returned* basis therefore cannot see a file's stored one at all.
     """
     beam = _stage3_constant_basis_beam(matrix)
@@ -1137,7 +1136,7 @@ def test_a_stored_identity_basis_round_trips_bit_exactly_in_both_widths(
     tmp_path: Path,
     stored_dtype: Any,
 ) -> None:
-    """Corrected Section 5.1.1 item 10's justification, measured.
+    """The exact-identity predicate's justification, measured.
 
     "Both stored widths are accepted, because the identity values ``1.0`` and
     ``0.0`` are exactly representable and round-trip bit-exactly in each --

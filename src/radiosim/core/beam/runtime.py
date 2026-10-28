@@ -170,7 +170,7 @@ def _rotate_into_beam_frame(
     return beam_altitude, beam_azimuth
 
 
-#: Section 4.1.1's label pairing: the feed that is not the positive one takes the
+#: The label pairing: the feed that is not the positive one takes the
 #: negative displacement, and each pair belongs to exactly one receptor basis.
 _REQUIRED_BASIS_BY_FEED: Mapping[str, str] = MappingProxyType(
     {"x": "linear", "y": "linear", "r": "circular", "l": "circular"}
@@ -200,7 +200,7 @@ def _squint_arcsine_argument(
 ) -> float:
     """Return the exact binary64 Cotton/Uson arcsine argument.
 
-    ``docs/development/sci005_beam_physics_plan.md`` Section 4.1: the frequency
+    The frequency
     law is ``delta(nu) = asin[(nu_ref / nu) sin delta_ref]`` (J. M. Uson and
     W. D. Cotton, *Beam squint and Stokes V with off-axis feeds*, arXiv:0807.0026,
     2008).  The setup preflight and the evaluation path compute this identical
@@ -213,7 +213,7 @@ def _squint_arcsine_argument(
 
 
 def _wrap_to_pi(angle_rad: float) -> float:
-    """Section 4.1's ``wrap`` onto the canonical ``(-pi, pi]`` interval."""
+    """The ``wrap`` onto the canonical ``(-pi, pi]`` interval."""
     wrapped = math.remainder(angle_rad, 2.0 * math.pi)
     return math.pi if wrapped == -math.pi else wrapped
 
@@ -224,7 +224,7 @@ def _squint_position_angle_rad(
     boresight_parallactic_rad: float,
     boresight_altitude_rad: float,
 ) -> float:
-    """Return ``beta_squint`` for one antenna at one time step (Section 4.2.1).
+    """Return ``beta_squint`` for one antenna at one time step.
 
     ``beta_feed = wrap(beta_mechanical + eta_p psi_p + nu_p alt_p)`` is the
     physical feed-location ray in the beam frame, evaluated at the antenna's
@@ -253,7 +253,7 @@ def _displaced_beam_directions(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Return ``R(-s_f delta; a_p) n`` as beam-frame ``(altitude, azimuth)``.
 
-    Section 4.2.1's exact Rodrigues rotation about the horizontal axis
+    The exact Rodrigues rotation about the horizontal axis
     ``a_p = sin(beta_squint) N - cos(beta_squint) E``, so that rotating the
     beam-frame zenith by ``+delta`` about ``a_p`` moves it along
     ``+u_squint``.  The components are written in the right-handed
@@ -299,9 +299,8 @@ def _native_receptor_matrix(
 ) -> np.ndarray:
     """Return ``C = M(basis) @ R(chi)`` at the resolved beam dtype.
 
-    Sections 4.2.1 and 5.2.1 fix the same formulas for the Stage-2 squint
-    composition ``E = C^dagger D_b C`` and the Stage-3 full-efield
-    factorization ``E = C^dagger J_native``, and both require the composition to
+    The same formulas serve the squint composition ``E = C^dagger D_b C`` and
+    the full-efield factorization ``E = C^dagger J_native``, and both require the composition to
     stay at the resolved beam width, so this is written here rather than taken
     from :func:`radiosim.core.jones.receptor.receptor_matrix`, which is defined
     at ``complex128`` and would narrow an extended-width composition.  The
@@ -333,12 +332,12 @@ def _native_receptor_matrix(
     return np.asarray(leading @ rotation, dtype=dtype)
 
 
-#: Section 5.1.1's activation literal and its accepted-subset version literal.
+#: The activation literal and its accepted-subset version literal.
 _FULL_EFIELD_NORMALIZATION = "uvbeam_peak_common_v1"
 _FULL_EFIELD_SUBSET_VERSION = "sci005-stage3-full-efield-v1"
 
 
-#: Corrected Section 5.2.1's frozen conversion: the **constant** real
+#: The frozen conversion: the **constant** real
 #: orthogonal ``M`` with ``det M = +1`` and ``M^T = -M``.
 _CHAIN_CONVERSION: NDArray[np.float64] = np.array(
     [[0.0, 1.0], [-1.0, 0.0]],
@@ -348,7 +347,7 @@ _CHAIN_CONVERSION.setflags(write=False)
 
 
 def _chain_conversion() -> NDArray[np.float64]:
-    """Return corrected Section 5.2.1's frozen conversion matrix ``M``.
+    """Return the frozen conversion matrix ``M``.
 
     ``M = [[0, 1], [-1, 0]]`` carries the native UVBeam ``az_za`` field
     components -- vector axis ``0`` the azimuth component and ``1`` the
@@ -380,7 +379,7 @@ def _chain_conversion() -> NDArray[np.float64]:
 
 
 def _zenith_spin_rotation(angle_rad: np.ndarray) -> np.ndarray:
-    """Return corrected Section 5.2.1's zenith rotation ``R(x)``.
+    """Return the zenith rotation ``R(x)``.
 
     ``R(x) = [[cos x, sin x], [-sin x, cos x]]``.  The frozen zenith predicate
     is ``J(az_uv) = J(az_ref) R(az_uv - az_ref)``, equivalently that
@@ -403,8 +402,8 @@ def _zenith_spin_rotation(angle_rad: np.ndarray) -> np.ndarray:
 def _converted_native_jones(components: np.ndarray) -> np.ndarray:
     """Return ``J_native[..., f, c] = sum_a data[a, f, ...] M[a, c]``.
 
-    Section 5.2.1 freezes this sum "with no conjugation and no implicit
-    transpose anywhere, and with no intermediate composed basis": the stored
+    The sum has no conjugation and no implicit transpose anywhere, and no
+    intermediate composed basis: the stored
     basis-vector array contributes no factor, because item 10 requires it to be
     the native identity and ``UVBeam._prepare_basis_vector_array`` discards it
     and rebuilds that identity per interpolation point in any case.
@@ -432,11 +431,11 @@ class _EfieldReceptorExpectation:
 
 @dataclass(frozen=True, slots=True)
 class _EfieldPlan:
-    """One antenna's Stage-3 receptor factorization, resolved once.
+    """One antenna's full-efield receptor factorization, resolved once.
 
     The receptor half is read from the resolved receptor set the ``C`` term
     itself comes from, so the ``C`` inside ``E`` and the chain's ``C`` cannot
-    disagree (Section 5.1.1).
+    disagree.
     """
 
     normalization: str
@@ -446,7 +445,7 @@ class _EfieldPlan:
 
 
 class _UVBeamLike(Protocol):
-    """Structural subset of UVBeam privately consumed by Tier 3D."""
+    """Structural subset of UVBeam privately consumed by the loader."""
 
     data_array: NDArray[np.complexfloating[Any, Any]]
     basis_vector_array: NDArray[np.floating[Any]]
@@ -481,7 +480,7 @@ class _ProductionUVBeamLoader:
         if result is not None:
             raise BeamFileReadError(
                 f"BeamFITS {path}: UVBeam.read_beamfits returned {result!r}; "
-                "Tier 3 requires the pinned pyuvdata 3.2.1 mutating-None contract."
+                "RadioSim requires the pinned pyuvdata 3.2.1 mutating-None contract."
             )
         return beam
 
@@ -510,18 +509,17 @@ def _response_key(
     """Return the key two antennas share iff their responses are identical.
 
     It is the ``handler_id`` itself whenever the antenna carries no mount
-    physics, which is what keeps the pre-7I solver cache behaviour, and its
+    physics, which keeps the plain solver cache behaviour, and its
     keys, unchanged by construction.
 
-    ``docs/development/sci005_beam_physics_plan.md`` Section 4.2.1 widens the
-    identity exactly when squint is present, and the receptor half is part of it
+    The response identity is widened exactly when squint is present, and the receptor half is part of it
     because ``E = C^dagger D_b C`` differs between two antennas that share a
-    handler and a squint record but not a receptor.  Section 5.2.1 widens it the
-    same way for the Stage-3 full-efield subset, where ``E = C^dagger J_native``
+    handler and a squint record but not a receptor.  It is widened the
+    same way for the full-efield subset, where ``E = C^dagger J_native``
     differs between two antennas that share one handler and one file but not one
     receptor; the file's own content identity is already inside ``handler_id``,
     which embeds the handler scientific fingerprint, so it is not repeated. An
-    antenna with neither produces a byte-identical key to today.
+    antenna with neither produces the plain key.
     """
     if (
         pointing is None
@@ -606,7 +604,7 @@ class _BeamSystemRuntime:
         squint_by_antenna: dict[AntennaId, _SquintPlan] | None = None,
         efield_by_antenna: dict[AntennaId, _EfieldPlan] | None = None,
     ) -> None:
-        # Absent squint is the accepted pre-Stage-2 runtime, so the new map
+        # Absent squint is the default runtime, so the new map
         # defaults to empty rather than making every construction site pass one.
         squint_plans: dict[AntennaId, _SquintPlan] = dict(squint_by_antenna or {})
         efield_plans: dict[AntennaId, _EfieldPlan] = dict(efield_by_antenna or {})
@@ -930,12 +928,12 @@ class _UVBeamScalarEvaluator:  # pyright: ignore[reportUnusedClass]
             ):
                 raise UnsupportedBeamBasisError(
                     f"{self._identity}: interpolated Jones response contains "
-                    "cross-polar terms; Tier 3 accepts only scalar e I2 response."
+                    "cross-polar terms; RadioSim accepts only scalar e I2 response."
                 )
             if np.any(np.abs(jones[:, 0, 0] - jones[:, 1, 1]) > bound):
                 raise UnsupportedBeamBasisError(
                     f"{self._identity}: interpolated X/Y diagonal responses differ; "
-                    "Tier 3 accepts only scalar e I2 response."
+                    "RadioSim accepts only scalar e I2 response."
                 )
             scalar = jones[:, 0, 0]
             canonical = np.zeros_like(jones)
@@ -949,10 +947,9 @@ class _UVBeamScalarEvaluator:  # pyright: ignore[reportUnusedClass]
 
 
 class _UVBeamEfieldEvaluator:  # pyright: ignore[reportUnusedClass]
-    """Private owned, locked evaluator for the Stage-3 full-efield subset.
+    """Private owned, locked evaluator for the full-efield subset.
 
-    ``docs/development/sci005_beam_physics_plan.md`` Sections 5.2 and 5.2.1: the
-    interpolated native ``az_za`` components are converted by the frozen
+    The interpolated native ``az_za`` components are converted by the frozen
     constant real orthogonal ``M`` of :func:`_chain_conversion` into the
     **chain's own** sky tangent pair -- the mixed-sign
     ``(-e_theta, +e_az_uv)`` that the accepted ``P`` term delivers -- giving the
@@ -1056,7 +1053,7 @@ class _UVBeamEfieldEvaluator:  # pyright: ignore[reportUnusedClass]
             # and spun to the requested coordinate by that same law.  Sampling
             # the degenerate row instead would measure the interpolator across
             # the azimuth step rather than the response, and it is the law that
-            # delivers Section 5.2.1's ``az_radiosim = 0`` member, whose chain
+            # delivers the ``az_radiosim = 0`` member, whose chain
             # pair is exactly ``-(N_hat, E_hat)``.
             at_zenith = zenith_angle == 0.0
             sampled_azimuth_uv = np.where(at_zenith, 0.0, azimuth_uv)
@@ -1089,7 +1086,7 @@ class _UVBeamEfieldEvaluator:  # pyright: ignore[reportUnusedClass]
         """Return the pinned ``(data, basis)`` pair, or the typed rejection.
 
         Every interpolation argument except ``return_basis_vector`` is
-        byte-identical to the accepted scalar path (Section 5.2.1), and
+        byte-identical to the accepted scalar path, and
         ``polarizations`` is never requested because it is a power-beam knob
         with no efield meaning.
         """
@@ -1197,7 +1194,7 @@ def _require_boresight_pair(
     boresight_parallactic_rad: float | None,
     boresight_altitude_rad: float | None,
 ) -> None:
-    """Enforce Section 4.2.1's two-sided boresight rule.
+    """Enforce the two-sided boresight rule.
 
     When the resolved antenna carries squint both values must be exact finite
     Python floats; when it does not, both must be ``None``.
@@ -1234,7 +1231,7 @@ def _evaluate_squinted_response(
     boresight_parallactic_rad: float,
     boresight_altitude_rad: float,
 ) -> np.ndarray:
-    """Return one antenna's composed ``E = C^dagger D_b C`` (Section 4.2.1).
+    """Return one antenna's composed ``E = C^dagger D_b C``.
 
     The two native feeds sample the antenna's existing scalar evaluator at
     oppositely displaced directions: the common pointing rotation has already
@@ -1402,9 +1399,9 @@ class BeamSystem:
 
         A per-``(time, frequency)`` caller that evaluates one direction batch
         per beam handler must key its cache on this and not on ``handler_id``:
-        two antennas of the same diameter and model share a handler, and Tier
-        7I's per-antenna pointing offsets and surface errors are the first thing
-        that makes their responses differ. With neither configured the key *is*
+        two antennas of the same diameter and model share a handler, and
+        per-antenna pointing offsets and surface errors are what
+        make their responses differ. With neither configured the key *is*
         the ``handler_id``, so nothing about the absent case changes.
         """
         canonical = _require_lookup_antenna_id(antenna_id)
@@ -1432,17 +1429,16 @@ class BeamSystem:
         """Evaluate one antenna's canonical Jones response.
 
         The response is the accepted scalar ``e I2`` unless the antenna carries
-        SCI-005 Stage-2 native-feed squint, in which case it is the composed
-        ``E = C^dagger D_b C`` of ``docs/development/sci005_beam_physics_plan.md``
-        Section 4.2.1 and the two boresight values are required: the parallactic
+        native-feed squint, in which case it is the composed
+        ``E = C^dagger D_b C`` and the two boresight values are required: the parallactic
         angle and true altitude of the antenna's resolved boresight, which the
         private solver adapter owns and supplies once per antenna and time step.
         An antenna without squint requires both to be ``None`` and its call
         surface, behaviour, and results are unchanged.
 
-        For an antenna assigned a Stage-3 full-efield definition the evaluator
+        For an antenna assigned a full-efield definition the evaluator
         publishes the complete ``J_native`` matrix and this method composes
-        Section 5.2.1's ``E = C^dagger J_native``, so that ``C E = J_native``
+        ``E = C^dagger J_native``, so that ``C E = J_native``
         holds exactly against the canonical chain's own ``C``.  A full-efield
         antenna carries no squint, so both boresight keywords stay ``None`` for
         it and the accepted two-sided rule is unchanged.
@@ -1576,8 +1572,7 @@ class BeamSystem:
     ) -> RuzePowerDiagnostic:
         """Return one antenna's Ruze ensemble-power diagnostic.
 
-        ``docs/development/sci005_beam_physics_plan.md`` Section 3.4.2 freezes
-        this contract.  The whole algorithm is host-side, so the method accepts
+        The whole algorithm is host-side, so the method accepts
         no backend argument; it never mutates or substitutes the matrix returned
         by :meth:`evaluate_jones`, and it creates no Jones voltage.  Unlike
         ``evaluate_jones`` it requires at least one direction, because the
@@ -1650,7 +1645,7 @@ def _squint_plans(
     observation_frequencies_hz: tuple[float, ...],
     receptors: ResolvedReceptorSet | None,
 ) -> dict[AntennaId, _SquintPlan]:
-    """Resolve and preflight every squint-carrying antenna (Section 4.1.1).
+    """Resolve and preflight every squint-carrying antenna.
 
     Both rejections are raised before any handler evaluation: the exact
     Cotton/Uson arcsine domain over every observation channel, which rejects and
@@ -1730,7 +1725,7 @@ def _squint_plans(
 
 
 def _is_full_efield_definition(definition: object) -> bool:
-    """Return whether one resolved definition selects the Stage-3 subset."""
+    """Return whether one resolved definition selects the full-efield subset."""
     return (
         type(definition) is ResolvedFITSBeamDefinition
         and definition.normalization == _FULL_EFIELD_NORMALIZATION
@@ -1742,7 +1737,7 @@ def _efield_receptor_expectations(
     *,
     receptors: ResolvedReceptorSet | None,
 ) -> dict[AntennaId, _EfieldReceptorExpectation]:
-    """Resolve every full-efield antenna's receptor (Section 5.1.1).
+    """Resolve every full-efield antenna's receptor.
 
     The receptor half of items 5 through 7 needs the resolved receptor set, so
     ``load_beam_system`` requires its already-accepted ``receptors`` keyword
@@ -1837,8 +1832,8 @@ def _load_beam_system(
             return ("fits", _fits_preload_key(definition))
         raise TypeError("resolved assignment contains an unsupported definition")
 
-    # One handler validates against *every* antenna the file is assigned to
-    # (Section 5.1.1 items 5 through 7), so the assigned receptors are grouped
+    # One handler validates against *every* antenna the file is assigned to,
+    # so the assigned receptors are grouped
     # by pre-load key before the first read rather than discovered per antenna.
     assignment_keys = [
         _preload_key(assignment) for assignment in resolved_state.assignments
@@ -1900,7 +1895,7 @@ def _load_beam_system(
         )
         assignment_handler_ids.append((antenna_id, handler_state.handler_id))
         handler_id_by_antenna[antenna_id] = handler_state.handler_id
-        # Section 5.2.1: the full-efield response identity carries the receptor
+        # The full-efield response identity carries the receptor
         # half, because ``E = C^dagger J_native`` differs between two antennas
         # that share one handler and one file but not one receptor.
         expectation = efield_expectations.get(antenna_id)
@@ -2003,8 +1998,7 @@ def load_beam_system(
 ) -> BeamSystem:
     """Atomically load one complete canonical per-antenna beam system.
 
-    ``receptors`` is the already-resolved receptor set
-    (``docs/development/sci005_beam_physics_plan.md`` Sections 4.2.1 and 5.1.1).
+    ``receptors`` is the already-resolved receptor set.
     It is required whenever any resolved antenna carries ``beams.squint`` or is
     assigned a ``uvbeam_peak_common_v1`` BeamFITS definition, because the
     composed ``E = C^dagger D_b C`` and ``E = C^dagger J_native`` are built from

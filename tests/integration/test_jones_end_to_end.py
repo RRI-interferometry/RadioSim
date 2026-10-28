@@ -1,9 +1,8 @@
-"""Tier 7D: one complete run per implemented term, through every output format.
+"""One complete run per implemented term, through every output format.
 
-``Tier7JonesSciencePlan.md`` Section 30 gives this file "one
-``Simulator.setup().run().save()`` per implemented term through HDF5, summary,
-MS, and UVFITS".  The point is not that the writers work -- Tier 4 established
-that -- but that a configured Jones term survives the *whole* path: YAML, strict
+Each configured term goes through ``Simulator.setup().run().save()`` into HDF5,
+summary, MS, and UVFITS.  The point is not that the writers work but that a
+configured Jones term survives the *whole* path: YAML, strict
 parse, resolution, the chain, the contraction, the fingerprint, and every
 artifact, without any stage quietly dropping it.
 """
@@ -63,10 +62,9 @@ _TERM_CONFIGURATIONS: dict[str, dict[str, Any]] = {
     },
     "Rc": {"Rc": {"amplitude": 0.06, "cable_delay_s": 1.5e-7, "phase_rad": 0.2}},
     "P": {"P": {"enabled": True}},
-    # Tier 7G.  ``T`` carries both of its halves and ``Z`` both of its own, so a
+    # ``T`` carries both of its halves and ``Z`` both of its own, so a
     # run that silently dropped one would not survive the digest comparison
-    # below.  ``minimum_elevation_deg`` is 1 degree rather than the plan's
-    # example 5: the shipped workload is a point sky near zenith, so nothing is
+    # below.  ``minimum_elevation_deg`` is 1 degree rather than 5: the shipped workload is a point sky near zenith, so nothing is
     # excluded either way, and a value a user would plausibly write is more
     # useful in a shipped example than a value chosen to be safe.
     "T": {
@@ -96,7 +94,7 @@ _TERM_CONFIGURATIONS: dict[str, dict[str, Any]] = {
             },
         }
     },
-    # Tier 7H.  ``M`` carries a full 2x2 with different entries and non-zero
+    # ``M`` carries a full 2x2 with different entries and non-zero
     # cross-hands, because a Hadamard factor whose off-diagonals were zero would
     # null the cross-hand correlations and hide a transposition.  Its
     # *parallel-hand* entries are real, because the shipped selection includes
@@ -156,9 +154,8 @@ _MOUNT_TYPES: dict[str, str | None] = {"P": "alt-az", "all": "alt-az"}
 
 #: The configurable term letters, in canonical chain order -- the order the
 #: resolved inventory must report regardless of how the document was written.
-#: ``P`` sits after ``D`` because Tier 7F moved it sky-side of ``C``
-#: (``Tier7JonesSciencePlan.md`` Section 12.2, defect D12).
-#: After Tier 7G this is every configurable *chain* term; ``M`` and ``Q`` are
+#: ``P`` sits after ``D`` because it is applied sky-side of ``C``.
+#: This is every configurable *chain* term; ``M`` and ``Q`` are
 #: baseline-dependent and are reported separately, by ``baseline_letters``.
 _CANONICAL_LETTERS: tuple[str, ...] = (
     "G",
@@ -200,7 +197,7 @@ def test_a_configured_term_survives_setup_run_and_save(tmp_path, label: str) -> 
 
     ``setup()`` is called explicitly rather than left to ``run()`` so that the
     resolved inventory is observable before the solver has touched anything --
-    the property Section 22 rule 1 asserts.
+    the property this test asserts.
     """
     jones = _TERM_CONFIGURATIONS[label]
     simulator = _simulator(tmp_path, jones, mount_types=_MOUNT_TYPES.get(label))
@@ -242,7 +239,7 @@ def test_the_standard_visibility_formats_carry_the_corrupted_cube(
     label: str,
     result_format: ResultFormat,
 ) -> None:
-    """Section 25.2: no calibration table, and no refusal either.
+    """No calibration table, and no refusal either.
 
     A corrupted visibility is still a visibility, so the Measurement Set and
     UVFITS writers must accept a run with Jones terms enabled and write the

@@ -4,14 +4,14 @@ This backend executes **NumPy** operations. When ``use_dask_arrays=True`` it
 wraps them in Dask arrays, which delegate back to the same NumPy kernels, so a
 Dask run is bit-identical to a NumPy run of the same workload.
 
-It was called ``NumbaBackend`` before Tier 6H. That name was wrong in a way
+It was formerly called ``NumbaBackend``. That name was wrong in a way
 worth recording: the class imported ``numba.jit``/``numba.prange``, advertised
 "JIT and parallel loops", and exposed a ``jit_compile()`` helper, but it never
 compiled a single kernel of its own, ``prange`` was never called, and its
 ``mode="gpu"`` path validated a CUDA device and then ran NumPy anyway. The
 rename removes the claim; **it adds no capability, and none was lost.** Numba
 itself remains a declared dependency because PySM needs it, not because
-RadioSim computes with it (``Tier6HybridRuntimePlan.md`` Sections 14.1, 14.2).
+RadioSim computes with it.
 
 Usage:
     >>> from radiosim.backends import get_backend
@@ -50,7 +50,7 @@ except ImportError:  # pragma: no cover - exercised only without Dask installed
     DASK_AVAILABLE = False
 
 
-#: The modes this backend accepts. ``"gpu"`` was removed in Tier 6H: it
+#: The modes this backend accepts. ``"gpu"`` was removed: it
 #: validated a CUDA device and then executed NumPy, which made every
 #: ``actual_backend`` provenance value it produced misleading.
 DASK_MODES = ("cpu", "distributed")
@@ -406,7 +406,7 @@ class DaskBackend(ArrayBackend):
     # =========================================================================
 
     def __getattr__(self, item: str) -> Any:
-        """Give the Tier 6H removals an actionable error instead of a bare miss."""
+        """Give the removed names an actionable error instead of a bare miss."""
         if item in {"jit_compile", "jit", "prange"}:
             raise AttributeError(
                 f"DaskBackend.{item}: removed before v1.0; the backend formerly "

@@ -1,7 +1,7 @@
 """Conservative HEALPix sampling advice for canonical beam products.
 
 The pure recommendation helper converts an angular pixel limit into the
-smallest retained power-of-two NSIDE. The Tier 3 derivation uses immutable
+smallest retained power-of-two NSIDE. The derivation uses immutable
 loaded handler feature scales for every selected baseline and exact observation
 frequency. It does not evaluate beams, reload files, or mutate sky state.
 """
@@ -121,7 +121,7 @@ class BeamSamplingRequirement:
     """Detached immutable provenance for one HEALPix sampling decision.
 
     ``product_feature_scale_rad`` is the smallest selected baseline-product
-    voltage feature scale. ``pixel_limit_rad`` applies the exact Tier 3
+    voltage feature scale. ``pixel_limit_rad`` applies the exact
     engineering safety factor of five. A FITS-involving limiting product uses
     ``native_grid_representation_bound``; this describes the loaded grid
     representation and is not a physical beam bandwidth or measured FWHM.

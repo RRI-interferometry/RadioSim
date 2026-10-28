@@ -1,4 +1,4 @@
-"""Section 27 row B3 and the Section 13.6 compilation boundary.
+"""The compilation boundary.
 
 Two things are being held here:
 
@@ -6,9 +6,8 @@ Two things are being held here:
    ``compile`` with safe defaults, and exactly **one** kernel in the package is
    ever compiled;
 2. the kernel's correctness under compilation -- the compiled form agrees with
-   its uncompiled reference within the Section 13.5 tolerance and produces the
-   *identical* dtype. A dtype difference is a failure, not a tolerance question
-   (Section 15 rule 5).
+   its uncompiled reference within tolerance and produces the
+   *identical* dtype. A dtype difference is a failure, not a tolerance question.
 """
 
 from __future__ import annotations
@@ -98,7 +97,7 @@ def test_only_a_compiling_backend_gets_a_compiled_kernel() -> None:
 def test_b3_compiled_kernel_matches_the_uncompiled_reference(
     polarized: bool, preset: str, complex_dtype
 ) -> None:
-    """B3: same values within Section 13.5 tolerance, and the identical dtype."""
+    """Same values within tolerance, and the identical dtype."""
     precision = (
         PrecisionConfig.fast() if preset == "fast" else PrecisionConfig.standard()
     )
@@ -138,7 +137,7 @@ def test_b3_compiled_kernel_matches_the_uncompiled_reference(
     reference_np = backend.to_numpy(reference)
     compiled_np = backend.to_numpy(compiled)
 
-    # Section 15 rule 5: a dtype difference is a failure, not a tolerance question.
+    # A dtype difference is a failure, not a tolerance question.
     assert compiled_np.dtype == reference_np.dtype
     assert compiled_np.shape == reference_np.shape == (5, 2, 2)
 
@@ -164,7 +163,7 @@ def test_the_unpolarized_specialization_requires_its_stokes_argument() -> None:
 
 
 def test_exactly_one_kernel_is_compiled_in_the_package() -> None:
-    """Section 13.6: one compiled kernel, and ``vmap`` nowhere."""
+    """One compiled kernel, and ``vmap`` nowhere."""
     source_root = Path(__file__).resolve().parents[3] / "src" / "radiosim"
     compile_sites: list[str] = []
     vmap_sites: list[str] = []

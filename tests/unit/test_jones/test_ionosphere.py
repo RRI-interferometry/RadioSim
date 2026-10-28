@@ -1,6 +1,6 @@
-"""Tier 7G: the ``Z`` term's mathematics, scalings, flags, and Faraday boundary.
+"""The ``Z`` term's mathematics, scalings, flags, and Faraday boundary.
 
-``Tier7JonesSciencePlan.md`` Section 20.8.  The ionosphere is one factor with
+The ionosphere is one factor with
 two physically distinct halves sharing one electron column:
 
 .. code-block:: text
@@ -11,17 +11,17 @@ two physically distinct halves sharing one electron column:
     psi_F   = RM_ion lambda^2
     sTEC(s) = VTEC / cos( arcsin( R_E cos(el) / (R_E + h) ) )
 
-Invariants asserted here: **I2** (every declared flag is numerically true, and
-every declared ``False`` has a witness), **I3** (the direction-batched shape),
-**I4** (a positive excess column is a *negative* phase), and **I8** (the sky's
-intrinsic rotation measure and the ionospheric one compose exactly and are not
-double-counted), plus Section 20.8's own statements: the ``1/nu`` and
+Asserted here: every declared flag is numerically true and every declared
+``False`` has a witness, the direction-batched shape, a positive excess column
+is a *negative* phase, and the sky's intrinsic rotation measure and the
+ionospheric one compose exactly and are not double-counted.  Also the model's
+own statements: the ``1/nu`` and
 ``1/nu^2`` laws asserted **separately**, unitarity everywhere, the
 antenna-common/direction-varying behaviour of a uniform screen, and the
 antenna-differential behaviour of a gradient.
 
 Oracles are written out in the test body rather than imported from the module
-under test (Section 29.1).  The slant factor gets a genuinely independent one:
+under test.  The slant factor gets a genuinely independent one:
 a ray-sphere intersection in Cartesian coordinates, which shares no line of
 trigonometry with the closed form.
 """
@@ -65,12 +65,12 @@ _SHELL_HEIGHT_M = 350_000.0
 
 
 # ---------------------------------------------------------------------------
-# Oracles, transcribed from Section 20.8 or built independently
+# Oracles, transcribed from the published model or built independently
 # ---------------------------------------------------------------------------
 
 
 def plan_slant_factor(alt_rad: np.ndarray, shell_height_m: float) -> np.ndarray:
-    """Section 20.8's mapping, transcribed with the arcsine written out."""
+    """The thin-shell mapping, transcribed with the arcsine written out."""
     return 1.0 / np.cos(
         np.arcsin(EARTH_RADIUS_M * np.cos(alt_rad) / (EARTH_RADIUS_M + shell_height_m))
     )
@@ -102,7 +102,7 @@ def ray_sphere_slant_factor(alt_rad: np.ndarray, shell_height_m: float) -> np.nd
 def plan_dispersive_phase(
     slant_tec_tecu: np.ndarray, frequency_hz: float
 ) -> np.ndarray:
-    """Section 20.8's ``phi_TEC``, transcribed with the constant written out."""
+    """The ``phi_TEC`` expression, transcribed with the constant written out."""
     return -2.0 * math.pi * 1.3445e9 * np.asarray(slant_tec_tecu) / frequency_hz
 
 
@@ -112,7 +112,7 @@ def faraday_matrix(angle_rad: float) -> np.ndarray:
     ``R``, the receptor and parallactic rotation, rotates the *frame* and so
     lowers the observed polarization angle.  Faraday rotation rotates the
     *field* and raises it, which is the transpose; see the module docstring of
-    :mod:`radiosim.core.jones.ionosphere` and invariant I8 below.
+    :mod:`radiosim.core.jones.ionosphere` and the Faraday composition test below.
     """
     return np.array(
         [
@@ -214,7 +214,7 @@ def test_the_jones_packages_speed_of_light_is_the_canonical_one() -> None:
 
 
 def test_the_tec_phase_constant_is_the_published_one() -> None:
-    """``k_TEC`` equals ``40.308e16 / c``, which is Section 20.8's ``1.3445e9``.
+    """``k_TEC`` equals ``40.308e16 / c``, which is ``1.3445e9``.
 
     Asserted as a derivation and as a number: the excess path is
     ``40.308 TEC / nu^2`` metres (TMS eq. 13.128) and one TECU is ``1e16``
@@ -246,7 +246,7 @@ def test_the_slant_factor_matches_an_independent_ray_sphere_intersection() -> No
 
 
 def test_the_slant_factor_is_one_at_zenith_and_bounded_at_the_horizon() -> None:
-    """Section 20.8's own numbers, and the reason ``Z`` cannot diverge.
+    """The model's own numbers, and the reason ``Z`` cannot diverge.
 
     ``T``'s ``1 / sin(el)`` grows without bound; the thin-shell factor does not,
     because the shell is a sphere of finite radius above a sphere.  About 3.14
@@ -269,7 +269,7 @@ def test_a_higher_shell_gives_a_smaller_slant_factor() -> None:
 
 
 # ---------------------------------------------------------------------------
-# The two scalings, asserted separately (Section 20.8)
+# The two scalings, asserted separately
 # ---------------------------------------------------------------------------
 
 
@@ -331,7 +331,7 @@ def test_the_two_halves_are_separable_because_their_scalings_differ() -> None:
 
 
 def test_a_positive_column_produces_a_negative_phase() -> None:
-    """Invariant I4: the tier's one sign convention, on ``Z``.
+    """The sign convention on ``Z``: a positive column is a negative phase.
 
     RadioSim's geometric phase is ``exp(-2 pi i b.s)``, so every propagation
     term makes a positive excess path a *negative* phase.  A positive electron
@@ -353,12 +353,12 @@ def test_a_positive_column_produces_a_negative_phase() -> None:
 
 
 # ---------------------------------------------------------------------------
-# The matrix itself: shape, unitarity, and the declared flags (I2, I3)
+# The matrix itself: shape, unitarity, and the declared flags
 # ---------------------------------------------------------------------------
 
 
 def test_the_batch_has_one_matrix_per_direction() -> None:
-    """Invariant I3: ``Z`` is direction-dependent, so it returns ``(n_dir, 2, 2)``."""
+    """``Z`` is direction-dependent, so it returns ``(n_dir, 2, 2)``."""
     term = _term()
     directions = _directions(np.linspace(15.0, 85.0, 9))
 
@@ -370,7 +370,7 @@ def test_the_batch_has_one_matrix_per_direction() -> None:
 
 
 def test_the_matrix_is_the_transcribed_product_of_a_phase_and_a_rotation() -> None:
-    """The whole of Section 20.8's ``Z``, element by element."""
+    """The whole of ``Z``, element by element."""
     term = _term(vertical_tec_tecu=14.0, rotation_measures_rad_m2=(1.3, 0.0))
     directions = _directions(np.array([20.0, 50.0, 80.0]))
     frequency = 1.1e8
@@ -389,7 +389,7 @@ def test_the_matrix_is_the_transcribed_product_of_a_phase_and_a_rotation() -> No
 def test_z_is_unitary_for_every_swept_parameter(
     rotation_measure: float, vertical_tec: float
 ) -> None:
-    """Invariant I2 for the one flag that is a genuine constant on ``Z``.
+    """The declared flag that is a genuine constant on ``Z``.
 
     A scalar phase times a real rotation preserves power: the ionosphere delays
     and rotates the field, it does not absorb it.  This is exactly the property
@@ -411,7 +411,7 @@ def test_z_is_unitary_for_every_swept_parameter(
 
 
 def test_the_scalar_and_diagonal_flags_are_true_exactly_without_faraday() -> None:
-    """Invariant I2 in both directions: a declared ``True`` holds numerically ...
+    """Both directions of the flag check: a declared ``True`` holds numerically ...
 
     ... and a declared ``False`` has a witness.  Without a rotation measure
     ``Z`` is ``exp(i phi) I2``, which is scalar and diagonal; with one it is
@@ -435,7 +435,7 @@ def test_the_scalar_and_diagonal_flags_are_true_exactly_without_faraday() -> Non
 
 
 def test_a_zero_screen_is_the_identity_and_says_so() -> None:
-    """R7's condition, computed from the resolved numbers rather than declared."""
+    """The identity condition, computed from the resolved numbers rather than declared."""
     empty = _term(vertical_tec_tecu=0.0, rotation_measures_rad_m2=(0.0, 0.0))
     assert empty.is_identity() is True
     for matrix in _evaluate(empty, _directions(np.array([30.0, 70.0]))):
@@ -472,7 +472,7 @@ def test_the_frequency_dependence_flag_tracks_the_resolved_screen() -> None:
 
 
 def test_a_uniform_screen_is_antenna_common_but_direction_varying() -> None:
-    """Section 20.8's discriminating statement, both halves of it.
+    """The model's discriminating statement, both halves of it.
 
     A constant vertical column gives every antenna the same phase for a given
     direction -- so a single source at zenith changes no visibility at all --
@@ -536,7 +536,7 @@ def test_a_per_antenna_rotation_measure_reaches_only_that_antenna() -> None:
 
 
 # ---------------------------------------------------------------------------
-# I8 -- Faraday composition, and no double count (defect D18)
+# Faraday composition, and no double count
 # ---------------------------------------------------------------------------
 
 
@@ -557,7 +557,7 @@ def _polarization_angle(coherency: np.ndarray) -> float:
 
 
 def test_the_sky_and_the_ionosphere_rotate_the_angle_additively() -> None:
-    """Invariant I8: source RM, ionospheric RM, and both -- exactly composing.
+    """Source RM, ionospheric RM, and both -- exactly composing.
 
     The two rotations live in different objects: the sky model rotates a
     source's own ``(Q, U)`` before the coherency matrix is built
@@ -711,15 +711,15 @@ def test_the_dispersive_phase_alone_commutes_with_everything() -> None:
 
 
 # ---------------------------------------------------------------------------
-# R13, the low-elevation guard
+# The low-elevation guard
 # ---------------------------------------------------------------------------
 
 
 def test_a_direction_below_the_minimum_elevation_is_rejected_with_r13() -> None:
-    """R13's message, verbatim for ``Z`` (Section 24, adapted clause).
+    """The low-elevation guard's message, verbatim for ``Z``.
 
     The thin-shell factor is bounded at the horizon, so the sentence names the
-    approximation rather than a divergence; everything else is R13 as written.
+    approximation rather than a divergence; everything else is the generic guard message.
     """
     term = _term(minimum_elevation_deg=5.0)
 
@@ -802,7 +802,7 @@ def test_the_resolved_screen_is_in_the_terms_own_record() -> None:
 
 
 # ---------------------------------------------------------------------------
-# I7 -- through the solver, the configured term changes the visibilities
+# Through the solver, the configured term changes the visibilities
 # ---------------------------------------------------------------------------
 
 
@@ -845,7 +845,7 @@ _SOLVER_IONOSPHERE = {
 
 
 def test_a_configured_ionosphere_changes_the_visibilities(tmp_path) -> None:
-    """I7, for ``Z``: a configured screen is not the same run as no screen."""
+    """A configured screen is not the same run as no screen."""
     clean = _cube(tmp_path, None)
     corrupted = _cube(tmp_path, _SOLVER_IONOSPHERE)
 
@@ -856,7 +856,7 @@ def test_a_configured_ionosphere_changes_the_visibilities(tmp_path) -> None:
 def test_each_half_of_the_ionosphere_changes_the_visibilities_alone(
     tmp_path,
 ) -> None:
-    """Neither half is carried by the other: I7 twice, once per effect.
+    """Neither half is carried by the other: checked twice, once per effect.
 
     The dispersive half needs a *gradient*, and that is physics rather than a
     test convenience: see
@@ -895,7 +895,7 @@ def test_each_half_of_the_ionosphere_changes_the_visibilities_alone(
 def test_a_uniform_dispersive_screen_cancels_on_every_baseline(tmp_path) -> None:
     """A screen every antenna shares changes no visibility at all -- exactly.
 
-    This is the physical content of Section 20.8's "antenna-common,
+    This is the physical content of the "antenna-common,
     direction-varying" phase, stated as the equation it is: a scalar
     ``exp(i phi(s))`` that is the *same* for both antennas enters the RIME as
     ``J_p C_s J_q^H = e^{i phi} C_s e^{-i phi} = C_s``, per source and therefore
@@ -907,13 +907,11 @@ def test_a_uniform_dispersive_screen_cancels_on_every_baseline(tmp_path) -> None
     accidentally made the screen antenna-dependent -- by reading the wrong
     antenna row, say -- would fail this test loudly rather than pass a loose one.
 
-    **Correction to Section 20.8's invariant text.**  That section says a
-    constant ``VTEC`` "shows no visibility change" for a single zenith source
-    "while a wide field does".  The second half does not follow: an
+    A constant ``VTEC`` shows no visibility change for a single zenith source,
+    and a wide field does not change that: an
     antenna-common scalar phase cancels source by source, so the field width is
     irrelevant.  What produces a closure-visible dispersive effect is the
-    *gradient*, exactly as the same section's own justification for that model
-    says.
+    *gradient*, exactly as the justification for that model says.
     """
     clean = _cube(tmp_path, None)
     uniform = _cube(
@@ -1003,12 +1001,12 @@ def test_the_gradient_screen_is_a_different_run_from_the_uniform_one(
 
 
 # ---------------------------------------------------------------------------
-# Section 29.1 Tier-1 evidence: the published expression, evaluated here
+# Independent published-expression check, evaluated here
 # ---------------------------------------------------------------------------
 
 
 def test_the_dispersive_phase_matches_the_published_expression(tmp_path) -> None:
-    """Section 29.1's ``Z`` row: three frequencies, to ``1e-12`` relative.
+    """The ``Z`` check: three frequencies, to ``1e-12`` relative.
 
     The reference is computed in this test body from the published physics and
     not by calling the production function: the ionospheric excess path is

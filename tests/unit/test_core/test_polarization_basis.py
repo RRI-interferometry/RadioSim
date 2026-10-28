@@ -1,11 +1,9 @@
-"""Tier 5C contract for the single canonical correlation-coordinate table.
+"""Contract for the single canonical correlation-coordinate table.
 
-``Tier5ReceptorFeedPlan.md`` Section 20.1 requires exactly one module-level
-table, populated from the Section 14.2 rows.  Tier 5C creates it; Tier 5E and
-Tier 5F retire the four independent copies (defect D4) in favour of it.  Every
-label, code, and feed-name literal in ``SECTION_14_2`` is transcribed from that
-section.  The receptor matrices are independent oracles from the SCI-006
-east-X amendment, not imported from RadioSim.
+There is exactly one module-level table, and every other site reads it.  Every
+label, code, and feed-name literal in ``SECTION_14_2`` is transcribed
+independently.  The receptor matrices are independent oracles for the east-X
+convention, not imported from RadioSim.
 """
 
 from __future__ import annotations
@@ -93,21 +91,12 @@ def test_every_table_reproduces_section_14_2(basis: str) -> None:
 
 
 def test_the_linear_row_preserves_the_existing_production_constants() -> None:
-    """Section 14.2: the linear row must reproduce today's constants exactly.
+    """The linear row must reproduce the long-standing constants exactly.
 
-    NARROWED BY: Tier 5E.  ``radiosim.io.hdf5`` no longer defines
-    ``CORRELATIONS`` or ``AIPS_CODES`` -- it imports this table instead
-    (Section 20.1), so the two clauses that compared against those constants
-    have no constant left to compare against and were removed rather than
-    weakened.
-
-    NARROWED AGAIN BY: Tier 5F, for the same reason and by the same authority:
-    ``io/standard_visibility.py``'s ``CANONICAL_CORRELATIONS``,
-    ``CANONICAL_CODES``, and ``FILE_CODES`` are gone, so the three surviving
-    clauses now assert the pre-Tier-5 literal values directly.  Those values
-    are the pinned contract; the removed constants were only one expression of
-    them, and `tests/characterization/test_tier5_current_behavior.py` records
-    that all four sites now read this table.
+    ``radiosim.io.hdf5`` and ``io/standard_visibility.py`` no longer define
+    their own correlation and code constants -- they import this table instead
+    -- so the clauses assert the literal values directly.  Those values are the
+    pinned contract.
     """
     assert CORRELATION_LABELS["linear_xy"] == ("XX", "XY", "YX", "YY")
     assert AIPS_CODES_CANONICAL["linear_xy"] == (-5, -7, -8, -6)
@@ -133,7 +122,7 @@ def test_basis_for_correlations_round_trips_the_labels(basis: str) -> None:
 
 @pytest.mark.parametrize("basis", ("linear_xy", "circular_rl"))
 def test_parallel_hand_indices_are_zero_and_three_in_both_bases(basis: str) -> None:
-    """Section 14.1: indices 0 and 3 are the parallel hands in both bases."""
+    """Indices 0 and 3 are the parallel hands in both bases."""
     assert parallel_hand_indices(CORRELATION_LABELS[basis]) == (0, 3)
 
 
@@ -163,14 +152,14 @@ def test_non_tuple_input_is_rejected() -> None:
 
 
 def test_the_basis_names_agree_with_the_resolved_receptor_set() -> None:
-    """Tier 5B already resolves an ``output_basis``; the tokens must match."""
+    """The receptor resolver already resolves an ``output_basis``; the tokens must match."""
     from radiosim.core.receptor import _OUTPUT_BASIS_BY_NATIVE
 
     assert set(_OUTPUT_BASIS_BY_NATIVE.values()) == set(POLARIZATION_BASES)
 
 
 def test_the_table_is_exported_from_radiosim_core() -> None:
-    """Section 24 lists both names as public ``radiosim.core`` additions."""
+    """Both names are public ``radiosim.core`` exports."""
     import radiosim.core as core
 
     assert core.CORRELATION_LABELS is CORRELATION_LABELS

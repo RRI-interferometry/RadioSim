@@ -1,12 +1,10 @@
 """The command line, driven as a user drives it, to artifacts on disk.
 
-``Fix.md`` Section 17 item 9 asks for the one thing ``tests/integration/`` did
-not do: run ``radiosim --config <document>`` **as a subprocess** and read the
-run directory it publishes back off the filesystem.  The two existing
+These tests run ``radiosim --config <document>`` **as a subprocess** and read the
+run directory it publishes back off the filesystem.  The other
 integration modules drive the Python :class:`~radiosim.api.Simulator` API end to
 end, which exercises the solver but not the CLI, not the workflow transaction,
-and not the published artifacts.  ``Tier8ReleasePlan.md`` Section 17 assigns
-this module to slice 8D.
+and not the published artifacts.
 
 What "end to end" means here, precisely:
 

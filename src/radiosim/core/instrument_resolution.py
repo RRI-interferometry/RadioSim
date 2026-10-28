@@ -1,7 +1,7 @@
-"""Tier 2 instrument-source normalization and final metadata resolution.
+"""Instrument-source normalization and final metadata resolution.
 
-Source loading first produces the accepted diameter-incomplete Tier 2D staging
-inventory.  Tier 2E then applies identity and diameter precedence and freezes a
+Source loading first produces a diameter-incomplete staging inventory.  The
+resolution step then applies identity and diameter precedence and freezes a
 complete canonical instrument for baseline generation and Simulator integration.
 """
 
@@ -49,7 +49,7 @@ PositionFrame = Literal["enu", "relative_ecef"]
 
 
 class InstrumentResolutionError(ValueError):
-    """Base class for Tier 2 instrument-resolution failures."""
+    """Base class for instrument-resolution failures."""
 
 
 class InstrumentSourceError(InstrumentResolutionError):
@@ -174,7 +174,7 @@ class StagedAntenna:
 
 @dataclass(frozen=True, slots=True)
 class StagedInstrumentProvenance:
-    """Stable source and location facts retained for Tier 2E."""
+    """Stable source and location facts retained for final resolution."""
 
     source_kind: str
     source_reference: str
@@ -191,7 +191,7 @@ class StagedInstrumentProvenance:
 
 @dataclass(frozen=True, slots=True)
 class StagedInstrument:
-    """Owned, deterministic, diameter-incomplete Tier 2D result."""
+    """Owned, deterministic, diameter-incomplete staging result."""
 
     location: ResolvedEarthLocation
     antennas: tuple[StagedAntenna, ...]

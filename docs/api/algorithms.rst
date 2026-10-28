@@ -5,7 +5,7 @@ Solver Strategies
 ``VisibilitySimulator`` is the abstract contract; ``RIMESimulator`` is the
 direct RIME summation with cost
 ``O(N_sources x N_baselines x N_frequencies)``, and ``MModeSimulator`` is the
-``SCI-004`` m-mode full-sidereal harmonic forward model.
+m-mode full-sidereal harmonic forward model.
 
 ``execution.simulator`` accepts exactly the keys of the simulator registry,
 which are ``rime`` and ``mmode``. A new algorithm arrives as a registry entry
@@ -51,8 +51,8 @@ this solver has been measured, and the recorded transform execution policy
 ``host_harmonics_backend_native_dense_v1`` describes where the work runs -- the
 Astropy frame work, IERS mapping, beam sampling, HEALPix geometry and harmonic
 transforms are host-side NumPy for every backend -- rather than claiming an
-accelerator advantage. A polarized capability is not a speed claim. Register
-row ``PERF-001`` governs every RadioSim performance statement.
+accelerator advantage. A polarized capability is not a speed claim.
+No performance statement about this solver is made without a benchmark behind it.
 
 Polarization in the harmonic forward model
 ------------------------------------------
@@ -82,7 +82,7 @@ the spherical ``(theta, phi)`` basis, whose ``theta`` points South, while
 RadioSim's brightness matrix is ordered (North, East). The bridge is the single
 matrix ``D = diag(-1, 1)``: the kernel uses ``D P^X D`` and the sky uses the
 matching field relabelling ``U_H = -U``. There is no second, fitted or
-configurable sign, and ``D`` is *not* the SCI-006 east-X permutation, which
+configurable sign, and ``D`` is *not* the east-X permutation, which
 stays inside the antenna Jones matrix and is antidiagonal.
 
 *The constant cells act in the celestial tangent basis.* The coherency is built
@@ -133,7 +133,7 @@ normalization, weight, packing or dropped-mode defect fails sharply.
 *Tier 1b* records the with-horizon quadrature shell. It carries no universal
 limit, because the strict ``alt > 0`` factor makes no finite quadrature exact:
 that residual converges only as ``nside**-2``. Its bound is a reviewed
-per-fixture budget in the phase evidence.
+per-fixture budget.
 
 *Tier 2* compares against the complete frozen-frame direct oracle and reports a
 **truncation deficit**, never an agreement. The forward product reconstructs the
@@ -155,10 +155,6 @@ payload direction must stay well clear of the horizon over the whole cycle, and
 monotone in ``lmax``. A fixture is qualified by measuring its three-level
 deficit sequence and adopting it only with real margin; a predicate is never
 widened to admit a fixture.
-
-The ``SCI-004`` register row remains ``ROADMAP``: the design gate is accepted,
-the production phases are separately gated, and no phase of it has closed the
-row.
 
 m-mode forward model
 --------------------

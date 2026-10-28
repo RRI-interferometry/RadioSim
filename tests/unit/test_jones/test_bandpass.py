@@ -1,11 +1,10 @@
-"""Tier 7D: the ``B`` term's physics, flags, and effect on the visibilities.
+"""The ``B`` term's physics, flags, and effect on the visibilities.
 
-``Tier7JonesSciencePlan.md`` Section 20.2.  As for ``G``, every reference value
-is the published closed form written out in the test body, never a value read
-back from the production function (Section 29.1).
+As for ``G``, every reference value is the published closed form written out in
+the test body, never a value read back from the production function.
 
-Invariants asserted here: **I2**, **I3**, **I7**, and Section 20.2's own
-cross-term consistency check -- a real, frequency-flat bandpass is exactly a
+Asserted here: the declared flags, the batched shape, that a configured term
+changes the visibilities, and a cross-term consistency check -- a real, frequency-flat bandpass is exactly a
 ``G`` amplitude error, and the two must produce the same cube.
 """
 
@@ -229,7 +228,7 @@ def test_an_explicit_scale_makes_a_single_channel_band_resolvable(tmp_path) -> N
 def test_the_spline_passes_through_every_node() -> None:
     """Interpolation, not approximation: the nodes are reproduced exactly.
 
-    Real and imaginary parts are splined separately (Section 20.2), so a complex
+    Real and imaginary parts are splined separately, so a complex
     node must come back complex and unrotated.
     """
     nodes = (9.0e7, 1.0e8, 1.1e8, 1.2e8, 1.3e8)
@@ -267,7 +266,7 @@ def test_the_spline_reproduces_a_cubic_exactly() -> None:
 
 
 def test_a_tabulated_response_reports_the_span_it_is_defined_over() -> None:
-    """The span R11 checks the observation against."""
+    """The span the observation is checked against."""
     response = TabulatedBandpassResponse(
         node_frequencies_hz=(9.0e7, 1.0e8, 1.1e8, 1.2e8),
         gains=(1.0 + 0j,) * 4,
@@ -277,7 +276,7 @@ def test_a_tabulated_response_reports_the_span_it_is_defined_over() -> None:
 
 
 # ---------------------------------------------------------------------------
-# I2 and I3
+# Declared flags and the broadcast shape
 # ---------------------------------------------------------------------------
 
 
@@ -293,7 +292,7 @@ def test_b_is_always_diagonal() -> None:
 
 
 def test_scalarity_is_declared_when_each_antenna_has_matching_feeds() -> None:
-    """I2 both ways: a declared ``True`` is checked, a declared ``False`` witnessed."""
+    """Both ways: a declared ``True`` is checked, a declared ``False`` witnessed."""
     shared = _polynomial_term((1.0 + 0j, -0.1 + 0j))
     assert shared.is_scalar() is True
     block = _evaluate(shared, frequency_hz=1.0e8)
@@ -363,14 +362,14 @@ def test_b_declares_the_dependencies_it_actually_has() -> None:
 
 
 def test_a_die_term_returns_one_broadcast_matrix() -> None:
-    """I3."""
+    """A DIE term returns one broadcast ``(1, 2, 2)`` matrix."""
     block = _evaluate(_polynomial_term((0.9 + 0j,)), frequency_hz=1.0e8)
 
     assert block.shape == (1, 2, 2)
 
 
 def test_the_term_status_is_implemented() -> None:
-    """Section 31 step 5."""
+    """The term reports ``term_status == "implemented"``."""
     term = _polynomial_term((0.9 + 0j,))
 
     assert term.term_status == "implemented"
@@ -398,7 +397,7 @@ def test_an_antenna_row_outside_the_array_is_rejected() -> None:
 
 
 # ---------------------------------------------------------------------------
-# I7 and the Section 20.2 cross-term consistency check, through the solver
+# A configured term changes the visibilities; cross-term check through the solver
 # ---------------------------------------------------------------------------
 
 
@@ -422,7 +421,7 @@ def _cube(tmp_path, jones: dict[str, Any] | None) -> np.ndarray:
 
 
 def test_a_configured_bandpass_changes_the_visibilities(tmp_path) -> None:
-    """I7."""
+    """A configured bandpass changes the visibilities."""
     baseline = _cube(tmp_path, None)
     perturbed = _cube(
         tmp_path,
@@ -459,7 +458,7 @@ def test_a_bandpass_shape_multiplies_channel_by_channel(tmp_path) -> None:
 
 
 def test_a_flat_real_bandpass_equals_a_gain_amplitude_error(tmp_path) -> None:
-    """Section 20.2's cross-term consistency check.
+    """The cross-term consistency check.
 
     A real, frequency-flat bandpass *is* a ``G`` amplitude error.  The two stay
     separate terms because one is defined to carry frequency structure and the
@@ -476,11 +475,11 @@ def test_a_flat_real_bandpass_equals_a_gain_amplitude_error(tmp_path) -> None:
 
 
 def test_g_and_b_commute(tmp_path) -> None:
-    """Section 20.1: ``G`` commutes with ``B``.
+    """``G`` commutes with ``B``.
 
     Both are diagonal in the same basis, so the composed chain is the same
-    whichever canonical slot they occupy -- which is why Section 20.12 is free
-    to fix their mutual order by convention.  Checked as a product identity:
+    whichever canonical slot they occupy -- which is why their mutual order is free
+    to be fixed by convention.  Checked as a product identity:
     enabling both must equal the product of enabling each alone, relative to the
     unperturbed cube.
     """

@@ -7,8 +7,7 @@ frequency or linear in it::
 
 Cross-hand phase and cross-hand delay are the same diagonal matrix -- one
 frequency-constant term and one frequency-linear one -- so they are one term
-with two parameters rather than two classes (``Tier7JonesSciencePlan.md``
-Sections 9.1 and 20.4).
+with two parameters rather than two classes.
 
 Why the first entry is exactly ``1``
 ------------------------------------
@@ -23,16 +22,16 @@ Sign, and where the phase lands
 -------------------------------
 The phase is written with a **positive** exponent, following the CASA
 ``crosshand phase`` (``Xf``) and ``KCROSS`` conventions that the parameter is
-quoted in.  This is not in tension with Section 20.0's ``exp(-i phi)`` rule for
-a *delay*: ``phi_x`` and ``tau_x`` are a calibration-frame relative phase and
-its frequency slope, not an excess path length on a signal, and the tier's delay
-terms (``Kd``, ``Rc``, ``T``, ``Z``) are the ones invariant I4 governs.  The
+quoted in.  This is not in tension with the ``exp(-i phi)`` rule for a *delay*: ``phi_x`` and
+``tau_x`` are a calibration-frame relative phase and its frequency slope, not
+an excess path length on a signal, and the delay terms (``Kd``, ``Rc``, ``T``,
+``Z``) are the ones that rule governs.  The
 observable consequence is fixed and tested either way: with native linear
 receptors reported in matching ``linear_xy`` output (``H=I2``), the cross hand
 ``V_01`` is multiplied by ``exp(-i phi_x)``, which is the classic X-Y phase
 signature.
 
-``X`` sits correlator-side of ``C`` (Section 12.2), so its feed indices are the
+``X`` sits correlator-side of ``C``, so its feed indices are the
 antenna's own 0/1 and not necessarily the reported pair: on a circular receptor
 the phased native feed is ``L``.  The directly affected reported correlations
 are ``(RL, LR)`` when output is the matching ``circular_rl`` basis; cross-basis
@@ -64,14 +63,14 @@ __all__ = ["CrosshandJones"]
 
 
 class CrosshandJones(JonesTerm):
-    """Cross-hand phase and delay ``X`` (Section 20.4).
+    """Cross-hand phase and delay ``X``.
 
     Constructed only by
     :func:`~radiosim.core.jones_terms.resolve_jones_terms`, from a validated
     ``jones.X`` block.
 
-    Tier 7C renamed this term and folded the former separate cross-hand delay
-    class into it, because the two are the same diagonal matrix; see
+    This term absorbs the former separate cross-hand delay class, because the
+    two are the same diagonal matrix; see
     ``docs/migration_guide.md`` for both old names.
 
     Parameters
@@ -115,7 +114,7 @@ class CrosshandJones(JonesTerm):
 
     @property
     def term_status(self) -> str:
-        """``"implemented"``: ``X`` carries the exact Section 20.4 mathematics."""
+        """``"implemented"``: ``X`` carries the exact mathematics."""
         return "implemented"
 
     @property
@@ -133,8 +132,7 @@ class CrosshandJones(JonesTerm):
         """``True`` only when some antenna carries a non-zero cross-hand delay.
 
         A pure cross-hand *phase* is frequency-flat, and claiming chromaticity
-        for it would be a false ``True`` -- the vacuous-flag failure mode
-        invariant I2 exists to prevent.
+        for it would be a false ``True`` -- the vacuous-flag failure mode.
         """
         return bool(np.any(self._delays_s != 0.0))
 
@@ -197,9 +195,9 @@ class CrosshandJones(JonesTerm):
 
         Direction- and time-independent, so ``directions``, ``time_mjd`` and
         ``time_idx`` are accepted and ignored, and the return is the mandated
-        ``(1, 2, 2)`` broadcast form (invariant I3).  The two numbers are
+        ``(1, 2, 2)`` broadcast form.  The two numbers are
         computed on the host from Python floats -- no array value is branched on
-        and no device value is read back (Section 17.2).
+        and no device value is read back.
         """
         row = int(antenna_idx)
         if row < 0 or row >= self._phases_rad.size:

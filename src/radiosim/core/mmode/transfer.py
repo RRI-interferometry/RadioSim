@@ -1,7 +1,7 @@
 r"""The scalar baseline transfer ``B_lm`` and its rigid-rotation law.
 
-``docs/development/sci004_mmode_design.md`` Section 6 defines the reference-phase
-response from *the same* Jones and fringe factors as the direct RIME,
+The reference-phase response is built from *the same* Jones and fringe
+factors as the direct RIME,
 
 .. math::
 
@@ -10,8 +10,8 @@ response from *the same* Jones and fringe factors as the direct RIME,
     J^H_{q,\theta\phi}(\hat n)\right]_c
     K_{pq}(\hat n)M_{pq}(\hat n)Q_{pq}(\hat n)H(\hat n),
 
-with the existing geometric phase ``K`` at its accepted sign, the accepted
-baseline closure factor ``M``, ``Q``'s accepted bandwidth smearing, and the
+with the existing geometric phase ``K`` at its established sign, the
+baseline closure factor ``M``, ``Q``'s bandwidth smearing, and the
 strict horizon factor
 
 .. math::
@@ -20,7 +20,7 @@ strict horizon factor
 
 Equality is excluded, matching both maintained direct solvers: no epsilon, beam
 cutoff, or half-weight at the horizon is allowed, and ``H`` is part of the
-transfer function rather than an after-the-fact time mask.  Every SCI-004 cube
+transfer function rather than an after-the-fact time mask.  Every m-mode cube
 therefore has ``C = 4`` in the exact resolved matrix order.
 
 The scalar transfer this module builds is
@@ -29,23 +29,23 @@ The scalar transfer this module builds is
 
 with the harmonic placed *unconjugated* against the conjugated sky expansion
 ``a_lm = integral(I conj(Y_lm) dOmega)``, so ``v = sum_lm B_lm a_lm`` reproduces
-``integral(K I dOmega)`` exactly.  Section 4.1's rigid group composition then
+``integral(K I dOmega)`` exactly.  The rigid group composition then
 gives ``B_lm(alpha) = B_lm(0) exp(+i m alpha)``.
 
 Quadrature note
 ---------------
-The integral is evaluated on Section 7.3's **iso-Gauss** grid: ``3 * nside``
+The integral is evaluated on the **iso-Gauss** grid: ``3 * nside``
 Gauss-Legendre colatitude rings, each carrying ``4 * nside`` uniform azimuths
 from ``phi = 0``, for exactly the ``12 * nside**2`` nodes the declared
 ``quadrature_nside`` names.  Two properties of the hard horizon force that
 choice.  A uniform-azimuth ring kills every ``m != 0`` response exactly, which
-an irregular grid does not.  And ``3 * nside`` is even for every accepted
+an irregular grid does not.  And ``3 * nside`` is even for every supported
 ``nside``, so no node lands on the equator, the strictly visible half of the
 sphere carries exactly half of the total quadrature weight, and the hemisphere
 area integrates exactly.  An equal-area HEALPix pixel-centre sum cannot: its
 visible-area error is exactly ``1/(3 * nside)`` -- ``2.08e-2`` at
 ``nside = 16`` -- because the equatorial ring lies on the horizon and giving it
-half weight is exactly what Section 6 forbids.
+half weight is exactly what must not be done.
 """
 
 from __future__ import annotations
@@ -85,18 +85,18 @@ __all__ = [
     "resolved_receptor_matrices",
 ]
 
-#: Section 6: ``K`` is the *existing* geometric phase at its accepted sign, so
+#: ``K`` is the *existing* geometric phase at its established sign, so
 #: the m-mode transfer introduces no second fringe convention.
 FRINGE_CONVENTION: Final = "existing_geometric_phase_v1"
 
-#: Section 6: every SCI-004 cube has exactly four correlations.
+#: Every m-mode cube has exactly four correlations.
 N_CORRELATIONS: Final = 4
 
 _SPEED_OF_LIGHT_M_PER_S: Final[float] = 299792458.0
 
 
 def quadrature_grid(nside: int) -> tuple[np.ndarray, np.ndarray]:
-    """Return the Section 7.3 **iso-Gauss** grid directions and weights.
+    """Return the **iso-Gauss** grid directions and weights.
 
     A transfer grid of resolution ``nside`` has ``3 * nside`` Gauss-Legendre
     colatitude rings -- the nodes and weights of the ``3 * nside``-point rule in
@@ -188,7 +188,7 @@ class ScalarBaselineTransfer:
     def at_relative_phase(self, relative_phase_rad: float) -> ScalarBaselineTransfer:
         """Return ``B_lm(alpha) = B_lm(0) exp(+i m alpha)``.
 
-        Section 4.1's ``T(alpha) = T(0) R3(alpha)`` makes this exact rather than
+        The ``T(alpha) = T(0) R3(alpha)`` makes this exact rather than
         approximate: the whole instrument is rigid in the terrestrial frame and
         the sky rotates by one parameter about the retained polar axis.
         """
@@ -239,7 +239,7 @@ def build_scalar_baseline_transfer(
     frequency_hz : float
         The channel frequency.
     lmax, mmax, quadrature_nside : int
-        Section 7.3's declared truncation dimensions.
+        The declared truncation dimensions.
     antenna_diameters_m : sequence of float
         The two antenna diameters, used only by the heterogeneous beam.
     correlation_labels : sequence of str
@@ -259,7 +259,7 @@ def build_scalar_baseline_transfer(
     labels = tuple(str(label) for label in correlation_labels)
     if len(labels) != N_CORRELATIONS:
         raise ValueError(
-            "an SCI-004 transfer cube has exactly four correlations; "
+            "an m-mode transfer cube has exactly four correlations; "
             "an omitted cross-hand is a rejection, not a supported subset"
         )
     resolved = (
@@ -267,7 +267,7 @@ def build_scalar_baseline_transfer(
     )
     directions, weights = quadrature_grid(quadrature_nside)
 
-    # Section 6: ``H`` is part of the transfer function, equality at the horizon
+    # ``H`` is part of the transfer function, equality at the horizon
     # is excluded, and the predicate is the one shared code object the direct
     # oracles invoke -- never a re-derivation of the same formula.
     horizon = strict_horizon_visible(directions[:, 2])
@@ -303,7 +303,7 @@ def build_scalar_baseline_transfer(
 
     # ``P^I`` is the Stokes-I coherency ``(1/2) I_2`` (CLAUDE-normative half
     # factor), and both Jones matrices are the scalar response times ``I_2`` in
-    # the M1 scalar subset, so only the two parallel hands respond.
+    # the scalar subset, so only the two parallel hands respond.
     coherency = np.zeros((N_CORRELATIONS, directions.shape[0]), dtype=np.complex128)
     scalar_product = 0.5 * responses[0] * np.conjugate(responses[1])
     coherency[0] = scalar_product
@@ -344,13 +344,13 @@ def build_scalar_baseline_transfer(
 
 
 # ---------------------------------------------------------------------------
-# Section 6 polarized baseline transfer
+# Polarized baseline transfer
 # ---------------------------------------------------------------------------
 
 
 #: Shaw's four ``(theta, phi)``-basis brightness component matrices.  ``P^V``
 #: carries the *opposite* matrix sign from RadioSim's ``P^V_RS`` in one unchanged
-#: ordered basis, which is exactly what Section 5.2's bridge reconciles: after
+#: ordered basis, which is exactly what the bridge reconciles: after
 #: ``D`` the physical IAU ``V`` field has the same sign.
 _SHAW_COMPONENTS: Final[dict[str, np.ndarray]] = {
     "I": 0.5 * np.array([[1.0, 0.0], [0.0, 1.0]], dtype=np.complex128),
@@ -374,7 +374,7 @@ def receptor_row_indices(correlation_labels: Sequence[str]) -> dict[str, int]:
     labels = tuple(str(label) for label in correlation_labels)
     if len(labels) != N_CORRELATIONS:
         raise ValueError(
-            "an SCI-004 correlation set has exactly four row-major labels; "
+            "an m-mode correlation set has exactly four row-major labels; "
             "an omitted cross-hand is a rejection, not a supported subset"
         )
     first, second = labels[0][0], labels[-1][0]
@@ -388,8 +388,8 @@ def receptor_row_indices(correlation_labels: Sequence[str]) -> dict[str, int]:
 def bridged_stokes_matrices() -> dict[str, np.ndarray]:
     r"""Return ``D P^X D`` -- Shaw's brightness matrices in the RadioSim basis.
 
-    Section 5.2's bridge is ``J_{\theta\phi} = J_{NE} D`` with
-    ``D = diag(-1, 1)``, so Section 6's reference-phase response
+    The bridge is ``J_{\theta\phi} = J_{NE} D`` with
+    ``D = diag(-1, 1)``, so the reference-phase response
 
     .. math::
 
@@ -426,7 +426,7 @@ def resolved_receptor_matrices(*, receptors: Any, instrument: Any) -> tuple[Any,
 
     The canonical chain is ``J_p = H_p ... C_p E_p P_p ...`` with ``P_p`` exactly
     the identity for the shipped ``fixed`` and unspecified mounts, so for the
-    accepted M2 scope an antenna's ``(North, East)`` Jones matrix is
+    supported scope an antenna's ``(North, East)`` Jones matrix is
     ``J_{p,NE} = M_p E_p(\hat n)`` with the **constant**
 
     .. math:: M_p = H_p C_p .
@@ -437,10 +437,10 @@ def resolved_receptor_matrices(*, receptors: Any, instrument: Any) -> tuple[Any,
     receptor, feed-rotation or output-basis change cannot mean one thing to the
     direct solver and another to the m-mode kernel.
 
-    Section 6 anchors these cells to the direct RIME's own basis: they are
+    These cells are anchored to the direct RIME's own basis: they are
     constant coefficients acting in the celestial tangent basis of each
     direction, which preserves the integrand's spin weight and keeps the
-    Section 7.3 spin-``+-2`` quadrature spectrally exact.  No tangent transport
+    spin-``+-2`` quadrature spectrally exact.  No tangent transport
     enters for this scope.
 
     Parameters
@@ -470,25 +470,25 @@ def receptor_component_matrices(
 ) -> dict[str, np.ndarray]:
     r"""Return ``M P^X M^H`` for the four Stokes components, ``M = C D``.
 
-    Section 5.2 puts the accepted SCI-006 receptor permutation **inside**
+    The east-X receptor permutation sits **inside**
     ``J_NE`` and bridges to Shaw's basis with ``J_thetaphi = J_NE D``; the
     receptor matrix ``C`` maps the IAU ``(North, East)`` sky basis to the
     resolved receptor pair.  Composing the two gives ``M = C D``, and the
     component matrices the transfer integrand needs are ``M P^X M^H``.
 
     These are **constant** matrices in the celestial tangent basis, which is the
-    basis the Section 5.3 spin expansions use, and Section 6 anchors that to the
-    accepted direct RIME: the coherency is built in the celestial North/East
+    basis the spin expansions use, and this is anchored to the
+    direct RIME: the coherency is built in the celestial North/East
     tangent basis, the direction-independent chain terms right-multiply it as
     constants there, and every mount-dependent tangent rotation belongs to the
     ``P`` term -- exactly the identity for the shipped ``fixed`` and unspecified
     mounts.  Constant coefficients on spin-weighted fields preserve the
-    integrand's spin weight, which is what keeps the Section 7.3 spin-``+-2``
+    integrand's spin weight, which is what keeps the spin-``+-2``
     quadrature spectrally exact.  Transporting a constant matrix into the
-    rotating local basis instead is the inadmissible object Section 6 rejects.
+    rotating local basis instead is the inadmissible object.
 
-    For the accepted east-X linear pair this reproduces SCI-006's ruling that
-    "positive IAU ``Q`` produces negative ``XX-YY`` for east X", and it is
+    For the east-X linear pair this reproduces the convention that positive IAU
+    ``Q`` produces negative ``XX-YY`` for east X, and it is
     derived here rather than tabulated so a receptor or bridge change cannot
     silently leave a hard-coded matrix behind.
 
@@ -503,7 +503,7 @@ def receptor_component_matrices(
 
     basis = basis_for_correlations(tuple(str(label) for label in correlation_labels))
     if basis == "linear_xy":
-        # SCI-006: ``P`` maps ``(North, East)`` to ``(X = east, Y = north)``.
+        # East-X: ``P`` maps ``(North, East)`` to ``(X = east, Y = north)``.
         receptor = np.array([[0.0, 1.0], [1.0, 0.0]], dtype=np.complex128)
     elif basis == "circular_rl":
         receptor = np.array(
@@ -558,7 +558,7 @@ class PolarizedBaselineTransfer:
     def at_relative_phase(self, relative_phase_rad: float) -> PolarizedBaselineTransfer:
         """Return ``B^X_lm(alpha) = B^X_lm(0) exp(+i m alpha)`` for every field.
 
-        Section 4.1's ``T(alpha) = T(0) R3(alpha)`` makes this exact rather than
+        The ``T(alpha) = T(0) R3(alpha)`` makes this exact rather than
         approximate for all four fields alike: the whole instrument is rigid in
         the terrestrial frame and the sky rotates by one parameter about the
         retained polar axis, which multiplies every signed-``m`` block by the
@@ -602,7 +602,7 @@ def build_polarized_baseline_transfer(
 ) -> PolarizedBaselineTransfer:
     r"""Build the full-Stokes transfer ``B^X_lm`` of one baseline.
 
-    Section 6 defines the reference-phase response from *the same* Jones and
+    The reference-phase response is built from *the same* Jones and
     fringe factors as the direct RIME and then expands it in **conjugate**
     harmonics on the transfer side:
 
@@ -618,17 +618,17 @@ def build_polarized_baseline_transfer(
 
     The horizon factor ``H = 1[alt > 0]`` is part of the transfer function, and
     it is applied through :func:`radiosim.core.mmode.frame.strict_horizon_visible`
-    -- the one shared code object Section 6 mandates the private direct oracles
-    invoke too, "never a re-derivation of the same formula".
+    -- the one shared code object the private direct oracles
+    invoke too, never a re-derivation of the same formula.
 
     The receptor cells are the constant celestial-tangent-basis matrices of
     :func:`receptor_component_matrices`; no tangent transport enters, per
-    Section 6's direct-RIME anchoring for the identity-``P`` scope.
+    the direct-RIME anchoring for the identity-``P`` scope.
 
     Parameters
     ----------
     horizon_free : bool
-        Section 7.3's tier-1a ablation.  When true, **every** horizon truncation
+        The tier-1a ablation.  When true, **every** horizon truncation
         is removed and the beam is sampled at its exact even continuation
         ``abs(alt)`` -- an aperture pattern depends on the zenith angle through
         the even ``sin(theta) = cos(alt)`` -- while the fringe, entire in the
@@ -643,7 +643,7 @@ def build_polarized_baseline_transfer(
     labels = tuple(str(label) for label in correlation_labels)
     if len(labels) != N_CORRELATIONS:
         raise ValueError(
-            "an SCI-004 transfer cube has exactly four correlations; "
+            "an m-mode transfer cube has exactly four correlations; "
             "an omitted cross-hand is a rejection, not a supported subset"
         )
     resolved = (
@@ -653,7 +653,7 @@ def build_polarized_baseline_transfer(
     )
     directions, weights = quadrature_grid(quadrature_nside)
 
-    # Section 6: ``H`` is part of the transfer function and the predicate is the
+    # ``H`` is part of the transfer function and the predicate is the
     # one shared code object the direct oracles invoke.
     horizon = strict_horizon_visible(directions[:, 2])
     horizon_weight = (
@@ -678,7 +678,7 @@ def build_polarized_baseline_transfer(
     diameters = tuple(float(value) for value in antenna_diameters_m)
     if len(diameters) != 2:
         raise ValueError("a baseline has exactly two antenna diameters")
-    # Section 7.3: the tier-1a ablation samples the beam on ``abs(alt)``, its
+    # The tier-1a ablation samples the beam on ``abs(alt)``, its
     # unique smooth even continuation, rather than on the true direction.
     beam_directions = directions
     if horizon_free:

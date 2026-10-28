@@ -1,7 +1,6 @@
-"""Tier 7I beam physics: per-antenna pointing offsets and Ruze efficiency.
+"""Beam physics: per-antenna pointing offsets and Ruze efficiency.
 
-Owns invariant **I19** of ``Tier7JonesSciencePlan.md`` Section 27, in the form
-Section 19.2's two 7I corrections fix it:
+The invariants are:
 
 - a pointing offset of exactly zero is bit-identical to no offset, down to the
   ``assignment_fingerprint`` and ``scientific_sha256``, because an inert
@@ -14,7 +13,7 @@ Section 19.2's two 7I corrections fix it:
   sharing that ``sigma`` is scaled by exactly ``eta_s`` -- which is why the
   factor applied to the *voltage* beam is ``sqrt(eta_s)``.
 
-Every reference value is written out in the test body (Section 29.1): the
+Every reference value is written out in the test body: the
 closed forms are evaluated here from ``math`` and ``scipy.special``, never by
 calling the implementation under test.
 """
@@ -522,7 +521,7 @@ def test_ruze_rule_of_thumb_holds_at_the_shortest_usable_wavelength() -> None:
 def test_ruze_scales_the_voltage_beam_by_the_square_root_of_the_efficiency(
     tmp_path: Path,
 ) -> None:
-    """Section 19.2's corrected convention, asserted directly on ``E``."""
+    """The pointing-offset convention, asserted directly on ``E``."""
     sigma_m = 0.02
     frequency = 250e6
     wavelength = _C_M_PER_S / frequency

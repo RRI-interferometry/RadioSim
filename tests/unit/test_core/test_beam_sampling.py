@@ -1,4 +1,4 @@
-"""Tier 3H.1 canonical selected-baseline beam sampling tests."""
+"""Canonical selected-baseline beam sampling tests."""
 
 from __future__ import annotations
 

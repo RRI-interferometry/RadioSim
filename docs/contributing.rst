@@ -93,10 +93,10 @@ Testing
   terms, and the CLI driven to an on-disk artifact. These gate.
 - ``tests/characterization/`` - golden fingerprint and current-behavior pins,
   one module per tier. These gate.
-- ``tests/performance/`` - benchmark-record honesty checks, marked
+- ``tests/performance/`` - benchmark checks, marked
   ``performance`` and ``slow``; run them with ``pixi run bench``. These never
   gate.
-- ``tests/crossvalidation/`` - the ``pyuvsim`` comparison, marked ``crossval``
+- ``tests/crossvalidation/`` - an optional ``pyuvsim`` comparison, marked ``crossval``
   and ``slow``, and runnable only in the optional ``crossval`` environment.
   This never gates.
 - ``tests/fixtures/`` and ``tests/support/`` are shared helper packages, not

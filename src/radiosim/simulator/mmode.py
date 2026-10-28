@@ -1,29 +1,25 @@
-"""The SCI-004 m-mode forward simulator (phase M2, full Stokes).
+"""The m-mode forward simulator (full Stokes).
 
-``docs/development/sci004_mmode_design.md`` Section 1 adopts one bounded science
-driver: a HERA-like, fixed-zenith drift-scan survey requiring repeated
-full-sidereal visibility evaluation, with direct-RIME agreement on small
+The bounded science driver is a HERA-like, fixed-zenith drift-scan survey
+requiring repeated full-sidereal visibility evaluation, with direct-RIME agreement on small
 polarized skies and controlled spherical-harmonic truncation error.  The
 production name is ``execution.simulator: mmode``, and it is a **second complete
 forward model**, not a Jones term, a point-source optimization, a map maker, or a
 new name for the existing direct sum.
 
-Capability truth is phase-local (Section 9).  ``supports_polarization`` is
-explicitly overridden -- "a new simulator registry entry may not inherit the
-base class's permissive default" -- and accepted phase M2 flipped it to
-``True``, which Section 9 licenses only "after point, HEALPix and hybrid
-full-Stokes direct oracles pass".  ``supports_gpu`` stays ``False`` because no
-independently accepted end-to-end accelerator record exists for this solver;
-NumPy is the scientific reference and the recorded execution policy is
-``host_harmonics_backend_native_dense_v1``, which is explicitly *not* an
-accelerator claim (register row ``PERF-001`` governs every performance
-statement).  A polarized capability is not a speed claim.
+``supports_polarization`` is explicitly overridden, because a new simulator
+registry entry may not inherit the base class's permissive default; it is
+``True`` because the point, HEALPix and hybrid full-Stokes direct oracles pass.
+``supports_gpu`` stays ``False`` because no end-to-end accelerator run of this
+solver has been measured; NumPy is the scientific reference and the recorded
+execution policy is ``host_harmonics_backend_native_dense_v1``, which is
+explicitly *not* an accelerator claim.  A polarized capability is not a speed
+claim.
 
-Both flags are plain class attributes rather than properties.  Section 9 makes
-the Tier 7 characterization file the authoritative record of two facts stated
-together -- ``MModeSimulator.supports_polarization`` beside the unchanged
-``RIMESimulator.supports_polarization is True`` -- and that assertion reads them
-from the classes themselves, including the own-attribute check that proves the
+Both flags are plain class attributes rather than properties, so that
+``MModeSimulator.supports_polarization`` beside the unchanged
+``RIMESimulator.supports_polarization is True`` can be read from the classes
+themselves, including the own-attribute check that proves the
 override is declared rather than inherited.
 """
 
@@ -59,14 +55,14 @@ __all__ = [
     "MModeSimulator",
 ]
 
-#: Section 8's exact ``mmode_m1_scalar_only`` code and message.
+#: The exact ``mmode_m1_scalar_only`` code and message.
 MMODE_M1_SCALAR_ONLY_CODE: Final = "mmode_m1_scalar_only"
 MMODE_M1_SCALAR_ONLY_MESSAGE: Final = (
-    "MModeSimulator phase M1 accepts Stokes I only; non-zero Q, U, or V "
-    "requires accepted phase M2."
+    "The m-mode scalar solver accepts Stokes I only; non-zero Q, U, or V "
+    "requires full-Stokes support."
 )
 
-#: Section 8's exact ``mmode_point_morphology`` code and message.
+#: The exact ``mmode_point_morphology`` code and message.
 MMODE_POINT_MORPHOLOGY_CODE: Final = "mmode_point_morphology"
 MMODE_POINT_MORPHOLOGY_MESSAGE: Final = (
     "execution.simulator='mmode' does not yet support Gaussian point-source "
@@ -77,7 +73,7 @@ _POLARIZED_STOKES: Final[tuple[str, ...]] = ("Q", "U", "V")
 
 
 class MModeSimulator(VisibilitySimulator):
-    """The m-mode forward simulator, in the accepted full-Stokes M2 scope.
+    """The m-mode forward simulator, in its full-Stokes scope.
 
     Examples
     --------
@@ -87,15 +83,14 @@ class MModeSimulator(VisibilitySimulator):
     mmode True False
     """
 
-    #: Section 9: explicitly overridden, never inherited from the permissive
-    #: base default.  Accepted phase M2 flipped this to ``True`` after the
-    #: point, HEALPix and hybrid full-Stokes direct oracles passed; a polarized
-    #: capability is a statement about which sky the solver integrates and is
+    #: Explicitly overridden, never inherited from the permissive
+    #: base default.  It is ``True`` because the point, HEALPix and hybrid full-Stokes direct
+    #: oracles passed; a polarized capability is a statement about which sky the solver integrates and is
     #: never a speed or device claim.
     supports_polarization = True
 
-    #: Section 9: no independently accepted end-to-end accelerator record names
-    #: this solver, so the flag stays ``False`` (register row ``PERF-001``).
+    #: No end-to-end accelerator run of this solver has been measured, so the
+    #: flag stays ``False``.
     supports_gpu = False
 
     @property
@@ -107,12 +102,9 @@ class MModeSimulator(VisibilitySimulator):
     def description(self) -> str:
         """Human-readable description.
 
-        Section 9 makes this string strictly derivative of the one
-        authoritative capability pin: "accepted M2 updates that same prose --
-        including the m-mode strategy description the registry reports -- to
-        the polarized truth alongside the two licensed flips, because
-        capability truth is phase-local and a description contradicting the
-        flipped property would itself be the defect."
+        This string is strictly derivative of the capability flags: a
+        description contradicting ``supports_polarization`` would itself be a
+        defect.
         """
         return "m-mode full-sidereal harmonic forward model (full Stokes)"
 
@@ -123,7 +115,7 @@ class MModeSimulator(VisibilitySimulator):
 
     @property
     def transform_execution_policy(self) -> str:
-        """Return Section 9's recorded transform execution policy.
+        """Return the recorded transform execution policy.
 
         Astropy frame work, IERS mapping, beam sampling, HEALPix geometry and
         the harmonic transforms are host-side NumPy work for every backend;
@@ -133,7 +125,7 @@ class MModeSimulator(VisibilitySimulator):
         """
         return MMODE_EXECUTION_POLICY
 
-    # -- Section 8/9 typed payload rejections --------------------------------
+    # -- typed payload rejections --------------------------------
 
     def validate_scalar_sky_payload(self, stokes: Mapping[str, float] | Any) -> None:
         """Reject any sky carrying non-zero ``Q``, ``U`` or ``V``.
@@ -149,7 +141,7 @@ class MModeSimulator(VisibilitySimulator):
         Raises
         ------
         radiosim.io.config_resolution.UnsupportedConfigError
-            With issue ``mmode_m1_scalar_only`` and the exact Section 8 message.
+            With issue ``mmode_m1_scalar_only`` and the exact message.
         """
         from radiosim.io.config import ConfigIssue
         from radiosim.io.config_resolution import UnsupportedConfigError
@@ -181,14 +173,14 @@ class MModeSimulator(VisibilitySimulator):
     ) -> None:
         """Reject Gaussian point-source morphology.
 
-        Section 7.1 rejects it because a baseline-dependent envelope is not one
+        It is rejected because a baseline-dependent envelope is not one
         common sky field; adding analytic extended-source harmonics requires a
         design successor rather than a runtime approximation.
 
         Raises
         ------
         radiosim.io.config_resolution.UnsupportedConfigError
-            With issue ``mmode_point_morphology`` and the exact Section 8
+            With issue ``mmode_point_morphology`` and the exact
             message.
         """
         from radiosim.io.config import ConfigIssue
@@ -212,7 +204,7 @@ class MModeSimulator(VisibilitySimulator):
             ]
         )
 
-    # -- Section 9 memory estimate -------------------------------------------
+    # -- memory estimate -------------------------------------------
 
     def get_memory_estimate(  # type: ignore[override]
         self,
@@ -226,21 +218,21 @@ class MModeSimulator(VisibilitySimulator):
         n_antennas: int = 2,
         sidereal_samples: int | None = None,
     ) -> Any:
-        """Return Section 9's seven-component m-mode memory estimate.
+        """Return the seven-component m-mode memory estimate.
 
         The base ``VisibilitySimulator.get_memory_estimate`` reports a
-        direct-RIME shape keyed by ``output_bytes``/``working_bytes``; Section 9
-        requires the m-mode estimate to report seven named components
+        direct-RIME shape keyed by ``output_bytes``/``working_bytes``; the m-mode
+        estimate must report seven named components
         separately, together with the logical and scheduled dimensions and a
         one-block minimum, so inheriting the permissive base default would
-        misreport the scheduler entirely -- the same failure mode Section 9
-        already forbids for ``supports_polarization``.
+        misreport the scheduler entirely -- the same failure mode avoided for
+        ``supports_polarization``.
 
         Raises
         ------
         ValueError
             If ``working_memory_bytes`` is below the one-block minimum, which
-            Section 9 rejects "before allocation".
+            This is rejected before allocation.
         """
         from radiosim.core.mmode.solver import estimate_mmode_memory
 
@@ -255,7 +247,7 @@ class MModeSimulator(VisibilitySimulator):
             sidereal_samples=sidereal_samples,
         )
 
-    # -- Section 2 strategy boundary -----------------------------------------
+    # -- strategy boundary -----------------------------------------
 
     def calculate_visibilities(
         self,
@@ -272,7 +264,7 @@ class MModeSimulator(VisibilitySimulator):
     ) -> Any:
         """Reject the point-only interface.
 
-        Section 2 records that adding
+        Adding
         ``MModeSimulator.calculate_visibilities(SourceArrays, ...)`` to the
         registry would be false architecture, because HEALPix and hybrid runs
         would still bypass it.  The m-mode strategy consumes the whole
@@ -293,9 +285,9 @@ class MModeSimulator(VisibilitySimulator):
         grid drives the synthesis; the direct point and HEALPix production
         kernels are never called.
 
-        Section 4.2's ``FrameApplicabilityCertificate`` is computed in memory
+        The ``FrameApplicabilityCertificate`` is computed in memory
         first, before any harmonic work, with both censuses over the complete
-        direction ledger; Section 7.3's authoritative complete frozen-direct
+        direction ledger; the authoritative complete frozen-direct
         gate then runs before any result exists.
 
         Raises
@@ -304,7 +296,7 @@ class MModeSimulator(VisibilitySimulator):
             If either horizon census cannot be certified.
         radiosim.core.mmode.solver.MModeTruncationGateFailed
             If the every-run complete frozen-direct comparison exceeds its fixed
-            Section 7.3 limits.  Those limits are fixed SCI-004 bounds and are
+            limits.  Those limits are fixed bounds and are
             never widened to admit a run.
         """
         from radiosim.core.mmode.solver import solve_mmode

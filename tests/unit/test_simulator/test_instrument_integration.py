@@ -1,4 +1,4 @@
-"""End-to-end contracts for the Tier 2G authoritative instrument state."""
+"""End-to-end contracts for the authoritative instrument state."""
 
 from __future__ import annotations
 

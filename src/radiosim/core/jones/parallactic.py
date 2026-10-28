@@ -55,22 +55,19 @@ Mounts
 An **unspecified** mount (``None``) is the ``fixed`` case.  Every instrument
 source RadioSim reads except a pyuvdata dataset produces ``None`` -- a layout
 file has no mount column and the known-telescope registry supplies none -- so
-this is the choice invariant I1 rests on: the optional ``P`` contribution is
+the optional ``P`` contribution is
 exactly the identity for those current sources.  Any value outside the five
 listed mount types is rejected at resolution (R12) rather than silently treated
 as ``alt-az``.
 
 Chain position
 --------------
-Tier 7F moved ``P`` **sky-side** of ``C`` and ``E``
-(``Tier7JonesSciencePlan.md`` Section 12, defect D12).  For a circular receptor
-Tier 5 placed the rotation correlator-side, producing ``P C`` and applying a
-real 2x2 rotation to the ``(R, L)`` output pair.  The corrected sky-side
-placement produces ``C P``; since
+``P`` sits **sky-side** of ``C`` and ``E``.  For a circular receptor a
+correlator-side placement would produce ``P C`` and apply a real 2x2 rotation
+to the ``(R, L)`` output pair.  The sky-side placement produces ``C P``; since
 ``S R(alpha_p) = diag(e^{-i alpha_p}, e^{+i alpha_p}) S``, its circular effect
-is a pair of opposite phases.  SCI-006 makes the native linear matrix ``P`` rather than
-``I2``; the old ``P C`` placement is therefore wrong for both accepted native
-bases.
+is a pair of opposite phases.  The native linear matrix is ``P`` rather than
+``I2``; a ``P C`` placement is therefore wrong for both native bases.
 
 One latitude, not one per antenna
 ---------------------------------
@@ -124,7 +121,7 @@ __all__ = [
 ]
 
 #: ``mount_type`` -> ``(eta, nasmyth)``: the parallactic factor and the signed
-#: elevation term.  Section 20.7's table, as data, so the five rows exist in
+#: elevation term.  The table, as data, so the five rows exist in
 #: exactly one place.
 MOUNT_FACTORS: Final[Mapping[str, tuple[float, float]]] = MappingProxyType(
     {
@@ -198,7 +195,7 @@ def parallactic_angle(
 ) -> npt.NDArray[np.float64]:
     """Return the parallactic angle for each direction, in radians.
 
-    The closed form of Section 20.7, using the two-argument arctangent so the
+    The closed form, using the two-argument arctangent so the
     quadrant is correct over the whole sky.  Public because it is the quantity
     the invariant tests compare against an independent oracle, and because a
     caller that wants the angle without the matrix should not have to invert one.
@@ -230,7 +227,7 @@ def parallactic_angle(
 
 
 class ParallacticAngleJones(JonesTerm):
-    """Parallactic-angle rotation ``P`` (Section 20.7).
+    """Parallactic-angle rotation ``P``.
 
     Constructed only by
     :func:`~radiosim.core.jones_terms.resolve_jones_terms`, from a validated
@@ -238,7 +235,7 @@ class ParallacticAngleJones(JonesTerm):
     The block carries no parameter beyond ``enabled``, because the parallactic
     angle is fully determined by the instrument, the time grid and the
     directions; inventing one to make ``P`` look like the other terms would be
-    dishonest (Section 21.3).
+    dishonest.
 
     Parameters
     ----------
@@ -283,7 +280,7 @@ class ParallacticAngleJones(JonesTerm):
 
     @property
     def term_status(self) -> str:
-        """``"implemented"``: ``P`` carries the exact Section 20.7 mathematics."""
+        """``"implemented"``: ``P`` carries the exact mathematics."""
         return "implemented"
 
     @property
@@ -298,7 +295,7 @@ class ParallacticAngleJones(JonesTerm):
 
     @property
     def is_direction_dependent(self) -> bool:
-        """``True``: ``psi`` varies across the field (invariant I9)."""
+        """``True``: ``psi`` varies across the field."""
         return True
 
     @property
@@ -316,8 +313,7 @@ class ParallacticAngleJones(JonesTerm):
 
         A real rotation is diagonal only at angle zero.  Computed from the
         resolved mounts rather than hard-coded, because a hard-coded flag is a
-        claim nothing checks -- the vacuous-flag failure mode invariant I2
-        exists to prevent.  R7 makes the ``True`` case unreachable from a
+        claim nothing checks -- the vacuous-flag failure mode.  R7 makes the ``True`` case unreachable from a
         document.
         """
         return self.is_identity()
@@ -391,7 +387,7 @@ class ParallacticAngleJones(JonesTerm):
         """Return this antenna's ``(n_dir, 2, 2)`` rotations on the device.
 
         Direction-dependent, so the return is one matrix per direction and never
-        a single broadcast one (invariant I3).  Frequency-independent, so
+        a single broadcast one.  Frequency-independent, so
         ``frequency_hz`` and ``freq_idx`` are accepted and ignored; the time
         enters through the direction batch's hour angles rather than through
         ``time_mjd``, because the batch is what the solver already resolved at
@@ -399,8 +395,7 @@ class ParallacticAngleJones(JonesTerm):
         silently divergent copy of it.
 
         The trigonometry runs on the host over the batch's own ``float64``
-        arrays -- no array value is branched on and no device value is read back
-        (Section 17.2).
+        arrays -- no array value is branched on and no device value is read back.
         """
         angles = self.field_angles(antenna_idx, directions)
         cosine = np.cos(angles)

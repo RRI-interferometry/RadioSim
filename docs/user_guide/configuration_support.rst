@@ -204,7 +204,7 @@ with a ``parabolic`` or ``parabolic_squared`` taper profile. Gaussian, cosine
 and numerical illuminations, the rectangular and elliptical families, and every
 BeamFITS source are rejected with ``UnsupportedConfigError``.
 
-``beams.squint`` (SCI-005 Stage 2) samples the analytic beam at two oppositely
+``beams.squint`` samples the analytic beam at two oppositely
 displaced native-feed directions and composes them into a generally full ``E``
 following the exact Cotton/Uson arcsine law; see :ref:`stage2-beam-squint`. It
 is accepted only when the resolved beams mode is ``analytic`` — every
@@ -214,10 +214,10 @@ antenna-reference matching, because a measured BeamFITS pattern may already
 contain the physical feed displacement and the accepted scalar subset carries
 no metadata by which RadioSim could prove it does not.
 
-``beams.beam.normalization`` (SCI-005 Stage 3) selects which accepted subset of
-a BeamFITS file is read. The default ``peak`` is the accepted scalar subset,
+``beams.beam.normalization`` selects which subset of
+a BeamFITS file is read. The default ``peak`` is the scalar subset,
 whose evaluated response is one complex voltage on the diagonal of ``E``.
-``uvbeam_peak_common_v1`` is the accepted full-efield subset: the file's
+``uvbeam_peak_common_v1`` is the full-efield subset: the file's
 complete complex ``data_array`` is converted by the frozen constant matrix
 ``M = [[0, 1], [-1, 0]]`` into the chain's own sky tangent pair and factorized
 against the antenna's own resolved receptor, so ``E`` is a generally full 2x2

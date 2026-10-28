@@ -1,15 +1,14 @@
-r"""SCI-004 phase-M1 red oracles for the scalar spherical-harmonic surface.
+r"""Tests for the scalar spherical-harmonic surface of the m-mode solver.
 
-``docs/development/sci004_mmode_design.md`` Section 5.3 fixes the literal
-``radiosim.shaw-polarized-harmonics.v1``: right-handed spherical coordinates
-``(theta, phi)`` with colatitude ``theta in [0, pi]`` and ``phi`` increasing
-eastward, **orthonormal complex Condon-Shortley** harmonics satisfying
-``integral(sY_lm conj(sY_l'm')) = delta_ll' delta_mm'``, scalar expansions for
-``I`` and ``V``, and the scalar reality relation
+The literal ``radiosim.shaw-polarized-harmonics.v1`` fixes right-handed
+spherical coordinates ``(theta, phi)`` with colatitude ``theta in [0, pi]`` and
+``phi`` increasing eastward, **orthonormal complex Condon-Shortley** harmonics
+satisfying ``integral(sY_lm conj(sY_l'm')) = delta_ll' delta_mm'``, scalar
+expansions for ``I`` and ``V``, and the scalar reality relation
 ``a[l,-m] = (-1)**m conj(a[l,m])``.
 
-Phase M1 is scalar only, so this module binds the ``I`` half of that contract
-plus the packed representation Section 5.3 makes inseparable from it. The scalar
+This module covers the scalar ``I`` half of that contract plus the packed
+representation that is inseparable from it. The scalar
 packed block table has rows ``(m, l_start, l_stop, value_start, value_stop)``,
 is **signed-m-major** over the inclusive ascending range ``-mmax..mmax`` with
 ascending ``l`` inside each row, sets ``l_start = max(abs(m), abs(spin))`` and
@@ -18,17 +17,16 @@ beginning at zero, and has **no padding**: invalid ``(l, m, s)`` cells do not
 exist and cannot enter a digest. The table digest is
 ``D("radiosim.mmode-packed-block-table.v1", J(block_rows))``.
 
-Section 7.1's sky rules complete the family: a delta-function point sky uses
+The sky rules complete the family: a delta-function point sky uses
 *analytic* harmonics evaluated at the exact transported source direction rather
 than being silently rasterized; HEALPix maps are integrated with the pixel solid
 angle; RING and NEST inputs must yield identical coefficients after canonical
 ordering; and a hybrid model adds point and map coefficients in the fixed
 ``("point", "healpix")`` order before any ``B_lm a_lm`` product.
 
-Section 12.2's analytic complex128 residual limit is ``5e-12``. The Section 13.3
-owners are ``radiosim.core.mmode.harmonics`` and ``radiosim.core.mmode.sky``,
-neither of which exists at ``G1``; imports are function-local so each node
-yields its own Section 14.1 outcome.
+The analytic complex128 residual limit is ``5e-12``. The code under test is
+``radiosim.core.mmode.harmonics`` and ``radiosim.core.mmode.sky``; imports are
+function-local so each node reports its own outcome.
 """
 
 from __future__ import annotations
@@ -43,11 +41,11 @@ from typing import Any
 BLOCK_TABLE_DOMAIN = "radiosim.mmode-packed-block-table.v1"
 HARMONIC_CONVENTION = "radiosim.shaw-polarized-harmonics.v1"
 
-#: Section 5.3's science field order and its spin labels.
+#: Science field order and its spin labels.
 FIELD_ORDER: tuple[str, ...] = ("I", "+2", "-2", "V")
 SPIN_ORDER: tuple[int, ...] = (0, 2, -2, 0)
 
-#: Section 5.3's exact scalar block-row field order.
+#: Exact scalar block-row field order.
 SCALAR_BLOCK_FIELDS: tuple[str, ...] = (
     "m",
     "l_start",
@@ -56,157 +54,12 @@ SCALAR_BLOCK_FIELDS: tuple[str, ...] = (
     "value_stop",
 )
 
-#: Section 12.2's analytic complex128 residual limit.
+#: Analytic complex128 residual limit.
 ANALYTIC_RESIDUAL_LIMIT = 5e-12
 
 LMAX = 6
 MMAX = 4
 NSIDE = 8
-
-_MODE_FIXTURE = f"""\
-harmonic_convention: {HARMONIC_CONVENTION}
-lmax: {LMAX}
-mmax: {MMAX}
-modes:
-  - [2, 1]
-  - [3, -2]
-  - [4, 0]
-colatitude_rad: 0.7
-longitude_rad: 1.9
-""".encode()
-
-_POINT_FIXTURE = f"""\
-harmonic_convention: {HARMONIC_CONVENTION}
-lmax: {LMAX}
-mmax: {MMAX}
-point_sources:
-  - ra_deg: 45.0
-    dec_deg: -30.0
-    flux_jy: 2.5
-""".encode()
-
-_MAP_FIXTURE = f"""\
-harmonic_convention: {HARMONIC_CONVENTION}
-lmax: {LMAX}
-mmax: {MMAX}
-nside: {NSIDE}
-constant_kelvin: 1.0
-""".encode()
-
-_HYBRID_FIXTURE = f"""\
-harmonic_convention: {HARMONIC_CONVENTION}
-lmax: {LMAX}
-mmax: {MMAX}
-nside: {NSIDE}
-component_order: ["point", "healpix"]
-point_sources:
-  - ra_deg: 45.0
-    dec_deg: -30.0
-    flux_jy: 2.5
-constant_kelvin: 1.0
-""".encode()
-
-_PACKED_FIXTURE = f"""\
-harmonic_convention: {HARMONIC_CONVENTION}
-lmax: {LMAX}
-mmax: {MMAX}
-field_order: ["I", "+2", "-2", "V"]
-spin_order: [0, 2, -2, 0]
-""".encode()
-
-_YLM_ORACLE = (
-    "tests/unit/test_core/test_sci004_scalar_harmonics.py::"
-    "test_the_condon_shortley_oracle_closes_against_scipy_in_the_test_body"
-)
-_PACKED_ORACLE = (
-    "tests/unit/test_core/test_sci004_scalar_harmonics.py::"
-    "test_the_scalar_packed_layout_is_reconstructed_in_the_test_body"
-)
-
-
-def _case(
-    case_id: str,
-    requirement_id: str,
-    function: str,
-    fixture: bytes,
-    *,
-    excluded_by: str,
-) -> dict[str, Any]:
-    return {
-        "case_id": case_id,
-        "requirement_id": requirement_id,
-        "test_nodeid": (
-            f"tests/unit/test_core/test_sci004_scalar_harmonics.py::{function}"
-        ),
-        "expected_failure_kind": "import",
-        "expected_failure_pattern": (
-            r"ModuleNotFoundError: No module named 'radiosim\.core\.mmode'"
-        ),
-        "fixture_defect_excluded_by": excluded_by,
-        "fixture_bytes": fixture,
-    }
-
-
-SCI004_RED_CASES: tuple[dict[str, Any], ...] = (
-    _case(
-        "m1.harmonics.single-mode",
-        "sci004.section-5.3.orthonormal-condon-shortley-ylm",
-        "test_single_orthonormal_condon_shortley_modes_match_the_closed_form",
-        _MODE_FIXTURE,
-        excluded_by=_YLM_ORACLE,
-    ),
-    _case(
-        "m1.harmonics.scalar-reality",
-        "sci004.section-5.3.scalar-reality-relation",
-        "test_the_scalar_reality_relation_holds_for_a_real_field",
-        _MODE_FIXTURE,
-        excluded_by=_YLM_ORACLE,
-    ),
-    _case(
-        "m1.harmonics.point-delta",
-        "sci004.section-7.1.analytic-point-delta-coefficients",
-        "test_an_analytic_point_delta_has_the_closed_form_coefficients",
-        _POINT_FIXTURE,
-        excluded_by=_YLM_ORACLE,
-    ),
-    _case(
-        "m1.harmonics.constant-map",
-        "sci004.section-7.1.healpix-pixel-measure-coefficients",
-        "test_a_constant_healpix_map_carries_the_exact_pixel_measure",
-        _MAP_FIXTURE,
-        excluded_by=_YLM_ORACLE,
-    ),
-    _case(
-        "m1.harmonics.ring-nest-equality",
-        "sci004.section-7.1.ring-nest-canonical-equality",
-        "test_ring_and_nest_inputs_give_identical_coefficients",
-        _MAP_FIXTURE,
-        excluded_by=_YLM_ORACLE,
-    ),
-    _case(
-        "m1.harmonics.hybrid-additivity",
-        "sci004.section-7.1.point-plus-map-additivity",
-        "test_point_and_map_coefficients_add_in_the_fixed_component_order",
-        _HYBRID_FIXTURE,
-        excluded_by=_YLM_ORACLE,
-    ),
-    _case(
-        "m1.harmonics.packed-block-table",
-        "sci004.section-5.3.signed-m-major-unpadded-packed-table",
-        "test_the_scalar_packed_block_table_is_signed_m_major_and_unpadded",
-        _PACKED_FIXTURE,
-        excluded_by=_PACKED_ORACLE,
-    ),
-    _case(
-        "m1.harmonics.block-table-digest",
-        "sci004.section-14.0.packed-block-table-domain",
-        "test_the_block_table_digest_uses_its_exact_domain",
-        _PACKED_FIXTURE,
-        excluded_by=_PACKED_ORACLE,
-    ),
-)
-
-SCI004_RED_GREEN_CONTROLS: tuple[str, ...] = (_YLM_ORACLE, _PACKED_ORACLE)
 
 
 # --- independent oracles, evaluated in the test body --------------------------
@@ -218,7 +71,7 @@ def _condon_shortley_ylm(
     """The orthonormal complex Condon-Shortley ``Y_lm``, summed here directly.
 
     Written out rather than delegated so the closed form the design names is
-    visible in the test body; the green control cross-checks it against SciPy.
+    visible in the test body; the control cross-checks it against SciPy.
     """
     absolute = abs(order)
     normalization = math.sqrt(
@@ -258,7 +111,7 @@ def _associated_legendre(degree: int, order: int, argument: float) -> float:
 
 
 def _scalar_block_rows(lmax: int, mmax: int) -> list[dict[str, int]]:
-    """Section 5.3's scalar packed table: signed-m-major, ascending ``l``."""
+    """Scalar packed table: signed-m-major, ascending ``l``."""
     rows: list[dict[str, int]] = []
     cursor = 0
     for order in range(-mmax, mmax + 1):
@@ -279,20 +132,20 @@ def _scalar_block_rows(lmax: int, mmax: int) -> list[dict[str, int]]:
 
 
 def _canonical_json(value: Any) -> bytes:
-    """Section 14's canonical JSON: sorted keys, tight separators, ASCII, no LF."""
+    """Canonical JSON: sorted keys, tight separators, ASCII, no LF."""
     return json.dumps(
         value, sort_keys=True, separators=(",", ":"), ensure_ascii=True
     ).encode("utf-8")
 
 
 def _domain_digest(domain: str, payload: bytes) -> str:
-    """Section 14.0's ``D(d, p) = SHA256(d || NUL || U64(len(p)) || p)``."""
+    """``D(d, p) = SHA256(d || NUL || U64(len(p)) || p)``."""
     return hashlib.sha256(
         domain.encode("ascii") + b"\x00" + struct.pack(">Q", len(payload)) + payload
     ).hexdigest()
 
 
-# --- green controls -----------------------------------------------------------
+# --- controls -----------------------------------------------------------
 
 
 def test_the_condon_shortley_oracle_closes_against_scipy_in_the_test_body() -> None:
@@ -300,7 +153,7 @@ def test_the_condon_shortley_oracle_closes_against_scipy_in_the_test_body() -> N
 
     SciPy's ``sph_harm_y(n, m, theta, phi)`` is an independent implementation of
     exactly that convention, so agreeing with it proves the oracle -- and hence
-    every red node that cites it -- is not itself defective.
+    every test that cites it -- is not itself defective.
     """
     from scipy.special import sph_harm_y
 
@@ -320,7 +173,7 @@ def test_the_condon_shortley_oracle_closes_against_scipy_in_the_test_body() -> N
 
 
 def test_the_scalar_packed_layout_is_reconstructed_in_the_test_body() -> None:
-    """Section 5.3's packed invariants, proved on the oracle table.
+    """Packed invariants, proved on the oracle table.
 
     Contiguity, ascending signed ``m``, ``l_start = abs(m)``, ``l_stop = lmax+1``
     and the complete absence of padding are what make the block table and the
@@ -352,11 +205,11 @@ def test_the_scalar_packed_layout_is_reconstructed_in_the_test_body() -> None:
     assert _domain_digest(BLOCK_TABLE_DOMAIN, _canonical_json(padded)) != digest
 
 
-# --- Section 5.3 / 7.1 / 12.2 family 3 red oracles ----------------------------
+# --- harmonic and sky tests ----------------------------
 
 
 def test_single_orthonormal_condon_shortley_modes_match_the_closed_form() -> None:
-    """Section 5.3: individual ``Y_lm`` values, not a library default."""
+    """Individual ``Y_lm`` values, not a library default."""
     from radiosim.core.mmode.harmonics import scalar_ylm
 
     for degree, order in ((2, 1), (3, -2), (4, 0)):
@@ -366,7 +219,7 @@ def test_single_orthonormal_condon_shortley_modes_match_the_closed_form() -> Non
 
 
 def test_the_scalar_reality_relation_holds_for_a_real_field() -> None:
-    """Section 5.3: ``a[l,-m] = (-1)**m conj(a[l,m])`` for a real sky."""
+    """``a[l,-m] = (-1)**m conj(a[l,m])`` for a real sky."""
     from radiosim.core.mmode.harmonics import (
         scalar_coefficient,
         scalar_transform_reference,
@@ -386,7 +239,7 @@ def test_the_scalar_reality_relation_holds_for_a_real_field() -> None:
 
 
 def test_an_analytic_point_delta_has_the_closed_form_coefficients() -> None:
-    """Section 7.1: a point sky is analytic, never silently rasterized."""
+    """A point sky is analytic, never silently rasterized."""
     from radiosim.core.mmode.harmonics import scalar_coefficient
     from radiosim.core.mmode.sky import point_scalar_coefficients
 
@@ -410,7 +263,7 @@ def test_an_analytic_point_delta_has_the_closed_form_coefficients() -> None:
 
 
 def test_a_constant_healpix_map_carries_the_exact_pixel_measure() -> None:
-    """Section 7.1 (as corrected): the map's coefficients are the pixel
+    """The map's coefficients are the pixel
     measure ``sum_pix(s_pix * Omega_pix * conj(Y_lm(n_pix)))`` — the same
     object the private direct oracle sums — so a constant map's ``l>0``
     coefficients carry the pixel-quadrature residue rather than being zero.
@@ -459,7 +312,7 @@ def test_a_constant_healpix_map_carries_the_exact_pixel_measure() -> None:
 
 
 def test_ring_and_nest_inputs_give_identical_coefficients() -> None:
-    """Section 7.1: RING and NEST must agree after canonical ordering."""
+    """RING and NEST must agree after canonical ordering."""
     import healpy as hp
     import numpy as np
 
@@ -483,7 +336,7 @@ def test_ring_and_nest_inputs_give_identical_coefficients() -> None:
 
 
 def test_point_and_map_coefficients_add_in_the_fixed_component_order() -> None:
-    """Section 7.1: one summed sky field, not two independent m-mode solvers."""
+    """One summed sky field, not two independent m-mode solvers."""
     import numpy as np
 
     from radiosim.core.mmode.sky import (
@@ -516,7 +369,7 @@ def test_point_and_map_coefficients_add_in_the_fixed_component_order() -> None:
 
 
 def test_the_scalar_packed_block_table_is_signed_m_major_and_unpadded() -> None:
-    """Section 5.3: the M1 scalar packed table, exactly as the design prints it."""
+    """The scalar packed table is signed-m-major with no padding."""
     from radiosim.core.mmode.harmonics import scalar_packed_block_table
 
     table = scalar_packed_block_table(lmax=LMAX, mmax=MMAX)
@@ -530,7 +383,7 @@ def test_the_scalar_packed_block_table_is_signed_m_major_and_unpadded() -> None:
 
 
 def test_the_block_table_digest_uses_its_exact_domain() -> None:
-    """Section 14.0: ``D("radiosim.mmode-packed-block-table.v1", J(block_rows))``."""
+    """``D("radiosim.mmode-packed-block-table.v1", J(block_rows))``."""
     from radiosim.core.mmode.harmonics import scalar_packed_block_table
 
     table = scalar_packed_block_table(lmax=LMAX, mmax=MMAX)

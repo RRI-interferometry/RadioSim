@@ -452,18 +452,16 @@ def build_beam_variant(
 
 
 # ==============================================================================
-# SCI-005 Stage 3: full efield UVBeam fixtures
+# Full efield UVBeam fixtures
 # ==============================================================================
 #
-# ``docs/development/sci005_beam_physics_plan.md`` Sections 5.1.1 and 5.2.1
-# freeze a second accepted subset of the same ``beam_type == "efield"`` files:
-# ``normalization: uvbeam_peak_common_v1``. Its files carry a *generally full*
+# A second accepted subset of the same ``beam_type == "efield"`` files is
+# selected by ``normalization: uvbeam_peak_common_v1``. Its files carry a *generally full*
 # complex ``data_array`` rather than the equal-diagonal cross-hand-free scalar
 # science the accepted ``peak`` subset requires, and their unit peak is taken
 # over the complete stored grid rather than the visible rows alone.
 #
-# Two analytic sciences are provided, matching the two oracles Section 5.6
-# names.
+# Two analytic sciences are provided, each with an independent oracle.
 #
 # * :func:`crossed_ideal_dipole_components` is the classical crossed pair of
 #   infinitesimal dipoles. Its stored components are **bit-identical** to
@@ -471,8 +469,7 @@ def build_beam_variant(
 #   independent published implementation of the same model, so the sign and
 #   row-order content of the fixture is not RadioSim's own opinion. It is real
 #   valued, which is what makes it the sign oracle.
-# * :func:`quadrupolar_native_jones` is the phenomenological cross-polar model
-#   ``docs/development/beam_physics_scope.md`` states:
+# * :func:`quadrupolar_native_jones` is a phenomenological cross-polar model:
 #   ``epsilon(theta) = epsilon_0 (theta / theta_ref)**2`` with
 #   ``cross = epsilon(theta) sin(2 phi)``, assembled as
 #   ``[[co, cross], [-cross, co]]`` so the two feed rows carry opposite parity
@@ -481,24 +478,23 @@ def build_beam_variant(
 #   conversion is observable, while leaving the zenith row single valued.
 #
 # Both sciences reach exactly ``1.0`` as their full-stored-grid maximum on the
-# canonical grids, so no fixture ever calls ``UVBeam.peak_normalize`` -- Section
-# 5.1.1: "a producer may run the official operation before writing, but the
-# simulator accepts or rejects the committed bytes as authored".
+# canonical grids, so no fixture ever calls ``UVBeam.peak_normalize``: a producer
+# may run the official operation before writing, but the simulator accepts or
+# rejects the committed bytes as authored.
 
 
 class EfieldScienceVariant(str, Enum):
-    """Analytic full-efield sciences available to Stage-3 fixtures."""
+    """Analytic full-efield sciences available to the full-efield fixtures."""
 
     CROSSED_IDEAL_DIPOLE = "crossed_ideal_dipole"
     QUADRUPOLAR = "quadrupolar"
 
 
 class UnsupportedEfieldVariant(str, Enum):
-    """Rejection probes for the Section 5.1.1 ordered load contract.
+    """Rejection probes for the ordered full-efield load contract.
 
-    Every member is spelled exactly as the ``probe_kind`` literal Section 8.1's
-    ``efield_file_contracts`` array freezes for it, so an evidence row and the
-    fixture that produced it carry one name.
+    Every member is spelled exactly as the ``probe_kind`` literal it exercises,
+    so a recorded row and the fixture that produced it carry one name.
     """
 
     POWER_BEAM = "power_beam"
@@ -534,12 +530,9 @@ QUADRUPOLAR_THETA_REF_RAD = np.pi / 2.0
 QUADRUPOLAR_ROW_PHASE_SLOPE: tuple[float, float] = (0.37, 0.48)
 
 
-#: Stored bases that pyuvdata 3.2.1 itself tolerates and that corrected
-#: Section 5.1.1 item 10 nevertheless rejects, because they are not *exactly*
-#: the native identity. The memo names the first two by hand -- "including one
-#: pyuvdata itself would tolerate, such as ``0.5*I`` or a negative
-#: off-diagonal" -- and the third is the fixture the retired
-#: ``basis_vector_degenerate`` probe already shipped.
+#: Stored bases that pyuvdata 3.2.1 itself tolerates and that the loader
+#: nevertheless rejects, because they are not *exactly* the native identity:
+#: ``0.5*I``, a negative off-diagonal, a rank-one matrix, and an anti-diagonal.
 NON_IDENTITY_STORED_BASES: dict[str, tuple[tuple[float, float], ...]] = {
     "half_identity": ((0.5, 0.0), (0.0, 0.5)),
     "negative_off_diagonal": ((0.9553, -0.2955), (-0.2955, 0.9553)),
@@ -551,8 +544,8 @@ NON_IDENTITY_STORED_BASES: dict[str, tuple[tuple[float, float], ...]] = {
 def canonical_full_sphere_zenith_angle_grid() -> NDArray[np.float64]:
     """Return a nine-sample grid from the zenith through the nadir.
 
-    Section 5.1.1 item 12: "Below-horizon samples, when stored, participate in
-    this maximum." A file that stores them is the only way to exhibit the
+    Below-horizon samples, when stored, participate in the peak maximum. A
+    file that stores them is the only way to exhibit the
     difference between the accepted full-stored-grid predicate and the
     ``peak`` subset's visible-row one.
     """
@@ -567,11 +560,10 @@ def native_identity_basis_vector_array(
 ) -> NDArray[np.floating[Any]]:
     """Return the exact native identity ``basis_vector_array`` of one grid.
 
-    Corrected Section 5.1.1 item 10 requires entries ``[0, 0]`` and ``[1, 1]``
-    to be exactly ``1.0`` and ``[0, 1]`` and ``[1, 0]`` exactly ``0.0``, and
-    accepts either real floating stored width, "because the identity values
-    ``1.0`` and ``0.0`` are exactly representable and round-trip bit-exactly
-    in each".
+    The loader requires entries ``[0, 0]`` and ``[1, 1]`` to be exactly
+    ``1.0`` and ``[0, 1]`` and ``[1, 0]`` exactly ``0.0``, and accepts either
+    real floating stored width, because the identity values ``1.0`` and
+    ``0.0`` are exactly representable and round-trip bit-exactly in each.
     """
     normalized = np.dtype(dtype)
     if normalized.kind != "f":
@@ -612,10 +604,10 @@ def constant_basis_vector_array(
 class ForgedInterpolationBasisUVBeam(UVBeam):
     """A UVBeam whose interpolation returns a non-identity basis.
 
-    Corrected Section 5.2.1 requires the evaluator to *verify* the returned
-    basis rather than compose it, and rules that a returned array which is not
-    the identity "means the pinned dependency contract has changed beneath
-    RadioSim. It is therefore an **internal failure**, not a file rejection".
+    The evaluator must *verify* the returned basis rather than compose it, and
+    a returned array which is not the identity means the pinned dependency
+    contract has changed beneath RadioSim. That is an **internal failure**, not
+    a file rejection.
     No committed file can express that state, because pyuvdata builds the
     returned array from ``numpy.ones`` and ``numpy.zeros`` itself, so the only
     honest probe is a dependency object that violates the pinned return
@@ -639,9 +631,8 @@ class ForgedInterpolationBasisUVBeam(UVBeam):
         return result
 
 
-#: The finer samplings of the *same smooth beam* that corrected Section 5.2.1's
-#: header records the shipped first-difference predicate as wrongly rejecting,
-#: as ``(Naxes1, Naxes2)`` pairs.
+#: Finer samplings of the *same smooth beam*, which a first-difference
+#: predicate would wrongly reject, as ``(Naxes1, Naxes2)`` pairs.
 FINER_EFIELD_GRIDS: tuple[tuple[int, int], ...] = ((32, 17), (180, 91))
 
 
@@ -652,7 +643,7 @@ def efield_grid_axes(
 
     The azimuth axis stays endpoint-excluded and zero-origin and the
     zenith-angle axis still reaches exactly the horizon, so only the sampling
-    density changes: every accepted grid predicate of Section 5.1.1 item 9 is
+    density changes: every accepted grid predicate is
     satisfied at every density.
     """
     if azimuth_count < 4 or zenith_count < 2:
@@ -666,9 +657,8 @@ def efield_grid_axes(
 
 #: The sawtooth amplitude of :func:`build_seam_discontinuous_efield_uvbeam`.
 #: Large enough that the seam second difference clears eight times the interior
-#: maximum on the sampling below, which corrected Section 5.2.1 requires of a
-#: detectable jump: "the predicate is deliberately not claimed to detect a seam
-#: jump smaller than the row's own local curvature scale".
+#: maximum on the sampling below; the predicate is deliberately not claimed to
+#: detect a seam jump smaller than the row's own local curvature scale.
 SEAM_DISCONTINUITY_AMPLITUDE = 3.0
 
 
@@ -686,10 +676,10 @@ def build_seam_discontinuous_efield_uvbeam(
     science on every zenith-angle row **except the first**. The ramp is linear,
     so interior second differences stay of the smooth row's own order while the
     seam second difference gains the whole jump; leaving the ``za = 0`` row
-    untouched keeps Section 5.2.1's zenith predicate satisfied, so the file
+    untouched keeps the zenith predicate satisfied, so the file
     fails the wrap-continuity predicate and that predicate alone.
 
-    That exclusion matters: the superseded fixture perturbed the last azimuth
+    That exclusion matters: an earlier fixture perturbed the last azimuth
     column of *every* row, which broke the zenith row too. Because the zenith
     predicate is evaluated first and raises the same
     ``UnsupportedBeamCoordinateError``, the probe passed while never exercising
@@ -764,14 +754,12 @@ def quadrupolar_native_jones(
 ) -> NDArray[np.complex128]:
     """Return the quadrupolar ``J_native[feed, tangent_component]``.
 
-    ``docs/development/beam_physics_scope.md``: "The Y feed's cross-polar
-    response has the opposite parity to the X feed's, so the assembled Jones
-    matrix is ``[[co, cross], [-cross, co]]``", with
-    ``cross_pol = epsilon(theta) sin(2 phi)`` "vanishing on the principal
-    planes (``phi = 0, pi/2``) and peaking at ``phi = pi/4``".
+    The Y feed's cross-polar response has the opposite parity to the X feed's,
+    so the assembled Jones matrix is ``[[co, cross], [-cross, co]]``, with
+    ``cross_pol = epsilon(theta) sin(2 phi)`` vanishing on the principal
+    planes (``phi = 0, pi/2``) and peaking at ``phi = pi/4``.
 
-    The tangent components are the Ludwig-3 co-polar and cross-polar pair of
-    the design's Section 5.2, whose ``theta -> 0`` limit at ``phi = 0`` is
+    The tangent components are the Ludwig-3 co-polar and cross-polar pair, whose ``theta -> 0`` limit at ``phi = 0`` is
     ``(North, East)``.
     """
     azimuth = np.asarray(azimuth_uv_rad, dtype=np.float64)
@@ -895,7 +883,7 @@ def build_efield_uvbeam(
 ) -> UVBeam:
     """Build one independently owned full-efield ``az_za`` UVBeam.
 
-    ``feed_angle_rad`` defaults to the exact pair Section 5.1.1 item 6 requires
+    ``feed_angle_rad`` defaults to the exact pair required
     of a receptor with static feed rotation ``chi``: ``(pi/2 + chi, chi)`` for a
     linear ``("x", "y")`` pair and ``(chi, chi)`` for a circular ``("r", "l")``
     one.
@@ -1081,8 +1069,7 @@ def build_efield_variant(
     """Build one deliberately non-accepted full-efield UVBeam state.
 
     ``DEPENDENCY_VALID_UNSUPPORTED`` states pass
-    ``UVBeam.check(check_extra=True, run_check_acceptability=True)`` -- Section
-    5.1.1 item 1 -- and are rejected by RadioSim's own ordered contract.
+    ``UVBeam.check(check_extra=True, run_check_acceptability=True)`` and are rejected by RadioSim's own ordered contract.
     ``DEPENDENCY_INVALID`` states are refused by pyuvdata itself, so RadioSim
     reaches them only through its accepted dependency-failure classification.
     """
@@ -1122,7 +1109,7 @@ def build_efield_variant(
             ),
         )
     if variant is UnsupportedEfieldVariant.DERIVED_ORIENTATION:
-        # Exactly one full turn on each feed: Section 5.1.1 item 6 compares
+        # Exactly one full turn on each feed: the loader compares
         # modulo 2*pi and passes, while pyuvdata 3.2.1's
         # ``get_x_orientation_from_feeds`` is not modular and returns ``None``
         # here against the resolved receptor's ``"east"``.
@@ -1303,28 +1290,25 @@ class CountingBeamFITSLoader:
 
 
 # ==============================================================================
-# SCI-005 Stage-3 output-format workloads
+# Full-efield output-format workloads
 # ==============================================================================
 #
-# ``docs/development/sci005_beam_physics_plan.md`` Section 5.4 requires "a
-# non-scalar efield round-trip/equivalence case in both linear and circular
-# output bases" from every writer, and rules that "both bases are exercised on
-# the same underlying efield fixture so that the pair isolates ``H`` and nothing
-# else".  The five writer test modules therefore share one runner rather than
-# each growing a private copy of it, so that a row of the retained ten-row
-# ``output_cases`` matrix differs from its partner in exactly one authored
-# value.
+# Every writer needs a non-scalar efield round-trip/equivalence case in both
+# linear and circular output bases, with both bases exercised on the same
+# underlying efield fixture so that the pair isolates ``H`` and nothing else.
+# The writer test modules therefore share one runner rather than each growing a
+# private copy of it, so that a row of the ``output_cases`` matrix differs from
+# its partner in exactly one authored value.
 #
-# Section 7.5 keeps every production output module unwritable at Stage 3, so
-# these helpers exist to *observe* what the accepted writers already emit.
+# These helpers exist to *observe* what the writers already emit.
 
-#: Section 5.1.1's one authored ``normalization`` literal for the subset.
+#: The one authored ``normalization`` literal for the subset.
 FULL_EFIELD_NORMALIZATION = "uvbeam_peak_common_v1"
 
 #: The accepted-subset version literal that subset records in provenance.
 FULL_EFIELD_SUBSET_VERSION = "sci005-stage3-full-efield-v1"
 
-#: The three derived convention literals Section 8.1 freezes beside it.
+#: The derived convention literals recorded beside it.
 FULL_EFIELD_BASIS_CONVERSION_CONVENTION = "uvbeam_theta_phi_chain_tangent_v1"
 FULL_EFIELD_FACTORIZATION_CONVENTION = "receptor_conjugated_native_efield_v1"
 
@@ -1454,7 +1438,7 @@ def run_scalar_beamfits_workload(
     output_basis: str = "linear",
     source_count: int = 2,
 ) -> BeamFITSWorkload:
-    """Run the accepted scalar ``peak`` workload Stage 3 must not move."""
+    """Run the accepted scalar ``peak`` workload that full-efield support must not change."""
     root = Path(directory)
     root.mkdir(parents=True, exist_ok=True)
     written = write_scalar_efield_beamfits(root / "scalar-transport")
@@ -1473,8 +1457,8 @@ def run_scalar_beamfits_workload(
 def efield_file_provenance(result: Any) -> dict[str, Any]:
     """Return the single beam handler's file provenance from one result.
 
-    Section 5.4's in-memory predicate is a statement about the beam snapshot the
-    accepted generic writer already produces, so every output test reads it
+    The in-memory predicate is a statement about the beam snapshot the
+    generic writer already produces, so every output test reads it
     through this one accessor rather than re-deriving the snapshot shape.
     """
     snapshot = result.beam_state.to_snapshot()

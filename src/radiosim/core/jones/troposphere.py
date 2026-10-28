@@ -10,7 +10,7 @@ scalars times the identity::
     a_opacity(s) = exp( -tau_0 / (2 sin el) )
 
 so ``T`` commutes with every other term.  That is stated *and* tested rather
-than assumed (invariant I2).
+than assumed.
 
 The factor of two in the opacity exponent
 -----------------------------------------
@@ -42,8 +42,7 @@ antenna's height above sea level in kilometres -- both of which the resolved
 instrument already carries.  ``ZWD``, the zenith wet delay, is configured
 directly and has **no** model: every credible wet model needs humidity and
 temperature profiles RadioSim does not have, and inventing one would be a
-configuration surface with nothing behind it
-(``Tier7JonesSciencePlan.md`` Section 4).
+configuration surface with nothing behind it.
 
 Mapping functions
 -----------------
@@ -56,13 +55,13 @@ rather than allowed to produce an unbounded delay (R13).
 
 RadioSim models the zenith opacity as one configured number per run: a
 frequency-dependent ``tau_0(nu)`` would need an atmospheric absorption model,
-which is the same data ingestion Section 4 excludes.  The number is applied at
+which is an atmospheric data ingestion that is out of scope.  The number is applied at
 every channel, and the docstring says so rather than the field pretending
 otherwise.
 
 Delay and opacity are one term with two sub-blocks, not two classes: the model
-is a field, not a subclass (Section 9.1).  Stochastic turbulent screens are out
-of scope (Section 4).
+is a field, not a subclass.  Stochastic turbulent screens are out
+of scope.
 
 References
 ----------
@@ -119,8 +118,8 @@ __all__ = [
 #: equal to the canonical one in this module's tests.
 SPEED_OF_LIGHT_M_PER_S: Final[float] = 299_792_458.0
 
-#: The two mapping-function names the schema accepts, in the order Section 20.9
-#: names them.
+#: The two mapping-function names the schema accepts, in the documented
+#: order.
 MAPPING_FUNCTIONS: Final[tuple[str, ...]] = ("simple", "niell")
 
 #: The tabular latitudes of Niell (1996) Tables 3 and 4, in degrees.
@@ -398,7 +397,7 @@ def _per_row_table(field: str, values: Any, rows: int) -> npt.NDArray[np.float64
 
 
 class TroposphereJones(JonesTerm):
-    """Tropospheric delay and opacity ``T`` (Section 20.9).
+    """Tropospheric delay and opacity ``T``.
 
     Constructed only by
     :func:`~radiosim.core.jones_terms.resolve_jones_terms`, from a validated
@@ -494,7 +493,7 @@ class TroposphereJones(JonesTerm):
 
     @property
     def term_status(self) -> str:
-        """``"implemented"``: ``T`` carries the exact Section 20.9 mathematics."""
+        """``"implemented"``: ``T`` carries the exact mathematics."""
         return "implemented"
 
     @property
@@ -539,8 +538,7 @@ class TroposphereJones(JonesTerm):
         The delay is a phase slope in frequency; the opacity, as RadioSim models
         it, is one number for the whole band.  A ``T`` configured with opacity
         only really is achromatic, so claiming chromaticity for it would be a
-        false ``True`` -- the vacuous-flag failure mode invariant I2 exists to
-        prevent.
+        false ``True`` -- the vacuous-flag failure mode.
         """
         return self._has_delay
 
@@ -560,14 +558,13 @@ class TroposphereJones(JonesTerm):
         return True
 
     def is_scalar(self) -> bool:
-        """``True`` always: both factors multiply the identity (Section 20.9)."""
+        """``True`` always: both factors multiply the identity."""
         return True
 
     def is_unitary(self) -> bool:
         """``True`` only with the opacity disabled.
 
-        This is the flag that separates ``T`` from every other propagation term
-        in Tier 7: an absorbing atmosphere removes power, so ``T T^H = |a|^2 I2``
+        This is the flag that separates ``T`` from every other propagation term: an absorbing atmosphere removes power, so ``T T^H = |a|^2 I2``
         with ``|a| < 1``, and a term that claimed unitarity here would be
         claiming the sky is brighter than the correlator sees.
         """
@@ -668,7 +665,7 @@ class TroposphereJones(JonesTerm):
 
         One factor of two, stated once: ``tau_0`` is a power opacity and this is
         a voltage Jones matrix, so a baseline of two identical antennas is scaled
-        by ``exp(-tau_0 / sin el)`` in visibility amplitude (invariant I10).
+        by ``exp(-tau_0 / sin el)`` in visibility amplitude.
         """
         if not self._has_opacity:
             return np.ones(directions.n_dir, dtype=np.float64)
@@ -699,14 +696,14 @@ class TroposphereJones(JonesTerm):
     ) -> Any:
         """Return this antenna's ``(n_dir, 2, 2)`` tropospheric matrices.
 
-        Direction-dependent, so the return is one matrix per direction
-        (invariant I3).  ``time_mjd`` is read here and not only through the
+        Direction-dependent, so the return is one matrix per direction.
+        ``time_mjd`` is read here and not only through the
         direction batch, because the Niell hydrostatic coefficients carry a
         seasonal term and the day of year is not recoverable from a set of
         elevations.
 
         All arithmetic runs on the host over ``float64`` arrays; no array value
-        is branched on and no device value is read back (Section 17.2).
+        is branched on and no device value is read back.
         """
         self.reject_low_elevation(directions)
         delay = self.delay_s(antenna_idx, directions, time_mjd)

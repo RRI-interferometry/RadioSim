@@ -1,4 +1,4 @@
-"""Tier 2C immutable canonical instrument-model contract tests."""
+"""Immutable canonical instrument-model contract tests."""
 
 from __future__ import annotations
 

@@ -150,7 +150,7 @@ def test_measurement_set_round_trip_and_raw_storage(
 
 
 # ---------------------------------------------------------------------------
-# Tier 5F: the Measurement Set carries the resolved basis (Sections 14.2, 22)
+# The Measurement Set carries the resolved basis
 # ---------------------------------------------------------------------------
 
 
@@ -270,7 +270,7 @@ def test_measurement_set_history_records_the_resolved_basis(tmp_path: Path) -> N
 
 
 def test_measurement_set_reader_maps_both_casacore_stokes_ranges() -> None:
-    """Section 14.3: the casacore enumeration covers both accepted bases."""
+    """The casacore enumeration covers both accepted bases."""
     assert measurement_set._CASA_TO_AIPS == {
         5: -1,
         6: -3,
@@ -919,7 +919,7 @@ def test_measurement_set_unsupported_platform_precedes_dependency_import(
 def test_measurement_set_history_names_every_solved_component(
     tmp_path: Path,
 ) -> None:
-    """Tier 6G, plan Section 19 / row H10: MS HISTORY records the components."""
+    """MS HISTORY records the solved components."""
     result = build_standard_result(
         tmp_path,
         sky_representation="hybrid",
@@ -941,23 +941,21 @@ def test_measurement_set_history_names_every_solved_component(
 
 
 # ==============================================================================
-# SCI-005 Stage 3: the Measurement Set half of the frozen output matrix
+# The Measurement Set half of the full-efield output matrix
 # ==============================================================================
 #
-# ``docs/development/sci005_beam_physics_plan.md`` Section 5.4 gives ``uvfits``
-# and ``measurement_set`` one shared predicate: both "serialize the four
-# already-corrupted correlation products in the result's declared output basis",
-# every per-correlation round-trip difference lies within "that writer's
-# **existing accepted** output tolerance, which is not widened", the antenna
-# feed metadata "equals the resolved ``ResolvedReceptorSet`` values rather than
-# any file row label", and "the existing HISTORY provenance carries
-# ``source_scientific_sha256``".  "Neither format is claimed to preserve a
-# reusable efield beam model, and no invented standard table is added."
+# ``uvfits`` and ``measurement_set`` share one predicate: both serialize the
+# four already-corrupted correlation products in the result's declared output
+# basis, every per-correlation round-trip difference lies within that writer's
+# existing output tolerance (which is not widened), the antenna feed metadata
+# equals the resolved ``ResolvedReceptorSet`` values rather than any file row
+# label, and the existing HISTORY provenance carries
+# ``source_scientific_sha256``.  Neither format is claimed to preserve a
+# reusable efield beam model, and no invented standard table is added.
 #
-# The tolerance below is this module's own accepted round-trip pair; the writer
-# stores ``complex64`` for every input dtype, which is why it is the looser of
-# the two format tolerances.  Section 7.5 makes ``io/measurement_set.py``
-# unwritable at Stage 3.
+# The tolerance below is this module's own round-trip pair; the writer stores
+# ``complex64`` for every input dtype, which is why it is the looser of the two
+# format tolerances.
 
 _STAGE3_MS_RTOL = 5e-6
 _STAGE3_MS_ATOL = 1e-7
@@ -985,7 +983,7 @@ def test_measurement_set_serializes_a_full_efield_run_in_the_declared_basis(
     tmp_path: Path,
     authored_basis: str,
 ) -> None:
-    """Section 5.4's ``measurement_set`` predicate, on both output bases.
+    """The ``measurement_set`` predicate, on both output bases.
 
     ``efield_measurement_set_linear_xy`` and
     ``efield_measurement_set_circular_rl``.  The beam transport labels its own
@@ -1057,7 +1055,7 @@ def test_a_scalar_peak_measurement_set_keeps_its_zero_cross_hands(
 ) -> None:
     """The disabled half of the same evidence.
 
-    Section 5.1.1 "changes no byte of the accepted ``peak`` path": the scalar
+    The accepted ``peak`` path is unchanged: the scalar
     ``E = e I2`` still produces exactly zero in both cross-hand products, which
     is precisely the property the full-efield subset above breaks.
     """
@@ -1078,66 +1076,19 @@ def test_a_scalar_peak_measurement_set_keeps_its_zero_cross_hands(
 
 
 # ==============================================================================
-# SCI-004 phase M3: Section 10's Measurement Set contract for an m-mode result
+# The Measurement Set contract for an m-mode result
 # ==============================================================================
 #
-# ``docs/development/sci004_mmode_design.md`` Section 10 binds MS to the same
-# sentence as UVFITS: the canonical zenith phase centre, east-X/circular feed
-# metadata, four correlation products, UTC coordinates, and "history lines
-# naming the m-mode/frame/harmonic conventions", with a reader round trip that
-# "must reconstruct and authenticate the m-mode solver snapshot".
-
-_PHASE3_MS_GREEN_CONTROL = (
-    "tests/unit/test_io/test_measurement_set.py::"
-    "test_measurement_set_round_trip_and_raw_storage[complex128]"
-)
-
-_PHASE3_MS_PATTERN = r"has no attribute 'components'"
-
-
-def _phase3_ms_case(
-    case_id: str,
-    requirement_id: str,
-    function: str,
-) -> dict[str, object]:
-    from tests.unit.test_io.test_standard_visibility import MMODE_FIXTURE_BYTES
-
-    return {
-        "case_id": case_id,
-        "requirement_id": requirement_id,
-        "test_nodeid": f"tests/unit/test_io/test_measurement_set.py::{function}",
-        "expected_failure_kind": "missing-symbol",
-        "expected_failure_pattern": _PHASE3_MS_PATTERN,
-        "fixture_defect_excluded_by": _PHASE3_MS_GREEN_CONTROL,
-        "fixture_bytes": MMODE_FIXTURE_BYTES,
-    }
-
-
-SCI004_PHASE3_RED_CASES: tuple[dict[str, object], ...] = (
-    _phase3_ms_case(
-        "m3.ms.mmode-round-trip",
-        "sci004.section-10.ms-round-trips-an-mmode-result",
-        "test_an_mmode_result_round_trips_through_a_measurement_set",
-    ),
-    _phase3_ms_case(
-        "m3.ms.history-names-the-mmode-conventions",
-        "sci004.section-10.ms-history-names-the-mmode-conventions",
-        "test_the_published_measurement_set_history_names_the_mmode_conventions",
-    ),
-    _phase3_ms_case(
-        "m3.ms.synthesized-utc-grid",
-        "sci004.section-10.ms-carries-the-synthesized-utc-grid",
-        "test_the_published_measurement_set_carries_the_synthesized_utc_grid",
-    ),
-)
-
-SCI004_PHASE3_RED_GREEN_CONTROLS: tuple[str, ...] = (_PHASE3_MS_GREEN_CONTROL,)
+# MS is bound to the same contract as UVFITS: the canonical zenith phase centre,
+# east-X/circular feed metadata, four correlation products, UTC coordinates, and
+# history lines naming the m-mode/frame/harmonic conventions, with a reader
+# round trip that must reconstruct and authenticate the m-mode solver snapshot.
 
 
 def test_an_mmode_result_round_trips_through_a_measurement_set(
     tmp_path: Path,
 ) -> None:
-    """Section 10: four correlation products and the reconstructed m-mode arm."""
+    """Four correlation products and the reconstructed m-mode arm."""
     from radiosim.core.result import MMODE_SOLVER_SNAPSHOT_KEYS
     from tests.unit.test_io.test_standard_visibility import build_mmode_result
 
@@ -1166,7 +1117,7 @@ def test_an_mmode_result_round_trips_through_a_measurement_set(
 def test_the_published_measurement_set_history_names_the_mmode_conventions(
     tmp_path: Path,
 ) -> None:
-    """Section 10: "history lines naming the m-mode/frame/harmonic conventions"."""
+    """history lines naming the m-mode/frame/harmonic conventions."""
     from tests.unit.test_io.test_standard_visibility import (
         MMODE_HISTORY_CONVENTIONS,
         build_mmode_result,
@@ -1192,7 +1143,7 @@ def test_the_published_measurement_set_history_names_the_mmode_conventions(
 def test_the_published_measurement_set_carries_the_synthesized_utc_grid(
     tmp_path: Path,
 ) -> None:
-    """Section 10: every path writes the same synthesized centres and widths."""
+    """Every path writes the same synthesized centres and widths."""
     from tests.unit.test_io.test_standard_visibility import build_mmode_result
 
     result = build_mmode_result(tmp_path)

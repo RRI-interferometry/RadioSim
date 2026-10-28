@@ -55,7 +55,7 @@ _COLUMN_NAME = re.compile(r"[A-Z][A-Z0-9_]*\Z")
 
 # The casacore ``Stokes`` enumeration runs in the same row-major correlation
 # order as ``CORRELATION_LABELS``, starting at 5 for a circular basis and 9 for a
-# linear one (Section 14.3): RR=5, RL=6, LR=7, LL=8, XX=9, XY=10, YX=11, YY=12.
+# linear one: RR=5, RL=6, LR=7, LL=8, XX=9, XY=10, YX=11, YY=12.
 # RadioSim never writes ``CORR_TYPE`` itself -- pyuvdata derives it -- so this
 # map exists only to translate a read axis back onto the shared AIPS table.
 _CASA_STOKES_FIRST: Final[Mapping[PolarizationBasis, int]] = MappingProxyType(

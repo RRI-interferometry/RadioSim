@@ -11,10 +11,9 @@ Current Implementations
     - Full polarization support
     - Array work routed through the selected NumPy/JAX/Dask backend, one
       compiled kernel under JAX, and no measured accelerator run:
-      ``RIMESimulator.supports_gpu`` is ``False`` and every measured JAX run is
-      slower than NumPy (records: ``output/benchmarks/reference/``,
-      register row ``PERF-001``)
-- **mmode**: m-mode full-sidereal harmonic forward model, SCI-004
+      ``RIMESimulator.supports_gpu`` is ``False`` and JAX on CPU has not been
+      measured to be faster than NumPy
+- **mmode**: m-mode full-sidereal harmonic forward model
     - A second *complete* forward model, not an optimization of the direct sum
     - Full Stokes: ``supports_polarization`` is ``True``, and a payload with
       non-zero ``Q``, ``U`` or ``V`` takes the polarized execution path
@@ -97,8 +96,7 @@ from radiosim.simulator.mmode import MModeSimulator
 from radiosim.simulator.rime import RIMESimulator
 
 # Registry of available simulators
-# Maps simulator name -> simulator class.  ``docs/development/
-# sci004_mmode_design.md`` Section 2 keeps one standing invariant exact:
+# Maps simulator name -> simulator class.  One standing invariant holds:
 # ``accepted values of execution.simulator == simulator registry keys``.  A new
 # algorithm therefore arrives as a registry entry the single selector already
 # honours, never as a second unread configuration field.
@@ -124,7 +122,7 @@ def get_simulator(name: str = "rime") -> VisibilitySimulator:
     name : str, optional
         Simulator name. The accepted values are exactly the keys of the
         registry, which holds ``"rime"`` -- direct RIME summation, and the
-        default -- and ``"mmode"``, the SCI-004 m-mode full-sidereal harmonic
+        default -- and ``"mmode"``, the m-mode full-sidereal harmonic
         forward model. Any other name raises ``ValueError`` naming the
         registered set, so this docstring cannot drift into advertising a
         solver that is not registered.

@@ -1,4 +1,4 @@
-"""Tier 1C immutable resolved-runtime and provenance tests."""
+"""Immutable resolved-runtime and provenance tests."""
 
 from __future__ import annotations
 

@@ -42,7 +42,7 @@ PROJECTION_TRANSFORMATION: Final = "astropy-zenith-icrs+pyuvdata-phase_to_time.v
 PROJECTION_HISTORY_PREFIX: Final = "RADIOSIM_PROJECTION_JSON="
 
 # The nominal pyuvdata feed orientation for each output basis, written uniformly
-# for every antenna (Section 14.4).  These reproduce
+# for every antenna.  These reproduce
 # ``radiosim.core.receptor``'s zero-rotation ``feed_angle_rad``: an unrotated
 # linear pair is ``(pi/2, 0)`` -- identical to what pyuvdata derives from the
 # retired east x-orientation shorthand -- and an unrotated circular pair is
@@ -89,7 +89,7 @@ def _accepted_correlation_sets() -> str:
 def require_polarization_basis(correlations: object) -> PolarizationBasis:
     """Return the output basis named by one accepted correlation label tuple.
 
-    Standard formats accept exactly the two Section 14.2 correlation coordinate
+    Standard formats accept exactly the two canonical correlation coordinate
     sets, each only in its canonical row-major order.  A reordering is rejected:
     the correlation axis order is part of the contract.
 
@@ -128,7 +128,7 @@ def basis_for_file_codes(codes: object) -> PolarizationBasis:
 
     Both accepted code sets are matched as sets, because a Measurement Set
     stores the in-memory order in ``CORR_TYPE`` while UVFITS stores the
-    descending Section 14.2 order (Tier 5A, Q3).
+    descending order.
 
     Parameters
     ----------
@@ -163,7 +163,7 @@ def require_feed_polarization_coupling(
     """Require the receptor feeds and the polarization axis to name one basis.
 
     pyuvdata 3.2.1 does not cross-validate ``Telescope.feed_array`` against
-    ``UVData.polarization_array`` (Tier 5A, Q3), so RadioSim enforces the
+    ``UVData.polarization_array``, so RadioSim enforces the
     coupling itself: a reader that trusted mismatched metadata would
     misinterpret every visibility.  Inputs that carry no feed metadata at all
     are left to the format-specific readers.
@@ -229,7 +229,7 @@ def _json_tree(value: object) -> object:
     return value
 
 
-#: The registry key of Section 10's m-mode arm of the tagged solver union.
+#: The registry key of the m-mode arm of the tagged solver union.
 MMODE_SOLVER_KEY = "mmode"
 
 
@@ -252,16 +252,16 @@ def _encode_projection_record(
     *,
     ordered_solver: bool,
 ) -> str:
-    """Serialize the projection record, keeping the m-mode arm in Section 10 order.
+    """Serialize the projection record, keeping the m-mode arm in key order.
 
-    ``docs/development/sci004_mmode_design.md`` Section 10 requires the complete
-    tagged solver snapshot to survive the round trip, and its m-mode arm's key
-    set is ordered: ``core/result.py``'s ``MMODE_SOLVER_SNAPSHOT_KEYS`` is
-    "Section 10's exact m-mode snapshot key set, in order", and the HDF5 reader
+    The complete tagged solver snapshot must survive the round trip, and its
+    m-mode arm's key set is ordered: ``core/result.py``'s
+    ``MMODE_SOLVER_SNAPSHOT_KEYS`` is the exact m-mode snapshot key set, in
+    order, and the HDF5 reader
     rejects any other order outright.  Alphabetical serialization would destroy
     that, so the one subtree opts out while every other object is sorted exactly
     as before -- a ``rime`` record is therefore byte-identical to what this
-    function produced before the union existed, which Section 10 also requires.
+    function produced before the union existed.
     """
     normalized = {key: _sorted_tree(record[key]) for key in sorted(record)}
     if ordered_solver:
@@ -945,19 +945,17 @@ def _projection_history(
 ) -> tuple[tuple[str, ...], str]:
     input_dtype = result.visibilities.dtype.name
     lossy = format_name == "ms" and input_dtype == "complex128"
-    # Plan Section 19: neither format has a place for component provenance, and
+    # Neither format has a place for component provenance, and
     # a summed hybrid visibility is not reconstructible from the file, so the
     # component list is stated in plain HISTORY text as well as inside the
-    # projection record.  Both sequences are bounded by Section 8.3's two
-    # components and by the validated ``SolverResultProvenance``.
+    # projection record.  Both sequences are bounded by the two-component
+    # limit and by the validated ``SolverResultProvenance``.
     solver = result.solver
     components = ",".join(solver.components)
     element_counts = ",".join(str(count) for count in solver.component_element_counts)
-    # ``docs/development/sci004_mmode_design.md`` Section 10: UVFITS and MS keep
-    # "history lines naming the m-mode/frame/harmonic conventions".  They are
-    # plain lines rather than only fields of the projection record because that
-    # record already carried the snapshot before this phase, so reading the
-    # sentence as satisfied by it would make it say nothing.  A ``rime`` result
+    # UVFITS and MS keep history lines naming the m-mode/frame/harmonic
+    # conventions.  They are plain lines rather than only fields of the
+    # projection record so a reader of the history alone sees them.  A ``rime`` result
     # emits none of them, which is what keeps its serialization byte-identical.
     solver_convention_lines: tuple[str, ...] = ()
     if solver.solver == MMODE_SOLVER_KEY:

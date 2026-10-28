@@ -26,10 +26,10 @@ typecheck-update = "python tools/check_pyright_baseline.py --update"
 test = "python -m pytest -n auto"
 # Docstring doctests, scoped to the package and run as a separate invocation so
 # a bare `pixi run test` collects exactly what it collected before
-# (Tier8ReleasePlan.md Section 9 item 3). `-p no:cacheprovider` keeps the run
+# `-p no:cacheprovider` keeps the run
 # from writing a `.pytest_cache` next to the sources.
 doctest = "python -m pytest --doctest-modules src/radiosim -p no:cacheprovider"
-# Reproducible backend benchmarks (Tier6HybridRuntimePlan.md Sections 22, 23).
+# Reproducible backend benchmarks .
 # Never part of the gate: the performance tests are marked `performance` and
 # `slow`, so `pixi run test -- -m "not slow"` and CI exclude them. Records land
 # in `output/benchmarks/<UTC timestamp>-<host tag>.json`.
@@ -87,17 +87,17 @@ python = "3.11.*"
 python = "3.12.*"
 
 # CPU-only JAX, so the mandated NumPy/JAX backend-parity evidence is actually
-# measured rather than skipped (Tier6HybridRuntimePlan.md Sections 28, 32.8).
+# measured rather than skipped.
 # The `cpu*` build constraint is load-bearing: conda-forge also ships CUDA
 # `jaxlib` variants on the Linux subdirs, and RadioSim makes no accelerator
 # claim. This feature is carried by every standard CPU environment (default,
 # py312, and crossval) so parity runs in the standard compatibility gates. The
-# isolated PERF-001 `gpu` environment below deliberately omits it.
+# isolated `gpu` environment below deliberately omits it.
 [feature.jax-cpu.dependencies]
 jax = ">=0.10.2,<0.11"
 jaxlib = { version = ">=0.10.2,<0.11", build = "cpu*" }
 
-# PERF-001 P-e readiness only. The official CUDA 13 JAX stack is Linux-only
+# Readiness only. The official CUDA 13 JAX stack is Linux-only
 # and deliberately isolated from the CPU solve group; this environment does
 # not make, gate, or publish an accelerator claim.
 [feature.jax-gpu]
@@ -107,11 +107,9 @@ platforms = ["linux-64"]
 jax = { version = "==0.10.2", extras = ["cuda13"] }
 
 [feature.jax-gpu.tasks]
-gpu-preflight = "python tools/wp7_gpu_preflight.py"
-bench-gpu = { cmd = "python -m pytest tests/performance/ -m performance", depends-on = ["gpu-preflight"], env = { RADIOSIM_BENCHMARK_BACKENDS = "numpy,gpu", RADIOSIM_REQUIRE_ACCELERATOR = "gpu" } }
+bench-gpu = { cmd = "python -m pytest tests/performance/ -m performance", env = { RADIOSIM_BENCHMARK_BACKENDS = "numpy,gpu", RADIOSIM_REQUIRE_ACCELERATOR = "gpu" } }
 
-# Optional cross-implementation validation reference (Tier7JonesSciencePlan.md
-# Sections 29 and 41's question Q1). `pyuvsim` is a PyPI-only package -- it has
+# Optional cross-implementation reference. `pyuvsim` is a PyPI-only package -- it has
 # no conda-forge build (`api.anaconda.org/package/conda-forge/pyuvsim` is a 404),
 # so it is declared here rather than under `[dependencies]`. The version is
 # pinned to `1.4.0` because it is the newest release whose metadata is
@@ -119,7 +117,7 @@ bench-gpu = { cmd = "python -m pytest tests/performance/ -m performance", depend
 # `pyuvdata >=3.2.3`. The wheel is `pyuvsim-1.4.0-py3-none-any.whl`, pure
 # Python, so every platform resolves. This feature is carried by exactly one
 # environment, which no CI job builds and no gate runs: the comparison it
-# supports is Section 29's Tier-2 evidence, recorded and never gating.
+# supports is a non-gating comparison.
 [feature.crossval.pypi-dependencies]
 pyuvsim = "==1.4.0"
 

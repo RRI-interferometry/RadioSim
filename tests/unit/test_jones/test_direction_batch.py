@@ -1,10 +1,10 @@
-"""Tier 7B: the direction batch every Jones term is evaluated over.
+"""The direction batch every Jones term is evaluated over.
 
-``Tier7JonesSciencePlan.md`` Section 30 gives this module three jobs:
+This module has three jobs:
 construction, immutability, and frame consistency -- that the horizontal
 ``(alt, az)`` description and the equatorial ``(ra, dec, H)`` description in one
 batch really do describe the same directions, including quadrant, which is the
-whole reason the equatorial half exists (Section 13.2).
+whole reason the equatorial half exists.
 """
 
 from __future__ import annotations
@@ -130,7 +130,7 @@ def test_an_empty_batch_is_legal() -> None:
 
 
 def test_the_declared_field_set_is_the_designed_one() -> None:
-    """Section 13.2's nine fields, in order."""
+    """The nine fields, in order."""
     assert _batch().field_names == (
         "alt_rad",
         "az_rad",

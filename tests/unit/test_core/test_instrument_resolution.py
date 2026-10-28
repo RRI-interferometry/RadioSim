@@ -1,4 +1,4 @@
-"""Tier 2E metadata merge and complete-diameter resolution contract tests."""
+"""Metadata merge and complete-diameter resolution contract tests."""
 
 from __future__ import annotations
 

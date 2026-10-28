@@ -1,6 +1,6 @@
-"""Tier 7G: the ``T`` term's delay, mapping functions, opacity, and flags.
+"""The ``T`` term's delay, mapping functions, opacity, and flags.
 
-``Tier7JonesSciencePlan.md`` Section 20.9:
+The model is:
 
 .. code-block:: text
 
@@ -9,13 +9,12 @@
     tau_trop(s)  = ( ZHD m_h(el) + ZWD m_w(el) ) / c
     a_opacity(s) = exp( -tau_0 / (2 sin el) )
 
-Invariants asserted here: **I2** (declared flags verified numerically, with a
-witness for each declared ``False``), **I3** (the batched shape), **I4** (a
-positive delay is a negative phase), and **I10** (the opacity's power/voltage
-factor of two, on a baseline of two identical antennas), plus Section 20.9's own
-statements: ``T`` is scalar for every parameter combination, unitary exactly
+Asserted here: declared flags verified numerically, with a witness for each
+declared ``False``; the batched shape; a positive delay is a negative phase;
+and the opacity's power/voltage factor of two, on a baseline of two identical
+antennas.  Also the model's own statements: ``T`` is scalar for every parameter combination, unitary exactly
 when the opacity is disabled, exactly linear in frequency, and rejected below a
-configurable minimum elevation (R13).
+configurable minimum elevation.
 
 The three-way delay discrimination
 ----------------------------------
@@ -373,12 +372,12 @@ def test_an_unknown_component_is_rejected() -> None:
 
 
 # ---------------------------------------------------------------------------
-# The matrix: shape, scalarity, the delay, and its sign (I2, I3, I4)
+# The matrix: shape, scalarity, the delay, and its sign
 # ---------------------------------------------------------------------------
 
 
 def test_the_batch_has_one_matrix_per_direction() -> None:
-    """Invariant I3: ``T`` is direction-dependent through the elevation."""
+    """``T`` is direction-dependent through the elevation."""
     term = _term()
     block = _evaluate(term, _directions(np.linspace(15.0, 85.0, 6)))
 
@@ -391,7 +390,7 @@ def test_the_batch_has_one_matrix_per_direction() -> None:
 def test_t_is_scalar_for_every_swept_parameter(
     opacity: float | None, mapping_function: str
 ) -> None:
-    """Invariant I2: Section 20.9's "both factors are scalars times the identity".
+    """Both factors are scalars times the identity.
 
     Asserted exactly -- the off-diagonals are zero and the two diagonal entries
     are the same object -- rather than to a tolerance, because a scalar that is
@@ -427,7 +426,7 @@ def test_the_delay_is_the_transcribed_closed_form() -> None:
 
 
 def test_a_positive_delay_produces_a_negative_phase() -> None:
-    """Invariant I4, on ``T``: ``exp(-2 pi i nu tau)`` for a positive ``tau``."""
+    """On ``T``: ``exp(-2 pi i nu tau)`` for a positive ``tau``."""
     term = _term(hydrostatic_m=2.3, wet_m=0.1, zenith_opacity=None)
     directions = _directions(np.array([35.0]))
     frequency = 1.5e8
@@ -527,12 +526,12 @@ def test_the_three_delay_like_terms_are_distinguishable() -> None:
 
 
 # ---------------------------------------------------------------------------
-# The opacity: I10, and the unitarity flag it falsifies
+# The opacity, and the unitarity flag it falsifies
 # ---------------------------------------------------------------------------
 
 
 def test_the_opacity_is_a_voltage_factor_of_half_the_power_opacity() -> None:
-    """Invariant I10, on the terms themselves.
+    """The opacity factor, on the terms themselves.
 
     ``T`` is a voltage matrix and ``tau_0`` is defined on power, so each antenna
     contributes ``exp(-tau_0 / 2)`` at zenith and the visibility of a baseline of
@@ -565,7 +564,7 @@ def test_the_opacity_follows_the_airmass_towards_the_horizon() -> None:
 
 
 def test_t_is_unitary_exactly_when_the_opacity_is_disabled() -> None:
-    """Invariant I2 in both directions for the flag that separates ``T`` from ``Z``."""
+    """Both directions of the flag check for the flag that separates ``T`` from ``Z``."""
     directions = _directions(np.array([20.0, 70.0]))
 
     transparent = _term(zenith_opacity=None)
@@ -595,7 +594,7 @@ def test_the_frequency_dependence_flag_tracks_the_resolved_delay() -> None:
 
 
 def test_a_transparent_atmosphere_with_no_delay_is_the_identity() -> None:
-    """R7's condition, computed from the resolved numbers."""
+    """The identity condition, computed from the resolved numbers."""
     empty = _term(hydrostatic_m=0.0, wet_m=0.0, zenith_opacity=None)
     assert empty.is_identity() is True
     for matrix in _evaluate(empty, _directions(np.array([30.0, 70.0]))):
@@ -609,12 +608,12 @@ def test_a_transparent_atmosphere_with_no_delay_is_the_identity() -> None:
 
 
 # ---------------------------------------------------------------------------
-# R13, the low-elevation guard
+# The low-elevation guard
 # ---------------------------------------------------------------------------
 
 
 def test_a_direction_below_the_minimum_elevation_is_rejected_with_r13() -> None:
-    """R13's message, verbatim (Section 24).
+    """The low-elevation guard's message, verbatim.
 
     Both mapping functions grow without bound as ``el -> 0``.  RadioSim refuses
     rather than writing an unbounded delay into a visibility, and the message
@@ -688,7 +687,7 @@ def test_the_resolved_atmosphere_is_in_the_terms_own_record() -> None:
 
 
 # ---------------------------------------------------------------------------
-# I7 and I10 -- through the solver
+# Through the solver
 # ---------------------------------------------------------------------------
 
 
@@ -755,7 +754,7 @@ def _sloped_layout(tmp_path) -> dict:
 
 
 def test_a_configured_troposphere_changes_the_visibilities(tmp_path) -> None:
-    """I7, for ``T``: a real atmosphere is not the same run as none.
+    """A real atmosphere is not the same run as none.
 
     Both of ``T``'s halves are exercised, because they reach a visibility by
     different routes: the opacity attenuates each antenna's voltage and survives
@@ -803,7 +802,7 @@ def test_a_common_delay_cancels_on_a_flat_homogeneous_array(tmp_path) -> None:
     What breaks the symmetry in RadioSim's model is the antennas' own heights,
     through both the Saastamoinen formula and the Niell height correction.  A
     per-antenna *atmosphere* -- different pressures, or a turbulent screen --
-    is out of scope (Section 4).
+    is out of scope.
     """
     clean = _cube(tmp_path, None)
     delayed = _cube(tmp_path, _SOLVER_DELAY_ONLY)
@@ -826,7 +825,7 @@ def test_the_two_mapping_functions_are_different_runs(tmp_path) -> None:
 
 
 def test_the_opacity_scales_the_visibility_by_exp_minus_tau(tmp_path) -> None:
-    """Invariant I10, end to end, on a real baseline of two identical antennas.
+    """The opacity factor, end to end, on a real baseline of two identical antennas.
 
     With no delay configured ``T`` is a pure real attenuation, and the shipped
     fixture's two antennas are identical -- so every source's contribution is
@@ -862,14 +861,14 @@ def test_the_opacity_scales_the_visibility_by_exp_minus_tau(tmp_path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Section 29.1 Tier-1 evidence: the published coefficients, evaluated here
+# Independent published-coefficient check, evaluated here
 # ---------------------------------------------------------------------------
 
 
 def test_the_niell_functions_match_the_published_coefficients_at_five_elevations() -> (
     None
 ):
-    """Section 29.1's ``T`` row: ``m(el)`` at five elevations, from Table 3 and 4.
+    """The ``m(el)`` check: at five elevations, from Table 3 and 4.
 
     The reference is built in this test body from Niell (1996) Tables 3 and 4,
     transcribed here a second time, and from his eq. (4) and eq. (6)-(7) written

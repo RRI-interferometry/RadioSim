@@ -1,7 +1,7 @@
-"""The Tier 6D accumulation shape: block assembly, not per-cell ``set_at``.
+"""The accumulation shape: block assembly, not per-cell ``set_at``.
 
-``Tier6HybridRuntimePlan.md`` Section 13.3 replaces the ``O(T*B*F)`` per-cell
-``set_at`` accumulation (defect D11) with one block assembly per stage::
+The solvers replace an ``O(T*B*F)`` per-cell ``set_at`` accumulation with one
+block assembly per stage::
 
     for each time index t:
         host preprocessing (astropy, horizon mask, direction cosines)  # named
@@ -10,20 +10,17 @@
         assemble one (B, F, 2, 2) block for time t
     collect T time blocks -> one (T, B, F, 2, 2) cube in one operation
 
-This module holds test R2 of Section 27 ("the number of whole-cube assembly
-operations per solver call is 1, asserted through a counting backend wrapper")
-for both solvers, plus the exact call-count shape of the intermediate stages, so
-a regression to per-cell writes cannot pass silently.  Bit-identity of the
-numbers themselves (test R1 / invariant S8) is held by the Tier 6A fingerprints
-in ``tests/characterization/test_tier6_current_behavior.py``, which this slice
-leaves untouched.
+This module asserts that the number of whole-cube assembly operations per
+solver call is 1, through a counting backend wrapper, for both solvers, plus
+the exact call-count shape of the intermediate stages, so a regression to
+per-cell writes cannot pass silently.  Bit-identity of the numbers themselves
+is held by the characterization fingerprints.
 
-Section 13.3 axis-order note
-============================
+Axis-order note
+===============
 
-Section 13.3's sketch names the per-time block ``(F, B, 2, 2)`` while requiring
-that ``T`` such blocks collect into a ``(T, B, F, 2, 2)`` cube "in one
-operation".  Those two statements cannot both hold: no single ``stack`` of
+A per-time block of ``(F, B, 2, 2)`` cannot be collected into a
+``(T, B, F, 2, 2)`` cube "in one operation": no single ``stack`` of
 ``(F, B, 2, 2)`` blocks produces ``(T, B, F, 2, 2)`` -- it yields
 ``(T, F, B, 2, 2)``, which needs a further transpose and leaves the returned
 cube non-contiguous.  The implementation therefore assembles the per-time block
@@ -31,26 +28,23 @@ as ``(B, F, 2, 2)`` (``stack`` of the ``F`` baseline blocks on ``axis=1``), whic
 makes the final ``stack`` on ``axis=0`` produce the canonical
 ``(T, B, F, 2, 2)`` cube exactly, contiguously, and in one operation.  The
 binding properties -- one block per ``(t, f)``, one block per ``t``, one
-whole-cube assembly, and the canonical cube shape -- are all preserved; only the
-intermediate axis order differs from the sketch.  See the matching correction
-recorded in Section 13.3.
+whole-cube assembly, and the canonical cube shape -- are all preserved.
 
-Q3 evidence -- peak host memory across the restructure
-======================================================
+Peak host memory across the restructure
+=======================================
 
-Section 41's Q3 asks whether holding the per-time blocks before the single
-assembly changes peak memory materially, and requires a ``tracemalloc`` peak for
-the largest shipped configuration, before and after, in 6D's record.
+Holding the per-time blocks before the single assembly could in principle
+change peak memory materially.
 
-Measured 2026-07-30 on macOS 26.5.2, Apple M1 Max, 64 GB RAM, ``pixi``
+Measured on macOS, Apple M1 Max, 64 GB RAM, ``pixi``
 ``default``/py311 (Python 3.11.13, numpy 2.3.2, astropy 7.1.0), by running
 ``configs/config.yaml`` end to end under ``tracemalloc`` -- the largest shipped
 configuration, a ``(60, 15, 101, 2, 2)`` receptor cube, ``complex128``,
 5.548 MiB -- three times in each of two separate processes: one importing a
-detached worktree of the pre-restructure commit ``c5d79aa``, one importing this
-slice's tree, both reading the same ``configs/`` directory.  Run-to-run spread
-was below 0.005 MiB, and both trees produced the identical
-``scientific_sha256`` ``302deb27...``, which is 6A's py311 pin.
+detached worktree of the pre-restructure commit, one importing the
+restructured tree, both reading the same ``configs/`` directory.  Run-to-run
+spread was below 0.005 MiB, and both trees produced the identical
+``scientific_sha256``.
 
 =========================================  ==========  ==========  ==========
 Stage                                      before      after       delta
@@ -61,15 +55,14 @@ solver call, retained at return (MiB)      17.628      17.629      +0.001
 =========================================  ==========  ==========  ==========
 
 The whole-run peak *is* the solver call in both trees, so the two rows move
-together.  The transient the question predicted is real and is
-``+3.36 MiB`` -- less than one cube (5.548 MiB), because the blocks accumulate
-over the time loop rather than existing all at once alongside a pre-allocated
-cube, and only coexist with the assembled cube during the final ``stack``.
-Against a 94.4 MiB peak that is **+3.6%, and nowhere near a doubling**; nothing
-is retained after the call, because the blocks are freed as soon as the
-assembly returns.  Q3's conditional therefore does not fire: no per-backend
-assembly strategy is needed, and the single block-structured path is kept for
-every backend.
+together.  The transient is ``+3.36 MiB`` -- less than one cube (5.548 MiB),
+because the blocks accumulate over the time loop rather than existing all at
+once alongside a pre-allocated cube, and only coexist with the assembled cube
+during the final ``stack``.  Against a 94.4 MiB peak that is **+3.6%, and
+nowhere near a doubling**; nothing is retained after the call, because the
+blocks are freed as soon as the assembly returns.  No per-backend assembly
+strategy is needed, and the single block-structured path is kept for every
+backend.
 """
 
 from __future__ import annotations
@@ -186,16 +179,14 @@ def _healpix_model(*, polarized: bool) -> SkyModel:
 
 
 def _assert_block_assembly_shape(backend: _AssemblyCountingBackend, cube: Any) -> None:
-    """Assert the exact Section 13.3 assembly shape for one solver call.
+    """Assert the exact assembly shape for one solver call.
 
-    Narrowed by Tier 6H, deliberately and in exactly one respect. Tier 6D
-    assembled the per-(time, frequency) ``(B, 2, 2)`` block with
-    ``backend.stack`` over ``B`` separately computed ``(2, 2)`` matrices,
-    because the contraction ran one baseline at a time. Section 13.6's compiled
-    kernel is *baseline-batched*: it returns that whole ``(B, 2, 2)`` block from
-    one call, so there is no longer anything to assemble at that level. That is
-    strictly fewer assemblies, not more, and every binding property of
-    Section 13.3 is unchanged and still asserted below -- one ``(B, F, 2, 2)``
+    The per-(time, frequency) ``(B, 2, 2)`` block is not assembled with
+    ``backend.stack`` over ``B`` separately computed ``(2, 2)`` matrices: the
+    compiled contraction kernel is *baseline-batched* and returns that whole
+    ``(B, 2, 2)`` block from one call, so there is nothing to assemble at that
+    level.  Every binding property of the block assembly is still asserted
+    below -- one ``(B, F, 2, 2)``
     block per time, exactly one whole-cube assembly per call, and zero
     ``set_at`` calls.
 
@@ -208,10 +199,10 @@ def _assert_block_assembly_shape(backend: _AssemblyCountingBackend, cube: Any) -
     array = np.asarray(cube)
     n_times, n_baselines, n_freqs = array.shape[:3]
 
-    # R2: exactly one whole-cube assembly per solver call.
+    # Exactly one whole-cube assembly per solver call.
     assert backend.assemblies_of_rank(5) == [array.shape]
 
-    # No per-cell functional copies survive anywhere in the hot path (D11).
+    # No per-cell functional copies survive anywhere in the hot path.
     assert backend.set_at_calls == 0
 
     # The per-(time, frequency) block now comes straight out of the kernel.

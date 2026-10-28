@@ -1,4 +1,4 @@
-"""Tests for the strict Tier 2 instrument input contract."""
+"""Tests for the strict instrument input contract."""
 
 from __future__ import annotations
 
@@ -201,7 +201,7 @@ def test_layout_source_validation_performs_no_filesystem_io(tmp_path, monkeypatc
     missing = tmp_path / "does-not-exist.txt"
 
     def forbidden(*_args: Any, **_kwargs: Any) -> Any:
-        pytest.fail("Tier 2B source validation performed filesystem I/O")
+        pytest.fail("source validation performed filesystem I/O")
 
     with monkeypatch.context() as guard:
         guard.setattr(Path, "resolve", forbidden)
@@ -280,11 +280,11 @@ def test_known_telescope_validation_does_not_import_registry_or_use_network(
 
     def guarded_import(name: str, *args: Any, **kwargs: Any) -> Any:
         if name.startswith(("pyuvdata", "astropy.coordinates")):
-            pytest.fail(f"Tier 2B validation imported registry dependency {name}")
+            pytest.fail(f"validation imported registry dependency {name}")
         return real_import(name, *args, **kwargs)
 
     def forbidden_network(*_args: Any, **_kwargs: Any) -> Any:
-        pytest.fail("Tier 2B validation attempted network access")
+        pytest.fail("validation attempted network access")
 
     monkeypatch.setattr(builtins, "__import__", guarded_import)
     monkeypatch.setattr(socket, "create_connection", forbidden_network)

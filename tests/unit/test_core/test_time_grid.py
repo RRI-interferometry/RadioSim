@@ -1,4 +1,4 @@
-"""Contracts for the canonical Tier 4 observation time grid."""
+"""Contracts for the canonical observation time grid."""
 
 from __future__ import annotations
 

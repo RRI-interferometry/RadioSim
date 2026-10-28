@@ -31,14 +31,13 @@ CONVENTION CHOICES (Critical for correctness):
    lower-left carries ``-iV``.  After the east-X permutation, the reported
    ``XY`` product carries ``-iV`` and ``YX`` carries ``+iV``.
 
-   This is the convention of the primary references, verified term by term
-   during the Tier 5A evidence gate:
+   This is the convention of the primary references, verified term by term:
 
    - Hamaker, Bregman & Sault 1996, A&AS 117, 137: Eq. (3) fixes the coherency
      ordering ``(e_x e_x*, e_x e_y*, e_y e_x*, e_y e_y*)`` and Eq. (9), the
      inverse of the Eq. (8) Stokes map, gives ``<e_x e_y*> = (U + iV)/2``.
    - Smirnov 2011, A&A 527, A106, Eq. (7): ``B = [[I+Q, U+iV], [U-iV, I-Q]]``,
-     with the circular form of Section 6.3 giving ``RR = I + V``.
+     with the circular form of its Section 6.3 giving ``RR = I + V``.
    - codex-africanus (``africanus/model/coherency/conversion.py``):
      ``"XY": u + v*1j``, ``"YX": u - v*1j``, ``"RR": i + v``, ``"LL": i - v``.
 
@@ -421,17 +420,17 @@ def jones_matrix_power(jones):
 
 
 # ---------------------------------------------------------------------------
-# SCI-004 Section 5.2: the RadioSim-to-Shaw basis bridge
+# The RadioSim-to-Shaw basis bridge
 # ---------------------------------------------------------------------------
 
-#: Section 10's ``stokes_v_basis_bridge`` literal, which is never nullable.
+#: The ``stokes_v_basis_bridge`` literal, which is never nullable.
 STOKES_V_BASIS_BRIDGE = "radiosim.stokes-ne-theta-phi.v1"
 
 
 def shaw_basis_bridge(*, xp=np):
-    r"""Return Section 5.2's exact basis bridge ``D = diag(-1, 1)``.
+    r"""Return the exact basis bridge ``D = diag(-1, 1)``.
 
-    ``docs/development/sci004_mmode_design.md`` Section 5.2: RadioSim's sky
+    RadioSim's sky
     electric vector is ordered ``(North, East)`` while Shaw et al. use the
     spherical ``(theta, phi)`` basis with ``theta`` pointing *South* and ``phi``
     East, so
@@ -441,10 +440,9 @@ def shaw_basis_bridge(*, xp=np):
         D=\operatorname{diag}(-1,1),\qquad e_{\theta\phi}=De_{NE},\qquad
         J_{\theta\phi}=J_{NE}D.
 
-    ``D`` is **not** the SCI-006 east-X permutation and does not replace it: the
+    ``D`` is **not** the east-X permutation and does not replace it: the
     receptor permutation stays inside ``J_NE`` and is antidiagonal, while ``D``
-    is diagonal.  Applying ``D`` in place of the permutation is precisely the
-    defect SCI-006 ruled on.
+    is diagonal.  Applying ``D`` in place of the permutation would be a defect.
 
     Examples
     --------
@@ -459,7 +457,7 @@ def shaw_basis_bridge(*, xp=np):
 
 
 def stokes_to_shaw_fields(stokes_I, stokes_Q, stokes_U, stokes_V):
-    r"""Return ``(I_H, Q_H, U_H, V_H)`` for Section 5.2's Shaw-form equations.
+    r"""Return ``(I_H, Q_H, U_H, V_H)`` for the Shaw-form equations.
 
     Transporting RadioSim's ``(North, East)`` brightness matrix with
     ``D P D^T`` and reading the result against Shaw's own ``(theta, phi)``
@@ -468,8 +466,8 @@ def stokes_to_shaw_fields(stokes_I, stokes_Q, stokes_U, stokes_V):
 
     .. math:: I_H=I_{RS},\quad Q_H=Q_{RS},\quad U_H=-U_{RS},\quad V_H=V_{RS}.
 
-    Only ``U`` flips.  Section 5.2 forbids any additional fitted or configurable
-    ``V`` flip: after the bridge the physical IAU ``V`` field has the same sign.
+    Only ``U`` flips.  No additional fitted or configurable
+    ``V`` flip is applied: after the bridge the physical IAU ``V`` field has the same sign.
 
     Parameters
     ----------

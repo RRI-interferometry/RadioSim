@@ -1,4 +1,4 @@
-"""Tier 3H.2 cleanup contracts for the final public beam surface."""
+"""Cleanup contracts for the final public beam surface."""
 
 from __future__ import annotations
 
@@ -332,7 +332,7 @@ def test_jones_source_has_no_legacy_import_or_definition_residue() -> None:
         assert re.search(r"(?<!_)REFLECTOR_TYPES\b", text) is None, path
 
 
-# Tier 5G decision 6: the illumination and receptor vocabularies are disjoint,
+# The illumination and receptor vocabularies are disjoint,
 # enforced by name.  ``core/beam/`` owns illumination/taper/edge-angle;
 # ``core/receptor.py`` owns receptor/feed/basis/feed_rotation.  Neither file may
 # use the other's words, or "feed" silently means two different things again.

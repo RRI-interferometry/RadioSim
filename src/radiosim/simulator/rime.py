@@ -57,9 +57,9 @@ class RIMESimulator(VisibilitySimulator):
         V_pq(ν) = Σ_s J_p(s, ν) @ C_s(ν) @ J_q(s, ν)^H
 
     Where the canonical Jones chain is
-    J = H @ G @ B @ Rc @ Kd @ X @ D @ C @ E @ P @ T @ Z
-    (``Tier7JonesSciencePlan.md`` Section 12.2), leftmost nearest the
-    correlator, with K applied separately as a scalar phase:
+    J = H @ G @ B @ Rc @ Kd @ X @ D @ C @ E @ P @ T @ Z,
+    with the leftmost term nearest the
+    correlator and K applied separately as a scalar phase:
 
     - H: Reporting-basis transform (always present)
     - G: Electronic gains (time-variable)
@@ -163,25 +163,21 @@ class RIMESimulator(VisibilitySimulator):
         return "O(N_src × N_bl × N_freq)"
 
     #: Full polarization support.  Declared as a class attribute rather than a
-    #: property so the flag can be read from the class itself: SCI-004 pins
+    #: property so the flag can be read from the class itself, as in
     #: ``RIMESimulator.supports_polarization is True`` beside
-    #: ``MModeSimulator.supports_polarization`` (``False`` in M1, ``True`` since
-    #: accepted M2) in one Tier 7 characterization assertion, and a property
-    #: object would answer neither (``docs/development/sci004_mmode_design.md``
-    #: Section 9).
+    #: ``MModeSimulator.supports_polarization``; a property object would answer
+    #: neither.
     supports_polarization = True
 
     @property
     def supports_gpu(self) -> bool:
         """Whether an end-to-end accelerator run has been measured. It has not.
 
-        Before Tier 6H this returned ``True`` unconditionally, on the strength
-        of a JAX backend existing. No GPU or TPU run of this simulator has ever
-        been executed or measured: the per-time and per-frequency orchestration
+        This does not return ``True`` merely because a JAX backend exists. No GPU or TPU run of this
+        simulator has ever been executed or measured: the per-time and per-frequency orchestration
         is host-side Python, coordinate transforms run in astropy, and beam
         interpolation runs in pyuvdata. This will return ``True`` when a
-        measured accelerator run exists, which Tier 6 does not produce
-        (``Tier6HybridRuntimePlan.md`` Section 14.1, defect D10).
+        measured accelerator run exists.
         """
         return False
 
@@ -233,14 +229,13 @@ class RIMESimulator(VisibilitySimulator):
             Canonical resolved receptor inventory supplying the C and H terms.
 
         jones_terms : ResolvedJonesTerms
-            The run's resolved optional Jones-term inventory (Section 22).
+            The run's resolved optional Jones-term inventory.
             Defaults to the current empty inventory; always-present beam,
             receptor, reporting-basis, and geometric factors still apply.
 
         solver_execution : ResolvedSolverExecutionConfig, optional
-            Resolved solver worker policy (``Tier6HybridRuntimePlan.md``
-            Section 11.3).  ``workers=1`` is the exact serial path; larger
-            counts spread contiguous time blocks over a thread pool and
+            Resolved solver worker policy.  ``workers=1`` is the exact serial
+            path; larger counts spread contiguous time blocks over a thread pool and
             reassemble them in time order, bit-identically.
 
         Returns
@@ -281,10 +276,9 @@ class RIMESimulator(VisibilitySimulator):
         """Solve one whole-``SkyModel`` run through the maintained direct path.
 
         This is deliberately a **thin wrapper**.
-        ``docs/development/sci004_mmode_design.md`` Section 2 requires the
-        arithmetic, component order, source reduction, result bytes and
-        fingerprints of the direct path to remain unchanged when the registry
-        becomes a full-sky strategy boundary, so the wrapper forwards the
+        The arithmetic, component order, source reduction, result bytes and
+        fingerprints of the direct path remain unchanged when the registry
+        is a full-sky strategy boundary, so the wrapper forwards the
         request's already resolved objects to ``core.hybrid.solve_sky`` and adds
         no numerical step of its own.  ``solve_sky`` still dispatches the point
         component through ``self`` and the HEALPix component through

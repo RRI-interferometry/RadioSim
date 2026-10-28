@@ -1,7 +1,6 @@
-"""WP-4 analytic oracles for the SCI-006 east-X convention ruling.
+"""Analytic oracles for the east-X polarization convention.
 
-These tests pin the convention facts and the production basis matrix implemented
-by WP-5.
+These tests pin the convention facts and the production basis matrix.
 """
 
 from __future__ import annotations

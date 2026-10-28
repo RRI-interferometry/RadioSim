@@ -1,8 +1,7 @@
-r"""SCI-004 phase-M2 red oracles for the full-Stokes harmonic sky.
+r"""Tests for the full-Stokes harmonic sky of the m-mode solver.
 
-``docs/development/sci004_mmode_design.md`` Section 7.1 rules how a resolved
-``SkyModel`` becomes harmonic coefficients, and phase M2 is where that rule
-finally has to hold for all four Section 5.3 science fields
+A resolved ``SkyModel`` becomes harmonic coefficients by a fixed rule, and these
+tests check that rule for all four science fields
 ``("I", "+2", "-2", "V")`` rather than for ``I`` alone.
 
 **Point components are not silently rasterized.** A delta-function point sky uses
@@ -15,11 +14,11 @@ direction.  For a source of Shaw-basis brightness ``(I, Q_H, U_H, V)`` at
 ``a^(-2)_lm   = (Q_H - i U_H) * conj(_{-2}Y_lm(n_s))``
 ``a^V_lm      = V * conj(Y_lm(n_s))``
 
-which follows from Section 5.3's expansions ``Q_H + i U_H = sum a^(+2) _{+2}Y``
+which follows from the expansions ``Q_H + i U_H = sum a^(+2) _{+2}Y``
 and ``Q_H - i U_H = sum a^(-2) _{-2}Y`` together with orthonormality.  ``I`` and
 ``V`` are scalar (spin-0) expansions; only the linear pair carries spin.
 
-**HEALPix maps enter as the pixel measure.**  Section 7.1 (as corrected) fixes
+**HEALPix maps enter as the pixel measure.**  The coefficients are
 
 ``a_lm = sum_pix( s_pix * Omega_pix * conj(sY_lm(n_pix)) )``
 
@@ -34,45 +33,42 @@ canonical ordering.
 ``B_lm a_lm`` product; two independent m-mode solves whose rounded outputs are
 added is not the same object.
 
-**Polarized payloads carry their frame.**  Section 5.1: every point or HEALPix
+**Polarized payloads carry their frame.**  Every point or HEALPix
 payload with non-zero ``Q`` or ``U`` must carry the canonical
 ``TangentPolarizationFrame``; a programmatic polarized input without a declared
 source convention is rejected.
 
-Section 12.2 families 3 and 4 are the required oracle set and the analytic
-complex128 residual limit is ``5e-12``.  Every expected value below is built in
-the test body from those displayed sums and from the published spin-weight
-closed forms, never read back from the module under test.  The Section 13.4
-owner is ``radiosim.core.mmode.sky``, whose polarized entry points do not exist
-at ``A1``; imports are function-local so each node yields its own Section 14.1
-outcome.
+The analytic complex128 residual limit is ``5e-12``.  Every expected value below
+is built in the test body from those displayed sums and from the published
+spin-weight closed forms, never read back from the module under test.  The code
+under test is ``radiosim.core.mmode.sky``; imports are function-local so each
+node reports its own outcome.
 """
 
 from __future__ import annotations
 
 import cmath
 import math
-from typing import Any
 
 import numpy as np
 
 HARMONIC_CONVENTION = "radiosim.shaw-polarized-harmonics.v1"
 TANGENT_FRAME_SCHEMA = "radiosim.sky-tangent-polarization.v1"
 
-#: Section 5.3's science field order and its spin labels.
+#: Science field order and its spin labels.
 FIELD_ORDER: tuple[str, ...] = ("I", "+2", "-2", "V")
 SPIN_ORDER: tuple[int, ...] = (0, 2, -2, 0)
 
-#: Section 12.2's analytic complex128 residual limit.
+#: Analytic complex128 residual limit.
 ANALYTIC_RESIDUAL_LIMIT = 5e-12
 
-#: Section 12.2's non-vacuity margin.
+#: Non-vacuity margin.
 NON_VACUITY_FACTOR = 10.0
 
-#: Section 5.1's canonical six-key tangent frame, restated here so this module
+#: Canonical six-key tangent frame, restated here so this module
 #: declares its own source convention rather than importing one from the surface
-#: it is testing.  ``tangent_frame=None`` is the *undeclared* payload Section 5.1
-#: rejects, which is why every polarized call below passes this explicitly.
+#: it is testing.  ``tangent_frame=None`` is the *undeclared* payload that is
+#: rejected, which is why every polarized call below passes this explicitly.
 CANONICAL_TANGENT_FRAME: dict[str, str] = {
     "schema_version": TANGENT_FRAME_SCHEMA,
     "coordinate_frame": "icrs",
@@ -92,169 +88,6 @@ NSIDE = 4
 SOURCE_RA_DEG = 45.0
 SOURCE_DEC_DEG = -30.0
 SOURCE_STOKES: tuple[float, float, float, float] = (2.5, 0.4, -0.3, 0.2)
-
-_POINT_FIXTURE = f"""\
-harmonic_convention: {HARMONIC_CONVENTION}
-lmax: {LMAX}
-mmax: {MMAX}
-tangent_polarization_frame:
-  schema_version: {TANGENT_FRAME_SCHEMA}
-  coordinate_frame: icrs
-  axes: north_east
-  position_angle: north_through_east
-  linear_complex: q_plus_i_u
-  stokes_v: iau_incoming_r_minus_l
-point_sources:
-  - ra_deg: {SOURCE_RA_DEG}
-    dec_deg: {SOURCE_DEC_DEG}
-    stokes_i_jy: {SOURCE_STOKES[0]}
-    stokes_q_jy: {SOURCE_STOKES[1]}
-    stokes_u_jy: {SOURCE_STOKES[2]}
-    stokes_v_jy: {SOURCE_STOKES[3]}
-""".encode()
-
-_MAP_FIXTURE = f"""\
-harmonic_convention: {HARMONIC_CONVENTION}
-lmax: {LMAX}
-mmax: {MMAX}
-nside: {NSIDE}
-order: ring
-tangent_polarization_frame:
-  schema_version: {TANGENT_FRAME_SCHEMA}
-  coordinate_frame: galactic
-  axes: north_east
-  position_angle: north_through_east
-  linear_complex: q_plus_i_u
-  stokes_v: iau_incoming_r_minus_l
-""".encode()
-
-_ORDERING_FIXTURE = f"""\
-harmonic_convention: {HARMONIC_CONVENTION}
-lmax: {LMAX}
-mmax: {MMAX}
-nside: {NSIDE}
-orders: ["ring", "nest"]
-""".encode()
-
-_HYBRID_FIXTURE = f"""\
-harmonic_convention: {HARMONIC_CONVENTION}
-lmax: {LMAX}
-mmax: {MMAX}
-nside: {NSIDE}
-component_order: ["point", "healpix"]
-point_sources:
-  - ra_deg: {SOURCE_RA_DEG}
-    dec_deg: {SOURCE_DEC_DEG}
-    stokes_i_jy: {SOURCE_STOKES[0]}
-    stokes_q_jy: {SOURCE_STOKES[1]}
-    stokes_u_jy: {SOURCE_STOKES[2]}
-    stokes_v_jy: {SOURCE_STOKES[3]}
-""".encode()
-
-_UNDECLARED_FRAME_FIXTURE = f"""\
-harmonic_convention: {HARMONIC_CONVENTION}
-lmax: {LMAX}
-mmax: {MMAX}
-tangent_polarization_frame: null
-point_sources:
-  - ra_deg: {SOURCE_RA_DEG}
-    dec_deg: {SOURCE_DEC_DEG}
-    stokes_i_jy: {SOURCE_STOKES[0]}
-    stokes_q_jy: {SOURCE_STOKES[1]}
-    stokes_u_jy: {SOURCE_STOKES[2]}
-    stokes_v_jy: 0.0
-""".encode()
-
-_SCALAR_ORACLE = (
-    "tests/unit/test_core/test_sci004_sky_harmonics.py::"
-    "test_the_scalar_point_and_pixel_measure_constructions_hold_today"
-)
-_RING_ORACLE = (
-    "tests/unit/test_core/test_sci004_sky_harmonics.py::"
-    "test_the_canonical_ring_geometry_and_pixel_solid_angle_hold_today"
-)
-
-_SKY_IMPORT_PATTERN = (
-    r"ImportError: cannot import name '\w+' from 'radiosim\.core\.mmode\.sky'"
-)
-
-
-def _local(function: str) -> str:
-    return f"tests/unit/test_core/test_sci004_sky_harmonics.py::{function}"
-
-
-def _case(
-    case_id: str,
-    requirement_id: str,
-    function: str,
-    fixture: bytes,
-    *,
-    excluded_by: str,
-) -> dict[str, Any]:
-    return {
-        "case_id": case_id,
-        "requirement_id": requirement_id,
-        "test_nodeid": _local(function),
-        "expected_failure_kind": "missing-symbol",
-        "expected_failure_pattern": _SKY_IMPORT_PATTERN,
-        "fixture_defect_excluded_by": excluded_by,
-        "fixture_bytes": fixture,
-    }
-
-
-SCI004_PHASE2_RED_CASES: tuple[dict[str, Any], ...] = (
-    _case(
-        "m2.sky.point-full-stokes",
-        "sci004.section-7.1.analytic-full-stokes-point-delta",
-        "test_a_full_stokes_point_delta_has_the_closed_form_coefficients",
-        _POINT_FIXTURE,
-        excluded_by=_SCALAR_ORACLE,
-    ),
-    _case(
-        "m2.sky.point-fields-are-independent",
-        "sci004.section-5.3.four-fields-share-one-packed-table",
-        "test_the_four_science_fields_share_one_table_and_stay_independent",
-        _POINT_FIXTURE,
-        excluded_by=_SCALAR_ORACLE,
-    ),
-    _case(
-        "m2.sky.healpix-pixel-measure",
-        "sci004.section-7.1.polarized-healpix-pixel-measure",
-        "test_a_polarized_healpix_map_uses_the_exact_pixel_measure",
-        _MAP_FIXTURE,
-        excluded_by=_RING_ORACLE,
-    ),
-    _case(
-        "m2.sky.healpix-v-is-scalar",
-        "sci004.section-5.3.stokes-v-is-a-scalar-expansion",
-        "test_the_stokes_v_map_is_expanded_with_the_scalar_harmonics",
-        _MAP_FIXTURE,
-        excluded_by=_RING_ORACLE,
-    ),
-    _case(
-        "m2.sky.ring-nest-equality",
-        "sci004.section-7.1.ring-and-nest-give-identical-coefficients",
-        "test_ring_and_nest_polarized_payloads_give_identical_coefficients",
-        _ORDERING_FIXTURE,
-        excluded_by=_RING_ORACLE,
-    ),
-    _case(
-        "m2.sky.hybrid-additivity",
-        "sci004.section-7.1.hybrid-adds-in-the-fixed-component-order",
-        "test_a_hybrid_model_adds_point_and_map_coefficients_field_by_field",
-        _HYBRID_FIXTURE,
-        excluded_by=_SCALAR_ORACLE,
-    ),
-    _case(
-        "m2.sky.undeclared-tangent-frame",
-        "sci004.section-5.1.polarized-sky-requires-a-declared-frame",
-        "test_a_polarized_point_payload_without_a_frame_is_rejected",
-        _UNDECLARED_FRAME_FIXTURE,
-        excluded_by=_SCALAR_ORACLE,
-    ),
-)
-
-SCI004_PHASE2_RED_GREEN_CONTROLS: tuple[str, ...] = (_SCALAR_ORACLE, _RING_ORACLE)
 
 
 # --- closed forms derived here --------------------------------------------------
@@ -302,7 +135,7 @@ def _source_direction() -> tuple[float, float]:
 
 
 def _shaw_linear(q: float, u: float) -> tuple[complex, complex]:
-    """Return ``(Q_H + i U_H, Q_H - i U_H)`` under Section 5.2's ``U_H = -U``."""
+    """Return ``(Q_H + i U_H, Q_H - i U_H)`` under ``U_H = -U``."""
     linear = complex(q, -u)
     return (linear, linear.conjugate())
 
@@ -320,15 +153,15 @@ def _polarized_pixel_maps(nside: int) -> dict[str, np.ndarray]:
     }
 
 
-# --- green controls -------------------------------------------------------------
+# --- controls -------------------------------------------------------------
 
 
 def test_the_scalar_point_and_pixel_measure_constructions_hold_today() -> None:
-    """M1's scalar sky constructions are sound at ``A1``.
+    """The scalar sky constructions are sound.
 
     ``a^I_lm = I conj(Y_lm(n_s))`` for a delta source is the identity the
-    polarized oracles below extend field by field; it already holds, so a red
-    failure there is the absence of the polarized entry points rather than a
+    polarized oracles below extend field by field; it already holds, so a
+    failure there is in the polarized entry points rather than a
     defective direction convention or a wrong colatitude.
     """
     from radiosim.core.mmode.harmonics import scalar_coefficient, scalar_ylm
@@ -375,11 +208,11 @@ def test_the_canonical_ring_geometry_and_pixel_solid_angle_hold_today() -> None:
     )
 
 
-# --- Section 7.1 polarized point red oracles ------------------------------------
+# --- polarized point tests ------------------------------------
 
 
 def test_a_full_stokes_point_delta_has_the_closed_form_coefficients() -> None:
-    """Section 7.1: analytic scalar *and* spin harmonics at the exact direction."""
+    """Analytic scalar *and* spin harmonics at the exact direction."""
     from radiosim.core.mmode.harmonics import scalar_ylm
     from radiosim.core.mmode.sky import point_polarized_coefficients
 
@@ -418,14 +251,14 @@ def test_a_full_stokes_point_delta_has_the_closed_form_coefficients() -> None:
                 order,
             )
 
-    # Non-vacuity: an omitted Section 5.2 ``U`` flip swaps the two linear fields
+    # Non-vacuity: an omitted ``U`` flip swaps the two linear fields
     # and must miss by far more than the analytic residual.
     wrong_plus = complex(q, u)
     assert abs(wrong_plus - plus) > NON_VACUITY_FACTOR * ANALYTIC_RESIDUAL_LIMIT
 
 
 def test_the_four_science_fields_share_one_table_and_stay_independent() -> None:
-    """Section 5.3: one packed table, four fields, in the exact fixed order."""
+    """One packed table, four fields, in the exact fixed order."""
     from radiosim.core.mmode.sky import point_polarized_coefficients
 
     intensity, q, u, v = SOURCE_STOKES
@@ -470,11 +303,11 @@ def test_the_four_science_fields_share_one_table_and_stay_independent() -> None:
         ), field
 
 
-# --- Section 7.1 polarized HEALPix red oracles ----------------------------------
+# --- polarized HEALPix tests ----------------------------------
 
 
 def test_a_polarized_healpix_map_uses_the_exact_pixel_measure() -> None:
-    """Section 7.1: ``a_lm = sum_pix s_pix Omega_pix conj(sY_lm(n_pix))``."""
+    """``a_lm = sum_pix s_pix Omega_pix conj(sY_lm(n_pix))``."""
     from radiosim.core.mmode.sky import healpix_polarized_coefficients, ring_directions
 
     maps = _polarized_pixel_maps(NSIDE)
@@ -522,7 +355,7 @@ def test_a_polarized_healpix_map_uses_the_exact_pixel_measure() -> None:
 
 
 def test_the_stokes_v_map_is_expanded_with_the_scalar_harmonics() -> None:
-    """Section 5.3: ``I`` and ``V`` are spin-0 expansions, not spin-2 ones."""
+    """``I`` and ``V`` are spin-0 expansions, not spin-2 ones."""
     from radiosim.core.mmode.harmonics import scalar_coefficient
     from radiosim.core.mmode.sky import (
         healpix_polarized_coefficients,
@@ -564,7 +397,7 @@ def test_the_stokes_v_map_is_expanded_with_the_scalar_harmonics() -> None:
 
 
 def test_ring_and_nest_polarized_payloads_give_identical_coefficients() -> None:
-    """Section 7.1: identical, not merely equal, after canonical ordering."""
+    """Identical, not merely equal, after canonical ordering."""
     from radiosim.core.mmode.sky import healpix_polarized_coefficients
     from radiosim.core.sky.support.healpy import lazy_healpy
 
@@ -597,7 +430,7 @@ def test_ring_and_nest_polarized_payloads_give_identical_coefficients() -> None:
 
 
 def test_a_hybrid_model_adds_point_and_map_coefficients_field_by_field() -> None:
-    """Section 7.1: one summed sky in the fixed ``("point", "healpix")`` order."""
+    """One summed sky in the fixed ``("point", "healpix")`` order."""
     from radiosim.core.mmode.sky import (
         healpix_polarized_coefficients,
         hybrid_polarized_coefficients,
@@ -630,19 +463,19 @@ def test_a_hybrid_model_adds_point_and_map_coefficients_field_by_field() -> None
     )
     assert hybrid.component_order == ("point", "healpix")
 
-    # Section 7.1 fixes the order; a reordered request is a different object.
+    # The order is fixed; a reordered request is a different object.
     raised = None
     try:
         hybrid_polarized_coefficients(
             point=point, healpix=healpix, component_order=("healpix", "point")
         )
-    except ValueError as error:  # pragma: no cover - the red path
+    except ValueError as error:  # pragma: no cover - the failure path
         raised = error
     assert raised is not None, "the hybrid component order is fixed"
 
 
 def test_a_polarized_point_payload_without_a_frame_is_rejected() -> None:
-    """Section 5.1: a declared source convention is mandatory when Q or U is set."""
+    """A declared source convention is mandatory when Q or U is set."""
     from radiosim.core.mmode.sky import point_polarized_coefficients
 
     intensity, q, u, _ = SOURCE_STOKES
@@ -656,7 +489,7 @@ def test_a_polarized_point_payload_without_a_frame_is_rejected() -> None:
             mmax=MMAX,
             tangent_frame=None,
         )
-    except ValueError as error:  # pragma: no cover - the red path
+    except ValueError as error:  # pragma: no cover - the failure path
         raised = error
     assert raised is not None, (
         "a polarized point payload without a declared tangent frame is rejected"

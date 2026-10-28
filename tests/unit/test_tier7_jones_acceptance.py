@@ -1,30 +1,22 @@
-"""Tier 7 acceptance invariants that Tier 7C establishes.
+"""Structural invariants of the Jones package.
 
-``Tier7JonesSciencePlan.md`` Section 30 assigns this module invariants I1, I14,
-I16, I18 and I20, plus the whole-tier gate assertions of Section 37.  Tier 7C
-creates it with the two invariants 7C owns outright:
-
-* **I20 -- no identity survives.**  The residual scan.  After 7C no exported
-  Jones class silently multiplies by the identity: every exported term either
-  carries real physics or refuses to be evaluated, and the source markers that
-  advertised the identity scaffolds (``TODO: implement properly``, the
-  ``Stub:`` docstring prefix, and the unconditional
-  ``xp.eye(2, dtype=np.complex128)`` return) are gone from ``src/radiosim``.
-* **I15 -- strategy registry equals config surface.**  The accepted values of
+* **No identity survives.**  After the residual scan, no exported Jones class
+  silently multiplies by the identity: every exported term carries real
+  physics, and the source markers that advertised identity scaffolds
+  (``TODO: implement properly``, the ``Stub:`` docstring prefix, and the
+  unconditional ``xp.eye(2, dtype=np.complex128)`` return) are gone from
+  ``src/radiosim``.
+* **Strategy registry equals config surface.**  The accepted values of
   ``execution.simulator`` equal the keys of the simulator registry, as a set.
   ``visibility.calculation_type`` was a second, *unread* strategy selector;
-  removing it leaves exactly one, and this invariant is what makes the
-  divergence structurally impossible to reintroduce (Section 18).
+  removing it leaves exactly one.
+* Point/HEALPix agreement for the optional terms, and the baseline-dependent
+  Hadamard path.
 
-I1, I14, I16 and I18 land with the slices that own them (7D onward); 7K
-re-asserts everything here.
-
-I20's residual scan carries two documented exclusions, both ratified by the
-7A independent-acceptance correction to Section 5.1: ``cli/main.py`` and
-``core/sky/registry/catalogs.py`` each carry a ``TODO`` marker that predates
-``ac4fe41`` and is neither a Jones stub nor ``SCI-001`` material.  Neither uses
-the ``TODO: implement properly`` phrase, and the scan asserts that too, so the
-exclusion cannot quietly widen.
+The residual scan carries two documented exclusions: ``cli/main.py`` and
+``core/sky/registry/catalogs.py`` each carry a ``TODO`` marker that is neither a
+Jones stub nor related to one.  Neither uses the ``TODO: implement properly``
+phrase, and the scan asserts that too, so the exclusion cannot quietly widen.
 """
 
 from __future__ import annotations
@@ -45,9 +37,8 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 SOURCE_ROOT = REPOSITORY_ROOT / "src" / "radiosim"
 JONES_ROOT = SOURCE_ROOT / "core" / "jones"
 
-#: Section 9.1's surviving public surface: 16 names, plus the three non-class
-#: exports Tier 7B added (``geometric_phase``, ``DirectionBatch``,
-#: ``evaluate_antenna_jones``).
+#: The surviving public surface: 16 names, plus the three non-class exports
+#: (``geometric_phase``, ``DirectionBatch``, ``evaluate_antenna_jones``).
 SURVIVING_JONES_NAMES = (
     "JonesTerm",
     "JonesChain",
@@ -70,9 +61,9 @@ SURVIVING_JONES_NAMES = (
     "SmearingFactorJones",
 )
 
-#: Section 23's removal ledger, executed by Tier 7C.  ``GeometricPhaseJones``
-#: left at 7B (it became the ``geometric_phase`` function) and is listed here
-#: too, because an absence pin is an absence pin whichever slice created it.
+#: Removed Jones classes.  ``GeometricPhaseJones`` became the
+#: ``geometric_phase`` function and is listed here too, because an absence pin
+#: is an absence pin however the class went away.
 REMOVED_JONES_NAMES = (
     "GeometricPhaseJones",
     "TimeVariableGainJones",
@@ -107,22 +98,13 @@ REMOVED_JONES_NAMES = (
 #: Modules deleted outright, because every class they held was deleted.
 REMOVED_JONES_MODULES = ("faraday.py", "wterm.py", "element_beam.py")
 
-#: The two pre-existing, non-Jones ``TODO`` carriers ratified by the 7A
-#: acceptance correction to Section 5.1.
+#: The two non-Jones ``TODO`` carriers.
 NON_JONES_TODO_CARRIERS = frozenset({"cli/main.py", "core/sky/registry/catalogs.py"})
 
-#: Terms whose physics exists today: Tier 5's receptor pair, the two Tier 7D
-#: implemented, the four Tier 7E implemented, Tier 7F's ``P``, and Tier 7G's
-#: ``Z`` and ``T``.  Everything else exported is ``"planned"`` until its own
-#: slice implements it, and this set grows by exactly the terms a slice made
-#: real -- which is what makes I20's eventual "every term is implemented" a
-#: sequence of visible steps rather than one flip at the end.
-#:
-#: After Tier 7H it contains **every** exported term of either kind: the two
-#: names it gained are ``BaselineMultiplicativeJones`` and
-#: ``SmearingFactorJones``, which are ``JonesBaselineTerm`` and apply by
-#: Hadamard product rather than in the chain.  Nothing is planned any more, and
-#: Section 37 criterion 2 is met.
+#: Terms whose physics exists.  It contains **every** exported term of either
+#: kind, including ``BaselineMultiplicativeJones`` and ``SmearingFactorJones``,
+#: which are ``JonesBaselineTerm`` and apply by Hadamard product rather than in
+#: the chain.  Nothing is planned any more.
 IMPLEMENTED_TERM_NAMES = frozenset(
     {
         "ReceptorConfigJones",
@@ -188,12 +170,12 @@ def _planned_term_classes() -> list[tuple[str, type]]:
 
 
 # ---------------------------------------------------------------------------
-# I20 -- no identity survives
+# No identity survives
 # ---------------------------------------------------------------------------
 
 
 def test_the_jones_package_exports_exactly_the_surviving_names() -> None:
-    """Section 9.1's 16 names plus the three non-class exports of Tier 7B."""
+    """The 16 surviving names plus the three non-class exports."""
     import radiosim.core.jones as jones_package
 
     assert tuple(jones_package.__all__) == SURVIVING_JONES_NAMES
@@ -243,10 +225,9 @@ def test_a_module_whose_every_class_was_deleted_is_deleted(module_name: str) -> 
 
 
 def test_no_stub_marker_survives_anywhere_in_the_package() -> None:
-    """Section 37 criterion 3, and the load-bearing half of I20.
+    """No stub marker survives; this is the load-bearing half of the scan.
 
-    The two ``TODO`` carriers excluded here are the ones the 7A acceptance
-    correction to Section 5.1 ratified; the assertion that neither uses the
+    The assertion that neither excluded ``TODO`` carrier uses the
     ``TODO: implement properly`` phrase is what stops the exclusion widening.
     """
     todo_carriers = set()
@@ -263,7 +244,7 @@ def test_no_stub_marker_survives_anywhere_in_the_package() -> None:
 
 
 def test_the_beam_subsystem_carries_no_in_code_todo_marker() -> None:
-    """Section 19's ``SCI-003`` disposition rests on ``beam/TODO.md`` alone."""
+    """The beam subsystem tracks open work outside the code, not in ``TODO`` markers."""
     for path in iter_tracked_files(JONES_ROOT / "beam", suffixes=PYTHON_SUFFIXES):
         assert "TODO" not in path.read_text(encoding="utf-8"), path
 
@@ -276,12 +257,10 @@ def test_every_exported_term_declares_a_truthful_status(
 ) -> None:
     """``term_status`` is ``"implemented"`` or ``"planned"``, and it is checked.
 
-    Section 23 gives the eventual value; at 7C only ``C`` and ``H`` have
-    physics, so a base-class default of ``"implemented"`` would be a lie on
-    eleven classes -- exactly the vacuous-``True`` failure mode invariant I2
-    exists to prevent.  The default is therefore ``"planned"``, each implemented
-    term overrides it (Section 31 step 5), and Section 37 criterion 2 is the
-    assertion that at 7K no ``"planned"`` remains.
+    A base-class default of ``"implemented"`` would be a vacuous ``True`` for a
+    term without physics.  The default is therefore ``"planned"`` and each
+    implemented term overrides it; the next test asserts that no ``"planned"``
+    remains.
     """
     status = _term_status(term_class)
     assert status in {"implemented", "planned"}
@@ -289,10 +268,9 @@ def test_every_exported_term_declares_a_truthful_status(
 
 
 def test_no_term_is_planned_any_more() -> None:
-    """Section 37 criterion 2, reached: the planned table is empty.
+    """The planned table is empty.
 
-    FLIPPED BY: Tier 7H.  This file carried three parametrized tests over the
-    planned terms -- that each refuses to be evaluated, that each declares no
+    This file used to carry three parametrized tests over the planned terms -- that each refuses to be evaluated, that each declares no
     unverifiable capability flag, and that each accepts no physics keyword it
     would discard.  ``M`` and ``Q`` were the last two rows, so those three tests
     have no subject left and are replaced by this one, which asserts the state
@@ -301,7 +279,7 @@ def test_no_term_is_planned_any_more() -> None:
     What replaces each of them is stronger, not weaker, and lives elsewhere:
     the evaluation contract is now enforced at *construction* by two
     ``@abstractmethod`` declarations (``test_term_contract.py``); the capability
-    flags of every implemented term are swept numerically by invariant I2 in
+    flags of every implemented term are swept numerically in
     that term's own module; and every constructor now takes resolved values and
     rejects everything else, asserted per term in ``test_closure_error.py`` and
     ``test_smearing.py``.
@@ -346,7 +324,7 @@ def test_every_baseline_term_declares_where_its_factor_attaches() -> None:
 
 
 def test_no_jones_module_returns_an_unconditional_identity() -> None:
-    """The structural half of I20, read from the syntax tree rather than text.
+    """The structural half of the identity scan, read from the syntax tree rather than text.
 
     A term that returns an identity for every input is indistinguishable from
     no term at all.  This walks every ``compute_*`` body in the package and
@@ -374,27 +352,23 @@ def _is_docstring(node: ast.stmt) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# I15 -- strategy registry equals config surface
+# Strategy registry equals config surface
 # ---------------------------------------------------------------------------
 
 
 def test_the_accepted_simulator_values_equal_the_registry_keys() -> None:
-    """I15, and the reason ``calculation_type`` could be removed rather than wired.
+    """The reason ``calculation_type`` could be removed rather than wired.
 
     ``execution.simulator`` is the one strategy selector, and it is honored:
     ``api/simulator.py`` passes it to ``get_simulator``.  Pinning the two sets
     equal makes a second, unread selector structurally impossible to
-    reintroduce (Section 18).
+    reintroduce.
 
-    WIDENED BY: SCI-004 phase M1.  ``docs/development/sci004_mmode_design.md``
-    Section 2 keeps this invariant *exact* -- "accepted values of
-    execution.simulator == simulator registry keys" -- and says that after M1
-    the set is ``{"rime", "mmode"}``.  The m-mode solver is a second complete
-    forward model registered at the whole-``SkyModel`` boundary, which is
-    precisely the shape this assertion exists to force: a new algorithm arrives
-    as a registry entry that the one selector already honours, never as a second
-    unread configuration field.  Section 14.2 names this node as the
-    authoritative registry row of the M1 ``capability_cases`` array.
+    The set is exactly ``{"rime", "mmode"}``.  The m-mode solver is a second
+    complete forward model registered at the whole-``SkyModel`` boundary, which
+    is precisely the shape this assertion exists to force: a new algorithm
+    arrives as a registry entry that the one selector already honours, never as
+    a second unread configuration field.
     """
     from typing import get_args
 
@@ -411,7 +385,7 @@ def test_the_accepted_simulator_values_equal_the_registry_keys() -> None:
 
 
 def test_calculation_type_is_absent_from_the_schema_and_the_package() -> None:
-    """Section 37 criterion 15, the removal half."""
+    """The field is removed from the schema and from the package."""
     from radiosim.io.config import RadioSimConfig, VisibilityConfig
 
     assert "calculation_type" not in VisibilityConfig.model_fields
@@ -445,7 +419,7 @@ def test_calculation_type_is_absent_from_the_schema_and_the_package() -> None:
 
 
 def test_the_removed_calculation_type_field_carries_the_r1_guidance(tmp_path) -> None:
-    """Rejection R1, by exact string."""
+    """The removed field is rejected with exact guidance."""
     import yaml
 
     from radiosim.io.config import collect_schema_issues
@@ -495,14 +469,14 @@ def test_spherical_harmonic_is_no_longer_a_value_or_a_rejection() -> None:
 
 
 # ---------------------------------------------------------------------------
-# I14 -- point/HEALPix agreement for six factorizable optional terms
+# Point/HEALPix agreement for six factorizable optional terms
 # ---------------------------------------------------------------------------
 
 
 def test_the_two_sky_paths_agree_with_six_direction_independent_terms_enabled(
     tmp_path,
 ) -> None:
-    """I14: the proof that the shared evaluator really is shared.
+    """The proof that the shared evaluator really is shared.
 
     The point sky and the HEALPix sky differ in flux normalization by
     construction -- a pixel is not a delta function -- so the scientific claim
@@ -512,13 +486,13 @@ def test_the_two_sky_paths_agree_with_six_direction_independent_terms_enabled(
     cube must satisfy
     ``V' = M(nu) V M(nu)^H`` for the *same* ``M``.  If a term reached one solver
     and not the other, this is where it would show, and it is exactly the defect
-    (D4) the shared ``_build_jones_chain`` closes.
+    the shared ``_build_jones_chain`` closes.
 
-    ``M`` is written out here from Sections 20.1-20.6's closed forms rather than
-    read back from the resolved terms (Section 29.1), so the test is an oracle
-    and not a tautology.
+    ``M`` is written out here from the terms' closed forms rather than read
+    back from the resolved terms, so the test is an oracle and not a
+    tautology.
 
-    FLIPPED BY: Tier 7E.  Until this slice the assertion compared the *set of
+    The assertion once compared the *set of
     per-element ratios* between the two paths, which is only well defined while
     every enabled term is diagonal.  ``D`` mixes the two feeds, so a
     per-element ratio stopped being a single number and stopped being
@@ -634,16 +608,16 @@ def test_the_two_sky_paths_agree_with_six_direction_independent_terms_enabled(
 
 
 def test_both_sky_paths_carry_the_direction_dependent_term(tmp_path) -> None:
-    """I14 for ``P``, which the factorized form above cannot express.
+    """Point/HEALPix agreement for ``P``, which the factorized form above cannot express.
 
     The test above proves the shared evaluator by factoring the corrupted cube
     as ``V' = M V M^H`` for one direction-independent ``M``.  ``P`` is
     direction-*dependent*, so no such ``M`` exists: the rotation differs per
     source and the sum over sources does not factor.  A test that added ``P`` to
     that oracle would have to widen a tolerance until the assertion stopped
-    saying anything, which is the failure mode Section 29.1 names.
+    saying anything, which is the failure mode to avoid.
 
-    What is asserted instead is the property I14 exists for -- that a configured
+    What is asserted instead is the property this agreement exists for -- that a configured
     term reaches *both* solvers and reaches them identically -- through three
     statements that hold on each path independently:
 
@@ -747,14 +721,14 @@ def test_both_sky_paths_carry_the_direction_dependent_term(tmp_path) -> None:
 
 
 def test_both_sky_paths_carry_the_two_propagation_terms(tmp_path) -> None:
-    """I14 for ``T`` and ``Z``, the other two direction-dependent terms.
+    """Point/HEALPix agreement for ``T`` and ``Z``, the other two direction-dependent terms.
 
     Like ``P``, neither can join the factorized ``V' = M V M^H`` oracle above:
     ``T``'s delay and opacity and ``Z``'s dispersive phase all vary per
     direction, so no single ``M`` exists and a test that invented one would have
-    to widen a tolerance until it stopped saying anything (Section 29.1).
+    to widen a tolerance until it stopped saying anything.
 
-    What is asserted instead is the property I14 exists for, in the form each
+    What is asserted instead is the property this agreement exists for, in the form each
     term's physics makes checkable on *both* paths independently:
 
     1. ``Z``'s Faraday rotation changes a polarized cube and leaves an
@@ -905,14 +879,14 @@ def test_both_sky_paths_carry_the_two_propagation_terms(tmp_path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# I18 -- observability is inert
+# Observability is inert
 # ---------------------------------------------------------------------------
 
 
 def test_enabling_a_jones_term_leaves_observability_bit_identical(
     tmp_path,
 ) -> None:
-    """I18.
+    """Enabling a term leaves observability unchanged.
 
     The observability product evaluates beams, not chains.  An observability
     plot that silently changed when a bandpass was configured would be a new
@@ -977,7 +951,7 @@ def test_enabling_a_jones_term_leaves_observability_bit_identical(
 
 
 # ---------------------------------------------------------------------------
-# Tier 7H -- the baseline-dependent Hadamard path
+# The baseline-dependent Hadamard path
 # ---------------------------------------------------------------------------
 
 
@@ -1033,7 +1007,7 @@ def _baseline_path_cubes(tmp_path, configuration):
 
 
 def test_both_sky_paths_carry_the_closure_error(tmp_path) -> None:
-    """I14 for ``M``, in the exact form its direction independence allows.
+    """Point/HEALPix agreement for ``M``, in the exact form its direction independence allows.
 
     ``M`` multiplies the finished ``(B, 2, 2)`` block, so the oracle is an
     equality rather than a bound: on *both* paths the corrupted cube is the
@@ -1070,11 +1044,11 @@ def test_both_sky_paths_carry_the_closure_error(tmp_path) -> None:
 
 
 def test_both_sky_paths_carry_the_smearing_envelope(tmp_path) -> None:
-    """I14 for ``Q``, whose factor is per baseline **and** per direction.
+    """Point/HEALPix agreement for ``Q``, whose factor is per baseline **and** per direction.
 
     No single factorized oracle exists for it -- that is what
-    direction-dependent means -- so what is asserted is the property I14 exists
-    for, in the form ``Q``'s physics makes checkable on both paths:
+    direction-dependent means -- so what is asserted is the property this agreement
+    exists for, in the form ``Q``'s physics makes checkable on both paths:
 
     1. it moves each path, by more than the noise floor;
     2. it leaves each path's **autocorrelations** bit-identical, because a
@@ -1113,12 +1087,12 @@ def test_both_sky_paths_carry_the_smearing_envelope(tmp_path) -> None:
 
 
 def test_the_compiled_kernel_is_untouched_by_the_hadamard_path() -> None:
-    """Invariant **I16**, re-asserted at the slice Section 27 names.
+    """The compiled kernel boundary is unchanged.
 
-    The whole structural claim of Section 15 is that ``M`` and ``Q`` attach to a
+    The whole structural claim is that ``M`` and ``Q`` attach to a
     signature that already existed: ``Q`` to the ``envelope`` argument and ``M``
     to the ``(B, 2, 2)`` return.  So the kernel must be *byte for byte* the same
-    boundary it was at ``ac4fe41``: one ``backend.compile`` call site in ``src/``,
+    boundary it was before they were added: one ``backend.compile`` call site in ``src/``,
     the same six positional parameters in the same order, and no ``vmap``.
     """
     import inspect as _inspect
@@ -1152,11 +1126,11 @@ def test_the_compiled_kernel_is_untouched_by_the_hadamard_path() -> None:
 
 
 def test_the_closure_error_does_not_move_the_accumulation(tmp_path) -> None:
-    """Section 41's **Q5**, answered structurally as well as numerically.
+    """The closure error leaves accumulation unchanged, structurally and numerically.
 
     ``M`` multiplies the kernel's output *before* the cast to the output dtype,
-    so closure errors participate at accumulation precision (Section 15.2).  The
-    question Q5 asks is whether that disturbs the Tier 6 per-time assembly: it
+    so closure errors participate at accumulation precision.  The
+    question is whether that disturbs the per-time assembly: it
     does not, and the evidence is that the two ``backend.stack`` accumulation
     sites per solver are still exactly two and still bracket the same lists, and
     that the multiply appears strictly between the kernel call and the cast.
@@ -1171,8 +1145,8 @@ def test_the_closure_error_does_not_move_the_accumulation(tmp_path) -> None:
         assert kernel < multiply < cast, name
 
     # And numerically: with ``M`` enabled the cube is still assembled once per
-    # time step and once per run, so a worker split changes nothing (Tier 6's
-    # own invariant, re-run with a baseline term in the chain).
+    # time step and once per run, so a worker split changes nothing (the
+    # per-time assembly invariant, re-run with a baseline term in the chain).
     import numpy as np
 
     from radiosim.backends import get_backend

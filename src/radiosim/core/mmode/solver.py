@@ -1,7 +1,6 @@
 r"""The m-mode forward solve, its frozen direct oracle, and the all-run gate.
 
-``docs/development/sci004_mmode_design.md`` Section 6 gives the forward
-per-``m`` product
+The forward per-``m`` product is
 
 .. math::
 
@@ -11,15 +10,15 @@ per-``m`` product
     +\tfrac12B^{(-2)}_{pqfc,lm}a^{(-2)}_{f,lm}
     +B^V_{pqfc,lm}a^V_{f,lm}\right],
 
-of which phase M1 evaluates the scalar ``I`` term only, and the exposure-averaged
-synthesis
+of which the scalar subset evaluates the ``I`` term only, and the
+exposure-averaged synthesis is
 
 .. math::
 
     \bar V_k=\sum_{m=-m_{max}}^{m_{max}}w_m v_m e^{+i2\pi m u_k},
     \qquad w_m=\operatorname{sinc}(\pi m\,\Delta u).
 
-Section 7.3's authoritative truncation gate is not a fixture-only diagnostic: on
+The authoritative truncation gate is not a fixture-only diagnostic: on
 **every production run** the synthesized cube ``V0`` is compared with the
 complete final 128-node horizon-split frozen-frame direct cube ``F128`` and its
 root-enclosure error cube ``EF``, *before any result or output path is created*,
@@ -32,13 +31,13 @@ under
 
 with ``U = abs(V0 - F128) + EF`` and ``S = max(1 Jy, max(abs(F128) + EF))``.
 
-Section 4.2 places one more mandatory step ahead of all of it: an authenticated
+One more mandatory step comes ahead of all of it: an authenticated
 ``FrameApplicabilityCertificate``, computed in memory for every solve, before
 harmonic work, with the NumPy direct oracle.  It is not a user-supplied path, a
 YAML bypass or a cache lookup, and it has no waiver.  Its frozen census is the
 exact-rational analytic construction in :mod:`radiosim.core.mmode.frame`; its
-operational census is the Section 12.1 certified-ceiling scan in the same
-module, complete via the design-frozen ``L_op`` derivative ceiling and consuming
+operational census is the certified-ceiling scan in the same
+module, complete via the frozen ``L_op`` derivative ceiling and consuming
 only the public Astropy transform.
 """
 
@@ -129,24 +128,24 @@ __all__ = [
     "synthesize_time_series",
 ]
 
-#: Section 11's two-tier predicate identifier.
+#: The two-tier predicate identifier.
 TWO_TIER_PREDICATE_ID: Final = "sci004_two_tier_direct.v3"
 
-#: Section 7.3's fixed tier-1a limits and tier-2 convergence floor.  New
-#: SCI-004 bounds; no existing tolerance is changed and none may be widened.
+#: The fixed tier-1a limits and tier-2 convergence floor.  New
+#: New bounds; no existing tolerance is changed and none may be widened.
 HORIZON_FREE_RELATIVE_LIMIT: Final[float] = 1e-8
 HORIZON_FREE_ABSOLUTE_FLOOR_JY: Final[float] = 1e-10
 HORIZON_FREE_L2_LIMIT: Final[float] = 1e-8
 CONVERGENCE_FACTOR_FLOOR: Final[float] = 2.0
 
-#: Section 4.2's fixed frame budgets.
+#: The fixed frame budgets.
 FRAME_PHASE_LIMIT_RAD: Final[float] = 5e-3
 FRAME_ROOT_LIMIT_RAD: Final[float] = 2e-5
 FRAME_CUBE_RELATIVE_LIMIT: Final[float] = 5e-5
 FRAME_CUBE_FLOOR_JY: Final[float] = 1e-10
 FRAME_GAUSS_CHANGE_RELATIVE_LIMIT: Final[float] = 1e-11
 
-#: Section 8's frame-certificate rejection template, rendered as exactly one
+#: The frame-certificate rejection template, rendered as exactly one
 #: line with lower-case scientific notation.
 FRAME_CERTIFICATE_FAILURE_TEMPLATE: Final = (
     "execution.simulator='mmode' frame certificate failed: "
@@ -165,13 +164,13 @@ FRAME_CERTIFICATE_FAILURE_TEMPLATE: Final = (
 
 
 # ---------------------------------------------------------------------------
-# Section 10 tagged solver snapshot
+# Tagged solver snapshot
 # ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, slots=True)
 class DirectGateRecord:
-    """Section 7.3/11's ``sci004_two_tier_direct.v3`` every-run gate record.
+    """The ``sci004_two_tier_direct.v3`` every-run gate record.
 
     Tier 1a is the sharp half: the same pipeline evaluated with the horizon
     factor replaced by ``H === 1`` on the production and ``qcheck`` quadratures
@@ -181,7 +180,7 @@ class DirectGateRecord:
 
     Tier 1b records the with-horizon shell.  It carries **no universal limit**:
     the strict horizon step makes no finite quadrature exact, so its bound is a
-    reviewed per-fixture ``quadrature_budget_jy`` in the phase evidence.
+    reviewed per-fixture ``quadrature_budget_jy``.
 
     Tier 2 is the attributed comparison.  The deficit is never called agreement
     -- its obligations are convergence and disclosure -- and the reference is
@@ -215,7 +214,7 @@ class DirectGateRecord:
     pass_: bool
 
     def as_mapping(self) -> dict[str, Any]:
-        """Return Section 11's exact ``direct_comparison`` key order."""
+        """Return the exact ``direct_comparison`` key order."""
         return {
             "predicate_id": self.predicate_id,
             "reference_cube_sha256": self.reference_cube_sha256,
@@ -246,16 +245,16 @@ class DirectGateRecord:
 
 @dataclass(frozen=True, slots=True)
 class MModeSolverSnapshot:
-    """Section 10's m-mode arm of the strict tagged solver record.
+    """The m-mode arm of the strict tagged solver record.
 
     The ``rime`` snapshot is unchanged by the union, and this arm carries the
     exact common fields followed by the exact m-mode block.  Neither
     ``tangent_polarization_frame`` nor ``stokes_v_basis_bridge`` is nullable:
     the second is always ``radiosim.stokes-ne-theta-phi.v1``, and the first is
-    the exact six-key Section 5.1 object for a run whose sky carries linear
+    the exact six-key tangent-polarization object for a run whose sky carries linear
     polarization, or the exact literal ``not_applicable_scalar_m1`` for a run
-    that carries none -- Section 5.1's "an ``I``/``V``-only payload may omit the
-    tangent block", read at the snapshot boundary.
+    that carries none -- an ``I``/``V``-only payload may omit the
+    tangent block, read at the snapshot boundary.
     """
 
     sky_representation: str
@@ -273,7 +272,7 @@ class MModeSolverSnapshot:
     frozen_enclosure_error_cube_sha256: str
     #: Same-run phase input identity retained only in the live solver record.
     input_identity_sha256: str
-    #: Either the exact six-key Section 5.1 object or the ``M1`` literal.
+    #: Either the exact six-key tangent-polarization object or the scalar literal.
     tangent_polarization_frame: Any = MMODE_TANGENT_FRAME_M1
 
     @property
@@ -287,7 +286,7 @@ class MModeSolverSnapshot:
         return MMODE_CONVENTION
 
     def as_mapping(self) -> dict[str, Any]:
-        """Return Section 10's exact tagged snapshot key set, in order."""
+        """Return the exact tagged snapshot key set, in order."""
         return {
             "solver": "mmode",
             "sky_representation": self.sky_representation,
@@ -321,13 +320,13 @@ class MModeSolverSnapshot:
 
 
 # ---------------------------------------------------------------------------
-# Section 12.1 direction ledger (frozen half)
+# Direction ledger (frozen half)
 # ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, slots=True)
 class DirectionLedgerRow:
-    """One canonical Section 12.1 direction-ledger row."""
+    """One canonical direction-ledger row."""
 
     direction_id: str
     source_kind: str
@@ -346,7 +345,7 @@ class DirectionLedgerRow:
         return int(sum(1 for flag in self.active_frequency_mask if flag))
 
     def cirs_direction_sha256(self) -> str:
-        """Return the Section 12.1 array identity of the CIRS three-vector."""
+        """Return the array identity of the CIRS three-vector."""
         return array_digest(
             "radiosim.mmode-cirs-direction.v1",
             "cirs_direction",
@@ -357,7 +356,7 @@ class DirectionLedgerRow:
         )
 
     def direction_input_manifest(self, run_frequency_hz: np.ndarray) -> dict[str, Any]:
-        """Return the Section 12.1 ``direction_input`` preimage of this row."""
+        """Return the ``direction_input`` preimage of this row."""
         return {
             "schema_version": "radiosim.mmode-direction-input.v1",
             "direction_id": self.direction_id,
@@ -387,7 +386,7 @@ class DirectionLedgerRow:
 
 
 # ---------------------------------------------------------------------------
-# Section 12.1 frozen horizon-split direct oracle
+# Frozen horizon-split direct oracle
 # ---------------------------------------------------------------------------
 
 
@@ -422,7 +421,7 @@ def evaluate_two_tier_gate(
     deficit_max_quarter_jy: float,
     deficit_max_half_jy: float,
 ) -> DirectGateRecord:
-    """Evaluate Section 7.3's every-run two-tier gate.
+    """Evaluate the every-run two-tier gate.
 
     It runs before any result or output path is created.  Tier 1a gates the
     horizon-free shell at ``1e-8``; tier 1b records the with-horizon shell,
@@ -439,7 +438,7 @@ def evaluate_two_tier_gate(
         if cube.shape != candidate.shape:
             raise ValueError("the two-tier gate requires one common [N,B,F,4] shape")
     if candidate.ndim != 4 or candidate.shape[3] != 4:
-        raise ValueError("every SCI-004 cube has exactly four correlations")
+        raise ValueError("every m-mode cube has exactly four correlations")
     for cube in (candidate, reference, horizon_free, horizon_free_qcheck, shell):
         if not np.all(np.isfinite(cube)):
             raise ValueError("the two-tier gate requires finite cubes")
@@ -578,13 +577,13 @@ def _visibility_cube_identity(cube: np.ndarray) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Section 4.2 frame applicability certificate
+# Frame applicability certificate
 # ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, slots=True)
 class LedgerDirection:
-    """One canonical Section 12.1 direction-ledger entry."""
+    """One canonical direction-ledger entry."""
 
     direction_id: str
     source_kind: str
@@ -607,7 +606,7 @@ class LedgerDirection:
 
 @dataclass(frozen=True, slots=True)
 class FrameCertificate:
-    """The Section 4.2 ``FrameApplicabilityCertificate`` of one solve."""
+    """The ``FrameApplicabilityCertificate`` of one solve."""
 
     certificate_sha256: str
     row: Mapping[str, Any]
@@ -642,7 +641,7 @@ def build_direction_ledger(
     native_icrs: np.ndarray,
     native_solid_angle: float,
 ) -> tuple[LedgerDirection, ...]:
-    """Build Section 12.1's canonical direction ledger, in its fixed order.
+    """Build the canonical direction ledger, in its fixed order.
 
     Rows are ordered point, native, production transfer, then diagnostic
     transfer grids by increasing nside; component source indices ascend in
@@ -726,7 +725,7 @@ def build_direction_ledger(
 def _cirs_to_icrs(frame: FrozenFrame, vectors: np.ndarray) -> np.ndarray:
     """Return the ICRS ``(ra, dec)`` of frozen CIRS unit vectors.
 
-    Section 12.1's operational census consumes public
+    The operational census consumes public
     ``SkyCoord.transform_to(AltAz(...))`` values, which start from the sky's own
     ICRS description; a grid defined in the frozen CIRS frame therefore inverts
     once through the same public transform.
@@ -758,14 +757,14 @@ def magnitude_ceiling(
     payload_magnitude: float,
     factor_ceilings: Sequence[float],
 ) -> float:
-    """Return Section 12's certified magnitude ceiling ``G_abs``.
+    """Return the certified magnitude ceiling ``G_abs``.
 
     ``G_abs = round_up(|payload| * prod(certified factor ceilings))`` where
     ``|payload|`` is the contributor's resolved Stokes magnitude times its
-    integration weight and each remaining factor of the Section 6 kernel --
+    integration weight and each remaining factor of the kernel --
     every Jones-term operator norm along the chain, the unit-magnitude fringe,
     and the accepted ``M``/``Q`` factor magnitudes -- enters through a
-    design-recorded certified upper bound.  No interval extension of the
+    recorded certified upper bound.  No interval extension of the
     complete integrand is taken, and no ad-hoc estimate is admitted.
     """
     product = float(abs(payload_magnitude))
@@ -775,13 +774,13 @@ def magnitude_ceiling(
 
 
 # ---------------------------------------------------------------------------
-# Section 6 kernel, shared by the transfer and the direct oracle
+# Kernel, shared by the transfer and the direct oracle
 # ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, slots=True)
 class KernelContext:
-    """Everything the Section 6 kernel needs, resolved once for a run."""
+    """Everything the kernel needs, resolved once for a run."""
 
     frame: FrozenFrame
     beam_system: Any
@@ -790,7 +789,7 @@ class KernelContext:
     baseline_vectors_enu_m: np.ndarray
     frequencies_hz: np.ndarray
     time_mjd: float
-    #: Section 6's constant per-antenna ``M_p = H_p C_p``, in solver row order.
+    #: The constant per-antenna ``M_p = H_p C_p``, in solver row order.
     #: The chain's ``P`` term is exactly the identity for the shipped mounts, so
     #: this is the whole direction-independent factor of ``J_{p,NE}``.
     receptor_matrices: tuple[Any, ...] = ()
@@ -826,7 +825,7 @@ def frozen_enu_at_phase(
 ) -> np.ndarray:
     """Return the frozen terrestrial ``(E, N, U)`` directions at one phase.
 
-    Section 4.1's rigid group composition makes this exact: the whole instrument
+    The rigid group composition makes this exact: the whole instrument
     is fixed in the terrestrial frame and ``T(alpha) = T(0) R3(alpha)``.
     """
     attitude = frame.attitude_at(float(relative_phase_rad))
@@ -844,7 +843,7 @@ def section6_kernel(
     horizon: bool = True,
     stokes_fields: Sequence[str] = ("I",),
 ) -> dict[str, np.ndarray]:
-    r"""Return Section 6's ``K^X_{pqfc}`` cells, each shaped ``(n_dir, B, F, 4)``.
+    r"""Return the ``K^X_{pqfc}`` cells, each shaped ``(n_dir, B, F, 4)``.
 
     .. math::
 
@@ -852,9 +851,9 @@ def section6_kernel(
         \bigl[J_{p,\theta\phi}P^X_{\theta\phi}J^H_{q,\theta\phi}\bigr]_c
         K_{pq}(\hat n)H(\hat n)
 
-    With Section 5.2's bridge ``J_{\theta\phi}=J_{NE}D`` the bracket is exactly
-    ``[J_{p,NE}(D P^X D)J^H_{q,NE}]_c``, and Section 6 anchors ``J_{NE}`` to the
-    accepted direct RIME: the chain's direction-independent terms -- the
+    With the bridge ``J_{\theta\phi}=J_{NE}D`` the bracket is exactly
+    ``[J_{p,NE}(D P^X D)J^H_{q,NE}]_c``, and ``J_{NE}`` is anchored to the
+    direct RIME: the chain's direction-independent terms -- the
     resolved receptor factors ``M_p = H_p C_p`` among them -- right-multiply the
     celestial ``(North, East)`` coherency as **constant** matrices in that same
     basis, while every mount-dependent tangent rotation belongs to the ``P``
@@ -862,7 +861,7 @@ def section6_kernel(
     unspecified mounts.  So ``J_{p,NE}(\hat n) = M_p E_p(\hat n)`` and no
     transport angle enters the kernel: constant cells are constant coefficients
     on spin-weighted fields, which preserves the integrand's spin weight and
-    keeps Section 7.3's spin-``+-2`` quadrature spectrally exact.
+    keeps the spin-``+-2`` quadrature spectrally exact.
 
     Omitting ``M_p`` is harmless only for Stokes ``I`` under a unitary receptor
     -- ``M P^I M^H = (1/2) M M^H = (1/2) I_2`` -- and is wrong for every
@@ -870,7 +869,7 @@ def section6_kernel(
     than at the correlation-labelling boundary.
 
     The fringe is the *existing* geometric phase at its accepted sign, and the
-    horizon factor is Section 6's one shared strict ``alt > 0`` predicate with
+    horizon factor is the one shared strict ``alt > 0`` predicate with
     equality excluded -- no epsilon, beam cutoff, or half weight.
 
     Parameters
@@ -883,7 +882,7 @@ def section6_kernel(
     horizon : bool
         When ``False`` the horizon factor is replaced by ``H === 1`` and
         **everything else is identical**: same grids, same beam object, same
-        fringe, same packing, contraction and synthesis.  That is Section 7.3's
+        fringe, same packing, contraction and synthesis.  That is the
         tier-1a ablation, and it runs through this one code path precisely so
         the compared pipelines cannot diverge anywhere but the factor under
         test.
@@ -978,7 +977,7 @@ _SPEED_OF_LIGHT_M_PER_S: Final[float] = 299792458.0
 
 
 def field_integrands(kernels: Mapping[str, Any]) -> dict[str, Any]:
-    r"""Return Section 6's four field integrands from the four Stokes kernels.
+    r"""Return the four field integrands from the four Stokes kernels.
 
     .. math::
 
@@ -990,7 +989,7 @@ def field_integrands(kernels: Mapping[str, Any]) -> dict[str, Any]:
     code object serves the production transfer and the acceptance fixture, so
     the conjugate placement cannot differ between the two.
 
-    The keys are Section 5.3's field names, not Stokes names.
+    The keys are the field names, not Stokes names.
     """
     stokes_q = kernels["Q"]
     stokes_u = kernels["U"]
@@ -1003,7 +1002,7 @@ def field_integrands(kernels: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _is_polarized_table(table: Any) -> bool:
-    """Return whether a packed block table carries Section 5.3's four fields."""
+    """Return whether a packed block table carries the four fields."""
     from radiosim.core.mmode.types import PolarizedPackedTable
 
     return isinstance(table, PolarizedPackedTable)
@@ -1012,7 +1011,7 @@ def _is_polarized_table(table: Any) -> bool:
 def _packed_block_row(table: Any, order: int, field: str) -> Mapping[str, Any] | None:
     """Return one ``(signed m, field)`` block row, or ``None`` when it does not exist.
 
-    Section 5.3's signed-``m``-major layout makes both lookups exact positions
+    The signed-``m``-major layout makes both lookups exact positions
     rather than searches: a scalar table has one row per signed ``m`` and
     represents only the ``I`` field, while a four-field table has
     ``len(FIELD_ORDER)`` consecutive rows per signed ``m`` in the fixed field
@@ -1031,7 +1030,7 @@ def _packed_block_row(table: Any, order: int, field: str) -> Mapping[str, Any] |
 
 
 # ---------------------------------------------------------------------------
-# Section 4.2 frame applicability certificate
+# Frame applicability certificate
 # ---------------------------------------------------------------------------
 
 
@@ -1045,7 +1044,7 @@ def build_input_identity(
     directions: Sequence[LedgerDirection],
     tangent_frame: Any = None,
 ) -> tuple[dict[str, Any], str]:
-    """Return Section 14.3's complete input-identity manifest and its digest.
+    """Return the complete input-identity manifest and its digest.
 
     The manifest is the value-bearing preimage of every resolved input the run
     consumed: the site, both canonical grids and their UTC/UT1 mappings, the
@@ -1186,7 +1185,7 @@ def build_input_identity(
 def _identity_manifest(
     schema: str, kind: str, scalars: Sequence[tuple[str, str, Any]]
 ) -> tuple[dict[str, Any], str]:
-    """Return one Section 14.3 parameter/morphology identity and its digest."""
+    """Return one parameter/morphology identity and its digest."""
     manifest = {
         "schema_version": schema,
         "identity_kind": kind,
@@ -1202,7 +1201,7 @@ def _identity_manifest(
 def _beam_rows(
     beam_system: Any, instrument: Any, antenna_ids: Sequence[Any]
 ) -> list[dict[str, Any]]:
-    """Return Section 14.3's beam rows, grouped by resolved response identity.
+    """Return the beam rows, grouped by resolved response identity.
 
     ``BeamSystem.response_key`` is the canonical grouping key: two antennas
     share it exactly when their resolved responses are identical, which is what
@@ -1252,7 +1251,7 @@ def _beam_rows(
     return groups
 
 
-#: Section 14.3's ``polarization_frame`` value for a payload Section 5.1 lets
+#: The ``polarization_frame`` value for a payload that may
 #: omit the tangent block -- one with no non-zero ``Q`` or ``U``.
 NO_LINEAR_POLARIZATION_FRAME: Final = "not_applicable_no_linear_polarization"
 
@@ -1263,9 +1262,9 @@ def _sky_component_rows(
     frequencies_hz: np.ndarray,
     tangent_frame: Any = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Return Section 14.3's sky-component and direction-input row arrays.
+    """Return the sky-component and direction-input row arrays.
 
-    ``polarization_frame`` is the resolved Section 5.1 tangent block when the
+    ``polarization_frame`` is the resolved tangent block when the
     payload carries linear polarization, and the fixed
     ``not_applicable_no_linear_polarization`` literal otherwise.  A polarized run
     whose identity manifest claimed the literal would describe a different sky
@@ -1325,7 +1324,7 @@ def _sky_component_rows(
 
 
 def _jones_term_rows(jones: Any) -> list[dict[str, Any]]:
-    """Return Section 14.3's Jones-term rows in canonical chain order."""
+    """Return the Jones-term rows in canonical chain order."""
     rows: list[dict[str, Any]] = []
     terms = tuple(getattr(jones, "terms", ()) or ())
     for index, term in enumerate(terms):
@@ -1365,20 +1364,20 @@ def build_frame_certificate(
     beam_peak_ceiling: float,
     input_identity_sha256: str,
 ) -> FrameCertificate:
-    """Compute the Section 4.2 certificate in memory, before harmonic work.
+    """Compute the certificate in memory, before harmonic work.
 
     Both censuses run over the complete direction ledger: the frozen analytic
     trajectory from its exact integer-ratio topology decision, and the
-    operational trajectory from Section 12.1's certified-ceiling scan.  Their
+    operational trajectory from the certified-ceiling scan.  Their
     closed root enclosures then enter the unchanged pairing, lift, slab, sign
     and membership machinery, and the point/native rows drive the horizon-split
     Gauss-64/128 direct cubes with their certified magnitude-ceiling error
     disks.
 
-    The returned row is the complete Section 14.2 frame row less exactly
+    The returned row is the complete frame row less exactly
     ``fixture_id``, ``certificate_sha256`` and ``pass``, which is precisely the
-    preimage Section 14.3 hashes, so the evidence generator adds those three
-    fields and embeds the row verbatim rather than rebuilding it.
+    preimage that is hashed, so a caller adds those three fields and embeds the
+    row verbatim rather than rebuilding it.
     """
     horizon_lo, horizon_hi = grid.horizon_domain
     frozen = [
@@ -1434,7 +1433,7 @@ def build_frame_certificate(
     membership_rows, membership_ledger, membership_mismatches = _membership(
         directions, frozen, scan.centre_values, slab_geometry, grid
     )
-    # Section 12.1's economy is a projection, not a loss, and that claim is
+    # The economy is a projection, not a loss, and that claim is
     # checked rather than asserted: the retained masks are expanded back to the
     # complete per-sample array here and re-digested against the ledger.
     if expand_membership_masks(membership_rows, grid) != membership_ledger:
@@ -1721,7 +1720,7 @@ def build_frame_certificate(
 def _direction_rows(
     directions: Sequence[LedgerDirection], context: KernelContext
 ) -> tuple[list[dict[str, Any]], str]:
-    """Return Section 12.1's canonical direction ledger rows and their digest."""
+    """Return the canonical direction ledger rows and their digest."""
     frequencies = [f64be(float(value)) for value in context.frequencies_hz]
     rows: list[dict[str, Any]] = []
     for row in directions:
@@ -1776,7 +1775,7 @@ def _direction_rows(
 def direction_input_manifest(
     row: LedgerDirection, frequencies_hz: Sequence[float]
 ) -> dict[str, Any]:
-    """Return Section 12's complete direction-input preimage for one row."""
+    """Return the complete direction-input preimage for one row."""
     vector = np.asarray(row.cirs_direction, dtype=np.float64)
     stokes = np.asarray(row.resolved_stokes_iau, dtype=np.float64)
     if not np.all(np.isfinite(stokes)) or not np.all(np.isfinite(vector)):
@@ -1802,7 +1801,7 @@ def direction_input_manifest(
 def _transfer_catalog(
     directions: Sequence[LedgerDirection],
 ) -> tuple[list[dict[str, Any]], str]:
-    """Return Section 12.1's transfer-grid catalogue and its digest."""
+    """Return the transfer-grid catalogue and its digest."""
     groups: list[tuple[str, int]] = []
     members: dict[tuple[str, int], list[str]] = {}
     for row in directions:
@@ -1837,7 +1836,7 @@ def _transfer_catalog(
 def _enclosure_manifest(
     *, input_identity_sha256: str, frame_matrix_sha256: str
 ) -> tuple[dict[str, Any], str]:
-    """Return Section 12.1's direct-integrand enclosure manifest and digest."""
+    """Return the direct-integrand enclosure manifest and digest."""
     root = Path(__file__).resolve().parents[4]
     implementation = [
         {
@@ -1902,7 +1901,7 @@ def _sign_intervals(
     signs are compared at each interval's deterministic interior midpoint,
     outside the paired-root mismatch slabs.
 
-    Section 4.2 requires the operational sign to come from the same public-API
+    The operational sign must come from the same public-API
     evaluator the scan consumes; the midpoints are not scan boundaries, so they
     are evaluated in one batch through that same object rather than through the
     frozen attitude.
@@ -2113,7 +2112,7 @@ def _tangent_rotation(first: np.ndarray, second: np.ndarray) -> np.ndarray:
 
     The local east direction of a topocentric tangent frame is
     ``normalize(up x n)``; the angle between the two frames' east vectors is the
-    rotation a polarization basis would undergo, which Section 4.2 records as a
+    rotation a polarization basis would undergo, which is recorded as a
     non-gating attribution diagnostic.
     """
     up = np.asarray([0.0, 0.0, 1.0])
@@ -2132,8 +2131,8 @@ def _tangent_rotation(first: np.ndarray, second: np.ndarray) -> np.ndarray:
 class _operational_directions:  # noqa: N801 - a callable evaluator, not a type
     """Public-Astropy ``(E, N, U)`` directions for the whole ledger.
 
-    Section 12.1 consumes only the public
-    ``SkyCoord.transform_to(AltAz(...))`` values; the altitude and azimuth they
+    Only the public
+    ``SkyCoord.transform_to(AltAz(...))`` values are consumed; the altitude and azimuth they
     return are converted to the same ``(East, North, Up)`` triad the frozen model
     reports, so the two are compared in one common frame.
     """
@@ -2382,7 +2381,7 @@ def _membership(
 ) -> tuple[list[dict[str, Any]], str, int]:
     """Compare strict ``alt > 0`` membership at every retained sample centre.
 
-    Section 12.1 evaluates one row for every direction and sample centre, and
+    One row is evaluated for every direction and sample centre, and
     ``horizon_membership_ledger_sha256`` digests that complete canonical
     per-sample array -- but the *retained* evidence embeds the compact
     per-direction mask form.  The expansion from masks back to per-sample rows
@@ -2393,9 +2392,9 @@ def _membership(
     The expanded array is streamed straight into the digest here and never
     materialized.
 
-    Section 4.2 requires the two models to evaluate membership *independently*:
+    The two models evaluate membership *independently*:
     the frozen side from its own analytic trajectory and the operational side
-    from the same public-API values the Section 12.1 scan consumed -- never
+    from the same public-API values the scan consumed -- never
     through the frozen attitude, which would make the counter a comparison of
     one model with itself.  Both sides then apply the one shared strict
     ``alt > 0`` predicate.
@@ -2485,7 +2484,7 @@ def _membership(
 
 
 def _visibility_mask_hex(bits: np.ndarray) -> str:
-    """Return Section 12.1's sample-ordered visibility mask.
+    """Return the sample-ordered visibility mask.
 
     Lowercase hex of the sample-ordered bits, most significant bit first,
     zero-padded to whole bytes.
@@ -2504,7 +2503,7 @@ def expand_membership_masks(
 ) -> str:
     """Re-digest the per-sample membership array from its retained masks.
 
-    Section 12.1 requires the strict validator to expand the masks, rebuild the
+    A strict validator must expand the masks, rebuild the
     per-sample array bytes, and re-digest them against the ledger digest.  This
     is that expansion, written once and shared by the runtime and the validator
     so the two cannot drift.
@@ -2545,7 +2544,7 @@ def expand_membership_masks(
 
 
 def _mask_bits(mask_hex: str, count: int) -> list[bool]:
-    """Decode one Section 12.1 visibility mask back to sample-ordered bits."""
+    """Decode one visibility mask back to sample-ordered bits."""
     width = (count + 7) // 8
     if len(mask_hex) != width * 2:
         raise ValueError("visibility mask is not zero-padded to whole bytes")
@@ -2861,7 +2860,7 @@ def _direct_cubes(
     enclosure_manifest_sha256: str,
 ) -> dict[str, Any]:
     """Evaluate the four horizon-split direct cubes, both error cubes, and the
-    Section 12.1 ``direct_split_rows`` ledger they are reduced from.
+    ``direct_split_rows`` ledger they are reduced from.
 
     One row is emitted for every direction, sample, frequency, baseline,
     correlation and piece of the single shared exact-turn partition.  Each row
@@ -2870,7 +2869,7 @@ def _direct_cubes(
     built, hashed and discarded, so the node arrays they authenticate are never
     retained.
 
-    The integrand is the complete Section 6 sum ``sum_X K^X s_X`` over the four
+    The integrand is the complete sum ``sum_X K^X s_X`` over the four
     Shaw fields of the resolved payload.  A component whose resolved payload is
     exactly zero at every frequency contributes exactly zero and is skipped, so
     a Stokes-``I`` sky evaluates precisely the arithmetic it did before the
@@ -2933,7 +2932,7 @@ def _direct_cubes(
             continue
         direct_ordinal += 1
         stokes = np.asarray(row.resolved_stokes_iau, dtype=np.float64)
-        # Section 5.2's bridge, through the one shared code object: the kernel
+        # The bridge, through the one shared code object: the kernel
         # cells are ``M (D P^X D) M^H``, so they respond to the *Shaw* fields.
         # Contracting them with an unbridged RadioSim ``U`` would sign-flip
         # exactly one of the four contributions and make this oracle a different
@@ -2957,11 +2956,11 @@ def _direct_cubes(
                 if bool(np.any(payloads[name] != 0.0))
             ),
         )
-        # Section 12's certified ceiling covers the whole integrand: every
+        # The certified ceiling covers the whole integrand: every
         # ``P^X`` has operator norm ``1/2`` and every resolved receptor matrix
         # is unitary, so ``sum_X |s_X|`` times the certified beam and fringe
         # ceilings bounds ``|sum_X K^X s_X|``.  For a Stokes-``I`` payload the
-        # sum is exactly ``|I|`` and the bound is the accepted M1 one.
+        # sum is exactly ``|I|`` and the bound is the scalar one.
         total = np.sum(
             np.abs(np.stack([payloads[name] for name in STOKES_COMPONENT_ORDER])),
             axis=0,
@@ -3144,7 +3143,7 @@ def _inside_enclosure(
 ) -> bool:
     """Return whether a piece meets one crossing's enclosure-plus-guards union.
 
-    Section 12 makes every piece inside that closed union a
+    Every piece inside that closed union is a
     ``root_enclosure``-class piece for the error-disk rule, so a guard is
     certified-bounded physically rather than assumed empty.
     """
@@ -3179,7 +3178,7 @@ def _direct_split_row(
     empty_rectangle: Sequence[str],
     node_totals: dict[str, int],
 ) -> dict[str, Any]:
-    """Build one Section 12.1 ``direct_split_rows`` entry and its six digests."""
+    """Build one ``direct_split_rows`` entry and its six digests."""
     shared = {
         "input_identity_sha256": input_identity_sha256,
         "canonical_era_grid_sha256": grid.canonical_era_grid_sha256,
@@ -3287,7 +3286,7 @@ def _piece_cuts(
 ) -> tuple[Fraction, ...]:
     """Return the one common exact-turn partition of a single exposure.
 
-    Section 12 cuts at every frozen root-enclosure bound and at every
+    The partition cuts at every frozen root-enclosure bound and at every
     operational root-enclosure *or guard-interval* bound: an operational
     crossing's ambiguous region is the closed union of its enclosure and its
     flanking guards, so any structure the ceiling rule could not exclude beside
@@ -3307,7 +3306,7 @@ def _piece_cuts(
 
 
 # ---------------------------------------------------------------------------
-# Section 6 forward path
+# Forward path
 # ---------------------------------------------------------------------------
 
 
@@ -3319,9 +3318,9 @@ def transfer_sample_rows(
     production_table: Any,
     diagnostic_table: Any,
 ) -> list[dict[str, Any]]:
-    """Return Section 7.3's ``transfer_sample_rows``, one per grid and cell.
+    """Return the ``transfer_sample_rows``, one per grid and cell.
 
-    Each row's ``concatenation_sha256`` is the Section 14 ``A`` identity over the
+    Each row's ``concatenation_sha256`` is the ``A`` identity over the
     direction-ledger-ordered concatenation of every catalogued direction's packed
     contribution vector for that cell.  The concatenation is built one grid at a
     time from the same per-node weighting the production transform accumulates,
@@ -3330,7 +3329,7 @@ def transfer_sample_rows(
 
     A scalar block table evaluates the ``I`` field only; the three remaining
     fixed-order fields contribute exact complex zero and are recorded as such
-    rather than omitted, because Section 7.3's row set is the complete
+    rather than omitted, because the row set is the complete
     ``(1+len(Q_diag))*B*F*C*4`` product.  A four-field table evaluates each
     field into exactly its own packed columns, leaving the other fields' columns
     exactly zero in that field's contribution array.
@@ -3436,16 +3435,16 @@ def build_production_transfer(
     table: Any,
     horizon: bool = True,
 ) -> np.ndarray:
-    r"""Return ``B^X_{pqfc,lm}`` on the Section 7.3 iso-Gauss grid.
+    r"""Return ``B^X_{pqfc,lm}`` on the iso-Gauss grid.
 
     ``B_lm = integral(K Y_lm dOmega)`` -- the harmonic is *unconjugated* against
     the conjugated sky expansion, so ``sum_lm B_lm a_lm`` reproduces
     ``integral(K I dOmega)``.  The grid lives in the frozen CIRS frame, whose
-    polar axis is the rotation axis, which is what makes Section 4.1's rigid
+    polar axis is the rotation axis, which is what makes the rigid
     group composition give ``B_lm(alpha) = B_lm(0) exp(+i m alpha)`` exactly.
 
-    A scalar block table selects Section 6's ``B^I`` alone.  The four-field
-    table of Section 5.3 selects the complete polarized set, with
+    A scalar block table selects the ``B^I`` alone.  The four-field
+    table selects the complete polarized set, with
 
     .. math::
 
@@ -3456,7 +3455,7 @@ def build_production_transfer(
     evaluated on the terrestrial directions -- the horizon predicate, the fringe
     and the beam are the only factors that see them -- while every harmonic is
     evaluated on the celestial angles of the same node, which is the basis
-    Section 6 anchors the constant receptor cells to.
+    the constant receptor cells are anchored to.
     """
     from radiosim.core.mmode.harmonics import (
         field_columns,
@@ -3504,7 +3503,7 @@ def build_production_transfer(
 def project_packed(values: np.ndarray, *, source: Any, target: Any) -> np.ndarray:
     r"""Project a packed buffer onto a lower ``(lmax, mmax)`` block table.
 
-    Section 7.3's convergence levels are *projections of the retained vectors*,
+    The convergence levels are *projections of the retained vectors*,
     never re-transforms.  The projection is exact and is a pure slice: the
     signed-``m``-major table gives block ``m`` the degrees ``l = |m| .. lmax``
     in ascending order, so the same block truncated to ``l = |m| .. L`` is a
@@ -3552,7 +3551,7 @@ def contract_and_synthesize(
     sky: np.ndarray,
     mmax: int,
 ) -> np.ndarray:
-    r"""Return Section 6's exposure-averaged time-domain cube ``V0``.
+    r"""Return the exposure-averaged time-domain cube ``V0``.
 
     The per-``m`` forward product is
 
@@ -3609,7 +3608,7 @@ def point_sky_coefficients(
 ) -> np.ndarray:
     """Return the analytic point-delta sky coefficients, ``(frequency, packed)``.
 
-    Section 7.1: point components are not silently rasterized.  The harmonics
+    Point components are not silently rasterized.  The harmonics
     are evaluated at the exact transported source direction.
     """
     from radiosim.core.mmode.harmonics import packed_conjugate_harmonics
@@ -3623,7 +3622,7 @@ def point_sky_coefficients(
 def _celestial_angles(directions: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Return the frozen-frame ``(colatitude, longitude)`` of unit vectors.
 
-    Section 6's landed direct-RIME basis puts every harmonic evaluation on the
+    The direct-RIME basis puts every harmonic evaluation on the
     celestial angles of the direction, so the transfer nodes, the analytic point
     coefficients and the pixel-measure projection all reach this one conversion.
     """
@@ -3642,9 +3641,9 @@ def polarized_point_sky_coefficients(
 ) -> np.ndarray:
     """Return the analytic full-Stokes point coefficients, ``(frequency, packed)``.
 
-    Section 7.1's analytic delta-function rule, with all four Section 5.3 fields:
+    The analytic delta-function rule, with all four fields:
     the scalar ``I``/``V`` expansions and the spin ``+-2`` pair are evaluated at
-    the exact transported source direction, never rasterized.  Section 5.2's
+    the exact transported source direction, never rasterized.  The
     bridge is applied once, by the shared
     :func:`~radiosim.core.mmode.sky.resolve_stokes_fields`.
     """
@@ -3662,7 +3661,7 @@ def polarized_point_sky_coefficients(
 
 
 def certificate_identity(row: Mapping[str, Any]) -> str:
-    """Return Section 14.0's ``certificate_sha256`` of a frame-certificate row.
+    """Return the ``certificate_sha256`` of a frame-certificate row.
 
     The digest is taken over the row excluding exactly ``fixture_id``,
     ``certificate_sha256`` and ``pass``, so no nested manifest can contain the
@@ -3677,7 +3676,7 @@ def certificate_identity(row: Mapping[str, Any]) -> str:
 
 
 def render_frame_certificate_failure(**values: Any) -> str:
-    """Render Section 8's dynamic frame-certificate rejection line.
+    """Render the dynamic frame-certificate rejection line.
 
     If no paired horizon root exists, ``horizon_root_max`` is rendered as the
     fixed numeric ``0.000000e+00``, and the mismatch measure and limit are also
@@ -3706,7 +3705,7 @@ def _turn_row(value: Fraction) -> str:
 
 
 class MModeFrameCertificateFailed(RuntimeError):
-    """Section 4.2's frame-applicability certificate rejected the run.
+    """The frame-applicability certificate rejected the run.
 
     The certificate is computed in memory for every solve, before harmonic
     work, and it has no waiver: a run whose frozen and operational censuses
@@ -3737,11 +3736,11 @@ class MModeFrameCertificateFailed(RuntimeError):
 
 
 class MModeTruncationGateFailed(RuntimeError):
-    """Section 7.3's every-run two-tier gate rejected the run.
+    """The every-run two-tier gate rejected the run.
 
     The gate is authoritative and runs before any result or output path is
     created.  Tier 1a's ``1e-8`` limits and tier 2's monotone-decrease and
-    quarter-to-full predicates are fixed SCI-004 bounds and may not be widened,
+    quarter-to-full predicates are fixed bounds and may not be widened,
     so a run whose pipeline or truncation cannot meet them has no result.
     """
 
@@ -3764,7 +3763,7 @@ class MModeTruncationGateFailed(RuntimeError):
 def _site_geodetic(location: Any) -> tuple[float, float, float]:
     """Return the resolved geodetic site as ``(longitude, latitude, height)``.
 
-    Section 4.1 builds the fixed local ITRS basis from the resolved geodetic
+    The fixed local ITRS basis is built from the resolved geodetic
     site, so the frame reads the run's one observing ``EarthLocation`` rather
     than re-deriving a position from the antenna layout.
     """
@@ -3780,7 +3779,7 @@ def _site_geodetic(location: Any) -> tuple[float, float, float]:
 def _kernel_context(
     request: SkySolveRequest, frame: FrozenFrame, grid: CanonicalEraGrid
 ) -> KernelContext:
-    """Resolve the Section 6 kernel inputs once for the run."""
+    """Resolve the kernel inputs once for the run."""
     from astropy.time import Time
 
     from radiosim.core.beam.runtime import AntennaId
@@ -3816,7 +3815,7 @@ def _kernel_context(
         ),
         frequencies_hz=np.asarray(request.frequencies, dtype=np.float64),
         time_mjd=float(np.asarray(reference.mjd)),
-        # Section 6's constant ``M_p = H_p C_p``, from the maintained direct-RIME
+        # The constant ``M_p = H_p C_p``, from the maintained direct-RIME
         # receptor code objects rather than a second derivation.
         receptor_matrices=resolved_receptor_matrices(
             receptors=request.receptors, instrument=instrument
@@ -3859,7 +3858,7 @@ def _resolve_point_component(
     spectrum = ratio ** spectral_index[:, None]
     stokes = np.zeros((ra.shape[0], context.n_frequencies, 4), dtype=np.float64)
     stokes[:, :, 0] = flux[:, None] * spectrum
-    # Section 12.1's ledger row carries ``resolved_stokes_iau`` and derives its
+    # The ledger row carries ``resolved_stokes_iau`` and derives its
     # ``active_frequency_mask`` from it, so all four components are resolved
     # here.  Zeroing ``Q``/``U``/``V`` would make a polarized payload describe
     # itself to the ledger, the certificate and the direct machinery as an
@@ -3883,7 +3882,7 @@ def _resolve_point_component(
     )
 
 
-#: Section 7.3's four local attribution diagnostics, in their fixed order.
+#: The four local attribution diagnostics, in their fixed order.
 DIAGNOSTIC_IDS: Final[tuple[str, ...]] = (
     "quadrature",
     "l_tail",
@@ -3893,11 +3892,11 @@ DIAGNOSTIC_IDS: Final[tuple[str, ...]] = (
 
 
 def build_m1_evidence(request: SkySolveRequest) -> dict[str, Any]:
-    """Return every Section 14.2 M1 preimage one fixture's run produces.
+    """Return every preimage one fixture's run produces.
 
     The forward solve is the *same* pipeline the strategy runs -- the shared
     ``_mmode_pipeline`` body -- so the evidence cannot describe a run the solver
-    never performed.  On top of it this builds Section 7.3's two complete
+    never performed.  On top of it this builds the two complete
     coverage preimages: ``direct_coverage`` over every output cell of the
     authoritative frozen-direct comparison, and ``shell_coverage`` with the
     transfer-sample concatenation rows, the four diagnostic cubes' per-cell
@@ -4167,7 +4166,7 @@ def _field_block_rows(
     production_sky: np.ndarray,
     dimensions: Any,
 ) -> list[dict[str, Any]]:
-    """Return Section 7.3's per-field, per-signed-``m`` block diagnostics.
+    """Return the per-field, per-signed-``m`` block diagnostics.
 
     Every one of the four zero-extended diagnostic operands is measured *before*
     field summation, one signed-``m`` block at a time, so a cancellation between
@@ -4179,7 +4178,7 @@ def _field_block_rows(
     A scalar run evaluates the ``I`` field only, so it is the one field with a
     non-zero vector, in the fixed field order's first position; a full-Stokes run
     measures all four, each from its own packed columns and carrying its own
-    Section 6 forward weight.
+    forward weight.
     """
     from radiosim.core.mmode.time import exposure_sinc_weights, unit_circle_turn
 
@@ -4198,7 +4197,7 @@ def _field_block_rows(
     }
     zero = np.zeros(samples, dtype=np.complex128)
 
-    #: The four Section 7.3 joins as ``(left, right)`` operand descriptors,
+    #: The four joins as ``(left, right)`` operand descriptors,
     #: where an operand is ``(grid, lmax, mmax)`` and ``grid`` selects the
     #: retained transfer vector the block is projected from.
     joins = {
@@ -4292,7 +4291,7 @@ def _field_block_row(
     joins: Mapping[str, Any],
     block_value: Any,
 ) -> dict[str, Any]:
-    """Return one Section 7.3 field/block diagnostic row and its four vectors.
+    """Return one field/block diagnostic row and its four vectors.
 
     A scalar run evaluates the ``I`` field, so the three remaining fixed-order
     fields have no packed columns and contribute the exact zero time vector.
@@ -4350,15 +4349,15 @@ def _field_block_row(
 def _mmode_pipeline(request: SkySolveRequest) -> dict[str, Any]:
     """Run one full-sidereal m-mode forward solve up to its two-tier gate.
 
-    The order is the design's: the resolved payload is validated, the exact-turn
-    grid and frozen frame are resolved, the Section 4.2 certificate is computed
-    **before** any harmonic work, and Section 7.3's authoritative complete
+    The order is fixed: the resolved payload is validated, the exact-turn
+    grid and frozen frame are resolved, the certificate is computed
+    **before** any harmonic work, and the authoritative complete
     frozen-direct gate is evaluated before any result exists.  The direct point
     and HEALPix production kernels are never called from this path.
 
     Both public entry points share this one body: ``solve_mmode`` turns the
     result into the strategy outcome, and ``build_m1_evidence`` retains the same
-    objects as the Section 14.2 preimages.  A second, divergent pipeline would
+    objects as the preimages.  A second, divergent pipeline would
     let the evidence describe a run the solver never performed.
     """
     from radiosim.core.mmode.harmonics import (
@@ -4495,7 +4494,7 @@ def _mmode_pipeline(request: SkySolveRequest) -> dict[str, Any]:
     )
 
     # Tier 2: the convergence levels are exact block-table projections of the
-    # retained vectors -- Section 7.3 pairs each level with ``min(mmax, level)``
+    # retained vectors -- each level is paired with ``min(mmax, level)``
     # and the production quadrature -- never re-transforms.
     quarter_level = max(2, dimensions.lmax // 4)
     half_level = max(quarter_level + 1, dimensions.lmax // 2)
@@ -4546,8 +4545,8 @@ def _mmode_pipeline(request: SkySolveRequest) -> dict[str, Any]:
         "input_identity_manifest": input_manifest,
         "input_identity_sha256": input_identity_sha256,
         "point_cirs": point_cirs,
-        # Section 4.1's *untransported* catalogue coordinates, retained beside
-        # the transported directions so Section 12.2's omitted-tangent-transport
+        # The *untransported* catalogue coordinates, retained beside
+        # the transported directions so the omitted-tangent-transport
         # non-vacuity control can be measured against the same run rather than
         # against a second, differently configured one.
         "point_icrs": point_icrs,
@@ -4564,8 +4563,8 @@ def _mmode_pipeline(request: SkySolveRequest) -> dict[str, Any]:
 def _payload_is_polarized(point_stokes: np.ndarray) -> bool:
     """Return whether a resolved payload has any non-zero ``Q``, ``U`` or ``V``.
 
-    This selects Section 10's ``execution_path``.  ``V`` counts here although it
-    does not trigger Section 5.1's tangent-frame requirement -- ``V`` is a
+    This selects the ``execution_path``.  ``V`` counts here although it
+    does not trigger the tangent-frame requirement -- ``V`` is a
     spin-0 field with no tangent-basis dependence, but it is still a polarized
     contribution that the ``I``-only forward product would drop.
     """
@@ -4578,19 +4577,19 @@ def _payload_is_polarized(point_stokes: np.ndarray) -> bool:
 
 
 def _resolved_tangent_frame(request: SkySolveRequest, point_stokes: np.ndarray) -> Any:
-    """Return Section 10's ``tangent_polarization_frame`` value for one run.
+    """Return the ``tangent_polarization_frame`` value for one run.
 
-    Section 5.1 requires "every point or HEALPix payload with non-zero ``Q`` or
-    ``U``" to carry the six-key block and lets "an ``I``/``V``-only payload omit
-    the tangent block", so the value is read from the *resolved* payload rather
+    Every point or HEALPix payload with non-zero ``Q`` or ``U`` must carry the
+    six-key block, and an ``I``/``V``-only payload may omit the tangent block, so
+    the value is read from the *resolved* payload rather
     than from the document: a source may declare a frame it does not need, and a
     run's snapshot should describe the sky it actually integrated.
 
     ``coordinate_frame`` is ``icrs`` because the harmonic expansion itself is
-    performed in the frozen celestial frame of Section 4.1 -- a Galactic-declared
+    performed in the frozen celestial frame -- a Galactic-declared
     payload is transported into it, with its tangent basis, before any spin
-    expansion, which is exactly what Section 5.1 forbids skipping.  The remaining
-    five keys are Section 5.1's fixed canonical literals; a document may declare
+    expansion, which must never be skipped.  The remaining
+    five keys are the fixed canonical literals; a document may declare
     the HEALPix/CMB ``north_through_west`` *source* convention, but what is
     stored, integrated and recorded here is always the IAU one.
     """
@@ -4605,44 +4604,41 @@ def _resolved_tangent_frame(request: SkySolveRequest, point_stokes: np.ndarray) 
     return TangentPolarizationFrame.canonical("icrs").as_mapping()
 
 
-#: Section 8's exact ``mmode_public_components`` code and message.
+#: The exact ``mmode_public_components`` code and message.
 MMODE_PUBLIC_COMPONENTS_CODE: Final = "mmode_public_components"
 MMODE_PUBLIC_COMPONENTS_MESSAGE: Final = (
     "execution.simulator='mmode' supports point-source components only in this "
     "phase; a HEALPix-bearing sky requires a future accepted phase."
 )
 
-#: Section 8's exact ``mmode_public_beam`` code and message.
+#: The exact ``mmode_public_beam`` code and message.
 MMODE_PUBLIC_BEAM_CODE: Final = "mmode_public_beam"
 MMODE_PUBLIC_BEAM_MESSAGE: Final = (
     "execution.simulator='mmode' supports the scalar beam response only in this "
     "phase; a non-scalar resolved beam system requires a future accepted phase."
 )
 
-#: The Stage-3 accepted-subset literal a full-efield FITS definition carries.
+#: The accepted-subset literal a full-efield FITS definition carries.
 _FULL_EFIELD_SUBSET: Final = "sci005-stage3-full-efield-v1"
 
 
 def _rejects_public_capability(request: SkySolveRequest) -> list[Any]:
-    """Return the Section 8 issues this request must be refused with, if any.
+    """Return the issues this request must be refused with, if any.
 
-    ``docs/development/sci004_mmode_design.md`` Section 11, as narrowed by the
-    accepted accepted-capability-characterization-envelope correction: "the
-    public path rejects a HEALPix-bearing payload and a non-scalar resolved beam
-    system with the Section 8 typed issues before any work".
+    The public path rejects a HEALPix-bearing payload and a non-scalar resolved
+    beam system with typed issues before any work.
 
     Both refusals close a measured silent defect rather than a hypothetical one.
     The public solve path builds a point component and nothing else, so a
     HEALPix-bearing sky previously ran to completion and published an
     identically zero cube whose ``component_element_counts`` was ``[0]`` -- a
-    result the Section 7.3 gate passes vacuously through its exact-zero corner --
+    result the gate passes vacuously through its exact-zero corner --
     and a hybrid payload silently lost its diffuse half while its gate passed on
     the point half alone.  A non-scalar resolved beam previously failed after
     the whole frame and transfer stage with an untyped ``BeamEvaluationError``
     naming a missing ``boresight_parallactic_rad``.  Rejecting is not a
-    narrowing of the accepted M2 capability: accepted M2 never licensed either
-    run through the public path, and Section 11 records both as deferred,
-    future red-sliced work.
+    narrowing of the supported capability: neither was ever supported through
+    the public path, and both are deferred future work.
     """
     from radiosim.io.config import ConfigIssue
 
@@ -4682,10 +4678,10 @@ def _rejects_public_capability(request: SkySolveRequest) -> list[Any]:
 def solve_mmode(request: SkySolveRequest) -> SkySolveOutcome:
     """Solve one full-sidereal m-mode run and return the strategy outcome.
 
-    Section 8's two public-capability rejections run first, before any solver
+    The two public-capability rejections run first, before any solver
     work: a HEALPix-bearing sky and a non-scalar resolved beam system are
     refused with their exact typed issues rather than silently producing a
-    vacuous or half-dropped result.  Section 7.3's two-tier gate is then
+    vacuous or half-dropped result.  The two-tier gate is then
     authoritative and runs before any result or output path is created, so a
     failing gate raises instead of returning a cube.
     """
@@ -4738,11 +4734,11 @@ def solve_mmode(request: SkySolveRequest) -> SkySolveOutcome:
 
 
 # ---------------------------------------------------------------------------
-# Section 6 forward per-``m`` product
+# Forward per-``m`` product
 # ---------------------------------------------------------------------------
 
 
-#: Section 6's forward per-``m`` product weights.  The two one-half factors on
+#: The forward per-``m`` product weights.  The two one-half factors on
 #: the spin terms are a theorem, not a normalization choice: substituting a
 #: delta sky's coefficients and using
 #: ``sum_lm _{s}Y_lm(n) conj(_{s}Y_lm(n_s)) -> delta(n - n_s)`` collapses the
@@ -4760,7 +4756,7 @@ def forward_per_m_product(
     field_order: Sequence[str] = FIELD_ORDER,
     backend: Any = None,
 ) -> Any:
-    r"""Evaluate Section 6's forward per-``m`` contraction.
+    r"""Evaluate the forward per-``m`` contraction.
 
     .. math::
 
@@ -4768,7 +4764,7 @@ def forward_per_m_product(
         +\tfrac12B^{(-2)}a^{(-2)}+B^V a^V\Bigr].
 
     "Per-``m`` solve" means exactly this forward matrix-vector contraction;
-    ``SCI-004`` does not expose Shaw's map-making pseudo-inverse or solve for a
+    the m-mode solver does not expose Shaw's map-making pseudo-inverse or solve for a
     sky.  The field axis is the leading axis of both operands and the packed
     axis is the last; any axes between them broadcast.
 
@@ -4782,9 +4778,7 @@ def forward_per_m_product(
     """
     fields = tuple(str(name) for name in field_order)
     if set(fields) != set(SPIN_FIELD_WEIGHTS):
-        raise ValueError(
-            "the forward product covers exactly Section 5.3's four science fields"
-        )
+        raise ValueError("the forward product covers exactly the four science fields")
     resolved = backend if backend is not None else _numpy_backend()
     transfer = resolved.asarray(transfer_block)
     sky = resolved.asarray(sky_block)
@@ -4797,14 +4791,14 @@ def forward_per_m_product(
 
 
 def _numpy_backend() -> Any:
-    """Return the NumPy reference backend Section 9 makes normative."""
+    """Return the NumPy reference backend, which is normative."""
     from radiosim.backends import get_backend
 
     return get_backend("numpy")
 
 
 # ---------------------------------------------------------------------------
-# Section 9 backend routing for the dense stages
+# Backend routing for the dense stages
 # ---------------------------------------------------------------------------
 
 
@@ -4822,8 +4816,7 @@ def require_backend_complex128(
 ) -> BackendComplex128Resolution:
     """Resolve complex128 dense work on one backend, or fail explicitly.
 
-    Section 9: "Complex128 JAX requires x64 and fails explicitly if
-    unavailable."  The failure has to be explicit because the silent
+    Complex128 JAX requires x64 and fails explicitly if unavailable.  The failure has to be explicit because the silent
     alternative -- demoting to complex64 -- would substitute the separately
     named low-precision contract for the complex128 acceptance row without any
     record that it happened.
@@ -4841,7 +4834,7 @@ def require_backend_complex128(
         raise RuntimeError(
             "complex128 m-mode dense work on JAX requires x64; enable "
             "jax_enable_x64 rather than demoting to the separately named "
-            "complex64 row (SCI-004 Section 9)"
+            "complex64 row"
         )
     return BackendComplex128Resolution(
         backend=name, dtype_name="complex128", x64_enabled=True
@@ -4859,7 +4852,7 @@ def contract_per_m_block(
 ) -> np.ndarray:
     """Contract one dense per-``m`` block, optionally on a non-NumPy backend.
 
-    Section 9 admits JAX and Dask for exactly this stage and the time synthesis;
+    JAX and Dask are admitted for exactly this stage and the time synthesis;
     every other stage is host-side NumPy work.  ``workers`` owns independent
     frequency-block construction and is clamped to the frequency count, and the
     blocks are assembled in canonical frequency order, so one worker and many
@@ -4906,11 +4899,11 @@ def contract_per_m_block(
 def _exact_turn(value: str | Fraction | int) -> Fraction:
     """Return one ERA turn as an exact rational.
 
-    Section 6 requires the synthesis to consume the retained exact turns
-    directly and forbids regenerating topology "from ``k``, ``N``, radians, or
+    The synthesis consumes the retained exact turns directly and never
+    regenerates topology "from ``k``, ``N``, radians, or
     ``tau``".  A caller may spell a turn as a :class:`~fractions.Fraction`, an
     integer, or a ``p/q`` string; the value is exact either way, and the
-    canonical normalized spelling Section 3.1 fixes governs *retained record*
+    canonical normalized spelling governs *retained record*
     bytes rather than this argument.
     """
     if isinstance(value, Fraction):
@@ -4929,7 +4922,7 @@ def synthesize_time_series(
 ) -> np.ndarray:
     r"""Synthesize the time-domain cube from retained ``m`` modes.
 
-    Section 6's exposure-averaged synthesis is
+    The exposure-averaged synthesis is
 
     .. math:: \bar V_k=\sum_{m=-m_{max}}^{m_{max}}w_m v_m e^{+i2\pi m u_k},
 
@@ -4979,14 +4972,14 @@ def synthesize_time_series(
 
 
 # ---------------------------------------------------------------------------
-# Section 9 / 11 memory estimate and deterministic block schedule
+# Memory estimate and deterministic block schedule
 # ---------------------------------------------------------------------------
 
 
-#: Section 14.0's domain for the retained schedule digest.
+#: The domain for the retained schedule digest.
 SCHEDULE_DIGEST_DOMAIN: Final = "radiosim.sci004.block-schedule.v1"
 
-#: Section 9's seven separately reported estimate components, in its own order.
+#: The seven separately reported estimate components, in its own order.
 MEMORY_COMPONENTS: Final[tuple[str, ...]] = (
     "canonical_sky_coefficients",
     "quadrature_directions_weights_and_jones",
@@ -5016,7 +5009,7 @@ def _packed_widths(lmax: int, mmax: int) -> list[int]:
 
 @dataclass(frozen=True, slots=True)
 class MModeMemoryEstimate:
-    """Section 9's component-by-component m-mode memory estimate."""
+    """The component-by-component m-mode memory estimate."""
 
     components: Mapping[str, int]
     logical_dimensions: Mapping[str, int]
@@ -5046,7 +5039,7 @@ class MModeMemoryEstimate:
 
 @dataclass(frozen=True, slots=True)
 class MModeBlockSchedule:
-    """Section 11's ``resolved_block_dimensions`` for one resolved run."""
+    """The ``resolved_block_dimensions`` for one resolved run."""
 
     frequency_block_max: int
     signed_m_block_max: int
@@ -5061,7 +5054,7 @@ class MModeBlockSchedule:
         return len(self.schedule_rows)
 
     def as_mapping(self) -> dict[str, Any]:
-        """Return Section 11's exact ordered key set."""
+        """Return the exact ordered key set."""
         return {
             "frequency_block_max": int(self.frequency_block_max),
             "signed_m_block_max": int(self.signed_m_block_max),
@@ -5107,7 +5100,7 @@ def _fixed_component_bytes(
         * n_frequencies
         * 4
         * _COMPLEX128_BYTES,
-        # Section 9 reports backend/native allocations "not included in the host
+        # Reports backend/native allocations "not included in the host
         # estimate" as their own row; the host-side reference backend adds none.
         "backend_native_allocations": 0,
     }
@@ -5121,7 +5114,7 @@ def _harmonic_matrix_bytes(*, n_directions: int, packed_in_block: int) -> int:
 def _transfer_block_bytes(
     *, packed_in_block: int, baselines: int, frequencies: int
 ) -> int:
-    """Return the ``(B, F, C, packed)`` transfer block Section 9 budgets."""
+    """Return the ``(B, F, C, packed)`` transfer block that the memory budget covers."""
     return int(baselines * frequencies * 4 * packed_in_block * _COMPLEX128_BYTES)
 
 
@@ -5152,13 +5145,12 @@ def _resolve_extents(
     n_directions: int,
     available: int,
 ) -> tuple[int, int, int]:
-    """Choose Section 9's largest fitting block in frequency/signed-m/baseline order.
+    """Choose the largest fitting block in frequency/signed-m/baseline order.
 
-    Section 9 gives two rules that act together.  "The deterministic scheduler
-    orders frequency, signed-``m``, and baseline blocks, choosing the largest
-    block that fits ``working_memory_bytes`` under a component-by-component
-    estimate" selects *within* the invariant that "the complete baseline
-    transfer is never materialized", so the chosen extents are the largest that
+    Two rules act together.  The deterministic scheduler orders frequency,
+    signed-``m``, and baseline blocks, choosing the largest block that fits
+    ``working_memory_bytes`` under a component-by-component estimate, *within*
+    the invariant that the complete baseline transfer is never materialized, so the chosen extents are the largest that
     fit **and** never the whole cube at once: a block spanning every frequency,
     every signed ``m`` and every baseline would be exactly the materialization
     the first sentence forbids, so the outermost axis is reduced by one.
@@ -5244,9 +5236,9 @@ def estimate_mmode_memory(
     n_antennas: int = 2,
     sidereal_samples: int | None = None,
 ) -> MModeMemoryEstimate:
-    """Return Section 9's seven-component m-mode memory estimate.
+    """Return the seven-component m-mode memory estimate.
 
-    ``sidereal_samples`` defaults to the mandatory Section 6 floor
+    ``sidereal_samples`` defaults to the mandatory floor
     ``2 * mmax + 1``, which is the smallest admissible grid for the retained
     modes, so an estimate taken before a time grid is resolved is a lower bound
     on the output component rather than a guess.
@@ -5254,8 +5246,8 @@ def estimate_mmode_memory(
     Raises
     ------
     ValueError
-        If ``working_memory_bytes`` is below the one-block minimum.  Section 9:
-        "A budget smaller than that minimum is rejected before allocation."
+        If ``working_memory_bytes`` is below the one-block minimum; such a budget
+        is rejected before allocation.
     """
     from radiosim.core.mmode.harmonics import scalar_packed_block_table
 
@@ -5290,7 +5282,7 @@ def estimate_mmode_memory(
     if budget < one_block_minimum:
         raise ValueError(
             f"working_memory_bytes={budget} is below the one-block minimum "
-            f"{one_block_minimum}; SCI-004 Section 9 rejects it before allocation"
+            f"{one_block_minimum}; which is rejected before allocation"
         )
 
     frequency_extent, order_extent, baseline_extent = _resolve_extents(
@@ -5305,7 +5297,7 @@ def estimate_mmode_memory(
         for start in range(0, signed, order_extent)
     )
     components = dict(fixed)
-    # Section 9 budgets the transfer *block* and the sampled quadrature fields
+    # Budgets the transfer *block* and the sampled quadrature fields
     # as separate rows, so the block's harmonic matrix -- the harmonics sampled
     # on the quadrature directions -- is reported with the grid it lives on
     # rather than folded into the transfer block it contracts against.
@@ -5358,7 +5350,7 @@ def schedule_mmode_blocks(
     n_antennas: int = 2,
     sidereal_samples: int | None = None,
 ) -> MModeBlockSchedule:
-    """Build Section 11's deterministic frequency/signed-``m``/baseline schedule.
+    """Build the deterministic frequency/signed-``m``/baseline schedule.
 
     Rows are in actual canonical execution order, ``block_index`` is contiguous
     from zero, ranges are half-open, and every maximum is recomputed from the
@@ -5422,22 +5414,22 @@ def schedule_mmode_blocks(
 
 
 # ---------------------------------------------------------------------------
-# Section 7.3 full-Stokes fixture solve and its private direct oracle
+# Full-Stokes fixture solve and its private direct oracle
 # ---------------------------------------------------------------------------
 
 
-#: The phase-M2 acceptance site.  Section 7.3 does not let a fixture be
-#: inherited: "A candidate fixture is qualified by measuring its three-level
-#: deficit sequence and adopting it only with real margin on the ``2x`` floor; a
-#: predicate is never widened to admit a fixture", and the convergent regime's
+#: The acceptance site.  A fixture is not inherited: a candidate fixture is
+#: qualified by measuring its three-level deficit sequence and adopting it only
+#: with real margin on the ``2x`` floor; a predicate is never widened to admit a
+#: fixture, and the convergent regime's
 #: governing conditions are geometric -- every payload direction must stay well
-#: clear of the horizon over the whole cycle.  The accepted M1 site's latitude
+#: clear of the horizon over the whole cycle.  The earlier site's latitude
 #: leaves the pinned ``-75`` degree source at ``15.7`` degrees altitude at lower
 #: culmination, which is *not* well clear: no beam can separate a source at
 #: ``sin(theta) = 0.96`` from the horizon at ``1.0``, and the measured control
 #: margin plateaus at ``7.4`` against the required ``10``.  A high-latitude site
 #: puts the same pinned source between ``65`` and ``85`` degrees altitude for the
-#: whole cycle.  Longitude, height and epoch are the accepted M1 ones.
+#: whole cycle.  Longitude, height and epoch are unchanged from that site.
 FIXTURE_LONGITUDE_DEG: Final[float] = 21.42830
 FIXTURE_LATITUDE_DEG: Final[float] = -70.0
 FIXTURE_HEIGHT_M: Final[float] = 1073.0
@@ -5447,7 +5439,7 @@ FIXTURE_START_TIME_ISO: Final[str] = "2025-01-01T00:00:00"
 #: first Airy null sits *on* the horizon at the band's lower edge.  ``J1``'s
 #: first zero is at ``3.8317``, so ``pi D sin(theta) / lambda = 3.8317`` at
 #: ``sin(theta) = 1`` gives ``D / lambda = 1.2197`` -- ``7.32 m`` at ``50 MHz``.
-#: That is the second half of Section 7.3's geometric qualification and it is a
+#: That is the second half of the geometric qualification and it is a
 #: property of the aperture, not a cutoff: the strict horizon factor then
 #: multiplies a response already at its null, so the kernel carries no effective
 #: step, its harmonic content stays well inside the retained band, and the
@@ -5460,7 +5452,7 @@ FIXTURE_START_TIME_ISO: Final[str] = "2025-01-01T00:00:00"
 #: harmonic content too, and the measured control margin falls monotonically
 #: from ``16.6`` to ``4.1`` as the baseline grows from ``2`` to ``8`` metres.
 #: This is a numerical acceptance fixture -- two phase centres, an analytic
-#: aperture pattern and a frozen frame -- qualified by Section 7.3's measured
+#: aperture pattern and a frozen frame -- qualified by the measured
 #: procedure, and deliberately not a buildable array: a filled aperture this
 #: wide could not sit on a baseline this short.
 FIXTURE_BASELINE_EAST_M: Final[float] = 4.0
@@ -5470,10 +5462,10 @@ FIXTURE_FREQUENCIES_HZ: Final[tuple[float, ...]] = (50.0e6, 51.0e6, 52.0e6)
 
 
 def _iso_gauss_spherical(nside: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Return Section 7.3's iso-Gauss ``(colatitude, longitude, weight)`` arrays.
+    """Return the iso-Gauss ``(colatitude, longitude, weight)`` arrays.
 
-    The grid is defined in whatever frame the expansion uses.  Section 4.1 makes
-    the *sky* the fixed frame and the instrument the rotating one, so a fixture
+    The grid is defined in whatever frame the expansion uses.  The
+    *sky* is the fixed frame and the instrument the rotating one, so a fixture
     grid lives in CIRS and the instrument is mapped onto it.
     """
     from radiosim.core.mmode.transfer import quadrature_grid
@@ -5505,7 +5497,7 @@ def _fixture_frame() -> FrozenFrame:
     )
 
 
-#: Section 7.3's qualifying geometry for the native HEALPix payload: a smooth
+#: The qualifying geometry for the native HEALPix payload: a smooth
 #: polar cap of this angular radius about the *south* celestial pole.  Section
 #: 7.3's convergent regime is geometric -- "every point and native payload
 #: direction must stay well clear of the horizon over the whole cycle, because
@@ -5525,12 +5517,12 @@ def fixture_healpix_maps(colatitude: np.ndarray, longitude: np.ndarray) -> np.nd
     7.3 comparison -- the harmonic projection in :func:`_fixture_sky` and the
     private direct sum in :func:`polarized_direct_cube` -- so the two cannot
     silently drift into integrating different skies.  Columns are the RadioSim
-    IAU Stokes order ``(I, Q, U, V)``; Section 5.2's bridge to the Shaw fields
+    IAU Stokes order ``(I, Q, U, V)``; the bridge to the Shaw fields
     is applied once, downstream, by the shared
     :func:`~radiosim.core.polarization.stokes_to_shaw_fields`.
 
     The payload is a raised-cosine cap about the south celestial pole, which is
-    what puts the fixture in Section 7.3's convergent regime: it vanishes
+    what puts the fixture in the convergent regime: it vanishes
     smoothly at the cap edge, carries no weight anywhere near the horizon, and
     its angular width sets harmonic content the ``lmax//4`` level cannot
     resolve, so the three-level deficit sequence decreases strictly instead of
@@ -5569,12 +5561,12 @@ def _fixture_kernel_components(
     """Return ``K^X_c`` on a celestial direction set, per Stokes component.
 
     Every factor is the accepted one: the horizon predicate is
-    :func:`strict_horizon_visible` -- Section 6's single shared code object --
+    :func:`strict_horizon_visible` -- the single shared code object --
     the fringe is the existing ``geometric_phase``, the beam is the shipped
     analytic aperture, and the receptor/bridge composition is
     ``receptor_component_matrices``.
 
-    No tangent rotation enters.  Section 6 anchors the accepted M2 scope to the
+    No tangent rotation enters.  The supported scope is anchored to the
     direct RIME's own basis: the coherency is built in the celestial North/East
     tangent basis of each direction, the direction-independent chain terms --
     the receptor factors among them -- right-multiply it as constant matrices in
@@ -5582,10 +5574,10 @@ def _fixture_kernel_components(
     ``P`` term, which is exactly the identity for the shipped ``fixed`` and
     unspecified mounts this fixture uses.  Constant cells are constant
     coefficients on spin-weighted fields, so they preserve the integrand's spin
-    weight and Section 7.3's spin-``+-2`` Gauss-Legendre quadrature stays
+    weight and the spin-``+-2`` Gauss-Legendre quadrature stays
     spectrally exact -- measured ``3.84e-15`` Q-only against the ``1.01e-8``
     limit.  A genuinely ground-anchored direction-dependent response would enter
-    through Section 6's measured transport instead; transporting a *constant*
+    through the measured transport instead; transporting a *constant*
     ground matrix is the identity re-expression of a zenith-singular field
     (``e^{2 i chi}`` winds twice about the local zenith, measured spread exactly
     ``2.0000``) and is rejected rather than an alternative convention.
@@ -5652,10 +5644,10 @@ def _fixture_kernel_components(
 def _field_kernels(
     kernels: Mapping[str, np.ndarray], correlation: int
 ) -> dict[str, np.ndarray]:
-    """Return Section 6's four field integrands for one correlation.
+    """Return the four field integrands for one correlation.
 
     The combination itself is :func:`field_integrands` -- the one code object the
-    production transfer also uses -- so the conjugate placement Section 6 pins by
+    production transfer also uses -- so the conjugate placement pinned by an
     explicit numerical integral cannot differ between the two.
     """
     return field_integrands(
@@ -5690,7 +5682,7 @@ def _fixture_transfer(
         horizon_free=horizon_free,
         correlation_labels=correlation_labels,
     )
-    # Section 6 expands the transfer in *unconjugated* harmonics against the
+    # Expands the transfer in *unconjugated* harmonics against the
     # conjugated sky expansion.
     harmonics = np.conjugate(
         packed_polarized_conjugate_harmonics(table, colatitude, longitude)
@@ -5710,7 +5702,7 @@ def _fixture_transfer(
 
 
 def _field_weight_columns(table: Any) -> np.ndarray:
-    """Return Section 6's per-column forward weight (``1/2`` on the spin pair)."""
+    """Return the per-column forward weight (``1/2`` on the spin pair)."""
     weights = np.ones(table.packed_value_count, dtype=np.float64)
     for row in table.block_rows:
         start, stop = int(row["value_start"]), int(row["value_stop"])
@@ -5840,17 +5832,17 @@ def polarized_direct_cube(
 ) -> np.ndarray:
     """Return the private full-Stokes frozen-frame direct cube.
 
-    Section 7.1: the private direct oracle "does not resample a native HEALPix
-    payload onto the transfer quadrature.  It sums the original native pixel
-    centres in canonical RING order with their native pixel solid angle and
-    resolved per-frequency Stokes payload."  A point component contributes
+    The private direct oracle does not resample a native HEALPix payload onto
+    the transfer quadrature.  It sums the original native pixel centres in
+    canonical RING order with their native pixel solid angle and resolved
+    per-frequency Stokes payload.  A point component contributes
     analytically at its own transported direction, so a point sky's direct cube
     is exact rather than quadrature-limited, and the deficit the two-tier gate
     measures is purely the harmonic truncation.
 
     Every factor -- horizon predicate, fringe, beam, receptor composition and
     tangent transport -- is the same shared code object the transfer integrand
-    uses, which is what Section 6 requires of the pair.
+    uses, which is required of the pair.
     """
     from radiosim.core.mmode.sky import ring_directions
     from radiosim.core.polarization import stokes_to_shaw_fields
@@ -5897,7 +5889,7 @@ def polarized_direct_cube(
                     correlation_labels=labels,
                     relative_phase_rad=phase,
                 )
-                # Section 5.2's bridge, through the one shared code object.  The
+                # The bridge, through the one shared code object.  The
                 # kernel cells are ``M P^X_Shaw M^H``, so they are responses to
                 # the *Shaw* fields ``(I_H, Q_H, U_H, V_H)``; contracting them
                 # with an unbridged RadioSim ``U`` would sign-flip exactly one
@@ -5923,7 +5915,7 @@ def polarized_direct_cube(
 
 @dataclass(frozen=True, slots=True)
 class PolarizedFixtureOutcome:
-    """One phase-M2 fixture solve and its every-run two-tier gate."""
+    """One fixture solve and its every-run two-tier gate."""
 
     sky_representation: str
     cube: np.ndarray
@@ -5947,10 +5939,10 @@ def solve_polarized_fixture(
     polarized: bool = True,
     correlation_labels: Sequence[str] = ("XX", "XY", "YX", "YY"),
 ) -> PolarizedFixtureOutcome:
-    """Solve one full-Stokes fixture and evaluate Section 7.3's two-tier gate.
+    """Solve one full-Stokes fixture and evaluate the two-tier gate.
 
-    The gate "executes on every production run before any result or output path
-    is created".  Tier 1a evaluates the complete pipeline once with every
+    The gate executes on every production run before any result or output path
+    is created.  Tier 1a evaluates the complete pipeline once with every
     horizon truncation removed on both the production and ``qcheck``
     quadratures; tier 1b records the with-horizon shell; tier 2 measures the
     truncation deficit against the complete frozen direct cube at ``L1``, ``L2``
@@ -6003,7 +5995,7 @@ def solve_polarized_fixture(
         healpix_nside=healpix_nside,
         correlation_labels=labels,
     )
-    # Section 7.3: the qualified fixture is circumpolar with zero frozen horizon
+    # The qualified fixture is circumpolar with zero frozen horizon
     # roots, so its enclosure-error cube is exactly zero.
     enclosure_error = np.zeros(direct.shape, dtype=np.float64)
 

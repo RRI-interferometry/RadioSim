@@ -1,4 +1,4 @@
-"""Tier 5B resolved-receptor precedence, rejection, and fingerprint contract."""
+"""Resolved-receptor precedence, rejection, and fingerprint contract."""
 
 from __future__ import annotations
 
@@ -363,16 +363,14 @@ def test_cross_kind_duplicate_override_is_rejected_with_the_exact_message(tmp_pa
     "mount_type", ["alt-az", "equatorial", "phased", "alt-az+nasmyth-l", "fixed", None]
 )
 def test_receptor_resolution_does_not_look_at_the_mount_type(tmp_path, mount_type):
-    """FLIPPED BY: Tier 7F, which moved the mount rule to the term that owns it.
+    """The mount rule lives in the term that owns it, not in receptor resolution.
 
-    Tier 5 rejected every non-``fixed`` mount here, with a message that named a
-    tier rather than a fix, because a time-dependent feed orientation had no
-    term to carry it.  Tier 7F implements ``P``, so a rotating mount is a
-    configuration question rather than a deferral, and it is answered by
-    rejections R12 and R15 in ``resolve_jones_terms``
-    (``Tier7JonesSciencePlan.md`` Section 24; breaking-change ledger row B14).
+    Receptor resolution once rejected every non-``fixed`` mount, because a
+    time-dependent feed orientation had no term to carry it.  ``P`` now exists,
+    so a rotating mount is a configuration question, and it is answered by
+    rejections R12 and R15 in ``resolve_jones_terms``.
 
-    What this file still owns is the property Tier 5 actually cared about: a
+    What this file owns is the property that matters here: a
     resolved receptor is the *static* part of the orientation, and receptor
     resolution stays pure and instrument-independent apart from the antenna
     inventory.  ``phased`` is in the sweep deliberately: even a mount ``P`` does
@@ -389,7 +387,7 @@ def test_receptor_resolution_does_not_look_at_the_mount_type(tmp_path, mount_typ
 
 
 def test_the_mount_rejection_message_is_gone_from_the_receptor_module():
-    """The Tier 5 message named a tier; its replacement names the fix."""
+    """The old message named a limitation; its replacement names the fix."""
     import inspect
 
     from radiosim.core import receptor as receptor_module
@@ -598,12 +596,12 @@ def test_resolution_rejects_foreign_argument_types(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# Tier 5H: one authoritative polarization-basis literal (Section 34.8)
+# One authoritative polarization-basis literal
 # ---------------------------------------------------------------------------
 
 
 def test_polarization_basis_name_is_removed_from_the_receptor_module():
-    """The duplicate Literal Section 34.8 removes must be unreachable."""
+    """The duplicate Literal that was removed must be unreachable."""
     import radiosim.core.receptor as receptor_module
 
     removed = "PolarizationBasisName"

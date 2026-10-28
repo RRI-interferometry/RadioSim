@@ -659,9 +659,8 @@ def test_schema_semantic_unsupported_and_path_errors_are_distinct(tmp_path):
     with pytest.raises(ConfigSemanticError):
         resolve_config(semantic_data, source=source)
 
-    # The unsupported stage has no live trigger: Tier 7C removed
-    # ``visibility.calculation_type``, its only entry, rather than implementing
-    # it (``Tier7JonesSciencePlan.md`` Section 33.2).  The stage, its error type
+    # The unsupported stage has no live trigger: ``visibility.calculation_type``,
+    # its only entry, was removed rather than implemented.  The stage, its error type
     # and its ordering position all remain, so what stays checkable is that the
     # stage is empty for every configuration and that ``UnsupportedConfigError``
     # is still a distinct member of the failure taxonomy.

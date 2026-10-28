@@ -1,8 +1,7 @@
 """The ``execution.mmode.lmax`` floor is a config-time rejection.
 
-``docs/development/sci004_mmode_design.md`` Section 7.3 requires
-``4 <= lmax <= 4088``. ``lmax = 2`` and ``lmax = 3`` used to pass validation and
-fail only after the expensive frame certificate, with an untyped ``ValueError``
+The solver requires ``4 <= lmax <= 4088``. ``lmax = 2`` and ``lmax = 3`` used to
+pass validation and fail only after the expensive frame certificate, with an untyped ``ValueError``
 and a ``MModeTruncationGateFailed`` respectively.
 """
 
@@ -96,7 +95,7 @@ def _mmode_mapping(tmp_path: Path, *, lmax: int) -> dict[str, Any]:
 def test_an_lmax_below_the_design_floor_is_a_config_time_rejection(
     tmp_path: Path, lmax: int
 ) -> None:
-    """Section 7.3 requires ``4 <= lmax``; smaller values never reach the solver."""
+    """The solver requires ``4 <= lmax``; smaller values never reach the solver."""
     from radiosim.api.simulator import Simulator
     from radiosim.io.config import MMODE_ISSUE_MESSAGES
     from radiosim.io.config_resolution import ConfigSemanticError

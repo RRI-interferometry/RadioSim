@@ -125,7 +125,7 @@ Simulator selection
 
 ``execution.simulator`` accepts exactly the keys of the simulator registry:
 ``rime``, the direct RIME summation and the default, and ``mmode``, the
-``SCI-004`` m-mode full-sidereal harmonic forward model. There is no second
+m-mode full-sidereal harmonic forward model. There is no second
 selector; a value the registry does not hold is a schema error naming the
 registered set.
 
@@ -283,8 +283,8 @@ allocated the backend, but before the frame certificate or any harmonic work.
 
 ``mmode_point_morphology`` and ``mmode_m1_scalar_only`` keep their exact
 messages on ``MModeSimulator`` (``validate_point_morphology`` and
-``validate_scalar_sky_payload``), but the public run path calls neither. Accepted
-phase M2 admits non-zero Stokes ``Q``, ``U`` and ``V``, so
+``validate_scalar_sky_payload``), but the public run path calls neither. The
+full-Stokes m-mode path admits non-zero Stokes ``Q``, ``U`` and ``V``, so
 ``mmode_m1_scalar_only`` is no longer raised.
 
 Worker policy
@@ -488,7 +488,7 @@ model, so they are accepted in all four modes:
 ``pointing`` is a deterministic mount mispointing and ``surface_error`` is the
 Ruze random-surface RMS; :doc:`beam_models` gives the exact geometry and the
 exact factor. Both blocks follow the same rules as the rest of the strict
-schema: ``per_antenna`` entries are keyed by the tagged Tier 2 antenna
+schema: ``per_antenna`` entries are keyed by the tagged antenna
 reference and reject an unknown or repeated antenna, and every angle carries
 ``_deg`` while every length carries ``_m``.
 
@@ -550,7 +550,7 @@ Three authoring rules follow the same discipline as ``pointing`` and
   resolve to the same angle. A leg is an *outward half-strip*, so a structure
   crossing the dish is two records 180 degrees apart, and a leg wider than an
   antenna's resolved diameter is rejected once the instrument resolves;
-- every Stage-1 float field rejects ``bool`` and ``int``. ``width_m: 1`` is a
+- every float field rejects ``bool`` and ``int``. ``width_m: 1`` is a
   schema error, not a silently widened ``1.0``.
 
 ``beams.surface_error`` may additionally carry a nested ensemble-power
@@ -630,7 +630,7 @@ Rejections follow the same discipline as ``aperture_physics``:
   ``per_feed_offset_deg_at_reference``, and
   ``mechanical_feed_position_angle_deg`` — is a ``ConfigSemanticError`` under a
   stable ``beam.squint.*`` issue code, checked on the ``default`` record and
-  then ascending ``per_antenna`` indices, and every Stage-1 float field
+  then ascending ``per_antenna`` indices, and every float field
   rejects ``bool`` and ``int``;
 - ``beams.squint`` is accepted only when the resolved beams mode is
   ``analytic``; a ``shared_fits``, ``per_antenna_fits``, or ``mixed`` document
@@ -732,7 +732,7 @@ visibilities. The whole section is optional and every term inside it is
 optional. Omitting it selects the current empty optional-term inventory and
 adds no Jones-term component to ``scientific_sha256``. The always-present beam,
 receptor, reporting-basis, and geometric factors still apply. In particular,
-omitting ``jones`` does not restore the pre-SCI-006 receptor convention or its
+omitting ``jones`` does not restore the earlier receptor convention or its
 polarized linear values.
 
 RadioSim implements eleven configurable terms today, and every letter this
@@ -938,7 +938,7 @@ correlation axis is the row-major flattening of the 2x2 visibility matrix in
 both cases, so indices ``0`` and ``3`` are always the parallel hands. Read
 ``result.correlations`` and ``result.polarization_basis`` rather than assuming
 the linear labels. See :doc:`jones_matrices` for the receptor mathematics and
-the boundaries Tier 5 does not cross.
+the boundaries it does not cross.
 
 The canonical sky brightness axes are ``(North, East)``. At zero feed rotation,
 linear output is physically ``(X=east, Y=north)`` with feed angles

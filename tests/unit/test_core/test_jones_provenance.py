@@ -1,15 +1,15 @@
-"""Tier 7D: the Jones record in the fingerprint and on disk.
+"""The Jones record in the fingerprint and on disk.
 
-``Tier7JonesSciencePlan.md`` Section 25.  Invariant **I13**: changing any single
+Changing any single
 Jones parameter changes ``scientific_sha256``; changing no Jones parameter
 leaves it unchanged; ``instrument_sha256`` is unchanged by every Jones
 configuration.
 
-The absence half of **I1** is here too, at the fingerprint level: equivalent
+The absence half is here too, at the fingerprint level: equivalent
 current runs with no ``jones:`` section add no optional Jones snapshot to the
 digest.  Always-present factors, including the canonical receptor convention,
-are fingerprinted independently; this test does not promise pre-SCI-006 digest
-compatibility.
+are fingerprinted independently; this test does not promise digest
+compatibility with earlier versions.
 """
 
 from __future__ import annotations
@@ -145,7 +145,7 @@ def test_the_jones_digest_covers_configuration_and_not_the_filesystem(
 
 
 # ---------------------------------------------------------------------------
-# Serialization (Section 25.2)
+# Serialization
 # ---------------------------------------------------------------------------
 
 
@@ -163,7 +163,7 @@ def test_the_hdf5_group_round_trips_the_jones_record(tmp_path) -> None:
 
 
 def test_a_file_from_a_run_with_no_terms_carries_no_jones_group(tmp_path) -> None:
-    """Section 25.2: the group exists only when there is something to record.
+    """The group exists only when there is something to record.
 
     Checked with h5py directly rather than through the reader, because "the
     reader is happy" would also be true of a group full of empty strings.
@@ -201,7 +201,7 @@ def test_a_partially_present_jones_group_is_rejected(tmp_path) -> None:
 
 
 def test_the_summary_json_carries_the_bounded_jones_block(tmp_path) -> None:
-    """Section 25.2's summary row."""
+    """The summary row."""
     result = _run(tmp_path, _GAIN, "run")
     path = write_result_summary_json(result, tmp_path / "run.summary.json")
 
@@ -237,7 +237,7 @@ def test_a_summary_from_a_run_with_no_optional_terms_says_so_explicitly(
 
 
 def test_the_measurement_set_and_uvfits_writers_are_unchanged(tmp_path) -> None:
-    """Section 25.2: RadioSim does not write calibration tables, and 7D does not start.
+    """RadioSim does not write calibration tables, and the Jones record does not start.
 
     A corrupted visibility is still a visibility.  Asserted as a source scan
     rather than by writing a Measurement Set, because the claim is that no
@@ -260,7 +260,7 @@ def test_the_measurement_set_and_uvfits_writers_are_unchanged(tmp_path) -> None:
 
 
 def test_the_empty_inventory_snapshots_to_nothing() -> None:
-    """The one property every bit-identity claim in this slice rests on."""
+    """The one property every bit-identity claim here rests on."""
     assert EMPTY_JONES_TERMS.to_snapshot() == {}
     assert EMPTY_JONES_TERMS.is_empty
 

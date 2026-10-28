@@ -83,7 +83,7 @@ def test_uvfits_round_trip_preserves_supported_dtype_and_raw_contract(
 
 
 # ---------------------------------------------------------------------------
-# Tier 5F: UVFITS carries the resolved basis (Sections 14.2, 22)
+# UVFITS carries the resolved basis
 # ---------------------------------------------------------------------------
 
 
@@ -107,7 +107,7 @@ def test_uvfits_polarization_metadata_round_trips_both_bases(
     file_codes: list[int],
     feed_letters: list[str],
 ) -> None:
-    """UVFITS stores the descending Section 14.2 code order in both bases."""
+    """UVFITS stores the descending code order in both bases."""
     result = build_standard_result(tmp_path, receptors=receptors)
     assert result.correlations == labels
     target = tmp_path / "basis.uvfits"
@@ -681,7 +681,7 @@ def test_standard_writers_never_prompt(
 
 
 def test_uvfits_history_names_every_solved_component(tmp_path: Path) -> None:
-    """Tier 6G, plan Section 19 / row H10: UVFITS HISTORY records them too."""
+    """UVFITS HISTORY records the solved components too."""
     result = build_standard_result(
         tmp_path,
         sky_representation="hybrid",
@@ -703,23 +703,21 @@ def test_uvfits_history_names_every_solved_component(tmp_path: Path) -> None:
 
 
 # ==============================================================================
-# SCI-005 Stage 3: the UVFITS half of the frozen output matrix
+# The UVFITS half of the full-efield output matrix
 # ==============================================================================
 #
-# ``docs/development/sci005_beam_physics_plan.md`` Section 5.4 freezes one
-# predicate for ``uvfits`` and ``measurement_set`` together: "Both serialize the
-# four already-corrupted correlation products in the result's declared output
-# basis. The predicate is that every per-correlation round-trip difference lies
-# within that writer's **existing accepted** output tolerance, which is not
+# One predicate covers ``uvfits`` and ``measurement_set`` together: both
+# serialize the four already-corrupted correlation products in the result's
+# declared output basis. The predicate is that every per-correlation round-trip
+# difference lies within that writer's existing output tolerance, which is not
 # widened; that the antenna feed metadata equals the resolved
 # ``ResolvedReceptorSet`` values rather than any file row label; and that the
 # existing HISTORY provenance carries ``source_scientific_sha256``. Neither
 # format is claimed to preserve a reusable efield beam model, and no invented
-# standard table is added."
+# standard table is added.
 #
-# The tolerance below is the one this module's own accepted ``complex128``
-# round-trip case already uses; Section 7.5 makes ``io/uvfits.py`` unwritable at
-# Stage 3, so nothing here asks the writer to change.
+# The tolerance below is the one this module's own ``complex128`` round-trip
+# case already uses, so nothing here asks the writer to change.
 
 _STAGE3_UVFITS_TOLERANCE = 5e-13
 
@@ -734,7 +732,7 @@ def test_uvfits_serializes_a_full_efield_run_in_the_declared_basis(
     tmp_path: Path,
     authored_basis: str,
 ) -> None:
-    """Section 5.4's ``uvfits`` predicate, on both output bases.
+    """The ``uvfits`` predicate, on both output bases.
 
     ``efield_uvfits_linear_xy`` and ``efield_uvfits_circular_rl``.  The beam
     file's own feed row label is ``('x', 'y')`` in both rows, so the circular
@@ -798,7 +796,7 @@ def test_uvfits_serializes_a_full_efield_run_in_the_declared_basis(
 def test_a_scalar_peak_uvfits_run_keeps_its_zero_cross_hands(tmp_path: Path) -> None:
     """The disabled half of the same evidence.
 
-    Section 5.1.1 "changes no byte of the accepted ``peak`` path": the scalar
+    The accepted ``peak`` path is unchanged: the scalar
     ``E = e I2`` still writes exactly zero in both cross-hand products, which is
     precisely the property the full-efield subset above breaks.
     """
@@ -819,66 +817,20 @@ def test_a_scalar_peak_uvfits_run_keeps_its_zero_cross_hands(tmp_path: Path) -> 
 
 
 # ==============================================================================
-# SCI-004 phase M3: Section 10's UVFITS contract for an m-mode result
+# The UVFITS contract for an m-mode result
 # ==============================================================================
 #
-# ``docs/development/sci004_mmode_design.md`` Section 10: "UVFITS/MS keep the
-# canonical zenith phase centre, east-X/circular feed metadata, four correlation
-# products, UTC coordinates, and history lines naming the m-mode/frame/harmonic
-# conventions. Reader round trips must reconstruct and authenticate the m-mode
-# solver snapshot; a reader that silently labels it ``rime`` fails acceptance."
-
-_PHASE3_UVFITS_GREEN_CONTROL = (
-    "tests/unit/test_io/test_uvfits.py::"
-    "test_uvfits_round_trip_preserves_supported_dtype_and_raw_contract[complex128]"
-)
-
-_PHASE3_UVFITS_PATTERN = r"has no attribute 'components'"
-
-
-def _phase3_uvfits_case(
-    case_id: str,
-    requirement_id: str,
-    function: str,
-) -> dict[str, object]:
-    from tests.unit.test_io.test_standard_visibility import MMODE_FIXTURE_BYTES
-
-    return {
-        "case_id": case_id,
-        "requirement_id": requirement_id,
-        "test_nodeid": f"tests/unit/test_io/test_uvfits.py::{function}",
-        "expected_failure_kind": "missing-symbol",
-        "expected_failure_pattern": _PHASE3_UVFITS_PATTERN,
-        "fixture_defect_excluded_by": _PHASE3_UVFITS_GREEN_CONTROL,
-        "fixture_bytes": MMODE_FIXTURE_BYTES,
-    }
-
-
-SCI004_PHASE3_RED_CASES: tuple[dict[str, object], ...] = (
-    _phase3_uvfits_case(
-        "m3.uvfits.mmode-round-trip",
-        "sci004.section-10.uvfits-round-trips-an-mmode-result",
-        "test_an_mmode_result_round_trips_through_uvfits",
-    ),
-    _phase3_uvfits_case(
-        "m3.uvfits.history-names-the-mmode-conventions",
-        "sci004.section-10.uvfits-history-names-the-mmode-conventions",
-        "test_the_published_uvfits_history_names_the_mmode_conventions",
-    ),
-    _phase3_uvfits_case(
-        "m3.uvfits.synthesized-utc-grid",
-        "sci004.section-10.uvfits-carries-the-synthesized-utc-grid",
-        "test_the_published_uvfits_carries_the_synthesized_utc_grid",
-    ),
-)
-
-SCI004_PHASE3_RED_GREEN_CONTROLS: tuple[str, ...] = (_PHASE3_UVFITS_GREEN_CONTROL,)
+# UVFITS/MS keep the canonical zenith phase centre, east-X/circular feed
+# metadata, four correlation products, UTC coordinates, and history lines naming
+# the m-mode/frame/harmonic conventions. Reader round trips must reconstruct and
+# authenticate the m-mode solver snapshot; a reader that silently labels it
+# ``rime`` is wrong.
 
 
 def test_an_mmode_result_round_trips_through_uvfits(tmp_path: Path) -> None:
-    """Section 10: four correlation products, zenith phase centre, m-mode arm.
+    """Four correlation products, zenith phase centre, m-mode arm.
 
-    "UVFITS/MS keep the canonical zenith phase centre" is a statement about
+    Keeping the canonical zenith phase centre is a statement about
     what the file *retains*, not about the frame it is phased to.  UVFITS has
     no altaz phase model, so the projection is a fixed ICRS reference -- the
     accepted ``ProjectedPhaseCenter`` fixes ``frame`` as the exact literal
@@ -915,7 +867,7 @@ def test_an_mmode_result_round_trips_through_uvfits(tmp_path: Path) -> None:
 def test_the_published_uvfits_history_names_the_mmode_conventions(
     tmp_path: Path,
 ) -> None:
-    """Section 10: "history lines naming the m-mode/frame/harmonic conventions"."""
+    """history lines naming the m-mode/frame/harmonic conventions."""
     from tests.unit.test_io.test_standard_visibility import (
         MMODE_HISTORY_CONVENTIONS,
         build_mmode_result,
@@ -929,7 +881,7 @@ def test_the_published_uvfits_history_names_the_mmode_conventions(
         assert handle[0].header["HISTORY"] is not None
     loaded = read_uvfits(target)
     # "History *lines*", so the embedded projection record does not count: that
-    # JSON already carried the snapshot before this phase.
+    # JSON already carried the snapshot.
     plain = [
         line
         for line in loaded.history
@@ -943,7 +895,7 @@ def test_the_published_uvfits_history_names_the_mmode_conventions(
 def test_the_published_uvfits_carries_the_synthesized_utc_grid(
     tmp_path: Path,
 ) -> None:
-    """Section 10: every path writes the same synthesized centres and widths."""
+    """Every path writes the same synthesized centres and widths."""
     from tests.unit.test_io.test_standard_visibility import build_mmode_result
 
     result = build_mmode_result(tmp_path)

@@ -1,4 +1,4 @@
-"""Canonical phase-center identity for Tier 4 zenith-drift simulation."""
+"""Canonical phase-center identity for zenith-drift simulation."""
 
 from __future__ import annotations
 

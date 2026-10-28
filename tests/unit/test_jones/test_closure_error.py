@@ -1,17 +1,15 @@
-"""Tier 7H: the ``M`` term's physics, its Hadamard path, and closure.
+"""The ``M`` term's physics, its Hadamard path, and closure.
 
-``Tier7JonesSciencePlan.md`` Section 20.10, with the reference values written
-out in the test bodies rather than read back from the production code
-(Section 29.1).
+Reference values are written out in the test bodies rather than read back from
+the production code.
 
 ``M`` is the one term in the package that is **not** expressible as a product of
 per-antenna Jones matrices, and that is its whole point.  The discriminating
-assertion is invariant **I11**: on a closed three-antenna triangle an enabled
+assertion is closure breaking: on a closed three-antenna triangle an enabled
 ``G`` with arbitrary per-antenna phases leaves the closure phase exactly
 invariant, while an enabled ``M`` changes it by a predicted amount.  That single
 comparison proves three things at once -- that ``M`` is applied, that it is
-baseline-dependent, and that the Hadamard path is distinct from the matrix chain
-(``Fix.md`` Section 16, Workstream D).
+baseline-dependent, and that the Hadamard path is distinct from the matrix chain.
 """
 
 from __future__ import annotations
@@ -180,7 +178,7 @@ def test_the_term_declares_what_it_is() -> None:
 
 
 def test_the_factor_is_returned_in_the_dtype_it_was_given() -> None:
-    """The solver resolves the precision; the term never chooses one (I17)."""
+    """The solver resolves the precision; the term never chooses one."""
     term = _term(_NON_NEUTRAL)
 
     assert _factor(term, dtype=np.complex128).dtype == np.complex128
@@ -226,7 +224,7 @@ def test_the_constructor_refuses_a_shape_it_cannot_index() -> None:
 
 
 def test_the_constructor_refuses_the_physics_keyword_a_stub_would_swallow() -> None:
-    """The 7A pin's ``matrices=...`` probe, from the other side."""
+    """The ``matrices=...`` probe, from the other side."""
     with pytest.raises(TypeError):
         BaselineMultiplicativeJones()  # type: ignore[call-arg]
 
@@ -237,7 +235,7 @@ def test_the_constructor_refuses_the_physics_keyword_a_stub_would_swallow() -> N
 
 
 def test_an_array_wide_matrix_applies_to_every_selected_baseline(tmp_path) -> None:
-    """Section 20.10's "or as one array-wide value", with no override at all."""
+    """An array-wide value, with no override at all."""
     matrix = np.array([[1.05 + 0.0j, 0.0 + 0.0j], [0.0 + 0.0j, 0.95 + 0.0j]])
     resolved = resolve_for(tmp_path, {"M": {"matrix": _complex_matrix(matrix)}})
 
@@ -250,7 +248,7 @@ def test_an_array_wide_matrix_applies_to_every_selected_baseline(tmp_path) -> No
 
 
 def test_a_per_baseline_entry_overrides_the_array_wide_default(tmp_path) -> None:
-    """The same precedence every other term uses (Section 22 rule 5)."""
+    """The same precedence every other term uses."""
     default = np.array([[1.05 + 0.0j, 0.0j], [0.0j, 0.95 + 0.0j]])
     override = np.array([[0.5 + 0.25j, 0.0j], [0.0j, 2.0 + 0.0j]])
     resolved = resolve_for(
@@ -298,7 +296,7 @@ def test_a_baseline_named_by_nothing_is_left_exactly_alone(tmp_path) -> None:
 def test_a_pair_outside_the_selection_is_rejected_with_the_r14_message(
     tmp_path,
 ) -> None:
-    """R14, verbatim.  The shipped fixture has antennas 0 and 1 only."""
+    """The unknown-antenna message, verbatim.  The shipped fixture has antennas 0 and 1 only."""
     with pytest.raises(JonesAssignmentError) as caught:
         resolve_for(
             tmp_path,
@@ -348,7 +346,7 @@ def test_the_reversed_pair_of_a_selected_baseline_is_still_not_in_it(
 
 
 def test_a_duplicate_baseline_entry_is_rejected_with_the_r5_message(tmp_path) -> None:
-    """R5, in the bounded form Section 20.10's correction gives for ``M``."""
+    """The duplicate-entry message, in the bounded form that applies to ``M``."""
     entry = {"antennas": [0, 1], "matrix": _complex_matrix(_NON_NEUTRAL[0])}
     with pytest.raises(InvalidJonesConfigError) as caught:
         resolve_for(tmp_path, {"M": {"per_baseline": [entry, dict(entry)]}})
@@ -362,7 +360,7 @@ def test_a_duplicate_baseline_entry_is_rejected_with_the_r5_message(tmp_path) ->
 def test_an_all_ones_configuration_is_rejected_with_the_r7_message(
     tmp_path,
 ) -> None:
-    """R7, verbatim: an ``M`` that cannot break closure is an ``M`` that is not there.
+    """The identity-rejection message, verbatim: an ``M`` that cannot break closure is an ``M`` that is not there.
 
     The rejected matrix is all **ones**, the Hadamard neutral element.  A block
     of identity matrices is *not* rejected, and must not be: it nulls both
@@ -413,7 +411,7 @@ def test_m_is_a_baseline_term_and_never_enters_the_chain(tmp_path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# I11 -- ``M`` breaks closure, and the Hadamard path is elementwise
+# ``M`` breaks closure, and the Hadamard path is elementwise
 # ---------------------------------------------------------------------------
 
 
@@ -448,7 +446,7 @@ def test_a_closure_error_multiplies_the_finished_visibility_elementwise(
 def test_a_closure_error_changes_the_closure_phase_by_the_predicted_amount(
     tmp_path,
 ) -> None:
-    """Invariant **I11**, the half that no per-antenna term can reproduce.
+    """The closure half that no per-antenna term can reproduce.
 
     The closure phase of a triangle is ``arg(V_01 V_12 V_02*)``.  Every
     antenna-based gain cancels in that product identically -- which
@@ -535,11 +533,11 @@ def test_a_closure_error_is_not_expressible_as_any_pair_of_antenna_gains(
 
 
 def test_a_configured_closure_error_changes_the_visibilities(tmp_path) -> None:
-    """I7, made mechanical: ``Fix.md`` Section 16 rule 5.
+    """A configured term changes the visibilities.
 
-    The elementwise identity above is a far stronger statement, but I7 is the
-    one the tier asserts for every term in the same form, so it is asserted in
-    that form here too.
+    The elementwise identity above is a far stronger statement, but "a configured term changes the
+    visibilities" is asserted for every term in the same form, so it is asserted
+    in that form here too.
     """
     baseline = _cube(tmp_path, None)
     perturbed = _cube(
@@ -561,7 +559,7 @@ def test_a_configured_closure_error_changes_the_visibilities(tmp_path) -> None:
 def test_a_complex_autocorrelation_factor_is_rejected_with_the_r17_message(
     tmp_path,
 ) -> None:
-    """R17, verbatim: an autocorrelation's parallel hands have no phase.
+    """The autocorrelation message, verbatim: an autocorrelation's parallel hands have no phase.
 
     ``<E_x E_x^*>`` is real and non-negative, so a complex multiplicative error
     on it describes no instrument -- and RadioSim's own Measurement Set and
@@ -582,7 +580,7 @@ def test_a_complex_autocorrelation_factor_is_rejected_with_the_r17_message(
 
 
 def test_an_autocorrelations_cross_hand_factor_may_be_complex(tmp_path) -> None:
-    """The complement, and the reason R17 names the parallel hands only.
+    """The complement, and the reason the message names the parallel hands only.
 
     ``<E_x E_y^*>`` of a single antenna is genuinely complex, so a complex
     factor there is a description of a real effect and is accepted.
@@ -595,7 +593,7 @@ def test_an_autocorrelations_cross_hand_factor_may_be_complex(tmp_path) -> None:
 
 
 def test_a_complex_error_on_a_cross_baseline_is_accepted(tmp_path) -> None:
-    """R17 constrains autocorrelations and nothing else."""
+    """The autocorrelation rule constrains autocorrelations and nothing else."""
     matrix = np.full((2, 2), 0.9 + 0.4j)
     resolved = resolve_for(
         tmp_path,

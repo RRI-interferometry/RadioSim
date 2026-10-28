@@ -12,10 +12,9 @@ with ``a_pf`` a fractional amplitude error, ``phi_pf`` a phase error in radians,
 sits correlator-side of ``C``, so it is defined per feed index and not per
 ``x``/``y``), and ``s(t)`` an exactly reproducible time model.
 
-Tier 7D implements it, absorbing what used to be three separate classes: a time
+It absorbs what used to be three separate classes: a time
 model is a ``time_model`` field and an elevation gain curve is an
-``elevation_curve`` field, because both multiply the same diagonal matrix
-(``Tier7JonesSciencePlan.md`` Sections 9.1 and 20.1).
+``elevation_curve`` field, because both multiply the same diagonal matrix.
 
 The time model
 --------------
@@ -77,7 +76,7 @@ _HOURS_PER_DAY = 24.0
 
 @dataclass(frozen=True, slots=True)
 class ResolvedGainTimeModel:
-    """One resolved, closed-form gain time model ``s(t)`` (Section 20.1).
+    """One resolved, closed-form gain time model ``s(t)``.
 
     A single frozen record rather than three classes: the three kinds share one
     signature and one evaluation site, and a discriminated ``kind`` keeps the
@@ -121,13 +120,12 @@ class ResolvedGainTimeModel:
 
 
 class GainJones(JonesTerm):
-    """Complex electronic gains ``G`` (Section 20.1).
+    """Complex electronic gains ``G``.
 
     Constructed only by
     :func:`~radiosim.core.jones_terms.resolve_jones_terms`, from a validated
     ``jones.G`` block: the term never parses configuration and never chooses a
-    default, so there is exactly one place a gain value can come from
-    (Section 22 rule 2).
+    default, so there is exactly one place a gain value can come from.
 
     Parameters
     ----------
@@ -176,7 +174,7 @@ class GainJones(JonesTerm):
 
     @property
     def term_status(self) -> str:
-        """``"implemented"``: ``G`` carries the exact Section 20.1 mathematics."""
+        """``"implemented"``: ``G`` carries the exact mathematics."""
         return "implemented"
 
     @property
@@ -223,9 +221,9 @@ class GainJones(JonesTerm):
 
         A pure phase error is unitary; any amplitude error, any non-constant
         time model, and any elevation gain other than exactly ``1`` breaks it.
-        ``G`` is therefore **not** unitary in general, and Section 20.1 says so:
+        ``G`` is therefore **not** unitary in general, and it says so:
         a term that attenuates cannot preserve power.  The condition is written
-        conservatively so that invariant I2's numerical sweep can confirm it.
+        conservatively so that a numerical sweep can confirm it.
         """
         if self._elevation_gain != 1.0 or not self._time_model.is_constant:
             return False
@@ -271,13 +269,12 @@ class GainJones(JonesTerm):
 
         Direction- and frequency-independent, so ``directions``,
         ``frequency_hz`` and ``freq_idx`` are accepted and ignored, and the
-        return is the mandated ``(1, 2, 2)`` broadcast form (invariant I3).
+        return is the mandated ``(1, 2, 2)`` broadcast form.
 
         The two complex numbers are computed on the host from Python floats --
-        no array value is branched on and no device value is read back
-        (Section 17.2) -- and the block is finiteness-checked before it crosses
-        to the backend, so a ``nan`` is attributed to ``G`` rather than found
-        later in the cube (Section 26).
+        no array value is branched on and no device value is read back -- and
+        the block is finiteness-checked before it crosses to the backend, so a
+        ``nan`` is attributed to ``G`` rather than found later in the cube.
         """
         row = int(antenna_idx)
         if row < 0 or row >= self._base_gains.shape[0]:

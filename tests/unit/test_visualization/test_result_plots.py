@@ -1,4 +1,4 @@
-"""Tier 4G contracts for canonical-result visibility renderers."""
+"""Contracts for canonical-result visibility renderers."""
 
 from __future__ import annotations
 
@@ -166,7 +166,7 @@ def test_heatmap_renderer_uses_exact_canonical_coordinate_extents(canonical_resu
 
 
 # ---------------------------------------------------------------------------
-# Tier 5F: plot text is derived from result.correlations (Section 20.3)
+# Plot text is derived from result.correlations
 # ---------------------------------------------------------------------------
 
 
@@ -218,7 +218,7 @@ def test_stokes_i_axis_text_names_the_published_parallel_hands(
 
 
 def test_plot_layer_holds_no_correlation_table_of_its_own():
-    """Section 20.3: the renderer derives labels; it does not tabulate them."""
+    """The renderer derives labels; it does not tabulate them."""
     import inspect
 
     import radiosim.visualization.bokeh_plots as bokeh_plots

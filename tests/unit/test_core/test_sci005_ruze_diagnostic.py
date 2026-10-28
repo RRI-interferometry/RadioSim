@@ -1,7 +1,6 @@
-"""SCI-005 Stage-1 Ruze coherent loss and scattered-power diagnostic.
+"""Ruze coherent loss and scattered-power diagnostic.
 
-``docs/development/sci005_beam_physics_plan.md`` Section 3.4 keeps the accepted
-coherent-voltage meaning of ``beams.surface_error`` -- with
+The accepted coherent-voltage meaning of ``beams.surface_error`` -- with
 :math:`s = 4\\pi\\sigma_h/\\lambda`, :math:`\\langle e\\rangle =
 e^{-s^2/2}e_{\\rm det}` and :math:`B_{\\rm coherent}=e^{-s^2}|e_{\\rm det}|^2`
 (Ruze 1952, DOI 10.1007/BF02903409; Ruze 1966, DOI 10.1109/PROC.1966.4784) --
@@ -16,13 +15,12 @@ the mutual-coherence kernel :math:`\\exp\\{-s^2[1-\\rho_h]\\}`; a
 covariance-matched non-Gaussian field gives a different kernel, and this module
 proves it with an exact discrete counterexample.
 
-Section 3.4.1 forbids the displayed :math:`O(SQ^2)` double integral in
-production and fixes ``poisson_paired_pupil_separation_v1`` as the only Stage-1
-method. The independent :math:`O(Q^2)` pair oracle therefore lives *here*, in
+The displayed :math:`O(SQ^2)` double integral is forbidden in
+production; ``poisson_paired_pupil_separation_v1`` is the only method. The independent :math:`O(Q^2)` pair oracle therefore lives *here*, in
 tests only, and is never imported by production.
 
-The 2026-08-15 quadrature-domain correction changed the *variable*, not the
-physics. Applying the same Gaussian identity to :math:`\\mathbf t` rather than
+The quadrature runs over the separation variable, which changes the *variable*,
+not the physics. Applying the same Gaussian identity to :math:`\\mathbf t` rather than
 to :math:`\\boldsymbol\\Delta` returns each mixture term to the separation
 variable exactly: with :math:`f=AMe^{-i\\phi_{\\rm det}}` and the paired-pupil
 autocorrelation :math:`C(\\boldsymbol\\Delta)=\\int
@@ -35,9 +33,9 @@ f(\\mathbf r)f^*(\\mathbf r-\\boldsymbol\\Delta)\\,d^2r`, every term obeys
     e^{-|\\boldsymbol\\Delta|^2/\\ell_m^2}\\,d^2\\Delta,
     \\qquad \\ell_m=L/\\sqrt m .
 
-"The two sides are the same integral, so no physical content, covariance law,
-or convention literal changes with the quadrature variable." That is why the
-pair oracle below is untouched by the correction and remains the arbiter: it
+The two sides are the same integral, so no physical content, covariance law,
+or convention literal changes with the quadrature variable. That is why the
+pair oracle below remains the arbiter: it
 evaluates the *displayed* double integral, which the production side no longer
 uses, so agreement between them tests the identity itself.
 
@@ -49,15 +47,14 @@ panel-correlated with :math:`L\\ll D`. In the separation variable the same
 integral costs :math:`O(1)` in :math:`D/L`, so this module pins the small-``L``
 regime the diagnostic exists for.
 
-Section 3.4 also fixes what the diagnostic is *not*: ``sigma`` and ``L`` do not
-determine a deterministic complex voltage, ``sqrt(B_main + B_error)`` "would
+The diagnostic is also *not* a Jones voltage: ``sigma`` and ``L`` do not
+determine a deterministic complex voltage, ``sqrt(B_main + B_error)`` would
 invent a phase and perfectly correlated structure, so that operation is
-forbidden", and "A test requiring that diagnostic power to change a
-cross-baseline visibility is itself a design violation."
+forbidden, and the diagnostic power must never change a cross-baseline
+visibility.
 
-This module binds ``radiosim.core.beam.aperture`` and the public
-``BeamSystem.evaluate_ruze_power_diagnostic``; neither exists yet, so the whole
-file is red at collection.
+This module exercises ``radiosim.core.beam.aperture`` and the public
+``BeamSystem.evaluate_ruze_power_diagnostic``.
 """
 
 from __future__ import annotations
@@ -94,7 +91,7 @@ from tests.unit.test_core.test_sci005_aperture_physics import (
     _noll_zernike,
 )
 
-#: Section 3.4.2's exact public result fields, in the memo's declared order.
+#: The exact public result fields, in their declared order.
 DIAGNOSTIC_FIELDS: tuple[str, ...] = (
     "schema_version",
     "method",
@@ -113,7 +110,7 @@ DIAGNOSTIC_FIELDS: tuple[str, ...] = (
     "convergence",
 )
 
-#: Section 3.4.2's exact convergence fields, in the memo's declared order.
+#: The exact convergence fields, in their declared order.
 CONVERGENCE_FIELDS: tuple[str, ...] = (
     "real_dtype",
     "complex_dtype",
@@ -159,7 +156,7 @@ CONVERGENCE_FIELDS: tuple[str, ...] = (
     "returned_balance_max_abs_residual",
 )
 
-#: Section 8.1 classifies exactly these convergence fields as exact integers.
+#: Exactly these convergence fields are exact integers.
 CONVERGENCE_INTEGER_FIELDS: frozenset[str] = frozenset(
     {
         "poisson_first_order",
@@ -185,9 +182,9 @@ CONVERGENCE_STRING_FIELDS: frozenset[str] = frozenset(
         "complex_dtype",
         "aperture_method",
         "aperture_topology_sha256",
-        # Section 3.4.2 adds a *second* digest, over the returned separation
-        # partition.  Section 8.1: "``aperture_topology_sha256`` and
-        # ``separation_topology_sha256`` are each a sha256."
+        # A *second* digest covers the returned separation partition;
+        # ``aperture_topology_sha256`` and ``separation_topology_sha256`` are
+        # each a sha256.
         "separation_topology_sha256",
     }
 )
@@ -201,12 +198,12 @@ APERTURE_METHOD = "boundary_fitted_polar_gauss_legendre_v1"
 EMPTY_DIRECTION_MESSAGE = "Ruze power diagnostic requires at least one direction."
 UNCONFIGURED_MESSAGE = "A Ruze power diagnostic is not configured for this antenna."
 
-#: Section 3.1's diagnostic-owned issue path, which Section 3.4.1 reuses.
+#: The diagnostic-owned issue path.
 DIAGNOSTIC_PATH = "beams.surface_error.default.error_beam_diagnostic"
-#: Section 3.4.1's v1 unobstructed-pupil narrowing.
+#: The v1 unobstructed-pupil narrowing.
 UNSUPPORTED_OBSTRUCTION_CODE = "beam.ruze_power_diagnostic.unsupported_obstruction"
 UNSUPPORTED_OBSTRUCTION_MESSAGE = (
-    "Stage-1 Ruze power diagnostics v1 require an unobstructed pupil; the "
+    "Ruze power diagnostics v1 require an unobstructed pupil; the "
     "resolved aperture physics declares a blockage."
 )
 
@@ -306,7 +303,7 @@ def _aperture_nodes(
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Return ``(north_m, east_m, weight, height_m)`` for the unmasked disk.
 
-    The weights already carry the ``1/pi`` of Section 3.3's normalized integral,
+    The weights already carry the ``1/pi`` of the normalized integral,
     so a plain weighted sum of the phase factors *is* ``e_det``. Thirty-two
     radial by sixty-four angular nodes reproduce the pair integral to better
     than 1e-14 for these directions, which is well inside the frozen tolerance.
@@ -340,7 +337,7 @@ def _pair_oracle(
     correlation_length_m: float,
     modes: tuple[tuple[int, int, float], ...],
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Section 3.4's displayed double integral, evaluated pair by pair.
+    """The displayed double integral, evaluated pair by pair.
 
     This is the forbidden-in-production ``O(SQ^2)`` form, written independently
     here so that a factor of two, a missing ``1/pi``, a dropped deterministic
@@ -395,7 +392,7 @@ def _separation_cut_m(
     first_order: int,
     atol: float,
 ) -> float:
-    """Section 3.4.1: ``delta_cut = min(D, ell_wide*sqrt(ln(1/tau_S)))``.
+    """``delta_cut = min(D, ell_wide*sqrt(ln(1/tau_S)))``.
 
     ``tau_S = atol/8``, and ``ell_wide = L/sqrt(m_first)`` is the *widest*
     retained Gaussian, so one cut serves every retained order.
@@ -410,7 +407,7 @@ def _separation_omitted_bound(
     correlation_length_m: float,
     first_order: int,
 ) -> float:
-    """Section 3.4.1's realized bound, exactly zero when the cut is ``D``."""
+    """The realized bound, exactly zero when the cut is ``D``."""
     if cut_m >= FIXTURE_DIAMETER_M:
         return 0.0
     ell_wide = correlation_length_m / math.sqrt(first_order)
@@ -425,11 +422,11 @@ def oracle_case(tmp_path_factory: pytest.TempPathFactory) -> tuple[Any, float, A
     return system, frequency_hz, _evaluate(system, frequency_hz)
 
 
-# --- Section 3.4.2: the frozen public result ----------------------------------
+# --- The frozen public result ----------------------------------
 
 
 def test_conventions_record_names_the_covariance_and_method_literals() -> None:
-    """Section 8.1's convention record carries both Ruze literals."""
+    """The convention record carries both Ruze literals."""
     assert STAGE1_SCIENTIFIC_CONVENTIONS["ruze_covariance"] == COVARIANCE_CONVENTION
     assert STAGE1_SCIENTIFIC_CONVENTIONS["ruze_method"] == DIAGNOSTIC_METHOD
 
@@ -437,7 +434,7 @@ def test_conventions_record_names_the_covariance_and_method_literals() -> None:
 def test_frozen_diagnostic_fields_types_and_literals(
     oracle_case: tuple[Any, float, Any],
 ) -> None:
-    """Section 3.4.2's exact field list, literals, and scalar types."""
+    """The exact field list, literals, and scalar types."""
     _system, frequency_hz, diagnostic = oracle_case
 
     assert type(diagnostic) is RuzePowerDiagnostic
@@ -466,7 +463,7 @@ def test_frozen_diagnostic_fields_types_and_literals(
 def test_frozen_result_is_immutable_and_rejects_unknown_fields(
     oracle_case: tuple[Any, float, Any],
 ) -> None:
-    """Section 3.4.2: "The dataclasses are frozen, final, and slotted"."""
+    """The dataclasses are frozen, final, and slotted."""
     _system, _frequency_hz, diagnostic = oracle_case
 
     for record in (diagnostic, diagnostic.convergence):
@@ -483,7 +480,7 @@ def test_frozen_result_is_immutable_and_rejects_unknown_fields(
 def test_diagnostic_arrays_are_owned_read_only_and_c_contiguous(
     oracle_case: tuple[Any, float, Any],
 ) -> None:
-    """Section 3.4.2: "owned, C-contiguous, read-only" arrays of shape ``(S,)``."""
+    """Owned, C-contiguous, read-only arrays of shape ``(S,)``."""
     _system, _frequency_hz, diagnostic = oracle_case
     shape = (_ALTITUDE_RAD.size,)
 
@@ -511,7 +508,7 @@ def test_diagnostic_arrays_are_owned_read_only_and_c_contiguous(
 def test_frozen_convergence_field_order_and_scalar_classification(
     oracle_case: tuple[Any, float, Any],
 ) -> None:
-    """Section 3.4.2's declared order and Section 8.1's type classification."""
+    """The declared order and the type classification."""
     _system, _frequency_hz, diagnostic = oracle_case
     convergence = diagnostic.convergence
 
@@ -522,10 +519,9 @@ def test_frozen_convergence_field_order_and_scalar_classification(
         ("float64", "complex128"),
     )
     assert convergence.aperture_method == APERTURE_METHOD
-    # Section 8.1: "``aperture_topology_sha256`` and
-    # ``separation_topology_sha256`` are each a sha256."  The second digest is
-    # new with the quadrature-domain correction and pins the returned separation
-    # partition rather than the aperture one.
+    # ``aperture_topology_sha256`` and ``separation_topology_sha256`` are each
+    # a sha256.  The second digest pins the returned separation partition
+    # rather than the aperture one.
     digests = (
         convergence.aperture_topology_sha256,
         convergence.separation_topology_sha256,
@@ -546,14 +542,14 @@ def test_frozen_convergence_field_order_and_scalar_classification(
         assert type(value) is float
         assert math.isfinite(value)
         assert value >= 0.0
-    # Section 3.4.2: there is no ``converged`` field and no false state.
+    # There is no ``converged`` field and no false state.
     assert not hasattr(convergence, "converged")
 
 
 def test_the_frozen_tolerances_are_the_section_three_values(
     oracle_case: tuple[Any, float, Any],
 ) -> None:
-    """Section 3.3 freezes ``atol``/``rtol``; they cannot be authored in YAML."""
+    """``atol``/``rtol`` are fixed; they cannot be authored in YAML."""
     _system, _frequency_hz, diagnostic = oracle_case
     eps = float(np.finfo(np.dtype(diagnostic.convergence.real_dtype)).eps)
 
@@ -562,8 +558,8 @@ def test_the_frozen_tolerances_are_the_section_three_values(
 
 
 def test_public_method_is_host_side_and_takes_no_backend_argument() -> None:
-    """Section 3.4.2: "never accepts a backend argument: the complete algorithm
-    is host-side"."""
+    """Never accepts a backend argument: the complete algorithm
+    is host-side."""
     from radiosim.core.beam.runtime import BeamSystem
 
     signature = inspect.signature(BeamSystem.evaluate_ruze_power_diagnostic)
@@ -584,8 +580,8 @@ def test_public_method_is_host_side_and_takes_no_backend_argument() -> None:
 def test_no_error_beam_voltage_is_created_anywhere(
     oracle_case: tuple[Any, float, Any],
 ) -> None:
-    """Section 3.4: "Taking ``sqrt(B_main+B_error)`` would invent a phase and
-    perfectly correlated structure, so that operation is forbidden."."""
+    """Taking ``sqrt(B_main+B_error)`` would invent a phase and
+    perfectly correlated structure, so that operation is forbidden."""
     import radiosim.core.beam.aperture as aperture_module
 
     _system, _frequency_hz, diagnostic = oracle_case
@@ -606,11 +602,11 @@ def test_no_error_beam_voltage_is_created_anywhere(
             )
 
 
-# --- Section 3.4.2: input contract --------------------------------------------
+# --- Input contract --------------------------------------------
 
 
 def test_empty_direction_batch_raises_the_exact_message(tmp_path: Path) -> None:
-    """Section 3.4.2: the diagnostic requires ``S >= 1``."""
+    """The diagnostic requires ``S >= 1``."""
     system, frequency_hz = _beam_system(tmp_path, _oracle_beams())
 
     with pytest.raises(BeamAngularDomainError) as error:
@@ -625,7 +621,7 @@ def test_empty_direction_batch_raises_the_exact_message(tmp_path: Path) -> None:
 
 
 def test_an_unconfigured_antenna_raises_the_exact_message(tmp_path: Path) -> None:
-    """Section 3.4.2: available only when the antenna carries the nested block."""
+    """Available only when the antenna carries the nested block."""
     system, frequency_hz = _beam_system(tmp_path, _oracle_beams(diagnostic=False))
 
     with pytest.raises(BeamEvaluationError) as error:
@@ -634,18 +630,17 @@ def test_an_unconfigured_antenna_raises_the_exact_message(tmp_path: Path) -> Non
     assert str(error.value) == UNCONFIGURED_MESSAGE
 
 
-# --- Section 3.4.1: the required positive covariance mixture -------------------
+# --- The required positive covariance mixture -------------------
 
 
 def test_small_node_pair_oracle_agrees_with_the_poisson_separation_result(
     oracle_case: tuple[Any, float, Any],
 ) -> None:
-    """Section 3.5: the independent ``O(Q^2)`` pair oracle, in tests only.
+    """The independent ``O(Q^2)`` pair oracle, in tests only.
 
-    The oracle body is unchanged by the quadrature-domain correction, and that
-    is the point: it evaluates Section 3.4's *displayed* double integral, which
-    production no longer uses, so agreement now also witnesses the separation
-    identity itself rather than only the mixture arithmetic.
+    The oracle evaluates the *displayed* double integral, which production
+    does not use, so agreement also witnesses the separation identity itself
+    rather than only the mixture arithmetic.
     """
     _system, frequency_hz, diagnostic = oracle_case
     wavelength_m = _SPEED_OF_LIGHT_M_PER_S / frequency_hz
@@ -675,8 +670,8 @@ def test_the_deterministic_phase_enters_the_ensemble_average(
     tmp_path: Path,
     oracle_case: tuple[Any, float, Any],
 ) -> None:
-    """Section 3.4: "the ensemble-average power therefore includes the
-    deterministic phase difference"."""
+    """The ensemble-average power therefore includes the
+    deterministic phase difference."""
     _system, frequency_hz, with_surface = oracle_case
     flat_system, flat_frequency = _beam_system(tmp_path, _oracle_beams(modes=()))
 
@@ -700,7 +695,7 @@ def test_the_deterministic_phase_enters_the_ensemble_average(
 def test_infinite_correlation_length_gives_the_closed_scattered_identity(
     tmp_path: Path,
 ) -> None:
-    """Section 3.5: the ``L -> infinity`` identity
+    """The ``L -> infinity`` identity
     :math:`B_{\\rm sc}=(1-e^{-\\mu})|e_{\\rm det}|^2`."""
     system, frequency_hz = _beam_system(
         tmp_path, _oracle_beams(correlation_length_m=1.0e9)
@@ -720,7 +715,7 @@ def test_infinite_correlation_length_gives_the_closed_scattered_identity(
 def test_a_vanishing_mu_resolves_the_frozen_zero_term_poisson_case(
     tmp_path: Path,
 ) -> None:
-    """Section 3.4.1's exact zero-term state, including its positive zero."""
+    """The exact zero-term state, including its positive zero."""
     system, frequency_hz = _beam_system(
         tmp_path, _oracle_beams(rms_surface_error_m=1.0e-8)
     )
@@ -732,10 +727,10 @@ def test_a_vanishing_mu_resolves_the_frozen_zero_term_poisson_case(
     assert (convergence.poisson_first_order, convergence.poisson_last_order) == (0, 0)
     assert convergence.poisson_term_count == 0
     assert convergence.poisson_retained_weight_sum == 0.0
-    # Section 3.4.2's corrected zero-term list: "retained weight, both
-    # separation orders, separation node count, separation evaluation count,
-    # both separation residuals, the separation imaginary residual,
-    # ``separation_cut_m``, and ``separation_omitted_bound`` are exactly zero".
+    # In the zero-term state the retained weight, both separation orders,
+    # separation node count, separation evaluation count, both separation
+    # residuals, the separation imaginary residual, ``separation_cut_m``, and
+    # ``separation_omitted_bound`` are exactly zero.
     assert convergence.separation_radial_order == 0
     assert convergence.separation_angular_order_max == 0
     assert convergence.separation_node_count == 0
@@ -745,9 +740,9 @@ def test_a_vanishing_mu_resolves_the_frozen_zero_term_poisson_case(
     assert convergence.separation_imaginary_max_abs_residual == 0.0
     assert convergence.separation_cut_m == 0.0
     assert convergence.separation_omitted_bound == 0.0
-    # The partition digest still exists; Section 3.4.2 fixes its zero-term
-    # stream as "the domain prefix followed by the real-dtype literal and zero
-    # counts", so it is a real digest rather than an empty string.
+    # The partition digest still exists; its zero-term stream is the domain
+    # prefix followed by the real-dtype literal and zero counts, so it is a
+    # real digest rather than an empty string.
     assert len(convergence.separation_topology_sha256) == 64
     assert convergence.poisson_lower_omitted_mass == 0.0
     assert convergence.poisson_upper_omitted_mass == -math.expm1(
@@ -764,7 +759,7 @@ def test_a_vanishing_mu_resolves_the_frozen_zero_term_poisson_case(
 def test_two_sided_poisson_tail_is_contiguous_and_internally_consistent(
     oracle_case: tuple[Any, float, Any],
 ) -> None:
-    """Section 3.4.1: a contiguous retained interval and a bounded two-sided
+    """A contiguous retained interval and a bounded two-sided
     tail, with no renormalization of the retained weights."""
     _system, _frequency_hz, diagnostic = oracle_case
     convergence = diagnostic.convergence
@@ -798,7 +793,7 @@ def test_two_sided_poisson_tail_is_contiguous_and_internally_consistent(
 def test_the_separation_partition_truncates_and_orders_by_the_frozen_rules(
     oracle_case: tuple[Any, float, Any],
 ) -> None:
-    """Section 3.4.1's separation truncation and its seed-level orders.
+    """The separation truncation and its seed-level orders.
 
     ``delta_cut = min(D, ell_wide*sqrt(ln(1/tau_S)))`` with ``tau_S = atol/8``.
     For the shipped fixture -- ``D = 14 m``, ``L = 2 m``, retained Poisson
@@ -820,7 +815,7 @@ def test_the_separation_partition_truncates_and_orders_by_the_frozen_rules(
     assert abs(convergence.separation_cut_m - 10.9014609) < 1e-6
     assert convergence.separation_cut_m < FIXTURE_DIAMETER_M
 
-    # The realized truncation bound, and Section 3.4.1's budget rule.
+    # The realized truncation bound, and the budget rule.
     _assert_within_frozen_tolerance(
         convergence.separation_omitted_bound,
         _separation_omitted_bound(
@@ -848,7 +843,7 @@ def test_the_separation_partition_truncates_and_orders_by_the_frozen_rules(
     assert convergence.separation_node_count >= 10624
     assert convergence.separation_evaluation_count >= convergence.separation_node_count
 
-    # Section 3.4.1: each separation comparison satisfies one quarter of
+    # Each separation comparison satisfies one quarter of
     # ``atol + rtol*max(abs(refined))``, and the refined array is ``P_m``, which
     # the same section bounds by one.
     quarter = 0.25 * (convergence.atol + convergence.rtol)
@@ -874,12 +869,11 @@ def test_the_separation_cut_follows_the_frozen_formula_at_any_correlation_length
     correlation_length_m: float,
     expected_cut_m: float,
 ) -> None:
-    """The regime the correction exists for: ``L << D`` must simply work.
+    """The ``L << D`` regime must simply work.
 
-    Section 3.4's own example fragment uses ``correlation_length_m: 0.25``, a
-    ``D/L`` of 56 that the superseded shifted-wavevector rule could not run at
-    all. "No rule in this method scales with ``D/L``", so the only thing that
-    changes here is the cut.
+    ``correlation_length_m: 0.25`` gives a ``D/L`` of 56, which a
+    shifted-wavevector rule could not run at all. No rule in this method
+    scales with ``D/L``, so the only thing that changes here is the cut.
     """
     system, frequency_hz = _beam_system(
         tmp_path, _oracle_beams(correlation_length_m=correlation_length_m)
@@ -904,12 +898,12 @@ def test_the_separation_cut_follows_the_frozen_formula_at_any_correlation_length
 def test_every_frozen_resource_cap_is_respected_by_the_shipped_fixture(
     oracle_case: tuple[Any, float, Any],
 ) -> None:
-    """Section 3.4.1's corrected caps: ``2**18``/``2**20``/``2**34``/``8*2**30``.
+    """The caps: ``2**18``/``2**20``/``2**34``/``8*2**30``.
 
-    "Every bound remains a real fail-closed cap and none is slack: under these
-    rules the shipped fixture seeds a partition of 10,624 separation nodes and
+    Every bound is a real fail-closed cap and none is slack: the shipped
+    fixture seeds a partition of 10,624 separation nodes and
     resolves 393,088 presentations and 7.4e9 phase products, each below two
-    thirds of its bound."  The counters themselves are adaptive, so they are
+    thirds of its bound.  The counters themselves are adaptive, so they are
     asserted against the frozen bounds rather than pinned to literals.
     """
     _system, _frequency_hz, diagnostic = oracle_case
@@ -919,12 +913,12 @@ def test_every_frozen_resource_cap_is_respected_by_the_shipped_fixture(
     assert convergence.separation_evaluation_count <= 2**20
     assert convergence.phase_product_count <= 2**34
     assert convergence.estimated_peak_bytes <= 8 * 2**30
-    # The memo's own headroom claim for this fixture.
+    # The headroom for this fixture.
     assert convergence.separation_evaluation_count <= (2 * 2**20) // 3
     assert convergence.phase_product_count <= (2 * 2**34) // 3
     # The single-solve bound is sized for the base coherent transform, whose
-    # Section 3.3 converged node count at this 14 m fixture is 158,400 -- the
-    # count the superseded 65,536 bound rejected.
+    # converged node count at this 14 m fixture is 158,400 -- the
+    # count a 65,536 bound would reject.
     assert convergence.aperture_max_node_count > 65_536
     assert convergence.batch_size >= 1
     assert convergence.batch_size <= 256
@@ -933,10 +927,10 @@ def test_every_frozen_resource_cap_is_respected_by_the_shipped_fixture(
 def test_a_workload_beyond_a_frozen_cap_fails_closed_with_no_partial_result(
     tmp_path: Path,
 ) -> None:
-    """Section 3.4.1: "a workload exceeding any bound returns no partial result
-    and raises ``BeamSamplingDerivationError``".
+    """A workload exceeding any bound returns no partial result
+    and raises ``BeamSamplingDerivationError``.
 
-    Nothing in the corrected method scales with ``D/L``, so a genuine breach has
+    Nothing in the method scales with ``D/L``, so a genuine breach has
     to come from bandwidth rather than from a narrow correlation length: a metre
     scale defocus coefficient drives ``kappa*H_rho`` -- and with it both the
     paired-pupil seed and the base coherent transform's node count -- past the
@@ -949,11 +943,11 @@ def test_a_workload_beyond_a_frozen_cap_fails_closed_with_no_partial_result(
 
 
 def test_a_blockage_makes_the_v1_diagnostic_unavailable(tmp_path: Path) -> None:
-    """Section 3.4.1's v1 narrowing to an unobstructed pupil.
+    """The v1 narrowing to an unobstructed pupil.
 
     "When the resolved antenna also carries an ``aperture_physics.blockage``
     child, the paired region is the intersection of two shifted copies of
-    Section 3.2's mask, which needs a second boundary family and a second
+    The mask, which needs a second boundary family and a second
     topology-root family that this version does not freeze."  Only the optional
     nested diagnostic is refused: the coherent ``surface_error`` loss and the
     blockage mask in ``E`` keep their accepted behaviour, which the control at
@@ -968,7 +962,7 @@ def test_a_blockage_makes_the_v1_diagnostic_unavailable(tmp_path: Path) -> None:
     assert error.value.issues[0].message == UNSUPPORTED_OBSTRUCTION_MESSAGE
 
     # The same blockage without the nested diagnostic still resolves and still
-    # produces a beam: Section 3.4.1 refuses "nothing else".
+    # produces a beam: nothing else is refused.
     system, frequency_hz = _beam_system(
         tmp_path / "control",
         _analytic_beams(
@@ -986,9 +980,9 @@ def test_a_blockage_makes_the_v1_diagnostic_unavailable(tmp_path: Path) -> None:
 def test_the_obstruction_rejection_runs_before_every_other_diagnostic_check(
     tmp_path: Path,
 ) -> None:
-    """Section 3.4.1: "Within one diagnostic path, this obstruction rejection
+    """Within one diagnostic path, this obstruction rejection
     runs first, before the missing-RMS, unsupported-precision, and
-    empty-direction rejections, extending Section 3.5's fixed order by name"."""
+    empty-direction rejections, extending the fixed order by name."""
     beams = _obstructed_diagnostic_beams()
 
     with pytest.raises(UnsupportedConfigError) as precision_error:
@@ -1027,14 +1021,12 @@ def test_the_obstruction_rejection_runs_before_every_other_diagnostic_check(
 def test_whole_plane_separation_coverage_avoids_the_sky_domain_gate(
     oracle_case: tuple[Any, float, Any],
 ) -> None:
-    """Section 3.4.1: the paired-pupil helper "accepts every finite real
+    """The paired-pupil helper "accepts every finite real
     separation two-vector and never requires it to correspond to a physical sky
     direction", and never applies a sky angular-domain or horizon check.
 
-    The corrected ``aperture_q_max`` is the sharpest witness of the domain
-    change: "Paired-pupil solves carry no wavevector and do not enter it, so it
-    now reports the base coherent transform alone."  Under the superseded rule
-    it exceeded the base value, because Hermite-shifted wavevectors entered.
+    ``aperture_q_max`` reports the base coherent transform alone, because
+    paired-pupil solves carry no wavevector and do not enter it.
     """
     _system, frequency_hz, diagnostic = oracle_case
     wavelength_m = _SPEED_OF_LIGHT_M_PER_S / frequency_hz
@@ -1062,14 +1054,14 @@ def test_whole_plane_separation_coverage_avoids_the_sky_domain_gate(
     assert diagnostic.convergence.batch_size <= 256
 
 
-# --- Section 3.4: exact balance, bounds, and non-negativity --------------------
+# --- Exact balance, bounds, and non-negativity --------------------
 
 
 def test_power_balance_is_exact_in_the_result_dtype_without_clipping(
     oracle_case: tuple[Any, float, Any],
 ) -> None:
-    """Section 3.4.1: "The returned balance is exact in the result dtype" and
-    "There is no clipping"."""
+    """The returned balance is exact in the result dtype and
+    There is no clipping."""
     _system, _frequency_hz, diagnostic = oracle_case
     real_dtype = np.dtype(diagnostic.convergence.real_dtype)
 
@@ -1088,7 +1080,7 @@ def test_power_balance_is_exact_in_the_result_dtype_without_clipping(
 def test_amplitude_and_total_power_bounds_hold_within_the_frozen_tolerance(
     oracle_case: tuple[Any, float, Any],
 ) -> None:
-    """Section 3.4.1: :math:`|e_{\\rm det}| \\le 1` proves non-negative
+    """:math:`|e_{\\rm det}| \\le 1` proves non-negative
     scattered power and bounds the omitted Poisson mass."""
     _system, _frequency_hz, diagnostic = oracle_case
     convergence = diagnostic.convergence
@@ -1099,15 +1091,15 @@ def test_amplitude_and_total_power_bounds_hold_within_the_frozen_tolerance(
     assert float(np.max(np.asarray(diagnostic.total_ensemble_power))) <= 1.0 + limit
 
 
-# --- Section 3.5: the diagnostic is not a Jones voltage -----------------------
+# --- The diagnostic is not a Jones voltage -----------------------
 
 
 def test_requesting_the_diagnostic_never_calls_or_changes_evaluate_jones(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Section 3.5: "proof by spy and data-flow test that requesting the
-    diagnostic neither calls nor changes ``evaluate_jones``"."""
+    """Proof by spy and data-flow test that requesting the
+    diagnostic neither calls nor changes ``evaluate_jones``."""
     from radiosim.core.beam.runtime import BeamSystem
     from radiosim.core.instrument import AntennaId
 
@@ -1140,7 +1132,7 @@ def test_requesting_the_diagnostic_never_calls_or_changes_evaluate_jones(
 def test_repeated_evaluation_does_not_mutate_the_retained_record(
     oracle_case: tuple[Any, float, Any],
 ) -> None:
-    """Section 3.5: "repeated evaluation does not mutate either"."""
+    """Repeated evaluation does not mutate either."""
     system, frequency_hz, first = oracle_case
 
     second = _evaluate(system, frequency_hz)
@@ -1151,7 +1143,7 @@ def test_repeated_evaluation_does_not_mutate_the_retained_record(
     assert first.altitude_rad is not second.altitude_rad
 
 
-# --- Section 3.5: the covariance kernel is licensed by the field law ----------
+# --- The covariance kernel is licensed by the field law ----------
 
 
 def _gaussian_characteristic_function(
@@ -1180,8 +1172,8 @@ def _gaussian_characteristic_function(
 def test_the_jointly_gaussian_characteristic_function_licenses_the_kernel(
     correlation: float,
 ) -> None:
-    """Section 3.4: "the Gaussian characteristic function, rather than
-    covariance alone, licenses the mutual-coherence kernel"."""
+    """The Gaussian characteristic function, rather than
+    covariance alone, licenses the mutual-coherence kernel."""
     s_squared = 0.8
 
     observed = _gaussian_characteristic_function(
@@ -1197,7 +1189,7 @@ def test_the_jointly_gaussian_characteristic_function_licenses_the_kernel(
 def test_a_covariance_matched_non_gaussian_field_breaks_the_kernel(
     correlation: float,
 ) -> None:
-    """Section 3.5's required counterexample: covariance alone is not enough.
+    """The required counterexample: covariance alone is not enough.
 
     Let the phase take the two values ``+/-s`` with ``P(equal) = (1+rho)/2``.
     Its covariance is exactly ``s^2 rho``, matching the Gaussian field, but its

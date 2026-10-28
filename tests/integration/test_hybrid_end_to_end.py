@@ -1,8 +1,4 @@
-"""Tier 6F: hybrid solve mode end to end, from YAML to one canonical result.
-
-Covers ``Tier6HybridRuntimePlan.md`` Section 27 rows ``H1`` (config-level
-additivity), ``H2``, ``H5``, ``H6``, and ``H7``.
-"""
+"""Hybrid solve mode end to end, from YAML to one canonical result."""
 
 from __future__ import annotations
 
@@ -30,7 +26,7 @@ def _run(tmp_path: Path, component: str) -> SimulationResult:
 
 
 def test_hybrid_run_equals_the_sum_of_two_single_component_runs(tmp_path) -> None:
-    """H1/S1 at configuration level: bit-identical additivity on NumPy."""
+    """Configuration-level bit-identical additivity on NumPy."""
     hybrid = _run(tmp_path, "hybrid")
     point = _run(tmp_path, "point")
     healpix = _run(tmp_path, "healpix")
@@ -48,7 +44,7 @@ def test_hybrid_run_equals_the_sum_of_two_single_component_runs(tmp_path) -> Non
 
 
 def test_hybrid_coordinates_match_both_single_component_runs(tmp_path) -> None:
-    """H2/S2: one shared time grid, frequency axis, and baseline selection."""
+    """One shared time grid, frequency axis, and baseline selection."""
     hybrid = _run(tmp_path, "hybrid")
     point = _run(tmp_path, "point")
     healpix = _run(tmp_path, "healpix")
@@ -67,7 +63,7 @@ def test_hybrid_coordinates_match_both_single_component_runs(tmp_path) -> None:
 
 
 def test_hybrid_publishes_exactly_one_canonical_result(tmp_path) -> None:
-    """Section 9.1: one result object, one fingerprint, no second cube."""
+    """One result object, one fingerprint, no second cube."""
     directory = tmp_path / "hybrid"
     directory.mkdir(exist_ok=True)
     simulator = Simulator.from_mapping(
@@ -135,7 +131,7 @@ def test_hybrid_component_timings_are_positive_and_bounded(tmp_path) -> None:
 
 
 def test_hybrid_stokes_i_is_the_sum_of_the_component_stokes_i(tmp_path) -> None:
-    """H5/S5: a disjoint hybrid model does not double count."""
+    """A disjoint hybrid model does not double count."""
     hybrid = _run(tmp_path, "hybrid")
     point = _run(tmp_path, "point")
     healpix = _run(tmp_path, "healpix")
@@ -192,7 +188,7 @@ def test_shipped_hybrid_example_runs_and_reports_both_components(tmp_path) -> No
 
 
 # ---------------------------------------------------------------------------
-# Tier 6G: every artifact tells the truth about a hybrid result (Section 19)
+# Every artifact tells the truth about a hybrid result
 # ---------------------------------------------------------------------------
 
 

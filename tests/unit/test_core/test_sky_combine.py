@@ -130,7 +130,7 @@ class TestConcatPointSources:
             concat_point_sources([sky], reference_frequency=100e6)
 
     def test_concat_healpix_rejection_names_the_hybrid_alternative(self, precision):
-        """Tier 6F: the lossless mode is now offered before the lossy opt-in."""
+        """The lossless mode is now offered before the lossy opt-in."""
         sky = make_healpix_model(precision=precision)
         with pytest.raises(ValueError) as excinfo:
             concat_point_sources([sky], reference_frequency=100e6)

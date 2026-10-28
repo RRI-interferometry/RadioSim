@@ -189,7 +189,7 @@ class AntennaDiameterOverrideConfig(StrictFrozenModel):
 
 
 class InstrumentConfig(StrictFrozenModel):
-    """Frozen Tier 2 instrument input before any source resolution.
+    """Frozen instrument input before any source resolution.
 
     Parameters
     ----------
@@ -282,7 +282,7 @@ class AzimuthRangeConfig(StrictFrozenModel):
 
 
 class BaselineSelectionConfig(StrictFrozenModel):
-    """Frozen Tier 2 baseline-selection criteria without execution behavior.
+    """Frozen baseline-selection criteria without execution behavior.
 
     Parameters
     ----------

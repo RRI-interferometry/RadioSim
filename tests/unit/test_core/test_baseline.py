@@ -1,4 +1,4 @@
-"""Tier 2F canonical baseline model and generation contract tests."""
+"""Canonical baseline model and generation contract tests."""
 
 from __future__ import annotations
 

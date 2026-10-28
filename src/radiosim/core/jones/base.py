@@ -23,21 +23,19 @@ class JonesTerm(ABC):
 
     Every ``JonesTerm`` subclass in this package is one of the terms below, and
     each carries a ``term_status`` saying whether its physics exists yet.  There
-    are no others: ``Tier7JonesSciencePlan.md`` Section 9.1 deleted the
-    twenty-six classes that were identity scaffolds for effects RadioSim has no
-    plan to model, so a name that is here is a term that either works or refuses
+    are no others: the twenty-six classes that were identity scaffolds for
+    effects RadioSim does not model were deleted, so a name that is here is a term that either works or refuses
     to run.
 
     The canonical chain, sky → correlator:
 
     - K  (``geometric_phase()``)    : Geometric phase delay (DDE, scalar, unitary).
          Not a ``JonesTerm``: the phase is per *baseline*, so the solvers apply
-         it separately from the per-antenna chain
-         (``Tier7JonesSciencePlan.md`` Section 13.3, defect D6).
+         it separately from the per-antenna chain.
     - Z  (IonosphereJones)          : Ionospheric TEC phase + Faraday rotation (DDE)
     - T  (TroposphereJones)         : Tropospheric delay and opacity (DDE)
     - P  (ParallacticAngleJones)    : Parallactic angle / field rotation (DDE).
-         Sky-side of ``C`` and ``E`` since Tier 7F: a field rotation acts on the
+         Sky-side of ``C`` and ``E``: a field rotation acts on the
          incoming field before the receptor sees it, so ``C P`` is the receptor
          at ``chi_p + alpha_p``, where
          ``alpha_p=eta_p psi_p+nasmyth_p el``
@@ -102,24 +100,19 @@ class JonesTerm(ABC):
     def term_status(self) -> str:
         """``"implemented"`` if this term's physics exists, else ``"planned"``.
 
-        Exactly two values, and the default is the honest one.
-        ``Tier7JonesSciencePlan.md`` Section 23 gives ``"implemented"`` as the
-        value every exported term reaches by 7K, and Section 37 criterion 2 is
-        the assertion that no ``"planned"`` survives the tier.  Defaulting to it
-        *here* would be a lie on every term that does not yet run -- the same
-        vacuous-``True`` failure mode invariant I2 exists to prevent, one level
-        up.  So the base class declares ``"planned"``, each term overrides it in
-        the slice that implements it (Section 31 step 5), and invariant I20
-        checks the correspondence both ways: an ``"implemented"`` term must not
+        Exactly two values, and the default is the honest one.  Every exported
+        term is ``"implemented"``.  Defaulting to it *here* would be a lie on
+        any term that does not run -- the same vacuous-``True`` failure mode as
+        a hard-coded capability flag, one level up.  So the base class declares
+        ``"planned"``, each term overrides it when it implements its physics, and
+        a test checks the correspondence both ways: an ``"implemented"`` term must not
         be an identity for all inputs, and a ``"planned"`` term must not be
         evaluable at all.
 
-        After Tier 7G every ``JonesTerm`` in this package is
-        ``"implemented"``: ``Z`` and ``T`` were the last two, which is why
-        ``compute_jones_batch`` below could become ``@abstractmethod`` in the
-        same slice.  The two names still declaring ``"planned"`` are ``M`` and
-        ``Q``, which are :class:`~radiosim.core.jones.baseline_errors.JonesBaselineTerm`
-        and inherit this property's counterpart there; Tier 7H implements them.
+        Every ``JonesTerm`` in this package is ``"implemented"``, which is why
+        ``compute_jones_batch`` below is ``@abstractmethod``.  ``M`` and ``Q``
+        are :class:`~radiosim.core.jones.baseline_errors.JonesBaselineTerm`
+        and have this property's counterpart there.
 
         A ``"planned"`` term exists as a name, a chain position and a documented
         physical effect.  It is not a silent identity: it inherits the raising
@@ -178,12 +171,10 @@ class JonesTerm(ABC):
     ) -> Any:
         """Return this term's Jones matrices for one antenna over one batch.
 
-        This is *the* evaluation contract (``Tier7JonesSciencePlan.md``
-        Section 13.2).  It replaced the scalar ``compute_jones(source_idx: int)``
+        This is *the* evaluation contract.  It replaced the scalar ``compute_jones(source_idx: int)``
         contract and its Python-loop ``compute_jones_all_sources`` default, which
         could not carry a HEALPix-scale direction batch: one Python call per
-        pixel is why the diffuse solver bypassed the chain entirely (defects D4,
-        D5).
+        pixel is why the diffuse solver bypassed the chain entirely.
 
         Parameters
         ----------
@@ -201,11 +192,10 @@ class JonesTerm(ABC):
         backend : ArrayBackend
             The backend to compute through.  A term must use backend primitives
             and ``backend.xp`` only: no ``float()`` on a traced array, no Python
-            ``if`` on an array value, no ``.item()`` (Section 17.2).
+            ``if`` on an array value, no ``.item()``.
         dtype : dtype
             The resolved complex dtype for this term.  It is passed in, never
-            chosen by the term: that is what closes the ``np.complex128``
-            hard-codes of defects D8 and D9.
+            chosen by the term, so nothing hard-codes ``np.complex128``.
 
         Returns
         -------
@@ -215,19 +205,14 @@ class JonesTerm(ABC):
             array domain and in ``dtype``.  A ``(1, 2, 2)`` return broadcasts
             against ``(n_dir, 2, 2)`` and is the **required** form for a DIE
             term: materialising ``n_dir`` identical copies would multiply the
-            chain's memory by the direction count for no reason.  Invariant I3
-            tests exactly this.
+            chain's memory by the direction count for no reason.  A test checks
+            exactly this.
 
         Notes
         -----
-        This method is ``@abstractmethod`` as of Tier 7G, the slice that
-        implemented the last two planned ``JonesTerm`` subclasses (``Z`` and
-        ``T``).  Until then it was concrete-and-raising for one bounded reason:
-        an abstract declaration would have made every still-planned term
-        impossible to instantiate, and a term that cannot be constructed cannot
-        be named in a chain-order test either.  Every exported ``JonesTerm`` now
-        implements this method, so the declaration costs nothing and the
-        contract is enforced by the type system rather than by a runtime raise.
+        This method is ``@abstractmethod``.  Every exported ``JonesTerm``
+        implements it, so the contract is enforced by the type system rather
+        than by a runtime raise.
 
         The body is kept, and still raises.  ``@abstractmethod`` stops a
         *subclass* that forgets the contract from being instantiated; the body
@@ -235,12 +220,11 @@ class JonesTerm(ABC):
         ``super()``, or through a subclass that declares the method and defers
         to it.  Raising rather than returning an identity is the whole point: a
         term that returns ``I2`` for every input is indistinguishable from no
-        term at all, which is the ``SCI-001`` defect this contract closes.
+        term at all, which is the defect this contract closes.
         """
         raise NotImplementedError(
             f"{type(self).__name__} does not implement compute_jones_batch; every "
-            "Jones term must implement the direction-batched evaluation contract "
-            "(Tier7JonesSciencePlan.md Section 13.2)."
+            "Jones term must implement the direction-batched evaluation contract."
         )
 
     def is_diagonal(self) -> bool:
@@ -252,13 +236,11 @@ class JonesTerm(ABC):
         unchecked: ``tests/unit/test_jones/test_term_contract.py`` sweeps every
         term over its parameter space and asserts each declared property
         numerically, and requires a witness for each declared ``False``
-        (invariant I2, the structural fix for defect D10 -- terms used to claim
-        unitarity and scalarity about a matrix that was the 2x2 identity, which
-        is trivially both).
+        -- terms used to claim unitarity and scalarity about a matrix that was the
+        2x2 identity, which is trivially both.
 
-        A ``"planned"`` term declares no flag at all: invariant I2's sweep
-        cannot verify a claim about a matrix that cannot be computed, so each
-        term slice adds its flags together with its physics.
+        A ``"planned"`` term declares no flag at all: the sweep cannot verify a
+        claim about a matrix that cannot be computed.
 
         Implementations decide from their resolved numbers where necessary.
         ``G``, ``B``, ``T``, ``Kd``, ``Rc``, and ``X`` are diagonal by

@@ -1,8 +1,6 @@
-"""Tier 6F: the hybrid solve mode, its rejections, and canonical summation.
+"""The hybrid solve mode, its rejections, and canonical summation.
 
-Covers ``Tier6HybridRuntimePlan.md`` Section 27 rows ``H1``, ``H3``, ``H4``,
-``H8``, ``H11``, and ``E1``-``E3``, plus the ``ArrayBackend.add`` primitive the
-summation is built on.
+Also covers the ``ArrayBackend.add`` primitive the summation is built on.
 """
 
 from __future__ import annotations
@@ -28,7 +26,7 @@ from radiosim.core.sky.containers.model import SkyFormat, SkyModel
 from radiosim.core.sky.operations.factories import create_from_arrays
 from tests.fixtures.configs import hybrid_config_mapping, valid_config_mapping
 
-# The Section 18.3 runtime rejections, byte for byte.
+# The hybrid runtime rejections, byte for byte.
 HYBRID_MISSING_PAYLOAD_MESSAGE = (
     "visibility.sky_representation=hybrid requires a sky model with both a "
     "point-source payload and a HEALPix payload; the resolved model carries "
@@ -298,7 +296,7 @@ def test_hybrid_with_a_zero_flux_point_component_still_sums(tmp_path) -> None:
 
 
 # =========================================================================
-# E1-E3 -- the exact Section 18.3 runtime rejections
+# The exact hybrid runtime rejections
 # =========================================================================
 
 
@@ -403,7 +401,7 @@ def test_setup_rejects_a_point_request_that_would_drop_maps(
     Driven here by patching the combine entry point, because no in-tree
     *offline* loader returns a hybrid model.  Two separate contributors take a
     different route: the point-source concatenation refuses the HEALPix-only
-    contributor first (Section 20.1 step 8 precedes step 9), which is asserted
+    contributor first, which is asserted
     in ``tests/unit/test_core/test_sky_combine.py``.
     """
     from radiosim.core.sky.combine import pipeline
@@ -424,7 +422,7 @@ def test_setup_rejects_a_point_request_that_would_drop_maps(
 
 
 def test_setup_rejects_a_point_request_over_two_mixed_contributors(tmp_path) -> None:
-    """Section 20.1: combination refuses first, and its message names hybrid."""
+    """Combination refuses first, and its message names hybrid."""
     data = hybrid_config_mapping(tmp_path)
     data["visibility"] = {
         "sky_representation": "point_sources",
@@ -501,5 +499,5 @@ def _make_component_dirs(tmp_path: Path):
 
 
 def test_sky_format_gains_no_hybrid_member() -> None:
-    """Section 8.1: hybrid is a solve mode, never a payload representation."""
+    """Hybrid is a solve mode, never a payload representation."""
     assert {member.value for member in SkyFormat} == {"point_sources", "healpix_map"}

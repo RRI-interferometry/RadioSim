@@ -1,11 +1,9 @@
-"""Tier 7B: the extracted geometric phase (the K term), defect D6.
+"""The extracted geometric phase (the K term).
 
-Before this slice the same formula existed three times: an exported
-``GeometricPhaseJones`` class that no solver constructed, and one inline copy in
-each solver.  This module owns the single surviving implementation: its value
-against a reference written out here, the ``w (n - 1)`` sign (the Workstream C
-deliverable), and bit-exact equality with **both** former inline copies, which
-is what makes the extraction a refactor rather than a change.
+The formula lives in one place, shared by both solvers.  This module tests that
+single implementation: its value against a reference written out here, the
+``w (n - 1)`` sign, and bit-exact equality with **both** former inline copies,
+which is what makes the extraction a refactor rather than a change.
 """
 
 from __future__ import annotations
@@ -124,8 +122,8 @@ def test_the_phase_sign_is_negative_for_a_positive_path_difference() -> None:
     """A direction east of the phase centre on an east-west baseline.
 
     ``exp(-2 pi i b.s)``: a positive ``u l`` must produce a *negative* phase
-    argument.  Every delay-like Tier 7 term (``Kd``, ``Rc``, ``T``, ``Z``) has to
-    match this sign (invariant I4), so it is pinned explicitly rather than left
+    argument.  Every delay-like term (``Kd``, ``Rc``, ``T``, ``Z``) has to
+    match this sign, so it is pinned explicitly rather than left
     implicit in a cube digest.
     """
     backend = get_backend("numpy")

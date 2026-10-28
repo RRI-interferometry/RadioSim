@@ -1,7 +1,6 @@
-"""SCI-005 Stage-2 analytic invariants for native-feed beam squint.
+"""Analytic invariants for native-feed beam squint.
 
-``docs/development/sci005_beam_physics_plan.md`` Sections 4.1, 4.1.1 and 4.2.1
-define one strict ``beams.squint`` block whose two native feeds sample the
+One strict ``beams.squint`` block whose two native feeds sample the
 antenna's existing scalar pattern at oppositely displaced directions, and one
 receptor-conjugated composition that carries the result into the *existing*
 sky-side ``E`` slot without changing Jones-chain order:
@@ -16,54 +15,40 @@ sky-side ``E`` slot without changing Jones-chain order:
     E=C^{\\dagger}D_bC,
     \\qquad CE=D_bC.
 
-Every oracle below is built in the test body from the frozen design text and a
-published closed form, never by importing the production helper that the same
-production code uses:
+Every oracle below is built in the test body from a published closed form,
+never by importing the production helper that the production code uses:
 
 * the displaced sampling directions are Rodrigues rotations
   :math:`\\hat{\\mathbf n}_f=R(-s_f\\delta;\\hat{\\mathbf a}_p)\\hat{\\mathbf n}`
   about the horizontal axis
   :math:`\\hat{\\mathbf a}_p=\\sin\\beta_{\\rm squint}\\hat{\\mathbf N}
-  -\\cos\\beta_{\\rm squint}\\hat{\\mathbf E}` of Section 4.2.1, written out
+  -\\cos\\beta_{\\rm squint}\\hat{\\mathbf E}`, written out
   here in the right-handed ``(East, North, Up)`` triad;
 * the scalar response of the fixture's uniformly illuminated circular aperture
   is the closed-form Airy voltage :math:`2J_1(x)/x` with
   :math:`x=(\\pi D/\\lambda)\\sin\\theta`, evaluated from ``scipy.special.jv``
   in the test body; and
-* the receptor matrix is rebuilt from Section 4.2.1's frozen formulas
+* the receptor matrix is rebuilt from the formulas
   ``C = M(basis) @ R(chi)``, ``R(chi) = [[cos chi, sin chi], [-sin chi,
   cos chi]]``, ``M(linear) = [[0, 1], [1, 0]]`` and
   ``M(circular) = (1/sqrt(2)) * [[1, i], [1, -i]]`` -- deliberately *not*
   imported from :mod:`radiosim.core.jones.receptor`, whose
   ``receptor_matrix`` is the production side of the comparison.
 
-**Tolerances.** Section 4.2.1 fixes no numeric tolerance of its own, and the
-Section 8.1 Stage-2 envelope constrains ``atol`` only to be positive with two
-relations on top of it (``factorization_max_abs_residual <= atol`` and
-``order_control_max_abs_difference >= max(1e-3, 1024*atol)``). Rather than
-invent a number this module reuses the memo's own frozen float64 comparison
-tolerance from Section 3.3, ``atol = max(1e-12, 32*eps)``, and the two frozen
-relations above it; the small-angle control uses Section 8.1's own
-``>= 8 * tolerance`` factor.
+**Tolerances.** The comparison tolerance is the float64 tolerance
+``atol = max(1e-12, 32*eps)``. The factorization residual must stay within it,
+the order control must differ by at least ``max(1e-3, 1024*atol)``, and the
+small-angle control uses a ``>= 8 * tolerance`` separation factor.
 
-**Two frozen binding names.** The original gate left ``load_beam_system``'s
-new receptor keyword and the resolved squint record's class and attribute
-unnamed; the accepted heading-and-binding correction (the operative ``D2``)
-froze them as the keyword-only ``receptors`` parameter, the frozen dataclass
-``ResolvedSquint``, and the ``ResolvedBeamAssignment.squint`` attribute --
-each by exact parallel with the ``pointing`` / ``surface_error`` /
-``aperture_physics`` attributes the frozen config field name ``beams.squint``
-mirrors. This module binds those frozen names through
-:func:`_load_beam_system_with_receptors` and
-:func:`_resolved_squint_record` alone, so every assertion reads the frozen
-surface and nothing implementation-private.
+**Binding names.** The load call takes a keyword-only ``receptors`` parameter,
+the resolved squint record is the frozen dataclass ``ResolvedSquint``, and it
+is exposed as the ``ResolvedBeamAssignment.squint`` attribute. This module
+reaches those names through :func:`_load_beam_system_with_receptors` and
+:func:`_resolved_squint_record` alone.
 
-**Why the new names are imported inside tests.** Section 4.1.1 rules two new
-``BeamLoadError`` subclasses that do not exist yet. Importing them at module
-scope would take collection down and hide the green controls this slice is
-required to keep green (the no-squint call surface and the pre-Stage-2 response
-key), so they are imported per test exactly as Stage 1 imported
-``InvalidBeamGeometryError``.
+**Why the new error names are imported inside tests.** Importing the two
+``BeamLoadError`` subclasses at module scope would take collection down if
+they were missing, so they are imported per test.
 """
 
 from __future__ import annotations
@@ -85,16 +70,16 @@ _SPEED_OF_LIGHT_M_PER_S = 299792458.0
 
 # --- frozen literals ----------------------------------------------------------
 
-#: Section 4.1's one accepted ``convention`` literal.
+#: The one accepted ``convention`` literal.
 SQUINT_CONVENTION = "cotton_uson_exact_v1"
 
-#: Section 4.2.1's three convention literals, which enter the squint payload
+#: The three convention literals, which enter the squint payload
 #: beside the six resolved field values.
 DIRECTION_CONVENTION = "feed_ray_plus_half_pi_north_through_east_v1"
 FRAME_CONVENTION = "pointing_then_squint_great_circle_v1"
 FACTORIZATION_CONVENTION = "receptor_conjugated_native_diagonal_v1"
 
-#: Section 4.1's five accepted mount literals and their ``(eta_p, nu_p)``
+#: The five accepted mount literals and their ``(eta_p, nu_p)``
 #: field-rotation factors.  ``None`` retains its accepted ``fixed`` reading.
 MOUNT_FACTORS: dict[str, tuple[float, float]] = {
     "alt-az": (1.0, 0.0),
@@ -104,24 +89,23 @@ MOUNT_FACTORS: dict[str, tuple[float, float]] = {
     "alt-az+nasmyth-l": (1.0, -1.0),
 }
 
-#: The two accepted native feed pairs.  Section 4.1.1: "The other native feed
-#: of a squint record is fixed by the label pair of its basis".
+#: The two accepted native feed pairs.  The other native feed of a squint
+#: record is fixed by the label pair of its basis.
 NATIVE_FEED_ORDER: dict[str, tuple[str, str]] = {
     "linear": ("x", "y"),
     "circular": ("r", "l"),
 }
 
-#: Section 3.3's frozen float64 comparison tolerances, reused here (see the
-#: module docstring: Stage 2 freezes no numeric tolerance of its own).
+#: The float64 comparison tolerances (see the module docstring).
 _EPS = float(np.finfo(np.float64).eps)
 ATOL = max(1e-12, 32.0 * _EPS)
 RTOL = max(1e-10, 32.0 * _EPS)
 
-#: Section 8.1's frozen Stage-2 separation bound for a negative control,
+#: The separation bound for a negative control,
 #: ``max(1e-3, 1024 * atol)``.
 SEPARATION_BOUND = max(1e-3, 1024.0 * ATOL)
 
-#: Section 8.1's frozen small-angle separation factor, ``8 * tolerance``.
+#: The small-angle separation factor, ``8 * tolerance``.
 SMALL_ANGLE_FACTOR = 8.0
 
 # --- the shipped fixture --------------------------------------------------
@@ -132,8 +116,8 @@ FIXTURE_DIAMETER_M = 14.0
 ANT0 = AntennaId(0, "ANT0")
 ANT1 = AntennaId(1, "ANT1")
 
-#: Three strictly increasing observation channels.  Section 8.1's
-#: ``squint_frequency_laws`` row requires at least three samples.
+#: Three strictly increasing observation channels; the frequency
+#: law needs at least three samples.
 CHANNEL_FREQUENCIES_HZ: tuple[float, ...] = (1.0e8, 1.5e8, 2.0e8)
 
 EXPLICIT_BAND: dict[str, Any] = {
@@ -158,7 +142,7 @@ REFERENCE_FREQUENCY_HZ = 1.5e8
 PER_FEED_OFFSET_DEG = 2.0
 MECHANICAL_ANGLE_DEG = 35.0
 
-#: A boresight pair for a non-rotating mount: Section 4.2.1 says the adapter
+#: A boresight pair for a non-rotating mount: the adapter
 #: supplies exactly ``0.0`` for ``eta_p == 0``, and the unpointed boresight is
 #: the topocentric zenith.
 FIXED_BORESIGHT: dict[str, float] = {
@@ -184,7 +168,7 @@ def _squint_record(
     mechanical_feed_position_angle_deg: float = MECHANICAL_ANGLE_DEG,
     positive_native_feed: str = "x",
 ) -> dict[str, Any]:
-    """One complete Section 4.1 squint record, all five fields authored."""
+    """One complete squint record, all five fields authored."""
     return {
         "convention": SQUINT_CONVENTION,
         "reference_frequency_hz": reference_frequency_hz,
@@ -291,12 +275,11 @@ def _load_beam_system_with_receptors(
     precision: Any,
     receptors: Any,
 ) -> Any:
-    """Section 4.2.1's widened load, through the one keyword this slice picked.
+    """The widened load, passing the resolved receptor set by keyword.
 
-    ``D2`` rules that ``load_beam_system`` "gains the resolved receptor set ...
-    through a new keyword" and that it "requires it whenever any resolved
-    antenna carries squint", but freezes no spelling for the keyword. This
-    helper is the single place the chosen spelling appears.
+    ``load_beam_system`` takes the resolved receptor set through a keyword and
+    requires it whenever any resolved antenna carries squint. This helper is
+    the single place the keyword spelling appears.
     """
     from radiosim.core.beam.runtime import load_beam_system
 
@@ -319,8 +302,8 @@ def _beam_system(
     """Return ``(system, instrument, receptor_set, resolved_beam_state)``.
 
     A document with no ``squint`` block is loaded through the *unwidened*
-    call, so the green controls in this module exercise exactly today's call
-    surface rather than a Stage-2 one.
+    call, so the green controls in this module exercise exactly the plain call
+    surface rather than the widened one.
     """
     from radiosim.core.beam.resolution import resolve_beam_assignments
     from radiosim.core.beam.runtime import load_beam_system
@@ -371,7 +354,7 @@ def _evaluate(
     boresight: dict[str, float] | None = None,
     time_mjd: float = 60000.0,
 ) -> np.ndarray:
-    """Evaluate the composed ``E`` batch, with the Section 4.2.1 boresight pair."""
+    """Evaluate the composed ``E`` batch, with the boresight pair."""
     kwargs = dict(FIXED_BORESIGHT if boresight is None else boresight)
     return np.asarray(
         system.evaluate_jones(
@@ -388,11 +371,11 @@ def _evaluate(
 # --- independent geometry oracle ----------------------------------------------
 #
 # Every vector below is written in the right-handed ``(East, North, Up)``
-# triad.  Section 4.2.1 states the squint direction and rotation axis in the
+# triad.  The squint direction and rotation axis are defined in the
 # ``(North, East)`` tangent pair; ``N x E = -U`` there, so evaluating the
 # Rodrigues cross product with the components in that written order would flip
 # the sign of the rotation.  Writing them as ``(E, N, U)`` keeps the frame
-# right-handed and reproduces the memo's own statement that "rotating the
+# right-handed and reproduces the statement that "rotating the
 # beam-frame zenith by ``+delta`` about ``a_p`` moves it along ``+u``".
 
 _BEAM_FRAME_ZENITH = np.array([0.0, 0.0, 1.0], dtype=np.float64)
@@ -438,7 +421,7 @@ def _rodrigues(vectors: np.ndarray, axis: np.ndarray, angle_rad: float) -> np.nd
 
 
 def _wrap_to_pi(angle_rad: float) -> float:
-    """Section 4.1's ``wrap`` onto the canonical ``(-pi, pi]`` interval."""
+    """The ``wrap`` onto the canonical ``(-pi, pi]`` interval."""
     wrapped = math.remainder(angle_rad, 2.0 * math.pi)
     return math.pi if wrapped == -math.pi else wrapped
 
@@ -450,7 +433,7 @@ def _feed_position_angle(
     parallactic_rad: float,
     altitude_rad: float,
 ) -> float:
-    """Section 4.1/4.2.1: ``wrap(beta_mech + eta psi + nu alt)``."""
+    """``wrap(beta_mech + eta psi + nu alt)``."""
     eta, nu = MOUNT_FACTORS["fixed" if mount_type is None else mount_type]
     return _wrap_to_pi(
         math.radians(mechanical_deg) + eta * parallactic_rad + nu * altitude_rad
@@ -463,7 +446,7 @@ def _exact_offset_rad(
     reference_frequency_hz: float = REFERENCE_FREQUENCY_HZ,
     per_feed_offset_deg: float = PER_FEED_OFFSET_DEG,
 ) -> float:
-    """Section 4.1.1's exact binary64 Cotton/Uson arcsine law."""
+    """The exact binary64 Cotton/Uson arcsine law."""
     return math.asin(
         (reference_frequency_hz / frequency_hz)
         * math.sin(math.radians(per_feed_offset_deg))
@@ -476,7 +459,7 @@ def _small_angle_offset_rad(
     reference_frequency_hz: float = REFERENCE_FREQUENCY_HZ,
     per_feed_offset_deg: float = PER_FEED_OFFSET_DEG,
 ) -> float:
-    """Section 8.1's small-angle limit, which is *not* the production law."""
+    """The small-angle limit, which is *not* the production law."""
     return math.radians(per_feed_offset_deg) * reference_frequency_hz / frequency_hz
 
 
@@ -517,7 +500,7 @@ def _sampled_zenith_angles(
 
 
 def _plan_receptor_matrix(basis: str, chi_rad: float, dtype: Any) -> np.ndarray:
-    """Section 4.2.1's ``C = M(basis) @ R(chi)``, written from the memo."""
+    """The ``C = M(basis) @ R(chi)``, written independently."""
     real_dtype = np.empty(0, dtype=dtype).real.dtype
     chi = real_dtype.type(chi_rad)
     rotation = np.array(
@@ -586,7 +569,7 @@ def _expected_composed_e(
     frequency_hz: float,
     dtype: Any = np.complex128,
 ) -> np.ndarray:
-    """The independently composed ``E = C^dagger D_b C`` of Section 4.2.1."""
+    """The independently composed ``E = C^dagger D_b C``."""
     beta_feed = _feed_position_angle(
         mechanical_deg=mechanical_deg,
         mount_type=mount_type,
@@ -619,18 +602,16 @@ def _max_abs_difference(left: np.ndarray, right: np.ndarray) -> float:
 
 
 # ==============================================================================
-# Section 4.1.1: the two new typed load rejections
+# The two new typed load rejections
 # ==============================================================================
 
 
 def test_the_two_squint_load_errors_are_append_only_beam_load_errors() -> None:
-    """Section 4.1.1 and Section 7.3's bounded append-only grant.
+    """The two squint errors are new ``BeamLoadError`` subclasses.
 
-    Section 7.3 grants ``core/beam/errors.py`` "exactly two new classes
     ``SquintFrequencyDomainError(BeamLoadError)`` and
-    ``SquintReceptorBasisError(BeamLoadError)``, each with docstring and its
-    ``__all__`` entry; no existing byte changes", and grants
-    ``core/beam/__init__.py`` "the two new error exports alone".
+    ``SquintReceptorBasisError(BeamLoadError)`` each carry a docstring and an
+    ``__all__`` entry, and ``core/beam/__init__.py`` exports them.
     """
     import radiosim.core.beam as beam_package
     from radiosim.core.beam import errors as errors_module
@@ -667,7 +648,7 @@ def test_the_two_squint_load_errors_are_append_only_beam_load_errors() -> None:
 def test_an_out_of_domain_arcsine_argument_is_rejected_at_beam_system_load(
     tmp_path: Path,
 ) -> None:
-    """Section 4.1.1: the preflight "rejects, never clips".
+    """The preflight "rejects, never clips".
 
     ``sin(30 deg) = 0.5`` scaled by ``150/100`` is ``0.75`` and scaled by
     ``150/50`` would be ``1.5``; the 50 MHz channel below is therefore the one
@@ -702,7 +683,7 @@ def test_an_out_of_domain_arcsine_argument_is_rejected_at_beam_system_load(
         )
 
     message = str(error.value)
-    # Section 4.1.1: the message "names the antenna, the offending observation
+    # The message "names the antenna, the offending observation
     # frequency, the reference frequency, and the reference offset".
     assert "ANT0" in message or "0" in message
     assert repr(offending_frequency_hz) in message or "5" in message
@@ -736,7 +717,7 @@ def test_a_feed_label_from_the_wrong_basis_is_rejected_at_beam_system_load(
     basis: str,
     positive_native_feed: str,
 ) -> None:
-    """Section 4.1.1: ``x``/``y`` require ``linear`` and ``r``/``l`` require
+    """``x``/``y`` require ``linear`` and ``r``/``l`` require
     ``circular``, and the check is owned by load rather than the document
     "because per-antenna receptor bases exist only after receptor resolution"."""
     from radiosim.core.beam.errors import SquintReceptorBasisError
@@ -757,7 +738,7 @@ def test_a_feed_label_from_the_wrong_basis_is_rejected_at_beam_system_load(
 def test_an_unknown_squint_antenna_reference_is_rejected_at_assignment_resolution(
     tmp_path: Path,
 ) -> None:
-    """Section 4.1.1: ``resolve_beam_assignments`` resolves the per-antenna
+    """``resolve_beam_assignments`` resolves the per-antenna
     squint map "exactly as ``beams.pointing`` does today"."""
     from radiosim.core.beam.errors import UnknownBeamAntennaError
     from radiosim.core.beam.resolution import resolve_beam_assignments
@@ -785,8 +766,8 @@ def test_an_unknown_squint_antenna_reference_is_rejected_at_assignment_resolutio
 def test_a_repeated_squint_antenna_reference_is_rejected_at_assignment_resolution(
     tmp_path: Path,
 ) -> None:
-    """Section 4.1.1: "a repeated canonical antenna raises the existing typed
-    ``DuplicateBeamAssignmentError``"."""
+    """A repeated canonical antenna raises the existing typed
+    ``DuplicateBeamAssignmentError``."""
     from radiosim.core.beam.errors import DuplicateBeamAssignmentError
     from radiosim.core.beam.resolution import resolve_beam_assignments
     from radiosim.core.instrument_resolution import resolve_instrument
@@ -811,7 +792,7 @@ def test_a_repeated_squint_antenna_reference_is_rejected_at_assignment_resolutio
     assert "beams.squint.per_antenna" in str(error.value)
 
 
-#: Section 4.2.1's exact frozen degeneracy message.
+#: The exact degeneracy message.
 ZENITH_BORESIGHT_MESSAGE = (
     "Beam squint on a rotating mount is undefined at an exactly zenith boresight."
 )
@@ -820,16 +801,15 @@ ZENITH_BORESIGHT_MESSAGE = (
 def test_a_rotating_mount_at_an_exactly_zenith_boresight_is_rejected(
     tmp_path: Path,
 ) -> None:
-    """Section 4.2.1's one named limitation, with its exact message.
+    """The one named limitation, with its exact message.
 
     "An alt-az antenna with no pointing offset is exactly this case": with no
     ``beams.pointing`` the resolved boresight *is* the topocentric zenith, its
     altitude is exactly ``pi/2`` in binary64, and the parallactic angle there
     is undefined. The adapter must raise rather than adopt ``arctan2(0, 0)``.
 
-    ``jones.P`` is enabled because R15 already requires it for a rotating
-    mount, and Section 4.1 keeps that rule ("A rotating mount still requires
-    ``jones.P``, as it does today"), so a document without it would be
+    ``jones.P`` is enabled because a rotating mount already requires it,
+    so a document without it would be
     rejected for the wrong reason.
     """
     from radiosim.core.beam.errors import BeamAngularDomainError
@@ -851,12 +831,12 @@ def test_a_rotating_mount_at_an_exactly_zenith_boresight_is_rejected(
 
 
 # ==============================================================================
-# Section 4.2.1: the widened ``evaluate_jones`` call surface
+# The widened ``evaluate_jones`` call surface
 # ==============================================================================
 
 
 def test_evaluate_jones_gains_exactly_two_keyword_only_boresight_parameters() -> None:
-    """Section 4.2.1 freezes both names, both kinds, and both defaults."""
+    """Both names, both kinds, and both defaults are pinned."""
     from radiosim.core.beam import BeamSystem
 
     parameters = inspect.signature(BeamSystem.evaluate_jones).parameters
@@ -913,9 +893,9 @@ def test_a_squint_antenna_requires_both_finite_boresight_floats(
     tmp_path: Path,
     boresight: dict[str, Any],
 ) -> None:
-    """Section 4.2.1: "When the resolved antenna carries squint, both must be
+    """When the resolved antenna carries squint, both must be
     exact finite Python floats ... and a violation of either rule raises
-    ``BeamEvaluationError``"."""
+    ``BeamEvaluationError``."""
     from radiosim.core.beam.errors import BeamEvaluationError
 
     system, _instrument, _receptors, _state = _beam_system(
@@ -948,7 +928,7 @@ def test_a_squint_free_antenna_requires_both_boresight_values_to_be_none(
     tmp_path: Path,
     boresight: dict[str, Any],
 ) -> None:
-    """Section 4.2.1: "when it does not, both must be ``None``"."""
+    """When it does not, both must be ``None``."""
     from radiosim.core.beam.errors import BeamEvaluationError
 
     system, _instrument, _receptors, _state = _beam_system(tmp_path, _analytic_beams())
@@ -967,14 +947,13 @@ def test_a_squint_free_antenna_requires_both_boresight_values_to_be_none(
 def test_the_no_squint_call_surface_and_result_are_unchanged(
     tmp_path: Path,
 ) -> None:
-    """GREEN CONTROL. Section 4.2.1: "The no-squint call surface, behavior, and
-    results are byte-identical to today."
+    """GREEN CONTROL. The no-squint call surface, behavior, and results are
+    unchanged.
 
     Byte-identity is pinned as an equality *form* rather than a literal: the
     same document loaded twice must give the same bytes, and the response must
     still be the scalar ``e * I2`` with exactly zero off-diagonals that the
-    accepted subset promises. Both statements are true before Stage 2 lands and
-    must remain true after it.
+    accepted subset promises. Both statements hold with and without squint support.
     """
     first, _instrument, _receptors, _state = _beam_system(
         tmp_path / "first", _analytic_beams()
@@ -1018,7 +997,7 @@ def test_the_no_squint_call_surface_and_result_are_unchanged(
 def test_load_beam_system_requires_the_resolved_receptor_set_under_squint(
     tmp_path: Path,
 ) -> None:
-    """Section 4.2.1: ``load_beam_system`` "requires it whenever any resolved
+    """``load_beam_system`` "requires it whenever any resolved
     antenna carries squint".
 
     The unwidened call is the one every no-squint path still makes, so the
@@ -1042,14 +1021,14 @@ def test_load_beam_system_requires_the_resolved_receptor_set_under_squint(
 
 
 # ==============================================================================
-# Section 4.1: the exact Cotton/Uson frequency law
+# The exact Cotton/Uson frequency law
 # ==============================================================================
 
 
 def test_the_resolved_offset_follows_the_exact_arcsine_law_at_three_frequencies(
     tmp_path: Path,
 ) -> None:
-    """Section 4.1's exact law, at every channel of the shipped band.
+    """The exact law, at every channel of the shipped band.
 
     The three resolved offsets are ``asin(1.5 sin 2deg) = 0.05237...``,
     ``asin(sin 2deg) = 0.03490...`` and ``asin(0.75 sin 2deg) = 0.02618...``
@@ -1076,13 +1055,12 @@ def test_the_resolved_offset_follows_the_exact_arcsine_law_at_three_frequencies(
 def test_the_exact_law_is_distinguishable_from_the_small_angle_approximation(
     tmp_path: Path,
 ) -> None:
-    """Section 4.1: "The approximation ``delta proportional to 1/nu`` may be
-    documented as a small-angle limit but is not the production law."
+    """The approximation ``delta proportional to 1/nu`` may be
+    documented as a small-angle limit but is not the production law.
 
     At the 100 MHz control channel the two laws differ by
-    ``|0.0523731 - 0.0523599| = 1.32e-5`` radians, which is Section 8.1's
-    ``small_angle_abs_separation`` and is far more than its required
-    ``8 * tolerance``. The response-space control then shows the production
+    ``|0.0523731 - 0.0523599| = 1.32e-5`` radians, which is far more than the required
+    ``8 * tolerance`` separation. The response-space control then shows the production
     output really does follow the exact law and not the approximation.
     """
     control_frequency_hz = 1.0e8
@@ -1110,15 +1088,15 @@ def test_the_exact_law_is_distinguishable_from_the_small_angle_approximation(
 
 
 # ==============================================================================
-# Section 4.2.1: displacement geometry
+# Displacement geometry
 # ==============================================================================
 
 
 def test_the_two_displaced_samples_coincide_at_the_resolved_boresight(
     tmp_path: Path,
 ) -> None:
-    """Section 4.2.1: "the midpoint of the two displaced centres is the resolved
-    boresight".
+    """The midpoint of the two displaced centres is the resolved
+    boresight.
 
     Both feeds are then the same angle ``delta`` from their own centre, so a
     symmetric beam gives ``b_+ == b_-`` there and the composed
@@ -1156,7 +1134,7 @@ def test_the_two_displaced_samples_coincide_at_the_resolved_boresight(
 def test_the_total_feed_to_feed_separation_is_twice_the_resolved_offset(
     tmp_path: Path,
 ) -> None:
-    """Section 4.1: "their total feed-to-feed separation is ``2*delta``".
+    """Their total feed-to-feed separation is ``2*delta``.
 
     The observable is a pair of response maxima. With a linear receptor at zero
     feed rotation ``C = M(linear) = P`` and ``E = P diag(b_x, b_y) P
@@ -1223,8 +1201,8 @@ def test_the_total_feed_to_feed_separation_is_twice_the_resolved_offset(
 def test_the_squint_direction_is_orthogonal_to_the_feed_ray_with_plus_half_pi(
     tmp_path: Path,
 ) -> None:
-    """Section 4.1: "The squint direction is orthogonal to the
-    optical-axis/feed plane, not along the feed-location ray", with the v1
+    """The squint direction is orthogonal to the
+    optical-axis/feed plane, not along the feed-location ray, with the v1
     handedness ``u_squint,+ = u_feed(beta + pi/2)``.
 
     Three displaced centres are built: the declared ``+pi/2`` one, the
@@ -1284,14 +1262,14 @@ def test_the_mount_field_rotation_law_holds_for_every_accepted_mount_literal(
     tmp_path: Path,
     mount_type: str,
 ) -> None:
-    """Section 4.1/4.2.1: ``beta_feed = wrap(beta_mech + eta psi + nu alt)``.
+    """``beta_feed = wrap(beta_mech + eta psi + nu alt)``.
 
-    The boresight parallactic angle and altitude are supplied through the
-    Section 4.2.1 keywords, so this pins the runtime's own use of the frozen
+    The boresight parallactic angle and altitude are supplied through
+    keywords, so this pins the runtime's own use of the
     formula; the adapter's derivation of those two numbers is covered by the
     exactly-zenith rejection above and by the integration cases. A non-zenith
-    boresight altitude is used throughout because Section 4.2.1 rules the
-    exact-``pi/2`` case undefined for a rotating mount.
+    boresight altitude is used throughout because the
+    exact-``pi/2`` case is undefined for a rotating mount.
     """
     parallactic_rad = 0.7
     boresight_altitude_rad = 1.1
@@ -1343,8 +1321,8 @@ def test_the_opposite_mount_field_rotation_sign_is_a_measurably_different_beam(
     tmp_path: Path,
     mount_type: str,
 ) -> None:
-    """Section 4.1: "The sign is the same accepted field-rotation sign used by
-    ``P``; red tests include the opposite-sign control."
+    """The sign is the same accepted field-rotation sign used by
+    ``P``; red tests include the opposite-sign control.
 
     Flipping ``(eta_p, nu_p)`` moves the feed ray by ``2 (eta psi + nu alt)``,
     which rotates both displaced centres about the boresight and changes the
@@ -1402,7 +1380,7 @@ def test_the_opposite_mount_field_rotation_sign_is_a_measurably_different_beam(
 def test_shifting_the_mechanical_angle_rotates_the_pattern_by_exactly_that_angle(
     tmp_path: Path,
 ) -> None:
-    """Section 4.1: the mechanical position angle "describes the physical
+    """The mechanical position angle "describes the physical
     off-axis feed location", measured North through East.
 
     Shifting it by ``Delta`` must rotate the whole squinted pattern about the
@@ -1439,8 +1417,8 @@ def test_shifting_the_mechanical_angle_rotates_the_pattern_by_exactly_that_angle
 def test_swapping_the_positive_native_feed_swaps_the_displaced_centres(
     tmp_path: Path,
 ) -> None:
-    """Section 4.1: "Swapping the positive feed reverses the Stokes-V leakage
-    oracle", because it swaps which native feed carries ``+delta``.
+    """Swapping the positive feed reverses the Stokes-V leakage
+    oracle, because it swaps which native feed carries ``+delta``.
 
     With ``C = M(linear)`` the composed matrix is ``diag(b_y, b_x)``, so a
     label swap must exchange the two diagonal entries exactly and leave the
@@ -1465,10 +1443,10 @@ def test_swapping_the_positive_native_feed_swaps_the_displaced_centres(
 
 
 # ==============================================================================
-# Section 4.2: factorization into the canonical chain
+# Factorization into the canonical chain
 # ==============================================================================
 
-#: Section 4.2 requires "a nontrivial unitary ``C``" and "a nontrivial ``P``";
+#: A nontrivial unitary ``C`` and a nontrivial ``P`` are required;
 #: these are the two fixtures used for it.
 FACTORIZATION_CASES = [
     pytest.param("circular", 0.0, "r", id="circular"),
@@ -1483,11 +1461,11 @@ def test_the_composed_e_is_the_receptor_conjugated_native_diagonal(
     feed_rotation_deg: float,
     feed: str,
 ) -> None:
-    """Section 4.2: ``E = C^dagger D_b C``, against an independent composition.
+    """``E = C^dagger D_b C``, against an independent composition.
 
-    The oracle rebuilds ``C`` from Section 4.2.1's frozen ``M(basis)`` and
-    ``R(chi)`` in the test body. Section 4.2 also retires the old claim that
-    squint merely makes ``E`` diagonal: "``E`` is generally full in RadioSim's
+    The oracle rebuilds ``C`` from ``M(basis)`` and
+    ``R(chi)`` in the test body. Squint does not merely make ``E`` diagonal:
+    "``E`` is generally full in RadioSim's
     sky-side space, including for a rotated linear receptor and for a circular
     receptor", which is asserted here rather than assumed.
     """
@@ -1512,7 +1490,7 @@ def test_the_composed_e_is_the_receptor_conjugated_native_diagonal(
     )
     assert _max_abs_difference(observed, expected) <= ATOL
 
-    # Section 4.2: the sky-side ``E`` is genuinely full here.
+    # The sky-side ``E`` is genuinely full here.
     assert float(np.max(np.abs(observed[:, 0, 1]))) >= SEPARATION_BOUND
     assert float(np.max(np.abs(observed[:, 1, 0]))) >= SEPARATION_BOUND
 
@@ -1524,12 +1502,12 @@ def test_c_times_e_times_p_equals_the_physical_d_b_c_p_and_order_matters(
     feed_rotation_deg: float,
     feed: str,
 ) -> None:
-    """Section 4.2: ``C E P == D_b C P``, with the order control split by basis.
+    """``C E P == D_b C P``, with the order control split by basis.
 
-    "Prove ``C E P`` equals ``D_b C P`` and differs from ``C P E``" holds on
-    every row, but Section 4.2 restricts the *order-matters* half to "a
-    nontrivial unitary ``C`` built on a **rotated linear** receptor", and says
-    why in exact algebra rather than in caution: for any circular receptor
+    ``C E P`` equals ``D_b C P`` and differs from ``C P E`` on every row, but
+    the *order-matters* half holds only for a nontrivial unitary ``C`` built on
+    a **rotated linear** receptor, for a reason of exact algebra rather than
+    caution: for any circular receptor
     ``C = S R(chi)`` and any ``b0 != b1``,
 
         E = C^dagger diag(b0, b1) C
@@ -1538,9 +1516,8 @@ def test_c_times_e_times_p_equals_the_physical_d_b_c_p_and_order_matters(
     independent of ``chi``, "whose diagonal entries are exactly equal and which
     commutes exactly with every real rotation because
     ``R(theta) = exp(i * theta * sigma_y)``". The circular order control is
-    therefore identically zero, and "its exact vanishing is itself a retained
-    witness of the factorization (Section 8.1)". Section 8.1's
-    ``native_feed_factorizations`` cross-field splits the same way: a
+    therefore identically zero, and its exact vanishing is itself a witness of
+    the factorization. The check splits the same way: a
     ``linear`` row requires ``order_control_max_abs_difference >=
     max(1e-3, 1024 * atol)``, a ``circular`` row requires ``<= atol``.
 
@@ -1621,12 +1598,12 @@ def test_c_times_e_times_p_equals_the_physical_d_b_c_p_and_order_matters(
     assert _max_abs_difference(chain, physical) <= ATOL
 
     if basis == "linear":
-        # Section 8.1: a ``linear`` row requires
+        # A ``linear`` row requires
         # ``order_control_max_abs_difference >= max(1e-3, 1024 * atol)``.
         assert order_control >= SEPARATION_BOUND
         return
 
-    # Section 4.2's exact circular identity, entry by entry.  ``sigma_y`` is
+    # The exact circular identity, entry by entry.  ``sigma_y`` is
     # ``[[0, -i], [i, 0]]``, so ``E01 = +i (b0 - b1) / 2`` and
     # ``E10 = -i (b0 - b1) / 2``.
     half_sum = complex(0.5 * (diagonal[0, 0, 0] + diagonal[0, 1, 1]))
@@ -1638,7 +1615,7 @@ def test_c_times_e_times_p_equals_the_physical_d_b_c_p_and_order_matters(
     assert abs(complex(observed[0, 1, 0]) + 1j * half_difference) <= ATOL
     # Still generally full: ``|E01| = |b0 - b1| / 2 > 0``.
     assert abs(complex(observed[0, 0, 1])) >= SEPARATION_BOUND
-    # Section 8.1: a ``circular`` row requires
+    # A ``circular`` row requires
     # ``order_control_max_abs_difference <= atol`` -- the retained commutation
     # witness.
     assert order_control <= ATOL
@@ -1647,20 +1624,20 @@ def test_c_times_e_times_p_equals_the_physical_d_b_c_p_and_order_matters(
 @pytest.mark.skipif(
     not COMPLEX256_AVAILABLE,
     reason=(
-        "Section 8.1's extended-width predicate: this NumPy runtime exposes no "
+        "the extended-width predicate: this NumPy runtime exposes no "
         "distinct 32-byte clongdouble"
     ),
 )
 def test_extended_precision_factorization_never_narrows_to_complex128(
     tmp_path: Path,
 ) -> None:
-    """Section 4.2.1: "``b_+``, ``b_-``, ``C``, and the composition are
+    """``b_+``, ``b_-``, ``C``, and the composition are
     evaluated at the resolved beam dtype and never pass through a narrower
-    width when the resolved dtype is wider than ``complex128``".
+    width when the resolved dtype is wider than ``complex128``.
 
-    Section 8.1's Stage-2 envelope requires exactly one ``complex256``
-    factorization row, whose "production composition and independent oracle
-    never pass through ``complex128``".
+    The extended-precision check covers one ``complex256``
+    factorization row, whose production composition and independent oracle
+    never pass through ``complex128``.
     """
     system, _instrument, _receptors, _state = _beam_system(
         tmp_path,
@@ -1688,7 +1665,7 @@ def test_extended_precision_factorization_never_narrows_to_complex128(
 
 
 # ==============================================================================
-# Section 4.1/4.3: the first-order Stokes-V leakage sign
+# The first-order Stokes-V leakage sign
 # ==============================================================================
 
 
@@ -1700,8 +1677,8 @@ def test_the_first_order_stokes_v_leakage_sign_follows_the_positive_native_feed(
     positive_native_feed: str,
     expected_sign: int,
 ) -> None:
-    """Section 4.1: "Swapping the positive feed reverses the Stokes-V leakage
-    oracle."
+    """Swapping the positive feed reverses the Stokes-V leakage
+    oracle.
 
     Sign derivation, written out because the whole test is the sign. RadioSim's
     coherency convention is ``B = (1/2) [[I+Q, U+iV], [U-iV, I-Q]]`` in the
@@ -1761,17 +1738,16 @@ def test_the_first_order_stokes_v_leakage_sign_follows_the_positive_native_feed(
 
 
 # ==============================================================================
-# Section 4.2.1: the widened per-antenna response identity
+# The widened per-antenna response identity
 # ==============================================================================
 
 
 def test_an_antenna_without_squint_keeps_todays_response_key(
     tmp_path: Path,
 ) -> None:
-    """GREEN CONTROL. Section 4.2.1: "An antenna without squint produces a
-    byte-identical key to today."
+    """GREEN CONTROL. An antenna without squint produces the unchanged key.
 
-    Pinned as the equality form the accepted docstring already states -- with
+    Pinned as an equality form -- with
     no pointing offset, no surface error and no squint the response key *is*
     the handler id -- rather than as a digest literal, which would only pin
     today's fixture.
@@ -1789,8 +1765,8 @@ def test_an_antenna_without_squint_keeps_todays_response_key(
 def test_a_squint_antenna_has_a_different_response_key_than_without_squint(
     tmp_path: Path,
 ) -> None:
-    """Section 4.2.1: "The per-antenna response identity widens exactly when
-    squint is present"."""
+    """The per-antenna response identity widens exactly when
+    squint is present."""
     plain, _i0, _r0, _s0 = _beam_system(tmp_path / "plain", _analytic_beams())
     squinted, _i1, _r1, _s1 = _beam_system(tmp_path / "squint", _default_squint_beams())
 
@@ -1806,7 +1782,7 @@ def test_a_squint_antenna_has_a_different_response_key_than_without_squint(
 def test_two_antennas_sharing_a_handler_never_share_a_squinted_response(
     tmp_path: Path,
 ) -> None:
-    """Section 4.2.1: the widened identity carries ``receptor_basis`` and
+    """The widened identity carries ``receptor_basis`` and
     ``feed_rotation_rad`` as well as the squint record, so "two antennas
     sharing one handler with different squint or receptor state never share a
     composed ``E``"."""
@@ -1859,11 +1835,11 @@ def test_two_antennas_sharing_a_handler_never_share_a_squinted_response(
 def test_the_resolved_squint_record_carries_the_frozen_six_fields(
     tmp_path: Path,
 ) -> None:
-    """Section 4.2.1's resolved dataclass: "exactly the fields ... plus
-    ``mount_type`` holding one of the five accepted mount literals".
+    """The resolved dataclass carries exactly the squint fields plus
+    ``mount_type`` holding one of the five accepted mount literals.
 
-    The assignment fingerprint must move with it -- Section 4.2.1 puts squint
-    into ``_assignment_fingerprint`` "only when present" -- and must be
+    The assignment fingerprint must move with it -- squint enters
+    ``_assignment_fingerprint`` only when present -- and must be
     untouched when the block is absent.
     """
     _system, _instrument, _receptors, state = _beam_system(

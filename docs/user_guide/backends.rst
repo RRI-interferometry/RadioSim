@@ -54,7 +54,7 @@ see :doc:`../migration_guide`.
 precision and never selects Dask. The resulting
 ``result.provenance.backend.actual_backend`` therefore names NumPy. Accelerator
 inventory and JAX capability are explicit discovery operations, not hidden
-selection side effects (``PERF-001``).
+selection side effects.
 
 ``float128`` narrows this further: JAX and Dask cannot honor it, so an explicit
 ``jax`` or ``dask`` request with ``float128`` is rejected during configuration
@@ -102,8 +102,7 @@ Direct backend API
 The backend factory constructs an explicit backend or resolves ``auto`` to
 NumPy. ``list_backends()`` and ``get_backend_info()`` are explicit discovery
 operations and may import and probe JAX; GPU and TPU plugin failures are
-isolated so one does not erase the other's truthful availability
-(``PERF-001``).
+isolated so one does not erase the other's truthful availability.
 
 ``get_backend("jax")`` delegates device choice to the JAX runtime. Passing
 ``device="cpu"``, ``"gpu"``, or ``"tpu"`` makes that device a strict
@@ -116,7 +115,7 @@ Generic :func:`radiosim.utils.device.get_device_resources` reports physical
 hardware through platform APIs and vendor tools. It never imports JAX as a
 fallback. JAX device discovery belongs to the explicit backend-discovery calls,
 which keeps a minimal ``Simulator.setup()`` with ``backend: auto`` free of JAX
-initialization (``PERF-001``).
+initialization.
 
 Simulator accelerator capability
 --------------------------------
@@ -124,9 +123,8 @@ Simulator accelerator capability
 The inherited :attr:`radiosim.simulator.VisibilitySimulator.supports_gpu`
 value is ``False``, and both :class:`radiosim.simulator.RIMESimulator` and
 :class:`radiosim.simulator.MModeSimulator` state the same value explicitly. A
-simulator may return ``True`` only when an independently accepted end-to-end
-accelerator record names that exact implementation. No such record exists yet
-(``PERF-001``). ``MModeSimulator.supports_polarization`` is ``True``; that is a
+simulator may return ``True`` only when an end-to-end accelerator run of that
+exact implementation has been measured. None has been. ``MModeSimulator.supports_polarization`` is ``True``; that is a
 statement about which sky the solver integrates, and carries no speed or device
 claim of any kind.
 
@@ -167,26 +165,14 @@ frequency count, and assembles its blocks in canonical frequency order, so one
 worker and many workers meet the same predicate. The production run does not
 call it, and ``execution.solver.workers`` has no effect on an m-mode run.
 
-The retained m-mode benchmark record measures that same predicate across the
-three backends for three point-representation fixtures --
-``mmode_single_scalar_mode``, ``mmode_point_stokes_i`` and
-``mmode_point_full_stokes`` -- nine rows in all, under schema
-``radiosim.benchmark.sci004.v1`` in
-``output/benchmarks/reference/sci004/``. Read that record as a *correctness*
-join: each row carries the backend comparison above, the every-run
-frozen-direct comparison, a deterministic block schedule, and a scientific
-identity, and each row's own ``claims_not_licensed`` array states that its
-timings license no speedup, no accelerator support, and no performance gate.
-The README beside the record says the same thing at more length. Backend
-performance remains a roadmap item; the measured JAX-CPU timings in
-``output/benchmarks/reference/`` are slower than NumPy on every benchmarked
-workload.
+Backend performance of the m-mode solver remains a roadmap item; nothing here
+licenses a speedup, accelerator support, or a performance gate for it.
 
 What the public m-mode path accepts is narrower than what the harmonic
 machinery implements. A HEALPix-bearing sky and a ``beams.squint`` block are
 refused at ``run()``, before any solver work, with the typed
 ``mmode_public_components`` and ``mmode_public_beam`` issues, rather than being
-solved into a result that quietly omits them. A Stage-3 full-efield UVBeam file
+solved into a result that quietly omits them. A full-efield UVBeam file
 is meant to be refused the same way, but the guard does not yet catch it. Both
 capabilities are recorded as deferred, future work.
 
@@ -236,25 +222,20 @@ There is no separate "enable jit" switch. Compilation follows from
 ``execution.backend: jax`` and nothing else, because a backend that advertised
 compilation and then did not compile would be another unfulfilled claim.
 
-Two measured consequences of compiling this kernel, both recorded in the
-benchmark records described below:
+Two consequences of compiling this kernel, both measurable with
+``pixi run bench``:
 
 - **Retracing.** Both solvers mask sources and pixels by ``above_horizon`` at
   every time step, so the kernel's source axis changes size whenever the visible
-  sky changes. XLA recompiles per distinct shape. Measured on the reference host,
-  the first call at a newly seen source count cost 39-44 ms against 0.09-0.11 ms
-  for a repeat call at the same count -- a factor of about 494 -- so a seven-step
-  sequence over three distinct source counts spent 0.122 s of its 0.123 s total
-  in recompilation. A long observation whose above-horizon set changes at most
-  steps will pay this repeatedly.
+  sky changes. XLA recompiles per distinct shape: the first call at a newly seen
+  source count costs far more than a repeat call at the same count. A long
+  observation whose above-horizon set changes at most steps will pay this
+  repeatedly.
 - **Working set.** The kernel materializes ``(B, S, 2, 2)`` antenna-Jones batches,
   so its peak host allocation grows with ``baselines x sources``, not with
-  sources alone. Measured at about 208 bytes per ``(baseline, source)`` pair and
-  linear across four sizes (2.21 MB at 100x100, 133.25 MB at 800x800). Shipped
-  configurations and the parity workloads use a handful of baselines, so this is
-  invisible in normal use; a large array against a populated catalogue is not
-  normal use, and the figure is published so the limit can be computed rather
-  than discovered.
+  sources alone, and linearly in that product. Shipped configurations and the
+  parity workloads use a handful of baselines, so this is invisible in normal
+  use; a large array against a populated catalogue is not normal use.
 
 Host-side stages
 ----------------
@@ -279,49 +260,31 @@ Everything else in both solvers -- the Jones chain composition, the geometric
 phase, the coherency construction, the contraction, and the accumulation -- goes
 through the backend.
 
-Measured position
------------------
+Benchmark position
+------------------
 
-The following are measurements, not claims. They were produced by
-``pixi run bench`` and are committed in full at
-``output/benchmarks/reference/``; the numbers below are from
-``20260731T104303Z-darwin-arm64.json``, taken at commit ``ea48d2c`` on an
-Apple M1 Max (macOS 26.5.2, arm64, 10 logical CPUs) with ``numpy 2.3.2``,
-``jax 0.10.2`` (CPU-only ``jaxlib``) and ``dask 2025.7.0``, at the ``standard``
-precision preset (float64 coordinates, Jones terms, source tables,
-accumulation, and output with float32 HEALPix map storage, producing
-``complex128`` results).
+``pixi run bench`` produces the benchmark records; none are committed to the
+repository, so nothing below is a quoted measurement. What the backend design
+and the parity tests establish is:
 
-**Correctness.** Across all eight benchmarked workloads -- the seven-row
-point/HEALPix/hybrid/heterogeneous-receptor parity matrix plus a 4096-source,
-four-time point workload:
-
-- Dask is **bit-identical** to NumPy. Maximum absolute deviation ``0`` on every
-  workload, as it must be: it delegates to the same NumPy operations.
-- JAX-CPU agrees with NumPy within the stated tolerance
+- Dask delegates to the same NumPy operations and is expected to be
+  bit-identical to NumPy.
+- JAX-CPU is checked against NumPy within the tolerance
   ``|dV| <= atol + rtol*|V|``, ``rtol = 1e-12``,
-  ``atol = 1e-12 * max(1, max|V|)``. Worst observed absolute deviation
-  ``1.7e-11`` (relative ``4.0e-15``) on the 4096-source workload, against an
-  allowed ``atol`` of ``5.2e-9``; four of the eight workloads deviated by
-  ``0``. Bit-identity is neither required nor asserted: XLA may fuse and reorder
-  the source reduction.
+  ``atol = 1e-12 * max(1, max|V|)``. Bit-identity is neither required nor
+  asserted: XLA may fuse and reorder the source reduction.
+- On CPU-only hosts, JAX has been observed to be slower than NumPy, most
+  noticeably on small workloads where per-call dispatch dominates, and
+  first-call compilation adds a one-off cost. This is not a defect: backend
+  *correctness* parity and the compilation boundary are complete, but
+  device-resident orchestration is not. The solver still drives its time and
+  frequency axes from host-side Python, and coordinate transforms and beam
+  interpolation still run on the host, so an XLA backend pays dispatch and
+  transfer costs it cannot yet amortize.
 
-**Speed.** On this CPU-only host, JAX is **slower** than NumPy on every
-workload measured, by roughly 3x on the 4096-source workload (0.121 s versus
-0.040 s steady-state median) and by 10-20x on the small parity workloads, where
-per-call dispatch dominates. Dask matches NumPy to within noise, as expected
-from delegation. First-call compilation added 0.002-0.80 s depending on workload.
-
-That is the honest position and it is not a defect: Tier 6 completed backend
-*correctness* parity and the compilation boundary, not device-resident
-orchestration. The solver still drives its time and frequency axes from host-side
-Python, and coordinate transforms and beam interpolation still run on the host,
-so an XLA backend pays dispatch and transfer costs it cannot yet amortize.
-
-**No accelerator was exercised.** Every record carries ``accelerator: "none"``
-and lists ``gpu``, ``tpu`` and ``distributed`` under ``unmeasured``. RadioSim
-publishes no GPU, TPU, or distributed performance number, because none has been
-measured. A GPU claim requires a real accelerator run.
+**No accelerator has been exercised.** RadioSim publishes no GPU, TPU, or
+distributed performance number, because none has been measured. A GPU claim
+requires a real accelerator run.
 
 Reproducing the records
 -----------------------
@@ -332,22 +295,17 @@ Reproducing the records
 
 The performance tests are marked ``performance`` and ``slow``, so
 ``pixi run test`` filtered by ``-m "not slow"`` and CI both exclude them; they
-never gate. They assert record completeness, record honesty, and correctness
-against NumPy -- never a time threshold, because a timing assertion on shared
-hardware is a flake generator rather than a guarantee.
+never gate. They assert record completeness and correctness against NumPy --
+never a time threshold, because a timing assertion on shared hardware is a
+flake generator rather than a guarantee.
 
 Each run writes ``output/benchmarks/<UTC timestamp>-<host tag>.json``, which is
-gitignored. The committed reference set under ``output/benchmarks/reference/``
-is a copy of one such run. Every record states the hardware, the accelerator (or
-its absence), the backend and its version, the full precision tree, the antenna,
-baseline, source, pixel, time and frequency counts, setup versus steady-state
-timing, compilation time, host-transfer time, peak host memory, and the
-correctness tolerance against NumPy. A record missing any of these is a
+gitignored. Every record states the hardware, the accelerator (or its absence),
+the backend and its version, the full precision tree, the antenna, baseline,
+source, pixel, time and frequency counts, setup versus steady-state timing,
+compilation time, host-transfer time, peak host memory, and the correctness
+tolerance against NumPy. A record missing any of these is a
 ``BenchmarkRecordError``, not a partial record.
-
-Any documentation sentence in RadioSim that asserts a speed, a GPU capability,
-or a distributed capability must cite a record file. If it does not, it should
-not be believed, and it should be reported as a bug.
 
 Precision
 ---------
@@ -369,11 +327,11 @@ dependencies only:
    pip install radiosim[dask]      # NumPy/Dask backend
 
 The standard pixi gates declare a **CPU-only** ``jax``/``jaxlib`` so the
-NumPy/JAX parity evidence above is actually measured rather than skipped. The
+NumPy/JAX parity tests actually run rather than being skipped. The
 isolated Linux ``gpu`` environment is readiness infrastructure with a strict
 preflight; it is not an accelerator measurement. The device-named PyPI extras
 ``gpu``, ``gpu-cuda``, ``gpu-rocm`` and ``tpu`` were removed before ``0.3.0``:
-RadioSim has measured no accelerator (``PERF-001``), so an installable extra
+RadioSim has measured no accelerator, so an installable extra
 named for one advertised a capability this page explicitly does not claim. A
 user with their own accelerator hardware installs the vendor's JAX wheel
 directly, and nothing on this page changes when they do.

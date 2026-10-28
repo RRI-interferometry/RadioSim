@@ -96,10 +96,8 @@ def _require_receptors(receptors: object) -> ResolvedReceptorSet:
 def _require_jones_terms(jones_terms: object) -> ResolvedJonesTerms:
     """Accept only the exact resolved inventory, never raw configuration.
 
-    The type check is the structural half of defect ``D3``'s fix: the parameter
-    this replaced was an untyped ``dict`` that any caller could shape any way,
-    and a solver that accepted one had no way to know whether a term had been
-    validated.  A ``ResolvedJonesTerms`` can only come from
+    The type check is structural: a solver that accepted an untyped ``dict``
+    would have no way to know whether a term had been validated.  A ``ResolvedJonesTerms`` can only come from
     :func:`~radiosim.core.jones_terms.resolve_jones_terms`.
     """
     if type(jones_terms) is not ResolvedJonesTerms:
@@ -134,7 +132,7 @@ def _host_preprocess_time_step(
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Named host-preprocessing stage for one time step.
 
-    ``Tier6HybridRuntimePlan.md`` Section 13.3 requires this stage to be named
+    This stage is named
     rather than left implicit: it is the boundary below which the solver runs on
     the host regardless of the selected backend, because it calls into astropy's
     ``ICRS`` -> ``AltAz`` machinery, which has no backend-agnostic form. Its
@@ -157,7 +155,7 @@ def _host_preprocess_time_step(
 def _host_local_sidereal_time_rad(obstime: Any, location: Any) -> float:
     """Local apparent sidereal time, in radians, for one time step.
 
-    The third piece of the Section 13.3 host-preprocessing stage, added with the
+    The third piece of the host-preprocessing stage, added with the
     direction-batched contract: the equatorial half of
     :class:`~radiosim.core.jones.directions.DirectionBatch` needs an hour angle,
     and an hour angle needs a sidereal time.  One astropy call per time step,
@@ -173,7 +171,7 @@ def _host_direction_cosines(
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Direction cosines ``(l, m, n)`` in the local ENU frame, on the host.
 
-    The second half of the Section 13.3 host-preprocessing stage: a fixed-cost
+    The second half of the host-preprocessing stage: a fixed-cost
     trigonometric transform of the astropy output, evaluated once per time step
     and then transferred once.
     """
@@ -197,8 +195,7 @@ class _ResolvedBeamJones(JonesTerm):
     ``execution.workers > 1``: solver workers own disjoint time ranges and
     therefore disjoint adapters.
 
-    The adapter also owns the SCI-005 Stage-2 boresight computation
-    (``docs/development/sci005_beam_physics_plan.md`` Section 4.2.1): once per
+    The adapter also owns the boresight computation: once per
     antenna and step it derives the antenna's resolved boresight, its apparent
     hour angle and declination through the same accepted inverse horizontal
     transform ``DirectionBatch`` uses, and the accepted parallactic angle, and
@@ -259,7 +256,7 @@ class _ResolvedBeamJones(JonesTerm):
 
         The boresight is the beam-frame zenith mapped to the sky through the
         antenna's accepted pointing rotation, and the topocentric zenith when no
-        pointing offset is configured.  Section 4.2.1: a mount with
+        pointing offset is configured.  A mount with
         ``eta_p == 0`` takes exactly ``0.0``, which the feed-ray formula
         multiplies away, and a rotating mount at an exactly zenith boresight is
         undefined rather than ``arctan2(0, 0)``.
@@ -318,9 +315,9 @@ class _ResolvedBeamJones(JonesTerm):
     def term_status(self) -> str:
         """``"implemented"``: E is the canonical ``BeamSystem``, evaluated.
 
-        The adapter is private rather than exported (Section 9.1): the beam is
+        The adapter is private rather than exported: the beam is
         owned by ``BeamSystem``, and a second exported beam class would be the
-        second beam pathway Section 4 forbids.
+        second beam pathway, which is not allowed.
         """
         return "implemented"
 
@@ -381,8 +378,8 @@ class _ResolvedBeamJones(JonesTerm):
             ) from exc
         # Keyed on the response key, not the handler id: two antennas of the
         # same diameter and model share one handler, and a per-antenna pointing
-        # offset, surface error (Tier 7I), or squint record with its receptor
-        # state (SCI-005 Stage 2) makes their responses differ.  With none of
+        # offset, surface error, or squint record with its receptor
+        # state makes their responses differ.  With none of
         # them configured the response key *is* the handler id, so the cache
         # behaves exactly as it did before.
         response_key = self._beam_system.response_key(canonical)
@@ -426,7 +423,7 @@ def _resolved_receptor_terms(
     ``C`` and ``H`` depend on the resolved receptor set and the instrument and on
     nothing else -- not on direction, time, or frequency -- so their matrices are
     resolved once above the time loop and the same two term objects are reused by
-    every ``(time, frequency)`` chain.  That preserves the Tier 6D property for
+    every ``(time, frequency)`` chain.  That preserves the property for
     the HEALPix path (the constant receptor factor is not rebuilt per time
     sample) and extends it to the point path, which used to reconstruct both
     terms inside the frequency loop.
@@ -460,8 +457,8 @@ def _calculate_visibility(
     Implements: V_pq = Σ_sources J_p @ C_source @ J_q^H
 
     Where J is the canonical Jones chain
-    J = H @ G @ B @ Rc @ Kd @ X @ D @ C @ E @ P @ T @ Z
-    (``Tier7JonesSciencePlan.md`` Section 12.2), with K applied separately as a
+    J = H @ G @ B @ Rc @ Kd @ X @ D @ C @ E @ P @ T @ Z,
+    with K applied separately as a
     scalar phase.
 
     Parameters
@@ -491,8 +488,8 @@ def _calculate_visibility(
         The default configuration (linear feeds, zero rotation, ``auto``) gives
         ``C=P`` for east-X reporting and ``H=I2``.
     jones_terms : ResolvedJonesTerms, optional
-        The run's resolved Jones-term inventory
-        (``Tier7JonesSciencePlan.md`` Section 22), resolved once in
+        The run's resolved Jones-term inventory,
+        resolved once in
         ``Simulator.setup()`` and spliced into the chain at each term's
         canonical position.  The default is the current empty optional-term
         inventory, which composes exactly ``H @ C @ E`` with the canonical
@@ -501,8 +498,7 @@ def _calculate_visibility(
         Resolved solver worker policy. ``workers=1`` (the default) is the exact
         serial path; ``workers=N`` distributes contiguous time blocks over a
         thread pool of ``N`` threads and reassembles them in time order, which
-        is bit-identical to the serial result for every ``N``
-        (``Tier6HybridRuntimePlan.md`` Sections 11.3, 11.5).
+        is bit-identical to the serial result for every ``N``.
 
     Returns
     -------
@@ -553,7 +549,7 @@ def _calculate_visibility(
     output_complex_dtype = backend.get_complex_dtype("output")
 
     # One resolved complex dtype for the whole Jones chain, from the precision
-    # model rather than from a literal (defects D8 and D9).  The accumulation
+    # model rather than from a literal.  The accumulation
     # precision is the right source: the chain product *is* an accumulation of
     # matrix factors, and it is what the identity seed and every term must agree
     # on.  Both shipped presets whose accumulation is ``float64`` -- ``standard``
@@ -573,7 +569,6 @@ def _calculate_visibility(
 
     # The one compiled kernel, built once per call rather than per step: a fresh
     # closure on every step would defeat the compilation cache entirely
-    # (``Tier6HybridRuntimePlan.md`` Section 13.6).
     contraction = baseline_contraction_for(backend)
     baseline_vectors = backend.asarray(
         instrument.baseline_vectors_enu_m,
@@ -678,15 +673,14 @@ def _calculate_visibility(
     # ===========================================================================
     # TIME LOOP: Iterate over time steps, updating source positions each step
     #
-    # Output accumulation follows Section 13.3 of Tier6HybridRuntimePlan.md:
-    # one (B, 2, 2) block per (time, frequency), one (B, F, 2, 2) block per
+    # Output accumulation: one (B, 2, 2) block per (time, frequency), one (B, F, 2, 2) block per
     # time, and exactly one (T, B, F, 2, 2) assembly per call. Nothing is
     # written into a pre-allocated cube, so an immutable-array backend performs
     # one assembly instead of T*B*F whole-cube functional copies.
     #
     # Because every time step reads only run-constant inputs and produces its
     # own independent block, contiguous ranges of time indices are exactly the
-    # unit of solver worker parallelism (Section 11.3/11.4). ``_time_block``
+    # unit of solver worker parallelism. ``_time_block``
     # below is that unit; ``execute_time_blocks`` runs it inline for
     # ``workers=1`` and on a thread pool otherwise, with ordered reassembly.
     # ===========================================================================
@@ -829,7 +823,7 @@ def _calculate_visibility(
 
         # The one direction batch every Jones term sees at this time step,
         # carrying both the horizontal and the equatorial description of the
-        # same directions (Section 13.2).
+        # same directions.
         directions = DirectionBatch.from_horizontal(
             alt_rad=alt_rad_t,
             az_rad=az_rad_t,
@@ -939,7 +933,7 @@ def _calculate_visibility(
             )
 
             # One chain evaluation per selected antenna, through the one
-            # evaluator both solvers share (Section 14, defect D4).
+            # evaluator both solvers share.
             jones_by_row = evaluate_antenna_jones(
                 chain=chain,
                 antenna_rows=selected_rows,
@@ -955,7 +949,7 @@ def _calculate_visibility(
             # Per-baseline antenna Jones batches: (B, n_sources, 2, 2). These
             # go through the backend's array namespace rather than through
             # ``ArrayBackend.stack``, deliberately: ``stack`` is documented as
-            # the solvers' one *accumulation* primitive (Section 13.3), and this
+            # the solvers' one *accumulation* primitive, and this
             # is input batching for the kernel, not output accumulation. Keeping
             # the two apart is what lets the accumulation invariants stay
             # countable.
@@ -996,11 +990,11 @@ def _calculate_visibility(
             else:
                 envelope = 1.0
 
-            # The baseline-dependent Hadamard terms (Section 15), through the
+            # The baseline-dependent Hadamard terms, through the
             # one evaluator both solvers share.  The whole block is skipped when
             # the run configured none, so equivalent current runs with the
             # empty optional baseline-term inventory execute no baseline-factor
-            # multiplication (invariant I1).
+            # multiplication.
             baseline_factors = EMPTY_BASELINE_FACTORS
             if baseline_terms:
                 baseline_factors = evaluate_baseline_factors(
@@ -1017,7 +1011,7 @@ def _calculate_visibility(
                     complex_dtype=jones_complex_dtype,
                 )
                 if baseline_factors.envelope is not None:
-                    # Section 15.2 fixes the order: the morphology envelope
+                    # The order is fixed: the morphology envelope
                     # first, then ``Q``, so the floating-point result is
                     # reproducible even though the product commutes.
                     envelope = (
@@ -1026,7 +1020,7 @@ def _calculate_visibility(
                         else baseline_factors.envelope
                     )
 
-            # The one compiled kernel (Section 13.6): one (B, 2, 2) block for
+            # The one compiled kernel: one (B, 2, 2) block for
             # all baselines at this (time, frequency).
             block = contraction(
                 J_p,
@@ -1039,10 +1033,9 @@ def _calculate_visibility(
             if baseline_factors.correlation is not None:
                 # ``M``, elementwise on the kernel's own output shape and
                 # *before* the output cast, so closure errors participate at
-                # accumulation precision (Section 15.2, Section 41 Q5).  Nothing
+                # accumulation precision.  Nothing
                 # downstream of this line changes: the per-frequency list, the
-                # per-time assembly, and the final cube assembly are the Tier 6
-                # ones untouched.
+                # per-time assembly, and the final cube assembly are unchanged.
                 block = block * baseline_factors.correlation
             freq_blocks.append(backend.asarray(block, dtype=output_complex_dtype))
 
@@ -1118,16 +1111,14 @@ def _build_jones_chain(
     receptor_terms: tuple[BasisTransformJones, ReceptorConfigJones] | None = None,
     jones_terms: ResolvedJonesTerms = EMPTY_JONES_TERMS,
 ) -> JonesChain:
-    """Build a JonesChain in the canonical Section 12.2 order (K excluded).
+    """Build a JonesChain in the canonical order (K excluded).
 
     Terms are added correlator-side first, because ``JonesChain`` composes
-    ``terms[0] @ ... @ terms[-1]``.  The canonical factorization
-    (``Tier7JonesSciencePlan.md`` Section 12.2)::
+    ``terms[0] @ ... @ terms[-1]``.  The canonical factorization::
 
         J = H @ G @ B @ Rc @ Kd @ X @ D @ C @ E @ P @ T @ Z
 
-    ``P`` sits sky-side of ``C`` and ``E``, which is Tier 7F's correction to the
-    Tier 5 Section 19.1 order (defect D12): a field rotation acts on the
+    ``P`` sits sky-side of ``C`` and ``E``, because a field rotation acts on the
     incoming field in the linear topocentric frame.  With
     ``alpha_p=eta_p psi_p+nasmyth_p el``, ``C_p P_p`` is the receptor at
     ``chi_p+alpha_p`` rather than a rotation of the receptor's own output pair.
@@ -1140,11 +1131,7 @@ def _build_jones_chain(
     chain is assembled by walking
     :data:`~radiosim.core.jones_terms.CANONICAL_CHAIN_ORDER` once, so the chain's
     shape is a function of *which* terms are enabled and never of the order the
-    user wrote the YAML keys in (Section 22 rule 4).
-
-    This is what replaced the ``jones_config`` dictionary Tier 7C removed
-    (defect D3): that parameter was untyped, was hard-coded to ``None`` at the
-    only production call site, and what it added multiplied by the identity.
+    user wrote the YAML keys in.
 
     K is excluded because it requires baseline coordinates and is applied
     separately as a scalar phase multiplication for efficiency.
@@ -1184,7 +1171,7 @@ def _build_jones_chain(
     -------
     JonesChain
         The H, C and E terms plus every configured term, added in the canonical
-        Section 12.2 order.
+        order.
     """
     receptors = _require_receptors(receptors)
     if receptor_terms is None:

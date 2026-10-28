@@ -59,7 +59,7 @@ def _receptor_summary(result: SimulationResult) -> dict[str, object]:
     """Return the bounded receptor block for one canonical result.
 
     Per-antenna receptor rows are deliberately absent: the summary is bounded
-    metadata by Tier 4 contract, and the complete per-antenna set lives in the
+    metadata by contract, and the complete per-antenna set lives in the
     HDF5 ``receptors/`` group.  The distinct-rotation list is bounded by the
     configured ``receptors`` section, which the embedded ``resolved_config``
     already reproduces in full.
@@ -91,7 +91,6 @@ def _jones_summary(result: SimulationResult) -> dict[str, object]:
     "an older summary".  Solver-owned ``H``, ``C``, and ``E`` remain active and
     are represented by their owning result records.
 
-    ``Tier7JonesSciencePlan.md`` Section 25.2.
     """
     snapshot = dict(result.jones)
     if not snapshot:
@@ -112,7 +111,7 @@ def _jones_summary(result: SimulationResult) -> dict[str, object]:
 def _execution_summary(result: SimulationResult) -> dict[str, object]:
     """Return the bounded execution block for one canonical result.
 
-    Plan Section 19: the *requested* worker policy comes from the resolved
+    The *requested* worker policy comes from the resolved
     configuration, while the *executed* loader policy comes from the encoded
     history line the simulator wrote.  Both are needed, because ``executor:
     auto`` resolves to a concrete pool class only at dispatch time and may
@@ -314,17 +313,17 @@ def _json_tree(value: object) -> object:
     return holder[0]
 
 
-#: The registry key of Section 10's m-mode arm of the tagged solver union.
+#: The registry key of the m-mode arm of the tagged solver union.
 MMODE_SOLVER_KEY = "mmode"
 
 #: The exposure rule a direct UTC-uniform grid follows, unchanged.
 DIRECT_EXPOSURE_RULE = "minimum of cadence_seconds and remaining observation duration"
 
-#: ``docs/development/sci004_mmode_design.md`` Section 3.1 makes the exact turn
-#: coordinate authoritative and UTC "an *output and provenance* coordinate": an
-#: m-mode grid's per-sample widths are mapped from its retained exposure edges,
-#: so they are neither a cadence nor a remaining-duration clamp.  Publishing the
-#: direct rule beside them would state something the same document contradicts.
+#: The exact turn coordinate is authoritative and UTC is an *output and
+#: provenance* coordinate: an m-mode grid's per-sample widths are mapped from
+#: its retained exposure edges, so they are neither a cadence nor a
+#: remaining-duration clamp.  Publishing the direct rule beside them would be
+#: wrong.
 MMODE_EXPOSURE_RULE = (
     "exact ERA top-hat exposure edges mapped to UTC (radiosim.mmode-era-turn-grid.v1)"
 )
@@ -336,9 +335,8 @@ def _observation_summary(
 ) -> dict[str, object]:
     """Return the observation block, truthful for either solver arm.
 
-    ``docs/development/sci004_mmode_design.md`` Section 10 requires that
-    "in-memory, summary JSON, HDF5, UVFITS, and Measurement Set paths all write
-    the same synthesized UTC sample centres and integration widths".  A direct
+    The in-memory, summary JSON, HDF5, UVFITS, and Measurement Set paths all
+    write the same synthesized UTC sample centres and integration widths.  A direct
     grid's widths are one repeated cadence and were fully described by the
     cadence already; an m-mode grid's are not, so the block publishes the
     extremes and the count of distinct widths alongside the rule that produced
@@ -371,16 +369,16 @@ def _summary_payload(result: SimulationResult) -> dict[str, object]:
         center_iso = np.atleast_1d(np.asarray(centers.isot, dtype=str))
         selection_snapshot = result.selection.to_snapshot()
         payload: dict[str, object] = {
-            # Tier 6 grew this document: an ``execution`` block (6C) and, in
+            # This document carries an ``execution`` block and, in
             # the ``solver`` and ``performance`` blocks below, the solved
             # components, their element counts, and the two per-component
-            # timings (6F, serialized here by 6G).  The bump is deliberately
+            # timings.  The bump is deliberately
             # *minor* where the HDF5 schema takes a major one in the same
             # slice.  The HDF5 reader rejects any version but its own and any
             # solver field set but its own, so old and new files are mutually
             # unreadable; this document has no reader, nothing was removed or
             # retyped, and every ``1.0.0`` key survives at the same path with
-            # the same meaning.  See ``Tier6HybridRuntimePlan.md`` Section 19.
+            # the same meaning.
             "schema": {
                 "name": SUMMARY_SCHEMA_NAME,
                 "version": SUMMARY_SCHEMA_VERSION,
@@ -426,8 +424,7 @@ def _summary_payload(result: SimulationResult) -> dict[str, object]:
             "phase_center": result.phase_center.to_snapshot(),
             "beam": result.beam_state.to_snapshot(),
             "backend": result.backend.to_snapshot(),
-            # ``docs/development/sci004_mmode_design.md`` Section 10: the
-            # summary carries whichever arm of the strict tagged solver union
+            # The summary carries whichever arm of the strict tagged solver union
             # the run produced, and stays metadata-only either way.  The
             # ``rime`` snapshot is byte-identical to what it was before the
             # union existed; an m-mode run publishes its own exact key set,

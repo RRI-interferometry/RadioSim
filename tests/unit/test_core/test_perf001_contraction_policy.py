@@ -1,4 +1,4 @@
-"""PERF-001 P-a acceptance tests for baseline-axis contraction chunking."""
+"""Tests for baseline-axis contraction chunking."""
 
 from __future__ import annotations
 

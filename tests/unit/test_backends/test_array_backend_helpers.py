@@ -1,8 +1,7 @@
 """Concrete :class:`ArrayBackend` helpers that the solvers assemble blocks with.
 
-``Tier6HybridRuntimePlan.md`` Section 13.3 gives ``ArrayBackend`` exactly one new
-concrete helper for the Tier 6D accumulation restructure, ``stack(arrays,
-axis=0)``.  It is defined once on the base class in terms of ``self.xp``, so
+``ArrayBackend`` has exactly one concrete block-assembly helper,
+``stack(arrays, axis=0)``.  It is defined once on the base class in terms of ``self.xp``, so
 every backend inherits it and no backend may silently diverge; these tests hold
 that contract, including the dtype and shape properties the solvers rely on when
 they assemble one ``(B, 2, 2)`` block per ``(time, frequency)``, one
@@ -103,7 +102,7 @@ def test_stack_rejects_an_empty_sequence() -> None:
 
 
 def test_set_at_remains_on_the_surface_after_the_restructure() -> None:
-    """Section 13.3: ``set_at`` stays; it is only unused in the solver hot path."""
+    """``set_at` stays; it is only unused in the solver hot path."""
     backend = get_backend("numpy")
     arr = np.zeros((2, 2), dtype=np.complex128)
 

@@ -6,8 +6,8 @@ parity for every high-level simulation kernel.
 
 Backends:
 - numpy: CPU baseline, always available
-- dask: NumPy operations with optional Dask arrays and client (renamed from
-  ``numba`` in Tier 6H; it never compiled anything)
+- dask: NumPy operations with optional Dask arrays and client (formerly
+  named ``numba``; it never compiled anything)
 - jax: JAX array operations on a device supported by the installed JAX runtime
 
 Usage:
@@ -163,7 +163,7 @@ def get_backend(
     name = name.lower()
 
     if name == "auto":
-        # PERF-001 P-c deliberately separates deterministic selection from
+        # Deterministic selection is deliberately separate from
         # explicit discovery. Precision resolution and NumPy validation do not
         # touch an optional backend module or runtime.
         resolved_precision = _require_supported_precision(precision, "numpy")

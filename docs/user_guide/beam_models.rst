@@ -148,8 +148,7 @@ rotation independently of the beam, and the scalar E-Jones response multiplies
 both bases identically. Polarization leakage is the ``D`` term, configured
 under ``jones`` and documented in :doc:`jones_terms`; a beam that genuinely
 differs between the two feeds is a *non-scalar* E-Jones, which is the second
-accepted subset below (:ref:`stage3-full-efield`). Everything that remains out
-of scope is dispositioned in ``docs/development/beam_physics_scope.md``.
+accepted subset below (:ref:`stage3-full-efield`).
 
 .. code-block:: yaml
 
@@ -258,10 +257,8 @@ are applied around the evaluator rather than inside it. They do enter the
 per-antenna ``assignment_fingerprint`` and therefore the beam state fingerprint
 and ``scientific_sha256``.
 
-What RadioSim does **not** model, and who owns it, is written out item by item
-in ``docs/development/beam_physics_scope.md``. SCI-005 Stage 2 removed beam
-squint from that list (see `Beam squint`_ below), and SCI-005 Stage 3 removed
-full cross-polarization for the accepted full-efield BeamFITS subset (see
+Beam squint is modeled (see `Beam squint`_ below), as is full
+cross-polarization for the full-efield BeamFITS subset (see
 `Full-efield BeamFITS`_ below); the deterministic Ruze error-beam
 decomposition remains unmodeled.
 
@@ -786,7 +783,7 @@ frequency :math:`\nu`, RadioSim forms the voltage-product feature scale
    s_{pq}(\nu) =
    \left(s_p(\nu)^{-1} + s_q(\nu)^{-1}\right)^{-1}.
 
-Only baselines retained by Tier 2 selection participate. The global minimum
+Only baselines retained by baseline selection participate. The global minimum
 therefore accounts for analytic aperture differences, different or shared FITS
 handlers, and mixed analytic/FITS products. An autocorrelation uses the same
 formula and naturally yields :math:`s_p/2`; an auto-only selection evaluates
@@ -801,7 +798,7 @@ resampled, mutated, or changed automatically. A coarse grid produces:
 
 .. code-block:: text
 
-   HEALPix nside={actual} has pixel scale {pixel_rad:.6g} rad, above the Tier 3
+   HEALPix nside={actual} has pixel scale {pixel_rad:.6g} rad, above the
    beam-product limit {limit_rad:.6g} rad (smallest feature {feature_rad:.6g} rad,
    safety factor 5, baseline {p}-{q}, frequency {frequency_hz:.6g} Hz). Use at least
    nside={recommended}; the requested NSIDE is unchanged.

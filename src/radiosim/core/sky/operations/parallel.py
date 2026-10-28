@@ -7,8 +7,8 @@ concurrent loader driver (:func:`load_models_parallel`), plus the failure
 container types they raise.
 
 The driver takes its pool size and executor policy from the caller and takes no
-default of its own, so no call site can silently inherit a concurrency decision
-(``Tier6HybridRuntimePlan.md`` Section 11.2). What it actually did is reported
+default of its own, so no call site can silently inherit a concurrency decision.
+What it actually did is reported
 back in a :class:`LoaderExecutionRecord`.
 """
 
@@ -81,8 +81,8 @@ class LoaderExecutionRecord:
     ``requested_executor`` is the policy as configured (including ``"auto"``);
     ``actual_executor`` is the concrete pool class used. ``degraded_reason`` is
     non-``None`` only when an ``"auto"`` request could not use the executor the
-    registry recommended -- an *explicit* request is rejected instead of degraded
-    (Section 11.2), so a degradation is never silent.
+    registry recommended -- an *explicit* request is rejected instead of degraded,
+    so a degradation is never silent.
     """
 
     requested_executor: Literal["auto", "thread", "process"]
@@ -153,7 +153,7 @@ class LoaderExecutionRecord:
 # preferred whenever any requested loader falls into one of these
 # categories. ``"catalog"`` loaders (Vizier / CASDA TAP) are I/O-bound and
 # release the GIL, so they stay on the thread pool. This is the single
-# source of truth for the executor decision (spec items D5 / F7) — there is
+# source of truth for the executor decision — there is
 # no separate hardcoded loader-name list.
 _GIL_BOUND_CATEGORIES: frozenset[str] = frozenset({"diffuse", "synthetic", "file"})
 
@@ -205,7 +205,7 @@ def _run_one_loader(method_name: str, kw: dict, offline: bool) -> SkyModel:
 
     The resolved offline policy is installed *before* the loader callable is
     resolved, so a spawned process starts from the run's policy instead of a
-    fresh module default (``Tier6HybridRuntimePlan.md`` Section 16.1).
+    fresh module default.
     """
     from radiosim.utils.network import set_offline_policy
 
@@ -263,7 +263,7 @@ def _pickle_probe(
 
 
 def _explicit_process_rejection(loader_name: str, reason: str) -> str:
-    """Return the verbatim Section 18.3 message for an explicit process request."""
+    """Return the verbatim message for an explicit process request."""
     return (
         "execution.sky_loading.executor=process was requested explicitly, but "
         f"loader arguments for {loader_name} cannot be pickled: {reason}. Use "
@@ -352,7 +352,7 @@ def load_models_parallel(
 
     Each loader is a (method_name, kwargs) tuple identifying a registered
     loader function. ``max_workers`` has no default: the resolved policy is the
-    only source of a pool size (Section 11.2).
+    only source of a pool size.
 
     Executor policy
     ---------------

@@ -1,4 +1,4 @@
-"""Tier 2F exact baseline selection and provenance contract tests."""
+"""Exact baseline selection and provenance contract tests."""
 
 from __future__ import annotations
 

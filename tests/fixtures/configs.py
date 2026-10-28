@@ -171,7 +171,7 @@ def hybrid_config_mapping(
         tmp_path: Directory receiving the generated antenna file and outputs.
         component: ``hybrid`` for both payloads, or ``point``/``healpix`` for
             the single-component control run that keeps every other input
-            byte-identical.  The single-component variants are what Tier 6F's
+            byte-identical.  The single-component variants are what the
             additivity invariant (``V_hybrid == V_point + V_healpix``) compares
             against.
         **section_overrides: Applied on top, as in :func:`valid_config_mapping`.
@@ -215,7 +215,7 @@ def valid_input_config(tmp_path: Path, **overrides: object) -> RadioSimConfig:
 
 
 def resolved_config(tmp_path: Path, **overrides: object) -> ResolvedConfiguration:
-    """Build a real offline Tier 1D resolved bundle through production code."""
+    """Build a real offline resolved bundle through production code."""
     from radiosim.io.config_resolution import (
         ConfigurationSource,
         resolve_config,

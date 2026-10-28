@@ -12,10 +12,9 @@ from radiosim.backends import get_backend
 def _get_jax_backend():
     """Return the CPU JAX backend.
 
-    No ``importorskip`` guard: Tier 6H made a CPU-only ``jax``/``jaxlib`` a
-    declared dependency of every pixi environment precisely so the mandated
-    NumPy/JAX parity evidence is measured rather than skipped
-    (``Tier6HybridRuntimePlan.md`` Sections 28, 31, 32.8). A missing JAX is now
+    No ``importorskip`` guard: a CPU-only ``jax``/``jaxlib`` a
+    declared dependency of every pixi environment precisely so the
+    NumPy/JAX parity comparisons are measured rather than skipped. A missing JAX is now
     a broken environment, and this must fail loudly rather than skip quietly.
     """
     return get_backend("jax", device="cpu")

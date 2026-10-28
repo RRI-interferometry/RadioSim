@@ -1,129 +1,23 @@
-"""Characterize the Tier 5 polarization, receptor, and Jones-chain baseline.
+"""Characterize the polarization, receptor, and Jones-chain behavior.
 
-Every test in this module pins behavior that exists on `main` **today**, before
-any Tier 5 production change.  Each test docstring names the slice that owns the
-deliberate flip (``OWNED BY: Tier 5x``); a later slice must update the named test
-in the same commit that changes the behavior.  A test with no ``OWNED BY`` line
-pins behavior Tier 5 preserves.
+Pins the Stokes-to-coherency convention, the receptor and basis-transform Jones
+terms, the canonical solver term order, the shared correlation table, and the
+absence of superseded polarization helpers.
 
-Tier 5A evidence record
-=======================
+Stokes ``V`` convention: the linear coherency is
+``B = (1/2) [[I+Q, U+iV], [U-iV, I-Q]]`` so ``<e_x e_y*> = (U + iV)/2``
+(IAU/Hamaker, Bregman & Sault 1996 Eqs. 3, 8, 9; Smirnov 2011 Eq. 7), and the
+circular form gives ``RR = (I + V)/2``.  ``codex-africanus`` uses the same
+sign.  ``pyradiosky.utils.stokes_to_coherency`` and Hamaker 2006 Eq. 3 print the
+opposite sign for the cross hands; RadioSim's ``pyradiosky_file`` loader reads
+Stokes ``I/Q/U/V`` columns, never a pyradiosky coherency matrix, so the
+difference does not affect the data path.
 
-Slice 5A is the evidence gate for `Tier5ReceptorFeedPlan.md` §43.  The plan's
-Section 35 grants 5A exactly two writable files, both of them test modules, so
-the recorded evidence lives here rather than in the plan document.
-
-Q1 — the Stokes ``V`` convention (blocks 5C).  **The plan's Section 10.2
-correction stands.**  Retrieved 2026-07-29:
-
-* Hamaker, Bregman & Sault 1996, A&AS 117, 137 (plan reference R1;
-  https://aas.aanda.org/articles/aas/pdf/1996/07/dst6484.pdf).  Eq. (3) defines
-  the coherency vector in the geometric ``xy`` representation as the ordered
-  outer product ``(e_x e_x*, e_x e_y*, e_y e_x*, e_y e_y*)``.  Eq. (8) defines
-  the Stokes vector as ``e^S = T e^+`` with
-
-      T = [[1, 0, 0,  1],
-           [1, 0, 0, -1],
-           [0, 1, 1,  0],
-           [0, -i, i, 0]]
-
-  and Eq. (9) gives the inverse ``S = T^-1``
-
-      S = (1/2) * [[1,  1, 0,  0],
-                   [0,  0, 1,  i],
-                   [0,  0, 1, -i],
-                   [1, -1, 0,  0]]
-
-  Read row by row against the Eq. (3) ordering, Eq. (9) *is* the Stokes-to-
-  coherency map in the linear basis and gives ``<e_x e_y*> = (U + iV)/2``.
-  Equivalently from Eq. (8), ``V = i(<e_y e_x*> - <e_x e_y*>)``, so
-  ``Im<e_x e_y*> = +V/2``.
-* Smirnov 2011, A&A 527, A106 (plan reference R3;
-  https://www.aanda.org/articles/aa/full_html/2011/03/aa16082-10/aa16082-10.html).
-  Eq. (7) gives the linear brightness matrix ``B = [[I+Q, U+iV], [U-iV, I-Q]]``
-  and Section 6.3 gives the circular form ``B_c = H B H^H =
-  [[I+V, Q+iU], [Q-iU, I-V]]``, i.e. ``RR = I + V``.
-* ``codex-africanus`` (ska-sa/ratt-ru, ``africanus/model/coherency/
-  conversion.py``, lines 13-22) implements
-
-      "XY": lambda u, v: u + v * 1j        "YX": lambda u, v: u - v * 1j
-      "RR": lambda i, v: i + v             "LL": lambda i, v: i - v
-
-  **This directly contradicts the attribution in RadioSim's own module
-  docstring** (`src/radiosim/core/polarization.py:22-27`), which labels the
-  current ``C[0,1] = (U - iV)/2`` the "Africanus/Pauli" convention and claims it
-  "Matches: Codex-Africanus".  Africanus implements the opposite sign.
-  ``test_polarization_docstring_carries_the_iau_hbs_attribution`` pinned that
-  false claim at 5A and, after the Tier 5C flip, pins its removal.
-* Contrary evidence, recorded rather than suppressed: ``pyradiosky``
-  (RadioAstronomySoftwareGroup, ``src/pyradiosky/utils.py``
-  ``stokes_to_coherency``) builds ``0.5 * [[I+Q, U-1j*V], [U+1j*V, I-Q]]``, and
-  Hamaker 2006, A&A 456, 395 Eq. (3) prints ``[[I+Q, U-iV], [U+iV, I-Q]]``.  The
-  baseline therefore agrees with pyradiosky, not with the primary references the
-  plan cites.  RadioSim's ``pyradiosky_file`` loader reads Stokes ``I/Q/U/V``
-  columns, never a pyradiosky coherency matrix, so 5C's correction does not
-  create a data-path inconsistency — but after 5C the two packages will disagree
-  on the sign of ``V`` in the coherency matrix.
-* Thompson, Moran & Swenson 3rd ed. §4.7 (plan reference R4) could not be
-  retrieved: every open-access route tried (OAPEN bitstream, SpringerLink
-  chapter and content PDF) either reset the connection or redirected to an
-  authentication host.  R4 is therefore **not** independently confirmed here.
-  R1 and R3 — one of which the plan already cites as the origin of the Jones
-  formalism — are consistent with each other and with codex-africanus, and are
-  taken as sufficient.
-
-Q2 — where ``resolve_receptors()`` is invoked (blocks 5B).  ``resolve_instrument()``
-has exactly one caller in the tree: ``Simulator._ensure_instrument_state``
-(`src/radiosim/api/simulator.py:414-416`).  ``resolve_config()`` in
-`src/radiosim/io/config_resolution.py` never resolves an instrument; it only
-carries the typed ``instrument`` configuration section.  The resolved instrument
-therefore first exists inside ``Simulator``, so the Section 25.2 ordering — after
-instrument resolution, before beam load — can only be honoured in
-``Simulator.setup()``, between ``self._ensure_instrument_state()``
-(`src/radiosim/api/simulator.py:526`) and ``self._ensure_beam_system()``
-(`:530`).  ``Simulator.observability()`` calls the same two helpers directly at
-`:1193-1194`, so 5B must add an idempotent ``_ensure_receptor_set()`` helper and
-call it at both sites rather than inlining the resolution once.
-``test_resolve_instrument_has_exactly_one_caller_inside_the_simulator`` pins
-this.
-
-Q3 is answered in ``test_pyuvdata_321_polarization_contract.py``.
-
-Q4 — ``visibility_to_correlations`` (resolved in 5H).  It had no production
-caller; the only references outside its own module were the two re-export lines
-in ``radiosim.core.__init__``.  **Flipped by Tier 5H**, which took the §24
-removal branch that this evidence selects.  The pin
-``test_superseded_polarization_helpers_have_no_production_caller`` now asserts
-that the function is gone and that the helpers §34.8 did *not* name still have
-no production caller.
-
-Q5 — ``mueller_from_jones`` (resolved in 5H).  It raised ``NotImplementedError``
-as the plan says, but it was **not** publicly exported: it was absent from
-``radiosim.core.__all__`` and from the ``radiosim.core`` namespace, reachable
-only as ``radiosim.core.polarization.mueller_from_jones``.  **Flipped by Tier
-5H**, which removed the stub outright rather than gating it as Tier 7, because
-§28 forbids pre-v1 deprecation shims.  The pin
-``test_mueller_from_jones_is_removed_not_gated`` records the removal.
-
-Contradictions for the 5A acceptance reviewer
-=============================================
-
-1. Section 10.2 and Section 43 Q1 state that the docstring's "Africanus/Pauli"
-   attribution reflects what codex-africanus implements.  It does not;
-   codex-africanus implements the sign the plan proposes to move *to*.  The
-   correction stands, but the plan's characterization of the defect's origin is
-   wrong.
-2. Section 43 Q3 assumes ``Telescope.new(feeds=["r","l"], feed_angle=...)``
-   configures circular feeds.  In pyuvdata 3.2.1 the ``feeds`` argument is
-   silently ignored unless ``x_orientation`` is also supplied, and
-   ``feed_array`` must be given with shape ``(Nants, Nfeeds)``.  See
-   ``test_pyuvdata_321_polarization_contract.py``.
-3. Section 43 Q5 asserts ``mueller_from_jones`` is publicly exported.  It is not.
-4. Section 43 Q4 asks whether ``visibility_to_correlations`` has a production
-   caller.  It does not — and neither do ``stokes_I_only_visibility``,
-   ``apply_jones_matrices``, ``jones_matrix_power``, or ``mueller_from_jones``.
-   Tier 5H removed the two §34.8 names it acts on and deliberately kept the
-   other three, which the ledger does not name.
+``Simulator`` is the only caller of ``resolve_instrument()``, so receptor
+resolution happens in ``Simulator.setup()`` between instrument resolution and
+beam loading.  ``visibility_to_correlations`` and ``mueller_from_jones`` are
+removed rather than gated.  The pyuvdata feed-construction behavior is covered
+by ``test_pyuvdata_321_polarization_contract.py``.
 """
 
 from __future__ import annotations
@@ -169,15 +63,15 @@ LOCATION = EarthLocation.from_geodetic(
     1073.0 * u.m,
 )
 
-# The linear-to-circular basis matrix of Tier5ReceptorFeedPlan.md Section 18.1,
-# rows ordered (R, L) and columns (North, East).  Written out here so the circular
-# consequence below is derived from the plan, not from RadioSim source.
+# The linear-to-circular basis matrix, rows ordered (R, L) and columns
+# (North, East).  Written out here so the circular consequence below is derived
+# independently of RadioSim source.
 PLAN_S_MATRIX = (1.0 / np.sqrt(2.0)) * np.array(
     [[1.0, 1.0j], [1.0, -1.0j]],
     dtype=np.complex128,
 )
 
-# Post-Tier-8 WP-5: canonical sky columns are (North, East), while physical
+# Canonical sky columns are (North, East), while physical
 # linear receptor rows are (X=east, Y=north).
 PLAN_P_MATRIX = np.array(
     [[0.0, 1.0], [1.0, 0.0]],
@@ -224,9 +118,6 @@ def _resolve_instrument(tmp_path: Path):
     return simulator._instrument_state.instrument
 
 
-#: Tier 7B: the direction-batched contract needs a batch even for terms that
-#: ignore it.  These two helpers keep the Tier 5 pins written in terms of the
-#: 2x2 matrix they are actually about.
 TIME_MJD = 60_676.0
 
 
@@ -294,18 +185,12 @@ class _ConstantJones(JonesTerm):
 
 
 # ---------------------------------------------------------------------------
-# Stokes V convention (defect D3)
+# Stokes V convention
 # ---------------------------------------------------------------------------
 
 
 def test_stokes_to_coherency_places_plus_iv_in_the_upper_right() -> None:
-    """Pins the corrected C[0,1] = (U + iV)/2.
-
-    FLIPPED BY: Tier 5C.  The baseline built ``C[0,1] = (U - iV)/2`` and this
-    test pinned it; Tier 5C applied the Section 10.2 correction, ratified by the
-    Q1 evidence in this module's docstring, so the pin now records the corrected
-    construction.  Tier 5 preserves this from here on.
-    """
+    """Pins the corrected C[0,1] = (U + iV)/2."""
     stokes_i, stokes_q, stokes_u, stokes_v = 10.0, 2.0, -1.0, 0.5
     coherency = stokes_to_coherency(stokes_i, stokes_q, stokes_u, stokes_v)
 
@@ -331,12 +216,7 @@ def test_stokes_to_coherency_places_plus_iv_in_the_upper_right() -> None:
 
 
 def test_coherency_to_stokes_derives_v_from_the_upper_right_element() -> None:
-    """Pins the corrected inverse V = 2 * Im(C[0,1]) and its round trip.
-
-    FLIPPED BY: Tier 5C.  The baseline derived V from ``C[1,0]``; the derivation
-    moved to ``C[0,1]`` in the same commit as the forward correction, because
-    changing only one direction would break the round trip pinned below.
-    """
+    """Pins the inverse V = 2 * Im(C[0,1]) and its round trip."""
     stokes = (7.5, -1.25, 3.0, -2.0)
     coherency = stokes_to_coherency(*stokes)
 
@@ -354,11 +234,8 @@ def test_coherency_to_stokes_derives_v_from_the_upper_right_element() -> None:
 def test_corrected_convention_maps_a_positive_v_source_to_pure_rr() -> None:
     """Pins the circular consequence of the corrected V sign.
 
-    Under the Section 18.1 basis matrix S a source with V = +I emerges as pure
-    RR.  The baseline produced pure LL, which is the observable defect
-    Section 10.2 names.
-
-    FLIPPED BY: Tier 5C, in the same commit as the construction change.
+    Under the linear-to-circular basis matrix S a source with V = +I emerges as
+    pure RR.
     """
     total_flux = 4.0
     coherency = stokes_to_coherency(total_flux, 0.0, 0.0, total_flux)
@@ -368,7 +245,7 @@ def test_corrected_convention_maps_a_positive_v_source_to_pure_rr() -> None:
     assert circular[0, 0].real == pytest.approx(total_flux, abs=1e-15)
     assert circular[1, 1].real == pytest.approx(0.0, abs=1e-15)
 
-    # Stated as the Section 18.4 relations RR = (I + V)/2, LL = (I - V)/2.
+    # Stated as the relations RR = (I + V)/2, LL = (I - V)/2.
     stokes_i, stokes_v = 9.0, 3.0
     circular = (
         PLAN_S_MATRIX
@@ -380,14 +257,11 @@ def test_corrected_convention_maps_a_positive_v_source_to_pure_rr() -> None:
 
 
 def test_polarization_docstring_carries_the_iau_hbs_attribution() -> None:
-    """Pins the removal of the module docstring claim the Q1 evidence refuted.
+    """Pins the IAU/HBS attribution in the polarization module docstring.
 
-    The baseline text labelled ``C[0,1] = (U - iV)/2`` the "Africanus/Pauli"
-    convention and claimed it matched codex-africanus, which in fact implements
-    ``XY = U + iV``.  Tier 5C replaced the text with the IAU/HBS attribution and
-    an explicit statement of the pyradiosky divergence (risk register).
-
-    FLIPPED BY: Tier 5C, in the same commit as the construction change.
+    codex-africanus implements ``XY = U + iV``, so the module must not claim
+    that ``C[0,1] = (U - iV)/2`` matches it, and it states the pyradiosky
+    divergence explicitly.
     """
     docstring = polarization_module.__doc__ or ""
     assert "Africanus/Pauli" not in docstring
@@ -402,28 +276,20 @@ def test_polarization_docstring_carries_the_iau_hbs_attribution() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Receptor terms (defect D1/D2)
+# Receptor terms
 # ---------------------------------------------------------------------------
 
 
 def test_receptor_and_basis_transform_terms_carry_real_physics(tmp_path) -> None:
-    """Pins the Jones terms after the SCI-006 east-X correction.
+    """Pins the receptor and basis-transform Jones terms.
 
-    At the baseline both classes accepted a permissive ``feed_type`` /
-    ``from_basis`` / ``to_basis`` construction and returned the identity
-    regardless, so a configured circular array silently produced linear
-    visibilities.  Tier 5C removed both stub constructors and implemented the
-    real matrices; the terms are still not wired into any chain, which is
-    Tier 5D.
-
-    FLIPPED BY: Tier 5C, in the same commit as the implementation.
-    UPDATED BY: Post-Tier-8 WP-5, which makes the previously implicit
-    north/east-to-X/Y permutation explicit in ``C``.
+    Both classes require explicit receptor and basis inputs and implement real
+    matrices; ``C`` makes the north/east-to-X/Y permutation explicit.
     """
     backend = get_backend("numpy")
     identity = np.eye(2, dtype=np.complex128)
 
-    # The permissive stub constructors are gone outright (Section 24).
+    # The permissive stub constructors are gone outright.
     for call in (
         lambda: ReceptorConfigJones(feed_type="linear"),
         lambda: ReceptorConfigJones(feed_type="circular"),
@@ -462,7 +328,7 @@ def test_receptor_and_basis_transform_terms_carry_real_physics(tmp_path) -> None
             identity,
         )
 
-    # Circular array: C is the Section 18.1 basis matrix, H stays I2 because
+    # Circular array: C is the linear-to-circular basis matrix, H stays I2 because
     # the native basis already is the output basis.
     circular = resolve_receptors(
         ReceptorsConfig.model_validate({"default": {"basis": "circular"}}),
@@ -492,21 +358,15 @@ def test_receptor_and_basis_transform_terms_carry_real_physics(tmp_path) -> None
 
 
 # ---------------------------------------------------------------------------
-# Jones chain composition and solver term order (defect D7)
+# Jones chain composition and solver term order
 # ---------------------------------------------------------------------------
 
 
 def test_jones_chain_composes_the_first_added_term_leftmost() -> None:
     """Pins JonesChain semantics with two deliberately non-commuting terms.
 
-    Tier 5D preserves this composition rule and changes only the order in which
-    the solver adds terms, so this test is a stable anchor for S13.
-
-    ANCHOR UPDATED BY: Tier 7B, which replaced the scalar per-direction
-    evaluation contract with the direction-batched one
-    (``Tier7JonesSciencePlan.md`` Section 13.2).  The composition rule this test
-    pins -- ``terms[0] @ ... @ terms[-1]``, first added leftmost -- is unchanged;
-    only the call that evaluates it is.
+    The composition rule is ``terms[0] @ ... @ terms[-1]``: the first added term
+    is leftmost.
     """
     first = np.array([[0.0, 1.0], [1.0, 0.0]], dtype=np.complex128)
     second = np.array([[1.0, 2.0], [0.0, 1.0]], dtype=np.complex128)
@@ -528,7 +388,7 @@ def test_jones_chain_composes_the_first_added_term_leftmost() -> None:
             dtype=np.complex128,
         )
     )
-    # Tier 7B: a chain of purely direction-independent terms stays (1, 2, 2) and
+    # A chain of purely direction-independent terms stays (1, 2, 2) and
     # broadcasts once at the end, rather than carrying n_dir identical copies.
     assert composed.shape == (1, 2, 2)
     np.testing.assert_allclose(composed[0], first @ second, rtol=0.0, atol=0.0)
@@ -539,25 +399,12 @@ def test_point_solver_adds_chain_terms_in_the_canonical_order(
 ) -> None:
     """Pins the solver term order, correlator-side first.
 
-    At the baseline the additions ran in the inverted order Z T E P D G B, so
-    the bandpass reached the sky field first.  Combined with the composition
-    rule above, the corrected order yields a chain whose leftmost factor is the
-    one nearest the correlator, with K applied separately.
-
-    FLIPPED BY: Tier 5D, in the same commit as the reordering.
-
-    ANCHOR UPDATED BY: Tier 7C.  Six of those nine slots held identity stubs
-    that Tier 7C deleted, and the ``jones_config`` dictionary that enabled them
-    went with them (``Tier7JonesSciencePlan.md`` Section 33.2).
-
-    ANCHOR UPDATED BY: Tier 7F, which moved ``P`` sky-side of ``C`` (defect
-    D12) and rewrote the solver's documented factorization accordingly.  The
-    Tier 5 property this pins -- that the solver adds terms correlator-side
-    first, in one canonical order that does not depend on the document -- is
-    unchanged.  This invocation supplies the empty optional-term inventory, so
-    the three solver-owned factors ``H``, ``C``, and ``E`` alone keep their
-    relative positions; configured optional terms are spliced into the same
-    canonical order.
+    The leftmost factor is the one nearest the correlator, with K applied
+    separately.  The solver adds terms correlator-side first, in one canonical
+    order that does not depend on the document.  This invocation supplies the
+    empty optional-term inventory, so the three solver-owned factors ``H``, ``C``,
+    and ``E`` alone keep their relative positions; configured optional terms are
+    spliced into the same canonical order.
     """
     instrument, beam_system = _solver_components(tmp_path)
     receptors = resolve_receptors(ReceptorsConfig(), _resolve_instrument(tmp_path))
@@ -591,15 +438,9 @@ def test_point_solver_chain_always_carries_the_receptor_terms(
 ) -> None:
     """Pins H, C, and E as the always-enabled chain terms.
 
-    At the baseline E was the only always-enabled term, so no receptor state
-    could reach the visibilities.
-
-    FLIPPED BY: Tier 5D, in the same commit as the solver integration.
-
-    ANCHOR UPDATED BY: Tier 7C, which removed the ``jones_config`` argument.
     ``H``, ``C`` and ``E`` remain solver-owned and always active.  This
-    invocation supplies the current empty optional-term inventory; configured
-    optional terms are added around them in canonical slots.
+    invocation supplies the empty optional-term inventory; configured optional
+    terms are added around them in canonical slots.
     """
     instrument, beam_system = _solver_components(tmp_path)
     receptors = resolve_receptors(ReceptorsConfig(), _resolve_instrument(tmp_path))
@@ -622,20 +463,12 @@ def test_point_solver_chain_always_carries_the_receptor_terms(
 def test_healpix_solver_uses_the_one_shared_jones_chain() -> None:
     """Pins how the receptor terms reach the HEALPix path.
 
-    Tier 5D routed them in by left-multiplying the per-antenna beam Jones by the
-    constant ``H_p @ C_p`` (Section 19.3), which is exact because both terms are
-    direction, time, and frequency independent, and introduced no second chain
-    implementation.
-
-    FLIPPED BY: Tier 5D, in the same commit as the solver integration.
-    RE-AIMED BY: Tier 7B, which closed defect D4 by routing this path through
-    the *same* chain builder and the same evaluator as the point path.  The
-    property Tier 5D cared about -- exactly one chain implementation -- is
-    strengthened, not weakened: there is now exactly one place where any Jones
+    The HEALPix path builds its chain with the same chain builder and the same
+    evaluator as the point path, so there is exactly one place where any Jones
     term is composed, for either sky representation.
     """
     source = inspect.getsource(visibility_healpix_module)
-    # Tier 7B: the receptor factor now reaches this path as the same two chain
+    # The receptor factor reaches this path as the same two chain
     # terms the point path uses, evaluated through the same shared evaluator.
     assert "_build_jones_chain" in source
     assert "evaluate_antenna_jones" in source
@@ -651,11 +484,10 @@ def test_healpix_solver_uses_the_one_shared_jones_chain() -> None:
 def test_beam_jones_response_is_a_scalar_multiple_of_the_identity(
     tmp_path: Path,
 ) -> None:
-    """Pins the Tier 3 E = e I2 boundary that Tier 5 relies on.
+    """Pins the scalar beam response E = e I2.
 
-    E commuting with every receptor matrix is what makes the Section 10.1
-    sky-linear decomposition exact rather than approximate.  Tier 5 preserves
-    this constraint (Section 42).
+    E commuting with every receptor matrix is what makes the sky-linear
+    decomposition exact rather than approximate.
     """
     instrument, beam_system = _solver_components(tmp_path)
     antenna_id = AntennaId(instrument.antenna_numbers[0], instrument.antenna_names[0])
@@ -675,33 +507,18 @@ def test_beam_jones_response_is_a_scalar_multiple_of_the_identity(
 
 
 # ---------------------------------------------------------------------------
-# Correlation constants and result indexing (defects D4 and D6)
+# Correlation constants and result indexing
 # ---------------------------------------------------------------------------
 
 
 def test_all_four_correlation_constant_sites_now_share_the_table() -> None:
-    """Tracks the four duplicated correlation contracts of Section 6.3.
+    """Pins that every correlation-constant site shares one table.
 
-    OWNED BY: Tier 5E and Tier 5F, which replace all four with the single
-    ``radiosim.core.polarization_basis`` constant.
-
-    NARROWED BY: Tier 5C.  Two clauses of the 5A pin were collateral rather
-    than part of the D4 contract, and Tier 5C's own mandated deliverables
-    (Sections 34.3 and 35: add ``core/polarization_basis.py``; rewrite the
-    ``core/polarization.py`` attribution to cite codex-africanus, whose
-    mapping names ``"RR"`` and ``"LL"``) falsified both.
-
-    RENAMED AND FLIPPED BY: Tier 5E, for the two sites Section 35 grants it --
-    ``core/result.py`` and ``io/hdf5.py``.
-
-    RENAMED AND FLIPPED AGAIN BY: Tier 5F, for its own two sites.
-    ``io/standard_visibility.py`` no longer defines
-    ``CANONICAL_CORRELATIONS``, ``CANONICAL_CODES``, or ``FILE_CODES``; it
-    imports the shared table like the other three, so defect D4 is now closed
-    outright.  The circular-label scan that guarded the writer and the
-    Measurement Set path is inverted below: circular *labels* still appear
-    nowhere in either module, because both derive every label and code from the
-    shared table rather than spelling any basis out.
+    ``core/result.py``, ``io/hdf5.py``, and ``io/standard_visibility.py`` no
+    longer define their own correlation labels or codes; they import the single
+    ``radiosim.core.polarization_basis`` table.  Circular labels appear nowhere in
+    the writer or the Measurement Set path, because both derive every label and
+    code from the shared table rather than spelling any basis out.
     """
     assert not hasattr(result_module, "_CORRELATIONS")
     assert not hasattr(hdf5_module, "CORRELATIONS")
@@ -736,13 +553,10 @@ def test_all_four_correlation_constant_sites_now_share_the_table() -> None:
 def test_pyuvdata_construction_is_basis_driven() -> None:
     """Pins the fourth correlation site, inside the standard-format writer.
 
-    OWNED BY: Tier 5F.  FLIPPED BY: Tier 5F -- the writer now passes an
-    explicit per-basis ``feed_array``/``feed_angle`` pair (the Tier 5A Q3
-    construction-form correction) and a ``polarization_array`` read from
-    ``PYUVDATA_POLARIZATIONS``.  The deprecated ``x_orientation`` shorthand is
-    gone: pyuvdata 3.2.1 ignores it whenever ``feed_array`` and ``feed_angle``
-    are both supplied, so retaining it for the linear path would have been dead
-    code.
+    The writer passes an explicit per-basis ``feed_array``/``feed_angle`` pair
+    and a ``polarization_array`` read from ``PYUVDATA_POLARIZATIONS``.  The
+    deprecated ``x_orientation`` shorthand is not used: pyuvdata 3.2.1 ignores it
+    whenever ``feed_array`` and ``feed_angle`` are both supplied.
     """
     source = inspect.getsource(standard_visibility_module)
     assert 'feeds=["x", "y"]' not in source
@@ -754,11 +568,10 @@ def test_pyuvdata_construction_is_basis_driven() -> None:
 
 
 def test_stokes_i_derives_its_indices_from_the_correlation_labels() -> None:
-    """Records that ``stokes_i()`` consults ``self.correlations`` (defect D6).
+    """Records that ``stokes_i()`` consults ``self.correlations``.
 
-    OWNED BY: Tier 5E.  FLIPPED BY: Tier 5E -- the fixed ``0``/``3`` literals
-    are gone and the indices come from
-    ``radiosim.core.polarization_basis.parallel_hand_indices``.
+    The indices come from ``radiosim.core.polarization_basis.parallel_hand_indices``
+    rather than fixed ``0``/``3`` literals.
     """
     source = inspect.getsource(SimulationResult.stokes_i)
     assert "self.visibilities[..., 0] + self.visibilities[..., 3]" not in source
@@ -786,10 +599,10 @@ def test_stokes_i_derives_its_indices_from_the_correlation_labels() -> None:
 
 
 def test_polarization_basis_is_data_driven_at_every_result_construction_site() -> None:
-    """Records the removal of the Section 6.3 literals.
+    """Records that every result construction site reads the receptor output basis.
 
-    OWNED BY: Tier 5E.  FLIPPED BY: Tier 5E -- every construction site and the
-    scientific fingerprint now read the resolved receptor output basis.
+    Every construction site and the scientific fingerprint use the resolved
+    receptor output basis rather than a ``linear_xy`` literal.
     """
     source = inspect.getsource(result_module)
     assert 'polarization_basis="linear_xy"' not in source
@@ -808,15 +621,16 @@ def test_polarization_basis_is_data_driven_at_every_result_construction_site() -
 
 
 # ---------------------------------------------------------------------------
-# Q2, Q4, and Q5 source evidence
+# Receptor resolution host and superseded helpers
 # ---------------------------------------------------------------------------
 
 
 def test_resolve_instrument_has_exactly_one_caller_inside_the_simulator() -> None:
-    """Records the Q2 answer: the receptor resolution host is ``Simulator``.
+    """Records that the receptor resolution host is ``Simulator``.
 
-    ``resolve_config()`` never produces a resolved instrument, so the Section
-    25.2 ordering can only be honoured inside ``Simulator``.
+    ``resolve_config()`` never produces a resolved instrument, so receptor
+    resolution (after instrument resolution, before beam load) can only happen
+    inside ``Simulator``.
     """
     callers = sorted(
         path.relative_to(SOURCE_ROOT).as_posix()
@@ -840,14 +654,11 @@ def test_resolve_instrument_has_exactly_one_caller_inside_the_simulator() -> Non
 
 
 def test_superseded_polarization_helpers_have_no_production_caller() -> None:
-    """Records the Q4 answer and the state of the other legacy helpers.
+    """Records the state of the superseded polarization helpers.
 
-    Flipped by Tier 5H.  ``visibility_to_correlations`` and
-    ``mueller_from_jones`` are the two names §34.8's ledger acts on, and the
-    Q4 evidence below selected the §24 removal branch, so they are now asserted
-    absent rather than merely uncalled.  The remaining three share the same
-    no-caller state but are not on the ledger, so 5H kept them and this test
-    still pins them as uncalled.
+    ``visibility_to_correlations`` and ``mueller_from_jones`` are asserted absent.
+    ``stokes_I_only_visibility``, ``apply_jones_matrices``, and
+    ``jones_matrix_power`` have no production caller and are pinned as uncalled.
     """
     removed = (
         "visibility_to_correlations",
@@ -889,20 +700,13 @@ def test_superseded_polarization_helpers_have_no_production_caller() -> None:
 
 
 def test_mueller_from_jones_is_removed_not_gated() -> None:
-    """Records the Q5 answer and the Tier 5H disposition that followed it.
+    """Records that ``mueller_from_jones`` is removed rather than gated.
 
-    Section 43 Q5 states that ``mueller_from_jones`` "raises
-    ``NotImplementedError`` while being publicly exported".  The first half was
-    true; the second was not.  It was never re-exported from ``radiosim.core``
-    and never in ``radiosim.core.__all__`` — it was reachable only as
-    ``radiosim.core.polarization.mueller_from_jones``, an undecorated public
-    module-level name.  ``jones_matrix_power`` and ``stokes_I_only_visibility``
-    remain in that state; they are not on §34.8's ledger.
-
-    Flipped by Tier 5H, which took §34.8's removal branch rather than gating the
-    stub as Tier 7, because §28 forbids pre-v1 deprecation shims.  Nothing may
-    reach the name, and nothing may re-introduce a ``NotImplementedError``
-    placeholder in its place.
+    It was never re-exported from ``radiosim.core`` nor in
+    ``radiosim.core.__all__``; it was reachable only as
+    ``radiosim.core.polarization.mueller_from_jones``.  Nothing may reach the
+    name, and nothing may re-introduce a ``NotImplementedError`` placeholder in
+    its place.
     """
     import radiosim.core as core_package
     import radiosim.core.polarization as polarization_module
@@ -942,10 +746,10 @@ def test_mueller_from_jones_is_removed_not_gated() -> None:
 
 
 def test_receptor_configuration_surface_exists() -> None:
-    """Pins the Tier 5B production surfaces that replaced the 5A absence pin.
+    """Pins the receptor configuration production surfaces.
 
-    Flipped by Tier 5B, which introduced every path this test once asserted
-    absent.  The Section 25.2 ordering is pinned by the Q2 test above.
+    The receptor ordering relative to instrument and beam setup is pinned by the
+    ``Simulator`` resolution-host test above.
     """
     from radiosim.io.config import RadioSimConfig
 

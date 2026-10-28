@@ -1,10 +1,10 @@
 """The one compiled solver kernel: the per-(time, frequency) contraction.
 
-``Tier6HybridRuntimePlan.md`` Section 13.6 authorizes exactly **one** compiled
-kernel in RadioSim, and this module is it: the baseline-batched contraction that
+RadioSim compiles exactly **one** kernel, and this module is it: the
+baseline-batched contraction that
 turns the per-antenna Jones matrices, the coherency matrices, the geometric
 phase, and the Gaussian envelope for one ``(time, frequency)`` pair into the one
-``(B, 2, 2)`` block that Section 13.3's accumulation assembles.
+``(B, 2, 2)`` block that the per-time accumulation assembles.
 
 Three properties make the private six-argument leaf the right and only
 compilation boundary:
@@ -30,7 +30,7 @@ once to that private leaf, never to the scheduling wrapper; there is no separate
 
 ``vmap`` is deliberately not used: each leaf is already expressed as batched
 array operations over a leading baseline axis, which XLA fuses directly, and
-Section 13.6 permits ``vmap`` only *inside* that leaf, never over the wrapper,
+``vmap`` is permitted only *inside* that leaf, never over the wrapper,
 time, or frequency axes.
 """
 
@@ -141,7 +141,7 @@ def _baseline_contraction_for_policy(
 ) -> Any:
     """Build the contraction scheduler for one explicit pair-count policy.
 
-    ``None`` is the retained unbounded control used by PERF-001 comparisons.
+    ``None`` is the retained unbounded control used by performance comparisons.
     A positive target chunks only the baseline-bearing operands. The source
     axis is never split because doing so would change its accepted floating-
     point reduction order.

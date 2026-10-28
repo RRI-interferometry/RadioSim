@@ -1,7 +1,7 @@
 """The typed failures of Jones configuration, resolution, and evaluation.
 
-``Tier7JonesSciencePlan.md`` Section 26.  The shape follows
-``core/receptor.py``'s Tier 5 taxonomy exactly: one package-level root that a
+The shape follows ``core/receptor.py``'s taxonomy exactly: one package-level
+root that a
 caller can catch wholesale, and one leaf per *kind* of mistake, so a message can
 be matched by type instead of by substring.
 
@@ -17,7 +17,7 @@ be matched by type instead of by substring.
 Why ``JonesEvaluationError`` is not decorative
 ----------------------------------------------
 Every term's batch evaluation is shape- and finiteness-checked once per
-``(time, frequency)`` step (Section 26).  The check is a full
+``(time, frequency)`` step.  The check is a full
 ``isfinite().all()`` on the block, not a spot check of the first and last
 element: one reduction per antenna per step is negligible beside the
 contraction, and a term that produces ``nan`` from a *legal* configuration is a
@@ -53,7 +53,7 @@ class InvalidJonesConfigError(JonesError):
     R2 (an empty section), R5/R6 (duplicate or out-of-range feed indices),
     R8-R11, R13 and R16.  Rejections a strict Pydantic model can make on its own
     (an unknown key, a wrong type, an unknown ``kind``) are raised by Pydantic
-    itself and rendered by the Tier 1 renderer -- this class is for what the
+    itself and rendered by the config-error renderer -- this class is for what the
     schema cannot see.
     """
 
@@ -62,7 +62,7 @@ class IdentityJonesTermError(InvalidJonesConfigError):
     """R7: a configured term resolves to exactly the identity for every input.
 
     A term that cannot change the visibilities is indistinguishable from no term
-    at all, which is the ``SCI-001`` defect Tier 7 exists to remove.  Configuring
+    at all, which is the defect this check exists to prevent.  Configuring
     one is therefore an error and not a silent no-op: the fix is to remove the
     section, and the message says so.
     """
@@ -71,8 +71,8 @@ class IdentityJonesTermError(InvalidJonesConfigError):
 class UnsupportedMountTypeError(InvalidJonesConfigError):
     """R12/R15: an antenna's mount type and the ``P`` configuration disagree.
 
-    Owned by Tier 7F, which implements ``P``; declared here so the taxonomy is
-    complete in one place and later slices add messages rather than classes.
+    Raised when ``P`` is configured; declared here so the taxonomy is complete
+    in one place.
     """
 
 
@@ -97,7 +97,7 @@ class JonesEvaluationError(JonesError):
 
 
 def require_finite_jones_block(term_name: str, block: Any) -> Any:
-    """Return ``block`` after checking its shape and finiteness (Section 26).
+    """Return ``block`` after checking its shape and finiteness.
 
     The check is a full ``isfinite().all()`` over the block, not a spot check of
     its first and last element: that is one reduction per antenna per
@@ -107,7 +107,7 @@ def require_finite_jones_block(term_name: str, block: Any) -> Any:
     The block is a host ``numpy`` array here by construction -- every term that
     calls this builds its matrices on the host before handing them to the
     backend -- so the reduction never forces a device synchronization and never
-    branches on a traced value (Section 17.2).
+    branches on a traced value.
 
     Parameters
     ----------

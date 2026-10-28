@@ -34,7 +34,7 @@ The current `Simulator` path supports:
 - point-source, HEALPix, or `hybrid` (summed point + HEALPix) direct-sum
   simulation;
 - the `execution.simulator: mmode` full-sidereal m-mode forward model
-  (`SCI-004`, phases M1 scalar and M2 full Stokes accepted) for point-source
+  (scalar and full Stokes) for point-source
   skies with scalar beams, computed on NumPy;
 - a typed `jones:` section carrying gains (G), bandpass (B), cable reflection
   (Rc), instrumental delay (Kd), cross-hand phase and delay (X), polarization
@@ -288,9 +288,8 @@ canonical antenna identity, validates and loads the complete beam system before
 device, backend, network, or sky work, and uses that same system in both
 visibility solvers and observability planning. FITS failures never fall back to
 an analytic beam: there is no analytic fallback for a FITS declaration.
-FITS support is the documented scalar E-Jones subset plus the accepted
-`uvbeam_peak_common_v1` full-efield subset (`SCI-005` Stage 3, accepted
-2026-08-20), not arbitrary full-polarization BeamFITS.
+FITS support is the documented scalar E-Jones subset plus the
+`uvbeam_peak_common_v1` full-efield subset, not arbitrary full-polarization BeamFITS.
 
 The `receptors` section is a separate concern from `beams`: `beams` describes how
 each aperture is *illuminated*, `receptors` describes the *receiving* feeds and
@@ -373,9 +372,8 @@ Direct `get_backend("jax")` uses JAX's runtime-default device. A named JAX
 `cpu`, `gpu`, or `tpu` device is a strict requirement, as are the direct `gpu`
 and `tpu` aliases: an unavailable device raises `BackendNotAvailableError`
 without a CPU fallback. `list_backends()` and `get_backend_info()` are the
-explicit discovery operations and may initialize JAX. These rules implement
-the open [`PERF-001`](PostTier8RemediationPlan.md) runtime mitigations; they do
-not establish accelerator performance.
+explicit discovery operations and may initialize JAX. These rules do not establish
+accelerator performance.
 
 Both solvers route their Jones chain, geometric phase, coherency construction,
 contraction, and accumulation through the selected backend. Exactly one kernel
@@ -385,22 +383,14 @@ brightness conversion, FITS beam interpolation, and the per-time HEALPix
 direction cosines run on the host by design; they are listed, with reasons, in
 the [backend guide](docs/user_guide/backends.rst).
 
-Measured on an Apple M1 Max (macOS 26.5.2, arm64), `numpy 2.3.2`,
-`jax 0.10.2` (CPU-only), `dask 2025.7.0`, commit `ea48d2c`, records committed
-at [`output/benchmarks/reference/`](output/benchmarks/reference/):
+Dask is designed to be bit-identical to NumPy, and JAX-CPU is checked against
+NumPy within `|dV| <= atol + 1e-12*|V|` by the backend parity tests. JAX-CPU has
+been observed to be slower than NumPy on the small workloads tried so far: the
+host-side time and frequency loops give XLA little to amortize first-call
+compilation against. No accelerator has been exercised.
 
-- Dask is bit-identical to NumPy on all eight benchmarked workloads.
-- JAX-CPU agrees with NumPy within `|dV| <= atol + 1e-12*|V|`; worst observed
-  absolute deviation `1.7e-11` against an allowed `5.2e-9`.
-- JAX-CPU is **slower** than NumPy on every workload measured here — about 3x on
-  a 4096-source run and 10-20x on the small parity workloads — plus 0.002-0.80 s
-  of first-call compilation. The host-side time and frequency loops give XLA
-  nothing to amortize against yet.
-- No accelerator was exercised. Every record states `accelerator: "none"` and
-  lists `gpu`, `tpu`, and `distributed` as unmeasured.
-
-This repository publishes no unverified speedup multiplier and no GPU
-performance number. Reproduce the records with `pixi run bench`; each carries
+This repository publishes no speedup multiplier and no GPU performance number.
+Run `pixi run bench` to measure your own hardware; each benchmark record carries
 hardware, accelerator, backend and version, the full precision tree, problem
 dimensions, setup versus steady-state timing, compilation time, host-transfer
 time, peak memory, and the correctness tolerance against NumPy.
@@ -444,11 +434,9 @@ separate simulation engine or backend.
 | Path | What it holds |
 |---|---|
 | `src/radiosim/` | the package: `core/` physics, `backends/`, `io/`, `api/`, `cli/`, `simulator/`, `benchmarks/`, `visualization/`, `utils/` |
-| `tests/` | `unit/`, `integration/`, `characterization/` (golden fingerprint pins), `performance/` (benchmark records, never gating), `crossvalidation/` (the optional `crossval` environment), plus the shared `fixtures/` and `support/` helper packages |
+| `tests/` | `unit/`, `integration/`, `characterization/` (golden fingerprint pins), `performance/` (benchmarks, never gating), `crossvalidation/` (the optional `crossval` environment), plus the shared `fixtures/` and `support/` helper packages |
 | `configs/`, `antenna_layout_examples/` | shipped sample configurations and antenna layout formats |
 | `examples/`, `docs/` | the runnable script and notebook, and the Sphinx site |
-| `output/benchmarks/reference/` | the committed backend benchmark records every performance sentence on this page cites |
-| `output/crossvalidation/` | the committed `pyuvsim 1.4.0` comparison record |
 | `simulators/` | 41 third-party simulator checkouts, as git submodules, for reference reading only |
 
 `simulators/` is not part of the package: it is excluded from the wheel and

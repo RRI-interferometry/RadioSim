@@ -1,12 +1,10 @@
-"""Tier 5C basis-transform Jones (term ``H``) mathematics.
+"""Basis-transform Jones (term ``H``) mathematics.
 
-Rotation and invariant oracles come from ``Tier5ReceptorFeedPlan.md`` Sections
-18.1, 18.3, 18.6, and 18.7.  The basis table is that contract as amended by
-SCI-006's east-X permutation.  Invariants covered: S6, S9, and the exact
-coordinate-change contract for ``H`` that underpins S10.  The old Section 11.3
-qualification is superseded: ``H`` is always exact, while equivalence to a
-hypothetical output-native instrument depends on intervening native-feed
-effects.
+The basis table uses the east-X permutation for the linear receptor.  Covered:
+unitarity of every accepted ``(H, C)`` pair, the linear/circular round trip, and
+the exact coordinate-change contract for ``H``.  ``H`` is always exact, while
+equivalence to a hypothetical output-native instrument depends on intervening
+native-feed effects.
 """
 
 from __future__ import annotations
@@ -39,7 +37,7 @@ from tests.unit.test_jones.test_receptor import (
     make_receptor_set,
 )
 
-# Tier 5 Section 18.3 as amended by SCI-006.
+# The native-to-output basis transforms, with the east-X permutation.
 PLAN_TRANSFORMS = {
     ("linear", "linear_xy"): IDENTITY,
     ("circular", "circular_rl"): IDENTITY,
@@ -49,7 +47,7 @@ PLAN_TRANSFORMS = {
 
 
 # ---------------------------------------------------------------------------
-# The SCI-006-amended Section 18.3 table
+# The native-to-output basis transform table
 # ---------------------------------------------------------------------------
 
 
@@ -82,7 +80,7 @@ def test_the_term_returns_the_table_entry_for_each_antenna(
 
 
 def test_h_is_independent_of_the_feed_rotation() -> None:
-    """Section 18.3: H depends only on the two bases, never on chi."""
+    """H depends only on the two bases, never on chi."""
     view = make_instrument_view(1)
     reference = compute(
         BasisTransformJones(
@@ -133,7 +131,7 @@ def test_diagonal_and_scalar_hints_track_the_identity_cases(
 
 
 def test_a_heterogeneous_array_gets_per_antenna_transforms() -> None:
-    """Section 13: mixed natives are brought into one explicit output basis."""
+    """Mixed natives are brought into one explicit output basis."""
     specification = (("linear", 0.0), ("circular", 20.0), ("linear", -15.0))
     receptors = make_receptor_set(specification, "circular_rl")
     term = BasisTransformJones(receptors=receptors, instrument=make_instrument_view(3))
@@ -151,7 +149,7 @@ def test_a_heterogeneous_array_gets_per_antenna_transforms() -> None:
 
 
 # ---------------------------------------------------------------------------
-# S6 -- unitarity of every accepted (H, C) pair
+# Unitarity of every accepted (H, C) pair
 # ---------------------------------------------------------------------------
 
 
@@ -163,7 +161,7 @@ def test_h_times_c_is_unitary_for_every_accepted_combination(
     output: str,
     rotation_deg: float,
 ) -> None:
-    """S6: (H C)^H (H C) == I2 for every (basis, chi, output_basis)."""
+    """(H C)^H (H C) == I2 for every (basis, chi, output_basis)."""
     receptors = make_receptor_set(((native, rotation_deg),), output)
     view = make_instrument_view(1)
     receptor_term = ReceptorConfigJones(receptors=receptors, instrument=view)
@@ -180,7 +178,7 @@ def test_h_times_c_is_unitary_for_every_accepted_combination(
 
 
 def test_linear_to_circular_is_unitary_both_ways() -> None:
-    """SCI-006: the exported linear-to-circular transform is ``S P``."""
+    """The exported linear-to-circular transform is ``S P``."""
     np.testing.assert_allclose(
         LINEAR_TO_CIRCULAR,
         PLAN_S_MATRIX @ PLAN_P_MATRIX,
@@ -202,12 +200,12 @@ def test_linear_to_circular_is_unitary_both_ways() -> None:
 
 
 # ---------------------------------------------------------------------------
-# S9 -- the round trip
+# The round trip
 # ---------------------------------------------------------------------------
 
 
 def test_transform_round_trip_is_the_identity() -> None:
-    """S9: T(linear->circular) @ T(circular->linear) == I2, and the reverse."""
+    """T(linear->circular) @ T(circular->linear) == I2, and the reverse."""
     to_circular = basis_transform_matrix("linear", "circular_rl")
     to_linear = basis_transform_matrix("circular", "linear_xy")
 
@@ -240,7 +238,8 @@ def test_circular_native_into_linear_output_equals_linear_native(
 ) -> None:
     """With no intervening native-feed effect, ``H @ C`` is one representation.
 
-    This ideal per-antenna equality is the analytic core of S10.  It does not
+    This ideal per-antenna equality is the analytic core of the output-basis
+    equivalence.  It does not
     assert that ``H`` commutes through gains, leakage, or other native-feed
     effects.
     """
@@ -273,7 +272,7 @@ def test_circular_native_into_linear_output_equals_linear_native(
 
 
 def test_the_collapse_identity_of_section_18_3_holds() -> None:
-    """SCI-006: for circular output, H C == S R(chi) from either native."""
+    """For circular output, H C == S R(chi) from either native."""
     view = make_instrument_view(1)
     for native in ("linear", "circular"):
         for rotation_deg in ROTATIONS_DEG:
@@ -300,7 +299,7 @@ def test_unpolarized_energy_conservation_survives_every_transform(
     output: str,
     rotation_deg: float,
 ) -> None:
-    """Section 18.6 through both production terms."""
+    """The basis-transform identity through both production terms."""
     stokes_i = 9.0
     view = make_instrument_view(2)
     receptors = make_receptor_set(
@@ -328,7 +327,7 @@ def test_unpolarized_energy_conservation_survives_every_transform(
 
 
 def test_the_permissive_stub_constructor_is_removed() -> None:
-    """Section 24: from_basis=/to_basis= must raise a TypeError naming receptors."""
+    """From_basis=/to_basis= must raise a TypeError naming receptors."""
     receptors = make_receptor_set((("linear", 0.0),), "linear_xy")
     view = make_instrument_view(1)
 
@@ -350,7 +349,7 @@ def test_the_permissive_stub_constructor_is_removed() -> None:
 
 
 def test_an_unsupported_transform_is_a_typed_failure() -> None:
-    """Section 25.1: UnsupportedBasisTransformError names the requested pair."""
+    """UnsupportedBasisTransformError names the requested pair."""
     for native, output in (
         ("linear", "stokes"),
         ("elliptical", "linear_xy"),

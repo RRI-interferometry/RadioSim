@@ -715,9 +715,9 @@ def test_run_hands_the_resolved_receptor_set_to_the_healpix_solver(
         tmp_path,
         visibility={
             "sky_representation": "healpix_map",
-            # Tier 6F: the sky sources here are point sources, so folding them
-            # into the HEALPix grid is now an explicit opt-in rather than a
-            # silent conversion (plan Sections 8.2, 18.3).
+            # The sky sources here are point sources, so folding them
+            # into the HEALPix grid is an explicit opt-in rather than a
+            # silent conversion.
             "allow_lossy_point_rasterization": True,
         },
     )
@@ -740,7 +740,7 @@ def test_run_hands_the_resolved_receptor_set_to_the_healpix_solver(
 def test_a_circular_receptor_configuration_changes_the_published_visibilities(
     tmp_path,
 ):
-    """A configured basis reaches the result, and Tier 5E labels it honestly."""
+    """A configured basis reaches the result, and the correlation labels match it."""
     sources = [
         {
             "kind": "test_sources",
@@ -770,14 +770,14 @@ def test_a_circular_receptor_configuration_changes_the_published_visibilities(
     # hands of a circular one.
     assert np.max(np.abs(circular[..., 1])) < 1e-12
     assert np.max(np.abs(linear[..., 1])) > 1e-6
-    # Total intensity is basis independent (Section 18.6).
+    # Total intensity is basis independent.
     np.testing.assert_allclose(
         circular[..., 0] + circular[..., 3],
         linear[..., 0] + linear[..., 3],
         rtol=1e-10,
         atol=1e-12,
     )
-    # FLIPPED BY: Tier 5E.  The correlation coordinates are now derived from
+    # The correlation coordinates are now derived from
     # the resolved receptor output basis at every construction site, so a
     # circular run no longer publishes linear labels.
     assert results["linear"].correlations == ("XX", "XY", "YX", "YY")
@@ -960,10 +960,9 @@ def test_save_default_is_hdf5_and_rejects_strings_before_writer_import(
 
 
 def test_run_rejects_removed_worker_control_before_setup(tmp_path):
-    """Flipped by Tier 6E: the parameter is gone, so Python's own ``TypeError``
-    is the rejection (plan Section 12.3, the accepted Tier 5 precedent for a
-    removed keyword).  Before 6E this raised ``NotImplementedError`` from a
-    stub body; solver concurrency is now ``execution.solver.workers``.
+    """The parameter is gone, so Python's own ``TypeError`` is the rejection.
+
+    Solver concurrency is configured by ``execution.solver.workers``.
     """
     simulator = Simulator(resolved_config(tmp_path).runtime)
 
@@ -1069,9 +1068,9 @@ def test_healpix_results_include_fresh_beam_resolution(tmp_path):
         tmp_path,
         visibility={
             "sky_representation": "healpix_map",
-            # Tier 6F: the sky sources here are point sources, so folding them
-            # into the HEALPix grid is now an explicit opt-in rather than a
-            # silent conversion (plan Sections 8.2, 18.3).
+            # The sky sources here are point sources, so folding them
+            # into the HEALPix grid is an explicit opt-in rather than a
+            # silent conversion.
             "allow_lossy_point_rasterization": True,
         },
     )
@@ -1256,9 +1255,9 @@ def test_coarse_pre_sky_warning_is_exact_ordered_and_never_mutates_nside(
         },
         visibility={
             "sky_representation": "healpix_map",
-            # Tier 6F: the sky sources here are point sources, so folding them
-            # into the HEALPix grid is now an explicit opt-in rather than a
-            # silent conversion (plan Sections 8.2, 18.3).
+            # The sky sources here are point sources, so folding them
+            # into the HEALPix grid is an explicit opt-in rather than a
+            # silent conversion.
             "allow_lossy_point_rasterization": True,
         },
     )
@@ -1294,7 +1293,7 @@ def test_coarse_pre_sky_warning_is_exact_ordered_and_never_mutates_nside(
     )
     expected = (
         f"HEALPix nside=64 has pixel scale "
-        f"{requirement.actual_pixel_scale_rad:.6g} rad, above the Tier 3 "
+        f"{requirement.actual_pixel_scale_rad:.6g} rad, above the "
         f"beam-product limit {requirement.pixel_limit_rad:.6g} rad "
         f"(smallest feature {requirement.product_feature_scale_rad:.6g} rad, "
         f"safety factor 5, baseline "
@@ -1323,9 +1322,9 @@ def test_post_sky_warning_uses_actual_loaded_nside_without_mutation(
         tmp_path,
         visibility={
             "sky_representation": "healpix_map",
-            # Tier 6F: the sky sources here are point sources, so folding them
-            # into the HEALPix grid is now an explicit opt-in rather than a
-            # silent conversion (plan Sections 8.2, 18.3).
+            # The sky sources here are point sources, so folding them
+            # into the HEALPix grid is an explicit opt-in rather than a
+            # silent conversion.
             "allow_lossy_point_rasterization": True,
         },
     )

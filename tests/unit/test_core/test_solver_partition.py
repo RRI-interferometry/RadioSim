@@ -1,13 +1,12 @@
-"""The deterministic solver time-axis partition (Tier 6E).
+"""The deterministic solver time-axis partition.
 
-``Tier6HybridRuntimePlan.md`` Section 11.3 requires the solver's worker
-decomposition to be "an explicit deterministic partition function
-(``n_times``, ``workers``) -> tuple of ``(start, stop)`` pairs, which is
-unit-tested independently of any pool".  Section 27 W6 is the row this module
-satisfies: the partition covers ``[0, n_times)`` exactly once for every swept
-``(n_times, workers)`` pair, and ``workers > n_times`` clamps.
+The solver's worker decomposition is an explicit deterministic partition
+function (``n_times``, ``workers``) -> tuple of ``(start, stop)`` pairs, which
+is unit-tested independently of any pool.  The partition covers
+``[0, n_times)`` exactly once for every swept ``(n_times, workers)`` pair, and
+``workers > n_times`` clamps.
 
-``SolverPartitionError`` (Section 20) is an internal invariant guard, never
+``SolverPartitionError`` is an internal invariant guard, never
 user-triggerable: the schema rejects non-positive worker counts long before a
 partition is built, and the resolver clamps ``workers`` to the time-sample
 count.  It is exercised here directly through the validator so the invariant is
@@ -26,10 +25,10 @@ from radiosim.core.solver_partition import (
 
 
 class TestPartitionCoverage:
-    """Section 27 W6 -- exact, contiguous, ordered coverage."""
+    """Exact, contiguous, ordered coverage."""
 
     def test_the_partition_covers_every_time_index_exactly_once(self) -> None:
-        """The swept range Section 27 W6 asks for, in one assertion loop."""
+        """The swept range, in one assertion loop."""
         for n_times in range(1, 33):
             for workers in (1, 2, 3, 4, 5, 7, 8, 16, 64):
                 blocks = partition_time_axis(n_times, workers)
@@ -51,7 +50,7 @@ class TestPartitionCoverage:
                 )
 
     def test_the_block_count_is_the_clamped_worker_count(self) -> None:
-        """``workers`` greater than the time-sample count clamps (Section 11.3)."""
+        """``workers`` greater than the time-sample count clamps."""
         for n_times in range(1, 33):
             for workers in (1, 2, 3, 4, 5, 7, 8, 16, 64):
                 blocks = partition_time_axis(n_times, workers)
@@ -104,7 +103,7 @@ class TestPartitionRejections:
 
 
 class TestPartitionInvariantGuard:
-    """Section 20 -- ``SolverPartitionError`` is a real, non-vacuous guard."""
+    """``SolverPartitionError`` is a real, non-vacuous guard."""
 
     def test_the_error_is_a_runtime_error_subclass(self) -> None:
         assert issubclass(SolverPartitionError, RuntimeError)

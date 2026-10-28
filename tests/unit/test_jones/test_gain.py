@@ -1,14 +1,12 @@
-"""Tier 7D: the ``G`` term's physics, flags, and effect on the visibilities.
+"""The ``G`` term's physics, flags, and effect on the visibilities.
 
-``Tier7JonesSciencePlan.md`` Section 20.1, with the reference values written out
-in the test bodies from the published closed form rather than read back from the
-production function (Section 29.1).  A cross-check that calls the code under
-test is a tautology, and Section 29.1 says so because that is the single most
-common way a validation suite becomes worthless.
+The reference values are written out in the test bodies from the published
+closed form rather than read back from the production function.  A cross-check
+that calls the code under test is a tautology.
 
-Invariants asserted here: **I2** (declared flags are true, and each declared
-``False`` has a witness), **I3** (a DIE term returns ``(1, 2, 2)``), and **I7**
-(a configured term changes the visibilities).
+Asserted here: declared flags are true and each declared ``False`` has a
+witness, a direction-independent term returns ``(1, 2, 2)``, and a configured
+term changes the visibilities.
 """
 
 from __future__ import annotations
@@ -94,7 +92,7 @@ def _term(
 
 
 # ---------------------------------------------------------------------------
-# The closed form (Section 20.1), evaluated independently
+# The closed form, evaluated independently
 # ---------------------------------------------------------------------------
 
 
@@ -109,7 +107,7 @@ def test_the_matrix_is_the_published_diagonal_form(
     """``G = diag((1 + a) exp(i phi), ...)`` at machine precision.
 
     ``(1 + a) exp(i phi)`` is written out here from Hamaker, Bregman & Sault
-    (1996) via Section 20.1; nothing in this assertion calls the term's own
+    (1996); nothing in this assertion calls the term's own
     arithmetic.
     """
     expected = (1.0 + amplitude) * complex(math.cos(phase), math.sin(phase))
@@ -124,7 +122,7 @@ def test_the_matrix_is_the_published_diagonal_form(
 
 
 def test_a_die_term_returns_one_broadcast_matrix(tmp_path) -> None:
-    """I3: ``(1, 2, 2)``, never ``n_dir`` copies of one constant.
+    """``(1, 2, 2)``, never ``n_dir`` copies of one constant.
 
     Materialising a copy per direction would multiply the chain's memory by the
     direction count for no reason -- and on a HEALPix sky the direction count is
@@ -203,7 +201,7 @@ def test_the_sinusoid_matches_its_closed_form(hours: float) -> None:
 
 
 def test_every_time_model_is_reproducible_from_configuration() -> None:
-    """Section 20.1: none of the three draws a random number.
+    """None of the three draws a random number.
 
     Two independently constructed terms with the same parameters agree bit for
     bit at the same time, which is what "exactly reproducible from
@@ -254,7 +252,7 @@ def test_the_elevation_curve_is_evaluated_at_the_pointing_elevation(
 
 
 # ---------------------------------------------------------------------------
-# I2 -- declared flags are true, and each declared False has a witness
+# Declared flags are true, and each declared False has a witness
 # ---------------------------------------------------------------------------
 
 
@@ -269,7 +267,7 @@ def test_g_is_always_diagonal() -> None:
 
 
 def test_scalarity_is_declared_exactly_when_the_two_feeds_agree() -> None:
-    """Both directions of I2's requirement, so a vacuous ``True`` is impossible."""
+    """Both directions of the flag requirement, so a vacuous ``True`` is impossible."""
     equal_feeds = _term(amplitude=0.2, phase=0.5)
     assert equal_feeds.is_scalar() is True
     block = _evaluate(equal_feeds)
@@ -284,7 +282,7 @@ def test_scalarity_is_declared_exactly_when_the_two_feeds_agree() -> None:
 
 
 def test_unitarity_is_declared_exactly_when_every_gain_has_unit_modulus() -> None:
-    """Section 20.1: ``G`` is **not** unitary unless every ``a`` is zero.
+    """``G`` is **not** unitary unless every ``a`` is zero.
 
     Three ways of breaking it are checked -- an amplitude error, a drifting time
     model, and an elevation gain -- because a term that attenuates cannot
@@ -333,7 +331,7 @@ def test_g_declares_the_dependencies_it_actually_has() -> None:
 
 
 def test_the_term_status_is_implemented() -> None:
-    """Section 31 step 5, and the ``"implemented"`` half of invariant I20."""
+    """The term reports ``term_status == "implemented"``."""
     assert _term(amplitude=0.1).term_status == "implemented"
     assert _term(amplitude=0.1).name == "G"
 
@@ -354,7 +352,7 @@ def test_a_non_finite_gain_cannot_be_constructed() -> None:
 
 
 def test_a_time_model_that_produces_a_non_finite_gain_is_attributed_to_g() -> None:
-    """Section 26: a ``nan`` surfaces at the term, not as a ``nan`` in the cube.
+    """A ``nan`` surfaces at the term, not as a ``nan`` in the cube.
 
     A drift rate large enough to overflow at a distant time is not reachable
     from any sane configuration, which is exactly why the check exists: if it
@@ -379,7 +377,7 @@ def test_an_antenna_row_outside_the_array_is_rejected() -> None:
 
 
 # ---------------------------------------------------------------------------
-# I7 and the Section 20.1 RIME invariants, end to end through the solver
+# A configured term changes the visibilities; end to end through the solver
 # ---------------------------------------------------------------------------
 
 
@@ -407,7 +405,7 @@ def _cube(
 
 
 def test_a_configured_gain_changes_the_visibilities(tmp_path) -> None:
-    """I7, made mechanical: ``Fix.md`` Section 16 rule 5.
+    """A configured term changes the visibilities.
 
     A term that is configured and does not change the output is the defect this
     tier exists to remove, so the threshold is asserted rather than eyeballed.
@@ -424,7 +422,7 @@ def test_a_configured_gain_changes_the_visibilities(tmp_path) -> None:
 def test_a_common_amplitude_error_scales_every_correlation_by_one_plus_a_squared(
     tmp_path,
 ) -> None:
-    """Section 20.1's own invariant, at machine precision.
+    """The closed-form invariant, at machine precision.
 
     ``V_pq = J_p C J_q^H``, so a real scalar gain ``(1 + a)`` on both feeds of
     both antennas takes ``V`` to ``(1 + a)^2 V`` exactly.  This is the sharpest
@@ -441,7 +439,7 @@ def test_a_common_amplitude_error_scales_every_correlation_by_one_plus_a_squared
 
 
 def test_configured_linear_feed_values_select_east_x_and_north_y(tmp_path) -> None:
-    """SCI-006: native feed 0 is east-X and feed 1 is north-Y.
+    """Native feed 0 is east-X and feed 1 is north-Y.
 
     The asymmetric gains are resolved through the public ``jones.G``
     configuration path, then observed through the full ``H ... G ... C``
@@ -495,7 +493,7 @@ def test_configured_linear_feed_values_select_east_x_and_north_y(tmp_path) -> No
 def test_a_common_phase_error_leaves_every_correlation_amplitude_unchanged(
     tmp_path,
 ) -> None:
-    """Section 20.1: a pure phase error changes only phases.
+    """A pure phase error changes only phases.
 
     A *common* phase cancels between ``J_p`` and ``J_q^H`` on every baseline, so
     the visibilities are unchanged outright -- which is also the statement that
@@ -536,7 +534,7 @@ def test_a_per_antenna_phase_error_changes_phase_and_not_amplitude(
 
 
 def test_a_gain_leaves_the_closure_phase_invariant(tmp_path) -> None:
-    """The ``G`` half of invariant I11, which Tier 7H completes with ``M``.
+    """A gain leaves the closure phase invariant; ``M`` is its counterpart.
 
     Antenna-based gains cancel around a closed triangle by construction.  This
     is asserted now rather than deferred because it is the property that

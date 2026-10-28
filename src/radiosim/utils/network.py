@@ -33,7 +33,7 @@ SERVICE_ENDPOINTS: dict[str, tuple[str, int]] = {
 
 # Maps source kind -> the services that kind needs.  A kind can need more than
 # one: ``realistic_foreground`` dispatches to a diffuse model and to a VizieR
-# catalog, so it declares both (``SKY-002``).
+# catalog, so it declares both.
 _SKY_MODEL_SERVICES_CACHE: dict[str, tuple[str, ...]] | None = None
 
 

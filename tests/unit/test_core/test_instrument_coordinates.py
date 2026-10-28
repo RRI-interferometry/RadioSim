@@ -1,4 +1,4 @@
-"""Contract tests for Tier 2D instrument coordinate normalization."""
+"""Contract tests for instrument coordinate normalization."""
 
 from __future__ import annotations
 

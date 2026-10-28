@@ -1,13 +1,10 @@
-"""Tier-2 cross-implementation validation of the RIME against ``pyuvsim``.
+"""Cross-implementation validation of the RIME against ``pyuvsim``.
 
-``Tier7JonesSciencePlan.md`` Section 29 splits cross-validation evidence in two.
-Tier-1 evidence -- comparisons against a closed-form expression written out in
-the test body, or against a library already in the gating environment -- lives
-in the ordinary unit suite and gates every slice.  Tier-2 evidence is a
-comparison against an independent *simulator*, and Section 41's question Q1
-established that the only such simulator resolvable against this repository's
-``pyuvdata ==3.2.1`` pin is ``pyuvsim 1.4.0``, from PyPI, in an optional pixi
-feature.  This module is that comparison.
+Comparisons against a closed-form expression written out in the test body, or
+against a library already in the gating environment, live in the ordinary unit
+suite.  This module is a comparison against an independent *simulator*: the only
+such simulator resolvable against this repository's ``pyuvdata ==3.2.1`` pin is
+``pyuvsim 1.4.0``, from PyPI, in an optional pixi feature.
 
 **It never gates.**  Every test here is marked ``crossval`` *and* ``slow``, so
 ``pixi run test -- -m "not slow"`` -- the standard gate, and the two CI suites
@@ -17,10 +14,8 @@ runs only under::
 
     pixi run --environment crossval -- python -m pytest tests/crossvalidation/ -m crossval
 
-The current measured result on the authoring host is committed as
-``output/crossvalidation/2026-08-08-pyuvsim-1.4.0.json``, which is the evidence
-artifact Section 29 requires; the numbers asserted below are the ones in that
-file.
+Set ``RADIOSIM_CROSSVAL_METRICS=1`` to print the measured metrics of each case
+as one JSON line.
 
 What is compared, and what is not
 =================================
@@ -60,21 +55,18 @@ Two explicit convention mappings, each derived rather than fitted
    The comparison array is coplanar for that reason.
 
 2. **The coherency's Stokes-V sign.**  RadioSim uses
-   ``B = (1/2) [[I+Q, U+iV], [U-iV, I-Q]]`` (``core/polarization.py``, the
-   convention Tier 5C adopted); ``pyradiosky 1.1.0`` uses the mirror image,
+   ``B = (1/2) [[I+Q, U+iV], [U-iV, I-Q]]`` (``core/polarization.py``); ``pyradiosky 1.1.0`` uses the mirror image,
    ``0.5 * [[I+Q, U-iV], [U+iV, I-Q]]``
    (``pyradiosky/utils.py::stokes_to_coherency``).  This flips the sign of
    Stokes ``V`` between the two forward models.
 
-SCI-006 removed the former third compensation: both simulators now report the
-same ``(X=east, Y=north)`` frame, so raw ``Q`` and ``U`` are compared directly.
-Only the independently documented Stokes-V sign mapping remains explicit.
-SCI-007 additionally decomposes the retained fixture by source and time and
-reconciles the raw milli-radian frame residual with the exact pinned
-``pyradiosky`` tangent-basis rotation, without changing RadioSim production
-code.  Section 29.2's forbidden claims stay forbidden: nothing in this module
-licenses the sentence "validated against pyuvsim" without naming exactly which
-quantity, at which tolerance.
+Both simulators report the same ``(X=east, Y=north)`` frame, so raw ``Q`` and
+``U`` are compared directly.  Only the independently documented Stokes-V sign
+mapping remains explicit.  The polarized comparison additionally decomposes the
+fixture by source and time and reconciles the raw milli-radian frame residual
+with the exact pinned ``pyradiosky`` tangent-basis rotation.  Nothing in this
+module licenses the sentence "validated against pyuvsim" without naming exactly
+which quantity, at which tolerance.
 """
 
 from __future__ import annotations
@@ -130,7 +122,7 @@ POLARIZED_DEC_DEG = (-30.72, -26.0, -35.0)
 
 @dataclass(frozen=True)
 class Sci007Comparison:
-    """Structured optional evidence shared by pytest and the artifact generator."""
+    """Structured optional evidence from the polarized comparison."""
 
     result: object
     sky: object
@@ -152,7 +144,7 @@ class Sci007Comparison:
 
 @dataclass(frozen=True)
 class UnpolarizedComparison:
-    """Structured four-source fixed-mount control, separate from SCI-007."""
+    """Structured four-source fixed-mount control, separate from the polarized run."""
 
     result: object
     sky: object
@@ -640,7 +632,7 @@ def _local_stokes(cube: np.ndarray) -> np.ndarray:
 
 
 def _run_sci007_comparison(tmp_path: Path, unit_beamfits: Path) -> Sci007Comparison:
-    """Run the hermetic SCI-007 fixture once and return all evidence axes."""
+    """Run the hermetic polarized fixture once and return all comparison axes."""
     import astropy
     import pyradiosky
     from astropy.utils import iers
@@ -850,14 +842,14 @@ def unit_beamfits(tmp_path_factory) -> Path:
 
 
 def test_installed_pyuvsim_is_the_recorded_reference_version():
-    """The artifact records ``pyuvsim 1.4.0``, never "latest" (Section 41 Q1)."""
+    """The reference is ``pyuvsim 1.4.0``, never "latest"."""
     assert pyuvsim.__version__ == REFERENCE_PYUVSIM_VERSION
 
 
 def test_pyuvsim_east_x_unit_beam_matches_the_sci006_closed_form(unit_beamfits):
     """Independently pin pyuvsim's feed-by-sky binding for east-oriented X.
 
-    This is the WP-4 analytic example, evaluated through pyuvsim's own
+    This is an analytic example, evaluated through pyuvsim's own
     ``Antenna.get_beam_jones`` and pyradiosky's own coherency constructor.  It
     does not compare against RadioSim and therefore cannot inherit RadioSim's
     axis-order assumption.
@@ -917,8 +909,7 @@ def test_unpolarized_point_sources_match_pyuvsim(tmp_path, unit_beamfits):
     matching-output ``H=I2`` alongside ``K`` (fringe), the coordinate chain,
     and flux-to-coherency normalization.  For this unpolarized comparison the
     unitary receptor factor cancels between the two sides of the coherency.
-    Under convention mapping 1 the cubes must agree to round-off; the committed
-    artifact records the measured value.
+    Under convention mapping 1 the cubes must agree to round-off.
     """
     comparison = _run_unpolarized_comparison(tmp_path, unit_beamfits)
     metrics = comparison.metrics
@@ -947,7 +938,7 @@ def test_polarized_sources_with_jones_p_match_pyuvsim_in_common_east_x_frame(
     A full-Stokes sky on an ``alt-az`` array with ``jones.P`` enabled.  Total
     intensity and raw ``Q + iU`` are compared after the named fringe Hermitian
     mapping.  Stokes V uses the one explicit sign conversion derived from the
-    two coherency definitions.  The SCI-007 correction moves each RadioSim
+    two coherency definitions.  The exact correction moves each RadioSim
     source-time contribution through ``exp(-2j * Delta)`` before summation.
     """
     comparison = _run_sci007_comparison(tmp_path, unit_beamfits)
@@ -997,7 +988,7 @@ def test_polarized_sources_with_jones_p_match_pyuvsim_in_common_east_x_frame(
     assert metrics["measured_intensity_relative"] < 1e-8
     assert metrics["measured_circular_relative_after_explicit_v_mapping"] < 1e-8
 
-    # SCI-006: direct Q/U in the shared east-X frame, with no Q compensation.
+    # Direct Q/U in the shared east-X frame, with no Q compensation.
     assert metrics["linear_scale_over_intensity_scale"] > 0.1
     assert np.any(comparison.valid_linear)
     raw_residual = metrics["measured_linear_relative_direct_q_u"]
@@ -1017,26 +1008,7 @@ def test_polarized_sources_with_jones_p_match_pyuvsim_in_common_east_x_frame(
     wrong_sign_residual = metrics["control_relative_with_wrong_exact_sign"]
     assert wrong_sign_residual > raw_residual, wrong_sign_residual
 
-    # The retired pre-SCI-006 Q compensation is now a loud control failure.
+    # The retired Q compensation is now a loud control failure.
     old_q_control = metrics["control_relative_with_retired_q_compensation"]
     assert old_q_control > 0.5
     _emit_metrics("polarized", metrics)
-
-
-def test_the_committed_artifact_describes_this_comparison():
-    """Section 29 requires the Tier-2 comparison to exist as an artifact."""
-    import json
-
-    root = Path(__file__).resolve().parents[2]
-    artifact = root / "output" / "crossvalidation" / "2026-08-08-pyuvsim-1.4.0.json"
-    assert artifact.is_file(), artifact
-    record = json.loads(artifact.read_text(encoding="utf-8"))
-    assert record["reference"]["package"] == "pyuvsim"
-    assert record["reference"]["version"] == REFERENCE_PYUVSIM_VERSION
-    assert record["gating"] is False
-    names = {case["test"] for case in record["cases"]}
-    assert "test_unpolarized_point_sources_match_pyuvsim" in names
-    assert (
-        "test_polarized_sources_with_jones_p_match_pyuvsim_in_common_east_x_frame"
-        in names
-    )

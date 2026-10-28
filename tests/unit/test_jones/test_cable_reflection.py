@@ -1,18 +1,18 @@
-"""Tier 7E: the ``Rc`` term's physics, flags, and effect on the visibilities.
+"""The ``Rc`` term's physics, flags, and effect on the visibilities.
 
-``Tier7JonesSciencePlan.md`` Section 20.6::
+The model is::
 
     Rc_p(nu) = diag( r_p0(nu), r_p1(nu) )
     r_pf(nu) = 1 + A_pf exp( -2 pi i nu tau_cable,pf + i phi_pf )
 
 This is the first-order, single-bounce reflection.  ``A`` is dimensionless with
-``0 < |A| < 1`` enforced (R8), ``tau_cable`` is the round-trip cable delay in
+``0 < |A| < 1`` enforced, ``tau_cable`` is the round-trip cable delay in
 seconds, and ``phi`` is a phase offset in radians.  The exponent's sign is the
-tier-wide convention of Section 20.0, the same one ``Kd`` and the geometric
-phase use.
+convention shared with ``Kd`` and the geometric phase.
 
-Invariants asserted here: **I2**, **I3**, **I4**, **I7**, and Section 20.6's own
-two statements -- ``|r|`` oscillates between ``1 - A`` and ``1 + A`` with
+Asserted here: the declared flags, the batched shape, the phase sign
+convention, that a configured term changes the visibilities, and two
+statements about the model itself -- ``|r|`` oscillates between ``1 - A`` and ``1 + A`` with
 frequency period ``1/tau_cable``, and the delay-domain transform of a corrupted
 spectrum carries a secondary peak at exactly ``tau_cable`` with relative
 amplitude ``A``.  The second is the reason ``Rc`` is a term of its own rather
@@ -99,7 +99,7 @@ def _evaluate(
 
 
 # ---------------------------------------------------------------------------
-# The closed form (Section 20.6), evaluated independently
+# The closed form, evaluated independently
 # ---------------------------------------------------------------------------
 
 
@@ -134,7 +134,7 @@ def test_the_matrix_is_the_published_reflection_form(
 
 
 def test_a_positive_cable_delay_gives_a_negative_phase() -> None:
-    """I4, for the term whose delay hides inside a sum rather than an exponent.
+    """The sign convention, for the term whose delay hides inside a sum rather than an exponent.
 
     ``Rc``'s delay is not the phase of the matrix element -- the leading ``1``
     sees to that -- so the sign convention has to be read off the reflected
@@ -154,7 +154,7 @@ def test_a_positive_cable_delay_gives_a_negative_phase() -> None:
 
 
 def test_the_modulus_oscillates_between_one_minus_a_and_one_plus_a() -> None:
-    """Section 20.6's first invariant, with the period checked too.
+    """The modulus oscillates over the expected range, with the period checked too.
 
     ``|r|`` reaches ``1 + A`` where the reflected component is in phase with the
     direct one and ``1 - A`` where it is opposed, and the two extrema repeat with
@@ -185,7 +185,7 @@ def test_the_modulus_oscillates_between_one_minus_a_and_one_plus_a() -> None:
 
 
 def test_the_delay_domain_transform_peaks_at_the_cable_delay() -> None:
-    """Section 20.6's second invariant, and the reason ``Rc`` is its own term.
+    """The delay-domain peak, and the reason ``Rc`` is its own term.
 
     A spectrum corrupted by a single-bounce reflection is ``1`` plus one complex
     sinusoid in frequency, so its discrete Fourier transform is a peak at zero
@@ -233,7 +233,7 @@ def test_the_delay_domain_transform_peaks_at_the_cable_delay() -> None:
 
 
 def test_a_die_term_returns_one_broadcast_matrix() -> None:
-    """I3: ``(1, 2, 2)``, never ``n_dir`` copies of one constant."""
+    """``(1, 2, 2)``, never ``n_dir`` copies of one constant."""
     term = _term(0.05, 1.0e-7)
 
     assert term.is_direction_dependent is False
@@ -241,12 +241,12 @@ def test_a_die_term_returns_one_broadcast_matrix() -> None:
 
 
 # ---------------------------------------------------------------------------
-# I2 -- declared flags are true, and each declared False has a witness
+# Declared flags are true, and each declared False has a witness
 # ---------------------------------------------------------------------------
 
 
 def test_rc_is_diagonal_and_never_unitary() -> None:
-    """Section 20.6: a reflection changes the modulus, so it is not unitary."""
+    """A reflection changes the modulus, so it is not unitary."""
     term = _term(0.2, 1.0e-7, 0.3)
 
     assert term.is_diagonal() is True
@@ -258,7 +258,7 @@ def test_rc_is_diagonal_and_never_unitary() -> None:
 
 
 def test_scalarity_is_declared_exactly_when_both_feeds_share_a_cable() -> None:
-    """I2 in both directions."""
+    """Both directions of the flag check."""
     shared = _term(0.2, 1.0e-7, 0.3)
     assert shared.is_scalar() is True
     matrix = _evaluate(shared)[0]
@@ -273,8 +273,8 @@ def test_scalarity_is_declared_exactly_when_both_feeds_share_a_cable() -> None:
 def test_rc_declares_frequency_dependence_only_when_a_cable_delay_is_present() -> None:
     """A reflection with zero cable delay is a constant offset, not a ripple.
 
-    Such a configuration is legal -- it is not the identity, so R7 does not
-    reject it -- and it really is frequency-flat, so claiming chromaticity for it
+    Such a configuration is legal -- it is not the identity, so it is not
+    rejected -- and it really is frequency-flat, so claiming chromaticity for it
     would be a false ``True``.
     """
     ripple = _term(0.1, 1.0e-7, 0.0)
@@ -298,10 +298,9 @@ def test_rc_declares_frequency_dependence_only_when_a_cable_delay_is_present() -
 def test_a_zero_amplitude_reflection_is_the_identity_the_schema_forbids() -> None:
     """The flags follow the numbers even where configuration cannot reach.
 
-    R8 forbids ``A = 0`` outright, so this term is unconstructible from a
+    Configuration forbids ``A = 0`` outright, so this term is unconstructible from a
     document.  The flag is still computed from the resolved numbers, because a
-    hard-coded ``False`` would be the vacuous claim invariant I2 exists to
-    prevent.
+    hard-coded ``False`` would be a vacuous claim.
     """
     term = _term(0.0, 1.0e-7, 0.0)
 
@@ -311,7 +310,7 @@ def test_a_zero_amplitude_reflection_is_the_identity_the_schema_forbids() -> Non
 
 
 def test_the_term_status_is_implemented() -> None:
-    """Section 31 step 5, and the ``"implemented"`` half of invariant I20."""
+    """The term reports ``term_status == "implemented"``."""
     assert _term().term_status == "implemented"
     assert _term().name == "Rc"
 
@@ -334,7 +333,7 @@ def test_a_non_finite_parameter_cannot_be_constructed() -> None:
 def test_a_reflection_amplitude_of_one_or_more_cannot_be_constructed() -> None:
     """``|A| < 1``: a reflection cannot return more power than it receives.
 
-    Enforced at the constructor as well as at resolution (R8), because the
+    Enforced at the constructor as well as at resolution, because the
     constructor is reachable from library code that never sees a document.
     """
     for amplitude in (1.0, -1.0, 1.5):
@@ -363,7 +362,7 @@ def test_an_antenna_row_outside_the_array_is_rejected() -> None:
 
 
 # ---------------------------------------------------------------------------
-# I7 and the Section 20.6 RIME invariants, end to end through the solver
+# A configured term changes the visibilities; end to end through the solver
 # ---------------------------------------------------------------------------
 
 
@@ -391,7 +390,7 @@ def _cube(
 
 
 def test_a_configured_reflection_changes_the_visibilities(tmp_path) -> None:
-    """I7, made mechanical: ``Fix.md`` Section 16 rule 5."""
+    """A configured term changes the visibilities."""
     baseline = _cube(tmp_path, None)
     perturbed = _cube(tmp_path, {"Rc": {"amplitude": 0.05, "cable_delay_s": 1.5e-7}})
 
@@ -448,7 +447,7 @@ def test_a_common_reflection_scales_every_correlation_by_the_squared_modulus(
 
 
 def test_a_per_antenna_entry_beats_the_array_wide_default(tmp_path) -> None:
-    """Section 22 rule 5, on the resolved numbers."""
+    """The declared flags, checked on the resolved numbers."""
     resolved = resolve_for(
         tmp_path,
         {

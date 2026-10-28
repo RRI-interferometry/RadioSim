@@ -1,12 +1,11 @@
-"""The reproducible benchmark harness of ``Tier6HybridRuntimePlan.md`` Section 22.
+"""The reproducible benchmark harness.
 
 The harness lives in ``src/`` rather than in the test tree for one reason: it has
-to be trustworthy even when the benchmarks themselves are not running. Section
-22.1 puts it here so the fast suite can unit-test the record schema and the
-timing discipline, while the actual measurements stay behind the
+to be trustworthy even when the benchmarks themselves are not running. Keeping it
+here lets the fast suite unit-test the record schema and the timing discipline, while the actual measurements stay behind the
 ``performance``/``slow`` markers that CI never selects.
 
-Timing discipline (Section 22.2), implemented literally:
+Timing discipline, implemented literally:
 
 - the **first** call of any backend is reported as ``setup_seconds`` and never
   enters the steady-state statistics, because JAX compiles on first call;
@@ -18,7 +17,7 @@ Timing discipline (Section 22.2), implemented literally:
 - steady state is the median of at least five iterations, with the min and max
   recorded, because one sample is not a measurement;
 - every timed call ends with ``backend.synchronize(result)`` before the clock
-  stops. Without it a JAX measurement times dispatch, not work (defect D13);
+  stops. Without it a JAX measurement times dispatch, not work;
 - host transfer is timed around ``backend.to_numpy`` alone, which is the single
   transfer point;
 - peak host memory is a ``tracemalloc`` peak taken in a **separate**, untimed
@@ -40,8 +39,6 @@ import math
 import os
 import platform
 import re
-import secrets
-import stat
 import statistics
 import subprocess
 import sys
@@ -65,7 +62,6 @@ from radiosim.benchmarks.record import (
     PERF001_MEMORY_SCALING_SCHEMA_VERSION,
     PERF001_PROVENANCE_SCHEMA_VERSION,
     PERF001_RETRACING_SCHEMA_VERSION,
-    PERF001_SCHEMA_VERSION,
     PERF001_SOLVER_MEMORY_SCHEMA_VERSION,
     PERF001_TARGET_KERNEL_PAIRS,
     PERF001_WORKLOAD_SCHEMA_VERSION,
@@ -79,14 +75,11 @@ from radiosim.benchmarks.record import (
     MeasurementContext,
     MemoryScalingRecord,
     MemoryScalingRecordV2,
-    Perf001EvidenceDocument,
     Perf001Provenance,
     RetracingRecord,
     RetracingRecordV2,
     SolverMemoryRecord,
     WorkloadBenchmarkRecordV2,
-    parse_perf001_evidence_document,
-    validate_perf001_cpu_evidence_document,
 )
 
 if TYPE_CHECKING:  # pragma: no cover - import cycle guard only
@@ -95,17 +88,12 @@ if TYPE_CHECKING:  # pragma: no cover - import cycle guard only
 
 __all__ = [
     "DEFAULT_STEADY_STATE_ITERATIONS",
-    "PERF001_REFERENCE_SHA256",
-    "PERF001_REFERENCE_SOURCE_SHA",
     "BackendFacts",
     "BenchmarkBackendSelection",
     "Deviation",
     "EnvironmentFacts",
-    "Perf001ReferenceAuthentication",
     "TimingMeasurement",
     "WorkloadShape",
-    "assemble_perf001_cpu_evidence_document",
-    "authenticate_perf001_references",
     "benchmark_filename",
     "benchmark_backend_selection",
     "benchmark_output_directory",
@@ -124,44 +112,20 @@ __all__ = [
     "measure_retracing",
     "perf001_input_identity_sha256",
     "perf001_control_identity_sha256",
-    "perf001_reference_output_directory",
     "time_backend_call",
-    "verify_perf001_provenance_binding",
     "verify_required_benchmark_accelerator",
-    "write_perf001_evidence_document",
-    "write_perf001_cpu_evidence_document",
 ]
 
-#: Section 22.2: "the median of at least 5 iterations".
+#: Steady state is the median of at least 5 iterations.
 DEFAULT_STEADY_STATE_ITERATIONS = 5
 
-#: Section 13.5 tolerance for float64 accumulation.
+#: Backend-parity tolerance for float64 accumulation.
 FLOAT64_RTOL = 1e-12
 FLOAT64_ATOL_SCALE = 1e-12
 
-#: Exact digests of every committed namespaced PERF-001 reference.  The CPU
-#: evidence-successor commit adds its path and digest here in the same commit as
-#: the JSON file.  Keeping the mapping empty before that commit is intentional:
-#: authentication compares it with ``git ls-files`` and therefore still fails
-#: if an unlisted record appears.
-PERF001_REFERENCE_SHA256: dict[str, str] = {
-    "output/benchmarks/reference/perf001/20260813T185841Z-darwin-arm64.json": "deb2e1ea7454a4e5fe3d7e61089251244291c347112dbbb9c407e447a91947f4"
-}
-
-#: Exact generating source SHA for every committed namespaced PERF-001 record.
-#: The direct evidence successor adds this entry beside the byte-digest entry.
-PERF001_REFERENCE_SOURCE_SHA: dict[str, str] = {
-    "output/benchmarks/reference/perf001/20260813T185841Z-darwin-arm64.json": "df0ec7c8a4eac67a2244549993918914a23debfd"
-}
-
-_PERF001_REFERENCE_RELATIVE_DIRECTORY = Path("output/benchmarks/reference/perf001")
 _LOWER_HEX_40 = re.compile(r"[0-9a-f]{40}\Z")
 _LOWER_HEX_64 = re.compile(r"[0-9a-f]{64}\Z")
 _PIXI_ENVIRONMENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\Z")
-_PERF001_REFERENCE_FILENAME = re.compile(
-    r"(?P<stamp>[0-9]{8}T[0-9]{6}Z)-"
-    r"(?P<host>[a-z0-9]+(?:[._-][a-z0-9]+)*)\.json\Z"
-)
 
 _DEFAULT_BENCHMARK_BACKENDS = ("numpy", "jax", "dask")
 _BENCHMARK_BACKEND_REQUESTS = frozenset({"numpy", "jax", "dask", "gpu"})
@@ -280,7 +244,7 @@ elif operation == "simulator_setup_auto":
     compilation_used = bool(backend.supports_compilation)
     detail = "minimal automatic Simulator.setup()"
 else:
-    raise RuntimeError(f"unsupported PERF-001 operation: {operation!r}")
+    raise RuntimeError(f"unsupported benchmark operation: {operation!r}")
 
 duration = time.perf_counter() - started
 try:
@@ -321,7 +285,7 @@ def benchmark_backend_selection(
 ) -> BenchmarkBackendSelection:
     """Parse the two opt-in benchmark environment controls fail-closed.
 
-    With neither variable present, this returns the historical CPU matrix
+    With neither variable present, this returns the default CPU matrix
     ``("numpy", "jax", "dask")`` exactly.  Accelerator readiness uses
     ``RADIOSIM_BENCHMARK_BACKENDS=numpy,gpu`` and
     ``RADIOSIM_REQUIRE_ACCELERATOR=gpu``; NumPy must remain first because it is
@@ -364,7 +328,7 @@ def benchmark_backend_selection(
         )
     if required is not None and required not in _BENCHMARK_ACCELERATORS:
         raise BenchmarkRecordError(
-            "PERF-001 RADIOSIM_REQUIRE_ACCELERATOR currently supports only 'gpu'"
+            "RADIOSIM_REQUIRE_ACCELERATOR currently supports only 'gpu'"
         )
     if required is not None and required not in backends:
         raise BenchmarkRecordError(
@@ -482,7 +446,7 @@ def describe_environment() -> EnvironmentFacts:
 
 
 # =========================================================================
-# PERF-001 source, fixture, and retained-reference identity
+# Source and fixture identity
 # =========================================================================
 
 
@@ -495,7 +459,7 @@ def _canonical_json_bytes(value: object, *, field_name: str) -> bytes:
         if type(item) is float:
             if not math.isfinite(item):
                 raise BenchmarkRecordError(
-                    f"PERF-001 {location} must contain only finite JSON numbers"
+                    f"{location} must contain only finite JSON numbers"
                 )
             return
         if type(item) is dict:
@@ -503,7 +467,7 @@ def _canonical_json_bytes(value: object, *, field_name: str) -> bytes:
             for key, nested in mapping.items():
                 if type(key) is not str or not key:
                     raise BenchmarkRecordError(
-                        f"PERF-001 {location} keys must be non-empty JSON strings"
+                        f"{location} keys must be non-empty JSON strings"
                     )
                 require_json(nested, f"{location}.{key}")
             return
@@ -513,7 +477,7 @@ def _canonical_json_bytes(value: object, *, field_name: str) -> bytes:
                 require_json(nested, f"{location}[{index}]")
             return
         raise BenchmarkRecordError(
-            f"PERF-001 {location} contains non-JSON value {type(item).__name__}"
+            f"{location} contains non-JSON value {type(item).__name__}"
         )
 
     require_json(value, field_name)
@@ -549,11 +513,11 @@ def perf001_input_identity_sha256(
     schema_version = manifest.get("schema_version")
     if type(schema_version) is not str or not schema_version:
         raise BenchmarkRecordError(
-            "PERF-001 fixture_manifest.schema_version must be a non-empty string"
+            "fixture_manifest.schema_version must be a non-empty string"
         )
     if not logical_inputs:
         raise BenchmarkRecordError(
-            "PERF-001 logical_inputs must contain at least one scientific input"
+            "logical_inputs must contain at least one scientific input"
         )
 
     digest = sha256()
@@ -566,28 +530,25 @@ def perf001_input_identity_sha256(
     for index, item in enumerate(logical_inputs):
         if type(item) is not tuple or len(item) != 2:
             raise BenchmarkRecordError(
-                "PERF-001 logical_inputs entries must be exact (name, array) tuples"
+                "logical_inputs entries must be exact (name, array) tuples"
             )
         name, values = item
         if type(name) is not str or not name:
             raise BenchmarkRecordError(
-                f"PERF-001 logical_inputs[{index}] name must be non-empty"
+                f"logical_inputs[{index}] name must be non-empty"
             )
         if name in seen_names:
-            raise BenchmarkRecordError(
-                "PERF-001 logical input names must be unique and ordered"
-            )
+            raise BenchmarkRecordError("logical input names must be unique and ordered")
         seen_names.add(name)
         array = np.asarray(values)
         if array.dtype.hasobject:
             raise BenchmarkRecordError(
-                f"PERF-001 logical input {name!r} has an object dtype with "
+                f"logical input {name!r} has an object dtype with "
                 "non-canonical pointer bytes"
             )
         if array.dtype.fields is not None:
             raise BenchmarkRecordError(
-                f"PERF-001 logical input {name!r} has a structured dtype; "
-                "name fields separately"
+                f"logical input {name!r} has a structured dtype; name fields separately"
             )
         contiguous = np.ascontiguousarray(array)
         metadata = {
@@ -606,7 +567,7 @@ def perf001_input_identity_sha256(
 def perf001_control_identity_sha256(
     control_manifest: Mapping[str, object],
 ) -> str:
-    """Authenticate one P-c control operation without inventing input arrays.
+    """Authenticate one backend-resolution control operation without inventing input arrays.
 
     Control-plane measurements have no logical scientific array.  Their
     identity therefore hashes a versioned canonical manifest and an explicit
@@ -615,34 +576,30 @@ def perf001_control_identity_sha256(
     """
     manifest = dict(control_manifest)
     if manifest.get("schema_version") != _PERF001_CONTROL_SCHEMA:
-        raise BenchmarkRecordError(
-            "PERF-001 control_manifest.schema_version is not canonical"
-        )
+        raise BenchmarkRecordError("control_manifest.schema_version is not canonical")
     operation = manifest.get("operation")
     if type(operation) is not str:
-        raise BenchmarkRecordError(
-            "PERF-001 control_manifest.operation must be a string"
-        )
+        raise BenchmarkRecordError("control_manifest.operation must be a string")
     row_contract = _PERF001_BACKEND_RESOLUTION_ROWS.get(operation)
     if row_contract is None:
         raise BenchmarkRecordError(
-            "PERF-001 control_manifest.operation is not a retained P-c operation"
+            "control_manifest.operation is not a known backend-resolution operation"
         )
     expected_request = row_contract["requested_backend"]
     if manifest.get("requested_backend") != expected_request:
         raise BenchmarkRecordError(
-            "PERF-001 control_manifest.requested_backend is not canonical"
+            "control_manifest.requested_backend is not canonical"
         )
     expected_fields = {"schema_version", "operation", "requested_backend"}
     if operation == "simulator_setup_auto":
         expected_fields.update({"fixture", "configuration", "antenna_layout_sha256"})
         if manifest.get("fixture") != "canonical_minimal_simulator_v1":
             raise BenchmarkRecordError(
-                "PERF-001 simulator control manifest fixture is not canonical"
+                "simulator control manifest fixture is not canonical"
             )
         if type(manifest.get("configuration")) is not dict:
             raise BenchmarkRecordError(
-                "PERF-001 simulator control manifest configuration must be an object"
+                "simulator control manifest configuration must be an object"
             )
         layout_digest = manifest.get("antenna_layout_sha256")
         if (
@@ -650,19 +607,17 @@ def perf001_control_identity_sha256(
             or _LOWER_HEX_64.fullmatch(layout_digest) is None
         ):
             raise BenchmarkRecordError(
-                "PERF-001 simulator control manifest layout digest is not canonical"
+                "simulator control manifest layout digest is not canonical"
             )
     if set(manifest) != expected_fields:
-        raise BenchmarkRecordError(
-            "PERF-001 control manifest has missing or unknown fields"
-        )
+        raise BenchmarkRecordError("control manifest has missing or unknown fields")
 
     def reject_sentinel_keys(value: object, *, location: str) -> None:
         if type(value) is dict:
             for key, item in cast(dict[object, object], value).items():
                 if type(key) is str and "sentinel" in key.lower():
                     raise BenchmarkRecordError(
-                        "PERF-001 control identity must not contain sentinel "
+                        "control identity must not contain sentinel "
                         f"data at {location}.{key}"
                     )
                 reject_sentinel_keys(item, location=f"{location}.{key}")
@@ -715,20 +670,16 @@ def _clean_git_sha(repository_root: Path) -> str:
         ).stdout.strip()
     except (OSError, subprocess.SubprocessError) as error:
         raise BenchmarkRecordError(
-            "PERF-001 provenance requires a readable live Git checkout"
+            "provenance requires a readable live Git checkout"
         ) from error
     if Path(top_level).resolve() != repository_root.resolve():
-        raise BenchmarkRecordError(
-            "PERF-001 repository_root must be the exact Git top level"
-        )
+        raise BenchmarkRecordError("repository_root must be the exact Git top level")
     if _LOWER_HEX_40.fullmatch(git_sha) is None:
         raise BenchmarkRecordError(
-            "PERF-001 provenance requires an exact lowercase 40-hex Git SHA"
+            "provenance requires an exact lowercase 40-hex Git SHA"
         )
     if dirty:
-        raise BenchmarkRecordError(
-            "PERF-001 evidence generation requires a clean working tree"
-        )
+        raise BenchmarkRecordError("evidence generation requires a clean working tree")
     return git_sha
 
 
@@ -758,35 +709,31 @@ def _require_loaded_runtime_binding(
     )
     for label, raw_loaded, expected in loaded_files:
         if not raw_loaded:
-            raise BenchmarkRecordError(
-                f"PERF-001 loaded RadioSim {label} has no source file"
-            )
+            raise BenchmarkRecordError(f"loaded RadioSim {label} has no source file")
         try:
             loaded = Path(raw_loaded).resolve(strict=True)
         except OSError as error:
             raise BenchmarkRecordError(
-                f"PERF-001 loaded RadioSim {label} source is unreadable"
+                f"loaded RadioSim {label} source is unreadable"
             ) from error
         # ``expected`` deliberately remains lexical. If a source path inside
         # the checkout is itself a symlink, ``loaded`` resolves away and fails.
         if loaded != expected or not loaded.is_file():
             raise BenchmarkRecordError(
-                f"PERF-001 loaded RadioSim {label} does not come from repository_root"
+                f"loaded RadioSim {label} does not come from repository_root"
             )
 
     try:
         executable = Path(sys.executable).resolve(strict=True)
     except OSError as error:
-        raise BenchmarkRecordError(
-            "PERF-001 active Python executable is unreadable"
-        ) from error
+        raise BenchmarkRecordError("active Python executable is unreadable") from error
     if (
         not executable.is_file()
         or not os.access(executable, os.X_OK)
         or not executable.is_relative_to(environment_prefix)
     ):
         raise BenchmarkRecordError(
-            "PERF-001 active Python executable is not inside the selected "
+            "active Python executable is not inside the selected "
             "Pixi environment under repository_root"
         )
 
@@ -801,12 +748,11 @@ def _require_pixi_environment(
     actual = os.environ.get("PIXI_ENVIRONMENT_NAME")
     if not actual or _PIXI_ENVIRONMENT_NAME.fullmatch(actual) is None:
         raise BenchmarkRecordError(
-            "PERF-001 evidence generation must run inside a canonical named "
-            "Pixi environment"
+            "evidence generation must run inside a canonical named Pixi environment"
         )
     if expected is not None and actual != expected:
         raise BenchmarkRecordError(
-            f"PERF-001 expected Pixi environment {expected!r}, got {actual!r}"
+            f"expected Pixi environment {expected!r}, got {actual!r}"
         )
     project_root = os.environ.get("PIXI_PROJECT_ROOT")
     if (
@@ -814,25 +760,19 @@ def _require_pixi_environment(
         or Path(project_root).resolve() != repository_root.resolve()
     ):
         raise BenchmarkRecordError(
-            "PERF-001 PIXI_PROJECT_ROOT does not identify repository_root"
+            "PIXI_PROJECT_ROOT does not identify repository_root"
         )
     if not (repository_root / "pixi.toml").is_file():
-        raise BenchmarkRecordError(
-            "PERF-001 repository_root does not contain the Pixi manifest"
-        )
+        raise BenchmarkRecordError("repository_root does not contain the Pixi manifest")
     declared_prefix = os.environ.get("CONDA_PREFIX")
     if not declared_prefix:
-        raise BenchmarkRecordError(
-            "PERF-001 evidence generation requires Pixi's CONDA_PREFIX"
-        )
+        raise BenchmarkRecordError("evidence generation requires Pixi's CONDA_PREFIX")
     expected_prefix = repository_root / ".pixi" / "envs" / actual
     try:
         interpreter_prefix = Path(sys.prefix).resolve(strict=True)
         declared_environment_prefix = Path(declared_prefix).resolve(strict=True)
     except OSError as error:
-        raise BenchmarkRecordError(
-            "PERF-001 active interpreter prefix is unreadable"
-        ) from error
+        raise BenchmarkRecordError("active interpreter prefix is unreadable") from error
     # ``expected_prefix`` remains lexical so a symlinked environment component
     # cannot escape the checkout while still comparing equal after resolution.
     if (
@@ -841,7 +781,7 @@ def _require_pixi_environment(
         or not interpreter_prefix.is_dir()
     ):
         raise BenchmarkRecordError(
-            "PERF-001 active interpreter prefix does not match the declared "
+            "active interpreter prefix does not match the declared "
             f"Pixi environment {actual!r} under repository_root"
         )
     _require_loaded_runtime_binding(
@@ -859,7 +799,7 @@ def describe_perf001_provenance(
     recorded_at: datetime | None = None,
     loaded_source_root: Path | None = None,
 ) -> Perf001Provenance:
-    """Capture strict clean-source provenance for a PERF-001 measurement."""
+    """Capture strict clean-source provenance for a v2 benchmark measurement."""
     from radiosim.__about__ import __version__
 
     root = (repository_root or Path(__file__).resolve().parents[3]).resolve()
@@ -871,10 +811,10 @@ def describe_perf001_provenance(
     )
     lock_path = root / "pixi.lock"
     if not lock_path.is_file():
-        raise BenchmarkRecordError("PERF-001 provenance requires repository pixi.lock")
+        raise BenchmarkRecordError("provenance requires repository pixi.lock")
     moment = recorded_at or datetime.now(UTC)
     if moment.tzinfo is None or moment.utcoffset() is None:
-        raise BenchmarkRecordError("PERF-001 recorded_at must be timezone-aware")
+        raise BenchmarkRecordError("recorded_at must be timezone-aware")
     recorded_at_utc = moment.astimezone(UTC).isoformat(timespec="seconds")
     return Perf001Provenance.create(
         schema_version=PERF001_PROVENANCE_SCHEMA_VERSION,
@@ -894,573 +834,6 @@ def describe_perf001_provenance(
         pixi_environment=environment,
         pixi_lock_sha256=sha256(lock_path.read_bytes()).hexdigest(),
     )
-
-
-def verify_perf001_provenance_binding(
-    provenance: Perf001Provenance,
-    *,
-    repository_root: Path | None = None,
-    loaded_source_root: Path | None = None,
-) -> None:
-    """Fail unless ``provenance`` still names the live clean source and lock."""
-    if type(provenance) is not Perf001Provenance:
-        raise TypeError("provenance must be an exact Perf001Provenance")
-    root = (repository_root or Path(__file__).resolve().parents[3]).resolve()
-    live_git_sha = _clean_git_sha(root)
-    if provenance.git_sha != live_git_sha:
-        raise BenchmarkRecordError(
-            "PERF-001 provenance git_sha does not match live clean HEAD"
-        )
-    live_environment = _require_pixi_environment(
-        root,
-        provenance.pixi_environment,
-        loaded_source_root=loaded_source_root,
-    )
-    if provenance.pixi_environment != live_environment:  # pragma: no cover
-        raise BenchmarkRecordError("PERF-001 Pixi environment binding changed")
-    lock_path = root / "pixi.lock"
-    if not lock_path.is_file():
-        raise BenchmarkRecordError("PERF-001 provenance requires repository pixi.lock")
-    live_lock_digest = sha256(lock_path.read_bytes()).hexdigest()
-    if provenance.pixi_lock_sha256 != live_lock_digest:
-        raise BenchmarkRecordError(
-            "PERF-001 provenance pixi_lock_sha256 does not match live pixi.lock"
-        )
-
-
-def perf001_reference_output_directory(
-    repository_root: Path | None = None,
-) -> Path:
-    """Return the only permitted retained PERF-001 evidence directory."""
-    root = (repository_root or Path(__file__).resolve().parents[3]).resolve()
-    return root / _PERF001_REFERENCE_RELATIVE_DIRECTORY
-
-
-def _open_perf001_reference_directory(
-    repository_root: Path,
-    *,
-    create: bool,
-) -> int:
-    """Open the exact evidence directory without following any component link."""
-    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
-    try:
-        descriptor = os.open(repository_root, flags)
-    except OSError as error:
-        raise BenchmarkRecordError(
-            "PERF-001 repository_root must be a readable non-symlink directory"
-        ) from error
-    try:
-        for component in _PERF001_REFERENCE_RELATIVE_DIRECTORY.parts:
-            if create:
-                try:
-                    os.mkdir(component, mode=0o755, dir_fd=descriptor)
-                except FileExistsError:
-                    pass
-            try:
-                child = os.open(component, flags, dir_fd=descriptor)
-            except OSError as error:
-                raise BenchmarkRecordError(
-                    "PERF-001 evidence destination contains a symlink, is "
-                    f"missing, or is not a directory: {component!r}"
-                ) from error
-            os.close(descriptor)
-            descriptor = child
-        if not stat.S_ISDIR(os.fstat(descriptor).st_mode):  # pragma: no cover
-            raise BenchmarkRecordError(
-                "PERF-001 evidence destination is not a directory"
-            )
-        return descriptor
-    except BaseException:
-        os.close(descriptor)
-        raise
-
-
-def _canonical_perf001_reference_filename(filename: str) -> str:
-    """Return one exact ``<UTC>-<host>.json`` reference filename."""
-    match = _PERF001_REFERENCE_FILENAME.fullmatch(filename)
-    if match is None:
-        raise BenchmarkRecordError(
-            "PERF-001 reference filename must be canonical "
-            "YYYYMMDDTHHMMSSZ-<lowercase-host>.json"
-        )
-    try:
-        _ = datetime.strptime(match.group("stamp"), "%Y%m%dT%H%M%SZ")
-    except ValueError as error:
-        raise BenchmarkRecordError(
-            "PERF-001 reference filename must contain a valid canonical UTC timestamp"
-        ) from error
-    return filename
-
-
-def assemble_perf001_cpu_evidence_document(
-    *,
-    workload_benchmarks: Sequence[WorkloadBenchmarkRecordV2],
-    memory_scaling: Sequence[MemoryScalingRecordV2],
-    solver_memory: Sequence[SolverMemoryRecord],
-    retracing: Sequence[RetracingRecordV2],
-    backend_resolution: Sequence[BackendResolutionRecord],
-) -> Perf001EvidenceDocument:
-    """Assemble and validate the exact retained 45-row clean-CPU profile."""
-    document = Perf001EvidenceDocument.create(
-        schema_version=PERF001_SCHEMA_VERSION,
-        workload_benchmarks=tuple(workload_benchmarks),
-        memory_scaling=tuple(memory_scaling),
-        solver_memory=tuple(solver_memory),
-        retracing=tuple(retracing),
-        backend_resolution=tuple(backend_resolution),
-    )
-    validate_perf001_cpu_evidence_document(document)
-    return document
-
-
-def _perf001_document_provenance(
-    document: Perf001EvidenceDocument,
-) -> Perf001Provenance:
-    all_rows = (
-        document.workload_benchmarks
-        + document.memory_scaling
-        + document.solver_memory
-        + document.retracing
-        + document.backend_resolution
-    )
-    # Strict document validation requires all five collections to be nonempty,
-    # and also proves every row has the same provenance.
-    return all_rows[0].provenance
-
-
-def write_perf001_evidence_document(
-    document: Perf001EvidenceDocument,
-    *,
-    filename: str,
-    repository_root: Path | None = None,
-    directory: Path | None = None,
-    loaded_source_root: Path | None = None,
-) -> Path:
-    """Write one strict PERF-001 document, failing closed on stale source state.
-
-    The destination is fixed to the namespaced retained-reference directory,
-    the filename is derived from the document's UTC timestamp and current host
-    tag, and exclusive creation forbids overwriting evidence.
-    """
-    if type(document) is not Perf001EvidenceDocument:
-        raise TypeError("document must be an exact Perf001EvidenceDocument")
-    if type(filename) is not str or not filename:
-        raise ValueError("filename must be a non-empty string")
-    root = (repository_root or Path(__file__).resolve().parents[3]).resolve()
-    expected_directory = perf001_reference_output_directory(root)
-    destination_directory = (
-        Path(directory) if directory is not None else expected_directory
-    )
-    lexical_destination = Path(os.path.abspath(os.fspath(destination_directory)))
-    if lexical_destination != expected_directory:
-        raise BenchmarkRecordError(
-            f"PERF-001 evidence output directory must be exactly {expected_directory}"
-        )
-    provenance = _perf001_document_provenance(document)
-    if loaded_source_root is None:
-        verify_perf001_provenance_binding(provenance, repository_root=root)
-    else:
-        verify_perf001_provenance_binding(
-            provenance,
-            repository_root=root,
-            loaded_source_root=loaded_source_root,
-        )
-    recorded_at = datetime.fromisoformat(
-        provenance.recorded_at_utc.replace("Z", "+00:00")
-    )
-    expected_filename = benchmark_filename(recorded_at)
-    if filename != expected_filename:
-        raise BenchmarkRecordError(
-            "PERF-001 evidence filename must match its UTC provenance and host: "
-            f"expected {expected_filename!r}"
-        )
-    _ = _canonical_perf001_reference_filename(filename)
-    serialized = (
-        json.dumps(
-            document.to_json_safe(),
-            allow_nan=False,
-            indent=2,
-            sort_keys=False,
-        )
-        + "\n"
-    ).encode("utf-8")
-    destination = expected_directory / filename
-    directory_descriptor = _open_perf001_reference_directory(root, create=True)
-    temporary_name: str | None = None
-    try:
-        for _ in range(100):
-            candidate = f".{filename}.{secrets.token_hex(12)}.tmp"
-            try:
-                temporary_descriptor = os.open(
-                    candidate,
-                    os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
-                    0o600,
-                    dir_fd=directory_descriptor,
-                )
-            except FileExistsError:  # pragma: no cover - random collision
-                continue
-            temporary_name = candidate
-            break
-        else:  # pragma: no cover - cryptographically implausible
-            raise BenchmarkRecordError(
-                "PERF-001 could not allocate an exclusive temporary file"
-            )
-
-        try:
-            stream = os.fdopen(temporary_descriptor, "wb")
-            with stream:
-                _ = stream.write(serialized)
-                stream.flush()
-                os.fsync(stream.fileno())
-        except OSError as error:
-            raise BenchmarkRecordError(
-                f"PERF-001 evidence could not be published atomically: {destination}"
-            ) from error
-
-        try:
-            # A same-directory hard link publishes already-complete bytes in
-            # one atomic namespace operation and cannot clobber an existing
-            # retained artifact.
-            os.link(
-                temporary_name,
-                filename,
-                src_dir_fd=directory_descriptor,
-                dst_dir_fd=directory_descriptor,
-                follow_symlinks=False,
-            )
-        except FileExistsError as error:
-            raise BenchmarkRecordError(
-                f"PERF-001 evidence target already exists: {destination}"
-            ) from error
-        except OSError as error:
-            raise BenchmarkRecordError(
-                f"PERF-001 evidence could not be published atomically: {destination}"
-            ) from error
-
-        # Remove the second temporary name before flushing the directory. The
-        # directory fsync therefore makes both publication and cleanup durable.
-        os.unlink(temporary_name, dir_fd=directory_descriptor)
-        temporary_name = None
-        try:
-            os.fsync(directory_descriptor)
-        except OSError as error:
-            # The final name already refers to a complete file. Retaining it is
-            # safer than an unverifiable rollback after a durability failure;
-            # no-overwrite semantics force a human to inspect before retrying.
-            raise BenchmarkRecordError(
-                "PERF-001 evidence publication reached the complete final "
-                f"target but directory durability failed: {destination}"
-            ) from error
-    except BenchmarkRecordError:
-        raise
-    except OSError as error:
-        raise BenchmarkRecordError(
-            f"PERF-001 evidence could not be published atomically: {destination}"
-        ) from error
-    finally:
-        if temporary_name is not None:
-            try:
-                os.unlink(temporary_name, dir_fd=directory_descriptor)
-            except FileNotFoundError:
-                pass
-        os.close(directory_descriptor)
-    return destination
-
-
-def write_perf001_cpu_evidence_document(
-    document: Perf001EvidenceDocument,
-    *,
-    filename: str,
-    repository_root: Path | None = None,
-    directory: Path | None = None,
-    loaded_source_root: Path | None = None,
-) -> Path:
-    """Validate the exact CPU profile, then publish through the strict writer."""
-    validate_perf001_cpu_evidence_document(document)
-    if loaded_source_root is None:
-        return write_perf001_evidence_document(
-            document,
-            filename=filename,
-            repository_root=repository_root,
-            directory=directory,
-        )
-    return write_perf001_evidence_document(
-        document,
-        filename=filename,
-        repository_root=repository_root,
-        directory=directory,
-        loaded_source_root=loaded_source_root,
-    )
-
-
-@dataclass(frozen=True, slots=True)
-class Perf001ReferenceAuthentication:
-    """One exact tracked PERF-001 path and its authenticated byte digest."""
-
-    relative_path: str
-    path: Path
-    sha256: str
-
-
-def _tracked_perf001_reference_paths(repository_root: Path) -> tuple[str, ...]:
-    """Enumerate namespaced PERF-001 JSON tracked by Git, in exact path order."""
-    try:
-        result = subprocess.run(
-            [
-                "git",
-                "ls-files",
-                "-z",
-                "--",
-                _PERF001_REFERENCE_RELATIVE_DIRECTORY.as_posix(),
-            ],
-            cwd=repository_root,
-            capture_output=True,
-            check=True,
-            timeout=30,
-        )
-    except (OSError, subprocess.SubprocessError) as error:
-        raise BenchmarkRecordError(
-            "PERF-001 reference authentication requires git ls-files"
-        ) from error
-    paths: list[str] = []
-    for raw_path in result.stdout.split(b"\0"):
-        if not raw_path:
-            continue
-        try:
-            relative = raw_path.decode("utf-8")
-        except UnicodeDecodeError as error:
-            raise BenchmarkRecordError(
-                "PERF-001 tracked reference paths must be UTF-8"
-            ) from error
-        path = Path(relative)
-        if (
-            path.parent != _PERF001_REFERENCE_RELATIVE_DIRECTORY
-            or path.suffix != ".json"
-        ):
-            raise BenchmarkRecordError(
-                "PERF-001 tracked references must be direct lowercase-.json "
-                "children of output/benchmarks/reference/perf001: "
-                f"{relative}"
-            )
-        _ = _canonical_perf001_reference_filename(path.name)
-        paths.append(path.as_posix())
-    return tuple(sorted(paths))
-
-
-def authenticate_perf001_references(
-    *,
-    repository_root: Path | None = None,
-    expected_sha256: Mapping[str, str] | None = None,
-    expected_source_sha: Mapping[str, str] | None = None,
-) -> tuple[Perf001ReferenceAuthentication, ...]:
-    """Authenticate every tracked PERF-001 record by exact path and SHA-256.
-
-    The tracked set and expected set must be identical.  This deliberately has
-    no "first JSON" route: adding, removing, renaming, or changing any retained
-    record fails acceptance until its exact digest manifest is updated.
-    """
-    root = (repository_root or Path(__file__).resolve().parents[3]).resolve()
-    expected = dict(
-        PERF001_REFERENCE_SHA256 if expected_sha256 is None else expected_sha256
-    )
-    authenticate_sources = expected_source_sha is not None or expected_sha256 is None
-    expected_sources = dict(
-        PERF001_REFERENCE_SOURCE_SHA
-        if expected_source_sha is None
-        else expected_source_sha
-    )
-    tracked = _tracked_perf001_reference_paths(root)
-    tracked_set = set(tracked)
-    expected_set = set(expected)
-    unlisted = sorted(tracked_set - expected_set)
-    if unlisted:
-        raise BenchmarkRecordError(
-            "PERF-001 reference digest manifest has unlisted tracked file(s): "
-            + ", ".join(unlisted)
-        )
-    untracked = sorted(expected_set - tracked_set)
-    if untracked:
-        raise BenchmarkRecordError(
-            "PERF-001 reference digest manifest names expected but untracked "
-            "file(s): " + ", ".join(untracked)
-        )
-    if authenticate_sources and set(expected_sources) != expected_set:
-        raise BenchmarkRecordError(
-            "PERF-001 source-SHA manifest paths must exactly match the digest "
-            "manifest paths"
-        )
-
-    if not tracked:
-        return ()
-
-    if authenticate_sources:
-        try:
-            evidence_status = subprocess.run(
-                ["git", "status", "--porcelain=v1", "--untracked-files=all"],
-                cwd=root,
-                capture_output=True,
-                check=True,
-                text=True,
-                timeout=30,
-            ).stdout
-        except (OSError, subprocess.SubprocessError) as error:
-            raise BenchmarkRecordError(
-                "PERF-001 evidence authentication requires a readable clean "
-                "evidence checkout"
-            ) from error
-        if evidence_status:
-            raise BenchmarkRecordError(
-                "PERF-001 source-authenticated references require a clean evidence "
-                "checkout"
-            )
-
-    directory_descriptor = _open_perf001_reference_directory(root, create=False)
-    authenticated: list[Perf001ReferenceAuthentication] = []
-    try:
-        for relative in tracked:
-            expected_digest = expected[relative]
-            if _LOWER_HEX_64.fullmatch(expected_digest) is None:
-                raise BenchmarkRecordError(
-                    f"PERF-001 reference {relative} has an invalid expected SHA-256"
-                )
-            path = root / relative
-            try:
-                descriptor = os.open(
-                    path.name,
-                    os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0),
-                    dir_fd=directory_descriptor,
-                )
-            except OSError as error:
-                raise BenchmarkRecordError(
-                    "PERF-001 tracked reference must be a regular non-symlink "
-                    f"file: {relative}"
-                ) from error
-            try:
-                if not stat.S_ISREG(os.fstat(descriptor).st_mode):
-                    raise BenchmarkRecordError(
-                        "PERF-001 tracked reference must be a regular "
-                        f"non-symlink file: {relative}"
-                    )
-                with os.fdopen(descriptor, "rb") as stream:
-                    descriptor = -1
-                    raw = stream.read()
-                    actual_digest = sha256(raw).hexdigest()
-            finally:
-                if descriptor >= 0:
-                    os.close(descriptor)
-            if actual_digest != expected_digest:
-                raise BenchmarkRecordError(
-                    f"PERF-001 reference digest mismatch for {relative}: "
-                    f"expected {expected_digest}, got {actual_digest}"
-                )
-            if authenticate_sources:
-                try:
-                    committed_raw = subprocess.run(
-                        ["git", "show", f"HEAD:{relative}"],
-                        cwd=root,
-                        capture_output=True,
-                        check=True,
-                        timeout=30,
-                    ).stdout
-                except (OSError, subprocess.SubprocessError) as error:
-                    raise BenchmarkRecordError(
-                        f"PERF-001 reference {relative} is not readable from "
-                        "committed HEAD"
-                    ) from error
-                if committed_raw != raw:
-                    raise BenchmarkRecordError(
-                        f"PERF-001 reference {relative} bytes differ from committed "
-                        "HEAD"
-                    )
-                expected_source = expected_sources[relative]
-                if _LOWER_HEX_40.fullmatch(expected_source) is None:
-                    raise BenchmarkRecordError(
-                        f"PERF-001 reference {relative} has an invalid expected "
-                        "generating source SHA"
-                    )
-                document = parse_perf001_evidence_document(raw)
-                cpu_profile = all(
-                    row.accelerator is None and row.device_memory is None
-                    for row in document.workload_benchmarks
-                )
-                accelerator_profile = any(
-                    row.accelerator is not None for row in document.workload_benchmarks
-                ) and all(
-                    (row.accelerator is None) == (row.device_memory is None)
-                    for row in document.workload_benchmarks
-                )
-                if cpu_profile:
-                    validate_perf001_cpu_evidence_document(document)
-                elif not accelerator_profile:
-                    raise BenchmarkRecordError(
-                        f"PERF-001 reference {relative} mixes CPU and accelerator "
-                        "workload profiles"
-                    )
-                source = _perf001_document_provenance(document).git_sha
-                if source != expected_source:
-                    raise BenchmarkRecordError(
-                        f"PERF-001 reference source mismatch for {relative}: "
-                        f"expected {expected_source}, got {source}"
-                    )
-                try:
-                    _ = subprocess.run(
-                        ["git", "cat-file", "-e", f"{source}^{{commit}}"],
-                        cwd=root,
-                        capture_output=True,
-                        check=True,
-                        timeout=30,
-                    )
-                    evidence_parent = subprocess.run(
-                        ["git", "rev-parse", "HEAD^"],
-                        cwd=root,
-                        capture_output=True,
-                        check=True,
-                        text=True,
-                        timeout=30,
-                    ).stdout.strip()
-                except (OSError, subprocess.SubprocessError) as error:
-                    raise BenchmarkRecordError(
-                        f"PERF-001 reference {relative} does not name a valid "
-                        "generating commit and evidence-successor edge"
-                    ) from error
-                if evidence_parent != source:
-                    raise BenchmarkRecordError(
-                        f"PERF-001 reference {relative} generating source is not "
-                        "the direct parent of the evidence commit"
-                    )
-                source_artifact = subprocess.run(
-                    ["git", "cat-file", "-e", f"{source}:{relative}"],
-                    cwd=root,
-                    capture_output=True,
-                    check=False,
-                    timeout=30,
-                )
-                if source_artifact.returncode == 0:
-                    raise BenchmarkRecordError(
-                        f"PERF-001 reference {relative} was already present in "
-                        "its claimed generating source"
-                    )
-                timestamp = Path(relative).name.split("-", 1)[0]
-                recorded = datetime.fromisoformat(
-                    _perf001_document_provenance(document).recorded_at_utc.replace(
-                        "Z", "+00:00"
-                    )
-                )
-                if timestamp != recorded.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ"):
-                    raise BenchmarkRecordError(
-                        f"PERF-001 reference filename timestamp does not match "
-                        f"provenance for {relative}"
-                    )
-            authenticated.append(
-                Perf001ReferenceAuthentication(
-                    relative_path=relative,
-                    path=path,
-                    sha256=actual_digest,
-                )
-            )
-    finally:
-        os.close(directory_descriptor)
-    return tuple(authenticated)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1575,7 +948,7 @@ def time_backend_call(
     backend: ArrayBackend,
     iterations: int = DEFAULT_STEADY_STATE_ITERATIONS,
 ) -> TimingMeasurement:
-    """Measure ``call`` under the Section 22.2 discipline.
+    """Measure ``call`` under the module's timing discipline.
 
     Parameters
     ----------
@@ -1587,7 +960,7 @@ def time_backend_call(
         The backend that produced the result. Used for ``synchronize`` before
         every clock stop and for the single ``to_numpy`` transfer.
     iterations
-        Steady-state sample count. Section 22.2 requires at least five.
+        Steady-state sample count. At least five are required.
 
     Returns
     -------
@@ -1597,7 +970,7 @@ def time_backend_call(
     """
     if iterations < DEFAULT_STEADY_STATE_ITERATIONS:
         raise ValueError(
-            "Section 22.2 requires at least "
+            "the timing discipline requires at least "
             f"{DEFAULT_STEADY_STATE_ITERATIONS} steady-state iterations; "
             f"got {iterations}."
         )
@@ -1667,7 +1040,7 @@ def compare_to_reference(
     rtol: float = FLOAT64_RTOL,
     atol_scale: float = FLOAT64_ATOL_SCALE,
 ) -> Deviation:
-    """Apply the Section 13.5 predicate and report the measured deviation.
+    """Apply the backend-parity predicate and report the measured deviation.
 
     ``|V_candidate - V_reference| <= atol + rtol * |V_reference|`` with
     ``atol = atol_scale * max(1, max|V_reference|)``.
@@ -1709,7 +1082,7 @@ def build_record(
     precision: PrecisionConfig,
     precision_preset: str | None,
 ) -> BenchmarkRecord:
-    """Assemble one complete Section 23 record from measured parts."""
+    """Assemble one complete benchmark record from measured parts."""
     return BenchmarkRecord.create(
         schema_version=BENCHMARK_SCHEMA_VERSION,
         recorded_at_utc=environment.recorded_at_utc,
@@ -1765,13 +1138,13 @@ def build_record(
 
 
 def benchmark_output_directory(repository_root: Path | None = None) -> Path:
-    """Return ``output/benchmarks/`` for this checkout (Section 22.1)."""
+    """Return ``output/benchmarks/`` for this checkout."""
     root = repository_root or Path(__file__).resolve().parents[3]
     return root / "output" / "benchmarks"
 
 
 def benchmark_filename(when: datetime | None = None) -> str:
-    """Return ``<UTC timestamp>-<host tag>.json`` (Section 22.1).
+    """Return ``<UTC timestamp>-<host tag>.json``.
 
     The host tag is the operating system and machine architecture, not the
     machine's name: a committed record should describe the class of host that
@@ -1784,7 +1157,7 @@ def benchmark_filename(when: datetime | None = None) -> str:
 
 
 # =========================================================================
-# PERF-001 P-a/P-b measurement infrastructure
+# Paired (v2) measurement infrastructure
 # =========================================================================
 
 
@@ -1806,12 +1179,12 @@ def _perf001_backend_version(backend: ArrayBackend) -> str:
     }.get(backend.backend_type)
     if distribution is None:
         raise BenchmarkRecordError(
-            f"PERF-001 does not know the distribution for {backend.name!r}"
+            f"does not know the distribution for {backend.name!r}"
         )
     resolved = _installed_distribution_version(distribution)
     if resolved == "not-installed":
         raise BenchmarkRecordError(
-            f"PERF-001 backend {backend.name!r} has no installed distribution metadata"
+            f"backend {backend.name!r} has no installed distribution metadata"
         )
     return resolved
 
@@ -1882,17 +1255,15 @@ def build_perf001_workload_record(
     expected_backend_type = "jax" if requested == "gpu" else requested
     if backend.backend_type != expected_backend_type:
         raise BenchmarkRecordError(
-            f"PERF-001 request {requested!r} does not match executing backend "
+            f"request {requested!r} does not match executing backend "
             f"type {backend.backend_type!r}"
         )
     device_kind = str(backend.device_kind)
     if requested == "gpu" and device_kind != "gpu":
-        raise BenchmarkRecordError(
-            "PERF-001 explicit GPU request did not execute on a GPU"
-        )
+        raise BenchmarkRecordError("explicit GPU request did not execute on a GPU")
     if requested in {"numpy", "jax", "dask"} and device_kind != "cpu":
         raise BenchmarkRecordError(
-            f"PERF-001 CPU request {requested!r} did not execute on a CPU"
+            f"CPU request {requested!r} did not execute on a CPU"
         )
     if type(notes) is not str or not notes:
         raise ValueError("notes must be a non-empty string")
@@ -1905,12 +1276,12 @@ def build_perf001_workload_record(
         or candidate.tobytes(order="C") != reference.tobytes(order="C")
     ):
         raise BenchmarkRecordError(
-            f"PERF-001 {requested} workload {shape.workload!r} must be "
+            f"{requested} workload {shape.workload!r} must be "
             "byte-identical to its NumPy reference"
         )
     if requested in {"jax", "gpu"} and not deviation.within_tolerance:
         raise BenchmarkRecordError(
-            f"PERF-001 {requested} workload {shape.workload!r} failed the "
+            f"{requested} workload {shape.workload!r} failed the "
             "NumPy correctness predicate"
         )
     input_identity = perf001_input_identity_sha256(
@@ -1921,9 +1292,7 @@ def build_perf001_workload_record(
     from radiosim.core.precision import PrecisionConfig
 
     if backend.precision != PrecisionConfig.standard():
-        raise BenchmarkRecordError(
-            "PERF-001 retained workload matrix requires exact standard precision"
-        )
+        raise BenchmarkRecordError("workload matrix requires exact standard precision")
     policy_id = (
         "gpu_workload_matrix_v1" if requested == "gpu" else "cpu_workload_matrix_v1"
     )
@@ -2011,12 +1380,12 @@ def _run_perf001_backend_resolution_probe(
         )
     except (OSError, subprocess.SubprocessError) as error:
         raise BenchmarkRecordError(
-            f"PERF-001 backend-resolution probe failed for {operation!r}"
+            f"backend-resolution probe failed for {operation!r}"
         ) from error
     if completed.returncode != 0:
         detail = completed.stderr.strip() or completed.stdout.strip()
         raise BenchmarkRecordError(
-            f"PERF-001 backend-resolution probe {operation!r} exited "
+            f"backend-resolution probe {operation!r} exited "
             f"{completed.returncode}: {detail}"
         )
     payload_lines = [
@@ -2026,14 +1395,13 @@ def _run_perf001_backend_resolution_probe(
     ]
     if len(payload_lines) != 1:
         raise BenchmarkRecordError(
-            f"PERF-001 backend-resolution probe {operation!r} did not emit "
-            "one canonical result"
+            f"backend-resolution probe {operation!r} did not emit one canonical result"
         )
     try:
         raw_payload: object = json.loads(payload_lines[0])
     except json.JSONDecodeError as error:
         raise BenchmarkRecordError(
-            f"PERF-001 backend-resolution probe {operation!r} emitted invalid JSON"
+            f"backend-resolution probe {operation!r} emitted invalid JSON"
         ) from error
     expected_fields = {
         "duration",
@@ -2051,14 +1419,12 @@ def _run_perf001_backend_resolution_probe(
     }
     if type(raw_payload) is not dict:
         raise BenchmarkRecordError(
-            f"PERF-001 backend-resolution probe {operation!r} emitted an "
-            "incomplete result"
+            f"backend-resolution probe {operation!r} emitted an incomplete result"
         )
     payload = cast(dict[str, object], raw_payload)
     if set(payload) != expected_fields:
         raise BenchmarkRecordError(
-            f"PERF-001 backend-resolution probe {operation!r} emitted an "
-            "incomplete result"
+            f"backend-resolution probe {operation!r} emitted an incomplete result"
         )
     bool_fields = {
         "compilation_used",
@@ -2070,20 +1436,17 @@ def _run_perf001_backend_resolution_probe(
     }
     if any(type(payload[name]) is not bool for name in bool_fields):
         raise BenchmarkRecordError(
-            f"PERF-001 backend-resolution probe {operation!r} emitted a "
-            "non-boolean flag"
+            f"backend-resolution probe {operation!r} emitted a non-boolean flag"
         )
     raw_duration = payload["duration"]
     if type(raw_duration) not in (int, float):
         raise BenchmarkRecordError(
-            f"PERF-001 backend-resolution probe {operation!r} emitted an "
-            "invalid duration"
+            f"backend-resolution probe {operation!r} emitted an invalid duration"
         )
     duration = float(cast(int | float, raw_duration))
     if not math.isfinite(duration) or duration < 0:
         raise BenchmarkRecordError(
-            f"PERF-001 backend-resolution probe {operation!r} emitted an "
-            "invalid duration"
+            f"backend-resolution probe {operation!r} emitted an invalid duration"
         )
     for name in (
         "resolved_backend",
@@ -2094,8 +1457,7 @@ def _run_perf001_backend_resolution_probe(
     ):
         if type(payload[name]) is not str or not payload[name]:
             raise BenchmarkRecordError(
-                f"PERF-001 backend-resolution probe {operation!r} emitted an "
-                f"invalid {name}"
+                f"backend-resolution probe {operation!r} emitted an invalid {name}"
             )
     expected_source_file = source_root / "src/radiosim/__init__.py"
     try:
@@ -2104,12 +1466,12 @@ def _run_perf001_backend_resolution_probe(
         )
     except OSError as error:
         raise BenchmarkRecordError(
-            f"PERF-001 backend-resolution probe {operation!r} loaded an "
+            f"backend-resolution probe {operation!r} loaded an "
             "unreadable RadioSim source"
         ) from error
     if observed_source_file != expected_source_file:
         raise BenchmarkRecordError(
-            f"PERF-001 backend-resolution probe {operation!r} did not load "
+            f"backend-resolution probe {operation!r} did not load "
             "RadioSim from the authenticated source snapshot"
         )
     return _Perf001BackendResolutionProbe(
@@ -2141,41 +1503,43 @@ def measure_perf001_backend_resolution(
     fresh_process_samples: int = 3,
     loaded_source_root: Path | None = None,
 ) -> BackendResolutionRecord:
-    """Measure one required P-c operation in independent fresh processes."""
+    """Measure one required backend-resolution operation in fresh processes."""
     if type(provenance) is not Perf001Provenance:
         raise TypeError("provenance must be an exact Perf001Provenance")
     row_contract = _PERF001_BACKEND_RESOLUTION_ROWS.get(operation)
     if row_contract is None:
-        raise ValueError("operation must identify one required P-c control")
+        raise ValueError(
+            "operation must identify one required backend-resolution control"
+        )
     if type(fresh_process_samples) is not int or fresh_process_samples <= 0:
         raise ValueError("fresh_process_samples must be a positive integer")
     manifest = dict(control_manifest)
     expected_request = row_contract["requested_backend"]
     if manifest.get("schema_version") != _PERF001_CONTROL_SCHEMA:
         raise BenchmarkRecordError(
-            f"PERF-001 control manifest must use {_PERF001_CONTROL_SCHEMA!r}"
+            f"control manifest must use {_PERF001_CONTROL_SCHEMA!r}"
         )
     if manifest.get("operation") != operation:
         raise BenchmarkRecordError(
-            "PERF-001 control manifest operation does not match the measurement"
+            "control manifest operation does not match the measurement"
         )
     if manifest.get("requested_backend") != expected_request:
         raise BenchmarkRecordError(
-            "PERF-001 control manifest requested_backend does not match the measurement"
+            "control manifest requested_backend does not match the measurement"
         )
     _ = perf001_control_identity_sha256(manifest)
     if operation == "simulator_setup_auto" and (
         simulator_configuration is None or simulator_base_dir is None
     ):
         raise BenchmarkRecordError(
-            "PERF-001 simulator_setup_auto requires its runtime configuration "
+            "simulator_setup_auto requires its runtime configuration "
             "and fixture base directory"
         )
     if operation != "simulator_setup_auto" and (
         simulator_configuration is not None or simulator_base_dir is not None
     ):
         raise BenchmarkRecordError(
-            "PERF-001 non-simulator controls do not accept simulator fixtures"
+            "non-simulator controls do not accept simulator fixtures"
         )
     root = (repository_root or Path(__file__).resolve().parents[3]).resolve()
     source_root = (loaded_source_root or root).resolve()
@@ -2186,7 +1550,7 @@ def measure_perf001_backend_resolution(
     if operation == "simulator_setup_auto":
         if configuration != manifest["configuration"]:
             raise BenchmarkRecordError(
-                "PERF-001 simulator runtime configuration differs from its "
+                "simulator runtime configuration differs from its "
                 "authenticated control manifest"
             )
         layout_path = base_dir / "antennas.txt"
@@ -2194,11 +1558,11 @@ def measure_perf001_backend_resolution(
             layout_digest = sha256(layout_path.read_bytes()).hexdigest()
         except OSError as error:
             raise BenchmarkRecordError(
-                "PERF-001 simulator runtime antenna layout is unreadable"
+                "simulator runtime antenna layout is unreadable"
             ) from error
         if layout_digest != manifest["antenna_layout_sha256"]:
             raise BenchmarkRecordError(
-                "PERF-001 simulator runtime antenna layout differs from its "
+                "simulator runtime antenna layout differs from its "
                 "authenticated control manifest"
             )
     observations = tuple(
@@ -2228,7 +1592,7 @@ def measure_perf001_backend_resolution(
     for field_name in stable_fields:
         if any(item[field_name] != first[field_name] for item in observations[1:]):
             raise BenchmarkRecordError(
-                f"PERF-001 backend-resolution field {field_name!r} changed "
+                f"backend-resolution field {field_name!r} changed "
                 "between fresh-process samples"
             )
     durations = tuple(item["duration"] for item in observations)
@@ -2379,34 +1743,32 @@ class _LeafInvocationObserver:
         def observed(*arguments: Any) -> Any:
             if len(arguments) != 6:
                 raise BenchmarkRecordError(
-                    "PERF-001 leaf schedule observation requires six operands"
+                    "leaf schedule observation requires six operands"
                 )
             jones_p, jones_q, coherency, phase, envelope, stokes_i = arguments
             jones_shape = tuple(int(value) for value in np.shape(jones_p))
             if len(jones_shape) != 4 or jones_shape[-2:] != (2, 2):
                 raise BenchmarkRecordError(
-                    "PERF-001 observed jones_p must have shape (B, S, 2, 2)"
+                    "observed jones_p must have shape (B, S, 2, 2)"
                 )
             n_baselines, n_sources = jones_shape[:2]
             if tuple(int(value) for value in np.shape(jones_q)) != jones_shape:
-                raise BenchmarkRecordError(
-                    "PERF-001 observed Jones operand shapes do not match"
-                )
+                raise BenchmarkRecordError("observed Jones operand shapes do not match")
             if tuple(int(value) for value in np.shape(phase)) != (
                 n_baselines,
                 n_sources,
             ):
                 raise BenchmarkRecordError(
-                    "PERF-001 observed phase shape does not match Jones axes"
+                    "observed phase shape does not match Jones axes"
                 )
             envelope_shape = tuple(int(value) for value in np.shape(envelope))
             if envelope_shape not in ((), (n_baselines, n_sources)):
                 raise BenchmarkRecordError(
-                    "PERF-001 observed envelope shape does not match Jones axes"
+                    "observed envelope shape does not match Jones axes"
                 )
             if (coherency is None) is (stokes_i is None):
                 raise BenchmarkRecordError(
-                    "PERF-001 observed leaf requires exactly one source signal"
+                    "observed leaf requires exactly one source signal"
                 )
             signal_shape = tuple(
                 int(value)
@@ -2417,7 +1779,7 @@ class _LeafInvocationObserver:
             )
             if signal_shape != expected_signal_shape:
                 raise BenchmarkRecordError(
-                    "PERF-001 observed source-signal shape does not match Jones axes"
+                    "observed source-signal shape does not match Jones axes"
                 )
             self.calls.append((n_baselines, n_sources))
             return leaf(*arguments)
@@ -2476,13 +1838,13 @@ def _observe_memory_leaf_schedule(
     backend.synchronize(result)
     if not observer.calls:
         raise BenchmarkRecordError(
-            "PERF-001 memory measurement observed no contraction leaf calls"
+            "memory measurement observed no contraction leaf calls"
         )
     chunks = tuple(n_baselines for n_baselines, _ in observer.calls)
     source_counts = tuple(n_sources for _, n_sources in observer.calls)
     if len(set(source_counts)) != 1:
         raise BenchmarkRecordError(
-            "PERF-001 memory measurement observed inconsistent leaf source axes"
+            "memory measurement observed inconsistent leaf source axes"
         )
     pair_counts = tuple(
         n_baselines * n_sources for n_baselines, n_sources in observer.calls
@@ -2501,20 +1863,18 @@ def _require_matched_results(
     candidate_host = np.asarray(backend.to_numpy(candidate))
     if reference_host.dtype != candidate_host.dtype:
         raise BenchmarkRecordError(
-            f"PERF-001 {scope} changed result dtype from "
+            f"{scope} changed result dtype from "
             f"{reference_host.dtype} to {candidate_host.dtype}"
         )
     if backend.supports_compilation:
         deviation = compare_to_reference(reference_host, candidate_host)
         if not deviation.within_tolerance:
-            raise BenchmarkRecordError(
-                f"PERF-001 {scope} exceeds the accepted JAX parity predicate"
-            )
+            raise BenchmarkRecordError(f"{scope} exceeds the JAX parity predicate")
     elif not (
         np.array_equal(reference_host, candidate_host)
         and reference_host.tobytes(order="C") == candidate_host.tobytes(order="C")
     ):
-        raise BenchmarkRecordError(f"PERF-001 {scope} changed NumPy/Dask result bytes")
+        raise BenchmarkRecordError(f"{scope} changed NumPy/Dask result bytes")
 
 
 def measure_perf001_memory_scaling_pair(
@@ -2529,7 +1889,7 @@ def measure_perf001_memory_scaling_pair(
     polarized: bool = True,
     backend_requested: str | None = None,
 ) -> tuple[MemoryScalingRecordV2, MemoryScalingRecordV2]:
-    """Measure matched unbounded and production P-a wrapper-memory rows.
+    """Measure matched unbounded and production chunked wrapper-memory rows.
 
     Inputs are built and transferred before tracing.  The measured scope starts
     at the private scheduling wrapper and therefore includes retained chunk
@@ -2609,13 +1969,11 @@ def measure_perf001_memory_scaling_pair(
         )
         if sum(chunks) != n_baselines:
             raise BenchmarkRecordError(
-                "PERF-001 observed leaf baseline chunks do not sum to the "
-                "logical baseline count"
+                "observed leaf baseline chunks do not sum to the logical baseline count"
             )
         if kernel_n_sources != n_sources:
             raise BenchmarkRecordError(
-                "PERF-001 observed leaf source axis does not match the logical "
-                "source count"
+                "observed leaf source axis does not match the logical source count"
             )
         measured.append(
             (
@@ -2714,7 +2072,7 @@ class _ContractionCompileSpy:
         def observed(*arguments: Any) -> Any:
             if len(arguments) != 6:
                 raise BenchmarkRecordError(
-                    "PERF-001 compile spy requires the complete six-operand leaf"
+                    "compile spy requires the complete six-operand leaf"
                 )
             key_parts: list[tuple[int, ...] | None | str] = []
             for argument in arguments:
@@ -2757,12 +2115,12 @@ class _ContractionCompileSpy:
         for timing in self._ordered:
             if timing.minimum_repeat_call_seconds is None:
                 raise BenchmarkRecordError(
-                    "PERF-001 retracing fixture must repeat every complete leaf "
+                    "retracing fixture must repeat every complete leaf "
                     "signature at least once"
                 )
             if timing.minimum_repeat_call_seconds <= 0.0:
                 raise BenchmarkRecordError(
-                    "PERF-001 repeat-call clock resolution must be positive"
+                    "repeat-call clock resolution must be positive"
                 )
             values = timing.values
             rows.append(
@@ -2954,10 +2312,10 @@ def measure_perf001_synthetic_retracing_pair(
     polarized: bool = True,
     backend_requested: str = "jax",
 ) -> tuple[RetracingRecordV2, RetracingRecordV2]:
-    """Measure matched P-b retracing rows through the real wrapper/leaf seam."""
+    """Measure matched source-bucketing retracing rows through the wrapper/leaf seam."""
     if not backend.supports_compilation or not backend.name.startswith("jax-"):
         raise BenchmarkRecordError(
-            "PERF-001 retracing evidence requires a concrete compiling JAX backend"
+            "retracing evidence requires a concrete compiling JAX backend"
         )
     if type(provenance) is not Perf001Provenance:
         raise TypeError("provenance must be an exact Perf001Provenance")
@@ -3058,7 +2416,7 @@ def _install_solver_contraction(
     def evidence_factory(resolved_backend: ArrayBackend) -> Callable[..., Any]:
         if resolved_backend is not backend:
             raise BenchmarkRecordError(
-                "PERF-001 solver runner changed backend inside the measured scope"
+                "solver runner changed backend inside the measured scope"
             )
         return wrapper
 
@@ -3118,7 +2476,7 @@ def _require_observed_source_counts(
     expected = {count for count in expected_counts if count > 0}
     if observed != expected:
         raise BenchmarkRecordError(
-            f"PERF-001 {scope} observed kernel source counts {sorted(observed)}, "
+            f"{scope} observed kernel source counts {sorted(observed)}, "
             f"expected {sorted(expected)} from the selected bucket policy"
         )
 
@@ -3138,7 +2496,7 @@ def measure_perf001_solver_memory_pair(
     comparison_id: str,
     backend_requested: str = "jax",
 ) -> tuple[SolverMemoryRecord, SolverMemoryRecord]:
-    """Measure matched direct-solver P-b Python-heap peaks.
+    """Measure matched direct-solver source-bucketing Python-heap peaks.
 
     ``run_solver`` must call the private point or HEALPix solver with the policy
     string it receives.  Instrument, beam, sky, and other public fixture objects
@@ -3151,7 +2509,7 @@ def measure_perf001_solver_memory_pair(
     """
     if not backend.supports_compilation or not backend.name.startswith("jax-"):
         raise BenchmarkRecordError(
-            "PERF-001 solver-memory evidence requires a concrete compiling JAX backend"
+            "solver-memory evidence requires a concrete compiling JAX backend"
         )
     if type(provenance) is not Perf001Provenance:
         raise TypeError("provenance must be an exact Perf001Provenance")
@@ -3286,12 +2644,12 @@ def _solver_retracing_row(
             leaf_call_delta = observer.snapshot_call_count() - calls_before
             if logical_count == 0 and leaf_call_delta != 0:
                 raise BenchmarkRecordError(
-                    f"PERF-001 {solver} {state} zero-visible step {step_index} "
+                    f"{solver} {state} zero-visible step {step_index} "
                     f"reached the contraction leaf {leaf_call_delta} time(s)"
                 )
             if logical_count > 0 and leaf_call_delta <= 0:
                 raise BenchmarkRecordError(
-                    f"PERF-001 {solver} {state} visible-source step {step_index} "
+                    f"{solver} {state} visible-source step {step_index} "
                     "did not reach the contraction leaf"
                 )
             if leaf_call_delta_observer is not None:
@@ -3377,7 +2735,7 @@ def measure_perf001_solver_retracing_pair(
     backend_requested: str = "jax",
     _leaf_call_delta_observer: (Callable[[str, int, int, int], None] | None) = None,
 ) -> tuple[RetracingRecordV2, RetracingRecordV2]:
-    """Measure matched P-b retracing through complete private solver calls.
+    """Measure matched source-bucketing retracing through private solver calls.
 
     The caller supplies one complete point or HEALPix private-solver invocation
     per logical step.  The harness supplies only the documented private bucket
@@ -3387,7 +2745,7 @@ def measure_perf001_solver_retracing_pair(
     """
     if not backend.supports_compilation or not backend.name.startswith("jax-"):
         raise BenchmarkRecordError(
-            "PERF-001 solver retracing requires a concrete compiling JAX backend"
+            "solver retracing requires a concrete compiling JAX backend"
         )
     if type(provenance) is not Perf001Provenance:
         raise TypeError("provenance must be an exact Perf001Provenance")
@@ -3440,7 +2798,7 @@ def measure_perf001_solver_retracing_pair(
 
 
 # =========================================================================
-# The two Tier 6H acceptance obligations
+# Retracing and kernel working-set measurements
 # =========================================================================
 
 
@@ -3455,15 +2813,15 @@ def measure_retracing(
 
     Both solvers mask by ``above_horizon`` per time step, so within one run the
     compiled contraction can be handed a different source count at every step.
-    Section 22.2's timing loop repeats an *identical* call and therefore cannot
+    The steady-state timing loop repeats an *identical* call and therefore cannot
     see this. This measurement walks ``source_counts`` in order -- the way a real
     observation walks a time axis whose visible-source count rises and falls --
     and counts how many times the kernel body was actually entered.
 
     What is measured is *cost*, not an internal trace counter: the kernel used is
     the production one from :func:`radiosim.core.contraction.baseline_contraction_for`
-    -- Section 13.6 authorizes exactly one compiled kernel and this harness does
-    not create a second one -- and retracing shows up as the excess of the first
+    -- there is exactly one compiled kernel and this harness does not create a
+    second one -- and retracing shows up as the excess of the first
     call at a given source count over a later call at that same source count.
     On a compiling backend that excess is a recompilation; on a non-compiling one
     it is ordinary cache warming, and the ratio between the two backends is the
@@ -3556,7 +2914,7 @@ def measure_retracing(
         total_seconds=total_seconds,
         retrace_overhead_seconds=retrace_overhead,
         notes=(
-            "Section 13.6 calls the kernel 'shape-stable within a run'. Both "
+            "The compiled kernel is shape-stable only per call. Both "
             "solvers mask sources by above_horizon per time step, so the source "
             "axis can change size step to step. Under a compiling backend each "
             "newly seen source count costs a recompilation before it costs "
@@ -3577,7 +2935,7 @@ def measure_kernel_memory_scaling(
     ``core/contraction.py`` materializes two ``(B, S, 2, 2)`` antenna-Jones
     batches plus a ``(B, S, 2, 2)`` product per ``(time, frequency)`` step, so
     peak memory is ``O(baselines x sources)`` where the per-baseline Python loop
-    it replaced was ``O(sources)``. No Section 13.4 workload and no shipped
+    it replaced was ``O(sources)``. No parity workload and no shipped
     configuration exceeds fifteen baselines, so correctness tests cannot see
     this. The measured slope is what turns the hazard into a bounded, tracked
     fact.
@@ -3589,9 +2947,9 @@ def measure_kernel_memory_scaling(
         _baseline_contraction_for_policy,  # pyright: ignore[reportPrivateUsage]
     )
 
-    # This frozen v1 measurement predates the production chunk policy and its
-    # retained records describe the unbounded leaf.  Keep measuring that exact
-    # historical control; PERF-001 v2 owns the paired production comparison.
+    # This frozen v1 measurement predates the production chunk policy and
+    # describes the unbounded leaf.  Keep measuring that exact control; the v2
+    # memory-scaling pair owns the paired production comparison.
     kernel = _baseline_contraction_for_policy(backend, target_kernel_pairs=None)
     rng = np.random.default_rng(20260731)
     shape = (n_baselines, n_sources, 2, 2)

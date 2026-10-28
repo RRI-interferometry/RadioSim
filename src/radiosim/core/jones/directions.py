@@ -1,8 +1,7 @@
 """The batch of sky directions every Jones term is evaluated over.
 
-``Tier7JonesSciencePlan.md`` Section 13.2 replaces the scalar
-``compute_jones(source_idx: int)`` contract with a direction-batched one, and
-:class:`DirectionBatch` is the batch: one immutable, host-side, ``float64``
+The Jones contract is direction-batched rather than scalar
+(``compute_jones(source_idx: int)``), and :class:`DirectionBatch` is the batch: one immutable, host-side, ``float64``
 description of every direction a solver has resolved for one
 ``(time, frequency)`` step.
 
@@ -35,18 +34,17 @@ model, not the direction batch.
 
 Why the arrays are host arrays
 ------------------------------
-Section 13.3 fixes the host boundary: astropy coordinate work is host-side by
+The host boundary is fixed: astropy coordinate work is host-side by
 design and its outputs cross to the backend exactly once per time step.
 ``DirectionBatch`` sits on the host side of that boundary.  A term that needs a
 device array asks the backend for one; a term that needs a host-side scalar
 quantity -- an elevation for a mapping function, say -- reads it here instead of
-copying back from the device, which is what makes
-``Tier7JonesSciencePlan.md`` Section 17.2's "no host-side branch on a traced
-array" rule satisfiable.
+copying back from the device, which is what makes the
+"no host-side branch on a traced array" rule satisfiable.
 
 Field naming
 ------------
-The plan's sketch names the direction cosines ``l``, ``m``, ``n``.  ``l`` is an
+The direction cosines are conventionally named ``l``, ``m``, ``n``.  ``l`` is an
 ambiguous identifier that the repository's own lint configuration rejects
 (ruff ``E741``), and ``n`` would collide with ``n_dir``, so the fields carry the
 solvers' existing spelling -- ``dir_l``, ``dir_m``, ``dir_n`` -- which is also
@@ -234,9 +232,9 @@ class DirectionBatch:
         """Build a batch from a solver's host-preprocessing outputs.
 
         The direction cosines are passed in rather than recomputed here: each
-        solver owns a named ``_host_direction_cosines`` stage
-        (``Tier6HybridRuntimePlan.md`` Section 13.3) and this constructor must
-        not become a second, silently divergent copy of that trigonometry.
+        solver owns a named ``_host_direction_cosines`` stage and this
+        constructor must not become a second, silently divergent copy of that
+        trigonometry.
 
         The equatorial half *is* computed here, from ``(alt, az)`` with the site
         latitude and the local apparent sidereal time, because there must be

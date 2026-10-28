@@ -1,4 +1,4 @@
-"""PERF-001 P-c backend-resolution acceptance tests."""
+"""Backend-resolution tests."""
 
 from __future__ import annotations
 

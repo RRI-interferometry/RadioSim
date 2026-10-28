@@ -1,23 +1,22 @@
 """The one canonical, frozen Jones-term inventory for a run.
 
-``Tier7JonesSciencePlan.md`` Section 22.  :func:`resolve_jones_terms` runs
+:func:`resolve_jones_terms` runs
 **once**, in ``Simulator.setup()``, before any beam load, any sky load, any
 network access, and any solver work, and it is the only place a configured
 :class:`~radiosim.core.jones.base.JonesTerm` is constructed.  Solvers receive
 :class:`ResolvedJonesTerms` and never see raw configuration, which is what makes
-"where did this gain come from?" a question with exactly one answer
-(``Fix.md`` Section 4.3).
+"where did this gain come from?" a question with exactly one answer.
 
 Precedence
 ----------
 Within a term, an explicit ``per_antenna`` entry beats the array-wide default.
 There is no third source: no environment variable, no CLI flag, and no
-per-antenna file override for a Jones parameter (Section 22 rule 5).
+per-antenna file override for a Jones parameter.
 
 Failure ordering
 ----------------
 The order failures are raised in is part of the contract, because a user fixing
-a configuration must not be sent around a loop (Section 26.1).  This module
+a configuration must not be sent around a loop.  This module
 implements stages 3-6 of that order, in this sequence and across *all* terms at
 each stage before moving to the next:
 
@@ -136,19 +135,17 @@ __all__ = [
 
 JONES_SCHEMA_VERSION = "1.0.0"
 
-#: The canonical chain order, correlator-side first (Section 12.2, 20.12)::
+#: The canonical chain order, correlator-side first::
 #:
 #:     J = H @ G @ B @ Rc @ Kd @ X @ D @ C @ E @ P @ T @ Z
 #:
 #: Every canonical letter is implemented.  The complete order lives in exactly
 #: one place so configuration key order cannot change the matrix product.
 #:
-#: ``P`` sits **sky-side** of ``C`` (Tier 7F, defect D12).  Tier 5 Section 19.1
-#: placed it correlator-side, which is wrong for a circular receptor: the
-#: physical composite is ``M(circular) R(chi_p + alpha_p) = C R(alpha_p)``,
+#: ``P`` sits **sky-side** of ``C``.  Placing it correlator-side would be wrong
+#: for a circular receptor: the physical composite is ``M(circular) R(chi_p + alpha_p) = C R(alpha_p)``,
 #: where ``alpha_p=eta_p psi_p+nasmyth_p el``, so the field rotation must be the
-#: right-hand factor.  SCI-006 makes the native linear matrix ``P`` rather than
-#: ``I2``; neither ``P`` nor the circular ``S`` may be commuted across a general
+#: right-hand factor.  The native linear matrix is ``P`` rather than ``I2``; neither ``P`` nor the circular ``S`` may be commuted across a general
 #: field rotation.
 CANONICAL_CHAIN_ORDER: tuple[str, ...] = (
     "H",
@@ -174,12 +171,11 @@ SOLVER_OWNED_TERMS: tuple[str, ...] = ("H", "C", "E")
 #: recorded.  They are deliberately **not** in :data:`CANONICAL_CHAIN_ORDER`:
 #: neither is a factor of any antenna's Jones matrix, and putting them in a
 #: chain order would be the category error ``JonesBaselineTerm`` exists to
-#: prevent (Section 15).
+#: prevent.
 BASELINE_TERM_ORDER: tuple[str, ...] = ("M", "Q")
 
 #: Term letter -> the ``JonesPrecision`` field that declares its precision.
-#: Extended by Tier 7D so that every term in ``CANONICAL_CHAIN_ORDER`` and both
-#: baseline terms have one, closing defect D15's "eight terms only".
+#: Every term in ``CANONICAL_CHAIN_ORDER`` and both baseline terms has one.
 PRECISION_FIELD_BY_TERM: Mapping[str, str] = MappingProxyType(
     {
         "K": "geometric_phase",
@@ -214,16 +210,15 @@ class ResolvedJonesDtypes:
         Term letter to ``(complex dtype, real dtype)``, resolved from
         ``PrecisionConfig.jones``.  Every letter in
         :data:`CANONICAL_CHAIN_ORDER` plus ``K``, ``M`` and ``Q`` has an entry:
-        before Tier 7D only eight terms had a precision field at all, so ``C``,
-        ``H`` and every extended term silently inherited someone else's
-        (defect D15).
+        every term declares its own precision, so none silently inherits
+        another's.
     accumulation_complex
         The dtype the chain product is actually composed in, and the one handed
         to every term's ``compute_jones_batch``.
 
     Notes
     -----
-    ``by_term`` is a *record*, not yet a dispatch table.  Tier 7B's accepted
+    ``by_term`` is a *record*, not yet a dispatch table.  The
     contract composes the whole chain in one dtype -- the accumulation dtype --
     because a chain whose factors carried different precisions would have to
     pick one at every matrix product anyway, and picking it once is the honest
@@ -256,8 +251,8 @@ class JonesProvenance:
         beam records instead.  In a non-empty record, omitting ``M`` or ``Q``
         would falsely describe a smeared run as unsmeared.
     chain_order
-        The composed **chain** only.  The two tuples were identical until
-        Tier 7H, and they differ exactly by the baseline terms: neither ``M``
+        The composed **chain** only.  The two tuples differ exactly by the
+        baseline terms: neither ``M``
         nor ``Q`` is a factor of any antenna's Jones matrix, so neither has a
         chain position, and recording one would be the category error the
         separate ABC exists to prevent.
@@ -461,7 +456,7 @@ def _compute_jones_sha256(
 ) -> str:
     """Compute SHA-256 over the canonical UTF-8 JSON Jones payload.
 
-    The same canonical-JSON convention Tier 5 uses for ``receptor_sha256``:
+    The same canonical-JSON convention used for ``receptor_sha256``:
     sorted keys, no whitespace, no NaN, UTF-8.  Two runs differing only in a
     Jones parameter produce different digests; two runs with ``jones:`` absent
     never reach a digest at all, because the snapshot is empty and nothing is
@@ -554,7 +549,7 @@ def _validate_antenna_overrides(
 
     ``X`` is the only such term: its parameter is the *relative* phase between
     an antenna's two feeds, so there is one entry per antenna and no feed to
-    key on (Section 20.4).  R4 is raised verbatim; the duplicate message is R5's
+    key on.  R4 is raised verbatim; the duplicate message is R5's
     sentence with the pair reduced to the key that exists, because naming a feed
     the configuration never wrote would be worse than adapting the wording.
     """
@@ -583,14 +578,14 @@ def _reject_unsupported_mounts(
     *,
     parallactic_enabled: bool,
 ) -> None:
-    """Raise R12 and R15 in that order (Section 24, 7F correction).
+    """Raise R12 and R15 in that order.
 
     Two rules, one pass, in canonical antenna order so the first mistake a
     reader sees is the first one in the instrument:
 
     * **R12** -- an antenna's ``mount_type`` is outside the five ``P`` models.
       Rejected whether or not ``jones.P`` is configured, because gating it on
-      the term would mean a ``phased`` mount, which Tier 5 rejected outright,
+      the term would mean a ``phased`` mount, which is outside the supported set,
       became a silent ``fixed`` in every run that did not enable ``P``.  An
       unspecified mount (``None``) is the ``fixed`` case and is never rejected;
       its optional ``P`` contribution is exactly the identity (I1).
@@ -601,8 +596,8 @@ def _reject_unsupported_mounts(
       demanding the term would collide with R7's identity rejection and leave
       such an array with no accepted configuration at all.
 
-    This is the replacement for ``core/receptor.py``'s Tier 5 blanket rejection,
-    and it is a strictly better contract: it names the fix rather than the tier.
+    This replaces a blanket rejection of non-fixed mounts with a contract that
+    names the fix.
     """
     for number in sorted(mount_types):
         mount = mount_types[number]
@@ -663,7 +658,7 @@ def _resolve_gain_term(
     reference_time_mjd: float,
     pointing_elevation_deg: float,
 ) -> GainJones:
-    """Build the ``G`` term from a validated ``jones.G`` block (Section 20.1)."""
+    """Build the ``G`` term from a validated ``jones.G`` block."""
     base = np.empty((len(antenna_numbers), 2), dtype=np.complex128)
     for row, number in enumerate(antenna_numbers):
         for feed in (0, 1):
@@ -756,7 +751,7 @@ def _resolve_bandpass_term(
     overrides: Mapping[tuple[int, int], Any],
     frequencies_hz: np.ndarray,
 ) -> BandpassJones:
-    """Build the ``B`` term from a validated ``jones.B`` block (Section 20.2)."""
+    """Build the ``B`` term from a validated ``jones.B`` block."""
     default_response = _resolve_bandpass_response(
         config.model, frequencies_hz=frequencies_hz
     )
@@ -784,7 +779,7 @@ def _reject_reflection_amplitude(amplitude: float) -> None:
     """Raise R8 for a reflection amplitude outside ``0 < |A| < 1``.
 
     Zero is rejected here rather than left to the identity check, because
-    Section 24 states the physical range as ``0 < |A| < 1``: a reflection of zero
+    the physical range is ``0 < |A| < 1``: a reflection of zero
     amplitude is not a reflection, and a message that says so is more useful
     than the generic identity one.
     """
@@ -802,7 +797,7 @@ def _resolve_cable_reflection_term(
     antenna_numbers: Sequence[int],
     overrides: Mapping[tuple[int, int], Any],
 ) -> CableReflectionJones:
-    """Build the ``Rc`` term from a validated ``jones.Rc`` block (Section 20.6)."""
+    """Build the ``Rc`` term from a validated ``jones.Rc`` block."""
     rows = len(antenna_numbers)
     amplitudes = np.empty((rows, 2), dtype=np.float64)
     delays = np.empty((rows, 2), dtype=np.float64)
@@ -834,7 +829,7 @@ def _resolve_delay_term(
     antenna_numbers: Sequence[int],
     overrides: Mapping[tuple[int, int], Any],
 ) -> DelayJones:
-    """Build the ``Kd`` term from a validated ``jones.Kd`` block (Section 20.5)."""
+    """Build the ``Kd`` term from a validated ``jones.Kd`` block."""
     delays = np.empty((len(antenna_numbers), 2), dtype=np.float64)
     for row, number in enumerate(antenna_numbers):
         for feed in (0, 1):
@@ -850,7 +845,7 @@ def _resolve_crosshand_term(
     antenna_numbers: Sequence[int],
     overrides: Mapping[int, Any],
 ) -> CrosshandJones:
-    """Build the ``X`` term from a validated ``jones.X`` block (Section 20.4)."""
+    """Build the ``X`` term from a validated ``jones.X`` block."""
     rows = len(antenna_numbers)
     phases = np.empty(rows, dtype=np.float64)
     delays = np.empty(rows, dtype=np.float64)
@@ -942,7 +937,7 @@ def _resolve_leakage_term(
     overrides: Mapping[tuple[int, int], Any],
     frequencies_hz: np.ndarray,
 ) -> PolarizationLeakageJones:
-    """Build the ``D`` term from a validated ``jones.D`` block (Section 20.3)."""
+    """Build the ``D`` term from a validated ``jones.D`` block."""
     defaults = tuple(
         _resolve_leakage_coefficient(
             config.d_terms, feed=feed, frequencies_hz=frequencies_hz
@@ -998,7 +993,7 @@ def _resolve_troposphere_term(
     *,
     instrument: ResolvedInstrument,
 ) -> TroposphereJones:
-    """Build the ``T`` term from a validated ``jones.T`` block (Section 20.9).
+    """Build the ``T`` term from a validated ``jones.T`` block.
 
     The zenith hydrostatic delay is per antenna even when it comes from one
     configured pressure, because the Saastamoinen formula reads the antenna's own
@@ -1054,7 +1049,7 @@ def _resolve_ionosphere_term(
     antenna_numbers: Sequence[int],
     overrides: Mapping[int, Any],
 ) -> IonosphereJones:
-    """Build the ``Z`` term from a validated ``jones.Z`` block (Section 20.8)."""
+    """Build the ``Z`` term from a validated ``jones.Z`` block."""
     tec_config = config.tec
     tec_model = ResolvedTecModel(
         vertical_tec_tecu=float(tec_config.vertical_tec_tecu),
@@ -1135,7 +1130,7 @@ def _reject_complex_autocorrelation_error(
     there describes no instrument, and RadioSim's own Measurement Set and UVFITS
     writers reject the resulting cube as unrepresentable -- which would make this
     a failure at *save* time, after the whole simulation had run, rather than
-    before the first side effect (Section 26.1).  The cross-hand entries of an
+    before the first side effect.  The cross-hand entries of an
     autocorrelation are unconstrained, because ``<E_x E_y^*>`` of one antenna is
     genuinely complex.
     """
@@ -1234,8 +1229,7 @@ def _resolve_smearing_term(
 
     Neither grid comes from the ``jones.Q`` block, which carries two booleans and
     nothing else: a smearing bandwidth or integration time that could disagree
-    with the ones the run publishes in its own result would be a fabrication
-    (Section 20.11, Section 41 Q6).
+    with the ones the run publishes in its own result would be a fabrication.
     """
     return SmearingFactorJones(
         bandwidth_smearing=bool(config.bandwidth_smearing),
@@ -1287,7 +1281,7 @@ def resolve_jones_terms(
     config
         The strict ``jones:`` input section, or ``None`` when the document has
         none.  ``None`` returns :data:`EMPTY_JONES_TERMS` without adding an
-        optional Jones factor or snapshot (invariant I1).
+        optional Jones factor or snapshot.
     instrument
         The already-resolved canonical instrument.  Supplies the antenna numbers
         every ``per_antenna`` entry is validated against, the antenna *order*
@@ -1298,9 +1292,8 @@ def resolve_jones_terms(
     channel_widths_hz
         The declared width of each of those channels, one per centre.  Required
         rather than derived: an explicit nonuniform frequency array carries its
-        own widths (Tier 1G), the result cube reports them, and ``Q`` must smear
-        by the same numbers rather than by a spacing it invented
-        (``Tier7JonesSciencePlan.md`` Section 41, Q6).
+        own widths, the result cube reports them, and ``Q`` must smear
+        by the same numbers rather than by a spacing it invented.
     time_grid
         The resolved observation time grid.  Its first sample is ``t0`` for
         every gain time model, and its per-sample integration time is ``dt`` for
@@ -1329,7 +1322,7 @@ def resolve_jones_terms(
     InvalidJonesConfigError
         R2, R5, R6, R8, R9, R10, R11, R16, R17, or a derived default that cannot
         be computed.  **Not** R13: its condition is about directions, so ``T`` and
-        ``Z`` raise it themselves at evaluation (Section 24's 7G correction).
+        ``Z`` raise it themselves at evaluation.
     JonesAssignmentError
         R4: a ``per_antenna`` entry names an antenna the instrument does not
         have; R14: a ``per_baseline`` entry names a baseline the selection does
@@ -1362,11 +1355,9 @@ def resolve_jones_terms(
     )
 
     if config is None:
-        # R12 and R15 run even here.  Tier 5's blanket mount rejection ran on
-        # *every* document, and moving the rule into this function must not turn
-        # it into one that applies only to documents which happen to configure
-        # something.  With a section present the same check runs at stage 5,
-        # where Section 26.1 puts it.
+        # R12 and R15 run even here: the mount rejection applies to *every*
+        # document, not only to documents which happen to configure something.
+        # With a section present the same check runs at stage 5.
         _reject_unsupported_mounts(mount_types, parallactic_enabled=False)
         return EMPTY_JONES_TERMS
     if type(time_grid) is not _ObservationTimeGrid:
@@ -1586,7 +1577,7 @@ def resolve_jones_terms(
 
     # Stage 6 -- the identity check, last, because it needs resolved values.
     if "P" in configured and not parallactic_enabled:
-        # ``enabled: false`` is a disabled term, and Section 21 has no such
+        # ``enabled: false`` is a disabled term, and the schema has no such
         # thing: the fix is to remove the block, which is exactly what R7 says.
         # Raised here rather than at the schema so the reader gets that sentence
         # instead of a type error.
@@ -1616,8 +1607,8 @@ def resolve_jones_terms(
         if letter in built or letter in SOLVER_OWNED_TERMS
     )
     # What was applied is the chain plus the Hadamard terms; what has a chain
-    # position is the chain alone.  The two tuples were identical until Tier 7H
-    # and now differ exactly by ``M`` and ``Q`` (Section 22).
+    # position is the chain alone.  The two tuples differ exactly
+    # by ``M`` and ``Q``.
     enabled_terms = chain_order + tuple(
         letter for letter in BASELINE_TERM_ORDER if letter in built_baseline
     )

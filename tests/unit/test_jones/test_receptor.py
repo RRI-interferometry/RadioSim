@@ -1,9 +1,8 @@
-"""Tier 5C receptor-configuration Jones (term ``C``) mathematics.
+"""Receptor-configuration Jones (term ``C``) mathematics.
 
-Oracles began from ``Tier5ReceptorFeedPlan.md`` Sections 18.1, 18.2, 18.4,
-18.5, and 18.6 and include the later SCI-006 east-X correction. Invariants
-cover the zero-rotation linear permutation, the analytic circular transform,
-S4, S5, S6, S7, and S8.
+The oracles include the east-X linear permutation.  Covered: the zero-rotation
+linear permutation, the analytic circular transform, the circular correlation
+oracles, and unitarity of ``C``.
 """
 
 from __future__ import annotations
@@ -49,7 +48,7 @@ ROTATIONS_DEG = (0.0, 30.0, 45.0, 90.0, -15.0)
 
 
 def plan_rotation(chi_rad: float) -> np.ndarray:
-    """Return the Section 18.1 rotation ``R(chi)``, written out from the plan."""
+    """Return the rotation ``R(chi)``, written out independently."""
     return np.array(
         [
             [math.cos(chi_rad), math.sin(chi_rad)],
@@ -60,13 +59,13 @@ def plan_rotation(chi_rad: float) -> np.ndarray:
 
 
 def plan_receptor_matrix(basis: str, chi_rad: float) -> np.ndarray:
-    """Return the SCI-006-amended Section 18.2 matrix ``C=M R(chi)``."""
+    """Return the matrix ``C=M R(chi)`` with the east-X linear permutation."""
     leading = PLAN_P_MATRIX if basis == "linear" else PLAN_S_MATRIX
     return leading @ plan_rotation(chi_rad)
 
 
 # ---------------------------------------------------------------------------
-# Fixtures built directly from the Tier 5B resolved models
+# Fixtures built directly from the resolved models
 # ---------------------------------------------------------------------------
 
 
@@ -152,8 +151,8 @@ def compute(term: JonesTerm, antenna_idx: int) -> np.ndarray:
     """Evaluate one direction-independent term on the numpy backend.
 
     Returns the ``(2, 2)`` matrix.  The direction-batched contract returns the
-    mandated ``(1, 2, 2)`` broadcast form for a direction-independent term
-    (invariant I3), which is asserted here once so that every caller can stay
+    mandated ``(1, 2, 2)`` broadcast form for a direction-independent term,
+    which is asserted here once so that every caller can stay
     written in terms of the matrix itself.
     """
     batch = term.compute_jones_batch(
@@ -177,7 +176,7 @@ def compute(term: JonesTerm, antenna_idx: int) -> np.ndarray:
 
 
 def test_default_linear_receptors_yield_the_exact_east_x_permutation() -> None:
-    """SCI-006: unrotated linear ``C`` maps sky ``(North, East)`` to ``(X, Y)``."""
+    """Unrotated linear ``C`` maps sky ``(North, East)`` to ``(X, Y)``."""
     receptors = make_receptor_set((("linear", 0.0),) * 3, "linear_xy")
     term = ReceptorConfigJones(receptors=receptors, instrument=make_instrument_view(3))
 
@@ -219,7 +218,7 @@ def test_diagonal_hint_describes_the_actual_receptor_matrices(
     specification,
     expected_diagonal: bool,
 ) -> None:
-    """SCI-006: the fixed east-X permutation is not diagonal or scalar."""
+    """The fixed east-X permutation is not diagonal or scalar."""
     output_basis = "linear_xy" if specification[0][0] == "linear" else "circular_rl"
     receptors = make_receptor_set(specification, output_basis)
     term = ReceptorConfigJones(
@@ -276,7 +275,7 @@ def test_the_basis_matrix_matches_section_18_1_elementwise() -> None:
 @pytest.mark.parametrize("basis", ("linear", "circular"))
 @pytest.mark.parametrize("rotation_deg", ROTATIONS_DEG)
 def test_receptor_matrix_equals_m_times_r(basis: str, rotation_deg: float) -> None:
-    """SCI-006-amended Section 18.2: ``C_p=M(basis)R(chi_p)``."""
+    """``C_p=M(basis)R(chi_p)``."""
     output_basis = "linear_xy" if basis == "linear" else "circular_rl"
     receptors = make_receptor_set(((basis, rotation_deg),), output_basis)
     term = ReceptorConfigJones(receptors=receptors, instrument=make_instrument_view(1))
@@ -310,7 +309,7 @@ def test_per_antenna_matrices_track_a_heterogeneous_array() -> None:
 
 
 def test_matrices_are_unitary_for_every_accepted_combination() -> None:
-    """S6 for the C factor alone: C^H C == C C^H == I2."""
+    """Unitarity for the C factor alone: C^H C == C C^H == I2."""
     for basis in ("linear", "circular"):
         for rotation_deg in ROTATIONS_DEG:
             output_basis = "linear_xy" if basis == "linear" else "circular_rl"
@@ -329,7 +328,7 @@ def test_matrices_are_unitary_for_every_accepted_combination() -> None:
 
 
 # ---------------------------------------------------------------------------
-# SCI-006 east-X linear and Section 18.4 circular correlation oracles
+# East-X linear and circular correlation oracles
 # ---------------------------------------------------------------------------
 
 
@@ -362,7 +361,7 @@ def test_linear_output_reproduces_the_sci006_east_x_table(stokes) -> None:
 
 @pytest.mark.parametrize("stokes", REFERENCE_STOKES)
 def test_circular_output_reproduces_the_section_18_4_circular_table(stokes) -> None:
-    """S4 through the production term: RR=(I+V)/2, RL=(Q+iU)/2, LR, LL."""
+    """Circular correlations through the production term: RR=(I+V)/2, RL=(Q+iU)/2, LR, LL."""
     stokes_i, stokes_q, stokes_u, stokes_v = stokes
     receptors = make_receptor_set((("circular", 0.0), ("circular", 0.0)), "circular_rl")
     term = ReceptorConfigJones(receptors=receptors, instrument=make_instrument_view(2))
@@ -401,7 +400,7 @@ def test_unpolarized_energy_conservation_through_the_term(
     basis: str,
     rotation_deg: float,
 ) -> None:
-    """S5 through the production term, in both bases and every rotation."""
+    """Unpolarized energy is conserved in both bases and every rotation."""
     stokes_i = 9.0
     output_basis = "linear_xy" if basis == "linear" else "circular_rl"
     receptors = make_receptor_set(
@@ -424,7 +423,7 @@ def test_unpolarized_energy_conservation_through_the_term(
 def test_linear_rotation_rotates_q_and_u_by_twice_chi_through_the_term(
     rotation_deg: float,
 ) -> None:
-    """S7 through the production term."""
+    """A linear rotation by chi rotates Q and U by 2 chi."""
     from radiosim.core.polarization import coherency_to_stokes
 
     stokes_i, stokes_q, stokes_u, stokes_v = 7.5, -1.25, 3.0, -2.0
@@ -456,7 +455,7 @@ def test_linear_rotation_rotates_q_and_u_by_twice_chi_through_the_term(
 def test_circular_rotation_phases_only_the_cross_hands_through_the_term(
     rotation_deg: float,
 ) -> None:
-    """S8 through the production term."""
+    """A circular rotation phases only the cross-hands."""
     stokes = (7.5, -1.25, 3.0, -2.0)
     coherency = np.asarray(stokes_to_coherency(*stokes))
     view = make_instrument_view(2)
@@ -493,12 +492,12 @@ def test_circular_rotation_phases_only_the_cross_hands_through_the_term(
 
 
 # ---------------------------------------------------------------------------
-# Constructor and error contract (Sections 24 and 25.1)
+# Constructor and error contract
 # ---------------------------------------------------------------------------
 
 
 def test_the_permissive_stub_constructor_is_removed() -> None:
-    """Section 24: feed_type= must raise a TypeError naming the replacement."""
+    """Feed_type= must raise a TypeError naming the replacement."""
     receptors = make_receptor_set((("linear", 0.0),), "linear_xy")
     view = make_instrument_view(1)
 
@@ -530,7 +529,7 @@ def test_construction_rejects_wrong_argument_types() -> None:
 
 
 def test_an_antenna_absent_from_the_receptor_set_is_a_typed_failure() -> None:
-    """Section 25.1: a missing assignment raises ReceptorAssignmentError."""
+    """A missing assignment raises ReceptorAssignmentError."""
     receptors = make_receptor_set((("linear", 0.0),), "linear_xy")
 
     with pytest.raises(ReceptorAssignmentError) as excinfo:
@@ -549,7 +548,7 @@ def test_an_out_of_range_antenna_row_is_rejected() -> None:
 
 
 def test_an_unsupported_basis_reaching_the_matrix_builder_is_a_typed_failure() -> None:
-    """Section 25.1: an unimplemented basis raises UnsupportedReceptorBasisError."""
+    """An unimplemented basis raises UnsupportedReceptorBasisError."""
     for basis in ("elliptical", "stokes", "LINEAR", ""):
         with pytest.raises(UnsupportedReceptorBasisError) as excinfo:
             receptor_matrix(basis, 0.0)

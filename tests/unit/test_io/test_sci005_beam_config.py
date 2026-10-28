@@ -1,19 +1,16 @@
-"""Strict parse and typed rejection for the SCI-005 Stage-1 beam surface.
+"""Strict parse and typed rejection for the aperture-physics beam surface.
 
-``docs/development/sci005_beam_physics_plan.md`` Section 3 defines one new
-array-wide ``beams.aperture_physics`` block (normalization literal, central
-blockage, support struts, real unit-RMS Zernike ``(n, m)`` modes) and one new
-nested ``beams.surface_error.*.error_beam_diagnostic`` declaration. This module
-is the red slice for that configuration surface.
+The surface is one array-wide ``beams.aperture_physics`` block (normalization
+literal, central blockage, support struts, real unit-RMS Zernike ``(n, m)``
+modes) and one nested ``beams.surface_error.*.error_beam_diagnostic``
+declaration.
 
-**Error taxonomy.** Section 2 is normative and Section 3.5's first mechanic
-states the Stage-1 consequence directly: "authored-kind failures surface as
-``ConfigSchemaError`` carrying Pydantic's own issue codes, while value-domain,
-identity, duplicate, and document-level cross-field failures surface as
-``ConfigSemanticError`` carrying the frozen ``beam.aperture_physics.*`` and
-``beam.ruze_power_diagnostic.*`` codes; the instrument-stage support-leg
-geometry rejection uses the typed error named in Section 3.2 and carries no
-``ConfigIssue`` code." Concretely:
+**Error taxonomy.** Authored-kind failures surface as ``ConfigSchemaError``
+carrying Pydantic's own issue codes, while value-domain, identity, duplicate,
+and document-level cross-field failures surface as ``ConfigSemanticError``
+carrying the ``beam.aperture_physics.*`` and ``beam.ruze_power_diagnostic.*``
+codes; the instrument-stage support-leg geometry rejection uses its own typed
+error and carries no ``ConfigIssue`` code. Concretely:
 
 * whether a value can be *read* as the declared kind of thing -- unknown field,
   missing key, wrong literal, wrong container shape, a boolean where an exact
@@ -22,25 +19,22 @@ geometry rejection uses the typed error named in Section 3.2 and carries no
   stable code;
 * whether an authored value is *inside its physical domain*, whether two
   authored records collide, and whether an explicitly present block resolves to
-  a real effect are semantic failures (Section 2: "Every explicitly present
-  block must resolve to a real effect. Exact identity blocks are rejected, not
-  accepted and discarded."; Section 3.5: "a blockage ratio, support width, or
-  resolved support geometry is outside its physical domain");
+  a real effect are semantic failures (every explicitly present block must
+  resolve to a real effect; exact identity blocks are rejected, not accepted
+  and discarded);
 * an excluded pupil profile, an excluded beam family, and an extended-precision
   diagnostic are unsupported-feature failures; and
-* exactly one Stage-1 rejection is *not* a configuration issue at all -- the
-  leg-wider-than-resolved-diameter geometry check, which Section 3.2 assigns to
+* exactly one rejection is *not* a configuration issue at all -- the
+  leg-wider-than-resolved-diameter geometry check, which belongs to
   beam-assignment resolution because per-antenna diameters exist only after
   instrument resolution. Its section is at the end of this module.
 
-Section 3 freezes five issue codes and three exact messages; those literals are
-reproduced verbatim below. Section 3.5 freezes the two *namespaces* the
-remaining semantic codes live in; the suffixes in :data:`SEMANTIC_CODES` are the
-stable identifiers this red slice binds for the rejection families Section 3.5
-enumerates but does not individually name.
+Five issue codes and three exact messages are frozen; those literals are
+reproduced verbatim below. The suffixes in :data:`SEMANTIC_CODES` are the
+stable identifiers bound for the remaining rejection families.
 
 Every rejection asserts the concrete exception type together with the issue
-path and code, never a message substring alone (Section 2).
+path and code, never a message substring alone.
 """
 
 from __future__ import annotations
@@ -61,7 +55,7 @@ from radiosim.io.config_resolution import (
 )
 from tests.fixtures.configs import valid_config_mapping
 
-# --- Section 3 frozen literals ------------------------------------------------
+# --- frozen literals ------------------------------------------------
 
 APERTURE_NORMALIZATION = "unmodified_ideal_aperture_v1"
 ZERNIKE_CONVENTION = "radiosim.real_unit_rms_disk_surface_height.v1"
@@ -70,20 +64,20 @@ DIAGNOSTIC_KIND = "gaussian_covariance_power"
 APERTURE_PATH = "beams.aperture_physics"
 DEFAULT_DIAGNOSTIC_PATH = "beams.surface_error.default.error_beam_diagnostic"
 
-#: Section 3.1's five frozen issue codes.
+#: The five frozen issue codes.
 UNSUPPORTED_PUPIL_APERTURE = "beam.aperture_physics.unsupported_pupil_profile"
 UNSUPPORTED_FAMILY_APERTURE = "beam.aperture_physics.unsupported_beam_family"
 UNSUPPORTED_PUPIL_DIAGNOSTIC = "beam.ruze_power_diagnostic.unsupported_pupil_profile"
 UNSUPPORTED_FAMILY_DIAGNOSTIC = "beam.ruze_power_diagnostic.unsupported_beam_family"
 UNSUPPORTED_PRECISION_DIAGNOSTIC = "beam.ruze_power_diagnostic.unsupported_precision"
 
-#: Section 3.1's exact unsupported-precision message.
+#: The exact unsupported-precision message.
 UNSUPPORTED_PRECISION_MESSAGE = (
     "Ruze power diagnostics support only float32/complex64 and "
     "float64/complex128 beam precision."
 )
 
-#: The stable semantic codes this red slice binds for Section 3.5's families.
+#: The stable semantic codes bound for the remaining rejection families.
 SEMANTIC_CODES: dict[str, str] = {
     "identity_block": "beam.aperture_physics.identity_block",
     "zernike_identity": "beam.aperture_physics.zernike_identity",
@@ -106,16 +100,16 @@ def _unsupported_profile_message(
     model_kind: str,
     taper_kind: str | None,
 ) -> str:
-    """Section 3.1's exact unsupported-profile message template."""
+    """The exact unsupported-profile message template."""
     return (
-        f"Stage-1 {feature} requires a canonical circular pupil; resolved model "
+        f"The {feature} requires a canonical circular pupil; resolved model "
         f"{model_kind!r} with taper {taper_kind!r} has no supported v1 profile."
     )
 
 
 def _unsupported_family_message(feature: str, model_kind: str) -> str:
-    """Section 3.1's exact unsupported-family message template."""
-    return f"Stage-1 {feature} does not support resolved beam family {model_kind!r}."
+    """The exact unsupported-family message template."""
+    return f"The {feature} does not support resolved beam family {model_kind!r}."
 
 
 APERTURE_FEATURE = "aperture physics"
@@ -212,7 +206,7 @@ def _rows(error: Any) -> list[tuple[str, str]]:
 def test_aperture_physics_resolves_blockage_support_legs_and_zernike_modes(
     tmp_path: Path,
 ) -> None:
-    """Section 3.1--3.3: one parent, both children, and a stable ``(n, m)`` sort."""
+    """One parent, both children, and a stable ``(n, m)`` sort."""
     bundle = _resolve(
         tmp_path,
         _analytic_beams(
@@ -244,8 +238,8 @@ def test_aperture_physics_resolves_blockage_support_legs_and_zernike_modes(
     ] == [(90.0, 0.25), (0.0, 0.3)]
     assert aperture.zernike_surface.convention == ZERNIKE_CONVENTION
     assert type(aperture.zernike_surface.modes) is tuple
-    # Section 3.3: "Resolution sorts modes by ``(n, m)`` for a stable fingerprint
-    # without changing the exact mathematical sum."  A zero coefficient beside a
+    # Resolution sorts modes by ``(n, m)`` for a stable fingerprint without
+    # changing the exact mathematical sum.  A zero coefficient beside a
     # non-zero sibling is explicitly permitted.
     assert [
         (mode.n, mode.m, mode.surface_height_coefficient_m)
@@ -266,7 +260,7 @@ def test_one_effective_child_is_enough_for_the_parent_block(
     tmp_path: Path,
     children: dict[str, Any],
 ) -> None:
-    """Section 3.1: "at least one effective ``blockage`` or ``zernike_surface``"."""
+    """At least one effective ``blockage`` or ``zernike_surface`` suffices."""
     bundle = _resolve(
         tmp_path,
         _analytic_beams(aperture_physics=_aperture_physics(**children)),
@@ -281,7 +275,7 @@ def test_one_effective_child_is_enough_for_the_parent_block(
 def test_ruze_power_diagnostic_declaration_resolves_on_a_supported_pupil(
     tmp_path: Path,
 ) -> None:
-    """Section 3.4: the nested diagnostic keeps the coherent term's meaning."""
+    """The nested diagnostic keeps the coherent term's meaning."""
     bundle = _resolve(
         tmp_path,
         _analytic_beams(
@@ -313,7 +307,7 @@ def test_ruze_power_diagnostic_declaration_resolves_on_a_supported_pupil(
 def test_absent_stage1_blocks_leave_the_resolved_beam_untouched(
     tmp_path: Path,
 ) -> None:
-    """Section 2: no absent block changes the resolved configuration."""
+    """No absent block changes the resolved configuration."""
     bundle = _resolve(tmp_path, {"mode": "analytic"})
 
     beams = bundle.runtime.beams
@@ -355,7 +349,7 @@ def test_excluded_pupils_are_untouched_when_both_stage1_features_are_absent(
     tmp_path: Path,
     model: dict[str, Any],
 ) -> None:
-    """Section 3.1: "no existing beam with both absent is re-resolved or changed"."""
+    """No existing beam with both absent is re-resolved or changed."""
     bundle = _resolve(tmp_path, _analytic_beams(model))
 
     assert bundle.runtime.beams.model.model.kind == model["kind"]
@@ -638,7 +632,7 @@ def test_stage1_input_shape_type_and_unknown_field_failures_are_schema_errors(
     path: str,
     code: str,
 ) -> None:
-    """Section 2: strict fields, no booleans as integers, no integers as floats."""
+    """Strict fields, no booleans as integers, no integers as floats."""
     with pytest.raises(ConfigSchemaError) as error:
         _resolve(tmp_path, beams)
 
@@ -646,7 +640,7 @@ def test_stage1_input_shape_type_and_unknown_field_failures_are_schema_errors(
 
 
 def _float_field_document(field: str, value: Any) -> dict[str, Any]:
-    """Build the smallest document that puts ``value`` in one Stage-1 float."""
+    """Build the smallest document that puts ``value`` in one aperture-physics float."""
     if field == "central_diameter_ratio":
         return _analytic_beams(
             aperture_physics=_aperture_physics(blockage=_blockage(value))
@@ -687,10 +681,10 @@ def _float_field_document(field: str, value: Any) -> dict[str, Any]:
                 }
             }
         )
-    raise AssertionError(f"unknown Stage-1 float field {field!r}")
+    raise AssertionError(f"unknown aperture-physics float field {field!r}")
 
 
-#: Every authored Stage-1 float, with the path its issue must carry.
+#: Every authored aperture-physics float, with the path its issue must carry.
 STAGE1_FLOAT_FIELDS: tuple[tuple[str, str], ...] = (
     (
         "central_diameter_ratio",
@@ -713,14 +707,13 @@ def test_every_stage1_float_field_rejects_bool_and_int_uniformly(
     path: str,
     value: bool | int,
 ) -> None:
-    """Section 3.5's second mechanic, in its corrected wording.
+    """Integers are not silently accepted as strict floats.
 
-    "Section 2's rule that integers are not silently accepted as strict floats
-    is not delivered by strict Pydantic floats, which silently coerce Python
-    ints (bools, by contrast, are already rejected by strict float validation);
-    every Stage-1 float field therefore rejects ``bool`` and ``int`` inputs
-    explicitly and uniformly, reporting Pydantic's own ``float_type`` issue code
-    through ``ConfigSchemaError``."
+    Strict Pydantic floats silently coerce Python ints (bools, by contrast, are
+    already rejected by strict float validation); every aperture-physics float
+    field therefore rejects ``bool`` and ``int`` inputs explicitly and
+    uniformly, reporting Pydantic's own ``float_type`` issue code through
+    ``ConfigSchemaError``.
 
     Uniformity is the point: a field that happened to reject ``True`` only
     because strict validation already does, while quietly coercing ``0``, would
@@ -1000,7 +993,7 @@ def test_stage1_identity_domain_and_cross_field_failures_are_semantic_errors(
     path: str,
     code: str,
 ) -> None:
-    """Section 2 and Section 3.5's rejection families, one row per case."""
+    """The rejection families, one row per case."""
     with pytest.raises(ConfigSemanticError) as error:
         _resolve(tmp_path, beams)
 
@@ -1080,7 +1073,7 @@ def test_aperture_physics_rejects_every_excluded_pupil_and_family(
     code: str,
     message: str,
 ) -> None:
-    """Section 3.1's exact codes, path, and messages; family precedes profile."""
+    """The exact codes, path, and messages; family precedes profile."""
     with pytest.raises(UnsupportedConfigError) as error:
         _resolve(
             tmp_path,
@@ -1097,7 +1090,7 @@ def test_aperture_physics_rejects_every_excluded_pupil_and_family(
 def test_aperture_physics_on_a_fits_beam_is_rejected_as_a_family(
     tmp_path: Path,
 ) -> None:
-    """Section 3.1: "A FITS file already contains its aperture physics"."""
+    """A FITS file already contains its aperture physics, so it is rejected."""
     with pytest.raises(UnsupportedConfigError) as error:
         _resolve(
             tmp_path,
@@ -1143,7 +1136,7 @@ def test_diagnostic_only_rejections_use_the_authored_diagnostic_path(
     code: str,
     message: str,
 ) -> None:
-    """Section 3.1: a diagnostic-owned issue uses its exact authored path."""
+    """A diagnostic-owned issue uses its exact authored path."""
     with pytest.raises(UnsupportedConfigError) as error:
         _resolve(
             tmp_path,
@@ -1165,7 +1158,7 @@ def test_diagnostic_only_rejections_use_the_authored_diagnostic_path(
 def test_diagnostic_paths_are_visited_default_then_ascending_per_antenna(
     tmp_path: Path,
 ) -> None:
-    """Section 3.5 fixes the first rejection recorded in evidence."""
+    """The first rejection recorded is the default, then ascending antennas."""
     with pytest.raises(UnsupportedConfigError) as error:
         _resolve(
             tmp_path,
@@ -1208,7 +1201,7 @@ def test_diagnostic_paths_are_visited_default_then_ascending_per_antenna(
 def test_aperture_validation_runs_first_and_suppresses_the_duplicate_diagnostic(
     tmp_path: Path,
 ) -> None:
-    """Section 3.1: "If both are present, aperture validation runs first"."""
+    """If both are present, aperture validation runs first."""
     with pytest.raises(UnsupportedConfigError) as error:
         _resolve(
             tmp_path,
@@ -1230,7 +1223,7 @@ def test_aperture_validation_runs_first_and_suppresses_the_duplicate_diagnostic(
 def test_extended_precision_diagnostic_is_rejected_with_the_exact_message(
     tmp_path: Path,
 ) -> None:
-    """Section 3.1: the diagnostic is narrower than the deterministic transform."""
+    """The diagnostic is narrower than the deterministic transform."""
     with pytest.raises(UnsupportedConfigError) as error:
         _resolve(
             tmp_path,
@@ -1255,8 +1248,8 @@ def test_extended_precision_diagnostic_is_rejected_with_the_exact_message(
 def test_the_same_beam_without_the_nested_diagnostic_keeps_extended_precision(
     tmp_path: Path,
 ) -> None:
-    """Section 3.1: "The same beam without the nested diagnostic retains its
-    existing extended-precision behavior"."""
+    """The same beam without the nested diagnostic retains its existing
+    extended-precision behavior."""
     bundle = _resolve(
         tmp_path,
         _analytic_beams(
@@ -1270,13 +1263,12 @@ def test_the_same_beam_without_the_nested_diagnostic_keeps_extended_precision(
     assert bundle.runtime.beams.surface_error.default.error_beam_diagnostic is None
 
 
-# --- Section 3.2: the one instrument-stage rejection --------------------------
+# --- the one instrument-stage rejection --------------------------------------
 #
-# Every other Stage-1 rejection is a document-stage ``ConfigIssue``.  The
-# leg-wider-than-resolved-diameter rejection is not, and Section 3.2 says why:
-# "Document-stage validation does not own this check because per-antenna
-# diameters exist only after instrument resolution".  The ownership ruling
-# assigns it to ``core/beam/resolution.py``, raising the typed
+# Every other aperture-physics rejection is a document-stage ``ConfigIssue``.
+# The leg-wider-than-resolved-diameter rejection is not: document-stage
+# validation cannot own this check because per-antenna diameters exist only
+# after instrument resolution.  Ownership belongs to ``core/beam/resolution.py``, raising the typed
 # ``InvalidBeamGeometryError``.  The two tests below pin both halves of that
 # boundary -- the document stage accepting the authored value, and beam-assignment
 # resolution rejecting it -- because a check that silently migrated back to the
@@ -1318,13 +1310,10 @@ def _resolve_document(tmp_path: Path, data: dict[str, Any]) -> Any:
 
 
 def test_invalid_beam_geometry_error_is_an_append_only_beam_assignment_error() -> None:
-    """Section 3.2 and Section 7.2: exactly one new ``BeamAssignmentError``.
+    """``InvalidBeamGeometryError`` is a new ``BeamAssignmentError``.
 
-    Section 7.2 grants ``core/beam/errors.py`` an append-only edit of "exactly
-    one new class ``InvalidBeamGeometryError(BeamAssignmentError)`` with
-    docstring and its ``__all__`` entry; no existing byte changes".  Section 3.5
-    adds that this rejection "carries no ``ConfigIssue`` code", which is why it
-    must not be a configuration error.
+    This rejection carries no ``ConfigIssue`` code, which is why it must not be
+    a configuration error.
     """
     from radiosim.core.beam import errors as errors_module
     from radiosim.core.beam.errors import InvalidBeamGeometryError
@@ -1347,12 +1336,12 @@ def test_invalid_beam_geometry_error_is_an_append_only_beam_assignment_error() -
 def test_an_over_wide_support_leg_is_rejected_at_beam_assignment_resolution(
     tmp_path: Path,
 ) -> None:
-    """Section 3.2's ownership ruling, both halves.
+    """Beam-assignment resolution owns the support-leg width check.
 
-    ``core/beam/resolution.py`` "compares each authored ``width_m`` against each
+    ``core/beam/resolution.py`` compares each authored ``width_m`` against each
     assigned antenna's resolved aperture diameter and raises the typed
-    ``InvalidBeamGeometryError`` ... whose message names the leg's position
-    angle, the antenna, the authored width, and the resolved diameter."
+    ``InvalidBeamGeometryError`` whose message names the leg's position angle,
+    the antenna, the authored width, and the resolved diameter.
     """
     from radiosim.core.beam.errors import InvalidBeamGeometryError
     from radiosim.core.beam.resolution import resolve_beam_assignments
@@ -1398,14 +1387,14 @@ def test_an_over_wide_support_leg_is_rejected_at_beam_assignment_resolution(
     # The comparison is per assigned antenna: the 20 m dish is not offended by a
     # 14 m leg, so it is not the antenna this message names.
     assert str(LARGE_ANTENNA_DIAMETER_M) not in message
-    # Section 3.5: this rejection carries no ``ConfigIssue`` code.
+    # This rejection carries no ``ConfigIssue`` code.
     assert not hasattr(error.value, "issues")
 
 
 def test_a_leg_exactly_as_wide_as_the_aperture_is_not_wider_and_resolves(
     tmp_path: Path,
 ) -> None:
-    """Section 3.2 rejects a leg *wider than* the resolved diameter.
+    """A leg *wider than* the resolved diameter is rejected.
 
     The closed-set boundary matters here as much as it does in the mask: a leg
     exactly as wide as the dish is degenerate but representable, and rejecting it
@@ -1447,43 +1436,40 @@ def test_a_leg_exactly_as_wide_as_the_aperture_is_not_wider_and_resolves(
 
 
 # ==============================================================================
-# SCI-005 Stage 2: the strict ``beams.squint`` document contract
+# The strict ``beams.squint`` document contract
 # ==============================================================================
 #
-# ``docs/development/sci005_beam_physics_plan.md`` Sections 4.1 and 4.1.1 freeze
-# a second optional beam block: a strict default-plus-per-antenna ``squint``
-# record set. The taxonomy is the Stage-1 one, unchanged (Section 2): authored
+# A second optional beam block: a strict default-plus-per-antenna ``squint``
+# record set. The taxonomy is the aperture-physics one: authored
 # kinds fail as ``ConfigSchemaError`` with Pydantic's own codes, resolved
 # identity and value-domain failures as ``ConfigSemanticError`` with the four
 # frozen ``beam.squint.*`` codes, and the one unsupported beams-mode
 # combination as ``UnsupportedConfigError``.
 #
-# Three Stage-2 rejections are deliberately *not* here: the unknown and
+# Three squint rejections are deliberately *not* here: the unknown and
 # duplicate per-antenna references, the arcsine frequency preflight, and the
-# receptor-basis mismatch. Section 4.1.1 assigns all three to beam-assignment
-# resolution or beam-system load, "because they need resolved instrument,
-# receptor, or frequency state", and they are asserted in
+# receptor-basis mismatch. All three belong to beam-assignment resolution or
+# beam-system load, because they need resolved instrument, receptor, or
+# frequency state, and they are asserted in
 # ``tests/unit/test_core/test_sci005_beam_squint.py``.
 #
-# Every code, path, and message literal below is transcribed from Section
-# 4.1.1; the memo wraps them for line width and the wrapped fragments are
-# rejoined with single spaces here.
+# Every code, path, and message literal below is a frozen contract value.
 
 SQUINT_PATH = "beams.squint"
 SQUINT_DEFAULT_PATH = "beams.squint.default"
 
 SQUINT_CONVENTION = "cotton_uson_exact_v1"
 
-#: Section 4.1.1's four frozen ``ConfigSemanticError`` codes.
+#: The four frozen ``ConfigSemanticError`` codes.
 SQUINT_IDENTITY = "beam.squint.identity_block"
 SQUINT_REFERENCE_FREQUENCY_DOMAIN = "beam.squint.reference_frequency_domain"
 SQUINT_OFFSET_DOMAIN = "beam.squint.offset_domain"
 SQUINT_MECHANICAL_ANGLE_DOMAIN = "beam.squint.mechanical_angle_domain"
 
-#: Section 4.1.1's one frozen ``UnsupportedConfigError`` code.
+#: The one frozen ``UnsupportedConfigError`` code.
 SQUINT_UNSUPPORTED_FAMILY = "beam.squint.unsupported_beam_family"
 
-#: Section 4.1.1's exact identity message.
+#: The exact identity message.
 SQUINT_IDENTITY_MESSAGE = (
     "A beams.squint block must carry a default record or at least one "
     "per-antenna record."
@@ -1491,7 +1477,7 @@ SQUINT_IDENTITY_MESSAGE = (
 
 
 def _squint_reference_frequency_message(value: object) -> str:
-    """Section 4.1.1's exact ``reference_frequency_domain`` message."""
+    """The exact ``reference_frequency_domain`` message."""
     return (
         "squint reference_frequency_hz must be a positive finite frequency in "
         f"Hz; resolved {value!r}."
@@ -1499,7 +1485,7 @@ def _squint_reference_frequency_message(value: object) -> str:
 
 
 def _squint_offset_message(value: object) -> str:
-    """Section 4.1.1's exact ``offset_domain`` message."""
+    """The exact ``offset_domain`` message."""
     return (
         "squint per_feed_offset_deg_at_reference must lie in the open interval "
         f"(0, 90); resolved {value!r}."
@@ -1507,7 +1493,7 @@ def _squint_offset_message(value: object) -> str:
 
 
 def _squint_mechanical_angle_message(value: object) -> str:
-    """Section 4.1.1's exact ``mechanical_angle_domain`` message."""
+    """The exact ``mechanical_angle_domain`` message."""
     return (
         "squint mechanical_feed_position_angle_deg must lie in (-180, 180]; "
         f"resolved {value!r}."
@@ -1515,9 +1501,9 @@ def _squint_mechanical_angle_message(value: object) -> str:
 
 
 def _squint_unsupported_family_message(mode: str) -> str:
-    """Section 4.1.1's exact unsupported-beams-mode message."""
+    """The exact unsupported-beams-mode message."""
     return (
-        "Stage-2 beam squint supports only the analytic beams mode; resolved "
+        "Beam squint supports only the analytic beams mode; resolved "
         f"beams mode is {mode!r}."
     )
 
@@ -1529,7 +1515,7 @@ SQUINT_MECHANICAL_ANGLE_DEG = 35.0
 
 
 def _squint_record(**changes: Any) -> dict[str, Any]:
-    """One complete Section 4.1 squint record, all five fields authored."""
+    """One complete squint record, all five fields authored."""
     record: dict[str, Any] = {
         "convention": SQUINT_CONVENTION,
         "reference_frequency_hz": SQUINT_REFERENCE_FREQUENCY_HZ,
@@ -1609,13 +1595,13 @@ def _fits_beams(mode: str, tmp_path: Path) -> dict[str, Any]:
     raise AssertionError(f"unknown beams mode {mode!r}")  # pragma: no cover
 
 
-# --- Stage-2 accepted strict parse --------------------------------------------
+# --- squint accepted strict parse --------------------------------------------
 
 
 def test_squint_resolves_a_default_and_ascending_per_antenna_records(
     tmp_path: Path,
 ) -> None:
-    """Section 4.1.1: exactly two fields, ``default`` and ``per_antenna``.
+    """Exactly two fields, ``default`` and ``per_antenna``.
 
     "A per-antenna record carries exactly ``antenna`` -- an exact antenna
     number or name reference, following the accepted ``beams.pointing``
@@ -1658,7 +1644,7 @@ def test_squint_resolves_a_default_and_ascending_per_antenna_records(
     assert entry.reference_frequency_hz == 2.0e8
     assert entry.per_feed_offset_deg_at_reference == 3.5
     # ``180.0`` is inside the canonical half-open interval and is kept as
-    # authored: Section 4.1.1 says the value "is never wrapped".
+    # authored: the value is never wrapped.
     assert entry.mechanical_feed_position_angle_deg == 180.0
     assert entry.positive_native_feed == "y"
 
@@ -1677,9 +1663,8 @@ def test_either_half_of_the_squint_block_alone_is_a_real_effect(
     tmp_path: Path,
     block: dict[str, Any],
 ) -> None:
-    """Section 4.1.1: "an array in which some antennas must not squint while
-    others do is authored with no ``default`` and one record per squinting
-    antenna"."""
+    """An array in which some antennas must not squint while others do is
+    authored with no ``default`` and one record per squinting antenna."""
     beams = _analytic_beams()
     beams["squint"] = deepcopy(block)
     bundle = _resolve(tmp_path, beams)
@@ -1692,13 +1677,11 @@ def test_either_half_of_the_squint_block_alone_is_a_real_effect(
 def test_an_absent_squint_block_leaves_the_resolved_document_untouched(
     tmp_path: Path,
 ) -> None:
-    """GREEN CONTROL. Section 2: "No absent or disabled beam block changes the
-    resolved configuration".
+    """No absent or disabled beam block changes the resolved configuration.
 
     Pinned as an equality form rather than a literal: two resolutions of the
     same squint-free document must produce byte-identical resolved runtime
-    JSON, and the document must carry no squint state. Both are true before
-    Stage 2 lands and must stay true after it.
+    JSON, and the document must carry no squint state.
     """
     first = _resolve(tmp_path, _analytic_beams())
     second = _resolve(tmp_path, _analytic_beams())
@@ -1708,7 +1691,7 @@ def test_an_absent_squint_block_leaves_the_resolved_document_untouched(
     assert first.runtime.to_json_safe() == second.runtime.to_json_safe()
 
 
-# --- Stage-2 schema rejections -------------------------------------------------
+# --- squint schema rejections -------------------------------------------------
 
 _SQUINT_PER_ANTENNA_0 = "beams.squint.per_antenna[0]"
 
@@ -1810,9 +1793,8 @@ def test_squint_shape_type_and_unknown_field_failures_are_schema_errors(
     path: str,
     code: str,
 ) -> None:
-    """Section 2 and Section 4.1.1: "Unknown fields, wrong kinds, and missing
-    required fields fail as ``ConfigSchemaError`` with Pydantic's own issue
-    codes"."""
+    """Unknown fields, wrong kinds, and missing required fields fail as
+    ``ConfigSchemaError`` with Pydantic's own issue codes."""
     with pytest.raises(ConfigSchemaError) as error:
         _resolve(tmp_path, beams)
 
@@ -1837,13 +1819,12 @@ def test_every_squint_float_field_rejects_bool_and_int_uniformly(
     value: bool | int,
     scope: str,
 ) -> None:
-    """Section 4.1.1: the three floats "are exact finite Python floats that
-    reject ``bool`` and ``int`` through Pydantic's own ``float_type`` issue
-    code".
+    """The three floats are exact finite Python floats that reject ``bool``
+    and ``int`` through Pydantic's own ``float_type`` issue code.
 
     Uniformity across both authoring scopes is the point: a ``default`` that
     rejected ``0`` while the per-antenna record coerced it would satisfy
-    neither Section 2's rule nor this test.
+    satisfy neither the strict-float rule nor this test.
     """
     if scope == "default":
         beams = _default_squint_beams(**{field: value})
@@ -1858,7 +1839,7 @@ def test_every_squint_float_field_rejects_bool_and_int_uniformly(
     assert (path, "float_type") in _rows(error.value)
 
 
-# --- Stage-2 semantic rejections ----------------------------------------------
+# --- squint semantic rejections ----------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -1873,9 +1854,9 @@ def test_a_squint_block_with_no_record_is_an_exact_identity_and_is_rejected(
     tmp_path: Path,
     block: dict[str, Any],
 ) -> None:
-    """Section 4.1.1: "an explicitly present block with no ``default`` and an
-    empty ``per_antenna`` is an exact identity and is rejected", which is
-    Section 2's "Every explicitly present block must resolve to a real effect".
+    """An explicitly present block with no ``default`` and an empty
+    ``per_antenna`` is an exact identity and is rejected, because every
+    explicitly present block must resolve to a real effect.
     """
     beams = _analytic_beams()
     beams["squint"] = deepcopy(block)
@@ -1957,11 +1938,11 @@ def test_squint_value_domain_failures_carry_the_frozen_code_path_and_message(
     message_for: Any,
     scope: str,
 ) -> None:
-    """Section 4.1.1's three frozen value-domain rows, in both authoring scopes.
+    """The three frozen value-domain rows, in both authoring scopes.
 
     The per-antenna path form is frozen as
-    ``beams.squint.per_antenna[i].<field>`` "with the zero-based authored index
-    ``i``", so index 1 is used below to show the index is the authored position
+    ``beams.squint.per_antenna[i].<field>`` with the zero-based authored index
+    ``i``, so index 1 is used below to show the index is the authored position
     and not a constant.
     """
     if scope == "default":
@@ -1992,7 +1973,7 @@ def test_the_canonical_mechanical_angle_interval_is_half_open_and_accepted(
     tmp_path: Path,
     mechanical_feed_position_angle_deg: float,
 ) -> None:
-    """Section 4.1: the angle is "resolved into ``(-180, 180]``".
+    """The angle is "resolved into ``(-180, 180]``".
 
     The closed upper endpoint matters as much as the open lower one: rejecting
     exactly ``180`` would be a stricter rule than the one that was accepted,
@@ -2012,7 +1993,7 @@ def test_the_canonical_mechanical_angle_interval_is_half_open_and_accepted(
     )
 
 
-# --- Stage-2 unsupported beams-mode rejection ----------------------------------
+# --- squint unsupported beams-mode rejection ----------------------------------
 
 
 @pytest.mark.parametrize("mode", ["shared_fits", "per_antenna_fits", "mixed"])
@@ -2020,12 +2001,12 @@ def test_squint_on_a_non_analytic_beams_mode_is_an_unsupported_family(
     tmp_path: Path,
     mode: str,
 ) -> None:
-    """Section 4.1.1: "Stage-2 v1 accepts ``beams.squint`` only when the
-    resolved beams mode is ``analytic``".
+    """``beams.squint`` is accepted only when the resolved beams mode is
+    ``analytic``.
 
-    "A measured file's pattern may already contain the physical feed
+    A measured file's pattern may already contain the physical feed
     displacement, and the scalar accepted subset provides no metadata by which
-    RadioSim could prove it does not". ``mixed`` is rejected even when every
+    RadioSim could prove it does not. ``mixed`` is rejected even when every
     authored assignment happens to be analytic, because the rejection is on the
     resolved *mode*.
     """
@@ -2044,7 +2025,7 @@ def test_squint_on_a_non_analytic_beams_mode_is_an_unsupported_family(
 def test_the_family_rejection_precedes_no_antenna_reference_matching(
     tmp_path: Path,
 ) -> None:
-    """Section 4.1.1: a non-analytic document "is rejected at the document
+    """A non-analytic document is rejected at the document
     stage with no antenna-reference matching".
 
     The per-antenna record below names an antenna the shipped fixture does not
@@ -2061,14 +2042,13 @@ def test_the_family_rejection_precedes_no_antenna_reference_matching(
     assert (SQUINT_PATH, SQUINT_UNSUPPORTED_FAMILY) in _rows(error.value)
 
 
-# --- Stage-2 check ordering ----------------------------------------------------
+# --- squint check ordering ----------------------------------------------------
 
 
 def test_stage1_aperture_checks_precede_every_stage2_squint_check(
     tmp_path: Path,
 ) -> None:
-    """Section 4.1.1: "Stage-2 document checks run after every Stage-1 aperture
-    and diagnostic check in Section 3.5's fixed order"."""
+    """Squint document checks run after every aperture and diagnostic check."""
     beams = _analytic_beams(
         aperture_physics=_aperture_physics(blockage=_blockage(1.5)),
     )
@@ -2092,15 +2072,14 @@ def test_stage1_aperture_checks_precede_every_stage2_squint_check(
 def test_the_public_collector_presents_the_aperture_squint_pair_in_order(
     tmp_path: Path,
 ) -> None:
-    """Section 4.1.1's traversal rule, on its one ruled public witness.
+    """The traversal rule, on its one public witness.
 
-    "The public collector and the raised error both present issues in the
-    accepted sorted order, so the Stage-1-before-Stage-2 traversal is publicly
+    The public collector and the raised error both present issues in the
+    accepted sorted order, so the aperture-before-squint traversal is publicly
     observable only through a path pair that sorting preserves -- the
-    aperture-physics/squint pair, whose paths sort in traversal order -- and
-    red and evidence witnesses of the traversal rule use exactly that pair;
-    the squint/surface-error pair sorts against its traversal order and is not
-    a witness."
+    aperture-physics/squint pair, whose paths sort in traversal order; the
+    squint/surface-error pair sorts against its traversal order and is not a
+    witness.
 
     The sibling above reads the same pair off the raised
     ``ConfigSemanticError``; this one reads it off ``collect_semantic_issues``,
@@ -2133,8 +2112,8 @@ def test_the_public_collector_presents_the_aperture_squint_pair_in_order(
 def test_squint_value_domain_checks_visit_the_default_then_ascending_indices(
     tmp_path: Path,
 ) -> None:
-    """Section 4.1.1: "value-domain checks visit the ``default`` record and
-    then ascending ``per_antenna`` indices"."""
+    """Value-domain checks visit the ``default`` record and then ascending
+    ``per_antenna`` indices."""
     beams = _squint_beams(
         default=_squint_record(reference_frequency_hz=0.0),
         per_antenna=[
@@ -2165,7 +2144,7 @@ def test_squint_value_domain_checks_visit_the_default_then_ascending_indices(
 def test_the_unsupported_family_check_runs_after_the_value_domain_checks(
     tmp_path: Path,
 ) -> None:
-    """Section 4.1.1: "the unsupported-family check runs last".
+    """The unsupported-family check runs last.
 
     Both fire on the same document, so a family rejection that short-circuited
     the value-domain pass would drop the semantic row entirely -- and the
@@ -2190,17 +2169,17 @@ def test_the_unsupported_family_check_runs_after_the_value_domain_checks(
     ) < rows.index((SQUINT_PATH, SQUINT_UNSUPPORTED_FAMILY))
 
 
-# --- Stage-2 field allowlist ---------------------------------------------------
+# --- squint field allowlist ---------------------------------------------------
 
 
 def test_squint_is_registered_in_the_beam_field_allowlist() -> None:
-    """Section 4.1.1: "the override field allowlist entries ``beams.squint``
-    and ``beams.squint.default``".
+    """The override field allowlist has entries ``beams.squint`` and
+    ``beams.squint.default``.
 
     The only allowlist in the codebase carrying entries of that exact shape is
     ``radiosim.io.config._KNOWN_FIELDS_BY_PARENT``, which already holds
-    ``beams.pointing`` and ``beams.pointing.default`` -- the block Section
-    4.1.1 says ``beams.squint`` follows. (``SimulationOverrides`` itself
+    ``beams.pointing`` and ``beams.pointing.default`` -- the block
+    ``beams.squint`` follows. (``SimulationOverrides`` itself
     carries no ``beams`` field at all, for ``pointing`` or anything else; see
     the module-level note in ``test_sci005_beam_squint.py``.)
 
@@ -2208,10 +2187,10 @@ def test_squint_is_registered_in_the_beam_field_allowlist() -> None:
     where the unknown-field guidance finds a mistyped child, and because both
     ``pointing`` and ``surface_error`` are registered there.
 
-    The two entries are asserted against Section 4.1.1's own field lists rather
-    than against a model's ``model_fields``: ``D2`` freezes the field names but
-    not the Pydantic class names, and a test that named the classes would pin a
-    spelling the design never fixed.
+    The two entries are asserted against the field lists directly rather than
+    against a model's ``model_fields``: the field names are the contract, not
+    the Pydantic class names, and a test that named the classes would pin a
+    spelling that is not part of it.
     """
     from radiosim.io.config import _KNOWN_FIELDS_BY_PARENT
 
@@ -2227,42 +2206,40 @@ def test_squint_is_registered_in_the_beam_field_allowlist() -> None:
 
 
 # ==============================================================================
-# SCI-005 Stage 3: the strict full-efield activation literal
+# The strict full-efield activation literal
 # ==============================================================================
 #
-# ``docs/development/sci005_beam_physics_plan.md`` Section 5.1.1 selects the
-# whole stage with exactly one authored literal on the already accepted FITS
+# The whole mode is selected with exactly one authored literal on the FITS
 # source block: ``FITSBeamSourceConfig.normalization`` widens from
-# ``Literal["peak"]`` to ``Literal["peak", "uvbeam_peak_common_v1"]``, "keeping
-# its ``"peak"`` default", and "No other field is added anywhere in ``beams:``".
-# The literal is therefore authorable "in exactly the three places a FITS
-# source already is -- ``beams.beam`` in ``shared_fits``,
+# ``Literal["peak"]`` to ``Literal["peak", "uvbeam_peak_common_v1"]``, keeping
+# its ``"peak"`` default, and no other field is added anywhere in ``beams:``.
+# The literal is therefore authorable in exactly the three places a FITS source
+# already is -- ``beams.beam`` in ``shared_fits``,
 # ``beams.assignments[i].beam`` in ``per_antenna_fits``, and
 # ``beams.assignments[i].beam`` whose ``kind`` is ``fits`` in ``mixed`` -- and
-# nowhere else".
+# nowhere else.
 #
-# Four document-stage rejections are frozen and "none of them introduces a
+# Four document-stage rejections apply, none of which introduces a
 # ``beam.efield.*`` issue code, because strict parsing already owns every one of
-# them":
+# them:
 #
 #   * an unknown literal is a ``ConfigSchemaError`` carrying Pydantic's own
 #     ``literal_error`` at that source's ``normalization`` path;
 #   * the field attached to any block that has none is a ``ConfigSchemaError``
 #     carrying Pydantic's own ``extra_forbidden``;
-#   * the pair with ``beams.squint`` is owned entirely by **Stage 2** and is
-#     re-witnessed, not re-coded; and
-#   * ``beams.aperture_physics`` against a FITS source stays Stage 1's frozen
-#     family rejection under Section 3.1's unchanged aperture-first ordering.
+#   * the pair with ``beams.squint`` is owned entirely by the squint check and
+#     is re-witnessed, not re-coded; and
+#   * ``beams.aperture_physics`` against a FITS source stays the unsupported
+#     family rejection under the unchanged aperture-first ordering.
 #
-# Section 5.1.1 pins the first two "by code and path rather than by rendered
-# bytes", because widening the literal necessarily changes Pydantic's own
-# rendered ``literal_error`` message.
+# The first two are pinned by code and path rather than by rendered bytes,
+# because widening the literal necessarily changes Pydantic's own rendered
+# ``literal_error`` message.
 
 EFIELD_NORMALIZATION = "uvbeam_peak_common_v1"
 SCALAR_NORMALIZATION = "peak"
 
-#: Pydantic's own two issue codes, which Section 5.1.1 keeps rather than
-#: inventing a ``beam.efield.*`` namespace for a condition strict parsing
+#: Pydantic's own two issue codes, kept rather than inventing a ``beam.efield.*`` namespace for a condition strict parsing
 #: already rejects.
 LITERAL_ERROR = "literal_error"
 EXTRA_FORBIDDEN = "extra_forbidden"
@@ -2273,7 +2250,7 @@ def _efield_transport(tmp_path: Path) -> Path:
 
     Document resolution never opens the file -- it only requires the resolved
     path to exist and be a regular file -- so the accepted scalar fixture is
-    enough here, and the Stage-3 *load* contract is exercised in
+    enough here, and the full-efield *load* contract is exercised in
     ``tests/unit/test_core/test_sci005_full_efield.py``.
     """
     from tests.fixtures.beamfits import write_scalar_efield_beamfits
@@ -2294,7 +2271,7 @@ def _fits_beams_at(
     path: Path,
     normalization: str | None = EFIELD_NORMALIZATION,
 ) -> dict[str, Any]:
-    """One document per authorable FITS-source position (Section 5.1.1)."""
+    """One document per authorable FITS-source position."""
     if mode == "shared_fits":
         return {"mode": "shared_fits", "beam": _fits_source(path, normalization)}
     if mode == "per_antenna_fits":
@@ -2350,7 +2327,7 @@ def test_the_full_efield_literal_is_accepted_in_each_authorable_place(
     tmp_path: Path,
     mode: str,
 ) -> None:
-    """Section 5.1.1's exact three authorable positions, and nowhere else."""
+    """The exact three authorable positions, and nowhere else."""
     transport = _efield_transport(tmp_path)
 
     bundle = _resolve(tmp_path, _fits_beams_at(mode, transport))
@@ -2364,10 +2341,9 @@ def test_the_full_efield_literal_is_accepted_in_each_authorable_place(
 def test_the_full_efield_literal_changes_the_resolved_definition_fingerprint(
     tmp_path: Path,
 ) -> None:
-    """Section 5.1.1: "the resolved leaf's ``definition_fingerprint`` payload
-    already binds ``normalization`` ... so the two literals never share a
-    loaded handler and a ``peak`` document's every fingerprint stays
-    byte-identical"."""
+    """The resolved leaf's ``definition_fingerprint`` payload binds
+    ``normalization``, so the two literals never share a loaded handler and a
+    ``peak`` document's every fingerprint stays byte-identical."""
     transport = _efield_transport(tmp_path)
 
     scalar = _resolve(
@@ -2392,7 +2368,7 @@ def test_the_full_efield_literal_changes_the_resolved_definition_fingerprint(
 def test_the_normalization_default_is_still_the_scalar_literal(
     tmp_path: Path,
 ) -> None:
-    """Section 5.1.1: the widened field keeps "its ``"peak"`` default"."""
+    """The widened field keeps its ``"peak"`` default."""
     transport = _efield_transport(tmp_path)
 
     bundle = _resolve(tmp_path, _fits_beams_at("shared_fits", transport, None))
@@ -2408,13 +2384,13 @@ def test_an_unknown_normalization_literal_is_a_schema_literal_error(
     tmp_path: Path,
     authored: str,
 ) -> None:
-    """Section 5.1.1: "An unknown normalization literal is a
-    ``ConfigSchemaError`` carrying Pydantic's own ``literal_error`` issue code
-    at the authored path of that FITS source's ``normalization`` field."
+    """An unknown normalization literal is a ``ConfigSchemaError`` carrying
+    Pydantic's own ``literal_error`` issue code at the authored path of that
+    FITS source's ``normalization`` field.
 
     Pinned by code and path only: widening the accepted literal necessarily
-    rewrites Pydantic's own rendered message, and Section 5.1.1 rules those
-    rejections pinned "by code and path rather than by rendered bytes".
+    rewrites Pydantic's own rendered message, so those rejections are pinned by
+    code and path rather than by rendered bytes.
     """
     transport = _efield_transport(tmp_path)
 
@@ -2458,11 +2434,11 @@ def test_the_literal_on_a_block_without_the_field_is_extra_forbidden(
     beams: dict[str, Any],
     path: str,
 ) -> None:
-    """Section 5.1.1: "Attaching ``normalization`` to an analytic beams block,
-    an ``AnalyticBeamChoiceConfig``, or any other block is a
-    ``ConfigSchemaError`` carrying Pydantic's own ``extra_forbidden`` issue
-    code, because no analytic model carries the field at all; Stage 3 adds no
-    analytic field and no analytic hint entry."
+    """Attaching ``normalization`` to an analytic beams block, an
+    ``AnalyticBeamChoiceConfig``, or any other block is a ``ConfigSchemaError``
+    carrying Pydantic's own ``extra_forbidden`` issue code, because no analytic
+    model carries the field at all; no analytic field or analytic hint entry is
+    added.
     """
     with pytest.raises(ConfigSchemaError) as error:
         _resolve(tmp_path, deepcopy(beams))
@@ -2488,8 +2464,8 @@ def test_the_literal_on_a_mixed_analytic_choice_is_extra_forbidden(
 
 
 def test_stage_3_adds_no_beams_known_field_entry(tmp_path: Path) -> None:
-    """Section 5.1.1: "No other field is added anywhere in ``beams:``", and
-    "Stage 3 adds no analytic field and no analytic hint entry"."""
+    """No other field is added anywhere in ``beams:``, and no analytic field
+    or analytic hint entry exists."""
     from radiosim.io.config import _KNOWN_FIELDS_BY_PARENT
 
     assert "normalization" not in _KNOWN_FIELDS_BY_PARENT.get("beams", ())
@@ -2501,14 +2477,12 @@ def test_a_full_efield_document_with_squint_is_the_stage2_family_rejection(
     tmp_path: Path,
     mode: str,
 ) -> None:
-    """Section 5.1.1: "The mutual exclusion with ``beams.squint`` that Section
-    4.2 declares is owned entirely by **Stage 2** and is already in force ...
-    Stage 3 freezes no second code for it and changes no byte of that check; it
-    re-witnesses it."
+    """The mutual exclusion with ``beams.squint`` is owned entirely by the
+    squint check: no second code exists for it, and this test only
+    re-witnesses it.
 
-    The document is red today only because the activation literal it must carry
-    is not yet accepted; the code, path, and message asserted here are Stage
-    2's own frozen ones, unchanged.
+    The code, path, and message asserted here are the squint check's own frozen
+    ones.
     """
     transport = _efield_transport(tmp_path)
     beams = _fits_beams_at(mode, transport, EFIELD_NORMALIZATION)
@@ -2526,12 +2500,12 @@ def test_a_full_efield_document_with_squint_is_the_stage2_family_rejection(
 def test_a_full_efield_document_with_aperture_physics_is_the_stage1_rejection(
     tmp_path: Path,
 ) -> None:
-    """Section 5.1.1: "``beams.aperture_physics`` and a nested Ruze diagnostic
-    remain rejected against any FITS source by Stage 1's frozen
+    """``beams.aperture_physics`` and a nested Ruze diagnostic are rejected
+    against any FITS source by the frozen
     ``beam.aperture_physics.unsupported_beam_family`` and
-    ``beam.ruze_power_diagnostic.unsupported_beam_family`` under Section 3.1's
-    unchanged aperture-first ordering, so a full-efield file cannot acquire a
-    second aperture physics."
+    ``beam.ruze_power_diagnostic.unsupported_beam_family`` codes under the
+    aperture-first ordering, so a full-efield file cannot acquire a
+    second aperture physics.
     """
     transport = _efield_transport(tmp_path)
     beams = _fits_beams_at("shared_fits", transport, EFIELD_NORMALIZATION)

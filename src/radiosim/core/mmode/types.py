@@ -1,34 +1,33 @@
-"""Canonical SCI-004 value types and the Section 14 digest vocabulary.
+"""Canonical m-mode value types and the digest vocabulary.
 
-``docs/development/sci004_mmode_design.md`` Section 14.0 fixes one digest
-vocabulary for the whole m-mode programme, and Sections 3.1, 5.3 and 7.3 fix the
-exact literals, key orders and derivations every record and every runtime object
-must reproduce.  This module owns those primitives so that the runtime, the
-evidence generator and the strict validators all read them from one place
+One digest vocabulary serves the whole m-mode solver, together with the exact
+literals, key orders and derivations every record and every runtime object must
+reproduce.  This module owns those primitives so that the runtime
+and the strict validators all read them from one place
 instead of each spelling a rule that only looks the same.
 
 The primitives are deliberately narrow:
 
 ``canonical_rational`` / ``parse_rational``
-    Section 3.1's normalized ``p/q`` serialization: positive denominator,
+    The normalized ``p/q`` serialization: positive denominator,
     ``gcd(abs(p), q) == 1``, zero only as ``0/1``, shortest base-10 ASCII with no
     leading ``+``, whitespace or redundant zero.
 ``f64be``
-    Section 14.0's ``F64(x)``, the lowercase 16-hex-character encoding of
+    The ``F64(x)``, the lowercase 16-hex-character encoding of
     ``struct.pack(">d", x)``.  Scientific binary64 values inside identity
     manifests are ``F64`` strings, never JSON decimals.
 ``canonical_json``
-    Section 14's ``J(x)``: UTF-8, lexicographically sorted object keys,
+    The ``J(x)``: UTF-8, lexicographically sorted object keys,
     separators ``(',', ':')``, ``ensure_ascii=true``, no whitespace and no
     trailing newline, with RFC 8785 / ECMAScript shortest-round-trip numbers.
 ``domain_digest`` / ``array_digest``
-    Section 14.0's ``D(d, p) = SHA256(d || NUL || U64(len(p)) || p)`` and the
+    The ``D(d, p) = SHA256(d || NUL || U64(len(p)) || p)`` and the
     numeric-array primitive ``A(d, role, axes, units, array)`` that authenticates
     role, rank, shape, axis names, units, endianness and dtype before hashing.
 
 Nothing here evaluates physics.  The frozen containers below (``MModeDimensions``,
 ``ScalarPackedTable``, ``ScalarHarmonicCoefficients``, ``ScalarPackedCube``) carry
-resolved values whose invariants Sections 5.3 and 7.3 state, so a consumer can
+resolved values whose invariants are stated in their docstrings, so a consumer can
 never pair a packed value buffer with a table that does not describe it.
 """
 
@@ -81,11 +80,11 @@ __all__ = [
 ]
 
 # ---------------------------------------------------------------------------
-# Section 3.1 / 8 / 10 / 14.0 exact literals
+# Exact literals
 # ---------------------------------------------------------------------------
 
-#: Section 3.1's exact binary64 turn-to-radian constant, spelled as the hex
-#: literal the design uses precisely so no decimal transcription perturbs it.
+#: The exact binary64 turn-to-radian constant, spelled as the hex
+#: literal precisely so no decimal transcription perturbs it.
 TAU: Final[float] = float.fromhex("0x1.921fb54442d18p+2")
 
 MMODE_CONVENTION: Final = "radiosim.mmode-forward.v1"
@@ -102,17 +101,17 @@ MMODE_EXECUTION_POLICY: Final = "host_harmonics_backend_native_dense_v1"
 
 SCALAR_BLOCK_TABLE_DOMAIN: Final = "radiosim.mmode-packed-block-table.v1"
 
-#: Section 5.3's science field order and its spin labels.
+#: The science field order and its spin labels.
 FIELD_ORDER: Final[tuple[str, ...]] = ("I", "+2", "-2", "V")
 SPIN_ORDER: Final[tuple[int, ...]] = (0, 2, -2, 0)
 
-#: Section 6's four Stokes brightness components, in the RadioSim IAU order the
-#: resolved payload and the Section 5.2 bridge both use.  It is *not* the
-#: Section 5.3 field order: the kernel is built per Stokes component and the two
+#: The four Stokes brightness components, in the RadioSim IAU order the
+#: resolved payload and the bridge both use.  It is *not* the
+#: science field order: the kernel is built per Stokes component and the two
 #: spin fields are the ``K^Q -+ i K^U`` combinations of two of these.
 STOKES_COMPONENT_ORDER: Final[tuple[str, ...]] = ("I", "Q", "U", "V")
 
-#: Section 14.0's ``convention_identity`` object, verbatim.  No listed
+#: The ``convention_identity`` object, verbatim.  No listed
 #: convention is implementation-selected, so the mapping is a literal.
 CONVENTION_IDENTITY: Final[Mapping[str, Any]] = MappingProxyType(
     {
@@ -139,12 +138,12 @@ CONVENTION_IDENTITY: Final[Mapping[str, Any]] = MappingProxyType(
 
 
 # ---------------------------------------------------------------------------
-# Section 3.1 exact rational serialization
+# Exact rational serialization
 # ---------------------------------------------------------------------------
 
 
 def canonical_rational(value: Fraction | int) -> str:
-    """Return Section 3.1's normalized ``p/q`` spelling of an exact rational.
+    """Return the normalized ``p/q`` spelling of an exact rational.
 
     Parameters
     ----------
@@ -164,14 +163,14 @@ def canonical_rational(value: Fraction | int) -> str:
 
 
 def parse_rational(text: str) -> Fraction:
-    """Parse a Section 3.1 canonical ``p/q`` string back to its exact value.
+    """Parse a canonical ``p/q`` string back to its exact value.
 
     Raises
     ------
     ValueError
         If ``text`` is not the canonical spelling of its own value.  A consumer
         that accepted ``2/4`` or ``+1/2`` would let two spellings of one number
-        produce two digests, which Section 14.0 forbids.
+        produce two digests, which is forbidden.
     """
     if not isinstance(text, str) or "/" not in text:
         raise ValueError(f"not a canonical rational: {text!r}")
@@ -188,7 +187,7 @@ def parse_rational(text: str) -> Fraction:
 def round_to_nearest_turn_radians(exact_turn: Fraction) -> float:
     """Return ``RN(exact(tau) * u)`` with one final round-to-nearest.
 
-    Section 3.1 requires the derived radian view to be a single correctly
+    The derived radian view must be a single correctly
     rounded conversion of ``exact(tau) * <exact rational>`` with **no**
     intermediate binary64 arithmetic.  ``Fraction`` multiplication is exact and
     ``float(Fraction)`` is the unique round-to-nearest-ties-to-even binary64,
@@ -198,14 +197,14 @@ def round_to_nearest_turn_radians(exact_turn: Fraction) -> float:
 
 
 # ---------------------------------------------------------------------------
-# Section 14.0 canonical JSON and digest vocabulary
+# Canonical JSON and digest vocabulary
 # ---------------------------------------------------------------------------
 
 
 def _ecmascript_number(value: float) -> str:
     """Render a finite binary64 with ECMAScript ``Number::toString`` spelling.
 
-    Section 14 requires RFC 8785 / ECMAScript shortest-round-trip numbers, so
+    RFC 8785 / ECMAScript shortest-round-trip numbers are required, so
     ``1.0`` and ``1e0`` are not canonical bytes for the integer one.  Python's
     ``repr`` already produces the shortest round-tripping decimal; only the
     integral-value and exponent spellings differ, and both are corrected here.
@@ -245,11 +244,11 @@ def _ecmascript_number(value: float) -> str:
 
 
 def _render(value: Any) -> str:
-    """Render one JSON value with Section 14's exact serialization.
+    """Render one JSON value with the exact serialization.
 
     ``json.dumps`` is deliberately not used for the numbers: its encoder is
     hard-wired to ``float.__repr__``, which spells the integer one as ``1.0``
-    and the exponent of ``1e-7`` as ``1e-07``.  Section 14 accepts neither, so
+    and the exponent of ``1e-7`` as ``1e-07``.  Neither is accepted, so
     the number path is rendered here and only strings are delegated to the
     standard escaper.  Object keys are sorted by code point, which is exactly
     what ``sort_keys`` would have done.
@@ -284,12 +283,12 @@ def _render(value: Any) -> str:
 
 
 def canonical_json(value: Any) -> bytes:
-    """Return Section 14's ``J(x)`` bytes for a JSON-primitive tree."""
+    """Return the ``J(x)`` bytes for a JSON-primitive tree."""
     return _render(value).encode("utf-8")
 
 
 def domain_digest(domain: str, payload: bytes) -> str:
-    """Return Section 14.0's ``D(d, p) = SHA256(d || NUL || U64(len(p)) || p)``."""
+    """Return the ``D(d, p) = SHA256(d || NUL || U64(len(p)) || p)``."""
     if not domain or not domain.isascii() or "\x00" in domain:
         raise ValueError("digest domain must be a non-empty NUL-free ASCII string")
     digest = hashlib.sha256()
@@ -303,11 +302,11 @@ def domain_digest(domain: str, payload: bytes) -> str:
 def streamed_domain_digest(domain: str, chunks: Callable[[], Iterator[bytes]]) -> str:
     """Return ``D(domain, payload)`` for a payload that is never materialized.
 
-    Section 14.0's ``D`` prefixes the payload with its own length, so a single
+    The ``D`` prefixes the payload with its own length, so a single
     streaming pass cannot produce it.  ``chunks`` is therefore a factory that
     yields the payload's bytes on demand and is called twice: once to measure
     the length and once to feed the hash.  Nothing but the running length and
-    the hash state is retained, which is what Sections 12.1 and 14.2 require of
+    the hash state is retained, which is what is required of
     the ledgers whose expanded arrays are far larger than the artifact.
     """
     if not domain or not domain.isascii() or "\x00" in domain:
@@ -355,7 +354,7 @@ def array_digest(
     *,
     dtype: str,
 ) -> str:
-    """Return Section 14.0's ``A(d, role, axes, units, array)`` identity.
+    """Return the ``A(d, role, axes, units, array)`` identity.
 
     Role, rank, shape, axis names, units, endianness and dtype are all
     authenticated before hashing, so two buffers with the same bytes but a
@@ -403,12 +402,12 @@ def array_digest(
 
 
 def f64be(value: float) -> str:
-    """Return Section 14.0's ``F64(x)``: 16 lowercase hex characters."""
+    """Return the ``F64(x)``: 16 lowercase hex characters."""
     return struct.pack(">d", float(value)).hex()
 
 
 def decode_f64be(text: str) -> float:
-    """Return the binary64 a Section 14.0 ``F64`` string encodes."""
+    """Return the binary64 a ``F64`` string encodes."""
     if not isinstance(text, str) or len(text) != 16:
         raise ValueError(f"not an F64 string: {text!r}")
     if text != text.lower():
@@ -417,7 +416,7 @@ def decode_f64be(text: str) -> float:
 
 
 # ---------------------------------------------------------------------------
-# Section 7.3 truncation dimensions
+# Truncation dimensions
 # ---------------------------------------------------------------------------
 
 
@@ -433,7 +432,7 @@ def next_power_of_two(value: int) -> int:
 
 @dataclass(frozen=True, slots=True)
 class MModeDimensions:
-    """Section 7.3's declared and derived truncation dimensions.
+    """The declared and derived truncation dimensions.
 
     ``lcheck``, ``mcheck`` and ``qcheck`` have no configuration knobs: every
     production run derives them from the three declared values by the frozen
@@ -450,7 +449,7 @@ class MModeDimensions:
 
     @property
     def diagnostic_nsides(self) -> tuple[int, ...]:
-        """Return Section 7.3's ``Q_diag``, which the frozen formulas fix."""
+        """Return the ``Q_diag``, which the frozen formulas fix."""
         return (self.qcheck,)
 
     @property
@@ -467,7 +466,7 @@ class MModeDimensions:
 def derive_mmode_dimensions(
     *, lmax: int, mmax: int, quadrature_nside: int
 ) -> MModeDimensions:
-    """Derive Section 7.3's ``lcheck``, ``mcheck`` and ``qcheck``.
+    """Derive the ``lcheck``, ``mcheck`` and ``qcheck``.
 
     ``lcheck = min(lmax + max(8, lmax // 8), 4096)``,
     ``mcheck = min(lcheck, mmax + max(8, max(1, mmax // 8)))`` and
@@ -487,18 +486,18 @@ def derive_mmode_dimensions(
 
 
 # ---------------------------------------------------------------------------
-# Section 5.3 packed scalar representation
+# Packed scalar representation
 # ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, slots=True)
 class ScalarPackedTable:
-    """Section 5.3's scalar packed block table.
+    """The scalar packed block table.
 
     Rows are ``(m, l_start, l_stop, value_start, value_stop)``, signed-m-major
     over the inclusive ascending range ``-mmax..mmax`` with ascending ``l``
     inside each row.  ``l_start = max(abs(m), abs(spin))`` -- ``abs(m)`` for the
-    scalar spin-zero subset M1 binds -- and ``l_stop = lmax + 1``; each row
+    scalar spin-zero subset -- and ``l_stop = lmax + 1``; each row
     starts at the preceding row's ``value_stop``, beginning at zero.  Invalid
     ``(l, m, s)`` cells **do not exist**: no padding is allocated, so no padded
     value can enter a digest.
@@ -512,7 +511,7 @@ class ScalarPackedTable:
 
     @property
     def field_order(self) -> tuple[str, ...]:
-        """Return Section 5.3's fixed science field order."""
+        """Return the fixed science field order."""
         return FIELD_ORDER
 
     @property
@@ -522,7 +521,7 @@ class ScalarPackedTable:
 
     @property
     def block_table_domain(self) -> str:
-        """Return the Section 14.0 domain the table digest is taken under."""
+        """Return the domain the table digest is taken under."""
         return SCALAR_BLOCK_TABLE_DOMAIN
 
     @property
@@ -554,7 +553,7 @@ class ScalarPackedTable:
 class ScalarHarmonicCoefficients:
     """A packed scalar coefficient buffer bound to the table describing it.
 
-    Section 5.3 makes the block table and the packed value buffer inseparable.
+    The block table and the packed value buffer are inseparable.
     ``__array__`` publishes the values so ordinary NumPy expressions work, while
     the table travels with them so ``scalar_coefficient`` never has to guess a
     layout from a buffer length.
@@ -619,11 +618,11 @@ class ScalarPackedCube:
 
 
 # ---------------------------------------------------------------------------
-# Section 5.3 packed polarized representation
+# Packed polarized representation
 # ---------------------------------------------------------------------------
 
 
-#: Section 5.3's exact polarized block-row field order.  The row is the scalar
+#: The exact polarized block-row field order.  The row is the scalar
 #: row plus the three field-identifying columns; ``field_index`` is the position
 #: in :data:`FIELD_ORDER` and ``spin`` the matching :data:`SPIN_ORDER` entry.
 POLARIZED_BLOCK_FIELDS: Final[tuple[str, ...]] = (
@@ -640,7 +639,7 @@ POLARIZED_BLOCK_FIELDS: Final[tuple[str, ...]] = (
 
 @dataclass(frozen=True, slots=True)
 class PolarizedPackedTable:
-    """Section 5.3's polarized packed block table.
+    """The polarized packed block table.
 
     "For each signed ``m`` in the inclusive ascending range ``-mmax..mmax``, and
     then for each field in that fixed order, one immutable
@@ -651,12 +650,12 @@ class PolarizedPackedTable:
     starts at the preceding row's ``value_stop``, beginning at zero.
 
     The ``abs(spin)`` floor is the only structural difference from the scalar
-    table M1 ships, and it is what makes a spin row genuinely shorter: a spin
-    ``+-2`` field has no ``l = 0`` or ``l = 1`` cell, and Section 5.3 is explicit
-    that "invalid ``(l, m, s)`` cells do not exist and are not represented by
-    padding whose value could enter a digest".
+    table, and it is what makes a spin row genuinely shorter: a spin
+    ``+-2`` field has no ``l = 0`` or ``l = 1`` cell, and invalid
+    ``(l, m, s)`` cells do not exist and are not represented by padding whose
+    value could enter a digest.
 
-    The table is serialized under Section 14's exact block-table domain -- the
+    The table is serialized under the exact block-table domain -- the
     same ``radiosim.mmode-packed-block-table.v1`` the scalar table uses -- so a
     scalar and a polarized table are distinguished by their rows rather than by
     a second domain literal.
@@ -670,7 +669,7 @@ class PolarizedPackedTable:
 
     @property
     def field_order(self) -> tuple[str, ...]:
-        """Return Section 5.3's fixed science field order."""
+        """Return the fixed science field order."""
         return FIELD_ORDER
 
     @property
@@ -680,7 +679,7 @@ class PolarizedPackedTable:
 
     @property
     def block_table_domain(self) -> str:
-        """Return the Section 14.0 domain the table digest is taken under."""
+        """Return the domain the table digest is taken under."""
         return SCALAR_BLOCK_TABLE_DOMAIN
 
     @property
@@ -699,7 +698,7 @@ class PolarizedPackedTable:
             return FIELD_ORDER.index(str(field))
         except ValueError:  # pragma: no cover - defensive
             raise KeyError(
-                f"{field!r} is not one of Section 5.3's fields {FIELD_ORDER}"
+                f"{field!r} is not one of the fields {FIELD_ORDER}"
             ) from None
 
     def row(self, field: str, order: int) -> Mapping[str, Any]:
@@ -716,7 +715,7 @@ class PolarizedPackedTable:
         ------
         IndexError
             If the cell is outside the retained band or below the spin floor.
-            Section 5.3's absent cell is absent, never silently zero.
+            the absent cell is absent, never silently zero.
         """
         row = self.row(field, int(order))
         start, stop = int(row["l_start"]), int(row["l_stop"])
@@ -739,7 +738,7 @@ def _freeze_packed(values: np.ndarray, expected_last: int, rank: int) -> np.ndar
 class PolarizedHarmonicCoefficients:
     """A packed full-Stokes coefficient buffer bound to its table.
 
-    Section 5.3 makes the block table and the packed value buffer inseparable,
+    The block table and the packed value buffer are inseparable,
     so the table travels with the values and :meth:`coefficient` never infers a
     layout from a buffer length.
     """

@@ -1,11 +1,11 @@
-"""Tier 7D: the strict ``jones:`` configuration schema.
+"""The strict ``jones:`` configuration schema.
 
-``Tier7JonesSciencePlan.md`` Section 21.  This file owns what a *schema* can
-decide on its own -- shape, types, unknown keys, unknown ``kind`` -- and nothing
-that needs a resolved instrument or a resolved band.  Those rejections (R2,
-R4-R7, R11) live in ``tests/unit/test_core/test_jones_resolution.py``, because
-Section 26.1 makes the stage a failure is raised at part of the contract, and
-splitting the tests the same way is what keeps that honest.
+This file owns what a *schema* can decide on its own -- shape, types, unknown
+keys, unknown ``kind`` -- and nothing that needs a resolved instrument or a
+resolved band.  Those rejections live in
+``tests/unit/test_core/test_jones_resolution.py``, because the stage a failure
+is raised at is part of the contract, and splitting the tests the same way is
+what keeps that honest.
 """
 
 from __future__ import annotations
@@ -147,7 +147,7 @@ def _document(tmp_path, block: str) -> dict[str, Any]:
 
 @pytest.mark.parametrize("block", _ACCEPTED_YAML)
 def test_every_documented_jones_block_validates(tmp_path, block: str) -> None:
-    """Section 21.2's YAML, as written, must parse."""
+    """The documented YAML, as written, must parse."""
     data = _document(tmp_path, block)
 
     assert collect_schema_issues(data) == ()
@@ -158,12 +158,12 @@ def test_every_documented_jones_block_validates(tmp_path, block: str) -> None:
 
 
 def test_an_omitted_section_is_none_and_not_an_empty_model(tmp_path) -> None:
-    """The distinction R2 rests on.
+    """An omitted section is distinct from an empty one.
 
     A ``default_factory`` would make an absent section and ``jones: {}``
     indistinguishable, and then either both would be rejected -- breaking every
     configuration ever written -- or neither would, which is the silent no-op
-    this tier removes.
+    the schema avoids.
     """
     config = RadioSimConfig.model_validate(valid_config_mapping(tmp_path))
 
@@ -171,7 +171,7 @@ def test_an_omitted_section_is_none_and_not_an_empty_model(tmp_path) -> None:
 
 
 def test_an_empty_section_parses_and_is_left_for_resolution(tmp_path) -> None:
-    """``jones: {}`` is well formed; it is R2, at resolution, that rejects it."""
+    """``jones: {}`` is well formed; resolution is what rejects it."""
     data = _document(tmp_path, "jones: {}")
 
     config = RadioSimConfig.model_validate(data)
@@ -186,7 +186,7 @@ def test_an_empty_section_parses_and_is_left_for_resolution(tmp_path) -> None:
 
 
 def test_jones_models_are_strict_and_frozen() -> None:
-    """Tier 1/5/6 discipline: extra keys forbidden, instances frozen."""
+    """Extra keys forbidden, instances frozen."""
     for model in (
         JonesConfig,
         GainTermConfig,
@@ -206,21 +206,13 @@ def test_jones_models_are_strict_and_frozen() -> None:
 
 
 def test_no_term_letter_is_accepted_ahead_of_its_physics(tmp_path) -> None:
-    """R3's companion property, at the slice where it stops needing a witness.
+    """The schema surface never runs ahead of the physics.
 
-    The property this pins has always been "the schema surface never runs ahead
-    of the physics": while a planned term existed, it was pinned by writing that
-    term's letter into a document and watching the parse fail.
-
-    FLIPPED BY: Tier 7E (``D`` was the witness), Tier 7F (``P``), and Tier 7G,
-    which moved the witness to ``M``.
-
-    FLIPPED BY: Tier 7H, which implements ``M`` and ``Q`` -- the last two terms
-    of any kind.  There is no letter left to write, so the property is asserted
-    directly instead: every letter the schema accepts resolves to a term whose
-    ``term_status`` is ``"implemented"``, and an *unknown* letter is still
-    rejected.  That is strictly stronger than the witness form, which only ever
-    checked one letter at a time.
+    Every term is implemented, so there is no unimplemented letter left to write
+    into a document and watch fail.  The property is asserted directly: every
+    letter the schema accepts resolves to a term whose ``term_status`` is
+    ``"implemented"``, and an *unknown* letter is still rejected.  That is
+    strictly stronger than writing one unimplemented letter at a time.
     """
     import radiosim.core.jones as jones_package
     from radiosim.io.jones_config import JONES_TERM_LETTERS
@@ -414,7 +406,7 @@ def test_complex_coefficients_survive_the_schema() -> None:
 
 @pytest.mark.parametrize("literal", ["1+2j", "0.5", None])
 def test_a_complex_value_written_as_a_string_is_rejected(literal: Any) -> None:
-    """Section 21.3: never a Python complex literal, never a string."""
+    """Never a Python complex literal, never a string."""
     with pytest.raises(ValidationError):
         BandpassTermConfig.model_validate(
             {"model": {"kind": "polynomial", "coefficients": [literal]}}
@@ -422,7 +414,7 @@ def test_a_complex_value_written_as_a_string_is_rejected(literal: Any) -> None:
 
 
 def test_every_unit_bearing_field_carries_its_unit_in_its_name() -> None:
-    """Section 21.3: no unit is implicit.
+    """No unit is implicit.
 
     Checked mechanically over the declared field names rather than by reading
     them, so a field added later without a suffix fails here instead of being
@@ -444,7 +436,7 @@ def test_every_unit_bearing_field_carries_its_unit_in_its_name() -> None:
         "time_model",
         "rate_per_hour",
         "period_hours",
-        # Tier 7E.  ``amplitude`` is a dimensionless reflection coefficient;
+        # ``amplitude`` is a dimensionless reflection coefficient;
         # ``d``, ``d0``, ``d1`` and ``d_terms`` are dimensionless leakages;
         # ``ixr_db`` carries its unit in the ``_db`` the field name ends in, and
         # decibels are the one unit the suffix table does not list because no
@@ -464,7 +456,7 @@ def test_every_unit_bearing_field_carries_its_unit_in_its_name() -> None:
         "D",
         "P",
         "enabled",
-        # Tier 7G.  ``mapping_function`` names a model rather than carrying a
+        # ``mapping_function`` names a model rather than carrying a
         # value; ``tec``, ``faraday``, ``opacity`` and ``zenith_delay`` are
         # sub-blocks; ``zenith_opacity`` is dimensionless by definition (it is
         # an optical depth in nepers).
@@ -476,13 +468,13 @@ def test_every_unit_bearing_field_carries_its_unit_in_its_name() -> None:
         "zenith_opacity",
         "T",
         "Z",
-        # Tier 7H.  ``matrix``, ``antennas`` and ``per_baseline`` carry no
+        # ``matrix``, ``antennas`` and ``per_baseline`` carry no
         # physical unit: a closure error is a dimensionless multiplicative
         # factor keyed by an antenna-number pair.  ``bandwidth_smearing`` and
         # ``time_smearing`` are switches, and the two quantities they *would*
         # carry a unit for -- the channel width and the integration time -- are
         # deliberately not fields at all, because they come from the resolved
-        # observation configuration (Section 20.11).
+        # observation configuration.
         "matrix",
         "antennas",
         "per_baseline",
@@ -492,8 +484,8 @@ def test_every_unit_bearing_field_carries_its_unit_in_its_name() -> None:
         "Q",
     }
     # ``_tecu`` (electron column), ``_m2`` (rotation measure, rad m^-2) and
-    # ``_hpa`` (surface pressure) join the table with Tier 7G's two terms.  The
-    # rule Section 21.3 states is that the unit is in the name, not that the
+    # ``_hpa`` (surface pressure) join the table with the ``T`` and ``Z`` terms.  The
+    # rule is that the unit is in the name, not that the
     # list of units is closed.
     suffixes = ("_rad", "_deg", "_hz", "_s", "_m", "_km", "_tecu", "_m2", "_hpa")
     for model in (
@@ -624,7 +616,7 @@ def test_per_antenna_is_an_immutable_tuple() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Tier 7F: the P block
+# The P block
 # ---------------------------------------------------------------------------
 
 _PARALLACTIC = """
@@ -635,12 +627,11 @@ jones:
 
 
 def test_the_parallactic_block_is_a_bare_enabled_flag(tmp_path) -> None:
-    """Section 21.3: ``P`` has no free parameter, so it declares none.
+    """``P`` has no free parameter, so it declares none.
 
     The parallactic angle is fully determined by the instrument, the time grid
     and the directions.  Inventing a parameter to make ``P`` look like the other
-    terms would be dishonest, and the plan says so; the schema is where that
-    shows.
+    terms would be dishonest; the schema is where that shows.
     """
     config = RadioSimConfig.model_validate(_document(tmp_path, _PARALLACTIC))
 
@@ -659,7 +650,7 @@ def test_the_parallactic_block_requires_the_flag_and_forbids_anything_else(
     says nothing while looking like a decision.  ``minimum_elevation_deg`` is
     rejected because the accepted YAML's own comment said the directions it
     named were already masked -- a field documented as having no effect is the
-    surface this tier exists to remove (Section 21.3, 7F correction).
+    surface the schema exists to avoid.
     """
     with pytest.raises(ValidationError):
         RadioSimConfig.model_validate(_document(tmp_path, "jones:\n  P: {}\n"))
@@ -686,9 +677,9 @@ def test_the_parallactic_block_is_frozen_and_strict() -> None:
 def test_enabled_false_parses_and_is_rejected_at_resolution(tmp_path) -> None:
     """The schema accepts the word; the resolver rejects the meaning.
 
-    Section 21's "there is no ``enabled: false``" is a rule about runs, not
-    about parsing, and R7 is the rejection that states it -- with a message that
-    tells the user to remove the block.  Putting the refusal here instead would
+    "There is no ``enabled: false``" is a rule about runs, not about parsing,
+    and resolution is the rejection that states it -- with a message that tells
+    the user to remove the block.  Putting the refusal here instead would
     replace that sentence with a type error.
     """
     config = RadioSimConfig.model_validate(
@@ -702,7 +693,7 @@ def test_enabled_false_parses_and_is_rejected_at_resolution(tmp_path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Tier 7G: the T and Z blocks
+# The T and Z blocks
 # ---------------------------------------------------------------------------
 
 _TROPOSPHERE = """
@@ -735,7 +726,7 @@ jones:
 
 
 def test_the_accepted_troposphere_block_parses(tmp_path) -> None:
-    """Section 21.2's ``T`` block, as written, with every field resolved."""
+    """The documented ``T`` block, as written, with every field resolved."""
     config = RadioSimConfig.model_validate(_document(tmp_path, _TROPOSPHERE))
 
     assert config.jones is not None
@@ -752,7 +743,7 @@ def test_the_accepted_troposphere_block_parses(tmp_path) -> None:
 
 
 def test_the_accepted_ionosphere_block_parses(tmp_path) -> None:
-    """Section 21.2's ``Z`` block, including the optional Faraday sub-block."""
+    """The documented ``Z`` block, including the optional Faraday sub-block."""
     config = RadioSimConfig.model_validate(_document(tmp_path, _IONOSPHERE))
 
     assert config.jones is not None
@@ -901,11 +892,11 @@ def test_the_minimum_elevation_is_required_and_bounded(model: type) -> None:
 def test_a_negative_range_value_parses_and_is_rejected_at_resolution(
     tmp_path,
 ) -> None:
-    """R9 and R10 are physics, not types, so they belong to the resolver.
+    """Negative ranges are physics, not types, so they belong to the resolver.
 
     The schema accepts the number and the resolver refuses the meaning with a
     message that names the physics -- the same division of labour ``Rc``'s
-    amplitude already has (R8).
+    amplitude already has.
     """
     config = RadioSimConfig.model_validate(
         _document(
@@ -959,12 +950,12 @@ def test_an_unknown_key_inside_the_new_blocks_is_rejected(tmp_path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Tier 7H: the two baseline-dependent blocks
+# The two baseline-dependent blocks
 # ---------------------------------------------------------------------------
 
 
 def test_the_closure_matrix_is_a_two_by_two_of_complex_values(tmp_path) -> None:
-    """``M``'s one value is a 2x2 of ``[re, im]`` pairs (Section 21.3)."""
+    """``M``'s one value is a 2x2 of ``[re, im]`` pairs"""
     config = RadioSimConfig.model_validate(
         _document(tmp_path, _CLOSURE_ERROR_ARRAY_WIDE)
     )
@@ -1004,7 +995,7 @@ def test_a_malformed_closure_block_is_rejected(tmp_path, block: str) -> None:
 
 
 def test_both_smearing_switches_are_required(tmp_path) -> None:
-    """Section 21.3's correction: neither boolean has a default.
+    """Neither boolean has a default.
 
     Which of the two mechanisms a run models is a scientific decision, and a
     default would silently make it RadioSim's.
@@ -1019,7 +1010,7 @@ def test_both_smearing_switches_are_required(tmp_path) -> None:
 
 
 def test_the_smearing_block_takes_no_width_or_integration_time(tmp_path) -> None:
-    """Section 20.11: ``dnu`` and ``dt`` are not free parameters of the term.
+    """``dnu`` and ``dt`` are not free parameters of the term.
 
     A ``channel_width_hz`` here would be a second, contradictable statement of
     something the observation configuration already resolves, and the run would

@@ -1,4 +1,4 @@
-"""Tier 1G target contract for removing dictionary configuration paths."""
+"""Target contract for removing dictionary configuration paths."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Pure Tier 1C backend-strategy and precision resolution tests."""
+"""Pure backend-strategy and precision resolution tests."""
 
 from __future__ import annotations
 

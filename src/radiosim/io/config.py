@@ -1,6 +1,6 @@
 """Strict, immutable user-input configuration models for RadioSim.
 
-This module owns the Tier 1 input document and its public YAML acquisition and
+This module owns the input document and its public YAML acquisition and
 serialization boundaries.  It validates and copies user-authored values and
 exposes pure semantic and unsupported-feature issue collectors.  It does not
 select a backend or device, execute sky loaders, or create output directories.
@@ -415,15 +415,15 @@ class SkyProvenanceInput(StrictFrozenModel):
 
 
 class TangentPolarizationFrameConfig(StrictFrozenModel):
-    """SCI-004 Section 5.1's declared per-source tangent-polarization frame.
+    """The declared per-source tangent-polarization frame.
 
-    ``docs/development/sci004_mmode_design.md`` Section 5.1 fixes exactly six
-    fields and requires "every point or HEALPix payload with non-zero ``Q`` or
-    ``U``" to carry them.  A document declares the *source* convention, which is
-    why ``position_angle`` admits the HEALPix/CMB ``north_through_west`` sense
-    beside the canonical IAU one: "a HEALPix/CMB ``U`` convention is converted
-    explicitly to RadioSim IAU North-through-East before canonical storage".
-    The stored frame is always canonical; only the declaration may differ.
+    Exactly six fields are fixed, and every point or HEALPix payload with
+    non-zero ``Q`` or ``U`` must carry them.  A document declares the *source*
+    convention, which is why ``position_angle`` admits the HEALPix/CMB
+    ``north_through_west`` sense beside the canonical IAU one: a HEALPix/CMB
+    ``U`` convention is converted explicitly to RadioSim IAU North-through-East
+    before canonical storage.  The stored frame is always canonical; only the
+    declaration may differ.
     """
 
     schema_version: Literal["radiosim.sky-tangent-polarization.v1"] = (
@@ -438,7 +438,7 @@ class TangentPolarizationFrameConfig(StrictFrozenModel):
     stokes_v: Literal["iau_incoming_r_minus_l"] = "iau_incoming_r_minus_l"
 
     def as_mapping(self) -> dict[str, str]:
-        """Return the exact six-key object in Section 5.1's order."""
+        """Return the exact six-key object in canonical order."""
         return {
             "schema_version": self.schema_version,
             "coordinate_frame": self.coordinate_frame,
@@ -467,8 +467,8 @@ class SkySourceConfig(StrictFrozenModel):
     region: SkyRegionInput = None
     brightness_conversion: Literal["planck", "rayleigh-jeans"] | None = None
     provenance_override: SkyProvenanceInput | None = None
-    #: SCI-004 Section 5.1's declared source convention.  It is optional here
-    #: because "an I/V-only payload may omit the tangent block"; the m-mode
+    #: The declared source convention.  It is optional here because an
+    #: I/V-only payload may omit the tangent block; the m-mode
     #: semantic contract below rejects a *declared* polarized payload without
     #: one, and the container-level ``TangentPolarizationFrame.require_for``
     #: rejects a programmatic one whose polarization is only known after load.
@@ -479,7 +479,7 @@ class SkySourceConfig(StrictFrozenModel):
 
         Only a source kind that carries an explicit linear-polarization control
         can answer at document level.  Every other kind's polarization is a
-        property of the data it loads, so Section 5.1's rule is enforced for
+        property of the data it loads, so the rule is enforced for
         those at the container boundary instead of guessed at here.
         """
         fraction = getattr(self, "polarization_fraction", None)
@@ -1295,9 +1295,8 @@ class SkyModelConfig(StrictFrozenModel):
 class ObsTimeConfig(StrictFrozenModel):
     """Required observation start, duration, and cadence.
 
-    This untagged UTC interval remains the only ``rime`` time input
-    (``docs/development/sci004_mmode_design.md`` Section 3.2).  It is unchanged
-    by SCI-004: the old model and every old serialized ``rime`` snapshot stay
+    This untagged UTC interval remains the only ``rime`` time input.  The
+    model and every serialized ``rime`` snapshot stay
     byte-identical when the full-sidereal variant is absent.
     """
 
@@ -1312,14 +1311,14 @@ class ObsTimeConfig(StrictFrozenModel):
 
 
 class FullSiderealObsTimeConfig(StrictFrozenModel):
-    """The strict full-sidereal m-mode time variant (Section 3.2).
+    """The strict full-sidereal m-mode time variant.
 
     ``sidereal_samples`` is a strict positive integer and
     ``integration_fraction`` a strict finite float in ``(0, 1]`` that scales the
     top-hat width without removing a sample.  No duration, UTC cadence, explicit
     time list, flag or window weight is accepted in this variant: the sample
     centres are a complete, unflagged, uniformly spaced Earth Rotation Angle
-    cycle with no duplicated endpoint, and Section 3.1's exact-turn construction
+    cycle with no duplicated endpoint, and the exact-turn construction
     owns every centre, boundary and horizon cut.
     """
 
@@ -1484,12 +1483,11 @@ ObsFrequencyConfig = Annotated[
 class VisibilityConfig(StrictFrozenModel):
     """Visibility calculation input.
 
-    There is no ``calculation_type`` field.  It was removed before v1.0
-    (``Tier7JonesSciencePlan.md`` Section 33.2, defect D13): it validated two
-    values, no module in ``src/radiosim`` ever read it, and the strategy it
-    appeared to select is chosen by ``execution.simulator``, whose accepted
-    values equal the simulator registry keys by an asserted invariant (I15).
-    A document that still sets it is rejected with removed-field guidance (R1).
+    There is no ``calculation_type`` field.  It was removed before v1.0:
+    it validated two values, no module in ``src/radiosim`` ever read it, and
+    the strategy it appeared to select is chosen by ``execution.simulator``,
+    whose accepted values equal the simulator registry keys.  A document that
+    still sets it is rejected with removed-field guidance.
     """
 
     sky_representation: Literal["point_sources", "healpix_map", "hybrid"] = (
@@ -1498,8 +1496,8 @@ class VisibilityConfig(StrictFrozenModel):
     allow_lossy_point_materialization: bool = False
     #: Opt in to folding point sources into the HEALPix grid under
     #: ``sky_representation: healpix_map``.  Rasterization quantizes source
-    #: positions to pixel centers, so Tier 6F made it explicit rather than
-    #: silent (``Tier6HybridRuntimePlan.md`` Sections 8.2, 18.3).  Prefer
+    #: positions to pixel centers, so it is explicit rather than
+    #: silent.  Prefer
     #: ``sky_representation: hybrid``, which sums both components losslessly.
     allow_lossy_point_rasterization: bool = False
 
@@ -1514,9 +1512,9 @@ class CoordinatePrecisionInput(StrictFrozenModel):
 class JonesPrecisionInput(StrictFrozenModel):
     """Per-Jones-term precision input.
 
-    One field per term letter, including the three Tier 7D added -- ``C``, ``H``
-    and the extended calibration terms -- so that no term in the canonical chain
-    is without a declared precision (defect D15).
+    One field per term letter, including ``C``, ``H`` and the extended
+    calibration terms -- so that no term in the canonical chain is without a
+    declared precision.
     """
 
     geometric_phase: PrecisionLevel = "float64"
@@ -1673,7 +1671,7 @@ class SolverExecutionConfig(StrictFrozenModel):
 
 
 class MModeExecutionConfig(StrictFrozenModel):
-    """The strict ``execution.mmode`` block (Section 8).
+    """The strict ``execution.mmode`` block.
 
     The three convention fields are required exact literals, so a document
     cannot select an unreviewed forward model, frame or harmonic convention by
@@ -1693,7 +1691,7 @@ class MModeExecutionConfig(StrictFrozenModel):
 
     @model_validator(mode="after")
     def validate_declared_truncation(self) -> MModeExecutionConfig:
-        """Enforce the Section 7.3 bounds a single block can decide alone."""
+        """Enforce the bounds a single block can decide alone."""
         if self.mmax > self.lmax:
             raise ValueError("execution.mmode.mmax must be at most lmax")
         nside = self.quadrature_nside
@@ -1711,9 +1709,8 @@ class ExecutionConfig(StrictFrozenModel):
     precision: PrecisionInput = Field(
         default_factory=lambda: PrecisionInput(preset="standard")
     )
-    #: ``docs/development/sci004_mmode_design.md`` Section 2 keeps one standing
-    #: invariant exact: the accepted values here are exactly the simulator
-    #: registry keys.  After M1 that set is ``{"rime", "mmode"}``.
+    #: The accepted values here are exactly the simulator registry keys, which
+    #: are ``{"rime", "mmode"}``.
     simulator: Literal["rime", "mmode"] = "rime"
     #: Required with ``simulator='mmode'`` and forbidden with ``rime``.  An
     #: absent or default block never changes a direct run.
@@ -1737,8 +1734,7 @@ class ExecutionConfig(StrictFrozenModel):
         """Name the removed backend explicitly instead of listing literals.
 
         Without this the strict literal set would reject ``numba`` with a
-        generic Pydantic enumeration error that never mentions ``dask``
-        (``Tier6HybridRuntimePlan.md`` Section 18.3).
+        generic Pydantic enumeration error that never mentions ``dask``.
         """
         if not isinstance(value, Mapping):
             return value
@@ -1792,7 +1788,7 @@ class CliWorkflowConfig(StrictFrozenModel):
             ),
             "sky_model_frequency_hz": (
                 "workflow.sky_model_frequency_hz: removed before v1.0; "
-                "no Tier 4 sky renderer consumes it"
+                "no sky renderer consumes it"
             ),
         }
         for field_name in (
@@ -1895,15 +1891,14 @@ _REMOVED_BEAM_FIELD_GUIDANCE: dict[str, str] = {
         "Use ordered beams.assignments[] entries with tagged .antenna and .beam values."
     ),
     "beam_za_max_deg": (
-        "Tier 3 requires full visible-hemisphere coverage; beams.model has no "
+        "Full visible-hemisphere coverage is required; beams.model has no "
         "partial angular-read field."
     ),
     "beam_za_buffer_deg": (
-        "Tier 3 loads full angular axes; beams.model has no ZA buffer field."
+        "Full angular axes are loaded; beams.model has no ZA buffer field."
     ),
     "beam_freq_buffer_hz": (
-        "Tier 3 loads the full frequency axis; beams.beam has no frequency "
-        "buffer field."
+        "The full frequency axis is loaded; beams.beam has no frequency buffer field."
     ),
     "beam_peak_normalize": (
         "Use beams.beam.normalization=peak as a BeamFITS file requirement; runtime "
@@ -1920,12 +1915,12 @@ _REMOVED_BEAM_FIELD_GUIDANCE: dict[str, str] = {
     "taper": (
         "Use beams.model.taper.kind for circular_aperture or "
         "beams.model.taper_profile.kind for analytical_illumination; the old "
-        "implementation ignored this value; select an active Tier 3 model."
+        "implementation ignored this value; select an active model."
     ),
     "edge_taper_dB": (
         "Use beams.model.taper.edge_taper_db on Gaussian, parabolic, or "
         "parabolic-squared direct circular tapers; the old implementation ignored "
-        "this value; select an active Tier 3 model."
+        "this value; select an active model."
     ),
     "feed_model": (
         "Use beams.model.kind=analytical_illumination or numerical_illumination "
@@ -1933,27 +1928,27 @@ _REMOVED_BEAM_FIELD_GUIDANCE: dict[str, str] = {
     ),
     "feed_computation": (
         "Use beams.model.kind=analytical_illumination or numerical_illumination; "
-        "the old implementation ignored this value; select an active Tier 3 model."
+        "the old implementation ignored this value; select an active model."
     ),
     "feed_params": (
         "Use typed beams.model.illumination.focal_ratio and the selected q, "
         "b_over_lambda, or height_wavelengths field; the old implementation "
-        "ignored this value; select an active Tier 3 model."
+        "ignored this value; select an active model."
     ),
     "reflector_type": (
         "Use beams.model.reflector.kind only under analytical_illumination or "
         "numerical_illumination; the old implementation ignored this value; select "
-        "an active Tier 3 model."
+        "an active model."
     ),
     "magnification": (
         "Use beams.model.reflector.kind=cassegrain with "
         "beams.model.reflector.magnification greater than 1; the old implementation "
-        "ignored this value; select an active Tier 3 model."
+        "ignored this value; select an active model."
     ),
     "aperture_params": (
         "Use beams.model.north_length_m/east_length_m for rectangular_aperture or "
         "north_diameter_m/east_diameter_m for elliptical_aperture; the old "
-        "implementation ignored this value; select an active Tier 3 model."
+        "implementation ignored this value; select an active model."
     ),
     "use_beam_file": "Use beams.mode=shared_fits and beams.beam.path.",
     "use_different_beams": (
@@ -1965,12 +1960,11 @@ _REMOVED_BEAM_FIELD_GUIDANCE: dict[str, str] = {
         "Use ordered beams.assignments[].antenna and beams.assignments[].beam."
     ),
     "default_beam_id": (
-        "Tier 3 has no default assignment; use a complete beams.assignments[] list."
+        "There is no default assignment; use a complete beams.assignments[] list."
     ),
     "beam_freq_interp": "Use beams.beam.frequency_interpolation=cubic or linear.",
     "beam_freq_buffer_mhz": (
-        "Tier 3 loads the full frequency axis; beams.beam has no frequency "
-        "buffer field."
+        "The full frequency axis is loaded; beams.beam has no frequency buffer field."
     ),
     "all_beam_response": "Use beams.mode and its complete tagged model or source.",
     "beam_assignment": "Use ordered beams.assignments[] tagged entries.",
@@ -1988,7 +1982,7 @@ def _legacy_beam_fields(value: Any) -> tuple[str, ...]:
 
 def _legacy_beam_error_text(fields: Sequence[str]) -> str:
     return "\n".join(
-        f"beams.{field}: removed in Tier 3; {_REMOVED_BEAM_FIELD_GUIDANCE[field]}"
+        f"beams.{field}: removed; {_REMOVED_BEAM_FIELD_GUIDANCE[field]}"
         for field in fields
     )
 
@@ -2002,10 +1996,10 @@ class RadioSimConfig(StrictFrozenModel):
         default_factory=BaselineSelectionConfig
     )
     receptors: ReceptorsConfig = Field(default_factory=ReceptorsConfig)
-    #: The Tier 7 Jones-term section.  ``None`` -- not an empty model -- is the
+    #: The Jones-term section.  ``None`` -- not an empty model -- is the
     #: default, because an absent section and a present-but-empty one are
     #: different statements: the first selects the current empty optional-term
-    #: inventory, and the second is rejected as R2.  Always-present beam,
+    #: inventory, and the second is rejected.  Always-present beam,
     #: receptor, reporting-basis, and geometric factors still apply.  A
     #: ``default_factory`` would collapse the two.
     jones: JonesConfig | None = None
@@ -2033,7 +2027,7 @@ class RadioSimConfig(StrictFrozenModel):
             PerAntennaFITSBeamsConfig,
             MixedBeamsConfig,
         ):
-            raise ValueError("beams must be an exact Tier 3 beam mode model")
+            raise ValueError("beams must be an exact beam mode model")
         return value
 
 
@@ -2166,7 +2160,7 @@ _APERTURE_PHYSICS_PATH = "beams.aperture_physics"
 _ZERNIKE_MAX_RADIAL_ORDER = 32
 _RESERVED_ZERNIKE_MODES = frozenset({(0, 0), (1, -1), (1, 1)})
 
-#: Section 3.1's two feature labels, rendered verbatim into its exact messages.
+#: The two feature labels, rendered verbatim into the exact messages.
 _APERTURE_FEATURE = "aperture physics"
 _DIAGNOSTIC_FEATURE = "Ruze power diagnostic"
 
@@ -2179,7 +2173,7 @@ _UNSUPPORTED_PRECISION_MESSAGE = (
     "float64/complex128 beam precision."
 )
 _UNSUPPORTED_OBSTRUCTION_MESSAGE = (
-    "Stage-1 Ruze power diagnostics v1 require an unobstructed pupil; the "
+    "Ruze power diagnostics v1 require an unobstructed pupil; the "
     "resolved aperture physics declares a blockage."
 )
 
@@ -2200,21 +2194,21 @@ def _stage1_profile_message(
     model_kind: str,
     taper_kind: str | None,
 ) -> str:
-    """Section 3.1's exact unsupported-profile message."""
+    """The exact unsupported-profile message."""
     return (
-        f"Stage-1 {feature} requires a canonical circular pupil; resolved model "
+        f"The {feature} requires a canonical circular pupil; resolved model "
         f"{model_kind!r} with taper {taper_kind!r} has no supported v1 profile."
     )
 
 
 def _stage1_family_message(feature: str, model_kind: str) -> str:
-    """Section 3.1's exact unsupported-family message."""
-    return f"Stage-1 {feature} does not support resolved beam family {model_kind!r}."
+    """The exact unsupported-family message."""
+    return f"The {feature} does not support resolved beam family {model_kind!r}."
 
 
 @dataclass(frozen=True, slots=True)
 class _Stage1Pupil:
-    """The resolved beam family and pupil profile one Stage-1 feature sees."""
+    """The resolved beam family and pupil profile one aperture-physics feature sees."""
 
     model_kind: str
     taper_kind: str | None
@@ -2223,7 +2217,7 @@ class _Stage1Pupil:
 
 
 def _stage1_pupil(beams: _BeamsConfig) -> _Stage1Pupil:
-    """Classify the resolved beam family and pupil against Section 3.1's table.
+    """Classify the resolved beam family and pupil against the supported-profile table.
 
     Only ``circular_aperture`` with a uniform/parabolic/parabolic-squared taper
     and ``analytical_illumination`` with a parabolic or parabolic-squared taper
@@ -2273,7 +2267,7 @@ def _stage1_pupil(beams: _BeamsConfig) -> _Stage1Pupil:
 def _authored_diagnostic_paths(beams: _BeamsConfig) -> tuple[str, ...]:
     """Return every authored diagnostic path, default then ascending index.
 
-    Section 3.5 fixes this visit order, so the first rejection recorded in
+    This visit order is fixed, so the first rejection recorded in
     evidence is the same on every run.
     """
     surface_error = beams.surface_error
@@ -2396,9 +2390,9 @@ def _zernike_semantic_issues(aperture: AperturePhysicsConfig) -> list[ConfigIssu
 
 
 def _stage1_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
-    """Collect Section 3.5's identity, domain, duplicate, and cross-field rows.
+    """Collect the identity, domain, duplicate, and cross-field rows.
 
-    Section 2 is normative: every explicitly present block must resolve to a
+    Every explicitly present block must resolve to a
     real effect, and exact identity blocks are rejected rather than accepted and
     discarded.
     """
@@ -2433,7 +2427,7 @@ def _stage1_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
                 continue
             path = f"{base}.error_beam_diagnostic"
             if obstructed:
-                # Section 3.4.1: within one diagnostic path the obstruction
+                # Within one diagnostic path the obstruction
                 # rejection runs before the missing-RMS one, so the path is not
                 # also reported as missing a surface error it will never use.
                 continue
@@ -2461,7 +2455,7 @@ def _stage1_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
 
 _SQUINT_PATH = "beams.squint"
 
-#: Section 4.1.1's exact identity message.
+#: The exact identity message.
 _SQUINT_IDENTITY_MESSAGE = (
     "A beams.squint block must carry a default record or at least one "
     "per-antenna record."
@@ -2469,9 +2463,9 @@ _SQUINT_IDENTITY_MESSAGE = (
 
 
 def _squint_unsupported_family_message(mode: str) -> str:
-    """Section 4.1.1's exact unsupported-beams-mode message."""
+    """The exact unsupported-beams-mode message."""
     return (
-        "Stage-2 beam squint supports only the analytic beams mode; resolved "
+        "Beam squint supports only the analytic beams mode; resolved "
         f"beams mode is {mode!r}."
     )
 
@@ -2481,7 +2475,7 @@ def _authored_squint_records(
 ) -> tuple[tuple[str, Any], ...]:
     """Return every authored record with its path, default then ascending index.
 
-    Section 4.1.1 fixes this visit order, so the first rejection recorded in
+    This visit order is fixed, so the first rejection recorded in
     evidence is the same on every run.
     """
     records: list[tuple[str, Any]] = []
@@ -2493,9 +2487,9 @@ def _authored_squint_records(
 
 
 def _stage2_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
-    """Collect Section 4.1.1's identity and value-domain rows.
+    """Collect the squint identity and value-domain rows.
 
-    Every code, path, and message below is frozen by Section 4.1.1.  The
+    Every code, path, and message below is frozen.  The
     identity check precedes the value-domain checks, the value-domain checks
     visit the ``default`` record and then ascending ``per_antenna`` indices, and
     each record's fields are visited in the declared field order.
@@ -2536,7 +2530,7 @@ def _stage2_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
             )
         mechanical_deg = record.mechanical_feed_position_angle_deg
         if not -180.0 < mechanical_deg <= 180.0:
-            # Section 4.1.1: the authored value is required in the canonical
+            # The authored value is required in the canonical
             # interval and is never wrapped for the author.
             issues.append(
                 ConfigIssue(
@@ -2550,9 +2544,9 @@ def _stage2_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
 
 
 def _stage2_unsupported_issues(config: RadioSimConfig) -> list[ConfigIssue]:
-    """Collect Section 4.1.1's one unsupported beams-family row.
+    """Collect the one unsupported beams-family row.
 
-    Stage-2 v1 accepts ``beams.squint`` only when the resolved beams mode is
+    Squint v1 accepts ``beams.squint`` only when the resolved beams mode is
     ``analytic``: a measured file's pattern may already contain the physical
     feed displacement, and the scalar accepted subset provides no metadata by
     which RadioSim could prove it does not.  The rejection is on the resolved
@@ -2581,9 +2575,9 @@ def _resolved_beam_precision(config: RadioSimConfig) -> str:
 
 
 def _stage1_unsupported_issues(config: RadioSimConfig) -> list[ConfigIssue]:
-    """Collect Section 3.1's unsupported pupil, family, and precision rows.
+    """Collect the unsupported pupil, family, and precision rows.
 
-    Section 3.5 fixes the ordering: aperture-owned family/profile checks run
+    The ordering is fixed: aperture-owned family/profile checks run
     before any diagnostic check, family precedes profile, profile precedes
     diagnostic precision, diagnostic paths are visited default-then-ascending,
     and a diagnostic issue already owned by the explicit aperture feature is
@@ -2593,7 +2587,7 @@ def _stage1_unsupported_issues(config: RadioSimConfig) -> list[ConfigIssue]:
     aperture = beams.aperture_physics
     diagnostic_paths = _authored_diagnostic_paths(beams)
     if aperture is None and not diagnostic_paths:
-        # Section 3.1: no existing beam with both features absent is
+        # No existing beam with both features absent is
         # re-resolved or changed.
         return []
 
@@ -2647,8 +2641,8 @@ def _stage1_unsupported_issues(config: RadioSimConfig) -> list[ConfigIssue]:
                 )
             )
         elif obstructed:
-            # Section 3.4.1's v1 narrowing: the paired region of two shifted
-            # copies of the Section 3.2 mask needs a second boundary and
+            # The v1 narrowing: the paired region of two shifted
+            # copies of the blockage mask needs a second boundary and
             # topology-root family this version does not freeze.  Only the
             # optional diagnostic is refused; the coherent surface_error loss
             # and the blockage mask in E keep their accepted behaviour.
@@ -2670,7 +2664,7 @@ def _stage1_unsupported_issues(config: RadioSimConfig) -> list[ConfigIssue]:
     return issues
 
 
-#: Section 8's frozen semantic issue codes and their exact messages.  Every
+#: The frozen semantic issue codes and their exact messages.  Every
 #: message here is a literal: the strict tests assert the whole string, so a
 #: reworded sentence is a contract break rather than a copy edit.
 MMODE_ISSUE_MESSAGES: dict[str, str] = {
@@ -2732,16 +2726,16 @@ MMODE_ISSUE_MESSAGES: dict[str, str] = {
         "rejected."
     ),
     "mmode_m1_scalar_only": (
-        "MModeSimulator phase M1 accepts Stokes I only; non-zero Q, U, or V "
-        "requires accepted phase M2."
+        "The m-mode scalar solver accepts Stokes I only; non-zero Q, U, or V "
+        "requires full-Stokes support."
     ),
 }
 
-#: Section 7.3's ceiling.  ``lmax = 4096``, and every input above ``4088``, is a
+#: The ceiling.  ``lmax = 4096``, and every input above ``4088``, is a
 #: typed rejection rather than a claim of convergence: the ceiling reserves at
 #: least eight additional multipoles inside the fixed 4096 transform ceiling.
 MMODE_LMAX_CEILING = 4088
-#: Section 7.3's floor: the smallest ``lmax`` for which the tier-2 convergence
+#: The floor: the smallest ``lmax`` for which the tier-2 convergence
 #: levels satisfy ``L1 < L2 < lmax``.  Below it the two-tier gate is not
 #: well-posed, so the document is rejected here rather than after the frame
 #: certificate.
@@ -2749,9 +2743,9 @@ MMODE_LMAX_FLOOR = 4
 
 
 def _mmode_issue(path: str, code: str, hint: str | None = None) -> ConfigIssue:
-    """Return one Section 8 issue with its exact frozen message.
+    """Return one issue with its exact frozen message.
 
-    The message is the frozen Section 8 table entry and is never reworded.  A
+    The message is the frozen table entry and is never reworded.  A
     ``hint`` is rendered after it and may name the issue code and the remedy,
     which is what makes a typed rejection actionable without touching the
     frozen text.
@@ -2760,7 +2754,7 @@ def _mmode_issue(path: str, code: str, hint: str | None = None) -> ConfigIssue:
 
 
 def _mmode_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
-    """Collect Section 8's cross-field m-mode issues from a valid input model.
+    """Collect the cross-field m-mode issues from a valid input model.
 
     Failure occurs here, before backend allocation, output-path creation, or
     harmonic work.  The expensive grid-dependent checks -- the derived binary64
@@ -2809,7 +2803,7 @@ def _mmode_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
                 _mmode_issue("obs_time.sidereal_samples", "mmode_tail_nyquist")
             )
 
-    # Section 8: every accepted Jones term must be stationary in the ground
+    # Every accepted Jones term must be stationary in the ground
     # frame, and the exact ERA top hat already owns exposure averaging.
     jones = config.jones
     if jones is not None:
@@ -2824,8 +2818,8 @@ def _mmode_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
                     _mmode_issue("jones.G.time_model.kind", "mmode_static_gain")
                 )
 
-    # Section 5.1: "A programmatic polarized input without a declared source
-    # convention is rejected."  A document that *declares* linear polarization
+    # A programmatic polarized input without a declared source
+    # convention is rejected.  A document that *declares* linear polarization
     # can be judged here, before any loader runs; a payload whose polarization
     # is only known after loading is judged at the container boundary by
     # ``TangentPolarizationFrame.require_for``.  The two checks are the same
@@ -2839,14 +2833,14 @@ def _mmode_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
             _mmode_issue(
                 f"sky_model.sources[{index}].tangent_polarization_frame",
                 "mmode_polarization_frame",
-                "declare the Section 5.1 six-key block (schema_version, "
+                "declare the six-key block (schema_version, "
                 "coordinate_frame, axes, position_angle, linear_complex, "
                 "stokes_v) on this source, or remove its linear polarization; "
                 "issue code mmode_polarization_frame.",
             )
         )
 
-    # Section 1: the phase centre and boresight are the existing fixed zenith.
+    # The phase centre and boresight are the existing fixed zenith.
     # A ``beams.pointing`` block only validates when at least one authored
     # offset is non-zero, so its presence is the displacement.
     if getattr(config.beams, "pointing", None) is not None:
@@ -2876,10 +2870,10 @@ def _mmode_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
 def collect_semantic_issues(config: RadioSimConfig) -> tuple[ConfigIssue, ...]:
     """Collect every pure cross-field issue from a valid input model."""
     issues: list[ConfigIssue] = _stage1_semantic_issues(config)
-    # Section 4.1.1: Stage-2 document checks run after every Stage-1 aperture
-    # and diagnostic check in Section 3.5's fixed order.
+    # Squint document checks run after every aperture
+    # and diagnostic check, in a fixed order.
     issues.extend(_stage2_semantic_issues(config))
-    # SCI-004 Section 8: the m-mode contract, including the two rules that
+    # The m-mode contract, including the two rules that
     # decide which time variant belongs to which simulator.
     issues.extend(_mmode_semantic_issues(config))
     if isinstance(config.obs_time, ObsTimeConfig) and (
@@ -3002,24 +2996,22 @@ def collect_semantic_issues(config: RadioSimConfig) -> tuple[ConfigIssue, ...]:
 def collect_unsupported_issues(config: RadioSimConfig) -> tuple[ConfigIssue, ...]:
     """Collect every declared setting not implemented by the current runtime.
 
-    Empty since Tier 7C.  Its one entry rejected
-    ``visibility.calculation_type: spherical_harmonic``, and that field was
-    removed rather than implemented (``Tier7JonesSciencePlan.md`` Section 33.2):
-    a value nothing read is not a capability gap, and m-mode / spherical-harmonic
-    transform solvers are register row ``SCI-004``, not a config value away.  The
-    function and its ``unsupported`` issue stage stay because they are part of
-    the Tier 1 validator contract that ``collect_config_issues`` composes, and a
-    later capability gap declares itself here.
+    Its former entry rejected ``visibility.calculation_type:
+    spherical_harmonic``, and that field was removed rather than implemented: a
+    value nothing read is not a capability gap.  The function and its
+    ``unsupported`` issue stage stay because they are part of the validator
+    contract that ``collect_config_issues`` composes, and a later capability
+    gap declares itself here.
 
-    SCI-005 Stage 1 is its first live entry: an aperture-physics block or a Ruze
-    power diagnostic attached to a beam family or pupil profile that Section 3.1
-    excludes, and a diagnostic requested under extended beam precision, are
-    declared-but-unsupported combinations rather than domain errors.  Stage 2
-    adds one more: ``beams.squint`` on a resolved beams mode other than
-    ``analytic`` (Section 4.1.1).
+    Live entries are an aperture-physics block or a Ruze power diagnostic
+    attached to a beam family or pupil profile that is excluded, and a
+    diagnostic requested under extended beam precision; these are
+    declared-but-unsupported combinations rather than domain errors.  One more
+    entry rejects ``beams.squint`` on a resolved beams mode other than
+    ``analytic``.
     """
     issues: list[ConfigIssue] = _stage1_unsupported_issues(config)
-    # Section 4.1.1: the unsupported-family check runs last.
+    # The unsupported-family check runs last.
     issues.extend(_stage2_unsupported_issues(config))
     return _ordered_issues(issues)
 
@@ -3033,23 +3025,23 @@ def collect_config_issues(config: RadioSimConfig) -> tuple[ConfigIssue, ...]:
 
 _REMOVED_FIELD_GUIDANCE: dict[str, tuple[str, str]] = {
     "telescope": (
-        "top-level 'telescope' was removed by the Tier 2 instrument cutover",
+        "top-level 'telescope' was removed before v1.0",
         "Use 'instrument.source' for telescope identity and source selection.",
     ),
     "telescope_name": (
-        "top-level 'telescope_name' was removed by the Tier 2 instrument cutover",
+        "top-level 'telescope_name' was removed before v1.0",
         "Use 'instrument.source.telescope_name' for local layouts or 'instrument.source.name' for a known telescope.",
     ),
     "antenna_layout": (
-        "top-level 'antenna_layout' was removed by the Tier 2 instrument cutover",
+        "top-level 'antenna_layout' was removed before v1.0",
         "Use 'instrument.source' with kind='layout_file'.",
     ),
     "location": (
-        "top-level 'location' was removed by the Tier 2 instrument cutover",
+        "top-level 'location' was removed before v1.0",
         "Use 'instrument.location' with longitude_deg, latitude_deg, and height_m.",
     ),
     "feeds": (
-        "top-level 'feeds' was replaced by the Tier 5 receptor model",
+        "top-level 'feeds' was replaced by the receptor model",
         "Use the 'receptors' section with 'default.basis', 'default.feed_rotation_deg', and 'output_basis'.",
     ),
     "receptors.default.feed_type": (
@@ -3058,22 +3050,22 @@ _REMOVED_FIELD_GUIDANCE: dict[str, tuple[str, str]] = {
     ),
     "receptors.default.n_feeds": (
         "removed before v1.0; every antenna has exactly two feeds",
-        "Single-feed and multi-feed antennas are rejected until Tier 7 implements them.",
+        "Single-feed and multi-feed antennas are rejected until they are implemented.",
     ),
     "receptors.default.feed_angle_deg": (
         "removed before v1.0; use 'feed_rotation_deg'",
         "feed_rotation_deg is an offset from the nominal orientation for the selected basis.",
     ),
     "all_antenna_diameter": (
-        "all_antenna_diameter was removed by the Tier 2 instrument cutover",
+        "all_antenna_diameter was removed before v1.0",
         "Use 'instrument.default_diameter_m'.",
     ),
     "use_different_diameters": (
-        "use_different_diameters was removed by the Tier 2 instrument cutover",
+        "use_different_diameters was removed before v1.0",
         "Use typed entries under 'instrument.diameter_overrides'.",
     ),
     "diameters": (
-        "the legacy diameters mapping was removed by the Tier 2 instrument cutover",
+        "the legacy diameters mapping was removed before v1.0",
         "Use typed entries under 'instrument.diameter_overrides'.",
     ),
     "compute": (
@@ -3118,11 +3110,11 @@ _REMOVED_FIELD_GUIDANCE: dict[str, tuple[str, str]] = {
     ),
     "instrument.location.ra": (
         "instrument.location.ra is not a geodetic location field",
-        "Phase-center configuration belongs to the future Tier 4 result contract.",
+        "Phase-center configuration belongs to the result contract.",
     ),
     "instrument.location.dec": (
         "instrument.location.dec is not a geodetic location field",
-        "Phase-center configuration belongs to the future Tier 4 result contract.",
+        "Phase-center configuration belongs to the result contract.",
     ),
 }
 
@@ -3133,7 +3125,7 @@ for _removed_instrument_field in (
     "use_pyuvdata_diameters",
 ):
     _REMOVED_FIELD_GUIDANCE[_removed_instrument_field] = (
-        f"{_removed_instrument_field} was removed by the Tier 2 instrument cutover",
+        f"{_removed_instrument_field} was removed before v1.0",
         "Select exactly one 'instrument.source.kind' instead of combining boolean field sources.",
     )
 
@@ -3147,7 +3139,7 @@ for _removed_baseline_field in (
     "selective_angle_ranges_deg",
 ):
     _REMOVED_FIELD_GUIDANCE[f"baseline_selection.{_removed_baseline_field}"] = (
-        f"baseline_selection.{_removed_baseline_field} was removed by the Tier 2 baseline cutover",
+        f"baseline_selection.{_removed_baseline_field} was removed before v1.0",
         "Use correlations, a typed length_filter, and azimuth_ranges_deg.",
     )
 
@@ -3233,7 +3225,7 @@ _BEAM_UNION_BRANCH_TAGS = frozenset(
 )
 
 
-#: The ``obs_time`` union tags.  SCI-004 adds one tagged variant beside the
+#: The ``obs_time`` union tags.  The m-mode solver adds one tagged variant beside the
 #: untagged UTC interval, so the same branch-label stripping the beam unions
 #: already need applies here: an authored ``obs_time.duration_seconds`` failure
 #: must report that path, not ``obs_time.utc_interval.duration_seconds``.
@@ -3267,7 +3259,7 @@ def _removed_beam_schema_issues(data: Mapping[str, Any]) -> tuple[ConfigIssue, .
         ConfigIssue(
             f"beams.{field}",
             "removed_field",
-            "removed in Tier 3; old flat and BeamManager inputs are not accepted",
+            "removed; old flat and BeamManager inputs are not accepted",
             _REMOVED_BEAM_FIELD_GUIDANCE[field],
             stage="schema",
             category="schema",
@@ -3323,8 +3315,8 @@ def _removed_workflow_schema_issues(
 
 _RECEPTOR_BASIS_GUIDANCE = (
     "input should be 'linear' or 'circular'",
-    "Tier 5 supports exactly two receptor bases; elliptical and mixed-feed "
-    "receptors are Tier 7.",
+    "Exactly two receptor bases are supported; elliptical and mixed-feed "
+    "receptors are not yet supported.",
 )
 _RECEPTOR_OUTPUT_BASIS_GUIDANCE = (
     "input should be 'auto', 'linear' or 'circular'",
@@ -3333,7 +3325,7 @@ _RECEPTOR_OUTPUT_BASIS_GUIDANCE = (
 
 
 def _receptor_literal_guidance(path: str) -> tuple[str, str] | None:
-    """Return the exact Tier 5 message and hint for one receptor literal path."""
+    """Return the exact message and hint for one receptor literal path."""
     if path == "receptors.output_basis":
         return _RECEPTOR_OUTPUT_BASIS_GUIDANCE
     if path == "receptors.default.basis":

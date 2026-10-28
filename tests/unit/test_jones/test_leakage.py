@@ -1,17 +1,17 @@
-"""Tier 7E: the ``D`` term's physics, flags, and effect on the visibilities.
+"""The ``D`` term's physics, flags, and effect on the visibilities.
 
-``Tier7JonesSciencePlan.md`` Section 20.3.  As for ``G`` and ``B``, every
+As for ``G`` and ``B``, every
 reference value is the published closed form written out in the test body, never
-a value read back from the production function (Section 29.1).
+a value read back from the production function.
 
-Invariants asserted here: **I2** (declared flags are true, and each declared
-``False`` has a witness), **I3** (a DIE term returns ``(1, 2, 2)``), **I7** (a
-configured term changes the visibilities), and Section 20.3's own three
-statements -- ``D(0) = I2``, ``det D = 1 + d_p0 d_p1^*``, and the corrected
+Asserted here: declared flags are true and each declared ``False`` has a
+witness, a DIE term returns ``(1, 2, 2)``, a configured term changes the
+visibilities, and the model's own three statements -- ``D(0) = I2``,
+``det D = 1 + d_p0 d_p1^*``, and the corrected
 cross-hand prediction ``V_01 = (I/2)(d_p0 - d_q1)`` for an unpolarized source.
 
-The cross-hand prediction is written in Section 20.3 as a first-order
-expansion.  For the convention adopted there it is in fact **exact**: the
+The cross-hand prediction is usually written as a first-order
+expansion.  For the convention adopted here it is in fact **exact**: the
 ``[0, 1]`` element of ``D_p D_q^H`` is exactly ``d_p0 - d_q1``, with no
 second-order remainder, because the two contributing products are ``1 * d_p0``
 and ``d_p0's`` counterpart ``-d_q1 * 1``.  The test therefore asserts it at
@@ -102,7 +102,7 @@ def _evaluate(
 
 
 # ---------------------------------------------------------------------------
-# The closed form (Section 20.3), evaluated independently
+# The closed form, evaluated independently
 # ---------------------------------------------------------------------------
 
 
@@ -122,7 +122,7 @@ def test_the_matrix_is_the_published_first_order_form(
     """``D = [[1, d_0], [-conj(d_1), 1]]`` at machine precision.
 
     The conjugate-and-negate on the lower left is the Hamaker, Bregman & Sault
-    convention Section 20.3 adopts, and it is the whole reason ``D`` reduces to a
+    convention adopted here, and it is the whole reason ``D`` reduces to a
     rotation for real, equal leakages.  Written out here from the published form;
     nothing in this assertion calls the term's own arithmetic.
     """
@@ -136,7 +136,7 @@ def test_the_matrix_is_the_published_first_order_form(
 
 
 def test_real_equal_leakages_reduce_to_a_scaled_rotation() -> None:
-    """Section 20.3's stated reason for the conjugate-and-negate convention.
+    """The stated reason for the conjugate-and-negate convention.
 
     For real ``d_0 = d_1 = d`` the matrix is ``[[1, d], [-d, 1]]``, which is
     ``sqrt(1 + d^2)`` times the rotation by ``arctan(d)``.  If the lower-left
@@ -160,7 +160,8 @@ def test_real_equal_leakages_reduce_to_a_scaled_rotation() -> None:
 
 
 def test_zero_leakage_is_exactly_the_identity() -> None:
-    """``D(0) = I2``, exactly -- the statement R7 turns into a rejection."""
+    """``D(0) = I2``, exactly -- the statement that configuration validation
+    turns into a rejection."""
     block = _evaluate(_term(0.0, 0.0))
 
     np.testing.assert_array_equal(block[0], np.eye(2, dtype=np.complex128))
@@ -176,7 +177,7 @@ def test_the_determinant_is_one_plus_d0_times_conj_d1(
 ) -> None:
     """``det D = 1 + d_p0 d_p1^*``, so ``D`` is invertible for physical leakages.
 
-    Section 20.3 states the determinant explicitly; it is what makes the term
+    The determinant is stated explicitly; it is what makes the term
     invertible (and therefore a calibratable corruption rather than a
     destruction of information) for every ``|d| < 1``.
     """
@@ -193,7 +194,7 @@ def test_the_determinant_is_one_plus_d0_times_conj_d1(
 
 
 def test_a_die_term_returns_one_broadcast_matrix() -> None:
-    """I3: ``(1, 2, 2)``, never ``n_dir`` copies of one constant."""
+    """``(1, 2, 2)``, never ``n_dir`` copies of one constant."""
     term = _term(0.02, 0.03)
 
     assert term.is_direction_dependent is False
@@ -301,12 +302,12 @@ def test_a_constant_leakage_is_frequency_flat() -> None:
 
 
 # ---------------------------------------------------------------------------
-# I2 -- declared flags are true, and each declared False has a witness
+# Declared flags are true, and each declared False has a witness
 # ---------------------------------------------------------------------------
 
 
 def test_a_leaking_term_declares_neither_diagonality_nor_scalarity() -> None:
-    """I2's converse direction: each declared ``False`` has a numeric witness."""
+    """The converse direction: each declared ``False`` has a numeric witness."""
     term = _term(0.04 + 0.01j, 0.02 - 0.03j)
 
     assert term.is_diagonal() is False
@@ -317,7 +318,7 @@ def test_a_leaking_term_declares_neither_diagonality_nor_scalarity() -> None:
 
 
 def test_leakage_is_never_unitary_for_a_non_zero_d() -> None:
-    """Section 20.3: ``D`` is non-unitary for any non-zero leakage.
+    """``D`` is non-unitary for any non-zero leakage.
 
     A leaking receptor moves power between the two feed chains; a matrix that
     did that while preserving ``J J^H = I`` would be a rotation, not a leakage.
@@ -332,11 +333,11 @@ def test_leakage_is_never_unitary_for_a_non_zero_d() -> None:
 
 
 def test_a_zero_leakage_term_declares_the_identity_it_is() -> None:
-    """The other half of I2: the flags follow the numbers, not the class.
+    """The other half of the flag check: the flags follow the numbers, not the class.
 
     A zero-leakage ``D`` is exactly ``I2``, so it *is* diagonal, scalar and
     unitary, and saying otherwise would be a false ``False``.  Such a term is
-    unreachable from configuration -- R7 rejects it -- which is precisely why the
+    unreachable from configuration -- configuration validation rejects it -- which is precisely why the
     flags are computed from the resolved numbers rather than hard-coded.
     """
     term = _term(0.0, 0.0)
@@ -374,7 +375,7 @@ def test_d_declares_the_dependencies_it_actually_has() -> None:
 
 
 def test_the_term_status_is_implemented() -> None:
-    """Section 31 step 5, and the ``"implemented"`` half of invariant I20."""
+    """The term reports ``term_status == "implemented"``."""
     assert _term(0.02).term_status == "implemented"
     assert _term(0.02).name == "D"
 
@@ -405,7 +406,7 @@ def test_an_antenna_row_outside_the_array_is_rejected() -> None:
 
 
 # ---------------------------------------------------------------------------
-# I7 and the Section 20.3 RIME invariants, end to end through the solver
+# The RIME properties of ``D``, end to end through the solver
 # ---------------------------------------------------------------------------
 
 
@@ -435,7 +436,7 @@ def _cube(
 
 
 def test_a_configured_leakage_changes_the_visibilities(tmp_path) -> None:
-    """I7, made mechanical: ``Fix.md`` Section 16 rule 5."""
+    """A configured term changes the visibilities."""
     baseline = _cube(tmp_path, None)
     perturbed = _cube(
         tmp_path,
@@ -466,7 +467,7 @@ def _selected_pairs(tmp_path, **section_overrides: Any) -> list[tuple[int, int]]
 def test_an_unpolarized_source_acquires_exactly_the_predicted_cross_hands(
     tmp_path,
 ) -> None:
-    """Section 20.3's corrected prediction ``V_01 = (I/2)(d_p0 - d_q1)``.
+    """The corrected prediction ``V_01 = (I/2)(d_p0 - d_q1)``.
 
     With an unpolarized sky, a scalar beam, homogeneous default-linear
     receptors (``C=P``), and matching ``linear_xy`` output (``H=I2``), the
@@ -572,7 +573,7 @@ def test_leakage_does_not_commute_with_a_feed_asymmetric_gain(tmp_path) -> None:
     Both are correlator-side of ``C``; the canonical order puts ``G`` nearer the
     correlator, so the composite is ``G D`` and not ``D G``.  With a
     feed-asymmetric gain the two differ, and the difference is what makes the
-    order in Section 12.2 a claim with observable content rather than a
+    order a claim with observable content rather than a
     convention.  A feed-symmetric gain is scalar and commutes with everything,
     which is asserted too so that the non-commutation is attributed to the
     asymmetry and not to the mere presence of ``G``.
@@ -626,12 +627,12 @@ def test_leakage_does_not_commute_with_a_feed_asymmetric_gain(tmp_path) -> None:
 
 
 def test_leakage_reaches_a_circular_receptor_in_its_own_basis(tmp_path) -> None:
-    """Section 20.0: ``D`` is defined per feed index, in the receptor's basis.
+    """``D`` is defined per feed index, in the receptor's basis.
 
     With circular receptors reported in a linear output basis, ``C`` and ``H``
     are both non-trivial, and the composite is ``H_p D_p C_p E_p``.  The
     leakage must still multiply on the receptor side of ``C`` -- that is the
-    physical claim in Section 12.3 -- so reconstructing the cube by conjugating
+    physical claim -- so reconstructing the cube by conjugating
     the clean one with ``H D H^H`` reproduces it exactly, while conjugating with
     the raw ``D`` does not.
     """
@@ -656,7 +657,7 @@ def test_leakage_reaches_a_circular_receptor_in_its_own_basis(tmp_path) -> None:
     leaked = _cube(tmp_path, jones, **receptors)
 
     leakage = np.array([[1.0, d0], [-d1.conjugate(), 1.0]], dtype=np.complex128)
-    # SCI-006: H for circular native reported in east-X linear is P S^H.
+    # H for circular native reported in east-X linear is P S^H.
     s_matrix = np.array([[1.0, 1.0j], [1.0, -1.0j]], dtype=np.complex128) / math.sqrt(
         2.0
     )

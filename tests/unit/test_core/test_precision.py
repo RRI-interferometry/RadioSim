@@ -1,4 +1,4 @@
-"""Tier 1B strict/frozen precision input and runtime tests."""
+"""Strict/frozen precision input and runtime tests."""
 
 from __future__ import annotations
 

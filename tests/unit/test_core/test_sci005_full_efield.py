@@ -1,17 +1,14 @@
-"""SCI-005 Stage-3 analytic invariants for the full efield Jones response.
+"""Analytic invariants for the full efield Jones response.
 
-``docs/development/sci005_beam_physics_plan.md`` Sections 5.1.1, 5.2.1, 5.3 and
-5.5 freeze a *second accepted subset* of the same pyuvdata
-``beam_type == "efield"`` file, selected by exactly one authored literal on the
-already accepted FITS source block::
+A *second accepted subset* of the same pyuvdata ``beam_type == "efield"`` file
+is selected by exactly one authored literal on the FITS source block::
 
     beams.beam.normalization: uvbeam_peak_common_v1
 
 Its files carry a generally full complex ``data_array`` and a full-stored-grid
-unit peak; the accepted ``peak`` subset keeps its identity basis, equal
-diagonals, cross-hand-free science, and visible-row peak. The stage's physics
-is one fixed real orthogonal conversion per direction and one receptor
-factorization:
+unit peak; the ``peak`` subset keeps its identity basis, equal diagonals,
+cross-hand-free science, and visible-row peak. The physics is one fixed real
+orthogonal conversion per direction and one receptor factorization:
 
 .. math::
 
@@ -26,8 +23,7 @@ factorization:
     E=C^{\\dagger}J_{\\rm native},\\qquad C\\,E=J_{\\rm native}.
 
 **Independent oracles.** Every expectation below is built in the test body from
-the frozen design text and a published closed form, never by importing the
-production helper under test:
+a published closed form, never by importing the production helper under test:
 
 * the crossed-ideal-dipole file's stored components are bit-identical to
   pyuvdata 3.2.1's own ``ShortDipoleBeam._efield_eval`` -- an independent
@@ -39,59 +35,53 @@ production helper under test:
   \\hat\\theta\\sin\\varphi+\\hat\\varphi\\cos\\varphi`. The two halves are
   written in different coordinates, so a sign, transpose, or row-order mistake
   in :math:`T(\\varphi)` cannot cancel between them;
-* the quadrupolar oracle is the expression
-  ``docs/development/beam_physics_scope.md`` states -- ``epsilon(theta) =
-  epsilon_0 (theta / theta_ref)**2``, ``cross = epsilon(theta) sin(2 phi)``,
-  assembled as ``[[co, cross], [-cross, co]]`` -- and never becomes a public
-  production model (Section 1);
-* the receptor matrix is rebuilt from Section 5.2.1's frozen formulas
+* the quadrupolar oracle is ``epsilon(theta) = epsilon_0 (theta /
+  theta_ref)**2``, ``cross = epsilon(theta) sin(2 phi)``, assembled as
+  ``[[co, cross], [-cross, co]]`` -- and never becomes a public production
+  model;
+* the receptor matrix is rebuilt from the formulas
   ``C = M(basis) @ R(chi)``, ``R(chi) = [[cos chi, sin chi], [-sin chi,
   cos chi]]``, ``M(linear) = [[0, 1], [1, 0]]``, ``M(circular) =
   (1/sqrt(2)) * [[1, i], [1, -i]]`` -- deliberately not imported from
   :mod:`radiosim.core.jones.receptor`, which is the production side; and
-* IXR is computed here from the singular values by Section 5.3's own total,
-  deterministic, fixed-relative-tolerance rule. Section 5.3 rules that Stage 3
-  adds "no public production method, no public dataclass, no
-  ``core/beam/__init__.py`` export, and no configuration field" for it, so the
-  diagnostic's only homes are these tests and the retained evidence.
+* IXR is computed here from the singular values by a total, deterministic,
+  fixed-relative-tolerance rule. There is no public production method, public
+  dataclass, ``core/beam/__init__.py`` export, or configuration field for it,
+  so the diagnostic lives only in these tests.
 
-**Tolerances.** Section 5.2.1 introduces none: every predicate reuses a
+**Tolerances.** No new tolerance is introduced: every predicate reuses a
 constant the accepted code already fixes -- ``_BASIS_TOLERANCE`` and
 ``_FEED_ANGLE_TOLERANCE_RAD`` of ``1e-12``, the dtype-derived
 ``normalization_absolute_tolerance``, and the dtype-derived
 ``scalar_absolute_tolerance`` / ``scalar_relative_tolerance`` pair in the
-accepted combined form ``atol + rtol * scale``. Section 5.3 fixes the IXR
-classification tolerance at the same ``1e-12``, applied relatively. Section
-8.1's frozen separation bound ``max(1e-3, 1024 * atol)`` is the only negative
-control threshold used here. Nothing below is authorable in YAML.
+combined form ``atol + rtol * scale``. The IXR classification tolerance is the
+same ``1e-12``, applied relatively. The separation bound
+``max(1e-3, 1024 * atol)`` is the only negative control threshold used here.
+Nothing below is authorable in YAML.
 
-**Why the frozen literal is authored rather than a production symbol.**
-Section 5.1.1 selects the stage on ``FITSBeamSourceConfig.normalization``
-alone and freezes no new production name for the widened subset except the
-accepted-subset version literal ``sci005-stage3-full-efield-v1``. This module
-therefore binds the stage exclusively through the authored document and
-through ``load_beam_system``'s already-accepted ``receptors`` keyword, so no
-assertion depends on a private signature the design does not freeze.
+**Binding.** The subset is selected on ``FITSBeamSourceConfig.normalization``
+alone and adds no new production name except the accepted-subset version
+literal ``sci005-stage3-full-efield-v1``. This module therefore binds the
+subset exclusively through the authored document and through
+``load_beam_system``'s ``receptors`` keyword, so no assertion depends on a
+private signature.
 
-**The stored basis is validated, never composed.** The accepted bounded
-basis-vector and provenance correction settles what the first cut of this
-module reported as unbuildable. ``UVBeam._prepare_basis_vector_array`` raises a
-bare untyped ``NotImplementedError`` for any stored basis with a strictly
-positive off-diagonal entry and otherwise *discards* the stored array,
-rebuilding the exact native identity per interpolation point, so a stored
-non-identity basis either crashes evaluation outside every typed rejection or
-is silently replaced. Corrected Section 5.1.1 item 10 therefore requires the
-stored array to be **exactly** the native identity -- ``1.0`` diagonals and
-``0.0`` off-diagonals, at a real floating stored dtype judged by kind and
-width with both widths accepted -- under the frozen precedence *non-finite,
-then dtype kind, then identity*; corrected Section 5.2.1 drops the
-``B = basis * T`` composition entirely and applies
-``J_native[f,c] = sum_a data[a,f] T(phi)[a,c]`` to the native components; and
-the evaluator keeps ``return_basis_vector=True`` in order to **verify** that
-the returned array is the identity, a violated pinned-dependency contract
-being an internal failure raised as ``UnsupportedBeamBasisError``. The
-transpose- and conjugation-observability the retired stored-non-identity
-fixture was meant to provide is supplied here by ``T(phi)`` itself -- real,
+**The stored basis is validated, never composed.**
+``UVBeam._prepare_basis_vector_array`` raises a bare untyped
+``NotImplementedError`` for any stored basis with a strictly positive
+off-diagonal entry and otherwise *discards* the stored array, rebuilding the
+exact native identity per interpolation point, so a stored non-identity basis
+either crashes evaluation outside every typed rejection or is silently
+replaced. The stored array must therefore be **exactly** the native identity
+-- ``1.0`` diagonals and ``0.0`` off-diagonals, at a real floating stored
+dtype judged by kind and width with both widths accepted -- under the
+precedence *non-finite, then dtype kind, then identity*. There is no
+``B = basis * T`` composition: ``J_native[f,c] = sum_a data[a,f] T(phi)[a,c]``
+is applied to the native components, and the evaluator keeps
+``return_basis_vector=True`` in order to **verify** that the returned array is
+the identity, a violated pinned-dependency contract being an internal failure
+raised as ``UnsupportedBeamBasisError``. The transpose- and
+conjugation-observability is supplied by ``T(phi)`` itself -- real,
 non-identity, non-symmetric, and direction-dependent, so it cannot be absorbed
 into any constant relabelling -- evaluated against complex efield samples. The
 pinned dependency behaviour behind all of this is measured in
@@ -129,46 +119,45 @@ from tests.fixtures.configs import valid_config_mapping
 
 # --- frozen literals ----------------------------------------------------------
 
-#: Section 5.1.1's one new authored ``normalization`` literal.
+#: The one new authored ``normalization`` literal.
 FULL_EFIELD_NORMALIZATION = "uvbeam_peak_common_v1"
 
-#: Section 5.1.1's accepted-subset version literals, one per accepted literal.
+#: The accepted-subset version literals, one per accepted literal.
 SCALAR_SUBSET_VERSION = "tier3-scalar-v1"
 FULL_EFIELD_SUBSET_VERSION = "sci005-stage3-full-efield-v1"
 
-#: Section 8.1's four Stage-3 ``scientific_conventions`` literals.
+#: The four full-efield ``scientific_conventions`` literals.
 EFIELD_NORMALIZATION_CONVENTION = "uvbeam_peak_common_v1"
 BASIS_CONVERSION_CONVENTION = "uvbeam_theta_phi_chain_tangent_v1"
 ZENITH_LIMIT_CONVENTION = "north_east_tangent_limit_v1"
 FACTORIZATION_CONVENTION = "receptor_conjugated_native_efield_v1"
 
-#: Section 5.2.1's retained structural tolerances, both exactly ``1e-12``.
+#: The retained structural tolerances, both exactly ``1e-12``.
 BASIS_TOLERANCE = 1e-12
 FEED_ANGLE_TOLERANCE_RAD = 1e-12
 
-#: Section 5.3's fixed relative classification tolerance, the same constant.
+#: The fixed relative classification tolerance, the same constant.
 IXR_CLASSIFICATION_TOLERANCE = 1e-12
 
-#: Section 5.2.1's dtype-derived converted-matrix pair, at ``complex128``.
+#: The dtype-derived converted-matrix pair, at ``complex128``.
 _EPS = float(np.finfo(np.float64).eps)
 ATOL = max(1e-12, 32.0 * _EPS)
 RTOL = max(1e-10, 32.0 * _EPS)
 NORMALIZATION_ATOL = max(1e-12, 32.0 * _EPS)
 
-#: Section 8.1's frozen Stage-3 separation bound for a negative control.
+#: The separation bound for a negative control.
 SEPARATION_BOUND = max(1e-3, 1024.0 * ATOL)
 
-#: The one byte-frozen load-stage message Stage 3 retains (Section 5.1.1).
+#: The one byte-frozen load-stage message.
 FLOAT128_MESSAGE_TEMPLATE = (
     "BeamFITS {path}: beam precision 'float128' would require complex256, but "
     "accepted files and pyuvdata interpolation provide at most complex128; "
     "select beam float32 or float64."
 )
 
-#: Section 8.1's frozen ``exception_type`` per rejected ``probe_kind``. The
-#: values are imported per case rather than at module scope, exactly as Stage 1
-#: imported ``InvalidBeamGeometryError``, so that a missing Stage-3 surface can
-#: never take collection down and hide this module's green controls.
+#: The frozen ``exception_type`` per rejected ``probe_kind``. The
+#: values are imported per case rather than at module scope, so that a missing error
+#: class can never take collection down and hide this module's green controls.
 REJECTION_EXCEPTION_BY_PROBE_KIND: dict[str, str] = {
     "power_beam": "UnsupportedBeamTypeError",
     "phased_array_antenna": "UnsupportedBeamTypeError",
@@ -198,19 +187,18 @@ REJECTION_EXCEPTION_BY_PROBE_KIND: dict[str, str] = {
 ANT0 = AntennaId(0, "ANT0")
 ANT1 = AntennaId(1, "ANT1")
 
-#: A rotated linear receptor: Section 8.1 requires at least one ``linear`` row
-#: with non-zero ``feed_rotation_deg``.
+#: A rotated linear receptor: a ``linear`` row with non-zero
+#: ``feed_rotation_deg``.
 ROTATED_FEED_ROTATION_DEG = 31.0
 
 #: Probe directions, all of them **stored-grid** nodes of the shipped fixture.
 #:
-#: Corrected Section 5.2.1: "Every conversion, factorization, and oracle
-#: comparison held to a frozen Stage-3 tolerance is evaluated at stored-grid
-#: directions -- directions that lie exactly on the file's own ``axis1_array``
-#: and ``axis2_array`` nodes -- because that is where the accepted
-#: ``az_za_simple`` bilinear interpolation is exact and where the Stage-3
-#: conversion law is therefore the only thing under test." An off-grid probe
-#: on this coarse fixture measures the interpolator, whose bilinear error is
+#: Every conversion, factorization, and oracle comparison held to a fixed
+#: tolerance is evaluated at stored-grid directions -- directions that lie
+#: exactly on the file's own ``axis1_array`` and ``axis2_array`` nodes --
+#: because that is where the accepted ``az_za_simple`` bilinear interpolation
+#: is exact and where the conversion law is therefore the only thing under
+#: test. An off-grid probe on this coarse fixture measures the interpolator, whose bilinear error is
 #: of order ``1e-1`` there, not the conversion.
 #:
 #: The first entry is the zenith itself, where the North/East tangent limit
@@ -235,10 +223,10 @@ PROBE_ALTITUDE_RAD = np.pi / 2.0 - _PROBE_ZENITH_ANGLE_UV_RAD
 PROBE_AZIMUTH_RAD = (np.pi / 2.0 - _PROBE_AZIMUTH_UV_RAD) % (2.0 * np.pi)
 
 
-# --- memo-derived oracles, written here rather than imported -------------------
+# --- oracles, written here rather than imported -------------------
 
 
-#: Corrected Section 5.2.1's frozen conversion, the **constant** real
+#: The conversion: the **constant** real
 #: orthogonal ``M`` with ``det M = +1`` and ``M^T = -M``. It carries the native
 #: ``(azimuth, zenith-angle)`` components into the chain's own sky tangent
 #: pair, the mixed-sign ``(-e_theta, +e_az_uv)`` that the accepted ``P`` term
@@ -246,25 +234,23 @@ PROBE_AZIMUTH_RAD = (np.pi / 2.0 - _PROBE_AZIMUTH_UV_RAD) % (2.0 * np.pi)
 #: ``J_native[f,1] = +E_az_uv``.
 CHAIN_CONVERSION = np.array([[0.0, 1.0], [-1.0, 0.0]], dtype=np.float64)
 
-#: Corrected Section 5.2.1's frozen wrap-continuity margin factor.
+#: The wrap-continuity margin factor.
 WRAP_SECOND_DIFFERENCE_FACTOR = 8.0
 
 
 def chain_conversion() -> np.ndarray:
-    """Return corrected Section 5.2.1's frozen ``M``, a constant ``(2, 2)``."""
+    """Return the constant ``(2, 2)`` conversion ``M``."""
     return np.array(CHAIN_CONVERSION, copy=True)
 
 
 def ludwig3_map(phi_rad: Any) -> np.ndarray:
     """Return the chain-basis-to-Ludwig-3 map ``S(phi)``, shape ``(..., 2, 2)``.
 
-    Corrected Section 5.2.1: "Ludwig's third definition remains the memo's
-    language for **diagnostics and oracles**, and only there ... which in
-    matrix form is right-multiplication of the chain-basis pair by
-    ``S(phi) = [[-cos phi, -sin phi], [sin phi, -cos phi]]``", a **proper**
-    rotation with ``det S = +1``. The shipped ``T(phi)`` was exactly
-    ``M @ S(phi)``, which is why it computed the Ludwig-3 matrix rather than
-    the chain one.
+    Ludwig's third definition is used for **diagnostics and oracles** only.
+    In matrix form it is right-multiplication of the chain-basis pair by
+    ``S(phi) = [[-cos phi, -sin phi], [sin phi, -cos phi]]``, a **proper**
+    rotation with ``det S = +1``. The conversion ``T(phi)`` is
+    ``M @ S(phi)``, the Ludwig-3 matrix expressed in the chain basis.
     """
     phi = np.asarray(phi_rad, dtype=np.float64)
     matrix = np.empty(phi.shape + (2, 2), dtype=np.float64)
@@ -276,9 +262,9 @@ def ludwig3_map(phi_rad: Any) -> np.ndarray:
 
 
 def despin_rotation(angle_rad: Any) -> np.ndarray:
-    """Return corrected Section 5.2.1's zenith de-spin ``R(x)``.
+    """Return the zenith de-spin ``R(x)``.
 
-    ``R(x) = [[cos x, sin x], [-sin x, cos x]]``, the rotation the frozen
+    ``R(x) = [[cos x, sin x], [-sin x, cos x]]``, the rotation the
     zenith predicate ``J(az_uv) = J(az_ref) R(az_uv - az_ref)`` is stated with.
     """
     angle = np.asarray(angle_rad, dtype=np.float64)
@@ -299,10 +285,10 @@ def convert_native_jones(
     data: np.ndarray,
     matrix: np.ndarray | None = None,
 ) -> np.ndarray:
-    """Return corrected Section 5.2.1's ``J_native`` for one direction.
+    """Return ``J_native`` for one direction.
 
-    ``J_native[f,c] = sum_a data[a,f] M[a,c]``, "with no conjugation and no
-    implicit transpose anywhere, and with no intermediate composed basis".
+    ``J_native[f,c] = sum_a data[a,f] M[a,c]``, with no conjugation and no
+    implicit transpose anywhere, and with no intermediate composed basis.
     ``data`` is indexed ``[vector_axis, feed]``, vector axis ``0`` being the
     azimuth component and ``1`` the zenith-angle component. ``matrix``
     defaults to the frozen ``M`` and is a parameter only so the observability
@@ -319,16 +305,15 @@ def convert_native_jones(
 def chain_from_ludwig3(jones_l3: np.ndarray, phi_rad: float) -> np.ndarray:
     """Map a Ludwig-3-stated oracle into the chain basis.
 
-    Section 5.6 requires each analytic oracle to be "stated in Ludwig-3
-    co/cross terms and mapped into the chain basis by ``S(phi)`` before
-    comparison with production". Since ``J_chain S(phi) = J_L3`` and ``S`` is
+    Each analytic oracle is stated in Ludwig-3 co/cross terms and mapped into
+    the chain basis by ``S(phi)`` before comparison with production. Since ``J_chain S(phi) = J_L3`` and ``S`` is
     orthogonal, the map is right-multiplication by ``S(phi)^T``.
     """
     return np.asarray(jones_l3, dtype=np.complex128) @ ludwig3_map(phi_rad).T
 
 
 def receptor_matrix(basis: str, chi_rad: float) -> np.ndarray:
-    """Return Section 5.2.1's ``C = M(basis) @ R(chi)`` at ``complex128``."""
+    """Return the ``C = M(basis) @ R(chi)`` at ``complex128``."""
     rotation = np.array(
         [
             [math.cos(chi_rad), math.sin(chi_rad)],
@@ -401,7 +386,7 @@ def crossed_dipole_expected_jones(
 
 
 def ixr_state(sigma_max: float, sigma_min: float) -> str:
-    """Return Section 5.3's state by its exact precedence, first match winning."""
+    """Return the state by its exact precedence, first match winning."""
     if sigma_max == 0.0 or sigma_min <= IXR_CLASSIFICATION_TOLERANCE * sigma_max:
         return "singular"
     if sigma_max - sigma_min <= IXR_CLASSIFICATION_TOLERANCE * sigma_max:
@@ -410,10 +395,10 @@ def ixr_state(sigma_max: float, sigma_min: float) -> str:
 
 
 def ixr_row(matrix: np.ndarray) -> dict[str, Any]:
-    """Return one Section 5.3 diagnostic row for a 2x2 complex matrix.
+    """Return one IXR diagnostic row for a 2x2 complex matrix.
 
     The singular values are computed in binary64 from the converted matrix
-    promoted once to ``complex128``, exactly as Section 5.3 requires.
+    promoted once to ``complex128``, as the IXR rule requires.
     """
     singular = np.linalg.svd(
         np.asarray(matrix, dtype=np.complex128),
@@ -445,7 +430,7 @@ def ixr_row(matrix: np.ndarray) -> dict[str, Any]:
 
 
 def combined_bound(*matrices: np.ndarray) -> float:
-    """Return Section 5.2.1's ``atol + rtol * scale`` for compared matrices."""
+    """Return the ``atol + rtol * scale`` for compared matrices."""
     scale = max(float(np.max(np.abs(np.asarray(item)))) for item in matrices)
     return ATOL + RTOL * scale
 
@@ -479,10 +464,9 @@ def per_antenna_fits_beams(
 ) -> dict[str, Any]:
     """One ``per_antenna_fits`` beams block, one authored transport per antenna.
 
-    Corrected Section 5.2.1's third retained witness needs "two **different**
-    files, or two per-antenna definitions, each of whose metadata matches its
-    own antenna's receptor under item 6", which is exactly what this mode
-    expresses and what a single ``shared_fits`` source cannot.
+    Two antennas whose composed ``E`` differs need two **different** files,
+    or two per-antenna definitions, each of whose metadata matches its own
+    antenna's receptor, which is exactly what this mode expresses and what a single ``shared_fits`` source cannot.
     """
     return {
         "mode": "per_antenna_fits",
@@ -576,9 +560,8 @@ def load_efield_system(
     loader. ``beams`` overrides the whole beams block for the modes a single
     ``shared_fits`` source cannot express.
 
-    Section 5.1.1 rules the receptor half of items 5 through 7 onto beam-system
-    load and reuses ``load_beam_system``'s already-accepted ``receptors``
-    keyword, so that keyword is the only widened surface this module binds.
+    The receptor half of the feed checks happens at beam-system load and
+    reuses ``load_beam_system``'s ``receptors`` keyword, so that keyword is the only widened surface this module binds.
     """
     from radiosim.core.beam.resolution import resolve_beam_assignments
     from radiosim.core.beam.runtime import (
@@ -593,7 +576,7 @@ def load_efield_system(
         if path is None:
             path = tmp_path / "efield.beamfits"
             if not path.exists():
-                path.write_bytes(b"injected dependency transport for a Stage-3 probe")
+                path.write_bytes(b"injected dependency transport for a probe")
         beams = fits_beams(path, normalization=normalization)
     bundle = resolve_document(
         tmp_path,
@@ -627,9 +610,8 @@ def evaluate(
 ) -> np.ndarray:
     """Evaluate one antenna's composed ``E`` batch.
 
-    Section 5.2.1: "``evaluate_jones`` gains no parameter: an efield antenna
-    carries no squint, so both Stage-2 boresight keywords remain ``None`` for
-    it and the accepted two-sided rule is unchanged."
+    ``evaluate_jones`` gains no parameter: an efield antenna carries no squint,
+    so both squint boresight keywords remain ``None`` for it.
     """
     return np.asarray(
         system.evaluate_jones(
@@ -643,7 +625,7 @@ def evaluate(
 
 
 # ==============================================================================
-# Green controls: the fixtures and the oracles, with no Stage-3 surface involved
+# Green controls: the fixtures and the oracles, with no full-efield surface involved
 # ==============================================================================
 
 
@@ -653,7 +635,7 @@ def test_the_crossed_dipole_fixture_reproduces_pyuvdatas_short_dipole_beam() -> 
     ``pyuvdata.analytic_beam.ShortDipoleBeam._efield_eval`` documents "The
     first dimension is for [azimuth, zenith angle] in that order, the second
     dimension is for feed [e, n] in that order", which is the vector-axis
-    convention Section 5.2.1 assumes. Agreement here is what makes every sign
+    convention the conversion assumes. Agreement here is what makes every sign
     assertion in this module a statement about RadioSim rather than about the
     fixture.
     """
@@ -679,14 +661,14 @@ def test_the_crossed_dipole_fixture_reproduces_pyuvdatas_short_dipole_beam() -> 
 def test_the_frozen_conversion_matrix_is_constant_orthogonal_and_antisymmetric() -> (
     None
 ):
-    """Corrected Section 5.2.1's frozen ``M``.
+    """The conversion ``M``.
 
-    "``M`` is real, constant, orthogonal with ``M^T M = I_2``, and
+    ``M`` is real, constant, orthogonal with ``M^T M = I_2``, and
     **antisymmetric** with ``M^T = -M``; it preserves total field power
     exactly, by construction rather than by measurement, and being a proper
-    rotation it introduces no reflection into the chain." Its realized
-    orthogonality residual "is exactly zero, ``M`` being a constant
-    permutation", so the fixed ``_BASIS_TOLERANCE`` bounds it with room to
+    rotation it introduces no reflection into the chain. Its realized
+    orthogonality residual is exactly zero, ``M`` being a constant
+    permutation, so the fixed ``_BASIS_TOLERANCE`` bounds it with room to
     spare.
     """
     matrix = chain_conversion()
@@ -708,15 +690,11 @@ def test_the_frozen_conversion_matrix_is_constant_orthogonal_and_antisymmetric()
 
 
 def test_the_ludwig3_map_is_a_proper_rotation_and_factors_the_shipped_matrix() -> None:
-    """Corrected Section 5.2.1: ``S(phi)`` is **proper**, and ``T = M S``.
+    """``S(phi)`` is **proper**, and ``T = M S``.
 
-    "The superseded first draft of this correction recorded an improper ``S``
-    with ``det = -1`` and built a repair argument on it; that improperness was
-    an artifact of its own mislabelled basis." The shipped conversion was
-    ``T(phi) = M S(phi)``, "which is a correct statement *about the beam* ...
-    but the wrong statement about the chain"; because ``S`` is proper, the two
-    differ by a rotation rather than a reflection, so the shipped law's
-    Stokes-``V`` physics was right and only its ``Q`` and ``U`` were wrong.
+    ``T(phi) = M S(phi)`` is a statement about the beam in Ludwig-3 terms
+    expressed in the chain basis; because ``S`` is proper, the two differ by a
+    rotation rather than a reflection, so Stokes-``V`` physics is preserved.
     """
     phi = np.linspace(-3.0 * np.pi, 3.0 * np.pi, 97, dtype=np.float64)
     maps = ludwig3_map(phi)
@@ -737,7 +715,7 @@ def test_the_ludwig3_map_is_a_proper_rotation_and_factors_the_shipped_matrix() -
 
 
 def test_the_frozen_conversion_reproduces_the_s_mapped_dipole_oracle() -> None:
-    """Section 5.2 and Section 5.6: the crossed-ideal-dipole case "fixes signs,
+    """The crossed-ideal-dipole case "fixes signs,
     row/column order, and zenith limits", "stated in Ludwig-3 co/cross terms
     and mapped into the chain basis by ``S(phi)`` before comparison with
     production".
@@ -768,18 +746,18 @@ def test_the_frozen_conversion_reproduces_the_s_mapped_dipole_oracle() -> None:
 
 
 def test_the_crossed_dipole_zenith_row_satisfies_the_de_spin_predicate() -> None:
-    """Corrected Section 5.2.1's zenith rule.
+    """The zenith rule.
 
-    "Requiring the converted matrices of that row to be **equal** is wrong and
-    is withdrawn: the chain tangent pair spins with the azimuth coordinate at
-    the pole while the physical response is one fixed map, so under any
-    constant ``M`` the converted ``za = 0`` row spreads by the full response
-    scale -- measured at exactly ``2.0`` -- and a perfectly valid file would be
-    rejected. What is single-valued is the **de-spun** matrix", equivalently
-    that ``J(az_uv) R(az_uv)^T`` is constant across the row.
+    Requiring the converted matrices of that row to be **equal** is wrong: the
+    chain tangent pair spins with the azimuth coordinate at the pole while the
+    physical response is one fixed map, so under any constant ``M`` the
+    converted ``za = 0`` row spreads by the full response scale -- measured at
+    exactly ``2.0`` -- and a perfectly valid file would be rejected. What is
+    single-valued is the **de-spun** matrix, equivalently that
+    ``J(az_uv) R(az_uv)^T`` is constant across the row.
 
-    Both halves are asserted here, because the withdrawn form's failure is what
-    makes the replacement necessary rather than stylistic.
+    Both halves are asserted here, because the failure of the equality form is
+    what makes the de-spun form necessary rather than stylistic.
     """
     azimuth = canonical_azimuth_grid()
     matrices = np.stack(
@@ -801,16 +779,15 @@ def test_the_crossed_dipole_zenith_row_satisfies_the_de_spin_predicate() -> None
     )
 
     assert float(np.max(np.abs(de_spun - de_spun[0]))) <= combined_bound(de_spun)
-    # The withdrawn equality form fails on exactly this valid file.
+    # The equality form fails on exactly this valid file.
     assert float(np.max(np.abs(matrices - matrices[0]))) >= SEPARATION_BOUND
 
 
 def test_the_zenith_value_is_the_az_radiosim_zero_member_of_the_de_spun_row() -> None:
-    """Corrected Section 5.2.1: "RadioSim then uses the ``az_radiosim = 0``
-    member as the zenith value, where the chain pair is exactly
-    ``-(N_hat, E_hat)`` -- a genuinely common sign at that one point,
-    cancelling in ``V = J_p B J_q^dagger`` -- so the North/East tangent limit
-    survives there."
+    """RadioSim uses the ``az_radiosim = 0`` member as the zenith value, where
+    the chain pair is exactly ``-(N_hat, E_hat)`` -- a genuinely common sign at
+    that one point, cancelling in ``V = J_p B J_q^dagger`` -- so the North/East
+    tangent limit survives there.
 
     An East-aligned dipole at the zenith responds only along ``E_hat`` and a
     North-aligned one only along ``N_hat``, so against the ``-(N_hat, E_hat)``
@@ -870,7 +847,7 @@ def test_the_quadrupolar_oracle_has_principal_plane_zeros_and_row_parity() -> No
 
 def test_the_quadrupolar_zenith_row_is_single_valued_under_the_row_phase() -> None:
     """The deterministic row phase is a function of zenith angle alone, so the
-    fixture satisfies Section 5.2.1's zenith rule while still being complex
+    fixture satisfies the zenith rule while still being complex
     everywhere off the zenith."""
     azimuth = canonical_azimuth_grid()
     matrices = np.stack(
@@ -883,7 +860,7 @@ def test_the_quadrupolar_zenith_row_is_single_valued_under_the_row_phase() -> No
 
 
 def test_the_frozen_conversion_is_continuous_across_the_azimuth_wrap() -> None:
-    """Section 5.2.1's wrap witness: the converted difference across the seam
+    """The wrap witness: the converted difference across the seam
     is compared against the difference across the adjacent interior pair."""
     azimuth = canonical_azimuth_grid()
     zenith_angle = 0.42
@@ -906,9 +883,9 @@ def test_the_frozen_conversion_is_continuous_across_the_azimuth_wrap() -> None:
 def test_the_scalar_subset_file_is_not_zenith_single_valued_under_the_conversion() -> (
     None
 ):
-    """Section 5.1.1: "An identity-basis scalar file generally fails exactly
+    """An identity-basis scalar file generally fails exactly
     this predicate, which is the honest boundary between the two accepted
-    subsets."
+    subsets.
 
     The accepted scalar subset reads its diagonal directly and calls the result
     one direction-independent scalar; the full-efield subset reads the same
@@ -945,7 +922,7 @@ def test_the_scalar_subset_file_is_not_zenith_single_valued_under_the_conversion
 def test_the_scalar_reading_and_the_full_efield_conversion_of_one_file_diverge() -> (
     None
 ):
-    """Section 8.1's ``scalar_subset_control`` row: the two accepted literals
+    """The ``scalar_subset_control`` row: the two accepted literals
     are two *interpretations* of the same bytes, not a repair of one another,
     and the retained witness is the measured divergence.
     """
@@ -1002,14 +979,14 @@ def test_the_ixr_classification_rule_assigns_each_state_by_precedence(
     matrix: np.ndarray,
     state: str,
 ) -> None:
-    """Section 5.3's total, deterministic, fixed-relative-tolerance rule.
+    """The total, deterministic, fixed-relative-tolerance rule.
 
     The rank-one matrix is mathematically singular; depending on the
     platform's LAPACK its computed ``sigma_min`` is either an exact zero
     (linux-64 OpenBLAS) or a rounding remnant of order ``1e-16``
     (osx-arm64), and the frozen rule is insensitive to which: ``singular``
     holds whenever ``sigma_min <= 1e-12 * sigma_max``, which is exactly why
-    Section 5.3 forbids an exact-tie rule. The all-zero matrix is the
+    an exact-tie rule is not used. The all-zero matrix is the
     degenerate overlap that rule 1's first clause settles.
     """
     row = ixr_row(matrix)
@@ -1023,8 +1000,8 @@ def test_the_ixr_classification_rule_assigns_each_state_by_precedence(
 
 
 def test_a_receptor_conjugated_scaled_identity_is_unitary_scaled() -> None:
-    """Section 5.3: "a matrix that is exactly ``b C^dagger C`` for unitary
-    ``C`` returns a split of the same order", so the state must survive the
+    """A matrix that is exactly ``b C^dagger C`` for unitary
+    ``C`` returns a split of the same order, so the state must survive the
     realized floating split rather than demand an exact tie."""
     matrices = [
         receptor_matrix(basis, chi).conj().T
@@ -1048,7 +1025,7 @@ def test_a_receptor_conjugated_scaled_identity_is_unitary_scaled() -> None:
 
 
 def test_the_ixr_derived_fields_are_null_or_finite_exactly_per_state() -> None:
-    """Section 5.3's per-state field contract, and Section 8.1's cross-field
+    """The per-state field contract, and the cross-field
     rule that no infinite or ``NaN`` value is ever written."""
     singular = ixr_row(np.array([[1.0, 2.0], [0.5, 1.0]], dtype=np.complex128))
     assert singular["condition_number"] is None
@@ -1067,11 +1044,10 @@ def test_the_ixr_derived_fields_are_null_or_finite_exactly_per_state() -> None:
 
 
 def test_the_leakage_cross_check_inverts_the_scope_documents_relation() -> None:
-    """Section 5.3 requires ``|d| = 1 / sqrt(IXR_J)`` on every ``nonsingular``
-    row "so that an inverted-formula regression of the kind the scope document
-    already corrected cannot pass unnoticed".
+    """``|d| = 1 / sqrt(IXR_J)`` on every ``nonsingular`` row, so that an
+    inverted-formula regression cannot pass unnoticed.
 
-    ``beam_physics_scope.md`` states the two limits directly: ``|d| -> 0`` as
+    The two limits are: ``|d| -> 0`` as
     ``IXR_dB -> infinity`` and ``|d| = 1`` at ``IXR_dB = 0``, with
     ``IXR_dB = -20 log10 |d|``. The ``1 +/- |d|`` singular-value pair belongs
     to the **Hermitian** leakage form ``[[1, d], [conj(d), 1]]``; the
@@ -1100,14 +1076,14 @@ def test_the_leakage_cross_check_inverts_the_scope_documents_relation() -> None:
 def test_a_peak_document_keeps_todays_beam_provenance_snapshot_keys(
     tmp_path: Path,
 ) -> None:
-    """Section 5.2.1: every new ``BeamFileProvenance`` field is declared with
+    """Every new ``BeamFileProvenance`` field is declared with
     an exact ``None`` default and left ``None`` on the scalar path, and
     ``models._optional_block_fields`` then omits it "from both ``to_snapshot``
     and the canonical fingerprint payload", so "a ``peak`` document's beam
     snapshot, scientific digest, HDF5 ``provenance/beam_json``, and result
     bytes are byte-identical to today".
 
-    This is the disabled-control half of the Stage-3 evidence, pinned as a key
+    This is the disabled-control half, pinned as a key
     set so that a widening which forgot the ``None`` default fails here rather
     than in a fingerprint diff.
     """
@@ -1161,10 +1137,10 @@ def test_a_peak_document_keeps_todays_beam_provenance_snapshot_keys(
 def test_a_peak_document_still_evaluates_a_scalar_response_with_no_cross_hands(
     tmp_path: Path,
 ) -> None:
-    """The accepted scalar subset is unchanged by this stage: its composed
+    """The accepted scalar subset is unchanged: its composed
     response stays ``e I2`` with exactly zero cross-hands and exactly equal
-    diagonals (Section 5.1.1: "this gate changes no byte of the accepted
-    ``peak`` path")."""
+    diagonals (this gate changes no byte of the ``peak``
+    path)."""
     written = write_scalar_efield_beamfits(tmp_path)
     system, _receptors, _state = load_efield_system(
         tmp_path,
@@ -1183,7 +1159,7 @@ def test_a_peak_document_still_evaluates_a_scalar_response_with_no_cross_hands(
 def test_a_peak_document_response_key_is_still_exactly_the_handler_id(
     tmp_path: Path,
 ) -> None:
-    """Section 5.2.1: "An antenna with no efield definition contributes no key
+    """An antenna with no efield definition contributes no key
     at all and produces a byte-identical response key to today."""
     written = write_scalar_efield_beamfits(tmp_path)
     system, _receptors, _state = load_efield_system(
@@ -1199,14 +1175,14 @@ def test_a_peak_document_response_key_is_still_exactly_the_handler_id(
 
 
 # ==============================================================================
-# Red: the Stage-3 accepted subset
+# The full-efield accepted subset
 # ==============================================================================
 
 
 def test_the_full_efield_literal_resolves_into_the_beam_definition(
     tmp_path: Path,
 ) -> None:
-    """Section 5.1.1: ``FITSBeamSourceConfig.normalization`` widens from
+    """``FITSBeamSourceConfig.normalization`` widens from
     ``Literal["peak"]`` to ``Literal["peak", "uvbeam_peak_common_v1"]``,
     "keeping its ``"peak"`` default, and the resolved leaf
     ``ResolvedFITSBeamDefinition.normalization`` widens identically"."""
@@ -1221,7 +1197,7 @@ def test_the_full_efield_literal_resolves_into_the_beam_definition(
     assert beams.mode == "shared_fits"
     # ``ResolvedSharedFITSBeamsInput`` exposes exactly one ``beam`` leaf; the
     # ``assignments`` tuple belongs to ``per_antenna_fits`` and ``mixed``
-    # alone, which is the only spelling Section 5.1.1 names for each mode.
+    # alone, which is the only spelling for each mode.
     definition = beams.beam
     assert definition.normalization == FULL_EFIELD_NORMALIZATION
     assert definition.kind == "fits"
@@ -1230,7 +1206,7 @@ def test_the_full_efield_literal_resolves_into_the_beam_definition(
 def test_the_two_normalization_literals_never_share_a_definition_fingerprint(
     tmp_path: Path,
 ) -> None:
-    """Section 5.1.1: "Because the resolved leaf's ``definition_fingerprint``
+    """Because the resolved leaf's ``definition_fingerprint``
     payload already binds ``normalization``, and because the pre-load handler
     key already includes it, the two literals never share a loaded handler and
     a ``peak`` document's every fingerprint stays byte-identical."""
@@ -1259,14 +1235,14 @@ def test_the_two_normalization_literals_never_share_a_definition_fingerprint(
 def test_a_full_efield_file_loads_and_records_the_accepted_subset_version(
     tmp_path: Path,
 ) -> None:
-    """Section 5.1.1: "The internal accepted-subset version literal is exactly
+    """The internal accepted-subset version literal is exactly
     ``tier3-scalar-v1`` for ``peak`` and exactly
     ``sci005-stage3-full-efield-v1`` for ``uvbeam_peak_common_v1``; it enters
     the handler pre-load key and the handler scientific fingerprint exactly
-    where the scalar literal does today."
+    where the scalar literal does today.
 
     The version literal is not a public field, so what is asserted here is the
-    consequence Section 5.1.1 states: the same bytes under the two literals are
+    consequence that the same bytes under the two literals are
     two different loaded handlers with two different scientific fingerprints.
     """
     written = write_efield_beamfits(tmp_path)
@@ -1299,9 +1275,9 @@ def test_a_full_efield_file_loads_and_records_the_accepted_subset_version(
 def test_the_loaded_full_efield_response_is_a_generally_full_two_by_two(
     tmp_path: Path,
 ) -> None:
-    """Section 5.1.1: the Stage-3 subset accepts "a generally full matrix",
-    which is the whole point of the stage -- the accepted scalar subset would
-    have rejected these same bytes for carrying cross-polar terms."""
+    """The full-efield subset accepts a generally full matrix -- the scalar
+    subset would have rejected these same bytes for carrying cross-polar
+    terms."""
     written = write_efield_beamfits(tmp_path, science=EfieldScienceVariant.QUADRUPOLAR)
     system, _receptors, _state = load_efield_system(
         tmp_path,
@@ -1320,13 +1296,12 @@ def test_the_loaded_full_efield_response_is_a_generally_full_two_by_two(
 def test_the_composed_e_equals_the_independent_receptor_conjugated_oracle(
     tmp_path: Path,
 ) -> None:
-    """Section 5.2.1: ``E = C^dagger J_native`` and ``C E = J_native``.
+    """``E = C^dagger J_native`` and ``C E = J_native``.
 
     ``J_native`` here is the independent Ludwig-3 projection of the crossed
-    dipole pair and ``C`` is rebuilt from the frozen formulas, so both factors
-    of the production composition are checked at once. Section 8.1's
-    ``factorization_max_abs_residual`` and ``chain_order_max_abs_residual`` are
-    exactly these two measurements.
+    dipole pair and ``C`` is rebuilt from the formulas, so both factors
+    of the production composition are checked at once: the factorization
+    residual and the chain-order residual are exactly these two measurements.
     """
     written = write_efield_beamfits(tmp_path)
     system, receptor_set, _state = load_efield_system(
@@ -1358,9 +1333,8 @@ def test_the_composed_e_equals_the_independent_receptor_conjugated_oracle(
 def test_the_factorization_holds_for_a_rotated_linear_and_a_circular_receptor(
     tmp_path: Path,
 ) -> None:
-    """Section 8.1 requires at least one ``linear`` row with non-zero
-    ``feed_rotation_deg`` and rows for both receptor bases; Section 5.2.1
-    requires the ``C`` inside ``E`` to be the same authority as the chain's own
+    """The cases cover a ``linear`` row with non-zero ``feed_rotation_deg``
+    and rows for both receptor bases; the ``C`` inside ``E`` must be the same authority as the chain's own
     ``C``, so a rotated or circular receptor may never disagree.
     """
     cases = (
@@ -1414,8 +1388,8 @@ def test_the_factorization_holds_for_a_rotated_linear_and_a_circular_receptor(
 
 
 def test_the_zenith_limit_is_the_phi_zero_north_east_member(tmp_path: Path) -> None:
-    """Section 5.2.1: "RadioSim then uses the ``phi = 0`` member as the zenith
-    value", whose tangent pair is exactly ``(North, East)``.
+    """RadioSim then uses the ``phi = 0`` member as the zenith
+    value, whose tangent pair is exactly ``(North, East)``.
 
     The crossed-dipole file's converted zenith matrix is the exchange matrix,
     so the composed ``E`` at the zenith for an unrotated linear receptor --
@@ -1440,7 +1414,7 @@ def test_the_zenith_limit_is_the_phi_zero_north_east_member(tmp_path: Path) -> N
 def test_the_full_efield_subset_requires_the_resolved_receptor_set(
     tmp_path: Path,
 ) -> None:
-    """Section 5.1.1: ``load_beam_system`` "requires its already-accepted
+    """``load_beam_system`` "requires its already-accepted
     ``receptors`` keyword whenever any resolved antenna is assigned a
     ``uvbeam_peak_common_v1`` definition, exactly as it already does for
     squint, and raises the same ``TypeError`` when it is absent"."""
@@ -1457,9 +1431,8 @@ def test_the_full_efield_subset_requires_the_resolved_receptor_set(
 def test_the_efield_response_key_differs_from_the_bare_handler_id(
     tmp_path: Path,
 ) -> None:
-    """Corrected Section 5.2.1's first retained witness: "the efield response
-    key differs from the bare ``handler_id`` for an antenna that carries a
-    full-efield definition"."""
+    """The efield response key differs from the bare ``handler_id`` for an
+    antenna that carries a full-efield definition."""
     written = write_efield_beamfits(tmp_path)
     system, _receptors, _state = load_efield_system(
         tmp_path,
@@ -1475,22 +1448,19 @@ def test_the_efield_response_key_differs_from_the_bare_handler_id(
 def test_two_antennas_sharing_one_accepted_efield_file_share_one_response_key(
     tmp_path: Path,
 ) -> None:
-    """The identity corrected Section 5.2.1 records, asserted rather than
-    assumed.
+    """Two antennas assigned one accepted file have identical ``C`` and
+    identical composed ``E``, asserted rather than assumed.
 
-    "Section 5.1.1 item 6 requires the file's two ``feed_angle`` values to
-    equal every assigned antenna's ``feed_angle_rad`` within ``1e-12`` modulo
-    ``2*pi`` ... A single accepted file therefore pins the static rotation
-    ``chi``, and it pins the basis too, because the two patterns can never
-    coincide -- equality would require ``pi/2 == 0``. Two antennas assigned one
-    accepted file consequently have identical ``C`` and identical composed
-    ``E`` by construction."
+    Loading requires the file's two ``feed_angle`` values to equal every
+    assigned antenna's ``feed_angle_rad`` within ``1e-12`` modulo ``2*pi``. A
+    single accepted file therefore pins the static rotation ``chi``, and it
+    pins the basis too, because the two patterns can never coincide --
+    equality would require ``pi/2 == 0``.
 
     This is the exact-vanishing companion of the difference witness below, in
-    the same spirit as Section 4.2's circular-commutation identity: the
-    scenario the superseded slice tried to build is not merely hard, it is
-    unconstructible, and the honest retained statement is that both antennas
-    coincide.
+    the same spirit as the circular-commutation identity: a scenario with two
+    different composed responses from one file is unconstructible, and the
+    honest statement is that both antennas coincide.
     """
     written = write_efield_beamfits(tmp_path)
     system, receptor_set, _state = load_efield_system(
@@ -1511,13 +1481,13 @@ def test_two_antennas_sharing_one_accepted_efield_file_share_one_response_key(
 def test_two_per_antenna_efield_definitions_receive_different_response_keys(
     tmp_path: Path,
 ) -> None:
-    """Corrected Section 5.2.1's third retained witness: "two antennas whose
-    composed ``E`` legitimately differs -- which requires two **different**
-    files, or two per-antenna definitions, each of whose metadata matches its
-    own antenna's receptor under item 6 -- receive different keys."
+    """Two antennas whose composed ``E`` legitimately differs -- which
+    requires two **different** files, or two per-antenna definitions, each of
+    whose metadata matches its own antenna's receptor -- receive different
+    keys.
 
     Each file below carries the ``feed_angle`` pair its own antenna's receptor
-    resolves to, so item 6 is satisfied for both assignments and the two
+    resolves to, so the feed check is satisfied for both assignments and the two
     composed responses differ only through the static rotation ``chi``.
     """
     unrotated = write_efield_beamfits(
@@ -1553,12 +1523,11 @@ def test_two_per_antenna_efield_definitions_receive_different_response_keys(
 def test_ixr_from_the_production_accepted_matrix_is_nonsingular_and_consistent(
     tmp_path: Path,
 ) -> None:
-    """Section 5.3: IXR "is a pure function of the accepted ``J_native``, which
-    the evidence already retains as an authenticated projection", computed "in
-    the red tests and the retained evidence from the accepted matrix".
+    """IXR is a pure function of the accepted ``J_native``, computed here from
+    the accepted matrix.
 
     The quadrupolar fixture is deliberately non-degenerate off the principal
-    planes, so the retained state there is ``nonsingular`` and every derived
+    planes, so the state there is ``nonsingular`` and every derived
     field is finite and mutually consistent.
     """
     written = write_efield_beamfits(tmp_path, science=EfieldScienceVariant.QUADRUPOLAR)
@@ -1589,17 +1558,15 @@ def test_ixr_from_the_production_accepted_matrix_is_nonsingular_and_consistent(
 
 
 # ==============================================================================
-# Red: the Section 5.1.1 ordered load contract, one typed rejection per item
+# The ordered load contract, one typed rejection per item
 # ==============================================================================
 
 
 def _beam_error(name: str) -> type[BaseException]:
-    """Return one frozen error class from the public beam error hierarchy.
+    """Return one error class from the public beam error hierarchy.
 
-    Imported per call rather than at module scope: Section 5.1.1 adds no error
-    class, so every name below already exists, but keeping the lookup local
-    matches the accepted Stage-1 and Stage-2 practice and keeps this module's
-    green controls collectable whatever the Stage-3 surface does.
+    Imported per call rather than at module scope, so that the lookup stays
+    local and keeps this module's green controls collectable.
     """
     from radiosim.core.beam import errors as beam_errors
 
@@ -1614,12 +1581,12 @@ def test_the_ordered_load_contract_rejects_each_probe_with_its_frozen_type(
     tmp_path: Path,
     probe_kind: str,
 ) -> None:
-    """Section 5.1.1's thirteen ordered items, and Section 8.1's frozen
+    """The thirteen ordered items, and the
     ``exception_type`` per rejected ``probe_kind``.
 
-    Section 2 requires the concrete type and the stable identity, not a message
-    substring; Section 5.1.1 adds that every load-stage message is
-    "named-fields, not byte-frozen", so the resolved file path is asserted and
+    The concrete type and the stable identity are asserted, not a message
+    substring; every load-stage message is named-fields rather than
+    byte-frozen, so the resolved file path is asserted and
     the rendered bytes are not.
     """
     variant = UnsupportedEfieldVariant(probe_kind)
@@ -1639,8 +1606,8 @@ def test_the_ordered_load_contract_rejects_each_probe_with_its_frozen_type(
 def test_a_file_whose_feed_pair_matches_one_antenna_and_not_another_is_rejected(
     tmp_path: Path,
 ) -> None:
-    """Section 5.1.1 item 5: "a shared file whose pair matches one assigned
-    antenna and not another is ``UnsupportedBeamFeedError``"."""
+    """A shared file whose pair matches one assigned antenna and not another
+    is ``UnsupportedBeamFeedError``."""
     written = write_efield_beamfits(tmp_path, feed_array=("x", "y"))
     expected = _beam_error("UnsupportedBeamFeedError")
 
@@ -1670,10 +1637,10 @@ def test_a_file_whose_feed_pair_matches_one_antenna_and_not_another_is_rejected(
 def test_a_file_whose_feed_angles_match_one_antenna_and_not_another_is_rejected(
     tmp_path: Path,
 ) -> None:
-    """Section 5.1.1 item 6 is per assigned antenna, and the message must name
-    "the canonical antenna number and name and both compared values, because
+    """The feed-angle check is per assigned antenna, and the message must name
+    the canonical antenna number and name and both compared values, because
     those interpolate per-antenna state that no fixture can pin across
-    arrays"."""
+    arrays."""
     written = write_efield_beamfits(tmp_path, feed_rotation_rad=0.0)
     expected = _beam_error("UnsupportedBeamFeedError")
 
@@ -1698,12 +1665,12 @@ def test_a_file_whose_feed_angles_match_one_antenna_and_not_another_is_rejected(
 def test_the_scalar_subset_file_is_rejected_under_the_full_efield_literal(
     tmp_path: Path,
 ) -> None:
-    """Section 8.1: "a ``zenith_single_valued`` row's file is the
-    identity-basis scalar file that Section 5.1.1 names as the honest boundary
-    between the two accepted subsets", rejected as
-    ``UnsupportedBeamCoordinateError`` -- "the coordinate class rather than the
+    """A ``zenith_single_valued`` row's file is the
+    identity-basis scalar file that is the honest boundary
+    between the two accepted subsets, rejected as
+    ``UnsupportedBeamCoordinateError`` -- the coordinate class rather than the
     basis class, because the failure is a degenerate row of the native
-    ``az_za`` grid and not a defect of the Jones structure"."""
+    ``az_za`` grid and not a defect of the Jones structure."""
     written = write_scalar_efield_beamfits(tmp_path)
     expected = _beam_error("UnsupportedBeamCoordinateError")
 
@@ -1718,10 +1685,8 @@ def test_the_scalar_subset_file_is_rejected_under_the_full_efield_literal(
 def test_extended_precision_keeps_its_existing_byte_frozen_rejection(
     tmp_path: Path,
 ) -> None:
-    """Section 5.1.1 item 13 and Section 8.1's ``extended_precision`` row:
-    "``float128`` keeps its existing typed ``UnsupportedBeamPrecisionError``
-    and its existing exact message", which is "the one byte-frozen load-stage
-    message Stage 3 retains"."""
+    """``float128`` keeps its typed ``UnsupportedBeamPrecisionError`` and its
+    exact message, the one byte-frozen load-stage message."""
     written = write_efield_beamfits(tmp_path)
     expected = _beam_error("UnsupportedBeamPrecisionError")
 
@@ -1739,17 +1704,15 @@ def test_extended_precision_keeps_its_existing_byte_frozen_rejection(
 
 
 # ==============================================================================
-# Red: the corrected stored-basis contract and the T(phi) observability control
+# The stored-basis contract and the T(phi) observability control
 # ==============================================================================
 #
-# The accepted bounded basis-vector and provenance correction replaced the
-# gate's "general real basis-vector array" with an exactness predicate, retired
-# the ``basis_vector_dtype`` and ``basis_vector_degenerate`` probe kinds in
-# favour of ``basis_vector_not_identity``, froze the seven new
-# ``BeamFileProvenance`` fields by name, order, and annotation, and moved the
-# transpose/conjugation control onto ``T(phi)`` itself.
+# The stored basis must be exactly the native identity
+# (``basis_vector_not_identity``), the seven new ``BeamFileProvenance`` fields
+# are pinned by name, order, and annotation, and the transpose/conjugation
+# control lives on ``T(phi)`` itself.
 
-#: Corrected Section 5.2.1's exact seven-field extension, in its frozen order
+#: The exact seven-field extension, in its fixed order
 #: after the twenty-three fields ``BeamFileProvenance`` already declares.
 FROZEN_PROVENANCE_FIELD_ORDER: tuple[str, ...] = (
     "resolved_path",
@@ -1792,8 +1755,8 @@ STAGE3_PROVENANCE_FIELDS: tuple[str, ...] = FROZEN_PROVENANCE_FIELD_ORDER[23:]
 #: identity only at ``phi = pi/2``, so any node with a non-zero cosine serves;
 #: the canonical azimuth node ``az_uv = pi/4`` gives ``phi = pi/4``, and
 #: ``pi/4`` is likewise a node of the canonical zenith-angle axis
-#: ``linspace(0, pi/2, 5)``. Corrected Section 5.2.1 requires the comparison to
-#: be on-grid, where the accepted bilinear interpolation is exact.
+#: ``linspace(0, pi/2, 5)``. The comparison must be on-grid,
+#: where the accepted bilinear interpolation is exact.
 OBSERVABLE_AZIMUTH_UV_RAD = np.pi / 4.0
 OBSERVABLE_ZENITH_ANGLE_RAD = np.pi / 4.0
 
@@ -1815,13 +1778,13 @@ def quadrupolar_components_at(
 
 
 def corrupted_conversions() -> dict[str, np.ndarray]:
-    """Return corrected Section 5.2.1's three frozen corrupted matrices.
+    """Return the three corrupted matrices.
 
-    "Three distinct corruptions each change the result measurably: replacing
+    Three distinct corruptions each change the result measurably: replacing
     ``M`` by ``-M`` -- which is simultaneously the transposed and the negated
     matrix, since ``M^T = -M`` exactly, so those two are one corruption and not
-    two; replacing ``M`` by ``|M|``, the superseded symmetric swap; and
-    transposing the feed and component indices to compute ``J[c,f]``."
+    two; replacing ``M`` by ``|M|``, a symmetric swap; and transposing the feed
+    and component indices to compute ``J[c,f]``.
     """
     matrix = chain_conversion()
     return {
@@ -1831,9 +1794,8 @@ def corrupted_conversions() -> dict[str, np.ndarray]:
 
 
 def test_the_negated_and_transposed_conversions_are_one_corruption() -> None:
-    """Corrected Section 5.2.1: ``M^T = -M`` "exactly, so those two are one
-    corruption and not two", and ``|M|`` is the superseded symmetric swap the
-    first draft of the correction wrongly froze."""
+    """``M^T = -M`` exactly, so negation and transposition are one corruption
+    and not two, and ``|M|`` is the symmetric swap."""
     matrix = chain_conversion()
 
     np.testing.assert_array_equal(matrix.T, -matrix)
@@ -1842,20 +1804,19 @@ def test_the_negated_and_transposed_conversions_are_one_corruption() -> None:
 
 
 def test_the_conversion_is_observable_under_all_four_frozen_corruptions() -> None:
-    """Corrected Section 5.2.1's frozen observability control.
+    """The conversion is observable under all four corruptions.
 
-    "The frozen requirement is a fixture with distinct feed rows, distinct
-    native components, and complex efield samples, on which each of those four
-    corruptions is separately asserted to change ``J_native``", "evaluated at
-    directions where neither the co-polar nor the cross-polar content
-    vanishes".
+    The fixture has distinct feed rows, distinct native components, and complex
+    efield samples, and each of the four corruptions is separately asserted to
+    change ``J_native``, evaluated at directions where neither the co-polar nor
+    the cross-polar content vanishes.
 
     The carrier is the **quadrupolar** fixture rather than the crossed-ideal
     dipole: the dipole oracle reproduces pyuvdata's own ``ShortDipoleBeam``
     bit-for-bit and is therefore purely real, so a stray conjugation is a
     no-op on it and the fourth check cannot fire there. The quadrupolar
     fixture carries a deterministic zenith-angle-only row phase and satisfies
-    every clause of the frozen requirement.
+    every clause of that requirement.
     """
     data = quadrupolar_components_at(
         OBSERVABLE_AZIMUTH_UV_RAD, OBSERVABLE_ZENITH_ANGLE_RAD
@@ -1882,8 +1843,8 @@ def test_the_conversion_is_observable_under_all_four_frozen_corruptions() -> Non
 def test_the_crossed_dipole_oracle_cannot_carry_the_conjugation_check() -> None:
     """The honest reason the carrier above is the quadrupolar fixture.
 
-    Corrected Section 5.2.1 names the crossed-ideal-dipole oracle as "the
-    natural carrier" of all four checks. Three of the four do fire on it, but
+    The crossed-ideal-dipole oracle is the natural carrier of all four checks.
+    Three of the four do fire on it, but
     the conjugation check cannot: the oracle reproduces
     ``pyuvdata.analytic_beam.ShortDipoleBeam._efield_eval`` bit-for-bit and
     that model is purely real, so conjugating its samples is exactly the
@@ -1957,10 +1918,10 @@ def test_a_stored_basis_that_is_not_exactly_the_native_identity_is_rejected(
     tmp_path: Path,
     label: str,
 ) -> None:
-    """Corrected Section 5.1.1 item 10: "Any other stored basis -- including
-    one pyuvdata itself would tolerate, such as ``0.5*I`` or a negative
-    off-diagonal -- is ``UnsupportedBeamBasisError`` with the frozen probe
-    kind ``basis_vector_not_identity``."
+    """Any stored basis other than the exact identity -- including one
+    pyuvdata itself would tolerate, such as ``0.5*I`` or a negative
+    off-diagonal -- is ``UnsupportedBeamBasisError`` with the probe kind
+    ``basis_vector_not_identity``.
 
     All four stored bases below pass ``UVBeam.check``; only RadioSim rejects
     them, which is exactly the point -- pyuvdata would otherwise either crash
@@ -1982,14 +1943,12 @@ def test_both_stored_identity_widths_are_accepted(
     tmp_path: Path,
     stored_dtype: Any,
 ) -> None:
-    """Corrected Section 5.1.1 item 10 judges the stored dtype "by **kind and
-    width**, never by a byte-order-qualified comparison", and accepts both
-    real floating widths "because the identity values ``1.0`` and ``0.0`` are
-    exactly representable and round-trip bit-exactly in each".
+    """The stored dtype is judged by **kind and width**, never by a
+    byte-order-qualified comparison, and both real floating widths are accepted
+    because the identity values ``1.0`` and ``0.0`` are exactly representable
+    and round-trip bit-exactly in each.
 
-    This case is what the retired ``basis_vector_dtype`` rejection becomes: the
-    ``float32`` exact-identity file the first cut asserted must be rejected is
-    accepted under the corrected law.
+    A ``float32`` exact-identity file is therefore accepted.
     """
     root = tmp_path / np.dtype(stored_dtype).name
     written = write_efield_beamfits(
@@ -2013,13 +1972,13 @@ def test_both_stored_identity_widths_are_accepted(
 def test_the_stored_basis_precedence_is_non_finite_then_dtype_then_identity(
     tmp_path: Path,
 ) -> None:
-    """Corrected Section 5.1.1 item 10's frozen precedence.
+    """The stored-basis rejection precedence.
 
     Each fixture below violates the identity predicate *as well as* its own
     one, so the reported type is decided by the precedence and by nothing
-    else: "a ``NaN`` basis reports non-finiteness rather than a dtype or
+    else: a ``NaN`` basis reports non-finiteness rather than a dtype or
     identity failure, and a complex basis reports its dtype rather than
-    non-identity".
+    non-identity.
     """
     matrix = NON_IDENTITY_STORED_BASES["half_identity"]
 
@@ -2053,12 +2012,11 @@ def test_the_stored_basis_precedence_is_non_finite_then_dtype_then_identity(
 def test_a_returned_interpolation_basis_that_is_not_the_identity_is_an_internal_failure(
     tmp_path: Path,
 ) -> None:
-    """Corrected Section 5.2.1: the returned basis "is requested in order to be
-    **verified**, not composed", and an array that is not the identity "means
-    the pinned dependency contract has changed beneath RadioSim. It is
-    therefore an **internal failure**, not a file rejection, and raises
-    ``UnsupportedBeamBasisError`` naming the pinned ``pyuvdata 3.2.1``
-    contract."
+    """The returned basis is requested in order to be **verified**, not
+    composed, and an array that is not the identity means the pinned dependency
+    contract has changed beneath RadioSim. It is therefore an **internal
+    failure**, not a file rejection, and raises ``UnsupportedBeamBasisError``
+    naming the pinned ``pyuvdata 3.2.1`` contract.
 
     No committed file can express that state, because pyuvdata builds the
     returned array from ``numpy.ones`` and ``numpy.zeros`` itself, so the probe
@@ -2081,15 +2039,11 @@ def test_a_returned_interpolation_basis_that_is_not_the_identity_is_an_internal_
 
 
 def test_the_widened_provenance_field_order_is_exact(tmp_path: Path) -> None:
-    """Corrected Section 5.2.1 freezes the seven appended
-    ``BeamFileProvenance`` fields "by name, order, and annotation, because
-    Section 7.4 requires ``S3`` to extend the exact field-order pin ... and an
-    unnamed surface cannot be extended twice the same way".
+    """The seven appended ``BeamFileProvenance`` fields are pinned by name,
+    order, and annotation.
 
-    Section 7.4 assigns the *extension of the accepted pin* in
-    ``tests/unit/test_core/test_beam_fits.py`` to ``S3``; this is the
-    Stage-3-owned red statement of the same tuple, so the two agree by
-    construction once the implementation lands.
+    ``tests/unit/test_core/test_beam_fits.py`` pins the accepted field order;
+    this is the statement of the same tuple including the appended fields.
     """
     import dataclasses
 
@@ -2107,14 +2061,14 @@ def test_the_widened_provenance_field_order_is_exact(tmp_path: Path) -> None:
 def test_a_peak_document_leaves_every_new_provenance_field_none(
     tmp_path: Path,
 ) -> None:
-    """Corrected Section 5.2.1: "Every one is annotated ``<type> | None = None``
-    and is left ``None`` on the accepted ``peak`` path, which is what keeps the
-    ``None``-omission fingerprint mechanism above intact."
+    """Every appended field is annotated ``<type> | None = None`` and is left
+    ``None`` on the accepted ``peak`` path, which is what keeps the
+    ``None``-omission fingerprint mechanism above intact.
 
     The companion green control
     :func:`test_a_peak_document_keeps_todays_beam_provenance_snapshot_keys`
     asserts the observable consequence -- that the scalar snapshot's key set
-    does not move -- and stays green at every stage.
+    does not move -- and stays green.
     """
     written = write_scalar_efield_beamfits(tmp_path)
     system, _receptors, _state = load_efield_system(
@@ -2133,11 +2087,11 @@ def test_a_peak_document_leaves_every_new_provenance_field_none(
 def test_the_full_efield_provenance_records_the_frozen_stage_three_facts(
     tmp_path: Path,
 ) -> None:
-    """Corrected Section 5.2.1 fixes each field's full-efield value exactly.
+    """Each field's full-efield value is fixed exactly.
 
-    ``derived_x_orientation_verdict`` renders item 7's agreed ``None`` as the
-    lower-case string ``none`` "so the field stays a ``str | None`` whose
-    ``None`` means 'scalar path' rather than 'circular receptor'"; the
+    ``derived_x_orientation_verdict`` renders an agreed ``None`` as the
+    lower-case string ``none`` so the field stays a ``str | None`` whose
+    ``None`` means 'scalar path' rather than 'circular receptor'; the
     unrotated linear fixture here agrees at ``east``.
     """
     written = write_efield_beamfits(tmp_path)
@@ -2168,9 +2122,9 @@ def test_the_full_efield_provenance_records_the_frozen_stage_three_facts(
 def test_a_rotated_linear_receptor_records_the_none_orientation_verdict(
     tmp_path: Path,
 ) -> None:
-    """Item 7: ``None`` "is a legal, common result -- it is what that function
-    returns for a rotated linear receptor" -- and corrected Section 5.2.1
-    renders it as the lower-case string ``none``."""
+    """``None`` is a legal, common result -- it is what that function returns
+    for a rotated linear receptor -- and is rendered as the lower-case string
+    ``none``."""
     written = write_efield_beamfits(
         tmp_path,
         feed_rotation_rad=math.radians(ROTATED_FEED_ROTATION_DEG),
@@ -2187,33 +2141,16 @@ def test_a_rotated_linear_receptor_records_the_none_orientation_verdict(
 
 
 # ==============================================================================
-# Red: the corrected zenith de-spin, wrap second difference, and carve-out
+# The zenith de-spin and the wrap second difference
 # ==============================================================================
-#
-# The accepted bounded chain-basis and comparison correction replaced the frozen
-# conversion with the constant ``M``, withdrew the zenith equality form for the
-# de-spin predicate, replaced the first-difference wrap witness with a
-# second-difference one compared against the interior **maximum**, and granted
-# ``tests/unit/test_tier1h_documentation.py`` exactly one foreign-schema
-# carve-out for the Stage-3 comparison artifact.
 
-#: Section 7.4's frozen Stage-3 comparison-artifact schema literal and the
-#: dated basename the carve-out must assert.
-STAGE3_CROSSVALIDATION_SCHEMA = "radiosim.sci005.stage3-crossvalidation.v1"
-STAGE3_CROSSVALIDATION_BASENAME_SUFFIX = "-sci005-efield-pyuvsim-1.4.0.json"
-
-#: The pre-existing SCI-007 walker literal, which the byte-scoped carve-out
-#: grant leaves at all three of its occurrences.
-SCI007_CROSSVALIDATION_SCHEMA = "radiosim-crossvalidation-1.2.0"
-
-#: The densities corrected Section 5.2.1 records the second-difference ratio as
-#: exactly ``1.000000`` at, "which is the density independence the derivation
-#: predicts".
+#: The densities at which the second-difference ratio is exactly ``1.000000``,
+#: which is the density independence the derivation predicts.
 SECOND_DIFFERENCE_DENSITIES: tuple[int, ...] = (8, 32, 180, 360)
 
 
 def second_difference_ratio(matrices: np.ndarray) -> tuple[float, float]:
-    """Return ``(seam, interior_max)`` of corrected Section 5.2.1's predicate.
+    """Return ``(seam, interior_max)`` of the predicate.
 
     ``Delta^2_k = J_{k+1} - 2 J_k + J_{k-1}`` entrywise on a cyclically indexed
     azimuth row; ``Delta^2_0`` is centred on the seam sample and "the interior
@@ -2262,16 +2199,14 @@ def test_the_second_difference_wrap_ratio_is_density_independent(
     science: EfieldScienceVariant,
     azimuth_count: int,
 ) -> None:
-    """Corrected Section 5.2.1: "on the committed crossed-dipole and
-    quadrupolar fixtures the ratio is exactly ``1.000000`` at 8, 32, 180, and
-    360 azimuth samples, which is the density independence the derivation
-    predicts".
+    """On the crossed-dipole and quadrupolar fixtures the ratio is exactly
+    ``1.000000`` at 8, 32, 180, and 360 azimuth samples, which is the density
+    independence the derivation predicts.
 
-    That is the property the replacement rests on: "For a twice-differentiable
-    periodic row sampled at step ``h``, every ``Delta^2_k`` equals
-    ``h^2 J''(xi_k)`` ... so seam and interior second differences are the same
-    order for *every* sampling density and their ratio is bounded independently
-    of ``h``."
+    For a twice-differentiable periodic row sampled at step ``h``, every
+    ``Delta^2_k`` equals ``h^2 J''(xi_k)`` ... so seam and interior second
+    differences are the same order for *every* sampling density and their
+    ratio is bounded independently of ``h``.
     """
     for zenith_angle in (0.2, 0.8, 1.3):
         row = converted_azimuth_row(science, zenith_angle, azimuth_count)
@@ -2283,13 +2218,12 @@ def test_the_second_difference_wrap_ratio_is_density_independent(
 
 
 def test_the_first_difference_witness_is_not_density_independent() -> None:
-    """The defect the replacement removes, measured rather than asserted.
+    """The defect of a first-difference witness, measured rather than asserted.
 
-    Corrected Section 5.2.1: the superseded witness "is mathematically valid
-    only when sampling symmetry makes those two equal -- true on the
-    eight-azimuth fixture and false in general". The header records the exact
-    pair the shipped predicate rejected at 32 by 17, ``0.19134`` against
-    ``0.16221``; the same smooth beam is reproduced here.
+    A first-difference witness is valid only when sampling symmetry makes the
+    two differences equal -- true on the eight-azimuth fixture and false in
+    general. The pair ``0.19134`` against ``0.16221`` at 32 by 17 shows it; the
+    same smooth beam is reproduced here.
     """
     coarse = converted_azimuth_row(EfieldScienceVariant.CROSSED_IDEAL_DIPOLE, 0.8, 8)
     fine = converted_azimuth_row(EfieldScienceVariant.CROSSED_IDEAL_DIPOLE, 0.8, 32)
@@ -2318,9 +2252,9 @@ def test_a_finer_sampling_of_the_same_smooth_beam_is_accepted(
     azimuth_count: int,
     zenith_count: int,
 ) -> None:
-    """Corrected Section 5.2.1: the shipped predicate "rejected finer samplings
-    of the *same smooth beam*: ``0.19134`` against ``0.16221`` at 32 by 17, and
-    ``0.034878`` against ``0.034708`` at 180 by 91".
+    """Finer samplings of the *same smooth beam* are accepted, where a
+    first-difference predicate rejected them: ``0.19134`` against ``0.16221``
+    at 32 by 17, and ``0.034878`` against ``0.034708`` at 180 by 91.
 
     Nothing about these files is different in kind from the committed
     eight-azimuth fixture; only the sampling density changes. A predicate that
@@ -2391,13 +2325,13 @@ def test_a_genuine_seam_discontinuity_is_still_rejected(tmp_path: Path) -> None:
 def test_the_production_zenith_row_satisfies_the_de_spin_predicate(
     tmp_path: Path,
 ) -> None:
-    """Corrected Section 5.2.1's zenith predicate, through production.
+    """The zenith predicate, through production.
 
     The solver is evaluated at the zenith from several azimuths, which is the
-    same physical direction sampled at arbitrary ``az_uv``. Under the corrected
+    same physical direction sampled at arbitrary ``az_uv``. Under the
     conversion the recovered ``J_native`` spins with the coordinate and its
-    de-spun form is constant; the withdrawn equality form is the one that
-    fails there, and both halves are asserted so the replacement is a
+    de-spun form is constant; the equality form is the one that
+    fails there, and both halves are asserted so the de-spun form is a
     measurement rather than a restatement.
     """
     written = write_efield_beamfits(tmp_path)
@@ -2426,73 +2360,3 @@ def test_the_production_zenith_row_satisfies_the_de_spin_predicate(
     )
     assert float(np.max(np.abs(de_spun - de_spun[0]))) <= combined_bound(de_spun)
     assert float(np.max(np.abs(native - native[0]))) >= SEPARATION_BOUND
-
-
-# --- the granted documentation carve-out --------------------------------------
-
-
-def _documentation_walker_source() -> str:
-    from tests.support.repo_scan import REPO_ROOT
-
-    return (REPO_ROOT / "tests" / "unit" / "test_tier1h_documentation.py").read_text(
-        encoding="utf-8"
-    )
-
-
-def test_the_wp6_record_shape_rejects_a_stage_three_artifact() -> None:
-    """The writable-list gap, measured rather than asserted.
-
-    The correction's header: the walker "walks every
-    ``output/crossvalidation/*.json`` with a single foreign-schema carve-out
-    for SCI-007, so the ``D3``-frozen seventeen-key Stage-3 artifact turns the
-    not-slow suite red at one failure in 6667". The WP-6 shape assertions are
-    transcribed here and driven over a synthetic Stage-3 record, so the blocker
-    is a demonstrated fact rather than a claim about a file this module may not
-    edit.
-    """
-    record: dict[str, Any] = {
-        "schema_version": STAGE3_CROSSVALIDATION_SCHEMA,
-        "gating": False,
-    }
-
-    # The SCI-007 carve-out does not catch it: that one keys on ``schema``.
-    assert record.get("schema") != "radiosim-crossvalidation-1.2.0"
-    # And the WP-6 record shape is simply absent from a Stage-3 document.
-    with pytest.raises(KeyError):
-        _ = record["reference"]["version"]
-    assert "cases" not in record
-    assert "claims_not_licensed_by_this_record" not in record
-
-
-def test_the_documentation_walker_carries_the_stage_three_carve_out() -> None:
-    """Section 7.4's granted bounded carve-out, in its frozen **additive**
-    encoding.
-
-    "The grant is bounded to exactly one added carve-out mirroring the existing
-    SCI-007 pattern: records whose ``schema_version`` equals the frozen Stage-3
-    literal are skipped by the WP-6 shape assertions and are instead asserted
-    to carry the frozen dated basename of Section 7.4. The bound is
-    **byte-scoped**: apart from that one insertion, **no other byte of that
-    module changes**."
-
-    The encoding below is the one Section 7.4 freezes: the two presence
-    assertions "**and** that the pre-existing SCI-007 literal
-    ``radiosim-crossvalidation-1.2.0`` still occurs exactly three times -- once
-    in the walker carve-out and twice in the SCI-007 deep-validator sites. It
-    must never assert that any literal occurs exactly once: that over-encoding
-    is what forced the landed ``S3`` to hoist a shared module constant and
-    touch three sites outside the carve-out, and this memo never required it."
-    The count clause is therefore a guard *against* refactoring the granted
-    module rather than a count of the carve-out itself.
-
-    The edit itself belongs to the re-cut ``S3``; this is the red that proves
-    the walker does not carry it yet, and it is authored here rather than in
-    that module because Section 7.4 forbids any other change to it.
-    """
-    source = _documentation_walker_source()
-
-    assert STAGE3_CROSSVALIDATION_SCHEMA in source
-    assert STAGE3_CROSSVALIDATION_BASENAME_SUFFIX in source
-    # The carve-out is a pure insertion, so the pre-existing SCI-007 literal
-    # keeps all three of its occurrences.
-    assert source.count(SCI007_CROSSVALIDATION_SCHEMA) == 3

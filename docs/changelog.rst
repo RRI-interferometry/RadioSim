@@ -9,7 +9,7 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
-- ``SCI-004`` phase M1: the m-mode full-sidereal harmonic forward model is
+- The m-mode full-sidereal harmonic forward model is
   registered as ``execution.simulator: mmode``. It is a second *complete*
   forward model, not a Jones term, a point-source optimization, a map maker, or
   a new name for the direct sum. The simulator registry is now a whole-``SkyModel``
@@ -68,25 +68,24 @@ Added
   whose ``tangent_polarization_frame`` is the exact literal
   ``not_applicable_scalar_m1`` for a payload with no linear polarization and
   the six-key canonical block otherwise.
-- ``SCI-004`` phase M2: the m-mode forward model is **full Stokes**.
+- The m-mode forward model is **full Stokes**.
   ``MModeSimulator.supports_polarization`` is now ``True``, and a resolved
   payload with any non-zero ``Q``, ``U`` or ``V`` takes the polarized execution
   path and reports ``execution_path: "polarized"``.
 
-  - Spin-weighted harmonics and the four-field packed block table in Section
-    5.3's fixed order ``("I", "+2", "-2", "V")``, with the paired spin-reality
+  - Spin-weighted harmonics and the four-field packed block table in the fixed order ``("I", "+2", "-2", "V")``, with the paired spin-reality
     relation and an unpadded signed-``m``-major layout in which invalid
     ``(l, m, s)`` cells do not exist.
   - The RadioSim-to-Shaw basis bridge as one matrix
     ``D = diag(-1, 1)``: the kernel uses ``D P^X D`` and the sky the matching
-    ``U_H = -U``. It is not the SCI-006 east-X permutation, which stays inside
+    ``U_H = -U``. It is not the east-X permutation, which stays inside
     the antenna Jones matrix, and no additional fitted or configurable ``V``
     flip exists.
   - The **resolved receptor matrix** ``M_p = H_p C_p`` now enters the m-mode
     kernel, from the same ``radiosim.core.jones.receptor`` code objects the
     direct chain uses. Stokes-``I`` results are unchanged by this -- for a
-    unitary receptor ``M P^I M^H = (1/2) I2``, so every accepted phase-M1
-    scalar result, digest and gate value is preserved bit for bit -- and it is
+    unitary receptor ``M P^I M^H = (1/2) I2``, so every scalar
+    result, digest and gate value is preserved bit for bit -- and it is
     load-bearing for every polarized component.
   - The polarized transfer ``B^(+2) = integral((K^Q - i K^U) {+2}Y_lm)`` and
     ``B^(-2) = integral((K^Q + i K^U) {-2}Y_lm)``, the two ``1/2`` factors on
@@ -229,9 +228,6 @@ Notes
   both harmonic transforms are host-side NumPy for every backend, while only the
   dense per-``m`` contractions and time synthesis are backend-native -- rather
   than claiming an advantage. A polarized capability is not a speed claim.
-  Register row ``PERF-001`` governs every performance statement. ``SCI-004``
-  remains ``ROADMAP``: no phase of this work closes the row, and none adds a
-  fingerprint pin.
 - Truncation is gated, not assumed. Every production run executes a two-tier
   gate before any result exists. Tier 1a gates the harmonic pipeline at
   ``1e-8`` on a horizon-free cross-quadrature shell -- the same pipeline with
@@ -252,8 +248,8 @@ Notes
 Added
 ^^^^^
 
-- ``SCI-005`` Stage 3: full-efield Jones response. A full-efield UVBeam file
-  accepted under the ``uvbeam_peak_common_v1`` normalization literal
+- Full-efield Jones response. A full-efield UVBeam file
+  under the ``uvbeam_peak_common_v1`` normalization literal
   (mutually exclusive with ``beams.squint``, which requires an analytic
   beam) composes the generally full ``E = C^dagger J_native`` via the fixed
   real orthogonal chain-tangent conversion
@@ -268,59 +264,47 @@ Added
   correlations through a cited ``pyradiosky`` coherency-sign defect; the
   fixture is compared against, never validated against. Strict typed
   rejection throughout; absent-block and scalar-``peak`` results stay
-  byte-identical. Independently accepted 2026-08-20; retained evidence and
-  acceptance certificates live in ``docs/development/``. With all three
-  stages accepted, the ``SCI-005`` register row closed as DONE on
-  2026-08-20.
-- ``SCI-005`` Stage 2: beam squint. ``beams.squint`` (Cotton/Uson exact
+  byte-identical.
+- Beam squint. ``beams.squint`` (Cotton/Uson exact
   arcsine frequency law, mechanical-feed ``+pi/2`` squint direction, mount
   field rotation at the resolved boresight) with the two native feeds
   sampling oppositely displaced scalar beams and the beam runtime composing
   the generally full ``E = C^dagger D_b C`` at the resolved beam dtype; for
   a circular receptor ``E`` commutes exactly with every real rotation.
   Strict typed rejection throughout; absent-block results stay
-  byte-identical. Independently accepted 2026-08-19; retained evidence and
-  acceptance certificates live in ``docs/development/``.
-- ``SCI-005`` Stage 1: scalar aperture physics. ``beams.aperture_physics``
+  byte-identical.
+- Scalar aperture physics. ``beams.aperture_physics``
   (central blockage, support-leg shadow masks, Noll real unit-RMS Zernike
   surface heights) and the nested ``error_beam_diagnostic`` (separation-domain
   Ruze ensemble-power diagnostic, ``poisson_paired_pupil_separation_v1``)
-  with strict typed rejection throughout. Independently accepted 2026-08-18;
-  retained evidence and acceptance certificates live in
-  ``docs/development/``.
+  with strict typed rejection throughout.
 
 Fixed
 ^^^^^
 
-- **Linear polarization products now honor the declared east-X feed**
-  (``SCI-006``, accepted 2026-08-11). Sky brightness remains canonical
+- **Linear polarization products now honor the declared east-X feed.**
+  Sky brightness remains canonical
   ``(North, East)``, while the receptor term now applies the fixed permutation
   to ``(X=east, Y=north)``. At zero rotation, ``XX=(I-Q)/2``,
   ``XY=(U-iV)/2``, ``YX=(U+iV)/2``, ``YY=(I+Q)/2``, and ``XX-YY=-Q``.
   Ideal/scalar pure-I and ideal circular-output results are unchanged;
   polarized linear results and feed-asymmetric configurations change
   numerically. See
-  :doc:`migration_guide` and
-  :doc:`development/sci006_polarization_convention`. Exact candidate
-  ``f5fa101e`` passed quality, backend parity, and all six compatibility cells
-  in CI run ``31434253575``; the retained artifacts and basis transforms were
-  independently authenticated before the issue was closed.
+  :doc:`migration_guide`.
 - **The linux-64-py311 characterization gate recognizes its second verified
-  numerical class** (``CI-001``). A six-draw forced-discrimination experiment
-  reproduced both byte-stable classes on one runner, isolated NumPy AVX-512
-  dispatch and the OpenBLAS ``SkylakeX`` runtime core as the two contributing
-  axes, and measured all changed cubes within the full Tier 6 Section 13.5
-  predicate. Digest membership remains the primary gate; ``rtol=1e-12`` plus
-  its absolute term remains the failure-path adjudication rule. See
-  :doc:`development/ci001_adjudication` for the retained evidence and policy.
-- **stokes_to_coherency broadcasts its inputs** (``API-001``). The four
+  numerical class.** The runner was shown to produce two byte-stable classes,
+  with NumPy AVX-512 dispatch and the OpenBLAS ``SkylakeX`` runtime core as the
+  two contributing axes. Digest membership remains the primary gate;
+  ``rtol=1e-12`` plus its absolute term remains the failure-path adjudication
+  rule.
+- **stokes_to_coherency broadcasts its inputs.** The four
   Stokes inputs now broadcast against each other under the usual NumPy
   rules, so ``stokes_to_coherency(np.ones(5))`` — array ``I`` with the
   scalar Q/U/V defaults — works instead of raising. Genuinely incompatible
   shapes still raise ``ValueError``. Previously valid inputs take the
   identical arithmetic path: broadcasting already-equal shapes is an
   identity view, so no result changes.
-- **Console helpers print literal text** (``API-002``). The four
+- **Console helpers print literal text.** The four
   ``print_success`` / ``print_error`` / ``print_warning`` / ``print_info``
   helpers in ``radiosim.utils.logging`` now escape Rich markup in the
   caller's message, so bracketed text — for example the model-name list in
@@ -338,18 +322,16 @@ Fixed
 Changed
 ^^^^^^^
 
-- **Automatic backend selection is deterministic and import-free**
-  (``PERF-001``). ``get_backend("auto")`` now asks only NumPy to honor the
+- **Automatic backend selection is deterministic and import-free.** ``get_backend("auto")`` now asks only NumPy to honor the
   requested precision; it never imports or probes JAX and never selects Dask.
   Generic JAX uses the runtime-default device, while named ``cpu``, ``gpu``,
   and ``tpu`` requests and the direct accelerator aliases are strict and never
   fall back to CPU. Generic device-resource reporting no longer uses JAX as a
   fallback. The inherited ``VisibilitySimulator.supports_gpu`` value is now
   ``False``; ``RIMESimulator`` remains explicitly false, and ``True`` requires
-  an independently accepted end-to-end accelerator record.
+  an end-to-end measured accelerator run.
 - **Both solvers schedule the compiled contraction in bounded baseline
-  chunks, and the JAX path buckets its source axis** (the ``PERF-001`` CPU
-  slice, independently accepted 2026-08-14). The single compiled
+  chunks, and the JAX path buckets its source axis.** The single compiled
   per-``(time, frequency)`` contraction leaf is dispatched over bounded
   baseline chunks that never split or reorder the source axis, and the JAX
   path pads the source axis with zero-signal dummy sources to the next power
@@ -358,66 +340,49 @@ Changed
   values, and no scheduling choice enters ``scientific_sha256`` or public
   configuration. The isolated Linux ``gpu`` pixi environment landed with the
   same slice as readiness infrastructure only: it is not accelerator
-  evidence, and every measured JAX-CPU run remains slower than NumPy
-  (``output/benchmarks/reference/``). See
-  :doc:`development/perf001_runtime_mitigations`.
-- **The polarization-frame limitation is quantified and closed as a retained-
-  fixture bound** (``SCI-007``, accepted 2026-08-11). RadioSim's operational
+  evidence, and JAX-CPU runs have been observed to be slower than NumPy.
+- **The polarization-frame limitation is quantified.** RadioSim's operational
   apparent/equinox-of-date frame is a TETE-like ideal spherical construction,
   not an exact Astropy ``TETE`` transform or a full apparent-place model, and
   it omits transport of the catalogue ICRS polarization tangent basis into
-  that frame. In the retained HERA-site, three-source, three-time fixture, the
+  that frame. In a HERA-site, three-source, three-time fixture, the
   public source-to-zenith angle spans ``7.64484265255e-4`` to
-  ``1.120043332414e-3`` radians. The retained schema-1.2.0 artifact reduces the
-  direct linear-polarization residual from ``2.052050642874229e-3`` to
-  ``2.400855498837282e-10`` with the exact per-source/time correction. It was
-  independently authenticated at evidence successor ``e20f636``; exact-SHA CI
-  run ``31461141190`` passed all eight jobs and six compatibility cells.
-  Production behavior is unchanged, ``PrecisionConfig.ultra()`` does not add
-  frame transport, and no all-sky or cross-platform accuracy claim is made.
-  See :doc:`development/sci007_frame_accuracy_bound`.
+  ``1.120043332414e-3`` radians, and an exact per-source/time correction
+  reduces the direct linear-polarization residual from
+  ``2.052050642874229e-3`` to ``2.400855498837282e-10``. Production behavior is
+  unchanged, ``PrecisionConfig.ultra()`` does not add frame transport, and no
+  all-sky or cross-platform accuracy claim is made.
 
 Known limitations
 ^^^^^^^^^^^^^^^^^
 
 Release notes that list capabilities without listing these would be
-incomplete. Each entry is an open row in the project's defect register. The
-other six rows the ``0.3.0`` notes listed here — ``SCI-005``, ``SCI-006``,
-``SCI-007``, ``CI-001``, ``API-001``, ``API-002`` — closed during this
-release, each through an entry above.
+incomplete.
 
-- ``PERF-001`` (roadmap): accelerator performance is undemonstrated. The
-  accepted CPU slice covers scheduling, deterministic selection, and
-  readiness infrastructure only; the time and frequency axes remain
-  host-side Python loops, every gating pixi environment's JAX is CPU-only,
-  and every measured JAX-CPU run is slower than NumPy
-  (``output/benchmarks/reference/``). The accelerator leg is hardware-gated,
-  and RadioSim publishes no GPU or TPU performance number.
-- ``SCI-004`` (roadmap): there is no spherical-harmonic or m-mode solver.
-  ``execution.simulator`` accepts exactly the keys of the simulator
-  registry, which currently holds only ``rime``. A design candidate
-  (:doc:`development/sci004_mmode_design`) is drafted and has not been
-  independently reviewed.
+- Accelerator performance is undemonstrated. The accepted CPU work covers
+  scheduling, deterministic selection, and readiness infrastructure only; the
+  time and frequency axes remain host-side Python loops, every gating pixi
+  environment's JAX is CPU-only, and JAX-CPU runs have been observed to be
+  slower than NumPy. The accelerator leg is hardware-gated, and RadioSim
+  publishes no GPU or TPU performance number.
 
 [0.3.0] - 2026-08-02
 --------------------
 
-The result of an eight-tier remediation programme. Every section below is a
+The result of an eight-stage remediation programme. Every section below is a
 breaking change against ``0.2.0`` unless it says otherwise: RadioSim is
 pre-v1.0, and under the policy in :doc:`contributing` a misleading API is
 replaced rather than aliased. :doc:`migration_guide` gives the per-symbol and
 per-key replacement for all of it.
 
 Read the "Known limitations" section at the end before reading the capability
-list: it names, with register identifiers, everything this release does *not*
+list: it names everything this release does *not*
 do.
 
 Added
 ^^^^^
 
-- **Every Jones term now implements real physics.** Tier 7 of the remediation
-  programme turned the surviving terms from names into mathematics, one slice
-  at a time: gains ``G`` and bandpass ``B``; polarization leakage ``D``,
+- **Every Jones term now implements real physics.** The surviving terms became from names into mathematics: gains ``G`` and bandpass ``B``; polarization leakage ``D``,
   cross-hand phase and delay ``X``, instrumental delay ``Kd`` and cable
   reflection ``Rc``; parallactic rotation ``P`` with five mount types;
   ionosphere ``Z`` (dispersive phase, thin-shell slant mapping, ionospheric
@@ -441,12 +406,9 @@ Added
 - **Beam pointing offsets and Ruze surface efficiency.** ``beams`` gains
   per-antenna deterministic pointing offsets and a surface-error block, with
   ``ruze_power_efficiency()`` and ``ruze_voltage_factor()`` public in
-  ``radiosim.core.beam.runtime``. ``src/radiosim/core/jones/beam/TODO.md``
-  became :doc:`development/beam_physics_scope`, which gives every remaining
-  beam-physics item a disposition, a citation, and an owning register row.
-- **Cross-implementation validation against** ``pyuvsim 1.4.0``, in an
-  optional ``crossval`` pixi environment that no gate runs, with the measured
-  comparison committed under ``output/crossvalidation/``.
+  ``radiosim.core.beam.runtime``. 
+- **An optional comparison against** ``pyuvsim 1.4.0``, in an optional
+  ``crossval`` pixi environment that no gate runs.
 - **One strict configuration contract.** A single Pydantic ``RadioSimConfig``
   with the sections ``instrument``, ``beams``, ``receptors``,
   ``baseline_selection``, ``sky_model``, ``obs_time``, ``obs_frequency``,
@@ -479,8 +441,7 @@ Added
   accumulation through the selected backend; exactly one kernel is compiled
   (the baseline-batched per-``(time, frequency)`` contraction, under JAX).
   Dask is bit-identical to NumPy and JAX-CPU agrees within ``rtol=1e-12``. The
-  benchmark harness, its record schema and the committed reference records
-  under ``output/benchmarks/reference/`` landed with it.
+  benchmark harness and its record schema landed with it.
 - **A hybrid sky model.** One run may carry both point sources and a HEALPix
   map, with first-class sparse HEALPix support, physical-disjointness checks
   when models are combined, and NEST/RING ordering threaded end to end.
@@ -520,7 +481,7 @@ Changed
 - **Backend** ``auto`` **is a real selection strategy**: it returns JAX only
   when JAX reports a non-CPU device, and NumPy otherwise. It never selects
   Dask. ``RIMESimulator.supports_gpu`` is now ``False``, because no
-  accelerator run has been measured (``PERF-001``).
+  accelerator run has been measured.
 - **Every FITS-beam fingerprint moved** when the beam runtime became
   canonical: peak normalization and interpolation are now applied in one
   place. A stored digest from ``0.2.0`` will not reproduce.
@@ -570,8 +531,8 @@ Removed
   ``tpu``, and the ``gpu`` packaging keyword. ``pip install
   radiosim[gpu-cuda]`` installed ``jax[cuda12]`` and delivered a package that
   has never executed on an accelerator. The JAX stack stays installable as
-  ``pip install radiosim[jax]``; a device-named extra returns when
-  ``PERF-001`` closes with measurements.
+  ``pip install radiosim[jax]``; a device-named extra can return once
+  accelerator measurements exist.
 - **The split top-level configuration sections**: ``feeds``, ``compute``, and
   the boolean/parallel-list baseline keys (``use_autocorrelations``,
   ``only_selective_baseline_length``, ``trim_by_angle_ranges`` and their
@@ -588,46 +549,34 @@ Known limitations
 ^^^^^^^^^^^^^^^^^
 
 Release notes that list capabilities without listing these would be
-incomplete. Each entry is an open row in the project's defect register.
+incomplete.
 
-- ``PERF-001`` (roadmap): accelerator performance is undemonstrated. The time
-  and frequency axes are host-side Python loops, coordinate transforms and
-  beam interpolation are host-side by design, the JAX declared by every pixi
-  environment is CPU-only, and every measured JAX-CPU run is slower than NumPy
-  (``output/benchmarks/reference/``). RadioSim publishes no GPU or TPU
-  performance number.
-- ``SCI-004`` (roadmap): there is no spherical-harmonic or m-mode solver.
+- Accelerator performance is undemonstrated. The time and frequency axes are
+  host-side Python loops, coordinate transforms and beam interpolation are
+  host-side by design, the JAX declared by every pixi environment is CPU-only,
+  and JAX-CPU runs have been observed to be slower than NumPy. RadioSim
+  publishes no GPU or TPU performance number.
+- There is no spherical-harmonic or m-mode solver in this release.
   ``execution.simulator`` accepts exactly the keys of the simulator registry,
   which currently holds only ``rime``.
-- ``SCI-005`` (roadmap): the accepted primary beam is scalar
-  (``E = e·I2``). Polarized and cross-polar beams, beam squint, aperture
-  blockage, Zernike aberrations and the Ruze error-beam decomposition are out
-  of scope, each with its reasoning in
-  :doc:`development/beam_physics_scope`.
-- ``SCI-006`` (open): RadioSim's local Stokes ``Q`` has the opposite sign to
-  ``pyuvsim``/``pyradiosky``'s for the same sky, feed convention and mount.
-  The cross-validation characterizes it as a local-basis axis-order swap that
-  also flips ``V``; polarized intensity agrees to ``2.1e-3`` relative after
-  the swap, but which convention is right is not established.
-- ``SCI-007`` (open): after that basis swap, the local linear-polarization
-  frame still differs from ``pyuvsim``'s by a fitted ``-0.0576`` degrees,
-  unreconciled against the independent frame probes recorded beside it.
-- ``CI-001`` (open): one of the eight continuous-integration jobs
-  (``linux-64``, Python 3.11) intermittently produces a second byte-stable
-  scientific digest for the shipped configurations, with an unidentified
-  discriminator. Source regression, package drift, thread counts and test
-  ordering are ruled out with evidence. No "CI is green" claim is made while
-  it is open.
-- ``API-001`` (open, low-priority): ``stokes_to_coherency`` does not
-  broadcast its scalar ``Q``/``U``/``V`` keyword defaults against a
-  non-scalar ``I`` argument, so the single most basic array-input call
-  raises instead of broadcasting. No shipped solver path is affected: both
-  production call sites always pass four already-matched-shape arrays.
-- ``API-002`` (open, low-priority): ``print_warning`` and its siblings in
-  ``utils/logging.py`` leave Rich markup enabled on an interpolated
-  message, so a caller-built string containing a ``[...]``-bracketed
-  substring (for example a model name list) is silently dropped from the
-  rendered output rather than escaped or shown literally.
+- The primary beam is scalar (``E = e·I2``). Polarized and cross-polar beams,
+  beam squint, aperture blockage, Zernike aberrations and the Ruze error-beam
+  decomposition are out of scope.
+- RadioSim's local Stokes ``Q`` has the opposite sign to
+  ``pyuvsim``/``pyradiosky``'s for the same sky, feed convention and mount. A
+  local-basis axis-order swap that also flips ``V`` characterizes it; which
+  convention is right is not established.
+- After that basis swap, the local linear-polarization frame still differs from
+  ``pyuvsim``'s by a fitted ``-0.0576`` degrees.
+- One continuous-integration job (``linux-64``, Python 3.11) intermittently
+  produces a second byte-stable scientific digest for the shipped
+  configurations, with an unidentified discriminator.
+- ``stokes_to_coherency`` does not broadcast its scalar ``Q``/``U``/``V``
+  keyword defaults against a non-scalar ``I`` argument. No shipped solver path
+  is affected.
+- ``print_warning`` and its siblings in ``utils/logging.py`` leave Rich markup
+  enabled on an interpolated message, so a caller-built string containing a
+  ``[...]``-bracketed substring is silently dropped from the rendered output.
 
 [0.2.0] - 2025-12-15
 --------------------
@@ -640,12 +589,11 @@ Major release with package restructuring.
    at the time. Two of its claims did not survive verification and are
    corrected above rather than edited here. The "Universal GPU acceleration"
    and "run on CPU or GPU" claims were never measured; ``RIMESimulator``
-   reports ``supports_gpu = False``, the locked JAX is CPU-only, and the only
-   backend performance figures RadioSim publishes are the records under
-   ``output/benchmarks/reference/`` — see :doc:`user_guide/backends`. The
+   reports ``supports_gpu = False``, the locked JAX is CPU-only, and RadioSim publishes no backend
+   performance figures — see :doc:`user_guide/backends`. The
    "Complete 8-term Jones chain" listed six terms whose ``compute_jones()``
-   returned the 2x2 identity for every input; they became real physics in the
-   Unreleased entry above, and the ones RadioSim does not model were deleted
+   returned the 2x2 identity for every input; they became real physics in a
+   later entry, and the ones RadioSim does not model were deleted
    rather than kept as scaffolding.
 
 Added

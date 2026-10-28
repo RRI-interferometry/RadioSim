@@ -50,13 +50,6 @@ acceleration.
 
    contributing
    changelog
-   development/ci001_adjudication
-   development/sci006_polarization_convention
-   development/sci007_frame_accuracy_bound
-   development/perf001_runtime_mitigations
-   development/sci005_beam_physics_plan
-   development/sci004_mmode_design
-   HERA_VSIM_ANALYSIS
 
 Current high-level support
 --------------------------
@@ -78,7 +71,7 @@ Current high-level support
 FITS/mixed/per-antenna beams, HDF5, summary JSON, Measurement Set, and UVFITS
 output are supported within their documented contracts, and each records the
 resolved polarization basis. The E-Jones is scalar by default and generally
-full under the two accepted ``SCI-005`` subsets (``beams.squint`` and
+full under two subsets (``beams.squint`` and
 full-efield BeamFITS under ``uvbeam_peak_common_v1``). Elliptical or
 non-orthogonal feed pairs, single-feed and multi-feed antennas, a frequency-
 or time-dependent receptor basis, and later simulator modes remain separate

@@ -1,7 +1,6 @@
 r"""Orthonormal Condon-Shortley scalar harmonics and the packed block table.
 
-``docs/development/sci004_mmode_design.md`` Section 5.3 fixes the literal
-``radiosim.shaw-polarized-harmonics.v1``: right-handed spherical coordinates
+The convention literal is ``radiosim.shaw-polarized-harmonics.v1``: right-handed spherical coordinates
 ``(theta, phi)`` with colatitude ``theta in [0, pi]`` and ``phi`` increasing
 eastward in ``[0, 2*pi)``, **orthonormal complex Condon-Shortley** harmonics
 satisfying
@@ -16,11 +15,10 @@ scalar expansions for ``I`` and ``V``, and the scalar reality relation
 
 This module binds that whole contract -- the spin-zero harmonics for ``I`` and
 ``V``, the spin-weighted ``+-2`` harmonics for the linear pair, and both packed
-representations Section 5.3 makes inseparable from their value buffers.
+representations, which are inseparable from their value buffers.
 The values are computed from the explicit normalized associated-Legendre
-recurrence written out below rather than from a library default: Section 5.3
-states that "library default signs, iteration counts, or packed-``alm`` order are
-never inferred", so the convention is spelled in the code that produces it and
+recurrence written out below rather than from a library default: library default
+signs, iteration counts, and packed-``alm`` order are never inferred, so the convention is spelled in the code that produces it and
 is pinned by analytic tests against the published closed form.
 
 The packed scalar block table is signed-``m``-major over the inclusive ascending
@@ -149,7 +147,7 @@ def scalar_ylm(degree: int, order: int, colatitude: float, longitude: float) -> 
 
 
 def scalar_packed_block_table(*, lmax: int, mmax: int) -> ScalarPackedTable:
-    """Build Section 5.3's scalar packed block table for ``(lmax, mmax)``."""
+    """Build the scalar packed block table for ``(lmax, mmax)``."""
     if lmax < 0 or mmax < 0 or mmax > lmax:
         raise ValueError("the packed table requires 0 <= mmax <= lmax")
     rows: list[dict[str, int]] = []
@@ -185,9 +183,9 @@ def packed_conjugate_harmonics(
 ) -> np.ndarray:
     """Return ``conj(Y_lm)`` packed as ``(n_direction, packed_value)``.
 
-    The conjugate placement matches Section 6's expansions: a sky coefficient is
+    The conjugate placement matches the expansions: a sky coefficient is
     ``a_lm = integral(f * conj(Y_lm) dOmega)``, so a real field satisfies the
-    Section 5.3 reality relation without a second sign convention appearing
+    reality relation without a second sign convention appearing
     anywhere.
     """
     theta = np.atleast_1d(np.asarray(colatitude, dtype=np.float64))
@@ -225,7 +223,7 @@ def scalar_transform_reference(
 ) -> ScalarHarmonicCoefficients:
     """Transform a scalar field with the slow explicit quadrature reference.
 
-    Section 5.3 keeps this reference beside the production HEALPix-RING
+    This reference is kept beside the production HEALPix-RING
     implementation precisely so analytic tests can compare the two.  The nodes
     are Gauss-Legendre in ``cos(theta)`` and uniform in ``phi``; both counts
     default well above the bandwidth the retained ``(lmax, mmax)`` can carry.
@@ -260,7 +258,7 @@ def scalar_coefficient(
     if not isinstance(coefficients, ScalarHarmonicCoefficients):
         raise TypeError(
             "scalar_coefficient requires a ScalarHarmonicCoefficients buffer "
-            "carrying its Section 5.3 block table"
+            "carrying its block table"
         )
     index = coefficients.table.index(int(degree), int(order))
     return complex(coefficients.values[index])
@@ -276,7 +274,7 @@ def packed_values(
 
 
 # ---------------------------------------------------------------------------
-# Section 5.3 spin-weighted harmonics
+# Spin-weighted harmonics
 # ---------------------------------------------------------------------------
 
 
@@ -295,7 +293,7 @@ def _wigner_seed(first: int, second: int, colatitude: np.ndarray) -> np.ndarray:
     bounds coincide, so exactly one term survives and the seed needs no
     cancellation-prone summation -- which is what makes it a safe start for the
     upward recursion below.  Factorials are taken through ``lgamma`` so the seed
-    stays finite for the whole Section 7.3 ``lmax`` range.
+    stays finite for the whole supported ``lmax`` range.
     """
     order = max(abs(int(first)), abs(int(second)))
     index = max(0, int(second) - int(first))
@@ -371,7 +369,7 @@ def spin_ylm(
 ) -> complex:
     r"""Return one orthonormal spin-weighted harmonic ``_{s}Y_{lm}``.
 
-    Section 5.3 fixes orthonormal complex Condon-Shortley conventions with
+    The harmonics use orthonormal complex Condon-Shortley conventions with
     ``integral(_sY_lm conj(_sY_l'm')) = delta_ll' delta_mm'``.  The value is
 
     .. math:: {}_{s}Y_{lm}(\theta,\phi)
@@ -383,7 +381,7 @@ def spin_ylm(
     Parameters
     ----------
     spin : int
-        The spin weight ``s``.  Section 5.3 uses ``0`` for ``I``/``V`` and
+        The spin weight ``s``.  It is ``0`` for ``I``/``V`` and
         ``+-2`` for the linear pair.
     degree, order : int
         ``l`` and the signed ``m``, with ``abs(m) <= l`` and ``abs(s) <= l``.
@@ -400,7 +398,7 @@ def spin_ylm(
     Raises
     ------
     ValueError
-        If ``(l, m, s)`` is not a harmonic cell.  Section 5.3's invalid cells
+        If ``(l, m, s)`` is not a harmonic cell.  The invalid cells
         "do not exist"; they are never returned as a padded zero.
 
     Examples
@@ -436,11 +434,11 @@ def spin_ylm(
 
 
 def polarized_packed_block_table(*, lmax: int, mmax: int) -> PolarizedPackedTable:
-    """Build Section 5.3's polarized packed block table for ``(lmax, mmax)``.
+    """Build the polarized packed block table for ``(lmax, mmax)``.
 
     Rows are signed-``m``-major over ``-mmax..mmax`` and field-minor over the
     fixed ``("I", "+2", "-2", "V")`` order, with ``l_start = max(abs(m),
-    abs(spin))``.  The digest is taken under the same Section 14 block-table
+    abs(spin))``.  The digest is taken under the same block-table
     domain the scalar table uses.
 
     Examples
@@ -480,7 +478,7 @@ def polarized_packed_block_table(*, lmax: int, mmax: int) -> PolarizedPackedTabl
             cursor += width
     for row in rows:
         if tuple(row) != POLARIZED_BLOCK_FIELDS:  # pragma: no cover - defensive
-            raise ValueError("a polarized block row is not in Section 5.3's order")
+            raise ValueError("a polarized block row is not in the order")
     digest = domain_digest(SCALAR_BLOCK_TABLE_DOMAIN, canonical_json(rows))
     return PolarizedPackedTable(
         lmax=int(lmax),
@@ -511,7 +509,7 @@ def packed_spin_harmonics(
 ) -> np.ndarray:
     """Return ``conj(_{s}Y_lm)`` for one spin as ``(n_direction, l, signed m)``.
 
-    The conjugate placement matches Section 6's sky expansions: a coefficient is
+    The conjugate placement matches the sky expansions: a coefficient is
     ``a_lm = integral(f conj(_{s}Y_lm) dOmega)``, so the reality relations hold
     without a second sign convention appearing anywhere.
     """
@@ -590,14 +588,14 @@ class SpinHarmonicCoefficients:
 
 
 def _spin_field_name(spin: int) -> str:
-    """Return the Section 5.3 field name carrying one spin weight."""
+    """Return the field name carrying one spin weight."""
     if int(spin) == 2:
         return "+2"
     if int(spin) == -2:
         return "-2"
     if int(spin) == 0:
         return "I"
-    raise ValueError(f"spin {spin} is not one of Section 5.3's spin labels")
+    raise ValueError(f"spin {spin} is not one of the spin labels")
 
 
 def spin_transform_reference(
@@ -611,11 +609,11 @@ def spin_transform_reference(
 ) -> SpinHarmonicCoefficients:
     """Transform one complex spin field with the slow quadrature reference.
 
-    Section 5.3 keeps this reference beside the production constructions
+    This reference is kept beside the production constructions
     precisely so analytic tests can compare the two.  Nodes are Gauss-Legendre
     in ``cos(theta)`` and uniform in ``phi``, and both counts default well above
     the bandwidth the retained ``(lmax, mmax)`` can carry.  Both spins use the
-    same node rule, which is what makes the Section 5.3 paired reality relation
+    same node rule, which is what makes the paired reality relation
     ``a^(-2)[l,m] = (-1)**m conj(a^(+2)[l,-m])`` exact rather than approximate
     on the retained grid.
     """

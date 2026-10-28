@@ -47,7 +47,7 @@ result reports `RR, RL, LR, LL`. See the receptor section below.
 
 ### Linear output now means X=east, Y=north
 
-The unreleased SCI-006 correction changes polarized linear-output numbers. The
+The east-X correction changes polarized linear-output numbers. The
 canonical sky brightness matrix is still ordered `(North, East)`, but the
 unrotated linear receptor now applies
 
@@ -115,7 +115,7 @@ TTY-only, and limited to valid owned manifested runs.
 The two ambiguous visualization inputs were removed with the same exact text:
 
 - `workflow.angle_unit: removed before v1.0; use workflow.visibility_phase_unit`
-- `workflow.sky_model_frequency_hz: removed before v1.0; no Tier 4 sky renderer consumes it`
+- `workflow.sky_model_frequency_hz: removed before v1.0; no sky renderer consumes it`
 
 `visibility_phase_unit` is exactly `radians` (default) or `degrees` and controls
 only the displayed visibility phase axis. There is no workflow sky-image
@@ -322,7 +322,7 @@ Recorded `actual_backend` provenance values change accordingly, and
 `RIMESimulator.supports_gpu` is now `False`. It reported `True` while executing
 host-side NumPy.
 
-### PERF-001 deterministic backend selection
+### Deterministic backend selection
 
 The earlier 0.3.0 correction above still allowed `get_backend("auto")` to
 probe JAX and select it when the runtime exposed a non-CPU device. `auto` now
@@ -337,13 +337,12 @@ aliases are strict. An unavailable device raises `BackendNotAvailableError`
 without a CPU fallback and retains the runtime failure as its cause. Generic
 device-resource reporting likewise no longer uses JAX as a fallback; use
 `list_backends()` or `get_backend_info()` when explicit JAX discovery is
-intended (`PERF-001`).
+intended.
 
 Third-party `VisibilitySimulator` subclasses now inherit
 `supports_gpu = False` rather than `True`. Returning `True` requires an
-independently accepted end-to-end accelerator record for that exact
-implementation. The shipped `RIMESimulator` remains explicitly false
-(`PERF-001`).
+an end-to-end measured accelerator run of that exact
+implementation. The shipped `RIMESimulator` remains explicitly false.
 
 ### `ArrayBackend` additions
 
@@ -365,16 +364,16 @@ measures dispatch rather than computation.
 
 ### Initial 0.3.0 CPU-only JAX dependency
 
-At the Tier 6H migration point, every declared Pixi environment carried a
-CPU-only `jax`/`jaxlib`, so the NumPy/JAX parity evidence was measured in the
+At the 0.3.0 migration point, every declared Pixi environment carried a
+CPU-only `jax`/`jaxlib`, so the NumPy/JAX parity tests ran in the
 standard gate rather than skipped. A missing JAX remains a broken standard
 environment and fails loudly.
 
-Later PERF-001 readiness work leaves the `default`, `py312`, and `crossval`
+Later readiness work leaves the `default`, `py312`, and `crossval`
 environments CPU-only and adds a separate Linux `gpu` environment with a strict
 CUDA preflight. That isolated environment is readiness infrastructure, not an
 accelerator measurement or capability claim. No accelerator has been measured;
-see [the backend guide](user_guide/backends.rst) for the records.
+see [the backend guide](user_guide/backends.rst).
 
 ## Hybrid results and serialization
 
@@ -437,7 +436,7 @@ HDF5 results moved to schema `4.0.0`, which adds the optional `jones/` group:
 `jones_sha256`. The group is written only when a run enables a Jones term, and
 a file without it reads as "no optional terms enabled". This preserves the
 optional group's structural absence for the current empty optional-term
-inventory; it does not preserve pre-SCI-006 visibility values or scientific
+inventory; it does not preserve visibility values from earlier releases or scientific
 fingerprints.
 
 Schema `3.0.0` files are rejected with `UnsupportedSchemaVersionError` and are
@@ -512,8 +511,8 @@ to the documented scalar subset and never fall back to analytic evaluation.
 | `beam_files` / `beams_per_antenna` | ordered FITS assignment entries |
 | `beam_peak_normalize` | `normalization: peak` on each FITS source |
 | `beam_interp_function` / `beam_freq_interp` | `angular_interpolation: bilinear` and `frequency_interpolation: cubic` or `linear` |
-| `beam_za_max_deg` / `beam_za_buffer_deg` | no replacement; Tier 3 requires the full visible hemisphere |
-| `beam_freq_buffer_hz` / `beam_freq_buffer_mhz` | no replacement; Tier 3 loads the full declared frequency axis |
+| `beam_za_max_deg` / `beam_za_buffer_deg` | no replacement; the full visible hemisphere |
+| `beam_freq_buffer_hz` / `beam_freq_buffer_mhz` | no replacement; the full declared frequency axis |
 | `aperture_shape` | tagged `beams.model.kind` |
 | `taper` | `beams.model.taper.kind`, or `taper_profile.kind` for analytical illumination |
 | `edge_taper_dB` | `edge_taper_db` on a Gaussian, parabolic, or parabolic-squared direct taper |
@@ -553,7 +552,7 @@ See the beam guide for the exact geometry and the alt-az keyhole degeneracy.
 
 ### New: `beams.squint` and non-scalar `E`
 
-One more optional per-antenna block was added (SCI-005 Stage 2), and it is
+One more optional per-antenna block was added, and it is
 additive on the same terms as `pointing` and `surface_error` above: omit it
 and the cube, every beam fingerprint, and `scientific_sha256` are exactly what
 they were, and the no-squint `BeamSystem.evaluate_jones` call surface,
@@ -600,7 +599,7 @@ rejected. No migration is needed for a document that does not author
 ### New: `beams.beam.normalization: uvbeam_peak_common_v1`
 
 A BeamFITS source's `normalization` field accepted exactly one value, `peak`.
-It now accepts a second, `uvbeam_peak_common_v1` (SCI-005 Stage 3), and that
+It now accepts a second, `uvbeam_peak_common_v1`, and that
 one field is the whole activation surface for the full-efield subset.
 
 ```yaml
@@ -666,10 +665,7 @@ migration is needed for a document that does not author
 
 `src/radiosim/core/jones/beam/TODO.md` no longer exists. It was an in-source
 wish list shipped inside the installed package with no dispositions and no
-owner. It is now `docs/development/beam_physics_scope.md`, a disposition table
-in which every item carries its physics, its citation, whether RadioSim
-implements it, and — where it does not — the register row that owns it. Nothing
-in it is a promise.
+owner; nothing in it was a promise.
 
 ## Removed low-level beam APIs
 
@@ -724,7 +720,7 @@ is no compatibility flag for any of it.
 
 The `feeds` key is rejected with an exact pointer:
 
-- `feeds: top-level 'feeds' was replaced by the Tier 5 receptor model`
+- `feeds: top-level 'feeds' was replaced by the receptor model`
 
 The runnable replacement, which is also the default when the section is omitted,
 is:
@@ -744,7 +740,7 @@ Old receptor-shaped keys map as follows, each with its own exact message:
 | --- | --- |
 | top-level `feeds` | the `receptors` section |
 | `receptors.default.feed_type` | `receptors.default.basis`, exactly `linear` or `circular` |
-| `receptors.default.n_feeds` | no replacement; every antenna has exactly two feeds, and single-feed or multi-feed antennas are rejected until Tier 7 |
+| `receptors.default.n_feeds` | no replacement; every antenna has exactly two feeds, and single-feed or multi-feed antennas are rejected |
 | `receptors.default.feed_angle_deg` | `receptors.default.feed_rotation_deg`, an offset from the nominal orientation of the selected basis |
 
 A `basis` other than `linear` or `circular`, and an `output_basis` other than
@@ -766,11 +762,11 @@ required `receptors` parameter with no default; pass the
 `ResolvedReceptorSet` that `resolve_receptors()` returns.
 
 Three superseded polarization helpers were removed outright, not deprecated,
-because Tier 5A's evidence showed each had no production caller:
+because each had no production caller:
 
 | Removed symbol | Replacement |
 | --- | --- |
-| `radiosim.core.polarization.visibility_to_correlations` | no replacement; it hard-keyed the pre-Tier-5 linear labels, which the basis-aware `CORRELATION_LABELS` table (`radiosim.core.polarization_basis`) supersedes |
+| `radiosim.core.polarization.visibility_to_correlations` | no replacement; it hard-keyed the earlier linear labels, which the basis-aware `CORRELATION_LABELS` table (`radiosim.core.polarization_basis`) supersedes |
 | `radiosim.core.polarization.mueller_from_jones` | no replacement; it only ever raised `NotImplementedError` and was never reachable from the `radiosim.core` package surface |
 | `radiosim.core.receptor.PolarizationBasisName` | `radiosim.core.polarization_basis.PolarizationBasis` |
 
@@ -875,7 +871,7 @@ that cannot change the visibilities.
 Only a pyuvdata dataset source carries mount metadata; a layout file has no
 column for one, and an unspecified mount is the `fixed` case. For a layout-file
 configuration the optional `P` contribution is therefore the identity and its
-mount handling is unchanged. This does **not** preserve pre-SCI-006 polarized
+mount handling is unchanged. This does **not** preserve earlier polarized
 linear values or `scientific_sha256`: the always-present receptor matrix `C`
 changed independently to the east-X permutation.
 
@@ -887,8 +883,8 @@ The canonical factorization is now
 J_p = H_p G_p B_p Rc_p Kd_p X_p D_p C_p E_p P_p T_p Z_p     (K applied separately)
 ```
 
-Earlier releases placed `P` between `D` and `C`, following Tier 5's
-factorization. That is wrong for a circular receptor: a field rotation acts on
+Earlier releases placed `P` between `D` and `C`, in the
+earlier factorization. That is wrong for a circular receptor: a field rotation acts on
 the incoming field in the linear topocentric frame, so the physical composite is
 `M(basis) R(chi_p + alpha_p) = C R(alpha_p)` and `R(alpha_p)` belongs
 sky-side of `C`. Under the old order the `(R, L)` pair would be mixed by a real
@@ -896,9 +892,7 @@ sky-side of `C`. Under the old order the `(R, L)` pair would be mixed by a real
 the correct effect is a pair of opposite phases.
 
 This affects only runs with `jones.P` enabled, which could not exist before it
-was implemented, so no stored result changes. It supersedes
-`Tier5ReceptorFeedPlan.md` §19.1 for `P` and for `P` only; every other term
-keeps its position.
+was implemented, so no stored result changes. Every other term keeps its position.
 
 ### Removed Jones classes
 
@@ -941,7 +935,7 @@ the owning term.
 
 The nineteen names that remain are exported by `radiosim.core.jones`. Each term
 declares `term_status`, and every one of them now reads `"implemented"`: the
-`"planned"` state existed only while Tier 7 was mid-flight, and no exported
+`"planned"` state existed only while the term set was incomplete, and no exported
 class is in it. `radiosim.core.jones.faraday`, `radiosim.core.jones.wterm` and
 `radiosim.core.jones.element_beam` no longer exist as modules.
 
@@ -1007,7 +1001,7 @@ silent one.
 
 ### `execution.simulator` now accepts `mmode` as well as `rime`
 
-`SCI-004` phase M1 registers the m-mode full-sidereal harmonic forward model.
+The m-mode release registers the m-mode full-sidereal harmonic forward model.
 The standing invariant is unchanged and still exact — the accepted values of
 `execution.simulator` are exactly the simulator registry keys — but that set is
 now `{"rime", "mmode"}`. Nothing about a direct run changes: `rime` remains the
@@ -1049,14 +1043,13 @@ quietly delegating a point-only call to a direct kernel.
 
 ### `RIMESimulator.supports_polarization` is a class attribute, not a property
 
-`SCI-004` Section 9 makes capability truth phase-local and pins two facts in one
+Capability truth is class-local and pins two facts in one
 assertion: `MModeSimulator.supports_polarization is False` beside the unchanged
 `RIMESimulator.supports_polarization is True`. Reading both from the classes
 themselves is what makes the pair checkable, so the flag is now a plain class
 attribute on both. Instance access is unaffected.
 `RIMESimulator.supports_gpu` remains a property and remains `False`; no
-end-to-end accelerator run of any RadioSim solver has been measured (register
-row `PERF-001`).
+end-to-end accelerator run of any RadioSim solver has been measured.
 
 ### `SimulationResult.solver` is a tagged union
 
@@ -1075,25 +1068,22 @@ band-limited reinterpretation of the map, a ring-weighted quadrature, or any
 iterated transform is a different sky object and is rejected. This affects only
 the `mmode` path; the direct solvers' HEALPix handling is unchanged.
 
-`SCI-004` remains `ROADMAP`. The design gate is accepted and the production
-phases are separately gated; registering the strategy does not close the row,
-and phase M1 makes no polarized, fingerprint, speed or accelerator claim.
+Registering the strategy makes no fingerprint, speed or accelerator claim.
 
 ## The m-mode solver became full Stokes (2026-08-24)
 
 ### `MModeSimulator.supports_polarization` is now `True`
 
-Capability truth for this solver is phase-local, and phase M2 is the phase whose
-acceptance changes it. `MModeSimulator.supports_polarization` is now `True`,
+Capability truth for this solver is class-local, and the full-Stokes release is
+what changes it. `MModeSimulator.supports_polarization` is now `True`,
 declared on the class itself, beside the unchanged
 `RIMESimulator.supports_polarization is True`. Both values are still stated
-together in one Tier 7 characterization assertion, which is what makes the pair
+together in one characterization assertion, which is what makes the pair
 checkable.
 
 `MModeSimulator.supports_gpu` is unchanged and remains `False`. A polarized
 capability is not a speed claim: no end-to-end accelerator run of this solver
-has been measured, and register row `PERF-001` governs every RadioSim
-performance statement.
+has been measured.
 
 | Was | Now |
 | --- | --- |
@@ -1122,7 +1112,7 @@ beam response before forming the coherency, using the same
 
 **Stokes-`I` results are unchanged by this.** For a unitary receptor
 `M P^I M^H = (1/2) M M^H = (1/2) I2`, so the factor cancels exactly; every
-accepted phase-M1 scalar result, digest and gate value is preserved bit for bit.
+scalar result, digest and gate value is preserved bit for bit.
 It is load-bearing for polarized components only, where omitting it would report
 the wrong correlation for any array that is not the default unrotated linear
 one.
@@ -1130,7 +1120,7 @@ one.
 Two conventions are worth stating explicitly because they are easy to conflate:
 
 - The RadioSim-to-Shaw basis bridge is `D = diag(-1, 1)`; the kernel uses
-  `D P^X D` and the sky uses the matching `U_H = -U`. `D` is **not** the SCI-006
+  `D P^X D` and the sky uses the matching `U_H = -U`. `D` is **not** the
   east-X permutation and does not replace it — that permutation is antidiagonal
   and stays inside the antenna Jones matrix. There is no additional fitted or
   configurable `V` flip.
@@ -1144,9 +1134,8 @@ Two conventions are worth stating explicitly because they are easy to conflate:
 ### Nothing about a direct run changes
 
 `rime` remains the default. Its arithmetic, component order, source reduction,
-result bytes and fingerprints are unchanged, and `SCI-004` remains `ROADMAP`:
-the production phases are separately gated and no phase of this work closes the
-row or adds a fingerprint, speed or accelerator claim.
+result bytes and fingerprints are unchanged.
+The m-mode work adds no fingerprint, speed or accelerator claim.
 
 
 ## Typed polarization materialization evidence
@@ -1234,5 +1223,4 @@ to preserve the unselected native component. Missing hybrid selection still
 requires an explicit representation. Exclude mutation or rebinding through all
 payload, frequency-axis and pixel-ID aliases for the whole export/save call;
 read-only flags and shared backing are not exclusive ownership. This is local
-public attached save/load wiring, not a claim of native interoperability,
-SCI-004, exact-SHA CI, or PERF-001.
+public attached save/load wiring, not a claim of native interoperability.

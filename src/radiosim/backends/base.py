@@ -85,13 +85,12 @@ class ArrayBackend(ABC):
         One of ``"cpu"``, ``"gpu"``, or ``"tpu"``. This is an execution fact
         recorded in :class:`~radiosim.core.result.BackendResultProvenance`, not
         a capability claim: the base default is ``"cpu"`` and only a backend
-        that can prove otherwise from its runtime overrides it
-        (``Tier6HybridRuntimePlan.md`` Section 14.3).
+        that can prove otherwise from its runtime overrides it.
         """
         return "cpu"
 
     # =========================================================================
-    # Compilation boundary (Tier6HybridRuntimePlan.md Section 13.6)
+    # Compilation boundary
     # =========================================================================
 
     @property
@@ -101,7 +100,7 @@ class ArrayBackend(ABC):
         The base default is ``False``, so backend-agnostic code can opt into
         compilation without importing any accelerator library. A backend that
         reports ``True`` and then does not compile would be exactly the kind of
-        unfulfilled capability claim Tier 6 exists to remove.
+        unfulfilled capability claim.
         """
         return False
 
@@ -345,7 +344,7 @@ class ArrayBackend(ABC):
         This is a general-purpose helper and is deliberately *not* used to
         accumulate solver output: a per-cell functional update copies the whole
         cube on an immutable backend. The solvers assemble blocks with
-        :meth:`stack` instead (``Tier6HybridRuntimePlan.md`` Section 13.3).
+        :meth:`stack` instead.
         """
         if hasattr(arr, "at"):
             return arr.at[index].set(value)
@@ -373,8 +372,8 @@ class ArrayBackend(ABC):
     def add(self, a: Any, b: Any) -> Any:
         """Return the element-wise sum of two arrays in the backend domain.
 
-        This is the hybrid solve mode's one summation primitive
-        (``Tier6HybridRuntimePlan.md`` Section 9.1): component cubes are added
+        This is the hybrid solve mode's one summation primitive:
+        component cubes are added
         while they are still backend arrays, before the single host transfer, so
         one canonical result is built per run.  Routing through the backend
         rather than Python ``+`` keeps the operation defined for array types
@@ -625,8 +624,7 @@ class ArrayBackend(ABC):
 
         Passing the array whose completion is being awaited is the meaningful
         call. Without an argument a backend can only make a best-effort barrier,
-        which for a lazy backend may be no barrier at all
-        (``Tier6HybridRuntimePlan.md`` Section 13.6).
+        which for a lazy backend may be no barrier at all.
 
         Args:
             arr: Optional array to block on.

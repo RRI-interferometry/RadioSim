@@ -11,8 +11,7 @@ walks the filesystem, so it sees files ``git`` does not.  A gitignored
 ``.ipynb_checkpoints/`` copy of a module, an editor backup, a stale build
 tree, a scratch script -- any of them turns a repository scan into a false
 failure that reproduces on exactly one contributor's machine and nowhere else.
-``Fix.md`` Section 17 item 15 records the demonstration; ``Tier8ReleasePlan.md``
-Section 12 rules that every repository scan is listed through ``git``.
+Every repository scan is therefore listed through ``git``.
 
 The lister is one ``git ls-files --cached --others --exclude-standard`` call.
 That set is precisely "files a contributor is accountable for": tracked files,

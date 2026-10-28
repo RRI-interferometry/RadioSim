@@ -1,4 +1,4 @@
-"""Tier 4D regular-file atomic publication and cleanup contracts."""
+"""Regular-file atomic publication and cleanup contracts."""
 
 from __future__ import annotations
 

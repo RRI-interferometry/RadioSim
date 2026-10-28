@@ -1,8 +1,6 @@
-"""SCI-004 phase-M3 characterization pins for the new m-mode families.
+"""Characterization pins for the m-mode solver families.
 
-``docs/development/sci004_mmode_design.md`` Section 11, as narrowed by the
-accepted 2026-08-24 accepted-capability-characterization-envelope correction,
-names the four families this phase adds:
+Four families are pinned through the public solve path:
 
 .. code-block:: text
 
@@ -11,58 +9,44 @@ names the four families this phase adds:
     mmode_point_full_stokes
     mmode_circular_receptor
 
-"The set names exactly the capability accepted M2 licenses through the public
-solve path."  Each family "records the raw cube, ``scientific_sha256``, solver
-snapshot, ERA/UTC grid, harmonic index table, and input identity", and "the
-family record's grid and input-identity digests use the namespaced domains
+Each family records the raw cube, ``scientific_sha256``, solver snapshot,
+ERA/UTC grid, harmonic index table, and input identity.  The grid and
+input-identity digests use the namespaced domains
 ``radiosim.sci004.characterization-time.v1`` and
 ``radiosim.sci004.characterization-input.v1``, computed from the retained
-``SimulationResult`` exactly as the strict validator re-derives them; Section
-14.0's solver-internal domains do not apply to a result-derived record."
+``SimulationResult`` exactly as the strict validator re-derives them; the
+solver-internal domains do not apply to a result-derived record.
 
-**Why this file was re-cut.** The superseded red slice
-``62a7d3d90dcbf0488e8b7c875ae5f95acba007b6`` authored seven families, three of
-which the public solve path cannot produce: measured through the public API at
-the accepted dimensions, the two HEALPix families returned identically zero
-cubes that passed the Section 7.3 gate vacuously under one shared
-``scientific_sha256``, the hybrid family silently dropped its diffuse half
-while its gate passed, and a ``beams.squint`` fixture failed after ``108.8 s``
-with a ``BeamEvaluationError``.  The former ``mmode_nonscalar_east_x``
-reproduced ``mmode_point_full_stokes`` byte for byte, because the shipped
-default receptor set already *is* east-X.  The correction narrowed the set,
-deferred the diffuse, hybrid and non-scalar-beam cases to a future red-sliced
-phase, and ruled the two Section 8 rejections this file's rejection oracles
-pin.  Its root-cause finding also lives here: the superseded green control
-proved only that a configuration *resolves*, which is why a fixture that could
-never run passed it, so this file's control runs one family to completion.
+The public solve path supports point-source skies with scalar beams only, so
+HEALPix-bearing skies and non-scalar resolved beam systems are refused with
+typed ``mmode_public_components`` and ``mmode_public_beam`` issues before any
+solver work.  The rejection oracles at the end of the file pin those codes and
+messages.  A family fixture must also run to completion, not merely resolve:
+a configuration that resolves but yields an identically zero cube would pass
+the truncation gate vacuously, so the end-to-end control runs one family.
 
-**Why the family oracles fail fast.** No production surface assembles a family
-record, so each family oracle's first statement imports the absent
-``radiosim.core.result.mmode_characterization_record`` and fails there.  Paying
-a full m-mode solve to observe an absence that is already decidable would make
-the red slice slower without making it truer; the end-to-end control pays that
-cost once, deliberately.
+The family oracles import ``radiosim.core.result.mmode_characterization_record``
+first, so a missing record builder fails immediately instead of after a full
+m-mode solve.
 
-**Why the pins are observation sets, not bare digests.** Section 11: "The
-initial harvest binds exactly the platform/Python cells this phase's acceptance
-actually runs on; every other cell and every newly observed NumPy/OpenBLAS
-dispatch class enters afterwards by the standing admission discipline, exactly
-as the accepted AVX-512 admissions did."  A digest is therefore never a pin by
-itself, and this module requires the pin surface to *be* an observation set.
+**Why the pins are observation sets, not bare digests.** The initial harvest
+binds the platform/Python cells it was run on; every other cell and every newly
+observed NumPy/OpenBLAS dispatch class enters afterwards by admission.  A digest
+is therefore never a pin by itself, and this module requires the pin surface to
+*be* an observation set.
 
-**Why the family dimensions are the accepted ones.** Section 7.3's every-run
-two-tier gate is unforgiving, and its qualified truncation is the accepted
-fixture's: the phase-M2 integration fixture records that ``lmax = 16`` "is
-pinned by the accepted evidence, not chosen for convenience".  A measurement
-taken while authoring the superseded slice confirms that reading -- the same
-geometry at ``lmax = mmax = 8``, ``quadrature_nside = 4`` and ``33`` sidereal
-samples fails the tier-1a horizon-free shell at ``3.480803e-06`` Jy against its
-``2.261455e-08`` Jy limit -- so the family fixtures reuse the accepted ``49``
-samples, ``lmax = mmax = 16`` and ``quadrature_nside = 8``.  The three point
-families were measured to qualify at those dimensions with four to five orders
-of margin on tier 1a and convergence factors between ``5.182`` and ``6.105``
-against the ``2.0`` floor; Section 11 requires ``mmode_circular_receptor`` to be
-qualified by the same protocol at ``S3`` before it is pinned.
+**Why the family dimensions are lmax = mmax = 16 with 49 samples.** The
+every-run two-tier truncation gate is unforgiving, and ``lmax = 16`` is the
+truncation the m-mode integration fixture was qualified at rather than chosen
+for convenience.  The same geometry at ``lmax = mmax = 8``,
+``quadrature_nside = 4`` and ``33`` sidereal samples fails the tier-1a
+horizon-free shell at ``3.480803e-06`` Jy against its ``2.261455e-08`` Jy
+limit, so the family fixtures use ``49`` samples, ``lmax = mmax = 16`` and
+``quadrature_nside = 8``.  The three point families qualify at those
+dimensions with four to five orders of margin on tier 1a and convergence
+factors between ``5.182`` and ``6.105`` against the ``2.0`` floor;
+``mmode_circular_receptor`` must be qualified by the same protocol before it
+is pinned.
 """
 
 from __future__ import annotations
@@ -75,8 +59,8 @@ from typing import Any
 import numpy as np
 import pytest
 
-#: Section 11's four new characterized families, in the order the memo prints
-#: them. Production must declare exactly this tuple.
+#: The four characterized families, in print order. Production must declare
+#: exactly this tuple.
 SECTION_11_FAMILIES: tuple[str, ...] = (
     "mmode_single_scalar_mode",
     "mmode_point_stokes_i",
@@ -84,7 +68,7 @@ SECTION_11_FAMILIES: tuple[str, ...] = (
     "mmode_circular_receptor",
 )
 
-#: Section 11's exact pre-fix and replacement record orders.
+#: The exact v1 and v2 family record key orders.
 FAMILY_RECORD_V1_KEYS: tuple[str, ...] = (
     "family_id",
     "raw_cube_sha256",
@@ -113,12 +97,12 @@ FINGERPRINT_RED_LAYOUT_BYTES = (
     b"ANT1 1 0 4.0 0.0 0.0 2.5\n"
 )
 
-#: Section 11's two namespaced characterization domains.
+#: The namespaced characterization domains.
 CHARACTERIZATION_TIME_DOMAIN = "radiosim.sci004.characterization-time.v1"
 CHARACTERIZATION_INPUT_DOMAIN = "radiosim.sci004.characterization-input.v1"
 CHARACTERIZATION_INPUT_V2_DOMAIN = "radiosim.sci004.characterization-input.v2"
 
-#: The accepted phase-M2 fixture's qualified truncation and geometry.
+#: The qualified truncation and geometry shared by every family.
 FAMILY_SIDEREAL_SAMPLES = 49
 FAMILY_LMAX = 16
 FAMILY_MMAX = 16
@@ -135,7 +119,7 @@ MMODE_FRAME_MODEL = "radiosim.frozen-cirs-rigid-era.v1"
 MMODE_HARMONIC_CONVENTION = "radiosim.shaw-polarized-harmonics.v1"
 TANGENT_FRAME_SCHEMA = "radiosim.sky-tangent-polarization.v1"
 
-#: Section 5.1's exact six-key canonical tangent-polarization block. A polarized
+#: The exact six-key canonical tangent-polarization block. A polarized
 #: m-mode input is rejected without it, so every full-Stokes family declares it.
 CANONICAL_TANGENT_FRAME: dict[str, str] = {
     "schema_version": TANGENT_FRAME_SCHEMA,
@@ -146,9 +130,8 @@ CANONICAL_TANGENT_FRAME: dict[str, str] = {
     "stokes_v": "iau_incoming_r_minus_l",
 }
 
-#: Section 8's exact ``mmode_public_components`` and ``mmode_public_beam``
-#: codes and messages, transcribed from the issue table the accepted
-#: correction added. The rejection oracles compare against these literally.
+#: The exact ``mmode_public_components`` and ``mmode_public_beam`` codes and
+#: messages. The rejection oracles compare against these literally.
 MMODE_PUBLIC_COMPONENTS_CODE = "mmode_public_components"
 MMODE_PUBLIC_COMPONENTS_MESSAGE = (
     "execution.simulator='mmode' supports point-source components only in this "
@@ -201,11 +184,10 @@ _FAMILY_SKY: dict[str, dict[str, Any]] = {
     },
 }
 
-#: ``mmode_circular_receptor`` is "the full-Stokes point fixture under the
-#: accepted circular receptor basis": the sky is the full-Stokes one, and the
-#: receptor declaration is what distinguishes the family. Every other family
-#: takes the shipped default, which is already east-X -- the reason the
-#: superseded ``mmode_nonscalar_east_x`` characterized nothing.
+#: ``mmode_circular_receptor`` is the full-Stokes point fixture under the
+#: circular receptor basis: the sky is the full-Stokes one, and the receptor
+#: declaration is what distinguishes the family. Every other family takes the
+#: shipped default, which is already east-X.
 _FAMILY_RECEPTORS: dict[str, dict[str, Any]] = {
     "mmode_circular_receptor": {"default": {"basis": "circular"}}
 }
@@ -420,11 +402,10 @@ def _semantic_layout_mutation(
 def healpix_bearing_mapping(tmp_path: Path) -> dict[str, Any]:
     """Return a public m-mode configuration whose sky carries a HEALPix payload.
 
-    This is the input Section 8's ``mmode_public_components`` must refuse. The
-    superseded slice measured what happens without the guard: the run completes
-    in about ``107 s`` and publishes an identically zero cube whose
-    ``component_element_counts`` is ``[0]``, which the Section 7.3 gate passes
-    vacuously under its exact-zero corner.
+    This is the input ``mmode_public_components`` must refuse. Without the
+    guard the run completes in about ``107 s`` and publishes an identically
+    zero cube whose ``component_element_counts`` is ``[0]``, which the
+    truncation gate passes vacuously under its exact-zero corner.
     """
     mapping = family_mapping(tmp_path, "mmode_point_stokes_i")
     mapping["visibility"] = {"sky_representation": "healpix_map"}
@@ -452,12 +433,11 @@ def healpix_bearing_mapping(tmp_path: Path) -> dict[str, Any]:
 def non_scalar_beam_mapping(tmp_path: Path) -> dict[str, Any]:
     """Return a public m-mode configuration whose resolved beam is non-scalar.
 
-    ``beams.squint`` is the one analytic non-scalar ``E`` the accepted SCI-005
-    Stage-2 subset provides, so it is the input Section 8's ``mmode_public_beam``
-    must refuse.  Without the guard the superseded slice measured the run
-    failing after ``108.8 s`` deep inside beam evaluation, with an untyped
+    ``beams.squint`` is the one analytic non-scalar ``E``, so it is the input
+    ``mmode_public_beam`` must refuse.  Without the guard the run fails after
+    ``108.8 s`` deep inside beam evaluation, with an untyped
     ``BeamEvaluationError`` naming a missing ``boresight_parallactic_rad``
-    rather than the ruled typed rejection before any work.
+    rather than a typed rejection before any work.
     """
     mapping = family_mapping(tmp_path, "mmode_point_stokes_i")
     mapping["beams"] = {
@@ -475,48 +455,18 @@ def non_scalar_beam_mapping(tmp_path: Path) -> dict[str, Any]:
     return mapping
 
 
-#: The exact retained bytes of the family inventory this slice pins.
+#: The exact retained bytes of the family inventory.
 FAMILY_INVENTORY_BYTES = ("\n".join(SECTION_11_FAMILIES) + "\n").encode("utf-8")
 
-#: The exact retained bytes of the two Section 8 rejection contracts.
+#: The exact retained bytes of the two rejection contracts.
 REJECTION_CONTRACT_BYTES = (
     f"{MMODE_PUBLIC_COMPONENTS_CODE}: {MMODE_PUBLIC_COMPONENTS_MESSAGE}\n"
     f"{MMODE_PUBLIC_BEAM_CODE}: {MMODE_PUBLIC_BEAM_MESSAGE}\n"
 ).encode()
 
-_PHASE3_FAMILY_GREEN_CONTROL = (
-    "tests/characterization/test_sci004_mmode.py::"
-    "test_one_point_family_runs_to_completion_through_the_public_path"
-)
 
-#: The accepted corrections granted ``R3`` ``tests/performance/test_sci004_mmode.py``
-#: scoped to "the pinned fixture-product, workload-row-key-set, and claims-array
-#: literals", so the case rows that *describe* those oracles are declared here,
-#: in a file ``R3`` owns unscoped, rather than by adding a phase-M3 case table to
-#: a file whose grant covers literals alone.  Both nodes are accepted M2 oracles
-#: that later design changes falsified: each pins a superseded ``Section 11``
-#: literal by value through an import of ``radiosim.benchmarks``, so both are
-#: genuinely red at this observation tree -- where that module still carries the
-#: superseded trio, the thirty-three-key row and the five-literal claim array --
-#: and both flip only when ``S3`` lands the aligned constants.  Their exclusion
-#: control is the PERF-001 surface oracle in the same file, which passes in the
-#: same invocation and proves the module imports and the accepted PERF-001
-#: inventory is intact.
-_PHASE3_PERFORMANCE_NODE = (
-    "tests/performance/test_sci004_mmode.py::"
-    "test_the_official_v1_inventory_is_the_exact_nine_row_product"
-)
-_PHASE3_ROW_SCHEMA_NODE = (
-    "tests/performance/test_sci004_mmode.py::"
-    "test_every_workload_row_carries_its_exact_fields_and_claim_array"
-)
-_PHASE3_PERFORMANCE_CONTROL = (
-    "tests/performance/test_sci004_mmode.py::"
-    "test_the_perf001_record_surface_and_non_gating_markers_hold_today"
-)
-
-#: The exact retained bytes of the amended Section 11 performance product: the
-#: three point-family groups crossed with the three backends.
+#: The exact retained bytes of the performance product: the three point-family
+#: groups crossed with the three backends.
 PERFORMANCE_PRODUCT_BYTES = (
     b"fixtures: mmode_single_scalar_mode, mmode_point_stokes_i, "
     b"mmode_point_full_stokes\n"
@@ -525,11 +475,10 @@ PERFORMANCE_PRODUCT_BYTES = (
     b"sky_representation: point\n"
 )
 
-#: The exact retained bytes of the honest-backend-axis row schema: the two row
-#: fields the correction added, in their ruled positions, and the sixth claim
-#: literal.  ``dense_execution`` is the same literal on every row because the
-#: dense path is backend-invariant; ``kernel_backend_block`` is where the two
-#: stages Section 9 admits carry their real JAX or Dask measurement.
+#: The exact retained bytes of the backend-axis row schema.  ``dense_execution``
+#: is the same literal on every row because the dense path is
+#: backend-invariant; ``kernel_backend_block`` is where the two kernel stages
+#: carry their real JAX or Dask measurement.
 WORKLOAD_ROW_SCHEMA_BYTES = (
     b"row_key_count: 35\n"
     b"row_key_tail: direct_comparison, backend_comparison, dense_execution, "
@@ -542,113 +491,6 @@ WORKLOAD_ROW_SCHEMA_BYTES = (
     b"performance_regression_gate, unmeasured_workloads\n"
 )
 
-_FAMILY_IMPORT_PATTERN = (
-    r"cannot import name "
-    r"'(MMODE_CHARACTERIZATION_FAMILIES|mmode_characterization_record)' "
-    r"from 'radiosim\.core\.result'"
-)
-
-
-def _phase3_case(
-    case_id: str,
-    requirement_id: str,
-    function: str,
-    *,
-    expected_failure_kind: str = "missing-symbol",
-    expected_failure_pattern: str = _FAMILY_IMPORT_PATTERN,
-    fixture_bytes: bytes = FAMILY_INVENTORY_BYTES,
-) -> dict[str, object]:
-    return {
-        "case_id": case_id,
-        "requirement_id": requirement_id,
-        "test_nodeid": f"tests/characterization/test_sci004_mmode.py::{function}",
-        "expected_failure_kind": expected_failure_kind,
-        "expected_failure_pattern": expected_failure_pattern,
-        "fixture_defect_excluded_by": _PHASE3_FAMILY_GREEN_CONTROL,
-        "fixture_bytes": fixture_bytes,
-    }
-
-
-SCI004_PHASE3_RED_CASES: tuple[dict[str, object], ...] = (
-    _phase3_case(
-        "m3.characterization.family-inventory",
-        "sci004.section-11.four-new-characterized-families",
-        "test_production_declares_exactly_the_four_section_11_families",
-    ),
-    *(
-        _phase3_case(
-            f"m3.characterization.family-record.{family_id}",
-            "sci004.section-11.family-records-its-six-parts",
-            (f"test_every_new_family_records_its_six_section_11_parts[{family_id}]"),
-        )
-        for family_id in SECTION_11_FAMILIES
-    ),
-    _phase3_case(
-        "m3.characterization.dispatch-class-observation-set",
-        "sci004.section-11.ci001-observation-set-not-a-bare-digest",
-        "test_a_family_pin_is_a_ci001_observation_set_not_a_bare_digest",
-    ),
-    _phase3_case(
-        "m3.rejection.public-components",
-        "sci004.section-8.mmode-public-components-rejection",
-        "test_a_healpix_bearing_sky_is_rejected_before_any_solver_work",
-        expected_failure_kind="assertion",
-        expected_failure_pattern=r"DID NOT RAISE",
-        fixture_bytes=REJECTION_CONTRACT_BYTES,
-    ),
-    _phase3_case(
-        "m3.rejection.public-beam",
-        "sci004.section-8.mmode-public-beam-rejection",
-        "test_a_non_scalar_resolved_beam_system_is_rejected_before_any_solver_work",
-        expected_failure_kind="exception",
-        expected_failure_pattern=r"boresight_parallactic_rad",
-        fixture_bytes=REJECTION_CONTRACT_BYTES,
-    ),
-    {
-        "case_id": "m3.performance.workload-row-schema",
-        "requirement_id": (
-            "sci004.section-11.workload-row-carries-dense-execution-and-kernel-block"
-        ),
-        "test_nodeid": _PHASE3_ROW_SCHEMA_NODE,
-        "expected_failure_kind": "assertion",
-        # Both tuples truncate to the same ``workload_id`` prefix in pytest's
-        # abbreviated first line -- the distinguishing "At index 32 diff:
-        # 'claims_not_licensed' != 'dense_execution'" sits on a later line the
-        # junit message drops -- so the pattern pins what the first line
-        # actually carries: the tracked row-key tuple and the amended one
-        # disagree, both beginning at ``workload_id``.  The key assertion runs
-        # before the claims assertion, so the key set is what this record
-        # observed; the claims literal is red for the same reason and lands in
-        # the same node.
-        "expected_failure_pattern": (
-            r"AssertionError: assert \('workload_id.*\) == \('workload_id"
-        ),
-        "fixture_defect_excluded_by": _PHASE3_PERFORMANCE_CONTROL,
-        "fixture_bytes": WORKLOAD_ROW_SCHEMA_BYTES,
-    },
-    {
-        "case_id": "m3.performance.point-family-product",
-        "requirement_id": "sci004.section-11.performance-product-is-three-point-groups",
-        "test_nodeid": _PHASE3_PERFORMANCE_NODE,
-        "expected_failure_kind": "assertion",
-        # The observed first line is pytest's abbreviated tuple comparison, so
-        # the pattern pins both sides of it by their surviving prefixes: the
-        # inventory the benchmark surface still builds starts at
-        # ``mmode_poin``\ ted full Stokes, while the amended product this oracle
-        # now pins starts at ``mmode_sing``\ le scalar mode.
-        "expected_failure_pattern": (
-            r"AssertionError: assert \(\('mmode_poin.*\) == \(\('mmode_sing"
-        ),
-        "fixture_defect_excluded_by": _PHASE3_PERFORMANCE_CONTROL,
-        "fixture_bytes": PERFORMANCE_PRODUCT_BYTES,
-    },
-)
-
-SCI004_PHASE3_RED_GREEN_CONTROLS: tuple[str, ...] = (
-    _PHASE3_FAMILY_GREEN_CONTROL,
-    _PHASE3_PERFORMANCE_CONTROL,
-)
-
 
 # --- green controls -----------------------------------------------------------
 
@@ -658,11 +500,10 @@ def test_every_family_configuration_resolves_to_the_mmode_strategy(
     tmp_path: Path,
     family_id: str,
 ) -> None:
-    """The four family fixtures are valid m-mode inputs at this tip.
+    """The four family fixtures are valid m-mode inputs.
 
-    This is necessary and, as the superseded slice proved, nowhere near
-    sufficient: three fixtures that could never *run* passed exactly this
-    check.  The control the red record cites is the end-to-end one below.
+    This is necessary but not sufficient: a fixture that resolves may still be
+    unable to *run*.  The end-to-end control below covers that.
     """
     from radiosim.api.simulator import Simulator
 
@@ -682,14 +523,12 @@ def test_one_point_family_runs_to_completion_through_the_public_path(
 ) -> None:
     """One family runs end to end, so a fixture that cannot run cannot pass.
 
-    This is the red record's fixture-defect exclusion, and it is deliberately
-    the expensive kind.  The superseded slice's control stopped at
-    configuration resolution, which is why two families that publish an
-    identically zero cube and one that silently drops half its sky all passed
-    it.  Running a family proves the harness end to end: the solver produces a
-    contributing point component, the Section 7.3 gate passes on real numbers
-    rather than on the exact-zero corner, and the published cube is finite and
-    non-zero.
+    This is deliberately the expensive kind of control.  Stopping at
+    configuration resolution would let a family that publishes an identically
+    zero cube pass.  Running a family proves the harness end to end: the solver
+    produces a contributing point component, the truncation gate passes on real
+    numbers rather than on the exact-zero corner, and the published cube is
+    finite and non-zero.
     """
     from radiosim.api.simulator import Simulator
 
@@ -703,9 +542,8 @@ def test_one_point_family_runs_to_completion_through_the_public_path(
 
     assert result.solver.solver == "mmode"
     assert result.solver.sky_representation == "point_sources"
-    # Read the solved components from the Section 10 snapshot, which is accepted
-    # M1/M2 surface. The typed attribute form is phase-M3 production, so a
-    # control that used it would fail for the very reason the red oracles exist.
+    # Read the solved components from the solver snapshot mapping rather than
+    # the typed attribute form.
     assert tuple(snapshot["components"]) == ("point",)
     assert all(int(count) > 0 for count in snapshot["component_element_counts"])
     assert cube.shape == (
@@ -728,11 +566,11 @@ def test_one_point_family_runs_to_completion_through_the_public_path(
     )
 
 
-# --- Section 11 family oracles ------------------------------------------------
+# --- family oracles -----------------------------------------------------------
 
 
 def test_production_declares_exactly_the_four_section_11_families() -> None:
-    """Section 11 names four new characterized families, and only four."""
+    """Production declares four characterized families, and only four."""
     from radiosim.core.result import (  # noqa: F401
         MMODE_CHARACTERIZATION_FAMILIES,
         mmode_characterization_record,
@@ -747,14 +585,14 @@ def test_every_new_family_records_its_six_section_11_parts(
     tmp_path: Path,
     family_id: str,
 ) -> None:
-    """Section 11: "Each family records the raw cube, ``scientific_sha256``,
-    solver snapshot, ERA/UTC grid, harmonic index table, and input identity."
+    """Each family records the raw cube, ``scientific_sha256``, solver
+    snapshot, ERA/UTC grid, harmonic index table, and input identity.
 
     The record's digests are required to join the result they came from, so a
     family pin cannot quietly describe a different run: the scientific
-    fingerprint is the result's own, the snapshot is the exact Section 10
-    twenty-key m-mode arm, and the two derived digests carry the namespaced
-    characterization domains the accepted correction fixed.
+    fingerprint is the result's own, the snapshot is the exact twenty-key
+    m-mode arm, and the two derived digests carry the namespaced
+    characterization domains.
     """
     from radiosim.core.result import (
         MMODE_CHARACTERIZATION_INPUT_DOMAIN,
@@ -985,10 +823,9 @@ def test_characterization_input_identity_changes_for_semantic_instrument_content
 
 
 def test_a_family_pin_is_a_ci001_observation_set_not_a_bare_digest() -> None:
-    """Section 11: "The initial harvest binds exactly the platform/Python cells
-    this phase's acceptance actually runs on; every other cell and every newly
-    observed NumPy/OpenBLAS dispatch class enters afterwards by the standing
-    admission discipline."
+    """The initial harvest binds exactly the platform/Python cells it runs on;
+    every other cell and every newly observed NumPy/OpenBLAS dispatch class
+    enters afterwards by admission.
 
     A single-machine digest is therefore not a pin, and the surface that holds
     the pins must say so in its own shape: an observation set keyed by
@@ -1055,21 +892,18 @@ def test_a_family_pin_is_a_ci001_observation_set_not_a_bare_digest() -> None:
                 assert isinstance(digest, str) and len(digest) == 64
 
 
-# --- Section 8 public-path rejection oracles ----------------------------------
+# --- public-path rejection oracles --------------------------------------------
 
 
 def test_a_healpix_bearing_sky_is_rejected_before_any_solver_work(
     tmp_path: Path,
 ) -> None:
-    """Section 8: ``mmode_public_components``, with its exact message.
+    """``mmode_public_components`` is raised, with its exact message.
 
-    Section 11's deferral paragraph is the reason this rejection exists rather
-    than a wiring: "the accepted harmonic machinery reaches the public path only
-    through a future red-sliced phase, the public path rejects a HEALPix-bearing
-    payload and a non-scalar resolved beam system with the Section 8 typed
-    issues before any work".  Today no guard exists, so the run completes and
-    publishes the vacuous zero cube that made the superseded HEALPix families
-    pass their gate while characterizing nothing.
+    The harmonic machinery reaches the public path only for point-source
+    payloads, so a HEALPix-bearing payload is rejected with a typed issue
+    before any work.  Without the guard the run would complete and publish a
+    vacuous zero cube.
     """
     from radiosim.api.simulator import Simulator
     from radiosim.io.config_resolution import UnsupportedConfigError
@@ -1088,12 +922,11 @@ def test_a_healpix_bearing_sky_is_rejected_before_any_solver_work(
 def test_a_non_scalar_resolved_beam_system_is_rejected_before_any_solver_work(
     tmp_path: Path,
 ) -> None:
-    """Section 8: ``mmode_public_beam``, with its exact message.
+    """``mmode_public_beam`` is raised, with its exact message.
 
-    Without the guard the failure is an untyped ``BeamEvaluationError`` raised
-    deep inside beam evaluation after the whole frame and transfer stage has
-    run -- the opposite of "before any solver work" -- which is what this oracle
-    records today.
+    The rejection must come before any solver work; otherwise the failure is
+    an untyped ``BeamEvaluationError`` raised deep inside beam evaluation after
+    the whole frame and transfer stage has run.
     """
     from radiosim.api.simulator import Simulator
     from radiosim.io.config_resolution import UnsupportedConfigError

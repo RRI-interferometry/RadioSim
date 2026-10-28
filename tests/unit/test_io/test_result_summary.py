@@ -1,4 +1,4 @@
-"""Tier 4F result-format and truthful summary JSON contracts."""
+"""Result-format and truthful summary JSON contracts."""
 
 from __future__ import annotations
 
@@ -149,8 +149,8 @@ def test_summary_json_is_exact_bounded_metadata_contract(tmp_path):
         "history",
         "excluded_payloads",
     }
-    # Tier 6G, plan Section 19: additive growth over ``1.0.0`` (the Tier 6C
-    # ``execution`` block and the Tier 6F component fields), so the summary
+    # Additive growth over ``1.0.0`` (the ``execution`` block and the component
+    # fields), so the summary
     # takes a minor bump where the HDF5 schema takes a major one.
     assert payload["schema"] == {
         "name": "radiosim.result-summary",
@@ -182,7 +182,7 @@ def test_summary_json_is_exact_bounded_metadata_contract(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# Tier 5F: the bounded receptor block (Section 23)
+# The bounded receptor block
 # ---------------------------------------------------------------------------
 
 
@@ -686,12 +686,12 @@ def test_summary_rejects_hostile_container_subclasses_without_calling_hooks(
 
 
 # ---------------------------------------------------------------------------
-# Tier 6G: the summary reports every solved component (plan Section 19; H10)
+# The summary reports every solved component
 # ---------------------------------------------------------------------------
 
 
 def test_summary_solver_block_reports_the_solved_components(tmp_path):
-    """H10 half one: the components and counts reach the summary document."""
+    """The components and counts reach the summary document."""
     result, _ = _build(tmp_path)
     writer = importlib.import_module(
         "radiosim.io.summary_json"
@@ -741,25 +741,24 @@ def test_summary_performance_block_reports_both_component_timings(tmp_path):
         performance["solver_point_seconds"] + performance["solver_healpix_seconds"]
         <= performance["solver_seconds"]
     )
-    # Nondeterministic timings stay out of both fingerprints (Section 9.4).
+    # Nondeterministic timings stay out of both fingerprints.
     assert "solver_point_seconds" not in json.dumps(payload["result"])
 
 
 # ==============================================================================
-# SCI-005 Stage 3: the summary-JSON half of the frozen output matrix
+# The summary-JSON half of the full-efield output matrix
 # ==============================================================================
 #
-# ``docs/development/sci005_beam_physics_plan.md`` Section 5.4 freezes the
-# ``summary_json`` equivalence predicate: "The bounded ``beam`` block reports
+# The ``summary_json`` equivalence predicate: the bounded ``beam`` block reports
 # the full-efield mode, the convention-version literals, the file content
 # digest, and bounded diagnostic extrema, and embeds no direction-sized matrix.
-# The retained witness is a two-fixture control: the same workload evaluated at
-# two different direction counts must produce beam blocks with the identical key
+# The witness is a two-fixture control: the same workload evaluated at two
+# different direction counts must produce beam blocks with the identical key
 # set and identical serialized length, so a direction-sized value cannot have
-# leaked in."
+# leaked in.
 #
-# Section 7.5 makes ``io/summary_json.py`` unwritable at Stage 3: the accepted
-# writer already emits the generic beam snapshot, so this observes it.
+# The writer already emits the generic beam snapshot, so these tests only
+# observe it.
 
 _STAGE3_SUMMARY_BASES = {"linear": "linear_xy", "circular": "circular_rl"}
 
@@ -777,7 +776,7 @@ def test_the_summary_beam_block_reports_the_full_efield_identity(
     tmp_path,
     authored_basis: str,
 ) -> None:
-    """Section 5.4's ``summary_json`` predicate, on both output bases.
+    """The ``summary_json`` predicate, on both output bases.
 
     ``efield_summary_json_linear_xy`` and ``efield_summary_json_circular_rl``.
     """
@@ -819,7 +818,7 @@ def test_the_summary_beam_block_reports_the_full_efield_identity(
 def test_the_summary_beam_block_is_bounded_independently_of_direction_count(
     tmp_path,
 ) -> None:
-    """Section 5.4's retained two-fixture control.
+    """The retained two-fixture control.
 
     Both runs share one transport, one output directory and one authored beams
     block, so the only input that moves is the number of sky directions the
@@ -882,77 +881,28 @@ def test_a_scalar_peak_summary_beam_block_omits_every_full_efield_field(
 
 
 # ==============================================================================
-# SCI-004 phase M3: Section 10's summary-JSON contract for an m-mode result
+# The summary-JSON contract for an m-mode result
 # ==============================================================================
 #
-# ``docs/development/sci004_mmode_design.md`` Section 10: "In-memory, summary
-# JSON, HDF5, UVFITS, and Measurement Set paths all write the same synthesized
-# UTC sample centres and integration widths. Summary JSON is still
-# metadata-only."  The m-mode grid's per-sample widths come from Section 3.1's
-# retained exposure edges, so for a full-sidereal run they are *not* one
-# repeated cadence -- the shared fixture publishes six distinct widths -- and a
-# summary that keeps describing them with the direct writer's
-# minimum-of-cadence rule states something the file itself contradicts.
+# In-memory, summary JSON, HDF5, UVFITS, and Measurement Set paths all write the
+# same synthesized UTC sample centres and integration widths. Summary JSON is
+# metadata-only.  The m-mode grid's per-sample widths come from the retained
+# exposure edges, so for a full-sidereal run they are *not* one repeated cadence
+# -- the shared fixture publishes six distinct widths -- and a summary that keeps
+# describing them with the direct writer's minimum-of-cadence rule states
+# something the file itself contradicts.
 
 #: The exact rule literal ``io/summary_json.py`` publishes today. It is true of
-#: a UTC-uniform direct grid and false of a Section 3.1 ERA grid.
+#: a UTC-uniform direct grid and false of an ERA-derived grid.
 DIRECT_EXPOSURE_RULE = "minimum of cadence_seconds and remaining observation duration"
-
-_PHASE3_SUMMARY_GREEN_CONTROL = (
-    "tests/unit/test_io/test_result_summary.py::"
-    "test_summary_json_is_exact_bounded_metadata_contract"
-)
-
-
-def _phase3_summary_case(
-    case_id: str,
-    requirement_id: str,
-    function: str,
-    *,
-    expected_failure_kind: str,
-    expected_failure_pattern: str,
-) -> dict[str, object]:
-    from tests.unit.test_io.test_standard_visibility import MMODE_FIXTURE_BYTES
-
-    return {
-        "case_id": case_id,
-        "requirement_id": requirement_id,
-        "test_nodeid": f"tests/unit/test_io/test_result_summary.py::{function}",
-        "expected_failure_kind": expected_failure_kind,
-        "expected_failure_pattern": expected_failure_pattern,
-        "fixture_defect_excluded_by": _PHASE3_SUMMARY_GREEN_CONTROL,
-        "fixture_bytes": MMODE_FIXTURE_BYTES,
-    }
-
-
-SCI004_PHASE3_RED_CASES: tuple[dict[str, object], ...] = (
-    _phase3_summary_case(
-        "m3.summary.mmode-exposure-rule-is-not-the-direct-rule",
-        "sci004.section-10.summary-publishes-the-synthesized-integration-widths",
-        "test_the_summary_publishes_the_synthesized_mmode_integration_widths",
-        expected_failure_kind="assertion",
-        expected_failure_pattern=(
-            r"minimum of cadence_seconds and remaining observation duration' !="
-        ),
-    ),
-    _phase3_summary_case(
-        "m3.summary.utc-centres-agree-with-the-hdf5-path",
-        "sci004.section-10.every-path-writes-the-same-synthesized-utc-grid",
-        "test_the_summary_and_hdf5_paths_publish_the_same_synthesized_utc_grid",
-        expected_failure_kind="exception",
-        expected_failure_pattern=r"HDF5 solver_json has unexpected fields",
-    ),
-)
-
-SCI004_PHASE3_RED_GREEN_CONTROLS: tuple[str, ...] = (_PHASE3_SUMMARY_GREEN_CONTROL,)
 
 
 def _summary_floats(value: object) -> set[float]:
     """Return every finite float reachable inside one summary subtree.
 
-    The oracle pins the published *values*, not the key that carries them:
-    Section 10 requires the widths to be written, and leaves the summary's own
-    key vocabulary to the writer.
+    The tests pin the published *values*, not the key that carries them: the
+    widths must be written, and the summary's own key vocabulary is the
+    writer's.
     """
     found: set[float] = set()
     if isinstance(value, bool):
@@ -971,9 +921,9 @@ def _summary_floats(value: object) -> set[float]:
 def test_the_summary_publishes_the_synthesized_mmode_integration_widths(
     tmp_path: Path,
 ) -> None:
-    """Section 10: the summary carries the synthesized widths, truthfully.
+    """The summary carries the synthesized widths, truthfully.
 
-    Two things are required and neither holds today: the observation block must
+    Two things are required: the observation block must
     not describe an ERA-derived grid with the direct minimum-of-cadence rule,
     and the exposure values it publishes must be the grid's own.
     """
@@ -997,8 +947,8 @@ def test_the_summary_publishes_the_synthesized_mmode_integration_widths(
 def test_the_summary_and_hdf5_paths_publish_the_same_synthesized_utc_grid(
     tmp_path: Path,
 ) -> None:
-    """Section 10: "all write the same synthesized UTC sample centres and
-    integration widths"."""
+    """Every path writes the same synthesized UTC sample centres and
+    integration widths."""
     import h5py
 
     from radiosim.io.hdf5 import write_result_hdf5

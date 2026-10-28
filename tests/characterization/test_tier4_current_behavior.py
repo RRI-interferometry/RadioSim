@@ -1,4 +1,4 @@
-"""Characterize the active Tier 4C result and output boundary."""
+"""Characterize the result and output boundary."""
 
 from __future__ import annotations
 

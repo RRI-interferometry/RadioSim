@@ -1,4 +1,4 @@
-"""Standalone BeamFITS load and provenance tests for Tier 3D."""
+"""Standalone BeamFITS load and provenance tests."""
 
 from __future__ import annotations
 
@@ -170,9 +170,8 @@ def test_public_provenance_field_order_and_detached_snapshot(tmp_path: Path) -> 
         "scalar_absolute_tolerance",
         "scalar_relative_tolerance",
         "normalization_absolute_tolerance",
-        # ``docs/development/sci005_beam_physics_plan.md`` Section 5.2.1 appends
-        # exactly these seven for the Stage-3 full-efield accepted subset, each
-        # annotated ``<type> | None = None`` and left ``None`` on this scalar
+        # Exactly these seven are appended for the full-efield accepted subset,
+        # each annotated ``<type> | None = None`` and left ``None`` on this scalar
         # ``peak`` path so that its snapshot and digest do not move.
         "accepted_subset_version",
         "radiosim_normalization",
@@ -1268,7 +1267,7 @@ def test_fits_modules_do_not_publish_private_runtime_symbols() -> None:
     from radiosim.core.beam import fits, runtime
 
     assert fits.__all__ == []
-    # Tier 7I adds the two Ruze closed forms.  They are public because they are
+    # The two Ruze closed forms are exported.  They are public because they are
     # the citable physics (Ruze 1966) and the documentation names them, and they
     # are the only additions: the runtime still publishes exactly one class and
     # one factory alongside them.

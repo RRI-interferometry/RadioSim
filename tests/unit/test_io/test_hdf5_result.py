@@ -1,4 +1,4 @@
-"""Tier 4D versioned HDF5 result and hostile-reader contracts."""
+"""Versioned HDF5 result and hostile-reader contracts."""
 
 from __future__ import annotations
 
@@ -108,7 +108,7 @@ GROUPS = {
 LEGACY_GUIDANCE = (
     "Legacy unversioned RadioSim HDF5 is not accepted because baseline names "
     "were parsed unsafely and scientific fields were incomplete. Re-run the "
-    "simulation with Tier 4 or convert a trusted file in an isolated pre-Tier-4 "
+    "simulation or convert a trusted file in an isolated legacy "
     "environment."
 )
 
@@ -2125,14 +2125,14 @@ def test_frequency_snapshot_mismatch_is_rejected_before_science_read(
 
 
 # ---------------------------------------------------------------------------
-# Tier 5E: schema 2.0.0, polarization basis, and the receptor group
+# Schema 2.0.0: polarization basis and the receptor group
 # ---------------------------------------------------------------------------
 
 CIRCULAR = {"default": {"basis": "circular"}}
 
 
 def test_schema_version_is_four_zero_zero() -> None:
-    """Tier 6G, plan Section 19: the component-provenance bump."""
+    """The component-provenance schema bump."""
     assert hdf5_module.SCHEMA_VERSION == "4.0.0"
     assert not hasattr(hdf5_module, "CORRELATIONS")
     assert not hasattr(hdf5_module, "AIPS_CODES")
@@ -2257,10 +2257,10 @@ def test_every_superseded_schema_version_is_rejected_naming_the_tier(
     tmp_path,
     version,
 ):
-    """Tier 6G, plan Section 32.7: no upgrade path, and the message says so.
+    """No upgrade path, and the message says so.
 
-    Tier 7D added ``3.0.0`` to the rejected set and moved the tier the guidance
-    names, because the guidance's job is to tell a user *what changed most
+    ``3.0.0`` is in the rejected set and the guidance names the current schema,
+    because the guidance's job is to tell a user *what changed most
     recently*, not to accumulate a changelog.
     """
     result = _result(tmp_path)
@@ -2273,7 +2273,7 @@ def test_every_superseded_schema_version_is_rejected_naming_the_tier(
     message = str(caught.value)
     decoded = version.decode("ascii")
     assert decoded in message
-    assert "Tier 7" in message
+    assert "Schema 4.0.0" in message
     assert "4.0.0" in message
     assert "re-run the simulation" in message
     assert caught.value.version == decoded
@@ -2416,7 +2416,7 @@ def test_the_receptor_group_cannot_be_silently_dropped(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# Tier 6G: schema 3.0.0 component provenance (plan Sections 19, 32.7; row H9)
+# Schema 3.0.0: component provenance
 # ---------------------------------------------------------------------------
 
 
@@ -2431,7 +2431,7 @@ def _component_result(
 ):
     """Build a result whose solver provenance and resolved config agree.
 
-    The reader cross-checks the two (plan Section 19 reader validation), so a
+    The reader cross-checks the two, so a
     fixture that declares ``hybrid`` in one place and ``point_sources`` in the
     other is not a legitimate result and must not be used as one.
     """
@@ -2507,7 +2507,7 @@ def test_every_representation_round_trips_component_provenance_and_timings(
     point_seconds,
     healpix_seconds,
 ):
-    """H9: point-only, healpix-only, and hybrid all survive 4.0.0 exactly."""
+    """Point-only, healpix-only, and hybrid all survive 4.0.0 exactly."""
     result = _component_result(
         tmp_path,
         representation=representation,
@@ -2550,7 +2550,7 @@ def test_every_representation_round_trips_component_provenance_and_timings(
 
 
 def test_a_hybrid_file_is_not_scientifically_equal_to_a_point_only_file(tmp_path):
-    """H8 at the serialization boundary: components are part of the identity."""
+    """At the serialization boundary, components are part of the identity."""
     hybrid = _component_result(
         tmp_path,
         representation="hybrid",
@@ -2683,7 +2683,7 @@ def test_a_forged_solver_group_is_rejected_before_any_science_is_read(
     mutate,
     match,
 ):
-    """Tier 4/5 hostile discipline: reject component forgery pre-allocation."""
+    """Hostile input: reject component forgery pre-allocation."""
     result = _component_result(
         tmp_path,
         representation="point_sources",
@@ -2792,21 +2792,19 @@ def test_an_oversized_solver_group_is_rejected_from_metadata_alone(
 
 
 # ==============================================================================
-# SCI-005 Stage 3: the HDF5 half of the frozen output matrix
+# The HDF5 half of the full-efield output matrix
 # ==============================================================================
 #
-# ``docs/development/sci005_beam_physics_plan.md`` Section 5.4 freezes the
-# ``hdf5`` equivalence predicate: "The reader reconstructs scientific equality
-# exactly: ``provenance/beam_json`` round-trips the complete beam snapshot, the
-# reconstructed ``scientific_sha256`` equals the written one, and the
-# reconstructed visibility cube differs from the in-memory cube by exactly zero.
-# A schema bump is required only if the reader's fixed field set changes, and
-# must never be performed to rename scalar wording."
+# The ``hdf5`` equivalence predicate: the reader reconstructs scientific
+# equality exactly.  ``provenance/beam_json`` round-trips the complete beam
+# snapshot, the reconstructed ``scientific_sha256`` equals the written one, and
+# the reconstructed visibility cube differs from the in-memory cube by exactly
+# zero.  A schema bump is required only if the reader's fixed field set
+# changes, and must never be performed to rename scalar wording.
 #
-# Section 7.5 makes ``io/hdf5.py`` unwritable at Stage 3.  The seven appended
-# provenance fields ride inside the existing generic ``beam_json`` payload, so
-# no dataset, group, or schema version moves and none of these assertions asks
-# one to.
+# The seven appended provenance fields ride inside the existing generic
+# ``beam_json`` payload, so no dataset, group, or schema version moves and none
+# of these assertions asks one to.
 
 _STAGE3_HDF5_BASES = {"linear": "linear_xy", "circular": "circular_rl"}
 
@@ -2825,7 +2823,7 @@ def test_hdf5_round_trips_a_full_efield_run_with_exact_scientific_equality(
     tmp_path: Path,
     authored_basis: str,
 ) -> None:
-    """Section 5.4's ``hdf5`` predicate, on both output bases.
+    """The ``hdf5`` equivalence predicate, on both output bases.
 
     ``efield_hdf5_linear_xy`` and ``efield_hdf5_circular_rl``.
     """
@@ -2890,75 +2888,21 @@ def test_a_scalar_peak_hdf5_run_keeps_the_pre_stage3_beam_payload(
 
 
 # ==============================================================================
-# SCI-004 phase M3: Section 10's HDF5 contract for an m-mode result
+# The HDF5 contract for an m-mode result
 # ==============================================================================
 #
-# ``docs/development/sci004_mmode_design.md`` Section 10: "HDF5 preserves the
-# complete tagged solver snapshot. [...] Reader round trips must reconstruct and
-# authenticate the m-mode solver snapshot; a reader that silently labels it
-# ``rime`` fails acceptance."
+# HDF5 preserves the complete tagged solver snapshot.  Reader round trips must
+# reconstruct and authenticate the m-mode solver snapshot; a reader that
+# silently labels it ``rime`` is wrong.
 #
-# Phase M1 taught the reader the m-mode arm's exact twenty-key set, in Section
-# 10's order.  The writer publishes the snapshot through the result's JSON-safe
-# projection, which sorts object keys, so the write-back verification the writer
-# performs on every publication reads back a *sorted* ``solver_json`` and
-# refuses it.  An m-mode result therefore cannot be written at all today, which
-# is what these oracles measure.
-
-_PHASE3_HDF5_GREEN_CONTROL = (
-    "tests/unit/test_io/test_hdf5_result.py::"
-    "test_versioned_hdf5_round_trip_is_scientifically_exact[complex128]"
-)
-
-_PHASE3_HDF5_PATTERN = r"HDF5 solver_json has unexpected fields"
-
-
-def _phase3_hdf5_case(
-    case_id: str,
-    requirement_id: str,
-    function: str,
-) -> dict[str, object]:
-    from tests.unit.test_io.test_standard_visibility import MMODE_FIXTURE_BYTES
-
-    return {
-        "case_id": case_id,
-        "requirement_id": requirement_id,
-        "test_nodeid": f"tests/unit/test_io/test_hdf5_result.py::{function}",
-        "expected_failure_kind": "exception",
-        "expected_failure_pattern": _PHASE3_HDF5_PATTERN,
-        "fixture_defect_excluded_by": _PHASE3_HDF5_GREEN_CONTROL,
-        "fixture_bytes": MMODE_FIXTURE_BYTES,
-    }
-
-
-SCI004_PHASE3_RED_CASES: tuple[dict[str, object], ...] = (
-    _phase3_hdf5_case(
-        "m3.hdf5.mmode-result-publishes",
-        "sci004.section-10.hdf5-publishes-an-mmode-result",
-        "test_an_mmode_result_publishes_and_reloads_from_hdf5",
-    ),
-    _phase3_hdf5_case(
-        "m3.hdf5.solver-json-keeps-section-10-key-order",
-        "sci004.section-10.hdf5-preserves-the-complete-tagged-snapshot",
-        "test_the_stored_solver_json_keeps_the_section_10_key_order",
-    ),
-    _phase3_hdf5_case(
-        "m3.hdf5.reader-reconstructs-the-mmode-arm",
-        "sci004.section-10.reader-reconstructs-and-authenticates-the-mmode-arm",
-        "test_the_hdf5_reader_reconstructs_the_mmode_arm_and_never_relabels_it",
-    ),
-    _phase3_hdf5_case(
-        "m3.hdf5.fingerprints-survive-the-round-trip",
-        "sci004.section-10.mmode-fingerprints-survive-the-hdf5-round-trip",
-        "test_the_mmode_scientific_and_provenance_fingerprints_survive_hdf5",
-    ),
-)
-
-SCI004_PHASE3_RED_GREEN_CONTROLS: tuple[str, ...] = (_PHASE3_HDF5_GREEN_CONTROL,)
+# The reader accepts the m-mode arm's exact twenty-key set, in its fixed order.
+# The writer publishes the snapshot through the result's JSON-safe projection,
+# which sorts object keys, so the write-back verification the writer performs
+# on every publication must read back the key order intact.
 
 
 def _build_phase3_hdf5_result(tmp_path: Path):
-    """Build the post-M2 polarized result all four historical HDF5 nodes govern."""
+    """Build the polarized m-mode result the HDF5 round-trip tests share."""
     from radiosim.core.sky.containers import TangentPolarizationFrame
     from tests.unit.test_io.test_standard_visibility import build_mmode_result
 
@@ -2971,7 +2915,7 @@ def _build_phase3_hdf5_result(tmp_path: Path):
 
 
 def test_an_mmode_result_publishes_and_reloads_from_hdf5(tmp_path: Path) -> None:
-    """Section 10: an m-mode result is publishable through the versioned writer."""
+    """An m-mode result is publishable through the versioned writer."""
     result = _build_phase3_hdf5_result(tmp_path)
     target = tmp_path / "mmode-result.h5"
 
@@ -2988,7 +2932,7 @@ def test_an_mmode_result_publishes_and_reloads_from_hdf5(tmp_path: Path) -> None
 def test_the_stored_solver_json_keeps_the_section_10_key_order(
     tmp_path: Path,
 ) -> None:
-    """Section 10: HDF5 preserves the *complete* tagged solver snapshot.
+    """HDF5 preserves the *complete* tagged solver snapshot.
 
     The M1 reader requires ``tuple(solver) == MMODE_SOLVER_SNAPSHOT_KEYS``, so
     "complete" here is an ordered statement, not a set statement: a writer that
@@ -3012,7 +2956,7 @@ def test_the_stored_solver_json_keeps_the_section_10_key_order(
 def test_the_hdf5_reader_reconstructs_the_mmode_arm_and_never_relabels_it(
     tmp_path: Path,
 ) -> None:
-    """Section 10: "a reader that silently labels it ``rime`` fails acceptance"."""
+    """a reader that silently labels it ``rime`` fails acceptance."""
     from radiosim.core.result import (
         MMODE_SOLVER_SNAPSHOT_KEYS,
         MModeSolverResultProvenance,
@@ -3035,7 +2979,7 @@ def test_the_hdf5_reader_reconstructs_the_mmode_arm_and_never_relabels_it(
 def test_the_mmode_scientific_and_provenance_fingerprints_survive_hdf5(
     tmp_path: Path,
 ) -> None:
-    """Section 12.2's ninth family: the round trip keeps fingerprint metadata.
+    """The round trip keeps fingerprint metadata.
 
     The root digest attributes are the schema's inspectable fixed-width UTF-8
     text, so ``h5py`` hands them back as ``bytes``; the accepted reader idiom is
@@ -3064,15 +3008,8 @@ def test_the_mmode_scientific_and_provenance_fingerprints_survive_hdf5(
     assert decoded_provenance == result.provenance_sha256
 
 
-# Correction #24: the six newly discovered post-source hostile-reader nodes.
+# Hostile-reader cases for the tangent polarization frame literals.
 _POST_SOURCE_HDF5_EARLY_PATTERN = r"^HDF5 solver_json is invalid$"
-_POST_SOURCE_HDF5_RED_PATTERN = (
-    r"HDF5 result failed canonical model or fingerprint validation"
-)
-_POST_SOURCE_HDF5_CONTROL = (
-    "tests/unit/test_io/test_hdf5_result.py::"
-    "test_the_hdf5_reader_reconstructs_the_mmode_arm_and_never_relabels_it"
-)
 
 _POST_SOURCE_TANGENT_FRAME_MUTATIONS: tuple[tuple[str, str], ...] = (
     ("schema_version", "radiosim.sky-tangent-polarization.v0"),
@@ -3092,36 +3029,6 @@ def _post_source_tangent_frame(field: str, hostile_value: str) -> dict[str, str]
     return frame
 
 
-def _post_source_hdf5_case(field: str, hostile_value: str) -> dict[str, object]:
-    function = "test_a_hostile_tangent_frame_literal_is_rejected_before_science_payload"
-    frame = _post_source_tangent_frame(field, hostile_value)
-    return {
-        "case_id": f"m3.post-source.hdf5.tangent-frame.{field}",
-        "requirement_id": f"sci004.section-5.1.hdf5-authenticates-{field}",
-        "test_nodeid": (f"tests/unit/test_io/test_hdf5_result.py::{function}[{field}]"),
-        "expected_failure_kind": "assertion",
-        "expected_failure_pattern": _POST_SOURCE_HDF5_RED_PATTERN,
-        "fixture_defect_excluded_by": _POST_SOURCE_HDF5_CONTROL,
-        "fixture_bytes": json.dumps(
-            frame,
-            sort_keys=True,
-            separators=(",", ":"),
-            ensure_ascii=True,
-        ).encode("utf-8"),
-    }
-
-
-SCI004_PHASE3_POST_SOURCE_RED_CASES: tuple[dict[str, object], ...] = tuple(
-    _post_source_hdf5_case(field, hostile_value)
-    for field, hostile_value in _POST_SOURCE_TANGENT_FRAME_MUTATIONS
-)
-
-SCI004_PHASE3_POST_SOURCE_RED_GREEN_CONTROLS: tuple[str, ...] = (
-    *(str(case["test_nodeid"]) for case in SCI004_PHASE3_RED_CASES),
-    _PHASE3_HDF5_GREEN_CONTROL,
-)
-
-
 @pytest.mark.parametrize(
     ("field", "hostile_value"),
     _POST_SOURCE_TANGENT_FRAME_MUTATIONS,
@@ -3133,7 +3040,7 @@ def test_a_hostile_tangent_frame_literal_is_rejected_before_science_payload(
     field: str,
     hostile_value: str,
 ) -> None:
-    """Section 5.1: authenticate every frame literal before reading science."""
+    """Authenticate every frame literal before reading science."""
     result = _build_phase3_hdf5_result(tmp_path)
     target = tmp_path / f"hostile-tangent-frame-{field}.h5"
     write_result_hdf5(result, target)

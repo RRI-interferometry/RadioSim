@@ -1,4 +1,4 @@
-"""Private strict standalone BeamFITS loading for Tier 3D."""
+"""Private strict standalone BeamFITS loading."""
 
 from __future__ import annotations
 
@@ -61,7 +61,7 @@ _AZIMUTH_CLOSURE_TOLERANCE_RAD = 1e-10
 _HORIZON_COVERAGE_TOLERANCE_RAD = 1e-10
 _STAT_FIELDS = ("st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns")
 
-#: SCI-005 Stage-3 convention literals (Sections 5.2.1 and 8.1).  The
+#: Full-efield convention literals.  The
 #: basis-vector literal names the conversion from the native ``az_za``
 #: components into the chain's own mixed-sign spherical tangent pair, whose
 #: frozen definition is the constant ``M`` of :func:`_chain_conversion`; the
@@ -71,15 +71,15 @@ _BASIS_VECTOR_CONVENTION = "uvbeam_theta_phi_chain_tangent_v1"
 _FACTORIZATION_CONVENTION = "receptor_conjugated_native_efield_v1"
 _ZENITH_LIMIT_CONVENTION = "north_east_tangent_limit_v1"
 
-#: Corrected Section 5.2.1's frozen wrap-continuity margin factor: the seam
+#: The frozen wrap-continuity margin factor: the seam
 #: second difference is compared against eight times the interior maximum.
 _WRAP_SECOND_DIFFERENCE_FACTOR = 8.0
 
-#: Section 5.1.1 item 5's two accepted ordered native feed pairs.
+#: The two accepted ordered native feed pairs.
 _ACCEPTED_FEED_PAIRS = (("x", "y"), ("r", "l"))
 
 #: pyuvdata 3.2.1's nine mount literals; only ``fixed`` declares that the
-#: stored ``az_za`` pattern is intrinsic to the antenna beam frame (item 8).
+#: stored ``az_za`` pattern is intrinsic to the antenna beam frame.
 _ACCEPTED_MOUNT_TYPE = "fixed"
 
 
@@ -92,7 +92,7 @@ class _Snapshot:
 
 @dataclass(frozen=True, slots=True)
 class _ValidatedEfieldFacts:
-    """The Stage-3 facts Section 5.2.1 retains beside the shared ones."""
+    """The full-efield facts retained beside the shared ones."""
 
     feed_array: tuple[str, str]
     feed_angle_rad: tuple[float, float]
@@ -129,8 +129,7 @@ class _LoadedFITSHandler:
 def _accepted_subset_version(definition: ResolvedFITSBeamDefinition) -> str:
     """Return the internal accepted-subset version literal for one definition.
 
-    ``docs/development/sci005_beam_physics_plan.md`` Section 5.1.1: it is
-    exactly ``tier3-scalar-v1`` for ``peak`` and exactly
+    It is exactly ``tier3-scalar-v1`` for ``peak`` and exactly
     ``sci005-stage3-full-efield-v1`` for ``uvbeam_peak_common_v1``, and it
     enters the handler pre-load key and the handler scientific fingerprint
     exactly where the scalar literal does today.
@@ -292,7 +291,7 @@ def _regular_step(
         atol=_GRID_TOLERANCE_RAD,
     ):
         raise UnsupportedBeamCoordinateError(
-            f"BeamFITS {path}: {name} spacing is irregular; Tier 3 accepts only a "
+            f"BeamFITS {path}: {name} spacing is irregular; RadioSim accepts only a "
             "regular az/ZA grid."
         )
     return owned, step
@@ -455,7 +454,7 @@ def _classify_dependency_check_failure(beam: Any, path: Path) -> None:
                     f"BeamFITS {path}: {name} contains NaN or Inf; regenerate "
                     "finite BeamFITS science and metadata."
                 )
-    # Section 5.2.1's one sanctioned classifier extension: pyuvdata's own
+    # The one sanctioned classifier extension: pyuvdata's own
     # ``check()`` refuses a complex ``basis_vector_array`` with an untyped
     # ``ValueError`` reading "UVParameter _basis_vector_array is not the
     # appropriate type", which would otherwise surface as ``BeamFileReadError``
@@ -489,7 +488,7 @@ def _classify_dependency_check_failure(beam: Any, path: Path) -> None:
 
 
 def _run_dependency_check(beam: Any, path: Path) -> None:
-    """Run Section 5.1.1 item 1's pinned dependency structure check."""
+    """Run the pinned dependency structure check."""
     try:
         check = _require_attr(beam, "check", path)
         check_result = check(check_extra=True, run_check_acceptability=True)
@@ -515,23 +514,23 @@ def _validate_beam_family(beam: Any, path: Path) -> None:
         cause = TypeError("beam_type must be an exact dependency string")
         raise UnsupportedBeamTypeError(
             f"BeamFITS {path}: beam_type has unsupported container type "
-            f"{type(beam_type).__name__!r}; Tier 3 requires exact 'efield'."
+            f"{type(beam_type).__name__!r}; RadioSim requires exact 'efield'."
         ) from cause
     if type(antenna_type) is not str:
         cause = TypeError("antenna_type must be an exact dependency string")
         raise UnsupportedBeamTypeError(
             f"BeamFITS {path}: antenna_type has unsupported container type "
-            f"{type(antenna_type).__name__!r}; Tier 3 requires exact 'simple'."
+            f"{type(antenna_type).__name__!r}; RadioSim requires exact 'simple'."
         ) from cause
     if beam_type != "efield":
         raise UnsupportedBeamTypeError(
-            f"BeamFITS {path}: beam_type={beam_type!r} is unsupported; Tier 3 "
+            f"BeamFITS {path}: beam_type={beam_type!r} is unsupported; RadioSim "
             "requires beam_type='efield', antenna_type='simple', scalar X/Y "
             "identity-basis response."
         )
     if antenna_type != "simple":
         raise UnsupportedBeamTypeError(
-            f"BeamFITS {path}: antenna_type={antenna_type!r} is unsupported; Tier 3 "
+            f"BeamFITS {path}: antenna_type={antenna_type!r} is unsupported; RadioSim "
             "requires antenna_type='simple' without phased-array coupling."
         )
 
@@ -540,12 +539,12 @@ def _validate_beam_family(beam: Any, path: Path) -> None:
         cause = TypeError("pixel_coordinate_system must be an exact dependency string")
         raise UnsupportedBeamCoordinateError(
             f"BeamFITS {path}: pixel_coordinate_system has unsupported container "
-            f"type {type(coordinate_system).__name__!r}; Tier 3 requires 'az_za'."
+            f"type {type(coordinate_system).__name__!r}; RadioSim requires 'az_za'."
         ) from cause
     if coordinate_system != "az_za":
         raise UnsupportedBeamCoordinateError(
             f"BeamFITS {path}: pixel_coordinate_system={coordinate_system!r} is "
-            "unsupported; Tier 3 requires a regular full-horizon 'az_za' grid."
+            "unsupported; RadioSim requires a regular full-horizon 'az_za' grid."
         )
 
 
@@ -622,7 +621,7 @@ def _validate_beam(beam: Any, path: Path) -> _ValidatedBeam:
         ) from exc
     if feeds != ("x", "y"):
         raise UnsupportedBeamFeedError(
-            f"BeamFITS {path}: feed_array={feeds!r} is unsupported; Tier 3 requires "
+            f"BeamFITS {path}: feed_array={feeds!r} is unsupported; RadioSim requires "
             "exact ordered feeds ('x', 'y')."
         )
     try:
@@ -639,7 +638,7 @@ def _validate_beam(beam: Any, path: Path) -> _ValidatedBeam:
         ) from exc
     if not feed_angle_finite:
         raise UnsupportedBeamFeedError(
-            f"BeamFITS {path}: feed_angle={feed_angle!r} is unsupported; Tier 3 "
+            f"BeamFITS {path}: feed_angle={feed_angle!r} is unsupported; RadioSim "
             "requires finite angles (pi/2, 0) radians."
         )
     x_orientation = _require_attr(beam, "x_orientation", path)
@@ -648,12 +647,12 @@ def _validate_beam(beam: Any, path: Path) -> _ValidatedBeam:
         cause = TypeError("x_orientation must be an exact dependency string")
         raise UnsupportedBeamFeedError(
             f"BeamFITS {path}: x_orientation has unsupported container type "
-            f"{type(x_orientation).__name__!r}; Tier 3 requires exact 'east'."
+            f"{type(x_orientation).__name__!r}; RadioSim requires exact 'east'."
         ) from cause
     if x_orientation != "east":
         raise UnsupportedBeamFeedError(
             f"BeamFITS {path}: x_orientation={x_orientation!r} is unsupported; "
-            "Tier 3 requires x_orientation='east'."
+            "RadioSim requires x_orientation='east'."
         )
     if not np.allclose(
         feed_angle,
@@ -663,17 +662,17 @@ def _validate_beam(beam: Any, path: Path) -> _ValidatedBeam:
     ):
         raise UnsupportedBeamFeedError(
             f"BeamFITS {path}: feed_angle={tuple(feed_angle)!r} is unsupported; "
-            "Tier 3 requires (pi/2, 0) radians within 1e-12."
+            "RadioSim requires (pi/2, 0) radians within 1e-12."
         )
     if type(mount_type) is not str:
         cause = TypeError("mount_type must be an exact dependency string")
         raise UnsupportedBeamFeedError(
             f"BeamFITS {path}: mount_type has unsupported container type "
-            f"{type(mount_type).__name__!r}; Tier 3 requires exact 'fixed'."
+            f"{type(mount_type).__name__!r}; RadioSim requires exact 'fixed'."
         ) from cause
     if mount_type != "fixed":
         raise UnsupportedBeamFeedError(
-            f"BeamFITS {path}: mount_type={mount_type!r} is unsupported; Tier 3 "
+            f"BeamFITS {path}: mount_type={mount_type!r} is unsupported; RadioSim "
             "requires mount_type='fixed'."
         )
 
@@ -683,7 +682,7 @@ def _validate_beam(beam: Any, path: Path) -> _ValidatedBeam:
         cause = TypeError("vector dimensions must be exact dependency integers")
         raise UnsupportedBeamBasisError(
             f"BeamFITS {path}: vector dimensions have unsupported container types; "
-            "Tier 3 requires exact integers Naxes_vec=2 and Ncomponents_vec=2."
+            "RadioSim requires exact integers Naxes_vec=2 and Ncomponents_vec=2."
         ) from cause
     try:
         basis = np.asarray(_require_attr(beam, "basis_vector_array", path))
@@ -697,7 +696,7 @@ def _validate_beam(beam: Any, path: Path) -> _ValidatedBeam:
     if naxes != 2 or ncomponents != 2:
         raise UnsupportedBeamBasisError(
             f"BeamFITS {path}: Naxes_vec={naxes!r}, "
-            f"Ncomponents_vec={ncomponents!r} is unsupported; Tier 3 requires 2x2 "
+            f"Ncomponents_vec={ncomponents!r} is unsupported; RadioSim requires 2x2 "
             "identity-basis E-field vectors."
         )
     if not basis_finite:
@@ -723,7 +722,7 @@ def _validate_beam(beam: Any, path: Path) -> _ValidatedBeam:
     if not np.allclose(basis, identity, rtol=0.0, atol=_BASIS_TOLERANCE):
         raise UnsupportedBeamBasisError(
             f"BeamFITS {path}: basis_vector_array is not identity within 1e-12; "
-            "Tier 3 defers basis transforms to Tier 5."
+            "basis transforms are applied by the receptor configuration, not the beam file."
         )
 
     normalization = _require_attr(beam, "data_normalization", path)
@@ -731,7 +730,7 @@ def _validate_beam(beam: Any, path: Path) -> _ValidatedBeam:
         cause = TypeError("data_normalization must be an exact dependency string")
         raise BeamNormalizationError(
             f"BeamFITS {path}: data_normalization has unsupported container type "
-            f"{type(normalization).__name__!r}; Tier 3 requires exact 'peak'."
+            f"{type(normalization).__name__!r}; RadioSim requires exact 'peak'."
         ) from cause
     if normalization != "peak":
         raise BeamNormalizationError(
@@ -784,11 +783,11 @@ def _validate_beam(beam: Any, path: Path) -> _ValidatedBeam:
     ):
         raise UnsupportedBeamBasisError(
             f"BeamFITS {path}: native Jones response contains cross-polar terms; "
-            "Tier 3 accepts only scalar e I2 response."
+            "RadioSim accepts only scalar e I2 response."
         )
     if np.any(np.abs(jones[..., 0, 0] - jones[..., 1, 1]) > bound):
         raise UnsupportedBeamBasisError(
-            f"BeamFITS {path}: native X/Y diagonal responses differ; Tier 3 "
+            f"BeamFITS {path}: native X/Y diagonal responses differ; RadioSim "
             "accepts only scalar e I2 response."
         )
 
@@ -818,8 +817,8 @@ def _validate_beam(beam: Any, path: Path) -> _ValidatedBeam:
         atol=normalization_atol,
     ):
         raise BeamNormalizationError(
-            f"BeamFITS {path}: peak beam has non-unit bandpass_array; Tier 3 E-Jones "
-            "requires unit bandpass and defers spectral bandpass to Tier 7."
+            f"BeamFITS {path}: peak beam has non-unit bandpass_array; RadioSim E-Jones "
+            "requires unit bandpass; spectral bandpass belongs to the ``B`` Jones term."
         )
 
     visible = zenith_angle <= np.pi / 2.0 + _HORIZON_COVERAGE_TOLERANCE_RAD
@@ -878,8 +877,7 @@ def _derive_x_orientation(
 ) -> str | None:
     """Return pyuvdata 3.2.1's ``get_x_orientation_from_feeds`` verdict exactly.
 
-    Section 5.1.1 item 7 requires the *exact* verdict implied by one feed pair
-    and its angles, so the dependency's own helper is called with its default
+    The *exact* verdict implied by one feed pair and its angles is required, so the dependency's own helper is called with its default
     exact tolerances rather than with a UVParameter's ``isclose`` window.  It is
     consistency metadata and is never applied as a second rotation. ``None`` is
     a legal, common result: it is what the function returns for a rotated linear
@@ -1032,7 +1030,7 @@ def _validate_converted_continuity(
     scalar_atol: float,
     scalar_rtol: float,
 ) -> None:
-    """Run corrected Section 5.2.1's two frozen file-grid continuity predicates.
+    """Run corrected the two frozen file-grid continuity predicates.
 
     Both are evaluated on the converted matrices at every intrinsic frequency,
     before any frequency interpolation, and neither touches the accepted scalar
@@ -1109,10 +1107,10 @@ def _validate_efield_beam(
     *,
     receptors: tuple[_EfieldReceptorExpectation, ...],
 ) -> _ValidatedBeam:
-    """Validate one file against Section 5.1.1's ordered full-efield contract.
+    """Validate one file against the ordered full-efield contract.
 
     The thirteen items are evaluated in exactly the frozen order, so that the
-    first recorded rejection is deterministic, with Section 5.2.1's two
+    first recorded rejection is deterministic, with the two
     converted-grid continuity predicates between the data and normalization
     items.  Item 13 keeps its accepted site at the top of
     :func:`_load_fits_handler`, where its byte-frozen ``float128`` message is
@@ -1467,7 +1465,7 @@ def _scientific_fingerprint(
 ) -> str:
     """Return the handler's scientific fingerprint.
 
-    Section 5.2.1 extends the existing ``validated_metadata`` and ``contracts``
+    This extends the existing ``validated_metadata`` and ``contracts``
     blocks for the full-efield subset -- with the resolved feed pair, the
     derived orientation, the mount, the three convention literals, and the
     realized per-frequency common maxima -- and adds no new fingerprint path.
@@ -1570,8 +1568,8 @@ def _load_fits_handler(  # pyright: ignore[reportUnusedFunction]
     """Load one already-resolved FITS definition into a private evaluator.
 
     ``efield_receptors`` carries the resolved receptor of every antenna the
-    definition is assigned to, which Section 5.1.1 items 5 through 7 compare the
-    file's own feed labels and angles against.  It is read only when the
+    definition is assigned to, which the file's own feed labels and angles are
+    compared against.  It is read only when the
     definition selects the ``uvbeam_peak_common_v1`` accepted subset.
     """
     if type(definition) is not ResolvedFITSBeamDefinition:

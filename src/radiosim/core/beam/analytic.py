@@ -1,4 +1,4 @@
-"""Private canonical scalar analytic-beam evaluators for Tier 3E."""
+"""Private canonical scalar analytic-beam evaluators."""
 
 from __future__ import annotations
 
@@ -434,10 +434,10 @@ def _aperture_payload(
 ) -> dict[str, Any] | None:
     """Return the canonical aperture-physics payload, or ``None`` when absent.
 
-    Stage-1 aperture physics changes the *evaluator*, not a factor applied
+    Aperture physics changes the *evaluator*, not a factor applied
     around it, so it joins the preload key and the handler's scientific
     fingerprint.  An absent block contributes no key at all, which is what keeps
-    every pre-SCI-005 handler identity byte-identical.
+    every handler identity without aperture physics byte-identical.
     """
     if aperture_physics is None:
         return None
@@ -819,10 +819,9 @@ class _AnalyticScalarEvaluator:
         azimuth: np.ndarray,
         frequency_hz: float,
     ) -> np.ndarray:
-        """Evaluate the one Stage-1 normalized aperture transform.
+        """Evaluate the one normalized aperture transform.
 
-        ``docs/development/sci005_beam_physics_plan.md`` Section 3.1: the mask
-        and the deterministic surface phase live *inside* one integral whose
+        The mask and the deterministic surface phase live *inside* one integral whose
         normalization is the unmodified ideal aperture, so the response is
         complex, is not re-peak-normalized, and its boresight carries the
         blockage and aberration loss exactly once.  The horizon gate is
@@ -843,8 +842,7 @@ class _AnalyticScalarEvaluator:
             )
         if not np.all(np.isfinite(voltage)):
             raise NonFiniteBeamResponseError(
-                f"{self._identity}: Stage-1 aperture evaluation produced "
-                "non-finite values."
+                f"{self._identity}: aperture evaluation produced non-finite values."
             )
         result = np.zeros(
             (altitude.size, 2, 2),
@@ -878,7 +876,7 @@ def _stage1_profile(
     definition: ResolvedAnalyticBeamDefinition,
     science: _AnalyticScience,
 ) -> tuple[str, float]:
-    """Return Section 3.1's exact ``(profile kind, edge taper)`` for one model.
+    """Return the exact ``(profile kind, edge taper)`` for one model.
 
     The table deliberately keeps ``p = 10^(-T/20)`` its existing mixture-weight
     meaning rather than relabelling it as ``A(1)/A(0)``, which is what makes the
@@ -898,13 +896,13 @@ def _stage1_profile(
             derived = science.derived_edge_taper_db
             if derived is None or not math.isfinite(derived) or derived < 0.0:
                 raise BeamSamplingDerivationError(
-                    "Stage-1 aperture physics requires a finite non-negative "
+                    "Aperture physics requires a finite non-negative "
                     "derived edge taper; this illumination produced "
                     f"{derived!r}."
                 )
             return kind, float(derived)
     raise BeamSamplingDerivationError(
-        "Stage-1 aperture physics reached an excluded pupil profile; "
+        "Aperture physics reached an excluded pupil profile; "
         "configuration resolution should already have rejected it."
     )
 
@@ -917,7 +915,7 @@ def _diagnostic_aperture_specification(  # pyright: ignore[reportUnusedFunction]
 ) -> ApertureSpecification:
     """Resolve the pupil one antenna's Ruze power diagnostic integrates over.
 
-    The diagnostic needs the same Section 3.1 profile the coherent transform
+    The diagnostic needs the same profile the coherent transform
     uses, whether or not the antenna also authored an ``aperture_physics``
     block: an antenna with no block simply has the unobstructed, unaberrated
     pupil.

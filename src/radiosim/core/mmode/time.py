@@ -1,7 +1,6 @@
 r"""The canonical exact-turn ERA grid, its UTC/UT1 mapping, and the m transform.
 
-``docs/development/sci004_mmode_design.md`` Section 3.1 makes the m-mode time
-coordinate the continuously unwrapped number of Earth-rotation turns
+The m-mode time coordinate is the continuously unwrapped number of Earth-rotation turns
 
 .. math::
 
@@ -16,17 +15,17 @@ round-to-nearest-ties-to-even of ``exact(tau) * <exact rational>`` with no
 intermediate binary64 arithmetic.
 
 Two consequences are load-bearing.  Exact-turn equality, not rounded-radian
-subtraction, is the closure authority -- Section 3.1 states that there is
-*deliberately no* assertion ``horizon_hi_rad - horizon_lo_rad == tau``, and
-Section 14.2 makes a predicate requiring it a validation failure.  And there is
+subtraction, is the closure authority -- there is
+*deliberately no* assertion ``horizon_hi_rad - horizon_lo_rad == tau``, and a
+predicate requiring it would be a validation failure.  And there is
 no sample at ``u = 1``: that value exists only as the virtual closure point.
 
-This module also owns two things Section 12.1 names it for.  The first is the
+This module also owns two things.  The first is the
 correctly rounded unit-circle kernel the DFT, synthesis and exposure ``sinc``
 consume: each reduces its exact rational turn argument modulo one turn *before*
 any floating-point work, so none of them regenerates topology from ``k``, ``N``,
 radians or ``tau``.  The second is the certified rational-interval trigonometric
-kernel :func:`certified_two_pi_trig`, which the Section 12.1 frozen analytic
+kernel :func:`certified_two_pi_trig`, which the frozen analytic
 horizon oracle uses to prove root topology.  That kernel takes ``pi`` by an
 exact rational bracket, evaluates alternating Taylor series with a proved
 remainder over exact rational arguments, and rounds outward to binary64 only
@@ -82,7 +81,7 @@ __all__ = [
 ]
 
 # ---------------------------------------------------------------------------
-# Section 3.1 frozen constants.  Constants, never YAML fields; a tolerance is
+# Frozen constants.  Constants, never YAML fields; a tolerance is
 # never widened because a platform misses it.
 # ---------------------------------------------------------------------------
 
@@ -93,18 +92,18 @@ ERA_STEP_LIMIT_RAD: Final[float] = 2e-11
 #: Maximum UT1 -> UTC -> UT1 round-trip residual.
 UT1_UTC_ROUNDTRIP_LIMIT_SECONDS: Final[float] = 1e-6
 
-#: Section 3.1's locked offline Earth-orientation resource.  No network lookup
+#: The locked offline Earth-orientation resource.  No network lookup
 #: and no implicit Astropy table selection is permitted.
 IERS_PACKAGE: Final = "astropy_iers_data"
 IERS_RESOURCE: Final = "data/finals2000A.all"
 
-#: Section 3.1's ERA-rate literal, treated as its exact decimal rational inside
+#: The ERA-rate literal, treated as its exact decimal rational inside
 #: the two-part-JD implementation before final rounding.  ``tau`` therefore
 #: cancels analytically and is not an input to time ownership or cadence.
 ERA_RATE_TURNS_PER_UT1_DAY: Final[Fraction] = Fraction("1.00273781191135448")
 
 # ---------------------------------------------------------------------------
-# Certified rational-interval trigonometry (Section 12.1)
+# Certified rational-interval trigonometry
 # ---------------------------------------------------------------------------
 
 #: ``pi`` bracketed by two exact rationals.  The 50-digit decimal expansion of
@@ -120,7 +119,7 @@ _PI_HI: Final[Fraction] = _PI_LO + Fraction(1, 10**50)
 #: omitted term, ``t**(2n+1)/(2n+1)!``; on the reduced argument
 #: ``t <= pi/4 + eps`` and ``n = 10`` that is under ``2e-22`` -- six orders
 #: below one binary64 ulp near unity, and far tighter than the ``1e-13 rad``
-#: root width and ``2e-13`` residual Section 12.1 requires.
+#: root width and ``2e-13`` residual required.
 _TAYLOR_TERMS: Final[int] = 10
 
 
@@ -258,7 +257,7 @@ def certified_two_pi_trig(
 
     Notes
     -----
-    Section 12.1 requires the enclosure to be sound, not merely tight.  The
+    The enclosure must be sound, not merely tight.  The
     extrema of ``cos(2*pi*u)`` occur exactly at integer turns and integers plus
     a half turn, and those of ``sin(2*pi*u)`` at quarter and three-quarter
     turns; whether the closed arc contains one is an exact rational question,
@@ -348,7 +347,7 @@ def unit_circle_turn(turn: Fraction) -> complex:
 
 
 # ---------------------------------------------------------------------------
-# Section 3.1 exact turn construction
+# Exact turn construction
 # ---------------------------------------------------------------------------
 
 
@@ -370,7 +369,7 @@ class ExactTurnGrid:
 def exact_turn_grid(
     sidereal_samples: int, integration_fraction: float
 ) -> ExactTurnGrid:
-    """Build Section 3.1's exact rational turn grid.
+    """Build the exact rational turn grid.
 
     The already validated finite binary64 ``integration_fraction`` is decoded by
     its exact IEEE-754 integer ratio ``p_f / q_f``; the source decimal spelling
@@ -426,11 +425,11 @@ def _require_integration_fraction(value: object) -> float:
 def exposure_edges_resolve(sidereal_samples: int, integration_fraction: float) -> bool:
     """Return whether the derived binary64 exposure edges stay distinct.
 
-    Section 3.1 requires strictly increasing derived centres and
+    The derived centres must be strictly increasing with
     ``lower_rad[k] < alpha_rad[k] < upper_rad[k]``.  A fraction that is finite
     and inside ``(0, 1]`` can still collapse those edges once they are rounded,
     which is a domain failure of the *derived* grid rather than a schema failure
-    of the authored value; Section 8 gives it the ``mmode_exposure_resolution``
+    of the authored value; it has the ``mmode_exposure_resolution``
     code for exactly that reason.
     """
     grid = exact_turn_grid(sidereal_samples, integration_fraction)
@@ -448,7 +447,7 @@ def exposure_edges_resolve(sidereal_samples: int, integration_fraction: float) -
 
 
 # ---------------------------------------------------------------------------
-# Section 3.1 bundled offline IERS resolution
+# Bundled offline IERS resolution
 # ---------------------------------------------------------------------------
 
 
@@ -471,7 +470,7 @@ _INSTALLED: InstalledIers | None = None
 
 
 def installed_iers() -> InstalledIers:
-    """Resolve, hash and open exactly the Section 3.1 locked resource."""
+    """Resolve, hash and open exactly the locked resource."""
     global _INSTALLED
     if _INSTALLED is not None:
         return _INSTALLED
@@ -519,8 +518,8 @@ def installed_iers_context() -> Iterator[InstalledIers]:
 def full_sidereal_iers_covered(start_time: str) -> bool:
     """Return whether one full sidereal cycle stays inside the installed table.
 
-    Section 3.1 requires sample centres, exposure boundaries, horizon-split
-    oracle nodes and the anchor attitude all to lie inside the installed table's
+    Sample centres, exposure boundaries, horizon-split
+    oracle nodes and the anchor attitude must all lie inside the installed table's
     accepted range.  The cell-centred cycle ``H_N`` spans strictly less than one
     turn either side of the anchor, so probing the anchor and both one-day
     envelopes covers every retained node conservatively without mapping the
@@ -554,7 +553,7 @@ def utc_times_are_covered(times: Any) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Section 3.1 CanonicalEraGrid
+# CanonicalEraGrid
 # ---------------------------------------------------------------------------
 
 
@@ -562,7 +561,7 @@ def utc_times_are_covered(times: Any) -> bool:
 class CanonicalEraGrid:
     """The exact turn object, its derived binary64 view, and their identities.
 
-    Section 3.1 requires this same immutable object to be passed *by identity*
+    This same immutable object must be passed *by identity*
     to the time mapper, the operational isolator, the phase ledger, the harmonic
     window and both direct oracles.  Reconstructing a turn coordinate from
     ``k``, radians, a width or an adjacent edge inside any consumer is a
@@ -611,17 +610,17 @@ class CanonicalEraGrid:
 
     @property
     def era_center_limit_rad(self) -> float:
-        """Return Section 3.1's fixed centre-residual limit."""
+        """Return the fixed centre-residual limit."""
         return ERA_CENTER_LIMIT_RAD
 
     @property
     def era_step_limit_rad(self) -> float:
-        """Return Section 3.1's fixed step-residual limit."""
+        """Return the fixed step-residual limit."""
         return ERA_STEP_LIMIT_RAD
 
     @property
     def ut1_utc_roundtrip_limit_seconds(self) -> float:
-        """Return Section 3.1's fixed UT1/UTC round-trip limit."""
+        """Return the fixed UT1/UTC round-trip limit."""
         return UT1_UTC_ROUNDTRIP_LIMIT_SECONDS
 
     def center_turn(self, index: int) -> Fraction:
@@ -657,7 +656,7 @@ def build_canonical_era_grid(
     integration_fraction: float,
     start_time: str,
 ) -> CanonicalEraGrid:
-    """Build Section 3.1's canonical exact-turn ERA grid and its UTC mapping.
+    """Build the canonical exact-turn ERA grid and its UTC mapping.
 
     Parameters
     ----------
@@ -673,7 +672,7 @@ def build_canonical_era_grid(
     -------
     CanonicalEraGrid
         The retained exact turn object, its one-final-round radian view, the
-        UTC/UT1 mapping, and all eight Section 3.1 component digests.
+        UTC/UT1 mapping, and all eight component digests.
 
     Raises
     ------
@@ -984,7 +983,7 @@ def _alpha_view(exact: ExactTurnGrid) -> tuple[float, ...]:
 
 
 # ---------------------------------------------------------------------------
-# Section 6 normalized transform, synthesis and exposure window
+# Normalized transform, synthesis and exposure window
 # ---------------------------------------------------------------------------
 
 
@@ -1033,7 +1032,7 @@ def synthesize_time_series(
 
 
 def exposure_sinc_weights(grid: CanonicalEraGrid, *, mmax: int) -> dict[int, float]:
-    """Return Section 6's ``w_m = sinc(pi m Delta_u)`` from the exact width.
+    """Return the ``w_m = sinc(pi m Delta_u)`` from the exact width.
 
     ``w_0`` is exactly one.  The exposure top hat is a diagonal ``w_m`` factor,
     not a spectral taper: the centre-sample window stays the full rectangular
@@ -1054,7 +1053,7 @@ def exposure_sinc_weights(grid: CanonicalEraGrid, *, mmax: int) -> dict[int, flo
 
 
 def integration_time_identity(widths: np.ndarray) -> str:
-    """Return Section 3.1's exact integration-width array identity."""
+    """Return the exact integration-width array identity."""
     return array_digest(
         "radiosim.mmode-integration-time.v1",
         "integration_time",
@@ -1066,12 +1065,12 @@ def integration_time_identity(widths: np.ndarray) -> str:
 
 
 def utc_manifest(grid: CanonicalEraGrid) -> tuple[Mapping[str, Any], str]:
-    """Return Section 14.0's ``utc_manifest`` and its digest."""
+    """Return the ``utc_manifest`` and its digest."""
     return _time_manifest(grid, scale="utc")
 
 
 def ut1_manifest(grid: CanonicalEraGrid) -> tuple[Mapping[str, Any], str]:
-    """Return Section 14.0's ``ut1_manifest`` and its digest."""
+    """Return the ``ut1_manifest`` and its digest."""
     return _time_manifest(grid, scale="ut1")
 
 

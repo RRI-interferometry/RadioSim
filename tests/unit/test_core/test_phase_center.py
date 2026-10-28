@@ -1,4 +1,4 @@
-"""Contracts for the canonical Tier 4 phase center."""
+"""Contracts for the canonical phase center."""
 
 from __future__ import annotations
 

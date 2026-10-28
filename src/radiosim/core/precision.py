@@ -322,16 +322,13 @@ class JonesPrecision(_StrictFrozenPrecisionModel):
 
     Notes
     -----
-    The last seven fields are Tier 7D's, and they close defect ``D15``: this
-    class used to declare a precision for eight terms only, so ``C`` and ``H``
-    -- which are in *every* chain -- and every extended term had no precision of
-    their own and silently inherited whatever the caller happened to pass.  A
-    term with no declared precision is a term whose dtype is decided somewhere
-    else, which is how the ``np.complex128`` hard-codes of ``D8``/``D9`` stayed
-    invisible for so long.
+    Every term, including ``C`` and ``H`` -- which are in *every* chain -- declares
+    its own precision, so none silently inherits whatever the caller happened to
+    pass.  A term with no declared precision is a term whose dtype is decided
+    somewhere else, which is how hard-coded ``np.complex128`` stays invisible.
 
-    Declaring a precision is not the same as dispatching on it.  Tier 7B's
-    accepted contract composes the whole chain in the *accumulation* dtype,
+    Declaring a precision is not the same as dispatching on it.  The
+    contract composes the whole chain in the *accumulation* dtype,
     because a product of factors carrying different precisions has to choose one
     at every matrix multiply anyway.  These fields are resolved into
     :class:`~radiosim.core.jones_terms.ResolvedJonesDtypes` and recorded, so that

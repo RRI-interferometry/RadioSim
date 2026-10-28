@@ -116,15 +116,15 @@ class TestRegistryMetadata:
         assert svc_map["racs"] == ("casda",)
         assert svc_map["diffuse_sky"] == ("pygdsm_data",)
         assert svc_map["pysm3"] == ("pysm3_data",)
-        # A composite recipe declares every service it can reach (SKY-002).
+        # A composite recipe declares every service it can reach.
         assert svc_map["realistic_foreground"] == ("pygdsm_data", "vizier")
         assert "bbs" not in svc_map
         assert "fits_image" not in svc_map
 
     def test_every_network_implicated_loader_declares_a_service(self):
-        """``SKY-002``'s generalization: no loader reaches the network silently.
+        """No loader reaches the network silently.
 
-        The defect Tier 8D closed was not that one declaration was wrong; it
+        The defect this guards against was not that one declaration was wrong; it
         was that a *composite* loader had no way to say what it reached, so the
         pre-flight lied about a shipped configuration. This scan is what stops
         the next one repeating it. A loader is network-implicated when the

@@ -1,4 +1,4 @@
-"""Strict, frozen input models for Tier 3 beam configuration.
+"""Strict, frozen input models for beam configuration.
 
 This module owns only user-authored beam shape.  It performs no path
 resolution, file access, assignment resolution, dependency import, or runtime
@@ -36,11 +36,10 @@ _StrictNonNegativeFiniteFloat = Annotated[
 def _reject_bool_and_int(value: Any) -> Any:
     """Reject ``bool`` and ``int`` where an exact finite float is required.
 
-    ``docs/development/sci005_beam_physics_plan.md`` Section 3.5 records the
-    mechanic: Section 2's rule that "integers are not silently accepted as
-    strict floats" is *not* delivered by strict Pydantic floats, which accept a
-    Python ``int`` as a lossless widening.  Bools are already rejected by strict
-    float validation; rejecting both here, uniformly, keeps every Stage-1 float
+    Integers are not silently accepted as strict floats, but strict Pydantic
+    floats do *not* deliver that: they accept a Python ``int`` as a lossless
+    widening.  Bools are already rejected by strict float validation;
+    rejecting both here, uniformly, keeps every aperture-physics float
     field reporting Pydantic's own ``float_type`` issue code.
     """
     if isinstance(value, (bool, int)):
@@ -258,9 +257,8 @@ AnalyticBeamModelConfig = Annotated[
 class FITSBeamSourceConfig(_BeamInputModel):
     """One unresolved local BeamFITS source and fixed load options.
 
-    ``docs/development/sci005_beam_physics_plan.md`` Section 5.1.1 selects the
-    Stage-3 full-efield accepted subset with exactly one authored literal on
-    this block.  ``uvbeam_peak_common_v1`` names an accepted *subset* of the
+    The full-efield accepted subset is selected with exactly one authored
+    literal on this block.  ``uvbeam_peak_common_v1`` names an accepted *subset* of the
     committed bytes, not a normalizing operation: RadioSim renormalizes nothing
     under either literal, and the two are different accepted interpretations of
     the same ``beam_type == "efield"`` file rather than a strict widening of one
@@ -396,8 +394,7 @@ class BeamPointingConfig(_BeamInputModel):
 class RuzeErrorBeamDiagnosticConfig(_BeamInputModel):
     """One authored ``error_beam_diagnostic`` declaration.
 
-    ``docs/development/sci005_beam_physics_plan.md`` Section 3.4: the literal
-    ``gaussian_covariance_power`` names a real, zero-mean, jointly Gaussian,
+    The literal ``gaussian_covariance_power`` names a real, zero-mean, jointly Gaussian,
     second-order stationary aperture-equivalent surface-error field with
     ``rho_h(Delta) = exp[-(|Delta|/L)^2]``, so ``correlation_length_m`` is that
     field's one-over-e correlation length ``L``.  It declares an
@@ -454,10 +451,9 @@ class BeamSurfaceErrorConfig(_BeamInputModel):
 
 
 class SquintRecordConfig(_BeamInputModel):
-    """One complete authored native-feed squint record (Section 4.1).
+    """One complete authored native-feed squint record.
 
-    ``docs/development/sci005_beam_physics_plan.md`` Section 4.1: the nominal
-    pointing is the midpoint of the two native feeds, so
+    The nominal pointing is the midpoint of the two native feeds, so
     ``per_feed_offset_deg_at_reference`` is the displacement of **one** hand and
     the total feed-to-feed separation is twice it.  The mechanical position
     angle describes the physical off-axis feed location, measured North through
@@ -479,7 +475,7 @@ class SquintRecordConfig(_BeamInputModel):
 class AntennaSquintConfig(_BeamInputModel):
     """One authored per-antenna squint record.
 
-    Section 4.1.1: a per-antenna record carries exactly ``antenna`` plus one
+    A per-antenna record carries exactly ``antenna`` plus one
     complete squint record's five fields.  There is no suppression form in v1 --
     an array in which some antennas must not squint is authored with no
     ``default`` and one record per squinting antenna.
@@ -503,7 +499,7 @@ class AntennaSquintConfig(_BeamInputModel):
 
 
 class BeamSquintConfig(_BeamInputModel):
-    """The optional ``beams.squint`` block (Section 4.1.1).
+    """The optional ``beams.squint`` block.
 
     Exactly two fields.  A block carrying neither a ``default`` nor any
     ``per_antenna`` record is an exact identity and is rejected as a
@@ -519,7 +515,7 @@ class BeamSquintConfig(_BeamInputModel):
 class SupportLegConfig(_BeamInputModel):
     """One authored support leg.
 
-    Section 3.2: a leg is the closed radial strip of physical width ``width_m``
+    A leg is the closed radial strip of physical width ``width_m``
     running from the edge of the central shadow to the ideal pupil edge, centred
     on its mechanical position angle measured North through East.  It is one
     *outward half-strip*, so a structure on both sides of the dish is authored
@@ -531,14 +527,14 @@ class SupportLegConfig(_BeamInputModel):
 
 
 class ApertureBlockageConfig(_BeamInputModel):
-    """The authored ``beams.aperture_physics.blockage`` child (Section 3.2)."""
+    """The authored ``beams.aperture_physics.blockage`` child."""
 
     central_diameter_ratio: _Stage1Float
     support_legs: tuple[SupportLegConfig, ...] = ()
 
 
 class ZernikeModeConfig(_BeamInputModel):
-    """One authored real unit-RMS disk Zernike mode (Section 3.3).
+    """One authored real unit-RMS disk Zernike mode.
 
     Exactly three keys.  ``n`` and ``m`` are exact Python integers, never
     booleans and never a Noll or OSA single index, and the coefficient is signed
@@ -562,7 +558,7 @@ class ZernikeSurfaceConfig(_BeamInputModel):
 class AperturePhysicsConfig(_BeamInputModel):
     """The authored array-wide ``beams.aperture_physics`` block.
 
-    Section 3.1 fixes the normalization literal: ``N_0`` is always the
+    The normalization literal is fixed: ``N_0`` is always the
     unmodified ideal-aperture integral, it is not recomputed after masking, and
     the modified beam is never re-peak-normalized, so blockage and aberration
     loss occur exactly once in ``E``.

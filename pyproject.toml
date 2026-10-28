@@ -59,19 +59,19 @@ dependencies = [
 [project.optional-dependencies]
 # The JAX backend. One extra, named for the library it installs rather than
 # for a device: the `gpu`, `gpu-cuda`, `gpu-rocm` and `tpu` extras were removed
-# in Tier 8E because installing them delivered a package that has never
+# because installing them delivered a package that has never
 # executed on an accelerator. RadioSim's only compiled kernel is a
 # per-(time, frequency) contraction inside host-side Python loops, every
-# measured JAX run is slower than NumPy (records: output/benchmarks/reference/),
-# and no GPU or TPU run has ever been measured. A device-named extra returns
-# when PERF-001 closes with measurements behind it; a user who supplies their
+# measured JAX-CPU run is slower than NumPy, and no GPU or TPU run has been
+# measured. A device-named extra can return once accelerator measurements exist;
+# a user who supplies their
 # own accelerator hardware installs the vendor JAX wheel directly.
 jax = [
     "jax>=0.4.20",
     "jaxlib>=0.4.20",
 ]
 
-# NumPy/Dask backend (renamed from `numba` in Tier 6H: that backend never
+# NumPy/Dask backend (renamed from `numba`: that backend never
 # compiled a kernel, so the extra no longer pulls Numba in its name)
 dask = [
     "dask[complete]>=2024.1.0",
@@ -135,7 +135,7 @@ python_functions = ["test_*"]
 # `testpaths = ["tests"]` it never reached `src/`, so it collected zero doctest
 # items while implying that the 299 `>>>` lines in `src/radiosim` were covered.
 # Docstring doctests are now a separate, really-executed invocation: the
-# `doctest` pixi task (Tier8ReleasePlan.md Section 9 item 3).
+# `doctest` pixi task.
 addopts = [
     "-v",
     "--tb=short",

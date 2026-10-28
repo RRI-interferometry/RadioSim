@@ -139,8 +139,7 @@ class SkyLoaderRegistry:
         Only loaders that declare at least one service appear.  The value is a
         tuple because a composite recipe reaches more than one service:
         ``realistic_foreground`` dispatches to a diffuse model and a VizieR
-        catalog, so it declares both (``Tier8ReleasePlan.md`` Section 13,
-        ``SKY-002``).
+        catalog, so it declares both.
         """
         result: dict[str, tuple[str, ...]] = {}
         for definition in self.definitions():

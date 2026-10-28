@@ -1,4 +1,4 @@
-"""Contract tests for immutable source-resolved Tier 3B beam models."""
+"""Contract tests for immutable source-resolved beam models."""
 
 from __future__ import annotations
 
@@ -39,11 +39,10 @@ def test_resolved_types_are_exported_only_from_core_boundaries():
     core = importlib.import_module("radiosim.core")
     root = importlib.import_module("radiosim")
 
-    # SCI-005 Stage-1 added its resolved aperture types and the Zernike bound to
-    # the beam boundary only.  ``src/radiosim/core/__init__.py`` is not on the
-    # Stage-1 writable list, and a top-level re-export is a convenience rather
+    # The resolved aperture types and the Zernike bound are exported at the
+    # beam boundary only.  A top-level re-export is a convenience rather
     # than an obligation, so these names stop at ``radiosim.core.beam`` exactly
-    # as the Tier 3D handler/provenance types below do.
+    # as the handler/provenance types below do.
     beam_only = {
         "ZERNIKE_MAX_RADIAL_ORDER",
         "ResolvedApertureBlockage",

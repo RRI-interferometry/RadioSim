@@ -1,4 +1,4 @@
-"""Tier 4C integration contracts for canonical simulation results."""
+"""Integration contracts for canonical simulation results."""
 
 from __future__ import annotations
 
@@ -428,7 +428,7 @@ def test_solver_api_has_only_the_canonical_time_grid_contract():
 
 
 # ---------------------------------------------------------------------------
-# Tier 5E: honest correlation coordinates end to end
+# Honest correlation coordinates end to end
 # ---------------------------------------------------------------------------
 
 

@@ -8,9 +8,9 @@ signal chain::
 It is the frequency-dependent counterpart of ``G``: the same diagonal matrix,
 with structure across the band rather than across time, and like ``G`` it sits
 correlator-side of ``C`` and is therefore indexed by feed 0/1 in the antenna's
-own receptor basis (``Tier7JonesSciencePlan.md`` Sections 20.0 and 20.2).
+own receptor basis.
 
-Tier 7D implements it with two models, which are the two former subclasses:
+It has two models, which are the two former subclasses:
 
 ``polynomial``
     ``b(nu) = sum_k c_k x^k``, ``x = (nu - nu_ref) / nu_scale``, with ``nu_ref``
@@ -23,7 +23,7 @@ Tier 7D implements it with two models, which are the two former subclasses:
     **rejected** at resolution (R11), never extrapolated: a bandpass continued
     past its own measurement is a fabricated number.
 
-The two kinds replace the two former subclasses one for one (Section 20.2), as
+The two kinds replace the two former subclasses one for one, as
 model *variants* rather than as types: a bandpass written as a polynomial and a
 bandpass written as a table are the same term evaluated differently, and making
 them one class with one ``kind`` is what lets the chain, the provenance record
@@ -31,7 +31,7 @@ and the invariant sweep treat them identically.
 
 There is no RFI-flagging variant: flagging is a data-quality product, not a
 voltage-domain Jones factor, and RadioSim's result contract has no flag array
-for it to write (Section 9.1).
+for it to write.
 
 Why the values are precomputed
 ------------------------------
@@ -48,7 +48,7 @@ Relation to ``G``
 A real, frequency-flat bandpass is exactly a ``G`` amplitude error; the two are
 different terms because one is *defined* to carry frequency structure and the
 other is not.  The equivalence is pinned as a cross-term consistency check
-rather than used to collapse the two (Section 20.2).
+rather than used to collapse the two.
 
 References
 ----------
@@ -173,7 +173,7 @@ class TabulatedBandpassResponse(BandpassResponse):
                 "increasing"
             )
         # Real and imaginary parts are splined separately, which is the
-        # convention Section 20.2 names: a complex spline through the modulus
+        # convention used here: a complex spline through the modulus
         # and phase would wrap, and a spline through the complex value is not
         # what any calibration table means.
         object.__setattr__(
@@ -207,7 +207,7 @@ class TabulatedBandpassResponse(BandpassResponse):
 
 
 class BandpassJones(JonesTerm):
-    """Frequency-dependent bandpass ``B`` (Section 20.2).
+    """Frequency-dependent bandpass ``B``.
 
     Constructed only by
     :func:`~radiosim.core.jones_terms.resolve_jones_terms`, from a validated
@@ -268,7 +268,7 @@ class BandpassJones(JonesTerm):
 
     @property
     def term_status(self) -> str:
-        """``"implemented"``: ``B`` carries the exact Section 20.2 mathematics."""
+        """``"implemented"``: ``B`` carries the exact mathematics."""
         return "implemented"
 
     @property
@@ -354,7 +354,7 @@ class BandpassJones(JonesTerm):
 
         Direction- and time-independent, so ``directions``, ``time_mjd`` and
         ``time_idx`` are accepted and ignored, and the return is the mandated
-        ``(1, 2, 2)`` broadcast form (invariant I3).  The lookup is keyed on
+        ``(1, 2, 2)`` broadcast form.  The lookup is keyed on
         ``frequency_hz``, the physical value, rather than on ``freq_idx``: a term
         that trusted the index would silently return the wrong channel if it were
         ever evaluated against a different grid.

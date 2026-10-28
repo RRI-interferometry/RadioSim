@@ -308,7 +308,7 @@ class TestClearCache:
 
 
 # ---------------------------------------------------------------------------
-# set_offline_policy (Tier 6C, plan Section 16.1)
+# set_offline_policy
 # ---------------------------------------------------------------------------
 
 
@@ -332,12 +332,12 @@ class TestOfflinePolicy:
 
 
 # ---------------------------------------------------------------------------
-# SKY-002: the shipped recipe configuration, and what the pre-flight says about it
+# The shipped recipe configuration, and what the pre-flight says about it
 # ---------------------------------------------------------------------------
 
 
 class TestShippedRecipeConfigurationServices:
-    """``SKY-002`` (``Tier8ReleasePlan.md`` Section 13), closed at Tier 8D.
+    """The shipped recipe configuration declares its network services.
 
     ``realistic_foreground`` reaches the network only through the loaders it
     dispatches to, and ``LoaderDefinition`` could previously declare exactly one
@@ -389,9 +389,9 @@ class TestShippedRecipeConfigurationServices:
     def test_the_preflight_names_both_services_and_the_offline_run_says_why(
         self, capsys, monkeypatch
     ):
-        """The user-visible half of ``SKY-002``, and the offline failure mode.
+        """The user-visible half of the service declaration, and the offline failure mode.
 
-        Before Tier 8D this printed ``Network: offline (forced) (no
+        This used to print ``Network: offline (forced) (no
         network-dependent models)`` and then attempted two downloads.
         """
         from radiosim.api.simulator import Simulator

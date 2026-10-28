@@ -14,9 +14,8 @@ through the matrix chain, which is why they descend from
 
 The two attachment points
 -------------------------
-``Tier7JonesSciencePlan.md`` Section 15.1.
-Both already exist in the compiled kernel's signature, which is why this is a
-small slice rather than a kernel redesign (invariant I16):
+Both already exist in the compiled kernel's signature, which is why this needs
+no kernel redesign:
 
 ===========  ==============  ===================================================
 Term         Factor shape    Where it attaches
@@ -32,7 +31,7 @@ than inferred: a solver has to dispatch on something, and inferring it from
 ``is_direction_dependent`` would turn a statement about physics into the wiring.
 :func:`evaluate_baseline_factors` is the one place either factor is computed, so
 that a baseline term cannot reach the point solver and silently not the diffuse
-one -- the same reason Section 14 gives for ``evaluate_antenna_jones``.
+one -- the same reason as for ``evaluate_antenna_jones``.
 
 References
 ----------
@@ -40,7 +39,7 @@ Bridle & Schwab (1999), in *Synthesis Imaging in Radio Astronomy II*, ASP Conf.
 Ser. 180, 371 -- the time and bandwidth smearing expressions ``Q`` implements.
 Thompson, Moran & Swenson (2017), 3rd ed., Sections 6.4 and 10.3-10.4 -- the
 smearing envelopes and the closure relations, which ``M`` breaks and every
-per-antenna term preserves (invariant I11).
+per-antenna term preserves.
 Smirnov (2011), A&A 527, A106, Sections 1.6 and 7 -- baseline-dependent errors
 as the residual that closure quantities cannot absorb.
 """
@@ -72,7 +71,7 @@ __all__ = [
 ]
 
 #: Earth's sidereal rotation rate, rad/s (IERS Conventions 2010, Table 1.1;
-#: ``omega_E`` in ``Tier7JonesSciencePlan.md`` Section 20.11).  The *sidereal*
+#: ``omega_E``).  The *sidereal*
 #: rate and not ``2 pi / 86400``: the sky, not the Sun, is what rotates through
 #: a fringe.
 EARTH_ROTATION_RAD_PER_S: float = 7.2921150e-5
@@ -128,8 +127,8 @@ class JonesBaselineTerm(ABC):
         The baseline-path counterpart of
         :attr:`~radiosim.core.jones.base.JonesTerm.term_status`, with the same
         contract and the same honest default; see that docstring for why the
-        default is ``"planned"``.  Both ``M`` and ``Q`` override it since
-        Tier 7H, and no term in this package declares ``"planned"`` any more.
+        default is ``"planned"``.  Both ``M`` and ``Q`` override it, and no term in this package declares
+        ``"planned"``.
         """
         return "planned"
 
@@ -151,8 +150,8 @@ class JonesBaselineTerm(ABC):
 
         The baseline-path counterpart of
         :meth:`~radiosim.core.jones.base.JonesTerm.compute_jones_batch`, batched
-        over both baselines and directions for the same reason
-        (``Tier7JonesSciencePlan.md`` Sections 13.2 and 15.1): ``Q``'s factor is
+        over both baselines and directions for the same reason:
+        ``Q``'s factor is
         direction-dependent, and one Python call per direction cannot carry a
         HEALPix pixel batch.
 
@@ -181,8 +180,7 @@ class JonesBaselineTerm(ABC):
         dtype : dtype
             The dtype the factor must be returned in: the resolved **real**
             dtype for an ``"envelope"`` term and the resolved **complex** dtype
-            for a ``"correlation"`` one.  Passed in and never chosen by the term
-            (Section 17.1).
+            for a ``"correlation"`` one.  Passed in and never chosen by the term.
 
         Returns
         -------
@@ -193,11 +191,8 @@ class JonesBaselineTerm(ABC):
 
         Notes
         -----
-        ``@abstractmethod`` since Tier 7H.  It was concrete-and-raising while
-        ``M`` and ``Q`` were ``term_status: planned``, because an abstract
-        declaration would have made them impossible to instantiate; both now
-        implement it, so the contract is enforced at construction instead --
-        strictly earlier, and strictly harder to get wrong.
+        ``@abstractmethod``: ``M`` and ``Q`` both implement it, so the contract is
+        enforced at construction.
         """
 
 
@@ -207,7 +202,7 @@ class BaselineFactors:
 
     Each is ``None`` when no configured term declares that target, which lets a
     solver skip optional baseline-factor multiplication when the run configured
-    no baseline term at all (invariant I1).
+    no baseline term at all.
     """
 
     envelope: Any = None
@@ -236,7 +231,7 @@ def _require_envelope_factor(
     a device synchronization inside the frequency loop for every step of every
     run.  Both terms validate their inputs at construction instead, where the
     check runs once and on the host, and neither can produce a non-finite value
-    from finite inputs (Section 17.2, Section 26).
+    from finite inputs.
     """
     shape = getattr(factor, "shape", None)
     if shape != (n_baselines, n_dir):
@@ -276,9 +271,9 @@ def evaluate_baseline_factors(
 ) -> BaselineFactors:
     """Evaluate every baseline term for one ``(time, frequency)`` step.
 
-    The one place either Hadamard factor is computed, for the reason Section 14
-    gives for :func:`~radiosim.core.jones.evaluate.evaluate_antenna_jones`: two
-    solvers with two copies of this would be defect D4 one axis over -- a term
+    The one place either Hadamard factor is computed, for the same reason as
+    :func:`~radiosim.core.jones.evaluate.evaluate_antenna_jones`: two
+    solvers with two copies of this could disagree -- a term
     that corrupts point sources and silently leaves the diffuse sky clean.
 
     Parameters
@@ -345,7 +340,7 @@ def _read_only_array(name: str, values: Any, dtype: Any) -> npt.NDArray[Any]:
 
 
 class BaselineMultiplicativeJones(JonesBaselineTerm):
-    """Per-baseline multiplicative closure error ``M_pq`` (Section 20.10).
+    """Per-baseline multiplicative closure error ``M_pq``.
 
     ``V_pq -> M_pq (*) V_pq``: one complex ``2x2`` of multiplicative errors per
     baseline, applied by Hadamard product to the contracted correlation matrix.
@@ -356,10 +351,8 @@ class BaselineMultiplicativeJones(JonesBaselineTerm):
     leakage -- cancels identically in the closure phase of a triangle, because
     each antenna appears once conjugated and once not; a per-baseline factor does
     not, so it changes the closure phase by ``arg(M_01) + arg(M_12) - arg(M_02)``
-    and no set of antenna gains can reproduce it.  That is invariant I11, and it
-    is what ``Fix.md`` Section 16's Workstream D means by "enforce the
-    distinction between matrix-chain terms and baseline-dependent Hadamard
-    terms".
+    and no set of antenna gains can reproduce it.  That is what separates
+    matrix-chain terms from baseline-dependent Hadamard terms.
 
     Constructed only by
     :func:`~radiosim.core.jones_terms.resolve_jones_terms`, from a validated
@@ -496,7 +489,7 @@ class BaselineMultiplicativeJones(JonesBaselineTerm):
 
 
 class SmearingFactorJones(JonesBaselineTerm):
-    """Time and bandwidth smearing decorrelation ``Q_spq`` (Section 20.11).
+    """Time and bandwidth smearing decorrelation ``Q_spq``.
 
     Two real envelopes, both ``sinc``, multiplied into the kernel's ``envelope``
     argument::
@@ -515,7 +508,7 @@ class SmearingFactorJones(JonesBaselineTerm):
 
     which is exactly the argument of the kernel's own phase
     (``core/jones/geometric.py``) divided by ``nu``.  Written as ``b.s/c`` -- the
-    form the plan's prose uses -- it would not vanish at the phase centre, and
+    the naive form -- it would not vanish at the phase centre, and
     the bandwidth envelope would decorrelate a source the correlator is perfectly
     phased to.
 
@@ -538,8 +531,8 @@ class SmearingFactorJones(JonesBaselineTerm):
     which is the textbook fringe rate of an East-West baseline; the other two
     are what a non-coplanar array adds.
 
-    Consequences worth stating, because they are asserted rather than assumed
-    (invariant I12): both envelopes are ``<= 1``; the bandwidth envelope is
+    Consequences worth stating, because they are asserted rather than assumed:
+    both envelopes are ``<= 1``; the bandwidth envelope is
     exactly ``1`` at the phase centre and on a zero-length baseline; the time
     envelope is ``1`` at the phase centre only for a baseline with no East-West
     component, because a drift-scan array's zenith source really does move
@@ -553,7 +546,7 @@ class SmearingFactorJones(JonesBaselineTerm):
     ``ResolvedFrequencyConfig.channel_widths_hz`` and the per-sample
     ``ObservationTimeGrid.integration_time_seconds`` -- because a smearing
     bandwidth that disagreed with the one the same run publishes in its own
-    result would be a fabrication (Section 41, Q6).  The term therefore carries
+    result would be a fabrication.  The term therefore carries
     both grids, indexes them with ``freq_idx``/``time_idx``, and refuses a call
     whose physical frequency or time does not match the grid entry that index
     names.
@@ -734,7 +727,7 @@ class SmearingFactorJones(JonesBaselineTerm):
 
         Everything here runs through the backend over the same baseline
         coordinates the geometric phase uses, so the envelope never crosses the
-        host boundary and no array value is branched on (Section 17.2).  The two
+        host boundary and no array value is branched on.  The two
         host-side quantities -- this channel's width and this sample's
         integration time -- are Python floats read from the resolved grids
         before any array work begins.

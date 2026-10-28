@@ -1,4 +1,4 @@
-"""Public beam error hierarchy for canonical Tier 3 beam processing."""
+"""Public beam error hierarchy for canonical beam processing."""
 
 
 class BeamError(RuntimeError):
@@ -28,9 +28,8 @@ class InconsistentBeamAssignmentError(BeamAssignmentError):
 class InvalidBeamGeometryError(BeamAssignmentError):
     """Resolved beam geometry is not physically representable on an antenna.
 
-    ``docs/development/sci005_beam_physics_plan.md`` Section 3.2 assigns the
-    leg-wider-than-resolved-diameter rejection to beam-assignment resolution
-    rather than to document validation, because per-antenna diameters exist only
+    The leg-wider-than-resolved-diameter rejection belongs to beam-assignment
+    resolution rather than to document validation, because per-antenna diameters exist only
     after instrument resolution. The failure is therefore a typed beam error
     carrying no ``ConfigIssue`` code.
     """
@@ -87,8 +86,7 @@ class BeamSamplingDerivationError(BeamLoadError):
 class SquintFrequencyDomainError(BeamLoadError):
     """A squint displacement is undefined at an observation frequency.
 
-    ``docs/development/sci005_beam_physics_plan.md`` Section 4.1.1: the exact
-    Cotton/Uson law ``delta(nu) = asin[(nu_ref / nu) sin delta_ref]`` has a real
+    The exact Cotton/Uson law ``delta(nu) = asin[(nu_ref / nu) sin delta_ref]`` has a real
     solution only while the arcsine argument stays inside ``[-1, 1]``.  The
     setup preflight rejects an out-of-domain observation channel; it never
     clips, because a clipped displacement would silently report a different
@@ -99,8 +97,7 @@ class SquintFrequencyDomainError(BeamLoadError):
 class SquintReceptorBasisError(BeamLoadError):
     """A squint feed label does not belong to the resolved receptor basis.
 
-    ``docs/development/sci005_beam_physics_plan.md`` Section 4.1.1: ``x``/``y``
-    require the ``linear`` basis and ``r``/``l`` require the ``circular`` basis.
+    ``x``/``y`` require the ``linear`` basis and ``r``/``l`` require the ``circular`` basis.
     The check belongs to beam-system load rather than document validation
     because per-antenna receptor bases exist only after receptor resolution.
     """

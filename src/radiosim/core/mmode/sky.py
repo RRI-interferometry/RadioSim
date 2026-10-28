@@ -1,14 +1,13 @@
 r"""Analytic point, HEALPix and hybrid scalar sky coefficients.
 
-``docs/development/sci004_mmode_design.md`` Section 7.1 fixes three rules this
-module implements and nothing else.
+This module implements three rules and nothing else.
 
 Point components are **not silently rasterized**.  A delta-function point sky
 uses analytic scalar harmonics evaluated at the exact transported source
 direction, so ``a_lm = sum_s S_s conj(Y_lm(theta_s, phi_s))`` exactly rather
 than through a pixel grid.  The first production scope rejects Gaussian
 morphology because its baseline-dependent envelope is not one common sky field;
-adding analytic extended-source harmonics requires a design successor.
+adding analytic extended-source harmonics is future work.
 
 HEALPix maps are integrated with the pixel solid angle.  RING and NEST inputs
 must yield identical coefficients after canonical ordering, which is what the
@@ -120,9 +119,9 @@ def healpix_scalar_coefficients(
     mmax: int,
     table: ScalarPackedTable | None = None,
 ) -> ScalarHarmonicCoefficients:
-    """Return the Section 7.1 **pixel-measure** coefficients of a HEALPix map.
+    """Return the **pixel-measure** coefficients of a HEALPix map.
 
-    Section 7.1 (as corrected) rules the map's coefficients to be exactly
+    The map's coefficients are exactly
 
     .. math::
 
@@ -175,7 +174,7 @@ def hybrid_scalar_coefficients(
     healpix: ScalarHarmonicCoefficients,
     component_order: Sequence[str] = ("point", "healpix"),
 ) -> ScalarHarmonicCoefficients:
-    """Add point and map coefficients in the fixed Section 7.1 component order."""
+    """Add point and map coefficients in the fixed component order."""
     order = tuple(str(name) for name in component_order)
     if order != ("point", "healpix"):
         raise ValueError("the hybrid component order is fixed at ('point', 'healpix')")
@@ -189,7 +188,7 @@ def hybrid_scalar_coefficients(
 
 
 # ---------------------------------------------------------------------------
-# Section 7.1 full-Stokes coefficient constructions
+# Full-Stokes coefficient constructions
 # ---------------------------------------------------------------------------
 
 
@@ -199,10 +198,10 @@ def resolve_stokes_fields(
     stokes_u: np.ndarray,
     stokes_v: np.ndarray,
 ) -> dict[str, np.ndarray]:
-    r"""Return the four Section 5.3 field values from a RadioSim Stokes payload.
+    r"""Return the four field values from a RadioSim Stokes payload.
 
-    Section 5.2's bridge sends ``U -> U_H = -U`` and leaves ``I``, ``Q`` and
-    ``V`` alone, and Section 5.3 expands
+    The bridge sends ``U -> U_H = -U`` and leaves ``I``, ``Q`` and
+    ``V`` alone, and the field expansion is
 
     .. math::
 
@@ -266,9 +265,9 @@ def point_polarized_coefficients(
 ) -> PolarizedHarmonicCoefficients:
     r"""Return the analytic full-Stokes coefficients of a point component.
 
-    Section 7.1: "Point components are not silently rasterized. A delta-function
-    point sky uses analytic scalar and spin harmonics evaluated at the exact
-    transported source direction."  For a source of Shaw-basis brightness
+    Point components are not silently rasterized. A delta-function point sky
+    uses analytic scalar and spin harmonics evaluated at the exact transported
+    source direction.  For a source of Shaw-basis brightness
     ``(I, Q_H, U_H, V)`` at ``n_s`` that gives exactly
 
     ``a^I_lm = I conj(Y_lm(n_s))``,
@@ -286,8 +285,8 @@ def point_polarized_coefficients(
     lmax, mmax : int
         The retained truncation dimensions.
     tangent_frame : mapping or TangentPolarizationFrame, optional
-        The declared source convention.  Section 5.1 rejects a polarized payload
-        that does not declare one; an ``I``/``V``-only payload may omit it.
+        The declared source convention.  A polarized payload
+        that does not declare one is rejected; an ``I``/``V``-only payload may omit it.
     table : PolarizedPackedTable, optional
         Reuse an already built block table instead of rebuilding it.
     """
@@ -339,8 +338,8 @@ def point_polarized_coefficients_per_frequency(
 
     This is :func:`point_polarized_coefficients` over a run's whole frequency
     axis, taking the **already transported** spherical angles of each source
-    rather than catalogue coordinates: Section 7.1 evaluates the analytic
-    harmonics "at the exact transported source direction", and the production
+    rather than catalogue coordinates: the analytic
+    harmonics are evaluated at the exact transported source direction, and the production
     solver holds that direction as a frozen-frame unit vector.  Re-deriving a
     declination from it and a colatitude from that declination would move the
     evaluation point by a rounding, so the angles are passed through once.
@@ -357,8 +356,8 @@ def point_polarized_coefficients_per_frequency(
     stokes : array-like, shape ``(n_sources, n_frequencies, 4)``
         Resolved ``(I, Q, U, V)`` per source and frequency.
     tangent_frame : mapping or TangentPolarizationFrame, optional
-        The declared source convention; Section 5.1 rejects a polarized payload
-        that does not declare one and lets an ``I``/``V``-only payload omit it.
+        The declared source convention; a polarized payload
+        that does not declare one is rejected; an ``I``/``V``-only payload may omit it.
     """
     from radiosim.core.sky.containers import TangentPolarizationFrame
 
@@ -428,9 +427,9 @@ def healpix_polarized_coefficients(
     tangent_frame: object = None,
     table: PolarizedPackedTable | None = None,
 ) -> PolarizedHarmonicCoefficients:
-    r"""Return the Section 7.1 **pixel-measure** coefficients of a polarized map.
+    r"""Return the **pixel-measure** coefficients of a polarized map.
 
-    Section 7.1 (as corrected) rules the map's coefficients to be exactly
+    The map's coefficients are exactly
 
     .. math::
 
@@ -484,11 +483,11 @@ def hybrid_polarized_coefficients(
     healpix: PolarizedHarmonicCoefficients,
     component_order: Sequence[str] = ("point", "healpix"),
 ) -> PolarizedHarmonicCoefficients:
-    """Add point and map coefficients in the fixed Section 7.1 component order.
+    """Add point and map coefficients in the fixed component order.
 
-    Section 7.1: "A hybrid model adds point and map coefficients in the fixed
+    A hybrid model adds point and map coefficients in the fixed
     ``("point", "healpix")`` order before any ``B_lm a_lm`` product; it does not
-    run two independent m-mode solvers and add rounded outputs."
+    run two independent m-mode solvers and add rounded outputs.
     """
     resolved = tuple(str(name) for name in component_order)
     if resolved != ("point", "healpix"):

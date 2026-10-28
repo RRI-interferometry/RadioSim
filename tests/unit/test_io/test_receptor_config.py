@@ -1,7 +1,7 @@
-"""Contract tests for the strict Tier 5 ``receptors:`` configuration section.
+"""Contract tests for the strict ``receptors:`` configuration section.
 
-Every accepted document in ``Tier5ReceptorFeedPlan.md`` Section 16.1 must
-validate, and every rejection message in Section 27 is asserted verbatim.
+Every accepted document must validate, and every rejection message is asserted
+verbatim.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from radiosim.io.receptor_config import (
 )
 from tests.fixtures.configs import valid_config_mapping
 
-# The exact YAML blocks published in Section 16.1, in document order.
+# The exact accepted YAML blocks, in document order.
 _OMITTED = ""
 
 _EXPLICIT_HOMOGENEOUS_LINEAR = """
@@ -124,7 +124,7 @@ def test_omitted_section_is_exactly_the_explicit_default(tmp_path):
 
 
 def test_receptors_is_a_top_level_section_beside_jones():
-    """Tier 7D added ``jones:`` as the eleventh top-level section.
+    """``jones:`` is the eleventh top-level section.
 
     The count is asserted together with both names rather than alone, so that a
     future section is a deliberate edit here and not a silent increment.
@@ -166,9 +166,7 @@ def test_feeds_alias_points_at_the_receptor_section(tmp_path):
     issue = _issue(collect_schema_issues(data), "feeds")
 
     assert issue.code == "removed_field"
-    assert issue.message == (
-        "top-level 'feeds' was replaced by the Tier 5 receptor model"
-    )
+    assert issue.message == ("top-level 'feeds' was replaced by the receptor model")
     assert issue.hint == (
         "Use the 'receptors' section with 'default.basis', "
         "'default.feed_rotation_deg', and 'output_basis'."
@@ -189,8 +187,8 @@ def test_feeds_alias_points_at_the_receptor_section(tmp_path):
             2,
             "removed before v1.0; every antenna has exactly two feeds",
             (
-                "Single-feed and multi-feed antennas are rejected until Tier 7 "
-                "implements them."
+                "Single-feed and multi-feed antennas are rejected until they are "
+                "implemented."
             ),
         ),
         (
@@ -225,8 +223,8 @@ def test_unsupported_basis_has_the_exact_message(tmp_path):
 
     assert issue.message == "input should be 'linear' or 'circular'"
     assert issue.hint == (
-        "Tier 5 supports exactly two receptor bases; elliptical and mixed-feed "
-        "receptors are Tier 7."
+        "Exactly two receptor bases are supported; elliptical and mixed-feed "
+        "receptors are not yet supported."
     )
 
 
@@ -254,8 +252,8 @@ def test_override_basis_uses_the_same_exact_message(tmp_path):
 
     assert issue.message == "input should be 'linear' or 'circular'"
     assert issue.hint == (
-        "Tier 5 supports exactly two receptor bases; elliptical and mixed-feed "
-        "receptors are Tier 7."
+        "Exactly two receptor bases are supported; elliptical and mixed-feed "
+        "receptors are not yet supported."
     )
 
 

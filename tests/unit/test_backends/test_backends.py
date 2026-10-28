@@ -1,7 +1,6 @@
-"""Section 27 rows B4-B7: registry truthfulness, precision, and synchronization.
+"""Registry truthfulness, precision, and synchronization.
 
-The single property under test is the one ``Tier6HybridRuntimePlan.md``
-Section 13.1 calls registry truthfulness: **every selectable backend name
+The single property under test is registry truthfulness: **every selectable backend name
 describes what actually executes**, and no provenance value the registry
 produces misreports the implementation.
 """
@@ -31,7 +30,7 @@ from radiosim.simulator.rime import RIMESimulator
 def test_b4_auto_is_deterministic_numpy() -> None:
     """B4: ``auto`` names NumPy because NumPy is what runs (defect D9).
 
-    Before Tier 6H, ``auto`` returned the NumPy-delegating ``NumbaBackend``,
+    Previously ``auto`` returned the NumPy-delegating ``NumbaBackend``,
     so every ``actual_backend`` value it produced said ``numba-cpu`` for a run
     that executed plain NumPy. ``auto`` is now deterministic NumPy and leaves
     optional runtime discovery to explicit operations.
@@ -65,13 +64,12 @@ def test_b5_registry_truthfulness() -> None:
 
 
 def test_the_jax_backend_name_keeps_its_pre_existing_doubled_suffix() -> None:
-    """Section 39: ``jax-cpu-cpu`` is truthful, only repetitive.
+    """``jax-cpu-cpu`` is truthful, only repetitive.
 
     ``JAXBackend.name`` is ``f"jax-{device.platform}-{jax.default_backend()}"``
-    and both are ``"cpu"`` on a CPU host. The plan's risk register requires this
-    exact string to be asserted rather than quietly replaced with a cleaner name
-    invented for the occasion; changing the format would be its own decision,
-    and Tier 6H does not make it.
+    and both are ``"cpu"`` on a CPU host. This
+    exact string is asserted rather than quietly replaced with a cleaner name;
+    changing the format would be its own decision.
     """
     backend = get_backend("jax", device="cpu")
 
@@ -136,7 +134,7 @@ def test_backend_info_reports_the_renamed_backend() -> None:
 def test_jax_is_installed_but_stays_out_of_the_base_import_graph() -> None:
     """The declared CPU JAX must not become an import-time cost for every run.
 
-    Tier 6H made ``jax``/``jaxlib`` a dependency of every environment. Importing
+    ``jax``/``jaxlib`` is a dependency of every environment. Importing
     it eagerly from ``radiosim.backends`` would put roughly a second of XLA
     start-up into the import graph of every caller -- including point-source runs
     on the NumPy backend that never touch it -- so it is detected by module spec

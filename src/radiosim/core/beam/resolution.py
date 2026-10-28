@@ -1,4 +1,4 @@
-"""Canonical standalone beam-assignment resolution for Tier 3C."""
+"""Canonical standalone beam-assignment resolution."""
 
 from __future__ import annotations
 
@@ -56,7 +56,7 @@ def _reference_value(
         return "number", reference.number
     if type(reference) is AntennaNameReference:
         return "name", reference.name
-    raise TypeError("assignment antenna must be an exact Tier 2 AntennaReference")
+    raise TypeError("assignment antenna must be an exact AntennaReference")
 
 
 def _shown_reference(reference: AntennaReference) -> str:
@@ -73,7 +73,7 @@ def _mount_override_map(
 ) -> dict[AntennaId, Any]:
     """Resolve one ordered per-antenna mount override list against the array.
 
-    The two Tier 7I blocks reuse the Tier 3C assignment discipline verbatim: an
+    The pointing and surface-error blocks reuse the beam assignment discipline verbatim: an
     unknown reference collects into one ``UnknownBeamAntennaError`` naming every
     bad entry, and a repeated canonical antenna is a
     ``DuplicateBeamAssignmentError`` naming the index that already claimed it.
@@ -96,7 +96,7 @@ def _mount_override_map(
             unknown_messages.append(
                 f"{logical_path}[{index}].antenna="
                 f"{_shown_reference(reference)}: no canonical antenna matches; "
-                "use an exact Tier 2 number or case-sensitive canonical name."
+                "use an exact number or case-sensitive canonical name."
             )
         else:
             resolved.append((index, antenna, getattr(entry, value_field)))
@@ -131,9 +131,8 @@ def _mount_science(
 ]:
     """Return the per-antenna pointing, surface-error, and squint values.
 
-    ``docs/development/sci005_beam_physics_plan.md`` Section 4.1.1: squint
-    resolves through the same accepted default-then-override map the two Tier 7I
-    blocks use, so an unknown reference is the existing typed
+    Squint resolves through the same default-then-override map the pointing and
+    surface-error blocks use, so an unknown reference is the existing typed
     ``UnknownBeamAntennaError`` and a repeated canonical antenna the existing
     typed ``DuplicateBeamAssignmentError``.  Resolution is also where each
     squinting antenna's mount literal is captured, because the mount belongs to
@@ -239,7 +238,7 @@ def _explicit_assignments(
             unknown_messages.append(
                 f"beams.assignments[{index}].antenna="
                 f"{_shown_reference(reference)}: no canonical antenna matches; "
-                "use an exact Tier 2 number or case-sensitive canonical name."
+                "use an exact number or case-sensitive canonical name."
             )
         else:
             resolved.append((index, item, antenna))
@@ -344,8 +343,7 @@ def _require_representable_support_geometry(
 ) -> None:
     """Reject a support leg wider than an assigned antenna's resolved aperture.
 
-    ``docs/development/sci005_beam_physics_plan.md`` Section 3.2 rules that this
-    check belongs here rather than to document validation, because per-antenna
+    This check belongs here rather than to document validation, because per-antenna
     diameters exist only after instrument resolution. The comparison is per
     assigned antenna, so a leg that is too wide for one dish in a heterogeneous
     array is named against exactly that dish. A leg *exactly* as wide as the
@@ -372,7 +370,7 @@ def resolve_beam_assignments(
     config: ResolvedBeamsInput,
     instrument: ResolvedInstrument,
 ) -> ResolvedBeamState:
-    """Resolve one exact beam input against one canonical Tier 2 instrument.
+    """Resolve one exact beam input against one canonical instrument.
 
     This function performs identity lookup and immutable state construction only. It
     does not resolve paths, open FITS files, import beam dependencies, or initialize

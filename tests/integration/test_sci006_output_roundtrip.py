@@ -1,4 +1,4 @@
-"""SCI-006 acceptance across the result and standard-output boundaries."""
+"""Polarization convention round trip across the result and output boundaries."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ def test_corrected_east_x_products_and_metadata_survive_every_output(
     tmp_path: Path,
 ) -> None:
     """Result, HDF5, UVFITS, and MS preserve values, labels, feeds, and angles."""
-    # I=2, Q=0.6, U=0.4, V=-0.2 in canonical sky (North, East).  SCI-006's
+    # I=2, Q=0.6, U=0.4, V=-0.2 in canonical sky (North, East).  The
     # east-X reporting matrix gives [[(I-Q)/2, (U-iV)/2], ...].
     corrected = np.array(
         [[0.7, 0.2 + 0.1j], [0.2 - 0.1j, 1.3]],

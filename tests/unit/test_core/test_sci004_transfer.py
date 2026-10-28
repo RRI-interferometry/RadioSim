@@ -1,7 +1,7 @@
-r"""SCI-004 phase-M1 red oracles for the baseline transfer function ``B_lm``.
+r"""Tests for the m-mode baseline transfer function ``B_lm``.
 
-``docs/development/sci004_mmode_design.md`` Section 6 defines the reference-phase
-response from *the same* Jones and fringe factors as the direct RIME,
+The reference-phase response is built from *the same* Jones and fringe factors
+as the direct RIME,
 
 .. math::
 
@@ -9,36 +9,32 @@ response from *the same* Jones and fringe factors as the direct RIME,
     [J_{p,\theta\phi}P^X_{\theta\phi}J^H_{q,\theta\phi}]_c
     K_{pq}(\hat n)M_{pq}(\hat n)Q_{pq}(\hat n)H(\hat n),
 
-with the existing geometric phase ``K`` at its accepted sign, the accepted
-baseline closure factor ``M``, ``Q``'s accepted bandwidth smearing, and the
-strict horizon factor ``H = 1[alt > 0]``. Equality is excluded, matching both
-maintained direct solvers: no epsilon, beam cutoff, or half-weight at the
-horizon is allowed, and ``H`` is part of the transfer function rather than an
-after-the-fact time mask.
+with the existing geometric phase ``K``, the baseline closure factor ``M``,
+``Q``'s bandwidth smearing, and the strict horizon factor ``H = 1[alt > 0]``.
+Equality is excluded, matching both direct solvers: no epsilon, beam cutoff, or
+half-weight at the horizon is allowed, and ``H`` is part of the transfer
+function rather than an after-the-fact time mask.
 
-Every SCI-004 cube therefore has ``C = 4`` in the exact resolved matrix order;
-``n_correlations != 4``, an omitted cross-hand, or an evidence formula treating
-``C`` as a free cardinality rejects before work.
+Every m-mode cube therefore has ``C = 4`` in the exact resolved matrix order;
+``n_correlations != 4`` or an omitted cross-hand rejects before work.
 
-The scalar transfer this phase binds is
+The scalar transfer is
 ``B^I_{pqfc,lm} = integral K^I_{pqfc} Y_lm dOmega`` -- note the *conjugate*
 placement, which matches Shaw's definition that the transfer function itself is
-expanded in conjugate harmonics -- and the rigid-rotation law that Section 4.1's
-group composition delivers,
+expanded in conjugate harmonics -- and it obeys the rigid-rotation law that
+follows from the group composition,
 
 .. math:: B^X_{pqfc,lm}(\alpha)=B^X_{pqfc,lm}(0)e^{im\alpha}.
 
-Section 12.2 family 5 is the required oracle set: analytic unit beam with a zero
-baseline, one non-zero baseline fringe, heterogeneous beams, every correlation,
-frequency scaling, and that rotation law. The analytic complex128 residual limit
-is ``5e-12``.
+The scalar tests cover an analytic unit beam with a zero baseline, one non-zero
+baseline fringe, heterogeneous beams, every correlation, frequency scaling, and
+that rotation law. The analytic complex128 residual limit is ``5e-12``.
 
-The Section 13.3 owner is ``radiosim.core.mmode.transfer``, absent at ``G1``;
-imports are function-local so each node yields its own Section 14.1 outcome.
+The code under test is ``radiosim.core.mmode.transfer``; imports are
+function-local so each node reports its own outcome.
 
-**Phase M2 extension.** The second half of this module binds the *polarized*
-transfer Section 6 defines beside the scalar one, on the same grid and from the
-same kernel::
+**Polarized extension.** The second half of this module covers the *polarized*
+transfer beside the scalar one, on the same grid and from the same kernel::
 
     B^I_{pqfc,lm}      = integral K^I Y_lm dOmega
     B^V_{pqfc,lm}      = integral K^V Y_lm dOmega
@@ -53,10 +49,8 @@ Those halves are not a normalization choice: substituting the delta-sky
 coefficients and using ``_{-s}Y_lm = (-1)**(s+m) conj(_{s}Y_{l,-m})`` collapses
 the two spin terms to exactly ``K^Q Q_H + K^U U_H``, which is what
 :func:`test_the_forward_per_m_product_carries_the_one_half_spin_factors`
-re-derives.  The Section 13.4 owners are ``radiosim.core.mmode.transfer`` and
-``radiosim.core.mmode.solver``; neither polarized entry point exists at ``A1``.
-The phase-M2 cases are declared separately in ``SCI004_PHASE2_RED_CASES`` so the
-retained M1 record's node set stays exactly what it was.
+re-derives.  The code under test is ``radiosim.core.mmode.transfer`` and
+``radiosim.core.mmode.solver``.
 """
 
 from __future__ import annotations
@@ -65,10 +59,10 @@ import cmath
 import math
 from typing import Any
 
-#: Section 12.2's analytic complex128 residual limit.
+#: Analytic complex128 residual limit.
 ANALYTIC_RESIDUAL_LIMIT = 5e-12
 
-#: Section 6: every SCI-004 cube has exactly four correlations.
+#: Every m-mode cube has exactly four correlations.
 N_CORRELATIONS = 4
 
 LMAX = 4
@@ -77,129 +71,15 @@ QUADRATURE_NSIDE = 16
 
 SPEED_OF_LIGHT_M_PER_S = 299792458.0
 
-_UNIT_BEAM_FIXTURE = f"""\
-lmax: {LMAX}
-mmax: {MMAX}
-quadrature_nside: {QUADRATURE_NSIDE}
-beam: unit
-baseline_enu_m: [0.0, 0.0, 0.0]
-frequency_hz: 150000000.0
-""".encode()
 
-_FRINGE_FIXTURE = f"""\
-lmax: {LMAX}
-mmax: {MMAX}
-quadrature_nside: {QUADRATURE_NSIDE}
-beam: unit
-baseline_enu_m: [14.0, 0.0, 0.0]
-frequency_hz: 150000000.0
-""".encode()
-
-_HETEROGENEOUS_FIXTURE = f"""\
-lmax: {LMAX}
-mmax: {MMAX}
-quadrature_nside: {QUADRATURE_NSIDE}
-beam: heterogeneous
-antenna_diameters_m: [14.0, 6.0]
-baseline_enu_m: [14.0, 0.0, 0.0]
-frequency_hz: 150000000.0
-""".encode()
-
-_FREQUENCY_FIXTURE = f"""\
-lmax: {LMAX}
-mmax: {MMAX}
-quadrature_nside: {QUADRATURE_NSIDE}
-beam: unit
-baseline_enu_m: [14.0, 0.0, 0.0]
-frequencies_hz: [100000000.0, 200000000.0]
-""".encode()
-
-_ROTATION_FIXTURE = f"""\
-lmax: {LMAX}
-mmax: {MMAX}
-quadrature_nside: {QUADRATURE_NSIDE}
-beam: unit
-baseline_enu_m: [14.0, 0.0, 0.0]
-frequency_hz: 150000000.0
-relative_phases_rad: [0.0, 0.9, -1.7]
-""".encode()
-
-_FRINGE_ORACLE = (
-    "tests/unit/test_core/test_sci004_transfer.py::"
-    "test_the_existing_geometric_phase_is_the_fringe_authority_today"
-)
-
-
-def _case(
-    case_id: str,
-    requirement_id: str,
-    function: str,
-    fixture: bytes,
-) -> dict[str, Any]:
-    return {
-        "case_id": case_id,
-        "requirement_id": requirement_id,
-        "test_nodeid": f"tests/unit/test_core/test_sci004_transfer.py::{function}",
-        "expected_failure_kind": "import",
-        "expected_failure_pattern": (
-            r"ModuleNotFoundError: No module named 'radiosim\.core\.mmode'"
-        ),
-        "fixture_defect_excluded_by": _FRINGE_ORACLE,
-        "fixture_bytes": fixture,
-    }
-
-
-SCI004_RED_CASES: tuple[dict[str, Any], ...] = (
-    _case(
-        "m1.transfer.unit-beam-zero-baseline",
-        "sci004.section-6.analytic-unit-beam-zero-baseline",
-        "test_unit_beam_and_zero_baseline_reproduce_the_analytic_blm",
-        _UNIT_BEAM_FIXTURE,
-    ),
-    _case(
-        "m1.transfer.single-baseline-fringe",
-        "sci004.section-6.non-zero-baseline-fringe",
-        "test_one_non_zero_baseline_reproduces_the_analytic_fringe",
-        _FRINGE_FIXTURE,
-    ),
-    _case(
-        "m1.transfer.heterogeneous-beams",
-        "sci004.section-7.2.heterogeneous-per-antenna-response",
-        "test_heterogeneous_beams_give_distinct_baseline_transfers",
-        _HETEROGENEOUS_FIXTURE,
-    ),
-    _case(
-        "m1.transfer.four-correlations",
-        "sci004.section-6.exactly-four-correlations",
-        "test_every_transfer_cube_carries_exactly_four_correlations",
-        _UNIT_BEAM_FIXTURE,
-    ),
-    _case(
-        "m1.transfer.frequency-scaling",
-        "sci004.section-6.fringe-frequency-scaling",
-        "test_the_transfer_scales_with_frequency_through_the_fringe",
-        _FREQUENCY_FIXTURE,
-    ),
-    _case(
-        "m1.transfer.rigid-rotation-law",
-        "sci004.section-6.blm-alpha-equals-blm-zero-times-exp-i-m-alpha",
-        "test_rigid_rotation_multiplies_the_transfer_by_exp_i_m_alpha",
-        _ROTATION_FIXTURE,
-    ),
-)
-
-SCI004_RED_GREEN_CONTROLS: tuple[str, ...] = (_FRINGE_ORACLE,)
-
-
-# --- green control ------------------------------------------------------------
+# --- baseline controls ------------------------------------------------------------
 
 
 def test_the_existing_geometric_phase_is_the_fringe_authority_today() -> None:
-    """Section 6: ``K`` is the *existing* geometric phase at its accepted sign.
+    """``K`` is the *existing* geometric phase at its accepted sign.
 
     The m-mode transfer does not introduce a second fringe convention, so the
-    function every red node below expects to be reused already exists and is
-    exercised here. The four-correlation cardinality is equally pre-existing.
+    function the tests below expect to be reused is exercised here. The four-correlation cardinality is equally pre-existing.
     """
     import numpy as np
 
@@ -241,7 +121,7 @@ def test_the_existing_geometric_phase_is_the_fringe_authority_today() -> None:
     assert list((horizon > 0.0).astype(np.int64)) == [1, 0, 0, 0]
 
 
-# --- Section 6 / 12.2 family 5 red oracles ------------------------------------
+# --- scalar transfer tests ------------------------------------
 
 
 def _transfer(**kwargs: Any) -> Any:
@@ -251,12 +131,12 @@ def _transfer(**kwargs: Any) -> Any:
 
 
 def test_unit_beam_and_zero_baseline_reproduce_the_analytic_blm() -> None:
-    """Section 6: with a unit beam and no fringe, ``B^I`` is the hemisphere integral.
+    """With a unit beam and no fringe, ``B^I`` is the hemisphere integral.
 
     ``H`` restricts the integral to the strictly visible hemisphere, so only the
     even-parity modes survive on a zenith-symmetric horizon; the ``m != 0``
     coefficients vanish identically. The parallel-hand response carries the
-    Section 5.2/CLAUDE-normative ``1/2`` factor.
+    normative ``1/2`` coherency factor.
     """
     from radiosim.core.mmode.harmonics import scalar_coefficient
 
@@ -281,7 +161,7 @@ def test_unit_beam_and_zero_baseline_reproduce_the_analytic_blm() -> None:
 
 
 def test_one_non_zero_baseline_reproduces_the_analytic_fringe() -> None:
-    """Section 6: the fringe is the existing ``K``, not a re-derived convention."""
+    """The fringe is the existing ``K``, not a re-derived convention."""
     import numpy as np
 
     from radiosim.backends import get_backend
@@ -326,7 +206,7 @@ def test_one_non_zero_baseline_reproduces_the_analytic_fringe() -> None:
 
 
 def test_heterogeneous_beams_give_distinct_baseline_transfers() -> None:
-    """Section 7.2: the normative ``B_lm`` comes from the full RIME kernel."""
+    """The normative ``B_lm`` comes from the full RIME kernel."""
     import numpy as np
 
     heterogeneous = _transfer(
@@ -359,7 +239,7 @@ def test_heterogeneous_beams_give_distinct_baseline_transfers() -> None:
 
 
 def test_every_transfer_cube_carries_exactly_four_correlations() -> None:
-    """Section 6: ``C = 4`` exactly, in the resolved row-major matrix order."""
+    """``C = 4`` exactly, in the resolved row-major matrix order."""
     transfer = _transfer(
         beam="unit",
         baseline_enu_m=(0.0, 0.0, 0.0),
@@ -377,7 +257,7 @@ def test_every_transfer_cube_carries_exactly_four_correlations() -> None:
 
 
 def test_the_transfer_scales_with_frequency_through_the_fringe() -> None:
-    """Section 6: doubling the frequency doubles the fringe rate, exactly."""
+    """Doubling the frequency doubles the fringe rate, exactly."""
     import numpy as np
 
     low = _transfer(
@@ -404,7 +284,7 @@ def test_the_transfer_scales_with_frequency_through_the_fringe() -> None:
 
 
 def test_rigid_rotation_multiplies_the_transfer_by_exp_i_m_alpha() -> None:
-    """Section 6: ``B_lm(alpha) = B_lm(0) exp(+i m alpha)`` from the rigid frame."""
+    """``B_lm(alpha) = B_lm(0) exp(+i m alpha)`` from the rigid frame."""
     import numpy as np
 
     from radiosim.core.mmode.harmonics import scalar_coefficient
@@ -435,129 +315,17 @@ def test_rigid_rotation_multiplies_the_transfer_by_exp_i_m_alpha() -> None:
 
 
 # =============================================================================
-# Phase M2 -- the polarized transfer (Section 6, Section 12.2 family 5)
+# Polarized transfer
 # =============================================================================
 
-#: Phase M2 dimensions.  Section 7.3 requires ``lmax <= 2 * quadrature_nside``.
+#: Polarized dimensions.  The quadrature requires ``lmax <= 2 * quadrature_nside``.
 PHASE2_LMAX = 4
 PHASE2_MMAX = 3
 PHASE2_QUADRATURE_NSIDE = 8
 
-_PHASE2_UNIT_FIXTURE = f"""\
-lmax: {PHASE2_LMAX}
-mmax: {PHASE2_MMAX}
-quadrature_nside: {PHASE2_QUADRATURE_NSIDE}
-beam: unit
-baseline_enu_m: [0.0, 0.0, 0.0]
-frequency_hz: 150000000.0
-fields: ["I", "+2", "-2", "V"]
-""".encode()
-
-_PHASE2_FRINGE_FIXTURE = f"""\
-lmax: {PHASE2_LMAX}
-mmax: {PHASE2_MMAX}
-quadrature_nside: {PHASE2_QUADRATURE_NSIDE}
-beam: unit
-baseline_enu_m: [14.0, 0.0, 0.0]
-frequency_hz: 150000000.0
-fields: ["I", "+2", "-2", "V"]
-""".encode()
-
-_PHASE2_ROTATION_FIXTURE = f"""\
-lmax: {PHASE2_LMAX}
-mmax: {PHASE2_MMAX}
-quadrature_nside: {PHASE2_QUADRATURE_NSIDE}
-beam: unit
-baseline_enu_m: [14.0, 0.0, 0.0]
-frequency_hz: 150000000.0
-fields: ["I", "+2", "-2", "V"]
-relative_phases_rad: [0.0, 0.9, -1.7]
-""".encode()
-
-_PHASE2_FORWARD_FIXTURE = f"""\
-lmax: {PHASE2_LMAX}
-mmax: {PHASE2_MMAX}
-quadrature_nside: {PHASE2_QUADRATURE_NSIDE}
-beam: unit
-baseline_enu_m: [14.0, 0.0, 0.0]
-frequency_hz: 150000000.0
-forward_product: "sum_l(B_I a_I + 0.5 B_p2 a_p2 + 0.5 B_m2 a_m2 + B_V a_V)"
-""".encode()
-
-#: Section 5.3's science field order and spin labels.
+#: Science field order and spin labels.
 FIELD_ORDER: tuple[str, ...] = ("I", "+2", "-2", "V")
 SPIN_ORDER: tuple[int, ...] = (0, 2, -2, 0)
-
-_PHASE2_ORACLE = (
-    "tests/unit/test_core/test_sci004_transfer.py::"
-    "test_the_scalar_transfer_and_iso_gauss_grid_hold_today"
-)
-
-_TRANSFER_IMPORT_PATTERN = (
-    r"ImportError: cannot import name '\w+' from 'radiosim\.core\.mmode\.transfer'"
-)
-_SOLVER_IMPORT_PATTERN = (
-    r"ImportError: cannot import name '\w+' from 'radiosim\.core\.mmode\.solver'"
-)
-
-
-def _phase2_case(
-    case_id: str,
-    requirement_id: str,
-    function: str,
-    pattern: str,
-    fixture: bytes,
-) -> dict[str, Any]:
-    return {
-        "case_id": case_id,
-        "requirement_id": requirement_id,
-        "test_nodeid": f"tests/unit/test_core/test_sci004_transfer.py::{function}",
-        "expected_failure_kind": "missing-symbol",
-        "expected_failure_pattern": pattern,
-        "fixture_defect_excluded_by": _PHASE2_ORACLE,
-        "fixture_bytes": fixture,
-    }
-
-
-SCI004_PHASE2_RED_CASES: tuple[dict[str, Any], ...] = (
-    _phase2_case(
-        "m2.transfer.four-science-fields",
-        "sci004.section-5.3.transfer-carries-all-four-fields",
-        "test_the_polarized_transfer_carries_the_four_science_fields",
-        _TRANSFER_IMPORT_PATTERN,
-        _PHASE2_UNIT_FIXTURE,
-    ),
-    _phase2_case(
-        "m2.transfer.conjugate-placement",
-        "sci004.section-6.spin-transfer-conjugate-placement",
-        "test_the_spin_transfer_matches_the_section_6_conjugate_placement",
-        _TRANSFER_IMPORT_PATTERN,
-        _PHASE2_FRINGE_FIXTURE,
-    ),
-    _phase2_case(
-        "m2.transfer.scalar-field-agrees-with-m1",
-        "sci004.section-6.polarized-i-field-equals-the-scalar-cube",
-        "test_the_intensity_field_of_the_polarized_transfer_reproduces_the_m1_cube",
-        _TRANSFER_IMPORT_PATTERN,
-        _PHASE2_UNIT_FIXTURE,
-    ),
-    _phase2_case(
-        "m2.transfer.rotation-law-every-field",
-        "sci004.section-6.blm-alpha-law-holds-field-by-field",
-        "test_the_polarized_transfer_obeys_the_rotation_law_for_every_field",
-        _TRANSFER_IMPORT_PATTERN,
-        _PHASE2_ROTATION_FIXTURE,
-    ),
-    _phase2_case(
-        "m2.transfer.forward-one-half-factors",
-        "sci004.section-6.forward-per-m-product-one-half-spin-factors",
-        "test_the_forward_per_m_product_carries_the_one_half_spin_factors",
-        _SOLVER_IMPORT_PATTERN,
-        _PHASE2_FORWARD_FIXTURE,
-    ),
-)
-
-SCI004_PHASE2_RED_GREEN_CONTROLS: tuple[str, ...] = (_PHASE2_ORACLE,)
 
 
 def _phase2_spin_two(
@@ -597,8 +365,8 @@ def _phase2_unit_beam_responses(
 ) -> dict[str, dict[str, complex]]:
     """Return ``K^X_c / (fringe * H)`` for an east-X receptor and a unit beam.
 
-    With ``J_NE = C`` (SCI-006's ``(North, East) -> (X=east, Y=north)``
-    permutation) and Section 5.2's ``J_thetaphi = J_NE D``, the four Shaw-basis
+    With ``J_NE = C`` (the ``(North, East) -> (X=east, Y=north)``
+    permutation) and ``J_thetaphi = J_NE D``, the four Shaw-basis
     component matrices ``P^X`` transport to
 
     ``M P^I M^H = (1/2) I_2``
@@ -624,18 +392,18 @@ def _phase2_unit_beam_responses(
     }
 
 
-# --- phase-M2 green control ---------------------------------------------------
+# --- polarized-transfer controls ---------------------------------------------------
 
 
 def test_the_scalar_transfer_and_iso_gauss_grid_hold_today() -> None:
-    """The M1 transfer and its iso-Gauss grid are sound at ``A1``.
+    """The scalar transfer and its iso-Gauss grid are sound.
 
-    Section 7.3's grid has exactly ``12 * nside**2`` nodes, its weights sum to
+    The grid has exactly ``12 * nside**2`` nodes, its weights sum to
     the whole sphere, and because ``3 * nside`` is even the strictly visible
     hemisphere carries exactly half the total weight.  The scalar monopole of a
-    unit beam over that hemisphere is ``(1/2) * sqrt(pi)``.  All of that holds
-    now, so a phase-M2 red failure below is the absence of the polarized entry
-    points rather than a defective grid, horizon, or fringe.
+    unit beam over that hemisphere is ``(1/2) * sqrt(pi)``.  Together these
+    isolate any polarized failure below from a defective grid, horizon, or
+    fringe.
     """
     import numpy as np
 
@@ -669,7 +437,7 @@ def test_the_scalar_transfer_and_iso_gauss_grid_hold_today() -> None:
     assert transfer.correlation_labels == ("XX", "XY", "YX", "YY")
 
 
-# --- Section 6 phase-M2 red oracles -------------------------------------------
+# --- polarized transfer tests -------------------------------------------
 
 
 def _polarized(**kwargs: Any) -> Any:
@@ -679,7 +447,7 @@ def _polarized(**kwargs: Any) -> Any:
 
 
 def test_the_polarized_transfer_carries_the_four_science_fields() -> None:
-    """Section 5.3/6: one packed table with the exact field and spin order."""
+    """One packed table with the exact field and spin order."""
     transfer = _polarized(
         beam="unit",
         baseline_enu_m=(0.0, 0.0, 0.0),
@@ -702,13 +470,12 @@ def test_the_polarized_transfer_carries_the_four_science_fields() -> None:
 
 
 def test_the_spin_transfer_matches_the_section_6_conjugate_placement() -> None:
-    """Section 6: ``B^(+2) = int (K^Q - i K^U) _{+2}Y``, ``B^(-2)`` its partner.
+    """``B^(+2) = int (K^Q - i K^U) _{+2}Y``, ``B^(-2)`` its partner.
 
     The reference integral is summed here on the production grid, from the
     written-out unit-beam response matrices and the published spin closed forms.
-    Section 6 says the placement "is pinned by an explicit numerical integral;
-    changing a library API call until one test passes is not an alternative
-    convention", which is exactly what this node does.
+    The placement is pinned by an explicit numerical integral rather than by
+    adjusting a library API call until one test passes.
     """
     import numpy as np
 
@@ -766,11 +533,11 @@ def test_the_spin_transfer_matches_the_section_6_conjugate_placement() -> None:
 
 
 def test_the_intensity_field_of_the_polarized_transfer_reproduces_the_m1_cube() -> None:
-    """Section 6: the polarized build changes no accepted scalar number.
+    """The polarized build changes no accepted scalar number.
 
-    The ``I`` field of the polarized transfer is the same integral the accepted
-    M1 scalar cube already carries, on the same grid, from the same kernel; a
-    polarized implementation that perturbs it has changed the accepted M1
+    The ``I`` field of the polarized transfer is the same integral the scalar cube
+    already carries, on the same grid, from the same kernel; a
+    polarized implementation that perturbs it has changed the scalar
     physics rather than extended it.
     """
     import numpy as np
@@ -806,7 +573,7 @@ def test_the_intensity_field_of_the_polarized_transfer_reproduces_the_m1_cube() 
 
 
 def test_the_polarized_transfer_obeys_the_rotation_law_for_every_field() -> None:
-    """Section 6: ``B^X_lm(alpha) = B^X_lm(0) exp(+i m alpha)`` for all four ``X``."""
+    """``B^X_lm(alpha) = B^X_lm(0) exp(+i m alpha)`` for all four ``X``."""
     import numpy as np
 
     transfer = _polarized(
@@ -837,7 +604,7 @@ def test_the_polarized_transfer_obeys_the_rotation_law_for_every_field() -> None
 
 
 def test_the_forward_per_m_product_carries_the_one_half_spin_factors() -> None:
-    """Section 6: the two explicit one-half factors on the spin terms.
+    """The two explicit one-half factors on the spin terms.
 
     They are a theorem, not a knob.  Substituting a delta sky's coefficients
     ``a^(+2) = (Q_H + i U_H) conj(_{+2}Y(n_s))`` and its partner into the

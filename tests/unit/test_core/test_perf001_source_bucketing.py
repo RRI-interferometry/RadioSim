@@ -1,4 +1,4 @@
-"""PERF-001 P-b source-axis bucketing contract."""
+"""Source-axis bucketing contract."""
 
 from __future__ import annotations
 

@@ -1,10 +1,10 @@
-"""Tier 6C: the resolved offline policy is the only loader network authority.
+"""The resolved offline policy is the only loader network authority.
 
-``Tier6HybridRuntimePlan.md`` Section 16.1 makes ``execution.offline`` real:
+``execution.offline`` is real:
 :func:`radiosim.utils.network.set_offline_policy` installs a process-wide policy,
 :func:`radiosim.utils.network.is_online` consults it *before* any socket probe,
 and the policy is propagated into every loader worker under both executors.
-Invariant S12 (Section 21) is "an offline run performs no socket probe and fails
+The invariant is "an offline run performs no socket probe and fails
 network-requiring loaders under both executors"; the tests below prove each half.
 """
 
@@ -168,7 +168,7 @@ _RACS_REQUEST = [("racs", {"band": "low", "flux_limit": 1000.0, "max_rows": 1})]
 
 @pytest.mark.parametrize("executor", ["thread", "process"])
 def test_offline_network_loader_fails_under_both_executors(executor, monkeypatch):
-    """S12 / Section 27 W5 -- the policy reaches thread *and* process workers."""
+    """The policy reaches thread *and* process workers."""
     probes: list[tuple[str, int]] = []
 
     def probe(host: str, port: int, timeout: float) -> bool:

@@ -61,7 +61,7 @@ class FormatRepresentationError(ResultIOError):
 
 
 class UnsupportedPolarizationBasisError(FormatRepresentationError):
-    """A correlation coordinate set is outside the two Tier 5 output bases."""
+    """A correlation coordinate set is outside the two output bases."""
 
 
 class UnsafeResultInputError(ResultIOError):
@@ -72,7 +72,7 @@ class UnsupportedSchemaVersionError(UnsafeResultInputError):
     """A versioned result uses an unsupported schema version."""
 
     GUIDANCE = (
-        "Tier 7 replaced radiosim.visibility 3.0.0 with 4.0.0, which adds the "
+        "Schema 4.0.0 replaced radiosim.visibility 3.0.0 and adds the "
         "optional jones group recording which Jones terms a run enabled, their "
         "resolved parameters, and the jones_sha256 that enters the scientific "
         "fingerprint. Schema 1.0.0 (no polarization basis, no receptor set), "
@@ -97,12 +97,12 @@ class UnsupportedSchemaVersionError(UnsafeResultInputError):
 
 
 class LegacyHDF5Error(UnsafeResultInputError):
-    """An unversioned pre-Tier-4 HDF5 file was supplied."""
+    """An unversioned legacy HDF5 file was supplied."""
 
     GUIDANCE = (
         "Legacy unversioned RadioSim HDF5 is not accepted because baseline names "
         "were parsed unsafely and scientific fields were incomplete. Re-run the "
-        "simulation with Tier 4 or convert a trusted file in an isolated pre-Tier-4 "
+        "simulation or convert a trusted file in an isolated legacy "
         "environment."
     )
 

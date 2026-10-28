@@ -1,10 +1,9 @@
 """The one place a Jones chain is evaluated for a solver.
 
-``Tier7JonesSciencePlan.md`` Section 14 (defect D4): before Tier 7B the point
-solver composed a :class:`~radiosim.core.jones.chain.JonesChain` while the
-HEALPix solver built its own constant ``H_p @ C_p`` product and left-multiplied
-it onto the beam, touching no chain at all.  A term added to the chain therefore
-applied to point sources and silently did **not** apply to diffuse sky -- the
+If the point solver composed a :class:`~radiosim.core.jones.chain.JonesChain`
+while the HEALPix solver built its own constant ``H_p @ C_p`` product, a term
+added to the chain would apply to point sources and silently **not** to diffuse
+sky -- the
 failure mode that makes a forward model quietly wrong rather than loudly broken.
 
 :func:`evaluate_antenna_jones` closes that permanently.  Both solvers call this
@@ -13,10 +12,10 @@ exactly one composition site and no term can reach one sky representation
 without reaching the other.
 
 The chain evaluation stays host-orchestrated and is deliberately *not* pushed
-into the compiled kernel: ``Tier6HybridRuntimePlan.md`` Section 13.6 authorizes
-exactly one compiled kernel (``core/contraction.py``), and the chain calls into
-astropy-derived quantities and, for ``E``, pyuvdata interpolation.  Tier 7 does
-not widen that boundary, add a second ``backend.compile`` call site, or change
+into the compiled kernel: exactly one kernel is compiled
+(``core/contraction.py``), and the chain calls into astropy-derived quantities
+and, for ``E``, pyuvdata interpolation.  This module does not widen that
+boundary, add a second ``backend.compile`` call site, or change
 the kernel's signature.
 """
 
@@ -60,8 +59,8 @@ def evaluate_antenna_jones(
     directions : DirectionBatch
         The directions for this ``(time, frequency)`` step.
     frequency_hz, time_mjd : float
-        Physical frequency and time, passed as values and not only as indices
-        (Section 13.2), so no term has to be pre-loaded with the observation
+        Physical frequency and time, passed as values and not only as indices,
+        so no term has to be pre-loaded with the observation
         grids at construction just to know what it is being evaluated at.
     freq_idx, time_idx : int
         The corresponding grid indices.
@@ -70,8 +69,7 @@ def evaluate_antenna_jones(
         own backend: two backends in one chain would silently mix array domains.
     dtype : dtype
         The resolved complex dtype for this chain.  The solver resolves it once
-        from ``PrecisionConfig`` and hands it down, so no term chooses its own
-        (Section 17.1, defects D8 and D9).
+        from ``PrecisionConfig`` and hands it down, so no term chooses its own.
 
     Returns
     -------

@@ -1,4 +1,4 @@
-"""SCI-007's fixture-scoped public polarization-frame accuracy bound."""
+"""The fixture-scoped public polarization-frame accuracy bound."""
 
 from __future__ import annotations
 

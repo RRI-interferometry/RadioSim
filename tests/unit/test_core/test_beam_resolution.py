@@ -1,4 +1,4 @@
-"""Tier 3C immutable canonical beam-assignment resolution contract tests."""
+"""Immutable canonical beam-assignment resolution contract tests."""
 
 from __future__ import annotations
 
@@ -199,7 +199,7 @@ def test_complete_public_error_hierarchy_and_exports_are_exact():
         "DuplicateBeamAssignmentError": errors.BeamAssignmentError,
         "IncompleteBeamAssignmentError": errors.BeamAssignmentError,
         "InconsistentBeamAssignmentError": errors.BeamAssignmentError,
-        # SCI-005 Stage 1, Section 3.2: the leg-wider-than-resolved-diameter
+        # The leg-wider-than-resolved-diameter
         # rejection is owned by beam-assignment resolution because per-antenna
         # diameters exist only after instrument resolution, so it is a typed
         # assignment error carrying no ``ConfigIssue`` code.
@@ -216,7 +216,7 @@ def test_complete_public_error_hierarchy_and_exports_are_exact():
         "BeamNormalizationError": errors.BeamLoadError,
         "UnsupportedBeamPrecisionError": errors.BeamLoadError,
         "BeamSamplingDerivationError": errors.BeamLoadError,
-        # SCI-005 Stage 2, Section 4.1.1: both rejections are owned by
+        # Both squint rejections are owned by
         # beam-system load rather than the document, because they need
         # resolved instrument, receptor, or frequency state.
         "SquintFrequencyDomainError": errors.BeamLoadError,
@@ -229,11 +229,10 @@ def test_complete_public_error_hierarchy_and_exports_are_exact():
     }
 
     assert tuple(errors.__all__) == tuple(expected)
-    # ``InvalidBeamGeometryError`` reaches the beam boundary only: Stage 1 may
-    # append to ``core/beam/errors.py`` and re-export from
-    # ``core/beam/__init__.py``, but ``src/radiosim/core/__init__.py`` is not on
-    # its writable list. SCI-005 Stage 2's two new error classes are bound by
-    # the same Section 7.3 writable list and stay at the beam boundary only.
+    # ``InvalidBeamGeometryError`` reaches the beam boundary only: it is
+    # re-exported from ``core/beam/__init__.py`` but not from
+    # ``src/radiosim/core/__init__.py``. The squint error classes
+    # likewise stay at the beam boundary only.
     beam_only = {
         "InvalidBeamGeometryError",
         "SquintFrequencyDomainError",

@@ -1,22 +1,19 @@
-"""Section 27 rows B1 and B2: NumPy/JAX-CPU and NumPy/Dask solver parity.
+"""NumPy/JAX-CPU and NumPy/Dask solver parity.
 
-Every workload in ``Tier6HybridRuntimePlan.md`` Section 13.4 is solved three
-times -- once on NumPy (the reference), once on CPU JAX, once on the Dask
-backend -- and compared under the Section 13.5 rule:
+Every workload below is solved three times -- once on NumPy (the reference),
+once on CPU JAX, once on the Dask backend -- and compared as follows:
 
 - JAX-CPU: ``|V_jax - V_numpy| <= atol + rtol * |V_numpy|`` with
   ``rtol = 1e-12`` and ``atol = 1e-12 * max(1, max|V_numpy|)``. Bit-identity is
   **not** required and must not be asserted: XLA may fuse and reorder the source
   reduction, so a float64 sum over ``N`` terms can legitimately differ in its
-  last bits. Tier 6A measured these workloads as bit-identical *before* the
-  restructure, on tiny inputs where XLA has little to fuse; that measurement is
-  explicitly not licence to tighten this to equality.
+  last bits. These workloads can be bit-identical on tiny inputs where XLA
+  has little to fuse, but that is not a licence to tighten this to equality.
 - Dask: bit-identical, because the backend delegates to the same NumPy
   operations. Asserting anything weaker there would hide a real defect.
 
 None of this is skippable. A CPU-only ``jax``/``jaxlib`` is a declared
-dependency of every pixi environment exactly so these rows are measured
-(Sections 28, 31, 32.8).
+dependency of every pixi environment exactly so these comparisons are measured.
 """
 
 from __future__ import annotations
@@ -43,7 +40,7 @@ from radiosim.core.visibility_healpix import (
 )
 from tests.fixtures.configs import valid_config_mapping
 
-# Section 13.5 tolerance for float64 accumulation.
+# Tolerance for float64 accumulation.
 RTOL = 1e-12
 ATOL_SCALE = 1e-12
 
@@ -228,7 +225,7 @@ def _run_healpix(
 
 
 def _run_hybrid(backend_name: str, tmp_path: Path) -> np.ndarray:
-    """Section 13.4 row 6: the hybrid workload is the sum of both components."""
+    """The hybrid workload is the sum of both components."""
     point = _run_point(backend_name, tmp_path, polarized=True)
     healpix = _run_healpix(backend_name, tmp_path, polarized=True)
     return point + healpix
@@ -242,7 +239,7 @@ def _backend(name: str):
     return get_backend("numpy")
 
 
-#: Every row of the Section 13.4 parity matrix.
+#: Every row of the parity matrix.
 WORKLOADS = {
     "point_unpolarized_1time_2freq": lambda name, tmp: _run_point(
         name, tmp, polarized=False, single_time=True
@@ -261,7 +258,7 @@ WORKLOADS = {
 
 
 def assert_within_section_13_5(reference: np.ndarray, candidate: np.ndarray) -> float:
-    """Assert the Section 13.5 predicate and return the measured deviation."""
+    """Assert the JAX-CPU tolerance predicate and return the measured deviation."""
     assert candidate.shape == reference.shape
     assert candidate.dtype == reference.dtype
     scale = max(1.0, float(np.max(np.abs(reference))))
@@ -278,7 +275,7 @@ def assert_within_section_13_5(reference: np.ndarray, candidate: np.ndarray) -> 
 def test_b1_numpy_and_jax_cpu_agree_within_the_stated_tolerance(
     tmp_path, workload: str
 ) -> None:
-    """B1: all seven Section 13.4 workloads, NumPy vs JAX-CPU."""
+    """All seven workloads, NumPy vs JAX-CPU."""
     reference = WORKLOADS[workload]("numpy", tmp_path)
     candidate = WORKLOADS[workload]("jax", tmp_path)
 
@@ -299,7 +296,7 @@ def test_b2_dask_is_bit_identical_to_numpy(tmp_path, workload: str) -> None:
 
 
 def test_hybrid_parity_row_also_satisfies_the_additivity_invariant(tmp_path) -> None:
-    """Section 13.4's hybrid row carries the Section 9.2 additivity requirement."""
+    """The hybrid row also satisfies the additivity requirement."""
     point = _run_point("jax", tmp_path, polarized=True)
     healpix = _run_healpix("jax", tmp_path, polarized=True)
     summed = _run_hybrid("jax", tmp_path)
@@ -409,10 +406,9 @@ def test_p_b_noncompiling_backends_are_byte_identical_to_identity_control(
 
 
 def test_parity_is_measured_rather_than_skipped() -> None:
-    """Section 31: after 6H there is no JAX skip left, in any module.
+    """There is no JAX skip left, in any module.
 
-    The six ``pytest.importorskip("jax")`` guards Tier 6A counted are gone --
-    not replaced by a differently-worded skip. A missing JAX is now a broken
+    The ``pytest.importorskip("jax")`` guards are gone -- not replaced by a differently-worded skip. A missing JAX is now a broken
     environment, and every one of these modules must fail loudly rather than
     quietly report a green run that measured nothing.
     """

@@ -4,9 +4,9 @@ Jones Matrix Framework
 RadioSim exposes a Jones-term framework in which every exported term carries
 real physics and says so. The high-level ``Simulator`` always applies geometric
 phase (K, a separate per-baseline function), the private solver-owned E-Jones
-primary beam — a scalar complex voltage on the diagonal, except when SCI-005
-Stage-2 beam squint is configured or a BeamFITS source authors the Stage-3
-full-efield literal, where it is generally full — and the
+primary beam — a scalar complex voltage on the diagonal, except when beam
+squint is configured or a BeamFITS source authors the full-efield
+literal, where it is generally full — and the
 exported receptor configuration (C) and output basis transform (H). Nine
 further exported Jones terms —
 gain (G), bandpass (B), cable reflection (Rc), instrumental delay (Kd),
@@ -25,9 +25,7 @@ exported concrete terms (eleven ``JonesTerm`` classes plus ``M`` and ``Q``)
 declare ``term_status: implemented``; none is an unconditional identity stub,
 and no optional block may resolve to an identity Jones or baseline factor.
 Parameter-dependent identity cases remain where an always-present physical
-transform is genuinely neutral. Tier 7 of the remediation programme is what
-turned each term from a name into physics, one slice at a time, and ``M`` and
-``Q`` were the last two.
+transform is genuinely neutral.
 
 RIME context
 ------------
@@ -74,11 +72,11 @@ There are exactly two exceptions, and both compose ``E`` from the antenna's
 **own resolved receptor matrix** rather than from anything the beam declares
 for itself:
 
-* SCI-005 Stage 2's ``beams.squint`` (:ref:`stage2-beam-squint`), accepted
+* ``beams.squint`` (:ref:`stage2-beam-squint`), accepted
   only on the ``analytic`` mode: the two native feeds sample the same scalar
   pattern at oppositely displaced directions, and the beam runtime composes
   :math:`E = C^\dagger D_b\,C` from those samples.
-* SCI-005 Stage 3's ``normalization: uvbeam_peak_common_v1``
+* ``normalization: uvbeam_peak_common_v1``
   (:ref:`stage3-full-efield`), accepted only on a ``kind: fits`` source: the
   file's complete complex ``data_array`` is converted by the frozen constant
   :math:`M = [[0, 1], [-1, 0]]` into the chain's own mixed-sign tangent pair
@@ -209,8 +207,7 @@ with ``H``. Reachable non-commuting cases include:
   ``X`` matrix is exactly :math:`I_2`, it is neutral and commutes trivially.
 
 RadioSim makes no approximation here: the forward model applies each term in
-the antenna's own basis at its own place in the chain (Section 12.2 of
-``Tier7JonesSciencePlan.md``), and the reported cube is the exact coordinate
+the antenna's own basis at its own place in the chain, and the reported cube is the exact coordinate
 transform of that result. The only invalid shortcut is interpreting a
 cross-basis result as though the same non-commuting electronics belonged to a
 native output-basis antenna. To inspect receptor-frame quantities directly, set
@@ -285,7 +282,7 @@ basis, whose :math:`\theta` points *South*, while RadioSim's brightness matrix
 is ordered ``(North, East)``. The bridge is one matrix,
 :math:`D = \operatorname{diag}(-1, 1)`: the kernel uses :math:`D P^X D` and the
 sky uses the matching field relabelling :math:`U_H = -U`. :math:`D` is
-**not** the SCI-006 east-X permutation :math:`P` and does not replace it --
+**not** the east-X permutation :math:`P` and does not replace it --
 :math:`P` is antidiagonal and stays inside :math:`J_{NE}`, :math:`D` is diagonal
 and is applied on both sides of the same brightness matrix. No further fitted or
 configurable :math:`V` flip exists.
@@ -339,13 +336,13 @@ What in that order is physical, and what is convention
   the receptor sees it, so
   :math:`C_p P_p=M(\mathrm{basis})R(\chi_p+\alpha_p)` is a single rotation of
   the receptor pair. Earlier releases placed ``P``
-  correlator-side of ``C``, following Tier 5's factorization; that is wrong for
+  correlator-side of ``C``; that is wrong for
   a circular receptor, where it would apply a real 2x2 rotation to the
   :math:`(R, L)` pair. Since
   :math:`S R(\alpha_p)=\mathrm{diag}(e^{-i\alpha_p},e^{+i\alpha_p})S`, the
   correct effect on circular polarizations is a pair of opposite phases, which
   multiplies :math:`V_{RL}` by :math:`e^{-2i\alpha_p}` and :math:`V_{LR}` by
-  :math:`e^{+2i\alpha_p}`. The retired pre-SCI-006 linear binding
+  :math:`e^{+2i\alpha_p}`. The retired earlier linear binding
   used :math:`M_{\mathrm{old}}=I_2`; that special case made the two placements
   agree and hid the error while ``P`` did not exist. The current east-X binding
   uses :math:`M(\mathrm{linear})=P`, and
@@ -354,8 +351,8 @@ What in that order is physical, and what is convention
   therefore distinguishes the orders for both linear and circular receptors.
   See :doc:`../migration_guide`.
 * **Physical, and tested whenever ``E`` is non-scalar.** The relative order of
-  ``E`` and ``P``. For a beam declaration that authors neither SCI-005 Stage-2
-  ``beams.squint`` nor Stage-3 ``normalization: uvbeam_peak_common_v1``, ``E``
+  ``E`` and ``P``. For a beam declaration that authors neither
+  ``beams.squint`` nor ``normalization: uvbeam_peak_common_v1``, ``E``
   is a scalar complex voltage on the diagonal, so it
   commutes with everything and ``C E P`` and ``C P E`` remain numerically
   identical — the order was fixed at ``C E P`` in anticipation of a

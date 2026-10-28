@@ -179,7 +179,7 @@ only when a run enabled an optional Jones or baseline term, and a file without
 it is read as "no optional terms enabled" rather than rejected.  This preserves
 the optional group's structural
 absence for the current empty optional-term inventory; it does not promise
-pre-SCI-006 visibility values or scientific fingerprints.  It is the one
+visibility values from earlier releases or scientific fingerprints.  It is the one
 optional group in the schema; every other group is mandatory, and a partially
 present ``jones`` group is rejected like any other allowlist mismatch.
 

@@ -1,6 +1,6 @@
-"""Tier 7F: the ``P`` term's mathematics, mounts, flags, and observable effect.
+"""The ``P`` term's mathematics, mounts, flags, and observable effect.
 
-``Tier7JonesSciencePlan.md`` Section 20.7.  The parallactic angle is
+The parallactic angle is
 
 .. code-block:: text
 
@@ -13,10 +13,10 @@ receptor mathematics uses.  With ``alpha_p=eta_p psi_p+nasmyth_p el``, the
 general composition is ``C_p P_p=M(basis)R(chi_p+alpha_p)``. Ordinary alt-az,
 used by the combined-angle oracle below, has ``alpha_p=psi_p``.
 
-Invariants asserted here: **I2**, **I3**, **I6**, **I7**, **I9**, the Section
-29.1 astropy cross-check, and Section 20.7's own statements -- ``P P^T = I2``,
-antisymmetry in hour angle, ``psi = 0`` for ``dec = lat`` at ``H = 0``, and the
-per-mount factors.
+Asserted here: the declared flags, the batch shape, wide-field behaviour, the
+chain-order placement, the astropy cross-check, and the closed-form properties
+-- ``P P^T = I2``, antisymmetry in hour angle, ``psi = 0`` for ``dec = lat`` at
+``H = 0``, and the per-mount factors.
 
 Three independent oracles are used for ``psi``, deliberately:
 
@@ -31,7 +31,7 @@ Three independent oracles are used for ``psi``, deliberately:
    ``EarthLocation`` and ``Time``).  This one agrees to ~1e-5 rad rather than to
    1e-10, and the test says why: the residual is the difference between
    RadioSim's idealized spherical site model and astropy's rigorous transform
-   (polar motion and diurnal aberration), which lives in Tier 7B's
+   (polar motion and diurnal aberration), which lives in the
    ``DirectionBatch`` and not in ``P``.  Feeding both the *same* ``(H, dec,
    lat)`` closes the gap to 1e-15, and that is asserted too, so the residual is
    attributed rather than tolerated.
@@ -86,7 +86,7 @@ _SITE_LATITUDE_RAD = math.radians(-30.72152)
 
 
 def plan_psi(hour_angle_rad, dec_rad, latitude_rad: float) -> np.ndarray:
-    """Section 20.7's closed form, transcribed from the plan."""
+    """The closed form for ``psi``, written out independently."""
     hour_angle = np.asarray(hour_angle_rad, dtype=np.float64)
     dec = np.asarray(dec_rad, dtype=np.float64)
     return np.arctan2(
@@ -148,7 +148,7 @@ def vector_psi(alt_rad, az_rad, latitude_rad: float) -> np.ndarray:
 
 
 def plan_rotation(angle_rad: float) -> np.ndarray:
-    """Section 20.7's ``R(a)``, transcribed from the plan."""
+    """The rotation ``R(a)``, written out independently."""
     return np.array(
         [
             [math.cos(angle_rad), math.sin(angle_rad)],
@@ -217,14 +217,14 @@ def _evaluate(
 
 
 # ---------------------------------------------------------------------------
-# psi against three independent oracles (Section 29.1)
+# psi against three independent oracles
 # ---------------------------------------------------------------------------
 
 
 def test_psi_matches_astropys_position_angle_over_a_dense_grid() -> None:
     """Oracle 1, over a dense ``(H, dec, lat)`` grid, to better than 1e-10 rad.
 
-    Section 20.7 states the tolerance; the grid is dense in all three arguments
+    The grid is dense in all three arguments
     and spans both hemispheres, both sides of the meridian, and the polar caps,
     because the whole reason for the two-argument arctangent is that the
     quadrant must survive over the whole sky.
@@ -268,7 +268,7 @@ def test_psi_matches_astropys_full_frame_machinery_within_the_site_model() -> No
     position angle agree to ~1e-15.  Given the same *sky directions*, they
     differ by ~1e-5 rad, because ``DirectionBatch`` inverts the horizontal
     transform with an idealized spherical rotation while astropy carries polar
-    motion and diurnal aberration.  That residual is a Tier 7B property of the
+    motion and diurnal aberration.  That residual is a property of the
     direction batch, not a property of ``P``, and this test says which is which
     rather than widening one tolerance to cover both.
     """
@@ -317,12 +317,12 @@ def test_psi_matches_astropys_full_frame_machinery_within_the_site_model() -> No
 
 
 # ---------------------------------------------------------------------------
-# Section 20.7's own statements about psi
+# Closed-form statements about psi
 # ---------------------------------------------------------------------------
 
 
 def test_psi_vanishes_for_a_source_at_the_zenith_meridian() -> None:
-    """``psi = 0`` identically for ``dec = lat`` at ``H = 0`` (Section 20.7)."""
+    """``psi = 0`` identically for ``dec = lat`` at ``H = 0``."""
     for latitude in (-1.2, -0.5361, 0.0, 0.9):
         angle = parallactic_angle(
             hour_angle_rad=np.array([0.0]),
@@ -333,7 +333,7 @@ def test_psi_vanishes_for_a_source_at_the_zenith_meridian() -> None:
 
 
 def test_psi_is_antisymmetric_about_transit() -> None:
-    """``psi(-H) = -psi(H)`` for every declination (Section 20.7)."""
+    """``psi(-H) = -psi(H)`` for every declination."""
     hour_angles = np.radians(np.arange(1.0, 180.0, 3.0))
     for dec_deg in (-70.0, -30.0, 0.0, 25.0, 60.0):
         dec = np.full_like(hour_angles, math.radians(dec_deg))
@@ -364,7 +364,7 @@ def test_psi_uses_a_two_argument_arctangent_over_the_whole_sky() -> None:
 
 
 # ---------------------------------------------------------------------------
-# The mount table (Section 20.7)
+# The mount table
 # ---------------------------------------------------------------------------
 
 
@@ -397,8 +397,8 @@ def test_a_non_rotating_mount_contributes_exactly_the_identity(
 
     ``None`` -- which is what every layout-file source resolves to, because no
     layout format carries a mount column -- is the ``fixed`` case.  That is the
-    choice invariant I1 rests on: the optional ``P`` contribution is exactly
-    the identity for those current sources.
+    choice that makes the optional ``P`` contribution exactly the identity
+    for those sources.
     """
     directions = _sample_directions()
     block = _evaluate(_term((mount_type, mount_type)), directions)
@@ -442,7 +442,7 @@ def test_a_nasmyth_mount_adds_the_signed_elevation(
 
 
 def test_each_antenna_row_carries_its_own_mount() -> None:
-    """A heterogeneous array is per-antenna, not per-array (Section 20.7)."""
+    """A heterogeneous array is per-antenna, not per-array."""
     directions = _sample_directions()
     term = _term(("alt-az", "fixed"))
 
@@ -462,18 +462,18 @@ def test_an_antenna_row_outside_the_instrument_is_rejected() -> None:
 
 
 def test_an_unmodelled_mount_cannot_reach_the_term() -> None:
-    """The constructor refuses what Section 24's R12 rejects one level up."""
+    """The constructor refuses what configuration validation rejects one level up."""
     with pytest.raises(ValueError, match="mount_type"):
         _term(("alt-az", "phased"))
 
 
 # ---------------------------------------------------------------------------
-# I2 and I3 -- declared flags are true, and the batch has the mandated shape
+# Declared flags are true, and the batch has the mandated shape
 # ---------------------------------------------------------------------------
 
 
 def test_p_is_direction_and_time_dependent_and_achromatic() -> None:
-    """Section 20.12's row for ``P``, as declared and as computed."""
+    """The declared and computed properties of ``P``."""
     term = _term()
     assert term.name == "P"
     assert term.term_status == "implemented"
@@ -499,14 +499,14 @@ def test_p_is_direction_and_time_dependent_and_achromatic() -> None:
 
 
 def test_a_dde_term_returns_one_matrix_per_direction() -> None:
-    """I3: ``(n_dir, 2, 2)``, never a single broadcast matrix."""
+    """``(n_dir, 2, 2)``, never a single broadcast matrix."""
     for n_dir in (1, 5, 37):
         block = _evaluate(_term(), _sample_directions(n_dir))
         assert block.shape == (n_dir, 2, 2)
 
 
 def test_p_is_unitary_everywhere_and_never_diagonal_when_it_rotates() -> None:
-    """I2: ``P P^H = I2`` exactly, and the declared ``False`` has a witness."""
+    """``P P^H = I2`` exactly, and the declared ``False`` has a witness."""
     term = _term()
     assert term.is_unitary() is True
     assert term.is_diagonal() is False
@@ -532,9 +532,9 @@ def test_p_is_unitary_everywhere_and_never_diagonal_when_it_rotates() -> None:
 def test_a_non_rotating_array_declares_the_identity_it_is() -> None:
     """The flags are computed from the resolved mounts, never hard-coded.
 
-    R7 makes this configuration unreachable from a document, and the flags are
-    still computed rather than asserted, because a hard-coded ``False`` is a
-    claim nothing checks -- the vacuous-flag failure mode I2 exists to prevent.
+    Configuration makes this case unreachable from a document, and the flags
+    are still computed rather than asserted, because a hard-coded ``False`` is
+    a claim nothing checks -- the vacuous-flag failure mode.
     """
     term = _term(("fixed", "equatorial"))
     assert term.is_identity() is True
@@ -544,12 +544,12 @@ def test_a_non_rotating_array_declares_the_identity_it_is() -> None:
 
 
 # ---------------------------------------------------------------------------
-# I9 -- P is wide-field
+# P is wide-field
 # ---------------------------------------------------------------------------
 
 
 def test_psi_varies_across_a_wide_field_and_is_constant_across_a_narrow_one() -> None:
-    """I9, both halves, with the narrow-field limit stated as a limit.
+    """Both halves, with the narrow-field limit stated as a limit.
 
     Over a 20-degree batch ``psi`` varies by a measurable amount; as the batch
     shrinks it converges on the single-direction value.  This is the property
@@ -557,13 +557,12 @@ def test_psi_varies_across_a_wide_field_and_is_constant_across_a_narrow_one() ->
     rotation, and it is why the two deleted wide-field rotation classes are
     subsumed exactly rather than approximately.
 
-    DEVIATION FROM SECTION 27's LITERAL I9.  The invariant reads "over a
-    0.01-degree batch it is constant to ``1e-12``".  That is not achievable and
+    A constant-to-``1e-12`` check over a 0.01-degree batch is not achievable and
     is not the physics: ``dpsi/dtheta`` is of order unity away from the poles,
     so a 0.01-degree batch spans of order ``1e-4`` radians of direction and
     therefore of order ``1e-5`` radians of ``psi``.  A test asserting ``1e-12``
     there would be asserting that ``P`` is *not* wide-field, which contradicts
-    the same invariant's first half.  What is asserted instead is strictly
+    the first half.  What is asserted instead is strictly
     stronger than a single tolerance: the spread is first order in the field
     width (halving the width halves it, to one part in a thousand), and it does
     reach ``1e-12`` once the batch is small enough for that scaling to take it
@@ -614,7 +613,7 @@ def test_the_matrix_itself_varies_across_a_wide_batch() -> None:
 
 
 # ---------------------------------------------------------------------------
-# I6 -- the chain-order correction, as algebra
+# The chain-order placement, as algebra
 # ---------------------------------------------------------------------------
 
 
@@ -623,11 +622,9 @@ def test_the_matrix_itself_varies_across_a_wide_batch() -> None:
 def test_c_times_p_is_the_receptor_at_the_combined_angle(
     chi_deg: float, psi_rad: float
 ) -> None:
-    """I6 for ordinary alt-az: ``C P=M R(chi+psi)``, not ``P C``.
+    """For ordinary alt-az: ``C P=M R(chi+psi)``, not ``P C``.
 
-    This is the whole reason Tier 7F moves ``P``.  The retired Tier-5 linear
-    binding used ``M_old = I2`` and could not expose the order error. SCI-006's
-    east-X binding uses ``M = P``; current linear and circular receptors both
+    The east-X linear binding uses ``M = P``; linear and circular receptors both
     distinguish the reversed order. The corrected placement is the one that
     composes into a single rotation of the receptor pair.
     """
@@ -641,7 +638,7 @@ def test_c_times_p_is_the_receptor_at_the_combined_angle(
     np.testing.assert_allclose(receptor @ rotation, combined, rtol=0.0, atol=1e-15)
     assert not np.allclose(rotation @ receptor, combined, atol=1e-6)
 
-    # SCI-006 makes the linear receptor ``P R(chi)``.  Its corrected sky-side
+    # The linear receptor is ``P R(chi)``.  Its sky-side
     # placement still combines angles, while the reversed placement does not.
     linear = np.asarray(SKY_NORTH_EAST_TO_LINEAR_XY) @ basis_rotation_matrix(chi)
     linear_combined = np.asarray(SKY_NORTH_EAST_TO_LINEAR_XY) @ basis_rotation_matrix(
@@ -655,11 +652,11 @@ def test_c_times_p_is_the_receptor_at_the_combined_angle(
 def test_a_field_rotation_is_a_pair_of_phases_in_the_circular_basis(
     psi_rad: float,
 ) -> None:
-    """Section 12.1's identity: ``S R(psi) S^H = diag(e^{-i psi}, e^{+i psi})``.
+    """The identity ``S R(psi) S^H = diag(e^{-i psi}, e^{+i psi})``.
 
-    Under the Tier 5 order the circular ``(R, L)`` pair would be *mixed* by a
+    With the wrong order the circular ``(R, L)`` pair would be *mixed* by a
     real 2x2 rotation, which is not what a field rotation does to circular
-    polarizations; under the corrected order it is a pair of opposite phases.
+    polarizations; with the correct order it is a pair of opposite phases.
     """
     s_matrix = np.asarray(SKY_NORTH_EAST_TO_CIRCULAR_RL)
     composed = s_matrix @ plan_rotation(psi_rad) @ s_matrix.conj().T
@@ -716,7 +713,7 @@ def test_a_field_rotation_turns_q_and_u_by_twice_the_angle(psi_rad: float) -> No
 
 
 def test_an_unpolarized_coherency_is_invariant_under_a_field_rotation() -> None:
-    """The I-row invariant, as algebra: ``R I2 R^T = I2`` for any angle."""
+    """The Stokes-I row, as algebra: ``R I2 R^T = I2`` for any angle."""
     coherency = 0.5 * np.eye(2, dtype=np.complex128)
     for psi in (0.2, -1.7, 3.0):
         rotation = plan_rotation(psi)
@@ -759,7 +756,7 @@ def _cube(
 
 
 def test_a_configured_parallactic_angle_changes_the_visibilities(tmp_path) -> None:
-    """I7, for ``P``: a polarized sky on an alt-az array is not the same run."""
+    """A polarized sky on an alt-az array is not the same run."""
     clean = _cube(tmp_path, None, mount_types="fixed")
     rotated = _cube(tmp_path, {"P": {"enabled": True}})
 
@@ -768,7 +765,7 @@ def test_a_configured_parallactic_angle_changes_the_visibilities(tmp_path) -> No
 
 
 def test_an_unpolarized_sky_on_a_homogeneous_array_is_untouched(tmp_path) -> None:
-    """Section 20.7's I-row invariant, end to end.
+    """An unpolarized sky is unaffected by a uniform field rotation, end to end.
 
     Every antenna shares one mount and one latitude, so every antenna's ``P`` is
     the same rotation; an unpolarized coherency commutes with it, and the
@@ -808,10 +805,8 @@ def test_a_heterogeneous_array_breaks_that_invariance(tmp_path) -> None:
 def test_a_rotated_receptor_composes_with_the_field_rotation(tmp_path) -> None:
     """Static ``chi`` and ordinary-alt-az ``alpha=psi`` add without rejection.
 
-    ``Tier5ReceptorFeedPlan.md`` Section 12.3 refused the combination outright
-    and said it would become legal "when Tier 7 implements ``P``". Tier 7F's
-    sky-side placement, amended by SCI-006, supplies the corrected composition:
-    the run is accepted and the receptor is at ``chi+psi`` for this alt-az case.
+    The sky-side placement of ``P`` supplies the composition: the run is
+    accepted and the receptor is at ``chi+psi`` for this alt-az case.
     """
     receptors = {"receptors": {"default": {"feed_rotation_deg": 31.0}}}
 
@@ -852,7 +847,7 @@ def test_the_term_is_stateless_across_direction_batches() -> None:
 
 
 def test_the_resolved_term_uses_the_instruments_own_latitude(tmp_path) -> None:
-    """``psi`` is evaluated at the site, not at a default (Section 20.7)."""
+    """``psi`` is evaluated at the site, not at a default."""
     resolved = resolve_for(tmp_path, {"P": {"enabled": True}}, mount_types="alt-az")
     term = resolved.term("P")
 

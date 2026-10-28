@@ -1,27 +1,23 @@
-"""Tier 5D and Tier 7F: the canonical Jones chain composition order.
+"""The canonical Jones chain composition order.
 
-``Tier7JonesSciencePlan.md`` Section 12.2 fixes the factorization, leftmost
-nearest the correlator::
+The factorization, leftmost nearest the correlator, is::
 
     J_p = H_p G_p B_p Rc_p Kd_p X_p D_p C_p E_p P_p T_p Z_p   (K separate)
 
 :class:`~radiosim.core.jones.chain.JonesChain` composes
 ``terms[0] @ terms[1] @ ... @ terms[-1]``, so that factorization is exactly the
 order in which the solver must *add* the terms.  The order is proven here with
-deliberately non-commuting synthetic terms (invariant S13) rather than inferred
+deliberately non-commuting synthetic terms rather than inferred
 from a run whose selected factors happen to commute.
 
-CORRECTED BY: Tier 7F.  ``Tier5ReceptorFeedPlan.md`` Section 19.1 placed ``P``
-*correlator-side* of ``C``, and said -- correctly for its own scope -- that the
-placement was unobservable while every optional term was an identity.  Section
-12.1 shows it is wrong for a circular receptor: the physical composite is
-``M(circular) R(chi_p + alpha_p) = C R(alpha_p)``, so ``R(alpha_p)`` must sit
-sky-side of ``C``, where ``alpha_p=eta_p psi_p+nasmyth_p el``. Under the Tier 5
-order the composite applies a real 2x2 rotation to the
-``(R, L)`` pair, when the correct effect is a pair of opposite phases.  SCI-006
-also makes the native linear matrix ``P`` rather than ``I2``; ``P`` does not
-commute with a general rotation, so both native bases now distinguish the two
-placements.  Invariant **I6** below is the test that separates them.
+The placement of ``P`` matters for a circular receptor: the physical composite
+is ``M(circular) R(chi_p + alpha_p) = C R(alpha_p)``, so ``R(alpha_p)`` must
+sit sky-side of ``C``, where ``alpha_p=eta_p psi_p+nasmyth_p el``.  Placing
+``P`` correlator-side of ``C`` would apply a real 2x2 rotation to the
+``(R, L)`` pair, when the correct effect is a pair of opposite phases.  The
+native linear matrix is ``P``, which does not commute with a general rotation,
+so both native bases distinguish the two placements.  The tests below separate
+them.
 """
 
 from __future__ import annotations
@@ -52,7 +48,7 @@ LOCATION = EarthLocation.from_geodetic(
     1073.0 * u.m,
 )
 
-#: Section 18.1 ``S``, written from the plan rather than imported.
+#: The circular-basis ``S`` matrix, written out rather than imported.
 PLAN_S = (1.0 / np.sqrt(2.0)) * np.array(
     [[1.0, 1.0j], [1.0, -1.0j]],
     dtype=np.complex128,
@@ -194,7 +190,7 @@ def _chain(
 
 
 def plan_rotation(chi_rad: float) -> np.ndarray:
-    """Section 18.1 ``R(chi)``, written from the plan."""
+    """The rotation ``R(chi)``, written out independently."""
     return np.array(
         [
             [np.cos(chi_rad), np.sin(chi_rad)],
@@ -209,12 +205,12 @@ def _antenna_id(instrument: SolverInstrumentView, row: int) -> AntennaId:
 
 
 # ---------------------------------------------------------------------------
-# S13: the composition rule itself
+# The composition rule itself
 # ---------------------------------------------------------------------------
 
 
 def test_chain_composes_the_first_added_term_leftmost() -> None:
-    """``JonesChain`` composes ``terms[0] @ ... @ terms[-1]`` (S13)."""
+    """``JonesChain`` composes ``terms[0] @ ... @ terms[-1]``."""
     backend = get_backend("numpy")
     chain = JonesChain(backend)
     chain.add_term(_ConstantJones("first", FIRST))
@@ -232,7 +228,7 @@ def test_chain_composes_the_first_added_term_leftmost() -> None:
 
 
 def test_chain_composes_the_full_twelve_term_canonical_order() -> None:
-    """Invariant I5, over every term the designed chain can carry.
+    """Over every term the designed chain can carry.
 
     Twelve deliberately non-commuting synthetic terms, added in the documented
     order, must compose to exactly ``terms[0] @ ... @ terms[-1]``.  Each factor
@@ -283,12 +279,10 @@ def test_chain_composes_the_full_twelve_term_canonical_order() -> None:
 
 
 def test_chain_rejects_a_baseline_dependent_term() -> None:
-    """Defect D7: ``add_term`` enforces what its docstring always claimed.
+    """``add_term`` rejects a baseline-dependent term.
 
-    ANCHOR UPDATED BY: Tier 7H.  ``BaselineMultiplicativeJones`` no longer takes
-    zero arguments -- it takes the baselines it was resolved against and one
-    matrix each -- so the probe is a real term rather than an empty one.  What
-    is asserted is unchanged.
+    ``BaselineMultiplicativeJones`` takes the baselines it was resolved against
+    and one matrix each, so the probe is a real term rather than an empty one.
     """
     import numpy as np
 
@@ -313,14 +307,14 @@ def test_chain_docstring_states_the_canonical_section_19_1_order() -> None:
     docstring = JonesChain.__doc__ or ""
     assert "J_total = H @ G @ B @ Rc @ Kd @ X @ D @ C @ E @ P @ T @ Z" in docstring
     assert "terms[0] @ terms[1] @ ... @ terms[-1]" in docstring
-    # Neither the pre-Tier-5 factorization nor the superseded Tier 5 one may
-    # survive as a statement of what the chain *is*.
+    # Superseded factorizations may not survive as a statement of what the
+    # chain *is*.
     assert "B @ G @ D @ P @ E @ T @ Z @ K" not in docstring
     assert "J_total = H @ G @ B @ D @ P @ C @ E @ T @ Z" not in docstring
 
 
 # ---------------------------------------------------------------------------
-# S13: the point solver's add order
+# The point solver's add order
 # ---------------------------------------------------------------------------
 
 
@@ -329,13 +323,9 @@ def test_point_solver_with_empty_optional_inventory_carries_owned_h_c_e(
 ) -> None:
     """The current empty optional-term inventory composes ``H``, ``C``, ``E``.
 
-    FLIPPED BY: Tier 7C.  The gate version enabled six optional terms through a
-    ``jones_config`` dictionary and asserted the full ``CANONICAL_ORDER``.  All
-    six of those terms multiplied by the identity, the dictionary was hard-coded
-    to ``None`` at the only production call site, and 7C removed both.  All
-    optional terms are now implemented and are spliced into their canonical
-    slots when configured.  This test deliberately supplies the empty optional
-    inventory and pins only the three factors the solver always owns.
+    Optional terms are spliced into their canonical slots when configured.
+    This test deliberately supplies the empty optional inventory and pins only
+    the three factors the solver always owns.
     """
     chain = _chain(tmp_path)
     assert tuple(term.name for term in chain.terms) == ("H", "C", "E")
@@ -362,7 +352,7 @@ def test_empty_optional_chain_respects_the_owned_canonical_slots(
 
 
 # ---------------------------------------------------------------------------
-# S13 at the solver: a chain whose factors genuinely do not commute
+# At the solver: a chain whose factors genuinely do not commute
 # ---------------------------------------------------------------------------
 
 
@@ -452,18 +442,10 @@ def test_composed_chain_equals_h_times_c_times_e(
 def test_a_rotated_receptor_is_carried_by_the_chain_without_a_rejection(
     tmp_path: Path,
 ) -> None:
-    """Section 12.3's rejection had exactly one trigger, and 7C removed it.
+    """A rotated receptor is carried by the chain without a rejection.
 
-    FLIPPED BY: Tier 7C.  ``_reject_parallactic_rotation`` fired only when a
-    ``jones_config`` enabled ``P``; with the dictionary gone the combination it
-    guarded could not be expressed through any entry point.
-
-    FLIPPED BY: Tier 7F, which deleted the guard outright and placed the now-real
-    ``P`` sky-side of ``C``; SCI-006 then fixed the native linear matrix.  The
-    current composition is ``C_p P_p=M(basis)R(chi_p+alpha_p)``, with
-    ``alpha_p=eta_p psi_p+nasmyth_p el``.  The blanket mount-type rejection
-    beside the old guard is now rejection R15, which names the fix rather than
-    the tier.
+    The composition is ``C_p P_p=M(basis)R(chi_p+alpha_p)``, with
+    ``alpha_p=eta_p psi_p+nasmyth_p el``.
     """
     chain = _chain(tmp_path, {"default": {"feed_rotation_deg": 15.0}})
     assert tuple(term.name for term in chain.terms) == ("H", "C", "E")
@@ -479,7 +461,7 @@ def test_resolved_receptors_are_required_by_the_chain_builder() -> None:
 
 
 # ---------------------------------------------------------------------------
-# I6: the corrected placement of P, at the solver's own chain builder
+# The placement of P, at the solver's own chain builder
 # ---------------------------------------------------------------------------
 
 
@@ -540,11 +522,11 @@ def test_the_solver_places_p_sky_side_of_c_and_e(tmp_path: Path) -> None:
 def test_the_composed_chain_is_the_receptor_at_the_combined_angle(
     tmp_path: Path,
 ) -> None:
-    """Invariant I6, through the solver, for a circular receptor.
+    """Through the solver, for a circular receptor.
 
     For this ordinary alt-az case ``alpha=psi``. ``H C E P`` with static
     ``chi`` must equal
-    ``T(circular -> linear) M(circular) R(chi + psi) E``. Under the Tier 5
+    ``T(circular -> linear) M(circular) R(chi + psi) E``. Under a
     correlator-side placement the product would instead be
     ``T(circular -> linear) R(psi) M(circular) R(chi) E``. The reversed
     placement is built explicitly below and differs.
@@ -633,7 +615,7 @@ def test_a_field_rotation_is_two_phases_on_a_circular_receptor(
     Reported in the receptor's own ``circular_rl`` basis, the composite
     ``H C P (C)^-1`` is ``diag(e^{-i psi}, e^{+i psi})``: a field rotation
     phases ``R`` and ``L`` oppositely and does not mix them.  A real 2x2
-    rotation of the ``(R, L)`` pair -- which is what the Tier 5 order produces
+    rotation of the ``(R, L)`` pair -- which is what a correlator-side placement produces
     -- would have a non-zero off-diagonal, and the assertion below is exactly
     that it does not.
     """
@@ -706,18 +688,14 @@ def test_a_field_rotation_is_two_phases_on_a_circular_receptor(
 
 
 # ---------------------------------------------------------------------------
-# SCI-005 Stage 2: the replacement order oracle, with a non-scalar E
+# Order oracle with a non-scalar E
 # ---------------------------------------------------------------------------
 #
-# ``docs/development/sci005_beam_physics_plan.md`` Section 4.2 retires the
-# scalar-only order oracle outright:
-#
-#     "Stage 2 must replace the scalar-only order-unobservability oracle with
-#     an analytic non-commuting case: choose unequal finite ``b0`` and ``b1``, a
-#     nontrivial unitary ``C`` built on a **rotated linear** receptor, and a
-#     nontrivial ``P``; prove ``C E P`` equals ``D_b C P`` and differs from
-#     ``C P E``. The scalar disabled case remains a separate byte-identity
-#     regression."
+# A scalar-only order oracle cannot see the order, so this uses an analytic
+# non-commuting case: unequal finite ``b0`` and ``b1``, a nontrivial unitary
+# ``C`` built on a **rotated linear** receptor, and a nontrivial ``P``; ``C E P``
+# equals ``D_b C P`` and differs from ``C P E``.  The scalar disabled case
+# remains a separate byte-identity regression.
 #
 # The two halves live in different files by design. The ``C E P == D_b C P``
 # statement is an ``E``-composition property and is asserted against an
@@ -728,7 +706,7 @@ def test_a_field_rotation_is_two_phases_on_a_circular_receptor(
 # observable claim about the order the solver composes rather than a claim that
 # happens to hold because every factor is a scalar multiple of the identity.
 #
-# The receptor really has to be linear. Section 4.2 rules that for any circular
+# The receptor really has to be linear. For any circular
 # receptor ``C = S R(chi)``,
 #
 #     E = C^dagger diag(b0, b1) C
@@ -740,18 +718,17 @@ def test_a_field_rotation_is_two_phases_on_a_circular_receptor(
 # its own right, and the companion assertion at the end of the test below keeps
 # that witness next to the oracle it explains.
 #
-# Every existing test above is untouched. ``test_composed_chain_equals_h_
-# times_c_times_e`` remains exactly the disabled-case regression Section 4.2
-# asks to keep: same fixture, no squint block, scalar ``E``.
+# ``test_composed_chain_equals_h_times_c_times_e`` remains the disabled-case
+# regression: same fixture, no squint block, scalar ``E``.
 
 
 def _squint_block(positive_native_feed: str) -> dict[str, Any]:
-    """The Stage-2 squint block, in the frozen Section 4.1 field spelling.
+    """The beam-squint block.
 
     The shipped layout carries no mount type, so both antennas resolve to
     ``fixed`` and the boresight the adapter derives is well defined at zenith
-    (Section 4.2.1 rules only the *rotating* mount undefined there).  The feed
-    label is a parameter because Section 4.1.1 requires it to belong to the
+    (only a *rotating* mount is undefined there).  The feed
+    label is a parameter because it must belong to the
     resolved receptor basis: ``x``/``y`` for ``linear``, ``r``/``l`` for
     ``circular``.
     """
@@ -809,7 +786,7 @@ def _squint_solver_components(
 def test_a_squint_enabled_chain_makes_the_h_c_e_order_observable(
     tmp_path: Path,
 ) -> None:
-    """Section 4.2's replacement oracle: ``E`` no longer commutes with ``C``.
+    """``E`` no longer commutes with ``C``.
 
     A **rotated linear** receptor reported in a circular output basis gives
     three genuinely different matrices -- a non-identity ``H``, ``C = P
@@ -818,8 +795,7 @@ def test_a_squint_enabled_chain_makes_the_h_c_e_order_observable(
     statement about order: ``C @ E`` differs from ``E @ C``, so the middle pair
     does not commute, and the permuted products are different matrices.
 
-    Section 4.2 requires the receptor to be linear here and says why in exact
-    algebra: with ``C = P R(chi)`` the composed ``E`` is
+    The receptor must be linear here, for an exact algebraic reason: with ``C = P R(chi)`` the composed ``E`` is
     ``R(chi)^dagger diag(b1, b0) R(chi)``, whose diagonals differ by
     ``cos(2 chi) (b1 - b0)`` and whose off-diagonal is
     ``sin(2 chi) (b1 - b0) / 2`` -- both non-zero at ``chi = 31 deg`` with
@@ -892,8 +868,8 @@ def test_a_squint_enabled_chain_makes_the_h_c_e_order_observable(
     receptor = _term("C")
     beam = _term("E")
 
-    # The pre-Stage-2 situation this test replaces: a scalar ``E`` commutes
-    # with everything, so the order could not be seen.  It is not scalar here.
+    # A scalar ``E`` would commute with everything, so the order could not be
+    # seen.  It is not scalar here.
     assert beam.shape == (n_sources, 2, 2)
     assert float(np.max(np.abs(beam[:, 0, 1]))) > 1e-3
     assert float(np.max(np.abs(beam[:, 0, 0] - beam[:, 1, 1]))) > 1e-3
@@ -919,7 +895,7 @@ def test_a_squint_enabled_chain_makes_the_h_c_e_order_observable(
     assert not np.allclose(expected, receptor @ transform @ beam, atol=1e-6)
 
     # Companion witness: the same squint on a *circular* receptor gives the
-    # Section 4.2 identity instead -- exactly equal diagonals and exact
+    # circular-commutation identity instead -- exactly equal diagonals and exact
     # commutation with every real rotation -- which is why the oracle above
     # cannot be built on one.  ``E`` is still generally full there.
     _instrument, circular_beams, circular_receptors = _squint_solver_components(
@@ -969,12 +945,11 @@ def test_a_squint_enabled_chain_makes_the_h_c_e_order_observable(
 
 
 # ---------------------------------------------------------------------------
-# SCI-005 Stage 3: the order oracle with a generally full efield ``E``
+# Order oracle with a generally full efield ``E``
 # ---------------------------------------------------------------------------
 #
-# ``docs/development/sci005_beam_physics_plan.md`` Section 5.6 requires "full
-# Jones order tests with non-commuting ``C``, ``E``, and ``P``", and Section
-# 8.1's ``receptor_factorizations`` row fixes the three measurements exactly:
+# Full Jones order tests with non-commuting ``C``, ``E``, and ``P`` take three
+# measurements:
 #
 #     ``factorization_max_abs_residual`` is the largest entrywise absolute
 #     difference between the production ``C @ E`` and ``J_native``;
@@ -983,23 +958,22 @@ def test_a_squint_enabled_chain_makes_the_h_c_e_order_observable(
 #     ``order_control_max_abs_difference`` is the largest entrywise absolute
 #     difference between ``C @ E @ P`` and ``C @ P @ E``.
 #
-# and requires ``noncommuting_component >= max(1e-3, 1024 * atol)`` on every
+# and require ``noncommuting_component >= max(1e-3, 1024 * atol)`` on every
 # row, recomputed from the composed ``E`` as
-# ``abs(E[0][0] - E[1][1]) + abs(E[0][1] + E[1][0])``. Section 8.1 states why
-# Stage 3 needs no per-basis split, unlike Stage 2: "Stage 2's
-# circular-receptor vanishing does not recur here because it followed from
-# ``D_b`` being diagonal with the circular ``C``, which a general
-# ``J_native`` is not."
+# ``abs(E[0][0] - E[1][1]) + abs(E[0][1] + E[1][0])``. No per-basis split is
+# needed here, unlike the squint case: the circular-receptor vanishing there
+# followed from ``D_b`` being diagonal with the circular ``C``, which a general
+# ``J_native`` is not.
 #
 # ``P`` is written here as an explicit real rotation rather than taken from a
 # ``jones:`` block, because the two products above are statements about
-# matrices and the solver's own optional-term inventory is not what Section 8.1
-# measures. Every existing test in this module is untouched.
+# matrices and the solver's own optional-term inventory is not what is
+# being measured.
 
 STAGE3_NORMALIZATION = "uvbeam_peak_common_v1"
 
-#: Section 5.2.1's dtype-derived converted-matrix ``atol`` at ``complex128``,
-#: and Section 8.1's frozen separation bound built on it.
+#: The dtype-derived converted-matrix ``atol`` at ``complex128``, and the
+#: separation bound built on it.
 STAGE3_ATOL = max(1e-12, 32.0 * float(np.finfo(np.float64).eps))
 STAGE3_SEPARATION_BOUND = max(1e-3, 1024.0 * STAGE3_ATOL)
 
@@ -1012,7 +986,7 @@ def _efield_solver_components(
     feed_rotation_deg: float = 0.0,
 ) -> tuple[SolverInstrumentView, BeamSystem, ResolvedReceptorSet]:
     """The same solver pieces as :func:`_solver_components`, on a full-efield
-    ``shared_fits`` document carrying Section 5.1.1's activation literal."""
+    ``shared_fits`` document carrying the full-efield activation literal."""
     from tests.fixtures.beamfits import EfieldScienceVariant, write_efield_beamfits
 
     tmp_path.mkdir(parents=True, exist_ok=True)
@@ -1085,24 +1059,22 @@ def test_a_full_efield_chain_makes_the_h_c_e_order_observable(
     feed_rotation_deg: float,
     output_basis: str,
 ) -> None:
-    """Section 5.6's full order test, on all four
-    ``(receptor_basis, output_basis)`` combinations Section 8.1 requires.
+    """The full order test, on all four
+    ``(receptor_basis, output_basis)`` combinations.
 
     A general ``J_native`` makes the composed ``E = C^dagger J_native``
     genuinely non-commuting for *every* receptor basis, which is exactly the
-    property Stage 2's diagonal ``D_b`` did not have on a circular receptor.
+    property a diagonal ``D_b`` does not have on a circular receptor.
 
-    The ``H`` half splits by basis, exactly as corrected Section 5.2.1 rules
-    and in the same spirit as Section 4.2's circular-commutation identity:
-    "``H`` is exactly ``I2`` whenever an antenna's native receptor basis is the
-    output basis ... An assertion that reordering ``H`` against the rest of the
-    chain is observable is therefore impossible on a same-basis
-    parametrization, not merely delicate. Any ``H``-order observability control
-    must use a **cross-basis** parametrization ... and the exact vanishing on a
-    same-basis row is itself a legitimate retained witness of the identity."
+    The ``H`` half splits by basis: ``H`` is exactly ``I2`` whenever an
+    antenna's native receptor basis is the output basis, so an assertion that
+    reordering ``H`` against the rest of the chain is observable is impossible
+    on a same-basis parametrization.  Any ``H``-order observability control
+    must use a **cross-basis** parametrization, and the exact vanishing on a
+    same-basis row is itself a legitimate witness of the identity.
     The two same-basis rows below therefore assert that exact vanishing, and
     the two cross-basis rows carry the observability control. Every ``C``/``E``
-    assertion is unchanged and runs on all four rows.
+    assertion runs on all four rows.
     """
     feeds = ("x", "y") if receptor_basis == "linear" else ("r", "l")
     instrument, beam_system, receptor_set = _efield_solver_components(
@@ -1157,7 +1129,7 @@ def test_a_full_efield_chain_makes_the_h_c_e_order_observable(
     beam = _term("E")
 
     assert beam.shape == (n_sources, 2, 2)
-    # Section 8.1's exact algebraic non-commutation condition, recomputed from
+    # The exact algebraic non-commutation condition, recomputed from
     # the composed ``E`` itself.
     noncommuting = np.abs(beam[:, 0, 0] - beam[:, 1, 1]) + np.abs(
         beam[:, 0, 1] + beam[:, 1, 0]
@@ -1182,7 +1154,7 @@ def test_a_full_efield_chain_makes_the_h_c_e_order_observable(
         atol=1e-14,
     )
 
-    # Section 8.1's three retained residuals, with an explicit real rotation
+    # The three retained residuals, with an explicit real rotation
     # standing in for ``P``.
     native = receptor @ beam
     field_rotation = plan_rotation(0.61)
@@ -1203,7 +1175,7 @@ def test_a_full_efield_chain_makes_the_h_c_e_order_observable(
     )
     assert not np.allclose(composed, transform @ beam @ receptor, atol=1e-6)
 
-    # The ``H`` half, split by corrected Section 5.2.1's recorded identity.
+    # The ``H`` half, split by the same-basis identity.
     native_output_basis = {"linear": "linear", "circular": "circular"}[receptor_basis]
     if output_basis == native_output_basis:
         # Same basis: ``basis_transform_matrix`` returns the identity, so the

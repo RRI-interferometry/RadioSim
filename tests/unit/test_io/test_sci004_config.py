@@ -1,30 +1,25 @@
-"""Strict parse and typed rejection for the SCI-004 phase-M1 configuration surface.
+"""Strict parse and typed rejection for the m-mode configuration surface.
 
-``docs/development/sci004_mmode_design.md`` Section 8 defines one new
-``execution.mmode`` block, one new strict ``obs_time`` variant
-(``mode: full_sidereal``, Section 3.2), and a frozen table of semantic issue
-codes with exact messages. This module is the red slice for that surface: none
-of it exists at ``G1``, so every rejection node below observes the *absence* of
-the surface rather than the rejection the design specifies.
+The surface is one ``execution.mmode`` block, one strict ``obs_time`` variant
+(``mode: full_sidereal``), and a frozen table of semantic issue codes with
+exact messages.
 
-**Error taxonomy (Section 8, last paragraph).** Whether a value can be *read* as
-the declared kind of thing is ``ConfigSchemaError``; the cross-field and domain
-failures in the Section 8 table are ``ConfigSemanticError``; an accepted schema
-combined with an unsupported physical payload is ``UnsupportedConfigError``. All
-three live at ``radiosim.io.config_resolution``. Failure occurs before backend
-allocation, output-path creation, or harmonic work.
+**Error taxonomy.** Whether a value can be *read* as the declared kind of thing
+is ``ConfigSchemaError``; the cross-field and domain failures in the message
+table are ``ConfigSemanticError``; an accepted schema combined with an
+unsupported physical payload is ``UnsupportedConfigError``. All three live at
+``radiosim.io.config_resolution``. Failure occurs before backend allocation,
+output-path creation, or harmonic work.
 
-**Fixture bytes.** Every case in :data:`SCI004_RED_CASES` carries the exact
-UTF-8 YAML bytes of its own fixture *override document*, and
-``tools/sci004_mmode_phase1_red.py`` hashes those bytes raw into the Section
-14.0 ``invalid_config_raw_sha256`` field. The override is deep-merged into the
-shared valid mapping, whose only non-deterministic content is the ``tmp_path``
-the harness supplies; keeping the override separate is what makes the retained
-digest reproducible. A key whose name begins with ``_`` is a fixture-local
-materialization directive consumed by the test, never configuration.
+**Fixture bytes.** Each case in :data:`FIXTURES` carries the exact UTF-8 YAML
+bytes of its own fixture *override document*. The override is deep-merged into
+the shared valid mapping, whose only non-deterministic content is the
+``tmp_path`` the harness supplies. A key whose name begins with ``_`` is a
+fixture-local materialization directive consumed by the test, never
+configuration.
 
 Every rejection asserts the concrete exception type together with the issue path
-and code and the exact Section 8 message, never a message substring alone.
+and code and the exact message, never a message substring alone.
 """
 
 from __future__ import annotations
@@ -35,11 +30,11 @@ from typing import Any
 
 import pytest
 
-# --- Section 8's frozen issue codes and exact messages ------------------------
+# --- frozen issue codes and exact messages ------------------------
 
-#: Section 8's complete table. Only the M1-reachable subset is exercised here;
-#: ``mmode_polarization_frame`` is an M2 payload rule and
-#: ``mmode_horizon_unresolved`` is raised by the Section 12.1 certifier, not by
+#: The complete message table. Only the scalar-sky subset is exercised here;
+#: ``mmode_polarization_frame`` is a payload rule and
+#: ``mmode_horizon_unresolved`` is raised by the horizon certifier, not by
 #: configuration resolution.
 MMODE_MESSAGES: dict[str, str] = {
     "mmode_block_required": (
@@ -100,12 +95,12 @@ MMODE_MESSAGES: dict[str, str] = {
         "rejected."
     ),
     "mmode_m1_scalar_only": (
-        "MModeSimulator phase M1 accepts Stokes I only; non-zero Q, U, or V "
-        "requires accepted phase M2."
+        "The m-mode scalar solver accepts Stokes I only; non-zero Q, U, or V "
+        "requires full-Stokes support."
     ),
 }
 
-#: Section 8's three required exact convention literals.
+#: The three required exact convention literals.
 MMODE_CONVENTION = "radiosim.mmode-forward.v1"
 MMODE_FRAME_MODEL = "radiosim.frozen-cirs-rigid-era.v1"
 MMODE_HARMONIC_CONVENTION = "radiosim.shaw-polarized-harmonics.v1"
@@ -220,276 +215,6 @@ FIXTURES: dict[str, bytes] = {
 }
 
 
-def _fixture_pattern(case_id: str) -> str:
-    """The absent-surface failure every mmode document produces at ``G1``."""
-    del case_id
-    return r"ConfigSchemaError: execution\.mmode: unknown or removed field"
-
-
-#: Section 14.1's per-case declaration, consumed by the phase red generator and
-#: independently re-checked by ``tests/unit/test_sci004_phase1_red_failures.py``.
-SCI004_RED_CASES: tuple[dict[str, Any], ...] = (
-    {
-        "case_id": "m1.config.accepted-shape",
-        "requirement_id": "sci004.section-8.accepted-execution-mmode-block",
-        "test_nodeid": (
-            "tests/unit/test_io/test_sci004_config.py::"
-            "test_the_accepted_mmode_execution_block_resolves"
-        ),
-        "expected_failure_kind": "schema",
-        "expected_failure_pattern": _fixture_pattern("accepted"),
-        "fixture_defect_excluded_by": (
-            "tests/unit/test_io/test_sci004_config.py::"
-            "test_the_unmodified_base_fixture_still_resolves_under_rime"
-        ),
-        "fixture_bytes": FIXTURES["m1.config.accepted-shape"],
-    },
-    {
-        "case_id": "m1.config.full-sidereal-time-variant",
-        "requirement_id": "sci004.section-3.2.typed-full-sidereal-time-input",
-        "test_nodeid": (
-            "tests/unit/test_io/test_sci004_config.py::"
-            "test_the_full_sidereal_time_variant_is_strict_and_complete"
-        ),
-        "expected_failure_kind": "schema",
-        "expected_failure_pattern": _fixture_pattern("time"),
-        "fixture_defect_excluded_by": (
-            "tests/unit/test_io/test_sci004_config.py::"
-            "test_the_unmodified_base_fixture_still_resolves_under_rime"
-        ),
-        "fixture_bytes": FIXTURES["m1.config.full-sidereal-time-variant"],
-    },
-    {
-        "case_id": "m1.config.mmode_block_required",
-        "requirement_id": "sci004.section-8.mmode_block_required",
-        "test_nodeid": (
-            "tests/unit/test_io/test_sci004_config.py::"
-            "test_mmode_requires_an_explicit_execution_mmode_block"
-        ),
-        "expected_failure_kind": "schema",
-        "expected_failure_pattern": (
-            r"ConfigSchemaError: execution\.simulator: Input should be 'rime'"
-        ),
-        "fixture_defect_excluded_by": (
-            "tests/unit/test_io/test_sci004_config.py::"
-            "test_the_unmodified_base_fixture_still_resolves_under_rime"
-        ),
-        "fixture_bytes": FIXTURES["m1.config.mmode_block_required"],
-    },
-    {
-        "case_id": "m1.config.mmode_block_forbidden",
-        "requirement_id": "sci004.section-8.mmode_block_forbidden",
-        "test_nodeid": (
-            "tests/unit/test_io/test_sci004_config.py::"
-            "test_an_mmode_block_is_forbidden_under_the_direct_simulator"
-        ),
-        "expected_failure_kind": "schema",
-        "expected_failure_pattern": _fixture_pattern("forbidden"),
-        "fixture_defect_excluded_by": (
-            "tests/unit/test_io/test_sci004_config.py::"
-            "test_the_unmodified_base_fixture_still_resolves_under_rime"
-        ),
-        "fixture_bytes": FIXTURES["m1.config.mmode_block_forbidden"],
-    },
-    {
-        "case_id": "m1.config.mmode_time_grid_required",
-        "requirement_id": "sci004.section-8.mmode_time_grid_required",
-        "test_nodeid": (
-            "tests/unit/test_io/test_sci004_config.py::"
-            "test_mmode_rejects_the_utc_uniform_interval"
-        ),
-        "expected_failure_kind": "schema",
-        "expected_failure_pattern": _fixture_pattern("time-grid"),
-        "fixture_defect_excluded_by": (
-            "tests/unit/test_io/test_sci004_config.py::"
-            "test_the_unmodified_base_fixture_still_resolves_under_rime"
-        ),
-        "fixture_bytes": FIXTURES["m1.config.mmode_time_grid_required"],
-    },
-    {
-        "case_id": "m1.config.rime_time_grid_required",
-        "requirement_id": "sci004.section-8.rime_time_grid_required",
-        "test_nodeid": (
-            "tests/unit/test_io/test_sci004_config.py::"
-            "test_the_full_sidereal_grid_is_rejected_under_the_direct_simulator"
-        ),
-        "expected_failure_kind": "schema",
-        "expected_failure_pattern": (
-            r"ConfigSchemaError: obs_time\.duration_seconds: Field required"
-        ),
-        "fixture_defect_excluded_by": (
-            "tests/unit/test_io/test_sci004_config.py::"
-            "test_the_unmodified_base_fixture_still_resolves_under_rime"
-        ),
-        "fixture_bytes": FIXTURES["m1.config.rime_time_grid_required"],
-    },
-    {
-        "case_id": "m1.config.mmode_exposure_resolution",
-        "requirement_id": "sci004.section-8.mmode_exposure_resolution",
-        "test_nodeid": (
-            "tests/unit/test_io/test_sci004_config.py::"
-            "test_a_collapsed_binary64_exposure_edge_is_rejected"
-        ),
-        "expected_failure_kind": "schema",
-        "expected_failure_pattern": _fixture_pattern("exposure"),
-        "fixture_defect_excluded_by": (
-            "tests/unit/test_core/test_sci004_era_grid.py::"
-            "test_the_fixture_fraction_reconstructs_its_exact_ieee_ratio"
-        ),
-        "fixture_bytes": FIXTURES["m1.config.mmode_exposure_resolution"],
-    },
-    {
-        "case_id": "m1.config.mmode_nyquist",
-        "requirement_id": "sci004.section-8.mmode_nyquist",
-        "test_nodeid": (
-            "tests/unit/test_io/test_sci004_config.py::"
-            "test_sidereal_samples_below_the_retained_mode_nyquist_bound"
-        ),
-        "expected_failure_kind": "schema",
-        "expected_failure_pattern": _fixture_pattern("nyquist"),
-        "fixture_defect_excluded_by": (
-            "tests/unit/test_io/test_sci004_config.py::"
-            "test_the_unmodified_base_fixture_still_resolves_under_rime"
-        ),
-        "fixture_bytes": FIXTURES["m1.config.mmode_nyquist"],
-    },
-    {
-        "case_id": "m1.config.mmode_tail_nyquist",
-        "requirement_id": "sci004.section-8.mmode_tail_nyquist",
-        "test_nodeid": (
-            "tests/unit/test_io/test_sci004_config.py::"
-            "test_sidereal_samples_below_the_m_tail_nyquist_bound"
-        ),
-        "expected_failure_kind": "schema",
-        "expected_failure_pattern": _fixture_pattern("tail"),
-        "fixture_defect_excluded_by": (
-            "tests/unit/test_io/test_sci004_config.py::"
-            "test_the_derived_tail_dimensions_follow_the_frozen_formulas"
-        ),
-        "fixture_bytes": FIXTURES["m1.config.mmode_tail_nyquist"],
-    },
-    {
-        "case_id": "m1.config.mmode_quadrature",
-        "requirement_id": "sci004.section-8.mmode_quadrature",
-        "test_nodeid": (
-            "tests/unit/test_io/test_sci004_config.py::"
-            "test_lmax_above_twice_the_quadrature_nside_is_rejected"
-        ),
-        "expected_failure_kind": "schema",
-        "expected_failure_pattern": _fixture_pattern("quadrature"),
-        "fixture_defect_excluded_by": (
-            "tests/unit/test_io/test_sci004_config.py::"
-            "test_the_derived_tail_dimensions_follow_the_frozen_formulas"
-        ),
-        "fixture_bytes": FIXTURES["m1.config.mmode_quadrature"],
-    },
-    {
-        "case_id": "m1.config.mmode_truncation_check",
-        "requirement_id": "sci004.section-8.mmode_truncation_check",
-        "test_nodeid": (
-            "tests/unit/test_io/test_sci004_config.py::"
-            "test_an_lmax_leaving_no_harmonic_tail_room_is_rejected"
-        ),
-        "expected_failure_kind": "schema",
-        "expected_failure_pattern": _fixture_pattern("truncation"),
-        "fixture_defect_excluded_by": (
-            "tests/unit/test_io/test_sci004_config.py::"
-            "test_the_derived_tail_dimensions_follow_the_frozen_formulas"
-        ),
-        "fixture_bytes": FIXTURES["m1.config.mmode_truncation_check"],
-    },
-    {
-        "case_id": "m1.config.mmode_iers_range",
-        "requirement_id": "sci004.section-8.mmode_iers_range",
-        "test_nodeid": (
-            "tests/unit/test_io/test_sci004_config.py::"
-            "test_a_full_sidereal_grid_outside_the_offline_iers_table_is_rejected"
-        ),
-        "expected_failure_kind": "schema",
-        "expected_failure_pattern": _fixture_pattern("iers"),
-        "fixture_defect_excluded_by": (
-            "tests/unit/test_core/test_sci004_frame.py::"
-            "test_the_bundled_iers_resource_resolves_and_hashes_today"
-        ),
-        "fixture_bytes": FIXTURES["m1.config.mmode_iers_range"],
-    },
-    {
-        "case_id": "m1.config.mmode_time_smearing",
-        "requirement_id": "sci004.section-8.mmode_time_smearing",
-        "test_nodeid": (
-            "tests/unit/test_io/test_sci004_config.py::"
-            "test_q_time_smearing_is_rejected_because_the_top_hat_owns_it"
-        ),
-        "expected_failure_kind": "schema",
-        "expected_failure_pattern": _fixture_pattern("smearing"),
-        "fixture_defect_excluded_by": (
-            "tests/unit/test_io/test_sci004_config.py::"
-            "test_the_same_jones_blocks_resolve_today_under_the_direct_simulator"
-        ),
-        "fixture_bytes": FIXTURES["m1.config.mmode_time_smearing"],
-    },
-    {
-        "case_id": "m1.config.mmode_static_gain",
-        "requirement_id": "sci004.section-8.mmode_static_gain",
-        "test_nodeid": (
-            "tests/unit/test_io/test_sci004_config.py::"
-            "test_a_nonconstant_gain_time_model_is_rejected"
-        ),
-        "expected_failure_kind": "schema",
-        "expected_failure_pattern": _fixture_pattern("gain"),
-        "fixture_defect_excluded_by": (
-            "tests/unit/test_io/test_sci004_config.py::"
-            "test_the_same_jones_blocks_resolve_today_under_the_direct_simulator"
-        ),
-        "fixture_bytes": FIXTURES["m1.config.mmode_static_gain"],
-    },
-    {
-        "case_id": "m1.config.mmode_phase_center",
-        "requirement_id": "sci004.section-8.mmode_phase_center",
-        "test_nodeid": (
-            "tests/unit/test_io/test_sci004_config.py::"
-            "test_a_boresight_displaced_from_the_zenith_is_rejected"
-        ),
-        "expected_failure_kind": "schema",
-        "expected_failure_pattern": _fixture_pattern("phase-centre"),
-        "fixture_defect_excluded_by": (
-            "tests/unit/test_io/test_sci004_config.py::"
-            "test_the_same_pointing_block_resolves_today_under_the_direct_simulator"
-        ),
-        "fixture_bytes": FIXTURES["m1.config.mmode_phase_center"],
-    },
-    {
-        "case_id": "m1.config.pre-allocation",
-        "requirement_id": "sci004.section-8.rejection-precedes-allocation",
-        "test_nodeid": (
-            "tests/unit/test_io/test_sci004_config.py::"
-            "test_a_typed_rejection_creates_no_backend_and_no_output_path"
-        ),
-        "expected_failure_kind": "schema",
-        "expected_failure_pattern": _fixture_pattern("pre-allocation"),
-        "fixture_defect_excluded_by": (
-            "tests/unit/test_io/test_sci004_config.py::"
-            "test_the_unmodified_base_fixture_still_resolves_under_rime"
-        ),
-        "fixture_bytes": FIXTURES["m1.config.pre-allocation"],
-    },
-)
-
-#: Nodes that must be executed alongside the red set and must pass. They are the
-#: fixture-defect exclusions named above, so a green control failing invalidates
-#: the record rather than being recorded as a red case.
-SCI004_RED_GREEN_CONTROLS: tuple[str, ...] = (
-    "tests/unit/test_io/test_sci004_config.py::"
-    "test_the_unmodified_base_fixture_still_resolves_under_rime",
-    "tests/unit/test_io/test_sci004_config.py::"
-    "test_the_same_jones_blocks_resolve_today_under_the_direct_simulator",
-    "tests/unit/test_io/test_sci004_config.py::"
-    "test_the_same_pointing_block_resolves_today_under_the_direct_simulator",
-    "tests/unit/test_io/test_sci004_config.py::"
-    "test_the_derived_tail_dimensions_follow_the_frozen_formulas",
-)
-
-
 # --- harness ------------------------------------------------------------------
 
 
@@ -538,7 +263,7 @@ def _resolve(tmp_path: Path, case_id: str) -> Any:
 
 
 def _assert_issue(error: Any, code: str) -> None:
-    """Assert the concrete code *and* the exact Section 8 message."""
+    """Assert the concrete code *and* the exact message."""
     codes = [issue.code for issue in error.issues]
     assert code in codes, codes
     issue = next(issue for issue in error.issues if issue.code == code)
@@ -546,7 +271,7 @@ def _assert_issue(error: Any, code: str) -> None:
 
 
 def _derived_dimensions(lmax: int, mmax: int, quadrature_nside: int) -> dict[str, int]:
-    """Section 7.3's frozen derivations, evaluated independently in the test body."""
+    """The frozen derivations, evaluated independently in the test body."""
     lcheck = min(lmax + max(8, lmax // 8), 4096)
     mcheck = min(lcheck, mmax + max(8, max(1, mmax // 8)))
     target = max(2 * quadrature_nside, -(-lcheck // 2))
@@ -560,7 +285,7 @@ def _derived_dimensions(lmax: int, mmax: int, quadrature_nside: int) -> dict[str
 
 
 def test_the_unmodified_base_fixture_still_resolves_under_rime(tmp_path) -> None:
-    """The harness itself is sound: the base mapping resolves at ``G1``."""
+    """The harness itself is sound: the base mapping resolves today."""
     from radiosim.io.config_resolution import ConfigurationSource, resolve_config
     from tests.fixtures.configs import valid_config_mapping
 
@@ -636,11 +361,11 @@ def test_the_same_pointing_block_resolves_today_under_the_direct_simulator(
 
 
 def test_the_derived_tail_dimensions_follow_the_frozen_formulas() -> None:
-    """Section 7.3's derivations, checked against the fixture dimensions.
+    """The derivations, checked against the fixture dimensions.
 
-    This is the analytic oracle the Nyquist, quadrature and truncation cases
-    cite: it proves each fixture really does violate the bound it names, so the
-    red failure cannot be an arithmetic slip in the fixture.
+    This is the analytic reference for the Nyquist, quadrature and truncation
+    cases: it proves each fixture really does violate the bound it names, so a
+    rejection cannot be an arithmetic slip in the fixture.
     """
     tail = _derived_dimensions(8, 8, 8)
     assert tail == {"lcheck": 16, "mcheck": 16, "qcheck": 16}
@@ -656,11 +381,11 @@ def test_the_derived_tail_dimensions_follow_the_frozen_formulas() -> None:
     assert 4096 > 4088
 
 
-# --- Section 8 rejection surface (red at G1) ----------------------------------
+# --- rejection surface ----------------------------------
 
 
 def test_the_accepted_mmode_execution_block_resolves(tmp_path) -> None:
-    """Section 8's accepted shape, with its three required exact literals."""
+    """The accepted shape, with its three required exact literals."""
     bundle = _resolve(tmp_path, "m1.config.accepted-shape")
     mmode = bundle.runtime.execution.mmode
 
@@ -673,7 +398,7 @@ def test_the_accepted_mmode_execution_block_resolves(tmp_path) -> None:
 
 
 def test_the_full_sidereal_time_variant_is_strict_and_complete(tmp_path) -> None:
-    """Section 3.2: strict positive ``sidereal_samples`` and finite fraction."""
+    """Strict positive ``sidereal_samples`` and finite fraction."""
     bundle = _resolve(tmp_path, "m1.config.full-sidereal-time-variant")
     obs_time = bundle.runtime.obs_time
 
@@ -685,7 +410,7 @@ def test_the_full_sidereal_time_variant_is_strict_and_complete(tmp_path) -> None
 
 
 def test_mmode_requires_an_explicit_execution_mmode_block(tmp_path) -> None:
-    """Section 8: ``mmode_block_required``."""
+    """``mmode_block_required``."""
     from radiosim.io.config_resolution import ConfigSemanticError
 
     with pytest.raises(ConfigSemanticError) as excinfo:
@@ -695,7 +420,7 @@ def test_mmode_requires_an_explicit_execution_mmode_block(tmp_path) -> None:
 
 
 def test_an_mmode_block_is_forbidden_under_the_direct_simulator(tmp_path) -> None:
-    """Section 8: ``mmode_block_forbidden``; an absent block never changes rime."""
+    """``mmode_block_forbidden``; an absent block never changes rime."""
     from radiosim.io.config_resolution import ConfigSemanticError
 
     with pytest.raises(ConfigSemanticError) as excinfo:
@@ -705,7 +430,7 @@ def test_an_mmode_block_is_forbidden_under_the_direct_simulator(tmp_path) -> Non
 
 
 def test_mmode_rejects_the_utc_uniform_interval(tmp_path) -> None:
-    """Section 8: ``mmode_time_grid_required``."""
+    """``mmode_time_grid_required``."""
     from radiosim.io.config_resolution import ConfigSemanticError
 
     with pytest.raises(ConfigSemanticError) as excinfo:
@@ -717,7 +442,7 @@ def test_mmode_rejects_the_utc_uniform_interval(tmp_path) -> None:
 def test_the_full_sidereal_grid_is_rejected_under_the_direct_simulator(
     tmp_path,
 ) -> None:
-    """Section 8: ``rime_time_grid_required``."""
+    """``rime_time_grid_required``."""
     from radiosim.io.config_resolution import ConfigSemanticError
 
     with pytest.raises(ConfigSemanticError) as excinfo:
@@ -727,7 +452,7 @@ def test_the_full_sidereal_grid_is_rejected_under_the_direct_simulator(
 
 
 def test_a_collapsed_binary64_exposure_edge_is_rejected(tmp_path) -> None:
-    """Section 3.1/8: ``mmode_exposure_resolution``.
+    """``mmode_exposure_resolution``.
 
     The fraction is finite and inside ``(0, 1]``, so this is a domain failure of
     the *derived* binary64 edges, not a schema failure of the authored value.
@@ -741,7 +466,7 @@ def test_a_collapsed_binary64_exposure_edge_is_rejected(tmp_path) -> None:
 
 
 def test_sidereal_samples_below_the_retained_mode_nyquist_bound(tmp_path) -> None:
-    """Section 6/8: ``mmode_nyquist``; ``N >= 2*mmax+1`` is mandatory."""
+    """``mmode_nyquist``; ``N >= 2*mmax+1`` is mandatory."""
     from radiosim.io.config_resolution import ConfigSemanticError
 
     with pytest.raises(ConfigSemanticError) as excinfo:
@@ -751,7 +476,7 @@ def test_sidereal_samples_below_the_retained_mode_nyquist_bound(tmp_path) -> Non
 
 
 def test_sidereal_samples_below_the_m_tail_nyquist_bound(tmp_path) -> None:
-    """Section 7.3/8: ``mmode_tail_nyquist``; the tail diagnostic needs mcheck."""
+    """``mmode_tail_nyquist``; the tail diagnostic needs mcheck."""
     from radiosim.io.config_resolution import ConfigSemanticError
 
     with pytest.raises(ConfigSemanticError) as excinfo:
@@ -761,7 +486,7 @@ def test_sidereal_samples_below_the_m_tail_nyquist_bound(tmp_path) -> None:
 
 
 def test_lmax_above_twice_the_quadrature_nside_is_rejected(tmp_path) -> None:
-    """Section 7.3/8: ``mmode_quadrature``."""
+    """``mmode_quadrature``."""
     from radiosim.io.config_resolution import ConfigSemanticError
 
     with pytest.raises(ConfigSemanticError) as excinfo:
@@ -771,7 +496,7 @@ def test_lmax_above_twice_the_quadrature_nside_is_rejected(tmp_path) -> None:
 
 
 def test_an_lmax_leaving_no_harmonic_tail_room_is_rejected(tmp_path) -> None:
-    """Section 7.3/8: ``mmode_truncation_check``; 4096 is a rejection, not a claim."""
+    """``mmode_truncation_check``; 4096 is a rejection, not a claim."""
     from radiosim.io.config_resolution import ConfigSemanticError
 
     with pytest.raises(ConfigSemanticError) as excinfo:
@@ -783,7 +508,7 @@ def test_an_lmax_leaving_no_harmonic_tail_room_is_rejected(tmp_path) -> None:
 def test_a_full_sidereal_grid_outside_the_offline_iers_table_is_rejected(
     tmp_path,
 ) -> None:
-    """Section 3.1/8: ``mmode_iers_range``; no network lookup is ever permitted."""
+    """``mmode_iers_range``; no network lookup is ever permitted."""
     from radiosim.io.config_resolution import ConfigSemanticError
 
     with pytest.raises(ConfigSemanticError) as excinfo:
@@ -793,7 +518,7 @@ def test_a_full_sidereal_grid_outside_the_offline_iers_table_is_rejected(
 
 
 def test_q_time_smearing_is_rejected_because_the_top_hat_owns_it(tmp_path) -> None:
-    """Section 6/8: ``mmode_time_smearing``; exposure averaging is not applied twice."""
+    """``mmode_time_smearing``; exposure averaging is not applied twice."""
     from radiosim.io.config_resolution import ConfigSemanticError
 
     with pytest.raises(ConfigSemanticError) as excinfo:
@@ -803,7 +528,7 @@ def test_q_time_smearing_is_rejected_because_the_top_hat_owns_it(tmp_path) -> No
 
 
 def test_a_nonconstant_gain_time_model_is_rejected(tmp_path) -> None:
-    """Section 8: ``mmode_static_gain``; every accepted term is ground-stationary."""
+    """``mmode_static_gain``; every accepted term is ground-stationary."""
     from radiosim.io.config_resolution import ConfigSemanticError
 
     with pytest.raises(ConfigSemanticError) as excinfo:
@@ -813,7 +538,7 @@ def test_a_nonconstant_gain_time_model_is_rejected(tmp_path) -> None:
 
 
 def test_a_boresight_displaced_from_the_zenith_is_rejected(tmp_path) -> None:
-    """Section 1/8: ``mmode_phase_center``; the driver fixes the zenith boresight."""
+    """``mmode_phase_center``; the driver fixes the zenith boresight."""
     from radiosim.io.config_resolution import ConfigSemanticError
 
     with pytest.raises(ConfigSemanticError) as excinfo:
@@ -823,7 +548,7 @@ def test_a_boresight_displaced_from_the_zenith_is_rejected(tmp_path) -> None:
 
 
 def test_a_typed_rejection_creates_no_backend_and_no_output_path(tmp_path) -> None:
-    """Section 8: failure precedes backend allocation and output-path creation."""
+    """Failure precedes backend allocation and output-path creation."""
     from radiosim.io.config_resolution import ConfigSemanticError
 
     output_dir = tmp_path / "output"

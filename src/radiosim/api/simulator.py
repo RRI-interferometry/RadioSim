@@ -188,7 +188,7 @@ class Simulator:
         self._backend = None
         self._simulator = None
         self._solver_instrument_view = None
-        #: The Section 3.1 exact-turn ERA grid of a full-sidereal m-mode run,
+        #: The exact-turn ERA grid of a full-sidereal m-mode run,
         #: built once and passed by identity to the selected strategy.
         self._era_grid: Any = None
 
@@ -502,7 +502,7 @@ class Simulator:
 
         Receptor resolution is pure and runs after instrument resolution and
         before any beam load, backend selection, device transfer, filesystem
-        access, or network access (``Tier5ReceptorFeedPlan.md`` Section 25.2).
+        access, or network access.
         """
         if self._receptor_set is not None:
             return
@@ -520,17 +520,16 @@ class Simulator:
         """Resolve and atomically retain the canonical Jones-term inventory.
 
         Runs after instrument and receptor resolution and **before** any beam
-        load, sky load, network access, or solver work
-        (``Tier7JonesSciencePlan.md`` Section 26.1): every ``jones:`` rejection
-        is therefore raised before the first side effect, which is the Tier 1
-        "reject before side effects" property extended to the new section.
+        load, sky load, network access, or solver work: every ``jones:``
+        rejection is therefore raised before the first side effect, which is the
+        "reject before side effects" property extended to the ``jones:`` section.
 
         The resolved baseline selection and the resolved channel widths are
         handed down with the instrument because two terms are functions of the
-        *run* rather than of the document: ``M`` is keyed by baseline, so R14
+        *run* rather than of the document: ``M`` is keyed by baseline, so it
         needs the selection, and ``Q`` smears over the declared width of each
         channel and the declared integration time of each sample rather than
-        over anything ``jones.Q`` could have said (Section 20.11).
+        over anything ``jones.Q`` could have said.
         """
         if self._jones_terms is not None:
             return
@@ -600,7 +599,7 @@ class Simulator:
 
         The executed loader worker policy travels as one encoded line, so it
         survives HDF5, the summary JSON, and the standard visibility formats
-        without a result-schema field (plan Section 19).
+        without a result-schema field.
         """
         history = (f"RadioSim {self.version} canonical visibility simulation",)
         if self._loader_execution is not None:
@@ -635,7 +634,7 @@ class Simulator:
         )
         logger.warning(
             f"HEALPix nside={requirement.actual_nside} has pixel scale "
-            f"{requirement.actual_pixel_scale_rad:.6g} rad, above the Tier 3 "
+            f"{requirement.actual_pixel_scale_rad:.6g} rad, above the "
             f"beam-product limit {requirement.pixel_limit_rad:.6g} rad "
             f"(smallest feature "
             f"{requirement.product_feature_scale_rad:.6g} rad, safety factor 5, "
@@ -790,7 +789,7 @@ class Simulator:
             get_required_services,
         )
 
-        # Section 20.1 step 6: the resolved offline policy is installed once,
+        # The resolved offline policy is installed once,
         # before network status or any loader runs, and is propagated into every
         # loader worker. ``setup()`` restores the caller's previous policy after
         # this setup attempt succeeds or fails.
@@ -929,8 +928,7 @@ class Simulator:
 
         # ``hybrid`` is a solve mode, not a payload representation: it resolves
         # to the existing hybrid-preserving combine path, which reduces the
-        # point pile and the HEALPix pile independently and converts neither
-        # (``Tier6HybridRuntimePlan.md`` Section 8.1).
+        # point pile and the HEALPix pile independently and converts neither.
         combine_representation = (
             None if sky_representation == "hybrid" else sky_representation
         )
@@ -948,7 +946,7 @@ class Simulator:
             backend=self._backend,
         )
 
-        # Section 20.1 step 9: reject a representation that would silently lose
+        # Reject a representation that would silently lose
         # or degrade a payload.  This runs after combination because the hybrid
         # and point-source decisions need the *combined* model's payload set,
         # and before any solver work or output path exists.
@@ -992,10 +990,9 @@ class Simulator:
     def _solved_sky_element_count(self) -> int:
         """Return the total sky elements every solved component consumes.
 
-        Before Tier 6F this counted only the point payload, so a ``healpix_map``
-        run reported zero and a hybrid run would have under-reported (defect
-        ``D19``).  The estimate now sums the components the requested mode
-        actually solves (``Tier6HybridRuntimePlan.md`` Section 17).
+        The estimate sums the components the requested mode actually solves, so
+        a ``healpix_map`` run is not reported as zero and a hybrid run is not
+        under-reported.
         """
         from radiosim.core.hybrid import component_names_for_representation
 
@@ -1014,8 +1011,7 @@ class Simulator:
         """Describe the resolved sky the way the requested mode consumes it.
 
         A hybrid run prints *both* component counts, because reporting only one
-        of them would understate the sky the solvers actually see
-        (``Tier6HybridRuntimePlan.md`` Section 17).
+        of them would understate the sky the solvers actually see.
         """
         from radiosim.core.hybrid import component_names_for_representation
 
@@ -1032,8 +1028,7 @@ class Simulator:
     def _resolve_era_grid(self) -> Any:
         """Return the retained ``CanonicalEraGrid`` of a full-sidereal run.
 
-        ``docs/development/sci004_mmode_design.md`` Section 3.1 requires one
-        immutable exact-turn object to be passed *by identity* to every
+        One immutable exact-turn object is passed *by identity* to every
         consumer, so it is built once here and handed to the strategy.  A
         UTC-uniform ``rime`` run has no such object and receives ``None``.
         """
@@ -1050,9 +1045,8 @@ class Simulator:
     def build_solve_request(self) -> SkySolveRequest:
         """Return the immutable request ``run()`` hands the selected strategy.
 
-        ``docs/development/sci004_mmode_design.md`` Section 2 makes this object
-        the whole strategy boundary, so it is public: an evidence generator or
-        an out-of-band re-derivation needs exactly the inputs a run consumed,
+        This object is the whole strategy boundary, so it is public: an
+        evidence generator or an out-of-band re-derivation needs exactly the inputs a run consumed,
         and rebuilding them by hand would be a second, divergent definition of
         the boundary.  Setup runs first when it has not already.
         """
@@ -1095,7 +1089,7 @@ class Simulator:
 
         Solver concurrency is **not** a ``run()`` argument: it is declared once,
         in ``execution.solver.workers``, resolved centrally, and recorded in the
-        result's provenance (``Tier6HybridRuntimePlan.md`` Sections 11.3, 12.1).
+        result's provenance.
 
         Parameters
         ----------
@@ -1175,13 +1169,12 @@ class Simulator:
 
         solver_started = time.perf_counter()
 
-        # ``docs/development/sci004_mmode_design.md`` Section 2: the high-level
-        # API calls only the *selected registered strategy*, through one
+        # The high-level API calls only the *selected registered strategy*, through one
         # immutable whole-``SkyModel`` request.  ``RIMESimulator.solve`` is a
         # thin wrapper around the maintained ``core.hybrid.solve_sky`` path, so
         # every component still receives the identical shared objects and a
         # hybrid run's two cubes are still summed in the backend array domain
-        # before the single host transfer below (plan Sections 8.4, 9.1).
+        # before the single host transfer below.
         outcome = solver.solve(self.build_solve_request())
         receptor_visibilities = outcome.receptor_visibilities
 
@@ -1234,8 +1227,7 @@ class Simulator:
                 compilation_used=backend.supports_compilation,
             ),
             solver_provenance=(
-                # ``docs/development/sci004_mmode_design.md`` Section 10: the
-                # solver record is a strict tagged union.  A direct run keeps
+                # The solver record is a strict tagged union.  A direct run keeps
                 # the unchanged ``rime`` arm byte for byte; an m-mode run
                 # publishes the snapshot its own strategy built.
                 MModeSolverResultProvenance(snapshot=outcome.solver_record)
@@ -1480,7 +1472,7 @@ class Simulator:
             if len(assigned_fingerprints) != 1:
                 raise InvalidObservabilityReferenceError(
                     "Heterogeneous beam assignments require an explicit exact "
-                    "Tier 2 reference antenna."
+                    "reference antenna."
                 )
             selected_reference = min(
                 (antenna_id for antenna_id, _handler_id in assigned),
@@ -1505,7 +1497,7 @@ class Simulator:
                 )
             else:
                 raise InvalidObservabilityReferenceError(
-                    "reference_antenna must be an exact tagged Tier 2 AntennaReference."
+                    "reference_antenna must be an exact tagged AntennaReference."
                 )
             if len(matched) != 1:
                 raise InvalidObservabilityReferenceError(

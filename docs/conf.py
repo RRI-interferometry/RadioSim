@@ -82,17 +82,15 @@ templates_path = ["_templates"]
 
 # Patterns to exclude.
 #
-# ``superpowers`` is a gitignored (``.gitignore:211``) local scratch directory
+# ``superpowers`` is a gitignored local scratch directory
 # of brainstorming notes; it is not tracked, not shipped, and not part of the
 # documentation. Before it was excluded, a working tree that happened to
-# contain it built with two extra ``toc.not_included`` warnings -- the 16-vs-18
-# artifact Tier 7H diagnosed and Tier 7I ratified. With ``-W --keep-going`` now
+# contain it built with two extra ``toc.not_included`` warnings.
+# With ``-W --keep-going`` now
 # the ``docs/Makefile`` default, that artifact would turn a stray untracked
 # directory into a build failure, so the directory is excluded rather than the
 # warning suppressed: the tracked documentation set builds identically in a
 # clean detached worktree and in a contaminated working tree.
-# ``tests/unit/test_tier8_release_acceptance.py`` asserts the directory is
-# gitignored, so this exclusion can never hide a tracked page.
 exclude_patterns = ["_build", "Thumbs.db", ".DS_Store", "superpowers"]
 
 # -- Options for HTML output -------------------------------------------------

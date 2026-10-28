@@ -1,6 +1,6 @@
-"""Tier 7E: the ``X`` term's physics, flags, and effect on the visibilities.
+"""The ``X`` term's physics, flags, and effect on the visibilities.
 
-``Tier7JonesSciencePlan.md`` Section 20.4.  Cross-hand phase and cross-hand
+Cross-hand phase and cross-hand
 delay are the same diagonal matrix -- one frequency-constant phase and one
 frequency-linear one -- so they are one term with two parameters::
 
@@ -10,8 +10,8 @@ Only the *relative* phase between the two feeds is physical, which is why the
 first entry is exactly ``1`` rather than a second free parameter: a second
 parameter would be degenerate with ``G``.
 
-Invariants asserted here: **I2**, **I3**, **I7**, and Section 20.4's own sharpest
-statement -- for a linear receptor a cross-hand phase ``phi_x`` rotates Stokes
+Asserted here: the declared flags, the batched shape, that a configured term
+changes the visibilities, and the sharpest statement about the model -- for a linear receptor a cross-hand phase ``phi_x`` rotates Stokes
 ``U`` into Stokes ``V`` by exactly ``phi_x``.
 """
 
@@ -91,7 +91,7 @@ def _evaluate(
 
 
 # ---------------------------------------------------------------------------
-# The closed form (Section 20.4), evaluated independently
+# The closed form, evaluated independently
 # ---------------------------------------------------------------------------
 
 
@@ -152,7 +152,7 @@ def test_the_cross_hand_delay_phase_is_exactly_linear_in_frequency() -> None:
 
 
 def test_a_die_term_returns_one_broadcast_matrix() -> None:
-    """I3: ``(1, 2, 2)``, never ``n_dir`` copies of one constant."""
+    """``(1, 2, 2)``, never ``n_dir`` copies of one constant."""
     term = _term(0.3, 1.0e-9)
 
     assert term.is_direction_dependent is False
@@ -160,12 +160,12 @@ def test_a_die_term_returns_one_broadcast_matrix() -> None:
 
 
 # ---------------------------------------------------------------------------
-# I2 -- declared flags are true, and each declared False has a witness
+# Declared flags are true, and each declared False has a witness
 # ---------------------------------------------------------------------------
 
 
 def test_x_is_always_diagonal_and_always_unitary() -> None:
-    """Section 20.4: ``X`` is a pure relative phase, so it preserves power."""
+    """``X`` is a pure relative phase, so it preserves power."""
     for phase, delay in ((0.4, 0.0), (-2.0, 1.0e-9), (1.1, -3.0e-9)):
         term = _term(phase, delay)
         assert term.is_diagonal() is True
@@ -179,13 +179,12 @@ def test_x_is_always_diagonal_and_always_unitary() -> None:
 
 
 def test_scalarity_is_declared_only_for_the_identity() -> None:
-    """I2's converse: a declared ``False`` has a witness where it fails.
+    """The converse: a declared ``False`` has a witness where it fails.
 
     ``X`` is scalar only when the relative phase is exactly zero, which is
-    exactly when it is the identity -- and R7 rejects that from configuration.
+    exactly when it is the identity -- and configuration rejects that.
     The flag is still computed from the resolved numbers rather than hard-coded
-    ``False``, because a hard-coded flag is the vacuous claim invariant I2
-    exists to prevent.
+    ``False``, because a hard-coded flag is a vacuous claim.
     """
     phased = _term(0.4)
     assert phased.is_scalar() is False
@@ -218,7 +217,7 @@ def test_x_declares_frequency_dependence_only_when_a_delay_is_configured() -> No
 
 
 def test_the_term_status_is_implemented() -> None:
-    """Section 31 step 5, and the ``"implemented"`` half of invariant I20."""
+    """The term reports ``term_status == "implemented"``."""
     assert _term(0.4).term_status == "implemented"
     assert _term(0.4).name == "X"
 
@@ -249,7 +248,7 @@ def test_an_antenna_row_outside_the_array_is_rejected() -> None:
 
 
 # ---------------------------------------------------------------------------
-# I7 and the Section 20.4 RIME invariants, end to end through the solver
+# A configured term changes the visibilities; end to end through the solver
 # ---------------------------------------------------------------------------
 
 
@@ -279,7 +278,7 @@ def _cube(
 
 
 def test_a_configured_cross_hand_phase_changes_the_visibilities(tmp_path) -> None:
-    """I7, made mechanical: ``Fix.md`` Section 16 rule 5."""
+    """A configured term changes the visibilities."""
     baseline = _cube(tmp_path, None)
     perturbed = _cube(tmp_path, {"X": {"phase_rad": 0.35}})
 
@@ -291,7 +290,7 @@ def test_a_configured_cross_hand_phase_changes_the_visibilities(tmp_path) -> Non
 def test_a_cross_hand_phase_rotates_u_into_v_and_leaves_the_parallel_hands(
     tmp_path,
 ) -> None:
-    """Section 20.4's classic X-Y phase signature, at machine precision.
+    """The classic X-Y phase signature, at machine precision.
 
     With linear receptors and the same ``X`` on both antennas,
     ``V -> X V X^H``, so the parallel hands are untouched and the cross hands
@@ -385,9 +384,9 @@ def test_a_cross_hand_delay_produces_a_frequency_dependent_rotation(
 
 
 def test_x_commutes_with_gain_bandpass_delay_and_cable_reflection(tmp_path) -> None:
-    """Section 20.4: all five correlator-side factors are diagonal.
+    """All five correlator-side factors are diagonal.
 
-    Their relative order in Section 12.2 is a *convention*, not a physical claim,
+    Their relative order is a *convention*, not a physical claim,
     and this is the assertion that makes the convention safe: two chains whose
     diagonal factors are composed in opposite orders give the same product.
     """
@@ -418,7 +417,7 @@ def test_a_cross_hand_phase_on_a_circular_receptor_moves_q_into_u(
 ) -> None:
     """The same term in the other receptor basis, where it means something else.
 
-    ``X`` is defined per feed *index* in the antenna's own basis (Section 20.0),
+    ``X`` is defined per feed *index* in the antenna's own basis,
     so on a circular receptor the phased feed is ``L`` rather than ``y``, and the
     corrupted correlations are the ``(RL, LR)`` pair.  Reported in a linear
     output basis the composite is ``H X H^H``, and asserting the cube against
@@ -460,7 +459,7 @@ def test_a_cross_hand_phase_on_a_circular_receptor_moves_q_into_u(
 
 
 def test_a_per_antenna_entry_beats_the_array_wide_default(tmp_path) -> None:
-    """Section 22 rule 5, on the resolved numbers.
+    """The declared flags, checked on the resolved numbers.
 
     ``X``'s ``per_antenna`` entries carry no ``feed`` key, because the relative
     phase between the two feeds is one number per antenna: a feed index would

@@ -1,11 +1,9 @@
-"""Tier 5D: resolved receptors change the computed visibilities.
+"""Resolved receptors change the computed visibilities.
 
 Both solver paths consume one :class:`ResolvedReceptorSet` and apply
-``H_p @ C_p`` to every antenna's Jones matrix
-(``Tier5ReceptorFeedPlan.md`` Sections 19.2 and 19.3).  The circular and rotation
-oracles come from that plan's Sections 18.1, 18.4, and 18.5; the linear
-permutation and east-X correlation oracle come from the SCI-006 correction.
-They are written independently of production constants, so a matching
+``H_p @ C_p`` to every antenna's Jones matrix.  The circular and rotation
+oracles, the linear permutation, and the east-X correlation oracle
+are written independently of production constants, so a matching
 implementation defect cannot hide.
 
 The invariants asserted are S1, S4, S5, S7, S8, S10 and S12.
@@ -54,20 +52,20 @@ TIME_GRID = build_observation_time_grid(
 ALTITUDE_RAD = np.pi / 3.0
 AZIMUTH_RAD = 0.0
 
-#: Section 18.1 ``S``, rows ordered ``(R, L)`` and canonical columns
+#: The circular-feed matrix ``S``, rows ordered ``(R, L)`` and canonical columns
 #: ``(North, East)``.  Written
-#: from the plan so the oracle is independent of the implementation.
+#: out explicitly so the oracle is independent of the implementation.
 PLAN_S = (1.0 / np.sqrt(2.0)) * np.array(
     [[1.0, 1.0j], [1.0, -1.0j]],
     dtype=np.complex128,
 )
-# SCI-006's fixed North/East-to-east-X permutation.
+# The fixed North/East-to-east-X permutation.
 PLAN_P = np.array([[0.0, 1.0], [1.0, 0.0]], dtype=np.complex128)
 IDENTITY = np.eye(2, dtype=np.complex128)
 
 
 def plan_rotation(chi_rad: float) -> np.ndarray:
-    """Section 18.1 ``R(chi)``, written from the plan."""
+    """The receptor rotation ``R(chi)``, written out explicitly."""
     return np.array(
         [
             [np.cos(chi_rad), np.sin(chi_rad)],
@@ -78,7 +76,7 @@ def plan_rotation(chi_rad: float) -> np.ndarray:
 
 
 def plan_receptor(basis: str, chi_deg: float, output_basis: str) -> np.ndarray:
-    """Tier 5 plus SCI-006: the combined ``H @ C`` for one antenna."""
+    """The combined ``H @ C`` for one antenna."""
     leading = PLAN_S if basis == "circular" else PLAN_P
     receptor = leading @ plan_rotation(np.deg2rad(chi_deg))
     native_output = "circular_rl" if basis == "circular" else "linear_xy"
@@ -97,7 +95,7 @@ def plan_coherency(
     stokes_u: float,
     stokes_v: float,
 ) -> np.ndarray:
-    """Section 9.1 ``B = (1/2) [[I+Q, U+iV], [U-iV, I-Q]]``, from the plan."""
+    """``B = (1/2) [[I+Q, U+iV], [U-iV, I-Q]]``, written out explicitly."""
     return 0.5 * np.array(
         [
             [stokes_i + stokes_q, stokes_u + 1.0j * stokes_v],
@@ -309,7 +307,7 @@ def _healpix(
 
 
 # ---------------------------------------------------------------------------
-# SCI-006 — the default configuration applies the fixed east-X permutation
+# The default configuration applies the fixed east-X permutation
 # ---------------------------------------------------------------------------
 
 
@@ -384,7 +382,7 @@ def test_default_receptors_reproduce_the_sci006_east_x_linear_table(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """SCI-006: the default output is ``(X=east, Y=north)``."""
+    """The default output is ``(X=east, Y=north)``."""
     view, beam_system, receptors = _solver_components(tmp_path)
     stokes_i, stokes_q, stokes_u, stokes_v = 2.0, 0.3, 0.2, -0.1
     point = _point(
@@ -407,7 +405,7 @@ def _scalar_beam_product(
     beam_system: BeamSystem,
     view: SolverInstrumentView,
 ) -> complex:
-    """Return ``e_p e_q*`` for the single selected baseline (Tier 3 ``E = e I2``)."""
+    """Return ``e_p e_q*`` for the single selected baseline (``E = e I2``)."""
     beams = _beam_matrices(beam_system, view)
     ant1, ant2 = view.selected_pairs[0]
     return complex(beams[ant1][0, 0] * np.conj(beams[ant2][0, 0]))
@@ -468,7 +466,7 @@ def test_a_circular_run_differs_from_a_linear_run_on_a_polarized_source(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The 5D stop condition: the configuration reaches the visibilities."""
+    """The stop condition: the configuration reaches the visibilities."""
     linear_view, linear_beams, linear_receptors = _solver_components(tmp_path / "lin")
     circular_view, circular_beams, circular_receptors = _solver_components(
         tmp_path / "circ",
@@ -779,14 +777,11 @@ def test_the_parallactic_rotation_guard_is_gone_from_the_solver(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Section 12.3's rejection lost its only trigger, and then its reason.
+    """A rotated receptor is no longer rejected by the solver.
 
-    FLIPPED BY: Tier 7C, which removed the ``jones_config`` parameter
-    (``Tier7JonesSciencePlan.md`` Section 33.2).  The guard fired only when that
-    dictionary enabled ``P``, and no supported entry point could arrange it.
-
-    FLIPPED BY: Tier 7F, which deleted the guard and placed real ``P`` sky-side
-    of ``C``; SCI-006 then fixed the native linear matrix. The current
+    The old guard fired only when the ``jones_config`` dictionary enabled
+    ``P``, and no supported entry point could arrange that.  The guard was
+    deleted and real ``P`` sits sky-side of ``C``. The current
     composition is ``C_p P_p=M(basis)R(chi_p+alpha_p)``, where
     ``alpha_p=eta_p psi_p+nasmyth_p el``. A rotated receptor therefore reaches
     the solver and is carried.
@@ -820,7 +815,7 @@ def test_the_parallactic_rotation_guard_is_gone_from_the_solver(
 
 
 def test_every_solver_entry_point_requires_the_resolved_receptors() -> None:
-    """Section 28: a required parameter with no default, on every entry point."""
+    """A required parameter with no default, on every entry point."""
     for function in (
         calculate_visibility,
         calculate_visibility_healpix,

@@ -1,4 +1,4 @@
-"""Characterize pinned h5py behavior relevant to future Tier 4 output."""
+"""Characterize pinned h5py behavior relevant to result output."""
 
 from __future__ import annotations
 

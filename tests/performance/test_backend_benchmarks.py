@@ -1,4 +1,4 @@
-"""The Tier 6 benchmark run (``Tier6HybridRuntimePlan.md`` Sections 22, 23, 27).
+"""The backend benchmark run.
 
 Marked ``performance`` **and** ``slow``, so the CI invocation
 (``pixi run test -- -m "not slow"``) excludes it with no CI change and no new
@@ -8,45 +8,40 @@ gating job. Run it deliberately::
 
 What this module measures:
 
-1. every row of the Section 13.4 workload matrix, on NumPy (the reference),
-   JAX-CPU, and Dask, with the full Section 22.2 timing discipline;
-2. one deliberately larger point workload, because the Section 13.4 rows are
-   tiny by design -- they exist to compare *values*, and at two sources and two
+1. every row of the backend-parity workload matrix, on NumPy (the reference),
+   JAX-CPU, and Dask, with the full timing discipline of
+   :mod:`radiosim.benchmarks.harness`;
+2. one deliberately larger point workload, because the parity rows are tiny by
+   design -- they exist to compare *values*, and at two sources and two
    baselines every backend measures Python overhead rather than arithmetic. A
-   record set that only covered them would invite exactly the misreading this
-   tier exists to prevent;
+   record set that only covered them would invite exactly the misreading these
+   benchmarks exist to prevent;
 3. per-step retracing under a time-varying visible-source count, on NumPy and on
-   JAX-CPU -- the first Tier 6H acceptance obligation routed to 6I;
+   JAX-CPU;
 4. the compiled kernel's ``(B, S, 2, 2)`` working set against baseline and source
-   counts -- the second such obligation.
+   counts.
 
-What this module never does: assert a time threshold. Section 22.1 is explicit
-that no benchmark number is hard-coded into an assertion. Every test here asserts
-record *completeness*, record *honesty*, or *correctness against NumPy*. Speed is
-recorded and published; it is never a pass condition, because a timing assertion
-on shared CI-class hardware is a flake generator, not a guarantee.
+What this module never does: assert a time threshold. No benchmark number is
+hard-coded into an assertion. Every test here asserts record *completeness*,
+record *honesty*, or *correctness against NumPy*. Speed is recorded and
+published; it is never a pass condition, because a timing assertion on shared
+CI-class hardware is a flake generator, not a guarantee.
 
 ``loader_max_workers`` is ``0`` in every record below, meaning "no sky loader ran
 in this measurement": these benchmarks drive the solvers directly against an
 already-constructed sky model, so loader concurrency is genuinely not exercised
 and the record says so rather than reporting a policy that never took effect.
 
-The Section 13.4 inputs are imported from the parity module rather than restated,
-so a benchmark and its correctness test can never drift apart: they are the same
+The parity inputs are imported from the parity module rather than restated, so a
+benchmark and its correctness test can never drift apart: they are the same
 seven workloads by construction.
 """
 
 from __future__ import annotations
 
 import importlib.metadata
-import importlib.util
-import os
-import platform
-import subprocess
-import sys
 from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -80,7 +75,6 @@ from radiosim.benchmarks import (
     measure_retracing,
     records_are_complete,
     time_backend_call,
-    validate_perf001_cpu_evidence_document,
     verify_required_benchmark_accelerator,
     write_benchmark_document,
 )
@@ -96,7 +90,7 @@ from tests.unit.test_backends import test_backend_parity as parity
 pytestmark = [pytest.mark.performance, pytest.mark.slow]
 
 #: Backends measured, in order. With no opt-in environment this is byte-for-byte
-#: the historical CPU matrix. ``bench-gpu`` selects ``numpy,gpu`` through the
+#: the default CPU matrix. ``bench-gpu`` selects ``numpy,gpu`` through the
 #: same eight workload objects; NumPy stays first as every row's reference.
 BACKEND_SELECTION = benchmark_backend_selection()
 MEASURED_BACKENDS = BACKEND_SELECTION.backend_requests
@@ -115,84 +109,6 @@ MEMORY_SCALING_PAIRS = ((100, 100), (200, 200), (400, 400), (800, 800))
 #: A visible-source count that rises and falls, the way a real observation's
 #: above-horizon set does across a time axis.
 RETRACING_SOURCE_COUNTS = (16, 24, 32, 24, 16, 24, 32)
-
-
-def test_complete_perf001_cpu_generator_assembles_real_in_memory_document(
-    tmp_path: Path,
-) -> None:
-    """Exercise the retained builder without invoking its publication path."""
-    repository_root = Path(__file__).resolve().parents[2]
-    reference_directory = repository_root / "output/benchmarks/reference/perf001"
-    reference_before = (
-        {
-            path.relative_to(reference_directory): path.read_bytes()
-            for path in reference_directory.rglob("*")
-            if path.is_file()
-        }
-        if reference_directory.exists()
-        else None
-    )
-    tool_path = repository_root / "tools/wp7_perf001_cpu_evidence.py"
-    spec = importlib.util.spec_from_file_location(
-        "wp7_perf001_cpu_evidence_performance", tool_path
-    )
-    assert spec is not None and spec.loader is not None
-    tool = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = tool
-    spec.loader.exec_module(tool)
-    source_sha = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        cwd=repository_root,
-        capture_output=True,
-        check=True,
-        text=True,
-    ).stdout.strip()
-    provenance = Perf001Provenance.create(
-        schema_version=PERF001_PROVENANCE_SCHEMA_VERSION,
-        recorded_at_utc="2026-08-11T00:00:00+00:00",
-        radiosim_version=importlib.metadata.version("radiosim"),
-        git_sha=source_sha,
-        working_tree_clean=True,
-        platform=platform.platform(),
-        machine=platform.machine(),
-        cpu_model=platform.processor() or platform.machine(),
-        cpu_count_logical=os.cpu_count() or 1,
-        python_version=platform.python_version(),
-        numpy_version=importlib.metadata.version("numpy"),
-        jax_version=importlib.metadata.version("jax"),
-        jaxlib_version=importlib.metadata.version("jaxlib"),
-        dask_version=importlib.metadata.version("dask"),
-        pixi_environment="default",
-        pixi_lock_sha256=tool.PIXI_LOCK_SHA256,
-    )
-
-    document = tool._measure_document(
-        provenance,
-        tmp_path,
-        repository_root=repository_root,
-    )
-
-    validate_perf001_cpu_evidence_document(document)
-    assert tuple(
-        len(getattr(document, field))
-        for field in (
-            "workload_benchmarks",
-            "memory_scaling",
-            "solver_memory",
-            "retracing",
-            "backend_resolution",
-        )
-    ) == (24, 8, 4, 6, 3)
-    reference_after = (
-        {
-            path.relative_to(reference_directory): path.read_bytes()
-            for path in reference_directory.rglob("*")
-            if path.is_file()
-        }
-        if reference_directory.exists()
-        else None
-    )
-    assert reference_after == reference_before
 
 
 def _backend_for(name: str):
@@ -295,7 +211,7 @@ def _hybrid_runner() -> Callable[[Any, Any], Any]:
     healpix = _healpix_runner(polarized=True)
 
     def run(backend: Any, components: Any) -> Any:
-        # Section 9.1: the hybrid result is the canonical sum of the two
+        # The hybrid result is the canonical sum of the two
         # components, taken through ``backend.add``, so the benchmark measures
         # the same arithmetic the hybrid solve performs.
         return backend.add(point(backend, components), healpix(backend, components))
@@ -463,7 +379,7 @@ def measured(tmp_path_factory) -> BenchmarkDocument:
 
 
 def test_every_record_is_complete(measured: BenchmarkDocument) -> None:
-    """P1 at the document level: no partial record reaches the output file."""
+    """At the document level, no partial record reaches the output file."""
     assert len(WORKLOADS) == 8
     assert len({id(workload) for workload in WORKLOADS}) == 8
     assert records_are_complete(measured.records)
@@ -491,7 +407,7 @@ def test_every_record_states_which_device_was_actually_exercised(
 def test_every_record_carries_the_full_timing_and_memory_profile(
     measured: BenchmarkDocument,
 ) -> None:
-    """Section 22.2: setup, compile, steady state, transfer, and peak memory."""
+    """Setup, compile, steady state, transfer, and peak memory are all recorded."""
     for record in measured.records:
         assert record.setup_seconds > 0.0, record.workload
         assert record.compile_seconds >= 0.0
@@ -517,7 +433,7 @@ def test_only_the_jax_records_report_compilation(
 def test_jax_records_are_within_the_section_13_5_tolerance(
     measured: BenchmarkDocument,
 ) -> None:
-    """B1's tolerance applies to selected JAX-CPU or real-GPU rows."""
+    """The JAX parity tolerance applies to selected JAX-CPU or real-GPU rows."""
     selected_jax_requests = {"jax", "gpu"}.intersection(MEASURED_BACKENDS)
     jax_records = [
         record
@@ -536,7 +452,7 @@ def test_jax_records_are_within_the_section_13_5_tolerance(
 def test_dask_records_are_bit_identical_to_numpy(
     measured: BenchmarkDocument,
 ) -> None:
-    """B2: the Dask backend delegates to NumPy, so zero is the only answer."""
+    """The Dask backend delegates to NumPy, so zero is the only answer."""
     dask_records = [
         record for record in measured.records if record.backend_requested == "dask"
     ]
@@ -557,10 +473,9 @@ def test_numpy_records_are_their_own_reference(measured: BenchmarkDocument) -> N
 def test_retracing_under_a_time_varying_source_count_is_measured(
     measured: BenchmarkDocument,
 ) -> None:
-    """Tier 6H acceptance obligation 1, discharged as a published measurement.
+    """Retracing under a changing source axis is published as a measurement.
 
-    Section 13.6 calls the compiled kernel "shape-stable within a run". Both
-    solvers mask by ``above_horizon`` per time step, so a run whose visible-source
+    The compiled kernel is shape-stable only per call. Both solvers mask by ``above_horizon`` per time step, so a run whose visible-source
     count changes presents the kernel with a changing source axis. Under JAX each
     newly seen source count costs a recompilation before it costs arithmetic;
     under NumPy nothing is compiled and a first call costs what a repeat call
@@ -581,9 +496,8 @@ def test_retracing_under_a_time_varying_source_count_is_measured(
         }
         assert record.retrace_overhead_seconds >= 0.0
 
-    # Preserve the historical CPU evidence check only when its exact JAX-CPU
-    # row is selected. GPU timings are recorded as evidence but are never a
-    # correctness or acceptance outcome.
+    # Check the JAX-CPU retracing excess only when that exact row is selected.
+    # GPU timings are recorded but are never a correctness outcome.
     jax_cpu_records = tuple(
         record
         for record in measured.retracing
@@ -605,10 +519,10 @@ def test_retracing_under_a_time_varying_source_count_is_measured(
 def test_the_kernel_working_set_scales_with_baselines_times_sources(
     measured: BenchmarkDocument,
 ) -> None:
-    """Tier 6H acceptance obligation 2, discharged as a published measurement.
+    """The kernel working set is published as a measurement.
 
     ``core/contraction.py`` materializes ``(B, S, 2, 2)`` batches, so peak memory
-    grows with the *product*. No Section 13.4 workload and no shipped
+    grows with the *product*. No parity workload and no shipped
     configuration exceeds fifteen baselines, so this is invisible to every
     correctness test; the record makes it visible.
     """
@@ -630,7 +544,7 @@ def test_the_kernel_working_set_scales_with_baselines_times_sources(
 def test_the_document_is_written_where_the_documentation_says_it_is(
     measured: BenchmarkDocument,
 ) -> None:
-    """Section 22.1: ``output/benchmarks/<UTC timestamp>-<host tag>.json``."""
+    """Records land in ``output/benchmarks/<UTC timestamp>-<host tag>.json``."""
     directory = benchmark_output_directory()
     written = sorted(directory.glob("*.json"))
 
@@ -641,19 +555,17 @@ def test_the_document_is_written_where_the_documentation_says_it_is(
 
 
 # =========================================================================
-# PERF-001 v2 P-a/P-b evidence scaffolding
+# Paired (v2) chunking and source-bucketing measurements
 # =========================================================================
 
 
 def _perf001_measurement_test_provenance() -> Perf001Provenance:
-    """Schema-valid provenance for non-retained performance-test records.
+    """Schema-valid provenance for performance-test records.
 
-    Retained generation uses ``describe_perf001_provenance`` and fails on a
-    dirty checkout.  These tests intentionally exercise the measurement
-    mechanics while their own source files are dirty during development, and
-    never write these rows as evidence.
+    ``describe_perf001_provenance`` fails on a dirty checkout.  These tests
+    exercise the measurement mechanics while their own source files may be
+    dirty during development, and never write these rows anywhere.
     """
-    import importlib.metadata
 
     return Perf001Provenance.create(
         schema_version=PERF001_PROVENANCE_SCHEMA_VERSION,
@@ -765,7 +677,7 @@ def test_perf001_p_b_measures_real_private_solver_memory_and_retracing(
     monkeypatch,
     solver: str,
 ) -> None:
-    """Both P-b rows traverse a complete production point/HEALPix solver."""
+    """Both source-bucketing rows traverse a complete point/HEALPix solver."""
     monkeypatch.setattr(point_visibility, "SkyCoord", _Perf001AllVisibleSkyCoord)
     instrument, beam_system, receptors = parity._solver_components(tmp_path)
     compiled_request = BACKEND_SELECTION.required_accelerator or "jax"

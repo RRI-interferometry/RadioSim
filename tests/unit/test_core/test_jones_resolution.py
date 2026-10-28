@@ -1,14 +1,8 @@
-"""Tier 7D: ``resolve_jones_terms`` precedence, failure ordering, and rejections.
+"""``resolve_jones_terms`` precedence, failure ordering, and rejections.
 
-``Tier7JonesSciencePlan.md`` Sections 22, 24 and 26.1.  Every rejection this
-slice owns is asserted by its **exact** message string, following the Tier 5
-precedent that made every receptor rejection reproducible by hand: a test that
-matches a substring cannot tell a helpful message from a degraded one.
-
-The rejections that belong to a later term (R8-R10, R12-R16) are not here.  They
-are not skipped or marked expected-failure either -- they simply do not exist
-yet, and a placeholder asserting that a message is absent would be a test of
-nothing.
+Every rejection is asserted by its **exact** message string, so that every
+rejection is reproducible by hand: a test that matches a substring cannot tell
+a helpful message from a degraded one.
 """
 
 from __future__ import annotations
@@ -44,7 +38,7 @@ NONTRIVIAL_BANDPASS: dict[str, Any] = {
     "model": {"kind": "polynomial", "coefficients": [1.0, 0.0, -0.05]}
 }
 
-#: Tier 7E's four terms, each at a value that is not the identity.  Kept
+#: The D, X, Kd and Rc terms, each at a value that is not the identity.  Kept
 #: together so that a test needing "some legal block for term X" never invents
 #: its own and drifts from the schema.
 NONTRIVIAL_LEAKAGE: dict[str, Any] = {
@@ -54,10 +48,10 @@ NONTRIVIAL_CROSSHAND: dict[str, Any] = {"phase_rad": 0.35}
 NONTRIVIAL_DELAY: dict[str, Any] = {"delay_s": 2.0e-9}
 NONTRIVIAL_REFLECTION: dict[str, Any] = {"amplitude": 0.02, "cable_delay_s": 1.5e-7}
 
-#: Every Tier 7E term whose ``per_antenna`` entries are keyed by
+#: Every D, Kd or Rc term whose ``per_antenna`` entries are keyed by
 #: ``(antenna, feed)``.  ``X`` is deliberately absent: its parameter is the
 #: *relative* phase between the two feeds, which is one number per antenna, so
-#: its overrides carry no feed index at all (Section 20.4).
+#: its overrides carry no feed index at all.
 FEED_KEYED_7E_TERMS: dict[str, dict[str, Any]] = {
     "D": NONTRIVIAL_LEAKAGE,
     "Kd": NONTRIVIAL_DELAY,
@@ -74,8 +68,8 @@ def restamp_mount_types(
     No instrument *source* RadioSim reads carries a mount type except a
     pyuvdata dataset: a layout file has no column for one and the known-telescope
     registry does not supply one, so every shipped fixture resolves to
-    ``mount_type: None``.  Tier 7F's whole subject -- a field rotation, and the
-    R12/R15 rejections that guard it -- is invisible on such an array, so the
+    ``mount_type: None``.  A field rotation, and the mount-type
+    rejections that guard it, are invisible on such an array, so the
     tests restamp the resolved instrument in place rather than inventing a
     dataset fixture and a fake pyuvdata loader for every case.
 
@@ -140,7 +134,7 @@ def simulator_for(
 ) -> Simulator:
     """Return a Simulator resolved as far as its instrument and receptors.
 
-    Stops short of the beam load deliberately: Section 26.1 requires every
+    Stops short of the beam load deliberately: every
     ``jones:`` rejection to be raised before the first side effect, and a helper
     that loaded a beam first would make that property untestable.
 
@@ -283,7 +277,7 @@ def test_a_present_but_empty_section_is_rejected_with_the_r2_message(
 def test_a_resolved_inventory_is_ordered_canonically_not_as_written(
     tmp_path,
 ) -> None:
-    """Section 22 rule 4: chain shape depends on which terms, never on file order.
+    """Chain shape depends on which terms, never on file order.
 
     Both key orders are written out explicitly, because "the dict happened to
     iterate the same way" is exactly what this rule exists to stop relying on.
@@ -331,9 +325,9 @@ def test_the_solver_owned_terms_are_recorded_but_never_constructed_here(
 def test_an_explicit_per_antenna_entry_beats_the_array_wide_default(
     tmp_path,
 ) -> None:
-    """Section 22 rule 5, checked on the resolved numbers.
+    """An explicit per-antenna entry is checked on the resolved numbers.
 
-    The reference values are the Section 20.1 closed form written out here, not
+    The reference values are the closed form written out here, not
     read back from the term.
     """
     resolved = resolve_for(
@@ -493,7 +487,7 @@ def test_a_term_that_resolves_to_the_identity_gets_the_r7_message(
     constant unit polynomial, and the same polynomial padded with zero
     higher-order coefficients -- and every one of them must be caught.  A term
     that cannot change the visibilities is indistinguishable from no term, which
-    is the ``SCI-001`` defect this tier exists to remove.
+    is the defect this check exists to remove.
     """
     with pytest.raises(IdentityJonesTermError) as caught:
         resolve_for(tmp_path, {letter: block})
@@ -588,7 +582,7 @@ def test_a_tabulated_bandpass_that_covers_the_band_is_accepted(tmp_path) -> None
 
 
 # ---------------------------------------------------------------------------
-# Failure ordering (Section 26.1)
+# Failure ordering
 # ---------------------------------------------------------------------------
 
 
@@ -661,7 +655,7 @@ def test_the_identity_check_runs_last(tmp_path) -> None:
 
 
 def test_every_jones_rejection_precedes_the_first_side_effect(tmp_path) -> None:
-    """Section 26.1: stages 3-6 run before any beam load, sky load, or network.
+    """Stages 3-6 run before any beam load, sky load, or network.
 
     Asserted by observing that a failing ``setup()`` leaves the beam system
     unbuilt.  A beam load is the first thing that touches the filesystem, so it
@@ -679,7 +673,7 @@ def test_every_jones_rejection_precedes_the_first_side_effect(tmp_path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Tier 7E: D, X, Kd and Rc through the same resolution contract
+# D, X, Kd and Rc through the same resolution contract
 # ---------------------------------------------------------------------------
 
 
@@ -700,7 +694,7 @@ def _override(term: str, **fields: Any) -> dict[str, Any]:
 
 
 def test_all_six_configurable_terms_resolve_in_canonical_order(tmp_path) -> None:
-    """Section 22 rule 4, now with six letters rather than two.
+    """Canonical order holds, now with six letters rather than two.
 
     The document is written in a deliberately scrambled order so that the
     canonical result cannot be the order the keys happened to arrive in.  The
@@ -798,7 +792,7 @@ def test_a_duplicate_antenna_feed_pair_is_rejected_for_every_7e_term(
     tmp_path,
     letter: str,
 ) -> None:
-    """R5, verbatim, for each feed-keyed Tier 7E term."""
+    """R5, verbatim, for each feed-keyed term."""
     entry = {"antenna": 0, "feed": 1} | _override_payload(letter)
     block = dict(FEED_KEYED_7E_TERMS[letter]) | {"per_antenna": [entry, dict(entry)]}
 
@@ -846,7 +840,7 @@ def test_a_feed_index_outside_zero_and_one_is_rejected_for_every_7e_term(
     letter: str,
     feed: int,
 ) -> None:
-    """R6, verbatim, for each feed-keyed Tier 7E term."""
+    """R6, verbatim, for each feed-keyed term."""
     with pytest.raises(InvalidJonesConfigError) as caught:
         resolve_for(
             tmp_path,
@@ -870,8 +864,8 @@ def test_a_reflection_amplitude_outside_the_unit_interval_gets_the_r8_message(
 ) -> None:
     """R8, verbatim, including the zero that R7 would otherwise have to catch.
 
-    ``0`` is rejected here rather than as an identity, because Section 24 states
-    the physical range as ``0 < |A| < 1``: a reflection of zero amplitude is not
+    ``0`` is rejected here rather than as an identity, because the physical range
+    is ``0 < |A| < 1``: a reflection of zero amplitude is not
     a reflection, and the message that says so is more useful than the generic
     identity one.
     """
@@ -975,7 +969,7 @@ def test_the_reflection_range_check_precedes_the_identity_check(tmp_path) -> Non
 
     A zero-delay ``Kd`` is an identity (stage 6) and a unit-amplitude ``Rc`` is
     out of range (stage 4).  The user must be told about the range first, because
-    that is the order Section 26.1 fixes and because the identity check has not
+    that is the mandated failure order and because the identity check has not
     yet been reached.
     """
     with pytest.raises(InvalidJonesConfigError) as caught:
@@ -1068,7 +1062,7 @@ def test_a_crosshand_override_may_change_only_one_of_its_two_values(
 
 
 def test_every_7e_rejection_precedes_the_first_side_effect(tmp_path) -> None:
-    """Section 26.1 again, for the terms this slice added.
+    """Rejections precede side effects, for D, X, Kd and Rc.
 
     Asserted by observing that a failing ``setup()`` leaves the beam system and
     the sky unbuilt: a beam load is the first thing that touches the filesystem.
@@ -1093,7 +1087,7 @@ def test_every_term_letter_resolves_a_precision(tmp_path) -> None:
     """D15: no term is left inheriting someone else's dtype.
 
     Includes ``C`` and ``H``, which are in every chain and had no precision
-    field of their own before Tier 7D, and both baseline terms.
+    field of their own, and both baseline terms.
     """
     resolved = resolve_for(tmp_path, {"G": NONTRIVIAL_GAIN})
 
@@ -1105,13 +1099,13 @@ def test_every_term_letter_resolves_a_precision(tmp_path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Tier 7F: P, and the mount-type rejections R12 and R15
+# P, and the mount-type rejections R12 and R15
 # ---------------------------------------------------------------------------
 #
 # ``P``'s whole configuration is ``enabled``, so its resolution contract is not
 # about parameter precedence -- there is no parameter -- but about the pairing
-# between the term and the resolved instrument's mount types.  Section 24's
-# 7F correction states that pairing as a partition: a rotating mount requires
+# between the term and the resolved instrument's mount types.  That pairing is
+# a partition: a rotating mount requires
 # ``P``, a non-rotating array must not configure it, and an unmodelled mount is
 # rejected either way.
 
@@ -1119,10 +1113,10 @@ NONTRIVIAL_PARALLACTIC: dict[str, Any] = {"enabled": True}
 
 
 def test_p_resolves_into_the_chain_sky_side_of_c(tmp_path) -> None:
-    """The corrected Section 12.2 order, read off a resolved inventory.
+    """The canonical order, read off a resolved inventory.
 
-    ``P`` is the one letter this tier *moved*: Tier 5 put it correlator-side of
-    ``C`` and Section 12.1 shows that is wrong for a circular receptor.  The
+    ``P`` sits sky-side of ``C``: placing it correlator-side of
+    ``C`` is wrong for a circular receptor.  The
     recorded ``chain_order`` is where a reader of a result finds out which
     order was applied, so it is asserted here rather than only in the chain.
     """
@@ -1138,7 +1132,7 @@ def test_p_resolves_into_the_chain_sky_side_of_c(tmp_path) -> None:
 
 
 def test_the_resolved_mount_types_reach_the_provenance(tmp_path) -> None:
-    """Section 22: a record that explains a field rotation says what rotated."""
+    """A record that explains a field rotation says what rotated."""
     resolved = resolve_for(
         tmp_path,
         {"P": NONTRIVIAL_PARALLACTIC},
@@ -1159,10 +1153,8 @@ def test_a_rotating_mount_without_p_is_rejected_with_the_r15_message(
 ) -> None:
     """R15, verbatim, and it fires with no ``jones:`` section at all.
 
-    That is the load-bearing half: Tier 5's blanket rejection lived in
-    ``resolve_receptors`` and therefore ran on every document.  Moving the rule
-    to ``resolve_jones_terms`` must not turn it into a rule that only applies to
-    documents which happen to configure something.
+    That is the load-bearing half: the rule must apply to every document,
+    not only to documents which happen to configure something.
     """
     with pytest.raises(UnsupportedMountTypeError) as caught:
         resolve_for(tmp_path, None, mount_types=mount_types)
@@ -1198,8 +1190,8 @@ def test_an_unmodelled_mount_is_rejected_with_the_r12_message(
 ) -> None:
     """R12, verbatim.
 
-    Section 24's 7F correction detaches this trigger from ``jones.P``: gating it
-    on the term would mean a ``phased`` mount -- rejected outright by Tier 5 --
+    This trigger is detached from ``jones.P``: gating it
+    on the term would mean a ``phased`` mount -- rejected outright --
     became a silent ``fixed`` in every run that did not configure ``P``.
     """
     for jones in (None, {"P": NONTRIVIAL_PARALLACTIC}):
@@ -1222,7 +1214,7 @@ def test_a_non_rotating_array_needs_no_p_and_may_not_configure_one(
 
     ``equatorial`` is the case that makes the correction necessary.  Under the
     literal R15 an equatorial array would be told to enable ``jones.P``, and
-    Section 20.7 gives ``equatorial`` the mount factor ``eta = 0``, so the term
+    ``equatorial`` has the mount factor ``eta = 0``, so the term
     it was told to enable is exactly ``I2`` and R7 would reject it -- leaving
     the array with no accepted configuration at all.
     """
@@ -1239,7 +1231,7 @@ def test_a_non_rotating_array_needs_no_p_and_may_not_configure_one(
 
 
 def test_p_enabled_false_is_rejected_as_an_identity(tmp_path) -> None:
-    """Section 21's "there is no ``enabled: false``", for the one term with a flag.
+    """There is no ``enabled: false``, for the one term with a flag.
 
     ``P`` is the only block that carries an ``enabled`` key, because the
     parallactic angle has no other parameter.  Writing ``false`` there is a
@@ -1267,7 +1259,7 @@ def test_a_mixed_array_needs_p_when_any_antenna_rotates(tmp_path) -> None:
 
 
 def test_the_mount_rejections_precede_every_other_jones_failure(tmp_path) -> None:
-    """Section 26.1: stage 5 runs before stage 6, and before any side effect.
+    """Stage 5 runs before stage 6, and before any side effect.
 
     The document below is wrong twice -- an unmodelled mount and a ``G`` naming
     an antenna that does not exist -- and R4 is a *stage 3* rejection, so the
@@ -1314,7 +1306,7 @@ def test_a_mount_rejection_stops_setup_before_the_first_side_effect(
 
 
 def test_p_is_the_only_term_whose_snapshot_is_a_bare_flag(tmp_path) -> None:
-    """Section 21.3, on the resolved snapshot rather than on the schema."""
+    """Checked on the resolved snapshot rather than on the schema."""
     resolved = resolve_for(
         tmp_path,
         {"P": NONTRIVIAL_PARALLACTIC, "G": NONTRIVIAL_GAIN},
@@ -1326,7 +1318,7 @@ def test_p_is_the_only_term_whose_snapshot_is_a_bare_flag(tmp_path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Tier 7G: T and Z, the range rejections R9 and R10, and the R13 elevation guard
+# T and Z, the range rejections R9 and R10, and the R13 elevation guard
 # ---------------------------------------------------------------------------
 #
 # The two propagation terms whose parameters come from *both* the document and
@@ -1352,7 +1344,7 @@ NONTRIVIAL_IONOSPHERE: dict[str, Any] = {
 
 
 def test_the_two_propagation_terms_resolve_sky_side_of_everything(tmp_path) -> None:
-    """Section 12.2: ``Z`` is the outermost medium, then ``T``, then the array.
+    """``Z`` is the outermost medium, then ``T``, then the array.
 
     The signal crosses the ionosphere first and the troposphere second, so ``Z``
     is the rightmost factor and ``T`` the next one in -- which is exactly the
@@ -1372,9 +1364,8 @@ def test_the_two_propagation_terms_resolve_sky_side_of_everything(tmp_path) -> N
 def test_all_nine_configurable_terms_resolve_in_canonical_order(tmp_path) -> None:
     """Every per-antenna term in the chain, together, in one document.
 
-    Tier 7G is the slice at which "every configurable term" stops being a
-    growing subset: after it, only the two baseline-dependent terms are left,
-    and they are not chain terms at all.
+    Only the two baseline-dependent terms are left out, and they are not chain
+    terms at all.
     """
     resolved = resolve_for(
         tmp_path,
@@ -1423,7 +1414,7 @@ def test_all_nine_configurable_terms_resolve_in_canonical_order(tmp_path) -> Non
 def test_the_saastamoinen_delay_is_resolved_per_antenna_from_the_instrument(
     tmp_path,
 ) -> None:
-    """Section 20.9: the pressure is configured; the latitude and heights are not.
+    """The pressure is configured; the latitude and heights are not.
 
     The resolved zenith delay is checked against the closed form evaluated at the
     fixture site, written out here, so a term that quietly used sea level or the
@@ -1488,7 +1479,7 @@ def test_an_explicit_zenith_delay_is_used_as_written(tmp_path) -> None:
 def test_a_per_antenna_rotation_measure_beats_the_array_wide_default(
     tmp_path,
 ) -> None:
-    """Section 22 rule 5, for the one per-antenna value ``Z`` accepts."""
+    """Per-antenna precedence, for the one per-antenna value ``Z`` accepts."""
     resolved = resolve_for(
         tmp_path,
         {
@@ -1689,7 +1680,7 @@ def test_a_faraday_only_ionosphere_is_not_the_identity(tmp_path) -> None:
 
 
 def test_the_range_rejections_precede_the_identity_check(tmp_path) -> None:
-    """Section 26.1: stage 4 before stage 6, for both new terms at once.
+    """Stage 4 before stage 6, for both terms at once.
 
     Each document below is wrong in two ways -- an out-of-range value *and* an
     otherwise-identity term -- and the stage-4 message is the one raised.
@@ -1742,7 +1733,7 @@ def test_the_structural_check_precedes_the_ionospheric_range_check(tmp_path) -> 
 
 
 def test_every_7g_rejection_precedes_the_first_side_effect(tmp_path) -> None:
-    """Section 26.1's closing rule, for the two terms this slice adds."""
+    """Rejections precede side effects, for the T and Z terms."""
     for jones in (
         {
             "Z": {
@@ -1772,7 +1763,7 @@ def test_every_7g_rejection_precedes_the_first_side_effect(tmp_path) -> None:
 def test_r13_is_raised_at_evaluation_because_it_is_about_directions(
     tmp_path,
 ) -> None:
-    """Section 26.1's one stage that cannot run at resolution, and why.
+    """The one stage that cannot run at resolution, and why.
 
     R13's condition is "a direction survives the horizon mask below
     ``minimum_elevation_deg``", and no direction exists until a solver resolves
@@ -1823,7 +1814,7 @@ def test_r13_is_raised_at_evaluation_because_it_is_about_directions(
 
 
 def test_the_two_new_terms_are_snapshotted_into_the_fingerprint(tmp_path) -> None:
-    """Section 25.1: a Jones parameter that changes must change the digest."""
+    """A Jones parameter that changes must change the digest."""
     base = resolve_for(
         tmp_path, {"T": NONTRIVIAL_TROPOSPHERE, "Z": NONTRIVIAL_IONOSPHERE}
     )
@@ -1858,7 +1849,7 @@ def test_the_two_new_terms_are_snapshotted_into_the_fingerprint(tmp_path) -> Non
 
 
 # ---------------------------------------------------------------------------
-# Tier 7H: M and Q, the two baseline-dependent terms
+# M and Q, the two baseline-dependent terms
 # ---------------------------------------------------------------------------
 #
 # Neither is a chain term, so what resolution owes them is different from what
@@ -1866,7 +1857,7 @@ def test_the_two_new_terms_are_snapshotted_into_the_fingerprint(tmp_path) -> Non
 # *baseline selection* rather than against the antenna list (R14), and ``Q``
 # takes no physical parameter at all -- its two grids come from the resolved
 # observation configuration, because a smearing integration time that disagreed
-# with the time grid the solver iterates would be a fabrication (Section 20.11).
+# with the time grid the solver iterates would be a fabrication.
 
 
 #: One non-identity ``M``, and one ``Q`` with both envelopes active.
@@ -1931,7 +1922,7 @@ def test_a_baseline_term_composes_with_the_chain_terms(tmp_path) -> None:
 
 
 def test_an_unknown_baseline_pair_is_rejected_with_the_r14_message(tmp_path) -> None:
-    """R14, verbatim, from the file that owns Section 24's message table."""
+    """R14, verbatim."""
     with pytest.raises(JonesAssignmentError) as caught:
         resolve_for(
             tmp_path,
@@ -1959,7 +1950,7 @@ def test_an_unknown_baseline_pair_is_rejected_with_the_r14_message(tmp_path) -> 
 def test_a_duplicate_baseline_is_rejected_with_the_adapted_r5_message(
     tmp_path,
 ) -> None:
-    """R5's bounded form for the one term keyed by a baseline (Section 20.10)."""
+    """R5's bounded form for the one term keyed by a baseline."""
     entry = {
         "antennas": [0, 1],
         "matrix": [[[1.5, 0.0], [0.0, 0.0]], [[0.0, 0.0], [1.0, 0.0]]],
@@ -2007,7 +1998,7 @@ def test_an_all_ones_closure_error_is_rejected_with_r7(tmp_path) -> None:
 
 
 def test_the_baseline_rejections_keep_the_mandatory_failure_order(tmp_path) -> None:
-    """Section 26.1: structural (R14) before physical (R16) before identity (R7).
+    """Failure order: structural (R14) before physical (R16) before identity (R7).
 
     A document with all three mistakes is told about the baseline it named that
     does not exist, because that is the one the reader can act on without first
@@ -2038,7 +2029,7 @@ def test_the_baseline_rejections_keep_the_mandatory_failure_order(tmp_path) -> N
 
 
 def test_the_baseline_terms_enter_the_fingerprint(tmp_path) -> None:
-    """Section 25.1, for the two letters that are not in the chain."""
+    """For the two letters that are not in the chain."""
     base = resolve_for(tmp_path, {"M": NONTRIVIAL_CLOSURE, "Q": NONTRIVIAL_SMEARING})
     changed_matrix = resolve_for(
         tmp_path,

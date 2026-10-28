@@ -1,4 +1,4 @@
-"""PERF-001 P-a acceptance tests for truthful solver memory estimates."""
+"""Tests for truthful solver memory estimates."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Tier 3F integration tests for one canonical visibility BeamSystem."""
+"""Integration tests for one canonical visibility BeamSystem."""
 
 from __future__ import annotations
 
@@ -954,12 +954,11 @@ def test_the_solver_has_no_second_beam_keyword_to_reject(
     tmp_path,
     monkeypatch,
 ):
-    """FLIPPED BY: Tier 7C, which removed the ``jones_config`` parameter.
+    """The solver has no ``jones_config`` parameter.
 
-    The gate version asserted that ``jones_config={"beam": {}}`` was rejected
-    with a bespoke ``TypeError``: an ad-hoc guard standing in for a schema, one
-    of the three that ``Tier7JonesSciencePlan.md`` Section 33.2 removes with the
-    dictionary itself.  The property it protected -- that ``beam_system`` is the
+    An earlier version asserted that ``jones_config={"beam": {}}`` was rejected
+    with a bespoke ``TypeError``: an ad-hoc guard standing in for a schema,
+    removed together with the dictionary itself.  The property it protected -- that ``beam_system`` is the
     solver's only beam surface -- is now structural rather than guarded, and
     that is what this asserts.  ``jones_config`` is an ordinary unexpected
     keyword now, exactly like the removed beam keywords below.
@@ -1037,8 +1036,8 @@ def test_removed_solver_beam_keywords_raise_ordinary_type_errors(
 
 
 # =========================================================================
-# Tier 7I: the per-step beam cache must be keyed on the response, not the
-# handler, once per-antenna mount physics exists (Section 34's 7I correction).
+# The per-step beam cache must be keyed on the response, not the
+# handler, once per-antenna mount physics exists.
 # =========================================================================
 
 
@@ -1122,7 +1121,7 @@ def test_a_pointing_offset_is_not_served_from_the_other_antennas_cache(tmp_path)
 
 
 def test_a_pointing_offset_changes_the_visibility_cube(tmp_path):
-    """I7's shape for Tier 7I: configured mount physics reaches the output."""
+    """Configured mount physics reaches the output."""
     plain = {
         "mode": "analytic",
         "model": {"kind": "circular_aperture", "taper": {"kind": "uniform"}},
@@ -1156,7 +1155,7 @@ def test_a_pointing_offset_changes_the_visibility_cube(tmp_path):
 
 @pytest.mark.parametrize("backend_name", ["dask", "jax"])
 def test_pointing_and_ruze_are_backend_parity_clean(tmp_path, backend_name):
-    """Section 28: Dask bit-identical to NumPy, JAX-CPU within rtol=1e-12."""
+    """Dask bit-identical to NumPy, JAX-CPU within rtol=1e-12."""
     pytest.importorskip(
         "jax" if backend_name == "jax" else "dask",
         reason=f"{backend_name} backend is not installed",
@@ -1184,16 +1183,15 @@ def test_pointing_and_ruze_are_backend_parity_clean(tmp_path, backend_name):
 
 
 # ==============================================================================
-# SCI-005 Stage 3: the full efield response through both solvers
+# Full-efield beams: the full efield response through both solvers
 # ==============================================================================
 #
-# ``docs/development/sci005_beam_physics_plan.md`` Section 5.5: "Point and
-# HEALPix solvers consume the same complete ``_ResolvedBeamJones`` batch. The
-# HEALPix cache remains keyed on the full response identity; it cannot reuse a
-# matrix across differing receptors, squint parameters, normalization factors,
-# or full-efield files."
+# Point and HEALPix solvers consume the same complete ``_ResolvedBeamJones``
+# batch. The HEALPix cache remains keyed on the full response identity; it
+# cannot reuse a matrix across differing receptors, squint parameters,
+# normalization factors, or full-efield files.
 #
-# Section 5.1.1 item 6 pins an accepted file's feed metadata against the
+# An accepted file's feed metadata is pinned against the
 # receptor of *every* antenna it is assigned to, so "two antennas with different
 # receptors sharing one file" is unconstructible; the reachable witness that the
 # identity is not collapsed is two per-antenna full-efield transports, each
@@ -1225,7 +1223,7 @@ def test_point_and_healpix_consume_the_same_full_efield_jones_batch(
     stokes_u: float,
     stokes_v: float,
 ):
-    """Section 5.5's first sentence, measured on a generally full ``E``.
+    """Point and HEALPix consume the same batch, measured on a generally full ``E``.
 
     The accepted scalar family's parity case above additionally asserts equal
     diagonals and zero off-diagonals; here the composed ``E`` is generally full,
@@ -1298,7 +1296,7 @@ def test_the_healpix_cache_never_reuses_one_matrix_across_two_efield_files(
     tmp_path,
     monkeypatch,
 ):
-    """Section 5.5: the HEALPix cache stays keyed on the full response identity.
+    """The HEALPix cache stays keyed on the full response identity.
 
     Two accepted transports carrying the *same* science are assigned one per
     antenna. Their bytes differ (BeamFITS records its own creation history), so

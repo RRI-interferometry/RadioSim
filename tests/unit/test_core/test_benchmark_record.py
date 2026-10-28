@@ -1,18 +1,18 @@
-"""Section 27 rows P1-P3: the benchmark record schema and the harness itself.
+"""The benchmark record schema and the harness itself.
 
-These tests are deliberately **unmarked**. Section 22.1 puts the harness in
-``src/`` precisely so that its schema and its timing discipline are covered by
-the fast suite, which always runs, while the measurements it drives stay behind
-the ``performance``/``slow`` markers that CI never selects. A harness that is
-only exercised by the benchmarks would be trusted exactly when it is least
-observed.
+These tests are deliberately **unmarked**. The harness lives in ``src/``
+precisely so that its schema and its timing discipline are covered by the fast
+suite, which always runs, while the measurements it drives stay behind the
+``performance``/``slow`` markers that CI never selects. A harness that is only
+exercised by the benchmarks would be trusted exactly when it is least observed.
 
-- **P1** -- a record missing any mandatory field raises ``BenchmarkRecordError``.
-- **P2** -- every Tier 6 record has ``accelerator == "none"`` and lists ``"gpu"``
-  in ``unmeasured``. Tier 6 exercises no accelerator (Section 4), so a record
-  that read otherwise would be the exact failure mode the tier exists to remove.
-- **P3** -- the harness produces a valid record for a tiny workload on the NumPy
-  backend.
+- **Completeness** -- a record missing any mandatory field raises
+  ``BenchmarkRecordError``.
+- **Honesty** -- a CPU-only record has ``accelerator == "none"`` and lists
+  ``"gpu"`` in ``unmeasured``, so absence of an accelerator run is stated rather
+  than inferred.
+- **Harness** -- the harness produces a valid record for a tiny workload on the
+  NumPy backend.
 """
 
 from __future__ import annotations
@@ -44,7 +44,6 @@ from radiosim.benchmarks import (
     RetracingRecord,
     RetracingRecordV2,
     WorkloadShape,
-    authenticate_perf001_references,
     benchmark_backend_selection,
     benchmark_filename,
     benchmark_output_directory,
@@ -62,7 +61,6 @@ from radiosim.benchmarks import (
     perf001_input_identity_sha256,
     records_are_complete,
     time_backend_call,
-    verify_perf001_provenance_binding,
     verify_required_benchmark_accelerator,
     write_benchmark_document,
 )
@@ -94,7 +92,7 @@ def _tiny_kernel_call(backend: Any):
 
 
 def _complete_values(**overrides: Any) -> dict[str, Any]:
-    """A full, honest Section 23 field mapping, for mutation by the tests."""
+    """A full, honest record field mapping, for mutation by the tests."""
     values: dict[str, Any] = {
         "schema_version": BENCHMARK_SCHEMA_VERSION,
         "recorded_at_utc": "2026-07-31T00:00:00+00:00",
@@ -169,12 +167,12 @@ def _perf001_provenance() -> Perf001Provenance:
 
 
 # =========================================================================
-# P1 -- record completeness
+# Record completeness
 # =========================================================================
 
 
 def test_p1_a_record_missing_any_mandatory_field_is_rejected() -> None:
-    """Every single Section 23 field is mandatory, one at a time."""
+    """Every single record field is mandatory, one at a time."""
     for declared in fields(BenchmarkRecord):
         values = _complete_values()
         del values[declared.name]
@@ -192,7 +190,7 @@ def test_p1_a_none_in_a_non_nullable_field_is_rejected() -> None:
 
 
 def test_p1_the_two_nullable_fields_stay_nullable() -> None:
-    """Section 23 declares exactly two fields nullable; both must construct."""
+    """The schema declares exactly two fields nullable; both must construct."""
     record = BenchmarkRecord.create(
         **_complete_values(accelerator_driver=None, precision_preset=None)
     )
@@ -212,7 +210,7 @@ def test_p1_a_record_missing_a_field_is_never_silently_completed() -> None:
 
 
 # =========================================================================
-# P2 -- record honesty
+# Record honesty
 # =========================================================================
 
 
@@ -223,7 +221,7 @@ def test_p2_a_no_accelerator_record_must_state_that_gpu_was_unmeasured() -> None
 
 
 def test_p2_an_accelerator_claim_requires_a_hardware_description() -> None:
-    """Section 23: an accelerator claim without hardware is an acceptance failure."""
+    """An accelerator claim without a hardware description is rejected."""
     with pytest.raises(BenchmarkRecordError, match="accelerator_driver"):
         BenchmarkRecord.create(
             **_complete_values(accelerator="gpu", accelerator_driver=None)
@@ -234,7 +232,7 @@ def test_p2_an_accelerator_claim_requires_a_hardware_description() -> None:
 def test_p2_every_backend_on_this_host_describes_itself_as_no_accelerator(
     requested: str,
 ) -> None:
-    """Section 4: Tier 6 measures CPU only, on every backend it ships."""
+    """Every shipped backend on this host measures CPU only."""
     backend = (
         get_backend("jax", device="cpu")
         if requested == "jax"
@@ -269,7 +267,7 @@ def test_p2_only_the_jax_backend_reports_compilation() -> None:
 
 
 # =========================================================================
-# P3 -- harness determinism on a tiny NumPy workload
+# Harness determinism on a tiny NumPy workload
 # =========================================================================
 
 
@@ -329,7 +327,7 @@ def test_p3_the_harness_produces_a_complete_record_for_a_tiny_numpy_workload(
 
 
 def test_p3_the_harness_never_asserts_a_time_threshold() -> None:
-    """Section 22.1: no benchmark number is ever hard-coded into an assertion."""
+    """No benchmark number is ever hard-coded into an assertion."""
     timing_fields = {
         "setup_seconds",
         "compile_seconds",
@@ -344,7 +342,7 @@ def test_p3_the_harness_never_asserts_a_time_threshold() -> None:
 
 
 def test_p3_the_retracing_measurement_separates_first_and_repeat_calls() -> None:
-    """The Tier 6H obligation: a changing source count is a changing shape.
+    """A changing source count is a changing shape.
 
     On the NumPy backend nothing is compiled, so a first call at a new source
     count costs the same as a repeat call at that count. That is the control
@@ -364,7 +362,7 @@ def test_p3_the_retracing_measurement_separates_first_and_repeat_calls() -> None
 
 
 def test_p3_the_memory_scaling_measurement_reports_bytes_per_pair() -> None:
-    """The Tier 6H obligation: the kernel working set is O(baselines x sources)."""
+    """The kernel working set is O(baselines x sources)."""
     backend = get_backend("numpy")
     small = measure_kernel_memory_scaling(backend, n_baselines=8, n_sources=8)
     large = measure_kernel_memory_scaling(backend, n_baselines=64, n_sources=64)
@@ -377,7 +375,7 @@ def test_p3_the_memory_scaling_measurement_reports_bytes_per_pair() -> None:
 
 
 def test_p3_benchmark_output_goes_to_the_documented_location() -> None:
-    """Section 22.1: ``output/benchmarks/<UTC timestamp>-<host tag>.json``."""
+    """Records land in ``output/benchmarks/<UTC timestamp>-<host tag>.json``."""
     directory = benchmark_output_directory()
 
     assert directory.name == "benchmarks"
@@ -389,20 +387,8 @@ def test_p3_benchmark_output_goes_to_the_documented_location() -> None:
     assert filename.endswith(".json")
 
 
-def test_frozen_v1_reference_record_remains_byte_identical() -> None:
-    """WP-7 adds new types; it may not rewrite the retained Tier 6 artifact."""
-    reference = (
-        Path(__file__).parents[3]
-        / "output/benchmarks/reference/20260731T104303Z-darwin-arm64.json"
-    )
-
-    assert sha256(reference.read_bytes()).hexdigest() == (
-        "00a02edd98903254e1f5f04569e88def0fff5ff239fbff40f2f5f34c5dc8b225"
-    )
-
-
 # =========================================================================
-# PERF-001 v2 harness -- identity, exact-source routing, and P-a/P-b records
+# v2 harness -- identity, exact-source routing, and paired records
 # =========================================================================
 
 
@@ -462,7 +448,7 @@ def test_required_gpu_rejects_a_cpu_backend_instead_of_silently_falling_back() -
 
 
 def test_perf001_input_identity_binds_manifest_order_shape_dtype_and_bytes() -> None:
-    """The retained digest authenticates semantics, not an object identity."""
+    """The digest authenticates semantics, not an object identity."""
     manifest = {
         "schema_version": "radiosim.perf001.fixture.test.v1",
         "description": "ordered logical inputs",
@@ -525,138 +511,6 @@ def test_perf001_input_identity_rejects_ambiguous_inputs(
         perf001_input_identity_sha256(manifest, inputs)
 
 
-def test_perf001_reference_authentication_covers_every_tracked_exact_path(
-    tmp_path: Path,
-) -> None:
-    """No first-file glob may silently route acceptance to the wrong record."""
-    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
-    reference_dir = tmp_path / "output/benchmarks/reference/perf001"
-    reference_dir.mkdir(parents=True)
-    first = reference_dir / "20260811T010203Z-test.json"
-    second = reference_dir / "20260811T020304Z-test.json"
-    first.write_text('{"record": 1}\n', encoding="utf-8")
-    second.write_text('{"record": 2}\n', encoding="utf-8")
-    subprocess.run(["git", "add", "output"], cwd=tmp_path, check=True)
-
-    relative_first = first.relative_to(tmp_path).as_posix()
-    relative_second = second.relative_to(tmp_path).as_posix()
-    expected = {
-        relative_first: sha256(first.read_bytes()).hexdigest(),
-        relative_second: sha256(second.read_bytes()).hexdigest(),
-    }
-    authenticated = authenticate_perf001_references(
-        repository_root=tmp_path,
-        expected_sha256=expected,
-    )
-
-    assert tuple(item.relative_path for item in authenticated) == (
-        relative_first,
-        relative_second,
-    )
-    assert tuple(item.sha256 for item in authenticated) == tuple(expected.values())
-
-    with pytest.raises(BenchmarkRecordError, match="unlisted tracked"):
-        authenticate_perf001_references(
-            repository_root=tmp_path,
-            expected_sha256={relative_first: expected[relative_first]},
-        )
-    with pytest.raises(BenchmarkRecordError, match=relative_second):
-        authenticate_perf001_references(
-            repository_root=tmp_path,
-            expected_sha256={**expected, relative_second: "0" * 64},
-        )
-
-
-def test_perf001_reference_authentication_rejects_hidden_nested_routes(
-    tmp_path: Path,
-) -> None:
-    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
-    nested = tmp_path / "output/benchmarks/reference/perf001/alternate/record.json"
-    nested.parent.mkdir(parents=True)
-    nested.write_text('{"record": "hidden"}\n', encoding="utf-8")
-    subprocess.run(["git", "add", "output"], cwd=tmp_path, check=True)
-
-    with pytest.raises(BenchmarkRecordError, match="direct lowercase-.json"):
-        authenticate_perf001_references(
-            repository_root=tmp_path,
-            expected_sha256={},
-        )
-
-
-@pytest.mark.parametrize(
-    "filename",
-    [
-        "20260230T010203Z-linux-x86_64.json",
-        "20260811T010203Z-Linux-x86_64.json",
-        "20260811T010203Z--linux.json",
-    ],
-)
-def test_perf001_reference_authentication_rejects_noncanonical_names(
-    tmp_path: Path,
-    filename: str,
-) -> None:
-    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
-    reference = tmp_path / "output/benchmarks/reference/perf001" / filename
-    reference.parent.mkdir(parents=True)
-    reference.write_text('{"record": "invalid-name"}\n', encoding="utf-8")
-    subprocess.run(["git", "add", "-f", str(reference)], cwd=tmp_path, check=True)
-    relative = reference.relative_to(tmp_path).as_posix()
-
-    with pytest.raises(BenchmarkRecordError, match="canonical"):
-        authenticate_perf001_references(
-            repository_root=tmp_path,
-            expected_sha256={relative: sha256(reference.read_bytes()).hexdigest()},
-        )
-
-
-def test_perf001_reference_authentication_rejects_a_tracked_symlink(
-    tmp_path: Path,
-) -> None:
-    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
-    payload = tmp_path / "payload.json"
-    payload.write_text('{"record": "symlink-target"}\n', encoding="utf-8")
-    reference = (
-        tmp_path
-        / "output/benchmarks/reference/perf001"
-        / "20260811T010203Z-linux-x86_64.json"
-    )
-    reference.parent.mkdir(parents=True)
-    reference.symlink_to(payload)
-    subprocess.run(["git", "add", "-f", str(reference)], cwd=tmp_path, check=True)
-    relative = reference.relative_to(tmp_path).as_posix()
-
-    with pytest.raises(BenchmarkRecordError, match="regular non-symlink"):
-        authenticate_perf001_references(
-            repository_root=tmp_path,
-            expected_sha256={relative: sha256(payload.read_bytes()).hexdigest()},
-        )
-
-
-def test_perf001_gitignore_exposes_only_direct_namespaced_json() -> None:
-    repository_root = Path(__file__).parents[3]
-
-    def ignored(relative: str) -> bool:
-        result = subprocess.run(
-            ["git", "check-ignore", "--no-index", "-q", relative],
-            cwd=repository_root,
-            check=False,
-        )
-        assert result.returncode in (0, 1)
-        return result.returncode == 0
-
-    assert not ignored(
-        "output/benchmarks/reference/perf001/20260811T010203Z-linux-x86_64.json"
-    )
-    assert ignored("output/benchmarks/reference/perf001/readme.txt")
-    assert ignored(
-        "output/benchmarks/reference/perf001/nested/20260811T010203Z-linux-x86_64.json"
-    )
-    assert ignored(
-        "output/benchmarks/reference/perf001/"
-        "20260811T010203Z-linux-x86_64.json/nested.txt"
-    )
-
-
 def test_perf001_provenance_rejects_an_unrelated_clean_repo_with_spoofed_env(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -671,7 +525,7 @@ def test_perf001_provenance_rejects_an_unrelated_clean_repo_with_spoofed_env(
         check=True,
     )
     subprocess.run(
-        ["git", "config", "user.name", "PERF001 Test"],
+        ["git", "config", "user.name", "Benchmark Test"],
         cwd=tmp_path,
         check=True,
     )
@@ -718,7 +572,7 @@ def test_perf001_provenance_binds_clean_live_head_environment_and_lock(
         check=True,
     )
     subprocess.run(
-        ["git", "config", "user.name", "PERF001 Test"],
+        ["git", "config", "user.name", "Benchmark Test"],
         cwd=tmp_path,
         check=True,
     )
@@ -780,7 +634,6 @@ def test_perf001_provenance_binds_clean_live_head_environment_and_lock(
     assert provenance.working_tree_clean is True
     assert provenance.pixi_environment == "default"
     assert provenance.pixi_lock_sha256 == sha256(lock.read_bytes()).hexdigest()
-    verify_perf001_provenance_binding(provenance, repository_root=tmp_path)
 
     unrelated_executable = tmp_path / ".pixi/unrelated/bin/python"
     unrelated_executable.parent.mkdir(parents=True)
@@ -788,29 +641,39 @@ def test_perf001_provenance_binds_clean_live_head_environment_and_lock(
     unrelated_executable.chmod(0o755)
     monkeypatch.setattr(harness.sys, "executable", str(unrelated_executable))
     with pytest.raises(BenchmarkRecordError, match="active Python executable"):
-        verify_perf001_provenance_binding(provenance, repository_root=tmp_path)
+        describe_perf001_provenance(
+            repository_root=tmp_path, pixi_environment="default"
+        )
     monkeypatch.setattr(harness.sys, "executable", str(executable))
 
     unrelated_harness = tmp_path / ".pixi/unrelated-harness.py"
     unrelated_harness.write_text("# unrelated\n", encoding="utf-8")
     monkeypatch.setattr(harness, "__file__", str(unrelated_harness))
     with pytest.raises(BenchmarkRecordError, match="loaded RadioSim harness"):
-        verify_perf001_provenance_binding(provenance, repository_root=tmp_path)
+        describe_perf001_provenance(
+            repository_root=tmp_path, pixi_environment="default"
+        )
     monkeypatch.setattr(harness, "__file__", str(harness_file))
 
     monkeypatch.setenv("PIXI_ENVIRONMENT_NAME", "py312")
     with pytest.raises(BenchmarkRecordError, match="expected Pixi environment"):
-        verify_perf001_provenance_binding(provenance, repository_root=tmp_path)
+        describe_perf001_provenance(
+            repository_root=tmp_path, pixi_environment="default"
+        )
     monkeypatch.setenv("PIXI_ENVIRONMENT_NAME", "default")
 
     monkeypatch.setenv("PIXI_PROJECT_ROOT", str(tmp_path / "spoofed-project"))
     with pytest.raises(BenchmarkRecordError, match="PIXI_PROJECT_ROOT"):
-        verify_perf001_provenance_binding(provenance, repository_root=tmp_path)
+        describe_perf001_provenance(
+            repository_root=tmp_path, pixi_environment="default"
+        )
     monkeypatch.setenv("PIXI_PROJECT_ROOT", str(tmp_path))
 
     monkeypatch.setenv("CONDA_PREFIX", str(tmp_path / ".pixi/envs/spoofed"))
     with pytest.raises(BenchmarkRecordError, match="interpreter prefix"):
-        verify_perf001_provenance_binding(provenance, repository_root=tmp_path)
+        describe_perf001_provenance(
+            repository_root=tmp_path, pixi_environment="default"
+        )
     monkeypatch.setenv("CONDA_PREFIX", str(environment_prefix))
 
     unrelated_prefix = tmp_path / "unrelated-interpreter"
@@ -818,20 +681,11 @@ def test_perf001_provenance_binds_clean_live_head_environment_and_lock(
     monkeypatch.setattr(harness.sys, "prefix", str(unrelated_prefix))
     monkeypatch.setenv("CONDA_PREFIX", str(unrelated_prefix))
     with pytest.raises(BenchmarkRecordError, match="interpreter prefix"):
-        verify_perf001_provenance_binding(provenance, repository_root=tmp_path)
+        describe_perf001_provenance(
+            repository_root=tmp_path, pixi_environment="default"
+        )
     monkeypatch.setattr(harness.sys, "prefix", str(environment_prefix))
     monkeypatch.setenv("CONDA_PREFIX", str(environment_prefix))
-
-    marker = tmp_path / "marker.txt"
-    marker.write_text("new source\n", encoding="utf-8")
-    subprocess.run(["git", "add", "marker.txt"], cwd=tmp_path, check=True)
-    subprocess.run(
-        ["git", "commit", "-qm", "test: advance source"],
-        cwd=tmp_path,
-        check=True,
-    )
-    with pytest.raises(BenchmarkRecordError, match="git_sha"):
-        verify_perf001_provenance_binding(provenance, repository_root=tmp_path)
 
 
 def test_perf001_p_a_harness_builds_matched_unbounded_and_production_rows() -> None:

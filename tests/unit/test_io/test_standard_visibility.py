@@ -118,7 +118,7 @@ def build_standard_result(
 
     ``sky_representation`` flows to both the resolved configuration and the
     solver provenance, so a hybrid fixture is a coherent result rather than a
-    point-only result wearing a hybrid label (Tier 6G, plan Section 19).
+    point-only result wearing a hybrid label .
     """
     mapping = _result_mapping(
         tmp_path,
@@ -369,7 +369,7 @@ def test_standard_visibility_owns_bytes_backed_arrays_and_nested_state() -> None
     [
         ("format", "hdf5", "format"),
         # Correlation-label rejection is typed as
-        # UnsupportedPolarizationBasisError from Tier 5F and is asserted by
+        # UnsupportedPolarizationBasisError and is asserted by
         # test_standard_visibility_rejects_reordered_and_mixed_correlations.
         ("visibilities", np.zeros((2, 2, 2, 3), dtype=np.complex64), "shape"),
         ("weights", np.ones((2, 2, 2, 4), dtype=np.float64), "float32"),
@@ -500,17 +500,14 @@ def test_shared_projection_rejects_large_parallel_auto_imaginary_part(
 
 
 # ---------------------------------------------------------------------------
-# Tier 5F: the standard-format writer is basis aware
+# The standard-format writer is basis aware
 # ---------------------------------------------------------------------------
 
 CIRCULAR_RECEPTORS: dict[str, object] = {"default": {"basis": "circular"}}
 
 
 def test_standard_visibility_consumes_the_shared_correlation_table() -> None:
-    """Section 20.1: the fourth duplicated correlation site is gone (defect D4).
-
-    OWNED BY: Tier 5F.
-    """
+    """The fourth duplicated correlation site is gone."""
     source = inspect.getsource(standard_visibility_module)
     assert "radiosim.core.polarization_basis" in source
     assert '("XX", "XY", "YX", "YY")' not in source
@@ -562,7 +559,7 @@ def test_standard_visibility_rejects_reordered_and_mixed_correlations(
 def test_nominal_feed_angles_match_the_resolved_receptor_convention(
     tmp_path: Path,
 ) -> None:
-    """Section 14.4: the written feed angles are the zero-rotation nominal pair."""
+    """The written feed angles are the zero-rotation nominal pair."""
     for receptors, basis in (
         (None, "linear_xy"),
         (CIRCULAR_RECEPTORS, "circular_rl"),
@@ -621,7 +618,7 @@ def test_projection_writes_the_resolved_basis_into_pyuvdata(
     codes: list[int],
     angles: list[float],
 ) -> None:
-    """Section 22.1: feed_array, feed_angle, and the code order follow the basis."""
+    """Feed_array, feed_angle, and the code order follow the basis."""
     result = build_standard_result(tmp_path, receptors=receptors)
     assert result.polarization_basis == basis
     assert result.correlations == labels
@@ -647,7 +644,7 @@ def test_projection_writes_the_resolved_basis_into_pyuvdata(
 def test_projection_history_records_the_basis_and_receptor_fingerprint(
     tmp_path: Path,
 ) -> None:
-    """Section 22.3: the projection record gains two short scalars."""
+    """The projection record gains two short scalars."""
     result = build_standard_result(tmp_path, receptors=CIRCULAR_RECEPTORS)
     projected = project_simulation_result(result, format="uvfits")
     record, _lines = projection_record_from_history(projected.uvdata.history)
@@ -702,7 +699,7 @@ def test_file_code_sets_identify_both_bases_in_either_order(
     codes: list[int],
     basis: str,
 ) -> None:
-    """Section 14.2 as corrected: MS keeps memory order, UVFITS descends."""
+    """MS keeps memory order, UVFITS descends."""
     assert basis_for_file_codes(np.asarray(codes, dtype=np.int64)) == basis
 
 
@@ -724,7 +721,7 @@ def test_file_code_sets_reject_mixed_and_short_axes(codes: list[int]) -> None:
 
 
 def test_read_path_rejects_feeds_that_disagree_with_the_polarization_axis() -> None:
-    """Tier 5A Q3: pyuvdata does not couple feeds to polarizations; RadioSim does."""
+    """pyuvdata does not couple feeds to polarizations; RadioSim does."""
     mismatched = SimpleNamespace(
         telescope=SimpleNamespace(feed_array=np.array([["r", "l"], ["r", "l"]])),
     )
@@ -753,7 +750,7 @@ def test_autocorrelation_normalization_acts_on_the_parallel_hands_of_each_basis(
     receptors: dict[str, object] | None,
     labels: tuple[str, ...],
 ) -> None:
-    """Section 22.1: the (0, 3) literal is derived, and the cross hands are kept."""
+    """The (0, 3) literal is derived, and the cross hands are kept."""
     result = build_standard_result(tmp_path, receptors=receptors)
     assert result.correlations == labels
     forged = np.array(result.visibilities, copy=True)
@@ -906,7 +903,7 @@ def test_projection_history_enforces_exact_depth_boundary() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Tier 6G: MS/UVFITS HISTORY names every solved component (Section 19; H10)
+# MS/UVFITS HISTORY names every solved component
 # ---------------------------------------------------------------------------
 
 
@@ -932,7 +929,7 @@ def test_projection_history_names_every_solved_component(
     component_text: str,
     count_text: str,
 ) -> None:
-    """Section 19: a summed hybrid is not reconstructible without this line."""
+    """A summed hybrid is not reconstructible without this line."""
     result = build_standard_result(
         tmp_path,
         sky_representation=representation,
@@ -958,18 +955,14 @@ def test_projection_history_names_every_solved_component(
 
 
 # ==============================================================================
-# SCI-005 Stage 3: the shared reader-projection contract for a full efield run
+# The shared reader-projection contract for a full efield run
 # ==============================================================================
 #
-# ``docs/development/sci005_beam_physics_plan.md`` Section 5.4's reader bullet:
-# "UVFITS/MS reconstruct representable visibilities, feed metadata, correlation
+# UVFITS/MS reconstruct representable visibilities, feed metadata, correlation
 # labels, and source scientific identity under their existing projection
-# contracts."  Section 5.4's ten-row minimum stands "beside whatever
-# ``reader_projection`` rows the readers' own contracts require", and this is
-# the one seam both formats pass through.
+# contracts.  This is the one seam both formats pass through.
 #
-# Section 7.5 makes ``io/standard_visibility.py`` unwritable at Stage 3: the
-# projection already carries all four correlation products in the declared
+# The projection already carries all four correlation products in the declared
 # output basis, so this measures what it emits for a non-scalar ``E``.
 
 _STAGE3_PROJECTION_BASES = {
@@ -1013,34 +1006,26 @@ def test_the_projection_carries_a_full_efield_run_in_the_declared_basis(
 
 
 # ==============================================================================
-# SCI-004 phase M3: Section 10's standard-format outputs for an m-mode result
+# Standard-format outputs for an m-mode result
 # ==============================================================================
 #
-# ``docs/development/sci004_mmode_design.md`` Section 13.5 opens the phase-M3 red
-# slice on the five output writers, and Section 12.2's ninth oracle family is
-# "Results: in-memory, summary, HDF5, UVFITS, and MS round trips with phase,
-# feed, correlation, time, solver, and fingerprint metadata".  Section 10 fixes
-# what those paths must carry for the m-mode arm of the strict tagged solver
-# union:
+# The in-memory, summary JSON, HDF5, UVFITS, and Measurement Set paths must all
+# write the same synthesized UTC sample centres and integration widths.
+# UVFITS/MS keep the canonical zenith phase centre, east-X/circular feed
+# metadata, four correlation products, UTC coordinates, and history lines
+# naming the m-mode/frame/harmonic conventions. Reader round trips must
+# reconstruct and authenticate the m-mode solver snapshot; a reader that
+# silently labels it ``rime`` is wrong.
 #
-#   "In-memory, summary JSON, HDF5, UVFITS, and Measurement Set paths all write
-#   the same synthesized UTC sample centres and integration widths. [...]
-#   UVFITS/MS keep the canonical zenith phase centre, east-X/circular feed
-#   metadata, four correlation products, UTC coordinates, and history lines
-#   naming the m-mode/frame/harmonic conventions. Reader round trips must
-#   reconstruct and authenticate the m-mode solver snapshot; a reader that
-#   silently labels it ``rime`` fails acceptance."
-#
-# This module owns the shared m-mode fixture the phase-M3 output oracles use,
+# This module owns the shared m-mode fixture the m-mode output tests use,
 # because ``io/standard_visibility.py`` is the one seam UVFITS and MS both pass
 # through.  ``build_mmode_result`` is deliberately *not* a solver run: it
 # resolves a real full-sidereal m-mode configuration -- so the published UTC
-# sample centres and integration widths are the genuine Section 3.1 ERA-derived
-# ones, six distinct widths rather than one repeated cadence -- and pairs it
-# with a synthetic receptor cube and a production ``MModeSolverSnapshot``.  What
-# the output contract transports is metadata identity, not physics; the physics
-# of the cube and of the frame certificate is accepted M1/M2 scope and is
-# re-measured from real runs by the phase-M3 characterization families in
+# sample centres and integration widths are the genuine ERA-derived ones, six
+# distinct widths rather than one repeated cadence -- and pairs it with a
+# synthetic receptor cube and a production ``MModeSolverSnapshot``.  What the
+# output contract transports is metadata identity, not physics; the physics of
+# the cube and of the frame certificate is re-measured from real runs by
 # ``tests/characterization/test_sci004_mmode.py``.
 
 from radiosim.core.mmode.solver import (  # noqa: E402
@@ -1063,8 +1048,8 @@ from radiosim.core.result import (  # noqa: E402
     MModeSolverResultProvenance,
 )
 
-#: The shared phase-M3 fixture's exact m-mode dimensions.  ``sidereal_samples``
-#: is the smallest value Section 7.3's mandatory m-tail diagnostic admits for
+#: The shared m-mode fixture's exact m-mode dimensions.  ``sidereal_samples``
+#: is the smallest value the mandatory m-tail diagnostic admits for
 #: ``mmax = 4``: ``mcheck = min(lcheck, mmax + max(8, max(1, mmax // 8))) = 12``
 #: and the Nyquist rule needs ``2 * mcheck + 1``.
 MMODE_FIXTURE_LMAX = 4
@@ -1073,10 +1058,7 @@ MMODE_FIXTURE_QUADRATURE_NSIDE = 2
 MMODE_FIXTURE_SIDEREAL_SAMPLES = 25
 MMODE_FIXTURE_WORKING_MEMORY_BYTES = 1 << 26
 
-#: The exact retained bytes of the fixture's m-mode configuration override.  The
-#: phase-M3 red record hashes these as each case's
-#: ``invalid_config_raw_sha256``, so the record names the configuration the
-#: observation was made from rather than a description of it.
+#: The exact bytes of the fixture's m-mode configuration override.
 MMODE_FIXTURE_BYTES = f"""\
 obs_time:
   mode: full_sidereal
@@ -1099,7 +1081,7 @@ execution:
 def _mmode_fixture_digest(role: str) -> str:
     """Return one deterministic 64-hex stand-in digest for a snapshot field.
 
-    Section 10 requires the m-mode snapshot to carry ``iers_table_sha256`` and
+    The m-mode snapshot must carry ``iers_table_sha256`` and
     ``frame_certificate_sha256``; the *output* contract transports them and
     never interprets them, so this fixture derives them from its own identity
     instead of running the solver that would compute them.  The characterization
@@ -1116,10 +1098,10 @@ def _mmode_fixture_digest(role: str) -> str:
 
 
 def _mmode_direct_gate(cell_count: int) -> DirectGateRecord:
-    """Return a passing Section 7.3 gate record for the output fixture.
+    """Return a passing direct-gate record for the output fixture.
 
-    The values are the exact-agreement corner Section 7.3 admits explicitly --
-    "with an exact-zero ``deficit_max_jy`` passing both" -- so the fixture never
+    The values are the exact-agreement corner the gate admits explicitly (an
+    exact-zero ``deficit_max_jy`` passes both tiers), so the fixture never
     asserts a numerical claim it did not measure.
     """
     zero = "0" * 64
@@ -1166,9 +1148,9 @@ def build_mmode_result(
     """Build one canonical m-mode result on a genuine full-sidereal UTC grid.
 
     The configuration is resolved through the ordinary public path, so
-    ``result.time_grid`` is the Section 3.1 grid mapped from exact ERA turns and
+    ``result.time_grid`` is the grid mapped from exact ERA turns and
     its integration widths are the retained exposure-edge widths -- not a
-    repeated cadence.  That distinction is what several Section 10 oracles below
+    repeated cadence.  That distinction is what several tests below
     measure.
     """
     mapping = _result_mapping(
@@ -1274,81 +1256,23 @@ def build_mmode_result(
     )
 
 
-#: The three convention literals Section 10 requires the projected HISTORY to
-#: name.  They are imported from production rather than restated, so the oracle
-#: cannot drift from the snapshot the solver publishes.
+#: The three convention literals the projected HISTORY must name.  They are
+#: imported from production rather than restated, so the tests cannot drift from the snapshot the solver publishes.
 MMODE_HISTORY_CONVENTIONS: tuple[str, ...] = (
     MMODE_CONVENTION,
     MMODE_FRAME_MODEL,
     MMODE_HARMONIC_CONVENTION,
 )
 
-_PHASE3_GREEN_CONTROL = (
-    "tests/unit/test_io/test_standard_visibility.py::"
-    "test_shared_projection_has_canonical_blt_polarization_and_phase[uvfits]"
-)
-
-
-def _phase3_case(
-    case_id: str,
-    requirement_id: str,
-    function: str,
-    *,
-    module: str = "tests/unit/test_io/test_standard_visibility.py",
-    expected_failure_kind: str = "missing-symbol",
-    expected_failure_pattern: str = (r"has no attribute 'components'"),
-    green_control: str = _PHASE3_GREEN_CONTROL,
-) -> dict[str, object]:
-    return {
-        "case_id": case_id,
-        "requirement_id": requirement_id,
-        "test_nodeid": f"{module}::{function}",
-        "expected_failure_kind": expected_failure_kind,
-        "expected_failure_pattern": expected_failure_pattern,
-        "fixture_defect_excluded_by": green_control,
-        "fixture_bytes": MMODE_FIXTURE_BYTES,
-    }
-
-
-SCI004_PHASE3_RED_CASES: tuple[dict[str, object], ...] = (
-    _phase3_case(
-        "m3.standard.mmode-projects-to-four-correlations",
-        "sci004.section-10.mmode-projects-with-four-correlation-products",
-        "test_an_mmode_result_projects_with_four_correlation_products",
-    ),
-    _phase3_case(
-        "m3.standard.history-names-the-mmode-conventions",
-        "sci004.section-10.history-names-the-mmode-frame-and-harmonic-conventions",
-        "test_the_projected_history_names_the_mmode_frame_and_harmonic_conventions",
-    ),
-    _phase3_case(
-        "m3.standard.record-carries-the-tagged-mmode-snapshot",
-        "sci004.section-10.projection-record-carries-the-tagged-mmode-snapshot",
-        "test_the_projection_record_carries_the_complete_tagged_mmode_snapshot",
-    ),
-    _phase3_case(
-        "m3.standard.reader-never-relabels-mmode-as-rime",
-        "sci004.section-10.reader-never-relabels-mmode-as-rime",
-        "test_the_projection_reader_never_relabels_an_mmode_run_as_rime",
-    ),
-    _phase3_case(
-        "m3.standard.synthesized-utc-centres-and-widths",
-        "sci004.section-10.projection-writes-the-synthesized-utc-grid",
-        "test_the_projection_writes_the_synthesized_utc_centres_and_widths",
-    ),
-)
-
-SCI004_PHASE3_RED_GREEN_CONTROLS: tuple[str, ...] = (_PHASE3_GREEN_CONTROL,)
-
 
 def test_an_mmode_result_projects_with_four_correlation_products(
     tmp_path: Path,
 ) -> None:
-    """Section 10: the m-mode arm reaches the shared standard projection.
+    """The m-mode arm reaches the shared standard projection.
 
-    "Point, HEALPix, and hybrid remain solver provenance, not separate output
-    products", and the public result "keeps its existing strict ``(T, B, F, 4)``
-    visibility array in the four row-major correlation labels".  The projection
+    Point, HEALPix, and hybrid remain solver provenance, not separate output
+    products, and the public result keeps its strict ``(T, B, F, 4)``
+    visibility array in the four row-major correlation labels.  The projection
     is the one seam UVFITS and MS share, so this is where the tagged union first
     has to be representable.
     """
@@ -1366,7 +1290,7 @@ def test_an_mmode_result_projects_with_four_correlation_products(
 def test_the_projected_history_names_the_mmode_frame_and_harmonic_conventions(
     tmp_path: Path,
 ) -> None:
-    """Section 10: "history lines naming the m-mode/frame/harmonic conventions".
+    """history lines naming the m-mode/frame/harmonic conventions.
 
     The three literals are production's own, imported above, so a writer that
     invented a fourth spelling would fail here rather than pass a paraphrase.
@@ -1395,10 +1319,10 @@ def test_the_projected_history_names_the_mmode_frame_and_harmonic_conventions(
 def test_the_projection_record_carries_the_complete_tagged_mmode_snapshot(
     tmp_path: Path,
 ) -> None:
-    """Section 10: HDF5 and the standard projection carry the *complete* snapshot.
+    """HDF5 and the standard projection carry the *complete* snapshot.
 
     The record's ``solver`` entry must be the exact twenty-key m-mode arm in
-    Section 10's order, never a truncated or re-sorted subset.
+    its fixed order, never a truncated or re-sorted subset.
     """
     result = build_mmode_result(tmp_path)
 
@@ -1423,7 +1347,7 @@ def test_the_projection_record_carries_the_complete_tagged_mmode_snapshot(
 def test_the_projection_reader_never_relabels_an_mmode_run_as_rime(
     tmp_path: Path,
 ) -> None:
-    """Section 10: "a reader that silently labels it ``rime`` fails acceptance".
+    """a reader that silently labels it ``rime`` fails acceptance.
 
     The negative half is asserted as well as the positive one, because the
     failure mode this sentence names is a *successful* read that quietly
@@ -1444,10 +1368,10 @@ def test_the_projection_reader_never_relabels_an_mmode_run_as_rime(
 def test_the_projection_writes_the_synthesized_utc_centres_and_widths(
     tmp_path: Path,
 ) -> None:
-    """Section 10: every path writes "the same synthesized UTC sample centres
-    and integration widths".
+    """Every path writes the same synthesized UTC sample centres and
+    integration widths.
 
-    The m-mode grid's widths come from Section 3.1's retained exposure edges, so
+    The m-mode grid's widths come from the retained exposure edges, so
     they are *not* one repeated cadence; the fixture is chosen so that the
     distinction is measurable rather than notional.
     """

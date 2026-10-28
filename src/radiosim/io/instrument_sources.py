@@ -1,4 +1,4 @@
-"""Strict Tier 2D instrument source loaders and dependency adapters.
+"""Strict instrument source loaders and dependency adapters.
 
 Returned values contain only immutable built-in scalar and tuple facts.  No
 caller-owned array, FITS table, pyuvdata Telescope, or EarthLocation crosses the
@@ -1003,7 +1003,7 @@ def load_instrument_source(
     internet_config: InternetConfiguration | None = None,
     pyuvdata_version: str | None = None,
 ) -> LoadedInstrumentSource:
-    """Load exactly one frozen Tier 2 source into copied source-frame facts."""
+    """Load exactly one frozen source into copied source-frame facts."""
     if isinstance(source, KnownTelescopeSourceConfig):
         return _load_known(
             source,

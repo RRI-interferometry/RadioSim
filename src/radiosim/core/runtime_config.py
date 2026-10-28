@@ -173,17 +173,17 @@ class ResolvedObservationConfig:
 
     @property
     def start_time_iso(self) -> str:
-        """Forward the canonical start for uncutover Tier 4B consumers."""
+        """Forward the canonical start for legacy consumers."""
         return self.time_grid.start_time_iso
 
     @property
     def duration_seconds(self) -> float:
-        """Forward the configured duration for uncutover Tier 4B consumers."""
+        """Forward the configured duration for legacy consumers."""
         return self.time_grid.duration_seconds
 
     @property
     def time_step_seconds(self) -> float:
-        """Forward canonical cadence for uncutover Tier 4B consumers."""
+        """Forward canonical cadence for legacy consumers."""
         return self.time_grid.cadence_seconds
 
 
@@ -242,12 +242,12 @@ class ResolvedSkySourceRequest:
     region: Any = None
     brightness_conversion: str | None = None
     provenance_override: Any = None
-    #: SCI-004 Section 5.1's declared tangent-polarization convention, when the
+    #: The declared tangent-polarization convention, when the
     #: document carried one.  It is a *convention declaration* about the payload's
     #: ``Q``/``U`` basis, not a loader parameter -- every registered loader
     #: signature predates it -- so it is resolved onto this request rather than
     #: passed through ``options``, and stays ``None`` for an ``I``/``V``-only
-    #: source, which Section 5.1 lets omit the block.
+    #: source, which may omit the block.
     tangent_polarization_frame: Any = None
 
     def __post_init__(self) -> None:
@@ -328,15 +328,14 @@ class ResolvedExecutionConfig:
 
     backend_strategy: Literal["auto", "numpy", "jax", "dask"]
     precision: PrecisionConfig
-    #: ``docs/development/sci004_mmode_design.md`` Section 2: the accepted
-    #: values are exactly the simulator registry keys.
+    #: The accepted values are exactly the simulator registry keys.
     simulator: Literal["rime", "mmode"]
     offline: bool
     sky_loading: ResolvedSkyLoadingConfig
     solver: ResolvedSolverExecutionConfig
     #: The resolved ``execution.mmode`` block.  ``None`` -- the only value a
     #: direct run may carry -- means the document declared no m-mode block, and
-    #: Section 8 makes an absent block never change a direct run.
+    #: an absent block never changes a direct run.
     mmode: Any = None
 
     def __post_init__(self) -> None:
@@ -489,13 +488,13 @@ class ResolvedSimulationConfig:
     visibility: FrozenMapping
     execution: ResolvedExecutionConfig
     #: The validated ``obs_time`` input, carried through resolution untouched so
-    #: a consumer can read which of the two Section 3.2 variants was declared.
+    #: a consumer can read which of the two time variants was declared.
     #: ``ResolvedObservationConfig`` keeps the canonical UTC sample grid either
     #: way; this record is what distinguishes an m-mode full-sidereal cycle from
     #: a UTC-uniform interval that happens to have the same sample count.
     obs_time: Any = None
     receptors: ReceptorsConfig = field(default_factory=_default_receptors_config)
-    #: The Tier 7 ``jones:`` section, carried through resolution untouched.
+    #: The ``jones:`` section, carried through resolution untouched.
     #: ``None`` means the document selected the current empty optional-term
     #: inventory.  An authored empty section can reach this record, then Jones
     #: resolution rejects it under R2 before simulation setup completes.

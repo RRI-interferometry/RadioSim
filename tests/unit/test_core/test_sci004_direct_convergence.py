@@ -1,11 +1,10 @@
-r"""SCI-004 phase-M2 red oracles for full-Stokes direct agreement.
+r"""Tests for full-Stokes agreement of the m-mode solver with the direct oracle.
 
-``docs/development/sci004_mmode_design.md`` Section 12.2 family 6 requires
-"small unpolarized **and polarized** point, HEALPix, and hybrid skies through the
-common frozen-frame direct oracle", judged by Section 7.3's every-run **two-tier
-gate**.  Phase M1 shipped that gate for a Stokes-``I`` sky; phase M2 is where the
-same machinery has to close for the polarized fields, against a private direct
-oracle that sums all four Stokes components rather than dropping three of them.
+Small unpolarized **and polarized** point, HEALPix, and hybrid skies are compared
+through the common frozen-frame direct oracle, judged by an every-run **two-tier
+gate**.  The gate first covered a Stokes-``I`` sky; these tests close the same
+machinery for the polarized fields, against a private direct oracle that sums
+all four Stokes components rather than dropping three of them.
 
 **Tier 1a -- horizon-free shell, gating at ``1e-8``.**  The complete harmonic
 pipeline is evaluated once with *every* horizon truncation removed and everything
@@ -29,23 +28,21 @@ convergence and disclosure.  With ``L1 = max(2, lmax//4)`` and
     deficit_max(L1) > deficit_max(L2) > deficit_max(lmax)
     deficit_max(L1) >= 2 * deficit_max(lmax)
 
-Section 7.3 is explicit that a fixture must sit in the convergent regime, whose
+A fixture must sit in the convergent regime, whose
 governing conditions are geometric: every point and native payload direction must
 stay well clear of the horizon over the whole cycle, because near-horizon samples
 carry a non-decaying Gibbs error that defeats the monotone predicate at any
-scale.  The fixtures here are therefore circumpolar at the shipped site, exactly
-as the accepted M1 integration fixture is, and their ``lmax`` is not a free knob:
-a predicate is never widened to admit a fixture.
+scale.  The fixtures here are therefore circumpolar at the shipped site, and
+their ``lmax`` is not a free knob: a predicate is never widened to admit a
+fixture.
 
-Section 12.2 also requires the retained non-vacuity controls -- "wrong Fourier
-sign, wrong V bridge, omitted tangent transport, and omitted east-X permutation
-... must miss by more than ten times their corresponding passing residual" --
-and one of those, the wrong ``U`` bridge, is bound here for the polarized direct
-oracle.
+The retained non-vacuity controls -- wrong Fourier sign, wrong V bridge, omitted
+tangent transport, and omitted east-X permutation -- must miss by more than ten
+times their corresponding passing residual; one of those, the wrong ``U``
+bridge, is bound here for the polarized direct oracle.
 
-The Section 13.4 owner is ``radiosim.core.mmode.solver``, whose polarized direct
-and truncation-level entry points do not exist at ``A1``; imports are
-function-local so each node yields its own Section 14.1 outcome.
+The code under test is ``radiosim.core.mmode.solver``; imports are
+function-local so each node reports its own outcome.
 """
 
 from __future__ import annotations
@@ -57,28 +54,27 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
-#: Section 7.3's fixed tier-1a limits and tier-2 convergence floor.
+#: Fixed tier-1a limits and tier-2 convergence floor.
 HORIZON_FREE_RELATIVE_LIMIT = 1e-8
 HORIZON_FREE_ABSOLUTE_FLOOR_JY = 1e-10
 HORIZON_FREE_L2_LIMIT = 1e-8
 CONVERGENCE_FACTOR_FLOOR = 2.0
 
-#: Section 11's predicate literal for the two-tier gate record.
+#: Predicate literal for the two-tier gate record.
 TWO_TIER_PREDICATE_ID = "sci004_two_tier_direct.v3"
 
-#: Section 12.2's analytic complex128 residual limit and non-vacuity margin.
+#: Analytic complex128 residual limit and non-vacuity margin.
 ANALYTIC_RESIDUAL_LIMIT = 5e-12
 NON_VACUITY_FACTOR = 10.0
 
-#: The convergent-regime fixture.  ``lmax`` is pinned, not chosen: Section 7.3
-#: records that the quarter-to-full factor collapses once ``L1`` itself resolves
-#: the smooth kernel.
+#: The convergent-regime fixture.  ``lmax`` is pinned, not chosen: the
+#: quarter-to-full factor collapses once ``L1`` itself resolves the smooth kernel.
 LMAX = 16
 MMAX = 16
 QUADRATURE_NSIDE = 8
 SIDEREAL_SAMPLES = 49
 
-#: Section 7.3's derived convergence levels for this ``lmax``.
+#: Derived convergence levels for this ``lmax``.
 CONVERGENCE_LEVEL_QUARTER = max(2, LMAX // 4)
 CONVERGENCE_LEVEL_HALF = max(CONVERGENCE_LEVEL_QUARTER + 1, LMAX // 2)
 
@@ -87,138 +83,6 @@ CONVERGENCE_LEVEL_HALF = max(CONVERGENCE_LEVEL_QUARTER + 1, LMAX // 2)
 #: cube is exactly zero and the monotone predicate is not fighting Gibbs error.
 SOURCE_DEC_DEG = -75.0
 SOURCE_STOKES: tuple[float, float, float, float] = (5.5, 0.8, -0.6, 0.4)
-
-_POINT_FIXTURE = f"""\
-sky_representation: point
-lmax: {LMAX}
-mmax: {MMAX}
-quadrature_nside: {QUADRATURE_NSIDE}
-sidereal_samples: {SIDEREAL_SAMPLES}
-dec_deg: {SOURCE_DEC_DEG}
-stokes:
-  I: {SOURCE_STOKES[0]}
-  Q: {SOURCE_STOKES[1]}
-  U: {SOURCE_STOKES[2]}
-  V: {SOURCE_STOKES[3]}
-""".encode()
-
-_HEALPIX_FIXTURE = f"""\
-sky_representation: healpix
-lmax: {LMAX}
-mmax: {MMAX}
-quadrature_nside: {QUADRATURE_NSIDE}
-sidereal_samples: {SIDEREAL_SAMPLES}
-nside: 8
-polarized: true
-""".encode()
-
-_HYBRID_FIXTURE = f"""\
-sky_representation: hybrid
-lmax: {LMAX}
-mmax: {MMAX}
-quadrature_nside: {QUADRATURE_NSIDE}
-sidereal_samples: {SIDEREAL_SAMPLES}
-nside: 8
-dec_deg: {SOURCE_DEC_DEG}
-component_order: ["point", "healpix"]
-""".encode()
-
-_SHELL_FIXTURE = f"""\
-sky_representation: point
-lmax: {LMAX}
-mmax: {MMAX}
-quadrature_nside: {QUADRATURE_NSIDE}
-horizon_free_ablation: even_continuation_abs_alt
-tier_1a_max_limit: "1e-8*S_num + 1e-10"
-tier_1a_l2_limit: 1e-8
-""".encode()
-
-_CONTROL_FIXTURE = f"""\
-sky_representation: point
-lmax: {LMAX}
-mmax: {MMAX}
-quadrature_nside: {QUADRATURE_NSIDE}
-dec_deg: {SOURCE_DEC_DEG}
-control: wrong_u_bridge
-stokes:
-  I: {SOURCE_STOKES[0]}
-  Q: {SOURCE_STOKES[1]}
-  U: {SOURCE_STOKES[2]}
-  V: {SOURCE_STOKES[3]}
-""".encode()
-
-_GATE_ORACLE = (
-    "tests/unit/test_core/test_sci004_direct_convergence.py::"
-    "test_the_two_tier_gate_evaluator_and_its_v3_surface_hold_today"
-)
-
-_SOLVER_IMPORT_PATTERN = (
-    r"ImportError: cannot import name '\w+' from 'radiosim\.core\.mmode\.solver'"
-)
-
-
-def _local(function: str) -> str:
-    return f"tests/unit/test_core/test_sci004_direct_convergence.py::{function}"
-
-
-def _case(
-    case_id: str,
-    requirement_id: str,
-    function: str,
-    fixture: bytes,
-) -> dict[str, Any]:
-    return {
-        "case_id": case_id,
-        "requirement_id": requirement_id,
-        "test_nodeid": _local(function),
-        "expected_failure_kind": "missing-symbol",
-        "expected_failure_pattern": _SOLVER_IMPORT_PATTERN,
-        "fixture_defect_excluded_by": _GATE_ORACLE,
-        "fixture_bytes": fixture,
-    }
-
-
-SCI004_PHASE2_RED_CASES: tuple[dict[str, Any], ...] = (
-    _case(
-        "m2.direct.polarized-oracle-sums-four-components",
-        "sci004.section-7.1.private-direct-oracle-is-full-stokes",
-        "test_the_polarized_direct_oracle_sums_all_four_stokes_components",
-        _POINT_FIXTURE,
-    ),
-    _case(
-        "m2.direct.point-convergence",
-        "sci004.section-7.3.polarized-point-two-tier-convergence",
-        "test_a_polarized_point_sky_converges_to_the_common_direct_oracle",
-        _POINT_FIXTURE,
-    ),
-    _case(
-        "m2.direct.healpix-convergence",
-        "sci004.section-7.3.polarized-healpix-two-tier-convergence",
-        "test_a_polarized_healpix_sky_converges_to_the_common_direct_oracle",
-        _HEALPIX_FIXTURE,
-    ),
-    _case(
-        "m2.direct.hybrid-convergence",
-        "sci004.section-7.3.polarized-hybrid-two-tier-convergence",
-        "test_a_polarized_hybrid_sky_converges_to_the_common_direct_oracle",
-        _HYBRID_FIXTURE,
-    ),
-    _case(
-        "m2.direct.tier-1a-horizon-free-shell",
-        "sci004.section-7.3.tier-1a-horizon-free-shell-for-polarized-skies",
-        "test_the_tier_one_a_horizon_free_shell_holds_for_a_polarized_sky",
-        _SHELL_FIXTURE,
-    ),
-    _case(
-        "m2.direct.wrong-u-bridge-control",
-        "sci004.section-12.2.wrong-v-bridge-non-vacuity-control",
-        "test_a_wrong_linear_bridge_control_misses_the_direct_oracle",
-        _CONTROL_FIXTURE,
-    ),
-)
-
-SCI004_PHASE2_RED_GREEN_CONTROLS: tuple[str, ...] = (_GATE_ORACLE,)
-
 
 # --- helpers ------------------------------------------------------------------
 
@@ -248,16 +112,16 @@ def _synthetic_cubes(
     }
 
 
-# --- green control ------------------------------------------------------------
+# --- gate control ------------------------------------------------------------
 
 
 def test_the_two_tier_gate_evaluator_and_its_v3_surface_hold_today() -> None:
-    """The accepted ``sci004_two_tier_direct.v3`` gate is sound at ``A1``.
+    """The ``sci004_two_tier_direct.v3`` gate is sound.
 
     Every polarized node below reuses this evaluator on full-Stokes cubes; that
-    it already recomputes the tier-1a limits from Section 7.3's formulas, and
-    already refuses a cube set that is not one common ``[N,B,F,4]`` shape, is
-    what excludes a defective harness from the red failures that follow.
+    it recomputes the tier-1a limits from their formulas, and refuses a cube
+    set that is not one common ``[N,B,F,4]`` shape, is what excludes a
+    defective harness from the failures that follow.
     """
     from radiosim.core.mmode.solver import evaluate_two_tier_gate
 
@@ -295,11 +159,11 @@ def test_the_two_tier_gate_evaluator_and_its_v3_surface_hold_today() -> None:
     assert raised is not None, "the gate requires one common [N,B,F,4] shape"
 
 
-# --- Section 7.3 / 12.2 family-6 red oracles ----------------------------------
+# --- direct-oracle agreement tests ----------------------------------
 
 
 def test_the_polarized_direct_oracle_sums_all_four_stokes_components() -> None:
-    """Section 7.1: the private direct oracle is full Stokes, not Stokes ``I``.
+    """The private direct oracle is full Stokes, not Stokes ``I``.
 
     A polarized point sky whose ``Q``, ``U`` and ``V`` are zeroed must give a
     *different* direct cube from the same sky with them retained; a direct
@@ -338,7 +202,7 @@ def test_the_polarized_direct_oracle_sums_all_four_stokes_components() -> None:
 
 
 def _assert_two_tier_convergence(record: Any) -> None:
-    """Assert Section 7.3's tier-1a limits and tier-2 convergence predicates."""
+    """Assert the tier-1a limits and tier-2 convergence predicates."""
     mapping = record.as_mapping()
 
     assert mapping["predicate_id"] == TWO_TIER_PREDICATE_ID
@@ -360,7 +224,7 @@ def _assert_two_tier_convergence(record: Any) -> None:
 
 
 def test_a_polarized_point_sky_converges_to_the_common_direct_oracle() -> None:
-    """Section 12.2 family 6: a small polarized point sky, through the gate."""
+    """A small polarized point sky, through the gate."""
     from radiosim.core.mmode.solver import solve_polarized_fixture
 
     outcome = solve_polarized_fixture(
@@ -377,10 +241,10 @@ def test_a_polarized_point_sky_converges_to_the_common_direct_oracle() -> None:
 
 
 def test_a_polarized_healpix_sky_converges_to_the_common_direct_oracle() -> None:
-    """Section 12.2 family 6: a small polarized HEALPix sky, through the gate.
+    """A small polarized HEALPix sky, through the gate.
 
-    Section 7.1 is explicit that the direct oracle "does not resample a native
-    HEALPix payload onto the transfer quadrature": it sums the original native
+    The direct oracle does not resample a native HEALPix payload onto the
+    transfer quadrature: it sums the original native
     pixel centres in canonical RING order with their native pixel solid angle, so
     the comparison tests truncation and nothing else.
     """
@@ -401,7 +265,7 @@ def test_a_polarized_healpix_sky_converges_to_the_common_direct_oracle() -> None
 
 
 def test_a_polarized_hybrid_sky_converges_to_the_common_direct_oracle() -> None:
-    """Section 7.1: hybrid adds coefficients before any ``B_lm a_lm`` product."""
+    """Hybrid adds coefficients before any ``B_lm a_lm`` product."""
     from radiosim.core.mmode.solver import solve_polarized_fixture
 
     outcome = solve_polarized_fixture(
@@ -420,12 +284,12 @@ def test_a_polarized_hybrid_sky_converges_to_the_common_direct_oracle() -> None:
 
 
 def test_the_tier_one_a_horizon_free_shell_holds_for_a_polarized_sky() -> None:
-    """Section 7.3 tier 1a: the sharp half, at ``1e-8``, on a polarized sky.
+    """The sharp half, at ``1e-8``, on a polarized sky.
 
     The ablation is the removal of *every* horizon truncation with the beam on
     its even continuation ``abs(alt)``; ablating only the explicit ``H`` factor
     leaves the resolved beam's own below-horizon cut in place and the shell
-    measures at the with-horizon level, which is the defect Section 7.3 records.
+    measures at the with-horizon level, which is the defect this control guards against.
     """
     from radiosim.core.mmode.solver import solve_polarized_fixture
 
@@ -460,11 +324,10 @@ def test_the_tier_one_a_horizon_free_shell_holds_for_a_polarized_sky() -> None:
 
 
 def test_a_wrong_linear_bridge_control_misses_the_direct_oracle() -> None:
-    """Section 12.2: the retained non-vacuity controls miss by ``> 10x``.
+    """The retained non-vacuity controls miss by ``> 10x``.
 
-    Section 5.2's bridge sends ``U -> -U``; omitting that flip is the wrong-V
-    bridge family of defect, and Section 12.2 requires it to miss the passing
-    residual by more than a factor of ten rather than merely to differ.
+    The bridge sends ``U -> -U``; omitting that flip is the wrong-V bridge
+    family of defect, and it must miss the passing residual by more than a factor of ten rather than merely to differ.
     """
     from radiosim.core.mmode.solver import solve_polarized_fixture
 
@@ -635,7 +498,7 @@ def _d36_direct_case(
         for index in range(len(frozen_roots))
     )
     # Construct a controlled successful-scan-shaped owner, not a real census.
-    # Actual scan correctness is tested separately; no missing argument is red.
+    # Actual scan correctness is tested separately; no missing argument is a failure.
     frame_module: Any = import_module("radiosim.core.mmode.frame")
     live: Any = frame_module._OperationalTrajectory(
         frame,

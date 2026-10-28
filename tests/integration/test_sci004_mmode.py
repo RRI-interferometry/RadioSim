@@ -1,67 +1,64 @@
-"""SCI-004 phase-M1 end-to-end red oracles for the m-mode forward simulator.
+"""End-to-end tests for the m-mode forward simulator.
 
-``docs/development/sci004_mmode_design.md`` Section 10 keeps the public result
-exactly one ``(T, B, F, 2, 2)`` receptor cube with the existing four correlation
-labels; point, HEALPix and hybrid remain *solver provenance*, not separate output
-products. M1 widens the solver record to a strict tagged union in which the
-current ``rime`` snapshot stays byte-identical and an m-mode snapshot carries the
-exact common fields ``solver``, ``sky_representation``, ``convention``,
-``execution_path``, ``components`` and ``component_element_counts``, followed by
-the exact m-mode block this module pins. In M1 ``tangent_polarization_frame`` is
-the exact literal ``not_applicable_scalar_m1`` and ``stokes_v_basis_bridge`` is
+The public result is exactly one ``(T, B, F, 2, 2)`` receptor cube with the
+four correlation labels; point, HEALPix and hybrid skies are *solver
+provenance*, not separate output products. The solver record is a strict
+tagged union in which the ``rime`` snapshot is unchanged and an m-mode snapshot
+carries the common fields ``solver``, ``sky_representation``, ``convention``,
+``execution_path``, ``components`` and ``component_element_counts``, followed
+by the m-mode block this module pins. For a scalar sky ``tangent_polarization_frame``
+is the literal ``not_applicable_scalar_m1`` and ``stokes_v_basis_bridge`` is
 always ``radiosim.stokes-ne-theta-phi.v1``; neither field is nullable. That
-twenty-key set is **unchanged** by the two-tier gate: the measured deficit enters
-the result's *provenance record*, never the Section 10 snapshot.
+twenty-key set is unaffected by the two-tier gate: the measured deficit enters
+the result's *provenance record*, never the solver snapshot.
 
-**The Section 7.3 two-tier gate.** It executes on every production run before any
-result or output path is created, and it replaces the withdrawn single ``1e-8``
-direct-equality predicate, which is mathematically unattainable for this forward
-model: the transfer kernel carries the strict horizon step, a band-limited
-projection of a discontinuous kernel converges only algebraically, and for a
-delta sky the forward product is exactly ``S*K_L(n_s)`` -- the band-limited kernel
-sample -- so the deficit against the exact direct sum is a property of the
-method, not an implementation defect.
+**The two-tier gate.** It executes on every production run before any result
+or output path is created. A single ``1e-8`` direct-equality predicate is
+mathematically unattainable for this forward model: the transfer kernel carries
+the strict horizon step, a band-limited projection of a discontinuous kernel
+converges only algebraically, and for a delta sky the forward product is
+exactly ``S*K_L(n_s)`` -- the band-limited kernel sample -- so the deficit
+against the exact direct sum is a property of the method, not an
+implementation defect.
 
-*Tier 1a* is the sharp half. The complete harmonic pipeline is evaluated once
-with the horizon factor replaced by ``H === 1`` and everything else identical --
-same grids, beam, fringe, packing, contraction and synthesis -- on both the
-production and ``qcheck`` quadratures, giving ``W0`` and ``W_q``. That integrand
-is smooth, Gauss-Legendre is spectrally exact through the band, and both
+The horizon-free check is the sharp half. The complete harmonic pipeline is
+evaluated once with the horizon factor replaced by ``H === 1`` and everything
+else identical -- same grids, beam, fringe, packing, contraction and synthesis
+-- on both the production and ``qcheck`` quadratures, giving ``W0`` and
+``W_q``. That integrand is smooth, Gauss-Legendre is spectrally exact through
+the band, and both
 
 ``max(abs(W0-W_q)) <= 1e-8*S_num + 1e-10 Jy`` and
 ``norm(W0-W_q)/max(norm(W_q), sqrt(K)*1 Jy) <= 1e-8``
 
-must hold, so any sign, normalization, weight, packing or dropped-mode defect in
-the shared pipeline fails sharply. *Tier 1b* still computes the with-horizon
-shell ``V_q`` and records its maximum and normalized L2 in provenance, bounded
-per acceptance fixture by a reviewed ``quadrature_budget_jy`` that lives in the
-phase evidence rather than here. *Tier 2* computes the truncation deficit
-``U = abs(V0-F128) + EF`` at the convergence levels ``L1 = max(2, lmax//4)`` and
-``L2 = max(L1+1, lmax//2)`` and at ``lmax``, and requires strict monotone
-decrease with ``deficit_max(L1) >= 2 * deficit_max(lmax)``. The deficit is never
-called agreement; its obligations are convergence and disclosure.
+must hold, so any sign, normalization, weight, packing or dropped-mode defect
+in the shared pipeline fails sharply. The quadrature check still computes the
+with-horizon shell ``V_q`` and records its maximum and normalized L2 in
+provenance without a universal limit. The convergence check computes the
+truncation deficit ``U = abs(V0-F128) + EF`` at the convergence levels
+``L1 = max(2, lmax//4)`` and ``L2 = max(L1+1, lmax//2)`` and at ``lmax``, and
+requires strict monotone decrease with
+``deficit_max(L1) >= 2 * deficit_max(lmax)``. The deficit is never called
+agreement; its obligations are convergence and disclosure.
 
-**The qualified fixture.** Section 7.3 requires an acceptance fixture to sit in
-the convergent regime, whose governing conditions are geometric: every payload
-direction must stay well clear of the horizon over the whole cycle, and ``lmax``
-is pinned by the accepted evidence because the quarter-to-full factor is not
-monotone in ``lmax``. This fixture was qualified by measurement, not by
-argument. At the shipped site (latitude ``-30.72152``) a source pinned at
-declination ``-75`` is circumpolar between ``+15.7`` and ``+45.7`` degrees
-altitude, has **zero** frozen horizon roots, and therefore an exactly zero
-enclosure-error cube. Its measured three-level deficit sequence is
-``7.159e-1 -> 1.847e-1 -> 1.170e-1 Jy``: strict monotone with a quarter-to-full
-factor of ``6.12`` against the required ``2``. That margin is stable -- ``5.0``
-to ``6.5`` across declinations ``-74`` to ``-86``, ``6.06`` to ``6.12`` across
-``N`` of 49 to 97, ``6.12`` to ``7.23`` across the production grid, and ``5.26``
-to ``7.19`` across 45 to 55 MHz -- while the previously shipped transiting
-geometry measured ``1.53`` and a larger ``lmax`` measured ``1.65``. The
-horizon-free shell of the same pipeline measures at the ``1e-10`` level.
+**The qualified fixture.** An acceptance fixture must sit in the convergent
+regime, whose governing conditions are geometric: every payload direction must
+stay well clear of the horizon over the whole cycle, and ``lmax`` is pinned
+because the quarter-to-full factor is not monotone in ``lmax``. This fixture
+was qualified by measurement, not by argument. At the shipped site (latitude
+``-30.72152``) a source pinned at declination ``-75`` is circumpolar between
+``+15.7`` and ``+45.7`` degrees altitude, has **zero** frozen horizon roots, and
+therefore an exactly zero enclosure-error cube. Its measured three-level
+deficit sequence is ``7.159e-1 -> 1.847e-1 -> 1.170e-1 Jy``: strict monotone
+with a quarter-to-full factor of ``6.12`` against the required ``2``. That
+margin is stable -- ``5.0`` to ``6.5`` across declinations ``-74`` to ``-86``,
+``6.06`` to ``6.12`` across ``N`` of 49 to 97, ``6.12`` to ``7.23`` across the
+production grid, and ``5.26`` to ``7.19`` across 45 to 55 MHz -- while a
+transiting geometry measured ``1.53`` and a larger ``lmax`` measured ``1.65``.
+The horizon-free shell of the same pipeline measures at the ``1e-10`` level.
 
-This module is the M1 end-to-end red slice for a scalar (Stokes-I point source)
-``full_sidereal`` run through the public :class:`radiosim.api.Simulator` API. It
-is red at ``G1`` because ``execution.simulator: mmode`` and
-``obs_time.mode: full_sidereal`` are not accepted configuration.
+This module runs a scalar (Stokes-I point source) ``full_sidereal`` simulation
+and a polarized one through the public :class:`radiosim.api.Simulator` API.
 """
 
 from __future__ import annotations
@@ -83,8 +80,8 @@ MMODE_QUADRATURE_POLICY = "iso-gauss-ring-production-plus-qcheck.v1"
 MMODE_TRUNCATION_POLICY = "complete-frozen-direct-plus-local-shells.v1"
 MMODE_EXECUTION_POLICY = "host_harmonics_backend_native_dense_v1"
 
-#: Section 10's exact m-mode solver snapshot key set. The two-tier gate does not
-#: widen it: Section 7.3 puts the deficit in the provenance record instead.
+#: The exact m-mode solver snapshot key set. The two-tier gate does not widen
+#: it: the deficit goes in the provenance record instead.
 MMODE_SNAPSHOT_KEYS: tuple[str, ...] = (
     "solver",
     "sky_representation",
@@ -108,7 +105,7 @@ MMODE_SNAPSHOT_KEYS: tuple[str, ...] = (
     "transform_execution_policy",
 )
 
-#: Section 11's exact ``sci004_two_tier_direct.v3`` field surface, in order.
+#: The exact ``sci004_two_tier_direct.v3`` field surface, in order.
 TWO_TIER_GATE_KEYS: tuple[str, ...] = (
     "predicate_id",
     "reference_cube_sha256",
@@ -138,22 +135,21 @@ TWO_TIER_GATE_KEYS: tuple[str, ...] = (
 
 TWO_TIER_PREDICATE_ID = "sci004_two_tier_direct.v3"
 
-#: Section 7.3's fixed tier-1a limits and tier-2 convergence floor.
+#: The fixed horizon-free limits and the convergence floor.
 HORIZON_FREE_RELATIVE_LIMIT = 1e-8
 HORIZON_FREE_ABSOLUTE_FLOOR_JY = 1e-10
 HORIZON_FREE_L2_LIMIT = 1e-8
 CONVERGENCE_FACTOR_FLOOR = 2.0
 
-#: The qualified fixture's dimensions. ``lmax`` is pinned by the accepted
-#: evidence, not chosen for convenience: Section 7.3 records that the
-#: quarter-to-full factor collapses once ``L1`` itself resolves the smooth
+#: The qualified fixture's dimensions. ``lmax`` is pinned by measurement, not
+#: chosen for convenience: the quarter-to-full factor collapses once ``L1`` itself resolves the smooth
 #: kernel, which the measured ``lmax = 20`` and ``24`` variants confirm.
 SIDEREAL_SAMPLES = 49
 LMAX = 16
 MMAX = 16
 QUADRATURE_NSIDE = 8
 
-#: Section 7.3's derived convergence levels for this ``lmax``.
+#: The derived convergence levels for this ``lmax``.
 CONVERGENCE_LEVEL_QUARTER = max(2, LMAX // 4)
 CONVERGENCE_LEVEL_HALF = max(CONVERGENCE_LEVEL_QUARTER + 1, LMAX // 2)
 
@@ -164,7 +160,7 @@ DISH_DIAMETER_M = 2.5
 STARTING_FREQUENCY_MHZ = 50.0
 
 #: The circumpolar declination that keeps every payload direction clear of the
-#: horizon over the whole cycle, and the flux the retained loader produces.
+#: horizon over the whole cycle, and the flux the loader produces.
 SOURCE_DEC_DEG = -75.0
 MEASURED_SOURCE_FLUX_JY = 5.5
 
@@ -211,51 +207,6 @@ sky_model:
       stokes_v_fraction: 0.0
 """.encode()
 
-_GREEN_CONTROL = (
-    "tests/integration/test_sci004_mmode.py::"
-    "test_the_public_api_runs_the_direct_strategy_end_to_end_today"
-)
-
-
-def _case(
-    case_id: str,
-    requirement_id: str,
-    function: str,
-) -> dict[str, Any]:
-    return {
-        "case_id": case_id,
-        "requirement_id": requirement_id,
-        "test_nodeid": f"tests/integration/test_sci004_mmode.py::{function}",
-        "expected_failure_kind": "schema",
-        "expected_failure_pattern": (
-            r"ConfigSchemaError: execution\.mmode: unknown or removed field"
-        ),
-        "fixture_defect_excluded_by": _GREEN_CONTROL,
-        "fixture_bytes": _SCALAR_RUN_FIXTURE,
-    }
-
-
-SCI004_RED_CASES: tuple[dict[str, Any], ...] = (
-    _case(
-        "m1.integration.scalar-receptor-cube",
-        "sci004.section-10.public-result-stays-one-receptor-cube",
-        "test_a_scalar_full_sidereal_mmode_run_produces_the_receptor_cube",
-    ),
-    _case(
-        "m1.integration.every-run-two-tier-gate",
-        "sci004.section-7.3.all-run-two-tier-gate",
-        "test_every_production_run_executes_the_two_tier_gate",
-    ),
-    _case(
-        "m1.integration.solver-snapshot",
-        "sci004.section-10.tagged-mmode-solver-snapshot",
-        "test_the_mmode_solver_snapshot_carries_its_exact_tagged_fields",
-    ),
-)
-
-SCI004_RED_GREEN_CONTROLS: tuple[str, ...] = (_GREEN_CONTROL,)
-
-
 # --- harness ------------------------------------------------------------------
 
 
@@ -266,7 +217,7 @@ def _mmode_mapping(tmp_path: Path) -> dict[str, Any]:
     directive consumed here, never configuration: ``_antenna_layout`` rewrites
     the shared two-antenna file to the qualified compact geometry, in place, so
     the resolved ``instrument.source.path`` stays the one the base mapping
-    already points at and the retained fixture bytes stay reproducible.
+    already points at and the fixture bytes stay reproducible.
     """
     import yaml
 
@@ -302,16 +253,13 @@ def _run(tmp_path: Path) -> Any:
 
 
 def test_the_public_api_runs_the_direct_strategy_end_to_end_today(tmp_path) -> None:
-    """The public API harness the red nodes use is sound at ``G1``.
+    """The public API harness the m-mode tests use is sound for ``rime``.
 
-    Section 10 keeps the result unchanged, so the same assertions the m-mode red
-    node makes already hold for ``rime``. The published cube is the four
+    The result shape is the same for both solvers, so the same assertions the
+    m-mode tests make also hold for ``rime``. The published cube is the four
     row-major correlation labels, which *are* the flattened receptor cube of
-    Section 6's ``(time, baseline, frequency, receptor-row, receptor-column)``
-    axes; reading it back in that view is what Section 10's ``(T, B, F, 2, 2)``
-    sentence names. That is what excludes a defective fixture: the red failures
-    below are the absence of the m-mode configuration surface, not a broken run
-    harness.
+    ``(time, baseline, frequency, receptor-row, receptor-column)`` axes; reading
+    it back in that view gives the ``(T, B, F, 2, 2)`` layout.
     """
     import numpy as np
 
@@ -331,13 +279,13 @@ def test_the_public_api_runs_the_direct_strategy_end_to_end_today(tmp_path) -> N
     assert len(result.correlations) == 4
 
 
-# --- Section 7.3 / 10 red oracles ---------------------------------------------
+# --- scalar m-mode run ---------------------------------------------------------
 
 
 def test_a_scalar_full_sidereal_mmode_run_produces_the_receptor_cube(
     tmp_path,
 ) -> None:
-    """Section 10: one ``(T, B, F, 2, 2)`` receptor cube, four correlation labels."""
+    """One ``(T, B, F, 2, 2)`` receptor cube, four correlation labels."""
     import numpy as np
 
     result = _run(tmp_path)
@@ -358,11 +306,11 @@ def test_a_scalar_full_sidereal_mmode_run_produces_the_receptor_cube(
 
 
 def test_every_production_run_executes_the_two_tier_gate(tmp_path) -> None:
-    """Section 7.3/11: the every-run two-tier gate on its ``v3`` field surface.
+    """The every-run two-tier gate on its ``v3`` field surface.
 
-    Tier 1a is the only half with a fixed numeric limit. Tier 1b is recorded and
-    carries no universal limit -- its budget is a reviewed phase-evidence field,
-    not a predicate here -- and tier 2 gates on convergence, never on equality.
+    The horizon-free check is the only half with a fixed numeric limit. The
+    quadrature shell is recorded and carries no universal limit, and the
+    convergence check gates on convergence, never on equality.
     """
     import math
 
@@ -383,7 +331,7 @@ def test_every_production_run_executes_the_two_tier_gate(tmp_path) -> None:
     assert record["compared_finite_cell_count"] == expected_cells
     assert record["evaluated_error_cell_count"] == expected_cells
 
-    # Tier 1a -- the horizon-free shell, gating at 1e-8 against S_num.
+    # Horizon-free shell, gating at 1e-8 against S_num.
     assert record["horizon_free_shell_max_limit_jy"] == (
         HORIZON_FREE_RELATIVE_LIMIT * record["numerical_scale_jy"]
         + HORIZON_FREE_ABSOLUTE_FLOOR_JY
@@ -397,15 +345,14 @@ def test_every_production_run_executes_the_two_tier_gate(tmp_path) -> None:
         record["horizon_free_cube_sha256"] != record["horizon_free_qcheck_cube_sha256"]
     )
 
-    # Tier 1b -- the with-horizon shell is recorded, and deliberately unbounded
-    # here: the strict horizon step makes no finite quadrature exact, so this
-    # value carries a reviewed per-fixture budget in the phase evidence instead.
+    # The with-horizon shell is recorded, and deliberately unbounded here: the
+    # strict horizon step makes no finite quadrature exact.
     assert math.isfinite(record["quadrature_shell_max_jy"])
     assert math.isfinite(record["quadrature_shell_l2"])
     assert record["quadrature_shell_max_jy"] >= 0.0
     assert record["quadrature_shell_cube_sha256"] != record["candidate_cube_sha256"]
 
-    # Tier 2 -- strict monotone decrease and the quarter-to-full factor.
+    # Convergence: strict monotone decrease and the quarter-to-full factor.
     assert (
         record["deficit_max_quarter_jy"]
         > record["deficit_max_half_jy"]
@@ -418,8 +365,9 @@ def test_every_production_run_executes_the_two_tier_gate(tmp_path) -> None:
     assert record["deficit_l2"] >= 0.0
 
     assert record["pass"] is True
-    # The tier-2 reference is the certificate's own retained cube, not a
-    # recompute, and the tier-1a cubes are internals that never become a result.
+    # The convergence reference is the certificate's own retained cube, not a
+    # recompute, and the horizon-free cubes are internals that never become a
+    # result.
     assert record["reference_cube_sha256"] == (
         result.solver.frozen_gauss128_cube_sha256
     )
@@ -429,10 +377,10 @@ def test_every_production_run_executes_the_two_tier_gate(tmp_path) -> None:
 
 
 def test_the_mmode_solver_snapshot_carries_its_exact_tagged_fields(tmp_path) -> None:
-    """Section 10: the exact tagged snapshot key set, with no nullable field.
+    """The exact tagged snapshot key set, with no nullable field.
 
-    Section 7.3 is explicit that the measured deficit enters the result's
-    *provenance record* and not this key set, so the twenty keys below are
+    The measured deficit enters the result's *provenance record* and not this
+    key set, so the twenty keys below are
     unchanged by the two-tier gate and the deficit is asserted absent from them.
     """
     result = _run(tmp_path)
@@ -458,27 +406,22 @@ def test_the_mmode_solver_snapshot_carries_its_exact_tagged_fields(tmp_path) -> 
 
 
 # =============================================================================
-# Phase M2 -- the polarized end-to-end slice (Sections 5.1, 9, 10)
+# Polarized end-to-end runs
 # =============================================================================
 #
-# Section 5.1 makes the canonical tangent-polarization frame mandatory for any
-# payload with non-zero ``Q`` or ``U``, and Section 8 reserves the exact semantic
-# code ``mmode_polarization_frame`` with the message
+# The canonical tangent-polarization frame is mandatory for any payload with
+# non-zero ``Q`` or ``U``; the exact semantic code ``mmode_polarization_frame``
+# with the message
 #
 #     polarized m-mode input requires an explicit canonical tangent-polarization
 #     frame.
 #
-# for the input that omits it.  Section 10 then requires the accepted M2 solver
-# snapshot to carry that frame as the exact six-key Section 5.1 object in place of
-# M1's ``not_applicable_scalar_m1`` literal -- "Neither field is nullable" -- while
-# the twenty-key snapshot set itself is unchanged.
-#
-# At ``A1`` neither half exists: a polarized document validates and then silently
-# runs as a Stokes-``I`` sky, and the per-source frame declaration is not a
-# configuration field at all.  The phase-M2 cases are declared separately in
-# ``SCI004_PHASE2_RED_CASES`` so the retained M1 record's node set is untouched.
+# is raised for the input that omits it.  The solver snapshot then carries that
+# frame as the exact six-key object in place of the scalar
+# ``not_applicable_scalar_m1`` literal, while the twenty-key snapshot set itself
+# is unchanged.
 
-#: Section 5.1's exact tangent-frame literal and its six-key surface.
+#: The exact tangent-frame literal and its six-key surface.
 TANGENT_FRAME_SCHEMA = "radiosim.sky-tangent-polarization.v1"
 TANGENT_FRAME_KEYS: tuple[str, ...] = (
     "schema_version",
@@ -489,7 +432,7 @@ TANGENT_FRAME_KEYS: tuple[str, ...] = (
     "stokes_v",
 )
 
-#: Section 8's exact ``mmode_polarization_frame`` code and message.
+#: The exact ``mmode_polarization_frame`` code and message.
 MMODE_POLARIZATION_FRAME_CODE = "mmode_polarization_frame"
 MMODE_POLARIZATION_FRAME_MESSAGE = (
     "polarized m-mode input requires an explicit canonical tangent-polarization frame."
@@ -497,111 +440,9 @@ MMODE_POLARIZATION_FRAME_MESSAGE = (
 
 #: The polarized fixture's linear and circular fractions.  Both are non-zero so
 #: no field can be silently dropped, and the geometry stays the qualified
-#: circumpolar one Section 7.3's convergent-regime rule requires.
+#: circumpolar one the convergent regime requires.
 POLARIZATION_FRACTION = 0.3
 STOKES_V_FRACTION = 0.1
-
-_CANONICAL_FRAME_BLOCK = f"""\
-      tangent_polarization_frame:
-        schema_version: {TANGENT_FRAME_SCHEMA}
-        coordinate_frame: icrs
-        axes: north_east
-        position_angle: north_through_east
-        linear_complex: q_plus_i_u
-        stokes_v: iau_incoming_r_minus_l
-"""
-
-_POLARIZED_SKY_BLOCK = f"""\
-sky_model:
-  flux_unit: Jy
-  sources:
-    - kind: test_sources
-      representation: point_sources
-      num_sources: 1
-      distribution: uniform
-      seed: 1
-      dec_deg: {SOURCE_DEC_DEG}
-      dec_range_deg: 0.0
-      spectral_index: 0.0
-      polarization_fraction: {POLARIZATION_FRACTION}
-      stokes_v_fraction: {STOKES_V_FRACTION}
-"""
-
-_UNDECLARED_FRAME_FIXTURE = (
-    _SCALAR_RUN_FIXTURE.decode("utf-8").split("sky_model:")[0] + _POLARIZED_SKY_BLOCK
-).encode()
-
-_DECLARED_FRAME_FIXTURE = (
-    _SCALAR_RUN_FIXTURE.decode("utf-8").split("sky_model:")[0]
-    + _POLARIZED_SKY_BLOCK
-    + _CANONICAL_FRAME_BLOCK
-).encode()
-
-_PURE_U_FIXTURE = (
-    _SCALAR_RUN_FIXTURE.decode("utf-8").split("sky_model:")[0]
-    + _POLARIZED_SKY_BLOCK.replace(
-        f"stokes_v_fraction: {STOKES_V_FRACTION}", "stokes_v_fraction: 0.0"
-    )
-    + _CANONICAL_FRAME_BLOCK
-    + "polarization_angle_deg: 45.0\n"
-).encode()
-
-_SCHEMA_FAILURE_PATTERN = (
-    r"ConfigSchemaError: sky_model\.sources\[0\]\.test_sources\."
-    r"tangent_polarization_frame: unknown or removed field"
-)
-
-
-def _phase2_case(
-    case_id: str,
-    requirement_id: str,
-    function: str,
-    kind: str,
-    pattern: str,
-    fixture: bytes,
-) -> dict[str, Any]:
-    return {
-        "case_id": case_id,
-        "requirement_id": requirement_id,
-        "test_nodeid": f"tests/integration/test_sci004_mmode.py::{function}",
-        "expected_failure_kind": kind,
-        "expected_failure_pattern": pattern,
-        "fixture_defect_excluded_by": _GREEN_CONTROL,
-        "fixture_bytes": fixture,
-    }
-
-
-SCI004_PHASE2_RED_CASES: tuple[dict[str, Any], ...] = (
-    _phase2_case(
-        "m2.integration.undeclared-tangent-frame",
-        "sci004.section-8.mmode-polarization-frame-rejection",
-        "test_a_polarized_mmode_input_without_a_tangent_frame_is_rejected",
-        "assertion",
-        (
-            r"AssertionError: polarized m-mode input requires an explicit "
-            r"canonical tangent-polarization frame\."
-        ),
-        _UNDECLARED_FRAME_FIXTURE,
-    ),
-    _phase2_case(
-        "m2.integration.six-key-tangent-frame",
-        "sci004.section-10.snapshot-carries-the-six-key-tangent-frame",
-        "test_a_full_stokes_point_run_carries_the_six_key_tangent_frame",
-        "schema",
-        _SCHEMA_FAILURE_PATTERN,
-        _DECLARED_FRAME_FIXTURE,
-    ),
-    _phase2_case(
-        "m2.integration.cross-hand-response",
-        "sci004.section-6.polarized-run-populates-the-cross-hands",
-        "test_a_polarized_source_populates_the_cross_hand_correlations",
-        "schema",
-        _SCHEMA_FAILURE_PATTERN,
-        _PURE_U_FIXTURE,
-    ),
-)
-
-SCI004_PHASE2_RED_GREEN_CONTROLS: tuple[str, ...] = (_GREEN_CONTROL,)
 
 
 def _polarized_mapping(tmp_path: Path, *, declare_frame: bool) -> dict[str, Any]:
@@ -623,16 +464,15 @@ def _polarized_mapping(tmp_path: Path, *, declare_frame: bool) -> dict[str, Any]
     return mapping
 
 
-# --- Section 5.1 / 8 / 10 phase-M2 red oracles --------------------------------
+# --- polarized m-mode runs -----------------------------------------------------
 
 
 def test_a_polarized_mmode_input_without_a_tangent_frame_is_rejected(tmp_path) -> None:
-    """Section 8: ``mmode_polarization_frame``, before any harmonic work.
+    """``mmode_polarization_frame``, raised before any harmonic work.
 
-    Section 5.1 rejects "a programmatic polarized input without a declared source
-    convention"; Section 8 gives that rejection its exact code and message and
-    Section 8's closing paragraph puts it in the ``ConfigSemanticError`` family,
-    raised "before backend allocation, output path creation, or harmonic work".
+    A programmatic polarized input without a declared source convention is
+    rejected with an exact code and message, in the ``ConfigSemanticError``
+    family, before backend allocation, output path creation, or harmonic work.
 
     Today the document validates and the run silently proceeds as a Stokes-``I``
     sky, which is precisely the outcome a declared-convention rule exists to
@@ -655,7 +495,7 @@ def test_a_polarized_mmode_input_without_a_tangent_frame_is_rejected(tmp_path) -
 
 
 def test_a_full_stokes_point_run_carries_the_six_key_tangent_frame(tmp_path) -> None:
-    """Section 10: the snapshot's frame is the exact six-key object after M2."""
+    """A polarized run's snapshot frame is the exact six-key object."""
     import numpy as np
 
     from radiosim.api import Simulator
@@ -665,8 +505,8 @@ def test_a_full_stokes_point_run_carries_the_six_key_tangent_frame(tmp_path) -> 
     ).run(progress=False)
     snapshot = result.solver.as_mapping()
 
-    # The twenty-key set is unchanged; only the frame value stops being M1's
-    # ``not_applicable_scalar_m1`` literal.
+    # The twenty-key set is unchanged; only the frame value stops being the
+    # scalar ``not_applicable_scalar_m1`` literal.
     assert tuple(snapshot) == MMODE_SNAPSHOT_KEYS
     frame = snapshot["tangent_polarization_frame"]
     assert isinstance(frame, dict)
@@ -685,9 +525,9 @@ def test_a_full_stokes_point_run_carries_the_six_key_tangent_frame(tmp_path) -> 
 
 
 def test_a_polarized_source_populates_the_cross_hand_correlations(tmp_path) -> None:
-    """Section 6: a polarized sky reaches ``XY``/``YX``; a scalar one does not.
+    """A polarized sky reaches ``XY``/``YX``; a scalar one does not.
 
-    In the M1 scalar subset both Jones matrices are a scalar response times
+    In the scalar subset both Jones matrices are a scalar response times
     ``I_2`` and ``P^I`` is ``(1/2) I_2``, so only the two parallel hands respond
     -- the cross-hands are identically zero.  A linearly polarized source must
     populate them, which is the end-to-end statement that the ``+2``/``-2``

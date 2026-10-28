@@ -130,10 +130,8 @@ class BackendResultProvenance:
     result_dtype: str
     #: Device the run actually executed on: ``"cpu"``, ``"gpu"``, or ``"tpu"``.
     #: An execution fact, not a capability claim
-    #: (``Tier6HybridRuntimePlan.md`` Section 14.3).
     device_kind: str = "cpu"
     #: Whether the one compiled solver kernel was compiled for this run
-    #: (``Tier6HybridRuntimePlan.md`` Sections 13.6, 14.3).
     compilation_used: bool = False
 
     def __init_subclass__(cls, **kwargs: object) -> None:
@@ -224,8 +222,8 @@ class SolverResultProvenance:
     sky_representation: Literal["point_sources", "healpix_map", "hybrid"]
     convention: Literal["radiosim.rime-zenith-drift.v1"]
     execution_path: Literal["scalar", "polarized"]
-    #: The solved components, in the fixed ``("point", "healpix")`` order of
-    #: ``Tier6HybridRuntimePlan.md`` Section 8.3.  Deterministic, so it enters
+    #: The solved components, in the fixed ``("point", "healpix")`` order.
+    #: Deterministic, so it enters
     #: ``scientific_sha256`` and a hybrid result can never collide with a
     #: single-component result over the same instrument and sky numbers.
     components: tuple[str, ...]
@@ -272,10 +270,9 @@ class SolverResultProvenance:
 
 @dataclass(frozen=True, slots=True)
 class MModeSolverResultProvenance:
-    """The m-mode arm of Section 10's strict tagged solver record.
+    """The m-mode arm of the strict tagged solver record.
 
-    ``docs/development/sci004_mmode_design.md`` Section 10 widens the solver
-    record to a tagged union in which the current ``rime`` snapshot stays
+    The solver record is a tagged union in which the current ``rime`` snapshot stays
     exactly as it is -- ``RIMESimulator`` serialization must be byte-identical
     after the union is introduced -- and an m-mode snapshot carries the exact
     common fields ``solver``, ``sky_representation``, ``convention``,
@@ -283,10 +280,9 @@ class MModeSolverResultProvenance:
     followed by the exact m-mode block.
 
     Neither ``tangent_polarization_frame`` nor ``stokes_v_basis_bridge`` is
-    nullable.  In M1 the first is the exact literal
-    ``not_applicable_scalar_m1``, because the phase carries no polarized
-    payload at all; after M2 it becomes the six-key Section 5.1 object.  The
-    second is always ``radiosim.stokes-ne-theta-phi.v1``.
+    nullable.  The first is the exact literal ``not_applicable_scalar_m1`` for a
+    scalar run, because it carries no polarized payload at all, and the six-key
+    tangent-polarization object otherwise.  The second is always ``radiosim.stokes-ne-theta-phi.v1``.
 
     The scientific snapshot excludes worker count and memory budget but
     includes every scientific convention and truncation dimension; backend,
@@ -316,17 +312,16 @@ class MModeSolverResultProvenance:
 
     @property
     def execution_path(self) -> str:
-        """Return the solved execution path, a Section 10 common field."""
+        """Return the solved execution path, a common field."""
         return str(self.snapshot.execution_path)
 
     @property
     def components(self) -> tuple[str, ...]:
-        """Return the solved components, a Section 10 common field.
+        """Return the solved components, a common field.
 
-        ``docs/development/sci004_mmode_design.md`` Section 10 gives the m-mode
-        arm "the exact common fields ``solver``, ``sky_representation``,
-        ``convention``, ``execution_path``, ``components`` and
-        ``component_element_counts``", so the two arms of the tagged union
+        The m-mode arm carries the exact common fields ``solver``,
+        ``sky_representation``, ``convention``, ``execution_path``,
+        ``components`` and ``component_element_counts``, so the two arms of the tagged union
         present the same attribute surface for them.  Every consumer that reads
         a solved component list -- the standard projection's HISTORY lines, most
         of all -- then works on either arm without asking which one it holds.
@@ -356,7 +351,7 @@ class MModeSolverResultProvenance:
 
     @property
     def direct_gate(self) -> Any:
-        """Return Section 7.3's every-run complete frozen-direct comparison."""
+        """Return the every-run complete frozen-direct comparison."""
         return self.snapshot.direct_gate
 
     @property
@@ -370,7 +365,7 @@ class MModeSolverResultProvenance:
         return str(self.snapshot.frozen_enclosure_error_cube_sha256)
 
     def as_mapping(self) -> dict[str, Any]:
-        """Return Section 10's exact tagged m-mode snapshot, in key order."""
+        """Return the exact tagged m-mode snapshot, in key order."""
         return dict(self.snapshot.as_mapping())
 
     def to_snapshot(self) -> FrozenMapping:
@@ -389,15 +384,15 @@ def _json_shaped(value: Any) -> Any:
 
 @dataclass(frozen=True, slots=True)
 class LoadedMModeSolverSnapshot:
-    """A deserialized Section 10 m-mode snapshot, replayed from stored bytes.
+    """A deserialized m-mode snapshot, replayed from stored bytes.
 
-    ``docs/development/sci004_mmode_design.md`` Section 10: "Reader round trips
-    must reconstruct and authenticate the m-mode solver snapshot; a reader that
-    silently labels it ``rime`` fails acceptance."  Reconstruction needs an
+    Reader round trips must reconstruct and authenticate the m-mode solver
+    snapshot; a reader that silently labels it ``rime`` is wrong.
+    Reconstruction needs an
     object with the snapshot's own surface, and the *solver's*
-    ``MModeSolverSnapshot`` is not it: that class also carries the Section 7.3
-    gate record and the frozen certificate cubes, which Section 10 deliberately
-    keeps out of the serialized twenty-key set.  This is the reader's arm --
+    ``MModeSolverSnapshot`` is not it: that class also carries the
+    gate record and the frozen certificate cubes, which are deliberately kept
+    out of the serialized twenty-key set.  This is the reader's arm --
     exactly the stored keys, in the stored order, and an explicit refusal for
     the run-time-only fields rather than a plausible-looking zero.
     """
@@ -411,8 +406,7 @@ class LoadedMModeSolverSnapshot:
         mapping = dict(self.stored)
         if tuple(mapping) != MMODE_SOLVER_SNAPSHOT_KEYS:
             raise InvalidResultError(
-                "a stored m-mode solver snapshot must carry Section 10's exact "
-                "key set, in order"
+                "a stored m-mode solver snapshot must carry the exact key set, in order"
             )
         object.__setattr__(self, "stored", MappingProxyType(mapping))
 
@@ -443,14 +437,14 @@ class LoadedMModeSolverSnapshot:
 
     @property
     def direct_gate(self) -> Any:
-        """Refuse: Section 10 keeps the gate record out of the stored snapshot."""
+        """Refuse: the gate record is not part of the stored snapshot."""
         raise InvalidResultError(
-            "a deserialized m-mode snapshot carries no Section 7.3 gate record; "
+            "a deserialized m-mode snapshot carries no gate record; "
             "read it from the run that produced the file"
         )
 
     def as_mapping(self) -> dict[str, Any]:
-        """Return the stored Section 10 snapshot, in its stored key order.
+        """Return the stored snapshot, in its stored key order.
 
         The values come back in their JSON shape.  A frozen snapshot stores an
         array as a tuple, but the written document held a JSON array and the
@@ -464,13 +458,10 @@ class LoadedMModeSolverSnapshot:
         return self.as_mapping()
 
 
-#: ``docs/development/sci004_mmode_design.md`` Section 11's four new
-#: characterized families, in the order the memo prints them.  "The set names
-#: exactly the capability accepted M2 licenses through the public solve path."
-#: The former HEALPix, hybrid and east-X families were removed by the accepted
-#: accepted-capability-characterization-envelope correction: two published
-#: identically zero cubes, one silently dropped its diffuse half, and the last
-#: reproduced ``mmode_point_full_stokes`` byte for byte.
+#: The characterized m-mode families.  The set names exactly the capability the
+#: public solve path supports.  HEALPix, hybrid and east-X families are absent:
+#: two published identically zero cubes, one silently dropped its diffuse half,
+#: and the last reproduced ``mmode_point_full_stokes`` byte for byte.
 MMODE_CHARACTERIZATION_FAMILIES: Final[tuple[str, ...]] = (
     "mmode_single_scalar_mode",
     "mmode_point_stokes_i",
@@ -478,13 +469,13 @@ MMODE_CHARACTERIZATION_FAMILIES: Final[tuple[str, ...]] = (
     "mmode_circular_receptor",
 )
 
-#: Section 11 retains the result-derived time identity; D25/D31's v2 input
+#: The result-derived time identity is retained; the v2 input
 #: identity retains the complete phase preimage and joins it to the live solve.
 #: Runtime ownership is additional to every closed-schema and result join.
 MMODE_CHARACTERIZATION_TIME_DOMAIN: Final = "radiosim.sci004.characterization-time.v1"
 MMODE_CHARACTERIZATION_INPUT_DOMAIN: Final = "radiosim.sci004.characterization-input.v2"
 
-#: Section 11's family record key set, in the order the record is built.
+#: The family record key set, in the order the record is built.
 MMODE_CHARACTERIZATION_RECORD_KEYS: Final[tuple[str, ...]] = (
     "family_id",
     "raw_cube_sha256",
@@ -664,15 +655,13 @@ def _require_characterization_digest(
         raise InvalidResultError(f"{field_name} digest does not rebuild")
 
 
-#: Section 11's initial harvest: "The initial harvest binds exactly the
-#: platform/Python cells this phase's acceptance actually runs on; every other
-#: cell and every newly observed NumPy/OpenBLAS dispatch class enters afterwards
-#: by the standing admission discipline, exactly as the accepted AVX-512
-#: admissions did."
+#: The initial harvest binds exactly the platform/Python cells observed; every
+#: other cell and every newly observed NumPy/OpenBLAS dispatch class is admitted
+#: afterwards.
 #:
 #: These four ``scientific_sha256`` values were measured on 2026-08-24 from the
 #: live family fixtures on ``osx-arm64-py311``, at the
-#: accepted Section 7.3 dimensions -- ``49`` sidereal samples, ``lmax = mmax =
+#: gate dimensions -- ``49`` sidereal samples, ``lmax = mmax =
 #: 16``, ``quadrature_nside = 8``, one 50 MHz channel, the qualified two-antenna
 #: compact geometry -- and each family passed the every-run two-tier gate on
 #: real numbers rather than through its exact-zero corner:
@@ -686,8 +675,8 @@ def _require_characterization_digest(
 #: ``mmode_circular_receptor``   3.686e-13/7.029e-08  1.7028>0.9033>0.3286  5.182
 #: ===========================  ==================  ==============  ========
 #:
-#: No other environment cell is claimed.  A second cell is admitted only by the
-#: standing adjudication, never by appending a digest CI printed.
+#: No other environment cell is claimed.  A further cell is admitted only after
+#: review, never by appending a digest a CI run printed.
 _MMODE_CHARACTERIZATION_OBSERVATIONS: Final[
     Mapping[str, Mapping[str, tuple[str, ...]]]
 ] = MappingProxyType(
@@ -727,12 +716,12 @@ _MMODE_CHARACTERIZATION_OBSERVATIONS: Final[
 def mmode_characterization_observation_set(
     family_id: str,
 ) -> dict[str, tuple[str, ...]]:
-    """Return one Section 11 family's CI-001 observation set.
+    """Return one family's observation set.
 
     The value is a mapping from environment cell to the admitted
     ``scientific_sha256`` values for that cell -- never a bare digest, because a
     single-machine digest is not a pin.  A cell absent from the mapping has not
-    been harvested; adding one is the standing admission discipline's work, not
+    been harvested; adding one is a deliberate admission step, not
     this function's.
     """
     if family_id not in MMODE_CHARACTERIZATION_FAMILIES:
@@ -1286,11 +1275,11 @@ def _characterization_beams(
             ],
             field_name="beam parameter identity",
         )
-    # Accepted M3 families have no configured Jones chain. Do not license the
+    # Characterized families have no configured Jones chain. Do not admit the
     # producer's unrelated terms/chain_terms mismatch through characterization.
-    _characterization_equal(phase["jones_term_rows"], [], "M3 Jones rows")
+    _characterization_equal(phase["jones_term_rows"], [], "m-mode Jones rows")
     _characterization_equal(
-        list(result.jones.get("enabled_terms", ())), [], "M3 Jones inventory"
+        list(result.jones.get("enabled_terms", ())), [], "m-mode Jones inventory"
     )
     return rows
 
@@ -1394,9 +1383,11 @@ def _characterization_sky(
     from radiosim.core.sky.containers import TangentPolarizationFrame
 
     snapshot = _characterization_solver(result).as_mapping()
-    _characterization_equal(snapshot["components"], ["point"], "public M3 components")
     _characterization_equal(
-        snapshot["sky_representation"], "point_sources", "public M3 representation"
+        snapshot["components"], ["point"], "public m-mode components"
+    )
+    _characterization_equal(
+        snapshot["sky_representation"], "point_sources", "public m-mode representation"
     )
     component_keys = tuple(
         "component_index representation coordinate_frame polarization_frame "
@@ -1697,19 +1688,18 @@ def mmode_characterization_record(
     family_id: str,
     phase_input_identity_manifest: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """Return Section 11's characterization record for one m-mode family.
+    """Return the characterization record for one m-mode family.
 
-    "Each family records the raw cube, ``scientific_sha256``, solver snapshot,
-    ERA/UTC grid, harmonic index table, and input identity."  Every part is
+    Each family records the raw cube, ``scientific_sha256``, solver snapshot,
+    ERA/UTC grid, harmonic index table, and input identity.  Every part is
     derived from the retained result, deterministically, so two calls on one
     result are equal and the strict validator re-derives each digest from the
     same preimage.
 
-    The raw cube uses Section 14.0's own ``A`` rule under the generic
-    visibility-cube domain; the harmonic index table is the packed block table
-    the solver itself builds for the run's ``(lmax, mmax)``, under its own
-    Section 14.0 domain; the two remaining digests use Section 11's namespaced
-    characterization domains.
+    The raw cube uses the generic visibility-cube digest domain; the harmonic
+    index table is the packed block table the solver itself builds for the run's
+    ``(lmax, mmax)``, under its own domain; the two remaining digests use
+    namespaced characterization domains.
     """
     from radiosim.core.mmode.harmonics import scalar_packed_block_table
     from radiosim.core.mmode.types import array_digest, object_digest
@@ -1764,11 +1754,11 @@ def mmode_characterization_record(
     return record
 
 
-#: The Section 10 tagged solver union.  ``rime`` results keep the unchanged
+#: The tagged solver union.  ``rime`` results keep the unchanged
 #: ``SolverResultProvenance`` arm, byte for byte.
 SolverProvenanceUnion = SolverResultProvenance | MModeSolverResultProvenance
 
-#: Section 10's exact m-mode snapshot key set, in order.  Unknown or missing
+#: The exact m-mode snapshot key set, in order.  Unknown or missing
 #: keys reject on both the written and the read side.
 MMODE_SOLVER_SNAPSHOT_KEYS: tuple[str, ...] = (
     "solver",
@@ -1802,7 +1792,7 @@ class ResultPerformance:
     solver_seconds: float
     #: Wall time of the ``point`` component; ``0.0`` when it did not run.
     #: Component timings are nondeterministic and therefore stay out of both
-    #: fingerprints (``Tier6HybridRuntimePlan.md`` Section 9.4).
+    #: fingerprints.
     solver_point_seconds: float
     #: Wall time of the ``healpix`` component; ``0.0`` when it did not run.
     solver_healpix_seconds: float
@@ -2013,7 +2003,7 @@ def _receptor_result_snapshot(snapshot: object) -> dict[str, object]:
     """Return the exact result-bearing projection of a receptor snapshot.
 
     The projection is the same set of values the HDF5 ``receptors/`` group
-    stores (Section 21), so an in-memory result and a deserialized one produce
+    stores, so an in-memory result and a deserialized one produce
     byte-identical fingerprint input.  Configuration-only fields of
     :meth:`~radiosim.core.receptor.ResolvedReceptorSet.to_snapshot` -- the
     requested basis, the resolution rule, the override applications, and the
@@ -2274,8 +2264,8 @@ def _loaded_jones_snapshot(
     """Validate a Jones snapshot read back from a file.
 
     ``None`` and an empty mapping both mean "no optional Jones or baseline term
-    was enabled", which is how a file written without a ``jones/`` group is read
-    (Section 25.2).  Anything else must carry exactly the six recorded keys and
+    was enabled", which is how a file written without a ``jones/`` group is read.
+    Anything else must carry exactly the six recorded keys and
     a well-formed digest.
     """
     if snapshot is None:
@@ -2361,11 +2351,9 @@ def _scientific_hash(
     _hash_json(digest, "solver", solver_snapshot)
     # The Jones record is hashed only when a term was actually configured.  An
     # empty snapshot contributes *nothing* -- not an empty object, not a null --
-    # so the current empty optional-term inventory adds no Jones component
-    # (``Tier7JonesSciencePlan.md`` Section 25.1, invariant I1).  Other
+    # so the empty optional-term inventory adds no Jones component.  Other
     # scientific inputs, including the always-present receptor convention,
-    # remain part of the digest; this is not a compatibility promise for
-    # pre-SCI-006 fingerprints.  Hashing an empty placeholder would add a
+    # remain part of the digest.  Hashing an empty placeholder would add a
     # scientifically meaningless distinction between otherwise equivalent
     # current runs.
     if jones_snapshot:
@@ -2619,9 +2607,8 @@ class LoadedSimulationResult(_ResultMethods):
     def solver(self) -> SolverProvenanceUnion:
         """Return the stored solver record as the arm of the union it names.
 
-        ``docs/development/sci004_mmode_design.md`` Section 10: "Reader round
-        trips must reconstruct and authenticate the m-mode solver snapshot; a
-        reader that silently labels it ``rime`` fails acceptance."  The stored
+        Reader round trips must reconstruct and authenticate the m-mode solver
+        snapshot; a reader that silently labels it ``rime`` is wrong.  The stored
         mapping stays exactly where it was -- ``solver_snapshot`` is unchanged --
         and this reconstructs the typed arm from it, so a caller holding a
         deserialized result reads the same attribute surface it would have read
@@ -2827,7 +2814,7 @@ def _validate_loaded_identity_snapshots(
         "requested_precision",
         "actual_precision",
         "result_dtype",
-        # Tier 6H (plan Section 14.3): execution facts, not scientific ones.
+        # Execution facts, not scientific ones.
         "device_kind",
         "compilation_used",
     }
@@ -2843,7 +2830,7 @@ def _validate_loaded_identity_snapshots(
         )
 
     if solver.get("solver") == "mmode":
-        # Section 10's m-mode arm of the tagged union.  Unknown or missing keys
+        # The m-mode arm of the tagged union.  Unknown or missing keys
         # reject, and written and read solver records use the same rule, so a
         # reader can never silently relabel an m-mode record as ``rime``.
         if tuple(solver) != MMODE_SOLVER_SNAPSHOT_KEYS:
@@ -2944,7 +2931,7 @@ def build_simulation_result(
         (performance, ResultPerformance, "performance"),
     ):
         _require_exact(value, expected, field_name)
-    # Section 10's tagged union: either arm is accepted, and neither is a
+    # The tagged union: either arm is accepted, and neither is a
     # subclass of the other, so the check stays an exact-type check.
     if type(solver_provenance) not in (
         SolverResultProvenance,

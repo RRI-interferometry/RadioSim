@@ -1,7 +1,6 @@
-"""SCI-005 Stage-1 scalar aperture physics.
+"""Scalar aperture physics.
 
-``docs/development/sci005_beam_physics_plan.md`` Sections 3.1--3.3 define one
-normalized aperture transform
+The beam is one normalized aperture transform
 
 .. math::
 
@@ -20,7 +19,7 @@ aberration loss occur exactly once in ``E``.  Separately evaluated far-field
 patterns are never multiplied, because the Fourier transform does not
 distribute over aperture multiplication.
 
-This module is the sole production owner of the Stage-1 pupil profiles, the
+This module is the sole production owner of the pupil profiles, the
 support mask, the Zernike phase, and the boundary-fitted polar Gauss-Legendre
 quadrature that evaluates them together.
 
@@ -78,11 +77,11 @@ __all__ = [
 ]
 
 
-#: Section 8.1's exact Stage-1 convention record.
+#: The exact convention record.
 #:
 #: Every literal here is a *version* of a scientific convention, not a tuning
 #: knob: none of them can be authored in YAML, and each enters the scientific
-#: fingerprint whenever a Stage-1 feature is explicit.
+#: fingerprint whenever a feature is explicit.
 STAGE1_SCIENTIFIC_CONVENTIONS: Final[Mapping[str, str]] = MappingProxyType(
     {
         "pupil_profile_set": "radiosim.circular_stage1_pupil_profiles.v1",
@@ -96,11 +95,11 @@ STAGE1_SCIENTIFIC_CONVENTIONS: Final[Mapping[str, str]] = MappingProxyType(
     }
 )
 
-#: Section 3.3's frozen convergence predicate, evaluated at the resolved width.
+#: The frozen convergence predicate, evaluated at the resolved width.
 _ATOL_FLOOR: Final[float] = 1e-12
 _RTOL_FLOOR: Final[float] = 1e-10
 
-#: Section 3.3's fixed pre-allocation caps for the deterministic transform.
+#: The fixed pre-allocation caps for the deterministic transform.
 _MAX_PANEL_ORDER: Final[int] = 4096
 _MAX_NODES_PER_DIRECTION: Final[int] = 2**24
 _MAX_PHASE_EVALUATIONS: Final[int] = 2**28
@@ -135,7 +134,7 @@ def _pi(real_dtype: np.dtype[Any]) -> Any:
 
 
 def _tolerances(real_dtype: np.dtype[Any]) -> tuple[float, float]:
-    """Return Section 3.3's frozen ``(atol, rtol)`` at the resolved width."""
+    """Return the frozen ``(atol, rtol)`` at the resolved width."""
     eps = float(np.finfo(real_dtype).eps)
     return max(_ATOL_FLOOR, 32.0 * eps), max(_RTOL_FLOOR, 32.0 * eps)
 
@@ -146,7 +145,7 @@ _GAUSS_LEGENDRE_CACHE: dict[tuple[int, str], tuple[np.ndarray, np.ndarray]] = {}
 def _gauss_legendre(order: int, real_dtype: np.dtype[Any]) -> tuple[Any, Any]:
     """Return validated Gauss-Legendre nodes and weights at the target width.
 
-    Section 3.3: nodes and weights are generated above the resolved width,
+    nodes and weights are generated above the resolved width,
     rounded once to the resolved dtype, and rejected unless they are finite,
     symmetric, strictly ordered, positive in weight, and sum to two within
     ``32*eps``.  A wider-than-float64 beam never reuses float64 nodes: the
@@ -230,7 +229,7 @@ def _legendre_pair(
     return current, derivative
 
 
-# --- Section 3.3: the declared real unit-RMS disk Zernike basis ---------------
+# --- the declared real unit-RMS disk Zernike basis ---------------
 
 
 def _radial_coefficients(n: int, order: int) -> tuple[tuple[int, int], ...]:
@@ -265,7 +264,7 @@ def real_unit_rms_zernike(
 ) -> np.ndarray:
     """Evaluate Noll's real unit-RMS disk Zernike ``Z_n^m(rho, phi)``.
 
-    Section 3.3 fixes the basis exactly:
+    The basis is fixed exactly:
 
     .. math::
 
@@ -326,7 +325,7 @@ def zernike_surface_height(
 ) -> np.ndarray:
     """Return the deterministic surface height in metres.
 
-    Section 3.3: each coefficient is signed aperture-equivalent reflector
+    each coefficient is signed aperture-equivalent reflector
     surface-height error in metres -- one half of the reflected optical-path
     difference -- so the map is the plain signed sum of the authored modes.
     Sorting the modes for a stable fingerprint cannot change that sum.
@@ -354,11 +353,11 @@ def surface_height_phase(
 ) -> np.ndarray:
     """Return ``exp(-i * 4 * pi * h / lambda)`` for aperture-equivalent height.
 
-    Section 3.1: ``h`` is one half of the signed reflected optical-path
+    ``h`` is one half of the signed reflected optical-path
     difference, so the signed excess path is exactly ``2*h`` and RadioSim's
     positive-delay convention produces the negative exponent above.  A physical
     normal displacement maps as ``h = delta_n * cos(i)`` at incidence angle
-    ``i``; Stage 1 never invents ``i`` from the beam model, and ``h = delta_n``
+    ``i``; the aperture transform never invents ``i`` from the beam model, and ``h = delta_n``
     only at normal incidence.
     """
     dtype = real_dtype if real_dtype is not None else _default_real_dtype(height_m)
@@ -370,7 +369,7 @@ def surface_height_phase(
     return np.asarray(np.exp(-1j * (kappa * height).astype(dtype)), dtype=complex_dtype)
 
 
-# --- Section 3.2: the support mask -------------------------------------------
+# --- the support mask -------------------------------------------
 
 
 def aperture_transmission_mask(
@@ -381,7 +380,7 @@ def aperture_transmission_mask(
     central_diameter_ratio: float | None,
     support_legs: Any = (),
 ) -> np.ndarray:
-    """Return ``True`` where the ideal pupil transmits (Section 3.2).
+    """Return ``True`` where the ideal pupil transmits.
 
     For aperture coordinates ``u = (north, east)`` in metres, ``R = D/2``,
     ``r = |u|``, normalized blockage diameter ``epsilon``, and leg angle
@@ -435,7 +434,7 @@ def support_leg_half_angle(
     *,
     real_dtype: np.dtype[Any] | None = None,
 ) -> np.ndarray:
-    """Return Section 3.3's ``alpha_j(rho)`` for one leg.
+    """Return the ``alpha_j(rho)`` for one leg.
 
     .. math::
 
@@ -463,7 +462,7 @@ def gauss_legendre_order_seed(
     panel_length: float,
     degree: int,
 ) -> int:
-    """Return Section 3.3's exact per-panel quadrature seed.
+    """Return the exact per-panel quadrature seed.
 
     .. math::
 
@@ -502,7 +501,7 @@ class _RadialPanel:
 
 @dataclass(frozen=True, slots=True)
 class ApertureSpecification:
-    """Everything one antenna's Stage-1 aperture transform needs.
+    """Everything one antenna's aperture transform needs.
 
     Built once per beam handler.  The profile keeps ``p`` its existing
     mixture-weight meaning, so the unmasked, unaberrated transform reproduces
@@ -582,7 +581,7 @@ def _profile(
     rho: Any,
     real_dtype: np.dtype[Any],
 ) -> Any:
-    """Return Section 3.1's radial pupil profile ``A(rho)``.
+    """Return the radial pupil profile ``A(rho)``.
 
     All three profiles satisfy ``int_0^1 A(rho) rho drho = 1/2``, so the
     unmodified ideal-aperture integral is exactly ``N_0 = pi R^2`` analytically
@@ -601,7 +600,7 @@ def _profile(
     return pedestal * np.ones_like(radius) + (one - pedestal) * tapered
 
 
-# --- Section 3.3: boundary-fitted radial topology -----------------------------
+# --- boundary-fitted radial topology -----------------------------
 
 
 def _wrap_two_pi(angle: float) -> float:
@@ -628,7 +627,7 @@ def _bisect_to_representable(
 ) -> float | None:
     """Isolate one sign change down to adjacent representable target values.
 
-    Section 3.3: when a root is not exactly representable the bisection
+    when a root is not exactly representable the bisection
     continues to adjacent bracketing values and the canonical breakpoint is
     always the *upper* one, so a left-closed/right-open panel boundary puts the
     rounded root in the post-root panel.
@@ -732,15 +731,13 @@ def _topology_breakpoints(
         largest = max(item[0] for item in entries)
         if largest - smallest > 8.0 * eps * max(1.0, abs(canonical)):
             raise BeamSamplingDerivationError(
-                "two unequal Stage-1 aperture topology boundaries resolve to the "
+                "two unequal aperture topology boundaries resolve to the "
                 f"same canonical breakpoint {canonical!r}; the geometry is not "
                 "representable at the resolved width."
             )
     boundaries = sorted({lower, *resolved, 1.0})
     if not all(math.isfinite(value) for value in boundaries):
-        raise BeamSamplingDerivationError(
-            "a Stage-1 aperture panel boundary is not finite"
-        )
+        raise BeamSamplingDerivationError("an aperture panel boundary is not finite")
     return tuple(boundaries)
 
 
@@ -758,7 +755,7 @@ def _radial_panels(
         panels.append(_RadialPanel(lower, upper, anchor))
     if not panels:
         raise BeamSamplingDerivationError(
-            "the resolved Stage-1 aperture has no positive-measure radial panel"
+            "the resolved aperture has no positive-measure radial panel"
         )
     return tuple(panels)
 
@@ -808,7 +805,7 @@ def _transmitting_intervals(
     return tuple(item for item in intervals if item[1] > item[0])
 
 
-# --- Section 3.3: the one production transform --------------------------------
+# --- the one production transform --------------------------------
 
 
 @dataclass(frozen=True, slots=True)
@@ -826,7 +823,7 @@ def _bandwidths(
     wavevectors: np.ndarray,
     wavelength_m: float,
 ) -> _Bandwidths:
-    """Return Section 3.3's phase-bandwidth bounds for one direction batch."""
+    """Return the phase-bandwidth bounds for one direction batch."""
     kappa = 4.0 * math.pi / wavelength_m
     surface_radial = 0.0
     surface_angular = 0.0
@@ -862,7 +859,7 @@ def _panel_radial_seed(
 def _check_panel_order(order: int) -> int:
     if order > _MAX_PANEL_ORDER:
         raise BeamSamplingDerivationError(
-            f"Stage-1 aperture quadrature requires per-panel order {order}, above "
+            f"Aperture quadrature requires per-panel order {order}, above "
             f"the fixed cap {_MAX_PANEL_ORDER}."
         )
     return order
@@ -943,12 +940,12 @@ def _evaluate_once(
             budget["phases"] += int(phi.size) * count
             if node_total > _MAX_NODES_PER_DIRECTION:
                 raise BeamSamplingDerivationError(
-                    "Stage-1 aperture quadrature exceeded the fixed "
+                    "Aperture quadrature exceeded the fixed "
                     f"{_MAX_NODES_PER_DIRECTION} node-per-direction cap."
                 )
             if budget["phases"] > _MAX_PHASE_EVALUATIONS:
                 raise BeamSamplingDerivationError(
-                    "Stage-1 aperture quadrature exceeded the fixed "
+                    "Aperture quadrature exceeded the fixed "
                     f"{_MAX_PHASE_EVALUATIONS} direction-node phase cap."
                 )
             radius_node = radii[index]
@@ -983,7 +980,7 @@ def _evaluate_once(
 
 @dataclass(frozen=True, slots=True)
 class _ApertureSolveResult:
-    """The accepted transform plus the Section 3.4.2 fields it must report."""
+    """The accepted transform plus the fields it must report."""
 
     values: np.ndarray
     radial_factor: int
@@ -1017,9 +1014,9 @@ def solve_aperture_transform(
     complex_dtype: np.dtype[Any],
     budget: dict[str, int] | None = None,
 ) -> _ApertureSolveResult:
-    """Solve the one normalized Stage-1 aperture transform and report on it.
+    """Solve the one normalized aperture transform and report on it.
 
-    Section 3.3 fixes the whole numerical method: boundary-fitted polar
+    The numerical method is fixed: boundary-fitted polar
     Gauss-Legendre panels, phase-bandwidth seeds, angular convergence at fixed
     radial order followed by radial convergence of the two angularly converged
     arrays, two consecutive successful comparisons per dimension under
@@ -1038,7 +1035,7 @@ def solve_aperture_transform(
 
     Returns:
         The accepted values together with the orders, refinement counts, and
-        residuals Section 3.4.2 retains separately.
+        residuals retained separately.
     """
     directions = np.asarray(wavevectors, dtype=real_dtype)
     if directions.ndim != 2 or directions.shape[1] != 2:
@@ -1066,7 +1063,7 @@ def solve_aperture_transform(
         _transmitting_intervals(spec, 0.5 * (panel.lower + panel.upper))
         for panel in panels
     ):
-        # Section 3.3: an entirely blocked transmitting pupil is exactly zero,
+        # an entirely blocked transmitting pupil is exactly zero,
         # with positive-zero components and no refinement residual.
         return _ApertureSolveResult(
             values=np.zeros(directions.shape[0], dtype=complex_dtype),
@@ -1126,7 +1123,7 @@ def solve_aperture_transform(
             if successes >= 2:
                 return previous, angular_factor, deltas[-2], deltas[-1]
         raise BeamSamplingDerivationError(
-            "Stage-1 aperture angular quadrature did not reach two consecutive "
+            "Aperture angular quadrature did not reach two consecutive "
             "successful comparisons within the permitted doublings."
         )
 
@@ -1155,7 +1152,7 @@ def solve_aperture_transform(
             break
     else:
         raise BeamSamplingDerivationError(
-            "Stage-1 aperture radial quadrature did not reach two consecutive "
+            "Aperture radial quadrature did not reach two consecutive "
             "successful comparisons within the permitted doublings."
         )
     return _ApertureSolveResult(
@@ -1164,7 +1161,7 @@ def solve_aperture_transform(
         angular_factor=angular_factor,
         refinement_count=refinements,
         max_node_count=counters["nodes"],
-        # Section 3.4.2: the licensing deltas are maximized across both
+        # The convergence deltas are maximized across both
         # dimensions, not merely the final radial pair.
         penultimate_max_abs_delta=max(angular_penultimate, radial_deltas[-2]),
         final_max_abs_delta=max(angular_final, radial_deltas[-1]),
@@ -1193,7 +1190,7 @@ def evaluate_aperture_transform(
 
 
 def aperture_batch_size(direction_count: int) -> int:
-    """Return Section 3.3's internal direction batch ``B <= min(S, 256)``."""
+    """Return the internal direction batch ``B <= min(S, 256)``."""
     limit = min(direction_count, _MAX_BATCH)
     batch = 1
     while batch * 2 <= limit:
@@ -1212,7 +1209,7 @@ def evaluate_aperture_response(
 ) -> np.ndarray:
     """Return the scalar voltage response for one beam-frame direction batch.
 
-    Section 3.3: for an outer resolved beam-frame direction,
+    for an outer resolved beam-frame direction,
     ``q_N = (2 pi / lambda) cos(alt) cos(az)`` and
     ``q_E = (2 pi / lambda) cos(alt) sin(az)``.  The existing pointing transform
     and true-horizon gate stay exactly where they are in the canonical beam
@@ -1248,9 +1245,9 @@ def evaluate_aperture_response(
     return np.concatenate(pieces)
 
 
-# --- Section 3.4: Ruze coherent loss and scattered-power diagnostic ------------
+# --- Ruze coherent loss and scattered-power diagnostic ------------
 
-#: Section 3.4.1's fixed Ruze resource caps.
+#: The fixed Ruze resource caps.
 _RUZE_MAX_POISSON_TERMS: Final[int] = 256
 _RUZE_MAX_SOLVE_NODES: Final[int] = 2**18
 _RUZE_MAX_PRESENTATIONS: Final[int] = 2**20
@@ -1258,7 +1255,7 @@ _RUZE_MAX_PHASE_PRODUCTS: Final[int] = 2**34
 _RUZE_MAX_WORKSPACE_BYTES: Final[int] = 8 * 2**30
 
 RUZE_UNOBSTRUCTED_MESSAGE: Final[str] = (
-    "Stage-1 Ruze power diagnostics v1 require an unobstructed pupil; the "
+    "Ruze power diagnostics v1 require an unobstructed pupil; the "
     "resolved aperture physics declares a blockage."
 )
 RUZE_EMPTY_DIRECTION_MESSAGE: Final[str] = (
@@ -1317,7 +1314,7 @@ def _poisson_terms(mu: float) -> list[float]:
 
 
 def _resolve_poisson_support(mu: float, tau: float) -> _PoissonSupport:
-    """Choose the fewest retained Poisson terms for Section 3.4.1's budget.
+    """Choose the fewest retained Poisson terms for the budget.
 
     Ties break toward the smaller first order.  The retained weights are never
     renormalized, and the total scattered mass is ``-expm1(-mu)`` rather than a
@@ -1355,7 +1352,7 @@ def _resolve_poisson_support(mu: float, tau: float) -> _PoissonSupport:
                     tuple(terms[m - 1] for m in range(first, last + 1)),
                 )
     raise BeamSamplingDerivationError(
-        "Stage-1 Ruze power diagnostic requires more than "
+        "Ruze power diagnostic requires more than "
         f"{_RUZE_MAX_POISSON_TERMS} retained Poisson terms for mu={mu!r}."
     )
 
@@ -1373,7 +1370,7 @@ def _separation_panels(
     diameter_m: float,
     separation_cut_m: float,
 ) -> tuple[_SeparationPanel, ...]:
-    """Return Section 3.4.1's separation radial panels.
+    """Return the separation radial panels.
 
     When the cut reaches the pupil diameter, ``C`` reaches its outer zero like
     ``(D - delta)**1.5``, so the outer panel is presented through
@@ -1399,7 +1396,7 @@ def _separation_angular_order(
 ) -> int:
     """Return the equispaced trapezoid order for one separation radius.
 
-    The rule is the smallest power of two not below Section 3.4.1's bound.  A
+    The rule is the smallest power of two not below the bound.  A
     periodic analytic integrand makes the trapezoid exponentially convergent,
     and the direction factor's aliasing error is exactly
     ``2 * sum_j |J_{jN}(q delta)|``, superexponentially small once
@@ -1449,7 +1446,7 @@ def _paired_pupil_nodes(
 ) -> _PairedNodes | None:
     """Build the paired transmitting region's nodes at one separation radius.
 
-    Section 3.4.1 fixes the region exactly: in the unshifted pupil's polar
+    The region is fixed exactly: in the unshifted pupil's polar
     coordinates the paired set is
     ``rho in [max(0, delta/R - 1), 1]`` with ``|phi - psi| <= Phi(rho)``, where
     ``Phi = arccos((R^2 rho^2 + delta^2 - R^2) / (2 R rho delta))``.  There is
@@ -1533,7 +1530,7 @@ def _paired_pupil_nodes(
         return None
     if total_nodes > _RUZE_MAX_SOLVE_NODES:
         raise BeamSamplingDerivationError(
-            f"Stage-1 Ruze paired-pupil solve requires {total_nodes} aperture "
+            f"Ruze paired-pupil solve requires {total_nodes} aperture "
             f"nodes, above the fixed cap {_RUZE_MAX_SOLVE_NODES}."
         )
     weight = np.concatenate(weights)
@@ -1584,7 +1581,7 @@ def _surface_components(
     parts whose coefficients depend only on the node, so the polynomial work is
     done once per separation radius and is reused for every angular node.  The
     expansion is exact, not an approximation: it is the angle-addition identity
-    applied to Section 3.3's real basis.
+    applied to the real basis.
     """
     constant = np.zeros(np.asarray(rho).shape, dtype=real_dtype)
     components: list[tuple[int, Any, Any]] = []
@@ -1664,12 +1661,12 @@ def _autocorrelation(
     counters["nodes"] = max(counters.get("nodes", 0), nodes.node_count)
     if counters["presentations"] > _RUZE_MAX_PRESENTATIONS:
         raise BeamSamplingDerivationError(
-            "Stage-1 Ruze power diagnostic exceeded the fixed "
+            "Ruze power diagnostic exceeded the fixed "
             f"{_RUZE_MAX_PRESENTATIONS} separation-node presentation cap."
         )
     if counters["phases"] > _RUZE_MAX_PHASE_PRODUCTS:
         raise BeamSamplingDerivationError(
-            "Stage-1 Ruze power diagnostic exceeded the fixed "
+            "Ruze power diagnostic exceeded the fixed "
             f"{_RUZE_MAX_PHASE_PRODUCTS} phase-product cap."
         )
 
@@ -1689,7 +1686,7 @@ def _autocorrelation(
     )
     if spec.max_azimuthal_order == 0:
         # An axisymmetric surface makes C independent of psi, so one evaluation
-        # is the whole answer.  Section 3.4.2's counts are definitional, so the
+        # is the whole answer.  The counts are definitional, so the
         # presentations above are still charged in full.
         difference = constant - shifted_constant
         value = complex_dtype.type(
@@ -1793,7 +1790,7 @@ def _nested_psi_keys(order: int) -> list[tuple[int, int]]:
     an order-``N`` node exactly.  Reducing ``j/N`` to lowest terms makes that
     identity exact in the cache key rather than dependent on float rounding, so
     a doubled angular level re-uses every separation node already evaluated and
-    Section 3.4.2's count increments only for the nodes it actually adds.
+    the count increments only for the nodes it actually adds.
     """
     keys: list[tuple[int, int]] = []
     for index in range(order):
@@ -1949,7 +1946,7 @@ def _aperture_topology_manifest(
     angular_factor: int,
     real_dtype: np.dtype[Any],
 ) -> tuple[bytes, int, int]:
-    """Build Section 3.4.2's base coherent aperture-topology byte stream."""
+    """Build the base coherent aperture-topology byte stream."""
     stream = bytearray(b"radiosim.aperture_topology.v1\x00")
     stream += _encode_bytes(real_dtype.name.encode("ascii"))
     if spec.epsilon is None:
@@ -2004,7 +2001,7 @@ def _separation_topology_manifest(
     boundaries: list[tuple[float, tuple[str, ...]]],
     real_dtype: np.dtype[Any],
 ) -> bytes:
-    """Build Section 3.4.2's separation-partition byte stream."""
+    """Build the separation-partition byte stream."""
     stream = bytearray(b"radiosim.ruze_separation_partition.v1\x00")
     stream += _encode_bytes(real_dtype.name.encode("ascii"))
     if grid is None:
@@ -2032,7 +2029,7 @@ def _separation_topology_manifest(
 
 @dataclass(frozen=True, slots=True)
 class RuzePowerConvergence:
-    """Section 3.4.2's frozen convergence record, in its declared field order.
+    """The frozen convergence record, in its declared field order.
 
     Every retained residual is separate: the Poisson tail, the separation
     truncation bound, the two successive separation residuals, the paired-pupil
@@ -2087,7 +2084,7 @@ class RuzePowerConvergence:
 
 @dataclass(frozen=True, slots=True)
 class RuzePowerDiagnostic:
-    """Section 3.4.2's frozen public ensemble-power record.
+    """The frozen public ensemble-power record.
 
     It reports coherent-main power, total ensemble power, and their
     non-negative scattered difference at every requested direction.  It is not a
@@ -2114,16 +2111,16 @@ class RuzePowerDiagnostic:
 
 
 def _reject_mutation(self: Any, name: str, value: Any = None) -> None:
-    """Refuse every assignment on a frozen Stage-1 record.
+    """Refuse every assignment on a frozen record.
 
     ``@dataclass(frozen=True, slots=True)`` only raises ``FrozenInstanceError``
     for a *declared field*; an unknown name falls through to a stale
     ``super()`` binding left behind when the slots decorator recreated the
-    class.  Section 3.4.2 says the records are frozen, so every name is
+    class.  The records are frozen, so every name is
     refused, and refused with the same typed error.
     """
     raise dataclasses.FrozenInstanceError(
-        f"cannot assign to {name!r}: this Stage-1 record is frozen"
+        f"cannot assign to {name!r}: this record is frozen"
     )
 
 
@@ -2153,7 +2150,7 @@ def _paired_pupil_converged_orders(
 ) -> tuple[int, int, float, float]:
     """Converge the paired-pupil orders once against the seed partition.
 
-    Section 3.4.1: the accepted order is then held while the separation
+    The accepted order is then held while the separation
     partition itself is refined, and the two residual sequences are retained
     separately.  The complete array compared here is ``C`` over every separation
     node of this partition -- never a scalar and never the weighted sum.
@@ -2201,7 +2198,7 @@ def _paired_pupil_converged_orders(
             if successes >= 2:
                 return previous, angular_factor, deltas[-2], deltas[-1]
         raise BeamSamplingDerivationError(
-            "Stage-1 Ruze paired-pupil angular quadrature did not reach two "
+            "Ruze paired-pupil angular quadrature did not reach two "
             "consecutive successful comparisons within the permitted doublings."
         )
 
@@ -2228,7 +2225,7 @@ def _paired_pupil_converged_orders(
                 max(final, radial_deltas[-1]),
             )
     raise BeamSamplingDerivationError(
-        "Stage-1 Ruze paired-pupil radial quadrature did not reach two "
+        "Ruze paired-pupil radial quadrature did not reach two "
         "consecutive successful comparisons within the permitted doublings."
     )
 
@@ -2246,7 +2243,7 @@ def evaluate_ruze_power_diagnostic(
     real_dtype: np.dtype[Any],
     complex_dtype: np.dtype[Any],
 ) -> RuzePowerDiagnostic:
-    """Evaluate Section 3.4's ensemble-power diagnostic in the separation domain.
+    """Evaluate the ensemble-power diagnostic in the separation domain.
 
     The production method is ``poisson_paired_pupil_separation_v1``: the
     positive Poisson mixture is evaluated as
@@ -2267,7 +2264,7 @@ def evaluate_ruze_power_diagnostic(
     axisymmetric, so ``C(delta, psi)`` does not depend on ``psi`` and one
     evaluation per separation radius answers the whole angular trapezoid.  A
     mode with ``m != 0`` removes that identity and the work grows by the angular
-    order.  Section 3.4.2's counts are *definitional* rather than a record of
+    order.  The counts are *definitional* rather than a record of
     cache hits, so the caps are charged in full either way, and a sufficiently
     aberrated asymmetric surface reaches the ``2**34`` phase-product cap and
     fails closed with :class:`BeamSamplingDerivationError` rather than returning
@@ -2309,7 +2306,7 @@ def evaluate_ruze_power_diagnostic(
     )
     if counters["nodes"] > _RUZE_MAX_SOLVE_NODES:
         raise BeamSamplingDerivationError(
-            f"Stage-1 Ruze base coherent solve used {counters['nodes']} aperture "
+            f"Ruze base coherent solve used {counters['nodes']} aperture "
             f"nodes, above the fixed cap {_RUZE_MAX_SOLVE_NODES}."
         )
     e_det = np.asarray(base.values, dtype=np.complex128)
@@ -2463,7 +2460,7 @@ def evaluate_ruze_power_diagnostic(
                 if successes >= 2:
                     return previous, imaginary, level, collected, deltas[-2], deltas[-1]
             raise BeamSamplingDerivationError(
-                "Stage-1 Ruze separation angular quadrature did not reach two "
+                "Ruze separation angular quadrature did not reach two "
                 "consecutive successful comparisons within the permitted doublings."
             )
 
@@ -2490,7 +2487,7 @@ def evaluate_ruze_power_diagnostic(
                 break
         else:
             raise BeamSamplingDerivationError(
-                "Stage-1 Ruze separation radial quadrature did not reach two "
+                "Ruze separation radial quadrature did not reach two "
                 "consecutive successful comparisons within the permitted doublings."
             )
         separation_penultimate = max(sep_pen, radial_deltas[-2])
@@ -2502,13 +2499,13 @@ def evaluate_ruze_power_diagnostic(
 
     if not np.all(np.isfinite(scattered)) or bool(np.any(scattered < 0.0)):
         raise BeamSamplingDerivationError(
-            "Stage-1 Ruze scattered power is negative or non-finite; there is no "
+            "Ruze scattered power is negative or non-finite; there is no "
             "clipping, so this is an internal numerical failure."
         )
     limit = atol + rtol * (float(np.max(np.abs(scattered))) if scattered.size else 0.0)
     if imaginary_residual > limit:
         raise BeamSamplingDerivationError(
-            "Stage-1 Ruze assembled separation integral carried an imaginary "
+            "Ruze assembled separation integral carried an imaginary "
             f"residual {imaginary_residual!r} above {limit!r}."
         )
     if support.term_count == 0:
@@ -2527,12 +2524,12 @@ def evaluate_ruze_power_diagnostic(
     tolerance = atol + rtol
     if maximum_abs > 1.0 + tolerance:
         raise BeamSamplingDerivationError(
-            f"Stage-1 Ruze deterministic amplitude {maximum_abs!r} exceeds one."
+            f"Ruze deterministic amplitude {maximum_abs!r} exceeds one."
         )
     maximum_total = float(np.max(total_out)) if total_out.size else 0.0
     if maximum_total > 1.0 + tolerance:
         raise BeamSamplingDerivationError(
-            f"Stage-1 Ruze total ensemble power {maximum_total!r} exceeds one."
+            f"Ruze total ensemble power {maximum_total!r} exceeds one."
         )
 
     real_bytes = max(8, real_array.itemsize)
@@ -2555,7 +2552,7 @@ def evaluate_ruze_power_diagnostic(
     )
     if estimated > _RUZE_MAX_WORKSPACE_BYTES:
         raise BeamSamplingDerivationError(
-            f"Stage-1 Ruze workspace estimate {estimated} exceeds the fixed cap "
+            f"Ruze workspace estimate {estimated} exceeds the fixed cap "
             f"{_RUZE_MAX_WORKSPACE_BYTES}."
         )
 

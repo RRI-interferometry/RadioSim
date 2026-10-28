@@ -3,9 +3,9 @@
 These models own the *receiving receptor* vocabulary — ``basis``, ``feed``, and
 ``feed_rotation``.  Aperture *illumination* is a disjoint concept owned by the
 beam subsystem under ``beams.model.illumination`` and must never be configured
-here (``Tier5ReceptorFeedPlan.md`` Section 15).
+here.
 
-Antenna tagging reuses the Tier 2 :data:`AntennaReference` discriminated union
+Antenna tagging reuses the :data:`AntennaReference` discriminated union
 rather than redefining antenna identity.
 """
 
@@ -37,7 +37,7 @@ def _reference_identity(reference: AntennaReference) -> tuple[str, int | str]:
         return ("number", reference.number)
     if type(reference) is AntennaNameReference:
         return ("name", reference.name)
-    raise ValueError("antenna must be an exact Tier 2 AntennaReference")
+    raise ValueError("antenna must be an exact AntennaReference")
 
 
 class ReceptorDefinitionConfig(StrictFrozenModel):
@@ -65,7 +65,7 @@ class ReceptorOverrideConfig(StrictFrozenModel):
     Parameters
     ----------
     antenna
-        Exactly one tagged Tier 2 antenna reference.
+        Exactly one tagged antenna reference.
     basis
         Optional replacement basis; ``None`` keeps the default.
     feed_rotation_deg
@@ -78,7 +78,7 @@ class ReceptorOverrideConfig(StrictFrozenModel):
 
 
 class ReceptorsConfig(StrictFrozenModel):
-    """Frozen Tier 5 receptor input before any instrument resolution.
+    """Frozen receptor input before any instrument resolution.
 
     Parameters
     ----------

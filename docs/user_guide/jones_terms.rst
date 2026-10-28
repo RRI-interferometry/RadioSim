@@ -101,7 +101,7 @@ chain at all. A configuration with no ``jones:`` section therefore selects the
 empty optional-term inventory. The always-present beam, receptor, reporting
 basis, and geometric factors remain active. Two otherwise identical runs on
 the same current source produce the same values and ``scientific_sha256``;
-SCI-006 deliberately changed polarized linear results relative to releases
+The east-X receptor binding deliberately changed polarized linear results relative to releases
 whose zero-rotation linear receptor was the identity.
 
 Two rules follow from that, and both are enforced:
@@ -778,10 +778,8 @@ unchanged.
 
 ``PrecisionConfig.ultra()`` increases supported numerical precision; it does
 not add tangent-basis transport and therefore does not remove this limitation.
-``SCI-007`` remains open until the versioned optional artifact and independent
-acceptance are complete. The convention, fixture, sign derivation, and closure
-gates are recorded in the :doc:`SCI-007 frame-accuracy design record
-</development/sci007_frame_accuracy_bound>`.
+The limitation remains until a versioned optional artifact with independent
+acceptance exists.
 
 T — troposphere: delay and opacity
 ----------------------------------
@@ -1328,22 +1326,13 @@ Every declared capability flag (``is_diagonal``, ``is_scalar``, ``is_unitary``)
 is verified numerically over a parameter sweep, with a negative case proving the
 flag is not vacuous.
 
-**A comparison against another simulator, recorded and never gating.** The
-forward model as a whole is compared against ``pyuvsim 1.4.0`` in an optional
-``crossval`` pixi environment that no continuous-integration job builds:
+**An optional comparison against another simulator.** A comparison of the
+forward model against ``pyuvsim 1.4.0`` is available in an optional ``crossval``
+pixi environment that no continuous-integration job builds. It never gates, and
+no agreement with ``pyuvsim`` is claimed here:
 
 .. code-block:: bash
 
    pixi install --locked -e crossval
    pixi run --environment crossval -- \
        python -m pytest tests/crossvalidation/ -m crossval
-
-On one shared sky file and one shared unit-response beam file, an unpolarized
-point-source cube agrees to ``2.8e-14`` relative — double-precision round-off —
-once the two codes' fringe-sign convention is reconciled, and a full-Stokes
-cube on an ``alt-az`` array with ``jones.P`` agrees in total intensity and
-circular polarization to ``2e-10`` and ``4e-11`` relative. The measured record,
-the convention mappings it rests on, and the two questions it opened rather than
-closed live in ``output/crossvalidation/``. Nothing here licenses the
-unqualified sentence "validated against pyuvsim": a validation claim names the
-quantity and the tolerance or it is not a claim.

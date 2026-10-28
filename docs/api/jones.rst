@@ -10,8 +10,7 @@ concrete terms, and three non-class exports —
 :func:`~radiosim.core.jones.evaluate.evaluate_antenna_jones` and
 :func:`~radiosim.core.jones.geometric.geometric_phase`.
 
-Every exported term declares ``term_status``, and since Tier 7 of the
-remediation programme every one of them reads ``"implemented"``: the term's
+Every exported term declares ``term_status``, and every one of them reads ``"implemented"``: the term's
 physics exists, the solver evaluates it, and it is covered by analytic
 invariant tests, a backend-parity case, and an effect-changes-visibility case.
 There is no ``"planned"`` term left. Both evaluation contracts —

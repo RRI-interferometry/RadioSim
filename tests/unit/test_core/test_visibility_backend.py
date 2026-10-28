@@ -102,7 +102,7 @@ def _get_optional_backend(name: str):
 class _StrictOutputBackend(NumPyBackend):
     """Reject implicit complex-width changes at the output assembly boundary.
 
-    Tier 6D moved that boundary from ``set_at`` to ``stack``: the solvers cast
+    That boundary is ``stack`` rather than ``set_at``: the solvers cast
     every ``(2, 2)`` matrix to the declared output complex dtype before it joins
     a block, so every array entering an assembly must already carry that dtype,
     and the assembled block must carry it out unchanged.
@@ -456,7 +456,7 @@ def test_healpix_visibility_numba_matches_numpy(tmp_path, polarized: bool):
 
 
 def test_polarized_healpix_visibility_jax_matches_numpy(tmp_path) -> None:
-    """SCI-006: the corrected full-matrix HEALPix path is backend-independent."""
+    """The full-matrix HEALPix path is backend-independent."""
     sky_model = _healpix_model(polarized=True)
     numpy_backend = _get_optional_backend("numpy")
     jax_backend = _get_optional_backend("jax")
@@ -544,7 +544,7 @@ def test_point_and_healpix_paths_preserve_heterogeneous_instrument_values(
 def test_point_beam_rejects_a_batch_it_was_not_resolved_for(tmp_path):
     """The E adapter's step invariants under the direction-batched contract.
 
-    Tier 7B replaced the old ``antenna_number`` cross-check with a stronger
+    There is no ``antenna_number`` cross-check, because of a stronger
     guarantee: the shared evaluator keys everything by instrument *row*, so a
     row/number mix-up is no longer expressible.  What remains checkable, and is
     checked here, is that the adapter is evaluated for the ``(directions,

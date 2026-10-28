@@ -1,11 +1,9 @@
 """The shared repository-scan lister, and the pollution it exists to stop.
 
-``Tier8ReleasePlan.md`` Section 12 extracted one git-scoped file lister into
-:mod:`tests.support.repo_scan` and converted every repository scan in the suite
-onto it.  This module proves the two halves of that contract:
+Every repository scan in the suite lists files through the one git-scoped
+lister in :mod:`tests.support.repo_scan`.  This module proves the two halves of that contract:
 
-*   **Gitignored files are invisible.**  The exact scenario ``Fix.md``
-    Section 17 item 15 records -- a notebook checkpoint under ``src/`` carrying
+*   **Gitignored files are invisible.**  The scenario -- a notebook checkpoint under ``src/`` carrying
     a removed Jones class name and a stub marker -- is materialised here, and
     the two acceptance scans that a filesystem walk would have turned red are
     run against it and asserted green.
@@ -45,8 +43,7 @@ from tests.support.repo_scan import (
 #: Where the notebook-checkpoint pollution is materialised.  ``.ipynb_checkpoints``
 #: is a directory pattern in ``.gitignore``, which is why the guard below asks
 #: ``git check-ignore`` about the directory *after* creating it: a directory-only
-#: pattern cannot match a path that does not exist (the hermeticity lesson of the
-#: Tier 8C rejection).
+#: pattern cannot match a path that does not exist (hermeticity).
 CHECKPOINT_DIRECTORY = PACKAGE_ROOT / ".ipynb_checkpoints"
 
 #: A removed Jones class name and a stub marker, both assembled from fragments
@@ -140,9 +137,9 @@ def notebook_checkpoint_pollution(request: pytest.FixtureRequest) -> Iterator[Pa
 def test_a_gitignored_checkpoint_under_src_breaks_no_repository_scan(
     notebook_checkpoint_pollution: Path,
 ) -> None:
-    """``Fix.md`` Section 17 item 15's demonstration, now a passing assertion.
+    """A gitignored notebook checkpoint must not fail the repository scans.
 
-    Before Tier 8D the two scans exercised here listed ``src/radiosim`` with
+    Previously the two scans exercised here listed ``src/radiosim`` with
     :meth:`pathlib.Path.rglob`, so a gitignored
     ``src/radiosim/.ipynb_checkpoints/*-checkpoint.py`` holding a removed class
     name or a stub marker failed them -- on one contributor's machine, for a
@@ -240,7 +237,7 @@ def test_a_directory_that_is_not_a_work_tree_is_a_typed_error(
 def test_a_missing_git_is_a_typed_error_and_never_an_rglob_fallback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The whole point of Section 12: no silent fallback to a filesystem walk."""
+    """The whole point: no silent fallback to a filesystem walk."""
 
     def no_git(*args: object, **kwargs: object) -> None:
         raise FileNotFoundError("git")

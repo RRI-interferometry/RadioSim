@@ -2,8 +2,8 @@
 physically-disjoint combinations suitable for visibility simulation.
 
 The flagship recipe is :func:`realistic_foreground_sky`, which builds the
-canonical three-layer low-frequency foreground described in the RadioSim
-realistic-foreground research summary §8 (Jelić 2008 / SKA-Low 2025 style):
+canonical three-layer low-frequency foreground (Jelić 2008 / SKA-Low 2025
+style):
 
 - a source-subtracted diffuse template (of the registered diffuse models only
   Haslam declares its source subtraction; any other template needs an explicit
@@ -295,8 +295,7 @@ def _check_threshold_chain(
     # through an import of its own: ``_load_diffuse`` resolves a diffuse model
     # (``pygdsm_data``) and ``_load_bright_catalog`` resolves a bright catalog
     # (``vizier``).  Both tokens are the ones those catalog entries declare in
-    # ``registry/catalogs.py``; ``SKY-002`` was the pre-flight reporting no
-    # required service at all for a run that makes both calls.
+    # ``registry/catalogs.py``.
     network_services=("pygdsm_data", "vizier"),
     config_fields=[
         "diffuse",

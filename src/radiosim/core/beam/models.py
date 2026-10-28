@@ -1,4 +1,4 @@
-"""Immutable source-resolved beam definitions and mode inputs for Tier 3B."""
+"""Immutable source-resolved beam definitions and mode inputs."""
 
 from __future__ import annotations
 
@@ -480,8 +480,8 @@ class ResolvedFITSBeamDefinition(_ResolvedValue):
     def __post_init__(self) -> None:
         _require_literal(self.kind, "fits", "kind")
         _require_absolute_path(self.path, "path")
-        # SCI-005 Stage 3 (Section 5.1.1): the second literal selects the
-        # full-efield accepted subset of the same file, and nothing else.
+        # The second literal selects the
+        # full-efield subset of the same file, and nothing else.
         if type(self.normalization) is not str or self.normalization not in {
             "peak",
             "uvbeam_peak_common_v1",
@@ -518,7 +518,7 @@ class ResolvedFITSBeamDefinition(_ResolvedValue):
 
 @dataclass(frozen=True, slots=True)
 class ResolvedPointingOffset(_ResolvedValue):
-    """One antenna's deterministic mount mispointing (Tier 7I, Section 19.2).
+    """One antenna's deterministic mount mispointing.
 
     The offset is a fixed rotation of the antenna's beam frame relative to the
     topocentric horizontal frame, composed as the two encoder errors of an
@@ -551,8 +551,7 @@ class ResolvedPointingOffset(_ResolvedValue):
 class ResolvedRuzePowerDiagnostic(_ResolvedValue):
     """One antenna's resolved ``error_beam_diagnostic`` declaration.
 
-    ``docs/development/sci005_beam_physics_plan.md`` Section 3.4: the literal
-    ``gaussian_covariance_power`` declares a real, zero-mean, jointly Gaussian,
+    The literal ``gaussian_covariance_power`` declares a real, zero-mean, jointly Gaussian,
     second-order stationary aperture-equivalent surface-error field whose
     covariance is ``sigma_h^2 exp[-(|Delta|/L)^2]``, so ``correlation_length_m``
     is that field's one-over-e correlation length.  The declaration selects an
@@ -582,7 +581,7 @@ class ResolvedSurfaceError(_ResolvedValue):
     power. A zero RMS resolves to ``None`` for the same reason a zero pointing
     offset does.
 
-    ``error_beam_diagnostic`` is the optional SCI-005 Stage-1 nested
+    ``error_beam_diagnostic`` is the optional nested
     ensemble-power declaration.  It leaves the coherent voltage meaning of
     ``rms_surface_error_m`` exactly as accepted.
     """
@@ -725,7 +724,7 @@ class ResolvedBeamSurfaceError(_ResolvedValue):
         object.__setattr__(self, "per_antenna", per_antenna)
 
 
-#: Section 4.1's five accepted mount literals, with ``None`` already resolved to
+#: The five accepted mount literals, with ``None`` already resolved to
 #: ``fixed`` by beam-assignment resolution.
 SquintMountType = Literal[
     "alt-az",
@@ -735,7 +734,7 @@ SquintMountType = Literal[
     "alt-az+nasmyth-r",
 ]
 
-#: Section 4.1's four accepted native feed labels.
+#: The four accepted native feed labels.
 NativeFeedLabel = Literal["x", "y", "r", "l"]
 
 _SQUINT_MOUNT_TYPES: tuple[str, ...] = (
@@ -785,8 +784,7 @@ def _require_squint_fields(record: Any) -> None:
 class ResolvedSquintRecord(_ResolvedValue):
     """One authored ``beams.squint`` record, resolved but not yet assigned.
 
-    ``docs/development/sci005_beam_physics_plan.md`` Section 4.1: the nominal
-    pointing is the midpoint of the two native feeds, ``delta_ref`` is the
+    The nominal pointing is the midpoint of the two native feeds, ``delta_ref`` is the
     displacement of *one* hand, and the mechanical position angle is the
     physical off-axis feed direction in the antenna beam frame, measured North
     through East.  The mount literal is not here because it belongs to the
@@ -807,7 +805,7 @@ class ResolvedSquintRecord(_ResolvedValue):
 class ResolvedAntennaSquint(_ResolvedValue):
     """One authored per-antenna squint override.
 
-    Section 4.1.1 grants no suppression form in v1, so ``squint`` is always a
+    There is no suppression form, so ``squint`` is always a
     real record: an antenna that must not squint is simply not named.
     """
 
@@ -871,7 +869,7 @@ class ResolvedBeamSquint(_ResolvedValue):
 
 @dataclass(frozen=True, slots=True)
 class ResolvedSquint(_ResolvedValue):
-    """One antenna's assigned native-feed squint (Section 4.2.1).
+    """One antenna's assigned native-feed squint.
 
     The five authored values plus the antenna's resolved mount literal, which
     fixes the field-rotation factors ``(eta_p, nu_p)`` the feed ray follows:
@@ -899,7 +897,7 @@ def _require_squint_block(value: Any) -> None:
 
 
 ZERNIKE_MAX_RADIAL_ORDER = 32
-"""Section 3.3's v1 radial-order computation bound.
+"""The v1 radial-order computation bound.
 
 It is a bound on what this version evaluates, not a statement that higher
 physical modes do not exist.
@@ -908,7 +906,7 @@ physical modes do not exist.
 
 @dataclass(frozen=True, slots=True)
 class ResolvedSupportLeg(_ResolvedValue):
-    """One resolved support leg (Section 3.2).
+    """One resolved support leg.
 
     ``position_angle_deg`` has already been checked against its canonical
     ``(-180, 180]`` interval, and ``width_m`` is the physical strip width in
@@ -929,7 +927,7 @@ class ResolvedSupportLeg(_ResolvedValue):
 
 @dataclass(frozen=True, slots=True)
 class ResolvedApertureBlockage(_ResolvedValue):
-    """The resolved central shadow and its support legs (Section 3.2)."""
+    """The resolved central shadow and its support legs."""
 
     central_diameter_ratio: float
     support_legs: tuple[ResolvedSupportLeg, ...]
@@ -953,7 +951,7 @@ class ResolvedApertureBlockage(_ResolvedValue):
 
 @dataclass(frozen=True, slots=True)
 class ResolvedZernikeMode(_ResolvedValue):
-    """One resolved real unit-RMS disk Zernike mode (Section 3.3)."""
+    """One resolved real unit-RMS disk Zernike mode."""
 
     n: int
     m: int
@@ -976,7 +974,7 @@ class ResolvedZernikeMode(_ResolvedValue):
 
 @dataclass(frozen=True, slots=True)
 class ResolvedZernikeSurface(_ResolvedValue):
-    """The resolved deterministic surface-height map (Section 3.3).
+    """The resolved deterministic surface-height map.
 
     ``modes`` is sorted by ``(n, m)`` so the fingerprint is stable; sorting a
     sum of orthogonal basis functions does not change the exact mathematical
@@ -1013,7 +1011,7 @@ class ResolvedZernikeSurface(_ResolvedValue):
 
 @dataclass(frozen=True, slots=True)
 class ResolvedAperturePhysics(_ResolvedValue):
-    """The resolved array-wide ``beams.aperture_physics`` block (Section 3.1).
+    """The resolved array-wide ``beams.aperture_physics`` block.
 
     At least one effective child is required: a parent whose children together
     resolve to the identity is rejected rather than accepted and discarded.
@@ -1263,8 +1261,7 @@ def _copy_integer_tuple(value: Any, field_name: str) -> tuple[int, ...]:
 class BeamFileProvenance(_ResolvedValue):
     """Detached immutable provenance for one validated BeamFITS transport.
 
-    ``docs/development/sci005_beam_physics_plan.md`` Section 5.2.1 appends the
-    last seven fields for the Stage-3 full-efield accepted subset.  Every one is
+    The last seven fields are for the full-efield subset.  Every one is
     annotated ``<type> | None = None`` and left ``None`` on the accepted scalar
     ``peak`` path, which is what keeps :func:`_optional_block_fields` omitting
     them from both ``to_snapshot`` and the canonical fingerprint payload: a
@@ -1319,7 +1316,7 @@ class BeamFileProvenance(_ResolvedValue):
             _ = _require_normalized_string(getattr(self, field_name), field_name)
         # ``get_x_orientation_from_feeds`` legitimately returns ``None`` for a
         # rotated linear receptor and for a circular receptor whose static
-        # rotation is neither 0 nor pi/2 (Section 5.1.1 item 7), so the legacy
+        # rotation is neither 0 nor pi/2, so the legacy
         # field is nullable while the scalar path still stores exactly "east".
         if self.x_orientation is not None:
             _ = _require_normalized_string(self.x_orientation, "x_orientation")
@@ -1383,7 +1380,7 @@ class BeamFileProvenance(_ResolvedValue):
             object.__setattr__(self, "stored_grid_peak_by_frequency", peaks)
 
     def _validated_stage3_fields(self) -> tuple[tuple[float, float], ...] | None:
-        """Validate Section 5.2.1's appended full-efield record, all or none."""
+        """Validate the appended full-efield record, all or none."""
         stage3 = (
             "accepted_subset_version",
             "radiosim_normalization",
@@ -1649,10 +1646,9 @@ def _effective_assignment_dimensions(
 def _aperture_physics_payload(aperture: ResolvedAperturePhysics) -> dict[str, Any]:
     """Return the canonical scientific payload for one resolved aperture block.
 
-    Section 3.1 requires the profile-set convention literal to enter the
-    scientific fingerprint whenever a Stage-1 feature is explicit, and Section 2
-    requires convention-version literals to be fingerprinted alongside the
-    resolved physical parameters.  Paths and scheduling choices never appear
+    The profile-set convention literal enters the scientific fingerprint
+    whenever a feature is explicit, and convention-version literals are
+    fingerprinted alongside the resolved physical parameters.  Paths and scheduling choices never appear
     here; only physics and convention versions do.
     """
     payload: dict[str, Any] = {
@@ -1691,8 +1687,8 @@ def _aperture_physics_payload(aperture: ResolvedAperturePhysics) -> dict[str, An
 def _surface_error_payload(surface_error: ResolvedSurfaceError) -> dict[str, Any]:
     """Return the canonical payload for one resolved surface error.
 
-    An antenna with no nested diagnostic reproduces its pre-SCI-005 payload
-    exactly, so configuring the diagnostic -- and only configuring it -- changes
+    An antenna with no nested diagnostic reproduces its payload without the
+    diagnostic exactly, so configuring the diagnostic -- and only configuring it -- changes
     the scientific fingerprint.
     """
     payload: dict[str, Any] = {
@@ -1712,12 +1708,11 @@ def _surface_error_payload(surface_error: ResolvedSurfaceError) -> dict[str, Any
 def _squint_payload(squint: ResolvedSquint) -> dict[str, Any]:
     """Return the canonical scientific payload for one resolved squint record.
 
-    ``docs/development/sci005_beam_physics_plan.md`` Section 4.2.1 freezes the
-    key set: the six resolved field values plus the three convention literals
+    The key set is frozen: the six resolved field values plus the three convention literals
     that fix which displacement, which frame composition, and which
     factorization the numbers mean.  An antenna without squint contributes no
-    key at all, which is what keeps every pre-Stage-2 assignment identity
-    byte-identical.
+    key at all, which is what keeps every assignment identity without
+    squint byte-identical.
     """
     return {
         "convention": squint.convention,
@@ -1755,9 +1750,9 @@ def _assignment_fingerprint(
     dimensions = _effective_assignment_dimensions(definition, antenna_diameter_m)
     if dimensions is not None:
         payload["effective_dimensions"] = dimensions
-    # The two Tier 7I keys are added only when the science is present, so an
-    # assignment with neither reproduces its pre-7I digest exactly.  An inert
-    # value cannot reach here: it resolves to ``None`` (Section 19.2).
+    # The pointing and surface-error keys are added only when the science is
+    # present, so an assignment with neither reproduces its digest exactly.  An inert
+    # value cannot reach here: it resolves to ``None``.
     if pointing is not None:
         payload["pointing"] = {
             "azimuth_offset_rad": pointing.azimuth_offset_rad,
@@ -1765,12 +1760,12 @@ def _assignment_fingerprint(
         }
     if surface_error is not None:
         payload["surface_error"] = _surface_error_payload(surface_error)
-    # Stage-1 aperture physics is array-wide but reaches the response through
+    # Aperture physics is array-wide but reaches the response through
     # every assignment, so it is fingerprinted here beside the mount science and
     # is absent -- byte for byte -- when the block is absent.
     if aperture_physics is not None:
         payload["aperture_physics"] = _aperture_physics_payload(aperture_physics)
-    # Stage-2 squint is per-antenna state like pointing and surface error: it
+    # Squint is per-antenna state like pointing and surface error: it
     # enters the assignment identity only when the antenna actually carries it.
     if squint is not None:
         payload["squint"] = _squint_payload(squint)

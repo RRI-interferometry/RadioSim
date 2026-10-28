@@ -44,13 +44,12 @@ Why ``RM_ion`` is configured and not derived
 --------------------------------------------
 ``RM_ion`` is given directly in rad m^-2, per array or per antenna.  It is
 **not** derived from ``sTEC`` and a geomagnetic field model, because RadioSim
-has no magnetic-field model and ``Tier7JonesSciencePlan.md`` Section 4 forbids
-adding data ingestion for one.  A user who wants a physically derived value
+has no magnetic-field model and does not ingest
+geomagnetic data.  A user who wants a physically derived value
 should compute it with ``RMextract`` (Mevius 2018) and configure the number.
 For the same reason the configured value is used as written rather than scaled
 by the slant factor: it is *the* line-of-sight rotation measure, not a vertical
-one waiting to be mapped, and invariant I8 pins the composition it takes part
-in.
+one waiting to be mapped, and the composition it takes part in is pinned by tests.
 
 Why ``F`` is the transpose of the receptor rotation ``R``
 ---------------------------------------------------------
@@ -60,15 +59,15 @@ observed polarization angle by ``a``.  Faraday rotation rotates the *field*, so
 it *increases* the observed angle by ``psi_F``, and the matrix that does that is
 ``R(a)^T = F(a)``.  The sign is not free: the sky model already rotates a
 source's own ``(Q, U)`` by ``+RM_src (lambda^2 - lambda_ref^2)``
-(``core/sky/containers/spectral.py``), and invariant I8 requires the two
+(``core/sky/containers/spectral.py``), and the two
 rotations to *add* rather than to fight, which fixes ``F`` and not ``R`` here.
 
 ``Z`` owns *ionospheric* Faraday rotation only.  A source's intrinsic rotation
 measure belongs to the sky model and is applied there, inside the solver's
 frequency loop; the two live in different objects and different frames, they
-compose, and they cannot be configured twice by accident
-(``Tier7JonesSciencePlan.md`` Section 11, defect D18).  Stochastic turbulent
-screens and IONEX/GPS ingestion are out of scope (Section 4).
+compose, and they cannot be configured twice by accident.
+Stochastic turbulent
+screens and IONEX/GPS ingestion are out of scope.
 
 References
 ----------
@@ -123,7 +122,6 @@ __all__ = [
 SPEED_OF_LIGHT_M_PER_S: Final[float] = 299_792_458.0
 
 #: The mean Earth radius the thin-shell mapping is built on, in metres
-#: (``Tier7JonesSciencePlan.md`` Section 20.8).
 EARTH_RADIUS_M: Final[float] = 6_371_000.0
 
 #: ``k_TEC``: the dispersive phase constant in Hz per TECU, so that
@@ -133,7 +131,7 @@ EARTH_RADIUS_M: Final[float] = 6_371_000.0
 #: ``40.308 TEC / nu^2`` metres with ``TEC`` in electrons m^-2 (TMS eq. 13.128),
 #: one TECU is ``1e16`` electrons m^-2, and a path ``L`` is a phase
 #: ``2 pi nu L / c`` -- so the constant is ``40.308e16 / c`` and equals the
-#: ``1.3445e9`` the plan quotes to five significant figures.  Writing the
+#: ``1.3445e9`` quoted to five significant figures.  Writing the
 #: derivation instead of the number is what makes the ``1/nu`` scaling and the
 #: sign checkable rather than asserted.
 TEC_PHASE_CONSTANT_HZ_PER_TECU: Final[float] = 40.308e16 / SPEED_OF_LIGHT_M_PER_S
@@ -181,7 +179,7 @@ def pierce_point_offset_m(
     angle and ``sin(z_shell) = R_E cos(el) / (R_E + h)``; the ground projection
     of that arc is ``R_E alpha`` along the azimuth.  Azimuth is measured North
     through East, so the East component carries ``sin(az)`` and the North
-    component ``cos(az)`` (Section 20.0).
+    component ``cos(az)``.
 
     The offset is what makes the ``gradient`` TEC model produce a *differential*
     between antennas: two antennas looking at the same direction pierce the shell
@@ -277,7 +275,7 @@ class ResolvedTecModel:
 
 
 class IonosphereJones(JonesTerm):
-    """Ionospheric dispersive phase and Faraday rotation ``Z`` (Section 20.8).
+    """Ionospheric dispersive phase and Faraday rotation ``Z``.
 
     Constructed only by
     :func:`~radiosim.core.jones_terms.resolve_jones_terms`, from a validated
@@ -362,7 +360,7 @@ class IonosphereJones(JonesTerm):
 
     @property
     def term_status(self) -> str:
-        """``"implemented"``: ``Z`` carries the exact Section 20.8 mathematics."""
+        """``"implemented"``: ``Z`` carries the exact mathematics."""
         return "implemented"
 
     @property
@@ -448,7 +446,7 @@ class IonosphereJones(JonesTerm):
         the condition R13 names -- "a direction survives the horizon mask below
         ``minimum_elevation_deg``" -- is a statement about directions, and no
         direction exists until the solver has resolved one for a
-        ``(time, frequency)`` step.  Section 26.1's stage 5 can and does check
+        ``(time, frequency)`` step.  Config validation can and does check
         every part of the configuration that is decidable without a sky; this
         part is not one of them.
 
@@ -456,7 +454,7 @@ class IonosphereJones(JonesTerm):
         ``Z``: the thin-shell factor is bounded at the horizon, so it does not
         *diverge* the way ``T``'s ``1/sin(el)`` does -- what fails below a few
         degrees is the thin-shell approximation itself.  This is the same bounded,
-        named adaptation Section 24 already grants R5 for a term without feeds,
+        named adaptation already granted to R5 for a term without feeds,
         and not a licence to reword a rejection in general.
         """
         if self._minimum_elevation_deg <= 0.0 or directions.n_dir == 0:
@@ -510,7 +508,7 @@ class IonosphereJones(JonesTerm):
 
         Negative for a positive column, matching the geometric phase's own
         ``exp(-2 pi i b.s)`` sign: a positive excess path is a negative phase on
-        every RadioSim propagation term (invariant I4).
+        every RadioSim propagation term.
         """
         return (
             -2.0
@@ -550,15 +548,14 @@ class IonosphereJones(JonesTerm):
     ) -> Any:
         """Return this antenna's ``(n_dir, 2, 2)`` ionospheric matrices.
 
-        Direction-dependent, so the return is one matrix per direction
-        (invariant I3).  The time enters through the direction batch's own
+        Direction-dependent, so the return is one matrix per direction.
+        The time enters through the direction batch's own
         altitudes rather than through ``time_mjd``: the batch is what the solver
         resolved at this step, and re-deriving the geometry from the clock would
         be a second, silently divergent copy of it.
 
         All trigonometry runs on the host over the batch's ``float64`` arrays; no
-        array value is branched on and no device value is read back
-        (Section 17.2).
+        array value is branched on and no device value is read back.
         """
         self.reject_low_elevation(directions)
         phase = self.dispersive_phase_rad(antenna_idx, directions, frequency_hz)

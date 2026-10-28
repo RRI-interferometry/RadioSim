@@ -1090,10 +1090,10 @@ def test_public_factory_and_evaluation_signatures_hide_loader_seam() -> None:
         inspect.Parameter.KEYWORD_ONLY
     )
     assert factory.parameters["precision"].kind is inspect.Parameter.KEYWORD_ONLY
-    # SCI-005 Stage 2, Section 4.2.1: the resolved receptor set is required only
+    # The resolved receptor set is required only
     # when a resolved antenna carries beams.squint, so the widened parameter is
     # keyword-only and defaults to None -- a no-squint call surface is
-    # byte-identical to today.
+    # unchanged.
     assert factory.parameters["receptors"].kind is inspect.Parameter.KEYWORD_ONLY
     assert factory.parameters["receptors"].default is None
     operation = inspect.signature(BeamSystem.evaluate_jones)
@@ -1109,7 +1109,7 @@ def test_public_factory_and_evaluation_signatures_hide_loader_seam() -> None:
         "boresight_altitude_rad",
     )
     assert operation.parameters["backend"].default is None
-    # Section 4.2.1: both boresight values are keyword-only and default to
+    # Both boresight values are keyword-only and default to
     # None, and an antenna without squint requires both to stay None.
     assert operation.parameters["boresight_parallactic_rad"].kind is (
         inspect.Parameter.KEYWORD_ONLY

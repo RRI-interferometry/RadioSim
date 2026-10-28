@@ -1,6 +1,6 @@
 # RadioSim examples
 
-The examples use the strict Tier 1 configuration and the public `Simulator`
+The examples use the strict configuration and the public `Simulator`
 API. The script and the notebook are deterministic, local, and NumPy-backed;
 they need no network access.
 
@@ -67,11 +67,9 @@ pixi run jupyter nbconvert --to notebook --execute --stdout \
 ## Backends
 
 NumPy is the deterministic default. The selectable names are `numpy`, `jax`,
-`dask` and `auto`; `numba` was removed in Tier 6H because the backend behind
+`dask` and `auto`; `numba` was removed because the backend behind
 that name never compiled a kernel. Selecting a backend is a correctness-parity
-choice, not a performance claim: the measured records in
-[`output/benchmarks/reference/`](../output/benchmarks/reference/) show Dask
-bit-identical to NumPy and JAX-CPU slower than NumPy on every benchmarked
-workload, and no accelerator has been exercised. The full statement, with the
-numbers and their provenance, is in the repository
+choice, not a performance claim: Dask is expected to be
+bit-identical to NumPy, JAX-CPU has been observed to be slower than NumPy on
+small workloads, and no accelerator has been exercised. The full statement is in the repository
 [README's backend section](../README.md#backends-and-performance).

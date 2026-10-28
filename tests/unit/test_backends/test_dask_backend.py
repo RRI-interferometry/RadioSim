@@ -1,11 +1,10 @@
-"""The renamed Dask backend, and the claims Tier 6H removed with the name.
+"""The renamed Dask backend, and the claims removed with the old name.
 
-``Tier6HybridRuntimePlan.md`` Section 14.1 renames ``NumbaBackend`` to
-``DaskBackend`` and deletes three things that named capabilities the class never
-had: the ``mode="gpu"`` CUDA-validation path, the ``jit_compile()`` helper, and
-the ``numba`` selector. Section 39's risk row requires the rename to be
-unmistakably *not* a capability gain, so the tests below assert the removals as
-well as the new name.
+``NumbaBackend`` was renamed to ``DaskBackend`` and three things that named
+capabilities the class never had were deleted: the ``mode="gpu"``
+CUDA-validation path, the ``jit_compile()`` helper, and the ``numba``
+selector. The rename is not a capability gain, so the tests below assert the
+removals as well as the new name.
 """
 
 from __future__ import annotations

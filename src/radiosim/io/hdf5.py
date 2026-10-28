@@ -104,7 +104,7 @@ _GROUPS: Final = {
 #: Groups a conforming file may omit.  ``jones/`` is the only one: a run that
 #: configured no optional Jones or baseline term has nothing to record there,
 #: while solver-owned ``H``, ``C``, and ``E`` remain represented elsewhere;
-#: ``Tier7JonesSciencePlan.md`` Section 25.2 requires a reader to accept such a
+#: A reader accepts such a
 #: file by treating it as "no optional terms enabled" rather than as corrupt.
 #: Every other group is mandatory, and the allowlist is still exact -- a file
 #: may omit this group entirely or carry all of it, never part of it.
@@ -174,9 +174,8 @@ _JSON_PATHS: Final = {
     "provenance/history_json": "history",
 }
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
-#: A schema-``4.0.0`` result solves at most the two components of
-#: ``Tier6HybridRuntimePlan.md`` Section 8.3, so a longer component list is
-#: forged.  The bound is checked before the sequence is walked, so a hostile
+#: A schema-``4.0.0`` result solves at most two components, so a longer
+#: component list is forged.  The bound is checked before the sequence is walked, so a hostile
 #: file cannot make the reader iterate an attacker-sized list.
 _MAX_SOLVED_COMPONENTS: Final = 2
 
@@ -288,7 +287,7 @@ def _encode_text(value: object, *, field_name: str) -> bytes:
     return payload
 
 
-#: The registry key of Section 10's m-mode arm of the tagged solver union.
+#: The registry key of the m-mode arm of the tagged solver union.
 MMODE_SOLVER_KEY = "mmode"
 
 
@@ -314,11 +313,10 @@ def _encode_json(
 ) -> bytes:
     """Encode one provenance payload as canonical UTF-8 JSON.
 
-    ``preserve_key_order`` exists for exactly one payload.
-    ``docs/development/sci004_mmode_design.md`` Section 10 requires HDF5 to
-    preserve "the complete tagged solver snapshot", and the m-mode arm's key set
+    ``preserve_key_order`` exists for exactly one payload.  HDF5 must preserve
+    the complete tagged solver snapshot, and the m-mode arm's key set
     is *ordered*: ``core/result.py``'s ``MMODE_SOLVER_SNAPSHOT_KEYS`` is
-    "Section 10's exact m-mode snapshot key set, in order", and the reader
+    the exact m-mode snapshot key set, in order, and the reader
     rejects any other order outright rather than accepting a re-sorted subset.
     Alphabetical serialization therefore made every m-mode result unpublishable
     -- the writer's own read-back verification refused the file it had just
@@ -461,7 +459,7 @@ def _prepare_text_payloads(
         "performance_json": performance,
         "history_json": history,
     }
-    # Section 10's m-mode arm is the one ordered payload; see ``_encode_json``.
+    # The m-mode arm is the one ordered payload; see ``_encode_json``.
     ordered_payloads = (
         frozenset({"solver_json"})
         if result.solver.solver == MMODE_SOLVER_KEY
@@ -974,9 +972,9 @@ def _write_hdf5_content(
     # The ``jones/`` group exists only when an optional Jones or baseline term
     # was configured.  A run with no ``jones:`` section writes a file with no
     # such group, and the reader treats its absence as "no optional terms
-    # enabled" (Section 25.2).  This preserves the optional group's structural
+    # enabled".  This preserves the optional group's structural
     # absence; it does not claim that visibility values or scientific
-    # fingerprints match pre-SCI-006 output.
+    # fingerprints match output from before the polarized linear convention changed.
     if "jones/jones_sha256" in prepared.text_payloads:
         handle.create_group("jones", track_order=True)
         for path in sorted(_JONES_DATASETS):
@@ -1958,8 +1956,8 @@ def _build_time_grid(
 ) -> ObservationTimeGrid:
     """Rebuild the stored UTC grid, by the construction its solver arm used.
 
-    ``docs/development/sci004_mmode_design.md`` Section 3.1 makes the exact turn
-    coordinate authoritative and UTC "an *output and provenance* coordinate":
+    The exact turn coordinate is authoritative and UTC is an *output and
+    provenance* coordinate:
     an m-mode grid's per-sample centres and widths are mapped from retained
     exposure edges, so they are not a cadence repeated ``N`` times and no
     re-derivation from ``(start, duration, cadence)`` can reproduce them.  The
@@ -2040,9 +2038,8 @@ def _read_jones_group(
     """Read the optional ``jones/`` group, or return ``None`` when it is absent.
 
     Absence is a legitimate, common state and not an error: it is what a run
-    with no ``jones:`` section writes (``Tier7JonesSciencePlan.md``
-    Section 25.2).  When the group *is* present it is fully validated -- the
-    digest shape, and that the recorded term list is not empty, since an empty
+    with no ``jones:`` section writes.  When the group *is* present it is
+    fully validated -- the digest shape, and that the recorded term list is not empty, since an empty
     list is what absence already means and a file asserting both is
     inconsistent.
     """
@@ -2089,7 +2086,7 @@ def _read_receptor_group(
     antenna_numbers: Sequence[int],
     antenna_names: Sequence[str],
 ) -> dict[str, object]:
-    """Read and fully validate the ``receptors/`` group (Section 21).
+    """Read and fully validate the ``receptors/`` group.
 
     The returned mapping is exactly the result-model receptor snapshot: the
     per-antenna rows are cross-validated against the instrument identity and
@@ -2199,12 +2196,11 @@ def _bounded_component_sequence(
 
 
 def _validate_tangent_polarization_frame(value: object) -> None:
-    """Reject a forged Section 10 ``tangent_polarization_frame`` before any payload.
+    """Reject a forged ``tangent_polarization_frame`` before any payload.
 
-    ``docs/development/sci004_mmode_design.md`` Section 10: "In M1
-    ``tangent_polarization_frame`` is the exact literal
-    ``not_applicable_scalar_m1``; after M2 it is the exact six-key Section 5.1
-    object."  The field is therefore a *string on a scalar payload and a mapping
+    On a scalar payload ``tangent_polarization_frame`` is the exact literal
+    ``not_applicable_scalar_m1``; on a polarized one it is the exact six-key
+    object.  The field is therefore a *string on a scalar payload and a mapping
     on a polarized one*, and a reader that admits only the string cannot read
     back any polarized m-mode result.  Because ``write_result_hdf5`` verifies
     its own output by reopening it, such a reader does not merely fail to read:
@@ -2213,7 +2209,7 @@ def _validate_tangent_polarization_frame(value: object) -> None:
     The six field names are derived from ``TangentPolarizationFrame`` rather
     than restated, following this module's rule that a later field addition
     cannot leave the reader silently accepting an older shape.  Their *order* is
-    not checked: Section 5.1 fixes the key set, and the surrounding snapshot's
+    not checked: the key set is fixed, and the surrounding snapshot's
     order is already checked against ``MMODE_SOLVER_SNAPSHOT_KEYS``.
     """
     from radiosim.core.mmode.types import MMODE_TANGENT_FRAME_M1
@@ -2242,7 +2238,7 @@ def _validate_tangent_polarization_frame(value: object) -> None:
 def _validate_component_provenance(snapshots: Mapping[str, object]) -> None:
     """Reject a forged component or timing record before any payload is read.
 
-    Plan ``Tier6HybridRuntimePlan.md`` Section 19 makes the solved components,
+    The solved components,
     their element counts, and the two per-component timings part of schema
     ``4.0.0``.  The canonical model validates them again when the result is
     built, but that happens after the visibility cube has been allocated, so
@@ -2258,9 +2254,8 @@ def _validate_component_provenance(snapshots: Mapping[str, object]) -> None:
     resolved_config = cast(dict[str, object], snapshots["resolved_config"])
 
     if solver.get("solver") == "mmode":
-        # ``docs/development/sci004_mmode_design.md`` Section 10: HDF5
-        # preserves the *complete* tagged solver snapshot, and "a reader that
-        # silently labels it ``rime`` fails acceptance".  The m-mode arm has its
+        # HDF5 preserves the *complete* tagged solver snapshot, and a reader
+        # that silently labels it ``rime`` would be wrong.  The m-mode arm has its
         # own exact key set, checked here from the already byte-bounded JSON.
         if tuple(solver) != MMODE_SOLVER_SNAPSHOT_KEYS:
             raise UnsafeResultInputError("HDF5 solver_json has unexpected fields")

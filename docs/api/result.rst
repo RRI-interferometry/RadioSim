@@ -19,7 +19,7 @@ The solver record is a strict tagged union
 ``SimulationResult.solver`` is one of two arms, discriminated by its ``solver``
 field. A direct run keeps the unchanged ``SolverResultProvenance``: its six
 fields, its serialization, and therefore every ``rime`` fingerprint are
-byte-identical to what they were before ``SCI-004`` introduced the union.
+byte-identical to what they were before the m-mode union arm was introduced.
 
 An m-mode run carries ``MModeSolverResultProvenance`` instead. Its snapshot has
 the same six common fields -- ``solver``, ``sky_representation``,
@@ -29,9 +29,9 @@ frame and harmonic conventions, the four truncation dimensions, the quadrature
 and truncation policies, ``tangent_polarization_frame``,
 ``stokes_v_basis_bridge``, the bundled-IERS table digest, the frame-certificate
 digest, and the transform execution policy. Neither
-``tangent_polarization_frame`` nor ``stokes_v_basis_bridge`` is nullable: in
-phase M1 the first is the exact literal ``not_applicable_scalar_m1``, because
-the phase carries no polarized payload at all, and the second is always
+``tangent_polarization_frame`` nor ``stokes_v_basis_bridge`` is nullable: for
+a scalar run the first is the exact literal ``not_applicable_scalar_m1``, because
+such a run carries no polarized payload at all, and the second is always
 ``radiosim.stokes-ne-theta-phi.v1``.
 
 Point, HEALPix and hybrid remain **solver provenance**, not separate output
