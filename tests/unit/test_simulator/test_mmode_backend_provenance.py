@@ -1,0 +1,85 @@
+"""Public results distinguish m-mode computation from output-array wrapping."""
+
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from radiosim import Simulator
+from radiosim.backends import get_backend
+from radiosim.io.result_format import ResultFormat
+from tests.fixtures.configs import valid_config_mapping
+from tests.unit.test_io.test_standard_visibility import _mmode_direct_gate
+from tests.unit.test_simulator.test_mmode_public_memory import _mapping
+
+
+@pytest.mark.parametrize("backend", ["numpy", "auto", "jax"])
+@pytest.mark.parametrize("precision", ["standard", "fast"])
+def test_public_mmode_reports_numpy_cpu_without_jit(
+    tmp_path, monkeypatch, backend, precision
+):
+    from radiosim.core.mmode import solver
+    from radiosim.io.hdf5 import load_result_hdf5
+
+    calls = []
+
+    def numpy_pipeline(request):
+        # A bounded numerical fixture; keep the real strategy, backend wrapping,
+        # result construction and serialization in the public run path.
+        calls.append(request)
+        shape = (
+            len(request.time_grid),
+            len(request.instrument.selected_pairs),
+            len(request.frequencies),
+            4,
+        )
+        cube = np.ones(shape, dtype=np.complex128)
+        return {
+            "gate": _mmode_direct_gate(cube.size),
+            "grid": request.era_grid,
+            "dimensions": request.mmode,
+            "certificate": SimpleNamespace(
+                certificate_sha256="0" * 64,
+                frozen_gauss128_cube_sha256="0" * 64,
+                frozen_enclosure_error_cube_sha256="0" * 64,
+            ),
+            "cube": cube,
+            "point_cirs": np.ones((2, 3)),
+            "execution_path": "scalar",
+            "input_identity_sha256": "0" * 64,
+            "tangent_polarization_frame": "not_applicable_scalar_m1",
+            "frame": SimpleNamespace(iers_table_sha256="0" * 64),
+        }
+
+    monkeypatch.setattr(solver, "_mmode_pipeline", numpy_pipeline)
+    mapping = _mapping(tmp_path)
+    mapping["execution"]["backend"] = backend
+    mapping["execution"]["precision"] = {"preset": precision}
+    simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
+    result = simulator.run(progress=False)
+    assert len(calls) == 1
+    assert calls[0].backend.name == get_backend(backend).name
+    assert result is simulator.result
+    assert result.backend.requested_backend == backend
+    assert result.backend.actual_backend == get_backend("numpy").name
+    assert result.backend.device_kind == "cpu"
+    assert result.backend.compilation_used is False
+    assert result.backend.result_dtype == result.visibilities.dtype.name
+    assert result.backend.result_dtype == (
+        "complex64" if precision == "fast" else "complex128"
+    )
+    assert result.solver.solver == "mmode"
+    path = tmp_path / "result.h5"
+    simulator.save(path, format=ResultFormat.HDF5)
+    loaded = load_result_hdf5(path)
+    assert loaded.backend_snapshot == result.backend.to_snapshot()
+
+
+@pytest.mark.parametrize("backend", ["numpy", "jax"])
+def test_public_rime_keeps_actual_backend_compilation_provenance(tmp_path, backend):
+    mapping = valid_config_mapping(tmp_path, execution={"backend": backend})
+    result = Simulator.from_mapping(mapping, base_dir=tmp_path).run(progress=False)
+    assert result.backend.requested_backend == backend
+    assert result.backend.actual_backend == get_backend(backend).name
+    assert result.backend.device_kind == "cpu"
+    assert result.backend.compilation_used is (backend == "jax")

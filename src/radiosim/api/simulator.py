@@ -1191,6 +1191,14 @@ class Simulator:
             build_simulation_result,
         )
 
+        # The selected backend owns output wrapping/transfer. M-mode's
+        # numerical pipeline executes in NumPy regardless of that selection.
+        computation_backend = backend
+        if self._resolved.execution.simulator == "mmode":
+            from radiosim.backends import get_backend
+
+            computation_backend = get_backend("numpy")
+
         actual_precision = backend.precision or PrecisionConfig.standard()
         result_dtype = np.dtype(backend.get_complex_dtype("output")).name
         elapsed_before_result = time.perf_counter() - t_start
@@ -1217,14 +1225,14 @@ class Simulator:
             phase_center=PhaseCenter(),
             backend_provenance=BackendResultProvenance(
                 requested_backend=self._resolved.execution.backend_strategy,
-                actual_backend=backend.name,
+                actual_backend=computation_backend.name,
                 requested_precision=self._resolved.execution.precision.model_dump(
                     mode="json"
                 ),
                 actual_precision=actual_precision.model_dump(mode="json"),
                 result_dtype=result_dtype,
-                device_kind=backend.device_kind,
-                compilation_used=backend.supports_compilation,
+                device_kind=computation_backend.device_kind,
+                compilation_used=computation_backend.supports_compilation,
             ),
             solver_provenance=(
                 # The solver record is a strict tagged union.  A direct run keeps

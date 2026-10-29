@@ -132,6 +132,11 @@ Changed
 Fixed
 ^^^^^
 
+- M-mode result backend provenance now reports actual NumPy CPU computation
+  with ``compilation_used=False``, including when JAX is requested for output
+  wrapping. The requested backend and resolved output precision/dtype remain
+  recorded separately. RIME reporting is unchanged.
+
 - M-mode source hashing now reads sibling modules from the installed package
   instead of assuming a repository checkout. Horizon-scan and enclosure
   manifests retain their canonical logical path labels and hash exact installed

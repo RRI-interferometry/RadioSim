@@ -146,7 +146,10 @@ description, not an advantage:
 The literal describes those helpers, not the production run.
 :func:`radiosim.core.mmode.solver.solve_mmode` calls neither: it contracts and
 synthesizes in NumPy for every backend, and the selected backend only wraps the
-finished receptor cube.
+finished receptor cube. M-mode result backend provenance therefore reports
+NumPy on CPU and ``compilation_used=False``. ``requested_backend`` retains the
+user selection; resolved precision and result dtype describe the output, while
+``actual_backend`` and ``device_kind`` describe the numerical computation.
 
 Harmonic geometry is computed in float64 and reference coefficients in
 complex128; arrays are cast to the resolved accumulation dtype only before the
