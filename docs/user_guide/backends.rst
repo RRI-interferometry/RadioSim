@@ -182,6 +182,14 @@ power-law spectra remain supported.
 Bounded m-mode memory
 ---------------------
 
+``Simulator.get_memory_estimate()`` dispatches the resolved m-mode dimensions
+and sidereal sample count to the strategy estimator. Its dictionary retains
+``components``, ``logical_dimensions``, ``scheduled_dimensions``, the minimum
+block size and requested budget, and adds ``total_bytes`` and ``total_human``.
+The host float64/complex128 estimate uses ``precision_factor: 1.0`` even when
+output precision is lower. This describes the helper schedule, not the current
+production solver's peak memory.
+
 :func:`radiosim.core.mmode.solver.schedule_mmode_blocks` is a deterministic
 scheduler: it orders frequency, signed-``m`` and baseline blocks and takes the
 largest block that fits ``execution.mmode.working_memory_bytes`` under a

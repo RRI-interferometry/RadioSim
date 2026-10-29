@@ -132,6 +132,12 @@ Changed
 Fixed
 ^^^^^
 
+- ``Simulator.get_memory_estimate()`` now dispatches m-mode's resolved harmonic
+  dimensions, sidereal sample count, and memory budget to its own estimator.
+  The public dictionary preserves the seven components and scheduling metadata
+  and adds total bytes and human-readable total. The host float64/complex128
+  estimate is not rescaled by output precision. This is a scheduled-helper
+  estimate, not a bound on the current production solver's peak memory.
 - ``SkyModel.with_reference_frequency`` now rotates reference Q/U to the new
   wavelength as well as applying power-law scaling, preserving predicted
   polarization for sources with intrinsic rotation measure. The transform uses

@@ -1698,8 +1698,15 @@ class Simulator:
         """
         Estimate memory requirements for the simulation.
 
-        Takes into account the precision configuration if set. Using float32
-        precision reduces memory by ~50%, while float128 increases it by ~100%.
+        For direct RIME, applies the configured approximate precision factor:
+        float32 reduces memory by ~50%, while float128 increases it by ~100%.
+
+        For m-mode, returns the strategy's seven-component scheduled host
+        estimate and logical/scheduled dimensions. That estimator uses
+        float64/complex128 internally, so output precision does not rescale it.
+        The working-memory budget describes the helper's schedule; the current
+        production solver does not use that schedule, so this is not a bound
+        on the run's actual peak memory.
 
         Returns
         -------
@@ -1720,6 +1727,26 @@ class Simulator:
         """
         if not self._is_setup:
             self.setup()
+
+        if self._resolved.execution.simulator == "mmode":
+            dimensions = self._resolved.execution.mmode
+            assert dimensions is not None
+            estimate = self._simulator.get_memory_estimate(
+                n_antennas=len(self.antennas),
+                n_baselines=len(self.baselines),
+                n_frequencies=len(self._frequencies_hz),
+                lmax=dimensions.lmax,
+                mmax=dimensions.mmax,
+                quadrature_nside=dimensions.quadrature_nside,
+                working_memory_bytes=dimensions.working_memory_bytes,
+                sidereal_samples=len(self._resolved.observation.time_grid),
+            )
+            return {
+                **estimate.as_mapping(),
+                "total_bytes": estimate.total_bytes,
+                "total_human": _format_memory_bytes(estimate.total_bytes),
+                "precision_factor": 1.0,
+            }
 
         # Get base memory estimate
         logical_n_sources = self._solved_sky_element_count()
