@@ -132,6 +132,12 @@ Changed
 Fixed
 ^^^^^
 
+- ``SkyModel.with_reference_frequency`` now rotates reference Q/U to the new
+  wavelength as well as applying power-law scaling, preserving predicted
+  polarization for sources with intrinsic rotation measure. The transform uses
+  each source's old reference and the new reference actually stored at the
+  configured precision. Sampled point spectra now retain their channel tables
+  and fallback Stokes values unchanged when model-level reference metadata moves.
 - The public m-mode path now rejects inputs its numerical pipeline does not
   consume, before frame certification or harmonic computation:
   ``mmode_public_jones`` rejects any nonempty optional chain or baseline Jones

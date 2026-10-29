@@ -200,6 +200,259 @@ class TestHealpixValidators:
 
 
 class TestReferenceFrequencyReanchor:
+    @staticmethod
+    def _polarized_power_law(precision, rotation_measure):
+        return create_from_arrays(
+            ra_rad=np.array([0.2, 0.8, 1.4]),
+            dec_rad=np.array([-0.5, 0.1, 0.7]),
+            flux=np.array([10.0, 12.0, 8.0]),
+            spectral_index=np.array([-0.7, 0.0, 0.4]),
+            stokes_q=np.array([1.0, -0.2, 0.3]),
+            stokes_u=np.array([0.4, 0.6, -0.5]),
+            stokes_v=np.array([0.2, -0.1, 0.05]),
+            rotation_measure=rotation_measure,
+            ref_freq=np.array([100e6, 130e6, 180e6]),
+            reference_frequency=100e6,
+            precision=precision,
+        )
+
+    @staticmethod
+    def _evaluate(sky, frequency):
+        from radiosim.core.sky.containers.spectral import evaluate_point_flux_at_freq
+
+        arrays = sky.as_point_source_arrays()
+        return np.stack(
+            evaluate_point_flux_at_freq(
+                stokes_i=arrays["flux"],
+                stokes_q=arrays["stokes_q"],
+                stokes_u=arrays["stokes_u"],
+                stokes_v=arrays["stokes_v"],
+                spectral_index=arrays["spectral_index"],
+                spectral_coeffs=arrays["spectral_coeffs"],
+                ref_freq=arrays["ref_freq"],
+                rotation_measure=arrays["rotation_measure"],
+                per_channel_flux=arrays["per_channel_flux"],
+                per_channel_stokes_q=arrays["per_channel_stokes_q"],
+                per_channel_stokes_u=arrays["per_channel_stokes_u"],
+                per_channel_stokes_v=arrays["per_channel_stokes_v"],
+                channel_frequencies=arrays["channel_frequencies"],
+                freq=frequency,
+            )
+        )
+
+    @staticmethod
+    def _analytic_stokes(sky, frequency):
+        """Independent complex-polarization law at each source's own anchor."""
+        arrays = sky.as_point_source_arrays()
+        reference = np.asarray(arrays["ref_freq"], dtype=np.float64)
+        scale = (frequency / reference) ** np.asarray(
+            arrays["spectral_index"], dtype=np.float64
+        )
+        rm = arrays["rotation_measure"]
+        rm = (
+            np.zeros(reference.size) if rm is None else np.asarray(rm, dtype=np.float64)
+        )
+        polarization = (
+            np.asarray(arrays["stokes_q"], dtype=np.float64)
+            + 1j * np.asarray(arrays["stokes_u"], dtype=np.float64)
+        ) * scale
+        polarization *= np.exp(
+            2j * rm * 299792458.0**2 * (frequency**-2 - reference**-2)
+        )
+        return np.stack(
+            (
+                arrays["flux"] * scale,
+                polarization.real,
+                polarization.imag,
+                arrays["stokes_v"] * scale,
+            )
+        )
+
+    @pytest.mark.parametrize("new_reference", [85e6, 200e6])
+    @pytest.mark.parametrize(
+        "rotation_measure",
+        [None, np.zeros(3), np.array([1.0, -0.35, 0.0])],
+        ids=["no_rm", "zero_rm", "mixed_signed_rm"],
+    )
+    def test_reanchor_preserves_polarized_power_law_at_every_frequency(
+        self, precision, new_reference, rotation_measure
+    ):
+        sky = self._polarized_power_law(precision, rotation_measure)
+        original = {
+            name: np.array(getattr(sky.point, name), copy=True)
+            for name in (
+                "flux",
+                "stokes_q",
+                "stokes_u",
+                "stokes_v",
+                "ref_freq",
+                "spectral_index",
+            )
+        }
+        out = sky.with_reference_frequency(new_reference)
+
+        for frequency in (70e6, 100e6, 150e6, 240e6, new_reference):
+            expected = self._analytic_stokes(sky, frequency)
+            np.testing.assert_allclose(
+                self._evaluate(sky, frequency), expected, rtol=2e-13, atol=2e-13
+            )
+            np.testing.assert_allclose(
+                self._evaluate(out, frequency), expected, rtol=2e-13, atol=2e-13
+            )
+
+        reference_stokes = self._analytic_stokes(sky, new_reference)
+        np.testing.assert_allclose(
+            out.point.stokes_q + 1j * out.point.stokes_u,
+            reference_stokes[1] + 1j * reference_stokes[2],
+            rtol=2e-13,
+            atol=2e-13,
+        )
+        np.testing.assert_array_equal(out.point.ref_freq, np.full(3, new_reference))
+        assert out.reference_frequency == new_reference
+        assert sky.reference_frequency == 100e6
+        for name, before in original.items():
+            np.testing.assert_array_equal(getattr(sky.point, name), before)
+            assert getattr(sky.point, name).flags.writeable is False
+        if rotation_measure is None:
+            assert out.point.polarization is None
+        else:
+            np.testing.assert_array_equal(
+                out.point.polarization.rotation_measure, rotation_measure
+            )
+            np.testing.assert_array_equal(
+                sky.point.polarization.rotation_measure, rotation_measure
+            )
+
+    def test_reanchor_composition_preserves_faraday_rotated_sky(self, precision):
+        sky = self._polarized_power_law(precision, np.array([1.0, -0.35, 0.0]))
+        direct = sky.with_reference_frequency(210e6)
+        composed = sky.with_reference_frequency(85e6).with_reference_frequency(210e6)
+        returned = composed.with_reference_frequency(100e6)
+
+        for frequency in (70e6, 150e6, 240e6):
+            expected = self._analytic_stokes(sky, frequency)
+            for candidate in (direct, composed, returned):
+                np.testing.assert_allclose(
+                    self._evaluate(candidate, frequency),
+                    expected,
+                    rtol=2e-13,
+                    atol=2e-13,
+                )
+
+    def test_reanchor_uses_the_stored_float32_reference_wavelength(self):
+        sky = self._polarized_power_law(
+            PrecisionConfig.fast(), np.array([50.0, -35.0, 0.0])
+        )
+        requested = 123456789.0
+        stored = float(np.float32(requested))
+        assert stored != requested
+        out = sky.with_reference_frequency(requested)
+
+        assert out.point.ref_freq.dtype == np.dtype("float32")
+        np.testing.assert_array_equal(out.point.ref_freq, np.full(3, stored))
+        expected = self._analytic_stokes(sky, stored)
+        # Computing reference Q/U at the unrepresentable request would leave a
+        # much larger phase error than float32 storage roundoff at these RMs.
+        np.testing.assert_allclose(
+            np.stack(
+                (
+                    out.point.flux,
+                    out.point.stokes_q,
+                    out.point.stokes_u,
+                    out.point.stokes_v,
+                )
+            ),
+            expected,
+            rtol=5e-7,
+            atol=5e-7,
+        )
+        # Evaluate the same stored values in float64 to isolate reanchoring
+        # from the float32 evaluator's separate phase-arithmetic error.
+        promoted = out.replace(precision=PrecisionConfig.standard())
+        np.testing.assert_allclose(
+            self._evaluate(promoted, stored), expected, rtol=5e-7, atol=5e-7
+        )
+
+    def test_reanchor_resolves_all_zero_source_refs_from_model_reference(
+        self, precision
+    ):
+        from dataclasses import replace
+
+        original = self._polarized_power_law(precision, np.array([1.0, -0.35, 0.0]))
+        sky = original.replace(point=replace(original.point, ref_freq=np.zeros(3)))
+        out = sky.with_reference_frequency(200e6)
+
+        for frequency in (70e6, 150e6, 240e6):
+            expected = self._analytic_stokes(sky, frequency)
+            np.testing.assert_allclose(
+                self._evaluate(out, frequency), expected, rtol=2e-13, atol=2e-13
+            )
+        np.testing.assert_array_equal(sky.point.ref_freq, np.zeros(3))
+
+    @pytest.mark.parametrize("sampled_polarization", [False, True])
+    def test_reanchor_preserves_sampled_and_fallback_stokes(
+        self, precision, sampled_polarization
+    ):
+        from dataclasses import replace
+
+        sky = self._polarized_power_law(precision, np.array([1.0, -0.35, 0.0]))
+        intensity = np.arange(1.0, 10.0).reshape(3, 3)
+        spectrum = PointSpectrum(
+            flux=intensity,
+            frequencies=np.array([90e6, 140e6, 210e6]),
+            stokes_q=0.1 * intensity if sampled_polarization else None,
+            stokes_u=-0.05 * intensity if sampled_polarization else None,
+            stokes_v=0.02 * intensity if sampled_polarization else None,
+        )
+        sky = sky.replace(point=replace(sky.point, spectrum=spectrum))
+        out = sky.with_reference_frequency(200e6)
+
+        for channel, frequency in enumerate(spectrum.frequencies):
+            expected = np.stack(
+                (
+                    intensity[channel],
+                    spectrum.stokes_q[channel]
+                    if sampled_polarization
+                    else sky.point.stokes_q,
+                    spectrum.stokes_u[channel]
+                    if sampled_polarization
+                    else sky.point.stokes_u,
+                    spectrum.stokes_v[channel]
+                    if sampled_polarization
+                    else sky.point.stokes_v,
+                )
+            )
+            np.testing.assert_array_equal(self._evaluate(sky, frequency), expected)
+            np.testing.assert_array_equal(self._evaluate(out, frequency), expected)
+
+        assert out.reference_frequency == 200e6
+        assert sky.reference_frequency == 100e6
+        for name in (
+            "ra_rad",
+            "dec_rad",
+            "flux",
+            "spectral_index",
+            "stokes_q",
+            "stokes_u",
+            "stokes_v",
+            "ref_freq",
+        ):
+            np.testing.assert_array_equal(
+                getattr(out.point, name), getattr(sky.point, name)
+            )
+        np.testing.assert_array_equal(
+            out.point.polarization.rotation_measure,
+            sky.point.polarization.rotation_measure,
+        )
+        for name in ("flux", "frequencies", "stokes_q", "stokes_u", "stokes_v"):
+            original_values = getattr(spectrum, name)
+            actual_values = getattr(out.point.spectrum, name)
+            if original_values is None:
+                assert actual_values is None
+            else:
+                np.testing.assert_array_equal(actual_values, original_values)
+                assert actual_values.flags.writeable is False
+
     def test_reanchor_rescales_flux_power_law(self, precision):
         sky = create_from_arrays(
             ra_rad=np.zeros(3),

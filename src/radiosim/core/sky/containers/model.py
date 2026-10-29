@@ -689,20 +689,25 @@ class SkyModel:
     def with_reference_frequency(self, reference_frequency: float) -> "SkyModel":
         """Return a new SkyModel re-anchored to a new reference frequency.
 
-        For a point-source payload this **re-anchors the flux**: every Stokes
-        array (I/Q/U/V) is rescaled by the power-law factor
+        For a power-law point-source payload this **re-anchors the flux**:
+        every Stokes array (I/Q/U/V) is rescaled by the power-law factor
         ``(new_freq / old_ref) ** spectral_index`` evaluated from each source's
-        own reference frequency, and ``ref_freq`` is overwritten with
-        ``new_freq``.  The result describes the same physical sky with its
-        reference point moved — not merely a metadata relabel.
+        own reference frequency. Q/U are also Faraday-rotated to the new
+        reference wavelength when intrinsic rotation measure is present.
+        ``ref_freq`` is overwritten with the new frequency in its storage
+        precision. The result describes the same physical sky with its
+        reference point moved.
 
         Sources carrying log-polynomial ``spectral_coeffs`` cannot be
         re-anchored unambiguously (the coefficients are defined relative to the
         original reference frequency); a :class:`NotImplementedError` is raised
         for that case.
 
-        For a HEALPix-only payload the maps carry their own frequency axis, so
-        only the model-level ``reference_frequency`` metadata is updated.
+        Sampled point spectra and HEALPix maps carry their own frequency axes,
+        so their payloads are unchanged and only the model-level
+        ``reference_frequency`` metadata is updated. Sampled Stokes values
+        already include their frequency dependence; their constant fallback
+        Stokes values must also remain unchanged.
 
         Parameters
         ----------
@@ -733,7 +738,11 @@ class SkyModel:
                 "reference frequency first."
             )
 
+        if point.spectrum is not None:
+            return self.replace(reference_frequency=new_freq)
+
         from .spectral import (
+            apply_faraday_rotation,
             compute_spectral_scale,
             per_source_reference_frequencies,
         )
@@ -748,15 +757,33 @@ class SkyModel:
                 "model reference_frequency before re-anchoring)."
             )
 
-        scale = compute_spectral_scale(point.spectral_index, None, new_freq, old_ref)
         new_ref = np.full(point.n_sources, new_freq, dtype=point.ref_freq.dtype)
+        # Use the frequency actually stored, including under float32 precision,
+        # so subsequent evaluation subtracts the same reference wavelength.
+        stored_new_freq = float(new_ref[0])
+        scale = compute_spectral_scale(
+            point.spectral_index, None, stored_new_freq, old_ref
+        )
+        rotation_measure = (
+            point.polarization.rotation_measure
+            if point.polarization is not None
+            else None
+        )
+        new_q, new_u = apply_faraday_rotation(
+            point.stokes_q,
+            point.stokes_u,
+            rotation_measure,
+            stored_new_freq,
+            old_ref,
+            scale,
+        )
         new_point = PointSourceData(
             ra_rad=point.ra_rad,
             dec_rad=point.dec_rad,
             flux=point.flux * scale,
             spectral_index=point.spectral_index,
-            stokes_q=point.stokes_q * scale,
-            stokes_u=point.stokes_u * scale,
+            stokes_q=new_q,
+            stokes_u=new_u,
             stokes_v=point.stokes_v * scale,
             ref_freq=new_ref,
             spectral_coeffs=None,
