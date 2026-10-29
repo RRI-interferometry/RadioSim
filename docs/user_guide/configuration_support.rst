@@ -102,13 +102,21 @@ leakage (``D``), parallactic rotation (``P``), gains (``G``) and bandpass
 (``B``) are implemented too, together with cable reflection (``Rc``),
 instrumental delay (``Kd``), cross-hand phase and delay (``X``), troposphere
 (``T``), ionosphere (``Z``), and the two baseline-dependent terms ``M`` and
-``Q``; all of them are configured under ``jones`` and documented in
-:doc:`jones_terms`. Elliptical or non-orthogonal feed pairs, single-feed and
-multi-feed antennas, and a frequency- or time-dependent receptor basis are not
-implemented. Arbitrary BeamFITS variants, explicit Measurement Set phase
-centres, and spherical-harmonic simulation are also not implemented; worker
-policy is configurable through ``execution.sky_loading`` and
-``execution.solver``.
+``Q``; all of them are configured under ``jones``, supported by ``rime``, and
+documented in :doc:`jones_terms`. Elliptical or non-orthogonal feed pairs,
+single-feed and multi-feed antennas, and a frequency- or time-dependent receptor
+basis are not implemented. Arbitrary BeamFITS variants and explicit Measurement
+Set phase centres are also not implemented; worker policy is configurable
+through ``execution.sky_loading`` and ``execution.solver``.
+
+The registered ``mmode`` forward model supports point-source skies with simple
+power-law spectra, scalar beams, and no optional Jones terms. At ``run()``,
+after setup but before solver computation, ``UnsupportedConfigError`` rejects
+HEALPix-bearing skies, optional Jones inventories, sampled per-channel Stokes
+spectra, log-polynomial spectra, nonzero intrinsic RM, and non-scalar beams
+(``beams.squint`` or full-efield FITS normalization
+``uvbeam_peak_common_v1``). See :doc:`configuration` for the exact issue codes.
+Use ``rime`` for these inputs.
 
 Receptor support by mode
 ------------------------

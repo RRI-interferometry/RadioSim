@@ -132,6 +132,18 @@ Changed
 Fixed
 ^^^^^
 
+- The public m-mode path now rejects inputs its numerical pipeline does not
+  consume, before frame certification or harmonic computation:
+  ``mmode_public_jones`` rejects any nonempty optional chain or baseline Jones
+  inventory; ``mmode_public_spectrum`` rejects sampled per-channel Stokes
+  spectra, log-polynomial spectra, and nonzero intrinsic rotation measure.
+  ``mmode_public_beam`` now recognizes the resolved full-efield FITS
+  ``uvbeam_peak_common_v1`` normalization as well as ``beams.squint``. These
+  ``UnsupportedConfigError`` checks run at ``run()`` after setup. Use ``rime``
+  for these inputs; simple power laws, zero RM, scalar beams, and empty optional
+  Jones inventories remain supported by m-mode. The supported numerical path
+  is unchanged, but m-mode scientific fingerprints change because the existing
+  frame certificate hashes the edited solver source.
 - ``load_pyradiosky_file`` with a ``region`` now masks a point file's
   per-channel spectrum (``spectral_type="full"`` or ``"subband"``) exactly like
   its scalar columns. The region branch compared the filtered source count with

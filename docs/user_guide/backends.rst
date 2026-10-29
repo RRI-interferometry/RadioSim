@@ -168,13 +168,16 @@ call it, and ``execution.solver.workers`` has no effect on an m-mode run.
 Backend performance of the m-mode solver remains a roadmap item; nothing here
 licenses a speedup, accelerator support, or a performance gate for it.
 
-What the public m-mode path accepts is narrower than what the harmonic
-machinery implements. A HEALPix-bearing sky and a ``beams.squint`` block are
-refused at ``run()``, before any solver work, with the typed
-``mmode_public_components`` and ``mmode_public_beam`` issues, rather than being
-solved into a result that quietly omits them. A full-efield UVBeam file
-is meant to be refused the same way, but the guard does not yet catch it. Both
-capabilities are recorded as deferred, future work.
+The public m-mode path accepts point-source skies with simple power-law
+spectra, scalar beams, and no optional Jones terms. At ``run()``, after setup
+but before solver computation, typed ``UnsupportedConfigError`` issues refuse
+HEALPix-bearing skies (``mmode_public_components``), nonempty optional Jones
+inventories (``mmode_public_jones``), sampled per-channel Stokes spectra,
+log-polynomial spectra or nonzero intrinsic RM (``mmode_public_spectrum``), and
+non-scalar beams (``mmode_public_beam``). The beam rejection covers both
+``beams.squint`` and full-efield FITS normalization
+``uvbeam_peak_common_v1``. Use ``rime`` for these inputs. Zero RM and simple
+power-law spectra remain supported.
 
 Bounded m-mode memory
 ---------------------

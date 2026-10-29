@@ -272,14 +272,31 @@ allocation, output-path creation, or any harmonic work. A polarized source that
 declares no tangent-polarization frame is likewise rejected at config time with
 ``mmode_polarization_frame``.
 
-The public m-mode scope is point-source skies with scalar beams, and two
-payload rules enforce it at ``run()`` rather than at config time, as
-``UnsupportedConfigError``: ``mmode_public_components`` refuses a HEALPix-bearing
-or hybrid sky, and ``mmode_public_beam`` refuses a non-scalar resolved beam. Both
-run after setup has resolved the instrument, loaded the beams and the sky, and
-allocated the backend, but before the frame certificate or any harmonic work.
-``mmode_public_beam`` currently catches ``beams.squint`` only; a full-efield
-``normalization: uvbeam_peak_common_v1`` beam is not yet refused.
+The public m-mode scope is point-source skies with simple power-law spectra,
+scalar beams, and no optional Jones terms. The following payload checks raise
+``UnsupportedConfigError`` at ``run()`` rather than at config time:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Issue code
+     - Unsupported input
+   * - ``mmode_public_components``
+     - A HEALPix-bearing or hybrid sky.
+   * - ``mmode_public_jones``
+     - Any nonempty optional Jones chain or baseline-term inventory.
+   * - ``mmode_public_spectrum``
+     - Sampled per-channel Stokes spectra, log-polynomial spectra, or nonzero
+       intrinsic rotation measure. Simple power laws and zero RM remain supported.
+   * - ``mmode_public_beam``
+     - A non-scalar resolved beam: ``beams.squint`` or full-efield FITS
+       ``normalization: uvbeam_peak_common_v1``.
+
+These checks run after setup has resolved the instrument, loaded the beams and
+the sky, and allocated the backend, but before the frame certificate or any
+harmonic work. Use ``rime`` for the unsupported inputs; passing config
+validation alone does not establish m-mode support.
 
 ``mmode_point_morphology`` and ``mmode_m1_scalar_only`` keep their exact
 messages on ``MModeSimulator`` (``validate_point_morphology`` and

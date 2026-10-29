@@ -997,6 +997,31 @@ the set of services a configuration will actually reach. A custom loader that
 imports a network client and declares no service is now a test failure, not a
 silent one.
 
+## m-mode now rejects unused scientific inputs
+
+The public `mmode` path accepts point-source skies with simple power-law
+spectra, scalar beams, and no optional Jones terms. Inputs previously accepted
+but omitted from its numerical calculation now raise `UnsupportedConfigError`
+at `Simulator.run()`, after setup and before frame certification or harmonic
+computation:
+
+| Issue code | Rejected input |
+| --- | --- |
+| `mmode_public_jones` | Any nonempty optional chain or baseline Jones inventory |
+| `mmode_public_spectrum` | Sampled per-channel Stokes spectra, log-polynomial spectra, or nonzero intrinsic rotation measure |
+| `mmode_public_beam` | Non-scalar beams: `beams.squint` or full-efield FITS `normalization: uvbeam_peak_common_v1` |
+
+Use `execution.simulator: rime` with its UTC-interval time grid to consume those
+inputs. A successful config validation or setup does not establish m-mode
+support. Simple power laws and zero RM remain supported; the existing
+`mmode_public_components` rejection still refuses HEALPix-bearing and hybrid
+skies.
+
+The arithmetic for supported m-mode inputs is unchanged. Its
+`scientific_sha256` nevertheless changes because the existing frame certificate
+hashes the edited solver source bytes. Regenerate persisted m-mode reference
+fingerprints when adopting this change.
+
 ## The simulator registry gained a second entry (2026-08-22)
 
 ### `execution.simulator` now accepts `mmode` as well as `rime`

@@ -4618,28 +4618,33 @@ MMODE_PUBLIC_BEAM_MESSAGE: Final = (
     "phase; a non-scalar resolved beam system requires a future accepted phase."
 )
 
-#: The accepted-subset literal a full-efield FITS definition carries.
-_FULL_EFIELD_SUBSET: Final = "sci005-stage3-full-efield-v1"
+#: The exact ``mmode_public_jones`` code and message.
+MMODE_PUBLIC_JONES_CODE: Final = "mmode_public_jones"
+MMODE_PUBLIC_JONES_MESSAGE: Final = (
+    "execution.simulator='mmode' does not yet support optional Jones terms; "
+    "use rime or remove the jones configuration."
+)
+
+#: The exact ``mmode_public_spectrum`` code and message.
+MMODE_PUBLIC_SPECTRUM_CODE: Final = "mmode_public_spectrum"
+MMODE_PUBLIC_SPECTRUM_MESSAGE: Final = (
+    "execution.simulator='mmode' supports simple power-law point-source spectra "
+    "only; sampled spectra, log-polynomial spectra, and non-zero intrinsic "
+    "rotation measure require rime."
+)
 
 
 def _rejects_public_capability(request: SkySolveRequest) -> list[Any]:
     """Return the issues this request must be refused with, if any.
 
-    The public path rejects a HEALPix-bearing payload and a non-scalar resolved
-    beam system with typed issues before any work.
-
-    Both refusals close a measured silent defect rather than a hypothetical one.
-    The public solve path builds a point component and nothing else, so a
-    HEALPix-bearing sky previously ran to completion and published an
-    identically zero cube whose ``component_element_counts`` was ``[0]`` -- a
-    result the gate passes vacuously through its exact-zero corner --
-    and a hybrid payload silently lost its diffuse half while its gate passed on
-    the point half alone.  A non-scalar resolved beam previously failed after
-    the whole frame and transfer stage with an untyped ``BeamEvaluationError``
-    naming a missing ``boresight_parallactic_rad``.  Rejecting is not a
-    narrowing of the supported capability: neither was ever supported through
-    the public path, and both are deferred future work.
+    The public kernel consumes point-source power laws, scalar beams, and the
+    solver-owned receptor transforms. Reject every unsupported component,
+    optional Jones inventory, spectral representation, and beam subset before
+    building the frame or entering any numerical work. The internal direct
+    oracle shares the kernel and resolved point spectra, so its agreement
+    cannot detect inputs omitted by both paths.
     """
+    from radiosim.core.beam.models import ResolvedFITSBeamDefinition
     from radiosim.io.config import ConfigIssue
 
     issues: list[Any] = []
@@ -4656,11 +4661,50 @@ def _rejects_public_capability(request: SkySolveRequest) -> list[Any]:
                 stage="unsupported",
             )
         )
+    if not request.jones.is_empty:
+        issues.append(
+            ConfigIssue(
+                "jones",
+                MMODE_PUBLIC_JONES_CODE,
+                MMODE_PUBLIC_JONES_MESSAGE,
+                stage="unsupported",
+            )
+        )
+
+    arrays = request.source_arrays
+    if arrays is not None:
+        sampled = any(
+            arrays.get(name) is not None
+            for name in (
+                "per_channel_flux",
+                "per_channel_stokes_q",
+                "per_channel_stokes_u",
+                "per_channel_stokes_v",
+            )
+        )
+        coefficients = arrays.get("spectral_coeffs")
+        log_polynomial = coefficients is not None and coefficients.shape[1] > 1
+        rotation_measure = arrays.get("rotation_measure")
+        intrinsic_rotation = rotation_measure is not None and bool(
+            np.any(rotation_measure != 0.0)
+        )
+        if sampled or log_polynomial or intrinsic_rotation:
+            issues.append(
+                ConfigIssue(
+                    "sky_model",
+                    MMODE_PUBLIC_SPECTRUM_CODE,
+                    MMODE_PUBLIC_SPECTRUM_MESSAGE,
+                    stage="unsupported",
+                )
+            )
+
     assignments = request.beam_system.state.resolved.assignments
     non_scalar = any(
         assignment.squint is not None
-        or getattr(assignment.definition, "accepted_subset_version", None)
-        == _FULL_EFIELD_SUBSET
+        or (
+            isinstance(assignment.definition, ResolvedFITSBeamDefinition)
+            and assignment.definition.normalization == "uvbeam_peak_common_v1"
+        )
         for assignment in assignments
     )
     if non_scalar:
@@ -4678,10 +4722,9 @@ def _rejects_public_capability(request: SkySolveRequest) -> list[Any]:
 def solve_mmode(request: SkySolveRequest) -> SkySolveOutcome:
     """Solve one full-sidereal m-mode run and return the strategy outcome.
 
-    The two public-capability rejections run first, before any solver
-    work: a HEALPix-bearing sky and a non-scalar resolved beam system are
-    refused with their exact typed issues rather than silently producing a
-    vacuous or half-dropped result.  The two-tier gate is then
+    Public-capability rejections run first, before any solver work: unsupported
+    sky components, optional Jones terms, spectra, and beam variants are refused
+    with typed issues instead of being omitted from the calculation. The two-tier gate is then
     authoritative and runs before any result or output path is created, so a
     failing gate raises instead of returning a cube.
     """
