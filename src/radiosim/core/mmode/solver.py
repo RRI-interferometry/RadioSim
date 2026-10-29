@@ -1837,11 +1837,11 @@ def _enclosure_manifest(
     *, input_identity_sha256: str, frame_matrix_sha256: str
 ) -> tuple[dict[str, Any], str]:
     """Return the direct-integrand enclosure manifest and digest."""
-    root = Path(__file__).resolve().parents[4]
+    root = Path(__file__).resolve().parent
     implementation = [
         {
             "path": path,
-            "sha256": hashlib.sha256((root / path).read_bytes()).hexdigest(),
+            "sha256": hashlib.sha256((root / Path(path).name).read_bytes()).hexdigest(),
         }
         for path in sorted(
             (

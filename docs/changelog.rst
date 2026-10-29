@@ -132,6 +132,13 @@ Changed
 Fixed
 ^^^^^
 
+- M-mode source hashing now reads sibling modules from the installed package
+  instead of assuming a repository checkout. Horizon-scan and enclosure
+  manifests retain their canonical logical path labels and hash exact installed
+  source bytes, so equal installations produce equal manifests across locations.
+  Existing source hashing means this edit changes m-mode scientific fingerprints;
+  persisted reference fingerprints need regeneration.
+
 - ``Simulator.get_memory_estimate()`` now dispatches m-mode's resolved harmonic
   dimensions, sidereal sample count, and memory budget to its own estimator.
   The public dictionary preserves the seven components and scheduling metadata

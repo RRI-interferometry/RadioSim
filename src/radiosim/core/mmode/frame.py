@@ -706,7 +706,7 @@ class OperationalHorizonScan:
             {
                 "path": path,
                 "sha256": hashlib.sha256(
-                    (Path(__file__).resolve().parents[4] / path).read_bytes()
+                    (Path(__file__).resolve().parent / Path(path).name).read_bytes()
                 ).hexdigest(),
             }
             for path in sorted(
