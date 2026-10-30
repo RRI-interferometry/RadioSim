@@ -9,11 +9,13 @@ changed deliberately, the test is updated in the same commit.
 Reproducibility scope of the pinned digests
 ===========================================
 
-Every fingerprint recorded here differs between the two locked Python
-environments *and* between the three locked pixi platforms.  Each digest is
+The historical fingerprints differ between the two locked Python
+environments *and* between the three locked pixi platforms. Each digest is
 reproducible to the bit *within* one ``(platform, python)`` environment and is
-not reproducible across either axis.  ``_ENVIRONMENT_KEY`` therefore names both
-axes -- ``linux-64-py311``, ``osx-64-py312``, ``osx-arm64-py311`` and so on.
+not reproducible across either axis. Corrected polarized production pins have
+only been measured on osx-arm64 in both Python environments; their other
+platform cells remain uncharacterized and fail closed. ``_ENVIRONMENT_KEY``
+names both axes -- ``linux-64-py311``, ``osx-64-py312``, ``osx-arm64-py311`` and so on.
 Neither axis is nondeterminism, and neither is the solver.
 
 * Python environment (astropy).  The py311 environment resolves astropy 7.1.0
@@ -2436,6 +2438,81 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
 }
 
 
+# Corrected production model, measured from unpatched solvers at 873f709.
+# Each osx-arm64 cell was reproduced in two fresh locked-environment processes.
+# Other platform cells must be measured independently; do not copy old pins.
+_POLARIZED_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
+    "healpix_polarized": {
+        "osx-arm64-py311": (
+            "6045fa036ece8c3688c39e49402ff957cb32e6b83c7643e5b92a3fc60b7a2d04",
+        ),
+        "osx-arm64-py312": (
+            "dbec117cab5878dcb8d77442763b52df66ba9466f5e4add204cf55bfc9c1ec6d",
+        ),
+    },
+    "heterogeneous_receptor_bases": {
+        "osx-arm64-py311": (
+            "6e4be2138c2ee5a0a14db8015a668d5f8f7c814aed946e715c503fcdf1fd6389",
+        ),
+        "osx-arm64-py312": (
+            "1a90f88aa0455eeba0c9593a7abfd1a3b5e7cc1f18e912dbcac14e606e005131",
+        ),
+    },
+    "point_full_efield_quadrupolar": {
+        "osx-arm64-py311": (
+            "184bf75e24ce1cb5e20533afb9361d6dfc2b30d3e8d345c4821c63f9b1fc9527",
+        ),
+        "osx-arm64-py312": (
+            "53cde2adae2858077e915bc1fa11212c29cdb2ac208b0a9c6d546bd4e50fb273",
+        ),
+    },
+    "point_gaussian_morphology": {
+        "osx-arm64-py311": (
+            "fdf093d0b713eb288bba732aa4409cb3ee67166c9e1132311e017c21d6ad293f",
+        ),
+        "osx-arm64-py312": (
+            "e5b32677bc4ec2589f2f4a69a2293fb522ea690034e21f5f808cdce448106f5c",
+        ),
+    },
+    "point_polarized_2times": {
+        "osx-arm64-py311": (
+            "6193b7438b4e30cd2fd9893fe346657fa16e490eaf3137c08e5872dca2cb1b56",
+        ),
+        "osx-arm64-py312": (
+            "865f94cc715365dffec8f51147123263a279ee8d4bb9dfba720cd4755154e414",
+        ),
+    },
+    "point_squint_rotated_linear_receptor": {
+        "osx-arm64-py311": (
+            "b1539a3cc131ac7d7dcf860c8025189f10c8d599b067f9d090eda7bd88b32902",
+        ),
+        "osx-arm64-py312": (
+            "ee70c17f2ee48d42928f5fc86b80ec44b7d646af1e545676bc5840844532c188",
+        ),
+    },
+}
+
+
+@pytest.mark.parametrize("workload", sorted(_POLARIZED_PRODUCTION_DIGESTS))
+def test_corrected_production_polarized_workload_fingerprints(
+    tmp_path, workload: str
+) -> None:
+    """Pin actual transported visibility cubes with no solver monkeypatches."""
+    cube = np.asarray(_WORKLOAD_RUNNERS[workload](tmp_path))
+    assert cube.shape == _WORKLOAD_SHAPES[workload]
+    assert str(cube.dtype) == "complex128"
+    assert np.all(np.isfinite(cube))
+    assert float(np.max(np.abs(cube))) > 0.0
+    _assert_pinned_digests(
+        (
+            _POLARIZED_PRODUCTION_DIGESTS[workload],
+            f"Corrected production polarized workload {workload!r}",
+            _cube_digest(cube),
+            cube,
+        ),
+    )
+
+
 @pytest.mark.parametrize("workload", sorted(_WORKLOAD_RUNNERS))
 def test_section_13_4_workload_fingerprints(
     tmp_path, workload: str, monkeypatch
@@ -2451,14 +2528,7 @@ def test_section_13_4_workload_fingerprints(
     # an explicit zero-transport ablation of the remaining kernel, not as pins
     # for the corrected polarized forward model. Independent public-path
     # spherical-oracle tests cover the new transport across sources and times.
-    changed = {
-        "healpix_polarized",
-        "heterogeneous_receptor_bases",
-        "point_full_efield_quadrupolar",
-        "point_gaussian_morphology",
-        "point_polarized_2times",
-        "point_squint_rotated_linear_receptor",
-    }
+    changed = _POLARIZED_PRODUCTION_DIGESTS
     if workload in changed:
         import radiosim.core.visibility as point
         import radiosim.core.visibility_healpix as diffuse

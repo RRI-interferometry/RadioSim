@@ -132,6 +132,11 @@ Changed
 Fixed
 ^^^^^
 
+- Corrected-production polarized visibility fingerprints now accompany the
+  six legacy zero-transport ablations. Separate unpatched-solver tests pin
+  observations reproduced in the locked macOS ARM Python 3.11/3.12 environments;
+  unmeasured platforms fail explicitly with the existing fingerprint diagnostics.
+
 - Direct RIME now transports catalogue polarization tangents into the
   operational apparent basis per source and time, in both point and HEALPix
   paths. Q/U rotate before coherency construction and Jones evaluation;

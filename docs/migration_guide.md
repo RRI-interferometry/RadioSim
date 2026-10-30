@@ -1266,3 +1266,16 @@ explicit zero-transport ablation to protect the rest of the kernel. They are
 not fingerprints of corrected production output. Independent spherical-oracle
 tests cover the new transport; no old platform digest is relabelled as a
 measurement of the new physical model.
+
+Corrected-production fingerprints now accompany those legacy ablations for all
+six polarized workloads: polarized HEALPix, heterogeneous receptors, full
+E-field beams, Gaussian morphology, two-time point polarization, and squint
+with rotated linear receptors. The production test runs the unpatched solver
+and records its cube under a distinct diagnostic name, so reference cubes and
+failure reports cannot be confused with the zero-transport model.
+
+The new pins were measured and reproduced in separate processes in the locked
+`osx-arm64-py311` and `osx-arm64-py312` environments. Other platform cells have
+not been measured; they fail explicitly as uncharacterized, using the existing
+fingerprint diagnostics. Add observations from those platforms independently,
+without copying a legacy or another environment's digest.
