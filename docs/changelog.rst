@@ -132,6 +132,12 @@ Changed
 Fixed
 ^^^^^
 
+- Direct RIME now transports catalogue polarization tangents into the
+  operational apparent basis per source and time, in both point and HEALPix
+  paths. Q/U rotate before coherency construction and Jones evaluation;
+  spectral/RM evaluation precedes transport, and I/V remain unchanged.
+  Polarized visibility values and their scientific fingerprints change.
+
 - M-mode result backend provenance now reports actual NumPy CPU computation
   with ``compilation_used=False``, including when JAX is requested for output
   wrapping. The requested backend and resolved output precision/dtype remain

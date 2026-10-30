@@ -1352,3 +1352,21 @@ def test_the_healpix_cache_never_reuses_one_matrix_across_two_efield_files(
     assert len(beam_system.state.handlers) == 2
     assert len(calls) == 2
     assert {antenna.number for antenna in calls} == {0, 1}
+
+
+@pytest.fixture(autouse=True)
+def operational_basis_fixture(monkeypatch):
+    """Synthetic horizontal geometry already supplies operational-basis Stokes."""
+    import radiosim.core.visibility as point
+    import radiosim.core.visibility_healpix as diffuse
+
+    monkeypatch.setattr(
+        point,
+        "icrs_tangent_basis_angle",
+        lambda ra, dec, time, location: np.zeros(len(ra)),
+    )
+    monkeypatch.setattr(
+        diffuse,
+        "tangent_basis_angle",
+        lambda coords, time, location, *, mask: np.zeros(np.count_nonzero(mask)),
+    )

@@ -54,6 +54,10 @@ from radiosim.core.jones_terms import (
 from radiosim.core.polarization import (
     stokes_to_coherency,
 )
+from radiosim.core.polarization_transport import (
+    icrs_tangent_basis_angle,
+    transport_linear_stokes,
+)
 from radiosim.core.receptor import ResolvedReceptorSet
 from radiosim.core.runtime_config import ResolvedSolverExecutionConfig
 from radiosim.core.sky.containers.constants import C_LIGHT
@@ -706,6 +710,15 @@ def _calculate_visibility(
                 )
             return empty_block[0]
 
+        transport_angle = None
+        if has_polarized_sources:
+            transport_angle = icrs_tangent_basis_angle(
+                _ra_rad[above_horizon],
+                _dec_rad[above_horizon],
+                current_obstime,
+                location,
+            )
+
         # Apply horizon filter for this time step
         source_stokes_I_t = source_stokes_I_orig[above_horizon]
         source_stokes_Q_t = source_stokes_Q_orig[above_horizon]
@@ -883,6 +896,14 @@ def _calculate_visibility(
             gauss_b_t = backend.asarray(gauss_b_t, dtype=backend.default_real_dtype)
             gauss_c_t = backend.asarray(gauss_c_t, dtype=backend.default_real_dtype)
 
+        angle_xp = (
+            backend.asarray(
+                _pad_host_repeated(transport_angle, source_bucket),
+                dtype=backend.default_real_dtype,
+            )
+            if transport_angle is not None
+            else None
+        )
         freq_blocks: list[Any] = []
         for freq_idx, freq in enumerate(frequencies):
             # Resolve Stokes at this observation frequency. Short-circuits to
@@ -909,6 +930,11 @@ def _calculate_visibility(
                 freq,
                 xp=xp,
             )
+
+            if angle_xp is not None:
+                Q_scaled, U_scaled = transport_linear_stokes(
+                    Q_scaled, U_scaled, angle_xp, xp=xp
+                )
 
             # Coherency matrices: (n_sources, 2, 2)
             coherency_matrices = stokes_to_coherency(

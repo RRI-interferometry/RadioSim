@@ -759,27 +759,24 @@ to recover the direction used for ``psi``. This is an internally consistent
 apparent/equinox-of-date, **TETE-like idealization**. It is neither an exact
 Astropy ``TETE`` transform nor a full apparent-place model.
 
-In particular, RadioSim does not currently transport the catalogue's ICRS
-polarization tangent basis into that operational apparent basis before applying
-``P``. For the retained HERA-site, three-source, three-time cross-validation
-fixture with refraction disabled, a public Astropy source-to-zenith construction
-bounds the omitted per-source/time angle between
-:math:`7.64484265255\times10^{-4}` and
-:math:`1.120043332414\times10^{-3}` radians. These numbers are
-**fixture-scoped**; they are not an all-sky accuracy bound.
+The direct point and HEALPix solvers transport each catalogue tangent basis
+into this operational basis before constructing coherency matrices. A shared
+host-side implementation differentiates the public, pressure-zero Astropy
+transform along source north using central angular steps of ``2**-12`` and
+``2**-13`` radians with Richardson extrapolation. The resulting local angle
+rotates Q/U as a spin-two field. I and V are invariant. Transport is applied
+after spectral/Faraday evaluation, before any Jones terms or source summation,
+and independently for every source and time; it is not a global fitted angle.
+HEALPix pixels use their declared native coordinate frame, including Galactic.
 
-The optional pinned ``pyradiosky`` reconstruction predicts the same mechanism.
-Applying its exact rotation to each source-time contribution before source
-summation reduces the direct linear-polarization residual from
-:math:`2.052050642874229\times10^{-3}` to
-:math:`2.400855498837282\times10^{-10}` in that fixture. This is an evidence
-correction, not a production option: the Jones chain and frame policy remain
-unchanged.
-
-``PrecisionConfig.ultra()`` increases supported numerical precision; it does
-not add tangent-basis transport and therefore does not remove this limitation.
-The limitation remains until a versioned optional artifact with independent
-acceptance exists.
+The optional pinned pyuvsim comparison uses a different tangent construction:
+pyradiosky orthogonalizes a whole-sky rotation and applies source-direction
+corrections. Local differentiation and that construction are not identical.
+The retained fixture's raw linear residual is approximately ``6.22e-5`` after
+transport, compared with ``2.05e-3`` before this correction. A source/time
+reference-frame reconciliation is diagnostic only; independent spherical
+position-angle tests validate the production transport directly. These numbers
+are fixture-scoped and are not an all-sky accuracy bound.
 
 T — troposphere: delay and opacity
 ----------------------------------

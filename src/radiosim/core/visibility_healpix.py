@@ -47,6 +47,10 @@ from radiosim.core.jones.evaluate import evaluate_antenna_jones
 from radiosim.core.jones.geometric import geometric_phase, uvw_in_wavelengths
 from radiosim.core.jones_terms import EMPTY_JONES_TERMS, ResolvedJonesTerms
 from radiosim.core.polarization import stokes_to_coherency
+from radiosim.core.polarization_transport import (
+    tangent_basis_angle,
+    transport_linear_stokes,
+)
 from radiosim.core.receptor import ResolvedReceptorSet
 from radiosim.core.runtime_config import ResolvedSolverExecutionConfig
 from radiosim.core.sky import (
@@ -462,6 +466,12 @@ def _calculate_visibility_healpix(
                 )
             return empty_block[0]
 
+        transport_angle = None
+        if use_polarization:
+            transport_angle = tangent_basis_angle(
+                pixel_coords, current_obstime, location, mask=above_horizon
+            )
+
         logical_n_visible = int(np.sum(above_horizon))
         source_bucket = _resolve_source_bucket(
             logical_n_visible,
@@ -508,6 +518,14 @@ def _calculate_visibility_healpix(
         # ======================================================================
         # FREQUENCY LOOP
         # ======================================================================
+        angle_xp = (
+            backend.asarray(
+                _pad_host_repeated(transport_angle, source_bucket),
+                dtype=backend.default_real_dtype,
+            )
+            if transport_angle is not None
+            else None
+        )
         freq_blocks: list[Any] = []
         for freq_idx, freq in enumerate(frequencies):
             wavelength_m = float(C_LIGHT) / float(freq)
@@ -591,6 +609,9 @@ def _calculate_visibility_healpix(
                     if V_vis is not None
                     else zero_stokes
                 )
+
+                if angle_xp is not None:
+                    Q_jy, U_jy = transport_linear_stokes(Q_jy, U_jy, angle_xp, xp=xp)
 
                 # Build per-pixel coherency matrices: (n_visible, 2, 2)
                 coherency = stokes_to_coherency(I_jy, Q_jy, U_jy, V_jy, xp=xp)

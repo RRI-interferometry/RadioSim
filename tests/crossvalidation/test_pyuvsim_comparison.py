@@ -63,7 +63,7 @@ Two explicit convention mappings, each derived rather than fitted
 Both simulators report the same ``(X=east, Y=north)`` frame, so raw ``Q`` and
 ``U`` are compared directly.  Only the independently documented Stokes-V sign
 mapping remains explicit.  The polarized comparison additionally decomposes the
-fixture by source and time and reconciles the raw milli-radian frame residual
+fixture by source and time and reconciles the remaining reference-frame residual
 with the exact pinned ``pyradiosky`` tangent-basis rotation.  Nothing in this
 module licenses the sentence "validated against pyuvsim" without naming exactly
 which quantity, at which tolerance.
@@ -706,8 +706,40 @@ def _run_sci007_comparison(tmp_path: Path, unit_beamfits: Path) -> Sci007Compari
     theirs_source_linear = (
         theirs_source_stokes[..., 1] + 1j * theirs_source_stokes[..., 2]
     )
+    # Production transports the local Astropy tangent. The pinned reference
+    # instead orthogonalizes a whole-sky rotation and perturbs each direction;
+    # reconcile only the remaining difference between those frame models.
+    from astropy import units as u
+    from astropy.coordinates import AltAz
+    from astropy.time import Time
+
+    from tests.unit.test_jones.test_polarization_transport import _operational
+
+    transport = np.empty_like(exact_angles)
+    for index, time in enumerate(
+        Time(
+            result.time_grid.utc_jd1, result.time_grid.utc_jd2, format="jd", scale="utc"
+        )
+    ):
+        frame = AltAz(obstime=time, location=_earth_location(), pressure=0 * u.hPa)
+        center = _operational(sky.skycoord, frame, _earth_location().lat.rad)
+        plus = _operational(
+            sky.skycoord.directional_offset_by(0 * u.rad, 1e-5 * u.rad),
+            frame,
+            _earth_location().lat.rad,
+        )
+        minus = _operational(
+            sky.skycoord.directional_offset_by(0 * u.rad, -1e-5 * u.rad),
+            frame,
+            _earth_location().lat.rad,
+        )
+        transport[index] = np.angle(
+            np.exp(1j * center.position_angle(plus).rad)
+            - np.exp(1j * center.position_angle(minus).rad)
+        )
+    remaining_angles = exact_angles - transport
     exact_corrected = np.sum(
-        ours_source_linear * np.exp(-2j * exact_angles[:, :, None, None]),
+        ours_source_linear * np.exp(-2j * remaining_angles[:, :, None, None]),
         axis=1,
     )
     exact_residual = (
@@ -715,7 +747,7 @@ def _run_sci007_comparison(tmp_path: Path, unit_beamfits: Path) -> Sci007Compari
         / linear_scale
     )
     wrong_sign = np.sum(
-        ours_source_linear * np.exp(2j * exact_angles[:, :, None, None]),
+        ours_source_linear * np.exp(2j * remaining_angles[:, :, None, None]),
         axis=1,
     )
     wrong_sign_residual = (
@@ -988,13 +1020,15 @@ def test_polarized_sources_with_jones_p_match_pyuvsim_in_common_east_x_frame(
     assert metrics["measured_intensity_relative"] < 1e-8
     assert metrics["measured_circular_relative_after_explicit_v_mapping"] < 1e-8
 
-    # Direct Q/U in the shared east-X frame, with no Q compensation.
+    # Direct Q/U after local tangent transport. The pinned reference uses
+    # whole-sky orthogonalization, so its residual is bounded separately from
+    # the independent local Astropy tangent oracle (which is much tighter).
     assert metrics["linear_scale_over_intensity_scale"] > 0.1
     assert np.any(comparison.valid_linear)
     raw_residual = metrics["measured_linear_relative_direct_q_u"]
-    assert 1e-3 < raw_residual < 5e-3, raw_residual
+    assert raw_residual < 1e-4, raw_residual
     global_residual = metrics["measured_linear_relative_single_global_angle"]
-    assert 1e-4 < global_residual < raw_residual, global_residual
+    assert 0 <= global_residual < raw_residual, global_residual
     exact_residual = metrics["measured_linear_relative_exact_source_time"]
     assert exact_residual < 5e-10, exact_residual
 

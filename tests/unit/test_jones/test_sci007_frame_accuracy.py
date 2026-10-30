@@ -1,4 +1,10 @@
-"""The fixture-scoped public polarization-frame accuracy bound."""
+"""Historical geometric angle gap, distinct from production tangent transport.
+
+The ideal spherical parallactic angle still differs from the ICRS zenith
+position angle. Production now closes the local basis gap separately; the
+independent transport and public-solver regressions live in
+``test_polarization_transport.py``.
+"""
 
 from __future__ import annotations
 

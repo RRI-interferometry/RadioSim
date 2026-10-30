@@ -1,6 +1,7 @@
 """Characterize the hybrid-runtime, worker, and backend baseline.
 
-Every test in this module pins current behavior of the solver, worker, backend,
+Except for the six explicitly labelled zero-transport legacy ablations, tests
+in this module pin current behavior of the solver, worker, backend,
 and offline-policy surfaces, and records raw-cube and ``scientific_sha256``
 reference digests for a set of hermetic workloads.  When a test's behavior is
 changed deliberately, the test is updated in the same commit.
@@ -1809,6 +1810,7 @@ def test_the_benchmark_harness_task_and_performance_test_now_exist() -> None:
         "test_cli_end_to_end.py",
         "test_hybrid_end_to_end.py",
         "test_jones_end_to_end.py",
+        "test_mmode_wheel_hashing.py",
         "test_sci004_mmode.py",
         "test_sci005_beam_physics.py",
         "test_sci006_output_roundtrip.py",
@@ -2435,14 +2437,50 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
 
 
 @pytest.mark.parametrize("workload", sorted(_WORKLOAD_RUNNERS))
-def test_section_13_4_workload_fingerprints(tmp_path, workload: str) -> None:
+def test_section_13_4_workload_fingerprints(
+    tmp_path, workload: str, monkeypatch
+) -> None:
     """Records raw-cube digests for the hermetic low-level solver workloads.
 
-    ``_cube_digest`` fixes the reproduction recipe, so a restructure can be shown
-    to have changed no number without rerunning a whole config.
+    Unpolarized pins cover the current solver. The six polarized families
+    below retain their pre-transport pins only under an explicit zero-angle
+    ablation, protecting the rest of the kernel. They do not claim unchanged
+    polarized output from the corrected production model.
     """
+    # The following pins predate catalogue tangent transport. Retain them as
+    # an explicit zero-transport ablation of the remaining kernel, not as pins
+    # for the corrected polarized forward model. Independent public-path
+    # spherical-oracle tests cover the new transport across sources and times.
+    changed = {
+        "healpix_polarized",
+        "heterogeneous_receptor_bases",
+        "point_full_efield_quadrupolar",
+        "point_gaussian_morphology",
+        "point_polarized_2times",
+        "point_squint_rotated_linear_receptor",
+    }
+    if workload in changed:
+        import radiosim.core.visibility as point
+        import radiosim.core.visibility_healpix as diffuse
+
+        transported_root = tmp_path / "transported"
+        transported_root.mkdir()
+        current = np.asarray(_WORKLOAD_RUNNERS[workload](transported_root))
+        monkeypatch.setattr(
+            point,
+            "icrs_tangent_basis_angle",
+            lambda ra, dec, time, location: np.zeros(len(ra)),
+        )
+        monkeypatch.setattr(
+            diffuse,
+            "tangent_basis_angle",
+            lambda coords, time, location, *, mask: np.zeros(np.count_nonzero(mask)),
+        )
     expected_shape = _WORKLOAD_SHAPES[workload]
     cube = _WORKLOAD_RUNNERS[workload](tmp_path)
+    if workload in changed:
+        assert np.max(np.abs(current - np.asarray(cube))) > 1e-10
+
     array = np.asarray(cube)
 
     assert array.shape == expected_shape

@@ -1249,3 +1249,20 @@ requires an explicit representation. Exclude mutation or rebinding through all
 payload, frequency-axis and pixel-ID aliases for the whole export/save call;
 read-only flags and shared backing are not exclusive ownership. This is local
 public attached save/load wiring, not a claim of native interoperability.
+
+
+## Direct-RIME catalogue polarization transport
+
+Point and HEALPix direct-RIME runs now transport catalogue Q/U into the
+solver's operational apparent North/East basis per source and time, before
+applying the Jones chain. Supply Stokes in the catalogue's declared native
+tangent basis; remove any external correction previously applied for the
+omitted ICRS transport. I/V and unpolarized simulations retain their physics.
+Polarized visibility values and fingerprints change. This does not change the
+separate frozen-CIRS m-mode frame model.
+
+The six affected legacy polarized raw-cube pins are retained only under an
+explicit zero-transport ablation to protect the rest of the kernel. They are
+not fingerprints of corrected production output. Independent spherical-oracle
+tests cover the new transport; no old platform digest is relabelled as a
+measurement of the new physical model.

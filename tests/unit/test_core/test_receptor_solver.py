@@ -856,3 +856,21 @@ def test_the_solvers_reject_anything_other_than_a_resolved_receptor_set(
             backend=get_backend("numpy"),
             receptors=None,
         )
+
+
+@pytest.fixture(autouse=True)
+def operational_basis_fixture(monkeypatch):
+    """Synthetic horizontal geometry already supplies operational-basis Stokes."""
+    import radiosim.core.visibility as point
+    import radiosim.core.visibility_healpix as diffuse
+
+    monkeypatch.setattr(
+        point,
+        "icrs_tangent_basis_angle",
+        lambda ra, dec, time, location: np.zeros(len(ra)),
+    )
+    monkeypatch.setattr(
+        diffuse,
+        "tangent_basis_angle",
+        lambda coords, time, location, *, mask: np.zeros(np.count_nonzero(mask)),
+    )

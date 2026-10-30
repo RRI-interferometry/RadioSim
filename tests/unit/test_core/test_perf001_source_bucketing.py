@@ -698,3 +698,21 @@ def test_healpix_planck_converts_logical_temperatures_before_zero_flux_padding(
     assert len(coherency_fluxes) == 1
     np.testing.assert_array_equal(coherency_fluxes[0], [1.0, 2.0, 3.0, 0.0])
     assert "logical=3, kernel=4" in caplog.text
+
+
+@pytest.fixture(autouse=True)
+def operational_basis_fixture(monkeypatch):
+    """Synthetic horizontal geometry already supplies operational-basis Stokes."""
+    import radiosim.core.visibility as point
+    import radiosim.core.visibility_healpix as diffuse
+
+    monkeypatch.setattr(
+        point,
+        "icrs_tangent_basis_angle",
+        lambda ra, dec, time, location: np.zeros(len(ra)),
+    )
+    monkeypatch.setattr(
+        diffuse,
+        "tangent_basis_angle",
+        lambda coords, time, location, *, mask: np.zeros(np.count_nonzero(mask)),
+    )
