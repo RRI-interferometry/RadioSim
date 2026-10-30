@@ -1306,3 +1306,24 @@ and matched existing legacy pins, so the legacy table needed no changes.
 Corrected-production native Intel macOS measurements remain pending. The recorded
 `osx-64` production observations still describe Rosetta, and must not be presented
 as native Intel CPU measurements.
+
+## Source-centred direct-RIME Gaussian morphology
+
+Gaussian envelopes now use each source's transported tangent-plane baseline
+coordinates, rather than the array's horizontal east/north components. The
+vertical baseline component participates, and catalogue position angles and
+angular scales are transported through the same apparent coordinate mapping
+as the source position. This changes resolved-source visibility amplitudes,
+including unpolarized Stokes I. Point components and zero-baseline integrated
+flux retain their behavior.
+
+The model is a local Gaussian Fourier approximation: source curvature and
+variation of the Jones response across its extent are not integrated. The
+regression reference resolves narrow Gaussian brightness distributions into
+point samples and checks quadrature convergence separately from model error.
+
+Only the Gaussian production fingerprint family changes. Old transported-Q/U
+fingerprints remain in an explicitly named horizontal-projection ablation.
+The older zero-polarization-transport Gaussian pin additionally disables the
+new morphology projection. Neither historical ablation describes corrected
+production output; their original observations remain intact.

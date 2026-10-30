@@ -3,6 +3,27 @@ Sky Models
 
 RadioSim supports multiple sky models for visibility simulations.
 
+Gaussian source morphology
+--------------------------
+
+Point components may carry ``major_arcsec`` and ``minor_arcsec`` FWHMs and a
+``pa_deg`` major-axis position angle measured east of catalogue north. The
+direct RIME solver pushes the catalogue East/North angular tangents through
+the pressure-zero ICRS-to-AltAz transform independently per source and time.
+The full ENU baseline, including its vertical component, is projected onto
+those tangents before the Gaussian Fourier envelope is evaluated. Applying
+the catalogue ellipse covariance in this basis transports its position angle
+and retains the transform's local angular scale, including aberration.
+
+This is a local small-source approximation with the Jones response evaluated
+at the component centre. It does not integrate sky curvature or Jones variation
+across a large extended component. Independent public-path regressions compare
+the envelope amplitude with converged resolved-brightness quadrature for narrow
+circular and elliptical sources. Zero-size components follow the point-source
+path, and zero baselines retain the component's integrated flux.
+
+This morphology is supported by ``rime``; ``mmode`` rejects Gaussian components.
+
 Available Sky Models
 --------------------
 

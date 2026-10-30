@@ -132,6 +132,12 @@ Changed
 Fixed
 ^^^^^
 
+- Direct RIME Gaussian morphology now projects full ENU baselines onto each
+  source's apparent tangent plane and transports the catalogue position angle
+  and local angular scale. Off-axis and non-coplanar Gaussian amplitudes change.
+  Corrected production fingerprints are separate from historical horizontal-UV
+  ablations; zero-size sources and zero-baseline integrated flux are unchanged.
+
 - Native Linux x86-64 polarized production fingerprints were measured on a
   physical AMD Ryzen 9 5900X in both locked Python environments. Six additional
   digests accompany the existing observations; all previous production and

@@ -24,6 +24,7 @@ from typing_extensions import override
 from radiosim.backends import ArrayBackend
 from radiosim.core.beam import BeamAngularDomainError, BeamSystem
 from radiosim.core.contraction import baseline_contraction_for
+from radiosim.core.gaussian_morphology import icrs_tangent_axes_enu, source_tangent_uv
 from radiosim.core.instrument import AntennaId
 from radiosim.core.instrument_adapters import InstrumentAdapterInvariantError
 
@@ -754,6 +755,12 @@ def _calculate_visibility(
             else None
         )
         if has_gaussians:
+            east_t, north_t = icrs_tangent_axes_enu(
+                _ra_rad[above_horizon],
+                _dec_rad[above_horizon],
+                current_obstime,
+                location,
+            )
             gauss_a_t = gauss_a_orig[above_horizon]
             gauss_b_t = gauss_b_orig[above_horizon]
             gauss_c_t = gauss_c_orig[above_horizon]
@@ -821,6 +828,8 @@ def _calculate_visibility(
                 axis=1,
             )
         if has_gaussians:
+            east_t = _pad_host_zeros(east_t, source_bucket)
+            north_t = _pad_host_zeros(north_t, source_bucket)
             gauss_a_t = _pad_host_zeros(gauss_a_t, source_bucket)
             gauss_b_t = _pad_host_zeros(gauss_b_t, source_bucket)
             gauss_c_t = _pad_host_zeros(gauss_c_t, source_bucket)
@@ -892,6 +901,8 @@ def _calculate_visibility(
                 source_per_channel_v_t, dtype=backend.default_real_dtype
             )
         if has_gaussians:
+            east_t = backend.asarray(east_t, dtype=backend.default_real_dtype)
+            north_t = backend.asarray(north_t, dtype=backend.default_real_dtype)
             gauss_a_t = backend.asarray(gauss_a_t, dtype=backend.default_real_dtype)
             gauss_b_t = backend.asarray(gauss_b_t, dtype=backend.default_real_dtype)
             gauss_c_t = backend.asarray(gauss_c_t, dtype=backend.default_real_dtype)
@@ -994,8 +1005,6 @@ def _calculate_visibility(
                 baseline_vectors_m=baseline_vectors,
                 wavelength_m=float(C_LIGHT) / float(freq),
             )
-            bl_u = uvw_wavelengths[:, 0:1]
-            bl_v = uvw_wavelengths[:, 1:2]
             phase = geometric_phase(
                 uvw_wavelengths=uvw_wavelengths,
                 dir_l=l_dir,
@@ -1006,6 +1015,7 @@ def _calculate_visibility(
 
             # Gaussian envelope: scalar attenuation per (baseline, source)
             if has_gaussians:
+                bl_u, bl_v = source_tangent_uv(uvw_wavelengths, east_t, north_t, xp=xp)
                 envelope = backend.exp(
                     -(
                         gauss_a_t * bl_u**2

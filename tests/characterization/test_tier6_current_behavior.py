@@ -1,6 +1,6 @@
 """Characterize the hybrid-runtime, worker, and backend baseline.
 
-Except for the six explicitly labelled zero-transport legacy ablations, tests
+Except for the explicitly labelled historical ablations, tests
 in this module pin current behavior of the solver, worker, backend,
 and offline-policy surfaces, and records raw-cube and ``scientific_sha256``
 reference digests for a set of hermetic workloads.  When a test's behavior is
@@ -2460,11 +2460,34 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
 }
 
 
-# Corrected production model: ARM observations at 873f709, translated x86 at
-# a609780, and native Linux Ryzen 9 5900X observations at 63133f3. Every observed
-# class was reproduced in two fresh locked-environment processes. The translated
-# classes use Rosetta (macOS) and Docker Desktop (Linux), with Nehalem BLAS
-# dispatch. Corrected-production native Intel macOS measurements remain pending.
+# Historical transported-polarization model with horizontal Gaussian UV.
+_GAUSSIAN_PRE_PROJECTION_DIGESTS: dict[str, tuple[str, ...]] = {
+    "linux-64-py311": (
+        "18dc088582c83c2f612182867ee1a1639125738eb896582e6155668f68f36171",
+    ),
+    "linux-64-py312": (
+        "49cbd8277b69ad024474eed0adcf2745f7fcfd3edd124b159e6cc273a869505d",
+    ),
+    "osx-64-py311": (
+        "ec3a3d75cc81dbf460be289481be633f290090cb77d6135f8ad8308b014491ec",
+    ),
+    "osx-64-py312": (
+        "575a7d463e6ea7b8b36eb9f42e710718edd3302369c857b4791fc3d3610a47fc",
+    ),
+    "osx-arm64-py311": (
+        "fdf093d0b713eb288bba732aa4409cb3ee67166c9e1132311e017c21d6ad293f",
+    ),
+    "osx-arm64-py312": (
+        "e5b32677bc4ec2589f2f4a69a2293fb522ea690034e21f5f808cdce448106f5c",
+    ),
+}
+
+
+# Non-Gaussian observations: ARM at 873f709, translated x86 at a609780, and
+# native Linux at 63133f3. The Gaussian row below uses source-centred geometry;
+# each cell was reproduced in two fresh processes on native ARM macOS, Rosetta
+# x86 macOS, or native Ryzen Linux. Its old model is pinned separately above.
+# Corrected-production native Intel macOS measurements remain pending.
 _POLARIZED_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "healpix_polarized": {
         "linux-64-py311": (
@@ -2532,22 +2555,22 @@ _POLARIZED_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     },
     "point_gaussian_morphology": {
         "linux-64-py311": (
-            "18dc088582c83c2f612182867ee1a1639125738eb896582e6155668f68f36171",
+            "04aef7d9591bec6ccec5274c538d1cbc94d835e819b7e2c40bf6004ed2b0fce9",
         ),
         "linux-64-py312": (
-            "49cbd8277b69ad024474eed0adcf2745f7fcfd3edd124b159e6cc273a869505d",
+            "6d0414038ba6c229015f3a73734f1ca6bd32e79138a350ac281ca9181705d5e9",
         ),
         "osx-64-py311": (
-            "ec3a3d75cc81dbf460be289481be633f290090cb77d6135f8ad8308b014491ec",
+            "89a17588743c9fea17324bbfaf7f398812eed838adba47179c02b5688e749a7a",
         ),
         "osx-64-py312": (
-            "575a7d463e6ea7b8b36eb9f42e710718edd3302369c857b4791fc3d3610a47fc",
+            "7322580159206764ae189b383b18bed460f6fd4f6949dd3268c3f22e1af05671",
         ),
         "osx-arm64-py311": (
-            "fdf093d0b713eb288bba732aa4409cb3ee67166c9e1132311e017c21d6ad293f",
+            "a87cf5ad065048a9480cf599d47712a74bf044dc2e839e89e382a78439d66688",
         ),
         "osx-arm64-py312": (
-            "e5b32677bc4ec2589f2f4a69a2293fb522ea690034e21f5f808cdce448106f5c",
+            "f60fe56ee82c90657ff55daded096a6b13c38cc2d34cbb47134d430d372904dd",
         ),
     },
     "point_polarized_2times": {
@@ -2595,6 +2618,26 @@ _POLARIZED_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
 }
 
 
+def _unprojected_gaussian_uv(uvw, east, north, *, xp):
+    """Historical morphology model: horizontal ENU components, not source UV."""
+    return uvw[:, 0:1], uvw[:, 1:2]
+
+
+def test_historical_gaussian_projection_ablation(tmp_path, monkeypatch):
+    import radiosim.core.visibility as point
+
+    monkeypatch.setattr(point, "source_tangent_uv", _unprojected_gaussian_uv)
+    cube = _WORKLOAD_RUNNERS["point_gaussian_morphology"](tmp_path)
+    _assert_pinned_digests(
+        (
+            _GAUSSIAN_PRE_PROJECTION_DIGESTS,
+            "Historical Gaussian horizontal-projection ablation",
+            _cube_digest(cube),
+            cube,
+        )
+    )
+
+
 @pytest.mark.parametrize("workload", sorted(_POLARIZED_PRODUCTION_DIGESTS))
 def test_corrected_polarized_pins_cover_the_locked_environment_matrix(
     workload: str,
@@ -2633,7 +2676,8 @@ def test_section_13_4_workload_fingerprints(
 ) -> None:
     """Records raw-cube digests for the hermetic low-level solver workloads.
 
-    Unpolarized pins cover the current solver. The six polarized families
+    Unpolarized pins cover the current solver. The Gaussian family also
+    disables source-centred morphology projection. The six polarized families
     below retain their pre-transport pins only under an explicit zero-angle
     ablation, protecting the rest of the kernel. They do not claim unchanged
     polarized output from the corrected production model.
@@ -2660,6 +2704,10 @@ def test_section_13_4_workload_fingerprints(
             "tangent_basis_angle",
             lambda coords, time, location, *, mask: np.zeros(np.count_nonzero(mask)),
         )
+    if workload == "point_gaussian_morphology":
+        # This family also predates source-centred morphology. Preserve that
+        # historical model explicitly, never as corrected production output.
+        monkeypatch.setattr(point, "source_tangent_uv", _unprojected_gaussian_uv)
     expected_shape = _WORKLOAD_SHAPES[workload]
     cube = _WORKLOAD_RUNNERS[workload](tmp_path)
     if workload in changed:
