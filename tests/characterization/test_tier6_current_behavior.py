@@ -12,9 +12,9 @@ Reproducibility scope of the pinned digests
 The historical fingerprints differ between the two locked Python
 environments *and* between the three locked pixi platforms. Each digest is
 reproducible to the bit *within* one ``(platform, python)`` environment and is
-not reproducible across either axis. Corrected polarized production pins have
-only been measured on osx-arm64 in both Python environments; their other
-platform cells remain uncharacterized and fail closed. ``_ENVIRONMENT_KEY``
+not reproducible across either axis. Corrected polarized production pins cover
+the same six environment cells, including translated Nehalem runtime classes
+on the x86 platforms. Unobserved classes still fail closed. ``_ENVIRONMENT_KEY``
 names both axes -- ``linux-64-py311``, ``osx-64-py312``, ``osx-arm64-py311`` and so on.
 Neither axis is nondeterminism, and neither is the solver.
 
@@ -2226,13 +2226,17 @@ _WORKLOAD_SHAPES: dict[str, tuple[int, ...]] = {
 #
 # The four polarized workloads' cubes are related to their predecessors by
 # ``V_new = P V_old P^H``, while the two unpolarized workloads and both shipped
-# configurations are unchanged.  The ``linux-64``/py311 cell of the
-# heterogeneous workload holds two accepted dispatch classes (AVX2 and
-# AVX-512).  The ``linux-64``/py312 AVX-512 class was sampled on a runner whose
+# configurations are unchanged. The historical ``linux-64``/py311 observations
+# of the heterogeneous workload cover AVX2 and AVX-512 dispatch classes.
+# The ``linux-64``/py312 AVX-512 class was sampled on a runner whose
 # machine fingerprint reports NumPy's AVX-512 effective dispatch and OpenBLAS
 # runtime core ``Cooperlake``; its candidate digest ``1dd95c93...`` is
 # byte-identical to ``P V_old P^H`` for the historical ``11d4c0a5...`` cube and
 # does not match that transform of the AVX2-class ``73f340f1...`` cube.
+# Additional translated Nehalem observations retain every historical pin. Each
+# new polarized ablation digest was reproduced with the actual pre-transport
+# solvers from 4e35b38 in the same locked runtime before it was admitted. See
+# docs/migration_guide.md for the execution venues and observation scope.
 _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "healpix_polarized": {
         "linux-64-py311": (
@@ -2243,9 +2247,11 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
         ),
         "osx-64-py311": (
             "e25b04df8050b94795f60e63caa16263e9d640c0a44e6bc76903fae2d34f0d2f",
+            "b2d0acec456ce806dc7a4a9030b155e19b35a19926ab0e2e59edc18a664580f3",
         ),
         "osx-64-py312": (
             "2d837ee537fe7d2308c854613425e726a53b8033d0085ffa8e1267fc862d0fb6",
+            "2b8937266660e79522bc72178b5f80252a448363edcd869f703664fbff64b532",
         ),
         "osx-arm64-py311": (
             "b899e1335379a268aef6a8bd26eae8d3b504e1a162131f4cd124f94af6ae5eaa",
@@ -2278,16 +2284,20 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
         "linux-64-py311": (
             "eda7da522277fc70576abd882e2b4984a3823e19c5ca588b35b530fc65af107c",
             "9f07661c3348515e5fd1acc478606badd2f4c8a143f67008f8922aabedff04c5",
+            "1f192b5863b66301609cbb49f575c29a5d9812fd19d2d17cb1bfc5ee79902e00",
         ),
         "linux-64-py312": (
             "6b7d21ab4358b8a6597c1018eb4bafa391cc42b4358d656c4f1d06dee5eb2c97",
             "1dd95c932cec803f06476205670a4902f0f53140d78261e08dc7aad5bac9c995",
+            "b9097ea88daf5b2d0c2a91450c24b2e8013ccc6c4b292918b289baca5d025ff4",
         ),
         "osx-64-py311": (
             "019a863498cce18ed6ab8d2bb3cc0154645ad9a4a2e517252ec6c4f9b8ff5121",
+            "834a972f3925e894b87a39f9df6dc21f76fd7faf7e81ef6ecbcc2d1ded58826d",
         ),
         "osx-64-py312": (
             "2c2254df7914ea3d313f43d60228ffb73df9554d8c2bcb18bbf1037593def395",
+            "617bf82b115760d3b1f7dc85c5caa22389554b407d382e5c2c534f3ae3e2a92d",
         ),
         "osx-arm64-py311": (
             "0b67f896e27b43175cf3c09ea5dd5c642127a7da158dc5e0b65d3cfcca835687",
@@ -2317,6 +2327,7 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
         "linux-64-py311": (
             "6c50eabf45ed99284c594780502a32697a16ffac9ad1ec6afbbd426ddf782389",
             "1dd695bb8dabe09f96036b8e5022654f77d981e778cbbd9d3f8bd3e4f2a108dc",
+            "7dbda8141a1e988918554aa4df038f73242cf5ee7a399255cde3279733ad2f0f",
         ),
         # Second linux-64-py312 class: AMD EPYC 9V45 dispatching the full
         # AVX-512 set, where the recorded class ran on EPYC 9V74 with AVX/AVX2
@@ -2326,12 +2337,15 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
         "linux-64-py312": (
             "e495b43cfeb91e2d8fb1fb32625727321d0253cb55306437f081f9ad9da2f52e",
             "da4ef790e9b96deb6e9f92c059d3c7c613e07a30a11d647fe0c606def2fe907d",
+            "c1011df082c1292fda4d0b028e408678d1e3d740113a07dd06411e55faf16adc",
         ),
         "osx-64-py311": (
             "229b7b7a9d92a1e0ce00f8810eb8057d152b7199004406b3cc3553525efdd393",
+            "365e7d9220804f04938fd6ebfcb921cc3493f359ba9d3dcb7582b0db1e89e004",
         ),
         "osx-64-py312": (
             "1838208d00d4306e06d65074d5a860097096e5928a7d55fccd018843fc8ae53d",
+            "697c8245ee5537c5a8f4a3327600acde227b02f78a064f46a61644d34d1de70f",
         ),
         "osx-arm64-py311": (
             "87ae1a927ffd6ae371979a9b2f11f5b6161acd3075f546e05c4c05f5a9a5e99d",
@@ -2349,9 +2363,11 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
         ),
         "osx-64-py311": (
             "c3b9acefe0bade36ec66cce5f3571243fc6dc6fcf6e15427fec09c7bb5ad2b3d",
+            "2745a9228f95190821a26bc1fac16b04b90340b7310e3410d0a1aac055365db5",
         ),
         "osx-64-py312": (
             "9520888b16249baa6e6993589db96c3c91189b5cfc23daa257472af0b33a192c",
+            "3d0654c85f7e33a0e258d04ab2e4679a530a47909f5b8a1a387cfbaa61b27498",
         ),
         "osx-arm64-py311": (
             "695be696f1a0aee47a709493b874e4eee49841ab823ba7a91c182802ae4fc418",
@@ -2369,9 +2385,11 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
         ),
         "osx-64-py311": (
             "f56eed5320c20dcd4ef8d891f40b7ffe428a4834b993cf410294a2517aca2f61",
+            "064066471f97993f87e45042d3ea860e69e7ac1c714ecf75da0a62e6f28b678c",
         ),
         "osx-64-py312": (
             "90c223c09d1ed5865b3acbb70fd23f713cb19c6059e1914ea095aeeb84244a40",
+            "7e3bb21d3349ff41a5052324829a27542b6de8144ec457b333c7efb0de46f635",
         ),
         "osx-arm64-py311": (
             "0dcc4d86a6295056e06271ff9a8f89bc9fb8da5120a0922afc1443f070687e14",
@@ -2394,6 +2412,7 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
         "linux-64-py311": (
             "b0bb910824ecbfba62f87a1885912a4c70e3b75f10134f459e81d79bdf3a9a8f",
             "02b3b0a942272d4dc0984371c109818938b8ed047b6ecd57ad898733fda29fee",
+            "1d273d18df70f5b0f638380a35cfab8af956435c7f485442b8246f7d10846d39",
         ),
         # Second linux-64-py312 class: EPYC 9V45 full-AVX-512 dispatch,
         # measured max|dV| = 1.26e-16, max rel = 1.14e-14 against the recorded
@@ -2401,12 +2420,15 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
         "linux-64-py312": (
             "d4be455782ed07d09ec5b8f401efb1b72cc0f514a7e827feb3f11708d36ed79b",
             "2ca8ca37e8b508ecc7c180497c3b6d70ed68725f8147d12672d2fe00fa538043",
+            "e0cd4fa9139a4f09754d6f8f51b832a8e4338b8c775a6bebd74c2ea1229386fc",
         ),
         "osx-64-py311": (
             "e80349aa1443464674151713900bd49a91a9388879ba645d1370d3edda3ce416",
+            "a329944d0a5873c07787e7e73bf10374d3e6c1f1aefad7ea5ee4dbbc9451e98c",
         ),
         "osx-64-py312": (
             "3536a08dd019fabdb09fbb2df07641cb820d33fe9b5b420583f70f105affaefe",
+            "2ba5a7396f2a5c6b74bead5c9feecb5e4e316e1934c868b61858fdf75d84c71e",
         ),
         "osx-arm64-py311": (
             "2b42465f7a36b2cd6bbfbdc2a2a48fcad1510194ca61eda08d5dbc2e67ef630d",
@@ -2438,11 +2460,24 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
 }
 
 
-# Corrected production model, measured from unpatched solvers at 873f709.
-# Each osx-arm64 cell was reproduced in two fresh locked-environment processes.
-# Other platform cells must be measured independently; do not copy old pins.
+# Corrected production model: ARM observations at 873f709, x86 at a609780.
+# Every cell was reproduced in two fresh locked-environment processes. The x86
+# observations use Rosetta (macOS) and Docker Desktop translation (Linux), with
+# Nehalem BLAS dispatch. They do not claim native Intel CPU measurements.
 _POLARIZED_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "healpix_polarized": {
+        "linux-64-py311": (
+            "ea3b066cb304aa69ecb4dcf264fdea4a53e4f82483719b505fab376583c25110",
+        ),
+        "linux-64-py312": (
+            "acb8be733e0417f302575f413aa8f20494c86cc08b16496d66a408fe43b6e25e",
+        ),
+        "osx-64-py311": (
+            "2709c4d948ddf2876fc4153b4a8ced70e17d127231fdb211e87ef97807845207",
+        ),
+        "osx-64-py312": (
+            "75bebfb9d84bc2fb21e40f9ca076167a63d1e76b1fd4b2351af196fb0333de0e",
+        ),
         "osx-arm64-py311": (
             "6045fa036ece8c3688c39e49402ff957cb32e6b83c7643e5b92a3fc60b7a2d04",
         ),
@@ -2451,6 +2486,18 @@ _POLARIZED_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
         ),
     },
     "heterogeneous_receptor_bases": {
+        "linux-64-py311": (
+            "9758ea75f1e8cd331b5f7b43e6b09413f7cdbe5e0086157d866247e1ad896f65",
+        ),
+        "linux-64-py312": (
+            "debc5a35c494de801e6a25158187830a98e2979e6b6e7c3bcd199e40545b0118",
+        ),
+        "osx-64-py311": (
+            "e7c817a48b55b164b7adb8189a743537afdbd4af88ecc3c6431cdf398de3a0b6",
+        ),
+        "osx-64-py312": (
+            "a56d604ba9b11bf72745c9b8a895fd31e8806d183fed2b84ec429754db2327cd",
+        ),
         "osx-arm64-py311": (
             "6e4be2138c2ee5a0a14db8015a668d5f8f7c814aed946e715c503fcdf1fd6389",
         ),
@@ -2459,6 +2506,18 @@ _POLARIZED_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
         ),
     },
     "point_full_efield_quadrupolar": {
+        "linux-64-py311": (
+            "07fe9d176b59d3669488d27d24024bdfefb6acd413b73be7eda45f0172cd3bc4",
+        ),
+        "linux-64-py312": (
+            "4c81aa64f18c794b372fdbe9c472e8a2d64c0f6f24718780a9596bdd9075b6f2",
+        ),
+        "osx-64-py311": (
+            "80e9c6943f9dbc9a891bfad1076c716961b9e611915487b7d2e3dc039efd6cd6",
+        ),
+        "osx-64-py312": (
+            "a771b779c69a4e94cb35cda66eb1e311d69f42c0fa5f0b801b05ac37119a49db",
+        ),
         "osx-arm64-py311": (
             "184bf75e24ce1cb5e20533afb9361d6dfc2b30d3e8d345c4821c63f9b1fc9527",
         ),
@@ -2467,6 +2526,18 @@ _POLARIZED_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
         ),
     },
     "point_gaussian_morphology": {
+        "linux-64-py311": (
+            "18dc088582c83c2f612182867ee1a1639125738eb896582e6155668f68f36171",
+        ),
+        "linux-64-py312": (
+            "49cbd8277b69ad024474eed0adcf2745f7fcfd3edd124b159e6cc273a869505d",
+        ),
+        "osx-64-py311": (
+            "ec3a3d75cc81dbf460be289481be633f290090cb77d6135f8ad8308b014491ec",
+        ),
+        "osx-64-py312": (
+            "575a7d463e6ea7b8b36eb9f42e710718edd3302369c857b4791fc3d3610a47fc",
+        ),
         "osx-arm64-py311": (
             "fdf093d0b713eb288bba732aa4409cb3ee67166c9e1132311e017c21d6ad293f",
         ),
@@ -2475,6 +2546,18 @@ _POLARIZED_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
         ),
     },
     "point_polarized_2times": {
+        "linux-64-py311": (
+            "57a29e0d057dfedcb71ffe651d6c1c6f2ba71f4038614c5db11a3ea34f2f2c9b",
+        ),
+        "linux-64-py312": (
+            "88100eacc547e5c2545b1d691f93a22a0213bd3833dfb7e8dc1a77ac5e24225d",
+        ),
+        "osx-64-py311": (
+            "afe5c529f51b1da3048c7f532debacce974ad46795042b1ba2de34a1070efb31",
+        ),
+        "osx-64-py312": (
+            "3ca7d8a5bf0b84ea440c09d05804decb54074efa1990836bb9d8999593421f34",
+        ),
         "osx-arm64-py311": (
             "6193b7438b4e30cd2fd9893fe346657fa16e490eaf3137c08e5872dca2cb1b56",
         ),
@@ -2483,6 +2566,18 @@ _POLARIZED_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
         ),
     },
     "point_squint_rotated_linear_receptor": {
+        "linux-64-py311": (
+            "a4e8cdd4fe76edd77c24411afa70f5ad3a985d57019f43f5a6c6cc059422f1db",
+        ),
+        "linux-64-py312": (
+            "13ce7bd6c2bd16147c6aab0cbdec923932182ab34f5dfbd4be7e1f869614a482",
+        ),
+        "osx-64-py311": (
+            "06c898df0c905b950f872ca45746736e7fa7d96c8061cabee0d3f24bbf482b45",
+        ),
+        "osx-64-py312": (
+            "67d1e9a98cf87783c3102d2972394835f731b3b3b88e42d1d4affd94e44eb790",
+        ),
         "osx-arm64-py311": (
             "b1539a3cc131ac7d7dcf860c8025189f10c8d599b067f9d090eda7bd88b32902",
         ),
@@ -2491,6 +2586,18 @@ _POLARIZED_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
         ),
     },
 }
+
+
+@pytest.mark.parametrize("workload", sorted(_POLARIZED_PRODUCTION_DIGESTS))
+def test_corrected_polarized_pins_cover_the_locked_environment_matrix(
+    workload: str,
+) -> None:
+    """Every supported platform/Python cell has its own production observation."""
+    table = _POLARIZED_PRODUCTION_DIGESTS[workload]
+    assert set(table) == set(_MEASURED_ENVIRONMENTS)
+    for environment, digests in table.items():
+        assert digests
+        assert set(digests).isdisjoint(_WORKLOAD_DIGESTS[workload][environment])
 
 
 @pytest.mark.parametrize("workload", sorted(_POLARIZED_PRODUCTION_DIGESTS))

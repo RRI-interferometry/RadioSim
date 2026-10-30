@@ -1274,8 +1274,21 @@ with rotated linear receptors. The production test runs the unpatched solver
 and records its cube under a distinct diagnostic name, so reference cubes and
 failure reports cannot be confused with the zero-transport model.
 
-The new pins were measured and reproduced in separate processes in the locked
-`osx-arm64-py311` and `osx-arm64-py312` environments. Other platform cells have
-not been measured; they fail explicitly as uncharacterized, using the existing
-fingerprint diagnostics. Add observations from those platforms independently,
-without copying a legacy or another environment's digest.
+All six platform/Python cells now have measured production pins, each reproduced
+in two fresh processes using the unchanged lockfile. The ARM observations use
+the native `osx-arm64-py311` and `osx-arm64-py312` environments. The additional
+observations use `osx-64-py311` and `osx-64-py312` binaries under Rosetta on
+macOS 27.2, and `linux-64-py311` and `linux-64-py312` binaries in an Ubuntu 24.04
+x86-64 container under Docker Desktop translation (glibc 2.39). Both translated
+venues run on an Apple M1 Max and report Nehalem BLAS dispatch. These are
+observations of those runtime classes, not measurements on native Intel CPUs.
+
+The source snapshot for the new x86 observations is `a609780`. Imports were
+checked against the isolated source tree. Additional legacy Nehalem digests
+were admitted only after the actual pre-transport solvers from `4e35b38`
+reproduced the zero-transport ablations byte-for-byte in the same environment.
+All historical legacy digests remain in their observation sets.
+
+An unobserved runtime class still fails explicitly with the existing
+fingerprint diagnostics. Measure and adjudicate that class independently;
+never copy a legacy or another environment's digest into a production cell.
