@@ -132,6 +132,11 @@ Changed
 Fixed
 ^^^^^
 
+- Native Linux x86-64 polarized production fingerprints were measured on a
+  physical AMD Ryzen 9 5900X in both locked Python environments. Six additional
+  digests accompany the existing observations; all previous production and
+  legacy pins are retained, and the legacy table is unchanged by this addition.
+
 - Corrected-production polarized visibility fingerprints now accompany the
   six legacy zero-transport ablations. Separate unpatched-solver tests pin
   observations reproduced in both locked Python environments on macOS ARM,

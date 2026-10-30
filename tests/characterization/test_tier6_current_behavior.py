@@ -2460,10 +2460,11 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
 }
 
 
-# Corrected production model: ARM observations at 873f709, x86 at a609780.
-# Every cell was reproduced in two fresh locked-environment processes. The x86
-# observations use Rosetta (macOS) and Docker Desktop translation (Linux), with
-# Nehalem BLAS dispatch. They do not claim native Intel CPU measurements.
+# Corrected production model: ARM observations at 873f709, translated x86 at
+# a609780, and native Linux Ryzen 9 5900X observations at 63133f3. Every observed
+# class was reproduced in two fresh locked-environment processes. The translated
+# classes use Rosetta (macOS) and Docker Desktop (Linux), with Nehalem BLAS
+# dispatch. Corrected-production native Intel macOS measurements remain pending.
 _POLARIZED_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "healpix_polarized": {
         "linux-64-py311": (
@@ -2488,9 +2489,11 @@ _POLARIZED_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "heterogeneous_receptor_bases": {
         "linux-64-py311": (
             "9758ea75f1e8cd331b5f7b43e6b09413f7cdbe5e0086157d866247e1ad896f65",
+            "28521d43dde62495ec333c867e32fc5ac7d329528fd08781213521d0f51510e9",
         ),
         "linux-64-py312": (
             "debc5a35c494de801e6a25158187830a98e2979e6b6e7c3bcd199e40545b0118",
+            "bccfaf96167bce82d60ee7ed805528b3c20e3538195728c8bf7bc1711eb2a953",
         ),
         "osx-64-py311": (
             "e7c817a48b55b164b7adb8189a743537afdbd4af88ecc3c6431cdf398de3a0b6",
@@ -2508,9 +2511,11 @@ _POLARIZED_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "point_full_efield_quadrupolar": {
         "linux-64-py311": (
             "07fe9d176b59d3669488d27d24024bdfefb6acd413b73be7eda45f0172cd3bc4",
+            "21d05e20cd6456eacdc90d642830d15beff161b2fd8f7ee4d2a30645204c2c4a",
         ),
         "linux-64-py312": (
             "4c81aa64f18c794b372fdbe9c472e8a2d64c0f6f24718780a9596bdd9075b6f2",
+            "152ab1f955568f900992aa47495008df0bdb516bb3718036d3f29d446187c980",
         ),
         "osx-64-py311": (
             "80e9c6943f9dbc9a891bfad1076c716961b9e611915487b7d2e3dc039efd6cd6",
@@ -2568,9 +2573,11 @@ _POLARIZED_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "point_squint_rotated_linear_receptor": {
         "linux-64-py311": (
             "a4e8cdd4fe76edd77c24411afa70f5ad3a985d57019f43f5a6c6cc059422f1db",
+            "ae61b53460b796417dbc85b5a621ee01c30320d26f4ab11c35d60b725e4144e3",
         ),
         "linux-64-py312": (
             "13ce7bd6c2bd16147c6aab0cbdec923932182ab34f5dfbd4be7e1f869614a482",
+            "9acc46a5b7d43bde4261c767b18192a37239c037e8949a7f13e7c511795c6500",
         ),
         "osx-64-py311": (
             "06c898df0c905b950f872ca45746736e7fa7d96c8061cabee0d3f24bbf482b45",

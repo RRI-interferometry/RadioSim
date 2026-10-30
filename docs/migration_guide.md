@@ -1292,3 +1292,17 @@ All historical legacy digests remain in their observation sets.
 An unobserved runtime class still fails explicitly with the existing
 fingerprint diagnostics. Measure and adjudicate that class independently;
 never copy a legacy or another environment's digest into a production cell.
+
+Native Linux x86-64 observations were subsequently measured from source snapshot
+`63133f3` on a physical AMD Ryzen 9 5900X, with no virtualization detected, in
+both locked Python environments. Imported source paths and source/lockfile
+hashes were checked, and every workload reproduced in two fresh processes.
+Six additional production digests were appended for the heterogeneous-receptor,
+full E-field, and squint workloads; the other three workloads in each environment
+reproduced existing production digests. Every historical production pin remains.
+All six legacy ablations in each environment reproduced the pre-transport solvers
+and matched existing legacy pins, so the legacy table needed no changes.
+
+Corrected-production native Intel macOS measurements remain pending. The recorded
+`osx-64` production observations still describe Rosetta, and must not be presented
+as native Intel CPU measurements.
