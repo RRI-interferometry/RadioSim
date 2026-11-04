@@ -1816,6 +1816,7 @@ def test_the_benchmark_harness_task_and_performance_test_now_exist() -> None:
         "test_sci004_mmode.py",
         "test_sci005_beam_physics.py",
         "test_sci006_output_roundtrip.py",
+        "test_standard_export_phase_convention.py",
     ]
 
     benchmarks = REPO_ROOT / "src" / "radiosim" / "benchmarks"
