@@ -421,6 +421,9 @@ def _write_fits_image(path, *, with_beam):
         h["BUNIT"] = "Jy/beam"
         h["BMAJ"] = 0.5
         h["BMIN"] = 0.25
+    else:
+        # BUNIT is required; a missing BUNIT is rejected, never assumed K.
+        h["BUNIT"] = "K"
     hdu.writeto(path, overwrite=True)
 
 

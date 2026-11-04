@@ -2,9 +2,22 @@
 
 Keeps flux-density ↔ brightness-temperature physics out of I/O, TAP, and
 reprojection code in :mod:`radiosim.core.sky.loaders`.
+
+Brightness-unit strings (FITS ``BUNIT``, skyh5 ``Data/stokes`` ``unit``
+attributes, pyradiosky ``stokes`` quantities) are parsed by one helper,
+:func:`parse_brightness_unit`, which delegates to :mod:`astropy.units` so SI
+prefixes (``mK``, ``uJy/beam``, ``MJy/sr``), spacing and the FITS exponent
+syntax are honoured exactly. Every parsed unit is reduced to one of four
+canonical kinds — ``K``, ``Jy/sr``, ``Jy/beam``, ``Jy/pixel`` — plus the exact
+multiplicative scale onto that canonical unit. An empty, missing or
+unrecognised unit is an error; nothing defaults to Kelvin.
 """
 
 from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any, Literal
 
 import numpy as np
 
@@ -12,6 +25,210 @@ from ..containers.constants import (
     flux_density_to_brightness_temp,
     rayleigh_jeans_factor,
 )
+
+BrightnessUnitKind = Literal["K", "Jy/sr", "Jy/beam", "Jy/pixel"]
+
+#: Canonical brightness kinds, in the order reported by error messages.
+BRIGHTNESS_UNIT_KINDS: tuple[BrightnessUnitKind, ...] = (
+    "K",
+    "Jy/sr",
+    "Jy/beam",
+    "Jy/pixel",
+)
+
+#: Example spellings named in error messages (every one of these parses).
+ACCEPTED_BRIGHTNESS_UNIT_EXAMPLES: dict[BrightnessUnitKind, tuple[str, ...]] = {
+    "K": ("K", "mK", "uK", "K_RJ", "K (RJ)"),
+    "Jy/sr": ("Jy/sr", "mJy/sr", "MJy/sr"),
+    "Jy/beam": ("Jy/beam", "JY/BEAM", "mJy/beam", "uJy/beam"),
+    "Jy/pixel": ("Jy/pixel", "JY/PIXEL", "mJy/pixel"),
+}
+
+# Unprefixed canonical spellings accepted case-insensitively (whitespace
+# removed). All-uppercase strings are matched *only* against this table: an
+# uppercased prefix cannot distinguish milli (``m``) from mega (``M``), so
+# ``MJY/SR`` or ``MK`` is rejected rather than guessed.
+_CASE_INSENSITIVE_CANONICAL: dict[str, BrightnessUnitKind] = {
+    "K": "K",
+    "KELVIN": "K",
+    "JY/SR": "Jy/sr",
+    "JY/STERADIAN": "Jy/sr",
+    "JY/BEAM": "Jy/beam",
+    "JY/PIXEL": "Jy/pixel",
+    "JY/PIX": "Jy/pixel",
+}
+
+# Rayleigh-Jeans qualifiers on a temperature unit (``K_RJ``, ``uK_RJ``,
+# ``K (RJ)``). The qualifier names the convention the value already uses; it
+# carries no scale.
+_RJ_SUFFIX = re.compile(r"^(?P<base>.*?)\s*(?:_RJ|\(\s*RJ\s*\))$", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class ParsedBrightnessUnit:
+    """A brightness unit reduced to a canonical kind and an exact scale.
+
+    ``value_in_canonical = scale * value_in_original_unit``.
+    """
+
+    original: str
+    kind: BrightnessUnitKind
+    scale: float
+
+    @property
+    def is_flux_unit(self) -> bool:
+        """True for the Jy-based kinds (anything but Kelvin)."""
+        return self.kind != "K"
+
+
+def _accepted_units_text(allowed: tuple[BrightnessUnitKind, ...]) -> str:
+    parts = []
+    for kind in allowed:
+        examples = ", ".join(ACCEPTED_BRIGHTNESS_UNIT_EXAMPLES[kind])
+        parts.append(f"{kind} (e.g. {examples})")
+    return "; ".join(parts) + (
+        ". Any SI prefix is accepted through astropy.units; an all-uppercase "
+        "prefixed spelling (e.g. 'MJY/SR') is ambiguous and rejected"
+    )
+
+
+def _canonical_unit(kind: BrightnessUnitKind) -> Any:
+    import astropy.units as u
+
+    return {
+        "K": u.K,
+        "Jy/sr": u.Jy / u.sr,
+        "Jy/beam": u.Jy / u.beam,
+        "Jy/pixel": u.Jy / u.pix,
+    }[kind]
+
+
+def _classify_astropy_unit(
+    unit: Any, allowed: tuple[BrightnessUnitKind, ...]
+) -> tuple[BrightnessUnitKind, float] | None:
+    for kind in allowed:
+        target = _canonical_unit(kind)
+        if unit.is_equivalent(target):
+            return kind, float(unit.to(target))
+    return None
+
+
+def parse_brightness_unit(
+    unit: Any,
+    *,
+    allowed: tuple[BrightnessUnitKind, ...] = BRIGHTNESS_UNIT_KINDS,
+    source: str = "brightness unit",
+) -> ParsedBrightnessUnit:
+    """Parse a brightness unit into a canonical kind and an exact scale.
+
+    Parameters
+    ----------
+    unit : str or astropy unit or None
+        The declared unit: a FITS ``BUNIT`` string, a skyh5 ``unit``
+        attribute, or an :class:`astropy.units.UnitBase`.
+    allowed : tuple of str
+        Canonical kinds the caller can handle. A unit of any other physical
+        type is rejected.
+    source : str
+        Label naming where the unit came from, used in error messages.
+
+    Returns
+    -------
+    ParsedBrightnessUnit
+
+    Raises
+    ------
+    ValueError
+        If the unit is missing, empty, unparseable, ambiguous, or not
+        convertible to one of ``allowed`` without an equivalency.
+    """
+    import astropy.units as u
+
+    accepted = _accepted_units_text(allowed)
+
+    if isinstance(unit, u.UnitBase):
+        original = unit.to_string()
+        classified = _classify_astropy_unit(unit, allowed)
+        if classified is None:
+            raise ValueError(
+                f"{source}: unit {original!r} is not a supported brightness "
+                f"unit. Accepted units: {accepted}."
+            )
+        kind, scale = classified
+        return ParsedBrightnessUnit(original=original, kind=kind, scale=scale)
+
+    if unit is None:
+        raise ValueError(
+            f"{source}: no brightness unit is declared (got None). Declare the "
+            f"unit explicitly; it is never assumed to be Kelvin. "
+            f"Accepted units: {accepted}."
+        )
+    if isinstance(unit, bytes):
+        unit = unit.decode("utf-8")
+    if not isinstance(unit, str):
+        raise ValueError(
+            f"{source}: brightness unit must be a string, got "
+            f"{type(unit).__name__} {unit!r}. Accepted units: {accepted}."
+        )
+    original = unit
+    text = unit.strip()
+    if not text:
+        raise ValueError(
+            f"{source}: brightness unit is empty ({original!r}). Declare the "
+            f"unit explicitly; it is never assumed to be Kelvin. "
+            f"Accepted units: {accepted}."
+        )
+
+    rj_match = _RJ_SUFFIX.match(text)
+    rj_qualified = rj_match is not None and rj_match.group("base").strip() != ""
+    if rj_qualified:
+        assert rj_match is not None
+        text = rj_match.group("base").strip()
+    candidate_kinds: tuple[BrightnessUnitKind, ...] = (
+        tuple(k for k in allowed if k == "K") if rj_qualified else allowed
+    )
+
+    def _reject(reason: str) -> ValueError:
+        return ValueError(
+            f"{source}: brightness unit {original!r} {reason}. "
+            f"Accepted units: {accepted}."
+        )
+
+    squeezed = re.sub(r"\s+", "", text).upper()
+    table_kind = _CASE_INSENSITIVE_CANONICAL.get(squeezed)
+
+    def _from_table() -> ParsedBrightnessUnit:
+        assert table_kind is not None
+        if table_kind not in candidate_kinds:
+            raise _reject("is not a supported brightness unit here")
+        return ParsedBrightnessUnit(original=original, kind=table_kind, scale=1.0)
+
+    if text == text.upper():
+        # All-uppercase spellings (``JY/BEAM``, ``K``) are matched only
+        # against the unprefixed canonical table, never handed to astropy:
+        # ``MK`` would parse as megakelvin.
+        if table_kind is not None:
+            return _from_table()
+        raise _reject(
+            "is not an accepted spelling: all-uppercase units are matched only "
+            "against the unprefixed canonical spellings (K, JY/SR, JY/BEAM, "
+            "JY/PIXEL), because an uppercased SI prefix cannot distinguish "
+            "milli 'm' from mega 'M'"
+        )
+
+    try:
+        parsed = u.Unit(text, parse_strict="raise")
+    except ValueError:
+        if table_kind is not None:
+            # Mixed-case canonical spelling such as ``Jy/Beam``.
+            return _from_table()
+        raise _reject("could not be parsed by astropy.units") from None
+
+    classified = _classify_astropy_unit(parsed, candidate_kinds)
+    if classified is None:
+        raise _reject("is not a supported brightness unit")
+    kind, scale = classified
+    return ParsedBrightnessUnit(original=original, kind=kind, scale=scale)
 
 
 def healpix_flux_row_to_brightness_temp(
@@ -43,17 +260,35 @@ def healpix_flux_row_to_brightness_temp(
     return flux_map / rayleigh_jeans_factor(freq_hz, omega_pixel)
 
 
+#: Canonical kinds a HEALPix Stokes payload (skyh5 / pyradiosky) may declare.
+HEALPIX_STOKES_UNIT_KINDS: tuple[BrightnessUnitKind, ...] = ("K", "Jy/sr")
+
+
 def skyh5_stokes_slice_to_kelvin(
     stokes_slice: np.ndarray,
     *,
-    unit: str,
+    unit: Any,
     freq_hz: float,
+    source: str = "skyh5 Data/stokes unit",
 ) -> np.ndarray:
-    """Convert a skyh5 Stokes slice from Jy/sr to K_RJ when required."""
-    if unit != "Jy / sr":
-        return stokes_slice
+    """Convert a HEALPix skyh5 Stokes slice to Kelvin.
+
+    Any temperature unit (``K``, ``mK``, ``uK``, ...) is scaled exactly onto
+    Kelvin. Any surface-brightness unit (``Jy/sr`` with any SI prefix) is
+    scaled onto Jy/sr and then converted to K_RJ with the Rayleigh-Jeans law
+    at ``freq_hz``. Every other unit, including an empty one, raises
+    ``ValueError``.
+    """
+    parsed = parse_brightness_unit(
+        unit, allowed=HEALPIX_STOKES_UNIT_KINDS, source=source
+    )
+    values = np.asarray(stokes_slice)
+    if parsed.scale != 1.0:
+        values = values * parsed.scale
+    if parsed.kind == "K":
+        return values
     return flux_density_to_brightness_temp(
-        stokes_slice,
+        values,
         freq_hz,
         1.0,
         method="rayleigh-jeans",

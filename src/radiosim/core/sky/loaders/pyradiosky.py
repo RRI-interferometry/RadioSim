@@ -19,6 +19,7 @@ import numpy as np
 from ..containers.model import SkyModel
 from ..containers.point import PointSpectrum
 from ..registry import loader_registry
+from ..support.brightness import HEALPIX_STOKES_UNIT_KINDS, parse_brightness_unit
 from ..support.frequencies import validate_observation_frequencies
 from ..support.healpix_geometry import ordered_row, ordering_from_hpx_order
 from ..support.healpy import lazy_healpy as hp
@@ -436,8 +437,18 @@ def _load_pyradiosky_healpix(
     # --- Evaluate stokes at observation frequencies ---
     psky_eval = psky.at_frequencies(obs_freqs * u.Hz, inplace=False)
 
-    # --- Convert units to Kelvin if needed ---
-    if psky_eval.stokes.unit.is_equivalent(u.Jy / u.sr):
+    # --- Convert units to Kelvin ---
+    # The declared stokes unit is parsed with astropy.units: any temperature
+    # unit (K, mK, uK) is scaled exactly onto K, and any surface-brightness
+    # unit (Jy/sr with any SI prefix) goes through pyradiosky's
+    # Rayleigh-Jeans ``jansky_to_kelvin`` before the exact ``to_value(K)``
+    # below applies the remaining prefix scale. Anything else is rejected.
+    stokes_unit = parse_brightness_unit(
+        getattr(psky_eval.stokes, "unit", None),
+        allowed=HEALPIX_STOKES_UNIT_KINDS,
+        source=f"pyradiosky HEALPix file {filename!r} stokes unit",
+    )
+    if stokes_unit.kind == "Jy/sr":
         psky_eval.jansky_to_kelvin()
 
     # --- Determine coordinate frame and pixel handling ---
@@ -463,7 +474,7 @@ def _load_pyradiosky_healpix(
 
     # --- Extract Stokes and build full-sky maps ---
     # psky_eval.stokes shape: (n_stokes, Nfreqs, Ncomponents)
-    stokes_data = np.asarray(psky_eval.stokes.value)
+    stokes_data = np.asarray(psky_eval.stokes.to_value(u.K))
     n_stokes_avail = stokes_data.shape[0]
     has_pol = n_stokes_avail >= 3
 

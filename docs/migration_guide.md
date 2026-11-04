@@ -1402,3 +1402,53 @@ Regenerate any confusion layer, and any visibilities computed from one, that an
 earlier build produced with this preset. The other presets
 (`gervasi2008_150mhz`, `intema2017_tgss_150mhz`, `mandal2021_lotss_150mhz`) are
 unchanged.
+
+## Brightness units in HEALPix file loaders
+
+`fits_image`, `pyradiosky_file` (HEALPix files) and `skyh5_multifile`
+(HEALPix files) now parse the declared brightness unit with `astropy.units`
+through `radiosim.core.sky.support.brightness.parse_brightness_unit`. SI
+prefixes are honoured exactly, so a map in a prefixed unit now loads at its
+physical brightness instead of being off by the prefix:
+
+| Declared unit | Loader | Old result | Now |
+|---------------|--------|------------|-----|
+| `mK`, `uK` | all three | 1e3x, 1e6x too bright | exact |
+| `mJy/beam`, `uJy/beam` | `fits_image` | 1e3x, 1e6x too bright | exact |
+| `mJy/pixel` | `fits_image` | 1e3x too bright | exact |
+| `MJy/sr` | all three | 1e6x too faint (FITS, pyradiosky) / read as K (skyh5) | exact |
+| `mJy/sr` | all three | 1e3x too bright (FITS, pyradiosky) / read as K (skyh5) | exact |
+
+Unprefixed `K`, `Jy/sr`, `Jy/beam` and `Jy/pixel` inputs load exactly as
+before, and the `brightness_conversion` label each loader attaches is
+unchanged.
+
+### A FITS image must declare `BUNIT`
+
+A FITS image with no `BUNIT`, an empty `BUNIT`, or a `BUNIT` that is not a
+temperature or Jy-per-area unit now raises `ValueError`; it was previously read
+as kelvin. Add the keyword before loading, for example:
+
+```python
+from astropy.io import fits
+
+with fits.open("map.fits", mode="update") as hdul:
+    hdul[0].header["BUNIT"] = "K"  # or "mK", "Jy/beam", "MJy/sr", ...
+```
+
+Accepted spellings include `K`, `mK`, `uK`, `K_RJ`, `K (RJ)`, `Jy/sr`,
+`mJy/sr`, `MJy/sr`, `Jy/beam`, `JY/BEAM`, `mJy/beam`, `uJy/beam`, `Jy/pixel`
+and `JY/PIXEL`; any unit `astropy.units` parses and that converts to one of
+`K`, `Jy/sr`, `Jy/beam` or `Jy/pixel` without an equivalency is accepted.
+All-uppercase *prefixed* spellings such as `MJY/SR` or `MK` are rejected
+because an uppercased prefix cannot distinguish milli from mega; write the
+prefix in its SI case. `K_CMB` (thermodynamic temperature) and a bare `Jy` are
+rejected rather than read as Rayleigh-Jeans kelvin.
+
+### skyh5 HEALPix files must declare a brightness unit
+
+A `skyh5_multifile` HEALPix file whose `Data/stokes` `unit` attribute is
+missing, empty, or not a temperature or `Jy/sr`-equivalent unit is rejected
+before any data is read. Files written by pyradiosky always carry the unit, so
+only hand-written files are affected.
+

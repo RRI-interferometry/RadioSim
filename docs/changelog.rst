@@ -132,6 +132,38 @@ Changed
 Fixed
 ^^^^^
 
+- Brightness units in the HEALPix file loaders lost their SI prefixes and
+  silently defaulted to kelvin. ``fits_image`` classified ``BUNIT`` by
+  upper-cased substring (``"JY/BEAM" in bunit``), so ``mJy/beam`` was read as
+  Jy/beam (1000x too bright), ``uJy/beam`` 1e6x too bright, ``MJy/sr`` 1e6x
+  too faint, ``mJy/pixel`` 1000x too bright, and ``mK`` / ``uK`` fell through
+  to K (1000x / 1e6x too bright). ``pyradiosky_file`` took
+  ``stokes.value`` as kelvin after an optional ``jansky_to_kelvin``, so
+  ``mK`` / ``uK`` HEALPix maps were 1000x / 1e6x too bright and ``mJy/sr``
+  maps 1000x too bright; ``skyh5_multifile`` converted only the exact string
+  ``"Jy / sr"`` and passed every other unit (``mK``, ``uK``, ``mJy / sr``,
+  ``MJy / sr``) through as kelvin. All three now parse the unit through one
+  shared helper, ``radiosim.core.sky.support.brightness.parse_brightness_unit``,
+  which delegates to ``astropy.units`` and reduces the unit to a canonical
+  kind (``K``, ``Jy/sr``, ``Jy/beam``, ``Jy/pixel``) plus its exact scale.
+  Temperature units scale exactly onto K; prefixed ``Jy/sr`` scales onto
+  Jy/sr before the existing Rayleigh-Jeans conversion; the FITS beam- and
+  pixel-area handling and the ``brightness_conversion`` label are unchanged.
+  Unprefixed upper-case FITS spellings (``JY/BEAM``, ``JY/SR``, ``JY/PIXEL``,
+  ``K``) and ``K_RJ`` / ``K (RJ)`` are still accepted; an upper-case
+  *prefixed* spelling (``MJY/SR``, ``MK``) is rejected because it cannot
+  distinguish milli from mega. Unprefixed K, Jy/sr, Jy/beam and Jy/pixel
+  inputs produce the same numbers as before. New gating tests compare every
+  loader against first-principles Rayleigh-Jeans temperatures computed with
+  ``astropy.constants``; see :doc:`migration_guide`.
+
+  **Breaking:** a FITS image with a missing, empty or unrecognised ``BUNIT``
+  (including ``K_CMB`` and a bare ``Jy``) now raises ``ValueError`` naming the
+  value and the accepted units instead of being read as kelvin, and a
+  ``skyh5_multifile`` HEALPix file whose ``Data/stokes`` ``unit`` attribute is
+  missing, empty or not a temperature / ``Jy/sr`` unit is rejected the same
+  way.
+
 - The ``franzen2019_gleam_154mhz`` source-count preset (Franzen et al. 2019,
   PASA 36, e004), the default ``dn_ds`` of ``poisson_confusion`` and of the
   ``realistic_foreground`` confusion layer, carried the quadratic coefficient

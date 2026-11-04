@@ -19,7 +19,11 @@ import numpy as np
 
 from ..containers import SkyProvenance
 from ..registry import loader_registry
-from ..support.brightness import healpix_flux_row_to_brightness_temp
+from ..support.brightness import (
+    ParsedBrightnessUnit,
+    healpix_flux_row_to_brightness_temp,
+    parse_brightness_unit,
+)
 from ..support.healpix_geometry import pixel_solid_angle
 from ..support.healpy import lazy_healpy as hp
 from ..support.provenance_coverage import coverage_provenance
@@ -60,12 +64,22 @@ class _FitsAxesAndUnits:
     stokes_vals: np.ndarray
     n_stokes: int
     wcs_2d: Any
-    is_jy_beam: bool
-    is_jy_pixel: bool
-    is_jy_sr: bool
+    brightness_unit: ParsedBrightnessUnit
     beam_area_sr: float | None
     pixel_area_sr: float | None
     omega_pixel: float
+
+    @property
+    def is_jy_beam(self) -> bool:
+        return self.brightness_unit.kind == "Jy/beam"
+
+    @property
+    def is_jy_pixel(self) -> bool:
+        return self.brightness_unit.kind == "Jy/pixel"
+
+    @property
+    def is_flux_unit(self) -> bool:
+        return self.brightness_unit.is_flux_unit
 
 
 def _fits_to_python_axis(ndim: int, fits_ax: int) -> int:
@@ -79,6 +93,7 @@ def _parse_fits_axes_and_units(
     data: np.ndarray,
     frequencies: np.ndarray | None,
     nside: int,
+    filename: str = "<FITS header>",
 ) -> _FitsAxesAndUnits:
     from astropy.wcs import WCS
 
@@ -113,10 +128,14 @@ def _parse_fits_axes_and_units(
         stokes_vals = np.array([1])
         n_stokes = 1
 
-    bunit = header.get("BUNIT", "").strip().upper()
-    is_jy_beam = "JY/BEAM" in bunit
-    is_jy_pixel = "JY/PIX" in bunit or "JY/PIXEL" in bunit
-    is_jy_sr = "JY/SR" in bunit
+    # BUNIT is parsed with astropy.units, so SI prefixes (mK, uJy/beam,
+    # MJy/sr) carry their exact scale onto the canonical unit. A missing or
+    # unrecognised BUNIT is an error: it is never assumed to be Kelvin.
+    brightness_unit = parse_brightness_unit(
+        header.get("BUNIT"),
+        source=f"FITS image {filename!r} header BUNIT",
+    )
+    bunit = brightness_unit.original
 
     # Input FITS pixel solid angle (steradians), computed unconditionally so
     # Jy/pixel and Jy/beam can be normalized to surface brightness (Jy/sr)
@@ -129,7 +148,7 @@ def _parse_fits_axes_and_units(
     )
 
     beam_area_sr = None
-    if is_jy_beam:
+    if brightness_unit.kind == "Jy/beam":
         bmaj = header.get("BMAJ")
         bmin = header.get("BMIN")
         if bmaj is None or bmin is None:
@@ -149,9 +168,7 @@ def _parse_fits_axes_and_units(
         stokes_vals=stokes_vals,
         n_stokes=n_stokes,
         wcs_2d=full_wcs.celestial,
-        is_jy_beam=is_jy_beam,
-        is_jy_pixel=is_jy_pixel,
-        is_jy_sr=is_jy_sr,
+        brightness_unit=brightness_unit,
         beam_area_sr=beam_area_sr,
         pixel_area_sr=pixel_area_sr,
         omega_pixel=pixel_solid_angle(nside),
@@ -282,13 +299,18 @@ def _reproject_fits_stokes(
                 # native FITS pixel grid *before* reprojecting, so bilinear
                 # resampling conserves total flux regardless of the input-vs-
                 # HEALPix pixel-area ratio.
-                sb_2d = image_2d
+                # The BUNIT prefix scale (mK -> K, mJy/beam -> Jy/beam, MJy/sr
+                # -> Jy/sr) is applied first, on the native pixel values.
+                scaled_2d = image_2d
+                if spec.brightness_unit.scale != 1.0:
+                    scaled_2d = image_2d * spec.brightness_unit.scale
+                sb_2d = scaled_2d
                 if spec.is_jy_beam:
                     assert spec.beam_area_sr is not None
-                    sb_2d = image_2d / spec.beam_area_sr  # Jy/beam -> Jy/sr
+                    sb_2d = scaled_2d / spec.beam_area_sr  # Jy/beam -> Jy/sr
                 elif spec.is_jy_pixel:
                     assert spec.pixel_area_sr is not None
-                    sb_2d = image_2d / spec.pixel_area_sr  # Jy/pixel -> Jy/sr
+                    sb_2d = scaled_2d / spec.pixel_area_sr  # Jy/pixel -> Jy/sr
 
                 hp_map = _reproject_slice(sb_2d)
 
@@ -298,7 +320,7 @@ def _reproject_fits_stokes(
                     freq_hz=freq_hz,
                     omega_pixel=spec.omega_pixel,
                     is_stokes_i=is_stokes_i,
-                    is_flux_unit=spec.is_jy_beam or spec.is_jy_pixel or spec.is_jy_sr,
+                    is_flux_unit=spec.is_flux_unit,
                     brightness_conversion=brightness_conversion,
                 )
 
@@ -403,6 +425,15 @@ def load_fits_image(
     Supports 2D images (single frequency, Stokes I), 3D cubes
     (frequency axis), and 4D cubes (Stokes + frequency).
 
+    The header ``BUNIT`` is required and is parsed with
+    :mod:`astropy.units` (see
+    :func:`radiosim.core.sky.support.brightness.parse_brightness_unit`): any
+    SI-prefixed temperature (``K``, ``mK``, ``uK``, ``K_RJ``) or flux unit
+    (``Jy/sr``, ``MJy/sr``, ``Jy/beam``, ``mJy/beam``, ``uJy/beam``,
+    ``Jy/pixel``) is scaled exactly onto its canonical unit. A missing, empty
+    or unrecognised ``BUNIT`` raises ``ValueError``; it is never assumed to be
+    Kelvin.
+
     Parameters
     ----------
     filename : str
@@ -426,6 +457,12 @@ def load_fits_image(
     -------
     SkyModel
         In ``healpix_map`` mode.
+
+    Raises
+    ------
+    ValueError
+        If ``BUNIT`` is missing, empty, unparseable or not a brightness unit,
+        or a Jy/beam image lacks ``BMAJ``/``BMIN``.
     """
     from ..containers.model import SkyModel
 
@@ -463,6 +500,7 @@ def load_fits_image(
         data=data,
         frequencies=frequencies,
         nside=nside,
+        filename=filename,
     )
     obs_freqs, stokes_rows = _reproject_fits_stokes(
         data=data,

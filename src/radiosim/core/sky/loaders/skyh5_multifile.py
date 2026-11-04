@@ -31,7 +31,11 @@ import numpy as np
 from ..containers.model import SkyModel
 from ..registry import loader_registry
 from ..support.allocation import allocate_cube, ensure_scratch_dir, finalize_cube
-from ..support.brightness import skyh5_stokes_slice_to_kelvin
+from ..support.brightness import (
+    HEALPIX_STOKES_UNIT_KINDS,
+    parse_brightness_unit,
+    skyh5_stokes_slice_to_kelvin,
+)
 from ..support.frequencies import validate_observation_frequencies
 from ..support.healpix_geometry import ordered_row
 from ..support.healpy import lazy_healpy as hp
@@ -389,6 +393,15 @@ def _load_healpix_branch(
                 "must share the same pixel index array."
             )
 
+    # Reject an undeclared or unsupported Stokes unit in any file before
+    # reading data; the per-file conversion below re-parses the same string.
+    for h in sorted_headers:
+        parse_brightness_unit(
+            h["stokes_unit"],
+            allowed=HEALPIX_STOKES_UNIT_KINDS,
+            source=f"skyh5_multifile: {h['filename']!r} Data/stokes unit",
+        )
+
     is_sparse = hpx_inds_ref.size < npix
     is_nested = hpx_order == "nested"
     has_pol = n_stokes_avail >= 3
@@ -440,6 +453,7 @@ def _load_healpix_branch(
                 stokes_slice,
                 unit=unit,
                 freq_hz=float(sorted_freqs[fi]),
+                source=f"skyh5_multifile: {path!r} Data/stokes unit",
             )
 
             i_row = extract_stokes_component(stokes_slice, "I", n_stokes_avail)
