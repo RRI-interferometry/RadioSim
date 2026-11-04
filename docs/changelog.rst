@@ -206,6 +206,11 @@ Fixed
   missing, empty or not a temperature / ``Jy/sr`` unit is rejected the same
   way.
 
+- ``fits_image`` read a frequency-axis ``CUNITn`` outside ``Hz``/``kHz``/
+  ``MHz``/``GHz`` (for example ``THz``) as hertz. Any frequency unit is now
+  scaled through ``astropy.units``, a missing ``CUNITn`` is still hertz (the
+  FITS WCS default), and a non-frequency unit raises ``ValueError``.
+
 - The ``franzen2019_gleam_154mhz`` source-count preset (Franzen et al. 2019,
   PASA 36, e004), the default ``dn_ds`` of ``poisson_confusion`` and of the
   ``realistic_foreground`` confusion layer, carried the quadratic coefficient

@@ -87,6 +87,33 @@ def _fits_to_python_axis(ndim: int, fits_ax: int) -> int:
     return ndim - fits_ax
 
 
+def _frequency_axis_scale_to_hz(cunit: Any, *, axis: int, filename: str) -> float:
+    """Return the factor that converts a FREQ axis in ``cunit`` onto Hz.
+
+    A missing or empty CUNITn is Hz (the FITS WCS default for FREQ). The
+    upper-case spellings HZ/KHZ/MHZ/GHZ are accepted by table; anything else
+    is parsed with :mod:`astropy.units` and must be a frequency unit.
+    """
+    import astropy.units as u
+
+    text = "" if cunit is None else str(cunit).strip()
+    if not text:
+        return 1.0
+    table = {"HZ": 1.0, "KHZ": 1e3, "MHZ": 1e6, "GHZ": 1e9}
+    if text == text.upper() and text in table:
+        return table[text]
+    try:
+        unit = u.Unit(text, format="fits", parse_strict="raise")
+    except ValueError:
+        unit = None
+    if unit is None or not unit.is_equivalent(u.Hz):
+        raise ValueError(
+            f"FITS image {filename!r}: frequency axis CUNIT{axis}={cunit!r} "
+            "is not a recognised frequency unit (e.g. Hz, kHz, MHz, GHz)."
+        )
+    return float(unit.to(u.Hz))
+
+
 def _parse_fits_axes_and_units(
     *,
     header: Any,
@@ -105,9 +132,9 @@ def _parse_fits_axes_and_units(
     if freq_ax is not None:
         n_freq = header[f"NAXIS{freq_ax}"]
         freq_vals = _axis_values(header, freq_ax, n_freq)
-        cunit = header.get(f"CUNIT{freq_ax}", "Hz").strip().upper()
-        unit_scale = {"HZ": 1.0, "KHZ": 1e3, "MHZ": 1e6, "GHZ": 1e9}
-        freq_vals *= unit_scale.get(cunit, 1.0)
+        freq_vals *= _frequency_axis_scale_to_hz(
+            header.get(f"CUNIT{freq_ax}"), axis=freq_ax, filename=filename
+        )
     elif frequencies is not None:
         freq_vals = np.asarray(frequencies, dtype=np.float64)
     else:

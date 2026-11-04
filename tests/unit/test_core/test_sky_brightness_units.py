@@ -240,6 +240,57 @@ def test_fits_frequency_cube_scales_si_prefixes_per_channel(tmp_path, precision,
         np.testing.assert_allclose(covered, expected, rtol=1e-9)
 
 
+@pytest.mark.parametrize(
+    ("cunit", "scale"),
+    [
+        (None, 1.0),
+        ("Hz", 1.0),
+        ("kHz", 1e3),
+        ("MHz", 1e6),
+        ("GHZ", 1e9),
+        ("THz", 1e12),
+    ],
+)
+def test_fits_frequency_axis_cunit_scales_onto_hz(tmp_path, precision, cunit, scale):
+    data = np.full((1, 16, 16), 1.0, dtype=np.float64)
+    hdu = fits.PrimaryHDU(data)
+    header = hdu.header
+    _celestial_header(header)
+    header["CTYPE3"] = "FREQ"
+    header["CRVAL3"] = 150e6 / scale
+    header["CRPIX3"] = 1.0
+    header["CDELT3"] = 1e6 / scale
+    if cunit is not None:
+        header["CUNIT3"] = cunit
+    header["BUNIT"] = "K"
+    path = tmp_path / "cube.fits"
+    hdu.writeto(path)
+
+    sky = _load(str(path), precision)
+    assert sky.healpix is not None
+    np.testing.assert_allclose(sky.healpix.frequencies, [150e6], rtol=1e-12)
+
+
+@pytest.mark.parametrize("cunit", ["furlongs", "Hertz"])
+def test_fits_unrecognised_frequency_cunit_raises(tmp_path, precision, cunit):
+    data = np.full((1, 16, 16), 1.0, dtype=np.float64)
+    hdu = fits.PrimaryHDU(data)
+    header = hdu.header
+    _celestial_header(header)
+    header["CTYPE3"] = "FREQ"
+    header["CRVAL3"] = 150.0
+    header["CRPIX3"] = 1.0
+    header["CDELT3"] = 1.0
+    header["CUNIT3"] = cunit
+    header["BUNIT"] = "K"
+    path = tmp_path / "bad_cunit.fits"
+    hdu.writeto(path)
+
+    # WCSLIB or the loader rejects it; either way it is never read as Hz.
+    with pytest.raises(ValueError):
+        _load(str(path), precision)
+
+
 def test_fits_missing_bunit_raises(tmp_path, precision):
     path = _write_uniform_image(tmp_path, bunit=None, value=1.0, stem="no_bunit")
     with pytest.raises(ValueError, match=r"BUNIT.*never assumed to be Kelvin"):
