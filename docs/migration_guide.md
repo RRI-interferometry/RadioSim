@@ -1008,7 +1008,7 @@ computation:
 | Issue code | Rejected input |
 | --- | --- |
 | `mmode_public_jones` | Any nonempty optional chain or baseline Jones inventory |
-| `mmode_public_spectrum` | Sampled per-channel Stokes spectra, log-polynomial spectra, or nonzero intrinsic rotation measure |
+| `mmode_public_spectrum` | Sampled per-channel Stokes spectra, log-polynomial spectra, ordinary-polynomial (BBS `LogarithmicSI=false`) spectra, or nonzero intrinsic rotation measure |
 | `mmode_public_beam` | Non-scalar beams: `beams.squint` or full-efield FITS `normalization: uvbeam_peak_common_v1` |
 
 Use `execution.simulator: rime` with its UTC-interval time grid to consume those
@@ -1452,3 +1452,44 @@ missing, empty, or not a temperature or `Jy/sr`-equivalent unit is rejected
 before any data is read. Files written by pyradiosky always carry the unit, so
 only hand-written files are affected.
 
+## BBS `LogarithmicSI` and ordinary-polynomial spectra
+
+`load_bbs` (YAML `kind: bbs`) now honours the `LogarithmicSI` column of
+BBS / makesourcedb / DP3 / WSClean sky models. It is read per row, then from
+the format-line default (`LogarithmicSI='false'`), then defaults to `true`,
+as in DP3. Accepted values are `true` and `false` in any letter case; any
+other value raises `ValueError`.
+
+| `LogarithmicSI` | Meaning of `SpectralIndex = [c0, c1, ...]` | Before | Now |
+|-----------------|---------------------------------------------|--------|-----|
+| absent or `true` | `log10 S = log10 I + sum_k c_k (log10(nu/nu0))**(k+1)` | same | unchanged |
+| `false` (WSClean default) | `S = I + sum_k c_k (nu/nu0 - 1)**(k+1)` (Jy) | read as log10 polynomial | evaluated exactly |
+
+A WSClean component list written with the default `LogarithmicSI=false` now
+predicts different visibilities at every channel away from the reference
+frequency; regenerate any visibilities simulated from one. Other changes on
+`LogarithmicSI=false` rows:
+
+- Negative and zero Stokes I components are kept (they were dropped), and the
+  flux at a channel may be negative where the polynomial crosses zero; it is
+  never clipped. A positive `flux_limit` still removes negative components,
+  because it compares reference-frequency Stokes I.
+- An empty `SpectralIndex` (`[]`) is a flat spectrum, not the `-0.7` power law
+  a logarithmic row defaults to.
+- Q/U/V scale by `S(nu)/I`, keeping fractional polarization constant. (DP3
+  scales only Stokes I by the spectrum; its Q/U follow I only through a
+  rotation-measure polarized fraction.) A source with zero reference
+  Stokes I cannot carry Q/U/V and is rejected.
+- `point.spectral_index` holds only the display slope `c0 / I`; the spectrum is
+  `point.spectral_coeffs` on the rows `point.ordinary_polynomial_mask` selects.
+- `execution.simulator: mmode`, `materialize_healpix_model`, HEALPix
+  combination, catalog-guided `subtract_bright_sources` and `to_pyradiosky` /
+  `save_skyh5` raise instead of approximating the spectrum. Use
+  `execution.simulator: rime` with a point-source representation.
+
+`write_bbs` writes `LogarithmicSI=false` on ordinary-polynomial rows, and a
+source's own `ReferenceFrequency` when it differs from the header, so a
+`write_bbs` / `load_bbs` round trip reproduces both spectral forms exactly.
+Programmatic models can carry ordinary polynomials through
+`create_from_arrays(..., spectral_coeffs=..., ordinary_polynomial_mask=...)`;
+the mask needs `spectral_coeffs` with at least two columns (pad with zeros).

@@ -632,8 +632,10 @@ def _calculate_visibility(
         else np.zeros(len(_ra_rad), dtype=np.float64)
     )
 
-    # Multi-term spectral coefficients
+    # Multi-term spectral coefficients, and the rows of them that are ordinary
+    # (LogarithmicSI=false) polynomials rather than log10 polynomials.
     source_spectral_coeffs_orig = source_arrays["spectral_coeffs"]
+    source_ordinary_mask_orig = source_arrays.get("ordinary_polynomial_mask")
 
     # Per-channel Stokes tables (lossless multi-frequency spectrum).
     # When populated, evaluate_point_flux_at_freq short-circuits to
@@ -734,6 +736,11 @@ def _calculate_visibility(
             if source_spectral_coeffs_orig is not None
             else None
         )
+        source_ordinary_mask_t = (
+            source_ordinary_mask_orig[above_horizon]
+            if source_ordinary_mask_orig is not None
+            else None
+        )
         source_per_channel_flux_t = (
             source_per_channel_flux_orig[:, above_horizon]
             if source_per_channel_flux_orig is not None
@@ -801,6 +808,12 @@ def _calculate_visibility(
         if source_spectral_coeffs_t is not None:
             source_spectral_coeffs_t = _pad_host_zeros(
                 source_spectral_coeffs_t,
+                source_bucket,
+            )
+        if source_ordinary_mask_t is not None:
+            # Padded sources have zero flux; False keeps them logarithmic.
+            source_ordinary_mask_t = _pad_host_zeros(
+                source_ordinary_mask_t,
                 source_bucket,
             )
         if source_per_channel_flux_t is not None:
@@ -884,6 +897,10 @@ def _calculate_visibility(
             source_spectral_coeffs_t = backend.asarray(
                 source_spectral_coeffs_t, dtype=backend.default_real_dtype
             )
+        if source_ordinary_mask_t is not None:
+            source_ordinary_mask_t = backend.asarray(
+                source_ordinary_mask_t, dtype=np.bool_
+            )
         if source_per_channel_flux_t is not None:
             source_per_channel_flux_t = backend.asarray(
                 source_per_channel_flux_t, dtype=backend.default_real_dtype
@@ -939,6 +956,7 @@ def _calculate_visibility(
                 source_per_channel_v_t,
                 source_channel_frequencies,
                 freq,
+                ordinary_polynomial_mask=source_ordinary_mask_t,
                 xp=xp,
             )
 

@@ -261,6 +261,7 @@ def to_pyradiosky(sky: SkyModel, representation: Any = None) -> Any:
                 source_id, "source_id"
             )
 
+        point.reject_ordinary_polynomial("to_pyradiosky")
         _warn_dropped_point_fields(point)
 
         common = {

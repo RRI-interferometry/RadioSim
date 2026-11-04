@@ -287,7 +287,8 @@ scalar beams, and no optional Jones terms. The following payload checks raise
    * - ``mmode_public_jones``
      - Any nonempty optional Jones chain or baseline-term inventory.
    * - ``mmode_public_spectrum``
-     - Sampled per-channel Stokes spectra, log-polynomial spectra, or nonzero
+     - Sampled per-channel Stokes spectra, log-polynomial spectra,
+       ordinary-polynomial (BBS ``LogarithmicSI=false``) spectra, or nonzero
        intrinsic rotation measure. Simple power laws and zero RM remain supported.
    * - ``mmode_public_beam``
      - A non-scalar resolved beam: ``beams.squint`` or full-efield FITS

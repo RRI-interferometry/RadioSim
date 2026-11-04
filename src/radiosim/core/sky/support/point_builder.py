@@ -41,6 +41,7 @@ _FLAT_METADATA_FIELDS = ("source_name", "source_id", "extra_columns")
 #: these are the only non-core keys the constructor sees.
 _OPTIONAL_KEYS = (
     "spectral_coeffs",
+    "ordinary_polynomial_mask",
     "morphology",
     "polarization",
     "metadata",
@@ -146,7 +147,8 @@ def point_source_data_from_mapping(
     ``minor_arcsec``, ``pa_deg``, ``source_name``, ``source_id``,
     ``extra_columns``) are packed into :class:`PointMorphology` /
     :class:`PointPolarization` / :class:`PointMetadata` (morphology is
-    all-or-none). ``spectral_coeffs`` and pre-built nested blocks
+    all-or-none). ``spectral_coeffs``, ``ordinary_polynomial_mask`` and
+    pre-built nested blocks
     (``morphology``, ``polarization``, ``metadata``, ``spectrum``) are
     forwarded unchanged when present.
 

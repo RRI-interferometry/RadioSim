@@ -337,6 +337,7 @@ def combine_healpix(
     ] = []
     for m in point_only_models:
         if m.has_point_sources and m.point is not None:
+            m.point.reject_ordinary_polynomial("HEALPix combination")
             ipix_m = _point_source_healpix_indices(
                 m.point,
                 ref_nside,

@@ -75,6 +75,7 @@ def materialize_healpix_model(
             "radiosim.core.sky.loaders.load_gleam()."
         )
 
+    sky.point.reject_ordinary_polynomial("materialize_healpix_model")
     if frequencies is None:
         raise ValueError("Explicit 'frequencies' in Hz are required.")
     frequencies = validate_observation_frequencies(

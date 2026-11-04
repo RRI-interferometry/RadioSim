@@ -82,6 +82,7 @@ def create_from_arrays(
     minor_arcsec: np.ndarray | None = None,
     pa_deg: np.ndarray | None = None,
     spectral_coeffs: np.ndarray | None = None,
+    ordinary_polynomial_mask: np.ndarray | None = None,
     ref_freq: np.ndarray | None = None,
     source_name: np.ndarray | None = None,
     source_id: np.ndarray | None = None,
@@ -98,6 +99,12 @@ def create_from_arrays(
     This is the preferred numpy-native constructor for point-source models.
     Pass ``provenance=`` to declare physical-correctness metadata (flux
     completeness, angular resolution, monopole convention).
+
+    ``ordinary_polynomial_mask`` (boolean, shape ``(N,)``) marks the rows of
+    ``spectral_coeffs`` that are ordinary polynomials in Jy
+    (``S = I + sum_k c_k (nu/nu0 - 1)**(k+1)``, WSClean/DP3
+    ``LogarithmicSI=false``); unmarked rows are log10 polynomials. See
+    :class:`~radiosim.core.sky.containers.PointSourceData`.
     """
     precision = _require_precision(precision)
     brightness_conversion = BrightnessConversion(brightness_conversion)
@@ -136,6 +143,7 @@ def create_from_arrays(
             "minor_arcsec": minor_arcsec,
             "pa_deg": pa_deg,
             "spectral_coeffs": spectral_coeffs,
+            "ordinary_polynomial_mask": ordinary_polynomial_mask,
             "source_name": source_name,
             "source_id": source_id,
             "extra_columns": {} if extra_columns is None else extra_columns,

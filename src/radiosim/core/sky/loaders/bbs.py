@@ -12,6 +12,29 @@ Reference:
 Point-source ``region`` filtering uses the client-side convention (parse the
 file, then trim via
 :func:`~radiosim.core.sky.support.region_filter.apply_point_region_filter`).
+
+Spectral convention (``LogarithmicSI``)
+---------------------------------------
+The ``SpectralIndex`` list is interpreted by the ``LogarithmicSI`` column, read
+per row with the format-line default as fallback. ``true`` (also the value
+when neither the row nor the format line gives one, as in DP3's
+``SkymodelToSourceDB.cc``, ``string2bool(..., LogSINr, true)``) is the log10
+polynomial::
+
+    log10 S(nu) = log10 I + sum_k c_k (log10(nu / nu0)) ** (k + 1)
+
+``false`` (the WSClean component-list default) is the ordinary polynomial in
+Jy::
+
+    S(nu) = I + sum_k c_k (nu / nu0 - 1) ** (k + 1)
+
+(WSClean ``doc/source/component_list.rst``; DP3 ``base/PointSource.cc``).
+The value is case-insensitive ``true`` or ``false``; anything else is
+rejected. Ordinary-polynomial rows are stored exactly, marked by
+``PointSourceData.ordinary_polynomial_mask``, and evaluated exactly by the
+``rime`` solver. Their reference Stokes I may be negative (WSClean CLEAN
+components are) and is kept; only a non-finite I is dropped. A logarithmic row
+with non-positive Stokes I is still dropped, as before.
 """
 
 from __future__ import annotations
@@ -303,12 +326,26 @@ class _BbsRow:
     minor_arcsec: float
     pa_deg: float
     source_name: str
+    logarithmic_si: bool
 
 
 # Skip-reason sentinels returned by ``_parse_bbs_row`` alongside ``None``.
 _SKIP_PATCH = "patch"
 _SKIP_SHAPELET = "shapelet"
 _SKIP_NONPOSITIVE = "nonpositive"
+_SKIP_NONFINITE = "nonfinite"
+
+
+def _parse_logarithmic_si(value: str) -> bool:
+    """Parse one ``LogarithmicSI`` value (case-insensitive ``true``/``false``)."""
+    normalized = value.strip().strip("'\"").lower()
+    if normalized == "true":
+        return True
+    if normalized == "false":
+        return False
+    raise ValueError(
+        f"LogarithmicSI must be 'true' or 'false' (case-insensitive), got {value!r}."
+    )
 
 
 def _parse_bbs_row(
@@ -323,7 +360,9 @@ def _parse_bbs_row(
     Returns ``(row, None)`` for a kept component, or ``(None, reason)`` for a
     skipped one, where *reason* is one of ``_SKIP_PATCH`` (patch definition
     with empty Name and Type), ``_SKIP_SHAPELET`` (unsupported SHAPELET), or
-    ``_SKIP_NONPOSITIVE`` (non-positive / non-finite Stokes I).
+    ``_SKIP_NONPOSITIVE`` (non-positive / non-finite Stokes I on a
+    logarithmic row) or ``_SKIP_NONFINITE`` (non-finite Stokes I on an
+    ordinary-polynomial row, whose negative or zero reference flux is kept).
     """
     get = _make_field_getter(columns, fields, defaults)
     col_lower = [c.lower() for c in columns]
@@ -342,12 +381,22 @@ def _parse_bbs_row(
         logger.warning("Skipping SHAPELET source (not supported)")
         return None, _SKIP_SHAPELET
 
+    # A row without a LogarithmicSI value takes the format default, and with
+    # neither the makesourcedb/DP3 default ``true``.
+    logarithmic_si = _parse_logarithmic_si(get("logarithmicsi", "true"))
+
     stokes_i = float(get("i", "0"))
-    if not np.isfinite(stokes_i) or stokes_i <= 0:
-        # Non-positive / non-finite Stokes I is dropped (negative CLEAN
-        # components are not representable as catalog flux); the caller
-        # counts and reports these.
-        return None, _SKIP_NONPOSITIVE
+    if logarithmic_si:
+        if not np.isfinite(stokes_i) or stokes_i <= 0:
+            # Non-positive / non-finite Stokes I on a log10-polynomial row is
+            # dropped (log10 S is undefined for S <= 0); the caller counts and
+            # reports these.
+            return None, _SKIP_NONPOSITIVE
+    elif not np.isfinite(stokes_i):
+        # An ordinary polynomial is linear in Jy: a negative or zero reference
+        # flux (a CLEAN component) is a valid model and is kept. Only a
+        # non-finite value is dropped.
+        return None, _SKIP_NONFINITE
 
     ra_deg = _parse_bbs_ra(get("ra"))
     dec_deg = _parse_bbs_dec(get("dec"))
@@ -358,12 +407,11 @@ def _parse_bbs_row(
 
     # Spectral index (bracket array or single value).
     si_str = get("spectralindex", "[]").strip("[]")
-    if si_str:
-        si_coeffs = [float(x) for x in si_str.split(",") if x.strip()]
-    else:
-        si_coeffs = [-0.7]
+    si_coeffs = [float(x) for x in si_str.split(",") if x.strip()] if si_str else []
     if not si_coeffs:
-        si_coeffs = [-0.7]
+        # An empty list is a flat ordinary polynomial (no spectral terms, as in
+        # DP3). A logarithmic row keeps RadioSim's historical -0.7 default.
+        si_coeffs = [-0.7] if logarithmic_si else [0.0]
 
     rm = float(get("rotationmeasure", "0"))
 
@@ -407,6 +455,7 @@ def _parse_bbs_row(
         minor_arcsec=minor,
         pa_deg=orientation,
         source_name=get("name", "").strip(),
+        logarithmic_si=logarithmic_si,
     )
     return row, None
 
@@ -430,6 +479,9 @@ class _BbsParsedSources:
     source_name: np.ndarray | None
     has_gaussian: bool
     has_spectral_coeffs: bool
+    # True where the row's SpectralIndex is an ordinary polynomial
+    # (LogarithmicSI=false).
+    ordinary_polynomial: np.ndarray
 
 
 # ============================================================================
@@ -455,9 +507,11 @@ def _parse_bbs_lines(lines: Iterable[str], *, filename: str) -> _BbsParsedSource
     pa_list: list[float] = []
     sp_coeffs_list: list[list[float]] = []
     name_list: list[str] = []
+    ordinary_list: list[bool] = []
     has_gaussian = False
     has_spectral_coeffs = False
     n_dropped_nonpositive = 0
+    n_dropped_nonfinite = 0
 
     for line in lines:
         line = line.strip()
@@ -489,12 +543,22 @@ def _parse_bbs_lines(lines: Iterable[str], *, filename: str) -> _BbsParsedSource
         if row is None:
             if skip_reason == _SKIP_NONPOSITIVE:
                 n_dropped_nonpositive += 1
+            elif skip_reason == _SKIP_NONFINITE:
+                n_dropped_nonfinite += 1
             continue
 
         ra_deg_list.append(row.ra_deg)
         dec_deg_list.append(row.dec_deg)
         flux_list.append(row.flux)
-        alpha_list.append(row.spectral_coeffs[0])
+        if row.logarithmic_si:
+            alpha_list.append(row.spectral_coeffs[0])
+        else:
+            # Display-only local slope d ln S / d ln nu = c_0 / I at nu0; the
+            # ordinary polynomial itself drives every evaluation.
+            alpha_list.append(
+                row.spectral_coeffs[0] / row.flux if row.flux != 0 else 0.0
+            )
+        ordinary_list.append(not row.logarithmic_si)
         sq_list.append(row.stokes_q)
         su_list.append(row.stokes_u)
         sv_list.append(row.stokes_v)
@@ -507,17 +571,22 @@ def _parse_bbs_lines(lines: Iterable[str], *, filename: str) -> _BbsParsedSource
 
         if row.major_arcsec > 0:
             has_gaussian = True
-        if len(row.spectral_coeffs) > 1:
+        if len(row.spectral_coeffs) > 1 or not row.logarithmic_si:
             has_spectral_coeffs = True
         sp_coeffs_list.append(row.spectral_coeffs)
 
     if n_dropped_nonpositive:
         logger.warning(
-            "%s: dropped %d component(s) with non-positive or non-finite "
-            "Stokes I (e.g. negative CLEAN components, which are not "
-            "representable as catalog flux).",
+            "%s: dropped %d LogarithmicSI=true component(s) with non-positive "
+            "or non-finite Stokes I (log10 S is undefined for S <= 0).",
             filename,
             n_dropped_nonpositive,
+        )
+    if n_dropped_nonfinite:
+        logger.warning(
+            "%s: dropped %d LogarithmicSI=false component(s) with non-finite Stokes I.",
+            filename,
+            n_dropped_nonfinite,
         )
     if not flux_list:
         logger.warning(f"No sources found in {filename}")
@@ -540,6 +609,7 @@ def _parse_bbs_lines(lines: Iterable[str], *, filename: str) -> _BbsParsedSource
         source_name=np.array(name_list, dtype=str) if name_list else None,
         has_gaussian=has_gaussian,
         has_spectral_coeffs=has_spectral_coeffs,
+        ordinary_polynomial=np.array(ordinary_list, dtype=bool),
     )
 
 
@@ -570,6 +640,7 @@ def _build_bbs_sky(
     source_name_arr = parsed.source_name
     has_gaussian = parsed.has_gaussian
     has_spectral_coeffs = parsed.has_spectral_coeffs
+    ordinary_arr = parsed.ordinary_polynomial
 
     # Apply flux limit as a vectorized mask
     if flux_limit > 0 and n_parsed > 0:
@@ -587,6 +658,7 @@ def _build_bbs_sky(
         minor_arr = minor_arr[mask]
         pa_arr = pa_arr[mask]
         sp_coeffs_list = [sp_coeffs_list[i] for i in np.flatnonzero(mask)]
+        ordinary_arr = ordinary_arr[mask]
         if source_name_arr is not None:
             source_name_arr = source_name_arr[mask]
 
@@ -597,9 +669,15 @@ def _build_bbs_sky(
     minor_arr = minor_arr if has_gaussian else None
     pa_arr = pa_arr if has_gaussian else None
 
+    ordinary_mask = ordinary_arr if np.any(ordinary_arr) else None
     sp_coeffs_arr = None
     if has_spectral_coeffs and sp_coeffs_list:
         max_terms = max(len(c) for c in sp_coeffs_list)
+        if ordinary_mask is not None:
+            # Ordinary-polynomial payloads always carry >= 2 columns (zero
+            # padding leaves every polynomial unchanged), so no power-law-only
+            # consumer can mistake a one-term ordinary row for a power law.
+            max_terms = max(max_terms, 2)
         if max_terms > 0:
             n = len(sp_coeffs_list)
             sp_coeffs_arr = np.zeros((n, max_terms), dtype=np.float64)
@@ -621,6 +699,7 @@ def _build_bbs_sky(
         minor_arcsec=minor_arr,
         pa_deg=pa_arr,
         spectral_coeffs=sp_coeffs_arr,
+        ordinary_polynomial_mask=ordinary_mask,
         ref_freq=ref_freq_arr,
         source_name=(
             source_name_arr
@@ -675,12 +754,17 @@ def load_bbs(
     header syntax.  POINT and GAUSSIAN source types are supported;
     SHAPELET sources are skipped with a warning.
 
+    ``SpectralIndex`` is read according to ``LogarithmicSI`` (per row, else
+    the format-line default, else ``true``): a log10 polynomial for ``true``
+    and an ordinary polynomial in Jy for ``false``. See the module docstring.
+
     Parameters
     ----------
     filename : str
         Path to the sky model file.
     flux_limit : float, default 0.0
-        Minimum Stokes I flux in Jy.
+        Minimum reference-frequency Stokes I in Jy. Any positive limit also
+        removes negative ordinary-polynomial (CLEAN) components.
     region : SkyRegion, optional
         Spatial filter.
     precision : PrecisionConfig
@@ -715,6 +799,14 @@ def write_bbs(
 ) -> None:
     """Write a SkyModel to BBS/DP3 format.
 
+    Every row carries its ``LogarithmicSI`` value: ``true`` for power-law and
+    log10-polynomial sources, ``false`` for ordinary-polynomial sources
+    (``PointSourceData.ordinary_polynomial_mask``), whose coefficients are
+    written unchanged so :func:`load_bbs` reads the identical spectrum back. A
+    source whose own ``ref_freq`` differs from the header reference frequency
+    has it written on its row, because both polynomial forms are anchored at
+    ``nu0``.
+
     Parameters
     ----------
     sky_model : SkyModel
@@ -738,6 +830,7 @@ def write_bbs(
     )
     morphology = point.morphology
     metadata = point.metadata
+    ordinary_mask = point.ordinary_polynomial_mask
 
     has_rm = rotation_measure is not None and np.any(rotation_measure != 0)
     has_gauss = morphology is not None and np.any(morphology.major_arcsec > 0)
@@ -802,7 +895,12 @@ def write_bbs(
                 v = point.stokes_v[i]
                 parts.extend([f"{q}", f"{u}", f"{v}"])
 
-            parts.extend(["", si_str, "true"])
+            source_ref = point.ref_freq[i]
+            ref_str = (
+                f"{source_ref}" if source_ref > 0 and source_ref != ref_freq else ""
+            )
+            is_ordinary = ordinary_mask is not None and bool(ordinary_mask[i])
+            parts.extend([ref_str, si_str, "false" if is_ordinary else "true"])
 
             if has_gauss:
                 assert morphology is not None

@@ -13,8 +13,9 @@ effects (warnings stay numpy-only — they fire once during tracing on
 CPU, not on every per-frequency call).
 
 Spectral representation introspection (which of power-law / log-polynomial /
-per-channel is populated on a :class:`~.point.PointSourceData` payload) lives
-on the container: :attr:`~.point.PointSourceData.populated_spectral_fields` and
+ordinary-polynomial / per-channel is populated on a
+:class:`~.point.PointSourceData` payload) lives on the container:
+:attr:`~.point.PointSourceData.populated_spectral_fields` and
 :meth:`~.point.PointSourceData.assert_single_spectral_representation`. These
 helpers only evaluate flux at runtime and do not enforce representation
 exclusivity.
@@ -123,6 +124,110 @@ def compute_spectral_scale(
             log_scale = log_scale + spectral_coeffs[:, k] * log_ratio ** (k + 1)
         return 10.0**log_scale
     return ratio**alpha
+
+
+def evaluate_ordinary_polynomial_flux(
+    stokes_i: np.ndarray,
+    spectral_coeffs: np.ndarray,
+    freq: float,
+    ref_freq: float | np.ndarray,
+    *,
+    xp: ModuleType = np,
+) -> np.ndarray:
+    """Evaluate the ordinary-polynomial (``LogarithmicSI=false``) Stokes I.
+
+    .. math::
+
+       S(\\nu) = I + \\sum_k c_k \\left(\\frac{\\nu}{\\nu_0} - 1\\right)^{k+1}
+
+    in Jy, the WSClean component-list default and DP3's non-logarithmic
+    spectrum (``PointSource::stokes``). The polynomial is evaluated by Horner's
+    rule in the same order as DP3, so the result is exact to rounding at every
+    frequency. Nothing is clipped: the value may be zero or negative, both for
+    a negative reference flux (a CLEAN component) and where the polynomial
+    crosses zero. Sources with an invalid ``ref_freq`` (``<= 0``) are flat,
+    matching :func:`compute_spectral_scale`.
+
+    Parameters
+    ----------
+    stokes_i : np.ndarray
+        Reference-frequency Stokes I in Jy, shape ``(N,)``.
+    spectral_coeffs : np.ndarray
+        Ordinary-polynomial coefficients in Jy, shape ``(N, N_terms)``.
+    freq : float
+        Observation frequency in Hz.
+    ref_freq : float or np.ndarray
+        Reference frequency ``nu0`` in Hz, scalar or shape ``(N,)``.
+    xp : module
+        Array namespace.
+
+    Returns
+    -------
+    np.ndarray
+        Stokes I at ``freq`` in Jy, shape ``(N,)``.
+    """
+    valid = ref_freq > 0
+    safe_ref = xp.where(valid, ref_freq, 1.0)
+    offset = xp.where(valid, freq / safe_ref, 1.0) - 1.0
+    accumulated = xp.zeros(stokes_i.shape, dtype=stokes_i.dtype)
+    for k in range(spectral_coeffs.shape[1] - 1, -1, -1):
+        accumulated = accumulated * offset + spectral_coeffs[:, k]
+    return stokes_i + accumulated * offset
+
+
+def evaluate_stokes_i_and_shape(
+    stokes_i: np.ndarray,
+    spectral_index: np.ndarray,
+    spectral_coeffs: np.ndarray | None,
+    ordinary_polynomial_mask: np.ndarray | None,
+    freq: float,
+    ref_freq: float | np.ndarray,
+    *,
+    xp: ModuleType = np,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return Stokes I at ``freq`` and the fractional shape shared by Q/U/V.
+
+    Without an ``ordinary_polynomial_mask`` this is exactly the previous
+    power-law / log-polynomial evaluation: ``scale`` from
+    :func:`compute_spectral_scale` and ``I = stokes_i * scale``.
+
+    Rows selected by the mask are ordinary polynomials:
+    ``I`` comes from :func:`evaluate_ordinary_polynomial_flux` (exact, never
+    clipped) and the Q/U/V shape is ``I(nu) / I(nu0)``, so fractional
+    polarization is constant across frequency, the same convention every other
+    RadioSim spectral form uses. (DP3's ``PointSource::stokes`` scales only
+    Stokes I, for both spectral forms; its Q/U follow I only through a
+    rotation-measure polarized fraction. RadioSim scales all four.) A row
+    with zero reference Stokes I has shape ``1``; the container forbids Q/U/V
+    on such a row, so the shape is never applied to a non-zero value there.
+    The logarithmic rows ignore the ordinary rows' coefficients entirely.
+
+    Returns
+    -------
+    (stokes_i_at_freq, shape) : tuple of arrays, each shape ``(N,)``.
+    """
+    if ordinary_polynomial_mask is None:
+        scale = compute_spectral_scale(
+            spectral_index, spectral_coeffs, freq, ref_freq, xp=xp
+        )
+        return stokes_i * scale, scale
+    if spectral_coeffs is None:
+        raise ValueError(
+            "ordinary-polynomial rows require spectral_coeffs; none were given."
+        )
+    log_coeffs = xp.where(ordinary_polynomial_mask[:, None], 0.0, spectral_coeffs)
+    log_scale = compute_spectral_scale(
+        spectral_index, log_coeffs, freq, ref_freq, xp=xp
+    )
+    ordinary_i = evaluate_ordinary_polynomial_flux(
+        stokes_i, spectral_coeffs, freq, ref_freq, xp=xp
+    )
+    nonzero_reference = stokes_i != 0
+    safe_reference = xp.where(nonzero_reference, stokes_i, 1.0)
+    ordinary_shape = xp.where(nonzero_reference, ordinary_i / safe_reference, 1.0)
+    i_out = xp.where(ordinary_polynomial_mask, ordinary_i, stokes_i * log_scale)
+    shape = xp.where(ordinary_polynomial_mask, ordinary_shape, log_scale)
+    return i_out, shape
 
 
 def apply_faraday_rotation(
@@ -239,6 +344,7 @@ def evaluate_point_flux_at_freq(
     channel_frequencies: np.ndarray | None,
     freq: float,
     *,
+    ordinary_polynomial_mask: np.ndarray | None = None,
     xp: ModuleType = np,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Evaluate Stokes I/Q/U/V at a single observation frequency.
@@ -248,8 +354,9 @@ def evaluate_point_flux_at_freq(
     Q/U are already observed values at that frequency, so Faraday rotation
     is **not** reapplied on the per-channel path.
 
-    Otherwise, fall back to the spectral-index / log-polynomial
-    extrapolation path, with Faraday rotation applied to Q/U.
+    Otherwise, fall back to the spectral-index / log-polynomial /
+    ordinary-polynomial path (:func:`evaluate_stokes_i_and_shape`), with
+    Faraday rotation applied to Q/U.
 
     Parameters
     ----------
@@ -269,6 +376,10 @@ def evaluate_point_flux_at_freq(
         Channel grid matching the first axis of ``per_channel_flux``.
     freq : float
         Observation frequency (Hz).
+    ordinary_polynomial_mask : np.ndarray or None
+        Boolean ``(N,)`` mask of the ``spectral_coeffs`` rows that are ordinary
+        polynomials (``LogarithmicSI=false``). ``None`` means every row is
+        logarithmic and the evaluation is unchanged.
     xp : module
         Array namespace forwarded to the math primitives.
 
@@ -293,10 +404,15 @@ def evaluate_point_flux_at_freq(
             v_out = stokes_v
         return i_out, q_out, u_out, v_out
 
-    scale = compute_spectral_scale(
-        spectral_index, spectral_coeffs, freq, ref_freq, xp=xp
+    i_out, scale = evaluate_stokes_i_and_shape(
+        stokes_i,
+        spectral_index,
+        spectral_coeffs,
+        ordinary_polynomial_mask,
+        freq,
+        ref_freq,
+        xp=xp,
     )
-    i_out = stokes_i * scale
     q_out, u_out = apply_faraday_rotation(
         stokes_q, stokes_u, rotation_measure, freq, ref_freq, scale, xp=xp
     )

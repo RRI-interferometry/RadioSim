@@ -551,6 +551,9 @@ def _select_subtraction_candidates(
     )
 
     if catalog is not None and catalog.point is not None and not catalog.point.is_empty:
+        catalog.point.reject_ordinary_polynomial(
+            "catalog-guided bright-source subtraction"
+        )
         cat_ref = (
             catalog.point.ref_freq.astype(np.float64)
             if catalog.point.ref_freq.size

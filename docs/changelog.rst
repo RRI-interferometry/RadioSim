@@ -132,6 +132,48 @@ Changed
 Fixed
 ^^^^^
 
+- The BBS / makesourcedb / WSClean reader (``load_bbs``, ``kind: bbs``)
+  ignored ``LogarithmicSI`` and evaluated every ``SpectralIndex`` list as a
+  log10 polynomial, ``log10 S = log10 I + sum_k c_k (log10(nu/nu0))**(k+1)``.
+  WSClean writes component lists with ``LogarithmicSI=false`` by default,
+  which is an ordinary polynomial in Jy, ``S = I + sum_k c_k (nu/nu0 - 1)**(k+1)``
+  (WSClean ``component_list.rst``; DP3 ``base/PointSource.cc``). On the WSClean
+  documentation example, component ``s1c0`` at ``nu/nu0 = 1.3`` is
+  -8.68 mJy; RadioSim gave +0.72 mJy. ``LogarithmicSI`` is now read per row,
+  then from the format-line default, then as ``true`` (the DP3
+  ``SkymodelToSourceDB`` default); values are case-insensitive ``true`` /
+  ``false`` and anything else raises ``ValueError``. Ordinary-polynomial rows
+  are a first-class spectral form: ``PointSourceData.ordinary_polynomial_mask``
+  marks them, ``SpectralType.ORDINARY_POLYNOMIAL`` names them, the ``rime``
+  solver evaluates them exactly at every channel (no clipping: the flux may be
+  zero or negative), and Q/U/V follow the same fractional shape ``S(nu)/I``
+  as every other RadioSim spectral form. DP3 itself scales only Stokes I by
+  either spectral form (Q/U follow I only through a rotation-measure
+  polarized fraction, and V never does); RadioSim's uniform scaling is
+  unchanged for log10 spectra and now also applies to ordinary ones.
+  ``write_bbs`` writes ``LogarithmicSI=false`` on those rows, and a row's own
+  ``ReferenceFrequency`` whenever it differs from the header, so
+  ``write_bbs`` / ``load_bbs`` round trips preserve both spectral forms
+  exactly. Files without ``LogarithmicSI``, or with ``true``, load exactly as
+  before.
+
+  **Breaking:** a ``LogarithmicSI=false`` component with negative or zero
+  Stokes I (a CLEAN component) is now kept instead of dropped; only a
+  non-finite Stokes I is dropped on those rows (a logarithmic row with
+  non-positive I is still dropped, because ``log10 S`` is undefined there).
+  An ordinary-polynomial row with an empty ``SpectralIndex`` is flat, not the
+  ``-0.7`` default of a logarithmic row. ``spectral_index`` on an
+  ordinary-polynomial row is only the local slope ``c_0 / I`` at ``nu0``, kept
+  for display. Paths that cannot evaluate an ordinary polynomial refuse it
+  with ``ValueError`` instead of reading it as a power law:
+  ``materialize_healpix_model``, HEALPix combination (``prepare_sky_model``
+  to ``healpix_map``), catalog-guided ``subtract_bright_sources`` and
+  ``to_pyradiosky`` / ``save_skyh5``. ``execution.simulator: mmode`` rejects
+  such a sky with ``mmode_public_spectrum`` (an ordinary-polynomial payload
+  always carries at least two ``spectral_coeffs`` columns, so even a one-term
+  line reaches that gate). An ordinary-polynomial source with zero reference
+  Stokes I cannot carry Q/U/V. See :doc:`migration_guide`.
+
 - Brightness units in the HEALPix file loaders lost their SI prefixes and
   silently defaulted to kelvin. ``fits_image`` classified ``BUNIT`` by
   upper-cased substring (``"JY/BEAM" in bunit``), so ``mJy/beam`` was read as

@@ -405,6 +405,7 @@ def healpix_map_to_point_arrays(
         "minor_arcsec": None,
         "pa_deg": None,
         "spectral_coeffs": None,
+        "ordinary_polynomial_mask": None,
         "per_channel_flux": None,
         "per_channel_stokes_q": None,
         "per_channel_stokes_u": None,

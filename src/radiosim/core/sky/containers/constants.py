@@ -29,8 +29,14 @@ class SpectralType(str, Enum):
     The representations are layered, not mutually exclusive (``spectral_index``
     is term 0 of ``spectral_coeffs``); this enum names which one *drives*
     flux evaluation, using the same precedence as the materialization path:
-    a per-channel ``spectrum`` wins over a log-polynomial, which wins over a
-    bare power law.
+    a per-channel ``spectrum`` wins over an ordinary polynomial, which wins
+    over a log-polynomial, which wins over a bare power law.
+
+    ``ORDINARY_POLYNOMIAL`` is the WSClean/DP3 ``LogarithmicSI=false`` form,
+    ``S(nu) = I + sum_k c_k (nu/nu0 - 1)**(k+1)`` in Jy, carried by the rows of
+    ``spectral_coeffs`` that ``PointSourceData.ordinary_polynomial_mask``
+    selects. ``LOG_POLYNOMIAL`` is the ``LogarithmicSI=true`` form,
+    ``log10 S = log10 I + sum_k c_k (log10(nu/nu0))**(k+1)``.
 
     Introspection and exclusivity
     -----------------------------
@@ -47,6 +53,7 @@ class SpectralType(str, Enum):
 
     POWER_LAW = "power_law"
     LOG_POLYNOMIAL = "log_polynomial"
+    ORDINARY_POLYNOMIAL = "ordinary_polynomial"
     PER_CHANNEL = "per_channel"
 
 

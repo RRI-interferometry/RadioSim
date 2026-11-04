@@ -41,6 +41,31 @@ from .constants import SpectralType
 _POINT_SOURCE_DATA_CONFIG = ConfigDict(arbitrary_types_allowed=True, extra="forbid")
 
 
+def normalize_ordinary_polynomial_mask(value: object) -> np.ndarray | None:
+    """Validate an ordinary-polynomial row mask; an all-false mask is ``None``.
+
+    The mask must be a 1-D boolean array (integer or float masks are rejected
+    so a 0/1 array can never be mistaken for row indices). ``None`` and a mask
+    selecting no row both mean "every ``spectral_coeffs`` row is logarithmic",
+    and are normalized to ``None`` so equality and the log-only solver paths
+    stay identical to a payload that never carried a mask.
+    """
+    if value is None:
+        return None
+    mask = np.asarray(value)
+    if mask.dtype != np.bool_:
+        raise ValueError(
+            f"ordinary_polynomial_mask must be a boolean array, got dtype {mask.dtype}."
+        )
+    if mask.ndim != 1:
+        raise ValueError(
+            f"ordinary_polynomial_mask must be 1-D, got shape {mask.shape}."
+        )
+    if not bool(np.any(mask)):
+        return None
+    return mask
+
+
 # =============================================================================
 # SourceArrays TypedDict
 # =============================================================================
@@ -67,6 +92,7 @@ class SourceArrays(TypedDict):
     minor_arcsec: np.ndarray | None
     pa_deg: np.ndarray | None
     spectral_coeffs: np.ndarray | None
+    ordinary_polynomial_mask: np.ndarray | None
     per_channel_flux: np.ndarray | None
     per_channel_stokes_q: np.ndarray | None
     per_channel_stokes_u: np.ndarray | None
@@ -91,6 +117,7 @@ def empty_source_arrays() -> SourceArrays:
         "minor_arcsec": None,
         "pa_deg": None,
         "spectral_coeffs": None,
+        "ordinary_polynomial_mask": None,
         "per_channel_flux": None,
         "per_channel_stokes_q": None,
         "per_channel_stokes_u": None,
@@ -503,6 +530,31 @@ class PointSourceData:
     :func:`support.point_builder.point_source_data_from_mapping`, which is the
     single column-oriented construction route used by
     :func:`create_from_arrays` and ``combine/engine.py``.
+
+    Spectral coefficients
+    ---------------------
+    Row ``i`` of ``spectral_coeffs`` is interpreted by
+    ``ordinary_polynomial_mask[i]``. ``False`` (or a ``None`` mask) is the
+    log10 polynomial (WSClean/DP3 ``LogarithmicSI=true``)::
+
+        log10 S(nu) = log10 I + sum_k c_k (log10(nu / nu0)) ** (k + 1)
+
+    ``True`` is the ordinary polynomial in Jy (``LogarithmicSI=false``, the
+    WSClean component-list default)::
+
+        S(nu) = I + sum_k c_k (nu / nu0 - 1) ** (k + 1)
+
+    An ordinary-polynomial row is evaluated exactly at every frequency, its
+    reference flux may be negative or zero (CLEAN components, and the
+    polynomial may cross zero), and Q/U/V follow the same fractional shape
+    ``S(nu) / I``. ``spectral_index`` on such a row is only the local slope
+    ``c_0 / I`` at ``nu0`` (``0`` when ``I == 0``), kept for display; it never
+    drives evaluation. Whenever any row is ordinary, ``spectral_coeffs`` is
+    required and carries at least two columns, so every consumer that treats a
+    single-column payload as a bare power law sees a higher-order spectrum and
+    either evaluates the mask or refuses the payload. A row with zero reference
+    flux cannot carry Q/U/V (its fractional shape is undefined). An all-false
+    mask is normalized to ``None``.
     """
 
     ra_rad: np.ndarray
@@ -515,6 +567,9 @@ class PointSourceData:
     ref_freq: np.ndarray
 
     spectral_coeffs: np.ndarray | None = None  # shape (N, N_terms) or None
+    # Boolean (N,): True where the spectral_coeffs row is an ordinary
+    # polynomial (LogarithmicSI=false). None means every row is logarithmic.
+    ordinary_polynomial_mask: np.ndarray | None = None
 
     morphology: PointMorphology | None = None
     polarization: PointPolarization | None = None
@@ -524,6 +579,11 @@ class PointSourceData:
     # consumers evaluate flux at an observation frequency via nearest-channel
     # lookup rather than spectral-index extrapolation.
     spectrum: PointSpectrum | None = None
+
+    @field_validator("ordinary_polynomial_mask", mode="before")
+    @classmethod
+    def _normalize_ordinary_polynomial_mask(cls, value: object) -> np.ndarray | None:
+        return normalize_ordinary_polynomial_mask(value)
 
     @model_validator(mode="after")
     def _validate_lengths(self) -> PointSourceData:
@@ -588,7 +648,37 @@ class PointSourceData:
                 f"sources, expected {n}."
             )
 
-        for name in (*self._CORE_FIELDS, "spectral_coeffs"):
+        mask = self.ordinary_polynomial_mask
+        if mask is not None:
+            if mask.shape != (n,):
+                raise ValueError(
+                    "PointSourceData: ordinary_polynomial_mask has shape "
+                    f"{mask.shape}, expected ({n},)."
+                )
+            if self.spectral_coeffs is None or self.spectral_coeffs.shape[1] < 2:
+                raise ValueError(
+                    "PointSourceData: ordinary-polynomial rows require "
+                    "spectral_coeffs with at least two columns (pad with zero "
+                    "terms), so no consumer can read them as a bare power law."
+                )
+            zero_reference = mask & (self.flux == 0)
+            if np.any(zero_reference) and (
+                np.any(self.stokes_q[zero_reference] != 0)
+                or np.any(self.stokes_u[zero_reference] != 0)
+                or np.any(self.stokes_v[zero_reference] != 0)
+            ):
+                raise ValueError(
+                    "PointSourceData: an ordinary-polynomial source with zero "
+                    "reference Stokes I cannot carry Q/U/V: polarization "
+                    "follows the fractional shape S(nu)/I, which is undefined "
+                    "when I == 0."
+                )
+
+        for name in (
+            *self._CORE_FIELDS,
+            "spectral_coeffs",
+            "ordinary_polynomial_mask",
+        ):
             _freeze(getattr(self, name))
         return self
 
@@ -601,11 +691,14 @@ class PointSourceData:
     def spectral_type(self) -> SpectralType:
         """Which spectral model drives flux evaluation (see :class:`SpectralType`).
 
-        Precedence: per-channel ``spectrum`` > log-polynomial
+        Precedence: per-channel ``spectrum`` > ordinary polynomial (any row
+        selected by ``ordinary_polynomial_mask``) > log-polynomial
         ``spectral_coeffs`` (>1 term) > power-law ``spectral_index``.
         """
         if self.spectrum is not None:
             return SpectralType.PER_CHANNEL
+        if self.ordinary_polynomial_mask is not None:
+            return SpectralType.ORDINARY_POLYNOMIAL
         if self.spectral_coeffs is not None and self.spectral_coeffs.shape[1] > 1:
             return SpectralType.LOG_POLYNOMIAL
         return SpectralType.POWER_LAW
@@ -619,15 +712,24 @@ class PointSourceData:
         power law (``spectral_index``) is always term 0 of any spectral model,
         so :attr:`SpectralType.POWER_LAW` is always present.
         :attr:`SpectralType.LOG_POLYNOMIAL` is added when ``spectral_coeffs``
-        carries more than one term, and :attr:`SpectralType.PER_CHANNEL` when a
+        carries more than one term on at least one logarithmic row,
+        :attr:`SpectralType.ORDINARY_POLYNOMIAL` when any row is an ordinary
+        polynomial, and :attr:`SpectralType.PER_CHANNEL` when a
         :class:`PointSpectrum` is attached.
 
         This is the introspection surface for the opt-in exclusivity gate
         :meth:`assert_single_spectral_representation`.
         """
         present = {SpectralType.POWER_LAW}
-        if self.spectral_coeffs is not None and self.spectral_coeffs.shape[1] > 1:
+        mask = self.ordinary_polynomial_mask
+        if (
+            self.spectral_coeffs is not None
+            and self.spectral_coeffs.shape[1] > 1
+            and (mask is None or not bool(np.all(mask)))
+        ):
             present.add(SpectralType.LOG_POLYNOMIAL)
+        if mask is not None:
+            present.add(SpectralType.ORDINARY_POLYNOMIAL)
         if self.spectrum is not None:
             present.add(SpectralType.PER_CHANNEL)
         return frozenset(present)
@@ -638,10 +740,10 @@ class PointSourceData:
         Opt-in exclusivity gate for callers that require single-representation
         mode. The bare power law (``spectral_index``) is always allowed; this
         only forbids co-populating more than one of the *higher-order*
-        representations (log-polynomial ``spectral_coeffs`` and per-channel
-        ``spectrum``). Construction itself never enforces this — the layered
-        design permits co-population — so call this explicitly where a single
-        representation is contractually required.
+        representations (log-polynomial ``spectral_coeffs``, ordinary-polynomial
+        rows, and per-channel ``spectrum``). Construction itself never enforces
+        this — the layered design permits co-population — so call this
+        explicitly where a single representation is contractually required.
 
         Raises
         ------
@@ -658,6 +760,30 @@ class PointSourceData:
                 "representation may be populated in single-representation mode. "
                 "Use populated_spectral_fields to inspect which are present."
             )
+
+    def reject_ordinary_polynomial(self, operation: str) -> None:
+        """Refuse an operation that cannot evaluate ordinary-polynomial rows.
+
+        Paths that only understand power laws or log10 polynomials (HEALPix
+        materialization, catalog-guided subtraction, pyradiosky export) call
+        this instead of silently reading an ordinary polynomial as something
+        else.
+
+        Raises
+        ------
+        ValueError
+            If any row is an ordinary polynomial (``LogarithmicSI=false``).
+        """
+        if self.ordinary_polynomial_mask is None:
+            return
+        n_ordinary = int(np.sum(self.ordinary_polynomial_mask))
+        raise ValueError(
+            f"{operation} does not support ordinary-polynomial "
+            f"(LogarithmicSI=false) point spectra; {n_ordinary} source(s) carry "
+            "one. Their flux S = I + sum_k c_k (nu/nu0 - 1)**(k+1) is not a "
+            "power law or log10 polynomial and may be zero or negative. "
+            "Simulate the point payload directly with execution.simulator: rime."
+        )
 
     @property
     def is_empty(self) -> bool:
@@ -693,6 +819,11 @@ class PointSourceData:
             ref_freq=self.ref_freq[mask],
             spectral_coeffs=(
                 self.spectral_coeffs[mask] if self.spectral_coeffs is not None else None
+            ),
+            ordinary_polynomial_mask=(
+                self.ordinary_polynomial_mask[mask]
+                if self.ordinary_polynomial_mask is not None
+                else None
             ),
             morphology=(
                 self.morphology.masked(mask) if self.morphology is not None else None
@@ -771,6 +902,11 @@ class PointSourceData:
             "spectral_coeffs": (
                 self.spectral_coeffs[mask] if self.spectral_coeffs is not None else None
             ),
+            "ordinary_polynomial_mask": normalize_ordinary_polynomial_mask(
+                self.ordinary_polynomial_mask[mask]
+                if self.ordinary_polynomial_mask is not None
+                else None
+            ),
             "per_channel_flux": (
                 self.spectrum.flux[:, mask] if self.spectrum is not None else None
             ),
@@ -811,7 +947,7 @@ class PointSourceData:
     def _compare(
         self, other: PointSourceData, *, close: bool, rtol: float, atol: float
     ) -> bool:
-        for name in (*self._CORE_FIELDS, "spectral_coeffs"):
+        for name in (*self._CORE_FIELDS, "spectral_coeffs", "ordinary_polynomial_mask"):
             if not _arrays_equal(
                 getattr(self, name),
                 getattr(other, name),

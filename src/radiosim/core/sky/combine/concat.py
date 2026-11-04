@@ -306,7 +306,8 @@ def concat_point_sources(
         Raw data dict with keys ``ra_rad``, ``dec_rad``, ``flux``,
         ``spectral_index``, ``stokes_q``, ``stokes_u``, ``stokes_v``,
         ``ref_freq``, ``rotation_measure``, ``major_arcsec``,
-        ``minor_arcsec``, ``pa_deg``, ``spectral_coeffs``, ``source_name``,
+        ``minor_arcsec``, ``pa_deg``, ``spectral_coeffs``,
+        ``ordinary_polynomial_mask``, ``source_name``,
         ``source_id``, ``extra_columns``, ``spectrum``, and
         ``reference_frequency``. Array values are ``np.ndarray``; optional
         fields are ``None`` when no model contributes data.  An empty-model
@@ -450,6 +451,24 @@ def concat_point_sources(
                 parts.append(fallback)
         sp_coeffs = np.concatenate(parts, axis=0)
 
+    # --- Optional: ordinary-polynomial row mask (False = logarithmic row) ---
+    ordinary_mask: np.ndarray | None = None
+    if any(
+        m.point is not None and m.point.ordinary_polynomial_mask is not None
+        for m in populated
+    ):
+        ordinary_mask = np.concatenate(
+            [
+                (
+                    m.point.ordinary_polynomial_mask
+                    if m.point.ordinary_polynomial_mask is not None
+                    else np.zeros(m.point.n_sources, dtype=bool)
+                )
+                for m in populated
+                if m.point is not None
+            ]
+        )
+
     ref_freq_val = reference_frequency
     if ref_freq_val is None:
         positive = ref_freq_arr[ref_freq_arr > 0]
@@ -472,6 +491,7 @@ def concat_point_sources(
         "minor_arcsec": minor,
         "pa_deg": pa,
         "spectral_coeffs": sp_coeffs,
+        "ordinary_polynomial_mask": ordinary_mask,
         "source_name": _concat_string_metadata(populated, "source_name"),
         "source_id": _concat_object_metadata(populated, "source_id"),
         "extra_columns": _concat_extra_columns(populated),

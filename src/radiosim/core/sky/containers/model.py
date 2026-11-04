@@ -240,7 +240,15 @@ class SkyModel:
             if point is not None and not point.is_empty:
                 if not np.all(np.isfinite(point.flux)):
                     problems.append("point.flux contains non-finite values")
-                if np.any(point.flux < 0):
+                # Ordinary-polynomial (LogarithmicSI=false) rows may carry a
+                # negative reference flux (CLEAN components); only the
+                # logarithmic rows must be non-negative.
+                logarithmic_rows = (
+                    np.ones(point.n_sources, dtype=bool)
+                    if point.ordinary_polynomial_mask is None
+                    else ~point.ordinary_polynomial_mask
+                )
+                if np.any(point.flux[logarithmic_rows] < 0):
                     problems.append("point.flux contains negative values")
                 for name in ("ra_rad", "dec_rad", "spectral_index"):
                     if not np.all(np.isfinite(getattr(point, name))):
@@ -307,6 +315,7 @@ class SkyModel:
                 if point.spectral_coeffs is None
                 else np.asarray(point.spectral_coeffs, dtype=si_dt)
             ),
+            ordinary_polynomial_mask=point.ordinary_polynomial_mask,
             metadata=(
                 None
                 if metadata is None
@@ -698,10 +707,10 @@ class SkyModel:
         precision. The result describes the same physical sky with its
         reference point moved.
 
-        Sources carrying log-polynomial ``spectral_coeffs`` cannot be
-        re-anchored unambiguously (the coefficients are defined relative to the
-        original reference frequency); a :class:`NotImplementedError` is raised
-        for that case.
+        Sources carrying ``spectral_coeffs`` (log-polynomial or
+        ordinary-polynomial) cannot be re-anchored unambiguously (the
+        coefficients are defined relative to the original reference frequency);
+        a :class:`NotImplementedError` is raised for that case.
 
         Sampled point spectra and HEALPix maps carry their own frequency axes,
         so their payloads are unchanged and only the model-level
@@ -732,7 +741,7 @@ class SkyModel:
         if point.spectral_coeffs is not None:
             raise NotImplementedError(
                 "with_reference_frequency cannot re-anchor sources carrying "
-                "log-polynomial spectral_coeffs: the coefficients are defined "
+                "polynomial spectral_coeffs: the coefficients are defined "
                 "relative to the original reference frequency. Re-anchor "
                 "power-law catalogs, or refit the polynomial to the new "
                 "reference frequency first."
@@ -845,6 +854,9 @@ class SkyModel:
                 and self.point.spectral_coeffs.shape[1] > 1
             ):
                 extras.append(f"spectral_terms={self.point.spectral_coeffs.shape[1]}")
+            if self.point.ordinary_polynomial_mask is not None:
+                n_ordinary = int(np.sum(self.point.ordinary_polynomial_mask))
+                extras.append(f"ordinary_polynomial={n_ordinary}")
             extra_str = f", {', '.join(extras)}" if extras else ""
             parts.append(f"n_sources={self.n_point_sources}{extra_str}")
 
