@@ -132,6 +132,25 @@ Changed
 Fixed
 ^^^^^
 
+- The ``franzen2019_gleam_154mhz`` source-count preset (Franzen et al. 2019,
+  PASA 36, e004), the default ``dn_ds`` of ``poisson_confusion`` and of the
+  ``realistic_foreground`` confusion layer, carried the quadratic coefficient
+  of its ``log10(S^2.5 dN/dS)`` polynomial as ``+0.388`` instead of the
+  published ``-0.388``. The Euclidean-normalized counts were U-shaped, with a
+  minimum near 0.43 Jy instead of a maximum near 2.4 Jy, so the faint and
+  bright ends were grossly inflated: 2.8x too many sources for 0.1-1 Jy, 250x
+  for 10 mJy-1 Jy, about 1.8e6x for 1 mJy-3.3 Jy, and about 7200 sources
+  between 30 Jy and the fit's 75 Jy limit over the full sky instead of about
+  52. Only ``S = 1 Jy`` was
+  unaffected, which is the one flux the existing tests checked. Every
+  confusion realization drawn from this preset changes, in source count and
+  in flux distribution, for the same seed; integrated counts now agree with
+  the Intema 2017 and Gervasi 2008 presets to within 10 per cent over
+  0.05-10 Jy. New gating tests check the preset away from 1 Jy against an
+  independent transcription of the published fit, the shape of the counts,
+  the other presets, and a seeded Poisson realization; see
+  :doc:`migration_guide`.
+
 - UVFITS and Measurement Set exports (both ``rime`` and ``mmode``) were
   phase-conjugated relative to the convention their metadata declares: the
   writer handed RadioSim's internal zenith-referenced

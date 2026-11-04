@@ -129,15 +129,17 @@ def _franzen2019_154mhz_dn_ds(s: np.ndarray) -> np.ndarray:
 
     over the published validity range 1 mJy–75 Jy, with coefficients
 
-        a0=3.52, a1=0.307, a2=0.388, a3=-0.0404, a4=0.0351, a5=0.00600
+        a0=3.52, a1=0.307, a2=-0.388, a3=-0.0404, a4=0.0351, a5=0.00600
 
-    where S is in Jy and dN/dS has units sr^-1 Jy^-1.
+    where S is in Jy and dN/dS has units sr^-1 Jy^-1. The negative quadratic
+    term makes the Euclidean-normalized counts concave in log S, with a single
+    maximum of about 3.8e3 Jy^1.5 sr^-1 near 2.4 Jy.
     """
     s_arr = np.asarray(s, dtype=np.float64)
     if np.any(s_arr <= 0.0):
         raise ValueError("dN/dS is only defined for strictly positive flux density.")
     log_s = np.log10(s_arr)
-    coeffs = np.array([3.52, 0.307, 0.388, -0.0404, 0.0351, 0.00600])
+    coeffs = np.array([3.52, 0.307, -0.388, -0.0404, 0.0351, 0.00600])
     poly = np.polynomial.polynomial.polyval(log_s, coeffs)
     euclid = np.power(10.0, poly)
     return euclid / np.power(s_arr, 2.5)

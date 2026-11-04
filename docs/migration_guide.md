@@ -1378,3 +1378,27 @@ To compare a file with an in-memory result, read the file with pyuvdata, call
 `UVData.unproject_phase()`, and compare with
 `conj(result.visibilities) * exp(+2j*pi*b_up*nu/c)`. HDF5 and summary JSON are
 unchanged.
+
+## Franzen 2019 confusion counts
+
+The `franzen2019_gleam_154mhz` dN/dS preset now uses the published quadratic
+coefficient `a2 = -0.388`; it previously used `+0.388`. This preset is the
+default `dn_ds` of `poisson_confusion` and of the `realistic_foreground`
+confusion layer (`confusion_dn_ds`), so any sky drawn from it changes even with
+an unchanged `seed`: the Poisson mean, the number of sources, and the flux of
+every source differ.
+
+The old curve was U-shaped and agreed with the corrected one only at exactly
+1 Jy. Expected counts per steradian, old versus corrected:
+
+| Band at 154 MHz | Old | Corrected |
+|-----------------|-----|-----------|
+| 0.1-1 Jy | 7.5e4 | 2.7e4 |
+| 10 mJy-1 Jy | 3.9e7 | 1.6e5 |
+| 1 mJy-3.3 Jy | 2.0e12 | 1.1e6 |
+| 30-75 Jy (full sky, sources) | about 7200 | about 52 |
+
+Regenerate any confusion layer, and any visibilities computed from one, that an
+earlier build produced with this preset. The other presets
+(`gervasi2008_150mhz`, `intema2017_tgss_150mhz`, `mandal2021_lotss_150mhz`) are
+unchanged.
