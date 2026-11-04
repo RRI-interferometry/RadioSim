@@ -38,7 +38,21 @@ from radiosim.io.result_errors import (
 
 STANDARD_SCHEMA: Final = "radiosim.standard-visibility.v1"
 PROJECTED_PHASE_SCHEMA: Final = "radiosim.projected-phase-center.v1"
-PROJECTION_TRANSFORMATION: Final = "astropy-zenith-icrs+pyuvdata-phase_to_time.v1"
+# The exported-data transformation, in order: RadioSim's internal zenith-referenced
+# ``exp(-2*pi*i*(u*l + v*m + w*(n - 1)))`` cube is mapped onto pyuvdata's
+# unprojected ``exp(+2*pi*i*(u*l + v*m + w*n))`` convention by
+# ``conj(V) * exp(+2*pi*i*w)`` (see :func:`to_pyuvdata_unprojected_convention`),
+# then phased by pyuvdata to the Astropy ICRS zenith of the first time sample.
+PROJECTION_TRANSFORMATION: Final = (
+    "radiosim-conj-times-exp-plus-2pi-i-w-to-pyuvdata-unprojected"
+    "+astropy-zenith-icrs+pyuvdata-phase_to_time.v2"
+)
+# The one plain HISTORY line stating the stored data convention.
+EXPORT_VISIBILITY_CONVENTION: Final = (
+    "pyuvdata-phased:V_12=sum_s(J_1 B J_2^H)*exp(+2j*pi*(x2-x1).(s-s0)/lambda);"
+    "from_radiosim=conj(V_radiosim)*exp(+2j*pi*w_up*nu/c)-then-phase_to_time"
+)
+_SPEED_OF_LIGHT_M_PER_S: Final = 299792458.0
 PROJECTION_HISTORY_PREFIX: Final = "RADIOSIM_PROJECTION_JSON="
 
 # The nominal pyuvdata feed orientation for each output basis, written uniformly
@@ -935,6 +949,81 @@ def normalize_autocorrelations(
     return data, normalized
 
 
+def to_pyuvdata_unprojected_convention(
+    visibilities: np.ndarray,
+    *,
+    baseline_vectors_enu_m: np.ndarray,
+    frequencies_hz: np.ndarray,
+    dtype: np.dtype[Any],
+) -> np.ndarray:
+    """Map a RadioSim cube onto pyuvdata's unprojected visibility convention.
+
+    RadioSim evaluates, in memory and in HDF5 / summary output,
+
+    ``V_pq = sum_s J_p B_s J_q^H exp(-2*pi*i*(u*l + v*m + w*(n - 1)))``
+
+    with ``(u, v, w) = (x_q - x_p) / lambda`` in local ENU and ``(l, m, n)`` the
+    ENU direction cosines: an ``exp(+i*omega*t)`` time convention, referenced to
+    the fixed local zenith.  pyuvdata (and pyuvsim, matvis and CASA through the
+    pyuvdata writers) define *unprojected* data as
+
+    ``V_12 = sum_s J_1 B_s J_2^H exp(+2*pi*i*(u*l + v*m + w*n))``
+
+    with ``uvw = x_2 - x_1`` in ENU and the full ``w*n`` term.  Flipping the time
+    convention conjugates every field phasor, so every correlation maps by plain
+    conjugation with no label swap (RadioSim's coherency
+    ``(1/2)[[I+Q, U+iV], [U-iV, I-Q]]`` is the conjugate of pyradiosky's), and
+    restoring the ``w*n`` term multiplies by ``exp(+2*pi*i*w)``::
+
+        V_file = conj(V_radiosim) * exp(+2 * pi * i * b_up * nu / c)
+
+    The factor is evaluated in ``float64`` / ``complex128`` from the exact
+    channel-centre frequencies and ENU baseline vectors, and the result is cast
+    to ``dtype`` exactly once.  An autocorrelation has ``b_up == 0`` exactly, so
+    its factor is exactly ``1`` and an exactly real parallel-hand auto stays
+    exactly real.
+
+    Parameters
+    ----------
+    visibilities
+        ``(n_time, n_baseline, n_frequency, 4)`` RadioSim-convention cube.
+    baseline_vectors_enu_m
+        ``(n_baseline, 3)`` ``x_ant2 - x_ant1`` in local ENU metres.
+    frequencies_hz
+        ``(n_frequency,)`` channel-centre frequencies.
+    dtype
+        The stored complex dtype.
+
+    Returns
+    -------
+    numpy.ndarray
+        A new C-contiguous cube in pyuvdata's unprojected convention.
+    """
+    cube = np.asarray(visibilities)
+    vectors = np.asarray(baseline_vectors_enu_m, dtype=np.float64)
+    frequencies = np.asarray(frequencies_hz, dtype=np.float64)
+    if (
+        cube.ndim != 4
+        or cube.shape[3] != 4
+        or vectors.shape != (cube.shape[1], 3)
+        or frequencies.shape != (cube.shape[2],)
+    ):
+        raise ValueError(
+            "visibilities, baseline vectors, and frequencies disagree in shape"
+        )
+    w_wavelengths = (
+        vectors[:, 2][:, np.newaxis]
+        * frequencies[np.newaxis, :]
+        / _SPEED_OF_LIGHT_M_PER_S
+    )
+    factor = np.exp(2j * np.pi * w_wavelengths)
+    converted = (
+        np.conj(np.asarray(cube, dtype=np.complex128))
+        * factor[np.newaxis, :, :, np.newaxis]
+    )
+    return np.array(converted, dtype=dtype, order="C", copy=True, subok=False)
+
+
 def _projection_history(
     result: SimulationResult,
     phase_center: ProjectedPhaseCenter,
@@ -987,6 +1076,7 @@ def _projection_history(
             f"source_scientific_sha256={result.scientific_sha256}",
             f"source_provenance_sha256={result.provenance_sha256}",
             "original_phase_model=zenith_drift-altaz-time_dependent",
+            f"visibility_convention={EXPORT_VISIBILITY_CONVENTION}",
             "full_provenance=available-in-hdf5-or-summary-metadata",
         )
     )
@@ -1046,12 +1136,30 @@ def project_simulation_result(
     *,
     format: Literal["ms", "uvfits"],
 ) -> _ProjectedVisibility:
-    """Build, explicitly phase, check, and snapshot one standard UVData view."""
+    """Build, explicitly phase, check, and snapshot one standard UVData view.
+
+    The RadioSim cube is first mapped onto pyuvdata's unprojected convention
+    (:func:`to_pyuvdata_unprojected_convention`), handed to
+    ``UVData.new`` as unprojected data, and then phased by pyuvdata to the
+    Astropy ICRS zenith of the first time sample.  The stored file data
+    therefore follow pyuvdata's phased convention, not RadioSim's internal one.
+    """
     typed = validate_projection_result(result, format_name=format)
     basis = require_polarization_basis(typed.correlations)
+    # Normalization runs on the internal cube first; the convention mapping
+    # leaves every autocorrelation's factor exactly 1, so it cannot reintroduce
+    # an imaginary part into a normalized parallel-hand auto.
     data, normalized_autos = normalize_autocorrelations(typed)
     stored_dtype = np.dtype("complex64") if format == "ms" else typed.visibilities.dtype
-    data = np.array(data, dtype=stored_dtype, order="C", copy=True, subok=False)
+    data = to_pyuvdata_unprojected_convention(
+        data,
+        baseline_vectors_enu_m=np.asarray(
+            [baseline.vector_enu_m for baseline in typed.selection.baselines],
+            dtype=np.float64,
+        ),
+        frequencies_hz=np.asarray(typed.frequencies_hz, dtype=np.float64),
+        dtype=stored_dtype,
+    )
     flags = np.array(typed.flags, dtype=np.bool_, order="C", copy=True, subok=False)
     weights = np.array(
         typed.weights,

@@ -1327,3 +1327,54 @@ fingerprints remain in an explicitly named horizontal-projection ablation.
 The older zero-polarization-transport Gaussian pin additionally disables the
 new morphology projection. Neither historical ablation describes corrected
 production output; their original observations remain intact.
+
+## UVFITS and Measurement Set visibility convention
+
+RadioSim keeps one internal visibility convention, used in memory
+(`SimulationResult.visibilities`), in HDF5, and in the summary JSON:
+
+```text
+V_pq = sum_s J_p B_s J_q^H exp(-2*pi*i*(u*l + v*m + w*(n - 1)))
+(u, v, w) = (x_q - x_p) / lambda   in local ENU
+(l, m, n) = ENU direction cosines of the apparent source direction
+```
+
+That is a fixed-zenith reference with an `exp(+i*omega*t)` time convention and
+the coherency `B = (1/2)[[I+Q, U+iV], [U-iV, I-Q]]`.
+
+UVFITS and Measurement Set files follow pyuvdata's convention instead (the one
+pyuvsim, matvis, and CASA-through-pyuvdata use). Unprojected pyuvdata data are
+`V_12 = sum_s J_1 B_s J_2^H exp(+2*pi*i*(u*l + v*m + w*n))` with
+`uvw = x_2 - x_1`, so the writer stores, per baseline and channel centre
+frequency, for all four correlations:
+
+```text
+V_file = conj(V_radiosim) * exp(+2*pi*i * b_up * nu / c)
+```
+
+and pyuvdata then phases those data to the ICRS zenith of the first time
+sample. Flipping the time convention conjugates every field phasor, so the
+correlation labels are not swapped and the physical sign of Stokes V is
+preserved: the conjugate of RadioSim's coherency is pyradiosky's
+`(1/2)[[I+Q, U-iV], [U+iV, I-Q]]`. Autocorrelations have `b_up = 0`, so they
+are only conjugated. The conversion is evaluated in `complex128` and cast once
+to the stored dtype (`complex64` for MS, the result dtype for UVFITS).
+
+Earlier exports stored the internal cube unconverted. Those files were
+phase-conjugated: a source at the declared phase centre showed twice its
+in-memory fringe phase instead of zero, images were point-reflected through the
+phase centre, and non-coplanar baselines carried an extra `exp(-2*pi*i*w)`
+(1.26 rad for 3 m of height at 120 MHz). Regenerate any UVFITS or MS written by
+an earlier build. The projection identity in the `RADIOSIM_PROJECTION_JSON=`
+record moves from `astropy-zenith-icrs+pyuvdata-phase_to_time.v1` to
+`radiosim-conj-times-exp-plus-2pi-i-w-to-pyuvdata-unprojected+astropy-zenith-icrs+pyuvdata-phase_to_time.v2`,
+and RadioSim's readers reject the `.v1` identity. `HISTORY` gains one line:
+
+```text
+visibility_convention=pyuvdata-phased:V_12=sum_s(J_1 B J_2^H)*exp(+2j*pi*(x2-x1).(s-s0)/lambda);from_radiosim=conj(V_radiosim)*exp(+2j*pi*w_up*nu/c)-then-phase_to_time
+```
+
+To compare a file with an in-memory result, read the file with pyuvdata, call
+`UVData.unproject_phase()`, and compare with
+`conj(result.visibilities) * exp(+2j*pi*b_up*nu/c)`. HDF5 and summary JSON are
+unchanged.

@@ -60,6 +60,14 @@ Two explicit convention mappings, each derived rather than fitted
    (``pyradiosky/utils.py::stokes_to_coherency``).  This flips the sign of
    Stokes ``V`` between the two forward models.
 
+Both mappings describe RadioSim's *in-memory* cube.  Written UVFITS and MS
+files are already converted to pyuvdata's convention by the writer
+(``conj(V) * exp(+2j*pi*w)``, ``io/standard_visibility.py``), so the file-level
+comparison at the end of this module applies no mapping at all.  Under that
+plain-conjugation description the two coherency definitions agree on the
+physical sign of Stokes V; mapping 2 is the bookkeeping that the per-baseline
+Hermitian-transpose description of mapping 1 requires.
+
 Both simulators report the same ``(X=east, Y=north)`` frame, so raw ``Q`` and
 ``U`` are compared directly.  Only the independently documented Stokes-V sign
 mapping remains explicit.  The polarized comparison additionally decomposes the
@@ -260,7 +268,11 @@ def _write_layout(path: Path) -> Path:
     return path
 
 
-def _write_uvfits_array(path: Path, mount_type: str) -> Path:
+def _write_uvfits_array(
+    path: Path,
+    mount_type: str,
+    antenna_enu_m: tuple[tuple[float, float, float], ...] = ANTENNA_ENU_M,
+) -> Path:
     """Write a metadata-only UVFITS carrying the array and its mount type.
 
     ``mount_type`` reaches a RadioSim ``instrument:`` section only through a
@@ -274,10 +286,10 @@ def _write_uvfits_array(path: Path, mount_type: str) -> Path:
     location = _earth_location()
     geocentric = np.array([value.to_value("m") for value in location.geocentric])
     positions = (
-        ECEF_from_ENU(np.array(ANTENNA_ENU_M, dtype=np.float64), center_loc=location)
+        ECEF_from_ENU(np.array(antenna_enu_m, dtype=np.float64), center_loc=location)
         - geocentric
     )
-    count = len(ANTENNA_ENU_M)
+    count = len(antenna_enu_m)
     telescope = Telescope.new(
         name=TELESCOPE_NAME,
         location=location,
@@ -313,7 +325,15 @@ def _write_uvfits_array(path: Path, mount_type: str) -> Path:
     return path
 
 
-def _run_radiosim(*, array: Path, beamfits: Path, skyh5: Path, jones, output: Path):
+def _run_radiosim(
+    *,
+    array: Path,
+    beamfits: Path,
+    skyh5: Path,
+    jones,
+    output: Path,
+    channel_width_hz: float = CHANNEL_WIDTH_HZ,
+):
     from radiosim import Simulator
 
     if array.suffix == ".uvfits":
@@ -356,7 +376,7 @@ def _run_radiosim(*, array: Path, beamfits: Path, skyh5: Path, jones, output: Pa
         "obs_frequency": {
             "mode": "explicit",
             "channel_frequencies_hz": list(FREQUENCIES_HZ),
-            "channel_widths_hz": [CHANNEL_WIDTH_HZ] * len(FREQUENCIES_HZ),
+            "channel_widths_hz": [channel_width_hz] * len(FREQUENCIES_HZ),
         },
         "visibility": {"sky_representation": "point_sources"},
         "execution": {"backend": "numpy", "offline": True},
@@ -1046,3 +1066,154 @@ def test_polarized_sources_with_jones_p_match_pyuvsim_in_common_east_x_frame(
     old_q_control = metrics["control_relative_with_retired_q_compensation"]
     assert old_q_control > 0.5
     _emit_metrics("polarized", metrics)
+
+
+# Antennas at different heights: unlike the in-memory comparisons above, the
+# file-level comparison needs no coplanarity, because a standard file must
+# already be in pyuvdata's convention, full ``w*n`` term included.
+NON_COPLANAR_ANTENNA_ENU_M = ((0.0, 0.0, 0.0), (50.0, 0.0, 3.0), (0.0, 70.0, 7.0))
+
+
+def _write_non_coplanar_layout(path: Path) -> Path:
+    lines = ["Name    Number  BeamID  E       N       U       Diameter"]
+    for index, (east, north, up) in enumerate(NON_COPLANAR_ANTENNA_ENU_M):
+        lines.append(
+            f"A{index:03d}   {index}   0   {east}   {north}   {up}   "
+            f"{ANTENNA_DIAMETER_M}"
+        )
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def _unprojected_file_cube(path: Path, result) -> np.ndarray:
+    """Read one written standard file and undo pyuvdata's own phasing."""
+    from pyuvdata import UVData
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        uvdata = UVData.from_file(str(path))
+        uvdata.unproject_phase()
+    pairs = [
+        (baseline.ant1.number, baseline.ant2.number)
+        for baseline in result.selection.baselines
+    ]
+    return np.stack(
+        [
+            np.stack(
+                [
+                    uvdata.get_data(first, second, pol)
+                    for pol in ("xx", "xy", "yx", "yy")
+                ],
+                axis=-1,
+            )
+            for first, second in pairs
+        ],
+        axis=1,
+    )
+
+
+@pytest.mark.parametrize("polarized", [False, True], ids=["unpolarized", "polarized"])
+def test_written_standard_files_match_pyuvsim_without_any_mapping(
+    tmp_path, unit_beamfits, polarized
+):
+    """UVFITS and MS hold pyuvsim's own convention, with no mapping applied.
+
+    A non-coplanar array and a unit beam; the unpolarized case uses a ``fixed``
+    mount and no optional ``jones:`` terms, the polarized case the alt-az mount
+    and ``jones.P`` of the in-memory polarized comparison.  RadioSim's result is written through the public writers,
+    read back with pyuvdata, and unprojected with pyuvdata's own
+    ``unproject_phase``; it must then equal ``pyuvsim``'s unprojected cube
+    directly -- no conjugation, no correlation swap, no Stokes-V sign flip.
+    The in-memory cube, by contrast, differs from it at order unity.
+    """
+    import astropy
+    import pyradiosky
+    from astropy.utils import iers
+
+    from radiosim.io.measurement_set import write_measurement_set
+    from radiosim.io.uvfits import write_uvfits
+
+    assert astropy.__version__ == REFERENCE_ASTROPY_VERSION
+    assert pyradiosky.__version__ == REFERENCE_PYRADIOSKY_VERSION
+    assert pyuvsim.__version__ == REFERENCE_PYUVSIM_VERSION
+
+    iers_table = iers.IERS_A.open(iers.IERS_A_FILE)
+    with (
+        iers.conf.set_temp("auto_download", False),
+        iers.earth_orientation_table.set(iers_table),
+    ):
+        iquv = (
+            POLARIZED_IQUV_BY_SOURCE
+            if polarized
+            else tuple((value[0], 0.0, 0.0, 0.0) for value in POLARIZED_IQUV_BY_SOURCE)
+        )
+        sky = _write_sky(
+            tmp_path / "file-level.skyh5",
+            iquv_by_source=iquv,
+            ra_deg=POLARIZED_RA_DEG,
+            dec_deg=POLARIZED_DEC_DEG,
+        )
+        # The polarized case reuses the in-memory polarized comparison's
+        # common east-X frame (an alt-az mount with ``jones.P``), on the
+        # non-coplanar array.
+        array = (
+            _write_uvfits_array(
+                tmp_path / "altaz.uvfits",
+                "alt-az",
+                antenna_enu_m=NON_COPLANAR_ANTENNA_ENU_M,
+            )
+            if polarized
+            else _write_non_coplanar_layout(tmp_path / "array.txt")
+        )
+        result = _run_radiosim(
+            array=array,
+            beamfits=unit_beamfits,
+            skyh5=tmp_path / "file-level.skyh5",
+            jones={"P": {"enabled": True}} if polarized else None,
+            output=tmp_path / "out",
+            # UVFITS needs channel widths equal to the channel spacing; the
+            # width enters neither simulator's point-source RIME.
+            channel_width_hz=FREQUENCIES_HZ[1] - FREQUENCIES_HZ[0],
+        )
+        theirs = _pyuvsim_cube(result, unit_beamfits, sky)
+        files = {
+            "uvfits": write_uvfits(result, tmp_path / "file-level.uvfits"),
+            "ms": write_measurement_set(result, tmp_path / "file-level.ms"),
+        }
+        cubes = {
+            name: _unprojected_file_cube(path, result) for name, path in files.items()
+        }
+
+    scale = float(np.max(np.abs(theirs)))
+    in_memory = float(np.max(np.abs(np.asarray(result.visibilities) - theirs))) / scale
+    metrics: dict[str, float] = {
+        "cube_scale_jy": scale,
+        "control_relative_in_memory_unmapped": in_memory,
+    }
+    theirs_stokes = _local_stokes(theirs)
+    for name, cube in cubes.items():
+        ours_stokes = _local_stokes(cube)
+        metrics[f"{name}_relative"] = float(np.max(np.abs(cube - theirs))) / scale
+        metrics[f"{name}_intensity_relative"] = (
+            float(np.max(np.abs(ours_stokes[..., 0] - theirs_stokes[..., 0]))) / scale
+        )
+        metrics[f"{name}_circular_relative_direct"] = (
+            float(np.max(np.abs(ours_stokes[..., 3] - theirs_stokes[..., 3]))) / scale
+        )
+    _emit_metrics(
+        "file_level_polarized" if polarized else "file_level_unpolarized", metrics
+    )
+
+    assert in_memory > 0.1
+    # A complex128 result is stored losslessly in UVFITS; the MS stores
+    # complex64, which bounds its agreement, not the RIME.
+    tolerance = {"uvfits": 1e-11, "ms": 1e-6}
+    for name in cubes:
+        assert metrics[f"{name}_intensity_relative"] < tolerance[name], metrics
+        assert metrics[f"{name}_circular_relative_direct"] < tolerance[name], metrics
+        if polarized:
+            # Raw Q/U carry the documented tangent-basis residual of the
+            # in-memory polarized comparison (pyradiosky's whole-sky frame).
+            assert metrics[f"{name}_relative"] < 1e-4, metrics
+        else:
+            assert metrics[f"{name}_relative"] < tolerance[name], metrics

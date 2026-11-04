@@ -275,7 +275,21 @@ synthesized integration widths, which for an m-mode grid are not one repeated
 cadence; UVFITS and Measurement Set carry HISTORY lines naming the m-mode,
 time-grid, frame, harmonic and Stokes-``V``-bridge conventions beside the
 projection record.  All five paths publish the same synthesized UTC sample
-centres and integration widths.  Direct
+centres and integration widths.
+
+The formats do not share one visibility sign convention.  In memory, HDF5, and
+summary JSON keep RadioSim's internal convention,
+``V_pq = sum_s J_p B J_q^H exp(-2*pi*i*(u*l + v*m + w*(n - 1)))`` with
+``(u, v, w) = (x_q - x_p) / lambda`` in local ENU: a fixed-zenith reference and
+an ``exp(+i*omega*t)`` time convention.  UVFITS and Measurement Set hold
+pyuvdata's convention: the writer stores
+``conj(V) * exp(+2*pi*i*b_up*nu/c)`` per baseline and channel -- pyuvdata's
+unprojected ``exp(+2*pi*i*(x_2 - x_1).s/lambda)`` with the full ``w*n`` term --
+and pyuvdata then phases it to the ICRS zenith of the first time sample, so a
+source at that phase centre has zero phase in the file.  Correlation labels
+and the physical sign of Stokes ``V`` are unchanged by the mapping.  The
+``visibility_convention=`` HISTORY line states it in every exported file; see
+:doc:`../migration_guide`.  Direct
 Python and ``simulate`` calls never prompt or suffix. Config mode preflights
 ``collision_policy`` and manifest ownership before runtime, builds the complete
 run in sibling staging, and publishes atomically. Summary JSON is explicitly

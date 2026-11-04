@@ -41,6 +41,7 @@ from radiosim.io.standard_visibility import (
     projection_record_from_history,
     require_feed_polarization_coupling,
     require_polarization_basis,
+    to_pyuvdata_unprojected_convention,
 )
 
 
@@ -208,7 +209,7 @@ def _phase() -> ProjectedPhaseCenter:
         reference_utc_jd1=2460676.0,
         reference_utc_jd2=0.5,
         original_phase_snapshot=dict(PhaseCenter().to_snapshot()),
-        transformation="astropy-zenith-icrs+pyuvdata-phase_to_time.v1",
+        transformation=PROJECTION_TRANSFORMATION,
     )
 
 
@@ -476,6 +477,95 @@ def test_shared_projection_has_canonical_blt_polarization_and_phase(
         abs=1e-12,
     )
     assert result.visibilities.tobytes() == before
+
+
+# ---------------------------------------------------------------------------
+# RadioSim -> pyuvdata unprojected visibility convention
+# ---------------------------------------------------------------------------
+
+
+def test_the_convention_mapping_conjugates_and_restores_the_full_w_term() -> None:
+    """``conj(V) * exp(+2*pi*i*b_up*nu/c)``, evaluated once in complex128."""
+    rng = np.random.default_rng(5)
+    shape = (2, 3, 2, 4)
+    cube = (rng.normal(size=shape) + 1j * rng.normal(size=shape)).astype(np.complex64)
+    vectors = np.array([[0.0, 0.0, 0.0], [17.0, -4.0, 2.0], [-8.0, 29.0, 5.0]])
+    frequencies = np.array([100e6, 101.5e6])
+
+    converted = to_pyuvdata_unprojected_convention(
+        cube,
+        baseline_vectors_enu_m=vectors,
+        frequencies_hz=frequencies,
+        dtype=np.dtype("complex64"),
+    )
+
+    assert converted.dtype == np.complex64
+    assert converted.flags.c_contiguous
+    # Written out independently of the implementation: w in wavelengths.
+    w_wavelengths = vectors[:, 2][:, None] * frequencies[None, :] / 299792458.0
+    expected = (
+        np.conj(cube.astype(np.complex128))
+        * np.exp(2j * np.pi * w_wavelengths)[None, :, :, None]
+    )
+    np.testing.assert_array_equal(converted, expected.astype(np.complex64))
+    # The zero baseline (an autocorrelation) is exactly conjugated, nothing more.
+    np.testing.assert_array_equal(converted[:, 0], np.conj(cube[:, 0]))
+    with pytest.raises(ValueError, match="disagree in shape"):
+        to_pyuvdata_unprojected_convention(
+            cube,
+            baseline_vectors_enu_m=vectors[:2],
+            frequencies_hz=frequencies,
+            dtype=np.dtype("complex64"),
+        )
+
+
+@pytest.mark.parametrize("solver", ["rime", "mmode"])
+@pytest.mark.parametrize("format_name", ["ms", "uvfits"])
+def test_the_projection_stores_pyuvdata_convention_data_for_every_solver(
+    tmp_path: Path,
+    format_name: str,
+    solver: str,
+) -> None:
+    """Unprojecting the stored data returns ``conj(V) * exp(+2*pi*i*w)``.
+
+    Both solvers share one internal convention and one writer seam; the
+    parallel-hand autocorrelations stay exactly real after the mapping.
+    """
+    builder = build_standard_result if solver == "rime" else build_mmode_result
+    result = builder(tmp_path)
+    projected = project_simulation_result(result, format=format_name)
+    unprojected = projected.uvdata.copy()
+    unprojected.unproject_phase()
+
+    times, baselines, channels, _ = result.visibilities.shape
+    stored = np.asarray(unprojected.data_array).reshape(times, baselines, channels, 4)
+    vectors = np.array(
+        [baseline.vector_enu_m for baseline in result.selection.baselines]
+    )
+    w_wavelengths = (
+        vectors[:, 2][:, None]
+        * np.asarray(result.frequencies_hz)[None, :]
+        / 299792458.0
+    )
+    expected = (
+        np.conj(np.asarray(result.visibilities, dtype=np.complex128))
+        * np.exp(2j * np.pi * w_wavelengths)[None, :, :, None]
+    )
+    scale = float(np.max(np.abs(expected)))
+    tolerance = (5e-7 if format_name == "ms" else 1e-9) * scale
+    np.testing.assert_allclose(stored, expected, rtol=0.0, atol=tolerance)
+
+    parallel = [0, 3]
+    phased = np.asarray(projected.uvdata.data_array).reshape(
+        times, baselines, channels, 4
+    )
+    for index, baseline in enumerate(result.selection.baselines):
+        if baseline.ant1 == baseline.ant2:
+            assert np.all(np.imag(phased[:, index][..., parallel]) == 0.0)
+    assert any(
+        line.startswith("visibility_convention=pyuvdata-phased:")
+        for line in projected.data.history
+    )
 
 
 def test_shared_projection_rejects_large_parallel_auto_imaginary_part(
@@ -819,6 +909,22 @@ def _projection_history(record: dict[str, object]) -> str:
         sort_keys=True,
         separators=(",", ":"),
     )
+
+
+def test_projection_history_rejects_a_pre_conversion_v1_identity() -> None:
+    """A file from the conjugating ``.v1`` writer is not silently accepted."""
+    record = _projection_json_record()
+    projected = dict(_as_dict(record["projected_phase"]))
+    projected["transformation"] = "astropy-zenith-icrs+pyuvdata-phase_to_time.v1"
+    record["projected_phase"] = projected
+    assert PROJECTION_TRANSFORMATION.endswith(".v2")
+    with pytest.raises(UnsafeResultInputError, match="projected phase"):
+        projection_record_from_history(_projection_history(record))
+
+
+def _as_dict(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    return value
 
 
 @pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])

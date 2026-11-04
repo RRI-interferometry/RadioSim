@@ -132,6 +132,24 @@ Changed
 Fixed
 ^^^^^
 
+- UVFITS and Measurement Set exports (both ``rime`` and ``mmode``) were
+  phase-conjugated relative to the convention their metadata declares: the
+  writer handed RadioSim's internal zenith-referenced
+  ``exp(-2*pi*i*(u*l + v*m + w*(n-1)))`` cube to pyuvdata as *unprojected*
+  data, which pyuvdata defines as ``exp(+2*pi*i*(u*l + v*m + w*n))``. A source
+  at the declared phase centre carried twice its in-memory fringe phase,
+  images peaked at ``(-l, -m)``, and non-coplanar baselines kept a spurious
+  ``exp(-2*pi*i*w)``. The writer now stores
+  ``conj(V) * exp(+2*pi*i*b_up*nu/c)`` per baseline and channel, for all four
+  correlations, before pyuvdata phases to the first-time zenith. Every exported
+  visibility value changes; the ``PROJECTION_TRANSFORMATION`` identity moves to
+  ``radiosim-conj-times-exp-plus-2pi-i-w-to-pyuvdata-unprojected+astropy-zenith-icrs+pyuvdata-phase_to_time.v2``,
+  ``HISTORY`` gains a ``visibility_convention=`` line, and files written with
+  the ``.v1`` identity are rejected on read. HDF5 and summary JSON keep the
+  internal convention. Gating tests now check exported files against Astropy
+  geometry and Stokes expectations instead of against the writer's own
+  projection; see :doc:`migration_guide`.
+
 - Direct RIME Gaussian morphology now projects full ENU baselines onto each
   source's apparent tangent plane and transports the catalogue position angle
   and local angular scale. Off-axis and non-coplanar Gaussian amplitudes change.
