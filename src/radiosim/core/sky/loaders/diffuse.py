@@ -19,7 +19,9 @@ from ..containers import (
     MonopoleConvention,
     SkyProvenance,
     SourceSubtractionStatus,
+    TangentPolarizationFrame,
 )
+from ..containers.point import POSITION_ANGLE_NORTH_THROUGH_WEST
 from ..registry import DIFFUSE_MODELS, diffuse_sky_loader_registration, loader_registry
 from ..support.frequencies import validate_observation_frequencies
 from ..support.healpy import healpy_rotator
@@ -575,7 +577,12 @@ def load_pysm3(
         Stokes I. The data is in K_RJ units; ``brightness_conversion``
         is forced to ``"rayleigh-jeans"`` when polarization is included.
         Coordinate rotation uses ``rotate_map_alms()`` for correct
-        spin-2 handling of Q/U.
+        spin-2 handling of Q/U.  PySM3 writes Q/U in the HEALPix/COSMO
+        convention (position angle North through West); after the rotation
+        ``U`` is negated to RadioSim's IAU North-through-East sense, and the
+        payload carries the canonical ICRS tangent frame.  A
+        ``tangent_polarization_frame`` declared on this source describes this
+        IAU output, so only the canonical ICRS declaration is accepted.
     brightness_conversion : str, default="rayleigh-jeans"
         Temperature definition the maps carry, used for T -> Jy. PySM3
         emission is converted to ``K_RJ`` here, so the default matches the
@@ -676,10 +683,22 @@ def load_pysm3(
                         order_in="RING",
                         order_out="RING",
                     )
+                # PySM3 writes Q/U in the HEALPix/COSMO convention: the angle
+                # is measured from e_theta towards e_phi, i.e. North through
+                # *West*, so U_COSMO = -U_IAU.  ``rotate_map_alms`` is a spin-2
+                # rotation of a field in that convention, so it is applied
+                # first and the conversion to IAU follows.  The two do not
+                # commute: the Galactic->ICRS rotation turns Q + iU_COSMO by a
+                # local angle alpha, while the conjugated (IAU) field must turn
+                # by -alpha; rotating an already-flipped field would turn every
+                # IAU angle by the transport angle in the wrong sense.
                 iqu_rot = rot.rotate_map_alms(np.array([i_map, q_map, u_map]))
                 i_row = iqu_rot[0]
-                q_row = iqu_rot[1]
-                u_row = iqu_rot[2]
+                q_row, u_row = TangentPolarizationFrame.to_canonical(
+                    stokes_q=iqu_rot[1],
+                    stokes_u=iqu_rot[2],
+                    position_angle=POSITION_ANGLE_NORTH_THROUGH_WEST,
+                )
             else:
                 i_row = np.array(emission_krj[0])
                 if hp.get_nside(i_row) != nside:
@@ -749,10 +768,24 @@ def load_pysm3(
     )
     model_provenance = generated_provenance if provenance is None else provenance
 
-    return SkyModel(
+    model = SkyModel(
         healpix=healpix,
         model_name=model_name,
         brightness_conversion=brightness_conversion,
         provenance=model_provenance,
         precision=precision,
+    )
+    if not include_polarization:
+        return model
+    # Q/U were converted to IAU north-through-east above, in the ICRS tangent
+    # basis the spin-2 rotation produced, so the payload carries that canonical
+    # frame through the container's own attachment API.
+    from ..containers._polarization_materialization import (
+        complete_model_native_identity,
+    )
+
+    return complete_model_native_identity(
+        model,
+        source_profile="radiosim_ne_iau_v1",
+        tangent_frame=TangentPolarizationFrame.canonical("icrs"),
     )

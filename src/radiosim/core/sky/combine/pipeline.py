@@ -104,7 +104,11 @@ def prepare_sky_model(
             _validate_requested_healpix_grid(models, nside, requested_freqs)
         raise ValueError(
             "Combining attached native components requires child materialization "
-            "evidence; preparation cannot drop or reissue the input identity."
+            "evidence; preparation cannot drop or reissue the input identity. "
+            "A polarized HEALPix payload carrying a canonical tangent-"
+            "polarization frame (pysm3 with include_polarization, or a source "
+            "with a declared tangent_polarization_frame) must be the only sky "
+            "source until combination can carry that evidence."
         )
 
     # Single-model fast path: when no combine is needed and the caller didn't

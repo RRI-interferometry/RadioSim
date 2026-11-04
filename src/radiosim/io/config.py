@@ -424,6 +424,17 @@ class TangentPolarizationFrameConfig(StrictFrozenModel):
     ``U`` convention is converted explicitly to RadioSim IAU North-through-East
     before canonical storage.  The stored frame is always canonical; only the
     declaration may differ.
+
+    The declaration describes the source's *loader output*.  ``Simulator``
+    setup applies it to that output, after the loader returns and before
+    combination or either solver: ``north_through_west`` negates ``U`` (point
+    payloads, their per-channel spectrum, and HEALPix maps alike), and a
+    linearly polarized HEALPix payload then carries the canonical frame.
+    ``coordinate_frame`` must be the frame the payload's ``Q``/``U`` are written
+    in -- ``icrs`` for every point payload, the map's own frame for HEALPix --
+    and any other value is rejected rather than relabelled.  A loader whose
+    output already carries a canonical frame (``pysm3`` with polarization)
+    admits only that canonical declaration.
     """
 
     schema_version: Literal["radiosim.sky-tangent-polarization.v1"] = (

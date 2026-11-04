@@ -1493,3 +1493,50 @@ source's own `ReferenceFrequency` when it differs from the header, so a
 Programmatic models can carry ordinary polynomials through
 `create_from_arrays(..., spectral_coeffs=..., ordinary_polynomial_mask=...)`;
 the mask needs `spectral_coeffs` with at least two columns (pad with zeros).
+
+## Declared tangent-polarization frames are applied
+
+`sky_model.sources[].tangent_polarization_frame` used to be validated and
+recorded but never applied. `Simulator` setup now applies it to each source's
+loader output, before combination and before either solver:
+
+| Declaration on a source | Before | Now |
+| --- | --- | --- |
+| `position_angle: north_through_west` | ignored; `U` read as IAU | `U` negated to IAU north-through-east (point `stokes_u`, `spectrum.stokes_u`, HEALPix `u_maps`) |
+| `coordinate_frame: galactic` on a point source | ignored | `ValueError`: point Q/U are in the ICRS basis of their RA/Dec |
+| `coordinate_frame` differing from a HEALPix map's own frame | ignored | `ValueError`: RadioSim does not relabel a tangent basis |
+| canonical declaration on a linearly polarized HEALPix map | ignored | the map carries the canonical frame (stored-native identity) |
+
+A document that declared `north_through_west` now produces different polarized
+visibilities and a different `scientific_sha256`; one that declared the
+canonical `icrs` / `north_through_east` block, or no block, is unchanged
+(except that a declared polarized HEALPix map now carries the attached frame).
+If a catalogue's Q/U are in a Galactic tangent basis, rotate them to the ICRS
+basis yourself and declare `icrs`. Rotation measure is a physical quantity and
+is never altered by the declaration.
+
+A HEALPix payload carrying the attached frame cannot yet be combined with any
+other sky source: `prepare_sky_model` refuses to combine attached native
+components. Run a declared polarized HEALPix source as the only sky source, or
+remove its declaration (it is then read as canonical in the map's own frame, as
+before).
+
+## PySM3 polarization angles change sign of U
+
+`load_pysm3` (`kind: pysm3`) with `include_polarization: true` now converts
+PySM3's HEALPix/COSMO Q/U (position angle North through West,
+`U_COSMO = -U_IAU`) to RadioSim's IAU convention after the Galactic-to-ICRS
+spin-2 rotation, and attaches the canonical ICRS tangent frame. Every PySM3
+Stokes `U` value changes sign relative to earlier releases, so every polarized
+PySM3 visibility changes; regenerate any polarized PySM3 simulation. Stokes
+`I`, scalar PySM3 runs (`include_polarization: false`) and the `Q` map are
+unchanged.
+
+| PySM3 polarization | Before | Now |
+| --- | --- | --- |
+| loaded `u_maps` | `+U` of the rotated COSMO field | `-U` of the rotated COSMO field (IAU) |
+| `healpix.tangent_polarization_frame` | `None` | canonical ICRS frame |
+| `tangent_polarization_frame` declared on the source | ignored | only the canonical ICRS block is accepted; `north_through_west` is rejected (it would flip `U` twice) |
+| combined with another source (`sky_model.sources`, `realistic_foreground`) | combined | refused by `prepare_sky_model` until combination carries native materialization evidence |
+
+Remove any external `U -> -U` correction previously applied to PySM3 output.

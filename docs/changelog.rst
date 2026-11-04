@@ -132,6 +132,44 @@ Changed
 Fixed
 ^^^^^
 
+- ``sky_model.sources[].tangent_polarization_frame`` was validated, copied
+  into the resolved configuration and recorded in provenance, but never
+  applied: a ``position_angle: north_through_west`` or
+  ``coordinate_frame: galactic`` declaration gave visibilities and a
+  ``scientific_sha256`` bit-identical to declaring nothing, under both
+  ``rime`` and ``mmode``. ``Simulator`` setup now applies each source's
+  declaration to that source's loader output before combination and before
+  either solver: ``north_through_west`` negates ``U`` (point ``stokes_u``, the
+  per-channel ``spectrum.stokes_u`` and HEALPix ``u_maps``) through
+  ``TangentPolarizationFrame.to_canonical``, and a linearly polarized HEALPix
+  payload then carries the canonical frame through the stored-native identity.
+
+  **Breaking:** a declared ``coordinate_frame`` that is not the payload's own
+  frame -- any non-``icrs`` value on a point source, or a HEALPix map declared
+  in the other frame -- now raises ``ValueError`` instead of being ignored, and
+  a declared polarized HEALPix source can no longer be combined with other
+  sources (``prepare_sky_model`` refuses to combine attached native
+  components). See :doc:`migration_guide`.
+
+- ``load_pysm3`` (``kind: pysm3``) with ``include_polarization=True`` returned
+  PySM3's HEALPix/COSMO ``Q``/``U`` -- position angle North through *West*,
+  ``U_COSMO = -U_IAU`` -- under RadioSim's IAU North-through-East reading, so
+  every PySM3 polarization angle was mirrored. The loader now negates ``U``
+  after the Galactic-to-ICRS spin-2 ``rotate_map_alms`` rotation (the order
+  matters: the rotation is defined for the COSMO field, and rotating an
+  already-flipped field turns every angle by the transport angle in the wrong
+  sense), and the payload carries the canonical ICRS tangent frame. Against an
+  astropy parallel-transport oracle the loaded angle now agrees to 0.3 deg;
+  the old output was off by up to 90 deg.
+
+  **Breaking:** the sign of PySM3 Stokes ``U`` changes, and with it every
+  polarized PySM3 visibility. A ``tangent_polarization_frame`` on a
+  ``pysm3`` source describes the loader's (IAU) output, so only the canonical
+  ICRS declaration is accepted; ``north_through_west`` would flip ``U`` twice
+  and is rejected. A polarized PySM3 payload cannot be combined with another
+  source, including inside ``realistic_foreground``, until combination can
+  carry native materialization evidence.
+
 - The BBS / makesourcedb / WSClean reader (``load_bbs``, ``kind: bbs``)
   ignored ``LogarithmicSI`` and evaluated every ``SpectralIndex`` list as a
   log10 polynomial, ``log10 S = log10 I + sum_k c_k (log10(nu/nu0))**(k+1)``.

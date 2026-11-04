@@ -911,7 +911,26 @@ class Simulator:
                 strict=True,
                 executor=sky_loading.executor,
             )
-            sky_models.extend(loaded_models)
+            # Apply each source's declared tangent-polarization convention to
+            # its own loader output, before combination and before either
+            # solver sees the payload: a ``north_through_west`` declaration
+            # negates U, and a declared coordinate frame must match the
+            # payload's own.  Loader results are in request order.
+            from radiosim.core.sky.operations.polarization_frame import (
+                apply_tangent_polarization_declaration,
+            )
+
+            for index, (request, loaded) in enumerate(
+                zip(sky_config.sources, loaded_models, strict=True)
+            ):
+                declaration = request.tangent_polarization_frame
+                sky_models.append(
+                    apply_tangent_polarization_declaration(
+                        loaded,
+                        dict(declaration) if declaration is not None else None,
+                        label=f"sky_model.sources[{index}] ({request.kind})",
+                    )
+                )
             self._loader_execution = loader_record
 
         # If no models selected, raise an error

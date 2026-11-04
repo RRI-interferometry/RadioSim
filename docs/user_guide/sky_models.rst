@@ -386,6 +386,41 @@ whose document value may differ from the stored one: a document may declare
 ``north_through_west`` to describe its own source, and the conversion above is
 applied before storage.
 
+The declaration describes what the source's **loader returns**. ``Simulator``
+setup applies it to that output, after the loader runs and before sources are
+combined or either solver (``rime`` or ``mmode``) reads the sky:
+
+- ``position_angle: north_through_west`` negates ``U`` -- the point-source
+  ``stokes_u`` column, its per-channel ``spectrum.stokes_u`` when present, and a
+  HEALPix ``u_maps`` cube alike. ``I``, ``Q``, ``V`` and any rotation measure (a
+  physical quantity, independent of the angle convention) are unchanged. The
+  visibilities, and therefore ``scientific_sha256``, change accordingly; the
+  resolved configuration in the result's provenance records the declaration
+  exactly as written.
+- ``coordinate_frame`` must name the frame the payload's ``Q``/``U`` are
+  actually written in. Point-source ``Q``/``U`` are always in the ICRS tangent
+  basis of their RA/Dec, so a point source admits only ``icrs``; a HEALPix map
+  admits only its own frame. Any other value raises ``ValueError`` naming the
+  source: RadioSim does not rotate a tangent basis here, and relabelling one
+  would describe a different sky.
+- A linearly polarized HEALPix payload then carries the canonical frame,
+  attached through the container's stored-native identity
+  (``HealpixData.tangent_polarization_frame`` and
+  ``polarization_materialization``). Combining an attached payload with other
+  sources is refused by ``prepare_sky_model`` until combination can carry that
+  evidence, so a declared polarized HEALPix source must be the only sky
+  source.
+- A loader that already returns the canonical frame admits only the matching
+  canonical declaration. ``pysm3`` with ``include_polarization: true`` is such a
+  loader: PySM3 writes the HEALPix/COSMO convention, and the loader converts it
+  to IAU and attaches the canonical ICRS frame itself, so declaring
+  ``north_through_west`` on it -- which would flip ``U`` a second time -- is
+  rejected.
+
+A source without a ``tangent_polarization_frame`` block is read as canonical
+IAU ``icrs`` (point) or canonical in the map's own frame (HEALPix), exactly as
+before; only the polarized ``mmode`` gate requires the block.
+
 HEALPix Sky Maps
 ----------------
 
