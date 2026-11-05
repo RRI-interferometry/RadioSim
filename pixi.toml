@@ -21,9 +21,13 @@ typecheck = "python tools/check_pyright_baseline.py"
 typecheck-report = "python -m pyright"
 typecheck-update = "python tools/check_pyright_baseline.py --update"
 # Parallel by default (pytest-xdist); pass `-- -n 0` to force a serial run.
+# `--dist worksteal` lets an idle worker take queued tests from a busy one.  The
+# default `load` scheduler hands each worker a fixed block of consecutive tests,
+# which put all of tests/characterization/test_sci004_mmode.py (~65 min of
+# solves) on one worker; worksteal cut the full suite from 66 to 25 minutes.
 # No explicit `tests/` here: pyproject's `testpaths` already supplies it, and a
 # hardcoded path would make `pixi run test -- <file>` collect the whole suite.
-test = "python -m pytest -n auto"
+test = "python -m pytest -n auto --dist worksteal"
 # Docstring doctests, scoped to the package and run as a separate invocation so
 # a bare `pixi run test` collects exactly what it collected before
 # `-p no:cacheprovider` keeps the run
