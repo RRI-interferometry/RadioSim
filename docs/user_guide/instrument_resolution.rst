@@ -22,6 +22,12 @@ provide embedded identity and location. An explicit matching value takes
 precedence; a conflicting identity or location fails resolution, while both
 source and explicit facts remain recorded in provenance.
 
+``measurement_set`` and ``uvfits`` sources are read metadata-only through
+pyuvdata. A Measurement Set is read with its single-channel spectral windows
+included, so a file whose windows each hold one channel is a valid instrument
+source. Every resolved site height, explicit or embedded, follows the
+WGS84 ellipsoidal site-height rule described in :doc:`configuration`.
+
 Global ``execution.offline`` is authoritative. A source that explicitly
 requests network access is rejected under global offline mode. Offline
 resolution uses an injected/local registry seam and does not enumerate or
@@ -47,7 +53,14 @@ Typed baseline selection
 ``baseline_selection.correlations`` is ``all``, ``cross``, or ``auto``.
 ``length_filter`` is either typed ``targets`` with a tolerance or typed
 inclusive ``ranges``. ``azimuth_ranges_deg`` contains axial ranges on
-``[0, 180)`` and supports wrapped intervals. Selection returns immutable
+``[0, 180)`` and supports wrapped intervals. A baseline's axial azimuth is
+``atan2(E, N)`` in degrees east of north folded into ``[0, 180)``; a baseline
+and its reverse fold to the identical value, and a direction that would round
+to exactly 180 degrees is reported as ``0.0``, the same axis. A window that
+contains 0 (for example ``170`` to ``10``) therefore selects baselines lying
+along the north-south axis from either side of north. The folded azimuth only
+classifies baselines; it never changes a baseline vector, its sign,
+conjugation, or ``uvw``. Selection returns immutable
 canonical ``Baseline`` objects and a stable source-row map.
 
 Lifecycle and public state

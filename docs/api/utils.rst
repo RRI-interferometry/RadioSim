@@ -51,6 +51,14 @@ Coordinates and cosmology
    :undoc-members:
    :show-inheritance:
 
+Site height
+-----------
+
+.. automodule:: radiosim.utils.geodesy
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
 HEALPix helpers
 ---------------
 

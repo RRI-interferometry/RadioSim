@@ -12,6 +12,7 @@ from radiosim.core.instrument import (
     ResolvedBaseline,
     ResolvedBaselineSelection,
     ResolvedInstrument,
+    axial_azimuth_deg,
 )
 from radiosim.core.instrument_resolution import InstrumentResolutionError
 from radiosim.io.instrument_config import (
@@ -92,9 +93,7 @@ def _generate_cross_baseline(
             f"at or below {_COINCIDENT_ANTENNA_THRESHOLD_M!r} m"
         )
 
-    azimuth = math.degrees(math.atan2(vector[0], vector[1])) % 180.0
-    if azimuth == 0.0:
-        azimuth = 0.0
+    azimuth = axial_azimuth_deg(vector[0], vector[1])
     try:
         return ResolvedBaseline(
             ant1=ant1.id,

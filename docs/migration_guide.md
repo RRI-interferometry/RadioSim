@@ -183,6 +183,20 @@ Removed instrument fields map as follows:
 
 Unknown or removed keys fail validation with a focused replacement message.
 
+### Site heights: zero and negative accepted, a physical range enforced
+
+`instrument.location.height_m` (and the CLI's `--height`) is a WGS84
+ellipsoidal height. Zero and negative heights now set up; previously
+`Simulator.setup()` rejected any negative height, and rejected `0.0` at about
+half of all sites because the geodetic round trip returned about `-3e-10 m`.
+Heights must now lie in `[-12000, 100000]` m (below the deepest point of the
+solid Earth's surface up to the Karman line), on every path: configuration
+validation raises a schema error, a dataset or known-telescope source whose
+embedded height lies outside the range raises `CoordinateFrameError`, and
+`get_location_and_time` raises `radiosim.utils.geodesy.SiteHeightError` (a
+`ValueError`). A configuration that used a height above 100 km, which used to
+set up, must be changed; RadioSim does not model a receiver in space.
+
 ## Baseline selection
 
 The boolean/parallel-list shape is replaced by typed criteria:

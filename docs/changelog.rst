@@ -159,6 +159,46 @@ Changed
 Fixed
 ^^^^^
 
+- Valid site heights no longer crash ``Simulator.setup()``. Setup rejected
+  every negative height and, because astropy's geodetic -> geocentric ->
+  geodetic round trip turns ``0.0`` into about ``-3e-10 m``, also rejected
+  ``height_m: 0.0`` at about half of all sites. Heights are WGS84 ellipsoidal
+  heights, for which zero and negative values are ordinary (coastal geoid
+  lows, the Dead Sea shore near -410 m). One rule,
+  ``radiosim.utils.geodesy.validate_site_height_m``, now applies everywhere a
+  site height enters -- ``instrument.location``, the CLI's ``--height``,
+  heights embedded in dataset and known-telescope sources, the observability
+  plan, and ``get_location_and_time``: a finite height in
+  ``[-12000, 100000]`` m (below the deepest point of the solid Earth's
+  surface up to the Karman line). The configured value is checked exactly;
+  round-tripped heights are checked with a 1 micrometre allowance. NaN,
+  infinities and heights outside the range are rejected with a typed error
+  naming the range.
+
+  **Breaking:** a height above 100 km, which used to set up, is rejected. See
+  :doc:`migration_guide`.
+- Every ``measurement_set`` instrument source failed: the metadata-only reader
+  passed a ``pathlib.Path`` to pyuvdata 3.2.1, whose Measurement Set reader
+  calls ``filename.rstrip``. Instrument datasets now reach pyuvdata as a
+  ``str``. A Measurement Set whose spectral windows each hold one channel also
+  failed, because pyuvdata skips single-channel windows by default and then
+  finds "no valid data"; the instrument read now includes them. Tests write a
+  real Measurement Set with pyuvdata and set it up through ``from_yaml`` and
+  ``from_parameters``.
+- A baseline whose direction lies within about ``1.4e-14`` degrees west of
+  north folded to exactly ``180.0`` (``degrees(atan2(E, N)) % 180`` rounds to
+  the period), which failed the ``[0, 180)`` check and so failed setup on valid
+  layouts -- 198 of the 54 615 baselines of a full-precision HERA-331-style
+  hexagon. Both the resolver and the ``ResolvedBaseline`` validator now use one
+  shared fold that canonicalises the direction by an exact negation (so a
+  baseline and its reverse fold to identical bits) and maps a result of
+  exactly 180 to 0, the same axis. A wrapped ``azimuth_ranges_deg`` window
+  that contains 0 selects those baselines; one that excludes 0 does not. No
+  baseline vector, sign, conjugation or ``uvw`` changes. A baseline with a
+  non-negative North component keeps its exact azimuth bits; one pointing
+  south of east-west is now folded from its reverse and may differ from the old
+  value in the last bits (at most about ``4e-14`` degrees), far inside the
+  ``1e-12`` degree window-edge allowance and recorded in no digest.
 - Tapered circular-aperture beams were not the far fields of the illumination
   they documented, including the default beam of every example configuration
   (``circular_aperture`` with a 10 dB ``gaussian`` taper). The Gaussian taper

@@ -13,6 +13,7 @@ configuration API.
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import threading
 from collections.abc import Iterable, Sequence
@@ -120,7 +121,7 @@ class _FitsModule(Protocol):
 class _UVData(Protocol):
     telescope: object
 
-    def read(self, path: Path, *, read_data: bool) -> object: ...
+    def read(self, filename: str, *, read_data: bool, **kwargs: object) -> object: ...
 
 
 class _UVDataFactory(Protocol):
@@ -847,9 +848,19 @@ def _production_dataset_loader(
     module_importer: ModuleImporter,
 ) -> object:
     module = _pyuvdata_module(module_importer, source_format=source_format)
+    # pyuvdata 3.2.1 treats its filename as a string (the Measurement Set
+    # reader calls ``filename.rstrip``), so the path crosses as ``str``.
+    filename = os.fspath(path)
+    # Only telescope metadata is read here. A Measurement Set whose spectral
+    # windows hold one channel each is still a valid instrument description,
+    # so pyuvdata's default of skipping single-channel windows (which leaves
+    # such a file with "no valid data") is turned off for that reader.
+    read_options: dict[str, object] = (
+        {"ignore_single_chan": False} if source_format == "measurement_set" else {}
+    )
     try:
         uvdata = module.UVData()
-        _ = uvdata.read(path, read_data=False)
+        _ = uvdata.read(filename, read_data=False, **read_options)
         telescope = uvdata.telescope
     except (ImportError, ModuleNotFoundError) as error:
         raise _optional_dependency_error(

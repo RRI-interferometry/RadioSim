@@ -734,6 +734,69 @@ class ResolvedInstrument:
         }
 
 
+def axial_azimuth_deg(east_m: float, north_m: float) -> float:
+    """Return the axial azimuth of a horizontal baseline direction, in ``[0, 180)``.
+
+    A baseline's axis has no sign: ``(e, n)`` and ``(-e, -n)`` lie on the same
+    line, so the azimuth (degrees east of north, from ``atan2(e, n)``) is only
+    defined modulo 180 degrees.  This is the one fold every resolver and
+    validator uses; the folded value classifies baselines for
+    ``baseline_selection.azimuth_ranges_deg`` and nothing else (the baseline
+    vector, its sign, conjugation and ``uvw`` never read it).
+
+    The direction is first put on the half-plane ``n > 0`` (or ``n == 0, e > 0``)
+    by an exact negation, so a baseline and its reverse give bit-identical
+    results.  ``atan2`` there lies in ``(-90, 90]`` degrees; a negative value is
+    moved up by 180.  When that addition rounds to exactly ``180.0`` (a direction
+    within about ``1.4e-14`` degrees west of north, which a plain
+    ``atan2(e, n) % 180`` also produces for every such baseline), the result is
+    ``0.0``: 180 degrees *is* 0 degrees on an axis.  ``-0.0`` is likewise
+    returned as ``0.0``.
+
+    The arithmetic is float64 on the canonical float64 ENU geometry, which is
+    resolved before any :class:`~radiosim.core.precision.PrecisionConfig` dtype
+    applies; no precision preset narrows it.
+
+    Parameters
+    ----------
+    east_m, north_m
+        Finite East and North components of the baseline vector.  A purely
+        vertical baseline (both zero) is classified at ``0.0``.
+
+    Returns
+    -------
+    float
+        The axial azimuth in degrees, in ``[0, 180)``.
+
+    Examples
+    --------
+    >>> axial_azimuth_deg(0.0, 14.0)
+    0.0
+    >>> axial_azimuth_deg(-1e-15, 14.0)
+    0.0
+    >>> axial_azimuth_deg(14.0, -1e-12) == axial_azimuth_deg(-14.0, 1e-12)
+    True
+    """
+    east = float(east_m)
+    north = float(north_m)
+    if not (math.isfinite(east) and math.isfinite(north)):
+        raise ValueError("axial azimuth needs finite East and North components")
+    if east == 0.0 and north == 0.0:
+        # A purely vertical baseline has no horizontal axis; it is classified
+        # at 0 degrees, as ``atan2(+-0, +-0) % 180`` always did.
+        return 0.0
+    if north < 0.0 or (north == 0.0 and east < 0.0):
+        east = -east
+        north = -north
+    azimuth = math.degrees(math.atan2(east, north))
+    if azimuth < 0.0:
+        azimuth += 180.0
+    if azimuth >= 180.0 or azimuth == 0.0:
+        # Exactly 180.0 after rounding is the same axis as 0; ``-0.0`` -> 0.0.
+        azimuth = 0.0
+    return azimuth
+
+
 @dataclass(frozen=True, slots=True)
 class ResolvedBaseline:
     """Canonical baseline geometry between two ordered antenna identities."""
@@ -790,9 +853,7 @@ class ResolvedBaseline:
             )
             if not 0.0 <= azimuth < 180.0:
                 raise ValueError("azimuth_deg must be in [0, 180)")
-            expected_azimuth = math.degrees(math.atan2(vector[0], vector[1])) % 180.0
-            if expected_azimuth == 0.0:
-                expected_azimuth = 0.0
+            expected_azimuth = axial_azimuth_deg(vector[0], vector[1])
             if azimuth != expected_azimuth:
                 raise ValueError(
                     "azimuth_deg must match the axial ENU vector orientation"

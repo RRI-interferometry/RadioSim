@@ -33,6 +33,10 @@ from radiosim.utils.coordinates import (
     normalize_ra_deg,
     radec_to_za_az,
 )
+from radiosim.utils.geodesy import (
+    SITE_HEIGHT_ROUND_TRIP_TOLERANCE_M,
+    validate_site_height_m,
+)
 
 if TYPE_CHECKING:
     from radiosim.core.sky.containers.healpix import HealpixData
@@ -652,6 +656,11 @@ class ObservabilityPlan:
             raise ValueError("latitude_deg must be in [-90, 90]")
         if not -180.0 <= self.longitude_deg <= 180.0:
             raise ValueError("longitude_deg must be in [-180, 180]")
+        _ = validate_site_height_m(
+            self.height_m,
+            field_name="height_m",
+            round_trip_tolerance_m=SITE_HEIGHT_ROUND_TRIP_TOLERANCE_M,
+        )
         if type(self.window_source) is not str or self.window_source not in {
             "resolved_utc",
             "explicit_lst",

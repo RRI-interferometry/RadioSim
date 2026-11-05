@@ -32,6 +32,11 @@ from radiosim.io.instrument_config import (
     InstrumentConfig,
     KnownTelescopeSourceConfig,
 )
+from radiosim.utils.geodesy import (
+    SITE_HEIGHT_ROUND_TRIP_TOLERANCE_M,
+    SiteHeightError,
+    validate_site_height_m,
+)
 
 if TYPE_CHECKING:
     from radiosim.io.instrument_sources import (
@@ -739,6 +744,19 @@ def resolve_instrument_source(
                 f"by {separation:.9g} m, exceeding the 1.0 m threshold"
             )
 
+    # Every resolved height -- an explicit one after its geodetic round trip,
+    # or one embedded in a dataset or registry entry -- passes the one
+    # site-height rule. The configured explicit value was already checked
+    # exactly; the round-trip tolerance keeps the conversion from turning an
+    # accepted value (``0.0`` comes back as about ``-3e-10 m``) into a rejection.
+    try:
+        height = validate_site_height_m(
+            height,
+            field_name="height_m",
+            round_trip_tolerance_m=SITE_HEIGHT_ROUND_TRIP_TOLERANCE_M,
+        )
+    except SiteHeightError as error:
+        raise CoordinateFrameError(f"{location_reference}: {error}") from error
     resolved_location = ResolvedEarthLocation(
         longitude_deg=longitude,
         latitude_deg=latitude,

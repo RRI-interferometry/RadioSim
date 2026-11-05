@@ -14,6 +14,7 @@ from typing import Annotated, Any, Literal, Self
 from pydantic import Field, field_validator, model_validator
 
 from radiosim.io.model_base import StrictFrozenModel
+from radiosim.utils.geodesy import validate_site_height_m
 
 _ENVIRONMENT_PATH = re.compile(r"\$(?:\{[^}]+\}|[A-Za-z_][A-Za-z0-9_]*)")
 _LOCAL_LAYOUT_FORMATS = frozenset({"radiosim", "casa_loc", "mwa_metafits"})
@@ -148,12 +149,23 @@ class InstrumentLocationConfig(StrictFrozenModel):
     latitude_deg
         Geodetic latitude in degrees.
     height_m
-        Finite height in metres; negative values are valid.
+        WGS84 ellipsoidal height in metres. Zero and negative values are
+        valid; the value must lie in the physical range
+        ``[MINIMUM_SITE_HEIGHT_M, MAXIMUM_SITE_HEIGHT_M]`` of
+        :mod:`radiosim.utils.geodesy` (``[-12000, 100000]`` m).
     """
 
     longitude_deg: _StrictFiniteFloat
     latitude_deg: _StrictFiniteFloat
     height_m: _StrictFiniteFloat
+
+    @field_validator("height_m", mode="after")
+    @classmethod
+    def validate_height_range(cls, value: float) -> float:
+        # The configured value itself is checked, exactly; derived heights that
+        # went through a geodetic round trip are checked downstream with the
+        # round-trip tolerance.
+        return validate_site_height_m(value, field_name="height_m")
 
 
 class AntennaNumberReference(StrictFrozenModel):

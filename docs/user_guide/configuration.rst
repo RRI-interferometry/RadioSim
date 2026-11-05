@@ -95,6 +95,26 @@ Local formats also require explicit identity and geodetic location:
      visibility_phase_unit: radians
      save_log: false
 
+``instrument.location.height_m`` is a WGS84 *ellipsoidal* height in metres
+(the height ``astropy.coordinates.EarthLocation.from_geodetic`` takes), not a
+height above mean sea level. Zero and negative heights are valid: the geoid
+lies up to about 106 m below the ellipsoid, so many coastal sites have a
+negative ellipsoidal height, and a site below sea level is more negative
+still (the Dead Sea shore lies about 430 m below sea level, an ellipsoidal
+height near -410 m because the geoid there is about 20 m above the
+ellipsoid). The accepted range is
+``[-12000, 100000]`` m: the lower bound lies below the deepest point of the
+solid Earth's surface (the Challenger Deep, about 10 935 m below sea level,
+plus the most negative geoid undulation), and the upper bound is the Karman
+line, which admits ground, airborne and stratospheric-balloon sites. NaN and
+infinities are rejected. The same rule, from
+:mod:`radiosim.utils.geodesy`, applies to the CLI's ``--height``, to heights
+embedded in dataset and known-telescope sources, and to
+``get_location_and_time``; resolved heights, which pass through a float64
+geodetic round trip, are checked with a 1 micrometre allowance so that
+``height_m: 0.0`` (which comes back as about ``-3e-10`` m at many sites) is
+never rejected.
+
 See :doc:`instrument_resolution` for source formats, precedence, baseline
 criteria, lifecycle, and output provenance.
 

@@ -215,7 +215,15 @@ def cli(
 @click.option(
     "--longitude", required=True, type=float, help="Longitude in degrees (required)"
 )
-@click.option("--height", required=True, type=float, help="Height in meters (required)")
+@click.option(
+    "--height",
+    required=True,
+    type=float,
+    help=(
+        "Height in metres (required): WGS84 ellipsoidal, in [-12000, 100000]; "
+        "zero and negative heights are valid"
+    ),
+)
 @click.option(
     "--start-time",
     required=True,

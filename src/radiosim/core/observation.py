@@ -7,6 +7,11 @@ import astropy.units as u
 from astropy.coordinates import EarthLocation
 from astropy.time import Time
 
+from radiosim.utils.geodesy import (
+    SITE_HEIGHT_ROUND_TRIP_TOLERANCE_M,
+    validate_site_height_m,
+)
+
 logger = logging.getLogger(__name__)
 
 
@@ -17,7 +22,11 @@ def get_location_and_time(lat=None, lon=None, height=None, starttime=None):
     Parameters:
     lat (float): Latitude in degrees. Defaults to HERA latitude.
     lon (float): Longitude in degrees. Defaults to HERA longitude.
-    height (float): Height in meters. Defaults to HERA height.
+    height (float): WGS84 ellipsoidal height in meters. Defaults to HERA height.
+        Zero and negative heights are valid; the accepted range is the one
+        :func:`radiosim.utils.geodesy.validate_site_height_m` applies, widened
+        by the geodetic round-trip tolerance because callers pass resolved
+        (round-tripped) instrument heights.
     starttime (str): Observation start time in ISO format. Defaults to the current UTC time.
 
     Returns:
@@ -25,6 +34,8 @@ def get_location_and_time(lat=None, lon=None, height=None, starttime=None):
 
     Raises:
     ValueError: If latitude, longitude, or height are out of valid range, or if starttime is invalid.
+        An invalid height raises :class:`radiosim.utils.geodesy.SiteHeightError`,
+        a ``ValueError`` subclass.
     """
     # Default HERA coordinates if not provided
     default_lat = -30.72152777777791
@@ -51,10 +62,11 @@ def get_location_and_time(lat=None, lon=None, height=None, starttime=None):
 
     # Validate height
     if height is not None:
-        if not (isinstance(height, (int, float)) and height >= 0):
-            raise ValueError(
-                f"Invalid height: {height}. Must be a non-negative number."
-            )
+        height = validate_site_height_m(
+            height,
+            field_name="height",
+            round_trip_tolerance_m=SITE_HEIGHT_ROUND_TRIP_TOLERANCE_M,
+        )
     else:
         height = default_height
 
