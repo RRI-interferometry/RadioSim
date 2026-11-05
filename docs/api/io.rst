@@ -113,6 +113,41 @@ and immutable provenance.  Both the scientific fingerprint and the
 provenance fingerprint are stored and recomputed on read.  Complex256 is
 rejected instead of being silently cast.
 
+Reading results across RadioSim versions
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+A file carries two different versions, and only one of them is a
+compatibility key:
+
+- ``schema_version`` (``4.0.0``) names the on-disk **format**.  A reader
+  accepts exactly the format it implements.  An older format is rejected with
+  :class:`~radiosim.io.result_errors.UnsupportedSchemaVersionError` and the
+  re-run guidance above; a newer ``MAJOR.MINOR.PATCH`` format is rejected with
+  the same error, saying the file was written by a newer RadioSim and naming
+  the upgrade as the remedy.  The check runs before any other root attribute
+  or payload is read.
+- ``radiosim_version`` is the **producer**: the RadioSim release the result was
+  built under.  It is metadata, not a compatibility key.  It is bound into
+  ``provenance_sha256``, and the reader recomputes that digest from the
+  version the file records, never from the release installed at read time.  A
+  ``4.0.0`` file written by one release therefore loads, bit for bit, under any
+  other release that reads ``4.0.0``, while editing the recorded version (or any
+  other recorded field) still fails verification with
+  :class:`~radiosim.io.result_errors.UnsafeResultInputError`.
+
+The loaded result reports the producer as
+``LoadedSimulationResult.radiosim_version``; a live ``SimulationResult``
+carries the release it was built under in the same attribute, and the writer
+stores that value rather than the release installed when ``save`` is called.
+When the producer differs from the installed release,
+:func:`~radiosim.io.hdf5.load_result_hdf5` emits a
+:class:`~radiosim.io.result_errors.ResultProducerVersionWarning` (a
+``UserWarning`` carrying ``producer_version`` and ``installed_version``) and
+returns the verified result; it never fails for that reason.  Library versions
+recorded in the provenance (the backend's ``numpy_version``, the solver
+record's ``iers_package_version``, a BeamFITS beam's ``pyuvdata_version``) are
+verified the same way: from the stored values, never from what is installed.
+
 The stored solver record is a strict tagged union with two arms, and the
 stored ``solver`` key alone selects which one a reader reconstructs.  A
 ``rime`` run writes the unchanged six-field snapshot it always wrote.  An
@@ -204,8 +239,10 @@ Truthful summary JSON
 .. autofunction:: radiosim.io.summary_json.write_result_summary_json
 
 ``ResultFormat.SUMMARY_JSON`` uses the canonical ``.summary.json`` extension
-and schema ``radiosim.result-summary`` version ``1.2.0``.  It reports result
-shape, dtype, units, fingerprints, flags/weights summaries, canonical axes,
+and schema ``radiosim.result-summary`` version ``1.3.0``.  It reports result
+shape, dtype, units, fingerprints, the producer ``result.radiosim_version`` that
+``provenance_sha256`` binds (the result's own value, not the release installed
+when the summary is written), flags/weights summaries, canonical axes,
 detached identity/provenance snapshots, performance, and history.  Its
 ``correlation`` block names the exact labels and the resolved
 ``polarization_basis``, and its bounded ``receptors`` block reports

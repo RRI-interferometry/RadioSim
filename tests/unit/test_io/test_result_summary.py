@@ -149,12 +149,12 @@ def test_summary_json_is_exact_bounded_metadata_contract(tmp_path):
         "history",
         "excluded_payloads",
     }
-    # Additive growth over ``1.0.0`` (the ``execution`` block and the component
-    # fields), so the summary
-    # takes a minor bump where the HDF5 schema takes a major one.
+    # Additive growth over ``1.0.0`` (the ``execution`` block, the component
+    # fields, and in ``1.3.0`` the producer ``result.radiosim_version``), so the
+    # summary takes a minor bump where the HDF5 schema takes a major one.
     assert payload["schema"] == {
         "name": "radiosim.result-summary",
-        "version": "1.2.0",
+        "version": "1.3.0",
     }
     assert payload["excluded_payloads"] == [
         "visibility_samples",
@@ -175,6 +175,7 @@ def test_summary_json_is_exact_bounded_metadata_contract(tmp_path):
         assert "workflow" not in payload["configuration_provenance"]
     assert result.scientific_sha256 == payload["result"]["scientific_sha256"]
     assert result.provenance_sha256 == payload["result"]["provenance_sha256"]
+    assert payload["result"]["radiosim_version"] == result.radiosim_version
     payload["resolved_config"].clear()
     payload["history"].append("mutated parsed payload")
     assert result.resolved_config

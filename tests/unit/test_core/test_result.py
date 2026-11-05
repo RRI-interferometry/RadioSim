@@ -489,6 +489,7 @@ def _loaded_result_arguments(
         "configuration_provenance_snapshot": result.configuration_provenance,
         "performance_snapshot": result.performance.to_snapshot(),
         "history": result.history,
+        "radiosim_version": result.radiosim_version,
         "expected_scientific_sha256": scientific,
         "expected_provenance_sha256": provenance,
     }
@@ -572,6 +573,7 @@ def test_result_fingerprints_are_stable_and_loaded_state_verifies_them(tmp_path)
         configuration_provenance_snapshot=result.configuration_provenance,
         performance_snapshot=result.performance.to_snapshot(),
         history=result.history,
+        radiosim_version=result.radiosim_version,
         expected_scientific_sha256=result.scientific_sha256,
         expected_provenance_sha256=result.provenance_sha256,
     )
@@ -611,6 +613,7 @@ def test_result_fingerprints_are_stable_and_loaded_state_verifies_them(tmp_path)
             configuration_provenance_snapshot=None,
             performance_snapshot=result.performance.to_snapshot(),
             history=result.history,
+            radiosim_version=result.radiosim_version,
             expected_scientific_sha256=result.scientific_sha256,
             expected_provenance_sha256=result.provenance_sha256,
         )
@@ -932,6 +935,7 @@ def test_loaded_result_rejects_nonboolean_flags_instead_of_coercing(tmp_path):
             configuration_provenance_snapshot=result.configuration_provenance,
             performance_snapshot=result.performance.to_snapshot(),
             history=result.history,
+            radiosim_version=result.radiosim_version,
             expected_scientific_sha256=result.scientific_sha256,
             expected_provenance_sha256=result.provenance_sha256,
         )

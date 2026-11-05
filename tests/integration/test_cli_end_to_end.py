@@ -207,7 +207,7 @@ def test_the_published_summary_json_describes_the_same_simulation(
     summary = json.loads(
         (json_run / "visibilities.summary.json").read_text(encoding="utf-8")
     )
-    assert summary["schema"] == {"name": "radiosim.result-summary", "version": "1.2.0"}
+    assert summary["schema"] == {"name": "radiosim.result-summary", "version": "1.3.0"}
     assert summary["result"]["shape"] == [2, 3, 3, 4]
     assert summary["result"]["axis_counts"] == {
         "time": 2,

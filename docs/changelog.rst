@@ -159,6 +159,25 @@ Changed
 Fixed
 ^^^^^
 
+- A saved HDF5 result stays readable after the installed RadioSim version
+  changes. ``provenance_sha256`` binds the producer version, and
+  ``load_result_hdf5`` recomputed it from the version installed at read time,
+  so a file written by ``0.4.0`` and read under any other release failed with
+  ``UnsafeResultInputError``. The reader now verifies the digest against the
+  ``radiosim_version`` the file records, so tampering with that attribute (or
+  any other recorded field) is still detected while a release change is not.
+  The file's ``schema_version`` remains the only compatibility key; a newer
+  format is still refused with ``UnsupportedSchemaVersionError``, whose message
+  now names the upgrade remedy instead of the re-run guidance meant for older
+  formats. Results gain ``radiosim_version`` (the producer: the installed
+  version at build time for a live result, the recorded one for a loaded
+  result), the writer stores that value rather than the version installed at
+  save time, a ``ResultProducerVersionWarning`` reports a cross-release read
+  without failing it, the UVFITS / Measurement Set ``radiosim_version=``
+  HISTORY line reports the producer, and the summary JSON (``1.3.0``) records
+  ``result.radiosim_version`` so its ``provenance_sha256`` is checkable from
+  the document. **Breaking:** ``build_loaded_simulation_result`` requires
+  ``radiosim_version=``. No digest changes. See the migration guide.
 - The ``rime`` solver now runs under one pinned, offline, recorded IERS
   Earth-orientation table instead of whatever astropy found or downloaded.
   ``execution.offline`` never reached astropy: with astropy's default

@@ -542,6 +542,7 @@ def test_writer_reader_round_trip_preserves_non_ascii_history(tmp_path):
             configuration_provenance=result.configuration_provenance,
             history=history,
             solver_snapshot=result.solver.to_snapshot(),
+            radiosim_version=result.radiosim_version,
         ),
     )
 
@@ -754,6 +755,7 @@ def test_writer_rejects_embedded_nul_before_dependency_or_filesystem_side_effect
             configuration_provenance=result.configuration_provenance,
             history=history,
             solver_snapshot=result.solver.to_snapshot(),
+            radiosim_version=result.radiosim_version,
         ),
     )
     output = tmp_path / "missing" / "embedded-nul.h5"

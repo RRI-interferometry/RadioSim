@@ -34,7 +34,7 @@ from radiosim.io.result_errors import (
 from radiosim.io.result_format import ResultFormat, normalize_result_path
 
 SUMMARY_SCHEMA_NAME = "radiosim.result-summary"
-SUMMARY_SCHEMA_VERSION = "1.2.0"
+SUMMARY_SCHEMA_VERSION = "1.3.0"
 _MAX_SUMMARY_BYTES = 16 * 1024 * 1024
 _MAX_SUMMARY_NESTING = 32
 _MAX_SUMMARY_NODES = 100_000
@@ -388,6 +388,11 @@ def _summary_payload(result: SimulationResult) -> dict[str, object]:
                 "shape": list(result.visibilities.shape),
                 "dtype": result.visibilities.dtype.name,
                 "units": {"visibility": "Jy", "weight": "dimensionless"},
+                # The producer version ``provenance_sha256`` binds.  Recording
+                # it makes the digest checkable from this document alone, and
+                # it is the result's own value, not the version installed when
+                # the summary happens to be written.
+                "radiosim_version": result.radiosim_version,
                 "scientific_sha256": result.scientific_sha256,
                 "provenance_sha256": result.provenance_sha256,
                 "flag_count": int(np.count_nonzero(result.flags)),

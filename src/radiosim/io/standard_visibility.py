@@ -8,7 +8,6 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, fields
 from importlib import import_module
-from importlib.metadata import PackageNotFoundError, version
 from types import MappingProxyType
 from typing import Any, Final, Literal, cast
 
@@ -844,13 +843,6 @@ class _ProjectedVisibility:
     data: StandardVisibilityData
 
 
-def _package_version() -> str:
-    try:
-        return version("radiosim")
-    except PackageNotFoundError:
-        return "unknown"
-
-
 def _canonical_telescope_snapshot(result: SimulationResult) -> dict[str, object]:
     return {
         "name": result.instrument.name,
@@ -1060,7 +1052,7 @@ def _projection_history(
     history = (
         tuple(result.history)
         + (
-            f"radiosim_version={_package_version()}",
+            f"radiosim_version={result.radiosim_version}",
             f"standard_format={format_name}",
             f"sky_representation={solver.sky_representation}",
         )

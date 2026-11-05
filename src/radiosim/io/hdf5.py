@@ -7,10 +7,10 @@ import math
 import os
 import re
 import stat
+import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, fields
 from importlib import import_module
-from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any, Final, cast
 
@@ -31,6 +31,7 @@ from radiosim.core.result import (
     SimulationResult,
     SolverResultProvenance,
     build_loaded_simulation_result,
+    installed_radiosim_version,
 )
 from radiosim.core.time_grid import (
     ObservationTimeGrid,
@@ -58,6 +59,7 @@ from radiosim.io.result_errors import (
     OutputPathError,
     PartialCleanupError,
     ResultIOError,
+    ResultProducerVersionWarning,
     UnsafeResultInputError,
     UnsupportedSchemaVersionError,
 )
@@ -233,13 +235,6 @@ def _import_h5py() -> Any:
         raise OptionalResultDependencyError(
             "HDF5 result I/O requires the installed h5py dependency"
         ) from exc
-
-
-def _package_version() -> str:
-    try:
-        return version("radiosim")
-    except PackageNotFoundError:
-        return "unknown"
 
 
 def _json_tree(value: object) -> object:
@@ -542,6 +537,7 @@ def _prepare_result(result: object) -> _PreparedResult:
             configuration_provenance_snapshot=configuration_source,
             performance_snapshot=performance,
             history=history,
+            radiosim_version=typed.radiosim_version,
             expected_scientific_sha256=typed.scientific_sha256,
             expected_provenance_sha256=typed.provenance_sha256,
         )
@@ -767,7 +763,9 @@ def _write_hdf5_content(
     for key, value in (
         ("schema_name", SCHEMA_NAME),
         ("schema_version", SCHEMA_VERSION),
-        ("radiosim_version", _package_version()),
+        # The producer version the result was built under and that its
+        # provenance digest binds -- not the version installed at save time.
+        ("radiosim_version", result.radiosim_version),
         ("scientific_sha256", result.scientific_sha256),
         ("provenance_sha256", result.provenance_sha256),
         ("dimension_order", DIMENSION_ORDER),
@@ -1039,7 +1037,9 @@ def _write_temporary_file(
 
 
 def _reopen_temporary_result(path: Path) -> LoadedSimulationResult:
-    return load_result_hdf5(path)
+    # The writer's own read-back: the producer is by construction the result
+    # being written, so there is no cross-release read to announce.
+    return _load_verified_hdf5(path, limits=HDF5ReadLimits())
 
 
 def _verify_temporary_result(
@@ -2663,6 +2663,11 @@ def _load_open_file(
             ),
             performance_snapshot=cast(dict[str, object], snapshots["performance"]),
             history=cast(list[str], snapshots["history"]),
+            # Verified against the producer version the file records, never the
+            # reader's installed version: a release change must not make a
+            # saved result unreadable, and an edit to this attribute still
+            # breaks ``provenance_sha256``.
+            radiosim_version=root["radiosim_version"],
             expected_scientific_sha256=root["scientific_sha256"],
             expected_provenance_sha256=root["provenance_sha256"],
         )
@@ -2703,7 +2708,26 @@ def load_result_hdf5(
 
     No partial result is returned. Structural metadata and all allocation
     limits are validated before science payloads are read.
+
+    Compatibility is keyed on the file's *format* (``schema_version``), never on
+    the RadioSim release that wrote it: a ``4.0.0`` file written by any release
+    loads under any release that reads ``4.0.0``, and an unknown format is
+    refused with :class:`UnsupportedSchemaVersionError`.  The producer release
+    (``radiosim_version``) is metadata: it is verified as part of
+    ``provenance_sha256``, reported as ``LoadedSimulationResult.radiosim_version``,
+    and announced with a :class:`ResultProducerVersionWarning` when it differs
+    from the installed release.
     """
+    loaded = _load_verified_hdf5(path, limits=limits)
+    _warn_on_producer_version(loaded)
+    return loaded
+
+
+def _load_verified_hdf5(
+    path: str | Path,
+    *,
+    limits: HDF5ReadLimits,
+) -> LoadedSimulationResult:
     if type(limits) is not HDF5ReadLimits:
         raise TypeError("limits must be an exact HDF5ReadLimits")
     try:
@@ -2720,7 +2744,7 @@ def load_result_hdf5(
             raise UnsafeResultInputError(
                 f"result input is not a readable HDF5 file: {normalized}"
             ) from exc
-        return _load_open_file(handle, h5py, limits)
+        loaded = _load_open_file(handle, h5py, limits)
     except (
         LegacyHDF5Error,
         OptionalResultDependencyError,
@@ -2740,6 +2764,20 @@ def load_result_hdf5(
             except Exception:
                 pass
         stream.close()
+    return loaded
+
+
+def _warn_on_producer_version(loaded: LoadedSimulationResult) -> None:
+    """Announce, without failing, a file written by a different release."""
+    installed = installed_radiosim_version()
+    if loaded.radiosim_version != installed:
+        warnings.warn(
+            ResultProducerVersionWarning(
+                producer_version=loaded.radiosim_version,
+                installed_version=installed,
+            ),
+            stacklevel=3,
+        )
 
 
 __all__ = [

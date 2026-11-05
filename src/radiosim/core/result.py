@@ -2025,11 +2025,35 @@ def _hash_array(digest: Any, tag: str, value: np.ndarray) -> None:
     _tagged_update(digest, f"{tag}.data", canonical.tobytes(order="C"))
 
 
-def _package_version() -> str:
+#: The character set a recorded producer version may use.  It admits every
+#: PEP 440 public and local version (``0.4.0``, ``1.0.0rc1``, ``1!2.0.post1``,
+#: ``0.4.1.dev3+g1a2b3c``) and the ``unknown`` placeholder written when the
+#: distribution metadata is absent, and nothing that could carry control
+#: characters, whitespace, or path syntax out of an untrusted file.
+_RADIOSIM_VERSION = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+!_-]{0,127}\Z")
+
+
+def installed_radiosim_version() -> str:
+    """Return the version of the RadioSim distribution installed right now.
+
+    This is what a *new* result records as its producer version.  It is never
+    what a *loaded* result is verified against: a saved file verifies against
+    the producer version it records, so it stays readable after an upgrade.
+    """
     try:
         return version("radiosim")
     except PackageNotFoundError:
         return "unknown"
+
+
+def _validated_radiosim_version(value: object) -> str:
+    """Return a producer version string, or refuse it as an invalid result."""
+    if type(value) is not str or _RADIOSIM_VERSION.fullmatch(value) is None:
+        raise InvalidResultError(
+            "radiosim_version must be a version string of at most 128 characters "
+            "from [0-9A-Za-z.+!_-]"
+        )
+    return value
 
 
 def _receptor_result_snapshot(snapshot: object) -> dict[str, object]:
@@ -2434,13 +2458,19 @@ def _provenance_hash(
     configuration_provenance: Mapping[str, object] | None,
     history: tuple[str, ...],
     solver_snapshot: Mapping[str, object],
+    radiosim_version: str,
 ) -> str:
     digest = hashlib.sha256()
     _hash_json(digest, "scientific_sha256", scientific_sha256)
     _hash_json(digest, "backend", backend_snapshot)
     _hash_json(digest, "resolved_config", resolved_config)
     _hash_json(digest, "configuration_provenance", configuration_provenance)
-    _hash_json(digest, "package_version", _package_version())
+    # The *producer* version: the RadioSim that built the result.  A live result
+    # passes the installed version it was built under; a loaded result passes
+    # the version its file records, never the reader's installed version, so a
+    # file stays verifiable after an upgrade while an edit to the recorded
+    # version still breaks the digest.
+    _hash_json(digest, "package_version", radiosim_version)
     _hash_json(digest, "history", history)
     # The solver record's provenance-only keys (the ``rime`` arm's
     # ``iers_package_version``) are projected out of ``scientific_sha256`` and
@@ -2464,6 +2494,7 @@ class _ResultMethods:
     polarization_basis: PolarizationBasis
     receptors: ResolvedReceptorSet | FrozenMapping
     phase_center: PhaseCenter
+    radiosim_version: str
     scientific_sha256: str
     provenance_sha256: str
 
@@ -2600,6 +2631,7 @@ class _ResultMethods:
                 },
             },
             "jones": _jones_summary_block(self.jones),
+            "radiosim_version": self.radiosim_version,
             "scientific_sha256": self.scientific_sha256,
             "provenance_sha256": self.provenance_sha256,
         }
@@ -2630,6 +2662,9 @@ class SimulationResult(_ResultMethods):
     configuration_provenance: FrozenMapping | None
     performance: ResultPerformance
     history: tuple[str, ...]
+    #: The installed RadioSim version this result was built under (the producer
+    #: version), bound into ``provenance_sha256``.
+    radiosim_version: str
     scientific_sha256: str
     provenance_sha256: str
 
@@ -2665,6 +2700,10 @@ class LoadedSimulationResult(_ResultMethods):
     configuration_provenance_snapshot: FrozenMapping | None
     performance: ResultPerformance
     history: tuple[str, ...]
+    #: The RadioSim version that *wrote* the file (the producer version), as
+    #: recorded in it and verified through ``provenance_sha256``.  It is not
+    #: the version installed when the file was read.
+    radiosim_version: str
     scientific_sha256: str
     provenance_sha256: str
 
@@ -3100,6 +3139,7 @@ def build_simulation_result(
         solver_snapshot=solver_snapshot,
         jones_snapshot=jones_snapshot,
     )
+    producer_version = _validated_radiosim_version(installed_radiosim_version())
     provenance_hash = _provenance_hash(
         scientific_sha256=scientific,
         backend_snapshot=backend_snapshot,
@@ -3107,6 +3147,7 @@ def build_simulation_result(
         configuration_provenance=frozen_provenance,
         history=frozen_history,
         solver_snapshot=solver_snapshot,
+        radiosim_version=producer_version,
     )
     construction_elapsed = time.perf_counter() - construction_started
     result_construction_seconds = max(
@@ -3146,6 +3187,7 @@ def build_simulation_result(
         configuration_provenance=frozen_provenance,
         performance=measured_performance,
         history=frozen_history,
+        radiosim_version=producer_version,
         scientific_sha256=scientific,
         provenance_sha256=provenance_hash,
     )
@@ -3183,10 +3225,18 @@ def build_loaded_simulation_result(
     performance_snapshot: Mapping[str, object],
     history: Sequence[str],
     jones_snapshot: Mapping[str, object] | None = None,
+    radiosim_version: str,
     expected_scientific_sha256: str,
     expected_provenance_sha256: str,
 ) -> LoadedSimulationResult:
-    """Build and independently verify an immutable deserialized result."""
+    """Build and independently verify an immutable deserialized result.
+
+    ``radiosim_version`` is the producer version the stored record names.  The
+    provenance digest is recomputed from it, not from the RadioSim installed
+    now, so a file written by one release verifies under another while any
+    edit to the recorded version (or to any other recorded field) still fails
+    verification.
+    """
     from radiosim.core.phase_center import PhaseCenter
     from radiosim.core.time_grid import ObservationTimeGrid
 
@@ -3269,6 +3319,7 @@ def build_loaded_simulation_result(
     )
     performance = _performance_from_snapshot(performance_snapshot)
     frozen_history = _history(history)
+    producer_version = _validated_radiosim_version(radiosim_version)
     for field_name, expected in (
         ("expected_scientific_sha256", expected_scientific_sha256),
         ("expected_provenance_sha256", expected_provenance_sha256),
@@ -3299,6 +3350,7 @@ def build_loaded_simulation_result(
         configuration_provenance=frozen_configuration_provenance,
         history=frozen_history,
         solver_snapshot=frozen_solver,
+        radiosim_version=producer_version,
     )
     if scientific != expected_scientific_sha256:
         raise InvalidResultError("scientific fingerprint mismatch")
@@ -3328,6 +3380,7 @@ def build_loaded_simulation_result(
         configuration_provenance_snapshot=frozen_configuration_provenance,
         performance=performance,
         history=frozen_history,
+        radiosim_version=producer_version,
         scientific_sha256=scientific,
         provenance_sha256=provenance_hash,
     )
@@ -3352,4 +3405,5 @@ __all__ = [
     "TimeGridLimitError",
     "build_loaded_simulation_result",
     "build_simulation_result",
+    "installed_radiosim_version",
 ]

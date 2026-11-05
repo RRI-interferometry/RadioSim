@@ -234,7 +234,7 @@ def test_hybrid_summary_json_reports_both_components(tmp_path) -> None:
     target = write_result_summary_json(result, tmp_path / "hybrid")
     payload = json.loads(target.read_text(encoding="utf-8"))
 
-    assert payload["schema"]["version"] == "1.2.0"
+    assert payload["schema"]["version"] == "1.3.0"
     assert payload["solver"]["sky_representation"] == "hybrid"
     assert payload["solver"]["components"] == ["point", "healpix"]
     assert payload["solver"]["component_element_counts"] == list(

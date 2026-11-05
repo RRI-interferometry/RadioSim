@@ -1856,3 +1856,40 @@ What changes:
   the shipped configurations and characterization workloads are unchanged.
 - **`SkySolveOutcome` gains `iers_table_sha256` and `iers_package_version`**,
   which a `rime` strategy must set; the API copies them into the result.
+
+## Saved results verify against the version that wrote them
+
+`provenance_sha256` binds the RadioSim version a result was built under. The
+HDF5 reader used to recompute it with the version installed *at read time*, so
+any upgrade (or downgrade) made every saved result unreadable with
+`UnsafeResultInputError`. It now recomputes the digest from the producer
+version the file records in its `radiosim_version` root attribute.
+
+What changes:
+
+- **Format and producer are separate.** The HDF5 `schema_version` (`4.0.0`) is
+  the only compatibility key: any release that reads `4.0.0` reads every
+  `4.0.0` file. `radiosim_version` is producer metadata, verified through
+  `provenance_sha256`; editing it still fails verification. A newer
+  `schema_version` is rejected with `UnsupportedSchemaVersionError`, whose
+  message now says the file came from a newer RadioSim and names the upgrade
+  remedy. The HDF5 layout and schema version are unchanged.
+- **`SimulationResult.radiosim_version` and
+  `LoadedSimulationResult.radiosim_version`** are new attributes. A live
+  result records the installed version when it is built; a loaded result
+  reports the version that wrote the file. The HDF5 writer stores the result's
+  value instead of re-reading the installed version at save time, and the
+  UVFITS / Measurement Set `radiosim_version=` HISTORY line does the same.
+- **`ResultProducerVersionWarning`** (in `radiosim.io.result_errors`, a
+  `UserWarning`) is emitted by `load_result_hdf5` when the producer differs
+  from the installed release. The load still succeeds. Silence it with
+  `warnings.filterwarnings("ignore", category=ResultProducerVersionWarning)`.
+- **`build_loaded_simulation_result` requires `radiosim_version=`**, the
+  producer version the stored record names. Code that calls it directly must
+  pass the stored value (not `importlib.metadata.version("radiosim")`).
+- **Summary JSON `1.3.0`** adds `result.radiosim_version`, so the summary
+  records the version its `provenance_sha256` binds. Additive, hence a minor
+  bump; every `1.2.0` key keeps its path and meaning.
+
+No fingerprint changes: the digest recipe is the same, so a result built and
+read under one release has the same `provenance_sha256` as before.

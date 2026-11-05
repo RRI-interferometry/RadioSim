@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 
@@ -69,8 +70,20 @@ class UnsafeResultInputError(ResultIOError):
 
 
 class UnsupportedSchemaVersionError(UnsafeResultInputError):
-    """A versioned result uses an unsupported schema version."""
+    """A versioned result uses an unsupported schema version.
 
+    The schema version names the on-disk *format*, which is the only
+    compatibility key a reader checks.  It is independent of the RadioSim
+    release that wrote the file: any release that reads format ``4.0.0`` reads
+    every ``4.0.0`` file, whichever release produced it.
+    """
+
+    SUPPORTED_VERSION = "4.0.0"
+    NEWER_GUIDANCE = (
+        "This file uses a radiosim.visibility format newer than the 4.0.0 "
+        "format this RadioSim reads; it was written by a newer RadioSim "
+        "release. Upgrade RadioSim to a release that reads this format."
+    )
     GUIDANCE = (
         "Schema 4.0.0 replaced radiosim.visibility 3.0.0 and adds the "
         "optional jones group recording which Jones terms a run enabled, their "
@@ -91,9 +104,48 @@ class UnsupportedSchemaVersionError(UnsafeResultInputError):
         else:
             safe = f"<{type(version).__name__}>"
         self.version = safe
+        guidance = self.NEWER_GUIDANCE if _is_newer_format(safe) else self.GUIDANCE
         super().__init__(
-            f"unsupported radiosim.visibility schema version: {safe}. {self.GUIDANCE}"
+            f"unsupported radiosim.visibility schema version: {safe}. {guidance}"
         )
+
+
+_FORMAT_VERSION = re.compile(r"([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})\Z")
+
+
+def _format_key(text: str) -> tuple[int, int, int] | None:
+    match = _FORMAT_VERSION.fullmatch(text)
+    if match is None:
+        return None
+    return (int(match[1]), int(match[2]), int(match[3]))
+
+
+def _is_newer_format(text: str) -> bool:
+    """Return whether ``text`` is a MAJOR.MINOR.PATCH format above the reader's."""
+    key = _format_key(text)
+    supported = _format_key(UnsupportedSchemaVersionError.SUPPORTED_VERSION)
+    return key is not None and supported is not None and key > supported
+
+
+class ResultProducerVersionWarning(UserWarning):
+    """A result file was written by a RadioSim release other than the installed one.
+
+    This is information, not a failure: the file has already been verified
+    against the producer version it records.  The two versions are kept on
+    the warning so a caller can filter or report them.
+    """
+
+    def __init__(self, producer_version: str, installed_version: str) -> None:
+        self.producer_version = producer_version
+        self.installed_version = installed_version
+        super().__init__(
+            f"result was written by RadioSim {producer_version} and is being "
+            f"read by RadioSim {installed_version}; it verified against the "
+            "producer version it records"
+        )
+
+    def __reduce__(self) -> tuple[type[ResultProducerVersionWarning], tuple[str, str]]:
+        return (type(self), (self.producer_version, self.installed_version))
 
 
 class LegacyHDF5Error(UnsafeResultInputError):
@@ -121,6 +173,7 @@ __all__ = [
     "OverwriteRefusedError",
     "PartialCleanupError",
     "ResultIOError",
+    "ResultProducerVersionWarning",
     "SummaryContractError",
     "UnsafeOutputDirectoryError",
     "UnsafeResultInputError",
