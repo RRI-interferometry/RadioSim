@@ -116,11 +116,38 @@ Changed
   with ``x = h nu / k T``. Measured on the pygdsm maps (CMB excluded), the
   whole-sky flux deficit was at most 0.001% at 100-150 MHz, about 0.03% at
   408 MHz, 0.4-0.8% at 1 GHz, 1-3% at 1.4 GHz and 72-82% at 5 GHz; single
-  cold pixels lost up to 82% already at 1.4 GHz (GSM2016). Combining a diffuse model with a point catalog (default
-  ``planck`` label) through ``prepare_sky_model`` now needs an explicit
-  ``brightness_conversion`` target. YAML runs are unchanged: they still take
-  ``sky_model.brightness_conversion`` (default ``planck``) for every source,
-  so set it to ``rayleigh-jeans`` for a sky containing a diffuse model.
+  cold pixels lost up to 82% already at 1.4 GHz (GSM2016). The package-wide
+  default has since become ``rayleigh-jeans`` too (next entry), so a diffuse
+  model and a point catalog now share a label by default.
+- **Breaking:** the default Stokes-I ``brightness_conversion`` is now
+  ``"rayleigh-jeans"`` everywhere a default exists: the ``SkyModel``
+  container, ``sky_model.brightness_conversion`` in YAML, ``fits_image``,
+  ``pyradiosky_file``, ``skyh5_multifile``, ``bbs``, every VizieR and RACS
+  catalogue loader, ``test_sources`` and ``poisson_confusion``, the
+  ``create_*`` factories, ``combine_healpix`` and the empty-combination
+  fallback, and the ``method`` of ``brightness_temp_to_flux_density`` /
+  ``flux_density_to_brightness_temp``. Radio maps in kelvin are
+  Rayleigh-Jeans brightness temperatures, ``T_RJ = c^2 I / (2 k nu^2)``; the
+  old ``"planck"`` default read them as thermodynamic temperatures. Every
+  HEALPix visibility of a map that never declared a convention changes: a
+  uniform 5 mK sky at 120 MHz rose by 1/0.53 (the Planck value was 0.53 of
+  RJ), a 100 K sky at 150 MHz by 3.6e-5, and a mean-subtracted map, whose
+  negative pixels Planck zeroed, changes completely (the audit measured an
+  autocorrelation off by 17x, and a zero-mean 21-cm FITS cube's XX off by
+  80-89%). ``"planck"`` remains available as an explicit opt-in.
+- **Breaking:** an explicit ``brightness_conversion="planck"`` now rejects
+  every Stokes-I pixel with ``T <= 0`` or a non-finite value with a
+  ``ValueError`` naming the pixel count and the convention, wherever the map is
+  converted: the HEALPix solver (over the whole map at every simulated
+  channel, before any visibility work), HEALPix combination, HEALPix-to-point
+  conversion and per-pixel spectral-index fitting, and
+  ``subtract_bright_sources``. Those sites previously zeroed such pixels
+  silently. The inverse Planck conversion likewise rejects negative or
+  non-finite intensities (combination read-back, point-to-HEALPix
+  rasterization, FITS ``Jy/sr`` Stokes I) and maps an exactly empty 0 Jy pixel
+  to 0 K; a map holding such 0 K pixels cannot then be simulated under
+  Planck. An unknown conversion name now raises instead of falling through to
+  Planck.
 - ``realistic_foreground_sky`` defaults are now self-consistent. The default
   ``bright_catalog_flux_min_jy`` (``DEFAULT_BRIGHT_CATALOG_FLUX_MIN_JY``, also
   the YAML default) rises from 2.0 to 3.3 Jy: the default ``haslam`` template's
@@ -132,6 +159,23 @@ Changed
 Fixed
 ^^^^^
 
+- ``subtract_bright_sources`` clipped every non-positive pixel of the
+  subtracted cube to ``float64`` tiny, even under Rayleigh-Jeans, where a
+  negative ``T_RJ`` (a mean-subtracted or interferometric map) is a valid
+  value, and under Planck it silently switched any channel holding a
+  non-positive pixel to Rayleigh-Jeans. It now subtracts in intensity with the
+  model's own convention and clips nothing: under Rayleigh-Jeans negative
+  pixels are kept and pixels no fit touched keep their input values exactly;
+  under Planck a non-positive input map, a subtracted pixel outside the
+  inpaint mask without a positive intensity, or a non-positive finished
+  (inpainted) map raises ``ValueError``.
+- ``fits_image`` zeroed negative Stokes-I pixels of a ``Jy/sr``, ``Jy/beam``
+  or ``Jy/pixel`` image even under Rayleigh-Jeans. The Rayleigh-Jeans
+  conversion is now linear for every pixel; under Planck a negative pixel
+  raises.
+- The HEALPix solver docstring claimed the Rayleigh-Jeans conversion was
+  applied while the default was Planck; it now documents the convention that
+  is actually applied.
 - ``sky_model.sources[].tangent_polarization_frame`` was validated, copied
   into the resolved configuration and recorded in provenance, but never
   applied: a ``position_angle: north_through_west`` or

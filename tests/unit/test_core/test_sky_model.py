@@ -182,7 +182,7 @@ class TestBasicBehavior:
         sky = make_healpix_model(precision=precision, include_pol=True)
         assert sky.healpix.i_unit == "K"
         assert sky.healpix.q_unit == "K"
-        assert sky.healpix.i_brightness_conversion == "planck"
+        assert sky.healpix.i_brightness_conversion == "rayleigh-jeans"
         assert sky.healpix.q_brightness_conversion == "rayleigh-jeans"
 
     def test_typed_loader_replaces_from_catalog(self, precision):

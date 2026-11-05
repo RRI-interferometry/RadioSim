@@ -602,8 +602,8 @@ def test_prepare_bound_grid_errors_and_raw_passthrough_remain() -> None:
 
 def test_prepare_checks_actual_bound_context_not_passthrough_override() -> None:
     bound, _ = _native_prepare_input()
-    assert bound.brightness_conversion is BC.PLANCK
-    assert prepare_sky_model([bound], brightness_conversion="rayleigh-jeans") is bound
-    object.__setattr__(bound, "brightness_conversion", BC.RAYLEIGH_JEANS)
+    assert bound.brightness_conversion is BC.RAYLEIGH_JEANS
+    assert prepare_sky_model([bound], brightness_conversion="planck") is bound
+    object.__setattr__(bound, "brightness_conversion", BC.PLANCK)
     with pytest.raises(ValueError, match="materialization"):
         _ = prepare_sky_model([bound])

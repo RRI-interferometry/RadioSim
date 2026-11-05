@@ -40,7 +40,7 @@ logger = logging.getLogger(__name__)
 def load_gleam(
     flux_limit: float = 1.0,
     catalog: str = "gleam_egc",
-    brightness_conversion: str = "planck",
+    brightness_conversion: str = "rayleigh-jeans",
     *,
     precision: PrecisionConfig,
     region: SkyRegion | None = None,
@@ -90,7 +90,7 @@ def load_gleam(
 def load_mals(
     flux_limit: float = 1.0,
     release: str = "dr2",
-    brightness_conversion: str = "planck",
+    brightness_conversion: str = "rayleigh-jeans",
     *,
     precision: PrecisionConfig,
     region: SkyRegion | None = None,
@@ -152,7 +152,7 @@ def _make_simple_vizier_loader(catalog_key: str):
 
     def loader(
         flux_limit: float = info.default_flux_limit,
-        brightness_conversion: str = "planck",
+        brightness_conversion: str = "rayleigh-jeans",
         *,
         precision: PrecisionConfig,
         region: SkyRegion | None = None,
@@ -177,7 +177,7 @@ def _make_simple_vizier_loader(catalog_key: str):
         f"Parameters\n----------\n"
         f"flux_limit : float, default={info.default_flux_limit}\n"
         f"    Minimum flux density in Jy.\n"
-        f"brightness_conversion : str, default='planck'\n"
+        f"brightness_conversion : str, default='rayleigh-jeans'\n"
         f"    Conversion method: 'planck' or 'rayleigh-jeans'.\n"
         f"precision : PrecisionConfig\n"
         f"    Precision configuration for array dtypes.\n"
@@ -215,7 +215,7 @@ load_vlass = loader_registry.loader("vlass")
 def load_lotss(
     flux_limit: float = 0.001,
     release: str = "dr2",
-    brightness_conversion: str = "planck",
+    brightness_conversion: str = "rayleigh-jeans",
     *,
     precision: PrecisionConfig,
     region: SkyRegion | None = None,
@@ -234,7 +234,7 @@ def load_lotss(
         Data release: "dr1" or "dr2".
     flux_limit : float, default=0.001
         Minimum flux density in Jy.
-    brightness_conversion : str, default="planck"
+    brightness_conversion : str, default="rayleigh-jeans"
         Conversion method: "planck" or "rayleigh-jeans".
     precision : PrecisionConfig
         Precision configuration for array dtypes.

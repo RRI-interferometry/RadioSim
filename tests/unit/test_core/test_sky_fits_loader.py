@@ -14,9 +14,9 @@ from radiosim.core.sky.loaders.fits import load_fits_image
 from radiosim.core.sky.support.brightness import healpix_flux_row_to_brightness_temp
 
 
-def test_slice_to_brightness_temp_converts_positive_stokes_i_with_planck():
-    hp_map = np.array([-2.0, 0.0, 3.0], dtype=np.float64)
+def test_slice_to_brightness_temp_planck_keeps_empty_and_rejects_negative():
     omega_pixel = 0.25
+    hp_map = np.array([0.0, 3.0], dtype=np.float64)
     converted = healpix_flux_row_to_brightness_temp(
         hp_map,
         freq_hz=100e6,
@@ -26,13 +26,40 @@ def test_slice_to_brightness_temp_converts_positive_stokes_i_with_planck():
         brightness_conversion="planck",
     )
     expected = np.zeros_like(hp_map)
-    expected[2] = flux_density_to_brightness_temp(
-        hp_map[2] * omega_pixel,
+    expected[1] = flux_density_to_brightness_temp(
+        hp_map[1] * omega_pixel,
         100e6,
         omega_pixel,
         method="planck",
     )
     np.testing.assert_allclose(converted, expected)
+
+    # A negative Stokes-I surface brightness has no Planck temperature; it is
+    # rejected rather than silently zeroed.
+    with pytest.raises(ValueError, match="brightness_conversion='planck'"):
+        healpix_flux_row_to_brightness_temp(
+            np.array([-2.0, 0.0, 3.0], dtype=np.float64),
+            freq_hz=100e6,
+            omega_pixel=omega_pixel,
+            is_stokes_i=True,
+            is_flux_unit=True,
+            brightness_conversion="planck",
+        )
+
+
+def test_slice_to_brightness_temp_rayleigh_jeans_keeps_negative_stokes_i():
+    hp_map = np.array([-2.0, 0.0, 3.0], dtype=np.float64)
+    omega_pixel = 0.25
+    converted = healpix_flux_row_to_brightness_temp(
+        hp_map,
+        freq_hz=100e6,
+        omega_pixel=omega_pixel,
+        is_stokes_i=True,
+        is_flux_unit=True,
+        brightness_conversion="rayleigh-jeans",
+    )
+    expected = hp_map * omega_pixel / rayleigh_jeans_factor(100e6, omega_pixel)
+    np.testing.assert_allclose(converted, expected, rtol=1e-14)
 
 
 def test_slice_to_brightness_temp_uses_rayleigh_jeans_for_polarization():

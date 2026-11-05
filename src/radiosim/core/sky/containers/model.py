@@ -102,17 +102,24 @@ class SkyModel:
     healpix: HealpixData | None = field(default=None, repr=False)
     reference_frequency: float | None = None
     model_name: str | None = None
-    brightness_conversion: BrightnessConversion = BrightnessConversion.PLANCK
+    #: Stokes-I temperature convention of the HEALPix payload. The default,
+    #: Rayleigh-Jeans, is how radio sky maps in kelvin are written
+    #: (``T_RJ = c^2 I / (2 k nu^2)``); its conversion is linear and keeps
+    #: zero and negative pixels. ``PLANCK`` is an explicit opt-in for maps that
+    #: really are thermodynamic temperatures and rejects any pixel with
+    #: ``T <= 0`` or a non-finite value wherever it is converted.
+    brightness_conversion: BrightnessConversion = BrightnessConversion.RAYLEIGH_JEANS
     polarization_brightness_conversion: BrightnessConversion = (
         BrightnessConversion.RAYLEIGH_JEANS
     )
     # When True, materialize_healpix_model / materialize_point_sources_model
     # force Rayleigh-Jeans for both Stokes I and Q/U/V regardless of the
-    # default per-component conventions. The default per-component setup
-    # (Planck for I, RJ for Q/U/V because Q/U/V can be negative) inflates
+    # per-component conventions. With the default (RJ for I and for Q/U/V)
+    # the two modes agree. With an explicit Planck Stokes-I convention (RJ
+    # stays on Q/U/V because Q/U/V can be negative) the mixed setup inflates
     # fractional polarisation by ~5–15 % at ν ≲ 100 MHz on a HEALPix↔point
-    # round-trip; coherent mode keeps that round-trip bit-exact at the
-    # cost of using the linear-temperature approximation for I.
+    # round-trip; coherent mode keeps that round-trip bit-exact by using
+    # Rayleigh-Jeans for I too.
     coherent_brightness_conversion: bool = False
     provenance: SkyProvenance = field(default_factory=SkyProvenance)
     precision: PrecisionConfig | None = field(default=None, repr=False)
@@ -172,7 +179,7 @@ class SkyModel:
         precision = kwargs.get("precision")
         if precision is not None:
             bc_for_cast = kwargs.get(
-                "brightness_conversion", BrightnessConversion.PLANCK
+                "brightness_conversion", BrightnessConversion.RAYLEIGH_JEANS
             )
             point = kwargs.get("point")
             if point is not None:

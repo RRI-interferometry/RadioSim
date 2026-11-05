@@ -31,7 +31,8 @@ logger = logging.getLogger(__name__)
 
 def create_empty(
     model_name: str,
-    brightness_conversion: BrightnessConversion | str = BrightnessConversion.PLANCK,
+    brightness_conversion: BrightnessConversion
+    | str = BrightnessConversion.RAYLEIGH_JEANS,
     *,
     precision: PrecisionConfig,
     reference_frequency: float | None = None,
@@ -89,7 +90,8 @@ def create_from_arrays(
     extra_columns: dict[str, np.ndarray] | None = None,
     model_name: str = "custom",
     reference_frequency: float | None = None,
-    brightness_conversion: BrightnessConversion | str = BrightnessConversion.PLANCK,
+    brightness_conversion: BrightnessConversion
+    | str = BrightnessConversion.RAYLEIGH_JEANS,
     *,
     precision: PrecisionConfig,
     provenance: SkyProvenance | None = None,
@@ -172,7 +174,8 @@ def create_from_freq_dict_maps(
     coordinate_frame: str = "icrs",
     model_name: str | None = None,
     reference_frequency: float | None = None,
-    brightness_conversion: BrightnessConversion | str = BrightnessConversion.PLANCK,
+    brightness_conversion: BrightnessConversion
+    | str = BrightnessConversion.RAYLEIGH_JEANS,
     provenance: SkyProvenance | None = None,
 ) -> SkyModel:
     """Create a SkyModel from frequency-keyed dicts of HEALPix maps.
@@ -237,7 +240,8 @@ def create_test_sources(
     distribution: str = "uniform",
     seed: int | None = None,
     dec_range_deg: float | None = None,
-    brightness_conversion: BrightnessConversion | str = BrightnessConversion.PLANCK,
+    brightness_conversion: BrightnessConversion
+    | str = BrightnessConversion.RAYLEIGH_JEANS,
     *,
     precision: PrecisionConfig,
     polarization_fraction: float = 0.0,

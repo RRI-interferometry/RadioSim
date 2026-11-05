@@ -83,27 +83,47 @@ Configuration:
        - kind: gsm2008
          nside: 64
 
-Every diffuse model -- ``gsm2008``, ``gsm2016``, ``lfsm``, ``haslam`` and
-``pysm3`` -- delivers Rayleigh-Jeans (antenna) temperature, so
-``load_diffuse_sky`` and ``load_pysm3`` default to
-``brightness_conversion="rayleigh-jeans"``. ``"planck"`` would read the same
-kelvins as Planck brightness temperatures and lower the flux density by
-``x / (e^x - 1)`` with ``x = h nu / k T``. Over the whole CMB-free sky that
-is negligible at 100-150 MHz (at most 0.001%), about 0.03% at 408 MHz,
-0.4-0.8% at 1 GHz and 1-3% at 1.4 GHz, but individual cold pixels can lose
-most of their flux at GHz frequencies.
+Brightness convention
+^^^^^^^^^^^^^^^^^^^^^
 
-In a YAML configuration ``sky_model.brightness_conversion`` (default
-``planck``) is the target every source is combined and simulated under, so a
-configuration whose sky contains a diffuse model should set it explicitly:
+A HEALPix map in kelvin is converted to surface brightness with its Stokes-I
+``brightness_conversion``. The default everywhere -- the ``SkyModel``
+container, ``sky_model.brightness_conversion`` in YAML, every loader,
+factory and combination entry point -- is ``"rayleigh-jeans"``, because radio
+sky maps written in kelvin (GSM2008/2016, LFSM, Haslam, PySM3, 21-cm cubes,
+mean-subtracted or interferometric maps, skyh5 files) are Rayleigh-Jeans
+brightness temperatures:
 
-.. code-block:: yaml
+.. math::
 
-   sky_model:
-     brightness_conversion: rayleigh-jeans
-     sources:
-       - kind: gsm2008
-         nside: 64
+   T_\mathrm{RJ} = \frac{c^2 I_\nu}{2 k \nu^2},
+   \qquad I_\nu = \frac{2 k \nu^2}{c^2} T_\mathrm{RJ}.
+
+The conversion is linear and sign-preserving, so zero and negative pixels are
+valid and are converted, never zeroed or clipped.
+
+``"planck"`` is an explicit opt-in for maps that really are *thermodynamic*
+temperatures. It applies ``B_nu(T) = 2 h nu^3 / c^2 / (e^{h nu / k T} - 1)``,
+which is defined only for finite ``T > 0``, so under Planck every Stokes-I
+pixel that is converted -- in the HEALPix solver (checked over the whole map
+at every simulated channel, before any visibility work), in HEALPix
+combination, in HEALPix-to-point conversion and in
+``subtract_bright_sources`` -- must be finite and strictly positive;
+otherwise a ``ValueError`` names the pixel count and the convention. A map
+with blank (0 K) pixels, such as a partial-sky FITS reprojection or a
+rasterized point catalog, therefore cannot be simulated under Planck. Do not
+select Planck for an RJ map: for ``T`` comparable to ``h nu / k`` (5.76 mK at
+120 MHz) it gives a much smaller intensity (a uniform 5 mK sky at 120 MHz
+comes out at about 0.53 of its RJ value), and over the CMB-free sky it lowers
+flux density by ``x / (e^x - 1)`` with ``x = h nu / k T``.
+
+Stokes Q, U and V are always converted with the linear Rayleigh-Jeans factor
+in the HEALPix solver and in HEALPix combination, under either Stokes-I
+convention, because polarized brightness can be negative.
+``materialize_healpix_model`` / ``materialize_point_sources_model`` use the
+model's ``polarization_brightness_conversion`` (default ``rayleigh-jeans``);
+its ``"planck"`` setting requires every Q/U/V value to be strictly positive
+and raises otherwise.
 
 Alias forms resolve through the loader registry. For example,
 ``kind: gsm2008`` becomes ``diffuse_sky`` with ``model: gsm2008``,
@@ -153,10 +173,10 @@ Combine diffuse and point source emission:
        precision=precision,
    )
 
-The point catalog and the diffuse model carry different
-``brightness_conversion`` labels (``planck`` and ``rayleigh-jeans``), so
-``prepare_sky_model`` needs the explicit target; without one it raises rather
-than pick a convention silently.
+Both inputs carry the default ``rayleigh-jeans`` label, so the explicit
+target only restates it. Inputs with different ``brightness_conversion``
+labels need an explicit target; without one ``prepare_sky_model`` raises
+rather than pick a convention silently.
 
 Mixing point catalogs with diffuse HEALPix models is blocked by default
 because it can double-count bright sources. If disjointness was verified

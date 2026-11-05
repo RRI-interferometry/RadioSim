@@ -240,22 +240,29 @@ def healpix_flux_row_to_brightness_temp(
     is_flux_unit: bool,
     brightness_conversion: str,
 ) -> np.ndarray:
-    """Convert one HEALPix-projected FITS Stokes row to brightness temperature."""
+    """Convert one HEALPix-projected FITS Stokes row to brightness temperature.
+
+    A kelvin row passes through unchanged. A surface-brightness row (Jy/sr)
+    is converted per pixel: Stokes I with ``brightness_conversion`` and
+    Stokes Q/U/V always with the linear Rayleigh-Jeans law. Under
+    ``"rayleigh-jeans"`` the Stokes-I conversion is linear and sign-
+    preserving, so negative pixels (interferometric or mean-subtracted
+    images) keep their sign. Under ``"planck"`` an exactly-zero pixel maps to
+    0 K and a negative or non-finite pixel raises ``ValueError``; nothing is
+    zeroed silently.
+    """
     if not is_flux_unit:
         return hp_map
 
     flux_map = hp_map * omega_pixel
     if is_stokes_i:
-        pos = flux_map > 0
-        temp_map = np.zeros_like(hp_map)
-        if np.any(pos):
-            temp_map[pos] = flux_density_to_brightness_temp(
-                flux_map[pos],
-                freq_hz,
-                omega_pixel,
-                method=brightness_conversion,
-            )
-        return temp_map
+        return flux_density_to_brightness_temp(
+            flux_map,
+            freq_hz,
+            omega_pixel,
+            method=brightness_conversion,
+            zero_flux_is_empty=True,
+        ).astype(hp_map.dtype, copy=False)
 
     return flux_map / rayleigh_jeans_factor(freq_hz, omega_pixel)
 

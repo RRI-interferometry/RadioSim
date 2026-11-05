@@ -12,10 +12,16 @@ The key advantages over the point source approach:
 3. Pixel coordinates pre-computed and cached
 
 Brightness temperature becomes flux density per pixel and channel. Stokes I
-uses the exact Planck law by default, evaluated on the host, and the linear
-Rayleigh-Jeans factor only when the sky model selects
-``brightness_conversion = "rayleigh-jeans"``; Stokes Q, U and V always use
-Rayleigh-Jeans, because they may be negative.
+uses the sky model's ``brightness_conversion``: the linear Rayleigh-Jeans
+factor ``2 k nu^2 / c^2 * Omega_pix`` by default (radio maps in kelvin are
+Rayleigh-Jeans brightness temperatures, and the conversion is sign-preserving,
+so zero and negative pixels are valid), or the exact Planck law, evaluated on
+the host, only when the model explicitly selects
+``brightness_conversion = "planck"``. Under Planck every Stokes-I pixel of
+every simulated channel must be finite and strictly positive; otherwise the
+solver raises ``ValueError`` before any visibility work rather than zeroing
+those pixels. Stokes Q, U and V always use the linear Rayleigh-Jeans factor,
+under either convention, because they may be negative.
 
 References
 ----------
@@ -58,7 +64,11 @@ from radiosim.core.sky import (
     brightness_temp_to_flux_density,
     rayleigh_jeans_factor,
 )
-from radiosim.core.sky.containers.constants import C_LIGHT
+from radiosim.core.sky.containers.constants import (
+    C_LIGHT,
+    BrightnessConversion,
+    require_planck_temperatures,
+)
 from radiosim.core.solver_partition import (
     SERIAL_SOLVER_EXECUTION,
     execute_time_blocks,
@@ -201,23 +211,38 @@ def _host_planck_flux_density(
 ) -> np.ndarray:
     """Named host-preprocessing stage for the Planck brightness conversion.
 
-    This stage stays on the host
-    deliberately: it is a masked scalar transform of sky data (only strictly
-    positive brightness temperatures are converted; the rest stay zero), not a
-    hot array operation, and it runs once per (time, frequency) rather than per
-    baseline. Naming it makes the host boundary explicit instead of leaving
-    bare ``np.*`` calls scattered through the frequency loop.
+    This stage stays on the host deliberately: it is a nonlinear scalar
+    transform of sky data, not a hot array operation, and it runs once per
+    (time, frequency) rather than per baseline. Every temperature must be
+    finite and strictly positive -- the whole-map preflight in
+    :func:`_require_planck_stokes_i_domain` has already rejected any other
+    value, and the conversion itself rejects it again rather than zeroing it.
     """
-    flux_density = np.zeros(len(temperature_k), dtype=np.float64)
-    positive = temperature_k > 0
-    if np.any(positive):
-        flux_density[positive] = brightness_temp_to_flux_density(
-            temperature_k[positive].astype(np.float64),
-            frequency_hz,
-            omega_pixel,
-            method="planck",
+    return brightness_temp_to_flux_density(
+        np.asarray(temperature_k, dtype=np.float64),
+        frequency_hz,
+        omega_pixel,
+        method="planck",
+    )
+
+
+def _require_planck_stokes_i_domain(
+    sky_model: SkyModel, frequencies: np.ndarray
+) -> None:
+    """Reject a Planck-labelled Stokes-I map with any pixel outside T > 0.
+
+    The check runs over the whole stored map at every simulated channel, not
+    only the pixels above the horizon at one time step, so whether a run is
+    accepted never depends on the observing epoch.
+    """
+    assert sky_model.healpix is not None
+    for freq in frequencies:
+        require_planck_temperatures(
+            sky_model.healpix.get_map_at_frequency(float(freq)),
+            context=(
+                f"HEALPix visibility solver, Stokes I at {float(freq) / 1e6:.6g} MHz"
+            ),
         )
-    return flux_density
 
 
 def _canonical_antenna_id(
@@ -279,10 +304,16 @@ def _calculate_visibility_healpix(
     Calculate visibility directly from HEALPix brightness temperature map.
 
     This function computes visibilities using the direct sum over HEALPix pixels,
-    working in brightness temperature and applying the Rayleigh-Jeans conversion
-    at the end.
+    converting each pixel's Stokes-I brightness temperature to flux density with
+    the sky model's ``brightness_conversion``. Under the default
+    ``"rayleigh-jeans"`` convention the conversion is the linear factor
+    ``2kν²/c² × Ω_pixel`` and negative pixels keep their sign; under an
+    explicit ``"planck"`` convention each pixel is converted with the exact
+    Planck law ``B_ν(T) = 2hν³/c² / (exp(hν/kT) - 1)`` and any pixel with
+    ``T <= 0`` or a non-finite value raises ``ValueError``. Stokes Q/U/V always
+    use the linear Rayleigh-Jeans factor.
 
-    **Scalar mode** (default):
+    **Scalar mode** (default, Rayleigh-Jeans shown):
 
     ``V(b, ν) = (2kν²/c²) × Ω_pixel × Σ_pixels T(p) × exp(-2πi b·ŝ(p) / λ)``
 
@@ -411,6 +442,14 @@ def _calculate_visibility_healpix(
             (n_times, n_baselines, n_freqs, 2, 2),
             dtype=output_complex_dtype,
         )
+
+    # The sky model's Stokes-I convention, read once. Under an explicit Planck
+    # convention every pixel that the run converts must be inside the Planck
+    # domain; reject the map up front instead of zeroing offending pixels.
+    stokes_i_conversion = BrightnessConversion(sky_model.brightness_conversion)
+    converts_stokes_i_to_jy = use_polarization or output_units == "Jy"
+    if stokes_i_conversion is BrightnessConversion.PLANCK and converts_stokes_i_to_jy:
+        _require_planck_stokes_i_domain(sky_model, frequencies)
 
     # ``C`` and ``H`` are direction, time, and frequency independent, so the two
     # receptor terms are built once for the whole call rather than rebuilt inside
@@ -549,8 +588,7 @@ def _calculate_visibility_healpix(
                 # A dummy thermodynamic temperature must never enter nonlinear
                 # Planck conversion. RJ is linear, so zero-temperature padding
                 # before its scalar conversion is exactly zero flux.
-                conversion = getattr(sky_model, "brightness_conversion", "planck")
-                if conversion == "rayleigh-jeans":
+                if stokes_i_conversion is BrightnessConversion.RAYLEIGH_JEANS:
                     rj_factor_I = rayleigh_jeans_factor(freq, omega_pixel)
                     # Preserve the accepted cast-before-multiply arithmetic:
                     # fast NumPy/Dask cast the logical temperatures to float32
@@ -625,8 +663,7 @@ def _calculate_visibility_healpix(
                 assert temp_vis is not None
 
                 if output_units == "Jy":
-                    conversion = getattr(sky_model, "brightness_conversion", "planck")
-                    if conversion == "rayleigh-jeans":
+                    if stokes_i_conversion is BrightnessConversion.RAYLEIGH_JEANS:
                         rj_factor = rayleigh_jeans_factor(freq, omega_pixel)
                         signal = (
                             backend.asarray(

@@ -23,6 +23,7 @@ from ..containers.constants import (
     brightness_temp_to_flux_density,
     flux_density_to_brightness_temp,
     rayleigh_jeans_factor,
+    require_planck_temperatures,
 )
 from ..containers.spectral import (
     evaluate_point_flux_at_freq,
@@ -204,30 +205,33 @@ def _make_strategy(brightness_conversion: str) -> _BrightnessStrategy:
             pol_accum_to_k=lambda rj: 1.0,
         )
 
-    # Planck: accumulate in Jy. Diffuse maps convert T_b → Jy (positive pixels
-    # only); point flux (Jy) is added unscaled; the accumulator converts Jy → T_b
-    # (positive pixels only) for output.
+    # Planck: accumulate in Jy. Diffuse maps convert T_b → Jy with the exact
+    # Planck law, which rejects (never zeroes) any pixel with T <= 0 or a
+    # non-finite value; point flux (Jy) is added unscaled; the accumulator
+    # converts Jy → T_b with the inverse law. An exactly empty pixel (0 Jy)
+    # reads back as exactly 0 K; a negative or non-finite accumulated flux
+    # raises.
     def _diffuse_to_jy(
         t_map: np.ndarray, freq: float, omega: float, rj: float
     ) -> np.ndarray:
-        out = np.zeros_like(t_map)
-        pos = t_map > 0
-        if np.any(pos):
-            out[pos] = brightness_temp_to_flux_density(
-                t_map[pos], freq, omega, method=brightness_conversion
-            )
-        return out
+        require_planck_temperatures(
+            t_map,
+            context=f"combine_healpix, Stokes I at {freq / 1e6:.6g} MHz",
+        )
+        return brightness_temp_to_flux_density(
+            t_map, freq, omega, method=BrightnessConversion.PLANCK
+        )
 
     def _jy_to_tb(
         accum: np.ndarray, freq: float, omega: float, rj: float
     ) -> np.ndarray:
-        out = np.zeros_like(accum)
-        pos = accum > 0
-        if np.any(pos):
-            out[pos] = flux_density_to_brightness_temp(
-                accum[pos], freq, omega, method=brightness_conversion
-            )
-        return out
+        return flux_density_to_brightness_temp(
+            accum,
+            freq,
+            omega,
+            method=BrightnessConversion.PLANCK,
+            zero_flux_is_empty=True,
+        )
 
     return _BrightnessStrategy(
         diffuse_i_to_accum=_diffuse_to_jy,
@@ -246,7 +250,7 @@ def combine_healpix(
     ref_nside: int,
     ref_freqs: np.ndarray,
     ref_frequency: float | None,
-    brightness_conversion: str = "planck",
+    brightness_conversion: str = "rayleigh-jeans",
     precision: PrecisionConfig | None = None,
     memmap_path: str | None = None,
     backend: ArrayBackend | None = None,
@@ -270,8 +274,11 @@ def combine_healpix(
     ref_frequency : float or None
         Reference frequency for spectral extrapolation of point sources; also
         surfaced in the returned ``reference_frequency``.
-    brightness_conversion : str, default ``"planck"``
-        Brightness conversion method.
+    brightness_conversion : str, default ``"rayleigh-jeans"``
+        Stokes-I brightness convention. ``"rayleigh-jeans"`` (default) adds
+        maps linearly in K_RJ and keeps negative pixels. ``"planck"`` adds in
+        Jy and requires every diffuse Stokes-I pixel to be finite and
+        strictly positive (``ValueError`` otherwise).
     precision : PrecisionConfig, optional
         Precision configuration.  Controls the output dtype of HEALPix
         arrays via the shared ``get_sky_storage_dtype`` helper.

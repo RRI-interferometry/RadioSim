@@ -1255,7 +1255,7 @@ class SkyModelConfig(StrictFrozenModel):
 
     sources: tuple[SerializeAsAny[SkySourceConfig], ...] = Field(min_length=1)
     flux_unit: Literal["Jy", "mJy", "uJy"] = "Jy"
-    brightness_conversion: Literal["planck", "rayleigh-jeans"] = "planck"
+    brightness_conversion: Literal["planck", "rayleigh-jeans"] = "rayleigh-jeans"
     mixed_model_policy: Literal["error", "warn", "allow"] = "error"
     assume_disjoint: bool = False
     region: SkyRegionInput = None

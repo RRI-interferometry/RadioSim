@@ -441,7 +441,7 @@ def load_fits_image(
     nside: int = 128,
     frequencies: np.ndarray | None = None,
     region: SkyRegion | None = None,
-    brightness_conversion: str = "planck",
+    brightness_conversion: str = "rayleigh-jeans",
     precision: PrecisionConfig,
     memmap_path: str | None = None,
     provenance: SkyProvenance | None = None,
@@ -472,7 +472,7 @@ def load_fits_image(
         frequency axis.
     region : SkyRegion, optional
         Spatial filter applied after reprojection.
-    brightness_conversion : str, default "planck"
+    brightness_conversion : str, default "rayleigh-jeans"
         Conversion method: "planck" or "rayleigh-jeans".
     precision : PrecisionConfig
         Precision configuration.

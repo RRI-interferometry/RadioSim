@@ -142,7 +142,7 @@ def load_racs(
     band: str = "low",
     flux_limit: float = 1.0,
     max_rows: int = 1_000_000,
-    brightness_conversion: str = "planck",
+    brightness_conversion: str = "rayleigh-jeans",
     *,
     precision: PrecisionConfig,
     region: SkyRegion | None = None,
@@ -165,7 +165,7 @@ def load_racs(
         the TAP query.
     max_rows : int, default=1_000_000
         Maximum rows to retrieve (TOP N in ADQL).
-    brightness_conversion : str, default="planck"
+    brightness_conversion : str, default="rayleigh-jeans"
         Conversion method: "planck" or "rayleigh-jeans".
     region : SkyRegion, optional
         Spatial constraint. ADQL ``CONTAINS`` filters the TAP download,

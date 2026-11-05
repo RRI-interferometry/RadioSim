@@ -293,7 +293,7 @@ def concat_point_sources(
         Models to concatenate.
     reference_frequency : float, optional
         Reference frequency for healpix-to-point-source conversion.
-    brightness_conversion : str, default ``"planck"``
+    brightness_conversion : str, default ``"rayleigh-jeans"``
         Brightness conversion method (carried through to the result).
     precision : PrecisionConfig, optional
         Precision configuration. Core columns (positions, flux/Stokes,

@@ -437,7 +437,7 @@ def _apply_region_and_dedup(
 def _load_from_vizier_catalog(
     catalog_key: str,
     flux_limit: float = 1.0,
-    brightness_conversion: str = "planck",
+    brightness_conversion: str = "rayleigh-jeans",
     *,
     precision: PrecisionConfig,
     region: SkyRegion | None = None,
@@ -457,7 +457,7 @@ def _load_from_vizier_catalog(
         Key into ``VIZIER_POINT_CATALOGS`` (e.g. "vlssr", "nvss").
     flux_limit : float, default=1.0
         Minimum flux density in Jy; rows below this are skipped.
-    brightness_conversion : str, default="planck"
+    brightness_conversion : str, default="rayleigh-jeans"
         Conversion method: "planck" or "rayleigh-jeans".
     region : SkyRegion, optional
         If given, only sources inside this sky region are loaded.

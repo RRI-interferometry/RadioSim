@@ -1540,3 +1540,39 @@ unchanged.
 | combined with another source (`sky_model.sources`, `realistic_foreground`) | combined | refused by `prepare_sky_model` until combination carries native materialization evidence |
 
 Remove any external `U -> -U` correction previously applied to PySM3 output.
+
+## Rayleigh-Jeans is the default brightness convention; Planck rejects T <= 0
+
+The default Stokes-I `brightness_conversion` changes from `planck` to
+`rayleigh-jeans` everywhere a default exists: `SkyModel`, the YAML
+`sky_model.brightness_conversion`, the `fits_image`, `pyradiosky_file`,
+`skyh5_multifile`, `bbs`, VizieR/RACS, `test_sources` and `poisson_confusion`
+loaders, the `create_*` factories, `combine_healpix`, and the `method`
+argument of `brightness_temp_to_flux_density` /
+`flux_density_to_brightness_temp`. Radio sky maps in kelvin are
+Rayleigh-Jeans brightness temperatures, `T_RJ = c^2 I / (2 k nu^2)`, and the
+conversion is linear, so negative pixels of a mean-subtracted map now survive.
+
+| Situation | Before | Now |
+| --- | --- | --- |
+| HEALPix map with no declared convention | Planck: `T <= 0` pixels zeroed, cold pixels suppressed (5 mK at 120 MHz gave 0.53 of RJ) | Rayleigh-Jeans: exact `2 k T nu^2 / c^2`, negatives kept |
+| explicit `planck`, any Stokes-I pixel `T <= 0` or non-finite | silently zeroed (solver, combination, HEALPix-to-point) | `ValueError` naming the count |
+| explicit `planck`, negative intensity read back to kelvin | zeroed | `ValueError`; an exactly empty 0 Jy pixel stays 0 K |
+| `subtract_bright_sources`, negative pixels | clipped to ~0 K (RJ), or the channel silently switched to RJ (Planck) | kept unchanged (RJ); `ValueError` if the result leaves the Planck domain (Planck) |
+| unknown conversion name | treated as Planck | `ValueError` |
+
+Every HEALPix visibility of a map that did not declare a convention changes;
+regenerate them. To keep the old arithmetic for a map that really holds
+thermodynamic temperatures, set the convention explicitly:
+
+```yaml
+sky_model:
+  brightness_conversion: planck
+```
+
+or pass `brightness_conversion="planck"` to the loader. Such a map must then be
+strictly positive and finite in every pixel, so a partial-sky FITS
+reprojection (blank pixels are 0 K) or a rasterized point catalog cannot be
+simulated under Planck; use `rayleigh-jeans` for them. Remove any
+`brightness_conversion: rayleigh-jeans` lines you added only to override the
+old default; they are now redundant.

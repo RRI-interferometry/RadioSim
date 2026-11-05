@@ -397,14 +397,14 @@ class TestPointBranch:
 
 
 class TestBrightnessConversionDefault:
-    def test_unpolarized_uses_planck_by_default(
+    def test_unpolarized_uses_rayleigh_jeans_by_default(
         self,
         tmp_path: Path,
         precision: PrecisionConfig,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         # Unpolarized (Stokes I only) HEALPix input must adopt the package-wide
-        # planck default, matching every sibling loader. pyradiosky writes a
+        # rayleigh-jeans default, matching every sibling loader. pyradiosky writes a
         # 4-row Stokes dataset even when Q/U/V are zero, so patch the header peek
         # to exercise the loader's Stokes-I-only branch without hand-writing the
         # full skyh5 schema.
@@ -431,18 +431,19 @@ class TestBrightnessConversionDefault:
         )
         assert sky.healpix is not None
         assert not sky.healpix.has_polarization
-        assert sky.brightness_conversion == BrightnessConversion.PLANCK
+        assert sky.brightness_conversion == BrightnessConversion.RAYLEIGH_JEANS
 
     def test_polarized_forces_rayleigh_jeans(
         self, tmp_path: Path, precision: PrecisionConfig
     ) -> None:
         # Polarized (>=3 Stokes) HEALPix input must still be forced to
-        # rayleigh-jeans even though the default is now planck.
+        # rayleigh-jeans even when planck is requested explicitly.
         _write_healpix_skyh5(tmp_path / "a.skyh5", 100e6, include_pol=True)
         _write_healpix_skyh5(tmp_path / "b.skyh5", 200e6, include_pol=True)
         loader = loader_registry.loader("skyh5_multifile")
         sky = loader(
             filenames=[str(tmp_path / "a.skyh5"), str(tmp_path / "b.skyh5")],
+            brightness_conversion="planck",
             precision=precision,
         )
         assert sky.healpix is not None

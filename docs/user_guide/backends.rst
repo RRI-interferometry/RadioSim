@@ -263,8 +263,11 @@ of stages that run on the host regardless of the selected backend, and why:
   performance change.
 - **Horizon masking.** A per-time-step selection of the visible source or pixel
   set, feeding the compiled kernel its source axis.
-- **Planck brightness conversion** in the HEALPix solver. A masked scalar
-  transform of sky data, not a hot array operation.
+- **Planck brightness conversion** in the HEALPix solver, used only when a
+  sky model explicitly selects ``brightness_conversion: planck`` (the default
+  Rayleigh-Jeans conversion is a linear scalar factor). A nonlinear scalar
+  transform of sky data, not a hot array operation; any Stokes-I pixel with
+  ``T <= 0`` or a non-finite value is rejected up front.
 - **FITS beam interpolation.** ``pyuvdata``'s ``UVBeam.interp``, which is
   host-side by nature.
 - **HEALPix direction cosines.** Computed on the host from astropy output, then

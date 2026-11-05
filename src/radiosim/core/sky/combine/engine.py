@@ -366,7 +366,7 @@ def _combine_models(
         return create_empty(
             model_name="combined_empty",
             brightness_conversion=(
-                BrightnessConversion.PLANCK
+                BrightnessConversion.RAYLEIGH_JEANS
                 if brightness_conversion is None
                 else BrightnessConversion(brightness_conversion)
             ),

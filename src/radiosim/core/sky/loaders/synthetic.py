@@ -70,7 +70,7 @@ def load_test_sources(
     nside: int = 64,
     frequencies: Sequence[float] | np.ndarray | None = None,
     reference_frequency: float | None = None,
-    brightness_conversion: str = "planck",
+    brightness_conversion: str = "rayleigh-jeans",
     *,
     precision: PrecisionConfig,
     polarization_fraction: float = 0.0,
@@ -244,7 +244,7 @@ def load_poisson_confusion(
     frequencies: Sequence[float] | np.ndarray | None = None,
     seed: int | None = None,
     spectral_index_dist: tuple[float, float] = DEFAULT_CONFUSION_SPECTRAL_INDEX_DIST,
-    brightness_conversion: str = "planck",
+    brightness_conversion: str = "rayleigh-jeans",
     precision: PrecisionConfig,
     memmap_path: str | None = None,
 ) -> SkyModel:

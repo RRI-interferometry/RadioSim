@@ -573,19 +573,16 @@ def _stream_healpix_model(
         for fi in range(n_freq):
             flux_row = cube[fi]
             frequency = float(frequencies[fi])
-            if brightness is BrightnessConversion.PLANCK:
-                # The exact Planck conversion rejects S <= 0; empty pixels
-                # are exactly 0 Jy and stay exactly 0 K.
-                temp = np.zeros_like(flux_row)
-                positive = flux_row > 0.0
-                if np.any(positive):
-                    temp[positive] = flux_density_to_brightness_temp(
-                        flux_row[positive], frequency, pixarea, brightness
-                    )
-            else:
-                temp = flux_density_to_brightness_temp(
-                    flux_row, frequency, pixarea, brightness
-                )
+            # Empty pixels are exactly 0 Jy and stay exactly 0 K under either
+            # convention; the exact Planck inverse rejects any negative or
+            # non-finite flux instead of zeroing it.
+            temp = flux_density_to_brightness_temp(
+                flux_row,
+                frequency,
+                pixarea,
+                brightness,
+                zero_flux_is_empty=True,
+            )
             yield (temp,)
 
     healpix = build_healpix_from_stokes_cube(

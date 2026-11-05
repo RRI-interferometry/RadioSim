@@ -93,14 +93,18 @@ class TestBrightnessToFlux:
 
     def test_zero_temperature_raises(self):
         """T=0 with method='planck' raises ValueError."""
-        with pytest.raises(ValueError, match="temperature must be strictly positive"):
+        with pytest.raises(
+            ValueError, match="brightness_conversion=.planck. is undefined"
+        ):
             brightness_temp_to_flux_density(
                 np.array([0.0]), 100e6, 1.0, method="planck"
             )
 
     def test_negative_temperature_raises(self):
         """T<0 raises ValueError for Planck method."""
-        with pytest.raises(ValueError, match="temperature must be strictly positive"):
+        with pytest.raises(
+            ValueError, match="brightness_conversion=.planck. is undefined"
+        ):
             brightness_temp_to_flux_density(
                 np.array([-10.0]), 100e6, 1.0, method="planck"
             )
@@ -217,14 +221,18 @@ class TestFluxToTemp:
 
     def test_zero_flux_raises(self):
         """S=0 raises ValueError for Planck method."""
-        with pytest.raises(ValueError, match="flux density must be strictly positive"):
+        with pytest.raises(
+            ValueError, match="brightness_conversion=.planck. is undefined"
+        ):
             flux_density_to_brightness_temp(
                 np.array([0.0]), 100e6, 1.0, method="planck"
             )
 
     def test_negative_flux_raises(self):
         """S<0 raises ValueError for Planck method."""
-        with pytest.raises(ValueError, match="flux density must be strictly positive"):
+        with pytest.raises(
+            ValueError, match="brightness_conversion=.planck. is undefined"
+        ):
             flux_density_to_brightness_temp(
                 np.array([-5.0]), 100e6, 1.0, method="planck"
             )

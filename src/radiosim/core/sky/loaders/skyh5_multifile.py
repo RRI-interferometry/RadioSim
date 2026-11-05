@@ -255,7 +255,7 @@ def _maybe_cross_check_frequencies(
 def load_skyh5_multifile(
     file_glob: str | None = None,
     filenames: list[str] | None = None,
-    brightness_conversion: str = "planck",
+    brightness_conversion: str = "rayleigh-jeans",
     reference_frequency_hz: float | None = None,
     *,
     precision: PrecisionConfig,
@@ -281,7 +281,7 @@ def load_skyh5_multifile(
     filenames : list[str], optional
         Explicit list of file paths (mutually exclusive with
         ``file_glob``).
-    brightness_conversion : str, default ``"planck"``
+    brightness_conversion : str, default ``"rayleigh-jeans"``
         Brightness conversion for HEALPix data (matching the sibling
         loaders). Forced to ``"rayleigh-jeans"`` when polarization is
         present.

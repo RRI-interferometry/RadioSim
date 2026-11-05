@@ -136,7 +136,7 @@ def test_vizier_point_loader_calls_helper_with_conforming_signature(
     assert arguments["catalog_key"] == expected_catalog_key
     assert arguments["precision"] is precision
     assert arguments["max_rows"] == 5
-    assert arguments["brightness_conversion"] == "planck"
+    assert arguments["brightness_conversion"] == "rayleigh-jeans"
 
 
 def test_vizier_point_loader_forwards_every_pass_through_argument(monkeypatch):

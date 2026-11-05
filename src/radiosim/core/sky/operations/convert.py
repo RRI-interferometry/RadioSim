@@ -81,14 +81,15 @@ def _fit_pixel_spectral_indices(
 
     # Convert T_b -> flux density (Jy) at each frequency for valid pixels
     # flux_matrix shape: (n_freq, n_valid)
+    # Under Rayleigh-Jeans a non-positive temperature gives a non-positive
+    # flux, which the positive mask below excludes from the log-log fit. Under
+    # Planck the conversion rejects any T <= 0 or non-finite pixel outright.
     flux_matrix = np.zeros((n_freq, n_valid), dtype=np.float64)
     for fi, freq in enumerate(observation_frequencies):
         t_vals = healpix_maps[fi][valid_idx].astype(np.float64)
-        pos = t_vals > 0
-        if np.any(pos):
-            flux_matrix[fi, pos] = brightness_temp_to_flux_density(
-                t_vals[pos], float(freq), omega, method=brightness_conversion
-            )
+        flux_matrix[fi] = brightness_temp_to_flux_density(
+            t_vals, float(freq), omega, method=brightness_conversion
+        )
 
     # Build mask: pixel must have positive flux at >=2 frequencies to fit
     positive_mask = flux_matrix > 0  # (n_freq, n_valid)
@@ -170,8 +171,10 @@ def healpix_map_to_point_arrays(
 ) -> dict[str, np.ndarray]:
     """Convert a HEALPix brightness temperature map to columnar point-source arrays.
 
-    Only positive-temperature pixels are stored (no flux_limit filtering
-    here -- apply that in the caller).
+    Only pixels with positive flux density are stored (no flux_limit
+    filtering here -- apply that in the caller). Under an explicit
+    ``brightness_conversion="planck"`` any pixel with ``T <= 0`` or a
+    non-finite value raises ``ValueError`` instead of being dropped.
 
     When ``healpix_maps`` (full multi-frequency Stokes I cube) and
     ``observation_frequencies`` (with ≥2 entries) are provided, a per-pixel
@@ -182,15 +185,17 @@ def healpix_map_to_point_arrays(
 
        **Brightness-conversion asymmetry between I and Q/U/V.**  Stokes I
        is converted with the user-selected ``brightness_conversion`` method
-       (``"planck"`` is the natural choice for non-negative intensities at
-       all frequencies).  Stokes Q/U/V are converted with
+       (``"rayleigh-jeans"`` by default, the convention radio maps in kelvin
+       are written in; ``"planck"`` only for thermodynamic temperatures, and
+       then every Stokes-I pixel must be finite and strictly positive or a
+       ``ValueError`` is raised).  Stokes Q/U/V are converted with
        ``polarization_brightness_conversion`` which defaults to
        ``"rayleigh-jeans"`` because polarized brightness can legitimately
        be negative and the Planck inverse is undefined for non-positive
-       arguments.  At ``ν ≲ 100 MHz`` the Planck and Rayleigh-Jeans
-       conversions disagree at the 5–15% level; a polarized HEALPix→point
-       round-trip with the default polarization setting therefore inflates
-       fractional polarization by roughly that fraction.  Pass
+       arguments.  When Stokes I is explicitly Planck, the Planck and
+       Rayleigh-Jeans conversions can disagree at the 5–15% level at
+       ``ν ≲ 100 MHz`` for cold pixels; a polarized HEALPix→point round-trip
+       then shifts fractional polarization by roughly that fraction.  Pass
        ``polarization_brightness_conversion="planck"`` to use the same
        method for I and Q/U/V; this requires every Q/U/V pixel to be
        strictly positive and will ``ValueError`` otherwise.
@@ -261,15 +266,15 @@ def healpix_map_to_point_arrays(
     ref_freq_val = ref_freq_out if ref_freq_out is not None else frequency
     frame = _normalize_coordinate_frame(coordinate_frame)
 
-    flux_jy = np.zeros(npix, dtype=np.float64)
-    pos = temp_map > 0
-    if np.any(pos):
-        flux_jy[pos] = brightness_temp_to_flux_density(
-            temp_map[pos].astype(np.float64),
-            frequency,
-            omega,
-            method=brightness_conversion,
-        )
+    # Rayleigh-Jeans is linear; Planck rejects (never zeroes) any pixel with
+    # T <= 0 or a non-finite value. Only pixels with positive flux become
+    # point sources.
+    flux_jy = brightness_temp_to_flux_density(
+        np.asarray(temp_map, dtype=np.float64),
+        frequency,
+        omega,
+        method=brightness_conversion,
+    )
 
     valid_idx = np.where(flux_jy > 0)[0]
     if len(valid_idx) == 0:
@@ -700,16 +705,17 @@ def _compute_stokes_i_channel(
             backend=backend,
         )
 
-    temp_out = np.zeros(cfg.npix, dtype=cfg.output_dtype)
+    # Empty pixels hold exactly 0 Jy and become exactly 0 K. Rayleigh-Jeans is
+    # linear and sign-preserving; the Planck inverse rejects a negative or
+    # non-finite binned flux instead of zeroing it.
     flux_map_np = to_numpy(flux_map)
-    occupied = flux_map_np > 0
-    if np.any(occupied):
-        temp_out[occupied] = flux_density_to_brightness_temp(
-            flux_map_np[occupied],
-            float(freq),
-            cfg.omega_pixel,
-            method=cfg.brightness_conversion,
-        ).astype(cfg.output_dtype)
+    temp_out = flux_density_to_brightness_temp(
+        flux_map_np,
+        float(freq),
+        cfg.omega_pixel,
+        method=cfg.brightness_conversion,
+        zero_flux_is_empty=True,
+    ).astype(cfg.output_dtype)
     return temp_out, scale
 
 
@@ -903,14 +909,15 @@ def _point_sources_to_healpix_maps_impl(
     .. note::
 
        **Brightness-conversion asymmetry between I and Q/U/V.**  Stokes I
-       uses ``brightness_conversion`` (Planck-by-default for non-negative
-       intensities).  Stokes Q/U/V use
+       uses ``brightness_conversion`` (Rayleigh-Jeans by default; an
+       explicit ``"planck"`` maps an empty 0 Jy pixel to 0 K and rejects a
+       negative or non-finite binned flux).  Stokes Q/U/V use
        ``polarization_brightness_conversion`` which defaults to
        ``"rayleigh-jeans"`` because Q/U/V can be negative and the inverse
-       Planck law is undefined for non-positive arguments.  At
-       ``ν ≲ 100 MHz`` the two conventions differ by 5–15%; a polarized
-       point→HEALPix→point round-trip with the default polarization setting
-       therefore changes fractional polarization by roughly that amount.
+       Planck law is undefined for non-positive arguments.  When Stokes I is
+       explicitly Planck the two conventions can differ by 5–15% at
+       ``ν ≲ 100 MHz``; a polarized point→HEALPix→point round-trip then
+       changes fractional polarization by roughly that amount.
        Pass ``polarization_brightness_conversion="planck"`` to use the same
        conversion for I and Q/U/V; this requires every binned Q/U/V
        per-pixel sum to be strictly positive and will ``ValueError``

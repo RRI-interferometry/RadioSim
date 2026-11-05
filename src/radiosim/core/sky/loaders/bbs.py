@@ -745,7 +745,7 @@ def load_bbs(
     flux_limit: float = 0.0,
     region: SkyRegion | None = None,
     precision: PrecisionConfig,
-    brightness_conversion: str = "planck",
+    brightness_conversion: str = "rayleigh-jeans",
     provenance: SkyProvenance | None = None,
 ) -> SkyModel:
     """Load a sky model from BBS/DP3/WSClean format.
@@ -769,7 +769,7 @@ def load_bbs(
         Spatial filter.
     precision : PrecisionConfig
         Precision configuration.
-    brightness_conversion : str, default ``"planck"``
+    brightness_conversion : str, default ``"rayleigh-jeans"``
         Brightness conversion method: ``"planck"`` or ``"rayleigh-jeans"``.
     """
     try:

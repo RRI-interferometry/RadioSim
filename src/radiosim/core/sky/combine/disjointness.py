@@ -340,7 +340,7 @@ def resolve_brightness_conversion(
     values = {m.brightness_conversion for m in models}
     if requested is None:
         if not values:
-            return BrightnessConversion.PLANCK
+            return BrightnessConversion.RAYLEIGH_JEANS
         if len(values) == 1:
             return next(iter(values))
         raise ValueError(

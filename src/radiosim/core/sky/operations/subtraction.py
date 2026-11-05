@@ -20,6 +20,7 @@ from ..containers import SourceSubtractionStatus
 from ..containers.constants import (
     brightness_temp_to_flux_density,
     flux_density_to_brightness_temp,
+    require_planck_temperatures,
 )
 from ..support.healpix_geometry import gnomonic_rotate, pixel_solid_angle
 from ..support.healpy import lazy_healpy as hp
@@ -539,15 +540,13 @@ def _select_subtraction_candidates(
 
     idx = sky.healpix.resolve_frequency_index(frequency_hz)
     reference_map_k = np.asarray(sky.healpix.maps[idx], dtype=np.float64)
-    use_rj = sky.brightness_conversion.value == "rayleigh-jeans" or np.any(
-        reference_map_k <= 0.0
-    )
-    conv_method = "rayleigh-jeans" if use_rj else "planck"
+    # The model's own convention, never a silent per-map fallback: under an
+    # explicit Planck convention a map with any T <= 0 pixel raises here.
     flux_per_pixel_jy = brightness_temp_to_flux_density(
         reference_map_k,
         frequency=float(frequency_hz),
         solid_angle=pixel_area_sr,
-        method=conv_method,
+        method=sky.brightness_conversion.value,
     )
 
     if catalog is not None and catalog.point is not None and not catalog.point.is_empty:
@@ -734,23 +733,20 @@ def _fit_and_subtract_per_channel(
     n_fits_ok = 0
     n_fits_failed = 0
 
-    # Pre-convert the entire cube K → Jy so the joint fit sees one
-    # consistent flux array. Per-channel rj/planck choice is made once
-    # per channel based on whether that channel has any non-positive
-    # pixels (matches the original per-channel logic).
+    # Pre-convert the entire cube K → Jy with the model's own convention so
+    # the joint fit sees one consistent flux array and the subtraction is done
+    # in intensity. Under an explicit Planck convention any T <= 0 or
+    # non-finite input pixel raises here instead of switching convention.
+    method = sky.brightness_conversion.value
     flux_per_channel_jy = np.empty((n_freq, new_maps.shape[1]), dtype=np.float64)
-    rj_per_channel = np.zeros(n_freq, dtype=bool)
     for fi in range(n_freq):
-        rj_per_channel[fi] = sky.brightness_conversion.value == "rayleigh-jeans" or (
-            bool(np.any(new_maps[fi] <= 0.0))
-        )
-        method_ch = "rayleigh-jeans" if rj_per_channel[fi] else "planck"
         flux_per_channel_jy[fi] = brightness_temp_to_flux_density(
             new_maps[fi].copy(),
             frequency=float(cube_freqs[fi]),
             solid_angle=pixel_area_sr,
-            method=method_ch,
+            method=method,
         )
+    flux_before_jy = flux_per_channel_jy.copy()
 
     if parallel:
         # Parallel fit phase: every candidate reads the same buffer.
@@ -793,17 +789,53 @@ def _fit_and_subtract_per_channel(
         n_fits_ok += ok_delta
         n_fits_failed += failed_delta
 
-    # Convert each modified channel back to brightness temperature.
+    # Convert the subtracted pixels back to brightness temperature. Pixels no
+    # fit touched keep their input bytes exactly. Nothing is clipped: under
+    # Rayleigh-Jeans the inverse is linear and a negative result (a
+    # mean-subtracted map, or over-subtraction) is kept as a valid negative
+    # T_RJ. Under Planck a subtracted pixel outside the inpaint mask must
+    # still have a finite, strictly positive intensity, or this raises; a
+    # pixel inside the mask is re-estimated by inpainting afterwards, so its
+    # placeholder value here is irrelevant (the caller then validates the
+    # inpainted map).
+    mask_bool = np.zeros(new_maps.shape[1], dtype=bool)
+    if inpaint_mask:
+        mask_bool[np.fromiter(inpaint_mask, dtype=np.int64)] = True
     for fi in range(n_freq):
-        flux_positive = flux_per_channel_jy[fi].copy()
-        flux_positive[flux_positive <= 0] = np.finfo(np.float64).tiny
-        method_back = "rayleigh-jeans" if rj_per_channel[fi] else "planck"
-        new_maps[fi] = flux_density_to_brightness_temp(
-            flux_positive,
-            frequency=float(cube_freqs[fi]),
-            solid_angle=pixel_area_sr,
-            method=method_back,
-        )
+        changed = flux_per_channel_jy[fi] != flux_before_jy[fi]
+        if not np.any(changed):
+            continue
+        flux_changed = flux_per_channel_jy[fi][changed]
+        if method == "planck":
+            invalid = ~(np.isfinite(flux_changed) & (flux_changed > 0))
+            outside = invalid & ~mask_bool[changed]
+            n_outside = int(np.count_nonzero(outside))
+            if n_outside:
+                raise ValueError(
+                    "subtract_bright_sources: brightness_conversion='planck' "
+                    f"leaves {n_outside} subtracted pixel(s) outside the "
+                    "inpaint mask with a non-positive or non-finite intensity "
+                    f"at {float(cube_freqs[fi]) / 1e6:.6g} MHz; the inverse "
+                    "Planck law has no temperature for them and they are not "
+                    "clipped. Use brightness_conversion='rayleigh-jeans' for "
+                    "maps whose kelvin are Rayleigh-Jeans brightness "
+                    "temperatures, or enlarge inpaint_mask_sigma."
+                )
+            temp_changed = np.zeros_like(flux_changed)
+            temp_changed[~invalid] = flux_density_to_brightness_temp(
+                flux_changed[~invalid],
+                frequency=float(cube_freqs[fi]),
+                solid_angle=pixel_area_sr,
+                method=method,
+            )
+        else:
+            temp_changed = flux_density_to_brightness_temp(
+                flux_changed,
+                frequency=float(cube_freqs[fi]),
+                solid_angle=pixel_area_sr,
+                method=method,
+            )
+        new_maps[fi, changed] = temp_changed
 
     return new_maps, inpaint_mask, n_fits_ok, n_fits_failed
 
@@ -883,10 +915,23 @@ def subtract_bright_sources(
     Raises
     ------
     ValueError
-        If the input does not carry a dense HEALPix payload.
+        If the input does not carry a dense HEALPix payload; or, under an
+        explicit ``brightness_conversion="planck"``, if the input map has any
+        pixel with ``T <= 0`` or a non-finite value, a subtracted pixel
+        outside the inpaint mask is left without a positive intensity, or the
+        finished (inpainted) map has any pixel with ``T <= 0``.
 
     Notes
     -----
+    **Brightness convention.**  Detection, fitting and subtraction all run in
+    intensity (Jy per pixel), converted with the model's own
+    ``brightness_conversion``.  Under the default Rayleigh-Jeans convention
+    the conversion is linear and sign-preserving: negative pixels of a
+    mean-subtracted or interferometric map are valid ``T_RJ`` values and are
+    never clipped, and pixels no fit touched keep their input values exactly.
+    Under an explicit Planck convention the subtracted map is validated and
+    rejected loudly, never clipped, when it leaves the Planck domain.
+
     **Frequency dependence of the candidate set.**  Detection — and supplied-
     catalog filtering — is performed at ``frequency_hz`` only.  Once the
     candidate list is fixed at that single reference frequency, the
@@ -1000,6 +1045,14 @@ def subtract_bright_sources(
             mask_pixels=mask_pixels,
             max_iterations=inpaint_max_iterations,
             rtol=inpaint_rtol,
+        )
+
+    if sky.brightness_conversion.value == "planck":
+        # Subtraction ran in intensity; the finished thermodynamic map must
+        # still be inside the Planck domain everywhere (inpainting may ring).
+        require_planck_temperatures(
+            new_maps,
+            context="subtract_bright_sources (subtracted and inpainted map)",
         )
 
     new_healpix = sky.healpix.replace(

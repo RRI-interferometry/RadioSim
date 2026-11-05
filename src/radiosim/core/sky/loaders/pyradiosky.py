@@ -87,7 +87,7 @@ def load_pyradiosky_file(
     flux_limit: float = 0.0,
     reference_frequency_hz: float | None = None,
     spectral_loss_policy: Literal["warn", "error"] = "warn",
-    brightness_conversion: str = "planck",
+    brightness_conversion: str = "rayleigh-jeans",
     *,
     precision: PrecisionConfig,
     frequencies: Sequence[float] | np.ndarray | None = None,
@@ -121,7 +121,7 @@ def load_pyradiosky_file(
         Reference frequency for Stokes I extraction (Hz).
         If None, uses the first frequency channel in the file.
         Only used for point-source files.
-    brightness_conversion : str, default="planck"
+    brightness_conversion : str, default="rayleigh-jeans"
         Conversion method: "planck" or "rayleigh-jeans".
     frequencies : np.ndarray, optional
         Explicit ordered observation frequencies in Hz for HEALPix files.
