@@ -620,11 +620,12 @@ When the new literal *is* authored, three things widen:
 
 - **`E` is a generally full 2x2 matrix**, not a scalar on the diagonal. The
   file's complete complex `data_array` is converted by the frozen constant
-  `M = [[0, 1], [-1, 0]]` into the chain's own mixed-sign tangent pair
-  `(-e_theta, +e_az_uv)` — the pair `P` delivers — to give `J_native`, and the
-  beam runtime
-  composes `E = C^dagger J_native` from the antenna's own resolved receptor
-  matrix, so `C E == J_native` exactly. The chain order stays
+  `M = [[0, 1], [-1, 0]]` into the beam-frame mixed-sign tangent pair
+  `(-e_theta, +e_az_uv)` to give `J_native`, and the beam runtime composes
+  `E = C^dagger J_native R(psi(s))` from the antenna's own resolved receptor
+  matrix and the per-direction rotation from the celestial `(North, East)`
+  basis into that pair, so `C E == J_native R(psi(s))` exactly (see
+  "Full-efield beams rotate the sky basis into the beam frame" below). The chain order stays
   `H G B Rc Kd X D C E P T Z`; only what `E` contains changes. Both cross-hand
   correlation products become non-zero, in both output bases. See the beam
   guide's full-efield section and the Jones-matrix guide's chain-order
@@ -1611,3 +1612,51 @@ stored-native identity. `prepare_sky_model` still refuses, with a message
 naming the reason, HEALPix inputs in different coordinate frames, linearly
 polarized point sources binned into a Galactic framed map, and a
 `point_sources` result that would convert the framed map.
+
+## Full-efield beams rotate the sky basis into the beam frame
+
+A `normalization: uvbeam_peak_common_v1` beam used to compose
+`E = C^dagger J_native`, applying the file's beam-frame matrix directly to the
+celestial `(North, East)` coherency. The per-direction rotation between the two
+bases was assumed to come from `P`, but `P` is the identity for the `fixed` and
+unspecified mounts that every layout-file and known-telescope instrument
+resolves to, so linearly polarized sources were coupled into the wrong feeds
+away from the meridian (a `Q = 1` source ten degrees East of the zenith landed
+in `XX` instead of `YY`), and a `beams.pointing` offset left the beam's
+polarization basis behind when it rotated the pattern. `E` is now
+`C^dagger J_native R(psi(s))`, where `psi` is the position angle of the beam
+frame's own zenith seen from the direction: the parallactic angle without a
+pointing offset, and the angle to the tilted boresight with one.
+
+What changes:
+
+- **Polarized results with full-efield beams change.** Visibilities, result
+  fingerprints and `scientific_sha256` move for any run with nonzero `Q` or `U`
+  through a `uvbeam_peak_common_v1` beam. The response to an unpolarized or
+  purely circular (`Q = U = 0`) source is unchanged up to rounding (a real
+  rotation commutes with those parts of the coherency); a linearly polarized
+  source changes in every correlation, `XX + YY` included, because a
+  non-unitary efield Jones leaks `Q`/`U` into the parallel hands. Scalar
+  `peak` beams, analytic beams and squint are untouched.
+- **A full-efield beam requires a fixed or unspecified antenna mount.** An
+  antenna that resolves to `alt-az`, either Nasmyth hand, or `equatorial` and
+  is assigned a full-efield beam is rejected during setup with the new
+  `radiosim.core.beam.FullEfieldMountError` (a `BeamAssignmentError`). A
+  rotating mount needs `jones.P`, which would apply the field rotation a second
+  time; an equatorial mount contradicts the file's declared fixed mount. The
+  previous workaround — a pyuvdata dataset declaring alt-az mounts plus
+  `jones.P` — is no longer accepted; use an instrument whose antennas are
+  `fixed` or carry no mount metadata.
+- **`load_beam_system` takes `site_latitude_rad`.** It is keyword-only,
+  defaults to `None`, and is required (a `TypeError` otherwise) whenever any
+  antenna is assigned a full-efield definition. `Simulator` passes the resolved
+  instrument's latitude.
+- **The recorded factorization literal changed** from
+  `receptor_conjugated_native_efield_v1` to
+  `receptor_conjugated_celestial_native_efield_v2`, in `BeamFileProvenance`
+  and the handler scientific fingerprint.
+- **Characterization.** The full-efield workload's six transported production
+  pins are retained unchanged as an explicit zero-rotation ablation
+  (`psi(s) = 0`); the corrected production cube is pinned separately and has
+  so far been measured only on `osx-arm64-py311` and `osx-arm64-py312`. Its
+  other platform cells fail closed until measured.

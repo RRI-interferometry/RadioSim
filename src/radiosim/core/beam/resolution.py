@@ -6,6 +6,7 @@ from typing import Any, Literal, cast
 
 from radiosim.core.beam.errors import (
     DuplicateBeamAssignmentError,
+    FullEfieldMountError,
     IncompleteBeamAssignmentError,
     InvalidBeamGeometryError,
     UnknownBeamAntennaError,
@@ -366,6 +367,56 @@ def _require_representable_support_geometry(
                 )
 
 
+#: The full-efield normalization literal.  Repeated here rather than imported
+#: from the runtime, which resolution must not load.
+_FULL_EFIELD_NORMALIZATION = "uvbeam_peak_common_v1"
+
+
+def _require_fixed_mount_for_full_efield(
+    assignments: tuple[ResolvedBeamAssignment, ...],
+    instrument: ResolvedInstrument,
+) -> None:
+    """Reject a full-efield definition on an antenna that is not ground-fixed.
+
+    A ``uvbeam_peak_common_v1`` file must declare ``mount_type: fixed``, and the
+    composed ``E = C^dagger J_native R(psi(s))`` is exact for a ground-fixed
+    antenna: it already carries the whole frame change from the sky's
+    ``(North, East)`` tangent basis into the beam-frame tangent pair.  An
+    antenna whose resolved ``mount_type`` is a rotating mount (``alt-az`` or
+    either Nasmyth hand) must also enable ``P``, which would apply that field
+    rotation a second time; an ``equatorial`` antenna claims feeds that track
+    the sky, which a ground-fixed beam file contradicts.  Only ``fixed`` and an
+    unspecified mount (``None``, the ``fixed`` case) are therefore accepted.
+    """
+    mount_by_antenna = {
+        antenna.id: antenna.mount_type for antenna in instrument.antennas
+    }
+    for assignment in assignments:
+        definition = assignment.definition
+        if (
+            type(definition) is not ResolvedFITSBeamDefinition
+            or definition.normalization != _FULL_EFIELD_NORMALIZATION
+        ):
+            continue
+        mount = mount_by_antenna.get(assignment.antenna_id)
+        if mount is None or mount == "fixed":
+            continue
+        antenna_id = assignment.antenna_id
+        raise FullEfieldMountError(
+            "beams: canonical antenna "
+            f"number={antenna_id.number}, name={antenna_id.name!r} is assigned a "
+            f"'{_FULL_EFIELD_NORMALIZATION}' BeamFITS definition but its "
+            f"resolved mount_type is {mount!r}. A full-efield file declares "
+            "mount_type 'fixed' and its E term already applies the complete "
+            "per-direction rotation from the sky's (North, East) basis into the "
+            "beam frame; a rotating mount would apply that field rotation a "
+            "second time through the P term, and an equatorial mount "
+            "contradicts the file's fixed mount. Use an instrument whose "
+            "antennas are fixed or carry no mount metadata, or the scalar "
+            "'peak' normalization."
+        )
+
+
 def resolve_beam_assignments(
     config: ResolvedBeamsInput,
     instrument: ResolvedInstrument,
@@ -420,6 +471,7 @@ def resolve_beam_assignments(
             aperture_physics,
         )
 
+    _require_fixed_mount_for_full_efield(tuple(assignments), instrument)
     unique_definitions = _deduplicated_definitions(assignments)
     return _create_resolved_beam_state(
         mode=config.mode,

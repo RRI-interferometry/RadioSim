@@ -300,7 +300,7 @@ def _native_receptor_matrix(
     """Return ``C = M(basis) @ R(chi)`` at the resolved beam dtype.
 
     The same formulas serve the squint composition ``E = C^dagger D_b C`` and
-    the full-efield factorization ``E = C^dagger J_native``, and both require the composition to
+    the full-efield factorization ``E = C^dagger J_native R(psi)``, and both require the composition to
     stay at the resolved beam width, so this is written here rather than taken
     from :func:`radiosim.core.jones.receptor.receptor_matrix`, which is defined
     at ``complex128`` and would narrow an extended-width composition.  The
@@ -353,18 +353,19 @@ def _chain_conversion() -> NDArray[np.float64]:
     components -- vector axis ``0`` the azimuth component and ``1`` the
     zenith-angle component, per
     ``pyuvdata.analytic_beam.ShortDipoleBeam._efield_eval`` -- into the
-    **chain's own** sky tangent pair, the mixed-sign
-    ``(-e_theta, +e_az_uv)`` that the accepted ``P`` term delivers, giving
-    ``J_native[f, 0] = -E_theta`` and ``J_native[f, 1] = +E_az_uv``.
+    beam-frame sky tangent pair, the mixed-sign ``(-e_theta, +e_az_uv)``,
+    giving ``J_native[f, 0] = -E_theta`` and ``J_native[f, 1] = +E_az_uv``.
 
-    The target basis is fixed by ``P``, not chosen here: ``P = R(psi)`` applied
-    to ``(N_hat, E_hat)`` delivers that mixed-sign pair, because
+    That pair is the proper rotation ``R(psi)`` of the celestial
+    ``(N_hat, E_hat)`` pair the coherency is stated in, because
     ``e_theta = -(cos psi N_hat + sin psi E_hat)`` while
-    ``e_az_uv = -sin psi N_hat + cos psi E_hat`` is unnegated.  The mixed sign
-    is structurally necessary rather than accidental: ``N_hat x E_hat = -r_hat``
-    while ``e_theta x e_az_uv = +r_hat``, so the two frames carry opposite
-    handedness and a proper rotation cannot deliver a common-sign copy of one
-    from the other.
+    ``e_az_uv = -sin psi N_hat + cos psi E_hat`` is unnegated, with ``psi`` the
+    position angle of the beam-frame zenith; :meth:`BeamSystem.evaluate_jones`
+    applies that ``R(psi(s))`` per direction.  The mixed sign is structurally
+    necessary rather than accidental: ``N_hat x E_hat = -r_hat`` while
+    ``e_theta x e_az_uv = +r_hat``, so the two frames carry opposite handedness
+    and a proper rotation cannot deliver a common-sign copy of one from the
+    other.
 
     ``M`` is constant, orthogonal with ``M^T M = I_2``, **antisymmetric** with
     ``M^T = -M``, and proper with ``det M = +1``, so it preserves total field
@@ -388,6 +389,92 @@ def _zenith_spin_rotation(angle_rad: np.ndarray) -> np.ndarray:
     conversion it would reverse to ``R(-x)``, which is one more reason the sign
     of ``M`` is not a matter of taste.
     """
+    angle = np.asarray(angle_rad, dtype=np.float64)
+    matrix = np.empty(angle.shape + (2, 2), dtype=np.float64)
+    cosine = np.cos(angle)
+    sine = np.sin(angle)
+    matrix[..., 0, 0] = cosine
+    matrix[..., 0, 1] = sine
+    matrix[..., 1, 0] = -sine
+    matrix[..., 1, 1] = cosine
+    return matrix
+
+
+def _celestial_pole_in_beam_frame(
+    latitude_rad: float,
+    offset: ResolvedPointingOffset | None,
+) -> tuple[float, float, float]:
+    """Return the site's apparent celestial pole in one antenna's beam frame.
+
+    The pole is ``p = (0, cos lat, sin lat)`` in topocentric
+    ``(East, North, Up)`` -- the same pole the direction batch's inverse
+    horizontal transform and the ``P`` term's parallactic angle are defined
+    against, and the pole of the operational ``(North, East)`` basis the solvers
+    transport catalogue polarization into.  With a pointing offset it is mapped
+    by exactly the two steps :func:`_rotate_into_beam_frame` applies to every
+    direction (an azimuth shift about Up, then the tilt about the shifted East
+    axis), so a direction and the pole are expressed in one frame.
+    """
+    cos_latitude = math.cos(latitude_rad)
+    sin_latitude = math.sin(latitude_rad)
+    if offset is None:
+        return (0.0, cos_latitude, sin_latitude)
+    cos_shift = math.cos(offset.azimuth_offset_rad)
+    sin_shift = math.sin(offset.azimuth_offset_rad)
+    east = -cos_latitude * sin_shift
+    north = cos_latitude * cos_shift
+    up = sin_latitude
+    cos_tilt = math.cos(offset.elevation_offset_rad)
+    sin_tilt = math.sin(offset.elevation_offset_rad)
+    return (
+        east,
+        north * cos_tilt - up * sin_tilt,
+        north * sin_tilt + up * cos_tilt,
+    )
+
+
+def _celestial_to_beam_tangent_angle(
+    altitude_rad: np.ndarray,
+    azimuth_rad: np.ndarray,
+    pole: tuple[float, float, float],
+) -> np.ndarray:
+    """Return the position angle of the beam-frame zenith seen from each direction.
+
+    For a beam-frame direction ``s = (cos a sin A, cos a cos A, sin a)`` and the
+    celestial pole ``p = (p_E, p_N, p_U)`` in the same frame, the sky's unit
+    North tangent is ``N ~ p - (p.s) s`` and East is ``E = N x s``.  The
+    beam-frame pair the full-efield conversion delivers is
+    ``(t_0, t_1) = (-e_theta', +e_az_uv')``, where ``t_0`` points from ``s``
+    toward the beam-frame zenith ``b``.  Both pairs carry the same handedness
+    (``N x E = t_0 x t_1 = -s``), so ``t_c . (N, E)`` is the proper rotation
+    ``R(psi)`` with ``psi = atan2(b . E, b . N)``, which expands to::
+
+        psi = atan2(p_E cos A - p_N sin A,
+                    p_U cos a - sin a (p_E sin A + p_N cos A))
+
+    after the common positive factor ``cos a`` is cancelled.  Without a
+    pointing offset this is the parallactic angle (the position angle of the
+    zenith, North through East).  The cancelled form is what keeps the composed
+    response single valued through the beam-frame zenith: there ``psi`` tends
+    to ``A + pi - atan2(p_E, p_N)``, linear in ``A`` with unit slope, which
+    exactly cancels the de-spin law ``J(az_uv) = J(az_ref) R(az_uv - az_ref)``
+    with ``az_uv = pi/2 - A``.  The two arguments vanish together only at the
+    celestial pole itself, where Stokes ``Q`` and ``U`` are undefined.
+    """
+    pole_east, pole_north, pole_up = pole
+    altitude = np.asarray(altitude_rad, dtype=np.float64)
+    azimuth = np.asarray(azimuth_rad, dtype=np.float64)
+    sin_azimuth = np.sin(azimuth)
+    cos_azimuth = np.cos(azimuth)
+    return np.arctan2(
+        pole_east * cos_azimuth - pole_north * sin_azimuth,
+        pole_up * np.cos(altitude)
+        - np.sin(altitude) * (pole_east * sin_azimuth + pole_north * cos_azimuth),
+    )
+
+
+def _tangent_rotation(angle_rad: np.ndarray) -> np.ndarray:
+    """Return ``R(x) = [[cos x, sin x], [-sin x, cos x]]`` per angle, binary64."""
     angle = np.asarray(angle_rad, dtype=np.float64)
     matrix = np.empty(angle.shape + (2, 2), dtype=np.float64)
     cosine = np.cos(angle)
@@ -436,12 +523,20 @@ class _EfieldPlan:
     The receptor half is read from the resolved receptor set the ``C`` term
     itself comes from, so the ``C`` inside ``E`` and the chain's ``C`` cannot
     disagree.
+
+    ``celestial_pole_beam_frame`` is the apparent celestial pole of the site,
+    ``(0, cos lat, sin lat)`` in topocentric ``(East, North, Up)``, expressed in
+    this antenna's own beam frame -- the identity mapping without a pointing
+    offset, and ``R^T p`` with one -- so that the per-direction rotation from
+    the sky's ``(North, East)`` tangent basis into the beam-frame tangent pair
+    is a closed form in the beam-frame direction alone.
     """
 
     normalization: str
     accepted_subset_version: str
     receptor_basis: str
     feed_rotation_rad: float
+    celestial_pole_beam_frame: tuple[float, float, float]
 
 
 class _UVBeamLike(Protocol):
@@ -515,7 +610,7 @@ def _response_key(
     The response identity is widened exactly when squint is present, and the receptor half is part of it
     because ``E = C^dagger D_b C`` differs between two antennas that share a
     handler and a squint record but not a receptor.  It is widened the
-    same way for the full-efield subset, where ``E = C^dagger J_native``
+    same way for the full-efield subset, where ``E = C^dagger J_native R(psi)``
     differs between two antennas that share one handler and one file but not one
     receptor; the file's own content identity is already inside ``handler_id``,
     which embeds the handler scientific fingerprint, so it is not repeated. An
@@ -951,13 +1046,13 @@ class _UVBeamEfieldEvaluator:  # pyright: ignore[reportUnusedClass]
 
     The interpolated native ``az_za`` components are converted by the frozen
     constant real orthogonal ``M`` of :func:`_chain_conversion` into the
-    **chain's own** sky tangent pair -- the mixed-sign
-    ``(-e_theta, +e_az_uv)`` that the accepted ``P`` term delivers -- giving the
-    complete matrix ``J_native`` that maps the incident tangent field into the
-    file's native feed voltages.  The conversion carries no azimuth dependence:
-    the accepted ``az_uv = (pi/2 - az_radiosim) mod 2*pi`` mapping fixes *where*
-    the pattern is sampled and nothing else.  The receptor factorization
-    ``E = C^dagger J_native`` is the beam runtime's, applied in
+    beam-frame sky tangent pair -- the mixed-sign ``(-e_theta, +e_az_uv)`` --
+    giving the complete matrix ``J_native`` that maps the incident tangent field
+    into the file's native feed voltages.  The conversion carries no azimuth
+    dependence: the accepted ``az_uv = (pi/2 - az_radiosim) mod 2*pi`` mapping
+    fixes *where* the pattern is sampled and nothing else.  The sky-to-beam
+    frame change ``R(psi(s))`` and the receptor factorization
+    ``E = C^dagger J_native R(psi(s))`` are the beam runtime's, applied in
     :meth:`BeamSystem.evaluate_jones`, so this evaluator publishes
     ``J_native`` itself.
 
@@ -1437,11 +1532,18 @@ class BeamSystem:
         surface, behaviour, and results are unchanged.
 
         For an antenna assigned a full-efield definition the evaluator
-        publishes the complete ``J_native`` matrix and this method composes
-        ``E = C^dagger J_native``, so that ``C E = J_native``
-        holds exactly against the canonical chain's own ``C``.  A full-efield
-        antenna carries no squint, so both boresight keywords stay ``None`` for
-        it and the accepted two-sided rule is unchanged.
+        publishes the complete ``J_native`` matrix, which acts on the beam-frame
+        tangent pair ``(-e_theta', +e_az_uv')``, and this method composes
+        ``E = C^dagger J_native R(psi(s))``, so that
+        ``C E = J_native R(psi(s))`` holds exactly against the canonical chain's
+        own ``C``.  ``R(psi(s))`` carries the celestial ``(North, East)`` tangent
+        basis the coherency is stated in into that beam-frame pair at each
+        direction; ``psi`` is measured to the beam frame's own pole, so a
+        pointing offset rotates the beam's polarization basis rigidly with its
+        pattern.  The site latitude that fixes the celestial pole is bound at
+        load.  A full-efield antenna carries no squint, so both boresight
+        keywords stay ``None`` for it and the accepted two-sided rule is
+        unchanged.
         """
         antenna_id = _require_lookup_antenna_id(antenna_id)
         try:
@@ -1534,8 +1636,21 @@ class BeamSystem:
                 efield_plan.feed_rotation_rad,
                 np.dtype(host_result.dtype),
             )
+            # ``J_native`` acts on the beam-frame tangent pair at the very
+            # direction the evaluator sampled; the sky coherency is stated in
+            # the celestial ``(North, East)`` pair.  The frame change between
+            # them is ``R(psi(s))`` and belongs to this ground-fixed antenna,
+            # not to ``P``, which resolution keeps out of every full-efield
+            # antenna's chain.
+            sky_to_beam = _tangent_rotation(
+                _celestial_to_beam_tangent_angle(
+                    np.asarray(evaluated_altitude, dtype=np.float64),
+                    np.asarray(evaluated_azimuth, dtype=np.float64),
+                    efield_plan.celestial_pole_beam_frame,
+                )
+            ).astype(host_result.dtype)
             composed = np.array(
-                receptor.conj().T @ host_result,
+                receptor.conj().T @ host_result @ sky_to_beam,
                 dtype=host_result.dtype,
                 copy=True,
                 order="C",
@@ -1781,6 +1896,32 @@ def _efield_receptor_expectations(
     return expectations
 
 
+def _efield_site_latitude(
+    site_latitude_rad: float | None,
+    *,
+    required: bool,
+) -> float | None:
+    """Validate the site latitude a full-efield factorization needs.
+
+    Required exactly when some antenna is assigned a ``uvbeam_peak_common_v1``
+    definition, raising the same ``TypeError`` a missing ``receptors`` set
+    does; otherwise it is neither needed nor read.
+    """
+    if not required:
+        return None
+    if site_latitude_rad is None:
+        raise TypeError(
+            "load_beam_system requires the site latitude whenever any resolved "
+            "antenna is assigned a 'uvbeam_peak_common_v1' BeamFITS definition; "
+            "pass site_latitude_rad=<geodetic latitude in radians>."
+        )
+    if type(site_latitude_rad) is not float or not math.isfinite(site_latitude_rad):
+        raise TypeError("site_latitude_rad must be an exact finite Python float")
+    if abs(site_latitude_rad) > math.pi / 2.0:
+        raise ValueError("site_latitude_rad must lie in [-pi/2, pi/2]")
+    return site_latitude_rad
+
+
 def _load_beam_system(
     resolved_state: ResolvedBeamState,
     *,
@@ -1788,6 +1929,7 @@ def _load_beam_system(
     precision: PrecisionConfig,
     loader: _UVBeamLoaderProtocol,
     receptors: ResolvedReceptorSet | None = None,
+    site_latitude_rad: float | None = None,
 ) -> BeamSystem:
     """Private injectable implementation of the atomic BeamSystem factory."""
     if type(resolved_state) is not ResolvedBeamState:
@@ -1806,6 +1948,10 @@ def _load_beam_system(
     efield_expectations = _efield_receptor_expectations(
         resolved_state,
         receptors=receptors,
+    )
+    efield_latitude_rad = _efield_site_latitude(
+        site_latitude_rad,
+        required=bool(efield_expectations),
     )
 
     from radiosim.core.beam.analytic import (
@@ -1896,7 +2042,7 @@ def _load_beam_system(
         assignment_handler_ids.append((antenna_id, handler_state.handler_id))
         handler_id_by_antenna[antenna_id] = handler_state.handler_id
         # The full-efield response identity carries the receptor
-        # half, because ``E = C^dagger J_native`` differs between two antennas
+        # half, because ``E = C^dagger J_native R(psi)`` differs between two antennas
         # that share one handler and one file but not one receptor.
         expectation = efield_expectations.get(antenna_id)
         if expectation is not None:
@@ -1905,6 +2051,10 @@ def _load_beam_system(
                 accepted_subset_version=_FULL_EFIELD_SUBSET_VERSION,
                 receptor_basis=expectation.basis,
                 feed_rotation_rad=expectation.feed_rotation_rad,
+                celestial_pole_beam_frame=_celestial_pole_in_beam_frame(
+                    cast(float, efield_latitude_rad),
+                    assignment.pointing,
+                ),
             )
         # Pointing and surface errors are per-antenna and are applied around the
         # evaluator, never inside it, so they take no part in the preload
@@ -1995,18 +2145,26 @@ def load_beam_system(
     observation_frequencies_hz: tuple[float, ...],
     precision: PrecisionConfig,
     receptors: ResolvedReceptorSet | None = None,
+    site_latitude_rad: float | None = None,
 ) -> BeamSystem:
     """Atomically load one complete canonical per-antenna beam system.
 
     ``receptors`` is the already-resolved receptor set.
     It is required whenever any resolved antenna carries ``beams.squint`` or is
     assigned a ``uvbeam_peak_common_v1`` BeamFITS definition, because the
-    composed ``E = C^dagger D_b C`` and ``E = C^dagger J_native`` are built from
+    composed ``E = C^dagger D_b C`` and ``E = C^dagger J_native R(psi)`` are built from
     the antenna's own resolved receptor basis and static feed rotation -- the
     same authority the solver's ``C`` term comes from, so the two cannot
     disagree -- and because the full-efield file's own feed labels and angles
     are matched against every assigned antenna's receptor.  Receptor resolution
     is unchanged, and a run with neither neither needs nor reads it.
+
+    ``site_latitude_rad`` is the array's geodetic latitude, the one the direction
+    batch and the ``P`` term use.  It is required whenever any antenna is
+    assigned a ``uvbeam_peak_common_v1`` definition, because a full-efield
+    ``E`` maps the celestial ``(North, East)`` tangent basis, whose pole the
+    latitude fixes in the topocentric frame, and it is neither needed nor read
+    otherwise.
     """
     return _load_beam_system(
         resolved_state,
@@ -2014,6 +2172,7 @@ def load_beam_system(
         precision=precision,
         loader=_ProductionUVBeamLoader(),
         receptors=receptors,
+        site_latitude_rad=site_latitude_rad,
     )
 
 

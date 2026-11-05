@@ -20,7 +20,12 @@ orthogonal conversion per direction and one receptor factorization:
 
 .. math::
 
-    E=C^{\\dagger}J_{\\rm native},\\qquad C\\,E=J_{\\rm native}.
+    E=C^{\\dagger}J_{\\rm native}\\,R_{\\rm sky}(s),\\qquad
+    C\\,E=J_{\\rm native}\\,R_{\\rm sky}(s),
+
+where :math:`R_{\\rm sky}(s)` is the per-direction rotation from the celestial
+``(North, East)`` tangent basis into the beam-frame pair, built in the tests
+from vectors (:func:`sky_to_beam_rotation`).
 
 **Independent oracles.** Every expectation below is built in the test body from
 a published closed form, never by importing the production helper under test:
@@ -130,7 +135,7 @@ FULL_EFIELD_SUBSET_VERSION = "sci005-stage3-full-efield-v1"
 EFIELD_NORMALIZATION_CONVENTION = "uvbeam_peak_common_v1"
 BASIS_CONVERSION_CONVENTION = "uvbeam_theta_phi_chain_tangent_v1"
 ZENITH_LIMIT_CONVENTION = "north_east_tangent_limit_v1"
-FACTORIZATION_CONVENTION = "receptor_conjugated_native_efield_v1"
+FACTORIZATION_CONVENTION = "receptor_conjugated_celestial_native_efield_v2"
 
 #: The retained structural tolerances, both exactly ``1e-12``.
 BASIS_TOLERANCE = 1e-12
@@ -331,6 +336,51 @@ def receptor_matrix(basis: str, chi_rad: float) -> np.ndarray:
     else:  # pragma: no cover - the vocabulary has exactly two members
         raise AssertionError(f"unknown receptor basis {basis!r}")
     return leading @ rotation
+
+
+#: The shipped fixture instrument's geodetic latitude
+#: (``tests.fixtures.configs.valid_config_mapping``).
+FIXTURE_LATITUDE_RAD = math.radians(-30.72152)
+
+
+def sky_to_beam_rotation(
+    altitude_rad: Any,
+    azimuth_rad: Any,
+    latitude_rad: float = FIXTURE_LATITUDE_RAD,
+) -> np.ndarray:
+    """Return ``T[c, k] = t_c . u_k`` per direction, shape ``(..., 2, 2)``.
+
+    Built from vectors in ``(East, North, Up)``, never from an angle formula:
+    ``u = (N, E)`` is the celestial pair at ``s`` -- ``N`` the normalized
+    projection of the site pole ``(0, cos lat, sin lat)`` onto the tangent
+    plane, ``E = N x s`` -- and ``t = (-e_theta, +e_az_uv)`` is the
+    beam-frame pair the frozen conversion delivers, with
+    ``e_theta = (sin a sin A, sin a cos A, -cos a)`` and
+    ``e_az_uv = (-cos A, sin A, 0)``. A field ``e_N N + e_E E`` then has
+    tangent components ``T @ (e_N, e_E)``, so ``E = C^dagger J_native T``.
+    """
+    altitude = np.asarray(altitude_rad, dtype=np.float64)
+    azimuth = np.asarray(azimuth_rad, dtype=np.float64)
+    shape = np.broadcast_shapes(altitude.shape, azimuth.shape)
+    altitude = np.broadcast_to(altitude, shape).reshape(-1)
+    azimuth = np.broadcast_to(azimuth, shape).reshape(-1)
+    pole = np.array([0.0, math.cos(latitude_rad), math.sin(latitude_rad)])
+    rotation = np.empty((altitude.size, 2, 2), dtype=np.float64)
+    for index, (alt, az) in enumerate(zip(altitude, azimuth, strict=True)):
+        direction = np.array(
+            [math.cos(alt) * math.sin(az), math.cos(alt) * math.cos(az), math.sin(alt)]
+        )
+        north = pole - (pole @ direction) * direction
+        north /= np.linalg.norm(north)
+        east = np.cross(north, direction)
+        theta_hat = np.array(
+            [math.sin(alt) * math.sin(az), math.sin(alt) * math.cos(az), -math.cos(alt)]
+        )
+        az_uv_hat = np.array([-math.cos(az), math.sin(az), 0.0])
+        for row, tangent in enumerate((-theta_hat, az_uv_hat)):
+            rotation[index, row, 0] = tangent @ north
+            rotation[index, row, 1] = tangent @ east
+    return rotation.reshape(shape + (2, 2))
 
 
 def ludwig3_tangent_pair(
@@ -550,6 +600,7 @@ def load_efield_system(
     receptors: dict[str, Any] | None = None,
     beam_precision: str | None = None,
     pass_receptors: bool = True,
+    pass_latitude: bool = True,
 ) -> tuple[Any, Any, Any]:
     """Return ``(system, receptor_set, resolved_beam_state)`` for one document.
 
@@ -595,6 +646,9 @@ def load_efield_system(
         precision=runtime.execution.precision,
         loader=loader,
         receptors=receptor_set if pass_receptors else None,
+        site_latitude_rad=(
+            math.radians(instrument.location.latitude_deg) if pass_latitude else None
+        ),
     )
     return system, receptor_set, state
 
@@ -1296,12 +1350,13 @@ def test_the_loaded_full_efield_response_is_a_generally_full_two_by_two(
 def test_the_composed_e_equals_the_independent_receptor_conjugated_oracle(
     tmp_path: Path,
 ) -> None:
-    """``E = C^dagger J_native`` and ``C E = J_native``.
+    """``E = C^dagger J_native T`` and ``C E = J_native T``.
 
     ``J_native`` here is the independent Ludwig-3 projection of the crossed
-    dipole pair and ``C`` is rebuilt from the formulas, so both factors
-    of the production composition are checked at once: the factorization
-    residual and the chain-order residual are exactly these two measurements.
+    dipole pair, ``T`` the vector-built celestial-to-beam-frame rotation, and
+    ``C`` is rebuilt from the formulas, so every factor of the production
+    composition is checked at once: the factorization residual and the
+    chain-order residual are exactly these two measurements.
     """
     written = write_efield_beamfits(tmp_path)
     system, receptor_set, _state = load_efield_system(
@@ -1313,6 +1368,7 @@ def test_the_composed_e_equals_the_independent_receptor_conjugated_oracle(
     response = evaluate(system)
     receptor = receptor_set.receptor_by_antenna[ANT0]
     composed_receptor = receptor_matrix(receptor.basis, receptor.feed_rotation_rad)
+    frame = sky_to_beam_rotation(PROBE_ALTITUDE_RAD, PROBE_AZIMUTH_RAD)
 
     for index in range(PROBE_ALTITUDE_RAD.size):
         zenith_angle = float(np.pi / 2.0 - PROBE_ALTITUDE_RAD[index])
@@ -1321,12 +1377,17 @@ def test_the_composed_e_equals_the_independent_receptor_conjugated_oracle(
             crossed_dipole_expected_jones(azimuth_uv, zenith_angle),
             float(radiosim_azimuth_rad(azimuth_uv)),
         )
-        expected = composed_receptor.conj().T @ native
+        expected = composed_receptor.conj().T @ native @ frame[index]
         bound = combined_bound(expected, response[index])
         assert float(np.max(np.abs(response[index] - expected))) <= bound
-        # ``C E = J_native`` is the same statement read the other way.
+        # ``C E = J_native T`` is the same statement read the other way.
         assert (
-            float(np.max(np.abs(composed_receptor @ response[index] - native))) <= bound
+            float(
+                np.max(
+                    np.abs(composed_receptor @ response[index] - native @ frame[index])
+                )
+            )
+            <= bound
         )
 
 
@@ -1361,13 +1422,14 @@ def test_the_factorization_holds_for_a_rotated_linear_and_a_circular_receptor(
         assert receptor.basis == basis
         composed_receptor = receptor_matrix(basis, receptor.feed_rotation_rad)
         assert np.all(np.isfinite(response))
+        frame = sky_to_beam_rotation(PROBE_ALTITUDE_RAD, PROBE_AZIMUTH_RAD)
 
         for probe in range(PROBE_ALTITUDE_RAD.size):
             zenith_angle = float(np.pi / 2.0 - PROBE_ALTITUDE_RAD[probe])
             azimuth_uv = float((np.pi / 2.0 - PROBE_AZIMUTH_RAD[probe]) % (2.0 * np.pi))
-            # ``E = C^dagger J_native`` makes ``C E`` the file's own native
-            # matrix, which is the physical model itself and is therefore the
-            # same for every receptor built on the one file.
+            # ``E = C^dagger J_native T`` makes ``C E`` the file's own native
+            # matrix in the sky's basis, which is the physical model itself and
+            # is therefore the same for every receptor built on the one file.
             native = chain_from_ludwig3(
                 np.asarray(
                     quadrupolar_native_jones(
@@ -1378,6 +1440,7 @@ def test_the_factorization_holds_for_a_rotated_linear_and_a_circular_receptor(
                 ),
                 float(radiosim_azimuth_rad(azimuth_uv)),
             )
+            native = native @ frame[probe]
             expected = composed_receptor.conj().T @ native
             bound = combined_bound(expected, response[probe])
             assert float(np.max(np.abs(response[probe] - expected))) <= bound
@@ -1389,11 +1452,14 @@ def test_the_factorization_holds_for_a_rotated_linear_and_a_circular_receptor(
 
 def test_the_zenith_limit_is_the_phi_zero_north_east_member(tmp_path: Path) -> None:
     """RadioSim then uses the ``phi = 0`` member as the zenith
-    value, whose tangent pair is exactly ``(North, East)``.
+    value, whose tangent pair is exactly ``-(North, East)``.
 
-    The crossed-dipole file's converted zenith matrix is the exchange matrix,
-    so the composed ``E`` at the zenith for an unrotated linear receptor --
-    whose ``C`` is that same exchange matrix -- is exactly the identity.
+    At the zenith the sky-to-beam rotation is ``R(A + pi)``, which turns that
+    member's pair into the sky's own ``(North, East)``; the crossed dipoles then
+    deliver ``X = e_E`` and ``Y = e_N``, the exchange matrix, so the composed
+    ``E`` for an unrotated linear receptor -- whose ``C`` is that same exchange
+    matrix -- is exactly the identity, from every azimuth the zenith can be
+    labelled with.
     """
     written = write_efield_beamfits(tmp_path)
     system, _receptors, _state = load_efield_system(
@@ -1402,13 +1468,15 @@ def test_the_zenith_limit_is_the_phi_zero_north_east_member(tmp_path: Path) -> N
         receptors=receptors_block(),
     )
 
+    azimuths = np.array([0.0, 0.9, 2.4, 4.1], dtype=np.float64)
     zenith = evaluate(
         system,
-        altitude_rad=np.full(1, np.pi / 2.0),
-        azimuth_rad=np.zeros(1, dtype=np.float64),
+        altitude_rad=np.full(azimuths.size, np.pi / 2.0),
+        azimuth_rad=azimuths,
     )
     bound = combined_bound(zenith)
-    assert float(np.max(np.abs(zenith[0] + np.eye(2)))) <= bound
+    for index in range(azimuths.size):
+        assert float(np.max(np.abs(zenith[index] - np.eye(2)))) <= bound
 
 
 def test_the_full_efield_subset_requires_the_resolved_receptor_set(
@@ -1426,6 +1494,36 @@ def test_the_full_efield_subset_requires_the_resolved_receptor_set(
             receptors=receptors_block(),
             pass_receptors=False,
         )
+
+
+def test_the_full_efield_subset_requires_the_site_latitude(tmp_path: Path) -> None:
+    """The celestial pole that fixes ``R(psi(s))`` is the site's, so
+    ``load_beam_system`` requires ``site_latitude_rad`` for a full-efield
+    assignment and raises ``TypeError`` when it is absent."""
+    written = write_efield_beamfits(tmp_path)
+    with pytest.raises(TypeError, match="site_latitude_rad"):
+        load_efield_system(
+            tmp_path,
+            path=written.path,
+            receptors=receptors_block(),
+            pass_latitude=False,
+        )
+
+
+def test_a_peak_document_neither_needs_nor_reads_the_site_latitude(
+    tmp_path: Path,
+) -> None:
+    """The scalar subset loads with no latitude at all."""
+    written = write_scalar_efield_beamfits(tmp_path)
+    system, _receptors, _state = load_efield_system(
+        tmp_path,
+        path=written.path,
+        normalization="peak",
+        receptors=receptors_block(),
+        pass_latitude=False,
+    )
+    response = evaluate(system)
+    assert np.all(response[:, 0, 1] == 0.0)
 
 
 def test_the_efield_response_key_differs_from_the_bare_handler_id(
@@ -1897,7 +1995,12 @@ def test_the_production_conversion_is_the_frozen_chain_matrix(
         azimuth_rad=np.array([phi], dtype=np.float64),
     )
     receptor = receptor_set.receptor_by_antenna[ANT0]
-    native = receptor_matrix(receptor.basis, receptor.feed_rotation_rad) @ response[0]
+    frame = sky_to_beam_rotation(np.pi / 2.0 - zenith_angle, phi)
+    native = (
+        receptor_matrix(receptor.basis, receptor.feed_rotation_rad)
+        @ response[0]
+        @ frame.T
+    )
 
     data = quadrupolar_components_at(azimuth_uv, zenith_angle)
     expected = convert_native_jones(data)
@@ -2350,7 +2453,13 @@ def test_the_production_zenith_row_satisfies_the_de_spin_predicate(
     )
     receptor = receptor_set.receptor_by_antenna[ANT0]
     composed_receptor = receptor_matrix(receptor.basis, receptor.feed_rotation_rad)
-    native = composed_receptor @ response
+    frame = sky_to_beam_rotation(
+        np.full(radiosim_azimuth.size, np.pi / 2.0), radiosim_azimuth
+    )
+    # ``C E = J_native T`` and ``T`` is orthogonal, so ``J_native = C E T^T``.
+    native = composed_receptor @ response @ np.swapaxes(frame, -1, -2)
+    # The composed response itself is single valued at the zenith.
+    assert float(np.max(np.abs(response - response[0]))) <= combined_bound(response)
 
     de_spun = np.stack(
         [

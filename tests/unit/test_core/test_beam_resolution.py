@@ -204,6 +204,9 @@ def test_complete_public_error_hierarchy_and_exports_are_exact():
         # diameters exist only after instrument resolution, so it is a typed
         # assignment error carrying no ``ConfigIssue`` code.
         "InvalidBeamGeometryError": errors.BeamAssignmentError,
+        # A full-efield definition on an antenna whose resolved mount is not
+        # fixed is likewise owned by resolution, which alone sees the mount.
+        "FullEfieldMountError": errors.BeamAssignmentError,
         "BeamLoadError": errors.BeamError,
         "BeamDependencyError": errors.BeamLoadError,
         "BeamFileReadError": errors.BeamLoadError,
@@ -235,6 +238,7 @@ def test_complete_public_error_hierarchy_and_exports_are_exact():
     # likewise stay at the beam boundary only.
     beam_only = {
         "InvalidBeamGeometryError",
+        "FullEfieldMountError",
         "SquintFrequencyDomainError",
         "SquintReceptorBasisError",
     }

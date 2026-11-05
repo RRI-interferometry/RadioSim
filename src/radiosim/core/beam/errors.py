@@ -35,6 +35,19 @@ class InvalidBeamGeometryError(BeamAssignmentError):
     """
 
 
+class FullEfieldMountError(BeamAssignmentError):
+    """A full-efield beam is assigned to an antenna whose mount is not fixed.
+
+    A ``uvbeam_peak_common_v1`` file declares ``mount_type: fixed`` and its
+    composed ``E`` already carries the whole sky-to-beam-frame rotation of a
+    ground-fixed antenna. An instrument antenna resolved as ``alt-az``, a
+    Nasmyth variant, or ``equatorial`` contradicts that declaration, and for
+    the rotating mounts the required ``P`` term would apply the field rotation
+    a second time. The rejection needs the resolved instrument, so it belongs
+    to beam-assignment resolution and carries no ``ConfigIssue`` code.
+    """
+
+
 class BeamLoadError(BeamError):
     """Base class for beam dependency, file, and load-validation failures."""
 
@@ -131,6 +144,7 @@ __all__ = [
     "IncompleteBeamAssignmentError",
     "InconsistentBeamAssignmentError",
     "InvalidBeamGeometryError",
+    "FullEfieldMountError",
     "BeamLoadError",
     "BeamDependencyError",
     "BeamFileReadError",

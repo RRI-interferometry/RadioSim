@@ -722,6 +722,13 @@ The mount types and ``jones.P`` are a partition, not two independent switches:
   error, not a default.
 * ``jones.P`` on an array where **no** antenna's feeds rotate is rejected as an
   identity, like every other term that cannot change the visibilities.
+* An antenna assigned a full-efield BeamFITS beam
+  (``normalization: uvbeam_peak_common_v1``) must be ``fixed`` or carry no
+  mount: its ``E`` already applies the complete per-direction rotation from the
+  celestial ``(North, East)`` basis into the ground-fixed beam frame
+  (:ref:`stage3-full-efield`), so a rotating mount, whose required ``P`` would
+  rotate a second time, and an ``equatorial`` one are rejected during setup
+  with ``FullEfieldMountError``.
 
 What ``P`` does and does not change
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

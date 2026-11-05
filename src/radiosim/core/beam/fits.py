@@ -66,9 +66,12 @@ _STAT_FIELDS = ("st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns")
 #: components into the chain's own mixed-sign spherical tangent pair, whose
 #: frozen definition is the constant ``M`` of :func:`_chain_conversion`; the
 #: zenith literal names the de-spin predicate together with the
-#: ``az_radiosim = 0`` selection whose limit is ``-(N_hat, E_hat)``.
+#: ``az_radiosim = 0`` selection whose limit is ``-(N_hat, E_hat)``.  The
+#: factorization literal names ``E = C^dagger J_native R(psi(s))``: the receptor
+#: conjugate, the file's native matrix, and the per-direction rotation from the
+#: celestial ``(North, East)`` tangent basis into the beam-frame tangent pair.
 _BASIS_VECTOR_CONVENTION = "uvbeam_theta_phi_chain_tangent_v1"
-_FACTORIZATION_CONVENTION = "receptor_conjugated_native_efield_v1"
+_FACTORIZATION_CONVENTION = "receptor_conjugated_celestial_native_efield_v2"
 _ZENITH_LIMIT_CONVENTION = "north_east_tangent_limit_v1"
 
 #: The frozen wrap-continuity margin factor: the seam
@@ -1232,8 +1235,8 @@ def _validate_efield_beam(
         raise UnsupportedBeamFeedError(
             f"BeamFITS {path}: mount_type={mount_type!r} is unsupported; exact "
             f"{_ACCEPTED_MOUNT_TYPE!r} declares that the stored az_za pattern is "
-            "intrinsic to the antenna beam frame, and RadioSim's instrument plus "
-            "the P term remain the sole owners of field rotation."
+            "intrinsic to a ground-fixed antenna beam frame, which is the frame "
+            "the composed E rotates the sky's (North, East) basis into."
         )
 
     # 9. Grid.

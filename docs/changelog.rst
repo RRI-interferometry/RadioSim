@@ -159,6 +159,36 @@ Changed
 Fixed
 ^^^^^
 
+- Full-efield BeamFITS beams (``normalization: uvbeam_peak_common_v1``) applied
+  the file's beam-frame matrix ``J_native`` directly to the celestial
+  ``(North, East)`` coherency: ``E = C^dagger J_native`` relied on ``P`` for
+  the per-direction rotation between the two bases, but ``P`` is the identity
+  on the ``fixed`` and unspecified mounts every layout-file and known-telescope
+  instrument resolves to. Off the meridian linear polarization went to the
+  wrong feeds (a ``Q = 1`` source ten degrees East of the zenith gave
+  ``XX = 0.97, YY = 0.00`` against a true ``0.01, 0.99``), and with
+  ``beams.pointing`` the beam's
+  polarization basis did not rotate with its pattern. ``E`` is now
+  ``C^dagger J_native R(psi(s))``, with ``psi`` the position angle of the beam
+  frame's own zenith (the parallactic angle without a pointing offset), which
+  is single valued through the zenith and matches the first-principles dipole
+  projection ``v_f = d_f . E`` to ``1e-9`` through the public path. The
+  response to an unpolarized or purely circular (``Q = U = 0``) source is
+  unchanged; any source with linear polarization changes in every
+  correlation, ``XX + YY`` included, because a non-unitary efield Jones leaks
+  ``Q``/``U`` into the parallel hands. Scalar, analytic and squint beams are
+  untouched.
+
+  **Breaking:** polarized full-efield visibilities and fingerprints change; a
+  full-efield beam on an antenna whose resolved mount is ``alt-az``, Nasmyth or
+  ``equatorial`` is rejected during setup with the new
+  ``FullEfieldMountError`` (``P`` would rotate a second time, or the mount
+  contradicts the file's fixed one); ``load_beam_system`` gains the
+  keyword ``site_latitude_rad``, required for full-efield assignments; and the
+  recorded ``factorization_convention`` is now
+  ``receptor_conjugated_celestial_native_efield_v2``. See
+  :doc:`migration_guide`.
+
 - ``subtract_bright_sources`` clipped every non-positive pixel of the
   subtracted cube to ``float64`` tiny, even under Rayleigh-Jeans, where a
   negative ``T_RJ`` (a mean-subtracted or interferometric map) is a valid

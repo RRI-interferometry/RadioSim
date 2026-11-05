@@ -25,6 +25,7 @@ builds a simulator with :meth:`Simulator.from_parameters` and runs offline.
 from __future__ import annotations
 
 import logging
+import math
 import threading
 import time
 from collections.abc import Mapping, Sequence
@@ -574,6 +575,7 @@ class Simulator:
                 ),
                 precision=self._precision,
                 receptors=self._receptor_set,
+                site_latitude_rad=math.radians(self.instrument.location.latitude_deg),
             )
             self._beam_system = loaded
 

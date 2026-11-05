@@ -79,13 +79,19 @@ for itself:
 * ``normalization: uvbeam_peak_common_v1``
   (:ref:`stage3-full-efield`), accepted only on a ``kind: fits`` source: the
   file's complete complex ``data_array`` is converted by the frozen constant
-  :math:`M = [[0, 1], [-1, 0]]` into the chain's own mixed-sign tangent pair
-  :math:`(-\hat{\mathbf e}_\theta, +\hat{\mathbf e}_{\mathrm{az_{uv}}})` —
-  the pair ``P`` itself delivers — giving the full matrix
-  :math:`J_{\rm native}` that maps the incident tangent field to the file's
-  native feed voltages, and the runtime composes
-  :math:`E = C^\dagger J_{\rm native}` so that :math:`C\,E = J_{\rm native}`
-  holds exactly against the chain's own ``C``.
+  :math:`M = [[0, 1], [-1, 0]]` into the beam-frame mixed-sign tangent pair
+  :math:`(-\hat{\mathbf e}_\theta, +\hat{\mathbf e}_{\mathrm{az_{uv}}})`,
+  giving the full matrix :math:`J_{\rm native}` that maps that pair's field
+  components to the file's native feed voltages; the per-direction rotation
+  :math:`R(\psi(s))` carries the celestial :math:`(\hat{\mathbf N},
+  \hat{\mathbf E})` pair the coherency is stated in into the beam-frame pair
+  (``psi`` is the position angle of the beam frame's own zenith, the
+  parallactic angle without a pointing offset), and the runtime composes
+  :math:`E = C^\dagger J_{\rm native} R(\psi(s))` so that
+  :math:`C\,E = J_{\rm native} R(\psi(s))` holds exactly against the chain's
+  own ``C``. That rotation belongs to ``E``: a full-efield antenna must
+  resolve to a ``fixed`` or unspecified mount, for which ``P`` is the identity,
+  and is rejected on any other mount rather than rotated twice.
 
 An antenna with neither keeps today's byte-identical scalar response.
 

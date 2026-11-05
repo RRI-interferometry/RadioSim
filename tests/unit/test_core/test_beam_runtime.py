@@ -1085,6 +1085,7 @@ def test_public_factory_and_evaluation_signatures_hide_loader_seam() -> None:
         "observation_frequencies_hz",
         "precision",
         "receptors",
+        "site_latitude_rad",
     )
     assert factory.parameters["observation_frequencies_hz"].kind is (
         inspect.Parameter.KEYWORD_ONLY
@@ -1096,6 +1097,12 @@ def test_public_factory_and_evaluation_signatures_hide_loader_seam() -> None:
     # unchanged.
     assert factory.parameters["receptors"].kind is inspect.Parameter.KEYWORD_ONLY
     assert factory.parameters["receptors"].default is None
+    # The site latitude is required only when a resolved antenna is assigned a
+    # full-efield definition, so it is keyword-only and defaults to None too.
+    assert factory.parameters["site_latitude_rad"].kind is (
+        inspect.Parameter.KEYWORD_ONLY
+    )
+    assert factory.parameters["site_latitude_rad"].default is None
     operation = inspect.signature(BeamSystem.evaluate_jones)
     assert tuple(operation.parameters) == (
         "self",

@@ -14,7 +14,11 @@ environments *and* between the three locked pixi platforms. Each digest is
 reproducible to the bit *within* one ``(platform, python)`` environment and is
 not reproducible across either axis. Corrected polarized production pins cover
 the same six environment cells, including translated Nehalem runtime classes
-on the x86 platforms. Unobserved classes still fail closed. ``_ENVIRONMENT_KEY``
+on the x86 platforms. The corrected full-efield sky-frame production pin has
+only been measured on osx-arm64 in both Python environments; its other
+platform cells remain uncharacterized and fail closed, while that workload's
+six pre-rotation cells survive as an explicit zero-rotation ablation.
+Unobserved classes still fail closed. ``_ENVIRONMENT_KEY``
 names both axes -- ``linux-64-py311``, ``osx-64-py312``, ``osx-arm64-py311`` and so on.
 Neither axis is nondeterminism, and neither is the solver.
 
@@ -2532,28 +2536,6 @@ _POLARIZED_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "1a90f88aa0455eeba0c9593a7abfd1a3b5e7cc1f18e912dbcac14e606e005131",
         ),
     },
-    "point_full_efield_quadrupolar": {
-        "linux-64-py311": (
-            "07fe9d176b59d3669488d27d24024bdfefb6acd413b73be7eda45f0172cd3bc4",
-            "21d05e20cd6456eacdc90d642830d15beff161b2fd8f7ee4d2a30645204c2c4a",
-        ),
-        "linux-64-py312": (
-            "4c81aa64f18c794b372fdbe9c472e8a2d64c0f6f24718780a9596bdd9075b6f2",
-            "152ab1f955568f900992aa47495008df0bdb516bb3718036d3f29d446187c980",
-        ),
-        "osx-64-py311": (
-            "80e9c6943f9dbc9a891bfad1076c716961b9e611915487b7d2e3dc039efd6cd6",
-        ),
-        "osx-64-py312": (
-            "a771b779c69a4e94cb35cda66eb1e311d69f42c0fa5f0b801b05ac37119a49db",
-        ),
-        "osx-arm64-py311": (
-            "184bf75e24ce1cb5e20533afb9361d6dfc2b30d3e8d345c4821c63f9b1fc9527",
-        ),
-        "osx-arm64-py312": (
-            "53cde2adae2858077e915bc1fa11212c29cdb2ac208b0a9c6d546bd4e50fb273",
-        ),
-    },
     "point_gaussian_morphology": {
         "linux-64-py311": (
             "04aef7d9591bec6ccec5274c538d1cbc94d835e819b7e2c40bf6004ed2b0fce9",
@@ -2617,6 +2599,105 @@ _POLARIZED_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
         ),
     },
 }
+
+
+# The full-efield workload's six transported production cells above were
+# measured before the full-efield ``E`` carried the per-direction rotation from
+# the celestial ``(North, East)`` basis into the beam-frame tangent pair.  They
+# are retained, unchanged, as an explicit zero-rotation ablation of that
+# composition -- catalogue transport on, ``psi(s) = 0`` -- so every platform
+# cell keeps protecting the rest of the full-efield kernel.  They are not pins
+# of the corrected forward model.
+_EFIELD_ZERO_SKY_FRAME_DIGESTS: dict[str, tuple[str, ...]] = {
+    "linux-64-py311": (
+        "07fe9d176b59d3669488d27d24024bdfefb6acd413b73be7eda45f0172cd3bc4",
+        "21d05e20cd6456eacdc90d642830d15beff161b2fd8f7ee4d2a30645204c2c4a",
+    ),
+    "linux-64-py312": (
+        "4c81aa64f18c794b372fdbe9c472e8a2d64c0f6f24718780a9596bdd9075b6f2",
+        "152ab1f955568f900992aa47495008df0bdb516bb3718036d3f29d446187c980",
+    ),
+    "osx-64-py311": (
+        "80e9c6943f9dbc9a891bfad1076c716961b9e611915487b7d2e3dc039efd6cd6",
+    ),
+    "osx-64-py312": (
+        "a771b779c69a4e94cb35cda66eb1e311d69f42c0fa5f0b801b05ac37119a49db",
+    ),
+    "osx-arm64-py311": (
+        "184bf75e24ce1cb5e20533afb9361d6dfc2b30d3e8d345c4821c63f9b1fc9527",
+    ),
+    "osx-arm64-py312": (
+        "53cde2adae2858077e915bc1fa11212c29cdb2ac208b0a9c6d546bd4e50fb273",
+    ),
+}
+
+
+# Corrected full-efield production model: ``E = C^dagger J_native R(psi(s))``,
+# measured from unpatched solvers on osx-arm64 in both locked Python
+# environments, each cell reproduced in two fresh processes.  Other platform
+# cells must be measured independently and fail closed until then; do not copy
+# them from any other table.
+_EFIELD_SKY_FRAME_PRODUCTION_DIGESTS: dict[str, tuple[str, ...]] = {
+    "osx-arm64-py311": (
+        "e8cf085f96e16e2af71833cadc79ccee1da1e06149e1d80de81af4e38bc57e46",
+    ),
+    "osx-arm64-py312": (
+        "22403f3e2f5a049e9c605831495c5150fa7c2140bcd6c1a1e2b27fbb7dffff07",
+    ),
+}
+
+
+def _zero_efield_sky_frame(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ablate the full-efield sky-to-beam rotation to ``psi(s) = 0``."""
+    from radiosim.core.beam import runtime as beam_runtime
+
+    monkeypatch.setattr(
+        beam_runtime,
+        "_celestial_to_beam_tangent_angle",
+        lambda altitude_rad, azimuth_rad, pole: np.zeros(
+            np.shape(altitude_rad), dtype=np.float64
+        ),
+    )
+
+
+def test_full_efield_zero_sky_frame_ablation_fingerprint(tmp_path, monkeypatch) -> None:
+    """The pre-rotation full-efield cube, reproduced under an explicit ablation.
+
+    The ablated cube must differ from the production one, which is what makes
+    the ablation a statement about the rotation alone.
+    """
+    production_root = tmp_path / "production"
+    production_root.mkdir()
+    production = np.asarray(_run_full_efield_workload(production_root))
+    _zero_efield_sky_frame(monkeypatch)
+    cube = np.asarray(_run_full_efield_workload(tmp_path))
+    assert cube.shape == _WORKLOAD_SHAPES["point_full_efield_quadrupolar"]
+    assert np.max(np.abs(production - cube)) > 1e-10
+    _assert_pinned_digests(
+        (
+            _EFIELD_ZERO_SKY_FRAME_DIGESTS,
+            "Zero sky-frame full-efield ablation 'point_full_efield_quadrupolar'",
+            _cube_digest(cube),
+            cube,
+        ),
+    )
+
+
+def test_full_efield_sky_frame_production_fingerprint(tmp_path) -> None:
+    """Pin the corrected full-efield cube with no solver monkeypatches."""
+    cube = np.asarray(_run_full_efield_workload(tmp_path))
+    assert cube.shape == _WORKLOAD_SHAPES["point_full_efield_quadrupolar"]
+    assert str(cube.dtype) == "complex128"
+    assert np.all(np.isfinite(cube))
+    assert float(np.max(np.abs(cube))) > 0.0
+    _assert_pinned_digests(
+        (
+            _EFIELD_SKY_FRAME_PRODUCTION_DIGESTS,
+            "Corrected full-efield production workload 'point_full_efield_quadrupolar'",
+            _cube_digest(cube),
+            cube,
+        ),
+    )
 
 
 def _unprojected_gaussian_uv(uvw, east, north, *, xp):
@@ -2687,7 +2768,7 @@ def test_section_13_4_workload_fingerprints(
     # an explicit zero-transport ablation of the remaining kernel, not as pins
     # for the corrected polarized forward model. Independent public-path
     # spherical-oracle tests cover the new transport across sources and times.
-    changed = _POLARIZED_PRODUCTION_DIGESTS
+    changed = set(_POLARIZED_PRODUCTION_DIGESTS) | {"point_full_efield_quadrupolar"}
     if workload in changed:
         import radiosim.core.visibility as point
         import radiosim.core.visibility_healpix as diffuse
@@ -2709,6 +2790,10 @@ def test_section_13_4_workload_fingerprints(
         # This family also predates source-centred morphology. Preserve that
         # historical model explicitly, never as corrected production output.
         monkeypatch.setattr(point, "source_tangent_uv", _unprojected_gaussian_uv)
+    if workload == "point_full_efield_quadrupolar":
+        # This family also predates the full-efield sky-to-beam rotation.
+        # Preserve that historical composition explicitly as well.
+        _zero_efield_sky_frame(monkeypatch)
     expected_shape = _WORKLOAD_SHAPES[workload]
     cube = _WORKLOAD_RUNNERS[workload](tmp_path)
     if workload in changed:

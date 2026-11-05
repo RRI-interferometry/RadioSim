@@ -709,7 +709,11 @@ anything else with the existing typed ``UnsupportedBeamTypeError``,
 
 - ``beam_type: efield`` on a ``simple`` antenna in ``az_za`` pixel
   coordinates, on a fixed mount — power beams, phased-array antennas and
-  HEALPix-pixel files are rejected;
+  HEALPix-pixel files are rejected — assigned only to instrument antennas
+  that resolve to the ``fixed`` mount or to no mount (a layout file or known
+  telescope); a rotating or ``equatorial`` antenna mount is rejected during
+  setup with ``FullEfieldMountError``, because the composed ``E`` already
+  carries the full sky-to-beam-frame rotation;
 - a two-element vector axis whose stored ``basis_vector_array`` is **exactly**
   the native identity, at either real floating width, and finite;
 - native complex data of exactly ``complex64`` or ``complex128``, finite

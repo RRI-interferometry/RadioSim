@@ -1310,7 +1310,7 @@ FULL_EFIELD_SUBSET_VERSION = "sci005-stage3-full-efield-v1"
 
 #: The derived convention literals recorded beside it.
 FULL_EFIELD_BASIS_CONVERSION_CONVENTION = "uvbeam_theta_phi_chain_tangent_v1"
-FULL_EFIELD_FACTORIZATION_CONVENTION = "receptor_conjugated_native_efield_v1"
+FULL_EFIELD_FACTORIZATION_CONVENTION = "receptor_conjugated_celestial_native_efield_v2"
 
 
 def fits_beams_block(path: Path, *, normalization: str) -> dict[str, Any]:

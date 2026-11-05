@@ -1430,7 +1430,7 @@ class BeamFileProvenance(_ResolvedValue):
         )
         _require_literal(
             self.factorization_convention,
-            "receptor_conjugated_native_efield_v1",
+            "receptor_conjugated_celestial_native_efield_v2",
             "factorization_convention",
         )
         values = self.stored_grid_peak_by_frequency

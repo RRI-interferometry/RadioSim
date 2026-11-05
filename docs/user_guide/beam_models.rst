@@ -624,7 +624,7 @@ the other.
 
 **Basis conversion.** pyuvdata stores an ``az_za`` E-field beam as two vector
 components per feed, azimuth first and zenith angle second. RadioSim converts
-them into the **chain's own** sky tangent pair with the fixed real orthogonal
+them into the beam-frame sky tangent pair with the fixed real orthogonal
 *constant*
 
 .. math::
@@ -635,25 +635,65 @@ them into the **chain's own** sky tangent pair with the fixed real orthogonal
    J_{\rm native}[f, c] = \sum_a \mathrm{data}[a, f]\, M[a, c],
 
 so that :math:`J_{\rm native}[f, 0] = -E_\theta` and
-:math:`J_{\rm native}[f, 1] = +E_{\mathrm{az_{uv}}}`. The target basis is
-fixed by the ``P`` term rather than chosen here. ``E`` sits between ``C`` and
-``P``, so its columns must be whatever tangent basis ``P`` delivers the sky
-coherency into, and that is the **mixed-sign** pair
-:math:`(-\hat{\mathbf e}_\theta, +\hat{\mathbf e}_{\mathrm{az_{uv}}})`:
-:math:`\hat{\mathbf e}_\theta = -(\cos\psi\,\hat{\mathbf N} +
-\sin\psi\,\hat{\mathbf E})` while
-:math:`\hat{\mathbf e}_{\mathrm{az_{uv}}} = -\sin\psi\,\hat{\mathbf N} +
-\cos\psi\,\hat{\mathbf E}` is unnegated. The mixed sign is structurally
+:math:`J_{\rm native}[f, 1] = +E_{\mathrm{az_{uv}}}`: :math:`J_{\rm native}`
+acts on the **mixed-sign** beam-frame pair
+:math:`(\mathbf t_0, \mathbf t_1) = (-\hat{\mathbf e}_\theta,
++\hat{\mathbf e}_{\mathrm{az_{uv}}})`, where :math:`\mathbf t_0` points from
+the direction toward the beam-frame zenith. The mixed sign is structurally
 necessary: :math:`\hat{\mathbf N}\times\hat{\mathbf E} = -\hat{\mathbf r}`
 while :math:`\hat{\mathbf e}_\theta \times
-\hat{\mathbf e}_{\mathrm{az_{uv}}} = +\hat{\mathbf r}`, so the two frames
-carry opposite handedness and a proper rotation cannot deliver a common-sign
-copy of one from the other. :math:`M` is constant, orthogonal, **antisymmetric**
-with :math:`M^{\mathsf T} = -M`, and proper, so the conversion preserves total
+\hat{\mathbf e}_{\mathrm{az_{uv}}} = +\hat{\mathbf r}`, so only the
+mixed-sign pair carries the handedness of the sky's :math:`(\hat{\mathbf N},
+\hat{\mathbf E})` and the two are related by a *proper* rotation.
+:math:`M` is constant, orthogonal, **antisymmetric** with
+:math:`M^{\mathsf T} = -M`, and proper, so the conversion preserves total
 field power exactly, introduces no reflection into the chain, and leaves every
 complex phase in the data; direction geometry is binary64 throughout. The
 accepted direction mapping ``az_uv = (pi/2 - az_radiosim) mod 2*pi`` is
 unchanged and still fixes only *where* the pattern is sampled.
+
+**The sky frame.** The coherency every source carries is stated in the
+**celestial** tangent pair :math:`(\hat{\mathbf N}, \hat{\mathbf E})` at
+its direction — the operational apparent North/East basis that catalogue
+``Q``/``U`` are transported into, whose pole is
+:math:`\mathbf p = (0, \cos\phi, \sin\phi)` in topocentric
+(East, North, Up) at site latitude :math:`\phi`. The full-efield ``E``
+therefore carries the per-direction frame change from that pair into the
+beam-frame pair:
+
+.. math::
+
+   \mathbf t_c = \sum_k R(\psi)_{ck}\,\mathbf u_k,
+   \qquad (\mathbf u_0, \mathbf u_1) = (\hat{\mathbf N}, \hat{\mathbf E}),
+   \qquad
+   \psi(s) = \operatorname{atan2}\!\big(\mathbf b\cdot\hat{\mathbf E},\;
+   \mathbf b\cdot\hat{\mathbf N}\big),
+
+with :math:`R(x) = [[\cos x, \sin x], [-\sin x, \cos x]]` and
+:math:`\mathbf b` the beam frame's own zenith. Without a pointing offset
+:math:`\mathbf b` is the local zenith and :math:`\psi` is exactly the
+parallactic angle (the position angle of the zenith, North through East).
+With a ``beams.pointing`` offset :math:`\mathbf b` is the tilted boresight,
+the direction is sampled in the rotated beam frame and the celestial pole is
+carried into that same frame, so the beam's polarization basis rotates
+**rigidly** with its pattern. In beam-frame coordinates
+:math:`(a, A)` and with the pole :math:`(p_E, p_N, p_U)` expressed in the beam
+frame,
+
+.. math::
+
+   \psi = \operatorname{atan2}\!\big(p_E\cos A - p_N\sin A,\;
+   p_U\cos a - \sin a\,(p_E\sin A + p_N\cos A)\big),
+
+after the common positive factor :math:`\cos a` is cancelled. A ground-fixed
+dipole along :math:`\mathbf d_f` then delivers exactly
+:math:`v_f = \mathbf d_f\cdot\mathbf E_{\rm field} =
+\sum_k (J_{\rm native} R(\psi))_{fk}\, e_k`, which is the first-principles
+oracle the gating tests hold the whole public path to. The rotation belongs to
+``E``, not to ``P``: ``P`` is the identity for the ``fixed`` and unspecified
+mounts every layout-file and known-telescope instrument resolves to, and a
+full-efield beam on any other mount is rejected (see
+:ref:`Full-efield beams and mounts <full-efield-beams-and-mounts>` below).
 
 Ludwig's third definition (A. C. Ludwig, *The definition of cross
 polarization*, IEEE Trans. Antennas Propag. **21**, 116, 1973, DOI
@@ -693,6 +733,16 @@ rejected. At ``az_radiosim = 0`` the chain pair is exactly
 :math:`-(\hat{\mathbf N}, \hat{\mathbf E})` — a genuinely common sign at
 that one point — so the North/East tangent limit survives there.
 
+The composed response is single valued through the zenith as well. As the
+direction approaches the beam-frame zenith along azimuth :math:`A`,
+:math:`\psi \to A + \pi - \operatorname{atan2}(p_E, p_N)`, linear in
+:math:`A` with unit slope, so :math:`R(\psi)` exactly cancels the de-spin law's
+:math:`R(\mathrm{az_{uv}})` (with :math:`\mathrm{az_{uv}} = \pi/2 - A`): every
+azimuth label of the zenith yields one matrix, and at the zenith of an
+unrotated pointing the stored :math:`-(\hat{\mathbf N}, \hat{\mathbf E})`
+member is turned into the sky's own :math:`(\hat{\mathbf N},
+\hat{\mathbf E})`.
+
 **Azimuth-wrap continuity.** The azimuth axis is endpoint-excluded and closes
 :math:`2\pi`, and the seam predicate is a **second** difference compared
 against the interior maximum, not a first difference against one adjacent
@@ -712,20 +762,40 @@ discards the stored one, so RadioSim requires the committed array to be
 exactly the native identity and then verifies that the returned array is that
 identity too.
 
-**Factorization.** :math:`J_{\rm native}` maps the incident tangent field to
-the file's own native feed voltages. RadioSim's chain stays fixed at ``C E P``
-(:doc:`jones_matrices`), so the file's response is folded into ``E`` using the
-antenna's own resolved receptor matrix :math:`C`:
+**Factorization.** :math:`J_{\rm native}\,R(\psi)` maps the incident
+celestial tangent field to the file's own native feed voltages. RadioSim's
+chain stays fixed at ``C E P`` (:doc:`jones_matrices`), so the file's response
+is folded into ``E`` using the antenna's own resolved receptor matrix
+:math:`C`:
 
 .. math::
 
-   E = C^{\dagger} J_{\rm native}, \qquad C\,E = J_{\rm native}.
+   E = C^{\dagger} J_{\rm native}\,R(\psi(s)), \qquad
+   C\,E = J_{\rm native}\,R(\psi(s)).
+
+The provenance records this as ``factorization_convention:
+receptor_conjugated_celestial_native_efield_v2``.
 
 That :math:`C` is read from the same resolved receptor set the chain's own
 ``C`` term is built from, so the two cannot disagree — which is why the file's
 feed pair, feed angles and derived x-orientation must match **every** antenna
 it is assigned to. ``E`` is generally full for both receptor bases and for a
 rotated linear receptor, so ``C E P`` and ``C P E`` genuinely differ.
+
+.. _full-efield-beams-and-mounts:
+
+**Full-efield beams and mounts.** A full-efield file must declare
+``mount_type: fixed``, and the composed ``E`` above is exact for a
+ground-fixed antenna. An antenna assigned a ``uvbeam_peak_common_v1``
+definition must therefore resolve to the ``fixed`` mount or carry no mount
+metadata (every layout-file and known-telescope source); any other resolved
+``mount_type`` is rejected during setup with ``FullEfieldMountError`` naming
+the antenna and its mount. A rotating mount (``alt-az`` or either Nasmyth
+hand) requires ``jones.P``, which would apply the field rotation a second time
+on top of ``E``'s own; an ``equatorial`` mount claims feeds that track the sky,
+which a ground-fixed beam file contradicts. Rejection rather than silently
+dropping one rotation is deliberate: neither ``P`` nor ``E`` alone can
+represent both a tracking mount and a ground-fixed efield pattern.
 
 **Cross-polar diagnostic.** The intrinsic cross-polarization ratio of the
 accepted :math:`J_{\rm native}` follows Carozzi and Woan's polarimetric
