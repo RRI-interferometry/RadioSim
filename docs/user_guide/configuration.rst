@@ -217,6 +217,10 @@ input and is unchanged:
      duration_seconds: 60.0
      time_step_seconds: 10.0
 
+Every sample centre must lie inside the pinned offline IERS Earth-orientation
+table; one outside it is rejected during resolution with issue code
+``iers_range``. See :doc:`earth_orientation`.
+
 The m-mode solver takes the distinct strict variant instead:
 
 .. code-block:: yaml
@@ -237,7 +241,8 @@ is built in exact rational arithmetic before any value is rounded to a
 binary64 radian view. UTC is an output and provenance coordinate here, not the
 coordinate that owns the topology.
 
-Earth orientation is read from exactly one bundled offline table. There is no
+Earth orientation is read from exactly one bundled offline table -- the same
+one the ``rime`` solver uses (:doc:`earth_orientation`). There is no
 network lookup, no implicit table selection, and no automatic download, so a
 grid whose mapped cycle leaves that table is rejected rather than silently
 extrapolated.

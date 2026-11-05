@@ -159,6 +159,65 @@ Changed
 Fixed
 ^^^^^
 
+- The ``rime`` solver now runs under one pinned, offline, recorded IERS
+  Earth-orientation table instead of whatever astropy found or downloaded.
+  ``execution.offline`` never reached astropy: with astropy's default
+  ``auto_download`` the point, HEALPix and hybrid solves downloaded a new
+  ``finals2000A.all`` (even under ``offline: true``), and on an offline machine
+  with the locked ``astropy-iers-data`` every date more than 30 days past its
+  last measurement crashed inside the solve with astropy's ``IERS_Auto``
+  staleness error. The table actually used was not recorded, and a different
+  ambient table moves the fringe phase (0.05-0.41 degrees on a 300 m baseline
+  at 200 MHz between real tables), so identical inputs gave different
+  ``scientific_sha256`` on different machines. Both direct-sum solvers, their
+  hybrid sum, the observability planner, the UVFITS / Measurement Set
+  projection, writers (including their read-back verification) and readers,
+  and the metadata read of a dataset-backed instrument (``layout_file`` with
+  ``format: uvfits`` / ``measurement_set``) now evaluate UT1-UTC and polar
+  motion from the packaged
+  ``astropy_iers_data/data/finals2000A.all`` -- the table m-mode already used --
+  with ``auto_download`` off and ``iers_degraded_accuracy="error"``, restoring
+  the caller's astropy IERS state afterwards (also on error), and never
+  download. The new module ``radiosim.core.iers`` owns this policy and imports
+  the m-mode helpers rather than copying them. A ``rime`` observation with any
+  sample centre outside the table (including its predicted span) is rejected
+  during resolution with issue code ``iers_range`` on ``obs_time.start_time``,
+  naming the table's last covered date, the installed ``astropy-iers-data``
+  version and the remedy (``pixi update astropy-iers-data``); a hand-built
+  request or a direct ``calculate_visibility`` / ``calculate_visibility_healpix``
+  call raises ``IersCoverageError`` with the same message before computing.
+
+  **Breaking:** the ``rime`` arm of the solver record gains the required fields
+  ``iers_table_sha256`` (hashed into ``scientific_sha256``, as m-mode's is) and
+  ``iers_package_version`` (projected out of ``scientific_sha256`` and bound by
+  ``provenance_sha256``); they are written to HDF5, the summary JSON and the
+  standard-format projection record, and a stored ``rime`` record without them
+  is rejected. Every ``rime`` ``scientific_sha256`` changes. Visibilities
+  change wherever the ambient table differed from the packaged one: on astropy
+  8.0.1 (the ``py312`` environment) ``IERS_Auto`` substitutes IERS-B polar
+  motion, so every ``py312`` cube changes slightly; under astropy 7.1.0 the
+  workload dates were unchanged. A ``rime`` date outside the installed table,
+  which previously downloaded or crashed, is now a configuration error. See
+  :doc:`user_guide/earth_orientation` and :doc:`migration_guide`.
+
+  Characterization: every tier-6 shipped-configuration ``scientific_sha256``
+  pin and every ``osx-arm64-py312`` cube pin is re-measured on
+  ``osx-arm64-py311`` and ``osx-arm64-py312`` (two fresh processes each). The
+  previous ``osx-arm64-py312`` cube pins are reproduced bit for bit only by
+  disabling the fix and letting astropy 8.0.1's ambient ``IERS_Auto`` (which
+  substitutes IERS-B polar motion: ``x_p`` 0.144115" against the packaged
+  0.144124" at 2025-01-01) supply Earth orientation, so they pinned the
+  defect, not a retained code path, and are replaced rather than kept as an
+  ablation. The ``linux-64-py312`` and ``osx-64-py312`` cube cells, measured
+  under that same ambient table, and the non-arm ``scientific_sha256`` cells
+  cannot be re-measured here and are dropped; they fail closed until
+  measured. The py311 cube cells are kept: astropy 7.1.0's ambient table holds
+  the packaged values, and the osx-arm64-py311 cubes are bit-identical before
+  and after. Under the pinned table the point-source workloads give
+  bit-identical cubes in both Python environments on osx-arm64, which shows
+  the py311/py312 difference formerly attributed to astropy's ``AltAz``
+  transform was the ambient IERS table. Tier-4, tier-5, tier-7 and the m-mode
+  pins are unchanged (the m-mode solver record gains no field).
 - Valid site heights no longer crash ``Simulator.setup()``. Setup rejected
   every negative height and, because astropy's geodetic -> geocentric ->
   geodetic round trip turns ``0.0`` into about ``-3e-10 m``, also rejected

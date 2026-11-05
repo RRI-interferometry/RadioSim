@@ -858,9 +858,16 @@ def _production_dataset_loader(
     read_options: dict[str, object] = (
         {"ignore_single_chan": False} if source_format == "measurement_set" else {}
     )
+    # pyuvdata derives LSTs from the file's times while reading, which needs
+    # Earth orientation.  Only the telescope is kept, so the read runs under the
+    # pinned offline IERS table (never a download) and tolerates times outside
+    # it.
+    from radiosim.core.iers import pinned_earth_orientation_for_discarded_values
+
     try:
-        uvdata = module.UVData()
-        _ = uvdata.read(filename, read_data=False, **read_options)
+        with pinned_earth_orientation_for_discarded_values():
+            uvdata = module.UVData()
+            _ = uvdata.read(filename, read_data=False, **read_options)
         telescope = uvdata.telescope
     except (ImportError, ModuleNotFoundError) as error:
         raise _optional_dependency_error(

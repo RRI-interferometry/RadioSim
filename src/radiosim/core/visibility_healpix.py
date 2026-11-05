@@ -42,6 +42,10 @@ from astropy.coordinates import AltAz
 from radiosim.backends import ArrayBackend
 from radiosim.core.beam import BeamSystem
 from radiosim.core.contraction import baseline_contraction_for
+from radiosim.core.iers import (
+    require_iers_coverage,
+    runs_under_pinned_earth_orientation,
+)
 from radiosim.core.instrument import AntennaId
 from radiosim.core.instrument_adapters import InstrumentAdapterInvariantError
 from radiosim.core.jones.baseline_errors import (
@@ -153,6 +157,9 @@ def _host_preprocess_time_step(
     outputs -- the horizon mask and the two visible-direction angle arrays --
     are host ``float64`` arrays that the caller hands to ``backend.asarray``
     exactly once per time step.
+    The transform depends on UT1-UTC and polar motion, so it is only ever
+    reached inside the solver entry point's pinned Earth-orientation context
+    (:func:`radiosim.core.iers.pinned_earth_orientation`).
 
     Returns
     -------
@@ -284,6 +291,7 @@ def compute_beam_squared_integral(
     return float(np.sum(beam_power * pixel_solid_angle))
 
 
+@runs_under_pinned_earth_orientation
 def _calculate_visibility_healpix(
     sky_model: SkyModel,
     instrument: "SolverInstrumentView",
@@ -365,6 +373,15 @@ def _calculate_visibility_healpix(
     -------
     backend array
         Receptor visibility cube with shape ``(T, B, F, 2, 2)``.
+
+    Raises
+    ------
+    radiosim.core.iers.IersCoverageError
+        If a sample centre lies outside the pinned offline IERS table.  The
+        whole computation runs under that one table
+        (:func:`radiosim.core.iers.pinned_earth_orientation`), never under
+        whatever table astropy would find or download, and the caller's astropy
+        IERS state is restored afterwards.
     """
     from radiosim.core.instrument_adapters import SolverInstrumentView
     from radiosim.core.time_grid import ObservationTimeGrid
@@ -375,6 +392,9 @@ def _calculate_visibility_healpix(
         raise TypeError("beam_system must be an exact BeamSystem")
     if type(time_grid) is not ObservationTimeGrid:
         raise TypeError("time_grid must be an exact ObservationTimeGrid")
+    # Every sample centre must lie inside the pinned Earth-orientation table
+    # before any solver computation; the whole body runs under that table.
+    require_iers_coverage(time_grid)
     backend = _require_backend(backend)
     frequencies = _require_frequencies(frequencies)
     if type(output_units) is not str or output_units not in {"Jy", "K.sr"}:

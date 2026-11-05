@@ -15,6 +15,7 @@ import pytest
 import radiosim.io.standard_visibility as standard_visibility_module
 from radiosim.api.simulator import Simulator
 from radiosim.backends import get_backend
+from radiosim.core.iers import installed_iers
 from radiosim.core.phase_center import PhaseCenter
 from radiosim.core.result import (
     BackendResultProvenance,
@@ -186,6 +187,8 @@ def build_standard_result(
             execution_path="polarized",
             components=components,
             component_element_counts=component_element_counts,
+            iers_table_sha256=installed_iers().table_sha256,
+            iers_package_version=installed_iers().package_version,
         ),
         resolved_config=simulator.config.to_json_safe(),
         configuration_provenance=None,

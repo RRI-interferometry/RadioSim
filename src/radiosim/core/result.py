@@ -229,6 +229,16 @@ class SolverResultProvenance:
     components: tuple[str, ...]
     #: Each component's true element count, in the same order.
     component_element_counts: tuple[int, ...]
+    #: SHA-256 of the pinned offline Earth-orientation table
+    #: (``astropy_iers_data/data/finals2000A.all``) the solve ran under.  It
+    #: changes the numbers -- UT1-UTC and polar motion enter every ``AltAz``
+    #: transform and sidereal time -- so it enters ``scientific_sha256``,
+    #: exactly as the m-mode arm's field of the same name does.
+    iers_table_sha256: str
+    #: The installed ``astropy-iers-data`` version that shipped the table.  A
+    #: library version, so it is provenance: it is bound by
+    #: ``provenance_sha256`` and projected out of ``scientific_sha256``.
+    iers_package_version: str
 
     def __init_subclass__(cls, **kwargs: object) -> None:
         _reject_subclass("SolverResultProvenance")
@@ -252,6 +262,19 @@ class SolverResultProvenance:
             raise InvalidResultError(
                 "component_element_counts must cover every component"
             )
+        if (
+            type(self.iers_table_sha256) is not str
+            or _SHA256.fullmatch(self.iers_table_sha256) is None
+        ):
+            raise InvalidResultError("iers_table_sha256 must be a lowercase SHA-256")
+        if (
+            type(self.iers_package_version) is not str
+            or not self.iers_package_version.strip()
+            or self.iers_package_version != self.iers_package_version.strip()
+        ):
+            raise InvalidResultError(
+                "iers_package_version must be a nonblank version string"
+            )
         object.__setattr__(self, "components", components)
         object.__setattr__(self, "component_element_counts", counts)
 
@@ -264,6 +287,8 @@ class SolverResultProvenance:
                 "execution_path": self.execution_path,
                 "components": self.components,
                 "component_element_counts": self.component_element_counts,
+                "iers_table_sha256": self.iers_table_sha256,
+                "iers_package_version": self.iers_package_version,
             }
         )
 
@@ -2314,6 +2339,38 @@ def _jones_summary_block(snapshot: Mapping[str, object]) -> dict[str, object]:
     }
 
 
+#: Solver-record keys that are provenance, not science: the installed
+#: ``astropy-iers-data`` version is a library version, while the table bytes it
+#: shipped (``iers_table_sha256``) are what change the numbers.
+_SOLVER_PROVENANCE_ONLY_KEYS: Final[frozenset[str]] = frozenset(
+    {"iers_package_version"}
+)
+
+
+def _scientific_solver_projection(
+    snapshot: Mapping[str, object],
+) -> Mapping[str, object]:
+    """Drop the provenance-only keys of a solver record before hashing science."""
+    if not any(key in snapshot for key in _SOLVER_PROVENANCE_ONLY_KEYS):
+        return snapshot
+    return {
+        key: value
+        for key, value in snapshot.items()
+        if key not in _SOLVER_PROVENANCE_ONLY_KEYS
+    }
+
+
+def _solver_provenance_projection(
+    snapshot: Mapping[str, object],
+) -> dict[str, object]:
+    """Return the provenance-only keys of a solver record, possibly empty."""
+    return {
+        key: snapshot[key]
+        for key in sorted(_SOLVER_PROVENANCE_ONLY_KEYS)
+        if key in snapshot
+    }
+
+
 def _scientific_hash(
     *,
     visibilities: np.ndarray,
@@ -2356,7 +2413,7 @@ def _scientific_hash(
     _hash_json(digest, "selection", selection_snapshot)
     _hash_json(digest, "beam", _scientific_beam_projection(beam_snapshot))
     _hash_json(digest, "phase_center", phase_snapshot)
-    _hash_json(digest, "solver", solver_snapshot)
+    _hash_json(digest, "solver", _scientific_solver_projection(solver_snapshot))
     # The Jones record is hashed only when a term was actually configured.  An
     # empty snapshot contributes *nothing* -- not an empty object, not a null --
     # so the empty optional-term inventory adds no Jones component.  Other
@@ -2376,6 +2433,7 @@ def _provenance_hash(
     resolved_config: Mapping[str, object],
     configuration_provenance: Mapping[str, object] | None,
     history: tuple[str, ...],
+    solver_snapshot: Mapping[str, object],
 ) -> str:
     digest = hashlib.sha256()
     _hash_json(digest, "scientific_sha256", scientific_sha256)
@@ -2384,6 +2442,13 @@ def _provenance_hash(
     _hash_json(digest, "configuration_provenance", configuration_provenance)
     _hash_json(digest, "package_version", _package_version())
     _hash_json(digest, "history", history)
+    # The solver record's provenance-only keys (the ``rime`` arm's
+    # ``iers_package_version``) are projected out of ``scientific_sha256`` and
+    # bound here instead.  A record without such keys -- the m-mode arm --
+    # contributes nothing, so its provenance digest is unchanged.
+    solver_provenance = _solver_provenance_projection(solver_snapshot)
+    if solver_provenance:
+        _hash_json(digest, "solver_provenance", solver_provenance)
     return digest.hexdigest()
 
 
@@ -2667,7 +2732,7 @@ def _identity_snapshots(
         _scientific_beam_projection(beam_snapshot),
         receptor_snapshot,
         backend_snapshot,
-        solver_snapshot,
+        _scientific_solver_projection(solver_snapshot),
         dict(result.jones),
     )
 
@@ -2853,14 +2918,7 @@ def _validate_loaded_identity_snapshots(
                 raise InvalidResultError("solver_snapshot is invalid")
         return
 
-    solver_fields = {
-        "solver",
-        "sky_representation",
-        "convention",
-        "execution_path",
-        "components",
-        "component_element_counts",
-    }
+    solver_fields = {field.name for field in fields(SolverResultProvenance)}
     if set(solver) != solver_fields:
         raise InvalidResultError("solver_snapshot has unexpected fields")
     try:
@@ -3048,6 +3106,7 @@ def build_simulation_result(
         resolved_config=frozen_config,
         configuration_provenance=frozen_provenance,
         history=frozen_history,
+        solver_snapshot=solver_snapshot,
     )
     construction_elapsed = time.perf_counter() - construction_started
     result_construction_seconds = max(
@@ -3239,6 +3298,7 @@ def build_loaded_simulation_result(
         resolved_config=frozen_config,
         configuration_provenance=frozen_configuration_provenance,
         history=frozen_history,
+        solver_snapshot=frozen_solver,
     )
     if scientific != expected_scientific_sha256:
         raise InvalidResultError("scientific fingerprint mismatch")

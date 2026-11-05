@@ -708,8 +708,12 @@ def test_summary_solver_block_reports_the_solved_components(tmp_path):
         "execution_path",
         "components",
         "component_element_counts",
+        "iers_table_sha256",
+        "iers_package_version",
     }
     assert solver["sky_representation"] == result.solver.sky_representation
+    assert solver["iers_table_sha256"] == result.solver.iers_table_sha256
+    assert solver["iers_package_version"] == result.solver.iers_package_version
     assert solver["components"] == list(result.solver.components)
     assert solver["component_element_counts"] == list(
         result.solver.component_element_counts

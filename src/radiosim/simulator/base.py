@@ -85,6 +85,13 @@ class SkySolveOutcome:
     component_seconds: tuple[float, ...] = ()
     #: Solver-specific provenance the API copies into the tagged result record.
     solver_record: Any = None
+    #: The pinned Earth-orientation table a direct-sum solve ran under: its
+    #: SHA-256 and the installed ``astropy-iers-data`` version.  The ``rime``
+    #: strategy always sets both; the API copies them into the ``rime`` arm of
+    #: the solver record.  An m-mode solve records its table inside
+    #: ``solver_record`` instead.
+    iers_table_sha256: str | None = None
+    iers_package_version: str | None = None
     diagnostics: dict[str, Any] = field(default_factory=dict)
 
     def seconds_for(self, name: str) -> float:

@@ -243,12 +243,19 @@ def build_observation_time_grid(
             limit=MAX_TIME_SAMPLES,
         )
 
+    from radiosim.core.iers import pinned_earth_orientation
+
     try:
         time_constructor, delta_constructor = _time_constructors()
         start = time_constructor(start_time.strip(), scale="utc")
         offsets = np.arange(count, dtype=np.float64) * cadence
-        centers = start + delta_constructor(offsets, format="sec")
-        centers = centers.utc
+        # UTC arithmetic needs no Earth orientation, but it is the first UTC
+        # scale conversion of a run, where astropy checks (and, when allowed,
+        # downloads) its leap-second list.  The pinned context makes that
+        # one-time check offline.
+        with pinned_earth_orientation():
+            centers = start + delta_constructor(offsets, format="sec")
+            centers = centers.utc
         jd1 = np.asarray(centers.jd1, dtype=np.float64)
         jd2 = np.asarray(centers.jd2, dtype=np.float64)
         integrations = np.full(count, cadence, dtype=np.float64)

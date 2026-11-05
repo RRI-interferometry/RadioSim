@@ -14,6 +14,10 @@ from typing import Any, Final, cast
 
 import numpy as np
 
+from radiosim.core.iers import (
+    pinned_earth_orientation,
+    runs_under_pinned_earth_orientation,
+)
 from radiosim.core.polarization_basis import (
     AIPS_CODES_CANONICAL,
     PolarizationBasis,
@@ -130,14 +134,19 @@ def _read_ms(
                 limits=limits,
             )
         uvdata = uvdata_class()
-        uvdata.read_ms(
-            str(path),
-            data_column=data_column,
-            background_lsts=False,
-            ignore_single_chan=False,
-            run_check=True,
-            fix_autos=False,
-        )
+        # pyuvdata derives and checks LSTs while reading, so the read runs
+        # under the pinned offline IERS table and never downloads.  Only this
+        # call is pinned: metadata screening before it must not pay for
+        # loading the table.
+        with pinned_earth_orientation():
+            uvdata.read_ms(
+                str(path),
+                data_column=data_column,
+                background_lsts=False,
+                ignore_single_chan=False,
+                run_check=True,
+                fix_autos=False,
+            )
     except ResultIOError:
         raise
     except Exception as exc:
@@ -1064,6 +1073,7 @@ def _cleanup_published_directory(
             raise PartialCleanupError(temporary) from exc
 
 
+@runs_under_pinned_earth_orientation
 def write_measurement_set(
     result: SimulationResult,
     path: str | Path,

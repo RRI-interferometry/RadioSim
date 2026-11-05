@@ -22,6 +22,7 @@ acceleration.
    user_guide/configuration
    user_guide/instrument_resolution
    user_guide/configuration_support
+   user_guide/earth_orientation
    user_guide/backends
    user_guide/jones_matrices
    user_guide/jones_terms

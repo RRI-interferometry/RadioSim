@@ -1271,6 +1271,10 @@ class Simulator:
                     execution_path=outcome.execution_path,
                     components=outcome.components,
                     component_element_counts=outcome.component_element_counts,
+                    # The pinned Earth-orientation table the solve actually
+                    # ran under, as the strategy reported it.
+                    iers_table_sha256=cast(str, outcome.iers_table_sha256),
+                    iers_package_version=cast(str, outcome.iers_package_version),
                 )
             ),
             resolved_config=self._resolved.to_json_safe(),

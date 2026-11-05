@@ -1257,7 +1257,25 @@ class ObservabilityPlanner:
         )
 
     def build(self) -> ObservabilityPlan:
-        """Build the plan without rendering, I/O, browser, solver, or sky loading."""
+        """Build the plan without rendering, I/O, browser, solver, or sky loading.
+
+        Apparent sidereal times depend on UT1-UTC and polar motion, so the plan
+        is built under the one pinned offline IERS table
+        (:func:`radiosim.core.iers.pinned_earth_orientation`) the solvers use,
+        never a downloaded one.  A window outside that table raises
+        :class:`radiosim.core.iers.IersCoverageError`.
+        """
+        from astropy.utils.iers import IERSRangeError
+
+        from radiosim.core.iers import IersCoverageError, pinned_earth_orientation
+
+        with pinned_earth_orientation():
+            try:
+                return self._build_pinned()
+            except IERSRangeError as error:
+                raise IersCoverageError() from error
+
+    def _build_pinned(self) -> ObservabilityPlan:
         context = self._context
         options = context.options
         step = options.grid_resolution_deg

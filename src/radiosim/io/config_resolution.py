@@ -1452,6 +1452,39 @@ def _resolve_time_grid(config: Any) -> ObservationTimeGrid:
     )
 
 
+def _require_rime_iers_coverage(config: Any, time_grid: ObservationTimeGrid) -> None:
+    """Reject a UTC-interval grid outside the pinned offline IERS table.
+
+    The direct-sum solvers evaluate Earth orientation at every sample centre
+    under the one packaged table, never a downloaded one, so a centre outside
+    that table is rejected here -- before any loader, backend or solver work --
+    with the same actionable message the solver-entry guard raises.  The
+    full-sidereal variant is m-mode's, whose own ``mmode_iers_range`` rule
+    already covered its mapped cycle.
+    """
+    from radiosim.core.iers import (
+        IERS_RANGE_CODE,
+        IersCoverageError,
+        require_iers_coverage,
+    )
+    from radiosim.io.config import FullSiderealObsTimeConfig
+
+    if isinstance(config, FullSiderealObsTimeConfig):
+        return
+    try:
+        require_iers_coverage(time_grid)
+    except IersCoverageError as error:
+        raise ConfigSemanticError(
+            [
+                ConfigIssue(
+                    "obs_time.start_time",
+                    IERS_RANGE_CODE,
+                    str(error),
+                )
+            ]
+        ) from error
+
+
 def _normalize_start_time(value: str) -> str:
     time_module: Any = import_module("astropy.time")
     return str(time_module.Time(value).utc.isot)
@@ -1735,6 +1768,7 @@ def resolve_config(
         workflow_data["output_dir"] = output_dir
         resolved_workflow = CliWorkflowConfig.model_validate(workflow_data)
         time_grid = _resolve_time_grid(candidate.obs_time)
+        _require_rime_iers_coverage(candidate.obs_time, time_grid)
         runtime = ResolvedSimulationConfig(
             obs_time=candidate.obs_time,
             instrument=instrument,

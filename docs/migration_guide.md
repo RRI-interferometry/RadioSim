@@ -1795,3 +1795,64 @@ and `osx-arm64-py312` (other platform cells fail closed until measured); their
 earlier six-cell digests are retained as an explicit pre-exact-taper ablation
 that restores the old far-field formulas. The m-mode family observation sets
 are re-measured on `osx-arm64-py311`.
+
+## The `rime` solver uses one pinned, offline IERS table
+
+The direct-sum solvers used whatever Earth-orientation (UT1-UTC and polar
+motion) table astropy found or downloaded. They now use the packaged
+`astropy_iers_data/data/finals2000A.all`, the table the m-mode solver already
+used, and never download. See the user guide page *Earth orientation (IERS)
+and offline execution*.
+
+What changes:
+
+- **No download, whatever your astropy configuration.** During a solve,
+  RadioSim sets `astropy.utils.iers.conf.auto_download = False`,
+  `iers_degraded_accuracy = "error"` and the pinned `earth_orientation_table`,
+  and restores your values afterwards. A table you install in your own
+  session (`earth_orientation_table.set(...)`) no longer affects a run. The
+  observability planner, UVFITS / Measurement Set export and reading, and the
+  metadata read of a dataset-backed instrument behave the same way (the
+  instrument read tolerates dataset times outside the table, because the LSTs
+  pyuvdata derives there are discarded).
+- **Dates outside the installed table are rejected.** A `rime` observation
+  with a sample centre after the table's last predicted day (or before 1973)
+  fails during configuration resolution with `ConfigSemanticError`, issue code
+  `iers_range` on `obs_time.start_time`. Previously it downloaded a newer
+  table or crashed inside the solve. To simulate later dates, update the
+  table (`pixi update astropy-iers-data`, or `pip install -U
+  astropy-iers-data`). Programmatic calls that bypass resolution raise
+  `radiosim.core.iers.IersCoverageError` (a `ValueError`, `code ==
+  "iers_range"`).
+- **The `rime` solver record has two new required fields**:
+  `iers_table_sha256` (part of `scientific_sha256`) and
+  `iers_package_version` (bound by `provenance_sha256`, not by
+  `scientific_sha256`). Code that builds `SolverResultProvenance` directly must
+  pass both:
+
+  ```python
+  from radiosim.core.iers import installed_iers
+
+  SolverResultProvenance(
+      solver="rime",
+      sky_representation="point_sources",
+      convention="radiosim.rime-zenith-drift.v1",
+      execution_path="polarized",
+      components=("point",),
+      component_element_counts=(3,),
+      iers_table_sha256=installed_iers().table_sha256,
+      iers_package_version=installed_iers().package_version,
+  )
+  ```
+
+  HDF5 files and summaries written before this change have a `rime` solver
+  record without these fields and are rejected on read; re-run to regenerate
+  them.
+- **Fingerprints and some numbers change.** Every `rime` `scientific_sha256`
+  changes because the record names the table. Visibilities change where the
+  ambient table differed from the packaged one: under astropy 8.0.1 (the
+  `py312` environment) astropy's default table substitutes IERS-B polar
+  motion, so every cube there moves slightly; under astropy 7.1.0 the cubes of
+  the shipped configurations and characterization workloads are unchanged.
+- **`SkySolveOutcome` gains `iers_table_sha256` and `iers_package_version`**,
+  which a `rime` strategy must set; the API copies them into the result.

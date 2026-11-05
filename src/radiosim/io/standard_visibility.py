@@ -15,6 +15,7 @@ from typing import Any, Final, Literal, cast
 import numpy as np
 from typing_extensions import override
 
+from radiosim.core.iers import runs_under_pinned_earth_orientation
 from radiosim.core.phase_center import PhaseCenter
 from radiosim.core.polarization_basis import (
     AIPS_CODES_CANONICAL,
@@ -1131,6 +1132,7 @@ def _projection_history(
     return history, projection_line
 
 
+@runs_under_pinned_earth_orientation
 def project_simulation_result(
     result: SimulationResult,
     *,
@@ -1143,6 +1145,11 @@ def project_simulation_result(
     ``UVData.new`` as unprojected data, and then phased by pyuvdata to the
     Astropy ICRS zenith of the first time sample.  The stored file data
     therefore follow pyuvdata's phased convention, not RadioSim's internal one.
+
+    pyuvdata's LSTs, the first-time zenith and the phasing all depend on
+    UT1-UTC and polar motion, so the projection runs under the same pinned
+    offline IERS table as the solvers
+    (:func:`radiosim.core.iers.pinned_earth_orientation`) and never downloads.
     """
     typed = validate_projection_result(result, format_name=format)
     basis = require_polarization_basis(typed.correlations)

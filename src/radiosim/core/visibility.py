@@ -25,6 +25,10 @@ from radiosim.backends import ArrayBackend
 from radiosim.core.beam import BeamAngularDomainError, BeamSystem
 from radiosim.core.contraction import baseline_contraction_for
 from radiosim.core.gaussian_morphology import icrs_tangent_axes_enu, source_tangent_uv
+from radiosim.core.iers import (
+    require_iers_coverage,
+    runs_under_pinned_earth_orientation,
+)
 from radiosim.core.instrument import AntennaId
 from radiosim.core.instrument_adapters import InstrumentAdapterInvariantError
 
@@ -144,6 +148,9 @@ def _host_preprocess_time_step(
     outputs -- the horizon mask and the two visible-direction angle arrays --
     are host ``float64`` arrays that the caller hands to ``backend.asarray``
     exactly once per time step.
+    The transform depends on UT1-UTC and polar motion, so it is only ever
+    reached inside the solver entry point's pinned Earth-orientation context
+    (:func:`radiosim.core.iers.pinned_earth_orientation`).
 
     Returns
     -------
@@ -442,6 +449,7 @@ def _resolved_receptor_terms(
     )
 
 
+@runs_under_pinned_earth_orientation
 def _calculate_visibility(
     instrument: "SolverInstrumentView",
     beam_system: BeamSystem,
@@ -512,6 +520,15 @@ def _calculate_visibility(
         time-grid, selected-baseline, frequency, receptor-row, receptor-column
         order.
 
+    Raises
+    ------
+    radiosim.core.iers.IersCoverageError
+        If a sample centre lies outside the pinned offline IERS table.  The
+        whole computation runs under that one table
+        (:func:`radiosim.core.iers.pinned_earth_orientation`), never under
+        whatever table astropy would find or download, and the caller's astropy
+        IERS state is restored afterwards.
+
     Examples
     --------
     The solver inputs are built by :meth:`radiosim.api.Simulator.setup`, so
@@ -548,6 +565,9 @@ def _calculate_visibility(
     jones_terms = _require_jones_terms(jones_terms)
     solver_execution = require_solver_execution(solver_execution)
     source_bucket_policy = _require_source_bucket_policy(_source_bucket_policy)
+    # Every sample centre must lie inside the pinned Earth-orientation table
+    # before any solver computation; the whole body runs under that table.
+    require_iers_coverage(time_grid)
 
     # Get array namespace from backend
     xp = backend.xp

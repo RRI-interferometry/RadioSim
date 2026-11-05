@@ -17,6 +17,7 @@ import pytest
 import radiosim.io.hdf5 as hdf5_module
 from radiosim.api.simulator import Simulator
 from radiosim.backends import get_backend
+from radiosim.core.iers import installed_iers
 from radiosim.core.phase_center import PhaseCenter
 from radiosim.core.result import (
     BackendResultProvenance,
@@ -179,6 +180,8 @@ def _unicode_antenna_result(tmp_path: Path):
         execution_path="polarized",
         components=("point",),
         component_element_counts=(3,),
+        iers_table_sha256=installed_iers().table_sha256,
+        iers_package_version=installed_iers().package_version,
     )
     performance = ResultPerformance(
         setup_seconds=1.0,
@@ -538,6 +541,7 @@ def test_writer_reader_round_trip_preserves_non_ascii_history(tmp_path):
             resolved_config=result.resolved_config,
             configuration_provenance=result.configuration_provenance,
             history=history,
+            solver_snapshot=result.solver.to_snapshot(),
         ),
     )
 
@@ -749,6 +753,7 @@ def test_writer_rejects_embedded_nul_before_dependency_or_filesystem_side_effect
             resolved_config=result.resolved_config,
             configuration_provenance=result.configuration_provenance,
             history=history,
+            solver_snapshot=result.solver.to_snapshot(),
         ),
     )
     output = tmp_path / "missing" / "embedded-nul.h5"
@@ -2471,6 +2476,8 @@ def _component_result(
             execution_path="polarized",
             components=components,
             component_element_counts=counts,
+            iers_table_sha256=installed_iers().table_sha256,
+            iers_package_version=installed_iers().package_version,
         ),
         resolved_config=simulator.config.to_json_safe(),
         configuration_provenance=None,

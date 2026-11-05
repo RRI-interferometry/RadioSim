@@ -287,6 +287,13 @@ class RIMESimulator(VisibilitySimulator):
         ``ArrayBackend.add`` in the backend array domain before any host
         transfer.
 
+        The one step it does own is Earth orientation: the whole solve runs
+        under :func:`radiosim.core.iers.pinned_earth_orientation`, an
+        observation outside that table raises
+        :class:`radiosim.core.iers.IersCoverageError` before any component is
+        solved, and the table's SHA-256 and package version are returned for
+        the result's solver record.
+
         Parameters
         ----------
         request : SkySolveRequest
@@ -299,22 +306,31 @@ class RIMESimulator(VisibilitySimulator):
             component record.
         """
         from radiosim.core.hybrid import solve_sky
-
-        outcome = solve_sky(
-            sky_representation=request.sky_representation,
-            sky_model=request.sky_model,
-            source_arrays=request.source_arrays,
-            point_solver=self,
-            backend=request.backend,
-            instrument=request.instrument,
-            beam_system=request.beam_system,
-            location=request.location,
-            time_grid=request.time_grid,
-            frequencies=request.frequencies,
-            receptors=request.receptors,
-            jones_terms=request.jones,
-            solver_execution=request.worker_policy,
+        from radiosim.core.iers import (
+            pinned_earth_orientation,
+            require_iers_coverage,
         )
+
+        # Every component runs under the one pinned, offline IERS table, and
+        # an observation outside that table fails here -- before the first
+        # component, so a hybrid run never solves its point half first.
+        with pinned_earth_orientation() as earth_orientation:
+            require_iers_coverage(request.time_grid)
+            outcome = solve_sky(
+                sky_representation=request.sky_representation,
+                sky_model=request.sky_model,
+                source_arrays=request.source_arrays,
+                point_solver=self,
+                backend=request.backend,
+                instrument=request.instrument,
+                beam_system=request.beam_system,
+                location=request.location,
+                time_grid=request.time_grid,
+                frequencies=request.frequencies,
+                receptors=request.receptors,
+                jones_terms=request.jones,
+                solver_execution=request.worker_policy,
+            )
         return SkySolveOutcome(
             receptor_visibilities=outcome.receptor_visibilities,
             components=outcome.component_names,
@@ -323,6 +339,8 @@ class RIMESimulator(VisibilitySimulator):
             component_seconds=tuple(
                 component.seconds for component in outcome.components
             ),
+            iers_table_sha256=earth_orientation.table_sha256,
+            iers_package_version=earth_orientation.package_version,
         )
 
     def get_memory_estimate(

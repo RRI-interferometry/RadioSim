@@ -11,6 +11,10 @@ from typing import Any, cast
 
 import numpy as np
 
+from radiosim.core.iers import (
+    pinned_earth_orientation,
+    runs_under_pinned_earth_orientation,
+)
 from radiosim.core.result import SimulationResult
 from radiosim.io.atomic_paths import (
     create_sibling_temporary,
@@ -170,11 +174,16 @@ def _read_uvfits(path: Path, *, read_data: bool) -> Any:
     uvdata_class = _import_pyuvdata()
     uvdata = uvdata_class()
     try:
-        uvdata.read_uvfits(
-            str(path),
-            read_data=read_data,
-            run_check=read_data,
-        )
+        # pyuvdata derives and checks LSTs while reading, so the read runs
+        # under the pinned offline IERS table and never downloads.  Only this
+        # call is pinned: header screening before it must not pay for loading
+        # the table.
+        with pinned_earth_orientation():
+            uvdata.read_uvfits(
+                str(path),
+                read_data=read_data,
+                run_check=read_data,
+            )
     except ResultIOError:
         raise
     except Exception as exc:
@@ -467,6 +476,7 @@ def _cleanup_temporary(
         raise error from cause
 
 
+@runs_under_pinned_earth_orientation
 def write_uvfits(
     result: SimulationResult,
     path: str | Path,

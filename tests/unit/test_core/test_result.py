@@ -13,6 +13,7 @@ import pytest
 from radiosim.api.simulator import Simulator
 from radiosim.backends import get_backend
 from radiosim.backends.numpy_backend import NumPyBackend
+from radiosim.core.iers import installed_iers
 from radiosim.core.phase_center import PhaseCenter
 from radiosim.core.polarization_basis import (
     CORRELATION_LABELS,
@@ -102,6 +103,8 @@ def _parts(tmp_path, *, dtype="complex128", receptors=None):
         execution_path="polarized",
         components=("point",),
         component_element_counts=(3,),
+        iers_table_sha256=installed_iers().table_sha256,
+        iers_package_version=installed_iers().package_version,
     )
     performance = ResultPerformance(
         setup_seconds=1.0,
@@ -401,7 +404,16 @@ def _independent_fingerprints(
         ("selection", selection_snapshot),
         ("beam", _independent_beam_entry(beam_snapshot)),
         ("phase_center", result.phase_center.to_snapshot()),
-        ("solver", solver_snapshot),
+        # The installed astropy-iers-data version is a library version, so it
+        # is provenance; the table digest beside it is science.
+        (
+            "solver",
+            {
+                key: value
+                for key, value in solver_snapshot.items()
+                if key != "iers_package_version"
+            },
+        ),
     ):
         _oracle_json(scientific, tag, value)
     scientific_hex = scientific.hexdigest()
@@ -416,6 +428,12 @@ def _independent_fingerprints(
         ("history", result.history),
     ):
         _oracle_json(provenance, tag, value)
+    if "iers_package_version" in solver_snapshot:
+        _oracle_json(
+            provenance,
+            "solver_provenance",
+            {"iers_package_version": solver_snapshot["iers_package_version"]},
+        )
     return scientific_hex, provenance.hexdigest()
 
 
@@ -764,6 +782,8 @@ def test_scientific_fingerprint_is_checkout_independent_for_a_fits_beam(tmp_path
                 execution_path="polarized",
                 components=("point",),
                 component_element_counts=(1,),
+                iers_table_sha256=installed_iers().table_sha256,
+                iers_package_version=installed_iers().package_version,
             ),
             resolved_config=simulator.config.to_json_safe(),
             configuration_provenance=None,
@@ -811,6 +831,8 @@ def test_solver_provenance_requires_components_matching_the_representation():
             execution_path="polarized",
             components=("point",),
             component_element_counts=(3,),
+            iers_table_sha256=installed_iers().table_sha256,
+            iers_package_version=installed_iers().package_version,
         )
     with pytest.raises(InvalidResultError, match="components do not match"):
         SolverResultProvenance(
@@ -820,6 +842,8 @@ def test_solver_provenance_requires_components_matching_the_representation():
             execution_path="polarized",
             components=("healpix",),
             component_element_counts=(3,),
+            iers_table_sha256=installed_iers().table_sha256,
+            iers_package_version=installed_iers().package_version,
         )
     with pytest.raises(InvalidResultError, match="must cover every component"):
         SolverResultProvenance(
@@ -829,6 +853,8 @@ def test_solver_provenance_requires_components_matching_the_representation():
             execution_path="polarized",
             components=("point", "healpix"),
             component_element_counts=(3,),
+            iers_table_sha256=installed_iers().table_sha256,
+            iers_package_version=installed_iers().package_version,
         )
     with pytest.raises(InvalidResultError, match="must be nonnegative"):
         SolverResultProvenance(
@@ -838,6 +864,8 @@ def test_solver_provenance_requires_components_matching_the_representation():
             execution_path="polarized",
             components=("point",),
             component_element_counts=(-1,),
+            iers_table_sha256=installed_iers().table_sha256,
+            iers_package_version=installed_iers().package_version,
         )
 
     hybrid = SolverResultProvenance(
@@ -847,6 +875,8 @@ def test_solver_provenance_requires_components_matching_the_representation():
         execution_path="polarized",
         components=["point", "healpix"],
         component_element_counts=[3, 48],
+        iers_table_sha256=installed_iers().table_sha256,
+        iers_package_version=installed_iers().package_version,
     )
     # A JSON round trip hands back lists; they are coerced, not rejected.
     assert hybrid.components == ("point", "healpix")
