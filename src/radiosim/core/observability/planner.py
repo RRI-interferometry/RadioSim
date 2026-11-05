@@ -36,6 +36,8 @@ from radiosim.utils.coordinates import (
 from radiosim.utils.geodesy import (
     SITE_HEIGHT_ROUND_TRIP_TOLERANCE_M,
     validate_site_height_m,
+    validate_site_latitude_deg,
+    validate_site_longitude_deg,
 )
 
 if TYPE_CHECKING:
@@ -652,8 +654,11 @@ class ObservabilityPlan:
             raise TypeError("channel_index must be a strict nonnegative integer")
         for name in ("latitude_deg", "longitude_deg", "height_m"):
             _ = _exact_finite_float(getattr(self, name), name)
-        if not -90.0 <= self.latitude_deg <= 90.0:
-            raise ValueError("latitude_deg must be in [-90, 90]")
+        # The one site-coordinate rule (radiosim.utils.geodesy), then the plan's
+        # own canonical-record bound: a plan carries the resolved longitude,
+        # which the instrument resolver has already folded onto [-180, 180).
+        _ = validate_site_latitude_deg(self.latitude_deg, field_name="latitude_deg")
+        _ = validate_site_longitude_deg(self.longitude_deg, field_name="longitude_deg")
         if not -180.0 <= self.longitude_deg <= 180.0:
             raise ValueError("longitude_deg must be in [-180, 180]")
         _ = validate_site_height_m(

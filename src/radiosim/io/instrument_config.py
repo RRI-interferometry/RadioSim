@@ -11,10 +11,14 @@ import unicodedata
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, ValidationInfo, field_validator, model_validator
 
 from radiosim.io.model_base import StrictFrozenModel
-from radiosim.utils.geodesy import validate_site_height_m
+from radiosim.utils.geodesy import (
+    validate_site_height_m,
+    validate_site_latitude_deg,
+    validate_site_longitude_deg,
+)
 
 _ENVIRONMENT_PATH = re.compile(r"\$(?:\{[^}]+\}|[A-Za-z_][A-Za-z0-9_]*)")
 _LOCAL_LAYOUT_FORMATS = frozenset({"radiosim", "casa_loc", "mwa_metafits"})
@@ -145,9 +149,12 @@ class InstrumentLocationConfig(StrictFrozenModel):
     Parameters
     ----------
     longitude_deg
-        Geodetic longitude in degrees.
+        East-positive geodetic longitude in decimal degrees, in ``[-180, 360)``
+        (both the ``[-180, 180]`` and the ``[0, 360)`` conventions are accepted
+        and resolve to the same canonical ``[-180, 180)`` value). Values outside
+        the interval are rejected, never wrapped.
     latitude_deg
-        Geodetic latitude in degrees.
+        Geodetic latitude in decimal degrees, in ``[-90, 90]``.
     height_m
         WGS84 ellipsoidal height in metres. Zero and negative values are
         valid; the value must lie in the physical range
@@ -155,9 +162,33 @@ class InstrumentLocationConfig(StrictFrozenModel):
         :mod:`radiosim.utils.geodesy` (``[-12000, 100000]`` m).
     """
 
-    longitude_deg: _StrictFiniteFloat
-    latitude_deg: _StrictFiniteFloat
+    # Finiteness and range are checked by the one site-coordinate rule below,
+    # so a NaN or infinity is reported with the accepted interval.
+    longitude_deg: Annotated[float, Field(strict=True)]
+    latitude_deg: Annotated[float, Field(strict=True)]
     height_m: _StrictFiniteFloat
+
+    @field_validator("longitude_deg", "latitude_deg", mode="before")
+    @classmethod
+    def reject_text_coordinates(cls, value: Any, info: ValidationInfo) -> Any:
+        # A string here is most often an unquoted YAML sexagesimal value such as
+        # ``21:25``, which RadioSim's YAML loader deliberately leaves as text.
+        # Name the field and the remedy instead of a bare "not a number".
+        if isinstance(value, str):
+            if info.field_name == "latitude_deg":
+                _ = validate_site_latitude_deg(value, field_name="latitude_deg")
+            _ = validate_site_longitude_deg(value, field_name="longitude_deg")
+        return value
+
+    @field_validator("longitude_deg", mode="after")
+    @classmethod
+    def validate_longitude_range(cls, value: float) -> float:
+        return validate_site_longitude_deg(value, field_name="longitude_deg")
+
+    @field_validator("latitude_deg", mode="after")
+    @classmethod
+    def validate_latitude_range(cls, value: float) -> float:
+        return validate_site_latitude_deg(value, field_name="latitude_deg")
 
     @field_validator("height_m", mode="after")
     @classmethod

@@ -81,7 +81,8 @@ Configuration:
      flux_unit: "Jy"
      sources:
        - kind: gsm2008
-         nside: 64
+         options:
+           nside: 64
 
 Brightness convention
 ^^^^^^^^^^^^^^^^^^^^^
@@ -140,6 +141,56 @@ and explicit fields still win:
          options:
            model: haslam
            nside: 64
+
+HEALPix NSIDE
+^^^^^^^^^^^^^
+
+A run that solves on a HEALPix grid (``visibility.sky_representation:
+healpix_map``) or carries a HEALPix component (``hybrid``) uses exactly one
+NSIDE, chosen by one rule (:mod:`radiosim.core.healpix_nside`). RadioSim never
+picks between different NSIDEs or regrids a loaded map on its own.
+
+1. **A requested NSIDE is honoured exactly.** A request is an ``nside`` the
+   document writes: ``sky_model.sources[i].nside`` for a built-in kind
+   (``diffuse_sky``, ``pysm3``, ``fits_image``, ``test_sources``,
+   ``realistic_foreground``), or ``sky_model.sources[i].options.nside`` for a
+   registered alias (``gsm2008``, ``haslam``, ``poisson_confusion``, ...).
+   A loader with an ``nside`` option loads at the request. Two different
+   requests are a conflict, and under ``healpix_map`` a loaded map at another
+   NSIDE is a conflict.
+2. **Without a request, the inputs' own NSIDE is used, unchanged.** A
+   ``pyradiosky_file`` or ``skyh5_multifile`` map has no ``nside`` option and
+   keeps its file's NSIDE. A source whose ``nside`` is not written loads at
+   that option's default: 32 for ``kind: gsm2008`` and the other diffuse
+   aliases (the ``load_diffuse_sky`` default), 64 for ``diffuse_sky`` and
+   ``pysm3``, 128 for ``fits_image`` and ``realistic_foreground``. A default is
+   not a request.
+3. **HEALPix inputs at different NSIDEs are a conflict.** This is the same
+   convention ``prepare_sky_model`` applies to its inputs (the first HEALPix
+   input fixes the grid; a different NSIDE is refused). The run raises
+   ``HealpixNsideConflictError`` naming every input's NSIDE and the key that
+   changes it: set the ``nside`` of every source that has one to a common
+   value, or, for files at different NSIDEs, regrid the files beforehand
+   (``regrid_healpix_model``).
+4. **A sky with no HEALPix input** is materialized, where a grid is needed
+   (``healpix_map`` with ``allow_lossy_point_rasterization``), at NSIDE 64
+   unless an ``nside`` on a source (for example ``test_sources``) requests
+   another.
+
+``point_sources`` runs never conflict. ``radiosim validate`` reports every
+conflict the document alone determines -- two different requests, or option
+defaults that disagree -- as ``healpix_nside_conflict``; a conflict that
+depends on a file's own NSIDE is reported at setup, before any visibility work.
+
+.. code-block:: yaml
+
+   sky_model:
+     sources:
+       - kind: pyradiosky_file     # an NSIDE-16 skyh5 map
+         filename: diffuse_n16.skyh5
+       - kind: gsm2008             # loads at 32 by default: a conflict ...
+         options:
+           nside: 16               # ... resolved by matching the file
 
 Combined Models
 ^^^^^^^^^^^^^^^

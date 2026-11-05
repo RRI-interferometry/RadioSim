@@ -34,8 +34,11 @@ from radiosim.io.instrument_config import (
 )
 from radiosim.utils.geodesy import (
     SITE_HEIGHT_ROUND_TRIP_TOLERANCE_M,
+    SiteCoordinateError,
     SiteHeightError,
     validate_site_height_m,
+    validate_site_latitude_deg,
+    validate_site_longitude_deg,
 )
 
 if TYPE_CHECKING:
@@ -749,13 +752,18 @@ def resolve_instrument_source(
     # site-height rule. The configured explicit value was already checked
     # exactly; the round-trip tolerance keeps the conversion from turning an
     # accepted value (``0.0`` comes back as about ``-3e-10 m``) into a rejection.
+    # The same rule governs the site latitude and longitude, whichever source
+    # supplied them: an out-of-range value is rejected here, with the source
+    # named, rather than wrapped onto another meridian.
     try:
         height = validate_site_height_m(
             height,
             field_name="height_m",
             round_trip_tolerance_m=SITE_HEIGHT_ROUND_TRIP_TOLERANCE_M,
         )
-    except SiteHeightError as error:
+        latitude = validate_site_latitude_deg(latitude, field_name="latitude_deg")
+        longitude = validate_site_longitude_deg(longitude, field_name="longitude_deg")
+    except (SiteHeightError, SiteCoordinateError) as error:
         raise CoordinateFrameError(f"{location_reference}: {error}") from error
     resolved_location = ResolvedEarthLocation(
         longitude_deg=longitude,

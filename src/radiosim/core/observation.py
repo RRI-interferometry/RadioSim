@@ -10,18 +10,29 @@ from astropy.time import Time
 from radiosim.utils.geodesy import (
     SITE_HEIGHT_ROUND_TRIP_TOLERANCE_M,
     validate_site_height_m,
+    validate_site_latitude_deg,
+    validate_site_longitude_deg,
 )
 
 logger = logging.getLogger(__name__)
 
 
-def get_location_and_time(lat=None, lon=None, height=None, starttime=None):
+def get_location_and_time(
+    lat: float | None = None,
+    lon: float | None = None,
+    height: float | None = None,
+    starttime: str | None = None,
+):
     """
     Returns the observation location and start time.
 
     Parameters:
-    lat (float): Latitude in degrees. Defaults to HERA latitude.
-    lon (float): Longitude in degrees. Defaults to HERA longitude.
+    lat (float): Geodetic latitude in decimal degrees, in [-90, 90]. Defaults to
+        HERA latitude.
+    lon (float): East-positive longitude in decimal degrees, in [-180, 360).
+        Defaults to HERA longitude. Both follow
+        :func:`radiosim.utils.geodesy.validate_site_latitude_deg` and
+        :func:`radiosim.utils.geodesy.validate_site_longitude_deg`.
     height (float): WGS84 ellipsoidal height in meters. Defaults to HERA height.
         Zero and negative heights are valid; the accepted range is the one
         :func:`radiosim.utils.geodesy.validate_site_height_m` applies, widened
@@ -34,29 +45,26 @@ def get_location_and_time(lat=None, lon=None, height=None, starttime=None):
 
     Raises:
     ValueError: If latitude, longitude, or height are out of valid range, or if starttime is invalid.
-        An invalid height raises :class:`radiosim.utils.geodesy.SiteHeightError`,
-        a ``ValueError`` subclass.
+        An invalid height raises :class:`radiosim.utils.geodesy.SiteHeightError`
+        and an invalid latitude or longitude raises
+        :class:`radiosim.utils.geodesy.SiteCoordinateError`, both ``ValueError``
+        subclasses.
     """
     # Default HERA coordinates if not provided
     default_lat = -30.72152777777791
     default_lon = 21.428305555555557
     default_height = 1073.0
 
-    # Validate latitude
+    # Validate latitude and longitude with the one site-coordinate rule
+    # (radiosim.utils.geodesy): latitude in [-90, 90], east-positive longitude
+    # in [-180, 360), both finite; out-of-range values are rejected, not wrapped.
     if lat is not None:
-        if not (-90 <= lat <= 90):
-            raise ValueError(
-                f"Invalid latitude: {lat}. Must be between -90 and 90 degrees."
-            )
+        lat = validate_site_latitude_deg(lat, field_name="lat")
     else:
         lat = default_lat
 
-    # Validate longitude
     if lon is not None:
-        if not (-180 <= lon <= 180):
-            raise ValueError(
-                f"Invalid longitude: {lon}. Must be between -180 and 180 degrees."
-            )
+        lon = validate_site_longitude_deg(lon, field_name="lon")
     else:
         lon = default_lon
 

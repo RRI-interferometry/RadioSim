@@ -3001,7 +3001,117 @@ def collect_semantic_issues(config: RadioSimConfig) -> tuple[ConfigIssue, ...]:
                         "sigma must be >= 0",
                     )
                 )
+    issues.extend(_healpix_nside_semantic_issues(config))
     return _ordered_issues(issues)
+
+
+@dataclass(frozen=True, slots=True)
+class SkySourceNsideFacts:
+    """What a ``sky_model.sources`` entry says about its HEALPix NSIDE.
+
+    ``option_path`` is the key that sets the source's NSIDE (``None`` for a
+    kind without an ``nside`` option, such as ``pyradiosky_file``);
+    ``requested_nside`` is the value only when the document writes it;
+    ``static_nside`` is the NSIDE the source will load at when the document
+    alone fixes both that it produces a HEALPix map and at which NSIDE
+    (``None`` otherwise, e.g. for a file whose NSIDE is known only after it is
+    read).
+    """
+
+    label: str
+    option_path: str | None
+    requested_nside: int | None
+    static_nside: int | None
+
+
+def sky_source_nside_facts(source: SkySourceConfig, index: int) -> SkySourceNsideFacts:
+    """Return the NSIDE facts of one ``sky_model.sources`` entry.
+
+    The rule that combines them is :mod:`radiosim.core.healpix_nside`.
+    """
+    from radiosim.core.healpix_nside import static_healpix_nside
+    from radiosim.core.sky.registry import loader_registry
+
+    base = f"sky_model.sources[{index}]"
+    canonical, _ = loader_registry.resolve_request(source.kind, {})
+    definition = loader_registry.definition(canonical)
+    label = f"{base} ({source.kind})"
+
+    loader_options: dict[str, Any]
+    if isinstance(source, CustomRegisteredSourceConfig):
+        source_to_loader = {
+            source_name: loader_arg
+            for loader_arg, source_name in definition.config_fields.items()
+        }
+        if "nside" not in source_to_loader:
+            return SkySourceNsideFacts(label, None, None, None)
+        option_path = f"{base}.options.nside"
+        requested = cast(int | None, source.options.get("nside"))
+        loader_options = {
+            source_to_loader[name]: value for name, value in source.options.items()
+        }
+    elif "nside" in type(source).model_fields:
+        option_path = f"{base}.nside"
+        loader_options = source.model_dump(include={"nside", "representation"})
+        requested = (
+            cast(int | None, loader_options["nside"])
+            if "nside" in source.model_fields_set
+            else None
+        )
+    else:
+        return SkySourceNsideFacts(label, None, None, None)
+
+    determinable, static_nside = static_healpix_nside(source.kind, loader_options)
+    return SkySourceNsideFacts(
+        label,
+        option_path,
+        requested,
+        static_nside if determinable else None,
+    )
+
+
+def _healpix_nside_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
+    """Report an NSIDE conflict the document alone already determines."""
+    from radiosim.core.healpix_nside import (
+        HealpixNsideConflictError,
+        NsideInput,
+        decide_healpix_nside,
+    )
+
+    requests: list[NsideInput] = []
+    inputs: list[NsideInput] = []
+    for index, source in enumerate(config.sky_model.sources):
+        facts = sky_source_nside_facts(source, index)
+        if facts.requested_nside is not None:
+            requests.append(
+                NsideInput(
+                    facts.label, facts.requested_nside, facts.option_path, "requested"
+                )
+            )
+        if facts.static_nside is not None:
+            inputs.append(
+                NsideInput(
+                    facts.label,
+                    facts.static_nside,
+                    facts.option_path,
+                    "requested" if facts.requested_nside is not None else "default",
+                )
+            )
+    try:
+        _ = decide_healpix_nside(
+            sky_representation=config.visibility.sky_representation,
+            requests=requests,
+            inputs=inputs,
+        )
+    except HealpixNsideConflictError as error:
+        return [
+            ConfigIssue(
+                "sky_model.sources",
+                "healpix_nside_conflict",
+                str(error),
+            )
+        ]
+    return []
 
 
 def collect_unsupported_issues(config: RadioSimConfig) -> tuple[ConfigIssue, ...]:
@@ -3399,6 +3509,12 @@ def schema_issues_from_validation_error(
                     hint = f"Did you mean '{matches[0]}'?"
         if message.startswith("Value error, "):
             message = message.removeprefix("Value error, ")
+        if (
+            hint is None
+            and _looks_sexagesimal(item.get("input"))
+            and "sexagesimal" not in message
+        ):
+            hint = _SEXAGESIMAL_HINT
         issues.append(
             ConfigIssue(
                 path,
@@ -3410,6 +3526,21 @@ def schema_issues_from_validation_error(
             )
         )
     return _ordered_issues(issues)
+
+
+#: A YAML 1.1 sexagesimal number (``21:25``, ``-30:43:17.5``).  RadioSim's YAML
+#: loader leaves these as text rather than reading them in base 60.
+_SEXAGESIMAL_TEXT = re.compile(r"[-+]?[0-9][0-9_]*(?::[0-5]?[0-9])+(?:\.[0-9_]*)?")
+
+_SEXAGESIMAL_HINT = (
+    "This value is written in sexagesimal (base-60) form, which RadioSim does "
+    "not read as a number. Write it as a decimal number -- an angle in decimal "
+    "degrees, for example 21:25 -> 21.416667 and -30:43:17.5 -> -30.721528."
+)
+
+
+def _looks_sexagesimal(value: object) -> bool:
+    return isinstance(value, str) and _SEXAGESIMAL_TEXT.fullmatch(value) is not None
 
 
 def collect_schema_issues(data: Mapping[str, Any]) -> tuple[ConfigIssue, ...]:
@@ -3492,6 +3623,7 @@ def load_config(
         ConfigurationSource,
         resolve_config,
     )
+    from radiosim.io.yaml_loader import safe_load as radiosim_yaml_safe_load
 
     invocation_dir = Path.cwd().resolve(strict=False)
     source = ConfigurationSource.for_yaml(
@@ -3503,7 +3635,9 @@ def load_config(
     assert config_path is not None
     try:
         with config_path.open("r", encoding="utf-8") as stream:
-            loaded: object = yaml.safe_load(stream)
+            # RadioSim's loader: SafeLoader without YAML 1.1 sexagesimal and
+            # leading-zero octal numbers, which silently changed values.
+            loaded: object = radiosim_yaml_safe_load(stream)
     except yaml.YAMLError as error:
         mark = getattr(error, "problem_mark", None)
         problem = getattr(error, "problem", None) or "invalid YAML syntax"

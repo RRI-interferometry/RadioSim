@@ -60,6 +60,11 @@ iterate.
    :undoc-members:
    :show-inheritance:
 
+.. automodule:: radiosim.core.healpix_nside
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
 .. automodule:: radiosim.core.contraction
    :members:
    :undoc-members:

@@ -362,9 +362,8 @@ def test_field_source_enum_is_exact_stable_string_vocabulary():
     [
         (-180.0, -180.0),
         (180.0, -180.0),
-        (540.0, -180.0),
-        (-540.0, -180.0),
-        (360.0, 0.0),
+        (190.0, -170.0),
+        (359.5, -0.5),
         (-0.0, 0.0),
         (179.999, 179.999),
     ],
@@ -384,6 +383,22 @@ def test_resolved_location_normalizes_longitude_to_canonical_interval(
     assert location.longitude_deg == expected
     assert -180.0 <= location.longitude_deg < 180.0
     assert math.copysign(1.0, location.longitude_deg) == 1.0 or expected != 0.0
+
+
+@pytest.mark.parametrize("longitude", [540.0, -540.0, 360.0, -180.0000001, 1285.0])
+def test_resolved_location_rejects_longitude_outside_accepted_interval(longitude):
+    # [-180, 360) is the union of the two east-positive conventions; a value
+    # outside it is a mistyped longitude (YAML 1.1 read ``21:25`` as 1285), and
+    # wrapping it would place the array on another meridian without an error.
+    with pytest.raises(ValueError, match=r"\[-180, 360\)"):
+        ResolvedEarthLocation(
+            longitude,
+            0.0,
+            -5.0,
+            (1.0, 2.0, 3.0),
+            AntennaFieldSource.EXPLICIT_CONFIG,
+            "config",
+        )
 
 
 @pytest.mark.parametrize("latitude", [-90.0, 90.0])

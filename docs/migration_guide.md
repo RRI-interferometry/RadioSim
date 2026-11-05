@@ -197,6 +197,33 @@ embedded height lies outside the range raises `CoordinateFrameError`, and
 `ValueError`). A configuration that used a height above 100 km, which used to
 set up, must be changed; RadioSim does not model a receiver in space.
 
+### Site latitude and longitude: ranges enforced, sexagesimal YAML rejected
+
+`instrument.location.latitude_deg` must be a finite number in `[-90, 90]` and
+`instrument.location.longitude_deg` a finite east-positive longitude in
+`[-180, 360)`; both are decimal degrees. A longitude in `[180, 360)` is the
+same meridian as the value 360 lower and resolves to it, as before. A value
+outside the interval, which used to be wrapped silently (for example `540`
+became `-180`), is now rejected on every path: configuration validation
+raises a schema error, the CLI's `--latitude` / `--longitude` exit with that
+error, a dataset or known-telescope source whose embedded site lies outside
+the range raises `CoordinateFrameError`, `get_location_and_time` raises
+`radiosim.utils.geodesy.SiteCoordinateError` (a `ValueError`), and
+`ResolvedEarthLocation` raises `ValueError`.
+
+RadioSim YAML no longer reads YAML 1.1 sexagesimal numbers or leading-zero
+octal integers. An unquoted `longitude_deg: 21:25` used to be the integer
+`1285`; it is now the text `"21:25"`, which the numeric field rejects with a
+message asking for decimal degrees (`21:25` is `21.416667`). Convert such
+values to decimal degrees. A leading-zero integer such as `num_sources: 010`
+used to mean octal `8`; it is now read as decimal `10` by integer fields that
+accept text, and rejected by strict ones. Write integers without leading
+zeros. Booleans (`yes`/`no`/`on`/`off`/`true`/`false`), `1_000`, hexadecimal,
+binary, `1.0e+8`, `.inf`/`.nan`, `null` and timestamps are read exactly as
+before. A float written without a decimal point, such as `1e8`, remains a
+string under YAML 1.1 as it always was: fields that accept numeric text read
+it, strict float fields reject it; write `1.0e+8` or `100000000.0`.
+
 ## Baseline selection
 
 The boolean/parallel-list shape is replaced by typed criteria:
@@ -982,6 +1009,31 @@ which carries the horizontal and equatorial descriptions of one `(time,
 frequency)` step. A subclass that implemented the old methods will fail to
 instantiate rather than silently do nothing: both batched methods are
 `@abstractmethod`.
+
+## HEALPix NSIDE: the maps' own NSIDE unless one is requested
+
+A HEALPix run no longer invents `nside=64` when no source writes one. The
+rule (`radiosim.core.healpix_nside`) is: an `nside` the document writes on a
+`sky_model.sources` entry is the run's request and is honoured exactly; with
+no request, the HEALPix inputs' own NSIDE is used without regridding (a
+`pyradiosky_file` / `skyh5_multifile` map keeps its file's NSIDE, and
+`kind: gsm2008` and the other diffuse aliases load at their default 32); inputs
+at different NSIDEs raise `HealpixNsideConflictError` naming each NSIDE and
+the key to set; a sky with no HEALPix input is materialized at 64. Runs that
+already worked give bit-identical results.
+
+Two things changed for documents that ran before:
+
+- An option *default* is no longer a run-wide request. Previously
+  `kind: diffuse_sky` without `nside` (default 64) forced the whole run to 64;
+  now 64 is only that source's NSIDE. A document that relied on that default to
+  set the materialization grid for *another* source, with a different
+  explicitly written `nside` elsewhere, now raises a conflict: write the same
+  `nside` on both.
+- Two different explicitly written `nside` values under `healpix_map` are
+  rejected by `radiosim validate` (`healpix_nside_conflict`). Previously the
+  first one silently won when no HEALPix map carried the other. Write one
+  value.
 
 ## Sky-loader network declarations (2026-08-02)
 

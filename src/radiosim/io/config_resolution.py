@@ -67,6 +67,7 @@ from radiosim.io.config import (
     collect_semantic_issues,
     collect_unsupported_issues,
     schema_issues_from_validation_error,
+    sky_source_nside_facts,
 )
 from radiosim.io.instrument_config import (
     InstrumentLocationConfig,
@@ -983,6 +984,7 @@ def _resolve_sky_source(
         path_prefix=base_path,
         resolver=resolver,
     )
+    nside_facts = sky_source_nside_facts(source, index)
     if isinstance(source, RealisticForegroundSourceConfig):
         diffuse_options = _resolve_nested_registered_options(
             source.diffuse,
@@ -1014,6 +1016,8 @@ def _resolve_sky_source(
             if source.tangent_polarization_frame is not None
             else None
         ),
+        requested_nside=nside_facts.requested_nside,
+        nside_option_path=nside_facts.option_path,
     )
 
 

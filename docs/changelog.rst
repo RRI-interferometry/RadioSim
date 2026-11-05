@@ -159,6 +159,57 @@ Changed
 Fixed
 ^^^^^
 
+- A HEALPix run uses its maps' own NSIDE when no ``nside`` is requested.
+  The Simulator handed sky preparation a hard-coded ``nside=64`` whenever no
+  source wrote one, so in ``healpix_map`` mode every ``pyradiosky_file`` or
+  ``skyh5_multifile`` map at any other NSIDE -- loaders with no ``nside``
+  option, so the user could not fix it -- failed after loading with
+  "requested nside=64", a value the user never wrote, and ``kind: gsm2008``
+  (and ``gsm``, ``gsm2016``, ``lfsm``, ``haslam``), which load at 32 when
+  ``options.nside`` is omitted, failed the same way. One rule,
+  ``radiosim.core.healpix_nside.decide_healpix_nside``, now chooses the NSIDE:
+  an ``nside`` the document writes is honoured exactly as before; otherwise
+  the HEALPix inputs' own NSIDE is used with no regrid; inputs at different
+  NSIDEs are never reconciled by picking one -- the run raises
+  ``HealpixNsideConflictError`` (a ``ValueError``) naming each input's NSIDE
+  and the ``sky_model.sources[i].nside`` / ``...options.nside`` key that
+  changes it; and a sky with no HEALPix input is still materialized at the
+  documented default 64. An option default (``diffuse_sky`` and ``pysm3`` at
+  64, ``fits_image`` and ``realistic_foreground`` at 128) is no longer treated
+  as a run-wide request. ``radiosim validate`` reports every conflict the
+  document alone determines (two different requests, or option defaults that
+  disagree) before any loader runs, as ``healpix_nside_conflict``. Results of
+  every configuration that already ran are bit-identical (checked for explicit
+  requests, the hybrid fixture and the point-materialization default); no
+  characterization pin changed. The coarse-sampling advisory now ends "the
+  run's NSIDE is unchanged" and runs before loading only when the document
+  fixes the NSIDE.
+- An unquoted sexagesimal YAML value no longer moves the site. PyYAML's YAML
+  1.1 rules read ``longitude_deg: 21:25`` as the base-60 integer ``1285``;
+  nothing range-checked it and the resolved location wrapped it to ``-155``
+  degrees, so ``radiosim validate`` passed and the simulation ran on the other
+  side of the Earth (the same input for latitude passed validation and failed
+  at setup). Every RadioSim YAML read (``load_config``, ``Simulator.from_yaml``,
+  the CLI, and the resolved-configuration read-back) now uses
+  ``radiosim.io.yaml_loader.RadioSimYamlLoader``: ``SafeLoader`` without the
+  YAML 1.1 sexagesimal integer/float forms and without leading-zero octal
+  integers (``010`` was ``8``). Such a scalar stays text, so a numeric field
+  rejects it with a schema error naming the field and telling the user to
+  write decimal degrees; RadioSim does not parse sexagesimal angles. Every
+  other scalar (decimal, signed, ``1_000``, hex, binary, ``1.0e+8``,
+  ``.inf``/``.nan``, the YAML 1.1 booleans, ``null``, timestamps) resolves
+  exactly as before. Site coordinates are now range-checked by one rule in
+  ``radiosim.utils.geodesy`` (``validate_site_latitude_deg`` /
+  ``validate_site_longitude_deg``, raising ``SiteCoordinateError``) wherever a
+  site enters -- ``instrument.location``, the CLI's ``--latitude`` /
+  ``--longitude``, locations embedded in dataset and known-telescope sources,
+  the observability plan, ``get_location_and_time`` and the resolved
+  location: latitude finite in ``[-90, 90]``, east longitude finite in
+  ``[-180, 360)``. A value outside is rejected, never wrapped.
+
+  **Breaking:** a longitude outside ``[-180, 360)`` (previously wrapped), an
+  unquoted sexagesimal value, and a leading-zero integer that relied on octal
+  are rejected or read differently. See :doc:`migration_guide`.
 - A saved HDF5 result stays readable after the installed RadioSim version
   changes. ``provenance_sha256`` binds the producer version, and
   ``load_result_hdf5`` recomputed it from the version installed at read time,

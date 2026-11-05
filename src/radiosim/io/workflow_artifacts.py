@@ -20,6 +20,7 @@ from radiosim.io.result_errors import (
     OutputCollisionError,
     UnsafeOutputDirectoryError,
 )
+from radiosim.io.yaml_loader import safe_load as radiosim_yaml_safe_load
 
 _MANIFEST_SCHEMA = "radiosim.workflow-manifest.v1"
 _MAX_ARTIFACT_BYTES = 16 * 1024 * 1024
@@ -138,7 +139,7 @@ def write_resolved_config_artifact(
         )
     _exclusive_write(target, encoded)
     try:
-        observed = yaml.safe_load(target.read_text(encoding="utf-8"))
+        observed = radiosim_yaml_safe_load(target.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, yaml.YAMLError) as exc:
         raise AtomicWriteError(
             "resolved configuration artifact failed safe read-back"

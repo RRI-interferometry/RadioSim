@@ -939,7 +939,7 @@ resampled, mutated, or changed automatically. A coarse grid produces:
    HEALPix nside={actual} has pixel scale {pixel_rad:.6g} rad, above the
    beam-product limit {limit_rad:.6g} rad (smallest feature {feature_rad:.6g} rad,
    safety factor 5, baseline {p}-{q}, frequency {frequency_hz:.6g} Hz). Use at least
-   nside={recommended}; the requested NSIDE is unchanged.
+   nside={recommended}; the run's NSIDE is unchanged.
 
 Because the advice is logging-only, it never fails a run. A limit finer than
 NSIDE 65536 can resolve clamps the recommendation to 65536 and sets

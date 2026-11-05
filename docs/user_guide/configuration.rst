@@ -115,6 +115,31 @@ geodetic round trip, are checked with a 1 micrometre allowance so that
 ``height_m: 0.0`` (which comes back as about ``-3e-10`` m at many sites) is
 never rejected.
 
+``instrument.location.latitude_deg`` is a geodetic latitude in **decimal
+degrees** in ``[-90, 90]``, and ``instrument.location.longitude_deg`` an
+east-positive longitude in decimal degrees in ``[-180, 360)``. That interval is
+the union of the two east-positive conventions, ``[-180, 180]`` and
+``[0, 360)``; a value in ``[180, 360)`` is the same meridian as the value 360
+lower and resolves to it (``338.5717`` and ``-21.4283`` are one site). Both
+must be finite. A value outside its interval is rejected at validation, never
+wrapped: no correctly written coordinate lies there, and wrapping is how a
+mistyped longitude used to move the array to another meridian without an
+error. The same rule, from :mod:`radiosim.utils.geodesy`, applies to the CLI's
+``--latitude`` / ``--longitude``, to sites embedded in dataset and
+known-telescope sources, to the observability plan and to
+``get_location_and_time``.
+
+RadioSim does not parse sexagesimal angles. Write ``longitude_deg: 21.4283``,
+not ``21:25:42``: RadioSim reads its YAML without the YAML 1.1 base-60 number
+form, so an unquoted ``21:25`` is text, which the numeric field rejects with a
+message asking for decimal degrees (under plain YAML 1.1 it would silently be
+the integer ``1285``). For the same reason a leading-zero integer such as
+``010`` is not octal: write integers without leading zeros. Everything else --
+signed decimals, ``1_000``, ``1.0e+8``, ``.inf``, ``yes``/``no``/``true``/
+``false``, ``null`` and quoted strings -- reads exactly as in any YAML 1.1
+loader. A float needs its decimal point (``1.0e+8``, not ``1e8``) to be a YAML
+number.
+
 See :doc:`instrument_resolution` for source formats, precedence, baseline
 criteria, lifecycle, and output provenance.
 

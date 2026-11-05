@@ -195,12 +195,23 @@ class ResolvedEarthLocation:
     reference: str
 
     def __post_init__(self) -> None:
+        # The site-coordinate rule of radiosim.utils.geodesy, restated here
+        # because this model module imports only the standard library: a
+        # longitude in [-180, 360) is folded onto the canonical [-180, 180) by
+        # an exact subtraction of 360; anything outside that interval is
+        # rejected, never wrapped, because no correctly written longitude lies
+        # there.
         longitude = _normalize_finite_float(
             self.longitude_deg,
             field_name="longitude_deg",
         )
-        if not -180.0 <= longitude < 180.0:
-            longitude = ((longitude + 180.0) % 360.0) - 180.0
+        if not -180.0 <= longitude < 360.0:
+            raise ValueError(
+                f"longitude_deg = {longitude!r} is outside the accepted "
+                "east-positive longitude range [-180, 360) degrees"
+            )
+        if longitude >= 180.0:
+            longitude -= 360.0
         if longitude == 0.0:
             longitude = 0.0
         latitude = _normalize_finite_float(

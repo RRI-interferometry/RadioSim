@@ -62,6 +62,13 @@ Resolved models
 .. autoclass:: radiosim.core.runtime_config.ResolvedSimulationConfig
    :members:
 
+YAML loading
+------------
+
+.. automodule:: radiosim.io.yaml_loader
+   :members:
+   :show-inheritance:
+
 Instrument sources
 ------------------
 

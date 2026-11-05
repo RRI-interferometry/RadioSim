@@ -1300,7 +1300,7 @@ def test_coarse_pre_sky_warning_is_exact_ordered_and_never_mutates_nside(
         f"{requirement.baseline_ant1.number}:{requirement.baseline_ant1.name}-"
         f"{requirement.baseline_ant2.number}:{requirement.baseline_ant2.name}, "
         f"frequency {requirement.frequency_hz:.6g} Hz). Use at least "
-        f"nside={requirement.recommended_nside}; the requested NSIDE is unchanged."
+        f"nside={requirement.recommended_nside}; the run's NSIDE is unchanged."
     )
     messages = [
         record.getMessage()
@@ -1352,7 +1352,7 @@ def test_post_sky_warning_uses_actual_loaded_nside_without_mutation(
     assert simulator._sky_model.healpix.nside == 32
     assert len(messages) == 1
     assert messages[0].startswith("HEALPix nside=32 has pixel scale ")
-    assert messages[0].endswith("the requested NSIDE is unchanged.")
+    assert messages[0].endswith("the run's NSIDE is unchanged.")
 
 
 def test_point_only_setup_derives_once_and_emits_no_nside_warning(
@@ -1447,7 +1447,7 @@ def test_fine_fits_grid_healpix_run_warns_with_clamped_advice(tmp_path, caplog):
     assert len(messages) == 1
     assert "Use at least nside=65536" in messages[0]
     assert "finer than the retained maximum NSIDE 65536" in messages[0]
-    assert messages[0].endswith("the requested NSIDE is unchanged.")
+    assert messages[0].endswith("the run's NSIDE is unchanged.")
 
 
 def test_approximate_fwhm_advisor_is_absent_from_simulator_source() -> None:

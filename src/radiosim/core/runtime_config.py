@@ -249,8 +249,25 @@ class ResolvedSkySourceRequest:
     #: passed through ``options``, and stays ``None`` for an ``I``/``V``-only
     #: source, which may omit the block.
     tangent_polarization_frame: Any = None
+    #: The ``nside`` the document itself writes on this source, or ``None``.
+    #: An option's default (``options`` may still carry it for the loader) is
+    #: not a request; see :mod:`radiosim.core.healpix_nside`.
+    requested_nside: int | None = None
+    #: The configuration key that sets this source's NSIDE
+    #: (``sky_model.sources[i].nside`` or ``...options.nside``), or ``None``
+    #: when the kind has no ``nside`` option and a loaded map keeps its file's
+    #: NSIDE.  Used to name the key in an NSIDE conflict.
+    nside_option_path: str | None = None
 
     def __post_init__(self) -> None:
+        if self.requested_nside is not None and (
+            type(self.requested_nside) is not int or self.requested_nside < 1
+        ):
+            raise TypeError("requested_nside must be a positive int or None")
+        if self.nside_option_path is not None and (
+            type(self.nside_option_path) is not str
+        ):
+            raise TypeError("nside_option_path must be a str or None")
         object.__setattr__(self, "options", FrozenMapping(self.options))
         object.__setattr__(self, "region", freeze_runtime_value(self.region))
         object.__setattr__(

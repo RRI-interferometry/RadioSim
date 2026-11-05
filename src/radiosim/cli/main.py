@@ -210,10 +210,19 @@ def cli(
     help="Computation backend",
 )
 @click.option(
-    "--latitude", required=True, type=float, help="Latitude in degrees (required)"
+    "--latitude",
+    required=True,
+    type=float,
+    help="Latitude (required): geodetic, decimal degrees in [-90, 90]",
 )
 @click.option(
-    "--longitude", required=True, type=float, help="Longitude in degrees (required)"
+    "--longitude",
+    required=True,
+    type=float,
+    help=(
+        "Longitude (required): east-positive, decimal degrees in [-180, 360); "
+        "values outside are rejected, not wrapped"
+    ),
 )
 @click.option(
     "--height",

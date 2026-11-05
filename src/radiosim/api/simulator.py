@@ -51,6 +51,7 @@ if TYPE_CHECKING:
     from bokeh.models import UIElement
 
     from radiosim.core.beam import BeamSystem, LoadedBeamState
+    from radiosim.core.healpix_nside import NsideInput
     from radiosim.core.instrument import (
         ResolvedAntenna,
         ResolvedBaseline,
@@ -66,6 +67,7 @@ if TYPE_CHECKING:
         ResolvedConfiguration,
         ResolvedSimulationConfig,
     )
+    from radiosim.core.sky.containers.model import SkyModel
     from radiosim.core.sky.containers.point import SourceArrays
     from radiosim.core.sky.operations.parallel import LoaderExecutionRecord
     from radiosim.io.beam_config import BeamsConfig
@@ -608,16 +610,96 @@ class Simulator:
             history += (self._loader_execution.to_history_line(),)
         return history
 
-    def _requested_healpix_nside(self) -> int:
-        """Return the exact configured grid target or the materialization default."""
-        return next(
-            (
-                int(request.options["nside"])
-                for request in self._resolved.sky_model.sources
-                if request.options.get("nside") is not None
-            ),
-            64,
+    def _healpix_nside_requests(self) -> list[NsideInput]:
+        """Return every ``nside`` the document writes, in source order.
+
+        An option default (``kind: diffuse_sky`` loads at 64 unless told
+        otherwise) is not a request; see :mod:`radiosim.core.healpix_nside`.
+        """
+        from radiosim.core.healpix_nside import NsideInput
+
+        return [
+            NsideInput(
+                f"sky_model.sources[{index}] ({request.kind})",
+                request.requested_nside,
+                request.nside_option_path,
+                "requested",
+            )
+            for index, request in enumerate(self._resolved.sky_model.sources)
+            if request.requested_nside is not None
+        ]
+
+    def _pre_load_healpix_nside(self) -> int | None:
+        """Return the run's NSIDE when the resolved requests already fix it.
+
+        That is an explicit request; or, without one, the one NSIDE every
+        HEALPix-producing request will load at (or the materialization default
+        when no request produces a map). ``None`` when the NSIDE depends on a
+        file read at load time, or when the requests disagree (setup raises
+        after loading, naming every NSIDE).
+        """
+        from radiosim.core.healpix_nside import (
+            DEFAULT_MATERIALIZATION_NSIDE,
+            static_healpix_nside,
         )
+
+        requests = self._healpix_nside_requests()
+        if requests:
+            return requests[0].nside
+        statics: set[int] = set()
+        for request in self._resolved.sky_model.sources:
+            determinable, nside = static_healpix_nside(request.kind, request.options)
+            if not determinable:
+                return None
+            if nside is not None:
+                statics.add(nside)
+        if not statics:
+            return DEFAULT_MATERIALIZATION_NSIDE
+        return next(iter(statics)) if len(statics) == 1 else None
+
+    def _decide_healpix_nside(
+        self,
+        sky_representation: str,
+        loaded_models: Sequence[SkyModel],
+    ) -> int:
+        """Choose the run's NSIDE from the requests and the loaded HEALPix inputs."""
+        from radiosim.core.healpix_nside import (
+            NsideInput,
+            decide_healpix_nside,
+        )
+
+        inputs = [
+            NsideInput(
+                f"sky_model.sources[{index}] ({request.kind})",
+                int(model.healpix.nside),
+                request.nside_option_path,
+                (
+                    "requested"
+                    if request.requested_nside is not None
+                    else "default"
+                    if request.nside_option_path is not None
+                    else "native"
+                ),
+            )
+            for index, (request, model) in enumerate(
+                zip(self._resolved.sky_model.sources, loaded_models, strict=True)
+            )
+            if model.healpix is not None
+        ]
+        decision = decide_healpix_nside(
+            sky_representation=sky_representation,
+            requests=self._healpix_nside_requests(),
+            inputs=inputs,
+        )
+        if decision.origin == "default" and sky_representation == "healpix_map":
+            logger.info(
+                "No HEALPix input and no nside requested: point sources are "
+                f"materialized at the default NSIDE {decision.nside}. Set the "
+                "nside of a sky_model.sources entry that accepts one (for "
+                "example sky_model.sources[i].nside on test_sources) to choose "
+                "another."
+            )
+        return decision.nside
 
     @staticmethod
     def _warn_for_coarse_beam_sampling(
@@ -642,7 +724,7 @@ class Simulator:
             f"{requirement.product_feature_scale_rad:.6g} rad, safety factor 5, "
             f"baseline {p}-{q}, frequency {requirement.frequency_hz:.6g} Hz). "
             f"Use at least nside={requirement.recommended_nside}{clamped}; the "
-            "requested NSIDE is unchanged."
+            "run's NSIDE is unchanged."
         )
         return True
 
@@ -709,20 +791,25 @@ class Simulator:
         allow_lossy_point_rasterization = visibility_config.get(
             "allow_lossy_point_rasterization", False
         )
-        requested_nside = self._requested_healpix_nside()
-        pre_sky_sampling = derive_beam_sampling_requirement(
-            selected_baselines=self.baselines,
-            beam_state=self.beam_state,
-            observation_frequencies_hz=(
-                self._resolved.frequency.channel_frequencies_hz
-            ),
-            actual_nside=requested_nside,
-        )
+        # The coarse-sampling advisory runs before the (possibly slow) sky load
+        # whenever the requests already fix the run's NSIDE; when the NSIDE is a
+        # file's own, it waits for the loaded map below.
+        pre_load_nside = self._pre_load_healpix_nside()
+        pre_sky_sampling = None
         pre_sky_warning_emitted = False
-        if sky_representation in {"healpix_map", "hybrid"}:
-            pre_sky_warning_emitted = self._warn_for_coarse_beam_sampling(
-                pre_sky_sampling
+        if pre_load_nside is not None:
+            pre_sky_sampling = derive_beam_sampling_requirement(
+                selected_baselines=self.baselines,
+                beam_state=self.beam_state,
+                observation_frequencies_hz=(
+                    self._resolved.frequency.channel_frequencies_hz
+                ),
+                actual_nside=pre_load_nside,
             )
+            if sky_representation in {"healpix_map", "hybrid"}:
+                pre_sky_warning_emitted = self._warn_for_coarse_beam_sampling(
+                    pre_sky_sampling
+                )
 
         # Import core modules
         from radiosim.backends import get_backend
@@ -854,7 +941,7 @@ class Simulator:
         frequency = float(self._frequencies_hz[0])
 
         # Collect all requested sky models
-        sky_models = []
+        sky_models: list[SkyModel] = []
         from radiosim.core.sky.registry import loader_registry
 
         loader_requests: list[tuple[str, dict[str, Any]]] = []
@@ -953,6 +1040,11 @@ class Simulator:
         combine_representation = (
             None if sky_representation == "hybrid" else sky_representation
         )
+        # The one NSIDE rule (radiosim.core.healpix_nside): an explicit request
+        # exactly, otherwise the loaded maps' own NSIDE, otherwise the
+        # materialization default; inputs that disagree raise a typed error
+        # naming every NSIDE and the key that changes it.
+        requested_nside = self._decide_healpix_nside(sky_representation, sky_models)
         self._sky_model = prepare_sky_model(
             sky_models,
             representation=combine_representation,
@@ -991,6 +1083,7 @@ class Simulator:
             )
             if not (
                 pre_sky_warning_emitted
+                and pre_sky_sampling is not None
                 and actual_nside == pre_sky_sampling.actual_nside
             ):
                 _ = self._warn_for_coarse_beam_sampling(post_sky_sampling)
