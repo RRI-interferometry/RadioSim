@@ -178,6 +178,27 @@ target only restates it. Inputs with different ``brightness_conversion``
 labels need an explicit target; without one ``prepare_sky_model`` raises
 rather than pick a convention silently.
 
+The target names the label of the **combined output**; it never relabels an
+input. Each HEALPix input's Stokes-I map is read in its own
+``brightness_conversion`` (the label its loader or ``sky_model.sources[]``
+entry gave it -- ``pyradiosky_file`` / ``skyh5_multifile`` polarized maps and
+polarized ``pysm3`` maps are always ``rayleigh-jeans``) and converted to
+intensity, point sources add their flux density, and the summed intensity is
+converted once into the target label. So a Rayleigh-Jeans map combined under
+``brightness_conversion: planck`` keeps its intensity and is stored as the
+Planck temperature of that intensity, and a hybrid run gives
+``V_hybrid = V_point + V_healpix``. When every HEALPix input and the target
+are ``rayleigh-jeans`` the kelvins are added directly, which is exact. A
+``planck``-labelled input must have every Stokes-I pixel finite and ``T > 0``
+under either target, and a ``planck`` target rejects a negative summed
+intensity (for example a mean-subtracted RJ map); both raise ``ValueError``
+rather than clip. Stokes Q/U/V maps are K_RJ by convention under either label
+and are added with the linear Rayleigh-Jeans factor. A declared
+``monopole_k`` is dropped from the combined provenance when the inputs'
+labels differ from the target (a sum of kelvins in different labels is not a
+temperature in either); the measured monopole of a full-sky result stands in.
+A single input is returned unchanged with its own label.
+
 Mixing point catalogs with diffuse HEALPix models is blocked by default
 because it can double-count bright sources. If disjointness was verified
 out of band, pass ``assume_disjoint=True`` (or ``sky_model.assume_disjoint:
@@ -426,10 +447,20 @@ combined or either solver (``rime`` or ``mmode``) reads the sky:
 - A linearly polarized HEALPix payload then carries the canonical frame,
   attached through the container's stored-native identity
   (``HealpixData.tangent_polarization_frame`` and
-  ``polarization_materialization``). Combining an attached payload with other
-  sources is refused by ``prepare_sky_model`` until combination can carry that
-  evidence, so a declared polarized HEALPix source must be the only sky
-  source.
+  ``polarization_materialization``).
+- Such a payload combines with other sources -- a point catalogue in a hybrid
+  run, other HEALPix maps, or point sources binned into a ``healpix_map``
+  result -- whenever every polarized contribution is canonical IAU
+  north-through-east in one coordinate frame. Each attached input is first
+  validated against its stored values; the combined HEALPix payload then
+  carries a fresh canonical identity for the combined values, in the frame of
+  that payload, exactly as a single canonically framed source does. Q/U are
+  added as stored, never flipped again. ``prepare_sky_model`` still refuses,
+  naming the reason, a combination whose frame cannot be carried: HEALPix
+  inputs in different coordinate frames, linearly polarized point sources
+  (ICRS tangent basis) binned into a Galactic map, or a ``point_sources``
+  result, which would convert the attached map. RadioSim does not perform the
+  spin-2 rotation that the frame mismatches would need.
 - A loader that already returns the canonical frame admits only the matching
   canonical declaration. ``pysm3`` with ``include_polarization: true`` is such a
   loader: PySM3 writes the HEALPix/COSMO convention, and the loader converts it

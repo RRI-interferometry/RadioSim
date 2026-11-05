@@ -1515,11 +1515,10 @@ If a catalogue's Q/U are in a Galactic tangent basis, rotate them to the ICRS
 basis yourself and declare `icrs`. Rotation measure is a physical quantity and
 is never altered by the declaration.
 
-A HEALPix payload carrying the attached frame cannot yet be combined with any
-other sky source: `prepare_sky_model` refuses to combine attached native
-components. Run a declared polarized HEALPix source as the only sky source, or
-remove its declaration (it is then read as canonical in the map's own frame, as
-before).
+A HEALPix payload carrying the attached frame combines with other sky sources
+(see "HEALPix combination honours each map's brightness label" below) as long
+as every polarized contribution is canonical in one coordinate frame; the
+combined payload carries the canonical frame.
 
 ## PySM3 polarization angles change sign of U
 
@@ -1576,3 +1575,39 @@ reprojection (blank pixels are 0 K) or a rasterized point catalog cannot be
 simulated under Planck; use `rayleigh-jeans` for them. Remove any
 `brightness_conversion: rayleigh-jeans` lines you added only to override the
 old default; they are now redundant.
+
+## HEALPix combination honours each map's brightness label
+
+`prepare_sky_model` / `combine_healpix` used to read *every* HEALPix input
+through the target `brightness_conversion`, so a Rayleigh-Jeans map combined
+under `brightness_conversion: planck` (or a Planck map under
+`rayleigh-jeans`) was reinterpreted in the other convention. Any second source
+triggered it, including a point catalogue in a `hybrid` run, so an RJ map
+(every polarized skyh5 / `pyradiosky_file` map and polarized `pysm3` is
+always RJ) under a global `planck` label lost `x / (e^x - 1)` of its
+intensity (17% for a 20 mK map at 150 MHz) and `V_hybrid != V_point + V_healpix`.
+
+Each input is now read in its own label, intensities are summed, and the sum is
+converted once into the target label:
+
+| Situation | Before | Now |
+| --- | --- | --- |
+| RJ map + any source under a `planck` target | RJ kelvins read as Planck | intensity preserved, stored as the Planck temperature of that intensity |
+| Planck map + any source under a `rayleigh-jeans` target | Planck kelvins added as RJ | converted through the Planck law |
+| all inputs and target `rayleigh-jeans` | exact kelvin sum | unchanged (bit-identical) |
+| `planck` input with a `T <= 0` / non-finite pixel, `rayleigh-jeans` target | passed through | `ValueError` |
+| negative summed intensity (e.g. a mean-subtracted RJ map) under a `planck` target | `ValueError` only if read as Planck | `ValueError` |
+| unknown target name | treated as Planck | `ValueError` |
+| declared `monopole_k` when labels differ | summed across labels | dropped; the measured full-sky monopole stands in |
+
+A single input is still returned unchanged with its own label. The output
+model's `brightness_conversion` is the target, and its values are correct in
+that label. Polarized Q/U/V maps are K_RJ under either label, as before.
+
+Combining a canonically framed polarized HEALPix map (polarized `pysm3`, or a
+source with a declared `tangent_polarization_frame`) with other sources is no
+longer refused: the combined HEALPix payload carries a fresh canonical
+stored-native identity. `prepare_sky_model` still refuses, with a message
+naming the reason, HEALPix inputs in different coordinate frames, linearly
+polarized point sources binned into a Galactic framed map, and a
+`point_sources` result that would convert the framed map.

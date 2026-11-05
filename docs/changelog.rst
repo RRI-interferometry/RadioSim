@@ -190,10 +190,10 @@ Fixed
 
   **Breaking:** a declared ``coordinate_frame`` that is not the payload's own
   frame -- any non-``icrs`` value on a point source, or a HEALPix map declared
-  in the other frame -- now raises ``ValueError`` instead of being ignored, and
-  a declared polarized HEALPix source can no longer be combined with other
-  sources (``prepare_sky_model`` refuses to combine attached native
-  components). See :doc:`migration_guide`.
+  in the other frame -- now raises ``ValueError`` instead of being ignored.
+  A declared polarized HEALPix source combines with other sources as long as
+  every polarized contribution is canonical in one coordinate frame (see the
+  HEALPix-combination entry below). See :doc:`migration_guide`.
 
 - ``load_pysm3`` (``kind: pysm3``) with ``include_polarization=True`` returned
   PySM3's HEALPix/COSMO ``Q``/``U`` -- position angle North through *West*,
@@ -210,9 +210,49 @@ Fixed
   polarized PySM3 visibility. A ``tangent_polarization_frame`` on a
   ``pysm3`` source describes the loader's (IAU) output, so only the canonical
   ICRS declaration is accepted; ``north_through_west`` would flip ``U`` twice
-  and is rejected. A polarized PySM3 payload cannot be combined with another
-  source, including inside ``realistic_foreground``, until combination can
-  carry native materialization evidence.
+  and is rejected. A polarized PySM3 payload combines with other sources,
+  including inside ``realistic_foreground`` and with a point catalogue in a
+  hybrid run, and the combined payload carries the canonical ICRS frame.
+
+- HEALPix combination (``prepare_sky_model``, ``combine_healpix``, and the
+  HEALPix pile of a hybrid run) read every input map through the *target*
+  ``brightness_conversion``, so a map labelled ``rayleigh-jeans`` combined
+  into a ``planck`` target was read as Planck kelvins, and the reverse. Adding
+  any second source triggered it: under ``sky_model.brightness_conversion:
+  planck`` an RJ skyh5 / ``pyradiosky_file`` map (always RJ when polarized)
+  next to a point catalogue in a hybrid run lost ``x / (e^x - 1)`` of its
+  intensity -- 17% for a 20 mK map at 150 MHz -- so
+  ``V_hybrid != V_point + V_healpix``; mixed 20 mK maps were off by about 9%.
+  Each HEALPix input is now converted to intensity from **its own** label
+  (Rayleigh-Jeans linearly, Planck with the exact law), intensities are
+  summed with the binned point sources, and the sum is converted once into the
+  target label, which the output model carries. Inputs and target all
+  ``rayleigh-jeans`` keep the exact kelvin sum, bit for bit, and a single
+  input is returned unchanged. Q/U/V maps remain K_RJ under either label.
+  ``planck`` inputs with ``T <= 0`` or non-finite pixels now raise under a
+  ``rayleigh-jeans`` target too (they were passed through), a negative summed
+  intensity under a ``planck`` target raises, an unknown target name raises
+  instead of selecting Planck, and a declared ``monopole_k`` is dropped
+  (the measured full-sky monopole stands in) when labels differ, because a sum
+  of kelvins in different labels is not a temperature in either (in the
+  HEALPix-only result and in the hybrid result alike). The Planck read-back
+  error names the combining step, and an input whose polarized maps carry
+  ``polarization_brightness_conversion='planck'`` is refused, because
+  combination sums Q/U/V as K_RJ.
+
+- ``prepare_sky_model`` refused every combination that included a
+  canonically framed polarized HEALPix map (``pysm3`` with
+  ``include_polarization``, or a source with a declared
+  ``tangent_polarization_frame``), which turned a polarized PySM3 map plus a
+  point catalogue in a hybrid run into a hard failure. It now combines them
+  whenever every polarized contribution is canonical IAU north-through-east
+  in one coordinate frame: each attached input is validated against its
+  stored values, Q/U are added as stored (never flipped again), and the
+  combined HEALPix payload carries a fresh canonical stored-native identity
+  in its own frame. HEALPix inputs in different coordinate frames, linearly
+  polarized point sources binned into a Galactic framed map, and a
+  ``point_sources`` result that would convert the framed map are still refused
+  with a ``ValueError`` naming the reason.
 
 - The BBS / makesourcedb / WSClean reader (``load_bbs``, ``kind: bbs``)
   ignored ``LogarithmicSI`` and evaluated every ``SpectralIndex`` list as a

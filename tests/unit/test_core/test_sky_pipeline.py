@@ -531,8 +531,7 @@ def test_prepare_rejects_stale_native_before_fast_return(hybrid: bool) -> None:
 
 
 @pytest.mark.parametrize("second_attached", [False, True])
-def test_prepare_refuses_attached_combine_before_engine(
-    monkeypatch: pytest.MonkeyPatch,
+def test_prepare_combines_attached_input_and_carries_the_canonical_frame(
     second_attached: bool,
 ) -> None:
     bound, _ = _native_prepare_input()
@@ -545,14 +544,50 @@ def test_prepare_refuses_attached_combine_before_engine(
             precision=PrecisionConfig.precise(),
         )
     )
+    combined = prepare_sky_model(
+        [bound, second], assume_disjoint=True, mixed_model_policy="allow"
+    )
+    owner = combined.healpix
+    assert owner is not None and owner.hpx_inds is None  # densified sum
+    stored = np.array([4, 0, 9])
+    elsewhere = np.setdiff1d(np.arange(12), stored)
+    expected_i = np.zeros(12)
+    expected_i[stored] = 4.0 if second_attached else 3.0
+    expected_i[elsewhere] = 0.0 if second_attached else 1.0
+    np.testing.assert_array_equal(owner.maps[0], expected_i)
+    scale = 2.0 if second_attached else 1.0
+    for array, value in ((owner.q_maps, 1.0), (owner.u_maps, -0.5)):
+        assert array is not None
+        np.testing.assert_array_equal(array[0, stored], scale * value)
+        np.testing.assert_array_equal(array[0, elsewhere], 0.0)
+    assert owner.tangent_polarization_frame == TangentPolarizationFrame.canonical(
+        "icrs"
+    )
+    assert owner.polarization_materialization is not None
+    owner.validate_polarization_materialization(
+        brightness_conversion=combined.brightness_conversion
+    )
+
+
+def test_prepare_refuses_attached_combine_into_point_sources_before_engine(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bound, _ = _native_prepare_input()
+    second = make_healpix_model(
+        nside=1, freqs=np.array([100e6]), precision=PrecisionConfig.precise()
+    )
 
     def forbidden(*args: object, **kwargs: object) -> SkyModel:
         raise AssertionError("combine engine must not consume attached input")
 
     monkeypatch.setattr(pipeline_module, "_combine_models", forbidden)
-    with pytest.raises(ValueError, match="requires child materialization"):
+    with pytest.raises(ValueError, match="cannot carry the frame"):
         _ = prepare_sky_model(
-            [bound, second], assume_disjoint=True, mixed_model_policy="allow"
+            [bound, second],
+            representation="point_sources",
+            allow_lossy=True,
+            assume_disjoint=True,
+            mixed_model_policy="allow",
         )
 
 

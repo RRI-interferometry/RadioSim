@@ -118,7 +118,11 @@ def _combine_as_healpix_merge(
     memmap_path: str | None = None,
     backend: ArrayBackend | None = None,
 ) -> SkyModel:
-    """Combine models into a HEALPix cube via Jy-space addition.
+    """Combine models into a HEALPix cube by adding intensities.
+
+    Each HEALPix input is read in its own ``brightness_conversion`` label and
+    the result is written in ``brightness_conversion`` (the target); see
+    :func:`combine_healpix`.
 
     When at least one input carries HEALPix maps, the first such model
     fixes the output grid (``nside`` and ``frequencies`` arguments are
@@ -152,6 +156,13 @@ def _combine_as_healpix_merge(
     )
 
     provenance = merge_provenance(models)
+    # Declared monopoles are kelvins in each input's own label; a sum across
+    # different labels is not a temperature in any one label, so drop it and
+    # let the measured monopole of the target-label cube stand in.
+    if provenance.monopole_k is not None and any(
+        m.brightness_conversion != brightness_conversion for m in healpix_inputs
+    ):
+        provenance = provenance.replace(monopole_k=None)
     # Prefer the measured monopole of the assembled HEALPix cube over the
     # merged per-layer sum.  This keeps ``monopole_k`` populated even when
     # some contributors didn't declare it (e.g. point catalogs).
@@ -267,6 +278,12 @@ def _combine_as_hybrid(
         )
 
     provenance = merge_provenance(models)
+    # Same rule as _combine_as_healpix_merge: a declared monopole in another
+    # label's kelvins does not describe the target-label HEALPix pile.
+    if provenance.monopole_k is not None and any(
+        m.brightness_conversion != brightness_conversion for m in healpix_models
+    ):
+        provenance = provenance.replace(monopole_k=None)
     return SkyModel(
         point=point_payload,
         healpix=healpix_payload,
