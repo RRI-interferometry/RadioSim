@@ -173,9 +173,20 @@ def load_extragalactic_point_sources(
         ``3 * nside - 1``.
     region
         Optional :class:`SkyRegion` restricting the population (and the
-        expected count, via its solid angle). Clustered draws populate
-        pixels whose centers lie in the region and drop the few dithered
-        positions that land outside it.
+        expected count, via its solid angle): every representation draws
+        ``λ = counts_per_sr * region.area_sr()`` sources in expectation
+        (exactly for the isotropic mode, over the clustering ensemble
+        otherwise), all of them inside the region, however small the region
+        is relative to ``nside``. Clustered and HEALPix draws populate every
+        pixel that intersects the region
+        (:meth:`~radiosim.core.sky.operations.region.SkyRegion.healpix_cover`),
+        dither each source uniformly inside its pixel at 1/256 of the pixel
+        scale, and reject those that land outside the region, so a boundary
+        pixel contributes its in-region share. The child-pixel granularity
+        of the dither biases the expected count by at most
+        ``~perimeter x (pixel scale / 256) / area`` (measured below 0.15% for
+        sub-degree to few-degree regions at ``nside`` 32-128). The
+        ``healpix_map`` output is a sparse map on those cover pixels.
     representation
         ``"point_sources"`` (default) or ``"healpix_map"``. The HEALPix
         form streams sources directly into ``(n_freq, n_pix)`` brightness
@@ -193,8 +204,10 @@ def load_extragalactic_point_sources(
         always recorded in the provenance. Draw order is part of the
         contract and differs per mode: isotropic point draws count, then
         fluxes, positions, spectral indices; clustered point draws alms,
-        counts, dithers, fluxes, spectral indices; the streamed HEALPix
-        form draws [alms,] counts, then per-chunk fluxes and indices.
+        counts (on the region's cover pixels when a region is given),
+        dithers, fluxes, spectral indices; the streamed HEALPix form draws
+        [alms,] counts, then per chunk [dithers, when a region is given,]
+        fluxes and indices of the sources it keeps.
     max_sources
         Guardrail on the expected count ``λ`` for the ``point_sources``
         representation: exceeding it raises before anything is drawn.
@@ -322,17 +335,18 @@ def load_extragalactic_point_sources(
     # ---- point_sources representation -------------------------------------
     if clustered:
         # RNG order: alms, per-pixel counts, sub-pixel dithers, fluxes,
-        # spectral indices.
+        # spectral indices. With a region, counts are drawn on every pixel
+        # that intersects it (``healpix_cover``) and the dithered positions
+        # outside the region are rejected, so the expected count is
+        # ``sum_p rate_p * f_p`` (``f_p`` the in-region fraction of pixel p),
+        # i.e. ``counts_per_sr * region area`` for a flat rate field.
         lmax = clustering_lmax if clustering_lmax is not None else 3 * nside - 1
         cl = power_law_acf_to_cl(clustering_amp, clustering_gamma, lmax)
         delta = gaussian_overdensity_map(cl, nside, rng)
         nbar_pix = counts_per_sr * float(hp.nside2pixarea(nside))
         rates = clustered_pixel_rates(nbar_pix, delta)
         if region is not None:
-            mask = np.asarray(
-                region.healpix_mask(nside, coordinate_frame="icrs"), dtype=bool
-            )
-            rates = np.where(mask, rates, 0.0)
+            rates = np.where(_region_cover(region, nside), rates, 0.0)
         counts = rng.poisson(rates)
         pixels = np.repeat(np.arange(counts.size, dtype=np.int64), counts)
         ra_rad, dec_rad = dither_positions_in_pixels(pixels, nside, rng)
@@ -341,7 +355,8 @@ def load_extragalactic_point_sources(
             n_dropped = int(ra_rad.size - np.count_nonzero(keep))
             if n_dropped:
                 logger.info(
-                    "Dropped %d boundary-dithered sources outside the region.",
+                    "Rejected %d dithered sources that fell outside the region "
+                    "in its boundary pixels.",
                     n_dropped,
                 )
             ra_rad, dec_rad = ra_rad[keep], dec_rad[keep]
@@ -436,6 +451,11 @@ def _build_provenance(
     )
 
 
+def _region_cover(region: SkyRegion, nside: int) -> np.ndarray:
+    """RING-ordered ICRS mask of every pixel intersecting ``region``."""
+    return np.asarray(region.healpix_cover(nside, coordinate_frame="icrs"), dtype=bool)
+
+
 def _empty_point_model(
     *,
     model_name: str,
@@ -502,6 +522,18 @@ def _stream_healpix_model(
     RING-ordered Kelvin maps in the ICRS frame, at pixel granularity (the
     positional information inside a pixel is not represented, matching the
     epspy map product).
+
+    With a ``region``, counts are drawn on every pixel that intersects it
+    (:meth:`SkyRegion.healpix_cover`); each chunk's sources are dithered
+    inside their pixels exactly as the clustered point form does, those
+    outside the region are rejected, and the survivors are binned back into
+    their (unchanged) pixels. The expected total count is therefore
+    ``counts_per_sr * region area`` even for a region smaller than a pixel,
+    a boundary pixel carries only its in-region share, and the output is a
+    sparse map on the cover pixels (which may include pixels whose centre
+    lies outside the region). RNG order: [alms,] per-pixel counts, then per
+    chunk: dithers (region only), fluxes and spectral indices of the
+    surviving sources. ``region=None`` draws no dithers and is unchanged.
     """
     from ._healpix_builder import build_healpix_from_stokes_cube
 
@@ -518,14 +550,15 @@ def _stream_healpix_model(
         rates = clustered_pixel_rates(nbar_pix, delta)
     else:
         rates = np.full(npix, nbar_pix, dtype=np.float64)
+    cover_inds: np.ndarray | None = None
     if region is not None:
-        mask = np.asarray(
-            region.healpix_mask(nside, coordinate_frame="icrs"), dtype=bool
-        )
-        rates = np.where(mask, rates, 0.0)
+        cover = _region_cover(region, nside)
+        rates = np.where(cover, rates, 0.0)
+        cover_inds = np.flatnonzero(cover).astype(np.int64)
 
     counts = rng.poisson(rates)
-    total = int(counts.sum())
+    drawn = int(counts.sum())
+    total = 0
     n_freq = int(frequencies.size)
     cube = np.zeros((n_freq, npix), dtype=np.float64)
     ratio = frequencies / reference_frequency
@@ -542,8 +575,13 @@ def _stream_healpix_model(
         end = min(max(end, start + 1), npix)
         block = counts[start:end]
         n_block = int(block.sum())
+        local_pix = np.repeat(np.arange(end - start, dtype=np.int64), block)
+        if region is not None and n_block:
+            ra_rad, dec_rad = dither_positions_in_pixels(local_pix + start, nside, rng)
+            local_pix = local_pix[region.contains(ra_rad, dec_rad)]
+            n_block = int(local_pix.size)
         if n_block:
-            local_pix = np.repeat(np.arange(end - start, dtype=np.int64), block)
+            total += n_block
             flux = model.sample_flux(n_block, rng, flux_range_jy[0], flux_range_jy[1])
             if alpha_sigma > 0:
                 alpha = rng.normal(alpha_mean, alpha_sigma, size=n_block)
@@ -556,6 +594,12 @@ def _stream_healpix_model(
                 )
         start = end
 
+    if region is not None and drawn != total:
+        logger.info(
+            "Rejected %d dithered sources that fell outside the region in its "
+            "boundary pixels.",
+            drawn - total,
+        )
     logger.info(
         "load_extragalactic_point_sources: dn_ds=%s, band=%.3g–%.3g Jy, %s, "
         "λ=%.1f, streamed N=%d sources into %d x %d HEALPix maps.",
@@ -566,12 +610,12 @@ def _stream_healpix_model(
         expected_n,
         total,
         n_freq,
-        npix,
+        npix if cover_inds is None else int(cover_inds.size),
     )
 
     def _stokes_rows():
         for fi in range(n_freq):
-            flux_row = cube[fi]
+            flux_row = cube[fi] if cover_inds is None else cube[fi, cover_inds]
             frequency = float(frequencies[fi])
             # Empty pixels are exactly 0 Jy and stay exactly 0 K under either
             # convention; the exact Planck inverse rejects any negative or
@@ -590,7 +634,7 @@ def _stream_healpix_model(
         nside=nside,
         frequencies=frequencies,
         coordinate_frame="icrs",
-        region=region,
+        hpx_inds=cover_inds,
         precision=precision,
         memmap_path=memmap_path,
         ordering="ring",

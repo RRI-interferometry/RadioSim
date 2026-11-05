@@ -385,7 +385,11 @@ class TestStreamedHealpix:
         expected_mean_k = (
             flux_per_sr * 1e-26 * C_LIGHT**2 / (2.0 * K_BOLTZMANN * 150e6**2)
         )
-        assert float(maps.mean()) == pytest.approx(expected_mean_k, rel=0.06)
+        # The sparse map covers every pixel the cone touches, boundary pixels
+        # holding only their in-region share, so the region-averaged
+        # temperature is the map's solid-angle integral over the cone area.
+        region_mean_k = float(maps.sum()) * hp.nside2pixarea(32) / cone.area_sr()
+        assert region_mean_k == pytest.approx(expected_mean_k, rel=0.06)
 
     def test_streamed_clustered_frequency_scaling(self, precision):
         cone = SkyRegion.cone(ra_deg=180.0, dec_deg=-30.0, radius_deg=5.0)

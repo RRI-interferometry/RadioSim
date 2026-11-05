@@ -49,6 +49,16 @@ def _healpix_pixel_centers(
     return SkyCoord(ra=phi, dec=lat_rad, unit="rad", frame="icrs")
 
 
+def _cover_margin_rad(nside: int) -> float:
+    """Distance bound from a pixel centre to any point of that pixel.
+
+    ``healpy.max_pixrad`` is the largest centre-to-corner distance on the
+    grid; HEALPix itself dilates by it for inclusive queries. The relative
+    pad absorbs rounding only.
+    """
+    return float(hp.max_pixrad(nside)) * (1.0 + 1e-6)
+
+
 class SkyRegion(ABC):
     """Sky region filter — cone, box, or union of multiple regions.
 
@@ -171,6 +181,45 @@ class SkyRegion(ABC):
         """
 
     @abstractmethod
+    def healpix_cover(
+        self,
+        nside: int,
+        coordinate_frame: str = "icrs",
+        *,
+        nest: bool = False,
+    ) -> np.ndarray:
+        """Boolean mask of a conservative HEALPix cover of the region.
+
+        Unlike :meth:`healpix_mask`, which selects pixels whose *centre* lies
+        inside the region, the cover contains **every pixel that intersects
+        the region**, so a region smaller than a pixel, or the part of a
+        boundary pixel whose centre lies outside, is never lost. It is a
+        superset: a pixel is selected when its centre lies within
+        ``healpy.max_pixrad(nside)`` (the largest centre-to-corner distance
+        on the grid, the same safety distance ``query_disc(inclusive=True)``
+        uses) of the region. For a cone that test is exact; for a box it is
+        applied to the longitude/latitude bounding box of that disc, which
+        may add a few pixels that only come close. Callers that need exact
+        membership test positions with :meth:`contains`.
+
+        Parameters
+        ----------
+        nside : int
+            HEALPix NSIDE parameter.
+        coordinate_frame : {"icrs", "galactic"}, default "icrs"
+            Coordinate frame used by the HEALPix pixel indexing.
+        nest : bool, default False
+            HEALPix pixel ordering of the returned mask: RING when False,
+            NESTED when True.
+
+        Returns
+        -------
+        np.ndarray[bool]
+            Length ``hp.nside2npix(nside)`` boolean mask, indexed in the
+            requested ordering; always a superset of :meth:`healpix_mask`.
+        """
+
+    @abstractmethod
     def area_sr(self) -> float:
         """Approximate solid angle of the region in steradians."""
 
@@ -223,6 +272,27 @@ class ConeRegion(SkyRegion):
         lat_rad = center.spherical.lat.rad
         vec = hp.ang2vec(np.pi / 2 - lat_rad, lon_rad)
         ipix = hp.query_disc(nside, vec, self.radius.rad, nest=nest)
+        mask = np.zeros(npix, dtype=bool)
+        mask[ipix] = True
+        return mask
+
+    def healpix_cover(
+        self,
+        nside: int,
+        coordinate_frame: str = "icrs",
+        *,
+        nest: bool = False,
+    ) -> np.ndarray:
+        # Every point of a pixel lies within the margin of its centre, so a
+        # pixel meets the cone only if its centre lies within
+        # ``radius + margin`` of the cone centre: an exact centre-inside
+        # query on the dilated disc.
+        npix = hp.nside2npix(nside)
+        frame = _normalize_coordinate_frame(coordinate_frame)
+        center = self.center.galactic if frame == "galactic" else self.center
+        vec = hp.ang2vec(np.pi / 2 - center.spherical.lat.rad, center.spherical.lon.rad)
+        dilated = min(self.radius.rad + _cover_margin_rad(nside), np.pi)
+        ipix = hp.query_disc(nside, vec, dilated, nest=nest)
         mask = np.zeros(npix, dtype=bool)
         mask[ipix] = True
         return mask
@@ -334,6 +404,82 @@ class BoxRegion(SkyRegion):
         mask[:] = self.contains(icrs.ra.rad, icrs.dec.rad)
         return mask
 
+    def _near_box(
+        self, ra_rad: np.ndarray, dec_rad: np.ndarray, margin_rad: float
+    ) -> np.ndarray:
+        """``True`` where the disc of ``margin_rad`` around a point may meet the box.
+
+        The disc's longitude/latitude bounding box spans ``dec +/- margin``
+        and ``ra +/- arcsin(sin(margin) / cos(dec))`` (every longitude when
+        the disc reaches a pole). A disc that meets the box has a bounding
+        box overlapping it in both coordinates, so this is a superset test.
+        """
+        ra_rad = np.asarray(ra_rad, dtype=np.float64)
+        dec_rad = np.asarray(dec_rad, dtype=np.float64)
+        half_h = self.height.rad / 2
+        dec_c = self.center.dec.rad
+        dec_min = max(dec_c - half_h, -np.pi / 2)
+        dec_max = min(dec_c + half_h, np.pi / 2)
+        dec_ok = (dec_rad - margin_rad <= dec_max) & (dec_rad + margin_rad >= dec_min)
+
+        half_w = self.width.rad / 2
+        cos_dec = np.cos(dec_rad)
+        sin_margin = np.sin(margin_rad)
+        reaches_pole = cos_dec <= sin_margin
+        ratio = np.where(reaches_pole, 1.0, sin_margin / np.maximum(cos_dec, 1e-300))
+        half_span = np.arcsin(np.clip(ratio, 0.0, 1.0))
+        offset = np.abs(np.mod(ra_rad - self.center.ra.rad + np.pi, 2 * np.pi) - np.pi)
+        ra_ok = (
+            reaches_pole
+            | (half_w + half_span >= np.pi)
+            | (offset <= half_w + half_span + 1e-12)
+        )
+        return dec_ok & ra_ok
+
+    def healpix_cover(
+        self,
+        nside: int,
+        coordinate_frame: str = "icrs",
+        *,
+        nest: bool = False,
+    ) -> np.ndarray:
+        frame = _normalize_coordinate_frame(coordinate_frame)
+        npix = hp.nside2npix(nside)
+        margin = _cover_margin_rad(nside)
+        mask = np.zeros(npix, dtype=bool)
+        if frame == "icrs":
+            half_h = self.height.rad / 2
+            dec_c = self.center.dec.rad
+            dec_min = max(dec_c - half_h - margin, -np.pi / 2)
+            dec_max = min(dec_c + half_h + margin, np.pi / 2)
+            ipix = np.asarray(
+                hp.query_strip(
+                    nside,
+                    np.pi / 2 - dec_max,
+                    np.pi / 2 - dec_min,
+                    nest=nest,
+                ),
+                dtype=np.int64,
+            )
+            if ipix.size == 0:
+                return mask
+            centers = _healpix_pixel_centers(
+                nside, ipix, coordinate_frame="icrs", nest=nest
+            )
+            keep = self._near_box(centers.ra.rad, centers.dec.rad, margin)
+            mask[ipix[keep]] = True
+            return mask
+
+        galactic = _healpix_pixel_centers(
+            nside,
+            np.arange(npix, dtype=np.int64),
+            coordinate_frame="galactic",
+            nest=nest,
+        )
+        icrs = galactic.icrs
+        mask[:] = self._near_box(icrs.ra.rad, icrs.dec.rad, margin)
+        return mask
+
     def __repr__(self) -> str:
         return (
             f"SkyRegion.box(ra={self.center.ra.deg:.4f}\u00b0, "
@@ -391,6 +537,21 @@ class UnionRegion(SkyRegion):
         mask = np.zeros(npix, dtype=bool)
         for sub in self._sub_regions:
             mask |= sub.healpix_mask(
+                nside, coordinate_frame=coordinate_frame, nest=nest
+            )
+        return mask
+
+    def healpix_cover(
+        self,
+        nside: int,
+        coordinate_frame: str = "icrs",
+        *,
+        nest: bool = False,
+    ) -> np.ndarray:
+        npix = hp.nside2npix(nside)
+        mask = np.zeros(npix, dtype=bool)
+        for sub in self._sub_regions:
+            mask |= sub.healpix_cover(
                 nside, coordinate_frame=coordinate_frame, nest=nest
             )
         return mask

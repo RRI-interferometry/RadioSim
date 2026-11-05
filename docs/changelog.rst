@@ -159,6 +159,33 @@ Changed
 Fixed
 ^^^^^
 
+- Region-limited ``extragalactic_point_sources`` draws keep their expected
+  source count. The clustered point form (the default) and the streamed
+  ``healpix_map`` form kept the Poisson rate only on pixels whose *centre*
+  lies inside the region (``SkyRegion.healpix_mask``), and the point form
+  then dropped dithered positions outside it, so the drawn count was
+  ``density x (in-region area of centre-inside pixels)`` instead of the logged
+  ``λ = density x region area``. At the default ``nside=64`` a 0.3 deg cone
+  drew nothing, a 0.6 deg cone 43%, 1-2 deg cones 84-88%, a 5 deg cone 96%
+  and a 2x2 deg box 78% of ``λ``; total flux and confusion noise were low by
+  the same factor, and a HEALPix map counted each boundary pixel fully or not
+  at all. Both forms now draw on every pixel that intersects the region,
+  dither each source uniformly inside its pixel (1/256 child granularity),
+  reject positions outside the region, and (for ``healpix_map``) bin the
+  survivors back into their pixels, so ``E[N] = λ`` for cones, boxes and
+  unions of any size, measured within Poisson error at ``nside`` 32, 64
+  and 128. A region-limited ``healpix_map`` is now a sparse map on those
+  intersecting pixels rather than the centre-inside ones. The new
+  ``SkyRegion.healpix_cover(nside, coordinate_frame, nest=...)`` returns that
+  conservative cover (every pixel whose centre lies within
+  ``healpy.max_pixrad`` of the region; exact for cones, a bounding-box superset
+  for boxes); ``healpix_mask`` keeps its centre-inside meaning. The isotropic
+  point form was already correct and is unchanged; draws without a region are
+  bit-identical (pinned in
+  ``tests/characterization/test_extragalactic_full_sky_pins.py``, measured on
+  osx-arm64 for py311 and py312; the other platform cells fail closed).
+  Seeded region-limited clustered and HEALPix realizations change; see the
+  migration guide.
 - A HEALPix run uses its maps' own NSIDE when no ``nside`` is requested.
   The Simulator handed sky preparation a hard-coded ``nside=64`` whenever no
   source wrote one, so in ``healpix_map`` mode every ``pyradiosky_file`` or

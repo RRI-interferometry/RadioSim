@@ -379,3 +379,155 @@ class TestBoxRaNegativeWrap:
         assert mask[0] is np.True_, "RA=358 should be inside (wrapped negative RA)"
         assert mask[1] is np.True_, "RA=10 should be inside"
         assert mask[2] is np.False_, "RA=20 should be outside"
+
+
+# ---------------------------------------------------------------------------
+# HEALPix cover (every pixel that intersects the region)
+# ---------------------------------------------------------------------------
+
+
+def _cover_samples(region, spacing_deg: float, rng) -> SkyCoord:
+    """Dense samples of a cone, box, or union: its boundary plus its interior.
+
+    A pixel meets the region only if it contains a boundary point or lies
+    inside the region, so boundary samples far finer than a pixel plus a
+    dense interior touch every intersecting pixel (up to slivers of boundary
+    shorter than ``spacing_deg``). Generated with Astropy offsets and plain
+    trigonometry, independently of the cover implementation.
+    """
+    import astropy.units as u
+
+    ras: list[np.ndarray] = []
+    decs: list[np.ndarray] = []
+    for part in region._iter_atomic():
+        ra0, dec0 = part.center.ra.deg, part.center.dec.deg
+        if hasattr(part, "radius"):
+            radius = part.radius.deg
+            centre = SkyCoord(ra=ra0 * u.deg, dec=dec0 * u.deg)
+            n_edge = max(int(np.ceil(2 * np.pi * radius / spacing_deg)), 16)
+            pa = np.linspace(0.0, 360.0, n_edge, endpoint=False) * u.deg
+            edge = centre.directional_offset_by(pa, radius * (1 - 1e-9) * u.deg)
+            n_in = 20_000
+            sep = radius * np.sqrt(rng.uniform(0.0, 1.0, n_in)) * (1 - 1e-9)
+            inner = centre.directional_offset_by(
+                rng.uniform(0.0, 360.0, n_in) * u.deg, sep * u.deg
+            )
+            for pts in (edge, inner, centre):
+                ras.append(np.atleast_1d(pts.ra.deg))
+                decs.append(np.atleast_1d(pts.dec.deg))
+        else:
+            half_w, half_h = part.width.deg / 2.0, part.height.deg / 2.0
+            eps = 1e-9
+            d_lo = max(dec0 - half_h, -90.0) + eps
+            d_hi = min(dec0 + half_h, 90.0) - eps
+            r_lo, r_hi = ra0 - half_w + eps, ra0 + half_w - eps
+            n_ra = int(np.ceil((r_hi - r_lo) / spacing_deg)) + 1
+            n_dec = int(np.ceil((d_hi - d_lo) / spacing_deg)) + 1
+            edge_ra = np.linspace(r_lo, r_hi, n_ra)
+            edge_dec = np.linspace(d_lo, d_hi, n_dec)
+            ras += [edge_ra, edge_ra, np.full(n_dec, r_lo), np.full(n_dec, r_hi)]
+            decs += [np.full(n_ra, d_lo), np.full(n_ra, d_hi), edge_dec, edge_dec]
+            n_in = 20_000
+            sin_lo, sin_hi = np.sin(np.radians(d_lo)), np.sin(np.radians(d_hi))
+            ras.append(rng.uniform(r_lo, r_hi, n_in))
+            decs.append(np.degrees(np.arcsin(rng.uniform(sin_lo, sin_hi, n_in))))
+    ra = np.mod(np.concatenate(ras), 360.0)
+    dec = np.clip(np.concatenate(decs), -90.0, 90.0)
+    return SkyCoord(ra=ra, dec=dec, unit="deg", frame="icrs")
+
+
+def _sample_pixels(samples: SkyCoord, nside: int, frame: str, nest: bool) -> np.ndarray:
+    if frame == "galactic":
+        gal = samples.galactic
+        lon, lat = gal.l.rad, gal.b.rad
+    else:
+        lon, lat = samples.ra.rad, samples.dec.rad
+    return np.unique(hp.ang2pix(nside, np.pi / 2 - lat, lon, nest=nest))
+
+
+_COVER_REGIONS = [
+    pytest.param(SkyRegion.cone(150.0, -25.0, 0.3), 64, id="cone_subpixel"),
+    pytest.param(SkyRegion.cone(150.0, -25.0, 2.0), 64, id="cone_2deg"),
+    pytest.param(SkyRegion.cone(45.0, 89.6, 1.0), 64, id="cone_over_pole"),
+    pytest.param(SkyRegion.box(10.0, 30.0, 2.0, 2.0), 64, id="box_2x2"),
+    pytest.param(SkyRegion.box(0.2, -5.0, 4.0, 2.0), 32, id="box_ra_wrap_0"),
+    pytest.param(SkyRegion.box(359.5, 62.0, 3.0, 1.5), 64, id="box_ra_wrap_high_dec"),
+    pytest.param(SkyRegion.box(30.0, 88.0, 10.0, 3.0), 64, id="box_near_pole"),
+    pytest.param(SkyRegion.box(200.0, 10.0, 0.1, 0.1), 32, id="box_subpixel"),
+    pytest.param(
+        SkyRegion.union(
+            [SkyRegion.cone(40.0, 10.0, 1.5), SkyRegion.box(55.0, -20.0, 3.0, 2.0)]
+        ),
+        64,
+        id="union_cone_box",
+    ),
+]
+
+
+class TestHealpixCover:
+    @pytest.mark.parametrize("nest", [False, True], ids=["ring", "nest"])
+    @pytest.mark.parametrize("frame", ["icrs", "galactic"])
+    @pytest.mark.parametrize(("region", "nside"), _COVER_REGIONS)
+    def test_cover_contains_every_pixel_the_region_touches(
+        self, region, nside, frame, nest
+    ):
+        cover = region.healpix_cover(nside, coordinate_frame=frame, nest=nest)
+        assert cover.dtype == bool
+        assert cover.shape == (hp.nside2npix(nside),)
+
+        samples = _cover_samples(region, spacing_deg=2e-3, rng=np.random.default_rng(1))
+        assert np.all(region.contains(samples.ra.rad, samples.dec.rad))
+        touched = _sample_pixels(samples, nside, frame, nest)
+        missing = touched[~cover[touched]]
+        assert missing.size == 0, f"cover misses touched pixels {missing}"
+
+        # The centre-inside mask is always a subset of the cover.
+        mask = region.healpix_mask(nside, coordinate_frame=frame, nest=nest)
+        assert not np.any(mask & ~cover)
+
+    @pytest.mark.parametrize(
+        "radius_deg", [0.3, 2.0, 15.0], ids=["subpixel", "small", "large"]
+    )
+    def test_cone_cover_is_tight(self, radius_deg):
+        """No cone-cover pixel centre is farther than max_pixrad from the cone."""
+        nside = 64
+        region = SkyRegion.cone(150.0, -25.0, radius_deg)
+        cover = region.healpix_cover(nside)
+        theta, phi = hp.pix2ang(nside, np.flatnonzero(cover))
+        centres = SkyCoord(ra=phi, dec=np.pi / 2 - theta, unit="rad")
+        sep = centres.separation(region.center).rad
+        assert sep.max() <= region.radius.rad + hp.max_pixrad(nside) * (1 + 1e-5)
+
+    def test_box_cover_is_near_the_box(self):
+        """Box-cover pixel centres stay within a few pixel radii of the box."""
+        nside = 64
+        region = SkyRegion.box(10.0, 30.0, 4.0, 3.0)
+        cover = region.healpix_cover(nside)
+        theta, phi = hp.pix2ang(nside, np.flatnonzero(cover))
+        samples = _cover_samples(region, 2e-2, np.random.default_rng(2))
+        from scipy.spatial import cKDTree
+
+        tree = cKDTree(
+            np.column_stack(hp.ang2vec(np.pi / 2 - samples.dec.rad, samples.ra.rad).T)
+        )
+        dist, _ = tree.query(hp.ang2vec(theta, phi))
+        assert np.max(dist) <= 3.0 * hp.max_pixrad(nside)
+
+    def test_healpix_mask_semantics_unchanged(self):
+        """``healpix_mask`` stays the centre-inside selection."""
+        nside = 64
+        cone = SkyRegion.cone(150.0, -25.0, 2.0)
+        vec = hp.ang2vec(np.radians(90.0 + 25.0), np.radians(150.0))
+        expected = np.zeros(hp.nside2npix(nside), dtype=bool)
+        expected[hp.query_disc(nside, vec, np.radians(2.0))] = True
+        np.testing.assert_array_equal(cone.healpix_mask(nside), expected)
+
+        box = SkyRegion.box(359.5, 62.0, 3.0, 1.5)
+        theta, phi = hp.pix2ang(nside, np.arange(hp.nside2npix(nside)))
+        np.testing.assert_array_equal(
+            box.healpix_mask(nside), box.contains(phi, np.pi / 2 - theta)
+        )
+        # The sub-pixel cone has no pixel centre inside, but a nonempty cover.
+        small = SkyRegion.cone(150.0, -25.0, 0.3)
+        assert not small.healpix_mask(nside).any()
+        assert small.healpix_cover(nside).any()

@@ -351,6 +351,34 @@ Expect this loader to produce the brighter, count-consistent sky; see
 ``radiosim/core/sky/loaders/extragalactic.py`` for the full deviation
 list.
 
+**Region-limited draws.** With a ``region`` (cone, box, or union), the
+expected source count is ``λ = counts_per_sr × region.area_sr()`` in every
+mode and representation, the value the loader logs and records in the
+provenance notes, and every source lies inside the region, however small the
+region is relative to ``nside``. The isotropic point form draws
+``N ~ Poisson(λ)`` and samples positions uniformly in the region. The
+clustered point form and the ``healpix_map`` form draw per-pixel counts on
+every pixel that *intersects* the region
+(``SkyRegion.healpix_cover``, not the centre-inside ``healpix_mask``), place
+each source uniformly inside its pixel at 1/256 of the pixel scale, and
+reject those outside the region, so a boundary pixel contributes only its
+in-region share and a cone smaller than a pixel still receives its expected
+sources. The 1/256 child granularity biases ``λ`` by at most about
+``perimeter × (pixel scale / 256) / area`` (below 0.15% for the sub-degree to
+few-degree regions tested at ``nside`` 32-128). A region-limited
+``healpix_map`` is a sparse map on those cover pixels, so it can include
+boundary pixels whose centre lies just outside the region; each holds only
+the flux of in-region sources. Cropping it again with
+``SkyModel.filter_region`` keeps only centre-inside pixels and drops that
+boundary flux.
+
+.. note::
+
+   ``UnionRegion.area_sr()`` counts centre-inside pixels at ``nside=512``, so
+   for unions of sub-degree members the logged ``λ`` can differ from the true
+   union area by a few percent (about 2.6% low for two 0.3 deg cones). The
+   draw itself follows the true region geometry.
+
 Custom Point Sources
 --------------------
 

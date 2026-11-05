@@ -1945,3 +1945,38 @@ What changes:
 
 No fingerprint changes: the digest recipe is the same, so a result built and
 read under one release has the same `provenance_sha256` as before.
+
+## Region-limited extragalactic draws keep their expected count
+
+`extragalactic_point_sources` with a `region` now draws
+`λ = counts_per_sr × region.area_sr()` sources in expectation in every mode.
+Before, the clustered point form (the default, `clustering_amp > 0`) and the
+streamed `representation="healpix_map"` form used the Poisson rate only on
+pixels whose centre lies inside the region, so they lost 4-100% of the sources
+(all of them for a cone smaller than a pixel at the chosen `nside`).
+
+What changes:
+
+- **Seeded region-limited realizations change.** A clustered point draw or a
+  `healpix_map` draw with a `region` and an unchanged `seed` yields a different
+  realization: counts are now drawn on every pixel that intersects the region,
+  and the HEALPix form now draws one dither per source of each chunk (to
+  reject sources outside the region) before that chunk's fluxes and spectral
+  indices. Expect about `1 / (old ratio)` more sources and proportionally more
+  total flux; the old ratio was 0 for a 0.3 deg cone, 0.43 for 0.6 deg,
+  0.84-0.88 for 1-2 deg, 0.96 for 5 deg and 0.78 for a 2x2 deg box at
+  `nside=64`. Regenerate any such sky, and any visibilities computed from one.
+- **A region-limited `healpix_map` covers the intersecting pixels.** Its
+  `hpx_inds` are now `region.healpix_cover(nside)`, which can include boundary
+  pixels whose centre lies outside the region (each holds only in-region
+  flux). Averaging the map over its pixels therefore understates the region's
+  mean temperature; integrate it instead
+  (`maps.sum() * pixel_area / region.area_sr()`). Applying
+  `SkyModel.filter_region(region)` to it drops those boundary pixels.
+- **New `SkyRegion.healpix_cover`.** An abstract method on `SkyRegion`,
+  implemented by `ConeRegion`, `BoxRegion` and `UnionRegion`; a custom
+  `SkyRegion` subclass must implement it. `healpix_mask` is unchanged.
+
+Unchanged: the isotropic point form (`clustering_amp=0`, `point_sources`),
+which was already correct, and every draw without a region, which is
+bit-identical.
