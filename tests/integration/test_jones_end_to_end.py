@@ -44,12 +44,15 @@ _TERM_CONFIGURATIONS: dict[str, dict[str, Any]] = {
     "D": {
         "D": {
             "d_terms": {"kind": "explicit", "d0": [0.03, 0.01], "d1": [-0.02, 0.04]},
+            # An ``ixr`` override must name both feeds of its antenna with the
+            # same specification (R18): the IXR belongs to the antenna's whole D.
             "per_antenna": [
                 {
                     "antenna": 1,
-                    "feed": 0,
+                    "feed": feed,
                     "d_term": {"kind": "ixr", "ixr_db": 25.0, "phase_rad": 0.4},
                 }
+                for feed in (0, 1)
             ],
         }
     },

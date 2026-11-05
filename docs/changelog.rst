@@ -159,6 +159,44 @@ Changed
 Fixed
 ^^^^^
 
+- ``jones.D`` with ``kind: ixr`` produced no leakage. Both feeds received the
+  same ``d = |d| e^{i phi}`` in ``[[1, d0], [-d1^*, 1]]``, which is
+  ``sqrt(1 + |d|^2)`` times an SU(2) rotation: its Carozzi & Woan intrinsic
+  cross-polarization ratio was infinite for every ``ixr_db``, an unpolarized
+  sky acquired exactly zero cross-hand power (about ``0.10`` of Stokes I per
+  cross hand is expected at 20 dB), and the user got an array-wide ``Q``/``U``
+  rotation instead. ``kind: ixr`` now realizes the Hermitian
+  ``D = [[1, d], [d^*, 1]]``, whose singular-value IXR equals ``ixr_db``
+  exactly for every phase. ``D`` itself now uses the Conway & Kronberg / CASA
+  ``D``-table form ``[[1, d0], [d1, 1]]`` (Thompson, Moran & Swenson 2017,
+  Chapter 4), so a CASA ``d_X``/``d_Y`` (or ``d_R``/``d_L``) pair is written
+  as ``d0``/``d1`` unchanged; before, an imported CASA leakage produced the
+  cross hand ``c (d_X - d_Y)`` instead of ``c (d_Xp + d_Yq^*)``.
+
+  **Breaking:** every run with ``jones.D`` changes (``explicit`` and
+  ``frequency_polynomial`` values whose ``d1`` was written for the old
+  ``-d1^*`` lower-left entry must be rewritten as ``-conj(d1)``); an antenna
+  whose two feeds do not both come from the same ``ixr`` specification --
+  for example a single-feed ``ixr`` override, or an ``ixr`` array with one
+  feed overridden explicitly -- is rejected during setup, because it
+  could not realize the configured IXR; and ``leakage_pair_from_ixr_db`` is
+  the new two-feed conversion. See :doc:`migration_guide`.
+
+- The ionospheric ``Z`` dispersive phase had the sign of a delay,
+  ``exp(-2 pi i k_TEC sTEC / nu)``. A plasma's refractive index is below one,
+  so it *advances* the phase and delays only the group; under RadioSim's own
+  delay convention (``Kd = exp(-2 pi i nu tau)``, ``K = exp(-2 pi i b.s)``)
+  the factor is ``exp(+2 pi i k_TEC sTEC / nu)``. The old sign gave a negative
+  group delay and refracted sources toward *lower* TEC -- 37 arcsec per
+  0.01 TECU/km at 150 MHz in the wrong direction, a 74 arcsec error; they now
+  move toward higher TEC. The Faraday-rotation half of ``Z`` is unchanged.
+
+  **Breaking:** every run with a ``jones.Z`` electron column changes: the
+  per-antenna dispersive phase is conjugated, so the visibility of a
+  ``gradient`` screen and every other non-common phase changes sign; a
+  ``constant`` screen still cancels on every baseline. See
+  :doc:`migration_guide`.
+
 - Full-efield BeamFITS beams (``normalization: uvbeam_peak_common_v1``) applied
   the file's beam-frame matrix ``J_native`` directly to the celestial
   ``(North, East)`` coherency: ``E = C^dagger J_native`` relied on ``P`` for

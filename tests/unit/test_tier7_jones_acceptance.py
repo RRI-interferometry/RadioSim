@@ -580,8 +580,9 @@ def test_the_two_sky_paths_agree_with_six_direction_independent_terms_enabled(
                 dtype=np.complex128,
             )
         )
+        # The CASA ``D`` form ``[[1, d0], [d1, 1]]``.
         leakage = np.array(
-            [[1.0, 0.05 + 0.02j], [-(-0.03 + 0.04j).conjugate(), 1.0]],
+            [[1.0, 0.05 + 0.02j], [-0.03 + 0.04j, 1.0]],
             dtype=np.complex128,
         )
         return (gain * bandpass * reflection * delay) * (crosshand @ leakage)

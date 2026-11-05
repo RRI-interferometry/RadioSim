@@ -1020,7 +1020,7 @@ def test_a_leakage_override_replaces_only_that_feeds_coefficient(tmp_path) -> No
                     {
                         "antenna": 1,
                         "feed": 1,
-                        "d_term": {"kind": "ixr", "ixr_db": 20.0},
+                        "d_term": {"kind": "explicit", "d": [0.1, -0.05]},
                     }
                 ],
             }
@@ -1033,7 +1033,80 @@ def test_a_leakage_override_replaces_only_that_feeds_coefficient(tmp_path) -> No
     assert values[0, 0] == pytest.approx(0.02 + 0.0j)
     assert values[0, 1] == pytest.approx(0.03j)
     assert values[1, 0] == pytest.approx(0.02 + 0.0j)
-    assert values[1, 1] == pytest.approx(0.1 + 0.0j)
+    assert values[1, 1] == pytest.approx(0.1 - 0.05j)
+
+
+def test_an_ixr_override_on_both_feeds_replaces_that_antennas_pair(tmp_path) -> None:
+    """An ``ixr`` override gives feed 0 ``|d| e^{i phi}`` and feed 1 its conjugate.
+
+    The same values the array-wide ``ixr`` block would give, keyed by the feed
+    the override names, so that an antenna overridden on both feeds with one
+    specification is the Hermitian ``D`` that realizes its IXR.
+    """
+    override = {"kind": "ixr", "ixr_db": 20.0, "phase_rad": 0.3}
+    resolved = resolve_for(
+        tmp_path,
+        {
+            "D": {
+                "d_terms": {"kind": "explicit", "d0": [0.02, 0.0], "d1": [0.0, 0.03]},
+                "per_antenna": [
+                    {"antenna": 1, "feed": feed, "d_term": override} for feed in (0, 1)
+                ],
+            }
+        },
+    )
+    term = resolved.term("D")
+    assert term is not None
+    values = term.d_terms_at_frequency(1.0e8)
+
+    expected = 0.1 * complex(math.cos(0.3), math.sin(0.3))
+    assert values[0, 0] == pytest.approx(0.02 + 0.0j)
+    assert values[0, 1] == pytest.approx(0.03j)
+    assert values[1, 0] == pytest.approx(expected, rel=1e-14)
+    assert values[1, 1] == pytest.approx(expected.conjugate(), rel=1e-14)
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        # An array-wide ixr whose antenna 1 has one feed replaced explicitly.
+        {
+            "d_terms": {"kind": "ixr", "ixr_db": 25.0},
+            "per_antenna": [
+                {"antenna": 1, "feed": 0, "d_term": {"kind": "explicit", "d": 0.01}}
+            ],
+        },
+        # An explicit array whose antenna 1 has an ixr on one feed only.
+        {
+            "d_terms": {"kind": "explicit", "d0": 0.02, "d1": 0.03},
+            "per_antenna": [
+                {"antenna": 1, "feed": 1, "d_term": {"kind": "ixr", "ixr_db": 20.0}}
+            ],
+        },
+        # Two ixr feeds of one antenna that disagree on the phase.
+        {
+            "d_terms": {"kind": "ixr", "ixr_db": 25.0},
+            "per_antenna": [
+                {
+                    "antenna": 1,
+                    "feed": 1,
+                    "d_term": {"kind": "ixr", "ixr_db": 25.0, "phase_rad": 0.2},
+                }
+            ],
+        },
+    ],
+)
+def test_an_antenna_with_a_split_ixr_leakage_is_rejected_with_r18(
+    tmp_path, block: dict[str, Any]
+) -> None:
+    """R18: the IXR is a property of an antenna's whole ``D``, not of a feed.
+
+    An antenna whose two feeds do not come from one ``ixr`` specification
+    would realize some IXR other than the configured one, so the document is
+    refused rather than run.
+    """
+    with pytest.raises(InvalidJonesConfigError, match="antenna 1 an 'ixr' leakage"):
+        resolve_for(tmp_path, {"D": block})
 
 
 def test_a_crosshand_override_may_change_only_one_of_its_two_values(

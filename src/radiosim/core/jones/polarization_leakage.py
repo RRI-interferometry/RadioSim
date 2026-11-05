@@ -1,18 +1,22 @@
 """The polarization leakage term (D).
 
-``D_p`` carries the first-order cross-coupling between an antenna's two feed
-chains::
+``D_p`` carries the cross-coupling between an antenna's two feed chains::
 
-    D_p(nu) = [[ 1,            d_p0(nu) ],
-               [ -d_p1(nu)^*,  1        ]]
+    D_p(nu) = [[ 1,          d_p0(nu) ],
+               [ d_p1(nu),   1        ]]
 
-``d_p0`` is the leakage of feed 1's signal into feed 0's chain and ``d_p1`` the
-converse.  Both are dimensionless and complex; ``|d| ~ 0.01-0.05`` is typical of
-a well built receiver.  The conjugate-and-negate on the lower left is the
-Hamaker, Bregman & Sault convention, and it is what makes ``D`` reduce to a
-(scaled) rotation for real, equal leakages -- the property
-``tests/unit/test_jones/test_leakage.py`` pins, because a sign or conjugate
-error there is invisible in every other check.
+so that the two chain voltages are ``v_0 = e_0 + d_p0 e_1`` and
+``v_1 = e_1 + d_p1 e_0``.  ``d_p0`` is the leakage of feed 1's signal into feed
+0's chain and ``d_p1`` the converse.  Both are dimensionless and complex;
+``|d| ~ 0.01-0.05`` is typical of a well built receiver.
+
+This is the Conway & Kronberg (1969) D-term form that Thompson, Moran & Swenson
+(2017, Chapter 4) use and that CASA's ``D`` Jones table stores (one complex
+``d`` per feed, written ``[[1, d_X], [d_Y, 1]]`` for linear and
+``[[1, d_R], [d_L, 1]]`` for circular feeds): a leakage solved by CASA, AIPS or
+MIRIAD, or exported from a CASA ``D`` table, maps onto ``d0 = d_X`` (or
+``d_R``) and ``d1 = d_Y`` (or ``d_L``) with no sign or conjugate.  The
+lower-left entry carries no conjugate and no minus sign.
 
 ``D`` sits **correlator-side of ``C``**, so it is defined per feed *index* 0/1 in the antenna's own
 receptor basis and not per ``x``/``y``.  That placement is a physical claim, not
@@ -25,8 +29,9 @@ used to be three classes:
 ``explicit``
     complex ``d0`` and ``d1`` per antenna;
 ``ixr``
-    an intrinsic cross-polarization ratio in dB, converted by
-    ``|d| = 1 / sqrt(IXR_lin)`` with ``IXR_lin = 10^(IXR_dB/10)``;
+    an intrinsic cross-polarization ratio in dB, realized as the Hermitian
+    leakage ``d0 = |d| e^{i phi}``, ``d1 = d0^*`` with
+    ``|d| = 1 / sqrt(IXR_lin)`` and ``IXR_lin = 10^(IXR_dB/10)``;
 ``frequency_polynomial``
     ``d(nu)`` as a complex polynomial in normalized frequency, which is what the
     deleted frequency-dependent leakage class was; ``docs/migration_guide.md``
@@ -38,45 +43,60 @@ is frequency-capable by construction.  Beam squint is a *beam* property and is
 routed to the beam subsystem rather than modelled as a direction-dependent
 D-term, which would create the second beam pathway, which is not allowed.
 
-The IXR conversion, and why it is written this way
---------------------------------------------------
-Carozzi & Woan (2011) define ``IXR_J = ((kappa + 1)/(kappa - 1))^2`` for the
-condition number ``kappa`` of the Jones matrix.  The convention above,
-``[[1, d], [-d^*, 1]]``, has equal singular values --
-``D^dagger D = (1 + |d|^2) I2`` -- so by itself it has unit condition number.
-The ``1 +- |d|`` singular-value pair the derivation uses belongs instead to
-the Hermitian matrix ``[[1, d], [d^*, 1]]``, whose condition number is
-``kappa = (1 + |d|)/(1 - |d|)``; writing
-``s = sqrt(IXR_lin)`` gives ``kappa = (s + 1)/(s - 1)`` and therefore
-``|d| = (kappa - 1)/(kappa + 1) = 1/s``.  A larger IXR is a *smaller* leakage,
-``|d| -> 0`` as ``IXR_dB -> infinity``, and ``|d| = 1`` at ``IXR_dB = 0``.
+The IXR realization, and why it is written this way
+---------------------------------------------------
+Carozzi & Woan (2011) define the intrinsic cross-polarization ratio of a Jones
+matrix from its singular values ``sigma_max >= sigma_min``: with the condition
+number ``kappa = sigma_max / sigma_min``,
+``IXR = ((kappa + 1)/(kappa - 1))^2``.  It is a property of the antenna's
+*whole* 2x2 matrix, invariant under any unitary factor on either side, so a
+leakage that is a scaled unitary -- ``d1 = -d0^*``, which is
+``sqrt(1 + |d|^2)`` times an SU(2) rotation -- has ``kappa = 1`` and infinite
+IXR: it rotates ``(Q, U, V)`` and moves no total power into the cross hands.
 
-The inverted form ``(sqrt(IXR_lin) - 1)/(sqrt(IXR_lin) + 1)`` is a common
-mistake: it is what ``(kappa - 1)/(kappa + 1)`` becomes if ``kappa`` and ``s``
-are interchanged.
+``kind: ixr`` therefore builds the Hermitian matrix
+``D = [[1, d], [d^*, 1]]``, whose eigenvalues ``1 +- |d|`` are its singular
+values.  Then ``kappa = (1 + |d|)/(1 - |d|)``, ``(kappa + 1)/(kappa - 1) =
+1/|d|`` and
+
+    IXR = 1 / |d|^2     exactly, for every phase phi,
+
+so ``|d| = 1/sqrt(IXR_lin)``: ``IXR_dB = -20 log10 |d|``, 20 dB is
+``|d| = 0.1`` and 30 dB about ``0.032``.  The phase ``phi`` does not change
+the realized IXR; it sets which linear combination of the two feeds leaks.
+Because the IXR is an antenna property, an antenna whose two feeds do not both
+come from the same ``ixr`` specification is rejected at resolution rather than
+given a matrix whose realized IXR differs from the configured one.
 
 What ``D`` does to a visibility
 -------------------------------
 ``V_pq -> D_p V_pq D_q^H`` in native-feed coordinates before ``H``.  In the
 matched scalar-beam oracle the homogeneous default-linear receptors use
 ``C=P`` on both antennas and matching ``linear_xy`` output makes ``H=I2``.  An
-unpolarized source then gives a leakage-free cell ``c I2``, and the reported
-corrupted cross hand is exactly
+unpolarized source then gives a leakage-free cell ``c I2``, and the corrupted
+cell is ``c D_p D_q^H``, whose cross hands are exactly
 
-    V_01 = c (d_p0 - d_q1)
+    V_01 = c (d_p0 + d_q1^*),      V_10 = c (d_p1 + d_q0^*)
 
-where ``c=I/2`` in the normalized unit-response case.  ``D_q^H`` contributes
-``-d_q1`` at ``[0, 1]``, not ``+d_q1^*``.  This is a
-first-order prediction; under this matched setup it is exact, and the tests read
-``c`` from the leakage-free run and assert the relation at machine precision.
+where ``c=I/2`` in the normalized unit-response case -- the classic
+instrumental-polarization result (Thompson, Moran & Swenson 2017, Chapter 4),
+here exact rather than first order.  The parallel hands pick up the
+second-order ``c (1 + d_p0 d_q0^*)`` and ``c (1 + d_p1 d_q1^*)``.  For an
+``ixr`` array (every antenna the same Hermitian ``D``) that is
+``V_01 / V_00 = 2 d / (1 + |d|^2)``.
 
 References
 ----------
-Hamaker, Bregman & Sault (1996), A&AS 117, 137, Section 4 -- the ``D``
-factorization and the first-order form used here.
-Sault, Hamaker & Bregman (1996), A&AS 117, 149.
+Conway & Kronberg (1969), MNRAS 142, 11 -- the ``v = e + d e_other`` D-term form.
+Thompson, Moran & Swenson (2017), *Interferometry and Synthesis in Radio
+Astronomy*, 3rd ed., Chapter 4 -- instrumental polarization and the
+cross-hand response ``(d_p + d_q^*) I``.
+Hamaker, Bregman & Sault (1996), A&AS 117, 137 -- the Jones-matrix measurement
+equation the ``D`` factor sits in.
 Smirnov (2011), A&A 527, A106 (Paper I), Section 6.4.
-Carozzi & Woan (2011), IEEE Trans. Antennas Propag. 59, 2058 -- the IXR measure.
+CASA ``D`` (instrumental polarization) Jones and calibration tables.
+Carozzi & Woan (2011), "A fundamental figure of merit for radio
+polarimeters", IEEE Trans. Antennas Propag. 59, 2058 -- the IXR.
 """
 
 from __future__ import annotations
@@ -93,7 +113,12 @@ from radiosim.core.jones_errors import require_finite_jones_block
 if TYPE_CHECKING:
     from radiosim.core.jones.directions import DirectionBatch
 
-__all__ = ["LeakageCoefficient", "PolarizationLeakageJones"]
+__all__ = [
+    "LeakageCoefficient",
+    "PolarizationLeakageJones",
+    "leakage_from_ixr_db",
+    "leakage_pair_from_ixr_db",
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,17 +198,32 @@ class LeakageCoefficient:
 
 
 def leakage_from_ixr_db(ixr_db: float, phase_rad: float = 0.0) -> complex:
-    """Return ``d = |d| exp(i phi)`` for an intrinsic cross-polarization ratio.
+    """Return feed 0's ``d = |d| exp(i phi)`` for an intrinsic cross-polarization ratio.
 
-    ``|d| = 1 / sqrt(10^(IXR_dB/10))``, equivalently ``IXR_dB = -20 log10 |d|``;
-    see the module docstring for the derivation from Carozzi & Woan (2011).  A
-    module-level function rather than a method, because it is the one conversion
-    and both the resolution step and the documentation quote it.
+    ``|d| = 1 / sqrt(10^(IXR_dB/10))``, equivalently ``IXR_dB = -20 log10 |d|``.
+    This is only the *feed 0* value: the antenna's realized IXR equals
+    ``ixr_db`` because feed 1 carries the conjugate, which makes ``D``
+    Hermitian -- use :func:`leakage_pair_from_ixr_db` for the pair.  See the
+    module docstring for the derivation from Carozzi & Woan (2011).
     """
     magnitude = 10.0 ** (-float(ixr_db) / 20.0)
     return complex(
         magnitude * np.cos(float(phase_rad)), magnitude * np.sin(float(phase_rad))
     )
+
+
+def leakage_pair_from_ixr_db(
+    ixr_db: float, phase_rad: float = 0.0
+) -> tuple[complex, complex]:
+    """Return the ``(d0, d1)`` pair whose ``D`` has exactly the requested IXR.
+
+    ``d0 = |d| exp(i phi)`` and ``d1 = d0^*``, so ``D = [[1, d], [d^*, 1]]`` is
+    Hermitian with singular values ``1 +- |d|`` and Carozzi & Woan IXR
+    ``1/|d|^2 = 10^(IXR_dB/10)`` for every ``phi``.  The single conversion both
+    the resolution step and the documentation quote.
+    """
+    feed_0 = leakage_from_ixr_db(ixr_db, phase_rad)
+    return feed_0, feed_0.conjugate()
 
 
 class PolarizationLeakageJones(JonesTerm):
@@ -276,11 +316,11 @@ class PolarizationLeakageJones(JonesTerm):
     def is_unitary(self) -> bool:
         """``True`` only for a zero leakage.
 
-        ``D`` is non-unitary for any non-zero ``d``.
-        ``D D^H = [[1 + |d_0|^2, ...], [..., 1 + |d_1|^2]]``, which is ``I2``
-        only when both vanish -- a leaking receptor moves power between the two
-        chains, and a matrix that did that while preserving ``J J^H = I`` would
-        be a rotation rather than a leakage.
+        ``D`` is non-unitary for any non-zero ``d``:
+        ``D D^H = [[1 + |d_0|^2, d_0 + d_1^*], [d_1 + d_0^*, 1 + |d_1|^2]]``,
+        which is ``I2`` only when both vanish.  (It is a *scaled* unitary when
+        ``d_1 = -d_0^*``; that special case has infinite IXR and moves no power
+        between the chains, which is why ``kind: ixr`` never produces it.)
         """
         return self._is_zero()
 
@@ -338,6 +378,6 @@ class PolarizationLeakageJones(JonesTerm):
         block[0, 0, 0] = 1.0
         block[0, 1, 1] = 1.0
         block[0, 0, 1] = feed_0.at(frequency_hz)
-        block[0, 1, 0] = -feed_1.at(frequency_hz).conjugate()
+        block[0, 1, 0] = feed_1.at(frequency_hz)
         require_finite_jones_block(self.name, block)
         return backend.xp.array(block, dtype=dtype)

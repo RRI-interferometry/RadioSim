@@ -25,7 +25,9 @@ each stage before moving to the next:
    ``per_baseline`` existence (R14) and duplication (R5, in its baseline-keyed
    form);
 4. physical-range validation -- R8 for ``Rc``, R9 for ``Z``, R10 for ``T``,
-   R16 for ``Q``, R17 for ``M``;
+   R16 for ``Q``, R17 for ``M``, R18 for ``D`` (an antenna whose two feeds do
+   not share one ``ixr`` specification, which could not realize the configured
+   intrinsic cross-polarization ratio);
 5. cross-object consistency -- bandpass frequency coverage (R11) and mount types
    (R12, R15);
 6. the identity check (R7), **last**, because it needs fully resolved values.
@@ -90,7 +92,7 @@ from radiosim.core.jones.parallactic import (
 from radiosim.core.jones.polarization_leakage import (
     LeakageCoefficient,
     PolarizationLeakageJones,
-    leakage_from_ixr_db,
+    leakage_pair_from_ixr_db,
 )
 from radiosim.core.jones.troposphere import (
     TroposphereJones,
@@ -915,8 +917,16 @@ def _resolve_leakage_coefficient(
             value = as_complex(model.d0 if feed == 0 else model.d1)
         return LeakageCoefficient(coefficients=(value,))
     if model.kind == "ixr":
+        # Feed 0 carries ``|d| e^{i phi}`` and feed 1 its conjugate, so that an
+        # antenna whose two feeds share one ``ixr`` specification has the
+        # Hermitian ``D = [[1, d], [d^*, 1]]`` and therefore *realizes* the
+        # configured Carozzi & Woan IXR.  The same rule applies to a per-feed
+        # override, keyed by the feed it names; R18 rejects an antenna whose
+        # two feeds do not share one specification.
         return LeakageCoefficient(
-            coefficients=(leakage_from_ixr_db(model.ixr_db, model.phase_rad),)
+            coefficients=(
+                leakage_pair_from_ixr_db(model.ixr_db, model.phase_rad)[feed],
+            )
         )
     if hasattr(model, "coefficients"):
         written = model.coefficients
@@ -928,6 +938,54 @@ def _resolve_leakage_coefficient(
         reference_frequency_hz=reference,
         scale_frequency_hz=scale,
     )
+
+
+def _ixr_specification(model: Any) -> tuple[float, float] | None:
+    """Return ``(ixr_db, phase_rad)`` for an ``ixr`` leakage model, else ``None``."""
+    if model.kind != "ixr":
+        return None
+    return float(model.ixr_db), float(model.phase_rad)
+
+
+def _reject_split_ixr_leakage(
+    config: LeakageTermConfig,
+    *,
+    antenna_numbers: Sequence[int],
+    overrides: Mapping[tuple[int, int], Any],
+) -> None:
+    """Raise R18 when an antenna's two feeds do not share one ``ixr`` model.
+
+    The intrinsic cross-polarization ratio is a property of an antenna's whole
+    ``2x2`` ``D`` (Carozzi & Woan 2011: it is read from the matrix's singular
+    values), not of one feed.  ``kind: ixr`` realizes the configured value
+    exactly only when *both* feeds of the antenna come from the same
+    ``(ixr_db, phase_rad)``, which makes ``D`` Hermitian.  An antenna that
+    mixed an ``ixr`` feed with an explicit, polynomial, or differently
+    configured ``ixr`` feed would silently realize some other IXR, so it is
+    refused instead; ``kind: explicit`` is the way to write arbitrary
+    per-feed leakages.
+    """
+    default = _ixr_specification(config.d_terms)
+    for number in antenna_numbers:
+        specifications: list[tuple[float, float] | None] = []
+        for feed in (0, 1):
+            override = overrides.get((number, feed))
+            if override is None:
+                specifications.append(default)
+            else:
+                specifications.append(_ixr_specification(override.d_term))
+        if all(item is None for item in specifications):
+            continue
+        if specifications[0] == specifications[1]:
+            continue
+        raise InvalidJonesConfigError(
+            f"jones.D gives antenna {number} an 'ixr' leakage on one feed but a "
+            "different leakage on the other; the intrinsic cross-polarization "
+            "ratio is a property of the antenna's whole D matrix, so both feeds "
+            "must come from the same ixr_db and phase_rad. Override both feeds "
+            "with the same 'ixr' block, or use kind: explicit for per-feed "
+            "leakages."
+        )
 
 
 def _resolve_leakage_term(
@@ -1320,7 +1378,7 @@ def resolve_jones_terms(
     Raises
     ------
     InvalidJonesConfigError
-        R2, R5, R6, R8, R9, R10, R11, R16, R17, or a derived default that cannot
+        R2, R5, R6, R8, R9, R10, R11, R16, R17, R18, or a derived default that cannot
         be computed.  **Not** R13: its condition is about directions, so ``T`` and
         ``Z`` raise it themselves at evaluation.
     JonesAssignmentError
@@ -1431,9 +1489,10 @@ def resolve_jones_terms(
         )
 
     # Stage 4 -- physical-range validation.  No range rejection belongs to G,
-    # B, Kd, X or D: their parameters are unbounded by physics (a gain may be
+    # B, Kd or X: their parameters are unbounded by physics (a gain may be
     # any complex number and a delay any real one), which is why R8-R10 name
-    # Rc, Z and T instead.
+    # Rc, Z and T instead.  D's one stage-4 rule, R18, is not a range but a
+    # realizability check: an ``ixr`` antenna must be able to realize its IXR.
     if "Rc" in configured:
         reflection_config = config.Rc
         assert reflection_config is not None
@@ -1454,6 +1513,14 @@ def resolve_jones_terms(
         smearing_config = config.Q
         assert smearing_config is not None
         _reject_inert_smearing(smearing_config)
+    if "D" in configured:
+        leakage_config = config.D
+        assert leakage_config is not None
+        _reject_split_ixr_leakage(
+            leakage_config,
+            antenna_numbers=antenna_numbers,
+            overrides=overrides_by_term["D"],
+        )
     if "M" in configured:
         closure_config = config.M
         assert closure_config is not None

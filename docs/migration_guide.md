@@ -1660,3 +1660,63 @@ What changes:
   (`psi(s) = 0`); the corrected production cube is pinned separately and has
   so far been measured only on `osx-arm64-py311` and `osx-arm64-py312`. Its
   other platform cells fail closed until measured.
+
+## Polarization leakage uses the CASA D form, and `kind: ixr` leaks
+
+`jones.D` used `D = [[1, d0], [-d1^*, 1]]`, and `kind: ixr` gave both feeds the
+same `d`. That matrix is `sqrt(1 + |d|^2)` times an SU(2) rotation: its
+singular values are equal, so its intrinsic cross-polarization ratio
+(Carozzi & Woan 2011, from the singular values) was infinite whatever `ixr_db`
+said, and an unpolarized source acquired no cross-hand power at all.
+
+What changes:
+
+- **The matrix is now `D = [[1, d0], [d1, 1]]`**, the Conway & Kronberg /
+  Thompson, Moran & Swenson (2017, Chapter 4) form that a CASA `D` table
+  stores. A CASA, AIPS or MIRIAD leakage solution `(d_X, d_Y)` (or `(d_R, d_L)`)
+  is written as `d0: d_X`, `d1: d_Y` with no sign or conjugate. An unpolarized
+  source gives `XY = c (d_p0 + d_q1^*)` and `YX = c (d_p1 + d_q0^*)`.
+- **An `explicit` or `frequency_polynomial` block written for the old form**
+  reproduces its old matrix if every `d1` (or `coefficients1` entry) is
+  replaced by `-conj(d1)`; `d0` is unchanged.
+- **`kind: ixr` now builds the Hermitian `D = [[1, d], [d^*, 1]]`**
+  (`d0 = |d| e^{i phi}`, `d1 = d0^*`), whose singular values `1 +- |d|` give a
+  realized IXR of exactly `1/|d|^2 = 10^(ixr_db/10)`. At 20 dB an unpolarized
+  source now shows `|XY / XX| = 2 sqrt(IXR) / (1 + IXR) = 0.198`. The old
+  output, an array-wide `(Q, U)` rotation, is what `explicit` with
+  `d1 = -conj(d0)` produces, if that is what was wanted.
+- **`phase_rad` of an `ixr` block** is the phase of feed 0's `d`; feed 1
+  carries its negative. It no longer means "the same phase on both feeds",
+  and it does not change the realized IXR.
+- **An antenna whose two feeds do not share one `ixr` specification is
+  rejected during setup** with an `InvalidJonesConfigError`: a
+  single-feed `ixr` override, an `ixr` override on an `explicit` array, an
+  `ixr` array with one feed overridden explicitly, or two `ixr` feeds with
+  different `ixr_db` or `phase_rad`. The IXR is a property of the antenna's
+  whole matrix; override both feeds with the same `ixr` block, or write the
+  per-feed values with `kind: explicit`.
+- **`leakage_from_ixr_db` returns only feed 0's value**;
+  `radiosim.core.jones.polarization_leakage.leakage_pair_from_ixr_db` returns
+  the `(d0, d1)` pair.
+- **Every visibility and fingerprint of a run with `jones.D` changes.**
+
+## The ionospheric dispersive phase is a phase advance
+
+`jones.Z` applied `exp(-2 pi i k_TEC sTEC / nu)`, the sign RadioSim gives a
+*delay*. The ionosphere's refractive index is below one, so it advances the
+carrier phase (excess phase path `-40.308 TEC / nu^2`) and delays only the
+group; the factor is now `exp(+2 pi i k_TEC sTEC / nu)`, with
+`k_TEC = 40.308e16 / c` unchanged.
+
+What changes:
+
+- **Visibilities of any run with a nonzero electron column change.** Each
+  antenna's dispersive phase is conjugated, so a `gradient` screen's baseline
+  phase changes sign, and a source seen through a TEC gradient is now
+  displaced *toward* higher TEC by `40.308 grad(TEC) / nu^2` radians (it used to
+  move the same distance the other way). A `constant` screen still cancels
+  exactly on every baseline.
+- **`IonosphereJones.dispersive_phase_rad`** returns `+2 pi k_TEC sTEC / nu`,
+  positive for a positive column.
+- **The Faraday-rotation half is unchanged**: `F(RM lambda^2)` still raises
+  the IAU position angle by `RM lambda^2` for `RM > 0`.

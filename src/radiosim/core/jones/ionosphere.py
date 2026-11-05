@@ -6,7 +6,7 @@ the ionospheric Faraday rotation of the same column::
 
     Z_p(s, nu) = exp( i phi_TEC ) * F( psi_F )
 
-    phi_TEC = -2 pi k_TEC * sTEC(s) / nu,   k_TEC = 40.308e16 / c Hz TECU^-1
+    phi_TEC = +2 pi k_TEC * sTEC(s) / nu,   k_TEC = 40.308e16 / c Hz TECU^-1
     psi_F   = RM_ion * lambda^2
 
     F(a) = [[ cos a, -sin a ],
@@ -17,6 +17,32 @@ commutes and does not touch polarization -- and it scales exactly as
 ``1 / nu``.  The Faraday half is a real rotation and scales exactly as
 ``1 / nu^2`` through ``lambda^2``.  Both are direction-dependent, the first
 through the slant mapping and the second not at all (see below).
+
+The sign of the dispersive phase
+--------------------------------
+A cold, magnetized plasma has phase refractive index
+``n = 1 - 40.308 N_e / nu^2 < 1`` (SI, ``N_e`` in electrons m^-3), so the
+carrier's excess *phase* path through a column ``TEC`` is negative,
+``L_phase = -40.308 TEC / nu^2``, while the excess *group* path is
+``+40.308 TEC / nu^2``: the ionosphere advances the phase and delays the group
+(Thompson, Moran & Swenson 2017, 3rd ed., Chapter 14).  RadioSim maps a delay ``tau``
+to ``exp(-2 pi i nu tau)`` everywhere -- ``Kd``, ``T``, ``Rc`` and the
+geometric ``K = exp(-2 pi i b.s / lambda)`` with ``b = x_q - x_p`` all do --
+so the phase delay ``tau = L_phase / c`` becomes
+
+    exp(-2 pi i nu L_phase / c) = exp(+2 pi i k_TEC sTEC / nu),
+
+a **positive** phase for a positive column.  Its group delay
+``-(1/2 pi) d(phi_TEC)/d nu = +k_TEC sTEC / nu^2`` is positive, as a group
+delay through a plasma must be.
+
+The observable consequence is the direction of refraction.  Under a column that
+grows toward East, ``V_pq`` on a baseline with ``b`` pointing East acquires
+``phi_p - phi_q = -2 pi k_TEC (sTEC_q - sTEC_p) / nu < 0``, which is exactly the
+geometric phase of a source displaced East by
+``40.308 dTEC/dx / nu^2`` radians.  The wavefront is advanced where the column
+is larger, so it tilts as if it came from that side: sources appear displaced
+**toward higher TEC** (37 arcsec per 0.01 TECU km^-1 at 150 MHz).
 
 The slant mapping
 -----------------
@@ -125,15 +151,15 @@ SPEED_OF_LIGHT_M_PER_S: Final[float] = 299_792_458.0
 EARTH_RADIUS_M: Final[float] = 6_371_000.0
 
 #: ``k_TEC``: the dispersive phase constant in Hz per TECU, so that
-#: ``phi = -2 pi k_TEC sTEC / nu`` with ``sTEC`` in TECU.
+#: ``phi = +2 pi k_TEC sTEC / nu`` with ``sTEC`` in TECU.
 #:
-#: Derived rather than transcribed.  The ionospheric excess *path* is
-#: ``40.308 TEC / nu^2`` metres with ``TEC`` in electrons m^-2 (TMS eq. 13.128),
-#: one TECU is ``1e16`` electrons m^-2, and a path ``L`` is a phase
-#: ``2 pi nu L / c`` -- so the constant is ``40.308e16 / c`` and equals the
-#: ``1.3445e9`` quoted to five significant figures.  Writing the
-#: derivation instead of the number is what makes the ``1/nu`` scaling and the
-#: sign checkable rather than asserted.
+#: Derived rather than transcribed.  The magnitude of the ionospheric excess
+#: path is ``40.308 TEC / nu^2`` metres with ``TEC`` in electrons m^-2 (TMS
+#: eq. 13.128) -- negative for the phase, positive for the group -- one TECU is
+#: ``1e16`` electrons m^-2, and a path ``L`` is a phase ``2 pi nu L / c`` -- so
+#: the constant is ``40.308e16 / c`` and equals the ``1.3445e9`` quoted to five
+#: significant figures.  The sign is not in the constant; see the module
+#: docstring for why the phase it multiplies is positive.
 TEC_PHASE_CONSTANT_HZ_PER_TECU: Final[float] = 40.308e16 / SPEED_OF_LIGHT_M_PER_S
 
 
@@ -504,14 +530,16 @@ class IonosphereJones(JonesTerm):
         directions: DirectionBatch,
         frequency_hz: float,
     ) -> npt.NDArray[np.float64]:
-        """Return ``-2 pi k_TEC sTEC / nu`` per direction, in radians.
+        """Return ``+2 pi k_TEC sTEC / nu`` per direction, in radians.
 
-        Negative for a positive column, matching the geometric phase's own
-        ``exp(-2 pi i b.s)`` sign: a positive excess path is a negative phase on
-        every RadioSim propagation term.
+        Positive for a positive column.  Every RadioSim propagation term maps a
+        delay ``tau`` to ``exp(-2 pi i nu tau)`` -- the geometric phase's own
+        ``exp(-2 pi i b.s)`` sign -- and the plasma's excess *phase* path is
+        negative (``n < 1``: a phase advance, with a positive group delay), so
+        the phase it produces is positive.
         """
         return (
-            -2.0
+            2.0
             * math.pi
             * TEC_PHASE_CONSTANT_HZ_PER_TECU
             * self.slant_tec_tecu(antenna_idx, directions)

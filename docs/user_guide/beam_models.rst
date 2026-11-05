@@ -799,8 +799,8 @@ represent both a tracking mount and a ground-fixed efield pattern.
 
 **Cross-polar diagnostic.** The intrinsic cross-polarization ratio of the
 accepted :math:`J_{\rm native}` follows Carozzi and Woan's polarimetric
-definition (T. D. Carozzi and G. Woan, *A generalized measure of the
-intrinsic cross-polarization ratio*, IEEE Trans. Antennas Propag. **59**,
+definition (T. D. Carozzi and G. Woan, *A fundamental figure of merit
+for radio polarimeters*, IEEE Trans. Antennas Propag. **59**,
 2058, 2011, DOI 10.1109/TAP.2011.2143664): from the singular values
 :math:`\sigma_{\max} \ge \sigma_{\min}` and
 :math:`\kappa = \sigma_{\max}/\sigma_{\min}`,

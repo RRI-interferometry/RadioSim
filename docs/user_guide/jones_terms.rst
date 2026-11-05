@@ -512,19 +512,31 @@ is direction-independent, optionally frequency-dependent, **non-diagonal** and
 
    D_p(\nu) = \begin{bmatrix}
        1 & d_{p0}(\nu) \\
-       -d_{p1}(\nu)^{*} & 1
-   \end{bmatrix}
+       d_{p1}(\nu) & 1
+   \end{bmatrix},
+   \qquad
+   v_0 = e_0 + d_{p0}\, e_1, \quad v_1 = e_1 + d_{p1}\, e_0 .
 
 :math:`d_{p0}` is the leakage of feed 1's signal into feed 0's chain and
 :math:`d_{p1}` the converse. Both are dimensionless and complex;
-:math:`|d| \sim 0.01`–:math:`0.05` is typical of a well built receiver. The
-conjugate-and-negate on the lower left is the Hamaker, Bregman & Sault
-convention, and it is what makes ``D`` reduce to a scaled rotation for real,
-equal leakages.
+:math:`|d| \sim 0.01`–:math:`0.05` is typical of a well built receiver.
 
-*Reference:* Hamaker, Bregman & Sault (1996), A&AS **117**, 137, §4; Sault,
-Hamaker & Bregman (1996), A&AS **117**, 149; Smirnov (2011), §6.4; Carozzi &
-Woan (2011), IEEE TAP **59**, 2058 (IXR).
+**Convention.** This is the D-term form of Conway & Kronberg (1969) and
+Thompson, Moran & Swenson (2017, Chapter 4), and the form a CASA ``D``
+(instrumental polarization) calibration table stores:
+:math:`\bigl[\begin{smallmatrix}1 & d_X\\ d_Y & 1\end{smallmatrix}\bigr]` for
+linear feeds and
+:math:`\bigl[\begin{smallmatrix}1 & d_R\\ d_L & 1\end{smallmatrix}\bigr]` for
+circular ones. A CASA, AIPS or MIRIAD leakage solution therefore maps onto
+RadioSim with **no sign change and no conjugate**: ``d0`` is :math:`d_X` (or
+:math:`d_R`) and ``d1`` is :math:`d_Y` (or :math:`d_L`), in the antenna's
+native feed order (X = feed 0 = East for a native linear antenna).
+
+*Reference:* Conway & Kronberg (1969), MNRAS **142**, 11; Thompson, Moran &
+Swenson (2017), *Interferometry and Synthesis in Radio Astronomy*, 3rd ed.,
+Chapter 4; Hamaker, Bregman & Sault (1996), A&AS **117**, 137; Sault, Hamaker &
+Bregman (1996), A&AS **117**, 149; Smirnov (2011), §6.4; CASA ``D`` Jones;
+Carozzi & Woan (2011), IEEE TAP **59**, 2058 (IXR).
 
 Configuration
 ~~~~~~~~~~~~~
@@ -541,9 +553,8 @@ Configuration
          - antenna: 3
            feed: 1
            d_term:              # a per-antenna override names ONE feed
-             kind: ixr
-             ixr_db: 30.0
-             phase_rad: 0.0
+             kind: explicit
+             d: [0.0, 0.03]
 
 The array-wide field is ``d_terms`` and the override field is ``d_term``. The
 names differ by one letter because the shapes do: the array-wide block names both
@@ -556,23 +567,50 @@ The three kinds
 
 ``explicit``
     Complex ``d0`` and ``d1``, each written ``[re, im]`` or as a bare real
-    number. Both default to zero, so a block may name one feed only.
+    number. Both default to zero, so a block may name one feed only. This is
+    the kind to use for leakages exported from a CASA ``D`` table (see the
+    convention above).
 
 ``ixr``
-    An intrinsic cross-polarization ratio in decibels, converted by
+    An intrinsic cross-polarization ratio in decibels, realized as the
+    Hermitian leakage
 
     .. math::
 
+       D = \begin{bmatrix} 1 & d \\ d^{*} & 1 \end{bmatrix},
+       \qquad
+       d = |d|\, e^{i\phi},
+       \qquad
        |d| = \frac{1}{\sqrt{\mathrm{IXR}_\mathrm{lin}}},
        \qquad
-       \mathrm{IXR}_\mathrm{lin} = 10^{\mathrm{IXR}_\mathrm{dB}/10}
+       \mathrm{IXR}_\mathrm{lin} = 10^{\mathrm{IXR}_\mathrm{dB}/10},
 
-    equivalently :math:`\mathrm{IXR}_\mathrm{dB} = -20\log_{10}|d|`. A *larger*
-    IXR is a *smaller* leakage: 30 dB is about 3 per cent, 20 dB about 10 per
-    cent. ``ixr_db`` must be positive — :math:`0` dB is a completely
-    depolarizing receptor (:math:`|d| = 1`), and a negative value would mean a
-    leakage larger than the direct path, which the first-order form does not
-    describe. Use ``per_antenna`` to give the two feeds different phases.
+    i.e. ``d0`` :math:`= d` and ``d1`` :math:`= d^{*}`, with :math:`\phi` the
+    ``phase_rad`` field. Carozzi & Woan (2011) define the IXR of a Jones matrix
+    from its singular values :math:`\sigma_{\max} \ge \sigma_{\min}`: with
+    :math:`\kappa = \sigma_{\max}/\sigma_{\min}`,
+    :math:`\mathrm{IXR} = \bigl((\kappa + 1)/(\kappa - 1)\bigr)^2`. The
+    Hermitian ``D`` has singular values :math:`1 \pm |d|`, so its realized IXR
+    is exactly :math:`1/|d|^2 = \mathrm{IXR}_\mathrm{lin}` for every
+    :math:`\phi`; :math:`\mathrm{IXR}_\mathrm{dB} = -20\log_{10}|d|`. A *larger*
+    IXR is a *smaller* leakage: 20 dB is :math:`|d| = 0.1`, 30 dB about
+    :math:`0.032`. ``ixr_db`` must be positive — :math:`0` dB
+    (:math:`|d| = 1`) makes ``D`` singular, a receptor that measures no
+    polarization, and no matrix has an IXR below :math:`0` dB.
+
+    The phase does not change the IXR; it chooses which combination of the two
+    feeds leaks. A *scaled unitary* matrix such as
+    :math:`\bigl[\begin{smallmatrix}1 & d\\ -d^{*} & 1\end{smallmatrix}\bigr]`
+    is **not** a leakage of any finite IXR: it rotates :math:`(Q, U, V)` and
+    moves no power from Stokes I into the cross hands.
+
+    The IXR belongs to the antenna's whole ``D``, not to one feed. A
+    ``per_antenna`` ``ixr`` override gives feed 0 :math:`|d| e^{i\phi}` and feed
+    1 :math:`|d| e^{-i\phi}`, exactly as the array-wide block would, and an
+    antenna whose two feeds do not come from the same ``ixr_db`` and
+    ``phase_rad`` is rejected during setup — it could not realize the configured
+    value. Override both feeds of the antenna with one ``ixr`` block, or use
+    ``explicit`` for arbitrary per-feed values.
 
 ``frequency_polynomial``
     :math:`d(\nu) = \sum_k c_k x^k` with
@@ -585,23 +623,31 @@ What ``D`` does and does not do
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 * :math:`D(0) = I_2` exactly, which is why a zero-leakage block is rejected.
-* :math:`\det D = 1 + d_{p0} d_{p1}^{*}`, so ``D`` is invertible for every
-  physical leakage — it is a calibratable corruption, not a loss of information.
+* :math:`\det D = 1 - d_{p0} d_{p1}`, so ``D`` is invertible for every
+  physical leakage (:math:`|d| < 1`) — it is a calibratable corruption, not a
+  loss of information.
 * ``D`` is **not** unitary for any non-zero leakage. A receptor that moves power
   between its two chains while preserving :math:`J J^{H} = I` would be a
   rotation, not a leakage.
 * For the matched scalar-beam oracle, homogeneous default-linear receptors use
   :math:`C=P` on both antennas and matching ``linear_xy`` output makes
   :math:`H=I_2`. An **unpolarized** source then has a leakage-free cell
-  :math:`c I_2`. The reported corrupted cross hand is exactly
+  :math:`c I_2`. The reported corrupted cell is exactly
 
   .. math::
 
-     V_{01} = c\,\bigl(d_{p0} - d_{q1}\bigr),
+     V_{01} = c\,\bigl(d_{p0} + d_{q1}^{*}\bigr), \qquad
+     V_{10} = c\,\bigl(d_{p1} + d_{q0}^{*}\bigr), \qquad
+     V_{00} = c\,\bigl(1 + d_{p0} d_{q0}^{*}\bigr), \qquad
+     V_{11} = c\,\bigl(1 + d_{p1} d_{q1}^{*}\bigr),
 
-  with :math:`c=I/2` in the normalized unit-response case. Note that the second
-  antenna contributes :math:`-d_{q1}`, not
-  :math:`+d_{q1}^{*}`. This is the sharpest available check that a leakage model
+  with :math:`c=I/2` in the normalized unit-response case — the classic
+  instrumental-polarization response (Thompson, Moran & Swenson 2017,
+  Chapter 4), here exact rather than first order. For an ``ixr`` array (every
+  antenna the same Hermitian ``D``) it becomes
+  :math:`V_{01}/V_{00} = 2d/(1 + |d|^2)`, so
+  :math:`|V_{01}/V_{00}| = 2\sqrt{\mathrm{IXR}}/(1 + \mathrm{IXR})`, about
+  0.198 at 20 dB. This is the sharpest available check that a leakage model
   is right, and RadioSim's test suite reads :math:`c` from the leakage-free run
   and asserts the relation at machine precision. For cross-basis reporting,
   ``H`` acts after ``D`` and the output matrix must instead retain that exact
@@ -926,7 +972,7 @@ One factor with two physically distinct halves, sharing one electron column:
 
    Z_p(s, \nu) = \exp\bigl(i \phi_\mathrm{TEC}\bigr)\, F(\psi_F),
    \qquad
-   \phi_\mathrm{TEC} = -\frac{2 \pi k_\mathrm{TEC}\, \mathrm{sTEC}(s)}{\nu},
+   \phi_\mathrm{TEC} = +\frac{2 \pi k_\mathrm{TEC}\, \mathrm{sTEC}(s)}{\nu},
    \qquad
    \psi_F = \mathrm{RM_{ion}} \lambda^2,
 
@@ -944,6 +990,28 @@ doubles while the rotation angle quadruples.
 :math:`k_\mathrm{TEC} = 40.308 \times 10^{16} / c \approx 1.3445 \times 10^{9}`
 Hz TECU⁻¹, which is the standard :math:`40.308\, \mathrm{TEC}/\nu^2` excess path
 written as a phase, with one TECU being :math:`10^{16}` electrons m⁻².
+
+**The sign is a phase advance.** A plasma has refractive index
+:math:`n = 1 - 40.308\, N_e/\nu^2 < 1`, so the excess *phase* path is
+:math:`-40.308\, \mathrm{TEC}/\nu^2` while the excess *group* path is
+:math:`+40.308\, \mathrm{TEC}/\nu^2`: the ionosphere advances the carrier and
+delays the envelope. RadioSim maps a delay :math:`\tau` to
+:math:`e^{-2\pi i \nu \tau}` everywhere (``Kd``, ``Rc``, ``T`` and the
+geometric :math:`K = e^{-2\pi i\, \vec b \cdot \vec s}` with
+:math:`\vec b = \vec x_q - \vec x_p`), so the ionospheric phase is
+:math:`e^{+2\pi i k_\mathrm{TEC}\, \mathrm{sTEC}/\nu}` — positive for a
+positive column — and its group delay
+:math:`-\frac{1}{2\pi}\,\mathrm{d}\phi_\mathrm{TEC}/\mathrm{d}\nu =
++k_\mathrm{TEC}\,\mathrm{sTEC}/\nu^2` is positive.
+
+The visible consequence is the direction of refraction. Under a column that
+grows along :math:`\hat x` on the ground, a baseline picks up
+:math:`\phi_p - \phi_q = -2\pi k_\mathrm{TEC}(\mathrm{sTEC}_q -
+\mathrm{sTEC}_p)/\nu`, the geometric phase of a source displaced by
+:math:`\delta\theta = 40.308\, \partial\mathrm{TEC}/\partial x\,/\nu^2`
+radians **toward higher TEC**: the wavefront is advanced where the column is
+larger, so it arrives as if from that side. At 150 MHz a 0.01 TECU km⁻¹
+gradient moves sources by about 37 arcsec.
 
 ``F`` is the **transpose** of the rotation ``C`` and ``P`` use, and the
 difference is observable. ``R`` rotates the *frame* and therefore lowers the
@@ -1315,8 +1383,11 @@ computes the reference value from the published closed form *written out in the
 test body*, not by calling the production function — a test that calls the code
 it is testing is a tautology. ``Z``'s dispersive phase is checked against
 ``40.308 TEC / nu^2`` metres (TMS eq. 13.128) and ``k_TEC = 1.3445e9 Hz
-TECU^-1``; ``T``'s zenith hydrostatic delay and mapping function against
-Saastamoinen (1972) and Niell (1996); ``Q``'s decorrelation against Bridle &
+TECU^-1``, with the phase-advance sign derived from ``n < 1``, a positive group
+delay, and the refraction of a source toward higher TEC through ``Simulator.run``;
+``D``'s ``ixr`` kind against the singular-value IXR of Carozzi & Woan (2011)
+and its unpolarized cross-hand response; ``T``'s zenith hydrostatic delay and
+mapping function against Saastamoinen (1972) and Niell (1996); ``Q``'s decorrelation against Bridle &
 Schwab (1999); ``P``'s angle against an independent astropy derivation from
 ``AltAz``, ``EarthLocation`` and sidereal time over a dense
 ``(H, dec, latitude)`` grid, to ``1e-10`` rad; ``M`` against closure-phase

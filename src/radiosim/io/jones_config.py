@@ -548,7 +548,9 @@ class ExplicitLeakageModel(StrictFrozenModel):
     Parameters
     ----------
     d0, d1
-        The leakage of feed 1 into feed 0's chain and the converse.  Both
+        The leakage of feed 1 into feed 0's chain and the converse, in
+        ``D = [[1, d0], [d1, 1]]`` -- the CASA ``D``-table form, so a CASA
+        ``d_X``/``d_Y`` (or ``d_R``/``d_L``) is written here unchanged.  Both
         default to zero so that a block naming only one feed is legal; a block
         that resolves to zero everywhere is rejected as the identity.
     """
@@ -561,22 +563,25 @@ class ExplicitLeakageModel(StrictFrozenModel):
 class IXRLeakageModel(StrictFrozenModel):
     """Both feeds' leakage from an intrinsic cross-polarization ratio.
 
-    ``|d| = 1 / sqrt(IXR_lin)`` with ``IXR_lin = 10^(IXR_dB/10)``, equivalently
-    ``IXR_dB = -20 log10 |d|`` -- so a *larger* IXR is a *smaller* leakage, and
-    30 dB is about 3 per cent.  See
-    :mod:`radiosim.core.jones.polarization_leakage` for the derivation from
-    Carozzi & Woan (2011).
+    Realized as the Hermitian ``D = [[1, d], [d^*, 1]]`` -- ``d0 = d``,
+    ``d1 = d^*`` -- with ``|d| = 1 / sqrt(IXR_lin)`` and
+    ``IXR_lin = 10^(IXR_dB/10)``, whose Carozzi & Woan IXR (from the matrix's
+    singular values ``1 +- |d|``) is exactly the configured one.  A *larger*
+    IXR is a *smaller* leakage: 20 dB is ``|d| = 0.1`` and 30 dB about 3 per
+    cent.  See :mod:`radiosim.core.jones.polarization_leakage` for the
+    derivation.
 
     Parameters
     ----------
     ixr_db
-        The ratio in decibels.  Must be positive: ``IXR_dB = 0`` is a completely
-        depolarizing receptor (``|d| = 1``) and a negative value would be a
-        leakage larger than the direct path, which the first-order form does not
-        describe.
+        The ratio in decibels.  Must be positive: ``IXR_dB = 0`` (``|d| = 1``)
+        makes ``D`` singular -- both chains respond to the same polarization,
+        so the receptor measures none -- and a negative value describes no
+        receptor at all, because ``IXR >= 1`` (0 dB) for every matrix.
     phase_rad
-        The common phase of both feeds' leakage.  A per-``(antenna, feed)``
-        override is the way to give the two feeds different phases.
+        The phase ``phi`` of ``d = |d| e^{i phi}``; feed 1 carries ``-phi``.
+        It does not change the realized IXR.  Use ``kind: explicit`` for two
+        independent per-feed leakages.
     """
 
     kind: Literal["ixr"]
@@ -631,7 +636,13 @@ class ExplicitFeedLeakage(StrictFrozenModel):
 
 
 class IXRFeedLeakage(StrictFrozenModel):
-    """One feed's leakage from an intrinsic cross-polarization ratio."""
+    """One feed's leakage from an intrinsic cross-polarization ratio.
+
+    Feed 0 receives ``|d| e^{i phi}`` and feed 1 its conjugate, the same values
+    the array-wide ``ixr`` block gives.  The IXR belongs to the antenna's whole
+    ``D``, so resolution (R18) requires the antenna's other feed to come from the
+    same ``ixr_db`` and ``phase_rad``.
+    """
 
     kind: Literal["ixr"]
     ixr_db: Annotated[float, Field(strict=True, allow_inf_nan=False, gt=0.0)]
@@ -684,7 +695,7 @@ class LeakageOverrideConfig(StrictFrozenModel):
 class LeakageTermConfig(StrictFrozenModel):
     """The ``D`` term: polarization leakage.
 
-    ``D_p(nu) = [[1, d_p0(nu)], [-d_p1(nu)^*, 1]]``.
+    ``D_p(nu) = [[1, d_p0(nu)], [d_p1(nu), 1]]`` (the CASA ``D``-table form).
 
     Parameters
     ----------
@@ -952,7 +963,9 @@ class IonosphericFaradayConfig(StrictFrozenModel):
 class IonosphereTermConfig(StrictFrozenModel):
     """The ``Z`` term: ionospheric dispersive phase and Faraday rotation.
 
-    ``Z_p(s, nu) = exp(-2 pi i k_TEC sTEC / nu) F(RM_ion lambda^2)``
+    ``Z_p(s, nu) = exp(+2 pi i k_TEC sTEC / nu) F(RM_ion lambda^2)``: the
+    plasma's refractive index is below one, so the dispersive factor is a
+    phase *advance* (positive phase for a positive slant TEC).
 
     Parameters
     ----------

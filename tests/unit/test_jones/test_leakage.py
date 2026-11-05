@@ -7,16 +7,18 @@ a value read back from the production function.
 Asserted here: declared flags are true and each declared ``False`` has a
 witness, a DIE term returns ``(1, 2, 2)``, a configured term changes the
 visibilities, and the model's own three statements -- ``D(0) = I2``,
-``det D = 1 + d_p0 d_p1^*``, and the corrected
-cross-hand prediction ``V_01 = (I/2)(d_p0 - d_q1)`` for an unpolarized source.
+``det D = 1 - d_p0 d_p1``, and the classic
+cross-hand prediction ``V_01 = (I/2)(d_p0 + d_q1^*)`` for an unpolarized source
+(Thompson, Moran & Swenson 2017, Chapter 4; the CASA ``D`` form
+``[[1, d_X], [d_Y, 1]]``).
 
 The cross-hand prediction is usually written as a first-order
-expansion.  For the convention adopted here it is in fact **exact**: the
-``[0, 1]`` element of ``D_p D_q^H`` is exactly ``d_p0 - d_q1``, with no
-second-order remainder, because the two contributing products are ``1 * d_p0``
-and ``d_p0's`` counterpart ``-d_q1 * 1``.  The test therefore asserts it at
-machine precision rather than at a first-order tolerance -- a weaker assertion
-would pass for a term that had the quadratic terms wrong.
+expansion.  For this form it is in fact **exact**: the ``[0, 1]`` element of
+``D_p D_q^H`` is exactly ``d_p0 + d_q1^*``, with no second-order remainder,
+because the two contributing products are ``1 * d_p0`` and ``d_q1^* * 1``.
+The test therefore asserts it at machine precision rather than at a
+first-order tolerance -- a weaker assertion would pass for a term that had the
+quadratic terms wrong.
 """
 
 from __future__ import annotations
@@ -119,12 +121,12 @@ def test_the_matrix_is_the_published_first_order_form(
     d0: complex,
     d1: complex,
 ) -> None:
-    """``D = [[1, d_0], [-conj(d_1), 1]]`` at machine precision.
+    """``D = [[1, d_0], [d_1, 1]]`` at machine precision.
 
-    The conjugate-and-negate on the lower left is the Hamaker, Bregman & Sault
-    convention adopted here, and it is the whole reason ``D`` reduces to a
-    rotation for real, equal leakages.  Written out here from the published form;
-    nothing in this assertion calls the term's own arithmetic.
+    The Conway & Kronberg / CASA ``D``-table form, ``v_0 = e_0 + d_0 e_1`` and
+    ``v_1 = e_1 + d_1 e_0``: no conjugate and no sign on the lower left, so a
+    CASA ``d_X``/``d_Y`` pair is written unchanged.  Written out here from the
+    published form; nothing in this assertion calls the term's own arithmetic.
     """
     block = _evaluate(_term(d0, d1))
 
@@ -132,19 +134,22 @@ def test_the_matrix_is_the_published_first_order_form(
     assert block[0, 0, 0] == 1.0 + 0.0j
     assert block[0, 1, 1] == 1.0 + 0.0j
     assert block[0, 0, 1] == pytest.approx(d0, rel=0.0, abs=1e-16)
-    assert block[0, 1, 0] == pytest.approx(-complex(d1).conjugate(), rel=0.0, abs=1e-16)
+    assert block[0, 1, 0] == pytest.approx(complex(d1), rel=0.0, abs=1e-16)
 
 
-def test_real_equal_leakages_reduce_to_a_scaled_rotation() -> None:
-    """The stated reason for the conjugate-and-negate convention.
+def test_opposite_real_leakages_reduce_to_a_scaled_rotation() -> None:
+    """``d_1 = -d_0`` is the infinite-IXR special case, not a leakage.
 
-    For real ``d_0 = d_1 = d`` the matrix is ``[[1, d], [-d, 1]]``, which is
-    ``sqrt(1 + d^2)`` times the rotation by ``arctan(d)``.  If the lower-left
-    sign or conjugate were wrong this identity would fail, so it is the sharpest
-    available check on the convention itself.
+    For real ``d_0 = d``, ``d_1 = -d`` the matrix is ``[[1, d], [-d, 1]]``,
+    which is ``sqrt(1 + d^2)`` times the rotation by ``arctan(d)``: it rotates
+    ``(Q, U)`` and moves no total power into the cross hands.  If the lower-left
+    sign or conjugate were wrong this identity would fail, so it is a sharp
+    check on the convention itself -- and it is exactly the matrix the old
+    ``kind: ixr`` realization produced, which is why that kind now builds the
+    Hermitian ``[[1, d], [d^*, 1]]`` instead.
     """
     d = 0.08
-    matrix = _evaluate(_term(d, d))[0]
+    matrix = _evaluate(_term(d, -d))[0]
 
     scale = math.hypot(1.0, d)
     angle = math.atan2(d, 1.0)
@@ -171,11 +176,11 @@ def test_zero_leakage_is_exactly_the_identity() -> None:
     ("d0", "d1"),
     [(0.02 + 0.0j, 0.0 + 0.02j), (0.3 - 0.2j, 0.1 + 0.4j), (0.05, 0.05)],
 )
-def test_the_determinant_is_one_plus_d0_times_conj_d1(
+def test_the_determinant_is_one_minus_d0_times_d1(
     d0: complex,
     d1: complex,
 ) -> None:
-    """``det D = 1 + d_p0 d_p1^*``, so ``D`` is invertible for physical leakages.
+    """``det D = 1 - d_p0 d_p1``, so ``D`` is invertible for physical leakages.
 
     The determinant is stated explicitly; it is what makes the term
     invertible (and therefore a calibratable corruption rather than a
@@ -183,7 +188,7 @@ def test_the_determinant_is_one_plus_d0_times_conj_d1(
     """
     matrix = _evaluate(_term(d0, d1))[0]
 
-    expected = 1.0 + complex(d0) * complex(d1).conjugate()
+    expected = 1.0 - complex(d0) * complex(d1)
     # Written out as ``ad - bc`` rather than handed to ``np.linalg.det``: the
     # 2x2 determinant is one line, and routing it through LAPACK would make the
     # assertion depend on a factorization rather than on the four numbers.
@@ -214,13 +219,13 @@ def test_the_ixr_parameterization_matches_carozzi_and_woan(
     """``|d| = 1 / sqrt(IXR_lin)``, with ``IXR_lin = 10^(IXR_dB/10)``.
 
     Carozzi & Woan (2011) define ``IXR_J = ((kappa + 1)/(kappa - 1))^2`` for the
-    condition number ``kappa`` of the Jones matrix.  The shipped convention
-    ``D = [[1, d], [-d^*, 1]]`` has equal singular values
-    (``D^dagger D = (1 + |d|^2) I2``); the ``1 +- |d|`` pair the derivation
-    uses belongs to the Hermitian matrix ``[[1, d], [d^*, 1]]``, whose
-    condition number is ``kappa = (1 + |d|)/(1 - |d|)``.  The two relations
-    compose to ``|d| = 1/sqrt(IXR_lin)`` exactly -- the familiar
-    ``IXR_dB = -20 log10 |d|``.
+    condition number ``kappa`` of the Jones matrix.  ``kind: ixr`` realizes the
+    Hermitian ``D = [[1, d], [d^*, 1]]`` (``d_1 = d_0^*``), whose singular
+    values are ``1 +- |d|`` and whose condition number is therefore
+    ``kappa = (1 + |d|)/(1 - |d|)``.  The two relations compose to
+    ``|d| = 1/sqrt(IXR_lin)`` exactly -- the familiar
+    ``IXR_dB = -20 log10 |d|``.  The realized IXR itself is asserted from the
+    singular values in ``test_leakage_realized_ixr.py``.
 
     The number is checked in both directions, because the whole risk in a dB
     conversion is getting it upside down: a *larger* IXR must mean a *smaller*
@@ -258,7 +263,7 @@ def test_a_larger_ixr_is_a_smaller_leakage(tmp_path) -> None:
 
 
 def test_the_ixr_phase_is_carried_onto_both_feeds(tmp_path) -> None:
-    """``d = |d| exp(i phi)``: the modulus comes from IXR, the phase is given."""
+    """``d_0 = |d| exp(i phi)`` and ``d_1 = d_0^*``: modulus from IXR, phase given."""
     phase = 0.6
     resolved = resolve_for(
         tmp_path,
@@ -270,6 +275,9 @@ def test_the_ixr_phase_is_carried_onto_both_feeds(tmp_path) -> None:
     expected = 10.0 ** (-26.0 / 20.0) * cmath.exp(1j * phase)
 
     assert term.d_terms_at_frequency(1.0e8)[0, 0] == pytest.approx(expected, rel=1e-14)
+    assert term.d_terms_at_frequency(1.0e8)[0, 1] == pytest.approx(
+        expected.conjugate(), rel=1e-14
+    )
 
 
 def test_the_frequency_polynomial_matches_its_closed_form() -> None:
@@ -467,21 +475,22 @@ def _selected_pairs(tmp_path, **section_overrides: Any) -> list[tuple[int, int]]
 def test_an_unpolarized_source_acquires_exactly_the_predicted_cross_hands(
     tmp_path,
 ) -> None:
-    """The corrected prediction ``V_01 = (I/2)(d_p0 - d_q1)``.
+    """The classic prediction ``V_01 = (I/2)(d_p0 + d_q1^*)``.
 
     With an unpolarized sky, a scalar beam, homogeneous default-linear
     receptors (``C=P``), and matching ``linear_xy`` output (``H=I2``), the
     leakage-free visibility is ``c I2`` on every ``(time, baseline, channel)``
     cell.  The corrupted cell is therefore exactly ``c D_p D_q^H`` and its
     ``[0, 1]`` element is exactly
-    ``c (d_p0 - d_q1)``.  ``c`` is read from the *unleaked* run's ``[0, 0]``,
-    which is the point: the prediction is checked against a number this term
-    had no part in producing.
+    ``c (d_p0 + d_q1^*)`` -- the instrumental-polarization response of
+    Thompson, Moran & Swenson (2017, Chapter 4) for the CASA ``D`` form, here
+    exact.  ``c`` is read from the *unleaked* run's ``[0, 0]``, which is the
+    point: the prediction is checked against a number this term had no part in
+    producing.
 
-    The sign is the one the design review corrected.  ``D_q^H`` contributes
-    ``-d_q1`` at ``[0, 1]``, not ``+d_q1^*``; the difference is observable
-    whenever the two antennas leak differently, which is why the two antennas
-    here are given deliberately different leakages.
+    ``D_q^H`` contributes ``+d_q1^*`` at ``[0, 1]``; a conjugate or sign slip
+    is observable whenever the two antennas leak differently, which is why the
+    two antennas here are given deliberately different leakages.
     """
     leakages = {
         (0, 0): 0.031 + 0.017j,
@@ -512,7 +521,7 @@ def test_an_unpolarized_source_acquires_exactly_the_predicted_cross_hands(
     np.testing.assert_allclose(clean[..., 0, 0], clean[..., 1, 1], rtol=1e-13)
 
     for baseline, (row_p, row_q) in enumerate(_selected_pairs(tmp_path)):
-        predicted = leakages[(row_p, 0)] - leakages[(row_q, 1)]
+        predicted = leakages[(row_p, 0)] + leakages[(row_q, 1)].conjugate()
         np.testing.assert_allclose(
             leaked[:, baseline, :, 0, 1],
             clean[:, baseline, :, 0, 0] * predicted,
@@ -552,9 +561,7 @@ def test_the_leakage_multiplies_the_visibility_on_both_sides(tmp_path) -> None:
     leaked = _cube(tmp_path, jones)
 
     def matrix(pair: tuple[complex, complex]) -> np.ndarray:
-        return np.array(
-            [[1.0, pair[0]], [-pair[1].conjugate(), 1.0]], dtype=np.complex128
-        )
+        return np.array([[1.0, pair[0]], [pair[1], 1.0]], dtype=np.complex128)
 
     matrices = {0: matrix(d_p), 1: matrix(d_q)}
     for baseline, (row_p, row_q) in enumerate(_selected_pairs(tmp_path)):
@@ -579,7 +586,7 @@ def test_leakage_does_not_commute_with_a_feed_asymmetric_gain(tmp_path) -> None:
     asymmetry and not to the mere presence of ``G``.
     """
     d0, d1 = 0.05 + 0.02j, -0.03 - 0.01j
-    leakage = np.array([[1.0, d0], [-d1.conjugate(), 1.0]], dtype=np.complex128)
+    leakage = np.array([[1.0, d0], [d1, 1.0]], dtype=np.complex128)
     asymmetric = np.diag(np.array([1.4 + 0.0j, 0.6 + 0.0j]))
     symmetric = np.diag(np.array([1.4 + 0.0j, 1.4 + 0.0j]))
 
@@ -656,7 +663,7 @@ def test_leakage_reaches_a_circular_receptor_in_its_own_basis(tmp_path) -> None:
     clean = _cube(tmp_path, None, **receptors)
     leaked = _cube(tmp_path, jones, **receptors)
 
-    leakage = np.array([[1.0, d0], [-d1.conjugate(), 1.0]], dtype=np.complex128)
+    leakage = np.array([[1.0, d0], [d1, 1.0]], dtype=np.complex128)
     # H for circular native reported in east-X linear is P S^H.
     s_matrix = np.array([[1.0, 1.0j], [1.0, -1.0j]], dtype=np.complex128) / math.sqrt(
         2.0

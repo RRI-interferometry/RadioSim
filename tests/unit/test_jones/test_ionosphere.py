@@ -7,16 +7,16 @@ two physically distinct halves sharing one electron column:
 
     Z_p(s, nu) = exp( i phi_TEC ) * F( psi_F )
 
-    phi_TEC = -2 pi k_TEC sTEC / nu          k_TEC = 40.308e16 / c
+    phi_TEC = +2 pi k_TEC sTEC / nu          k_TEC = 40.308e16 / c
     psi_F   = RM_ion lambda^2
     sTEC(s) = VTEC / cos( arcsin( R_E cos(el) / (R_E + h) ) )
 
 Asserted here: every declared flag is numerically true and every declared
-``False`` has a witness, the direction-batched shape, a positive excess column
-is a *negative* phase, and the sky's intrinsic rotation measure and the
-ionospheric one compose exactly and are not double-counted.  Also the model's
-own statements: the ``1/nu`` and
-``1/nu^2`` laws asserted **separately**, unitarity everywhere, the
+``False`` has a witness, the direction-batched shape, a positive electron column
+is a *positive* phase (a phase advance; see ``test_ionosphere_phase_sign.py``
+for the first-principles sign and refraction tests), and the sky's intrinsic
+rotation measure and the ionospheric one compose exactly and are not
+double-counted.  Also the model's own statements: the ``1/nu`` and ``1/nu^2`` laws asserted **separately**, unitarity everywhere, the
 antenna-common/direction-varying behaviour of a uniform screen, and the
 antenna-differential behaviour of a gradient.
 
@@ -103,7 +103,7 @@ def plan_dispersive_phase(
     slant_tec_tecu: np.ndarray, frequency_hz: float
 ) -> np.ndarray:
     """The ``phi_TEC`` expression, transcribed with the constant written out."""
-    return -2.0 * math.pi * 1.3445e9 * np.asarray(slant_tec_tecu) / frequency_hz
+    return 2.0 * math.pi * 1.3445e9 * np.asarray(slant_tec_tecu) / frequency_hz
 
 
 def faraday_matrix(angle_rad: float) -> np.ndarray:
@@ -330,20 +330,21 @@ def test_the_two_halves_are_separable_because_their_scalings_differ() -> None:
     assert low_angle / high_angle == pytest.approx(4.0, rel=1e-12)
 
 
-def test_a_positive_column_produces_a_negative_phase() -> None:
-    """The sign convention on ``Z``: a positive column is a negative phase.
+def test_a_positive_column_produces_a_positive_phase() -> None:
+    """The sign convention on ``Z``: a positive column is a positive phase.
 
     RadioSim's geometric phase is ``exp(-2 pi i b.s)``, so every propagation
-    term makes a positive excess path a *negative* phase.  A positive electron
-    column advances the phase velocity, and the sign that reaches the matrix is
-    the same one ``Kd``, ``Rc`` and ``T`` use.
+    term maps a delay ``tau`` to ``exp(-2 pi i nu tau)`` -- ``Kd``, ``Rc`` and
+    ``T`` included.  A plasma has ``n < 1``: its excess *phase* path is
+    negative (a phase advance, while the group is delayed), so a positive
+    electron column is a *positive* phase.
     """
     term = _term(vertical_tec_tecu=25.0)
     directions = _directions(np.array([40.0, 80.0]))
 
     phase = term.dispersive_phase_rad(0, directions, 1.2e8)
 
-    assert np.all(phase < 0.0)
+    assert np.all(phase > 0.0)
     np.testing.assert_allclose(
         phase,
         plan_dispersive_phase(term.slant_tec_tecu(0, directions), 1.2e8),
@@ -1009,12 +1010,13 @@ def test_the_dispersive_phase_matches_the_published_expression(tmp_path) -> None
     """The ``Z`` check: three frequencies, to ``1e-12`` relative.
 
     The reference is computed in this test body from the published physics and
-    not by calling the production function: the ionospheric excess path is
-    ``40.308 TEC / nu^2`` metres with ``TEC`` in electrons per square metre
-    (Thompson, Moran & Swenson 2017, eq. 13.128), a path ``L`` is a phase
-    ``-2 pi nu L / c`` under this tier's sign convention, and one TECU is
-    ``1e16`` electrons per square metre.  Nothing of the term's own arithmetic
-    is reused except the slant column it is being checked at.
+    not by calling the production function: the ionospheric excess *phase*
+    path is ``-40.308 TEC / nu^2`` metres with ``TEC`` in electrons per square
+    metre (the refractive index ``n = 1 - 40.308 N_e / nu^2`` is below one;
+    Thompson, Moran & Swenson 2017, eq. 13.128 gives the magnitude), a path
+    ``L`` is a phase ``-2 pi nu L / c`` under RadioSim's delay-sign convention,
+    and one TECU is ``1e16`` electrons per square metre.  Nothing of the term's
+    own arithmetic is reused except the slant column it is being checked at.
     """
     term = _term(vertical_tec_tecu=22.5)
     directions = _directions(np.array([18.0, 52.0, 87.0]))
@@ -1022,8 +1024,8 @@ def test_the_dispersive_phase_matches_the_published_expression(tmp_path) -> None
 
     for frequency in (7.5e7, 1.5e8, 3.0e8):
         electrons_per_m2 = slant_tecu * 1.0e16
-        excess_path_m = 40.308 * electrons_per_m2 / frequency**2
-        reference = -2.0 * np.pi * frequency * excess_path_m / float(C_LIGHT)
+        excess_phase_path_m = -40.308 * electrons_per_m2 / frequency**2
+        reference = -2.0 * np.pi * frequency * excess_phase_path_m / float(C_LIGHT)
 
         np.testing.assert_allclose(
             term.dispersive_phase_rad(0, directions, frequency),
