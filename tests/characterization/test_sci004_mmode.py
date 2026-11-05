@@ -41,10 +41,11 @@ truncation the m-mode integration fixture was qualified at rather than chosen
 for convenience.  The same geometry at ``lmax = mmax = 8``,
 ``quadrature_nside = 4`` and ``33`` sidereal samples fails the tier-1a
 horizon-free shell at ``3.480803e-06`` Jy against its ``2.261455e-08`` Jy
-limit, so the family fixtures use ``49`` samples, ``lmax = mmax = 16`` and
+limit (measured under the pre-2026-11-05 Gaussian taper formula; the exact
+transform moves the single-scalar limit to ``2.327e-08`` Jy), so the family fixtures use ``49`` samples, ``lmax = mmax = 16`` and
 ``quadrature_nside = 8``.  The three point families qualify at those
 dimensions with four to five orders of margin on tier 1a and convergence
-factors between ``5.182`` and ``6.105`` against the ``2.0`` floor;
+factors between ``5.157`` and ``6.090`` against the ``2.0`` floor;
 ``mmode_circular_receptor`` must be qualified by the same protocol before it
 is pinned.
 """

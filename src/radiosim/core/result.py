@@ -659,21 +659,29 @@ def _require_characterization_digest(
 #: other cell and every newly observed NumPy/OpenBLAS dispatch class is admitted
 #: afterwards.
 #:
-#: These four ``scientific_sha256`` values were measured on 2026-08-24 from the
-#: live family fixtures on ``osx-arm64-py311``, at the
-#: gate dimensions -- ``49`` sidereal samples, ``lmax = mmax =
-#: 16``, ``quadrature_nside = 8``, one 50 MHz channel, the qualified two-antenna
-#: compact geometry -- and each family passed the every-run two-tier gate on
-#: real numbers rather than through its exact-zero corner:
+#: These four ``scientific_sha256`` values were measured on 2026-11-05 from the
+#: live family fixtures on ``osx-arm64-py311``, after every tapered circular
+#: aperture (the families use the 10 dB Gaussian) became the exact transform of
+#: its illumination, at the gate dimensions -- ``49`` sidereal samples,
+#: ``lmax = mmax = 16``, ``quadrature_nside = 8``, one 50 MHz channel, the
+#: qualified two-antenna compact geometry -- and each family passed the
+#: every-run two-tier gate on real numbers rather than through its exact-zero
+#: corner:
 #:
 #: ===========================  ==================  ==============  ========
 #: family                       tier-1a max / limit  deficit q>h>f   factor
 #: ===========================  ==================  ==============  ========
-#: ``mmode_single_scalar_mode``  1.210e-13/2.261e-08  0.6931>0.1847>0.1170  5.925
-#: ``mmode_point_stokes_i``      3.473e-13/6.391e-08  1.5480>0.4771>0.2987  5.182
-#: ``mmode_point_full_stokes``   3.464e-13/7.799e-08  2.5113>1.0108>0.4113  6.105
-#: ``mmode_circular_receptor``   3.686e-13/7.029e-08  1.7028>0.9033>0.3286  5.182
+#: ``mmode_single_scalar_mode``  1.281e-13/2.327e-08  0.7367>0.1959>0.1240  5.943
+#: ``mmode_point_stokes_i``      3.624e-13/6.627e-08  1.6323>0.5060>0.3165  5.157
+#: ``mmode_point_full_stokes``   3.633e-13/8.088e-08  2.6409>1.0654>0.4336  6.090
+#: ``mmode_circular_receptor``   3.801e-13/7.289e-08  1.7956>0.9388>0.3482  5.157
 #: ===========================  ==================  ==============  ========
+#:
+#: The 2026-08-24 harvest these replace was no longer reproduced by the parent
+#: commit of the taper fix either (its ``mmode_single_scalar_mode`` digest was
+#: ``95245fe5...``, which the fix's explicit pre-exact-taper ablation
+#: reproduces bit for bit); the gate statistics of that parent matched the old
+#: table to every printed digit.
 #:
 #: No other environment cell is claimed.  A further cell is admitted only after
 #: review, never by appending a digest a CI run printed.
@@ -684,28 +692,28 @@ _MMODE_CHARACTERIZATION_OBSERVATIONS: Final[
         "mmode_single_scalar_mode": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "a8852fd181e8f1ddd08e24e01066bcede2e1e1541fba9a067d47f0febc51c344",
+                    "3bb674a95d5c44372d99880669fc6006004994ca89e0e9c330f43634a244560c",
                 )
             }
         ),
         "mmode_point_stokes_i": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "1750b098f5bb8894bde8aed2b0b52addeff0f1cc44c7d980930624b552fe5640",
+                    "aa1fb642cff1114b4b73a2f066b36de609b63132ab91d70c99993ceebac9731a",
                 )
             }
         ),
         "mmode_point_full_stokes": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "2ac26b66787b5844de488bb5f8cd161e14b15282c5b66759262bc4e39b94d262",
+                    "e10c8bb8794c8eb730c65ffc568788d799340a3fb1e522e4f5b3a7f304620e33",
                 )
             }
         ),
         "mmode_circular_receptor": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "e4c4abb439f5c08b451e30bce96bb28eb9c1fd5fc4f23b15e27d1f007e14979b",
+                    "1e68c61dcdd3be7e9f8754e474fb1a7307791fd403bb3416bc7e59b8920b58ea",
                 )
             }
         ),

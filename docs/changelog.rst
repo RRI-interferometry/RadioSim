@@ -159,6 +159,46 @@ Changed
 Fixed
 ^^^^^
 
+- Tapered circular-aperture beams were not the far fields of the illumination
+  they documented, including the default beam of every example configuration
+  (``circular_aperture`` with a 10 dB ``gaussian`` taper). The Gaussian taper
+  evaluated ``p Airy(u) + (1 - p) exp(-alpha u^2)``, reusing the
+  *aperture-plane* exponent ``alpha = T ln10 / 20`` as the far-field one (an
+  untruncated aperture Gaussian radiates ``exp(-pi^2 u^2 / (4 alpha))``, so the
+  far-field exponent scales as ``1/alpha``): its half-power width was ``1.074`` instead
+  of ``1.149 lambda/D`` at 10 dB, and at 20 and 30 dB it was *narrower* than
+  the uniform Airy beam (``0.795`` and ``0.641`` instead of ``1.297`` and
+  ``1.464``). The ``parabolic`` and ``parabolic_squared`` tapers used
+  ``p = 10^(-T/20)`` as a far-field mixture weight, so a 10 dB request
+  realized a 14.5 dB (17.5 dB) edge; the illumination-derived taper of
+  ``analytical_illumination`` fed its derived edge into the same formulas. The
+  ``cosine`` taper was the one-dimensional line-source pattern
+  ``cos(pi u / 2) / (1 - u^2)``, with a ``2.38 lambda/D`` half-power width
+  instead of the circular aperture's ``1.297``. Every taper is now the exact
+  Hankel transform of its illumination ``f(rho)``, with
+  ``edge_taper_db`` the *realized* edge ``f(1)/f(0) = 10^(-T/20)``: the
+  ``gaussian`` taper is the truncated Gaussian ``exp(-alpha rho^2)``, the
+  pedestal tapers are ``C + (1 - C)(1 - rho^2)^n``, and ``cosine`` is
+  ``cos(pi rho / 2)`` on the disk (a fixed profile with a zero edge, which
+  takes no ``edge_taper_db``). They are evaluated through Sonine's integral in
+  lambda functions and agree with an independent quadrature to about
+  ``1e-15``. The ``aperture_physics`` pupil uses the same realized-edge
+  pedestal (convention ``radiosim.circular_stage1_pupil_profiles.v2``), and
+  ``radiosim.core.jones.beam.analytic``'s taper functions now delegate to the
+  runtime evaluator.
+
+  **Breaking:** every run whose beam is a tapered circular aperture or an
+  ``analytical_illumination`` model changes, the default beam among them; the
+  handler scientific fingerprint of those beams gains the
+  ``radiosim.circular_taper_exact_hankel.v1`` convention (uniform,
+  rectangular, elliptical, numerical and BeamFITS handlers are unchanged); a
+  Gaussian edge taper above about 600 dB is rejected with
+  ``BeamSamplingDerivationError`` when the beam loads. The tier-6/7
+  characterization digests of the tapered workloads and shipped
+  configurations are re-pinned (osx-arm64 cells; the earlier six-cell pins
+  remain as an explicit pre-exact-taper ablation), and so are the m-mode
+  family observation sets. See :doc:`migration_guide`.
+
 - ``jones.D`` with ``kind: ixr`` produced no leakage. Both feeds received the
   same ``d = |d| e^{i phi}`` in ``[[1, d0], [-d1^*, 1]]``, which is
   ``sqrt(1 + |d|^2)`` times an SU(2) rotation: its Carozzi & Woan intrinsic

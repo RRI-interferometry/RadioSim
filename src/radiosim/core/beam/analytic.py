@@ -55,6 +55,11 @@ from radiosim.core.precision import (
 
 _C_M_PER_S = 299_792_458.0
 _ANALYTIC_CONTRACT = "tier3-scalar-v1"
+#: The exact circular-taper transform convention.  It joins the scientific
+#: fingerprint of exactly the handlers whose response it defines (tapered
+#: circular apertures and illumination-derived tapers), so the identity of every
+#: uniform, rectangular, elliptical and numerical handler is unchanged.
+_TAPER_TRANSFORM = "radiosim.circular_taper_exact_hankel.v1"
 
 
 def _extended_math_module() -> Any:
@@ -134,19 +139,357 @@ def _uniform_taper(
     return result
 
 
+# --- exact circular-aperture taper transforms ---------------------------------
+#
+# A circular aperture of diameter D with radial voltage illumination f(rho),
+# rho = 2r/D in [0, 1], radiates the normalized far-field voltage
+#
+#     E(u) = int_0^1 f(rho) J_0(pi u rho) rho drho / int_0^1 f(rho) rho drho,
+#
+# u = D sin(theta) / lambda.  Every tapered profile below is expanded exactly in
+# powers of (1 - rho^2), whose transforms are Sonine's finite integrals
+#
+#     int_0^1 (1 - rho^2)^k J_0(x rho) rho drho = Lambda_{k+1}(x) / (2 (k + 1)),
+#     Lambda_n(x) = n! (2/x)^n J_n(x) = 0F1(; n + 1; -x^2/4),  Lambda_n(0) = 1,
+#
+# so each taper is one normalized weight vector w_1..w_K with sum_j w_j = 1 and
+# E(u) = sum_j w_j Lambda_j(pi u).  |Lambda_n(x)| <= 1 for real x, so a
+# truncated tail bounds the absolute error directly.
+
+#: The largest lambda-function order the evaluator supports, the range over
+#: which the binary64 recurrences below were verified against mpmath; a taper
+#: whose exact expansion needs more orders is rejected rather than truncated.
+_LAMBDA_MAX_ORDER = 160
+
+
+def _series_dtype(real_dtype: np.dtype[Any]) -> np.dtype[Any]:
+    """Return the width the expansion weights and recurrences are computed in.
+
+    Requests up to binary64 are evaluated in binary64 and rounded once to the
+    requested width; wider requests keep their own width.
+    """
+    if real_dtype.itemsize <= np.dtype(np.float64).itemsize:
+        return np.dtype(np.float64)
+    return real_dtype
+
+
+def _lambda_tail_tolerance(real_dtype: np.dtype[Any]) -> float:
+    """Return the absolute truncation tolerance of one weight expansion."""
+    if real_dtype.itemsize <= np.dtype(np.float64).itemsize:
+        return 1e-18
+    return float(np.finfo(real_dtype).eps) * 1e-3
+
+
+def _checked_lambda_weights(
+    weights: list[Any],
+    *,
+    real_dtype: np.dtype[Any],
+    label: str,
+) -> np.ndarray:
+    if len(weights) > _LAMBDA_MAX_ORDER:
+        raise BeamSamplingDerivationError(
+            f"The exact {label} far-field expansion needs {len(weights)} "
+            f"lambda-function orders, more than the supported "
+            f"{_LAMBDA_MAX_ORDER}; this edge taper is outside the supported range."
+        )
+    result = np.asarray(weights, dtype=real_dtype)
+    if not np.all(np.isfinite(result)):
+        raise BeamSamplingDerivationError(
+            f"The exact {label} far-field expansion produced non-finite weights."
+        )
+    return result
+
+
+def _edge_voltage_ratio(edge_taper_db: float, real_dtype: np.dtype[Any]) -> Any:
+    """Return the realized edge illumination ``f(1)/f(0) = 10^(-T/20)``."""
+    return real_dtype.type(10.0) ** (
+        -real_dtype.type(edge_taper_db) / real_dtype.type(20.0)
+    )
+
+
+def _gaussian_lambda_weights(
+    edge_taper_db: float,
+    *,
+    real_dtype: np.dtype[Any],
+) -> np.ndarray:
+    """Weights of the truncated Gaussian ``f(rho) = exp(-alpha rho^2)``.
+
+    ``alpha = T ln(10) / 20`` makes the realized edge illumination exactly
+    ``f(1)/f(0) = 10^(-T/20)``.  Writing ``f = e^-alpha exp(alpha (1 - rho^2))``
+    gives the positive, absolutely convergent expansion
+
+        E(u) = sum_{j>=1} alpha^j / (j! (e^alpha - 1)) Lambda_j(pi u),
+
+    the zero-truncated Poisson(alpha) weights, so no cancellation occurs.
+    """
+    if edge_taper_db < 0.0:
+        raise BeamSamplingDerivationError(
+            f"A Gaussian edge taper must be non-negative, got {edge_taper_db} dB."
+        )
+    real_dtype = _series_dtype(real_dtype)
+    alpha = (
+        real_dtype.type(edge_taper_db)
+        * np.log(real_dtype.type(10.0))
+        / real_dtype.type(20.0)
+    )
+    if alpha == real_dtype.type(0.0):
+        return np.ones(1, dtype=real_dtype)
+    tolerance = _lambda_tail_tolerance(real_dtype)
+    weight = alpha / np.expm1(alpha)
+    weights: list[Any] = [weight]
+    order = 1
+    while True:
+        following = weight * alpha / real_dtype.type(order + 1)
+        ratio = alpha / real_dtype.type(order + 2)
+        if (
+            ratio < real_dtype.type(1.0)
+            and following / (real_dtype.type(1.0) - ratio) < tolerance
+        ):
+            break
+        weights.append(following)
+        weight = following
+        order += 1
+        if order > _LAMBDA_MAX_ORDER:
+            break
+    return _checked_lambda_weights(weights, real_dtype=real_dtype, label="gaussian")
+
+
+def _pedestal_lambda_weights(
+    edge_taper_db: float,
+    *,
+    power: int,
+    real_dtype: np.dtype[Any],
+) -> np.ndarray:
+    """Weights of ``f(rho) = C + (1 - C)(1 - rho^2)^n`` with ``C = 10^(-T/20)``.
+
+    ``f(1)/f(0) = C`` is the requested edge taper, and
+
+        E(u) = [C Lambda_1 + (1 - C)/(n + 1) Lambda_{n+1}]
+               / [C + (1 - C)/(n + 1)].
+    """
+    real_dtype = _series_dtype(real_dtype)
+    pedestal = _edge_voltage_ratio(edge_taper_db, real_dtype)
+    one = real_dtype.type(1.0)
+    tapered = (one - pedestal) / real_dtype.type(power + 1)
+    normalization = pedestal + tapered
+    weights = np.zeros(power + 1, dtype=real_dtype)
+    weights[0] = pedestal / normalization
+    weights[power] = tapered / normalization
+    return weights
+
+
+def _cosine_lambda_weights(*, real_dtype: np.dtype[Any]) -> np.ndarray:
+    """Weights of the circular cosine illumination ``f(rho) = cos(pi rho / 2)``.
+
+    The profile is fixed (its edge illumination is exactly zero), so it takes
+    no edge taper.  ``cos(a sqrt(1 - s))`` with ``a = pi/2`` and
+    ``s = 1 - rho^2`` is entire in ``s``; its Taylor coefficients are
+
+        c_k = a^(k+1) j_{k-1}(a) / (2^k k!)
+            = a^(2k) / (2^k k!) sum_m (-a^2/2)^m / (m! (2k + 2m - 1)!!),
+
+    all positive (``c_0 = cos a = 0``), so ``E = sum_k c_k Lambda_{k+1} / (k+1)``
+    normalized by ``sum_k c_k / (k + 1) = 2 (2/pi - 4/pi^2)``.
+    """
+    real_dtype = _series_dtype(real_dtype)
+    a = _pi(real_dtype) / real_dtype.type(2.0)
+    half_a_squared = a * a / real_dtype.type(2.0)
+    tolerance = _lambda_tail_tolerance(real_dtype)
+    raw: list[Any] = []
+    leading = real_dtype.type(1.0)
+    order = 1
+    while True:
+        # leading = a^(2k) / (2^k k!)
+        leading = leading * half_a_squared / real_dtype.type(order)
+        double_factorial = real_dtype.type(1.0)
+        for factor in range(2 * order - 1, 0, -2):
+            double_factorial = double_factorial * real_dtype.type(factor)
+        term = real_dtype.type(1.0) / double_factorial
+        total = term
+        index = 0
+        while abs(term) > tolerance * abs(total) * real_dtype.type(1e-6):
+            index += 1
+            term = (
+                term
+                * (-half_a_squared)
+                / (real_dtype.type(index) * real_dtype.type(2 * order + 2 * index - 1))
+            )
+            total = total + term
+        coefficient = leading * total
+        raw.append(coefficient / real_dtype.type(order + 1))
+        if raw[-1] < tolerance * raw[0] and order > 2:
+            break
+        order += 1
+    # Lambda_1 carries c_0 = 0.
+    weights = [real_dtype.type(0.0), *raw]
+    normalization = sum(raw[::-1], real_dtype.type(0.0))
+    return _checked_lambda_weights(
+        [weight / normalization for weight in weights],
+        real_dtype=real_dtype,
+        label="cosine",
+    )
+
+
+def _miller_extra_orders(order_count: int) -> int:
+    """Return how far above ``K`` the Miller recurrence starts.
+
+    Its start lies at least ``24 + (K + 2)/2`` orders beyond every argument it
+    serves (``x <= K + 2``), where the ratio of the minimal to the dominant
+    solution has fallen far below binary64 resolution; measured against mpmath
+    the result is within ``5e-15`` for every ``K`` up to the supported maximum.
+    """
+    return 24 + (order_count + 2) // 2
+
+
+def _lambda_sum_float64(x: np.ndarray, weights: np.ndarray) -> np.ndarray:
+    """Return ``sum_j w_j Lambda_j(x)`` in binary64 for nonnegative ``x``.
+
+    Where ``x > K + 2`` every order lies below the argument, so the forward
+    Bessel recurrence from ``J_0`` and ``J_1`` is stable.  Elsewhere Miller's
+    algorithm runs the ``Lambda`` recurrence
+
+        Lambda_{n-1} = Lambda_n - x^2 / (4 n (n + 1)) Lambda_{n+1}
+
+    downward from arbitrary start values far above ``K``: it is the scaled
+    Bessel recurrence in its stable (minimal-solution) direction, so the
+    sequence converges to a multiple of ``Lambda_n``, and the multiple is fixed
+    by least squares against ``Lambda_0 = J_0(x)`` and ``Lambda_1 = 2 J_1(x)/x``
+    (which never vanish together).
+    """
+    order_count = int(weights.size)
+    w = np.asarray(weights, dtype=np.float64)
+    result = np.zeros(x.shape, dtype=np.float64)
+    forward = x > float(order_count + 2)
+    if np.any(forward):
+        xf = x[forward]
+        previous = np.asarray(j0(xf), dtype=np.float64)
+        current = np.asarray(j1(xf), dtype=np.float64)
+        scale = 2.0 / xf
+        accumulated = w[0] * current * scale
+        for order in range(1, order_count):
+            following = (2.0 * order / xf) * current - previous
+            previous, current = current, following
+            scale = scale * (2.0 * (order + 1) / xf)
+            if w[order] != 0.0:
+                accumulated = accumulated + w[order] * current * scale
+        result[forward] = accumulated
+    backward = ~forward
+    if np.any(backward):
+        xb = x[backward]
+        yb = 0.25 * xb * xb
+        higher = np.zeros_like(xb)
+        current = np.ones_like(xb)
+        accumulated = np.zeros_like(xb)
+        first = current
+        for order in range(order_count + _miller_extra_orders(order_count), 0, -1):
+            # ``current`` becomes the unnormalized Lambda_{order - 1}.
+            lower = current - (yb / float(order * (order + 1))) * higher
+            higher, current = current, lower
+            index = order - 1
+            if 1 <= index <= order_count and w[index - 1] != 0.0:
+                accumulated = accumulated + w[index - 1] * current
+            if index == 1:
+                first = current
+        zeroth = current
+        lambda_zero = np.asarray(j0(xb), dtype=np.float64)
+        lambda_one = np.ones_like(xb)
+        nonzero = xb != 0.0
+        lambda_one[nonzero] = (
+            2.0 * np.asarray(j1(xb[nonzero]), dtype=np.float64) / xb[nonzero]
+        )
+        scale = (zeroth * lambda_zero + first * lambda_one) / (
+            zeroth * zeroth + first * first
+        )
+        result[backward] = accumulated * scale
+    return result
+
+
+def _lambda_sum_extended(
+    x: np.ndarray,
+    weights: np.ndarray,
+    *,
+    real_dtype: np.dtype[Any],
+) -> np.ndarray:
+    """Return ``sum_j w_j Lambda_j(x)`` beyond binary64.
+
+    The two start values come from mpmath at the dtype's precision, and the
+    backward recurrence runs in ``real_dtype``.
+    """
+    mpmath = _extended_math_module()
+    order_count = int(weights.size)
+    decimal_digits = np.finfo(real_dtype).precision
+    higher = np.empty(x.shape, dtype=real_dtype)
+    current = np.empty(x.shape, dtype=real_dtype)
+    with mpmath.workdps(decimal_digits + 12):
+        for index, argument in np.ndenumerate(x):
+            argument_text = np.format_float_scientific(
+                argument,
+                precision=decimal_digits,
+                unique=False,
+                trim="k",
+            )
+            value = mpmath.mpf(argument_text)
+            for target, order in ((higher, order_count + 1), (current, order_count)):
+                if value == 0:
+                    target[index] = real_dtype.type(1.0)
+                    continue
+                evaluated = (
+                    mpmath.factorial(order)
+                    * (2 / value) ** order
+                    * mpmath.besselj(order, value)
+                )
+                target[index] = real_dtype.type(
+                    mpmath.nstr(evaluated, n=decimal_digits + 2)
+                )
+    y = x * x / real_dtype.type(4.0)
+    accumulated = weights[order_count - 1] * current
+    for order in range(order_count, 1, -1):
+        lower = current - (y / real_dtype.type(order * (order + 1))) * higher
+        higher, current = current, lower
+        accumulated = accumulated + weights[order - 2] * current
+    return np.asarray(accumulated, dtype=real_dtype)
+
+
+def _lambda_series_voltage(
+    u_beam: np.ndarray,
+    weights: np.ndarray,
+    *,
+    real_dtype: np.dtype[Any],
+) -> np.ndarray:
+    """Evaluate ``E(u) = sum_j w_j Lambda_j(pi u)`` in the requested width.
+
+    Widths up to binary64 are evaluated in binary64 and rounded once to the
+    requested dtype, so a float32 request is never computed with narrower
+    intermediates than its own result.
+    """
+    u = np.abs(np.asarray(u_beam, dtype=real_dtype))
+    if real_dtype.itemsize <= np.dtype(np.float64).itemsize:
+        x = np.pi * np.asarray(u, dtype=np.float64)
+        evaluated = _lambda_sum_float64(x, np.asarray(weights, dtype=np.float64))
+    else:
+        x = _pi(real_dtype) * u
+        evaluated = _lambda_sum_extended(
+            x,
+            np.asarray(weights, dtype=real_dtype),
+            real_dtype=real_dtype,
+        )
+    result = np.asarray(evaluated, dtype=real_dtype)
+    result[u == real_dtype.type(0.0)] = real_dtype.type(1.0)
+    return result
+
+
 def _gaussian_taper(
     u_beam: np.ndarray,
     edge_taper_db: float,
     *,
     real_dtype: np.dtype[Any],
 ) -> np.ndarray:
-    u = np.asarray(u_beam, dtype=real_dtype)
-    taper = real_dtype.type(edge_taper_db)
-    pedestal = real_dtype.type(10.0) ** (-taper / real_dtype.type(20.0))
-    alpha = taper * np.log(real_dtype.type(10.0)) / real_dtype.type(20.0)
-    return pedestal * _uniform_taper(u, real_dtype=real_dtype) + (
-        real_dtype.type(1.0) - pedestal
-    ) * np.exp(-alpha * u**2)
+    """Exact transform of the truncated Gaussian with edge ``10^(-T/20)``."""
+    return _lambda_series_voltage(
+        u_beam,
+        _gaussian_lambda_weights(edge_taper_db, real_dtype=real_dtype),
+        real_dtype=real_dtype,
+    )
 
 
 def _parabolic_taper(
@@ -156,27 +499,15 @@ def _parabolic_taper(
     squared: bool,
     real_dtype: np.dtype[Any],
 ) -> np.ndarray:
-    u = np.asarray(u_beam, dtype=real_dtype)
-    argument = _pi(real_dtype) * u
-    taper = real_dtype.type(edge_taper_db)
-    pedestal = real_dtype.type(10.0) ** (-taper / real_dtype.type(20.0))
-    tapered = np.ones_like(argument)
-    nonzero = argument != real_dtype.type(0.0)
-    if squared:
-        tapered[nonzero] = (
-            real_dtype.type(48.0)
-            * _bessel_j_integer(3, argument[nonzero], real_dtype=real_dtype)
-            / argument[nonzero] ** 3
-        )
-    else:
-        tapered[nonzero] = (
-            real_dtype.type(8.0)
-            * _bessel_j_integer(2, argument[nonzero], real_dtype=real_dtype)
-            / argument[nonzero] ** 2
-        )
-    return (
-        pedestal * _uniform_taper(u, real_dtype=real_dtype)
-        + (real_dtype.type(1.0) - pedestal) * tapered
+    """Exact transform of ``C + (1 - C)(1 - rho^2)^n``, ``n`` = 1 or 2."""
+    return _lambda_series_voltage(
+        u_beam,
+        _pedestal_lambda_weights(
+            edge_taper_db,
+            power=2 if squared else 1,
+            real_dtype=real_dtype,
+        ),
+        real_dtype=real_dtype,
     )
 
 
@@ -185,17 +516,12 @@ def _cosine_taper(
     *,
     real_dtype: np.dtype[Any],
 ) -> np.ndarray:
-    u = np.asarray(u_beam, dtype=real_dtype)
-    result = np.empty_like(u)
-    zero = u == real_dtype.type(0.0)
-    singular = np.abs(np.abs(u) - real_dtype.type(1.0)) < real_dtype.type(1e-12)
-    regular = ~zero & ~singular
-    result[zero] = real_dtype.type(1.0)
-    result[singular] = _pi(real_dtype) / real_dtype.type(4.0)
-    result[regular] = np.cos(_pi(real_dtype) * u[regular] / real_dtype.type(2.0)) / (
-        real_dtype.type(1.0) - u[regular] ** 2
+    """Exact transform of the circular ``cos(pi rho / 2)`` illumination."""
+    return _lambda_series_voltage(
+        u_beam,
+        _cosine_lambda_weights(real_dtype=real_dtype),
+        real_dtype=real_dtype,
     )
-    return result
 
 
 def _corrugated_horn(
@@ -486,75 +812,103 @@ def _scientific_fingerprint(
         "observation_frequencies_hz": frequencies,
         "voltage_feature_scale_by_frequency": feature_scales,
     }
+    if _uses_taper_transform(definition):
+        payload["taper_transform"] = _TAPER_TRANSFORM
     aperture = _aperture_payload(aperture_physics)
     if aperture is not None:
         payload["aperture_physics"] = aperture
     return _canonical_digest(payload)
 
 
-def _direct_taper_voltage(
-    model: ResolvedCircularApertureBeamModel,
+def _uses_taper_transform(definition: ResolvedAnalyticBeamDefinition) -> bool:
+    """Return whether the exact tapered-aperture transform defines this response."""
+    model = definition.model
+    if type(model) is ResolvedCircularApertureBeamModel:
+        return type(model.taper) is not ResolvedUniformTaper
+    return type(model) is ResolvedAnalyticalIlluminationBeamModel
+
+
+@dataclass(frozen=True, slots=True)
+class _TaperTransform:
+    """One tapered circular pupil, resolved once while its handler loads.
+
+    ``edge_taper_db`` is the realized edge illumination (``None`` for the fixed
+    cosine profile) and ``weights`` the exact lambda-function expansion of its
+    far field, ``E(u) = sum_j weights[j-1] Lambda_j(pi u)``.
+    """
+
+    kind: str
+    edge_taper_db: float | None
+    weights: np.ndarray
+
+
+def _resolve_taper_transform(
+    definition: ResolvedAnalyticBeamDefinition,
+    science: _AnalyticScience,
+    *,
+    real_dtype: np.dtype[Any],
+) -> _TaperTransform | None:
+    """Return the exact transform of one tapered model, or ``None`` if untapered.
+
+    Called once while a handler loads, so an edge taper whose exact expansion
+    lies outside the supported order range fails before any evaluation.
+    """
+    model = definition.model
+    taper: object
+    edge_taper_db: float
+    if type(model) is ResolvedCircularApertureBeamModel:
+        taper = model.taper
+        if type(taper) is ResolvedUniformTaper:
+            return None
+        if type(taper) is ResolvedCosineTaper:
+            return _TaperTransform(
+                "cosine",
+                None,
+                _cosine_lambda_weights(real_dtype=real_dtype),
+            )
+        edge_taper_db = cast(
+            ResolvedGaussianTaper
+            | ResolvedParabolicTaper
+            | ResolvedParabolicSquaredTaper,
+            taper,
+        ).edge_taper_db
+    elif type(model) is ResolvedAnalyticalIlluminationBeamModel:
+        taper = model.taper_profile
+        edge_taper_db = cast(float, science.derived_edge_taper_db)
+    else:
+        return None
+    if type(taper) in (ResolvedGaussianTaper, ResolvedDerivedGaussianTaper):
+        return _TaperTransform(
+            "gaussian",
+            edge_taper_db,
+            _gaussian_lambda_weights(edge_taper_db, real_dtype=real_dtype),
+        )
+    if type(taper) in (ResolvedParabolicTaper, ResolvedDerivedParabolicTaper):
+        return _TaperTransform(
+            "parabolic",
+            edge_taper_db,
+            _pedestal_lambda_weights(edge_taper_db, power=1, real_dtype=real_dtype),
+        )
+    if type(taper) in (
+        ResolvedParabolicSquaredTaper,
+        ResolvedDerivedParabolicSquaredTaper,
+    ):
+        return _TaperTransform(
+            "parabolic_squared",
+            edge_taper_db,
+            _pedestal_lambda_weights(edge_taper_db, power=2, real_dtype=real_dtype),
+        )
+    raise TypeError("analytic definition contains an unsupported taper")
+
+
+def _evaluate_taper(
+    transform: _TaperTransform,
     u_beam: np.ndarray,
     *,
     real_dtype: np.dtype[Any],
 ) -> np.ndarray:
-    taper = model.taper
-    if type(taper) is ResolvedUniformTaper:
-        return _uniform_taper(u_beam, real_dtype=real_dtype)
-    if type(taper) is ResolvedGaussianTaper:
-        return _gaussian_taper(
-            u_beam,
-            taper.edge_taper_db,
-            real_dtype=real_dtype,
-        )
-    if type(taper) is ResolvedParabolicTaper:
-        return _parabolic_taper(
-            u_beam,
-            taper.edge_taper_db,
-            squared=False,
-            real_dtype=real_dtype,
-        )
-    if type(taper) is ResolvedParabolicSquaredTaper:
-        return _parabolic_taper(
-            u_beam,
-            taper.edge_taper_db,
-            squared=True,
-            real_dtype=real_dtype,
-        )
-    if type(taper) is ResolvedCosineTaper:
-        return _cosine_taper(u_beam, real_dtype=real_dtype)
-    raise TypeError("circular analytic definition contains an unsupported taper")
-
-
-def _derived_taper_voltage(
-    model: ResolvedAnalyticalIlluminationBeamModel,
-    u_beam: np.ndarray,
-    edge_taper_db: float,
-    *,
-    real_dtype: np.dtype[Any],
-) -> np.ndarray:
-    taper = model.taper_profile
-    if type(taper) is ResolvedDerivedGaussianTaper:
-        return _gaussian_taper(
-            u_beam,
-            edge_taper_db,
-            real_dtype=real_dtype,
-        )
-    if type(taper) is ResolvedDerivedParabolicTaper:
-        return _parabolic_taper(
-            u_beam,
-            edge_taper_db,
-            squared=False,
-            real_dtype=real_dtype,
-        )
-    if type(taper) is ResolvedDerivedParabolicSquaredTaper:
-        return _parabolic_taper(
-            u_beam,
-            edge_taper_db,
-            squared=True,
-            real_dtype=real_dtype,
-        )
-    raise TypeError("analytical illumination contains an unsupported taper profile")
+    """Evaluate one resolved tapered pupil's far-field voltage."""
+    return _lambda_series_voltage(u_beam, transform.weights, real_dtype=real_dtype)
 
 
 def _numerical_voltage(
@@ -627,6 +981,7 @@ class _AnalyticScalarEvaluator:
         "_real_dtype",
         "_result_dtype",
         "_science",
+        "_taper",
     )
 
     def __init__(
@@ -638,6 +993,7 @@ class _AnalyticScalarEvaluator:
         real_dtype: np.dtype[Any],
         result_dtype: np.dtype[Any],
         science: _AnalyticScience,
+        taper: _TaperTransform | None = None,
         aperture: ApertureSpecification | None = None,
     ) -> None:
         self._definition = definition
@@ -646,6 +1002,7 @@ class _AnalyticScalarEvaluator:
         self._real_dtype = real_dtype
         self._result_dtype = result_dtype
         self._science = science
+        self._taper = taper
         self._aperture = aperture
 
     def voltage_feature_scale_rad(self, frequency_hz: float) -> float:
@@ -728,11 +1085,14 @@ class _AnalyticScalarEvaluator:
                     * np.sin(theta)
                     / wavelength_m
                 )
-                evaluated = _direct_taper_voltage(
-                    model,
-                    u_beam,
-                    real_dtype=self._real_dtype,
-                )
+                if self._taper is None:
+                    evaluated = _uniform_taper(u_beam, real_dtype=self._real_dtype)
+                else:
+                    evaluated = _evaluate_taper(
+                        self._taper,
+                        u_beam,
+                        real_dtype=self._real_dtype,
+                    )
             elif type(model) is ResolvedRectangularApertureBeamModel:
                 direction_radius = np.sin(theta)
                 north_u = (
@@ -779,10 +1139,9 @@ class _AnalyticScalarEvaluator:
                     * np.sin(theta)
                     / wavelength_m
                 )
-                evaluated = _derived_taper_voltage(
-                    model,
+                evaluated = _evaluate_taper(
+                    cast(_TaperTransform, self._taper),
                     u_beam,
-                    cast(float, self._science.derived_edge_taper_db),
                     real_dtype=self._real_dtype,
                 )
             elif type(model) is ResolvedNumericalIlluminationBeamModel:
@@ -878,10 +1237,10 @@ def _stage1_profile(
 ) -> tuple[str, float]:
     """Return the exact ``(profile kind, edge taper)`` for one model.
 
-    The table deliberately keeps ``p = 10^(-T/20)`` its existing mixture-weight
-    meaning rather than relabelling it as ``A(1)/A(0)``, which is what makes the
-    unmodified profile's normalized Hankel transform the *current* accepted
-    scalar response.  Every excluded model was already rejected during
+    The edge taper ``T`` is the realized edge illumination of the pupil,
+    ``A(1)/A(0) = 10^(-T/20)``, exactly as in the scalar transform, so the
+    unmodified profile's normalized Hankel transform *is* the accepted scalar
+    response.  Every excluded model was already rejected during
     configuration resolution, so reaching one here is an internal inconsistency.
     """
     model = definition.model
@@ -959,6 +1318,7 @@ def _load_analytic_handler(  # pyright: ignore[reportUnusedFunction]
     result_dtype = _result_dtype(precision)
     real_dtype = _real_dtype(result_dtype)
     science = _science(definition, antenna_diameter_m)
+    taper = _resolve_taper_transform(definition, science, real_dtype=real_dtype)
     feature_scales = tuple(
         (
             frequency,
@@ -999,6 +1359,7 @@ def _load_analytic_handler(  # pyright: ignore[reportUnusedFunction]
         real_dtype=real_dtype,
         result_dtype=result_dtype,
         science=science,
+        taper=taper,
         aperture=aperture,
     )
     return _LoadedAnalyticHandler(state=state, evaluator=evaluator)

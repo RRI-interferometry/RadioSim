@@ -49,6 +49,68 @@ parabolic-squared tapers accept a finite nonnegative ``edge_taper_db``.
 Antenna diameters come from canonical instrument resolution; there is no beam
 diameter field or hidden diameter fallback.
 
+.. _circular-taper-transforms:
+
+Each taper is a radial voltage illumination :math:`f(\rho)` of the circular
+aperture, :math:`\rho = 2r/D \in [0, 1]`, and the beam is its exact far-field
+transform, normalized to one on boresight:
+
+.. math::
+
+   e(u) = \frac{\int_0^1 f(\rho)\,J_0(\pi u \rho)\,\rho\,d\rho}
+               {\int_0^1 f(\rho)\,\rho\,d\rho},
+   \qquad u = \frac{D \sin\theta}{\lambda}.
+
+``edge_taper_db`` :math:`T` is the *realized* edge illumination of that
+profile, :math:`f(1)/f(0) = C = 10^{-T/20}` in voltage:
+
+.. list-table::
+   :header-rows: 1
+
+   * - ``kind``
+     - Illumination :math:`f(\rho)`
+     - HPBW (:math:`\lambda/D`)
+   * - ``uniform``
+     - :math:`1`
+     - 1.029
+   * - ``gaussian``
+     - :math:`\exp(-\alpha\rho^2)`, :math:`\alpha = T\ln 10/20` (truncated
+       Gaussian, no pedestal)
+     - 1.149 / 1.297 / 1.464 at 10 / 20 / 30 dB
+   * - ``parabolic``
+     - :math:`C + (1-C)(1-\rho^2)`
+     - 1.137 at 10 dB
+   * - ``parabolic_squared``
+     - :math:`C + (1-C)(1-\rho^2)^2`
+     - 1.166 at 10 dB
+   * - ``cosine``
+     - :math:`\cos(\pi\rho/2)`; the edge is exactly zero, so the profile is
+       fixed and takes no ``edge_taper_db`` (the field is rejected)
+     - 1.297
+
+Every transform is evaluated exactly through Sonine's finite integral
+:math:`\int_0^1 (1-\rho^2)^k J_0(x\rho)\rho\,d\rho = \Lambda_{k+1}(x)/(2(k+1))`
+with the lambda functions :math:`\Lambda_n(x) = n!\,(2/x)^n J_n(x)`: the
+pedestal tapers radiate
+
+.. math::
+
+   e(u) = \frac{C\,\Lambda_1(\pi u) + \frac{1-C}{n+1}\Lambda_{n+1}(\pi u)}
+               {C + \frac{1-C}{n+1}},
+
+the truncated Gaussian is the positive series
+:math:`e(u) = \sum_{j\ge 1} \alpha^j / (j!\,(e^\alpha - 1))\,\Lambda_j(\pi u)`,
+and the cosine profile is expanded in powers of :math:`1-\rho^2` with the
+positive coefficients :math:`c_k = a^{k+1} j_{k-1}(a)/(2^k k!)`,
+:math:`a = \pi/2`. The series are truncated below ``1e-18`` and agree with an
+independent quadrature to about ``1e-15`` over the whole visible range of a
+dish with :math:`D/\lambda \le 1000`. A Gaussian edge taper above roughly
+600 dB needs more lambda orders than the evaluator supports and is rejected
+with ``BeamSamplingDerivationError`` when the beam loads. Widths up to
+``float64`` are evaluated in binary64 and returned in the requested beam
+precision; ``float128`` uses mpmath start values and an extended-precision
+recurrence.
+
 The other active analytic variants are:
 
 .. code-block:: yaml
@@ -99,7 +161,10 @@ The other active analytic variants are:
 Analytical illumination supports ``corrugated_horn`` (``focal_ratio``, ``q``),
 ``open_waveguide`` (``focal_ratio``, ``b_over_lambda``), and
 ``dipole_ground_plane`` (``focal_ratio``, ``height_wavelengths``). Its derived
-taper profile is ``gaussian``, ``parabolic``, or ``parabolic_squared``.
+taper profile is ``gaussian``, ``parabolic``, or ``parabolic_squared``. The
+edge taper is derived from the illumination's voltage at the reflector edge
+angle and is then the *realized* edge of the chosen profile, exactly as an
+authored ``edge_taper_db`` is for a direct taper (see the table above).
 Reflectors are ``prime_focus`` or ``cassegrain``; Cassegrain magnification must
 be greater than one. Numerical illumination uses a fixed 256-point radial
 resolution, not a user-authored tuning field.
@@ -318,14 +383,17 @@ Three properties of that single integral matter in practice:
 **Supported pupils.** The transform needs one exact compact aperture-plane
 profile, which only ``circular_aperture`` with a ``uniform``, ``parabolic`` or
 ``parabolic_squared`` taper, and ``analytical_illumination`` with a
-``parabolic`` or ``parabolic_squared`` taper profile, provide. The direct and
-derived Gaussian shortcut does not uniquely specify a compact disk pupil, the
-direct cosine shortcut declares no radial-pupil inverse, and the numerical
-illumination response is a fixed 256-node trapezoidal Hankel rule rather than
-the continuum transform of a retained pupil. Those, along with the rectangular
-and elliptical families and every BeamFITS source, are rejected with a typed
-``UnsupportedConfigError``. A FITS file already contains its own aperture
-physics; applying this block on top would double count it.
+``parabolic`` or ``parabolic_squared`` taper profile, provide. The pupil is
+the realized-edge pedestal :math:`C + (1-C)(1-\rho^2)^n` of
+:ref:`circular-taper-transforms`, normalized to unit mean (convention
+``radiosim.circular_stage1_pupil_profiles.v2``), so the unmasked, unaberrated
+transform is exactly the scalar beam. The Gaussian and cosine profiles are not
+members of this frozen profile set, and the numerical illumination response is
+a fixed 256-node trapezoidal Hankel rule rather than the continuum transform of
+a retained pupil. Those, along with the rectangular and elliptical families and
+every BeamFITS source, are rejected with a typed ``UnsupportedConfigError``. A
+FITS file already contains its own aperture physics; applying this block on top
+would double count it.
 
 **Blockage geometry.** A support leg is the closed radial strip of physical
 width ``width_m``, running from the edge of the central shadow to the ideal

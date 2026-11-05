@@ -17,7 +17,13 @@ the same six environment cells, including translated Nehalem runtime classes
 on the x86 platforms. The corrected full-efield sky-frame production pin has
 only been measured on osx-arm64 in both Python environments; its other
 platform cells remain uncharacterized and fail closed, while that workload's
-six pre-rotation cells survive as an explicit zero-rotation ablation.
+six pre-rotation cells survive as an explicit zero-rotation ablation. Every
+workload and shipped configuration whose beam is a tapered circular aperture
+(the default 10 dB Gaussian among them) changed when the taper became the exact
+transform of its illumination; their earlier cells survive, unchanged, as an
+explicit pre-exact-taper ablation (``_previous_circular_taper``), and their
+exact-taper production pins have so far been measured only on osx-arm64 in
+both Python environments, so the other platform cells fail closed.
 Unobserved classes still fail closed. ``_ENVIRONMENT_KEY``
 names both axes -- ``linux-64-py311``, ``osx-64-py312``, ``osx-arm64-py311`` and so on.
 Neither axis is nondeterminism, and neither is the solver.
@@ -1980,7 +1986,7 @@ def test_recommend_executor_is_registry_driven() -> None:
 # absolute deltas 7.11e-15, 3.47e-18, and 1.57e-21).  Adding a further
 # observation to any cell requires deciding from evidence that it is a machine
 # class and not a regression.
-_SHIPPED_CONFIG_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = {
+_SHIPPED_CONFIG_PRE_TAPER_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = {
     "config.yaml": {
         "linux-64-py311": (
             "65a1b2b4248d8f479656a32682f2399162d58518b95e163c400b4eba55408a12",
@@ -2041,7 +2047,7 @@ _SHIPPED_CONFIG_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = {
 #: and two CPU vendors (an AMD EPYC 9V74 and an Intel Xeon Platinum 8370C), both
 #: dispatching the AVX-512 tiers.  It was adjudicated as a machine class, not a
 #: regression: the runs passed every within-process reproducibility test.
-_SHIPPED_CONFIG_CUBE_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
+_SHIPPED_CONFIG_PRE_TAPER_CUBE_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "config.yaml": {
         "linux-64-py311": (
             "9d770ec675b52d352aea6cf750cdba5056cc0517aad3d87b84ef5ed47e48997f",
@@ -2095,6 +2101,145 @@ def _raw_cube_digest(cube: Any) -> str:
     return hashlib.sha256(array.tobytes(order="C")).hexdigest()
 
 
+# The two shipped configurations' beams are tapered circular apertures, so they
+# changed when each taper became the exact transform of its illumination with
+# the requested realized edge.  The six-cell tables above were measured before
+# that and are retained, unchanged, as an explicit pre-exact-taper ablation
+# (``_previous_circular_taper``) protecting the rest of the pipeline in every
+# environment.  The production tables below were measured on osx-arm64 in both
+# locked Python environments, each cell reproduced in two fresh processes;
+# other platform cells must be measured independently and fail closed until
+# then.  Do not copy them from any other table.
+_SHIPPED_CONFIG_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = {
+    "config.yaml": {
+        "osx-arm64-py311": (
+            "0a54991087c7ac66704395fa98f30c81c800e129a0286219200f8c5f44681d53",
+        ),
+        "osx-arm64-py312": (
+            "ef3704fd6415bc022dda1511a4d74e0c33cf4e5738b08cee4f6f778408485cab",
+        ),
+    },
+    "receptor_circular_example.yaml": {
+        "osx-arm64-py311": (
+            "bd8129b2350db33154abbd63d2958dca465eea6c6c3e9e9febbf5a4dd4306d21",
+        ),
+        "osx-arm64-py312": (
+            "64facf386225077e2e8e3c9951768d8167c4ea9f16b81b708774fcbb03c4f07e",
+        ),
+    },
+}
+_SHIPPED_CONFIG_CUBE_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
+    "config.yaml": {
+        "osx-arm64-py311": (
+            "323d50e8990431319778d7a64e3d3e9dbf7901ba1f1934c7a9ecd7bafb439576",
+        ),
+        "osx-arm64-py312": (
+            "9ecf49d2ed3f00aacecc030c1a2b462c1085bb7dcf9b5719e388892a3a3552c4",
+        ),
+    },
+    "receptor_circular_example.yaml": {
+        "osx-arm64-py311": (
+            "989850fe5bce42f3c834c3fbdefa3bbdafe4127e6a1de2f61ac2ebeaff4a53ea",
+        ),
+        "osx-arm64-py312": (
+            "cea3834165f683e8b2ecd4f95c243125fec00cd4290d02869abfa03126349b2b",
+        ),
+    },
+}
+
+
+def _previous_circular_taper(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ablate the exact circular-taper transforms to the pre-fix far fields.
+
+    Before the fix the Gaussian was ``p Airy(u) + (1 - p) exp(-alpha u^2)``
+    (the aperture exponent reused as a far-field width), the pedestal tapers
+    used ``p = 10^(-T/20)`` as a far-field mixture weight
+    ``p Lambda_1 + (1 - p) Lambda_{n+1}``, and the cosine taper was the
+    one-dimensional line-source pattern ``cos(pi u/2)/(1 - u^2)``.  The
+    arithmetic below is that code's, operation for operation, so the ablated
+    cubes reproduce the earlier pins bit for bit; and the handler fingerprint
+    drops the exact-transform convention it did not carry then.
+    """
+    from radiosim.core.beam import analytic
+
+    def previous(transform: Any, u_beam: np.ndarray, *, real_dtype: Any):
+        u = np.asarray(u_beam, dtype=real_dtype)
+        pi = analytic._pi(real_dtype)
+        if transform.kind == "cosine":
+            result = np.empty_like(u)
+            zero = u == real_dtype.type(0.0)
+            singular = np.abs(np.abs(u) - real_dtype.type(1.0)) < real_dtype.type(1e-12)
+            regular = ~zero & ~singular
+            result[zero] = real_dtype.type(1.0)
+            result[singular] = pi / real_dtype.type(4.0)
+            result[regular] = np.cos(pi * u[regular] / real_dtype.type(2.0)) / (
+                real_dtype.type(1.0) - u[regular] ** 2
+            )
+            return result
+        taper = real_dtype.type(transform.edge_taper_db)
+        pedestal = real_dtype.type(10.0) ** (-taper / real_dtype.type(20.0))
+        if transform.kind == "gaussian":
+            alpha = taper * np.log(real_dtype.type(10.0)) / real_dtype.type(20.0)
+            return pedestal * analytic._uniform_taper(u, real_dtype=real_dtype) + (
+                real_dtype.type(1.0) - pedestal
+            ) * np.exp(-alpha * u**2)
+        argument = pi * u
+        tapered = np.ones_like(argument)
+        nonzero = argument != real_dtype.type(0.0)
+        if transform.kind == "parabolic_squared":
+            tapered[nonzero] = (
+                real_dtype.type(48.0)
+                * analytic._bessel_j_integer(
+                    3, argument[nonzero], real_dtype=real_dtype
+                )
+                / argument[nonzero] ** 3
+            )
+        else:
+            tapered[nonzero] = (
+                real_dtype.type(8.0)
+                * analytic._bessel_j_integer(
+                    2, argument[nonzero], real_dtype=real_dtype
+                )
+                / argument[nonzero] ** 2
+            )
+        return (
+            pedestal * analytic._uniform_taper(u, real_dtype=real_dtype)
+            + (real_dtype.type(1.0) - pedestal) * tapered
+        )
+
+    monkeypatch.setattr(analytic, "_evaluate_taper", previous)
+    monkeypatch.setattr(analytic, "_uses_taper_transform", lambda definition: False)
+
+
+def _assert_shipped_config(name: str, result: Any, *, ablated: bool) -> None:
+    fingerprints, cubes, label = (
+        (
+            _SHIPPED_CONFIG_PRE_TAPER_FINGERPRINTS,
+            _SHIPPED_CONFIG_PRE_TAPER_CUBE_DIGESTS,
+            f"Pre-exact-taper ablation configs/{name}",
+        )
+        if ablated
+        else (
+            _SHIPPED_CONFIG_FINGERPRINTS,
+            _SHIPPED_CONFIG_CUBE_DIGESTS,
+            f"configs/{name}",
+        )
+    )
+    _assert_pinned_digests(
+        (
+            fingerprints[name],
+            f"{label} scientific_sha256",
+            result.scientific_sha256,
+        ),
+        (
+            cubes[name],
+            f"{label} raw cube sha256",
+            _raw_cube_digest(result.visibilities),
+            result.visibilities,
+        ),
+    )
+
+
 def test_shipped_default_config_scientific_fingerprint(tmp_path) -> None:
     """Pins the scientific fingerprint of ``configs/config.yaml``.
 
@@ -2108,19 +2253,15 @@ def test_shipped_default_config_scientific_fingerprint(tmp_path) -> None:
     assert result.solver.sky_representation == "point_sources"
     assert result.solver.execution_path == "polarized"
     assert result.solver.components == ("point",)
-    _assert_pinned_digests(
-        (
-            _SHIPPED_CONFIG_FINGERPRINTS["config.yaml"],
-            "configs/config.yaml scientific_sha256",
-            result.scientific_sha256,
-        ),
-        (
-            _SHIPPED_CONFIG_CUBE_DIGESTS["config.yaml"],
-            "configs/config.yaml raw cube sha256",
-            _raw_cube_digest(result.visibilities),
-            result.visibilities,
-        ),
-    )
+    _assert_shipped_config("config.yaml", result, ablated=False)
+
+
+def test_shipped_default_config_pre_exact_taper_ablation(tmp_path, monkeypatch) -> None:
+    """The earlier ``configs/config.yaml`` pins, under the explicit taper ablation."""
+    _previous_circular_taper(monkeypatch)
+    result = _run_shipped_config("config.yaml", tmp_path)
+    assert result.visibilities.shape == (60, 15, 101, 4)
+    _assert_shipped_config("config.yaml", result, ablated=True)
 
 
 def test_shipped_circular_receptor_config_scientific_fingerprint(tmp_path) -> None:
@@ -2130,19 +2271,17 @@ def test_shipped_circular_receptor_config_scientific_fingerprint(tmp_path) -> No
     assert str(result.visibilities.dtype) == "complex128"
     assert result.solver.sky_representation == "point_sources"
     assert result.solver.components == ("point",)
-    _assert_pinned_digests(
-        (
-            _SHIPPED_CONFIG_FINGERPRINTS["receptor_circular_example.yaml"],
-            "configs/receptor_circular_example.yaml scientific_sha256",
-            result.scientific_sha256,
-        ),
-        (
-            _SHIPPED_CONFIG_CUBE_DIGESTS["receptor_circular_example.yaml"],
-            "configs/receptor_circular_example.yaml raw cube sha256",
-            _raw_cube_digest(result.visibilities),
-            result.visibilities,
-        ),
-    )
+    _assert_shipped_config("receptor_circular_example.yaml", result, ablated=False)
+
+
+def test_shipped_circular_receptor_config_pre_exact_taper_ablation(
+    tmp_path, monkeypatch
+) -> None:
+    """The earlier circular-receptor pins, under the explicit taper ablation."""
+    _previous_circular_taper(monkeypatch)
+    result = _run_shipped_config("receptor_circular_example.yaml", tmp_path)
+    assert result.visibilities.shape == (6, 15, 3, 4)
+    _assert_shipped_config("receptor_circular_example.yaml", result, ablated=True)
 
 
 def test_shipped_realistic_foreground_config_cannot_run_at_this_gate(
@@ -2493,7 +2632,11 @@ _GAUSSIAN_PRE_PROJECTION_DIGESTS: dict[str, tuple[str, ...]] = {
 # each cell was reproduced in two fresh processes on native ARM macOS, Rosetta
 # x86 macOS, or native Ryzen Linux. Its old model is pinned separately above.
 # Corrected-production native Intel macOS measurements remain pending.
-_POLARIZED_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
+# Every one of these workloads uses a tapered circular beam, so since the exact
+# circular-taper transform these cells pin corrected transport *under* the
+# explicit pre-exact-taper ablation; ``_EXACT_TAPER_PRODUCTION_DIGESTS`` below
+# pins the production cubes.
+_POLARIZED_TRANSPORT_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "healpix_polarized": {
         "linux-64-py311": (
             "ea3b066cb304aa69ecb4dcf264fdea4a53e4f82483719b505fab376583c25110",
@@ -2709,6 +2852,7 @@ def test_historical_gaussian_projection_ablation(tmp_path, monkeypatch):
     import radiosim.core.visibility as point
 
     monkeypatch.setattr(point, "source_tangent_uv", _unprojected_gaussian_uv)
+    _previous_circular_taper(monkeypatch)
     cube = _WORKLOAD_RUNNERS["point_gaussian_morphology"](tmp_path)
     _assert_pinned_digests(
         (
@@ -2720,23 +2864,28 @@ def test_historical_gaussian_projection_ablation(tmp_path, monkeypatch):
     )
 
 
-@pytest.mark.parametrize("workload", sorted(_POLARIZED_PRODUCTION_DIGESTS))
+@pytest.mark.parametrize("workload", sorted(_POLARIZED_TRANSPORT_DIGESTS))
 def test_corrected_polarized_pins_cover_the_locked_environment_matrix(
     workload: str,
 ) -> None:
-    """Every supported platform/Python cell has its own production observation."""
-    table = _POLARIZED_PRODUCTION_DIGESTS[workload]
+    """Every supported platform/Python cell has its own transport observation."""
+    table = _POLARIZED_TRANSPORT_DIGESTS[workload]
     assert set(table) == set(_MEASURED_ENVIRONMENTS)
     for environment, digests in table.items():
         assert digests
         assert set(digests).isdisjoint(_WORKLOAD_DIGESTS[workload][environment])
 
 
-@pytest.mark.parametrize("workload", sorted(_POLARIZED_PRODUCTION_DIGESTS))
-def test_corrected_production_polarized_workload_fingerprints(
-    tmp_path, workload: str
+@pytest.mark.parametrize("workload", sorted(_POLARIZED_TRANSPORT_DIGESTS))
+def test_corrected_polarized_transport_pre_exact_taper_fingerprints(
+    tmp_path, workload: str, monkeypatch
 ) -> None:
-    """Pin actual transported visibility cubes with no solver monkeypatches."""
+    """Pin transported visibility cubes under the pre-exact-taper ablation only.
+
+    No transport, morphology or sky-frame monkeypatch applies; the circular
+    taper alone is ablated to its pre-fix far field.
+    """
+    _previous_circular_taper(monkeypatch)
     cube = np.asarray(_WORKLOAD_RUNNERS[workload](tmp_path))
     assert cube.shape == _WORKLOAD_SHAPES[workload]
     assert str(cube.dtype) == "complex128"
@@ -2744,8 +2893,103 @@ def test_corrected_production_polarized_workload_fingerprints(
     assert float(np.max(np.abs(cube))) > 0.0
     _assert_pinned_digests(
         (
-            _POLARIZED_PRODUCTION_DIGESTS[workload],
-            f"Corrected production polarized workload {workload!r}",
+            _POLARIZED_TRANSPORT_DIGESTS[workload],
+            f"Corrected polarized transport, pre-exact-taper workload {workload!r}",
+            _cube_digest(cube),
+            cube,
+        ),
+    )
+
+
+# Exact circular-taper production cubes: every workload whose beam is a tapered
+# circular aperture (all but the full-efield BeamFITS one), with no
+# monkeypatches.  Measured on osx-arm64 in both locked Python environments,
+# each cell reproduced in two fresh processes.  Other platform cells must be
+# measured independently and fail closed until then; do not copy them from any
+# other table.
+_EXACT_TAPER_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
+    "healpix_polarized": {
+        "osx-arm64-py311": (
+            "46fb8d740274d5586eabe8c5b83ac1e466e7b38822acb011586e3e122393487b",
+        ),
+        "osx-arm64-py312": (
+            "0dfee7e2f5c14344bceb80e2803d0336071670356afa7b55171df916f124a0a3",
+        ),
+    },
+    "healpix_scalar": {
+        "osx-arm64-py311": (
+            "641d6daa53192c539ac891ddbce2a88878e4d70c5a7815393a86020db92ec217",
+        ),
+        "osx-arm64-py312": (
+            "5260406a137c0937218e0b78ffe255f9824d8573236f6491a8437d5370fda4e3",
+        ),
+    },
+    "heterogeneous_receptor_bases": {
+        "osx-arm64-py311": (
+            "97d92b7fb4acf2da2c9eab06339174ad0d56b63671f3a8f0553de455bda1d0d1",
+        ),
+        "osx-arm64-py312": (
+            "4ea4d40dc0df9db7cfd24a9f7bfbcdd210994c0365981b1363e022a2698acc10",
+        ),
+    },
+    "point_gaussian_morphology": {
+        "osx-arm64-py311": (
+            "711e51787579079ab1475e0ddbedbc8ed5b0d97d0338739eaa10663db8050bc3",
+        ),
+        "osx-arm64-py312": (
+            "4f472a661897d0000bc6b19a23a5911983a090a7418b5c542e103a01551d2c5d",
+        ),
+    },
+    "point_polarized_2times": {
+        "osx-arm64-py311": (
+            "0f1c9f76a1819436cefe3c08f9c7aeae38722e9857e36a22b0c3a5180b4bc91f",
+        ),
+        "osx-arm64-py312": (
+            "23728f0306617247acaa5e9a0c53b134809e26a279e02fb142fc139e5604aad0",
+        ),
+    },
+    "point_squint_rotated_linear_receptor": {
+        "osx-arm64-py311": (
+            "0e130be385c0dcfb8921a0da67d5aaadabb934bb8cd5fa7f6d6759f9938059b9",
+        ),
+        "osx-arm64-py312": (
+            "5d2928795b9bc15b12601e605741df33810441245f3412412101d03d3aead595",
+        ),
+    },
+    "point_unpolarized_1time_2freq": {
+        "osx-arm64-py311": (
+            "6dae003e20b9e2e4e0f99f0903c8f269229b76a5d58bfc173f7352b99bb29003",
+        ),
+        "osx-arm64-py312": (
+            "27cb3cfa775732dba81e2702731d8c3b24d07b3fbe113079e8284287b24fd4de",
+        ),
+    },
+}
+
+
+@pytest.mark.parametrize("workload", sorted(_EXACT_TAPER_PRODUCTION_DIGESTS))
+def test_exact_taper_production_workload_fingerprints(
+    tmp_path, workload: str, monkeypatch
+) -> None:
+    """Pin the production cubes of the tapered-beam workloads, unpatched.
+
+    The ablated cube must differ, which makes the ablation a statement about
+    the taper transform alone.
+    """
+    (tmp_path / "production").mkdir()
+    (tmp_path / "ablated").mkdir()
+    cube = np.asarray(_WORKLOAD_RUNNERS[workload](tmp_path / "production"))
+    assert cube.shape == _WORKLOAD_SHAPES[workload]
+    assert str(cube.dtype) == "complex128"
+    assert np.all(np.isfinite(cube))
+    assert float(np.max(np.abs(cube))) > 0.0
+    _previous_circular_taper(monkeypatch)
+    ablated = np.asarray(_WORKLOAD_RUNNERS[workload](tmp_path / "ablated"))
+    assert np.max(np.abs(cube - ablated)) > 1e-10
+    _assert_pinned_digests(
+        (
+            _EXACT_TAPER_PRODUCTION_DIGESTS[workload],
+            f"Exact-taper production workload {workload!r}",
             _cube_digest(cube),
             cube,
         ),
@@ -2758,7 +3002,9 @@ def test_section_13_4_workload_fingerprints(
 ) -> None:
     """Records raw-cube digests for the hermetic low-level solver workloads.
 
-    Unpolarized pins cover the current solver. The Gaussian family also
+    Every cell predates the exact circular-taper transform and holds under the
+    explicit pre-exact-taper ablation; ``_EXACT_TAPER_PRODUCTION_DIGESTS``
+    pins the production cubes. The Gaussian family also
     disables source-centred morphology projection. The six polarized families
     below retain their pre-transport pins only under an explicit zero-angle
     ablation, protecting the rest of the kernel. They do not claim unchanged
@@ -2768,7 +3014,7 @@ def test_section_13_4_workload_fingerprints(
     # an explicit zero-transport ablation of the remaining kernel, not as pins
     # for the corrected polarized forward model. Independent public-path
     # spherical-oracle tests cover the new transport across sources and times.
-    changed = set(_POLARIZED_PRODUCTION_DIGESTS) | {"point_full_efield_quadrupolar"}
+    changed = set(_POLARIZED_TRANSPORT_DIGESTS) | {"point_full_efield_quadrupolar"}
     if workload in changed:
         import radiosim.core.visibility as point
         import radiosim.core.visibility_healpix as diffuse
@@ -2790,6 +3036,9 @@ def test_section_13_4_workload_fingerprints(
         # This family also predates source-centred morphology. Preserve that
         # historical model explicitly, never as corrected production output.
         monkeypatch.setattr(point, "source_tangent_uv", _unprojected_gaussian_uv)
+    # Every cell here also predates the exact circular-taper transform. The
+    # ablation is a no-op for the full-efield BeamFITS workload.
+    _previous_circular_taper(monkeypatch)
     if workload == "point_full_efield_quadrupolar":
         # This family also predates the full-efield sky-to-beam rotation.
         # Preserve that historical composition explicitly as well.

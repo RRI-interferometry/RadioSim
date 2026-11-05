@@ -11,9 +11,12 @@ Baseline fingerprint scope
 Each shipped configuration is pinned as far as it can be made reproducible:
 
 * ``configs/config.yaml`` and ``configs/receptor_circular_example.yaml`` are
-  pinned in all six ``(platform, python)`` environments by
-  ``test_tier6_current_behavior``'s ``_SHIPPED_CONFIG_FINGERPRINTS`` and
-  ``_SHIPPED_CONFIG_CUBE_DIGESTS``.  This module asserts those same tables
+  pinned by ``test_tier6_current_behavior``'s tables: their exact-taper
+  production digests (``_SHIPPED_CONFIG_FINGERPRINTS`` and
+  ``_SHIPPED_CONFIG_CUBE_DIGESTS``, so far measured on osx-arm64 only, other
+  cells failing closed) and, in all six ``(platform, python)`` environments,
+  their earlier digests under the explicit pre-exact-taper ablation
+  (``_SHIPPED_CONFIG_PRE_TAPER_*``).  This module asserts those same tables
   rather than copying the digests into a second maintenance site.
 * ``configs/hybrid_sky_example.yaml`` has no absolute pin: every digest is a
   function of ``(platform, python)`` and of the individual runner.  It is
@@ -50,12 +53,11 @@ from radiosim.io.config import (
     load_config,
 )
 from tests.characterization.test_tier6_current_behavior import (
-    _SHIPPED_CONFIG_CUBE_DIGESTS,
-    _SHIPPED_CONFIG_FINGERPRINTS,
     _WORKLOAD_FREQS,
     WORKLOAD_LOCATION,
     WORKLOAD_TIME_GRID,
-    _assert_pinned_digests,
+    _assert_shipped_config,
+    _previous_circular_taper,
     _raw_cube_digest,
     _run_shipped_config,
     _shipped_config_mapping,
@@ -1374,50 +1376,40 @@ def test_beam_subsystem_has_no_in_source_wish_list() -> None:
 # =========================================================================
 
 
-def test_shipped_default_config_fingerprint_is_unchanged(tmp_path) -> None:
+def test_shipped_default_config_fingerprint_matches_its_pin(tmp_path) -> None:
     """Re-asserts the ``configs/config.yaml`` pins from the sibling module.
 
     Delegating to ``test_tier6_current_behavior``'s tables gives coverage in
     all six ``(platform, python)`` environments; copying the digests into a
     second table would only create a second place to get them wrong.
     """
-    result = _run_shipped_config("config.yaml", tmp_path)
+    result = _run_shipped_config("config.yaml", tmp_path / "production")
     assert result.visibilities.shape == (60, 15, 101, 4)
-    _assert_pinned_digests(
-        (
-            _SHIPPED_CONFIG_FINGERPRINTS["config.yaml"],
-            "configs/config.yaml scientific_sha256",
-            result.scientific_sha256,
-        ),
-        (
-            _SHIPPED_CONFIG_CUBE_DIGESTS["config.yaml"],
-            "configs/config.yaml raw cube sha256",
-            _raw_cube_digest(result.visibilities),
-        ),
-    )
+    _assert_shipped_config("config.yaml", result, ablated=False)
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        _previous_circular_taper(monkeypatch)
+        ablated = _run_shipped_config("config.yaml", tmp_path / "ablated")
+    _assert_shipped_config("config.yaml", ablated, ablated=True)
 
 
-def test_shipped_circular_receptor_config_fingerprint_is_unchanged(tmp_path) -> None:
+def test_shipped_circular_receptor_config_fingerprint_matches_its_pin(tmp_path) -> None:
     """Re-asserts the ``receptor_circular_example.yaml`` pins from the sibling module.
 
     This is the configuration whose ``C=S`` term is not the identity.  Its
     matched circular output makes ``H=I2``; together they catch a dtype or
     ordering regression in the receptor path.
     """
-    result = _run_shipped_config("receptor_circular_example.yaml", tmp_path)
-    assert result.visibilities.shape == (6, 15, 3, 4)
-    _assert_pinned_digests(
-        (
-            _SHIPPED_CONFIG_FINGERPRINTS["receptor_circular_example.yaml"],
-            "configs/receptor_circular_example.yaml scientific_sha256",
-            result.scientific_sha256,
-        ),
-        (
-            _SHIPPED_CONFIG_CUBE_DIGESTS["receptor_circular_example.yaml"],
-            "configs/receptor_circular_example.yaml raw cube sha256",
-            _raw_cube_digest(result.visibilities),
-        ),
+    result = _run_shipped_config(
+        "receptor_circular_example.yaml", tmp_path / "production"
     )
+    assert result.visibilities.shape == (6, 15, 3, 4)
+    _assert_shipped_config("receptor_circular_example.yaml", result, ablated=False)
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        _previous_circular_taper(monkeypatch)
+        ablated = _run_shipped_config(
+            "receptor_circular_example.yaml", tmp_path / "ablated"
+        )
+    _assert_shipped_config("receptor_circular_example.yaml", ablated, ablated=True)
 
 
 def test_shipped_hybrid_config_is_exactly_the_sum_of_its_components(

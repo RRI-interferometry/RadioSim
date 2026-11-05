@@ -759,6 +759,8 @@ def test_analytic_scientific_fingerprint_includes_schema_and_loaded_validity(
             "voltage_feature_scale_by_frequency": (
                 handler.voltage_feature_scale_by_frequency
             ),
+            # The default Gaussian taper is defined by the exact transform.
+            "taper_transform": "radiosim.circular_taper_exact_hankel.v1",
         }
     )
 

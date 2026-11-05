@@ -70,7 +70,7 @@ RTOL = max(1e-10, 32.0 * _EPS)
 
 #: The exact convention mapping.
 EXPECTED_CONVENTIONS: dict[str, str] = {
-    "pupil_profile_set": "radiosim.circular_stage1_pupil_profiles.v1",
+    "pupil_profile_set": "radiosim.circular_stage1_pupil_profiles.v2",
     "aperture_normalization": "unmodified_ideal_aperture_v1",
     "aperture_axes": "north_east_azimuth_north_through_east_v1",
     "support_mask": "radiosim.central_disk_outward_half_strip_ne.v1",
@@ -194,20 +194,29 @@ def _aperture_oracle(
     return values
 
 
-def _hankel_mixture(
+def _hankel_pedestal(
     x: np.ndarray, *, edge_taper_db: float, squared: bool
 ) -> np.ndarray:
-    """The normalized transform of ``p*U + (1-p)*P`` (or ``P2``)."""
+    """The normalized transform of ``C + (1 - C)(1 - rho^2)^n``.
+
+    ``C = 10^(-T/20)`` is the realized edge illumination ``A(1)/A(0)``; Sonine's
+    integral gives ``int_0^1 (1 - rho^2)^n J_0(x rho) rho drho =
+    2^n n! J_{n+1}(x) / x^{n+1}``.
+    """
     pedestal = 10.0 ** (-edge_taper_db / 20.0)
-    uniform = np.ones_like(x)
-    tapered = np.ones_like(x)
+    power = 2 if squared else 1
+    uniform = np.full_like(x, 0.5)
+    tapered = np.full_like(x, 0.5 / (power + 1))
     nonzero = x != 0.0
-    uniform[nonzero] = 2.0 * jv(1, x[nonzero]) / x[nonzero]
-    if squared:
-        tapered[nonzero] = 48.0 * jv(3, x[nonzero]) / x[nonzero] ** 3
-    else:
-        tapered[nonzero] = 8.0 * jv(2, x[nonzero]) / x[nonzero] ** 2
-    return pedestal * uniform + (1.0 - pedestal) * tapered
+    uniform[nonzero] = jv(1, x[nonzero]) / x[nonzero]
+    tapered[nonzero] = (
+        2.0**power
+        * math.factorial(power)
+        * jv(power + 1, x[nonzero])
+        / x[nonzero] ** (power + 1)
+    )
+    normalization = 0.5 * pedestal + (1.0 - pedestal) * 0.5 / (power + 1)
+    return (pedestal * uniform + (1.0 - pedestal) * tapered) / normalization
 
 
 def _blocked_uniform_voltage(x: np.ndarray, epsilon: float) -> np.ndarray:
@@ -724,8 +733,9 @@ def test_supported_profiles_reproduce_their_normalized_hankel_transform(
     taper: dict[str, Any],
     squared: bool,
 ) -> None:
-    """``p`` keeps its existing mixture-weight meaning, so the
-    table's profile is the current unmodified scalar response."""
+    """``C = 10^(-T/20)`` is the realized pupil edge, the same profile the
+    scalar transform uses, so the table's profile is the unmodified scalar
+    response."""
     system, frequency_hz = _beam_system(
         tmp_path,
         _analytic_beams({"kind": "circular_aperture", "taper": taper}),
@@ -734,7 +744,7 @@ def test_supported_profiles_reproduce_their_normalized_hankel_transform(
 
     observed = _voltage(system, frequency_hz)
 
-    expected = _hankel_mixture(
+    expected = _hankel_pedestal(
         _beam_argument(_ALTITUDE_RAD, wavelength_m),
         edge_taper_db=float(taper["edge_taper_db"]),
         squared=squared,
@@ -750,7 +760,7 @@ def test_uniform_profile_reproduces_two_j1_over_x(tmp_path: Path) -> None:
 
     observed = _voltage(system, frequency_hz)
 
-    expected = _hankel_mixture(
+    expected = _hankel_pedestal(
         _beam_argument(_ALTITUDE_RAD, wavelength_m),
         edge_taper_db=0.0,
         squared=False,
@@ -828,7 +838,7 @@ def test_tapered_blockage_boresight_is_illumination_weighted(
     def _weighted(lower: float) -> float:
         rho = 0.5 * (nodes + 1.0) * (1.0 - lower) + lower
         scale = 0.5 * (1.0 - lower)
-        profile = pedestal + (1.0 - pedestal) * 2.0 * (1.0 - rho**2)
+        profile = pedestal + (1.0 - pedestal) * (1.0 - rho**2)
         return float(np.sum(scale * weights * profile * rho))
 
     expected = _weighted(epsilon) / _weighted(0.0)

@@ -84,7 +84,7 @@ __all__ = [
 #: fingerprint whenever a feature is explicit.
 STAGE1_SCIENTIFIC_CONVENTIONS: Final[Mapping[str, str]] = MappingProxyType(
     {
-        "pupil_profile_set": "radiosim.circular_stage1_pupil_profiles.v1",
+        "pupil_profile_set": "radiosim.circular_stage1_pupil_profiles.v2",
         "aperture_normalization": "unmodified_ideal_aperture_v1",
         "aperture_axes": "north_east_azimuth_north_through_east_v1",
         "support_mask": "radiosim.central_disk_outward_half_strip_ne.v1",
@@ -503,9 +503,10 @@ class _RadialPanel:
 class ApertureSpecification:
     """Everything one antenna's aperture transform needs.
 
-    Built once per beam handler.  The profile keeps ``p`` its existing
-    mixture-weight meaning, so the unmasked, unaberrated transform reproduces
-    the accepted scalar Hankel response exactly.
+    Built once per beam handler.  ``pedestal`` is the realized edge
+    illumination ``A(1)/A(0) = 10^(-T/20)`` of the pupil, the same profile the
+    scalar transform uses, so the unmasked, unaberrated transform reproduces the
+    accepted scalar Hankel response exactly.
     """
 
     diameter_m: float
@@ -583,7 +584,11 @@ def _profile(
 ) -> Any:
     """Return the radial pupil profile ``A(rho)``.
 
-    All three profiles satisfy ``int_0^1 A(rho) rho drho = 1/2``, so the
+    The tapered profiles are the pedestal illuminations
+    ``C + (1 - C)(1 - rho^2)^n`` (``n = 1`` parabolic, ``n = 2``
+    parabolic-squared), whose realized edge ``A(1)/A(0) = C = 10^(-T/20)`` is the
+    requested edge taper, divided by their mean ``C + (1 - C)/(n + 1)``.  All
+    three profiles therefore satisfy ``int_0^1 A(rho) rho drho = 1/2``, so the
     unmodified ideal-aperture integral is exactly ``N_0 = pi R^2`` analytically
     and is never re-estimated from numerical nodes.
     """
@@ -594,10 +599,13 @@ def _profile(
     pedestal = real_dtype.type(spec.pedestal)
     complement = one - radius * radius
     if spec.profile_kind == "parabolic":
-        tapered = real_dtype.type(2.0) * complement
+        power = 1
+        tapered = complement
     else:
-        tapered = real_dtype.type(3.0) * complement * complement
-    return pedestal * np.ones_like(radius) + (one - pedestal) * tapered
+        power = 2
+        tapered = complement * complement
+    mean = pedestal + (one - pedestal) / real_dtype.type(power + 1)
+    return (pedestal * np.ones_like(radius) + (one - pedestal) * tapered) / mean
 
 
 # --- boundary-fitted radial topology -----------------------------

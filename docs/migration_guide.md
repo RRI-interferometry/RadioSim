@@ -1720,3 +1720,64 @@ What changes:
   positive for a positive column.
 - **The Faraday-rotation half is unchanged**: `F(RM lambda^2)` still raises
   the IAU position angle by `RM lambda^2` for `RM > 0`.
+
+## Tapered circular apertures are the exact transforms of their illumination
+
+The `gaussian`, `parabolic`, `parabolic_squared` and `cosine` tapers of
+`circular_aperture`, and the derived taper profile of
+`analytical_illumination`, were far-field approximations that did not
+correspond to the illumination they documented. The default beam, a 10 dB
+Gaussian, was about 7% too narrow (solid angle 0.886 of the true value), and
+the error grew with the taper: at 20 dB the beam was narrower than a
+uniformly illuminated dish.
+
+What changes:
+
+- **Every taper is the exact Hankel transform of a stated aperture
+  illumination `f(rho)`, `rho = 2r/D`**, normalized to one on boresight, and
+  `edge_taper_db` (`T`) is the *realized* voltage edge `f(1)/f(0) =
+  10^(-T/20)`:
+
+  | `kind` | `f(rho)` | HPBW (`lambda/D`) |
+  |---|---|---|
+  | `uniform` | `1` | 1.029 |
+  | `gaussian` | `exp(-alpha rho^2)`, `alpha = T ln10 / 20` | 1.149 / 1.297 / 1.464 at 10 / 20 / 30 dB |
+  | `parabolic` | `C + (1 - C)(1 - rho^2)`, `C = 10^(-T/20)` | 1.137 at 10 dB |
+  | `parabolic_squared` | `C + (1 - C)(1 - rho^2)^2` | 1.166 at 10 dB |
+  | `cosine` | `cos(pi rho / 2)` (fixed; zero edge) | 1.297 |
+
+  The Gaussian is a pure truncated Gaussian, not a pedestal; a 10 dB request
+  previously produced the pattern of no single illumination. The pedestal
+  tapers previously realized 14.5 dB (`parabolic`) and 17.5 dB
+  (`parabolic_squared`) for a 10 dB request. The cosine taper previously
+  evaluated the one-dimensional line-source pattern `cos(pi u/2)/(1 - u^2)`;
+  it still takes no `edge_taper_db`.
+- **`analytical_illumination` uses its derived edge taper as the realized
+  edge** of the chosen profile, the same meaning as an authored
+  `edge_taper_db`. The derivation itself (the illumination voltage at the
+  reflector edge angle) is unchanged.
+- **`aperture_physics` pupils use the same realized-edge pedestal**,
+  normalized to unit mean, under the convention literal
+  `radiosim.circular_stage1_pupil_profiles.v2` (was `v1`), so blockage and
+  Zernike runs on a `parabolic` or `parabolic_squared` pupil change too.
+- **The functions in `radiosim.core.jones.beam.analytic`**
+  (`gaussian_taper_pattern`, `parabolic_taper`, `parabolic_squared_taper`,
+  `cosine_taper`) return the same exact patterns; they delegate to the
+  runtime evaluator.
+- **A Gaussian `edge_taper_db` above about 600 dB is rejected** with
+  `BeamSamplingDerivationError` when the beam loads, because its exact
+  expansion would need more lambda-function orders than the evaluator
+  supports.
+- **Every visibility and fingerprint of a run with one of these beams
+  changes**, including the default configuration. The handler scientific
+  fingerprint of a tapered beam now carries the
+  `radiosim.circular_taper_exact_hankel.v1` convention; uniform, rectangular,
+  elliptical, numerical-illumination and BeamFITS handlers keep their
+  identities. There is no option to restore the old patterns.
+
+Characterization: the tier-6/7 workload and shipped-configuration digests that
+used a tapered beam are re-pinned from unpatched solvers on `osx-arm64-py311`
+and `osx-arm64-py312` (other platform cells fail closed until measured); their
+earlier six-cell digests are retained as an explicit pre-exact-taper ablation
+that restores the old far-field formulas. The m-mode family observation sets
+are re-measured on `osx-arm64-py311`.
