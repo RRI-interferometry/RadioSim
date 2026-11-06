@@ -159,6 +159,37 @@ Changed
 Fixed
 ^^^^^
 
+- ``UnionRegion.area_sr()`` returns the exact solid angle of the union. It
+  counted the HEALPix pixels whose centre lies in any member at
+  ``nside=512``, an estimate whose error scales with the union's perimeter
+  times the pixel size: 2.6% low for two disjoint 0.3 deg cones, 0.8-1.6%
+  off for pairs of overlapping 0.5 deg cones, 0.1-0.2% at 1-2 deg. That area
+  is the Poisson mean ``λ`` of region-limited ``poisson_confusion`` and isotropic
+  ``extragalactic_point_sources`` draws, the acceptance fraction of their
+  position sampler, the ``max_sources`` guard, and the ``λ`` in the log and
+  provenance notes, so for unions of sub-degree members these disagreed by up
+  to a few percent with the true area that the clustered and HEALPix draws
+  (which follow the region geometry) realize. Members proven disjoint (two
+  cones by their separation, two boxes by their RA/Dec intervals, a cone and
+  a box by a conservative bounding-box test) now sum their closed forms
+  exactly; disjoint pairs that test cannot prove go through the exact sweep
+  below. Two overlapping cones subtract the closed-form
+  spherical lens, and any other overlap (boxes, a cone and a box, three or
+  more members) is integrated exactly in ``sin(dec)`` between the
+  declinations where member boundaries meet. Overlapping members agree with
+  independent 30-digit oracles to better than ``1e-12`` relative; a lone
+  cone keeps the rounding of its own ``2 pi (1 - cos r)`` (``3e-10`` at
+  0.05 deg). The sweep's cost grows roughly as the cube of the number of
+  overlapping members: about 5 ms for ten sub-degree members. The
+  ``nside`` keyword is removed, so the signature matches
+  ``SkyRegion.area_sr()``, and a union with a member that is not a cone, box
+  or union raises ``TypeError``. ``ConeRegion.area_sr()`` returns ``4 pi`` for
+  a radius above 180 deg (it returned ``2 pi (1 - cos r)``, e.g. ``2 pi`` at
+  270 deg, although the cone contains every direction). Cone, box and
+  region-free draws are bit-identical (pinned in
+  ``tests/characterization/test_region_draw_pins.py``, measured before and
+  after the fix on osx-arm64 for py311 and py312; the other platform cells
+  fail closed). Seeded union draws change; see the migration guide.
 - Region-limited ``extragalactic_point_sources`` draws keep their expected
   source count. The clustered point form (the default) and the streamed
   ``healpix_map`` form kept the Poisson rate only on pixels whose *centre*

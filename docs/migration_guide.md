@@ -1980,3 +1980,36 @@ What changes:
 Unchanged: the isotropic point form (`clustering_amp=0`, `point_sources`),
 which was already correct, and every draw without a region, which is
 bit-identical.
+
+## `UnionRegion.area_sr()` is exact and takes no `nside`
+
+`UnionRegion.area_sr()` now returns the exact solid angle of the union instead
+of counting centre-inside HEALPix pixels at `nside=512`. For unions of
+sub-degree members the old value was off by a few percent (2.6% low for two
+disjoint 0.3 deg cones), and that value was the expected source count of
+region-limited synthetic draws.
+
+What changes:
+
+- **The `nside` keyword is gone.** Call `union.area_sr()`; passing `nside=`
+  raises `TypeError`. The result no longer depends on any resolution. If you
+  relied on the pixel count itself, compute it explicitly:
+  `region.healpix_mask(nside).sum() * healpy.nside2pixarea(nside)`.
+- **Seeded union draws change.** `poisson_confusion` and the isotropic
+  `extragalactic_point_sources` point form (`clustering_amp=0`) with a union
+  `region` and an unchanged `seed` draw `N ~ Poisson(λ)` with the corrected
+  `λ = counts_per_sr × area`, so they yield a different count and a different
+  realization (for two overlapping 0.5 deg cones at RA 150 and 150.6 deg,
+  Dec -25 deg, the `poisson_confusion` `λ` for 1-100 mJy moves from 435.7 to
+  432.3). Every union draw, including the clustered point and `healpix_map`
+  forms, records the corrected `λ` in its provenance notes; their positions,
+  fluxes and maps are unchanged, since their per-pixel rates never used `λ`.
+  Regenerate any union-limited sky that should reflect the corrected count.
+- **Union members must be cones, boxes or unions of them.** A union holding a
+  custom `SkyRegion` subclass raises `TypeError` from `area_sr()`; before, it
+  counted that member's `healpix_mask` pixels.
+- **`ConeRegion.area_sr()` saturates at the whole sphere.** A radius above
+  180 deg returns `4π` (it returned `2π (1 - cos r)`).
+
+Unchanged: every draw with a cone, a box or no region is bit-identical, as
+is `UnionRegion.contains`, `healpix_mask` and `healpix_cover`.

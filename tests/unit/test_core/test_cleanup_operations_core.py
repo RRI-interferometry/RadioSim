@@ -258,34 +258,6 @@ class TestBoxRegionSymmetricClamp:
 
 
 # ---------------------------------------------------------------------------
-# B2: region uses the support pixel_solid_angle helper
-# ---------------------------------------------------------------------------
-
-
-class TestRegionPixelSolidAngle:
-    def test_region_imports_support_helper(self):
-        from radiosim.core.sky.operations import region
-        from radiosim.core.sky.support.healpix_geometry import pixel_solid_angle
-
-        assert region.pixel_solid_angle is pixel_solid_angle
-
-    def test_union_area_matches_pixel_count_times_solid_angle(self):
-        from radiosim.core.sky.operations.region import SkyRegion
-        from radiosim.core.sky.support.healpix_geometry import pixel_solid_angle
-
-        union = SkyRegion.union(
-            [
-                SkyRegion.cone(30.0, 10.0, 3.0),
-                SkyRegion.box(200.0, -20.0, 10.0, 10.0),
-            ]
-        )
-        nside = 128
-        mask = union.healpix_mask(nside)
-        expected = float(int(mask.sum()) * pixel_solid_angle(nside))
-        assert union.area_sr(nside=nside) == pytest.approx(expected)
-
-
-# ---------------------------------------------------------------------------
 # F8: create_from_freq_dict_maps explicit params
 # ---------------------------------------------------------------------------
 

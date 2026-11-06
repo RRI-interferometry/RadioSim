@@ -124,21 +124,22 @@ class TestUnion:
         assert isinstance(result, ConeRegion)
         assert result is c1
 
-    def test_union_area_sr_accepts_nside(self):
-        """UnionRegion.area_sr accepts an nside argument; finer nside tightens the
-        approximation toward the analytic two-cone area."""
+    def test_union_area_sr_is_exact_and_takes_no_resolution(self):
+        """Two disjoint 2 deg cones: the union area is the sum of the caps.
+
+        ``area_sr`` has the abstract signature (no ``nside``): the union area
+        does not depend on any pixelization. The exact oracles live in
+        ``test_sky_union_area.py``.
+        """
+        import inspect
+
         c1 = SkyRegion.cone(ra_deg=0.0, dec_deg=0.0, radius_deg=2.0)
         c2 = SkyRegion.cone(ra_deg=180.0, dec_deg=0.0, radius_deg=2.0)
         union = SkyRegion.union([c1, c2])
 
-        analytic = c1.area_sr() + c2.area_sr()
-        coarse = union.area_sr(nside=64)
-        fine = union.area_sr(nside=512)
-
-        # Both finite and positive.
-        assert coarse > 0.0 and fine > 0.0
-        # Finer discretization gets closer to the analytic two-cone total.
-        assert abs(fine - analytic) <= abs(coarse - analytic)
+        assert list(inspect.signature(union.area_sr).parameters) == []
+        cap = 2.0 * np.pi * (1.0 - np.cos(np.radians(2.0)))
+        assert union.area_sr() == pytest.approx(2.0 * cap, rel=1e-12)
 
 
 # ---------------------------------------------------------------------------

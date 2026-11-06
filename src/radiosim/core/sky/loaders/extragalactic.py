@@ -70,7 +70,7 @@ from ..support.provenance_coverage import coverage_provenance
 # Runtime (not TYPE_CHECKING) imports above are deliberate: the config layer
 # resolves this loader's type hints with ``get_type_hints`` to validate YAML
 # options generically, so every annotation must be importable at runtime.
-from .synthetic import _approximate_region_area_sr, _sample_points_on_region
+from .synthetic import _region_area_sr, _sample_points_on_region
 
 logger = logging.getLogger(__name__)
 
@@ -271,7 +271,7 @@ def load_extragalactic_point_sources(
             f"'{model.name}' is calibrated at {model_freq / 1e6:.3f} MHz."
         )
 
-    effective_area = _approximate_region_area_sr(region)
+    effective_area = _region_area_sr(region)
     if effective_area <= 0.0:
         raise ValueError(
             f"Effective area must be positive, got {effective_area!r}. "

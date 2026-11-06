@@ -18,7 +18,9 @@ subset an already-built model with the same semantics.
 from __future__ import annotations
 
 import logging
+import math
 from abc import ABC, abstractmethod
+from typing import Any, cast
 
 import numpy as np
 from astropy.coordinates import Angle, SkyCoord
@@ -29,7 +31,6 @@ from ..containers.footprint import (
     SkyFootprint,
     _normalize_coordinate_frame,
 )
-from ..support.healpix_geometry import pixel_solid_angle
 from ..support.healpy import lazy_healpy as hp
 
 logger = logging.getLogger(__name__)
@@ -221,7 +222,12 @@ class SkyRegion(ABC):
 
     @abstractmethod
     def area_sr(self) -> float:
-        """Approximate solid angle of the region in steradians."""
+        """Solid angle of the region in steradians.
+
+        Cones and boxes use their closed forms; a union is computed exactly
+        (see :meth:`UnionRegion.area_sr`), so no implementation depends on a
+        pixelization or a user-chosen resolution.
+        """
 
     # ------------------------------------------------------------------
     # Helpers used by subclasses / loaders
@@ -305,7 +311,8 @@ class ConeRegion(SkyRegion):
         )
 
     def area_sr(self) -> float:
-        return float(2.0 * np.pi * (1.0 - np.cos(self.radius.rad)))
+        # A radius of 180 deg or more contains the whole sphere.
+        return float(2.0 * np.pi * (1.0 - np.cos(min(_radians(self.radius), np.pi))))
 
 
 class BoxRegion(SkyRegion):
@@ -563,15 +570,473 @@ class UnionRegion(SkyRegion):
         n = len(self._sub_regions)
         return f"SkyRegion.union({n} sub-regions)"
 
-    def area_sr(self, *, nside: int = 512) -> float:
-        """Approximate the union area by counting HEALPix pixels in the mask.
+    def area_sr(self) -> float:
+        """Exact solid angle of the union in steradians.
 
-        Parameters
-        ----------
-        nside
-            HEALPix resolution used for the discretization. Larger ``nside``
-            improves accuracy for unions of small regions; smaller ``nside``
-            is sufficient for large unions and runs faster. Defaults to 512.
+        The members are grouped into connected components by a pairwise
+        overlap test (exact for two cones and for two boxes, a conservative
+        bounding-box test for a cone and a box). A component of one member
+        contributes that member's closed-form :meth:`area_sr`, so a union of
+        pairwise disjoint members is exactly the sum of their areas. Two
+        overlapping cones contribute ``cap_1 + cap_2 - lens`` with the
+        closed-form spherical lens (Gauss-Bonnet, evaluated through
+        half-angle and L'Huilier formulas so small caps keep full relative
+        precision). Any other component (overlapping boxes, a cone and a
+        box, three or more members) is integrated exactly in ``sin(dec)``:
+        its declination range is split at every member's extreme or
+        pole-crossing declination, every box edge, and every crossing of two
+        member boundaries, so within each band the union's cross-section is a
+        fixed set of arcs whose ends are box meridians (constant RA) or cone
+        boundaries; a cone boundary's contribution over a band is half the
+        cone's area in that band, which is itself a closed-form cap-cap
+        intersection. No step is approximate, so the result is deterministic,
+        independent of any pixelization, and exact up to floating-point
+        rounding.
+
+        Accuracy: an overlapping component agrees with independent 30-digit
+        oracles to better than ``1e-13`` relative (measured on hundreds of
+        random cone/box unions from 0.1 deg to 60 deg, at the poles and
+        across RA 0). An isolated member carries the rounding of its own
+        closed form, which for a cone's ``2 pi (1 - cos r)`` is at most about
+        ``2.3e-16 / r**2`` relative (``3e-10`` at ``r = 0.05 deg``). The
+        relative error of the union is therefore below ``1e-9`` for members
+        of 0.05 deg and larger.
+
+        Cost: the band sweep grows roughly as the cube of the number of
+        mutually overlapping members (measured on one osx-arm64 machine:
+        about 5 ms for 10 overlapping sub-degree members, 60 ms for 30 and
+        0.3 s for 60). Members proven disjoint from all others add only their
+        closed forms.
+
+        Returns
+        -------
+        float
+            Solid angle in steradians, in ``(0, 4 pi]``.
+
+        Raises
+        ------
+        TypeError
+            If a member is neither a :class:`ConeRegion`, a :class:`BoxRegion`
+            nor a union of them.
         """
-        mask = self.healpix_mask(nside)
-        return float(int(mask.sum()) * pixel_solid_angle(nside))
+        return _union_area_sr(self._area_members())
+
+    def _area_members(self) -> list[_Cap | _Box]:
+        """Flatten the members, nested unions included, for :meth:`area_sr`."""
+        members: list[_Cap | _Box] = []
+        for region in self._sub_regions:
+            if isinstance(region, UnionRegion):
+                members.extend(region._area_members())
+            elif isinstance(region, ConeRegion):
+                members.append(_Cap(region))
+            elif isinstance(region, BoxRegion):
+                members.append(_Box(region))
+            else:
+                raise TypeError(
+                    "UnionRegion.area_sr supports cone, box and union members "
+                    f"only; got {type(region).__name__}."
+                )
+        return members
+
+
+# ---------------------------------------------------------------------------
+# Exact solid angle of a union of cones and boxes
+# ---------------------------------------------------------------------------
+
+_TWO_PI = 2.0 * np.pi
+_HALF_PI = 0.5 * np.pi
+
+
+def _radians(angle: object) -> float:
+    """``angle.rad`` as a float; astropy's angle attributes are untyped."""
+    return float(cast(Any, angle).rad)
+
+
+class _Cap:
+    """A cone member in radians: centre ``(ra, dec)``, radius in ``(0, pi]``."""
+
+    __slots__ = ("area", "cos_dec", "cos_r", "dec", "ra", "radius", "sin_dec")
+
+    def __init__(self, region: ConeRegion) -> None:
+        self.ra = _radians(region.center.ra)
+        self.dec = _radians(region.center.dec)
+        self.radius = min(_radians(region.radius), np.pi)
+        self.area = float(region.area_sr())
+        self.sin_dec = float(np.sin(self.dec))
+        self.cos_dec = float(np.cos(self.dec))
+        self.cos_r = float(np.cos(self.radius))
+
+    def dec_breakpoints(self) -> list[float]:
+        """Declinations where the cross-section appears, vanishes or closes.
+
+        Below ``dec - radius`` (or, past the south pole, below the folded
+        ``-pi - (dec - radius)``) the parallel misses the cap or lies wholly
+        inside it, and likewise above ``dec + radius``.
+        """
+        low = self.dec - self.radius
+        high = self.dec + self.radius
+        low = low if low >= -_HALF_PI else -np.pi - low
+        high = high if high <= _HALF_PI else np.pi - high
+        return [
+            float(np.clip(low, -_HALF_PI, _HALF_PI)),
+            float(np.clip(high, -_HALF_PI, _HALF_PI)),
+        ]
+
+    def state(self, dec: float) -> tuple[str, float]:
+        """``("empty"|"full"|"arc", half_width)`` of the parallel at ``dec``."""
+        if abs(dec - self.dec) >= self.radius:
+            return "empty", 0.0
+        # Farthest point of the parallel from the centre: pi - |dec + dec_0|.
+        if np.pi - abs(dec + self.dec) <= self.radius:
+            return "full", np.pi
+        ratio = (self.cos_r - np.sin(dec) * self.sin_dec) / (np.cos(dec) * self.cos_dec)
+        return "arc", float(np.arccos(np.clip(ratio, -1.0, 1.0)))
+
+    def band_areas(self, edges: np.ndarray) -> np.ndarray:
+        """Solid angle of the cap inside each band ``[edges[i], edges[i + 1]]``.
+
+        A band's area is a difference of two cap-cap intersections with a
+        polar cap. The pole on the band's own side is used, so the polar cap
+        stays the smaller of the two and the difference keeps its precision
+        near either pole.
+        """
+        edges = np.asarray(edges, dtype=np.float64)
+        north = _cap_intersection_area(
+            self.radius, _HALF_PI - edges, _HALF_PI - self.dec
+        )
+        south = _cap_intersection_area(
+            self.radius, _HALF_PI + edges, _HALF_PI + self.dec
+        )
+        mids = 0.5 * (edges[:-1] + edges[1:])
+        return np.where(mids >= 0.0, north[:-1] - north[1:], south[1:] - south[:-1])
+
+
+class _Box:
+    """A box member in radians: RA arc ``[ra_lo, ra_lo + width]``, Dec band."""
+
+    __slots__ = ("area", "dec_hi", "dec_lo", "ra_lo", "width")
+
+    def __init__(self, region: BoxRegion) -> None:
+        half_w = _radians(region.width) / 2.0
+        half_h = _radians(region.height) / 2.0
+        dec_c = _radians(region.center.dec)
+        self.ra_lo = _radians(region.center.ra) - half_w
+        self.width = min(2.0 * half_w, _TWO_PI)
+        self.dec_lo = float(max(dec_c - half_h, -_HALF_PI))
+        self.dec_hi = float(min(dec_c + half_h, _HALF_PI))
+        self.area = float(region.area_sr())
+
+    @property
+    def full_ra(self) -> bool:
+        return self.width >= _TWO_PI
+
+
+def _cap_area(radius: np.ndarray | float) -> np.ndarray:
+    """``2 pi (1 - cos r)`` in the cancellation-free form ``4 pi sin^2(r / 2)``."""
+    return 4.0 * np.pi * np.sin(0.5 * np.minimum(radius, np.pi)) ** 2
+
+
+def _cap_intersection_area(
+    r1: np.ndarray | float, r2: np.ndarray | float, d: np.ndarray | float
+) -> np.ndarray:
+    """Solid angle of the intersection of two spherical caps.
+
+    ``r1`` and ``r2`` are the angular radii (clipped to ``[0, pi]``) and ``d``
+    the angular separation of the centres (clipped to ``[0, pi]``); all three
+    broadcast. Four regimes: disjoint (``d >= r1 + r2``), nested
+    (``d <= |r1 - r2|``), complements disjoint (``r1 + r2 + d >= 2 pi``, the
+    union is the sphere), and the lens. For the lens, Gauss-Bonnet on its
+    two-arc boundary gives
+
+        ``A = 2 phi_1 (1 - cos r1) + 2 phi_2 (1 - cos r2) - 2 E``
+
+    where ``phi_i`` is the angle at centre ``i`` of the triangle (centre 1,
+    centre 2, vertex) with sides ``r1, r2, d``, and ``E`` is its spherical
+    excess. ``phi_i`` come from the spherical half-angle formula and ``E``
+    from L'Huilier's theorem, both in terms of ``s - side`` differences of
+    the inputs, so the result keeps full relative precision for small caps.
+    """
+    r1 = np.clip(np.asarray(r1, dtype=np.float64), 0.0, np.pi)
+    r2 = np.clip(np.asarray(r2, dtype=np.float64), 0.0, np.pi)
+    d = np.clip(np.asarray(d, dtype=np.float64), 0.0, np.pi)
+    r1, r2, d = np.broadcast_arrays(r1, r2, d)
+
+    disjoint = d >= r1 + r2
+    nested = d <= np.abs(r1 - r2)
+    covers_sphere = (r1 + r2 + d >= _TWO_PI) & ~nested & ~disjoint
+    lens = ~(disjoint | nested | covers_sphere)
+
+    a1 = _cap_area(r1)
+    a2 = _cap_area(r2)
+    out = np.zeros(r1.shape, dtype=np.float64)
+    out = np.where(nested, np.minimum(a1, a2), out)
+    out = np.where(covers_sphere, a1 + a2 - 4.0 * np.pi, out)
+    if np.any(lens):
+        x1, x2, xd = r1[lens], r2[lens], d[lens]
+        s = 0.5 * (x1 + x2 + xd)
+        s_1 = 0.5 * (x2 + xd - x1)  # s - r1
+        s_2 = 0.5 * (x1 + xd - x2)  # s - r2
+        s_d = 0.5 * (x1 + x2 - xd)  # s - d
+        sin_s, sin_1, sin_2, sin_d = np.sin(s), np.sin(s_1), np.sin(s_2), np.sin(s_d)
+        phi_1 = 2.0 * np.arctan2(np.sqrt(sin_1 * sin_d), np.sqrt(sin_s * sin_2))
+        phi_2 = 2.0 * np.arctan2(np.sqrt(sin_2 * sin_d), np.sqrt(sin_s * sin_1))
+        excess = 4.0 * np.arctan(
+            np.sqrt(
+                np.tan(0.5 * s)
+                * np.tan(0.5 * s_1)
+                * np.tan(0.5 * s_2)
+                * np.tan(0.5 * s_d)
+            )
+        )
+        lens_area = (
+            4.0 * phi_1 * np.sin(0.5 * x1) ** 2
+            + 4.0 * phi_2 * np.sin(0.5 * x2) ** 2
+            - 2.0 * excess
+        )
+        out = out.copy()
+        out[lens] = np.clip(lens_area, 0.0, np.minimum(a1[lens], a2[lens]))
+    return out
+
+
+def _separation(ra1: float, dec1: float, ra2: float, dec2: float) -> float:
+    """Angular distance (Vincenty form, accurate at every separation)."""
+    d_ra = ra2 - ra1
+    num_1 = np.cos(dec2) * np.sin(d_ra)
+    num_2 = np.cos(dec1) * np.sin(dec2) - np.sin(dec1) * np.cos(dec2) * np.cos(d_ra)
+    den = np.sin(dec1) * np.sin(dec2) + np.cos(dec1) * np.cos(dec2) * np.cos(d_ra)
+    return float(np.arctan2(np.hypot(num_1, num_2), den))
+
+
+def _arcs_overlap(lo_1: float, width_1: float, lo_2: float, width_2: float) -> bool:
+    """Whether two RA arcs ``[lo, lo + width]`` share an interior point."""
+    if width_1 >= _TWO_PI or width_2 >= _TWO_PI:
+        return True
+    offset = float(np.mod(lo_2 - lo_1, _TWO_PI))
+    return offset < width_1 or (_TWO_PI - offset) < width_2
+
+
+def _may_overlap(a: _Cap | _Box, b: _Cap | _Box) -> bool:
+    """``False`` only when ``a`` and ``b`` provably share no area."""
+    if isinstance(a, _Box) and isinstance(b, _Cap):
+        a, b = b, a
+    if isinstance(a, _Cap) and isinstance(b, _Cap):
+        return _separation(a.ra, a.dec, b.ra, b.dec) < a.radius + b.radius
+    if isinstance(a, _Box) and isinstance(b, _Box):
+        return max(a.dec_lo, b.dec_lo) < min(a.dec_hi, b.dec_hi) and _arcs_overlap(
+            a.ra_lo, a.width, b.ra_lo, b.width
+        )
+    assert isinstance(a, _Cap) and isinstance(b, _Box)
+    # Conservative: the cap's longitude/latitude bounding box against the box.
+    cap_lo = max(a.dec - a.radius, -_HALF_PI)
+    cap_hi = min(a.dec + a.radius, _HALF_PI)
+    if not max(cap_lo, b.dec_lo) < min(cap_hi, b.dec_hi):
+        return False
+    if abs(a.dec) + a.radius >= _HALF_PI:  # the cap reaches a pole
+        return True
+    half_span = float(np.arcsin(min(np.sin(a.radius) / a.cos_dec, 1.0)))
+    return _arcs_overlap(a.ra - half_span, 2.0 * half_span, b.ra_lo, b.width)
+
+
+def _circle_crossing_decs(
+    ra_1: float, dec_1: float, r_1: float, ra_2: float, dec_2: float, r_2: float
+) -> list[float]:
+    """Declinations of the (up to two) crossings of two circles on the sphere.
+
+    A circle is the boundary of the cap of angular radius ``r`` about
+    ``(ra, dec)``; a meridian is the circle of radius ``pi / 2`` about the
+    equatorial point 90 deg east of it. A crossing lies at distance ``r_1``
+    from centre 1, at bearing ``beta +/- phi_1`` where ``beta`` is the
+    bearing of centre 2 and ``phi_1`` the angle at centre 1 of the triangle
+    with sides ``r_1, r_2, d`` (spherical half-angle formula, which stays
+    accurate for small and nearly concentric circles). Spurious extra
+    breakpoints are harmless to the sweep, so no orientation filter is
+    applied.
+    """
+    d = _separation(ra_1, dec_1, ra_2, dec_2)
+    if not (abs(r_1 - r_2) < d < r_1 + r_2 and r_1 + r_2 + d < _TWO_PI):
+        return []
+    s = 0.5 * (r_1 + r_2 + d)
+    sin_1 = np.sin(0.5 * (r_2 + d - r_1))
+    sin_2 = np.sin(0.5 * (r_1 + d - r_2))
+    sin_d = np.sin(0.5 * (r_1 + r_2 - d))
+    phi_1 = 2.0 * np.arctan2(np.sqrt(sin_1 * sin_d), np.sqrt(np.sin(s) * sin_2))
+    d_ra = ra_2 - ra_1
+    bearing = np.arctan2(
+        np.sin(d_ra) * np.cos(dec_2),
+        np.cos(dec_1) * np.sin(dec_2) - np.sin(dec_1) * np.cos(dec_2) * np.cos(d_ra),
+    )
+    return [
+        float(
+            np.arcsin(
+                np.clip(
+                    np.sin(dec_1) * np.cos(r_1)
+                    + np.cos(dec_1) * np.sin(r_1) * np.cos(bearing + sign * phi_1),
+                    -1.0,
+                    1.0,
+                )
+            )
+        )
+        for sign in (-1.0, 1.0)
+    ]
+
+
+def _union_arcs(
+    arcs: list[tuple[float, float, int, int]],
+) -> tuple[float, list[tuple[int, int]]] | None:
+    """Union of RA arcs ``(raw_lo, width, lo_owner, hi_owner)`` on the circle.
+
+    Returns ``None`` when the union is the whole circle, otherwise the union
+    length and, for each union arc, the endpoint owners of its two ends.
+    """
+    ordered = sorted(
+        (float(np.mod(lo, _TWO_PI)), width, lo_owner, hi_owner)
+        for lo, width, lo_owner, hi_owner in arcs
+    )
+    merged: list[list[float | int]] = []
+    for start, width, lo_owner, hi_owner in ordered:
+        end = start + width
+        if merged and start <= merged[-1][1]:
+            if end > merged[-1][1]:
+                merged[-1][1] = end
+                merged[-1][3] = hi_owner
+        else:
+            merged.append([start, end, lo_owner, hi_owner])
+    # The last arc may wrap past 2 pi onto the first ones.
+    while len(merged) > 1 and float(merged[-1][1]) - _TWO_PI >= float(merged[0][0]):
+        first = merged.pop(0)
+        if float(first[1]) + _TWO_PI > float(merged[-1][1]):
+            merged[-1][1] = float(first[1]) + _TWO_PI
+            merged[-1][3] = first[3]
+    if float(merged[-1][1]) - float(merged[-1][0]) >= _TWO_PI:
+        return None
+    length = sum(float(end) - float(start) for start, end, _, _ in merged)
+    return length, [(int(lo), int(hi)) for _, _, lo, hi in merged]
+
+
+def _union_area_sweep(members: list[_Cap | _Box]) -> float:
+    """Exact union area of overlapping members by banding in declination."""
+    breaks: list[float] = [-_HALF_PI, _HALF_PI]
+    for m in members:
+        if isinstance(m, _Cap):
+            breaks.extend(m.dec_breakpoints())
+        else:
+            breaks.extend((m.dec_lo, m.dec_hi))
+    for i, a in enumerate(members):
+        for b in members[i + 1 :]:
+            if isinstance(a, _Cap) and isinstance(b, _Cap):
+                breaks.extend(
+                    _circle_crossing_decs(a.ra, a.dec, a.radius, b.ra, b.dec, b.radius)
+                )
+                continue
+            cap, box = (a, b) if isinstance(a, _Cap) else (b, a)
+            if not (isinstance(cap, _Cap) and isinstance(box, _Box)) or box.full_ra:
+                continue
+            for edge in (box.ra_lo, box.ra_lo + box.width):
+                breaks.extend(
+                    _circle_crossing_decs(
+                        cap.ra, cap.dec, cap.radius, edge + _HALF_PI, 0.0, _HALF_PI
+                    )
+                )
+    edges = np.unique(
+        np.clip(np.asarray(breaks, dtype=np.float64), -_HALF_PI, _HALF_PI)
+    )
+    lows, highs = edges[:-1], edges[1:]
+    # sin(high) - sin(low) without cancellation.
+    dz = 2.0 * np.cos(0.5 * (lows + highs)) * np.sin(0.5 * (highs - lows))
+    # Half the cap's area in each band: the integral of its half-width.
+    half_width_integrals = {
+        k: 0.5 * m.band_areas(edges)
+        for k, m in enumerate(members)
+        if isinstance(m, _Cap)
+    }
+
+    terms: list[float] = []
+    for band, (low, high) in enumerate(zip(lows, highs, strict=True)):
+        mid = 0.5 * (low + high)
+        # Endpoint owner ``2 k`` is member k's low RA end, ``2 k + 1`` its high end.
+        arcs: list[tuple[float, float, int, int]] = []
+        constants: dict[int, float] = {}
+        half_widths: dict[int, float] = {}
+        full = False
+        for k, m in enumerate(members):
+            if isinstance(m, _Cap):
+                state, half = m.state(mid)
+                if state == "empty":
+                    continue
+                if state == "full":
+                    full = True
+                    break
+                arcs.append((m.ra - half, 2.0 * half, 2 * k, 2 * k + 1))
+                constants[2 * k], constants[2 * k + 1] = m.ra, m.ra
+                half_widths[k] = half
+            else:
+                if not m.dec_lo < mid < m.dec_hi:
+                    continue
+                if m.full_ra:
+                    full = True
+                    break
+                arcs.append((m.ra_lo, m.width, 2 * k, 2 * k + 1))
+                constants[2 * k], constants[2 * k + 1] = m.ra_lo, m.ra_lo + m.width
+        if full:
+            terms.append(_TWO_PI * float(dz[band]))
+            continue
+        if not arcs:
+            continue
+        union = _union_arcs(arcs)
+        if union is None:
+            terms.append(_TWO_PI * float(dz[band]))
+            continue
+        length_mid, owners = union
+        # Within a band no two endpoints cross, so the union length is
+        # sum(hi - lo) over its arcs plus a fixed multiple of 2 pi.
+        constant = 0.0
+        variable = 0.0
+        variable_mid = 0.0
+        for lo_owner, hi_owner in owners:
+            constant += constants[hi_owner] - constants[lo_owner]
+            for owner in (lo_owner, hi_owner):
+                k = owner // 2
+                if k in half_widths:
+                    variable += float(half_width_integrals[k][band])
+                    variable_mid += half_widths[k]
+        wraps = round((length_mid - constant - variable_mid) / _TWO_PI)
+        terms.append((constant + _TWO_PI * wraps) * float(dz[band]) + variable)
+    return float(min(max(math.fsum(terms), 0.0), 4.0 * np.pi))
+
+
+def _union_area_sr(members: list[_Cap | _Box]) -> float:
+    """Solid angle of a union of cap and box members (see ``UnionRegion.area_sr``)."""
+    parent = list(range(len(members)))
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for i, a in enumerate(members):
+        for j in range(i + 1, len(members)):
+            if _may_overlap(a, members[j]):
+                parent[find(i)] = find(j)
+    components: dict[int, list[_Cap | _Box]] = {}
+    for i, m in enumerate(members):
+        components.setdefault(find(i), []).append(m)
+
+    areas: list[float] = []
+    for group in components.values():
+        if len(group) == 1:
+            areas.append(group[0].area)
+        elif len(group) == 2 and all(isinstance(m, _Cap) for m in group):
+            a, b = group
+            assert isinstance(a, _Cap) and isinstance(b, _Cap)
+            lens = float(
+                _cap_intersection_area(
+                    a.radius, b.radius, _separation(a.ra, a.dec, b.ra, b.dec)
+                )
+            )
+            # Cancellation-free cap areas, so the lens path keeps full
+            # relative precision for small cones.
+            areas.append(float(_cap_area(a.radius)) + float(_cap_area(b.radius)) - lens)
+        else:
+            areas.append(_union_area_sweep(group))
+    return float(min(math.fsum(areas), 4.0 * np.pi))

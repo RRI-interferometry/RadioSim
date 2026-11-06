@@ -146,12 +146,12 @@ def load_test_sources(
 # =============================================================================
 
 
-def _approximate_region_area_sr(region: SkyRegion | None) -> float:
+def _region_area_sr(region: SkyRegion | None) -> float:
     """Return the solid angle (sr) covered by ``region``.
 
-    Delegates to ``region.area_sr()`` (which itself uses closed-form cone /
-    box formulas where available and a HEALPix mask count otherwise).  When
-    ``region`` is None, returns the full-sphere ``4π`` sr.
+    Delegates to ``region.area_sr()``, which is the closed form for a cone or
+    a box and the exact union solid angle for a union. When ``region`` is
+    None, returns the full-sphere ``4π`` sr.
     """
     if region is None:
         return 4.0 * np.pi
@@ -268,8 +268,8 @@ def load_poisson_confusion(
     dn_ds
         Validated preset name or validated :class:`DNDSModel`.
     area_sr
-        Sphere area to populate.  Defaults to the approximate solid angle
-        of ``region`` (or ``4π`` when ``region`` is None).
+        Sphere area to populate.  Defaults to the solid angle of ``region``
+        (``region.area_sr()``, or ``4π`` when ``region`` is None).
     region
         Optional :class:`SkyRegion` restricting the position draw.
     representation
@@ -316,9 +316,7 @@ def load_poisson_confusion(
             f"calibrated at {model_freq / 1e6:.3f} MHz."
         )
 
-    effective_area = (
-        float(area_sr) if area_sr is not None else _approximate_region_area_sr(region)
-    )
+    effective_area = float(area_sr) if area_sr is not None else _region_area_sr(region)
     if effective_area <= 0.0:
         raise ValueError(
             f"Effective area must be positive, got {effective_area!r}. "

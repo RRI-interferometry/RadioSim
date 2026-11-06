@@ -372,12 +372,14 @@ the flux of in-region sources. Cropping it again with
 ``SkyModel.filter_region`` keeps only centre-inside pixels and drops that
 boundary flux.
 
-.. note::
-
-   ``UnionRegion.area_sr()`` counts centre-inside pixels at ``nside=512``, so
-   for unions of sub-degree members the logged ``λ`` can differ from the true
-   union area by a few percent (about 2.6% low for two 0.3 deg cones). The
-   draw itself follows the true region geometry.
+``region.area_sr()`` is the exact solid angle for every region shape:
+closed forms for a cone and a box, and for a union the exact union solid
+angle, independent of any pixelization (disjoint members sum, two
+overlapping cones subtract their closed-form lens, and any other overlap is
+integrated exactly in ``sin(dec)`` between the declinations where member
+boundaries meet). So the logged ``λ``, the ``max_sources`` guard and the
+isotropic draw use the same area that the clustered and HEALPix draws
+realize, for unions of sub-degree members too.
 
 Custom Point Sources
 --------------------
