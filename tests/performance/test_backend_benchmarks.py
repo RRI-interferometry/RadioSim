@@ -47,6 +47,8 @@ from typing import Any
 
 import numpy as np
 import pytest
+from astropy import units as u
+from astropy.coordinates import AltAz, SkyCoord
 
 import radiosim.core.visibility as point_visibility
 from radiosim.backends import get_backend
@@ -78,6 +80,7 @@ from radiosim.benchmarks import (
     verify_required_benchmark_accelerator,
     write_benchmark_document,
 )
+from radiosim.core.iers import pinned_earth_orientation
 from radiosim.core.precision import PrecisionConfig
 from radiosim.core.time_grid import build_observation_time_grid
 from radiosim.core.visibility import _calculate_visibility, calculate_visibility
@@ -604,23 +607,24 @@ class _Perf001AllVisibleSkyCoord:
         )
 
 
-class _Perf001AllVisiblePixels:
-    def __init__(self, count: int) -> None:
-        self._count = count
-
-    def __len__(self) -> int:
-        return self._count
-
-    def transform_to(self, _frame: object) -> SimpleNamespace:
-        return _Perf001AllVisibleSkyCoord(ra=np.empty(self._count)).transform_to(_frame)
-
-
 class _Perf001HealpixPayload:
     nside = 1
     pixel_solid_angle = 1.0
 
     def __init__(self, count: int) -> None:
-        self.pixel_coords = _Perf001AllVisiblePixels(count)
+        # Real ICRS coordinates keep tangent transport in the measured solver
+        # path. Choose visible directions at its one observation time so the
+        # requested logical count survives the real horizon mask, including 0.
+        with pinned_earth_orientation():
+            self.pixel_coords = SkyCoord(
+                az=np.linspace(0.1, 0.2, count) * u.rad,
+                alt=np.linspace(0.8, 0.9, count) * u.rad,
+                frame=AltAz(
+                    obstime=parity.SINGLE_TIME_GRID.as_astropy()[0],
+                    location=parity.LOCATION,
+                    pressure=0 * u.hPa,
+                ),
+            ).icrs
         intensity = np.linspace(1.0, 2.0, count, dtype=np.float64)
         self.stokes = (
             intensity,
