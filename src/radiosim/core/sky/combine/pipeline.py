@@ -258,8 +258,9 @@ def _require_carriable_native_frames(
                 "Cannot bin linearly polarized point sources "
                 f"{names} into a {frames[0]!r} HEALPix map that carries an "
                 "attached canonical tangent frame: point-source Q/U are defined "
-                "in the ICRS tangent basis of their RA/Dec, and RadioSim does not "
-                "perform the spin-2 rotation into the map's basis. Use a hybrid "
+                "in the ICRS tangent basis of their RA/Dec, and this spin-2 "
+                "rasterization into an attached native payload requires explicit "
+                "materialization evidence. Use a hybrid "
                 "sky representation (point and HEALPix components stay separate) "
                 "or an ICRS map."
             )

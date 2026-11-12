@@ -159,6 +159,16 @@ Changed
 Fixed
 ^^^^^
 
+- Raw ICRS point-to-Galactic HEALPix conversion and unattached mixed-model
+  combination now rotate each source's Q/U into the Galactic tangent basis
+  before pixel accumulation. Previously only the positions changed frame.
+  The rotation follows sampled-channel or spectral/Faraday evaluation and
+  precedes brightness conversion and storage casts. I and V are unchanged;
+  linear-polarization amplitude is preserved per source, while colliding
+  contributions are summed in the target basis. Pixel-position quantization
+  and native-evidence guards are unchanged. Regenerate affected Galactic maps
+  and polarized simulations, and remove any external rotation compensation.
+
 - Raw Galactic HEALPix-to-point conversion now rotates Q/U into the ICRS
   tangent basis of the returned RA/Dec. It previously transformed positions
   while copying the Galactic polarization components unchanged. The rotation

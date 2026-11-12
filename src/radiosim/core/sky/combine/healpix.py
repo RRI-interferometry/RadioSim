@@ -58,6 +58,8 @@ def _point_contributions_at_freq(
     freq_hz: float,
     npix: int,
     backend: ArrayBackend | None = None,
+    *,
+    polarization_angle: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Bin a point-source model's I/Q/U/V into HEALPix flux-density (Jy) maps.
 
@@ -108,6 +110,10 @@ def _point_contributions_at_freq(
         freq=freq_hz,
         xp=xp,
     )
+    if polarization_angle is not None:
+        from radiosim.core.polarization_transport import transport_linear_stokes
+
+        q_f, u_f = transport_linear_stokes(q_f, u_f, polarization_angle, xp=xp)
     bincount = np.bincount if backend is None else backend.bincount
     return (
         bincount(ipix, weights=i_f, minlength=npix),
@@ -275,6 +281,11 @@ def combine_healpix(
     Q/U/V maps are K_RJ by convention under either label and are converted with
     the linear Rayleigh-Jeans factor.
 
+    Point Q/U are evaluated in ICRS, then rotated per source into the target
+    Galactic tangent basis when needed, before accumulation. This does not
+    transport source directions to pixel centres or lift native-evidence guards
+    enforced by public preparation.
+
     Inputs with extended Gaussian components are rejected before pixel binning
     or output allocation, including hybrid inputs whose point components would
     otherwise be ignored. The hybrid orchestrator passes map-only projections
@@ -369,7 +380,13 @@ def combine_healpix(
     # optional PointSpectrum table, and the per-source reference frequency
     # (with fallback to the model-level / call-level frequency).
     ps_models_data: list[
-        tuple[np.ndarray, PointSourceData, PointSpectrum | None, np.ndarray]
+        tuple[
+            np.ndarray,
+            PointSourceData,
+            PointSpectrum | None,
+            np.ndarray,
+            np.ndarray | None,
+        ]
     ] = []
     for m in point_only_models:
         if m.has_point_sources and m.point is not None:
@@ -385,7 +402,32 @@ def combine_healpix(
                 model_reference_frequency=m.reference_frequency,
                 fallback=ref_frequency,
             )
-            ps_models_data.append((ipix_m, m.point, m.point.spectrum, ps_ref_freq))
+            polarization_angle = None
+            linear_columns: list[np.ndarray | None] = [
+                m.point.stokes_q,
+                m.point.stokes_u,
+            ]
+            if m.point.spectrum is not None:
+                linear_columns += [
+                    m.point.spectrum.stokes_q,
+                    m.point.spectrum.stokes_u,
+                ]
+            if coordinate_frame == "galactic" and any(
+                column is not None and bool(np.any(column != 0))
+                for column in linear_columns
+            ):
+                from radiosim.core.polarization_transport import (
+                    icrs_to_galactic_tangent_angle,
+                )
+
+                polarization_angle = maybe_asarray(
+                    backend,
+                    icrs_to_galactic_tangent_angle(m.point.ra_rad, m.point.dec_rad),
+                    dtype=np.float64,
+                )
+            ps_models_data.append(
+                (ipix_m, m.point, m.point.spectrum, ps_ref_freq, polarization_angle)
+            )
 
     # Check if any model has polarized maps. A populated PointSpectrum.stokes_*
     # axis is enough to require IQUV output even when the reference Stokes
@@ -496,7 +538,7 @@ def combine_healpix(
                     )
 
         # --- Point-source contributions (binned flux in Jy) ---
-        for ipix_m, point_m, spectrum_m, ps_ref_freq in ps_models_data:
+        for ipix_m, point_m, spectrum_m, ps_ref_freq, pol_angle in ps_models_data:
             i_map, q_map, u_map, v_map = _point_contributions_at_freq(
                 ipix_m,
                 point_m,
@@ -505,6 +547,7 @@ def combine_healpix(
                 freq,
                 npix,
                 backend=backend,
+                polarization_angle=pol_angle,
             )
             if backend is not None:
                 i_map = backend.to_numpy(i_map)

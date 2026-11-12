@@ -599,6 +599,7 @@ class _SourceInputs:
     """
 
     ipix: np.ndarray
+    polarization_angle: np.ndarray | None
     flux: np.ndarray
     spectral_index: np.ndarray
     spectral_coeffs: np.ndarray | None
@@ -645,6 +646,7 @@ class _ChannelConfig:
 def _cast_inputs_to_backend(
     *,
     ipix: np.ndarray,
+    polarization_angle: np.ndarray | None,
     flux: np.ndarray,
     spectral_index: np.ndarray,
     spectral_coeffs: np.ndarray | None,
@@ -669,6 +671,7 @@ def _cast_inputs_to_backend(
     """
     sources = _SourceInputs(
         ipix=ipix,
+        polarization_angle=maybe_asarray(backend, polarization_angle, dtype=np.float64),
         flux=maybe_asarray(backend, flux, dtype=np.float64),
         spectral_index=maybe_asarray(backend, spectral_index, dtype=np.float64),
         spectral_coeffs=maybe_asarray(backend, spectral_coeffs, dtype=np.float64),
@@ -850,6 +853,13 @@ def _compute_stokes_pol_channel(
         )
         v_flux = sources.stokes_v * scale
 
+    if sources.polarization_angle is not None:
+        from radiosim.core.polarization_transport import transport_linear_stokes
+
+        q_flux, u_flux = transport_linear_stokes(
+            q_flux, u_flux, sources.polarization_angle, xp=xp
+        )
+
     q_map = _bincount(sources.ipix, q_flux, cfg.npix, backend)
     u_map = _bincount(sources.ipix, u_flux, cfg.npix, backend)
     v_map = _bincount(sources.ipix, v_flux, cfg.npix, backend)
@@ -930,7 +940,11 @@ def _point_sources_to_healpix_maps_impl(
         ``"planck"`` or ``"rayleigh-jeans"``.
     coordinate_frame : {"icrs", "galactic"}, default "icrs"
         Coordinate frame of the target HEALPix pixel indexing. Input point
-        coordinates are always interpreted as ICRS.
+        coordinates and Q/U are always interpreted as ICRS. For Galactic
+        targets, each source's evaluated Q/U is rotated into its local
+        Galactic basis before binning and brightness conversion. I/V are
+        unchanged. Pixel-position quantization does not spatially transport
+        the polarization to the pixel centre.
     ordering : {"ring", "nest"}, default "ring"
         HEALPix pixel ordering for ``ang2pix`` and the output map layout.
     output_dtype : DTypeLike, default np.float32
@@ -1065,12 +1079,19 @@ def _point_sources_to_healpix_maps_impl(
         f"~{mem_info['total_mb']:.1f} MB"
     )
 
+    polarization_angle = None
     if frame == "galactic":
         from astropy.coordinates import SkyCoord
 
         galactic = SkyCoord(ra=ra_rad, dec=dec_rad, unit="rad", frame="icrs").galactic
         lon_rad = galactic.l.rad
         lat_rad = galactic.b.rad
+        if has_pol:
+            from radiosim.core.polarization_transport import (
+                icrs_to_galactic_tangent_angle,
+            )
+
+            polarization_angle = icrs_to_galactic_tangent_angle(ra_rad, dec_rad)
     else:
         lon_rad = ra_rad
         lat_rad = dec_rad
@@ -1088,6 +1109,7 @@ def _point_sources_to_healpix_maps_impl(
     )
     sources, per_channel = _cast_inputs_to_backend(
         ipix=ipix,
+        polarization_angle=polarization_angle,
         flux=flux,
         spectral_index=spectral_index,
         spectral_coeffs=spectral_coeffs,

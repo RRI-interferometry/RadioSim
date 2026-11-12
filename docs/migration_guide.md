@@ -1399,6 +1399,34 @@ Corrected-production native Intel macOS measurements remain pending. The recorde
 `osx-64` production observations still describe Rosetta, and must not be presented
 as native Intel CPU measurements.
 
+## ICRS point-to-Galactic HEALPix polarization now uses the Galactic basis
+
+Raw `point_sources_to_healpix_maps()` with `coordinate_frame="galactic"` and
+point contributions to unattached Galactic HEALPix combination now rotate
+each source's ICRS Q/U into the Galactic tangent basis before pixel binning.
+Previously the source positions changed frame while Q/U were accumulated
+unchanged. Public `materialize_healpix_model()` still targets ICRS maps.
+
+The source Stokes values are evaluated at each output frequency first,
+including sampled-channel selection or spectral scaling and Faraday rotation.
+Each source's Q/U is then rotated in Jy, before accumulation, brightness
+conversion and storage casts. This also applies when the reference Q/U are
+zero but sampled channels carry linear polarization. I and V are unchanged
+by the basis rotation. Linear-polarization amplitude is preserved for each
+source; summed amplitudes can change when colliding contributions cancel.
+
+Regenerate affected Galactic maps and polarized simulations, and remove any
+external compensation for the previously missing rotation. Inputs remain
+IAU North-through-East; no additional HEALPix/COSMO U-sign flip is applied.
+Brightness-domain checks continue to apply to the rotated, binned fluxes.
+
+This correction does not add spatial transport from a source direction to
+its assigned pixel centre. Pixel-position quantization remains lossy, so an
+exact polarization round-trip requires pixel-centred sources. The public
+preparation guard still rejects linearly polarized ICRS points binned into
+Galactic maps carrying attached native evidence; this change does not drop
+or reissue that evidence.
+
 ## Galactic HEALPix-to-point polarization now uses the ICRS basis
 
 Raw `healpix_map_to_point_arrays()` and lossy point materialization now rotate

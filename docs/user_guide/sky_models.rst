@@ -55,6 +55,30 @@ dropping attached native materialization evidence. HEALPix/COSMO input must
 already have been normalized to RadioSim's IAU convention; this frame rotation
 does not apply an additional U-sign flip.
 
+Point-to-HEALPix polarization bases
+-----------------------------------
+
+Point-source Q/U are IAU North-through-East components in the ICRS tangent
+basis of their RA/Dec. Raw conversion with ``coordinate_frame="galactic"``
+rotates each source's evaluated Q/U into its local Galactic basis before
+summing sources into pixels. Point contributions to unattached Galactic
+HEALPix combination use the same convention. The rotation follows
+sampled-channel selection or spectral scaling and Faraday rotation, and
+precedes brightness conversion and storage casts. Reference Q/U can be zero
+while sampled channels carry the polarization to rotate.
+
+I and V are unchanged by this basis change. Linear-polarization amplitude is
+preserved per source; sources sharing a pixel may cancel after their rotated
+components are summed. The change adds no HEALPix/COSMO U-sign flip and does
+not transport polarization from the source position to the pixel centre.
+Position quantization remains lossy; use pixel-centred sources when checking
+an exact frame-conversion round-trip.
+
+``materialize_healpix_model()`` still targets ICRS maps. Public preparation
+continues to reject linearly polarized ICRS points binned into Galactic maps
+with attached native evidence; the frame rotation does not authorize dropping
+or reissuing that evidence.
+
 Available Sky Models
 --------------------
 

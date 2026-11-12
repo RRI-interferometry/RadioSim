@@ -1,13 +1,78 @@
-"""Transport catalogue polarization into the direct solver's apparent basis."""
+"""Transport polarization between celestial and apparent tangent bases."""
 
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
+import numpy.typing as npt
 from astropy import units as u
-from astropy.coordinates import AltAz, EarthLocation, SkyCoord
+from astropy.coordinates import (
+    AltAz,
+    CartesianRepresentation,
+    EarthLocation,
+    SkyCoord,
+)
 from astropy.time import Time
 
 from radiosim.core.jones.directions import equatorial_from_horizontal
+
+
+def icrs_to_galactic_tangent_angle(
+    ra_rad: npt.NDArray[np.float64], dec_rad: npt.NDArray[np.float64]
+) -> npt.NDArray[np.float64]:
+    """Return ICRS North's position angle in each source's Galactic basis.
+
+    The angle is measured North through East at the source direction, without
+    moving it to a HEALPix pixel centre. Transform a Cartesian tangent vector
+    rather than taking the position angle towards a pole: the latter is
+    undefined for sources exactly at an ICRS pole. The supplied RA still
+    defines the ICRS tangent basis at such a pole.
+
+    Parameters
+    ----------
+    ra_rad, dec_rad : ndarray
+        ICRS source coordinates in radians, each with shape ``(N,)``.
+
+    Returns
+    -------
+    ndarray
+        Basis angles in radians, as host float64 with shape ``(N,)``.
+    """
+    ra_rad = np.asarray(ra_rad, dtype=np.float64)
+    dec_rad = np.asarray(dec_rad, dtype=np.float64)
+    coordinates = SkyCoord(ra=ra_rad, dec=dec_rad, unit="rad", frame="icrs")
+    galactic = cast(SkyCoord, coordinates.galactic)
+    north = SkyCoord(
+        x=-np.sin(dec_rad) * np.cos(ra_rad),
+        y=-np.sin(dec_rad) * np.sin(ra_rad),
+        z=np.cos(dec_rad),
+        representation_type="cartesian",
+        frame="icrs",
+    )
+    galactic_north = cast(
+        CartesianRepresentation, cast(SkyCoord, north.galactic).cartesian
+    )
+    transformed_north = np.asarray(galactic_north.xyz.value, dtype=np.float64).T
+    # Astropy's frame-dependent angle attributes have incomplete type hints.
+    longitude = np.asarray(cast(Any, galactic.l).rad, dtype=np.float64)
+    latitude = np.asarray(cast(Any, galactic.b).rad, dtype=np.float64)
+    target_north = np.stack(
+        (
+            -np.sin(latitude) * np.cos(longitude),
+            -np.sin(latitude) * np.sin(longitude),
+            np.cos(latitude),
+        ),
+        axis=-1,
+    )
+    target_east = np.stack(
+        (-np.sin(longitude), np.cos(longitude), np.zeros_like(longitude)), axis=-1
+    )
+    return np.asarray(
+        np.arctan2(
+            np.sum(transformed_north * target_east, axis=-1),
+            np.sum(transformed_north * target_north, axis=-1),
+        ),
+        dtype=np.float64,
+    )
 
 
 def tangent_basis_angle(
