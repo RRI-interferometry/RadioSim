@@ -465,6 +465,11 @@ def test_power_law_only_paths_refuse_ordinary_polynomials(tmp_path):
     from radiosim.core.sky.operations.operations import materialize_healpix_model
 
     sky = _load(tmp_path, WSCLEAN_DOC_LIST)
+    # Isolate spectral rejection from the independent Gaussian morphology guard.
+    point = sky.point
+    assert point is not None and point.morphology is not None
+    delta = (point.morphology.major_arcsec == 0) & (point.morphology.minor_arcsec == 0)
+    sky = sky.replace(point=point.masked(delta))
     with pytest.raises(ValueError, match="ordinary-polynomial"):
         materialize_healpix_model(sky, nside=8, frequencies=np.array([1.2e8]))
     with pytest.raises(ValueError, match="ordinary-polynomial"):
