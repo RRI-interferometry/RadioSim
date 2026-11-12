@@ -275,6 +275,12 @@ def combine_healpix(
     Q/U/V maps are K_RJ by convention under either label and are converted with
     the linear Rayleigh-Jeans factor.
 
+    Inputs with extended Gaussian components are rejected before pixel binning
+    or output allocation, including hybrid inputs whose point components would
+    otherwise be ignored. The hybrid orchestrator passes map-only projections
+    here and preserves point components separately. Components with both
+    Gaussian widths exactly zero remain eligible for delta-source binning.
+
     Parameters
     ----------
     models : list of SkyModel
@@ -310,13 +316,17 @@ def combine_healpix(
     Raises
     ------
     ValueError
-        If HEALPix models have mismatched nside or frequency grids, if the
-        target or an input label is not a known brightness convention, or if
-        a value lies outside the Planck domain (a ``planck`` input pixel with
+        If an input carries extended Gaussian morphology, if HEALPix models have
+        mismatched nside or frequency grids, if the target or an input label is
+        not a known brightness convention, or if a value lies outside the
+        Planck domain (a ``planck`` input pixel with
         ``T <= 0`` / non-finite, or a negative summed intensity under a
         ``planck`` target).
     """
     precision = resolve_combine_precision(precision, models)
+    for model in models:
+        if model.point is not None:
+            model.point.reject_gaussian_rasterization("HEALPix combination")
     # Validate all healpix_map models share the same nside and
     # frequency grid before doing element-wise arithmetic.
     healpix_models = [m for m in models if m.healpix is not None]

@@ -159,6 +159,17 @@ Changed
 Fixed
 ^^^^^
 
+- Point-to-HEALPix materialization and HEALPix-targeted combination now reject
+  extended Gaussian components instead of silently binning their integrated
+  flux into one pixel and discarding widths and position angles. Either axis
+  being nonzero is enough to reject, including components smaller than a
+  pixel; exactly zero-width components remain eligible for delta-source
+  binning. The check runs before rasterization or scratch/output allocation,
+  also covers Gaussian-bearing hybrid inputs requested as HEALPix, and cannot
+  be bypassed by ``clear_other=False`` or the lossy-rasterization opt-in.
+  Keep extended components in point-source or hybrid mode; those paths
+  preserve their morphology.
+
 - Point-to-HEALPix materialization now retains sampled polarization when the
   reference Q/U/V arrays are all zero. The allocation check includes an active
   sampled Q/U pair and independently optional sampled V, using the existing

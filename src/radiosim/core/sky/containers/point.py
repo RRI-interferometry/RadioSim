@@ -764,6 +764,35 @@ class PointSourceData:
                 "Use populated_spectral_fields to inspect which are present."
             )
 
+    def reject_gaussian_rasterization(self, operation: str) -> None:
+        """Refuse point-pixel binning that would discard Gaussian morphology.
+
+        Parameters
+        ----------
+        operation : str
+            Operation name used in the failure message.
+
+        Raises
+        ------
+        ValueError
+            If morphology is present and either width is not exactly zero.
+            Only zero-width components can be treated as delta sources.
+        """
+        morphology = self.morphology
+        if morphology is None:
+            return
+        if np.all(morphology.major_arcsec == 0) and np.all(
+            morphology.minor_arcsec == 0
+        ):
+            return
+        raise ValueError(
+            f"{operation} cannot rasterize extended Gaussian sources into "
+            "HEALPix pixels: Gaussian widths and position angles would be "
+            "discarded. Keep these components in the point-source payload; "
+            "use hybrid mode (visibility.sky_representation: hybrid) to "
+            "combine them with HEALPix maps."
+        )
+
     def reject_ordinary_polynomial(self, operation: str) -> None:
         """Refuse an operation that cannot evaluate ordinary-polynomial rows.
 

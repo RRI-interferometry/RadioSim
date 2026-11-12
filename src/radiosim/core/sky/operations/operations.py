@@ -57,6 +57,11 @@ def materialize_healpix_model(
     one representation. Pass ``clear_other=False`` to keep the point
     payload alongside the new HEALPix payload (a hybrid model).
 
+    Extended Gaussian components are rejected: this operation bins delta
+    sources into pixels and cannot render their widths or position angles.
+    Keep extended components in a point-source or hybrid representation.
+    Morphology with both widths exactly zero is treated as a delta source.
+
     Active per-channel Stokes tables participate in polarization detection even
     when reference Q/U/V are all zero. Sampled Q/U are a pair; sampled V is
     independently optional. Missing tables retain the reference-Stokes fallback.
@@ -79,6 +84,7 @@ def materialize_healpix_model(
             "radiosim.core.sky.loaders.load_gleam()."
         )
 
+    sky.point.reject_gaussian_rasterization("materialize_healpix_model")
     sky.point.reject_ordinary_polynomial("materialize_healpix_model")
     if frequencies is None:
         raise ValueError("Explicit 'frequencies' in Hz are required.")

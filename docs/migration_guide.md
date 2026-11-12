@@ -1399,6 +1399,27 @@ Corrected-production native Intel macOS measurements remain pending. The recorde
 `osx-64` production observations still describe Rosetta, and must not be presented
 as native Intel CPU measurements.
 
+## Gaussian sources cannot be rasterized into HEALPix
+
+`materialize_healpix_model()` and HEALPix-targeted preparation/combination now
+raise `ValueError` when a contributing point payload has a nonzero Gaussian
+major or minor width. They previously put the source's integrated flux into a
+single pixel and silently dropped its widths and position angle. The rejection
+also covers one-axis and subpixel Gaussians. Both widths must be exactly zero
+for a morphology-bearing component to be treated as a delta source.
+
+Keeping the point payload with `clear_other=False` or enabling
+`visibility.allow_lossy_point_rasterization` does not authorize this unsupported
+conversion. The latter opt-in applies only to point-position quantization.
+
+Use the direct RIME solver with `visibility.sky_representation: point_sources`,
+or use `hybrid` to sum Gaussian point components and diffuse HEALPix emission
+without converting between them. Programmatic `prepare_sky_model()` with no
+explicit representation preserves this hybrid structure for mixed inputs.
+Previously materialized Gaussian maps need to be regenerated through an
+appropriate representation; their discarded morphology cannot be recovered
+from the pixel maps.
+
 ## Source-centred direct-RIME Gaussian morphology
 
 Gaussian envelopes now use each source's transported tangent-plane baseline

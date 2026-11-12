@@ -114,6 +114,12 @@ def prepare_sky_model(
     # representations (the hybrid-output signal); otherwise it is the
     # concrete ``SkyFormat`` to materialize/preserve.
     target = resolve_target_representation(models, representation)
+    if target == SkyFormat.HEALPIX:
+        # Include hybrid inputs: their existing map must not hide an extended
+        # point payload behind the single-model fast return or map-only merge.
+        for model in models:
+            if model.point is not None:
+                model.point.reject_gaussian_rasterization("HEALPix preparation")
 
     requested_freqs = _resolve_requested_healpix_frequencies(frequencies)
 

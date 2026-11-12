@@ -259,9 +259,15 @@ def _combine_as_hybrid(
     healpix_payload: HealpixData | None = None
     if healpix_models:
         # Reuse _combine_as_healpix_merge to get a HEALPix-only SkyModel,
-        # then borrow its healpix payload.
+        # then borrow its healpix payload. Pass only the map pile: Gaussian
+        # point components have already been preserved above and must never
+        # be silently discarded by the HEALPix reducer itself.
+        map_models = [
+            model.replace(point=None) if model.point is not None else model
+            for model in healpix_models
+        ]
         merged = _combine_as_healpix_merge(
-            healpix_models,
+            map_models,
             ref_freq,
             brightness_conversion,
             precision,

@@ -24,6 +24,19 @@ path, and zero baselines retain the component's integrated flux.
 
 This morphology is supported by ``rime``; ``mmode`` rejects Gaussian components.
 
+Point-to-HEALPix materialization and HEALPix-targeted combination reject
+components with either Gaussian width nonzero. They currently bin delta
+sources and cannot render an extended brightness distribution. This rejection
+also applies below the pixel scale, with ``clear_other=False``, and with
+``visibility.allow_lossy_point_rasterization=true``: that opt-in permits
+point-position quantization, not loss of Gaussian morphology. Exactly
+zero-width components may still be binned as delta sources.
+
+Keep extended sources in the point payload and use ``rime`` with
+``visibility.sky_representation: point_sources`` or ``hybrid``. Default mixed
+point/map preparation preserves the Gaussian point components separately from
+the HEALPix maps.
+
 Available Sky Models
 --------------------
 
