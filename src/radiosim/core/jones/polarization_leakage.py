@@ -57,7 +57,7 @@ IXR: it rotates ``(Q, U, V)`` and moves no total power into the cross hands.
 ``kind: ixr`` therefore builds the Hermitian matrix
 ``D = [[1, d], [d^*, 1]]``, whose eigenvalues ``1 +- |d|`` are its singular
 values.  Then ``kappa = (1 + |d|)/(1 - |d|)``, ``(kappa + 1)/(kappa - 1) =
-1/|d|`` and
+1/|d|`` and::
 
     IXR = 1 / |d|^2     exactly, for every phase phi,
 

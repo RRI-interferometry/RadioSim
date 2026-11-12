@@ -278,7 +278,7 @@ source fingerprints, the resolved ``polarization_basis``, the
 never mutates the source result.
 
 Polarization mapping
-~~~~~~~~~~~~~~~~~~~~
+^^^^^^^^^^^^^^^^^^^^
 
 One shared table, ``radiosim.core.polarization_basis``, owns every label and
 code for both bases.  No writer or reader hard-codes a second copy; the
@@ -335,7 +335,7 @@ correlation axis order is part of the contract.
    :members:
 
 Measurement Set
-~~~~~~~~~~~~~~~
+^^^^^^^^^^^^^^^
 
 .. autofunction:: radiosim.io.measurement_set.write_measurement_set
 
@@ -353,7 +353,7 @@ explicit per-channel widths use the same standard projection.  The former
 generic Measurement Set surface and its availability booleans are removed.
 
 UVFITS
-~~~~~~
+^^^^^^
 
 .. autofunction:: radiosim.io.uvfits.write_uvfits
 

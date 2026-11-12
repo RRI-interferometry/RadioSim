@@ -51,6 +51,9 @@ diameter field or hidden diameter fallback.
 
 .. _circular-taper-transforms:
 
+Circular taper transforms
+^^^^^^^^^^^^^^^^^^^^^^^^^
+
 Each taper is a radial voltage illumination :math:`f(\rho)` of the circular
 aperture, :math:`\rho = 2r/D \in [0, 1]`, and the beam is its exact far-field
 transform, normalized to one on boresight:
@@ -110,6 +113,9 @@ with ``BeamSamplingDerivationError`` when the beam loads. Widths up to
 ``float64`` are evaluated in binary64 and returned in the requested beam
 precision; ``float128`` uses mpmath start values and an extended-precision
 recurrence.
+
+Other analytic variants
+^^^^^^^^^^^^^^^^^^^^^^^
 
 The other active analytic variants are:
 

@@ -23,28 +23,40 @@ def get_location_and_time(
     height: float | None = None,
     starttime: str | None = None,
 ):
-    """
-    Returns the observation location and start time.
+    """Return the observation location and UTC start time.
 
-    Parameters:
-    lat (float): Geodetic latitude in decimal degrees, in [-90, 90]. Defaults to
-        HERA latitude.
-    lon (float): East-positive longitude in decimal degrees, in [-180, 360).
-        Defaults to HERA longitude. Both follow
-        :func:`radiosim.utils.geodesy.validate_site_latitude_deg` and
+    Parameters
+    ----------
+    lat : float or None, optional
+        Geodetic latitude in decimal degrees, in [-90, 90]. Defaults to the
+        HERA latitude. Validated by
+        :func:`radiosim.utils.geodesy.validate_site_latitude_deg`.
+    lon : float or None, optional
+        East-positive longitude in decimal degrees, in [-180, 360). Defaults
+        to the HERA longitude. Validated by
         :func:`radiosim.utils.geodesy.validate_site_longitude_deg`.
-    height (float): WGS84 ellipsoidal height in meters. Defaults to HERA height.
+    height : float or None, optional
+        WGS84 ellipsoidal height in meters. Defaults to the HERA height.
         Zero and negative heights are valid; the accepted range is the one
         :func:`radiosim.utils.geodesy.validate_site_height_m` applies, widened
         by the geodetic round-trip tolerance because callers pass resolved
         (round-tripped) instrument heights.
-    starttime (str): Observation start time in ISO format. Defaults to the current UTC time.
+    starttime : str or None, optional
+        Observation start time in ISO format. Defaults to the current UTC
+        time when ``None`` or an empty string is supplied.
 
-    Returns:
-    tuple: EarthLocation object and Time object for observation start time.
+    Returns
+    -------
+    location : astropy.coordinates.EarthLocation
+        Geodetic observation location.
+    obstime_start : astropy.time.Time
+        Observation start time in UTC.
 
-    Raises:
-    ValueError: If latitude, longitude, or height are out of valid range, or if starttime is invalid.
+    Raises
+    ------
+    ValueError
+        If latitude, longitude, or height is out of range, or if the start
+        time is invalid.
         An invalid height raises :class:`radiosim.utils.geodesy.SiteHeightError`
         and an invalid latitude or longitude raises
         :class:`radiosim.utils.geodesy.SiteCoordinateError`, both ``ValueError``
