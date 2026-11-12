@@ -1013,6 +1013,19 @@ def _point_sources_to_healpix_maps_impl(
     nest = ordering == "nest"
 
     has_pol = _has_polarization(stokes_q, stokes_u, stokes_v)
+    if per_channel_flux is not None and channel_frequencies is not None:
+        # Match the sampled evaluator's admission rules: Q/U are paired,
+        # while V is independently optional. Reference values can be zero
+        # even when another channel carries meaningful polarization.
+        sampled_stokes: list[np.ndarray] = []
+        if per_channel_stokes_q is not None and per_channel_stokes_u is not None:
+            sampled_stokes.extend((per_channel_stokes_q, per_channel_stokes_u))
+        if per_channel_stokes_v is not None:
+            sampled_stokes.append(per_channel_stokes_v)
+        has_pol = has_pol or any(
+            bool(np.any(np.abs(values) > _POLARIZATION_PRESENCE_ATOL))
+            for values in sampled_stokes
+        )
     n_stokes = 4 if has_pol else 1
     mem_info = estimate_healpix_memory(nside, n_freq, output_dtype, n_stokes)
     logger.info(

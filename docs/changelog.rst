@@ -159,6 +159,14 @@ Changed
 Fixed
 ^^^^^
 
+- Point-to-HEALPix materialization now retains sampled polarization when the
+  reference Q/U/V arrays are all zero. The allocation check includes an active
+  sampled Q/U pair and independently optional sampled V, using the existing
+  ``1e-20 Jy`` presence threshold. Previously the converter allocated only
+  Stokes I and skipped the sampled polarization evaluator entirely. Reference
+  fallbacks, nearest-channel selection and sampled values are unchanged.
+  Regenerate affected materialized maps to recover the missing Q/U/V data.
+
 - ``SkySolveRequest`` now copies its frequency axis and every point-source
   column into detached, bytes-backed read-only arrays and protects the column
   mapping against replacement or deletion. Mutating caller-owned inputs after

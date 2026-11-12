@@ -57,6 +57,10 @@ def materialize_healpix_model(
     one representation. Pass ``clear_other=False`` to keep the point
     payload alongside the new HEALPix payload (a hybrid model).
 
+    Active per-channel Stokes tables participate in polarization detection even
+    when reference Q/U/V are all zero. Sampled Q/U are a pair; sampled V is
+    independently optional. Missing tables retain the reference-Stokes fallback.
+
     Stokes I uses ``sky.brightness_conversion``.  Stokes Q/U/V use
     ``sky.polarization_brightness_conversion`` (defaults to Rayleigh-Jeans
     because polarized brightness can be negative; the Planck inverse is
