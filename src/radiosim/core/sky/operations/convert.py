@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -181,6 +181,11 @@ def healpix_map_to_point_arrays(
     spectral index is fitted via log-log linear regression of flux density
     vs. frequency.  Otherwise all pixels receive ``alpha=0``.
 
+    Q/U are interpreted as IAU North-through-East components in the input
+    map's tangent basis. Galactic inputs rotate into the ICRS tangent basis
+    at each retained pixel centre, after brightness conversion and before
+    storage casts. I and V are unchanged by this basis rotation.
+
     .. note::
 
        **Brightness-conversion asymmetry between I and Q/U/V.**  Stokes I
@@ -225,7 +230,7 @@ def healpix_map_to_point_arrays(
         enables per-pixel spectral index fitting.
     coordinate_frame : {"icrs", "galactic"}, default "icrs"
         Coordinate frame of the input HEALPix pixel indexing. Returned point
-        coordinates are always ICRS.
+        coordinates and linear-polarization components are always ICRS.
     ref_freq_out : float or None
         Reference frequency stored in the output ``ref_freq`` array.
         Defaults to ``frequency`` if not given.
@@ -283,12 +288,26 @@ def healpix_map_to_point_arrays(
 
     theta, phi = hp.pix2ang(nside, valid_idx, nest=nest)
     lat_rad = np.pi / 2 - theta
+    galactic_tangent_angle: npt.NDArray[np.float64] | None = None
     if frame == "galactic":
         from astropy.coordinates import SkyCoord
 
-        icrs = SkyCoord(l=phi, b=lat_rad, unit="rad", frame="galactic").icrs
+        icrs = cast(
+            SkyCoord, SkyCoord(l=phi, b=lat_rad, unit="rad", frame="galactic").icrs
+        )
         ra_rad = icrs.ra.rad
         dec_rad = icrs.dec.rad
+        if healpix_q_maps is not None or healpix_u_maps is not None:
+            # Galactic->ICRS is a rigid rotation: the great circle towards
+            # the transformed Galactic pole gives local Galactic North's
+            # position angle, measured North through East in the ICRS basis.
+            north_galactic_pole = cast(
+                SkyCoord, SkyCoord(l=0.0, b=90.0, unit="deg", frame="galactic").icrs
+            )
+            galactic_tangent_angle = np.asarray(
+                icrs.position_angle(north_galactic_pole).to_value("rad"),
+                dtype=np.float64,
+            )
     else:
         ra_rad = phi
         dec_rad = lat_rad
@@ -395,6 +414,18 @@ def healpix_map_to_point_arrays(
         )
     else:
         stokes_v = np.zeros(n, dtype=np.float64)
+
+    if galactic_tangent_angle is not None and (
+        np.any(stokes_q != 0) or np.any(stokes_u != 0)
+    ):
+        from radiosim.core.polarization_transport import transport_linear_stokes
+
+        # Rotate the native-frame flux densities, not temperatures: explicit
+        # Planck conversion is nonlinear. Use full precision before storage
+        # casts, with omitted Q/U maps supplying their existing zero fallback.
+        stokes_q, stokes_u = transport_linear_stokes(
+            stokes_q, stokes_u, galactic_tangent_angle, xp=np
+        )
 
     return {
         "ra_rad": ra_rad.astype(pos_dtype),

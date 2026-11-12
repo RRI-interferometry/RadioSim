@@ -205,6 +205,11 @@ def materialize_point_sources_model(
     one representation. Pass ``clear_other=False`` to keep the HEALPix
     payload alongside the new point payload (a hybrid model).
 
+    Raw Galactic Q/U are rotated from the map's IAU tangent basis into the
+    ICRS basis of the returned point coordinates. I and V are invariant under
+    this rotation. Existing restrictions on dropping attached native
+    polarization evidence still apply.
+
     Stokes I uses ``sky.brightness_conversion``.  Stokes Q/U/V use
     ``sky.polarization_brightness_conversion`` (defaults to Rayleigh-Jeans
     because polarized brightness can be negative).  Set the policy on the

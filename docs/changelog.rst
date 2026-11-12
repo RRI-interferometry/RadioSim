@@ -159,6 +159,16 @@ Changed
 Fixed
 ^^^^^
 
+- Raw Galactic HEALPix-to-point conversion now rotates Q/U into the ICRS
+  tangent basis of the returned RA/Dec. It previously transformed positions
+  while copying the Galactic polarization components unchanged. The rotation
+  uses local Galactic North's ICRS position angle in the IAU North-through-East
+  convention, after native brightness-to-Jy conversion and before storage
+  casts. Missing Q or U is treated as zero and may generate both output
+  components. I, V, linear-polarization amplitude, pixel/channel selection and
+  ICRS-input behavior are preserved. Attached-native-evidence protections are
+  unchanged; regenerate affected point catalogs and polarized simulations.
+
 - Point-to-HEALPix materialization and HEALPix-targeted combination now reject
   extended Gaussian components instead of silently binning their integrated
   flux into one pixel and discarding widths and position angles. Either axis

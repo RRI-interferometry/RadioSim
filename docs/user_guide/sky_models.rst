@@ -37,6 +37,24 @@ Keep extended sources in the point payload and use ``rime`` with
 point/map preparation preserves the Gaussian point components separately from
 the HEALPix maps.
 
+HEALPix-to-point polarization bases
+-----------------------------------
+
+Raw HEALPix-to-point conversion interprets Q/U in the IAU North-through-East
+tangent basis of the map's ``coordinate_frame``. For Galactic maps it rotates
+the flux-density components into the local ICRS basis of each returned RA/Dec.
+With ``p`` the ICRS position angle of Galactic North, the convention is
+``(Q + i U)_ICRS = (Q + i U)_Galactic * exp(2 i p)``. I, V and the magnitude
+of linear polarization are invariant. An omitted Q or U map supplies zero
+before rotation; the other component can generate both ICRS outputs.
+
+This is a tangent-basis change at retained pixel centres, without map
+interpolation. The conversion still requires ``lossy=True`` for position
+quantization and spectral fitting, and keeps the existing restrictions on
+dropping attached native materialization evidence. HEALPix/COSMO input must
+already have been normalized to RadioSim's IAU convention; this frame rotation
+does not apply an additional U-sign flip.
+
 Available Sky Models
 --------------------
 

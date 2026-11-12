@@ -69,7 +69,12 @@ def tangent_basis_angle(
 def transport_linear_stokes(
     q: Any, u_stokes: Any, angle: Any, *, xp: Any
 ) -> tuple[Any, Any]:
-    """Express catalogue Q/U in the operational tangent basis (spin two)."""
+    """Express Q/U in a target tangent basis (spin two).
+
+    ``angle`` is the position angle of the source frame's North direction,
+    measured North through East in the target basis. Thus ``Q + i U`` gains
+    ``exp(2j*angle)``.
+    """
     cosine, sine = xp.cos(2 * angle), xp.sin(2 * angle)
     return q * cosine - u_stokes * sine, q * sine + u_stokes * cosine
 

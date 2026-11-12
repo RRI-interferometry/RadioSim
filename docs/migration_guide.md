@@ -1399,6 +1399,27 @@ Corrected-production native Intel macOS measurements remain pending. The recorde
 `osx-64` production observations still describe Rosetta, and must not be presented
 as native Intel CPU measurements.
 
+## Galactic HEALPix-to-point polarization now uses the ICRS basis
+
+Raw `healpix_map_to_point_arrays()` and lossy point materialization now rotate
+Galactic Q/U into the ICRS tangent basis of their returned RA/Dec. Previously
+only positions changed frame, leaving Q/U in the Galactic basis. The input
+Stokes convention remains IAU North-through-East; this rotation does not
+perform a separate HEALPix/COSMO U-sign correction.
+
+At each retained pixel, with `p` the ICRS position angle of Galactic North,
+the conversion applies `(Q + i U)_ICRS = (Q + i U)_Galactic * exp(2 i p)`.
+Native brightness components are converted to Jy first, then rotated in full
+precision before the configured storage cast. An absent Q or U map supplies
+zero; a single populated component can therefore produce both output columns.
+I, V, linear-polarization amplitude, selected pixels/channels and ICRS inputs
+retain their behavior.
+
+Regenerate point catalogs and polarized simulations made from affected raw
+Galactic maps, and remove any external compensation previously applied for
+this missing rotation. The `lossy=True` requirement and restrictions on
+dropping attached native evidence remain in force.
+
 ## Gaussian sources cannot be rasterized into HEALPix
 
 `materialize_healpix_model()` and HEALPix-targeted preparation/combination now
