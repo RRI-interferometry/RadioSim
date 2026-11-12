@@ -23,6 +23,7 @@ from typing import TypedDict
 import numpy as np
 from pydantic import ConfigDict, field_validator, model_validator
 from pydantic.dataclasses import dataclass
+from typing_extensions import ReadOnly
 
 from ._shared import (
     _FROZEN_NDARRAY_CONFIG,
@@ -74,30 +75,32 @@ def normalize_ordinary_polynomial_mask(value: object) -> np.ndarray | None:
 class SourceArrays(TypedDict):
     """Return type for point-source array extraction.
 
-    Keys match the interface consumed by ``visibility.py``. The flat
+    Read-only keys match the interface consumed by ``visibility.py``. The flat
     layout is preserved on purpose so the visibility code does not need
-    to traverse the nested PointSourceData sub-objects.
+    to traverse the nested PointSourceData sub-objects. Extraction returns
+    caller-owned dictionaries; public Simulator snapshots additionally enforce
+    mapping and array-buffer immutability at runtime.
     """
 
-    ra_rad: np.ndarray
-    dec_rad: np.ndarray
-    flux: np.ndarray
-    spectral_index: np.ndarray
-    stokes_q: np.ndarray
-    stokes_u: np.ndarray
-    stokes_v: np.ndarray
-    ref_freq: np.ndarray
-    rotation_measure: np.ndarray | None
-    major_arcsec: np.ndarray | None
-    minor_arcsec: np.ndarray | None
-    pa_deg: np.ndarray | None
-    spectral_coeffs: np.ndarray | None
-    ordinary_polynomial_mask: np.ndarray | None
-    per_channel_flux: np.ndarray | None
-    per_channel_stokes_q: np.ndarray | None
-    per_channel_stokes_u: np.ndarray | None
-    per_channel_stokes_v: np.ndarray | None
-    channel_frequencies: np.ndarray | None
+    ra_rad: ReadOnly[np.ndarray]
+    dec_rad: ReadOnly[np.ndarray]
+    flux: ReadOnly[np.ndarray]
+    spectral_index: ReadOnly[np.ndarray]
+    stokes_q: ReadOnly[np.ndarray]
+    stokes_u: ReadOnly[np.ndarray]
+    stokes_v: ReadOnly[np.ndarray]
+    ref_freq: ReadOnly[np.ndarray]
+    rotation_measure: ReadOnly[np.ndarray | None]
+    major_arcsec: ReadOnly[np.ndarray | None]
+    minor_arcsec: ReadOnly[np.ndarray | None]
+    pa_deg: ReadOnly[np.ndarray | None]
+    spectral_coeffs: ReadOnly[np.ndarray | None]
+    ordinary_polynomial_mask: ReadOnly[np.ndarray | None]
+    per_channel_flux: ReadOnly[np.ndarray | None]
+    per_channel_stokes_q: ReadOnly[np.ndarray | None]
+    per_channel_stokes_u: ReadOnly[np.ndarray | None]
+    per_channel_stokes_v: ReadOnly[np.ndarray | None]
+    channel_frequencies: ReadOnly[np.ndarray | None]
 
 
 def empty_source_arrays() -> SourceArrays:

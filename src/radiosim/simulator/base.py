@@ -11,7 +11,7 @@ algorithms based on problem characteristics (source count, array density, etc.).
 import operator
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 if TYPE_CHECKING:
     from radiosim.backends.base import ArrayBackend
@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 
 import numpy as np
 
+from radiosim.core.immutable import readonly_array, readonly_array_mapping
 from radiosim.core.jones_terms import EMPTY_JONES_TERMS
 
 
@@ -66,6 +67,17 @@ class SkySolveRequest:
     mmode: Any = None
     #: The resolved full-sidereal ``obs_time`` variant, when one was declared.
     era_grid: Any = None
+
+    def __post_init__(self) -> None:
+        # A frozen dataclass only prevents rebinding its fields. Detach the
+        # numeric inputs too: neither caller-owned buffers nor an inspection
+        # request may change the Simulator's future execution state.
+        object.__setattr__(self, "frequencies", readonly_array(self.frequencies))
+        if self.source_arrays is not None:
+            # SourceArrays describes the read-only column schema; the proxy
+            # supplies that schema without exposing dict mutation at runtime.
+            snapshot = cast("SourceArrays", readonly_array_mapping(self.source_arrays))
+            object.__setattr__(self, "source_arrays", snapshot)
 
 
 @dataclass(frozen=True, slots=True)

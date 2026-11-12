@@ -438,9 +438,19 @@ class Simulator:
         return self._beam_system.state
 
     @property
-    def source_arrays(self) -> dict | None:
-        """Get loaded source arrays dict."""
-        return self._source_arrays
+    def source_arrays(self) -> SourceArrays | None:
+        """Return a detached, read-only snapshot of the loaded point columns.
+
+        Both the mapping and its numeric buffers reject writes. Each access
+        owns separate array metadata, so reshaping an inspection array cannot
+        change later runs. Returns ``None`` before setup or for a HEALPix-only
+        sky. Construct a new Simulator to change scientific inputs.
+        """
+        from radiosim.core.immutable import readonly_array_mapping
+
+        if self._source_arrays is None:
+            return None
+        return cast("SourceArrays", readonly_array_mapping(self._source_arrays))
 
     @property
     def precision(self) -> PrecisionConfig | None:
@@ -1162,7 +1172,9 @@ class Simulator:
         This object is the whole strategy boundary, so it is public: an
         evidence generator or an out-of-band re-derivation needs exactly the inputs a run consumed,
         and rebuilding them by hand would be a second, divergent definition of
-        the boundary.  Setup runs first when it has not already.
+        the boundary. Frequencies and point-source columns are detached,
+        read-only snapshots; inspecting them cannot modify later runs.
+        Setup runs first when it has not already.
         """
         from radiosim.simulator.base import SkySolveRequest
 

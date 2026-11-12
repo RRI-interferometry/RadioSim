@@ -159,6 +159,17 @@ Changed
 Fixed
 ^^^^^
 
+- ``SkySolveRequest`` now copies its frequency axis and every point-source
+  column into detached, bytes-backed read-only arrays and protects the column
+  mapping against replacement or deletion. Mutating caller-owned inputs after
+  request construction cannot change the request. ``Simulator.source_arrays``
+  returns the same kind of detached inspection snapshot on each access.
+  Public inspection can no longer change later visibility calculations or
+  make executed frequencies disagree with the published result coordinates.
+  Array shapes, dtypes, sampled spectra, boolean masks and absent optional
+  columns are preserved; solver arithmetic and scientific fingerprints are
+  unchanged.
+
 - ``UnionRegion.area_sr()`` returns the exact solid angle of the union. It
   counted the HEALPix pixels whose centre lies in any member at
   ``nside=512``, an estimate whose error scales with the union's perimeter

@@ -25,6 +25,31 @@ The direct `Simulator(resolved_runtime)` constructor accepts only
 `ResolvedSimulationConfig`. Passing a YAML path to `from_config`, or passing
 raw mappings/backend scalars to the direct constructor, is no longer valid.
 
+## Read-only solver-input inspection
+
+`Simulator.source_arrays` returns a detached read-only mapping of point-source
+NumPy arrays. It remains `None` before setup and for HEALPix-only skies.
+`Simulator.build_solve_request()` likewise snapshots its frequency axis and
+point-source columns. Mapping updates, array writes and re-enabling NumPy
+writability are rejected. Shape or dtype metadata edits to an inspection array
+cannot affect later runs, because array objects are detached on every access.
+
+Code that changed a simulation by editing either public surface must instead
+construct a new `Simulator` from the intended configuration or sky inputs.
+For independent analysis, take an explicitly writable copy:
+
+```python
+columns = simulator.source_arrays
+if columns is not None:
+    analysis_flux = columns["flux"].copy()
+    analysis_flux *= 2  # Changes only the analysis copy.
+```
+
+The `SourceArrays` typing contract marks column keys read-only. Lower-level
+`SkyModel.as_point_source_arrays()` extraction still returns a caller-owned
+dictionary; the runtime snapshot protection applies at the Simulator and solve
+request boundaries.
+
 ## Canonical simulation results
 
 `Simulator.run()` now returns an immutable `SimulationResult`, and the singular
