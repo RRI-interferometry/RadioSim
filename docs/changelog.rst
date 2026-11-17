@@ -159,6 +159,16 @@ Changed
 Fixed
 ^^^^^
 
+- ``regrid_healpix_model`` now preserves physical Stokes-I intensity when
+  changing the NSIDE of a ``planck``-labelled map. It regrids each channel in
+  intensity space and converts back to the same brightness convention,
+  accounting for the old and new pixel areas. Previously it averaged stored
+  temperatures, which could silently reduce integrated intensity in
+  nonuniform maps. Finite, strictly positive Planck temperatures are required.
+  The Rayleigh-Jeans path, Q/U/V component-wise resampling, storage precision,
+  frequency grid, coordinate frame and native-evidence protections are
+  unchanged. Regenerate affected downsampled Planck maps and their simulations.
+
 - Raw ICRS point-to-Galactic HEALPix conversion and unattached mixed-model
   combination now rotate each source's Q/U into the Galactic tangent basis
   before pixel accumulation. Previously only the positions changed frame.

@@ -181,6 +181,24 @@ model's ``polarization_brightness_conversion`` (default ``rayleigh-jeans``);
 its ``"planck"`` setting requires every Q/U/V value to be strictly positive
 and raises otherwise.
 
+When ``regrid_healpix_model`` changes NSIDE, Planck-labelled Stokes I is
+regridded in physical intensity space at each channel frequency, then
+converted back to Planck temperature. The old and new pixel areas are
+accounted for, so the integrated intensity is conserved within the configured
+storage precision. Averaging Planck temperatures directly would change the
+intensity of a nonuniform sky. Source Planck pixels must be finite and
+strictly positive; conversion-domain checks are not bypassed by regridding.
+Regenerate Planck maps downsampled by older versions from their original
+inputs, along with simulations that used them.
+
+Rayleigh-Jeans regridding keeps the existing direct temperature operation,
+including signed and zero pixels. Regridding preserves the coordinate frame,
+frequency grid, RING/NEST ordering and storage precision, and keeps the
+existing restrictions on changing payloads with attached native evidence.
+The Stokes-I correction does not change Q/U/V's component-wise spatial
+resampling. Spin-aware transport between pixel directions remains a separate
+design decision.
+
 Alias forms resolve through the loader registry. For example,
 ``kind: gsm2008`` becomes ``diffuse_sky`` with ``model: gsm2008``,
 and explicit fields still win:

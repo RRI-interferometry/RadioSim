@@ -8,7 +8,13 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from ..containers import PointSourceData
+from ..containers.constants import (
+    BrightnessConversion,
+    brightness_temp_to_flux_density,
+    flux_density_to_brightness_temp,
+)
 from ..support.frequencies import validate_observation_frequencies
+from ..support.healpix_geometry import pixel_solid_angle
 from ..support.healpy import lazy_healpy as hp
 
 if TYPE_CHECKING:
@@ -130,13 +136,37 @@ def regrid_healpix_model(
     nside: int | None = None,
     frequencies: Sequence[float] | np.ndarray | None = None,
 ) -> SkyModel:
-    """Explicitly regrid a HEALPix SkyModel.
+    """Regrid a HEALPix SkyModel while preserving Stokes-I intensity.
 
-    First pass policy:
+    Parameters
+    ----------
+    model : SkyModel
+        Model with a dense HEALPix payload.
+    nside : int, optional
+        Output HEALPix resolution. Omit to retain the existing resolution.
+    frequencies : sequence of float or numpy.ndarray, optional
+        Requested frequencies in Hz. These must exactly match the existing
+        axis; spectral interpolation is not supported.
 
-    - ``nside`` changes are supported via ``healpy.ud_grade``.
-    - frequency changes are exact-only; requested frequencies must match the
-      existing HEALPix axis exactly.
+    Returns
+    -------
+    SkyModel
+        Regridded model, or the original model when the grid is unchanged.
+
+    Raises
+    ------
+    ValueError
+        If the payload or requested grid is unsupported, attached native
+        evidence would be invalidated, or Planck conversion requires invalid
+        or numerically unrepresentable temperatures or intensities.
+
+    Notes
+    -----
+    Planck Stokes I is converted to per-pixel Jy before resampling, with the
+    input and output pixel areas accounted for, then converted back to Planck
+    temperature. Rayleigh-Jeans maps retain direct temperature resampling,
+    including signed and zero values. Q/U/V retain component-wise resampling;
+    spin-aware spatial transport is not performed here.
     """
     if model.healpix is None:
         raise ValueError("regrid_healpix_model requires a SkyModel with HEALPix data.")
@@ -176,6 +206,59 @@ def regrid_healpix_model(
         ]
         return np.stack(rows, axis=0)
 
+    def _regrid_planck_intensity() -> np.ndarray:
+        rows: list[np.ndarray] = []
+        source_area = pixel_solid_angle(source_healpix.nside)
+        for channel, (row, frequency) in enumerate(
+            zip(source_healpix.maps, current_freqs, strict=True)
+        ):
+            try:
+                with np.errstate(
+                    over="raise", divide="raise", invalid="raise", under="ignore"
+                ):
+                    # Work in float64 Jy per input pixel. Check every child
+                    # before averaging can hide an unrepresentable intensity.
+                    flux = brightness_temp_to_flux_density(
+                        row, float(frequency), source_area, method="planck"
+                    )
+                    if not np.all(np.isfinite(flux) & (flux > 0)):
+                        raise ValueError(
+                            "Planck conversion requires finite, strictly positive "
+                            "per-pixel flux densities."
+                        )
+                    regridded_flux = hp.ud_grade(
+                        flux,
+                        nside_out=target_nside,
+                        power=-2,
+                        order_in=hp_order,
+                        order_out=hp_order,
+                    )
+                    # power=-2 preserves summed Jy: downgrade sums children,
+                    # upgrade partitions the parent's flux among its children.
+                    temperature = flux_density_to_brightness_temp(
+                        regridded_flux,
+                        float(frequency),
+                        pixel_solid_angle(target_nside),
+                        method="planck",
+                    )
+                    if not np.all(np.isfinite(temperature) & (temperature > 0)):
+                        raise ValueError(
+                            "Inverse Planck conversion requires finite, strictly "
+                            "positive temperatures."
+                        )
+            except (ValueError, FloatingPointError, OverflowError) as exc:
+                raise ValueError(
+                    "regrid_healpix_model: cannot regrid Planck Stokes I "
+                    f"at channel {channel} ({frequency:.6g} Hz): {exc}"
+                ) from exc
+            rows.append(temperature)
+        return np.stack(rows, axis=0)
+
+    maps = (
+        _regrid_planck_intensity()
+        if model.brightness_conversion == BrightnessConversion.PLANCK
+        else _regrid_rows(source_healpix.maps)
+    )
     q_maps = (
         None if source_healpix.q_maps is None else _regrid_rows(source_healpix.q_maps)
     )
@@ -188,7 +271,7 @@ def regrid_healpix_model(
 
     return model.replace(
         healpix=source_healpix.replace(
-            maps=_regrid_rows(source_healpix.maps),
+            maps=maps,
             nside=target_nside,
             frequencies=current_freqs if requested_freqs is None else requested_freqs,
             q_maps=q_maps,

@@ -1399,6 +1399,36 @@ Corrected-production native Intel macOS measurements remain pending. The recorde
 `osx-64` production observations still describe Rosetta, and must not be presented
 as native Intel CPU measurements.
 
+## Planck HEALPix regridding preserves physical intensity
+
+`regrid_healpix_model()` now changes NSIDE for Planck-labelled Stokes I in
+physical intensity space, then converts back using the model's brightness
+convention. Each frequency channel is treated separately. When expressed as
+per-pixel Jy, the calculation uses the input pixel area before regridding and
+the output pixel area when converting back; the total integrated intensity
+is conserved within the configured storage precision.
+
+Previously the function averaged stored temperatures directly, even for
+`brightness_conversion="planck"`. The Planck law is nonlinear, so this changed
+the physical intensity of nonuniform maps. For example, at 2 GHz a parent
+pixel with four children at `[0.02, 0.04, 0.08, 0.16]` K was assigned `0.075` K.
+Preserving the children's average intensity instead gives about
+`0.080845946` K; the old result was about 12.24% low in integrated intensity.
+
+Regenerate Planck maps downsampled by earlier versions from their original
+inputs, and regenerate visibilities computed from those maps. The discarded
+intensity cannot be recovered from an old averaged temperature alone.
+Planck pixels converted during regridding must be finite and strictly
+positive, and the existing conversion-domain checks remain in force.
+
+Rayleigh-Jeans maps retain the existing direct temperature-regridding path,
+including signed and zero pixels. The frequency grid, coordinate frame,
+RING/NEST ordering, storage precision and native-evidence protections are
+unchanged; regridding cannot drop or reissue an attached native identity.
+This correction affects Stokes I only. Q/U/V retain their existing
+component-wise spatial resampling; spin-aware transport between pixel
+directions is a separate design decision.
+
 ## ICRS point-to-Galactic HEALPix polarization now uses the Galactic basis
 
 Raw `point_sources_to_healpix_maps()` with `coordinate_frame="galactic"` and
