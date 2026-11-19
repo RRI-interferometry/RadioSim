@@ -35,11 +35,41 @@ rejected. Ordinary-polynomial rows are stored exactly, marked by
 ``rime`` solver. Their reference Stokes I may be negative (WSClean CLEAN
 components are) and is kept; only a non-finite I is dropped. A logarithmic row
 with non-positive Stokes I is still dropped, as before.
+
+Polarization convention (``RotationMeasure``)
+---------------------------------------------
+In a file with a format line, the polarization fields follow DP3
+(``parmdb/SkymodelToSourceDB.cc`` ``process`` and ``calcRMParam``;
+``base/PointSource.cc`` ``PointSource::stokes``). A row with a
+``RotationMeasure`` has, at every frequency,
+
+    Q(nu) + i U(nu) = I(nu) * p * exp(2i (chi0 + RM * lambda**2)),
+    lambda = c / nu,
+
+where ``chi0`` is the polarization angle at ``lambda = 0``, in radians:
+
+* ``PolarizedFraction`` and ``PolarizationAngle`` give ``p`` and ``chi0``
+  directly (``PolarizationAngle`` is in radians, at ``lambda = 0``;
+  ``ReferenceWavelength`` must be empty or ``0``);
+* ``Q`` and ``U`` are the Stokes values at ``ReferenceWavelength`` (default
+  ``c / ReferenceFrequency``): ``chi0 = atan2(U, Q) / 2 - RM * lambda_ref**2``
+  and ``p = sqrt(Q**2 + U**2) / I(c / lambda_ref)``, with that ``I`` from the
+  logarithmic spectral polynomial as in DP3.
+
+The loader converts every such row to the point container's one meaning,
+Q and U at the row's ``ReferenceFrequency`` ``nu0`` (``lambda0 = c / nu0``),
+``Q0 + i U0 = I(nu0) * p * exp(2i (chi0 + RM * lambda0**2))``, which the
+solvers scale by ``I(nu) / I(nu0)`` and rotate by ``RM * (lambda**2 -
+lambda0**2)``. Without a ``RotationMeasure``, ``Q`` and ``U`` are taken as
+given at ``nu0``. Combinations DP3 rejects raise :class:`ValueError` naming
+the source and the fields. Files without a format line (legacy fixed
+columns) keep reading ``Q``/``U`` at ``nu0`` with ``RotationMeasure``.
 """
 
 from __future__ import annotations
 
 import logging
+import math
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -47,6 +77,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from ..containers.constants import C_LIGHT
 from ..registry import loader_registry
 
 if TYPE_CHECKING:
@@ -348,14 +379,217 @@ def _parse_logarithmic_si(value: str) -> bool:
     )
 
 
+@dataclass(frozen=True)
+class _BbsPolarizationFields:
+    """A row's polarization fields as text; ``""`` means the field is not given.
+
+    "Not given" is DP3's notion: the row value is empty and the format line
+    supplies no default for it.
+    """
+
+    q: str
+    u: str
+    rotation_measure: str
+    polarized_fraction: str
+    polarization_angle: str
+    reference_wavelength: str
+
+
+def _read_bbs_polarization_fields(
+    get,
+    *,
+    source_name: str,
+    ref_freq: float,
+    has_spectral_terms: bool,
+) -> _BbsPolarizationFields:
+    """Read and validate a row's polarization fields with DP3's rules.
+
+    The accepted and rejected combinations are those of DP3's makesourcedb,
+    ``parmdb/SkymodelToSourceDB.cc`` ``process`` (lines 820-851) and
+    ``calcRMParam`` (lines 720-722). Every rejection raises ``ValueError``
+    naming the source and the fields.
+    """
+    fields = _BbsPolarizationFields(
+        q=get("q", ""),
+        u=get("u", ""),
+        rotation_measure=get("rotationmeasure", ""),
+        polarized_fraction=get("polarizedfraction", ""),
+        polarization_angle=get("polarizationangle", ""),
+        reference_wavelength=get("referencewavelength", ""),
+    )
+    label = f"BBS source {source_name!r}"
+    if not fields.rotation_measure:
+        given = [
+            name
+            for name, value in (
+                ("PolarizedFraction", fields.polarized_fraction),
+                ("PolarizationAngle", fields.polarization_angle),
+                ("ReferenceWavelength", fields.reference_wavelength),
+            )
+            if value
+        ]
+        if given:
+            raise ValueError(
+                f"{label}: {', '.join(given)} given without RotationMeasure. "
+                "PolarizedFraction, PolarizationAngle and ReferenceWavelength "
+                "are only valid with a RotationMeasure (as in DP3); give Q and U "
+                "for a source without one."
+            )
+        return fields
+
+    if fields.q or fields.u:
+        if not fields.q or not fields.u:
+            missing = "U" if fields.q else "Q"
+            raise ValueError(
+                f"{label}: RotationMeasure with only one of Q and U ({missing} is "
+                "empty). Give both Q and U, or PolarizedFraction and "
+                "PolarizationAngle."
+            )
+        if fields.polarized_fraction or fields.polarization_angle:
+            raise ValueError(
+                f"{label}: RotationMeasure with both Q/U and "
+                "PolarizedFraction/PolarizationAngle. Give one pair, not both."
+            )
+        if not fields.reference_wavelength and ref_freq <= 0:
+            raise ValueError(
+                f"{label}: RotationMeasure with Q/U needs a ReferenceFrequency or a "
+                "ReferenceWavelength (the wavelength at which Q and U are given)."
+            )
+        if (
+            fields.reference_wavelength
+            and has_spectral_terms
+            and float(fields.reference_wavelength) <= 0
+        ):
+            raise ValueError(
+                f"{label}: ReferenceWavelength={fields.reference_wavelength} is not "
+                "positive, but a SpectralIndex is given, so Stokes I at the "
+                "reference wavelength is undefined."
+            )
+        return fields
+
+    if not fields.polarized_fraction or not fields.polarization_angle:
+        missing = [
+            name
+            for name, value in (
+                ("PolarizedFraction", fields.polarized_fraction),
+                ("PolarizationAngle", fields.polarization_angle),
+            )
+            if not value
+        ]
+        raise ValueError(
+            f"{label}: RotationMeasure without Q/U needs both PolarizedFraction and "
+            f"PolarizationAngle; {' and '.join(missing)} "
+            f"{'is' if len(missing) == 1 else 'are'} empty."
+        )
+    if fields.reference_wavelength and float(fields.reference_wavelength) != 0:
+        raise ValueError(
+            f"{label}: PolarizationAngle with ReferenceWavelength="
+            f"{fields.reference_wavelength}. PolarizationAngle is the angle at "
+            "wavelength 0, so ReferenceWavelength must be empty or 0; give Q and U "
+            "for a polarization referenced to another wavelength."
+        )
+    return fields
+
+
+def _bbs_stokes_qu_at_reference(
+    fields: _BbsPolarizationFields,
+    *,
+    source_name: str,
+    stokes_i: float,
+    spectral_terms: list[float],
+    ref_freq: float,
+) -> tuple[float, float, float]:
+    """Return ``(Q, U, RM)`` with Q and U at ``ref_freq`` for a validated row.
+
+    See the module docstring for the convention. A row without a
+    RotationMeasure, and a row with Q/U and no ReferenceWavelength, keep Q and
+    U exactly as written: those are already the values at ``ref_freq``.
+    """
+    if not fields.rotation_measure:
+        return float(fields.q or "0"), float(fields.u or "0"), 0.0
+    rotation_measure = float(fields.rotation_measure)
+    if fields.q and not fields.reference_wavelength:
+        return float(fields.q), float(fields.u), rotation_measure
+
+    label = f"BBS source {source_name!r}"
+    if ref_freq <= 0 and (rotation_measure != 0 or spectral_terms):
+        needs = (
+            f"RotationMeasure={fields.rotation_measure}"
+            if rotation_measure != 0
+            else "SpectralIndex with a RotationMeasure"
+        )
+        raise ValueError(
+            f"{label}: {needs} needs a positive ReferenceFrequency. RadioSim "
+            "stores Q and U at the reference frequency and applies the rotation "
+            "and spectrum from there; this row has none."
+        )
+
+    c_light = float(C_LIGHT)
+    if fields.q:
+        # DP3 calcRMParam (SkymodelToSourceDB.cc:710-744): the fraction is taken
+        # against I at c / lambda_ref from the logarithmic polynomial, for both
+        # LogarithmicSI values, and the angle is moved to lambda = 0.
+        q_ref = float(fields.q)
+        u_ref = float(fields.u)
+        lambda_ref = float(fields.reference_wavelength)
+        spectral_factor = 1.0
+        if spectral_terms:
+            ratio = (c_light / lambda_ref) / ref_freq
+            exponent = 0.0
+            power = 1.0
+            for coefficient in spectral_terms:
+                exponent += power * coefficient
+                power *= math.log10(ratio)
+            spectral_factor = math.pow(ratio, exponent)
+        stokes_i_ref = stokes_i * spectral_factor
+        if stokes_i_ref == 0:
+            raise ValueError(
+                f"{label}: Stokes I is 0 at the ReferenceWavelength, so the polarized "
+                "fraction of the given Q/U is undefined."
+            )
+        polarized_fraction = math.sqrt(q_ref * q_ref + u_ref * u_ref) / stokes_i_ref
+        angle_at_zero = math.fmod(
+            0.5 * math.atan2(u_ref, q_ref) - lambda_ref * lambda_ref * rotation_measure,
+            math.pi,
+        )
+        if angle_at_zero < 0:
+            angle_at_zero += math.pi
+    else:
+        polarized_fraction = float(fields.polarized_fraction)
+        # Radians at lambda = 0 (DP3 base/PointSource.cc:89-95).
+        angle_at_zero = float(fields.polarization_angle)
+
+    if polarized_fraction != 0 and stokes_i == 0:
+        raise ValueError(
+            f"{label}: polarized source with Stokes I = 0 at ReferenceFrequency. "
+            "RadioSim stores Q and U at the reference frequency as a fraction of "
+            "I there, so this row cannot be represented."
+        )
+    angle_at_reference = angle_at_zero
+    if rotation_measure != 0:
+        lambda0 = c_light / ref_freq
+        angle_at_reference = angle_at_zero + rotation_measure * lambda0 * lambda0
+    polarized_flux = stokes_i * polarized_fraction
+    return (
+        polarized_flux * math.cos(2.0 * angle_at_reference),
+        polarized_flux * math.sin(2.0 * angle_at_reference),
+        rotation_measure,
+    )
+
+
 def _parse_bbs_row(
     columns: list[str],
     fields: list[str],
     defaults: dict[str, str],
     *,
     ref_freq_from_header: float,
+    has_format_line: bool,
 ) -> tuple[_BbsRow | None, str | None]:
     """Parse one tokenized BBS data row.
+
+    ``has_format_line`` selects DP3's polarization rules (see the module
+    docstring); ``False`` is the legacy fixed-column layout, whose Q/U are
+    read at ``nu0``.
 
     Returns ``(row, None)`` for a kept component, or ``(None, reason)`` for a
     skipped one, where *reason* is one of ``_SKIP_PATCH`` (patch definition
@@ -375,6 +609,29 @@ def _parse_bbs_row(
         type_val = fields[type_idx] if type_idx < len(fields) else ""
         if not name_val.strip() and not type_val.strip():
             return None, _SKIP_PATCH
+
+    source_name = get("name", "").strip()
+    src_ref_freq = float(
+        get(
+            "referencefrequency",
+            str(ref_freq_from_header) if ref_freq_from_header > 0 else "0",
+        )
+    )
+    # Spectral index (bracket array or single value), as written in the file.
+    si_str = get("spectralindex", "[]").strip("[]")
+    si_coeffs = [float(x) for x in si_str.split(",") if x.strip()] if si_str else []
+    # DP3 rejects a bad polarization combination whatever else the row holds,
+    # so the fields are checked before any row is skipped.
+    polarization_fields = (
+        _read_bbs_polarization_fields(
+            get,
+            source_name=source_name,
+            ref_freq=src_ref_freq,
+            has_spectral_terms=bool(si_coeffs),
+        )
+        if has_format_line
+        else None
+    )
 
     src_type = get("type", "POINT").upper()
     if src_type == "SHAPELET":
@@ -401,27 +658,24 @@ def _parse_bbs_row(
     ra_deg = _parse_bbs_ra(get("ra"))
     dec_deg = _parse_bbs_dec(get("dec"))
 
-    stokes_q = float(get("q", "0"))
-    stokes_u = float(get("u", "0"))
     stokes_v = float(get("v", "0"))
+    if polarization_fields is None:
+        stokes_q = float(get("q", "0"))
+        stokes_u = float(get("u", "0"))
+        rm = float(get("rotationmeasure", "0"))
+    else:
+        stokes_q, stokes_u, rm = _bbs_stokes_qu_at_reference(
+            polarization_fields,
+            source_name=source_name,
+            stokes_i=stokes_i,
+            spectral_terms=si_coeffs,
+            ref_freq=src_ref_freq,
+        )
 
-    # Spectral index (bracket array or single value).
-    si_str = get("spectralindex", "[]").strip("[]")
-    si_coeffs = [float(x) for x in si_str.split(",") if x.strip()] if si_str else []
     if not si_coeffs:
         # An empty list is a flat ordinary polynomial (no spectral terms, as in
         # DP3). A logarithmic row keeps RadioSim's historical -0.7 default.
         si_coeffs = [-0.7] if logarithmic_si else [0.0]
-
-    rm = float(get("rotationmeasure", "0"))
-
-    # Polarization from angle/fraction (only when Q/U not already set).
-    pol_angle = float(get("polarizationangle", "0"))
-    pol_frac = float(get("polarizedfraction", "0"))
-    if stokes_q == 0 and stokes_u == 0 and pol_frac > 0:
-        chi0 = np.deg2rad(pol_angle)
-        stokes_q = pol_frac * stokes_i * np.cos(2 * chi0)
-        stokes_u = pol_frac * stokes_i * np.sin(2 * chi0)
 
     # Gaussian morphology (with OSKAR-style aliases).
     major = float(get("majoraxis", "0"))
@@ -433,13 +687,6 @@ def _parse_bbs_row(
         minor = float(get("minor_ax", "0"))
     if orientation == 0:
         orientation = float(get("positionangle", "0"))
-
-    src_ref_freq = float(
-        get(
-            "referencefrequency",
-            str(ref_freq_from_header) if ref_freq_from_header > 0 else "0",
-        )
-    )
 
     row = _BbsRow(
         ra_deg=ra_deg,
@@ -454,7 +701,7 @@ def _parse_bbs_row(
         major_arcsec=major,
         minor_arcsec=minor,
         pa_deg=orientation,
-        source_name=get("name", "").strip(),
+        source_name=source_name,
         logarithmic_si=logarithmic_si,
     )
     return row, None
@@ -492,6 +739,7 @@ class _BbsParsedSources:
 def _parse_bbs_lines(lines: Iterable[str], *, filename: str) -> _BbsParsedSources:
     columns, defaults = None, {}
     ref_freq_from_header: float = 0.0
+    has_format_line = False
 
     ra_deg_list: list[float] = []
     dec_deg_list: list[float] = []
@@ -524,6 +772,7 @@ def _parse_bbs_lines(lines: Iterable[str], *, filename: str) -> _BbsParsedSource
             if "= format" in low or low.startswith("format"):
                 columns, defaults = _parse_format_header(line)
                 ref_freq_from_header = float(defaults.get("referencefrequency", "0"))
+                has_format_line = True
                 continue
             if line.startswith("#"):
                 continue
@@ -539,6 +788,7 @@ def _parse_bbs_lines(lines: Iterable[str], *, filename: str) -> _BbsParsedSource
             fields,
             defaults,
             ref_freq_from_header=ref_freq_from_header,
+            has_format_line=has_format_line,
         )
         if row is None:
             if skip_reason == _SKIP_NONPOSITIVE:

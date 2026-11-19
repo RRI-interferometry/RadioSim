@@ -259,6 +259,53 @@ Fixed
   frames, which it used to accept when their longitude and latitude values
   matched.
 
+- The ``bbs`` loader now reads ``RotationMeasure`` polarization as DP3 does
+  (makesourcedb ``SkymodelToSourceDB.cc``, ``PointSource::stokes``): at every
+  frequency ``Q + iU = I(nu) p exp(2i (chi0 + RM lambda**2))``, with ``chi0``
+  the angle at ``lambda = 0``. Before, three things were wrong.
+  ``PolarizedFraction`` + ``PolarizationAngle`` rows took the angle in degrees
+  and as the angle at ``ReferenceFrequency`` ``nu0``, then rotated by
+  ``RM (lambda**2 - lambda0**2)``, so the angle was off by ``RM lambda0**2``
+  (7.99 rad, 82.3 deg modulo 180 deg, for RM = 2 rad/m**2 at 150 MHz) plus the
+  degree misreading. Measured against DP3 over 100-240 MHz with |P| = 5 Jy:
+  ``PolarizationAngle=0``, RM = 2 gave a Q/U error of 9.91 Jy at ``nu0``
+  (1.98 |P|); the degree misreading alone gives up to 1.87 |P|; together, for
+  ``PolarizationAngle=pi/6``, RM = 2, up to 1.59 |P|. ``ReferenceWavelength``
+  was never read, so ``Q``/``U`` given at ``lambda_ref`` were taken to be at
+  ``c / nu0``, with the angle off by ``RM (lambda_ref**2 - lambda0**2)`` and
+  the polarized fraction referenced to I at ``nu0`` instead of at
+  ``c / lambda_ref``: for ``lambda_ref`` = 2.5 m, RM = -3, ``nu0`` = 150 MHz,
+  spectral index -0.7, the error was up to 1.02 |P|. Rows now match DP3 to
+  float64 rounding (at most 1.2e-14 of |P| in the regression cases).
+  ``Q``/``U`` + ``RotationMeasure`` rows without a ``ReferenceWavelength``
+  already agreed with DP3 and load bit-identically to before, as do rows with
+  no polarization fields, rows with ``Q``/``U`` and no ``RotationMeasure``,
+  and files without a format line. Reload any BBS file that uses
+  ``PolarizedFraction``/``PolarizationAngle`` or ``ReferenceWavelength`` and
+  rerun its simulations. See :ref:`bbs-polarization` in the sky-model guide.
+
+  **Breaking:** ``PolarizationAngle`` is now in radians at ``lambda = 0``
+  (DP3's unit and reference); it was degrees at ``nu0``. A file written for
+  the old reading must have its angles converted to
+  ``deg2rad(angle) - RM * (c / nu0)**2``. Every combination DP3 rejects now
+  raises ``ValueError`` naming the source and the fields:
+  ``PolarizedFraction``, ``PolarizationAngle`` or ``ReferenceWavelength``
+  without ``RotationMeasure``; a ``RotationMeasure`` with neither ``Q`` and
+  ``U`` nor ``PolarizedFraction`` and ``PolarizationAngle`` (including a
+  ``RotationMeasure`` default on the format line for an unpolarized row);
+  only one of ``Q`` and ``U``; ``Q``/``U`` together with
+  ``PolarizedFraction``/``PolarizationAngle``; only one of
+  ``PolarizedFraction`` and ``PolarizationAngle``; ``PolarizationAngle``
+  with a nonzero ``ReferenceWavelength``; ``Q``/``U`` + ``RotationMeasure``
+  with neither ``ReferenceFrequency`` nor ``ReferenceWavelength``; and a
+  non-positive ``ReferenceWavelength`` with a ``SpectralIndex``. These are
+  checked before a row is dropped for its Stokes I. Before, all of them
+  loaded silently. Two combinations DP3 accepts are also rejected, because
+  RadioSim stores Q/U at ``nu0`` and cannot represent them: a nonzero
+  ``RotationMeasure`` (or a ``SpectralIndex`` with ``ReferenceWavelength``) on
+  a row with no ``ReferenceFrequency``, and a polarized row whose Stokes I at
+  ``nu0`` is 0 (possible only with ``LogarithmicSI=false``).
+
 - ``regrid_healpix_model`` now preserves physical Stokes-I intensity when
   changing the NSIDE of a ``planck``-labelled map. It regrids each channel in
   intensity space and converts back to the same brightness convention,

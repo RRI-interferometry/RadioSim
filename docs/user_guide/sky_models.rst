@@ -546,6 +546,48 @@ a time-dependent frame stored without an ``obstime``, and for a frame
 astropy cannot transform to ICRS (for example ``altaz`` without a
 location). Every file of a ``skyh5_multifile`` set must use the same frame.
 
+.. _bbs-polarization:
+
+Polarization in BBS / DP3 sky models
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The ``bbs`` loader (``kind: bbs``, :func:`~radiosim.core.sky.loaders.bbs.load_bbs`)
+reads BBS/makesourcedb, DP3 and WSClean text sky models. In a file with a
+format line, its polarization fields follow DP3. A row with a
+``RotationMeasure`` (rad/m\ :sup:`2`) has, at every frequency,
+
+.. math::
+
+   Q(\nu) + iU(\nu) = I(\nu)\, p\, e^{2i(\chi_0 + \mathrm{RM}\,\lambda^2)},
+   \qquad \lambda = c/\nu,
+
+where ``I(nu)`` is the row's Stokes I spectrum and ``chi0`` the polarization
+angle at ``lambda = 0``. The row gives ``p`` and ``chi0`` in one of two ways:
+
+- ``PolarizedFraction`` and ``PolarizationAngle``: ``p`` and ``chi0``
+  directly. ``PolarizationAngle`` is in **radians** and is the angle at
+  ``lambda = 0``, not at the reference frequency. ``ReferenceWavelength``
+  must be empty or ``0``.
+- ``Q`` and ``U``: the Stokes values at ``ReferenceWavelength``
+  ``lambda_ref`` (metres; default ``c / ReferenceFrequency``). Then
+  ``chi0 = atan2(U, Q)/2 - RM lambda_ref**2`` and
+  ``p = sqrt(Q**2 + U**2) / I(c / lambda_ref)``, where, as in DP3, that
+  ``I`` comes from the logarithmic ``SpectralIndex`` polynomial even on a
+  ``LogarithmicSI=false`` row. With the default ``lambda_ref`` this is simply
+  ``Q`` and ``U`` at the reference frequency.
+
+Without a ``RotationMeasure``, ``Q`` and ``U`` are the values at the
+reference frequency, and ``PolarizedFraction``, ``PolarizationAngle`` and
+``ReferenceWavelength`` are not allowed. A format-line default counts as a
+value on every row. The loader stores each row as Q and U at its
+``ReferenceFrequency`` with its rotation measure, so the solvers evaluate it
+exactly as DP3 does. Combinations DP3 rejects raise ``ValueError`` naming the
+source and the fields; so do two that RadioSim cannot store (a nonzero
+``RotationMeasure`` without a ``ReferenceFrequency``, and a polarized row with
+Stokes I = 0 at the reference frequency). A file without a format line (legacy
+fixed columns) is read with ``Q`` and ``U`` at the reference frequency
+rotated by its ``RotationMeasure``.
+
 Declaring the tangent-polarization frame
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
