@@ -32,6 +32,7 @@ class FakePyRadioSkyPointModel:
         self.reference_frequency = None
         self.spectral_type = "full"
         self.Ncomponents = 2
+        self.skycoord = coords
         self.ra = coords.ra
         self.dec = coords.dec
         self.name = np.array(["src-a", "src-b"])

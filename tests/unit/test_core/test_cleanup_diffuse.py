@@ -11,8 +11,10 @@ invariant rather than relying on a brittle golden snapshot.
 
 from __future__ import annotations
 
+import astropy.units as u
 import numpy as np
 import pytest
+from astropy.coordinates import SkyCoord
 
 from radiosim.core.precision import PrecisionConfig
 from radiosim.core.sky.containers import SkyCoverage, SourceSubtractionStatus
@@ -273,6 +275,10 @@ def _make_point_psky_factory():
             return 3
 
         @property
+        def skycoord(self):
+            return SkyCoord(ra=np.asarray(ra) * u.rad, dec=np.asarray(dec) * u.rad)
+
+        @property
         def ra(self):
             return _FakeAngle(ra)
 
@@ -509,6 +515,10 @@ def test_skyh5_multifile_explicit_frequency_cross_check(monkeypatch, tmp_path):
         @property
         def Ncomponents(self):
             return 3
+
+        @property
+        def skycoord(self):
+            return SkyCoord(ra=np.asarray(ra) * u.rad, dec=np.asarray(dec) * u.rad)
 
         @property
         def ra(self):

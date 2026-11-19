@@ -40,6 +40,7 @@ from ..support.frequencies import validate_observation_frequencies
 from ..support.healpix_geometry import ordered_row
 from ..support.healpy import lazy_healpy as hp
 from ..support.point_builder import point_source_data_from_mapping
+from ..support.point_frames import IcrsPointFrame, point_frame_to_icrs
 from ..support.precision import get_sky_storage_dtype
 from ..support.quantities import to_value
 from ._healpix_builder import build_healpix_from_stokes_cube, extract_stokes_component
@@ -339,6 +340,12 @@ def load_skyh5_multifile(
         Explicit observation-frequency grid (Hz). When given, it is
         cross-checked against the file-derived channel grid (must match
         within 1 Hz); it does not resample the data.
+
+    Point-source files may store their coordinates in any astropy frame
+    (all files the same). Positions are converted to ICRS and Q/U rotated
+    into the ICRS tangent basis exactly as :func:`load_pyradiosky_file`
+    does, before the region filter is applied.
+
     Returns
     -------
     SkyModel
@@ -356,6 +363,11 @@ def load_skyh5_multifile(
         full-length array must be a permutation), or when its length differs
         from the ``Data/stokes`` component count. Every stored row is placed
         at the pixel its ``hpx_inds`` entry names, whatever their order.
+    UnsupportedPointFrameError
+        A ``ValueError`` subclass, naming the file and its frame, if a point
+        file's frame cannot be transformed to ICRS (or is time-dependent and
+        stores no ``obstime``), or if a file has nonzero Q/U in a frame
+        without an exact tangent-basis rotation.
     FileNotFoundError
         If any explicit filename does not exist.
     """
@@ -646,17 +658,31 @@ class _PointChannelCubes:
 
 
 def _read_point_geometry(
-    ref_psky: Any,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
-    """Extract the shared (ra, dec, name) source list from the first file."""
-    ra_rad = np.array(to_value(ref_psky.ra, u.rad), dtype=np.float64)
-    dec_rad = np.array(to_value(ref_psky.dec, u.rad), dtype=np.float64)
+    ref_psky: Any, filename: str
+) -> tuple[IcrsPointFrame, np.ndarray | None]:
+    """Convert the first file's shared source list to ICRS; return its names.
+
+    The file may store any frame: see
+    :func:`~radiosim.core.sky.support.point_frames.point_frame_to_icrs`.
+    """
+    icrs_frame = point_frame_to_icrs(ref_psky.skycoord, filename=filename)
     source_name = (
         np.asarray(ref_psky.name)
         if getattr(ref_psky, "name", None) is not None
         else None
     )
-    return ra_rad, dec_rad, source_name
+    return icrs_frame, source_name
+
+
+def _file_frame_lon_lat(psky: Any) -> tuple[np.ndarray, np.ndarray]:
+    """Return a point file's longitude and latitude in its own frame (rad)."""
+    from astropy.coordinates import UnitSphericalRepresentation
+
+    spherical = psky.skycoord.frame.represent_as(UnitSphericalRepresentation)
+    return (
+        np.array(spherical.lon.to_value(u.rad), dtype=np.float64),
+        np.array(spherical.lat.to_value(u.rad), dtype=np.float64),
+    )
 
 
 def _read_point_channel_cubes(
@@ -668,13 +694,18 @@ def _read_point_channel_cubes(
 ) -> _PointChannelCubes:
     """Read every channel file into per-frequency Stokes cubes.
 
-    Validates that all files share the same source list (Ncomponents +
-    RA/Dec) and stacks the per-channel Stokes tables along the freq axis.
+    Validates that all files share the same source list (Ncomponents, and
+    the same coordinate frame and coordinates) and stacks the per-channel
+    Stokes tables along the freq axis. Positions are converted to ICRS once,
+    from the first file, and each file's Q/U are rotated into the ICRS
+    tangent basis in float64 before the storage cast.
     """
     ref_psky = _pyradiosky_cls()()
     ref_psky.read(sorted_paths[0])
     n_components = int(ref_psky.Ncomponents)
-    ra_rad, dec_rad, source_name = _read_point_geometry(ref_psky)
+    ref_frame = ref_psky.skycoord.frame
+    ref_lon, ref_lat = _file_frame_lon_lat(ref_psky)
+    icrs_frame, source_name = _read_point_geometry(ref_psky, sorted_paths[0])
 
     has_pol = n_stokes_avail >= 3
     has_v = n_stokes_avail >= 4
@@ -711,10 +742,16 @@ def _read_point_channel_cubes(
                 f"{sorted_paths[0]} ({n_components}) and {path} "
                 f"({int(psky.Ncomponents)})."
             )
-        ra_f = np.array(to_value(psky.ra, u.rad), dtype=np.float64)
-        dec_f = np.array(to_value(psky.dec, u.rad), dtype=np.float64)
-        if not np.allclose(ra_f, ra_rad, atol=1e-9) or not np.allclose(
-            dec_f, dec_rad, atol=1e-9
+        if not psky.skycoord.frame.is_equivalent_frame(ref_frame):
+            raise ValueError(
+                "load_skyh5_multifile: mismatched point-source coordinate "
+                f"frame ({sorted_paths[0]}={icrs_frame.frame_label!r}, "
+                f"{path}={psky.skycoord.frame.name!r}). All point-source files "
+                "must share the same source list."
+            )
+        lon_f, lat_f = _file_frame_lon_lat(psky)
+        if not np.allclose(lon_f, ref_lon, atol=1e-9) or not np.allclose(
+            lat_f, ref_lat, atol=1e-9
         ):
             raise ValueError(
                 "load_skyh5_multifile: source RA/Dec differ between "
@@ -725,10 +762,12 @@ def _read_point_channel_cubes(
             to_value(psky.stokes, u.Jy), dtype=np.float64
         )  # (n_stokes, 1, N)
         pc_flux[fi] = stokes_arr[0, 0, :].astype(flux_dt)
-        if pc_q is not None:
-            pc_q[fi] = stokes_arr[1, 0, :].astype(flux_dt)
-        if pc_u is not None:
-            pc_u[fi] = stokes_arr[2, 0, :].astype(flux_dt)
+        if pc_q is not None and pc_u is not None:
+            q_icrs, u_icrs = icrs_frame.linear_polarization_to_icrs(
+                stokes_arr[1, 0, :], stokes_arr[2, 0, :], filename=path
+            )
+            pc_q[fi] = q_icrs.astype(flux_dt)
+            pc_u[fi] = u_icrs.astype(flux_dt)
         if pc_v is not None:
             pc_v[fi] = stokes_arr[3, 0, :].astype(flux_dt)
 
@@ -741,8 +780,8 @@ def _read_point_channel_cubes(
         pc_v = finalize_cube(pc_v, scratch, "pc_v")
 
     return _PointChannelCubes(
-        ra_rad=ra_rad,
-        dec_rad=dec_rad,
+        ra_rad=icrs_frame.ra_rad,
+        dec_rad=icrs_frame.dec_rad,
         source_name=source_name,
         flux=pc_flux,
         q=pc_q,

@@ -25,6 +25,7 @@ from ..support.frequencies import validate_observation_frequencies
 from ..support.healpix_geometry import ordered_row, ordering_from_hpx_order
 from ..support.healpy import lazy_healpy as hp
 from ..support.point_builder import point_source_data_from_mapping
+from ..support.point_frames import point_frame_to_icrs
 from ..support.quantities import to_value
 from ..support.region_filter import apply_point_region_filter
 from ._healpix_builder import build_healpix_from_stokes_cube, extract_stokes_component
@@ -112,6 +113,15 @@ def load_pyradiosky_file(
     each returned map is the file's map for the frequency it is labelled
     with. A HEALPix file with two channels at the same frequency is rejected.
 
+    A point-source file may store its coordinates in any astropy frame. They
+    are converted to ICRS with astropy (honouring the stored ``equinox`` and
+    ``obstime``) before the flux cut and region filter, and linear
+    polarization is rotated from the file frame's North/East basis into the
+    ICRS basis by the exact position-angle offset at each source; Stokes I
+    and V are unchanged. An ICRS file is read exactly as stored. See
+    :mod:`radiosim.core.sky.support.point_frames` for which frames admit
+    polarized sources.
+
     Parameters
     ----------
     filename : str
@@ -144,6 +154,11 @@ def load_pyradiosky_file(
         HEALPix file with ``spectral_type='spectral_index'`` or
         ``'flat'`` is loaded without explicit frequencies, or if a
         HEALPix file stores two channels at the same frequency.
+    UnsupportedPointFrameError
+        A ``ValueError`` subclass, naming the file and its frame, if a point
+        file's frame cannot be transformed to ICRS (or is time-dependent and
+        stores no ``obstime``), or if the file has nonzero Q/U in a frame
+        without an exact tangent-basis rotation.
     """
     if not os.path.exists(filename):
         raise FileNotFoundError(f"Sky model file not found: {filename}")
@@ -191,6 +206,20 @@ def load_pyradiosky_file(
 
     # stokes shape: (4, Nfreqs, Ncomponents) or (4, 1, Ncomponents)
     stokes = np.asarray(to_value(sky.stokes, u.Jy), dtype=np.float64)
+
+    # Positions and the Q/U tangent basis come into ICRS before anything
+    # (flux cut, region filter, spectrum) reads them. An ICRS file is read as
+    # stored; another frame is transformed or rejected (see point_frames).
+    icrs_frame = point_frame_to_icrs(sky.skycoord, filename=filename)
+    if stokes.shape[0] >= 3:
+        file_q, file_u = stokes[1], stokes[2]
+        stokes_q_icrs, stokes_u_icrs = icrs_frame.linear_polarization_to_icrs(
+            file_q, file_u
+        )
+        if stokes_q_icrs is not file_q:
+            stokes = stokes.copy()
+            stokes[1] = stokes_q_icrs
+            stokes[2] = stokes_u_icrs
     stokes_i_ref = np.array(stokes[0, ref_chan_idx, :], dtype=np.float64)
 
     n_stokes = stokes.shape[0]
@@ -275,8 +304,8 @@ def load_pyradiosky_file(
             to_value(sky.reference_frequency, u.Hz), dtype=np.float64
         )
 
-    ra_arr = np.array(to_value(sky.ra, u.rad), dtype=np.float64)
-    dec_arr = np.array(to_value(sky.dec, u.rad), dtype=np.float64)
+    ra_arr = icrs_frame.ra_rad
+    dec_arr = icrs_frame.dec_rad
     source_name = None
     if getattr(sky, "name", None) is not None:
         source_name = np.asarray(sky.name)

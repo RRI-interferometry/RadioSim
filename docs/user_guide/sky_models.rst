@@ -501,6 +501,51 @@ rotation measure along the line of sight belongs to the ``jones.Z`` term
 (:doc:`jones_terms`), is configured separately, and composes with this one
 rather than duplicating it.
 
+.. _point-file-frames:
+
+Coordinate frames of point-source files
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Point sources are always stored in ICRS: ``ra_rad``/``dec_rad`` are ICRS, and
+``stokes_q``/``stokes_u`` are IAU North-through-East components in the ICRS
+tangent basis of that direction. A pyradiosky point file (``pyradiosky_file``,
+``skyh5_multifile``, or ``load_skyh5`` on a file not written by RadioSim) may
+store its components in another astropy frame. Both loaders then do the
+same thing, before the flux cut, the ``region`` filter or the spectrum read the
+sources:
+
+- **ICRS** files are read exactly as stored.
+- **Positions** in any other frame are transformed to ICRS with astropy's
+  ``SkyCoord.transform_to``, honouring the ``equinox`` and ``obstime`` the
+  file stores (FK4 and FK4NoETerms default ``obstime`` to the equinox, as
+  astropy defines them). The result is astropy's transform to float64
+  rounding; the ``region`` filter therefore selects on ICRS positions.
+- **Stokes Q/U** are rotated from the file frame's North/East basis into the
+  ICRS basis: ``Q + iU`` is multiplied by ``exp(2i chi)``, where ``chi`` is
+  the position angle of the file frame's North, measured North through East
+  in the ICRS basis at each source. Every channel of a per-channel spectrum is
+  rotated by the same angle. ``chi`` is the direction of the exact derivative
+  of astropy's transform, evaluated in closed form for
+
+  - frames whose path to ICRS is a chain of rotation matrices: FK5 at any
+    equinox, FK4NoETerms, Galactic, Supergalactic, and the barycentric
+    ecliptic frames;
+  - FK4, whose E-terms of aberration make the map slightly non-rigid: they
+    are differentiated analytically.
+
+  At a pole of the file frame, North is the limit along the stored longitude.
+- **Stokes I and V** are unchanged; they do not depend on the basis.
+
+Any other frame (CIRS, GCRS, the geocentric ecliptic frames, ...) has
+aberration and other direction-dependent terms and no exact rotation here: a
+file in such a frame loads at its astropy ICRS positions if every Q and U is
+zero, and a linearly polarized one raises
+``radiosim.core.sky.support.point_frames.UnsupportedPointFrameError`` (a
+``ValueError``) naming the file and its frame. The same error is raised for
+a time-dependent frame stored without an ``obstime``, and for a frame
+astropy cannot transform to ICRS (for example ``altaz`` without a
+location). Every file of a ``skyh5_multifile`` set must use the same frame.
+
 Declaring the tangent-polarization frame
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
@@ -594,8 +639,9 @@ combined or either solver (``rime`` or ``mmode``) reads the sky:
   exactly as written.
 - ``coordinate_frame`` must name the frame the payload's ``Q``/``U`` are
   actually written in. Point-source ``Q``/``U`` are always in the ICRS tangent
-  basis of their RA/Dec, so a point source admits only ``icrs``; a HEALPix map
-  admits only its own frame. Any other value raises ``ValueError`` naming the
+  basis of their RA/Dec -- a pyradiosky point file in another frame is
+  converted to that basis when it loads (see :ref:`point-file-frames`) -- so a
+  point source admits only ``icrs``; a HEALPix map admits only its own frame. Any other value raises ``ValueError`` naming the
   source: RadioSim does not rotate a tangent basis here, and relabelling one
   would describe a different sky.
 - A linearly polarized HEALPix payload then carries the canonical frame,

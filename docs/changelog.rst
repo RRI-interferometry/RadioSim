@@ -228,6 +228,37 @@ Fixed
   request did not include the duplicated frequency; without them, the
   "must be strictly ascending" error.
 
+- ``pyradiosky_file`` and ``skyh5_multifile`` (and ``load_skyh5`` on a file
+  not written by RadioSim) now honour the coordinate frame of a point-source
+  file. Positions are transformed to ICRS with astropy, using the ``equinox``
+  and ``obstime`` the file stores, and Stokes Q/U are rotated from the file
+  frame's North/East basis into the ICRS basis by twice the exact
+  position-angle offset at each source; I and V are unchanged. Before, both
+  loaders read the file frame's longitude and latitude as ICRS right
+  ascension and declination and kept Q/U in the file's basis, with no
+  warning: an FK4 or FK5-B1950 file was mispositioned by about 2300 arcsec
+  (about 0.64 deg) and its Q + iU was wrong by 1.4e-2 of the polarized flux
+  at declination -70 deg, more towards the poles; an FK5-J2000 file was off
+  by 0.03 arcsec, with a basis error of up to 1.5e-7 rad; any other frame
+  with ``ra``/``dec`` components (CIRS, GCRS, ...) was likewise read as ICRS;
+  and the ``region`` filter selected on the misread positions. A file in a
+  frame whose components are not named ``ra``/``dec`` (Galactic,
+  Supergalactic, the ecliptic frames, ...) failed with a raw
+  ``AttributeError``. ICRS files load bit-identically to before. Reload any
+  non-ICRS point file and rerun its simulations. See
+  :ref:`point-file-frames` in the sky-model guide.
+
+  **Breaking:** a linearly polarized point file in a frame without an exact
+  tangent-basis rotation (any frame other than ICRS, FK5, FK4, FK4NoETerms,
+  Galactic, Supergalactic and the barycentric ecliptic frames: for example
+  CIRS or GCRS), a time-dependent frame stored without an ``obstime``, and a
+  frame astropy cannot transform to ICRS now raise
+  ``UnsupportedPointFrameError`` (a ``ValueError``) naming the file and its
+  frame; an unpolarized file in such a frame loads at its ICRS positions.
+  ``skyh5_multifile`` now also rejects a set whose files store different
+  frames, which it used to accept when their longitude and latitude values
+  matched.
+
 - ``regrid_healpix_model`` now preserves physical Stokes-I intensity when
   changing the NSIDE of a ``planck``-labelled map. It regrids each channel in
   intensity space and converts back to the same brightness convention,
