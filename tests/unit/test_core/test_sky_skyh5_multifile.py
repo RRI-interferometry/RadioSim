@@ -477,13 +477,18 @@ class TestMixed:
 # The same two channels (150 and 160 MHz) written as the literal numbers a
 # user would type in each unit.  pyradiosky stores ``freq_array`` in the unit
 # it was given and records that unit in the dataset's ``unit`` attribute.
-_CHANNELS_BY_UNIT: dict[str, tuple[float, float]] = {
-    "Hz": (150e6, 160e6),
-    "kHz": (150e3, 160e3),
-    "MHz": (150.0, 160.0),
-    "GHz": (0.15, 0.16),
+# 150 and 160 MHz convert exactly in every unit. 187.123456789 MHz does not:
+# its kHz and MHz spellings convert to one float64 ulp below the decimal
+# literal 187.123456789e6, so that channel checks the loader reproduces
+# pyradiosky's own conversion rather than the literal.
+_CHANNELS_BY_UNIT: dict[str, tuple[float, float, float]] = {
+    "Hz": (150e6, 160e6, 187.123456789e6),
+    "kHz": (150e3, 160e3, 187123.456789),
+    "MHz": (150.0, 160.0, 187.123456789),
+    "GHz": (0.15, 0.16, 0.187123456789),
 }
-_CHANNELS_HZ = np.array([150e6, 160e6])
+_CHANNELS_HZ = np.array([150e6, 160e6, 187.123456789e6])
+_INEXACT_CHANNEL = 2
 _SURFACE_BRIGHTNESS_JY_SR = 1.0e3
 
 
@@ -547,6 +552,24 @@ def _rayleigh_jeans_kelvin(intensity_jy_sr: float, freq_hz: float) -> float:
 @pytest.fixture
 def float64_precision() -> PrecisionConfig:
     return PrecisionConfig.precise()
+
+
+def _pyradiosky_file_frequency(path: str, precision: PrecisionConfig) -> float:
+    """The channel frequency (Hz) ``pyradiosky_file`` reads from one file."""
+    sky = loader_registry.loader("pyradiosky_file")(filename=path, precision=precision)
+    if sky.healpix is not None:
+        frequencies = np.asarray(sky.healpix.frequencies)
+        assert frequencies.shape == (1,)
+        return float(frequencies[0])
+    assert sky.point is not None
+    return float(np.asarray(sky.point.ref_freq)[0])
+
+
+def _multifile_frequencies(sky: object) -> np.ndarray:
+    healpix = sky.healpix
+    if healpix is not None:
+        return np.asarray(healpix.frequencies)
+    return np.asarray(sky.point.spectrum.frequencies)
 
 
 class TestHeaderFrequencyUnit:
@@ -620,7 +643,7 @@ class TestHeaderFrequencyUnit:
         maps = np.asarray(sky.healpix.maps)
         for index, freq_hz in enumerate(_CHANNELS_HZ):
             expected = _rayleigh_jeans_kelvin(_SURFACE_BRIGHTNESS_JY_SR, freq_hz)
-            np.testing.assert_allclose(maps[index], expected, rtol=1e-12, atol=0.0)
+            np.testing.assert_allclose(maps[index], expected, rtol=1e-15, atol=0.0)
         # 1e3 Jy/sr at 150 MHz is about 1.4466 K; an Hz misread gives ~1.4e12 K.
         assert maps[0, 0] == pytest.approx(1.44659, rel=1e-5)
 
@@ -663,16 +686,93 @@ class TestHeaderFrequencyUnit:
         )
         assert multi.point is not None and multi.point.spectrum is not None
         assert single.point is not None
-        np.testing.assert_array_equal(
-            np.asarray(multi.point.spectrum.frequencies)[0],
-            np.asarray(single.point.ref_freq)[0],
-        )
+        for index, path in enumerate(paths):
+            channel = loader_registry.loader("pyradiosky_file")(
+                filename=path, precision=float64_precision
+            )
+            assert channel.point is not None
+            np.testing.assert_array_equal(
+                np.asarray(multi.point.spectrum.frequencies)[index],
+                np.asarray(channel.point.ref_freq)[0],
+            )
         np.testing.assert_array_equal(
             np.asarray(multi.point.ref_freq), np.asarray(single.point.ref_freq)
         )
         np.testing.assert_array_equal(
             np.asarray(multi.point.flux), np.asarray(single.point.flux)
         )
+
+    @pytest.mark.parametrize("kind", ["healpix", "point"])
+    @pytest.mark.parametrize("freq_unit", list(_CHANNELS_BY_UNIT))
+    def test_inexact_channel_reproduces_pyradiosky_conversion(
+        self,
+        tmp_path: Path,
+        float64_precision: PrecisionConfig,
+        freq_unit: str,
+        kind: str,
+    ) -> None:
+        paths = _write_unit_set(tmp_path, freq_unit, kind=kind)
+        expected = _pyradiosky_file_frequency(
+            paths[_INEXACT_CHANNEL], float64_precision
+        )
+        literal = _CHANNELS_HZ[_INEXACT_CHANNEL]
+        # The channel really is inexact in kHz and MHz, so the comparison
+        # below would catch a loader that rounded to the decimal literal.
+        assert bool(expected == literal) == (freq_unit in ("Hz", "GHz"))
+        assert abs(expected - literal) <= np.spacing(literal)
+        sky = loader_registry.loader("skyh5_multifile")(
+            filenames=paths, precision=float64_precision
+        )
+        assert _multifile_frequencies(sky)[_INEXACT_CHANNEL] == expected
+
+    @pytest.mark.parametrize("kind", ["healpix", "point"])
+    def test_mixed_unit_set_given_out_of_order(
+        self, tmp_path: Path, float64_precision: PrecisionConfig, kind: str
+    ) -> None:
+        writer = (
+            _write_unit_healpix_skyh5 if kind == "healpix" else _write_unit_point_skyh5
+        )
+        mhz_path = tmp_path / "high_mhz.skyh5"
+        hz_path = tmp_path / "low_hz.skyh5"
+        writer(mhz_path, _CHANNELS_BY_UNIT["MHz"][_INEXACT_CHANNEL], "MHz")
+        writer(hz_path, _CHANNELS_BY_UNIT["Hz"][0], "Hz")
+        # The higher-frequency MHz file is listed first.
+        sky = loader_registry.loader("skyh5_multifile")(
+            filenames=[str(mhz_path), str(hz_path)], precision=float64_precision
+        )
+        expected = np.array(
+            [
+                _pyradiosky_file_frequency(str(hz_path), float64_precision),
+                _pyradiosky_file_frequency(str(mhz_path), float64_precision),
+            ]
+        )
+        np.testing.assert_array_equal(_multifile_frequencies(sky), expected)
+        assert expected[1] != _CHANNELS_HZ[_INEXACT_CHANNEL]
+        if kind == "healpix":
+            assert sky.healpix is not None
+            for index, path in enumerate((hz_path, mhz_path)):
+                single = loader_registry.loader("pyradiosky_file")(
+                    filename=str(path), precision=float64_precision
+                )
+                assert single.healpix is not None
+                # Same one-ulp Rayleigh-Jeans route difference as above.
+                np.testing.assert_allclose(
+                    np.asarray(sky.healpix.maps)[index : index + 1],
+                    np.asarray(single.healpix.maps),
+                    rtol=1e-15,
+                    atol=0.0,
+                )
+        else:
+            assert sky.point is not None and sky.point.spectrum is not None
+            for index, path in enumerate((hz_path, mhz_path)):
+                single = loader_registry.loader("pyradiosky_file")(
+                    filename=str(path), precision=float64_precision
+                )
+                assert single.point is not None
+                np.testing.assert_array_equal(
+                    np.asarray(sky.point.spectrum.flux)[index],
+                    np.asarray(single.point.flux),
+                )
 
     def test_cross_check_accepts_hz_grid_for_mhz_file(
         self, tmp_path: Path, float64_precision: PrecisionConfig
