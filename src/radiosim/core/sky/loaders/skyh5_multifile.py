@@ -141,7 +141,14 @@ def _read_header(filename: str) -> dict[str, Any]:
         if info["component_type"] == "healpix":
             info["nside"] = int(header["nside"][()])
             info["hpx_order"] = _decode_bytes(header["hpx_order"][()]).lower()
-            info["hpx_inds"] = np.asarray(header["hpx_inds"][()], dtype=np.int64)
+            raw_inds = np.asarray(header["hpx_inds"][()])
+            if raw_inds.dtype.kind not in "iu":
+                raise ValueError(
+                    f"load_skyh5_multifile: {filename!r} Header/hpx_inds has "
+                    f"dtype {raw_inds.dtype}; HEALPix pixel indices must be "
+                    "integers."
+                )
+            info["hpx_inds"] = raw_inds.astype(np.int64, copy=False)
             if "hpx_frame" in header:
                 frame = _decode_bytes(header["hpx_frame/frame"][()])
                 info["coordinate_frame"] = str(frame).lower()
@@ -344,6 +351,11 @@ def load_skyh5_multifile(
         duplicate frequencies, etc.), or if a file's ``Header/freq_array``
         has no ``unit`` attribute or a unit not convertible to Hz. The
         channel frequency is read in its stored unit and converted to Hz.
+        Also raised when a HEALPix file's ``Header/hpx_inds`` is not a 1-D,
+        non-empty integer array of distinct pixels in ``[0, npix)`` (so a
+        full-length array must be a permutation), or when its length differs
+        from the ``Data/stokes`` component count. Every stored row is placed
+        at the pixel its ``hpx_inds`` entry names, whatever their order.
     FileNotFoundError
         If any explicit filename does not exist.
     """
@@ -390,6 +402,51 @@ def load_skyh5_multifile(
     )
 
 
+def _validate_hpx_inds(
+    hpx_inds: np.ndarray,
+    *,
+    nside: int,
+    hpx_order: str,
+    filename: str,
+) -> None:
+    """Reject a stored ``hpx_inds`` that cannot place every row on one pixel.
+
+    Every stored Stokes row is placed at the pixel its ``hpx_inds`` entry
+    names, so the array must be 1-D, non-empty, inside ``[0, npix)`` in the
+    file's own ``hpx_order`` and free of duplicates. A full-length array that
+    passes these checks is therefore a permutation of ``arange(npix)``. An
+    array that fails is rejected rather than loaded: a duplicate or
+    out-of-range entry would silently drop, overwrite or wrap a pixel.
+    """
+    npix = hp.nside2npix(nside)
+    where = f"load_skyh5_multifile: {filename!r} Header/hpx_inds"
+    if hpx_inds.ndim != 1:
+        raise ValueError(f"{where} must be 1-D; got shape {hpx_inds.shape}.")
+    if hpx_inds.size == 0:
+        raise ValueError(f"{where} is empty; the file stores no HEALPix pixels.")
+    lo, hi = int(hpx_inds.min()), int(hpx_inds.max())
+    if lo < 0 or hi >= npix:
+        raise ValueError(
+            f"{where} must lie within [0, {npix}) for nside={nside} "
+            f"({hpx_order}); got range [{lo}, {hi}]."
+        )
+    unique = np.unique(hpx_inds)
+    if unique.size != hpx_inds.size:
+        values, counts = np.unique(hpx_inds, return_counts=True)
+        repeated = values[counts > 1]
+        shown = ", ".join(str(int(v)) for v in repeated[:5])
+        more = "" if repeated.size <= 5 else f" and {repeated.size - 5} more"
+        kind = (
+            "is full-length but not a permutation of the pixel grid"
+            if hpx_inds.size >= npix
+            else "has duplicate pixels"
+        )
+        raise ValueError(
+            f"{where} {kind}: {hpx_inds.size} entries name {unique.size} "
+            f"distinct pixels of {npix} (repeated: {shown}{more})."
+        )
+
+
 def _load_healpix_branch(
     *,
     sorted_paths: list[str],
@@ -408,6 +465,9 @@ def _load_healpix_branch(
     hpx_order = ref["hpx_order"]
     coordinate_frame = ref["coordinate_frame"]
     hpx_inds_ref = np.asarray(ref["hpx_inds"], dtype=np.int64)
+    _validate_hpx_inds(
+        hpx_inds_ref, nside=nside, hpx_order=hpx_order, filename=ref["filename"]
+    )
 
     for h in sorted_headers[1:]:
         if int(h["nside"]) != nside:
@@ -436,7 +496,15 @@ def _load_healpix_branch(
 
     # Reject an undeclared or unsupported Stokes unit in any file before
     # reading data; the per-file conversion below re-parses the same string.
+    # Each file must also store exactly one Stokes row per hpx_inds entry,
+    # because row j is placed at pixel hpx_inds[j].
     for h in sorted_headers:
+        if h["stokes_shape"][-1] != hpx_inds_ref.size:
+            raise ValueError(
+                f"load_skyh5_multifile: {h['filename']!r} Data/stokes holds "
+                f"{h['stokes_shape'][-1]} components but Header/hpx_inds has "
+                f"{hpx_inds_ref.size} entries; they must match one to one."
+            )
         parse_brightness_unit(
             h["stokes_unit"],
             allowed=HEALPIX_STOKES_UNIT_KINDS,
@@ -455,31 +523,33 @@ def _load_healpix_branch(
         )
         brightness_conversion = "rayleigh-jeans"
 
-    # Ring-ordered pixel indices. For sparse maps, ``pix`` is 1-D of length
-    # n_stored; stored Stokes rows are written in file order, with pix[j]
-    # giving the ring-ordered pixel index of row j.
-    pix: np.ndarray | None
-    if is_sparse:
-        pix = hp.nest2ring(nside, hpx_inds_ref) if is_nested else hpx_inds_ref.copy()
-    else:
-        pix = None
-        if region is not None:
-            pix = (
-                hp.nest2ring(nside, hpx_inds_ref) if is_nested else hpx_inds_ref.copy()
-            )
+    # Stored Stokes rows are in file order: row j belongs at pixel
+    # ``hpx_inds_ref[j]`` (in the file's ``hpx_order``). ``ring_pix[j]`` is the
+    # same pixel in RING order, the ordering this loader always emits.
+    ring_pix = hp.nest2ring(nside, hpx_inds_ref) if is_nested else hpx_inds_ref.copy()
+    is_arange = not is_sparse and np.array_equal(
+        hpx_inds_ref, np.arange(npix, dtype=np.int64)
+    )
 
-    builder_hpx_inds = (
-        pix if pix is not None and (is_sparse or region is not None) else None
+    # Three ways to place the rows, all honouring ``hpx_inds``:
+    # * sparse, or any region: the cube builder is handed ``ring_pix`` and
+    #   selects and records the pixels itself (rows stay in file order);
+    # * full sky in arange order, no region: the row already is the dense map
+    #   (RING passes through, NEST is reordered to RING), unchanged fast path;
+    # * full sky permuted, no region: each row is scattered by ``ring_pix``
+    #   into a dense RING map, so the builder receives an ordered dense map.
+    builder_hpx_inds: np.ndarray | None = (
+        ring_pix if is_sparse or region is not None else None
+    )
+    scatter_pix: np.ndarray | None = (
+        ring_pix if builder_hpx_inds is None and not is_arange else None
     )
 
     def _ring_ordered_row(row: np.ndarray) -> np.ndarray:
-        # skyh5 never reaches the dense-scatter branch: sparse maps always set
-        # ``builder_hpx_inds`` (the cube builder owns the scatter), so ``pix`` is
-        # left ``None`` here and reordering is the only non-builder path.
         return ordered_row(
             row,
             builder_handles_scatter=builder_hpx_inds is not None,
-            pix=None,
+            pix=scatter_pix,
             npix=npix,
             is_nested=is_nested,
         )

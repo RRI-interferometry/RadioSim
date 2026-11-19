@@ -175,6 +175,25 @@ Fixed
   be converted to hertz now raises ``ValueError``. The loader no longer
   assumes hertz.
 
+- ``skyh5_multifile`` now places every stored HEALPix row at the pixel its
+  ``Header/hpx_inds`` entry names. Before, a full-sky file loaded without a
+  ``region`` ignored ``hpx_inds`` and assumed the rows were in
+  ``arange(npix)`` order (a NESTED file was then reordered to RING on that
+  same assumption), so a file whose ``hpx_inds`` is a permutation of all
+  pixels loaded with every pixel in the wrong place and no warning. Sparse
+  files and loads with a ``region`` were already correct. Such a file now
+  loads as an ordered dense RING map identical to ``pyradiosky_file`` on the
+  same file; files already in ``arange`` order load bit-identically to
+  before. Reload any full-sky ``skyh5_multifile`` set whose ``hpx_inds`` is
+  not in ascending order and rerun its simulations.
+
+  **Breaking:** ``hpx_inds`` is now validated for every file before data are
+  read. A non-integer, non-1-D or empty array, an entry outside
+  ``[0, 12 * nside**2)``, or a repeated entry raises ``ValueError``; a
+  full-length array must therefore be a permutation of the pixel grid. A
+  ``Data/stokes`` component count that differs from the ``hpx_inds`` length
+  also raises. Before, a full-sky load accepted all of these silently.
+
 - ``regrid_healpix_model`` now preserves physical Stokes-I intensity when
   changing the NSIDE of a ``planck``-labelled map. It regrids each channel in
   intensity space and converts back to the same brightness convention,

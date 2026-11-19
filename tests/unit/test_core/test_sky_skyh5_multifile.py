@@ -716,3 +716,345 @@ class TestHeaderFrequencyUnit:
             loader_registry.loader("skyh5_multifile")(
                 filenames=paths, precision=float64_precision
             )
+
+
+# --------------------------------------------------------------------------- #
+# Stored pixel indices (audit major 26, sky-interchange-F07)
+# --------------------------------------------------------------------------- #
+
+_INDEX_NSIDE = 4
+_INDEX_NPIX = hp.nside2npix(_INDEX_NSIDE)
+_INDEX_CHANNELS_HZ = (100e6, 120e6)
+_INDEX_REGION = ConeRegion(ra_deg=40.0, dec_deg=20.0, radius_deg=50.0)
+
+
+def _index_permutation(name: str) -> np.ndarray:
+    if name == "identity":
+        return np.arange(_INDEX_NPIX)
+    if name == "reversed":
+        return np.arange(_INDEX_NPIX)[::-1].copy()
+    return np.random.default_rng(20261119).permutation(_INDEX_NPIX)
+
+
+def _ring_index_of(hpx_inds: np.ndarray, hpx_order: str) -> np.ndarray:
+    """RING index of each stored row, from the file's native ``hpx_inds``."""
+    if hpx_order == "nested":
+        return hp.nest2ring(_INDEX_NSIDE, hpx_inds)
+    return np.asarray(hpx_inds)
+
+
+def _pixel_tagged_stokes(
+    ring_index: np.ndarray, channel: int, *, include_pol: bool
+) -> np.ndarray:
+    """Stokes rows whose values name their own RING pixel (and the channel).
+
+    Every pixel carries a distinct value in every component, so any row that
+    lands on the wrong pixel changes the loaded map.
+    """
+    pixel = np.asarray(ring_index, dtype=np.float64)
+    offset = 1.0e4 * channel
+    stokes = np.zeros((4, 1, pixel.size))
+    stokes[0, 0] = 1000.0 + pixel + offset
+    if include_pol:
+        stokes[1, 0] = -(pixel + 1.0) - offset
+        stokes[2, 0] = 0.5 * pixel + 3.0 + offset
+        stokes[3, 0] = 0.25 * pixel - 7.0 - offset
+    return stokes
+
+
+def _write_pixel_tagged_set(
+    directory: Path,
+    *,
+    hpx_order: str,
+    hpx_inds: np.ndarray,
+    include_pol: bool,
+    channels_hz: Iterable[float] = _INDEX_CHANNELS_HZ,
+) -> list[tuple[str, np.ndarray]]:
+    """Write one K-valued file per channel; return ``(path, stokes)`` pairs."""
+    directory.mkdir(parents=True, exist_ok=True)
+    ring_index = _ring_index_of(hpx_inds, hpx_order)
+    written = []
+    for channel, freq_hz in enumerate(channels_hz):
+        # pyradiosky always stores four Stokes rows; an unpolarized file has
+        # zero Q/U/V.
+        stokes = _pixel_tagged_stokes(ring_index, channel, include_pol=include_pol)
+        path = directory / f"chan{channel}.skyh5"
+        PyRadioSkyModel(
+            component_type="healpix",
+            nside=_INDEX_NSIDE,
+            hpx_order=hpx_order,
+            hpx_inds=hpx_inds,
+            spectral_type="full",
+            freq_array=np.array([freq_hz]) * u.Hz,
+            stokes=stokes * u.K,
+            frame="icrs",
+        ).write_skyh5(str(path), clobber=True)
+        written.append((str(path), stokes))
+    return written
+
+
+def _numpy_scattered_ring_maps(
+    stokes: np.ndarray, hpx_inds: np.ndarray, hpx_order: str
+) -> list[np.ndarray]:
+    """Independent reference: scatter each stored row by its own ``hpx_inds``."""
+    ring_index = _ring_index_of(hpx_inds, hpx_order)
+    maps = []
+    for component in range(stokes.shape[0]):
+        dense = np.full(_INDEX_NPIX, np.nan)
+        dense[ring_index] = stokes[component, 0]
+        maps.append(dense)
+    return maps
+
+
+def _loaded_ring_maps(healpix: object, channel: int) -> list[np.ndarray]:
+    """Dense RING view of one channel of a loaded map (NaN where not stored)."""
+    stored = [
+        getattr(healpix, name)
+        for name in ("maps", "q_maps", "u_maps", "v_maps")
+        if getattr(healpix, name) is not None
+    ]
+    hpx_inds = healpix.hpx_inds
+    ordering = healpix.ordering
+    dense_maps = []
+    for cube in stored:
+        row = np.asarray(cube)[channel]
+        if hpx_inds is None:
+            if ordering == "nest":
+                row = row[hp.ring2nest(_INDEX_NSIDE, np.arange(_INDEX_NPIX))]
+            dense_maps.append(row.astype(np.float64))
+            continue
+        index = np.asarray(hpx_inds)
+        if ordering == "nest":
+            index = hp.nest2ring(_INDEX_NSIDE, index)
+        dense = np.full(_INDEX_NPIX, np.nan)
+        dense[index] = row
+        dense_maps.append(dense)
+    return dense_maps
+
+
+def _region_ring_mask() -> np.ndarray:
+    return np.asarray(
+        _INDEX_REGION.healpix_mask(_INDEX_NSIDE, coordinate_frame="icrs", nest=False),
+        dtype=bool,
+    )
+
+
+@pytest.mark.parametrize("use_region", [False, True], ids=["full-sky", "region"])
+@pytest.mark.parametrize("permutation", ["identity", "reversed", "random"])
+@pytest.mark.parametrize("include_pol", [False, True], ids=["I", "IQUV"])
+@pytest.mark.parametrize("hpx_order", ["ring", "nested"])
+class TestStoredPixelIndices:
+    """Every stored row lands on the pixel its ``hpx_inds`` entry names."""
+
+    def test_matches_numpy_scatter_of_file_rows(
+        self,
+        tmp_path: Path,
+        float64_precision: PrecisionConfig,
+        hpx_order: str,
+        include_pol: bool,
+        permutation: str,
+        use_region: bool,
+    ) -> None:
+        hpx_inds = _index_permutation(permutation)
+        written = _write_pixel_tagged_set(
+            tmp_path, hpx_order=hpx_order, hpx_inds=hpx_inds, include_pol=include_pol
+        )
+        sky = loader_registry.loader("skyh5_multifile")(
+            filenames=[path for path, _ in written][::-1],
+            precision=float64_precision,
+            region=_INDEX_REGION if use_region else None,
+        )
+        healpix = sky.healpix
+        assert healpix is not None
+        assert healpix.ordering == "ring"
+        if not use_region:
+            # A full-sky file is handed to the container as an ordered dense
+            # map, never as a full-length permuted index array.
+            assert healpix.hpx_inds is None
+        outside = ~_region_ring_mask() if use_region else np.zeros(_INDEX_NPIX, bool)
+        for channel, (_, stokes) in enumerate(written):
+            expected = _numpy_scattered_ring_maps(stokes, hpx_inds, hpx_order)
+            loaded = _loaded_ring_maps(healpix, channel)
+            assert len(loaded) == len(expected)
+            for got, want in zip(loaded, expected, strict=True):
+                want = want.copy()
+                want[outside] = np.nan
+                np.testing.assert_array_equal(got, want)
+
+    def test_matches_pyradiosky_file_loader(
+        self,
+        tmp_path: Path,
+        float64_precision: PrecisionConfig,
+        hpx_order: str,
+        include_pol: bool,
+        permutation: str,
+        use_region: bool,
+    ) -> None:
+        hpx_inds = _index_permutation(permutation)
+        written = _write_pixel_tagged_set(
+            tmp_path, hpx_order=hpx_order, hpx_inds=hpx_inds, include_pol=include_pol
+        )
+        region = _INDEX_REGION if use_region else None
+        multi = loader_registry.loader("skyh5_multifile")(
+            filenames=[path for path, _ in written],
+            precision=float64_precision,
+            region=region,
+        )
+        assert multi.healpix is not None
+        for channel, (path, _) in enumerate(written):
+            single = loader_registry.loader("pyradiosky_file")(
+                filename=path, precision=float64_precision, region=region
+            )
+            assert single.healpix is not None
+            for got, want in zip(
+                _loaded_ring_maps(multi.healpix, channel),
+                _loaded_ring_maps(single.healpix, 0),
+                strict=True,
+            ):
+                np.testing.assert_array_equal(got, want)
+
+
+def _write_patched_index_file(
+    path: Path,
+    stored_inds: np.ndarray,
+    *,
+    hpx_order: str = "ring",
+    freq_hz: float = 100e6,
+) -> str:
+    """Write a valid file, then overwrite ``Header/hpx_inds`` with h5py.
+
+    pyradiosky refuses to build some of these index arrays, so the invalid
+    value is written directly into the file a third-party writer could emit.
+    """
+    import h5py
+
+    n_stored = len(stored_inds)
+    stokes = np.zeros((4, 1, n_stored))
+    stokes[0, 0] = 1000.0 + np.arange(n_stored)
+    PyRadioSkyModel(
+        component_type="healpix",
+        nside=_INDEX_NSIDE,
+        hpx_order=hpx_order,
+        hpx_inds=np.arange(n_stored),
+        spectral_type="full",
+        freq_array=np.array([freq_hz]) * u.Hz,
+        stokes=stokes * u.K,
+        frame="icrs",
+    ).write_skyh5(str(path), clobber=True)
+    with h5py.File(path, "r+") as handle:
+        del handle["Header/hpx_inds"]
+        handle["Header/hpx_inds"] = stored_inds
+    return str(path)
+
+
+def _full_with_duplicate() -> np.ndarray:
+    inds = np.arange(_INDEX_NPIX)
+    inds[5] = 6
+    return inds
+
+
+class TestInvalidPixelIndices:
+    """Index arrays that cannot place every row on one pixel are rejected."""
+
+    @pytest.mark.parametrize("hpx_order", ["ring", "nested"])
+    @pytest.mark.parametrize("use_region", [False, True], ids=["full-sky", "region"])
+    @pytest.mark.parametrize(
+        ("stored_inds", "match"),
+        [
+            pytest.param(
+                _full_with_duplicate(),
+                "full-length but not a permutation",
+                id="full-length-duplicate",
+            ),
+            pytest.param(
+                np.r_[np.arange(_INDEX_NPIX - 1), _INDEX_NPIX],
+                r"must lie within \[0, 192\)",
+                id="full-length-too-large",
+            ),
+            pytest.param(
+                np.r_[-1, np.arange(1, _INDEX_NPIX)],
+                r"must lie within \[0, 192\)",
+                id="full-length-negative",
+            ),
+            pytest.param(
+                np.r_[np.arange(_INDEX_NPIX), 0],
+                "full-length but not a permutation",
+                id="longer-than-grid",
+            ),
+            pytest.param(
+                np.array([3, 9, 9, 40]),
+                "has duplicate pixels",
+                id="sparse-duplicate",
+            ),
+            pytest.param(
+                np.array([3, 9, 400]),
+                r"must lie within \[0, 192\)",
+                id="sparse-out-of-range",
+            ),
+        ],
+    )
+    def test_rejected(
+        self,
+        tmp_path: Path,
+        float64_precision: PrecisionConfig,
+        stored_inds: np.ndarray,
+        match: str,
+        use_region: bool,
+        hpx_order: str,
+    ) -> None:
+        path = _write_patched_index_file(
+            tmp_path / "bad.skyh5", stored_inds, hpx_order=hpx_order
+        )
+        with pytest.raises(ValueError, match=match):
+            loader_registry.loader("skyh5_multifile")(
+                filenames=[path],
+                precision=float64_precision,
+                region=_INDEX_REGION if use_region else None,
+            )
+
+    def test_non_integer_indices_rejected(
+        self, tmp_path: Path, float64_precision: PrecisionConfig
+    ) -> None:
+        path = _write_patched_index_file(
+            tmp_path / "bad.skyh5", np.arange(_INDEX_NPIX, dtype=np.float64)
+        )
+        with pytest.raises(ValueError, match="must be integers"):
+            loader_registry.loader("skyh5_multifile")(
+                filenames=[path], precision=float64_precision
+            )
+
+    def test_row_count_must_match_index_count(
+        self, tmp_path: Path, float64_precision: PrecisionConfig
+    ) -> None:
+        path = _write_patched_index_file(tmp_path / "bad.skyh5", np.arange(10))
+        import h5py
+
+        with h5py.File(path, "r+") as handle:
+            del handle["Header/hpx_inds"]
+            handle["Header/hpx_inds"] = np.arange(9)
+        with pytest.raises(ValueError, match="must match one to one"):
+            loader_registry.loader("skyh5_multifile")(
+                filenames=[path], precision=float64_precision
+            )
+
+    def test_differing_permutations_across_files_rejected(
+        self, tmp_path: Path, float64_precision: PrecisionConfig
+    ) -> None:
+        first = _write_pixel_tagged_set(
+            tmp_path / "a",
+            hpx_order="ring",
+            hpx_inds=_index_permutation("reversed"),
+            include_pol=False,
+            channels_hz=(100e6,),
+        )
+        second = _write_pixel_tagged_set(
+            tmp_path / "b",
+            hpx_order="ring",
+            hpx_inds=_index_permutation("random"),
+            include_pol=False,
+            channels_hz=(120e6,),
+        )
+        with pytest.raises(ValueError, match="hpx_inds differ"):
+            loader_registry.loader("skyh5_multifile")(
+                filenames=[first[0][0], second[0][0]], precision=float64_precision
+            )
