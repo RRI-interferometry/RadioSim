@@ -88,6 +88,44 @@ def _decode_bytes(value: Any) -> Any:
     return value
 
 
+def _read_header_frequency_hz(dataset: Any, *, filename: str) -> np.ndarray:
+    """Read a skyh5 header frequency dataset and express it in hertz.
+
+    pyradiosky writes ``freq_array`` as a ``Quantity`` in whatever unit the
+    writer used and records that unit in the dataset's ``unit`` attribute.
+    The stored number is meaningless without it, so this mirrors pyradiosky's
+    own reader: a missing attribute, an unparseable unit, or a unit that is
+    not convertible to hertz is rejected rather than assumed to be hertz.
+    The conversion goes through ``Quantity.to_value(u.Hz)`` exactly as
+    ``load_pyradiosky_file`` does, so both loaders give identical bytes.
+    """
+    name = dataset.name
+    if "unit" not in dataset.attrs:
+        raise ValueError(
+            f"load_skyh5_multifile: {filename!r} {name} has no 'unit' "
+            "attribute. skyh5 stores frequencies as a quantity in the unit "
+            "they were written in, so the number cannot be read without it "
+            "(pyradiosky rejects such a file too). Rewrite the file with a "
+            "frequency unit."
+        )
+    raw_unit = str(_decode_bytes(dataset.attrs["unit"]))
+    try:
+        unit = u.Unit(raw_unit)
+    except ValueError as exc:
+        raise ValueError(
+            f"load_skyh5_multifile: {filename!r} {name} unit {raw_unit!r} "
+            "is not a recognised astropy unit."
+        ) from exc
+    values = np.asarray(dataset[()], dtype=np.float64)
+    try:
+        return np.asarray((values * unit).to_value(u.Hz), dtype=np.float64)
+    except u.UnitConversionError as exc:
+        raise ValueError(
+            f"load_skyh5_multifile: {filename!r} {name} unit {raw_unit!r} "
+            "is not convertible to Hz."
+        ) from exc
+
+
 def _read_header(filename: str) -> dict[str, Any]:
     """Peek at a skyh5 file's Header group without a full pyradiosky read."""
     info: dict[str, Any] = {"filename": filename}
@@ -97,8 +135,9 @@ def _read_header(filename: str) -> dict[str, Any]:
         info["spectral_type"] = _decode_bytes(header["spectral_type"][()])
         info["Nfreqs"] = int(header["Nfreqs"][()])
         info["Ncomponents"] = int(header["Ncomponents"][()])
-        freq_arr = np.asarray(header["freq_array"][()], dtype=np.float64)
-        info["freq_array"] = freq_arr
+        info["freq_array"] = _read_header_frequency_hz(
+            header["freq_array"], filename=filename
+        )
         if info["component_type"] == "healpix":
             info["nside"] = int(header["nside"][()])
             info["hpx_order"] = _decode_bytes(header["hpx_order"][()]).lower()
@@ -302,7 +341,9 @@ def load_skyh5_multifile(
     ValueError
         If the cross-file invariants are violated (mixed component_type,
         mixed nside/frame/hpx_order/hpx_inds, mismatched source list,
-        duplicate frequencies, etc.).
+        duplicate frequencies, etc.), or if a file's ``Header/freq_array``
+        has no ``unit`` attribute or a unit not convertible to Hz. The
+        channel frequency is read in its stored unit and converted to Hz.
     FileNotFoundError
         If any explicit filename does not exist.
     """

@@ -468,3 +468,251 @@ class TestMixed:
                 filenames=[str(tmp_path / "a.skyh5"), str(tmp_path / "b.skyh5")],
                 precision=precision,
             )
+
+
+# --------------------------------------------------------------------------- #
+# Header/freq_array unit handling
+# --------------------------------------------------------------------------- #
+
+# The same two channels (150 and 160 MHz) written as the literal numbers a
+# user would type in each unit.  pyradiosky stores ``freq_array`` in the unit
+# it was given and records that unit in the dataset's ``unit`` attribute.
+_CHANNELS_BY_UNIT: dict[str, tuple[float, float]] = {
+    "Hz": (150e6, 160e6),
+    "kHz": (150e3, 160e3),
+    "MHz": (150.0, 160.0),
+    "GHz": (0.15, 0.16),
+}
+_CHANNELS_HZ = np.array([150e6, 160e6])
+_SURFACE_BRIGHTNESS_JY_SR = 1.0e3
+
+
+def _write_unit_healpix_skyh5(path: Path, freq_value: float, freq_unit: str) -> None:
+    """Single-channel polarized HEALPix file with ``freq_array`` in ``freq_unit``."""
+    npix = hp.nside2npix(2)
+    stokes = np.ones((4, 1, npix)) * _SURFACE_BRIGHTNESS_JY_SR
+    stokes[1:] *= np.array([0.1, 0.2, 0.05])[:, None, None]
+    PyRadioSkyModel(
+        component_type="healpix",
+        nside=2,
+        hpx_order="ring",
+        hpx_inds=np.arange(npix),
+        spectral_type="full",
+        freq_array=np.array([freq_value]) * u.Unit(freq_unit),
+        stokes=stokes * (u.Jy / u.sr),
+        frame="icrs",
+    ).write_skyh5(str(path), clobber=True)
+
+
+def _write_unit_point_skyh5(path: Path, freq_value: float, freq_unit: str) -> None:
+    """Single-channel polarized point file with ``freq_array`` in ``freq_unit``."""
+    flux = np.array([1.0, 2.0, 3.0])
+    stokes = np.zeros((4, 1, 3))
+    stokes[0, 0] = flux
+    stokes[1, 0] = 0.1 * flux
+    stokes[2, 0] = 0.2 * flux
+    stokes[3, 0] = 0.05 * flux
+    PyRadioSkyModel(
+        name=np.array(["src0", "src1", "src2"]),
+        skycoord=SkyCoord(
+            ra=Longitude([10.0, 120.0, 250.0], unit="deg"),
+            dec=Latitude([-20.0, 0.0, 30.0], unit="deg"),
+            frame="icrs",
+        ),
+        stokes=stokes * u.Jy,
+        spectral_type="full",
+        freq_array=np.array([freq_value]) * u.Unit(freq_unit),
+    ).write_skyh5(str(path), clobber=True)
+
+
+def _write_unit_set(directory: Path, freq_unit: str, *, kind: str) -> list[str]:
+    writer = _write_unit_healpix_skyh5 if kind == "healpix" else _write_unit_point_skyh5
+    directory.mkdir(parents=True, exist_ok=True)
+    paths = []
+    for index, value in enumerate(_CHANNELS_BY_UNIT[freq_unit]):
+        path = directory / f"chan{index}.skyh5"
+        writer(path, value, freq_unit)
+        paths.append(str(path))
+    return paths
+
+
+def _rayleigh_jeans_kelvin(intensity_jy_sr: float, freq_hz: float) -> float:
+    """Closed-form Rayleigh-Jeans temperature T = I c^2 / (2 k nu^2)."""
+    from astropy.constants import c, k_B
+
+    intensity_si = intensity_jy_sr * 1.0e-26
+    return float(intensity_si * c.value**2 / (2.0 * k_B.value * freq_hz**2))
+
+
+@pytest.fixture
+def float64_precision() -> PrecisionConfig:
+    return PrecisionConfig.precise()
+
+
+class TestHeaderFrequencyUnit:
+    """``Header/freq_array`` is read in its stored unit, not assumed to be Hz."""
+
+    @pytest.mark.parametrize("freq_unit", list(_CHANNELS_BY_UNIT))
+    def test_healpix_frequencies_and_maps_independent_of_stored_unit(
+        self, tmp_path: Path, float64_precision: PrecisionConfig, freq_unit: str
+    ) -> None:
+        loader = loader_registry.loader("skyh5_multifile")
+        reference = loader(
+            filenames=_write_unit_set(tmp_path / "Hz", "Hz", kind="healpix"),
+            precision=float64_precision,
+        )
+        sky = loader(
+            filenames=_write_unit_set(tmp_path / freq_unit, freq_unit, kind="healpix"),
+            precision=float64_precision,
+        )
+        assert sky.healpix is not None
+        assert reference.healpix is not None
+        frequencies = np.asarray(sky.healpix.frequencies)
+        np.testing.assert_allclose(frequencies, _CHANNELS_HZ, rtol=4e-16, atol=0.0)
+        np.testing.assert_allclose(
+            frequencies, np.asarray(reference.healpix.frequencies), rtol=4e-16, atol=0.0
+        )
+        for component in ("maps", "q_maps", "u_maps", "v_maps"):
+            np.testing.assert_allclose(
+                np.asarray(getattr(sky.healpix, component)),
+                np.asarray(getattr(reference.healpix, component)),
+                rtol=1e-15,
+                atol=0.0,
+            )
+
+    @pytest.mark.parametrize("freq_unit", list(_CHANNELS_BY_UNIT))
+    def test_healpix_matches_pyradiosky_file_loader(
+        self, tmp_path: Path, float64_precision: PrecisionConfig, freq_unit: str
+    ) -> None:
+        paths = _write_unit_set(tmp_path, freq_unit, kind="healpix")
+        multi = loader_registry.loader("skyh5_multifile")(
+            filenames=paths, precision=float64_precision
+        )
+        assert multi.healpix is not None
+        for index, path in enumerate(paths):
+            single = loader_registry.loader("pyradiosky_file")(
+                filename=path, precision=float64_precision
+            )
+            assert single.healpix is not None
+            np.testing.assert_array_equal(
+                np.asarray(multi.healpix.frequencies)[index : index + 1],
+                np.asarray(single.healpix.frequencies),
+            )
+            # The two loaders run the Rayleigh-Jeans conversion through
+            # different arithmetic (RadioSim's closed form versus pyradiosky's
+            # ``jansky_to_kelvin``), which differ by about one float64 ulp.
+            np.testing.assert_allclose(
+                np.asarray(multi.healpix.maps)[index : index + 1],
+                np.asarray(single.healpix.maps),
+                rtol=1e-15,
+                atol=0.0,
+            )
+
+    @pytest.mark.parametrize("freq_unit", list(_CHANNELS_BY_UNIT))
+    def test_healpix_brightness_matches_rayleigh_jeans_closed_form(
+        self, tmp_path: Path, float64_precision: PrecisionConfig, freq_unit: str
+    ) -> None:
+        sky = loader_registry.loader("skyh5_multifile")(
+            filenames=_write_unit_set(tmp_path, freq_unit, kind="healpix"),
+            precision=float64_precision,
+        )
+        assert sky.healpix is not None
+        maps = np.asarray(sky.healpix.maps)
+        for index, freq_hz in enumerate(_CHANNELS_HZ):
+            expected = _rayleigh_jeans_kelvin(_SURFACE_BRIGHTNESS_JY_SR, freq_hz)
+            np.testing.assert_allclose(maps[index], expected, rtol=1e-12, atol=0.0)
+        # 1e3 Jy/sr at 150 MHz is about 1.4466 K; an Hz misread gives ~1.4e12 K.
+        assert maps[0, 0] == pytest.approx(1.44659, rel=1e-5)
+
+    @pytest.mark.parametrize("freq_unit", list(_CHANNELS_BY_UNIT))
+    def test_point_frequencies_independent_of_stored_unit(
+        self, tmp_path: Path, float64_precision: PrecisionConfig, freq_unit: str
+    ) -> None:
+        loader = loader_registry.loader("skyh5_multifile")
+        reference = loader(
+            filenames=_write_unit_set(tmp_path / "Hz", "Hz", kind="point"),
+            precision=float64_precision,
+        )
+        sky = loader(
+            filenames=_write_unit_set(tmp_path / freq_unit, freq_unit, kind="point"),
+            reference_frequency_hz=160e6,
+            precision=float64_precision,
+        )
+        assert sky.point is not None and sky.point.spectrum is not None
+        assert reference.point is not None and reference.point.spectrum is not None
+        frequencies = np.asarray(sky.point.spectrum.frequencies)
+        np.testing.assert_allclose(frequencies, _CHANNELS_HZ, rtol=4e-16, atol=0.0)
+        # The reference-channel selection runs on the converted grid.
+        assert sky.point.ref_freq[0] == pytest.approx(160e6, rel=4e-16)
+        assert sky.reference_frequency == pytest.approx(160e6, rel=4e-16)
+        np.testing.assert_array_equal(
+            np.asarray(sky.point.spectrum.flux),
+            np.asarray(reference.point.spectrum.flux),
+        )
+
+    @pytest.mark.parametrize("freq_unit", list(_CHANNELS_BY_UNIT))
+    def test_point_matches_pyradiosky_file_loader(
+        self, tmp_path: Path, float64_precision: PrecisionConfig, freq_unit: str
+    ) -> None:
+        paths = _write_unit_set(tmp_path, freq_unit, kind="point")
+        multi = loader_registry.loader("skyh5_multifile")(
+            filenames=paths, precision=float64_precision
+        )
+        single = loader_registry.loader("pyradiosky_file")(
+            filename=paths[0], precision=float64_precision
+        )
+        assert multi.point is not None and multi.point.spectrum is not None
+        assert single.point is not None
+        np.testing.assert_array_equal(
+            np.asarray(multi.point.spectrum.frequencies)[0],
+            np.asarray(single.point.ref_freq)[0],
+        )
+        np.testing.assert_array_equal(
+            np.asarray(multi.point.ref_freq), np.asarray(single.point.ref_freq)
+        )
+        np.testing.assert_array_equal(
+            np.asarray(multi.point.flux), np.asarray(single.point.flux)
+        )
+
+    def test_cross_check_accepts_hz_grid_for_mhz_file(
+        self, tmp_path: Path, float64_precision: PrecisionConfig
+    ) -> None:
+        sky = loader_registry.loader("skyh5_multifile")(
+            filenames=_write_unit_set(tmp_path, "MHz", kind="healpix"),
+            frequencies=_CHANNELS_HZ,
+            precision=float64_precision,
+        )
+        assert sky.healpix is not None
+
+    @pytest.mark.parametrize(
+        ("unit_attr", "match"),
+        [
+            (None, "has no 'unit' attribute"),
+            ("m", "not convertible to Hz"),
+            ("Jy", "not convertible to Hz"),
+            ("", "not convertible to Hz"),
+            ("not_a_unit", "not a recognised astropy unit"),
+        ],
+    )
+    @pytest.mark.parametrize("kind", ["healpix", "point"])
+    def test_missing_or_non_frequency_unit_rejected(
+        self,
+        tmp_path: Path,
+        float64_precision: PrecisionConfig,
+        unit_attr: str | None,
+        match: str,
+        kind: str,
+    ) -> None:
+        import h5py
+
+        paths = _write_unit_set(tmp_path, "MHz", kind=kind)
+        with h5py.File(paths[1], "r+") as handle:
+            dataset = handle["Header/freq_array"]
+            if unit_attr is None:
+                del dataset.attrs["unit"]
+            else:
+                dataset.attrs["unit"] = unit_attr
+        with pytest.raises(ValueError, match=match):
+            loader_registry.loader("skyh5_multifile")(
+                filenames=paths, precision=float64_precision
+            )

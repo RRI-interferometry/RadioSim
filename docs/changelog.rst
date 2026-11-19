@@ -159,6 +159,22 @@ Changed
 Fixed
 ^^^^^
 
+- ``skyh5_multifile`` now reads each file's ``Header/freq_array`` in the unit
+  stored in its ``unit`` attribute and converts it to hertz. Before, it took
+  the raw number and assumed hertz. pyradiosky writes ``freq_array`` in
+  whatever unit the writer used, so a file written in MHz loaded at
+  150 Hz instead of 150 MHz, and its ``Jy/sr`` HEALPix maps came out about
+  ``1e12`` too hot in kelvin. Point-source spectra, the reference channel and
+  the ``frequencies=`` cross-check had the same frequency error. Only files
+  written in hertz were correct. Frequencies now match ``pyradiosky_file`` on
+  the same file bit for bit. Reload any ``skyh5_multifile`` set written in a
+  non-hertz unit and rerun its simulations.
+
+  **Breaking:** following pyradiosky's own reader, a ``freq_array`` without
+  a ``unit`` attribute, with an unparseable unit, or with a unit that cannot
+  be converted to hertz now raises ``ValueError``. The loader no longer
+  assumes hertz.
+
 - ``regrid_healpix_model`` now preserves physical Stokes-I intensity when
   changing the NSIDE of a ``planck``-labelled map. It regrids each channel in
   intensity space and converts back to the same brightness convention,
