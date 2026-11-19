@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, Literal
 import astropy.units as u
 import numpy as np
 
+from ..containers._shared import validate_frequency_axis
 from ..containers.model import SkyModel
 from ..containers.point import PointSpectrum
 from ..registry import loader_registry
@@ -105,7 +106,11 @@ def load_pyradiosky_file(
     For HEALPix files, observation frequencies can be provided explicitly via
     ``frequencies``. If the file has ``spectral_type='full'`` or ``'subband'``
     and no explicit frequencies are given, the file's own frequency array is
-    used.
+    used, in ascending order. The file may store its channels in any
+    frequency order: they are sorted into ascending order, with every
+    per-channel array reordered together, before any channel is selected, so
+    each returned map is the file's map for the frequency it is labelled
+    with. A HEALPix file with two channels at the same frequency is rejected.
 
     Parameters
     ----------
@@ -135,9 +140,10 @@ def load_pyradiosky_file(
     FileNotFoundError
         If ``filename`` does not exist.
     ValueError
-        If the file has an unsupported ``component_type``, or if a
+        If the file has an unsupported ``component_type``, if a
         HEALPix file with ``spectral_type='spectral_index'`` or
-        ``'flat'`` is loaded without explicit frequencies.
+        ``'flat'`` is loaded without explicit frequencies, or if a
+        HEALPix file stores two channels at the same frequency.
     """
     if not os.path.exists(filename):
         raise FileNotFoundError(f"Sky model file not found: {filename}")
@@ -363,6 +369,72 @@ def load_pyradiosky_file(
     return sky_model
 
 
+def _frequency_sorted_healpix(psky: Any, filename: str) -> Any:
+    """Return ``psky`` with its frequency axis in strictly ascending order.
+
+    pyradiosky's ``at_frequencies`` selects ``full``-spectrum channels in the
+    file's stored order but labels them with the requested order, so a
+    non-ascending file evaluated at ascending observation frequencies would
+    have its channels silently mislabelled. Sorting the file axis first (as
+    the point branch does for its spectrum) makes the selection order and the
+    label order agree for every spectral type.
+
+    Every pyradiosky parameter declared with an ``Nfreqs`` axis (``freq_array``,
+    ``freq_edge_array``, ``stokes``, ``stokes_error``, ``beam_amp``,
+    ``frame_coherency``) is reordered together by one stable permutation. A
+    file that is already ascending, or carries no multi-channel frequency
+    axis, is returned unchanged (the same object), so it loads exactly as
+    before.
+
+    Raises
+    ------
+    ValueError
+        If the file's frequencies are not finite and positive, or if two
+        channels share the same frequency: no channel can then be chosen
+        unambiguously for that frequency.
+    """
+    freq_array = getattr(psky, "freq_array", None)
+    if freq_array is None or np.size(freq_array) < 2:
+        return psky
+    file_freqs = validate_frequency_axis(
+        np.asarray(to_value(freq_array, u.Hz), dtype=np.float64),
+        label=f"pyradiosky HEALPix file {filename!r} frequencies",
+        ascending=False,
+    )
+    order = np.argsort(file_freqs, kind="stable")
+    sorted_freqs = file_freqs[order]
+    duplicated = np.unique(sorted_freqs[1:][np.diff(sorted_freqs) == 0])
+    if duplicated.size:
+        raise ValueError(
+            f"pyradiosky HEALPix file {filename!r} stores more than one channel "
+            f"at the same frequency ({', '.join(f'{f:.9g}' for f in duplicated)} "
+            "Hz); the channel for that frequency is ambiguous. Remove the "
+            "duplicate channels from the file."
+        )
+    if np.array_equal(order, np.arange(order.size)):
+        return psky
+
+    sorted_psky = psky.copy()
+    for attr in sorted_psky:
+        param = getattr(sorted_psky, attr)
+        form = getattr(param, "form", None)
+        if not isinstance(form, tuple) or "Nfreqs" not in form:
+            continue
+        if param.value is None:
+            continue
+        axis = form.index("Nfreqs")
+        selector = (slice(None),) * axis + (order,)
+        param.value = param.value[selector]
+    sorted_psky.check()
+    logger.info(
+        "pyradiosky HEALPix file %s stores its %d channels out of frequency "
+        "order; sorted them into ascending order before evaluation.",
+        filename,
+        order.size,
+    )
+    return sorted_psky
+
+
 def _load_pyradiosky_healpix(
     psky: Any,
     filename: str,
@@ -401,9 +473,14 @@ def _load_pyradiosky_healpix(
     ValueError
         If frequencies cannot be determined.
     """
+    # --- Put the file's channels in ascending frequency order ---
+    # Done before any channel is selected or labelled, so both the explicit
+    # and the file-axis paths below see the same ordered axis.
+    psky = _frequency_sorted_healpix(psky, filename)
+
     # --- Determine observation frequencies ---
-    # The file's own frequency array remains authoritative when the caller
-    # does not provide an explicit materialization axis.
+    # The file's own (sorted) frequency array remains authoritative when the
+    # caller does not provide an explicit materialization axis.
     if frequencies is not None:
         obs_freqs = validate_observation_frequencies(
             frequencies,

@@ -194,6 +194,40 @@ Fixed
   ``Data/stokes`` component count that differs from the ``hpx_inds`` length
   also raises. Before, a full-sky load accepted all of these silently.
 
+- ``pyradiosky_file`` now returns the right map for every frequency of a
+  HEALPix file whose channels are not stored in ascending frequency order. It
+  sorts the file's channels first, reordering every per-channel array
+  (``stokes``, so I, Q, U and V together, and ``freq_array``,
+  ``freq_edge_array``, ``stokes_error``, ``beam_amp`` and
+  ``frame_coherency``) by one stable permutation, and only then selects
+  channels. Before, a ``spectral_type='full'`` file loaded with explicit
+  ``frequencies`` went through pyradiosky's ``at_frequencies``, which picks
+  the matching channels in the file's stored order but labels them in the
+  requested (ascending) order. A file stored as [150, 100, 200] MHz and asked
+  for [100, 150, 200] MHz therefore returned the 150 MHz map labelled
+  100 MHz and the 100 MHz map labelled 150 MHz, with no warning. Every
+  config-driven run passes explicit frequencies, so YAML runs of such files
+  were affected. A request whose channels happened to appear in the file in
+  ascending order, ``subband`` files (interpolated, and already correct with
+  explicit frequencies), point-source files (whose spectrum was already
+  sorted) and ascending files were not affected. Ascending files load
+  bit-identically to before, and an unsorted file now gives visibilities
+  bit-identical to the same sky stored in ascending order. Reload any
+  non-ascending ``full`` HEALPix skyh5 file and rerun its simulations.
+
+  The path without explicit ``frequencies`` used to reject a non-ascending
+  ``full`` or ``subband`` file ("must be strictly ascending"); it now uses
+  the file's channels in ascending order, so both paths agree.
+
+  **Breaking:** a HEALPix file that stores two channels at the same
+  frequency now raises ``ValueError`` naming the duplicated frequency,
+  whatever frequencies are requested. Before, the outcome depended on the
+  request: with explicit frequencies, a misleading "requested frequencies are
+  not present" error for ``full``, a scipy "Expect x to not have
+  duplicates" error for ``subband``, or, for ``full``, a silent load when the
+  request did not include the duplicated frequency; without them, the
+  "must be strictly ascending" error.
+
 - ``regrid_healpix_model`` now preserves physical Stokes-I intensity when
   changing the NSIDE of a ``planck``-labelled map. It regrids each channel in
   intensity space and converts back to the same brightness convention,
