@@ -306,6 +306,36 @@ Fixed
   a row with no ``ReferenceFrequency``, and a polarized row whose Stokes I at
   ``nu0`` is 0 (possible only with ``LogarithmicSI=false``).
 
+- Catalogue-guided ``subtract_bright_sources`` now transforms the
+  catalogue's ICRS positions into the map's ``coordinate_frame`` before
+  projecting them onto pixels. Before, RA/Dec were read as the map's
+  longitude and latitude whatever its frame, so on a Galactic map each source
+  was searched for at ``(l, b) = (RA, Dec)``, a median 95.6 deg from its true
+  position over 2000 random directions (correct only on the axis of the
+  121.5 deg ICRS-to-Galactic rotation). The source was left in the map, yet the result
+  still declared ``source_subtraction=ABOVE_THRESHOLD``, so the disjointness
+  check in ``prepare_sky_model`` accepted it and the catalogue was counted
+  twice. Measured at NSIDE 32 for a 100 Jy Gaussian (FWHM 2.5 pixels) at
+  RA 150 deg, Dec 20 deg on a 5 K Galactic map: 100.00 Jy remained, no pixel
+  changed and the status was ``ABOVE_THRESHOLD``; now 0.27 Jy remains (0.24 Jy
+  for the same sky in an ICRS map). Combining such a map (FWHM 1.5 pixels)
+  with its catalogue through ``prepare_sky_model(representation="healpix_map")``
+  put 200.00 Jy within 10 deg of the source; it now puts 100.02 Jy there. The
+  transform is astropy's ICRS-to-Galactic rotation, the one point-to-HEALPix
+  binning already uses; it agrees with a direct astropy call to 2.2e-16 rad
+  and with the Hipparcos ICRS-to-Galactic matrix to 1.2e-7 rad (astropy
+  defines Galactic from FK5 J2000, 23 mas from ICRS), far below the
+  1.2e-4 rad pixel scale of NSIDE 8192, so the selected pixel is the one
+  containing the true position. The ICRS and Galactic maps of one sky then agree to the
+  Gaussian fit's accuracy on each pixel grid (within 0.032 Jy of a 100 Jy
+  source over 20 positions at NSIDE 32), not pixel for pixel, because the two
+  grids sample the source differently. A map frame with no transform raises
+  ``ValueError`` instead of proceeding. ICRS maps, and auto-detection
+  (``catalog=None``) in any frame, give byte-identical results to before.
+  Rerun catalogue-guided subtraction on Galactic maps (from
+  ``pyradiosky_file``, ``skyh5_multifile`` or a user-built ``HealpixData``)
+  and any combination built from it.
+
 - ``regrid_healpix_model`` now preserves physical Stokes-I intensity when
   changing the NSIDE of a ``planck``-labelled map. It regrids each channel in
   intensity space and converts back to the same brightness convention,

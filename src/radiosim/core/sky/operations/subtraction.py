@@ -510,6 +510,40 @@ def _inpaint_by_alm(
     return working.astype(maps.dtype, copy=False)
 
 
+def _catalog_map_angles(
+    ra_rad: np.ndarray,
+    dec_rad: np.ndarray,
+    coordinate_frame: str,
+) -> tuple[np.ndarray, np.ndarray]:
+    """HEALPix ``(theta, phi)`` of ICRS catalogue directions in a map's frame.
+
+    A point catalogue stores ICRS right ascension and declination; a
+    HEALPix map's pixel angles are longitude and latitude in its
+    ``coordinate_frame``. ICRS maps use the catalogue angles as stored (the
+    arithmetic is unchanged from the frame-blind projection). Galactic maps
+    take each direction through astropy's ICRS-to-Galactic transform, the
+    same transform the point-to-HEALPix binning uses, which is a fixed
+    rotation evaluated to float64 rounding. Any other frame raises instead of
+    reading RA/Dec as that frame's longitude and latitude.
+    """
+    if coordinate_frame == "icrs":
+        return np.pi / 2.0 - dec_rad, ra_rad
+    if coordinate_frame == "galactic":
+        from astropy.coordinates import SkyCoord
+
+        galactic = SkyCoord(ra=ra_rad, dec=dec_rad, unit="rad", frame="icrs").galactic
+        lon_rad = np.asarray(galactic.l.rad, dtype=np.float64)
+        lat_rad = np.asarray(galactic.b.rad, dtype=np.float64)
+        return np.pi / 2.0 - lat_rad, lon_rad
+    raise ValueError(
+        "subtract_bright_sources: catalogue-guided subtraction has no "
+        f"transform from the catalogue's ICRS positions to a HEALPix map in "
+        f"coordinate_frame={coordinate_frame!r}; only 'icrs' and 'galactic' "
+        "maps are supported. The catalogue sources would otherwise be searched "
+        "for at the wrong positions."
+    )
+
+
 def _select_subtraction_candidates(
     sky: SkyModel,
     *,
@@ -526,7 +560,9 @@ def _select_subtraction_candidates(
 
     * ``catalog`` supplied: scale each catalog source's flux to
       ``frequency_hz`` via its declared spectral index, keep those above
-      ``flux_limit_jy``, and project to pixel indices.
+      ``flux_limit_jy``, transform their ICRS positions into the map's
+      ``coordinate_frame`` (:func:`_catalog_map_angles`), and project to
+      pixel indices.
     * ``catalog is None``: convert the reference-frequency Stokes I map to
       Jy/pixel and call :func:`_detect_local_maxima_above` with a permissive
       peak threshold of ``detection_peak_fraction × flux_limit_jy``.
@@ -569,8 +605,11 @@ def _select_subtraction_candidates(
         if not np.any(keep):
             candidate_pix = np.asarray([], dtype=np.int64)
         else:
-            theta = np.pi / 2.0 - catalog.point.dec_rad[keep].astype(np.float64)
-            phi = catalog.point.ra_rad[keep].astype(np.float64)
+            theta, phi = _catalog_map_angles(
+                catalog.point.ra_rad[keep].astype(np.float64),
+                catalog.point.dec_rad[keep].astype(np.float64),
+                sky.healpix.coordinate_frame,
+            )
             candidate_pix = np.unique(hp.ang2pix(nside, theta, phi, nest=nest))
     else:
         detection_threshold_jy = max(
@@ -888,7 +927,9 @@ def subtract_bright_sources(
         Optional point-source model providing candidate positions.  When
         given, local-maximum detection is skipped and only catalog sources
         whose flux at ``frequency_hz`` (power-law scaled) is above the
-        threshold are subtracted.
+        threshold are subtracted.  Catalogue positions are ICRS; they are
+        transformed into the map's ``coordinate_frame`` before they are
+        projected onto pixels (see *Coordinate frames* below).
     patch_radius_rad
         Radius of the tangent-plane fitting patch in radians.  Defaults to
         ``3 × hp.nside2resol(nside)`` — three native pixels.
@@ -915,7 +956,9 @@ def subtract_bright_sources(
     Raises
     ------
     ValueError
-        If the input does not carry a dense HEALPix payload; or, under an
+        If the input does not carry a dense HEALPix payload; if a catalogue
+        source above the threshold must be projected onto a map whose
+        ``coordinate_frame`` has no ICRS transform here; or, under an
         explicit ``brightness_conversion="planck"``, if the input map has any
         pixel with ``T <= 0`` or a non-finite value, a subtracted pixel
         outside the inpaint mask is left without a positive intensity, or the
@@ -923,6 +966,21 @@ def subtract_bright_sources(
 
     Notes
     -----
+    **Coordinate frames.**  A supplied ``catalog`` stores ICRS right
+    ascension and declination.  On an ICRS map they are used as the pixel
+    longitude and latitude directly.  On a Galactic map each catalogue
+    direction is first transformed to Galactic ``(l, b)`` with astropy (a
+    fixed rotation, exact to float64 rounding), so each source is searched
+    for in the pixel that contains its true position.  Any other frame
+    raises rather than reading RA/Dec as that frame's longitude and latitude.
+    Everything after candidate selection -- the tangent-plane patch, the
+    Gaussian fit, the subtraction and the inpainting -- works on the map's
+    own pixel grid and involves no external direction, so it has no frame
+    dependence; the same holds for auto-detection (``catalog=None``).  The
+    same physical sky held in ICRS and in Galactic coordinates is pixelised
+    on two different grids, so the two subtractions agree to the accuracy of
+    the Gaussian fit on each grid, not pixel for pixel.
+
     **Brightness convention.**  Detection, fitting and subtraction all run in
     intensity (Jy per pixel), converted with the model's own
     ``brightness_conversion``.  Under the default Rayleigh-Jeans convention

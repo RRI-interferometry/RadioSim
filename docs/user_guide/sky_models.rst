@@ -79,6 +79,24 @@ continues to reject linearly polarized ICRS points binned into Galactic maps
 with attached native evidence; the frame rotation does not authorize dropping
 or reissuing that evidence.
 
+Bright-source subtraction and map frames
+----------------------------------------
+
+``subtract_bright_sources(sky, catalog=...)`` takes candidate positions from
+a point catalogue, whose RA/Dec are ICRS. On an ICRS map they are projected
+onto pixels directly; on a Galactic map each position is first transformed to
+Galactic ``(l, b)`` with astropy, the same rotation point-to-HEALPix binning
+uses, so a source is searched for in the pixel that contains its true
+position. A map frame without such a transform raises ``ValueError`` rather
+than reading RA/Dec as that frame's longitude and latitude, so the result
+never declares ``source_subtraction=ABOVE_THRESHOLD`` for sources that were
+looked for in the wrong place. The fit, subtraction and inpainting work on the
+map's own pixels, and auto-detection (``catalog=None``) uses no external
+direction, so neither depends on the frame. One sky held in ICRS and in
+Galactic coordinates is pixelised on two different grids; the two
+subtractions agree to the accuracy of the Gaussian fit on each grid, not pixel
+for pixel.
+
 Available Sky Models
 --------------------
 
