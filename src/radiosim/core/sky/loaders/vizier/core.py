@@ -10,17 +10,19 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
+from xml.etree import ElementTree
 
 import astropy.units as u
 import numpy as np
+import numpy.typing as npt
 from astropy.coordinates import SkyCoord
 from astroquery.vizier import Vizier
 
 from radiosim.utils.network import require_service
 
 from ...operations.factories import create_empty, create_from_arrays
-from ...operations.region import SkyRegion
+from ...operations.region import ConeRegion, SkyRegion
 from ...registry import VIZIER_POINT_CATALOGS, VizierCatalogEntry, VizierRowRule
 from ...support.region_filter import (
     apply_point_region_filter,
@@ -32,6 +34,7 @@ if TYPE_CHECKING:
     from astropy.table import Table, TableList
 
     from radiosim.core.precision import PrecisionConfig
+    from radiosim.core.sky.containers.model import SkyModel
 
 logger = logging.getLogger(__name__)
 
@@ -202,6 +205,63 @@ def _empty_vizier_sky(
     )
 
 
+def _vizier_answer_errors(status_code: int, content: bytes) -> list[str]:
+    """Why a raw VizieR answer is a failure; empty for a valid answer.
+
+    A VizieR query whose constraints match no row is answered with HTTP 200
+    and a VOTable that has no ``TABLE`` and no error, which astroquery parses
+    into an empty ``TableList``. A failed query (unknown catalogue, server
+    fault) parses the same way, but its VOTable carries ``INFO`` elements
+    named ``Error`` (or ``QUERY_STATUS="ERROR"``); a non-VOTable answer is a
+    failure too.
+    """
+    if status_code != 200:
+        return [f"HTTP status {status_code}"]
+    try:
+        root = ElementTree.fromstring(content)
+    except ElementTree.ParseError as exc:
+        return [f"the answer is not a VOTable ({exc})"]
+    if root.tag.rsplit("}", 1)[-1] != "VOTABLE":
+        return [f"the answer is not a VOTable (root element {root.tag!r})"]
+    errors: list[str] = []
+    for element in root.iter():
+        if element.tag.rsplit("}", 1)[-1] != "INFO":
+            continue
+        name = element.get("name", "")
+        value = element.get("value", "")
+        if name.lower() == "error" or (
+            name == "QUERY_STATUS" and value.upper() == "ERROR"
+        ):
+            errors.append(value.strip() or "(no message)")
+    return errors
+
+
+def _raise_if_vizier_error(response: object) -> None:
+    """Raise ``ValueError`` if a raw VizieR answer reports a failure."""
+    status_code = getattr(response, "status_code", None)
+    content = getattr(response, "content", None)
+    if not isinstance(status_code, int) or not isinstance(content, bytes):
+        raise ValueError("VizieR returned no HTTP response")
+    errors = _vizier_answer_errors(status_code, content)
+    if errors:
+        raise ValueError("VizieR reported: " + "; ".join(errors))
+
+
+def _query_vizier_region(
+    v: Vizier, sub: SkyRegion, vizier_id: str, *, raw: bool
+) -> object:
+    """One cone or box query; ``raw`` returns the HTTP response instead."""
+    query = v.query_region_async if raw else v.query_region
+    if isinstance(sub, ConeRegion):
+        return query(sub.center, radius=sub.radius, catalog=[vizier_id])
+    return query(
+        sub.center,
+        width=sub.width,
+        height=sub.height,
+        catalog=[vizier_id],
+    )
+
+
 def _fetch_vizier_catalog(
     *,
     catalog_key: str,
@@ -211,7 +271,14 @@ def _fetch_vizier_catalog(
     max_rows: int | None,
     allow_full_catalog: bool,
     row_rules: tuple[VizierRowRule, ...],
-):
+) -> Table | None:
+    """Fetch the catalog rows VizieR selects, or ``None`` if it selects none.
+
+    ``None`` means VizieR answered without error and no row satisfies the
+    region, flux cut and row rules: an empty answer is fetched again raw and
+    accepted only if it reports no error (see :func:`_vizier_answer_errors`).
+    Any other failure raises.
+    """
     if region is None and max_rows is None and not allow_full_catalog:
         raise ValueError(
             f"Catalog '{catalog_key}' requires region=..., max_rows=..., or "
@@ -244,33 +311,25 @@ def _fetch_vizier_catalog(
             from astropy.table import vstack
 
             all_tables = []
-            from ...operations.region import ConeRegion
-
-            for sub in region._iter_atomic():
-                if isinstance(sub, ConeRegion):
-                    tables = v.query_region(
-                        sub.center,
-                        radius=sub.radius,
-                        catalog=[info.vizier_id],
-                    )
-                else:
-                    tables = v.query_region(
-                        sub.center,
-                        width=sub.width,
-                        height=sub.height,
-                        catalog=[info.vizier_id],
-                    )
+            atomic_regions = region._iter_atomic()
+            for sub in atomic_regions:
+                tables = _query_vizier_region(v, sub, info.vizier_id, raw=False)
                 if tables:
                     table = _select_table(tables, info)
                     if table is not None:
                         all_tables.append(table)
             if not all_tables:
-                raise ValueError("No tables returned from VizieR")
+                for sub in atomic_regions:
+                    _raise_if_vizier_error(
+                        _query_vizier_region(v, sub, info.vizier_id, raw=True)
+                    )
+                return None
             return vstack(all_tables) if len(all_tables) > 1 else all_tables[0]
 
         tables = v.get_catalogs(info.vizier_id)
         if not tables:
-            raise ValueError("No tables returned from VizieR")
+            _raise_if_vizier_error(v.get_catalogs_async(info.vizier_id))
+            return None
         catalog = _select_table(tables, info)
         return catalog if catalog is not None else tables[0]
     except (ConnectionError, TypeError, AttributeError, NameError):
@@ -287,26 +346,39 @@ def _fetch_vizier_catalog(
         ) from e
 
 
+class _NamedColumns(Protocol):
+    """What :func:`_row_rule_mask` needs of a table: its length and columns."""
+
+    def __len__(self) -> int: ...
+
+    def __getitem__(self, name: str, /) -> object: ...
+
+
 def _row_rule_mask(
     *,
     catalog_key: str,
-    catalog: Table,
+    catalog: _NamedColumns,
     row_rules: tuple[VizierRowRule, ...],
-) -> np.ndarray:
+) -> npt.NDArray[np.bool_]:
     """Rows of *catalog* that satisfy every row rule (masked flags fail)."""
-    keep = np.ones(len(catalog), dtype=bool)
+    keep = np.ones(len(catalog), dtype=np.bool_)
     for rule in row_rules:
-        if rule.column not in catalog.colnames:
+        try:
+            column = catalog[rule.column]
+        except KeyError as exc:
             raise RuntimeError(
                 f"Catalog '{catalog_key}': VizieR returned no {rule.column!r} "
                 f"column, which the row rule '{rule.description}' needs. "
                 "The VizieR schema may have changed."
-            )
-        # Flag columns are integers, which cannot take a NaN fill, so the
-        # mask is read directly: a masked flag cannot show the row passes.
-        column = np.ma.array(catalog[rule.column])
-        keep &= np.isin(np.asarray(np.ma.getdata(column)), rule.keep_values)
-        keep &= ~np.ma.getmaskarray(column)
+            ) from exc
+        # A masked flag cannot show that its row passes. Flag columns are
+        # integers, which cannot take the NaN fill other columns use, so the
+        # mask of an astropy MaskedColumn (a numpy MaskedArray) is read here.
+        passes = np.isin(np.asarray(column), rule.keep_values)
+        if isinstance(column, np.ma.MaskedArray):
+            masked = np.asarray(column.mask, dtype=np.bool_)
+            passes &= ~np.broadcast_to(masked, passes.shape)
+        keep &= passes
     n_rejected = int(np.count_nonzero(~keep))
     if n_rejected:
         logger.warning(
@@ -490,7 +562,7 @@ def _load_from_vizier_catalog(
     max_rows: int | None = None,
     allow_full_catalog: bool = False,
     row_selection: str | None = None,
-) -> SkyModel:  # noqa: F821
+) -> SkyModel:
     """
     Load a point-source catalog from VizieR using unified metadata.
 
@@ -552,6 +624,20 @@ def _load_from_vizier_catalog(
         allow_full_catalog=allow_full_catalog,
         row_rules=row_rules,
     )
+    if catalog is None:
+        logger.info(
+            f"{catalog_key.upper()}: VizieR selected no rows "
+            f"(flux >= {flux_limit} Jy, region and row rules)"
+        )
+        return _empty_vizier_sky(
+            info=info,
+            catalog_key=catalog_key,
+            flux_limit=flux_limit,
+            brightness_conversion=brightness_conversion,
+            precision=precision,
+            region=region,
+            row_selection=resolved_selection,
+        )
     sources = _extract_vizier_sources(
         catalog_key=catalog_key,
         info=info,

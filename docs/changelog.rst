@@ -367,6 +367,22 @@ Fixed
   quality-flagged components, which include the lobes of some bright
   extended sources.
 
+- Every VizieR point-catalogue loader now returns an empty sky model, with
+  its normal provenance, when VizieR selects no row for the region, flux
+  limit and row rules. Before, astroquery's empty answer was treated as a
+  failed download and raised ``RuntimeError`` ("Failed to fetch ... the
+  VizieR schema may have changed"): checked live on the CfA mirror on
+  2026-11-20 for ``nvss``, ``tgss``, ``sumss``, ``wenss`` and ``vlass``
+  with a flux limit above every source in a 1 deg cone. With the default
+  VLASS selection this also hit any region whose components are all quality
+  flagged (a 10 arcsec cone around a ``QualFlag = 1`` component now loads
+  0 rows; ``row_selection: all`` loads it). A failed query parses to the same
+  empty answer, so an empty answer is requested again raw and accepted only
+  if the VOTable reports no error: an unknown catalogue or a server fault
+  (an ``INFO`` named ``Error`` or ``QUERY_STATUS="ERROR"``), an HTTP error or
+  a non-VOTable body still raises, now with VizieR's own message. Answers
+  with rows are unchanged.
+
 - ``regrid_healpix_model`` now preserves physical Stokes-I intensity when
   changing the NSIDE of a ``planck``-labelled map. It regrids each channel in
   intensity space and converts back to the same brightness convention,

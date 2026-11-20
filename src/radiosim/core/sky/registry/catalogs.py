@@ -6,6 +6,8 @@ fields at import time rather than raising runtime ``KeyError``s.
 
 from __future__ import annotations
 
+from typing import NotRequired, TypedDict
+
 from pydantic import BaseModel, Field, model_validator
 
 from ..containers import MonopoleConvention
@@ -466,7 +468,27 @@ def _effective_use_flag(entry: _CatalogBase) -> str:
     return entry.use_flag or f"use_{entry.loader_name}"
 
 
-def _vizier_registry_identity(catalog_key: str) -> dict[str, object]:
+class _VizierRegistryIdentity(TypedDict):
+    """Registry identity fields shared by every entry of one VizieR loader."""
+
+    loader_name: str
+    config_section: str
+    use_flag: str
+    alias: str
+    alias_defaults: NotRequired[dict[str, object]]
+    config_fields: NotRequired[dict[str, str]]
+
+
+def _vizier_registry_identity(
+    catalog_key: str,
+    *,
+    config_fields: dict[str, str] | None = None,
+) -> _VizierRegistryIdentity:
+    """Registry identity for ``catalog_key``.
+
+    ``config_fields`` overrides the default config field mapping of a
+    single-key loader (gleam/mals/lotss families fix their own).
+    """
     if catalog_key.startswith("gleam"):
         return {
             "loader_name": "gleam",
@@ -511,12 +533,15 @@ def _vizier_registry_identity(catalog_key: str) -> dict[str, object]:
                 "allow_full_catalog": "allow_full_catalog",
             },
         }
-    return {
+    identity: _VizierRegistryIdentity = {
         "loader_name": catalog_key,
         "config_section": "three_c" if catalog_key == "3c" else catalog_key,
         "use_flag": f"use_{catalog_key}",
         "alias": catalog_key,
     }
+    if config_fields is not None:
+        identity["config_fields"] = config_fields
+    return identity
 
 
 def _vizier_entries_for_loader(loader_name: str) -> list[VizierCatalogEntry]:
@@ -827,15 +852,17 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         footprint_asset="nvss.npz",
     ),
     "vlass": VizierCatalogEntry(
-        **_vizier_registry_identity("vlass"),
+        **_vizier_registry_identity(
+            "vlass",
+            config_fields={
+                "flux_limit": "flux_limit",
+                "max_rows": "max_rows",
+                "allow_full_catalog": "allow_full_catalog",
+                "row_selection": "row_selection",
+            },
+        ),
         vizier_id="J/ApJS/255/30",
         table="comp",
-        config_fields={
-            "flux_limit": "flux_limit",
-            "max_rows": "max_rows",
-            "allow_full_catalog": "allow_full_catalog",
-            "row_selection": "row_selection",
-        },
         description=(
             "VLASS QL Ep.1: VLA Sky Survey Quick Look (Gordon et al. 2021). "
             "3 GHz, ~1.9M components in the authors' main sample (the default "

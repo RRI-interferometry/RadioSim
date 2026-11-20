@@ -26,6 +26,7 @@ from .core import (
 
 if TYPE_CHECKING:
     from radiosim.core.precision import PrecisionConfig
+    from radiosim.core.sky.containers.model import SkyModel
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +47,7 @@ def load_gleam(
     region: SkyRegion | None = None,
     max_rows: int | None = None,
     allow_full_catalog: bool = False,
-) -> SkyModel:  # noqa: F821
+) -> SkyModel:
     """
     Load GLEAM catalog from VizieR.
 
@@ -96,7 +97,7 @@ def load_mals(
     region: SkyRegion | None = None,
     max_rows: int | None = None,
     allow_full_catalog: bool = False,
-) -> SkyModel:  # noqa: F821
+) -> SkyModel:
     """
     Load MALS catalog from VizieR.
 
@@ -160,71 +161,10 @@ def _row_selection_doc(catalog_key: str) -> str:
     return "".join(lines)
 
 
-def _make_simple_vizier_loader(catalog_key: str):
-    """Create a simple VizieR loader function for *catalog_key*.
-
-    A catalog whose registry entry declares ``row_selections`` gets a
-    ``row_selection`` keyword annotated with the ``Literal`` of its selection
-    names, so a YAML ``options.row_selection`` value is validated against the
-    registry before any download.
-    """
+def _simple_loader_doc(catalog_key: str, selection_doc: str) -> str:
+    """Docstring of the factory-built loader for *catalog_key*."""
     info = VIZIER_POINT_CATALOGS[catalog_key]
-
-    if info.row_selections:
-
-        def loader(
-            flux_limit: float = info.default_flux_limit,
-            brightness_conversion: str = "rayleigh-jeans",
-            *,
-            precision: PrecisionConfig,
-            region: SkyRegion | None = None,
-            max_rows: int | None = None,
-            allow_full_catalog: bool = False,
-            row_selection: str = info.default_row_selection or "",
-        ):
-            return _load_from_vizier_catalog(
-                catalog_key,
-                flux_limit,
-                brightness_conversion,
-                precision=precision,
-                region=region,
-                max_rows=max_rows,
-                allow_full_catalog=allow_full_catalog,
-                row_selection=row_selection,
-            )
-
-        # A real object (not a string): config validation reads it through
-        # ``inspect.signature`` to check ``options.row_selection``.
-        loader.__annotations__["row_selection"] = Literal.__getitem__(
-            tuple(info.row_selections)
-        )
-        selection_doc = _row_selection_doc(catalog_key)
-    else:
-
-        def loader(
-            flux_limit: float = info.default_flux_limit,
-            brightness_conversion: str = "rayleigh-jeans",
-            *,
-            precision: PrecisionConfig,
-            region: SkyRegion | None = None,
-            max_rows: int | None = None,
-            allow_full_catalog: bool = False,
-        ):
-            return _load_from_vizier_catalog(
-                catalog_key,
-                flux_limit,
-                brightness_conversion,
-                precision=precision,
-                region=region,
-                max_rows=max_rows,
-                allow_full_catalog=allow_full_catalog,
-            )
-
-        selection_doc = ""
-
-    loader.__name__ = f"load_{catalog_key}"
-    loader.__qualname__ = f"load_{catalog_key}"
-    loader.__doc__ = (
+    return (
         f"Load the {catalog_key.upper()} catalog from VizieR.\n\n"
         f"{info.description}\n\n"
         f"Parameters\n----------\n"
@@ -239,6 +179,82 @@ def _make_simple_vizier_loader(catalog_key: str):
         f"{selection_doc}\n"
         f"Returns\n-------\nSkyModel\n"
     )
+
+
+def _make_selecting_vizier_loader(catalog_key: str):
+    """Create the loader for a catalog whose entry declares ``row_selections``.
+
+    Its ``row_selection`` keyword is annotated with the ``Literal`` of the
+    registry's selection names, so a YAML ``options.row_selection`` value is
+    validated against the registry before any download.
+    """
+    info = VIZIER_POINT_CATALOGS[catalog_key]
+    selection_names: tuple[str, ...] = tuple(info.row_selections)
+
+    def selecting_loader(
+        flux_limit: float = info.default_flux_limit,
+        brightness_conversion: str = "rayleigh-jeans",
+        *,
+        precision: PrecisionConfig,
+        region: SkyRegion | None = None,
+        max_rows: int | None = None,
+        allow_full_catalog: bool = False,
+        row_selection: str = info.default_row_selection or "",
+    ) -> SkyModel:
+        return _load_from_vizier_catalog(
+            catalog_key,
+            flux_limit,
+            brightness_conversion,
+            precision=precision,
+            region=region,
+            max_rows=max_rows,
+            allow_full_catalog=allow_full_catalog,
+            row_selection=row_selection,
+        )
+
+    # A real object (not a string): config validation reads it through
+    # ``inspect.signature`` to check ``options.row_selection``.
+    selecting_loader.__annotations__["row_selection"] = Literal[selection_names]
+    selecting_loader.__name__ = f"load_{catalog_key}"
+    selecting_loader.__qualname__ = f"load_{catalog_key}"
+    selecting_loader.__doc__ = _simple_loader_doc(
+        catalog_key, _row_selection_doc(catalog_key)
+    )
+    return selecting_loader
+
+
+def _make_simple_vizier_loader(catalog_key: str):
+    """Create a simple VizieR loader function for *catalog_key*.
+
+    A catalog with ``row_selections`` gets the loader from
+    :func:`_make_selecting_vizier_loader` instead.
+    """
+    info = VIZIER_POINT_CATALOGS[catalog_key]
+    if info.row_selections:
+        return _make_selecting_vizier_loader(catalog_key)
+
+    def loader(
+        flux_limit: float = info.default_flux_limit,
+        brightness_conversion: str = "rayleigh-jeans",
+        *,
+        precision: PrecisionConfig,
+        region: SkyRegion | None = None,
+        max_rows: int | None = None,
+        allow_full_catalog: bool = False,
+    ) -> SkyModel:
+        return _load_from_vizier_catalog(
+            catalog_key,
+            flux_limit,
+            brightness_conversion,
+            precision=precision,
+            region=region,
+            max_rows=max_rows,
+            allow_full_catalog=allow_full_catalog,
+        )
+
+    loader.__name__ = f"load_{catalog_key}"
+    loader.__qualname__ = f"load_{catalog_key}"
+    loader.__doc__ = _simple_loader_doc(catalog_key, "")
     return loader
 
 
@@ -275,7 +291,7 @@ def load_lotss(
     region: SkyRegion | None = None,
     max_rows: int | None = None,
     allow_full_catalog: bool = False,
-) -> SkyModel:  # noqa: F821
+) -> SkyModel:
     """
     Load the LoTSS catalog from VizieR (144 MHz, DR1: ~325k, DR2: ~4.4M sources).
 
