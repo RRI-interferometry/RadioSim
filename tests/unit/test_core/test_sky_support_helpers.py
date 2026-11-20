@@ -622,6 +622,7 @@ def test_vizier_region_filter_equivalent_to_shared_helper():
         dec_rad=dec,
         flux_jy=np.array([1.0, 2.0, 3.0]),
         spectral_index=np.full(3, -0.7),
+        ref_freq_hz=np.full(3, 1.4e9),
         source_name=np.array(["s1", "s2", "s3"]),
         source_id=np.array(["id1", "id2", "id3"]),
         major_arcsec=None,

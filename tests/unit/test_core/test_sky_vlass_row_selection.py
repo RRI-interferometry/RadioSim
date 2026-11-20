@@ -486,6 +486,7 @@ def test_flux_limit_applies_to_the_preferred_entry():
         info=VIZIER_POINT_CATALOGS["vlass"],
         catalog=table,
         flux_limit=2.5e-3,
+        freq_mhz=VIZIER_POINT_CATALOGS["vlass"].freq_mhz,
         row_rules=VIZIER_POINT_CATALOGS["vlass"].resolve_row_rules("all"),
     )
     np.testing.assert_array_equal(sources.flux_jy, [3.0e-3])
@@ -524,6 +525,7 @@ def test_missing_flag_column_raises():
             info=VIZIER_POINT_CATALOGS["vlass"],
             catalog=table,
             flux_limit=0.0,
+            freq_mhz=VIZIER_POINT_CATALOGS["vlass"].freq_mhz,
             row_rules=VIZIER_POINT_CATALOGS["vlass"].resolve_row_rules("all"),
         )
 
@@ -542,6 +544,7 @@ def test_masked_flag_fails_its_rule():
         info=VIZIER_POINT_CATALOGS["vlass"],
         catalog=table,
         flux_limit=0.0,
+        freq_mhz=VIZIER_POINT_CATALOGS["vlass"].freq_mhz,
         row_rules=VIZIER_POINT_CATALOGS["vlass"].resolve_row_rules("all"),
     )
     np.testing.assert_array_equal(sources.flux_jy, [3.0e-3])
@@ -1293,13 +1296,14 @@ def test_no_other_vizier_catalog_has_row_rules():
     import inspect
 
     for key, info in VIZIER_POINT_CATALOGS.items():
-        if key == "vlass":
+        # MALS DR1 selects one spectral window (audit major 28).
+        if key in ("vlass", "mals_dr1"):
             continue
         assert info.required_row_rules == (), key
         assert info.row_selections == {}, key
         assert info.default_row_selection is None, key
         assert "row_selection" not in info.config_fields, key
-    for name in ("vlssr", "tgss", "wenss", "sumss", "nvss", "3c", "gleam", "mals"):
+    for name in ("vlssr", "tgss", "wenss", "sumss", "nvss", "3c", "gleam"):
         params = inspect.signature(loader_registry.loader(name)).parameters
         assert "row_selection" not in params, name
 

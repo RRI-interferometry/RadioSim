@@ -97,6 +97,7 @@ def load_mals(
     region: SkyRegion | None = None,
     max_rows: int | None = None,
     allow_full_catalog: bool = False,
+    row_selection: str | None = None,
 ) -> SkyModel:
     """
     Load MALS catalog from VizieR.
@@ -104,17 +105,25 @@ def load_mals(
     Parameters
     ----------
     flux_limit : float, default=1.0
-        Minimum flux density in Jy. The catalog stores flux in mJy;
+        Minimum flux density in Jy, at the frequency of the loaded rows
+        (DR1: the selected spectral window). The catalog stores flux in mJy;
         unit conversion is handled internally by the generic loader.
     release : str, default="dr2"
         Data release: "dr1" or "dr2".
+    row_selection : str, optional
+        DR1 only: the spectral window to load, ``"spw2"`` (default, SPW2 at
+        1006.0 MHz) or ``"spw9"`` (SPW9 at 1380.9 MHz); see the registry
+        entry ``VIZIER_POINT_CATALOGS["mals_dr1"]``. DR2 has no row
+        selections and accepts only ``None``.
     precision : PrecisionConfig
         Precision configuration for array dtypes.
 
     Returns
     -------
     SkyModel
-        Sky model with MALS sources.
+        Sky model with MALS sources. DR1 rows carry their catalogued
+        frequency (``Freq``) as ``ref_freq``, and a source detected in
+        several overlapping pointings is loaded once.
     """
     key = f"mals_{release.lower()}"
     if key not in VIZIER_POINT_CATALOGS:
@@ -127,7 +136,15 @@ def load_mals(
         region=region,
         max_rows=max_rows,
         allow_full_catalog=allow_full_catalog,
+        row_selection=row_selection,
     )
+
+
+# A real object (not a string): YAML ``options.row_selection`` is validated
+# through ``inspect.signature`` against the DR1 selection names.
+load_mals.__annotations__["row_selection"] = Literal[
+    (*VIZIER_POINT_CATALOGS["mals_dr1"].row_selections, None)
+]
 
 
 # =========================================================================

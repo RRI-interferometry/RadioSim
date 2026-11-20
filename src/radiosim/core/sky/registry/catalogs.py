@@ -47,6 +47,7 @@ __all__ = [
     "DiffuseModelEntry",
     "RacsCatalogEntry",
     "VizierCatalogEntry",
+    "VizierRepeatDetections",
     "VizierRowRule",
     "VizierRowSelection",
     "build_diffuse_sky_aliases",
@@ -180,19 +181,31 @@ class DiffuseModelEntry(_CatalogBase):
 
 
 class VizierRowRule(BaseModel):
-    """Keep a VizieR row only when an integer flag column has an allowed value.
+    """Keep a VizieR row only when one column has an allowed value.
+
+    The column is either an integer flag column (``keep_values`` integers,
+    e.g. VLASS ``DupFlag``) or a text column (exactly one ``keep_values``
+    string, e.g. the MALS DR1 spectral-window column ``SPW/WB``).
 
     The loader sends the rule to VizieR as a column constraint, so
     ``max_rows`` counts rows that already satisfy it. It also applies the rule
     to the rows it receives, so a server that ignores the constraint cannot
-    let a rejected row through. A row whose flag is masked fails the rule.
+    let a rejected row through. A row whose value is masked fails the rule.
+
+    A text rule keeps exactly one value: VizieR answers ``=LSPW_2`` with the
+    rows whose text is exactly ``LSPW_2``, but the list forms ``=A,B`` and
+    ``A|B`` select nothing on a text column (checked on the IDIA mirror,
+    2026-11-20), so a list of text values could not be sent to the server.
     """
 
     model_config = {"frozen": True}
 
-    column: str = Field(..., min_length=1, description="Integer flag column name")
-    keep_values: tuple[int, ...] = Field(
-        ..., description="Flag values whose rows are kept (sorted, distinct)"
+    column: str = Field(..., min_length=1, description="Flag or text column name")
+    keep_values: tuple[int, ...] | tuple[str, ...] = Field(
+        ...,
+        description=(
+            "Values whose rows are kept: sorted, distinct integers, or one string"
+        ),
     )
     description: str = Field(
         ..., min_length=1, description="What the rule keeps, with its source"
@@ -200,19 +213,67 @@ class VizierRowRule(BaseModel):
 
     @model_validator(mode="after")
     def _validate_keep_values(self) -> VizierRowRule:
-        if not self.keep_values:
+        values = self.keep_values
+        if not values:
             raise ValueError(f"VizierRowRule({self.column!r}): keep_values is empty")
-        if list(self.keep_values) != sorted(set(self.keep_values)):
+        text = [value for value in values if isinstance(value, str)]
+        if text:
+            if len(values) != 1 or not text[0]:
+                raise ValueError(
+                    f"VizierRowRule({self.column!r}): a text rule keeps exactly "
+                    f"one non-empty value, got {values!r}"
+                )
+            return self
+        integers = [value for value in values if isinstance(value, int)]
+        if integers != sorted(set(integers)):
             raise ValueError(
                 f"VizierRowRule({self.column!r}): keep_values must be sorted "
-                f"and distinct, got {self.keep_values!r}"
+                f"and distinct, got {values!r}"
             )
         return self
 
     @property
     def vizier_constraint(self) -> str:
-        """The VizieR column constraint, e.g. ``"=0,1"`` (a list of values)."""
+        """The VizieR column constraint: ``"=0,1"`` (integers) or ``"=LSPW_2"``."""
         return "=" + ",".join(str(value) for value in self.keep_values)
+
+
+class VizierRepeatDetections(BaseModel):
+    """How a catalog that lists one source once per image keeps one detection.
+
+    Some survey catalogues are the concatenation of per-image source lists, so
+    emission in the overlap of two images is listed once per image, with no
+    column that links the rows (MALS DR1: one row per pointing in which the
+    source was detected). Two rows from different images (different
+    ``image_col`` values) that lie within ``radius_arcsec`` of each other are
+    detections of the same emission. Rows linked this way, directly or through
+    other rows, form one group, and the loader keeps, of each group, only the
+    rows from the image of the row with the smallest ``preferred_min_col``
+    value (for MALS DR1, the detection nearest its own pointing centre). Rows
+    of one image are never merged with each other: the catalogue lists them as
+    separate sources.
+    """
+
+    model_config = {"frozen": True}
+
+    image_col: str = Field(
+        ..., min_length=1, description="Column naming the image a row was found in"
+    )
+    radius_arcsec: float = Field(
+        ...,
+        gt=0.0,
+        description="Separation at or below which two rows of different images match",
+    )
+    preferred_min_col: str = Field(
+        ...,
+        min_length=1,
+        description="Column whose smallest value in a group picks the image kept",
+    )
+    description: str = Field(
+        ...,
+        min_length=1,
+        description="Why these rows are repeats and why this one is kept, with sources",
+    )
 
 
 class VizierRowSelection(BaseModel):
@@ -225,6 +286,18 @@ class VizierRowSelection(BaseModel):
     )
     rules: tuple[VizierRowRule, ...] = Field(
         default=(), description="Rules applied on top of the required rules"
+    )
+    freq_mhz: float | None = Field(
+        default=None,
+        gt=0.0,
+        description=(
+            "Nominal frequency in MHz of the rows this selection keeps, when it "
+            "is not the catalog's ``freq_mhz`` (e.g. one spectral window of a "
+            "catalogue that lists several). It is the frequency of the flux "
+            "limit, of the loaded model's ``reference_frequency`` and of its "
+            "provenance flux-completeness band. Each row's own ``ref_freq`` "
+            "comes from the catalog's ``freq_col`` when it has one."
+        ),
     )
 
 
@@ -280,7 +353,24 @@ class VizierCatalogEntry(_CatalogBase):
     default_spindex: float = Field(
         -0.7, description="Default spectral index when column is missing or NaN"
     )
-    freq_mhz: float = Field(..., description="Survey reference frequency in MHz")
+    freq_mhz: float = Field(
+        ...,
+        description=(
+            "Survey reference frequency in MHz: the frequency of the flux limit "
+            "and the model reference frequency, unless the row selection used "
+            "names its own ``freq_mhz``; also every row's ``ref_freq`` when "
+            "``freq_col`` is None"
+        ),
+    )
+    freq_col: str | None = Field(
+        default=None,
+        description=(
+            "Column holding, for each row, the frequency at which its flux was "
+            "measured (converted from the column's VizieR unit). When set, it "
+            "is every loaded row's ``ref_freq``; None means every row was "
+            "measured at the catalog's frequency."
+        ),
+    )
     coords_sexagesimal: bool = Field(
         False, description="True if coordinates are sexagesimal strings"
     )
@@ -339,6 +429,13 @@ class VizierCatalogEntry(_CatalogBase):
     default_row_selection: str | None = Field(
         default=None,
         description="Selection applied when the user names none",
+    )
+    repeat_detections: VizierRepeatDetections | None = Field(
+        default=None,
+        description=(
+            "How to keep one detection of emission the catalog lists once per "
+            "image (None: every row is a distinct source)"
+        ),
     )
 
     @model_validator(mode="after")
@@ -404,6 +501,20 @@ class VizierCatalogEntry(_CatalogBase):
                 f"{self.vizier_id}. Available: {sorted(self.row_selections)}"
             )
         return (*self.required_row_rules, *self.row_selections[name].rules)
+
+    def resolve_freq_mhz(self, row_selection: str | None) -> float:
+        """Nominal frequency (MHz) of the rows ``row_selection`` keeps.
+
+        The selection's own ``freq_mhz`` when it names one, else the catalog's
+        ``freq_mhz``. ``row_selection`` is resolved as in
+        :meth:`resolve_row_rules`, which validates it.
+        """
+        _ = self.resolve_row_rules(row_selection)
+        name = self.default_row_selection if row_selection is None else row_selection
+        for key, selection in self.row_selections.items():
+            if key == name and selection.freq_mhz is not None:
+                return selection.freq_mhz
+        return self.freq_mhz
 
 
 class RacsCatalogEntry(_CatalogBase):
@@ -493,7 +604,8 @@ def _vizier_registry_identity(
     """Registry identity for ``catalog_key``.
 
     ``config_fields`` overrides the default config field mapping of a
-    single-key loader (gleam/mals/lotss families fix their own).
+    single-key loader or of a MALS release (gleam/lotss families fix their
+    own).
     """
     if catalog_key.startswith("gleam"):
         return {
@@ -517,7 +629,8 @@ def _vizier_registry_identity(
             "use_flag": "use_mals",
             "alias": catalog_key,
             "alias_defaults": {"release": release},
-            "config_fields": {
+            "config_fields": config_fields
+            or {
                 "flux_limit": "flux_limit",
                 "release": "release",
                 "max_rows": "max_rows",
@@ -1080,13 +1193,32 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         beam_fwhm_arcsec=120.0,
     ),
     # --- MALS family ---
+    # The DR1 table (735,646 rows) is the SPW2 catalogue (495,325 sources at
+    # 1006.0 MHz) followed by the SPW9 catalogue (240,321 sources at
+    # 1380.9 MHz) of Deka et al. 2024, each listing a source once per pointing
+    # in which it was detected. A load therefore reads one spectral window
+    # (``row_selection``) and keeps one detection per source
+    # (``repeat_detections``); each row's ``Freq`` is its ``ref_freq``.
     "mals_dr1": VizierCatalogEntry(
-        **_vizier_registry_identity("mals_dr1"),
+        **_vizier_registry_identity(
+            "mals_dr1",
+            config_fields={
+                "flux_limit": "flux_limit",
+                "release": "release",
+                "max_rows": "max_rows",
+                "allow_full_catalog": "allow_full_catalog",
+                "row_selection": "row_selection",
+            },
+        ),
         vizier_id="J/ApJS/270/33",
         vizier_table="J/ApJS/270/33/catalog",
         description=(
-            "MALS DR1: MeerKAT Absorption Line Survey (Deka et al. 2024). "
-            "L-band, ~495k sources from 391 pointings."
+            "MALS DR1: MeerKAT Absorption Line Survey (Deka et al. 2024), "
+            "391 L-band pointings imaged in two spectral windows: SPW2 at "
+            "1006.0 MHz (495,325 sources, 2289 deg2) and SPW9 at 1380.9 MHz "
+            "(240,321 sources, 1132 deg2). One window is loaded at a time, "
+            "each row at its own catalogued frequency, and a source detected "
+            "in several overlapping pointings is loaded once."
         ),
         reference_url="https://ui.adsabs.harvard.edu/abs/2024ApJS..270...33D/abstract",
         ra_col="RAJ2000",
@@ -1095,8 +1227,66 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         flux_unit="mJy",
         spindex_col="SpMALS",
         default_spindex=0.0,
-        freq_mhz=1200.0,
+        # SPW2, the default selection; spw9 names its own frequency.
+        freq_mhz=1006.0,
+        freq_col="Freq",
         beam_fwhm_arcsec=8.0,
+        row_selections={
+            "spw2": VizierRowSelection(
+                description=(
+                    "The SPW2 catalogue, SPW/WB = LSPW_2 (976.4-1036.5 MHz; "
+                    "continuum image reference frequency 1006.0 MHz, per-row "
+                    "Freq 1005.88-1006.14 MHz). The paper's reference "
+                    "catalogue: 495,325 sources over 2289 deg2, the one its "
+                    "spectral indices are reported in (Deka et al. 2024, "
+                    "Sects. 2 and 5.2)."
+                ),
+                rules=(
+                    VizierRowRule(
+                        column="SPW/WB",
+                        keep_values=("LSPW_2",),
+                        description="SPW/WB = LSPW_2 (VizieR note 2: SPW2)",
+                    ),
+                ),
+                freq_mhz=1006.0,
+            ),
+            "spw9": VizierRowSelection(
+                description=(
+                    "The SPW9 catalogue, SPW/WB = LSPW_9 (1350.9-1411.0 MHz; "
+                    "continuum image reference frequency 1380.9 MHz, per-row "
+                    "Freq 1380.75-1381.11 MHz): 240,321 sources over 1132 "
+                    "deg2, the window the paper checks against NVSS for "
+                    "astrometry and flux scale (Deka et al. 2024, Sects. 2, 4)."
+                ),
+                rules=(
+                    VizierRowRule(
+                        column="SPW/WB",
+                        keep_values=("LSPW_9",),
+                        description="SPW/WB = LSPW_9 (VizieR note 2: SPW9)",
+                    ),
+                ),
+                freq_mhz=1380.9,
+            ),
+        },
+        default_row_selection="spw2",
+        repeat_detections=VizierRepeatDetections(
+            image_col="Pointing",
+            radius_arcsec=6.0,
+            preferred_min_col="SepPtg",
+            description=(
+                "Each spectral-window catalogue lists a source once per "
+                "pointing that detected it, and no DR1 column links the "
+                "repeats (ID is a row number, 735647-1471292). Rows of "
+                "different pointings within 6 arcsec are one source: 6 arcsec "
+                "is the paper's MALS-to-MALS cross-match radius (Sect. 5.2) "
+                "and the smallest separation of two sources within one image "
+                "(SepNN >= 0.1 arcmin), about 7 times the 0.8 arcsec "
+                "astrometric error at the median SNR (Sect. 4.1). The "
+                "detection nearest its pointing centre (smallest SepPtg) is "
+                "kept, since rms noise and systematic errors grow with "
+                "distance from the pointing centre (Sect. 3.2)."
+            ),
+        ),
     ),
     "mals_dr2": VizierCatalogEntry(
         **_vizier_registry_identity("mals_dr2"),

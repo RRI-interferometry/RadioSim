@@ -167,15 +167,62 @@ class _VizierSources:
     dec_rad: np.ndarray
     flux_jy: np.ndarray
     spectral_index: np.ndarray
+    ref_freq_hz: np.ndarray
     source_name: np.ndarray | None
     source_id: np.ndarray | None
     major_arcsec: np.ndarray | None
     minor_arcsec: np.ndarray | None
     pa_deg: np.ndarray | None
+    # Image name and preference value of each row, for catalogs that list a
+    # source once per image (``info.repeat_detections``); None otherwise.
+    image: np.ndarray | None = None
+    preference: np.ndarray | None = None
 
     @property
     def n_sources(self) -> int:
         return len(self.flux_jy)
+
+    def arrays(self) -> dict[str, np.ndarray | None]:
+        """The per-row arrays by field name."""
+        return {
+            "ra_rad": self.ra_rad,
+            "dec_rad": self.dec_rad,
+            "flux_jy": self.flux_jy,
+            "spectral_index": self.spectral_index,
+            "ref_freq_hz": self.ref_freq_hz,
+            "source_name": self.source_name,
+            "source_id": self.source_id,
+            "major_arcsec": self.major_arcsec,
+            "minor_arcsec": self.minor_arcsec,
+            "pa_deg": self.pa_deg,
+            "image": self.image,
+            "preference": self.preference,
+        }
+
+
+def _sources_from_arrays(arrays: Mapping[str, np.ndarray | None]) -> _VizierSources:
+    """Rebuild :class:`_VizierSources` from :meth:`_VizierSources.arrays`."""
+
+    def required(name: str) -> np.ndarray:
+        values = arrays[name]
+        if values is None:
+            raise ValueError(f"per-row array {name!r} is missing")
+        return values
+
+    return _VizierSources(
+        ra_rad=required("ra_rad"),
+        dec_rad=required("dec_rad"),
+        flux_jy=required("flux_jy"),
+        spectral_index=required("spectral_index"),
+        ref_freq_hz=required("ref_freq_hz"),
+        source_name=arrays["source_name"],
+        source_id=arrays["source_id"],
+        major_arcsec=arrays["major_arcsec"],
+        minor_arcsec=arrays["minor_arcsec"],
+        pa_deg=arrays["pa_deg"],
+        image=arrays["image"],
+        preference=arrays["preference"],
+    )
 
 
 def _empty_vizier_sources() -> _VizierSources:
@@ -185,6 +232,7 @@ def _empty_vizier_sources() -> _VizierSources:
         dec_rad=empty,
         flux_jy=empty,
         spectral_index=empty,
+        ref_freq_hz=empty,
         source_name=None,
         source_id=None,
         major_arcsec=None,
@@ -198,6 +246,7 @@ def _empty_vizier_sky(
     info: VizierCatalogEntry,
     catalog_key: str,
     flux_limit: float,
+    freq_mhz: float,
     brightness_conversion: str,
     precision: PrecisionConfig,
     region: SkyRegion | None,
@@ -210,12 +259,13 @@ def _empty_vizier_sky(
         catalog_key=catalog_key,
         region=region,
         row_selection=row_selection,
+        freq_mhz=freq_mhz,
     )
     return create_empty(
         catalog_key,
         brightness_conversion,
         precision=precision,
-        reference_frequency=info.freq_mhz * 1e6,
+        reference_frequency=freq_mhz * 1e6,
         provenance=provenance,
     )
 
@@ -438,6 +488,15 @@ def _fetch_vizier_catalog(
             needed_cols.append(info.spindex_col)
         if info.major_col:
             needed_cols.extend([info.major_col, info.minor_col, info.pa_col])
+        if info.freq_col:
+            needed_cols.append(info.freq_col)
+        if info.repeat_detections is not None:
+            needed_cols.extend(
+                [
+                    info.repeat_detections.image_col,
+                    info.repeat_detections.preferred_min_col,
+                ]
+            )
         needed_cols.extend(rule.column for rule in row_rules)
         v: _VizierQueries = Vizier(columns=needed_cols, row_limit=max_rows or -1)
 
@@ -509,7 +568,7 @@ def _row_rule_mask(
     catalog: _NamedColumns,
     row_rules: tuple[VizierRowRule, ...],
 ) -> npt.NDArray[np.bool_]:
-    """Rows of *catalog* that satisfy every row rule (masked flags fail)."""
+    """Rows of *catalog* that satisfy every row rule (masked values fail)."""
     keep = np.ones(len(catalog), dtype=np.bool_)
     for rule in row_rules:
         try:
@@ -520,9 +579,10 @@ def _row_rule_mask(
                 f"column, which the row rule '{rule.description}' needs. "
                 "The VizieR schema may have changed."
             ) from exc
-        # A masked flag cannot show that its row passes. Flag columns are
-        # integers, which cannot take the NaN fill other columns use, so the
-        # mask of an astropy MaskedColumn (a numpy MaskedArray) is read here.
+        # A masked value cannot show that its row passes. Rule columns are
+        # integer flags or text, which cannot take the NaN fill other columns
+        # use, so the mask of an astropy MaskedColumn (a numpy MaskedArray) is
+        # read here.
         passes = np.isin(np.asarray(column), rule.keep_values)
         if isinstance(column, np.ma.MaskedArray):
             masked = np.asarray(column.mask, dtype=np.bool_)
@@ -538,12 +598,63 @@ def _row_rule_mask(
     return keep
 
 
+# Frequency units a VizieR frequency column is converted from, to Hz.
+_FREQUENCY_UNIT_TO_HZ: dict[str, float] = {
+    "Hz": 1.0,
+    "kHz": 1e3,
+    "MHz": 1e6,
+    "GHz": 1e9,
+}
+
+
+def _catalog_frequencies_hz(
+    catalog: _NamedColumns, col_name: str, *, catalog_key: str
+) -> np.ndarray:
+    """Each row's frequency from ``col_name``, in Hz, as the catalogue prints it.
+
+    The value is converted from the column's VizieR unit (Hz, kHz, MHz or
+    GHz). VizieR declares narrow floats such as ``F7.2`` as single precision,
+    which cannot hold a printed value like 1381.01 (it reads back as
+    1381.010009765625), so a column that declares a decimal ``precision`` is
+    rounded to it, giving the double nearest the printed value. A
+    single-precision column that declares no decimal precision cannot be
+    recovered and raises, as does a column without a frequency unit.
+    """
+    column: object = catalog[col_name]
+    unit = str(getattr(column, "unit", None))
+    if unit not in _FREQUENCY_UNIT_TO_HZ:
+        raise RuntimeError(
+            f"Catalog '{catalog_key}': frequency column {col_name!r} has unit "
+            f"{unit!r} in the VizieR answer, not one of "
+            f"{sorted(_FREQUENCY_UNIT_TO_HZ)}. The VizieR schema may have changed."
+        )
+    # VizieR's VOTable ``precision`` attribute, kept in the column ``meta``.
+    get_meta: object = getattr(getattr(column, "meta", None), "get", None)
+    declared: object = get_meta("precision") if callable(get_meta) else None
+    data = np.asarray(column)
+    values = data.astype(np.float64)
+    # A masked value has no frequency: NaN, which the caller rejects.
+    if isinstance(column, np.ma.MaskedArray):
+        masked = np.asarray(column.mask, dtype=np.bool_)
+        values[np.broadcast_to(masked, values.shape)] = np.nan
+    if isinstance(declared, str) and declared.isdigit():
+        values = np.round(values, int(declared))
+    elif data.dtype.itemsize < 8:
+        raise RuntimeError(
+            f"Catalog '{catalog_key}': frequency column {col_name!r} is "
+            f"{data.dtype} with no decimal precision declared, so its printed "
+            "values cannot be recovered exactly."
+        )
+    return values * _FREQUENCY_UNIT_TO_HZ[unit]
+
+
 def _extract_vizier_sources(
     *,
     catalog_key: str,
     info: VizierCatalogEntry,
     catalog: Table,
     flux_limit: float,
+    freq_mhz: float,
     row_rules: tuple[VizierRowRule, ...],
 ) -> _VizierSources:
     n_rows = len(catalog)
@@ -645,16 +756,47 @@ def _extract_vizier_sources(
         gauss_minor = np.where(np.isfinite(raw_min), raw_min, 0.0)
         gauss_pa = np.where(np.isfinite(raw_pa), raw_pa, 0.0)
 
+    if info.freq_col is None:
+        ref_freq_hz = np.full(n, freq_mhz * 1e6, dtype=np.float64)
+    else:
+        ref_freq_hz = _catalog_frequencies_hz(
+            catalog, info.freq_col, catalog_key=catalog_key
+        )[valid_indices]
+        if not np.all(np.isfinite(ref_freq_hz) & (ref_freq_hz > 0.0)):
+            raise RuntimeError(
+                f"Catalog '{catalog_key}': {int(np.sum(~(ref_freq_hz > 0.0)))} "
+                f"loaded row(s) have no positive {info.freq_col!r} frequency, "
+                "so their flux cannot be placed in frequency."
+            )
+
+    image = None
+    preference = None
+    repeats = info.repeat_detections
+    if repeats is not None:
+        image = _extract_text_column(catalog, repeats.image_col)[valid_indices]
+        preference = _extract_masked_column(catalog, repeats.preferred_min_col)[
+            valid_indices
+        ]
+        if np.any(image == "") or not np.all(np.isfinite(preference)):
+            raise RuntimeError(
+                f"Catalog '{catalog_key}': a loaded row has no "
+                f"{repeats.image_col!r} or no {repeats.preferred_min_col!r} "
+                "value, so its repeat detections cannot be resolved."
+            )
+
     return _VizierSources(
         ra_rad=sc.ra.rad,
         dec_rad=sc.dec.rad,
         flux_jy=flux_jy,
         spectral_index=alpha_arr,
+        ref_freq_hz=ref_freq_hz,
         source_name=source_name,
         source_id=source_id,
         major_arcsec=gauss_major,
         minor_arcsec=gauss_minor,
         pa_deg=gauss_pa,
+        image=image,
+        preference=preference,
     )
 
 
@@ -666,34 +808,105 @@ def _apply_region_and_dedup(
     if region is None or sources.n_sources == 0:
         return sources
 
-    filtered = apply_point_region_filter(
-        {
-            "ra_rad": sources.ra_rad,
-            "dec_rad": sources.dec_rad,
-            "flux_jy": sources.flux_jy,
-            "spectral_index": sources.spectral_index,
-            "source_name": sources.source_name,
-            "source_id": sources.source_id,
-            "major_arcsec": sources.major_arcsec,
-            "minor_arcsec": sources.minor_arcsec,
-            "pa_deg": sources.pa_deg,
-        },
-        region,
-    )
+    filtered = apply_point_region_filter(sources.arrays(), region)
     if len(region._iter_atomic()) > 1:
         filtered = deduplicate_union_point_sources(filtered)
 
-    return _VizierSources(
-        ra_rad=filtered["ra_rad"],
-        dec_rad=filtered["dec_rad"],
-        flux_jy=filtered["flux_jy"],
-        spectral_index=filtered["spectral_index"],
-        source_name=filtered["source_name"],
-        source_id=filtered["source_id"],
-        major_arcsec=filtered["major_arcsec"],
-        minor_arcsec=filtered["minor_arcsec"],
-        pa_deg=filtered["pa_deg"],
+    return _sources_from_arrays(filtered)
+
+
+def _pairs_within(
+    ra_rad: np.ndarray, dec_rad: np.ndarray, radius_rad: float
+) -> tuple[npt.NDArray[np.intp], npt.NDArray[np.intp]]:
+    """Every pair of rows ``(i, j)``, ``i != j`` once, at most ``radius_rad`` apart.
+
+    Rows are swept in declination, since two rows within the radius differ
+    in declination by at most the radius; each candidate pair is then tested
+    on the exact great-circle chord between the unit vectors.
+    """
+    n = len(ra_rad)
+    cos_dec = np.cos(dec_rad)
+    xyz = np.stack(
+        [cos_dec * np.cos(ra_rad), cos_dec * np.sin(ra_rad), np.sin(dec_rad)], axis=1
     )
+    order = np.argsort(dec_rad, kind="stable")
+    dec_sorted = dec_rad[order]
+    upper = np.searchsorted(dec_sorted, dec_sorted + radius_rad, side="right")
+    counts = upper - np.arange(n) - 1
+    lower_rank = np.repeat(np.arange(n), counts)
+    offsets = np.arange(int(counts.sum())) - np.repeat(
+        np.cumsum(counts) - counts, counts
+    )
+    first = order[lower_rank]
+    second = order[lower_rank + 1 + offsets]
+    chord = np.linalg.norm(xyz[first] - xyz[second], axis=1)
+    within = chord <= 2.0 * np.sin(radius_rad / 2.0)
+    return first[within].astype(np.intp), second[within].astype(np.intp)
+
+
+def _repeat_groups(
+    ra_rad: np.ndarray, dec_rad: np.ndarray, image: np.ndarray, radius_arcsec: float
+) -> npt.NDArray[np.intp]:
+    """Group label of each row: rows of different images within the radius,
+    linked directly or through other rows, share a label (the smallest row
+    index of their group)."""
+    n = len(ra_rad)
+    first, second = _pairs_within(
+        ra_rad, dec_rad, radius_arcsec * np.pi / (180.0 * 3600.0)
+    )
+    linked = image[first] != image[second]
+    first, second = first[linked], second[linked]
+    labels = np.arange(n, dtype=np.intp)
+    while True:
+        lowest = np.minimum(labels[first], labels[second])
+        updated = labels.copy()
+        np.minimum.at(updated, first, lowest)
+        np.minimum.at(updated, second, lowest)
+        updated = updated[updated]
+        if np.array_equal(updated, labels):
+            return labels
+        labels = updated
+
+
+def _keep_one_detection(
+    *, catalog_key: str, info: VizierCatalogEntry, sources: _VizierSources
+) -> _VizierSources:
+    """Apply ``info.repeat_detections``: keep one detection of each source.
+
+    Each group of repeat detections (:func:`_repeat_groups`) keeps only its
+    rows from the image of the row with the smallest preference value (the
+    first such row in VizieR's order on a tie). A row with no repeat is its
+    own group and is kept.
+    """
+    repeats = info.repeat_detections
+    image = sources.image
+    preference = sources.preference
+    if repeats is None or image is None or preference is None:
+        return sources
+    labels = _repeat_groups(
+        sources.ra_rad, sources.dec_rad, image, repeats.radius_arcsec
+    )
+    _, group = np.unique(labels, return_inverse=True)
+    order = np.lexsort((preference, group))
+    starts = np.ones(len(order), dtype=np.bool_)
+    starts[1:] = group[order][1:] != group[order][:-1]
+    kept_image = image[order[starts]]
+    keep = image == kept_image[group]
+    n_dropped = int(np.count_nonzero(~keep))
+    if n_dropped == 0:
+        return sources
+    n_groups = int(np.count_nonzero(np.bincount(group) > 1))
+    logger.info(
+        f"{catalog_key.upper()}: {n_dropped:,} repeat detection(s) of "
+        f"{n_groups:,} source(s) seen in more than one {repeats.image_col!r} "
+        f"within {repeats.radius_arcsec} arcsec dropped; the detection with the "
+        f"smallest {repeats.preferred_min_col!r} is kept."
+    )
+    kept = {
+        name: None if values is None else values[keep]
+        for name, values in sources.arrays().items()
+    }
+    return _sources_from_arrays(kept)
 
 
 # =========================================================================
@@ -781,6 +994,10 @@ def _load_from_vizier_catalog(
     resolved_selection = (
         (row_selection or info.default_row_selection) if info.row_selections else None
     )
+    # The flux limit, the model reference frequency and the provenance band
+    # are at the selected rows' nominal frequency; each row's ``ref_freq``
+    # comes from ``info.freq_col`` when the catalog has one.
+    freq_mhz = info.resolve_freq_mhz(row_selection)
     catalog = _fetch_vizier_catalog(
         catalog_key=catalog_key,
         info=info,
@@ -802,6 +1019,7 @@ def _load_from_vizier_catalog(
             info=info,
             catalog_key=catalog_key,
             flux_limit=flux_limit,
+            freq_mhz=freq_mhz,
             brightness_conversion=brightness_conversion,
             precision=precision,
             region=region,
@@ -812,9 +1030,11 @@ def _load_from_vizier_catalog(
         info=info,
         catalog=catalog,
         flux_limit=flux_limit,
+        freq_mhz=freq_mhz,
         row_rules=row_rules,
     )
     sources = _apply_region_and_dedup(sources=sources, region=region)
+    sources = _keep_one_detection(catalog_key=catalog_key, info=info, sources=sources)
 
     if sources.n_sources == 0:
         _warn_empty_load(
@@ -828,6 +1048,7 @@ def _load_from_vizier_catalog(
             info=info,
             catalog_key=catalog_key,
             flux_limit=flux_limit,
+            freq_mhz=freq_mhz,
             brightness_conversion=brightness_conversion,
             precision=precision,
             region=region,
@@ -844,14 +1065,14 @@ def _load_from_vizier_catalog(
         dec_rad=sources.dec_rad,
         flux=sources.flux_jy,
         spectral_index=sources.spectral_index,
-        ref_freq=np.full(sources.n_sources, info.freq_mhz * 1e6, dtype=np.float64),
+        ref_freq=sources.ref_freq_hz,
         major_arcsec=sources.major_arcsec,
         minor_arcsec=sources.minor_arcsec,
         pa_deg=sources.pa_deg,
         source_name=sources.source_name,
         source_id=sources.source_id,
         model_name=catalog_key,
-        reference_frequency=info.freq_mhz * 1e6,
+        reference_frequency=freq_mhz * 1e6,
         brightness_conversion=brightness_conversion,
         precision=precision,
     )
@@ -862,6 +1083,7 @@ def _load_from_vizier_catalog(
         catalog_key=catalog_key,
         region=region,
         row_selection=resolved_selection,
+        freq_mhz=freq_mhz,
     )
     return sky.replace(provenance=provenance)
 

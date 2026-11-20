@@ -214,6 +214,99 @@ never another table of the same catalogue. A ``max_rows`` load without a
 ``region`` returns the first rows VizieR chooses to serve, which can change
 between requests, so use a region for a reproducible sky.
 
+MALS DR1 Catalog
+^^^^^^^^^^^^^^^^
+
+``load_mals(release="dr1")`` (YAML ``kind: mals_dr1``) loads the MeerKAT
+Absorption Line Survey DR1 catalogue (Deka et al. 2024, ApJS 270, 33; VizieR
+``J/ApJS/270/33``, table ``catalog``). The default release of ``load_mals``
+is DR2, which this section does not describe. The DR1 table has 735,646 rows:
+the SPW2 catalogue (495,325 sources at 1006.0 MHz over 2289 deg2) followed by
+the SPW9 catalogue (240,321 sources at 1380.9 MHz over 1132 deg2), each built
+from 391 pointings. Which rows load is set in the registry entry
+``VIZIER_POINT_CATALOGS["mals_dr1"]``.
+
+**One spectral window per load.** ``SPW/WB`` says which window a row comes
+from ("LSPW_2 and LSPW_9 correspond to SPW2 and SPW9 of the L band", VizieR
+note 2). A source seen in both windows has a row in each, so loading both
+would sum it twice. The ``row_selection`` option picks one:
+
+``spw2`` (default)
+   ``SPW/WB = LSPW_2``, 976.4-1036.5 MHz, image reference frequency
+   1006.0 MHz. This is the paper's reference catalogue, with the larger area
+   and the spectral-index analysis (Deka et al. 2024, Sects. 2 and 5.2).
+``spw9``
+   ``SPW/WB = LSPW_9``, 1350.9-1411.0 MHz, image reference frequency
+   1380.9 MHz. The paper uses this window for its astrometry and flux-scale
+   comparison with NVSS (Sects. 2 and 4).
+
+**Each row at its own frequency.** ``Freq`` is the "reference frequency of the
+continuum image" of the row's pointing in its window, 1005.88-1006.14 MHz in
+SPW2 and 1380.75-1381.11 MHz in SPW9. It is each loaded source's ``ref_freq``,
+read as VizieR prints it (``F7.2`` MHz; VizieR serves it in single precision,
+so it is rounded back to its two declared decimals). ``Flux`` ("total
+integrated flux density") is measured at that frequency. The model's
+``reference_frequency``, the flux limit and the provenance
+``flux_completeness_freq_hz`` are at the window's nominal frequency (1006.0 or
+1380.9 MHz). The spectral index is ``SpMALS``, which is the two-point index
+between the TGSS ADR1 flux at 147 MHz and the row's own ``Flux`` at its own
+``Freq``. Recomputed from TGSS for 12 rows of a 30 arcmin cone, it matches to
+1e-4, so
+``S(nu) = Flux * (nu / Freq) ** SpMALS`` passes through both measurements.
+Rows without ``SpMALS`` (most rows; only TGSS-matched sources have one) get the
+registry default 0.0.
+
+**One detection per source.** Each window's catalogue lists a source once
+for every pointing that detected it, and no DR1 column links the repeats
+(``ID`` is a row number). Rows from *different* pointings that lie within
+6 arcsec of each other are one source. Rows linked this way, directly or
+through other rows, form a group, and the group keeps only its rows from the
+pointing whose detection is nearest its pointing centre (smallest ``SepPtg``):
+the paper notes that rms noise and systematic errors grow with distance from
+the pointing centre (Sect. 3.2). Rows of one pointing are never merged with
+each other. The 6 arcsec radius is the paper's MALS-to-MALS cross-match
+radius (Sect. 5.2). It is also the smallest separation between two sources in
+one image (``SepNN >= 0.1`` arcmin), and about 7 times the 0.8 arcsec
+astrometric error at the median SNR (Sect. 4.1). In five overlap regions,
+the number of merged groups grows by less than 1% between 6 and 12 arcsec.
+From 8 arcsec, groups begin to join two sources that one image lists
+separately. Some bright extended (``M``-type) sources are detected in two
+pointings with centroids 6 to 10 arcsec apart, and those are still loaded
+twice.
+
+The flux limit and ``max_rows`` are applied by VizieR to individual
+detections before repeats are merged. A source whose nearer detection is
+below the limit is loaded from its other pointing, and ``max_rows: N`` can
+load fewer than N sources. A source at the edge of a region can likewise keep
+the detection inside the region even if a nearer-to-centre one lies just
+outside.
+
+.. code-block:: python
+
+   from radiosim.core.precision import PrecisionConfig
+   from radiosim.core.sky.loaders import load_mals
+   from radiosim.core.sky.operations.region import SkyRegion
+
+   precision = PrecisionConfig.standard()
+   region = SkyRegion.cone(169.7877, -6.0254, 0.5)
+   spw2 = load_mals(release="dr1", flux_limit=1e-3, region=region, precision=precision)
+   spw9 = load_mals(
+       release="dr1", flux_limit=1e-3, region=region, row_selection="spw9",
+       precision=precision,
+   )
+
+.. code-block:: yaml
+
+   sky_model:
+     sources:
+       - kind: mals_dr1
+         options:
+           flux_limit: 0.001
+           row_selection: spw9
+
+The window used is recorded in ``provenance.notes``, for example
+``vizier/mals_dr1 (row_selection=spw2)``.
+
 Global Sky Model (GSM)
 ^^^^^^^^^^^^^^^^^^^^^^
 

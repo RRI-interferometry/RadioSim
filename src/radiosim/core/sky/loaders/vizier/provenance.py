@@ -26,6 +26,7 @@ def _build_point_catalog_provenance(
     catalog_key: str,
     region: SkyRegion | None = None,
     row_selection: str | None = None,
+    freq_mhz: float | None = None,
 ) -> SkyProvenance:
     """Build a ``SkyProvenance`` for a point-source catalog from its metadata.
 
@@ -41,6 +42,11 @@ def _build_point_catalog_provenance(
     ``row_selection`` names the catalog row selection the rows were loaded
     with (VizieR entries with ``row_selections`` only); it is recorded in
     ``notes`` so a loaded model says which selection it came from.
+
+    ``freq_mhz`` is the frequency (MHz) of the flux limit and so of the
+    completeness band: the nominal frequency of the row selection loaded
+    (:meth:`VizierCatalogEntry.resolve_freq_mhz`). ``None`` uses
+    ``info.freq_mhz``.
     """
     saturation = getattr(info, "flux_saturation_jy", None)
     upper = float(saturation) if saturation is not None else float("inf")
@@ -92,7 +98,8 @@ def _build_point_catalog_provenance(
         notes = f"racs/{catalog_key}"
     return SkyProvenance(
         flux_completeness_jy=flux_completeness,
-        flux_completeness_freq_hz=float(info.freq_mhz) * 1e6,
+        flux_completeness_freq_hz=float(info.freq_mhz if freq_mhz is None else freq_mhz)
+        * 1e6,
         angular_resolution_rad=angular_resolution_rad,
         sky_coverage=sky_coverage,
         coverage_fraction=coverage_fraction,
