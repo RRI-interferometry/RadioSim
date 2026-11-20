@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 from xml.etree import ElementTree
@@ -32,7 +33,7 @@ from ...support.region_filter import (
 from .provenance import _build_point_catalog_provenance
 
 if TYPE_CHECKING:
-    from astropy.table import Table, TableList
+    from astropy.table import Table
 
     from radiosim.core.precision import PrecisionConfig
     from radiosim.core.sky.containers.model import SkyModel
@@ -80,23 +81,36 @@ def _extract_masked_column(
     return arr
 
 
-def _select_table(
-    tables: TableList | list[Table],
-    info: VizierCatalogEntry,
-) -> Table | None:
-    """Select the correct table from a VizieR TableList.
+def _table_name(table: object) -> str:
+    """The VizieR name astroquery records in a parsed table's ``meta``."""
+    meta = getattr(table, "meta", None)
+    name = meta.get("name") if isinstance(meta, Mapping) else None
+    return name if isinstance(name, str) else ""
 
-    If the catalog metadata specifies a ``table`` name, search for it;
-    otherwise return the first table.  Returns ``None`` if *tables* is
-    empty.
+
+def _select_table(tables: list[Table], info: VizierCatalogEntry) -> Table | None:
+    """Return the table named exactly ``info.vizier_table``, or ``None``.
+
+    The loader requests only that table; another table (a sibling of the same
+    catalogue) is never read in its place. astroquery's ``TableList`` is a
+    ``list`` of tables.
     """
-    if not tables:
-        return None
-    if info.table is not None:
-        for t in tables:
-            if info.table in t.meta.get("name", ""):
-                return t
-    return tables[0]
+    for table in tables:
+        if _table_name(table) == info.vizier_table:
+            return table
+    return None
+
+
+def _require_table(tables: list[Table], info: VizierCatalogEntry) -> Table:
+    """The loader's table from a non-empty parsed answer; raise if it is absent."""
+    table = _select_table(tables, info)
+    if table is None:
+        names = [_table_name(t) for t in tables]
+        raise ValueError(
+            f"VizieR answered with table(s) {names}, not the requested "
+            f"table {info.vizier_table!r}"
+        )
+    return table
 
 
 def _find_name_column(catalog: Table) -> str | None:
@@ -221,27 +235,33 @@ class _VizierAnswer:
     errors: tuple[str, ...]
     unknown_columns: tuple[str, ...]
     has_rows: bool
+    other_tables_with_rows: tuple[str, ...] = ()
+
+
+def _local_name(tag: str) -> str:
+    """An XML tag without its namespace."""
+    return tag.rsplit("}", 1)[-1]
 
 
 def _read_vizier_answer(
     status_code: int,
     content: bytes,
     *,
-    table: str | None,
+    vizier_table: str,
     columns: tuple[str, ...],
 ) -> _VizierAnswer:
-    """Read one raw VizieR answer: its errors, unknown columns and rows.
+    """Read one raw VizieR answer for the table ``vizier_table``.
 
     ``errors`` lists why the answer is a failure: an HTTP status other than
     200, a body that is not a VOTable, an ``INFO`` named ``Error``, or
     ``QUERY_STATUS="ERROR"``. ``unknown_columns`` lists the requested or
-    constrained ``columns`` that VizieR warns it does not know (``Column 'X'
-    unknown in 'T'`` or ``Bad col/cst "X=...", table: T``; VizieR ignores an
-    unknown constraint rather than failing) in the table the loader reads:
-    the table ending in ``/<table>`` when the registry names one; otherwise a
-    column counts as unknown when every table the warnings name lacks it, since
-    a catalogue's other tables routinely lack its columns. ``has_rows`` is true
-    when any table in the answer holds a row (``TR``) or a binary ``STREAM``.
+    constrained ``columns`` that VizieR warns it does not know in
+    ``vizier_table`` itself (``Column 'X' unknown in 'T'`` or ``Bad col/cst
+    "X=...", table: T``; VizieR ignores an unknown constraint rather than
+    failing); a warning about any other table is not about the loader's
+    columns. ``has_rows`` is true when the ``TABLE`` named ``vizier_table``
+    holds a row (``TR``) or a binary ``STREAM``; ``other_tables_with_rows``
+    names any other ``TABLE`` (a nameless one as ``""``) that holds rows.
     """
     if status_code != 200:
         return _VizierAnswer((f"HTTP status {status_code}",), (), False)
@@ -249,17 +269,23 @@ def _read_vizier_answer(
         root = ElementTree.fromstring(content)
     except ElementTree.ParseError as exc:
         return _VizierAnswer((f"the answer is not a VOTable ({exc})",), (), False)
-    if root.tag.rsplit("}", 1)[-1] != "VOTABLE":
+    if _local_name(root.tag) != "VOTABLE":
         return _VizierAnswer(
             (f"the answer is not a VOTable (root element {root.tag!r})",), (), False
         )
     errors: list[str] = []
-    unknown_by_table: dict[str, set[str]] = {}
+    unknown: set[str] = set()
     has_rows = False
+    other_tables_with_rows: list[str] = []
     for element in root.iter():
-        tag = element.tag.rsplit("}", 1)[-1]
-        if tag in {"TR", "STREAM"}:
-            has_rows = True
+        tag = _local_name(element.tag)
+        if tag == "TABLE":
+            if any(_local_name(d.tag) in {"TR", "STREAM"} for d in element.iter()):
+                name = element.get("name", "")
+                if name == vizier_table:
+                    has_rows = True
+                else:
+                    other_tables_with_rows.append(name)
             continue
         if tag != "INFO":
             continue
@@ -271,27 +297,18 @@ def _read_vizier_answer(
             errors.append(value.strip() or "(no message)")
         elif name.lower() == "warning":
             match = _UNKNOWN_COLUMN.search(value) or _BAD_CONSTRAINT.search(value)
-            if match is not None:
-                unknown_by_table.setdefault(match["table"], set()).add(match["column"])
-    unknown: set[str] = set()
-    if table is not None:
-        for name, table_unknown in unknown_by_table.items():
-            if name.endswith(f"/{table}"):
-                unknown |= table_unknown
-    elif unknown_by_table:
-        named_tables = list(unknown_by_table.values())
-        unknown = set(named_tables[0])
-        for table_unknown in named_tables[1:]:
-            unknown &= table_unknown
+            if match is not None and match["table"] == vizier_table:
+                unknown.add(match["column"])
     return _VizierAnswer(
         tuple(errors),
         tuple(column for column in columns if column in unknown),
         has_rows,
+        tuple(other_tables_with_rows),
     )
 
 
 def _check_empty_answer(
-    response: object, *, table: str | None, columns: tuple[str, ...]
+    response: object, *, vizier_table: str, columns: tuple[str, ...]
 ) -> None:
     """Accept the raw repeat of a query that came back empty, or raise.
 
@@ -304,13 +321,21 @@ def _check_empty_answer(
     content = getattr(response, "content", None)
     if not isinstance(status_code, int) or not isinstance(content, bytes):
         raise ValueError("VizieR returned no HTTP response")
-    answer = _read_vizier_answer(status_code, content, table=table, columns=columns)
+    answer = _read_vizier_answer(
+        status_code, content, vizier_table=vizier_table, columns=columns
+    )
     if answer.errors:
         raise ValueError("VizieR reported: " + "; ".join(answer.errors))
     if answer.unknown_columns:
         raise ValueError(
             "VizieR does not know column(s) "
             + ", ".join(repr(column) for column in answer.unknown_columns)
+        )
+    if answer.other_tables_with_rows:
+        raise ValueError(
+            "VizieR answered with rows from table(s) "
+            f"{list(answer.other_tables_with_rows)}, not only the requested "
+            f"table {vizier_table!r}"
         )
     if answer.has_rows:
         raise ValueError(
@@ -354,18 +379,18 @@ class _VizierQueries(Protocol):
 
 
 def _query_vizier_region(
-    v: _VizierQueries, sub: SkyRegion, vizier_id: str, *, raw: bool
+    v: _VizierQueries, sub: SkyRegion, vizier_table: str, *, raw: bool
 ) -> object:
     """One cone or box query; ``raw`` returns the HTTP response instead."""
     query = v.query_region_async if raw else v.query_region
     if isinstance(sub, ConeRegion):
-        return query(sub.center, radius=sub.radius, catalog=[vizier_id])
+        return query(sub.center, radius=sub.radius, catalog=[vizier_table])
     if isinstance(sub, BoxRegion):
         return query(
             sub.center,
             width=sub.width,
             height=sub.height,
-            catalog=[vizier_id],
+            catalog=[vizier_table],
         )
     raise TypeError(f"VizieR queries take cone or box regions, not {sub!r}")
 
@@ -380,19 +405,22 @@ def _fetch_vizier_catalog(
     allow_full_catalog: bool,
     row_rules: tuple[VizierRowRule, ...],
 ) -> Table | None:
-    """Fetch the catalog rows VizieR selects, or ``None`` if it selects none.
+    """Fetch the rows VizieR selects from ``info.vizier_table``, or ``None``.
 
-    Each query is first made through astroquery's parsing call; an answer with
-    rows is used exactly as it comes back. Astroquery parses a failed answer
-    (HTTP error, outage page, error VOTable) to the same empty list as a
-    genuine "no row matches", so a query that comes back empty is repeated
-    raw and judged on that repeat alone (:func:`_check_empty_answer`).
+    Only the registry's one table is requested, so an answer never mixes in a
+    sibling table of the same catalogue, and only a table of exactly that name
+    is read. Each query is first made through astroquery's parsing call; an
+    answer with rows is used exactly as it comes back. Astroquery parses a
+    failed answer (HTTP error, outage page, error VOTable) to the same empty
+    list as a genuine "no row matches", so a query that comes back empty is
+    repeated raw and judged on that repeat alone (:func:`_check_empty_answer`).
 
     Invariant: ``None`` is returned, and a sub-cone of a union is skipped, only
     if one single VizieR answer was an HTTP 200 VOTable with no error, no
-    unknown requested or constrained column in the table read, and no rows.
-    Every other sequence of answers either yields rows from one answer or
-    raises.
+    warning that a requested or constrained column is unknown in
+    ``info.vizier_table``, no row in that table, and no row in any other
+    table. Every other sequence of answers either yields that table's rows
+    from one answer or raises.
     """
     if region is None and max_rows is None and not allow_full_catalog:
         raise ValueError(
@@ -429,33 +457,30 @@ def _fetch_vizier_catalog(
             all_tables = []
             atomic_regions = region._iter_atomic()
             for sub in atomic_regions:
-                tables = _query_vizier_region(v, sub, info.vizier_id, raw=False)
+                tables = _query_vizier_region(v, sub, info.vizier_table, raw=False)
                 if tables:
-                    table = _select_table(tables, info)
-                    if table is not None:
-                        all_tables.append(table)
+                    all_tables.append(_require_table(tables, info))
                 else:
                     # An errored sub-cone raises; only a genuinely empty one
                     # is skipped.
                     _check_empty_answer(
-                        _query_vizier_region(v, sub, info.vizier_id, raw=True),
-                        table=info.table,
+                        _query_vizier_region(v, sub, info.vizier_table, raw=True),
+                        vizier_table=info.vizier_table,
                         columns=checked_columns,
                     )
             if not all_tables:
                 return None
             return vstack(all_tables) if len(all_tables) > 1 else all_tables[0]
 
-        tables = v.get_catalogs(info.vizier_id)
+        tables = v.get_catalogs(info.vizier_table)
         if not tables:
             _check_empty_answer(
-                v.get_catalogs_async(info.vizier_id),
-                table=info.table,
+                v.get_catalogs_async(info.vizier_table),
+                vizier_table=info.vizier_table,
                 columns=checked_columns,
             )
             return None
-        catalog = _select_table(tables, info)
-        return catalog if catalog is not None else tables[0]
+        return _require_table(tables, info)
     except (ConnectionError, TypeError, AttributeError, NameError):
         # Network errors propagate as-is; programming errors (TypeError/
         # AttributeError/NameError) are NOT relabeled as "schema may have

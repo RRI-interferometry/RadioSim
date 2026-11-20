@@ -236,6 +236,15 @@ class VizierCatalogEntry(_CatalogBase):
     vizier_id: str = Field(
         ..., description="VizieR catalog identifier (e.g. 'VIII/97')"
     )
+    vizier_table: str = Field(
+        ...,
+        min_length=1,
+        description=(
+            "Full VizieR identifier of the one table the loader reads, exactly "
+            "as VizieR names it in its answers (e.g. 'J/ApJS/255/30/comp'). "
+            "Only this table is requested, and only a table of this name is read."
+        ),
+    )
     description: str = Field(
         ..., description="Short catalog description (1-2 sentences)"
     )
@@ -258,9 +267,6 @@ class VizierCatalogEntry(_CatalogBase):
             "allow_full_catalog": "allow_full_catalog",
         },
         description="Config field to loader kwarg mapping",
-    )
-    table: str | None = Field(
-        default=None, description="VizieR table name (None = first table)"
     )
     ra_col: str = Field(..., description="RA column name in the catalog")
     dec_col: str = Field(..., description="Declination column name")
@@ -756,6 +762,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
     "vlssr": VizierCatalogEntry(
         **_vizier_registry_identity("vlssr"),
         vizier_id="VIII/97",
+        vizier_table="VIII/97/catalog",
         description=(
             "VLSSr: VLA Low-Frequency Sky Survey Redux (Lane et al. 2014). "
             "73.8 MHz, ~93k sources, 75 arcsec resolution."
@@ -773,6 +780,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
     "tgss": VizierCatalogEntry(
         **_vizier_registry_identity("tgss"),
         vizier_id="J/A+A/598/A78",
+        vizier_table="J/A+A/598/A78/table3",
         description=(
             "TGSS ADR1: GMRT 150 MHz Sky Survey (Intema et al. 2017). "
             "~624k sources, 25 arcsec resolution."
@@ -793,6 +801,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
     "wenss": VizierCatalogEntry(
         **_vizier_registry_identity("wenss"),
         vizier_id="VIII/62",
+        vizier_table="VIII/62/wenss",
         description=(
             "WENSS: Westerbork Northern Sky Survey (Rengelink et al. 1997). "
             "325 MHz, ~229k sources, dec >= +30 deg."
@@ -812,6 +821,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
     "sumss": VizierCatalogEntry(
         **_vizier_registry_identity("sumss"),
         vizier_id="VIII/81B",
+        vizier_table="VIII/81B/sumss212",
         description=(
             "SUMSS: Sydney University Molonglo Sky Survey (Mauch et al. 2003). "
             "843 MHz, ~211k sources, dec < -30 deg."
@@ -833,6 +843,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
     "nvss": VizierCatalogEntry(
         **_vizier_registry_identity("nvss"),
         vizier_id="VIII/65",
+        vizier_table="VIII/65/nvss",
         description=(
             "NVSS: NRAO VLA Sky Survey (Condon et al. 1998). "
             "1.4 GHz, ~1.8M sources, 45 arcsec resolution."
@@ -862,7 +873,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
             },
         ),
         vizier_id="J/ApJS/255/30",
-        table="comp",
+        vizier_table="J/ApJS/255/30/comp",
         description=(
             "VLASS QL Ep.1: VLA Sky Survey Quick Look (Gordon et al. 2021). "
             "3 GHz, ~1.9M components in the authors' main sample (the default "
@@ -944,6 +955,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
     "lotss_dr1": VizierCatalogEntry(
         **_vizier_registry_identity("lotss_dr1"),
         vizier_id="J/A+A/622/A1",
+        vizier_table="J/A+A/622/A1/lotssdr1",
         description=(
             "LoTSS DR1: LOFAR Two-metre Sky Survey (Shimwell et al. 2019). "
             "120-168 MHz, ~326k sources, 6 arcsec resolution."
@@ -961,6 +973,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
     "lotss_dr2": VizierCatalogEntry(
         **_vizier_registry_identity("lotss_dr2"),
         vizier_id="J/A+A/659/A1",
+        vizier_table="J/A+A/659/A1/catalog",
         description=(
             "LoTSS DR2: LOFAR Two-metre Sky Survey (Shimwell et al. 2022). "
             "120-168 MHz, ~4.4M sources, 27% of northern sky."
@@ -977,7 +990,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
     "3c": VizierCatalogEntry(
         **_vizier_registry_identity("3c"),
         vizier_id="VIII/1",
-        table="3cr",
+        vizier_table="VIII/1A/3cr",
         description=(
             "3CR: Revised Third Cambridge Catalogue (Bennett 1962). "
             "178 MHz, 328 sources. B1950 FK4 coords, converted to ICRS."
@@ -997,6 +1010,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
     "gleam_egc": VizierCatalogEntry(
         **_vizier_registry_identity("gleam_egc"),
         vizier_id="VIII/100/gleamegc",
+        vizier_table="VIII/100/gleamegc",
         description=(
             "GLEAM EGC: MWA Extragalactic Catalogue (Hurley-Walker et al. 2017). "
             "72-231 MHz, ~307k sources. Per-source spectral indices."
@@ -1014,6 +1028,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
     "gleam_x_dr1": VizierCatalogEntry(
         **_vizier_registry_identity("gleam_x_dr1"),
         vizier_id="VIII/110/catalog",
+        vizier_table="VIII/110/catalog",
         description=(
             "GLEAM-X DR1: MWA Extended DR1 (Hurley-Walker et al. 2022). "
             "72-231 MHz, ~79k sources, higher resolution than GLEAM."
@@ -1031,6 +1046,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
     "gleam_x_dr2": VizierCatalogEntry(
         **_vizier_registry_identity("gleam_x_dr2"),
         vizier_id="VIII/113/catalog2",
+        vizier_table="VIII/113/catalog2",
         description=(
             "GLEAM-X DR2: MWA Extended DR2 (Ross et al. 2024). "
             "72-231 MHz, ~625k sources, South Galactic Pole."
@@ -1048,6 +1064,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
     "gleam_gal": VizierCatalogEntry(
         **_vizier_registry_identity("gleam_gal"),
         vizier_id="VIII/102/gleamgal",
+        vizier_table="VIII/102/gleamgal",
         description=(
             "GLEAM Galactic Plane: MWA Galactic component (Hurley-Walker et al. 2019). "
             "72-231 MHz, ~22k sources, |b| < 10 deg."
@@ -1066,7 +1083,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
     "mals_dr1": VizierCatalogEntry(
         **_vizier_registry_identity("mals_dr1"),
         vizier_id="J/ApJS/270/33",
-        table="catalog",
+        vizier_table="J/ApJS/270/33/catalog",
         description=(
             "MALS DR1: MeerKAT Absorption Line Survey (Deka et al. 2024). "
             "L-band, ~495k sources from 391 pointings."
@@ -1084,8 +1101,8 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
     "mals_dr2": VizierCatalogEntry(
         **_vizier_registry_identity("mals_dr2"),
         vizier_id="J/A+A/690/A163",
+        vizier_table="J/A+A/690/A163/all",
         default_flux_limit=0.001,
-        table="all",
         description=(
             "MALS DR2: MeerKAT Wideband Continuum (Wagenveld et al. 2024). "
             "L-band, ~972k sources, depth ~10 uJy/beam."

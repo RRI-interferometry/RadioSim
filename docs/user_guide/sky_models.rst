@@ -207,7 +207,12 @@ naming the catalogue, region, flux limit and selection, not an error; a sky
 made only of such models simulates to zero visibilities. A failed VizieR
 request still raises. astroquery caches VizieR answers, so if a server
 outage page was cached, the same query keeps raising after the server
-recovers until that cache entry expires or is cleared.
+recovers until that cache entry expires or is cleared. Every VizieR loader
+asks for, and reads, only the one table its registry entry names
+(``VIZIER_POINT_CATALOGS[key].vizier_table``, e.g. ``J/ApJS/255/30/comp``),
+never another table of the same catalogue. A ``max_rows`` load without a
+``region`` returns the first rows VizieR chooses to serve, which can change
+between requests, so use a region for a reproducible sky.
 
 Global Sky Model (GSM)
 ^^^^^^^^^^^^^^^^^^^^^^

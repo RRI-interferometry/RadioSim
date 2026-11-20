@@ -573,6 +573,7 @@ def test_catalog_entries_still_reject_bad_flux_unit():
     with pytest.raises(ValidationError, match="flux_unit"):
         VizierCatalogEntry(
             vizier_id="X/1",
+            vizier_table="X/1/t",
             description="bad",
             ra_col="RA",
             dec_col="DEC",

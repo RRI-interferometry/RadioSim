@@ -26,6 +26,7 @@ class TestSchemaEnforcement:
     def test_vizier_missing_vizier_id(self):
         with pytest.raises(ValidationError):
             VizierCatalogEntry(
+                vizier_table="VIII/97/catalog",
                 description="test",
                 ra_col="RA",
                 dec_col="DEC",
@@ -38,6 +39,7 @@ class TestSchemaEnforcement:
         with pytest.raises(ValidationError):
             VizierCatalogEntry(
                 vizier_id="VIII/97",
+                vizier_table="VIII/97/catalog",
                 description="test",
                 dec_col="DEC",
                 flux_col="Flux",
@@ -49,6 +51,7 @@ class TestSchemaEnforcement:
         with pytest.raises(ValidationError):
             VizierCatalogEntry(
                 vizier_id="VIII/97",
+                vizier_table="VIII/97/catalog",
                 description="test",
                 ra_col="RA",
                 dec_col="DEC",
@@ -196,13 +199,14 @@ class TestDefaults:
     def test_vizier_defaults(self):
         entry = VizierCatalogEntry(
             vizier_id="TEST/1",
+            vizier_table="TEST/1/table",
             description="test",
             ra_col="RA",
             dec_col="DEC",
             flux_col="Flux",
             freq_mhz=100.0,
         )
-        assert entry.table is None
+        assert entry.vizier_table == "TEST/1/table"
         assert entry.flux_unit == "Jy"
         assert entry.spindex_col is None
         assert entry.default_spindex == -0.7
@@ -321,6 +325,7 @@ class TestFluxUnitConversionFactor:
         with pytest.raises(ValidationError, match="flux_unit"):
             VizierCatalogEntry(
                 vizier_id="VIII/0",
+                vizier_table="VIII/0/t",
                 description="bogus",
                 ra_col="RA",
                 dec_col="DEC",

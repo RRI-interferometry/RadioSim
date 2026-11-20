@@ -22,6 +22,7 @@ from __future__ import annotations
 import io
 import logging
 import warnings
+from xml.sax.saxutils import quoteattr
 
 import astropy.units as u
 import numpy as np
@@ -46,8 +47,11 @@ from tests.fixtures.vizier_responses import (
     NVSS_OUTAGE_VOTABLE,
     RENAMED_COLUMNS_STATUS,
     RENAMED_COLUMNS_VOTABLE,
+    THREE_C_3DEG_ANSWERS,
     UNKNOWN_CONSTRAINT_STATUS,
     UNKNOWN_CONSTRAINT_VOTABLE,
+    VLASS_1DEG_ANSWERS,
+    VLSSR_MAX_ROWS_ANSWERS,
 )
 from tests.fixtures.vlass_cone import (
     VLASS_CONE_CENTER_DEG,
@@ -677,7 +681,7 @@ def test_whole_catalog_query_with_no_selected_row_loads_an_empty_model(fake_vizi
         flux_limit=0.0, max_rows=5, precision=PRECISION
     )
     assert sky.n_point_sources == 0
-    assert fake.instances[0].raw_queries == [{"vizier_id": "J/ApJS/255/30"}]
+    assert fake.instances[0].raw_queries == [{"vizier_id": "J/ApJS/255/30/comp"}]
 
 
 def test_union_of_empty_cones_checks_every_cone(fake_vizier):
@@ -706,6 +710,7 @@ def test_other_catalog_with_no_selected_row_loads_an_empty_model(fake_vizier):
             "PA": [15.0],
         }
     )
+    table.meta["name"] = "VIII/65/nvss"
     fake_vizier(
         table,
         honour_constraints=True,
@@ -962,14 +967,17 @@ def test_rows_fetched_but_none_kept_logs_a_warning(fake_vizier, caplog):
 def test_read_vizier_answer_on_the_captured_answers():
     columns = ("RAJ2000", "DEJ2000", "Ftot", "DupFlag", "MainSample")
     empty = vizier_core._read_vizier_answer(
-        EMPTY_SELECTION_STATUS, EMPTY_SELECTION_VOTABLE, table="comp", columns=columns
+        EMPTY_SELECTION_STATUS,
+        EMPTY_SELECTION_VOTABLE,
+        vizier_table="J/ApJS/255/30/comp",
+        columns=columns,
     )
     # The 'subtile' table's warnings name these columns but it is not read.
     assert empty.errors == () and empty.unknown_columns == () and not empty.has_rows
     missing = vizier_core._read_vizier_answer(
         CATALOG_NOT_FOUND_STATUS,
         CATALOG_NOT_FOUND_VOTABLE,
-        table="comp",
+        vizier_table="J/ApJS/255/30/comp",
         columns=columns,
     )
     assert missing.errors[0] == "Table or Catalog not found: J/ApJS/255/999"
@@ -977,62 +985,244 @@ def test_read_vizier_answer_on_the_captured_answers():
     renamed = vizier_core._read_vizier_answer(
         RENAMED_COLUMNS_STATUS,
         RENAMED_COLUMNS_VOTABLE,
-        table="comp",
+        vizier_table="J/ApJS/255/30/comp",
         columns=("RAJ2000x", "Ftotx", "RAJ2000"),
     )
     assert renamed.unknown_columns == ("RAJ2000x", "Ftotx")
     constraint = vizier_core._read_vizier_answer(
         UNKNOWN_CONSTRAINT_STATUS,
         UNKNOWN_CONSTRAINT_VOTABLE,
-        table="comp",
+        vizier_table="J/ApJS/255/30/comp",
         columns=("Ftot", "MainSamplx"),
     )
     assert constraint.unknown_columns == ("MainSamplx",)
     rows = vizier_core._read_vizier_answer(
-        200, _votable_bytes(_quality_flagged_row()), table="comp", columns=columns
+        200,
+        _votable_bytes(_quality_flagged_row()),
+        vizier_table="J/ApJS/255/30/comp",
+        columns=columns,
     )
     assert rows.has_rows and rows.errors == ()
 
 
 def _warning_votable(*warnings: str) -> bytes:
-    infos = "".join(f'<INFO name="Warning" value="{w}"/>' for w in warnings)
+    infos = "".join(f'<INFO name="Warning" value={quoteattr(w)}/>' for w in warnings)
     return (
         '<?xml version="1.0"?><VOTABLE xmlns="http://www.ivoa.net/xml/VOTable/v1.3">'
         f"{infos}<RESOURCE></RESOURCE></VOTABLE>"
     ).encode()
 
 
-def test_read_vizier_answer_without_a_declared_table():
-    """A catalogue entry with no ``table``: a column counts as unknown only
-    when every table the warnings name lacks it."""
+def test_read_vizier_answer_reads_only_the_loaders_table():
+    """Warnings about another table are not about the loader's columns, and a
+    table that warns about nothing knows them."""
     content = _warning_votable(
-        "Column 'A' unknown in 'X/1/t1'",
-        "Column 'B' unknown in 'X/1/t1'",
-        "Column 'B' unknown in 'X/1/t2'",
+        "Column 'A' unknown in 'X/1/sibling'",
+        "Column 'B' unknown in 'X/1/sibling'",
+        "Column 'B' unknown in 'X/1/t'",
+        'Bad col/cst "C==1", table: X/1/t',
     )
     answer = vizier_core._read_vizier_answer(
-        200, content, table=None, columns=("A", "B")
+        200, content, vizier_table="X/1/t", columns=("A", "B", "C")
     )
-    assert answer.unknown_columns == ("B",)
-    clean = vizier_core._read_vizier_answer(
-        200, _warning_votable(), table=None, columns=("A", "B")
+    assert answer.unknown_columns == ("B", "C")
+    quiet = vizier_core._read_vizier_answer(
+        200,
+        _warning_votable("Column 'A' unknown in 'X/1/sibling'"),
+        vizier_table="X/1/t",
+        columns=("A", "B"),
     )
-    assert clean.unknown_columns == ()
+    assert quiet.unknown_columns == ()
     status = (
         b'<?xml version="1.0"?><VOTABLE xmlns="http://www.ivoa.net/xml/VOTable/v1.3">'
         b'<RESOURCE><INFO name="QUERY_STATUS" value="ERROR"/></RESOURCE></VOTABLE>'
     )
     assert vizier_core._read_vizier_answer(
-        200, status, table=None, columns=()
+        200, status, vizier_table="X/1/t", columns=()
     ).errors == ("ERROR",)
+
+
+def _table_votable(name: str | None, data: str) -> bytes:
+    name_attr = "" if name is None else f' name="{name}"'
+    return (
+        '<?xml version="1.0"?><VOTABLE xmlns="http://www.ivoa.net/xml/VOTable/v1.3">'
+        f'<RESOURCE><TABLE{name_attr}><FIELD name="RAJ2000" datatype="double"/>'
+        f"<DATA>{data}</DATA></TABLE></RESOURCE></VOTABLE>"
+    ).encode()
+
+
+_TR_ROW = "<TABLEDATA><TR><TD>1</TD></TR></TABLEDATA>"
+_BINARY_ROW = '<BINARY><STREAM encoding="base64">QF4AAAAAAAA=</STREAM></BINARY>'
+
+
+def test_binary_stream_rows_count_as_rows():
+    """A VOTable can carry rows as a base64 BINARY STREAM instead of TR."""
+    table = "J/ApJS/255/30/comp"
+    answer = vizier_core._read_vizier_answer(
+        200, _table_votable(table, _BINARY_ROW), vizier_table=table, columns=()
+    )
+    assert answer.has_rows and answer.other_tables_with_rows == ()
+    with pytest.raises(ValueError, match="first answer held no rows"):
+        vizier_core._check_empty_answer(
+            _FakeResponse(200, _table_votable(table, _BINARY_ROW)),
+            vizier_table=table,
+            columns=(),
+        )
+    empty = vizier_core._read_vizier_answer(
+        200,
+        _table_votable(table, "<TABLEDATA></TABLEDATA>"),
+        vizier_table=table,
+        columns=(),
+    )
+    assert not empty.has_rows
+
+
+@pytest.mark.parametrize(
+    ("name", "data"),
+    [
+        ("J/ApJS/255/30/subtile", _TR_ROW),
+        ("J/ApJS/255/30/subtile", _BINARY_ROW),
+        (None, _TR_ROW),
+    ],
+    ids=["sibling-tr", "sibling-stream", "nameless-tr"],
+)
+def test_rows_of_another_table_in_an_empty_answer_raise(name, data):
+    """Only the loader's table is requested, so rows of any other table mean
+    the answer is not what was asked for."""
+    with pytest.raises(ValueError, match="rows from table"):
+        vizier_core._check_empty_answer(
+            _FakeResponse(200, _table_votable(name, data)),
+            vizier_table="J/ApJS/255/30/comp",
+            columns=(),
+        )
+
+
+def test_parsed_answer_with_only_a_sibling_table_raises(fake_vizier):
+    """A sibling table is never read in place of the loader's table."""
+    row = _quality_flagged_row()
+    sibling = row.copy()
+    sibling.meta["name"] = "J/ApJS/255/30/subtile"
+    fake_vizier(row, server_answers=[_ServerAnswer(200, b"", sibling)])
+    with pytest.raises(RuntimeError, match="not the requested table"):
+        loader_registry.loader("vlass")(
+            flux_limit=0.0,
+            region=_cone_around(row),
+            precision=PRECISION,
+            row_selection="all",
+        )
+
+
+# --- Real answers keyed by the requested identifier: the request before this
+# fix (catalogue level) gets the sibling-carrying answer the server gave it,
+# the request now (table level) gets the server's answer to that one.
+
+
+class _ReplayVizier:
+    """``Vizier`` stand-in that answers each request with the captured answer
+    for the identifier requested, parsed by astroquery's own parser."""
+
+    answers: dict[str, tuple[int, bytes]] = {}
+    requested: list[str] = []
+
+    def __init__(self, columns, row_limit):
+        self.columns = list(columns)
+        self.row_limit = row_limit
+        self.column_filters: dict[str, str] = {}
+
+    def _response(self, catalog):
+        ident = catalog[0] if isinstance(catalog, list) else catalog
+        _ReplayVizier.requested.append(ident)
+        status, body = _ReplayVizier.answers[ident]
+        return _FakeResponse(status, body)
+
+    def _parse(self, response):
+        from astroquery.vizier import Vizier
+
+        if response.status_code != 200:
+            return []
+        return Vizier._parse_result(response) or []
+
+    def query_region(self, center, *, catalog, **kwargs):
+        return self._parse(self._response(catalog))
+
+    def query_region_async(self, center, *, catalog, **kwargs):
+        return self._response(catalog)
+
+    def get_catalogs(self, catalog):
+        return self._parse(self._response(catalog))
+
+    def get_catalogs_async(self, catalog):
+        return self._response(catalog)
+
+
+@pytest.fixture
+def replay_vizier(monkeypatch):
+    def install(answers):
+        _ReplayVizier.answers = dict(answers)
+        _ReplayVizier.requested = []
+        monkeypatch.setattr(vizier_core, "Vizier", _ReplayVizier)
+        monkeypatch.setattr(vizier_core, "require_service", lambda *_a, **_k: None)
+        return _ReplayVizier
+
+    return install
+
+
+@pytest.mark.parametrize(
+    ("key", "answers", "kwargs"),
+    [
+        (
+            "vlass",
+            VLASS_1DEG_ANSWERS,
+            {"flux_limit": 1.0e3, "region": SkyRegion.cone(150.0, 2.0, 1.0)},
+        ),
+        ("vlssr", VLSSR_MAX_ROWS_ANSWERS, {"flux_limit": 1.0e6, "max_rows": 5}),
+        (
+            "3c",
+            THREE_C_3DEG_ANSWERS,
+            {
+                "flux_limit": 1.0e6,
+                "region": SkyRegion.cone(187.2779154, 2.0523883, 3.0),
+            },
+        ),
+    ],
+    ids=["vlass-1deg-subtile-rows", "vlssr-max-rows-sibling", "3c-3deg-only-sibling"],
+)
+def test_empty_selection_beside_sibling_tables_loads_an_empty_model(
+    replay_vizier, caplog, key, answers, kwargs
+):
+    """On 3e8f50c these raised: 'retry' (vlass), an unknown-column error
+    (vlssr), and a raw KeyError from reading the 3c sibling table."""
+    replay = replay_vizier(answers)
+    with caplog.at_level(logging.WARNING, logger=vizier_core.logger.name):
+        sky = loader_registry.loader(key)(precision=PRECISION, **kwargs)
+    assert sky.n_point_sources == 0
+    table = VIZIER_POINT_CATALOGS[key].vizier_table
+    assert replay.requested == [table, table]
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    assert f"Catalog '{key}' loaded 0 sources" in warnings[0].getMessage()
+
+
+def test_catalogue_level_answer_with_sibling_rows_is_not_taken_as_empty():
+    """Read for the loader's table, the old request's answer is rejected
+    rather than accepted as an empty selection."""
+    status, body = VLASS_1DEG_ANSWERS["J/ApJS/255/30"]
+    with pytest.raises(ValueError, match="rows from table.*subtile"):
+        vizier_core._check_empty_answer(
+            _FakeResponse(status, body),
+            vizier_table="J/ApJS/255/30/comp",
+            columns=("RAJ2000",),
+        )
 
 
 def test_check_empty_answer_needs_an_http_response():
     with pytest.raises(ValueError, match="no HTTP response"):
-        vizier_core._check_empty_answer(None, table="comp", columns=())
+        vizier_core._check_empty_answer(
+            None, vizier_table="J/ApJS/255/30/comp", columns=()
+        )
     vizier_core._check_empty_answer(
         _FakeResponse(EMPTY_SELECTION_STATUS, EMPTY_SELECTION_VOTABLE),
-        table="comp",
+        vizier_table="J/ApJS/255/30/comp",
         columns=("RAJ2000",),
     )
 
@@ -1126,6 +1316,7 @@ def test_other_catalog_requests_are_unchanged(fake_vizier):
             "PA": [15.0, 16.0],
         }
     )
+    table.meta["name"] = "VIII/65/nvss"
     fake = fake_vizier(table)
     sky = loader_registry.loader("nvss")(
         flux_limit=1.0, region=_cone_region(), precision=PRECISION
@@ -1133,6 +1324,8 @@ def test_other_catalog_requests_are_unchanged(fake_vizier):
     (request,) = fake.instances
     assert request.columns == ["RAJ2000", "DEJ2000", "S1.4", "MajAxis", "MinAxis", "PA"]
     assert request.column_filters == {"S1.4": ">=1000.0"}
+    # From its one table now, rather than the catalogue VIII/65.
+    assert [q["catalog"] for q in request.queries] == [["VIII/65/nvss"]]
     assert sky.n_point_sources == 1
     assert sky.provenance.notes == "vizier/nvss"
 
@@ -1161,6 +1354,7 @@ def _entry(**overrides):
 
     fields = {
         "vizier_id": "X/1",
+        "vizier_table": "X/1/t",
         "description": "test",
         "loader_name": "x",
         "ra_col": "RA",

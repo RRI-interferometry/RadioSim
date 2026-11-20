@@ -367,27 +367,44 @@ Fixed
   quality-flagged components, which include the lobes of some bright
   extended sources.
 
-- Every VizieR point-catalogue loader now returns an empty sky model, with
-  its normal provenance and a warning naming the catalogue, region, flux
-  limit and row selection, when VizieR selects no row for the region, flux
-  limit and row rules. Before, astroquery's empty answer was treated as a
-  failed download and raised ``RuntimeError`` ("Failed to fetch ... the
-  VizieR schema may have changed"): checked live on the CfA mirror on
-  2026-11-20 for ``nvss``, ``tgss``, ``sumss``, ``wenss`` and ``vlass``
-  with a flux limit above every source in a 1 deg cone. With the default
-  VLASS selection this also hit any region whose components are all quality
-  flagged (a 10 arcsec cone around a ``QualFlag = 1`` component now loads
-  0 rows; ``row_selection: all`` loads it). astroquery parses a failed answer
-  (HTTP error, outage page, error VOTable) to the same empty list, so a query
-  that comes back empty is repeated raw and the empty model rests on that one
-  answer alone: it must be an HTTP 200 VOTable with no ``Error`` INFO or
-  ``QUERY_STATUS="ERROR"``, no warning that a requested or constrained column
-  is unknown in the table the loader reads (VizieR ignores an unknown
-  constraint instead of failing), and no rows. Any other repeat raises, with
-  VizieR's message, the unknown column's name, or, if the repeat has rows
-  the first answer lacked, a request to retry. Each sub-cone of a union is
-  judged the same way, so a failed sub-cone now raises instead of leaving a
-  partial sky. Answers with rows are requested and read exactly as before.
+- Every VizieR point-catalogue loader now reads exactly one table, and returns
+  an empty sky model, with its normal provenance and a warning naming the
+  catalogue, region, flux limit and row selection, when VizieR selects no row
+  of it. Each ``VizierCatalogEntry`` now names that table in the required
+  ``vizier_table`` (e.g. ``J/ApJS/255/30/comp``, ``VIII/65/nvss``,
+  ``VIII/1A/3cr``), which replaces the optional ``table`` substring; only that
+  table is requested, and only a table of exactly that name is read. Before,
+  whole catalogues were requested and the first table returned was read when
+  the named one was absent, so an empty selection could read a sibling table
+  and raise a raw ``KeyError``: ``3c`` (``'S178MHz'``, 1 deg cone, 1e4 Jy
+  limit) and ``mals_dr2`` (``'FluxTot'``, a 10 arcsec cone and a two-cone
+  union at the default limit), both checked live. VizieR also returned rows
+  of sibling tables (for example VLASS's ``subtile``) in the answer to an
+  empty selection. An empty answer was also treated as a failed download
+  and raised ``RuntimeError`` ("Failed to fetch ... the VizieR schema may have
+  changed"): checked live on the CfA mirror on 2026-11-20 for ``nvss``,
+  ``tgss``, ``sumss``, ``wenss`` and ``vlass`` with a flux limit above every
+  source in a 1 deg cone, and, under the default VLASS selection, in any
+  region whose components are all quality flagged (a 10 arcsec cone around a
+  ``QualFlag = 1`` component now loads 0 rows; ``row_selection: all`` loads
+  it). astroquery parses a failed answer (HTTP error, outage page, error
+  VOTable) to the same empty list, so a query that comes back empty is
+  repeated raw and the empty model rests on that one answer alone: it must be
+  an HTTP 200 VOTable with no ``Error`` INFO or ``QUERY_STATUS="ERROR"``, no
+  warning that a requested or constrained column is unknown in the loader's
+  table (VizieR ignores an unknown constraint instead of failing), no row in
+  that table and no row in any other. Any other repeat raises, with VizieR's
+  message, the unknown column's name, or, if the repeat has rows the first
+  answer lacked, a request to retry. Each sub-cone of a union is judged the
+  same way, so a failed sub-cone now raises instead of leaving a partial sky.
+  Compared live on the IDIA mirror with the previous commit for all 15
+  catalogues in a 10 arcsec, 1 deg and 3 deg cone, a 2 x 2 deg box and a
+  two-cone union, every load returns the same rows, positions and fluxes,
+  except that ``mals_dr2`` no longer raises and ``wenss`` still fails on its
+  masked integer column as before; only the requested identifier changed. A
+  ``max_rows`` request with no region returns as many rows as before, but
+  which rows VizieR serves for it is not fixed by the query (equivalent
+  spellings of one constraint return different slices).
 
 - ``regrid_healpix_model`` now preserves physical Stokes-I intensity when
   changing the NSIDE of a ``planck``-labelled map. It regrids each channel in

@@ -232,18 +232,18 @@ def get_catalog_columns(catalog_key: str) -> dict[str, Any]:
 
     try:
         v = Vizier(columns=["**"], row_limit=1)
-        tables = v.get_catalogs(info.vizier_id)
+        tables = v.get_catalogs(info.vizier_table)
         if not tables:
             raise RuntimeError(f"No tables returned from VizieR for '{catalog_key}'.")
 
-        catalog = None
-        if info.table is not None:
-            for t in tables:
-                if info.table in t.meta.get("name", ""):
-                    catalog = t
-                    break
+        catalog = next(
+            (t for t in tables if t.meta.get("name", "") == info.vizier_table), None
+        )
         if catalog is None:
-            catalog = tables[0]
+            raise RuntimeError(
+                f"VizieR did not return the table {info.vizier_table!r} "
+                f"for '{catalog_key}'."
+            )
 
         columns = list(catalog.colnames)
 
