@@ -4,14 +4,14 @@
   xsi:schemaLocation="http://www.ivoa.net/xml/VOTable/v1.3 http://www.ivoa.net/xml/VOTable/v1.3">
  <DESCRIPTION>
    VizieR Astronomical Server vizier.idia.ac.za
-    Date: 2026-11-20T22:29:56 [V7.6.1]
+    Date: 2026-11-20T23:27:00 [V7.6.1]
    Explanations and Statistics of UCDs:			See LINK below
    In case of problem, please report to:	cds-question@unistra.fr
  </DESCRIPTION>
 <!-- VOTable description at http://www.ivoa.net/Documents/latest/VOT.html -->
 <INFO name="service_protocol" value="ASU">  IVOID of the protocol through which the data was retrieved</INFO>
-<INFO name="request_date" value="2026-11-20T22:29:57">  Query execution date</INFO>
-<INFO name="request" value="https://vizier.idia.ac.za/viz-bin/votable?-oc.form=d&amp;-source=J/ApJS/270/33/catalog&amp;-out.max=unlimited&amp;-out=RAJ2000,DEJ2000,Flux,SpMALS,Freq,Pointing,SepPtg,SPW/WB,Name,ID,Scode,SepNN,e_RAJ2000,e_DEJ2000,Spwfit,e_Flux&amp;Flux=&amp;gt;=0.0&amp;-c=169.78770689-6.02540347&amp;-c.rs=10.0&amp;">  Full request URL (POST)</INFO>
+<INFO name="request_date" value="2026-11-20T23:27:01">  Query execution date</INFO>
+<INFO name="request" value="https://vizier.idia.ac.za/viz-bin/votable?-oc.form=d&amp;-source=J/ApJS/270/33/catalog&amp;-out.max=unlimited&amp;-out=RAJ2000,DEJ2000,Flux,SpMALS,Freq,Pointing,SepPtg,Scode,MajFWHM,SPW/WB,Name,ID,SepNN,e_RAJ2000,e_DEJ2000,Spwfit,e_Flux,Maj0FWHM,Ngauss&amp;Flux=&amp;gt;=0.0&amp;-c=169.78770689-6.02540347&amp;-c.rd=0.002777777777777778&amp;">  Full request URL (POST)</INFO>
 <INFO name="contact" value="cds-question@unistra.fr">  Email or URL to contact publisher</INFO>
 <INFO name="server_software" value="VizieR/7.6.1">  Software version</INFO>
 <INFO name="publisher" value="CDS">  Data centre that produced the VOTable</INFO>
@@ -56,6 +56,12 @@
     <FIELD name="SepPtg" ucd="POS_ANG_DIST_GENERAL" datatype="float" width="5" precision="2" unit="arcmin">
       <DESCRIPTION>[0.0003/86] Distance of the source from the pointing center (distance_pointing)</DESCRIPTION>
     </FIELD>
+    <FIELD name="Scode" ucd="CODE_MISC" datatype="char" arraysize="1">
+      <DESCRIPTION>[MS] The PyBDSF code defining the source structure (s_code) (3)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="MajFWHM" ucd="EXTENSION_FWHM_MAJ" datatype="double" width="9" precision="5" unit="arcsec">
+      <DESCRIPTION>[5/366] FWHM of the major axis of the source (maj)</DESCRIPTION>
+    </FIELD>
     <FIELD name="SPW/WB" ucd="OBS_LW" datatype="char" arraysize="6">
       <DESCRIPTION>Whether the continuum image is made using an SPW or the entire wideband (WB) (spw_id) (2)</DESCRIPTION>
     </FIELD>
@@ -66,9 +72,6 @@
       <DESCRIPTION>[735647/1471292] Identifier (source_id)</DESCRIPTION>
 <!-- [735647/1471292] Identifier (source_id) \linkRole{MALS online data (https://mals.iucaa.in/release/malsdr1v2/search)} -->
 
-    </FIELD>
-    <FIELD name="Scode" ucd="CODE_MISC" datatype="char" arraysize="1">
-      <DESCRIPTION>[MS] The PyBDSF code defining the source structure (s_code) (3)</DESCRIPTION>
     </FIELD>
     <FIELD name="SepNN" ucd="POS_ANG_DIST_GENERAL" datatype="float" width="5" precision="2" unit="arcmin">
       <DESCRIPTION>[0.1/25] Distance of the source from the nearest neighbor in the field (distance_nn)</DESCRIPTION>
@@ -86,10 +89,16 @@
     <FIELD name="e_Flux" ucd="ERROR" datatype="double" width="8" precision="4" unit="mJy">
       <DESCRIPTION>[0.009/968] 1{sigma} error on Flux estimated using Equation 2 (total_flux_e)</DESCRIPTION>
     </FIELD>
+    <FIELD name="Maj0FWHM" ucd="EXTENSION_FWHM_MAJ" datatype="double" width="9" precision="5" unit="arcsec">
+      <DESCRIPTION>[0/366] FWHM of the deconvolved major axis of the source (dc_maj)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="Ngauss" ucd="NUMBER" datatype="short" width="2">
+      <DESCRIPTION>[1/96] Number of Gaussian components fitted to the source (n_gauss)</DESCRIPTION>
+    </FIELD>
 <DATA><TABLEDATA>
-<TR><TD>169.787551149</TD><TD>-6.025399183</TD><TD>17.660</TD><TD>-4.2248e-01</TD><TD>1006.07</TD><TD>J111917.36-052707.9</TD><TD>34.45</TD><TD>LSPW_2</TD><TD>J111909.01-060131.4</TD><TD>792188</TD><TD>S</TD><TD>4.12</TD><TD>0.000063</TD><TD>0.000088</TD><TD>-8.8157e-01</TD><TD>0.4451</TD></TR>
-<TR><TD>169.787627568</TD><TD>-6.025393153</TD><TD>14.784</TD><TD>-5.1490e-01</TD><TD>1006.00</TD><TD>J111457.57-051721.4</TD><TD>76.58</TD><TD>LSPW_2</TD><TD>J111909.03-060131.4</TD><TD>776975</TD><TD>S</TD><TD>4.06</TD><TD>0.000114</TD><TD>0.000132</TD><TD></TD><TD>1.9813</TD></TR>
-<TR><TD>169.787715464</TD><TD>-6.025433777</TD><TD>13.357</TD><TD>-4.8740e-01</TD><TD>1381.01</TD><TD>J111917.36-052707.9</TD><TD>34.46</TD><TD>LSPW_9</TD><TD>J111909.05-060131.5</TD><TD>763933</TD><TD>S</TD><TD>4.14</TD><TD>0.000066</TD><TD>0.000091</TD><TD>-8.8157e-01</TD><TD>0.4604</TD></TR>
+<TR><TD>169.787551149</TD><TD>-6.025399183</TD><TD>17.660</TD><TD>-4.2248e-01</TD><TD>1006.07</TD><TD>J111917.36-052707.9</TD><TD>34.45</TD><TD>S</TD><TD>11.09251</TD><TD>LSPW_2</TD><TD>J111909.01-060131.4</TD><TD>792188</TD><TD>4.12</TD><TD>0.000063</TD><TD>0.000088</TD><TD>-8.8157e-01</TD><TD>0.4451</TD><TD>0.00000</TD><TD>1</TD></TR>
+<TR><TD>169.787627568</TD><TD>-6.025393153</TD><TD>14.784</TD><TD>-5.1490e-01</TD><TD>1006.00</TD><TD>J111457.57-051721.4</TD><TD>76.58</TD><TD>S</TD><TD>12.15786</TD><TD>LSPW_2</TD><TD>J111909.03-060131.4</TD><TD>776975</TD><TD>4.06</TD><TD>0.000114</TD><TD>0.000132</TD><TD></TD><TD>1.9813</TD><TD>0.00000</TD><TD>1</TD></TR>
+<TR><TD>169.787715464</TD><TD>-6.025433777</TD><TD>13.357</TD><TD>-4.8740e-01</TD><TD>1381.01</TD><TD>J111917.36-052707.9</TD><TD>34.46</TD><TD>S</TD><TD>7.98712</TD><TD>LSPW_9</TD><TD>J111909.05-060131.5</TD><TD>763933</TD><TD>4.14</TD><TD>0.000066</TD><TD>0.000091</TD><TD>-8.8157e-01</TD><TD>0.4604</TD><TD>0.00000</TD><TD>1</TD></TR>
 </TABLEDATA></DATA>
 <INFO name="matches" value="3">matching records</INFO>
   </TABLE>

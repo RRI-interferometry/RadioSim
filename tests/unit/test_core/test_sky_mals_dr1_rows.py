@@ -45,9 +45,13 @@ SPW_COLUMN = "SPW/WB"
 SPW_OF = {"spw2": "LSPW_2", "spw9": "LSPW_9"}
 # Deka et al. 2024, Table 1: reference frequency of the SPW2 / SPW9 images.
 NOMINAL_MHZ = {"spw2": 1006.0, "spw9": 1380.9}
-# Deka et al. 2024 Sect. 5.2 (MALS-to-MALS cross-match radius) and the
-# catalogue's smallest within-image neighbour distance, SepNN >= 0.1 arcmin.
+# Deka et al. 2024: rows of different pointings match within 6 arcsec (the
+# SPW2-SPW9 match radius, Sect. 5.2; also the catalogue's smallest
+# within-image neighbour distance, SepNN >= 0.1 arcmin), or, for an M-type
+# (multi-Gaussian) row, within half its fitted major axis ("a crossmatching
+# radius equal to half the Maj parameter", Sect. 5).
 REPEAT_RADIUS_ARCSEC = 6.0
+EXTENDED_FRACTION = 0.5
 OLD_LABEL_HZ = 1.2e9
 
 
@@ -83,24 +87,53 @@ def _separation_arcsec(ra1, dec1, ra2, dec2) -> np.ndarray:
     return np.rad2deg(2 * np.arcsin(np.sqrt(hav))) * 3600.0
 
 
-def _expected_rows(table: Table, spw: str, radius_arcsec: float = REPEAT_RADIUS_ARCSEC):
-    """Rows of one spectral window with one detection per source.
+def _expected_rows(
+    table: Table,
+    spw: str,
+    *,
+    extended_fraction: float | None = EXTENDED_FRACTION,
+    chain: bool = True,
+    across_pointings_only: bool = True,
+):
+    """Rows of one spectral window, each repeat group kept from one pointing.
 
-    Rows of different pointings within ``radius_arcsec`` are linked; linked
-    rows form a group (breadth-first search); a group keeps its rows from the
-    pointing of its row nearest its pointing centre (smallest SepPtg, first on
-    a tie).
+    A row's radius is 6 arcsec, or for an ``Scode = M`` row the larger of that
+    and ``extended_fraction`` times its ``MajFWHM`` (None: 6 arcsec for every
+    row, the rule of commit 573918d). Two rows of different pointings are
+    linked when they lie within the larger of their radii; linked rows form a
+    group (breadth-first search). A group keeps its rows from the pointing of
+    its row with the smallest (SepPtg, pointing name).
+
+    The switches build the mutants the tests must tell apart: ``chain=False``
+    drops a row only if a row it is linked to directly is preferred to it;
+    ``across_pointings_only=False`` also links rows of one pointing and keeps
+    only the group's preferred row.
     """
     rows = table[_text(table, SPW_COLUMN) == spw]
     n = len(rows)
     ra, dec = _column(rows, "RAJ2000"), _column(rows, "DEJ2000")
     pointing, sep_ptg = _text(rows, "Pointing"), _column(rows, "SepPtg")
+    radius = np.full(n, REPEAT_RADIUS_ARCSEC)
+    if extended_fraction is not None:
+        extended = _text(rows, "Scode") == "M"
+        size = extended_fraction * _column(rows, "MajFWHM")
+        radius = np.where(extended, np.maximum(radius, size), radius)
+    rank = sorted(range(n), key=lambda k: (float(sep_ptg[k]), str(pointing[k])))
+    preferred = np.empty(n, dtype=int)
+    preferred[rank] = np.arange(n)  # lower is preferred
     neighbours: list[list[int]] = [[] for _ in range(n)]
     for i in range(n):
         sep = _separation_arcsec(ra[i], dec[i], ra, dec)
-        for j in np.flatnonzero((sep <= radius_arcsec) & (pointing != pointing[i])):
-            neighbours[i].append(int(j))
+        linked = sep <= np.maximum(radius, radius[i])
+        if across_pointings_only:
+            linked &= pointing != pointing[i]
+        linked[i] = False
+        neighbours[i] = [int(j) for j in np.flatnonzero(linked)]
     keep = np.ones(n, dtype=bool)
+    if not chain:
+        for i in range(n):
+            keep[i] = all(preferred[j] > preferred[i] for j in neighbours[i])
+        return rows[keep]
     seen = np.zeros(n, dtype=bool)
     for start in range(n):
         if seen[start]:
@@ -114,10 +147,12 @@ def _expected_rows(table: Table, spw: str, radius_arcsec: float = REPEAT_RADIUS_
                 if not seen[other]:
                     seen[other] = True
                     queue.append(other)
-        group = sorted(group)
-        best = group[int(np.argmin(sep_ptg[group]))]
+        best = min(group, key=lambda k: preferred[k])
         for row in group:
-            keep[row] = pointing[row] == pointing[best]
+            if across_pointings_only:
+                keep[row] = pointing[row] == pointing[best]
+            else:
+                keep[row] = row == best
     return rows[keep]
 
 
@@ -414,17 +449,109 @@ def test_single_pointing_cone_drops_nothing(fake_vizier, caplog):
     assert not any("repeat detection" in r.getMessage() for r in caplog.records)
 
 
-def test_the_repeat_radius_is_6_arcsec(fake_vizier, caplog):
-    """In the J2319 SPW2 rows a radius of 2 arcsec (the paper's optical match
-    radius) gives 17 sources, 6 arcsec 16 and 12 arcsec 15, so the load pins
-    the radius from both sides."""
-    table = full_cone("j2319_6am")
-    by_radius = {r: _table_keys(_expected_rows(table, "LSPW_2", r)) for r in (2, 6, 12)}
-    assert [len(by_radius[r]) for r in (2, 6, 12)] == [17, 16, 15]
-    with caplog.at_level(logging.INFO, logger=vizier_core.__name__):
-        sky = _load("j2319_6am", fake_vizier)
-    assert _loaded_keys(sky) == by_radius[6]
-    assert any("repeat detection" in r.getMessage() for r in caplog.records)
+@pytest.mark.parametrize(
+    ("selection", "kept_mjy", "dropped_mjy"),
+    [("spw2", 1437.323, 1118.722), ("spw9", 1124.185, 969.179)],
+)
+def test_an_extended_source_in_two_pointings_is_loaded_once(
+    fake_vizier, selection, kept_mjy, dropped_mjy
+):
+    """J2319-4206, the central source of pointing J231907.55-420640.5, is an
+    M-type source seen by J231915.61-423750.4 too, 15.3 arcsec (SPW2) and
+    9.7 arcsec (SPW9) away: beyond 6 arcsec but within half its MajFWHM.
+    Fails on commit 573918d, which loads both detections."""
+    table = full_cone("j2319_target_2am")
+    spw = SPW_OF[selection]
+    six_only = _table_keys(_expected_rows(table, spw, extended_fraction=None))
+    expected = _table_keys(_expected_rows(table, spw))
+    assert expected < six_only  # the fixture tells the two rules apart
+    sky = _load("j2319_target_2am", fake_vizier, selection)
+    assert _loaded_keys(sky) == expected
+    flux_mjy = np.round(np.asarray(sky.point.flux) * 1e3, 3).tolist()
+    assert kept_mjy in flux_mjy and dropped_mjy not in flux_mjy
+
+
+@pytest.mark.parametrize("name", ["j1955_chain_3am", "j2319_chain_3am"])
+def test_a_captured_chained_group_keeps_one_pointing(fake_vizier, name):
+    """Groups of three pointings linked through each other, as captured. On
+    the whole table, dropping only rows linked directly to a preferred row
+    gives the same rows, so the synthetic case below is the one that tells
+    chaining apart."""
+    table = full_cone(name)
+    assert len(set(_text(table, "Pointing"))) == 3
+    expected = _table_keys(_expected_rows(table, "LSPW_2"))
+    assert _loaded_keys(_load(name, fake_vizier)) == expected
+
+
+def test_rows_of_one_pointing_in_a_group_are_all_kept(fake_vizier):
+    """In the J2319 chained group, pointing J231907.55-420640.5 lists an M-type
+    source (568.740 mJy, MajFWHM 327.8 arcsec) and a compact source
+    (0.714 mJy) within half its size; both are kept. Merging within a
+    pointing too would drop the compact one."""
+    table = full_cone("j2319_chain_3am")
+    expected = _table_keys(_expected_rows(table, "LSPW_2"))
+    within = _table_keys(_expected_rows(table, "LSPW_2", across_pointings_only=False))
+    assert within < expected
+    sky = _load("j2319_chain_3am", fake_vizier)
+    assert _loaded_keys(sky) == expected
+    flux_mjy = np.round(np.asarray(sky.point.flux) * 1e3, 3).tolist()
+    assert 568.740 in flux_mjy and 0.714 in flux_mjy
+
+
+def test_far_fragments_of_an_extended_source_remain(fake_vizier):
+    """The documented residual: J1955-1926 is 1373.441 mJy (MajFWHM 108.0)
+    in J195243.90-193623.7, but J195302.23-203633.0, 77 arcmin from its
+    pointing centre, also lists a 484.646 mJy fragment 64.6 arcsec away,
+    beyond half the size of either detection, and it is loaded too."""
+    sky = _load("j1955_chain_3am", fake_vizier)
+    flux_mjy = np.round(np.asarray(sky.point.flux) * 1e3, 3).tolist()
+    assert 1373.441 in flux_mjy and 484.646 in flux_mjy
+    assert 1552.936 not in flux_mjy and 1131.627 not in flux_mjy
+
+
+def test_a_tie_in_sepptg_is_broken_by_pointing_name(fake_vizier):
+    """One source at SepPtg 55.44 arcmin from both its pointings: the
+    pointing whose name sorts first is kept, whatever the row order (commit
+    573918d kept the first row VizieR sent)."""
+    table = full_cone("j0636_tie_10as")
+    assert _column(table, "SepPtg")[0] == _column(table, "SepPtg")[1]
+    for order in ([0, 1], [1, 0]):
+        fake_vizier(table[order])
+        sky = loader_registry.loader("mals")(
+            flux_limit=0.0,
+            release="dr1",
+            region=_cone("j0636_tie_10as"),
+            precision=PRECISION,
+        )
+        assert np.round(sky.point.flux * 1e3, 3).tolist() == [0.942]
+
+
+def test_an_extended_row_without_a_size_raises(fake_vizier):
+    def blank(table):
+        table["Scode"][0] = "M"
+        table["MajFWHM"] = np.ma.masked_array(
+            np.asarray(table["MajFWHM"]), mask=[True, False, False]
+        )
+
+    with pytest.raises(RuntimeError, match="has no 'MajFWHM' value"):
+        _load_table(_audit_with(blank), fake_vizier)
+
+
+def test_shuffled_rows_give_the_same_sky(fake_vizier):
+    """The kept rows do not depend on the order VizieR returns rows in."""
+    table = full_cone("j1955_chain_3am")
+    rng = np.random.default_rng(28)
+    loaded = []
+    for _ in range(5):
+        fake_vizier(table[rng.permutation(len(table))])
+        sky = loader_registry.loader("mals")(
+            flux_limit=0.0,
+            release="dr1",
+            region=_cone("j1955_chain_3am"),
+            precision=PRECISION,
+        )
+        loaded.append(_loaded_keys(sky))
+    assert all(keys == loaded[0] for keys in loaded)
 
 
 def _three_rows(pointings, sep_ptg, offsets_arcsec):
@@ -439,6 +566,8 @@ def _three_rows(pointings, sep_ptg, offsets_arcsec):
             "Freq": np.full(3, 1006.0, np.float32),
             "Pointing": np.array(pointings),
             "SepPtg": np.array(sep_ptg, np.float32),
+            "Scode": np.array(["S"] * 3),
+            "MajFWHM": np.full(3, 10.0),
             SPW_COLUMN: np.array(["LSPW_2"] * 3),
         }
     )
@@ -458,6 +587,11 @@ def _three_rows(pointings, sep_ptg, offsets_arcsec):
         (["P1", "P2", "P1"], [50.0, 4.0, 60.0], [20.0]),
         # Three different images: one row is kept.
         (["P1", "P2", "P3"], [30.0, 20.0, 10.0], [30.0]),
+        # A chain: row 2 is linked only to row 1, which it is preferred to,
+        # but the group's preferred row is row 0. Chaining keeps row 0 alone;
+        # dropping only rows linked directly to a preferred row would also
+        # keep row 2 (fluxes 10 and 30).
+        (["P1", "P2", "P3"], [5.0, 50.0, 20.0], [10.0]),
     ],
 )
 def test_a_group_keeps_the_rows_of_one_image(
@@ -639,6 +773,8 @@ def test_request_names_one_window(fake_vizier, selection):
         "Freq",
         "Pointing",
         "SepPtg",
+        "Scode",
+        "MajFWHM",
         SPW_COLUMN,
     ]
 
@@ -657,6 +793,40 @@ def test_a_server_ignoring_the_window_constraint_cannot_mix_windows(
         )
     assert _loaded_keys(sky) == _table_keys(_expected_rows(table, "LSPW_2"))
     assert any("fail the catalog's row rules" in r.getMessage() for r in caplog.records)
+
+
+def test_an_answer_of_only_the_other_window_raises(fake_vizier):
+    """Rows came back and none is of the window requested: the server did not
+    apply the constraint, so the answer cannot show an empty selection."""
+    table = full_cone("j2319_6am")
+    fake_vizier(table[_text(table, SPW_COLUMN) == "LSPW_9"], honour_constraints=False)
+    with pytest.raises(RuntimeError, match="none satisfies the row rules"):
+        loader_registry.loader("mals")(
+            flux_limit=0.0,
+            release="dr1",
+            region=_cone("j2319_6am"),
+            precision=PRECISION,
+        )
+
+
+@pytest.mark.parametrize("server_filters", [True, False])
+def test_a_bytes_window_column_selects_as_text(fake_vizier, server_filters):
+    """A parser that returns ``SPW/WB`` as bytes loads the same sky, whether
+    the server sent only SPW2 rows or rows of both windows."""
+    table = full_cone("j2319_6am")
+    as_bytes = table.copy()
+    as_bytes[SPW_COLUMN] = np.char.encode(_text(table, SPW_COLUMN), "ascii")
+    assert np.asarray(as_bytes[SPW_COLUMN]).dtype.kind == "S"
+    if server_filters:
+        as_bytes = as_bytes[_text(table, SPW_COLUMN) == "LSPW_2"]
+    fake_vizier(as_bytes, honour_constraints=False)
+    sky = loader_registry.loader("mals")(
+        flux_limit=0.0,
+        release="dr1",
+        region=_cone("j2319_6am"),
+        precision=PRECISION,
+    )
+    assert _loaded_keys(sky) == _table_keys(_expected_rows(table, "LSPW_2"))
 
 
 def test_unknown_window_is_rejected_before_any_download(fake_vizier):
@@ -750,6 +920,10 @@ def test_registry_declares_the_window_frequency_and_repeat_rule():
         image_col="Pointing",
         radius_arcsec=6.0,
         preferred_min_col="SepPtg",
+        extended_col="Scode",
+        extended_values=("M",),
+        size_col="MajFWHM",
+        size_fraction=0.5,
         description=info.repeat_detections.description,
     )
     assert info.resolve_freq_mhz(None) == 1006.0
@@ -776,6 +950,33 @@ def test_text_rule_keeps_exactly_one_value():
     assert VizierRowRule(
         column="DupFlag", keep_values=(0, 1), description="x"
     ).keep_values == (0, 1)
+
+
+def test_a_size_rule_is_given_whole():
+    from pydantic import ValidationError
+
+    from radiosim.core.sky.registry import VizierRepeatDetections
+
+    base = {
+        "image_col": "Pointing",
+        "radius_arcsec": 6.0,
+        "preferred_min_col": "SepPtg",
+        "description": "x",
+    }
+    whole = {
+        "extended_col": "Scode",
+        "extended_values": ("M",),
+        "size_col": "MajFWHM",
+        "size_fraction": 0.5,
+    }
+    VizierRepeatDetections(**base, **whole)
+    VizierRepeatDetections(**base)
+    for missing in whole:
+        partial = {k: v for k, v in whole.items() if k != missing}
+        with pytest.raises(ValidationError, match="together or not at all"):
+            VizierRepeatDetections(**base, **partial)
+    with pytest.raises(ValidationError, match="extended_values needs extended_col"):
+        VizierRepeatDetections(**base, extended_values=("M",))
 
 
 def test_missing_per_row_array_is_reported():
@@ -895,6 +1096,40 @@ def test_yaml_row_selection_is_validated_and_reaches_the_loader():
         )
 
 
+@pytest.mark.parametrize("release", ["dr1", "DR1"])
+def test_yaml_kind_mals_with_release_dr1_selects_a_window(release):
+    from radiosim.io.config import SkyLoaderRequestContext, parse_sky_source_config
+
+    config = parse_sky_source_config(
+        {"kind": "mals", "release": release, "row_selection": "spw9"}
+    )
+    name, kwargs = loader_registry.resolve_request(
+        *config._build_loader_request(SkyLoaderRequestContext())
+    )
+    assert name == "mals"
+    assert kwargs["release"] == release and kwargs["row_selection"] == "spw9"
+    # Omitted, nothing is sent and the loader default (spw2) applies.
+    _, default = parse_sky_source_config(
+        {"kind": "mals", "release": release}
+    )._build_loader_request(SkyLoaderRequestContext())
+    assert "row_selection" not in default
+
+
+@pytest.mark.parametrize(
+    ("release", "row_selection"),
+    [("dr2", "spw9"), ("dr1", "all"), ("dr3", "spw2")],
+)
+def test_yaml_kind_mals_rejects_a_window_the_release_lacks(release, row_selection):
+    from pydantic import ValidationError
+
+    from radiosim.io.config import parse_sky_source_config
+
+    with pytest.raises(ValidationError, match="is not available for MALS release"):
+        parse_sky_source_config(
+            {"kind": "mals", "release": release, "row_selection": row_selection}
+        )
+
+
 # ---------------------------------------------------------------------------
 # 9. End to end: YAML (kind: mals_dr1) -> Simulator -> rime visibilities
 # ---------------------------------------------------------------------------
@@ -903,10 +1138,11 @@ def test_yaml_row_selection_is_validated_and_reaches_the_loader():
 def test_simulator_visibilities_use_one_detection_at_its_frequency(
     tmp_path, monkeypatch, fake_vizier
 ):
-    """Source A is listed twice in SPW2 (pointings P1 and P2, 0.3 arcsec apart)
-    and once in SPW9; source B once in SPW2. The visibilities at 100-101 MHz
-    equal those of an explicit sky of A (from P1, nearest its pointing centre)
-    and B, each at its own catalogued frequency and spectral index."""
+    """Source A, extended (Scode M, MajFWHM 100 arcsec), is listed twice in
+    SPW2 (pointings P1 and P2, centroids 15 arcsec apart) and once in SPW9;
+    source B once in SPW2. The visibilities at 100-101 MHz equal those of an
+    explicit sky of A (from P1, nearest its pointing centre) and B, each at
+    its own catalogued frequency and spectral index."""
     from astropy.coordinates import ICRS, AltAz, EarthLocation, SkyCoord
     from astropy.time import Time
     from astropy.utils import iers
@@ -926,8 +1162,8 @@ def test_simulator_visibilities_use_one_detection_at_its_frequency(
         az=0.0 * u.deg,
         frame=AltAz(obstime=Time(start, scale="utc"), location=location),
     ).transform_to(ICRS())
-    ra_deg = float(zenith.ra.deg) + np.array([0.5, 0.5 + 0.3 / 3600.0, 0.5, -1.5])
-    dec_deg = float(zenith.dec.deg) + np.array([1.0, 1.0, 1.0, -2.0])
+    ra_deg = float(zenith.ra.deg) + np.array([0.5, 0.5, 0.5, -1.5])
+    dec_deg = float(zenith.dec.deg) + np.array([1.0, 1.0 + 15.0 / 3600.0, 1.0, -2.0])
     flux_mjy = np.array([2000.0, 1800.0, 1700.0, 1500.0])
     spmals = np.ma.masked_array(
         np.array([-0.75, -0.5, -0.875, 0.0], np.float32),
@@ -942,6 +1178,8 @@ def test_simulator_visibilities_use_one_detection_at_its_frequency(
             "Freq": np.array([1006.07, 1006.0, 1381.01, 1005.96], np.float32),
             "Pointing": np.array(["P1", "P2", "P1", "P1"]),
             "SepPtg": np.array([10.0, 50.0, 10.0, 20.0], np.float32),
+            "Scode": np.array(["M", "M", "M", "S"]),
+            "MajFWHM": np.array([100.0, 100.0, 100.0, 10.0]),
             SPW_COLUMN: np.array(["LSPW_2", "LSPW_2", "LSPW_9", "LSPW_2"]),
         }
     )

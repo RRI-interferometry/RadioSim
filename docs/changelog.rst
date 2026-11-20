@@ -159,17 +159,19 @@ Changed
 Fixed
 ^^^^^
 
-- MALS DR1 (``load_mals(release="dr1")``, ``kind: mals_dr1``) now loads one
-  spectral window, one detection per source, each at its catalogued
-  frequency. The VizieR table ``J/ApJS/270/33/catalog`` (Deka et al. 2024) is
-  the SPW2 catalogue (1006.0 MHz) followed by the SPW9 catalogue
-  (1380.9 MHz), and each lists a source once per pointing that detected it.
-  Before, every row loaded as its own source with ``ref_freq`` 1200 MHz, a
-  label 19.3% above every SPW2 row's ``Freq`` (1005.88-1006.14 MHz) and 13.1%
-  below every SPW9 row's (1380.75-1381.11 MHz).
+- MALS DR1 (``load_mals(release="dr1")``, ``kind: mals_dr1``, or
+  ``kind: mals`` with ``release: dr1``) now loads one spectral window, each
+  row at its catalogued frequency. Of a source detected in overlapping
+  pointings, it loads the detections of one pointing only. The VizieR table
+  ``J/ApJS/270/33/catalog`` (Deka et al. 2024) is the SPW2 catalogue
+  (1006.0 MHz) followed by the SPW9 catalogue (1380.9 MHz), and each lists a
+  source once per pointing that detected it. Before, every row loaded as its
+  own source with ``ref_freq`` 1200 MHz. That label is 19.3% above every SPW2
+  row's ``Freq`` (1005.88-1006.14 MHz) and 13.1% below every SPW9 row's
+  (1380.75-1381.11 MHz).
 
-  Measured with the real loader on the IDIA VizieR mirror on 2026-11-20 with
-  no flux limit:
+  Measured with the real loader on the IDIA VizieR mirror on 2026-11-20 (UTC)
+  with no flux limit:
 
   - In the audit's 10 arcsec cone at (RA, Dec) = (169.7877, -6.0254) deg, one
     source loaded as 3 sources, 45.801 mJy in all. Those were two SPW2
@@ -177,15 +179,20 @@ Fixed
     and an SPW9 detection (13.357 mJy). It now loads once: 17.660 mJy at
     1006.07 MHz, or 13.357 mJy at 1381.01 MHz with ``row_selection: spw9``.
   - In a 30 arcmin cone at the same centre, where two pointings overlap,
-    290 rows (2304.046 mJy) were loaded. SPW2 now loads 142 sources
-    (1044.548 mJy): the SPW9 rows are gone, and so are 35 repeat SPW2
-    detections carrying 433.364 mJy, 29.3% of the SPW2 flux. ``spw9`` loads
+    290 rows (2304.046 mJy) were loaded. SPW2 now loads 137 sources
+    (1015.893 mJy): the SPW9 rows are gone, and so are 40 repeat SPW2
+    detections carrying 462.019 mJy, 31.3% of the SPW2 flux. ``spw9`` loads
     106 sources (742.222 mJy), dropping 7 repeats (83.912 mJy, 10.2%). With a
-    1 mJy flux limit the counts are 229 rows (2263.463 mJy) before and 107
-    (1025.419 mJy) or 84 (728.332 mJy) after.
+    1 mJy flux limit the counts are 229 rows (2263.463 mJy) before and 102
+    (996.764 mJy) or 84 (728.332 mJy) after.
   - In a 45 arcmin cone at (349.7983, -42.3710) deg, where three pointings
-    overlap, 2774 rows (21283.312 mJy) became 1086 (7832.416 mJy, SPW2) or
-    719 (5538.419 mJy, SPW9).
+    overlap, 2774 rows (21283.312 mJy) became 1070 (5612.155 mJy, SPW2) or
+    712 (4542.992 mJy, SPW9). In a 30 arcmin cone at (349.4047, -42.2960) deg
+    it was 1244 rows (17425.231 mJy), now 462 (4509.668 mJy) or 319
+    (3722.938 mJy). The brightest repeat there is J2319-4206, the central
+    source of pointing J231907.55-420640.5. It is an extended source also
+    detected by J231915.61-423750.4: 1437.323 and 1118.722 mJy 15.3 arcsec
+    apart in SPW2, and 1124.185 and 969.179 mJy 9.7 arcsec apart in SPW9.
   - Inside the single pointing J095123.18-325554.8 (45 arcmin cone at
     (147.8466, -32.9319) deg), 1833 rows became 1124 (SPW2) or 709 (SPW9),
     with no repeats.
@@ -193,28 +200,54 @@ Fixed
   The frequency label alone changes a flux extrapolated with a spectral index
   by ``(Freq / 1200 MHz) ** alpha`` at every frequency. That is +13.1% for an
   SPW2 row and -9.4% for an SPW9 row at ``alpha = -0.7``. It does not touch
-  rows without ``SpMALS``, which keep the default index 0. Over the
-  142 SPW2 sources of the 30 arcmin cone above, the 150 MHz flux was 13.59%
-  too high under the old label (3317.210 against 2920.427 mJy). Over its 106
-  SPW9 sources, it was 10.12% too low (2328.781 against 2590.937 mJy).
+  rows without ``SpMALS``, which keep the default index 0. Over the 137 SPW2
+  sources of the 30 arcmin cone at (169.7877, -6.0254) deg, the 150 MHz flux
+  was 13.72% too high under the old label (3288.555 against 2891.772 mJy).
+  Over its 106 SPW9 sources, it was 10.12% too low (2328.781 against
+  2590.937 mJy).
 
   The new ``row_selection`` option picks the window: ``spw2`` (default) or
-  ``spw9``. Repeat detections are rows of different pointings within 6 arcsec
-  (the paper's MALS-to-MALS cross-match radius). Each source keeps the
-  detection nearest its own pointing centre. Each row's ``ref_freq`` is its
-  ``Freq``. The model reference frequency, the flux limit and the provenance
-  ``flux_completeness_freq_hz`` are at the window's nominal frequency, and
-  ``provenance.notes`` names the window. ``SpMALS``, the index from TGSS ADR1
-  at 147 MHz to the row's own flux at its own ``Freq``, is now consistent with
-  the frequency it is applied from. The registry gains
-  ``VizierCatalogEntry.freq_col``, ``VizierRowSelection.freq_mhz``,
-  ``VizierCatalogEntry.repeat_detections`` (``VizierRepeatDetections``) and
-  single-value text ``VizierRowRule`` values. No other catalogue's request or
-  result changes; the ``mals_dr2`` loads were checked live to be byte
-  identical.
+  ``spw9``. Two rows of different pointings are taken as repeats when they are
+  within 6 arcsec, or, for a multi-Gaussian (``Scode = M``) row, within half
+  its fitted ``MajFWHM``. The 6 arcsec radius is the paper's SPW2-SPW9 match
+  radius and the half major axis is its rule for ``M``-type sources
+  (Deka et al. 2024, Sect. 5). Rows linked directly or through other rows form
+  a group. A group keeps the rows of the pointing whose detection is nearest
+  its pointing centre, with ties broken by pointing name, so the result does
+  not depend on row order.
+
+  The whole DR1 table (downloaded 2026-11-20 UTC) shows what the rule leaves.
+  Of all kept detections from different pointings, the pairs within the
+  larger ``MajFWHM`` of the two number 203 in SPW2 (summing the fainter flux
+  of each, 1.810 Jy, 0.045% of the loaded SPW2 flux) and 44 in SPW9
+  (0.585 Jy). These are nearly all fragments of very extended sources, seen
+  at the edge of the farther pointing's beam. With 6 arcsec alone, the pairs
+  within 6 arcsec or half the larger ``MajFWHM`` would number 406 (9.292 Jy)
+  and 106 (3.352 Jy); with this rule, 18 (0.096 Jy) and 2 (0.007 Jy).
+
+  Each row's ``ref_freq`` is its ``Freq``. The model reference frequency,
+  the flux limit and the provenance ``flux_completeness_freq_hz`` are at the
+  window's nominal frequency, and ``provenance.notes`` names the window.
+  ``SpMALS``, the index from TGSS ADR1 at 147 MHz to the row's own flux at
+  its own ``Freq``, is now consistent with the frequency it is applied from.
+
+  The registry gains ``VizierCatalogEntry.freq_col``,
+  ``VizierRowSelection.freq_mhz``, ``VizierCatalogEntry.repeat_detections``
+  (``VizierRepeatDetections``, with an optional size rule) and single-value
+  text ``VizierRowRule`` values. Text rule values now compare equal whether
+  VizieR's parser returns them as text or as bytes. No other catalogue's
+  request or result changes; the ``mals_dr2`` loads were checked live to be
+  byte identical.
 
   **Breaking:** MALS DR1 skies have fewer sources and different reference
   frequencies. Reload them and rerun their simulations.
+
+  **Breaking:** for every VizieR catalogue, an answer whose rows all fail the
+  row rules sent with it now raises instead of giving an empty model with a
+  warning. Such an answer means the server did not apply the rules, or a
+  column's values or type changed, so it cannot show that the selection is
+  empty. A server that applies the rules never sends such rows, so ordinary
+  loads are unchanged.
 
 - ``skyh5_multifile`` now reads each file's ``Header/freq_array`` in the unit
   stored in its ``unit`` attribute and converts it to hertz. Before, it took

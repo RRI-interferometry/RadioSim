@@ -4,14 +4,14 @@
   xsi:schemaLocation="http://www.ivoa.net/xml/VOTable/v1.3 http://www.ivoa.net/xml/VOTable/v1.3">
  <DESCRIPTION>
    VizieR Astronomical Server vizier.idia.ac.za
-    Date: 2026-11-20T22:30:13 [V7.6.1]
+    Date: 2026-11-20T23:27:14 [V7.6.1]
    Explanations and Statistics of UCDs:			See LINK below
    In case of problem, please report to:	cds-question@unistra.fr
  </DESCRIPTION>
 <!-- VOTable description at http://www.ivoa.net/Documents/latest/VOT.html -->
 <INFO name="service_protocol" value="ASU">  IVOID of the protocol through which the data was retrieved</INFO>
-<INFO name="request_date" value="2026-11-20T22:30:14">  Query execution date</INFO>
-<INFO name="request" value="https://vizier.idia.ac.za/viz-bin/votable?-oc.form=d&amp;-source=J/ApJS/270/33/catalog&amp;-out.max=unlimited&amp;-out=RAJ2000,DEJ2000,Flux,SpMALS,Freq,Pointing,SepPtg,SPW/WB,Name,ID,Scode,SepNN,e_RAJ2000,e_DEJ2000,Spwfit,e_Flux&amp;Flux=&amp;gt;=0.0&amp;-c=147.84660852-32.93190508&amp;-c.rm=3.0&amp;">  Full request URL (POST)</INFO>
+<INFO name="request_date" value="2026-11-20T23:27:14">  Query execution date</INFO>
+<INFO name="request" value="https://vizier.idia.ac.za/viz-bin/votable?-oc.form=d&amp;-source=J/ApJS/270/33/catalog&amp;-out.max=unlimited&amp;-out=RAJ2000,DEJ2000,Flux,SpMALS,Freq,Pointing,SepPtg,Scode,MajFWHM,SPW/WB,Name,ID,SepNN,e_RAJ2000,e_DEJ2000,Spwfit,e_Flux,Maj0FWHM,Ngauss&amp;Flux=&amp;gt;=0.0&amp;-c=147.84660852-32.93190508&amp;-c.rd=0.05&amp;">  Full request URL (POST)</INFO>
 <INFO name="contact" value="cds-question@unistra.fr">  Email or URL to contact publisher</INFO>
 <INFO name="server_software" value="VizieR/7.6.1">  Software version</INFO>
 <INFO name="publisher" value="CDS">  Data centre that produced the VOTable</INFO>
@@ -56,6 +56,12 @@
     <FIELD name="SepPtg" ucd="POS_ANG_DIST_GENERAL" datatype="float" width="5" precision="2" unit="arcmin">
       <DESCRIPTION>[0.0003/86] Distance of the source from the pointing center (distance_pointing)</DESCRIPTION>
     </FIELD>
+    <FIELD name="Scode" ucd="CODE_MISC" datatype="char" arraysize="1">
+      <DESCRIPTION>[MS] The PyBDSF code defining the source structure (s_code) (3)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="MajFWHM" ucd="EXTENSION_FWHM_MAJ" datatype="double" width="9" precision="5" unit="arcsec">
+      <DESCRIPTION>[5/366] FWHM of the major axis of the source (maj)</DESCRIPTION>
+    </FIELD>
     <FIELD name="SPW/WB" ucd="OBS_LW" datatype="char" arraysize="6">
       <DESCRIPTION>Whether the continuum image is made using an SPW or the entire wideband (WB) (spw_id) (2)</DESCRIPTION>
     </FIELD>
@@ -66,9 +72,6 @@
       <DESCRIPTION>[735647/1471292] Identifier (source_id)</DESCRIPTION>
 <!-- [735647/1471292] Identifier (source_id) \linkRole{MALS online data (https://mals.iucaa.in/release/malsdr1v2/search)} -->
 
-    </FIELD>
-    <FIELD name="Scode" ucd="CODE_MISC" datatype="char" arraysize="1">
-      <DESCRIPTION>[MS] The PyBDSF code defining the source structure (s_code) (3)</DESCRIPTION>
     </FIELD>
     <FIELD name="SepNN" ucd="POS_ANG_DIST_GENERAL" datatype="float" width="5" precision="2" unit="arcmin">
       <DESCRIPTION>[0.1/25] Distance of the source from the nearest neighbor in the field (distance_nn)</DESCRIPTION>
@@ -86,16 +89,22 @@
     <FIELD name="e_Flux" ucd="ERROR" datatype="double" width="8" precision="4" unit="mJy">
       <DESCRIPTION>[0.009/968] 1{sigma} error on Flux estimated using Equation 2 (total_flux_e)</DESCRIPTION>
     </FIELD>
+    <FIELD name="Maj0FWHM" ucd="EXTENSION_FWHM_MAJ" datatype="double" width="9" precision="5" unit="arcsec">
+      <DESCRIPTION>[0/366] FWHM of the deconvolved major axis of the source (dc_maj)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="Ngauss" ucd="NUMBER" datatype="short" width="2">
+      <DESCRIPTION>[1/96] Number of Gaussian components fitted to the source (n_gauss)</DESCRIPTION>
+    </FIELD>
 <DATA><TABLEDATA>
-<TR><TD>147.885131351</TD><TD>-32.918876729</TD><TD>4.499</TD><TD></TD><TD>1006.09</TD><TD>J095123.18-325554.8</TD><TD>2.09</TD><TD>LSPW_2</TD><TD>J095132.43-325507.9</TD><TD>759828</TD><TD>S</TD><TD>1.32</TD><TD>0.000071</TD><TD>0.000095</TD><TD>-8.7269e-01</TD><TD>0.2128</TD></TR>
-<TR><TD>147.857035017</TD><TD>-32.887311430</TD><TD>0.268</TD><TD></TD><TD>1006.09</TD><TD>J095123.18-325554.8</TD><TD>2.73</TD><TD>LSPW_2</TD><TD>J095125.68-325314.3</TD><TD>759856</TD><TD>S</TD><TD>1.42</TD><TD>0.000254</TD><TD>0.000281</TD><TD>-7.2835e-01</TD><TD>0.1083</TD></TR>
-<TR><TD>147.846217416</TD><TD>-32.932131469</TD><TD>246.758</TD><TD>-8.5727e-01</TD><TD>1006.09</TD><TD>J095123.18-325554.8</TD><TD>0.02</TD><TD>LSPW_2</TD><TD>J095123.09-325555.6</TD><TD>759864</TD><TD>M</TD><TD>2.12</TD><TD>0.000057</TD><TD>0.000084</TD><TD>-8.8522e-01</TD><TD>0.8829</TD></TR>
-<TR><TD>147.805434831</TD><TD>-32.942516333</TD><TD>0.453</TD><TD></TD><TD>1006.09</TD><TD>J095123.18-325554.8</TD><TD>2.17</TD><TD>LSPW_2</TD><TD>J095113.30-325633.0</TD><TD>759913</TD><TD>S</TD><TD>0.47</TD><TD>0.000269</TD><TD>0.000342</TD><TD>-1.0620e+00</TD><TD>0.1745</TD></TR>
-<TR><TD>147.798292257</TD><TD>-32.947430154</TD><TD>0.321</TD><TD></TD><TD>1006.09</TD><TD>J095123.18-325554.8</TD><TD>2.60</TD><TD>LSPW_2</TD><TD>J095111.59-325650.7</TD><TD>759916</TD><TD>S</TD><TD>0.47</TD><TD>0.000235</TD><TD>0.000436</TD><TD>-2.3669e+01</TD><TD>0.1481</TD></TR>
-<TR><TD>147.805690068</TD><TD>-32.942445833</TD><TD>0.324</TD><TD></TD><TD>1381.03</TD><TD>J095123.18-325554.8</TD><TD>2.15</TD><TD>LSPW_9</TD><TD>J095113.36-325632.8</TD><TD>745488</TD><TD>S</TD><TD>1.62</TD><TD>0.000151</TD><TD>0.000208</TD><TD>-1.0620e+00</TD><TD>0.0908</TD></TR>
-<TR><TD>147.846504147</TD><TD>-32.932148064</TD><TD>186.420</TD><TD>-8.6123e-01</TD><TD>1381.03</TD><TD>J095123.18-325554.8</TD><TD>0.02</TD><TD>LSPW_9</TD><TD>J095123.16-325555.7</TD><TD>745453</TD><TD>M</TD><TD>2.11</TD><TD>0.000057</TD><TD>0.000084</TD><TD>-8.8522e-01</TD><TD>1.1424</TD></TR>
-<TR><TD>147.857789915</TD><TD>-32.887586616</TD><TD>0.213</TD><TD></TD><TD>1381.03</TD><TD>J095123.18-325554.8</TD><TD>2.72</TD><TD>LSPW_9</TD><TD>J095125.87-325315.3</TD><TD>745447</TD><TD>S</TD><TD>1.39</TD><TD>0.000203</TD><TD>0.000248</TD><TD>-7.2835e-01</TD><TD>0.0818</TD></TR>
-<TR><TD>147.885373365</TD><TD>-32.918899327</TD><TD>3.413</TD><TD></TD><TD>1381.03</TD><TD>J095123.18-325554.8</TD><TD>2.10</TD><TD>LSPW_9</TD><TD>J095132.49-325508.0</TD><TD>745421</TD><TD>S</TD><TD>1.97</TD><TD>0.000069</TD><TD>0.000093</TD><TD>-8.7269e-01</TD><TD>0.1483</TD></TR>
+<TR><TD>147.885131351</TD><TD>-32.918876729</TD><TD>4.499</TD><TD></TD><TD>1006.09</TD><TD>J095123.18-325554.8</TD><TD>2.09</TD><TD>S</TD><TD>10.52666</TD><TD>LSPW_2</TD><TD>J095132.43-325507.9</TD><TD>759828</TD><TD>1.32</TD><TD>0.000071</TD><TD>0.000095</TD><TD>-8.7269e-01</TD><TD>0.2128</TD><TD>1.26877</TD><TD>1</TD></TR>
+<TR><TD>147.857035017</TD><TD>-32.887311430</TD><TD>0.268</TD><TD></TD><TD>1006.09</TD><TD>J095123.18-325554.8</TD><TD>2.73</TD><TD>S</TD><TD>10.01332</TD><TD>LSPW_2</TD><TD>J095125.68-325314.3</TD><TD>759856</TD><TD>1.42</TD><TD>0.000254</TD><TD>0.000281</TD><TD>-7.2835e-01</TD><TD>0.1083</TD><TD>0.00000</TD><TD>1</TD></TR>
+<TR><TD>147.846217416</TD><TD>-32.932131469</TD><TD>246.758</TD><TD>-8.5727e-01</TD><TD>1006.09</TD><TD>J095123.18-325554.8</TD><TD>0.02</TD><TD>M</TD><TD>11.21561</TD><TD>LSPW_2</TD><TD>J095123.09-325555.6</TD><TD>759864</TD><TD>2.12</TD><TD>0.000057</TD><TD>0.000084</TD><TD>-8.8522e-01</TD><TD>0.8829</TD><TD>4.52215</TD><TD>3</TD></TR>
+<TR><TD>147.805434831</TD><TD>-32.942516333</TD><TD>0.453</TD><TD></TD><TD>1006.09</TD><TD>J095123.18-325554.8</TD><TD>2.17</TD><TD>S</TD><TD>13.54864</TD><TD>LSPW_2</TD><TD>J095113.30-325633.0</TD><TD>759913</TD><TD>0.47</TD><TD>0.000269</TD><TD>0.000342</TD><TD>-1.0620e+00</TD><TD>0.1745</TD><TD>8.99675</TD><TD>1</TD></TR>
+<TR><TD>147.798292257</TD><TD>-32.947430154</TD><TD>0.321</TD><TD></TD><TD>1006.09</TD><TD>J095123.18-325554.8</TD><TD>2.60</TD><TD>S</TD><TD>12.89330</TD><TD>LSPW_2</TD><TD>J095111.59-325650.7</TD><TD>759916</TD><TD>0.47</TD><TD>0.000235</TD><TD>0.000436</TD><TD>-2.3669e+01</TD><TD>0.1481</TD><TD>0.00000</TD><TD>1</TD></TR>
+<TR><TD>147.805690068</TD><TD>-32.942445833</TD><TD>0.324</TD><TD></TD><TD>1381.03</TD><TD>J095123.18-325554.8</TD><TD>2.15</TD><TD>S</TD><TD>8.09067</TD><TD>LSPW_9</TD><TD>J095113.36-325632.8</TD><TD>745488</TD><TD>1.62</TD><TD>0.000151</TD><TD>0.000208</TD><TD>-1.0620e+00</TD><TD>0.0908</TD><TD>0.00000</TD><TD>1</TD></TR>
+<TR><TD>147.846504147</TD><TD>-32.932148064</TD><TD>186.420</TD><TD>-8.6123e-01</TD><TD>1381.03</TD><TD>J095123.18-325554.8</TD><TD>0.02</TD><TD>M</TD><TD>8.59579</TD><TD>LSPW_9</TD><TD>J095123.16-325555.7</TD><TD>745453</TD><TD>2.11</TD><TD>0.000057</TD><TD>0.000084</TD><TD>-8.8522e-01</TD><TD>1.1424</TD><TD>4.04634</TD><TD>3</TD></TR>
+<TR><TD>147.857789915</TD><TD>-32.887586616</TD><TD>0.213</TD><TD></TD><TD>1381.03</TD><TD>J095123.18-325554.8</TD><TD>2.72</TD><TD>S</TD><TD>6.98346</TD><TD>LSPW_9</TD><TD>J095125.87-325315.3</TD><TD>745447</TD><TD>1.39</TD><TD>0.000203</TD><TD>0.000248</TD><TD>-7.2835e-01</TD><TD>0.0818</TD><TD>0.00000</TD><TD>1</TD></TR>
+<TR><TD>147.885373365</TD><TD>-32.918899327</TD><TD>3.413</TD><TD></TD><TD>1381.03</TD><TD>J095123.18-325554.8</TD><TD>2.10</TD><TD>S</TD><TD>7.58652</TD><TD>LSPW_9</TD><TD>J095132.49-325508.0</TD><TD>745421</TD><TD>1.97</TD><TD>0.000069</TD><TD>0.000093</TD><TD>-8.7269e-01</TD><TD>0.1483</TD><TD>0.00000</TD><TD>1</TD></TR>
 </TABLEDATA></DATA>
 <INFO name="matches" value="9">matching records</INFO>
   </TABLE>

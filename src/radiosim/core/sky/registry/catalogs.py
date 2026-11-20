@@ -239,19 +239,24 @@ class VizierRowRule(BaseModel):
 
 
 class VizierRepeatDetections(BaseModel):
-    """How a catalog that lists one source once per image keeps one detection.
+    """How a catalog that lists a source once per image keeps one image of it.
 
     Some survey catalogues are the concatenation of per-image source lists, so
     emission in the overlap of two images is listed once per image, with no
     column that links the rows (MALS DR1: one row per pointing in which the
-    source was detected). Two rows from different images (different
-    ``image_col`` values) that lie within ``radius_arcsec`` of each other are
-    detections of the same emission. Rows linked this way, directly or through
-    other rows, form one group, and the loader keeps, of each group, only the
-    rows from the image of the row with the smallest ``preferred_min_col``
-    value (for MALS DR1, the detection nearest its own pointing centre). Rows
-    of one image are never merged with each other: the catalogue lists them as
-    separate sources.
+    source was detected). Each row has a match radius: ``radius_arcsec``, or,
+    for a row whose ``extended_col`` value is one of ``extended_values`` (an
+    extended source), the larger of that and ``size_fraction`` times its
+    ``size_col`` value. Two rows from different images (different
+    ``image_col`` values) whose separation is within the larger of their two
+    radii are detections of the same emission. Rows linked this way, directly
+    or through other rows, form one group, and the loader keeps, of each
+    group, only the rows from the image of the row with the smallest
+    ``preferred_min_col`` value (for MALS DR1, the detection nearest its own
+    pointing centre), breaking a tie by the image name that sorts first. Rows
+    of one image are never linked to each other: the catalogue lists them as
+    separate sources, and if a group holds several rows of the kept image all
+    of them are kept.
     """
 
     model_config = {"frozen": True}
@@ -262,18 +267,50 @@ class VizierRepeatDetections(BaseModel):
     radius_arcsec: float = Field(
         ...,
         gt=0.0,
-        description="Separation at or below which two rows of different images match",
+        description="Match radius of every row (arcsec)",
     )
     preferred_min_col: str = Field(
         ...,
         min_length=1,
         description="Column whose smallest value in a group picks the image kept",
     )
+    extended_col: str | None = Field(
+        default=None,
+        description="Column that marks an extended source (None: no size rule)",
+    )
+    extended_values: tuple[str, ...] = Field(
+        default=(),
+        description="``extended_col`` values of an extended source",
+    )
+    size_col: str | None = Field(
+        default=None,
+        description="Column with an extended source's size (arcsec)",
+    )
+    size_fraction: float | None = Field(
+        default=None,
+        gt=0.0,
+        description="Fraction of ``size_col`` that is an extended row's match radius",
+    )
     description: str = Field(
         ...,
         min_length=1,
         description="Why these rows are repeats and why this one is kept, with sources",
     )
+
+    @model_validator(mode="after")
+    def _validate_size_rule(self) -> VizierRepeatDetections:
+        parts = (self.extended_col, self.size_col, self.size_fraction)
+        named = [part is not None for part in parts]
+        if any(named) and not (all(named) and self.extended_values):
+            raise ValueError(
+                "VizierRepeatDetections: extended_col, extended_values, size_col "
+                "and size_fraction are given together or not at all"
+            )
+        if not any(named) and self.extended_values:
+            raise ValueError(
+                "VizierRepeatDetections: extended_values needs extended_col"
+            )
+        return self
 
 
 class VizierRowSelection(BaseModel):
@@ -1197,8 +1234,9 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
     # 1006.0 MHz) followed by the SPW9 catalogue (240,321 sources at
     # 1380.9 MHz) of Deka et al. 2024, each listing a source once per pointing
     # in which it was detected. A load therefore reads one spectral window
-    # (``row_selection``) and keeps one detection per source
-    # (``repeat_detections``); each row's ``Freq`` is its ``ref_freq``.
+    # (``row_selection``) and, of a source detected in overlapping pointings,
+    # the detection from one pointing (``repeat_detections``); each row's
+    # ``Freq`` is its ``ref_freq``.
     "mals_dr1": VizierCatalogEntry(
         **_vizier_registry_identity(
             "mals_dr1",
@@ -1218,7 +1256,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
             "1006.0 MHz (495,325 sources, 2289 deg2) and SPW9 at 1380.9 MHz "
             "(240,321 sources, 1132 deg2). One window is loaded at a time, "
             "each row at its own catalogued frequency, and a source detected "
-            "in several overlapping pointings is loaded once."
+            "in overlapping pointings is loaded from one of them."
         ),
         reference_url="https://ui.adsabs.harvard.edu/abs/2024ApJS..270...33D/abstract",
         ra_col="RAJ2000",
@@ -1273,18 +1311,25 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
             image_col="Pointing",
             radius_arcsec=6.0,
             preferred_min_col="SepPtg",
+            extended_col="Scode",
+            extended_values=("M",),
+            size_col="MajFWHM",
+            size_fraction=0.5,
             description=(
                 "Each spectral-window catalogue lists a source once per "
                 "pointing that detected it, and no DR1 column links the "
                 "repeats (ID is a row number, 735647-1471292). Rows of "
-                "different pointings within 6 arcsec are one source: 6 arcsec "
-                "is the paper's MALS-to-MALS cross-match radius (Sect. 5.2) "
-                "and the smallest separation of two sources within one image "
-                "(SepNN >= 0.1 arcmin), about 7 times the 0.8 arcsec "
-                "astrometric error at the median SNR (Sect. 4.1). The "
-                "detection nearest its pointing centre (smallest SepPtg) is "
-                "kept, since rms noise and systematic errors grow with "
-                "distance from the pointing centre (Sect. 3.2)."
+                "different pointings are one source within 6 arcsec, the "
+                "paper's SPW2-SPW9 match radius (Sect. 5.2) and the smallest "
+                "separation of two sources within one image (SepNN >= 0.1 "
+                "arcmin), or, for a multi-Gaussian (Scode = M) row, within half "
+                "its fitted major axis MajFWHM, the paper's rule for M-type "
+                "sources ('a crossmatching radius equal to half the Maj "
+                "parameter', Sect. 5). The rows of the pointing whose "
+                "detection is nearest its pointing centre (smallest SepPtg; "
+                "ties: pointing name first) are kept, since rms noise and "
+                "systematic errors grow with distance from the pointing "
+                "centre (Sect. 3.2)."
             ),
         ),
     ),

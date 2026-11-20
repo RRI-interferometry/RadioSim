@@ -205,7 +205,10 @@ A region or flux limit that selects no row (for VLASS, also a region whose
 components all fail the row selection) gives an empty model and a warning
 naming the catalogue, region, flux limit and selection, not an error; a sky
 made only of such models simulates to zero visibilities. A failed VizieR
-request still raises. astroquery caches VizieR answers, so if a server
+request still raises, and so does an answer whose rows all fail the row rules
+sent with it (the server did not apply them, or a column's values or type
+changed): such an answer cannot show that the selection is empty. Rows that
+fail a rule among rows that pass are dropped with a warning. astroquery caches VizieR answers, so if a server
 outage page was cached, the same query keeps raising after the server
 recovers until that cache entry expires or is cleared. Every VizieR loader
 asks for, and reads, only the one table its registry entry names
@@ -256,23 +259,59 @@ between the TGSS ADR1 flux at 147 MHz and the row's own ``Flux`` at its own
 Rows without ``SpMALS`` (most rows; only TGSS-matched sources have one) get the
 registry default 0.0.
 
-**One detection per source.** Each window's catalogue lists a source once
-for every pointing that detected it, and no DR1 column links the repeats
-(``ID`` is a row number). Rows from *different* pointings that lie within
-6 arcsec of each other are one source. Rows linked this way, directly or
-through other rows, form a group, and the group keeps only its rows from the
-pointing whose detection is nearest its pointing centre (smallest ``SepPtg``):
-the paper notes that rms noise and systematic errors grow with distance from
-the pointing centre (Sect. 3.2). Rows of one pointing are never merged with
-each other. The 6 arcsec radius is the paper's MALS-to-MALS cross-match
-radius (Sect. 5.2). It is also the smallest separation between two sources in
-one image (``SepNN >= 0.1`` arcmin), and about 7 times the 0.8 arcsec
-astrometric error at the median SNR (Sect. 4.1). In five overlap regions,
-the number of merged groups grows by less than 1% between 6 and 12 arcsec.
-From 8 arcsec, groups begin to join two sources that one image lists
-separately. Some bright extended (``M``-type) sources are detected in two
-pointings with centroids 6 to 10 arcsec apart, and those are still loaded
-twice.
+**Overlapping pointings.** Each window's catalogue lists a source once for
+every pointing that detected it, and no DR1 column links the repeats (``ID``
+is a row number). Every row has a match radius: 6 arcsec, or, for a
+multi-Gaussian source (``Scode = M``), half its fitted major axis
+``MajFWHM`` when that is larger. The 6 arcsec radius is the paper's
+SPW2-SPW9 match radius (Sect. 5.2) and the smallest separation of two
+sources within one image (``SepNN >= 0.1`` arcmin). Half the major axis is
+the paper's rule for ``M``-type sources: "We use a crossmatching radius equal
+to half the Maj parameter of the SPW2 source" (Sect. 5). An extended source's
+flux-weighted centroid moves between images of different sensitivity and
+beam, by tens of arcseconds and beyond 100 arcsec for the largest sources,
+so a fixed radius misses those repeats.
+
+Two rows from *different* pointings are linked when their separation is within
+the larger of their radii. Linked rows, directly or through other rows, form a
+group. The group keeps only its rows from the pointing whose detection is
+nearest its own pointing centre (smallest ``SepPtg``; on a tie, the pointing
+name that sorts first), since the paper notes that rms noise and systematic
+errors grow with distance from the pointing centre (Sect. 3.2). Rows of one
+pointing are never linked to each other, and a group keeps every row of the
+chosen pointing: when that image resolves two sources that another image
+blends, both are kept.
+
+Measured on the whole DR1 table (downloaded from the IDIA VizieR mirror on
+2026-11-20 UTC, no flux limit):
+
+- **SPW2:** the rule keeps 478,591 of 495,325 rows (3987.445 Jy) in 16,364
+  groups. 68 groups hold two rows of one pointing; the flux kept from such a
+  group matches the dropped pointing's flux with median ratio 0.97.
+- **SPW9:** it keeps 235,008 of 240,321 rows (1683.510 Jy) in 5,263 groups,
+  35 of which hold two rows of one pointing (median ratio 1.01).
+
+Some repeats remain. These are kept rows of different pointings that still
+lie within the larger ``MajFWHM`` of the two:
+
+- **SPW2:** 203 pairs. Summing the fainter flux of each gives 1.810 Jy, 0.045%
+  of the loaded flux.
+- **SPW9:** 44 pairs, 0.585 Jy (0.035%).
+
+Nearly all of them are fragments of a few very extended sources. The farther
+pointing sees the source near the edge of its primary beam and splits it into
+pieces lying beyond half the source's size. For example, J1955-1926 is
+1373 mJy in one pointing and 591 mJy in five fragments in another, one of
+484.6 mJy 64.6 arcsec away. Within 6 arcsec or half the larger ``MajFWHM`` of
+either row, 18 SPW2 pairs (0.096 Jy) and 2 SPW9 pairs (0.007 Jy) remain;
+with 6 arcsec alone it would be 406 pairs (9.292 Jy) and 106 pairs (3.352 Jy).
+
+The fraction is a trade-off. Scaling the half major axis by 0.5, 1.5 or 2
+(radius 0.25, 0.75 or 1 times ``MajFWHM``) moves the kept SPW2 flux from
+3987.445 Jy to 3993.533, 3985.929 or 3985.764 Jy. The remaining repeat flux
+moves from 1.810 Jy to 7.812, 0.291 or 0.122 Jy. Meanwhile the number of
+same-pointing pairs that would also meet the criterion, a measure of how
+often distinct sources would be joined, moves from 55 to 4, 312 or 886.
 
 The flux limit and ``max_rows`` are applied by VizieR to individual
 detections before repeats are merged. A source whose nearer detection is
@@ -303,6 +342,21 @@ outside.
          options:
            flux_limit: 0.001
            row_selection: spw9
+
+or, equivalently, through the typed ``mals`` entry:
+
+.. code-block:: yaml
+
+   sky_model:
+     sources:
+       - kind: mals
+         release: dr1
+         flux_limit: 0.001
+         row_selection: spw9
+
+``row_selection`` is accepted only for a release whose registry entry has
+selections (DR1); with ``release: dr2`` it is rejected when the configuration
+is read.
 
 The window used is recorded in ``provenance.notes``, for example
 ``vizier/mals_dr1 (row_selection=spw2)``.

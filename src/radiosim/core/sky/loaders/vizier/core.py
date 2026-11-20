@@ -173,10 +173,12 @@ class _VizierSources:
     major_arcsec: np.ndarray | None
     minor_arcsec: np.ndarray | None
     pa_deg: np.ndarray | None
-    # Image name and preference value of each row, for catalogs that list a
-    # source once per image (``info.repeat_detections``); None otherwise.
+    # Image name, preference value and match radius (arcsec) of each row, for
+    # catalogs that list a source once per image (``info.repeat_detections``);
+    # None otherwise.
     image: np.ndarray | None = None
     preference: np.ndarray | None = None
+    match_radius_arcsec: np.ndarray | None = None
 
     @property
     def n_sources(self) -> int:
@@ -197,6 +199,7 @@ class _VizierSources:
             "pa_deg": self.pa_deg,
             "image": self.image,
             "preference": self.preference,
+            "match_radius_arcsec": self.match_radius_arcsec,
         }
 
 
@@ -222,6 +225,7 @@ def _sources_from_arrays(arrays: Mapping[str, np.ndarray | None]) -> _VizierSour
         pa_deg=arrays["pa_deg"],
         image=arrays["image"],
         preference=arrays["preference"],
+        match_radius_arcsec=arrays["match_radius_arcsec"],
     )
 
 
@@ -490,13 +494,11 @@ def _fetch_vizier_catalog(
             needed_cols.extend([info.major_col, info.minor_col, info.pa_col])
         if info.freq_col:
             needed_cols.append(info.freq_col)
-        if info.repeat_detections is not None:
-            needed_cols.extend(
-                [
-                    info.repeat_detections.image_col,
-                    info.repeat_detections.preferred_min_col,
-                ]
-            )
+        repeats = info.repeat_detections
+        if repeats is not None:
+            needed_cols.extend([repeats.image_col, repeats.preferred_min_col])
+            if repeats.extended_col is not None and repeats.size_col is not None:
+                needed_cols.extend([repeats.extended_col, repeats.size_col])
         needed_cols.extend(rule.column for rule in row_rules)
         v: _VizierQueries = Vizier(columns=needed_cols, row_limit=max_rows or -1)
 
@@ -568,7 +570,15 @@ def _row_rule_mask(
     catalog: _NamedColumns,
     row_rules: tuple[VizierRowRule, ...],
 ) -> npt.NDArray[np.bool_]:
-    """Rows of *catalog* that satisfy every row rule (masked values fail)."""
+    """Rows of *catalog* that satisfy every row rule (masked values fail).
+
+    Text values are compared as text whether VizieR's parser returns them as
+    ``str`` or as ``bytes``. Rows that fail a rule mean the server did not
+    apply a constraint it was sent; they are dropped with a warning. An
+    answer whose rows *all* fail raises: it cannot show that the selection is
+    empty, and it is what a renamed value or changed column type looks like,
+    which must not turn every load into an empty sky.
+    """
     keep = np.ones(len(catalog), dtype=np.bool_)
     for rule in row_rules:
         try:
@@ -583,12 +593,23 @@ def _row_rule_mask(
         # integer flags or text, which cannot take the NaN fill other columns
         # use, so the mask of an astropy MaskedColumn (a numpy MaskedArray) is
         # read here.
-        passes = np.isin(np.asarray(column), rule.keep_values)
+        values = np.asarray(column)
+        if values.dtype.kind == "S":
+            values = values.astype(str)
+        passes = np.isin(values, rule.keep_values)
         if isinstance(column, np.ma.MaskedArray):
             masked = np.asarray(column.mask, dtype=np.bool_)
             passes &= ~np.broadcast_to(masked, passes.shape)
         keep &= passes
     n_rejected = int(np.count_nonzero(~keep))
+    if n_rejected and n_rejected == len(keep):
+        sent = ", ".join(f"{rule.column}{rule.vizier_constraint}" for rule in row_rules)
+        raise RuntimeError(
+            f"Catalog '{catalog_key}': VizieR returned {n_rejected:,} row(s) and "
+            f"none satisfies the row rules it was sent ({sent}). The server did "
+            "not apply them, or the column's values or type changed; an empty "
+            "sky cannot be concluded from this answer."
+        )
     if n_rejected:
         logger.warning(
             f"{catalog_key.upper()}: VizieR returned {n_rejected:,} row(s) that "
@@ -771,6 +792,7 @@ def _extract_vizier_sources(
 
     image = None
     preference = None
+    match_radius = None
     repeats = info.repeat_detections
     if repeats is not None:
         image = _extract_text_column(catalog, repeats.image_col)[valid_indices]
@@ -783,6 +805,24 @@ def _extract_vizier_sources(
                 f"{repeats.image_col!r} or no {repeats.preferred_min_col!r} "
                 "value, so its repeat detections cannot be resolved."
             )
+        match_radius = np.full(n, repeats.radius_arcsec, dtype=np.float64)
+        if (
+            repeats.extended_col is not None
+            and repeats.size_col is not None
+            and repeats.size_fraction is not None
+        ):
+            extended = np.isin(
+                _extract_text_column(catalog, repeats.extended_col)[valid_indices],
+                repeats.extended_values,
+            )
+            size = _extract_masked_column(catalog, repeats.size_col)[valid_indices]
+            if np.any(extended & ~np.isfinite(size)):
+                raise RuntimeError(
+                    f"Catalog '{catalog_key}': an extended row has no "
+                    f"{repeats.size_col!r} value, so its match radius is unknown."
+                )
+            scaled = np.where(extended, repeats.size_fraction * size, 0.0)
+            match_radius = np.maximum(match_radius, scaled)
 
     return _VizierSources(
         ra_rad=sc.ra.rad,
@@ -797,6 +837,7 @@ def _extract_vizier_sources(
         pa_deg=gauss_pa,
         image=image,
         preference=preference,
+        match_radius_arcsec=match_radius,
     )
 
 
@@ -815,14 +856,20 @@ def _apply_region_and_dedup(
     return _sources_from_arrays(filtered)
 
 
-def _pairs_within(
-    ra_rad: np.ndarray, dec_rad: np.ndarray, radius_rad: float
-) -> tuple[npt.NDArray[np.intp], npt.NDArray[np.intp]]:
-    """Every pair of rows ``(i, j)``, ``i != j`` once, at most ``radius_rad`` apart.
+# Rows whose candidate pairs are tested at once in :func:`_pairs_within`;
+# bounds its memory on a full-catalogue load.
+_PAIR_CHUNK_ROWS = 20_000
 
-    Rows are swept in declination, since two rows within the radius differ
-    in declination by at most the radius; each candidate pair is then tested
-    on the exact great-circle chord between the unit vectors.
+
+def _pairs_within(
+    ra_rad: np.ndarray, dec_rad: np.ndarray, radius_rad: np.ndarray
+) -> tuple[npt.NDArray[np.intp], npt.NDArray[np.intp]]:
+    """Pairs of rows ``(i, j)``, ``i != j``, at most ``radius_rad[i]`` apart.
+
+    Each row is the centre of its own search: rows are swept in declination
+    (two rows within a radius differ in declination by at most that radius)
+    and each candidate is tested on the exact great-circle chord between the
+    unit vectors. A pair within both rows' radii is returned in both orders.
     """
     n = len(ra_rad)
     cos_dec = np.cos(dec_rad)
@@ -831,28 +878,40 @@ def _pairs_within(
     )
     order = np.argsort(dec_rad, kind="stable")
     dec_sorted = dec_rad[order]
-    upper = np.searchsorted(dec_sorted, dec_sorted + radius_rad, side="right")
-    counts = upper - np.arange(n) - 1
-    lower_rank = np.repeat(np.arange(n), counts)
-    offsets = np.arange(int(counts.sum())) - np.repeat(
-        np.cumsum(counts) - counts, counts
-    )
-    first = order[lower_rank]
-    second = order[lower_rank + 1 + offsets]
-    chord = np.linalg.norm(xyz[first] - xyz[second], axis=1)
-    within = chord <= 2.0 * np.sin(radius_rad / 2.0)
-    return first[within].astype(np.intp), second[within].astype(np.intp)
+    lower = np.searchsorted(dec_sorted, dec_rad - radius_rad, side="left")
+    upper = np.searchsorted(dec_sorted, dec_rad + radius_rad, side="right")
+    found_first: list[npt.NDArray[np.intp]] = []
+    found_second: list[npt.NDArray[np.intp]] = []
+    for start in range(0, n, _PAIR_CHUNK_ROWS):
+        rows = np.arange(start, min(start + _PAIR_CHUNK_ROWS, n))
+        counts = upper[rows] - lower[rows]
+        first = np.repeat(rows, counts)
+        offsets = np.arange(int(counts.sum())) - np.repeat(
+            np.cumsum(counts) - counts, counts
+        )
+        second = order[np.repeat(lower[rows], counts) + offsets]
+        chord = np.linalg.norm(xyz[first] - xyz[second], axis=1)
+        within = (chord <= 2.0 * np.sin(radius_rad[first] / 2.0)) & (first != second)
+        found_first.append(first[within].astype(np.intp))
+        found_second.append(second[within].astype(np.intp))
+    if not found_first:
+        empty = np.zeros(0, dtype=np.intp)
+        return empty, empty
+    return np.concatenate(found_first), np.concatenate(found_second)
 
 
 def _repeat_groups(
-    ra_rad: np.ndarray, dec_rad: np.ndarray, image: np.ndarray, radius_arcsec: float
+    ra_rad: np.ndarray,
+    dec_rad: np.ndarray,
+    image: np.ndarray,
+    radius_arcsec: np.ndarray,
 ) -> npt.NDArray[np.intp]:
-    """Group label of each row: rows of different images within the radius,
-    linked directly or through other rows, share a label (the smallest row
-    index of their group)."""
+    """Group label of each row: rows of different images within the larger of
+    their two match radii, linked directly or through other rows, share a
+    label (the smallest row index of their group)."""
     n = len(ra_rad)
     first, second = _pairs_within(
-        ra_rad, dec_rad, radius_arcsec * np.pi / (180.0 * 3600.0)
+        ra_rad, dec_rad, radius_arcsec * (np.pi / (180.0 * 3600.0))
     )
     linked = image[first] != image[second]
     first, second = first[linked], second[linked]
@@ -871,23 +930,23 @@ def _repeat_groups(
 def _keep_one_detection(
     *, catalog_key: str, info: VizierCatalogEntry, sources: _VizierSources
 ) -> _VizierSources:
-    """Apply ``info.repeat_detections``: keep one detection of each source.
+    """Apply ``info.repeat_detections``: keep one image of each repeat group.
 
     Each group of repeat detections (:func:`_repeat_groups`) keeps only its
-    rows from the image of the row with the smallest preference value (the
-    first such row in VizieR's order on a tie). A row with no repeat is its
-    own group and is kept.
+    rows from the image of the row with the smallest preference value; on a
+    tie, the image whose name sorts first, so the choice does not depend on
+    the order VizieR returns rows in. A row with no repeat is its own group
+    and is kept.
     """
     repeats = info.repeat_detections
     image = sources.image
     preference = sources.preference
-    if repeats is None or image is None or preference is None:
+    radius = sources.match_radius_arcsec
+    if repeats is None or image is None or preference is None or radius is None:
         return sources
-    labels = _repeat_groups(
-        sources.ra_rad, sources.dec_rad, image, repeats.radius_arcsec
-    )
+    labels = _repeat_groups(sources.ra_rad, sources.dec_rad, image, radius)
     _, group = np.unique(labels, return_inverse=True)
-    order = np.lexsort((preference, group))
+    order = np.lexsort((image, preference, group))
     starts = np.ones(len(order), dtype=np.bool_)
     starts[1:] = group[order][1:] != group[order][:-1]
     kept_image = image[order[starts]]
@@ -899,8 +958,8 @@ def _keep_one_detection(
     logger.info(
         f"{catalog_key.upper()}: {n_dropped:,} repeat detection(s) of "
         f"{n_groups:,} source(s) seen in more than one {repeats.image_col!r} "
-        f"within {repeats.radius_arcsec} arcsec dropped; the detection with the "
-        f"smallest {repeats.preferred_min_col!r} is kept."
+        f"dropped; each keeps the {repeats.image_col!r} of its detection with "
+        f"the smallest {repeats.preferred_min_col!r}."
     )
     kept = {
         name: None if values is None else values[keep]

@@ -1095,6 +1095,24 @@ class MalsSourceConfig(FullCatalogPointSourceConfig):
     kind: Literal["mals"] = "mals"
     flux_limit: NonNegativeFiniteFloat = 1.0
     release: str = "dr2"
+    # A named row selection of the release's registry entry (DR1: the
+    # spectral window, ``spw2`` or ``spw9``); omitted, the loader default.
+    row_selection: str | None = None
+
+    @model_validator(mode="after")
+    def validate_row_selection(self) -> MalsSourceConfig:
+        if self.row_selection is None:
+            return self
+        from radiosim.core.sky.registry import VIZIER_POINT_CATALOGS
+
+        entry = VIZIER_POINT_CATALOGS.get(f"mals_{self.release.lower()}")
+        allowed = sorted(entry.row_selections) if entry is not None else []
+        if self.row_selection not in allowed:
+            raise ValueError(
+                f"row_selection {self.row_selection!r} is not available for MALS "
+                f"release {self.release!r}; allowed: {allowed or 'none'}"
+            )
+        return self
 
     @override
     def _build_loader_request(
@@ -1102,6 +1120,8 @@ class MalsSourceConfig(FullCatalogPointSourceConfig):
     ) -> tuple[str, dict[str, Any]]:
         kwargs = self._build_catalog_kwargs(context)
         kwargs["release"] = self.release
+        if self.row_selection is not None:
+            kwargs["row_selection"] = self.row_selection
         return self.kind, kwargs
 
 

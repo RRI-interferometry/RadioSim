@@ -4,7 +4,7 @@
    169.7877,
    -6.0254
   ],
-  "radius": "10.0 arcsec",
+  "radius_deg": 0.002777777777777778,
   "columns": [
    "RAJ2000",
    "DEJ2000",
@@ -13,21 +13,24 @@
    "Freq",
    "Pointing",
    "SepPtg",
+   "Scode",
+   "MajFWHM",
    "SPW/WB",
    "Name",
    "ID",
-   "Scode",
    "SepNN",
    "e_RAJ2000",
    "e_DEJ2000",
    "Spwfit",
-   "e_Flux"
+   "e_Flux",
+   "Maj0FWHM",
+   "Ngauss"
   ],
   "filters": {
    "Flux": ">=0.0"
   },
   "status": 200,
-  "bytes": 7922,
+  "bytes": 8696,
   "url": "https://vizier.idia.ac.za/viz-bin/votable"
  },
  "j2319_6am_full": {
@@ -35,7 +38,7 @@
    349.4047,
    -42.296
   ],
-  "radius": "6.0 arcmin",
+  "radius_deg": 0.1,
   "columns": [
    "RAJ2000",
    "DEJ2000",
@@ -44,21 +47,24 @@
    "Freq",
    "Pointing",
    "SepPtg",
+   "Scode",
+   "MajFWHM",
    "SPW/WB",
    "Name",
    "ID",
-   "Scode",
    "SepNN",
    "e_RAJ2000",
    "e_DEJ2000",
    "Spwfit",
-   "e_Flux"
+   "e_Flux",
+   "Maj0FWHM",
+   "Ngauss"
   ],
   "filters": {
    "Flux": ">=0.0"
   },
   "status": 200,
-  "bytes": 20796,
+  "bytes": 23490,
   "url": "https://vizier.idia.ac.za/viz-bin/votable"
  },
  "j0636_6am_full": {
@@ -66,7 +72,7 @@
    99.0293,
    -31.6456
   ],
-  "radius": "6.0 arcmin",
+  "radius_deg": 0.1,
   "columns": [
    "RAJ2000",
    "DEJ2000",
@@ -75,21 +81,24 @@
    "Freq",
    "Pointing",
    "SepPtg",
+   "Scode",
+   "MajFWHM",
    "SPW/WB",
    "Name",
    "ID",
-   "Scode",
    "SepNN",
    "e_RAJ2000",
    "e_DEJ2000",
    "Spwfit",
-   "e_Flux"
+   "e_Flux",
+   "Maj0FWHM",
+   "Ngauss"
   ],
   "filters": {
    "Flux": ">=0.0"
   },
   "status": 200,
-  "bytes": 35564,
+  "bytes": 40483,
   "url": "https://vizier.idia.ac.za/viz-bin/votable"
  },
  "j0951_3am_full": {
@@ -97,7 +106,7 @@
    147.8466,
    -32.9319
   ],
-  "radius": "3.0 arcmin",
+  "radius_deg": 0.05,
   "columns": [
    "RAJ2000",
    "DEJ2000",
@@ -106,21 +115,160 @@
    "Freq",
    "Pointing",
    "SepPtg",
+   "Scode",
+   "MajFWHM",
    "SPW/WB",
    "Name",
    "ID",
-   "Scode",
    "SepNN",
    "e_RAJ2000",
    "e_DEJ2000",
    "Spwfit",
-   "e_Flux"
+   "e_Flux",
+   "Maj0FWHM",
+   "Ngauss"
   ],
   "filters": {
    "Flux": ">=0.0"
   },
   "status": 200,
-  "bytes": 9627,
+  "bytes": 10641,
+  "url": "https://vizier.idia.ac.za/viz-bin/votable"
+ },
+ "j2319_target_2am_full": {
+  "center_deg": [
+   349.7815,
+   -42.1112
+  ],
+  "radius_deg": 0.03333333333333333,
+  "columns": [
+   "RAJ2000",
+   "DEJ2000",
+   "Flux",
+   "SpMALS",
+   "Freq",
+   "Pointing",
+   "SepPtg",
+   "Scode",
+   "MajFWHM",
+   "SPW/WB",
+   "Name",
+   "ID",
+   "SepNN",
+   "e_RAJ2000",
+   "e_DEJ2000",
+   "Spwfit",
+   "e_Flux",
+   "Maj0FWHM",
+   "Ngauss"
+  ],
+  "filters": {
+   "Flux": ">=0.0"
+  },
+  "status": 200,
+  "bytes": 10037,
+  "url": "https://vizier.idia.ac.za/viz-bin/votable"
+ },
+ "j1955_chain_3am_full": {
+  "center_deg": [
+   298.81375,
+   -19.43474
+  ],
+  "radius_deg": 0.05,
+  "columns": [
+   "RAJ2000",
+   "DEJ2000",
+   "Flux",
+   "SpMALS",
+   "Freq",
+   "Pointing",
+   "SepPtg",
+   "Scode",
+   "MajFWHM",
+   "SPW/WB",
+   "Name",
+   "ID",
+   "SepNN",
+   "e_RAJ2000",
+   "e_DEJ2000",
+   "Spwfit",
+   "e_Flux",
+   "Maj0FWHM",
+   "Ngauss"
+  ],
+  "filters": {
+   "Flux": ">=0.0"
+  },
+  "status": 200,
+  "bytes": 14518,
+  "url": "https://vizier.idia.ac.za/viz-bin/votable"
+ },
+ "j2319_chain_3am_full": {
+  "center_deg": [
+   349.47,
+   -42.24108
+  ],
+  "radius_deg": 0.05,
+  "columns": [
+   "RAJ2000",
+   "DEJ2000",
+   "Flux",
+   "SpMALS",
+   "Freq",
+   "Pointing",
+   "SepPtg",
+   "Scode",
+   "MajFWHM",
+   "SPW/WB",
+   "Name",
+   "ID",
+   "SepNN",
+   "e_RAJ2000",
+   "e_DEJ2000",
+   "Spwfit",
+   "e_Flux",
+   "Maj0FWHM",
+   "Ngauss"
+  ],
+  "filters": {
+   "Flux": ">=0.0"
+  },
+  "status": 200,
+  "bytes": 10656,
+  "url": "https://vizier.idia.ac.za/viz-bin/votable"
+ },
+ "j0636_tie_10as_full": {
+  "center_deg": [
+   100.04582,
+   -31.48571
+  ],
+  "radius_deg": 0.002777777777777778,
+  "columns": [
+   "RAJ2000",
+   "DEJ2000",
+   "Flux",
+   "SpMALS",
+   "Freq",
+   "Pointing",
+   "SepPtg",
+   "Scode",
+   "MajFWHM",
+   "SPW/WB",
+   "Name",
+   "ID",
+   "SepNN",
+   "e_RAJ2000",
+   "e_DEJ2000",
+   "Spwfit",
+   "e_Flux",
+   "Maj0FWHM",
+   "Ngauss"
+  ],
+  "filters": {
+   "Flux": ">=0.0"
+  },
+  "status": 200,
+  "bytes": 8350,
   "url": "https://vizier.idia.ac.za/viz-bin/votable"
  },
  "j2319_6am_spw2_0jy": {
@@ -137,6 +285,8 @@
    "Freq",
    "Pointing",
    "SepPtg",
+   "Scode",
+   "MajFWHM",
    "SPW/WB"
   ],
   "filters": {
@@ -144,7 +294,7 @@
    "SPW/WB": "=LSPW_2"
   },
   "status": 200,
-  "bytes": 9471,
+  "bytes": 10626,
   "url": "https://vizier.idia.ac.za/viz-bin/votable"
  },
  "j2319_6am_spw9_5mjy": {
@@ -161,6 +311,8 @@
    "Freq",
    "Pointing",
    "SepPtg",
+   "Scode",
+   "MajFWHM",
    "SPW/WB"
   ],
   "filters": {
@@ -168,7 +320,7 @@
    "SPW/WB": "=LSPW_9"
   },
   "status": 200,
-  "bytes": 6145,
+  "bytes": 6705,
   "url": "https://vizier.idia.ac.za/viz-bin/votable"
  },
  "empty_cone_10as": {
@@ -185,6 +337,8 @@
    "Freq",
    "Pointing",
    "SepPtg",
+   "Scode",
+   "MajFWHM",
    "SPW/WB"
   ],
   "filters": {
@@ -192,7 +346,7 @@
    "SPW/WB": "=LSPW_2"
   },
   "status": 200,
-  "bytes": 1506,
+  "bytes": 1520,
   "url": "https://vizier.idia.ac.za/viz-bin/votable"
  },
  "empty_cone_1deg": {
@@ -209,6 +363,8 @@
    "Freq",
    "Pointing",
    "SepPtg",
+   "Scode",
+   "MajFWHM",
    "SPW/WB"
   ],
   "filters": {
@@ -216,7 +372,7 @@
    "SPW/WB": "=LSPW_2"
   },
   "status": 200,
-  "bytes": 1505,
+  "bytes": 1519,
   "url": "https://vizier.idia.ac.za/viz-bin/votable"
  },
  "empty_cone_3deg": {
@@ -233,6 +389,8 @@
    "Freq",
    "Pointing",
    "SepPtg",
+   "Scode",
+   "MajFWHM",
    "SPW/WB"
   ],
   "filters": {
@@ -240,7 +398,7 @@
    "SPW/WB": "=LSPW_2"
   },
   "status": 200,
-  "bytes": 1505,
+  "bytes": 1519,
   "url": "https://vizier.idia.ac.za/viz-bin/votable"
  },
  "empty_box_2deg": {
@@ -258,6 +416,8 @@
    "Freq",
    "Pointing",
    "SepPtg",
+   "Scode",
+   "MajFWHM",
    "SPW/WB"
   ],
   "filters": {
@@ -265,7 +425,7 @@
    "SPW/WB": "=LSPW_2"
   },
   "status": 200,
-  "bytes": 1509,
+  "bytes": 1523,
   "url": "https://vizier.idia.ac.za/viz-bin/votable"
  },
  "empty_max_rows": {
@@ -278,6 +438,8 @@
    "Freq",
    "Pointing",
    "SepPtg",
+   "Scode",
+   "MajFWHM",
    "SPW/WB"
   ],
   "filters": {
@@ -285,7 +447,7 @@
    "SPW/WB": "=LSPW_2"
   },
   "status": 200,
-  "bytes": 1453,
+  "bytes": 1467,
   "url": "https://vizier.idia.ac.za/viz-bin/votable"
  },
  "empty_union_second_cone": {
@@ -302,6 +464,8 @@
    "Freq",
    "Pointing",
    "SepPtg",
+   "Scode",
+   "MajFWHM",
    "SPW/WB"
   ],
   "filters": {
@@ -309,11 +473,11 @@
    "SPW/WB": "=LSPW_2"
   },
   "status": 200,
-  "bytes": 1506,
+  "bytes": 1520,
   "url": "https://vizier.idia.ac.za/viz-bin/votable"
  },
  "_captured": {
-  "date_utc": "2026-11-20T22:31:02+00:00",
+  "date_utc": "2026-11-20T23:28:02+00:00",
   "mirror": "vizier.idia.ac.za"
  }
 }

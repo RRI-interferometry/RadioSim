@@ -1,7 +1,7 @@
 """Raw VizieR answers for the MALS DR1 loader tests (audit major 28).
 
 Source: VizieR ``J/ApJS/270/33/catalog`` (Deka et al. 2024, ApJS 270, 33),
-served by the IDIA mirror ``vizier.idia.ac.za`` on 2026-11-20 and stored
+served by the IDIA mirror ``vizier.idia.ac.za`` on 2026-11-20 (UTC) and stored
 byte for byte under ``tests/fixtures/mals_dr1/``. ``capture_log.json`` there
 records each request (the URL VizieR echoes, the columns and constraints) and
 the capture time. Every answer is an HTTP 200 VOTable as the server sent it to
@@ -19,6 +19,19 @@ with the loader's columns plus independent columns for the tests:
   J063602.28-311312.5 and J063613.53-310646.3 (0.115 deg apart) overlap.
 - ``j0951_3am``: 3 arcmin around the centre of the single pointing
   J095123.18-325554.8 (147.8466, -32.9319) deg; no overlap.
+- ``j2319_target_2am``: 2 arcmin around J2319-4206, the central source of
+  pointing J231907.55-420640.5 (349.7815, -42.1112) deg: an extended
+  (``Scode = M``) source detected in two pointings 15.3 arcsec apart in SPW2
+  (1437.323 and 1118.722 mJy) and 9.7 arcsec apart in SPW9 (1124.185 and
+  969.179 mJy).
+- ``j1955_chain_3am``: 3 arcmin around (298.81375, -19.43474) deg, the
+  extended source J1955-1926 detected in three pointings, a chained group,
+  with fragments of it in the farthest pointing that lie beyond half its size.
+- ``j2319_chain_3am``: 3 arcmin around (349.47000, -42.24108) deg, a chained
+  group of three pointings in which one pointing has an extended source and
+  a compact source within half its size.
+- ``j0636_tie_10as``: 10 arcsec around (100.04582, -31.48571) deg, one
+  source detected in two pointings at the same ``SepPtg`` (55.44 arcmin).
 
 ``j2319_6am_spw2_0jy`` and ``j2319_6am_spw9_5mjy`` are the server's answers to
 the loader's own request shape (its columns, ``SPW/WB=LSPW_2`` with
@@ -37,7 +50,9 @@ al. 2024 Table 3): ``SPW/WB`` "LSPW_2 and LSPW_9 correspond to SPW2 and SPW9 of
 the L band" (note 2); ``Freq`` "Reference frequency of the continuum image" in
 MHz; ``Flux`` "Total integrated flux density of the source" in mJy;
 ``Pointing`` the MALS pointing ID; ``SepPtg`` "Distance of the source from the
-pointing center" in arcmin; ``SpMALS`` the spectral index "based on Flux from
+pointing center" in arcmin; ``Scode`` the PyBDSF code (``M``: "a source fitted
+with multiple Gaussian components"); ``MajFWHM`` the fitted "FWHM of the
+major axis of the source" in arcsec; ``SpMALS`` the spectral index "based on Flux from
 narrowband images from MALS and measurements from the literature" (TGSS ADR1).
 """
 
@@ -59,6 +74,10 @@ CONES_DEG: dict[str, tuple[float, float, float]] = {
     "j2319_6am": (349.4047, -42.2960, 0.1),
     "j0636_6am": (99.0293, -31.6456, 0.1),
     "j0951_3am": (147.8466, -32.9319, 0.05),
+    "j2319_target_2am": (349.7815, -42.1112, 2.0 / 60.0),
+    "j1955_chain_3am": (298.81375, -19.43474, 0.05),
+    "j2319_chain_3am": (349.47000, -42.24108, 0.05),
+    "j0636_tie_10as": (100.04582, -31.48571, 10.0 / 3600.0),
 }
 
 EMPTY_ANSWERS = (

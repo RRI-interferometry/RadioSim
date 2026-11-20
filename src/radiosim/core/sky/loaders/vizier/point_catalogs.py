@@ -123,7 +123,8 @@ def load_mals(
     SkyModel
         Sky model with MALS sources. DR1 rows carry their catalogued
         frequency (``Freq``) as ``ref_freq``, and a source detected in
-        several overlapping pointings is loaded once.
+        overlapping pointings is loaded from the pointing nearest it
+        (``VIZIER_POINT_CATALOGS["mals_dr1"].repeat_detections``).
     """
     key = f"mals_{release.lower()}"
     if key not in VIZIER_POINT_CATALOGS:
@@ -140,8 +141,10 @@ def load_mals(
     )
 
 
-# A real object (not a string): YAML ``options.row_selection`` is validated
-# through ``inspect.signature`` against the DR1 selection names.
+# A real object (not a string): YAML ``options.row_selection`` (``kind:
+# mals_dr1``) is validated through ``inspect.signature`` against the DR1
+# selection names. ``kind: mals`` validates its ``row_selection`` field in
+# ``MalsSourceConfig``.
 load_mals.__annotations__["row_selection"] = Literal[
     (*VIZIER_POINT_CATALOGS["mals_dr1"].row_selections, None)
 ]

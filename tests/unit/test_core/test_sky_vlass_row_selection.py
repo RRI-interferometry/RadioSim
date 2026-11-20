@@ -952,19 +952,18 @@ def test_empty_result_logs_a_warning(fake_vizier, caplog):
     assert "zero visibilities" in message
 
 
-def test_rows_fetched_but_none_kept_logs_a_warning(fake_vizier, caplog):
-    """Rows came back, but the loader's own row check dropped all of them."""
+def test_rows_fetched_but_none_kept_raises(fake_vizier):
+    """Rows came back and every one fails the rules the server was sent: the
+    answer cannot show an empty selection (audit major 28 follow-up), so the
+    load raises instead of returning an empty sky."""
     table = vlass_cone_table()
     copies = table[np.asarray(table["DupFlag"]) == 2]
     copies.meta["name"] = "J/ApJS/255/30/comp"
     fake_vizier(copies, honour_constraints=False)
-    with caplog.at_level(logging.WARNING, logger=vizier_core.logger.name):
-        sky = loader_registry.loader("vlass")(
+    with pytest.raises(RuntimeError, match="none satisfies the row rules"):
+        loader_registry.loader("vlass")(
             flux_limit=0.0, region=_cone_region(), precision=PRECISION
         )
-    assert sky.n_point_sources == 0
-    assert "no fetched row passed" in caplog.text
-    assert "Catalog 'vlass' loaded 0 sources" in caplog.text
 
 
 def test_read_vizier_answer_on_the_captured_answers():
