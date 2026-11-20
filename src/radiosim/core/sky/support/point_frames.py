@@ -38,8 +38,9 @@ Stokes ``I`` and ``V`` do not depend on the tangent basis.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol, TypeVar
 
 import numpy as np
 import numpy.typing as npt
@@ -78,20 +79,79 @@ def _north_east_basis(
     return north, east
 
 
+class _TransformGraph(Protocol):
+    """The part of astropy's ``TransformGraph`` that :func:`_is_matrix_chain` uses."""
+
+    def get_transform(self, fromsys: type, tosys: type) -> object: ...
+
+
+class _TransformSteps(Protocol):
+    """The part of astropy's ``CompositeTransform`` that lists its steps."""
+
+    @property
+    def transforms(self) -> Sequence[object]: ...
+
+
+def _graph_transform(graph: _TransformGraph, fromsys: type, tosys: type) -> object:
+    """Return ``graph``'s transform from ``fromsys`` to ``tosys`` (or ``None``)."""
+    return graph.get_transform(fromsys, tosys)
+
+
+def _composite_steps(composite: _TransformSteps) -> Sequence[object]:
+    """Return the steps of an astropy ``CompositeTransform``, in order."""
+    return composite.transforms
+
+
+_TransformResult_co = TypeVar("_TransformResult_co", covariant=True)
+
+
+class _Transformable(Protocol[_TransformResult_co]):
+    """An astropy coordinate whose ``transform_to`` returns ``_TransformResult_co``."""
+
+    def transform_to(self, frame: object) -> _TransformResult_co: ...
+
+
+def _transform_to(
+    coordinate: _Transformable[_TransformResult_co], frame: object
+) -> _TransformResult_co:
+    """Return ``coordinate.transform_to(frame)``."""
+    return coordinate.transform_to(frame)
+
+
+class _EpochFrame(Protocol):
+    """An astropy frame's ``equinox`` and ``obstime`` frame attributes."""
+
+    @property
+    def equinox(self) -> object: ...
+
+    @property
+    def obstime(self) -> object: ...
+
+
+def _frame_equinox(frame: _EpochFrame) -> object:
+    """Return ``frame.equinox``."""
+    return frame.equinox
+
+
+def _frame_obstime(frame: _EpochFrame) -> object:
+    """Return ``frame.obstime``."""
+    return frame.obstime
+
+
 def _is_matrix_chain(from_frame_cls: type, to_frame_cls: type) -> bool:
     """Whether astropy's path between two frame classes is purely linear."""
     from astropy.coordinates import (
+        CompositeTransform,
         DynamicMatrixTransform,
         StaticMatrixTransform,
         frame_transform_graph,
     )
-    from astropy.coordinates.transformations import CompositeTransform
 
-    transform = frame_transform_graph.get_transform(from_frame_cls, to_frame_cls)
+    transform = _graph_transform(frame_transform_graph, from_frame_cls, to_frame_cls)
     if transform is None:
         return False
     steps = (
-        transform.transforms
+        _composite_steps(transform)
         if isinstance(transform, CompositeTransform)
         else [transform]
     )
@@ -126,10 +186,17 @@ def _pushed_position_angle(
     """
     from astropy.coordinates import ICRS, CartesianRepresentation, SkyCoord
 
-    pushed = SkyCoord(
-        vector_frame.realize_frame(CartesianRepresentation(vectors.T))
-    ).transform_to(ICRS())
-    pushed_xyz = np.asarray(pushed.cartesian.xyz.value, dtype=np.float64).T
+    pushed = _transform_to(
+        SkyCoord(vector_frame.realize_frame(CartesianRepresentation(vectors.T))),
+        ICRS(),
+    )
+    pushed_cartesian = pushed.cartesian
+    if not isinstance(pushed_cartesian, CartesianRepresentation):
+        raise TypeError(  # astropy's frame.cartesian is a CartesianRepresentation
+            "astropy returned a "
+            f"{type(pushed_cartesian).__name__} for SkyCoord.cartesian."
+        )
+    pushed_xyz = np.asarray(pushed_cartesian.xyz.value, dtype=np.float64).T
     icrs_north, icrs_east = _north_east_basis(ra_rad, dec_rad)
     return np.asarray(
         np.arctan2(
@@ -166,7 +233,7 @@ def _file_north_position_angle(
         # astropy maps a unit FK4 direction v to normalize(v - e + (e.v) v),
         # with e the E-terms vector of the frame's equinox. Its differential
         # along a tangent t is (1 + e.v) t + (e.t) v, before normalization.
-        e_terms = np.asarray(fk4_e_terms(frame.equinox), dtype=np.float64)
+        e_terms = np.asarray(fk4_e_terms(_frame_equinox(frame)), dtype=np.float64)
         position = np.stack(
             (np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)),
             axis=-1,
@@ -174,7 +241,9 @@ def _file_north_position_angle(
         pushed = (1.0 + position @ e_terms)[:, None] * north + (north @ e_terms)[
             :, None
         ] * position
-        no_e_terms = FK4NoETerms(equinox=frame.equinox, obstime=frame.obstime)
+        no_e_terms = FK4NoETerms(
+            equinox=_frame_equinox(frame), obstime=_frame_obstime(frame)
+        )
         return _pushed_position_angle(pushed, no_e_terms, ra_rad, dec_rad), None
 
     if _is_matrix_chain(type(frame), ICRS):

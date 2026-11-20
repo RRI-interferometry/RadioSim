@@ -73,7 +73,7 @@ import math
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
 
@@ -317,11 +317,17 @@ def _tokenize_data_line(line: str) -> list[str]:
     return fields
 
 
+class _FieldGetter(Protocol):
+    """A row's case-insensitive ``get(col_name, default)`` field accessor."""
+
+    def __call__(self, col_name: str, default: str = "0") -> str: ...
+
+
 def _make_field_getter(
     columns: list[str],
     fields: list[str],
     defaults: dict[str, str],
-):
+) -> _FieldGetter:
     """Build a case-insensitive ``get(col_name, default)`` accessor for a row.
 
     Resolves a value from the row's ``fields`` by column name, falling back to
@@ -396,7 +402,7 @@ class _BbsPolarizationFields:
 
 
 def _read_bbs_polarization_fields(
-    get,
+    get: _FieldGetter,
     *,
     source_name: str,
     ref_freq: float,

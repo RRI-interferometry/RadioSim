@@ -53,6 +53,13 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# astropy creates its unit attributes (``u.Hz``, ``u.Jy``, ...) at import time,
+# so a static type checker cannot see them. ``u.Unit(name)`` returns the same
+# registered unit object (``u.Unit("Hz") is u.Hz``) with a declared type.
+_HERTZ = u.Unit("Hz")
+_JANSKY = u.Unit("Jy")
+_RADIAN = u.Unit("rad")
+
 _FREQ_DUPLICATE_TOL_HZ = 1.0
 
 
@@ -119,7 +126,7 @@ def _read_header_frequency_hz(dataset: Any, *, filename: str) -> np.ndarray:
         ) from exc
     values = np.asarray(dataset[()], dtype=np.float64)
     try:
-        return np.asarray((values * unit).to_value(u.Hz), dtype=np.float64)
+        return np.asarray(to_value(values * unit, _HERTZ), dtype=np.float64)
     except u.UnitConversionError as exc:
         raise ValueError(
             f"load_skyh5_multifile: {filename!r} {name} unit {raw_unit!r} "
@@ -680,8 +687,8 @@ def _file_frame_lon_lat(psky: Any) -> tuple[np.ndarray, np.ndarray]:
 
     spherical = psky.skycoord.frame.represent_as(UnitSphericalRepresentation)
     return (
-        np.array(spherical.lon.to_value(u.rad), dtype=np.float64),
-        np.array(spherical.lat.to_value(u.rad), dtype=np.float64),
+        np.array(spherical.lon.to_value(_RADIAN), dtype=np.float64),
+        np.array(spherical.lat.to_value(_RADIAN), dtype=np.float64),
     )
 
 
@@ -759,7 +766,7 @@ def _read_point_channel_cubes(
                 "share the same source list."
             )
         stokes_arr = np.asarray(
-            to_value(psky.stokes, u.Jy), dtype=np.float64
+            to_value(psky.stokes, _JANSKY), dtype=np.float64
         )  # (n_stokes, 1, N)
         pc_flux[fi] = stokes_arr[0, 0, :].astype(flux_dt)
         if pc_q is not None and pc_u is not None:

@@ -532,6 +532,11 @@ def _catalog_map_angles(
         from astropy.coordinates import SkyCoord
 
         galactic = SkyCoord(ra=ra_rad, dec=dec_rad, unit="rad", frame="icrs").galactic
+        if not isinstance(galactic, SkyCoord):  # astropy returns a SkyCoord
+            raise TypeError(
+                "subtract_bright_sources: astropy's ICRS-to-Galactic transform "
+                f"returned {type(galactic).__name__}, not a SkyCoord."
+            )
         lon_rad = np.asarray(galactic.l.rad, dtype=np.float64)
         lat_rad = np.asarray(galactic.b.rad, dtype=np.float64)
         return np.pi / 2.0 - lat_rad, lon_rad
@@ -571,11 +576,17 @@ def _select_subtraction_candidates(
     is the reference-frequency Jy map and is used by ``max_sources`` to
     rank candidates.
     """
-    nside = sky.healpix.nside
+    healpix = sky.healpix
+    if healpix is None:  # subtract_bright_sources rejects a point-only model
+        raise ValueError(
+            "_select_subtraction_candidates requires a HEALPix payload; got a "
+            "point-only model."
+        )
+    nside = healpix.nside
     pixel_area_sr = pixel_solid_angle(nside)
 
-    idx = sky.healpix.resolve_frequency_index(frequency_hz)
-    reference_map_k = np.asarray(sky.healpix.maps[idx], dtype=np.float64)
+    idx = healpix.resolve_frequency_index(frequency_hz)
+    reference_map_k = np.asarray(healpix.maps[idx], dtype=np.float64)
     # The model's own convention, never a silent per-map fallback: under an
     # explicit Planck convention a map with any T <= 0 pixel raises here.
     flux_per_pixel_jy = brightness_temp_to_flux_density(
@@ -608,7 +619,7 @@ def _select_subtraction_candidates(
             theta, phi = _catalog_map_angles(
                 catalog.point.ra_rad[keep].astype(np.float64),
                 catalog.point.dec_rad[keep].astype(np.float64),
-                sky.healpix.coordinate_frame,
+                healpix.coordinate_frame,
             )
             candidate_pix = np.unique(hp.ang2pix(nside, theta, phi, nest=nest))
     else:

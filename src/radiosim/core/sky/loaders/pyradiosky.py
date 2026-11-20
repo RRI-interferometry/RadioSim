@@ -38,6 +38,13 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# astropy creates its unit attributes (``u.Hz``, ``u.Jy``, ...) at import time,
+# so a static type checker cannot see them. ``u.Unit(name)`` returns the same
+# registered unit object (``u.Unit("Hz") is u.Hz``) with a declared type.
+_HERTZ = u.Unit("Hz")
+_JANSKY = u.Unit("Jy")
+_KELVIN = u.Unit("K")
+
 #: Lazily-populated ``pyradiosky.SkyModel`` class. Kept as a module attribute
 #: (not a top-level import) so the sky package imports cleanly even when the
 #: optional ``pyradiosky`` dependency is absent; tests may monkeypatch this.
@@ -188,10 +195,10 @@ def load_pyradiosky_file(
     ref_freq_hz = reference_frequency_hz
     if ref_freq_hz is None:
         if sky.freq_array is not None and len(sky.freq_array) > 0:
-            ref_freq_hz = float(to_value(sky.freq_array, u.Hz)[0])
+            ref_freq_hz = float(to_value(sky.freq_array, _HERTZ)[0])
         elif sky.reference_frequency is not None and len(sky.reference_frequency) > 0:
             # spectral_index type: frequency stored per-component
-            ref_freq_hz = float(to_value(sky.reference_frequency, u.Hz)[0])
+            ref_freq_hz = float(to_value(sky.reference_frequency, _HERTZ)[0])
         else:
             raise ValueError(
                 "Cannot determine reference frequency. "
@@ -199,13 +206,13 @@ def load_pyradiosky_file(
             )
 
     if sky.freq_array is not None and len(sky.freq_array) > 1:
-        freq_vals = np.asarray(to_value(sky.freq_array, u.Hz), dtype=np.float64)
+        freq_vals = np.asarray(to_value(sky.freq_array, _HERTZ), dtype=np.float64)
         ref_chan_idx = int(np.argmin(np.abs(freq_vals - ref_freq_hz)))
     else:
         ref_chan_idx = 0
 
     # stokes shape: (4, Nfreqs, Ncomponents) or (4, 1, Ncomponents)
-    stokes = np.asarray(to_value(sky.stokes, u.Jy), dtype=np.float64)
+    stokes = np.asarray(to_value(sky.stokes, _JANSKY), dtype=np.float64)
 
     # Positions and the Q/U tangent basis come into ICRS before anything
     # (flux cut, region filter, spectrum) reads them. An ICRS file is read as
@@ -250,7 +257,7 @@ def load_pyradiosky_file(
         # rather than collapsing it to a single fitted index. A fitted index is
         # still stored as a fallback for code paths that ignore the spectrum.
         if sky.freq_array is not None and len(sky.freq_array) >= 2:
-            freq_vals = np.asarray(to_value(sky.freq_array, u.Hz), dtype=np.float64)
+            freq_vals = np.asarray(to_value(sky.freq_array, _HERTZ), dtype=np.float64)
             order = np.argsort(freq_vals)  # PointSpectrum requires ascending
             sorted_freqs = freq_vals[order]
             spec_i = np.asarray(stokes[0], dtype=np.float64)[order]
@@ -301,7 +308,7 @@ def load_pyradiosky_file(
     per_source_ref_freq = None
     if sky.spectral_type == "spectral_index" and sky.reference_frequency is not None:
         per_source_ref_freq = np.asarray(
-            to_value(sky.reference_frequency, u.Hz), dtype=np.float64
+            to_value(sky.reference_frequency, _HERTZ), dtype=np.float64
         )
 
     ra_arr = icrs_frame.ra_rad
@@ -426,7 +433,7 @@ def _frequency_sorted_healpix(psky: Any, filename: str) -> Any:
     if freq_array is None or np.size(freq_array) < 2:
         return psky
     file_freqs = validate_frequency_axis(
-        np.asarray(to_value(freq_array, u.Hz), dtype=np.float64),
+        np.asarray(to_value(freq_array, _HERTZ), dtype=np.float64),
         label=f"pyradiosky HEALPix file {filename!r} frequencies",
         ascending=False,
     )
@@ -521,7 +528,7 @@ def _load_pyradiosky_healpix(
         and len(psky.freq_array) > 0
     ):
         obs_freqs = validate_observation_frequencies(
-            to_value(psky.freq_array, u.Hz),
+            to_value(psky.freq_array, _HERTZ),
             label="pyradiosky file frequencies",
         )
     else:
@@ -541,7 +548,7 @@ def _load_pyradiosky_healpix(
     )
 
     # --- Evaluate stokes at observation frequencies ---
-    psky_eval = psky.at_frequencies(obs_freqs * u.Hz, inplace=False)
+    psky_eval = psky.at_frequencies(obs_freqs * _HERTZ, inplace=False)
 
     # --- Convert units to Kelvin ---
     # The declared stokes unit is parsed with astropy.units: any temperature
@@ -580,7 +587,7 @@ def _load_pyradiosky_healpix(
 
     # --- Extract Stokes and build full-sky maps ---
     # psky_eval.stokes shape: (n_stokes, Nfreqs, Ncomponents)
-    stokes_data = np.asarray(psky_eval.stokes.to_value(u.K))
+    stokes_data = np.asarray(psky_eval.stokes.to_value(_KELVIN))
     n_stokes_avail = stokes_data.shape[0]
     has_pol = n_stokes_avail >= 3
 
