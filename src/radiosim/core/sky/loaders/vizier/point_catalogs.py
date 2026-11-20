@@ -11,7 +11,7 @@ logic.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from ...operations.region import SkyRegion
 from ...registry import (
@@ -146,28 +146,81 @@ _SIMPLE_VIZIER_CATALOGS = (
 )
 
 
+def _row_selection_doc(catalog_key: str) -> str:
+    """Docstring text for a catalog's row rules and named row selections."""
+    info = VIZIER_POINT_CATALOGS[catalog_key]
+    lines = [
+        f"row_selection : str, default={info.default_row_selection!r}\n",
+        "    Which catalog rows to load (registry ``row_selections``):\n",
+    ]
+    for name, selection in info.row_selections.items():
+        lines.append(f"    ``{name!r}``: {selection.description}\n")
+    for rule in info.required_row_rules:
+        lines.append(f"    Every selection: {rule.description}\n")
+    return "".join(lines)
+
+
 def _make_simple_vizier_loader(catalog_key: str):
-    """Create a simple VizieR loader function for *catalog_key*."""
+    """Create a simple VizieR loader function for *catalog_key*.
+
+    A catalog whose registry entry declares ``row_selections`` gets a
+    ``row_selection`` keyword annotated with the ``Literal`` of its selection
+    names, so a YAML ``options.row_selection`` value is validated against the
+    registry before any download.
+    """
     info = VIZIER_POINT_CATALOGS[catalog_key]
 
-    def loader(
-        flux_limit: float = info.default_flux_limit,
-        brightness_conversion: str = "rayleigh-jeans",
-        *,
-        precision: PrecisionConfig,
-        region: SkyRegion | None = None,
-        max_rows: int | None = None,
-        allow_full_catalog: bool = False,
-    ):
-        return _load_from_vizier_catalog(
-            catalog_key,
-            flux_limit,
-            brightness_conversion,
-            precision=precision,
-            region=region,
-            max_rows=max_rows,
-            allow_full_catalog=allow_full_catalog,
+    if info.row_selections:
+
+        def loader(
+            flux_limit: float = info.default_flux_limit,
+            brightness_conversion: str = "rayleigh-jeans",
+            *,
+            precision: PrecisionConfig,
+            region: SkyRegion | None = None,
+            max_rows: int | None = None,
+            allow_full_catalog: bool = False,
+            row_selection: str = info.default_row_selection or "",
+        ):
+            return _load_from_vizier_catalog(
+                catalog_key,
+                flux_limit,
+                brightness_conversion,
+                precision=precision,
+                region=region,
+                max_rows=max_rows,
+                allow_full_catalog=allow_full_catalog,
+                row_selection=row_selection,
+            )
+
+        # A real object (not a string): config validation reads it through
+        # ``inspect.signature`` to check ``options.row_selection``.
+        loader.__annotations__["row_selection"] = Literal.__getitem__(
+            tuple(info.row_selections)
         )
+        selection_doc = _row_selection_doc(catalog_key)
+    else:
+
+        def loader(
+            flux_limit: float = info.default_flux_limit,
+            brightness_conversion: str = "rayleigh-jeans",
+            *,
+            precision: PrecisionConfig,
+            region: SkyRegion | None = None,
+            max_rows: int | None = None,
+            allow_full_catalog: bool = False,
+        ):
+            return _load_from_vizier_catalog(
+                catalog_key,
+                flux_limit,
+                brightness_conversion,
+                precision=precision,
+                region=region,
+                max_rows=max_rows,
+                allow_full_catalog=allow_full_catalog,
+            )
+
+        selection_doc = ""
 
     loader.__name__ = f"load_{catalog_key}"
     loader.__qualname__ = f"load_{catalog_key}"
@@ -182,7 +235,8 @@ def _make_simple_vizier_loader(catalog_key: str):
         f"precision : PrecisionConfig\n"
         f"    Precision configuration for array dtypes.\n"
         f"region : SkyRegion, optional\n"
-        f"    Spatial filter.\n\n"
+        f"    Spatial filter.\n"
+        f"{selection_doc}\n"
         f"Returns\n-------\nSkyModel\n"
     )
     return loader

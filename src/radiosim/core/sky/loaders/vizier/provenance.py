@@ -25,6 +25,7 @@ def _build_point_catalog_provenance(
     flux_jy: np.ndarray | None,
     catalog_key: str,
     region: SkyRegion | None = None,
+    row_selection: str | None = None,
 ) -> SkyProvenance:
     """Build a ``SkyProvenance`` for a point-source catalog from its metadata.
 
@@ -36,6 +37,10 @@ def _build_point_catalog_provenance(
     sources cutoff (``info.flux_saturation_jy`` if known, else ``inf``) as the
     upper bound.  This is a metadata band, not a sample statistic — the
     brightest source actually present in the loaded subset is irrelevant.
+
+    ``row_selection`` names the catalog row selection the rows were loaded
+    with (VizieR entries with ``row_selections`` only); it is recorded in
+    ``notes`` so a loaded model says which selection it came from.
     """
     saturation = getattr(info, "flux_saturation_jy", None)
     upper = float(saturation) if saturation is not None else float("inf")
@@ -79,6 +84,12 @@ def _build_point_catalog_provenance(
     # contribution of discrete sources to the sky mean (in Jy/sr), which is a
     # separate bookkeeping axis from the diffuse-map monopole. ``monopole_k``
     # stays None here and is filled by the combiner once a frequency is known.
+    if isinstance(info, VizierCatalogEntry):
+        notes = f"vizier/{catalog_key}"
+        if row_selection is not None:
+            notes += f" (row_selection={row_selection})"
+    else:
+        notes = f"racs/{catalog_key}"
     return SkyProvenance(
         flux_completeness_jy=flux_completeness,
         flux_completeness_freq_hz=float(info.freq_mhz) * 1e6,
@@ -89,7 +100,5 @@ def _build_point_catalog_provenance(
         monopole_convention=MonopoleConvention.ABSOLUTE_NO_CMB,
         monopole_k=None,
         source_subtraction=SourceSubtractionStatus.NONE,
-        notes=f"vizier/{catalog_key}"
-        if isinstance(info, VizierCatalogEntry)
-        else f"racs/{catalog_key}",
+        notes=notes,
     )

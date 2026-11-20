@@ -21,7 +21,7 @@ from radiosim.utils.network import require_service
 
 from ...operations.factories import create_empty, create_from_arrays
 from ...operations.region import SkyRegion
-from ...registry import VIZIER_POINT_CATALOGS, VizierCatalogEntry
+from ...registry import VIZIER_POINT_CATALOGS, VizierCatalogEntry, VizierRowRule
 from ...support.region_filter import (
     apply_point_region_filter,
     deduplicate_union_point_sources,
@@ -183,6 +183,7 @@ def _empty_vizier_sky(
     brightness_conversion: str,
     precision: PrecisionConfig,
     region: SkyRegion | None,
+    row_selection: str | None,
 ):
     provenance = _build_point_catalog_provenance(
         info=info,
@@ -190,6 +191,7 @@ def _empty_vizier_sky(
         flux_jy=None,
         catalog_key=catalog_key,
         region=region,
+        row_selection=row_selection,
     )
     return create_empty(
         catalog_key,
@@ -208,6 +210,7 @@ def _fetch_vizier_catalog(
     region: SkyRegion | None,
     max_rows: int | None,
     allow_full_catalog: bool,
+    row_rules: tuple[VizierRowRule, ...],
 ):
     if region is None and max_rows is None and not allow_full_catalog:
         raise ValueError(
@@ -225,10 +228,17 @@ def _fetch_vizier_catalog(
             needed_cols.append(info.spindex_col)
         if info.major_col:
             needed_cols.extend([info.major_col, info.minor_col, info.pa_col])
+        needed_cols.extend(rule.column for rule in row_rules)
         v = Vizier(columns=needed_cols, row_limit=max_rows or -1)
 
         limit_in_catalog_units = flux_limit / info.flux_unit_conversion_factor
-        v.column_filters = {info.flux_col: f">={limit_in_catalog_units}"}
+        # The row rules go to the server with the flux cut, so ``row_limit``
+        # (``max_rows``) counts rows that pass every rule, not rows that are
+        # discarded afterwards.
+        v.column_filters = {
+            info.flux_col: f">={limit_in_catalog_units}",
+            **{rule.column: rule.vizier_constraint for rule in row_rules},
+        }
 
         if region is not None:
             from astropy.table import vstack
@@ -277,12 +287,43 @@ def _fetch_vizier_catalog(
         ) from e
 
 
+def _row_rule_mask(
+    *,
+    catalog_key: str,
+    catalog: Table,
+    row_rules: tuple[VizierRowRule, ...],
+) -> np.ndarray:
+    """Rows of *catalog* that satisfy every row rule (masked flags fail)."""
+    keep = np.ones(len(catalog), dtype=bool)
+    for rule in row_rules:
+        if rule.column not in catalog.colnames:
+            raise RuntimeError(
+                f"Catalog '{catalog_key}': VizieR returned no {rule.column!r} "
+                f"column, which the row rule '{rule.description}' needs. "
+                "The VizieR schema may have changed."
+            )
+        # Flag columns are integers, which cannot take a NaN fill, so the
+        # mask is read directly: a masked flag cannot show the row passes.
+        column = np.ma.array(catalog[rule.column])
+        keep &= np.isin(np.asarray(np.ma.getdata(column)), rule.keep_values)
+        keep &= ~np.ma.getmaskarray(column)
+    n_rejected = int(np.count_nonzero(~keep))
+    if n_rejected:
+        logger.warning(
+            f"{catalog_key.upper()}: VizieR returned {n_rejected:,} row(s) that "
+            "fail the catalog's row rules; they are dropped here, but max_rows "
+            "may then have counted them."
+        )
+    return keep
+
+
 def _extract_vizier_sources(
     *,
     catalog_key: str,
     info: VizierCatalogEntry,
     catalog: Table,
     flux_limit: float,
+    row_rules: tuple[VizierRowRule, ...],
 ) -> _VizierSources:
     n_rows = len(catalog)
     logger.info(f"Downloaded {n_rows:,} rows, processing...")
@@ -309,10 +350,15 @@ def _extract_vizier_sources(
     flux_raw = _extract_masked_column(catalog, info.flux_col)
     flux_jy_raw = flux_raw * info.flux_unit_conversion_factor
     flux_valid = np.isfinite(flux_jy_raw) & (flux_jy_raw >= flux_limit)
+    if row_rules:
+        flux_valid &= _row_rule_mask(
+            catalog_key=catalog_key, catalog=catalog, row_rules=row_rules
+        )
 
     if not np.any(flux_valid):
         logger.info(
             f"{catalog_key.upper()}: no sources above flux limit {flux_limit} Jy"
+            + (" that pass the catalog's row rules" if row_rules else "")
         )
         return _empty_vizier_sources()
 
@@ -443,6 +489,7 @@ def _load_from_vizier_catalog(
     region: SkyRegion | None = None,
     max_rows: int | None = None,
     allow_full_catalog: bool = False,
+    row_selection: str | None = None,
 ) -> SkyModel:  # noqa: F821
     """
     Load a point-source catalog from VizieR using unified metadata.
@@ -465,6 +512,15 @@ def _load_from_vizier_catalog(
         filtering, then applies a client-side trim via
         :func:`~radiosim.core.sky.support.region_filter.apply_point_region_filter`
         (and union deduplication when the region is a multi-cone union).
+    max_rows : int, optional
+        Maximum number of rows VizieR returns per query. The flux cut and the
+        catalog's row rules are applied by the server first, so this limits
+        rows that will be loaded.
+    row_selection : str, optional
+        Name of one of the catalog's ``row_selections`` (registry metadata);
+        ``None`` uses its ``default_row_selection``. A catalog's
+        ``required_row_rules`` (e.g. VLASS's duplicate rule) always apply.
+        Catalogs without named selections accept only ``None``.
 
     Returns
     -------
@@ -483,6 +539,10 @@ def _load_from_vizier_catalog(
         )
 
     info = VIZIER_POINT_CATALOGS[catalog_key]
+    row_rules = info.resolve_row_rules(row_selection)
+    resolved_selection = (
+        (row_selection or info.default_row_selection) if info.row_selections else None
+    )
     catalog = _fetch_vizier_catalog(
         catalog_key=catalog_key,
         info=info,
@@ -490,12 +550,14 @@ def _load_from_vizier_catalog(
         region=region,
         max_rows=max_rows,
         allow_full_catalog=allow_full_catalog,
+        row_rules=row_rules,
     )
     sources = _extract_vizier_sources(
         catalog_key=catalog_key,
         info=info,
         catalog=catalog,
         flux_limit=flux_limit,
+        row_rules=row_rules,
     )
     sources = _apply_region_and_dedup(sources=sources, region=region)
 
@@ -507,6 +569,7 @@ def _load_from_vizier_catalog(
             brightness_conversion=brightness_conversion,
             precision=precision,
             region=region,
+            row_selection=resolved_selection,
         )
 
     logger.info(
@@ -536,6 +599,7 @@ def _load_from_vizier_catalog(
         flux_jy=sources.flux_jy,
         catalog_key=catalog_key,
         region=region,
+        row_selection=resolved_selection,
     )
     return sky.replace(provenance=provenance)
 

@@ -45,6 +45,8 @@ __all__ = [
     "DiffuseModelEntry",
     "RacsCatalogEntry",
     "VizierCatalogEntry",
+    "VizierRowRule",
+    "VizierRowSelection",
     "build_diffuse_sky_aliases",
     "build_racs_aliases",
     "build_vizier_family_aliases",
@@ -175,6 +177,55 @@ class DiffuseModelEntry(_CatalogBase):
     )
 
 
+class VizierRowRule(BaseModel):
+    """Keep a VizieR row only when an integer flag column has an allowed value.
+
+    The loader sends the rule to VizieR as a column constraint, so
+    ``max_rows`` counts rows that already satisfy it. It also applies the rule
+    to the rows it receives, so a server that ignores the constraint cannot
+    let a rejected row through. A row whose flag is masked fails the rule.
+    """
+
+    model_config = {"frozen": True}
+
+    column: str = Field(..., min_length=1, description="Integer flag column name")
+    keep_values: tuple[int, ...] = Field(
+        ..., description="Flag values whose rows are kept (sorted, distinct)"
+    )
+    description: str = Field(
+        ..., min_length=1, description="What the rule keeps, with its source"
+    )
+
+    @model_validator(mode="after")
+    def _validate_keep_values(self) -> VizierRowRule:
+        if not self.keep_values:
+            raise ValueError(f"VizierRowRule({self.column!r}): keep_values is empty")
+        if list(self.keep_values) != sorted(set(self.keep_values)):
+            raise ValueError(
+                f"VizierRowRule({self.column!r}): keep_values must be sorted "
+                f"and distinct, got {self.keep_values!r}"
+            )
+        return self
+
+    @property
+    def vizier_constraint(self) -> str:
+        """The VizieR column constraint, e.g. ``"=0,1"`` (a list of values)."""
+        return "=" + ",".join(str(value) for value in self.keep_values)
+
+
+class VizierRowSelection(BaseModel):
+    """A named, documented set of row rules a user can select for a catalog."""
+
+    model_config = {"frozen": True}
+
+    description: str = Field(
+        ..., min_length=1, description="What the selection keeps, with its source"
+    )
+    rules: tuple[VizierRowRule, ...] = Field(
+        default=(), description="Rules applied on top of the required rules"
+    )
+
+
 class VizierCatalogEntry(_CatalogBase):
     """Metadata for a VizieR point-source catalog."""
 
@@ -263,11 +314,88 @@ class VizierCatalogEntry(_CatalogBase):
             "loader attaches it as ``SkyProvenance.coverage_footprint``."
         ),
     )
+    required_row_rules: tuple[VizierRowRule, ...] = Field(
+        default=(),
+        description=(
+            "Row rules applied on every load, with no option to turn them off "
+            "(e.g. dropping the non-preferred copy of a duplicated component)."
+        ),
+    )
+    row_selections: dict[str, VizierRowSelection] = Field(
+        default_factory=dict,
+        description=(
+            "Named row selections the user chooses between with the loader's "
+            "``row_selection`` argument; empty when the catalog offers none."
+        ),
+    )
+    default_row_selection: str | None = Field(
+        default=None,
+        description="Selection applied when the user names none",
+    )
 
     @model_validator(mode="after")
     def _validate_flux_unit(self) -> VizierCatalogEntry:
         _check_flux_unit(self.flux_unit, "VizierCatalogEntry")
         return self
+
+    @model_validator(mode="after")
+    def _validate_row_selections(self) -> VizierCatalogEntry:
+        if self.row_selections:
+            if self.default_row_selection not in self.row_selections:
+                raise ValueError(
+                    f"VizierCatalogEntry({self.vizier_id}): default_row_selection "
+                    f"{self.default_row_selection!r} is not one of "
+                    f"{sorted(self.row_selections)}"
+                )
+            if self.config_fields.get("row_selection") != "row_selection":
+                raise ValueError(
+                    f"VizierCatalogEntry({self.vizier_id}): a catalog with "
+                    "row_selections must expose config field 'row_selection'"
+                )
+        else:
+            if self.default_row_selection is not None:
+                raise ValueError(
+                    f"VizierCatalogEntry({self.vizier_id}): default_row_selection "
+                    "is set but row_selections is empty"
+                )
+            if "row_selection" in self.config_fields:
+                raise ValueError(
+                    f"VizierCatalogEntry({self.vizier_id}): config field "
+                    "'row_selection' needs row_selections"
+                )
+        # Each rule becomes one VizieR column constraint keyed by column name,
+        # so two rules (or a rule and the flux cut) on one column would collide.
+        candidate_sets = [()] + [s.rules for s in self.row_selections.values()]
+        for extra in candidate_sets:
+            columns = [rule.column for rule in (*self.required_row_rules, *extra)]
+            if self.flux_col in columns or len(columns) != len(set(columns)):
+                raise ValueError(
+                    f"VizierCatalogEntry({self.vizier_id}): row rule columns "
+                    f"{columns} repeat a column or the flux column "
+                    f"{self.flux_col!r}"
+                )
+        return self
+
+    def resolve_row_rules(self, row_selection: str | None) -> tuple[VizierRowRule, ...]:
+        """Return the required rules plus the rules of ``row_selection``.
+
+        ``None`` selects :attr:`default_row_selection`. A catalog without
+        named selections accepts only ``None`` and returns its required rules.
+        """
+        if not self.row_selections:
+            if row_selection is not None:
+                raise ValueError(
+                    f"Catalog {self.vizier_id} has no row selections; "
+                    f"got row_selection={row_selection!r}"
+                )
+            return self.required_row_rules
+        name = self.default_row_selection if row_selection is None else row_selection
+        if name not in self.row_selections:
+            raise ValueError(
+                f"Unknown row_selection {row_selection!r} for catalog "
+                f"{self.vizier_id}. Available: {sorted(self.row_selections)}"
+            )
+        return (*self.required_row_rules, *self.row_selections[name].rules)
 
 
 class RacsCatalogEntry(_CatalogBase):
@@ -702,10 +830,76 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         **_vizier_registry_identity("vlass"),
         vizier_id="J/ApJS/255/30",
         table="comp",
+        config_fields={
+            "flux_limit": "flux_limit",
+            "max_rows": "max_rows",
+            "allow_full_catalog": "allow_full_catalog",
+            "row_selection": "row_selection",
+        },
         description=(
             "VLASS QL Ep.1: VLA Sky Survey Quick Look (Gordon et al. 2021). "
-            "3 GHz, ~1.9M sources, 2.5 arcsec resolution."
+            "3 GHz, ~1.9M components in the authors' main sample (the default "
+            "row selection), 2.5 arcsec resolution."
         ),
+        # Gordon et al. 2021, Sect. 2.2, and VizieR note (9): tile overlaps put
+        # some components in the table twice; DupFlag 1 marks the preferred
+        # entry and 2 "is not the preferred version of this component". The
+        # authors use only DupFlag < 2; loading a 2 counts its emission twice.
+        required_row_rules=(
+            VizierRowRule(
+                column="DupFlag",
+                keep_values=(0, 1),
+                description=(
+                    "Drop the non-preferred copy (DupFlag = 2) of a component "
+                    "detected in two overlapping images (Gordon et al. 2021, "
+                    "Sect. 2.2)."
+                ),
+            ),
+        ),
+        row_selections={
+            # VizieR note (11): MainSample "Suitable for most users, satisfies
+            # Duplicate_flag < 2, Quality_flag = (0|4), S_Code != E" -- the
+            # primary sample of Gordon et al. 2021, Sect. 3.4.
+            "main_sample": VizierRowSelection(
+                description=(
+                    "The authors' main sample (MainSample = 1): unflagged "
+                    "components plus those flagged only for peak > total flux, "
+                    "excluding empty islands (Gordon et al. 2021, Sect. 3.4)."
+                ),
+                rules=(
+                    VizierRowRule(
+                        column="MainSample",
+                        keep_values=(1,),
+                        description="Keep rows with MainSample = 1.",
+                    ),
+                ),
+            ),
+            # Gordon et al. 2021, Sect. 2.3 and VizieR note (10): "to select
+            # only the most reliable measurements, we recommend using
+            # Quality flag == 0".
+            "most_reliable": VizierRowSelection(
+                description=(
+                    "Only components with no quality flag (QualFlag = 0), the "
+                    "authors' most reliable measurements (Gordon et al. 2021, "
+                    "Sect. 2.3)."
+                ),
+                rules=(
+                    VizierRowRule(
+                        column="QualFlag",
+                        keep_values=(0,),
+                        description="Keep rows with QualFlag = 0.",
+                    ),
+                ),
+            ),
+            "all": VizierRowSelection(
+                description=(
+                    "Every component, including quality-flagged components "
+                    "and empty islands; non-preferred duplicates are still "
+                    "dropped."
+                ),
+            ),
+        },
+        default_row_selection="main_sample",
         reference_url="https://ui.adsabs.harvard.edu/abs/2021ApJS..255...30G/abstract",
         ra_col="RAJ2000",
         dec_col="DEJ2000",

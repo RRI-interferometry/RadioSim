@@ -126,6 +126,81 @@ Configuration:
          max_rows: 10000
          catalog: gleam_egc
 
+VLASS Catalog
+^^^^^^^^^^^^^
+
+``vlass`` loads the VLASS Quick Look epoch 1 component catalogue at 3 GHz
+(Gordon et al. 2021, ApJS 255, 30; VizieR ``J/ApJS/255/30``, table ``comp``).
+The table lists every PyBDSF component from every Quick Look image, so it
+contains flagged rows that should not all reach a simulation. Which rows load
+is set in the catalogue's registry entry (``VIZIER_POINT_CATALOGS["vlass"]``),
+not in the fetch code.
+
+**Duplicates are always dropped.** Neighbouring Quick Look images overlap, so a
+component there appears twice. ``DupFlag`` is 0 for a component that is not
+duplicated, 1 for the preferred entry of a duplicated component, and 2 for the
+entry that is "not the preferred version of this component"; the authors use
+only ``DupFlag < 2`` (Gordon et al. 2021, Sect. 2.2; VizieR note 9). A
+``DupFlag = 2`` row is never loaded, under any selection, because it would sum
+the same emission twice. The preferred entry is the one with the higher peak
+signal-to-noise, and its total flux can differ from the other copy's, so the
+flux limit decides on the preferred entry's flux. In a few cases the preferred
+entry is an empty island (``SCode = E``) with zero total flux; the source then
+carries no flux in any selection, as in the authors' own samples.
+
+**Quality selection** is the ``row_selection`` option:
+
+``main_sample`` (default)
+   The authors' main sample, ``MainSample = 1``: ``DupFlag < 2``,
+   ``QualFlag`` 0 or 4, and not an empty island. VizieR note 11 calls it
+   "suitable for most users", and it is the primary sample of Gordon et al.
+   2021 (Sect. 3.4), about 1.9 million components.
+``most_reliable``
+   Only ``QualFlag = 0``: the authors' recommendation "to select only the most
+   reliable measurements" (Sect. 2.3). It also drops components whose peak
+   brightness exceeds their total flux (``QualFlag`` 4), which by the authors'
+   inspection are 92% real, so it is less complete.
+``all``
+   Every component, flagged or not, and empty islands. Duplicates are still
+   dropped.
+
+``QualFlag`` adds 1 when the peak-to-ring ratio is below 2 for a component more
+than 20 arcsec from any other (a possible sidelobe), 2 when the peak is below 5
+times the local rms, and 4 when the peak exceeds the total flux (VizieR note
+10). The peak-to-ring test can flag the lobes of a bright extended source: in
+a 1 deg cone at (RA, Dec) = (10, +10) deg two components of 1131 and 954 mJy
+carry ``QualFlag = 1``, so ``main_sample`` and ``most_reliable`` both leave
+them out. Use ``all`` when bright extended emission matters more than
+excluding sidelobes.
+
+.. code-block:: python
+
+   from radiosim.core.precision import PrecisionConfig
+   from radiosim.core.sky.loaders import load_vlass
+   from radiosim.core.sky.operations.region import SkyRegion
+
+   precision = PrecisionConfig.standard()
+   region = SkyRegion.cone(150.0, 2.0, 1.0)
+   sky = load_vlass(region=region, precision=precision)  # main_sample
+   every = load_vlass(region=region, row_selection="all", precision=precision)
+
+.. code-block:: yaml
+
+   sky_model:
+     sources:
+       - kind: vlass
+         options:
+           flux_limit: 0.0025
+           max_rows: 10000
+           row_selection: most_reliable
+
+The flag rules are sent to VizieR with the flux cut, so ``max_rows`` limits
+rows that pass them: ``max_rows: 10000`` loads up to 10000 selected
+components, not 10000 rows of which some are then discarded. The loader also
+checks the rows it receives and drops (with a warning) any that fail a rule.
+The selection used is recorded in the model's ``provenance.notes``, for
+example ``vizier/vlass (row_selection=main_sample)``.
+
 Global Sky Model (GSM)
 ^^^^^^^^^^^^^^^^^^^^^^
 

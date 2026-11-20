@@ -336,6 +336,37 @@ Fixed
   ``pyradiosky_file``, ``skyh5_multifile`` or a user-built ``HealpixData``)
   and any combination built from it.
 
+- The ``vlass`` loader no longer loads the second copy of a duplicated
+  component, and by default loads the catalogue authors' main sample. Before,
+  it requested only position, flux and shape columns from VizieR
+  ``J/ApJS/255/30``, never saw ``DupFlag`` or ``QualFlag``, and loaded every
+  row. Components in overlapping Quick Look images are listed twice, and the
+  ``DupFlag = 2`` copy ("not the preferred version", Gordon et al. 2021,
+  Sect. 2.2) was summed into the visibilities a second time. Measured on the
+  CfA VizieR mirror on 2026-11-20 in a 1 deg cone at (RA, Dec) =
+  (150, +2) deg with the default 2.5 mJy flux limit: 110 rows and 873.078 mJy
+  were loaded; 7 rows (48.270 mJy, 5.53% of the loaded flux) were copies
+  lying 0.015 to 0.436 arcsec from their preferred entries with flux ratios
+  0.881 to 1.023. The copies' share is sample dependent: 2.38% to 31.57% of
+  the loaded flux in five other cones of 1 to 2 deg at the same flux limit,
+  and 9.18% (17.622 of 191.864 mJy, 7 of 57 rows) in a 0.5 deg cone at the
+  same centre with no flux cut (downloaded 2026-11-18). ``DupFlag = 2`` rows are now never loaded. The new
+  ``row_selection`` option (Python keyword, or ``options.row_selection`` in a
+  ``kind: vlass`` source) chooses the quality cut: ``main_sample`` (default,
+  ``MainSample = 1``, "suitable for most users" in the VizieR notes),
+  ``most_reliable`` (``QualFlag = 0``) or ``all`` (every component except the
+  duplicates). In the 1 deg cone above, ``main_sample`` keeps 92 rows
+  (722.352 mJy, 17.26% of the old loaded flux removed), ``most_reliable``
+  90 rows (712.291 mJy, 18.42% removed) and ``all`` 103 rows (824.808 mJy).
+  The rules are declared in the catalogue's registry entry and sent to
+  VizieR with the flux cut, so ``max_rows`` counts selected rows; the loader
+  re-checks the rows it receives, and the selection is recorded in
+  ``provenance.notes``. No other catalogue's request or result changes.
+  **Breaking:** the default VLASS sky now has fewer components. Reload VLASS
+  skies and rerun their simulations; use ``row_selection: all`` to keep
+  quality-flagged components, which include the lobes of some bright
+  extended sources.
+
 - ``regrid_healpix_model`` now preserves physical Stokes-I intensity when
   changing the NSIDE of a ``planck``-labelled map. It regrids each channel in
   intensity space and converts back to the same brightness convention,
