@@ -19,12 +19,16 @@ fail on row counts rather than on an import error.
 
 from __future__ import annotations
 
+import io
 import logging
+import warnings
 
 import astropy.units as u
 import numpy as np
 import pytest
 from astropy.coordinates import SkyCoord
+from astropy.io.votable import from_table
+from astropy.io.votable.exceptions import VOWarning
 from astropy.table import Table
 
 from radiosim.core.precision import PrecisionConfig
@@ -36,6 +40,14 @@ from tests.fixtures.vizier_responses import (
     CATALOG_NOT_FOUND_VOTABLE,
     EMPTY_SELECTION_STATUS,
     EMPTY_SELECTION_VOTABLE,
+    NVSS_EMPTY_STATUS,
+    NVSS_EMPTY_VOTABLE,
+    NVSS_OUTAGE_STATUS,
+    NVSS_OUTAGE_VOTABLE,
+    RENAMED_COLUMNS_STATUS,
+    RENAMED_COLUMNS_VOTABLE,
+    UNKNOWN_CONSTRAINT_STATUS,
+    UNKNOWN_CONSTRAINT_VOTABLE,
 )
 from tests.fixtures.vlass_cone import (
     VLASS_CONE_CENTER_DEG,
@@ -92,6 +104,35 @@ class _FakeResponse:
         self.content = content
 
 
+def _votable_bytes(table: Table) -> bytes:
+    """A VOTable holding *table*'s rows (astropy's writer, TABLEDATA rows)."""
+    buffer = io.BytesIO()
+    with warnings.catch_warnings():
+        # astropy's writer warns about the fixture's string columns; the
+        # warning class cannot cross pytest-xdist's worker boundary.
+        warnings.simplefilter("ignore", VOWarning)
+        from_table(table).to_xml(buffer)
+    return buffer.getvalue()
+
+
+class _ServerAnswer:
+    """One answer of the VizieR server, as raw bytes and as astroquery parses it.
+
+    ``table`` is what astroquery's parser makes of a valid answer with rows;
+    ``None`` for anything it parses to an empty list (HTTP error, outage page,
+    error VOTable, an answer without rows).
+    """
+
+    def __init__(self, status_code: int, content: bytes, table: Table | None = None):
+        self.status_code = status_code
+        self.content = content
+        self.table = table
+
+
+def _rows_answer(table: Table) -> _ServerAnswer:
+    return _ServerAnswer(200, _votable_bytes(table), table)
+
+
 class _FakeVizier:
     """Stands in for ``astroquery.vizier.Vizier`` and records each request.
 
@@ -99,8 +140,13 @@ class _FakeVizier:
     ``honour_constraints`` it also applies ``column_filters`` and then
     ``row_limit``, like the server; without it, it returns every row. Like
     astroquery, it drops a table with no rows, so a query that selects nothing
-    returns an empty list. The ``*_async`` methods return ``raw_answer``, a
-    raw VizieR response (by default the captured empty-selection VOTable).
+    returns an empty list. A ``*_async`` call returns the raw answer to the
+    same query: a VOTable of those rows if it has any, else ``raw_answer``
+    (by default the captured empty-selection VOTable).
+
+    With ``server_answers`` set, every request instead takes the next answer
+    in that list, so the parsed first request and its raw repeat can get
+    different answers, as from a real server.
     """
 
     instances: list[_FakeVizier] = []
@@ -109,6 +155,7 @@ class _FakeVizier:
     raw_answer: _FakeResponse = _FakeResponse(
         EMPTY_SELECTION_STATUS, EMPTY_SELECTION_VOTABLE
     )
+    server_answers: list[_ServerAnswer] = []
 
     def __init__(self, columns, row_limit):
         self.columns = list(columns)
@@ -133,21 +180,40 @@ class _FakeVizier:
         answer.meta["name"] = self.table.meta.get("name", "")
         return [answer] if len(answer) else []
 
+    def _parsed(self) -> list[Table]:
+        if not self.server_answers:
+            return self._answer()
+        answer = self.server_answers.pop(0)
+        if answer.status_code != 200 or answer.table is None or not len(answer.table):
+            return []
+        parsed = answer.table[self.columns]
+        parsed.meta["name"] = answer.table.meta.get("name", "")
+        return [parsed]
+
+    def _raw(self):
+        if self.server_answers:
+            answer = self.server_answers.pop(0)
+            return _FakeResponse(answer.status_code, answer.content)
+        tables = self._answer()
+        if tables:
+            return _FakeResponse(200, _votable_bytes(tables[0]))
+        return self.raw_answer
+
     def query_region(self, center, **kwargs):
         self.queries.append({"center": center, **kwargs})
-        return self._answer()
+        return self._parsed()
 
     def get_catalogs(self, vizier_id):
         self.queries.append({"vizier_id": vizier_id})
-        return self._answer()
+        return self._parsed()
 
     def query_region_async(self, center, **kwargs):
         self.raw_queries.append({"center": center, **kwargs})
-        return self.raw_answer
+        return self._raw()
 
     def get_catalogs_async(self, vizier_id):
         self.raw_queries.append({"vizier_id": vizier_id})
-        return self.raw_answer
+        return self._raw()
 
 
 @pytest.fixture
@@ -157,8 +223,10 @@ def fake_vizier(monkeypatch):
         *,
         honour_constraints: bool = False,
         raw_answer: _FakeResponse | None = None,
+        server_answers: list[_ServerAnswer] | None = None,
     ):
         _FakeVizier.instances = []
+        _FakeVizier.server_answers = list(server_answers or [])
         _FakeVizier.table = table
         _FakeVizier.honour_constraints = honour_constraints
         _FakeVizier.raw_answer = raw_answer or _FakeResponse(
@@ -638,7 +706,11 @@ def test_other_catalog_with_no_selected_row_loads_an_empty_model(fake_vizier):
             "PA": [15.0],
         }
     )
-    fake_vizier(table, honour_constraints=True)
+    fake_vizier(
+        table,
+        honour_constraints=True,
+        raw_answer=_FakeResponse(NVSS_EMPTY_STATUS, NVSS_EMPTY_VOTABLE),
+    )
     sky = loader_registry.loader("nvss")(
         flux_limit=1.0e3, region=_cone_region(), precision=PRECISION
     )
@@ -646,32 +718,333 @@ def test_other_catalog_with_no_selected_row_loads_an_empty_model(fake_vizier):
     assert sky.provenance.notes == "vizier/nvss"
 
 
-def test_vizier_answer_errors_reads_the_captured_answers():
-    assert (
-        vizier_core._vizier_answer_errors(
-            EMPTY_SELECTION_STATUS, EMPTY_SELECTION_VOTABLE
+# --- Answer sequences: the parsed first answer and its raw repeat can differ.
+# A request takes the next server answer; astroquery parses an HTTP error, an
+# outage page or an error VOTable to the same empty list as "no row matches".
+
+_HTTP_ERROR_FIRST = [
+    _ServerAnswer(503, b"<html><body>Service Unavailable</body></html>"),
+    _ServerAnswer(503, CATALOG_NOT_FOUND_VOTABLE),
+    _ServerAnswer(502, b""),
+]
+
+
+@pytest.mark.parametrize(
+    "first", _HTTP_ERROR_FIRST, ids=["503-html", "503-error-votable", "502-empty"]
+)
+def test_http_error_then_an_answer_with_rows_raises(fake_vizier, first):
+    """82341fd returned an empty model here: the repeat had no error."""
+    row = _quality_flagged_row()
+    fake_vizier(row, server_answers=[first, _rows_answer(row)])
+    with pytest.raises(RuntimeError, match="first answer held no rows"):
+        loader_registry.loader("vlass")(
+            flux_limit=0.0,
+            region=_cone_around(row),
+            precision=PRECISION,
+            row_selection="all",
         )
-        == []
+
+
+@pytest.mark.parametrize(
+    "first", _HTTP_ERROR_FIRST, ids=["503-html", "503-error-votable", "502-empty"]
+)
+def test_http_error_then_a_valid_empty_answer_loads_an_empty_model(fake_vizier, first):
+    row = _quality_flagged_row()
+    empty = _ServerAnswer(EMPTY_SELECTION_STATUS, EMPTY_SELECTION_VOTABLE)
+    fake_vizier(row, server_answers=[first, empty])
+    sky = loader_registry.loader("vlass")(
+        flux_limit=0.0, region=_cone_around(row), precision=PRECISION
     )
-    errors = vizier_core._vizier_answer_errors(
-        CATALOG_NOT_FOUND_STATUS, CATALOG_NOT_FOUND_VOTABLE
+    assert sky.n_point_sources == 0
+    assert sky.provenance.notes == "vizier/vlass (row_selection=main_sample)"
+
+
+def test_http_error_twice_raises_with_the_status(fake_vizier):
+    row = _quality_flagged_row()
+    fake_vizier(row, server_answers=[_ServerAnswer(503, b""), _ServerAnswer(503, b"")])
+    with pytest.raises(RuntimeError, match="HTTP status 503"):
+        loader_registry.loader("vlass")(
+            flux_limit=0.0, region=_cone_around(row), precision=PRECISION
+        )
+
+
+def test_outage_body_then_rows_raises(fake_vizier):
+    """With astroquery's cache off the repeat is a new request; 82341fd took
+    its lack of error as a genuine empty answer."""
+    row = _quality_flagged_row()
+    fake_vizier(
+        row,
+        server_answers=[
+            _ServerAnswer(NVSS_OUTAGE_STATUS, NVSS_OUTAGE_VOTABLE),
+            _rows_answer(row),
+        ],
     )
-    assert errors[0] == "Table or Catalog not found: J/ApJS/255/999"
-    # Blank Error INFOs still count as errors.
-    assert "(no message)" in errors
-    query_status = (
+    with pytest.raises(RuntimeError, match="first answer held no rows"):
+        loader_registry.loader("vlass")(
+            flux_limit=0.0,
+            region=_cone_around(row),
+            precision=PRECISION,
+            row_selection="all",
+        )
+
+
+def test_outage_body_twice_raises_with_the_server_message(fake_vizier):
+    row = _quality_flagged_row()
+    outage = _ServerAnswer(NVSS_OUTAGE_STATUS, NVSS_OUTAGE_VOTABLE)
+    fake_vizier(row, server_answers=[outage, outage])
+    with pytest.raises(RuntimeError, match="Postgres connect error"):
+        loader_registry.loader("vlass")(
+            flux_limit=0.0, region=_cone_around(row), precision=PRECISION
+        )
+
+
+def _renamed_vlass_entry(suffix: str = "x"):
+    """The VLASS entry with every column renamed, as after a schema change."""
+    info = VIZIER_POINT_CATALOGS["vlass"]
+    return info.model_copy(
+        update={
+            name: getattr(info, name) + suffix
+            for name in (
+                "ra_col",
+                "dec_col",
+                "flux_col",
+                "major_col",
+                "minor_col",
+                "pa_col",
+            )
+        }
+    )
+
+
+def test_all_requested_columns_unknown_raises_naming_them(fake_vizier):
+    """The captured answer to a full column rename over an empty patch:
+    82341fd returned an empty model."""
+    from radiosim.core.sky.registry import VizierRowRule
+
+    fake_vizier(
+        Table(),
+        server_answers=[
+            _ServerAnswer(RENAMED_COLUMNS_STATUS, RENAMED_COLUMNS_VOTABLE),
+            _ServerAnswer(RENAMED_COLUMNS_STATUS, RENAMED_COLUMNS_VOTABLE),
+        ],
+    )
+    rules = (
+        VizierRowRule(column="DupFlagx", keep_values=(0, 1), description="d"),
+        VizierRowRule(column="MainSamplex", keep_values=(1,), description="m"),
+    )
+    with pytest.raises(RuntimeError, match="does not know column.*'RAJ2000x'.*'Ftotx'"):
+        vizier_core._fetch_vizier_catalog(
+            catalog_key="vlass",
+            info=_renamed_vlass_entry(),
+            flux_limit=0.0025,
+            region=SkyRegion.cone(150.3, 2.3, 1.0 / 3600.0),
+            max_rows=None,
+            allow_full_catalog=False,
+            row_rules=rules,
+        )
+
+
+def test_unknown_constraint_column_with_an_empty_selection_raises(fake_vizier):
+    """VizieR ignores a constraint on a column it does not know and answers
+    'Bad col/cst ... table: J/ApJS/255/30/comp' (captured)."""
+    from radiosim.core.sky.registry import VizierRowRule
+
+    fake_vizier(
+        Table(),
+        server_answers=[
+            _ServerAnswer(UNKNOWN_CONSTRAINT_STATUS, UNKNOWN_CONSTRAINT_VOTABLE),
+            _ServerAnswer(UNKNOWN_CONSTRAINT_STATUS, UNKNOWN_CONSTRAINT_VOTABLE),
+        ],
+    )
+    rules = (
+        VizierRowRule(column="DupFlag", keep_values=(0, 1), description="d"),
+        VizierRowRule(column="MainSamplx", keep_values=(1,), description="m"),
+    )
+    with pytest.raises(RuntimeError, match="does not know column.*'MainSamplx'"):
+        vizier_core._fetch_vizier_catalog(
+            catalog_key="vlass",
+            info=VIZIER_POINT_CATALOGS["vlass"],
+            flux_limit=0.0025,
+            region=SkyRegion.cone(150.3, 2.3, 1.0 / 3600.0),
+            max_rows=None,
+            allow_full_catalog=False,
+            row_rules=rules,
+        )
+
+
+def _two_cone_union(row: Table) -> SkyRegion:
+    ra, dec = float(row["RAJ2000"][0]), float(row["DEJ2000"][0])
+    return SkyRegion.union(
+        [SkyRegion.cone(ra, dec, 10.0 / 3600.0), SkyRegion.cone(ra + 1.0, dec, 0.01)]
+    )
+
+
+@pytest.mark.parametrize(
+    "errored",
+    [_ServerAnswer(503, b""), _ServerAnswer(NVSS_OUTAGE_STATUS, NVSS_OUTAGE_VOTABLE)],
+    ids=["http-503", "outage-votable"],
+)
+def test_errored_sub_cone_beside_a_non_empty_one_raises(fake_vizier, errored):
+    """82341fd loaded the first cone's rows and skipped the failed cone."""
+    row = _quality_flagged_row()
+    fake_vizier(row, server_answers=[_rows_answer(row), errored, errored])
+    with pytest.raises(RuntimeError, match="Failed to fetch catalog 'vlass'"):
+        loader_registry.loader("vlass")(
+            flux_limit=0.0,
+            region=_two_cone_union(row),
+            precision=PRECISION,
+            row_selection="all",
+        )
+
+
+def test_empty_sub_cone_beside_a_non_empty_one_is_skipped(fake_vizier):
+    row = _quality_flagged_row()
+    empty = _ServerAnswer(EMPTY_SELECTION_STATUS, EMPTY_SELECTION_VOTABLE)
+    fake = fake_vizier(row, server_answers=[_rows_answer(row), empty, empty])
+    sky = loader_registry.loader("vlass")(
+        flux_limit=0.0,
+        region=_two_cone_union(row),
+        precision=PRECISION,
+        row_selection="all",
+    )
+    assert sky.n_point_sources == 1
+    (request,) = fake.instances
+    assert len(request.queries) == 2 and len(request.raw_queries) == 1
+
+
+def test_first_answer_with_rows_makes_no_raw_request(fake_vizier):
+    row = _quality_flagged_row()
+    fake = fake_vizier(row, server_answers=[_rows_answer(row)])
+    sky = loader_registry.loader("vlass")(
+        flux_limit=0.0,
+        region=_cone_around(row),
+        precision=PRECISION,
+        row_selection="all",
+    )
+    assert sky.n_point_sources == 1
+    assert fake.instances[0].raw_queries == []
+
+
+def test_empty_result_logs_a_warning(fake_vizier, caplog):
+    """82341fd logged an empty load at INFO only."""
+    row = _quality_flagged_row()
+    fake_vizier(row, honour_constraints=True)
+    region = _cone_around(row)
+    with caplog.at_level(logging.WARNING, logger=vizier_core.logger.name):
+        loader_registry.loader("vlass")(
+            flux_limit=0.0, region=region, precision=PRECISION
+        )
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    message = warnings[0]
+    assert "Catalog 'vlass' loaded 0 sources" in message
+    assert repr(region) in message
+    assert "flux_limit=0.0 Jy" in message
+    assert "row_selection=main_sample" in message
+    assert "zero visibilities" in message
+
+
+def test_rows_fetched_but_none_kept_logs_a_warning(fake_vizier, caplog):
+    """Rows came back, but the loader's own row check dropped all of them."""
+    table = vlass_cone_table()
+    copies = table[np.asarray(table["DupFlag"]) == 2]
+    copies.meta["name"] = "J/ApJS/255/30/comp"
+    fake_vizier(copies, honour_constraints=False)
+    with caplog.at_level(logging.WARNING, logger=vizier_core.logger.name):
+        sky = loader_registry.loader("vlass")(
+            flux_limit=0.0, region=_cone_region(), precision=PRECISION
+        )
+    assert sky.n_point_sources == 0
+    assert "no fetched row passed" in caplog.text
+    assert "Catalog 'vlass' loaded 0 sources" in caplog.text
+
+
+def test_read_vizier_answer_on_the_captured_answers():
+    columns = ("RAJ2000", "DEJ2000", "Ftot", "DupFlag", "MainSample")
+    empty = vizier_core._read_vizier_answer(
+        EMPTY_SELECTION_STATUS, EMPTY_SELECTION_VOTABLE, table="comp", columns=columns
+    )
+    # The 'subtile' table's warnings name these columns but it is not read.
+    assert empty.errors == () and empty.unknown_columns == () and not empty.has_rows
+    missing = vizier_core._read_vizier_answer(
+        CATALOG_NOT_FOUND_STATUS,
+        CATALOG_NOT_FOUND_VOTABLE,
+        table="comp",
+        columns=columns,
+    )
+    assert missing.errors[0] == "Table or Catalog not found: J/ApJS/255/999"
+    assert "(no message)" in missing.errors
+    renamed = vizier_core._read_vizier_answer(
+        RENAMED_COLUMNS_STATUS,
+        RENAMED_COLUMNS_VOTABLE,
+        table="comp",
+        columns=("RAJ2000x", "Ftotx", "RAJ2000"),
+    )
+    assert renamed.unknown_columns == ("RAJ2000x", "Ftotx")
+    constraint = vizier_core._read_vizier_answer(
+        UNKNOWN_CONSTRAINT_STATUS,
+        UNKNOWN_CONSTRAINT_VOTABLE,
+        table="comp",
+        columns=("Ftot", "MainSamplx"),
+    )
+    assert constraint.unknown_columns == ("MainSamplx",)
+    rows = vizier_core._read_vizier_answer(
+        200, _votable_bytes(_quality_flagged_row()), table="comp", columns=columns
+    )
+    assert rows.has_rows and rows.errors == ()
+
+
+def _warning_votable(*warnings: str) -> bytes:
+    infos = "".join(f'<INFO name="Warning" value="{w}"/>' for w in warnings)
+    return (
+        '<?xml version="1.0"?><VOTABLE xmlns="http://www.ivoa.net/xml/VOTable/v1.3">'
+        f"{infos}<RESOURCE></RESOURCE></VOTABLE>"
+    ).encode()
+
+
+def test_read_vizier_answer_without_a_declared_table():
+    """A catalogue entry with no ``table``: a column counts as unknown only
+    when every table the warnings name lacks it."""
+    content = _warning_votable(
+        "Column 'A' unknown in 'X/1/t1'",
+        "Column 'B' unknown in 'X/1/t1'",
+        "Column 'B' unknown in 'X/1/t2'",
+    )
+    answer = vizier_core._read_vizier_answer(
+        200, content, table=None, columns=("A", "B")
+    )
+    assert answer.unknown_columns == ("B",)
+    clean = vizier_core._read_vizier_answer(
+        200, _warning_votable(), table=None, columns=("A", "B")
+    )
+    assert clean.unknown_columns == ()
+    status = (
         b'<?xml version="1.0"?><VOTABLE xmlns="http://www.ivoa.net/xml/VOTable/v1.3">'
         b'<RESOURCE><INFO name="QUERY_STATUS" value="ERROR"/></RESOURCE></VOTABLE>'
     )
-    assert vizier_core._vizier_answer_errors(200, query_status) == ["ERROR"]
+    assert vizier_core._read_vizier_answer(
+        200, status, table=None, columns=()
+    ).errors == ("ERROR",)
 
 
-def test_raise_if_vizier_error_needs_an_http_response():
+def test_check_empty_answer_needs_an_http_response():
     with pytest.raises(ValueError, match="no HTTP response"):
-        vizier_core._raise_if_vizier_error(None)
-    vizier_core._raise_if_vizier_error(
-        _FakeResponse(EMPTY_SELECTION_STATUS, EMPTY_SELECTION_VOTABLE)
+        vizier_core._check_empty_answer(None, table="comp", columns=())
+    vizier_core._check_empty_answer(
+        _FakeResponse(EMPTY_SELECTION_STATUS, EMPTY_SELECTION_VOTABLE),
+        table="comp",
+        columns=("RAJ2000",),
     )
+
+
+def test_query_vizier_region_rejects_a_non_atomic_region():
+    with pytest.raises(TypeError, match="cone or box regions"):
+        vizier_core._query_vizier_region(
+            _FakeVizier(columns=[], row_limit=-1),
+            SkyRegion.union([SkyRegion.cone(1, 2, 3), SkyRegion.cone(4, 5, 6)]),
+            "X/1",
+            raw=False,
+        )
 
 
 # ---------------------------------------------------------------------------

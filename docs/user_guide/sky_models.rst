@@ -201,6 +201,14 @@ checks the rows it receives and drops (with a warning) any that fail a rule.
 The selection used is recorded in the model's ``provenance.notes``, for
 example ``vizier/vlass (row_selection=main_sample)``.
 
+A region or flux limit that selects no row (for VLASS, also a region whose
+components all fail the row selection) gives an empty model and a warning
+naming the catalogue, region, flux limit and selection, not an error; a sky
+made only of such models simulates to zero visibilities. A failed VizieR
+request still raises. astroquery caches VizieR answers, so if a server
+outage page was cached, the same query keeps raising after the server
+recovers until that cache entry expires or is cleared.
+
 Global Sky Model (GSM)
 ^^^^^^^^^^^^^^^^^^^^^^
 

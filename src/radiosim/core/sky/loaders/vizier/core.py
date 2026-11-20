@@ -9,6 +9,7 @@ behaviour lives in this function's branches keyed off
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 from xml.etree import ElementTree
@@ -22,7 +23,7 @@ from astroquery.vizier import Vizier
 from radiosim.utils.network import require_service
 
 from ...operations.factories import create_empty, create_from_arrays
-from ...operations.region import ConeRegion, SkyRegion
+from ...operations.region import BoxRegion, ConeRegion, SkyRegion
 from ...registry import VIZIER_POINT_CATALOGS, VizierCatalogEntry, VizierRowRule
 from ...support.region_filter import (
     apply_point_region_filter,
@@ -205,27 +206,62 @@ def _empty_vizier_sky(
     )
 
 
-def _vizier_answer_errors(status_code: int, content: bytes) -> list[str]:
-    """Why a raw VizieR answer is a failure; empty for a valid answer.
+_UNKNOWN_COLUMN = re.compile(
+    r"Column '(?P<column>[^']+)' unknown in '(?P<table>[^']+)'"
+)
+_BAD_CONSTRAINT = re.compile(
+    r'Bad col/cst "(?P<column>[^="]+)=.*", table: (?P<table>\S+)'
+)
 
-    A VizieR query whose constraints match no row is answered with HTTP 200
-    and a VOTable that has no ``TABLE`` and no error, which astroquery parses
-    into an empty ``TableList``. A failed query (unknown catalogue, server
-    fault) parses the same way, but its VOTable carries ``INFO`` elements
-    named ``Error`` (or ``QUERY_STATUS="ERROR"``); a non-VOTable answer is a
-    failure too.
+
+@dataclass(frozen=True)
+class _VizierAnswer:
+    """What one raw VizieR answer says about itself."""
+
+    errors: tuple[str, ...]
+    unknown_columns: tuple[str, ...]
+    has_rows: bool
+
+
+def _read_vizier_answer(
+    status_code: int,
+    content: bytes,
+    *,
+    table: str | None,
+    columns: tuple[str, ...],
+) -> _VizierAnswer:
+    """Read one raw VizieR answer: its errors, unknown columns and rows.
+
+    ``errors`` lists why the answer is a failure: an HTTP status other than
+    200, a body that is not a VOTable, an ``INFO`` named ``Error``, or
+    ``QUERY_STATUS="ERROR"``. ``unknown_columns`` lists the requested or
+    constrained ``columns`` that VizieR warns it does not know (``Column 'X'
+    unknown in 'T'`` or ``Bad col/cst "X=...", table: T``; VizieR ignores an
+    unknown constraint rather than failing) in the table the loader reads:
+    the table ending in ``/<table>`` when the registry names one; otherwise a
+    column counts as unknown when every table the warnings name lacks it, since
+    a catalogue's other tables routinely lack its columns. ``has_rows`` is true
+    when any table in the answer holds a row (``TR``) or a binary ``STREAM``.
     """
     if status_code != 200:
-        return [f"HTTP status {status_code}"]
+        return _VizierAnswer((f"HTTP status {status_code}",), (), False)
     try:
         root = ElementTree.fromstring(content)
     except ElementTree.ParseError as exc:
-        return [f"the answer is not a VOTable ({exc})"]
+        return _VizierAnswer((f"the answer is not a VOTable ({exc})",), (), False)
     if root.tag.rsplit("}", 1)[-1] != "VOTABLE":
-        return [f"the answer is not a VOTable (root element {root.tag!r})"]
+        return _VizierAnswer(
+            (f"the answer is not a VOTable (root element {root.tag!r})",), (), False
+        )
     errors: list[str] = []
+    unknown_by_table: dict[str, set[str]] = {}
+    has_rows = False
     for element in root.iter():
-        if element.tag.rsplit("}", 1)[-1] != "INFO":
+        tag = element.tag.rsplit("}", 1)[-1]
+        if tag in {"TR", "STREAM"}:
+            has_rows = True
+            continue
+        if tag != "INFO":
             continue
         name = element.get("name", "")
         value = element.get("value", "")
@@ -233,33 +269,105 @@ def _vizier_answer_errors(status_code: int, content: bytes) -> list[str]:
             name == "QUERY_STATUS" and value.upper() == "ERROR"
         ):
             errors.append(value.strip() or "(no message)")
-    return errors
+        elif name.lower() == "warning":
+            match = _UNKNOWN_COLUMN.search(value) or _BAD_CONSTRAINT.search(value)
+            if match is not None:
+                unknown_by_table.setdefault(match["table"], set()).add(match["column"])
+    unknown: set[str] = set()
+    if table is not None:
+        for name, table_unknown in unknown_by_table.items():
+            if name.endswith(f"/{table}"):
+                unknown |= table_unknown
+    elif unknown_by_table:
+        named_tables = list(unknown_by_table.values())
+        unknown = set(named_tables[0])
+        for table_unknown in named_tables[1:]:
+            unknown &= table_unknown
+    return _VizierAnswer(
+        tuple(errors),
+        tuple(column for column in columns if column in unknown),
+        has_rows,
+    )
 
 
-def _raise_if_vizier_error(response: object) -> None:
-    """Raise ``ValueError`` if a raw VizieR answer reports a failure."""
+def _check_empty_answer(
+    response: object, *, table: str | None, columns: tuple[str, ...]
+) -> None:
+    """Accept the raw repeat of a query that came back empty, or raise.
+
+    The repeat is accepted only if it is, on its own, a valid VOTable with no
+    error, no unknown column in the table read, and no rows. A repeat with
+    rows means the first answer (which astroquery parsed to nothing) was a
+    different answer, typically a failed request, so it raises too.
+    """
     status_code = getattr(response, "status_code", None)
     content = getattr(response, "content", None)
     if not isinstance(status_code, int) or not isinstance(content, bytes):
         raise ValueError("VizieR returned no HTTP response")
-    errors = _vizier_answer_errors(status_code, content)
-    if errors:
-        raise ValueError("VizieR reported: " + "; ".join(errors))
+    answer = _read_vizier_answer(status_code, content, table=table, columns=columns)
+    if answer.errors:
+        raise ValueError("VizieR reported: " + "; ".join(answer.errors))
+    if answer.unknown_columns:
+        raise ValueError(
+            "VizieR does not know column(s) "
+            + ", ".join(repr(column) for column in answer.unknown_columns)
+        )
+    if answer.has_rows:
+        raise ValueError(
+            "VizieR's first answer held no rows but a repeat of the same query "
+            "does, so the first answer was probably a failed request; retry"
+        )
+
+
+class _VizierQueries(Protocol):
+    """The part of an ``astroquery`` ``Vizier`` instance the loader uses.
+
+    astroquery generates the parsing methods at run time, so they are
+    declared here with the arguments the loader passes.
+    """
+
+    column_filters: dict[str, str]
+
+    def query_region(
+        self,
+        coordinates: SkyCoord,
+        *,
+        catalog: list[str],
+        radius: u.Quantity | None = None,
+        width: u.Quantity | None = None,
+        height: u.Quantity | None = None,
+    ) -> list[Table]: ...
+
+    def query_region_async(
+        self,
+        coordinates: SkyCoord,
+        *,
+        catalog: list[str],
+        radius: u.Quantity | None = None,
+        width: u.Quantity | None = None,
+        height: u.Quantity | None = None,
+    ) -> object: ...
+
+    def get_catalogs(self, catalog: str) -> list[Table]: ...
+
+    def get_catalogs_async(self, catalog: str) -> object: ...
 
 
 def _query_vizier_region(
-    v: Vizier, sub: SkyRegion, vizier_id: str, *, raw: bool
+    v: _VizierQueries, sub: SkyRegion, vizier_id: str, *, raw: bool
 ) -> object:
     """One cone or box query; ``raw`` returns the HTTP response instead."""
     query = v.query_region_async if raw else v.query_region
     if isinstance(sub, ConeRegion):
         return query(sub.center, radius=sub.radius, catalog=[vizier_id])
-    return query(
-        sub.center,
-        width=sub.width,
-        height=sub.height,
-        catalog=[vizier_id],
-    )
+    if isinstance(sub, BoxRegion):
+        return query(
+            sub.center,
+            width=sub.width,
+            height=sub.height,
+            catalog=[vizier_id],
+        )
+    raise TypeError(f"VizieR queries take cone or box regions, not {sub!r}")
 
 
 def _fetch_vizier_catalog(
@@ -274,10 +382,17 @@ def _fetch_vizier_catalog(
 ) -> Table | None:
     """Fetch the catalog rows VizieR selects, or ``None`` if it selects none.
 
-    ``None`` means VizieR answered without error and no row satisfies the
-    region, flux cut and row rules: an empty answer is fetched again raw and
-    accepted only if it reports no error (see :func:`_vizier_answer_errors`).
-    Any other failure raises.
+    Each query is first made through astroquery's parsing call; an answer with
+    rows is used exactly as it comes back. Astroquery parses a failed answer
+    (HTTP error, outage page, error VOTable) to the same empty list as a
+    genuine "no row matches", so a query that comes back empty is repeated
+    raw and judged on that repeat alone (:func:`_check_empty_answer`).
+
+    Invariant: ``None`` is returned, and a sub-cone of a union is skipped, only
+    if one single VizieR answer was an HTTP 200 VOTable with no error, no
+    unknown requested or constrained column in the table read, and no rows.
+    Every other sequence of answers either yields rows from one answer or
+    raises.
     """
     if region is None and max_rows is None and not allow_full_catalog:
         raise ValueError(
@@ -296,7 +411,7 @@ def _fetch_vizier_catalog(
         if info.major_col:
             needed_cols.extend([info.major_col, info.minor_col, info.pa_col])
         needed_cols.extend(rule.column for rule in row_rules)
-        v = Vizier(columns=needed_cols, row_limit=max_rows or -1)
+        v: _VizierQueries = Vizier(columns=needed_cols, row_limit=max_rows or -1)
 
         limit_in_catalog_units = flux_limit / info.flux_unit_conversion_factor
         # The row rules go to the server with the flux cut, so ``row_limit``
@@ -306,6 +421,7 @@ def _fetch_vizier_catalog(
             info.flux_col: f">={limit_in_catalog_units}",
             **{rule.column: rule.vizier_constraint for rule in row_rules},
         }
+        checked_columns = tuple(dict.fromkeys([*needed_cols, *v.column_filters]))
 
         if region is not None:
             from astropy.table import vstack
@@ -318,17 +434,25 @@ def _fetch_vizier_catalog(
                     table = _select_table(tables, info)
                     if table is not None:
                         all_tables.append(table)
-            if not all_tables:
-                for sub in atomic_regions:
-                    _raise_if_vizier_error(
-                        _query_vizier_region(v, sub, info.vizier_id, raw=True)
+                else:
+                    # An errored sub-cone raises; only a genuinely empty one
+                    # is skipped.
+                    _check_empty_answer(
+                        _query_vizier_region(v, sub, info.vizier_id, raw=True),
+                        table=info.table,
+                        columns=checked_columns,
                     )
+            if not all_tables:
                 return None
             return vstack(all_tables) if len(all_tables) > 1 else all_tables[0]
 
         tables = v.get_catalogs(info.vizier_id)
         if not tables:
-            _raise_if_vizier_error(v.get_catalogs_async(info.vizier_id))
+            _check_empty_answer(
+                v.get_catalogs_async(info.vizier_id),
+                table=info.table,
+                columns=checked_columns,
+            )
             return None
         catalog = _select_table(tables, info)
         return catalog if catalog is not None else tables[0]
@@ -552,6 +676,23 @@ def _apply_region_and_dedup(
 # =========================================================================
 
 
+def _warn_empty_load(
+    *,
+    catalog_key: str,
+    region: SkyRegion | None,
+    flux_limit: float,
+    row_selection: str | None,
+    reason: str,
+) -> None:
+    """Warn that a load gave zero sources, so a zero-visibility run is not silent."""
+    logger.warning(
+        f"Catalog '{catalog_key}' loaded 0 sources ({reason}): "
+        f"region={region!r}, flux_limit={flux_limit} Jy, "
+        f"row_selection={row_selection}. A sky made only of empty models "
+        "simulates to zero visibilities."
+    )
+
+
 def _load_from_vizier_catalog(
     catalog_key: str,
     flux_limit: float = 1.0,
@@ -625,9 +766,12 @@ def _load_from_vizier_catalog(
         row_rules=row_rules,
     )
     if catalog is None:
-        logger.info(
-            f"{catalog_key.upper()}: VizieR selected no rows "
-            f"(flux >= {flux_limit} Jy, region and row rules)"
+        _warn_empty_load(
+            catalog_key=catalog_key,
+            region=region,
+            flux_limit=flux_limit,
+            row_selection=resolved_selection,
+            reason="VizieR selected no row",
         )
         return _empty_vizier_sky(
             info=info,
@@ -648,6 +792,13 @@ def _load_from_vizier_catalog(
     sources = _apply_region_and_dedup(sources=sources, region=region)
 
     if sources.n_sources == 0:
+        _warn_empty_load(
+            catalog_key=catalog_key,
+            region=region,
+            flux_limit=flux_limit,
+            row_selection=resolved_selection,
+            reason="no fetched row passed the flux limit, row rules and region",
+        )
         return _empty_vizier_sky(
             info=info,
             catalog_key=catalog_key,
