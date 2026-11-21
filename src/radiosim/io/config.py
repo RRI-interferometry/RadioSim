@@ -982,6 +982,9 @@ def _validate_registered_options(
             validated[source_name] = _validate_poisson_option(source_name, value)
             continue
         loader_name = source_to_loader[source_name]
+        if loader_name == "row_selection" and _alias_row_selections(kind):
+            validated[source_name] = _check_alias_row_selection(kind, value)
+            continue
         annotation = annotations.get(
             loader_name, signature.parameters[loader_name].annotation
         )
@@ -995,28 +998,33 @@ def _validate_registered_options(
             raise ValueError(
                 f"option {source_name!r} has an invalid value: {exc.errors()[0]['msg']}"
             ) from exc
-        if loader_name == "row_selection":
-            _check_alias_row_selection(kind, validated[source_name])
     return _freeze_dict(validated)
 
 
-def _check_alias_row_selection(kind: str, row_selection: object) -> None:
-    """Reject a row selection the VizieR catalog that ``kind`` names lacks.
-
-    One loader can serve several catalogs through aliases (``mals_dr1`` and
-    ``mals_dr2`` both call ``load_mals``), so its annotation accepts every
-    catalog's selection names; the alias's own catalog entry decides here.
-    """
-    if row_selection is None:
-        return
+def _alias_row_selections(kind: str) -> tuple[str, ...]:
+    """Selection names of the VizieR catalog ``kind`` names (empty if none)."""
     from radiosim.core.sky.registry import VIZIER_POINT_CATALOGS
 
     entry = VIZIER_POINT_CATALOGS.get(kind)
-    if entry is None or row_selection in entry.row_selections:
-        return
+    return () if entry is None else tuple(sorted(entry.row_selections))
+
+
+def _check_alias_row_selection(kind: str, row_selection: object) -> str | None:
+    """``row_selection`` if the VizieR catalog ``kind`` names has it, else raise.
+
+    One loader can serve several catalogs through aliases (``mals_dr1`` and
+    ``mals_dr2`` both call ``load_mals``), so its annotation accepts every
+    catalog's selection names; the alias's own catalog entry decides, and
+    the error names only that entry's selections.
+    """
+    allowed = _alias_row_selections(kind)
+    if row_selection is None or (
+        isinstance(row_selection, str) and row_selection in allowed
+    ):
+        return row_selection
     raise ValueError(
         f"option 'row_selection' {row_selection!r} is not available for "
-        f"{kind!r}; allowed: {sorted(entry.row_selections) or 'none'}"
+        f"{kind!r}; allowed: {list(allowed) or 'none'}"
     )
 
 

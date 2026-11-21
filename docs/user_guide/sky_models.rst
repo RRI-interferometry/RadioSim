@@ -384,6 +384,14 @@ which gives 58,122 rows (6%), "with 76% of false detections at S/N < 8"
 
 ``real`` (default)
    ``Real = true``: 913,858 rows.
+``real_within_1.1deg``
+   ``Real = true`` and ``DistPtg <= 66`` arcmin, the paper's own sample: "we
+   limit the inclusion of sources out to a radius of 1.1 deg from each MALS
+   pointing centre ... With this cut and false detections removed, we are
+   left with 780,224 sources" (Sect. 4.1), where the primary beam is above
+   5%. It leaves out the sky that only the outer parts of the images cover,
+   where fluxes read high (see below), and with it 110,036 real rows
+   (4055.971 Jy) that no other pointing's image covers.
 ``all``
    Every row, flagged ones included. The flag is a heuristic around bright
    sources, so it can also flag a faint real source next to a bright one.
@@ -407,46 +415,99 @@ pointing centre; ``SpIndex`` ranges from -10.66 to +15.44 over the table, and
 
 **Overlapping pointings.** The catalogue lists a source once for every
 pointing that detected it ("The catalogue structure matches the one defined
-for MALS DR1", Sect. 2.1.6), and no column links the repeats. Every row has a
-match radius: 6 arcsec, or, for a multi-Gaussian source (``SCode = M``), its
-fitted major axis ``MajFWHM`` when that is larger. Two rows from *different*
-pointings are linked when their separation is within the larger of their
-radii; linked rows, directly or through other rows, form a group, and the
-group keeps only its rows from the pointing whose detection is nearest its
-own pointing centre (smallest ``DistPtg``; on a tie, the pointing name that
-sorts first). Rows of one pointing are never linked to each other. Both
-values come from the whole table (downloaded from the IDIA VizieR mirror on
-2026-11-21 UTC):
+for MALS DR1", Sect. 2.1.6), and no column links the repeats. Far from its
+centre, an image also lists a bright source as several rows 20-75 arcsec
+from where a nearer image lists it, which no match radius can link. Two
+rules, both in ``VIZIER_POINT_CATALOGS["mals_dr2"].repeat_detections``, load
+each source and each piece of sky from one pointing:
+
+1. *Repeats.* Every row has a match radius: 8 arcsec, or, for a
+   multi-Gaussian source (``SCode = M``), its fitted major axis ``MajFWHM``
+   when that is larger. Two rows from *different* pointings are linked when
+   their separation is within the larger of their radii; linked rows,
+   directly or through other rows, form a group, and the group keeps only
+   its rows from the pointing whose detection is nearest its own pointing
+   centre (smallest ``DistPtg``; on a tie, the pointing name that sorts
+   first). Rows of one pointing are never linked to each other.
+2. *Coverage.* A row kept by the groups is then dropped when another
+   pointing's image covers its position and that pointing's centre is
+   nearer to it than its own pointing's centre, unless that pointing has a
+   row in its group (which already chose between them). Each image is
+   6000 x 6000 pixels of 2 arcsec (Sect. 2), so it covers the square of half
+   side 100 arcmin about its centre in the image's SIN projection; every
+   row of the table lies inside its own image's square. Each ``Pointing``
+   name is its centre (``JHHMMSS.ss+DDMMSS.s``; on every row it equals
+   ``DistPtg`` to 0.74 arcsec), and the 391 names are packaged with the
+   registry, so the rule does not depend on which pointings have rows in a
+   loaded region.
+
+Measured on the whole table (downloaded from the IDIA VizieR mirror on
+2026-11-21 UTC, ``Real = true``, no flux limit):
 
 - Single-Gaussian repeat pairs end by 6 arcsec: 23,011 cross-pointing pairs
   of ``S`` rows lie within 6 arcsec, 16 between 6 and 10 arcsec. Two real
-  ``S`` rows of one pointing are never closer than 8 arcsec (restoring beams
-  7.3-15.4 arcsec); positional errors are 0.38 / 0.59 arcsec (RA / Dec,
-  median) and 1.8 / 2.1 arcsec at the 99th percentile.
-- For ``M`` rows, the pairs beyond 6 arcsec were compared with chance pairs
-  of distinct sources, estimated from same-pointing pairs. Within half the
+  ``S`` rows of one pointing are never closer than 8.33 arcsec (restoring
+  beams 7.3-15.4 arcsec), so 8 arcsec links no two sources an image
+  separates. Positional errors are 0.38 / 0.59 arcsec (RA / Dec, median) and
+  1.8 / 2.1 arcsec at the 99th percentile. With the coverage rule, any radius
+  from 6 to 10 arcsec gives the same sky.
+- For ``M`` rows, pairs beyond 6 arcsec were compared with chance pairs of
+  distinct sources, estimated from same-pointing pairs. Within half the
   larger ``MajFWHM`` 97-100% are repeats, 93% at 0.5-0.6, 85% at 0.6-0.7 and
   41% at 0.9-1.0; by flux the repeats outweigh the chance pairs up to the
   full ``MajFWHM`` (0.44 against 0.16 Jy at 0.9-1.0) and not beyond it
-  (0.63 against 0.78 Jy at 1.0-1.25). The rows the full size drops beyond
-  half of it would each have median S/N 99 in the kept pointing, which lists
-  no separate source there, so that emission is in the kept row.
-- A detection's flux grows with its distance from its own pointing centre:
-  against the nearer detection, the median ratio is 1.02 at 2-30 arcmin,
-  1.21 at 45-60, 1.52 at 75-90 and 1.86 at 120-145 arcmin. Against the 83
-  groups that contain a pointing's own central source, keeping the smallest
-  ``e_FluxTot`` instead would pick another detection in 7.
+  (0.63 against 0.78 Jy at 1.0-1.25).
+- A detection's flux grows with its distance from its own pointing centre.
+  Over groups of one row in each of two pointings whose nearer detection is
+  within 45 arcmin of its centre (no S/N cut), the farther detection's flux
+  is a median 1.02 times the nearer one at 2-30 arcmin, 1.21 at 45-60, 1.52
+  at 75-90 and 1.86 at 120-145 arcmin. In the 83 groups with exactly one
+  detection within 2 arcmin of its own pointing centre, keeping the smallest
+  ``e_FluxTot`` instead of the nearest centre would pick another detection
+  in 7.
 
-The rule keeps 884,340 of the 913,858 real rows (7001.281 of 7711.370 Jy) in
-28,100 groups; 627 groups hold two rows of one pointing. Some repeats remain:
-50 pairs of kept rows from different pointings lie within the larger
-``MajFWHM`` of the two (0.964 Jy, 0.014% of the loaded flux), nearly all
-fragments of very extended sources and single-Gaussian rows smeared to 10-50
-arcsec far from their pointing centres. In the worst cones centred on a
-pointing or an overlap that is 22.7% of a 0.25 deg cone at (28.0256,
--8.3794) deg (two smeared rows 7.7 arcsec apart), 6.3% of a 0.5 deg cone and
-1.3% of a 1 deg cone. The flux limit and ``max_rows`` are applied by VizieR to
-individual detections before repeats are merged, as for DR1.
+The repeat rule keeps 884,329 of the 913,858 real rows (7000.997 Jy) and the
+coverage rule 881,985 (6981.074 Jy); with ``row_selection: all``, 937,577 of
+971,980 (7161.433 Jy), and with ``real_within_1.1deg`` 761,171 of 780,224
+(2628.212 Jy). Of the 2,344 rows (19.923 Jy) the coverage rule removes,
+1,442 (10.695 Jy) lie within 100 arcsec of a brighter row of the nearer
+pointing (fragments), 239 (1.779 Jy) near only fainter rows of it, and 663
+(7.448 Jy) where the nearer pointing lists no row within 100 arcsec. Those
+663 are the real sky the rule can lose: 236 of them (3.040 Jy) lie in sky
+claimed by one of the 41 pointings with the highest ``sigma20``, 58
+(1.376 Jy) under J124448.99-044610.2 alone, whose ``sigma20`` (384.7
+uJy/beam) is 15 times the survey's median. Where the nearest pointing lists
+a source only as a ``Real = false`` row, ``real`` drops the farther
+pointings' detections of it too. Two sources detected by two pointings are
+dropped entirely because a third, nearer pointing covers them without
+listing them; no source is kept from two pointings within a group.
+
+Residual double counting, measured two ways that do not use the rule:
+
+- The review's measure counts a loaded row when another pointing's centre is
+  at least 5 arcmin nearer to it (and within 95 arcmin of it) and that
+  pointing lists a brighter loaded row within 100 arcsec but none within
+  6 arcsec. Before the coverage rule it found 926 rows (9.461 Jy, 0.135% of
+  the loaded flux) and worst cones of 56.7% (0.25 deg), 32.0% (0.5 deg) and
+  14.9% (1 deg); now it finds none. This measure looks at the same nearer centres
+  as the coverage rule, so the second one matters more.
+- A loaded row counts when it is the fainter of two loaded rows of
+  different pointings within 100 arcsec and the other pointing lists no row
+  within 8 arcsec of it (so its emission may be in the other pointing's
+  row). This finds 83 rows (0.174 Jy, 0.002% of the loaded flux), against
+  2,156 rows (11.565 Jy) before the coverage rule. The worst cones, searched
+  over every pointing centre, every overlap midpoint and every flagged row,
+  are 19.98% of a 0.25 deg cone, 10.35% of a 0.5 deg cone and 3.09% of a
+  1 deg cone, all at (312.0858, -17.0320) deg: three fragments of
+  J204737.66-184141.6, 100 arcmin from its centre, beside a 220.9 mJy row of
+  J204439.43-182852.2, each just outside the other image's square. With
+  ``real_within_1.1deg`` it finds 74 rows (0.034 Jy) and worst cones of
+  7.04%, 0.78% and 0.21%.
+
+The flux limit and ``max_rows`` are applied by VizieR to individual
+detections before repeats are merged, as for DR1, and the repeat groups are
+formed from the rows of the loaded region, so a source at a region's edge can
+keep a detection that a load of a larger region would replace.
 
 .. code-block:: python
 

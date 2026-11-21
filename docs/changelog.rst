@@ -161,18 +161,21 @@ Fixed
 
 - MALS DR2 (``load_mals()``, the default release; ``kind: mals``,
   ``kind: mals`` with ``release: dr2``, or ``kind: mals_dr2``) now loads only
-  the rows the catalogue does not flag as false detections, loads a source
-  detected in overlapping pointings once, and gives each row its image's own
+  the rows the catalogue does not flag as false detections, loads each source
+  and each piece of sky from one pointing, and gives each row its image's own
   reference frequency. The VizieR table ``J/A+A/690/A163/all`` (Wagenveld et
-  al. 2024) has 971,980 rows, 58,122 of them flagged ``Real = false``, and
-  lists a source once per pointing that detected it. Before, every row loaded
-  as its own source with ``ref_freq`` 1284 MHz. The rows' ``RefFreq`` is
-  1270.421-1270.748 MHz, so that label was 1.04-1.07% too high.
+  al. 2024) has 971,980 rows, 58,122 of them flagged ``Real = false``. It
+  lists a source once per pointing that detected it, and far from its centre
+  an image lists a bright source as several rows 20-75 arcsec from where a
+  nearer image lists it. Before, every row loaded as its own source with
+  ``ref_freq`` 1284 MHz. The rows' ``RefFreq`` is 1270.421-1270.748 MHz, so
+  that label was 1.04-1.07% too high.
 
   Measured with the real loader on the IDIA VizieR mirror
   (``vizier.idia.ac.za``) on 2026-11-21 (UTC); each cone gives the rows and
-  flux loaded before, with only the ``Real`` rule, with only the repeat rule,
-  and with both (the new default), at ~1.27 GHz:
+  flux loaded before, with only the ``Real`` rule, with only the repeat and
+  coverage rules (``row_selection: all``), and with both (the new default),
+  at ~1.27 GHz:
 
   - The audit's 0.15 deg cone at (RA, Dec) = (169.7877, -6.0254) deg, no flux
     limit: 33 rows (84.111 mJy) before; 31 (83.316 mJy) without the two
@@ -180,13 +183,18 @@ Fixed
     pointings J111917.36-052707.9 and J111457.57-051721.4 0.63 and
     0.65 arcsec apart (31.432 mJy, 37% of the cone); 29 (51.884 mJy) now.
   - A 0.5 deg cone at the same centre, 1 mJy limit: 155 rows (2022.144 mJy)
-    before; 145 (2003.233); 122 (1004.593); 112 (985.682 mJy) now. With no
+    before; 145 (2003.233); 120 (1001.803); 110 (982.892 mJy) now. With no
     limit: 363 (2125.832), 338 (2097.106), 327 (1104.656), 302
     (1075.930 mJy).
   - A 0.5 deg cone at (349.4047, -42.2960) deg, where three pointings
     overlap, no limit: 1500 rows (11882.124 mJy) before; 1454 (11683.907);
-    937 (3836.453); 900 (3656.397 mJy) now. In a 1 deg cone there: 4518
-    (25633.952), 4340 (25024.220), 2990 (9067.404), 2853 (8626.140 mJy).
+    873 (3609.976); 858 (3605.454 mJy) now. In a 1 deg cone there: 4518
+    (25633.952), 4340 (25024.220), 2824 (8552.743), 2747 (8434.557 mJy).
+  - A 3 arcmin cone at (300.0355, -19.3605) deg on J2000-1921, the 927.298
+    mJy central source of pointing J200008.58-192138.3, which
+    J195302.23-203633.0 lists 124 arcmin from its own centre as three more
+    rows (458.485, 176.632 and 106.880 mJy): 8 rows (1679.874 mJy) before,
+    5 (937.876 mJy) now.
   - A 0.5 deg cone at (35.24079, -38.55068) deg, centred on J0220-3833, the
     1088.083 mJy multi-Gaussian central source of pointing
     J022057.85-383302.4 that J021231.86-382256.6 also lists as two rows 12.5
@@ -197,9 +205,9 @@ Fixed
 
   On the whole table (downloaded from the same mirror on 2026-11-21 UTC, no
   flux limit), 971,980 rows (7904.871 Jy) became 913,858 (7711.370 Jy) with
-  the ``Real`` rule and 884,340 (7001.281 Jy) with both rules; with
-  ``row_selection: all`` the repeat rule alone gives 940,921 rows
-  (7185.610 Jy).
+  the ``Real`` rule, 884,329 (7000.997 Jy) after the repeat rule and 881,985
+  (6981.074 Jy) after the coverage rule; ``row_selection: all`` gives 937,577
+  rows (7161.433 Jy) and ``real_within_1.1deg`` 761,171 (2628.212 Jy).
 
   The frequency label alone changes a flux extrapolated with ``SpIndex`` by
   ``(RefFreq / 1284 MHz) ** SpIndex``. Over the 29 sources of the 0.15 deg
@@ -208,52 +216,71 @@ Fixed
   is +7.57%, and over the 0.5 deg cone at (35.24079, -38.55068) deg +1.20%.
 
   The new ``row_selection`` option picks the rows: ``real`` (default,
-  ``Real = true``) or ``all``. The paper flags sources within 10
-  restoring-beam major axes of a bright source with less than 5% of its peak
-  flux density, "with 76% of false detections at S/N < 8" (Sect. 2.1.4), and
-  removes them from its own sample (Sect. 4.1). The flag is a heuristic, so
-  it is a default rather than a fixed rule. Two rows of different pointings
-  are taken as repeats within 6 arcsec, or, for a multi-Gaussian
-  (``SCode = M``) row, within its fitted ``MajFWHM``. A group of repeats keeps
-  the rows of the pointing whose detection is nearest its pointing centre
-  (smallest ``DistPtg``). The paper gives no rule for repeats, so both values
-  were derived from the whole table:
+  ``Real = true``), ``real_within_1.1deg`` (also ``DistPtg <= 66`` arcmin,
+  the paper's own sample, Sect. 4.1) or ``all``. The paper flags sources
+  within 10 restoring-beam major axes of a bright source with less than 5%
+  of its peak flux density, "with 76% of false detections at S/N < 8"
+  (Sect. 2.1.4), and removes them from its own sample (Sect. 4.1). The flag
+  is a heuristic, so it is a default rather than a fixed rule.
 
-  - Repeat pairs of single-Gaussian rows end by 6 arcsec: 23,011 pairs lie
-    within 6 arcsec, 16 between 6 and 10 arcsec. Two real single-Gaussian
-    rows of one pointing are never closer than 8 arcsec. With
-    ``MajFWHM`` for ``M`` rows, a radius of 5, 7 or 8 arcsec changes the kept
-    flux by +0.278, -0.017 or -0.284 Jy.
-  - For pairs beyond 6 arcsec involving an ``M`` row, chance pairs of
-    distinct sources were estimated from same-pointing pairs. Repeats are
-    93% of the pairs at 0.5-0.6 of the larger ``MajFWHM``, 85% at 0.6-0.7 and
-    41% at 0.9-1.0. By flux, repeats outweigh chance pairs up to 1.0 of the
-    size and not beyond. Using half the size, as for MALS DR1, would leave
-    438 repeat pairs within the larger ``MajFWHM`` (12.706 Jy) against 50
-    (0.964 Jy, 0.014% of the loaded flux) now. The worst cones would be
-    13.42% (0.5 deg) and 11.34% (1 deg) of the loaded flux, against 6.26% and
-    1.28% now. A fraction of 0.75 or 1.5 would leave 143 pairs (3.020 Jy) or
-    42 pairs (0.857 Jy), with 489 or 903 groups holding two rows of one
-    pointing (627 now).
-  - No distinct source is lost. In the 213 groups above 50 mJy in which a
-    dropped pointing lists more rows than the kept one, every dropped row
-    but one lies within the radius of a kept row. The exception (8.4 mJy,
-    20.3 arcsec from a kept row of radius 19.6 arcsec) is linked through a
-    third pointing's detection of the same 67-76 mJy source. The rows the
-    full size drops beyond half of it would have median S/N 99 in the kept
-    pointing; 11 of them (1.9 mJy) would be below S/N 10 there.
-  - A detection's flux grows with its distance from its own pointing centre
-    (median ratio to the nearer detection 1.21 at 45-60 arcmin, 1.52 at
-    75-90, 1.86 at 120-145). In the 83 groups that contain a pointing's
-    central source, keeping the smallest ``e_FluxTot`` instead would pick
-    another detection in 7; ``e_FluxTot`` scales with the flux itself, so it
-    favours the lower reading.
+  Two rules load each source and each piece of sky from one pointing. The
+  paper gives none, so both were derived from the whole table:
 
-  What remains: 50 pairs of kept rows from different pointings within the
-  larger ``MajFWHM`` (0.964 Jy), mostly fragments of very extended sources and
-  single-Gaussian rows smeared to 10-50 arcsec far from their pointing
-  centres. The worst is 22.69% of the loaded flux in a 0.25 deg cone at
-  (28.0256, -8.3794) deg, from two such rows 7.7 arcsec apart.
+  - *Repeats.* Rows of different pointings are one source within 8 arcsec,
+    or, for a multi-Gaussian (``SCode = M``) row, within its fitted
+    ``MajFWHM``; a group keeps the rows of the pointing whose detection is
+    nearest its pointing centre (smallest ``DistPtg``). 23,011 cross-pointing
+    pairs of single-Gaussian rows lie within 6 arcsec and 16 between 6 and
+    10 arcsec, and two real single-Gaussian rows of one pointing are never
+    closer than 8.33 arcsec. Beyond 6 arcsec, pairs within an ``M`` row's
+    ``MajFWHM`` carry more repeat flux than chance alignments of distinct
+    sources, estimated from same-pointing pairs (0.44 against 0.16 Jy at
+    0.9-1.0 of the size), and pairs beyond it do not (0.63 against 0.78 Jy at
+    1.0-1.25).
+  - *Coverage.* A row the groups keep is then dropped when another pointing's
+    3.3 x 3.3 deg image (6000 x 6000 pixels of 2 arcsec, Sect. 2) covers it
+    with a nearer centre, unless that pointing has a row in its group. Each
+    ``Pointing`` name is its centre (it equals ``DistPtg`` to 0.74 arcsec on
+    every row), and every row lies inside its own image's square, so the
+    rule needs nothing outside the catalogue; the 391 names are packaged with
+    the registry (``registry/mals_dr2_pointings.py``). This removes the far
+    fragments that no match radius links: with every source code sized, 1.5
+    times the size, or a 10 arcsec radius, the repeat rule alone still leaves
+    8.205, 8.272 and 9.370 Jy of them by the measure below.
+  - *Choice of detection.* A detection's flux grows with its distance from
+    its own pointing centre. Over groups of one row in each of two pointings
+    whose nearer detection is within 45 arcmin of its centre (no S/N cut),
+    the farther detection reads a median 1.21 times the nearer one at 45-60
+    arcmin, 1.52 at 75-90 and 1.86 at 120-145 arcmin. In the 83 groups with
+    exactly one detection within 2 arcmin of its own pointing centre, the
+    smallest ``e_FluxTot`` would pick another detection in 7; ``e_FluxTot``
+    scales with the flux itself, so it favours the lower reading.
+
+  Residual double counting, measured two ways that do not use the rules.
+  The review's measure (a loaded row with another pointing's centre at least
+  5 arcmin nearer, within 95 arcmin, that lists a brighter loaded row within
+  100 arcsec but none within 6 arcsec) found 926 rows (9.461 Jy, 0.135%)
+  after the repeat rule alone, with worst cones of 56.7% (0.25 deg), 32.0%
+  (0.5 deg) and 14.9% (1 deg); it now finds none, but it looks at the same
+  nearer centres as the coverage rule. The second measure counts the fainter
+  of two loaded rows of different pointings within 100 arcsec when the other
+  pointing lists no row within 8 arcsec of it. It finds 83 rows (0.174 Jy,
+  0.002% of the loaded flux), against 2,156 (11.565 Jy) before the coverage
+  rule, and worst cones (searched over every pointing centre, overlap
+  midpoint and flagged row) of 19.98% (0.25 deg), 10.35% (0.5 deg) and
+  3.09% (1 deg), all at (312.0858, -17.0320) deg, where fragments of
+  J204737.66-184141.6 100 arcmin from its centre and a 220.9 mJy row of
+  J204439.43-182852.2 each lie just outside the other image's square. With
+  ``real_within_1.1deg`` that measure finds 0.034 Jy and worst cones of
+  7.04%, 0.78% and 0.21%.
+
+  What the coverage rule can lose: of the 2,344 rows (19.923 Jy) it removes,
+  663 (7.448 Jy) lie where the nearer pointing lists no row within
+  100 arcsec, 1.376 Jy of it under J124448.99-044610.2, whose ``sigma20`` is
+  15 times the survey's median; where the nearest pointing lists a source
+  only as a ``Real = false`` row, ``real`` drops the farther detections too.
+  ``real_within_1.1deg`` instead leaves out 110,036 real rows (4055.971 Jy)
+  that no other pointing's image covers.
 
   Each row's ``ref_freq`` is its ``RefFreq``. The model reference frequency,
   the nominal frequency of the flux limit and the provenance
@@ -261,10 +288,14 @@ Fixed
   and ``provenance.notes`` names the selection. A config ``row_selection``
   that belongs to the other release (``spw2`` / ``spw9`` with ``kind:
   mals_dr2``, ``real`` / ``all`` with ``kind: mals_dr1``) is now rejected when
-  the configuration is read; before, ``kind: mals_dr2`` with ``spw2`` passed
-  validation and failed at setup. No other catalogue's request or result
-  changes: every other VizieR registry key was checked offline, and
-  ``mals_dr1`` (both windows) and ``vlass`` (all three selections) live.
+  the configuration is read, naming only that release's selections; before,
+  ``kind: mals_dr2`` with ``spw2`` passed validation and failed at setup.
+  ``VizierRowRule`` gains ``max_value`` (an upper bound, sent as
+  ``<=value``), ``VizierRepeatDetections`` gains ``image_centres`` and
+  ``image_half_side_arcsec`` (the coverage rule), and the loader asks VizieR
+  for each column once. No other catalogue's request or result changes:
+  228 requests over every other VizieR registry key were compared offline,
+  and ``mals_dr1`` (both windows) and ``vlass`` (all three selections) live.
 
   **Breaking:** MALS DR2 skies have fewer sources and different reference
   frequencies. Reload them and rerun their simulations.

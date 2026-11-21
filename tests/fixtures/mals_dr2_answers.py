@@ -41,18 +41,46 @@ values), with the loader's columns plus independent columns for the tests:
   J195302.23-203633.0, whose central source it is (556.719 mJy).
 - ``j0151_smeared_10as``: 10 arcsec around (27.8424, -8.32565) deg, two
   single-Gaussian rows of two pointings 7.7 arcsec apart, both about 96
-  arcmin from their pointing centres (``MajFWHM`` 47.2 and 18.7 arcsec):
-  the documented residual, beyond the 6 arcsec radius of ``S`` rows.
+  arcmin from their pointing centres (``MajFWHM`` 47.2 and 18.7 arcsec).
+  No match radius links them; the coverage rule keeps the row of the
+  pointing whose centre is nearer (48.009 mJy).
+- ``j2000_target_3am``: 3 arcmin around (300.0355, -19.3605) deg, the
+  central source of pointing J200008.58-192138.3 (927.298 mJy, 0.02 arcmin
+  from its centre), which J195302.23-203633.0, 124 arcmin from its own
+  centre, lists as three rows 18-35 arcsec away (458.485, 176.632 and
+  106.880 mJy).
+- ``j1345_frag_2am``: 2 arcmin around (206.4518, -30.2607) deg, a 1698.168
+  mJy source of J134743.00-302754.6 (27.3 arcmin) that J133806.20-294439.1,
+  104-105 arcmin from its centre, lists as seven rows (1191.159 mJy).
+- ``j2310_frag_1am``: 1 arcmin around (347.6858, -42.9781) deg, a 496.621
+  mJy source of J231621.00-433746.8 (72.6 arcmin) that J231915.61-423750.4
+  (95-97 arcmin) lists as three rows and J231907.55-420640.5 (106 arcmin)
+  as one.
+- ``j1639_straddle_10as``: 10 arcsec around (251.09367, 12.49575) deg, one
+  source detected by J163956.36+112758.7 (89.73 arcmin, 28.262 mJy) and
+  J163906.46+114409.2 (89.75 arcmin, 26.122 mJy). The kept detection lies
+  nearer the other pointing's centre, which detected it too.
+- ``j1250_noisy_10as``: 10 arcsec around (192.504, -5.548) deg, a 178.391
+  mJy row of J125203.09-040638.5 (91.5 arcmin) in sky that
+  J124448.99-044610.2 (90.6 arcmin; sigma20 384.7 uJy/beam, the survey's
+  noisiest pointing) covers but lists nothing in.
+- ``j1117_claimed_10as``: 10 arcsec around (169.4435, -3.9414) deg, one
+  source detected by J111457.57-051721.4 (91.1 arcmin, 12.895 mJy) and
+  J111917.36-052707.9 (93.4 arcmin, 15.627 mJy) and, nearest its centre,
+  by J111925.22-030251.6 (59.0 arcmin) as a ``Real = false`` row
+  (2.787 mJy).
 
-``audit_9am_real_0jy``, ``audit_9am_real_5mjy`` and ``audit_9am_all_0jy`` are
-the server's answers to the loader's own request shape (its columns, with
-``Real=true`` and ``FluxTot>=0.0`` or ``FluxTot>=5.0``, and with no ``Real``
-constraint), used to check that the test double filters the full cone as
-VizieR does.
+``audit_9am_real_0jy``, ``audit_9am_real_5mjy``, ``audit_9am_all_0jy`` and
+``audit_9am_cut_0jy`` are the server's answers to the loader's own request
+shape (its columns, with ``Real=true`` and ``FluxTot>=0.0`` or
+``FluxTot>=5.0``, with no ``Real`` constraint, and with ``Real=true`` and
+``DistPtg<=66.0``), used to check that the test double filters the full cone
+as VizieR does.
 
 ``empty_<selection>_*`` are the server's answers to the loader's request with
 a flux cut above every row (``FluxTot>=1000000000.0`` mJy), for the ``real``
-selection (``Real=true``) and for ``all``: a 10 arcsec, 1 deg and 3 deg cone
+selection (``Real=true``), for ``real_within_1.1deg`` (``Real=true`` and
+``DistPtg<=66.0``) and for ``all``: a 10 arcsec, 1 deg and 3 deg cone
 and a 2 x 2 deg box at the audit position, a ``max_rows=50`` request with no
 region, and a 0.5 deg cone at the j2319 position (the second cone of a
 union). Each is a VOTable with empty ``RESOURCE`` elements and no ``Error``
@@ -91,6 +119,12 @@ CONES_DEG: dict[str, tuple[float, float, float]] = {
     "j1328_real_10as": (203.19216, -48.23860, 10.0 / 3600.0),
     "j1953_three_10as": (298.25907, -20.60908, 10.0 / 3600.0),
     "j0151_smeared_10as": (27.8424, -8.32565, 10.0 / 3600.0),
+    "j2000_target_3am": (300.0355, -19.3605, 3.0 / 60.0),
+    "j1345_frag_2am": (206.4518, -30.2607, 2.0 / 60.0),
+    "j2310_frag_1am": (347.6858, -42.9781, 1.0 / 60.0),
+    "j1639_straddle_10as": (251.09367, 12.49575, 10.0 / 3600.0),
+    "j1250_noisy_10as": (192.504, -5.548, 10.0 / 3600.0),
+    "j1117_claimed_10as": (169.4435, -3.9414, 10.0 / 3600.0),
 }
 
 EMPTY_ANSWERS = (

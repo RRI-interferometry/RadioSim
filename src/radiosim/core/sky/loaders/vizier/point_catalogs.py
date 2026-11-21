@@ -116,8 +116,10 @@ def load_mals(
         spectral window, ``"spw2"`` (default, SPW2 at 1006.0 MHz) or
         ``"spw9"`` (SPW9 at 1380.9 MHz). DR2
         (``VIZIER_POINT_CATALOGS["mals_dr2"]``): ``"real"`` (default, the
-        rows not flagged as false detections, ``Real = true``) or ``"all"``.
-        A name of the other release raises ``ValueError``.
+        rows not flagged as false detections, ``Real = true``),
+        ``"real_within_1.1deg"`` (those rows within 66 arcmin of their
+        pointing centre, the paper's own sample) or ``"all"``. A name of the
+        other release raises ``ValueError``.
     precision : PrecisionConfig
         Precision configuration for array dtypes.
 

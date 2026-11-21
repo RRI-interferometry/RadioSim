@@ -6,6 +6,7 @@ fields at import time rather than raising runtime ``KeyError``s.
 
 from __future__ import annotations
 
+import re
 from typing import NotRequired, TypedDict
 
 from pydantic import BaseModel, Field, model_validator
@@ -15,6 +16,7 @@ from ..containers import MonopoleConvention
 # Re-exported here so existing import sites keep working; the filesystem IO
 # itself lives in ``registry.footprint_assets`` (no IO in this metadata module).
 from .footprint_assets import load_catalog_footprint_asset
+from .mals_dr2_pointings import MALS_DR2_POINTINGS
 
 # Conversion factor from a catalog's native flux unit to Jy.  Catalogs that
 # report flux in mJy multiply by 1e-3; ``Jy``/``Jy/beam`` use 1.0.
@@ -54,6 +56,7 @@ __all__ = [
     "build_racs_aliases",
     "build_vizier_family_aliases",
     "diffuse_sky_loader_registration",
+    "j2000_name_position_deg",
     "load_catalog_footprint_asset",
     "racs_loader_registration",
     "vizier_family_loader_registration",
@@ -184,28 +187,42 @@ class VizierRowRule(BaseModel):
     """Keep a VizieR row only when one column has an allowed value.
 
     The column is either an integer flag column (``keep_values`` integers,
-    e.g. VLASS ``DupFlag``) or a text column (exactly one ``keep_values``
-    string, e.g. the MALS DR1 spectral-window column ``SPW/WB``).
+    e.g. VLASS ``DupFlag``), a text column (exactly one ``keep_values``
+    string, e.g. the MALS DR1 spectral-window column ``SPW/WB``), or a number
+    column with an upper bound (``max_value``, e.g. the MALS DR2 distance
+    from the pointing centre ``DistPtg``). A rule gives ``keep_values`` or
+    ``max_value``, not both.
 
     The loader sends the rule to VizieR as a column constraint, so
     ``max_rows`` counts rows that already satisfy it. It also applies the rule
     to the rows it receives, so a server that ignores the constraint cannot
-    let a rejected row through. A row whose value is masked fails the rule.
+    let a rejected row through. A row whose value is masked (or, for a
+    ``max_value`` rule, not finite) fails the rule.
 
     A text rule keeps exactly one value: VizieR answers ``=LSPW_2`` with the
     rows whose text is exactly ``LSPW_2``, but the list forms ``=A,B`` and
     ``A|B`` select nothing on a text column (checked on the IDIA mirror,
     2026-11-20), so a list of text values could not be sent to the server.
+    VizieR answers ``<=66.0`` on a number column with the rows at most 66.0
+    (checked on the IDIA mirror, 2026-11-21).
     """
 
     model_config = {"frozen": True}
 
-    column: str = Field(..., min_length=1, description="Flag or text column name")
+    column: str = Field(
+        ..., min_length=1, description="Flag, text or number column name"
+    )
     keep_values: tuple[int, ...] | tuple[str, ...] = Field(
-        ...,
+        default=(),
         description=(
-            "Values whose rows are kept: sorted, distinct integers, or one string"
+            "Values whose rows are kept: sorted, distinct integers, or one "
+            "string (empty for a ``max_value`` rule)"
         ),
+    )
+    max_value: float | None = Field(
+        default=None,
+        allow_inf_nan=False,
+        description="Largest value of a kept row (None for a ``keep_values`` rule)",
     )
     description: str = Field(
         ..., min_length=1, description="What the rule keeps, with its source"
@@ -214,8 +231,18 @@ class VizierRowRule(BaseModel):
     @model_validator(mode="after")
     def _validate_keep_values(self) -> VizierRowRule:
         values = self.keep_values
+        if self.max_value is not None:
+            if values:
+                raise ValueError(
+                    f"VizierRowRule({self.column!r}): give keep_values or "
+                    "max_value, not both"
+                )
+            return self
         if not values:
-            raise ValueError(f"VizierRowRule({self.column!r}): keep_values is empty")
+            raise ValueError(
+                f"VizierRowRule({self.column!r}): keep_values is empty and "
+                "max_value is None"
+            )
         text = [value for value in values if isinstance(value, str)]
         if text:
             if len(values) != 1 or not text[0]:
@@ -234,8 +261,28 @@ class VizierRowRule(BaseModel):
 
     @property
     def vizier_constraint(self) -> str:
-        """The VizieR column constraint: ``"=0,1"`` (integers) or ``"=LSPW_2"``."""
+        """The VizieR column constraint: ``"=0,1"`` (integers), ``"=LSPW_2"``
+        (text) or ``"<=66.0"`` (upper bound)."""
+        if self.max_value is not None:
+            return f"<={self.max_value!r}"
         return "=" + ",".join(str(value) for value in self.keep_values)
+
+
+_J2000_NAME = re.compile(r"J(\d{2})(\d{2})(\d{2}\.\d+)([+-])(\d{2})(\d{2})(\d{2}\.\d+)")
+
+
+def j2000_name_position_deg(name: str) -> tuple[float, float]:
+    """(RA, Dec) in degrees encoded by a ``JHHMMSS.ss+DDMMSS.s`` name.
+
+    Raises ``ValueError`` for a name that does not have that form.
+    """
+    match = _J2000_NAME.fullmatch(name)
+    if match is None:
+        raise ValueError(f"{name!r} is not a JHHMMSS.ss+DDMMSS.s position name")
+    hours, minutes, seconds, sign, degrees, arcmin, arcsec = match.groups()
+    ra_deg = 15.0 * (int(hours) + int(minutes) / 60.0 + float(seconds) / 3600.0)
+    dec_deg = int(degrees) + int(arcmin) / 60.0 + float(arcsec) / 3600.0
+    return ra_deg, -dec_deg if sign == "-" else dec_deg
 
 
 class VizierRepeatDetections(BaseModel):
@@ -257,6 +304,17 @@ class VizierRepeatDetections(BaseModel):
     of one image are never linked to each other: the catalogue lists them as
     separate sources, and if a group holds several rows of the kept image all
     of them are kept.
+
+    With ``image_centres`` (every image's name, which encodes its centre as
+    ``JHHMMSS.ss+DDMMSS.s``) and ``image_half_side_arcsec``, each piece of sky
+    is also taken from one image: a row kept by the groups above is dropped
+    when another image covers its position and has its centre nearer to it
+    than the row's own image has, unless that image has a row in the row's
+    group (which already chose between them). An image covers the square of
+    half side ``image_half_side_arcsec`` about its centre in the orthographic
+    (SIN) projection, axes along RA and Dec. This removes what no match
+    radius can: an image far from its centre lists one source as several
+    rows tens of arcseconds from where a nearer image lists it (MALS DR2).
     """
 
     model_config = {"frozen": True}
@@ -291,11 +349,36 @@ class VizierRepeatDetections(BaseModel):
         gt=0.0,
         description="Fraction of ``size_col`` that is an extended row's match radius",
     )
+    image_centres: tuple[str, ...] = Field(
+        default=(),
+        description=(
+            "Every image's name, each a JHHMMSS.ss+DDMMSS.s centre (empty: no "
+            "coverage rule)"
+        ),
+    )
+    image_half_side_arcsec: float | None = Field(
+        default=None,
+        gt=0.0,
+        description="Half side of each image's square footprint (arcsec)",
+    )
     description: str = Field(
         ...,
         min_length=1,
         description="Why these rows are repeats and why this one is kept, with sources",
     )
+
+    @model_validator(mode="after")
+    def _validate_coverage_rule(self) -> VizierRepeatDetections:
+        if bool(self.image_centres) != (self.image_half_side_arcsec is not None):
+            raise ValueError(
+                "VizierRepeatDetections: image_centres and image_half_side_arcsec "
+                "are given together or not at all"
+            )
+        if len(set(self.image_centres)) != len(self.image_centres):
+            raise ValueError("VizierRepeatDetections: image_centres repeat a name")
+        for name in self.image_centres:
+            _ = j2000_name_position_deg(name)
+        return self
 
     @model_validator(mode="after")
     def _validate_size_rule(self) -> VizierRepeatDetections:
@@ -908,6 +991,13 @@ CASDA_TAP_URL = "https://casda.csiro.au/casda_vo_tools/tap"
 # TODO(scientific-coverage): Curate true release masks or official MOCs for the
 # irregular survey footprints that still lack exact packaged coverage assets:
 # vlssr, lotss_dr2, gleam_*, and mals_*.
+# The MALS DR2 flag rule, shared by the selections that keep real rows only.
+_MALS_DR2_REAL = VizierRowRule(
+    column="Real",
+    keep_values=("true",),
+    description="Real = true (VizieR: 'False detection flag (False: artifact, True: ok)')",
+)
+
 VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
     "vlssr": VizierCatalogEntry(
         **_vizier_registry_identity("vlssr"),
@@ -1336,9 +1426,9 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
     # The DR2 table (971,980 rows) is the wideband catalogue of Wagenveld et
     # al. 2024: one PyBDSF source per row and per pointing that detected it,
     # 58,122 rows flagged as false detections (``Real = false``). A load keeps
-    # the real rows (``row_selection``), each at its image's ``RefFreq``, and,
-    # of a source detected in overlapping pointings, the detection from one
-    # pointing (``repeat_detections``).
+    # the real rows (``row_selection``), each at its image's ``RefFreq``, and
+    # each source and each piece of sky from one pointing
+    # (``repeat_detections``).
     "mals_dr2": VizierCatalogEntry(
         **_vizier_registry_identity(
             "mals_dr2",
@@ -1359,8 +1449,8 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
             "at a central frequency of 1.27 GHz, 971,980 rows over 4344 deg2, "
             "depth 10 uJy/beam. Rows flagged as false detections are not "
             "loaded by default, each row loads at its image's own reference "
-            "frequency, and a source detected in overlapping pointings is "
-            "loaded from one of them."
+            "frequency, and each source and each piece of sky is loaded from "
+            "one pointing."
         ),
         reference_url="https://ui.adsabs.harvard.edu/abs/2024A&A...690A.163W/abstract",
         ra_col="RAJ2000",
@@ -1386,13 +1476,27 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                     "removes them from its own analysis sample (Wagenveld et "
                     "al. 2024, Sects. 2.1.4, 2.1.6 and 4.1)."
                 ),
+                rules=(_MALS_DR2_REAL,),
+            ),
+            "real_within_1.1deg": VizierRowSelection(
+                description=(
+                    "Rows with Real = true within 66 arcmin (1.1 deg) of their "
+                    "pointing centre, the paper's own sample: 'we limit the "
+                    "inclusion of sources out to a radius of 1.1 deg from "
+                    "each MALS pointing centre ... With this cut and false "
+                    "detections removed, we are left with 780,224 sources' "
+                    "(Wagenveld et al. 2024, Sect. 4.1), where the primary "
+                    "beam is above 5%. It drops the sky that only the outer "
+                    "parts of the images cover, where fluxes read high."
+                ),
                 rules=(
+                    _MALS_DR2_REAL,
                     VizierRowRule(
-                        column="Real",
-                        keep_values=("true",),
+                        column="DistPtg",
+                        max_value=66.0,
                         description=(
-                            "Real = true (VizieR: 'False detection flag "
-                            "(False: artifact, True: ok)')"
+                            "DistPtg <= 66 arcmin (Wagenveld et al. 2024, "
+                            "Sect. 4.1: 1.1 deg from the pointing centre)"
                         ),
                     ),
                 ),
@@ -1410,31 +1514,33 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         default_row_selection="real",
         repeat_detections=VizierRepeatDetections(
             image_col="Pointing",
-            radius_arcsec=6.0,
+            radius_arcsec=8.0,
             preferred_min_col="DistPtg",
             extended_col="SCode",
             extended_values=("M",),
             size_col="MajFWHM",
             size_fraction=1.0,
+            image_centres=MALS_DR2_POINTINGS,
+            # 6000 x 6000 pixels of 2 arcsec (Wagenveld et al. 2024, Sect. 2);
+            # every row lies within it in its own image's SIN plane.
+            image_half_side_arcsec=6000.0,
             description=(
                 "The catalogue lists a source once per pointing that detected "
                 "it ('The catalogue structure matches the one defined for "
                 "MALS DR1', Sect. 2.1.6), and no column links the repeats. "
-                "Rows of different pointings are one source within 6 arcsec, "
-                "or, for a multi-Gaussian (SCode = M) row, within its fitted "
-                "major axis MajFWHM. Measured on the whole table: repeat "
-                "pairs of single-Gaussian rows end by 6 arcsec while two "
-                "real single-Gaussian rows of one image are never closer "
-                "than 8 arcsec (restoring beams 7.3-15.4 arcsec); beyond 6 "
-                "arcsec, pairs "
-                "within an M row's MajFWHM carry more repeat flux than "
-                "chance alignments of distinct sources, and pairs beyond it "
-                "do not. The rows of the pointing whose detection is nearest "
-                "its pointing centre (smallest DistPtg; ties: pointing name "
-                "first) are kept: a detection's flux rises with its distance "
-                "from its own pointing centre (median 1.21 times the nearer "
-                "detection at 45-60 arcmin, 1.52 at 75-90 arcmin), and the "
-                "paper advises caution beyond about a degree (Sect. 2.1.1)."
+                "Rows of different pointings are one source within 8 arcsec, "
+                "the closest two real single-Gaussian rows of one image come "
+                "(8.33 arcsec), or, for a multi-Gaussian (SCode = M) row, "
+                "within its fitted major axis MajFWHM; a group keeps the rows "
+                "of the pointing whose detection is nearest its pointing "
+                "centre (smallest DistPtg; ties: pointing name first). A row "
+                "is also dropped when another pointing's 3.3 x 3.3 deg image "
+                "covers it and that pointing's centre is nearer, unless that "
+                "pointing has a row in its group: far from its centre an "
+                "image lists a bright source as several rows 20-75 arcsec "
+                "from where the nearer image lists it, which no match radius "
+                "links. Each Pointing name is its centre (it equals DistPtg "
+                "to 0.74 arcsec on every row)."
             ),
         ),
     ),

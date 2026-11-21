@@ -1,11 +1,14 @@
-"""MALS DR2 rows: real rows only, one detection per source, each at its own frequency.
+"""MALS DR2 rows: real rows only, each source and each piece of sky once, own frequency.
 
 The DR2 table ``J/A+A/690/A163/all`` (Wagenveld et al. 2024, A&A 690, A163) is
 the wideband catalogue of 391 pointings. It flags 58,122 of its 971,980 rows
 as false detections (``Real = false``) and lists a source once per pointing
-that detected it. The unfixed loader read every row as its own source and
-labelled all of them 1284 MHz, while each row's flux is at its image's
-``RefFreq`` (1270.42-1270.75 MHz).
+that detected it; a pointing far from its centre lists a bright source as
+several rows tens of arcseconds from where a nearer pointing lists it. The
+unfixed loader read every row as its own source and labelled all of them
+1284 MHz, while each row's flux is at its image's ``RefFreq``
+(1270.42-1270.75 MHz). Commit 74ea709 merged repeats but kept those far
+fragments.
 
 Every expected value here comes from the captured VizieR answers
 (``tests/fixtures/mals_dr2``) and the catalogue's own definitions, computed
@@ -46,11 +49,15 @@ PRECISION = PrecisionConfig.standard()
 # represents the total intensity at the central frequency, 1.27 GHz".
 NOMINAL_HZ = 1270.0e6
 OLD_LABEL_HZ = 1284.0e6
-# Rows of different pointings are one source within 6 arcsec, or, for an
-# SCode = M row, within its fitted MajFWHM (derived on the whole table; see
-# the registry entry's description and the changelog).
-REPEAT_RADIUS_ARCSEC = 6.0
+# Rows of different pointings are one source within 8 arcsec, or, for an
+# SCode = M row, within its fitted MajFWHM; a row is also dropped when
+# another pointing's image (6000 x 6000 pixels of 2 arcsec, Sect. 2) covers it
+# with a nearer centre, unless that pointing has a row in its group (derived
+# on the whole table; see the registry entry's description and the changelog).
+REPEAT_RADIUS_ARCSEC = 8.0
 EXTENDED_FRACTION = 1.0
+HALF_SIDE_ARCSEC = 6000.0
+SELECTIONS = ("real", "all", "real_within_1.1deg")
 LOADER_COLUMNS = [
     "RAJ2000",
     "DEJ2000",
@@ -99,29 +106,77 @@ def _separation_arcsec(ra1, dec1, ra2, dec2) -> np.ndarray:
     return np.rad2deg(2 * np.arcsin(np.sqrt(hav))) * 3600.0
 
 
+def _pointing_names() -> tuple[str, ...]:
+    """The catalogue's 391 pointings (registry data, checked against the
+    fixtures in ``test_pointing_names_are_the_image_centres``)."""
+    from radiosim.core.sky.registry.mals_dr2_pointings import MALS_DR2_POINTINGS
+
+    return MALS_DR2_POINTINGS
+
+
+def _name_centre_deg(name: str) -> tuple[float, float]:
+    """Centre encoded by a ``JHHMMSS.ss+DDMMSS.s`` pointing name."""
+    sign = -1.0 if name[10] == "-" else 1.0
+    ra = 15.0 * (int(name[1:3]) + int(name[3:5]) / 60 + float(name[5:10]) / 3600)
+    dec = int(name[11:13]) + int(name[13:15]) / 60 + float(name[15:]) / 3600
+    return ra, sign * dec
+
+
+def _covering_nearer(ra_deg, dec_deg, own: str) -> set[str]:
+    """Pointings whose image covers (ra, dec) and whose centre is nearer than
+    ``own``'s: the SIN-plane offsets from the centre are both within the half
+    side, on the near hemisphere."""
+    own_ra, own_dec = _name_centre_deg(own)
+    own_sep = float(_separation_arcsec(ra_deg, dec_deg, own_ra, own_dec))
+    half = np.deg2rad(HALF_SIDE_ARCSEC / 3600.0)
+    ra, dec = np.deg2rad(ra_deg), np.deg2rad(dec_deg)
+    found = set()
+    for name in _pointing_names():
+        if name == own:
+            continue
+        c_ra, c_dec = _name_centre_deg(name)
+        if float(_separation_arcsec(ra_deg, dec_deg, c_ra, c_dec)) >= own_sep:
+            continue
+        a0, d0 = np.deg2rad(c_ra), np.deg2rad(c_dec)
+        cos_c = np.sin(d0) * np.sin(dec) + np.cos(d0) * np.cos(dec) * np.cos(ra - a0)
+        l_coord = np.cos(dec) * np.sin(ra - a0)
+        m_coord = np.sin(dec) * np.cos(d0) - np.cos(dec) * np.sin(d0) * np.cos(ra - a0)
+        if cos_c > 0 and abs(l_coord) <= half and abs(m_coord) <= half:
+            found.add(name)
+    return found
+
+
 def _expected_rows(
     table: Table,
     selection: str = "real",
     *,
     extended_fraction: float | None = EXTENDED_FRACTION,
     preference: str = "DistPtg",
+    radius_arcsec: float = REPEAT_RADIUS_ARCSEC,
+    coverage: bool = True,
+    exclude_group: bool = True,
 ) -> Table:
     """The rows a load keeps, from the catalogue definitions.
 
-    ``real`` keeps ``Real = true`` rows, ``all`` every row. A row's radius is
-    6 arcsec, or for an ``SCode = M`` row the larger of that and
-    ``extended_fraction`` times its ``MajFWHM`` (None: 6 arcsec for every
-    row). Two rows of different pointings are linked when they lie within
-    the larger of their radii; linked rows form a group (breadth-first
-    search). A group keeps its rows from the pointing of its row with the
-    smallest (``preference`` column, pointing name).
+    ``real`` keeps ``Real = true`` rows, ``real_within_1.1deg`` those with
+    ``DistPtg <= 66`` arcmin, ``all`` every row. A row's radius is
+    ``radius_arcsec``, or for an ``SCode = M`` row the larger of that and
+    ``extended_fraction`` times its ``MajFWHM`` (None: no size rule). Two rows
+    of different pointings are linked when they lie within the larger of
+    their radii; linked rows form a group (breadth-first search). A group
+    keeps its rows from the pointing of its row with the smallest
+    (``preference`` column, pointing name). With ``coverage``, a kept row is
+    then dropped when a pointing whose image covers it has a nearer centre,
+    unless (``exclude_group``) that pointing has a row in its group.
     """
-    if selection == "real":
+    if selection in ("real", "real_within_1.1deg"):
         table = table[_text(table, "Real") == "true"]
+    if selection == "real_within_1.1deg":
+        table = table[_column(table, "DistPtg") <= 66.0]
     n = len(table)
     ra, dec = _column(table, "RAJ2000"), _column(table, "DEJ2000")
     pointing, rank_value = _text(table, "Pointing"), _column(table, preference)
-    radius = np.full(n, REPEAT_RADIUS_ARCSEC)
+    radius = np.full(n, radius_arcsec)
     if extended_fraction is not None:
         extended = _text(table, "SCode") == "M"
         size = extended_fraction * _column(table, "MajFWHM")
@@ -149,8 +204,14 @@ def _expected_rows(
                     seen[other] = True
                     queue.append(other)
         best = min(group, key=lambda k: preferred[k])
+        in_group = {str(pointing[k]) for k in group}
         for row in group:
             keep[row] = pointing[row] == pointing[best]
+            if keep[row] and coverage:
+                claimers = _covering_nearer(ra[row], dec[row], str(pointing[row]))
+                if exclude_group:
+                    claimers -= in_group
+                keep[row] = not claimers
     return table[keep]
 
 
@@ -191,10 +252,12 @@ def _loaded_mjy(sky) -> list[float]:
 
 
 def _passes(values: np.ndarray, constraint: str) -> np.ndarray:
-    """VizieR constraint semantics for the forms the loader sends: ``>=x`` on a
-    number, ``=text`` (exact) on a text column."""
+    """VizieR constraint semantics for the forms the loader sends: ``>=x`` and
+    ``<=x`` on a number, ``=text`` (exact) on a text column."""
     if constraint.startswith(">="):
         return np.asarray(values, float) >= float(constraint[2:])
+    if constraint.startswith("<="):
+        return np.asarray(values, float) <= float(constraint[2:])
     assert constraint.startswith("="), constraint
     assert values.dtype.kind in "US", values.dtype
     return values.astype(str) == constraint[1:]
@@ -290,9 +353,10 @@ def _cone(name: str):
 
 def _load_table(table: Table, fake_vizier, region, selection: str | None = None):
     """Load ``table``; ``"real"`` (the default) is not passed, so this also runs
-    on the unfixed loader, which has no DR2 ``row_selection``."""
+    on the unfixed loader, which has no DR2 ``row_selection``. A selection
+    that leaves no row is answered with a captured empty VOTable."""
     kwargs = {} if selection in (None, "real") else {"row_selection": selection}
-    fake_vizier(table)
+    fake_vizier(table, raw_answers=[answer_bytes("empty_real_cone_10as")])
     return loader_registry.loader("mals")(
         flux_limit=0.0,
         release="dr2",
@@ -349,16 +413,27 @@ def test_reffreq_is_one_value_per_pointing(name):
 
 
 def test_extended_cones_tell_the_rules_apart():
-    """j0220: a fixed 6 arcsec radius keeps a repeat; j1218 and j1740: half
-    the size (the MALS DR1 rule) keeps one that the full size merges."""
+    """Without coverage, j0220: a fixed radius keeps a repeat; j1218 and j1740:
+    half the size (the MALS DR1 rule) keeps one that the full size merges.
+    j2000, j1345 and j2310: the far fragments survive every merge and only
+    the coverage rule removes them all."""
     j0220 = full_cone("j0220_target_2am")
-    assert _table_keys(_expected_rows(j0220)) < _table_keys(
-        _expected_rows(j0220, extended_fraction=None)
+    assert _table_keys(_expected_rows(j0220, coverage=False)) < _table_keys(
+        _expected_rows(j0220, extended_fraction=None, coverage=False)
     )
     for name in ("j1218_ext_2am", "j1740_ext_2am"):
         table = full_cone(name)
-        assert _table_keys(_expected_rows(table)) < _table_keys(
-            _expected_rows(table, extended_fraction=0.5)
+        assert _table_keys(_expected_rows(table, coverage=False)) < _table_keys(
+            _expected_rows(table, extended_fraction=0.5, coverage=False)
+        )
+    for name in ("j2000_target_3am", "j1345_frag_2am", "j2310_frag_1am"):
+        table = full_cone(name)
+        merged = _table_keys(_expected_rows(table, coverage=False))
+        final = _table_keys(_expected_rows(table))
+        assert final < merged
+        # A larger size fraction still leaves fragments.
+        assert final < _table_keys(
+            _expected_rows(table, extended_fraction=1.5, coverage=False)
         )
 
 
@@ -373,6 +448,10 @@ def test_extended_cones_tell_the_rules_apart():
         ("audit_9am_real_0jy", {"FluxTot": ">=0.0", "Real": "=true"}),
         ("audit_9am_real_5mjy", {"FluxTot": ">=5.0", "Real": "=true"}),
         ("audit_9am_all_0jy", {"FluxTot": ">=0.0"}),
+        (
+            "audit_9am_cut_0jy",
+            {"FluxTot": ">=0.0", "Real": "=true", "DistPtg": "<=66.0"},
+        ),
     ],
 )
 def test_fake_server_matches_the_real_server(fake_vizier, answer, filters):
@@ -424,7 +503,7 @@ def test_the_real_rule_applies_before_repeats_are_merged(fake_vizier):
     ]
 
 
-@pytest.mark.parametrize("selection", [None, "real", "all"])
+@pytest.mark.parametrize("selection", [None, *SELECTIONS])
 def test_request_carries_the_selection(fake_vizier, selection):
     kwargs = {} if selection is None else {"row_selection": selection}
     fake_vizier(full_cone("audit_9am"))
@@ -439,6 +518,14 @@ def test_request_carries_the_selection(fake_vizier, selection):
     if selection == "all":
         assert instance.column_filters == {"FluxTot": ">=0.0"}
         assert instance.columns == LOADER_COLUMNS
+    elif selection == "real_within_1.1deg":
+        # DistPtg is read for the repeat preference and for the cut: asked once.
+        assert instance.column_filters == {
+            "FluxTot": ">=0.0",
+            "Real": "=true",
+            "DistPtg": "<=66.0",
+        }
+        assert instance.columns == [*LOADER_COLUMNS, "Real"]
     else:
         assert instance.column_filters == {"FluxTot": ">=0.0", "Real": "=true"}
         assert instance.columns == [*LOADER_COLUMNS, "Real"]
@@ -523,7 +610,7 @@ def test_audit_repeats_load_once(fake_vizier):
 
 
 @pytest.mark.parametrize("name", sorted(CONES_DEG))
-@pytest.mark.parametrize("selection", ["real", "all"])
+@pytest.mark.parametrize("selection", SELECTIONS)
 def test_each_cone_loads_one_detection_per_source(fake_vizier, name, selection):
     table = full_cone(name)
     expected = _expected_rows(table, selection)
@@ -536,7 +623,8 @@ def test_an_extended_central_source_in_two_pointings_is_loaded_once(fake_vizier)
     """J0220-3833 (1088.083 mJy, SCode M, MajFWHM 33.65 arcsec) is the central
     source of J022057.85-383302.4; J021231.86-382256.6, 99 arcmin from its own
     centre, lists it as two rows 12.5 and 15.7 arcsec away (884.701 and
-    721.947 mJy). A fixed 6 arcsec radius would load all three."""
+    721.947 mJy). Without the size rule and the coverage rule, a fixed
+    radius would load all three."""
     flux = _loaded_mjy(_load("j0220_target_2am", fake_vizier))
     assert 1088.083 in flux
     assert 884.701 not in flux and 721.947 not in flux
@@ -575,14 +663,15 @@ def test_a_single_pointing_cone_drops_nothing(fake_vizier, caplog):
     assert not any("repeat detection" in r.getMessage() for r in caplog.records)
 
 
-def test_the_documented_residual_of_two_smeared_rows_remains(fake_vizier):
+def test_two_smeared_rows_load_from_the_nearer_pointing(fake_vizier):
     """Two single-Gaussian rows of two pointings 7.7 arcsec apart, both about
-    96 arcmin from their pointing centres, are beyond the 6 arcsec radius of
-    an S row and both load (the changelog's residual)."""
+    96 arcmin from their pointing centres, are beyond the 8 arcsec radius of
+    an S row; the coverage rule keeps the row of the pointing whose centre is
+    nearer. Fails on 74ea709, which loads both."""
     table = full_cone("j0151_smeared_10as")
     assert set(_text(table, "SCode")) == {"S"}
     sky = _load("j0151_smeared_10as", fake_vizier)
-    assert _loaded_mjy(sky) == [48.009, 63.432]
+    assert _loaded_mjy(sky) == [48.009]
 
 
 def test_nearest_centre_is_kept_not_the_smaller_flux_error(fake_vizier):
@@ -599,21 +688,29 @@ def test_nearest_centre_is_kept_not_the_smaller_flux_error(fake_vizier):
     assert 0.13531 not in flux and 0.698766 not in flux
 
 
-def _dr2_rows(pointings, dist_ptg, offsets_arcsec, *, scode=("S", "S", "S")):
-    """Three DR2 rows on a line in Dec with the loader's columns."""
-    dec = -42.0 + np.asarray(offsets_arcsec, float) / 3600.0
+# Synthetic rows sit at the centre of pointing J000141.57-154040.6, which no
+# other pointing's image covers, so only the repeat merge acts on them; FAR is
+# a real pointing whose image is 40 deg away.
+LONE = "J000141.57-154040.6"
+FAR = "J231907.55-420640.5"
+
+
+def _dr2_rows(pointings, dist_ptg, offsets_arcsec, *, scode=None):
+    """Rows on a line in Dec through LONE's centre with the loader's columns."""
+    n = len(pointings)
+    ra0, dec0 = _name_centre_deg(LONE)
     table = Table(
         {
-            "RAJ2000": np.full(3, 349.8),
-            "DEJ2000": dec,
-            "FluxTot": np.array([10.0, 20.0, 30.0]),
-            "SpIndex": np.ma.masked_array(np.zeros(3), mask=True),
-            "RefFreq": np.full(3, 1270.5),
+            "RAJ2000": np.full(n, ra0),
+            "DEJ2000": dec0 + np.asarray(offsets_arcsec, float) / 3600.0,
+            "FluxTot": 10.0 * np.arange(1, n + 1, dtype=float),
+            "SpIndex": np.ma.masked_array(np.zeros(n), mask=True),
+            "RefFreq": np.full(n, 1270.5),
             "Pointing": np.array(pointings),
             "DistPtg": np.array(dist_ptg, float),
-            "SCode": np.array(scode),
-            "MajFWHM": np.full(3, 10.0),
-            "Real": np.array(["true"] * 3),
+            "SCode": np.array(scode or ["S"] * n),
+            "MajFWHM": np.full(n, 10.0),
+            "Real": np.array(["true"] * n),
         }
     )
     table["RefFreq"].unit = u.MHz
@@ -622,16 +719,117 @@ def _dr2_rows(pointings, dist_ptg, offsets_arcsec, *, scode=("S", "S", "S")):
     return table
 
 
+def _load_synthetic(table, fake_vizier, **kwargs):
+    fake_vizier(table)
+    return loader_registry.loader("mals")(
+        flux_limit=0.0,
+        release="dr2",
+        allow_full_catalog=True,
+        precision=PRECISION,
+        **kwargs,
+    )
+
+
 def test_a_tie_in_distptg_is_broken_by_pointing_name(fake_vizier):
     """No DR2 group has a tie (DistPtg is a double); the rule still does not
-    depend on row order."""
-    table = _dr2_rows(["P2", "P1", "P3"], [30.0, 30.0, 0.0], [0.0, 1.0, 300.0])
+    depend on row order. LONE sorts before FAR."""
+    table = _dr2_rows([FAR, LONE, LONE], [30.0, 30.0, 0.0], [0.0, 1.0, 300.0])
     for order in ([0, 1, 2], [1, 0, 2]):
-        fake_vizier(table[order])
-        sky = loader_registry.loader("mals")(
-            flux_limit=0.0, release="dr2", allow_full_catalog=True, precision=PRECISION
-        )
+        sky = _load_synthetic(table[order], fake_vizier)
         np.testing.assert_array_equal(np.sort(sky.point.flux * 1e3), [20.0, 30.0])
+
+
+@pytest.mark.parametrize(
+    ("offset_arcsec", "expected_mjy"),
+    [
+        # 7.9 arcsec: within the 8 arcsec radius, one source; FAR's row is
+        # nearer its centre by DistPtg and is kept (LONE is in its group).
+        (7.9, [20.0]),
+        # 8.1 arcsec: two sources; LONE's image covers FAR's row with a
+        # nearer centre and FAR has no row in its group, so it is dropped.
+        (8.1, [10.0]),
+        # 5 arcsec, inside any radius above it.
+        (5.0, [20.0]),
+    ],
+)
+def test_the_compact_radius_is_8_arcsec(fake_vizier, offset_arcsec, expected_mjy):
+    """Fails for a radius of 6 or 4 arcsec (7.9 arcsec gives [10.0])."""
+    table = _dr2_rows([LONE, FAR], [60.0, 10.0], [0.0, offset_arcsec])
+    sky = _load_synthetic(table, fake_vizier)
+    np.testing.assert_array_equal(np.sort(sky.point.flux * 1e3), expected_mjy)
+
+
+def test_rows_of_one_pointing_are_never_linked(fake_vizier):
+    """Rows a1 and a2 of LONE are 6 arcsec apart; FAR's row b2 is 3 arcsec
+    from a2 and 9 arcsec from a1. {a2, b2} keep FAR (nearer by DistPtg) and
+    a1 stays a source of its own: [10, 30]. Linking rows of one pointing
+    would join a1 to the group and drop it: [30]."""
+    table = _dr2_rows([LONE, LONE, FAR], [60.0, 50.0, 10.0], [0.0, 6.0, 9.0])
+    sky = _load_synthetic(table, fake_vizier)
+    np.testing.assert_array_equal(np.sort(sky.point.flux * 1e3), [10.0, 30.0])
+
+
+def _two_images(position, own=FAR, own_dist=120.0):
+    """One row of ``own`` at ``position`` (deg)."""
+    table = _dr2_rows([own], [own_dist], [0.0])
+    table["RAJ2000"] = [position[0]]
+    table["DEJ2000"] = [position[1]]
+    return table
+
+
+def _offset(centre, l_arcsec, m_arcsec):
+    """The position at SIN-plane offsets (l, m) from ``centre`` (deg)."""
+    ra0, dec0 = np.deg2rad(centre)
+    l_rad, m_rad = np.deg2rad(l_arcsec / 3600.0), np.deg2rad(m_arcsec / 3600.0)
+    n_coord = np.sqrt(1.0 - l_rad**2 - m_rad**2)
+    dec = np.arcsin(m_rad * np.cos(dec0) + n_coord * np.sin(dec0))
+    ra = ra0 + np.arctan2(l_rad, n_coord * np.cos(dec0) - m_rad * np.sin(dec0))
+    return float(np.rad2deg(ra) % 360.0), float(np.rad2deg(dec))
+
+
+@pytest.mark.parametrize(
+    ("l_arcsec", "m_arcsec", "covered"),
+    [
+        (5999.0, 0.0, True),
+        (6001.0, 0.0, False),
+        (0.0, -5999.0, True),
+        (0.0, -6001.0, False),
+        (5999.0, 5999.0, True),
+        (6001.0, 5999.0, False),
+    ],
+)
+def test_a_nearer_image_drops_a_row_only_inside_its_square(
+    fake_vizier, l_arcsec, m_arcsec, covered
+):
+    """A row of FAR placed at SIN-plane offsets from LONE's centre: LONE's
+    centre is nearer, so the row is dropped exactly when it lies inside LONE's
+    6000 arcsec half-side square."""
+    position = _offset(_name_centre_deg(LONE), l_arcsec, m_arcsec)
+    assert _covering_nearer(*position, FAR) == ({LONE} if covered else set())
+    sky = _load_synthetic(_two_images(position), fake_vizier)
+    assert sky.n_point_sources == (0 if covered else 1)
+
+
+def test_an_image_on_the_far_hemisphere_covers_nothing(fake_vizier):
+    """Pointings J063602.28-311312.5 and J063613.53-310646.3 are 6.87 arcmin
+    apart. At the antipode of the first, the second's centre is nearer
+    (179.89 deg against 180 deg) and its SIN offsets are within the square,
+    but it lies on the far hemisphere, so it does not image the row."""
+    own, other = "J063602.28-311312.5", "J063613.53-310646.3"
+    ra0, dec0 = _name_centre_deg(own)
+    antipode = ((ra0 + 180.0) % 360.0, -dec0)
+    assert _separation_arcsec(*antipode, *_name_centre_deg(other)) < (
+        _separation_arcsec(*antipode, ra0, dec0)
+    )
+    assert _covering_nearer(*antipode, own) == set()
+    sky = _load_synthetic(_two_images(antipode, own=own), fake_vizier)
+    assert sky.n_point_sources == 1
+
+
+def test_a_row_of_an_unknown_pointing_raises(fake_vizier):
+    table = _dr2_rows(["J000000.00+000000.0"], [10.0], [0.0])
+    with pytest.raises(RuntimeError, match="not among the catalog's image centres"):
+        _load_synthetic(table, fake_vizier)
 
 
 def test_shuffled_rows_give_the_same_sky(fake_vizier):
@@ -647,17 +845,233 @@ def test_shuffled_rows_give_the_same_sky(fake_vizier):
 
 
 # ---------------------------------------------------------------------------
+# 4b. Each piece of sky from one pointing
+# ---------------------------------------------------------------------------
+
+
+def test_pointing_names_are_the_image_centres():
+    """The registry's 391 pointings name their centres: in every captured
+    row, the separation from the centre its Pointing names equals DistPtg to
+    0.74 arcsec (the whole-table maximum), and every captured pointing is
+    listed."""
+    names = _pointing_names()
+    assert len(names) == len(set(names)) == 391
+    for cone in CONES_DEG:
+        table = full_cone(cone)
+        for row in table:
+            assert row["Pointing"] in names
+            centre = _name_centre_deg(str(row["Pointing"]))
+            sep = _separation_arcsec(row["RAJ2000"], row["DEJ2000"], *centre)
+            assert abs(float(sep) - 60.0 * float(row["DistPtg"])) <= 0.74
+
+
+@pytest.mark.parametrize(
+    ("name", "kept_mjy", "fragments_mjy"),
+    [
+        # The central source of J200008.58-192138.3, and three rows of
+        # J195302.23-203633.0 124 arcmin from its centre.
+        ("j2000_target_3am", 927.298, (458.485, 176.632, 106.88)),
+        # A J134743.00-302754.6 source and seven rows of J133806.20-294439.1
+        # 104-105 arcmin from its centre.
+        (
+            "j1345_frag_2am",
+            1698.168,
+            (395.563, 396.205, 96.918, 89.618, 86.635, 70.6, 55.62),
+        ),
+        # A J231621.00-433746.8 source (72.6 arcmin) and four rows of two
+        # pointings 95-106 arcmin from their centres.
+        ("j2310_frag_1am", 496.621, (413.748, 568.748, 71.787, 553.285)),
+    ],
+)
+def test_far_fragments_of_a_source_load_once(
+    fake_vizier, name, kept_mjy, fragments_mjy
+):
+    """Fails on 74ea709, which loads the fragments beside the source: no
+    match radius or size links them, but the nearer pointing's image covers
+    them."""
+    table = full_cone(name)
+    assert _table_keys(_expected_rows(table, coverage=False)) > _table_keys(
+        _expected_rows(table)
+    )
+    flux = _loaded_mjy(_load(name, fake_vizier))
+    assert kept_mjy in flux
+    assert not set(fragments_mjy) & set(flux)
+    assert _loaded_keys(_load(name, fake_vizier)) == _table_keys(_expected_rows(table))
+
+
+def test_a_pointing_in_the_group_does_not_claim_its_row(fake_vizier):
+    """J1639+1229: the kept detection (J163956.36+112758.7, 89.73 arcmin from
+    its centre) lies nearer the centre of J163906.46+114409.2, whose own
+    detection the merge dropped. That pointing is in the group, so it does
+    not claim the row; otherwise the source would load from neither."""
+    table = full_cone("j1639_straddle_10as")
+    assert len(_expected_rows(table, exclude_group=False)) == 0
+    assert _loaded_mjy(_load("j1639_straddle_10as", fake_vizier)) == [28.262]
+
+
+def test_documented_loss_under_a_noisy_pointing(fake_vizier):
+    """J124448.99-044610.2 (sigma20 384.7 uJy/beam, 15 times the survey's
+    median) covers this 178.391 mJy row of J125203.09-040638.5 with a nearer
+    centre and lists nothing there: the row is not loaded (the changelog's
+    real-sky loss)."""
+    table = full_cone("j1250_noisy_10as")
+    assert len(table) == 1
+    ra, dec = float(table["RAJ2000"][0]), float(table["DEJ2000"][0])
+    assert "J124448.99-044610.2" in _covering_nearer(ra, dec, "J125203.09-040638.5")
+    for selection in ("real", "all"):
+        assert _load("j1250_noisy_10as", fake_vizier, selection).n_point_sources == 0
+
+
+def test_a_source_the_nearest_pointing_flags_is_dropped_from_the_others(
+    fake_vizier,
+):
+    """J111925.22-030251.6 (59 arcmin) lists this source only as a Real =
+    false row; under ``real`` it still claims the position, so the 12.895
+    and 15.627 mJy detections of two farther pointings do not load. ``all``
+    loads its flagged 2.787 mJy row."""
+    assert _load("j1117_claimed_10as", fake_vizier).n_point_sources == 0
+    assert _loaded_mjy(_load("j1117_claimed_10as", fake_vizier, "all")) == [2.787]
+
+
+# ---------------------------------------------------------------------------
+# 4c. The 1.1 deg selection and the upper-bound rule
+# ---------------------------------------------------------------------------
+
+
+def test_the_cut_selection_loads_rows_within_66_arcmin(fake_vizier):
+    table = full_cone("audit_9am")
+    sky = _load("audit_9am", fake_vizier, "real_within_1.1deg")
+    expected = _expected_rows(table, "real_within_1.1deg")
+    assert np.all(_column(expected, "DistPtg") <= 66.0)
+    assert _loaded_keys(sky) == _table_keys(expected)
+    # j2310's source is 72.6 arcmin from its nearest pointing centre.
+    assert (
+        _load("j2310_frag_1am", fake_vizier, "real_within_1.1deg").n_point_sources == 0
+    )
+
+
+def test_a_server_ignoring_the_cut_cannot_load_rows_beyond_it(fake_vizier, caplog):
+    table = full_cone("audit_9am")
+    fake_vizier(table, honour_constraints=False)
+    with caplog.at_level(logging.WARNING):
+        sky = loader_registry.loader("mals")(
+            flux_limit=0.0,
+            release="dr2",
+            region=_cone("audit_9am"),
+            precision=PRECISION,
+            row_selection="real_within_1.1deg",
+        )
+    assert _loaded_keys(sky) == _table_keys(_expected_rows(table, "real_within_1.1deg"))
+    assert any("fail the catalog's row rules" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf, None])
+def test_an_unusable_distance_fails_the_cut(fake_vizier, bad):
+    table = full_cone("audit_9am")
+    values = _column(table, "DistPtg").copy()
+    mask = np.zeros(len(table), dtype=bool)
+    near = int(np.flatnonzero((values <= 66.0) & (_text(table, "Real") == "true"))[0])
+    if bad is None:
+        mask[near] = True
+    else:
+        values[near] = bad
+    table["DistPtg"] = np.ma.masked_array(values, mask=mask)
+    sky = _load_table(table, fake_vizier, _cone("audit_9am"), "real_within_1.1deg")
+    kept = _table_keys(_expected_rows(full_cone("audit_9am"), "real_within_1.1deg"))
+    row = table[near : near + 1]
+    key = _keys(row["RAJ2000"], row["DEJ2000"], row["FluxTot"])
+    assert key <= kept  # the row loads when its distance is usable
+    assert not key & _loaded_keys(sky)
+
+
+def test_a_text_distance_column_raises(fake_vizier):
+    table = full_cone("audit_9am")
+    table["DistPtg"] = np.asarray(table["DistPtg"]).astype(str)
+    fake_vizier(table, honour_constraints=False)
+    with pytest.raises(RuntimeError, match="not a number"):
+        loader_registry.loader("mals")(
+            flux_limit=0.0,
+            release="dr2",
+            region=_cone("audit_9am"),
+            precision=PRECISION,
+            row_selection="real_within_1.1deg",
+        )
+
+
+def test_an_upper_bound_rule_is_given_alone():
+    from pydantic import ValidationError
+
+    from radiosim.core.sky.registry import VizierRowRule
+
+    rule = VizierRowRule(column="DistPtg", max_value=66.0, description="x")
+    assert rule.vizier_constraint == "<=66.0"
+    assert rule.keep_values == ()
+    with pytest.raises(ValidationError, match="not both"):
+        VizierRowRule(
+            column="DistPtg", keep_values=(1,), max_value=6.0, description="x"
+        )
+    with pytest.raises(ValidationError, match="keep_values is empty and max_value"):
+        VizierRowRule(column="DistPtg", description="x")
+    with pytest.raises(ValidationError):
+        VizierRowRule(column="DistPtg", max_value=float("nan"), description="x")
+
+
+def test_a_coverage_rule_is_given_whole():
+    from pydantic import ValidationError
+
+    from radiosim.core.sky.registry import VizierRepeatDetections
+
+    base = {
+        "image_col": "Pointing",
+        "radius_arcsec": 8.0,
+        "preferred_min_col": "DistPtg",
+        "description": "x",
+    }
+    VizierRepeatDetections(**base, image_centres=(LONE,), image_half_side_arcsec=6000.0)
+    with pytest.raises(ValidationError, match="together or not at all"):
+        VizierRepeatDetections(**base, image_centres=(LONE,))
+    with pytest.raises(ValidationError, match="together or not at all"):
+        VizierRepeatDetections(**base, image_half_side_arcsec=6000.0)
+    with pytest.raises(ValidationError, match="repeat a name"):
+        VizierRepeatDetections(
+            **base, image_centres=(LONE, LONE), image_half_side_arcsec=6000.0
+        )
+    with pytest.raises(ValidationError, match="position name"):
+        VizierRepeatDetections(
+            **base, image_centres=("P1",), image_half_side_arcsec=6000.0
+        )
+
+
+def test_a_position_name_is_parsed_to_its_centre():
+    from radiosim.core.sky.registry import j2000_name_position_deg
+
+    ra, dec = j2000_name_position_deg("J231907.55-420640.5")
+    assert ra == 15.0 * (23 + 19 / 60 + 7.55 / 3600)
+    assert dec == -(42 + 6 / 60 + 40.5 / 3600)
+    assert (
+        j2000_name_position_deg("J000647.35+172815.4")[1] == 17 + 28 / 60 + 15.4 / 3600
+    )
+    with pytest.raises(ValueError, match="position name"):
+        j2000_name_position_deg("J2319-4206")
+
+
+# ---------------------------------------------------------------------------
 # 5. Every row at its own frequency
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("name", sorted(CONES_DEG))
-@pytest.mark.parametrize("selection", ["real", "all"])
+@pytest.mark.parametrize("selection", SELECTIONS)
 def test_rows_carry_their_image_reference_frequency(fake_vizier, name, selection):
     """Fails on the unfixed loader, whose every row says 1284 MHz."""
     table = full_cone(name)
     expected = _expected_rows(table, selection)
     sky = _load(name, fake_vizier, selection)
+    assert sky.reference_frequency == NOMINAL_HZ
+    assert sky.provenance.notes == f"vizier/mals_dr2 (row_selection={selection})"
+    if not len(expected):
+        assert sky.n_point_sources == 0
+        return
     point = sky.point
     ra = np.round(np.rad2deg(np.asarray(point.ra_rad)), 9)
     for row_ra, hz, alpha in zip(
@@ -729,7 +1143,7 @@ def test_a_row_without_a_reference_frequency_raises(fake_vizier):
     ],
     ids=["cone10as", "cone1deg", "cone3deg", "box2deg", "max_rows", "union"],
 )
-@pytest.mark.parametrize("selection", ["real", "all"])
+@pytest.mark.parametrize("selection", SELECTIONS)
 def test_empty_selection_gives_an_empty_model_and_one_warning(
     fake_vizier, caplog, region, max_rows, answers, selection
 ):
@@ -777,8 +1191,17 @@ def test_registry_declares_the_selection_frequency_and_repeat_rule():
         ),
     )
     assert info.resolve_row_rules("all") == ()
+    assert info.resolve_row_rules("real_within_1.1deg") == (
+        info.resolve_row_rules("real")[0],
+        VizierRowRule(
+            column="DistPtg",
+            max_value=66.0,
+            description=info.row_selections["real_within_1.1deg"].rules[1].description,
+        ),
+    )
     assert {name: s.freq_mhz for name, s in info.row_selections.items()} == {
         "real": None,
+        "real_within_1.1deg": None,
         "all": None,
     }
     assert info.repeat_detections == VizierRepeatDetections(
@@ -789,6 +1212,8 @@ def test_registry_declares_the_selection_frequency_and_repeat_rule():
         extended_values=("M",),
         size_col="MajFWHM",
         size_fraction=EXTENDED_FRACTION,
+        image_centres=_pointing_names(),
+        image_half_side_arcsec=HALF_SIDE_ARCSEC,
         description=info.repeat_detections.description,
     )
     assert info.config_fields["row_selection"] == "row_selection"
@@ -821,7 +1246,7 @@ def test_yaml_spellings_reaching_dr2_validate_and_use_the_default(document):
     assert "row_selection" not in kwargs
 
 
-@pytest.mark.parametrize("selection", ["real", "all"])
+@pytest.mark.parametrize("selection", SELECTIONS)
 @pytest.mark.parametrize(
     "document",
     [
@@ -864,17 +1289,50 @@ def test_yaml_rejects_a_selection_of_the_other_release(document):
         parse_sky_source_config(document)
 
 
-def test_the_alias_check_passes_what_it_cannot_judge():
-    """No selection, and a kind that names no VizieR catalog entry, pass; a
-    selection of the alias's own catalog passes; another raises."""
-    from radiosim.io.config import _check_alias_row_selection
+@pytest.mark.parametrize(
+    ("document", "allowed"),
+    [
+        (
+            {"kind": "mals_dr2", "options": {"row_selection": "bogus"}},
+            "['all', 'real', 'real_within_1.1deg']",
+        ),
+        (
+            {"kind": "mals_dr1", "options": {"row_selection": "bogus"}},
+            "['spw2', 'spw9']",
+        ),
+        (
+            {"kind": "vlass", "options": {"row_selection": "bogus"}},
+            "['all', 'main_sample', 'most_reliable']",
+        ),
+    ],
+)
+def test_an_invalid_alias_selection_names_only_its_own_catalogs(document, allowed):
+    """The loader annotation accepts both MALS releases' names; the error
+    lists only the selections of the catalog the alias names."""
+    from pydantic import ValidationError
 
-    _check_alias_row_selection("mals_dr1", None)
-    _check_alias_row_selection("not_a_catalog", "spw2")
-    _check_alias_row_selection("mals_dr2", "all")
-    _check_alias_row_selection("vlass", "main_sample")
-    with pytest.raises(ValueError, match="allowed: \\['all', 'real'\\]"):
-        _check_alias_row_selection("mals_dr2", "spw9")
+    from radiosim.io.config import parse_sky_source_config
+
+    with pytest.raises((ValidationError, ValueError)) as info:
+        parse_sky_source_config(document)
+    message = str(info.value)
+    assert f"allowed: {allowed}" in message
+    for other in {"spw2", "spw9", "real", "real_within_1.1deg", "main_sample"} - set(
+        allowed.strip("[]").replace("'", "").split(", ")
+    ):
+        assert f"'{other}'" not in message
+
+
+def test_the_alias_check_passes_what_it_cannot_judge():
+    """No selection passes; a kind that names no VizieR catalog has no alias
+    selections; a selection of the alias's own catalog passes; another
+    raises."""
+    from radiosim.io.config import _alias_row_selections, _check_alias_row_selection
+
+    assert _check_alias_row_selection("mals_dr1", None) is None
+    assert _alias_row_selections("not_a_catalog") == ()
+    assert _check_alias_row_selection("mals_dr2", "all") == "all"
+    assert _check_alias_row_selection("vlass", "main_sample") == "main_sample"
     with pytest.raises(ValueError, match="allowed: none"):
         _check_alias_row_selection("nvss", "all")
 
@@ -930,7 +1388,9 @@ def test_simulator_visibilities_use_real_rows_once_at_their_frequency(
             "FluxTot": flux_mjy,
             "SpIndex": spindex,
             "RefFreq": ref_freq_mhz,
-            "Pointing": np.array(["P1", "P2", "P1", "P2", "P1"]),
+            # Real pointing names; no pointing's image covers this sky, so
+            # only the repeat merge acts (the coverage rule has its own tests).
+            "Pointing": np.array([LONE, FAR, LONE, FAR, LONE]),
             "DistPtg": np.array([10.0, 95.0, 20.0, 90.0, 30.0]),
             "SCode": np.array(["M", "M", "S", "S", "S"]),
             "MajFWHM": np.array([100.0, 40.0, 9.0, 9.0, 9.0]),

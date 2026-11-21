@@ -25,7 +25,12 @@ from radiosim.utils.network import require_service
 
 from ...operations.factories import create_empty, create_from_arrays
 from ...operations.region import BoxRegion, ConeRegion, SkyRegion
-from ...registry import VIZIER_POINT_CATALOGS, VizierCatalogEntry, VizierRowRule
+from ...registry import (
+    VIZIER_POINT_CATALOGS,
+    VizierCatalogEntry,
+    VizierRowRule,
+    j2000_name_position_deg,
+)
 from ...support.region_filter import (
     apply_point_region_filter,
     deduplicate_union_point_sources,
@@ -500,6 +505,9 @@ def _fetch_vizier_catalog(
             if repeats.extended_col is not None and repeats.size_col is not None:
                 needed_cols.extend([repeats.extended_col, repeats.size_col])
         needed_cols.extend(rule.column for rule in row_rules)
+        # A rule may constrain a column read for another purpose (MALS DR2's
+        # DistPtg is the repeat preference and the 1.1 deg cut): ask once.
+        needed_cols = list(dict.fromkeys(needed_cols))
         v: _VizierQueries = Vizier(columns=needed_cols, row_limit=max_rows or -1)
 
         limit_in_catalog_units = flux_limit / info.flux_unit_conversion_factor
@@ -589,14 +597,23 @@ def _row_rule_mask(
                 f"column, which the row rule '{rule.description}' needs. "
                 "The VizieR schema may have changed."
             ) from exc
-        # A masked value cannot show that its row passes. Rule columns are
-        # integer flags or text, which cannot take the NaN fill other columns
-        # use, so the mask of an astropy MaskedColumn (a numpy MaskedArray) is
-        # read here.
+        # A masked value cannot show that its row passes. Integer flags and
+        # text cannot take the NaN fill other columns use, so the mask of an
+        # astropy MaskedColumn (a numpy MaskedArray) is read here.
         values = np.asarray(column)
         if values.dtype.kind == "S":
             values = values.astype(str)
-        passes = np.isin(values, rule.keep_values)
+        if rule.max_value is not None:
+            if values.dtype.kind not in "iuf":
+                raise RuntimeError(
+                    f"Catalog '{catalog_key}': VizieR returned {rule.column!r} as "
+                    f"{values.dtype}, not a number, which the row rule "
+                    f"'{rule.description}' needs. The VizieR schema may have changed."
+                )
+            numbers = values.astype(np.float64)
+            passes = np.isfinite(numbers) & (numbers <= rule.max_value)
+        else:
+            passes = np.isin(values, rule.keep_values)
         if isinstance(column, np.ma.MaskedArray):
             masked = np.asarray(column.mask, dtype=np.bool_)
             passes &= ~np.broadcast_to(masked, passes.shape)
@@ -927,6 +944,77 @@ def _repeat_groups(
         labels = updated
 
 
+# Rows whose distances to every image centre are computed at once in
+# :func:`_covered_by_nearer_image`; bounds its memory on a full-catalogue load.
+_COVERAGE_CHUNK_ROWS = 20_000
+
+
+def _unit_vectors(ra_rad: np.ndarray, dec_rad: np.ndarray) -> npt.NDArray[np.float64]:
+    cos_dec = np.cos(dec_rad)
+    return np.stack(
+        [cos_dec * np.cos(ra_rad), cos_dec * np.sin(ra_rad), np.sin(dec_rad)], axis=1
+    )
+
+
+def _covered_by_nearer_image(
+    *,
+    catalog_key: str,
+    ra_rad: np.ndarray,
+    dec_rad: np.ndarray,
+    image: np.ndarray,
+    group: npt.NDArray[np.intp],
+    image_centres: tuple[str, ...],
+    half_side_arcsec: float,
+) -> npt.NDArray[np.bool_]:
+    """Rows that another image covers with its centre nearer to them.
+
+    A row is marked when an image other than its own covers its position (the
+    square of half side ``half_side_arcsec`` about the image centre in the SIN
+    projection, axes along RA and Dec, on the near hemisphere) and that
+    image's centre is nearer to the row than its own image's centre, unless
+    that image has a row in the row's group. Every image is named by its
+    ``JHHMMSS.ss+DDMMSS.s`` centre in ``image_centres``; a row of an image
+    not listed there raises.
+    """
+    index = {name: k for k, name in enumerate(image_centres)}
+    names = [str(name) for name in image]
+    unknown = sorted(set(names) - set(index))
+    if unknown:
+        raise RuntimeError(
+            f"Catalog '{catalog_key}': rows name image(s) {unknown[:5]} that are "
+            "not among the catalog's image centres, so the images covering them "
+            "are unknown. The catalogue may have changed."
+        )
+    own = np.array([index[name] for name in names], dtype=np.intp)
+    centres = np.deg2rad(np.array([j2000_name_position_deg(n) for n in image_centres]))
+    centre_ra, centre_dec = centres[:, 0], centres[:, 1]
+    centre_xyz = _unit_vectors(centre_ra, centre_dec)
+    row_xyz = _unit_vectors(ra_rad, dec_rad)
+    half_side_rad = np.deg2rad(half_side_arcsec / 3600.0)
+    n_images = len(image_centres)
+    in_group = np.unique(group * n_images + own)
+    marked = np.zeros(len(names), dtype=np.bool_)
+    for start in range(0, len(names), _COVERAGE_CHUNK_ROWS):
+        rows = np.arange(start, min(start + _COVERAGE_CHUNK_ROWS, len(names)))
+        cosines = row_xyz[rows] @ centre_xyz.T
+        own_cosine = cosines[np.arange(len(rows)), own[rows]]
+        local, other = np.nonzero(cosines > own_cosine[:, None])
+        row = rows[local]
+        delta_ra = ra_rad[row] - centre_ra[other]
+        l_coord = np.cos(dec_rad[row]) * np.sin(delta_ra)
+        m_coord = np.sin(dec_rad[row]) * np.cos(centre_dec[other]) - np.cos(
+            dec_rad[row]
+        ) * np.sin(centre_dec[other]) * np.cos(delta_ra)
+        covers = (
+            (cosines[local, other] > 0.0)
+            & (np.abs(l_coord) <= half_side_rad)
+            & (np.abs(m_coord) <= half_side_rad)
+        )
+        claims = covers & ~np.isin(group[row] * n_images + other, in_group)
+        marked[row[claims]] = True
+    return marked
+
+
 def _keep_one_detection(
     *, catalog_key: str, info: VizierCatalogEntry, sources: _VizierSources
 ) -> _VizierSources:
@@ -936,7 +1024,8 @@ def _keep_one_detection(
     rows from the image of the row with the smallest preference value; on a
     tie, the image whose name sorts first, so the choice does not depend on
     the order VizieR returns rows in. A row with no repeat is its own group
-    and is kept.
+    and is kept. With image centres, a kept row is then dropped when a nearer
+    image covers it (:func:`_covered_by_nearer_image`).
     """
     repeats = info.repeat_detections
     image = sources.image
@@ -952,15 +1041,34 @@ def _keep_one_detection(
     kept_image = image[order[starts]]
     keep = image == kept_image[group]
     n_dropped = int(np.count_nonzero(~keep))
-    if n_dropped == 0:
+    n_covered = 0
+    if repeats.image_centres and repeats.image_half_side_arcsec is not None:
+        covered = keep & _covered_by_nearer_image(
+            catalog_key=catalog_key,
+            ra_rad=sources.ra_rad,
+            dec_rad=sources.dec_rad,
+            image=image,
+            group=group.astype(np.intp),
+            image_centres=repeats.image_centres,
+            half_side_arcsec=repeats.image_half_side_arcsec,
+        )
+        n_covered = int(np.count_nonzero(covered))
+        keep &= ~covered
+    if n_dropped == 0 and n_covered == 0:
         return sources
-    n_groups = int(np.count_nonzero(np.bincount(group) > 1))
-    logger.info(
-        f"{catalog_key.upper()}: {n_dropped:,} repeat detection(s) of "
-        f"{n_groups:,} source(s) seen in more than one {repeats.image_col!r} "
-        f"dropped; each keeps the {repeats.image_col!r} of its detection with "
-        f"the smallest {repeats.preferred_min_col!r}."
-    )
+    if n_dropped:
+        n_groups = int(np.count_nonzero(np.bincount(group) > 1))
+        logger.info(
+            f"{catalog_key.upper()}: {n_dropped:,} repeat detection(s) of "
+            f"{n_groups:,} source(s) seen in more than one {repeats.image_col!r} "
+            f"dropped; each keeps the {repeats.image_col!r} of its detection with "
+            f"the smallest {repeats.preferred_min_col!r}."
+        )
+    if n_covered:
+        logger.info(
+            f"{catalog_key.upper()}: {n_covered:,} row(s) dropped where a "
+            f"{repeats.image_col!r} with a nearer centre covers them."
+        )
     kept = {
         name: None if values is None else values[keep]
         for name, values in sources.arrays().items()
