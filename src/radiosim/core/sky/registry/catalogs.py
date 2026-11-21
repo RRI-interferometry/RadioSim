@@ -1333,14 +1333,34 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
             ),
         ),
     ),
+    # The DR2 table (971,980 rows) is the wideband catalogue of Wagenveld et
+    # al. 2024: one PyBDSF source per row and per pointing that detected it,
+    # 58,122 rows flagged as false detections (``Real = false``). A load keeps
+    # the real rows (``row_selection``), each at its image's ``RefFreq``, and,
+    # of a source detected in overlapping pointings, the detection from one
+    # pointing (``repeat_detections``).
     "mals_dr2": VizierCatalogEntry(
-        **_vizier_registry_identity("mals_dr2"),
+        **_vizier_registry_identity(
+            "mals_dr2",
+            config_fields={
+                "flux_limit": "flux_limit",
+                "release": "release",
+                "max_rows": "max_rows",
+                "allow_full_catalog": "allow_full_catalog",
+                "row_selection": "row_selection",
+            },
+        ),
         vizier_id="J/A+A/690/A163",
         vizier_table="J/A+A/690/A163/all",
         default_flux_limit=0.001,
         description=(
-            "MALS DR2: MeerKAT Wideband Continuum (Wagenveld et al. 2024). "
-            "L-band, ~972k sources, depth ~10 uJy/beam."
+            "MALS DR2: MeerKAT Absorption Line Survey wideband continuum "
+            "catalogue (Wagenveld et al. 2024), 391 L-band pointings imaged "
+            "at a central frequency of 1.27 GHz, 971,980 rows over 4344 deg2, "
+            "depth 10 uJy/beam. Rows flagged as false detections are not "
+            "loaded by default, each row loads at its image's own reference "
+            "frequency, and a source detected in overlapping pointings is "
+            "loaded from one of them."
         ),
         reference_url="https://ui.adsabs.harvard.edu/abs/2024A&A...690A.163W/abstract",
         ra_col="RAJ2000",
@@ -1349,8 +1369,74 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         flux_unit="mJy",
         spindex_col="SpIndex",
         default_spindex=0.0,
-        freq_mhz=1284.0,
+        # The paper's central frequency of the wideband images; each row's
+        # ``ref_freq`` is its own ``RefFreq``.
+        freq_mhz=1270.0,
+        freq_col="RefFreq",
         beam_fwhm_arcsec=8.0,
+        row_selections={
+            "real": VizierRowSelection(
+                description=(
+                    "Rows with Real = true. The catalogue flags as false "
+                    "detections (Real = false) the sources within 10 "
+                    "restoring-beam major axes of a bright source whose peak "
+                    "flux density is below 5% of that source's, artefacts "
+                    "that PyBDSF mistakenly extracts around bright sources: "
+                    "58,122 rows (6%), 76% of them at S/N < 8. The paper "
+                    "removes them from its own analysis sample (Wagenveld et "
+                    "al. 2024, Sects. 2.1.4, 2.1.6 and 4.1)."
+                ),
+                rules=(
+                    VizierRowRule(
+                        column="Real",
+                        keep_values=("true",),
+                        description=(
+                            "Real = true (VizieR: 'False detection flag "
+                            "(False: artifact, True: ok)')"
+                        ),
+                    ),
+                ),
+            ),
+            "all": VizierRowSelection(
+                description=(
+                    "Every row, including the 58,122 the catalogue flags as "
+                    "false detections (Real = false). The flag is a "
+                    "position-and-brightness heuristic around bright sources "
+                    "(Wagenveld et al. 2024, Sect. 2.1.4), so it can also "
+                    "flag a faint real source near a bright one."
+                ),
+            ),
+        },
+        default_row_selection="real",
+        repeat_detections=VizierRepeatDetections(
+            image_col="Pointing",
+            radius_arcsec=6.0,
+            preferred_min_col="DistPtg",
+            extended_col="SCode",
+            extended_values=("M",),
+            size_col="MajFWHM",
+            size_fraction=1.0,
+            description=(
+                "The catalogue lists a source once per pointing that detected "
+                "it ('The catalogue structure matches the one defined for "
+                "MALS DR1', Sect. 2.1.6), and no column links the repeats. "
+                "Rows of different pointings are one source within 6 arcsec, "
+                "or, for a multi-Gaussian (SCode = M) row, within its fitted "
+                "major axis MajFWHM. Measured on the whole table: repeat "
+                "pairs of single-Gaussian rows end by 6 arcsec while two "
+                "real single-Gaussian rows of one image are never closer "
+                "than 8 arcsec (restoring beams 7.3-15.4 arcsec); beyond 6 "
+                "arcsec, pairs "
+                "within an M row's MajFWHM carry more repeat flux than "
+                "chance alignments of distinct sources, and pairs beyond it "
+                "do not. The rows of the pointing whose detection is nearest "
+                "its pointing centre (smallest DistPtg; ties: pointing name "
+                "first) are kept: a detection's flux rises with its distance "
+                "from its own pointing centre (median 1.21 times the nearer "
+                "detection at 45-60 arcmin, 1.52 at 75-90 arcmin), and the "
+                "paper advises caution beyond about a degree (Sect. 2.1.1)."
+            ),
+        ),
     ),
 }
 

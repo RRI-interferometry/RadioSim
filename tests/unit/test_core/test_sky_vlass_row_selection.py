@@ -1295,8 +1295,9 @@ def test_no_other_vizier_catalog_has_row_rules():
     import inspect
 
     for key, info in VIZIER_POINT_CATALOGS.items():
-        # MALS DR1 selects one spectral window (audit major 28).
-        if key in ("vlass", "mals_dr1"):
+        # MALS DR1 selects one spectral window (audit major 28); MALS DR2
+        # selects its real rows (tests/unit/test_core/test_sky_mals_dr2_rows.py).
+        if key in ("vlass", "mals_dr1", "mals_dr2"):
             continue
         assert info.required_row_rules == (), key
         assert info.row_selections == {}, key

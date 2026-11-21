@@ -841,9 +841,9 @@ def test_unknown_window_is_rejected_before_any_download(fake_vizier):
     assert _FakeVizier.instances == []
 
 
-def test_dr2_takes_no_row_selection(fake_vizier):
+def test_dr2_rejects_a_dr1_window(fake_vizier):
     fake_vizier(full_cone("audit_10as"))
-    with pytest.raises(ValueError, match="has no row selections"):
+    with pytest.raises(ValueError, match="Unknown row_selection 'spw2'"):
         loader_registry.loader("mals")(
             release="dr2",
             region=_cone("audit_10as"),
@@ -912,7 +912,8 @@ def test_registry_declares_the_window_frequency_and_repeat_rule():
     info = VIZIER_POINT_CATALOGS["mals_dr1"]
     assert info.freq_col == "Freq"
     for key, other in VIZIER_POINT_CATALOGS.items():
-        if key != "mals_dr1":
+        # MALS DR2 declares its own (tests/unit/test_core/test_sky_mals_dr2_rows.py).
+        if key not in ("mals_dr1", "mals_dr2"):
             assert other.freq_col is None and other.repeat_detections is None
     assert info.default_row_selection == "spw2"
     assert {name: s.freq_mhz for name, s in info.row_selections.items()} == NOMINAL_MHZ
@@ -987,8 +988,8 @@ def test_missing_per_row_array_is_reported():
 
 
 # Requests of every other catalogue at the parent commit (ce7453a), recorded
-# with a cone and flux limit 1 mJy through a recording fake. MALS DR2's
-# request and its 1284 MHz label are deliberately unchanged here.
+# with a cone and flux limit 1 mJy through a recording fake. MALS DR2's own
+# request is checked in tests/unit/test_core/test_sky_mals_dr2_rows.py.
 _OTHER_REQUESTS = {
     ("vlssr", None): (("RAJ2000", "DEJ2000", "Sp"), {"Sp": ">=0.001"}),
     ("tgss", None): (
@@ -1043,10 +1044,6 @@ _OTHER_REQUESTS = {
     ("gleam_gal", None): (
         ("RAJ2000", "DEJ2000", "Fpwide", "alpha"),
         {"Fpwide": ">=0.001"},
-    ),
-    ("mals_dr2", None): (
-        ("RAJ2000", "DEJ2000", "FluxTot", "SpIndex"),
-        {"FluxTot": ">=1.0"},
     ),
 }
 

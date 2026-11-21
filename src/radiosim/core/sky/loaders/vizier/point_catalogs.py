@@ -111,20 +111,23 @@ def load_mals(
     release : str, default="dr2"
         Data release: "dr1" or "dr2".
     row_selection : str, optional
-        DR1 only: the spectral window to load, ``"spw2"`` (default, SPW2 at
-        1006.0 MHz) or ``"spw9"`` (SPW9 at 1380.9 MHz); see the registry
-        entry ``VIZIER_POINT_CATALOGS["mals_dr1"]``. DR2 has no row
-        selections and accepts only ``None``.
+        A named row selection of the release's registry entry; ``None`` uses
+        its default. DR1 (``VIZIER_POINT_CATALOGS["mals_dr1"]``): the
+        spectral window, ``"spw2"`` (default, SPW2 at 1006.0 MHz) or
+        ``"spw9"`` (SPW9 at 1380.9 MHz). DR2
+        (``VIZIER_POINT_CATALOGS["mals_dr2"]``): ``"real"`` (default, the
+        rows not flagged as false detections, ``Real = true``) or ``"all"``.
+        A name of the other release raises ``ValueError``.
     precision : PrecisionConfig
         Precision configuration for array dtypes.
 
     Returns
     -------
     SkyModel
-        Sky model with MALS sources. DR1 rows carry their catalogued
-        frequency (``Freq``) as ``ref_freq``, and a source detected in
-        overlapping pointings is loaded from the pointing nearest it
-        (``VIZIER_POINT_CATALOGS["mals_dr1"].repeat_detections``).
+        Sky model with MALS sources. Each row carries its catalogued image
+        frequency (DR1 ``Freq``, DR2 ``RefFreq``) as ``ref_freq``, and a
+        source detected in overlapping pointings is loaded from the pointing
+        nearest it (``VIZIER_POINT_CATALOGS[key].repeat_detections``).
     """
     key = f"mals_{release.lower()}"
     if key not in VIZIER_POINT_CATALOGS:
@@ -142,11 +145,21 @@ def load_mals(
 
 
 # A real object (not a string): YAML ``options.row_selection`` (``kind:
-# mals_dr1``) is validated through ``inspect.signature`` against the DR1
-# selection names. ``kind: mals`` validates its ``row_selection`` field in
-# ``MalsSourceConfig``.
+# mals_dr1`` / ``kind: mals_dr2``) is validated through ``inspect.signature``
+# against the selection names of every release, since that check does not
+# see which release an alias binds; ``_check_alias_row_selection`` in
+# ``radiosim.io.config`` then rejects a name of the other release, and so
+# does the loader. ``kind: mals`` validates its ``row_selection`` field
+# against its own release in ``MalsSourceConfig``.
 load_mals.__annotations__["row_selection"] = Literal[
-    (*VIZIER_POINT_CATALOGS["mals_dr1"].row_selections, None)
+    (
+        *dict.fromkeys(
+            name
+            for key in ("mals_dr1", "mals_dr2")
+            for name in VIZIER_POINT_CATALOGS[key].row_selections
+        ),
+        None,
+    )
 ]
 
 

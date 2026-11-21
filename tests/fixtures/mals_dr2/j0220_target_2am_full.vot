@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<VOTABLE version="1.4" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns="http://www.ivoa.net/xml/VOTable/v1.3"
+  xsi:schemaLocation="http://www.ivoa.net/xml/VOTable/v1.3 http://www.ivoa.net/xml/VOTable/v1.3">
+ <DESCRIPTION>
+   VizieR Astronomical Server vizier.idia.ac.za
+    Date: 2026-11-21T00:35:15 [V7.6.1]
+   Explanations and Statistics of UCDs:			See LINK below
+   In case of problem, please report to:	cds-question@unistra.fr
+ </DESCRIPTION>
+<!-- VOTable description at http://www.ivoa.net/Documents/latest/VOT.html -->
+<INFO name="service_protocol" value="ASU">  IVOID of the protocol through which the data was retrieved</INFO>
+<INFO name="request_date" value="2026-11-21T00:35:15">  Query execution date</INFO>
+<INFO name="request" value="https://vizier.idia.ac.za/viz-bin/votable?-oc.form=d&amp;-source=J/A+A/690/A163/all&amp;-out.max=unlimited&amp;-out=RAJ2000,DEJ2000,FluxTot,SpIndex,RefFreq,Pointing,DistPtg,SCode,MajFWHM,Real,Name,SepNN,e_RAJ2000,e_DEJ2000,e_FluxTot,FluxP,Islrms,NGaus,e_SpIndex,sigma20&amp;FluxTot=&amp;gt;=0.0&amp;-c=35.24079160-38.55068113&amp;-c.rd=0.03333333333333333&amp;">  Full request URL (POST)</INFO>
+<INFO name="contact" value="cds-question@unistra.fr">  Email or URL to contact publisher</INFO>
+<INFO name="server_software" value="VizieR/7.6.1">  Software version</INFO>
+<INFO name="publisher" value="CDS">  Data centre that produced the VOTable</INFO>
+<INFO name="header_format" value="mini"/>
+<INFO name="header_format" value="mini"/>
+
+<RESOURCE ID="yCat_36900163" name="J/A+A/690/A163" type="results">
+  <DESCRIPTION>MeerKAT Absorption Line Survey Data Release 2 (Wagenveld+ 2024)</DESCRIPTION>  <INFO name="ivoid" value="ivo://cds.vizier/j/a+a/690/a163">    IVOID of underlying data collection  </INFO>
+  <INFO name="data_ivoid" value="ivo://cds.vizier/j/a+a/690/a163">    IVOID of underlying data collection  </INFO>
+  <INFO name="creator" value="Wagenveld J.D.">    First author or institution  </INFO>
+  <INFO name="cites" value="bibcode:2024A&amp;A...690A.163W">    Article or Data origin sources  </INFO>
+  <INFO name="journal" value="A&amp;A">    Journal name  </INFO>
+  <INFO name="original_date" value="2024">    Year of the article publication  </INFO>
+  <INFO name="reference_url" value="https://cdsarc.cds.unistra.fr/viz-bin/cat/J/A+A/690/A163">    Dataset landing page  </INFO>
+  <INFO name="citation" value="doi:10.26093/cds/vizier.36900163">    Dataset identifier that can be used for citation  </INFO>
+  <INFO name="publication_date" value="2025-02-24">    Date of first publication in the data centre  </INFO>
+  <INFO name="rights_uri" value="https://cds.unistra.fr/vizier-org/licences_vizier.html">    Licence URI  </INFO>
+
+  <COOSYS ID="J2000" system="eq_FK5" equinox="J2000"/>
+  <TABLE ID="J_A_A_690_A163_all" name="J/A+A/690/A163/all">
+    <DESCRIPTION>Source catalogue</DESCRIPTION>
+    <!-- Definitions of GROUPs and FIELDs -->
+    <FIELD name="RAJ2000" ucd="POS_EQ_RA_MAIN" ref="J2000" datatype="double" width="15" precision="11" unit="deg">
+      <DESCRIPTION>Right Ascension (J2000) (RA_mean)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="DEJ2000" ucd="POS_EQ_DEC_MAIN" ref="J2000" datatype="double" width="15" precision="11" unit="deg">
+      <DESCRIPTION>Declination (J2000) (DEC_mean)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="FluxTot" ucd="PHOT_FLUX_RADIO_1G" datatype="double" width="25" precision="E18" unit="mJy">
+      <DESCRIPTION>Total flux density of Gaussian components (Total_flux)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="SpIndex" ucd="SPECT_SP-INDEX" datatype="double" width="26" precision="E19">
+      <DESCRIPTION>? Spectral index determined from MFS image (Spectral_index)</DESCRIPTION>
+      <VALUES null="NaN" />
+    </FIELD>
+    <FIELD name="RefFreq" ucd="SPECT_LINE_FREQUENCY" datatype="double" width="14" precision="9" unit="MHz">
+      <DESCRIPTION>Reference frequency of the image (Ref_freq)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="Pointing" ucd="ID_TARGET" datatype="char" arraysize="19">
+      <DESCRIPTION>Pointing where the source is found (Pointing_id)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="DistPtg" ucd="POS_ANG_DIST_GENERAL" datatype="double" width="25" precision="E18" unit="arcmin">
+      <DESCRIPTION>Distance of source from pointing centre (Distance_pointing)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="SCode" ucd="CODE_MISC" datatype="char" arraysize="1">
+      <DESCRIPTION>[SMC] PyBDSF source flag (S_Code) (1)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="MajFWHM" ucd="EXTENSION_FWHM_MAJ" datatype="double" width="20" precision="16" unit="arcsec">
+      <DESCRIPTION>FWHM of major axis (Maj)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="Real" ucd="CODE_MISC" datatype="char" arraysize="5">
+      <DESCRIPTION>[false true] False detection flag (False: artifact, True: ok) (Real_source)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="Name" ucd="ID_MAIN" datatype="char" arraysize="19">
+      <DESCRIPTION>Source name following IAU convention JHHMMSS.ss+DDMMSS.s (Source_name)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="SepNN" ucd="POS_ANG_DIST_GENERAL" datatype="double" width="21" precision="18" unit="arcmin">
+      <DESCRIPTION>Distance of source to nearest neighbour (Distance_NN)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="e_RAJ2000" ucd="ERROR" datatype="double" width="25" precision="E18" unit="deg">
+      <DESCRIPTION>Error in Right Ascension (RA_mean_E)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="e_DEJ2000" ucd="ERROR" datatype="double" width="25" precision="E18" unit="deg">
+      <DESCRIPTION>Error in Declination (DEC_mean_E)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="e_FluxTot" ucd="ERROR" datatype="double" width="25" precision="E18" unit="mJy">
+      <DESCRIPTION>Error on total flux density (Total_flux_E)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="FluxP" ucd="PHOT_FLUX_RADIO_1G" datatype="double" width="24" precision="18" unit="mJy/beam">
+      <DESCRIPTION>Peak flux density (Peak_flux)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="Islrms" ucd="INST_NOISE" datatype="double" width="23" precision="19" unit="mJy/beam">
+      <DESCRIPTION>Average background RMS noise of island (Isl_rms)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="NGaus" ucd="NUMBER" datatype="short" width="2">
+      <DESCRIPTION>[1/94] Number of Gaussian components fit to source (N_Gaus)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="e_SpIndex" ucd="ERROR" datatype="double" width="23" precision="20">
+      <DESCRIPTION>? Error on spectral index from MFS image (Spectral_index_E)</DESCRIPTION>
+      <VALUES null="NaN" />
+    </FIELD>
+    <FIELD name="sigma20" ucd="INST_NOISE" datatype="double" width="17" precision="13">
+      <DESCRIPTION>RMS noise value at a cumulative fraction of 0.2 of the rms noise distribution of the image (sigma_20)</DESCRIPTION>
+    </FIELD>
+<DATA><TABLEDATA>
+<TR><TD>35.24572225258</TD><TD>-38.55272488268</TD><TD>7.219472733908199871e+02</TD><TD>-1.7756667025985866104e+00</TD><TD>1270.594392362</TD><TD>J021231.86-382256.6</TD><TD>9.978491292599042595e+01</TD><TD>S</TD><TD>11.2914080864280013</TD><TD>true</TD><TD>J022058.97-383309.8</TD><TD>0.470247683134251526</TD><TD>4.808598466999999463e-05</TD><TD>4.473110510000000134e-05</TD><TD>5.735124208402161372e+01</TD><TD>337.556357606749998013</TD><TD>11.7214154452099990067</TD><TD>1</TD><TD>0.04043185584026329910</TD><TD>16.2599151616748</TD></TR>
+<TR><TD>35.23690336629</TD><TD>-38.54900209104</TD><TD>8.847006930191399761e+02</TD><TD>-1.6346148811407346102e+00</TD><TD>1270.594392362</TD><TD>J021231.86-382256.6</TD><TD>9.935265671307064395e+01</TD><TD>S</TD><TD>11.0977646907600001</TD><TD>true</TD><TD>J022056.86-383256.4</TD><TD>0.470247683134166816</TD><TD>2.813036382000000222e-05</TD><TD>3.175332163999999944e-05</TD><TD>4.782432369470199518e+01</TD><TD>446.959069659009912812</TD><TD>10.3049352765100010743</TD><TD>1</TD><TD>0.02340108178925363880</TD><TD>16.2599151616748</TD></TR>
+<TR><TD>35.26710176244</TD><TD>-38.56031600358</TD><TD>2.115026622500000286e-01</TD><TD>-9.7597598257821061019e-01</TD><TD>1270.598120446</TD><TD>J022057.85-383302.4</TD><TD>1.352887995989020098e+00</TD><TD>S</TD><TD>9.7927317463680001</TD><TD>true</TD><TD>J022104.10-383337.1</TD><TD>0.667988781908580131</TD><TD>1.689225908700000157e-04</TD><TD>1.671872136100000059e-04</TD><TD>6.726732143959822385e-02</TD><TD>0.154672541740000002</TD><TD>0.0234937451800000009</TD><TD>1</TD><TD>0.26747176069296296763</TD><TD>15.0019456061504</TD></TR>
+<TR><TD>35.26785129469</TD><TD>-38.54470552468</TD><TD>1.519454174599999818e-01</TD><TD>-2.4153436943881363419e+00</TD><TD>1270.598120446</TD><TD>J022057.85-383302.4</TD><TD>1.307907490286548846e+00</TD><TD>S</TD><TD>9.1743229597680003</TD><TD>true</TD><TD>J022104.28-383240.9</TD><TD>0.937288800333364036</TD><TD>2.048175447099999933e-04</TD><TD>1.968451743600000065e-04</TD><TD>6.124729136414303748e-02</TD><TD>0.123203659179999994</TD><TD>0.0240792196600000015</TD><TD>1</TD><TD>0.78850499302453080919</TD><TD>15.0019456061504</TD></TR>
+<TR><TD>35.25369612565</TD><TD>-38.56406679193</TD><TD>2.292577535400000255e-01</TD><TD>-1.2742847856699275333e+00</TD><TD>1270.598120446</TD><TD>J022057.85-383302.4</TD><TD>9.994747831672802230e-01</TD><TD>S</TD><TD>10.9347225868440017</TD><TD>true</TD><TD>J022100.89-383350.6</TD><TD>0.667988781908632090</TD><TD>1.356977297800000197e-04</TD><TD>3.188944091299999659e-04</TD><TD>9.361392316753923415e-02</TD><TD>0.147684977270000017</TD><TD>0.0292638051199999999</TD><TD>1</TD><TD>0.19895738603415191736</TD><TD>15.0019456061504</TD></TR>
+<TR><TD>35.25025026173</TD><TD>-38.52175486402</TD><TD>2.723707649600000114e-01</TD><TD>-8.4708503538405588440e-02</TD><TD>1270.598120446</TD><TD>J022057.85-383302.4</TD><TD>1.787735154179614483e+00</TD><TD>S</TD><TD>11.3849067268440010</TD><TD>true</TD><TD>J022100.06-383118.3</TD><TD>0.485984734474635915</TD><TD>1.367863758099999963e-04</TD><TD>2.139996040500000238e-04</TD><TD>7.994645008799119990e-02</TD><TD>0.162770343140000023</TD><TD>0.0227007531099999958</TD><TD>1</TD><TD>0.31194623811155147708</TD><TD>15.0019456061504</TD></TR>
+<TR><TD>35.24079289152</TD><TD>-38.55068012338</TD><TD>1.088082952021740084e+03</TD><TD>-9.5584001973102961092e-01</TD><TD>1270.598120446</TD><TD>J022057.85-383302.4</TD><TD>1.170127415935706856e-02</TD><TD>M</TD><TD>33.6519624146760137</TD><TD>true</TD><TD>J022057.79-383302.4</TD><TD>0.753399143518388881</TD><TD>1.816267470000000031e-06</TD><TD>3.151058620000000024e-06</TD><TD>8.749266601218310679e-01</TD><TD>361.892462144320006701</TD><TD>0.0948773522399999902</TD><TD>11</TD><TD>0.05223596794610070593</TD><TD>15.0019456061504</TD></TR>
+<TR><TD>35.24384244460</TD><TD>-38.52811685845</TD><TD>2.283697126299999991e-01</TD><TD>-8.9894189999250251333e-01</TD><TD>1270.598120446</TD><TD>J022057.85-383302.4</TD><TD>1.359358325410305213e+00</TD><TD>S</TD><TD>8.7064834641480005</TD><TD>true</TD><TD>J022058.52-383141.2</TD><TD>0.485984734474746383</TD><TD>9.929710524000000466e-05</TD><TD>1.528282276399999841e-04</TD><TD>6.258516303580358153e-02</TD><TD>0.180925994499999993</TD><TD>0.0234561994099999997</TD><TD>1</TD><TD>0.22168609213408571601</TD><TD>15.0019456061504</TD></TR>
+<TR><TD>35.23572045145</TD><TD>-38.56259379314</TD><TD>4.020232524400000340e-01</TD><TD>-4.9043675011379050943e-01</TD><TD>1270.598120446</TD><TD>J022057.85-383302.4</TD><TD>7.579297223903460612e-01</TD><TD>S</TD><TD>8.8860955446360013</TD><TD>true</TD><TD>J022056.57-383345.3</TD><TD>0.753399143518389214</TD><TD>1.190733073700000067e-04</TD><TD>1.549358258600000220e-04</TD><TD>1.137254791774971185e-01</TD><TD>0.296795720509999972</TD><TD>0.0397985459100000036</TD><TD>1</TD><TD>0.23990583184304764552</TD><TD>15.0019456061504</TD></TR>
+<TR><TD>35.20331175028</TD><TD>-38.53932612152</TD><TD>1.880932049199999789e-01</TD><TD>-6.6149075068074980610e-01</TD><TD>1270.598120446</TD><TD>J022057.85-383302.4</TD><TD>1.896802887574500884e+00</TD><TD>S</TD><TD>8.8862496364800005</TD><TD>true</TD><TD>J022048.79-383221.6</TD><TD>1.229580916685639513</TD><TD>1.470248691699999912e-04</TD><TD>1.418889730600000150e-04</TD><TD>5.652959527922019750e-02</TD><TD>0.147639716549999994</TD><TD>0.0211148217200000030</TD><TD>1</TD><TD>0.23822823797124403900</TD><TD>15.0019456061504</TD></TR>
+</TABLEDATA></DATA>
+<INFO name="matches" value="10">matching records</INFO>
+  </TABLE>
+</RESOURCE>
+</VOTABLE>

@@ -995,7 +995,29 @@ def _validate_registered_options(
             raise ValueError(
                 f"option {source_name!r} has an invalid value: {exc.errors()[0]['msg']}"
             ) from exc
+        if loader_name == "row_selection":
+            _check_alias_row_selection(kind, validated[source_name])
     return _freeze_dict(validated)
+
+
+def _check_alias_row_selection(kind: str, row_selection: object) -> None:
+    """Reject a row selection the VizieR catalog that ``kind`` names lacks.
+
+    One loader can serve several catalogs through aliases (``mals_dr1`` and
+    ``mals_dr2`` both call ``load_mals``), so its annotation accepts every
+    catalog's selection names; the alias's own catalog entry decides here.
+    """
+    if row_selection is None:
+        return
+    from radiosim.core.sky.registry import VIZIER_POINT_CATALOGS
+
+    entry = VIZIER_POINT_CATALOGS.get(kind)
+    if entry is None or row_selection in entry.row_selections:
+        return
+    raise ValueError(
+        f"option 'row_selection' {row_selection!r} is not available for "
+        f"{kind!r}; allowed: {sorted(entry.row_selections) or 'none'}"
+    )
 
 
 class RealisticForegroundSourceConfig(SkySourceConfig):

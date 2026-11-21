@@ -223,7 +223,7 @@ MALS DR1 Catalog
 ``load_mals(release="dr1")`` (YAML ``kind: mals_dr1``) loads the MeerKAT
 Absorption Line Survey DR1 catalogue (Deka et al. 2024, ApJS 270, 33; VizieR
 ``J/ApJS/270/33``, table ``catalog``). The default release of ``load_mals``
-is DR2, which this section does not describe. The DR1 table has 735,646 rows:
+is DR2, described in the next section. The DR1 table has 735,646 rows:
 the SPW2 catalogue (495,325 sources at 1006.0 MHz over 2289 deg2) followed by
 the SPW9 catalogue (240,321 sources at 1380.9 MHz over 1132 deg2), each built
 from 391 pointings. Which rows load is set in the registry entry
@@ -354,12 +354,124 @@ or, equivalently, through the typed ``mals`` entry:
          flux_limit: 0.001
          row_selection: spw9
 
-``row_selection`` is accepted only for a release whose registry entry has
-selections (DR1); with ``release: dr2`` it is rejected when the configuration
-is read.
+``row_selection`` takes the selections of the release it is given with: a
+DR2 selection (``real``, ``all``) with ``release: dr1`` or ``kind: mals_dr1``,
+or a DR1 window with DR2, is rejected when the configuration is read.
 
 The window used is recorded in ``provenance.notes``, for example
 ``vizier/mals_dr1 (row_selection=spw2)``.
+
+MALS DR2 Catalog
+^^^^^^^^^^^^^^^^
+
+``load_mals()`` (release ``"dr2"``, the default; YAML ``kind: mals`` or
+``kind: mals_dr2``) loads the MeerKAT Absorption Line Survey DR2 wideband
+continuum catalogue (Wagenveld et al. 2024, A&A 690, A163; VizieR
+``J/A+A/690/A163``, table ``all``). The table has 971,980 rows from 391
+L-band pointings over 4344 deg2, each pointing imaged with multi-term
+multi-frequency synthesis centred on 1.27 GHz. The ``gauss`` table of the same
+catalogue lists the 1,142,084 Gaussian components the rows are fitted with;
+it is not read. Which rows load is set in the registry entry
+``VIZIER_POINT_CATALOGS["mals_dr2"]``.
+
+**Rows flagged as false detections.** ``Real`` is the catalogue's "False
+detection flag (False: artifact, True: ok)". The paper flags sources "located
+within 10 times the major axis of the restoring beam that have a peak flux
+density of less than 5% that of the bright source" around each bright source,
+which gives 58,122 rows (6%), "with 76% of false detections at S/N < 8"
+(Sect. 2.1.4); its own analysis sample has "false detections removed"
+(Sect. 4.1). The ``row_selection`` option picks the rows:
+
+``real`` (default)
+   ``Real = true``: 913,858 rows.
+``all``
+   Every row, flagged ones included. The flag is a heuristic around bright
+   sources, so it can also flag a faint real source next to a bright one.
+
+**Each row at its own frequency.** ``RefFreq`` is the "reference frequency of
+the image" of the row's pointing, 1270.421-1270.748 MHz over the whole table
+(one value per pointing). It is each loaded source's ``ref_freq``, read as
+VizieR prints it (``F14.9`` MHz). ``FluxTot`` ("total flux density of
+Gaussian components") and ``SpIndex`` (the spectral index from the wideband
+images, corrected for the wideband primary beam, Sect. 2.1.1) refer to that
+frequency, so ``S(nu) = FluxTot * (nu / RefFreq) ** SpIndex``. The model's
+``reference_frequency``, the flux limit's nominal frequency and the
+provenance ``flux_completeness_freq_hz`` are the paper's central frequency,
+1270 MHz; the flux limit itself is applied to each row's ``FluxTot``. Rows
+without ``SpIndex`` (16,515 of 971,980) get the registry default 0.0. The
+paper recommends the two-window index (``Spectral_index_spwfit``) below
+S/N 50 and advises caution with ``SpIndex`` more than about a degree from the
+pointing centre; ``SpIndex`` ranges from -10.66 to +15.44 over the table, and
+28,289 rows lie outside -3 to +2, so check it before extrapolating far from
+1.27 GHz.
+
+**Overlapping pointings.** The catalogue lists a source once for every
+pointing that detected it ("The catalogue structure matches the one defined
+for MALS DR1", Sect. 2.1.6), and no column links the repeats. Every row has a
+match radius: 6 arcsec, or, for a multi-Gaussian source (``SCode = M``), its
+fitted major axis ``MajFWHM`` when that is larger. Two rows from *different*
+pointings are linked when their separation is within the larger of their
+radii; linked rows, directly or through other rows, form a group, and the
+group keeps only its rows from the pointing whose detection is nearest its
+own pointing centre (smallest ``DistPtg``; on a tie, the pointing name that
+sorts first). Rows of one pointing are never linked to each other. Both
+values come from the whole table (downloaded from the IDIA VizieR mirror on
+2026-11-21 UTC):
+
+- Single-Gaussian repeat pairs end by 6 arcsec: 23,011 cross-pointing pairs
+  of ``S`` rows lie within 6 arcsec, 16 between 6 and 10 arcsec. Two real
+  ``S`` rows of one pointing are never closer than 8 arcsec (restoring beams
+  7.3-15.4 arcsec); positional errors are 0.38 / 0.59 arcsec (RA / Dec,
+  median) and 1.8 / 2.1 arcsec at the 99th percentile.
+- For ``M`` rows, the pairs beyond 6 arcsec were compared with chance pairs
+  of distinct sources, estimated from same-pointing pairs. Within half the
+  larger ``MajFWHM`` 97-100% are repeats, 93% at 0.5-0.6, 85% at 0.6-0.7 and
+  41% at 0.9-1.0; by flux the repeats outweigh the chance pairs up to the
+  full ``MajFWHM`` (0.44 against 0.16 Jy at 0.9-1.0) and not beyond it
+  (0.63 against 0.78 Jy at 1.0-1.25). The rows the full size drops beyond
+  half of it would each have median S/N 99 in the kept pointing, which lists
+  no separate source there, so that emission is in the kept row.
+- A detection's flux grows with its distance from its own pointing centre:
+  against the nearer detection, the median ratio is 1.02 at 2-30 arcmin,
+  1.21 at 45-60, 1.52 at 75-90 and 1.86 at 120-145 arcmin. Against the 83
+  groups that contain a pointing's own central source, keeping the smallest
+  ``e_FluxTot`` instead would pick another detection in 7.
+
+The rule keeps 884,340 of the 913,858 real rows (7001.281 of 7711.370 Jy) in
+28,100 groups; 627 groups hold two rows of one pointing. Some repeats remain:
+50 pairs of kept rows from different pointings lie within the larger
+``MajFWHM`` of the two (0.964 Jy, 0.014% of the loaded flux), nearly all
+fragments of very extended sources and single-Gaussian rows smeared to 10-50
+arcsec far from their pointing centres. In the worst cones centred on a
+pointing or an overlap that is 22.7% of a 0.25 deg cone at (28.0256,
+-8.3794) deg (two smeared rows 7.7 arcsec apart), 6.3% of a 0.5 deg cone and
+1.3% of a 1 deg cone. The flux limit and ``max_rows`` are applied by VizieR to
+individual detections before repeats are merged, as for DR1.
+
+.. code-block:: python
+
+   from radiosim.core.precision import PrecisionConfig
+   from radiosim.core.sky.loaders import load_mals
+   from radiosim.core.sky.operations.region import SkyRegion
+
+   precision = PrecisionConfig.standard()
+   region = SkyRegion.cone(169.7877, -6.0254, 0.5)
+   real = load_mals(flux_limit=1e-3, region=region, precision=precision)
+   every_row = load_mals(
+       flux_limit=1e-3, region=region, row_selection="all", precision=precision
+   )
+
+.. code-block:: yaml
+
+   sky_model:
+     sources:
+       - kind: mals_dr2
+         options:
+           flux_limit: 0.001
+           row_selection: all
+
+The selection used is recorded in ``provenance.notes``, for example
+``vizier/mals_dr2 (row_selection=real)``.
 
 Global Sky Model (GSM)
 ^^^^^^^^^^^^^^^^^^^^^^
