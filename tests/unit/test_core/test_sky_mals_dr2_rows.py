@@ -8,7 +8,10 @@ several rows tens of arcseconds from where a nearer pointing lists it. The
 unfixed loader read every row as its own source and labelled all of them
 1284 MHz, while each row's flux is at its image's ``RefFreq``
 (1270.42-1270.75 MHz). Commit 74ea709 merged repeats but kept those far
-fragments.
+fragments. Commit 6a37ca2 let any covering pointing with a nearer centre
+claim a row, so the survey's noisiest image (J124448.99-044610.2, sigma20
+384.7 uJy/beam) removed survey-confirmed sources of its quieter neighbours
+where it lists nothing.
 
 Every expected value here comes from the captured VizieR answers
 (``tests/fixtures/mals_dr2``) and the catalogue's own definitions, computed
@@ -52,11 +55,13 @@ OLD_LABEL_HZ = 1284.0e6
 # Rows of different pointings are one source within 8 arcsec, or, for an
 # SCode = M row, within its fitted MajFWHM; a row is also dropped when
 # another pointing's image (6000 x 6000 pixels of 2 arcsec, Sect. 2) covers it
-# with a nearer centre, unless that pointing has a row in its group (derived
-# on the whole table; see the registry entry's description and the changelog).
+# with a nearer centre, unless that pointing has a row in its group or its
+# sigma20 is more than 5 times that of the row's own pointing (derived on the
+# whole table; see the registry entry's description and the changelog).
 REPEAT_RADIUS_ARCSEC = 8.0
 EXTENDED_FRACTION = 1.0
 HALF_SIDE_ARCSEC = 6000.0
+CLAIM_NOISE_RATIO = 5.0
 SELECTIONS = ("real", "all", "real_within_1.1deg")
 LOADER_COLUMNS = [
     "RAJ2000",
@@ -114,6 +119,37 @@ def _pointing_names() -> tuple[str, ...]:
     return MALS_DR2_POINTINGS
 
 
+def _captured_sigma20() -> dict[str, float]:
+    """Each pointing's sigma20 (uJy/beam) as the captured rows print it, for
+    the pointings with a row in some capture; one value per pointing."""
+    noise: dict[str, float] = {}
+    for name in sorted(CONES_DEG):
+        table = full_cone(name)
+        for pointing, value in zip(
+            _text(table, "Pointing"), _column(table, "sigma20"), strict=True
+        ):
+            assert noise.setdefault(str(pointing), float(value)) == float(value)
+    return noise
+
+
+def _sigma20() -> dict[str, float]:
+    """Each pointing's sigma20 from the registry data, for pointings with no
+    captured row (checked against every captured row in
+    ``test_registry_noise_is_the_catalogue_sigma20``)."""
+    from radiosim.core.sky.registry import mals_dr2_pointings as data
+
+    return dict(zip(data.MALS_DR2_POINTINGS, data.MALS_DR2_SIGMA20, strict=True))
+
+
+def _noise(names) -> dict[str, float]:
+    """Each of ``names``' sigma20: as captured, or, for a pointing with no
+    captured row, the registry's."""
+    captured = _captured_sigma20()
+    missing = set(names) - set(captured)
+    registry = _sigma20() if missing else {}
+    return {name: captured.get(name, registry.get(name, np.nan)) for name in names}
+
+
 def _name_centre_deg(name: str) -> tuple[float, float]:
     """Centre encoded by a ``JHHMMSS.ss+DDMMSS.s`` pointing name."""
     sign = -1.0 if name[10] == "-" else 1.0
@@ -146,6 +182,24 @@ def _covering_nearer(ra_deg, dec_deg, own: str) -> set[str]:
     return found
 
 
+def _claimers(
+    ra_deg,
+    dec_deg,
+    own: str,
+    *,
+    noise_ratio: float | None = CLAIM_NOISE_RATIO,
+    noise: dict[str, float] | None = None,
+) -> set[str]:
+    """Pointings of :func:`_covering_nearer` whose sigma20 is at most
+    ``noise_ratio`` times ``own``'s (None: no noise condition). ``noise``
+    defaults to :func:`_noise`."""
+    found = _covering_nearer(ra_deg, dec_deg, own)
+    if noise_ratio is None or not found:
+        return found
+    noise = _noise({own, *found}) if noise is None else noise
+    return {name for name in found if noise[name] <= noise_ratio * noise[own]}
+
+
 def _expected_rows(
     table: Table,
     selection: str = "real",
@@ -155,6 +209,7 @@ def _expected_rows(
     radius_arcsec: float = REPEAT_RADIUS_ARCSEC,
     coverage: bool = True,
     exclude_group: bool = True,
+    noise_ratio: float | None = CLAIM_NOISE_RATIO,
 ) -> Table:
     """The rows a load keeps, from the catalogue definitions.
 
@@ -166,8 +221,9 @@ def _expected_rows(
     their radii; linked rows form a group (breadth-first search). A group
     keeps its rows from the pointing of its row with the smallest
     (``preference`` column, pointing name). With ``coverage``, a kept row is
-    then dropped when a pointing whose image covers it has a nearer centre,
-    unless (``exclude_group``) that pointing has a row in its group.
+    then dropped when a pointing whose image covers it has a nearer centre
+    and a sigma20 at most ``noise_ratio`` times its own pointing's (None: any
+    noise), unless (``exclude_group``) that pointing has a row in its group.
     """
     if selection in ("real", "real_within_1.1deg"):
         table = table[_text(table, "Real") == "true"]
@@ -208,7 +264,9 @@ def _expected_rows(
         for row in group:
             keep[row] = pointing[row] == pointing[best]
             if keep[row] and coverage:
-                claimers = _covering_nearer(ra[row], dec[row], str(pointing[row]))
+                claimers = _claimers(
+                    ra[row], dec[row], str(pointing[row]), noise_ratio=noise_ratio
+                )
                 if exclude_group:
                     claimers -= in_group
                 keep[row] = not claimers
@@ -909,17 +967,119 @@ def test_a_pointing_in_the_group_does_not_claim_its_row(fake_vizier):
     assert _loaded_mjy(_load("j1639_straddle_10as", fake_vizier)) == [28.262]
 
 
-def test_documented_loss_under_a_noisy_pointing(fake_vizier):
+NOISIEST = "J124448.99-044610.2"
+
+
+@pytest.mark.parametrize("selection", SELECTIONS)
+def test_a_much_noisier_pointing_does_not_claim(fake_vizier, selection):
     """J124448.99-044610.2 (sigma20 384.7 uJy/beam, 15 times the survey's
-    median) covers this 178.391 mJy row of J125203.09-040638.5 with a nearer
-    centre and lists nothing there: the row is not loaded (the changelog's
-    real-sky loss)."""
+    median) covers this 178.391 mJy row of J125203.09-040638.5 (sigma20 35.6)
+    with a nearer centre and lists nothing within 10 arcsec. It is more than
+    5 times noisier, so it cannot claim the row, which loads; NVSS lists an
+    80.0 mJy source within 30 arcsec. Fails on 0536093, which drops it, and
+    with the condition turned round or a ratio of 30. The row lies beyond
+    66 arcmin, so ``real_within_1.1deg`` never selects it."""
     table = full_cone("j1250_noisy_10as")
-    assert len(table) == 1
+    own = "J125203.09-040638.5"
+    assert _text(table, "Pointing").tolist() == [own]
     ra, dec = float(table["RAJ2000"][0]), float(table["DEJ2000"][0])
-    assert "J124448.99-044610.2" in _covering_nearer(ra, dec, "J125203.09-040638.5")
-    for selection in ("real", "all"):
-        assert _load("j1250_noisy_10as", fake_vizier, selection).n_point_sources == 0
+    noise = _captured_sigma20()
+    assert noise[NOISIEST] > 10.0 * noise[own]
+    assert _covering_nearer(ra, dec, own) == {NOISIEST}
+    assert _claimers(ra, dec, own) == set()
+    expected = [] if selection == "real_within_1.1deg" else [178.391]
+    assert _table_keys(_expected_rows(table, selection)) == (
+        _table_keys(table) if expected else set()
+    )
+    sky = _load("j1250_noisy_10as", fake_vizier, selection)
+    assert (_loaded_mjy(sky) if sky.n_point_sources else []) == expected
+
+
+@pytest.mark.parametrize("selection", ["real", "all"])
+def test_a_noisy_pointing_still_takes_its_own_detection(fake_vizier, selection):
+    """J124448.99-044610.2 detects this source itself (159.126 mJy, 40.0
+    arcmin from its centre), 0.04 arcsec from J125203.09-040638.5's detection
+    (192.793 mJy, 84.2 arcmin). The two are one group, the nearer detection is
+    kept, and the noise condition, which only decides claims, does not bring
+    the other back: the source loads once."""
+    table = full_cone("j1244_dup_2am")
+    pointing = dict(
+        zip(
+            np.round(_column(table, "FluxTot"), 3),
+            _text(table, "Pointing"),
+            strict=True,
+        )
+    )
+    assert pointing[159.126] == NOISIEST
+    assert pointing[192.793] == "J125203.09-040638.5"
+    sky = _load("j1244_dup_2am", fake_vizier, selection)
+    assert _loaded_keys(sky) == _table_keys(_expected_rows(table, selection))
+    flux = _loaded_mjy(sky)
+    assert 159.126 in flux
+    assert 192.793 not in flux
+    assert flux.count(159.126) == 1
+
+
+def test_fragments_beside_a_noisy_pointing_detection_load(fake_vizier):
+    """The cost of the noise condition, measured on the whole table as its
+    largest one (3 rows, 0.054 Jy): J125203.09-040638.5 lists the source above
+    also as three real rows 37-71 arcsec away (17.472, 20.430, 16.390 mJy),
+    beyond any match radius. J124448.99-044610.2, whose centre is nearer,
+    lists nothing there, and is more than 5 times noisier, so they load
+    beside its 159.126 mJy detection. 0536093 drops them."""
+    table = full_cone("j1244_dup_2am")
+    expected = _expected_rows(table)
+    assert _table_keys(_expected_rows(table, noise_ratio=None)) < _table_keys(expected)
+    sky = _load("j1244_dup_2am", fake_vizier)
+    assert _loaded_keys(sky) == _table_keys(expected)
+    assert _loaded_mjy(sky) == [16.39, 17.472, 20.43, 159.126]
+
+
+# A noisy pointing (sigma20 68.0 uJy/beam) whose nearest neighbour is 13.4 deg
+# away, so it is the only pointing imaging the sky about its centre.
+NOISY_LONE = "J183339.98-210339.9"
+
+
+def _pointing_with_ratio(ratio_low: float, ratio_high: float) -> tuple[str, float]:
+    """A pointing such that NOISY_LONE's sigma20 is between ``ratio_low`` and
+    ``ratio_high`` times its own, and that ratio."""
+    noise = _sigma20()
+    for name in _pointing_names():
+        ratio = noise[NOISY_LONE] / noise[name]
+        if ratio_low < ratio < ratio_high and name != NOISY_LONE:
+            return name, ratio
+    raise AssertionError("no such pointing")
+
+
+@pytest.mark.parametrize(
+    ("ratio_low", "ratio_high", "claimed"),
+    [
+        (4.0, 5.0, True),
+        (5.0, 6.0, False),
+        (3.0, 4.0, True),
+        (1.0, 2.0, True),
+        (0.1, 0.33, True),
+    ],
+)
+def test_the_claim_noise_ratio_is_5(fake_vizier, ratio_low, ratio_high, claimed):
+    """Rows of a real pointing placed 30 arcmin north of NOISY_LONE's centre:
+    NOISY_LONE's image covers them with a nearer centre, and claims them
+    exactly when its sigma20 is at most 5 times the rows' own pointing's. A
+    ratio of 3 or 30, no condition, or the condition turned round (the row's
+    own pointing at most 5 times noisier) gives a different answer for one
+    of the cases."""
+    own, ratio = _pointing_with_ratio(ratio_low, ratio_high)
+    ra0, dec0 = _name_centre_deg(NOISY_LONE)
+    table = _dr2_rows([own, own, own], [80.0, 80.0, 80.0], [0.0, 100.0, 200.0])
+    table["RAJ2000"] = np.full(3, ra0)
+    table["DEJ2000"] = dec0 + (1800.0 + np.array([0.0, 100.0, 200.0])) / 3600.0
+    assert _covering_nearer(ra0, dec0 + 0.5, own) == {NOISY_LONE}
+    assert _claimers(ra0, dec0 + 0.5, own, noise=_sigma20()) == (
+        {NOISY_LONE} if claimed else set()
+    )
+    assert (ratio <= CLAIM_NOISE_RATIO) == claimed
+    sky = _load_synthetic(table, fake_vizier)
+    assert sky.n_point_sources == (0 if claimed else 3)
 
 
 def test_a_source_the_nearest_pointing_flags_is_dropped_from_the_others(
@@ -1164,9 +1324,62 @@ def test_empty_selection_gives_an_empty_model_and_one_warning(
     assert sky.n_point_sources == 0
     warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
     assert len(warnings) == 1
-    assert "loaded 0 sources" in warnings[0].getMessage()
+    assert "loaded 0 sources (VizieR selected no row)" in warnings[0].getMessage()
     assert sky.reference_frequency == NOMINAL_HZ
     assert sky.provenance.flux_completeness_freq_hz == NOMINAL_HZ
+
+
+CLAIMED_WORDING = (
+    "was dropped as a repeat of a detection kept from another 'Pointing' or as "
+    "sky that a 'Pointing' with a nearer centre covers"
+)
+FILTERED_WORDING = "no fetched row passed the flux limit, row rules and region"
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "n_fetched"),
+    [
+        ({"region": SkyRegion.cone(169.4435, -3.9414, 10.0 / 3600.0)}, 2),
+        ({"max_rows": 1, "allow_full_catalog": True}, 1),
+    ],
+    ids=["cone", "max_rows"],
+)
+def test_an_empty_load_says_rows_were_claimed(fake_vizier, caplog, kwargs, n_fetched):
+    """J111925.22-030251.6 lists this source only as a Real = false row, so
+    under ``real`` it claims the two farther detections: every fetched row is
+    dropped by the coverage rule, and the one warning says so, not that no row
+    passed the flux limit (as on 0536093)."""
+    fake_vizier(full_cone("j1117_claimed_10as"))
+    with caplog.at_level(logging.WARNING):
+        sky = loader_registry.loader("mals")(
+            flux_limit=0.0, release="dr2", precision=PRECISION, **kwargs
+        )
+    assert sky.n_point_sources == 0
+    warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert len(warnings) == 1
+    message = warnings[0].getMessage()
+    assert f"each of the {n_fetched} fetched row(s)" in message
+    assert CLAIMED_WORDING in message
+    assert FILTERED_WORDING not in message
+
+
+def test_an_empty_load_of_trimmed_rows_says_so(fake_vizier, caplog):
+    """The server answers a cone query with rows that all lie outside the
+    region (the fake ignores the region): the client-side region trim leaves
+    none, and the warning says that no row passed the region."""
+    fake_vizier(full_cone("j1117_claimed_10as"))
+    with caplog.at_level(logging.WARNING):
+        sky = loader_registry.loader("mals")(
+            flux_limit=0.0,
+            release="dr2",
+            region=_cone("j0001_3am"),
+            precision=PRECISION,
+        )
+    assert sky.n_point_sources == 0
+    warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert len(warnings) == 1
+    assert FILTERED_WORDING in warnings[0].getMessage()
+    assert CLAIMED_WORDING not in warnings[0].getMessage()
 
 
 # ---------------------------------------------------------------------------
@@ -1214,9 +1427,48 @@ def test_registry_declares_the_selection_frequency_and_repeat_rule():
         size_fraction=EXTENDED_FRACTION,
         image_centres=_pointing_names(),
         image_half_side_arcsec=HALF_SIDE_ARCSEC,
+        image_noise=tuple(_sigma20()[name] for name in _pointing_names()),
+        claim_noise_ratio=CLAIM_NOISE_RATIO,
         description=info.repeat_detections.description,
     )
     assert info.config_fields["row_selection"] == "row_selection"
+
+
+def test_registry_noise_is_the_catalogue_sigma20():
+    """Every captured row prints its pointing's registry sigma20, one value
+    per pointing; DR1's values (another survey's images) differ."""
+    from radiosim.core.sky.registry import mals_dr1_pointings as dr1
+
+    registry = _sigma20()
+    captured = _captured_sigma20()
+    assert len(captured) >= 20
+    for pointing, value in captured.items():
+        assert registry[pointing] == value
+    dr1_spw2 = dict(zip(dr1.MALS_DR1_POINTINGS, dr1.MALS_DR1_SIGMA20_SPW2, strict=True))
+    assert all(dr1_spw2[p] != registry[p] for p in captured)
+    # The paper's extremes (Wagenveld et al. 2024, Fig. 5): J2339-5523 lowest,
+    # J1244-0446 highest; 41 pointings above 45 uJy/beam (Sect. 2.2).
+    assert min(registry, key=registry.__getitem__) == "J233913.22-552350.4"
+    assert max(registry, key=registry.__getitem__) == NOISIEST
+    assert sum(value > 45.0 for value in registry.values()) == 41
+
+
+def test_a_pointing_without_a_noise_value_is_rejected():
+    """The DR2 rule with one pointing's noise left out does not validate, so
+    no pointing can fall back to a default noise."""
+    from pydantic import ValidationError
+
+    from radiosim.core.sky.registry import VizierRepeatDetections
+
+    rule = VIZIER_POINT_CATALOGS["mals_dr2"].repeat_detections
+    assert rule is not None
+    fields = rule.model_dump()
+    fields["image_noise"] = rule.image_noise[:-1]
+    with pytest.raises(ValidationError, match="one value per"):
+        VizierRepeatDetections(**fields)
+    fields["image_noise"] = (*rule.image_noise[:-1], 0.0)
+    with pytest.raises(ValidationError, match="finite and positive"):
+        VizierRepeatDetections(**fields)
 
 
 # ---------------------------------------------------------------------------

@@ -296,8 +296,8 @@ al. 2024, Sect. 3.2), inside the "6k x 6k continuum images with a pixel size
 of 2 arcsec" (Sect. 2). On the whole table the rows of every pointing fill
 the same ellipse about its centre in its SIN plane, longer north-south than
 east-west, so that ellipse is each image's footprint: semi-axes 4920 x 5146
-arcsec (81.99 x 85.76 arcmin, east x north) in SPW2 and 3465 x 3618 arcsec
-(57.74 x 60.28 arcmin) in SPW9, the smallest such ellipse holding every row
+arcsec (82.00 x 85.77 arcmin, east x north) in SPW2 and 3465 x 3618 arcsec
+(57.75 x 60.30 arcmin) in SPW9, the smallest such ellipse holding every row
 of the window, rounded up to the arcsecond. Its east-west axes are the
 paper's diameters; the rows end at ``SepPtg`` 85.75 and 60.25 arcmin. Each
 ``Pointing`` name is its centre ("Pointing ID based on R.A. and declination
@@ -366,11 +366,20 @@ noise. In 156 SPW2 groups (7.026 Jy kept) it is more than 3 times noisier
 than another of the group's pointings, whose detections total 6.903 Jy.
 
 The flux limit and ``max_rows`` are applied by VizieR to individual
-detections before the rules. A source whose nearer detection is below the
-limit is loaded from its other pointing, and ``max_rows: N`` can load fewer
-than N sources. A region loads the rows a larger cone loads inside it: over
-1,200 cones, boxes and unions inside 120 one-degree cones, at flux limits 0
-and 10 mJy, in both windows, no row differed.
+detections before the rules, and ``max_rows: N`` can load fewer than N
+sources. Where a source's nearer detection is below the limit, its pointing
+still covers the sky there, so usually nothing loads, as when the unlimited
+load is cut at the limit; only rarely does the other pointing's detection
+load (at 5 mJy in SPW2, 5 rows of 325 such groups). A region usually loads
+the rows a larger cone loads inside it (over 1,200 cones, boxes and unions
+inside 120 one-degree cones, at flux limits 0 and 10 mJy, in both windows,
+no row differed), but not exactly: when a region's edge passes between a
+source's detections, a few arcseconds apart, the detection inside it can
+load alone. On the whole table this can happen to 169 rows (7.45 Jy; 164 in
+SPW2, 5 in SPW9), 159 of them because of the noise condition (every pointing
+that would claim them is more than 3 times noisier); and 8 loaded
+rows (0.02 Jy) are dropped when the region holds them without the group's
+detection from a nearer pointing.
 
 .. code-block:: python
 
@@ -484,14 +493,30 @@ each source and each piece of sky from one pointing:
 2. *Coverage.* A row kept by the groups is then dropped when another
    pointing's image covers its position and that pointing's centre is
    nearer to it than its own pointing's centre, unless that pointing has a
-   row in its group (which already chose between them). Each image is
-   6000 x 6000 pixels of 2 arcsec (Sect. 2), so it covers the square of half
-   side 100 arcmin about its centre in the image's SIN projection; every
-   row of the table lies inside its own image's square. Each ``Pointing``
-   name is its centre (``JHHMMSS.ss+DDMMSS.s``; on every row it equals
-   ``DistPtg`` to 0.74 arcsec), and the 391 names are packaged with the
-   registry, so the rule does not depend on which pointings have rows in a
-   loaded region.
+   row in its group (which already chose between them) or its ``sigma20``
+   is more than 5 times that of the row's own pointing (a much noisier image
+   lists little of the sky it covers). Each image is 6000 x 6000 pixels of
+   2 arcsec (Sect. 2), so it covers the square of half side 100 arcmin about
+   its centre in the image's SIN projection; every row of the table lies
+   inside its own image's square. Each ``Pointing`` name is its centre
+   (``JHHMMSS.ss+DDMMSS.s``; on every row it equals ``DistPtg`` to
+   0.74 arcsec), and the 391 names and each pointing's ``sigma20`` are
+   packaged with the registry (``registry/mals_dr2_pointings.py``), so the
+   rule does not depend on which pointings have rows in a loaded region; a
+   row of a pointing not among them raises.
+
+``sigma20`` is each image's noise: VizieR's "RMS noise value at a cumulative
+fraction of 0.2 of the rms noise distribution of the image", which the paper
+defines as "the rms value at 20% of the cumulative rms coverage, which is
+also stored in the sigma_20 column of the catalogue", derived from the
+PyBDSF rms map of the primary-beam-corrected wideband image cut off at
+1.1 deg from the pointing centre (Sect. 2.2), in uJy/beam (Table B.1;
+VizieR gives no unit). Every row of a pointing prints the same value. It
+ranges from 11.61 (J233913.22-552350.4) to 384.72 uJy/beam
+(J124448.99-044610.2), median 26.07, and the paper counts the 41 pointings
+above 45 uJy/beam as low quality. DR1's ``sigma20`` is the same statistic of
+DR1's single-window images and reads a median 2.5 (SPW2) and 2.0 (SPW9)
+times DR2's for the same pointing, so DR2 uses its own values.
 
 Measured on the whole table (downloaded from the IDIA VizieR mirror on
 2026-11-21 UTC, ``Real = true``, no flux limit):
@@ -518,48 +543,111 @@ Measured on the whole table (downloaded from the IDIA VizieR mirror on
   ``e_FluxTot`` instead of the nearest centre would pick another detection
   in 7.
 
-The repeat rule keeps 884,329 of the 913,858 real rows (7000.997 Jy) and the
-coverage rule 881,985 (6981.074 Jy); with ``row_selection: all``, 937,577 of
-971,980 (7161.433 Jy), and with ``real_within_1.1deg`` 761,171 of 780,224
-(2628.212 Jy). Of the 2,344 rows (19.923 Jy) the coverage rule removes,
-1,442 (10.695 Jy) lie within 100 arcsec of a brighter row of the nearer
-pointing (fragments), 239 (1.779 Jy) near only fainter rows of it, and 663
-(7.448 Jy) where the nearer pointing lists no row within 100 arcsec. Those
-663 are the real sky the rule can lose: 236 of them (3.040 Jy) lie in sky
-claimed by one of the 41 pointings with the highest ``sigma20``, 58
-(1.376 Jy) under J124448.99-044610.2 alone, whose ``sigma20`` (384.7
-uJy/beam) is 15 times the survey's median. Where the nearest pointing lists
-a source only as a ``Real = false`` row, ``real`` drops the farther
-pointings' detections of it too. Two sources detected by two pointings are
-dropped entirely because a third, nearer pointing covers them without
-listing them; no source is kept from two pointings within a group.
+Measured on the whole table again (IDIA mirror, 2026-11-25 UTC, no flux
+limit), with the loader giving exactly these rows, also with the table
+shuffled: the repeat rule keeps 884,329 of the 913,858 real rows
+(7000.997 Jy) and the coverage rule 882,046 (6982.505 Jy); with
+``row_selection: all``, 937,653 of 971,980 (7162.941 Jy), and with
+``real_within_1.1deg`` 761,183 of 780,224 (2628.240 Jy). The coverage rule
+removes 2,283 real rows (18.492 Jy); in 605 of them (6.072 Jy) no claiming
+pointing lists a row within 100 arcsec.
+
+**The noise ratio.** Without the noise condition the rule removed 2,344
+real rows (19.923 Jy), 663 of them (7.448 Jy) where the claiming pointing
+lists nothing within 100 arcsec, 58 (1.376 Jy) under J124448.99-044610.2
+alone. The ratio was chosen on the whole table. With the measures below,
+for the ``real`` selection:
+
+========== ============ ============ ============ ============= ====================
+Ratio      Loaded (Jy)  Given back   Fragment     Listing       Lost rows >= 3 mJy
+                        (rows, Jy)   measure      measure       (survey-confirmed)
+========== ============ ============ ============ ============= ====================
+none       6981.074     0            0            0.073 Jy      325 (69, 2.047 Jy)
+1.5        6985.065     337, 3.990   1.173 Jy     0.549 Jy      231 (23, 0.600 Jy)
+2          6983.303     136, 2.229   0.336 Jy     0.077 Jy      259 (31, 0.779 Jy)
+3          6982.517     62, 1.442    0.054 Jy     0.073 Jy      279 (35, 0.886 Jy)
+5 (used)   6982.505     61, 1.431    0.054 Jy     0.073 Jy      280 (35, 0.886 Jy)
+10         6982.505     61, 1.431    0.054 Jy     0.073 Jy      280 (35, 0.886 Jy)
+========== ============ ============ ============ ============= ====================
+
+Every ratio from 3.5 to 10.8 gives the same sky. Above 10.8
+J124448.99-044610.2 (10.8 and 11.4 times its quieter neighbours
+J125203.09-040638.5 and J124604.15-073047.4) claims again; at 3 one more
+row loads, an 11.7 mJy row of J132846.53-485638.7 that J132132.30-455401.8
+(3.50 times noisier) covers and that SUMSS does not list within 60 arcsec;
+below 3 the fragment measure grows (0.336 Jy at 2, 1.173 Jy at 1.5). The
+61 rows given back at 5 are all in sky J124448.99-044610.2 claimed (46 of
+J125203.09-040638.5, 15 of J124604.15-073047.4); 48 are above 3 mJy and 34
+of those have an NVSS source within 30 arcsec (1.161 Jy at their MALS
+reading, 0.599 Jy by NVSS). ``all`` gives the same plateau (76 rows, 1.507
+Jy given back at 5) and ``real_within_1.1deg`` too (12 rows, 0.028 Jy).
 
 Residual double counting, measured two ways that do not use the rule:
 
-- The review's measure counts a loaded row when another pointing's centre is
-  at least 5 arcmin nearer to it (and within 95 arcmin of it) and that
-  pointing lists a brighter loaded row within 100 arcsec but none within
-  6 arcsec. Before the coverage rule it found 926 rows (9.461 Jy, 0.135% of
-  the loaded flux) and worst cones of 56.7% (0.25 deg), 32.0% (0.5 deg) and
-  14.9% (1 deg); now it finds none. This measure looks at the same nearer centres
-  as the coverage rule, so the second one matters more.
-- A loaded row counts when it is the fainter of two loaded rows of
-  different pointings within 100 arcsec and the other pointing lists no row
-  within 8 arcsec of it (so its emission may be in the other pointing's
-  row). This finds 83 rows (0.174 Jy, 0.002% of the loaded flux), against
-  2,156 rows (11.565 Jy) before the coverage rule. The worst cones, searched
-  over every pointing centre, every overlap midpoint and every flagged row,
-  are 19.98% of a 0.25 deg cone, 10.35% of a 0.5 deg cone and 3.09% of a
-  1 deg cone, all at (312.0858, -17.0320) deg: three fragments of
-  J204737.66-184141.6, 100 arcmin from its centre, beside a 220.9 mJy row of
-  J204439.43-182852.2, each just outside the other image's square. With
-  ``real_within_1.1deg`` it finds 74 rows (0.034 Jy) and worst cones of
-  7.04%, 0.78% and 0.21%.
+- The *fragment measure* counts a loaded row when a pointing whose centre is
+  nearer to it lists a brighter row of the selection within 100 arcsec but
+  none within the match radius (8 arcsec, or ``MajFWHM`` of an ``M`` row).
+  After the repeat rule alone it finds 1,442 rows (10.695 Jy, 0.153%), worst
+  cones 48.0 / 32.2 / 15.0%; with the coverage rule but no noise condition
+  none; it now finds the 3 rows
+  (0.054 Jy, 0.001% of the loaded flux) the condition gives back at
+  (191.61, -4.25) deg: J125203.09-040638.5 lists a 192.8 mJy source
+  84 arcmin from its centre also as three rows 37-71 arcsec away (16.4-20.4
+  mJy), and J124448.99-044610.2, which keeps the source (159.1 mJy,
+  40 arcmin from its centre), lists none of them. Worst cones 21.6%
+  (0.25 deg), 3.9% (0.5 deg) and 1.1% (1 deg) of the loaded flux there.
+  With ``all``: 18 rows (0.131 Jy), 26.8 / 8.2 / 2.6%, all in the same
+  sky; with ``real_within_1.1deg`` none.
+- The *listing measure*, which uses neither centres nor the links, takes
+  each bright position (loaded rows of at least 20 mJy, brightest first,
+  none within 180 arcsec of another) and adds up the loaded flux within
+  90 arcsec above the most any single pointing lists there. After the
+  repeat rule alone it finds 4.057 Jy; now 0.073 Jy at 3 positions (0.001%),
+  with or without the noise condition;
+  worst cones 19.98 / 11.10 / 3.08% at (312.0790, -17.0193) deg, where
+  three rows of J204737.66-184141.6 100 arcmin from its centre (70.5 mJy)
+  load beside a 220.9 mJy row of J204439.43-182852.2 102 arcmin from its
+  own, and neither pointing claims the other's rows. At (191.61, -4.25) the
+  loaded flux (213.4 mJy) is below
+  what J125203.09-040638.5 alone lists (247.1 mJy). ``all``: 0.081 Jy at
+  6 positions (0.078 Jy without the condition); ``real_within_1.1deg``:
+  below 0.0001 Jy.
+
+Real sky the rule can lose: every dropped row of at least 3 mJy where no
+claiming pointing lists a row within 100 arcsec was looked up in NVSS (or,
+south of -40 deg, SUMSS) through the IDIA mirror, against a matched control
+of loaded rows of the nearest flux and ``DistPtg``. Of the 280 such rows,
+10 of 128 at 3-10 mJy, 20 of 126 at 10-50 mJy and 5 of 26 above 50 mJy have
+a survey source within 30 arcsec (35 rows, 0.886 Jy at their MALS reading,
+0.365 Jy by the survey), against 39%, 79% and 96% of the controls. Without
+the noise condition it was 69 of 325 (2.047 and 0.963 Jy). Where the
+nearest pointing lists a source only as a ``Real = false`` row, ``real``
+drops the farther pointings' detections of it too. No source is kept from
+two pointings within a group.
+
+A group is still kept from its nearest detection whatever that pointing's
+noise: in 59 groups (2.634 Jy kept) it is more than 3 times noisier than
+another of the group's pointings, whose detections total 2.759 Jy; of the
+57 with a survey source within 30 arcsec, the quieter reading is the nearer
+one to it in 20. The 41 pointings with ``sigma20`` above 45 uJy/beam load
+12,737 rows above 5 mJy, 10,637 (84%) with a survey source within 30 arcsec
+(87% for the other pointings), and 40.629 Jy without one.
 
 The flux limit and ``max_rows`` are applied by VizieR to individual
-detections before repeats are merged, as for DR1, and the repeat groups are
-formed from the rows of the loaded region, so a source at a region's edge can
-keep a detection that a load of a larger region would replace.
+detections before the rules, as for DR1. Where a source's nearer detection
+is below the limit, its pointing still covers the sky there, so usually
+nothing loads, as when the unlimited load is cut at the limit: at 5 mJy, 4
+of 1,187 such groups load another pointing's detection, and a 5 mJy load
+has 6 rows (0.057 Jy) more and 1 fewer than the unlimited load cut at
+5 mJy (0 at 1 mJy). A region usually loads the rows a larger cone loads
+inside it: over 1,920 loads of cones, boxes and unions inside 40
+one-degree cones, at flux limits 0 and 10 mJy, in all three selections, no
+row differed. It is not exact: when a region's edge passes between a
+source's detections, the detection inside it can load alone. On the whole
+``real`` table this can happen to 73 rows (3.094 Jy), 59 of them because of
+the noise condition (every pointing that would claim them is more than 5
+times noisier), and 11 loaded rows (0.084 Jy) are dropped when the region
+holds them without the group's detection from a nearer pointing.
 
 .. code-block:: python
 

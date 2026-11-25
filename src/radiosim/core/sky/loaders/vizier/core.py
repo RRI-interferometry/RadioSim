@@ -1235,17 +1235,27 @@ def _load_from_vizier_catalog(
         repeats=repeats,
     )
     sources = _apply_region_and_dedup(sources=sources, region=region)
+    n_passed = sources.n_sources
     sources = _keep_one_detection(
         catalog_key=catalog_key, repeats=repeats, sources=sources
     )
 
     if sources.n_sources == 0:
+        if n_passed == 0 or repeats is None:
+            reason = "no fetched row passed the flux limit, row rules and region"
+        else:
+            reason = (
+                f"each of the {n_passed:,} fetched row(s) that passed the flux "
+                "limit, row rules and region was dropped as a repeat of a "
+                f"detection kept from another {repeats.image_col!r} or as sky "
+                f"that a {repeats.image_col!r} with a nearer centre covers"
+            )
         _warn_empty_load(
             catalog_key=catalog_key,
             region=region,
             flux_limit=flux_limit,
             row_selection=resolved_selection,
-            reason="no fetched row passed the flux limit, row rules and region",
+            reason=reason,
         )
         return _empty_vizier_sky(
             info=info,

@@ -1,7 +1,8 @@
 """Raw VizieR answers for the MALS DR2 loader tests.
 
 Source: VizieR ``J/A+A/690/A163/all`` (Wagenveld et al. 2024, A&A 690, A163),
-served by the IDIA mirror ``vizier.idia.ac.za`` on 2026-11-21 (UTC) and stored
+served by the IDIA mirror ``vizier.idia.ac.za`` on 2026-11-21 (UTC; one cone on
+2026-11-25, noted below) and stored
 byte for byte under ``tests/fixtures/mals_dr2/``. ``capture_log.json`` there
 records each request (the columns, constraints, region and row limit) and the
 capture time. Every answer is an HTTP 200 VOTable as the server sent it to
@@ -63,7 +64,15 @@ values), with the loader's columns plus independent columns for the tests:
 - ``j1250_noisy_10as``: 10 arcsec around (192.504, -5.548) deg, a 178.391
   mJy row of J125203.09-040638.5 (91.5 arcmin) in sky that
   J124448.99-044610.2 (90.6 arcmin; sigma20 384.7 uJy/beam, the survey's
-  noisiest pointing) covers but lists nothing in.
+  noisiest pointing) covers but lists nothing in. NVSS (VIII/65, IDIA
+  mirror, 2026-11-25 UTC) lists an 80.0 mJy source within 30 arcsec of it.
+- ``j1244_dup_2am`` (captured 2026-11-25 UTC): 2 arcmin around (191.61223,
+  -4.24171) deg, a source that J124448.99-044610.2 detects 40.0 arcmin from
+  its centre (159.126 mJy, ``SCode = M``) and J125203.09-040638.5 84.2
+  arcmin from its centre, 0.04 arcsec away (192.793 mJy), with four more
+  rows of J125203.09-040638.5 37-71 arcsec away (17.472, 20.430 and
+  16.390 mJy real, 17.622 mJy ``Real = false``) that J124448.99-044610.2
+  does not list.
 - ``j1117_claimed_10as``: 10 arcsec around (169.4435, -3.9414) deg, one
   source detected by J111457.57-051721.4 (91.1 arcmin, 12.895 mJy) and
   J111917.36-052707.9 (93.4 arcmin, 15.627 mJy) and, nearest its centre,
@@ -125,6 +134,7 @@ CONES_DEG: dict[str, tuple[float, float, float]] = {
     "j1639_straddle_10as": (251.09367, 12.49575, 10.0 / 3600.0),
     "j1250_noisy_10as": (192.504, -5.548, 10.0 / 3600.0),
     "j1117_claimed_10as": (169.4435, -3.9414, 10.0 / 3600.0),
+    "j1244_dup_2am": (191.61223, -4.24171, 2.0 / 60.0),
 }
 
 EMPTY_ANSWERS = (

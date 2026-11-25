@@ -1227,5 +1227,44 @@
   "captured_utc": "2026-11-21T01:51:03+00:00",
   "has_error_info": false,
   "n_tr": 0
+ },
+ "j1244_dup_2am_full": {
+  "kind": "cone",
+  "center": [
+   191.61223,
+   -4.24171
+  ],
+  "radius": 0.03333333333333333,
+  "columns": [
+   "RAJ2000",
+   "DEJ2000",
+   "FluxTot",
+   "SpIndex",
+   "RefFreq",
+   "Pointing",
+   "DistPtg",
+   "SCode",
+   "MajFWHM",
+   "Real",
+   "Name",
+   "SepNN",
+   "e_RAJ2000",
+   "e_DEJ2000",
+   "e_FluxTot",
+   "FluxP",
+   "Islrms",
+   "NGaus",
+   "e_SpIndex",
+   "sigma20"
+  ],
+  "filters": {
+   "FluxTot": ">=0.0"
+  },
+  "status": 200,
+  "bytes": 10215,
+  "url": "https://vizier.idia.ac.za/viz-bin/votable",
+  "captured_utc": "2026-11-25T16:57:39+00:00",
+  "has_error_info": false,
+  "n_tr": 6
  }
 }

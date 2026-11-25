@@ -22,7 +22,7 @@ from .mals_dr1_pointings import (
     MALS_DR1_SIGMA20_SPW2,
     MALS_DR1_SIGMA20_SPW9,
 )
-from .mals_dr2_pointings import MALS_DR2_POINTINGS
+from .mals_dr2_pointings import MALS_DR2_POINTINGS, MALS_DR2_SIGMA20
 
 # Conversion factor from a catalog's native flux unit to Jy.  Catalogs that
 # report flux in mJy multiply by 1e-3; ``Jy``/``Jy/beam`` use 1.0.
@@ -1661,6 +1661,8 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
             # 6000 x 6000 pixels of 2 arcsec (Wagenveld et al. 2024, Sect. 2);
             # every row lies within it in its own image's SIN plane.
             image_half_side_arcsec=6000.0,
+            image_noise=MALS_DR2_SIGMA20,
+            claim_noise_ratio=5.0,
             description=(
                 "The catalogue lists a source once per pointing that detected "
                 "it ('The catalogue structure matches the one defined for "
@@ -1672,12 +1674,16 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                 "of the pointing whose detection is nearest its pointing "
                 "centre (smallest DistPtg; ties: pointing name first). A row "
                 "is also dropped when another pointing's 3.3 x 3.3 deg image "
-                "covers it and that pointing's centre is nearer, unless that "
-                "pointing has a row in its group: far from its centre an "
+                "covers it, that pointing's centre is nearer, its sigma20 is "
+                "at most 5 times that of the row's own pointing, and it has no "
+                "row in the row's group: far from its centre an "
                 "image lists a bright source as several rows 20-75 arcsec "
                 "from where the nearer image lists it, which no match radius "
-                "links. Each Pointing name is its centre (it equals DistPtg "
-                "to 0.74 arcsec on every row)."
+                "links, while a much noisier image lists little of the sky it "
+                "covers (sigma20: 'the rms value at 20% of the cumulative rms "
+                "coverage', uJy/beam, Sect. 2.2 and Table B.1; one value per "
+                "pointing). Each Pointing name is its centre (it equals "
+                "DistPtg to 0.74 arcsec on every row)."
             ),
         ),
     ),
