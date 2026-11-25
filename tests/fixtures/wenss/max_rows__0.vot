@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<VOTABLE version="1.4" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns="http://www.ivoa.net/xml/VOTable/v1.3"
+  xsi:schemaLocation="http://www.ivoa.net/xml/VOTable/v1.3 http://www.ivoa.net/xml/VOTable/v1.3">
+ <DESCRIPTION>
+   VizieR Astronomical Server vizier.idia.ac.za
+    Date: 2026-11-25T18:52:49 [V7.6.1]
+   Explanations and Statistics of UCDs:			See LINK below
+   In case of problem, please report to:	cds-question@unistra.fr
+ </DESCRIPTION>
+<!-- VOTable description at http://www.ivoa.net/Documents/latest/VOT.html -->
+<INFO name="service_protocol" value="ASU">  IVOID of the protocol through which the data was retrieved</INFO>
+<INFO name="request_date" value="2026-11-25T18:52:51">  Query execution date</INFO>
+<INFO name="request" value="https://vizier.idia.ac.za/viz-bin/votable?-oc.form=d&amp;-source=VIII/62/wenss&amp;-out.max=25&amp;-out=RAJ2000,DEJ2000,Sint&amp;Sint=&amp;gt;=100.0&amp;">  Full request URL (POST)</INFO>
+<INFO name="contact" value="cds-question@unistra.fr">  Email or URL to contact publisher</INFO>
+<INFO name="server_software" value="VizieR/7.6.1">  Software version</INFO>
+<INFO name="publisher" value="CDS">  Data centre that produced the VOTable</INFO>
+<INFO name="header_format" value="mini"/>
+<INFO name="header_format" value="mini"/>
+
+<RESOURCE ID="yCat_8062" name="VIII/62" type="results">
+  <DESCRIPTION>The Westerbork Northern Sky Survey (Leiden, 1998)</DESCRIPTION>  <INFO name="ivoid" value="ivo://cds.vizier/viii/62">    IVOID of underlying data collection  </INFO>
+  <INFO name="data_ivoid" value="ivo://cds.vizier/viii/62">    IVOID of underlying data collection  </INFO>
+  <INFO name="creator" value="de Bruyn G.">    First author or institution  </INFO>
+  <INFO name="reference_url" value="https://cdsarc.cds.unistra.fr/viz-bin/cat/VIII/62">    Dataset landing page  </INFO>
+  <INFO name="publication_date" value="2017-08-01">    Date of first publication in the data centre  </INFO>
+  <INFO name="rights_uri" value="https://cds.unistra.fr/vizier-org/licences_vizier.html">    Licence URI  </INFO>
+
+  <COOSYS ID="J2000" system="eq_FK5" equinox="J2000"/>
+  <TABLE ID="VIII_62_wenss" name="VIII/62/wenss">
+    <DESCRIPTION>Combined table from original tables</DESCRIPTION>
+<!-- WENSS catalogue, concatenation of the {\bf main part} (28 to 76\deg) and the {\bf polar part} (above 72\deg) -->
+
+    <!-- Definitions of GROUPs and FIELDs -->
+    <FIELD name="RAJ2000" ucd="POS_EQ_RA_MAIN" ref="J2000" datatype="char" arraysize="11" xtype="hms">
+      <DESCRIPTION>Right Ascension J2000</DESCRIPTION>
+    </FIELD>
+    <FIELD name="DEJ2000" ucd="POS_EQ_DEC_MAIN" ref="J2000" datatype="char" arraysize="11" xtype="dms">
+      <DESCRIPTION>Declination J2000</DESCRIPTION>
+    </FIELD>
+    <FIELD name="Sint" ucd="PHOT_FLUX_RADIO_325M" datatype="int" width="7" unit="mJy">
+      <DESCRIPTION>Integrated flux density 330MHz in mJy</DESCRIPTION>
+    </FIELD>
+<DATA><TABLEDATA>
+<TR><TD>00 02 35.87</TD><TD>+74 52 38.1</TD><TD>109</TD></TR>
+<TR><TD>00 02 35.36</TD><TD>+63 42 05.9</TD><TD>131</TD></TR>
+<TR><TD>00 02 39.53</TD><TD>+66 48 55.7</TD><TD>102</TD></TR>
+<TR><TD>00 02 42.56</TD><TD>+39 46 36.0</TD><TD>275</TD></TR>
+<TR><TD>00 02 42.11</TD><TD>+39 48 08.7</TD><TD>136</TD></TR>
+<TR><TD>00 02 42.90</TD><TD>+39 44 58.8</TD><TD>139</TD></TR>
+<TR><TD>00 02 48.80</TD><TD>+61 25 06.5</TD><TD>243</TD></TR>
+<TR><TD>00 02 49.25</TD><TD>+61 25 16.6</TD><TD>191</TD></TR>
+<TR><TD>00 02 49.27</TD><TD>+30 32 40.5</TD><TD>368</TD></TR>
+<TR><TD>00 02 50.48</TD><TD>+51 32 15.2</TD><TD>195</TD></TR>
+<TR><TD>00 02 52.08</TD><TD>+30 43 42.4</TD><TD>901</TD></TR>
+<TR><TD>00 02 53.84</TD><TD>+75 15 55.2</TD><TD>642</TD></TR>
+<TR><TD>00 02 54.77</TD><TD>+54 37 05.7</TD><TD>223</TD></TR>
+<TR><TD>00 02 57.88</TD><TD>+70 17 45.6</TD><TD>707</TD></TR>
+<TR><TD>00 03 00.76</TD><TD>+70 30 17.0</TD><TD>202</TD></TR>
+<TR><TD>00 03 00.53</TD><TD>+55 14 16.4</TD><TD>377</TD></TR>
+<TR><TD>00 03 01.04</TD><TD>+57 48 44.6</TD><TD>257</TD></TR>
+<TR><TD>00 03 03.69</TD><TD>+42 31 30.5</TD><TD>107</TD></TR>
+<TR><TD>00 03 05.68</TD><TD>+46 17 30.1</TD><TD>194</TD></TR>
+<TR><TD>00 03 06.31</TD><TD>+50 36 48.2</TD><TD>154</TD></TR>
+<TR><TD>00 03 07.29</TD><TD>+53 21 20.8</TD><TD>149</TD></TR>
+<TR><TD>00 03 08.07</TD><TD>+58 31 41.5</TD><TD>1521</TD></TR>
+<TR><TD>00 03 08.25</TD><TD>+58 31 41.4</TD><TD>1476</TD></TR>
+<TR><TD>00 03 08.10</TD><TD>+52 32 14.7</TD><TD>121</TD></TR>
+<TR><TD>00 03 12.21</TD><TD>+65 17 16.5</TD><TD>216</TD></TR>
+</TABLEDATA></DATA>
+<INFO name="matches" value="25">matching records</INFO>
+
+<INFO name="Warning" value="truncated result (maxtup=25)"/><INFO name="QUERY_STATUS" value="OVERFLOW"> value="truncated result (maxtup=25)"</INFO>
+
+  </TABLE>
+</RESOURCE>
+</VOTABLE>

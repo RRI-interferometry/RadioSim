@@ -34,14 +34,20 @@ def parse_tap_point_catalog_results(
 
     Tries vectorized extraction first. On failure (unexpected null patterns or
     a column the masked-array path cannot handle), falls back to a row-by-row
-    parser that skips bad rows individually. Both paths apply
+    parser that skips bad rows individually. A column that does not hold
+    numbers raises ``TypeError`` rather than falling back. Both paths apply
     ``info.flux_unit_conversion_factor`` to convert catalog-native flux to Jy.
     """
     factor = info.flux_unit_conversion_factor
     try:
-        flux_raw = _extract_masked_column(result, info.flux_col) * factor
-        ra_raw = _extract_masked_column(result, info.ra_col)
-        dec_raw = _extract_masked_column(result, info.dec_col)
+        flux_raw = (
+            _extract_masked_column(result, info.flux_col, catalog_key=catalog_label)
+            * factor
+        )
+        ra_raw = _extract_masked_column(result, info.ra_col, catalog_key=catalog_label)
+        dec_raw = _extract_masked_column(
+            result, info.dec_col, catalog_key=catalog_label
+        )
         valid = (
             np.isfinite(flux_raw)
             & np.isfinite(ra_raw)

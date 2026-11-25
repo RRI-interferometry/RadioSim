@@ -159,6 +159,50 @@ Changed
 Fixed
 ^^^^^
 
+- Every ``wenss`` load that returned a row raised ``TypeError: Cannot convert
+  fill_value nan to dtype int32``, on every region shape and with
+  ``max_rows``. VizieR serves the WENSS integrated flux ``Sint``
+  (``VIII/62/wenss``, mJy) as ``int32``, astroquery parses every column to a
+  masked column whether or not an entry is masked, and the VizieR column
+  reader filled masked columns with NaN before converting them, which NumPy
+  cannot do for an integer array of any width, signed or unsigned. The reader
+  now converts a column's own values to float64 and sets masked and
+  non-finite entries to NaN: floats widen exactly, integers convert exactly
+  (each must convert back to itself, true of every integer of magnitude up
+  to 2**53; a larger one that float64 cannot hold raises), and decimal text
+  is parsed. A boolean, complex or object column, or text that is not a
+  number, now raises a ``TypeError`` naming the catalogue and column; before,
+  a masked boolean entry read as 1.0, the rest of such a column read silently
+  as numbers, and complex values lost their imaginary part. The RACS TAP
+  reader now raises on such a column instead of falling back to its
+  row-by-row parser, and a per-row frequency column (MALS ``Freq`` /
+  ``RefFreq``) is read the same way: an integer one is exact rather than
+  rejected for declaring no decimal precision, and a boolean one raises
+  instead of reading as 1 MHz.
+  Checked on the IDIA mirror (``vizier.idia.ac.za``) on 2026-11-25: the 1 deg
+  cone around (180, +50) deg loads 73 rows (12.675 Jy), the rows the audit's
+  frozen reference (CfA mirror, 2026-11-18) and the whole table (229,420 rows,
+  downloaded the same day) list there; a 10 arcsec cone, the 3 deg cone at
+  the default 0.1 Jy limit (221 rows), a 2 x 2 deg box, a two-cone union and
+  ``max_rows=25`` load as many rows as an independent reading of the same
+  answers selects. Every position is within 2.3 float64 ulps of the exact
+  value of its sexagesimal text, and every flux within 1 ulp of ``Sint /
+  1000`` (the loader multiplies by 0.001, which differs from the correctly
+  rounded quotient by 1 ulp in 12 to 15% of rows). WENSS has no null entry
+  in any column; a null ``Sint`` (tested by blanking one in a captured
+  answer) is not loaded. Empty selections (10 arcsec, 1 and 3 deg cones, a
+  box, ``max_rows`` alone and a two-cone union) still give an empty model
+  with one warning, unchanged. The registry's WENSS description said "325
+  MHz, ~229k sources, dec >= +30 deg"; it now says the table holds 229,420
+  sources north of +28.6 deg, and that the polar part (above +74.5 deg) is
+  at 352 MHz, which the loader still labels 325 MHz. Not changed here: the
+  catalogue lists each multicomponent source (``flg1 = M``) and also each of
+  its components (``C``), and both are loaded (in the 1 deg cone the 11
+  ``C`` rows carry 1.769 of the 12.675 Jy); and where the main and polar
+  parts overlap (+74.5 to +75.8 deg) a source can be listed by both (in a
+  1 deg cone around (0, +75.2) deg, 21 of the 41 polar rows have a main-part
+  row within 30 arcsec, median 6.0 arcsec).
+
 - The Niell (1996) hydrostatic mapping function (``jones.T`` with
   ``mapping_function: niell``, the default; ``niell_mapping_function``;
   ``TroposphereJones.mapping_factors`` and ``delay_s``) now subtracts the

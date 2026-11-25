@@ -1196,7 +1196,9 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         vizier_table="VIII/62/wenss",
         description=(
             "WENSS: Westerbork Northern Sky Survey (Rengelink et al. 1997). "
-            "325 MHz, ~229k sources, dec >= +30 deg."
+            "229,420 sources north of dec +28.6 deg: the main part at 325 MHz "
+            "and, above +74.5 deg, the polar part (Frame WNP...) at 352 MHz "
+            "(VizieR ReadMe), which this loader also labels 325 MHz."
         ),
         reference_url="https://ui.adsabs.harvard.edu/abs/1997A&AS..124..259R/abstract",
         ra_col="RAJ2000",

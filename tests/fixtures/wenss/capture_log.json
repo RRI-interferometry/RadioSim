@@ -1,0 +1,749 @@
+{
+ "cone_10as__0": {
+  "request": {
+   "method": "query_region",
+   "center": [
+    "178.5378333",
+    "50.1988889",
+    "icrs"
+   ],
+   "catalog": [
+    "VIII/62/wenss"
+   ],
+   "radius": [
+    "0.002777777777777778",
+    "deg"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "Sint"
+   ],
+   "filters": {
+    "Sint": ">=0.0"
+   },
+   "row_limit": -1
+  },
+  "status": 200,
+  "bytes": 3206,
+  "sha256": "9da42b6523742617efd438b69d1e7bd4fbc8f291dd422eeb32aeb79de545383c",
+  "url": "https://vizier.idia.ac.za/viz-bin/votable",
+  "request_date_utc": "2026-11-25T18:51:32",
+  "n_tr": 1
+ },
+ "cone_1deg__0": {
+  "request": {
+   "method": "query_region",
+   "center": [
+    "180.0",
+    "50.0",
+    "icrs"
+   ],
+   "catalog": [
+    "VIII/62/wenss"
+   ],
+   "radius": [
+    "1.0",
+    "deg"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "Sint"
+   ],
+   "filters": {
+    "Sint": ">=0.0"
+   },
+   "row_limit": -1
+  },
+  "status": 200,
+  "bytes": 7612,
+  "sha256": "a996ae18aedbf8f5bf62cb76d79f1d4aa679da6b5fdceb5fc4cae565e5be83b6",
+  "url": "https://vizier.idia.ac.za/viz-bin/votable",
+  "request_date_utc": "2026-11-25T18:51:42",
+  "n_tr": 73
+ },
+ "cone_1deg_100mjy__0": {
+  "request": {
+   "method": "query_region",
+   "center": [
+    "180.0",
+    "50.0",
+    "icrs"
+   ],
+   "catalog": [
+    "VIII/62/wenss"
+   ],
+   "radius": [
+    "1.0",
+    "deg"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "Sint"
+   ],
+   "filters": {
+    "Sint": ">=100.0"
+   },
+   "row_limit": -1
+  },
+  "status": 200,
+  "bytes": 5052,
+  "sha256": "91bbcbd70d0119617ab50c2065c79dcaaf4094c72323bead2c76306897ccda8f",
+  "url": "https://vizier.idia.ac.za/viz-bin/votable",
+  "request_date_utc": "2026-11-25T18:51:56",
+  "n_tr": 31
+ },
+ "cone_3deg__0": {
+  "request": {
+   "method": "query_region",
+   "center": [
+    "180.0",
+    "50.0",
+    "icrs"
+   ],
+   "catalog": [
+    "VIII/62/wenss"
+   ],
+   "radius": [
+    "3.0",
+    "deg"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "Sint"
+   ],
+   "filters": {
+    "Sint": ">=100.0"
+   },
+   "row_limit": -1
+  },
+  "status": 200,
+  "bytes": 16852,
+  "sha256": "9ac852538741d75f27b6a333fab9bf6bf94b5fbc05a8fa18fe1d2f216d39ebef",
+  "url": "https://vizier.idia.ac.za/viz-bin/votable",
+  "request_date_utc": "2026-11-25T18:52:10",
+  "n_tr": 221
+ },
+ "box_2deg__0": {
+  "request": {
+   "method": "query_region",
+   "center": [
+    "180.0",
+    "50.0",
+    "icrs"
+   ],
+   "catalog": [
+    "VIII/62/wenss"
+   ],
+   "height": [
+    "2.0",
+    "deg"
+   ],
+   "width": [
+    "2.0",
+    "deg"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "Sint"
+   ],
+   "filters": {
+    "Sint": ">=0.0"
+   },
+   "row_limit": -1
+  },
+  "status": 200,
+  "bytes": 8779,
+  "sha256": "9448f3123666d59fa1b23eb02b34146d9cacd117d0c03946231fe8c0eb804738",
+  "url": "https://vizier.idia.ac.za/viz-bin/votable",
+  "request_date_utc": "2026-11-25T18:52:22",
+  "n_tr": 92
+ },
+ "union__0": {
+  "request": {
+   "method": "query_region",
+   "center": [
+    "180.0",
+    "50.0",
+    "icrs"
+   ],
+   "catalog": [
+    "VIII/62/wenss"
+   ],
+   "radius": [
+    "0.5",
+    "deg"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "Sint"
+   ],
+   "filters": {
+    "Sint": ">=0.0"
+   },
+   "row_limit": -1
+  },
+  "status": 200,
+  "bytes": 3986,
+  "sha256": "c915c174e1c57f498a83a9ecac24063d3654f42ceed09387d56200640760f5fe",
+  "url": "https://vizier.idia.ac.za/viz-bin/votable",
+  "request_date_utc": "2026-11-25T18:52:30",
+  "n_tr": 14
+ },
+ "union__1": {
+  "request": {
+   "method": "query_region",
+   "center": [
+    "180.6",
+    "50.3",
+    "icrs"
+   ],
+   "catalog": [
+    "VIII/62/wenss"
+   ],
+   "radius": [
+    "0.5",
+    "deg"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "Sint"
+   ],
+   "filters": {
+    "Sint": ">=0.0"
+   },
+   "row_limit": -1
+  },
+  "status": 200,
+  "bytes": 4295,
+  "sha256": "acec2bb8fe2e08e725f7c9a9e88031cf54939eb573092ff899628a8b65c4b069",
+  "url": "https://vizier.idia.ac.za/viz-bin/votable",
+  "request_date_utc": "2026-11-25T18:52:38",
+  "n_tr": 19
+ },
+ "max_rows__0": {
+  "request": {
+   "method": "get_catalogs",
+   "catalog": "VIII/62/wenss",
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "Sint"
+   ],
+   "filters": {
+    "Sint": ">=100.0"
+   },
+   "row_limit": 25
+  },
+  "status": 200,
+  "bytes": 4778,
+  "sha256": "e9bceb09615ecbdcc12114dda62bb513b2f78345d10a3bbca4f96943eb8027fe",
+  "url": "https://vizier.idia.ac.za/viz-bin/votable",
+  "request_date_utc": "2026-11-25T18:52:51",
+  "n_tr": 25
+ },
+ "empty_blank_10as__0": {
+  "request": {
+   "method": "query_region",
+   "center": [
+    "180.0",
+    "50.0",
+    "icrs"
+   ],
+   "catalog": [
+    "VIII/62/wenss"
+   ],
+   "radius": [
+    "0.002777777777777778",
+    "deg"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "Sint"
+   ],
+   "filters": {
+    "Sint": ">=0.0"
+   },
+   "row_limit": -1
+  },
+  "status": 200,
+  "bytes": 1452,
+  "sha256": "ae7188a169f6e8bcf8f782637831b83d184746688a42ce4d8daca36a1717973b",
+  "url": "https://vizier.idia.ac.za/viz-bin/votable",
+  "request_date_utc": "2026-11-25T18:53:13",
+  "n_tr": 0
+ },
+ "empty_blank_10as__1": {
+  "request": {
+   "method": "query_region",
+   "center": [
+    "180.0",
+    "50.0",
+    "icrs"
+   ],
+   "catalog": [
+    "VIII/62/wenss"
+   ],
+   "radius": [
+    "0.002777777777777778",
+    "deg"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "Sint"
+   ],
+   "filters": {
+    "Sint": ">=0.0"
+   },
+   "row_limit": -1
+  },
+  "status": 200,
+  "bytes": 1452,
+  "sha256": "fac44c2247944417aae42021778fa8ca4db4c31629d88e7cc182cb2f6db01575",
+  "url": "https://vizier.idia.ac.za/viz-bin/votable",
+  "request_date_utc": "2026-11-25T18:53:25",
+  "n_tr": 0
+ },
+ "empty_cone_10as__0": {
+  "request": {
+   "method": "query_region",
+   "center": [
+    "178.5378333",
+    "50.1988889",
+    "icrs"
+   ],
+   "catalog": [
+    "VIII/62/wenss"
+   ],
+   "radius": [
+    "0.002777777777777778",
+    "deg"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "Sint"
+   ],
+   "filters": {
+    "Sint": ">=1000000000.0"
+   },
+   "row_limit": -1
+  },
+  "status": 200,
+  "bytes": 1461,
+  "sha256": "b439a99b3d85514aab04912f64f808d94a3c53f67953a6fbb175f89c29bdb7d5",
+  "url": "https://vizier.idia.ac.za/viz-bin/votable",
+  "request_date_utc": "2026-11-25T18:53:32",
+  "n_tr": 0
+ },
+ "empty_cone_10as__1": {
+  "request": {
+   "method": "query_region",
+   "center": [
+    "178.5378333",
+    "50.1988889",
+    "icrs"
+   ],
+   "catalog": [
+    "VIII/62/wenss"
+   ],
+   "radius": [
+    "0.002777777777777778",
+    "deg"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "Sint"
+   ],
+   "filters": {
+    "Sint": ">=1000000000.0"
+   },
+   "row_limit": -1
+  },
+  "status": 200,
+  "bytes": 1461,
+  "sha256": "8ee40a8d335790d6baf4adae7363b8cda3cf06e39d083095d2d5bab1110e4c17",
+  "url": "https://vizier.idia.ac.za/viz-bin/votable",
+  "request_date_utc": "2026-11-25T18:53:42",
+  "n_tr": 0
+ },
+ "empty_cone_1deg__0": {
+  "request": {
+   "method": "query_region",
+   "center": [
+    "180.0",
+    "50.0",
+    "icrs"
+   ],
+   "catalog": [
+    "VIII/62/wenss"
+   ],
+   "radius": [
+    "1.0",
+    "deg"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "Sint"
+   ],
+   "filters": {
+    "Sint": ">=1000000000.0"
+   },
+   "row_limit": -1
+  },
+  "status": 200,
+  "bytes": 1444,
+  "sha256": "34c50a42065d655db9ae1e6c1365fbf4df242f4da803366a6cf268a928823b65",
+  "url": "https://vizier.idia.ac.za/viz-bin/votable",
+  "request_date_utc": "2026-11-25T18:53:51",
+  "n_tr": 0
+ },
+ "empty_cone_1deg__1": {
+  "request": {
+   "method": "query_region",
+   "center": [
+    "180.0",
+    "50.0",
+    "icrs"
+   ],
+   "catalog": [
+    "VIII/62/wenss"
+   ],
+   "radius": [
+    "1.0",
+    "deg"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "Sint"
+   ],
+   "filters": {
+    "Sint": ">=1000000000.0"
+   },
+   "row_limit": -1
+  },
+  "status": 200,
+  "bytes": 1444,
+  "sha256": "513016b8d17dee4cfdf5daf55633b274b9117323c3097786872f344ea98db946",
+  "url": "https://vizier.idia.ac.za/viz-bin/votable",
+  "request_date_utc": "2026-11-25T18:54:02",
+  "n_tr": 0
+ },
+ "empty_cone_3deg__0": {
+  "request": {
+   "method": "query_region",
+   "center": [
+    "180.0",
+    "50.0",
+    "icrs"
+   ],
+   "catalog": [
+    "VIII/62/wenss"
+   ],
+   "radius": [
+    "3.0",
+    "deg"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "Sint"
+   ],
+   "filters": {
+    "Sint": ">=1000000000.0"
+   },
+   "row_limit": -1
+  },
+  "status": 200,
+  "bytes": 1444,
+  "sha256": "fc6cf2afb97760c51cb34de775d32f638e4ff0456515569e847a078d9c022039",
+  "url": "https://vizier.idia.ac.za/viz-bin/votable",
+  "request_date_utc": "2026-11-25T18:54:14",
+  "n_tr": 0
+ },
+ "empty_cone_3deg__1": {
+  "request": {
+   "method": "query_region",
+   "center": [
+    "180.0",
+    "50.0",
+    "icrs"
+   ],
+   "catalog": [
+    "VIII/62/wenss"
+   ],
+   "radius": [
+    "3.0",
+    "deg"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "Sint"
+   ],
+   "filters": {
+    "Sint": ">=1000000000.0"
+   },
+   "row_limit": -1
+  },
+  "status": 200,
+  "bytes": 1444,
+  "sha256": "53a50a75745762014621ca75bbaae4e02da428f116dc3ec3859210a1fb077c52",
+  "url": "https://vizier.idia.ac.za/viz-bin/votable",
+  "request_date_utc": "2026-11-25T18:54:26",
+  "n_tr": 0
+ },
+ "empty_box_2deg__0": {
+  "request": {
+   "method": "query_region",
+   "center": [
+    "180.0",
+    "50.0",
+    "icrs"
+   ],
+   "catalog": [
+    "VIII/62/wenss"
+   ],
+   "height": [
+    "2.0",
+    "deg"
+   ],
+   "width": [
+    "2.0",
+    "deg"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "Sint"
+   ],
+   "filters": {
+    "Sint": ">=1000000000.0"
+   },
+   "row_limit": -1
+  },
+  "status": 200,
+  "bytes": 1448,
+  "sha256": "401695c501f52a728f5a62f9c4b555bd4305c843c3fe40a0069c19dedaf5edb3",
+  "url": "https://vizier.idia.ac.za/viz-bin/votable",
+  "request_date_utc": "2026-11-25T18:54:40",
+  "n_tr": 0
+ },
+ "empty_box_2deg__1": {
+  "request": {
+   "method": "query_region",
+   "center": [
+    "180.0",
+    "50.0",
+    "icrs"
+   ],
+   "catalog": [
+    "VIII/62/wenss"
+   ],
+   "height": [
+    "2.0",
+    "deg"
+   ],
+   "width": [
+    "2.0",
+    "deg"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "Sint"
+   ],
+   "filters": {
+    "Sint": ">=1000000000.0"
+   },
+   "row_limit": -1
+  },
+  "status": 200,
+  "bytes": 1448,
+  "sha256": "fd0fd4b5f51329e2368dc81b93e7ca96502aad272fed279695962a08d54fcec2",
+  "url": "https://vizier.idia.ac.za/viz-bin/votable",
+  "request_date_utc": "2026-11-25T18:54:51",
+  "n_tr": 0
+ },
+ "empty_max_rows__0": {
+  "request": {
+   "method": "get_catalogs",
+   "catalog": "VIII/62/wenss",
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "Sint"
+   ],
+   "filters": {
+    "Sint": ">=1000000000.0"
+   },
+   "row_limit": 25
+  },
+  "status": 200,
+  "bytes": 1391,
+  "sha256": "fe89385e3ee770b6e580b6f173b452a3464425e09f6db515f890bb68e3c4bf96",
+  "url": "https://vizier.idia.ac.za/viz-bin/votable",
+  "request_date_utc": "2026-11-25T18:55:06",
+  "n_tr": 0
+ },
+ "empty_max_rows__1": {
+  "request": {
+   "method": "get_catalogs",
+   "catalog": "VIII/62/wenss",
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "Sint"
+   ],
+   "filters": {
+    "Sint": ">=1000000000.0"
+   },
+   "row_limit": 25
+  },
+  "status": 200,
+  "bytes": 1391,
+  "sha256": "fe89385e3ee770b6e580b6f173b452a3464425e09f6db515f890bb68e3c4bf96",
+  "url": "https://vizier.idia.ac.za/viz-bin/votable",
+  "request_date_utc": "2026-11-25T18:55:06",
+  "n_tr": 0
+ },
+ "empty_union__0": {
+  "request": {
+   "method": "query_region",
+   "center": [
+    "180.0",
+    "50.0",
+    "icrs"
+   ],
+   "catalog": [
+    "VIII/62/wenss"
+   ],
+   "radius": [
+    "0.5",
+    "deg"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "Sint"
+   ],
+   "filters": {
+    "Sint": ">=1000000000.0"
+   },
+   "row_limit": -1
+  },
+  "status": 200,
+  "bytes": 1444,
+  "sha256": "de69ec41abd8dad9b1ec57590a537638ce49367f3d48d029d48d1c8698544022",
+  "url": "https://vizier.idia.ac.za/viz-bin/votable",
+  "request_date_utc": "2026-11-25T18:55:18",
+  "n_tr": 0
+ },
+ "empty_union__1": {
+  "request": {
+   "method": "query_region",
+   "center": [
+    "180.0",
+    "50.0",
+    "icrs"
+   ],
+   "catalog": [
+    "VIII/62/wenss"
+   ],
+   "radius": [
+    "0.5",
+    "deg"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "Sint"
+   ],
+   "filters": {
+    "Sint": ">=1000000000.0"
+   },
+   "row_limit": -1
+  },
+  "status": 200,
+  "bytes": 1444,
+  "sha256": "f54b1137ad0cf774d5c53f08b4a62dd6ab3ba7bb281fe1ef41d55616a57c7226",
+  "url": "https://vizier.idia.ac.za/viz-bin/votable",
+  "request_date_utc": "2026-11-25T18:55:28",
+  "n_tr": 0
+ },
+ "empty_union__2": {
+  "request": {
+   "method": "query_region",
+   "center": [
+    "180.6",
+    "50.3",
+    "icrs"
+   ],
+   "catalog": [
+    "VIII/62/wenss"
+   ],
+   "radius": [
+    "0.5",
+    "deg"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "Sint"
+   ],
+   "filters": {
+    "Sint": ">=1000000000.0"
+   },
+   "row_limit": -1
+  },
+  "status": 200,
+  "bytes": 1444,
+  "sha256": "122615e62fb967815919d0536811058846c508cad01b7e5f1100858425ec233d",
+  "url": "https://vizier.idia.ac.za/viz-bin/votable",
+  "request_date_utc": "2026-11-25T18:55:42",
+  "n_tr": 0
+ },
+ "empty_union__3": {
+  "request": {
+   "method": "query_region",
+   "center": [
+    "180.6",
+    "50.3",
+    "icrs"
+   ],
+   "catalog": [
+    "VIII/62/wenss"
+   ],
+   "radius": [
+    "0.5",
+    "deg"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "Sint"
+   ],
+   "filters": {
+    "Sint": ">=1000000000.0"
+   },
+   "row_limit": -1
+  },
+  "status": 200,
+  "bytes": 1444,
+  "sha256": "86b275ea57569d7ce17d80f560bd7216f36b91ddd691d05a5361b979cef16d10",
+  "url": "https://vizier.idia.ac.za/viz-bin/votable",
+  "request_date_utc": "2026-11-25T18:55:53",
+  "n_tr": 0
+ }
+}

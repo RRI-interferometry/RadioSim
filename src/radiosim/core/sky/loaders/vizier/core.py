@@ -52,15 +52,41 @@ logger = logging.getLogger(__name__)
 # =========================================================================
 
 
-def _extract_masked_column(
-    catalog: Table,
-    col_name: str,
-    dtype: np.dtype | type = np.float64,
-) -> np.ndarray:
-    """Extract an astropy Table column as a plain ndarray, masked entries -> NaN.
+def _float64_exact(data: np.ndarray) -> npt.NDArray[np.bool_]:
+    """Which values of an integer array float64 holds exactly.
 
-    Uses ``np.ma.filled`` instead of ``np.array`` to avoid astropy's
-    default fill_value (often 1e+20) silently replacing masked entries.
+    Every integer of magnitude up to 2**53 is a float64; beyond that only some
+    are, so a 64-bit integer column can hold values the conversion would
+    round. A value is exact when it converts back to itself. ``info.max + 1``
+    is a power of two, so ``float(info.max) + 1.0`` is the first value past
+    the type even where ``float(info.max)`` itself rounds up to it.
+    """
+    values = data.astype(np.float64)
+    info = np.iinfo(data.dtype)
+    fits = (values >= float(info.min)) & (values < float(info.max) + 1.0)
+    exact = fits.copy()
+    exact[fits] = values[fits].astype(data.dtype) == data[fits]
+    return exact
+
+
+def _extract_masked_column(
+    catalog: _NamedColumns,
+    col_name: str,
+    *,
+    catalog_key: str,
+) -> np.ndarray:
+    """A numeric table column as a plain float64 ndarray, masked entries -> NaN.
+
+    VizieR serves numbers as floating point or integer columns (WENSS
+    ``Sint`` is ``int32``), each of which astroquery parses to a masked
+    column whether or not any entry is masked. Every unmasked value is
+    converted exactly: floats widen to float64, and an integer must convert
+    back to itself (true of every integer of magnitude up to 2**53; a larger
+    one float64 cannot hold raises). Text, which a catalog may use for
+    decimal numbers, is parsed as such. Masked and non-finite entries become
+    NaN. Any other column (a boolean flag, complex or object values) is not
+    a number and raises, as does text that is not one; the error names the
+    catalog and the column.
 
     Parameters
     ----------
@@ -68,23 +94,60 @@ def _extract_masked_column(
         Source table (from VizieR or TAP query).
     col_name : str
         Column name to extract.
-    dtype : numpy dtype
-        Output dtype (default float64).
+    catalog_key : str
+        Catalog named in the error when the column is not numeric.
 
     Returns
     -------
     np.ndarray
-        Plain (non-masked) array with NaN where values were masked or
+        Plain (non-masked) float64 array with NaN where values were masked or
         non-finite.
+
+    Raises
+    ------
+    TypeError
+        If the column does not hold numbers that float64 represents exactly.
     """
-    col = catalog[col_name]
-    arr = np.ma.filled(np.ma.array(col), fill_value=np.nan).astype(dtype)
+    column = catalog[col_name]
     # np.asarray strips astropy Column/Quantity wrappers (which carry units
     # like deg or mJy) down to a plain ndarray, preventing unit conflicts
     # when the caller multiplies by astropy units (e.g. * u.deg -> deg^2).
-    arr = np.asarray(arr)
-    arr[~np.isfinite(arr)] = np.nan
-    return arr
+    # For a masked column it is the data under the mask, which is never read
+    # for a masked entry: it need not be a valid value.
+    data = np.asarray(column)
+    masked = np.zeros(data.shape, dtype=np.bool_)
+    if isinstance(column, np.ma.MaskedArray):
+        masked = np.asarray(np.broadcast_to(column.mask, data.shape), dtype=np.bool_)
+    present = ~masked
+    kind = data.dtype.kind
+    if kind == "f":
+        values = data.astype(np.float64)
+    elif kind in "iu":
+        inexact = present & ~_float64_exact(data)
+        if np.any(inexact):
+            raise TypeError(
+                f"Catalog '{catalog_key}': column {col_name!r} is {data.dtype} "
+                f"and holds {int(np.count_nonzero(inexact))} integer(s) float64 "
+                f"cannot represent exactly (e.g. {data[inexact][0]})."
+            )
+        values = data.astype(np.float64)
+    elif kind in "US":
+        values = np.full(data.shape, np.nan, dtype=np.float64)
+        try:
+            values[present] = data[present].astype(np.float64)
+        except ValueError as exc:
+            raise TypeError(
+                f"Catalog '{catalog_key}': column {col_name!r} holds text that "
+                f"is not a number ({exc}). The VizieR schema may have changed."
+            ) from exc
+    else:
+        raise TypeError(
+            f"Catalog '{catalog_key}': column {col_name!r} is {data.dtype}, not "
+            "a number. The VizieR schema may have changed."
+        )
+    values[masked] = np.nan
+    values[~np.isfinite(values)] = np.nan
+    return values
 
 
 def _table_name(table: object) -> str:
@@ -661,7 +724,9 @@ def _catalog_frequencies_hz(
     1381.010009765625), so a column that declares a decimal ``precision`` is
     rounded to it, giving the double nearest the printed value. A
     single-precision column that declares no decimal precision cannot be
-    recovered and raises, as does a column without a frequency unit.
+    recovered and raises, as does a column without a frequency unit. An
+    integer column is exact as it stands; a column that does not hold numbers
+    raises (:func:`_extract_masked_column`).
     """
     column: object = catalog[col_name]
     unit = str(getattr(column, "unit", None))
@@ -674,15 +739,13 @@ def _catalog_frequencies_hz(
     # VizieR's VOTable ``precision`` attribute, kept in the column ``meta``.
     get_meta: object = getattr(getattr(column, "meta", None), "get", None)
     declared: object = get_meta("precision") if callable(get_meta) else None
+    # A masked value has no frequency: NaN, which the caller rejects. A column
+    # that is not numeric raises; an integer column is exact as it stands.
+    values = _extract_masked_column(catalog, col_name, catalog_key=catalog_key)
     data = np.asarray(column)
-    values = data.astype(np.float64)
-    # A masked value has no frequency: NaN, which the caller rejects.
-    if isinstance(column, np.ma.MaskedArray):
-        masked = np.asarray(column.mask, dtype=np.bool_)
-        values[np.broadcast_to(masked, values.shape)] = np.nan
     if isinstance(declared, str) and declared.isdigit():
         values = np.round(values, int(declared))
-    elif data.dtype.itemsize < 8:
+    elif data.dtype.kind == "f" and data.dtype.itemsize < 8:
         raise RuntimeError(
             f"Catalog '{catalog_key}': frequency column {col_name!r} is "
             f"{data.dtype} with no decimal precision declared, so its printed "
@@ -723,7 +786,7 @@ def _extract_vizier_sources(
                 is_sexagesimal = True
                 logger.debug(f"{catalog_key}: auto-detected sexagesimal coordinates")
 
-    flux_raw = _extract_masked_column(catalog, info.flux_col)
+    flux_raw = _extract_masked_column(catalog, info.flux_col, catalog_key=catalog_key)
     flux_jy_raw = flux_raw * info.flux_unit_conversion_factor
     flux_valid = np.isfinite(flux_jy_raw) & (flux_jy_raw >= flux_limit)
     if row_rules:
@@ -743,8 +806,8 @@ def _extract_vizier_sources(
         dec_strs = [str(value) for value in catalog[info.dec_col][flux_valid]]
         sc = SkyCoord(ra_strs, dec_strs, unit=(u.hourangle, u.deg), frame=coord_frame)
     else:
-        ra_raw = _extract_masked_column(catalog, info.ra_col)
-        dec_raw = _extract_masked_column(catalog, info.dec_col)
+        ra_raw = _extract_masked_column(catalog, info.ra_col, catalog_key=catalog_key)
+        dec_raw = _extract_masked_column(catalog, info.dec_col, catalog_key=catalog_key)
         coord_ok = flux_valid & np.isfinite(ra_raw) & np.isfinite(dec_raw)
         sc = SkyCoord(
             ra=ra_raw[coord_ok] * u.deg,
@@ -779,7 +842,9 @@ def _extract_vizier_sources(
         source_id = source_name.copy()
 
     if info.spindex_col and info.spindex_col in catalog.colnames:
-        spindex_raw = _extract_masked_column(catalog, info.spindex_col)
+        spindex_raw = _extract_masked_column(
+            catalog, info.spindex_col, catalog_key=catalog_key
+        )
         spindex_valid = spindex_raw[valid_indices]
         finite_mask = np.isfinite(spindex_valid)
         alpha_arr[finite_mask] = spindex_valid[finite_mask]
@@ -793,9 +858,15 @@ def _extract_vizier_sources(
         and info.pa_col
         and info.major_col in catalog.colnames
     ):
-        raw_maj = _extract_masked_column(catalog, info.major_col)[valid_indices]
-        raw_min = _extract_masked_column(catalog, info.minor_col)[valid_indices]
-        raw_pa = _extract_masked_column(catalog, info.pa_col)[valid_indices]
+        raw_maj = _extract_masked_column(
+            catalog, info.major_col, catalog_key=catalog_key
+        )[valid_indices]
+        raw_min = _extract_masked_column(
+            catalog, info.minor_col, catalog_key=catalog_key
+        )[valid_indices]
+        raw_pa = _extract_masked_column(catalog, info.pa_col, catalog_key=catalog_key)[
+            valid_indices
+        ]
         gauss_major = np.where(np.isfinite(raw_maj), raw_maj, 0.0)
         gauss_minor = np.where(np.isfinite(raw_min), raw_min, 0.0)
         gauss_pa = np.where(np.isfinite(raw_pa), raw_pa, 0.0)
@@ -818,9 +889,9 @@ def _extract_vizier_sources(
     match_radius = None
     if repeats is not None:
         image = _extract_text_column(catalog, repeats.image_col)[valid_indices]
-        preference = _extract_masked_column(catalog, repeats.preferred_min_col)[
-            valid_indices
-        ]
+        preference = _extract_masked_column(
+            catalog, repeats.preferred_min_col, catalog_key=catalog_key
+        )[valid_indices]
         if np.any(image == "") or not np.all(np.isfinite(preference)):
             raise RuntimeError(
                 f"Catalog '{catalog_key}': a loaded row has no "
@@ -837,7 +908,9 @@ def _extract_vizier_sources(
                 _extract_text_column(catalog, repeats.extended_col)[valid_indices],
                 repeats.extended_values,
             )
-            size = _extract_masked_column(catalog, repeats.size_col)[valid_indices]
+            size = _extract_masked_column(
+                catalog, repeats.size_col, catalog_key=catalog_key
+            )[valid_indices]
             if np.any(extended & ~np.isfinite(size)):
                 raise RuntimeError(
                     f"Catalog '{catalog_key}': an extended row has no "
