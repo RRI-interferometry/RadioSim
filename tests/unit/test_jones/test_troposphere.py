@@ -35,9 +35,12 @@ that table on the terms themselves.
 Oracles
 -------
 The Saastamoinen delay is checked against its published sea-level value; the
-Niell mapping functions against the values his Figure 2 shows at 5 degrees, the
-``1/sin(el)`` limit at high elevation, and the exact ``1`` at zenith; the day of
-year against astropy over nineteen years of dates.
+Niell mapping functions against an extended-precision grid computed from the
+published equations and coefficient tables and cross-checked against RTKLIB's
+``nmf()`` (``tests/fixtures/niell_reference.py``), held to the float64 floor,
+and against the physics the seasonal term encodes (largest in the local
+winter), the ``1/sin(el)`` limit at high elevation, and the exact ``1`` at
+zenith; the day of year against astropy over nineteen years of dates.
 """
 
 from __future__ import annotations
@@ -61,6 +64,7 @@ from radiosim.core.jones.troposphere import (
 )
 from radiosim.core.jones_errors import InvalidJonesConfigError
 from radiosim.core.sky.containers.constants import C_LIGHT
+from tests.fixtures import niell_reference
 
 _BACKEND = get_backend("numpy")
 
@@ -861,81 +865,209 @@ def test_the_opacity_scales_the_visibility_by_exp_minus_tau(tmp_path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Independent published-coefficient check, evaluated here
+# Against reference values that do not come from this module
 # ---------------------------------------------------------------------------
+#
+# ``tests/fixtures/niell_reference.py`` holds the Niell functions evaluated in
+# 40-digit arithmetic from the published equations and a hand transcription of
+# the coefficient tables, and cross-checked against RTKLIB's ``nmf()``; its
+# docstring states the provenance in full.  Nothing in it imports RadioSim.
+
+_EPSILON = float(np.finfo(np.float64).eps)
 
 
-def test_the_niell_functions_match_the_published_coefficients_at_five_elevations() -> (
-    None
-):
-    """The ``m(el)`` check: at five elevations, from Table 3 and 4.
+def _float64_floor(reference: float, *, height_m: float, elevation_rad: float) -> float:
+    """The tolerance a float64 implementation can be held to at one point.
 
-    The reference is built in this test body from Niell (1996) Tables 3 and 4,
-    transcribed here a second time, and from his eq. (4) and eq. (6)-(7) written
-    out: the seasonal sinusoid, the linear interpolation in latitude, the
-    three-term continued fraction, and the height correction.  Nothing of the
-    production module's arithmetic is reused, which is what makes this evidence
-    rather than a restatement.
+    The height correction is the difference of two numbers near ``1/sin E``, so
+    its rounding scales with ``H_km / sin E`` rather than with the result.
+    RTKLIB's ``nmf()`` and this module both land within ``1.34 eps (m + H_km /
+    sin E)`` of the exact values on the fixture's grid; four is the margin.
     """
-    latitudes = (15.0, 30.0, 45.0, 60.0, 75.0)
-    hydrostatic_average = (
-        (1.2769934e-3, 1.2683230e-3, 1.2465397e-3, 1.2196049e-3, 1.2045996e-3),
-        (2.9153695e-3, 2.9152299e-3, 2.9288445e-3, 2.9022565e-3, 2.9024912e-3),
-        (62.610505e-3, 62.837393e-3, 63.721774e-3, 63.824265e-3, 64.258455e-3),
-    )
-    hydrostatic_amplitude = (
-        (0.0, 1.2709626e-5, 2.6523662e-5, 3.4000452e-5, 4.1202191e-5),
-        (0.0, 2.1414979e-5, 3.0160779e-5, 7.2562722e-5, 11.723375e-5),
-        (0.0, 9.0128400e-5, 4.3497037e-5, 84.795348e-5, 170.37206e-5),
-    )
-    wet = (
-        (5.8021897e-4, 5.6794847e-4, 5.8118019e-4, 5.9727542e-4, 6.1641693e-4),
-        (1.4275268e-3, 1.5138625e-3, 1.4572752e-3, 1.5007428e-3, 1.7599082e-3),
-        (4.3472961e-2, 4.6729510e-2, 4.3908931e-2, 4.4626982e-2, 5.4736038e-2),
-    )
-    height_correction = (2.53e-5, 5.49e-3, 1.14e-3)
+    return 4.0 * _EPSILON * (reference + height_m / 1000.0 / math.sin(elevation_rad))
 
-    def fraction(sine, a, b, c):
-        return (1.0 + a / (1.0 + b / (1.0 + c))) / (sine + a / (sine + b / (sine + c)))
 
-    def interpolate(table, latitude_deg):
-        return float(np.interp(abs(latitude_deg), latitudes, table))
+def test_the_niell_functions_match_the_extended_precision_grid() -> None:
+    """Every latitude, season, height and elevation of the reference grid.
 
-    def reference(elevation_deg, latitude_deg, day, height_m, component):
-        sine = math.sin(math.radians(elevation_deg))
-        if component == "wet":
-            return fraction(sine, *(interpolate(row, latitude_deg) for row in wet))
-        phase = 28.0 + (365.25 / 2.0 if latitude_deg < 0.0 else 0.0)
-        seasonal = math.cos(2.0 * math.pi * (day - phase) / 365.25)
-        coefficients = [
-            interpolate(average, latitude_deg)
-            + seasonal * interpolate(amplitude, latitude_deg)
-            for average, amplitude in zip(
-                hydrostatic_average, hydrostatic_amplitude, strict=True
+    Latitudes from pole to pole through every tabular node and the equator,
+    four quarter-years from day 28 plus both ends of the year, heights from sea
+    level to 5 km, elevations from zenith down to 3 degrees -- held to the
+    float64 floor, not to a percentage.
+    """
+    elevations = [math.radians(e) for e in niell_reference.ELEVATIONS_DEG]
+    for (latitude, day, height), expected in niell_reference.HYDROSTATIC.items():
+        computed = niell_mapping_function(
+            np.array(elevations),
+            component="hydrostatic",
+            latitude_deg=latitude,
+            height_m=height,
+            day_of_year=day,
+        )
+        for value, reference, elevation in zip(
+            computed, expected, elevations, strict=True
+        ):
+            assert abs(float(value) - reference) <= _float64_floor(
+                reference, height_m=height, elevation_rad=elevation
+            ), (latitude, day, height, math.degrees(elevation), float(value), reference)
+
+    for latitude, expected in niell_reference.WET.items():
+        computed = niell_mapping_function(
+            np.array(elevations), component="wet", latitude_deg=latitude
+        )
+        for value, reference, elevation in zip(
+            computed, expected, elevations, strict=True
+        ):
+            assert abs(float(value) - reference) <= _float64_floor(
+                reference, height_m=0.0, elevation_rad=elevation
+            ), (latitude, math.degrees(elevation), float(value), reference)
+
+
+def test_the_seasonal_term_subtracts_the_amplitude() -> None:
+    """Niell's ``a = a_avg - a_amp cos(2 pi (t - 28) / 365.25)``, by its value.
+
+    At 45 degrees north on day 28, sea level, both RTKLIB's ``nmf()`` (compiled
+    from ``rtkcmn.c`` unchanged apart from the day of year) and the 40-digit
+    reference give the hydrostatic mapping function as 10.151761744987823 at 5
+    degrees and 14.699039278358514 at 3 degrees.  With the amplitude *added*
+    instead -- RadioSim's behaviour before this was fixed -- the same points
+    give 10.105662594405201 and 14.57568013539801, short by 0.0461 and 0.1234:
+    106 mm and 285 mm of path on a 2.307 m zenith hydrostatic delay.
+    """
+    for elevation_deg, published, added in (
+        (5.0, 10.151761744987823, 10.105662594405201),
+        (3.0, 14.699039278358514, 14.57568013539801),
+    ):
+        elevation = math.radians(elevation_deg)
+        value = float(
+            niell_mapping_function(
+                elevation,
+                component="hydrostatic",
+                latitude_deg=45.0,
+                height_m=0.0,
+                day_of_year=28.0,
             )
-        ]
-        value = fraction(sine, *coefficients)
-        return value + (1.0 / sine - fraction(sine, *height_correction)) * (
-            height_m / 1000.0
+        )
+        assert abs(value - published) <= _float64_floor(
+            published, height_m=0.0, elevation_rad=elevation
+        )
+        assert abs(value - added) > 0.04
+
+
+@pytest.mark.parametrize("latitude_deg", [30.0, 37.5, 45.0, 60.0, 75.0, 89.0])
+def test_the_hydrostatic_mapping_is_largest_in_winter(latitude_deg: float) -> None:
+    """A colder, shallower atmosphere has a larger low-elevation mapping function.
+
+    The ratio of slant to zenith path through a spherical shell grows as the
+    shell thins relative to the Earth's radius, so the hydrostatic function
+    peaks when the scale height is smallest: northern mid-winter, day 28 in
+    Niell's fit, and half a year later in the south.  Asserted at the two
+    solstice-like extremes for both hemispheres, at every elevation below
+    zenith.
+    """
+    elevations = np.radians(np.array([3.0, 5.0, 10.0, 30.0, 60.0]))
+    winter_day, summer_day = 28.0, 28.0 + 0.5 * 365.25
+
+    def mapping(latitude: float, day: float) -> np.ndarray:
+        return niell_mapping_function(
+            elevations,
+            component="hydrostatic",
+            latitude_deg=latitude,
+            height_m=0.0,
+            day_of_year=day,
         )
 
-    for latitude_deg, day, height_m in (
-        (45.0, 28.0, 0.0),
-        (-30.72152, 200.0, 1073.0),
-        (12.0, 90.0, 2400.0),
-    ):
-        for elevation_deg in (5.0, 10.0, 20.0, 45.0, 90.0):
-            for component in ("hydrostatic", "wet"):
-                computed = float(
-                    niell_mapping_function(
-                        math.radians(elevation_deg),
-                        component=component,
-                        latitude_deg=latitude_deg,
-                        height_m=height_m,
-                        day_of_year=day,
-                    )
-                )
-                assert computed == pytest.approx(
-                    reference(elevation_deg, latitude_deg, day, height_m, component),
-                    rel=1e-13,
-                ), (latitude_deg, elevation_deg, component)
+    assert np.all(mapping(latitude_deg, winter_day) > mapping(latitude_deg, summer_day))
+    assert np.all(
+        mapping(-latitude_deg, summer_day) > mapping(-latitude_deg, winter_day)
+    )
+
+
+def test_the_tropics_have_no_season_and_the_equator_no_step() -> None:
+    """At ``|phi| <= 15`` the amplitude is zero, so the hemispheres meet smoothly.
+
+    The southern half-year phase shift switches on discontinuously at the
+    equator, which is harmless only because no seasonal amplitude survives
+    there: the two sides must agree to the last bit for every day of the year.
+    """
+    elevations = np.radians(np.array([3.0, 10.0, 45.0]))
+    for day in np.linspace(1.0, 366.75, 23):
+        values = [
+            niell_mapping_function(
+                elevations,
+                component="hydrostatic",
+                latitude_deg=latitude,
+                height_m=0.0,
+                day_of_year=float(day),
+            )
+            for latitude in (-14.0, -1e-9, 0.0, 1e-9, 14.0)
+        ]
+        for value in values[1:]:
+            np.testing.assert_array_equal(value, values[0])
+
+
+def test_the_year_boundary_steps_only_by_the_published_phase_mismatch() -> None:
+    """Niell's sinusoid has a 365.25-day period on a calendar day of year.
+
+    The day of year counts from January 0.0 and restarts at 1 on 1 January, so
+    across a year boundary the phase jumps by the difference between the
+    calendar year and 365.25 days: 0.75 day after a leap year and 0.25 day after
+    a common one.  The mapping function may step by no more than its steepest
+    seasonal slope times that mismatch -- and does step, because the definition
+    really is discontinuous there.
+    """
+    elevation = math.radians(5.0)
+    winter = niell_reference.HYDROSTATIC[(60.0, 28.0, 0.0)][3]
+    summer = niell_reference.HYDROSTATIC[(60.0, 210.625, 0.0)][3]
+    steepest_slope_per_day = 0.5 * (winter - summer) * 2.0 * math.pi / 365.25
+
+    def mapping(day: float) -> float:
+        return float(
+            niell_mapping_function(
+                elevation,
+                component="hydrostatic",
+                latitude_deg=60.0,
+                height_m=0.0,
+                day_of_year=day,
+            )
+        )
+
+    # MJD 60675 is 31 December 2024 (leap year); 61040 is 31 December 2025.
+    for last_day_mjd, calendar_days in ((60_675.0, 366), (61_040.0, 365)):
+        before = day_of_year_from_mjd(last_day_mjd + 1.0 - 1e-9)
+        after = day_of_year_from_mjd(last_day_mjd + 1.0)
+        assert after == 1.0
+        assert before == pytest.approx(calendar_days + 1.0, abs=1e-6)
+
+        mismatch_days = abs(calendar_days - 365.25)
+        step = abs(mapping(after) - mapping(before))
+        assert 0.0 < step <= 1.01 * steepest_slope_per_day * mismatch_days
+
+
+def test_the_absolute_delay_uses_the_reference_mapping_functions() -> None:
+    """``TroposphereJones.delay_s`` -- the absolute delay the audit found wrong.
+
+    At 45 degrees south and 1073 m on 28 January 2025 (MJD 60703.0, day 28, the
+    southern summer), the delay must be ``(ZHD m_h + ZWD m_w) / c`` with both
+    mapping factors taken from the extended-precision reference.
+    """
+    elevations_deg = np.array([30.0, 10.0, 5.0, 4.0, 3.0])
+    reference_h = niell_reference.HYDROSTATIC[(-45.0, 28.0, 1073.0)][1:]
+    reference_w = niell_reference.WET[-45.0][1:]
+    term = TroposphereJones(
+        zenith_hydrostatic_delay_m=np.full(2, 2.31),
+        zenith_wet_delay_m=np.full(2, 0.12),
+        mapping_function="niell",
+        latitude_deg=-45.0,
+        heights_m=np.full(2, 1073.0),
+        zenith_opacity=None,
+        minimum_elevation_deg=0.0,
+    )
+    assert day_of_year_from_mjd(60_703.0) == 28.0
+
+    delay = term.delay_s(1, _directions(elevations_deg), 60_703.0)
+
+    expected = (
+        2.31 * np.array(reference_h) + 0.12 * np.array(reference_w)
+    ) / 299_792_458.0
+    np.testing.assert_allclose(delay, expected, rtol=4e-15, atol=0.0)

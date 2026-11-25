@@ -159,6 +159,39 @@ Changed
 Fixed
 ^^^^^
 
+- The Niell (1996) hydrostatic mapping function (``jones.T`` with
+  ``mapping_function: niell``, the default; ``niell_mapping_function``;
+  ``TroposphereJones.mapping_factors`` and ``delay_s``) now subtracts the
+  seasonal amplitude, ``xi_avg - xi_amp cos(2 pi (doy - 28) / 365.25)``, as
+  Niell's equation does, so it peaks in the local winter. It used to add it,
+  which put each latitude's summer coefficients in its winter and vice versa.
+  At 45 deg N on day 28 at sea level the hydrostatic function was 10.10566 at
+  5 deg elevation and 14.57568 at 3 deg; it is now 10.15176 and 14.69904 (low
+  by 0.0461 and 0.1234). On the 2.3070 m Saastamoinen zenith delay of
+  1013.25 hPa at sea level that is 106.3 mm (0.355 ns) and 284.6 mm (0.949 ns)
+  of slant path, 0.334 and 0.895 rad of phase per antenna at 150 MHz. The
+  largest error, at ``|latitude| >= 75`` deg on day 28 or half a year later,
+  was 0.0124 at 10 deg, 0.0669 at 5 deg and 0.1741 at 3 deg. Between 15 deg
+  S and 15 deg N, where the amplitude is zero, and for the wet function,
+  nothing changes. On a grid from pole to pole, across the year, from sea
+  level to 5 km and from zenith to 3 deg, the function now agrees with a
+  40-digit evaluation of the published equations and tables, and with
+  RTKLIB's ``nmf()``, to within 1.7e-15 relative (it was off by up to 1.2%).
+
+  The error is the same for every antenna of a run, so it cancels in
+  visibilities whenever the antennas' zenith hydrostatic delays are equal (an
+  ``explicit`` delay, or ``saastamoinen`` on a flat array): those cubes differ
+  from before only by rounding, up to 9.5e-16 of the largest amplitude. With
+  ``saastamoinen`` and antennas at different heights, a baseline's phase
+  changes by ``2 pi nu (ZHD_p - ZHD_q) dm / c``. Measured with two antennas
+  900 m apart in height at 30.72 deg S and 1073 m (0.583 mm apart in zenith
+  delay), on 1 January 2025, for one source at 10.07 deg elevation: the
+  cross-correlation phase changed by -4.412e-6 rad at 101 MHz, equal to that
+  prediction to 1.4e-9 relative, with amplitudes and autocorrelations
+  unchanged. Saastamoinen gives 0.646 mm of zenith delay per km of height,
+  so the change reaches about 3.5e-4 rad per km of height difference at 150
+  MHz and 3.3e-3 rad at 1.4 GHz, at 3 deg elevation near the poles.
+
 - MALS DR2 (``load_mals()``, the default release; ``kind: mals``,
   ``kind: mals`` with ``release: dr2``, or ``kind: mals_dr2``) now loads only
   the rows the catalogue does not flag as false detections, loads each source

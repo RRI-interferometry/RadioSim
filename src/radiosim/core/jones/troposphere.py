@@ -49,7 +49,10 @@ Mapping functions
 ``simple`` is the flat-atmosphere ``1 / sin(el)``.  ``niell`` is the Niell (1996)
 three-term continued fraction with its published coefficients, latitude- and
 season-dependent for the hydrostatic component and latitude-dependent for the
-wet one, including the published height correction.  Both diverge at the
+wet one, including the published height correction.  Each hydrostatic
+coefficient is ``xi_avg - xi_amp cos(2 pi (doy - 28) / 365.25)`` with the
+amplitude subtracted, so the mapping function peaks in the local winter (day
+28 in the north, half a year later in the south).  Both diverge at the
 horizon, which is why a direction below ``minimum_elevation_deg`` is **rejected**
 rather than allowed to produce an unbounded delay (R13).
 
@@ -276,10 +279,17 @@ def _seasonal_coefficient(
 ) -> float:
     """Return one hydrostatic coefficient at a latitude and a day of year.
 
-    ``xi(phi, t) = xi_avg(phi) + xi_amp(phi) cos(2 pi (t - 28) / 365.25)``, with
+    ``xi(phi, t) = xi_avg(phi) - xi_amp(phi) cos(2 pi (t - 28) / 365.25)``, with
     half a year added to the phase in the southern hemisphere -- Niell's own
     treatment of the inverted seasons, adopted because no southern radiosonde
     data entered the fit.
+
+    The amplitude is **subtracted**.  The tabulated amplitudes are positive, and
+    a larger coefficient gives a *smaller* mapping function, so the minus sign
+    puts the coefficients at their minimum and the mapping function at its
+    maximum on day 28: the winter extremum, when the cold, compressed
+    atmosphere has its smallest scale height.  A plus sign here would swap the
+    northern winter and summer.
     """
     phase_day = NIELL_PHASE_DAY_OF_YEAR
     if latitude_deg < 0.0:
@@ -289,7 +299,7 @@ def _seasonal_coefficient(
     )
     return _interpolate_in_latitude(
         average, latitude_deg
-    ) + seasonal * _interpolate_in_latitude(amplitude, latitude_deg)
+    ) - seasonal * _interpolate_in_latitude(amplitude, latitude_deg)
 
 
 def niell_mapping_function(

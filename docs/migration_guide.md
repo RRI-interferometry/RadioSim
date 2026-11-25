@@ -2138,3 +2138,31 @@ What changes:
 
 Unchanged: every draw with a cone, a box or no region is bit-identical, as
 is `UnionRegion.contains`, `healpix_mask` and `healpix_cover`.
+
+## The Niell hydrostatic mapping function peaks in winter
+
+`jones.T` with `mapping_function: niell` (the default) computed each
+hydrostatic coefficient as `xi_avg + xi_amp cos(2 pi (doy - 28) / 365.25)`.
+Niell's equation subtracts the amplitude, and so does every independent
+implementation (RTKLIB `nmf()`, Orekit `NiellMappingFunctionModel`); the
+coefficients are now `xi_avg - xi_amp cos(...)`. The old sign was a half-year
+shift: each latitude got its summer mapping function in winter.
+
+What changes:
+
+- **`niell_mapping_function(component="hydrostatic")`,
+  `TroposphereJones.mapping_factors` and `TroposphereJones.delay_s`** change at
+  every latitude poleward of 15 deg, by up to 0.0124 at 10 deg elevation,
+  0.0669 at 5 deg and 0.1741 at 3 deg (largest at `|latitude| >= 75` deg). At
+  45 deg N on day 28 the slant hydrostatic delay at 5 deg grows by 106 mm on a
+  2.307 m zenith delay. The wet function and every site within 15 deg of the
+  equator are unchanged.
+- **Visibilities change only where the antennas' zenith hydrostatic delays
+  differ**, that is `zenith_delay.kind: saastamoinen` with antennas at
+  different heights. A baseline's phase moves by
+  `2 pi nu (ZHD_p - ZHD_q) dm / c`: about 0.65 mm of zenith-delay difference
+  per km of height difference times the change in the mapping function, at
+  most 3.5e-4 rad per km at 150 MHz and 3.3e-3 rad per km at 1.4 GHz at 3 deg
+  elevation. Re-run such simulations if that matters to you. With an
+  `explicit` zenith delay, or on a flat array, results are unchanged up to
+  rounding.

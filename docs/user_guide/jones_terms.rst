@@ -900,10 +900,25 @@ Niell (1996) three-term continued fraction
 
 with his published coefficients: latitude- and season-dependent for the
 hydrostatic component (plus his height correction), latitude-dependent only for
-the wet one, because water vapour is not in hydrostatic equilibrium. Both are
-exactly ``1`` at zenith, which is what makes a *zenith* delay meaningful. At 5°
-elevation the hydrostatic function is about 10.1 against the flat-atmosphere
-11.47.
+the wet one, because water vapour is not in hydrostatic equilibrium. Each
+hydrostatic coefficient :math:`\xi \in \{a, b, c\}` is
+
+.. math::
+
+   \xi(\phi, t) = \xi_\mathrm{avg}(|\phi|)
+       - \xi_\mathrm{amp}(|\phi|) \cos\!\left(2\pi\,\frac{t - 28}{365.25}\right),
+
+linear in :math:`|\phi|` between the tabular latitudes 15°–75° and constant
+outside them, with :math:`t` the day of year (1.0 at 1 January 00:00 UTC) and
+half a year added to the phase south of the equator. The amplitudes are
+positive and a larger coefficient means a smaller mapping function, so the
+hydrostatic function peaks in the local winter, when the atmosphere is coldest
+and shallowest. The height correction adds
+:math:`\bigl(1/\sin \mathrm{el} - m(\mathrm{el}; a_\mathrm{ht}, b_\mathrm{ht},
+c_\mathrm{ht})\bigr)\, h_\mathrm{km}`. Both functions are exactly ``1`` at
+zenith, which is what makes a *zenith* delay meaningful. At 5° elevation and
+45° N at sea level the hydrostatic function runs from 10.152 on day 28 to 10.106
+half a year later, against the flat-atmosphere 11.47.
 
 Configuration
 ~~~~~~~~~~~~~
