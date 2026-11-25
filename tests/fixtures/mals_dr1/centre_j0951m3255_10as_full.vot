@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<VOTABLE version="1.4" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns="http://www.ivoa.net/xml/VOTable/v1.3"
+  xsi:schemaLocation="http://www.ivoa.net/xml/VOTable/v1.3 http://www.ivoa.net/xml/VOTable/v1.3">
+ <DESCRIPTION>
+   VizieR Astronomical Server vizier.idia.ac.za
+    Date: 2026-11-25T15:44:02 [V7.6.1]
+   Explanations and Statistics of UCDs:			See LINK below
+   In case of problem, please report to:	cds-question@unistra.fr
+ </DESCRIPTION>
+<!-- VOTable description at http://www.ivoa.net/Documents/latest/VOT.html -->
+<INFO name="service_protocol" value="ASU">  IVOID of the protocol through which the data was retrieved</INFO>
+<INFO name="request_date" value="2026-11-25T15:44:03">  Query execution date</INFO>
+<INFO name="request" value="https://vizier.idia.ac.za/viz-bin/votable?-oc.form=d&amp;-source=J/ApJS/270/33/catalog&amp;-out.max=unlimited&amp;-out=RAJ2000,DEJ2000,Flux,SpMALS,Freq,Pointing,SepPtg,Scode,MajFWHM,SPW/WB,Name,ID,SepNN,e_RAJ2000,e_DEJ2000,Spwfit,e_Flux,Maj0FWHM,Ngauss,sigma20&amp;Flux=&amp;gt;=0.0&amp;-c=147.84659185-32.93189397&amp;-c.rd=0.002777777777777778&amp;">  Full request URL (POST)</INFO>
+<INFO name="contact" value="cds-question@unistra.fr">  Email or URL to contact publisher</INFO>
+<INFO name="server_software" value="VizieR/7.6.1">  Software version</INFO>
+<INFO name="publisher" value="CDS">  Data centre that produced the VOTable</INFO>
+<INFO name="header_format" value="mini"/>
+<INFO name="header_format" value="mini"/>
+
+<RESOURCE ID="yCat_22700033" name="J/ApJS/270/33" type="results">
+  <DESCRIPTION>MeerKAT Absorption Line Survey (MALS). I. DR1 (Deka+, 2024)</DESCRIPTION>  <INFO name="ivoid" value="ivo://cds.vizier/j/apjs/270/33">    IVOID of underlying data collection  </INFO>
+  <INFO name="data_ivoid" value="ivo://cds.vizier/j/apjs/270/33">    IVOID of underlying data collection  </INFO>
+  <INFO name="creator" value="Deka P.P.">    First author or institution  </INFO>
+  <INFO name="cites" value="bibcode:2024ApJS..270...33D">    Article or Data origin sources  </INFO>
+  <INFO name="journal" value="ApJS">    Journal name  </INFO>
+  <INFO name="original_date" value="2024">    Year of the article publication  </INFO>
+  <INFO name="reference_url" value="https://cdsarc.cds.unistra.fr/viz-bin/cat/J/ApJS/270/33">    Dataset landing page  </INFO>
+  <INFO name="citation" value="doi:10.26093/cds/vizier.22700033">    Dataset identifier that can be used for citation  </INFO>
+  <INFO name="publication_date" value="2024-11-06">    Date of first publication in the data centre  </INFO>
+  <INFO name="rights_uri" value="https://cds.unistra.fr/vizier-org/licences_vizier.html">    Licence URI  </INFO>
+
+  <COOSYS ID="J2000" system="eq_FK5" equinox="J2000"/>
+  <TABLE ID="J_ApJS_270_33_catalog" name="J/ApJS/270/33/catalog">
+    <DESCRIPTION>The complete MeerKAT Absorption Line Survey (MALS) DR1 (v2) radio source catalog</DESCRIPTION>
+    <!-- Definitions of GROUPs and FIELDs -->
+    <FIELD name="RAJ2000" ucd="POS_EQ_RA_MAIN" ref="J2000" datatype="double" width="13" precision="9" unit="deg">
+      <DESCRIPTION>Right ascension (J2000) of the mean intensity-weighted position of all pixels above the island threshold measured if source is fitted with multiple Gaussians (ra_mean)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="DEJ2000" ucd="POS_EQ_DEC_MAIN" ref="J2000" datatype="double" width="13" precision="9" unit="deg">
+      <DESCRIPTION>[-79/32.2] Declination (J2000) of the mean intensity-weighted position of all pixels above the island threshold measured if source is fitted with multiple Gaussians (dec_mean)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="Flux" ucd="PHOT_FLUX_RADIO_1G" datatype="double" width="9" precision="3" unit="mJy">
+      <DESCRIPTION>[0.015/17901] Total integrated flux density of the source based on Gaussian component fits, i.e., corrected for primary beam and wideband effects (total_flux)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="SpMALS" ucd="SPECT_SP-INDEX" datatype="float" width="11" precision="E4">
+      <DESCRIPTION>[-2.6/2]? Spectral index and curvature based on Flux from narrowband images from MALS and measurements from the literature (spectral_index_mals_lit)</DESCRIPTION>
+      <VALUES null="NaN" />
+    </FIELD>
+    <FIELD name="Freq" ucd="OBS_FREQUENCY" datatype="float" width="7" precision="2" unit="MHz">
+      <DESCRIPTION>[1005.8/1381.2] Reference frequency of the continuum image (ref_freq)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="Pointing" ucd="ID_TARGET" datatype="char" arraysize="19">
+      <DESCRIPTION>MALS pointing ID (JHHMMSS.ss+DDMMSS.s) based on the position (J2000) of the central source in NVSS or SUMSS (pointing_name)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="SepPtg" ucd="POS_ANG_DIST_GENERAL" datatype="float" width="5" precision="2" unit="arcmin">
+      <DESCRIPTION>[0.0003/86] Distance of the source from the pointing center (distance_pointing)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="Scode" ucd="CODE_MISC" datatype="char" arraysize="1">
+      <DESCRIPTION>[MS] The PyBDSF code defining the source structure (s_code) (3)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="MajFWHM" ucd="EXTENSION_FWHM_MAJ" datatype="double" width="9" precision="5" unit="arcsec">
+      <DESCRIPTION>[5/366] FWHM of the major axis of the source (maj)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="SPW/WB" ucd="OBS_LW" datatype="char" arraysize="6">
+      <DESCRIPTION>Whether the continuum image is made using an SPW or the entire wideband (WB) (spw_id) (2)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="Name" ucd="ID_MAIN" datatype="char" arraysize="19">
+      <DESCRIPTION>MALS name of the source (JHHMMSS.ss+DDMMSS.s) (source_name)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="ID" ucd="ID_NUMBER" datatype="int" width="7">
+      <DESCRIPTION>[735647/1471292] Identifier (source_id)</DESCRIPTION>
+<!-- [735647/1471292] Identifier (source_id) \linkRole{MALS online data (https://mals.iucaa.in/release/malsdr1v2/search)} -->
+
+    </FIELD>
+    <FIELD name="SepNN" ucd="POS_ANG_DIST_GENERAL" datatype="float" width="5" precision="2" unit="arcmin">
+      <DESCRIPTION>[0.1/25] Distance of the source from the nearest neighbor in the field (distance_nn)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="e_RAJ2000" ucd="ERROR" datatype="float" width="9" precision="6" unit="deg">
+      <DESCRIPTION>[5.5e-05/0.007] 1{sigma} error on RAdeg using Equation 1 (ra_mean_e)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="e_DEJ2000" ucd="ERROR" datatype="float" width="9" precision="6" unit="deg">
+      <DESCRIPTION>[8.3e-5/0.01] 1{sigma} error on DEdeg using Equation 1 (dec_mean_e)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="Spwfit" ucd="SPECT_SP-INDEX" datatype="float" width="11" precision="E4">
+      <DESCRIPTION>[-50/45]? Spectral index and curvature of the source based on Flux from narrowband (i.e., SPW-based) images (spectral_index_spwfit)</DESCRIPTION>
+      <VALUES null="NaN" />
+    </FIELD>
+    <FIELD name="e_Flux" ucd="ERROR" datatype="double" width="8" precision="4" unit="mJy">
+      <DESCRIPTION>[0.009/968] 1{sigma} error on Flux estimated using Equation 2 (total_flux_e)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="Maj0FWHM" ucd="EXTENSION_FWHM_MAJ" datatype="double" width="9" precision="5" unit="arcsec">
+      <DESCRIPTION>[0/366] FWHM of the deconvolved major axis of the source (dc_maj)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="Ngauss" ucd="NUMBER" datatype="short" width="2">
+      <DESCRIPTION>[1/96] Number of Gaussian components fitted to the source (n_gauss)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="sigma20" ucd="INST_NOISE" datatype="float" width="7" precision="2" unit="uJy/beam">
+      <DESCRIPTION>[26/2530] RMS noise at a cumulative fraction of 0.2 of the rms noise distribution of the primary beam-corrected rms image (see Wagenveld+ 2023 for details) (sigma_20)</DESCRIPTION>
+    </FIELD>
+<DATA><TABLEDATA>
+<TR><TD>147.846217416</TD><TD>-32.932131469</TD><TD>246.758</TD><TD>-8.5727e-01</TD><TD>1006.09</TD><TD>J095123.18-325554.8</TD><TD>0.02</TD><TD>M</TD><TD>11.21561</TD><TD>LSPW_2</TD><TD>J095123.09-325555.6</TD><TD>759864</TD><TD>2.12</TD><TD>0.000057</TD><TD>0.000084</TD><TD>-8.8522e-01</TD><TD>0.8829</TD><TD>4.52215</TD><TD>3</TD><TD>46.28</TD></TR>
+<TR><TD>147.846504147</TD><TD>-32.932148064</TD><TD>186.420</TD><TD>-8.6123e-01</TD><TD>1381.03</TD><TD>J095123.18-325554.8</TD><TD>0.02</TD><TD>M</TD><TD>8.59579</TD><TD>LSPW_9</TD><TD>J095123.16-325555.7</TD><TD>745453</TD><TD>2.11</TD><TD>0.000057</TD><TD>0.000084</TD><TD>-8.8522e-01</TD><TD>1.1424</TD><TD>4.04634</TD><TD>3</TD><TD>40.16</TD></TR>
+</TABLEDATA></DATA>
+<INFO name="matches" value="2">matching records</INFO>
+  </TABLE>
+</RESOURCE>
+</VOTABLE>

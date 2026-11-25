@@ -261,64 +261,116 @@ registry default 0.0.
 
 **Overlapping pointings.** Each window's catalogue lists a source once for
 every pointing that detected it, and no DR1 column links the repeats (``ID``
-is a row number). Every row has a match radius: 6 arcsec, or, for a
-multi-Gaussian source (``Scode = M``), half its fitted major axis
-``MajFWHM`` when that is larger. The 6 arcsec radius is the paper's
-SPW2-SPW9 match radius (Sect. 5.2) and the smallest separation of two
-sources within one image (``SepNN >= 0.1`` arcmin). Half the major axis is
-the paper's rule for ``M``-type sources: "We use a crossmatching radius equal
-to half the Maj parameter of the SPW2 source" (Sect. 5). An extended source's
-flux-weighted centroid moves between images of different sensitivity and
-beam, by tens of arcseconds and beyond 100 arcsec for the largest sources,
-so a fixed radius misses those repeats.
+is a row number). Far from its centre, an image also lists a bright source
+as several rows tens of arcseconds from where a nearer image lists it, which
+no match radius can link. Two rules, in each window's own
+``VIZIER_POINT_CATALOGS["mals_dr1"].row_selections[w].repeat_detections``,
+load each source and each piece of sky from one pointing:
 
-Two rows from *different* pointings are linked when their separation is within
-the larger of their radii. Linked rows, directly or through other rows, form a
-group. The group keeps only its rows from the pointing whose detection is
-nearest its own pointing centre (smallest ``SepPtg``; on a tie, the pointing
-name that sorts first), since the paper notes that rms noise and systematic
-errors grow with distance from the pointing centre (Sect. 3.2). Rows of one
-pointing are never linked to each other, and a group keeps every row of the
-chosen pointing: when that image resolves two sources that another image
-blends, both are kept.
+1. *Repeats.* Every row has a match radius: 6 arcsec, or, for a
+   multi-Gaussian source (``Scode = M``), half its fitted major axis
+   ``MajFWHM`` when that is larger. The 6 arcsec radius is the paper's
+   SPW2-SPW9 match radius (Sect. 5.2) and the smallest separation of two
+   sources within one image (``SepNN >= 0.1`` arcmin). Half the major axis is
+   the paper's rule for ``M``-type sources: "We use a crossmatching radius
+   equal to half the Maj parameter of the SPW2 source" (Sect. 5). Two rows
+   from *different* pointings are linked when their separation is within the
+   larger of their radii; linked rows, directly or through other rows, form
+   a group, and the group keeps only its rows from the pointing whose
+   detection is nearest its own pointing centre (smallest ``SepPtg``; on a
+   tie, the pointing name that sorts first), since rms noise and systematic
+   errors grow with distance from the pointing centre (Sect. 3.2). Rows of
+   one pointing are never linked to each other, and a group keeps every row
+   of the chosen pointing.
+2. *Coverage.* A row kept by the groups is then dropped when another
+   pointing's image in the same window covers its position and that
+   pointing's centre is nearer to it than its own pointing's centre, unless
+   that pointing has a row in its group (which already chose between them)
+   or its ``sigma20`` in the window is more than 3 times that of the row's
+   own pointing (a much noisier image lists little of the sky it covers).
+
+DR1's images end where the primary-beam correction stops: "we adopted a cut
+off value of 0.05 which resulted in primary beam corrected SPW9 and SPW2
+images of extent ~1.92 deg and ~2.73 deg in diameter, respectively" (Deka et
+al. 2024, Sect. 3.2), inside the "6k x 6k continuum images with a pixel size
+of 2 arcsec" (Sect. 2). On the whole table the rows of every pointing fill
+the same ellipse about its centre in its SIN plane, longer north-south than
+east-west, so that ellipse is each image's footprint: semi-axes 4920 x 5146
+arcsec (81.99 x 85.76 arcmin, east x north) in SPW2 and 3465 x 3618 arcsec
+(57.74 x 60.28 arcmin) in SPW9, the smallest such ellipse holding every row
+of the window, rounded up to the arcsecond. Its east-west axes are the
+paper's diameters; the rows end at ``SepPtg`` 85.75 and 60.25 arcmin. Each
+``Pointing`` name is its centre ("Pointing ID based on R.A. and declination
+(J2000) of the bright radio source at the center of the pointing", note G1;
+on every row it equals ``SepPtg`` to 1.01 arcsec). The 391 names of the
+pointing table ``J/ApJS/270/33/tablea1`` and each pointing's ``sigma20`` in
+each window ("RMS noise at a cumulative fraction of 0.2 of the rms noise
+distribution of the primary beam-corrected rms image"; one value per
+pointing and window on every row) are packaged with the registry, so the
+rule does not depend on which pointings have rows in a loaded region; a row
+of a pointing not among them raises.
 
 Measured on the whole DR1 table (downloaded from the IDIA VizieR mirror on
-2026-11-20 UTC, no flux limit):
+2026-11-25 UTC, no flux limit):
 
-- **SPW2:** the rule keeps 478,591 of 495,325 rows (3987.445 Jy) in 16,364
-  groups. 68 groups hold two rows of one pointing; the flux kept from such a
-  group matches the dropped pointing's flux with median ratio 0.97.
-- **SPW9:** it keeps 235,008 of 240,321 rows (1683.510 Jy) in 5,263 groups,
-  35 of which hold two rows of one pointing (median ratio 1.01).
+- **SPW2:** the repeat rule keeps 478,591 of 495,325 rows (3987.445 Jy) in
+  16,364 groups and the coverage rule 477,126 (3980.923 Jy).
+- **SPW9:** 235,008 of 240,321 rows (1683.510 Jy) in 5,263 groups, then
+  234,492 (1682.194 Jy).
 
-Some repeats remain. These are kept rows of different pointings that still
-lie within the larger ``MajFWHM`` of the two:
+Two measures of what is still loaded twice. The *fragment measure* counts a
+loaded row whose nearest other pointing centre is at least 5 arcmin nearer
+than its own, where that pointing lists a brighter row within 100 arcsec but
+none within 6 arcsec. The *listing measure*, which uses neither centres nor
+the links, takes each bright position (rows of at least 20 mJy, brightest
+first, none within 90 arcsec of another) and adds up the loaded flux within
+90 arcsec above the most any single pointing lists there. "Worst cone" is
+the largest share of the loaded flux in a 0.25, 0.5 or 1 deg cone.
 
-- **SPW2:** 203 pairs. Summing the fainter flux of each gives 1.810 Jy, 0.045%
-  of the loaded flux.
-- **SPW9:** 44 pairs, 0.585 Jy (0.035%).
+============================ ============================= ============================
+Window                       Fragment measure              Listing measure
+============================ ============================= ============================
+SPW2, repeat rule only       495 rows, 3.529 Jy;           1.120 Jy (0.028%);
+                             27.6 / 24.2 / 17.9%           19.2 / 9.9 / 3.7%
+SPW2, both rules             23 rows, 0.119 Jy (0.003%);   0.059 Jy (0.001%);
+                             6.1 / 1.9 / 0.9%              6.1 / 1.0 / 0.4%
+SPW9, repeat rule only       128 rows, 0.478 Jy;           0.373 Jy (0.022%);
+                             21.9 / 8.9 / 4.1%             14.1 / 8.7 / 2.4%
+SPW9, both rules             none                          0.013 Jy (0.001%);
+                                                           1.1 / 0.4 / 0.2%
+============================ ============================= ============================
 
-Nearly all of them are fragments of a few very extended sources. The farther
-pointing sees the source near the edge of its primary beam and splits it into
-pieces lying beyond half the source's size. For example, J1955-1926 is
-1373 mJy in one pointing and 591 mJy in five fragments in another, one of
-484.6 mJy 64.6 arcsec away. Within 6 arcsec or half the larger ``MajFWHM`` of
-either row, 18 SPW2 pairs (0.096 Jy) and 2 SPW9 pairs (0.007 Jy) remain;
-with 6 arcsec alone it would be 406 pairs (9.292 Jy) and 106 pairs (3.352 Jy).
+Before the coverage rule the worst region was around J195302.23-203633.0,
+whose rows 59-78 arcmin out include the 484.6 mJy fragment of J1955-1926
+(1373.4 mJy in J195243.90-193623.7); its five fragments (591.0 mJy) no
+longer load. What is left in SPW2 lies 22-56 arcmin from pointings Deka et
+al. flag for problematic SPW2 images (``*`` in ``tablea1``; the worst cones
+at (191.73, -4.59), (298.87, -20.37) and (339.33, -14.63) deg, near
+J124448.99-044610.2, J195302.23-203633.0 and J223826.48-134422.6), where
+the noise condition lets the quieter, farther image's rows stand.
 
-The fraction is a trade-off. Scaling the half major axis by 0.5, 1.5 or 2
-(radius 0.25, 0.75 or 1 times ``MajFWHM``) moves the kept SPW2 flux from
-3987.445 Jy to 3993.533, 3985.929 or 3985.764 Jy. The remaining repeat flux
-moves from 1.810 Jy to 7.812, 0.291 or 0.122 Jy. Meanwhile the number of
-same-pointing pairs that would also meet the criterion, a measure of how
-often distinct sources would be joined, moves from 55 to 4, 312 or 886.
+What the coverage rule can lose: of the 1,465 SPW2 rows (6.523 Jy) and 516
+SPW9 rows (1.316 Jy) it drops, 588 (1.469 Jy) and 238 (0.505 Jy) have no row
+of the claiming pointing within 100 arcsec. Of those of at least 3 mJy, 5 of
+65 (SPW2) and 4 of 32 (SPW9) have an NVSS (or, south of -40 deg, SUMSS)
+source within 30 arcsec, 25.2 and 32.6 mJy at their MALS reading; loaded
+rows of matched flux and ``SepPtg`` have one 59-100% of the time. None of the
+8 above 50 mJy has one within 60 arcsec. Without the noise condition the
+rule would also drop 171 rows of at least 3 mJy (2.863 Jy) under much
+noisier pointings, 124 of them with a survey source (2.641 Jy), most under
+J223826.48-134422.6 and J002546.66-124725.2. The ratio 3 is a judgement:
+2 leaves 44 SPW2 fragment rows (0.205 Jy) and 5 leaves 19 (0.110 Jy).
+
+A group is still kept from its nearest detection whatever that pointing's
+noise. In 156 SPW2 groups (7.026 Jy kept) it is more than 3 times noisier
+than another of the group's pointings, whose detections total 6.903 Jy.
 
 The flux limit and ``max_rows`` are applied by VizieR to individual
-detections before repeats are merged. A source whose nearer detection is
-below the limit is loaded from its other pointing, and ``max_rows: N`` can
-load fewer than N sources. A source at the edge of a region can likewise keep
-the detection inside the region even if a nearer-to-centre one lies just
-outside.
+detections before the rules. A source whose nearer detection is below the
+limit is loaded from its other pointing, and ``max_rows: N`` can load fewer
+than N sources. A region loads the rows a larger cone loads inside it: over
+1,200 cones, boxes and unions inside 120 one-degree cones, at flux limits 0
+and 10 mJy, in both windows, no row differed.
 
 .. code-block:: python
 

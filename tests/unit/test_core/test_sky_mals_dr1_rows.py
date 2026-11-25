@@ -38,6 +38,7 @@ from tests.fixtures.mals_dr1_answers import (
     answer_bytes,
     full_cone,
     parse_answer,
+    pointing_names,
 )
 
 PRECISION = PrecisionConfig.standard()
@@ -53,6 +54,23 @@ NOMINAL_MHZ = {"spw2": 1006.0, "spw9": 1380.9}
 REPEAT_RADIUS_ARCSEC = 6.0
 EXTENDED_FRACTION = 0.5
 OLD_LABEL_HZ = 1.2e9
+# The image footprint of each window, measured on the whole table (735,646
+# rows, IDIA mirror, 2026-11-25 UTC): the smallest ellipse aligned with RA and
+# Dec about each pointing centre, in that pointing's SIN plane, that holds
+# every row of every pointing of the window, rounded up to the arcsecond
+# (SPW2 81.99 x 85.76 arcmin, SPW9 57.74 x 60.28 arcmin, east x north
+# semi-axes). Deka et al. 2024, Sect. 3.2: the primary-beam-corrected images
+# have an "extent ~1.92 deg and ~2.73 deg in diameter" (SPW9, SPW2).
+FOOTPRINT_ARCSEC = {"LSPW_2": (4920.0, 5146.0), "LSPW_9": (3465.0, 3618.0)}
+# A pointing claims a row only if its sigma20 is at most this many times the
+# sigma20 of the row's own pointing in the same window.
+CLAIM_NOISE_RATIO = 3.0
+# Synthetic rows sit at the centre of pointing LONE, whose nearest neighbour is
+# 18.9 deg away, so no other pointing images them; FAR1 and FAR2 are real
+# pointings 30 and 70 deg away.
+LONE = "J130028.50+283010.5"
+FAR1 = "J154912.59+304715.1"
+FAR2 = "J201918.06+112712.9"
 
 
 # ---------------------------------------------------------------------------
@@ -87,6 +105,104 @@ def _separation_arcsec(ra1, dec1, ra2, dec2) -> np.ndarray:
     return np.rad2deg(2 * np.arcsin(np.sqrt(hav))) * 3600.0
 
 
+def _pointing_names() -> list[str]:
+    """The catalogue's 391 pointings: the captured pointing table ``tablea1``."""
+    return pointing_names()
+
+
+def _captured_sigma20(spw: str) -> dict[str, float]:
+    """Each pointing's sigma20 in window ``spw`` as the captured rows print it
+    (``F7.2``, served in single precision, so rounded back to two decimals),
+    for the pointings with a row in some capture."""
+    noise: dict[str, float] = {}
+    for name in sorted(CONES_DEG):
+        table = full_cone(name)
+        if "sigma20" not in table.colnames:
+            continue
+        rows = table[_text(table, SPW_COLUMN) == spw]
+        for pointing, value in zip(
+            _text(rows, "Pointing"), _column(rows, "sigma20"), strict=True
+        ):
+            assert noise.setdefault(str(pointing), round(float(value), 2)) == round(
+                float(value), 2
+            )
+    return noise
+
+
+def _sigma20(spw: str) -> dict[str, float]:
+    """Each pointing's sigma20 in window ``spw`` from the registry data, for
+    the synthetic cases (checked against every captured row in
+    ``test_registry_noise_is_the_catalogue_sigma20``)."""
+    from radiosim.core.sky.registry import mals_dr1_pointings as data
+
+    values = {
+        "LSPW_2": data.MALS_DR1_SIGMA20_SPW2,
+        "LSPW_9": data.MALS_DR1_SIGMA20_SPW9,
+    }[spw]
+    return dict(zip(data.MALS_DR1_POINTINGS, values, strict=True))
+
+
+def _name_centre_deg(name: str) -> tuple[float, float]:
+    """Centre encoded by a ``JHHMMSS.ss+DDMMSS.s`` pointing name."""
+    sign = -1.0 if name[10] == "-" else 1.0
+    ra = 15.0 * (int(name[1:3]) + int(name[3:5]) / 60 + float(name[5:10]) / 3600)
+    dec = int(name[11:13]) + int(name[13:15]) / 60 + float(name[15:]) / 3600
+    return ra, sign * dec
+
+
+def _claimers(
+    ra_deg: float,
+    dec_deg: float,
+    own: str,
+    spw: str,
+    *,
+    footprint: str = "ellipse",
+    semi_axes_arcsec: tuple[float, float] | None = None,
+    nearer: bool = True,
+    noise_ratio: float | None = CLAIM_NOISE_RATIO,
+    allowed: set[str] | None = None,
+    noise: dict[str, float] | None = None,
+) -> set[str]:
+    """Pointings other than ``own`` that image (ra, dec) in window ``spw``
+    with a centre nearer than ``own``'s and noise at most ``noise_ratio``
+    times ``own``'s.
+
+    A pointing images a position when its SIN-plane offsets (l east, m
+    north) from the pointing centre lie inside the footprint, on the near
+    hemisphere. ``noise`` is each pointing's sigma20 (default: as the
+    captures print it; a claimer of unknown noise raises). ``footprint``,
+    ``semi_axes_arcsec``, ``nearer``, ``noise_ratio`` (None: no noise
+    condition) and ``allowed`` (None: every pointing; else only these may
+    claim) build the mutants."""
+    names = np.array(_pointing_names())
+    east_arcsec, north_arcsec = semi_axes_arcsec or FOOTPRINT_ARCSEC[spw]
+    centres = np.array([_name_centre_deg(str(n)) for n in names])
+    sep = _separation_arcsec(ra_deg, dec_deg, centres[:, 0], centres[:, 1])
+    own_sep = sep[names == own][0]
+    ra0, dec0 = np.deg2rad(centres[:, 0]), np.deg2rad(centres[:, 1])
+    ra, dec = np.deg2rad(ra_deg), np.deg2rad(dec_deg)
+    cos_c = np.sin(dec0) * np.sin(dec) + np.cos(dec0) * np.cos(dec) * np.cos(ra - ra0)
+    l_coord = np.cos(dec) * np.sin(ra - ra0)
+    m_coord = np.sin(dec) * np.cos(dec0) - np.cos(dec) * np.sin(dec0) * np.cos(ra - ra0)
+    east, north = np.deg2rad(east_arcsec / 3600.0), np.deg2rad(north_arcsec / 3600.0)
+    if footprint == "ellipse":
+        inside = (l_coord / east) ** 2 + (m_coord / north) ** 2 <= 1.0
+    elif footprint == "circle":
+        inside = np.hypot(l_coord, m_coord) <= north
+    else:
+        assert footprint == "square", footprint
+        inside = (np.abs(l_coord) <= north) & (np.abs(m_coord) <= north)
+    closer = sep < own_sep if nearer else sep > own_sep
+    found = closer & (cos_c > 0.0) & inside & (names != own)
+    if allowed is not None:
+        found &= np.isin(names, sorted(allowed))
+    claimers = {str(n) for n in names[found]}
+    if noise_ratio is not None and claimers:
+        noise = _captured_sigma20(spw) if noise is None else noise
+        claimers = {n for n in claimers if noise[n] <= noise_ratio * noise[own]}
+    return claimers
+
+
 def _expected_rows(
     table: Table,
     spw: str,
@@ -94,20 +210,29 @@ def _expected_rows(
     extended_fraction: float | None = EXTENDED_FRACTION,
     chain: bool = True,
     across_pointings_only: bool = True,
+    coverage: bool = True,
+    exclude_group: bool = True,
+    present_only: bool = False,
+    **claim_options,
 ):
-    """Rows of one spectral window, each repeat group kept from one pointing.
+    """Rows of one spectral window, each source and each piece of sky taken
+    from one pointing.
 
     A row's radius is 6 arcsec, or for an ``Scode = M`` row the larger of that
     and ``extended_fraction`` times its ``MajFWHM`` (None: 6 arcsec for every
     row, the rule of commit 573918d). Two rows of different pointings are
     linked when they lie within the larger of their radii; linked rows form a
     group (breadth-first search). A group keeps its rows from the pointing of
-    its row with the smallest (SepPtg, pointing name).
+    its row with the smallest (SepPtg, pointing name). With ``coverage``, a
+    kept row is then dropped when a pointing claims it (:func:`_claimers`),
+    unless (``exclude_group``) that pointing has a row in its group.
 
     The switches build the mutants the tests must tell apart: ``chain=False``
-    drops a row only if a row it is linked to directly is preferred to it;
-    ``across_pointings_only=False`` also links rows of one pointing and keeps
-    only the group's preferred row.
+    drops a row only if a row it is linked to directly is preferred to it
+    (and applies no coverage); ``across_pointings_only=False`` also links rows
+    of one pointing and keeps only the group's preferred row;
+    ``present_only`` lets only pointings with a row in the answer claim;
+    ``claim_options`` go to :func:`_claimers`.
     """
     rows = table[_text(table, SPW_COLUMN) == spw]
     n = len(rows)
@@ -148,11 +273,24 @@ def _expected_rows(
                     seen[other] = True
                     queue.append(other)
         best = min(group, key=lambda k: preferred[k])
+        in_group = {str(pointing[k]) for k in group}
         for row in group:
             if across_pointings_only:
                 keep[row] = pointing[row] == pointing[best]
             else:
                 keep[row] = row == best
+            if keep[row] and coverage:
+                claimers = _claimers(
+                    float(ra[row]),
+                    float(dec[row]),
+                    str(pointing[row]),
+                    spw,
+                    allowed={str(p) for p in pointing} if present_only else None,
+                    **claim_options,
+                )
+                if exclude_group:
+                    claimers -= in_group
+                keep[row] = not claimers
     return rows[keep]
 
 
@@ -304,7 +442,8 @@ def _load(name: str, fake_vizier, selection: str | None = None):
     """Load a captured cone; ``"spw2"`` (the default) is not passed, so this
     also runs on the unfixed loader, which has no ``row_selection``."""
     kwargs = {} if selection in (None, "spw2") else {"row_selection": selection}
-    fake_vizier(full_cone(name))
+    # A window with no row in the cone is answered with a captured empty VOTable.
+    fake_vizier(full_cone(name), raw_answers=[answer_bytes("empty_cone_10as")])
     return loader_registry.loader("mals")(
         flux_limit=0.0,
         release="dr1",
@@ -462,9 +601,12 @@ def test_an_extended_source_in_two_pointings_is_loaded_once(
     Fails on commit 573918d, which loads both detections."""
     table = full_cone("j2319_target_2am")
     spw = SPW_OF[selection]
-    six_only = _table_keys(_expected_rows(table, spw, extended_fraction=None))
+    # The fixture tells the two merge rules apart (the coverage rule would
+    # also drop the farther detection, so they are compared without it).
+    six_only = _expected_rows(table, spw, extended_fraction=None, coverage=False)
+    merged = _expected_rows(table, spw, coverage=False)
+    assert _table_keys(merged) < _table_keys(six_only)
     expected = _table_keys(_expected_rows(table, spw))
-    assert expected < six_only  # the fixture tells the two rules apart
     sky = _load("j2319_target_2am", fake_vizier, selection)
     assert _loaded_keys(sky) == expected
     flux_mjy = np.round(np.asarray(sky.point.flux) * 1e3, 3).tolist()
@@ -498,14 +640,29 @@ def test_rows_of_one_pointing_in_a_group_are_all_kept(fake_vizier):
     assert 568.740 in flux_mjy and 0.714 in flux_mjy
 
 
-def test_far_fragments_of_an_extended_source_remain(fake_vizier):
-    """The documented residual: J1955-1926 is 1373.441 mJy (MajFWHM 108.0)
-    in J195243.90-193623.7, but J195302.23-203633.0, 77 arcmin from its
-    pointing centre, also lists a 484.646 mJy fragment 64.6 arcsec away,
-    beyond half the size of either detection, and it is loaded too."""
-    sky = _load("j1955_chain_3am", fake_vizier)
+# J1955-1926 (1373.441 mJy, MajFWHM 108.0, in J195243.90-193623.7 at 37.27
+# arcmin) and the five fragments J195302.23-203633.0 lists 64.6-95.1 arcsec
+# around it, 77 arcmin from its own centre: beyond half the size of either
+# detection, so no repeat group holds them (591.048 mJy in all).
+J1955_FRAGMENTS_MJY = (484.646, 46.106, 21.071, 19.913, 19.312)
+
+
+@pytest.mark.parametrize("name", ["j1955_chain_3am", "j1955_15am"])
+def test_far_fragments_of_an_extended_source_load_once(fake_vizier, name):
+    """Fails on 6a37ca2, which loads the fragments beside J1955-1926: the
+    nearer J195243.90-193623.7 images them and has no row in their groups."""
+    table = full_cone(name)
+    flux = np.round(_column(table, "Flux"), 3).tolist()
+    assert 1373.441 in flux and all(f in flux for f in J1955_FRAGMENTS_MJY)
+    expected = _table_keys(_expected_rows(table, "LSPW_2"))
+    merge_only = _table_keys(_expected_rows(table, "LSPW_2", coverage=False))
+    farther = _table_keys(_expected_rows(table, "LSPW_2", nearer=False))
+    assert expected < merge_only and farther != expected
+    sky = _load(name, fake_vizier)
+    assert _loaded_keys(sky) == expected
     flux_mjy = np.round(np.asarray(sky.point.flux) * 1e3, 3).tolist()
-    assert 1373.441 in flux_mjy and 484.646 in flux_mjy
+    assert 1373.441 in flux_mjy
+    assert not any(f in flux_mjy for f in J1955_FRAGMENTS_MJY)
     assert 1552.936 not in flux_mjy and 1131.627 not in flux_mjy
 
 
@@ -555,11 +712,13 @@ def test_shuffled_rows_give_the_same_sky(fake_vizier):
 
 
 def _three_rows(pointings, sep_ptg, offsets_arcsec):
-    """Three SPW2 rows on a line in Dec with the loader's columns."""
-    dec = -42.0 + np.asarray(offsets_arcsec, float) / 3600.0
+    """Three SPW2 rows on a line in Dec through LONE's centre with the
+    loader's columns."""
+    ra0, dec0 = _name_centre_deg(LONE)
+    dec = dec0 + np.asarray(offsets_arcsec, float) / 3600.0
     table = Table(
         {
-            "RAJ2000": np.full(3, 349.8),
+            "RAJ2000": np.full(3, ra0),
             "DEJ2000": dec,
             "Flux": np.array([10.0, 20.0, 30.0]),
             "SpMALS": np.ma.masked_array(np.zeros(3, np.float32), mask=True),
@@ -584,6 +743,8 @@ def _three_rows(pointings, sep_ptg, offsets_arcsec):
         # linked to row 1 of another image. The group keeps the rows of the
         # image whose detection is nearest its centre.
         (["P1", "P2", "P1"], [5.0, 40.0, 50.0], [10.0, 30.0]),
+        # P2's row is kept; P1, whose centre is nearer it, has rows in the
+        # group, so it does not claim it.
         (["P1", "P2", "P1"], [50.0, 4.0, 60.0], [20.0]),
         # Three different images: one row is kept.
         (["P1", "P2", "P3"], [30.0, 20.0, 10.0], [30.0]),
@@ -597,7 +758,8 @@ def _three_rows(pointings, sep_ptg, offsets_arcsec):
 def test_a_group_keeps_the_rows_of_one_image(
     fake_vizier, pointings, sep_ptg, expected_flux
 ):
-    table = _three_rows(pointings, sep_ptg, [0.0, 4.0, 8.0])
+    names = {"P1": LONE, "P2": FAR1, "P3": FAR2}
+    table = _three_rows([names[p] for p in pointings], sep_ptg, [0.0, 4.0, 8.0])
     fake_vizier(table)
     sky = loader_registry.loader("mals")(
         flux_limit=0.0, release="dr1", allow_full_catalog=True, precision=PRECISION
@@ -608,8 +770,9 @@ def test_a_group_keeps_the_rows_of_one_image(
 @pytest.mark.parametrize(
     ("ra_deg", "dec_deg"),
     [
-        # 0.72 arcsec apart across RA = 0 / 360 deg.
-        ([359.9999, 0.0001, 180.0], [0.0, 0.0, 0.0]),
+        # 0.72 arcsec apart across RA = 0 / 360 deg; the third row at LONE's
+        # centre, which no other pointing images.
+        ([359.9999, 0.0001, 195.11875], [0.0, 0.0, 28.50292]),
         # 0.36 arcsec apart near the pole, 180 deg apart in RA.
         ([10.0, 190.0, 100.0], [89.99995, 89.99995, 0.0]),
     ],
@@ -618,7 +781,7 @@ def test_a_group_keeps_the_rows_of_one_image(
 def test_repeats_are_found_across_ra_zero_and_near_the_pole(
     fake_vizier, ra_deg, dec_deg
 ):
-    table = _three_rows(["P1", "P2", "P1"], [5.0, 40.0, 50.0], [0.0, 0.0, 0.0])
+    table = _three_rows([LONE, FAR1, LONE], [5.0, 40.0, 50.0], [0.0, 0.0, 0.0])
     table["RAJ2000"] = ra_deg
     table["DEJ2000"] = dec_deg
     sep = _separation_arcsec(ra_deg[0], dec_deg[0], ra_deg[1], dec_deg[1])
@@ -631,12 +794,422 @@ def test_repeats_are_found_across_ra_zero_and_near_the_pole(
 
 
 def test_rows_of_one_image_are_never_merged(fake_vizier):
-    table = _three_rows(["P1", "P1", "P1"], [5.0, 6.0, 7.0], [0.0, 1.0, 2.0])
+    table = _three_rows([LONE, LONE, LONE], [5.0, 6.0, 7.0], [0.0, 1.0, 2.0])
     fake_vizier(table)
     sky = loader_registry.loader("mals")(
         flux_limit=0.0, release="dr1", allow_full_catalog=True, precision=PRECISION
     )
     assert sky.n_point_sources == 3
+
+
+# ---------------------------------------------------------------------------
+# 3b. Each piece of sky from one pointing (coverage rule)
+# ---------------------------------------------------------------------------
+
+COVERAGE_CONES = (
+    "j1955_15am",
+    "j1955_fragment_10as",
+    "j0249_edge_10as",
+    "j2314_edge_10as",
+    "j0235_size_10as",
+    "j2317_group_30as",
+    "j0637_group_10as",
+    "j0021_noisy_10as",
+)
+
+
+def test_pointing_names_are_the_image_centres():
+    """The registry's names are the 391 pointings of ``tablea1``; every
+    captured row's Pointing is one of them, and its SepPtg (F5.2 arcmin) is
+    the separation from the centre the name encodes, to 1.01 arcsec
+    (measured on the whole table) plus half the last printed digit."""
+    from radiosim.core.sky.registry.mals_dr1_pointings import MALS_DR1_POINTINGS
+
+    names = _pointing_names()
+    assert len(names) == 391
+    assert list(MALS_DR1_POINTINGS) == names
+    for name in sorted(CONES_DEG):
+        table = full_cone(name)
+        for pointing, ra, dec, sep in zip(
+            _text(table, "Pointing"),
+            _column(table, "RAJ2000"),
+            _column(table, "DEJ2000"),
+            _column(table, "SepPtg"),
+            strict=True,
+        ):
+            assert pointing in names
+            centre = _name_centre_deg(str(pointing))
+            offset = float(_separation_arcsec(ra, dec, *centre)) - float(sep) * 60.0
+            assert abs(offset) <= 1.01 + 0.3
+
+
+def test_registry_noise_is_the_catalogue_sigma20():
+    """Every row captured with ``sigma20`` prints its pointing's registry
+    value for its window, and that value is one per pointing and window."""
+    checked = 0
+    for spw in ("LSPW_2", "LSPW_9"):
+        registry = _sigma20(spw)
+        for pointing, value in _captured_sigma20(spw).items():
+            assert registry[pointing] == value
+            checked += 1
+    assert checked >= 15
+
+
+@pytest.mark.parametrize("name", sorted(COVERAGE_CONES))
+@pytest.mark.parametrize("selection", ["spw2", "spw9"])
+def test_each_coverage_cone_loads_the_expected_rows(fake_vizier, name, selection):
+    table = full_cone(name)
+    expected = _table_keys(_expected_rows(table, SPW_OF[selection]))
+    sky = _load(name, fake_vizier, selection)
+    assert _loaded_keys(sky) == expected
+
+
+def test_a_fragment_is_claimed_by_a_pointing_with_no_row_in_the_answer(
+    fake_vizier, caplog
+):
+    """The 10 arcsec cone holds only the 484.646 mJy fragment of
+    J195302.23-203633.0. J195243.90-193623.7 and J200008.58-192138.3, whose
+    images cover it with nearer centres, have no row in the answer, and
+    still claim it: the centres are packaged, not read from the answer.
+    Fails on 6a37ca2."""
+    table = full_cone("j1955_fragment_10as")
+    assert _text(table, "Pointing").tolist() == ["J195302.23-203633.0"]
+    assert np.round(_column(table, "Flux"), 3).tolist() == [484.646]
+    assert _claimers(
+        float(_column(table, "RAJ2000")[0]),
+        float(_column(table, "DEJ2000")[0]),
+        "J195302.23-203633.0",
+        "LSPW_2",
+    ) == {"J195243.90-193623.7", "J200008.58-192138.3"}
+    present_only = _expected_rows(table, "LSPW_2", present_only=True)
+    assert len(present_only) == 1
+    with caplog.at_level(logging.WARNING):
+        sky = _load("j1955_fragment_10as", fake_vizier)
+    assert sky.n_point_sources == 0
+    warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert len(warnings) == 1 and "loaded 0 sources" in warnings[0].getMessage()
+
+
+@pytest.mark.parametrize(
+    ("name", "selection", "own", "nearer", "kept_mjy"),
+    [
+        (
+            "j0249_edge_10as",
+            "spw2",
+            "J024939.93+044028.9",
+            "J025509.79+025345.9",
+            20.53,
+        ),
+        (
+            "j2314_edge_10as",
+            "spw9",
+            "J231621.00-433746.8",
+            "J231915.61-423750.4",
+            12.666,
+        ),
+    ],
+)
+def test_a_nearer_pointing_claims_only_inside_its_ellipse(
+    fake_vizier, name, selection, own, nearer, kept_mjy
+):
+    """A row east of the end of a nearer pointing's image: its centre is
+    nearer and the row lies within the north semi-axis of it, but outside
+    the ellipse. A circle or a square of that size, the east and north axes
+    swapped, or the other window's (larger) footprint would drop it."""
+    spw = SPW_OF[selection]
+    table = full_cone(name)
+    rows = table[_text(table, SPW_COLUMN) == spw]
+    (row,) = np.flatnonzero(np.round(_column(rows, "Flux"), 3) == kept_mjy)
+    ra, dec = float(_column(rows, "RAJ2000")[row]), float(_column(rows, "DEJ2000")[row])
+    assert str(_text(rows, "Pointing")[row]) == own
+    assert _claimers(ra, dec, own, spw) == set()
+    east, north = FOOTPRINT_ARCSEC[spw]
+    other = FOOTPRINT_ARCSEC["LSPW_2" if spw == "LSPW_9" else "LSPW_9"]
+    for mutant in (
+        {"footprint": "circle"},
+        {"footprint": "square"},
+        {"semi_axes_arcsec": (north, east)},
+    ):
+        assert _claimers(ra, dec, own, spw, **mutant) == {nearer}
+    if spw == "LSPW_9":
+        assert _claimers(ra, dec, own, spw, semi_axes_arcsec=other) == {nearer}
+    sky = _load(name, fake_vizier, selection)
+    assert kept_mjy in np.round(np.asarray(sky.point.flux) * 1e3, 3).tolist()
+
+
+def test_an_spw2_image_reaches_beyond_an_spw9_one(fake_vizier):
+    """J024027.19+095713.0 images this SPW2 row of J024122.37+101845.7 (81.21
+    arcmin out) 71.1 arcmin from its own centre: inside the SPW2 ellipse,
+    outside the SPW9 one. Fails on 6a37ca2 (the row is loaded) and with the
+    SPW9 footprint."""
+    table = full_cone("j0235_size_10as")
+    rows = table[_text(table, SPW_COLUMN) == "LSPW_2"]
+    assert len(rows) == 1 and _text(rows, "Pointing")[0] == "J024122.37+101845.7"
+    ra, dec = float(_column(rows, "RAJ2000")[0]), float(_column(rows, "DEJ2000")[0])
+    own = "J024122.37+101845.7"
+    assert _claimers(ra, dec, own, "LSPW_2") == {"J024027.19+095713.0"}
+    spw9_axes = FOOTPRINT_ARCSEC["LSPW_9"]
+    assert _claimers(ra, dec, own, "LSPW_2", semi_axes_arcsec=spw9_axes) == set()
+    sky = _load("j0235_size_10as", fake_vizier)
+    assert sky.n_point_sources == 0
+
+
+@pytest.mark.parametrize(
+    ("name", "selection", "kept", "nearer"),
+    [
+        ("j2317_group_30as", "spw2", "J231907.55-420640.5", "J231915.61-423750.4"),
+        ("j0637_group_10as", "spw9", "J063602.28-311312.5", "J063613.53-310646.3"),
+    ],
+)
+def test_a_pointing_in_the_group_does_not_claim_its_row(
+    fake_vizier, name, selection, kept, nearer
+):
+    """The group keeps ``kept``'s row (nearest its own centre by SepPtg), and
+    ``nearer``, whose centre is nearer that row and whose image covers it,
+    has a row in the group: the group already chose between them, so the row
+    stays. Without the exception the source would not load at all."""
+    spw = SPW_OF[selection]
+    table = full_cone(name)
+    expected = _expected_rows(table, spw)
+    assert _text(expected, "Pointing").tolist() == [kept]
+    assert len(_expected_rows(table, spw, exclude_group=False)) == 0
+    ra = float(_column(expected, "RAJ2000")[0])
+    dec = float(_column(expected, "DEJ2000")[0])
+    assert nearer in _claimers(ra, dec, kept, spw)
+    sky = _load(name, fake_vizier, selection)
+    assert _loaded_keys(sky) == _table_keys(expected)
+
+
+def test_a_much_noisier_pointing_does_not_claim(fake_vizier):
+    """A 676.438 mJy SPW2 source of J001708.03-125624.9 (sigma20 139.60
+    uJy/beam) inside the image of J002546.66-124725.2, whose centre is nearer
+    but whose SPW2 sigma20 is 921.12, 6.6 times higher (one of the pointings
+    Deka et al. flag for problematic SPW2 images): it lists nothing within
+    10 arcsec, so it cannot claim the source. NVSS lists it as two sources
+    24.2 and 25.4 arcsec away (203.6 and 199.6 mJy at 1.4 GHz). Without the
+    noise condition the source would not load."""
+    table = full_cone("j0021_noisy_10as")
+    rows = table[_text(table, SPW_COLUMN) == "LSPW_2"]
+    assert _text(rows, "Pointing").tolist() == ["J001708.03-125624.9"]
+    own, noisy = "J001708.03-125624.9", "J002546.66-124725.2"
+    noise = _sigma20("LSPW_2")
+    assert (noise[own], noise[noisy]) == (139.60, 921.12)
+    assert noise[noisy] > CLAIM_NOISE_RATIO * noise[own]
+    ra, dec = float(_column(rows, "RAJ2000")[0]), float(_column(rows, "DEJ2000")[0])
+    assert _claimers(ra, dec, own, "LSPW_2", noise=noise) == set()
+    assert _claimers(ra, dec, own, "LSPW_2", noise_ratio=None) == {noisy}
+    sky = _load("j0021_noisy_10as", fake_vizier)
+    assert np.round(np.asarray(sky.point.flux) * 1e3, 3).tolist() == [676.438]
+
+
+# A noisy pointing (SPW2 sigma20 461.41 uJy/beam) whose nearest neighbour is
+# 13.4 deg away, so it is the only pointing imaging the sky about its centre.
+NOISY_LONE = "J183339.98-210339.9"
+
+
+def _pair_with_ratio(ratio_low: float, ratio_high: float) -> tuple[str, float]:
+    """A pointing such that NOISY_LONE's SPW2 sigma20 is between
+    ``ratio_low`` and ``ratio_high`` times its own, and that ratio."""
+    noise = _sigma20("LSPW_2")
+    for name in _pointing_names():
+        ratio = noise[NOISY_LONE] / noise[name]
+        if ratio_low < ratio < ratio_high and name != NOISY_LONE:
+            return name, ratio
+    raise AssertionError("no such pointing")
+
+
+@pytest.mark.parametrize(
+    ("ratio_low", "ratio_high", "claimed"),
+    [(2.5, 3.0, True), (3.0, 3.6, False), (1.0, 2.0, True), (0.1, 0.33, True)],
+)
+def test_the_claim_noise_ratio_is_3(fake_vizier, ratio_low, ratio_high, claimed):
+    """Rows of a real pointing placed 30 arcmin from NOISY_LONE's centre:
+    NOISY_LONE's image covers them with a nearer centre, and claims them
+    exactly when its SPW2 sigma20 is at most 3 times the rows' own
+    pointing's. A ratio of 2
+    or 5, or the condition turned round (the row's own pointing at most 3
+    times noisier), would give a different answer for one of the cases."""
+    own, ratio = _pair_with_ratio(ratio_low, ratio_high)
+    ra0, dec0 = _name_centre_deg(NOISY_LONE)
+    table = _three_rows([own, own, own], [80.0, 80.0, 80.0], [0.0, 100.0, 200.0])
+    table["RAJ2000"] = np.full(3, ra0)
+    table["DEJ2000"] = dec0 + (1800.0 + np.array([0.0, 100.0, 200.0])) / 3600.0
+    assert _claimers(
+        float(ra0), float(dec0 + 0.5), own, "LSPW_2", noise=_sigma20("LSPW_2")
+    ) == ({NOISY_LONE} if claimed else set())
+    assert (ratio <= CLAIM_NOISE_RATIO) == claimed
+    fake_vizier(table)
+    sky = loader_registry.loader("mals")(
+        flux_limit=0.0, release="dr1", allow_full_catalog=True, precision=PRECISION
+    )
+    assert sky.n_point_sources == (0 if claimed else 3)
+
+
+def _sin_offset(centre, l_arcsec, m_arcsec):
+    """The position at SIN-plane offsets (l east, m north) from ``centre``."""
+    ra0, dec0 = np.deg2rad(centre)
+    l_rad, m_rad = np.deg2rad(l_arcsec / 3600.0), np.deg2rad(m_arcsec / 3600.0)
+    n_coord = np.sqrt(1.0 - l_rad**2 - m_rad**2)
+    dec = np.arcsin(m_rad * np.cos(dec0) + n_coord * np.sin(dec0))
+    ra = ra0 + np.arctan2(l_rad, n_coord * np.cos(dec0) - m_rad * np.sin(dec0))
+    return float(np.rad2deg(ra) % 360.0), float(np.rad2deg(dec))
+
+
+@pytest.mark.parametrize("selection", ["spw2", "spw9"])
+@pytest.mark.parametrize(
+    ("l_scale", "m_scale", "covered"),
+    [
+        (0.999, 0.0, True),
+        (1.001, 0.0, False),
+        (0.0, -0.999, True),
+        (0.0, -1.001, False),
+        (0.705, 0.705, True),
+        (0.712, 0.712, False),
+    ],
+)
+def test_the_ellipse_edge_in_each_window(
+    fake_vizier, selection, l_scale, m_scale, covered
+):
+    """A row of FAR1 at SIN-plane offsets (l_scale x east, m_scale x north
+    semi-axis) from LONE's centre: LONE's centre is nearer, so the row is
+    dropped exactly when it lies inside LONE's ellipse in that window."""
+    spw = SPW_OF[selection]
+    east, north = FOOTPRINT_ARCSEC[spw]
+    position = _sin_offset(_name_centre_deg(LONE), l_scale * east, m_scale * north)
+    noise = _sigma20(spw)
+    assert noise[LONE] <= CLAIM_NOISE_RATIO * noise[FAR1]
+    assert _claimers(*position, FAR1, spw, noise=noise) == (
+        {LONE} if covered else set()
+    )
+    table = _three_rows([FAR1, FAR1, FAR1], [80.0, 80.0, 80.0], [0.0, 0.0, 0.0])
+    table = table[:1]
+    table["RAJ2000"] = [position[0]]
+    table["DEJ2000"] = [position[1]]
+    table[SPW_COLUMN] = [spw]
+    table["Freq"] = np.array([NOMINAL_MHZ[selection]], np.float32)
+    table["Freq"].unit = u.MHz
+    table["Freq"].meta["precision"] = "2"
+    fake_vizier(table, raw_answers=[answer_bytes("empty_cone_10as")])
+    sky = loader_registry.loader("mals")(
+        flux_limit=0.0,
+        release="dr1",
+        allow_full_catalog=True,
+        precision=PRECISION,
+        row_selection=selection,
+    )
+    assert sky.n_point_sources == (0 if covered else 1)
+
+
+def test_a_row_of_an_unknown_pointing_raises(fake_vizier):
+    table = _three_rows(["J000000.00+000000.0"] * 3, [1.0, 2.0, 3.0], [0, 9, 18])
+    fake_vizier(table)
+    with pytest.raises(RuntimeError, match="not among the catalog's image centres"):
+        loader_registry.loader("mals")(
+            flux_limit=0.0, release="dr1", allow_full_catalog=True, precision=PRECISION
+        )
+
+
+def test_an_elliptical_coverage_rule_is_given_whole():
+    from pydantic import ValidationError
+
+    from radiosim.core.sky.registry import VizierRepeatDetections
+
+    base = {
+        "image_col": "Pointing",
+        "radius_arcsec": 6.0,
+        "preferred_min_col": "SepPtg",
+        "description": "x",
+    }
+    centres = (LONE, FAR1)
+    VizierRepeatDetections(
+        **base,
+        image_centres=centres,
+        image_semi_axes_arcsec=(4920.0, 5146.0),
+        image_noise=(1.0, 2.0),
+        claim_noise_ratio=3.0,
+    )
+    with pytest.raises(ValidationError, match="not both"):
+        VizierRepeatDetections(
+            **base,
+            image_centres=centres,
+            image_semi_axes_arcsec=(4920.0, 5146.0),
+            image_half_side_arcsec=6000.0,
+        )
+    with pytest.raises(ValidationError, match="together or not at all"):
+        VizierRepeatDetections(**base, image_semi_axes_arcsec=(4920.0, 5146.0))
+    for axes in ((0.0, 5146.0), (4920.0, float("inf")), (-1.0, 1.0)):
+        with pytest.raises(ValidationError, match="finite and positive"):
+            VizierRepeatDetections(
+                **base, image_centres=centres, image_semi_axes_arcsec=axes
+            )
+    with pytest.raises(ValidationError, match="position name"):
+        VizierRepeatDetections(
+            **base, image_centres=("P1",), image_semi_axes_arcsec=(1.0, 1.0)
+        )
+    footprint = {"image_centres": centres, "image_semi_axes_arcsec": (1.0, 1.0)}
+    with pytest.raises(ValidationError, match="together or not at all"):
+        VizierRepeatDetections(**base, **footprint, image_noise=(1.0, 2.0))
+    with pytest.raises(ValidationError, match="together or not at all"):
+        VizierRepeatDetections(**base, **footprint, claim_noise_ratio=3.0)
+    with pytest.raises(ValidationError, match="one value per"):
+        VizierRepeatDetections(
+            **base, **footprint, image_noise=(1.0,), claim_noise_ratio=3.0
+        )
+    for noise in ((0.0, 1.0), (float("nan"), 1.0)):
+        with pytest.raises(ValidationError, match="finite and positive"):
+            VizierRepeatDetections(
+                **base, **footprint, image_noise=noise, claim_noise_ratio=3.0
+            )
+
+
+_NESTED_REGIONS = [
+    SkyRegion.cone(298.81, -19.43, 0.02),
+    SkyRegion.cone(298.82, -19.42, 0.05),
+    SkyRegion.cone(298.70, -19.50, 0.10),
+    SkyRegion.cone(298.90, -19.35, 0.08),
+    SkyRegion.cone(298.7953, -19.4380, 0.2),
+    SkyRegion.box(298.80, -19.44, 0.2, 0.15),
+    SkyRegion.union(
+        [SkyRegion.cone(298.81, -19.43, 0.03), SkyRegion.cone(298.65, -19.50, 0.06)]
+    ),
+]
+
+
+@pytest.mark.parametrize("selection", ["spw2", "spw9"])
+@pytest.mark.parametrize("flux_limit", [0.0, 0.005])
+@pytest.mark.parametrize(
+    "region", _NESTED_REGIONS, ids=[f"r{k}" for k in range(len(_NESTED_REGIONS))]
+)
+def test_a_region_inside_a_cone_loads_that_cones_rows_there(
+    fake_vizier, selection, flux_limit, region
+):
+    """Loading a region inside the 15 arcmin J1955 cone gives the rows the
+    whole cone loads in that region, with and without a flux limit: the
+    coverage rule judges each row by the packaged pointings, not by the rows
+    the region happens to hold."""
+    table = full_cone("j1955_15am")
+    kwargs = {} if selection == "spw2" else {"row_selection": selection}
+    raw = [answer_bytes("empty_cone_10as")] * 4
+
+    def load(where):
+        fake_vizier(table, raw_answers=raw)
+        return loader_registry.loader("mals")(
+            flux_limit=flux_limit,
+            release="dr1",
+            region=where,
+            precision=PRECISION,
+            **kwargs,
+        )
+
+    whole = load(_cone("j1955_15am")).point
+    assert whole is not None
+    inside = np.asarray(region.contains(whole.ra_rad, whole.dec_rad))
+    expected = _keys(
+        np.rad2deg(np.asarray(whole.ra_rad))[inside],
+        np.rad2deg(np.asarray(whole.dec_rad))[inside],
+        (np.asarray(whole.flux) * 1e3)[inside],
+    )
+    assert _loaded_keys(load(region)) == expected
 
 
 # ---------------------------------------------------------------------------
@@ -917,16 +1490,32 @@ def test_registry_declares_the_window_frequency_and_repeat_rule():
             assert other.freq_col is None and other.repeat_detections is None
     assert info.default_row_selection == "spw2"
     assert {name: s.freq_mhz for name, s in info.row_selections.items()} == NOMINAL_MHZ
-    assert info.repeat_detections == VizierRepeatDetections(
-        image_col="Pointing",
-        radius_arcsec=6.0,
-        preferred_min_col="SepPtg",
-        extended_col="Scode",
-        extended_values=("M",),
-        size_col="MajFWHM",
-        size_fraction=0.5,
-        description=info.repeat_detections.description,
+    # Each window carries its own rule: its images' footprint and noise.
+    assert info.repeat_detections is None
+    for selection, spw in SPW_OF.items():
+        rule = info.row_selections[selection].repeat_detections
+        assert rule is not None
+        assert info.resolve_repeat_detections(selection) is rule
+        assert rule == VizierRepeatDetections(
+            image_col="Pointing",
+            radius_arcsec=6.0,
+            preferred_min_col="SepPtg",
+            extended_col="Scode",
+            extended_values=("M",),
+            size_col="MajFWHM",
+            size_fraction=0.5,
+            image_centres=tuple(_pointing_names()),
+            image_semi_axes_arcsec=FOOTPRINT_ARCSEC[spw],
+            image_noise=tuple(_sigma20(spw).values()),
+            claim_noise_ratio=CLAIM_NOISE_RATIO,
+            description=rule.description,
+        )
+    assert info.resolve_repeat_detections(None) is info.resolve_repeat_detections(
+        "spw2"
     )
+    # A selection without its own rule uses the catalog's.
+    dr2 = VIZIER_POINT_CATALOGS["mals_dr2"]
+    assert dr2.resolve_repeat_detections("all") is dr2.repeat_detections
     assert info.resolve_freq_mhz(None) == 1006.0
     assert info.resolve_freq_mhz("spw9") == 1380.9
     # A selection without its own frequency, and a catalog without selections.
@@ -1173,7 +1762,7 @@ def test_simulator_visibilities_use_one_detection_at_its_frequency(
             "Flux": flux_mjy,
             "SpMALS": spmals,
             "Freq": np.array([1006.07, 1006.0, 1381.01, 1005.96], np.float32),
-            "Pointing": np.array(["P1", "P2", "P1", "P1"]),
+            "Pointing": np.array([LONE, FAR1, LONE, LONE]),
             "SepPtg": np.array([10.0, 50.0, 10.0, 20.0], np.float32),
             "Scode": np.array(["M", "M", "M", "S"]),
             "MajFWHM": np.array([100.0, 100.0, 100.0, 10.0]),

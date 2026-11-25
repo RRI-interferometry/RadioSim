@@ -28,6 +28,7 @@ from ...operations.region import BoxRegion, ConeRegion, SkyRegion
 from ...registry import (
     VIZIER_POINT_CATALOGS,
     VizierCatalogEntry,
+    VizierRepeatDetections,
     VizierRowRule,
     j2000_name_position_deg,
 )
@@ -179,7 +180,7 @@ class _VizierSources:
     minor_arcsec: np.ndarray | None
     pa_deg: np.ndarray | None
     # Image name, preference value and match radius (arcsec) of each row, for
-    # catalogs that list a source once per image (``info.repeat_detections``);
+    # catalogs that list a source once per image (the selection's repeat rule);
     # None otherwise.
     image: np.ndarray | None = None
     preference: np.ndarray | None = None
@@ -463,8 +464,13 @@ def _fetch_vizier_catalog(
     max_rows: int | None,
     allow_full_catalog: bool,
     row_rules: tuple[VizierRowRule, ...],
+    repeats: VizierRepeatDetections | None,
 ) -> Table | None:
     """Fetch the rows VizieR selects from ``info.vizier_table``, or ``None``.
+
+    ``repeats`` is the selection's repeat rule
+    (:meth:`VizierCatalogEntry.resolve_repeat_detections`); its columns are
+    requested too.
 
     Only the registry's one table is requested, so an answer never mixes in a
     sibling table of the same catalogue, and only a table of exactly that name
@@ -499,7 +505,6 @@ def _fetch_vizier_catalog(
             needed_cols.extend([info.major_col, info.minor_col, info.pa_col])
         if info.freq_col:
             needed_cols.append(info.freq_col)
-        repeats = info.repeat_detections
         if repeats is not None:
             needed_cols.extend([repeats.image_col, repeats.preferred_min_col])
             if repeats.extended_col is not None and repeats.size_col is not None:
@@ -694,6 +699,7 @@ def _extract_vizier_sources(
     flux_limit: float,
     freq_mhz: float,
     row_rules: tuple[VizierRowRule, ...],
+    repeats: VizierRepeatDetections | None,
 ) -> _VizierSources:
     n_rows = len(catalog)
     logger.info(f"Downloaded {n_rows:,} rows, processing...")
@@ -810,7 +816,6 @@ def _extract_vizier_sources(
     image = None
     preference = None
     match_radius = None
-    repeats = info.repeat_detections
     if repeats is not None:
         image = _extract_text_column(catalog, repeats.image_col)[valid_indices]
         preference = _extract_masked_column(catalog, repeats.preferred_min_col)[
@@ -963,19 +968,23 @@ def _covered_by_nearer_image(
     dec_rad: np.ndarray,
     image: np.ndarray,
     group: npt.NDArray[np.intp],
-    image_centres: tuple[str, ...],
-    half_side_arcsec: float,
+    repeats: VizierRepeatDetections,
 ) -> npt.NDArray[np.bool_]:
     """Rows that another image covers with its centre nearer to them.
 
-    A row is marked when an image other than its own covers its position (the
-    square of half side ``half_side_arcsec`` about the image centre in the SIN
-    projection, axes along RA and Dec, on the near hemisphere) and that
-    image's centre is nearer to the row than its own image's centre, unless
-    that image has a row in the row's group. Every image is named by its
-    ``JHHMMSS.ss+DDMMSS.s`` centre in ``image_centres``; a row of an image
-    not listed there raises.
+    A row is marked when an image other than its own covers its position and
+    that image's centre is nearer to the row than its own image's centre,
+    unless that image has a row in the row's group, and, with
+    ``repeats.image_noise``, unless that image's noise exceeds
+    ``repeats.claim_noise_ratio`` times the noise of the row's own image. An
+    image covers its footprint about its centre in the SIN projection, axes
+    along RA (east) and Dec (north), on the near hemisphere: the square of
+    half side ``repeats.image_half_side_arcsec`` or the ellipse of semi-axes
+    ``repeats.image_semi_axes_arcsec``. Every image is named by its
+    ``JHHMMSS.ss+DDMMSS.s`` centre in ``repeats.image_centres``; a row of an
+    image not listed there raises.
     """
+    image_centres = repeats.image_centres
     index = {name: k for k, name in enumerate(image_centres)}
     names = [str(name) for name in image]
     unknown = sorted(set(names) - set(index))
@@ -990,7 +999,22 @@ def _covered_by_nearer_image(
     centre_ra, centre_dec = centres[:, 0], centres[:, 1]
     centre_xyz = _unit_vectors(centre_ra, centre_dec)
     row_xyz = _unit_vectors(ra_rad, dec_rad)
-    half_side_rad = np.deg2rad(half_side_arcsec / 3600.0)
+    semi_axes_rad: tuple[float, float] | None = None
+    half_side_rad = 0.0
+    if repeats.image_semi_axes_arcsec is not None:
+        east_arcsec, north_arcsec = repeats.image_semi_axes_arcsec
+        semi_axes_rad = (
+            float(np.deg2rad(east_arcsec / 3600.0)),
+            float(np.deg2rad(north_arcsec / 3600.0)),
+        )
+    elif repeats.image_half_side_arcsec is not None:
+        half_side_rad = float(np.deg2rad(repeats.image_half_side_arcsec / 3600.0))
+    else:
+        raise ValueError(
+            f"Catalog '{catalog_key}': image centres without a footprint, which "
+            "the registry model rejects."
+        )
+    noise = np.asarray(repeats.image_noise, dtype=np.float64)
     n_images = len(image_centres)
     in_group = np.unique(group * n_images + own)
     marked = np.zeros(len(names), dtype=np.bool_)
@@ -1005,20 +1029,29 @@ def _covered_by_nearer_image(
         m_coord = np.sin(dec_rad[row]) * np.cos(centre_dec[other]) - np.cos(
             dec_rad[row]
         ) * np.sin(centre_dec[other]) * np.cos(delta_ra)
-        covers = (
-            (cosines[local, other] > 0.0)
-            & (np.abs(l_coord) <= half_side_rad)
-            & (np.abs(m_coord) <= half_side_rad)
-        )
+        covers = cosines[local, other] > 0.0
+        if semi_axes_rad is not None:
+            east_rad, north_rad = semi_axes_rad
+            covers &= (l_coord / east_rad) ** 2 + (m_coord / north_rad) ** 2 <= 1.0
+        else:
+            covers &= (np.abs(l_coord) <= half_side_rad) & (
+                np.abs(m_coord) <= half_side_rad
+            )
         claims = covers & ~np.isin(group[row] * n_images + other, in_group)
+        if repeats.claim_noise_ratio is not None:
+            claims &= noise[other] <= repeats.claim_noise_ratio * noise[own[row]]
         marked[row[claims]] = True
     return marked
 
 
 def _keep_one_detection(
-    *, catalog_key: str, info: VizierCatalogEntry, sources: _VizierSources
+    *,
+    catalog_key: str,
+    repeats: VizierRepeatDetections | None,
+    sources: _VizierSources,
 ) -> _VizierSources:
-    """Apply ``info.repeat_detections``: keep one image of each repeat group.
+    """Apply ``repeats`` (the selection's repeat rule): keep one image of each
+    repeat group.
 
     Each group of repeat detections (:func:`_repeat_groups`) keeps only its
     rows from the image of the row with the smallest preference value; on a
@@ -1027,7 +1060,6 @@ def _keep_one_detection(
     and is kept. With image centres, a kept row is then dropped when a nearer
     image covers it (:func:`_covered_by_nearer_image`).
     """
-    repeats = info.repeat_detections
     image = sources.image
     preference = sources.preference
     radius = sources.match_radius_arcsec
@@ -1042,15 +1074,14 @@ def _keep_one_detection(
     keep = image == kept_image[group]
     n_dropped = int(np.count_nonzero(~keep))
     n_covered = 0
-    if repeats.image_centres and repeats.image_half_side_arcsec is not None:
+    if repeats.image_centres:
         covered = keep & _covered_by_nearer_image(
             catalog_key=catalog_key,
             ra_rad=sources.ra_rad,
             dec_rad=sources.dec_rad,
             image=image,
             group=group.astype(np.intp),
-            image_centres=repeats.image_centres,
-            half_side_arcsec=repeats.image_half_side_arcsec,
+            repeats=repeats,
         )
         n_covered = int(np.count_nonzero(covered))
         keep &= ~covered
@@ -1165,6 +1196,7 @@ def _load_from_vizier_catalog(
     # are at the selected rows' nominal frequency; each row's ``ref_freq``
     # comes from ``info.freq_col`` when the catalog has one.
     freq_mhz = info.resolve_freq_mhz(row_selection)
+    repeats = info.resolve_repeat_detections(row_selection)
     catalog = _fetch_vizier_catalog(
         catalog_key=catalog_key,
         info=info,
@@ -1173,6 +1205,7 @@ def _load_from_vizier_catalog(
         max_rows=max_rows,
         allow_full_catalog=allow_full_catalog,
         row_rules=row_rules,
+        repeats=repeats,
     )
     if catalog is None:
         _warn_empty_load(
@@ -1199,9 +1232,12 @@ def _load_from_vizier_catalog(
         flux_limit=flux_limit,
         freq_mhz=freq_mhz,
         row_rules=row_rules,
+        repeats=repeats,
     )
     sources = _apply_region_and_dedup(sources=sources, region=region)
-    sources = _keep_one_detection(catalog_key=catalog_key, info=info, sources=sources)
+    sources = _keep_one_detection(
+        catalog_key=catalog_key, repeats=repeats, sources=sources
+    )
 
     if sources.n_sources == 0:
         _warn_empty_load(

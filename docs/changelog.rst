@@ -302,8 +302,8 @@ Fixed
 
 - MALS DR1 (``load_mals(release="dr1")``, ``kind: mals_dr1``, or
   ``kind: mals`` with ``release: dr1``) now loads one spectral window, each
-  row at its catalogued frequency. Of a source detected in overlapping
-  pointings, it loads the detections of one pointing only. The VizieR table
+  row at its catalogued frequency, and takes each source and each piece of
+  sky from one pointing. The VizieR table
   ``J/ApJS/270/33/catalog`` (Deka et al. 2024) is the SPW2 catalogue
   (1006.0 MHz) followed by the SPW9 catalogue (1380.9 MHz), and each lists a
   source once per pointing that detected it. Before, every row loaded as its
@@ -311,8 +311,10 @@ Fixed
   row's ``Freq`` (1005.88-1006.14 MHz) and 13.1% below every SPW9 row's
   (1380.75-1381.11 MHz).
 
-  Measured with the real loader on the IDIA VizieR mirror on 2026-11-20 (UTC)
-  with no flux limit:
+  Measured with the loader on the whole DR1 table (735,646 rows, downloaded
+  from the IDIA VizieR mirror on 2026-11-25 UTC), each cone answered with
+  the rows VizieR serves for it, no flux limit unless stated; "before" is
+  every row of the cone, as the unfixed loader loaded it:
 
   - In the audit's 10 arcsec cone at (RA, Dec) = (169.7877, -6.0254) deg, one
     source loaded as 3 sources, 45.801 mJy in all. Those were two SPW2
@@ -320,20 +322,31 @@ Fixed
     and an SPW9 detection (13.357 mJy). It now loads once: 17.660 mJy at
     1006.07 MHz, or 13.357 mJy at 1381.01 MHz with ``row_selection: spw9``.
   - In a 30 arcmin cone at the same centre, where two pointings overlap,
-    290 rows (2304.046 mJy) were loaded. SPW2 now loads 137 sources
-    (1015.893 mJy): the SPW9 rows are gone, and so are 40 repeat SPW2
-    detections carrying 462.019 mJy, 31.3% of the SPW2 flux. ``spw9`` loads
+    290 rows (2304.046 mJy) were loaded. SPW2 now loads 136 sources
+    (1013.748 mJy): the SPW9 rows are gone, and so are 41 of the 177 SPW2
+    rows, carrying 464.164 mJy, 31.4% of the SPW2 flux. ``spw9`` loads
     106 sources (742.222 mJy), dropping 7 repeats (83.912 mJy, 10.2%). With a
-    1 mJy flux limit the counts are 229 rows (2263.463 mJy) before and 102
-    (996.764 mJy) or 84 (728.332 mJy) after.
+    1 mJy flux limit the counts are 229 rows (2263.463 mJy) before and 99
+    (988.804 mJy) or 84 (728.332 mJy) after.
   - In a 45 arcmin cone at (349.7983, -42.3710) deg, where three pointings
-    overlap, 2774 rows (21283.312 mJy) became 1070 (5612.155 mJy, SPW2) or
-    712 (4542.992 mJy, SPW9). In a 30 arcmin cone at (349.4047, -42.2960) deg
-    it was 1244 rows (17425.231 mJy), now 462 (4509.668 mJy) or 319
-    (3722.938 mJy). The brightest repeat there is J2319-4206, the central
+    overlap, 2774 rows (21283.312 mJy) became 1022 (5577.293 mJy, SPW2) or
+    692 (4354.160 mJy, SPW9). In a 30 arcmin cone at (349.4047, -42.2960) deg
+    it was 1244 rows (17425.231 mJy), now 431 (4492.577 mJy) or 307
+    (3541.866 mJy). The brightest repeat there is J2319-4206, the central
     source of pointing J231907.55-420640.5. It is an extended source also
     detected by J231915.61-423750.4: 1437.323 and 1118.722 mJy 15.3 arcsec
-    apart in SPW2, and 1124.185 and 969.179 mJy 9.7 arcsec apart in SPW9.
+    apart in SPW2, and 1124.185 and 969.179 mJy 9.7 arcsec apart in SPW9;
+    the first of each pair is loaded. A 138.930 mJy SPW9 fragment of it
+    that J231915.61-423750.4 lists 33.2 arcmin from its centre, which no
+    match radius links, is no longer loaded.
+  - In a 15 arcmin cone at (298.7953, -19.4380) deg, 138 rows (6376.565 mJy)
+    became 57 (1555.625 mJy, SPW2) or 48 (1272.438 mJy, SPW9). J1955-1926 is
+    1373.441 mJy in J195243.90-193623.7; J195302.23-203633.0, 77 arcmin from
+    its own centre, lists five fragments of it 64.6-95.1 arcsec away
+    (484.646, 46.106, 21.071, 19.913 and 19.312 mJy, 591.048 mJy in all),
+    which loaded beside it until this release and no longer do. Loaded live
+    from the IDIA mirror the same day, the cone gives the same 57 and 48
+    sources (65 and 48 before the coverage rule).
   - Inside the single pointing J095123.18-325554.8 (45 arcmin cone at
     (147.8466, -32.9319) deg), 1833 rows became 1124 (SPW2) or 709 (SPW9),
     with no repeats.
@@ -341,44 +354,129 @@ Fixed
   The frequency label alone changes a flux extrapolated with a spectral index
   by ``(Freq / 1200 MHz) ** alpha`` at every frequency. That is +13.1% for an
   SPW2 row and -9.4% for an SPW9 row at ``alpha = -0.7``. It does not touch
-  rows without ``SpMALS``, which keep the default index 0. Over the 137 SPW2
+  rows without ``SpMALS``, which keep the default index 0. Over the 136 SPW2
   sources of the 30 arcmin cone at (169.7877, -6.0254) deg, the 150 MHz flux
-  was 13.72% too high under the old label (3288.555 against 2891.772 mJy).
+  was 13.73% too high under the old label (3286.410 against 2889.627 mJy).
   Over its 106 SPW9 sources, it was 10.12% too low (2328.781 against
   2590.937 mJy).
 
   The new ``row_selection`` option picks the window: ``spw2`` (default) or
-  ``spw9``. Two rows of different pointings are taken as repeats when they are
-  within 6 arcsec, or, for a multi-Gaussian (``Scode = M``) row, within half
-  its fitted ``MajFWHM``. The 6 arcsec radius is the paper's SPW2-SPW9 match
-  radius and the half major axis is its rule for ``M``-type sources
-  (Deka et al. 2024, Sect. 5). Rows linked directly or through other rows form
-  a group. A group keeps the rows of the pointing whose detection is nearest
-  its pointing centre, with ties broken by pointing name, so the result does
-  not depend on row order.
+  ``spw9``. Each window has its own repeat rule
+  (``VIZIER_POINT_CATALOGS["mals_dr1"].row_selections[w].repeat_detections``):
 
-  The whole DR1 table (downloaded 2026-11-20 UTC) shows what the rule leaves.
-  Of all kept detections from different pointings, the pairs within the
-  larger ``MajFWHM`` of the two number 203 in SPW2 (summing the fainter flux
-  of each, 1.810 Jy, 0.045% of the loaded SPW2 flux) and 44 in SPW9
-  (0.585 Jy). These are nearly all fragments of very extended sources, seen
-  at the edge of the farther pointing's beam. With 6 arcsec alone, the pairs
-  within 6 arcsec or half the larger ``MajFWHM`` would number 406 (9.292 Jy)
-  and 106 (3.352 Jy); with this rule, 18 (0.096 Jy) and 2 (0.007 Jy).
+  - *Repeats.* Two rows of different pointings are taken as repeats when
+    they are within 6 arcsec, or, for a multi-Gaussian (``Scode = M``) row,
+    within half its fitted ``MajFWHM``. The 6 arcsec radius is the paper's
+    SPW2-SPW9 match radius and the half major axis is its rule for
+    ``M``-type sources (Deka et al. 2024, Sect. 5). Rows linked directly or
+    through other rows form a group. A group keeps the rows of the pointing
+    whose detection is nearest its pointing centre, with ties broken by
+    pointing name, so the result does not depend on row order.
+  - *Coverage.* Far from its centre an image lists a bright source as
+    several rows tens of arcseconds from where a nearer image lists it, and
+    no match radius links them. A row the groups keep is now dropped when
+    another pointing's image in the same window covers it and that
+    pointing's centre is nearer, unless that pointing has a row in its group
+    or its ``sigma20`` is more than 3 times the row's own pointing's. DR1's
+    images end where the primary-beam correction stops: "we adopted a cut
+    off value of 0.05 which resulted in primary beam corrected SPW9 and SPW2
+    images of extent ~1.92 deg and ~2.73 deg in diameter, respectively"
+    (Sect. 3.2), inside the 6k x 6k images of 2 arcsec pixels ("a span of
+    3.3 deg", Sect. 2). On the whole table the rows of every pointing fill
+    the same ellipse in its SIN plane, longer north-south than east-west:
+    81.99 x 85.76 arcmin (SPW2) and 57.74 x 60.28 arcmin (SPW9) semi-axes,
+    east x north, the smallest such ellipse holding every row of the window,
+    and the footprint used (rounded up to the arcsecond). Its east-west axes
+    are the paper's diameters; the rows end at ``SepPtg`` 85.75 and 60.25
+    arcmin, not at a circular cut. Each ``Pointing`` name is its centre
+    (``tablea1`` note G1; on every row it equals ``SepPtg`` to 1.01 arcsec),
+    and the 391 names of ``J/ApJS/270/33/tablea1`` and each pointing's
+    ``sigma20`` in each window (one value per pointing and window on every
+    row) are packaged with the registry (``registry/mals_dr1_pointings.py``),
+    so the rule does not depend on which pointings have rows in a region.
+
+  The whole table (no flux limit) shows what this keeps and leaves. The
+  repeat rule alone keeps 478,591 of 495,325 SPW2 rows (3987.445 Jy) and
+  235,008 of 240,321 SPW9 rows (1683.510 Jy); the coverage rule then drops
+  1,465 SPW2 rows (6.523 Jy) and 516 SPW9 rows (1.316 Jy), leaving 477,126
+  (3980.923 Jy) and 234,492 (1682.194 Jy). The loader gives exactly these
+  rows, also with the table shuffled. Two measures of what is still loaded
+  twice:
+
+  - *Fragment measure* (the DR2 review's): a loaded row whose nearest other
+    pointing centre is at least 5 arcmin nearer than its own (and within the
+    window's largest ``SepPtg``), where that pointing lists a brighter row
+    within 100 arcsec but none within 6 arcsec. Before the coverage rule it
+    finds 495 SPW2 rows (3.529 Jy), worst 0.25 / 0.5 / 1 deg cones 27.6 /
+    24.2 / 17.9% of the loaded flux, and 128 SPW9 rows (0.478 Jy), 21.9 /
+    8.9 / 4.1%. Now it finds 23 SPW2 rows (0.119 Jy, 0.003%), worst cones
+    6.1% at (191.7261, -4.5885), 1.9% at (298.8686, -20.3740) and 0.9% at
+    (339.3338, -14.6273) deg, and no SPW9 row.
+  - *Listing measure* (no centres, no links): at each bright position (rows
+    of at least 20 mJy, greedily taken brightest first, none within 90 arcsec
+    of another), the loaded flux within 90 arcsec minus the most any single
+    pointing lists there. Before: 1.120 Jy in SPW2 (0.028%), worst cones
+    19.2 / 9.9 / 3.7%, and 0.373 Jy in SPW9 (0.022%), 14.1 / 8.7 / 2.4%.
+    Now: 0.059 Jy at 7 SPW2 positions (0.001%), worst cones 6.1% at
+    (191.7299, -4.5949) and 1.0 / 0.4% at (339.5617, -14.1047) deg, and
+    0.013 Jy at one SPW9 position (0.001%), 1.1 / 0.4 / 0.2% at (349.5976,
+    -42.3691) deg.
+
+  Every SPW2 worst cone lies 22-56 arcmin from one of the pointings Deka et
+  al. flag for problematic SPW2 images (J124448.99-044610.2,
+  J195302.23-203633.0, J223826.48-134422.6): what is left is what the noise
+  condition lets through. Real sky the coverage rule can lose: 588 SPW2 rows
+  (1.469 Jy) and 238 SPW9 rows (0.505 Jy) it drops have no row of the
+  claiming pointing within 100 arcsec. Every one of them of at least 3 mJy
+  was looked up in NVSS (SUMSS south of -40 deg) through the IDIA mirror: 5
+  of 65 SPW2 rows (25.2 mJy at their MALS reading, 14.8 mJy by the survey)
+  and 4 of 32 SPW9 rows (32.6 and 13.3 mJy) have a survey source within
+  30 arcsec, against 59%, 93% and 100% of loaded SPW2 rows of matched flux
+  and ``SepPtg`` at 3-10, 10-50 and above 50 mJy (70%, 100% and 100% in
+  SPW9). None of the 8 above 50 mJy
+  (701.2 mJy) has one within 60 arcsec; below 3 mJy (729 rows, 0.607 Jy)
+  NVSS is too shallow to tell. The rest of what the rule drops, 877 SPW2
+  rows (5.054 Jy) and 278 SPW9 rows (0.811 Jy), is listed by the claiming
+  pointing within 100 arcsec.
+
+  Without the noise condition the measures above reach zero, but the rule
+  drops 1,919 SPW2 rows (9.889 Jy), and 171 rows of at least 3 mJy
+  (2.863 Jy) that a pointing more than 3 times noisier claims without
+  listing them include 124 with a survey source (2.641 Jy at their MALS
+  reading, 1.559 Jy by the survey), most under J223826.48-134422.6 (SPW2
+  ``sigma20`` 2529.75 uJy/beam, 38.6 times the median) and
+  J002546.66-124725.2 (921.12). The ratio 3 is a judgement: 2 leaves 44 SPW2
+  fragment rows (0.205 Jy, worst 0.25 deg cone 19.9%) and loses 509 rows
+  (1.343 Jy) to claims, 5 leaves 19 (0.110 Jy, 6.1%) and loses 609 (1.501
+  Jy). In SPW9 the condition changes one row. Groups are still kept from the
+  nearest detection whatever its noise: 156 SPW2 groups (7.026 Jy kept) keep
+  a pointing more than 3 times noisier than another of their pointings,
+  whose detections total 6.903 Jy; in 38 of the 56 with a survey flux the
+  quieter reading is the nearer one to it.
 
   Each row's ``ref_freq`` is its ``Freq``. The model reference frequency,
   the flux limit and the provenance ``flux_completeness_freq_hz`` are at the
   window's nominal frequency, and ``provenance.notes`` names the window.
   ``SpMALS``, the index from TGSS ADR1 at 147 MHz to the row's own flux at
   its own ``Freq``, is now consistent with the frequency it is applied from.
+  The flux limit is applied by VizieR to each detection before the rules,
+  so a source whose nearer detection is below it loads from another
+  pointing. A region loads the rows a larger cone loads inside it: 1,200
+  sub-regions (cones, boxes and unions, at flux limits 0 and 10 mJy, in both
+  windows) of 120 one-degree cones gave no differing row.
 
   The registry gains ``VizierCatalogEntry.freq_col``,
   ``VizierRowSelection.freq_mhz``, ``VizierCatalogEntry.repeat_detections``
-  (``VizierRepeatDetections``, with an optional size rule) and single-value
-  text ``VizierRowRule`` values. Text rule values now compare equal whether
-  VizieR's parser returns them as text or as bytes. No other catalogue's
-  request or result changes; the ``mals_dr2`` loads were checked live to be
-  byte identical.
+  and ``VizierRowSelection.repeat_detections`` (``VizierRepeatDetections``,
+  with an optional size rule, an elliptical footprint
+  ``image_semi_axes_arcsec`` and a noise condition ``image_noise`` /
+  ``claim_noise_ratio``), and single-value text ``VizierRowRule`` values.
+  Text rule values now compare equal whether VizieR's parser returns them
+  as text or as bytes. No other catalogue's request or result changes:
+  80 offline cases over every other VizieR registry key (each selection, a
+  cone and a ``max_rows`` load, two flux limits) are identical, and
+  ``mals_dr2`` (all three selections) and ``vlass`` (all three) were
+  checked live to give identical sources.
 
   **Breaking:** MALS DR1 skies have fewer sources and different reference
   frequencies. Reload them and rerun their simulations.

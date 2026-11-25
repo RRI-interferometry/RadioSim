@@ -127,9 +127,10 @@ def load_mals(
     -------
     SkyModel
         Sky model with MALS sources. Each row carries its catalogued image
-        frequency (DR1 ``Freq``, DR2 ``RefFreq``) as ``ref_freq``, and a
-        source detected in overlapping pointings is loaded from the pointing
-        nearest it (``VIZIER_POINT_CATALOGS[key].repeat_detections``).
+        frequency (DR1 ``Freq``, DR2 ``RefFreq``) as ``ref_freq``, and each
+        source and each piece of sky is loaded from one pointing (the
+        selection's repeat rule,
+        ``VIZIER_POINT_CATALOGS[key].resolve_repeat_detections(row_selection)``).
     """
     key = f"mals_{release.lower()}"
     if key not in VIZIER_POINT_CATALOGS:

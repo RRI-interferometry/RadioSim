@@ -488,6 +488,7 @@ def test_flux_limit_applies_to_the_preferred_entry():
         flux_limit=2.5e-3,
         freq_mhz=VIZIER_POINT_CATALOGS["vlass"].freq_mhz,
         row_rules=VIZIER_POINT_CATALOGS["vlass"].resolve_row_rules("all"),
+        repeats=None,
     )
     np.testing.assert_array_equal(sources.flux_jy, [3.0e-3])
 
@@ -527,6 +528,7 @@ def test_missing_flag_column_raises():
             flux_limit=0.0,
             freq_mhz=VIZIER_POINT_CATALOGS["vlass"].freq_mhz,
             row_rules=VIZIER_POINT_CATALOGS["vlass"].resolve_row_rules("all"),
+            repeats=None,
         )
 
 
@@ -546,6 +548,7 @@ def test_masked_flag_fails_its_rule():
         flux_limit=0.0,
         freq_mhz=VIZIER_POINT_CATALOGS["vlass"].freq_mhz,
         row_rules=VIZIER_POINT_CATALOGS["vlass"].resolve_row_rules("all"),
+        repeats=None,
     )
     np.testing.assert_array_equal(sources.flux_jy, [3.0e-3])
 
@@ -849,6 +852,7 @@ def test_all_requested_columns_unknown_raises_naming_them(fake_vizier):
             max_rows=None,
             allow_full_catalog=False,
             row_rules=rules,
+            repeats=None,
         )
 
 
@@ -877,6 +881,7 @@ def test_unknown_constraint_column_with_an_empty_selection_raises(fake_vizier):
             max_rows=None,
             allow_full_catalog=False,
             row_rules=rules,
+            repeats=None,
         )
 
 

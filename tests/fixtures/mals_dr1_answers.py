@@ -1,10 +1,10 @@
 """Raw VizieR answers for the MALS DR1 loader tests (audit major 28).
 
 Source: VizieR ``J/ApJS/270/33/catalog`` (Deka et al. 2024, ApJS 270, 33),
-served by the IDIA mirror ``vizier.idia.ac.za`` on 2026-11-20 (UTC) and stored
-byte for byte under ``tests/fixtures/mals_dr1/``. ``capture_log.json`` there
-records each request (the URL VizieR echoes, the columns and constraints) and
-the capture time. Every answer is an HTTP 200 VOTable as the server sent it to
+served by the IDIA mirror ``vizier.idia.ac.za`` on 2026-11-20 and 2026-11-25
+(UTC) and stored byte for byte under ``tests/fixtures/mals_dr1/``.
+``capture_log.json`` there records each request (the URL VizieR echoes, the
+columns and constraints) and, for the 2026-11-25 answers, the capture time. Every answer is an HTTP 200 VOTable as the server sent it to
 astroquery's ``query_region_async`` / ``get_catalogs_async``.
 
 ``<cone>_full``: every row of the cone (``Flux >= 0``), both spectral windows,
@@ -32,6 +32,54 @@ with the loader's columns plus independent columns for the tests:
   a compact source within half its size.
 - ``j0636_tie_10as``: 10 arcsec around (100.04582, -31.48571) deg, one
   source detected in two pointings at the same ``SepPtg`` (55.44 arcmin).
+
+Captured on 2026-11-25 (UTC) for the coverage rule, with the same columns plus
+``sigma20`` (each row's pointing noise in its window):
+
+- ``j1955_15am``: 15 arcmin around (298.7953, -19.4380) deg, where pointings
+  J195243.90-193623.7, J195302.23-203633.0 and J200008.58-192138.3 overlap.
+  It holds J1955-1926 (1373.441 mJy in J195243.90-193623.7) and the five
+  fragments J195302.23-203633.0 lists 64-95 arcsec around it (484.646,
+  46.106, 21.071, 19.913 and 19.312 mJy), plus that pointing's 1131.627 mJy
+  detection 29.5 arcsec away, which is in the source's repeat group.
+- ``j1955_fragment_10as``: 10 arcsec around the 484.646 mJy fragment
+  (298.828629947, -19.418173383) deg; the only row is that fragment, so the
+  pointing that claims it has no row in the answer.
+- ``j0249_edge_10as``: 10 arcsec around (42.44747, 3.25912) deg, an SPW2 row
+  of J024939.93+044028.9 84.95 arcmin from its centre. J025509.79+025345.9
+  is nearer, but the row lies just east of the end of its SPW2 image.
+- ``j2314_edge_10as``: 10 arcsec around (348.50139, -42.73797) deg, the same
+  case in SPW9: a row of J231621.00-433746.8 at 59.33 arcmin, just beyond
+  the SPW9 image of the nearer J231915.61-423750.4.
+- ``j0235_size_10as``: 10 arcsec around (38.96752, 10.31753) deg, an SPW2 row
+  of J024122.37+101845.7 at 81.21 arcmin that J024027.19+095713.0 images at
+  71.1 arcmin from its centre: inside an SPW2 image, outside an SPW9 one.
+- ``j2317_group_30as``: 30 arcsec around (349.2868, -42.38981) deg, an SPW2
+  extended source whose repeat group holds rows of J231907.55-420640.5
+  (kept, 27.6 arcmin), J231621.00-433746.8 and J231915.61-423750.4, whose
+  centre is nearer the kept row (12.9 and 14.4 arcsec from it).
+- ``j0637_group_10as``: 10 arcsec around (99.49621, -31.31344) deg, the same
+  case in SPW9 (J063602.28-311312.5 kept, J063613.53-310646.3 nearer).
+- ``j0021_noisy_10as``: 10 arcsec around (5.4755, -12.56775) deg, a
+  676.438 mJy SPW2 source of J001708.03-125624.9 (73.25 arcmin) inside the
+  image of the nearer J002546.66-124725.2, whose SPW2 sigma20 is 6.6 times
+  higher and which lists nothing there.
+- ``centre_<pointing>_10as``: 10 arcsec around the centre of each pointing
+  that could claim a captured row (or would, under a mutant rule) but has no
+  other captured row with ``sigma20``: J002546.66-124725.2,
+  J024027.19+095713.0, J025509.79+025345.9, J095123.18-325554.8,
+  J111457.57-051721.4 and J111917.36-052707.9. Each holds that pointing's
+  central source, so its noise in each window.
+
+``tablea1`` is the pointing table ``J/ApJS/270/33/tablea1`` as the server sent
+it to ``get_catalogs_async`` on 2026-11-25 (UTC), with columns ``ID`` (the
+pointing name, "JHHMMSS.ss+DDMMSS.s", note G1: "based on R.A. and declination
+(J2000) of the bright radio source at the center of the pointing"), ``flag``
+("*" for a field removed from the spectral index analysis owing to
+problematic SPW2 images), and the SPW9 (``sigma1-SPW9``, ``sigma2-SPW9``) and
+SPW2 (``sigma1-v``, ``sigma2-v``) rms at one and two primary-beam FWHM: 395
+observations of 391 pointings (four observed twice are listed twice, the
+second time with null noise).
 
 ``j2319_6am_spw2_0jy`` and ``j2319_6am_spw9_5mjy`` are the server's answers to
 the loader's own request shape (its columns, ``SPW/WB=LSPW_2`` with
@@ -78,6 +126,20 @@ CONES_DEG: dict[str, tuple[float, float, float]] = {
     "j1955_chain_3am": (298.81375, -19.43474, 0.05),
     "j2319_chain_3am": (349.47000, -42.24108, 0.05),
     "j0636_tie_10as": (100.04582, -31.48571, 10.0 / 3600.0),
+    "j1955_15am": (298.7953, -19.4380, 0.25),
+    "j1955_fragment_10as": (298.828629947, -19.418173383, 10.0 / 3600.0),
+    "j0249_edge_10as": (42.44747, 3.25912, 10.0 / 3600.0),
+    "j2314_edge_10as": (348.50139, -42.73797, 10.0 / 3600.0),
+    "j0235_size_10as": (38.96752, 10.31753, 10.0 / 3600.0),
+    "j2317_group_30as": (349.2868, -42.38981, 30.0 / 3600.0),
+    "j0637_group_10as": (99.49621, -31.31344, 10.0 / 3600.0),
+    "j0021_noisy_10as": (5.4755, -12.56775, 10.0 / 3600.0),
+    "centre_j0025m1247_10as": (6.444416666666666, -12.790333333333333, 10.0 / 3600.0),
+    "centre_j0240p0957_10as": (40.11329166666666, 9.95361111111111, 10.0 / 3600.0),
+    "centre_j0255p0253_10as": (43.790791666666664, 2.8960833333333333, 10.0 / 3600.0),
+    "centre_j0951m3255_10as": (147.84658333333334, -32.931888888888885, 10.0 / 3600.0),
+    "centre_j1114m0517_10as": (168.73987499999998, -5.2892777777777775, 10.0 / 3600.0),
+    "centre_j1119m0527_10as": (169.82233333333332, -5.452194444444444, 10.0 / 3600.0),
 }
 
 EMPTY_ANSWERS = (
@@ -113,6 +175,13 @@ def parse_answer(content: bytes) -> Table | None:
         table = tables[0].to_table(use_names_over_ids=True)
     table.meta["name"] = tables[0].name
     return table
+
+
+def pointing_names() -> list[str]:
+    """The distinct pointing names of ``tablea1``, sorted."""
+    table = parse_answer(answer_bytes("tablea1"))
+    assert table is not None
+    return sorted({str(name) for name in table["ID"]})
 
 
 def full_cone(name: str) -> Table:

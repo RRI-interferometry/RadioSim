@@ -6,6 +6,7 @@ fields at import time rather than raising runtime ``KeyError``s.
 
 from __future__ import annotations
 
+import math
 import re
 from typing import NotRequired, TypedDict
 
@@ -16,6 +17,11 @@ from ..containers import MonopoleConvention
 # Re-exported here so existing import sites keep working; the filesystem IO
 # itself lives in ``registry.footprint_assets`` (no IO in this metadata module).
 from .footprint_assets import load_catalog_footprint_asset
+from .mals_dr1_pointings import (
+    MALS_DR1_POINTINGS,
+    MALS_DR1_SIGMA20_SPW2,
+    MALS_DR1_SIGMA20_SPW9,
+)
 from .mals_dr2_pointings import MALS_DR2_POINTINGS
 
 # Conversion factor from a catalog's native flux unit to Jy.  Catalogs that
@@ -306,15 +312,24 @@ class VizierRepeatDetections(BaseModel):
     of them are kept.
 
     With ``image_centres`` (every image's name, which encodes its centre as
-    ``JHHMMSS.ss+DDMMSS.s``) and ``image_half_side_arcsec``, each piece of sky
-    is also taken from one image: a row kept by the groups above is dropped
-    when another image covers its position and has its centre nearer to it
-    than the row's own image has, unless that image has a row in the row's
-    group (which already chose between them). An image covers the square of
-    half side ``image_half_side_arcsec`` about its centre in the orthographic
-    (SIN) projection, axes along RA and Dec. This removes what no match
-    radius can: an image far from its centre lists one source as several
-    rows tens of arcseconds from where a nearer image lists it (MALS DR2).
+    ``JHHMMSS.ss+DDMMSS.s``) and a footprint, each piece of sky is also taken
+    from one image: a row kept by the groups above is dropped when another
+    image covers its position and has its centre nearer to it than the row's
+    own image has, unless that image has a row in the row's group (which
+    already chose between them). Positions are placed in each image's
+    orthographic (SIN) projection about its centre, axes along RA (east) and
+    Dec (north), on the near hemisphere. The footprint is either the square of
+    half side ``image_half_side_arcsec`` (MALS DR2) or the ellipse of semi-axes
+    ``image_semi_axes_arcsec`` (east, north; MALS DR1, whose images end where
+    the primary-beam correction stops). This removes what no match radius
+    can: an image far from its centre lists one source as several rows tens
+    of arcseconds from where a nearer image lists it.
+
+    With ``image_noise`` (one value per image, in ``image_centres`` order) and
+    ``claim_noise_ratio``, an image claims a row only if its noise is at most
+    ``claim_noise_ratio`` times the noise of the row's own image: a much
+    noisier image lists little of the sky it covers, and would otherwise
+    remove the quieter image's sources there.
     """
 
     model_config = {"frozen": True}
@@ -361,6 +376,27 @@ class VizierRepeatDetections(BaseModel):
         gt=0.0,
         description="Half side of each image's square footprint (arcsec)",
     )
+    image_semi_axes_arcsec: tuple[float, float] | None = Field(
+        default=None,
+        description=(
+            "East and north semi-axes of each image's elliptical footprint (arcsec)"
+        ),
+    )
+    image_noise: tuple[float, ...] = Field(
+        default=(),
+        description=(
+            "Noise of each image, in ``image_centres`` order (empty: every "
+            "image may claim)"
+        ),
+    )
+    claim_noise_ratio: float | None = Field(
+        default=None,
+        gt=0.0,
+        allow_inf_nan=False,
+        description=(
+            "Largest ratio of a claiming image's noise to the row's own image's noise"
+        ),
+    )
     description: str = Field(
         ...,
         min_length=1,
@@ -369,15 +405,50 @@ class VizierRepeatDetections(BaseModel):
 
     @model_validator(mode="after")
     def _validate_coverage_rule(self) -> VizierRepeatDetections:
-        if bool(self.image_centres) != (self.image_half_side_arcsec is not None):
+        footprints = [
+            footprint
+            for footprint in (self.image_half_side_arcsec, self.image_semi_axes_arcsec)
+            if footprint is not None
+        ]
+        if len(footprints) > 1:
             raise ValueError(
-                "VizierRepeatDetections: image_centres and image_half_side_arcsec "
-                "are given together or not at all"
+                "VizierRepeatDetections: give image_half_side_arcsec or "
+                "image_semi_axes_arcsec, not both"
+            )
+        if bool(self.image_centres) != bool(footprints):
+            raise ValueError(
+                "VizierRepeatDetections: image_centres and a footprint "
+                "(image_half_side_arcsec or image_semi_axes_arcsec) are given "
+                "together or not at all"
+            )
+        if self.image_semi_axes_arcsec is not None and not all(
+            math.isfinite(axis) and axis > 0.0 for axis in self.image_semi_axes_arcsec
+        ):
+            raise ValueError(
+                "VizierRepeatDetections: image_semi_axes_arcsec must be finite "
+                f"and positive, got {self.image_semi_axes_arcsec}"
             )
         if len(set(self.image_centres)) != len(self.image_centres):
             raise ValueError("VizierRepeatDetections: image_centres repeat a name")
         for name in self.image_centres:
             _ = j2000_name_position_deg(name)
+        if bool(self.image_noise) != (self.claim_noise_ratio is not None):
+            raise ValueError(
+                "VizierRepeatDetections: image_noise and claim_noise_ratio are "
+                "given together or not at all"
+            )
+        if self.image_noise:
+            if len(self.image_noise) != len(self.image_centres):
+                raise ValueError(
+                    "VizierRepeatDetections: image_noise needs one value per "
+                    f"image_centres name ({len(self.image_centres)}), got "
+                    f"{len(self.image_noise)}"
+                )
+            if not all(math.isfinite(v) and v > 0.0 for v in self.image_noise):
+                raise ValueError(
+                    "VizierRepeatDetections: image_noise values must be finite "
+                    "and positive"
+                )
         return self
 
     @model_validator(mode="after")
@@ -417,6 +488,15 @@ class VizierRowSelection(BaseModel):
             "limit, of the loaded model's ``reference_frequency`` and of its "
             "provenance flux-completeness band. Each row's own ``ref_freq`` "
             "comes from the catalog's ``freq_col`` when it has one."
+        ),
+    )
+    repeat_detections: VizierRepeatDetections | None = Field(
+        default=None,
+        description=(
+            "How to keep one detection of the rows this selection keeps, when "
+            "it is not the catalog's ``repeat_detections`` (e.g. one spectral "
+            "window of a catalogue whose windows have different image "
+            "footprints and noise)."
         ),
     )
 
@@ -635,6 +715,22 @@ class VizierCatalogEntry(_CatalogBase):
             if key == name and selection.freq_mhz is not None:
                 return selection.freq_mhz
         return self.freq_mhz
+
+    def resolve_repeat_detections(
+        self, row_selection: str | None
+    ) -> VizierRepeatDetections | None:
+        """Repeat rule of the rows ``row_selection`` keeps.
+
+        The selection's own ``repeat_detections`` when it names one, else the
+        catalog's. ``row_selection`` is resolved as in
+        :meth:`resolve_row_rules`, which validates it.
+        """
+        _ = self.resolve_row_rules(row_selection)
+        name = self.default_row_selection if row_selection is None else row_selection
+        selection = self.row_selections.get(name) if name is not None else None
+        if selection is not None and selection.repeat_detections is not None:
+            return selection.repeat_detections
+        return self.repeat_detections
 
 
 class RacsCatalogEntry(_CatalogBase):
@@ -998,6 +1094,62 @@ _MALS_DR2_REAL = VizierRowRule(
     description="Real = true (VizieR: 'False detection flag (False: artifact, True: ok)')",
 )
 
+
+def _mals_dr1_repeats(
+    *,
+    window: str,
+    semi_axes_arcsec: tuple[float, float],
+    sigma20: tuple[float, ...],
+) -> VizierRepeatDetections:
+    """The MALS DR1 repeat rule of one spectral window.
+
+    The merge is the same in both windows; the image footprint and the noise
+    of each image are the window's own.
+    """
+    east_arcmin, north_arcmin = (axis / 60.0 for axis in semi_axes_arcsec)
+    return VizierRepeatDetections(
+        image_col="Pointing",
+        radius_arcsec=6.0,
+        preferred_min_col="SepPtg",
+        extended_col="Scode",
+        extended_values=("M",),
+        size_col="MajFWHM",
+        size_fraction=0.5,
+        image_centres=MALS_DR1_POINTINGS,
+        image_semi_axes_arcsec=semi_axes_arcsec,
+        image_noise=sigma20,
+        claim_noise_ratio=3.0,
+        description=(
+            "Each spectral-window catalogue lists a source once per "
+            "pointing that detected it, and no DR1 column links the "
+            "repeats (ID is a row number, 735647-1471292). Rows of "
+            "different pointings are one source within 6 arcsec, the "
+            "paper's SPW2-SPW9 match radius (Sect. 5.2) and the smallest "
+            "separation of two sources within one image (SepNN >= 0.1 "
+            "arcmin), or, for a multi-Gaussian (Scode = M) row, within half "
+            "its fitted major axis MajFWHM, the paper's rule for M-type "
+            "sources ('a crossmatching radius equal to half the Maj "
+            "parameter', Sect. 5). The rows of the pointing whose "
+            "detection is nearest its pointing centre (smallest SepPtg; "
+            "ties: pointing name first) are kept, since rms noise and "
+            "systematic errors grow with distance from the pointing "
+            "centre (Sect. 3.2). A row is also dropped when another "
+            f"pointing's {window} image covers it, that pointing's centre is "
+            "nearer, its sigma20 is at most 3 times that of the row's own "
+            "pointing, and it has no row in the row's group: far from its "
+            "centre an image lists a bright source as several rows tens of "
+            "arcseconds from where the nearer image lists it, which no match "
+            "radius links. The primary-beam-corrected images end where the "
+            "beam falls to 0.05 ('images of extent ~1.92 deg and ~2.73 deg "
+            "in diameter', SPW9 and SPW2, Sect. 3.2); the rows of every "
+            f"pointing fill an ellipse of {east_arcmin:.2f} x "
+            f"{north_arcmin:.2f} arcmin semi-axes (east x north) in its SIN "
+            "plane, the footprint used. Each Pointing name is its centre "
+            "(it equals SepPtg to 1.01 arcsec on every row)."
+        ),
+    )
+
+
 VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
     "vlssr": VizierCatalogEntry(
         **_vizier_registry_identity("vlssr"),
@@ -1324,9 +1476,9 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
     # 1006.0 MHz) followed by the SPW9 catalogue (240,321 sources at
     # 1380.9 MHz) of Deka et al. 2024, each listing a source once per pointing
     # in which it was detected. A load therefore reads one spectral window
-    # (``row_selection``) and, of a source detected in overlapping pointings,
-    # the detection from one pointing (``repeat_detections``); each row's
-    # ``Freq`` is its ``ref_freq``.
+    # (``row_selection``) and takes each source and each piece of sky from one
+    # pointing (the window's own ``repeat_detections``: its images' footprint
+    # and noise differ); each row's ``Freq`` is its ``ref_freq``.
     "mals_dr1": VizierCatalogEntry(
         **_vizier_registry_identity(
             "mals_dr1",
@@ -1345,8 +1497,8 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
             "391 L-band pointings imaged in two spectral windows: SPW2 at "
             "1006.0 MHz (495,325 sources, 2289 deg2) and SPW9 at 1380.9 MHz "
             "(240,321 sources, 1132 deg2). One window is loaded at a time, "
-            "each row at its own catalogued frequency, and a source detected "
-            "in overlapping pointings is loaded from one of them."
+            "each row at its own catalogued frequency, and each source and "
+            "each piece of sky is loaded from one pointing."
         ),
         reference_url="https://ui.adsabs.harvard.edu/abs/2024ApJS..270...33D/abstract",
         ra_col="RAJ2000",
@@ -1377,6 +1529,11 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                     ),
                 ),
                 freq_mhz=1006.0,
+                repeat_detections=_mals_dr1_repeats(
+                    window="SPW2",
+                    semi_axes_arcsec=(4920.0, 5146.0),
+                    sigma20=MALS_DR1_SIGMA20_SPW2,
+                ),
             ),
             "spw9": VizierRowSelection(
                 description=(
@@ -1394,34 +1551,14 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                     ),
                 ),
                 freq_mhz=1380.9,
+                repeat_detections=_mals_dr1_repeats(
+                    window="SPW9",
+                    semi_axes_arcsec=(3465.0, 3618.0),
+                    sigma20=MALS_DR1_SIGMA20_SPW9,
+                ),
             ),
         },
         default_row_selection="spw2",
-        repeat_detections=VizierRepeatDetections(
-            image_col="Pointing",
-            radius_arcsec=6.0,
-            preferred_min_col="SepPtg",
-            extended_col="Scode",
-            extended_values=("M",),
-            size_col="MajFWHM",
-            size_fraction=0.5,
-            description=(
-                "Each spectral-window catalogue lists a source once per "
-                "pointing that detected it, and no DR1 column links the "
-                "repeats (ID is a row number, 735647-1471292). Rows of "
-                "different pointings are one source within 6 arcsec, the "
-                "paper's SPW2-SPW9 match radius (Sect. 5.2) and the smallest "
-                "separation of two sources within one image (SepNN >= 0.1 "
-                "arcmin), or, for a multi-Gaussian (Scode = M) row, within half "
-                "its fitted major axis MajFWHM, the paper's rule for M-type "
-                "sources ('a crossmatching radius equal to half the Maj "
-                "parameter', Sect. 5). The rows of the pointing whose "
-                "detection is nearest its pointing centre (smallest SepPtg; "
-                "ties: pointing name first) are kept, since rms noise and "
-                "systematic errors grow with distance from the pointing "
-                "centre (Sect. 3.2)."
-            ),
-        ),
     ),
     # The DR2 table (971,980 rows) is the wideband catalogue of Wagenveld et
     # al. 2024: one PyBDSF source per row and per pointing that detected it,
