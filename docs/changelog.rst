@@ -159,6 +159,62 @@ Changed
 Fixed
 ^^^^^
 
+- ``wenss`` loads each source once, from one survey part, at the frequency
+  its part was observed at. ``VIII/62/wenss`` joins the main catalogue
+  (``Frame`` ``WNH...``, 211,234 rows) and the polar catalogue (``WNP...``,
+  18,186 rows; no other prefix occurs), and lists each multicomponent source
+  once as a whole (``flg1 = M``, 10,904 rows) and once per component (``C``,
+  22,811 rows; Rengelink et al. 1997, Sect. 3.2). The loader took every row
+  and labelled it 325 MHz, so (whole table, CfA mirror, 2026-11-25) the
+  ``C`` rows put 4,787.5 Jy, 12.58%, on top of the 38,060.6 Jy of the ``S``,
+  ``M`` and ``E`` rows; the polar part's 2,132.8 Jy, observed at 352 MHz,
+  was placed at 325 MHz, about 5.7% off when scaled with the default
+  spectral index of -0.7; and where the parts overlap (+74.5 to +75.8 deg)
+  659 polar rows (137.5 Jy) have a main row within 30 arcsec, so that sky
+  loaded twice. Now:
+
+  * ``row_selection`` picks how a source loads: ``sources`` (default; ``S``,
+    ``M`` and ``E`` rows, sent to VizieR as ``flg1!=C``), ``components``
+    (``S``, ``C`` and ``E``, sent as ``flg1!=M``) or ``all`` (every row of
+    both parts, the old behaviour apart from the frequency). ``E`` sources
+    have no component rows and load whole in both. ``kind: wenss`` accepts
+    and validates ``options.row_selection``. ``VizierRowRule`` gains
+    ``exclude_value`` (one text value whose rows are dropped; VizieR's
+    ``!=`` form), since a text list cannot be sent to VizieR.
+  * Each row's ``ref_freq`` is its part's frequency, read from its ``Frame``
+    prefix: 325 MHz (``WNH``) or 352 MHz (``WNP``). The registry entry's
+    ``survey_parts`` (``VizierSurveyParts``) holds the parts; a row of no
+    known part raises. The model's ``reference_frequency`` stays 325 MHz,
+    the flux limit applies to each row's ``Sint`` at its own part's
+    frequency, and the provenance completeness band is stated at the highest
+    frequency of the parts the loaded rows come from (352 MHz when any polar
+    row loads, or when no row loads), where it holds for any falling or flat
+    spectrum.
+  * Outside ``all``, the overlap is taken from the polar part from dec +75.2
+    deg up and from the main part below it (a rule about coverage, applied
+    to the rows VizieR returns; ``max_rows`` counts rows before it). The
+    polar part is about 3 times quieter there (median ``Nse`` 2.4 against 5
+    to 10 mJy/beam); neither part reaches the whole band at every RA, and
+    +75.2 deg drops the least bright sky the other part does not list.
+
+  Whole table at flux limit 0 (229,412 rows with ``Sint >= 0``): ``all``
+  loads 229,412 rows (42,849.458 Jy), ``sources`` 205,717 (37,920.206 Jy,
+  0.369% below the ``S`` + ``M`` + ``E`` total) and ``components`` 217,588
+  (37,797.782 Jy, 0.369% below the components total, ``S`` + ``E`` + every
+  ``C``, 37,937.662 Jy), each row for row equal to an independent reading of
+  the table. In neither selection is an ``M`` row loaded with any of its
+  ``C`` rows, and every source in the part that supplies its sky has a row
+  loaded. The split drops 884
+  whole-source rows (141.757 Jy): 600 (133.035 Jy) have a row of the other
+  part within 120 arcsec, and 284 (8.722 Jy, 3 of them at or above 100 mJy)
+  do not: mostly faint polar rows below the main part's depth. Afterwards no
+  polar row has a main row within 10, 30 or 60 arcsec, either over dec
+  +74.4 to +75.9 deg (before: 537, 659 and 672 rows) or in the 1 deg cone
+  at (0, +75.2) deg (before: 13, 21 and 22 of its 41 polar rows), and the
+  closest remaining polar-main pair is 250 arcsec apart. In the 1 deg cone
+  at (180, +50) deg, ``sources`` loads 62 rows (10.906 Jy) and ``components``
+  68 (10.921 Jy), where every row loaded 73 (12.675 Jy).
+
 - Every ``wenss`` load that returned a row raised ``TypeError: Cannot convert
   fill_value nan to dtype int32``, on every region shape and with
   ``max_rows``. VizieR serves the WENSS integrated flux ``Sint``

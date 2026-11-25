@@ -1060,6 +1060,37 @@ Two things changed for documents that ran before:
   first one silently won when no HEALPix map carried the other. Write one
   value.
 
+## WENSS point-catalogue loads (2026-11-26)
+
+`wenss` loads change content. Before, every row of `VIII/62/wenss` loaded at
+325 MHz: each multicomponent source as a whole (`flg1 = M`) and again as its
+components (`C`), the polar part (`Frame` `WNP...`, observed at 352 MHz) at
+325 MHz, and the band both parts cover (+74.5 to +75.8 deg) from both parts.
+Now:
+
+- The default `row_selection` is `sources` (the `S`, `M` and `E` rows). Pass
+  `row_selection="components"` (YAML `options: {row_selection: components}`)
+  for the `S`, `C` and `E` rows, or `row_selection="all"` for every row as
+  before. On the whole table at flux limit 0 a default load has 205,717 rows
+  (37,920.206 Jy) where it had 229,412 (42,849.458 Jy); in the 1 deg cone at
+  (180, +50) deg it has 62 rows (10.906 Jy) where it had 73 (12.675 Jy).
+- Polar rows carry `ref_freq` 352 MHz (18,186 rows); main rows keep 325 MHz.
+  A model scaled to another frequency changes on those rows by
+  (352/325)^(-alpha), +5.7% at alpha = -0.7. `all` also labels them 352 MHz.
+- Outside `all`, the main part loads below dec +75.2 deg and the polar part
+  from it up, so a region in that band loads fewer rows (the 1 deg cone at
+  (0, +75.2) deg: 56 rows, 8.144 Jy, where every row was 81, 12.683 Jy).
+- `provenance.flux_completeness_freq_hz` is 352 MHz for a load holding any
+  polar row or none at all, and 325 MHz for a main-only load; the model's
+  `reference_frequency` stays 325 MHz.
+- `max_rows` counts rows before the overlap rule, so a load can return fewer
+  than `max_rows` rows.
+
+Regenerate WENSS-based skies and visibilities. `VizierRowRule` gained
+`exclude_value`, and `VizierCatalogEntry` gained `survey_parts`
+(`VizierSurveyParts` of `VizierSurveyPart`), with `keep_part_overlap` on
+`VizierRowSelection`.
+
 ## Sky-loader network declarations (2026-08-02)
 
 ### `LoaderDefinition.network_service` became `network_services`

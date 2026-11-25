@@ -58,6 +58,8 @@ __all__ = [
     "VizierRepeatDetections",
     "VizierRowRule",
     "VizierRowSelection",
+    "VizierSurveyPart",
+    "VizierSurveyParts",
     "build_diffuse_sky_aliases",
     "build_racs_aliases",
     "build_vizier_family_aliases",
@@ -194,10 +196,12 @@ class VizierRowRule(BaseModel):
 
     The column is either an integer flag column (``keep_values`` integers,
     e.g. VLASS ``DupFlag``), a text column (exactly one ``keep_values``
-    string, e.g. the MALS DR1 spectral-window column ``SPW/WB``), or a number
-    column with an upper bound (``max_value``, e.g. the MALS DR2 distance
-    from the pointing centre ``DistPtg``). A rule gives ``keep_values`` or
-    ``max_value``, not both.
+    string, e.g. the MALS DR1 spectral-window column ``SPW/WB``, or one
+    ``exclude_value`` string whose rows are dropped, e.g. the WENSS source
+    type ``flg1``), or a number column with an upper bound (``max_value``,
+    e.g. the MALS DR2 distance from the pointing centre ``DistPtg``). A rule
+    gives exactly one of ``keep_values``, ``exclude_value`` and
+    ``max_value``.
 
     The loader sends the rule to VizieR as a column constraint, so
     ``max_rows`` counts rows that already satisfy it. It also applies the rule
@@ -210,7 +214,10 @@ class VizierRowRule(BaseModel):
     ``A|B`` select nothing on a text column (checked on the IDIA mirror,
     2026-11-20), so a list of text values could not be sent to the server.
     VizieR answers ``<=66.0`` on a number column with the rows at most 66.0
-    (checked on the IDIA mirror, 2026-11-21).
+    (checked on the IDIA mirror, 2026-11-21). It answers ``!=C`` on a text
+    column with the rows whose text is not exactly ``C`` (checked on the
+    IDIA and CfA mirrors, 2026-11-25), which is how a text rule keeps
+    several values: by dropping the one it rejects.
     """
 
     model_config = {"frozen": True}
@@ -222,13 +229,21 @@ class VizierRowRule(BaseModel):
         default=(),
         description=(
             "Values whose rows are kept: sorted, distinct integers, or one "
-            "string (empty for a ``max_value`` rule)"
+            "string (empty for a ``max_value`` or ``exclude_value`` rule)"
         ),
     )
     max_value: float | None = Field(
         default=None,
         allow_inf_nan=False,
         description="Largest value of a kept row (None for a ``keep_values`` rule)",
+    )
+    exclude_value: str | None = Field(
+        default=None,
+        min_length=1,
+        description=(
+            "Text value whose rows are dropped; every other value is kept "
+            "(None unless the rule is an exclusion rule)"
+        ),
     )
     description: str = Field(
         ..., min_length=1, description="What the rule keeps, with its source"
@@ -237,17 +252,26 @@ class VizierRowRule(BaseModel):
     @model_validator(mode="after")
     def _validate_keep_values(self) -> VizierRowRule:
         values = self.keep_values
-        if self.max_value is not None:
-            if values:
-                raise ValueError(
-                    f"VizierRowRule({self.column!r}): give keep_values or "
-                    "max_value, not both"
-                )
+        given = [
+            name
+            for name, present in (
+                ("keep_values", bool(values)),
+                ("max_value", self.max_value is not None),
+                ("exclude_value", self.exclude_value is not None),
+            )
+            if present
+        ]
+        if len(given) > 1:
+            raise ValueError(
+                f"VizierRowRule({self.column!r}): give one of keep_values, "
+                f"max_value and exclude_value, not both {given[0]} and {given[1]}"
+            )
+        if self.max_value is not None or self.exclude_value is not None:
             return self
         if not values:
             raise ValueError(
                 f"VizierRowRule({self.column!r}): keep_values is empty and "
-                "max_value is None"
+                "max_value and exclude_value are None"
             )
         text = [value for value in values if isinstance(value, str)]
         if text:
@@ -268,9 +292,11 @@ class VizierRowRule(BaseModel):
     @property
     def vizier_constraint(self) -> str:
         """The VizieR column constraint: ``"=0,1"`` (integers), ``"=LSPW_2"``
-        (text) or ``"<=66.0"`` (upper bound)."""
+        (text), ``"!=C"`` (text exclusion) or ``"<=66.0"`` (upper bound)."""
         if self.max_value is not None:
             return f"<={self.max_value!r}"
+        if self.exclude_value is not None:
+            return f"!={self.exclude_value}"
         return "=" + ",".join(str(value) for value in self.keep_values)
 
 
@@ -467,6 +493,99 @@ class VizierRepeatDetections(BaseModel):
         return self
 
 
+class VizierSurveyPart(BaseModel):
+    """One separately observed part of a survey whose catalogue joins several.
+
+    A row belongs to the part whose ``prefix`` starts its value in the
+    catalog's part column (:attr:`VizierSurveyParts.column`). The part's
+    rows were measured at ``freq_mhz``. Where two parts cover the same sky,
+    each part loads only the declinations from ``min_dec_deg`` (inclusive) up
+    to ``max_dec_deg`` (exclusive); ``None`` leaves that side open.
+    """
+
+    model_config = {"frozen": True}
+
+    name: str = Field(..., min_length=1, description="Short name of the part")
+    prefix: str = Field(
+        ..., min_length=1, description="Start of the part column's value"
+    )
+    freq_mhz: float = Field(
+        ...,
+        gt=0.0,
+        allow_inf_nan=False,
+        description="Frequency (MHz) at which the part's fluxes were measured",
+    )
+    min_dec_deg: float | None = Field(
+        default=None,
+        ge=-90.0,
+        le=90.0,
+        description="Smallest declination (deg) loaded from this part (inclusive)",
+    )
+    max_dec_deg: float | None = Field(
+        default=None,
+        ge=-90.0,
+        le=90.0,
+        description="Declination (deg) from which this part is not loaded",
+    )
+
+    @model_validator(mode="after")
+    def _validate_declinations(self) -> VizierSurveyPart:
+        if (
+            self.min_dec_deg is not None
+            and self.max_dec_deg is not None
+            and not self.min_dec_deg < self.max_dec_deg
+        ):
+            raise ValueError(
+                f"VizierSurveyPart({self.name!r}): min_dec_deg "
+                f"{self.min_dec_deg} must be below max_dec_deg {self.max_dec_deg}"
+            )
+        return self
+
+
+class VizierSurveyParts(BaseModel):
+    """How a catalogue that joins separately observed survey parts is read.
+
+    Each row's part is read from ``column`` (e.g. the WENSS ``Frame``, whose
+    value starts ``WNH`` in the main part and ``WNP`` in the polar part), and
+    the row's ``ref_freq`` is that part's frequency; a row whose value starts
+    with no part's prefix raises. Where the parts overlap, each part loads only
+    its own declination range (:class:`VizierSurveyPart`), so every piece of
+    sky is loaded from one part, unless the row selection keeps the overlap
+    (:attr:`VizierRowSelection.keep_part_overlap`). The declination ranges are
+    applied to the rows VizieR returns, not sent to it.
+    """
+
+    model_config = {"frozen": True}
+
+    column: str = Field(
+        ..., min_length=1, description="Column whose value names a row's part"
+    )
+    parts: tuple[VizierSurveyPart, ...] = Field(
+        ..., min_length=2, description="The survey parts the catalogue joins"
+    )
+    description: str = Field(
+        ...,
+        min_length=1,
+        description="The parts, their frequencies and overlap rule, with sources",
+    )
+
+    @model_validator(mode="after")
+    def _validate_parts(self) -> VizierSurveyParts:
+        names = [part.name for part in self.parts]
+        if len(set(names)) != len(names):
+            raise ValueError(f"VizierSurveyParts: part names repeat: {names}")
+        prefixes = [part.prefix for part in self.parts]
+        for i, first in enumerate(prefixes):
+            for j, second in enumerate(prefixes):
+                if i != j and second.startswith(first):
+                    raise ValueError(
+                        "VizierSurveyParts: a part prefix starts another "
+                        f"part's prefix ({first!r}, {second!r}), so a row "
+                        "could belong to both"
+                    )
+        return self
+
+
 class VizierRowSelection(BaseModel):
     """A named, documented set of row rules a user can select for a catalog."""
 
@@ -497,6 +616,14 @@ class VizierRowSelection(BaseModel):
             "it is not the catalog's ``repeat_detections`` (e.g. one spectral "
             "window of a catalogue whose windows have different image "
             "footprints and noise)."
+        ),
+    )
+    keep_part_overlap: bool = Field(
+        default=False,
+        description=(
+            "True loads every survey part's rows where the catalog's "
+            "``survey_parts`` overlap (their declination ranges are not "
+            "applied); False loads each piece of sky from one part."
         ),
     )
 
@@ -559,7 +686,7 @@ class VizierCatalogEntry(_CatalogBase):
             "Survey reference frequency in MHz: the frequency of the flux limit "
             "and the model reference frequency, unless the row selection used "
             "names its own ``freq_mhz``; also every row's ``ref_freq`` when "
-            "``freq_col`` is None"
+            "neither ``freq_col`` nor ``survey_parts`` is set"
         ),
     )
     freq_col: str | None = Field(
@@ -637,10 +764,34 @@ class VizierCatalogEntry(_CatalogBase):
             "image (None: every row is a distinct source)"
         ),
     )
+    survey_parts: VizierSurveyParts | None = Field(
+        default=None,
+        description=(
+            "The separately observed parts the catalogue joins, each at its "
+            "own frequency (every row's ``ref_freq`` is its part's); None: "
+            "one survey"
+        ),
+    )
 
     @model_validator(mode="after")
     def _validate_flux_unit(self) -> VizierCatalogEntry:
         _check_flux_unit(self.flux_unit, "VizierCatalogEntry")
+        return self
+
+    @model_validator(mode="after")
+    def _validate_survey_parts(self) -> VizierCatalogEntry:
+        if self.survey_parts is not None and self.freq_col is not None:
+            raise ValueError(
+                f"VizierCatalogEntry({self.vizier_id}): give freq_col or "
+                "survey_parts, not both (each sets every row's ref_freq)"
+            )
+        if self.survey_parts is None and any(
+            selection.keep_part_overlap for selection in self.row_selections.values()
+        ):
+            raise ValueError(
+                f"VizierCatalogEntry({self.vizier_id}): keep_part_overlap needs "
+                "survey_parts"
+            )
         return self
 
     @model_validator(mode="after")
@@ -731,6 +882,20 @@ class VizierCatalogEntry(_CatalogBase):
         if selection is not None and selection.repeat_detections is not None:
             return selection.repeat_detections
         return self.repeat_detections
+
+    def resolve_splits_part_overlap(self, row_selection: str | None) -> bool:
+        """Whether a load with ``row_selection`` takes the overlap of the
+        catalog's ``survey_parts`` from one part (False without parts).
+
+        ``row_selection`` is resolved as in :meth:`resolve_row_rules`, which
+        validates it.
+        """
+        _ = self.resolve_row_rules(row_selection)
+        if self.survey_parts is None:
+            return False
+        name = self.default_row_selection if row_selection is None else row_selection
+        selection = self.row_selections.get(name) if name is not None else None
+        return selection is None or not selection.keep_part_overlap
 
 
 class RacsCatalogEntry(_CatalogBase):
@@ -1190,15 +1355,32 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         beam_fwhm_arcsec=25.0,
         footprint_asset="tgss.npz",
     ),
+    # The table (229,420 rows) joins the main catalogue (211,234 rows, Frame
+    # WNH..., dec +28.6 to +75.8) and the polar catalogue (18,186 rows, Frame
+    # WNP..., dec +74.5 to +89.8). Each multicomponent source is listed once
+    # as a whole (flg1 = M) and once per component (flg1 = C), so a load picks
+    # one of the two (``row_selection``). Each row loads at its own part's
+    # frequency, and the band both parts cover loads from one part.
     "wenss": VizierCatalogEntry(
-        **_vizier_registry_identity("wenss"),
+        **_vizier_registry_identity(
+            "wenss",
+            config_fields={
+                "flux_limit": "flux_limit",
+                "max_rows": "max_rows",
+                "allow_full_catalog": "allow_full_catalog",
+                "row_selection": "row_selection",
+            },
+        ),
         vizier_id="VIII/62",
         vizier_table="VIII/62/wenss",
         description=(
             "WENSS: Westerbork Northern Sky Survey (Rengelink et al. 1997). "
-            "229,420 sources north of dec +28.6 deg: the main part at 325 MHz "
-            "and, above +74.5 deg, the polar part (Frame WNP...) at 352 MHz "
-            "(VizieR ReadMe), which this loader also labels 325 MHz."
+            "229,420 rows north of dec +28.6 deg: the main part at 325 MHz and "
+            "the polar part (Frame WNP...) at 352 MHz (VizieR ReadMe), each row "
+            "loaded at its own part's frequency. Each source loads once (as a "
+            "whole by default, or as its components), and the band both parts "
+            "cover loads from the polar part above dec +75.2 deg and from the "
+            "main part below it."
         ),
         reference_url="https://ui.adsabs.harvard.edu/abs/1997A&AS..124..259R/abstract",
         ra_col="RAJ2000",
@@ -1206,11 +1388,104 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         flux_col="Sint",
         flux_unit="mJy",
         default_spindex=-0.7,
+        # The main part's frequency: the model reference frequency. The flux
+        # limit applies to each row's Sint as catalogued, at its own part's
+        # frequency (``survey_parts``).
         freq_mhz=325.0,
         coords_sexagesimal=True,
         default_flux_limit=0.1,
         beam_fwhm_arcsec=54.0,
         footprint_asset="wenss.npz",
+        survey_parts=VizierSurveyParts(
+            column="Frame",
+            parts=(
+                VizierSurveyPart(
+                    name="main", prefix="WNH", freq_mhz=325.0, max_dec_deg=75.2
+                ),
+                VizierSurveyPart(
+                    name="polar", prefix="WNP", freq_mhz=352.0, min_dec_deg=75.2
+                ),
+            ),
+            description=(
+                "Frame names the 6 x 6 deg frame a row was taken from: WNH... "
+                "in the main catalogue and WNP... in the polar catalogue "
+                "(VizieR ReadMe: main.dat and polar.dat). 'The frequency is "
+                "325MHz in the main part, and 352MHz in the polar part' (ReadMe, "
+                "note on Speak, Sint); the polar cap was observed in 8 bands "
+                "of 5 MHz whose centres average 352.0 MHz (De Breuck et al. "
+                "2002, Sect. 2.2: the WISH bands, 'used before for the WENSS "
+                "polar cap area'). The parts overlap from dec +74.5 to +75.8 "
+                "deg, where each lists the same sources (659 polar rows have a "
+                "main row within 30 arcsec). There the polar part is about 3 "
+                "times quieter (median local noise Nse 2.4 against 5 to 10 "
+                "mJy/beam, rising towards the main part's edge) and is loaded "
+                "from dec +75.2 deg up; the main part is loaded below it. "
+                "Neither part covers its whole edge of the band at every RA "
+                "(the polar rows start at +74.52 to +75.09 deg, the main rows "
+                "end at +75.16 to +75.82 deg, by RA), and +75.2 deg drops the "
+                "least bright sky that the other part does not list."
+            ),
+        ),
+        row_selections={
+            # Rengelink et al. 1997, Sect. 3.2: 'Each multiple component
+            # source has one entry for the source as a whole, and one entry
+            # for each of its components'; Sect. 2.5: an M source's
+            # 'integrated flux density is the sum of the integrated flux
+            # densities of the components'; E sources are not modelled, so
+            # they have no components.
+            "sources": VizierRowSelection(
+                description=(
+                    "Each source once, as a whole: the single-component (flg1 "
+                    "= S), multicomponent (M: 2-4 local maxima, flux the sum "
+                    "of its components') and extended (E: more than four "
+                    "maxima) rows; the component rows (C) of M sources are "
+                    "dropped (Rengelink et al. 1997, Sects. 2.5 and 3.2)."
+                ),
+                rules=(
+                    VizierRowRule(
+                        column="flg1",
+                        exclude_value="C",
+                        description=(
+                            "Drop the component rows (flg1 = C) of "
+                            "multicomponent sources."
+                        ),
+                    ),
+                ),
+            ),
+            "components": VizierRowSelection(
+                description=(
+                    "Each source once, as its components: the S, C and E "
+                    "rows; the M rows, which repeat their 2-4 C components as "
+                    "one source, are dropped. E sources have no component rows "
+                    "and load whole. For an M source the fit failed on (flg2 = "
+                    "*), the catalogue does not establish its components' "
+                    "flux (Rengelink et al. 1997, Sect. 3.2), and its C rows "
+                    "sum to less than its M row (171.1 of 270.6 Jy over the "
+                    "272 such sources)."
+                ),
+                rules=(
+                    VizierRowRule(
+                        column="flg1",
+                        exclude_value="M",
+                        description=(
+                            "Drop the whole-source rows (flg1 = M) of "
+                            "multicomponent sources."
+                        ),
+                    ),
+                ),
+            ),
+            "all": VizierRowSelection(
+                description=(
+                    "Every row of both parts, including both the M row and "
+                    "the C rows of each multicomponent source and both parts' "
+                    "rows where they overlap, so emission there is counted "
+                    "twice."
+                ),
+                keep_part_overlap=True,
+            ),
+        },
+        # Owner decision: the selection loaded when none is named.
+        default_row_selection="sources",
     ),
     "sumss": VizierCatalogEntry(
         **_vizier_registry_identity("sumss"),

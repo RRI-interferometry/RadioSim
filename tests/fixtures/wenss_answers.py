@@ -1,54 +1,54 @@
 """Raw VizieR answers for the WENSS loader tests.
 
 Source: VizieR ``VIII/62/wenss`` (WENSS collaboration 1998; Rengelink et al.
-1997, A&AS 124, 259), served by the IDIA mirror ``vizier.idia.ac.za`` on
+1997, A&AS 124, 259), served by the CfA mirror ``vizier.cfa.harvard.edu`` on
 2026-11-25 (UTC) and stored byte for byte under ``tests/fixtures/wenss/``.
 Each file is one answer to the WENSS loader's own request, recorded as the
 loader made it through astroquery's ``query_region_async`` /
-``get_catalogs_async``: the columns ``RAJ2000``, ``DEJ2000`` and ``Sint``, the
-constraint ``Sint>=<flux limit in mJy>``, the region and the row limit.
-``capture_log.json`` records each request, the HTTP status, the byte count,
-the SHA-256 and the server's ``request_date``. ``<case>__<i>`` is the
-``i``-th answer of one load: an empty selection is asked twice (parsed, then
-raw), and a union once per cone.
+``get_catalogs_async``: the columns ``RAJ2000``, ``DEJ2000``, ``Sint``,
+``Frame`` and (for a selection with a rule) ``flg1``, the constraint
+``Sint>=<flux limit in mJy>``, the selection's ``flg1`` constraint (``!=C``
+for ``sources``, ``!=M`` for ``components``, none for ``all``), the region and
+the row limit. ``capture_log.json`` records each request, the HTTP status, the
+byte count, the SHA-256, the server's ``request_date`` and the number of rows.
+``<case>.<selection>__<i>`` is the ``i``-th answer of one load: an empty
+answer is asked twice (parsed, then raw), and a union once per cone.
 
 The table (``Combined table from original tables``) concatenates the main
-part (``Frame`` ``WNH...``, 211,234 rows, declination 28.6 to 75.8 deg) and
-the polar part (``WNP...``, 18,186 rows, 74.5 to 89.8 deg). VizieR serves
-``Sint`` and ``Speak`` as ``int32``, ``MajAxis``, ``MinAxis`` and ``PA`` as
-``int16``, ``Nse`` as ``float32`` and the J2000 positions as text
-(``"hh mm ss.ss"``, ``"+dd mm ss.s"``; ``COOSYS`` ``eq_FK5`` ``J2000``), and
-astroquery parses every column to a masked column. No entry of any of these
-columns is null in the whole table (229,420 rows, downloaded from the same
-mirror on the same day), so no WENSS answer holds a masked value.
+catalogue (``Frame`` ``WNH...``, 211,234 rows, declination +28.6 to +75.8 deg)
+and the polar catalogue (``WNP...``, 18,186 rows, +74.5 to +89.8 deg); no other
+``Frame`` prefix occurs in its 229,420 rows. VizieR serves ``Sint`` as
+``int32`` (mJy), ``flg1`` and ``Frame`` as text and the J2000 positions as text
+(``"hh mm ss.ss"``, ``"+dd mm ss.s"``).
 
-Catalogue definitions (VizieR ReadMe of VIII/62): ``Sint`` "Integrated flux
-density 330MHz in mJy" (``I7``), with the note "The frequency is 325MHz in
-the main part, and 352MHz in the polar part"; ``RAJ2000`` / ``DEJ2000``
-"Right Ascension J2000" / "Declination J2000"; ``flg1`` the source type
-(``S`` single, ``M`` multicomponent source, ``C`` component of a
-multicomponent source, ``E`` extended); ``flg2`` ``*`` "problems in fitting
-the source".
+Catalogue definitions (VizieR ReadMe of VIII/62): ``flg1`` is the source type,
+``S`` single component, ``M`` multicomponent source, ``C`` component of a
+multicomponent source, ``E`` extended (more than four components); "The
+frequency is 325MHz in the main part, and 352MHz in the polar part".
 
-Cases (centre RA, Dec in deg; flux limit in Jy):
+Cases (``CASES``: region, flux limit in Jy or ``None`` for the loader default
+of 0.1 Jy, ``max_rows``; centres as RA, Dec in deg):
 
-- ``cone_10as``: 10 arcsec around (178.5378333, 50.1988889), limit 0: one
-  row, ``11 54 09.08`` ``+50 11 56.0``, 383 mJy.
-- ``cone_1deg``: 1 deg around (180, 50), limit 0: 73 rows, the cone of the
-  audit's frozen reference (``W2-16``; the same 73 rows were served by the
-  CfA mirror on 2026-11-18).
-- ``cone_1deg_100mjy``: the same cone at the default limit (0.1 Jy): 31 rows.
-- ``cone_3deg``: 3 deg around (180, 50), limit 0.1 Jy: 221 rows.
-- ``box_2deg``: a 2 x 2 deg box at (180, 50), limit 0: 51 rows.
-- ``union``: cones of 0.5 deg around (180, 50) and (180.6, 50.3), which
-  overlap, limit 0: one answer per cone.
-- ``max_rows``: no region, ``max_rows=25``, limit 0.1 Jy: 25 rows.
-- ``empty_*``: the same regions (a 10 arcsec cone at the ``cone_10as``
-  centre, 1 and 3 deg cones, the box, ``max_rows=25`` with no region and the
-  union) with a limit of 1e6 Jy (``Sint>=1000000000.0``), above every row
-  (the largest ``Sint`` is 6,692,324 mJy); ``empty_blank_10as`` is a 10 arcsec
-  cone at (180, 50) at limit 0, where WENSS lists nothing. Each is a VOTable
-  with empty ``RESOURCE`` elements and no ``Error`` INFO.
+- main part: ``main_10as`` (10 arcsec on the 383 mJy source at
+  ``11 54 09.08 +50 11 56.0``), ``main_m_10as`` (10 arcsec on the M source
+  B1154.8+4951, whose two C components lie 12 and 27 arcsec away),
+  ``main_1deg`` (1 deg at (180, 50), the audit's reference cone),
+  ``main_3deg`` (3 deg at the default limit), ``main_box`` (2 x 2 deg),
+  ``main_union`` (two overlapping 0.5 deg cones), ``max_rows`` (no region, 25
+  rows at the default limit);
+- polar part: ``polar_1deg`` (1 deg at (90, 82)), ``pole_1deg`` (1 deg on the
+  pole);
+- the band both parts cover (+74.5 to +75.8 deg): ``overlap_1deg`` (1 deg at
+  (0, 75.2), across RA 0), ``overlap_3deg`` (3 deg at (210, 75.2), default
+  limit), ``overlap_box`` (4 x 1 deg at (120, 75.2)), ``overlap_union`` (0.4
+  deg cones at (100, 74.9) and (100, 75.5), one in each part's share),
+  ``overlap_pair_10as`` (10 arcsec on B1414.1+7520, listed by both parts 2
+  arcsec apart), ``overlap_polar_10as`` (10 arcsec on the polar row
+  B1159.7+7519 at +75.049 deg, which the main part does not list);
+- across RA 0: ``ra0_box`` (2 x 1 deg at (0, 60));
+- empty answers: ``empty_*`` at a limit of 1e6 Jy (``Sint>=1000000000.0``),
+  above every row, in the same shapes, and ``empty_blank_10as``, 10 arcsec at
+  (180, 50), where WENSS lists nothing.
 """
 
 from __future__ import annotations
@@ -56,8 +56,51 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from radiosim.core.sky.operations.region import SkyRegion
+
 WENSS_TABLE = "VIII/62/wenss"
 FIXTURE_DIR = Path(__file__).parent / "wenss"
+SELECTIONS = ("sources", "components", "all")
+ARCSEC = 1.0 / 3600.0
+HIGH_JY = 1e6
+
+
+def _union(*cones: tuple[float, float, float]) -> SkyRegion:
+    return SkyRegion.union([SkyRegion.cone(ra, dec, r) for ra, dec, r in cones])
+
+
+# case: (region, flux limit in Jy or None for the loader default, max_rows)
+CASES: dict[str, tuple[SkyRegion | None, float | None, int | None]] = {
+    "main_10as": (SkyRegion.cone(178.5378333, 50.1988889, 10 * ARCSEC), 0.0, None),
+    "main_m_10as": (SkyRegion.cone(179.3643333, 49.5833889, 10 * ARCSEC), 0.0, None),
+    "main_1deg": (SkyRegion.cone(180.0, 50.0, 1.0), 0.0, None),
+    "main_3deg": (SkyRegion.cone(180.0, 50.0, 3.0), None, None),
+    "main_box": (SkyRegion.box(180.0, 50.0, 2.0, 2.0), 0.0, None),
+    "main_union": (_union((180.0, 50.0, 0.5), (180.6, 50.3, 0.5)), 0.0, None),
+    "max_rows": (None, None, 25),
+    "polar_1deg": (SkyRegion.cone(90.0, 82.0, 1.0), 0.0, None),
+    "pole_1deg": (SkyRegion.cone(0.0, 90.0, 1.0), 0.0, None),
+    "overlap_1deg": (SkyRegion.cone(0.0, 75.2, 1.0), 0.0, None),
+    "overlap_3deg": (SkyRegion.cone(210.0, 75.2, 3.0), None, None),
+    "overlap_box": (SkyRegion.box(120.0, 75.2, 4.0, 1.0), 0.0, None),
+    "overlap_union": (_union((100.0, 74.9, 0.4), (100.0, 75.5, 0.4)), 0.0, None),
+    "overlap_pair_10as": (SkyRegion.cone(213.6013, 75.1137, 10 * ARCSEC), 0.0, None),
+    "overlap_polar_10as": (
+        SkyRegion.cone(180.581417, 75.049, 10 * ARCSEC),
+        0.0,
+        None,
+    ),
+    "ra0_box": (SkyRegion.box(0.0, 60.0, 2.0, 1.0), 0.0, None),
+}
+
+EMPTY_CASES: dict[str, tuple[SkyRegion | None, float | None, int | None]] = {
+    "empty_blank_10as": (SkyRegion.cone(180.0, 50.0, 10 * ARCSEC), 0.0, None),
+    "empty_10as": (SkyRegion.cone(178.5378333, 50.1988889, 10 * ARCSEC), HIGH_JY, None),
+    "empty_1deg": (SkyRegion.cone(0.0, 75.2, 1.0), HIGH_JY, None),
+    "empty_box": (SkyRegion.box(180.0, 50.0, 2.0, 2.0), HIGH_JY, None),
+    "empty_union": (_union((180.0, 50.0, 0.5), (180.6, 50.3, 0.5)), HIGH_JY, None),
+    "empty_max_rows": (None, HIGH_JY, 25),
+}
 
 
 def capture_log() -> dict[str, dict]:
@@ -66,7 +109,8 @@ def capture_log() -> dict[str, dict]:
 
 
 def answers(case: str) -> list[tuple[dict, bytes]]:
-    """``(request, bytes)`` of every answer of one load, in request order."""
+    """``(request, bytes)`` of every answer of one load (``<case>.<selection>``),
+    in request order."""
     log = capture_log()
     names = sorted(
         (name for name in log if name.rsplit("__", 1)[0] == case),

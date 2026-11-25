@@ -1,20 +1,23 @@
-"""WENSS rows load exactly; numeric table columns convert exactly whatever their type.
+"""WENSS loads each source once, from one survey part, at its part's frequency.
 
-VizieR serves the WENSS integrated flux ``Sint`` (``VIII/62/wenss``) as an
-``int32`` column, which astroquery parses to a masked column even though no
-entry is masked. The unfixed column extractor filled masked columns with NaN
-before converting them, and NumPy cannot put NaN in an integer array, so every
-``wenss`` load that returned a row raised ``TypeError: Cannot convert
-fill_value nan to dtype int32``. The same happened to a masked column of any
-integer type; a masked boolean entry read as 1.0, and a boolean, complex or
-object column read silently as numbers.
+``VIII/62/wenss`` joins the WENSS main catalogue (``Frame`` ``WNH...``, 325
+MHz) and polar catalogue (``WNP...``, 352 MHz; VizieR ReadMe: "The frequency
+is 325MHz in the main part, and 352MHz in the polar part"), and lists each
+multicomponent source once as a whole (``flg1`` = ``M``) and once per
+component (``C``; Rengelink et al. 1997, Sect. 3.2). The unfixed loader took
+every row and labelled it 325 MHz, so an M source loaded twice, the polar
+part loaded at the wrong frequency, and the sky both parts cover (+74.5 to
++75.8 deg) loaded from both.
 
 The loads here answer the loader's own requests with VizieR's captured answers
 (``tests/fixtures/wenss``), parsed by astroquery's own parser; the fake server
 first checks that each request is the one the answer was captured for. Every
 expected value is computed in this file from the answer's text and the
 catalogue's definitions (positions as exact sexagesimal fractions, ``Sint`` in
-mJy), never from RadioSim.
+mJy, the part from the ``Frame`` prefix), never from RadioSim. The rules
+written here: ``sources`` keeps every row but ``C``, ``components`` every row
+but ``M``, ``all`` every row; outside ``all`` a main row loads below dec
++75.2 deg and a polar row from +75.2 deg up.
 
 Module-level imports name only symbols that predate the fix, so this file can
 also run against the parent commit as the control.
@@ -43,52 +46,26 @@ from radiosim.core.sky.loaders.vizier.catalog_results import (
     parse_tap_point_catalog_results,
 )
 from radiosim.core.sky.operations.region import SkyRegion
-from radiosim.core.sky.registry import loader_registry
-from tests.fixtures.wenss_answers import WENSS_TABLE, answers
+from radiosim.core.sky.registry import VIZIER_POINT_CATALOGS, loader_registry
+from tests.fixtures.wenss_answers import (
+    CASES,
+    EMPTY_CASES,
+    SELECTIONS,
+    answers,
+)
 
 PRECISION = PrecisionConfig.standard()
-ARCSEC = 1.0 / 3600.0
 # pi to 50 decimals, so radians are exact to far below one float64 ulp.
 PI = Fraction("3.14159265358979323846264338327950288419716939937510")
-# VizieR ReadMe of VIII/62: "The frequency is 325MHz in the main part".
-MAIN_PART_HZ = 325.0e6
-
-# case: (region, flux limit in Jy or None for the loader default, max_rows)
-ROW_CASES = {
-    "cone_10as": (SkyRegion.cone(178.5378333, 50.1988889, 10 * ARCSEC), 0.0, None),
-    "cone_1deg": (SkyRegion.cone(180.0, 50.0, 1.0), 0.0, None),
-    "cone_1deg_100mjy": (SkyRegion.cone(180.0, 50.0, 1.0), None, None),
-    "cone_3deg": (SkyRegion.cone(180.0, 50.0, 3.0), 0.1, None),
-    "box_2deg": (SkyRegion.box(180.0, 50.0, 2.0, 2.0), 0.0, None),
-    "union": (
-        SkyRegion.union(
-            [SkyRegion.cone(180.0, 50.0, 0.5), SkyRegion.cone(180.6, 50.3, 0.5)]
-        ),
-        0.0,
-        None,
-    ),
-    "max_rows": (None, 0.1, 25),
-}
-HIGH_JY = 1e6
-EMPTY_CASES = {
-    "empty_blank_10as": (SkyRegion.cone(180.0, 50.0, 10 * ARCSEC), 0.0, None),
-    "empty_cone_10as": (
-        SkyRegion.cone(178.5378333, 50.1988889, 10 * ARCSEC),
-        HIGH_JY,
-        None,
-    ),
-    "empty_cone_1deg": (SkyRegion.cone(180.0, 50.0, 1.0), HIGH_JY, None),
-    "empty_cone_3deg": (SkyRegion.cone(180.0, 50.0, 3.0), HIGH_JY, None),
-    "empty_box_2deg": (SkyRegion.box(180.0, 50.0, 2.0, 2.0), HIGH_JY, None),
-    "empty_max_rows": (None, HIGH_JY, 25),
-    "empty_union": (
-        SkyRegion.union(
-            [SkyRegion.cone(180.0, 50.0, 0.5), SkyRegion.cone(180.6, 50.3, 0.5)]
-        ),
-        HIGH_JY,
-        None,
-    ),
-}
+# VizieR ReadMe of VIII/62, note on Speak, Sint.
+PART_HZ = {"WNH": 325.0e6, "WNP": 352.0e6}
+MAIN_HZ = PART_HZ["WNH"]
+# The declination from which the polar part, and below which the main part,
+# is loaded where both cover the sky.
+BOUNDARY_DEG = Fraction("75.2")
+# The rows each selection drops (``flg1``), and None for ``all``.
+DROPPED_TYPE = {"sources": "C", "components": "M", "all": None}
+DEFAULT_LIMIT_JY = 0.1
 
 
 # ---------------------------------------------------------------------------
@@ -119,19 +96,41 @@ def _exact_deg(ra_text: str, dec_text: str) -> tuple[Fraction, Fraction]:
     return ra, sign * (degrees + arcmin / 60 + arcsec / 3600)
 
 
-def _rows(content: bytes) -> list[tuple[str, str, int]]:
+# One answer row: RA text, Dec text, Sint (mJy), Frame, flg1 (None when the
+# request did not ask for it).
+Row = tuple[str, str, int, str, str | None]
+
+
+def _rows(content: bytes) -> list[Row]:
     table = _parse(content)
     if table is None:
         return []
+    has_type = "flg1" in table.colnames
     return [
-        (str(row["RAJ2000"]), str(row["DEJ2000"]), int(row["Sint"])) for row in table
+        (
+            str(row["RAJ2000"]),
+            str(row["DEJ2000"]),
+            int(row["Sint"]),
+            str(row["Frame"]),
+            str(row["flg1"]) if has_type else None,
+        )
+        for row in table
     ]
+
+
+def _answer_rows(load: str) -> list[Row]:
+    """Rows of every answer of one load, once each (a union's cones overlap)."""
+    seen: dict[Row, None] = {}
+    for _request, content in answers(load):
+        for row in _rows(content):
+            seen.setdefault(row, None)
+    return list(seen)
 
 
 def _inside(region: SkyRegion | None, ra_deg: float, dec_deg: float) -> bool:
     """Region membership written here: a cone by great-circle separation, a box
     as the RA and Dec ranges around its centre (in coordinates, not on the
-    sky), a union as any of its parts."""
+    sky, RA wrapped), a union as any of its parts."""
     if region is None:
         return True
     parts = region._iter_atomic()
@@ -144,29 +143,55 @@ def _inside(region: SkyRegion | None, ra_deg: float, dec_deg: float) -> bool:
         return bool(point.separation(centre) <= radius)
     half_w = region.width.deg / 2
     half_h = region.height.deg / 2
-    return (
-        abs(ra_deg - centre.ra.deg) <= half_w
-        and abs(dec_deg - centre.dec.deg) <= half_h
-    )
+    d_ra = (ra_deg - centre.ra.deg + 180.0) % 360.0 - 180.0
+    return abs(d_ra) <= half_w and abs(dec_deg - centre.dec.deg) <= half_h
 
 
-def _expected(case: str, region, limit_mjy: float) -> list[tuple[Fraction, ...]]:
-    """Exact (RA deg, Dec deg, flux Jy) of every row the case should load: rows
-    of every answer at or above the limit, inside the region, once each."""
-    seen: dict[tuple[str, str, int], None] = {}
-    for _request, content in answers(case):
-        for row in _rows(content):
-            seen.setdefault(row, None)
+def _part(frame: str) -> str:
+    prefix = frame[:3]
+    assert prefix in PART_HZ, frame
+    return prefix
+
+
+def _in_own_part(frame: str, dec: Fraction) -> bool:
+    if _part(frame) == "WNH":
+        return dec < BOUNDARY_DEG
+    return dec >= BOUNDARY_DEG
+
+
+def _expected(case: str, selection: str) -> list[tuple[Fraction, Fraction, int, str]]:
+    """Exact (RA deg, Dec deg, Sint mJy, part) of every row the load should
+    give: rows of its answers at or above the limit, of a type the selection
+    keeps, inside the region, in their own part's share of the overlap (not
+    for ``all``), once each."""
+    region, flux_limit, _max_rows = {**CASES, **EMPTY_CASES}[case]
+    limit_mjy = 1000 * (DEFAULT_LIMIT_JY if flux_limit is None else flux_limit)
+    dropped = DROPPED_TYPE[selection]
     out = []
-    for ra_text, dec_text, sint in seen:
+    for ra_text, dec_text, sint, frame, kind in _answer_rows(f"{case}.{selection}"):
         ra, dec = _exact_deg(ra_text, dec_text)
-        if sint >= limit_mjy and _inside(region, float(ra), float(dec)):
-            out.append((ra, dec, Fraction(sint, 1000)))
+        if sint < limit_mjy or (dropped is not None and kind == dropped):
+            continue
+        if not _inside(region, float(ra), float(dec)):
+            continue
+        if selection != "all" and not _in_own_part(frame, dec):
+            continue
+        out.append((ra, dec, sint, _part(frame)))
     return sorted(out)
 
 
 def _ulps(value: float, exact: Fraction) -> float:
     return float(abs(Fraction(value) - exact) / Fraction(np.spacing(float(exact))))
+
+
+def _separations_arcsec(first, second) -> np.ndarray:
+    """Separation of each ``first`` position from its nearest ``second`` one."""
+    if not len(first) or not len(second):
+        return np.full(len(first), np.inf)
+    a = SkyCoord([p[0] for p in first] * u.deg, [p[1] for p in first] * u.deg)
+    b = SkyCoord([p[0] for p in second] * u.deg, [p[1] for p in second] * u.deg)
+    _idx, sep, _ = a.match_to_catalog_sky(b)
+    return np.asarray(sep.arcsec)
 
 
 # ---------------------------------------------------------------------------
@@ -175,8 +200,8 @@ def _ulps(value: float, exact: Fraction) -> float:
 
 
 class _Response:
-    def __init__(self, content: bytes):
-        self.status_code = 200
+    def __init__(self, content: bytes, status_code: int = 200):
+        self.status_code = status_code
         self.content = content
 
 
@@ -205,7 +230,7 @@ class _CapturedVizier:
     next captured one, and is answered with its captured bytes, parsed by
     astroquery's own VOTable parser for the parsing calls."""
 
-    queue: list[tuple[dict, bytes]] = []
+    queue: list[tuple[dict, bytes, int]] = []
 
     def __init__(self, columns, row_limit):
         self.columns = list(columns)
@@ -214,12 +239,12 @@ class _CapturedVizier:
 
     def _answer(self, method, center, **kwargs) -> _Response:
         assert self.queue, "the loader asked more than was captured"
-        expected, content = self.queue.pop(0)
+        expected, content, status = self.queue.pop(0)
         actual = _request(
             method, center, self.columns, self.column_filters, self.row_limit, **kwargs
         )
         assert actual == expected
-        return _Response(content)
+        return _Response(content, status)
 
     def query_region_async(
         self, center, *, catalog, radius=None, width=None, height=None
@@ -245,10 +270,15 @@ class _CapturedVizier:
 
 @pytest.fixture
 def captured(monkeypatch):
-    def install(case: str, *, content_override: dict[int, bytes] | None = None):
-        queue = answers(case)
-        for index, content in (content_override or {}).items():
-            queue[index] = (queue[index][0], content)
+    def install(
+        load: str, *, override: dict[int, bytes | tuple[bytes, int]] | None = None
+    ):
+        queue = [(request, content, 200) for request, content in answers(load)]
+        for index, replacement in (override or {}).items():
+            content, status = (
+                replacement if isinstance(replacement, tuple) else (replacement, 200)
+            )
+            queue[index] = (queue[index][0], content, status)
         _CapturedVizier.queue = queue
         monkeypatch.setattr(vizier_core, "Vizier", _CapturedVizier)
         monkeypatch.setattr(vizier_core, "require_service", lambda *_a, **_k: None)
@@ -257,15 +287,35 @@ def captured(monkeypatch):
     return install
 
 
-def _load(case: str, cases: dict, captured, **override):
-    region, flux_limit, max_rows = cases[case]
-    fake = captured(case, **override)
-    kwargs = {} if flux_limit is None else {"flux_limit": flux_limit}
+def _load(case: str, selection: str | None, captured, *, answered_by=None, **override):
+    """Load ``case`` with ``selection`` (None: the loader's default), answered by
+    the captured answers of ``answered_by`` (default ``<case>.<selection>``)."""
+    region, flux_limit, max_rows = {**CASES, **EMPTY_CASES}[case]
+    fake = captured(answered_by or f"{case}.{selection}", **override)
+    kwargs: dict = {} if flux_limit is None else {"flux_limit": flux_limit}
     if max_rows is not None:
         kwargs["max_rows"] = max_rows
+    if selection is not None:
+        kwargs["row_selection"] = selection
     sky = loader_registry.loader("wenss")(region=region, precision=PRECISION, **kwargs)
     assert fake.queue == [], "a captured answer was not asked for"
     return sky
+
+
+def _loaded(sky) -> list[tuple[float, float, float, float]]:
+    """(RA rad, Dec rad, flux Jy, ref_freq Hz) of every loaded row, sorted."""
+    point = sky.point
+    if point is None or sky.n_point_sources == 0:
+        return []
+    return sorted(
+        zip(
+            np.asarray(point.ra_rad).tolist(),
+            np.asarray(point.dec_rad).tolist(),
+            np.asarray(point.flux).tolist(),
+            np.asarray(point.ref_freq).tolist(),
+            strict=True,
+        )
+    )
 
 
 def _extract(table, name: str) -> np.ndarray:
@@ -276,31 +326,63 @@ def _extract(table, name: str) -> np.ndarray:
     return vizier_core._extract_masked_column(table, name)
 
 
+LOADS = [(case, selection) for case in CASES for selection in SELECTIONS]
+
+
 # ---------------------------------------------------------------------------
 # 1. The captured answers (guards the facts the tests rely on)
 # ---------------------------------------------------------------------------
 
 
-def test_vizier_serves_sint_as_an_unmasked_masked_int32_column():
-    ((_request_, content),) = answers("cone_1deg")
-    table = VizierClass()._parse_result(_Response(content))[0]
-    assert table.meta["name"] == WENSS_TABLE
-    assert table.colnames == ["RAJ2000", "DEJ2000", "Sint"]
-    assert len(table) == 73
-    sint = table["Sint"]
-    assert isinstance(sint, MaskedColumn)
-    assert sint.dtype == np.int32
-    assert str(sint.unit) == "mJy"
-    assert not np.any(sint.mask)
-    assert table["RAJ2000"].dtype.kind == "U"
-    assert table["DEJ2000"].dtype.kind == "U"
+@pytest.mark.parametrize("case", sorted(CASES))
+def test_the_server_applied_each_selection_s_type_constraint(case):
+    """The ``sources`` answer is the ``all`` answer without its C rows and the
+    ``components`` answer is it without its M rows (the ``all`` request does
+    not ask for ``flg1``, so rows are compared by position, flux and frame)."""
+    every = {row[:4] for row in _answer_rows(f"{case}.all")}
+    sources = _answer_rows(f"{case}.sources")
+    components = _answer_rows(f"{case}.components")
+    assert all(row[4] != "C" for row in sources)
+    assert all(row[4] != "M" for row in components)
+    c_rows = {row[:4] for row in components if row[4] == "C"}
+    m_rows = {row[:4] for row in sources if row[4] == "M"}
+    if case == "max_rows":  # 25 rows of each answer, not the same 25 rows
+        assert len(every) == len(sources) == len(components) == 25
+        return
+    assert {row[:4] for row in sources} == every - c_rows
+    assert {row[:4] for row in components} == every - m_rows
 
 
-def test_the_default_limit_selects_the_rows_of_100_mjy_and_above():
-    every_row = _rows(answers("cone_1deg")[0][1])
-    at_limit = _rows(answers("cone_1deg_100mjy")[0][1])
-    assert sorted(row for row in every_row if row[2] >= 100) == sorted(at_limit)
-    assert len(at_limit) == 31
+def test_every_answer_row_names_one_of_the_two_parts():
+    frames = {row[3] for load, _ in LOADS for row in _answer_rows(f"{load}.all")}
+    assert frames and {frame[:3] for frame in frames} <= set(PART_HZ)
+    assert {frame[:3] for frame in frames} == set(PART_HZ)
+
+
+def test_the_audit_cone_holds_11_component_rows_of_1769_mjy():
+    """The 1 deg cone at (180, +50): 73 rows of 12,675 mJy in all, 11 of them C
+    rows of 1,769 mJy (the audit's numbers); 5 M rows."""
+    every = _answer_rows("main_1deg.all")
+    assert len(every) == 73 and sum(row[2] for row in every) == 12675
+    c_rows = [row for row in _answer_rows("main_1deg.components") if row[4] == "C"]
+    m_rows = [row for row in _answer_rows("main_1deg.sources") if row[4] == "M"]
+    assert len(c_rows) == 11 and sum(row[2] for row in c_rows) == 1769
+    assert len(m_rows) == 5
+
+
+def test_the_overlap_cone_lists_21_polar_rows_twice():
+    """The 1 deg cone at (0, +75.2): 41 polar rows, 21 of them with a main row
+    within 30 arcsec, at a median separation of 6.0 arcsec (the audit's
+    numbers)."""
+    rows = _answer_rows("overlap_1deg.all")
+    polar = [_exact_deg(r[0], r[1]) for r in rows if r[3].startswith("WNP")]
+    main = [_exact_deg(r[0], r[1]) for r in rows if r[3].startswith("WNH")]
+    polar = [(float(ra), float(dec)) for ra, dec in polar]
+    main = [(float(ra), float(dec)) for ra, dec in main]
+    sep = _separations_arcsec(polar, main)
+    assert len(polar) == 41
+    assert np.count_nonzero(sep <= 30.0) == 21
+    assert np.median(sep[sep <= 30.0]) == pytest.approx(6.0, abs=0.05)
 
 
 # ---------------------------------------------------------------------------
@@ -308,82 +390,320 @@ def test_the_default_limit_selects_the_rows_of_100_mjy_and_above():
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("case", sorted(ROW_CASES))
-def test_wenss_loads_every_row_at_the_catalogue_values(captured, case):
-    region, flux_limit, _max_rows = ROW_CASES[case]
-    limit_jy = 0.1 if flux_limit is None else flux_limit  # registry default 0.1 Jy
-    expected = _expected(case, region, limit_jy * 1000)
-    assert expected, "every row case loads rows"
-
-    sky = _load(case, ROW_CASES, captured)
-
-    point = sky.point
-    assert point is not None
-    loaded = sorted(
-        zip(
-            np.rad2deg(np.asarray(point.ra_rad)).tolist(),
-            np.rad2deg(np.asarray(point.dec_rad)).tolist(),
-            np.asarray(point.flux).tolist(),
-            np.asarray(point.ra_rad).tolist(),
-            np.asarray(point.dec_rad).tolist(),
-            strict=True,
-        )
-    )
+@pytest.mark.parametrize(("case", "selection"), LOADS)
+def test_each_load_gives_its_rows_at_their_part_s_frequency(captured, case, selection):
+    expected = _expected(case, selection)
+    sky = _load(case, selection, captured)
+    loaded = _loaded(sky)
     assert len(loaded) == len(expected)
-    for (_ra_deg, _dec_deg, flux, ra_rad, dec_rad), (ra, dec, jy) in zip(
+    for (ra_rad, dec_rad, flux, ref_freq), (ra, dec, sint, part) in zip(
         loaded, expected, strict=True
     ):
         # The sexagesimal text converted to radians: within a few float64
-        # ulps of the exact value (2.3 at most on these answers).
+        # ulps of the exact value.
         assert _ulps(ra_rad, ra * PI / 180) <= 4.0
         assert _ulps(dec_rad, dec * PI / 180) <= 4.0
         # Sint (an integer number of mJy) in Jy: the nearest double or the
         # next one (the loader multiplies by 0.001).
-        assert _ulps(flux, jy) <= 1.0
-    np.testing.assert_array_equal(point.ref_freq, MAIN_PART_HZ)
-    assert sky.reference_frequency == MAIN_PART_HZ
+        assert _ulps(flux, Fraction(sint, 1000)) <= 1.0
+        assert ref_freq == PART_HZ[part]
+    assert sky.reference_frequency == MAIN_HZ
+    if loaded:
+        parts = {part for *_rest, part in expected}
+        assert sky.provenance.flux_completeness_freq_hz == max(
+            PART_HZ[part] for part in parts
+        )
+        assert sky.provenance.notes == f"vizier/wenss (row_selection={selection})"
 
 
-def test_a_1_deg_cone_loads_the_audit_reference_rows(captured):
-    sky = _load("cone_1deg", ROW_CASES, captured)
-    assert sky.n_point_sources == 73
-    # Sum of Sint over the 73 rows of the answer: 12,675 mJy.
-    assert sum(sint for *_pos, sint in _rows(answers("cone_1deg")[0][1])) == 12675
-    assert np.isclose(np.sum(sky.point.flux), 12.675, rtol=0.0, atol=1e-12)
+def test_every_case_with_rows_loads_rows_in_every_selection_but_the_10as_ones():
+    empty = sorted((case, sel) for case, sel in LOADS if not _expected(case, sel))
+    assert empty == [
+        ("main_m_10as", "components"),
+        ("overlap_polar_10as", "components"),
+        ("overlap_polar_10as", "sources"),
+    ]
 
 
-def test_a_null_sint_is_not_loaded(captured):
-    """WENSS has no null entry; VizieR serves a null integer as an empty
-    ``TD``. The 383 mJy row of the 1 deg cone is made null here."""
-    ((_request_, content),) = answers("cone_1deg")
-    marker = b"<TD>383</TD>"
-    assert content.count(marker) == 1
-    nulled = content.replace(marker, b"<TD></TD>")
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", VOWarning)
-        sky = _load("cone_1deg", ROW_CASES, captured, content_override={0: nulled})
-    assert sky.n_point_sources == 72
-    flux_mjy = np.round(np.asarray(sky.point.flux) * 1000).astype(int)
-    assert 383 not in flux_mjy.tolist()
-    assert 0 not in flux_mjy.tolist()
+def test_the_default_selection_is_sources(captured):
+    sky = _load("main_1deg", None, captured, answered_by="main_1deg.sources")
+    assert len(_loaded(sky)) == len(_expected("main_1deg", "sources")) == 62
+    assert sky.provenance.notes == "vizier/wenss (row_selection=sources)"
+    assert VIZIER_POINT_CATALOGS["wenss"].default_row_selection == "sources"
+
+
+@pytest.mark.parametrize("selection", ["sources", "components"])
+def test_no_m_source_loads_with_its_components(captured, selection):
+    """In the audit cone the 5 M rows carry within 2% of the flux of the 11 C
+    rows; a selection loads the S rows and either the M rows or the C rows."""
+    sky = _load("main_1deg", selection, captured)
+    fluxes_mjy = sorted(round(f * 1000) for *_pos, f, _hz in _loaded(sky))
+    c_rows = sorted(r[2] for r in _answer_rows("main_1deg.components") if r[4] == "C")
+    m_rows = sorted(r[2] for r in _answer_rows("main_1deg.sources") if r[4] == "M")
+    s_rows = sum(r[2] for r in _answer_rows("main_1deg.sources") if r[4] == "S")
+    kept = m_rows if selection == "sources" else c_rows
+    assert sum(fluxes_mjy) == s_rows + sum(kept)
+    assert sum(m_rows) == pytest.approx(sum(c_rows), rel=0.02)
+
+
+def test_the_10as_cone_on_an_m_source_loads_it_whole_or_not_at_all(captured):
+    whole = _loaded(_load("main_m_10as", "sources", captured))
+    assert [round(f * 1000) for *_pos, f, _hz in whole] == [245]
+
+
+@pytest.mark.parametrize(
+    "case", ["overlap_1deg", "overlap_3deg", "overlap_box", "overlap_union"]
+)
+@pytest.mark.parametrize("selection", ["sources", "components"])
+def test_no_loaded_polar_row_has_a_loaded_main_row_nearby(captured, case, selection):
+    """After the split no polar row has a main row within 60 arcsec, while
+    ``all`` keeps both parts' copies (checked on the cones' own answers)."""
+    loaded = _loaded(_load(case, selection, captured))
+    polar = [(np.rad2deg(r), np.rad2deg(d)) for r, d, _f, hz in loaded if hz == 352e6]
+    main = [(np.rad2deg(r), np.rad2deg(d)) for r, d, _f, hz in loaded if hz == 325e6]
+    assert polar and main
+    assert np.all(_separations_arcsec(polar, main) > 60.0)
+
+
+@pytest.mark.parametrize(
+    "case", ["overlap_1deg", "overlap_3deg", "overlap_box", "overlap_union"]
+)
+def test_all_keeps_both_parts_in_the_overlap(captured, case):
+    loaded = _loaded(_load(case, "all", captured))
+    polar = [(np.rad2deg(r), np.rad2deg(d)) for r, d, _f, hz in loaded if hz == 352e6]
+    main = [(np.rad2deg(r), np.rad2deg(d)) for r, d, _f, hz in loaded if hz == 325e6]
+    assert np.any(_separations_arcsec(polar, main) <= 30.0)
+
+
+def test_a_source_both_parts_list_loads_once_from_the_main_part(captured):
+    """B1414.1+7520 at +75.114 deg: 172 mJy in the main part, 178 mJy in the
+    polar part, 2 arcsec apart; below +75.2 deg the main part's row loads."""
+    for selection in ("sources", "components"):
+        loaded = _loaded(_load("overlap_pair_10as", selection, captured))
+        assert [(round(f * 1000), hz) for *_p, f, hz in loaded] == [(172, 325e6)]
+    loaded = _loaded(_load("overlap_pair_10as", "all", captured))
+    assert sorted((round(f * 1000), hz) for *_p, f, hz in loaded) == [
+        (172, 325e6),
+        (178, 352e6),
+    ]
+
+
+def test_the_pole_and_the_polar_part_load_at_352_mhz(captured):
+    for case in ("pole_1deg", "polar_1deg"):
+        for selection in SELECTIONS:
+            loaded = _loaded(_load(case, selection, captured))
+            assert loaded and {hz for *_rest, hz in loaded} == {352e6}
+
+
+def test_max_rows_counts_rows_before_the_split(captured):
+    """``max_rows`` limits the rows VizieR returns; the first 25 rows of the
+    sources answer include one the split then drops."""
+    assert len(_answer_rows("max_rows.sources")) == 25
+    assert len(_loaded(_load("max_rows", "sources", captured))) == 24
 
 
 # ---------------------------------------------------------------------------
-# 3. Empty selections
+# 3. Empty selections and failed answers
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("case", sorted(EMPTY_CASES))
+EMPTY_LOADS = [(case, sel) for case in EMPTY_CASES for sel in SELECTIONS] + [
+    ("main_m_10as", "components"),
+    ("overlap_polar_10as", "sources"),
+    ("overlap_polar_10as", "components"),
+]
+
+
+@pytest.mark.parametrize(("case", "selection"), EMPTY_LOADS)
 def test_an_empty_selection_gives_an_empty_model_and_one_warning(
-    captured, caplog, case
+    captured, caplog, case, selection
 ):
+    assert _expected(case, selection) == []
     with caplog.at_level(logging.WARNING, logger="radiosim"):
-        sky = _load(case, EMPTY_CASES, captured)
+        sky = _load(case, selection, captured)
     assert sky.n_point_sources == 0
-    assert sky.reference_frequency == MAIN_PART_HZ
+    assert sky.reference_frequency == MAIN_HZ
+    # No row loaded: the band is stated at the higher part frequency.
+    assert sky.provenance.flux_completeness_freq_hz == 352e6
     warned = [r for r in caplog.records if r.levelno >= logging.WARNING]
     assert len(warned) == 1
     assert "wenss" in warned[0].getMessage().lower()
+
+
+def test_the_split_names_itself_as_the_reason_for_an_empty_load(captured, caplog):
+    with caplog.at_level(logging.WARNING, logger="radiosim"):
+        _load("overlap_polar_10as", "sources", captured)
+    (record,) = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert "survey parts overlap" in record.getMessage()
+    loaded = _loaded(_load("overlap_polar_10as", "all", captured))
+    assert [(round(f * 1000), hz) for *_p, f, hz in loaded] == [(82, 352e6)]
+
+
+_OUTAGE = b"<html><body><h1>503 Service Unavailable</h1></body></html>"
+
+
+@pytest.mark.parametrize(
+    "replacement",
+    [_OUTAGE, (_OUTAGE, 503), b"<?xml version='1.0'?><VOTABLE><RESOURCE>"],
+    ids=["html", "http-503", "truncated-votable"],
+)
+@pytest.mark.parametrize(
+    ("case", "selection"),
+    [("main_m_10as", "components"), ("empty_1deg", "sources")],
+)
+def test_a_failed_repeat_of_an_empty_answer_raises(
+    captured, case, selection, replacement
+):
+    with pytest.raises(RuntimeError, match="Failed to fetch catalog 'wenss'"):
+        _load(case, selection, captured, override={1: replacement})
+
+
+def test_an_answer_whose_rows_all_fail_the_rule_raises(captured):
+    """The one-row sources answer (an M row) served for a components request,
+    as from a server that ignored ``flg1!=M``."""
+    ((_request_, m_row),) = answers("main_m_10as.sources")
+    with pytest.raises(RuntimeError, match="none satisfies the row rules"):
+        _load("main_m_10as", "components", captured, override={0: m_row})
+
+
+def test_rows_that_fail_the_rule_are_dropped_with_a_warning(captured, caplog):
+    """The components answer served for a sources request: its 11 C rows are
+    dropped locally and its S rows load."""
+    ((_request_, content),) = answers("main_1deg.components")
+    with caplog.at_level(logging.WARNING, logger="radiosim"):
+        sky = _load("main_1deg", "sources", captured, override={0: content})
+    s_rows = [r for r in _answer_rows("main_1deg.components") if r[4] == "S"]
+    assert sky.n_point_sources == len(s_rows) == 57
+    warned = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert len(warned) == 1 and "fail the catalog's row rules" in warned[0].getMessage()
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        (b"<TD>WNH50_180</TD>", b"<TD>WNX50_180</TD>"),
+        (b"<TD>WNH50_180</TD>", b"<TD></TD>"),
+    ],
+    ids=["unknown-prefix", "empty-frame"],
+)
+def test_a_row_of_no_known_part_raises(captured, old, new):
+    ((_request_, content),) = answers("main_1deg.sources")
+    assert content.count(old) > 0
+    with pytest.raises(RuntimeError, match="starts with no survey part's prefix"):
+        _load(
+            "main_1deg", "sources", captured, override={0: content.replace(old, new, 1)}
+        )
+
+
+# ---------------------------------------------------------------------------
+# 3b. Registry and configuration
+# ---------------------------------------------------------------------------
+
+
+def test_the_registry_offers_three_selections_and_sends_their_rules():
+    info = VIZIER_POINT_CATALOGS["wenss"]
+    assert list(info.row_selections) == ["sources", "components", "all"]
+    assert [r.vizier_constraint for r in info.resolve_row_rules("sources")] == ["!=C"]
+    assert [r.vizier_constraint for r in info.resolve_row_rules("components")] == [
+        "!=M"
+    ]
+    assert info.resolve_row_rules("all") == ()
+    assert info.resolve_splits_part_overlap("sources")
+    assert info.resolve_splits_part_overlap("components")
+    assert not info.resolve_splits_part_overlap("all")
+    parts = info.survey_parts
+    assert parts is not None and parts.column == "Frame"
+    assert [
+        (p.prefix, p.freq_mhz, p.min_dec_deg, p.max_dec_deg) for p in parts.parts
+    ] == [
+        ("WNH", 325.0, None, 75.2),
+        ("WNP", 352.0, 75.2, None),
+    ]
+
+
+def test_an_unknown_selection_is_rejected_before_any_download(captured):
+    with pytest.raises(ValueError, match="Unknown row_selection 'spw2'"):
+        loader_registry.loader("wenss")(
+            region=SkyRegion.cone(180.0, 50.0, 1.0),
+            precision=PRECISION,
+            row_selection="spw2",
+        )
+
+
+@pytest.mark.parametrize("selection", SELECTIONS)
+def test_yaml_row_selection_reaches_the_wenss_loader(selection):
+    from radiosim.io.config import SkyLoaderRequestContext, parse_sky_source_config
+
+    config = parse_sky_source_config(
+        {"kind": "wenss", "options": {"row_selection": selection}}
+    )
+    name, kwargs = loader_registry.resolve_request(
+        *config._build_loader_request(SkyLoaderRequestContext())
+    )
+    assert name == "wenss" and kwargs["row_selection"] == selection
+
+
+@pytest.mark.parametrize("selection", ["spw2", "main_sample", "bogus"])
+def test_yaml_rejects_a_selection_wenss_does_not_have(selection):
+    from pydantic import ValidationError
+
+    from radiosim.io.config import parse_sky_source_config
+
+    with pytest.raises((ValidationError, ValueError)) as info:
+        parse_sky_source_config(
+            {"kind": "wenss", "options": {"row_selection": selection}}
+        )
+    assert "['all', 'components', 'sources']" in str(info.value)
+
+
+def test_registry_models_reject_ambiguous_rules_and_parts():
+    from pydantic import ValidationError
+
+    from radiosim.core.sky.registry import (
+        VizierRowRule,
+        VizierSurveyPart,
+        VizierSurveyParts,
+    )
+
+    with pytest.raises(ValidationError, match="not both"):
+        VizierRowRule(
+            column="flg1", exclude_value="C", keep_values=("S",), description="x"
+        )
+    with pytest.raises(ValidationError, match="not both"):
+        VizierRowRule(column="flg1", exclude_value="C", max_value=1.0, description="x")
+    assert (
+        VizierRowRule(
+            column="flg1", exclude_value="C", description="x"
+        ).vizier_constraint
+        == "!=C"
+    )
+    main = VizierSurveyPart(name="main", prefix="WNH", freq_mhz=325.0)
+    with pytest.raises(ValidationError, match="starts another"):
+        VizierSurveyParts(
+            column="Frame",
+            parts=(main, VizierSurveyPart(name="x", prefix="WN", freq_mhz=352.0)),
+            description="x",
+        )
+    with pytest.raises(ValidationError, match="starts another"):
+        VizierSurveyParts(
+            column="Frame",
+            parts=(main, VizierSurveyPart(name="y", prefix="WNH", freq_mhz=352.0)),
+            description="x",
+        )
+    with pytest.raises(ValidationError, match="must be below"):
+        VizierSurveyPart(
+            name="p", prefix="WNP", freq_mhz=352.0, min_dec_deg=75.2, max_dec_deg=75.2
+        )
+    info = VIZIER_POINT_CATALOGS["wenss"]
+    with pytest.raises(ValidationError, match="freq_col or survey_parts"):
+        type(info)(**{**info.model_dump(), "freq_col": "Freq"})
+    vlass = VIZIER_POINT_CATALOGS["vlass"]
+    selections = {
+        name: s.model_copy(update={"keep_part_overlap": True})
+        for name, s in vlass.row_selections.items()
+    }
+    with pytest.raises(ValidationError, match="keep_part_overlap needs survey_parts"):
+        type(vlass)(**{**vlass.model_dump(), "row_selections": selections})
 
 
 # ---------------------------------------------------------------------------

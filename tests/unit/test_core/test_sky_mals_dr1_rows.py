@@ -1585,7 +1585,12 @@ _OTHER_REQUESTS = {
         ("RAJ2000", "DEJ2000", "Stotal", "Maj", "Min", "PA"),
         {"Stotal": ">=1.0"},
     ),
-    ("wenss", None): (("RAJ2000", "DEJ2000", "Sint"), {"Sint": ">=1.0"}),
+    # WENSS reads each row's survey part (Frame) and, by default, drops the
+    # component rows (flg1) since its whole-source selection.
+    ("wenss", None): (
+        ("RAJ2000", "DEJ2000", "Sint", "Frame", "flg1"),
+        {"Sint": ">=1.0", "flg1": "!=C"},
+    ),
     ("sumss", None): (
         ("RAJ2000", "DEJ2000", "St", "dMajAxis", "dMinAxis", "dPA"),
         {"St": ">=1.0"},

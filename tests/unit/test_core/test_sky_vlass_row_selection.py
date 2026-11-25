@@ -1301,14 +1301,16 @@ def test_no_other_vizier_catalog_has_row_rules():
 
     for key, info in VIZIER_POINT_CATALOGS.items():
         # MALS DR1 selects one spectral window (audit major 28); MALS DR2
-        # selects its real rows (tests/unit/test_core/test_sky_mals_dr2_rows.py).
-        if key in ("vlass", "mals_dr1", "mals_dr2"):
+        # selects its real rows (tests/unit/test_core/test_sky_mals_dr2_rows.py);
+        # WENSS selects whole sources or components
+        # (tests/unit/test_core/test_sky_wenss_rows.py).
+        if key in ("vlass", "mals_dr1", "mals_dr2", "wenss"):
             continue
         assert info.required_row_rules == (), key
         assert info.row_selections == {}, key
         assert info.default_row_selection is None, key
         assert "row_selection" not in info.config_fields, key
-    for name in ("vlssr", "tgss", "wenss", "sumss", "nvss", "3c", "gleam"):
+    for name in ("vlssr", "tgss", "sumss", "nvss", "3c", "gleam"):
         params = inspect.signature(loader_registry.loader(name)).parameters
         assert "row_selection" not in params, name
 

@@ -45,8 +45,9 @@ def _build_point_catalog_provenance(
 
     ``freq_mhz`` is the frequency (MHz) of the flux limit and so of the
     completeness band: the nominal frequency of the row selection loaded
-    (:meth:`VizierCatalogEntry.resolve_freq_mhz`). ``None`` uses
-    ``info.freq_mhz``.
+    (:meth:`VizierCatalogEntry.resolve_freq_mhz`), or, for a catalog of
+    separately observed parts (``info.survey_parts``), the highest frequency
+    of the parts the loaded rows come from. ``None`` uses ``info.freq_mhz``.
     """
     saturation = getattr(info, "flux_saturation_jy", None)
     upper = float(saturation) if saturation is not None else float("inf")

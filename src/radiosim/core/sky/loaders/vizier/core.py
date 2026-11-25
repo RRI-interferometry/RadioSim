@@ -30,6 +30,7 @@ from ...registry import (
     VizierCatalogEntry,
     VizierRepeatDetections,
     VizierRowRule,
+    VizierSurveyParts,
     j2000_name_position_deg,
 )
 from ...support.region_filter import (
@@ -248,6 +249,9 @@ class _VizierSources:
     image: np.ndarray | None = None
     preference: np.ndarray | None = None
     match_radius_arcsec: np.ndarray | None = None
+    # Index into the catalog's ``survey_parts.parts`` of each row's part, for
+    # catalogs that join separately observed parts; None otherwise.
+    survey_part: np.ndarray | None = None
 
     @property
     def n_sources(self) -> int:
@@ -269,6 +273,7 @@ class _VizierSources:
             "image": self.image,
             "preference": self.preference,
             "match_radius_arcsec": self.match_radius_arcsec,
+            "survey_part": self.survey_part,
         }
 
 
@@ -295,6 +300,7 @@ def _sources_from_arrays(arrays: Mapping[str, np.ndarray | None]) -> _VizierSour
         image=arrays["image"],
         preference=arrays["preference"],
         match_radius_arcsec=arrays["match_radius_arcsec"],
+        survey_part=arrays["survey_part"],
     )
 
 
@@ -332,7 +338,7 @@ def _empty_vizier_sky(
         catalog_key=catalog_key,
         region=region,
         row_selection=row_selection,
-        freq_mhz=freq_mhz,
+        freq_mhz=_completeness_freq_mhz(info, _empty_vizier_sources(), freq_mhz),
     )
     return create_empty(
         catalog_key,
@@ -568,6 +574,8 @@ def _fetch_vizier_catalog(
             needed_cols.extend([info.major_col, info.minor_col, info.pa_col])
         if info.freq_col:
             needed_cols.append(info.freq_col)
+        if info.survey_parts is not None:
+            needed_cols.append(info.survey_parts.column)
         if repeats is not None:
             needed_cols.extend([repeats.image_col, repeats.preferred_min_col])
             if repeats.extended_col is not None and repeats.size_col is not None:
@@ -680,6 +688,14 @@ def _row_rule_mask(
                 )
             numbers = values.astype(np.float64)
             passes = np.isfinite(numbers) & (numbers <= rule.max_value)
+        elif rule.exclude_value is not None:
+            if values.dtype.kind != "U":
+                raise RuntimeError(
+                    f"Catalog '{catalog_key}': VizieR returned {rule.column!r} as "
+                    f"{values.dtype}, not text, which the row rule "
+                    f"'{rule.description}' needs. The VizieR schema may have changed."
+                )
+            passes = values != rule.exclude_value
         else:
             passes = np.isin(values, rule.keep_values)
         if isinstance(column, np.ma.MaskedArray):
@@ -752,6 +768,43 @@ def _catalog_frequencies_hz(
             "values cannot be recovered exactly."
         )
     return values * _FREQUENCY_UNIT_TO_HZ[unit]
+
+
+def _survey_part_index(
+    catalog: Table,
+    parts: VizierSurveyParts,
+    rows: npt.NDArray[np.intp],
+    *,
+    catalog_key: str,
+) -> npt.NDArray[np.intp]:
+    """Index into ``parts.parts`` of the part of each of ``rows``, read from
+    ``parts.column``.
+
+    A row belongs to the part whose prefix starts its value (the registry
+    model ensures at most one does). A row whose value starts with no part's
+    prefix, or is masked, raises: its frequency would be unknown.
+    """
+    try:
+        values = _extract_text_column(catalog, parts.column)[rows]
+    except KeyError as exc:
+        raise RuntimeError(
+            f"Catalog '{catalog_key}': VizieR returned no {parts.column!r} "
+            "column, which names each row's survey part. The VizieR schema may "
+            "have changed."
+        ) from exc
+    index = np.full(len(values), -1, dtype=np.intp)
+    for k, part in enumerate(parts.parts):
+        index[np.char.startswith(values, part.prefix)] = k
+    unknown = index < 0
+    if np.any(unknown):
+        examples = sorted({str(value) for value in values[unknown]})[:5]
+        raise RuntimeError(
+            f"Catalog '{catalog_key}': {int(np.count_nonzero(unknown)):,} row(s) "
+            f"have a {parts.column!r} value that starts with no survey part's "
+            f"prefix ({[part.prefix for part in parts.parts]}), e.g. {examples}, "
+            "so their frequency is unknown. The catalogue may have changed."
+        )
+    return index
 
 
 def _extract_vizier_sources(
@@ -871,7 +924,17 @@ def _extract_vizier_sources(
         gauss_minor = np.where(np.isfinite(raw_min), raw_min, 0.0)
         gauss_pa = np.where(np.isfinite(raw_pa), raw_pa, 0.0)
 
-    if info.freq_col is None:
+    survey_part = None
+    if info.survey_parts is not None:
+        survey_part = _survey_part_index(
+            catalog, info.survey_parts, valid_indices, catalog_key=catalog_key
+        )
+        part_hz = np.array(
+            [part.freq_mhz * 1e6 for part in info.survey_parts.parts],
+            dtype=np.float64,
+        )
+        ref_freq_hz = part_hz[survey_part]
+    elif info.freq_col is None:
         ref_freq_hz = np.full(n, freq_mhz * 1e6, dtype=np.float64)
     else:
         ref_freq_hz = _catalog_frequencies_hz(
@@ -933,6 +996,7 @@ def _extract_vizier_sources(
         image=image,
         preference=preference,
         match_radius_arcsec=match_radius,
+        survey_part=survey_part,
     )
 
 
@@ -949,6 +1013,68 @@ def _apply_region_and_dedup(
         filtered = deduplicate_union_point_sources(filtered)
 
     return _sources_from_arrays(filtered)
+
+
+def _keep_part_coverage(
+    *,
+    catalog_key: str,
+    parts: VizierSurveyParts,
+    sources: _VizierSources,
+) -> _VizierSources:
+    """Drop each row that lies outside its own survey part's declination range.
+
+    Where separately observed parts of a survey overlap, each part is loaded
+    only over its ``min_dec_deg`` (inclusive) to ``max_dec_deg`` (exclusive)
+    range, so each piece of sky comes from one part. The rule is about the
+    sky each part supplies, not about matching rows: it does not look at
+    whether the other part lists the same source.
+    """
+    part = sources.survey_part
+    if part is None or sources.n_sources == 0:
+        return sources
+    dec_deg = np.rad2deg(sources.dec_rad)
+    keep = np.ones(sources.n_sources, dtype=np.bool_)
+    for k, spec in enumerate(parts.parts):
+        mine = part == k
+        if spec.min_dec_deg is not None:
+            keep &= ~(mine & (dec_deg < spec.min_dec_deg))
+        if spec.max_dec_deg is not None:
+            keep &= ~(mine & (dec_deg >= spec.max_dec_deg))
+    n_dropped = int(np.count_nonzero(~keep))
+    if n_dropped == 0:
+        return sources
+    logger.info(
+        f"{catalog_key.upper()}: {n_dropped:,} row(s) dropped where the survey "
+        "parts overlap, outside their own part's declination range; the other "
+        "part supplies that sky."
+    )
+    kept = {
+        name: None if values is None else values[keep]
+        for name, values in sources.arrays().items()
+    }
+    return _sources_from_arrays(kept)
+
+
+def _completeness_freq_mhz(
+    info: VizierCatalogEntry, sources: _VizierSources, freq_mhz: float
+) -> float:
+    """Frequency (MHz) of the flux-completeness band of a load.
+
+    ``freq_mhz`` for a catalog of one survey. For a catalog of several parts,
+    whose flux limit applies to each row's flux at its own part's frequency,
+    the highest frequency of the parts the loaded rows come from (of every
+    part for an empty load): a source whose flux falls with frequency, at or
+    above the limit there, is at or above it at its own part's frequency too.
+    """
+    parts = info.survey_parts
+    if parts is None:
+        return freq_mhz
+    loaded = (
+        np.unique(sources.survey_part)
+        if sources.survey_part is not None and sources.n_sources > 0
+        else np.arange(len(parts.parts))
+    )
+    return max(parts.parts[int(k)].freq_mhz for k in loaded)
 
 
 # Rows whose candidate pairs are tested at once in :func:`_pairs_within`;
@@ -1308,13 +1434,28 @@ def _load_from_vizier_catalog(
         repeats=repeats,
     )
     sources = _apply_region_and_dedup(sources=sources, region=region)
+    n_in_region = sources.n_sources
+    if info.survey_parts is not None and info.resolve_splits_part_overlap(
+        row_selection
+    ):
+        sources = _keep_part_coverage(
+            catalog_key=catalog_key, parts=info.survey_parts, sources=sources
+        )
     n_passed = sources.n_sources
     sources = _keep_one_detection(
         catalog_key=catalog_key, repeats=repeats, sources=sources
     )
 
     if sources.n_sources == 0:
-        if n_passed == 0 or repeats is None:
+        if n_in_region == 0:
+            reason = "no fetched row passed the flux limit, row rules and region"
+        elif n_passed == 0:
+            reason = (
+                f"each of the {n_in_region:,} fetched row(s) that passed the "
+                "flux limit, row rules and region lies where the survey parts "
+                "overlap, outside its own part's declination range"
+            )
+        elif repeats is None:
             reason = "no fetched row passed the flux limit, row rules and region"
         else:
             reason = (
@@ -1369,7 +1510,7 @@ def _load_from_vizier_catalog(
         catalog_key=catalog_key,
         region=region,
         row_selection=resolved_selection,
-        freq_mhz=freq_mhz,
+        freq_mhz=_completeness_freq_mhz(info, sources, freq_mhz),
     )
     return sky.replace(provenance=provenance)
 

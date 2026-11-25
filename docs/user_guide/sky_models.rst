@@ -217,6 +217,89 @@ never another table of the same catalogue. A ``max_rows`` load without a
 ``region`` returns the first rows VizieR chooses to serve, which can change
 between requests, so use a region for a reproducible sky.
 
+WENSS Catalog
+^^^^^^^^^^^^^
+
+``wenss`` loads the Westerbork Northern Sky Survey (Rengelink et al. 1997,
+A&AS 124, 259; VizieR ``VIII/62``, table ``wenss``), 229,420 rows north of
+dec +28.6 deg. The table joins two separately observed catalogues, which the
+``Frame`` column tells apart (every value starts with one of these prefixes):
+
+main part (``WNH...``)
+   211,234 rows, dec +28.6 to +75.8 deg, at 325 MHz.
+polar part (``WNP...``)
+   18,186 rows, dec +74.5 to +89.8 deg, at 352 MHz.
+
+"The frequency is 325MHz in the main part, and 352MHz in the polar part"
+(VizieR ReadMe); the polar cap was observed in 8 bands of 5 MHz whose centres
+average 352.0 MHz (De Breuck et al. 2002, Sect. 2.2). Each loaded row's
+``ref_freq`` is its own part's frequency, read from its ``Frame``. The
+model's ``reference_frequency`` is 325 MHz. The flux limit applies to each
+row's ``Sint`` as catalogued, so at 325 MHz for main rows and 352 MHz for
+polar rows; ``provenance.flux_completeness_freq_hz`` is the highest frequency
+of the parts the loaded rows come from (352 MHz if any polar row loads, or if
+none loads), where the band holds for any falling or flat spectrum.
+
+**Multicomponent sources.** ``flg1`` is the source type: ``S`` a single
+component, ``M`` a source of 2-4 components, ``C`` a component of an ``M``
+source, ``E`` an extended source of more than four (Rengelink et al. 1997,
+Sect. 2.5). Each ``M`` source has "one entry for the source as a whole, and
+one entry for each of its components" (Sect. 3.2), and its integrated flux is
+the sum of theirs, so loading both counts it twice. ``E`` sources are not
+modelled and have no component rows. The ``row_selection`` option picks one:
+
+``sources`` (default)
+   Each source once as a whole: the ``S``, ``M`` and ``E`` rows (sent to
+   VizieR as ``flg1!=C``).
+``components``
+   Each source once as its components: the ``S``, ``C`` and ``E`` rows (sent
+   as ``flg1!=M``). Use it for source structure. Where the fit of an ``M``
+   source failed (``flg2 = *``) the catalogue does not establish its
+   components' fluxes (Sect. 3.2): over the 272 such sources their ``C``
+   rows carry 171.1 of the 270.6 Jy of their ``M`` rows.
+``all``
+   Every row of both parts: each ``M`` source and its components, and both
+   parts where they overlap, so that emission counts twice.
+
+**The overlap of the parts.** From +74.5 to +75.8 deg both parts list the
+sky: 659 polar rows have a main row within 30 arcsec. Outside ``all``, each
+piece of sky there loads from one part: the polar part from dec +75.2 deg up,
+the main part below it. The rule is about coverage, not about pairing rows.
+The polar part is the quieter one there (median local noise ``Nse`` 2.4
+mJy/beam against 5 to 10 mJy/beam, rising towards the main part's edge), but
+its rows start between +74.52 and +75.09 deg depending on RA, and the main
+rows end between +75.16 and +75.82 deg; +75.2 deg loses the least bright sky
+that the other part does not list. Over the whole table the split removes
+600 rows (133.0 Jy) that the other part lists within 120 arcsec, and 284 rows
+(8.7 Jy, three of them at or above 100 mJy) that it does not, mostly faint
+polar rows below the main part's depth; afterwards no polar row has a main
+row within 60 arcsec. The rule is applied to the rows VizieR returns, so
+``max_rows`` counts rows before it.
+
+Whole table at flux limit 0 (CfA mirror, 2026-11-25): ``sources`` loads
+205,717 rows (37,920.2 Jy), ``components`` 217,588 (37,797.8 Jy) and ``all``
+229,412 (42,849.5 Jy).
+
+.. code-block:: python
+
+   from radiosim.core.precision import PrecisionConfig
+   from radiosim.core.sky.loaders import load_wenss
+   from radiosim.core.sky.operations.region import SkyRegion
+
+   precision = PrecisionConfig.standard()
+   region = SkyRegion.cone(0.0, 75.2, 1.0)
+   sky = load_wenss(region=region, precision=precision)  # sources
+   parts = load_wenss(region=region, row_selection="components", precision=precision)
+
+.. code-block:: yaml
+
+   sky_model:
+     sources:
+       - kind: wenss
+         options:
+           flux_limit: 0.1
+           row_selection: components
+
 MALS DR1 Catalog
 ^^^^^^^^^^^^^^^^
 
