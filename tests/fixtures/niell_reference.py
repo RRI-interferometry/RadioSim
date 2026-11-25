@@ -22,7 +22,16 @@ Navipedia's "Mapping of Niell" (eq. 4), and as coded by RTKLIB ``nmf()``
 southern latitude half a year (``365.25 / 2`` days) is added to the phase, as
 in RTKLIB (``y=(time2doy(time)-28.0)/365.25+(lat<0.0?0.5:0.0)``).  The
 coefficients are linear in ``|phi|`` between the tabular latitudes 15, 30, 45,
-60 and 75 degrees and take the nearest row outside them.  The mapping function
+60 and 75 degrees and take the nearest row outside them.
+
+Two printings show a plus sign instead: Niell's own eq. (5) as printed in JGR
+(1996, p. 3234) and Estefan & Sovers (1994) eq. 52, which also drops the
+``2 pi``.  The minus sign is used here because the plus sign is a recognised
+misprint: RTKLIB's ``tropmapf()`` header says the original paper "has bugs in
+eq.(4) and (5)"; Estefan & Sovers' own text calls day 28 the day of the
+*maximum* mapping function, which with positive amplitudes only the minus sign
+gives; and Niell's Fig. 2 shows the ray-traced 5-degree hydrostatic function
+largest in winter.  The mapping function
 is the continued fraction normalised to one at zenith (Estefan & Sovers 1994,
 JPL Publication 94-24, eqs. 51 and 56; Foelsche & Kirchengast eq. 9)::
 
@@ -45,7 +54,8 @@ Independent check
 -----------------
 RTKLIB's ``interpc``, ``mapf`` and ``nmf`` (``rtkcmn.c``, T. Takasu, 2007-2018),
 compiled verbatim with ``time2doy`` replaced by the day of year, reproduce every
-hydrostatic value in the tables below to within 1.7e-15 relative (15 ulp) and
+hydrostatic value in the tables below to within 1.7e-15 relative (about 7.5
+machine epsilons) and
 every wet value to within 2.8e-16.  Their largest error is
 ``1.34 eps (m + H_km / sin E)``: the height correction is the difference of two
 numbers near ``1/sin E``, so its rounding scales with ``H``, and that is the

@@ -930,11 +930,12 @@ def test_the_seasonal_term_subtracts_the_amplitude() -> None:
     from ``rtkcmn.c`` unchanged apart from the day of year) and the 40-digit
     reference give the hydrostatic mapping function as 10.151761744987823 at 5
     degrees and 14.699039278358514 at 3 degrees.  With the amplitude *added*
-    instead -- RadioSim's behaviour before this was fixed -- the same points
+    instead -- as Niell's eq. (5) is misprinted in JGR, and as RadioSim did
+    before this was fixed -- the same points
     give 10.105662594405201 and 14.57568013539801, short by 0.0461 and 0.1234:
     106 mm and 285 mm of path on a 2.307 m zenith hydrostatic delay.
     """
-    for elevation_deg, published, added in (
+    for elevation_deg, reference, added in (
         (5.0, 10.151761744987823, 10.105662594405201),
         (3.0, 14.699039278358514, 14.57568013539801),
     ):
@@ -948,8 +949,8 @@ def test_the_seasonal_term_subtracts_the_amplitude() -> None:
                 day_of_year=28.0,
             )
         )
-        assert abs(value - published) <= _float64_floor(
-            published, height_m=0.0, elevation_rad=elevation
+        assert abs(value - reference) <= _float64_floor(
+            reference, height_m=0.0, elevation_rad=elevation
         )
         assert abs(value - added) > 0.04
 

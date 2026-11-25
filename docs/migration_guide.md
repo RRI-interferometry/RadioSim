@@ -2143,10 +2143,14 @@ is `UnionRegion.contains`, `healpix_mask` and `healpix_cover`.
 
 `jones.T` with `mapping_function: niell` (the default) computed each
 hydrostatic coefficient as `xi_avg + xi_amp cos(2 pi (doy - 28) / 365.25)`.
-Niell's equation subtracts the amplitude, and so does every independent
-implementation (RTKLIB `nmf()`, Orekit `NiellMappingFunctionModel`); the
-coefficients are now `xi_avg - xi_amp cos(...)`. The old sign was a half-year
-shift: each latitude got its summer mapping function in winter.
+That is Niell's eq. (5) as printed in JGR (1996, p. 3234), but the printed
+plus sign is a recognised misprint: RTKLIB's `tropmapf()` notes that the
+paper "has bugs in eq.(4) and (5)", Foelsche & Kirchengast (2002) eq. 10 prints
+the corrected minus sign with day 28 as the winter extremum, Niell's own Fig. 2
+shows the hydrostatic function largest in winter, and every independent
+implementation subtracts (RTKLIB `nmf()`, Orekit `NiellMappingFunctionModel`,
+GPSTk). The coefficients are now `xi_avg - xi_amp cos(...)`. The old sign was a
+half-year shift: each latitude got its summer mapping function in winter.
 
 What changes:
 

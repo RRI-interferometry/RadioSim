@@ -913,7 +913,12 @@ outside them, with :math:`t` the day of year (1.0 at 1 January 00:00 UTC) and
 half a year added to the phase south of the equator. The amplitudes are
 positive and a larger coefficient means a smaller mapping function, so the
 hydrostatic function peaks in the local winter, when the atmosphere is coldest
-and shallowest. The height correction adds
+and shallowest. Niell's eq. (5) as printed in JGR adds the amplitude instead;
+that plus sign is a recognised misprint (RTKLIB's ``tropmapf()`` notes the
+paper "has bugs in eq.(4) and (5)", Foelsche & Kirchengast 2002 eq. 10 prints
+the minus sign, and Niell's own Fig. 2 shows the hydrostatic function largest
+in winter). The continued fraction above is likewise the corrected form of his
+eq. (4). The height correction adds
 :math:`\bigl(1/\sin \mathrm{el} - m(\mathrm{el}; a_\mathrm{ht}, b_\mathrm{ht},
 c_\mathrm{ht})\bigr)\, h_\mathrm{km}`. Both functions are exactly ``1`` at
 zenith, which is what makes a *zenith* delay meaningful. At 5° elevation and

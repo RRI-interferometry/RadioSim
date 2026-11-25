@@ -162,9 +162,13 @@ Fixed
 - The Niell (1996) hydrostatic mapping function (``jones.T`` with
   ``mapping_function: niell``, the default; ``niell_mapping_function``;
   ``TroposphereJones.mapping_factors`` and ``delay_s``) now subtracts the
-  seasonal amplitude, ``xi_avg - xi_amp cos(2 pi (doy - 28) / 365.25)``, as
-  Niell's equation does, so it peaks in the local winter. It used to add it,
-  which put each latitude's summer coefficients in its winter and vice versa.
+  seasonal amplitude, ``xi_avg - xi_amp cos(2 pi (doy - 28) / 365.25)``, so it
+  peaks in the local winter. It used to add it, as Niell's eq. (5) is printed
+  in JGR; that plus sign is a recognised misprint (RTKLIB's ``tropmapf()``
+  note on the paper's eqs. (4) and (5), Foelsche & Kirchengast 2002 eq. 10, and
+  Niell's own Fig. 2, which shows the hydrostatic function largest in winter).
+  The old sign put each latitude's summer coefficients in its winter and vice
+  versa.
   At 45 deg N on day 28 at sea level the hydrostatic function was 10.10566 at
   5 deg elevation and 14.57568 at 3 deg; it is now 10.15176 and 14.69904 (low
   by 0.0461 and 0.1234). On the 2.3070 m Saastamoinen zenith delay of
@@ -181,7 +185,11 @@ Fixed
   The error is the same for every antenna of a run, so it cancels in
   visibilities whenever the antennas' zenith hydrostatic delays are equal (an
   ``explicit`` delay, or ``saastamoinen`` on a flat array): those cubes differ
-  from before only by rounding, up to 9.5e-16 of the largest amplitude. With
+  from before only at rounding level (measured up to 9.5e-16 of the largest
+  amplitude for an ``explicit`` delay on a sloped two-antenna array and
+  3.0e-16 for ``saastamoinen`` on a flat one; the independent review of this
+  fix measured 3.5e-15 for another ``explicit`` configuration on a sloped
+  array). With
   ``saastamoinen`` and antennas at different heights, a baseline's phase
   changes by ``2 pi nu (ZHD_p - ZHD_q) dm / c``. Measured with two antennas
   900 m apart in height at 30.72 deg S and 1073 m (0.583 mm apart in zenith

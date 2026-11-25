@@ -71,7 +71,11 @@ References
 Saastamoinen (1972), in *The Use of Artificial Satellites for Geodesy*,
 Geophys. Monogr. Ser. 15, 247 -- the zenith hydrostatic delay.
 Niell (1996), J. Geophys. Res. 101, 3227, Tables 3 and 4 -- the mapping
-functions and their coefficients.
+functions and their coefficients.  His printed eqs. (4) and (5) carry
+misprints, noted in the header of RTKLIB's ``tropmapf()`` (``rtkcmn.c``: "original
+JGR paper of [5] has bugs in eq.(4) and (5)"); the corrected forms used here are
+the ones Foelsche & Kirchengast (2002), GRL 29(10), 1473, eqs. 9-10 print, and
+Mangum & Wallace (2015), PASP 127, 74 (arXiv:1411.1617) discuss eq. (4).
 Thompson, Moran & Swenson (2017), *Interferometry and Synthesis in Radio
 Astronomy*, 3rd ed., Sections 13.1-13.2.
 """
@@ -248,7 +252,13 @@ def _continued_fraction(
     b: Any,
     c: Any,
 ) -> npt.NDArray[np.float64]:
-    """Return Niell's normalized three-term continued fraction (his eq. 4)."""
+    """Return Niell's normalized three-term continued fraction.
+
+    This is his eq. (4) in its corrected form, the Marini fraction normalised to
+    one at zenith as Foelsche & Kirchengast (2002) eq. 9 and RTKLIB's ``mapf()``
+    write it: the JGR print of eq. (4) has a misprint (RTKLIB's note; Mangum &
+    Wallace 2015).
+    """
     numerator = 1.0 + a / (1.0 + b / (1.0 + c))
     denominator = sine_elevation + a / (sine_elevation + b / (sine_elevation + c))
     return numerator / denominator
@@ -284,12 +294,17 @@ def _seasonal_coefficient(
     treatment of the inverted seasons, adopted because no southern radiosonde
     data entered the fit.
 
-    The amplitude is **subtracted**.  The tabulated amplitudes are positive, and
-    a larger coefficient gives a *smaller* mapping function, so the minus sign
-    puts the coefficients at their minimum and the mapping function at its
-    maximum on day 28: the winter extremum, when the cold, compressed
-    atmosphere has its smallest scale height.  A plus sign here would swap the
-    northern winter and summer.
+    The amplitude is **subtracted**, although Niell's eq. (5) as printed in JGR
+    (p. 3234) adds it.  The printed plus sign is a recognised misprint: RTKLIB's
+    ``tropmapf()`` header notes that the original paper "has bugs in eq.(4) and
+    (5)", Foelsche & Kirchengast (2002) eq. 10 prints the corrected minus sign
+    with day 28 as "the winter extremum", and Niell's own Fig. 2 shows the
+    ray-traced 5-degree hydrostatic function largest in winter, which only the
+    minus sign reproduces.  The tabulated amplitudes are positive, and a larger
+    coefficient gives a *smaller* mapping function, so the minus sign puts the
+    coefficients at their minimum and the mapping function at its maximum on
+    day 28, when the cold, compressed atmosphere has its smallest scale height.
+    The printed plus sign would swap the northern winter and summer.
     """
     phase_day = NIELL_PHASE_DAY_OF_YEAR
     if latitude_deg < 0.0:
