@@ -574,18 +574,18 @@ def test_request_carries_the_selection(fake_vizier, selection):
     )
     (instance,) = _FakeVizier.instances
     if selection == "all":
-        assert instance.column_filters == {"FluxTot": ">=0.0"}
+        assert instance.column_filters == {"FluxTot": ">=0"}
         assert instance.columns == LOADER_COLUMNS
     elif selection == "real_within_1.1deg":
         # DistPtg is read for the repeat preference and for the cut: asked once.
         assert instance.column_filters == {
-            "FluxTot": ">=0.0",
+            "FluxTot": ">=0",
             "Real": "=true",
             "DistPtg": "<=66.0",
         }
         assert instance.columns == [*LOADER_COLUMNS, "Real"]
     else:
-        assert instance.column_filters == {"FluxTot": ">=0.0", "Real": "=true"}
+        assert instance.column_filters == {"FluxTot": ">=0", "Real": "=true"}
         assert instance.columns == [*LOADER_COLUMNS, "Real"]
 
 

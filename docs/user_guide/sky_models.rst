@@ -126,6 +126,49 @@ Configuration:
          max_rows: 10000
          catalog: gleam_egc
 
+VizieR Flux Limits
+^^^^^^^^^^^^^^^^^^
+
+Every VizieR point catalogue (``gleam``, ``vlass``, ``wenss``, ``nvss``,
+``mals`` and the others in ``VIZIER_POINT_CATALOGS``) applies ``flux_limit``
+the same way: **a row loads exactly when its loaded flux in Jy is at or above
+the limit.** The loaded flux is the catalogued value times the unit factor in
+float64 (``value * 0.001`` for a mJy column), the number the model's
+``point.flux`` holds, so a row at the limit loads and the check can be made on
+the loaded model. A limit of 0 keeps every row with a non-negative flux, and a
+positive limit below the catalogue's resolution every row with a positive one
+(a VLASS empty island of zero flux does not load); a negative limit, possible
+from Python, also keeps the catalogue's negative fluxes down to it; a NaN or
+infinite limit raises ``ValueError``.
+
+The server is sent a cut that never excludes a row this rule keeps, written
+as a plain number VizieR accepts on the column. On an integer column (WENSS
+``Sint``, ``int32`` mJy) it is the least integer whose loaded flux reaches the
+limit (VizieR rejects ``Sint>=42.5`` as an "Unrecognisable token"), so 43 mJy
+and 42.5 mJy both send ``Sint>=43``. On a float column it is the limit in the
+column's unit lowered by one part in 2**21 and rounded down to 9 decimals
+(1 mJy on NVSS sends ``S1.4>=0.999999523``), so VizieR can return a few rows
+just below the limit, which the loader drops. Two server behaviours make the
+margin necessary or harmless: a column VizieR prints with ``precision="E18"``
+(MALS DR2 ``FluxTot``) is compared at a value a few ulps from the printed one
+in either direction, so a cut equal to a row's printed flux can exclude it;
+and on a column printed to a fixed number of decimals VizieR rounds the cut to
+those decimals (half to even), so ``S1.4>=4.25`` returns the 4.2 mJy rows.
+A cut above 10**15 in the column's unit is sent as that bound, and one below
+its negative is not sent.
+
+The rule compares the loaded flux, not the printed text. ``value * 0.001`` of
+a printed value that is not a binary fraction (4.1 mJy is
+4.0999999999999996447 as a double) can land one ulp below the double nearest
+the printed Jy value, so such a row at the limit does not load: 4.1 mJy loads
+as 0.0040999999999999995 Jy, below a limit of 0.0041. At whole-mJy limits
+from 1 mJy to 20 Jy no float64 mJy column loses its row at the limit; at the
+non-whole 0.1 mJy limits up to 2 Jy, 1,282 of 18,000 do. A single-precision
+column (LoTSS DR1 ``Sint``, VLSSr ``Sp``, 3C ``S178MHz``) is read as the
+float32 nearest the printed value, so about half of its rows at a limit
+equal to their printed value do not load (LoTSS DR1: 7,998 of those 18,000
+limits).
+
 VLASS Catalog
 ^^^^^^^^^^^^^
 
@@ -196,8 +239,10 @@ excluding sidelobes.
 
 The flag rules are sent to VizieR with the flux cut, so ``max_rows`` limits
 rows that pass them: ``max_rows: 10000`` loads up to 10000 selected
-components, not 10000 rows of which some are then discarded. The loader also
-checks the rows it receives and drops (with a warning) any that fail a rule.
+components, not 10000 rows of which some are then discarded (it can count a
+few rows just below the flux limit, which the server's cut may return; see
+`VizieR Flux Limits`_). The loader also checks the rows it receives and drops
+(with a warning) any that fail a rule.
 The selection used is recorded in the model's ``provenance.notes``, for
 example ``vizier/vlass (row_selection=main_sample)``.
 
@@ -205,9 +250,11 @@ A region or flux limit that selects no row (for VLASS, also a region whose
 components all fail the row selection) gives an empty model and a warning
 naming the catalogue, region, flux limit and selection, not an error; a sky
 made only of such models simulates to zero visibilities. A failed VizieR
-request still raises, and so does an answer whose rows all fail the row rules
-sent with it (the server did not apply them, or a column's values or type
-changed): such an answer cannot show that the selection is empty. Rows that
+request still raises, and so does an answer whose rows at or above the flux
+limit all fail the row rules sent with it (the server did not apply them, or a
+column's values or type changed): such an answer cannot show that the
+selection is empty. Rows below the flux limit are dropped whatever they hold
+and are not judged by the rules. Rows that
 fail a rule among rows that pass are dropped with a warning. astroquery caches VizieR answers, so if a server
 outage page was cached, the same query keeps raising after the server
 recovers until that cache entry expires or is cleared. Every VizieR loader

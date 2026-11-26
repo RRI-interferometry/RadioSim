@@ -699,6 +699,16 @@ class VizierCatalogEntry(_CatalogBase):
     flux_unit: str = Field(
         "Jy", description="Unit of flux column ('Jy', 'mJy', 'Jy/beam')"
     )
+    flux_col_integer: bool = Field(
+        False,
+        description=(
+            "True when VizieR serves ``flux_col`` as an integer column (WENSS "
+            "``Sint``, int32 mJy). VizieR rejects a constraint with a fraction "
+            "on such a column (``Unrecognisable token``), so the loader sends "
+            "the flux cut as an integer; a load raises if the served column's "
+            "type is not the declared one."
+        ),
+    )
     spindex_col: str | None = Field(
         default=None, description="Spectral index column (None if unavailable)"
     )
@@ -1422,6 +1432,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         dec_col="DEJ2000",
         flux_col="Sint",
         flux_unit="mJy",
+        flux_col_integer=True,
         default_spindex=-0.7,
         # The main part's frequency: the model reference frequency. The flux
         # limit applies to each row's Sint as catalogued, at its own part's

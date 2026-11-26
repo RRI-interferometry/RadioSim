@@ -51,6 +51,7 @@ from radiosim.core.sky.loaders.vizier.catalog_results import (
 )
 from radiosim.core.sky.operations.region import SkyRegion
 from radiosim.core.sky.registry import VIZIER_POINT_CATALOGS, loader_registry
+from tests.fixtures.flux_cut_answers import UNRECOGNISABLE_TOKEN_ANSWER
 from tests.fixtures.wenss_answers import (
     CASES,
     EMPTY_CASES,
@@ -307,10 +308,39 @@ def _request(method, center, columns, filters, row_limit, **kwargs) -> dict:
     return dict(out, columns=list(columns), filters=dict(filters), row_limit=row_limit)
 
 
+def _sint_value(constraint: str) -> Fraction:
+    """The number of a ``>=x`` constraint on ``Sint``."""
+    assert constraint.startswith(">="), constraint
+    return Fraction(constraint[2:])
+
+
+def _same_request(actual: dict, expected: dict) -> bool:
+    """Whether VizieR answers ``actual`` as it answered ``expected``.
+
+    VizieR serves ``Sint`` as ``int32`` and answers a constraint on it by its
+    value, ``Sint>=43`` and ``Sint>=43.0`` with the same rows (checked on the
+    IDIA and CfA mirrors, 2026-11-26), so the ``Sint`` constraints are
+    compared by value and everything else as text."""
+    actual, expected = dict(actual), dict(expected)
+    actual_filters = dict(actual.pop("filters"))
+    expected_filters = dict(expected.pop("filters"))
+    if ("Sint" in actual_filters) != ("Sint" in expected_filters):
+        return False
+    if "Sint" in actual_filters and _sint_value(
+        actual_filters.pop("Sint")
+    ) != _sint_value(expected_filters.pop("Sint")):
+        return False
+    return actual == expected and actual_filters == expected_filters
+
+
 class _CapturedVizier:
     """Stands in for ``astroquery.vizier.Vizier``: each request must be the
     next captured one, and is answered with its captured bytes, parsed by
-    astroquery's own VOTable parser for the parsing calls."""
+    astroquery's own VOTable parser for the parsing calls.
+
+    As the real server does, it rejects a ``Sint`` constraint with a fraction
+    (``Sint`` is an integer column): such a request is answered with VizieR's
+    captured ``Unrecognisable token`` answer, and takes no captured answer."""
 
     queue: list[tuple[dict, bytes, int]] = []
 
@@ -320,12 +350,15 @@ class _CapturedVizier:
         self.column_filters: dict[str, str] = {}
 
     def _answer(self, method, center, **kwargs) -> _Response:
+        sint = self.column_filters.get("Sint")
+        if sint is not None and _sint_value(sint).denominator != 1:
+            return _Response(UNRECOGNISABLE_TOKEN_ANSWER)
         assert self.queue, "the loader asked more than was captured"
         expected, content, status = self.queue.pop(0)
         actual = _request(
             method, center, self.columns, self.column_filters, self.row_limit, **kwargs
         )
-        assert actual == expected
+        assert _same_request(actual, expected), (actual, expected)
         return _Response(content, status)
 
     def query_region_async(

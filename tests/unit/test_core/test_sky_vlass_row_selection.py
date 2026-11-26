@@ -443,7 +443,9 @@ def test_rules_are_sent_to_vizier_with_the_flux_cut(
     )
     (request,) = fake.instances
     filters = dict(request.column_filters)
-    assert filters.pop("Ftot") == ">=2.5"
+    # The default 2.5 mJy, lowered by a part in 2**21 and rounded down to 9
+    # decimals: 2.5 - 2.5 / 2097152 = 2.4999988079...
+    assert filters.pop("Ftot") == ">=2.499998807"
     assert filters == expected_rule_filters
     assert request.row_limit == 7
     for column in expected_rule_filters:
@@ -1334,7 +1336,9 @@ def test_other_catalog_requests_are_unchanged(fake_vizier):
     )
     (request,) = fake.instances
     assert request.columns == ["RAJ2000", "DEJ2000", "S1.4", "MajAxis", "MinAxis", "PA"]
-    assert request.column_filters == {"S1.4": ">=1000.0"}
+    # 1 Jy is 1000 mJy (the double quotient 999.99999999999997918...), less a
+    # part in 2**21 (0.000476837...), rounded down to 9 decimals.
+    assert request.column_filters == {"S1.4": ">=999.999523162"}
     # From its one table now, rather than the catalogue VIII/65.
     assert [q["catalog"] for q in request.queries] == [["VIII/65/nvss"]]
     assert sky.n_point_sources == 1

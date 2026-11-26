@@ -159,6 +159,56 @@ Changed
 Fixed
 ^^^^^
 
+- The VizieR point-catalogue loaders send the flux limit to the server as a
+  token VizieR accepts on the column and that never excludes a row the
+  loader's own cut keeps. The cut is now stated once: a row loads exactly
+  when its loaded flux in Jy (the catalogued value times the unit factor, in
+  float64) is at or above ``flux_limit``. The loader used to send the float
+  quotient ``flux_limit / factor`` as ``>=<repr>``, which failed two ways:
+
+  * WENSS ``Sint`` is an ``int32`` column and VizieR rejects a cut with a
+    fraction on it ("Unrecognisable token"), which the loader raised as a
+    ``RuntimeError``. Of the 20,000 whole-mJy limits from 1 mJy to 20 Jy,
+    2,712 were sent with a fraction and raised (0.043 Jy as
+    ``Sint>=42.99999999999999``, 4.001 Jy as ``Sint>=4001.0000000000005``),
+    as did every one of the 18,000 non-whole limits in 0.1 mJy steps up to
+    2 Jy (0.0425 Jy as ``Sint>=42.5``) and a limit just above a row (the
+    double after 0.383 Jy as ``Sint>=383.00000000000006``). WENSS now sends
+    the least integer whose loaded flux reaches the limit (``Sint>=43`` for
+    0.043 and 0.0425 Jy), declared by the new registry field
+    ``VizierCatalogEntry.flux_col_integer``; a load raises if VizieR serves
+    the flux column with another type than the registry declares.
+  * VizieR compares a column it prints with ``precision="E18"`` (MALS DR2
+    ``FluxTot``) at a value a few ulps from the printed one, in either
+    direction, so a cut equal to a row's flux could exclude it. With the
+    limit set to each row's own loaded flux, the parent's cut lost 13 of 60
+    rows sampled from a full ``all`` load of the 0.3 deg cone at (169.7877,
+    -6.0254) deg (IDIA mirror) and 1 of 12 sampled rows on each mirror (for
+    example the row of ``FluxTot`` 13.650388294519999 mJy at (169.68064,
+    -5.62685) deg); none is lost now. On every other registry catalogue
+    (``F`` columns printed to 1 to 6 decimals, which VizieR rounds the cut
+    to, half to even) no sampled row was lost, and at none of the round
+    limits above did the server's cut exclude a row the loader keeps. A row
+    whose loaded flux, ``value * 0.001``, falls one ulp below the double
+    nearest its printed Jy value (4.1 mJy loads as 0.0040999999999999995 Jy)
+    still does not load at that limit; this is the cut's definition and is
+    unchanged (see "VizieR Flux Limits" in the sky-model guide for counts).
+
+  A float column's cut is now the limit in the column's unit lowered by one
+  part in 2**21 of its magnitude and rounded down to 9 decimals (1 mJy on
+  NVSS is ``S1.4>=0.999999523``); VizieR can then return rows just below the
+  limit, which the loader drops. A cut beyond 10**15 in the column's unit is
+  sent as that bound and one below its negative is not sent. A non-finite
+  ``flux_limit`` now raises ``ValueError`` before any request (VizieR
+  rejected ``>=nan`` and ``>=inf``); a negative one, possible from Python,
+  keeps negative fluxes down to it. The row rules are judged only on the rows
+  at or above the limit: a row below it no longer hides a server that
+  ignored the rules (an empty model became an error) or turns an empty
+  selection into an error. Loads of the 88 recorded non-WENSS answers and of
+  every recorded WENSS fixture are unchanged; the 38 distinct recorded requests with
+  a non-zero cut return the same rows with the new cut (IDIA, 2026-11-26).
+  Whole-mJy and 0.1 mJy grids, sampled rows and the server behaviours are
+  measured on the IDIA and CfA mirrors on 2026-11-26.
 - ``wenss`` loads each source once, from one survey part, at the frequency
   its part was observed at. ``VIII/62/wenss`` joins the main catalogue
   (``Frame`` ``WNH...``, 211,234 rows) and the polar catalogue (``WNP...``,

@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<VOTABLE version="1.4" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns="http://www.ivoa.net/xml/VOTable/v1.3"
+  xsi:schemaLocation="http://www.ivoa.net/xml/VOTable/v1.3 http://www.ivoa.net/xml/VOTable/v1.3">
+ <DESCRIPTION>
+   VizieR Astronomical Server vizier.cfa.harvard.edu
+    Date: 2026-11-26T02:36:44 [V7.6.1]
+   Explanations and Statistics of UCDs:			See LINK below
+   In case of problem, please report to:	cds-question@unistra.fr
+ </DESCRIPTION>
+<!-- VOTable description at http://www.ivoa.net/Documents/latest/VOT.html -->
+<INFO name="service_protocol" value="ASU">  IVOID of the protocol through which the data was retrieved</INFO>
+<INFO name="request_date" value="2026-11-26T02:36:44">  Query execution date</INFO>
+<INFO name="request" value="https://vizier.cfa.harvard.edu/viz-bin/votable?-oc.form=d&amp;-source=VIII/65/nvss&amp;-out.max=unlimited&amp;-out=RAJ2000,DEJ2000,S1.4,MajAxis,MinAxis,PA&amp;S1.4=&amp;gt;=4.1000000000000005&amp;-c=150.00000624+1.99999505&amp;-c.rd=0.5&amp;">  Full request URL (POST)</INFO>
+<INFO name="contact" value="cds-question@unistra.fr">  Email or URL to contact publisher</INFO>
+<INFO name="server_software" value="VizieR/7.6.1">  Software version</INFO>
+<INFO name="publisher" value="CDS">  Data centre that produced the VOTable</INFO>
+<INFO name="header_format" value="mini"/>
+<INFO name="header_format" value="mini"/>
+
+<RESOURCE ID="yCat_8065" name="VIII/65" type="results">
+  <DESCRIPTION>1.4GHz NRAO VLA Sky Survey (NVSS) (Condon+ 1998)</DESCRIPTION>  <INFO name="ivoid" value="ivo://cds.vizier/viii/65">    IVOID of underlying data collection  </INFO>
+  <INFO name="data_ivoid" value="ivo://cds.vizier/viii/65">    IVOID of underlying data collection  </INFO>
+  <INFO name="creator" value="Condon J.J.">    First author or institution  </INFO>
+  <INFO name="cites" value="bibcode:1998AJ....115.1693C">    Article or Data origin sources  </INFO>
+  <INFO name="journal" value="AJ">    Journal name  </INFO>
+  <INFO name="original_date" value="1998">    Year of the article publication  </INFO>
+  <INFO name="reference_url" value="https://cdsarc.cds.unistra.fr/viz-bin/cat/VIII/65">    Dataset landing page  </INFO>
+  <INFO name="publication_date" value="2007-12-13">    Date of first publication in the data centre  </INFO>
+  <INFO name="rights_uri" value="https://cds.unistra.fr/vizier-org/licences_vizier.html">    Licence URI  </INFO>
+
+  <COOSYS ID="J2000" system="eq_FK5" equinox="J2000"/>
+  <TABLE ID="VIII_65_nvss" name="VIII/65/nvss">
+    <DESCRIPTION>The NVSS Catalog</DESCRIPTION>
+    <!-- Definitions of GROUPs and FIELDs -->
+    <FIELD name="RAJ2000" ucd="POS_EQ_RA_MAIN" ref="J2000" datatype="char" arraysize="11" xtype="hms">
+      <DESCRIPTION>Right Ascension J2000 (2)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="DEJ2000" ucd="POS_EQ_DEC_MAIN" ref="J2000" datatype="char" arraysize="11" xtype="dms">
+      <DESCRIPTION>Declination J2000 (2)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="S1.4" ucd="PHOT_FLUX_RADIO_1.4G" datatype="double" width="8" precision="1" unit="mJy">
+      <DESCRIPTION>Integrated 1.4GHz flux density of radio source</DESCRIPTION>
+    </FIELD>
+    <FIELD name="MajAxis" ucd="EXTENSION_FWHM_MAJ" datatype="float" width="5" precision="1" unit="arcsec">
+      <DESCRIPTION>Fitted (deconvolved) major axis of radio source</DESCRIPTION>
+    </FIELD>
+    <FIELD name="MinAxis" ucd="EXTENSION_FWHM_MIN" datatype="float" width="5" precision="1" unit="arcsec">
+      <DESCRIPTION>Fitted (deconvolved) minor axis of radio source</DESCRIPTION>
+    </FIELD>
+    <FIELD name="PA" ucd="POS_POS-ANG" datatype="float" width="5" precision="1" unit="deg">
+      <DESCRIPTION>[-90, 90]? Position angle of fitted major axis</DESCRIPTION>
+      <VALUES null="NaN" />
+    </FIELD>
+<DATA><TABLEDATA>
+<TR><TD>09 58 23.61</TD><TD>+02 08 56.0</TD><TD>4.2</TD><TD>43.7</TD><TD>39.6</TD><TD></TD></TR>
+<TR><TD>09 58 28.88</TD><TD>+01 54 56.1</TD><TD>4.1</TD><TD>42.6</TD><TD>40.2</TD><TD></TD></TR>
+<TR><TD>09 58 35.58</TD><TD>+02 05 45.2</TD><TD>13.1</TD><TD>31.9</TD><TD>25.0</TD><TD></TD></TR>
+<TR><TD>09 58 46.01</TD><TD>+02 15 54.9</TD><TD>5.1</TD><TD>59.1</TD><TD>52.7</TD><TD></TD></TR>
+<TR><TD>09 59 08.95</TD><TD>+01 36 01.5</TD><TD>6.5</TD><TD>47.5</TD><TD>33.9</TD><TD></TD></TR>
+<TR><TD>09 59 17.82</TD><TD>+02 09 35.7</TD><TD>4.2</TD><TD>70.1</TD><TD>44.1</TD><TD></TD></TR>
+<TR><TD>09 59 57.99</TD><TD>+02 18 10.4</TD><TD>7.5</TD><TD>33.6</TD><TD>27.9</TD><TD></TD></TR>
+<TR><TD>09 59 59.08</TD><TD>+01 48 37.9</TD><TD>8.4</TD><TD>27.9</TD><TD>26.5</TD><TD></TD></TR>
+<TR><TD>10 00 00.44</TD><TD>+02 15 30.7</TD><TD>5.2</TD><TD>43.6</TD><TD>34.2</TD><TD></TD></TR>
+<TR><TD>10 00 16.97</TD><TD>+02 26 32.5</TD><TD>5.1</TD><TD>76.1</TD><TD>37.1</TD><TD></TD></TR>
+<TR><TD>10 00 27.41</TD><TD>+02 21 04.5</TD><TD>10.4</TD><TD>60.3</TD><TD>52.9</TD><TD>-44.9</TD></TR>
+<TR><TD>10 00 28.54</TD><TD>+01 35 08.4</TD><TD>26.6</TD><TD>51.2</TD><TD>23.0</TD><TD>-50.2</TD></TR>
+<TR><TD>10 00 43.25</TD><TD>+01 46 08.4</TD><TD>82.3</TD><TD>18.1</TD><TD>19.4</TD><TD>-28.7</TD></TR>
+<TR><TD>10 00 47.59</TD><TD>+01 59 11.2</TD><TD>18.3</TD><TD>20.4</TD><TD>18.4</TD><TD></TD></TR>
+<TR><TD>10 00 49.34</TD><TD>+01 49 30.1</TD><TD>12.4</TD><TD>38.1</TD><TD>33.4</TD><TD>41.3</TD></TR>
+<TR><TD>10 00 58.13</TD><TD>+01 51 33.2</TD><TD>12.4</TD><TD>26.9</TD><TD>21.9</TD><TD></TD></TR>
+<TR><TD>10 01 14.23</TD><TD>+01 54 41.7</TD><TD>6.2</TD><TD>47.5</TD><TD>31.4</TD><TD></TD></TR>
+<TR><TD>10 01 14.75</TD><TD>+02 02 12.0</TD><TD>6.2</TD><TD>54.2</TD><TD>31.8</TD><TD></TD></TR>
+<TR><TD>10 01 22.42</TD><TD>+02 01 11.1</TD><TD>13.7</TD><TD>23.3</TD><TD>20.6</TD><TD></TD></TR>
+<TR><TD>10 01 39.57</TD><TD>+01 51 36.5</TD><TD>11.1</TD><TD>35.8</TD><TD>24.7</TD><TD>-47.8</TD></TR>
+<TR><TD>10 01 47.47</TD><TD>+02 03 12.4</TD><TD>9.1</TD><TD>43.6</TD><TD>40.1</TD><TD>-17.2</TD></TR>
+</TABLEDATA></DATA>
+<INFO name="matches" value="21">matching records</INFO>
+  </TABLE>
+</RESOURCE>
+</VOTABLE>

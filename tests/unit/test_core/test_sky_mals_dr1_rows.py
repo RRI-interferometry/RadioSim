@@ -1337,7 +1337,7 @@ def test_request_names_one_window(fake_vizier, selection):
     )
     (instance,) = _FakeVizier.instances
     spw = SPW_OF[selection or "spw2"]
-    assert instance.column_filters == {"Flux": ">=0.0", SPW_COLUMN: f"={spw}"}
+    assert instance.column_filters == {"Flux": ">=0", SPW_COLUMN: f"={spw}"}
     assert instance.columns == [
         "RAJ2000",
         "DEJ2000",
@@ -1577,27 +1577,30 @@ def test_missing_per_row_array_is_reported():
 
 
 # Requests of every other catalogue at the parent commit (ce7453a), recorded
-# with a cone and flux limit 1 mJy through a recording fake. MALS DR2's own
-# request is checked in tests/unit/test_core/test_sky_mals_dr2_rows.py.
+# with a cone and flux limit 1 mJy through a recording fake, with the flux cut
+# as it is now sent: 1 mJy is the integer 1 on WENSS's integer Sint; on a
+# float column it is lowered by a part in 2**21 and rounded down to 9
+# decimals, 1 - 1/2097152 = 0.99999952316... mJy and 0.00099999952316... Jy.
+# MALS DR2's own request is checked in tests/unit/test_core/test_sky_mals_dr2_rows.py.
 _OTHER_REQUESTS = {
-    ("vlssr", None): (("RAJ2000", "DEJ2000", "Sp"), {"Sp": ">=0.001"}),
+    ("vlssr", None): (("RAJ2000", "DEJ2000", "Sp"), {"Sp": ">=0.000999999"}),
     ("tgss", None): (
         ("RAJ2000", "DEJ2000", "Stotal", "Maj", "Min", "PA"),
-        {"Stotal": ">=1.0"},
+        {"Stotal": ">=0.999999523"},
     ),
     # WENSS reads each row's survey part (Frame) and, by default, drops the
     # component rows (flg1) since its whole-source selection.
     ("wenss", None): (
         ("RAJ2000", "DEJ2000", "Sint", "Frame", "flg1"),
-        {"Sint": ">=1.0", "flg1": "!=C"},
+        {"Sint": ">=1", "flg1": "!=C"},
     ),
     ("sumss", None): (
         ("RAJ2000", "DEJ2000", "St", "dMajAxis", "dMinAxis", "dPA"),
-        {"St": ">=1.0"},
+        {"St": ">=0.999999523"},
     ),
     ("nvss", None): (
         ("RAJ2000", "DEJ2000", "S1.4", "MajAxis", "MinAxis", "PA"),
-        {"S1.4": ">=1.0"},
+        {"S1.4": ">=0.999999523"},
     ),
     ("vlass", None): (
         (
@@ -1610,34 +1613,37 @@ _OTHER_REQUESTS = {
             "DupFlag",
             "MainSample",
         ),
-        {"Ftot": ">=1.0", "DupFlag": "=0,1", "MainSample": "=1"},
+        {"Ftot": ">=0.999999523", "DupFlag": "=0,1", "MainSample": "=1"},
     ),
     ("vlass", "most_reliable"): (
         ("RAJ2000", "DEJ2000", "Ftot", "DCMaj", "DCMin", "DCPA", "DupFlag", "QualFlag"),
-        {"Ftot": ">=1.0", "DupFlag": "=0,1", "QualFlag": "=0"},
+        {"Ftot": ">=0.999999523", "DupFlag": "=0,1", "QualFlag": "=0"},
     ),
     ("vlass", "all"): (
         ("RAJ2000", "DEJ2000", "Ftot", "DCMaj", "DCMin", "DCPA", "DupFlag"),
-        {"Ftot": ">=1.0", "DupFlag": "=0,1"},
+        {"Ftot": ">=0.999999523", "DupFlag": "=0,1"},
     ),
-    ("lotss_dr1", None): (("RAJ2000", "DEJ2000", "Sint"), {"Sint": ">=1.0"}),
-    ("lotss_dr2", None): (("RAJ2000", "DEJ2000", "SpeakTot"), {"SpeakTot": ">=1.0"}),
-    ("3c", None): (("RA1950", "DE1950", "S178MHz"), {"S178MHz": ">=0.001"}),
+    ("lotss_dr1", None): (("RAJ2000", "DEJ2000", "Sint"), {"Sint": ">=0.999999523"}),
+    ("lotss_dr2", None): (
+        ("RAJ2000", "DEJ2000", "SpeakTot"),
+        {"SpeakTot": ">=0.999999523"},
+    ),
+    ("3c", None): (("RA1950", "DE1950", "S178MHz"), {"S178MHz": ">=0.000999999"}),
     ("gleam_egc", None): (
         ("RAJ2000", "DEJ2000", "Fpwide", "alpha"),
-        {"Fpwide": ">=0.001"},
+        {"Fpwide": ">=0.000999999"},
     ),
     ("gleam_x_dr1", None): (
         ("RAJ2000", "DEJ2000", "Fpwide", "alpha-SP"),
-        {"Fpwide": ">=0.001"},
+        {"Fpwide": ">=0.000999999"},
     ),
     ("gleam_x_dr2", None): (
         ("RAJ2000", "DEJ2000", "Fpwide", "alpha-SP"),
-        {"Fpwide": ">=0.001"},
+        {"Fpwide": ">=0.000999999"},
     ),
     ("gleam_gal", None): (
         ("RAJ2000", "DEJ2000", "Fpwide", "alpha"),
-        {"Fpwide": ">=0.001"},
+        {"Fpwide": ">=0.000999999"},
     ),
 }
 

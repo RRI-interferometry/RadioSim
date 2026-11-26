@@ -9,9 +9,11 @@ behaviour lives in this function's branches keyed off
 from __future__ import annotations
 
 import logging
+import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import TYPE_CHECKING, Protocol
 from xml.etree import ElementTree
 
@@ -524,6 +526,67 @@ def _query_vizier_region(
     raise TypeError(f"VizieR queries take cone or box regions, not {sub!r}")
 
 
+# The float flux constraint is lowered by this fraction of its magnitude. It
+# covers a single-precision column read (2**-24 of the printed value) on the
+# loader's side, again on the server's, and in the server's reading of the
+# token, and the few-ulp gap between the value VizieR prints for a column
+# with ``precision="E18"`` (MALS DR2) and the value it compares, in either
+# direction (measured on the IDIA and CfA mirrors, 2026-11-26).
+_FLUX_CONSTRAINT_MARGIN = Fraction(1, 2**21)
+# Decimal places of a float flux constraint, rounded down.
+_FLUX_CONSTRAINT_DECIMALS = 9
+# Largest flux constraint sent, in the catalog's flux unit: a larger cut is
+# sent as this one (no row of a radio catalogue comes near it) and a cut below
+# its negative is not sent at all, so every token is a short plain number.
+_FLUX_CONSTRAINT_MAX = 10**15
+
+
+def _vizier_flux_constraint(flux_limit: float, info: VizierCatalogEntry) -> str | None:
+    """The VizieR constraint on ``info.flux_col`` for ``flux_limit`` (Jy), or
+    ``None`` to send none.
+
+    A row is loaded exactly when its loaded flux, ``value * factor`` in float64
+    with ``factor = info.flux_unit_conversion_factor``, is at or above
+    ``flux_limit`` (the local cut in :func:`_extract_vizier_sources`). The
+    constraint never excludes such a row, and is a plain decimal number
+    without exponent, which VizieR accepts on every number column:
+
+    - an integer column (``info.flux_col_integer``) gets the least integer
+      ``n`` with ``float(n) * factor >= flux_limit``, so the server selects
+      exactly the rows the local cut keeps (VizieR rejects a fraction there);
+    - a float column gets the exact quotient ``flux_limit / factor`` (of the
+      two doubles), lowered by :data:`_FLUX_CONSTRAINT_MARGIN` of its
+      magnitude and rounded down to :data:`_FLUX_CONSTRAINT_DECIMALS` decimal
+      places, so the server may return a few rows a hair below the limit,
+      which the local cut drops.
+
+    A cut above :data:`_FLUX_CONSTRAINT_MAX` (in the catalog's unit) is sent as
+    that bound; a cut below its negative is not sent.
+    """
+    factor = info.flux_unit_conversion_factor
+    quotient = Fraction(flux_limit) / Fraction(factor)
+    if quotient > _FLUX_CONSTRAINT_MAX:
+        return f">={_FLUX_CONSTRAINT_MAX}"
+    if quotient < -_FLUX_CONSTRAINT_MAX:
+        return None
+    if info.flux_col_integer:
+        # float(n) * factor never decreases as n grows, and |n| <= 10**15 is a
+        # float64 exactly. ceil(quotient) passes, and below floor(quotient)
+        # the product falls short by at least ``factor``, more than half an
+        # ulp of ``flux_limit``: the least passing integer is one of the two.
+        lowest = math.floor(quotient)
+        if float(lowest) * factor < flux_limit:
+            lowest += 1
+        return f">={lowest}"
+    lowered = quotient - abs(quotient) * _FLUX_CONSTRAINT_MARGIN
+    scale = 10**_FLUX_CONSTRAINT_DECIMALS
+    units = math.floor(lowered * scale)
+    whole, fraction = divmod(abs(units), scale)
+    digits = f"{fraction:0{_FLUX_CONSTRAINT_DECIMALS}d}".rstrip("0")
+    sign = "-" if units < 0 else ""
+    return f">={sign}{whole}" + (f".{digits}" if digits else "")
+
+
 def _fetch_vizier_catalog(
     *,
     catalog_key: str,
@@ -586,13 +649,15 @@ def _fetch_vizier_catalog(
         needed_cols = list(dict.fromkeys(needed_cols))
         v: _VizierQueries = Vizier(columns=needed_cols, row_limit=max_rows or -1)
 
-        limit_in_catalog_units = flux_limit / info.flux_unit_conversion_factor
         # The row rules go to the server with the flux cut, so ``row_limit``
-        # (``max_rows``) counts rows that pass every rule. It also counts rows
-        # the loader drops afterwards (a repeat detection, or a survey part's
+        # (``max_rows``) counts rows that pass every rule and the server's
+        # flux cut, which may keep a few rows just below the limit (see
+        # :func:`_vizier_flux_constraint`). It also counts rows the loader
+        # drops afterwards (such a row, a repeat detection, or a survey part's
         # row whose source another part supplies), which are not replaced.
+        flux_constraint = _vizier_flux_constraint(flux_limit, info)
         v.column_filters = {
-            info.flux_col: f">={limit_in_catalog_units}",
+            **({} if flux_constraint is None else {info.flux_col: flux_constraint}),
             **{rule.column: rule.vizier_constraint for rule in row_rules},
         }
         checked_columns = tuple(dict.fromkeys([*needed_cols, *v.column_filters]))
@@ -654,17 +719,24 @@ def _row_rule_mask(
     catalog_key: str,
     catalog: _NamedColumns,
     row_rules: tuple[VizierRowRule, ...],
+    rows: npt.NDArray[np.bool_],
 ) -> npt.NDArray[np.bool_]:
-    """Rows of *catalog* that satisfy every row rule (masked values fail).
+    """Which of *catalog*'s ``rows`` satisfy every row rule (masked values fail).
+
+    Only ``rows`` (the rows at or above the flux limit) are judged; every
+    other row is ``False``. A row below the limit is dropped by the flux cut
+    whatever it holds: the server's flux cut, never stricter than the loader's,
+    may return it (:func:`_vizier_flux_constraint`), so it neither proves nor
+    disproves that the server applied the rules.
 
     Text values are compared as text whether VizieR's parser returns them as
     ``str`` or as ``bytes``. Rows that fail a rule mean the server did not
     apply a constraint it was sent; they are dropped with a warning. An
-    answer whose rows *all* fail raises: it cannot show that the selection is
-    empty, and it is what a renamed value or changed column type looks like,
-    which must not turn every load into an empty sky.
+    answer whose judged rows *all* fail raises: it cannot show that the
+    selection is empty, and it is what a renamed value or changed column type
+    looks like, which must not turn every load into an empty sky.
     """
-    keep = np.ones(len(catalog), dtype=np.bool_)
+    keep = rows.copy()
     for rule in row_rules:
         try:
             column = catalog[rule.column]
@@ -703,6 +775,7 @@ def _row_rule_mask(
                 unknown |= np.broadcast_to(
                     np.asarray(column.mask, dtype=np.bool_), unknown.shape
                 )
+            unknown &= rows
             if np.any(unknown):
                 examples = sorted({repr(str(v)) for v in values[unknown]})[:5]
                 raise RuntimeError(
@@ -721,20 +794,23 @@ def _row_rule_mask(
             masked = np.asarray(column.mask, dtype=np.bool_)
             passes &= ~np.broadcast_to(masked, passes.shape)
         keep &= passes
-    n_rejected = int(np.count_nonzero(~keep))
-    if n_rejected and n_rejected == len(keep):
+    n_judged = int(np.count_nonzero(rows))
+    n_rejected = n_judged - int(np.count_nonzero(keep))
+    if n_rejected and n_rejected == n_judged:
         sent = ", ".join(f"{rule.column}{rule.vizier_constraint}" for rule in row_rules)
         raise RuntimeError(
-            f"Catalog '{catalog_key}': VizieR returned {n_rejected:,} row(s) and "
-            f"none satisfies the row rules it was sent ({sent}). The server did "
-            "not apply them, or the column's values or type changed; an empty "
-            "sky cannot be concluded from this answer."
+            f"Catalog '{catalog_key}': VizieR returned {n_rejected:,} row(s) at "
+            f"or above the flux limit and none satisfies the row rules it was "
+            f"sent ({sent}). The server did not apply them, or the column's "
+            "values or type changed; an empty sky cannot be concluded from "
+            "this answer."
         )
     if n_rejected:
         logger.warning(
             f"{catalog_key.upper()}: VizieR returned {n_rejected:,} row(s) that "
-            "fail the catalog's row rules; they are dropped here, but max_rows "
-            "may then have counted them."
+            "fail the catalog's row rules (of its rows at or above the flux "
+            "limit); they are dropped here, but max_rows may then have counted "
+            "them."
         )
     return keep
 
@@ -858,12 +934,27 @@ def _extract_vizier_sources(
                 is_sexagesimal = True
                 logger.debug(f"{catalog_key}: auto-detected sexagesimal coordinates")
 
+    served_kind = np.asarray(catalog[info.flux_col]).dtype.kind
+    if (served_kind in "iu") != info.flux_col_integer:
+        declared = "an integer" if info.flux_col_integer else "a float"
+        raise RuntimeError(
+            f"Catalog '{catalog_key}': VizieR served {info.flux_col!r} as "
+            f"{np.asarray(catalog[info.flux_col]).dtype}, but the registry "
+            f"declares {declared} column, whose flux constraint was sent. The "
+            "VizieR schema may have changed."
+        )
     flux_raw = _extract_masked_column(catalog, info.flux_col, catalog_key=catalog_key)
+    # The cut: a row loads exactly when its loaded flux in Jy is at or above
+    # the limit. The server's cut is never stricter (:func:`_vizier_flux_constraint`)
+    # and may return rows just below it, which are dropped here.
     flux_jy_raw = flux_raw * info.flux_unit_conversion_factor
     flux_valid = np.isfinite(flux_jy_raw) & (flux_jy_raw >= flux_limit)
     if row_rules:
         flux_valid &= _row_rule_mask(
-            catalog_key=catalog_key, catalog=catalog, row_rules=row_rules
+            catalog_key=catalog_key,
+            catalog=catalog,
+            row_rules=row_rules,
+            rows=flux_valid,
         )
 
     if not np.any(flux_valid):
@@ -1381,7 +1472,14 @@ def _load_from_vizier_catalog(
     catalog_key : str
         Key into ``VIZIER_POINT_CATALOGS`` (e.g. "vlssr", "nvss").
     flux_limit : float, default=1.0
-        Minimum flux density in Jy; rows below this are skipped.
+        Flux cut in Jy: a row loads exactly when its loaded flux (the
+        catalogued value times the unit factor, in float64) is at or above
+        it, so a row at the limit loads. Any finite number: 0 keeps every
+        row with a non-negative flux, a positive limit below the catalogue's
+        resolution every row with a positive one, and a negative limit also
+        the catalogue's negative fluxes down to it. The server is sent a cut
+        that is never stricter (an integer for an integer flux column); a
+        non-finite limit raises.
     brightness_conversion : str, default="rayleigh-jeans"
         Conversion method: "planck" or "rayleigh-jeans".
     region : SkyRegion, optional
@@ -1391,12 +1489,18 @@ def _load_from_vizier_catalog(
         :func:`~radiosim.core.sky.support.region_filter.apply_point_region_filter`
         (and union deduplication when the region is a multi-cone union).
     max_rows : int, optional
-        Maximum number of rows VizieR returns per query. The flux cut and the
-        catalog's row rules are applied by the server first, so it counts rows
-        that pass them. Rows the loader drops after the query are counted but
-        not replaced, so a load can hold fewer rows: repeat detections of
-        another image (``repeat_detections``, MALS) and the rows of a survey
-        part whose source another part supplies (``survey_parts``, WENSS).
+        Maximum number of rows VizieR returns per query. The server's flux
+        cut and the catalog's row rules are applied by the server first, so
+        it counts rows that pass them. The server's flux cut is never stricter
+        than ``flux_limit`` but may be looser: on a float column it is lowered
+        by a part in 2**21 of the limit, and VizieR rounds a cut on a column
+        it prints to a fixed number of decimals to those decimals, so rows up
+        to half a printed unit below the limit can be returned and counted.
+        Rows the loader drops after the query are counted but not replaced,
+        so a load can hold fewer rows: such rows below the limit, repeat
+        detections of another image (``repeat_detections``, MALS) and the rows
+        of a survey part whose source another part supplies (``survey_parts``,
+        WENSS).
     row_selection : str, optional
         Name of one of the catalog's ``row_selections`` (registry metadata);
         ``None`` uses its ``default_row_selection``. A catalog's
@@ -1411,7 +1515,8 @@ def _load_from_vizier_catalog(
     Raises
     ------
     ValueError
-        If ``catalog_key`` is not in ``VIZIER_POINT_CATALOGS``.
+        If ``catalog_key`` is not in ``VIZIER_POINT_CATALOGS`` or
+        ``flux_limit`` is not finite.
     """
     if catalog_key not in VIZIER_POINT_CATALOGS:
         raise ValueError(
@@ -1419,6 +1524,10 @@ def _load_from_vizier_catalog(
             f"Available: {sorted(VIZIER_POINT_CATALOGS.keys())}"
         )
 
+    if not math.isfinite(flux_limit):
+        raise ValueError(
+            f"flux_limit must be a finite number of Jy, got {flux_limit!r}."
+        )
     info = VIZIER_POINT_CATALOGS[catalog_key]
     row_rules = info.resolve_row_rules(row_selection)
     resolved_selection = (

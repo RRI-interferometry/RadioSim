@@ -1060,6 +1060,38 @@ Two things changed for documents that ran before:
   first one silently won when no HEALPix map carried the other. Write one
   value.
 
+## VizieR flux limits (2026-11-26)
+
+Every VizieR point-catalogue loader applies `flux_limit` by one rule: a row
+loads exactly when its loaded flux in Jy (the catalogued value times the unit
+factor, in float64) is at or above the limit. What a user sees change:
+
+- `wenss` loads at limits that used to raise `RuntimeError` ("Unrecognisable
+  token"): 2,712 of the whole-mJy limits from 1 mJy to 20 Jy (e.g. 0.043,
+  0.051, 4.001 Jy), every non-whole-mJy limit (e.g. 0.0425 Jy) and a limit just
+  above a row's flux. The cut is sent as an integer (`Sint>=43`).
+- `mals` (DR2) can load a row whose flux equals the limit that it used to
+  miss (13 of 60 sampled rows when the limit was each row's own flux).
+- The cut VizieR is sent changed text on every float column: it is the limit
+  in the column's unit lowered by one part in 2**21 and rounded down to 9
+  decimals (`S1.4>=0.999999523` for 1 mJy, `Fpwide>=0.000999999` for 1 mJy on
+  a Jy column, `>=0` for 0). Rows it returns below the limit are dropped by
+  the loader, but `max_rows` can count them. Recorded loads are otherwise
+  unchanged.
+- A NaN or infinite `flux_limit` raises `ValueError` before any request
+  (YAML already rejected it). A negative `flux_limit` from Python is a valid
+  cut that also keeps negative catalogue fluxes down to it.
+- An answer whose rows at or above the limit all fail the row rules raises
+  even when a row below the limit passes them (it used to give an empty
+  model); a row below the limit that fails the rules no longer raises when no
+  row reaches the limit (it now gives an empty model and one warning).
+- A load raises `RuntimeError` when VizieR serves the flux column with an
+  integer type where the registry declares a float, or the reverse.
+
+`VizierCatalogEntry` gained `flux_col_integer` (default `False`; `True` for
+WENSS). A custom entry for a catalogue whose flux column VizieR serves as an
+integer must set it, or its loads raise.
+
 ## WENSS point-catalogue loads (2026-11-26)
 
 `wenss` loads change content. Before, every row of `VIII/62/wenss` loaded at

@@ -1,0 +1,802 @@
+{
+ "mals_dr2_above_row.new__0": {
+  "bytes": 5008,
+  "request": {
+   "catalog": [
+    "J/A+A/690/A163/all"
+   ],
+   "center": [
+    "169.49892297947002",
+    "-5.94292790801",
+    "icrs"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "FluxTot",
+    "SpIndex",
+    "RefFreq",
+    "Pointing",
+    "DistPtg",
+    "SCode",
+    "MajFWHM"
+   ],
+   "filters": {
+    "FluxTot": ">=0.264496568"
+   },
+   "method": "query_region",
+   "radius": [
+    "0.0005555555555555556",
+    "deg"
+   ],
+   "row_limit": -1
+  },
+  "request_date": "2026-11-26T02:36:38",
+  "rows": 1,
+  "sha256": "37b278323f13a7a79577824118fe70fb897cd947faebd3a2398f0bbf3f8cb4eb",
+  "status": 200
+ },
+ "mals_dr2_above_row.parent__0": {
+  "bytes": 1530,
+  "request": {
+   "catalog": [
+    "J/A+A/690/A163/all"
+   ],
+   "center": [
+    "169.49892297947002",
+    "-5.94292790801",
+    "icrs"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "FluxTot",
+    "SpIndex",
+    "RefFreq",
+    "Pointing",
+    "DistPtg",
+    "SCode",
+    "MajFWHM"
+   ],
+   "filters": {
+    "FluxTot": ">=0.26449669446"
+   },
+   "method": "query_region",
+   "radius": [
+    "0.0005555555555555556",
+    "deg"
+   ],
+   "row_limit": -1
+  },
+  "request_date": "2026-11-26T02:36:43",
+  "rows": 0,
+  "sha256": "41422f4e14815d061076ec181f819ab9704239a72d9b0969a243b12cff7cd47a",
+  "status": 200
+ },
+ "mals_dr2_above_row.parent__1": {
+  "bytes": 1530,
+  "request": {
+   "catalog": [
+    "J/A+A/690/A163/all"
+   ],
+   "center": [
+    "169.49892297947002",
+    "-5.94292790801",
+    "icrs"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "FluxTot",
+    "SpIndex",
+    "RefFreq",
+    "Pointing",
+    "DistPtg",
+    "SCode",
+    "MajFWHM"
+   ],
+   "filters": {
+    "FluxTot": ">=0.26449669446"
+   },
+   "method": "query_region",
+   "radius": [
+    "0.0005555555555555556",
+    "deg"
+   ],
+   "row_limit": -1
+  },
+  "request_date": "2026-11-26T02:36:44",
+  "rows": 0,
+  "sha256": "86cc974603eeadd94fd46963b63778da81e447d3855e3aba016a25f842aa2ba2",
+  "status": 200
+ },
+ "mals_dr2_at_row.new__0": {
+  "bytes": 5008,
+  "request": {
+   "catalog": [
+    "J/A+A/690/A163/all"
+   ],
+   "center": [
+    "169.49892297947002",
+    "-5.94292790801",
+    "icrs"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "FluxTot",
+    "SpIndex",
+    "RefFreq",
+    "Pointing",
+    "DistPtg",
+    "SCode",
+    "MajFWHM"
+   ],
+   "filters": {
+    "FluxTot": ">=0.264496568"
+   },
+   "method": "query_region",
+   "radius": [
+    "0.0005555555555555556",
+    "deg"
+   ],
+   "row_limit": -1
+  },
+  "request_date": "2026-11-26T02:36:38",
+  "rows": 1,
+  "sha256": "37b278323f13a7a79577824118fe70fb897cd947faebd3a2398f0bbf3f8cb4eb",
+  "status": 200
+ },
+ "mals_dr2_at_row.parent__0": {
+  "bytes": 1536,
+  "request": {
+   "catalog": [
+    "J/A+A/690/A163/all"
+   ],
+   "center": [
+    "169.49892297947002",
+    "-5.94292790801",
+    "icrs"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "FluxTot",
+    "SpIndex",
+    "RefFreq",
+    "Pointing",
+    "DistPtg",
+    "SCode",
+    "MajFWHM"
+   ],
+   "filters": {
+    "FluxTot": ">=0.26449669445999996"
+   },
+   "method": "query_region",
+   "radius": [
+    "0.0005555555555555556",
+    "deg"
+   ],
+   "row_limit": -1
+  },
+  "request_date": "2026-11-26T02:36:42",
+  "rows": 0,
+  "sha256": "0879e54fddebb3ba251a9033ea754768f6269ada1681090e857796d5aa75a72f",
+  "status": 200
+ },
+ "mals_dr2_at_row.parent__1": {
+  "bytes": 1536,
+  "request": {
+   "catalog": [
+    "J/A+A/690/A163/all"
+   ],
+   "center": [
+    "169.49892297947002",
+    "-5.94292790801",
+    "icrs"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "FluxTot",
+    "SpIndex",
+    "RefFreq",
+    "Pointing",
+    "DistPtg",
+    "SCode",
+    "MajFWHM"
+   ],
+   "filters": {
+    "FluxTot": ">=0.26449669445999996"
+   },
+   "method": "query_region",
+   "radius": [
+    "0.0005555555555555556",
+    "deg"
+   ],
+   "row_limit": -1
+  },
+  "request_date": "2026-11-26T02:36:42",
+  "rows": 0,
+  "sha256": "0879e54fddebb3ba251a9033ea754768f6269ada1681090e857796d5aa75a72f",
+  "status": 200
+ },
+ "nvss_4p1mjy.new__0": {
+  "bytes": 5994,
+  "request": {
+   "catalog": [
+    "VIII/65/nvss"
+   ],
+   "center": [
+    "150.0",
+    "2.0",
+    "icrs"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "S1.4",
+    "MajAxis",
+    "MinAxis",
+    "PA"
+   ],
+   "filters": {
+    "S1.4": ">=4.099998044"
+   },
+   "method": "query_region",
+   "radius": [
+    "0.5",
+    "deg"
+   ],
+   "row_limit": -1
+  },
+  "request_date": "2026-11-26T02:36:39",
+  "rows": 21,
+  "sha256": "455899a3998948272a830804b710642e535ef0815059a89393df079df1567eb7",
+  "status": 200
+ },
+ "nvss_4p1mjy.parent__0": {
+  "bytes": 6001,
+  "request": {
+   "catalog": [
+    "VIII/65/nvss"
+   ],
+   "center": [
+    "150.0",
+    "2.0",
+    "icrs"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "S1.4",
+    "MajAxis",
+    "MinAxis",
+    "PA"
+   ],
+   "filters": {
+    "S1.4": ">=4.1000000000000005"
+   },
+   "method": "query_region",
+   "radius": [
+    "0.5",
+    "deg"
+   ],
+   "row_limit": -1
+  },
+  "request_date": "2026-11-26T02:36:44",
+  "rows": 21,
+  "sha256": "734e2993ed053f0b93b2a872b972b6aff3a9122f8165db6950673b306db11a50",
+  "status": 200
+ },
+ "wenss_4001mjy.new__0": {
+  "bytes": 3641,
+  "request": {
+   "catalog": [
+    "VIII/62/wenss"
+   ],
+   "center": [
+    "180.0",
+    "50.0",
+    "icrs"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "Sint",
+    "Frame",
+    "flg1"
+   ],
+   "filters": {
+    "Sint": ">=4001",
+    "flg1": "!=C"
+   },
+   "method": "query_region",
+   "radius": [
+    "3.0",
+    "deg"
+   ],
+   "row_limit": -1
+  },
+  "request_date": "2026-11-26T02:29:55",
+  "rows": 2,
+  "sha256": "20649472cf62bb47003089b7d7423c2e2fb1ff12f195c46036dbcf820319398d",
+  "status": 200
+ },
+ "wenss_4001mjy.parent__0": {
+  "bytes": 1616,
+  "request": {
+   "catalog": [
+    "VIII/62/wenss"
+   ],
+   "center": [
+    "180.0",
+    "50.0",
+    "icrs"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "Sint",
+    "Frame",
+    "flg1"
+   ],
+   "filters": {
+    "Sint": ">=4001.0000000000005",
+    "flg1": "!=C"
+   },
+   "method": "query_region",
+   "radius": [
+    "3.0",
+    "deg"
+   ],
+   "row_limit": -1
+  },
+  "request_date": "2026-11-26T02:30:01",
+  "rows": 0,
+  "sha256": "a6956df1cc8f49bfe9ee115e741a16fd6e18794a07a52f522a59ced8315a1504",
+  "status": 200
+ },
+ "wenss_4001mjy.parent__1": {
+  "bytes": 1616,
+  "request": {
+   "catalog": [
+    "VIII/62/wenss"
+   ],
+   "center": [
+    "180.0",
+    "50.0",
+    "icrs"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "Sint",
+    "Frame",
+    "flg1"
+   ],
+   "filters": {
+    "Sint": ">=4001.0000000000005",
+    "flg1": "!=C"
+   },
+   "method": "query_region",
+   "radius": [
+    "3.0",
+    "deg"
+   ],
+   "row_limit": -1
+  },
+  "request_date": "2026-11-26T02:30:02",
+  "rows": 0,
+  "sha256": "e2dc01073ec3c0f32457876bb538a0bcd3acc8136e472c9e085ea6acb1d21066",
+  "status": 200
+ },
+ "wenss_42p5mjy.new__0": {
+  "bytes": 7044,
+  "request": {
+   "catalog": [
+    "VIII/62/wenss"
+   ],
+   "center": [
+    "180.0",
+    "50.0",
+    "icrs"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "Sint",
+    "Frame",
+    "flg1"
+   ],
+   "filters": {
+    "Sint": ">=43",
+    "flg1": "!=C"
+   },
+   "method": "query_region",
+   "radius": [
+    "1.0",
+    "deg"
+   ],
+   "row_limit": -1
+  },
+  "request_date": "2026-11-26T02:29:54",
+  "rows": 40,
+  "sha256": "cab1c2e36067ecde3c0e1e402eff44823bd5fa355abd8c5f121865a084e319e8",
+  "status": 200
+ },
+ "wenss_42p5mjy.parent__0": {
+  "bytes": 1574,
+  "request": {
+   "catalog": [
+    "VIII/62/wenss"
+   ],
+   "center": [
+    "180.0",
+    "50.0",
+    "icrs"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "Sint",
+    "Frame",
+    "flg1"
+   ],
+   "filters": {
+    "Sint": ">=42.5",
+    "flg1": "!=C"
+   },
+   "method": "query_region",
+   "radius": [
+    "1.0",
+    "deg"
+   ],
+   "row_limit": -1
+  },
+  "request_date": "2026-11-26T02:30:00",
+  "rows": 0,
+  "sha256": "c1c0dff89b0fa41fb6536401f6accaea6ecd7da3b9b05bfcdf62a1fc0881b053",
+  "status": 200
+ },
+ "wenss_42p5mjy.parent__1": {
+  "bytes": 1574,
+  "request": {
+   "catalog": [
+    "VIII/62/wenss"
+   ],
+   "center": [
+    "180.0",
+    "50.0",
+    "icrs"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "Sint",
+    "Frame",
+    "flg1"
+   ],
+   "filters": {
+    "Sint": ">=42.5",
+    "flg1": "!=C"
+   },
+   "method": "query_region",
+   "radius": [
+    "1.0",
+    "deg"
+   ],
+   "row_limit": -1
+  },
+  "request_date": "2026-11-26T02:30:01",
+  "rows": 0,
+  "sha256": "f7079f9adac2ac3b97503a52b6d17871074f1a8e160f41a2d25739e854c32181",
+  "status": 200
+ },
+ "wenss_43mjy.new__0": {
+  "bytes": 7044,
+  "request": {
+   "catalog": [
+    "VIII/62/wenss"
+   ],
+   "center": [
+    "180.0",
+    "50.0",
+    "icrs"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "Sint",
+    "Frame",
+    "flg1"
+   ],
+   "filters": {
+    "Sint": ">=43",
+    "flg1": "!=C"
+   },
+   "method": "query_region",
+   "radius": [
+    "1.0",
+    "deg"
+   ],
+   "row_limit": -1
+  },
+  "request_date": "2026-11-26T02:29:53",
+  "rows": 40,
+  "sha256": "0c87cb215db886176322dd6c559be25127b6d01bf224248ae36f5d421238550d",
+  "status": 200
+ },
+ "wenss_43mjy.parent__0": {
+  "bytes": 1613,
+  "request": {
+   "catalog": [
+    "VIII/62/wenss"
+   ],
+   "center": [
+    "180.0",
+    "50.0",
+    "icrs"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "Sint",
+    "Frame",
+    "flg1"
+   ],
+   "filters": {
+    "Sint": ">=42.99999999999999",
+    "flg1": "!=C"
+   },
+   "method": "query_region",
+   "radius": [
+    "1.0",
+    "deg"
+   ],
+   "row_limit": -1
+  },
+  "request_date": "2026-11-26T02:29:59",
+  "rows": 0,
+  "sha256": "8668aa95218537033cfb110d3bd6fc8092ad08b5945323c9d9ade63898f64558",
+  "status": 200
+ },
+ "wenss_43mjy.parent__1": {
+  "bytes": 1613,
+  "request": {
+   "catalog": [
+    "VIII/62/wenss"
+   ],
+   "center": [
+    "180.0",
+    "50.0",
+    "icrs"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "Sint",
+    "Frame",
+    "flg1"
+   ],
+   "filters": {
+    "Sint": ">=42.99999999999999",
+    "flg1": "!=C"
+   },
+   "method": "query_region",
+   "radius": [
+    "1.0",
+    "deg"
+   ],
+   "row_limit": -1
+  },
+  "request_date": "2026-11-26T02:29:59",
+  "rows": 0,
+  "sha256": "8668aa95218537033cfb110d3bd6fc8092ad08b5945323c9d9ade63898f64558",
+  "status": 200
+ },
+ "wenss_above_383.new__0": {
+  "bytes": 1486,
+  "request": {
+   "catalog": [
+    "VIII/62/wenss"
+   ],
+   "center": [
+    "178.5378333",
+    "50.1988889",
+    "icrs"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "Sint",
+    "Frame",
+    "flg1"
+   ],
+   "filters": {
+    "Sint": ">=384",
+    "flg1": "!=C"
+   },
+   "method": "query_region",
+   "radius": [
+    "0.002777777777777778",
+    "deg"
+   ],
+   "row_limit": -1
+  },
+  "request_date": "2026-11-26T02:29:55",
+  "rows": 0,
+  "sha256": "a627212128b3a30e67ae1c2675405eb6e14be92cdb43c7a5b90d91e531cf9845",
+  "status": 200
+ },
+ "wenss_above_383.new__1": {
+  "bytes": 1486,
+  "request": {
+   "catalog": [
+    "VIII/62/wenss"
+   ],
+   "center": [
+    "178.5378333",
+    "50.1988889",
+    "icrs"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "Sint",
+    "Frame",
+    "flg1"
+   ],
+   "filters": {
+    "Sint": ">=384",
+    "flg1": "!=C"
+   },
+   "method": "query_region",
+   "radius": [
+    "0.002777777777777778",
+    "deg"
+   ],
+   "row_limit": -1
+  },
+  "request_date": "2026-11-26T02:29:56",
+  "rows": 0,
+  "sha256": "7e862f5403c5348045308c7d8d160a1918de86518b44d4a6ae5eb7090ba79cc8",
+  "status": 200
+ },
+ "wenss_above_383.parent__0": {
+  "bytes": 1633,
+  "request": {
+   "catalog": [
+    "VIII/62/wenss"
+   ],
+   "center": [
+    "178.5378333",
+    "50.1988889",
+    "icrs"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "Sint",
+    "Frame",
+    "flg1"
+   ],
+   "filters": {
+    "Sint": ">=383.00000000000006",
+    "flg1": "!=C"
+   },
+   "method": "query_region",
+   "radius": [
+    "0.002777777777777778",
+    "deg"
+   ],
+   "row_limit": -1
+  },
+  "request_date": "2026-11-26T02:30:03",
+  "rows": 0,
+  "sha256": "f6f93e7e7736572f6b50744d6515b6f8bf8722fcc4d3f72865f109bd3bdfa59d",
+  "status": 200
+ },
+ "wenss_above_383.parent__1": {
+  "bytes": 1633,
+  "request": {
+   "catalog": [
+    "VIII/62/wenss"
+   ],
+   "center": [
+    "178.5378333",
+    "50.1988889",
+    "icrs"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "Sint",
+    "Frame",
+    "flg1"
+   ],
+   "filters": {
+    "Sint": ">=383.00000000000006",
+    "flg1": "!=C"
+   },
+   "method": "query_region",
+   "radius": [
+    "0.002777777777777778",
+    "deg"
+   ],
+   "row_limit": -1
+  },
+  "request_date": "2026-11-26T02:30:03",
+  "rows": 0,
+  "sha256": "f6f93e7e7736572f6b50744d6515b6f8bf8722fcc4d3f72865f109bd3bdfa59d",
+  "status": 200
+ },
+ "wenss_at_383.new__0": {
+  "bytes": 3565,
+  "request": {
+   "catalog": [
+    "VIII/62/wenss"
+   ],
+   "center": [
+    "178.5378333",
+    "50.1988889",
+    "icrs"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "Sint",
+    "Frame",
+    "flg1"
+   ],
+   "filters": {
+    "Sint": ">=383",
+    "flg1": "!=C"
+   },
+   "method": "query_region",
+   "radius": [
+    "0.002777777777777778",
+    "deg"
+   ],
+   "row_limit": -1
+  },
+  "request_date": "2026-11-26T02:29:57",
+  "rows": 1,
+  "sha256": "7667382bc172922c9e69d7047f38c265666b276e0514db2a5ce01e2cd205654f",
+  "status": 200
+ },
+ "wenss_at_383.parent__0": {
+  "bytes": 3567,
+  "request": {
+   "catalog": [
+    "VIII/62/wenss"
+   ],
+   "center": [
+    "178.5378333",
+    "50.1988889",
+    "icrs"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "Sint",
+    "Frame",
+    "flg1"
+   ],
+   "filters": {
+    "Sint": ">=383.0",
+    "flg1": "!=C"
+   },
+   "method": "query_region",
+   "radius": [
+    "0.002777777777777778",
+    "deg"
+   ],
+   "row_limit": -1
+  },
+  "request_date": "2026-11-26T02:30:04",
+  "rows": 1,
+  "sha256": "53757812c5b8265f4ccd0bfa1ae7c07e4c14c28bb79c2a11d4edc8ecc74b497a",
+  "status": 200
+ }
+}
