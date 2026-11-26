@@ -44,8 +44,19 @@ of 0.1 Jy, ``max_rows``; centres as RA, Dec in deg):
   deg cones at (100, 74.9) and (100, 75.5), one in each part's share),
   ``overlap_pair_10as`` (10 arcsec on B1414.1+7520, listed by both parts 2
   arcsec apart), ``overlap_polar_10as`` (10 arcsec on the polar row
-  B1159.7+7519 at +75.049 deg, which the main part does not list);
+  B1159.7+7519 at +75.049 deg, which the main part does not list),
+  ``main_only_0p25deg`` (0.25 deg around B0000.3+7459, a 642 mJy main-part
+  source at +75.265 deg the polar part does not list), ``split_main_side`` and
+  ``split_polar_side`` (4.5 arcsec around each row of B2345.3+7505, listed by
+  the main part (96 mJy) and the polar part (98 mJy) 10.1 arcsec apart),
+  ``main_m_polar_s`` (0.1 deg around the main M source B2118.4+7458, 4765 mJy
+  with two C rows, which the polar part lists as one S row of 4286 mJy) and
+  ``main_s_polar_m`` (0.05 deg around the main S source B0030.6+7521, 121
+  mJy, which the polar part lists as an M source of 148 mJy with two C rows);
 - across RA 0: ``ra0_box`` (2 x 1 deg at (0, 60));
+- reference answers ``ref.<case>__0`` (``REFERENCES``): every documented
+  column of a cone holding the case's region with a margin, no flux
+  constraint;
 - empty answers: ``empty_*`` at a limit of 1e6 Jy (``Sint>=1000000000.0``),
   above every row, in the same shapes, and ``empty_blank_10as``, 10 arcsec at
   (180, 50), where WENSS lists nothing.
@@ -91,6 +102,47 @@ CASES: dict[str, tuple[SkyRegion | None, float | None, int | None]] = {
         None,
     ),
     "ra0_box": (SkyRegion.box(0.0, 60.0, 2.0, 1.0), 0.0, None),
+    "main_only_0p25deg": (SkyRegion.cone(0.7243, 75.2653, 0.25), 0.0, None),
+    "split_main_side": (
+        SkyRegion.cone(356.926125, 75.3656667, 4.5 * ARCSEC),
+        0.0,
+        None,
+    ),
+    "split_polar_side": (
+        SkyRegion.cone(356.9158333, 75.3646389, 4.5 * ARCSEC),
+        0.0,
+        None,
+    ),
+    "main_m_polar_s": (SkyRegion.cone(319.56325, 75.1933333, 0.1), 0.0, None),
+    "main_s_polar_m": (SkyRegion.cone(8.445375, 75.6396389, 0.05), 0.0, None),
+}
+
+# Reference answers: every documented column (no flux constraint) of a cone that
+# holds a load case's region with a margin of at least 0.15 deg, for the cases
+# in the band both parts cover. Name, f_Name, flg1, flg2, Frame, the positions
+# and Sint, from which a test finds the sources both parts list on its own.
+REFERENCE_COLUMNS = (
+    "Name",
+    "f_Name",
+    "RAJ2000",
+    "DEJ2000",
+    "flg1",
+    "flg2",
+    "Sint",
+    "Frame",
+)
+REFERENCES: dict[str, SkyRegion] = {
+    "overlap_1deg": SkyRegion.cone(0.0, 75.2, 1.15),
+    "overlap_3deg": SkyRegion.cone(210.0, 75.2, 3.15),
+    "overlap_box": SkyRegion.cone(120.0, 75.2, 0.9),
+    "overlap_union": SkyRegion.cone(100.0, 75.2, 0.9),
+    "overlap_pair_10as": SkyRegion.cone(213.6013, 75.1137, 0.15),
+    "overlap_polar_10as": SkyRegion.cone(180.581417, 75.049, 0.15),
+    "main_only_0p25deg": SkyRegion.cone(0.7243, 75.2653, 0.4),
+    "split_main_side": SkyRegion.cone(356.926125, 75.3656667, 0.15),
+    "split_polar_side": SkyRegion.cone(356.9158333, 75.3646389, 0.15),
+    "main_m_polar_s": SkyRegion.cone(319.56325, 75.1933333, 0.25),
+    "main_s_polar_m": SkyRegion.cone(8.445375, 75.6396389, 0.2),
 }
 
 EMPTY_CASES: dict[str, tuple[SkyRegion | None, float | None, int | None]] = {

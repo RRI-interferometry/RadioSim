@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<VOTABLE version="1.4" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns="http://www.ivoa.net/xml/VOTable/v1.3"
+  xsi:schemaLocation="http://www.ivoa.net/xml/VOTable/v1.3 http://www.ivoa.net/xml/VOTable/v1.3">
+ <DESCRIPTION>
+   VizieR Astronomical Server vizier.cfa.harvard.edu
+    Date: 2026-11-26T00:15:07 [V7.6.1]
+   Explanations and Statistics of UCDs:			See LINK below
+   In case of problem, please report to:	cds-question@unistra.fr
+ </DESCRIPTION>
+<!-- VOTable description at http://www.ivoa.net/Documents/latest/VOT.html -->
+<INFO name="service_protocol" value="ASU">  IVOID of the protocol through which the data was retrieved</INFO>
+<INFO name="request_date" value="2026-11-26T00:15:07">  Query execution date</INFO>
+<INFO name="request" value="https://vizier.cfa.harvard.edu/viz-bin/votable?-oc.form=d&amp;-source=VIII/62/wenss&amp;-out.max=unlimited&amp;-out=Name,f_Name,RAJ2000,DEJ2000,flg1,flg2,Sint,Frame&amp;-c=319.56326608+75.19333881&amp;-c.rd=0.25&amp;">  Full request URL (POST)</INFO>
+<INFO name="contact" value="cds-question@unistra.fr">  Email or URL to contact publisher</INFO>
+<INFO name="server_software" value="VizieR/7.6.1">  Software version</INFO>
+<INFO name="publisher" value="CDS">  Data centre that produced the VOTable</INFO>
+<INFO name="header_format" value="mini"/>
+<INFO name="header_format" value="mini"/>
+
+<RESOURCE ID="yCat_8062" name="VIII/62" type="results">
+  <DESCRIPTION>The Westerbork Northern Sky Survey (Leiden, 1998)</DESCRIPTION>  <INFO name="ivoid" value="ivo://cds.vizier/viii/62">    IVOID of underlying data collection  </INFO>
+  <INFO name="data_ivoid" value="ivo://cds.vizier/viii/62">    IVOID of underlying data collection  </INFO>
+  <INFO name="creator" value="de Bruyn G.">    First author or institution  </INFO>
+  <INFO name="reference_url" value="https://cdsarc.cds.unistra.fr/viz-bin/cat/VIII/62">    Dataset landing page  </INFO>
+  <INFO name="publication_date" value="2017-08-01">    Date of first publication in the data centre  </INFO>
+  <INFO name="rights_uri" value="https://cds.unistra.fr/vizier-org/licences_vizier.html">    Licence URI  </INFO>
+
+  <COOSYS ID="J2000" system="eq_FK5" equinox="J2000"/>
+  <TABLE ID="VIII_62_wenss" name="VIII/62/wenss">
+    <DESCRIPTION>Combined table from original tables</DESCRIPTION>
+<!-- WENSS catalogue, concatenation of the {\bf main part} (28 to 76\deg) and the {\bf polar part} (above 72\deg) -->
+
+    <!-- Definitions of GROUPs and FIELDs -->
+    <FIELD name="Name" ucd="ID_MAIN" datatype="char" arraysize="13">
+      <DESCRIPTION>Designation of the source</DESCRIPTION>
+    </FIELD>
+    <FIELD name="f_Name" ucd="CODE_MISC" datatype="char" arraysize="1">
+      <DESCRIPTION>[abmp] Several objects share the same name</DESCRIPTION>
+    </FIELD>
+    <FIELD name="RAJ2000" ucd="POS_EQ_RA_MAIN" ref="J2000" datatype="char" arraysize="11" xtype="hms">
+      <DESCRIPTION>Right Ascension J2000</DESCRIPTION>
+    </FIELD>
+    <FIELD name="DEJ2000" ucd="POS_EQ_DEC_MAIN" ref="J2000" datatype="char" arraysize="11" xtype="dms">
+      <DESCRIPTION>Declination J2000</DESCRIPTION>
+    </FIELD>
+    <FIELD name="flg1" ucd="CODE_MISC" datatype="char" arraysize="1">
+      <DESCRIPTION>[SMEC] source type flag</DESCRIPTION>
+    </FIELD>
+    <FIELD name="flg2" ucd="CODE_MISC" datatype="char" arraysize="1">
+      <DESCRIPTION>[*] problems in fitting the source</DESCRIPTION>
+    </FIELD>
+    <FIELD name="Sint" ucd="PHOT_FLUX_RADIO_325M" datatype="int" width="7" unit="mJy">
+      <DESCRIPTION>Integrated flux density 330MHz in mJy</DESCRIPTION>
+    </FIELD>
+    <FIELD name="Frame" ucd="ID_FRAME" datatype="char" arraysize="9">
+      <DESCRIPTION>Frame from which the source was obtained</DESCRIPTION>
+    </FIELD>
+<DATA><TABLEDATA>
+<TR><TD>B2116.0+7503</TD><TD>m</TD><TD>21 15 52.69</TD><TD>+75 16 33.7</TD><TD>S</TD><TD></TD><TD>323</TD><TD>WNH75_313</TD></TR>
+<TR><TD>B2118.4+7458</TD><TD>m</TD><TD>21 18 15.18</TD><TD>+75 11 36.0</TD><TD>M</TD><TD></TD><TD>4765</TD><TD>WNH75_313</TD></TR>
+<TR><TD>B2118.4+7458A</TD><TD></TD><TD>21 18 15.10</TD><TD>+75 11 36.5</TD><TD>C</TD><TD></TD><TD>4717</TD><TD>WNH75_313</TD></TR>
+<TR><TD>B2118.4+7458B</TD><TD></TD><TD>21 18 19.31</TD><TD>+75 09 25.6</TD><TD>C</TD><TD></TD><TD>46</TD><TD>WNH75_313</TD></TR>
+<TR><TD>B2118.8+7451</TD><TD>m</TD><TD>21 18 42.18</TD><TD>+75 04 08.9</TD><TD>S</TD><TD></TD><TD>443</TD><TD>WNH75_313</TD></TR>
+<TR><TD>B2120.4+7503</TD><TD>m</TD><TD>21 20 16.71</TD><TD>+75 16 22.8</TD><TD>S</TD><TD></TD><TD>76</TD><TD>WNH75_313</TD></TR>
+<TR><TD>B2120.5+7447</TD><TD>m</TD><TD>21 20 28.05</TD><TD>+75 00 03.9</TD><TD>S</TD><TD></TD><TD>187</TD><TD>WNH75_313</TD></TR>
+<TR><TD>B2115.1+7502</TD><TD></TD><TD>21 14 59.58</TD><TD>+75 15 23.9</TD><TD>S</TD><TD></TD><TD>12</TD><TD>WNP75_313</TD></TR>
+<TR><TD>B2116.0+7503</TD><TD>p</TD><TD>21 15 53.46</TD><TD>+75 16 30.4</TD><TD>S</TD><TD></TD><TD>321</TD><TD>WNP75_313</TD></TR>
+<TR><TD>B2118.4+7458</TD><TD>p</TD><TD>21 18 15.89</TD><TD>+75 11 30.4</TD><TD>S</TD><TD></TD><TD>4286</TD><TD>WNP75_313</TD></TR>
+<TR><TD>B2118.8+7451</TD><TD>p</TD><TD>21 18 43.52</TD><TD>+75 04 01.6</TD><TD>S</TD><TD></TD><TD>427</TD><TD>WNP75_330</TD></TR>
+<TR><TD>B2120.4+7503</TD><TD>p</TD><TD>21 20 16.60</TD><TD>+75 16 03.0</TD><TD>S</TD><TD></TD><TD>95</TD><TD>WNP75_313</TD></TR>
+<TR><TD>B2120.5+7447</TD><TD>p</TD><TD>21 20 28.39</TD><TD>+74 59 56.1</TD><TD>S</TD><TD></TD><TD>196</TD><TD>WNP75_330</TD></TR>
+<TR><TD>B2122.0+7456</TD><TD></TD><TD>21 21 58.00</TD><TD>+75 09 41.9</TD><TD>S</TD><TD></TD><TD>25</TD><TD>WNP75_313</TD></TR>
+</TABLEDATA></DATA>
+<INFO name="matches" value="14">matching records</INFO>
+  </TABLE>
+</RESOURCE>
+</VOTABLE>

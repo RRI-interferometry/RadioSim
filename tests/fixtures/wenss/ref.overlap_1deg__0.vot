@@ -1,0 +1,166 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<VOTABLE version="1.4" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns="http://www.ivoa.net/xml/VOTable/v1.3"
+  xsi:schemaLocation="http://www.ivoa.net/xml/VOTable/v1.3 http://www.ivoa.net/xml/VOTable/v1.3">
+ <DESCRIPTION>
+   VizieR Astronomical Server vizier.cfa.harvard.edu
+    Date: 2026-11-26T00:15:01 [V7.6.1]
+   Explanations and Statistics of UCDs:			See LINK below
+   In case of problem, please report to:	cds-question@unistra.fr
+ </DESCRIPTION>
+<!-- VOTable description at http://www.ivoa.net/Documents/latest/VOT.html -->
+<INFO name="service_protocol" value="ASU">  IVOID of the protocol through which the data was retrieved</INFO>
+<INFO name="request_date" value="2026-11-26T00:15:01">  Query execution date</INFO>
+<INFO name="request" value="https://vizier.cfa.harvard.edu/viz-bin/votable?-oc.form=d&amp;-source=VIII/62/wenss&amp;-out.max=unlimited&amp;-out=Name,f_Name,RAJ2000,DEJ2000,flg1,flg2,Sint,Frame&amp;-c=0.00002728+75.20000253&amp;-c.rd=1.15&amp;">  Full request URL (POST)</INFO>
+<INFO name="contact" value="cds-question@unistra.fr">  Email or URL to contact publisher</INFO>
+<INFO name="server_software" value="VizieR/7.6.1">  Software version</INFO>
+<INFO name="publisher" value="CDS">  Data centre that produced the VOTable</INFO>
+<INFO name="header_format" value="mini"/>
+<INFO name="header_format" value="mini"/>
+
+<RESOURCE ID="yCat_8062" name="VIII/62" type="results">
+  <DESCRIPTION>The Westerbork Northern Sky Survey (Leiden, 1998)</DESCRIPTION>  <INFO name="ivoid" value="ivo://cds.vizier/viii/62">    IVOID of underlying data collection  </INFO>
+  <INFO name="data_ivoid" value="ivo://cds.vizier/viii/62">    IVOID of underlying data collection  </INFO>
+  <INFO name="creator" value="de Bruyn G.">    First author or institution  </INFO>
+  <INFO name="reference_url" value="https://cdsarc.cds.unistra.fr/viz-bin/cat/VIII/62">    Dataset landing page  </INFO>
+  <INFO name="publication_date" value="2017-08-01">    Date of first publication in the data centre  </INFO>
+  <INFO name="rights_uri" value="https://cds.unistra.fr/vizier-org/licences_vizier.html">    Licence URI  </INFO>
+
+  <COOSYS ID="J2000" system="eq_FK5" equinox="J2000"/>
+  <TABLE ID="VIII_62_wenss" name="VIII/62/wenss">
+    <DESCRIPTION>Combined table from original tables</DESCRIPTION>
+<!-- WENSS catalogue, concatenation of the {\bf main part} (28 to 76\deg) and the {\bf polar part} (above 72\deg) -->
+
+    <!-- Definitions of GROUPs and FIELDs -->
+    <FIELD name="Name" ucd="ID_MAIN" datatype="char" arraysize="13">
+      <DESCRIPTION>Designation of the source</DESCRIPTION>
+    </FIELD>
+    <FIELD name="f_Name" ucd="CODE_MISC" datatype="char" arraysize="1">
+      <DESCRIPTION>[abmp] Several objects share the same name</DESCRIPTION>
+    </FIELD>
+    <FIELD name="RAJ2000" ucd="POS_EQ_RA_MAIN" ref="J2000" datatype="char" arraysize="11" xtype="hms">
+      <DESCRIPTION>Right Ascension J2000</DESCRIPTION>
+    </FIELD>
+    <FIELD name="DEJ2000" ucd="POS_EQ_DEC_MAIN" ref="J2000" datatype="char" arraysize="11" xtype="dms">
+      <DESCRIPTION>Declination J2000</DESCRIPTION>
+    </FIELD>
+    <FIELD name="flg1" ucd="CODE_MISC" datatype="char" arraysize="1">
+      <DESCRIPTION>[SMEC] source type flag</DESCRIPTION>
+    </FIELD>
+    <FIELD name="flg2" ucd="CODE_MISC" datatype="char" arraysize="1">
+      <DESCRIPTION>[*] problems in fitting the source</DESCRIPTION>
+    </FIELD>
+    <FIELD name="Sint" ucd="PHOT_FLUX_RADIO_325M" datatype="int" width="7" unit="mJy">
+      <DESCRIPTION>Integrated flux density 330MHz in mJy</DESCRIPTION>
+    </FIELD>
+    <FIELD name="Frame" ucd="ID_FRAME" datatype="char" arraysize="9">
+      <DESCRIPTION>Frame from which the source was obtained</DESCRIPTION>
+    </FIELD>
+<DATA><TABLEDATA>
+<TR><TD>B0000.0+7435</TD><TD></TD><TD>00 02 35.87</TD><TD>+74 52 38.1</TD><TD>S</TD><TD></TD><TD>109</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B0000.3+7459</TD><TD></TD><TD>00 02 53.84</TD><TD>+75 15 55.2</TD><TD>S</TD><TD></TD><TD>642</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B0000.4+7520</TD><TD></TD><TD>00 03 00.93</TD><TD>+75 37 36.4</TD><TD>S</TD><TD></TD><TD>90</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B0000.6+7511</TD><TD></TD><TD>00 03 13.41</TD><TD>+75 28 34.2</TD><TD>S</TD><TD></TD><TD>88</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B0000.6+7501</TD><TD></TD><TD>00 03 14.32</TD><TD>+75 18 00.2</TD><TD>S</TD><TD></TD><TD>49</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B0001.6+7444</TD><TD></TD><TD>00 04 15.19</TD><TD>+75 00 57.6</TD><TD>S</TD><TD></TD><TD>45</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B0001.8+7531</TD><TD></TD><TD>00 04 27.50</TD><TD>+75 48 31.2</TD><TD>S</TD><TD></TD><TD>82</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B0003.8+7358</TD><TD></TD><TD>00 06 28.78</TD><TD>+74 15 41.1</TD><TD>S</TD><TD></TD><TD>14</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B0003.8+7428</TD><TD></TD><TD>00 06 32.22</TD><TD>+74 45 07.1</TD><TD>S</TD><TD></TD><TD>125</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B0004.2+7503</TD><TD>m</TD><TD>00 06 53.63</TD><TD>+75 20 35.3</TD><TD>S</TD><TD></TD><TD>36</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B0004.4+7435</TD><TD></TD><TD>00 07 07.13</TD><TD>+74 52 31.4</TD><TD>S</TD><TD></TD><TD>91</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B0004.8+7359</TD><TD></TD><TD>00 07 28.34</TD><TD>+74 15 51.4</TD><TD>S</TD><TD></TD><TD>40</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B0005.6+7431</TD><TD></TD><TD>00 08 18.92</TD><TD>+74 47 58.2</TD><TD>S</TD><TD></TD><TD>422</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B0006.2+7406</TD><TD></TD><TD>00 08 56.17</TD><TD>+74 23 13.5</TD><TD>S</TD><TD></TD><TD>139</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B0006.3+7431</TD><TD></TD><TD>00 09 04.97</TD><TD>+74 48 21.3</TD><TD>S</TD><TD></TD><TD>76</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B0007.3+7453</TD><TD></TD><TD>00 10 03.29</TD><TD>+75 10 04.1</TD><TD>S</TD><TD></TD><TD>103</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B0008.1+7414</TD><TD></TD><TD>00 10 52.63</TD><TD>+74 31 39.5</TD><TD>S</TD><TD></TD><TD>376</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B0010.5+7413</TD><TD></TD><TD>00 13 16.47</TD><TD>+74 29 54.0</TD><TD>S</TD><TD></TD><TD>30</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B0010.9+7423</TD><TD></TD><TD>00 13 42.37</TD><TD>+74 40 10.9</TD><TD>S</TD><TD></TD><TD>19</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B0011.2+7529</TD><TD></TD><TD>00 14 01.10</TD><TD>+75 45 43.2</TD><TD>S</TD><TD></TD><TD>72</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B0011.5+7439</TD><TD></TD><TD>00 14 21.12</TD><TD>+74 56 36.5</TD><TD>S</TD><TD></TD><TD>281</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B0011.6+7444</TD><TD></TD><TD>00 14 26.91</TD><TD>+75 01 09.4</TD><TD>S</TD><TD></TD><TD>98</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B0012.0+7500</TD><TD>m</TD><TD>00 14 52.57</TD><TD>+75 17 20.5</TD><TD>S</TD><TD></TD><TD>30</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B0012.8+7430</TD><TD></TD><TD>00 15 42.78</TD><TD>+74 47 00.4</TD><TD>S</TD><TD></TD><TD>16</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B0013.0+7425</TD><TD></TD><TD>00 15 54.24</TD><TD>+74 41 41.0</TD><TD>S</TD><TD></TD><TD>69</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B0013.7+7432</TD><TD></TD><TD>00 16 32.22</TD><TD>+74 48 41.2</TD><TD>S</TD><TD></TD><TD>121</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B0014.1+7449</TD><TD></TD><TD>00 16 57.20</TD><TD>+75 05 40.6</TD><TD>S</TD><TD></TD><TD>18</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B2340.4+7509</TD><TD>m</TD><TD>23 42 40.00</TD><TD>+75 26 20.8</TD><TD>S</TD><TD></TD><TD>36</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B2341.5+7441</TD><TD></TD><TD>23 43 47.70</TD><TD>+74 58 21.7</TD><TD>S</TD><TD></TD><TD>87</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B2342.7+7502</TD><TD>m</TD><TD>23 45 02.31</TD><TD>+75 18 53.7</TD><TD>S</TD><TD></TD><TD>537</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B2344.6+7427</TD><TD></TD><TD>23 46 56.90</TD><TD>+74 44 24.7</TD><TD>S</TD><TD></TD><TD>884</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B2344.8+7523</TD><TD></TD><TD>23 47 10.28</TD><TD>+75 39 49.5</TD><TD>S</TD><TD></TD><TD>66</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B2345.3+7505</TD><TD>m</TD><TD>23 47 42.27</TD><TD>+75 21 56.4</TD><TD>S</TD><TD></TD><TD>96</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B2346.1+7520</TD><TD>m</TD><TD>23 48 29.40</TD><TD>+75 37 05.6</TD><TD>S</TD><TD></TD><TD>68</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B2346.9+7501</TD><TD></TD><TD>23 49 14.78</TD><TD>+75 17 46.2</TD><TD>S</TD><TD></TD><TD>1428</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B2346.9+7445</TD><TD>m</TD><TD>23 49 15.17</TD><TD>+75 02 10.5</TD><TD>S</TD><TD></TD><TD>41</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B2346.9+7452</TD><TD>m</TD><TD>23 49 17.67</TD><TD>+75 08 46.5</TD><TD>S</TD><TD></TD><TD>85</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B2346.9+7436</TD><TD></TD><TD>23 49 20.91</TD><TD>+74 53 06.3</TD><TD>S</TD><TD></TD><TD>31</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B2349.6+7509</TD><TD></TD><TD>23 52 01.71</TD><TD>+75 25 47.9</TD><TD>S</TD><TD></TD><TD>31</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B2350.2+7434</TD><TD></TD><TD>23 52 42.70</TD><TD>+74 50 43.7</TD><TD>S</TD><TD></TD><TD>91</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B2352.1+7505</TD><TD>m</TD><TD>23 54 34.48</TD><TD>+75 21 49.3</TD><TD>S</TD><TD></TD><TD>40</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B2352.6+7433</TD><TD></TD><TD>23 55 09.02</TD><TD>+74 50 15.5</TD><TD>S</TD><TD></TD><TD>24</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B2353.0+7521</TD><TD>m</TD><TD>23 55 30.37</TD><TD>+75 38 33.4</TD><TD>S</TD><TD></TD><TD>37</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B2354.1+7356</TD><TD></TD><TD>23 56 38.03</TD><TD>+74 13 36.0</TD><TD>S</TD><TD></TD><TD>245</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B2354.5+7506</TD><TD></TD><TD>23 57 03.56</TD><TD>+75 23 26.4</TD><TD>S</TD><TD></TD><TD>34</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B2355.0+7447</TD><TD></TD><TD>23 57 32.99</TD><TD>+75 04 14.0</TD><TD>S</TD><TD></TD><TD>180</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B2355.7+7354</TD><TD></TD><TD>23 58 16.46</TD><TD>+74 10 45.9</TD><TD>S</TD><TD></TD><TD>19</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B2355.8+7517</TD><TD>m</TD><TD>23 58 20.63</TD><TD>+75 34 20.6</TD><TD>S</TD><TD></TD><TD>121</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B2357.5+7526</TD><TD>m</TD><TD>00 00 04.07</TD><TD>+75 42 58.7</TD><TD>S</TD><TD></TD><TD>295</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B2357.6+7523</TD><TD></TD><TD>00 00 08.95</TD><TD>+75 40 14.1</TD><TD>S</TD><TD></TD><TD>559</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B2357.6+7453</TD><TD></TD><TD>00 00 13.67</TD><TD>+75 10 05.6</TD><TD>S</TD><TD></TD><TD>35</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B2358.4+7527</TD><TD>m</TD><TD>00 01 02.39</TD><TD>+75 44 31.5</TD><TD>S</TD><TD></TD><TD>28</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B2359.9+7443</TD><TD></TD><TD>00 02 31.98</TD><TD>+74 59 51.9</TD><TD>S</TD><TD></TD><TD>84</TD><TD>WNH75_000</TD></TR>
+<TR><TD>B0000.3+7520</TD><TD></TD><TD>00 02 58.94</TD><TD>+75 37 38.3</TD><TD>S</TD><TD></TD><TD>89</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B0000.5+7511</TD><TD></TD><TD>00 03 10.42</TD><TD>+75 28 35.1</TD><TD>M</TD><TD></TD><TD>81</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B0000.5+7511A</TD><TD></TD><TD>00 03 05.39</TD><TD>+75 27 54.7</TD><TD>C</TD><TD></TD><TD>18</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B0000.5+7511B</TD><TD></TD><TD>00 03 11.79</TD><TD>+75 28 47.4</TD><TD>C</TD><TD></TD><TD>62</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B0001.7+7531</TD><TD></TD><TD>00 04 25.05</TD><TD>+75 48 26.6</TD><TD>S</TD><TD></TD><TD>75</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B0002.4+7548</TD><TD></TD><TD>00 05 02.83</TD><TD>+76 05 27.2</TD><TD>S</TD><TD></TD><TD>546</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B0003.4+7513</TD><TD></TD><TD>00 06 03.93</TD><TD>+75 29 48.5</TD><TD>S</TD><TD></TD><TD>25</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B0004.2+7503</TD><TD>p</TD><TD>00 06 52.68</TD><TD>+75 20 36.2</TD><TD>S</TD><TD></TD><TD>34</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B0007.0+7546</TD><TD></TD><TD>00 09 47.66</TD><TD>+76 03 19.4</TD><TD>S</TD><TD></TD><TD>970</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B0007.3+7511</TD><TD></TD><TD>00 10 04.83</TD><TD>+75 28 37.0</TD><TD>S</TD><TD></TD><TD>13</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B0009.8+7543</TD><TD></TD><TD>00 12 39.75</TD><TD>+76 00 12.5</TD><TD>S</TD><TD></TD><TD>37</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B0011.2+7528</TD><TD></TD><TD>00 14 02.49</TD><TD>+75 45 37.7</TD><TD>S</TD><TD></TD><TD>82</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B0012.0+7500</TD><TD>p</TD><TD>00 14 51.32</TD><TD>+75 17 17.3</TD><TD>S</TD><TD></TD><TD>34</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B2340.4+7509</TD><TD>p</TD><TD>23 42 38.45</TD><TD>+75 26 22.9</TD><TD>S</TD><TD></TD><TD>54</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B2342.3+7517</TD><TD></TD><TD>23 44 34.14</TD><TD>+75 34 32.9</TD><TD>S</TD><TD></TD><TD>42</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B2342.7+7502</TD><TD>p</TD><TD>23 45 01.11</TD><TD>+75 18 55.8</TD><TD>S</TD><TD></TD><TD>469</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B2342.8+7449</TD><TD></TD><TD>23 45 05.41</TD><TD>+75 06 21.1</TD><TD>S</TD><TD></TD><TD>11</TD><TD>WNP75_346</TD></TR>
+<TR><TD>B2344.1+7522</TD><TD></TD><TD>23 46 26.81</TD><TD>+75 39 02.1</TD><TD>S</TD><TD></TD><TD>13</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B2344.6+7511</TD><TD></TD><TD>23 46 59.57</TD><TD>+75 28 26.3</TD><TD>S</TD><TD></TD><TD>20</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B2344.7+7523</TD><TD></TD><TD>23 47 05.45</TD><TD>+75 39 54.0</TD><TD>S</TD><TD></TD><TD>28</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B2345.3+7505</TD><TD>p</TD><TD>23 47 39.80</TD><TD>+75 21 52.7</TD><TD>S</TD><TD></TD><TD>98</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B2345.6+7541</TD><TD></TD><TD>23 48 00.48</TD><TD>+75 57 51.4</TD><TD>S</TD><TD></TD><TD>94</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B2346.1+7520</TD><TD>p</TD><TD>23 48 26.03</TD><TD>+75 37 06.3</TD><TD>S</TD><TD></TD><TD>55</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B2346.8+7501</TD><TD></TD><TD>23 49 13.47</TD><TD>+75 17 47.0</TD><TD>S</TD><TD></TD><TD>1265</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B2346.9+7445</TD><TD>p</TD><TD>23 49 15.52</TD><TD>+75 02 18.7</TD><TD>S</TD><TD></TD><TD>23</TD><TD>WNP75_346</TD></TR>
+<TR><TD>B2346.9+7452</TD><TD>p</TD><TD>23 49 16.14</TD><TD>+75 08 47.0</TD><TD>S</TD><TD></TD><TD>68</TD><TD>WNP75_346</TD></TR>
+<TR><TD>B2347.5+7551</TD><TD></TD><TD>23 49 52.45</TD><TD>+76 08 04.2</TD><TD>S</TD><TD></TD><TD>26</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B2348.1+7548</TD><TD></TD><TD>23 50 31.95</TD><TD>+76 05 19.0</TD><TD>S</TD><TD></TD><TD>13</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B2349.6+7508</TD><TD></TD><TD>23 51 59.83</TD><TD>+75 25 39.4</TD><TD>S</TD><TD></TD><TD>25</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B2351.0+7502</TD><TD></TD><TD>23 53 28.94</TD><TD>+75 19 05.1</TD><TD>S</TD><TD></TD><TD>26</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B2351.6+7550</TD><TD></TD><TD>23 54 04.41</TD><TD>+76 07 14.3</TD><TD>S</TD><TD></TD><TD>19</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B2352.1+7505</TD><TD>p</TD><TD>23 54 34.60</TD><TD>+75 21 48.1</TD><TD>S</TD><TD></TD><TD>29</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B2352.6+7500</TD><TD></TD><TD>23 55 03.87</TD><TD>+75 17 00.4</TD><TD>S</TD><TD></TD><TD>15</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B2352.7+7507</TD><TD></TD><TD>23 55 11.78</TD><TD>+75 23 45.2</TD><TD>S</TD><TD></TD><TD>27</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B2353.0+7521</TD><TD>p</TD><TD>23 55 30.03</TD><TD>+75 38 29.5</TD><TD>S</TD><TD></TD><TD>57</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B2353.3+7536</TD><TD></TD><TD>23 55 46.47</TD><TD>+75 52 59.1</TD><TD>S</TD><TD></TD><TD>59</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B2354.0+7516</TD><TD></TD><TD>23 56 32.69</TD><TD>+75 32 42.0</TD><TD>S</TD><TD></TD><TD>19</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B2354.2+7541</TD><TD></TD><TD>23 56 42.20</TD><TD>+75 57 44.8</TD><TD>S</TD><TD></TD><TD>451</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B2354.5+7507</TD><TD></TD><TD>23 57 00.03</TD><TD>+75 23 43.2</TD><TD>S</TD><TD></TD><TD>24</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B2354.9+7549</TD><TD></TD><TD>23 57 24.78</TD><TD>+76 05 59.7</TD><TD>S</TD><TD></TD><TD>56</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B2355.2+7527</TD><TD></TD><TD>23 57 47.08</TD><TD>+75 44 11.1</TD><TD>S</TD><TD></TD><TD>29</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B2355.8+7517</TD><TD>p</TD><TD>23 58 19.21</TD><TD>+75 34 17.8</TD><TD>S</TD><TD></TD><TD>116</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B2356.0+7540</TD><TD></TD><TD>23 58 35.91</TD><TD>+75 57 07.1</TD><TD>S</TD><TD></TD><TD>61</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B2357.2+7548</TD><TD></TD><TD>23 59 48.84</TD><TD>+76 05 25.1</TD><TD>S</TD><TD></TD><TD>28</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B2357.5+7526</TD><TD>p</TD><TD>00 00 02.79</TD><TD>+75 42 59.3</TD><TD>S</TD><TD></TD><TD>240</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B2357.5+7523</TD><TD></TD><TD>00 00 07.55</TD><TD>+75 40 14.0</TD><TD>S</TD><TD></TD><TD>516</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B2358.1+7549</TD><TD></TD><TD>00 00 41.70</TD><TD>+76 06 24.6</TD><TD>S</TD><TD></TD><TD>13</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B2358.4+7527</TD><TD>p</TD><TD>00 01 01.83</TD><TD>+75 44 32.6</TD><TD>S</TD><TD></TD><TD>46</TD><TD>WNP75_000</TD></TR>
+<TR><TD>B2359.9+7513</TD><TD></TD><TD>00 02 30.80</TD><TD>+75 29 47.5</TD><TD>S</TD><TD></TD><TD>17</TD><TD>WNP75_000</TD></TR>
+</TABLEDATA></DATA>
+<INFO name="matches" value="102">matching records</INFO>
+  </TABLE>
+</RESOURCE>
+</VOTABLE>

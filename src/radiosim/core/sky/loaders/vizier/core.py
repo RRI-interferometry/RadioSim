@@ -588,8 +588,9 @@ def _fetch_vizier_catalog(
 
         limit_in_catalog_units = flux_limit / info.flux_unit_conversion_factor
         # The row rules go to the server with the flux cut, so ``row_limit``
-        # (``max_rows``) counts rows that pass every rule, not rows that are
-        # discarded afterwards.
+        # (``max_rows``) counts rows that pass every rule. It also counts rows
+        # the loader drops afterwards (a repeat detection, or a survey part's
+        # row whose source another part supplies), which are not replaced.
         v.column_filters = {
             info.flux_col: f">={limit_in_catalog_units}",
             **{rule.column: rule.vizier_constraint for rule in row_rules},
@@ -694,6 +695,24 @@ def _row_rule_mask(
                     f"Catalog '{catalog_key}': VizieR returned {rule.column!r} as "
                     f"{values.dtype}, not text, which the row rule "
                     f"'{rule.description}' needs. The VizieR schema may have changed."
+                )
+            # An exclusion rule keeps every value but one, so a blank, masked
+            # or undocumented value would pass unseen: it raises instead.
+            unknown = ~np.isin(values, rule.allowed_values)
+            if isinstance(column, np.ma.MaskedArray):
+                unknown |= np.broadcast_to(
+                    np.asarray(column.mask, dtype=np.bool_), unknown.shape
+                )
+            if np.any(unknown):
+                examples = sorted({repr(str(v)) for v in values[unknown]})[:5]
+                raise RuntimeError(
+                    f"Catalog '{catalog_key}': VizieR returned "
+                    f"{int(np.count_nonzero(unknown)):,} row(s) whose "
+                    f"{rule.column!r} is blank, masked or not one of the "
+                    f"catalogue's values {list(rule.allowed_values)} (e.g. "
+                    f"{', '.join(examples)}), so the row rule "
+                    f"'{rule.description}' cannot tell what they are. The "
+                    "catalogue may have changed."
                 )
             passes = values != rule.exclude_value
         else:
@@ -1015,41 +1034,52 @@ def _apply_region_and_dedup(
     return _sources_from_arrays(filtered)
 
 
-def _keep_part_coverage(
+def _superseded_row_keys(
+    sources: _VizierSources, info: VizierCatalogEntry
+) -> npt.NDArray[np.int64]:
+    """``(RA, Dec, flux)`` key of each row, in the units of
+    :attr:`VizierSurveyPart.superseded_rows`: RA in 0.01 s of time and Dec in
+    0.1 arcsec (the precision VizieR prints them with, recovered from the
+    parsed positions) and the flux as an integer in the catalog's flux unit."""
+    ra_cs = np.rint(np.rad2deg(sources.ra_rad) * (360_000.0 / 15.0))
+    dec_ds = np.rint(np.rad2deg(sources.dec_rad) * 36_000.0)
+    flux = np.rint(sources.flux_jy / info.flux_unit_conversion_factor)
+    return np.stack([ra_cs, dec_ds, flux], axis=1).astype(np.int64)
+
+
+def _drop_superseded_rows(
     *,
     catalog_key: str,
+    info: VizierCatalogEntry,
     parts: VizierSurveyParts,
     sources: _VizierSources,
 ) -> _VizierSources:
-    """Drop each row that lies outside its own survey part's declination range.
+    """Drop the rows of a survey part whose sources another part supplies.
 
-    Where separately observed parts of a survey overlap, each part is loaded
-    only over its ``min_dec_deg`` (inclusive) to ``max_dec_deg`` (exclusive)
-    range, so each piece of sky comes from one part. The rule is about the
-    sky each part supplies, not about matching rows: it does not look at
-    whether the other part lists the same source.
+    A row is dropped when its part lists it in ``superseded_rows``. The list
+    is packaged with the registry, so whether a row loads does not depend on
+    the region requested or on which other rows a query returns.
     """
     part = sources.survey_part
     if part is None or sources.n_sources == 0:
         return sources
-    dec_deg = np.rad2deg(sources.dec_rad)
-    keep = np.ones(sources.n_sources, dtype=np.bool_)
+    keys = _superseded_row_keys(sources, info)
+    drop = np.zeros(sources.n_sources, dtype=np.bool_)
     for k, spec in enumerate(parts.parts):
-        mine = part == k
-        if spec.min_dec_deg is not None:
-            keep &= ~(mine & (dec_deg < spec.min_dec_deg))
-        if spec.max_dec_deg is not None:
-            keep &= ~(mine & (dec_deg >= spec.max_dec_deg))
-    n_dropped = int(np.count_nonzero(~keep))
+        mine = np.flatnonzero(part == k)
+        if not spec.superseded_rows or not len(mine):
+            continue
+        listed = {tuple(row) for row in spec.superseded_rows}
+        drop[mine] = [tuple(int(v) for v in keys[i]) in listed for i in mine]
+    n_dropped = int(np.count_nonzero(drop))
     if n_dropped == 0:
         return sources
     logger.info(
-        f"{catalog_key.upper()}: {n_dropped:,} row(s) dropped where the survey "
-        "parts overlap, outside their own part's declination range; the other "
-        "part supplies that sky."
+        f"{catalog_key.upper()}: {n_dropped:,} row(s) not loaded whose source "
+        "another survey part lists and supplies."
     )
     kept = {
-        name: None if values is None else values[keep]
+        name: None if values is None else values[~drop]
         for name, values in sources.arrays().items()
     }
     return _sources_from_arrays(kept)
@@ -1362,8 +1392,11 @@ def _load_from_vizier_catalog(
         (and union deduplication when the region is a multi-cone union).
     max_rows : int, optional
         Maximum number of rows VizieR returns per query. The flux cut and the
-        catalog's row rules are applied by the server first, so this limits
-        rows that will be loaded.
+        catalog's row rules are applied by the server first, so it counts rows
+        that pass them. Rows the loader drops after the query are counted but
+        not replaced, so a load can hold fewer rows: repeat detections of
+        another image (``repeat_detections``, MALS) and the rows of a survey
+        part whose source another part supplies (``survey_parts``, WENSS).
     row_selection : str, optional
         Name of one of the catalog's ``row_selections`` (registry metadata);
         ``None`` uses its ``default_row_selection``. A catalog's
@@ -1438,8 +1471,11 @@ def _load_from_vizier_catalog(
     if info.survey_parts is not None and info.resolve_splits_part_overlap(
         row_selection
     ):
-        sources = _keep_part_coverage(
-            catalog_key=catalog_key, parts=info.survey_parts, sources=sources
+        sources = _drop_superseded_rows(
+            catalog_key=catalog_key,
+            info=info,
+            parts=info.survey_parts,
+            sources=sources,
         )
     n_passed = sources.n_sources
     sources = _keep_one_detection(
@@ -1452,8 +1488,8 @@ def _load_from_vizier_catalog(
         elif n_passed == 0:
             reason = (
                 f"each of the {n_in_region:,} fetched row(s) that passed the "
-                "flux limit, row rules and region lies where the survey parts "
-                "overlap, outside its own part's declination range"
+                "flux limit, row rules and region is a row of one survey part "
+                "whose source another part lists and supplies"
             )
         elif repeats is None:
             reason = "no fetched row passed the flux limit, row rules and region"

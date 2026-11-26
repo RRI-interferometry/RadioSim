@@ -242,11 +242,14 @@ none loads), where the band holds for any falling or flat spectrum.
 
 **Multicomponent sources.** ``flg1`` is the source type: ``S`` a single
 component, ``M`` a source of 2-4 components, ``C`` a component of an ``M``
-source, ``E`` an extended source of more than four (Rengelink et al. 1997,
-Sect. 2.5). Each ``M`` source has "one entry for the source as a whole, and
-one entry for each of its components" (Sect. 3.2), and its integrated flux is
-the sum of theirs, so loading both counts it twice. ``E`` sources are not
-modelled and have no component rows. The ``row_selection`` option picks one:
+source, ``E`` an extended source of more than four local maxima (Rengelink
+et al. 1997, Sect. 2.5, p. 263). Each ``M`` source has "one entry for the
+source as a whole" and one per component (Sect. 3.2, p. 265), and its
+integrated flux is the sum of its components' (p. 264), so loading both
+counts it twice. ``E`` sources are not modelled and have no component rows.
+(Read in the open copy of the paper in Leiden University's Scholarly
+Publications, ``hdl.handle.net/1887/7485``.) The ``row_selection`` option
+picks one:
 
 ``sources`` (default)
    Each source once as a whole: the ``S``, ``M`` and ``E`` rows (sent to
@@ -255,30 +258,42 @@ modelled and have no component rows. The ``row_selection`` option picks one:
    Each source once as its components: the ``S``, ``C`` and ``E`` rows (sent
    as ``flg1!=M``). Use it for source structure. Where the fit of an ``M``
    source failed (``flg2 = *``) the catalogue does not establish its
-   components' fluxes (Sect. 3.2): over the 272 such sources their ``C``
-   rows carry 171.1 of the 270.6 Jy of their ``M`` rows.
+   components' fluxes (Sect. 3.2, p. 266): the 576 ``C`` rows with ``flg2 =
+   *`` carry 171.1 Jy, the 272 ``M`` rows with ``flg2 = *`` 270.6 Jy (every
+   ``C`` row carries its ``M`` row's flag).
 ``all``
    Every row of both parts: each ``M`` source and its components, and both
    parts where they overlap, so that emission counts twice.
 
-**The overlap of the parts.** From +74.5 to +75.8 deg both parts list the
-sky: 659 polar rows have a main row within 30 arcsec. Outside ``all``, each
-piece of sky there loads from one part: the polar part from dec +75.2 deg up,
-the main part below it. The rule is about coverage, not about pairing rows.
-The polar part is the quieter one there (median local noise ``Nse`` 2.4
-mJy/beam against 5 to 10 mJy/beam, rising towards the main part's edge), but
-its rows start between +74.52 and +75.09 deg depending on RA, and the main
-rows end between +75.16 and +75.82 deg; +75.2 deg loses the least bright sky
-that the other part does not list. Over the whole table the split removes
-600 rows (133.0 Jy) that the other part lists within 120 arcsec, and 284 rows
-(8.7 Jy, three of them at or above 100 mJy) that it does not, mostly faint
-polar rows below the main part's depth; afterwards no polar row has a main
-row within 60 arcsec. The rule is applied to the rows VizieR returns, so
-``max_rows`` counts rows before it.
+**The overlap of the parts.** From about +74.5 to +75.8 deg both parts list
+the sky, with edges that wander in RA: 659 polar rows have a main row within
+30 arcsec. Outside ``all``, a source both parts list loads from the polar
+part, the quieter one there (median local noise ``Nse`` 2.4 against 6.7
+mJy/beam over each part's rows at +74.5 to +75.8 deg). A main-part source (an
+``S`` or ``E`` row, or an ``M`` row with its ``C`` rows) is not loaded when any
+of its rows has a polar row within 60 arcsec, and then none of its rows loads,
+so a multicomponent source is kept or left out whole in both ``sources`` and
+``components``. No other row of either part is dropped, so no catalogued
+source is lost. The radius comes from the table: 602 main sources have a
+polar row within 25.4 arcsec (their polar/main flux ratio has median 0.946,
+what 352 and 325 MHz predict at spectral index -0.7), and no main source has
+its nearest polar row between 25.4 and 113.9 arcsec, so any radius in that
+gap selects the same sources; 60 arcsec is about one beam.
+
+Those 602 sources (638 rows) are packaged with the registry
+(``radiosim.core.sky.registry.wenss_overlap``), not worked out from the rows
+a query returns, so a region loads exactly the rows of the whole-table
+selection that lie in it: a cone that holds a main row but not its polar
+partner leaves the main row out too. They are dropped from the rows VizieR
+returns, so ``max_rows`` counts rows before them. Afterwards no main row has
+a polar row within 60 arcsec; one has within 120 arcsec, a 58 mJy main row
+where the main part's noise is 15.4 mJy/beam, 114 arcsec from a 43 mJy polar
+source, too far apart to be one detection.
 
 Whole table at flux limit 0 (CfA mirror, 2026-11-25): ``sources`` loads
-205,717 rows (37,920.2 Jy), ``components`` 217,588 (37,797.8 Jy) and ``all``
-229,412 (42,849.5 Jy).
+205,999 rows (37,924.9 Jy), ``components`` 217,888 (37,802.0 Jy) and ``all``
+229,412 (42,849.5 Jy). In the 1 deg cone at (0, +75.2) deg ``sources`` loads
+59 rows (8.811 Jy), where every row is 81 (12.683 Jy).
 
 .. code-block:: python
 

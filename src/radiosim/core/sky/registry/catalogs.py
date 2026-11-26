@@ -23,6 +23,7 @@ from .mals_dr1_pointings import (
     MALS_DR1_SIGMA20_SPW9,
 )
 from .mals_dr2_pointings import MALS_DR2_POINTINGS, MALS_DR2_SIGMA20
+from .wenss_overlap import WENSS_MAIN_ROWS_LISTED_BY_POLAR
 
 # Conversion factor from a catalog's native flux unit to Jy.  Catalogs that
 # report flux in mJy multiply by 1e-3; ``Jy``/``Jy/beam`` use 1.0.
@@ -245,6 +246,15 @@ class VizierRowRule(BaseModel):
             "(None unless the rule is an exclusion rule)"
         ),
     )
+    allowed_values: tuple[str, ...] = Field(
+        default=(),
+        description=(
+            "Every value the catalogue documents for an exclusion rule's "
+            "column, ``exclude_value`` among them (required with "
+            "``exclude_value``, empty otherwise): a returned row with any other "
+            "value, blank or masked, raises instead of being kept"
+        ),
+    )
     description: str = Field(
         ..., min_length=1, description="What the rule keeps, with its source"
     )
@@ -266,7 +276,25 @@ class VizierRowRule(BaseModel):
                 f"VizierRowRule({self.column!r}): give one of keep_values, "
                 f"max_value and exclude_value, not both {given[0]} and {given[1]}"
             )
-        if self.max_value is not None or self.exclude_value is not None:
+        if self.exclude_value is not None:
+            allowed = self.allowed_values
+            if (
+                self.exclude_value not in allowed
+                or len(set(allowed)) != len(allowed)
+                or not all(allowed)
+            ):
+                raise ValueError(
+                    f"VizierRowRule({self.column!r}): an exclusion rule needs "
+                    "allowed_values, the column's distinct non-empty documented "
+                    f"values including {self.exclude_value!r}, got {allowed!r}"
+                )
+            return self
+        if self.allowed_values:
+            raise ValueError(
+                f"VizierRowRule({self.column!r}): allowed_values goes with "
+                "exclude_value only"
+            )
+        if self.max_value is not None:
             return self
         if not values:
             raise ValueError(
@@ -499,8 +527,15 @@ class VizierSurveyPart(BaseModel):
     A row belongs to the part whose ``prefix`` starts its value in the
     catalog's part column (:attr:`VizierSurveyParts.column`). The part's
     rows were measured at ``freq_mhz``. Where two parts cover the same sky,
-    each part loads only the declinations from ``min_dec_deg`` (inclusive) up
-    to ``max_dec_deg`` (exclusive); ``None`` leaves that side open.
+    ``superseded_rows`` names the rows of this part whose sources another part
+    lists too; they are not loaded unless the row selection keeps both
+    (:attr:`VizierRowSelection.keep_part_overlap`). Each is ``(RA, Dec,
+    flux)``: the row's right ascension in units of 0.01 s of time and
+    declination in units of 0.1 arcsec, as VizieR prints them (``hh mm
+    ss.ss``, ``+dd mm ss.s``), and its flux as an integer in the catalog's
+    flux unit. The list is packaged rather than worked out from the rows a
+    load fetches, so the rows a region loads do not depend on what lies
+    just outside it.
     """
 
     model_config = {"frozen": True}
@@ -515,29 +550,19 @@ class VizierSurveyPart(BaseModel):
         allow_inf_nan=False,
         description="Frequency (MHz) at which the part's fluxes were measured",
     )
-    min_dec_deg: float | None = Field(
-        default=None,
-        ge=-90.0,
-        le=90.0,
-        description="Smallest declination (deg) loaded from this part (inclusive)",
-    )
-    max_dec_deg: float | None = Field(
-        default=None,
-        ge=-90.0,
-        le=90.0,
-        description="Declination (deg) from which this part is not loaded",
+    superseded_rows: tuple[tuple[int, int, int], ...] = Field(
+        default=(),
+        description=(
+            "Rows of this part whose sources another part lists too, as (RA in "
+            "0.01 s of time, Dec in 0.1 arcsec, flux in catalog units)"
+        ),
     )
 
     @model_validator(mode="after")
-    def _validate_declinations(self) -> VizierSurveyPart:
-        if (
-            self.min_dec_deg is not None
-            and self.max_dec_deg is not None
-            and not self.min_dec_deg < self.max_dec_deg
-        ):
+    def _validate_superseded_rows(self) -> VizierSurveyPart:
+        if len(set(self.superseded_rows)) != len(self.superseded_rows):
             raise ValueError(
-                f"VizierSurveyPart({self.name!r}): min_dec_deg "
-                f"{self.min_dec_deg} must be below max_dec_deg {self.max_dec_deg}"
+                f"VizierSurveyPart({self.name!r}): superseded_rows repeat a row"
             )
         return self
 
@@ -548,11 +573,11 @@ class VizierSurveyParts(BaseModel):
     Each row's part is read from ``column`` (e.g. the WENSS ``Frame``, whose
     value starts ``WNH`` in the main part and ``WNP`` in the polar part), and
     the row's ``ref_freq`` is that part's frequency; a row whose value starts
-    with no part's prefix raises. Where the parts overlap, each part loads only
-    its own declination range (:class:`VizierSurveyPart`), so every piece of
-    sky is loaded from one part, unless the row selection keeps the overlap
-    (:attr:`VizierRowSelection.keep_part_overlap`). The declination ranges are
-    applied to the rows VizieR returns, not sent to it.
+    with no part's prefix raises. Where the parts overlap, a source that two
+    parts list loads from one: each part's ``superseded_rows``
+    (:class:`VizierSurveyPart`) are dropped, unless the row selection keeps
+    both (:attr:`VizierRowSelection.keep_part_overlap`). They are dropped
+    from the rows VizieR returns, not sent to it.
     """
 
     model_config = {"frozen": True}
@@ -621,9 +646,9 @@ class VizierRowSelection(BaseModel):
     keep_part_overlap: bool = Field(
         default=False,
         description=(
-            "True loads every survey part's rows where the catalog's "
-            "``survey_parts`` overlap (their declination ranges are not "
-            "applied); False loads each piece of sky from one part."
+            "True loads the rows of every survey part, including the "
+            "``superseded_rows`` whose sources another part lists too; False "
+            "loads such a source from one part only."
         ),
     )
 
@@ -791,6 +816,15 @@ class VizierCatalogEntry(_CatalogBase):
             raise ValueError(
                 f"VizierCatalogEntry({self.vizier_id}): keep_part_overlap needs "
                 "survey_parts"
+            )
+        if (
+            self.survey_parts is not None
+            and any(part.superseded_rows for part in self.survey_parts.parts)
+            and not self.coords_sexagesimal
+        ):
+            raise ValueError(
+                f"VizierCatalogEntry({self.vizier_id}): superseded_rows name rows "
+                "by their sexagesimal positions, which needs coords_sexagesimal"
             )
         return self
 
@@ -1252,6 +1286,8 @@ CASDA_TAP_URL = "https://casda.csiro.au/casda_vo_tools/tap"
 # TODO(scientific-coverage): Curate true release masks or official MOCs for the
 # irregular survey footprints that still lack exact packaged coverage assets:
 # vlssr, lotss_dr2, gleam_*, and mals_*.
+# The WENSS source types (VizieR ReadMe of VIII/62, note on flg1).
+_WENSS_SOURCE_TYPES = ("S", "M", "C", "E")
 # The MALS DR2 flag rule, shared by the selections that keep real rows only.
 _MALS_DR2_REAL = VizierRowRule(
     column="Real",
@@ -1360,7 +1396,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
     # WNP..., dec +74.5 to +89.8). Each multicomponent source is listed once
     # as a whole (flg1 = M) and once per component (flg1 = C), so a load picks
     # one of the two (``row_selection``). Each row loads at its own part's
-    # frequency, and the band both parts cover loads from one part.
+    # frequency, and a source both parts list loads from the polar part.
     "wenss": VizierCatalogEntry(
         **_vizier_registry_identity(
             "wenss",
@@ -1378,9 +1414,8 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
             "229,420 rows north of dec +28.6 deg: the main part at 325 MHz and "
             "the polar part (Frame WNP...) at 352 MHz (VizieR ReadMe), each row "
             "loaded at its own part's frequency. Each source loads once (as a "
-            "whole by default, or as its components), and the band both parts "
-            "cover loads from the polar part above dec +75.2 deg and from the "
-            "main part below it."
+            "whole by default, or as its components), and a source both parts "
+            "list loads from the polar part."
         ),
         reference_url="https://ui.adsabs.harvard.edu/abs/1997A&AS..124..259R/abstract",
         ra_col="RAJ2000",
@@ -1400,11 +1435,12 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
             column="Frame",
             parts=(
                 VizierSurveyPart(
-                    name="main", prefix="WNH", freq_mhz=325.0, max_dec_deg=75.2
+                    name="main",
+                    prefix="WNH",
+                    freq_mhz=325.0,
+                    superseded_rows=WENSS_MAIN_ROWS_LISTED_BY_POLAR,
                 ),
-                VizierSurveyPart(
-                    name="polar", prefix="WNP", freq_mhz=352.0, min_dec_deg=75.2
-                ),
+                VizierSurveyPart(name="polar", prefix="WNP", freq_mhz=352.0),
             ),
             description=(
                 "Frame names the 6 x 6 deg frame a row was taken from: WNH... "
@@ -1415,24 +1451,22 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                 "of 5 MHz whose centres average 352.0 MHz (De Breuck et al. "
                 "2002, Sect. 2.2: the WISH bands, 'used before for the WENSS "
                 "polar cap area'). The parts overlap from dec +74.5 to +75.8 "
-                "deg, where each lists the same sources (659 polar rows have a "
-                "main row within 30 arcsec). There the polar part is about 3 "
-                "times quieter (median local noise Nse 2.4 against 5 to 10 "
-                "mJy/beam, rising towards the main part's edge) and is loaded "
-                "from dec +75.2 deg up; the main part is loaded below it. "
-                "Neither part covers its whole edge of the band at every RA "
-                "(the polar rows start at +74.52 to +75.09 deg, the main rows "
-                "end at +75.16 to +75.82 deg, by RA), and +75.2 deg drops the "
-                "least bright sky that the other part does not list."
+                "deg, with edges that wander in RA, and there both list the "
+                "same sources. The polar part is the quieter one there (median "
+                "Nse 2.4 against 6.7 mJy/beam over each part's rows at +74.5 "
+                "to +75.8 deg), so where it lists a main-part source the main "
+                "part's rows of that source are not loaded: the 638 rows of "
+                "the 602 main sources with a polar row within 60 arcsec "
+                "(``wenss_overlap``). Every other row of both parts loads."
             ),
         ),
         row_selections={
-            # Rengelink et al. 1997, Sect. 3.2: 'Each multiple component
-            # source has one entry for the source as a whole, and one entry
-            # for each of its components'; Sect. 2.5: an M source's
-            # 'integrated flux density is the sum of the integrated flux
-            # densities of the components'; E sources are not modelled, so
-            # they have no components.
+            # Rengelink et al. 1997 (open copy: Leiden University Scholarly
+            # Publications, hdl 1887/7485), Sect. 2.5 (p. 263): S, M and E
+            # islands have 1, 2-4 and more than 4 local maxima; p. 264: an M
+            # source's integrated flux is the sum of its components'; Sect.
+            # 3.2 (p. 265): each M source has 'one entry for the source as a
+            # whole' and one per component; E sources are not modelled.
             "sources": VizierRowSelection(
                 description=(
                     "Each source once, as a whole: the single-component (flg1 "
@@ -1445,6 +1479,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                     VizierRowRule(
                         column="flg1",
                         exclude_value="C",
+                        allowed_values=_WENSS_SOURCE_TYPES,
                         description=(
                             "Drop the component rows (flg1 = C) of "
                             "multicomponent sources."
@@ -1459,14 +1494,15 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                     "one source, are dropped. E sources have no component rows "
                     "and load whole. For an M source the fit failed on (flg2 = "
                     "*), the catalogue does not establish its components' "
-                    "flux (Rengelink et al. 1997, Sect. 3.2), and its C rows "
-                    "sum to less than its M row (171.1 of 270.6 Jy over the "
-                    "272 such sources)."
+                    "flux (Rengelink et al. 1997, Sect. 3.2, p. 266): the 576 C "
+                    "rows with flg2 = * carry 171.1 Jy, the 272 M rows with "
+                    "flg2 = * 270.6 Jy."
                 ),
                 rules=(
                     VizierRowRule(
                         column="flg1",
                         exclude_value="M",
+                        allowed_values=_WENSS_SOURCE_TYPES,
                         description=(
                             "Drop the whole-source rows (flg1 = M) of "
                             "multicomponent sources."
@@ -1478,7 +1514,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                 description=(
                     "Every row of both parts, including both the M row and "
                     "the C rows of each multicomponent source and both parts' "
-                    "rows where they overlap, so emission there is counted "
+                    "rows of a source both list, so that emission is counted "
                     "twice."
                 ),
                 keep_part_overlap=True,

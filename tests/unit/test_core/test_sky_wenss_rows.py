@@ -16,8 +16,12 @@ expected value is computed in this file from the answer's text and the
 catalogue's definitions (positions as exact sexagesimal fractions, ``Sint`` in
 mJy, the part from the ``Frame`` prefix), never from RadioSim. The rules
 written here: ``sources`` keeps every row but ``C``, ``components`` every row
-but ``M``, ``all`` every row; outside ``all`` a main row loads below dec
-+75.2 deg and a polar row from +75.2 deg up.
+but ``M``, ``all`` every row; outside ``all`` a main-part source (an S or E
+row, or an M row with its C rows) does not load when any of its rows has a
+polar row within 60 arcsec. Which main rows those are is worked out here from
+reference answers that hold every documented column of a margin around each
+case in the band both parts cover (``ref.<case>``), and the registry's
+packaged list is checked against them.
 
 Module-level imports name only symbols that predate the fix, so this file can
 also run against the parent commit as the control.
@@ -50,6 +54,7 @@ from radiosim.core.sky.registry import VIZIER_POINT_CATALOGS, loader_registry
 from tests.fixtures.wenss_answers import (
     CASES,
     EMPTY_CASES,
+    REFERENCES,
     SELECTIONS,
     answers,
 )
@@ -60,9 +65,9 @@ PI = Fraction("3.14159265358979323846264338327950288419716939937510")
 # VizieR ReadMe of VIII/62, note on Speak, Sint.
 PART_HZ = {"WNH": 325.0e6, "WNP": 352.0e6}
 MAIN_HZ = PART_HZ["WNH"]
-# The declination from which the polar part, and below which the main part,
-# is loaded where both cover the sky.
-BOUNDARY_DEG = Fraction("75.2")
+# A main-part source (an S or E row, or an M row with its C rows) that has a
+# polar-part row within this distance is one the polar part lists too.
+MATCH_ARCSEC = 60.0
 # The rows each selection drops (``flg1``), and None for ``all``.
 DROPPED_TYPE = {"sources": "C", "components": "M", "all": None}
 DEFAULT_LIMIT_JY = 0.1
@@ -153,17 +158,91 @@ def _part(frame: str) -> str:
     return prefix
 
 
-def _in_own_part(frame: str, dec: Fraction) -> bool:
-    if _part(frame) == "WNH":
-        return dec < BOUNDARY_DEG
-    return dec >= BOUNDARY_DEG
+# A reference row: RA text, Dec text, Sint, Frame, flg1, Name, f_Name.
+RefRow = tuple[str, str, int, str, str, str, str]
+
+
+def _reference_rows(case: str) -> list[RefRow]:
+    ((_request, content),) = answers(f"ref.{case}")
+    table = _parse(content)
+    assert table is not None
+    return [
+        (
+            str(row["RAJ2000"]),
+            str(row["DEJ2000"]),
+            int(row["Sint"]),
+            str(row["Frame"]),
+            str(row["flg1"]),
+            str(row["Name"]).strip(),
+            str(row["f_Name"]).strip(),
+        )
+        for row in table
+    ]
+
+
+def _unit(ra_dec: tuple[Fraction, Fraction]) -> np.ndarray:
+    ra, dec = (np.deg2rad(float(v)) for v in ra_dec)
+    return np.array([np.cos(dec) * np.cos(ra), np.cos(dec) * np.sin(ra), np.sin(dec)])
+
+
+def _sep_arcsec(a: np.ndarray, b: np.ndarray) -> float:
+    return float(np.rad2deg(np.arccos(np.clip(a @ b, -1.0, 1.0))) * 3600.0)
+
+
+Key = tuple[str, str, int]
+
+
+def _listed_by_polar(case: str) -> tuple[set[Key], set[Key]]:
+    """From the reference answer of ``case``: the main-part rows whose source
+    the polar part lists too, and the main-part rows this answer can decide
+    about, each as (RA text, Dec text, Sint).
+
+    A C row belongs to the M row of its Frame whose name is its own without
+    the final letter, else to the nearest M row of its Frame. A source is
+    listed when any of its rows has a polar row within ``MATCH_ARCSEC``. A
+    source is decidable when all its rows lie at least 72 arcsec (beyond the
+    match radius) inside the reference cone and its first row at least 0.1
+    deg inside (so its C rows are in the answer).
+    """
+    rows = _reference_rows(case)
+    region = REFERENCES[case]
+    centre = _unit((Fraction(region.center.ra.deg), Fraction(region.center.dec.deg)))
+    radius_as = float(region.radius.to_value(u.arcsec))
+    xyz = [_unit(_exact_deg(r[0], r[1])) for r in rows]
+    inside = [radius_as - _sep_arcsec(v, centre) for v in xyz]
+    polar = [k for k, r in enumerate(rows) if r[3].startswith("WNP")]
+    group = list(range(len(rows)))
+    m_rows = [k for k, r in enumerate(rows) if r[4] == "M" and r[3].startswith("WNH")]
+    for k, r in enumerate(rows):
+        if r[4] != "C" or not r[3].startswith("WNH"):
+            continue
+        stem = r[5][:12]
+        named = [j for j in m_rows if rows[j][5] == stem and rows[j][3] == r[3]]
+        frame = named or [j for j in m_rows if rows[j][3] == r[3]]
+        assert frame, f"C row {r[5]} has no M row in the reference answer"
+        group[k] = min(frame, key=lambda j: _sep_arcsec(xyz[j], xyz[k]))
+    members: dict[int, list[int]] = {}
+    for k, r in enumerate(rows):
+        if r[3].startswith("WNH"):
+            members.setdefault(group[k], []).append(k)
+    listed: set[Key] = set()
+    decidable: set[Key] = set()
+    for head, ks in members.items():
+        if min(inside[k] for k in ks) < 72.0 or inside[head] < 360.0:
+            continue
+        keys = {rows[k][:3] for k in ks}
+        decidable |= keys
+        if any(_sep_arcsec(xyz[k], xyz[j]) <= MATCH_ARCSEC for k in ks for j in polar):
+            listed |= keys
+    return listed, decidable
 
 
 def _expected(case: str, selection: str) -> list[tuple[Fraction, Fraction, int, str]]:
     """Exact (RA deg, Dec deg, Sint mJy, part) of every row the load should
     give: rows of its answers at or above the limit, of a type the selection
-    keeps, inside the region, in their own part's share of the overlap (not
-    for ``all``), once each."""
+    keeps, inside the region, and (not for ``all``) not a main-part row whose
+    source the polar part lists too (``LISTED``), once each. A main row above
+    dec +74.2 deg must be one a reference answer decides about."""
     region, flux_limit, _max_rows = {**CASES, **EMPTY_CASES}[case]
     limit_mjy = 1000 * (DEFAULT_LIMIT_JY if flux_limit is None else flux_limit)
     dropped = DROPPED_TYPE[selection]
@@ -174,8 +253,11 @@ def _expected(case: str, selection: str) -> list[tuple[Fraction, Fraction, int, 
             continue
         if not _inside(region, float(ra), float(dec)):
             continue
-        if selection != "all" and not _in_own_part(frame, dec):
-            continue
+        if _part(frame) == "WNH" and dec > Fraction("74.2"):
+            key = (ra_text, dec_text, sint)
+            assert key in DECIDABLE, f"{case}: no reference decides {key}"
+            if selection != "all" and key in LISTED:
+                continue
         out.append((ra, dec, sint, _part(frame)))
     return sorted(out)
 
@@ -327,6 +409,9 @@ def _extract(table, name: str) -> np.ndarray:
 
 
 LOADS = [(case, selection) for case in CASES for selection in SELECTIONS]
+_DECIDED = [_listed_by_polar(case) for case in REFERENCES]
+LISTED: set[Key] = set().union(*(listed for listed, _ in _DECIDED))
+DECIDABLE: set[Key] = set().union(*(decidable for _, decidable in _DECIDED))
 
 
 # ---------------------------------------------------------------------------
@@ -420,8 +505,8 @@ def test_every_case_with_rows_loads_rows_in_every_selection_but_the_10as_ones():
     empty = sorted((case, sel) for case, sel in LOADS if not _expected(case, sel))
     assert empty == [
         ("main_m_10as", "components"),
-        ("overlap_polar_10as", "components"),
-        ("overlap_polar_10as", "sources"),
+        ("split_main_side", "components"),
+        ("split_main_side", "sources"),
     ]
 
 
@@ -475,17 +560,121 @@ def test_all_keeps_both_parts_in_the_overlap(captured, case):
     assert np.any(_separations_arcsec(polar, main) <= 30.0)
 
 
-def test_a_source_both_parts_list_loads_once_from_the_main_part(captured):
-    """B1414.1+7520 at +75.114 deg: 172 mJy in the main part, 178 mJy in the
-    polar part, 2 arcsec apart; below +75.2 deg the main part's row loads."""
+def _flux_and_hz(case: str, selection: str, captured) -> list[tuple[int, float]]:
+    loaded = _loaded(_load(case, selection, captured))
+    return sorted((round(f * 1000), hz) for *_p, f, hz in loaded)
+
+
+def test_a_source_both_parts_list_loads_once_from_the_polar_part(captured):
+    """B1414.1+7520: 172 mJy in the main part, 178 mJy in the polar part, 2
+    arcsec apart; the polar part's row loads, at 352 MHz."""
     for selection in ("sources", "components"):
-        loaded = _loaded(_load("overlap_pair_10as", selection, captured))
-        assert [(round(f * 1000), hz) for *_p, f, hz in loaded] == [(172, 325e6)]
-    loaded = _loaded(_load("overlap_pair_10as", "all", captured))
-    assert sorted((round(f * 1000), hz) for *_p, f, hz in loaded) == [
+        assert _flux_and_hz("overlap_pair_10as", selection, captured) == [(178, 352e6)]
+    assert _flux_and_hz("overlap_pair_10as", "all", captured) == [
         (172, 325e6),
         (178, 352e6),
     ]
+
+
+def test_a_source_only_the_main_part_lists_loads_from_it(captured):
+    """The 0.25 deg cone around B0000.3+7459 (642 mJy, +75.265 deg), which
+    the polar part does not list: it loads, with the two polar rows there and
+    the two other main rows (5 rows, 824 mJy, from the whole table)."""
+    loaded = _flux_and_hz("main_only_0p25deg", "sources", captured)
+    assert (642, 325e6) in loaded
+    assert len(loaded) == 5 and sum(f for f, _hz in loaded) == 824
+    assert {hz for _f, hz in loaded} == {325e6, 352e6}
+
+
+def test_a_source_only_the_polar_part_lists_loads_from_it(captured):
+    """B1159.7+7519, a polar row at +75.049 deg with no main row within 10
+    arcsec (none within 790 arcsec in the whole table), loads in every
+    selection."""
+    for selection in SELECTIONS:
+        assert _flux_and_hz("overlap_polar_10as", selection, captured) == [(82, 352e6)]
+
+
+def test_a_pair_split_by_the_region_edge_loads_only_the_polar_row(captured, caplog):
+    """B2345.3+7505, 96 mJy in the main part and 98 mJy in the polar part,
+    10.1 arcsec apart: a 4.5 arcsec cone on the main row holds only that row
+    and loads nothing, as the whole-table selection would; one on the polar
+    row loads it."""
+    for selection in ("sources", "components"):
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger="radiosim"):
+            sky = _load("split_main_side", selection, captured)
+        assert sky.n_point_sources == 0
+        (record,) = [r for r in caplog.records if r.levelno >= logging.WARNING]
+        assert "another part lists and supplies" in record.getMessage()
+        assert _flux_and_hz("split_polar_side", selection, captured) == [(98, 352e6)]
+    assert _flux_and_hz("split_main_side", "all", captured) == [(96, 325e6)]
+
+
+def test_a_main_m_source_the_polar_part_lists_as_one_row_loads_from_it(captured):
+    """B2118.4+7458, an M source of 4765 mJy with C rows of 4717 and 46 mJy in
+    the main part, is one S row of 4286 mJy in the polar part: neither its M
+    row nor any of its C rows loads."""
+    every = _flux_and_hz("main_m_polar_s", "all", captured)
+    assert every == [(46, 325e6), (4286, 352e6), (4717, 325e6), (4765, 325e6)]
+    for selection in ("sources", "components"):
+        assert _flux_and_hz("main_m_polar_s", selection, captured) == [(4286, 352e6)]
+
+
+def test_a_main_s_source_the_polar_part_lists_as_m_loads_from_it(captured):
+    """B0030.6+7521, one S row of 121 mJy in the main part, is an M source of
+    148 mJy with C rows of 125 and 22 mJy in the polar part."""
+    assert _flux_and_hz("main_s_polar_m", "sources", captured) == [(148, 352e6)]
+    assert _flux_and_hz("main_s_polar_m", "components", captured) == [
+        (22, 352e6),
+        (125, 352e6),
+    ]
+    assert (121, 325e6) in _flux_and_hz("main_s_polar_m", "all", captured)
+
+
+@pytest.mark.parametrize(
+    ("selection", "n_rows", "mjy"),
+    [("sources", 59, 8811), ("components", 60, 8810), ("all", 81, 12683)],
+)
+def test_the_overlap_cone_loads_each_source_once(captured, selection, n_rows, mjy):
+    """The 1 deg cone at (0, +75.2): every source either part lists there,
+    once (59 rows, 8811 mJy, counted on the whole table)."""
+    loaded = _flux_and_hz("overlap_1deg", selection, captured)
+    assert len(loaded) == n_rows and sum(f for f, _hz in loaded) == mjy
+
+
+def test_every_main_row_left_out_has_a_polar_row_of_its_source_nearby():
+    """No sky is lost: each main row the reference answers find listed by the
+    polar part belongs to a source with a polar row within 60 arcsec, and the
+    references find no main source with its nearest polar row between 30 and
+    100 arcsec, where the match radius sits."""
+    assert LISTED
+    for case in REFERENCES:
+        rows = _reference_rows(case)
+        xyz = [_unit(_exact_deg(r[0], r[1])) for r in rows]
+        polar = [k for k, r in enumerate(rows) if r[3].startswith("WNP")]
+        for k, r in enumerate(rows):
+            if not r[3].startswith("WNH") or not polar:
+                continue
+            nearest = min(_sep_arcsec(xyz[k], xyz[j]) for j in polar)
+            assert not 30.0 < nearest < 100.0, (case, r)
+
+
+def test_the_packaged_list_agrees_with_every_reference_answer():
+    """Each main row a reference answer decides about is in the registry's
+    packaged list exactly when the reference finds its source listed by the
+    polar part."""
+    from radiosim.core.sky.registry.wenss_overlap import (
+        WENSS_MAIN_ROWS_LISTED_BY_POLAR,
+    )
+
+    def key(row: Key) -> tuple[int, int, int]:
+        ra, dec = _exact_deg(row[0], row[1])
+        return (round(ra / 15 * 360_000), round(dec * 36_000), row[2])
+
+    packaged = set(WENSS_MAIN_ROWS_LISTED_BY_POLAR)
+    assert DECIDABLE > LISTED
+    for row in DECIDABLE:
+        assert (key(row) in packaged) == (row in LISTED), row
 
 
 def test_the_pole_and_the_polar_part_load_at_352_mhz(captured):
@@ -495,11 +684,12 @@ def test_the_pole_and_the_polar_part_load_at_352_mhz(captured):
             assert loaded and {hz for *_rest, hz in loaded} == {352e6}
 
 
-def test_max_rows_counts_rows_before_the_split(captured):
-    """``max_rows`` limits the rows VizieR returns; the first 25 rows of the
-    sources answer include one the split then drops."""
+def test_max_rows_loads_the_rows_vizier_returns(captured):
+    """``max_rows`` limits the rows VizieR returns; none of the first 25 rows
+    of the sources answer is a row the polar part supplies, so all load (the
+    +75.2 deg cut dropped B0000.3+7459 among them)."""
     assert len(_answer_rows("max_rows.sources")) == 25
-    assert len(_loaded(_load("max_rows", "sources", captured))) == 24
+    assert len(_loaded(_load("max_rows", "sources", captured))) == 25
 
 
 # ---------------------------------------------------------------------------
@@ -509,8 +699,8 @@ def test_max_rows_counts_rows_before_the_split(captured):
 
 EMPTY_LOADS = [(case, sel) for case in EMPTY_CASES for sel in SELECTIONS] + [
     ("main_m_10as", "components"),
-    ("overlap_polar_10as", "sources"),
-    ("overlap_polar_10as", "components"),
+    ("split_main_side", "sources"),
+    ("split_main_side", "components"),
 ]
 
 
@@ -528,15 +718,6 @@ def test_an_empty_selection_gives_an_empty_model_and_one_warning(
     warned = [r for r in caplog.records if r.levelno >= logging.WARNING]
     assert len(warned) == 1
     assert "wenss" in warned[0].getMessage().lower()
-
-
-def test_the_split_names_itself_as_the_reason_for_an_empty_load(captured, caplog):
-    with caplog.at_level(logging.WARNING, logger="radiosim"):
-        _load("overlap_polar_10as", "sources", captured)
-    (record,) = [r for r in caplog.records if r.levelno >= logging.WARNING]
-    assert "survey parts overlap" in record.getMessage()
-    loaded = _loaded(_load("overlap_polar_10as", "all", captured))
-    assert [(round(f * 1000), hz) for *_p, f, hz in loaded] == [(82, 352e6)]
 
 
 _OUTAGE = b"<html><body><h1>503 Service Unavailable</h1></body></html>"
@@ -595,6 +776,75 @@ def test_a_row_of_no_known_part_raises(captured, old, new):
         )
 
 
+@pytest.mark.parametrize(
+    "new", [b"<TD></TD>", b"<TD>X</TD>", b"<TD>s</TD>"], ids=["blank", "X", "lower"]
+)
+def test_a_source_type_outside_the_catalogue_s_set_raises(captured, new):
+    """An exclusion rule keeps every value but one, so a blank or unknown
+    ``flg1`` would pass unseen; the loader raises instead (here one S row's
+    type is replaced in the captured sources answer)."""
+    ((_request_, content),) = answers("main_1deg.sources")
+    old = b"<TD>S</TD>"
+    assert content.count(old) > 0
+    with pytest.raises(RuntimeError, match="blank, masked or not one of"):
+        _load(
+            "main_1deg", "sources", captured, override={0: content.replace(old, new, 1)}
+        )
+
+
+# ---------------------------------------------------------------------------
+# 3a. Controls: the same answers served without checking the request, so the
+# unfixed loader (which asks for neither Frame nor flg1) reads them too and
+# fails on what it loads, not on what it asked for.
+# ---------------------------------------------------------------------------
+
+
+def _load_unchecked(load: str, case: str, monkeypatch) -> list[tuple[int, float]]:
+    """A default load of ``case`` answered with the bytes of ``load``."""
+    contents = [content for _request, content in answers(load)]
+
+    class _Lenient(_CapturedVizier):
+        def _answer(self, method, center, **kwargs):
+            return _Response(contents.pop(0))
+
+    monkeypatch.setattr(vizier_core, "Vizier", _Lenient)
+    monkeypatch.setattr(vizier_core, "require_service", lambda *_a, **_k: None)
+    region, flux_limit, _max_rows = CASES[case]
+    sky = loader_registry.loader("wenss")(
+        region=region, flux_limit=flux_limit, precision=PRECISION
+    )
+    loaded = _loaded(sky)
+    return sorted((round(f * 1000), hz) for *_p, f, hz in loaded)
+
+
+def test_control_polar_rows_load_at_352_mhz(monkeypatch):
+    loaded = _load_unchecked("polar_1deg.sources", "polar_1deg", monkeypatch)
+    assert loaded and {hz for _f, hz in loaded} == {352e6}
+
+
+def test_control_a_source_both_parts_list_loads_once(monkeypatch):
+    """The sources answer for B1414.1+7520 holds its main and polar rows."""
+    loaded = _load_unchecked(
+        "overlap_pair_10as.sources", "overlap_pair_10as", monkeypatch
+    )
+    assert loaded == [(178, 352e6)]
+
+
+def test_control_a_pair_split_by_the_region_edge_loads_nothing(monkeypatch):
+    """The sources answer of the 4.5 arcsec cone holds only the main row."""
+    loaded = _load_unchecked("split_main_side.sources", "split_main_side", monkeypatch)
+    assert loaded == []
+
+
+def test_control_a_main_m_source_the_polar_part_lists_loads_once(monkeypatch):
+    """The sources answer of B2118.4+7458 holds its main M row and the polar
+    S row: only the polar row loads (on the unfixed loader both)."""
+    ((_request_, content),) = answers("main_m_polar_s.sources")
+    assert content.count(b"<TR>") == 2
+    loaded = _load_unchecked("main_m_polar_s.sources", "main_m_polar_s", monkeypatch)
+    assert loaded == [(4286, 352e6)]
+
+
 # ---------------------------------------------------------------------------
 # 3b. Registry and configuration
 # ---------------------------------------------------------------------------
@@ -613,12 +863,17 @@ def test_the_registry_offers_three_selections_and_sends_their_rules():
     assert not info.resolve_splits_part_overlap("all")
     parts = info.survey_parts
     assert parts is not None and parts.column == "Frame"
-    assert [
-        (p.prefix, p.freq_mhz, p.min_dec_deg, p.max_dec_deg) for p in parts.parts
-    ] == [
-        ("WNH", 325.0, None, 75.2),
-        ("WNP", 352.0, 75.2, None),
+    assert [(p.prefix, p.freq_mhz) for p in parts.parts] == [
+        ("WNH", 325.0),
+        ("WNP", 352.0),
     ]
+    main, polar = parts.parts
+    assert len(main.superseded_rows) == 638 and polar.superseded_rows == ()
+    for rule in (
+        *info.resolve_row_rules("sources"),
+        *info.resolve_row_rules("components"),
+    ):
+        assert rule.allowed_values == ("S", "M", "C", "E")
 
 
 def test_an_unknown_selection_is_rejected_before_any_download(captured):
@@ -665,15 +920,28 @@ def test_registry_models_reject_ambiguous_rules_and_parts():
         VizierSurveyParts,
     )
 
+    types = ("S", "M", "C", "E")
     with pytest.raises(ValidationError, match="not both"):
         VizierRowRule(
             column="flg1", exclude_value="C", keep_values=("S",), description="x"
         )
     with pytest.raises(ValidationError, match="not both"):
         VizierRowRule(column="flg1", exclude_value="C", max_value=1.0, description="x")
+    for allowed in ((), ("S", "M"), ("S", "C", "C"), ("", "C")):
+        with pytest.raises(ValidationError, match="needs allowed_values"):
+            VizierRowRule(
+                column="flg1",
+                exclude_value="C",
+                allowed_values=allowed,
+                description="x",
+            )
+    with pytest.raises(ValidationError, match="goes with exclude_value only"):
+        VizierRowRule(
+            column="F", keep_values=(1,), allowed_values=types, description="x"
+        )
     assert (
         VizierRowRule(
-            column="flg1", exclude_value="C", description="x"
+            column="flg1", exclude_value="C", allowed_values=types, description="x"
         ).vizier_constraint
         == "!=C"
     )
@@ -690,13 +958,18 @@ def test_registry_models_reject_ambiguous_rules_and_parts():
             parts=(main, VizierSurveyPart(name="y", prefix="WNH", freq_mhz=352.0)),
             description="x",
         )
-    with pytest.raises(ValidationError, match="must be below"):
+    with pytest.raises(ValidationError, match="superseded_rows repeat a row"):
         VizierSurveyPart(
-            name="p", prefix="WNP", freq_mhz=352.0, min_dec_deg=75.2, max_dec_deg=75.2
+            name="p",
+            prefix="WNP",
+            freq_mhz=352.0,
+            superseded_rows=((1, 2, 3), (1, 2, 3)),
         )
     info = VIZIER_POINT_CATALOGS["wenss"]
     with pytest.raises(ValidationError, match="freq_col or survey_parts"):
         type(info)(**{**info.model_dump(), "freq_col": "Freq"})
+    with pytest.raises(ValidationError, match="needs coords_sexagesimal"):
+        type(info)(**{**info.model_dump(), "coords_sexagesimal": False})
     vlass = VIZIER_POINT_CATALOGS["vlass"]
     selections = {
         name: s.model_copy(update={"keep_part_overlap": True})

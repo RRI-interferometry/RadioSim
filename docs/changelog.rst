@@ -190,30 +190,47 @@ Fixed
     frequency of the parts the loaded rows come from (352 MHz when any polar
     row loads, or when no row loads), where it holds for any falling or flat
     spectrum.
-  * Outside ``all``, the overlap is taken from the polar part from dec +75.2
-    deg up and from the main part below it (a rule about coverage, applied
-    to the rows VizieR returns; ``max_rows`` counts rows before it). The
-    polar part is about 3 times quieter there (median ``Nse`` 2.4 against 5
-    to 10 mJy/beam); neither part reaches the whole band at every RA, and
-    +75.2 deg drops the least bright sky the other part does not list.
+  * Outside ``all``, a source both parts list loads from the polar part,
+    which is the quieter one where they overlap (median ``Nse`` 2.4 against
+    6.7 mJy/beam over each part's rows at +74.5 to +75.8 deg). A main-part
+    source (an ``S`` or ``E`` row, or an ``M`` row with its ``C`` rows) is
+    not loaded when any of its rows has a polar row within 60 arcsec, and
+    then none of its rows loads, so a multicomponent source never leaves
+    components behind. The 602 such sources (638 rows) are packaged with the
+    registry (``registry/wenss_overlap.py``, as ``(RA, Dec, Sint)`` of each
+    row), so the rows a region loads do not depend on what lies outside it:
+    a cone holding a main row but not its polar partner still leaves the
+    main row out. No other row of either part is dropped. ``max_rows``
+    counts rows before this (a load can hold fewer).
+  * ``VizierRowRule`` exclusion rules take the column's documented values
+    (``allowed_values``; ``S``, ``M``, ``C``, ``E`` for ``flg1``), and a
+    returned row whose value is blank, masked or another value raises
+    instead of being kept.
 
-  Whole table at flux limit 0 (229,412 rows with ``Sint >= 0``): ``all``
-  loads 229,412 rows (42,849.458 Jy), ``sources`` 205,717 (37,920.206 Jy,
-  0.369% below the ``S`` + ``M`` + ``E`` total) and ``components`` 217,588
-  (37,797.782 Jy, 0.369% below the components total, ``S`` + ``E`` + every
-  ``C``, 37,937.662 Jy), each row for row equal to an independent reading of
-  the table. In neither selection is an ``M`` row loaded with any of its
-  ``C`` rows, and every source in the part that supplies its sky has a row
-  loaded. The split drops 884
-  whole-source rows (141.757 Jy): 600 (133.035 Jy) have a row of the other
-  part within 120 arcsec, and 284 (8.722 Jy, 3 of them at or above 100 mJy)
-  do not: mostly faint polar rows below the main part's depth. Afterwards no
-  polar row has a main row within 10, 30 or 60 arcsec, either over dec
-  +74.4 to +75.9 deg (before: 537, 659 and 672 rows) or in the 1 deg cone
-  at (0, +75.2) deg (before: 13, 21 and 22 of its 41 polar rows), and the
-  closest remaining polar-main pair is 250 arcsec apart. In the 1 deg cone
-  at (180, +50) deg, ``sources`` loads 62 rows (10.906 Jy) and ``components``
-  68 (10.921 Jy), where every row loaded 73 (12.675 Jy).
+  Why 60 arcsec: across the overlap a main source's nearest polar row is
+  within 25.4 arcsec for 602 sources (median polar/main flux ratio 0.946 over
+  the 595 matched groups; 352 and 325 MHz at spectral index -0.7 predict
+  0.946), and no main source has its nearest polar row between 25.4 and 113.9
+  arcsec, so every radius in that gap selects the same sources; 60 arcsec is
+  about one beam. Whole table at flux limit 0 (CfA mirror, 2026-11-25;
+  229,412 rows with ``Sint >= 0``): ``all`` loads 229,412 rows (42,849.458
+  Jy), ``sources`` 205,999 (37,924.946 Jy, 0.356% below the ``S`` + ``M`` +
+  ``E`` total of 38,060.630 Jy) and ``components`` 217,888 (37,801.988 Jy,
+  0.358% below the ``S`` + ``C`` + ``E`` total of 37,937.662 Jy), each row
+  for row equal to an independent reading of the table; the difference is
+  the dropped main rows (137.017 and 137.007 Jy) less the 8 rows with
+  negative ``Sint`` (-1.333 Jy) that the limit excludes. No ``M`` row loads
+  with any of its ``C`` rows. Every dropped row has a polar row of its source
+  within 25.4 arcsec, so no catalogued source is lost. Afterwards no main row
+  has a polar row within 60 arcsec; one has within 120 arcsec (B0404.0+7524,
+  58 mJy where the main part's local noise is 15.4 mJy/beam, 114 arcsec from
+  a 43 mJy polar source: too far apart to be one detection) and 17 within
+  300 arcsec (``sources``). Before (every row): 659 polar rows had a main row
+  within 30 arcsec (137.5 Jy). In the 1 deg cone at (0, +75.2) deg
+  ``sources`` loads 59 rows (8.811 Jy) and ``components`` 60 (8.810 Jy),
+  where every row was 81 (12.683 Jy); in the 1 deg cone at (180, +50) deg
+  ``sources`` loads 62 rows (10.906 Jy) and ``components`` 68 (10.921 Jy),
+  where every row was 73 (12.675 Jy).
 
 - Every ``wenss`` load that returned a row raised ``TypeError: Cannot convert
   fill_value nan to dtype int32``, on every region shape and with
