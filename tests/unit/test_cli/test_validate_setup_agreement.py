@@ -1,0 +1,319 @@
+"""``radiosim validate`` and a run agree wherever the document alone decides.
+
+Each row is one document.  It goes through ``radiosim validate`` and through
+``Simulator.from_mapping(...).run()``; for ``execution.simulator: mmode`` the
+numerical pipeline is replaced by a sentinel, so the run covers setup and the
+pre-solve rejections and stops where computation would begin.  The two must
+agree on accept or reject, and a rejection must carry the run's own message,
+so a document-only check added to setup or to the m-mode pre-solve gate
+without ``validate`` fails here.
+
+Rows whose rejection depends on loaded data (a catalogue's spectra, a beam
+file's contents) do not belong in this table: ``validate`` lists those as not
+checked rather than deciding them.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+from click.testing import CliRunner
+
+from radiosim import Simulator
+from radiosim.cli.main import cli
+from radiosim.io.config_resolution import ConfigResolutionError
+from tests.fixtures.configs import (
+    HYBRID_SKY_SOURCES,
+    valid_config_mapping,
+    write_config_yaml,
+)
+
+
+class PipelineReached(Exception):
+    """The run passed every pre-solve check and reached numerical work."""
+
+
+_SQUINT = {
+    "default": {
+        "convention": "cotton_uson_exact_v1",
+        "reference_frequency_hz": 100e6,
+        "per_feed_offset_deg_at_reference": 0.5,
+        "mechanical_feed_position_angle_deg": 90.0,
+        "positive_native_feed": "x",
+    }
+}
+
+
+def _rime(tmp_path: Path, **sections: Any) -> dict[str, Any]:
+    return valid_config_mapping(tmp_path, **sections)
+
+
+def _mmode(tmp_path: Path, **sections: Any) -> dict[str, Any]:
+    mapping = valid_config_mapping(
+        tmp_path,
+        execution={
+            "simulator": "mmode",
+            "sky_loading": {"executor": "thread", "max_workers": 1},
+            "mmode": {
+                "convention": "radiosim.mmode-forward.v1",
+                "frame_model": "radiosim.frozen-cirs-rigid-era.v1",
+                "harmonic_convention": "radiosim.shaw-polarized-harmonics.v1",
+                "lmax": 4,
+                "mmax": 4,
+                "quadrature_nside": 8,
+                "working_memory_bytes": 1 << 30,
+            },
+        },
+        **sections,
+    )
+    mapping["obs_time"] = {
+        "mode": "full_sidereal",
+        "start_time": "2025-01-01T00:00:00",
+        "sidereal_samples": 97,
+        "integration_fraction": 1.0,
+    }
+    return mapping
+
+
+def _with(mapping: dict[str, Any], **updates: Any) -> dict[str, Any]:
+    mapping.update(updates)
+    return mapping
+
+
+def _healpix_sky() -> dict[str, Any]:
+    return {
+        "flux_unit": "Jy",
+        "sources": [
+            {
+                "kind": "test_sources",
+                "representation": "healpix_map",
+                "nside": 8,
+                "num_sources": 2,
+                "distribution": "uniform",
+                "seed": 3,
+            }
+        ],
+    }
+
+
+def _fits_beams(tmp_path: Path, *, full_efield: bool) -> dict[str, Any]:
+    from tests.fixtures.beamfits import (
+        FULL_EFIELD_NORMALIZATION,
+        fits_beams_block,
+        write_efield_beamfits,
+        write_scalar_efield_beamfits,
+    )
+
+    if full_efield:
+        written = write_efield_beamfits(tmp_path / "beam")
+        return fits_beams_block(written.path, normalization=FULL_EFIELD_NORMALIZATION)
+    written = write_scalar_efield_beamfits(tmp_path / "beam")
+    return fits_beams_block(written.path, normalization="peak")
+
+
+#: (document builder, expected verdict).  ``True`` means both accept.
+_CASES: dict[str, tuple[Callable[[Path], dict[str, Any]], bool]] = {
+    "rime_minimal": (_rime, True),
+    "rime_jones_G_identity": (lambda p: _rime(p, jones={"G": {}}), False),
+    "rime_jones_G_nonidentity": (
+        lambda p: _rime(p, jones={"G": {"amplitude_error": 0.02}}),
+        True,
+    ),
+    "rime_receptor_override_unknown_antenna": (
+        lambda p: _rime(
+            p,
+            receptors={
+                "default": {"basis": "linear"},
+                "overrides": [
+                    {"antenna": {"kind": "number", "number": 7}, "basis": "circular"}
+                ],
+            },
+        ),
+        False,
+    ),
+    "rime_diameter_override_unknown_antenna": (
+        lambda p: _rime(
+            p,
+            instrument={
+                "diameter_overrides": [
+                    {"antenna": {"kind": "number", "number": 7}, "diameter_m": 10.0}
+                ]
+            },
+        ),
+        False,
+    ),
+    "rime_length_filter_selects_nothing": (
+        lambda p: _rime(
+            p,
+            baseline_selection={
+                "correlations": "cross",
+                "length_filter": {
+                    "mode": "ranges",
+                    "ranges_m": [{"min_m": 100.0, "max_m": 200.0}],
+                },
+            },
+        ),
+        False,
+    ),
+    "mmode_point_power_law": (_mmode, True),
+    "mmode_healpix_sky": (
+        lambda p: _with(
+            _mmode(p, visibility={"sky_representation": "healpix_map"}),
+            sky_model=_healpix_sky(),
+        ),
+        False,
+    ),
+    "mmode_hybrid_sky": (
+        lambda p: _with(
+            _mmode(p, visibility={"sky_representation": "hybrid"}),
+            sky_model={
+                "flux_unit": "Jy",
+                # The fixture's two payloads are disjoint by construction;
+                # without the flag the run stops at the data-dependent
+                # disjointness check before the m-mode gate.
+                "assume_disjoint": True,
+                "sources": [dict(source) for source in HYBRID_SKY_SOURCES],
+            },
+        ),
+        False,
+    ),
+    "mmode_optional_jones": (
+        lambda p: _mmode(p, jones={"G": {"amplitude_error": 0.02}}),
+        False,
+    ),
+    "mmode_jones_identity": (lambda p: _mmode(p, jones={"G": {}}), False),
+    "mmode_squint": (
+        lambda p: _with(
+            _mmode(p),
+            beams={**_mmode(p)["beams"], "squint": _SQUINT},
+        ),
+        False,
+    ),
+    "mmode_full_efield_fits_beam": (
+        lambda p: _mmode(p, beams=_fits_beams(p, full_efield=True)),
+        False,
+    ),
+    "mmode_scalar_fits_beam": (
+        lambda p: _mmode(p, beams=_fits_beams(p, full_efield=False)),
+        True,
+    ),
+}
+
+
+@pytest.fixture
+def pipeline_sentinel(monkeypatch: pytest.MonkeyPatch) -> None:
+    from radiosim.core.mmode import solver
+
+    def sentinel(request: Any) -> None:
+        raise PipelineReached
+
+    monkeypatch.setattr(solver, "_mmode_pipeline", sentinel)
+
+
+def _run_messages(error: BaseException) -> list[str]:
+    if isinstance(error, ConfigResolutionError):
+        return [issue.message for issue in error.issues]
+    return [str(error).splitlines()[0]]
+
+
+@pytest.mark.parametrize("case", sorted(_CASES))
+def test_validate_and_run_agree_on_document_only_rejections(
+    tmp_path: Path,
+    pipeline_sentinel: None,
+    case: str,
+) -> None:
+    build, expected_accept = _CASES[case]
+    mapping = build(tmp_path)
+    config_path = write_config_yaml(tmp_path, mapping, name="agreement.yaml")
+
+    validated = CliRunner().invoke(cli, ["validate", str(config_path)])
+    validate_accepts = validated.exit_code == 0
+
+    run_error: BaseException | None = None
+    try:
+        Simulator.from_mapping(mapping, base_dir=tmp_path).run(progress=False)
+    except PipelineReached:
+        pass
+    except Exception as error:  # every other exception is a rejection
+        run_error = error
+    run_accepts = run_error is None
+
+    assert validate_accepts is run_accepts, (
+        f"validate {'accepted' if validate_accepts else 'rejected'} but the run "
+        f"{'accepted' if run_accepts else f'rejected: {run_error!r}'}\n"
+        f"{validated.output}"
+    )
+    assert run_accepts is expected_accept, repr(run_error)
+    if run_error is None:
+        assert "Configuration is valid as a document" in validated.output
+        assert "Not checked" in validated.output
+    else:
+        assert validated.exit_code == 1
+        flattened = " ".join(validated.output.split())
+        for message in _run_messages(run_error):
+            assert " ".join(message.split()) in flattened, validated.output
+
+
+def test_validate_reports_every_independent_setup_rejection_at_once(
+    tmp_path: Path,
+) -> None:
+    mapping = _mmode(
+        tmp_path,
+        jones={"G": {"amplitude_error": 0.02}},
+        receptors={
+            "default": {"basis": "linear"},
+            "overrides": [
+                {"antenna": {"kind": "number", "number": 7}, "basis": "circular"}
+            ],
+        },
+        visibility={"sky_representation": "healpix_map"},
+    )
+    mapping["beams"] = {**mapping["beams"], "squint": _SQUINT}
+    mapping["sky_model"] = _healpix_sky()
+    config_path = write_config_yaml(tmp_path, mapping, name="many.yaml")
+
+    result = CliRunner().invoke(cli, ["validate", str(config_path)])
+
+    assert result.exit_code == 1
+    assert "4 issue(s)" in result.output
+    assert "receptors.overrides[0] references antenna number 7" in result.output
+    for code_message in (
+        "supports the scalar beam response only",
+        "does not yet support optional Jones terms",
+        "supports point-source components only",
+    ):
+        assert code_message in result.output
+
+
+def test_validate_and_config_mode_agree_on_workflow_rejections(
+    tmp_path: Path,
+) -> None:
+    mapping = valid_config_mapping(
+        tmp_path,
+        workflow={"plot_results": True, "plotting_backend": "matplotlib"},
+    )
+    config_path = write_config_yaml(tmp_path, mapping, name="plot.yaml")
+    runner = CliRunner()
+
+    validated = runner.invoke(cli, ["validate", str(config_path)])
+    configured = runner.invoke(cli, ["--config", str(config_path)])
+
+    assert validated.exit_code == configured.exit_code == 1
+    message = "only the bokeh result renderer is implemented"
+    assert message in validated.output
+    assert message in configured.output
+
+
+def test_validate_states_what_a_mmode_run_still_reads(tmp_path: Path) -> None:
+    config_path = write_config_yaml(tmp_path, _mmode(tmp_path), name="m.yaml")
+
+    result = CliRunner().invoke(cli, ["validate", str(config_path)])
+
+    assert result.exit_code == 0, result.output
+    assert "Checked: m-mode public scope (components, Jones, beams)" in result.output
+    assert "the m-mode spectrum check" in result.output
+    assert "truncation gate" in result.output
+    assert "A run can still fail on what was not checked." in result.output

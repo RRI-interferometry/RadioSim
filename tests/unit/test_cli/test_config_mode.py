@@ -330,10 +330,15 @@ def test_validate_accepts_fits_schema_and_config_mode_delegates_runtime(
     config_result = _invoke_config(runner, config_path)
 
     assert validate_result.exit_code == 0, validate_result.output
-    assert "Configuration is valid" in validate_result.output
+    assert "Configuration is valid as a document" in validate_result.output
+    assert "beam file contents (1 BeamFITS file(s))" in validate_result.output
     assert config_result.exit_code == 0, config_result.output
-    assert len(recording_simulator.instances) == 1
-    simulator = recording_simulator.instances[0]
+    # validate's preflight simulator never runs; config mode's one does.
+    assert [instance.ran for instance in recording_simulator.instances] == [
+        False,
+        True,
+    ]
+    simulator = recording_simulator.instances[-1]
     assert simulator.config.beams.mode == "shared_fits"
     assert simulator.ran is True
 

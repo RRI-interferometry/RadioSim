@@ -21,6 +21,7 @@ from typing import (
     TYPE_CHECKING,
     Annotated,
     Any,
+    Final,
     Literal,
     NoReturn,
     TypeVar,
@@ -3819,54 +3820,131 @@ def dump_config(config: RadioSimConfig, path: str | Path) -> None:
         raise
 
 
-def create_default_config(output_path: str | Path) -> None:
-    """Write a target-shape template containing explicit scientific placeholders."""
+#: File name of the antenna layout ``radiosim init`` writes next to its template.
+DEFAULT_TEMPLATE_LAYOUT_NAME: Final = "antenna_layout.txt"
+
+#: The five-antenna HERA-like layout the template names, in native RadioSim
+#: format.  It is written beside the template rather than read from the
+#: repository's ``antenna_layout_examples/``, which an installed package does
+#: not ship, so the template runs wherever it is created.
+_DEFAULT_TEMPLATE_LAYOUT: Final = (
+    "# HERA-like 5-antenna layout written by `radiosim init`\n"
+    "# East-North-Up offsets in metres from the array centre; 14 m dishes\n"
+    "\n"
+    "Name    Number  BeamID  E       N       U       Diameter\n"
+    "HH000   0       0       0.00    0.00    0.0     14.0\n"
+    "HH001   1       0       14.60   0.00    0.0     14.0\n"
+    "HH002   2       0       29.20   0.00    0.0     14.0\n"
+    "HH003   3       0       7.30    12.64   0.0     14.0\n"
+    "HH004   4       0       21.90   12.64   0.0     14.0\n"
+)
+
+#: Run directory the template's workflow publishes under ``output_dir``.
+_DEFAULT_TEMPLATE_RUN_SUBDIR: Final = "starter"
+
+
+@dataclass(frozen=True, slots=True)
+class DefaultConfigFiles:
+    """The files ``create_default_config`` wrote and where a run publishes."""
+
+    config_path: Path
+    layout_path: Path
+    #: The run directory a first run of the unedited template creates.
+    result_dir: Path
+
+
+def create_default_config(output_path: str | Path) -> DefaultConfigFiles:
+    """Write a runnable starter configuration and the layout it names.
+
+    The template is a complete, valid document: a five-antenna HERA-like
+    array at the HERA site, ten synthetic ``test_sources`` (no download),
+    two 60 s integrations in three 1 MHz channels at 100-102 MHz, the
+    ``rime`` solver on the NumPy backend, and ``offline: true``.  Its
+    layout is written next to it as ``antenna_layout.txt``, and its workflow
+    saves an HDF5 result, so running it unedited writes
+    ``output/starter/visibilities.h5`` beside the template (a later run
+    takes the next free ``starter-NNN`` directory).
+
+    Parameters
+    ----------
+    output_path : str or Path
+        Path of the YAML template to write.
+
+    Returns
+    -------
+    DefaultConfigFiles
+        The written template and layout, and the first run's result directory.
+    """
+    config_path = Path(output_path)
+    layout_path = config_path.parent / DEFAULT_TEMPLATE_LAYOUT_NAME
     template = {
         "instrument": {
             "source": {
                 "kind": "layout_file",
-                "path": "antenna_layout.txt",
+                "path": DEFAULT_TEMPLATE_LAYOUT_NAME,
                 "format": "radiosim",
-                "telescope_name": "Example Array",
+                "telescope_name": "HERA-like starter array",
             },
             "location": {
-                "longitude_deg": 0.0,
-                "latitude_deg": 0.0,
-                "height_m": 0.0,
+                "longitude_deg": 21.4283,
+                "latitude_deg": -30.72152,
+                "height_m": 1073.0,
             },
             "default_diameter_m": 14.0,
         },
         "baseline_selection": {"correlations": "all"},
-        "sky_model": {"sources": [{"kind": "test_sources"}]},
+        "sky_model": {
+            "sources": [
+                {
+                    "kind": "test_sources",
+                    "num_sources": 10,
+                    "distribution": "random",
+                    "seed": 42,
+                    "flux_min": 1.0,
+                    "flux_max": 5.0,
+                    "dec_deg": -30.72,
+                    "dec_range_deg": 10.0,
+                    "spectral_index": -0.7,
+                }
+            ]
+        },
         "obs_time": {
             "start_time": "2025-01-01T00:00:00",
-            "duration_seconds": 1.0,
-            "time_step_seconds": 1.0,
+            "duration_seconds": 120.0,
+            "time_step_seconds": 60.0,
         },
         "obs_frequency": {
             "mode": "explicit",
-            "channel_frequencies_hz": [100_000_000.0],
-            "channel_widths_hz": [1_000_000.0],
+            "channel_frequencies_hz": [100_000_000.0, 101_000_000.0, 102_000_000.0],
+            "channel_widths_hz": [1_000_000.0, 1_000_000.0, 1_000_000.0],
         },
         "execution": {
             "backend": "numpy",
             "precision": {"preset": "standard"},
             "simulator": "rime",
-            "offline": False,
+            "offline": True,
         },
         "workflow": {
             "output_dir": "output",
+            "run_subdir": _DEFAULT_TEMPLATE_RUN_SUBDIR,
+            "result_filename": "visibilities",
             "result_format": "hdf5",
-            "collision_policy": "error",
-            "save_results": False,
+            "collision_policy": "suffix",
+            "save_results": True,
             "plot_results": False,
             "open_plots_in_browser": False,
             "save_log": False,
             "visibility_phase_unit": "radians",
         },
     }
-    with Path(output_path).open("w", encoding="utf-8") as stream:
+    with config_path.open("w", encoding="utf-8") as stream:
         yaml.safe_dump(template, stream, default_flow_style=False, sort_keys=False)
+    _ = layout_path.write_text(_DEFAULT_TEMPLATE_LAYOUT, encoding="utf-8")
+    return DefaultConfigFiles(
+        config_path=config_path,
+        layout_path=layout_path,
+        result_dir=config_path.parent / "output" / _DEFAULT_TEMPLATE_RUN_SUBDIR,
+    )
 
 
 __all__ = [
@@ -3876,6 +3954,8 @@ __all__ = [
     "ConfigIssue",
     "CoordinatePrecisionInput",
     "CustomRegisteredSourceConfig",
+    "DEFAULT_TEMPLATE_LAYOUT_NAME",
+    "DefaultConfigFiles",
     "DiffuseSkySourceConfig",
     "ExecutionConfig",
     "ExplicitFrequencyConfig",

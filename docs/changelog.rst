@@ -159,6 +159,39 @@ Changed
 Fixed
 ^^^^^
 
+- ``radiosim validate`` no longer reports documents valid that a run then
+  rejects for a reason the document alone decides. It resolved the document
+  and stopped, so ``jones: {G: {}}`` (a block that is exactly the identity)
+  validated and then failed at setup, and a HEALPix-sky document with
+  ``execution.simulator: mmode`` validated and then failed at ``run()`` with
+  ``mmode_public_components``; so did unknown antennas in
+  ``receptors.overrides`` or ``instrument.diameter_overrides``, a baseline
+  selection that selects nothing, a nonempty ``jones:`` section, ``beams.squint``
+  or a full-efield FITS beam under m-mode, and a plot request for an
+  unimplemented renderer. ``validate`` now runs the new
+  ``Simulator.preflight()``, which calls the same setup methods ``setup()``
+  calls (instrument and baseline selection, receptors, Jones inventory, beam
+  assignments) and the m-mode solver's own public-scope rules on what the
+  document decides, plus the workflow checks ``radiosim --config`` makes before
+  any directory work. Independent rejections are reported together, each with
+  the message a run prints, and the exit code is 1. It still loads no sky,
+  opens no beam file, allocates no backend and touches no network: its success
+  line now reads "Configuration is valid as a document: it passes every check
+  that needs no data", and it lists what a run still loads and can still
+  reject. An instrument source that reads a whole dataset (``uvfits``,
+  ``measurement_set``) or may use the network (``known_telescope`` with
+  ``allow_network``) is listed as not checked rather than resolved.
+- The ``radiosim init`` template is a valid, runnable document. It named an
+  ``antenna_layout.txt`` that ``init`` did not create, so it failed validation,
+  and with ``save_results: false`` a run of it wrote no file. ``init`` now
+  writes the five-antenna HERA-like layout next to the template (the
+  repository's ``antenna_layout_examples/`` is not in the installed package),
+  places the array at the HERA site, saves an HDF5 result to
+  ``output/starter/visibilities.h5`` beside the template, sets
+  ``offline: true`` and ``collision_policy: suffix``, and prints what the
+  template simulates and where the result goes. It asks before overwriting
+  either file. ``create_default_config`` returns a ``DefaultConfigFiles``
+  record naming both files and the result directory.
 - ``realistic_foreground_sky`` now builds at its documented defaults. With no
   ``region`` it called the bright catalogue's VizieR loader with neither a
   region, ``max_rows`` nor ``allow_full_catalog=True``, and the loader refused

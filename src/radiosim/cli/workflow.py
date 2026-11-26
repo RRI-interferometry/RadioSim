@@ -39,7 +39,9 @@ from radiosim.io.workflow_artifacts import (
 )
 
 if TYPE_CHECKING:
-    from radiosim.api.simulator import Simulator
+    from collections.abc import Sequence
+
+    from radiosim.api.simulator import PreflightReport, Simulator
     from radiosim.core.runtime_config import (
         ConfigurationProvenance,
         ResolvedConfiguration,
@@ -162,15 +164,26 @@ def _format_hz(value: float) -> str:
     return format(value, ".15g")
 
 
-def render_resolved_summary(bundle: ResolvedConfiguration) -> None:
-    """Print a useful validation summary without runtime construction."""
+def render_resolved_summary(
+    bundle: ResolvedConfiguration,
+    report: PreflightReport,
+) -> None:
+    """Print what ``validate`` checked and what a run still reads.
+
+    The headline claims only what ran: the document passed every check that
+    needs no data.  The "Not checked" list names what setup still loads and
+    can still reject, so a reader can tell "well-formed and passes the
+    data-free checks" from "this run will succeed".
+    """
     source = bundle.provenance.source
     frequencies = bundle.runtime.frequency.channel_frequencies_hz
     scientific_paths = sum(
         not key.startswith(("workflow.", "configuration_source."))
         for key in bundle.provenance.path_resolutions
     )
-    click.echo("Configuration is valid")
+    click.echo(
+        "Configuration is valid as a document: it passes every check that needs no data"
+    )
     click.echo(f"  Source: {source.label}")
     click.echo(f"  Resolved config path: {source.config_path}")
     click.echo(f"  Document base: {source.document_base}")
@@ -180,6 +193,36 @@ def render_resolved_summary(bundle: ResolvedConfiguration) -> None:
     click.echo(f"  Frequency minimum (Hz): {_format_hz(min(frequencies))}")
     click.echo(f"  Frequency maximum (Hz): {_format_hz(max(frequencies))}")
     click.echo(f"  Scientific input paths: {scientific_paths}")
+    click.echo("  Checked: schema and cross-field rules")
+    for item in (*report.checked, "workflow output settings"):
+        click.echo(f"  Checked: {item}")
+    click.echo("  Not checked (needs data or the run environment):")
+    for item in report.unchecked:
+        click.echo(f"    - {item}")
+    click.echo("  A run can still fail on what was not checked.")
+
+
+def render_preflight_failures(
+    failures: Sequence[tuple[str, Exception]],
+    *,
+    command: str,
+) -> None:
+    """Render every setup-check rejection, each under the stage that raised it.
+
+    A typed configuration error contributes each of its issues; any other
+    error contributes its own message, which is the message a run prints.
+    """
+    lines: list[str] = []
+    for stage, error in failures:
+        if isinstance(error, ConfigResolutionError):
+            lines.extend(issue.render() for issue in error.issues)
+        else:
+            lines.append(f"{stage} ({type(error).__name__}): {error}")
+    click.echo(
+        f"Configuration invalid for {command} (setup check) — {len(lines)} issue(s)"
+    )
+    for index, line in enumerate(lines, 1):
+        click.echo(f"  [{index}] {line}")
 
 
 def _safe_fragment(value: str) -> str:
@@ -408,17 +451,43 @@ def _suffix_target(base: Path) -> Path:
     )
 
 
+def check_workflow_document(
+    workflow: CliWorkflowConfig,
+    *,
+    runtime: ResolvedSimulationConfig,
+) -> list[Exception]:
+    """Return every workflow rejection that needs no filesystem state.
+
+    These are the plot request, the result writer's optional dependencies,
+    and the output precision the chosen format can hold.  ``preflight_cli_workflow``
+    raises the first of them before any directory work, and ``radiosim
+    validate`` reports all of them.  The collision outcome is left out: it
+    depends on what exists under ``output_dir`` when the run starts.
+    """
+    rejections: list[Exception] = []
+    try:
+        _validate_plot_preflight(workflow)
+    except Exception as error:
+        rejections.append(error)
+    try:
+        _validate_format_preflight(workflow, runtime)
+    except Exception as error:
+        rejections.append(error)
+    return rejections
+
+
 def preflight_cli_workflow(
     workflow: CliWorkflowConfig,
     *,
     runtime: ResolvedSimulationConfig,
 ) -> WorkflowExecutionPlan:
     """Resolve collision policy and prompt outcome without filesystem mutation."""
-    _validate_plot_preflight(workflow)
+    rejections = check_workflow_document(workflow, runtime=runtime)
+    if rejections:
+        raise rejections[0]
     any_output = workflow.save_results or workflow.plot_results or workflow.save_log
     if not any_output:
         return WorkflowExecutionPlan(False, False, None, None)
-    _validate_format_preflight(workflow, runtime)
     run_subdir = workflow.run_subdir or deterministic_run_subdir(runtime)
     target = Path(os.path.abspath(os.path.normpath(workflow.output_dir / run_subdir)))
     _validate_target_ancestors(target)
@@ -705,8 +774,10 @@ def run_cli_workflow(
 __all__ = [
     "deterministic_run_subdir",
     "NonInteractivePromptError",
+    "check_workflow_document",
     "preflight_cli_workflow",
     "render_configuration_error",
+    "render_preflight_failures",
     "render_resolved_summary",
     "render_workflow_error",
     "run_cli_workflow",

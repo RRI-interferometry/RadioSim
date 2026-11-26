@@ -97,15 +97,25 @@ def test_shipped_config_uses_strict_schema_and_resolves(config_path):
 def test_default_config_generator_emits_tier1_input_shape(tmp_path):
     output = tmp_path / "generated.yaml"
 
-    create_default_config(output)
+    written = create_default_config(output)
     document = yaml.safe_load(output.read_text(encoding="utf-8"))
     config = RadioSimConfig.model_validate(document)
 
+    assert written.config_path == output
+    assert written.layout_path == tmp_path / "antenna_layout.txt"
+    assert written.layout_path.is_file()
+    assert document["instrument"]["source"]["path"] == "antenna_layout.txt"
     assert document["obs_frequency"]["mode"] == "explicit"
     assert document["execution"]["backend"] == "numpy"
-    assert document["workflow"]["save_results"] is False
-    assert config.obs_frequency.channel_frequencies_hz == (100_000_000.0,)
-    assert config.obs_frequency.channel_widths_hz == (1_000_000.0,)
+    assert document["execution"]["offline"] is True
+    assert document["workflow"]["save_results"] is True
+    assert config.obs_frequency.channel_frequencies_hz == (
+        100_000_000.0,
+        101_000_000.0,
+        102_000_000.0,
+    )
+    assert config.obs_frequency.channel_widths_hz == (1_000_000.0,) * 3
+    assert load_config(output, check_input_paths=True).workflow.save_results
 
 
 def test_shipped_input_model_serializes_and_reloads_at_input_boundary(tmp_path):

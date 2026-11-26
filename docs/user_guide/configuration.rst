@@ -344,10 +344,15 @@ scalar beams, and no optional Jones terms. The following payload checks raise
      - A non-scalar resolved beam: ``beams.squint`` or full-efield FITS
        ``normalization: uvbeam_peak_common_v1``.
 
-These checks run after setup has resolved the instrument, loaded the beams and
-the sky, and allocated the backend, but before the frame certificate or any
-harmonic work. Use ``rime`` for the unsupported inputs; passing config
-validation alone does not establish m-mode support.
+At ``run()`` these checks run after setup has resolved the instrument, loaded
+the beams and the sky, and allocated the backend, but before the frame
+certificate or any harmonic work. ``radiosim validate`` (through
+``Simulator.preflight()``) applies the same rule set to what the document
+decides on its own -- a ``healpix_map`` or ``hybrid`` representation, a
+nonempty ``jones:`` inventory, ``beams.squint`` or a ``uvbeam_peak_common_v1``
+FITS beam -- and reports those before any data is read. The spectrum rule
+needs the loaded source columns, so ``validate`` lists it as not checked and
+only a run decides it. Use ``rime`` for the unsupported inputs.
 
 ``mmode_point_morphology`` and ``mmode_m1_scalar_only`` keep their exact
 messages on ``MModeSimulator`` (``validate_point_morphology`` and

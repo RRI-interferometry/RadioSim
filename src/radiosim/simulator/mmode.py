@@ -26,7 +26,7 @@ override is declared rather than inherited.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, cast
 
 import numpy as np
 
@@ -40,12 +40,13 @@ from radiosim.simulator.base import (
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from radiosim.backends.base import ArrayBackend
-    from radiosim.core.beam import BeamSystem
+    from radiosim.core.beam import BeamSystem, ResolvedBeamState
     from radiosim.core.instrument_adapters import SolverInstrumentView
     from radiosim.core.jones_terms import ResolvedJonesTerms
     from radiosim.core.receptor import ResolvedReceptorSet
     from radiosim.core.sky.containers.model import SourceArrays
     from radiosim.core.time_grid import ObservationTimeGrid
+    from radiosim.io.config import ConfigIssue
 
 __all__ = [
     "MMODE_M1_SCALAR_ONLY_CODE",
@@ -53,6 +54,7 @@ __all__ = [
     "MMODE_POINT_MORPHOLOGY_CODE",
     "MMODE_POINT_MORPHOLOGY_MESSAGE",
     "MModeSimulator",
+    "static_public_capability_issues",
 ]
 
 #: The exact ``mmode_m1_scalar_only`` code and message.
@@ -313,3 +315,54 @@ def _has_nonzero(value: Any) -> bool:
         return False
     finite = array[np.isfinite(array)]
     return bool(np.any(finite != 0.0))
+
+
+def static_public_capability_issues(
+    *,
+    sky_representation: str,
+    jones: ResolvedJonesTerms,
+    beam_assignments: ResolvedBeamState,
+) -> tuple[ConfigIssue, ...]:
+    """Return the m-mode public-scope rejections the document alone decides.
+
+    This calls the solver's own rule set, the one ``solve_mmode`` applies at
+    ``run()``, so there is one implementation of the m-mode public scope.  It
+    hands that rule set a view of the solve request that holds only what is
+    known before any data is read: the requested sky representation, the
+    resolved Jones inventory, and the resolved beam assignments.
+
+    The view holds no sky payload and no source arrays.  The components rule
+    therefore decides on the requested representation alone, which is
+    complete: under ``point_sources`` setup refuses any sky that would still
+    carry a HEALPix payload.  The spectrum rule reads the loaded point-source
+    columns, so it cannot fire here and is applied at ``run()``.
+
+    Parameters
+    ----------
+    sky_representation : str
+        The resolved ``visibility.sky_representation``.
+    jones : ResolvedJonesTerms
+        The resolved optional Jones inventory.
+    beam_assignments : ResolvedBeamState
+        The resolved per-antenna beam assignments (no beam file opened).
+
+    Returns
+    -------
+    tuple of ConfigIssue
+        The ``mmode_public_*`` issues, empty when none applies.
+    """
+    from types import SimpleNamespace
+
+    from radiosim.core.mmode import solver
+
+    view = SimpleNamespace(
+        sky_representation=sky_representation,
+        sky_model=None,
+        source_arrays=None,
+        jones=jones,
+        beam_system=SimpleNamespace(state=SimpleNamespace(resolved=beam_assignments)),
+    )
+    issues = solver._rejects_public_capability(  # pyright: ignore[reportPrivateUsage]
+        cast("SkySolveRequest", view)
+    )
+    return tuple(cast("list[ConfigIssue]", issues))

@@ -8,9 +8,37 @@ Validate and run the shipped offline example:
    pixi run radiosim validate configs/config.yaml
    pixi run radiosim --config configs/config.yaml
 
-Validation resolves schema, semantics, source paths, backend policy,
-precision, and frequency samples without constructing a backend, loading the
-instrument or sky, creating output, or opening a browser.
+``radiosim validate`` resolves schema, semantics, source paths, backend policy,
+precision, and frequency samples, and then runs every setup check that needs
+no data: it resolves the instrument from its local layout file, the baseline
+selection, the receptors, the Jones inventory (so a ``jones:`` block that is
+exactly the identity is rejected), and the beam assignments, applies the
+m-mode public-scope rules the document decides, and checks the workflow
+output settings. It reports every rejection at once and exits 1 on any. It
+loads no sky, opens no beam file, allocates no backend, touches no network,
+creates no output, and opens no browser, so it ends by listing what it did not
+check (each sky source, beam file contents, the backend, and for m-mode the
+spectrum check and truncation gate). "Valid as a document" therefore means the
+data-free checks passed, not that the run is guaranteed to succeed.
+
+Start from a template
+---------------------
+
+.. code-block:: bash
+
+   radiosim init --output starter.yaml
+   radiosim validate starter.yaml
+   radiosim --config starter.yaml
+
+``radiosim init`` writes the template and, next to it, the five-antenna
+HERA-like ``antenna_layout.txt`` it names, so the template is valid wherever it
+is created (an installed package does not ship the repository's
+``antenna_layout_examples/``). Unedited it simulates ten synthetic
+``test_sources`` (no download), two 60 s integrations in three 1 MHz channels
+at 100-102 MHz, with the ``rime`` solver on NumPy and ``offline: true``, and
+writes ``output/starter/visibilities.h5`` beside the template; later runs take
+the next free ``starter-NNN`` directory. Relative paths in the template resolve
+against its own directory.
 
 YAML construction
 -----------------

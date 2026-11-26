@@ -342,7 +342,7 @@ def get_network_status(offline: bool = False) -> NetworkStatus:
     return NetworkStatus(internet=online, timestamp=time.monotonic())
 
 
-def get_required_services(sky_config: dict) -> dict[str, list[str]]:
+def get_required_services(sky_config: dict[str, Any]) -> dict[str, list[str]]:
     """Determine which network services are needed by enabled sky models.
 
     Parameters

@@ -1060,6 +1060,33 @@ Two things changed for documents that ran before:
   first one silently won when no HEALPix map carried the other. Write one
   value.
 
+## `radiosim validate` runs the data-free setup checks; `init` writes a runnable template (2026-11-26)
+
+- `radiosim validate` now exits 1 for documents it used to accept and a run
+  then rejected: identity `jones:` blocks, unknown antennas in
+  `receptors.overrides` or `instrument.diameter_overrides`, an empty baseline
+  selection, the m-mode public-scope rules the document decides (HEALPix or
+  hybrid representation, a nonempty `jones:` section, `beams.squint`, a
+  `uvbeam_peak_common_v1` FITS beam), and an unimplemented plot renderer. The
+  messages are the ones a run prints.
+- Its success line changed from "Configuration is valid" to "Configuration is
+  valid as a document: it passes every check that needs no data", followed by
+  `Checked:` lines and a "Not checked" list. A script that matched the old line
+  exactly must match the new one.
+- `validate` now reads the local antenna layout the document names (it used
+  to check only that the file exists). It does not read `uvfits` or
+  `measurement_set` instrument datasets or a network `known_telescope`; it
+  lists those as not checked.
+- `radiosim init` writes `antenna_layout.txt` beside the template as well, and
+  asks before overwriting it. The template now saves its result
+  (`save_results: true`, `output/starter/visibilities.h5`), runs offline, and
+  uses three channels and two integrations.
+- `create_default_config(path)` returns `DefaultConfigFiles(config_path,
+  layout_path, result_dir)` instead of `None`.
+- `Simulator.preflight()` is new: it returns a `PreflightReport` of the setup
+  steps that need no data, the failures, and what a run still reads. A later
+  `setup()` reuses what it resolved.
+
 ## VizieR flux limits (2026-11-26)
 
 Every VizieR point-catalogue loader applies `flux_limit` by one rule: a row

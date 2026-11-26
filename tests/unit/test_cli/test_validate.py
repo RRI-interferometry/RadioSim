@@ -32,27 +32,28 @@ def test_validate_uses_resolver_and_never_crosses_runtime_side_effects(
     def forbidden_boundary(*args, **kwargs):
         pytest.fail("validate reached a runtime side-effect boundary")
 
+    # Instrument, receptor, Jones and beam-assignment resolution are the
+    # data-free setup checks validate now shares with setup(); the boundaries
+    # below are the ones that load data, allocate, or touch the network.
     device_module = importlib.import_module("radiosim.utils.device")
     network_module = importlib.import_module("radiosim.utils.network")
-    instrument_resolution_module = importlib.import_module(
-        "radiosim.core.instrument_resolution"
-    )
+    backends_module = importlib.import_module("radiosim.backends")
+    beam_module = importlib.import_module("radiosim.core.beam")
     parallel_module = importlib.import_module("radiosim.core.sky.operations.parallel")
     monkeypatch.setattr(device_module, "get_device_resources", forbidden_boundary)
     monkeypatch.setattr(network_module, "get_network_status", forbidden_boundary)
-    monkeypatch.setattr(
-        instrument_resolution_module,
-        "resolve_instrument",
-        forbidden_boundary,
-    )
+    monkeypatch.setattr(network_module, "is_online", forbidden_boundary)
+    monkeypatch.setattr(backends_module, "get_backend", forbidden_boundary)
+    monkeypatch.setattr(beam_module, "load_beam_system", forbidden_boundary)
     monkeypatch.setattr(parallel_module, "load_models_parallel", forbidden_boundary)
     monkeypatch.setattr(webbrowser, "open", forbidden_boundary)
 
     result = CliRunner().invoke(cli, ["validate", str(config_path)])
 
     assert result.exit_code == 0, result.output
-    assert "Configuration is valid" in result.output
-    assert recording_simulator.instances == []
+    assert "Configuration is valid as a document" in result.output
+    assert all(not simulator.ran for simulator in recording_simulator.instances)
+    assert all(not simulator._is_setup for simulator in recording_simulator.instances)
     assert not output_dir.exists()
 
 
@@ -70,7 +71,10 @@ def test_validate_prints_useful_resolved_summary(tmp_path, recording_simulator):
     assert "Frequency minimum (Hz): 100000000" in result.output
     assert "Frequency maximum (Hz): 102000000" in result.output
     assert "Scientific input paths: 1" in result.output
-    assert recording_simulator.instances == []
+    assert "Checked: Jones terms" in result.output
+    assert "Not checked (needs data or the run environment):" in result.output
+    assert "sky_model.sources[0] (test_sources): loaded at setup" in result.output
+    assert all(not simulator.ran for simulator in recording_simulator.instances)
 
 
 def test_validate_source_error_uses_common_renderer_not_click_path_rejection(
@@ -109,4 +113,4 @@ def test_repository_sample_validates_without_runtime_construction(recording_simu
     assert result.exit_code == 0, result.output
     assert "Frequency channels: 101" in result.output
     assert "Scientific input paths: 1" in result.output
-    assert recording_simulator.instances == []
+    assert all(not simulator.ran for simulator in recording_simulator.instances)

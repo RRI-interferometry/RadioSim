@@ -29,6 +29,7 @@ import math
 import threading
 import time
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
@@ -50,7 +51,7 @@ from radiosim.utils.logging import (
 if TYPE_CHECKING:
     from bokeh.models import UIElement
 
-    from radiosim.core.beam import BeamSystem, LoadedBeamState
+    from radiosim.core.beam import BeamSystem, LoadedBeamState, ResolvedBeamState
     from radiosim.core.healpix_nside import NsideInput
     from radiosim.core.instrument import (
         ResolvedAntenna,
@@ -105,6 +106,37 @@ _PLOT_FAMILIES: dict[str, tuple[str, ...]] = {
     "heatmap": ("heatmap",),
     "frequency": ("frequency",),
 }
+
+
+@dataclass(frozen=True, slots=True)
+class PreflightFailure:
+    """One setup check that rejected the document, and the error it raised."""
+
+    #: The setup step that raised: ``instrument``, ``receptors``, ``jones``,
+    #: ``beams`` or ``mmode``.
+    stage: str
+    error: Exception
+
+
+@dataclass(frozen=True, slots=True)
+class PreflightReport:
+    """What :meth:`Simulator.preflight` checked, rejected, and left unchecked.
+
+    ``checked`` names the steps that ran and passed; ``failures`` holds every
+    step that raised; ``unchecked`` names what a run still reads (sky
+    contents, beam files, datasets, the network) and so could still reject.
+    An empty ``failures`` therefore means "passes every check that needs no
+    data", never "this run will succeed".
+    """
+
+    checked: tuple[str, ...]
+    failures: tuple[PreflightFailure, ...]
+    unchecked: tuple[str, ...]
+
+    @property
+    def ok(self) -> bool:
+        """Return whether no check rejected the document."""
+        return not self.failures
 
 
 def _runtime_loader_value(value: Any) -> Any:
@@ -199,6 +231,7 @@ class Simulator:
         self._instrument_state = None
         self._receptor_set: ResolvedReceptorSet | None = None
         self._jones_terms: ResolvedJonesTerms | None = None
+        self._beam_assignments: ResolvedBeamState | None = None
         self._beam_system: BeamSystem | None = None
         self._beam_system_lock = threading.RLock()
         self._source_arrays: SourceArrays | None = None
@@ -561,6 +594,25 @@ class Simulator:
             precision=self._precision,
         )
 
+    def _ensure_beam_assignments(self) -> None:
+        """Resolve and retain the per-antenna beam assignments.
+
+        This is the pure half of beam resolution: identity lookup, mount
+        science, and the full-efield mount rule, against the resolved
+        instrument. It opens no beam file, so ``preflight()`` runs it too.
+        """
+        if self._beam_assignments is not None:
+            return
+        if self._instrument_state is None:
+            raise RuntimeError("Instrument resolution has not completed")
+
+        from radiosim.core.beam import resolve_beam_assignments
+
+        self._beam_assignments = resolve_beam_assignments(
+            self._resolved.beams,
+            self.instrument,
+        )
+
     def _ensure_beam_system(self) -> None:
         """Resolve and atomically retain one complete canonical BeamSystem."""
         if self._beam_system is not None:
@@ -571,15 +623,11 @@ class Simulator:
             if self._instrument_state is None:
                 raise RuntimeError("Instrument resolution has not completed")
 
-            from radiosim.core.beam import (
-                load_beam_system,
-                resolve_beam_assignments,
-            )
+            from radiosim.core.beam import load_beam_system
 
-            resolved_beams = resolve_beam_assignments(
-                self._resolved.beams,
-                self.instrument,
-            )
+            self._ensure_beam_assignments()
+            resolved_beams = self._beam_assignments
+            assert resolved_beams is not None
             loaded = load_beam_system(
                 resolved_beams,
                 observation_frequencies_hz=(
@@ -783,6 +831,179 @@ class Simulator:
             raise
         finally:
             network_module.set_offline_policy(previous_offline_policy)
+
+    def preflight(self) -> PreflightReport:
+        """Run every setup and pre-solve check that needs no data.
+
+        These are the steps :meth:`setup` and :meth:`run` perform before the
+        first sky load, beam-file read, backend allocation, or network access,
+        called through the same methods, so a rejection here is the rejection
+        a run would raise. Each independent step runs even when another one
+        fails, so every rejection is reported at once:
+
+        - instrument resolution and baseline selection (reads the local
+          layout file the document names);
+        - receptor resolution;
+        - the Jones inventory, including the identity-block rejection;
+        - beam assignments (no beam file is opened);
+        - for ``execution.simulator: mmode``, the m-mode public-scope rules
+          the document decides (HEALPix-bearing or hybrid representation, a
+          nonempty Jones inventory, a non-scalar beam).
+
+        An instrument source that would read a whole dataset (``uvfits``,
+        ``measurement_set``) or may use the network (``known_telescope`` with
+        ``registry_policy: allow_network``) is not resolved here; it and the
+        steps that need it are listed as unchecked instead.
+
+        Retained state is the state ``setup()`` would build, so a later
+        ``setup()`` reuses it.
+
+        Returns
+        -------
+        PreflightReport
+            Passed steps, failures, and what was left unchecked.
+        """
+        from radiosim.io.instrument_config import KnownTelescopeSourceConfig
+
+        checked: list[str] = []
+        failures: list[PreflightFailure] = []
+        unchecked: list[str] = []
+        is_mmode = self._resolved.execution.simulator == "mmode"
+
+        source = self._resolved.instrument.source
+        if isinstance(source, KnownTelescopeSourceConfig):
+            skip_reason = (
+                f"instrument.source (known_telescope {source.name!r}): "
+                "registry_policy allow_network may use the network"
+                if source.registry_policy == "allow_network"
+                else None
+            )
+        elif source.format in {"measurement_set", "uvfits"}:
+            skip_reason = (
+                f"instrument.source ({source.format} {source.path}): "
+                "the dataset is read at setup"
+            )
+        else:
+            skip_reason = None
+
+        instrument_ready = False
+        if skip_reason is not None:
+            unchecked.append(skip_reason)
+            unchecked.append(
+                "instrument-dependent checks: baseline selection, receptors, "
+                "Jones terms, beam assignments"
+                + (", m-mode public scope" if is_mmode else "")
+            )
+        else:
+            try:
+                self._ensure_instrument_state()
+            except Exception as error:
+                failures.append(PreflightFailure("instrument", error))
+            else:
+                instrument_ready = True
+                state = self._instrument_state
+                assert state is not None
+                checked.append(
+                    f"instrument ({len(state.instrument.antennas)} antennas)"
+                )
+                checked.append(
+                    f"baseline selection ({len(state.selection.baselines)} "
+                    f"of {len(state.all_baselines)} baselines)"
+                )
+
+        if instrument_ready:
+            for stage, label, step in (
+                ("receptors", "receptors", self._ensure_receptor_set),
+                ("jones", "Jones terms", self._ensure_jones_terms),
+                ("beams", "beam assignments", self._ensure_beam_assignments),
+            ):
+                try:
+                    step()
+                except Exception as error:
+                    failures.append(PreflightFailure(stage, error))
+                else:
+                    checked.append(label)
+
+        if is_mmode and self._jones_terms is not None:
+            if self._beam_assignments is not None:
+                from radiosim.io.config_resolution import UnsupportedConfigError
+                from radiosim.simulator.mmode import static_public_capability_issues
+
+                issues = static_public_capability_issues(
+                    sky_representation=str(
+                        self._resolved.visibility["sky_representation"]
+                    ),
+                    jones=self._jones_terms,
+                    beam_assignments=self._beam_assignments,
+                )
+                if issues:
+                    failures.append(
+                        PreflightFailure("mmode", UnsupportedConfigError(issues))
+                    )
+                else:
+                    checked.append("m-mode public scope (components, Jones, beams)")
+
+        unchecked.extend(self._preflight_data_dependencies())
+        return PreflightReport(tuple(checked), tuple(failures), tuple(unchecked))
+
+    def _preflight_data_dependencies(self) -> list[str]:
+        """Name what a run still reads, and therefore what preflight cannot judge."""
+        from radiosim.core.beam.models import ResolvedFITSBeamDefinition
+        from radiosim.utils.network import (
+            SERVICE_DISPLAY_NAMES,
+            get_required_services,
+        )
+
+        is_mmode = self._resolved.execution.simulator == "mmode"
+        sky_config = self._resolved.sky_model
+        services_by_kind: dict[str, list[str]] = {}
+        for service, kinds in get_required_services(
+            {"sources": [{"kind": request.kind} for request in sky_config.sources]}
+        ).items():
+            for kind in kinds:
+                services_by_kind.setdefault(kind, []).append(
+                    SERVICE_DISPLAY_NAMES.get(service, service)
+                )
+        payload_rules = "its payload decides the sky-representation checks" + (
+            " and the m-mode spectrum check (sampled, log-polynomial, rotation measure)"
+            if is_mmode
+            else ""
+        )
+        items: list[str] = []
+        for index, request in enumerate(sky_config.sources):
+            network = services_by_kind.get(request.kind)
+            items.append(
+                f"sky_model.sources[{index}] ({request.kind}): loaded at setup; "
+                + payload_rules
+                + (f"; needs {', '.join(network)}" if network else "")
+            )
+
+        if self._beam_assignments is not None:
+            fits_files = sorted(
+                {
+                    str(definition.path)
+                    for definition in self._beam_assignments.unique_definitions
+                    if isinstance(definition, ResolvedFITSBeamDefinition)
+                }
+            )
+            if fits_files:
+                items.append(
+                    f"beam file contents ({len(fits_files)} BeamFITS file(s)): "
+                    "read and validated at setup"
+                )
+        elif self._resolved.beams.mode != "analytic":
+            items.append("beam file contents: read and validated at setup")
+
+        items.append(
+            f"backend {self._resolved.execution.backend_strategy!r}: "
+            "initialized at setup"
+        )
+        if is_mmode:
+            items.append(
+                "m-mode frame certificate and truncation gate: evaluated during "
+                "the solve"
+            )
+        return items
 
     def _setup_after_instrument_state(self) -> Simulator:
         """Create backend, observation, and sky state after canonical resolution."""

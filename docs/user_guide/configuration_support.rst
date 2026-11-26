@@ -36,7 +36,14 @@ Entry points
      - Simulator with explicit-Hz frequency input
    * - ``radiosim validate``
      - YAML document
-     - Resolved summary without runtime/output work
+     - Every rejection the document decides without data (resolution, the
+       data-free setup checks of ``Simulator.preflight()``, workflow output
+       settings), plus a list of what a run still loads; no sky, beam-file,
+       backend, network, or output work
+   * - ``Simulator.preflight()``
+     - A constructed Simulator
+     - ``PreflightReport``: the setup steps that need no data, run through
+       the same methods ``setup()`` uses, with every failure collected
 
 Scientific ownership
 --------------------

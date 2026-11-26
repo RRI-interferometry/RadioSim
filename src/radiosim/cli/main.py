@@ -303,14 +303,25 @@ def simulate(
     help="Output config file path",
 )
 def init(output: str) -> None:
-    """Create a default configuration file."""
+    """Write a runnable starter config and the antenna layout it names.
+
+    The layout file (antenna_layout.txt) is written next to the config, so
+    the template validates and runs wherever it is created.
+    """
     sys.exit(run_init_mode(output=output))
 
 
 @cli.command()
 @click.argument("config", type=click.Path())
 def validate(config: str) -> None:
-    """Validate a configuration file."""
+    """Check a configuration without loading sky or beam data or running it.
+
+    Runs the schema and cross-field rules and every setup check that needs
+    no data (instrument, baseline selection, receptors, Jones terms, beam
+    assignments, the m-mode public scope, workflow output settings), and
+    lists what a run still loads and can still reject. Exits 1 on any
+    rejection.
+    """
     sys.exit(run_validate_mode(config=config))
 
 
@@ -624,24 +635,48 @@ def run_simulate_mode(
 
 
 def run_init_mode(output: str) -> int:
-    """Create default configuration file."""
-    from radiosim.io.config import create_default_config
+    """Write a runnable starter configuration and its antenna layout."""
+    from radiosim.io.config import DEFAULT_TEMPLATE_LAYOUT_NAME, create_default_config
 
     output_path = Path(output)
-    if output_path.exists():
-        print(f"File already exists: {output_path}")
-        response = input("Overwrite? [y/N] ")
-        if response.lower() != "y":
-            print("Aborted.")
-            return 1
+    layout_path = output_path.parent / DEFAULT_TEMPLATE_LAYOUT_NAME
+    for path in (output_path, layout_path):
+        if path.exists():
+            print(f"File already exists: {path}")
+            response = input("Overwrite? [y/N] ")
+            if response.lower() != "y":
+                print("Aborted.")
+                return 1
 
-    create_default_config(output_path)
-    print(f"Created default configuration: {output_path}")
+    written = create_default_config(output_path)
+    print(f"Created configuration: {written.config_path}")
+    print(f"Created antenna layout: {written.layout_path}")
+    print(
+        "The template simulates a 5-antenna HERA-like array at the HERA site "
+        "observing 10 synthetic test sources (no download) for 2 minutes in "
+        "three 1 MHz channels at 100-102 MHz, with the rime solver on the "
+        "numpy backend, offline."
+    )
+    print(
+        "Running it writes the HDF5 result to "
+        f"{written.result_dir}/visibilities.h5 (relative paths resolve "
+        "against the configuration file's directory)."
+    )
+    print(f"Check it:  radiosim validate {written.config_path}")
+    print(f"Run it:    radiosim --config {written.config_path}")
     return 0
 
 
 def run_validate_mode(config: str) -> int:
-    """Resolve a document and summarize it without constructing runtime."""
+    """Resolve a document and run every setup check that needs no data.
+
+    Resolution collects every schema, semantic, unsupported and path issue at
+    once.  A document that resolves then goes through ``Simulator.preflight``,
+    the data-free part of ``setup()`` and of the m-mode pre-solve checks, and
+    through the workflow checks ``radiosim --config`` makes before any
+    directory work.  Nothing is downloaded, no sky or beam file is loaded, no
+    backend is allocated, and nothing is written.
+    """
     from radiosim.io.config import load_config
     from radiosim.io.config_resolution import ConfigResolutionError
 
@@ -653,9 +688,26 @@ def run_validate_mode(config: str) -> int:
         render_configuration_error(error, command="validate")
         return 1
 
-    from radiosim.cli.workflow import render_resolved_summary
+    from radiosim.api.simulator import Simulator
+    from radiosim.cli.workflow import (
+        check_workflow_document,
+        render_preflight_failures,
+        render_resolved_summary,
+    )
 
-    render_resolved_summary(bundle)
+    report = Simulator.from_resolved(bundle).preflight()
+    failures: list[tuple[str, Exception]] = [
+        (failure.stage, failure.error) for failure in report.failures
+    ]
+    failures.extend(
+        ("workflow", error)
+        for error in check_workflow_document(bundle.workflow, runtime=bundle.runtime)
+    )
+    if failures:
+        render_preflight_failures(failures, command="validate")
+        return 1
+
+    render_resolved_summary(bundle, report)
     return 0
 
 
