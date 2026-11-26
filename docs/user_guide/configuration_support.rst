@@ -298,8 +298,24 @@ and pyuvdata then phases it to the ICRS zenith of the first time sample, so a
 source at that phase centre has zero phase in the file.  Correlation labels
 and the physical sign of Stokes ``V`` are unchanged by the mapping.  The
 ``visibility_convention=`` HISTORY line states it in every exported file; see
-:doc:`../migration_guide`.  Direct
-Python and ``simulate`` calls never prompt or suffix. Config mode preflights
+:doc:`../migration_guide`.
+
+A Measurement Set stores ``complex64`` visibilities whatever precision the run
+selected, because the ``DATA`` column is single-precision ``Complex``; UVFITS
+stores the result dtype.  The MS export maps and phases the cube in
+``complex128`` and rounds the phased value to ``complex64`` once, so each
+stored real and imaginary part is within half a ``complex64`` spacing of the
+double-precision phased value: a relative error of at most ``2**-24``
+(``6.0e-8``) of that part's own magnitude.  On a four-antenna, four-time,
+four-channel point-source run (10 baselines, six of them crosses with nonzero
+``w``), the stored ``DATA`` of a ``complex128`` run differs from the
+``complex128`` phased value by at most ``3.9e-8`` of the largest ``|V|`` in the
+cube and by ``6.7e-9`` of it in RMS (unpolarized sky; ``3.3e-8`` and ``4.9e-9``
+polarized).  A ``complex128`` export records
+``stored_visibility_dtype=complex64`` and ``lossy_visibility_conversion=true``
+in HISTORY; use HDF5 to keep full precision.
+
+Direct Python and ``simulate`` calls never prompt or suffix. Config mode preflights
 ``collision_policy`` and manifest ownership before runtime, builds the complete
 run in sibling staging, and publishes atomically. Summary JSON is explicitly
 incomplete metadata; HDF5 is the complete reconstructable result.

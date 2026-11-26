@@ -1645,8 +1645,10 @@ sample. Flipping the time convention conjugates every field phasor, so the
 correlation labels are not swapped and the physical sign of Stokes V is
 preserved: the conjugate of RadioSim's coherency is pyradiosky's
 `(1/2)[[I+Q, U-iV], [U+iV, I-Q]]`. Autocorrelations have `b_up = 0`, so they
-are only conjugated. The conversion is evaluated in `complex128` and cast once
-to the stored dtype (`complex64` for MS, the result dtype for UVFITS).
+are only conjugated. The conversion is evaluated in `complex128`. For MS the
+conversion and pyuvdata's phasing both run in `complex128` and the phased cube
+is rounded once to the stored `complex64`; UVFITS casts the conversion to the
+result dtype, which it stores, before pyuvdata phases it.
 
 Earlier exports stored the internal cube unconverted. Those files were
 phase-conjugated: a source at the declared phase centre showed twice its

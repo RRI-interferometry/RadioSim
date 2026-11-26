@@ -159,6 +159,26 @@ Changed
 Fixed
 ^^^^^
 
+- The Measurement Set export rounds visibilities to ``complex64`` once instead
+  of twice. It cast the convention-mapped cube to ``complex64`` before
+  pyuvdata phased it, and the phasing then rounded the product to
+  ``complex64`` again. The mapping and the phasing now run in ``complex128`` and
+  the phased cube is rounded once, after phasing, for both ``complex128`` and
+  ``complex64`` results, so every stored ``DATA`` value is the correctly
+  rounded ``complex64`` value of the phased cube as the solver produced it.
+  Sample: a four-antenna array (10 baselines, six crosses with nonzero ``w``),
+  four times 300 s apart, four channels from 150 to 180 MHz, five test sources.
+  Metric: stored ``DATA`` against the cube phased in ``complex128`` and rounded
+  once, counting values that are not bit-identical, and the per-component error
+  in units of that component's ``complex64`` spacing. Before, for a
+  ``complex128`` run, 114 of 640 values differed with a worst error of 12.2
+  spacings and an RMS of 0.61 (unpolarized sky), and 200 of 640 with 19.3 and
+  1.01 (polarized); for a ``complex64`` (``fast``) run, 82 and 181 of 640, worst
+  7.1 and 134.8 spacings. After, all 640 are bit-identical in all four cases and
+  the worst error is 0.50 spacings. As a fraction of the largest ``|V|``, the
+  RMS error of the ``complex128`` runs fell from 7.8e-9 to 6.7e-9 (unpolarized)
+  and from 5.8e-9 to 4.9e-9 (polarized). UVFITS output, the solver result and
+  ``scientific_sha256``, and every other Measurement Set column are unchanged.
 - ``radiosim validate`` now runs the setup checks that need no data, so it no
   longer reports these documents valid that a run then rejects. It resolved
   the document and stopped, so ``jones: {G: {}}`` (a block that is exactly the identity)

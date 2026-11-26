@@ -1124,6 +1124,41 @@ def _projection_history(
     return history, projection_line
 
 
+def _stored_visibility_dtype(
+    result: SimulationResult,
+    *,
+    format_name: Literal["ms", "uvfits"],
+) -> np.dtype[Any]:
+    """Return the complex dtype the file stores.
+
+    The Measurement Set ``DATA`` column pyuvdata writes is single-precision
+    ``Complex``, so an MS stores ``complex64`` whatever the result precision.
+    UVFITS stores the result dtype.
+    """
+    if format_name == "ms":
+        return np.dtype("complex64")
+    return result.visibilities.dtype
+
+
+def _phasing_visibility_dtype(
+    result: SimulationResult,
+    *,
+    format_name: Literal["ms", "uvfits"],
+) -> np.dtype[Any]:
+    """Return the dtype the convention mapping and the phasing run in.
+
+    For a Measurement Set both run in ``complex128`` and the cube is rounded to
+    ``complex64`` once, after phasing, so the stored value is the correctly
+    rounded single-precision value of the phased cube as the solver produced
+    it.  Casting before phasing would round twice (once before and once after
+    pyuvdata's in-place phase multiply).  UVFITS keeps its established
+    behaviour and works in the result dtype.
+    """
+    if format_name == "ms":
+        return np.dtype("complex128")
+    return result.visibilities.dtype
+
+
 @runs_under_pinned_earth_orientation
 def project_simulation_result(
     result: SimulationResult,
@@ -1138,6 +1173,10 @@ def project_simulation_result(
     Astropy ICRS zenith of the first time sample.  The stored file data
     therefore follow pyuvdata's phased convention, not RadioSim's internal one.
 
+    For ``format="ms"`` the mapping and the phasing run in ``complex128`` and
+    the phased cube is rounded to the file's ``complex64`` exactly once, after
+    phasing; ``format="uvfits"`` works in and stores the result dtype.
+
     pyuvdata's LSTs, the first-time zenith and the phasing all depend on
     UT1-UTC and polar motion, so the projection runs under the same pinned
     offline IERS table as the solvers
@@ -1149,7 +1188,8 @@ def project_simulation_result(
     # leaves every autocorrelation's factor exactly 1, so it cannot reintroduce
     # an imaginary part into a normalized parallel-hand auto.
     data, normalized_autos = normalize_autocorrelations(typed)
-    stored_dtype = np.dtype("complex64") if format == "ms" else typed.visibilities.dtype
+    stored_dtype = _stored_visibility_dtype(typed, format_name=format)
+    phasing_dtype = _phasing_visibility_dtype(typed, format_name=format)
     data = to_pyuvdata_unprojected_convention(
         data,
         baseline_vectors_enu_m=np.asarray(
@@ -1157,7 +1197,7 @@ def project_simulation_result(
             dtype=np.float64,
         ),
         frequencies_hz=np.asarray(typed.frequencies_hz, dtype=np.float64),
-        dtype=stored_dtype,
+        dtype=phasing_dtype,
     )
     flags = np.array(typed.flags, dtype=np.bool_, order="C", copy=True, subok=False)
     weights = np.array(
@@ -1290,6 +1330,20 @@ def project_simulation_result(
         ),
     ).transform_to(coordinates.ICRS())
     uvdata.phase_to_time(first_time)
+    if np.asarray(uvdata.data_array).dtype != phasing_dtype:
+        raise FormatRepresentationError("pyuvdata phasing changed the visibility dtype")
+    if stored_dtype != phasing_dtype:
+        # The one rounding to the file's storage precision, taken after every
+        # transformation (convention mapping and phasing) has run in
+        # ``phasing_dtype``.  NumPy rounds the real and imaginary parts to
+        # nearest, ties to even.
+        uvdata.data_array = np.array(
+            uvdata.data_array,
+            dtype=stored_dtype,
+            order="C",
+            copy=True,
+            subok=False,
+        )
     if len(uvdata.phase_center_catalog) != 1:
         raise FormatRepresentationError(
             "standard projection did not produce exactly one phase catalog"
