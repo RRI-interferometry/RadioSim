@@ -1042,6 +1042,44 @@ monopole checks. Set ``mixed_model_policy="warn"`` or ``"allow"`` only
 when you need the broader override that also relaxes UNKNOWN monopole
 escalation.
 
+Realistic Foreground Recipe
+^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+``realistic_foreground_sky`` (``kind: realistic_foreground``) composes a
+source-subtracted diffuse template with one bright point catalogue above a
+flux floor, tagged so ``prepare_sky_model`` can check they are disjoint. Its
+defaults build the whole sky: the ``haslam`` template, every ``gleam`` (GLEAM
+EGC) row at or above 3.3 Jy at 200 MHz, at NSIDE 128.
+
+.. code-block:: python
+
+   import numpy as np
+   from radiosim.core.precision import PrecisionConfig
+   from radiosim.core.sky import realistic_foreground_sky
+
+   sky = realistic_foreground_sky(
+       frequencies=np.array([150e6]), precision=PrecisionConfig.standard()
+   )
+
+.. code-block:: yaml
+
+   sky_model:
+     sources:
+       - kind: realistic_foreground
+
+The VizieR loaders refuse a load with no ``region``, no ``max_rows`` and no
+``allow_full_catalog: true``, so that a whole catalogue is never downloaded by
+accident. Without a ``region`` the recipe passes ``allow_full_catalog=True``
+itself, because its flux floor bounds the download (1,745 GLEAM EGC rows at
+3.3 Jy; a lower ``bright_catalog_flux_min_jy`` fetches more) and logs it at
+``INFO``. An ``allow_full_catalog``, ``max_rows`` or ``region`` in
+``bright_catalog_kwargs`` replaces that choice:
+``bright_catalog_kwargs: {allow_full_catalog: false}`` restores the refusal,
+and ``{max_rows: N}`` loads the first ``N`` rows VizieR serves (table order,
+not the brightest). A ``region`` restricts the diffuse and catalogue layers
+alike. RACS, which is fetched through CASDA TAP with its own ``max_rows``
+default, has no such guard and is called as before.
+
 Test Sources
 ^^^^^^^^^^^^
 

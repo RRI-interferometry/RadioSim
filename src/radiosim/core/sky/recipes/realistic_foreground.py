@@ -64,6 +64,13 @@ def _load_bright_catalog(
     loaders use ``flux_min``.  This helper inspects the loader's signature
     and injects only the kwargs it accepts; user-supplied
     ``extra_kwargs`` always take precedence.
+
+    Without a ``region`` the recipe asks for the whole sky, so a loader with
+    a full-catalogue guard (the VizieR loaders' ``allow_full_catalog``) is
+    passed ``allow_full_catalog=True``: the flux floor bounds that download.
+    It is not passed when ``extra_kwargs`` names ``allow_full_catalog``,
+    ``max_rows`` or ``region``, which then decide exactly as they would on a
+    direct call to the loader.
     """
     resolved = loader_registry.resolve_callable(name)
     accepts: set[str]
@@ -106,7 +113,25 @@ def _load_bright_catalog(
             "with a supported flux-floor parameter."
         )
 
+    whole_sky_opt_in = (
+        region is None
+        and "allow_full_catalog" in accepts
+        and not extra_kwargs.keys() & {"allow_full_catalog", "max_rows", "region"}
+    )
+    if whole_sky_opt_in:
+        kwargs["allow_full_catalog"] = True
+
     kwargs.update(extra_kwargs)
+    if whole_sky_opt_in:
+        floor = kwargs.get("flux_limit", kwargs.get("flux_min"))
+        logger.info(
+            "realistic_foreground_sky: loading every '%s' row at or above "
+            "%s Jy over the whole sky (allow_full_catalog=True). Pass region=..., "
+            "or max_rows or allow_full_catalog=False in bright_catalog_kwargs, "
+            "to bound the download.",
+            name,
+            f"{floor:g}" if isinstance(floor, (int, float)) else repr(floor),
+        )
     return resolved(**kwargs)
 
 
@@ -360,12 +385,21 @@ def realistic_foreground_sky(
         cross-match deduplication this recipe does not do). The catalog is
         loaded at ``flux_limit = bright_catalog_flux_min_jy``.
     bright_catalog_kwargs
-        Extra keyword arguments forwarded to the bright-catalog loader.
+        Extra keyword arguments forwarded to the bright-catalog loader; they
+        override what the recipe passes. Without ``region`` the recipe passes
+        ``allow_full_catalog=True`` to a loader that has that guard (the
+        VizieR catalogs), so the whole sky is loaded down to the flux floor
+        (1,745 GLEAM EGC rows at the default 3.3 Jy). An explicit
+        ``allow_full_catalog``, ``max_rows`` or ``region`` here replaces that
+        opt-in: ``{"allow_full_catalog": False}`` restores the loader's
+        refusal, and ``{"max_rows": n}`` loads the first ``n`` rows the
+        server returns (table order, not the brightest).
     bright_catalog_flux_min_jy
         Flux floor (Jy) for the bright catalog at its native reference
         frequency. Must be at least the diffuse subtraction threshold scaled
         to that frequency; the default (3.3 Jy) satisfies this for the default
-        ``haslam`` + ``gleam`` pair.
+        ``haslam`` + ``gleam`` pair. It also bounds the whole-sky download, so
+        a lower floor fetches more rows.
     confusion_flux_range_jy
         Flux band (Jy) over which :func:`load_poisson_confusion` fills the
         sub-threshold population at the catalog's reference frequency.
@@ -389,7 +423,8 @@ def realistic_foreground_sky(
     nside
         Output HEALPix nside.
     region
-        Optional sky region restricting every loader.
+        Optional sky region restricting every loader. ``None`` (the default)
+        builds the whole sky.
     include_cmb
         If True, the diffuse loader is asked to include the CMB directly.
         Only the pygdsm models accept it; for ``"pysm3"`` add a ``"c1"``

@@ -159,6 +159,35 @@ Changed
 Fixed
 ^^^^^
 
+- ``realistic_foreground_sky`` now builds at its documented defaults. With no
+  ``region`` it called the bright catalogue's VizieR loader with neither a
+  region, ``max_rows`` nor ``allow_full_catalog=True``, and the loader refused
+  ("requires region=..., max_rows=..., or allow_full_catalog=True"). So the
+  default call failed through all three routes: the function,
+  ``loader_registry.resolve_callable("realistic_foreground")`` and a YAML
+  source ``{kind: realistic_foreground}``. It failed the same way for every
+  registered VizieR point catalogue as ``bright_catalogs`` (``gleam`` and its
+  aliases, ``nvss``, ``tgss``, ``wenss``, ``sumss``, ``vlssr``, ``3c``,
+  ``vlass``, ``mals``, ``lotss``). Without a region the recipe now passes
+  ``allow_full_catalog=True`` to a loader that has the guard (its flux floor
+  bounds the download) and logs it at ``INFO``. An ``allow_full_catalog``,
+  ``max_rows`` or ``region`` in ``bright_catalog_kwargs`` overrides this, so
+  ``{allow_full_catalog: false}`` restores the refusal. RACS has no such guard
+  and gets no new keyword. Loads that already worked (explicit
+  ``allow_full_catalog=True``, a ``region``, ``max_rows``) give bit-identical
+  maps, point arrays, dtypes and provenance. Live check against the CfA mirror
+  on 2026-11-26, at the literal defaults with ``nside=16``, 150 and 180 MHz,
+  and ``PrecisionConfig.precise()`` (float64 maps): the bright layer (total map
+  minus the ``haslam`` map loaded alone) held 1,745 GLEAM EGC sources
+  (``Fpwide >= 3.3`` Jy, 22 without ``alpha`` given -0.8) in 1,099 pixels. It
+  was compared with an oracle built from a raw ASU-TSV fetch of
+  ``VIII/100/gleamegc`` (``S = Fpwide (nu / 200 MHz)^alpha``, nearest-pixel
+  RING binning, ``T = S c^2 / (2 k nu^2 Omega_pix)``). The worst per-pixel
+  relative difference was 4.5e-14 (median 2.9e-15), every pixel within half of
+  the ``total - diffuse`` rounding budget of one ulp of the total plus four
+  ulps of the oracle. The worst pixel holds a 0.924 K source on 618.7 K of
+  diffuse emission. Empty pixels were exactly 0, and the summed flux agreed
+  to 1 ulp (14457.2261 Jy at 150 MHz).
 - The direct solvers' Q/U transport angle (``tangent_basis_angle``) is now
   right for a source exactly at a coordinate pole. It differentiated the
   Astropy transform between ``directional_offset_by(0, +step)`` and

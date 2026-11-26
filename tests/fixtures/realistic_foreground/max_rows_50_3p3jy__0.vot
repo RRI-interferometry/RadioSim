@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<VOTABLE version="1.4" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns="http://www.ivoa.net/xml/VOTable/v1.3"
+  xsi:schemaLocation="http://www.ivoa.net/xml/VOTable/v1.3 http://www.ivoa.net/xml/VOTable/v1.3">
+ <DESCRIPTION>
+   VizieR Astronomical Server vizier.cfa.harvard.edu
+    Date: 2026-11-26T05:39:21 [V7.6.1]
+   Explanations and Statistics of UCDs:			See LINK below
+   In case of problem, please report to:	cds-question@unistra.fr
+ </DESCRIPTION>
+<!-- VOTable description at http://www.ivoa.net/Documents/latest/VOT.html -->
+<INFO name="service_protocol" value="ASU">  IVOID of the protocol through which the data was retrieved</INFO>
+<INFO name="request_date" value="2026-11-26T05:39:21">  Query execution date</INFO>
+<INFO name="request" value="https://vizier.cfa.harvard.edu/viz-bin/votable?-oc.form=d&amp;-source=VIII/100/gleamegc&amp;-out.max=50&amp;-out=RAJ2000,DEJ2000,Fpwide,alpha&amp;Fpwide=&amp;gt;=3.299998426&amp;">  Full request URL (POST)</INFO>
+<INFO name="contact" value="cds-question@unistra.fr">  Email or URL to contact publisher</INFO>
+<INFO name="server_software" value="VizieR/7.6.1">  Software version</INFO>
+<INFO name="publisher" value="CDS">  Data centre that produced the VOTable</INFO>
+<INFO name="header_format" value="mini"/>
+<INFO name="header_format" value="mini"/>
+
+<RESOURCE ID="yCat_8100" name="VIII/100" type="results">
+  <DESCRIPTION>GaLactic and Extragalactic All-sky MWA survey (Hurley-Walker+, 2016)</DESCRIPTION>  <INFO name="ivoid" value="ivo://cds.vizier/viii/100">    IVOID of underlying data collection  </INFO>
+  <INFO name="data_ivoid" value="ivo://cds.vizier/viii/100">    IVOID of underlying data collection  </INFO>
+  <INFO name="creator" value="Hurley-Walker N.">    First author or institution  </INFO>
+  <INFO name="cites" value="bibcode:2017MNRAS.464.1146H">    Article or Data origin sources  </INFO>
+  <INFO name="journal" value="MNRA">    Journal name  </INFO>
+  <INFO name="original_date" value="2017">    Year of the article publication  </INFO>
+  <INFO name="reference_url" value="https://cdsarc.cds.unistra.fr/viz-bin/cat/VIII/100">    Dataset landing page  </INFO>
+  <INFO name="publication_date" value="2018-05-11">    Date of first publication in the data centre  </INFO>
+  <INFO name="rights_uri" value="https://cds.unistra.fr/vizier-org/licences_vizier.html">    Licence URI  </INFO>
+
+  <COOSYS ID="J2000" system="eq_FK5" equinox="J2000"/>
+  <TABLE ID="VIII_100_gleamegc" name="VIII/100/gleamegc">
+    <DESCRIPTION>GLEAM EGC catalog, version 2</DESCRIPTION>
+<!-- GLEAM EGC catalog, version 2 (\originalcolumnnames) -->
+
+    <!-- Definitions of GROUPs and FIELDs -->
+    <FIELD name="RAJ2000" ucd="POS_EQ_RA_OTHER" ref="J2000" datatype="double" width="10" precision="6" unit="deg">
+      <DESCRIPTION>Right Ascension J2000 (RAJ2000)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="DEJ2000" ucd="POS_EQ_DEC_OTHER" ref="J2000" datatype="double" width="10" precision="6" unit="deg">
+      <DESCRIPTION>Declination J2000 (DEJ2000)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="Fpwide" ucd="PHOT_FLUX_UNDEF" datatype="double" width="10" precision="6" unit="Jy/beam">
+      <DESCRIPTION>Peak flux in wide (170-231MHz) image (peak_flux_wide)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="alpha" ucd="SPECT_SP-INDEX" datatype="double" width="9" precision="6">
+      <DESCRIPTION>? Fitted spectral index (alpha)</DESCRIPTION>
+      <VALUES null="NaN" />
+    </FIELD>
+<DATA><TABLEDATA>
+<TR><TD>326.852051</TD><TD>-81.537109</TD><TD>13.126425</TD><TD>-0.711668</TD></TR>
+<TR><TD>344.632050</TD><TD>-70.242966</TD><TD>3.472770</TD><TD>-0.523187</TD></TR>
+<TR><TD>329.278900</TD><TD>-69.688171</TD><TD>74.209084</TD><TD>-0.499070</TD></TR>
+<TR><TD>329.450470</TD><TD>-69.696350</TD><TD>15.338013</TD><TD>-0.693415</TD></TR>
+<TR><TD>353.799377</TD><TD>-66.617363</TD><TD>9.020475</TD><TD>-0.668079</TD></TR>
+<TR><TD>315.859589</TD><TD>-63.946621</TD><TD>6.733712</TD><TD>-0.964700</TD></TR>
+<TR><TD>347.187500</TD><TD>-64.390862</TD><TD>3.486693</TD><TD>-0.985073</TD></TR>
+<TR><TD>316.240845</TD><TD>-61.443874</TD><TD>3.938411</TD><TD>-0.953379</TD></TR>
+<TR><TD>349.347626</TD><TD>-61.585629</TD><TD>3.651188</TD><TD>-0.830581</TD></TR>
+<TR><TD>359.697662</TD><TD>-60.889553</TD><TD>32.055645</TD><TD>-0.614626</TD></TR>
+<TR><TD>359.792572</TD><TD>-60.931488</TD><TD>29.281368</TD><TD>-0.677243</TD></TR>
+<TR><TD>322.998779</TD><TD>-57.485470</TD><TD>3.626772</TD><TD>-0.857699</TD></TR>
+<TR><TD>355.326813</TD><TD>-58.268333</TD><TD>10.951478</TD><TD>-0.656029</TD></TR>
+<TR><TD>351.293182</TD><TD>-56.939404</TD><TD>5.379068</TD><TD>-0.554090</TD></TR>
+<TR><TD>321.567596</TD><TD>-55.353600</TD><TD>6.683639</TD><TD>-0.810943</TD></TR>
+<TR><TD>347.787994</TD><TD>-56.410957</TD><TD>4.505050</TD><TD>-0.496051</TD></TR>
+<TR><TD>331.270630</TD><TD>-55.293766</TD><TD>8.648018</TD><TD>-0.671302</TD></TR>
+<TR><TD>320.369019</TD><TD>-53.622559</TD><TD>3.353773</TD><TD>-0.689745</TD></TR>
+<TR><TD>350.528137</TD><TD>-54.756054</TD><TD>8.057339</TD><TD>-0.739917</TD></TR>
+<TR><TD>353.685333</TD><TD>-52.852379</TD><TD>3.772140</TD><TD>-0.835874</TD></TR>
+<TR><TD>336.761261</TD><TD>-52.555393</TD><TD>13.477721</TD><TD>-0.851272</TD></TR>
+<TR><TD>343.957947</TD><TD>-52.758907</TD><TD>7.462338</TD><TD>-0.432956</TD></TR>
+<TR><TD>328.529968</TD><TD>-51.836227</TD><TD>14.152704</TD><TD>-0.728967</TD></TR>
+<TR><TD>344.197418</TD><TD>-51.976326</TD><TD>9.452904</TD><TD>-0.628488</TD></TR>
+<TR><TD>330.523560</TD><TD>-51.097507</TD><TD>4.001370</TD><TD>-0.784208</TD></TR>
+<TR><TD>335.275818</TD><TD>-50.305077</TD><TD>4.565454</TD><TD>-0.802654</TD></TR>
+<TR><TD>328.411713</TD><TD>-46.637238</TD><TD>5.962141</TD><TD>-0.971860</TD></TR>
+<TR><TD>344.174438</TD><TD>-46.290745</TD><TD>3.906605</TD><TD>-0.685276</TD></TR>
+<TR><TD>332.591614</TD><TD>-45.711704</TD><TD>5.941380</TD><TD>-0.717382</TD></TR>
+<TR><TD>358.870209</TD><TD>-45.223087</TD><TD>3.685762</TD><TD>-0.690578</TD></TR>
+<TR><TD>334.231445</TD><TD>-45.362362</TD><TD>5.081253</TD><TD>0.121204</TD></TR>
+<TR><TD>325.058960</TD><TD>-44.210594</TD><TD>3.361271</TD><TD>-1.108952</TD></TR>
+<TR><TD>325.889191</TD><TD>-43.212704</TD><TD>12.679529</TD><TD>-0.799665</TD></TR>
+<TR><TD>324.830414</TD><TD>-42.212391</TD><TD>3.538440</TD><TD>-0.672186</TD></TR>
+<TR><TD>345.949005</TD><TD>-42.248383</TD><TD>3.835331</TD><TD>-0.878985</TD></TR>
+<TR><TD>353.608856</TD><TD>-41.422459</TD><TD>22.853489</TD><TD>-0.703261</TD></TR>
+<TR><TD>346.971069</TD><TD>-41.545307</TD><TD>5.664491</TD><TD>-0.689969</TD></TR>
+<TR><TD>348.232910</TD><TD>-41.448666</TD><TD>3.708816</TD><TD>0.114801</TD></TR>
+<TR><TD>337.327637</TD><TD>-40.858551</TD><TD>9.070618</TD><TD>-0.496327</TD></TR>
+<TR><TD>343.264374</TD><TD>-40.962276</TD><TD>21.052155</TD><TD>-0.776778</TD></TR>
+<TR><TD>351.264740</TD><TD>-40.858082</TD><TD>3.847102</TD><TD>-0.204816</TD></TR>
+<TR><TD>333.283783</TD><TD>-40.199566</TD><TD>4.103344</TD><TD>-0.797588</TD></TR>
+<TR><TD>334.381042</TD><TD>-40.267551</TD><TD>3.848517</TD><TD>-0.904782</TD></TR>
+<TR><TD>351.642395</TD><TD>-40.454403</TD><TD>11.819747</TD><TD>-0.617886</TD></TR>
+<TR><TD>336.470154</TD><TD>-40.338161</TD><TD>3.322847</TD><TD>-0.740306</TD></TR>
+<TR><TD>343.750885</TD><TD>-39.216675</TD><TD>5.120911</TD><TD>-0.776136</TD></TR>
+<TR><TD>333.661316</TD><TD>-38.596165</TD><TD>3.535744</TD><TD>0.181395</TD></TR>
+<TR><TD>337.445099</TD><TD>-38.399624</TD><TD>11.180482</TD><TD>-0.072936</TD></TR>
+<TR><TD>330.311707</TD><TD>-37.778248</TD><TD>5.617967</TD><TD>-0.861430</TD></TR>
+<TR><TD>318.514526</TD><TD>-35.043404</TD><TD>5.817425</TD><TD>-0.739768</TD></TR>
+</TABLEDATA></DATA>
+<INFO name="matches" value="50">matching records</INFO>
+
+<INFO name="Warning" value="truncated result (maxtup=50)"/><INFO name="QUERY_STATUS" value="OVERFLOW"> value="truncated result (maxtup=50)"</INFO>
+
+  </TABLE>
+</RESOURCE>
+</VOTABLE>

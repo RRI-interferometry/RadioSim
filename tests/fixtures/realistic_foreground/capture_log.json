@@ -1,0 +1,97 @@
+{
+ "cone_3p3jy__0": {
+  "bytes": 5149,
+  "request": {
+   "catalog": [
+    "VIII/100/gleamegc"
+   ],
+   "center": [
+    "180.0",
+    "-30.0",
+    "icrs"
+   ],
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "Fpwide",
+    "alpha"
+   ],
+   "filters": {
+    "Fpwide": ">=3.299998426"
+   },
+   "method": "query_region",
+   "radius": [
+    "10.0",
+    "deg"
+   ],
+   "row_limit": -1
+  },
+  "request_date": "2026-11-26T05:39:20",
+  "rows": 18,
+  "sha256": "40db26ff6d585dca1ab38fe1111984dfe26117b8190491f1ef8dcdb117ecd1ab",
+  "status": 200
+ },
+ "max_rows_50_3p3jy__0": {
+  "bytes": 7911,
+  "request": {
+   "catalog": "VIII/100/gleamegc",
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "Fpwide",
+    "alpha"
+   ],
+   "filters": {
+    "Fpwide": ">=3.299998426"
+   },
+   "method": "get_catalogs",
+   "row_limit": 50
+  },
+  "request_date": "2026-11-26T05:39:21",
+  "rows": 50,
+  "sha256": "246b6cadb02e5330ed6f7292228c7a738f16e58b2b113671c03cee7d1938f72c",
+  "status": 200
+ },
+ "superset_3p0jy__0": {
+  "bytes": 176183,
+  "request": {
+   "catalog": "VIII/100/gleamegc",
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "Fpwide",
+    "alpha"
+   ],
+   "filters": {
+    "Fpwide": ">=2.999998569"
+   },
+   "method": "get_catalogs",
+   "row_limit": -1
+  },
+  "request_date": "2026-11-26T05:39:18",
+  "rows": 2080,
+  "sha256": "78c02df68112ec29a5adfec2b9414de864ca5c420346f2fbcf5d774b55fb91a8",
+  "status": 200
+ },
+ "whole_sky_3p3jy__0": {
+  "bytes": 148418,
+  "request": {
+   "catalog": "VIII/100/gleamegc",
+   "columns": [
+    "RAJ2000",
+    "DEJ2000",
+    "Fpwide",
+    "alpha"
+   ],
+   "filters": {
+    "Fpwide": ">=3.299998426"
+   },
+   "method": "get_catalogs",
+   "row_limit": -1
+  },
+  "request_date": "2026-11-26T05:39:19",
+  "rows": 1745,
+  "sha256": "3cb6e00751727810aae2cf7848866abc82d96eb3145e805b2bde4c74f76d29da",
+  "status": 200
+ }
+}
