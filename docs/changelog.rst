@@ -159,26 +159,34 @@ Changed
 Fixed
 ^^^^^
 
-- ``radiosim validate`` no longer reports documents valid that a run then
-  rejects for a reason the document alone decides. It resolved the document
-  and stopped, so ``jones: {G: {}}`` (a block that is exactly the identity)
+- ``radiosim validate`` now runs the setup checks that need no data, so it no
+  longer reports these documents valid that a run then rejects. It resolved
+  the document and stopped, so ``jones: {G: {}}`` (a block that is exactly the identity)
   validated and then failed at setup, and a HEALPix-sky document with
   ``execution.simulator: mmode`` validated and then failed at ``run()`` with
   ``mmode_public_components``; so did unknown antennas in
   ``receptors.overrides`` or ``instrument.diameter_overrides``, a baseline
-  selection that selects nothing, a nonempty ``jones:`` section, ``beams.squint``
-  or a full-efield FITS beam under m-mode, and a plot request for an
-  unimplemented renderer. ``validate`` now runs the new
-  ``Simulator.preflight()``, which calls the same setup methods ``setup()``
-  calls (instrument and baseline selection, receptors, Jones inventory, beam
-  assignments) and the m-mode solver's own public-scope rules on what the
-  document decides, plus the workflow checks ``radiosim --config`` makes before
-  any directory work. Independent rejections are reported together, each with
-  the message a run prints, and the exit code is 1. It still loads no sky,
-  opens no beam file, allocates no backend and touches no network: its success
-  line now reads "Configuration is valid as a document: it passes every check
-  that needs no data", and it lists what a run still loads and can still
-  reject. An instrument source that reads a whole dataset (``uvfits``,
+  selection that selects nothing, a ``beams.squint`` feed label outside the
+  antenna's receptor basis or an offset with no real displacement at some
+  channel, a nonempty ``jones:`` section, ``beams.squint`` or a full-efield
+  FITS beam under m-mode, and a plot request for an unimplemented renderer.
+  ``validate`` now runs the new ``Simulator.preflight()``, which calls the same
+  functions ``setup()`` calls (instrument and baseline selection, receptors,
+  Jones inventory, beam assignments, and the beam plans ``load_beam_system``
+  checks before its first handler, now shared as
+  ``radiosim.core.beam.runtime.check_beam_plans``) and the m-mode solver's own
+  public-scope rules on what the document decides, plus the workflow checks
+  ``radiosim --config`` makes before any directory work. Each check runs
+  whenever its inputs resolved, so independent rejections are reported
+  together, each with the message a run prints, and the exit code is 1; a
+  check that needs a failed step is listed as not checked. It still loads no
+  sky, reads no beam data (path resolution only opens each input file to
+  confirm it is readable), builds no beam evaluator, allocates no backend and
+  touches no network: its success line now reads "Configuration is valid as a
+  document: it passed the data-free checks listed below", and it lists what a
+  run still builds or loads and can still reject, including the beam
+  evaluators (so a beam precision this platform cannot represent is still
+  found only at setup). An instrument source that reads a whole dataset (``uvfits``,
   ``measurement_set``) or may use the network (``known_telescope`` with
   ``allow_network``) is listed as not checked rather than resolved.
 - The ``radiosim init`` template is a valid, runnable document. It named an

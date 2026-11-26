@@ -719,7 +719,9 @@ Rejections follow the same discipline as ``aperture_physics``:
   leaves ``[-1, 1]`` at any observation channel — RadioSim rejects rather
   than clips — and ``SquintReceptorBasisError`` when
   ``positive_native_feed`` does not belong to its antenna's resolved
-  receptor basis.
+  receptor basis. Neither needs a beam file, so ``radiosim validate`` reports
+  both too, through ``Simulator.preflight()`` and the same
+  ``check_beam_plans`` rules beam-system load applies.
 
 An absent ``beams.squint`` block changes nothing at all — the same resolved
 configuration, fingerprints, result bytes and logs as before.

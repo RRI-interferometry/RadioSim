@@ -1922,6 +1922,68 @@ def _efield_site_latitude(
     return site_latitude_rad
 
 
+def _preload_plans(
+    resolved_state: ResolvedBeamState,
+    *,
+    observation_frequencies_hz: tuple[float, ...],
+    receptors: ResolvedReceptorSet | None,
+) -> tuple[
+    tuple[float, ...],
+    dict[AntennaId, _SquintPlan],
+    dict[AntennaId, _EfieldReceptorExpectation],
+]:
+    """Run the beam-system rules that precede every handler load.
+
+    The observation frequencies, the squint plans (the Cotton/Uson arcsine
+    domain at every channel and the receptor-basis membership of the authored
+    feed label) and the full-efield receptor expectations need only the
+    resolved assignments, the receptor set and the frequencies: no beam file
+    is read and no handler is built.  ``load_beam_system`` and
+    :func:`check_beam_plans` both call this, so the rules have one
+    implementation.
+    """
+    frequencies = _validated_observation_frequencies(observation_frequencies_hz)
+    squint_by_antenna = _squint_plans(
+        resolved_state,
+        observation_frequencies_hz=frequencies,
+        receptors=receptors,
+    )
+    efield_expectations = _efield_receptor_expectations(
+        resolved_state,
+        receptors=receptors,
+    )
+    return frequencies, squint_by_antenna, efield_expectations
+
+
+def check_beam_plans(
+    resolved_state: ResolvedBeamState,
+    *,
+    observation_frequencies_hz: tuple[float, ...],
+    receptors: ResolvedReceptorSet,
+) -> None:
+    """Raise what ``load_beam_system`` would raise before its first handler load.
+
+    This is the part of beam loading the document decides: squint
+    feasibility at every observation frequency, the squint feed label against
+    each antenna's receptor basis, and the full-efield receptor lookup.  It
+    reads no beam file and builds no analytic or FITS handler, so what those
+    reject (a file's contents, a beam precision this platform cannot
+    represent) is decided only by ``load_beam_system``.
+
+    Raises
+    ------
+    SquintFrequencyDomainError, SquintReceptorBasisError
+        Exactly as ``load_beam_system`` raises them, with the same messages.
+    """
+    if type(resolved_state) is not ResolvedBeamState:
+        raise TypeError("resolved_state must be an exact ResolvedBeamState")
+    _ = _preload_plans(
+        resolved_state,
+        observation_frequencies_hz=observation_frequencies_hz,
+        receptors=receptors,
+    )
+
+
 def _load_beam_system(
     resolved_state: ResolvedBeamState,
     *,
@@ -1939,14 +2001,9 @@ def _load_beam_system(
         raise TypeError("precision must be an exact PrecisionConfig")
     if not callable(getattr(loader, "read", None)):
         raise TypeError("loader must provide a callable read(path) method")
-    frequencies = _validated_observation_frequencies(observation_frequencies_hz)
-    squint_by_antenna = _squint_plans(
+    frequencies, squint_by_antenna, efield_expectations = _preload_plans(
         resolved_state,
-        observation_frequencies_hz=frequencies,
-        receptors=receptors,
-    )
-    efield_expectations = _efield_receptor_expectations(
-        resolved_state,
+        observation_frequencies_hz=observation_frequencies_hz,
         receptors=receptors,
     )
     efield_latitude_rad = _efield_site_latitude(
@@ -2178,6 +2235,7 @@ def load_beam_system(
 
 __all__ = [
     "BeamSystem",
+    "check_beam_plans",
     "load_beam_system",
     "ruze_power_efficiency",
     "ruze_voltage_factor",

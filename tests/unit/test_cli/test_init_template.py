@@ -48,6 +48,13 @@ def test_unedited_init_template_validates_runs_and_writes_a_result(
     result = load_result_hdf5(result_path)
     assert result.visibilities.shape == (2, 15, 3, 4)
 
+    # A second run of the unedited template must not be refused because the
+    # first run's directory exists: it publishes the next free suffix.
+    again = runner.invoke(cli, ["--config", str(config_path)])
+    assert again.exit_code == 0, again.output
+    assert (project / "output" / "starter-001" / "visibilities.h5").is_file()
+    assert result_path.is_file()
+
 
 def test_init_refuses_to_overwrite_the_layout_without_confirmation(
     tmp_path: Path,

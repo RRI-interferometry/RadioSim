@@ -1067,10 +1067,11 @@ Two things changed for documents that ran before:
   `receptors.overrides` or `instrument.diameter_overrides`, an empty baseline
   selection, the m-mode public-scope rules the document decides (HEALPix or
   hybrid representation, a nonempty `jones:` section, `beams.squint`, a
-  `uvbeam_peak_common_v1` FITS beam), and an unimplemented plot renderer. The
-  messages are the ones a run prints.
+  `uvbeam_peak_common_v1` FITS beam), `beams.squint` feeds outside the receptor
+  basis or offsets with no real displacement at some channel, and an
+  unimplemented plot renderer. The messages are the ones a run prints.
 - Its success line changed from "Configuration is valid" to "Configuration is
-  valid as a document: it passes every check that needs no data", followed by
+  valid as a document: it passed the data-free checks listed below", followed by
   `Checked:` lines and a "Not checked" list. A script that matched the old line
   exactly must match the new one.
 - `validate` now reads the local antenna layout the document names (it used
@@ -1084,8 +1085,10 @@ Two things changed for documents that ran before:
 - `create_default_config(path)` returns `DefaultConfigFiles(config_path,
   layout_path, result_dir)` instead of `None`.
 - `Simulator.preflight()` is new: it returns a `PreflightReport` of the setup
-  steps that need no data, the failures, and what a run still reads. A later
-  `setup()` reuses what it resolved.
+  steps that need no data, the failures, the checks a failure withheld, and
+  what a run still builds or reads. A later `setup()` reuses what it
+  resolved. `radiosim.core.beam.runtime.check_beam_plans` runs the beam rules
+  `load_beam_system` applies before its first handler.
 
 ## VizieR flux limits (2026-11-26)
 

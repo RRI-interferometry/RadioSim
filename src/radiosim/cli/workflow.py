@@ -170,10 +170,10 @@ def render_resolved_summary(
 ) -> None:
     """Print what ``validate`` checked and what a run still reads.
 
-    The headline claims only what ran: the document passed every check that
-    needs no data.  The "Not checked" list names what setup still loads and
-    can still reject, so a reader can tell "well-formed and passes the
-    data-free checks" from "this run will succeed".
+    The headline claims only what ran: the document passed the data-free
+    checks listed under "Checked".  The "Not checked" list names what setup
+    still builds or loads and can still reject, so a reader can tell
+    "well-formed and passes these checks" from "this run will succeed".
     """
     source = bundle.provenance.source
     frequencies = bundle.runtime.frequency.channel_frequencies_hz
@@ -182,7 +182,8 @@ def render_resolved_summary(
         for key in bundle.provenance.path_resolutions
     )
     click.echo(
-        "Configuration is valid as a document: it passes every check that needs no data"
+        "Configuration is valid as a document: it passed the data-free checks "
+        "listed below"
     )
     click.echo(f"  Source: {source.label}")
     click.echo(f"  Resolved config path: {source.config_path}")
@@ -197,7 +198,7 @@ def render_resolved_summary(
     for item in (*report.checked, "workflow output settings"):
         click.echo(f"  Checked: {item}")
     click.echo("  Not checked (needs data or the run environment):")
-    for item in report.unchecked:
+    for item in (*report.unchecked, *report.withheld):
         click.echo(f"    - {item}")
     click.echo("  A run can still fail on what was not checked.")
 
@@ -206,11 +207,14 @@ def render_preflight_failures(
     failures: Sequence[tuple[str, Exception]],
     *,
     command: str,
+    withheld: Sequence[str] = (),
 ) -> None:
     """Render every setup-check rejection, each under the stage that raised it.
 
     A typed configuration error contributes each of its issues; any other
     error contributes its own message, which is the message a run prints.
+    ``withheld`` names the data-free checks a failure kept from running, so
+    a fix can surface further rejections only where the output says so.
     """
     lines: list[str] = []
     for stage, error in failures:
@@ -223,6 +227,10 @@ def render_preflight_failures(
     )
     for index, line in enumerate(lines, 1):
         click.echo(f"  [{index}] {line}")
+    if withheld:
+        click.echo("  Not checked because a step they need failed:")
+        for item in withheld:
+            click.echo(f"    - {item}")
 
 
 def _safe_fragment(value: str) -> str:

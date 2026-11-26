@@ -123,14 +123,18 @@ class PreflightReport:
     """What :meth:`Simulator.preflight` checked, rejected, and left unchecked.
 
     ``checked`` names the steps that ran and passed; ``failures`` holds every
-    step that raised; ``unchecked`` names what a run still reads (sky
-    contents, beam files, datasets, the network) and so could still reject.
-    An empty ``failures`` therefore means "passes every check that needs no
-    data", never "this run will succeed".
+    step that raised; ``withheld`` names data-free checks that could not run
+    because a step they need failed; ``unchecked`` names what a run still
+    builds or reads (sky contents, beam evaluators and files, datasets, the
+    backend, the network) and so could still reject.  An empty ``failures``
+    means the checks in ``checked`` passed, never "this run will succeed".
     """
 
     checked: tuple[str, ...]
     failures: tuple[PreflightFailure, ...]
+    #: Data-free checks that did not run because a step they need failed or
+    #: was skipped; each entry names the step it waited on.
+    withheld: tuple[str, ...]
     unchecked: tuple[str, ...]
 
     @property
@@ -833,27 +837,32 @@ class Simulator:
             network_module.set_offline_policy(previous_offline_policy)
 
     def preflight(self) -> PreflightReport:
-        """Run every setup and pre-solve check that needs no data.
+        """Run the setup and pre-solve checks that need no data.
 
         These are the steps :meth:`setup` and :meth:`run` perform before the
-        first sky load, beam-file read, backend allocation, or network access,
-        called through the same methods, so a rejection here is the rejection
-        a run would raise. Each independent step runs even when another one
-        fails, so every rejection is reported at once:
+        first sky load, beam-evaluator build, beam-file read, backend
+        allocation, or network access, called through the same functions, so
+        a rejection here is the rejection a run would raise. Each step runs
+        whenever its inputs resolved, even when an unrelated step failed, so
+        independent rejections are reported together:
 
         - instrument resolution and baseline selection (reads the local
           layout file the document names);
         - receptor resolution;
         - the Jones inventory, including the identity-block rejection;
-        - beam assignments (no beam file is opened);
+        - beam assignments, then the beam plans ``load_beam_system`` checks
+          before its first handler (squint feasibility at every channel, the
+          squint feed label against the receptor basis, full-efield receptors);
         - for ``execution.simulator: mmode``, the m-mode public-scope rules
           the document decides (HEALPix-bearing or hybrid representation, a
           nonempty Jones inventory, a non-scalar beam).
 
-        An instrument source that would read a whole dataset (``uvfits``,
+        A check whose input did not resolve is listed in ``withheld``.  An
+        instrument source that would read a whole dataset (``uvfits``,
         ``measurement_set``) or may use the network (``known_telescope`` with
-        ``registry_policy: allow_network``) is not resolved here; it and the
-        steps that need it are listed as unchecked instead.
+        ``registry_policy: allow_network``) is not resolved here.  Building
+        the beam evaluators (analytic set-up, beam precision support on this
+        platform, FITS reads) is left to setup and listed in ``unchecked``.
 
         Retained state is the state ``setup()`` would build, so a later
         ``setup()`` reuses it.
@@ -861,12 +870,14 @@ class Simulator:
         Returns
         -------
         PreflightReport
-            Passed steps, failures, and what was left unchecked.
+            Passed steps, failures, withheld checks, and what was left
+            unchecked.
         """
         from radiosim.io.instrument_config import KnownTelescopeSourceConfig
 
         checked: list[str] = []
         failures: list[PreflightFailure] = []
+        withheld: list[str] = []
         unchecked: list[str] = []
         is_mmode = self._resolved.execution.simulator == "mmode"
 
@@ -889,11 +900,6 @@ class Simulator:
         instrument_ready = False
         if skip_reason is not None:
             unchecked.append(skip_reason)
-            unchecked.append(
-                "instrument-dependent checks: baseline selection, receptors, "
-                "Jones terms, beam assignments"
-                + (", m-mode public scope" if is_mmode else "")
-            )
         else:
             try:
                 self._ensure_instrument_state()
@@ -923,28 +929,95 @@ class Simulator:
                     failures.append(PreflightFailure(stage, error))
                 else:
                     checked.append(label)
+        else:
+            reason = (
+                "the instrument source is read at setup"
+                if skip_reason is not None
+                else "instrument resolution failed"
+            )
+            withheld.append(
+                "receptors, Jones terms, beam assignments and the beam plans "
+                f"(squint, full-efield receptors): {reason}"
+            )
 
-        if is_mmode and self._jones_terms is not None:
-            if self._beam_assignments is not None:
-                from radiosim.io.config_resolution import UnsupportedConfigError
-                from radiosim.simulator.mmode import static_public_capability_issues
-
-                issues = static_public_capability_issues(
-                    sky_representation=str(
-                        self._resolved.visibility["sky_representation"]
-                    ),
-                    jones=self._jones_terms,
-                    beam_assignments=self._beam_assignments,
+        if self._beam_assignments is not None and self._receptor_set is not None:
+            try:
+                self._check_beam_plans()
+            except Exception as error:
+                failures.append(PreflightFailure("beams", error))
+            else:
+                checked.append("beam plans (squint, full-efield receptors)")
+        elif instrument_ready:
+            missing = " and ".join(
+                name
+                for name, value in (
+                    ("receptors", self._receptor_set),
+                    ("beam assignments", self._beam_assignments),
                 )
-                if issues:
-                    failures.append(
-                        PreflightFailure("mmode", UnsupportedConfigError(issues))
-                    )
-                else:
-                    checked.append("m-mode public scope (components, Jones, beams)")
+                if value is None
+            )
+            withheld.append(
+                f"beam plans (squint, full-efield receptors): {missing} did not resolve"
+            )
+
+        if is_mmode:
+            self._preflight_mmode_scope(checked, failures, withheld)
 
         unchecked.extend(self._preflight_data_dependencies())
-        return PreflightReport(tuple(checked), tuple(failures), tuple(unchecked))
+        return PreflightReport(
+            tuple(checked), tuple(failures), tuple(withheld), tuple(unchecked)
+        )
+
+    def _check_beam_plans(self) -> None:
+        """Run the beam-loading rules that precede any handler load."""
+        from radiosim.core.beam.runtime import check_beam_plans
+
+        assert self._beam_assignments is not None
+        assert self._receptor_set is not None
+        check_beam_plans(
+            self._beam_assignments,
+            observation_frequencies_hz=(
+                self._resolved.frequency.channel_frequencies_hz
+            ),
+            receptors=self._receptor_set,
+        )
+
+    def _preflight_mmode_scope(
+        self,
+        checked: list[str],
+        failures: list[PreflightFailure],
+        withheld: list[str],
+    ) -> None:
+        """Apply every m-mode public-scope rule whose input has resolved.
+
+        The components rule needs only the requested representation, so it
+        always runs; the Jones and beam rules need the resolved inventory and
+        assignments, and are reported as withheld when those failed.
+        """
+        from radiosim.io.config_resolution import UnsupportedConfigError
+        from radiosim.simulator.mmode import static_public_capability_issues
+
+        issues = static_public_capability_issues(
+            sky_representation=str(self._resolved.visibility["sky_representation"]),
+            jones=self._jones_terms,
+            beam_assignments=self._beam_assignments,
+        )
+        rules = ["components"]
+        for rule, value, needs in (
+            ("Jones", self._jones_terms, "the Jones inventory"),
+            ("beams", self._beam_assignments, "the beam assignments"),
+        ):
+            if value is None:
+                withheld.append(
+                    f"m-mode public scope, {rule} rule: needs {needs}, which "
+                    "did not resolve"
+                )
+            else:
+                rules.append(rule)
+        if issues:
+            failures.append(PreflightFailure("mmode", UnsupportedConfigError(issues)))
+        else:
+            checked.append(f"m-mode public scope ({', '.join(rules)})")
 
     def _preflight_data_dependencies(self) -> list[str]:
         """Name what a run still reads, and therefore what preflight cannot judge."""
@@ -978,6 +1051,7 @@ class Simulator:
                 + (f"; needs {', '.join(network)}" if network else "")
             )
 
+        fits_files: list[str] | None = None
         if self._beam_assignments is not None:
             fits_files = sorted(
                 {
@@ -986,13 +1060,20 @@ class Simulator:
                     if isinstance(definition, ResolvedFITSBeamDefinition)
                 }
             )
-            if fits_files:
-                items.append(
-                    f"beam file contents ({len(fits_files)} BeamFITS file(s)): "
-                    "read and validated at setup"
-                )
-        elif self._resolved.beams.mode != "analytic":
+        if fits_files:
+            items.append(
+                f"beam file contents ({len(fits_files)} BeamFITS file(s)): "
+                "read and validated at setup"
+            )
+        elif fits_files is None and self._resolved.beams.mode != "analytic":
             items.append("beam file contents: read and validated at setup")
+        # Every beam, analytic included, builds its evaluator only at setup;
+        # that step can still reject (for example a beam precision this
+        # platform cannot represent), so it is never claimed as checked.
+        items.append(
+            "beam evaluators: built at setup (analytic set-up, the beam "
+            "precision this platform supports, FITS interpolation)"
+        )
 
         items.append(
             f"backend {self._resolved.execution.backend_strategy!r}: "

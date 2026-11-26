@@ -1268,11 +1268,13 @@ def test_fits_modules_do_not_publish_private_runtime_symbols() -> None:
 
     assert fits.__all__ == []
     # The two Ruze closed forms are exported.  They are public because they are
-    # the citable physics (Ruze 1966) and the documentation names them, and they
-    # are the only additions: the runtime still publishes exactly one class and
-    # one factory alongside them.
+    # the citable physics (Ruze 1966) and the documentation names them.  The
+    # one other addition is ``check_beam_plans``, the pre-handler rules of
+    # ``load_beam_system`` that ``Simulator.preflight()`` shares; the runtime
+    # still publishes exactly one class and one factory alongside them.
     assert runtime.__all__ == [
         "BeamSystem",
+        "check_beam_plans",
         "load_beam_system",
         "ruze_power_efficiency",
         "ruze_voltage_factor",

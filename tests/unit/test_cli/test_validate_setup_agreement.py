@@ -114,8 +114,38 @@ def _fits_beams(tmp_path: Path, *, full_efield: bool) -> dict[str, Any]:
     return fits_beams_block(written.path, normalization="peak")
 
 
+def _squint(
+    *, feed: str = "x", reference_frequency_hz: float = 100e6, offset_deg: float = 0.5
+) -> dict[str, Any]:
+    return {
+        "default": {
+            **_SQUINT["default"],
+            "positive_native_feed": feed,
+            "reference_frequency_hz": reference_frequency_hz,
+            "per_feed_offset_deg_at_reference": offset_deg,
+        }
+    }
+
+
+def _rime_squint(tmp_path: Path, **sections: Any) -> dict[str, Any]:
+    squint = sections.pop("squint")
+    mapping = _rime(tmp_path, **sections)
+    mapping["beams"] = {**mapping["beams"], "squint": squint}
+    return mapping
+
+
+def _mmode_healpix(tmp_path: Path, **sections: Any) -> dict[str, Any]:
+    mapping = _mmode(
+        tmp_path, visibility={"sky_representation": "healpix_map"}, **sections
+    )
+    mapping["sky_model"] = _healpix_sky()
+    return mapping
+
+
+Builder = Callable[[Path], dict[str, Any]]
+
 #: (document builder, expected verdict).  ``True`` means both accept.
-_CASES: dict[str, tuple[Callable[[Path], dict[str, Any]], bool]] = {
+_CASES: dict[str, tuple[Builder, bool]] = {
     "rime_minimal": (_rime, True),
     "rime_jones_G_identity": (lambda p: _rime(p, jones={"G": {}}), False),
     "rime_jones_G_nonidentity": (
@@ -156,6 +186,27 @@ _CASES: dict[str, tuple[Callable[[Path], dict[str, Any]], bool]] = {
                 },
             },
         ),
+        False,
+    ),
+    "rime_squint_circular_receptor_linear_feed": (
+        lambda p: _rime_squint(
+            p, receptors={"default": {"basis": "circular"}}, squint=_squint(feed="x")
+        ),
+        False,
+    ),
+    "rime_squint_offset_outside_cotton_uson_domain": (
+        # (300 MHz / 100 MHz) * sin(30 deg) = 1.5: no real feed displacement.
+        lambda p: _rime_squint(
+            p, squint=_squint(reference_frequency_hz=300e6, offset_deg=30.0)
+        ),
+        False,
+    ),
+    "rime_squint_inside_domain": (
+        lambda p: _rime_squint(p, squint=_squint()),
+        True,
+    ),
+    "mmode_jones_identity_with_healpix_sky": (
+        lambda p: _mmode_healpix(p, jones={"G": {}}),
         False,
     ),
     "mmode_point_power_law": (_mmode, True),
@@ -203,6 +254,15 @@ _CASES: dict[str, tuple[Callable[[Path], dict[str, Any]], bool]] = {
 }
 
 
+#: Rows whose run stops at its first rejection although the document carries
+#: more.  The builder is the same document with that first rejection removed:
+#: whatever its run raises is a rejection the document already decides, so
+#: validate must have reported it on the original document too.
+_FOLLOW_UPS: dict[str, Builder] = {
+    "mmode_jones_identity_with_healpix_sky": _mmode_healpix,
+}
+
+
 @pytest.fixture
 def pipeline_sentinel(monkeypatch: pytest.MonkeyPatch) -> None:
     from radiosim.core.mmode import solver
@@ -219,6 +279,16 @@ def _run_messages(error: BaseException) -> list[str]:
     return [str(error).splitlines()[0]]
 
 
+def _run_rejection(mapping: dict[str, Any], base_dir: Path) -> BaseException | None:
+    try:
+        Simulator.from_mapping(mapping, base_dir=base_dir).run(progress=False)
+    except PipelineReached:
+        return None
+    except Exception as error:  # every other exception is a rejection
+        return error
+    return None
+
+
 @pytest.mark.parametrize("case", sorted(_CASES))
 def test_validate_and_run_agree_on_document_only_rejections(
     tmp_path: Path,
@@ -232,13 +302,7 @@ def test_validate_and_run_agree_on_document_only_rejections(
     validated = CliRunner().invoke(cli, ["validate", str(config_path)])
     validate_accepts = validated.exit_code == 0
 
-    run_error: BaseException | None = None
-    try:
-        Simulator.from_mapping(mapping, base_dir=tmp_path).run(progress=False)
-    except PipelineReached:
-        pass
-    except Exception as error:  # every other exception is a rejection
-        run_error = error
+    run_error = _run_rejection(mapping, tmp_path)
     run_accepts = run_error is None
 
     assert validate_accepts is run_accepts, (
@@ -255,6 +319,14 @@ def test_validate_and_run_agree_on_document_only_rejections(
         flattened = " ".join(validated.output.split())
         for message in _run_messages(run_error):
             assert " ".join(message.split()) in flattened, validated.output
+        follow_up = _FOLLOW_UPS.get(case)
+        if follow_up is not None:
+            later = tmp_path / "follow-up"
+            later.mkdir()
+            later_error = _run_rejection(follow_up(later), later)
+            assert later_error is not None
+            for message in _run_messages(later_error):
+                assert " ".join(message.split()) in flattened, validated.output
 
 
 def test_validate_reports_every_independent_setup_rejection_at_once(
@@ -288,23 +360,127 @@ def test_validate_reports_every_independent_setup_rejection_at_once(
         assert code_message in result.output
 
 
+@pytest.mark.parametrize(
+    ("workflow", "precision", "message"),
+    [
+        (
+            {"plot_results": True, "plotting_backend": "matplotlib"},
+            None,
+            "only the bokeh result renderer is implemented",
+        ),
+        (
+            {"save_results": True, "result_format": "uvfits"},
+            {"output": "float128"},
+            "uvfits cannot represent the configured output precision",
+        ),
+    ],
+    ids=["plot_renderer", "result_format_precision"],
+)
 def test_validate_and_config_mode_agree_on_workflow_rejections(
     tmp_path: Path,
+    workflow: dict[str, Any],
+    precision: dict[str, Any] | None,
+    message: str,
 ) -> None:
-    mapping = valid_config_mapping(
-        tmp_path,
-        workflow={"plot_results": True, "plotting_backend": "matplotlib"},
-    )
-    config_path = write_config_yaml(tmp_path, mapping, name="plot.yaml")
+    mapping = valid_config_mapping(tmp_path, workflow=workflow)
+    if precision is not None:
+        mapping["execution"]["precision"] = precision
+    config_path = write_config_yaml(tmp_path, mapping, name="workflow.yaml")
     runner = CliRunner()
 
     validated = runner.invoke(cli, ["validate", str(config_path)])
     configured = runner.invoke(cli, ["--config", str(config_path)])
 
     assert validated.exit_code == configured.exit_code == 1
-    message = "only the bokeh result renderer is implemented"
     assert message in validated.output
     assert message in configured.output
+
+
+def test_check_workflow_document_reports_plot_and_format_rejections_together(
+    tmp_path: Path,
+) -> None:
+    from radiosim.cli.workflow import check_workflow_document
+    from radiosim.io.config import load_config
+
+    mapping = valid_config_mapping(
+        tmp_path,
+        workflow={
+            "plot_results": True,
+            "plotting_backend": "matplotlib",
+            "save_results": True,
+            "result_format": "uvfits",
+        },
+    )
+    mapping["execution"]["precision"] = {"output": "float128"}
+    bundle = load_config(write_config_yaml(tmp_path, mapping, name="both.yaml"))
+
+    rejections = check_workflow_document(bundle.workflow, runtime=bundle.runtime)
+
+    assert [str(error) for error in rejections] == [
+        "only the bokeh result renderer is implemented; "
+        "workflow.plotting_backend='matplotlib'",
+        "uvfits cannot represent the configured output precision",
+    ]
+
+
+@pytest.mark.parametrize("source_format", ["uvfits", "measurement_set"])
+def test_validate_leaves_dataset_instrument_sources_to_setup(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    source_format: str,
+) -> None:
+    import importlib
+
+    if source_format == "uvfits":
+        (tmp_path / "obs.uvfits").write_bytes(b"not read by validate")
+        dataset = "obs.uvfits"
+    else:
+        (tmp_path / "obs.ms").mkdir()
+        dataset = "obs.ms"
+    mapping = valid_config_mapping(tmp_path)
+    mapping["instrument"]["source"] = {
+        "kind": "layout_file",
+        "path": dataset,
+        "format": source_format,
+    }
+    config_path = write_config_yaml(tmp_path, mapping, name="dataset.yaml")
+
+    def dataset_read(*args: Any, **kwargs: Any) -> None:
+        pytest.fail("validate resolved a dataset instrument source")
+
+    resolution = importlib.import_module("radiosim.core.instrument_resolution")
+    monkeypatch.setattr(resolution, "resolve_instrument", dataset_read)
+
+    result = CliRunner().invoke(cli, ["validate", str(config_path)])
+
+    assert result.exit_code == 0, result.output
+    assert f"({source_format} " in result.output
+    assert "the dataset is read at setup" in result.output
+    assert "Checked: instrument" not in result.output
+    assert (
+        "receptors, Jones terms, beam assignments and the beam plans "
+        "(squint, full-efield receptors): the instrument source is read at setup"
+    ) in result.output
+
+
+def test_validate_names_checks_a_failed_step_withheld(tmp_path: Path) -> None:
+    mapping = _mmode(
+        tmp_path,
+        jones={"G": {}},
+        visibility={"sky_representation": "healpix_map"},
+    )
+    mapping["sky_model"] = _healpix_sky()
+    config_path = write_config_yaml(tmp_path, mapping, name="withheld.yaml")
+
+    result = CliRunner().invoke(cli, ["validate", str(config_path)])
+
+    assert result.exit_code == 1
+    assert "2 issue(s)" in result.output
+    assert "Not checked because a step they need failed:" in result.output
+    assert (
+        "m-mode public scope, Jones rule: needs the Jones inventory, which did "
+        "not resolve"
+    ) in result.output
 
 
 def test_validate_states_what_a_mmode_run_still_reads(tmp_path: Path) -> None:
@@ -314,6 +490,8 @@ def test_validate_states_what_a_mmode_run_still_reads(tmp_path: Path) -> None:
 
     assert result.exit_code == 0, result.output
     assert "Checked: m-mode public scope (components, Jones, beams)" in result.output
+    assert "Checked: beam plans (squint, full-efield receptors)" in result.output
+    assert "beam evaluators: built at setup" in result.output
     assert "the m-mode spectrum check" in result.output
     assert "truncation gate" in result.output
     assert "A run can still fail on what was not checked." in result.output

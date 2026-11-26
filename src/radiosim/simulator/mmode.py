@@ -320,8 +320,8 @@ def _has_nonzero(value: Any) -> bool:
 def static_public_capability_issues(
     *,
     sky_representation: str,
-    jones: ResolvedJonesTerms,
-    beam_assignments: ResolvedBeamState,
+    jones: ResolvedJonesTerms | None,
+    beam_assignments: ResolvedBeamState | None,
 ) -> tuple[ConfigIssue, ...]:
     """Return the m-mode public-scope rejections the document alone decides.
 
@@ -341,10 +341,13 @@ def static_public_capability_issues(
     ----------
     sky_representation : str
         The resolved ``visibility.sky_representation``.
-    jones : ResolvedJonesTerms
-        The resolved optional Jones inventory.
-    beam_assignments : ResolvedBeamState
-        The resolved per-antenna beam assignments (no beam file opened).
+    jones : ResolvedJonesTerms or None
+        The resolved optional Jones inventory, or ``None`` when it did not
+        resolve; the Jones rule is then not applied (the view carries the
+        empty inventory) and the caller must say so.
+    beam_assignments : ResolvedBeamState or None
+        The resolved per-antenna beam assignments (no beam file opened), or
+        ``None`` when they did not resolve; the beam rule is then not applied.
 
     Returns
     -------
@@ -355,12 +358,17 @@ def static_public_capability_issues(
 
     from radiosim.core.mmode import solver
 
+    resolved_beams: object = (
+        SimpleNamespace(assignments=())
+        if beam_assignments is None
+        else beam_assignments
+    )
     view = SimpleNamespace(
         sky_representation=sky_representation,
         sky_model=None,
         source_arrays=None,
-        jones=jones,
-        beam_system=SimpleNamespace(state=SimpleNamespace(resolved=beam_assignments)),
+        jones=EMPTY_JONES_TERMS if jones is None else jones,
+        beam_system=SimpleNamespace(state=SimpleNamespace(resolved=resolved_beams)),
     )
     issues = solver._rejects_public_capability(  # pyright: ignore[reportPrivateUsage]
         cast("SkySolveRequest", view)

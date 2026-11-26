@@ -316,11 +316,11 @@ def init(output: str) -> None:
 def validate(config: str) -> None:
     """Check a configuration without loading sky or beam data or running it.
 
-    Runs the schema and cross-field rules and every setup check that needs
-    no data (instrument, baseline selection, receptors, Jones terms, beam
-    assignments, the m-mode public scope, workflow output settings), and
-    lists what a run still loads and can still reject. Exits 1 on any
-    rejection.
+    Runs the schema and cross-field rules and the setup checks that need no
+    data (instrument, baseline selection, receptors, Jones terms, beam
+    assignments and squint plans, the m-mode public scope, workflow output
+    settings), and lists what a run still builds or loads and can still
+    reject. Exits 1 on any rejection.
     """
     sys.exit(run_validate_mode(config=config))
 
@@ -668,11 +668,11 @@ def run_init_mode(output: str) -> int:
 
 
 def run_validate_mode(config: str) -> int:
-    """Resolve a document and run every setup check that needs no data.
+    """Resolve a document and run the setup checks that need no data.
 
     Resolution collects every schema, semantic, unsupported and path issue at
-    once.  A document that resolves then goes through ``Simulator.preflight``,
-    the data-free part of ``setup()`` and of the m-mode pre-solve checks, and
+    once.  A document that resolves then goes through ``Simulator.preflight``
+    (the data-free checks of ``setup()`` and of the m-mode pre-solve gate) and
     through the workflow checks ``radiosim --config`` makes before any
     directory work.  Nothing is downloaded, no sky or beam file is loaded, no
     backend is allocated, and nothing is written.
@@ -704,7 +704,9 @@ def run_validate_mode(config: str) -> int:
         for error in check_workflow_document(bundle.workflow, runtime=bundle.runtime)
     )
     if failures:
-        render_preflight_failures(failures, command="validate")
+        render_preflight_failures(
+            failures, command="validate", withheld=report.withheld
+        )
         return 1
 
     render_resolved_summary(bundle, report)

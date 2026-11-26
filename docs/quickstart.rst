@@ -9,17 +9,23 @@ Validate and run the shipped offline example:
    pixi run radiosim --config configs/config.yaml
 
 ``radiosim validate`` resolves schema, semantics, source paths, backend policy,
-precision, and frequency samples, and then runs every setup check that needs
-no data: it resolves the instrument from its local layout file, the baseline
+precision, and frequency samples, and then runs the setup checks that need no
+data: it resolves the instrument from its local layout file, the baseline
 selection, the receptors, the Jones inventory (so a ``jones:`` block that is
-exactly the identity is rejected), and the beam assignments, applies the
-m-mode public-scope rules the document decides, and checks the workflow
-output settings. It reports every rejection at once and exits 1 on any. It
-loads no sky, opens no beam file, allocates no backend, touches no network,
-creates no output, and opens no browser, so it ends by listing what it did not
-check (each sky source, beam file contents, the backend, and for m-mode the
-spectrum check and truncation gate). "Valid as a document" therefore means the
-data-free checks passed, not that the run is guaranteed to succeed.
+exactly the identity is rejected), the beam assignments and the beam plans
+(``beams.squint`` feasibility at every channel and its feed label against the
+receptor basis), applies the m-mode public-scope rules the document decides,
+and checks the workflow output settings. Each check runs whenever its inputs
+resolved, so independent rejections are reported together; a check that
+needs a step that failed is listed as not checked. It exits 1 on any
+rejection. It loads no sky, reads no beam data (path resolution only opens
+each named input file to confirm it is readable), builds no beam evaluator,
+allocates no backend, touches no network, creates no output, and opens no
+browser, so it ends by listing what it did not check: each sky source, the
+beam evaluators (analytic set-up, the beam precision this platform supports,
+FITS contents), the backend, and for m-mode the spectrum check and truncation
+gate. "Valid as a document" therefore means the listed checks passed, not that
+the run is guaranteed to succeed.
 
 Start from a template
 ---------------------
