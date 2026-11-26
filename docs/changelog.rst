@@ -159,6 +159,30 @@ Changed
 Fixed
 ^^^^^
 
+- ``test_sources`` with ``distribution="random"`` (``create_test_sources``)
+  now places sources uniformly on the sphere inside its declination band
+  ``[max(-90, dec_deg - dec_range_deg), min(90, dec_deg + dec_range_deg)]``
+  (``dec_range_deg`` defaults to 10). It drew declination uniform in degrees,
+  which puts equal numbers of sources in strips of unequal solid angle, so
+  sources crowded toward the band edge nearer a pole. It now draws ``sin(dec)``
+  uniform between the sines of the band edges, a density proportional to
+  ``cos(dec)``; every declination lies in the closed band. Sample: seed
+  20261126, 10^6 sources. Full sky (``dec_deg=0``, ``dec_range_deg=90``),
+  fraction with ``|dec| > 60`` deg against the exact 0.133975: 0.333324
+  before (z = +585), 0.134110 after (z = +0.4). Default band (-40 to -20 deg),
+  10 equal-solid-angle bins: largest bin deviation 10.7% before, 0.43% after;
+  chi-square (9 dof) 3452 before (p = 0), 6.5 after (p = 0.69).
+  **Breaking:** every ``distribution="random"`` realization has new
+  declinations for every seed, and so new visibilities. The right ascensions
+  and fluxes for a seed are bit-identical (the generator still makes one
+  right-ascension, one declination and one flux draw, in that order), and
+  ``distribution="uniform"`` is unchanged. ``configs/config.yaml`` and
+  ``configs/receptor_circular_example.yaml`` use random mode, so their tier-6/7
+  production and pre-exact-taper ablation digests are re-measured on
+  ``osx-arm64-py311`` and ``osx-arm64-py312`` (two fresh processes each); the
+  CI-harvested ``linux-64-py311`` and ``osx-64-py311`` ablation raw-cube cells
+  of both configurations are dropped and fail closed until re-measured on
+  those platforms. See ``docs/migration_guide.md``.
 - The Measurement Set export rounds visibilities to ``complex64`` once instead
   of twice. It cast the convention-mapped cube to ``complex64`` before
   pyuvdata phased it, and the phasing then rounded the product to

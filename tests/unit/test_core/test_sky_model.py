@@ -459,3 +459,193 @@ class TestMemmapAndEquality:
         sky = make_point_model(n=2, precision=precision, seed=1)
         with pytest.raises(ValueError, match="polarization_brightness_conversion"):
             sky.replace(polarization_brightness_conversion="bogus")
+
+
+class TestRandomTestSourceDistribution:
+    """``create_test_sources(distribution="random")`` is uniform on the sphere.
+
+    Expected values come from the closed-form law: in a declination band
+    ``[lo, hi]`` the solid-angle CDF is
+    ``F(dec) = (sin dec - sin lo) / (sin hi - sin lo)``, so ten bins with edges
+    at equal steps of ``sin dec`` each hold a tenth of the sources, and the
+    full-sky fraction beyond ``|dec| = 60`` deg is ``1 - sin 60``.  The
+    right-ascension and flux pins are literal values recorded from the
+    generator before the declination law was corrected (commit ``1b620fd``),
+    when it drew declination uniform in degrees from the same stream.
+    """
+
+    _N = 200_000
+    _SEED = 20261126
+    # chi-square (9 dof) and KS thresholds, both at a false-alarm rate of 1e-6.
+    _P_FLOOR = 1e-6
+
+    @staticmethod
+    def _draw(n, seed, dec_deg, dec_range_deg, precision=None):
+        return create_test_sources(
+            num_sources=n,
+            distribution="random",
+            seed=seed,
+            dec_deg=dec_deg,
+            dec_range_deg=dec_range_deg,
+            precision=precision or PrecisionConfig.standard(),
+        )
+
+    def test_full_sky_fraction_beyond_sixty_degrees(self):
+        sky = self._draw(self._N, self._SEED, 0.0, 90.0)
+        dec = np.asarray(sky.point.dec_rad, dtype=np.float64)
+        expected = 1.0 - np.sin(np.deg2rad(60.0))  # 0.1339746
+        measured = float(np.mean(np.abs(dec) > np.deg2rad(60.0)))
+        sigma = np.sqrt(expected * (1.0 - expected) / self._N)
+        assert abs(measured - expected) < 5.0 * sigma, (measured, expected)
+
+    @pytest.mark.parametrize(
+        ("dec_deg", "dec_range_deg", "lo", "hi"),
+        [
+            pytest.param(0.0, 90.0, -90.0, 90.0, id="full-sky"),
+            pytest.param(-30.0, None, -40.0, -20.0, id="default-band"),
+            pytest.param(80.0, 20.0, 60.0, 90.0, id="clipped-at-north-pole"),
+            pytest.param(-75.0, 30.0, -90.0, -45.0, id="clipped-at-south-pole"),
+            pytest.param(20.0, 15.0, 5.0, 35.0, id="northern-hemisphere"),
+        ],
+    )
+    def test_declination_follows_the_solid_angle_law(
+        self, dec_deg, dec_range_deg, lo, hi
+    ):
+        from scipy import stats
+
+        sky = self._draw(self._N, self._SEED, dec_deg, dec_range_deg)
+        dec = np.asarray(sky.point.dec_rad, dtype=np.float64)
+        sin_lo, sin_hi = np.sin(np.deg2rad(lo)), np.sin(np.deg2rad(hi))
+
+        edges = np.arcsin(np.linspace(sin_lo, sin_hi, 11))
+        counts, _ = np.histogram(dec, bins=edges)
+        expected = self._N / 10.0
+        chi2 = float(np.sum((counts - expected) ** 2 / expected))
+        assert stats.chi2.sf(chi2, 9) > self._P_FLOOR, (chi2, counts)
+
+        ks = stats.kstest(dec, lambda d: (np.sin(d) - sin_lo) / (sin_hi - sin_lo))
+        assert ks.pvalue > self._P_FLOOR, ks
+
+    # Declination dtypes the generator returned before the fix, per preset.
+    @pytest.mark.parametrize(
+        ("precision_name", "dtype"), [("standard", np.float64), ("fast", np.float32)]
+    )
+    @pytest.mark.parametrize(
+        ("dec_deg", "dec_range_deg", "lo", "hi"),
+        [
+            (0.0, 90.0, -90.0, 90.0),
+            (-30.0, None, -40.0, -20.0),
+            (85.0, 10.0, 75.0, 90.0),
+            (-85.0, 10.0, -90.0, -75.0),
+            (90.0, 30.0, 60.0, 90.0),
+            (-90.0, 30.0, -90.0, -60.0),
+        ],
+    )
+    def test_every_declination_lies_in_the_closed_band(
+        self, precision_name, dtype, dec_deg, dec_range_deg, lo, hi
+    ):
+        precision = getattr(PrecisionConfig, precision_name)()
+        sky = self._draw(50_000, 3, dec_deg, dec_range_deg, precision)
+        bounds = SkyModel.deg_to_rad_at_precision(np.array([lo, hi]), precision)
+        dec = sky.point.dec_rad
+        assert dec.dtype == bounds.dtype == dtype
+        assert np.all(np.isfinite(dec))
+        assert dec.min() >= bounds[0]
+        assert dec.max() <= bounds[1]
+
+    @pytest.mark.parametrize("dec_deg", [-45.0, 90.0, -90.0, 0.0])
+    def test_zero_width_band_is_a_ring(self, dec_deg, precision):
+        sky = self._draw(7, 5, dec_deg, 0.0)
+        ring = SkyModel.deg_to_rad_at_precision(np.full(7, dec_deg), precision)
+        assert np.array_equal(sky.point.dec_rad, ring)
+
+    def test_one_source_lies_in_the_default_band(self, precision):
+        sky = self._draw(1, 0, -30.0, None)
+        assert sky.n_point_sources == 1
+        assert np.deg2rad(-40.0) <= sky.point.dec_rad[0] <= np.deg2rad(-20.0)
+
+    # (seed, num_sources, dec_deg, dec_range_deg, flux_range): ra_rad, flux,
+    # recorded from the parent commit's generator.
+    _PARENT_PINS = [
+        (
+            (0, 1, -30.0, None, (1.0, 10.0)),
+            [4.002148315014479],
+            [1.368761715425752],
+        ),
+        (
+            (42, 5, -30.72, 10.0, (1.0, 5.0)),
+            [
+                4.862909272689599,
+                2.7575545642879966,
+                5.394729835162153,
+                4.381692553882582,
+                0.59173372851682,
+            ],
+            [
+                2.483192096930325,
+                4.707059955394407,
+                3.575460480322658,
+                4.29104645308332,
+                2.7736567953093245,
+            ],
+        ),
+        (
+            (7, 4, 0.0, 90.0, (1.0, 10.0)),
+            [
+                3.9275906513550116,
+                5.637360571650786,
+                4.873776931938056,
+                1.4150185072200883,
+            ],
+            [
+                8.173624858768417,
+                5.211414575593487,
+                3.727291841373822,
+                3.5058305089069597,
+            ],
+        ),
+        (
+            (12345, 3, 80.0, 20.0, (1.0, 10.0)),
+            [1.428394356158369, 1.9902513459909195, 5.009994925965566],
+            [6.384778782284709, 2.68060767043342, 7.054804396131591],
+        ),
+        (
+            (2026, 3, -45.0, 0.0, (1.0, 10.0)),
+            [1.1242805922284174, 4.020693000692235, 2.9359339525740427],
+            [9.146294530094565, 2.596178726407438, 6.875063224166188],
+        ),
+    ]
+
+    @pytest.mark.parametrize(("case", "ra_rad", "flux"), _PARENT_PINS)
+    def test_right_ascension_and_flux_are_unchanged_for_a_seed(
+        self, case, ra_rad, flux, precision
+    ):
+        seed, n, dec_deg, dec_range_deg, flux_range = case
+        sky = create_test_sources(
+            num_sources=n,
+            distribution="random",
+            seed=seed,
+            dec_deg=dec_deg,
+            dec_range_deg=dec_range_deg,
+            flux_range=flux_range,
+            precision=precision,
+        )
+        assert np.array_equal(sky.point.ra_rad, np.array(ra_rad))
+        assert np.array_equal(sky.point.flux, np.array(flux))
+        assert sky.provenance.rng_seed == seed
+
+    def test_uniform_distribution_is_a_deterministic_ring(self, precision):
+        sky = create_test_sources(
+            num_sources=4, dec_deg=-30.0, flux_range=(1.0, 4.0), precision=precision
+        )
+        assert np.array_equal(
+            sky.point.ra_rad,
+            SkyModel.deg_to_rad_at_precision(
+                np.array([0.0, 90.0, 180.0, 270.0]), precision
+            ),
+        )
+        assert np.array_equal(
+            sky.point.dec_rad,
+            SkyModel.deg_to_rad_at_precision(np.full(4, -30.0), precision),
+        )
+        assert np.array_equal(sky.point.flux, np.array([1.0, 2.0, 3.0, 4.0]))

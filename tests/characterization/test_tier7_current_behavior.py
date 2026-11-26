@@ -14,10 +14,12 @@ Each shipped configuration is pinned as far as it can be made reproducible:
   pinned by ``test_tier6_current_behavior``'s tables: their exact-taper
   production digests (``_SHIPPED_CONFIG_FINGERPRINTS`` and
   ``_SHIPPED_CONFIG_CUBE_DIGESTS``, so far measured on osx-arm64 only, other
-  cells failing closed) and, in all six ``(platform, python)`` environments,
-  their earlier digests under the explicit pre-exact-taper ablation
-  (``_SHIPPED_CONFIG_PRE_TAPER_*``).  This module asserts those same tables
-  rather than copying the digests into a second maintenance site.
+  cells failing closed) and their earlier digests under the explicit
+  pre-exact-taper ablation (``_SHIPPED_CONFIG_PRE_TAPER_*``), now also measured
+  on osx-arm64 only: both configurations use ``distribution: random``, and the
+  ablation cells moved and the x86 cells were dropped when that generator's
+  declination draw became uniform on the sphere.  This module asserts those
+  same tables rather than copying the digests into a second maintenance site.
 * ``configs/hybrid_sky_example.yaml`` has no absolute pin: every digest is a
   function of ``(platform, python)`` and of the individual runner.  It is
   pinned instead by an environment-independent bit-level invariant: its cube is

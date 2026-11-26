@@ -813,13 +813,19 @@ class TestSourcesConfig(SkySourceConfig):
     kind: Literal["test_sources"] = "test_sources"
     representation: Literal["point_sources", "healpix_map"] = "point_sources"
     num_sources: Annotated[int, Field(ge=1)] = 100
+    #: ``uniform``: a deterministic ring at ``dec_deg``.  ``random``: positions
+    #: uniform on the sphere (``sin(dec)`` uniform) inside the band
+    #: ``dec_deg +- dec_range_deg``, clipped to the poles; see
+    #: ``create_test_sources``.
     distribution: Literal["uniform", "random"] = "uniform"
+    #: Seed of the ``random`` draw; omitted draws fresh OS entropy.
     seed: int | None = None
     flux_min: NonNegativeFiniteFloat | None = None
     flux_max: NonNegativeFiniteFloat | None = None
     dec_deg: Annotated[float, Field(ge=-90.0, le=90.0, allow_inf_nan=False)] | None = (
         None
     )
+    #: Half-width (deg) of the ``random`` declination band; default 10.
     dec_range_deg: (
         Annotated[float, Field(ge=0.0, le=90.0, allow_inf_nan=False)] | None
     ) = None

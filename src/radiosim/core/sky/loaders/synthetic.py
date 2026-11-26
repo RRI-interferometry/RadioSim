@@ -80,7 +80,16 @@ def load_test_sources(
     memmap_path: str | None = None,
     provenance: SkyProvenance | None = None,
 ) -> SkyModel:
-    """Generate synthetic test sources in point or HEALPix form."""
+    """Generate synthetic test sources in point or HEALPix form.
+
+    The sources come from :func:`create_test_sources`: ``distribution="uniform"``
+    is a deterministic ring at ``dec_deg``; ``distribution="random"`` draws
+    positions uniform on the sphere (``sin(dec)`` uniform) inside the band
+    ``[max(-90, dec_deg - w), min(90, dec_deg + w)]``, ``w = dec_range_deg``
+    (default 10 deg), with flux uniform on ``[flux_min, flux_max]`` (default
+    1 to 10). ``representation="healpix_map"`` then rasterizes the catalog at
+    ``nside`` over ``frequencies``.
+    """
     from ..operations.factories import create_test_sources
     from ..operations.operations import materialize_healpix_model
     from ..support.frequencies import validate_observation_frequencies

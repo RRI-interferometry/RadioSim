@@ -23,7 +23,12 @@ workload and shipped configuration whose beam is a tapered circular aperture
 transform of its illumination; their earlier cells survive, unchanged, as an
 explicit pre-exact-taper ablation (``_previous_circular_taper``), and their
 exact-taper production pins have so far been measured only on osx-arm64 in
-both Python environments, so the other platform cells fail closed.
+both Python environments, so the other platform cells fail closed.  The two
+shipped configurations that use ``distribution: random`` (``config.yaml`` and
+``receptor_circular_example.yaml``) changed again when the random test-source
+generator began drawing declination uniform in ``sin(dec)``; their production
+and ablation cells were re-measured on osx-arm64 and their x86 ablation cells
+were dropped (see the comment above ``_SHIPPED_CONFIG_PRE_TAPER_FINGERPRINTS``).
 Unobserved classes still fail closed. ``_ENVIRONMENT_KEY``
 names both axes -- ``linux-64-py311``, ``osx-64-py312``, ``osx-arm64-py311`` and so on.
 Neither axis is nondeterminism, and neither is the solver.
@@ -2016,21 +2021,39 @@ def test_recommend_executor_is_registry_driven() -> None:
 # recomputed without their runners and were dropped, so those cells fail closed
 # until measured.  The raw-cube tables keep their py311 cells, whose cubes the
 # pinned table left bit-identical on osx-arm64.
+#
+# Both shipped configurations draw their sky with ``distribution: random``
+# (``config.yaml`` seed 42, ``receptor_circular_example.yaml`` seed 7).  When
+# that generator began drawing declination uniform in ``sin(dec)`` -- uniform
+# on the sphere -- instead of uniform in degrees, every cell of all four tables
+# moved: the right ascensions and fluxes drawn for a seed are bit-identical,
+# only the declinations changed (with the generator's declination step reverted
+# to the earlier law, every earlier cell reproduced on osx-arm64 in both Python
+# environments).  The four ``osx-arm64`` cells of each configuration were
+# re-measured in two fresh processes per Python environment, under the locked
+# environments as they stand.  The ``linux-64-py311`` and ``osx-64-py311``
+# cells of ``_SHIPPED_CONFIG_PRE_TAPER_CUBE_DIGESTS`` were CI-harvested and
+# cannot be recomputed here, so they were dropped and fail closed: to restore
+# one, run ``test_shipped_default_config_pre_exact_taper_ablation`` and
+# ``test_shipped_circular_receptor_config_pre_exact_taper_ablation`` on that
+# platform, read the measured ``raw cube sha256`` from the failure message,
+# confirm it is byte-stable across two runs, and record it as a new
+# observation (the earlier values are void and must not be restored).
 _SHIPPED_CONFIG_PRE_TAPER_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = {
     "config.yaml": {
         "osx-arm64-py311": (
-            "c268d836c1a0d3e96d82e9a7f3059fe6c6dc7d425774650bb233e82f2bc54e88",
+            "d701a024c04d417fa433cd1cca5dd64d3595821df1f753dcafdb9430ec653cb0",
         ),
         "osx-arm64-py312": (
-            "9824b69e08b48e68db92d1f24fff9a088d38671e1d8bd380c5eacfec28accf79",
+            "756ed160d711c2b4ee8bf18fed86d7901fc3e2491bc374aaa1c9cd65d8b8f8d4",
         ),
     },
     "receptor_circular_example.yaml": {
         "osx-arm64-py311": (
-            "0cfda6cb41c2e5d0c9b2592b0f24ab7f94d3f11f097fd209dc5ad43212bacfc7",
+            "2394b8f4d15e1defebe655d7083485c7b8a2833ccf3d61c80e985bd57b2a48bd",
         ),
         "osx-arm64-py312": (
-            "c09c6ec59fb862fa657ddfd1c89e0676a52914a8cac66ab4ed88a79a4f13324c",
+            "248e7e7edcfaa0c8ee00b4453d7789c22bc6376cf4c8b9f3468fe02eaeb64ea1",
         ),
     },
 }
@@ -2042,42 +2065,30 @@ _SHIPPED_CONFIG_PRE_TAPER_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = 
 #: distinct, which is the same per-``(platform, python)`` structure every other
 #: pin family in this module shows.
 #:
-#: The ``linux-64``/py312 cells hold two observations.  The runner class that
-#: produced the second shipped-config ``scientific_sha256`` observations also
-#: produces different raw cubes -- the cube is what that digest is computed
-#: over.  The second observation in each cell is byte-stable across two runs
-#: and two CPU vendors (an AMD EPYC 9V74 and an Intel Xeon Platinum 8370C), both
-#: dispatching the AVX-512 tiers.  It was adjudicated as a machine class, not a
-#: regression: the runs passed every within-process reproducibility test.
+#: Only the ``osx-arm64`` cells remain; the ``linux-64-py311`` cells (which
+#: held two observations, one per runner machine class) and the
+#: ``osx-64-py311`` cells were dropped when the random test-source declination
+#: law changed, as described above ``_SHIPPED_CONFIG_PRE_TAPER_FINGERPRINTS``.
+#: A ``linux-64`` cell re-harvested from CI may again need two observations:
+#: the runner class that produces a second ``scientific_sha256`` observation
+#: also produces a different raw cube, byte-stable across runs and CPU vendors
+#: (an AMD EPYC 9V74 and an Intel Xeon Platinum 8370C, both dispatching the
+#: AVX-512 tiers), and was adjudicated as a machine class, not a regression.
 _SHIPPED_CONFIG_PRE_TAPER_CUBE_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "config.yaml": {
-        "linux-64-py311": (
-            "9d770ec675b52d352aea6cf750cdba5056cc0517aad3d87b84ef5ed47e48997f",
-            "312998e30a7c1684b788538273d06f23560bad6db7c2e643b14d3bac67140182",
-        ),
-        "osx-64-py311": (
-            "5d147191625b3317cba05dfd330c04b0cdd0ff24ec6e3792935c7df31f8fcb75",
-        ),
         "osx-arm64-py311": (
-            "cce1bfe86dc8b3fe81e5c6064a8449afa5bbab95866ec6bc352681dbf1e5ffae",
+            "89cf491687c51b870bb2317b1889604b57640c4a9af14a5fe72679cc9922a32e",
         ),
         "osx-arm64-py312": (
-            "6aa2240018d1258eafc747775a3c43726ae71287c26a2d7c3d6d996aff39f413",
+            "cd53d35b296fe69f65fde36a1d7c2f09d214e11b6cab1b1a3eb97422740250b0",
         ),
     },
     "receptor_circular_example.yaml": {
-        "linux-64-py311": (
-            "1fb5cedd8635dc66a8e51000772b50fb8a4ec3305980f2c01dcb415f85f43f5b",
-            "708f97d2aaddc2d1b34c6f22cd5f1e320f340610a793c384ef14f9cbcb2715ef",
-        ),
-        "osx-64-py311": (
-            "2bdc9994e53f3d89417f1d2d5c2ddd5cfc08b44d94e86feef90595e96130b389",
-        ),
         "osx-arm64-py311": (
-            "95890bc680c21057c5c23245dc8b67eb7e8662559b3d965905862148a75dd2f8",
+            "53efe9bf4f85dd97b8237e013be14d5a8b4c62faa1499a65bbf5dfe3283ad791",
         ),
         "osx-arm64-py312": (
-            "0d93caee92e561229d9e03dbb56e5ddeb8c79438e31bacba25a19e819fa9f8dd",
+            "91655d1084b9a27eb0756eed37a3a6ecafdd85b9ecd6b1de05adde0852b88cdc",
         ),
     },
 }
@@ -2100,39 +2111,41 @@ def _raw_cube_digest(cube: Any) -> str:
 # then.  Do not copy them from any other table.  Both scientific cells and the
 # py312 cube cells were re-measured (two fresh processes each) when the rime
 # solver began running under, and recording, the pinned offline IERS table.
+# All four cells of each configuration were re-measured again (two fresh
+# processes each) when the random test-source declination law changed.
 _SHIPPED_CONFIG_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = {
     "config.yaml": {
         "osx-arm64-py311": (
-            "81c929eed260e304ae97ea0b1d22ee535d46e06927ffdc325425ae2bb77a6847",
+            "4cb25b41e015e625c06dfe5567985d807873d6fa727ce9a93a4fdf289d9f347a",
         ),
         "osx-arm64-py312": (
-            "4d64d1c0e75adb66cab16ec04dee8abecf151e5917b2504af260dbc6f5167861",
+            "750e4cc3a1f8a4985925aa3c825a8d561f8f5fea295bfc0ba99f678327d6826b",
         ),
     },
     "receptor_circular_example.yaml": {
         "osx-arm64-py311": (
-            "7b3729f2d12462a2e53512a3e5d5c74b333329c1d3ff0524ecdd0b3a5971c3bf",
+            "b1aa4d756672419a3c358d9035ee389cc28c8a74a0cf1c99c2c3d10f13b4ab41",
         ),
         "osx-arm64-py312": (
-            "f562b5d0aa9b775c29d168b7ec4ccace93bfe53061f4340f2f6aff7af76bb422",
+            "48523843a66ac7361e4bea613fc4865fa753ba6577b8f92b956748aa1e9e0c4c",
         ),
     },
 }
 _SHIPPED_CONFIG_CUBE_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "config.yaml": {
         "osx-arm64-py311": (
-            "323d50e8990431319778d7a64e3d3e9dbf7901ba1f1934c7a9ecd7bafb439576",
+            "2b5aaf164f7f29ac4da609ed3a1606909f5b7c9315e39991bad2365917094c33",
         ),
         "osx-arm64-py312": (
-            "3c664464148cd2f5995cf3713d1a3b7f733c4fc502c50da5a7841ce14167959f",
+            "932fdda8c85b9e93e2adf4eb3382f2dca839714e78aebcecc57bc9a68e777c83",
         ),
     },
     "receptor_circular_example.yaml": {
         "osx-arm64-py311": (
-            "989850fe5bce42f3c834c3fbdefa3bbdafe4127e6a1de2f61ac2ebeaff4a53ea",
+            "efd15f30b2a715487a3e1a30ed157892a02c6f307120378d2844986e48fbce72",
         ),
         "osx-arm64-py312": (
-            "aa1ad9b94e6e3d763f5a15e3e4468eecce8429646fdcafc428d6890bacb5ef36",
+            "c26953464058bf594de617b5fee3bdcd44b2ef5f4516db67ded9b0dabfc151ab",
         ),
     },
 }

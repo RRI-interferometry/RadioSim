@@ -63,7 +63,7 @@ sky_model:
   sources:
     - kind: test_sources
       num_sources: 3
-      distribution: random
+      distribution: random  # uniform on the sphere within dec_deg +- dec_range_deg
       seed: 7
       flux_min: 1.0
       flux_max: 5.0

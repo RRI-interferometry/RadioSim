@@ -1099,6 +1099,18 @@ Simple point sources for testing:
        precision=precision,
    )
 
+The default ``distribution="uniform"`` is deterministic: a ring of
+``num_sources`` sources at ``dec_deg``, right ascensions ``360 i / n`` deg,
+fluxes evenly spaced over ``flux_range``. ``distribution="random"`` draws
+positions **uniform on the sphere** inside the declination band
+``[max(-90, dec_deg - dec_range_deg), min(90, dec_deg + dec_range_deg)]``
+(``dec_range_deg`` defaults to 10): right ascension uniform on ``[0, 360)``
+deg, ``sin(dec)`` uniform between the sines of the band edges (so the density
+per degree of declination is proportional to ``cos(dec)``, not flat), and flux
+uniform on ``flux_range``. The three are drawn in that order from
+``numpy.random.default_rng(seed)``; a fixed ``seed`` reproduces the sky, and
+the seed used is recorded in ``provenance.rng_seed``.
+
 Configuration:
 
 .. code-block:: yaml
@@ -1108,6 +1120,12 @@ Configuration:
      sources:
        - kind: test_sources
          num_sources: 100
+       - kind: test_sources          # uniform on the sphere, -40 to -20 deg
+         num_sources: 100
+         distribution: random
+         seed: 42
+         dec_deg: -30.0
+         dec_range_deg: 10.0
 
 Extragalactic Point Sources (Mittal et al. 2024)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

@@ -232,6 +232,25 @@ def create_from_freq_dict_maps(
     )
 
 
+def _uniform_on_sphere_dec_deg(
+    rng: np.random.Generator, dec_lo_deg: float, dec_hi_deg: float, n: int
+) -> np.ndarray:
+    """Draw ``n`` declinations (deg) uniform per unit solid angle in a band.
+
+    Solid angle in a declination band is proportional to ``d(sin dec)``, so
+    the draw is uniform in ``sin dec`` on ``[sin dec_lo, sin dec_hi]`` and
+    mapped back through ``arcsin``. It takes exactly one ``size=n`` uniform
+    draw from ``rng``, the same stream consumption as a draw uniform in
+    degrees. The ``arcsin`` argument is clipped to ``[-1, 1]`` and the result
+    to the closed band, so rounding can never place a source outside it.
+    """
+    sin_lo = float(np.sin(np.deg2rad(dec_lo_deg)))
+    sin_hi = float(np.sin(np.deg2rad(dec_hi_deg)))
+    sin_dec = rng.uniform(sin_lo, sin_hi, size=n)
+    dec_deg = np.rad2deg(np.arcsin(np.clip(sin_dec, -1.0, 1.0)))
+    return np.clip(dec_deg, dec_lo_deg, dec_hi_deg)
+
+
 def create_test_sources(
     num_sources: int = 100,
     flux_range: tuple[float, float] = (1.0, 10.0),
@@ -250,7 +269,49 @@ def create_test_sources(
     reference_frequency: float | None = None,
     provenance: SkyProvenance | None = None,
 ) -> SkyModel:
-    """Generate synthetic test sources."""
+    """Generate synthetic test sources.
+
+    Parameters
+    ----------
+    num_sources : int, default 100
+        Number of sources.
+    flux_range : tuple of float, default (1.0, 10.0)
+        Stokes I flux bounds (Jy).
+    dec_deg : float, default -30.0
+        Declination of the ring (``"uniform"``) or centre of the band
+        (``"random"``), in degrees.
+    spectral_index : float, default -0.7
+        Spectral index shared by every source.
+    distribution : {"uniform", "random"}, default "uniform"
+        ``"uniform"`` is deterministic: a ring at ``dec_deg`` with right
+        ascensions ``360 i / n`` deg and fluxes evenly spaced over
+        ``flux_range`` (its midpoint when ``n = 1``). ``"random"`` draws
+        positions uniform per unit solid angle (uniform on the sphere) inside
+        the declination band
+        ``[max(-90, dec_deg - w), min(90, dec_deg + w)]``, where ``w`` is
+        ``dec_range_deg`` (default 10 deg): right ascension uniform on
+        ``[0, 360)`` deg, ``sin(dec)`` uniform between the sines of the band
+        edges (density proportional to ``cos dec``), and flux uniform on
+        ``flux_range``. The three are drawn in that order, one ``size=n``
+        draw each, from ``numpy.random.default_rng(seed)``.
+    seed : int, optional
+        Seed for ``"random"``. ``None`` draws fresh OS entropy; the seed used
+        is recorded in ``provenance.rng_seed``.
+    dec_range_deg : float, optional
+        Half-width ``w`` of the ``"random"`` declination band (deg); default
+        10. Ignored for ``"uniform"``.
+    brightness_conversion : BrightnessConversion or str
+        Brightness conversion recorded on the model.
+    precision : PrecisionConfig
+        Precision configuration.
+    polarization_fraction, polarization_angle_deg, stokes_v_fraction : float
+        Linear polarization fraction and angle, and circular fraction, shared
+        by every source.
+    reference_frequency : float, optional
+        Reference frequency in Hz.
+    provenance : SkyProvenance, optional
+        Physical-correctness metadata; a synthetic default when omitted.
+    """
     precision = _require_precision(precision)
     brightness_conversion = BrightnessConversion(brightness_conversion)
 
@@ -271,7 +332,7 @@ def create_test_sources(
         half_width = dec_range_deg if dec_range_deg is not None else 10.0
         dec_lo = max(-90.0, dec_deg - half_width)
         dec_hi = min(90.0, dec_deg + half_width)
-        dec_deg_arr = rng.uniform(dec_lo, dec_hi, size=n)
+        dec_deg_arr = _uniform_on_sphere_dec_deg(rng, dec_lo, dec_hi, n)
         flux_arr = rng.uniform(flux_range[0], flux_range[1], size=n)
         logger.debug(
             f"Generated {n} random test sources "

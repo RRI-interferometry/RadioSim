@@ -1090,6 +1090,47 @@ Two things changed for documents that ran before:
   resolved. `radiosim.core.beam.runtime.check_beam_plans` runs the beam rules
   `load_beam_system` applies before its first handler.
 
+## Random test sources are uniform on the sphere (2026-11-26)
+
+`test_sources` with `distribution: random` (`create_test_sources(...,
+distribution="random")`) draws declination uniform in `sin(dec)` inside its
+band `[max(-90, dec_deg - dec_range_deg), min(90, dec_deg + dec_range_deg)]`,
+so sources are uniform per unit solid angle. It drew declination uniform in
+degrees, which over-populated the band edge nearer a pole: per steradian, the
+default band (-40 to -20 deg) held `cos(20)/cos(40) = 1.23` times as many
+sources at -40 deg as at -20 deg. What changes:
+
+- **Declinations change for every seed**, and every visibility and fingerprint
+  of a random-mode sky with them. Sample: seed 20261126, 10^6 sources. Full
+  sky (`dec_deg: 0`, `dec_range_deg: 90`), fraction with `|dec| > 60` deg
+  against the exact 0.133975: 0.333324 before, 0.134110 after. Default band,
+  10 equal-solid-angle bins: largest bin deviation 10.7% before, 0.43% after;
+  chi-square (9 dof) 3452 before, 6.5 after.
+- **Right ascensions and fluxes for a seed are bit-identical.** The generator
+  still takes one right-ascension, one declination and one flux draw of `n`
+  values each, in that order, from `numpy.random.default_rng(seed)`; only the
+  mapping of the declination draw changed.
+- **`distribution: uniform` (the default ring) is unchanged**, bit for bit.
+
+There is no option to restore the old law. Regenerate random-mode skies and
+their visibilities.
+
+Characterization: `configs/config.yaml` (seed 42) and
+`configs/receptor_circular_example.yaml` (seed 7) use random mode. Their
+`_SHIPPED_CONFIG_FINGERPRINTS`, `_SHIPPED_CONFIG_CUBE_DIGESTS`,
+`_SHIPPED_CONFIG_PRE_TAPER_FINGERPRINTS` and
+`_SHIPPED_CONFIG_PRE_TAPER_CUBE_DIGESTS` cells in
+`tests/characterization/test_tier6_current_behavior.py` are re-measured on
+`osx-arm64-py311` and `osx-arm64-py312`, each in two fresh processes. The
+`linux-64-py311` and `osx-64-py311` cells of
+`_SHIPPED_CONFIG_PRE_TAPER_CUBE_DIGESTS`, harvested from CI, are dropped for
+both configurations and fail closed. To restore one, run
+`test_shipped_default_config_pre_exact_taper_ablation` and
+`test_shipped_circular_receptor_config_pre_exact_taper_ablation` on that
+platform, take the measured `raw cube sha256` from the failure message, check
+that it is byte-stable across two runs, and record it as a new observation.
+The earlier values are void. No other pin moved.
+
 ## VizieR flux limits (2026-11-26)
 
 Every VizieR point-catalogue loader applies `flux_limit` by one rule: a row
