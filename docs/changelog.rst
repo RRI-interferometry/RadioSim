@@ -159,6 +159,38 @@ Changed
 Fixed
 ^^^^^
 
+- The direct solvers' Q/U transport angle (``tangent_basis_angle``) is now
+  right for a source exactly at a coordinate pole. It differentiated the
+  Astropy transform between ``directional_offset_by(0, +step)`` and
+  ``(0, -step)``, but Astropy's ``offset_by`` treats any start point with
+  ``cos(lat) < 1e-12`` as the pole itself and ignores the sign of the
+  distance there, so both offsets were one point, or two points on one
+  meridian. The angle came out as exactly 0 at an exact pole and for
+  colatitudes up to about 1e-13 rad, and from a near-zero difference vector
+  up to 1e-12 rad. Measured against an independent oracle (explicit meridian
+  points through the same public transform, sixth-order Richardson) at both
+  poles, 8 RAs, 2 sites, 2 epochs, ICRS and Galactic frames, the angle error
+  fell from up to 3.13 rad to at most 4.9e-12 rad; against the W3-15 audit's
+  analytic oracle (152 pole points, 2 sites x 2 epochs) from up to 3.07 rad
+  to at most 4.5e-12 rad. The error that matters for Q/U (the angle modulo
+  pi) reached 1.2 rad anywhere below 1e-12 rad colatitude (241 colatitudes
+  from 0 to 1.2e-12 rad, 3 RAs, both poles, 2 sites x 2 epochs).
+  The supplied longitude now defines the tangent basis at a pole, as
+  ``icrs_to_galactic_tangent_angle`` already documented: catalogue North
+  is the direction of increasing latitude along that meridian, and the
+  angle is the limit of the angle along it. Points inside the pole branch
+  are offset along their meridian directly; every other direction keeps
+  its previous angle bit for bit (checked on 20,400 directions in ICRS,
+  FK5 and Galactic, 2 sites x 2 epochs, with and without a mask). End to
+  end through ``rime``, in the linear and the circular basis, a polarized
+  source at a pole and the same source 1e-10 rad off it along its RA now
+  differ by at most 1.8e-8 of the polarized flux (maximum over 3 baselines,
+  2 times, 2 channels and 4 correlations, sites at latitude +-85 deg),
+  where they differed by 0.36 to 0.40 of it for every offset from 1e-4 to
+  1e-10 rad. HEALPix maps have no pixel centre at a pole and are
+  unaffected. The m-mode solver does not use this function; it keeps
+  catalogue Q/U in the ICRS basis (a known open defect), so a pole
+  source's m-mode visibilities still ignore its RA.
 - The VizieR point-catalogue loaders send the flux limit to the server as a
   token VizieR accepts on the column and that never excludes a row the
   loader's own cut keeps. The cut is now stated once: a row loads exactly
