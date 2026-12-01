@@ -15,6 +15,9 @@ package:
 * :func:`pyradiosky_hpx_order` / :func:`ordering_from_hpx_order` — the
   translation between ``HealpixData.ordering`` (``ring`` / ``nest``) and
   pyradiosky's ``hpx_order`` vocabulary (``ring`` / ``nested``).
+* :func:`require_integer_hpx_inds` / :func:`validate_hpx_inds` /
+  :func:`require_one_row_per_hpx_ind` — the checks both skyh5 loaders apply to
+  a file's stored ``Header/hpx_inds``.
 """
 
 from __future__ import annotations
@@ -60,6 +63,82 @@ def ordering_from_hpx_order(hpx_order: str | None) -> str:
     raise ValueError(
         f"pyradiosky hpx_order must be 'ring' or 'nested', got {hpx_order!r}."
     )
+
+
+def require_integer_hpx_inds(hpx_inds: np.ndarray, *, source: str) -> None:
+    """Reject a stored ``hpx_inds`` whose dtype is not an integer type.
+
+    ``source`` names the loader and file and starts the error message.
+    """
+    if hpx_inds.dtype.kind not in "iu":
+        raise ValueError(
+            f"{source} Header/hpx_inds has "
+            f"dtype {hpx_inds.dtype}; HEALPix pixel indices must be "
+            "integers."
+        )
+
+
+def validate_hpx_inds(
+    hpx_inds: np.ndarray,
+    *,
+    nside: int,
+    hpx_order: str,
+    source: str,
+) -> None:
+    """Reject a stored ``hpx_inds`` that cannot place every row on one pixel.
+
+    Every stored Stokes row is placed at the pixel its ``hpx_inds`` entry
+    names, so the array must be 1-D, non-empty, inside ``[0, npix)`` in the
+    file's own ``hpx_order`` and free of duplicates. A full-length array that
+    passes these checks is therefore a permutation of ``arange(npix)``. An
+    array that fails is rejected rather than loaded: a duplicate or
+    out-of-range entry would silently drop, overwrite or wrap a pixel.
+
+    ``source`` names the loader and file and starts every error message.
+    """
+    npix = hp.nside2npix(nside)
+    where = f"{source} Header/hpx_inds"
+    if hpx_inds.ndim != 1:
+        raise ValueError(f"{where} must be 1-D; got shape {hpx_inds.shape}.")
+    if hpx_inds.size == 0:
+        raise ValueError(f"{where} is empty; the file stores no HEALPix pixels.")
+    lo, hi = int(hpx_inds.min()), int(hpx_inds.max())
+    if lo < 0 or hi >= npix:
+        raise ValueError(
+            f"{where} must lie within [0, {npix}) for nside={nside} "
+            f"({hpx_order}); got range [{lo}, {hi}]."
+        )
+    unique = np.unique(hpx_inds)
+    if unique.size != hpx_inds.size:
+        values, counts = np.unique(hpx_inds, return_counts=True)
+        repeated = values[counts > 1]
+        shown = ", ".join(str(int(v)) for v in repeated[:5])
+        more = "" if repeated.size <= 5 else f" and {repeated.size - 5} more"
+        kind = (
+            "is full-length but not a permutation of the pixel grid"
+            if hpx_inds.size >= npix
+            else "has duplicate pixels"
+        )
+        raise ValueError(
+            f"{where} {kind}: {hpx_inds.size} entries name {unique.size} "
+            f"distinct pixels of {npix} (repeated: {shown}{more})."
+        )
+
+
+def require_one_row_per_hpx_ind(
+    n_components: int, n_hpx_inds: int, *, source: str
+) -> None:
+    """Reject a file whose Stokes pixel axis and ``hpx_inds`` differ in length.
+
+    Row ``j`` is placed at pixel ``hpx_inds[j]``, so each entry needs exactly
+    one row. ``source`` names the loader and file and starts the message.
+    """
+    if n_components != n_hpx_inds:
+        raise ValueError(
+            f"{source} Data/stokes holds "
+            f"{n_components} components but Header/hpx_inds has "
+            f"{n_hpx_inds} entries; they must match one to one."
+        )
 
 
 def scale_flux_power_law(

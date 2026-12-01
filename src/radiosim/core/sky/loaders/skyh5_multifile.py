@@ -37,7 +37,12 @@ from ..support.brightness import (
     skyh5_stokes_slice_to_kelvin,
 )
 from ..support.frequencies import validate_observation_frequencies
-from ..support.healpix_geometry import ordered_row
+from ..support.healpix_geometry import (
+    ordered_row,
+    require_integer_hpx_inds,
+    require_one_row_per_hpx_ind,
+    validate_hpx_inds,
+)
 from ..support.healpy import lazy_healpy as hp
 from ..support.point_builder import point_source_data_from_mapping
 from ..support.point_frames import IcrsPointFrame, point_frame_to_icrs
@@ -166,12 +171,9 @@ def _read_header(filename: str) -> dict[str, Any]:
             info["nside"] = int(header["nside"][()])
             info["hpx_order"] = _decode_bytes(header["hpx_order"][()]).lower()
             raw_inds = np.asarray(header["hpx_inds"][()])
-            if raw_inds.dtype.kind not in "iu":
-                raise ValueError(
-                    f"load_skyh5_multifile: {filename!r} Header/hpx_inds has "
-                    f"dtype {raw_inds.dtype}; HEALPix pixel indices must be "
-                    "integers."
-                )
+            require_integer_hpx_inds(
+                raw_inds, source=f"load_skyh5_multifile: {filename!r}"
+            )
             info["hpx_inds"] = raw_inds.astype(np.int64, copy=False)
             if "hpx_frame" in header:
                 frame = _decode_bytes(header["hpx_frame/frame"][()])
@@ -433,51 +435,6 @@ def load_skyh5_multifile(
     )
 
 
-def _validate_hpx_inds(
-    hpx_inds: np.ndarray,
-    *,
-    nside: int,
-    hpx_order: str,
-    filename: str,
-) -> None:
-    """Reject a stored ``hpx_inds`` that cannot place every row on one pixel.
-
-    Every stored Stokes row is placed at the pixel its ``hpx_inds`` entry
-    names, so the array must be 1-D, non-empty, inside ``[0, npix)`` in the
-    file's own ``hpx_order`` and free of duplicates. A full-length array that
-    passes these checks is therefore a permutation of ``arange(npix)``. An
-    array that fails is rejected rather than loaded: a duplicate or
-    out-of-range entry would silently drop, overwrite or wrap a pixel.
-    """
-    npix = hp.nside2npix(nside)
-    where = f"load_skyh5_multifile: {filename!r} Header/hpx_inds"
-    if hpx_inds.ndim != 1:
-        raise ValueError(f"{where} must be 1-D; got shape {hpx_inds.shape}.")
-    if hpx_inds.size == 0:
-        raise ValueError(f"{where} is empty; the file stores no HEALPix pixels.")
-    lo, hi = int(hpx_inds.min()), int(hpx_inds.max())
-    if lo < 0 or hi >= npix:
-        raise ValueError(
-            f"{where} must lie within [0, {npix}) for nside={nside} "
-            f"({hpx_order}); got range [{lo}, {hi}]."
-        )
-    unique = np.unique(hpx_inds)
-    if unique.size != hpx_inds.size:
-        values, counts = np.unique(hpx_inds, return_counts=True)
-        repeated = values[counts > 1]
-        shown = ", ".join(str(int(v)) for v in repeated[:5])
-        more = "" if repeated.size <= 5 else f" and {repeated.size - 5} more"
-        kind = (
-            "is full-length but not a permutation of the pixel grid"
-            if hpx_inds.size >= npix
-            else "has duplicate pixels"
-        )
-        raise ValueError(
-            f"{where} {kind}: {hpx_inds.size} entries name {unique.size} "
-            f"distinct pixels of {npix} (repeated: {shown}{more})."
-        )
-
-
 def _load_healpix_branch(
     *,
     sorted_paths: list[str],
@@ -496,8 +453,11 @@ def _load_healpix_branch(
     hpx_order = ref["hpx_order"]
     coordinate_frame = ref["coordinate_frame"]
     hpx_inds_ref = np.asarray(ref["hpx_inds"], dtype=np.int64)
-    _validate_hpx_inds(
-        hpx_inds_ref, nside=nside, hpx_order=hpx_order, filename=ref["filename"]
+    validate_hpx_inds(
+        hpx_inds_ref,
+        nside=nside,
+        hpx_order=hpx_order,
+        source=f"load_skyh5_multifile: {ref['filename']!r}",
     )
 
     for h in sorted_headers[1:]:
@@ -530,12 +490,11 @@ def _load_healpix_branch(
     # Each file must also store exactly one Stokes row per hpx_inds entry,
     # because row j is placed at pixel hpx_inds[j].
     for h in sorted_headers:
-        if h["stokes_shape"][-1] != hpx_inds_ref.size:
-            raise ValueError(
-                f"load_skyh5_multifile: {h['filename']!r} Data/stokes holds "
-                f"{h['stokes_shape'][-1]} components but Header/hpx_inds has "
-                f"{hpx_inds_ref.size} entries; they must match one to one."
-            )
+        require_one_row_per_hpx_ind(
+            h["stokes_shape"][-1],
+            hpx_inds_ref.size,
+            source=f"load_skyh5_multifile: {h['filename']!r}",
+        )
         parse_brightness_unit(
             h["stokes_unit"],
             allowed=HEALPIX_STOKES_UNIT_KINDS,

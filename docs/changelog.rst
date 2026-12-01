@@ -995,6 +995,45 @@ Fixed
   and every load already rejected a component-count mismatch with an
   otherwise valid ``hpx_inds``, but without naming the file.
 
+- **Breaking:** ``pyradiosky_file`` (and ``load_skyh5``, except for the native
+  polarized files it restores itself) now validates a HEALPix skyh5 file's
+  ``Header/hpx_inds`` before pyradiosky reads it, with the checks
+  ``skyh5_multifile`` applies. A non-integer, non-1-D or empty array, an entry
+  outside ``[0, 12 * nside**2)``, a repeated entry, and a three-dimensional
+  ``Data/stokes`` whose pixel axis differs in length from ``hpx_inds`` each
+  raise a ``ValueError`` that names the file and the problem, for full-sky and
+  partial-sky files, RING and NESTED, with and without a ``region``. What the
+  same loads did before, measured on one-channel NSIDE-4 files in both
+  orderings:
+
+  - A full-length array with a repeated entry loaded with no error when no
+    ``region`` was given: the pixel named twice (6, at positions 5 and 6) kept
+    the later row and the pixel named by no entry (5) was 0 K. An array of 193
+    entries, the whole grid and then pixel 0 again, also loaded, with pixel 0
+    holding the last row.
+  - A full-length array with negative entries between -192 and -1 loaded with no
+    error when no ``region`` was given, the negative entries counting back from
+    the end of the map. With -1 in place of 0, row 0 went to pixel 191 and was
+    overwritten by row 191, and pixel 0 was 0 K. With -1 in place of 191, or
+    with every entry shifted down by 192, the map was the valid file's. An
+    unsigned 64-bit entry of ``2**64 - 1`` was read as -1.
+  - A full-length array with an entry of 192 or 1000000 raised a bare
+    ``IndexError`` when no ``region`` was given.
+  - A 0-d ``hpx_inds`` loaded as a one-pixel sky.
+  - Repeated, negative and too-large entries in a partial-sky file, and in a
+    full-length array loaded with a ``region``, already raised ``ValueError``,
+    without naming the file.
+  - pyradiosky's reader already stopped non-integer (float, bool, complex and
+    byte-string) and 2-D arrays and arrays whose length differs from the Stokes
+    pixel axis, with a ``ValueError`` that does not name the file, and an empty
+    array, with a bare ``IndexError``.
+
+  No load of a valid ``hpx_inds`` changed in the sample tried. All 1584 loads
+  that succeeded before are bit-identical in every field of the model (NSIDE 4;
+  natural, reversed and permuted full sky, ascending and shuffled partial sky,
+  all pixels but one, and a single pixel; RING and NESTED; K, mK and Jy/sr; with
+  and without a ``region``; 'full', 'subband', 'spectral_index' and 'flat').
+
 - ``pyradiosky_file`` now returns the right map for every frequency of a
   HEALPix file whose channels are not stored in ascending frequency order. It
   sorts the file's channels first, reordering every per-channel array

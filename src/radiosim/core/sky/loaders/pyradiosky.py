@@ -11,6 +11,7 @@ import logging
 import os
 import warnings
 from collections.abc import Sequence
+from importlib import import_module
 from typing import TYPE_CHECKING, Any, Literal
 
 import astropy.units as u
@@ -26,7 +27,13 @@ from ..support.brightness import (
     surface_brightness_to_kelvin,
 )
 from ..support.frequencies import validate_observation_frequencies
-from ..support.healpix_geometry import ordered_row, ordering_from_hpx_order
+from ..support.healpix_geometry import (
+    ordered_row,
+    ordering_from_hpx_order,
+    require_integer_hpx_inds,
+    require_one_row_per_hpx_ind,
+    validate_hpx_inds,
+)
 from ..support.healpy import lazy_healpy as hp
 from ..support.point_builder import point_source_data_from_mapping
 from ..support.point_frames import point_frame_to_icrs
@@ -163,8 +170,11 @@ def load_pyradiosky_file(
     ValueError
         If the file has an unsupported ``component_type``, if a
         HEALPix file with ``spectral_type='spectral_index'`` or
-        ``'flat'`` is loaded without explicit frequencies, or if a
-        HEALPix file stores two channels at the same frequency.
+        ``'flat'`` is loaded without explicit frequencies, if a HEALPix
+        file stores two channels at the same frequency, or if a HEALPix
+        file's ``Header/hpx_inds`` is not a 1-D, non-empty integer array of
+        distinct pixels inside ``[0, npix)`` with one entry per component of
+        ``Data/stokes``.
     UnsupportedPointFrameError
         A ``ValueError`` subclass, naming the file and its frame, if a point
         file's frame cannot be transformed to ICRS (or is time-dependent and
@@ -175,6 +185,7 @@ def load_pyradiosky_file(
         raise FileNotFoundError(f"Sky model file not found: {filename}")
 
     sky = _pyradiosky_cls()()
+    _check_skyh5_pixel_indices(filename)
     sky.read(filename, filetype=filetype)
 
     if sky.component_type == "healpix":
@@ -407,6 +418,63 @@ def load_pyradiosky_file(
     if provenance is not None:
         sky_model = sky_model.replace(provenance=provenance)
     return sky_model
+
+
+def _header_text(value: Any) -> str:
+    """Decode a skyh5 header string the way pyradiosky's reader does."""
+    return np.asarray(value).tobytes().decode("utf-8", errors="replace")
+
+
+def _check_skyh5_pixel_indices(filename: str) -> None:
+    """Reject a HEALPix skyh5 file whose stored ``hpx_inds`` is not usable.
+
+    The checks are the ones :func:`load_skyh5_multifile` applies, made on the
+    stored arrays before pyradiosky reads the file. pyradiosky itself accepts
+    repeated and out-of-range indices, reads a 0-d dataset as one index, and
+    reports the other invalid arrays without naming the file (an empty one as
+    a bare ``IndexError``).
+
+    A file that is not HDF5, is not a HEALPix sky, or lacks an entry these
+    checks need is left to pyradiosky's reader.
+
+    Raises
+    ------
+    ValueError
+        If ``Header/hpx_inds`` is not a 1-D, non-empty integer array of
+        distinct pixels inside ``[0, npix)`` with one entry per component of
+        ``Data/stokes``.
+    """
+    # h5py ships no type information; loaded by name it is typed ``Any``.
+    h5: Any = import_module("h5py")
+    if not h5.is_hdf5(filename):
+        return
+    with h5.File(filename, "r") as handle:
+        needed = (
+            "Header/component_type",
+            "Header/nside",
+            "Header/hpx_inds",
+            "Data/stokes",
+        )
+        if any(name not in handle for name in needed):
+            return
+        if _header_text(handle["Header/component_type"][()]) != "healpix":
+            return
+        nside = int(handle["Header/nside"][()])
+        hpx_order = (
+            _header_text(handle["Header/hpx_order"][()])
+            if "Header/hpx_order" in handle
+            else "ring"
+        )
+        hpx_inds = np.asarray(handle["Header/hpx_inds"][()])
+        stokes_shape = tuple(handle["Data/stokes"].shape)
+
+    source = f"pyradiosky HEALPix file {filename!r}"
+    require_integer_hpx_inds(hpx_inds, source=source)
+    validate_hpx_inds(hpx_inds, nside=nside, hpx_order=hpx_order, source=source)
+    # Only a (4, Nfreqs, Ncomponents) array has a pixel axis to compare:
+    # pyradiosky also reads a one-pixel sky stored without that axis.
+    if len(stokes_shape) == 3:
+        require_one_row_per_hpx_ind(stokes_shape[-1], hpx_inds.size, source=source)
 
 
 def _frequency_sorted_healpix(psky: Any, filename: str) -> Any:
