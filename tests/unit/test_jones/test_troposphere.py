@@ -366,6 +366,66 @@ def test_the_height_correction_applies_only_to_the_hydrostatic_component() -> No
         )
 
 
+_AT_OR_BELOW_THE_HORIZON_DEG = [0.0, -1e-6, -0.57, -5.0, -90.0, 180.0, 185.0]
+
+
+@pytest.mark.parametrize("alt_deg", _AT_OR_BELOW_THE_HORIZON_DEG)
+@pytest.mark.parametrize("component", ["hydrostatic", "wet"])
+def test_the_niell_functions_refuse_a_direction_at_or_below_the_horizon(
+    component: str, alt_deg: float
+) -> None:
+    """No slant path leaves the antenna there, so no number is the right one.
+
+    The continued fraction does not diverge at the horizon: unrefused, it runs
+    on to 56.3 (hydrostatic, 45 degrees north, sea level) and 130.2 (wet) at
+    -0.57 degrees, which look like mapping factors.  The message names the
+    function and the offending elevation, also when it hides in a batch of
+    good ones.
+    """
+    alt_rad = math.radians(alt_deg)
+    for value in (alt_rad, np.array([0.5, alt_rad, 1.0])):
+        with pytest.raises(
+            ValueError, match="niell_mapping_function is defined only above the"
+        ) as caught:
+            niell_mapping_function(
+                value, component=component, latitude_deg=45.0, height_m=1073.0
+            )
+        assert f"alt_rad={alt_rad!r} " in str(caught.value)
+
+
+@pytest.mark.parametrize("alt_deg", _AT_OR_BELOW_THE_HORIZON_DEG)
+def test_the_flat_mapping_refuses_a_direction_at_or_below_the_horizon(
+    alt_deg: float,
+) -> None:
+    """``1 / sin(el)`` is infinite at the horizon and negative below it."""
+    with pytest.raises(
+        ValueError, match="simple_mapping_function is defined only above the"
+    ):
+        simple_mapping_function(math.radians(alt_deg))
+
+
+def test_a_nan_elevation_is_refused_rather_than_mapped() -> None:
+    with pytest.raises(ValueError, match="niell_mapping_function .* alt_rad=nan"):
+        niell_mapping_function(math.nan, component="wet", latitude_deg=45.0)
+    with pytest.raises(ValueError, match="simple_mapping_function .* alt_rad=nan"):
+        simple_mapping_function(math.nan)
+
+
+@pytest.mark.parametrize("mapping_function", ["niell", "simple"])
+@pytest.mark.parametrize("zenith_opacity", [None, 0.1])
+def test_the_term_refuses_a_direction_below_the_horizon(
+    mapping_function: str, zenith_opacity: float | None
+) -> None:
+    """``minimum_elevation_deg: 0`` accepts what the horizon mask passes, no more.
+
+    Unrefused, an opacity below the horizon is a gain: ``exp(-tau_0 / (2 sin
+    el))`` is 152 at -0.57 degrees for ``tau_0 = 0.1``.
+    """
+    term = _term(mapping_function=mapping_function, zenith_opacity=zenith_opacity)
+    with pytest.raises(ValueError, match="is defined only above the horizon"):
+        _evaluate(term, _directions(np.array([30.0, -0.57])))
+
+
 def test_an_unknown_component_is_rejected() -> None:
     with pytest.raises(ValueError, match="hydrostatic"):
         niell_mapping_function(
