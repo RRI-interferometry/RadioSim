@@ -299,3 +299,100 @@ class TestSparseVisibility:
             sparse_vis,
             dense_vis,
         )
+
+
+class TestFullLengthPermutedIndices:
+    """A full-length ``hpx_inds`` in another order is not a dense map."""
+
+    NSIDE = 4
+    NPIX = 192
+
+    def _cube(self, ordering: str = "ring") -> tuple[HealpixData, np.ndarray]:
+        permutation = np.random.default_rng(38).permutation(self.NPIX)
+        # Column j is pixel permutation[j]; its values name that pixel.
+        pixel = permutation.astype(np.float64)
+        maps = np.stack([pixel, 1000.0 + pixel])
+        return (
+            HealpixData(
+                maps=maps,
+                nside=self.NSIDE,
+                frequencies=np.array([100e6, 150e6]),
+                hpx_inds=permutation,
+                ordering=ordering,
+                q_maps=-maps,
+                u_maps=2 * maps,
+                v_maps=3 * maps,
+            ),
+            permutation,
+        )
+
+    def test_is_sparse(self) -> None:
+        healpix, _ = self._cube()
+        assert healpix.n_pixels == healpix.full_n_pixels
+        assert healpix.is_sparse
+
+    def test_natural_order_stays_dense(self) -> None:
+        healpix = HealpixData(
+            maps=np.arange(self.NPIX, dtype=np.float64)[None],
+            nside=self.NSIDE,
+            frequencies=np.array([100e6]),
+            hpx_inds=np.arange(self.NPIX),
+        )
+        assert not healpix.is_sparse
+        assert healpix.require_dense("x") is healpix
+        assert healpix.to_dense() is healpix
+
+    def test_to_dense_places_every_column(self) -> None:
+        healpix, _ = self._cube()
+        dense = healpix.to_dense()
+        assert not dense.is_sparse
+        assert dense.hpx_inds is None
+        pixel = np.arange(self.NPIX, dtype=np.float64)
+        expected = np.stack([pixel, 1000.0 + pixel])
+        np.testing.assert_array_equal(dense.maps, expected)
+        np.testing.assert_array_equal(dense.q_maps, -expected)
+        np.testing.assert_array_equal(dense.u_maps, 2 * expected)
+        np.testing.assert_array_equal(dense.v_maps, 3 * expected)
+
+    def test_operations_that_need_a_dense_map_refuse_it(self) -> None:
+        healpix, _ = self._cube()
+        match = "192/192 pixels stored, not in their natural order"
+        with pytest.raises(ValueError, match=match):
+            healpix.require_dense("plotting")
+        with pytest.raises(ValueError, match=match):
+            healpix.reordered("nest")
+        with pytest.raises(ValueError, match=match):
+            healpix.zero_outside_mask(np.ones(self.NPIX, dtype=bool))
+
+    def test_crop_keeps_the_masked_pixels(self) -> None:
+        healpix, _ = self._cube()
+        mask = np.zeros(self.NPIX, dtype=bool)
+        mask[[3, 50, 77]] = True
+        cropped = healpix.cropped_to_mask(mask)
+        np.testing.assert_array_equal(np.sort(cropped.hpx_inds), [3, 50, 77])
+        # Each kept column still holds the value that names its pixel.
+        np.testing.assert_array_equal(cropped.maps[0], cropped.hpx_inds)
+        np.testing.assert_array_equal(cropped.maps[1], 1000.0 + cropped.hpx_inds)
+
+    @pytest.mark.parametrize("ordering", ["ring", "nest"])
+    def test_point_materialization_puts_flux_at_its_pixel(
+        self, precision: PrecisionConfig, ordering: str
+    ) -> None:
+        healpix, _ = self._cube(ordering)
+        sky = SkyModel(healpix=healpix, reference_frequency=100e6, precision=precision)
+        with pytest.warns(UserWarning, match="lossy"):
+            point = materialize_point_sources_model(
+                sky, lossy=True, frequency=100e6
+            ).point
+        # Flux is proportional to the stored value, which is the pixel number.
+        pixel = hp.ang2pix(
+            self.NSIDE,
+            np.rad2deg(point.ra_rad),
+            np.rad2deg(point.dec_rad),
+            nest=ordering == "nest",
+            lonlat=True,
+        )
+        kept = point.flux > 0
+        ratio = point.flux[kept] / pixel[kept]
+        np.testing.assert_allclose(ratio, ratio[0], rtol=1e-6)
+        assert kept.sum() == self.NPIX - 1  # pixel 0 holds 0 K
