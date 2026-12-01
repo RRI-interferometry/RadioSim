@@ -86,20 +86,35 @@ def load_test_sources(
     is a deterministic ring at ``dec_deg``; ``distribution="random"`` draws
     positions uniform on the sphere (``sin(dec)`` uniform) inside the band
     ``[max(-90, dec_deg - w), min(90, dec_deg + w)]``, ``w = dec_range_deg``
-    (default 10 deg), with flux uniform on ``[flux_min, flux_max]`` (default
-    1 to 10). ``representation="healpix_map"`` then rasterizes the catalog at
-    ``nside`` over ``frequencies``.
+    (default 10 deg), with flux uniform on ``[flux_min, flux_max]`` (1 to 10 Jy
+    when neither bound is given; giving only one is an error).
+    ``representation="healpix_map"`` then rasterizes the catalog at ``nside``
+    over ``frequencies``.
+
+    Raises
+    ------
+    ValueError
+        If only one of ``flux_min`` and ``flux_max`` is given, if HEALPix
+        output is requested without ``frequencies``, or for any argument
+        :func:`create_test_sources` refuses.
     """
     from ..operations.factories import create_test_sources
     from ..operations.operations import materialize_healpix_model
     from ..support.frequencies import validate_observation_frequencies
 
     brightness = BrightnessConversion(brightness_conversion)
-    flux_range = (
-        (flux_min, flux_max)
-        if flux_min is not None and flux_max is not None
-        else (1.0, 10.0)
-    )
+    if flux_min is not None and flux_max is not None:
+        flux_range = (flux_min, flux_max)
+    elif flux_min is None and flux_max is None:
+        flux_range = (1.0, 10.0)
+    else:
+        given, missing = (
+            ("flux_min", "flux_max") if flux_max is None else ("flux_max", "flux_min")
+        )
+        raise ValueError(
+            f"test_sources got {given}={flux_min if flux_max is None else flux_max!r} "
+            f"without {missing}. Give both flux bounds, or neither for 1 to 10 Jy."
+        )
     sky = create_test_sources(
         num_sources=num_sources,
         flux_range=flux_range,

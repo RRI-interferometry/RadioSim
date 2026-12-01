@@ -820,6 +820,7 @@ class TestSourcesConfig(SkySourceConfig):
     distribution: Literal["uniform", "random"] = "uniform"
     #: Seed of the ``random`` draw; omitted draws fresh OS entropy.
     seed: int | None = None
+    #: Flux bounds, given together; neither draws 1 to 10 Jy.
     flux_min: NonNegativeFiniteFloat | None = None
     flux_max: NonNegativeFiniteFloat | None = None
     dec_deg: Annotated[float, Field(ge=-90.0, le=90.0, allow_inf_nan=False)] | None = (
@@ -3028,6 +3029,16 @@ def collect_semantic_issues(config: RadioSimConfig) -> tuple[ConfigIssue, ...]:
                     )
                 )
         if isinstance(source, TestSourcesConfig):
+            if (source.flux_min is None) != (source.flux_max is None):
+                missing = "flux_max" if source.flux_max is None else "flux_min"
+                given = "flux_min" if source.flux_max is None else "flux_max"
+                issues.append(
+                    ConfigIssue(
+                        f"{base}.{missing}",
+                        "incomplete_test_source_flux_range",
+                        f"must be given with {given}; give both bounds or neither",
+                    )
+                )
             if (
                 source.flux_min is not None
                 and source.flux_max is not None
