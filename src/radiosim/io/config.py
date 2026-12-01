@@ -3874,8 +3874,8 @@ def create_default_config(output_path: str | Path) -> DefaultConfigFiles:
     """Write a runnable starter configuration and the layout it names.
 
     The template is a complete, valid document: a five-antenna HERA-like
-    array at the HERA site, ten synthetic ``test_sources`` (no download),
-    two 60 s integrations in three 1 MHz channels at 100-102 MHz, the
+    array at the HERA site, ten synthetic ``test_sources`` with a flat
+    spectrum (no download), two 60 s integrations in three 1 MHz channels at 100-102 MHz, the
     ``rime`` solver on the NumPy backend, and ``offline: true``.  Its
     layout is written next to it as ``antenna_layout.txt``, and its workflow
     saves an HDF5 result, so running it unedited writes
@@ -3921,7 +3921,7 @@ def create_default_config(output_path: str | Path) -> DefaultConfigFiles:
                     "flux_max": 5.0,
                     "dec_deg": -30.72,
                     "dec_range_deg": 10.0,
-                    "spectral_index": -0.7,
+                    "spectral_index": 0.0,
                 }
             ]
         },
