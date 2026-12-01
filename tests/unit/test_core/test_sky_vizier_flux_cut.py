@@ -2,20 +2,20 @@
 server is sent.
 
 The definition tested here: a row loads exactly when its loaded flux, the
-catalogued value times the unit factor in float64, is at or above the limit.
-The server's constraint must never exclude such a row and must be a token
-VizieR accepts on the column (an integer for WENSS's ``int32`` ``Sint``);
-rows it returns below the limit are dropped by the loader without tripping
-the rule that raises when every returned row fails the row rules.
+double nearest the printed value in Jy, is at or above the limit. The server's
+constraint must never exclude such a row and must be a token VizieR accepts on
+the column (an integer for WENSS's ``int32`` ``Sint``); rows it returns below
+the limit are dropped by the loader without tripping the rule that raises when
+every returned row fails the row rules.
 
-Expected tokens are written out by hand or computed here with ``decimal``
-arithmetic at 2000 digits; expected rows are read from the captured answers'
-text (``tests/fixtures/flux_cut``, recorded from the CfA mirror). The parent
-commit sent ``>={flux_limit / factor}``; every test that names a parent
-behaviour fails on it for that reason.
+Expected tokens are written out by hand or follow from the definition with
+``fractions`` arithmetic, and a float token is held to what it must do under
+several models of the server's comparison; expected rows are read from the
+captured answers' text (``tests/fixtures/flux_cut``, recorded from the CfA
+mirror). Before the flux-cut fix the loader sent ``>={flux_limit / factor}``.
 
 Module-level imports name only symbols that predate the fix, so this file can
-also run against the parent commit as the control.
+also run against an earlier commit as the control.
 """
 
 from __future__ import annotations
@@ -24,22 +24,34 @@ import json
 import logging
 import math
 import re
-from decimal import ROUND_FLOOR, Decimal, localcontext
+import warnings
+from collections.abc import Callable
+from decimal import (
+    ROUND_HALF_DOWN,
+    ROUND_HALF_EVEN,
+    ROUND_HALF_UP,
+    Decimal,
+    localcontext,
+)
+from fractions import Fraction
 
 import numpy as np
 import pytest
 from astropy.table import MaskedColumn, Table
+from astropy.utils.metadata import MergeConflictWarning
 from astroquery.vizier.core import VizierClass
 
 from radiosim.core.precision import PrecisionConfig
 from radiosim.core.sky.loaders.vizier import core as vizier_core
+from radiosim.core.sky.operations.region import SkyRegion
 from radiosim.core.sky.registry import VIZIER_POINT_CATALOGS
 from tests.fixtures.flux_cut_answers import (
     CASES,
-    UNRECOGNISABLE_TOKEN_ANSWER,
     answer_bytes,
     capture_log,
+    unrecognisable_token_answer,
 )
+from tests.fixtures.vizier_answers import field_attributes
 
 PRECISION = PrecisionConfig.standard()
 MAX_TOKEN = ">=1000000000000000"
@@ -50,43 +62,57 @@ MAX_TOKEN = ">=1000000000000000"
 # ---------------------------------------------------------------------------
 
 
-def _quotient(limit: float, factor: float) -> Decimal:
-    """``limit / factor`` of the two doubles, to 2000 digits (exact for every
-    terminating quotient here; a non-terminating one cannot sit on the 9-digit
-    grid the float token is rounded to)."""
-    return Decimal(limit) / Decimal(factor)
+def _loaded_jy(value: Fraction, exponent: int) -> float:
+    """The loaded flux of a row printed ``value``: the nearest double in Jy."""
+    return float(value * Fraction(10) ** exponent)
 
 
-def _expected_integer_token(limit: float, factor: float) -> str | None:
-    """The least integer n with ``float(n) * factor >= limit`` (the product
-    rounded to a double by ``decimal``), or the documented bounds."""
+def _expected_integer_token(limit: float, exponent: int) -> str | None:
+    """The least integer whose loaded flux is at or above ``limit``, found by
+    bisection on the definition, or the documented bounds."""
+    in_unit = Fraction(limit) / Fraction(10) ** exponent
+    if in_unit > 10**15:
+        return MAX_TOKEN
+    if in_unit < -(10**15):
+        return None
+    low, high = -(10**15) - 1, 10**15 + 1  # low fails, high passes
+    while high - low > 1:
+        middle = (low + high) // 2
+        if _loaded_jy(Fraction(middle), exponent) >= limit:
+            high = middle
+        else:
+            low = middle
+    return f">={high}"
+
+
+# How a server may compare a printed value with the number it was sent: as they
+# stand, after rounding the cut to the column's decimals (CfA and IDIA; a tie
+# goes either way), or both in single precision.
+SERVER_MODELS: dict[str, Callable[[Decimal, Decimal, int], bool]] = {
+    "exact": lambda value, cut, places: value >= cut,
+    "half-even": lambda value, cut, places: value
+    >= _rounded(cut, places, ROUND_HALF_EVEN),
+    "half-up": lambda value, cut, places: value >= _rounded(cut, places, ROUND_HALF_UP),
+    "half-down": lambda value, cut, places: value
+    >= _rounded(cut, places, ROUND_HALF_DOWN),
+    "float32": lambda value, cut, places: np.float32(value) >= np.float32(cut),
+}
+
+
+def _rounded(cut: Decimal, places: int, rounding: str) -> Decimal:
     with localcontext() as ctx:
-        ctx.prec = 2000
-        quotient = _quotient(limit, factor)
-        if quotient > 10**15:
-            return MAX_TOKEN
-        if quotient < -(10**15):
-            return None
-        n = int(quotient.to_integral_value(rounding=ROUND_FLOOR)) - 1
-        while float(Decimal(n) * Decimal(factor)) < limit:
-            n += 1
-    return f">={n}"
+        ctx.prec = 60
+        return cut.quantize(Decimal(1).scaleb(-places), rounding=rounding)
 
 
-def _expected_float_token(limit: float, factor: float) -> str | None:
-    """``limit / factor`` lowered by a part in 2**21 of its magnitude, rounded
-    down to 9 decimals, written without exponent or trailing zeros."""
-    with localcontext() as ctx:
-        ctx.prec = 2000
-        quotient = _quotient(limit, factor)
-        if quotient > 10**15:
-            return MAX_TOKEN
-        if quotient < -(10**15):
-            return None
-        lowered = quotient - abs(quotient) / Decimal(2**21)
-        token = lowered.quantize(Decimal("1e-9"), rounding=ROUND_FLOOR)
-    text = format(token, "f").rstrip("0").rstrip(".")
-    return ">=" + ("0" if text in ("", "-0") else text)
+def _lowest_qualifying(limit: float, exponent: int, places: int) -> Fraction:
+    """The least number of ``places`` decimals whose loaded flux is at or above
+    ``limit`` (found from just below the limit upwards)."""
+    step = Fraction(1, 10**places)
+    n = math.floor(Fraction(limit) / Fraction(10) ** exponent / step) - 1
+    while _loaded_jy(n * step, exponent) < limit:
+        n += 1
+    return n * step
 
 
 # ---------------------------------------------------------------------------
@@ -147,14 +173,15 @@ def _sent_flux_constraint(key: str, limit: float) -> str | None:
 # ---------------------------------------------------------------------------
 
 # WENSS Sint (int32 mJy): the least integer whose loaded flux reaches the
-# limit. 0.043 Jy: 43 * 0.001 rounds to 0.043000000000000003 >= 0.043 and
-# 42 mJy is below; 0.0425 Jy: 43; 0.1 + 0.2 = 0.30000000000000004 Jy: 300 *
-# 0.001 rounds to 0.3, below it, so 301; 1/3 Jy: 334.
-# NVSS S1.4 (float mJy) and GLEAM Fpwide (float Jy): q = limit / factor,
-# q - |q| / 2**21, rounded down to 9 decimals. 1 mJy is q = 1 exactly:
+# limit. 0.043 Jy: 43 mJy loads as 0.043 and 42 mJy is below; 0.0425 Jy: 43;
+# 0.1 + 0.2 = 0.30000000000000004 Jy: 300 mJy loads as 0.3, below it, so 301;
+# 1/3 Jy: 334.
+# NVSS S1.4 (float mJy) and GLEAM Fpwide (float Jy): q = limit in the column's
+# unit, q - |q| / 2**21, rounded down to 9 decimals. 1 mJy is q = 1 (and 2e-17):
 # 1 - 1/2097152 = 0.999999523162841796875; 2.5 mJy: 2.5 - 0.00000119209...;
-# 1 Jy on NVSS: 1000 * (1 - 2**-21) less 2e-14 = 999.99952316284...;
-# -5 mJy is q = -5 exactly: -5.0000023841857... rounds down to -5.000002385;
+# 1 Jy on NVSS: 1000 * (1 - 2**-21) = 999.999523162841796875; 1e6 Jy:
+# 1e9 * (1 - 2**-21) = 999999523.162841796875;
+# -5 mJy is q = -5 (less 1e-16): -5.0000023841857... rounds down to -5.000002385;
 # 0.1 + 0.2 on NVSS: 300.00000000000004 - 0.00014305114746... = 299.99985694...;
 # 1e-12 Jy is 9.99999999999999959e-10 mJy, lowered below 1e-9: 0.
 TOKEN_TABLE: list[tuple[float, str | None, str | None, str | None]] = [
@@ -172,7 +199,7 @@ TOKEN_TABLE: list[tuple[float, str | None, str | None, str | None]] = [
     (-0.005, ">=-5", ">=-5.000002385", ">=-0.005000003"),
     (5e-324, ">=1", ">=0", ">=0"),
     (1e-12, ">=1", ">=0", ">=0"),
-    (1e6, ">=1000000000", ">=999999523.162841776", ">=999999.523162841"),
+    (1e6, ">=1000000000", ">=999999523.162841796", ">=999999.523162841"),
     (1e300, MAX_TOKEN, MAX_TOKEN, MAX_TOKEN),
     (-1e300, None, None, None),
 ]
@@ -189,16 +216,14 @@ def test_token_table(recording, limit, wenss, nvss, gleam):
     assert _sent_flux_constraint("gleam_egc", limit) == gleam
 
 
-def test_the_hand_table_agrees_with_the_decimal_derivation():
-    """The two independent derivations of the expected tokens agree."""
-    for limit, wenss, nvss, gleam in TOKEN_TABLE:
-        assert _expected_integer_token(limit, 1e-3) == wenss, limit
-        assert _expected_float_token(limit, 1e-3) == nvss, limit
-        assert _expected_float_token(limit, 1.0) == gleam, limit
+def test_the_hand_table_agrees_with_the_definition():
+    """The hand-written integer tokens are those the definition gives."""
+    for limit, wenss, _nvss, _gleam in TOKEN_TABLE:
+        assert _expected_integer_token(limit, -3) == wenss, limit
 
 
 # ---------------------------------------------------------------------------
-# 2. The token grid, by decimal arithmetic
+# 2. The token grid, by the definition
 # ---------------------------------------------------------------------------
 
 
@@ -214,24 +239,45 @@ def _grid() -> list[float]:
     return [0.0, -0.0, *positive, *(-x for x in small + large + inexact + [0.043])]
 
 
-@pytest.mark.parametrize(
-    ("key", "expected"),
-    [
-        ("wenss", _expected_integer_token),
-        ("nvss", _expected_float_token),
-        ("gleam_egc", _expected_float_token),
-    ],
-    ids=["integer mJy", "float mJy", "float Jy"],
-)
-def test_token_grid(recording, key, expected):
-    factor = VIZIER_POINT_CATALOGS[key].flux_unit_conversion_factor
+def test_integer_token_grid(recording):
     wrong = [
         (limit, sent, want)
         for limit in _grid()
-        if (sent := _sent_flux_constraint(key, limit))
-        != (want := expected(limit, factor))
+        if (sent := _sent_flux_constraint("wenss", limit))
+        != (want := _expected_integer_token(limit, -3))
     ]
     assert wrong == [], f"{len(wrong)} wrong token(s), e.g. {wrong[:5]}"
+
+
+@pytest.mark.parametrize(
+    ("key", "exponent", "places"),
+    [("nvss", -3, 1), ("lotss_dr2", -3, 3), ("vlssr", 0, 2), ("gleam_egc", 0, 6)],
+)
+def test_no_server_model_loses_a_row_a_float_token_must_keep(
+    recording, key, exponent, places
+):
+    """The least printed value that loads passes the token sent, however the
+    server compares; whatever it lets through below the limit lies within a
+    part in 2**20 of it, 2e-9, and half a printed unit when it rounds."""
+    lost, loose = [], []
+    for limit in _grid():
+        if abs(limit) > 1e6:
+            continue
+        token = _sent_flux_constraint(key, limit)
+        assert token is not None
+        cut = Decimal(token[2:])
+        lowest = _lowest_qualifying(limit, exponent, places)
+        value = Decimal(lowest.numerator) / Decimal(lowest.denominator)
+        lost += [
+            (limit, token, model)
+            for model, keeps in SERVER_MODELS.items()
+            if not keeps(value, cut, places)
+        ]
+        in_unit = Fraction(limit) / Fraction(10) ** exponent
+        if Fraction(cut) < in_unit - abs(in_unit) / 2**20 - Fraction(2, 10**9):
+            loose.append((limit, token))
+    assert lost == [], f"{len(lost)} lost, e.g. {lost[:5]}"
+    assert loose == [], f"{len(loose)} loose, e.g. {loose[:5]}"
 
 
 def test_every_token_is_a_plain_number(recording):
@@ -308,7 +354,7 @@ class _CapturedVizier:
     def _answer(self, method, center, **kwargs) -> _Response:
         sint = self.column_filters.get("Sint")
         if sint is not None and Decimal(sint[2:]) != Decimal(sint[2:]).to_integral():
-            return _Response(UNRECOGNISABLE_TOKEN_ANSWER)
+            return _Response(unrecognisable_token_answer(sint))
         request = _request(
             method, center, self.columns, self.column_filters, self.row_limit, **kwargs
         )
@@ -401,7 +447,8 @@ def test_wenss_4001_mjy_loads(captured):
 
 def test_the_fake_rejects_fractional_sint_as_the_real_server_did():
     """Every captured answer to a ``Sint`` constraint with a fraction is
-    VizieR's error, and the fake answers such a request with one of them."""
+    VizieR's error naming that token, and the fake's answer to the token
+    reports the same errors."""
     log = capture_log()
     sint = {
         name: entry["request"]["filters"]["Sint"]
@@ -427,7 +474,22 @@ def test_the_fake_rejects_fractional_sint_as_the_real_server_did():
             f'name="Error" value="Unrecognisable token in: &gt;{token[1:]}"' in content
         )
         assert "<TR>" not in content
-    assert UNRECOGNISABLE_TOKEN_ANSWER == answer_bytes("wenss_43mjy.parent__0")
+        errors = re.findall(r'<INFO name="Error".*?/>', content)
+        faked = unrecognisable_token_answer(token).decode()
+        assert errors and re.findall(r'<INFO name="Error".*?/>', faked) == errors
+
+
+def test_a_fractional_sint_constraint_raises_with_the_servers_own_words(monkeypatch):
+    """A loader that sent a fraction on ``Sint`` would raise naming its token."""
+    monkeypatch.setattr(vizier_core, "Vizier", _CapturedVizier)
+    monkeypatch.setattr(vizier_core, "require_service", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        vizier_core, "_vizier_flux_constraint", lambda *_a, **_k: ">=123.75"
+    )
+    with pytest.raises(RuntimeError, match=r"Unrecognisable token in: >=123\.75"):
+        vizier_core._load_from_vizier_catalog(
+            "wenss", 0.12375, precision=PRECISION, region=CASES["wenss_43mjy"][1]
+        )
 
 
 def test_a_wenss_row_at_the_limit_loads(captured):
@@ -455,7 +517,7 @@ def test_a_mals_dr2_row_at_the_limit_loads(captured):
     key, _region, limit, _selection = CASES["mals_dr2_at_row"]
     printed = _answer_column("mals_dr2_at_row.new__0", "FluxTot")
     assert printed == ["2.644966944599999592e-01"]
-    assert float(printed[0]) * 1e-3 == limit
+    assert _loaded_jy(Fraction(printed[0]), -3) == limit
     assert _answer_column("mals_dr2_at_row.parent__0", "FluxTot") == []
     sky = _load("mals_dr2_at_row", captured)
     assert np.asarray(sky.point.flux).tolist() == [limit]
@@ -474,19 +536,184 @@ def test_rows_the_server_returns_below_the_limit_give_an_empty_model(captured, c
     assert "no fetched row passed the flux limit" in warned[0].getMessage()
 
 
-def test_a_float_column_row_below_the_limit_by_its_conversion_does_not_load(
-    captured,
-):
-    """NVSS ``S1.4`` is ``F8.1``; VizieR rounds a cut on it to one decimal, so
-    the answer holds the 4.1 mJy row. Its loaded flux, 4.1 * 0.001 =
-    0.0040999999999999995, is below 0.0041 Jy, so by the definition it does
-    not load; every row of 4.2 mJy and up does."""
-    printed = [Decimal(t) for t in _answer_column("nvss_4p1mjy.new__0", "S1.4")]
-    assert len(printed) == 21 and min(printed) == Decimal("4.1")
-    assert float(Decimal("4.1")) * 1e-3 < 0.0041
+def test_a_row_printed_at_the_typed_limit_loads(captured):
+    """NVSS ``S1.4`` is ``F8.1``. The 4.1 mJy row loads as 0.0041 Jy, which is
+    at the limit 0.0041 typed; times 0.001 it was 0.0040999999999999995 and did
+    not load."""
+    printed = [Fraction(t) for t in _answer_column("nvss_4p1mjy.new__0", "S1.4")]
+    assert len(printed) == 21 and min(printed) == Fraction("4.1")
+    assert 4.1 * 1e-3 < 0.0041
     sky = _load("nvss_4p1mjy", captured)
     loaded = sorted(np.asarray(sky.point.flux).tolist())
-    assert loaded == sorted(float(p) * 1e-3 for p in printed if p > Decimal("4.1"))
+    assert loaded == sorted(_loaded_jy(p, -3) for p in printed)
+    assert loaded[0] == 0.0041
+
+
+# ---------------------------------------------------------------------------
+# 3b. A server that rounds the cut, then limits the rows
+# ---------------------------------------------------------------------------
+
+NVSS_ANSWER = answer_bytes("nvss_4p1mjy.new__0")
+
+
+class _ModelServer:
+    """VizieR on an NVSS cone, modelled: it compares ``S1.4`` with the cut as
+    ``model`` says, keeps at most ``row_limit`` of the rows that pass, in table
+    order, and says when it stopped there (``OVERFLOW``), as CfA and IDIA do.
+    The answer is the captured one with its rows replaced."""
+
+    fluxes: list[str] = []
+    model: str = "exact"
+
+    def __init__(self, columns, row_limit):
+        self.row_limit = row_limit
+        self.column_filters: dict[str, str] = {}
+
+    def _answer(self) -> _Response:
+        cut = Decimal(self.column_filters["S1.4"][2:])
+        keeps = SERVER_MODELS[self.model]
+        captured_rows = re.findall(rb"<TR>.*?</TR>\n", NVSS_ANSWER)
+        rows = [
+            re.sub(
+                rb"(</TD><TD>)[0-9.]+(</TD>)",
+                rb"\g<1>%s\2" % text.encode(),
+                row,
+                count=1,
+            )
+            for row, text in zip(captured_rows, self.fluxes, strict=False)
+        ]
+        passing = [
+            row
+            for row, text in zip(rows, self.fluxes, strict=True)
+            if keeps(Decimal(text), cut, 1)
+        ]
+        stopped = 0 <= self.row_limit <= len(passing)
+        sent = passing[: self.row_limit] if stopped else passing
+        head, tail = (
+            NVSS_ANSWER.split(captured_rows[0])[0],
+            NVSS_ANSWER.split(b"</TR>")[-1],
+        )
+        body = head + b"".join(sent) + tail
+        if stopped:
+            body = body.replace(
+                b"  </TABLE>", b'<INFO name="QUERY_STATUS" value="OVERFLOW"/>  </TABLE>'
+            )
+        return _Response(body)
+
+    def query_region_async(self, center, **kwargs):
+        return self._answer()
+
+    def query_region(self, center, **kwargs):
+        return VizierClass()._parse_result(self._answer())
+
+    def get_catalogs_async(self, catalog):
+        return self._answer()
+
+    def get_catalogs(self, catalog):
+        return VizierClass()._parse_result(self._answer())
+
+
+@pytest.fixture
+def model_server(monkeypatch):
+    def install(model: str, fluxes: list[str]):
+        _ModelServer.model, _ModelServer.fluxes = model, fluxes
+        monkeypatch.setattr(vizier_core, "Vizier", _ModelServer)
+        monkeypatch.setattr(vizier_core, "require_service", lambda *_a, **_k: None)
+
+    return install
+
+
+PRINTED = ["3.9", "4.0", "4.1", "4.2", "4.3", "8.2", "2.5", "16.1", "4.1"]
+
+
+@pytest.mark.parametrize("model", sorted(SERVER_MODELS))
+@pytest.mark.parametrize(
+    "limit",
+    [0.0041, 0.00405, 0.00415, 0.0041000000000000003, 0.0082, 0.0161, 0.0025, 0.0],
+)
+def test_whatever_the_server_does_with_the_cut_the_printed_rows_decide(
+    model_server, model, limit
+):
+    model_server(model, PRINTED)
+    sky = vizier_core._load_from_vizier_catalog(
+        "nvss", limit, precision=PRECISION, region=CASES["nvss_4p1mjy"][1]
+    )
+    expected = sorted(
+        flux for t in PRINTED if (flux := _loaded_jy(Fraction(t), -3)) >= limit
+    )
+    assert sorted(np.asarray(sky.point.flux).tolist()) == expected
+
+
+def test_max_rows_counts_a_row_the_rounded_cut_lets_through(model_server, caplog):
+    """The cut for 4.05 mJy is rounded to 4.0, so the server sends the 4.0 mJy
+    row and counts it: three rows sent, two loaded, and the load says that it
+    stopped. Without a limit every row from 4.1 mJy up loads."""
+    model_server("half-even", PRINTED)
+    with caplog.at_level(logging.WARNING, logger=vizier_core.logger.name):
+        sky = vizier_core._load_from_vizier_catalog(
+            "nvss", 0.00405, precision=PRECISION, max_rows=3
+        )
+    assert np.asarray(sky.point.flux).tolist() == [0.0041, 0.0042]
+    (record,) = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert "VizieR stopped the query at max_rows=3" in record.getMessage()
+    assert "not a complete sample" in record.getMessage()
+    assert sky.provenance.notes == (
+        "vizier/nvss; VizieR stopped the query at max_rows=3; the rows are not a "
+        "complete sample and an identical request may return others"
+    )
+
+
+def test_a_load_below_max_rows_says_nothing(model_server, caplog):
+    model_server("half-even", PRINTED)
+    with caplog.at_level(logging.WARNING, logger=vizier_core.logger.name):
+        sky = vizier_core._load_from_vizier_catalog(
+            "nvss", 0.00405, precision=PRECISION, max_rows=8
+        )
+    # 4.0 (let through, dropped), 4.1, 4.2, 4.3, 8.2, 16.1 and 4.1: 7 rows sent.
+    assert sky.n_point_sources == 6
+    assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
+    assert sky.provenance.notes == "vizier/nvss"
+
+
+def test_a_union_says_how_many_of_its_queries_stopped(model_server, monkeypatch):
+    """``max_rows`` is per query; the two cones' answers hold 3 and 2 rows."""
+    model_server("exact", PRINTED)
+    answers = iter([["4.1", "4.2", "4.3", "8.2"], ["4.1", "4.2"]])
+
+    def query_region(self, center, **kwargs):
+        _ModelServer.fluxes = next(answers)
+        return VizierClass()._parse_result(self._answer())
+
+    monkeypatch.setattr(_ModelServer, "query_region", query_region)
+    region = SkyRegion.union(
+        [SkyRegion.cone(150.0, 2.0, 0.5), SkyRegion.cone(150.4, 2.0, 0.5)]
+    )
+    sky = vizier_core._load_from_vizier_catalog(
+        "nvss", 0.004, precision=PRECISION, region=region, max_rows=3
+    )
+    assert "stopped 1 of 2 queries at max_rows=3;" in sky.provenance.notes
+
+
+def test_a_union_load_merges_its_answers_without_a_warning(model_server):
+    """Two answers with a blank ``PA`` each carry ``null="NaN"`` in that
+    column's metadata, and NaN never equals NaN: astropy's merge warned of a
+    conflict. The blank position angles stay blank (0 on the model)."""
+    model_server("exact", PRINTED)
+    region = SkyRegion.union(
+        [SkyRegion.cone(150.0, 2.0, 0.5), SkyRegion.cone(150.4, 2.0, 0.5)]
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", MergeConflictWarning)
+        sky = vizier_core._load_from_vizier_catalog(
+            "nvss", 0.0041, precision=PRECISION, region=region
+        )
+    single = vizier_core._load_from_vizier_catalog(
+        "nvss", 0.0041, precision=PRECISION, region=SkyRegion.cone(150.0, 2.0, 0.5)
+    )
+    assert sorted(np.asarray(sky.point.flux)) == sorted(np.asarray(single.point.flux))
+    np.testing.assert_array_equal(
+        np.sort(sky.point.morphology.pa_deg), np.sort(single.point.morphology.pa_deg)
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -545,7 +772,31 @@ def test_rows_at_or_above_the_limit_are_judged_as_before():
         _wenss_table([(50, "S"), (60, "C"), (40, "S")]), "wenss", 0.043, "sources"
     )
     assert sources.n_sources == 1
-    assert sources.flux_jy.tolist() == [50 * 0.001]
+    assert sources.flux_jy.tolist() == [0.05]
+
+
+@pytest.mark.parametrize("flag", ["", "Q"], ids=["blank", "undocumented"])
+def test_an_unreadable_flag_below_the_limit_is_not_judged(flag):
+    """``flg1`` of a row below the limit may be anything; the row at the limit
+    loads. At or above the limit the same flag raises."""
+    sources = _extract(_wenss_table([(50, "S"), (40, flag)]), "wenss", 0.043, "sources")
+    assert sources.flux_jy.tolist() == [0.05]
+    with pytest.raises(RuntimeError, match="blank, masked or not one of"):
+        _extract(_wenss_table([(50, "S"), (43, flag)]), "wenss", 0.043, "sources")
+
+
+def test_a_masked_flag_below_the_limit_is_not_judged():
+    table = _wenss_table([(50, "S"), (40, "S")])
+    table["flg1"] = MaskedColumn(["S", "S"], mask=[False, True])
+    assert _extract(table, "wenss", 0.043, "sources").flux_jy.tolist() == [0.05]
+    with pytest.raises(RuntimeError, match="blank, masked or not one of"):
+        _extract(table, "wenss", 0.040, "sources")
+
+
+def test_a_masked_integer_flux_does_not_load():
+    table = _wenss_table([(50, "S"), (60, "S")])
+    table["Sint"] = MaskedColumn([50, 60], dtype=np.int32, mask=[False, True])
+    assert _extract(table, "wenss", 0.0, "sources").flux_jy.tolist() == [0.05]
 
 
 # ---------------------------------------------------------------------------
@@ -575,8 +826,11 @@ def test_an_integer_nvss_flux_raises():
         _extract(table, "nvss", 0.001, None)
 
 
-def test_only_wenss_declares_an_integer_flux_column():
-    """VizieR serves every other registry flux column as float32 or float64
-    (IDIA and CfA answers, 2026-11-25/26)."""
-    integer = sorted(k for k, e in VIZIER_POINT_CATALOGS.items() if e.flux_col_integer)
-    assert integer == ["wenss"]
+def test_the_registry_declares_the_flux_column_type_the_server_does():
+    """``datatype`` of every entry's flux column in its own captured answer:
+    an integer one is declared (WENSS) and no other."""
+    for key, info in VIZIER_POINT_CATALOGS.items():
+        served = field_attributes(key)[info.flux_col]["datatype"]
+        assert served in ("int", "short", "long", "float", "double"), key
+        assert info.flux_col_integer == (served in ("int", "short", "long")), key
+    assert VIZIER_POINT_CATALOGS["wenss"].flux_col_integer

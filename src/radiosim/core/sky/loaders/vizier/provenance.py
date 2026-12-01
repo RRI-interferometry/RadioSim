@@ -27,6 +27,7 @@ def _build_point_catalog_provenance(
     region: SkyRegion | None = None,
     row_selection: str | None = None,
     freq_mhz: float | None = None,
+    row_limit_note: str | None = None,
 ) -> SkyProvenance:
     """Build a ``SkyProvenance`` for a point-source catalog from its metadata.
 
@@ -48,6 +49,10 @@ def _build_point_catalog_provenance(
     (:meth:`VizierCatalogEntry.resolve_freq_mhz`), or, for a catalog of
     separately observed parts (``info.survey_parts``), the highest frequency
     of the parts the loaded rows come from. ``None`` uses ``info.freq_mhz``.
+
+    ``row_limit_note`` says that the server stopped at the row limit (a load
+    with ``max_rows``); it is appended to ``notes``. The completeness band stays
+    the flux cut's, which a truncated load does not reach.
     """
     saturation = getattr(info, "flux_saturation_jy", None)
     upper = float(saturation) if saturation is not None else float("inf")
@@ -97,6 +102,8 @@ def _build_point_catalog_provenance(
             notes += f" (row_selection={row_selection})"
     else:
         notes = f"racs/{catalog_key}"
+    if row_limit_note is not None:
+        notes += f"; {row_limit_note}"
     return SkyProvenance(
         flux_completeness_jy=flux_completeness,
         flux_completeness_freq_hz=float(info.freq_mhz if freq_mhz is None else freq_mhz)

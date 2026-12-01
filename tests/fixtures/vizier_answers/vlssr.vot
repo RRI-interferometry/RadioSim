@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<VOTABLE version="1.4" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns="http://www.ivoa.net/xml/VOTable/v1.3"
+  xsi:schemaLocation="http://www.ivoa.net/xml/VOTable/v1.3 http://www.ivoa.net/xml/VOTable/v1.3">
+ <DESCRIPTION>
+   VizieR Astronomical Server vizier.cfa.harvard.edu
+    Date: 2026-12-01T19:21:03 [V7.6.1]
+   Explanations and Statistics of UCDs:			See LINK below
+   In case of problem, please report to:	cds-question@unistra.fr
+ </DESCRIPTION>
+<!-- VOTable description at http://www.ivoa.net/Documents/latest/VOT.html -->
+<INFO name="service_protocol" value="ASU">  IVOID of the protocol through which the data was retrieved</INFO>
+<INFO name="request_date" value="2026-12-01T19:21:03">  Query execution date</INFO>
+<INFO name="request" value="https://vizier.cfa.harvard.edu/viz-bin/votable?-oc.form=d&amp;-source=VIII/97/catalog&amp;-out.max=25&amp;-out=RAJ2000,DEJ2000,Sp&amp;Sp=&amp;gt;=0&amp;">  Full request URL (POST)</INFO>
+<INFO name="contact" value="cds-question@unistra.fr">  Email or URL to contact publisher</INFO>
+<INFO name="server_software" value="VizieR/7.6.1">  Software version</INFO>
+<INFO name="publisher" value="CDS">  Data centre that produced the VOTable</INFO>
+<INFO name="header_format" value="mini"/>
+<INFO name="header_format" value="mini"/>
+
+<RESOURCE ID="yCat_8097" name="VIII/97" type="results">
+  <DESCRIPTION>74MHz VLA Low-frequency Sky Survey Redux (VLSSr) (Lane+, 2014)</DESCRIPTION>  <INFO name="ivoid" value="ivo://cds.vizier/viii/97">    IVOID of underlying data collection  </INFO>
+  <INFO name="data_ivoid" value="ivo://cds.vizier/viii/97">    IVOID of underlying data collection  </INFO>
+  <INFO name="creator" value="Lane W.M.">    First author or institution  </INFO>
+  <INFO name="cites" value="bibcode:2014MNRAS.440..327L">    Article or Data origin sources  </INFO>
+  <INFO name="journal" value="MNRA">    Journal name  </INFO>
+  <INFO name="original_date" value="2014">    Year of the article publication  </INFO>
+  <INFO name="reference_url" value="https://cdsarc.cds.unistra.fr/viz-bin/cat/VIII/97">    Dataset landing page  </INFO>
+  <INFO name="publication_date" value="2017-07-10">    Date of first publication in the data centre  </INFO>
+  <INFO name="rights_uri" value="https://cds.unistra.fr/vizier-org/licences_vizier.html">    Licence URI  </INFO>
+
+  <COOSYS ID="J2000" system="eq_FK5" equinox="J2000"/>
+  <TABLE ID="VIII_97_catalog" name="VIII/97/catalog">
+    <DESCRIPTION>VLSSr catalog</DESCRIPTION>
+<!-- VLSSr catalog (\originalcolumnnames) -->
+
+    <!-- Definitions of GROUPs and FIELDs -->
+    <FIELD name="RAJ2000" ucd="POS_EQ_RA_MAIN" ref="J2000" datatype="char" arraysize="11" xtype="hms">
+      <DESCRIPTION>Right ascension (J2000) (RA2000)</DESCRIPTION>
+<!-- Right ascension (J2000) (\original{RA2000}) -->
+
+    </FIELD>
+    <FIELD name="DEJ2000" ucd="POS_EQ_DEC_MAIN" ref="J2000" datatype="char" arraysize="11" xtype="dms">
+      <DESCRIPTION>Declination (J2000) (DEC2000)</DESCRIPTION>
+<!-- Declination (J2000) (\original{DEC2000}) -->
+
+    </FIELD>
+    <FIELD name="Sp" ucd="PHOT_FLUX_RADIO_87M" datatype="float" width="7" precision="2" unit="Jy">
+      <DESCRIPTION>[0.2/8498] Peak intensity at 74MHz; in Jy/beam (PEAK_INT)</DESCRIPTION>
+<!-- [0.2/8498] Peak intensity at 74MHz; in Jy/beam (\original{PEAK_INT}) -->
+
+    </FIELD>
+<DATA><TABLEDATA>
+<TR><TD>00 00 00.13</TD><TD>-04 02 40.3</TD><TD>0.64</TD></TR>
+<TR><TD>00 00 00.17</TD><TD>+68 10 24.1</TD><TD>1.28</TD></TR>
+<TR><TD>00 00 00.52</TD><TD>+00 41 31.2</TD><TD>0.59</TD></TR>
+<TR><TD>00 00 01.90</TD><TD>+38 59 39.8</TD><TD>0.72</TD></TR>
+<TR><TD>00 00 02.38</TD><TD>+75 42 48.6</TD><TD>0.59</TD></TR>
+<TR><TD>00 00 03.04</TD><TD>+09 57 05.9</TD><TD>3.48</TD></TR>
+<TR><TD>00 00 03.45</TD><TD>-28 24 21.7</TD><TD>0.73</TD></TR>
+<TR><TD>00 00 04.64</TD><TD>+31 47 28.8</TD><TD>0.47</TD></TR>
+<TR><TD>00 00 05.35</TD><TD>+43 43 30.2</TD><TD>0.47</TD></TR>
+<TR><TD>00 00 05.46</TD><TD>+57 31 19.4</TD><TD>1.13</TD></TR>
+<TR><TD>00 00 07.89</TD><TD>+75 40 01.2</TD><TD>2.06</TD></TR>
+<TR><TD>00 00 08.08</TD><TD>+12 50 20.5</TD><TD>0.53</TD></TR>
+<TR><TD>00 00 10.40</TD><TD>+30 56 00.7</TD><TD>0.47</TD></TR>
+<TR><TD>00 00 10.77</TD><TD>+25 26 19.3</TD><TD>0.39</TD></TR>
+<TR><TD>00 00 11.52</TD><TD>+79 22 36.3</TD><TD>1.05</TD></TR>
+<TR><TD>00 00 12.66</TD><TD>+29 11 10.1</TD><TD>1.19</TD></TR>
+<TR><TD>00 00 13.40</TD><TD>+37 47 26.3</TD><TD>0.62</TD></TR>
+<TR><TD>00 00 15.81</TD><TD>+10 02 22.8</TD><TD>0.63</TD></TR>
+<TR><TD>00 00 16.31</TD><TD>+53 47 42.4</TD><TD>0.91</TD></TR>
+<TR><TD>00 00 16.43</TD><TD>-34 10 13.8</TD><TD>1.17</TD></TR>
+<TR><TD>00 00 17.90</TD><TD>-08 08 30.9</TD><TD>0.57</TD></TR>
+<TR><TD>00 00 18.95</TD><TD>+27 13 33.2</TD><TD>0.45</TD></TR>
+<TR><TD>00 00 19.12</TD><TD>+19 03 00.9</TD><TD>0.90</TD></TR>
+<TR><TD>00 00 19.15</TD><TD>-27 25 17.4</TD><TD>0.56</TD></TR>
+<TR><TD>00 00 19.24</TD><TD>+27 39 33.4</TD><TD>0.58</TD></TR>
+</TABLEDATA></DATA>
+<INFO name="matches" value="25">matching records</INFO>
+
+<INFO name="Warning" value="truncated result (maxtup=25)"/><INFO name="QUERY_STATUS" value="OVERFLOW"> value="truncated result (maxtup=25)"</INFO>
+
+  </TABLE>
+</RESOURCE>
+</VOTABLE>

@@ -14,14 +14,16 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from fractions import Fraction
-from typing import TYPE_CHECKING, Protocol
+from io import BytesIO
+from typing import TYPE_CHECKING, Any, Protocol
 from xml.etree import ElementTree
 
 import astropy.units as u
 import numpy as np
 import numpy.typing as npt
 from astropy.coordinates import SkyCoord
-from astroquery.vizier import Vizier
+from astroquery.vizier import VizierClass
+from typing_extensions import override
 
 from radiosim.utils.network import require_service
 
@@ -49,6 +51,11 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# Units by name: ``u.deg`` is generated at run time, ``u.Unit("deg")`` is the
+# same object.
+_DEGREE = u.Unit("deg")
+_HOURANGLE = u.Unit("hourangle")
+
 
 # =========================================================================
 # Column extractors
@@ -72,18 +79,129 @@ def _float64_exact(data: np.ndarray) -> npt.NDArray[np.bool_]:
     return exact
 
 
+# VizieR's VOTable ``precision`` of a number column: a count of decimals
+# (``2``, ``F2``) or, after ``E``, of decimals of the mantissa (VizieR prints an
+# ``E18`` column as 2.644966944599999592e-01).
+_DECLARED_PRECISION = re.compile(r"(?P<form>[EF]?)(?P<digits>\d{1,2})")
+
+# A printed decimal ``n / 10**p`` is read back from its double by rounding
+# ``value * 10**p`` to the integer ``n``, whose error stays below one half up to
+# this ``n`` (2**-53 of it from the double and 2**-53 from the product).
+_RECOVERABLE_INTEGER = 2.0**51
+
+
+def _declared_precision(column: object) -> tuple[str, int] | None:
+    """``(form, digits)`` of a column's VOTable ``precision``, or ``None``.
+
+    astropy keeps the attribute in the column's ``meta``. ``form`` is ``"F"``
+    (``digits`` decimals) or ``"E"`` (``digits`` decimals of the mantissa).
+    """
+    declared = _meta(column).get("precision")
+    match = (
+        _DECLARED_PRECISION.fullmatch(declared) if isinstance(declared, str) else None
+    )
+    if match is None:
+        return None
+    return match["form"] or "F", int(match["digits"])
+
+
+def _scaled(values: npt.NDArray[np.float64], exponent: int) -> npt.NDArray[np.float64]:
+    """``values * 10**exponent``, each rounded once: the power of ten is an
+    exact double (up to 10**22) and is multiplied or divided by."""
+    return values / 10.0**-exponent if exponent < 0 else values * 10.0**exponent
+
+
+def _printed_fixed(
+    data: np.ndarray, decimals: int, exponent: int
+) -> npt.NDArray[np.float64] | None:
+    """The doubles nearest ``printed * 10**exponent``, where ``printed`` is each
+    value's own decimal number of ``decimals`` decimals, or ``None`` when some
+    value is not (or not only) the nearest of one such number."""
+    values = data.astype(np.float64)
+    integers = np.rint(values * 10.0**decimals)
+    back = (integers / 10.0**decimals).astype(data.dtype)
+    spacing = np.spacing(np.abs(data)).astype(np.float64)
+    if not np.all(
+        (np.abs(integers) < _RECOVERABLE_INTEGER)
+        & (back == data)
+        & (spacing < 10.0**-decimals)
+    ):
+        return None
+    return _scaled(integers, exponent - decimals)
+
+
+def _printed_scientific(
+    data: np.ndarray, decimals: int, exponent: int
+) -> npt.NDArray[np.float64] | None:
+    """As :func:`_printed_fixed` for a number printed with ``decimals`` decimals
+    of its mantissa (``-8.4743e-01``)."""
+    printed = [f"{float(value):.{decimals}e}".split("e") for value in data]
+    back = np.array([float(f"{m}e{e}") for m, e in printed], dtype=data.dtype)
+    step = np.array([float(f"1e{int(e) - decimals}") for _, e in printed])
+    spacing = np.spacing(np.abs(data)).astype(np.float64)
+    if not np.all((back == data) & (spacing < step)):
+        return None
+    return np.array(
+        [float(f"{m}e{int(e) + exponent}") for m, e in printed], dtype=np.float64
+    )
+
+
+def _printed_floats(
+    data: np.ndarray,
+    declared: tuple[str, int] | None,
+    exponent: int,
+    *,
+    where: str,
+) -> npt.NDArray[np.float64]:
+    """Floating values as printed, times ``10**exponent`` (finite values only).
+
+    A single-precision value is the nearest one to the printed number, which
+    its declared precision gives back; without one it is widened as it stands.
+    A double-precision value already is the double nearest the printed number,
+    so only a scaled one is read back, and only from a fixed-point print: a
+    scientific one (``E18``, more digits than a double holds) or an undeclared
+    one is scaled as it stands, rounded once. Values that are not what their
+    declared precision prints raise.
+    """
+    single = data.dtype.itemsize < 8
+    if declared is None or not (single or exponent):
+        return _scaled(data.astype(np.float64), exponent)
+    form, decimals = declared
+    if form == "E" and not single:
+        return _scaled(data.astype(np.float64), exponent)
+    read = _printed_fixed if form == "F" else _printed_scientific
+    values = read(data, decimals, exponent)
+    if values is None:
+        raise RuntimeError(
+            f"{where} is {data.dtype} declared with precision "
+            f"{form}{decimals}, and holds values that precision does not "
+            "identify, so the printed numbers cannot be recovered exactly. "
+            "The VizieR schema may have changed."
+        )
+    return values
+
+
 def _extract_masked_column(
     catalog: _NamedColumns,
     col_name: str,
     *,
     catalog_key: str,
+    decimal_exponent: int = 0,
 ) -> np.ndarray:
     """A numeric table column as a plain float64 ndarray, masked entries -> NaN.
+
+    Each value is the double nearest the number the catalogue prints, times
+    ``10**decimal_exponent`` (-3 turns mJy into Jy), rounded once. An integer
+    column and text are exact; a floating column is read back through the
+    decimal precision VizieR declares for it (:func:`_printed_floats`). The one
+    number that is not recovered is a scaled double printed with more digits
+    than a double holds (MALS DR2 ``FluxTot``, ``E18``): it is the correctly
+    rounded multiple of the parsed double.
 
     VizieR serves numbers as floating point or integer columns (WENSS
     ``Sint`` is ``int32``), each of which astroquery parses to a masked
     column whether or not any entry is masked. Every unmasked value is
-    converted exactly: floats widen to float64, and an integer must convert
+    converted exactly: floats as above, and an integer must convert
     back to itself (true of every integer of magnitude up to 2**53; a larger
     one float64 cannot hold raises). Text, which a catalog may use for
     decimal numbers, is parsed as such. Masked and non-finite entries become
@@ -99,6 +217,8 @@ def _extract_masked_column(
         Column name to extract.
     catalog_key : str
         Catalog named in the error when the column is not numeric.
+    decimal_exponent : int, default=0
+        Power of ten the values are multiplied by.
 
     Returns
     -------
@@ -110,8 +230,11 @@ def _extract_masked_column(
     ------
     TypeError
         If the column does not hold numbers that float64 represents exactly.
+    RuntimeError
+        If a floating value is not one its declared precision prints.
     """
     column = catalog[col_name]
+    declared = _declared_precision(column)
     # np.asarray strips astropy Column/Quantity wrappers (which carry units
     # like deg or mJy) down to a plain ndarray, preventing unit conflicts
     # when the caller multiplies by astropy units (e.g. * u.deg -> deg^2).
@@ -124,7 +247,14 @@ def _extract_masked_column(
     present = ~masked
     kind = data.dtype.kind
     if kind == "f":
-        values = data.astype(np.float64)
+        values = np.full(data.shape, np.nan, dtype=np.float64)
+        finite = present & np.isfinite(data)
+        values[finite] = _printed_floats(
+            data[finite],
+            declared,
+            decimal_exponent,
+            where=f"Catalog '{catalog_key}': column {col_name!r}",
+        )
     elif kind in "iu":
         inexact = present & ~_float64_exact(data)
         if np.any(inexact):
@@ -133,7 +263,7 @@ def _extract_masked_column(
                 f"and holds {int(np.count_nonzero(inexact))} integer(s) float64 "
                 f"cannot represent exactly (e.g. {data[inexact][0]})."
             )
-        values = data.astype(np.float64)
+        values = _scaled(data.astype(np.float64), decimal_exponent)
     elif kind in "US":
         values = np.full(data.shape, np.nan, dtype=np.float64)
         try:
@@ -143,6 +273,13 @@ def _extract_masked_column(
                 f"Catalog '{catalog_key}': column {col_name!r} holds text that "
                 f"is not a number ({exc}). The VizieR schema may have changed."
             ) from exc
+        if decimal_exponent:
+            finite = np.isfinite(values)
+            scale = Fraction(10) ** decimal_exponent
+            values[finite] = [
+                float(Fraction(text) * scale)
+                for text in data[finite].astype(str).tolist()
+            ]
     else:
         raise TypeError(
             f"Catalog '{catalog_key}': column {col_name!r} is {data.dtype}, not "
@@ -153,10 +290,15 @@ def _extract_masked_column(
     return values
 
 
+def _meta(item: object) -> dict[str, object]:
+    """The ``meta`` of a table or column, or an empty one if it has none."""
+    meta: dict[str, object] | None = getattr(item, "meta", None)
+    return {} if meta is None else meta
+
+
 def _table_name(table: object) -> str:
     """The VizieR name astroquery records in a parsed table's ``meta``."""
-    meta = getattr(table, "meta", None)
-    name = meta.get("name") if isinstance(meta, Mapping) else None
+    name = _meta(table).get("name")
     return name if isinstance(name, str) else ""
 
 
@@ -226,11 +368,17 @@ def _find_id_column(catalog: Table) -> str | None:
 
 
 def _extract_text_column(catalog: Table, col_name: str) -> np.ndarray:
-    """Extract a text-like astropy column as a plain string ndarray."""
-    return np.asarray(
-        np.ma.filled(np.ma.array(catalog[col_name]), fill_value=""),
-        dtype=str,
-    )
+    """A table column as a plain string ndarray, masked entries -> ``""``.
+
+    A column that is not text (an integer identifier) gives each value's own
+    text; only a text column can take ``""`` as its fill value.
+    """
+    column: Any = np.ma.array(catalog[col_name])
+    if column.dtype.kind in "USO":
+        return np.asarray(np.ma.filled(column, fill_value=""), dtype=str)
+    text: np.ndarray = np.asarray(column.data).astype(str)
+    text[np.broadcast_to(column.mask, text.shape)] = ""
+    return text
 
 
 @dataclass(frozen=True)
@@ -332,6 +480,7 @@ def _empty_vizier_sky(
     precision: PrecisionConfig,
     region: SkyRegion | None,
     row_selection: str | None,
+    row_limit_note: str | None = None,
 ):
     provenance = _build_point_catalog_provenance(
         info=info,
@@ -341,6 +490,7 @@ def _empty_vizier_sky(
         region=region,
         row_selection=row_selection,
         freq_mhz=_completeness_freq_mhz(info, _empty_vizier_sources(), freq_mhz),
+        row_limit_note=row_limit_note,
     )
     return create_empty(
         catalog_key,
@@ -367,6 +517,7 @@ class _VizierAnswer:
     unknown_columns: tuple[str, ...]
     has_rows: bool
     other_tables_with_rows: tuple[str, ...] = ()
+    truncated: bool = False
 
 
 def _local_name(tag: str) -> str:
@@ -393,61 +544,81 @@ def _read_vizier_answer(
     columns. ``has_rows`` is true when the ``TABLE`` named ``vizier_table``
     holds a row (``TR``) or a binary ``STREAM``; ``other_tables_with_rows``
     names any other ``TABLE`` (a nameless one as ``""``) that holds rows.
+    ``truncated`` is true when the server says it cut the rows off
+    (``QUERY_STATUS="OVERFLOW"``). The answer is read as a stream, so a
+    whole-catalogue answer is not held in memory twice.
     """
     if status_code != 200:
         return _VizierAnswer((f"HTTP status {status_code}",), (), False)
-    try:
-        root = ElementTree.fromstring(content)
-    except ElementTree.ParseError as exc:
-        return _VizierAnswer((f"the answer is not a VOTable ({exc})",), (), False)
-    if _local_name(root.tag) != "VOTABLE":
-        return _VizierAnswer(
-            (f"the answer is not a VOTable (root element {root.tag!r})",), (), False
-        )
     errors: list[str] = []
     unknown: set[str] = set()
     has_rows = False
+    truncated = False
     other_tables_with_rows: list[str] = []
-    for element in root.iter():
-        tag = _local_name(element.tag)
-        if tag == "TABLE":
-            if any(_local_name(d.tag) in {"TR", "STREAM"} for d in element.iter()):
-                name = element.get("name", "")
-                if name == vizier_table:
-                    has_rows = True
-                else:
-                    other_tables_with_rows.append(name)
-            continue
-        if tag != "INFO":
-            continue
-        name = element.get("name", "")
-        value = element.get("value", "")
-        if name.lower() == "error" or (
-            name == "QUERY_STATUS" and value.upper() == "ERROR"
+    open_elements: list[ElementTree.Element] = []
+    table = ""
+    table_has_rows = False
+    try:
+        for event, element in ElementTree.iterparse(
+            BytesIO(content), events=("start", "end")
         ):
-            errors.append(value.strip() or "(no message)")
-        elif name.lower() == "warning":
-            match = _UNKNOWN_COLUMN.search(value) or _BAD_CONSTRAINT.search(value)
-            if match is not None and match["table"] == vizier_table:
-                unknown.add(match["column"])
+            tag = _local_name(element.tag)
+            if event == "start":
+                if not open_elements and tag != "VOTABLE":
+                    return _VizierAnswer(
+                        (
+                            "the answer is not a VOTable (root element "
+                            f"{element.tag!r})",
+                        ),
+                        (),
+                        False,
+                    )
+                open_elements.append(element)
+                name = element.get("name", "")
+                if tag == "TABLE":
+                    table, table_has_rows = name, False
+                elif tag == "INFO":
+                    value = element.get("value", "")
+                    if name.lower() == "error" or (
+                        name == "QUERY_STATUS" and value.upper() == "ERROR"
+                    ):
+                        errors.append(value.strip() or "(no message)")
+                    elif name == "QUERY_STATUS" and value.upper() == "OVERFLOW":
+                        truncated = True
+                    elif name.lower() == "warning":
+                        match = _UNKNOWN_COLUMN.search(value) or _BAD_CONSTRAINT.search(
+                            value
+                        )
+                        if match is not None and match["table"] == vizier_table:
+                            unknown.add(match["column"])
+                continue
+            _ = open_elements.pop()
+            if tag in {"TR", "STREAM"}:
+                table_has_rows = True
+            elif tag == "TABLE":
+                if table_has_rows and table == vizier_table:
+                    has_rows = True
+                elif table_has_rows:
+                    other_tables_with_rows.append(table)
+            if open_elements:
+                # Drop the element just read: nothing below reads it again.
+                open_elements[-1].clear()
+    except ElementTree.ParseError as exc:
+        return _VizierAnswer((f"the answer is not a VOTable ({exc})",), (), False)
     return _VizierAnswer(
         tuple(errors),
         tuple(column for column in columns if column in unknown),
         has_rows,
         tuple(other_tables_with_rows),
+        truncated,
     )
 
 
-def _check_empty_answer(
+def _judge_answer(
     response: object, *, vizier_table: str, columns: tuple[str, ...]
-) -> None:
-    """Accept the raw repeat of a query that came back empty, or raise.
-
-    The repeat is accepted only if it is, on its own, a valid VOTable with no
-    error, no unknown column in the table read, and no rows. A repeat with
-    rows means the first answer (which astroquery parsed to nothing) was a
-    different answer, typically a failed request, so it raises too.
-    """
+) -> _VizierAnswer:
+    """Read a raw answer, raising if it is an error, is not a catalogue answer
+    at all (an outage page, HTML) or does not know a column it was asked for."""
     status_code = getattr(response, "status_code", None)
     content = getattr(response, "content", None)
     if not isinstance(status_code, int) or not isinstance(content, bytes):
@@ -462,6 +633,57 @@ def _check_empty_answer(
             "VizieR does not know column(s) "
             + ", ".join(repr(column) for column in answer.unknown_columns)
         )
+    return answer
+
+
+class Vizier(VizierClass):
+    """astroquery's VizieR client, without its answer cache and judging every
+    answer that holds rows.
+
+    astroquery keeps an HTTP 200 answer on disk for a week whatever it says, so
+    an outage page would fail every retry until it expired; no answer is cached
+    here. It also parses the rows of an answer without reading what the server
+    says about them, so an answer that reports an error beside its rows (they
+    are then not all of the rows) raises here, as does one whose HTTP status is
+    not 200. An answer it parses to no rows is left to
+    :func:`_check_empty_answer`.
+    """
+
+    # The table and columns the answers are judged for, set by the caller.
+    judged_table: str = ""
+    judged_columns: tuple[str, ...] = ()
+    # Whether the server said that it cut the rows of the last parsed answer off.
+    truncated: bool = False
+
+    @override
+    def _request(self, *args: Any, **kwargs: Any) -> Any:
+        kwargs["cache"] = False
+        client: Any = super()
+        return client._request(*args, **kwargs)
+
+    @override
+    def _parse_result(self, response: Any, **kwargs: Any) -> Any:
+        self.truncated = False
+        client: Any = super()
+        tables = client._parse_result(response, **kwargs)
+        if tables:
+            self.truncated = _judge_answer(
+                response, vizier_table=self.judged_table, columns=self.judged_columns
+            ).truncated
+        return tables
+
+
+def _check_empty_answer(
+    response: object, *, vizier_table: str, columns: tuple[str, ...]
+) -> None:
+    """Accept the raw repeat of a query that came back empty, or raise.
+
+    The repeat is accepted only if it is, on its own, a valid VOTable with no
+    error, no unknown column in the table read, and no rows. A repeat with
+    rows means the first answer (which astroquery parsed to nothing) was a
+    different answer, typically a failed request, so it raises too.
+    """
+    answer = _judge_answer(response, vizier_table=vizier_table, columns=columns)
     if answer.other_tables_with_rows:
         raise ValueError(
             "VizieR answered with rows from table(s) "
@@ -483,6 +705,8 @@ class _VizierQueries(Protocol):
     """
 
     column_filters: dict[str, str]
+    judged_table: str
+    judged_columns: tuple[str, ...]
 
     def query_region(
         self,
@@ -545,37 +769,36 @@ def _vizier_flux_constraint(flux_limit: float, info: VizierCatalogEntry) -> str 
     """The VizieR constraint on ``info.flux_col`` for ``flux_limit`` (Jy), or
     ``None`` to send none.
 
-    A row is loaded exactly when its loaded flux, ``value * factor`` in float64
-    with ``factor = info.flux_unit_conversion_factor``, is at or above
-    ``flux_limit`` (the local cut in :func:`_extract_vizier_sources`). The
-    constraint never excludes such a row, and is a plain decimal number
-    without exponent, which VizieR accepts on every number column:
+    A row is loaded exactly when its loaded flux, the double nearest the
+    printed value in Jy, is at or above ``flux_limit`` (the local cut in
+    :func:`_extract_vizier_sources`). The constraint never excludes such a row,
+    and is a plain decimal number without exponent, which VizieR accepts on
+    every number column:
 
     - an integer column (``info.flux_col_integer``) gets the least integer
-      ``n`` with ``float(n) * factor >= flux_limit``, so the server selects
+      ``n`` whose loaded flux reaches ``flux_limit``, so the server selects
       exactly the rows the local cut keeps (VizieR rejects a fraction there);
-    - a float column gets the exact quotient ``flux_limit / factor`` (of the
-      two doubles), lowered by :data:`_FLUX_CONSTRAINT_MARGIN` of its
-      magnitude and rounded down to :data:`_FLUX_CONSTRAINT_DECIMALS` decimal
-      places, so the server may return a few rows a hair below the limit,
-      which the local cut drops.
+    - a float column gets the limit in the catalog's unit (exactly), lowered by
+      :data:`_FLUX_CONSTRAINT_MARGIN` of its magnitude and rounded down to
+      :data:`_FLUX_CONSTRAINT_DECIMALS` decimal places, so the server may
+      return a few rows a hair below the limit, which the local cut drops.
 
     A cut above :data:`_FLUX_CONSTRAINT_MAX` (in the catalog's unit) is sent as
     that bound; a cut below its negative is not sent.
     """
-    factor = info.flux_unit_conversion_factor
-    quotient = Fraction(flux_limit) / Fraction(factor)
+    exponent = info.flux_unit_decimal_exponent
+    quotient = Fraction(flux_limit) / Fraction(10) ** exponent
     if quotient > _FLUX_CONSTRAINT_MAX:
         return f">={_FLUX_CONSTRAINT_MAX}"
     if quotient < -_FLUX_CONSTRAINT_MAX:
         return None
     if info.flux_col_integer:
-        # float(n) * factor never decreases as n grows, and |n| <= 10**15 is a
-        # float64 exactly. ceil(quotient) passes, and below floor(quotient)
-        # the product falls short by at least ``factor``, more than half an
-        # ulp of ``flux_limit``: the least passing integer is one of the two.
+        # The double nearest n * 10**exponent never decreases as n grows, so the
+        # least passing integer is at or below ceil(quotient), and it is
+        # floor(quotient) or that: one integer lower falls short by at least
+        # 10**exponent, more than half an ulp of ``flux_limit``.
         lowest = math.floor(quotient)
-        if float(lowest) * factor < flux_limit:
+        if float(lowest * Fraction(10) ** exponent) < flux_limit:
             lowest += 1
         return f">={lowest}"
     lowered = quotient - abs(quotient) * _FLUX_CONSTRAINT_MARGIN
@@ -585,6 +808,66 @@ def _vizier_flux_constraint(flux_limit: float, info: VizierCatalogEntry) -> str 
     digits = f"{fraction:0{_FLUX_CONSTRAINT_DECIMALS}d}".rstrip("0")
     sign = "-" if units < 0 else ""
     return f">={sign}{whole}" + (f".{digits}" if digits else "")
+
+
+# Key of a fetched table's ``meta`` that says its rows stopped at ``max_rows``.
+_ROW_LIMIT_META = "radiosim_row_limit"
+
+
+def _stopped_at_row_limit(v: _VizierQueries, rows: Table, max_rows: int | None) -> bool:
+    """Whether VizieR stopped the answer ``rows`` at ``max_rows`` rows.
+
+    VizieR reports ``QUERY_STATUS="OVERFLOW"`` whenever it sends as many rows as
+    the limit, also when exactly that many match (CfA and IDIA, 2026-12-01), so
+    the row count says the same. An overflow without a limit raises: the rows
+    are an unknown part of those that were asked for.
+    """
+    if max_rows:
+        return len(rows) >= max_rows
+    if getattr(v, "truncated", False):
+        raise ValueError(
+            "VizieR cut the answer off (QUERY_STATUS=OVERFLOW) after "
+            f"{len(rows):,} rows although no max_rows was asked for; ask for "
+            "a smaller region or a higher flux_limit"
+        )
+    return False
+
+
+def _row_limit_note(rows: Table) -> str | None:
+    """What :func:`_with_row_limit_note` recorded in ``rows``, if anything."""
+    note = _meta(rows).get(_ROW_LIMIT_META)
+    return note if isinstance(note, str) else None
+
+
+def _with_row_limit_note(
+    rows: Table, max_rows: int | None, n_stopped: int, n_queries: int
+) -> Table:
+    """Record in ``rows.meta`` that ``n_stopped`` queries stopped at ``max_rows``."""
+    if n_stopped:
+        queries = (
+            "the query" if n_queries == 1 else f"{n_stopped} of {n_queries} queries"
+        )
+        _meta(rows)[_ROW_LIMIT_META] = (
+            f"VizieR stopped {queries} at max_rows={max_rows}; the rows are not a "
+            "complete sample and an identical request may return others"
+        )
+    return rows
+
+
+def _stack_tables(tables: list[Table]) -> Table:
+    """The rows of several answers of one table, in order."""
+    from astropy.table import vstack
+
+    if len(tables) == 1:
+        return tables[0]
+    for answer in tables:
+        columns: Mapping[str, object] = getattr(answer, "columns", {})
+        for column in columns.values():
+            # How a blank is written in the VOTable (astropy has masked them).
+            # A NaN null never equals another answer's, so astropy would warn
+            # that the two conflict.
+            _ = _meta(column).pop("values", None)
+    return vstack(tables)
 
 
 def _fetch_vizier_catalog(
@@ -611,6 +894,10 @@ def _fetch_vizier_catalog(
     failed answer (HTTP error, outage page, error VOTable) to the same empty
     list as a genuine "no row matches", so a query that comes back empty is
     repeated raw and judged on that repeat alone (:func:`_check_empty_answer`).
+    No answer is cached (:class:`Vizier`), so the repeat and any later retry ask
+    the server again. An answer that stopped at ``max_rows`` is recorded in the
+    table's ``meta`` (:data:`_ROW_LIMIT_META`); one the server cut off without
+    being asked to raises.
 
     Invariant: ``None`` is returned, and a sub-cone of a union is skipped, only
     if one single VizieR answer was an HTTP 200 VOTable with no error, no
@@ -629,6 +916,8 @@ def _fetch_vizier_catalog(
     require_service("vizier", f"download catalog '{catalog_key}' from VizieR")
     logger.info("Downloading from VizieR...")
 
+    # What was being asked of whom, for an error message.
+    asked = f"table {info.vizier_table!r}"
     try:
         needed_cols = [info.ra_col, info.dec_col, info.flux_col]
         if info.spindex_col:
@@ -648,6 +937,7 @@ def _fetch_vizier_catalog(
         # DistPtg is the repeat preference and the 1.1 deg cut): ask once.
         needed_cols = list(dict.fromkeys(needed_cols))
         v: _VizierQueries = Vizier(columns=needed_cols, row_limit=max_rows or -1)
+        table = f"{getattr(v, 'VIZIER_SERVER', 'VizieR')}, {asked}"
 
         # The row rules go to the server with the flux cut, so ``row_limit``
         # (``max_rows``) counts rows that pass every rule and the server's
@@ -661,16 +951,18 @@ def _fetch_vizier_catalog(
             **{rule.column: rule.vizier_constraint for rule in row_rules},
         }
         checked_columns = tuple(dict.fromkeys([*needed_cols, *v.column_filters]))
+        v.judged_table, v.judged_columns = info.vizier_table, checked_columns
 
         if region is not None:
-            from astropy.table import vstack
-
-            all_tables = []
+            all_tables: list[Table] = []
             atomic_regions = region._iter_atomic()
+            n_stopped = 0
             for sub in atomic_regions:
+                asked = f"{table}, {sub!r}"
                 tables = _query_vizier_region(v, sub, info.vizier_table, raw=False)
                 if tables:
                     all_tables.append(_require_table(tables, info))
+                    n_stopped += _stopped_at_row_limit(v, all_tables[-1], max_rows)
                 else:
                     # An errored sub-cone raises; only a genuinely empty one
                     # is skipped.
@@ -679,10 +971,14 @@ def _fetch_vizier_catalog(
                         vizier_table=info.vizier_table,
                         columns=checked_columns,
                     )
+            asked = table
             if not all_tables:
                 return None
-            return vstack(all_tables) if len(all_tables) > 1 else all_tables[0]
+            return _with_row_limit_note(
+                _stack_tables(all_tables), max_rows, n_stopped, len(atomic_regions)
+            )
 
+        asked = f"{table}, no region"
         tables = v.get_catalogs(info.vizier_table)
         if not tables:
             _check_empty_answer(
@@ -691,7 +987,9 @@ def _fetch_vizier_catalog(
                 columns=checked_columns,
             )
             return None
-        return _require_table(tables, info)
+        rows = _require_table(tables, info)
+        stopped = _stopped_at_row_limit(v, rows, max_rows)
+        return _with_row_limit_note(rows, max_rows, int(stopped), 1)
     except (ConnectionError, TypeError, AttributeError, NameError):
         # Network errors propagate as-is; programming errors (TypeError/
         # AttributeError/NameError) are NOT relabeled as "schema may have
@@ -699,7 +997,7 @@ def _fetch_vizier_catalog(
         raise
     except Exception as e:
         raise RuntimeError(
-            f"Failed to fetch catalog '{catalog_key}' from VizieR: {e}\n"
+            f"Failed to fetch catalog '{catalog_key}' from VizieR ({asked}): {e}\n"
             f"If this is a network issue, check your connection. "
             f"If the error persists, the VizieR schema may have changed -- "
             f"please report at https://github.com/RRI-interferometry/RadioSim/issues"
@@ -815,12 +1113,13 @@ def _row_rule_mask(
     return keep
 
 
-# Frequency units a VizieR frequency column is converted from, to Hz.
-_FREQUENCY_UNIT_TO_HZ: dict[str, float] = {
-    "Hz": 1.0,
-    "kHz": 1e3,
-    "MHz": 1e6,
-    "GHz": 1e9,
+# Frequency units a VizieR frequency column is converted from, to Hz: the power
+# of ten each is.
+_FREQUENCY_UNIT_EXPONENT: dict[str, int] = {
+    "Hz": 0,
+    "kHz": 3,
+    "MHz": 6,
+    "GHz": 9,
 }
 
 
@@ -832,37 +1131,39 @@ def _catalog_frequencies_hz(
     The value is converted from the column's VizieR unit (Hz, kHz, MHz or
     GHz). VizieR declares narrow floats such as ``F7.2`` as single precision,
     which cannot hold a printed value like 1381.01 (it reads back as
-    1381.010009765625), so a column that declares a decimal ``precision`` is
-    rounded to it, giving the double nearest the printed value. A
-    single-precision column that declares no decimal precision cannot be
-    recovered and raises, as does a column without a frequency unit. An
-    integer column is exact as it stands; a column that does not hold numbers
-    raises (:func:`_extract_masked_column`).
+    1381.010009765625), so a value is read back through the decimal
+    ``precision`` the column declares, giving the double nearest the printed
+    value in Hz (:func:`_extract_masked_column`). A single-precision column
+    that declares none cannot be recovered and raises, as does a column without
+    a frequency unit. An integer column is exact as it stands; a column that
+    does not hold numbers raises.
     """
     column: object = catalog[col_name]
     unit = str(getattr(column, "unit", None))
-    if unit not in _FREQUENCY_UNIT_TO_HZ:
+    if unit not in _FREQUENCY_UNIT_EXPONENT:
         raise RuntimeError(
             f"Catalog '{catalog_key}': frequency column {col_name!r} has unit "
             f"{unit!r} in the VizieR answer, not one of "
-            f"{sorted(_FREQUENCY_UNIT_TO_HZ)}. The VizieR schema may have changed."
+            f"{sorted(_FREQUENCY_UNIT_EXPONENT)}. The VizieR schema may have changed."
         )
-    # VizieR's VOTable ``precision`` attribute, kept in the column ``meta``.
-    get_meta: object = getattr(getattr(column, "meta", None), "get", None)
-    declared: object = get_meta("precision") if callable(get_meta) else None
-    # A masked value has no frequency: NaN, which the caller rejects. A column
-    # that is not numeric raises; an integer column is exact as it stands.
-    values = _extract_masked_column(catalog, col_name, catalog_key=catalog_key)
     data = np.asarray(column)
-    if isinstance(declared, str) and declared.isdigit():
-        values = np.round(values, int(declared))
-    elif data.dtype.kind == "f" and data.dtype.itemsize < 8:
+    if (
+        data.dtype.kind == "f"
+        and data.dtype.itemsize < 8
+        and _declared_precision(column) is None
+    ):
         raise RuntimeError(
             f"Catalog '{catalog_key}': frequency column {col_name!r} is "
             f"{data.dtype} with no decimal precision declared, so its printed "
             "values cannot be recovered exactly."
         )
-    return values * _FREQUENCY_UNIT_TO_HZ[unit]
+    # A masked value has no frequency: NaN, which the caller rejects.
+    return _extract_masked_column(
+        catalog,
+        col_name,
+        catalog_key=catalog_key,
+        decimal_exponent=_FREQUENCY_UNIT_EXPONENT[unit],
+    )
 
 
 def _survey_part_index(
@@ -943,11 +1244,16 @@ def _extract_vizier_sources(
             f"declares {declared} column, whose flux constraint was sent. The "
             "VizieR schema may have changed."
         )
-    flux_raw = _extract_masked_column(catalog, info.flux_col, catalog_key=catalog_key)
-    # The cut: a row loads exactly when its loaded flux in Jy is at or above
-    # the limit. The server's cut is never stricter (:func:`_vizier_flux_constraint`)
+    # The double nearest the printed value in Jy. The cut: a row loads exactly
+    # when it is at or above the limit, so a row printed at the limit typed
+    # loads. The server's cut is never stricter (:func:`_vizier_flux_constraint`)
     # and may return rows just below it, which are dropped here.
-    flux_jy_raw = flux_raw * info.flux_unit_conversion_factor
+    flux_jy_raw = _extract_masked_column(
+        catalog,
+        info.flux_col,
+        catalog_key=catalog_key,
+        decimal_exponent=info.flux_unit_decimal_exponent,
+    )
     flux_valid = np.isfinite(flux_jy_raw) & (flux_jy_raw >= flux_limit)
     if row_rules:
         flux_valid &= _row_rule_mask(
@@ -967,14 +1273,14 @@ def _extract_vizier_sources(
     if is_sexagesimal:
         ra_strs = [str(value) for value in catalog[info.ra_col][flux_valid]]
         dec_strs = [str(value) for value in catalog[info.dec_col][flux_valid]]
-        sc = SkyCoord(ra_strs, dec_strs, unit=(u.hourangle, u.deg), frame=coord_frame)
+        sc = SkyCoord(ra_strs, dec_strs, unit=(_HOURANGLE, _DEGREE), frame=coord_frame)
     else:
         ra_raw = _extract_masked_column(catalog, info.ra_col, catalog_key=catalog_key)
         dec_raw = _extract_masked_column(catalog, info.dec_col, catalog_key=catalog_key)
         coord_ok = flux_valid & np.isfinite(ra_raw) & np.isfinite(dec_raw)
         sc = SkyCoord(
-            ra=ra_raw[coord_ok] * u.deg,
-            dec=dec_raw[coord_ok] * u.deg,
+            ra=ra_raw[coord_ok] * _DEGREE,
+            dec=dec_raw[coord_ok] * _DEGREE,
             frame=coord_frame,
         )
         flux_valid = coord_ok
@@ -1134,7 +1440,7 @@ def _superseded_row_keys(
     parsed positions) and the flux as an integer in the catalog's flux unit."""
     ra_cs = np.rint(np.rad2deg(sources.ra_rad) * (360_000.0 / 15.0))
     dec_ds = np.rint(np.rad2deg(sources.dec_rad) * 36_000.0)
-    flux = np.rint(sources.flux_jy / info.flux_unit_conversion_factor)
+    flux = np.rint(sources.flux_jy * 10.0**-info.flux_unit_decimal_exponent)
     return np.stack([ra_cs, dec_ds, flux], axis=1).astype(np.int64)
 
 
@@ -1472,9 +1778,9 @@ def _load_from_vizier_catalog(
     catalog_key : str
         Key into ``VIZIER_POINT_CATALOGS`` (e.g. "vlssr", "nvss").
     flux_limit : float, default=1.0
-        Flux cut in Jy: a row loads exactly when its loaded flux (the
-        catalogued value times the unit factor, in float64) is at or above
-        it, so a row at the limit loads. Any finite number: 0 keeps every
+        Flux cut in Jy: a row loads exactly when its loaded flux (the double
+        nearest the catalogue's printed value in Jy) is at or above it, so a
+        row printed at the limit loads. Any finite number: 0 keeps every
         row with a non-negative flux, a positive limit below the catalogue's
         resolution every row with a positive one, and a negative limit also
         the catalogue's negative fluxes down to it. The server is sent a cut
@@ -1496,6 +1802,9 @@ def _load_from_vizier_catalog(
         by a part in 2**21 of the limit, and VizieR rounds a cut on a column
         it prints to a fixed number of decimals to those decimals, so rows up
         to half a printed unit below the limit can be returned and counted.
+        A load whose query stopped at it warns, and its provenance ``notes``
+        say so: such a load is not a complete sample, and an identical request
+        may return other rows, or the same in another order.
         Rows the loader drops after the query are counted but not replaced,
         so a load can hold fewer rows: such rows below the limit, repeat
         detections of another image (``repeat_detections``, MALS) and the rows
@@ -1566,6 +1875,9 @@ def _load_from_vizier_catalog(
             region=region,
             row_selection=resolved_selection,
         )
+    row_limit_note = _row_limit_note(catalog)
+    if row_limit_note is not None:
+        logger.warning(f"Catalog '{catalog_key}': {row_limit_note}.")
     sources = _extract_vizier_sources(
         catalog_key=catalog_key,
         info=info,
@@ -1625,6 +1937,7 @@ def _load_from_vizier_catalog(
             precision=precision,
             region=region,
             row_selection=resolved_selection,
+            row_limit_note=row_limit_note,
         )
 
     logger.info(
@@ -1656,6 +1969,7 @@ def _load_from_vizier_catalog(
         region=region,
         row_selection=resolved_selection,
         freq_mhz=_completeness_freq_mhz(info, sources, freq_mhz),
+        row_limit_note=row_limit_note,
     )
     return sky.replace(provenance=provenance)
 
