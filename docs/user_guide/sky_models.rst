@@ -1296,12 +1296,20 @@ sources:
 
   - frames whose path to ICRS is a chain of rotation matrices: FK5 at any
     equinox, FK4NoETerms, Galactic, Supergalactic, and the barycentric
-    ecliptic frames;
+    ecliptic frames (BarycentricMeanEcliptic, BarycentricTrueEcliptic and
+    CustomBarycentricEcliptic);
   - FK4, whose E-terms of aberration make the map slightly non-rigid: they
     are differentiated analytically.
 
   At a pole of the file frame, North is the limit along the stored longitude.
 - **Stokes I and V** are unchanged; they do not depend on the basis.
+
+pyuvsim does not rotate: it transforms the positions of such a file to ICRS and
+keeps Q and U as the file stores them, in the file frame's basis (checked with
+pyuvsim 1.4.2 on FK5, FK5-B1950, FK4 and Galactic files). A polarized
+point file in a frame other than ICRS therefore gives different linear
+polarization in RadioSim and in pyuvsim. Convert the file to ICRS, Q and U
+included, to compare the two.
 
 Any other frame (CIRS, GCRS, the geocentric ecliptic frames, ...) has
 aberration and other direction-dependent terms and no exact rotation here: a
@@ -1312,6 +1320,30 @@ zero, and a linearly polarized one raises
 a time-dependent frame stored without an ``obstime``, and for a frame
 astropy cannot transform to ICRS (for example ``altaz`` without a
 location). Every file of a ``skyh5_multifile`` set must use the same frame.
+
+.. _skyh5-file-rules:
+
+What the skyh5 loaders accept
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+``pyradiosky_file`` and ``skyh5_multifile`` apply the same rules to the contents
+of a skyh5 file, and an error about a file names it:
+
+- **Entries.** A missing entry, or one of the wrong kind, is an error.
+  ``Header/history`` may be absent, and so may ``Header/hpx_order``, which is then
+  RING. Text may be stored as fixed- or variable-length strings.
+- **HEALPix frames.** ICRS and Galactic. Older layouts that state the frame in a
+  text ``Header/hpx_frame`` or ``Header/frame`` are read as pyradiosky reads them;
+  a file that states none is ICRS, with a warning.
+- **Channels** at most 1 Hz apart are the same channel, and a file or set that
+  holds two such channels is rejected.
+- **Reference frequency.** A point file without ``reference_frequency_hz`` is
+  referenced to its lowest channel, whatever the order the channels are stored in.
+- **Units.** Point files hold flux densities (``Jy`` with any prefix); ``K sr`` is
+  rejected. HEALPix files hold temperatures or surface brightnesses in any unit
+  astropy spells, ``MK`` being megakelvin, and also in the spellings ``JY/SR``,
+  ``JY/STERADIAN``, ``KELVIN`` (in any case) and ``K_RJ`` / ``K (RJ)`` with any
+  prefix other than one that makes the whole unit upper case.
 
 .. _bbs-polarization:
 
