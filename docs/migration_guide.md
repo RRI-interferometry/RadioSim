@@ -2309,3 +2309,42 @@ What changes:
   elevation. Re-run such simulations if that matters to you. With an
   `explicit` zenith delay, or on a flat array, results are unchanged up to
   rounding.
+
+## BBS files: rejected rows, and what `write_bbs` writes
+
+`load_bbs` (YAML `kind: bbs`) rejects rows that DP3, OSKAR and WSClean read
+differently, with the file and line in the message:
+
+| Row | Before | Now |
+| --- | --- | --- |
+| Empty or missing Stokes I | dropped; kept at 0 Jy with `LogarithmicSI=false` | `ValueError`; write the flux (DP3 reads 1 Jy, OSKAR and WSClean 0 Jy) |
+| `GAUSSIAN` with an empty `MajorAxis` or `MinorAxis` | axis 0 | `ValueError`; write the axes (DP3 reads 1 arcsec, OSKAR and WSClean 0) |
+| `GAUSSIAN` with unequal axes and an empty `Orientation` | 0 deg | `ValueError`; write the angle (DP3 reads 1 deg, OSKAR and WSClean 0) |
+| No format line, first row neither numeric nor DP3's default layout | raw `ValueError`, or dropped where Stokes I was missing | `ValueError` naming both layouts |
+
+A format line with a fixed value, `Type=fixed'POINT'`, now takes no field of the
+rows (DP3's rule). A file that carries a field for such a column anyway, because
+the old reader needed one, must drop that field. `# (...)=format` without a
+space is a format line; it used to be a comment, and a numeric file that has one
+is now read in the columns it names.
+
+`write_bbs` writes different files:
+
+- Positions are in degrees (`123.4deg`), not sexagesimal. DP3 and OSKAR read
+  both; WSClean reads sexagesimal positions only, so a file for WSClean needs
+  them converted.
+- `Q`, `U`, `V` appear when any of them is present or any source has a rotation
+  measure; `OrientationIsAbsolute='true'` appears before `Orientation` with
+  Gaussian sources (WSClean does not know that column); every spectral term is
+  written.
+- `ReferenceFrequency` has a format-line value only when the model has a
+  reference frequency or `reference_frequency_hz` is given. There is no 100 MHz
+  fallback: a source without a reference frequency is refused unless
+  `reference_frequency_hz` is given.
+- A model the format cannot hold is refused before the file is opened. To write
+  one whose metadata is the problem, remove it:
+  `sky.replace(point=dataclasses.replace(sky.point, metadata=None))`.
+
+A file that the old `write_bbs` wrote from a model with a rotation measure and
+Q = U = 0 everywhere has no `Q` and `U` columns and cannot be loaded; add them
+with zeros, or write the model again.

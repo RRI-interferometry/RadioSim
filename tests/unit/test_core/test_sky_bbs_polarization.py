@@ -194,6 +194,9 @@ QU_WAVELENGTH_CASES = (
     (-0.8, 0.6, 2.2, 1.2),
     (0.3, 0.9, -6.0, 3.1),
     (-0.5, -0.2, 4.0, 1.99),
+    # One of Q and U zero is still polarized.
+    (0.0, 0.7, 2.0, 1.4),
+    (-0.6, 0.0, -1.5, 2.2),
 )
 
 
@@ -502,6 +505,282 @@ def test_control_reference_wavelength_full_reading_matches(qu_control_point):
     assert error <= _rounding_bound(QU_CONTROL[2], 2.5)
 
 
+@pytest.mark.parametrize(
+    ("q", "u", "rotation_measure", "lambda_ref"),
+    [(-0.5, -0.2, 4.0, -1.5), (0.7, 0.3, -2.0, -2.5)],
+)
+def test_negative_reference_wavelength_without_spectral_terms(
+    tmp_path, q, u, rotation_measure, lambda_ref
+):
+    """DP3 accepts it: only ``lambda_ref ** 2`` enters (calcRMParam)."""
+    point = _load(
+        tmp_path,
+        QU_WAVELENGTH_COLUMNS,
+        _row(
+            "neg",
+            3.0,
+            (),
+            False,
+            repr(q),
+            repr(u),
+            repr(rotation_measure),
+            repr(lambda_ref),
+        ),
+    ).point
+    fraction, angle = dp3_fraction_and_angle(
+        3.0, q, u, (), rotation_measure, lambda_ref
+    )
+
+    def expected(nu):
+        return dp3_qu(3.0, fraction, angle, rotation_measure, nu)
+
+    assert _max_relative_error(point, expected) <= _rounding_bound(
+        rotation_measure, lambda_ref
+    )
+
+
+# ---------------------------------------------------------------------------
+# 3a. The same fields given as format-line defaults
+# ---------------------------------------------------------------------------
+
+
+def test_fraction_angle_and_wavelength_from_format_line_defaults(tmp_path):
+    """Defaults fill empty fields, and a row's own value wins."""
+    columns = (
+        BASE_COLUMNS.replace("ReferenceFrequency", f"ReferenceFrequency='{NU0_HZ!r}'")
+        + ", RotationMeasure='-2.5', PolarizedFraction='0.35', "
+        "PolarizationAngle='1.1', ReferenceWavelength='0'"
+    )
+    cases = (
+        (("", "", "", ""), 0.35, 1.1, -2.5),
+        (("1.5", "", "", ""), 0.35, 1.1, 1.5),
+        (("", "0.2", "-0.6", "0"), 0.2, -0.6, -2.5),
+    )
+    for fields, fraction, angle, rotation_measure in cases:
+        point = _load(
+            tmp_path, columns, _row("d", 10.0, LOG_TERMS, True, *fields)
+        ).point
+
+        def expected(nu, fraction=fraction, angle=angle, rm=rotation_measure):
+            stokes_i = dp3_stokes_i(10.0, LOG_TERMS, nu, logarithmic=True)
+            return dp3_qu(stokes_i, fraction, angle, rm, nu)
+
+        assert _max_relative_error(point, expected) <= _rounding_bound(rotation_measure)
+
+
+def test_reference_wavelength_from_a_format_line_default(tmp_path):
+    columns = QU_COLUMNS + ", ReferenceWavelength='2.5'"
+    for wavelength_text, lambda_ref in (("", 2.5), ("1.2", 1.2)):
+        point = _load(
+            tmp_path,
+            columns,
+            _row("d", 6.0, LOG_TERMS, True, "1.0", "-0.5", "-3.0", wavelength_text),
+        ).point
+        fraction, angle = dp3_fraction_and_angle(
+            6.0, 1.0, -0.5, LOG_TERMS, -3.0, lambda_ref
+        )
+
+        def expected(nu, fraction=fraction, angle=angle):
+            stokes_i = dp3_stokes_i(6.0, LOG_TERMS, nu, logarithmic=True)
+            return dp3_qu(stokes_i, fraction, angle, -3.0, nu)
+
+        assert _max_relative_error(point, expected) <= _rounding_bound(-3.0, lambda_ref)
+
+
+def test_fixed_polarization_values_apply_to_every_row(tmp_path):
+    columns = (
+        BASE_COLUMNS.replace("ReferenceFrequency", f"ReferenceFrequency='{NU0_HZ!r}'")
+        + ", PolarizedFraction=fixed'0.35', PolarizationAngle=fixed'1.1', "
+        "RotationMeasure"
+    )
+    point = _load(tmp_path, columns, _row("f", 10.0, LOG_TERMS, True, "-4.0")).point
+
+    def expected(nu):
+        stokes_i = dp3_stokes_i(10.0, LOG_TERMS, nu, logarithmic=True)
+        return dp3_qu(stokes_i, 0.35, 1.1, -4.0, nu)
+
+    assert _max_relative_error(point, expected) <= _rounding_bound(-4.0)
+
+
+# ---------------------------------------------------------------------------
+# 3b. Zero polarization
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("fraction", ["0", "0.0", "-0.0"])
+@pytest.mark.parametrize("angle", [0.3, 1.1, 2.0, -0.6])
+@pytest.mark.parametrize("stokes_i", [10.0, -2.0])
+def test_zero_fraction_stores_positive_zeros(tmp_path, fraction, angle, stokes_i):
+    """No angle survives a zero fraction, so no sign of one does either."""
+    point = _load(
+        tmp_path,
+        FRACTION_COLUMNS,
+        _row("zero", stokes_i, (0.5,), False, fraction, repr(angle), "2.0"),
+    ).point
+    assert point.stokes_q.tobytes() == np.zeros(1).tobytes()
+    assert point.stokes_u.tobytes() == np.zeros(1).tobytes()
+    np.testing.assert_array_equal(point.polarization.rotation_measure, [2.0])
+
+
+@pytest.mark.parametrize("lambda_ref", ["1.2", "2.5"])
+def test_zero_qu_at_a_reference_wavelength_store_positive_zeros(tmp_path, lambda_ref):
+    point = _load(
+        tmp_path,
+        QU_WAVELENGTH_COLUMNS,
+        _row("zero", 6.0, LOG_TERMS, True, "0", "0", "-3.0", lambda_ref),
+    ).point
+    assert point.stokes_q.tobytes() == np.zeros(1).tobytes()
+    assert point.stokes_u.tobytes() == np.zeros(1).tobytes()
+
+
+@pytest.mark.parametrize(
+    ("columns", "values"),
+    [
+        ("PolarizedFraction, PolarizationAngle, RotationMeasure", "0, 0.3, 2.0"),
+        ("Q, U, ReferenceWavelength, RotationMeasure", "0, 0, 1.5, 2.0"),
+    ],
+)
+def test_zero_polarization_needs_no_reference_frequency(tmp_path, columns, values):
+    """As in DP3: there is no Q/U to rotate."""
+    point = _load(
+        tmp_path,
+        f"Name, Type, Ra, Dec, I, {columns}",
+        f"a, POINT, 01:00:00, +10.00.00, 10.0, {values}",
+    ).point
+    np.testing.assert_array_equal(point.stokes_q, [0.0])
+    np.testing.assert_array_equal(point.stokes_u, [0.0])
+    np.testing.assert_array_equal(point.polarization.rotation_measure, [2.0])
+    for nu in FREQUENCIES_HZ:
+        assert _loaded_qu(point, nu) == (0.0, 0.0)
+
+
+def test_zero_fraction_with_a_spectral_index_still_needs_a_reference(tmp_path):
+    """DP3 addSpectralIndices: SpectralIndex without ReferenceFrequency."""
+    with pytest.raises(ValueError, match="SpectralIndex with a RotationMeasure needs"):
+        _load(
+            tmp_path,
+            "Name, Type, Ra, Dec, I, SpectralIndex, PolarizedFraction, "
+            "PolarizationAngle, RotationMeasure",
+            "a, POINT, 01:00:00, +10.00.00, 10.0, [-0.7], 0, 0.3, 2.0",
+        )
+
+
+# ---------------------------------------------------------------------------
+# 3c. The HEALPix route and the write_bbs round trip
+# ---------------------------------------------------------------------------
+
+# One row of each form: fraction and angle, Q/U at c / nu0, Q/U at lambda_ref.
+MIXED_COLUMNS = FRACTION_COLUMNS + ", Q, U, V, ReferenceWavelength"
+MIXED_POSITIONS_DEG = ((10.0, 5.0), (130.0, -40.0), (250.0, 60.0))
+MIXED_ROWS = tuple(
+    _row(name, stokes_i, LOG_TERMS, True, *fields).replace(
+        "01:00:00, +10.00.00", f"{ra}deg, {dec}deg"
+    )
+    for (name, stokes_i, *fields), (ra, dec) in zip(
+        (
+            ("pf", 10.0, "0.35", "1.1", "-4.0", "", "", "0.5", ""),
+            ("qu", 6.0, "", "", "5.5", "-0.4", "-0.9", "", ""),
+            ("rw", 4.0, "", "", "-3.0", "1.0", "-0.5", "-0.25", "2.5"),
+        ),
+        MIXED_POSITIONS_DEG,
+        strict=True,
+    )
+)
+
+
+def _mixed_expected(nu):
+    """DP3's (I, Q, U) of the three rows at ``nu``."""
+    lambda0 = C_LIGHT / NU0_HZ
+    polarization = [
+        (0.35, 1.1),
+        dp3_fraction_and_angle(6.0, -0.4, -0.9, LOG_TERMS, 5.5, lambda0),
+        dp3_fraction_and_angle(4.0, 1.0, -0.5, LOG_TERMS, -3.0, 2.5),
+    ]
+    values = []
+    for stokes_i0, (fraction, angle), rm in zip(
+        (10.0, 6.0, 4.0), polarization, (-4.0, 5.5, -3.0), strict=True
+    ):
+        stokes_i = dp3_stokes_i(stokes_i0, LOG_TERMS, nu, logarithmic=True)
+        values.append((stokes_i, *dp3_qu(stokes_i, fraction, angle, rm, nu)))
+    return values
+
+
+def test_healpix_route_follows_dp3(tmp_path):
+    """Each source alone in its pixel: the map in Jy is DP3's I, Q and U."""
+    import healpy as hp
+
+    from radiosim.core.sky.operations.operations import materialize_healpix_model
+
+    path = tmp_path / "mixed.skymodel"
+    path.write_text(f"# ({MIXED_COLUMNS}) = format\n" + "\n".join(MIXED_ROWS) + "\n")
+    # The preset that keeps HEALPix maps in float64.
+    sky = load_bbs(str(path), precision=PrecisionConfig.precise())
+    nside = 8
+    maps = materialize_healpix_model(
+        sky, nside=nside, frequencies=np.array(FREQUENCIES_HZ)
+    ).healpix
+    assert maps.maps.dtype == np.float64
+    pixels = [
+        hp.ang2pix(nside, lon, lat, lonlat=True) for lon, lat in MIXED_POSITIONS_DEG
+    ]
+    omega = 4.0 * math.pi / (12 * nside**2)
+    boltzmann = 1.380649e-23
+    for channel, nu in enumerate(FREQUENCIES_HZ):
+        jansky_per_kelvin = 2.0 * boltzmann * nu**2 / C_LIGHT**2 * omega / 1e-26
+        for pixel, (stokes_i, q, u), rm in zip(
+            pixels, _mixed_expected(nu), (-4.0, 5.5, -3.0), strict=True
+        ):
+            bound = _rounding_bound(rm, 2.5) * math.hypot(q, u)
+            assert maps.maps[channel, pixel] * jansky_per_kelvin == pytest.approx(
+                stokes_i, rel=1e-12
+            )
+            assert abs(maps.q_maps[channel, pixel] * jansky_per_kelvin - q) <= bound
+            assert abs(maps.u_maps[channel, pixel] * jansky_per_kelvin - u) <= bound
+        occupied = np.zeros(maps.q_maps.shape[1], dtype=bool)
+        occupied[pixels] = True
+        np.testing.assert_array_equal(maps.q_maps[channel, ~occupied], 0.0)
+
+
+@pytest.mark.parametrize(
+    "precision",
+    [PrecisionConfig.standard(), PrecisionConfig.fast()],
+    ids=["standard", "fast"],
+)
+def test_dp3_polarization_forms_survive_write_bbs(tmp_path, precision):
+    """load -> write -> load keeps every bit, and the result is still DP3's."""
+    from radiosim.core.sky.loaders.bbs import write_bbs
+
+    path = tmp_path / "mixed.skymodel"
+    path.write_text(f"# ({MIXED_COLUMNS}) = format\n" + "\n".join(MIXED_ROWS) + "\n")
+    original = load_bbs(str(path), precision=precision)
+    written = tmp_path / "written.skymodel"
+    write_bbs(original, str(written))
+    reloaded = load_bbs(str(written), precision=precision)
+    assert reloaded.point == original.point
+    assert reloaded.reference_frequency == original.reference_frequency == NU0_HZ
+    np.testing.assert_array_equal(
+        reloaded.point.stokes_v, np.array([0.5, 0.0, -0.25], original.point.flux.dtype)
+    )
+    if precision.sky_model.get_dtype("flux") != np.float64:
+        return
+    for nu in FREQUENCIES_HZ:
+        _i, q, u, _v = evaluate_point_flux_at_freq(
+            reloaded.point.flux,
+            reloaded.point.stokes_q,
+            reloaded.point.stokes_u,
+            reloaded.point.stokes_v,
+            reloaded.point.spectral_index,
+            reloaded.point.spectral_coeffs,
+            reloaded.point.ref_freq,
+            reloaded.point.polarization.rotation_measure,
+            *([None] * 5),
+            nu,
+        )
+        for index, (_stokes_i, q_dp3, u_dp3) in enumerate(_mixed_expected(nu)):
+            error = math.hypot(q[index] - q_dp3, u[index] - u_dp3)
+            assert error <= _rounding_bound(5.5, 2.5) * math.hypot(q_dp3, u_dp3)
+
+
 # ---------------------------------------------------------------------------
 # 4. Rows without a rotation measure are unchanged
 # ---------------------------------------------------------------------------
@@ -623,6 +902,20 @@ REJECTED = (
         "bad, POINT, 01:00:00, +10.00.00, 10.0, , 0.5, 0.3, 2.0, 2.0",
         r"'bad'.*PolarizationAngle with ReferenceWavelength=2.0",
         id="angle-with-nonzero-wavelength",
+    ),
+    pytest.param(
+        f"Name, Type, Ra, Dec, I, {REF}, SpectralIndex, Q, U, RotationMeasure, "
+        "ReferenceWavelength",
+        "bad, POINT, 01:00:00, +10.00.00, 10.0, , [-0.7], 1.0, 0.5, 2.0, -2.5",
+        r"'bad'.*ReferenceWavelength=-2.5 is not positive, but a SpectralIndex",
+        id="qu-negative-wavelength-with-spectral-index",
+    ),
+    pytest.param(
+        f"Name, Type, Ra, Dec, I, {REF}, PolarizedFraction, PolarizationAngle, "
+        "RotationMeasure, ReferenceWavelength",
+        "bad, POINT, 01:00:00, +10.00.00, 10.0, , 0.5, 0.3, 2.0, -2.0",
+        r"'bad'.*PolarizationAngle with ReferenceWavelength=-2.0",
+        id="angle-with-negative-wavelength",
     ),
     pytest.param(
         # A format-line default makes a field given on every row, as in DP3.

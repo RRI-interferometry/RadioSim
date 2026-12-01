@@ -241,9 +241,31 @@ def test_per_row_logarithmic_si_overrides_the_format_default(
         np.testing.assert_allclose(stokes_i, expected, rtol=1e-12)
 
 
-def test_invalid_logarithmic_si_value_is_rejected(tmp_path):
-    with pytest.raises(ValueError, match="LogarithmicSI must be 'true' or 'false'"):
-        _load(tmp_path, _override_text("false", [("bad", "maybe")]))
+@pytest.mark.parametrize("value", ["maybe", "tru", "fals", "none", "2", "on"])
+def test_invalid_logarithmic_si_value_is_rejected(tmp_path, value):
+    """DP3 would read any word by its first letter; only the words are accepted."""
+    with pytest.raises(
+        ValueError,
+        match=r"sky\.skymodel, line 2: LogarithmicSI must be 'true' or 'false'",
+    ):
+        _load(tmp_path, _override_text("false", [("bad", value)]))
+
+
+@pytest.mark.parametrize("default", ["true", "false"])
+@pytest.mark.parametrize(
+    ("value", "ordinary"),
+    [(value, False) for value in ("T", "t", "True", "yes", "YES", "Y", "y", "1")]
+    + [(value, True) for value in ("F", "f", "False", "no", "NO", "N", "n", "0")],
+)
+def test_logarithmic_si_spellings(tmp_path, default, value, ordinary):
+    """The letters of DP3's strToBool, in a row and as a format-line default."""
+    in_row = _load(tmp_path, _override_text(default, [("row", value)])).point
+    as_default = _load(tmp_path, _override_text(value, [("blank", "")])).point
+    for point in (in_row, as_default):
+        assert (point.ordinary_polynomial_mask is not None) == ordinary
+        expected = ordinary_polynomial if ordinary else log_polynomial
+        stokes_i = _stokes_at(point, 1.3 * 150e6)[0]
+        np.testing.assert_allclose(stokes_i, [expected(2.0, _COEFFS, 1.3)], rtol=1e-12)
 
 
 def test_one_term_and_empty_ordinary_polynomials(tmp_path):
@@ -461,6 +483,7 @@ def test_write_bbs_round_trip_preserves_ordinary_and_log_spectra(tmp_path):
 
 
 def test_power_law_only_paths_refuse_ordinary_polynomials(tmp_path):
+    from radiosim.core.sky.combine import prepare_sky_model
     from radiosim.core.sky.io.serialization import to_pyradiosky
     from radiosim.core.sky.operations.operations import materialize_healpix_model
 
@@ -474,6 +497,29 @@ def test_power_law_only_paths_refuse_ordinary_polynomials(tmp_path):
         materialize_healpix_model(sky, nside=8, frequencies=np.array([1.2e8]))
     with pytest.raises(ValueError, match="ordinary-polynomial"):
         to_pyradiosky(sky)
+    # Both routes into HEALPix maps refuse the rows before the per-channel flux
+    # scale of operations/convert.py, which has no ordinary-polynomial mask.
+    with pytest.raises(ValueError, match="ordinary-polynomial"):
+        prepare_sky_model(
+            [sky],
+            representation="healpix_map",
+            nside=8,
+            frequencies=np.array([1.2e8]),
+        )
+    maps = materialize_healpix_model(
+        _load(tmp_path, _override_text("true", [("log", "")])),
+        nside=8,
+        frequencies=np.array([1.2e8]),
+    )
+    with pytest.raises(ValueError, match="ordinary-polynomial"):
+        prepare_sky_model(
+            [sky, maps],
+            representation="healpix_map",
+            nside=8,
+            frequencies=np.array([1.2e8]),
+            assume_disjoint=True,
+            mixed_model_policy="allow",
+        )
     with pytest.raises(NotImplementedError, match="polynomial spectral_coeffs"):
         sky.with_reference_frequency(150e6)
     # A negative ordinary reference flux is an acceptable value.

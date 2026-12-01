@@ -1313,6 +1313,43 @@ a time-dependent frame stored without an ``obstime``, and for a frame
 astropy cannot transform to ICRS (for example ``altaz`` without a
 location). Every file of a ``skyh5_multifile`` set must use the same frame.
 
+.. _bbs-files:
+
+BBS / DP3 / WSClean sky model files
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The ``bbs`` loader reads text sky models with a format line,
+``# (Name, Type, Ra, Dec, I, ...) = format`` or ``Format = Name, Type, ...``.
+``Column='value'`` gives the value of an empty field, and the column still has
+a field in every row; ``Column=fixed'value'`` gives the value of every row, and
+the column has no field in the rows. Single and double quotes are equivalent.
+``LogarithmicSI`` is ``true``, ``t``, ``yes``, ``y`` or ``1``, or ``false``,
+``f``, ``no``, ``n`` or ``0``, in any letter case.
+
+A file without a format line is read in one of two layouts, chosen by its first
+row: a right ascension in the first column is OSKAR's 12-column numeric layout
+(angles in degrees), and a source type in the second column is DP3's default
+layout, ``Name, Type, Ra, Dec, I, Q, U, V, MajorAxis, MinorAxis, Orientation``,
+comma-separated. In DP3's default layout a position must carry its unit (a
+sexagesimal value, or a ``deg`` or ``rad`` suffix).
+
+DP3, OSKAR and WSClean do not agree on every empty field. A source row with an
+empty Stokes I, and a ``GAUSSIAN`` row with an empty axis (or an empty
+orientation and unequal axes), raise ``ValueError``. Every rejected row is named
+by file and line.
+
+:func:`~radiosim.core.sky.write_bbs` writes a point-source model so that the
+loader reads it back to the same sources, and raises ``ValueError`` for a model
+the format cannot hold. Numbers carry every digit of their float64 value.
+Positions are written in degrees; a position whose radians no degree value
+reproduces comes back one unit in the last place away (at most 8.9e-16 rad). It
+always writes ``OrientationIsAbsolute='true'`` with Gaussian sources, because
+RadioSim's position angle is measured from the north at the source. Three things
+are not kept: load-time settings (precision, brightness conversion, provenance,
+model name), an all-zero rotation-measure or morphology block or a one-column
+``spectral_coeffs`` (read back as ``None``), and the absence of a name (an
+unnamed source gets ``<model name>_<index>``).
+
 .. _bbs-polarization:
 
 Polarization in BBS / DP3 sky models
@@ -1348,10 +1385,12 @@ reference frequency, and ``PolarizedFraction``, ``PolarizationAngle`` and
 ``ReferenceWavelength`` are not allowed. A format-line default counts as a
 value on every row. The loader stores each row as Q and U at its
 ``ReferenceFrequency`` with its rotation measure, so the solvers evaluate it
-exactly as DP3 does. Combinations DP3 rejects raise ``ValueError`` naming the
+exactly as DP3 does. Polarization combinations DP3 rejects raise ``ValueError`` naming the
 source and the fields; so do two that RadioSim cannot store (a nonzero
 ``RotationMeasure`` without a ``ReferenceFrequency``, and a polarized row with
-Stokes I = 0 at the reference frequency). A file without a format line (legacy
+Stokes I = 0 at the reference frequency). The check is made on source rows;
+patch rows are skipped first. A row with zero polarization has nothing to
+rotate and needs no ``ReferenceFrequency``. A file without a format line (legacy
 fixed columns) is read with ``Q`` and ``U`` at the reference frequency
 rotated by its ``RotationMeasure``.
 
