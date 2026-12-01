@@ -480,6 +480,17 @@ class TestConfigurationRules:
                 {"kind": "test_sources", "reference_frequency_hz": bad}
             )
 
+    # There is no band-relative option: a channel is never the reference.
+    def test_there_is_no_first_channel_option(self):
+        with pytest.raises(ValueError, match="should be a valid number"):
+            parse_sky_source_config(
+                {
+                    "kind": "test_sources",
+                    "spectral_index": -0.7,
+                    "reference_frequency_hz": "first_channel",
+                }
+            )
+
     def test_the_field_reaches_the_loader(self):
         kind, kwargs = parse_sky_source_config(
             {
