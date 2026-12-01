@@ -49,6 +49,16 @@ pixi run radiosim simulate --antenna-layout antenna_layout_examples/hera_5.txt -
 
 Shorthand pixi tasks: `pixi run test`, `pixi run lint`, `pixi run fix`, `pixi run format`, `pixi run typecheck`, `pixi run doctest`.
 
+### Test routine (mandatory for every session and subagent)
+
+Measured on 2026-12-01: a serial run of `tests/characterization` took over 90 minutes, and the m-mode tests each run a full single-core solve. Follow these rules on every test run:
+
+1. **Always run in parallel.** Use `pixi run test -- <paths or filters>`, which adds `-n auto --dist worksteal`. If you call `pixi run python -m pytest` directly, pass `-n auto --dist worksteal` yourself. Never run a test folder or the whole suite serially. A single test id may run without `-n`.
+2. **Run only the affected tests while iterating.** Select the test files for the code you changed. Run the full suite once, at acceptance, not on every iteration.
+3. **Run the m-mode tests only when they are relevant.** They are the slowest tests in the suite. Run them when the change touches `core/mmode/`, `simulator/mmode.py`, `core/result.py`, or anything those import, and in the full run at acceptance.
+4. **One full-suite run at a time on this machine.** When several sessions work side by side, each caps its workers with `pixi run test -- -n 4 <paths>` (the later `-n` wins) and none starts a full-suite run while another is running.
+5. **Do not leave a test run in the background when your turn ends.** Wait for it, read the result, and report it. A failed or cut-off run is reported as such, never as a pass.
+
 **Note**: Do NOT run `pixi run typecheck` unless explicitly asked — it is slow and not part of the standard workflow.
 
 
