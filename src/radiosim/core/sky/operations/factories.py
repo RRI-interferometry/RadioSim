@@ -311,6 +311,13 @@ def create_test_sources(
         Reference frequency in Hz.
     provenance : SkyProvenance, optional
         Physical-correctness metadata; a synthetic default when omitted.
+
+    Raises
+    ------
+    ValueError
+        If ``distribution`` is unknown, or if the ``"random"`` declination
+        band is empty (a negative ``dec_range_deg``, or a ``dec_deg`` more
+        than ``dec_range_deg`` beyond a pole).
     """
     precision = _require_precision(precision)
     brightness_conversion = BrightnessConversion(brightness_conversion)
@@ -324,14 +331,23 @@ def create_test_sources(
 
     resolved_seed: int | None = None
     if distribution == "random":
+        half_width = dec_range_deg if dec_range_deg is not None else 10.0
+        dec_lo = max(-90.0, dec_deg - half_width)
+        dec_hi = min(90.0, dec_deg + half_width)
+        # Checked on the band in degrees, before any draw: sin() folds back
+        # beyond the poles, so an empty band can look ordered in sin(dec).
+        if not dec_lo <= dec_hi:
+            raise ValueError(
+                "distribution='random' has an empty declination band: "
+                "dec_range_deg must be >= 0 and dec_deg must lie in "
+                "[-90 - dec_range_deg, 90 + dec_range_deg] degrees, got "
+                f"dec_deg={dec_deg!r} and dec_range_deg={half_width!r}."
+            )
         resolved_seed = (
             seed if seed is not None else int(np.random.SeedSequence().entropy)
         )
         rng = np.random.default_rng(resolved_seed)
         ra_deg_arr = rng.uniform(0.0, 360.0, size=n)
-        half_width = dec_range_deg if dec_range_deg is not None else 10.0
-        dec_lo = max(-90.0, dec_deg - half_width)
-        dec_hi = min(90.0, dec_deg + half_width)
         dec_deg_arr = _uniform_on_sphere_dec_deg(rng, dec_lo, dec_hi, n)
         flux_arr = rng.uniform(flux_range[0], flux_range[1], size=n)
         logger.debug(

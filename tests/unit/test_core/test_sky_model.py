@@ -539,6 +539,11 @@ class TestRandomTestSourceDistribution:
             (-85.0, 10.0, -90.0, -75.0),
             (90.0, 30.0, 60.0, 90.0),
             (-90.0, 30.0, -90.0, -60.0),
+            # Narrow bands, where rounding in arcsin(sin(.)) alone leaves the
+            # band at standard precision unless the result is clipped to it.
+            (90.0, 3e-5, 90.0 - 3e-5, 90.0),
+            (-90.0, 3e-5, -90.0, -90.0 + 3e-5),
+            (85.0, 1e-12, 85.0 - 1e-12, 85.0 + 1e-12),
         ],
     )
     def test_every_declination_lies_in_the_closed_band(
@@ -558,6 +563,53 @@ class TestRandomTestSourceDistribution:
         sky = self._draw(7, 5, dec_deg, 0.0)
         ring = SkyModel.deg_to_rad_at_precision(np.full(7, dec_deg), precision)
         assert np.array_equal(sky.point.dec_rad, ring)
+
+    @pytest.mark.parametrize("num_sources", [0, 1, 4])
+    @pytest.mark.parametrize(
+        ("dec_deg", "dec_range_deg"),
+        [
+            pytest.param(100.0, 5.0, id="centre-beyond-north-pole"),
+            pytest.param(-100.0, 5.0, id="centre-beyond-south-pole"),
+            pytest.param(90.0000001, 0.0, id="ring-just-beyond-north-pole"),
+            pytest.param(-90.0000001, 0.0, id="ring-just-beyond-south-pole"),
+            pytest.param(110.0, None, id="default-band-beyond-north-pole"),
+            pytest.param(-110.0, None, id="default-band-beyond-south-pole"),
+            pytest.param(-30.0, -5.0, id="negative-half-width"),
+            pytest.param(-30.0, -200.0, id="negative-half-width-past-the-poles"),
+            pytest.param(90.0, -5.0, id="negative-half-width-at-the-pole"),
+            pytest.param(np.inf, 5.0, id="centre-inf"),
+            pytest.param(-np.inf, 5.0, id="centre-minus-inf"),
+            pytest.param(-30.0, -np.inf, id="half-width-minus-inf"),
+        ],
+    )
+    def test_empty_declination_band_is_rejected(
+        self, num_sources, dec_deg, dec_range_deg, precision
+    ):
+        with pytest.raises(ValueError, match=r"dec_range_deg must be >= 0 and dec_deg"):
+            self._draw(num_sources, 1, dec_deg, dec_range_deg, precision)
+
+    def test_empty_declination_band_is_rejected_before_any_draw(
+        self, precision, monkeypatch
+    ):
+        def no_generator(*_args, **_kwargs):
+            raise AssertionError("a generator was created for an empty band")
+
+        monkeypatch.setattr(np.random, "default_rng", no_generator)
+        monkeypatch.setattr(np.random, "SeedSequence", no_generator)
+        for seed in (None, 1):
+            with pytest.raises(ValueError, match="empty declination band"):
+                self._draw(4, seed, 100.0, 5.0, precision)
+
+    # The centre may lie beyond a pole as long as the band still reaches it.
+    @pytest.mark.parametrize(
+        ("dec_deg", "dec_range_deg", "lo", "hi"),
+        [(95.0, 10.0, 85.0, 90.0), (-95.0, 10.0, -90.0, -85.0)],
+    )
+    def test_band_reaching_back_over_a_pole_is_accepted(
+        self, dec_deg, dec_range_deg, lo, hi
+    ):
+        dec = self._draw(1000, 3, dec_deg, dec_range_deg).point.dec_rad
+        assert np.deg2rad(lo) <= dec.min() < dec.max() <= np.deg2rad(hi)
 
     def test_one_source_lies_in_the_default_band(self, precision):
         sky = self._draw(1, 0, -30.0, None)
