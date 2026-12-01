@@ -29,9 +29,14 @@ from astropy.coordinates import (
     FK5,
     ICRS,
     AltAz,
+    BarycentricMeanEcliptic,
+    BarycentricTrueEcliptic,
+    CustomBarycentricEcliptic,
     EarthLocation,
+    FK4NoETerms,
     Galactic,
     SkyCoord,
+    Supergalactic,
     UnitSphericalRepresentation,
 )
 from astropy.time import Time
@@ -67,6 +72,11 @@ RIGID_FRAMES = {
     "fk5_b1950": FK5(equinox="B1950"),
     "fk5_j1975": FK5(equinox="J1975"),
     "galactic": Galactic(),
+    "supergalactic": Supergalactic(),
+    "fk4noeterms_b1950": FK4NoETerms(),
+    "barycentric_mean_ecliptic": BarycentricMeanEcliptic(),
+    "barycentric_true_ecliptic_j1980": BarycentricTrueEcliptic(equinox="J1980"),
+    "custom_barycentric_ecliptic": CustomBarycentricEcliptic(obliquity=23.4 * u.deg),
 }
 FK4_FRAMES = {
     "fk4_b1950": FK4(),
@@ -337,6 +347,91 @@ def test_q_u_rotate_by_twice_the_position_angle_offset(tmp_path, loader, frame_n
             )
             np.testing.assert_array_equal(spectrum.flux[k], (k + 1) * STOKES_I)
             np.testing.assert_array_equal(spectrum.stokes_v[k], (k + 1) * STOKES_V)
+
+
+def _fk4_angle_at_40_digits(file_coords: SkyCoord, *, e_terms_scale: int):
+    """FK4 North's ICRS position angle from a 40-digit derivative of the map.
+
+    A unit FK4 direction ``v`` goes to ``M normalize(v - e + (e.v) v)``: the
+    E-terms of aberration ``e`` are removed, then the FK4NoETerms-to-ICRS matrix
+    ``M`` is applied. The derivative along North is taken numerically at 40
+    digits, so nothing of the loader's closed form enters. ``e_terms_scale`` 0
+    drops the E-terms (the control).
+    """
+    mpmath = pytest.importorskip("mpmath")
+    from astropy.coordinates.builtin_frames.fk4 import fk4_e_terms
+
+    frame = file_coords.frame
+    no_e_terms = FK4NoETerms(equinox=frame.equinox, obstime=frame.obstime)
+    columns = [
+        SkyCoord(lon, lat, unit="deg", frame=no_e_terms)
+        .transform_to(ICRS())
+        .cartesian.xyz.value
+        for lon, lat in ((0.0, 0.0), (90.0, 0.0), (0.0, 90.0))
+    ]
+    angles = []
+    with mpmath.workdps(40):
+        matrix = mpmath.matrix(np.stack(columns, axis=-1).tolist())
+        e = [e_terms_scale * mpmath.mpf(float(x)) for x in fk4_e_terms(frame.equinox)]
+        for lon_value, lat_value in zip(
+            file_coords.ra.rad, file_coords.dec.rad, strict=True
+        ):
+            lon, lat = mpmath.mpf(float(lon_value)), mpmath.mpf(float(lat_value))
+
+            def image(t, lon=lon, lat=lat):
+                # Moving North by t is adding t to the latitude.
+                v = [
+                    mpmath.cos(lat + t) * mpmath.cos(lon),
+                    mpmath.cos(lat + t) * mpmath.sin(lon),
+                    mpmath.sin(lat + t),
+                ]
+                along = sum(a * b for a, b in zip(e, v, strict=True))
+                moved = mpmath.matrix(
+                    [a - b + along * a for a, b in zip(v, e, strict=True)]
+                )
+                return matrix * (moved / mpmath.norm(moved))
+
+            position = image(mpmath.mpf(0))
+            derivative = [mpmath.diff(lambda t, k=k: image(t)[k], 0) for k in range(3)]
+            ra = mpmath.atan2(position[1], position[0])
+            dec = mpmath.atan2(position[2], mpmath.hypot(position[0], position[1]))
+            north = [
+                -mpmath.sin(dec) * mpmath.cos(ra),
+                -mpmath.sin(dec) * mpmath.sin(ra),
+                mpmath.cos(dec),
+            ]
+            east = [-mpmath.sin(ra), mpmath.cos(ra), mpmath.mpf(0)]
+            angles.append(
+                float(
+                    mpmath.atan2(
+                        sum(a * b for a, b in zip(derivative, east, strict=True)),
+                        sum(a * b for a, b in zip(derivative, north, strict=True)),
+                    )
+                )
+            )
+    return np.array(angles)
+
+
+@pytest.mark.parametrize("loader", LOADERS)
+@pytest.mark.parametrize("frame_name", sorted(FK4_FRAMES))
+def test_fk4_e_terms_are_differentiated_exactly(tmp_path, loader, frame_name):
+    sky, stored = _load(
+        loader, tmp_path, _file_coords(FRAMES[frame_name]), STOKES_Q, STOKES_U
+    )
+    got = sky.point.stokes_q + 1j * sky.point.stokes_u
+
+    exact = _rotated(
+        STOKES_Q, STOKES_U, _fk4_angle_at_40_digits(stored, e_terms_scale=1)
+    )
+    # A float64 rounding of a position turns North there by 1/cos(dec) as much,
+    # and two of the sources are within 0.1 deg of a pole.
+    residual = np.abs(got - exact) / POL_AMPLITUDE.max()
+    assert np.max(residual * np.cos(sky.point.dec_rad)) < 4e-15
+    # Control: the rotation without the E-terms is far outside the bound.
+    rigid = _rotated(
+        STOKES_Q, STOKES_U, _fk4_angle_at_40_digits(stored, e_terms_scale=0)
+    )
+    assert np.max(np.abs(got - rigid)) / POL_AMPLITUDE.max() > 1e-6
 
 
 @pytest.mark.parametrize("frame_name", ["fk5_b1950", "fk4_b1950", "galactic"])
@@ -632,8 +727,34 @@ def test_multifile_rejects_files_in_different_frames(tmp_path):
             freqs_hz=np.array([freq]),
         )
         paths.append(str(path))
-    with pytest.raises(ValueError, match="mismatched point-source coordinate frame"):
+    with pytest.raises(
+        ValueError, match="mismatched point-source coordinate frame"
+    ) as info:
         load_skyh5_multifile(filenames=paths, precision=PRECISE)
+    # Both frames are given with their attributes.
+    assert "mixed_0.skyh5='fk5 (equinox=J2000.000)'" in str(info.value)
+    assert "mixed_1.skyh5='fk4 (equinox=B1950.000, obstime=B1950.000)'" in str(
+        info.value
+    )
+
+
+def test_multifile_tells_two_equinoxes_of_one_frame_apart(tmp_path):
+    paths = []
+    frames = (FK5(equinox="J2000"), FK5(equinox="J1975"))
+    for k, (freq, frame) in enumerate(zip(FREQS_HZ, frames, strict=True)):
+        path = tmp_path / f"equinox_{k}.skyh5"
+        _write_point(
+            path,
+            _file_coords(frame),
+            _stokes(STOKES_Q * 0, STOKES_U * 0, 1),
+            spectral_type="full",
+            freqs_hz=np.array([freq]),
+        )
+        paths.append(str(path))
+    with pytest.raises(ValueError, match="mismatched point-source") as info:
+        load_skyh5_multifile(filenames=paths, precision=PRECISE)
+    assert "equinox_0.skyh5='fk5 (equinox=J2000.000)'" in str(info.value)
+    assert "equinox_1.skyh5='fk5 (equinox=J1975.000)'" in str(info.value)
 
 
 # --------------------------------------------------------------------------- #

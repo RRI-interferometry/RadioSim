@@ -11,7 +11,6 @@ import logging
 import os
 import warnings
 from collections.abc import Sequence
-from importlib import import_module
 from typing import TYPE_CHECKING, Any, Literal
 
 import astropy.units as u
@@ -26,7 +25,10 @@ from ..support.brightness import (
     parse_brightness_unit,
     surface_brightness_to_kelvin,
 )
-from ..support.frequencies import validate_observation_frequencies
+from ..support.frequencies import (
+    require_distinct_channels,
+    validate_observation_frequencies,
+)
 from ..support.healpix_geometry import (
     ordered_row,
     ordering_from_hpx_order,
@@ -40,6 +42,21 @@ from ..support.point_frames import point_frame_to_icrs
 from ..support.quantities import to_value
 from ..support.region_filter import apply_point_region_filter
 from ._healpix_builder import build_healpix_from_stokes_cube, extract_stokes_component
+from ._skyh5 import (
+    h5py_module,
+    healpix_coordinate_frame,
+    open_skyh5,
+    parse_skyh5_healpix_unit,
+    point_stokes_to_jansky,
+    read_frequency_hz,
+    read_hpx_order,
+    read_integer,
+    read_nside,
+    read_text,
+    read_with_pyradiosky,
+    require_dataset,
+    require_stated_frame,
+)
 
 if TYPE_CHECKING:
     from radiosim.core.precision import PrecisionConfig
@@ -53,8 +70,6 @@ logger = logging.getLogger(__name__)
 # so a static type checker cannot see them. ``u.Unit(name)`` returns the same
 # registered unit object (``u.Unit("Hz") is u.Hz``) with a declared type.
 _HERTZ = u.Unit("Hz")
-_JANSKY = u.Unit("Jy")
-_KELVIN = u.Unit("K")
 
 #: Lazily-populated ``pyradiosky.SkyModel`` class. Kept as a module attribute
 #: (not a top-level import) so the sky package imports cleanly even when the
@@ -129,7 +144,9 @@ def load_pyradiosky_file(
     frequency order: they are sorted into ascending order, with every
     per-channel array reordered together, before any channel is selected, so
     each returned map is the file's map for the frequency it is labelled
-    with. A HEALPix file with two channels at the same frequency is rejected.
+    with. A file, HEALPix or point, with two channels at the same frequency
+    is rejected; channels at most 1 Hz apart are at the same frequency, as in
+    :func:`load_skyh5_multifile`.
 
     A point-source file may store its coordinates in any astropy frame. They
     are converted to ICRS with astropy (honouring the stored ``equinox`` and
@@ -152,7 +169,9 @@ def load_pyradiosky_file(
         Only used for point-source files.
     reference_frequency_hz : float, optional
         Reference frequency for Stokes I extraction (Hz).
-        If None, uses the first frequency channel in the file.
+        If None, uses the lowest frequency channel in the file, whatever
+        the order the channels are stored in, as :func:`load_skyh5_multifile`
+        does.
         Only used for point-source files.
     brightness_conversion : str, default="rayleigh-jeans"
         Conversion method: "planck" or "rayleigh-jeans".
@@ -170,11 +189,15 @@ def load_pyradiosky_file(
     ValueError
         If the file has an unsupported ``component_type``, if a
         HEALPix file with ``spectral_type='spectral_index'`` or
-        ``'flat'`` is loaded without explicit frequencies, if a HEALPix
-        file stores two channels at the same frequency, or if a HEALPix
-        file's ``Header/hpx_inds`` is not a 1-D, non-empty integer array of
-        distinct pixels inside ``[0, npix)`` with one entry per component of
-        ``Data/stokes``.
+        ``'flat'`` is loaded without explicit frequencies, if the file
+        stores two channels at most 1 Hz apart or a channel frequency that is
+        not finite and positive, if a HEALPix file is in a frame other than
+        ICRS or Galactic, if a HEALPix file's ``Header/hpx_inds`` is not a
+        1-D, non-empty integer array of distinct pixels inside ``[0, npix)``
+        with one entry per component of ``Data/stokes``, if a point file's
+        Stokes values are not flux densities, or if pyradiosky cannot read the
+        file or evaluate it at the requested frequencies. Every message about
+        the contents of the file names it.
     UnsupportedPointFrameError
         A ``ValueError`` subclass, naming the file and its frame, if a point
         file's frame cannot be transformed to ICRS (or is time-dependent and
@@ -185,8 +208,11 @@ def load_pyradiosky_file(
         raise FileNotFoundError(f"Sky model file not found: {filename}")
 
     sky = _pyradiosky_cls()()
-    _check_skyh5_pixel_indices(filename)
-    sky.read(filename, filetype=filetype)
+    if filetype is None or filetype == "skyh5":
+        _check_skyh5_header(filename)
+    read_with_pyradiosky(
+        sky, filename, source=f"pyradiosky file {filename!r}", filetype=filetype
+    )
 
     if sky.component_type == "healpix":
         sky_out = _load_pyradiosky_healpix(
@@ -203,31 +229,40 @@ def load_pyradiosky_file(
         return sky_out
     elif sky.component_type != "point":
         raise ValueError(
-            f"Unsupported component_type: '{sky.component_type}'. "
-            "Only 'point' and 'healpix' are supported."
+            f"pyradiosky file {filename!r} has unsupported component_type "
+            f"'{sky.component_type}'. Only 'point' and 'healpix' are supported."
         )
+
+    source = f"pyradiosky point file {filename!r}"
+    freq_vals: np.ndarray | None = None
+    if sky.freq_array is not None and len(sky.freq_array) > 0:
+        freq_vals = np.asarray(to_value(sky.freq_array, _HERTZ), dtype=np.float64)
+        if sky.spectral_type in ("full", "subband"):
+            freq_vals = validate_frequency_axis(
+                freq_vals, label=f"{source} frequencies", ascending=False
+            )
+            require_distinct_channels(freq_vals, source=source)
 
     ref_freq_hz = reference_frequency_hz
     if ref_freq_hz is None:
-        if sky.freq_array is not None and len(sky.freq_array) > 0:
-            ref_freq_hz = float(to_value(sky.freq_array, _HERTZ)[0])
+        if freq_vals is not None:
+            ref_freq_hz = float(np.min(freq_vals))
         elif sky.reference_frequency is not None and len(sky.reference_frequency) > 0:
             # spectral_index type: frequency stored per-component
             ref_freq_hz = float(to_value(sky.reference_frequency, _HERTZ)[0])
         else:
             raise ValueError(
-                "Cannot determine reference frequency. "
+                f"{source} states no reference frequency. "
                 "Provide reference_frequency_hz explicitly."
             )
 
-    if sky.freq_array is not None and len(sky.freq_array) > 1:
-        freq_vals = np.asarray(to_value(sky.freq_array, _HERTZ), dtype=np.float64)
+    if freq_vals is not None and freq_vals.size > 1:
         ref_chan_idx = int(np.argmin(np.abs(freq_vals - ref_freq_hz)))
     else:
         ref_chan_idx = 0
 
     # stokes shape: (4, Nfreqs, Ncomponents) or (4, 1, Ncomponents)
-    stokes = np.asarray(to_value(sky.stokes, _JANSKY), dtype=np.float64)
+    stokes = point_stokes_to_jansky(sky.stokes, source=source)
 
     # Positions and the Q/U tangent basis come into ICRS before anything
     # (flux cut, region filter, spectrum) reads them. An ICRS file is read as
@@ -271,8 +306,7 @@ def load_pyradiosky_file(
         # PointSpectrum (downstream materialization uses nearest-channel lookup)
         # rather than collapsing it to a single fitted index. A fitted index is
         # still stored as a fallback for code paths that ignore the spectrum.
-        if sky.freq_array is not None and len(sky.freq_array) >= 2:
-            freq_vals = np.asarray(to_value(sky.freq_array, _HERTZ), dtype=np.float64)
+        if freq_vals is not None and freq_vals.size >= 2:
             order = np.argsort(freq_vals)  # PointSpectrum requires ascending
             sorted_freqs = freq_vals[order]
             spec_i = np.asarray(stokes[0], dtype=np.float64)[order]
@@ -420,55 +454,71 @@ def load_pyradiosky_file(
     return sky_model
 
 
-def _header_text(value: Any) -> str:
-    """Decode a skyh5 header string the way pyradiosky's reader does."""
-    return np.asarray(value).tobytes().decode("utf-8", errors="replace")
-
-
-def _check_skyh5_pixel_indices(filename: str) -> None:
-    """Reject a HEALPix skyh5 file whose stored ``hpx_inds`` is not usable.
+def _check_skyh5_header(filename: str) -> None:
+    """Refuse a skyh5 file by name before pyradiosky's reader meets it.
 
     The checks are the ones :func:`load_skyh5_multifile` applies, made on the
-    stored arrays before pyradiosky reads the file. pyradiosky itself accepts
-    repeated and out-of-range indices, reads a 0-d dataset as one index, and
-    reports the other invalid arrays without naming the file (an empty one as
-    a bare ``IndexError``).
+    stored entries: what the file must store, the units, and a HEALPix file's
+    pixels. pyradiosky reports these problems without naming the file, and for
+    a full-length ``hpx_inds`` read without a ``region`` it accepts repeated
+    and negative entries (an entry of ``npix`` or more fails later, as a bare
+    ``IndexError``). A 0-d ``hpx_inds`` it reads as one index.
 
-    A file that is not HDF5, is not a HEALPix sky, or lacks an entry these
-    checks need is left to pyradiosky's reader.
+    A file that is not HDF5 is left to pyradiosky's reader.
 
     Raises
     ------
     ValueError
-        If ``Header/hpx_inds`` is not a 1-D, non-empty integer array of
-        distinct pixels inside ``[0, npix)`` with one entry per component of
-        ``Data/stokes``.
+        If a required entry is missing, is a group, or holds a value of the
+        wrong kind, if a unit cannot be read, if a frame group states no
+        frame, or if a HEALPix file's ``Header/hpx_inds`` is not a 1-D,
+        non-empty integer array of distinct pixels inside ``[0, npix)`` with
+        one entry per component of ``Data/stokes``.
     """
-    # h5py ships no type information; loaded by name it is typed ``Any``.
-    h5: Any = import_module("h5py")
-    if not h5.is_hdf5(filename):
+    if not os.path.isfile(filename) or not h5py_module().is_hdf5(filename):
         return
-    with h5.File(filename, "r") as handle:
-        needed = (
-            "Header/component_type",
-            "Header/nside",
-            "Header/hpx_inds",
-            "Data/stokes",
-        )
-        if any(name not in handle for name in needed):
-            return
-        if _header_text(handle["Header/component_type"][()]) != "healpix":
-            return
-        nside = int(handle["Header/nside"][()])
-        hpx_order = (
-            _header_text(handle["Header/hpx_order"][()])
-            if "Header/hpx_order" in handle
-            else "ring"
-        )
-        hpx_inds = np.asarray(handle["Header/hpx_inds"][()])
-        stokes_shape = tuple(handle["Data/stokes"].shape)
+    source = f"pyradiosky file {filename!r}"
+    with open_skyh5(filename, source=source) as handle:
 
-    source = f"pyradiosky HEALPix file {filename!r}"
+        def required(name: str, needed_by: str = "a skyh5 file") -> Any:
+            return require_dataset(handle, name, source=source, needed_by=needed_by)
+
+        component_type = read_text(
+            required("Header/component_type"),
+            name="Header/component_type",
+            source=source,
+        )
+        spectral_type = read_text(
+            required("Header/spectral_type"), name="Header/spectral_type", source=source
+        )
+        for name in ("Header/Nfreqs", "Header/Ncomponents"):
+            _ = read_integer(required(name), name=name, source=source)
+        stokes = required("Data/stokes")
+        needed_by = f"a spectral_type {spectral_type!r} file"
+        if spectral_type in ("full", "subband"):
+            _ = required("Header/freq_array", needed_by)
+        elif spectral_type == "spectral_index":
+            _ = required("Header/spectral_index", needed_by)
+            _ = required("Header/reference_frequency", needed_by)
+        if "freq_array" in handle["Header"]:
+            _ = read_frequency_hz(
+                required("Header/freq_array"), name="Header/freq_array", source=source
+            )
+        require_stated_frame(handle, source=source)
+        if component_type == "point":
+            _ = required("Header/name", "a point-source skyh5 file")
+        if component_type != "healpix":
+            return
+
+        source = f"pyradiosky HEALPix file {filename!r}"
+        nside = read_nside(handle, source=source)
+        hpx_order = read_hpx_order(handle, source=source)
+        hpx_inds = np.asarray(required("Header/hpx_inds", "a HEALPix skyh5 file")[()])
+        stokes_shape = tuple(stokes.shape)
+        _ = parse_skyh5_healpix_unit(
+            stokes.attrs.get("unit"), source=f"{source} stokes unit"
+        )
+
     require_integer_hpx_inds(hpx_inds, source=source)
     validate_hpx_inds(hpx_inds, nside=nside, hpx_order=hpx_order, source=source)
     # Only a (4, Nfreqs, Ncomponents) array has a pixel axis to compare:
@@ -498,7 +548,7 @@ def _frequency_sorted_healpix(psky: Any, filename: str) -> Any:
     ------
     ValueError
         If the file's frequencies are not finite and positive, or if two
-        channels share the same frequency: no channel can then be chosen
+        channels are at most 1 Hz apart: no channel can then be chosen
         unambiguously for that frequency.
     """
     freq_array = getattr(psky, "freq_array", None)
@@ -509,16 +559,10 @@ def _frequency_sorted_healpix(psky: Any, filename: str) -> Any:
         label=f"pyradiosky HEALPix file {filename!r} frequencies",
         ascending=False,
     )
+    require_distinct_channels(
+        file_freqs, source=f"pyradiosky HEALPix file {filename!r}"
+    )
     order = np.argsort(file_freqs, kind="stable")
-    sorted_freqs = file_freqs[order]
-    duplicated = np.unique(sorted_freqs[1:][np.diff(sorted_freqs) == 0])
-    if duplicated.size:
-        raise ValueError(
-            f"pyradiosky HEALPix file {filename!r} stores more than one channel "
-            f"at the same frequency ({', '.join(f'{f:.9g}' for f in duplicated)} "
-            "Hz); the channel for that frequency is ambiguous. Remove the "
-            "duplicate channels from the file."
-        )
     if np.array_equal(order, np.arange(order.size)):
         return psky
 
@@ -541,6 +585,27 @@ def _frequency_sorted_healpix(psky: Any, filename: str) -> Any:
         order.size,
     )
     return sorted_psky
+
+
+def _evaluated_at_frequencies(psky: Any, obs_freqs: np.ndarray, filename: str) -> Any:
+    """Return ``psky.at_frequencies(obs_freqs)``, naming the file in errors."""
+    try:
+        return psky.at_frequencies(obs_freqs * _HERTZ, inplace=False)
+    except MemoryError:
+        raise
+    except Exception as exc:  # pyradiosky and scipy raise unrelated types
+        n_channels = int(np.size(psky.freq_array)) if psky.freq_array is not None else 0
+        hint = (
+            " pyradiosky interpolates a 'subband' sky with a cubic spline, which "
+            f"needs at least 4 channels; this file has {n_channels}."
+            if psky.spectral_type == "subband" and n_channels < 4
+            else ""
+        )
+        raise ValueError(
+            f"pyradiosky HEALPix file {filename!r} (spectral_type "
+            f"{psky.spectral_type!r}) could not be evaluated at the requested "
+            f"frequencies: {exc}{hint}"
+        ) from exc
 
 
 def _load_pyradiosky_healpix(
@@ -601,12 +666,12 @@ def _load_pyradiosky_healpix(
     ):
         obs_freqs = validate_observation_frequencies(
             to_value(psky.freq_array, _HERTZ),
-            label="pyradiosky file frequencies",
+            label=f"pyradiosky HEALPix file {filename!r} frequencies",
         )
     else:
         raise ValueError(
-            f"Cannot determine observation frequencies for HEALPix file "
-            f"with spectral_type='{psky.spectral_type}'. "
+            f"Cannot determine observation frequencies for pyradiosky HEALPix file "
+            f"{filename!r} with spectral_type='{psky.spectral_type}'. "
             "Provide 'frequencies' explicitly."
         )
 
@@ -620,13 +685,14 @@ def _load_pyradiosky_healpix(
     )
 
     # --- Evaluate stokes at observation frequencies ---
-    psky_eval = psky.at_frequencies(obs_freqs * _HERTZ, inplace=False)
+    psky_eval = _evaluated_at_frequencies(psky, obs_freqs, filename)
 
     # --- Convert units to Kelvin ---
     # The declared stokes unit is parsed with astropy.units: any temperature
-    # unit (K, mK, uK) is scaled exactly onto K, and any surface-brightness
-    # unit (Jy/sr with any SI prefix) goes through the Rayleigh-Jeans
-    # conversion shared with ``skyh5_multifile``. Anything else is rejected.
+    # unit (K, mK, uK) is scaled onto K in float64, whatever the stored dtype,
+    # and any surface-brightness unit (Jy/sr with any SI prefix) goes through
+    # the Rayleigh-Jeans conversion. ``skyh5_multifile`` does the same
+    # arithmetic. Anything else is rejected.
     stokes_unit = parse_brightness_unit(
         getattr(psky_eval.stokes, "unit", None),
         allowed=HEALPIX_STOKES_UNIT_KINDS,
@@ -640,19 +706,16 @@ def _load_pyradiosky_healpix(
             freq_hz=obs_freqs[:, np.newaxis],
         )
     else:
-        stokes_data = np.asarray(psky_eval.stokes.to_value(_KELVIN))
+        stokes_data = np.asarray(psky_eval.stokes.value)
+        if stokes_unit.scale != 1.0:
+            stokes_data = stokes_data.astype(np.float64) * stokes_unit.scale
 
     # --- Determine coordinate frame and pixel handling ---
     coordinate_frame = "icrs"
     if hasattr(psky_eval, "frame") and psky_eval.frame is not None:
-        frame_name = str(psky_eval.frame).lower()
-        if "galactic" in frame_name:
-            coordinate_frame = "galactic"
-        elif "icrs" not in frame_name:
-            raise ValueError(
-                "Unsupported pyradiosky HEALPix frame. "
-                f"Expected ICRS or Galactic, got {psky_eval.frame!r}."
-            )
+        coordinate_frame = healpix_coordinate_frame(
+            psky_eval.frame, source=f"pyradiosky HEALPix file {filename!r}"
+        )
 
     # The file's own pixel ordering is kept: a NESTED file loads as a NEST
     # HealpixData, so a save_skyh5/load_skyh5 round trip preserves ordering.

@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any
 import astropy.units as u
 import numpy as np
 
+from ..containers._shared import validate_frequency_axis
 from ..containers.model import SkyModel
 from ..registry import loader_registry
 from ..support.allocation import allocate_cube, ensure_scratch_dir, finalize_cube
@@ -36,7 +37,11 @@ from ..support.brightness import (
     parse_brightness_unit,
     skyh5_stokes_slice_to_kelvin,
 )
-from ..support.frequencies import validate_observation_frequencies
+from ..support.frequencies import (
+    CHANNEL_MATCH_TOLERANCE_HZ,
+    coincident_channels,
+    validate_observation_frequencies,
+)
 from ..support.healpix_geometry import (
     ordered_row,
     require_integer_hpx_inds,
@@ -45,10 +50,23 @@ from ..support.healpix_geometry import (
 )
 from ..support.healpy import lazy_healpy as hp
 from ..support.point_builder import point_source_data_from_mapping
-from ..support.point_frames import IcrsPointFrame, point_frame_to_icrs
+from ..support.point_frames import IcrsPointFrame, frame_label, point_frame_to_icrs
 from ..support.precision import get_sky_storage_dtype
-from ..support.quantities import to_value
 from ._healpix_builder import build_healpix_from_stokes_cube, extract_stokes_component
+from ._skyh5 import (
+    open_skyh5,
+    point_stokes_to_jansky,
+    read_frequency_hz,
+    read_healpix_frame,
+    read_hpx_order,
+    read_integer,
+    read_nside,
+    read_text,
+    read_with_pyradiosky,
+    require_dataset,
+    require_stated_frame,
+    skyh5_healpix_unit,
+)
 
 if TYPE_CHECKING:
     from radiosim.core.precision import PrecisionConfig
@@ -60,24 +78,8 @@ logger = logging.getLogger(__name__)
 
 # astropy creates its unit attributes (``u.Hz``, ``u.Jy``, ...) at import time,
 # so a static type checker cannot see them. ``u.Unit(name)`` returns the same
-# registered unit object (``u.Unit("Hz") is u.Hz``) with a declared type.
-_HERTZ = u.Unit("Hz")
-_JANSKY = u.Unit("Jy")
+# registered unit object (``u.Unit("rad") is u.rad``) with a declared type.
 _RADIAN = u.Unit("rad")
-
-_FREQ_DUPLICATE_TOL_HZ = 1.0
-
-
-def _h5py() -> Any:
-    """Import ``h5py`` on demand with a friendly error (optional dependency)."""
-    try:
-        import h5py
-    except ImportError as exc:
-        raise ImportError(
-            "Reading skyh5 files requires the optional 'h5py' package. "
-            "Install it with `pip install h5py`."
-        ) from exc
-    return h5py
 
 
 def _pyradiosky_cls() -> Any:
@@ -92,97 +94,65 @@ def _pyradiosky_cls() -> Any:
     return _cls
 
 
-def _decode_bytes(value: Any) -> Any:
-    """Decode numpy/HDF5 bytes scalars to ``str`` when applicable."""
-    if isinstance(value, bytes):
-        return value.decode("utf-8")
-    if isinstance(value, np.ndarray) and value.dtype.kind == "S":
-        return value.astype(str)
-    return value
-
-
-def _read_header_frequency_hz(dataset: Any, *, filename: str) -> np.ndarray:
-    """Read a skyh5 header frequency dataset and express it in hertz.
-
-    pyradiosky writes ``freq_array`` as a ``Quantity`` in whatever unit the
-    writer used and records that unit in the dataset's ``unit`` attribute.
-    The stored number is meaningless without it, so this mirrors pyradiosky's
-    own reader: a missing attribute, an unparseable unit, or a unit that is
-    not convertible to hertz is rejected rather than assumed to be hertz.
-    The conversion goes through ``Quantity.to_value(u.Hz)`` exactly as
-    ``load_pyradiosky_file`` does, so both loaders give identical bytes.
-    """
-    name = dataset.name
-    if "unit" not in dataset.attrs:
-        raise ValueError(
-            f"load_skyh5_multifile: {filename!r} {name} has no 'unit' "
-            "attribute. skyh5 stores frequencies as a quantity in the unit "
-            "they were written in, so the number cannot be read without it "
-            "(pyradiosky rejects such a file too). Rewrite the file with a "
-            "frequency unit."
-        )
-    raw_unit = str(_decode_bytes(dataset.attrs["unit"]))
-    try:
-        unit = u.Unit(raw_unit)
-    except ValueError as exc:
-        raise ValueError(
-            f"load_skyh5_multifile: {filename!r} {name} unit {raw_unit!r} "
-            "is not a recognised astropy unit."
-        ) from exc
-    values = np.asarray(dataset[()], dtype=np.float64)
-    try:
-        return np.asarray(to_value(values * unit, _HERTZ), dtype=np.float64)
-    except u.UnitConversionError as exc:
-        raise ValueError(
-            f"load_skyh5_multifile: {filename!r} {name} unit {raw_unit!r} "
-            "is not convertible to Hz."
-        ) from exc
+def _source(filename: str) -> str:
+    """The loader and file, which start every error about a file."""
+    return f"load_skyh5_multifile: {filename!r}"
 
 
 def _read_header(filename: str) -> dict[str, Any]:
     """Peek at a skyh5 file's Header group without a full pyradiosky read."""
+    source = _source(filename)
     info: dict[str, Any] = {"filename": filename}
-    with _h5py().File(filename, "r") as f:
-        header = f["Header"]
-        info["component_type"] = _decode_bytes(header["component_type"][()])
-        spectral_type = _decode_bytes(header["spectral_type"][()])
+    with open_skyh5(filename, source=source) as handle:
+
+        def required(name: str, needed_by: str = "a skyh5 file") -> Any:
+            return require_dataset(handle, name, source=source, needed_by=needed_by)
+
+        component_type = read_text(
+            required("Header/component_type"),
+            name="Header/component_type",
+            source=source,
+        )
+        info["component_type"] = component_type
+        spectral_type = read_text(
+            required("Header/spectral_type"), name="Header/spectral_type", source=source
+        )
         info["spectral_type"] = spectral_type
-        # Before any frequency is read: pyradiosky writes no ``freq_array`` for
-        # a 'flat' or 'spectral_index' sky, which has no sampled channel.
+        # Before any frequency is read: a 'spectral_index' sky has no sampled
+        # channel and pyradiosky writes no ``freq_array`` for it; for a 'flat'
+        # sky it writes one only when the sky was given one.
         if spectral_type not in ("full", "subband"):
             raise ValueError(
-                f"load_skyh5_multifile: {filename!r} has spectral_type "
+                f"{source} has spectral_type "
                 f"{spectral_type!r}; spectral_type must be 'full' or 'subband'. "
                 "'flat'/'spectral_index' files describe a model not a sampled "
                 "channel."
             )
-        info["Nfreqs"] = int(header["Nfreqs"][()])
-        info["Ncomponents"] = int(header["Ncomponents"][()])
-        if "freq_array" not in header:
-            raise ValueError(
-                f"load_skyh5_multifile: {filename!r} has no Header/freq_array, "
-                f"which a spectral_type {spectral_type!r} file must store. The "
-                "file is incomplete; rewrite it with its channel frequency."
+        for name in ("Nfreqs", "Ncomponents"):
+            info[name] = read_integer(
+                required(f"Header/{name}"), name=f"Header/{name}", source=source
             )
-        info["freq_array"] = _read_header_frequency_hz(
-            header["freq_array"], filename=filename
+        info["freq_array"] = read_frequency_hz(
+            required("Header/freq_array", f"a spectral_type {spectral_type!r} file"),
+            name="Header/freq_array",
+            source=source,
         )
-        if info["component_type"] == "healpix":
-            info["nside"] = int(header["nside"][()])
-            info["hpx_order"] = _decode_bytes(header["hpx_order"][()]).lower()
-            raw_inds = np.asarray(header["hpx_inds"][()])
-            require_integer_hpx_inds(
-                raw_inds, source=f"load_skyh5_multifile: {filename!r}"
-            )
-            info["hpx_inds"] = raw_inds.astype(np.int64, copy=False)
-            if "hpx_frame" in header:
-                frame = _decode_bytes(header["hpx_frame/frame"][()])
-                info["coordinate_frame"] = str(frame).lower()
-            else:
-                info["coordinate_frame"] = "icrs"
-        stokes = f["Data/stokes"]
+        stokes = required("Data/stokes")
         info["stokes_shape"] = tuple(stokes.shape)
-        info["stokes_unit"] = _decode_bytes(stokes.attrs.get("unit", ""))
+        require_stated_frame(handle, source=source)
+        if component_type == "healpix":
+            info["nside"] = read_nside(handle, source=source)
+            info["hpx_order"] = read_hpx_order(handle, source=source)
+            raw_inds = np.asarray(
+                required("Header/hpx_inds", "a HEALPix skyh5 file")[()]
+            )
+            require_integer_hpx_inds(raw_inds, source=source)
+            info["hpx_inds"] = raw_inds.astype(np.int64, copy=False)
+            info["coordinate_frame"] = read_healpix_frame(handle, source=source)
+            info["stokes_unit"] = skyh5_healpix_unit(
+                stokes.attrs.get("unit", ""),
+                source=f"skyh5_multifile: {filename!r} Data/stokes unit",
+            )
     return info
 
 
@@ -234,11 +204,11 @@ def _validate_shared_metadata(headers: list[dict[str, Any]]) -> dict[str, Any]:
                 f"{h['Nfreqs']}. For multi-channel files, use the "
                 "`pyradiosky_file` loader."
             )
-        if h["stokes_shape"][0] != ref["stokes_shape"][0]:
+        if h["stokes_shape"][:1] != ref["stokes_shape"][:1]:
             raise ValueError(
                 "load_skyh5_multifile: inconsistent Stokes axis length "
-                f"({ref['filename']} has {ref['stokes_shape'][0]}, "
-                f"{h['filename']} has {h['stokes_shape'][0]})."
+                f"({ref['filename']} has Data/stokes shape {ref['stokes_shape']}, "
+                f"{h['filename']} has {h['stokes_shape']})."
             )
     if ref["Nfreqs"] != 1:
         raise ValueError(
@@ -250,21 +220,29 @@ def _validate_shared_metadata(headers: list[dict[str, Any]]) -> dict[str, Any]:
 
 def _sort_and_validate_frequencies(headers: list[dict[str, Any]]) -> list[int]:
     """Return indices into ``headers`` that produce strictly ascending freqs."""
+    for h in headers:
+        source = _source(h["filename"])
+        channel = validate_frequency_axis(
+            h["freq_array"], label=f"{source} Header/freq_array", ascending=False
+        )
+        if channel.size != 1:
+            raise ValueError(
+                f"{source} Header/freq_array holds {channel.size} frequencies but "
+                f"Header/Nfreqs is {h['Nfreqs']}."
+            )
     freqs = np.array([h["freq_array"][0] for h in headers], dtype=np.float64)
     order = np.argsort(freqs)
-    sorted_freqs = freqs[order]
-    if sorted_freqs.size > 1:
-        gaps = np.diff(sorted_freqs)
-        if np.any(gaps <= _FREQ_DUPLICATE_TOL_HZ):
-            dup_pairs = [
-                (headers[order[i]]["filename"], headers[order[i + 1]]["filename"])
-                for i, g in enumerate(gaps)
-                if g <= _FREQ_DUPLICATE_TOL_HZ
-            ]
-            raise ValueError(
-                "load_skyh5_multifile: duplicate or near-duplicate frequencies "
-                f"(<{_FREQ_DUPLICATE_TOL_HZ} Hz apart): {dup_pairs}."
-            )
+    coincident = coincident_channels(freqs[order])
+    if coincident:
+        dup_pairs = [
+            (str(headers[order[i]]["filename"]), str(headers[order[j]]["filename"]))
+            for i, j in coincident
+        ]
+        raise ValueError(
+            "load_skyh5_multifile: duplicate or near-duplicate frequencies (at "
+            f"most {CHANNEL_MATCH_TOLERANCE_HZ:g} Hz apart): {dup_pairs}. The "
+            "channel for that frequency is ambiguous."
+        )
     return [int(i) for i in order]
 
 
@@ -293,7 +271,7 @@ def _maybe_cross_check_frequencies(
         return
     requested = np.asarray(frequencies, dtype=np.float64)
     if requested.shape != sorted_freqs.shape or not np.allclose(
-        requested, sorted_freqs, atol=_FREQ_DUPLICATE_TOL_HZ
+        requested, sorted_freqs, atol=CHANNEL_MATCH_TOLERANCE_HZ
     ):
         raise ValueError(
             "load_skyh5_multifile: requested `frequencies` do not match the "
@@ -374,11 +352,16 @@ def load_skyh5_multifile(
     ValueError
         If the cross-file invariants are violated (mixed component_type,
         mixed nside/frame/hpx_order/hpx_inds, mismatched source list,
-        duplicate frequencies, etc.), if a file's ``spectral_type`` is not
-        ``'full'`` or ``'subband'``, or if its ``Header/freq_array`` is
-        missing, has no ``unit`` attribute or has a unit not convertible to
-        Hz. The channel frequency is read in its stored unit and converted
-        to Hz.
+        two files at most 1 Hz apart, etc.), if a file's ``spectral_type``
+        is not ``'full'`` or ``'subband'``, or if a file lacks an entry it
+        must store, stores a value of the wrong kind, or cannot be read by
+        pyradiosky. Every message about one file names it.
+        Also raised when ``Header/freq_array`` has no ``unit`` attribute, has
+        a unit not convertible to Hz or is not one finite, positive
+        frequency. The channel frequency is read in its stored unit and
+        converted to Hz.
+        Also raised when a HEALPix file's frame is not ICRS or Galactic, or
+        when its ``Data/stokes`` is not shaped ``(Nstokes, 1, Ncomponents)``.
         Also raised when a HEALPix file's ``Header/hpx_inds`` is not a 1-D,
         non-empty integer array of distinct pixels in ``[0, npix)`` (so a
         full-length array must be a permutation), or when its length differs
@@ -405,7 +388,7 @@ def load_skyh5_multifile(
     _maybe_cross_check_frequencies(sorted_freqs, expected_grid)
 
     component_type = shared["component_type"]
-    n_stokes_avail = int(shared["stokes_shape"][0])
+    n_stokes_avail = int(shared["stokes_shape"][0]) if shared["stokes_shape"] else 0
     if component_type == "healpix":
         return _load_healpix_branch(
             sorted_paths=sorted_paths,
@@ -430,7 +413,8 @@ def load_skyh5_multifile(
             provenance=provenance,
         )
     raise ValueError(
-        f"load_skyh5_multifile: unsupported component_type={component_type!r}. "
+        f"{_source(shared['filename'])} has unsupported "
+        f"component_type={component_type!r}. "
         "Only 'healpix' and 'point' are supported."
     )
 
@@ -457,7 +441,7 @@ def _load_healpix_branch(
         hpx_inds_ref,
         nside=nside,
         hpx_order=hpx_order,
-        source=f"load_skyh5_multifile: {ref['filename']!r}",
+        source=_source(ref["filename"]),
     )
 
     for h in sorted_headers[1:]:
@@ -490,12 +474,20 @@ def _load_healpix_branch(
     # Each file must also store exactly one Stokes row per hpx_inds entry,
     # because row j is placed at pixel hpx_inds[j].
     for h in sorted_headers:
-        require_one_row_per_hpx_ind(
-            h["stokes_shape"][-1],
-            hpx_inds_ref.size,
-            source=f"load_skyh5_multifile: {h['filename']!r}",
-        )
-        parse_brightness_unit(
+        source = _source(h["filename"])
+        shape = h["stokes_shape"]
+        if len(shape) != 3 or not 1 <= shape[0] <= 4 or shape[1] != 1:
+            raise ValueError(
+                f"{source} Data/stokes must be shaped (Nstokes, 1, Ncomponents) "
+                f"with at most 4 Stokes parameters; got {shape}."
+            )
+        require_one_row_per_hpx_ind(shape[-1], hpx_inds_ref.size, source=source)
+        if h["Ncomponents"] != hpx_inds_ref.size:
+            raise ValueError(
+                f"{source} Header/Ncomponents is {h['Ncomponents']} but "
+                f"Header/hpx_inds has {hpx_inds_ref.size} entries."
+            )
+        _ = parse_brightness_unit(
             h["stokes_unit"],
             allowed=HEALPIX_STOKES_UNIT_KINDS,
             source=f"skyh5_multifile: {h['filename']!r} Data/stokes unit",
@@ -546,13 +538,13 @@ def _load_healpix_branch(
 
     def _iter_stokes_rows():
         for fi, path in enumerate(sorted_paths):
-            with _h5py().File(path, "r") as f:
-                stokes = f["Data/stokes"]
-                unit = _decode_bytes(stokes.attrs.get("unit", ""))
-                stokes_slice = np.asarray(stokes[:, 0, :], dtype=np.float64)
+            with open_skyh5(path, source=_source(path)) as handle:
+                stokes_slice = np.asarray(
+                    handle["Data/stokes"][:, 0, :], dtype=np.float64
+                )
             stokes_slice = skyh5_stokes_slice_to_kelvin(
                 stokes_slice,
-                unit=unit,
+                unit=sorted_headers[fi]["stokes_unit"],
                 freq_hz=float(sorted_freqs[fi]),
                 source=f"skyh5_multifile: {path!r} Data/stokes unit",
             )
@@ -635,6 +627,13 @@ class _PointChannelCubes:
     v: np.ndarray | None
 
 
+def _read_point_file(filename: str) -> Any:
+    """Read one point file with pyradiosky, whatever its name's extension."""
+    psky = _pyradiosky_cls()()
+    read_with_pyradiosky(psky, filename, source=_source(filename), filetype="skyh5")
+    return psky
+
+
 def _read_point_geometry(
     ref_psky: Any, filename: str
 ) -> tuple[IcrsPointFrame, np.ndarray | None]:
@@ -678,8 +677,7 @@ def _read_point_channel_cubes(
     from the first file, and each file's Q/U are rotated into the ICRS
     tangent basis in float64 before the storage cast.
     """
-    ref_psky = _pyradiosky_cls()()
-    ref_psky.read(sorted_paths[0])
+    ref_psky = _read_point_file(sorted_paths[0])
     n_components = int(ref_psky.Ncomponents)
     ref_frame = ref_psky.skycoord.frame
     ref_lon, ref_lat = _file_frame_lon_lat(ref_psky)
@@ -711,9 +709,7 @@ def _read_point_channel_cubes(
 
     # First file already loaded as ref_psky; iterate for consistency.
     for fi, path in enumerate(sorted_paths):
-        psky = ref_psky if fi == 0 else _pyradiosky_cls()()
-        if fi != 0:
-            psky.read(path)
+        psky = ref_psky if fi == 0 else _read_point_file(path)
         if int(psky.Ncomponents) != n_components:
             raise ValueError(
                 "load_skyh5_multifile: Ncomponents differs between "
@@ -724,7 +720,7 @@ def _read_point_channel_cubes(
             raise ValueError(
                 "load_skyh5_multifile: mismatched point-source coordinate "
                 f"frame ({sorted_paths[0]}={icrs_frame.frame_label!r}, "
-                f"{path}={psky.skycoord.frame.name!r}). All point-source files "
+                f"{path}={frame_label(psky.skycoord.frame)!r}). All point-source files "
                 "must share the same source list."
             )
         lon_f, lat_f = _file_frame_lon_lat(psky)
@@ -736,9 +732,8 @@ def _read_point_channel_cubes(
                 f"{sorted_paths[0]} and {path}. All point-source files must "
                 "share the same source list."
             )
-        stokes_arr = np.asarray(
-            to_value(psky.stokes, _JANSKY), dtype=np.float64
-        )  # (n_stokes, 1, N)
+        # (n_stokes, 1, N)
+        stokes_arr = point_stokes_to_jansky(psky.stokes, source=_source(path))
         pc_flux[fi] = stokes_arr[0, 0, :].astype(flux_dt)
         if pc_q is not None and pc_u is not None:
             q_icrs, u_icrs = icrs_frame.linear_polarization_to_icrs(
