@@ -159,6 +159,67 @@ Changed
 Fixed
 ^^^^^
 
+- ``subtract_bright_sources`` takes a required ``gate_mode``, never inpaints a
+  source it did not subtract, and reports what it did not remove. Every
+  measurement below is one map of NSIDE 32, 5 K background, Gaussian sources of
+  FWHM 1.5 pixels whose pixels sum to the stated flux, 10 Jy limit; "left" is
+  the map's total flux above the background.
+
+  - **Breaking:** ``gate_mode`` has no default. ``"reference"`` decides once per
+    source, at ``frequency_hz``, for every channel; ``"per_channel"`` decides
+    in each channel against that channel's flux, with per-channel inpainting
+    masks and detection in every channel.
+  - A candidate that fails the gate is left untouched. Before, it was inpainted
+    in every channel: a 5 Jy source in a one-channel map kept 0.03 Jy, and one
+    of 20, 8 and 4 Jy at 100, 150 and 200 MHz, with the threshold at either 100
+    or 150 MHz, kept 0.002, 0.04 and 0.02 Jy. Now the 5 Jy source is bit-identical;
+    of the second, ``reference`` at 150 MHz keeps all three channels
+    bit-identical, ``reference`` at 100 MHz removes all three (0.002, 0.001 and
+    0.001 Jy left), and ``per_channel`` removes the 100 MHz channel and keeps
+    the other two bit-identical.
+  - **Breaking:** the result is ``source_subtraction=INCOMPLETE`` (new status)
+    when a candidate is not shown to be removed, and ``prepare_sky_model``
+    refuses that beside a catalogue under its default policy. Before, all of
+    these were ``ABOVE_THRESHOLD``: 100, 40 and 20 Jy catalogue sources with
+    ``max_sources=1`` (60.07 Jy left); a 100 Jy source with a patch under 8
+    pixels or a failed fit (100 Jy left); one whose catalogue position was 3, 4,
+    6 or 10 pixels off (41.2, 115.4, 100.06 and 100.0 Jy left, the last one
+    counted "ok=0/1"); and one of FWHM 4 pixels, wider than its patch (12.9 Jy left).
+    A position 2.5 pixels off leaves 4.93 Jy: ``INCOMPLETE`` at a 4.9 Jy limit,
+    ``ABOVE_THRESHOLD`` at 5 Jy.
+  - ``provenance.source_subtraction_report`` (``SourceSubtractionReport``, new)
+    counts every candidate in every channel as removed, below the threshold or
+    not removed, and lists each unremoved one with its position, reason,
+    catalogue flux and net flux removed. For the misplaced single sources above
+    the reported net flux matches 100 Jy minus the flux left to 1e-9 Jy.
+  - **Breaking:** a catalogue with no point sources (empty, or HEALPix-only)
+    raises ``ValueError``. Before, it fell back to automatic detection with the
+    flux gate off: a 5 Jy source was removed at a 10 Jy limit.
+  - **Breaking:** ``frequency_hz`` must be a channel of the map within
+    ``frequency_tolerance_hz`` (new, 1 Hz by default, recorded in the report).
+    Before, 180 MHz on a 150 MHz map logged a warning and used 150 MHz.
+  - A catalogue's fluxes come from its declared spectrum (log-polynomial and
+    sampled spectra included); before, only ``spectral_index`` was read. A
+    sampled spectrum must hold every channel of the map.
+  - ``prepare_sky_model`` cuts a point catalogue to match a ``per_channel`` map:
+    a source enters a channel only where its own flux is at or above the
+    threshold. Sample: four catalogue sources of 20, 8.89, 5; 4, 9, 16; 30, 30,
+    30 and 3, 3, 3 Jy at 100, 150 and 200 MHz. The catalogue adds 50, 30 and 46
+    Jy to the ``healpix_map`` result, to 1e-11 relative; uncut it would add 57,
+    50.9 and 54 Jy.
+  - **Breaking:** ``SkyProvenance`` and the YAML ``provenance_override`` gained
+    ``source_subtraction_gate_mode``, required with ``above_threshold`` and
+    ``incomplete``. ``haslam`` declares ``reference``. Merging maps that declare
+    different thresholds or gate modes gives ``UNKNOWN``; different thresholds
+    raised a ``ValidationError``.
+  - Automatic detection finds a peak shared equally by neighbouring pixels: a
+    100 Jy source split over two equal pixels was missed (100 Jy left, now
+    0.02 Jy). The fit's starting width uses ``2 sqrt(2 ln 2)`` instead of 2.3548,
+    which moves subtracted maps: by at most 1.1e-7 K over 100, 40 and 20 Jy
+    sources in three channels, for FWHM 1, 1.5 and 2.5 pixels, with and without
+    a catalogue. With the old constant those maps are bit-identical to before.
+
+  See ``docs/migration_guide.md``.
 - ``test_sources`` with ``distribution="random"`` (``create_test_sources``)
   now places sources uniformly on the sphere inside its declination band
   ``[max(-90, dec_deg - dec_range_deg), min(90, dec_deg + dec_range_deg)]``
@@ -1150,9 +1211,9 @@ Fixed
   catalogue's ICRS positions into the map's ``coordinate_frame`` before
   projecting them onto pixels. Before, RA/Dec were read as the map's
   longitude and latitude whatever its frame, so on a Galactic map each source
-  was searched for at ``(l, b) = (RA, Dec)``, a median 95.6 deg from its true
-  position over 2000 random directions (correct only on the axis of the
-  121.5 deg ICRS-to-Galactic rotation). The source was left in the map, yet the result
+  was searched for at ``(l, b) = (RA, Dec)``, the ICRS-to-Galactic rotation of
+  121.457 deg away from its true position: correct only on the axis, and a
+  median 98.13 deg off over the sphere (``2 asin(sin(121.457/2 deg) sqrt(3)/2)``). The source was left in the map, yet the result
   still declared ``source_subtraction=ABOVE_THRESHOLD``, so the disjointness
   check in ``prepare_sky_model`` accepted it and the catalogue was counted
   twice. Measured at NSIDE 32 for a 100 Jy Gaussian (FWHM 2.5 pixels) at
@@ -1162,14 +1223,18 @@ Fixed
   with its catalogue through ``prepare_sky_model(representation="healpix_map")``
   put 200.00 Jy within 10 deg of the source; it now puts 100.02 Jy there. The
   transform is astropy's ICRS-to-Galactic rotation, the one point-to-HEALPix
-  binning already uses; it agrees with a direct astropy call to 2.2e-16 rad
-  and with the Hipparcos ICRS-to-Galactic matrix to 1.2e-7 rad (astropy
+  binning already uses; it agrees with that rotation written out as matrices
+  (the ICRS-to-FK5 frame bias and the FK5 Galactic pole and node) to 1.7e-15 rad
+  over four samples of 4000 random directions, and with the Hipparcos ICRS-to-Galactic matrix to 1.2e-7 rad (astropy
   defines Galactic from FK5 J2000, 23 mas from ICRS), far below the
   1.2e-4 rad pixel scale of NSIDE 8192, so the selected pixel is the one
   containing the true position. The ICRS and Galactic maps of one sky then agree to the
-  Gaussian fit's accuracy on each pixel grid (within 0.032 Jy of a 100 Jy
-  source over 20 positions at NSIDE 32), not pixel for pixel, because the two
-  grids sample the source differently. A map frame with no transform raises
+  Gaussian fit's accuracy on each pixel grid, not pixel for pixel, because the
+  two grids sample the source differently. How closely depends on the
+  positions: over five samples of 20 random positions (100 Jy source, FWHM 1.5
+  pixels, NSIDE 32) the median difference in flux left was 0.004 to 0.008 Jy
+  and the largest 0.01 to 0.99 Jy, the three largest for sources within 10 deg of
+  a pole of one of the two grids. A map frame with no transform raises
   ``ValueError`` instead of proceeding. ICRS maps, and auto-detection
   (``catalog=None``) in any frame, give byte-identical results to before.
   Rerun catalogue-guided subtraction on Galactic maps (from

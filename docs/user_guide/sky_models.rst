@@ -88,14 +88,84 @@ onto pixels directly; on a Galactic map each position is first transformed to
 Galactic ``(l, b)`` with astropy, the same rotation point-to-HEALPix binning
 uses, so a source is searched for in the pixel that contains its true
 position. A map frame without such a transform raises ``ValueError`` rather
-than reading RA/Dec as that frame's longitude and latitude, so the result
-never declares ``source_subtraction=ABOVE_THRESHOLD`` for sources that were
-looked for in the wrong place. The fit, subtraction and inpainting work on the
+than reading RA/Dec as that frame's longitude and latitude. The fit, subtraction and inpainting work on the
 map's own pixels, and auto-detection (``catalog=None``) uses no external
 direction, so neither depends on the frame. One sky held in ICRS and in
 Galactic coordinates is pixelised on two different grids; the two
 subtractions agree to the accuracy of the Gaussian fit on each grid, not pixel
 for pixel.
+
+Bright-source subtraction: gate modes and report
+------------------------------------------------
+
+``subtract_bright_sources`` requires ``gate_mode``; there is no default,
+because a source may cross the threshold inside the band and two readings are
+legitimate:
+
+``"reference"``
+   One decision per source, from its flux at ``frequency_hz``, applied to every
+   channel. A source that passes is removed everywhere, including channels
+   where it is fainter than the threshold.
+
+``"per_channel"``
+   A separate decision in every channel, against that channel's own flux. The
+   source stays in the channels where it is fainter.
+
+Under both, a source that fails is neither subtracted nor inpainted. With a
+``catalog`` the decision uses the catalogue's flux, evaluated from each source's
+declared spectrum in the map's channels; otherwise the fitted Gaussian's
+integrated flux. A catalogue without point sources is rejected, and so is a
+``frequency_hz`` that is not a channel of the map within
+``frequency_tolerance_hz`` (1 Hz by default).
+
+.. code-block:: python
+
+   cleaned = subtract_bright_sources(
+       sky,
+       flux_limit_jy=2.0,
+       frequency_hz=150e6,
+       gate_mode="per_channel",
+       catalog=catalog,
+   )
+   report = cleaned.provenance.source_subtraction_report
+   print(report.summary())
+   for source in report.unremoved:
+       print(source.reason, source.lon_rad, source.lat_rad, source.removed_jy)
+
+The report counts every candidate in every channel as removed, below the
+threshold, or not removed. The status is ``ABOVE_THRESHOLD`` when no candidate is
+listed as not removed and ``INCOMPLETE`` otherwise; ``INCOMPLETE`` never passes
+the disjointness check. The reasons are:
+
+* ``max_sources``: dropped by the cap, so still in the map;
+* ``patch_too_small``, ``fit_failed``: could not be fitted;
+* ``flux_left``: ``flux_limit_jy`` or more is still in the map. The net flux
+  removed (the subtracted Gaussian minus what inpainting put back) falls that far
+  short of the catalogue flux, or the fitted Gaussian reaches that far outside
+  its patch. A wrong catalogue position shows up here;
+* ``over_subtracted``: ``flux_limit_jy`` or more above the catalogue flux was
+  removed;
+* ``blended``: the same mismatch, on a patch shared with another candidate.
+
+A catalogue whose flux for a source differs from the map's by the threshold or
+more is listed as well, because the report cannot tell that from a source left
+behind. The report covers candidates only: a source absent from the catalogue,
+or whose peak pixel is below ``detection_peak_fraction`` of the threshold, is not
+in it. If you have established the status by other means, declare it with
+``sky.provenance.replace(source_subtraction=..., source_subtraction_report=None)``.
+
+``prepare_sky_model`` cuts a point catalogue to match a ``per_channel`` map. A
+source enters a channel only where its own flux is at or above the threshold
+there, as a ``PointSpectrum`` sampled on the map's channels; sources below it in
+every channel are dropped. The cut applies under every ``mixed_model_policy``
+and is recorded in the catalogue's ``provenance.notes``.
+
+Declared provenance states the mode too: ``source_subtraction_gate_mode`` is
+required in ``SkyProvenance`` and in a source's ``provenance_override`` when
+``source_subtraction`` is ``above_threshold`` or ``incomplete``.
+
+Under the ``fast`` preset a catalogue stores RA and Dec as float32, an error of
+up to 2.4e-7 rad in each angle. The subtraction uses the positions as stored.
 
 Available Sky Models
 --------------------

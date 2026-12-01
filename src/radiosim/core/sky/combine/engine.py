@@ -53,6 +53,7 @@ from .regrid import (
     _resolve_requested_healpix_frequencies,
     _validate_requested_healpix_grid,
 )
+from .threshold_cut import cut_catalogs_per_channel
 
 if TYPE_CHECKING:
     from radiosim.backends import ArrayBackend
@@ -402,6 +403,12 @@ def _combine_models(
         mixed_model_policy,
         alpha=subtraction_scaling_alpha,
         assume_disjoint=assume_disjoint,
+    )
+    # A per_channel-subtracted map lacks a source only where the source reaches
+    # the threshold, so the catalogue enters exactly those channels. Not a
+    # check: it applies under every mixed_model_policy.
+    models = cut_catalogs_per_channel(
+        models, ref_frequency=frequency if ref_frequency is None else ref_frequency
     )
     requested_freqs = _resolve_requested_healpix_frequencies(frequencies)
 

@@ -10,22 +10,33 @@ from __future__ import annotations
 import concurrent.futures
 import functools
 import logging
+import math
 import os
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import numpy as np
 
-from ..containers import SourceSubtractionStatus
+from ..containers import (
+    SourceSubtractionReport,
+    SourceSubtractionStatus,
+    SubtractionGateMode,
+    UnremovedSource,
+)
 from ..containers.constants import (
     brightness_temp_to_flux_density,
     flux_density_to_brightness_temp,
     require_planck_temperatures,
 )
+from ..containers.spectral import per_source_reference_frequencies
+from ..support.frequencies import FREQUENCY_MATCH_TOLERANCE_HZ, match_channel_index
 from ..support.healpix_geometry import gnomonic_rotate, pixel_solid_angle
 from ..support.healpy import lazy_healpy as hp
+from ..support.point_flux import point_stokes_at_frequency
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from ..containers.model import SkyModel
 
 logger = logging.getLogger(__name__)
@@ -54,9 +65,19 @@ _SUBTRACT_FIT_COUNT_WARN_THRESHOLD: int = 1000
 _DEFAULT_INPAINT_MAX_ITERATIONS: int = 80
 _DEFAULT_INPAINT_RTOL: float = 1e-3
 
-# FWHM = 2·sqrt(2·ln 2)·σ ≈ 2.3548·σ for a Gaussian.  Kept exact to four
-# decimal places — matches the literature convention used downstream.
-_GAUSSIAN_FWHM_TO_SIGMA: float = 2.3548
+# FWHM = 2·sqrt(2·ln 2)·σ for a Gaussian. Sets the fit's starting width and its
+# width bounds.
+_GAUSSIAN_FWHM_TO_SIGMA: float = 2.0 * math.sqrt(2.0 * math.log(2.0))
+
+# How far past the fitted centre the Gaussian's flux outside the fitting patch
+# is summed, in units of its major-axis σ (a 2-D Gaussian holds 1.5e-8 of its
+# flux beyond 6σ), and the cap on that radius (tangent-plane coordinates need
+# every pixel well within 90° of the patch centre).
+_OUTSIDE_FLUX_SIGMA: float = 6.0
+_OUTSIDE_FLUX_MAX_RADIUS_RAD: float = math.pi / 3.0
+
+# A patch with fewer pixels than this is not fitted.
+_MIN_PATCH_PIXELS: int = 8
 
 
 def _detect_local_maxima_above(
@@ -66,25 +87,47 @@ def _detect_local_maxima_above(
     *,
     nest: bool = False,
 ) -> np.ndarray:
-    """Return the HEALPix pixel indices of local maxima above ``flux_limit_jy``.
+    """Return one HEALPix pixel per local maximum above ``flux_limit_jy``.
 
-    A local maximum is a pixel whose Stokes-I flux is strictly greater than
-    each of its eight HEALPix neighbours (as returned by
-    :func:`healpy.get_all_neighbours`).  Non-existent neighbours at the poles
-    (``-1`` sentinel) are skipped by replacing their flux with ``-inf``.
+    A local maximum is a connected set of equal-valued pixels -- usually a
+    single pixel -- whose every other existing neighbour (as returned by
+    :func:`healpy.get_all_neighbours`; ``-1`` marks a missing one) is strictly
+    fainter. It is reported by its lowest pixel index. A set with no fainter
+    neighbour at all, such as a constant map, is not a maximum. Neighbouring
+    NaN pixels disqualify it.
     """
     candidates = np.flatnonzero(flux_per_pixel_jy > flux_limit_jy)
     if candidates.size == 0:
         return candidates
 
     neighbours = hp.get_all_neighbours(nside, candidates, nest=nest)  # shape (8, N)
-    safe_idx = np.where(neighbours >= 0, neighbours, 0)
-    neighbour_flux = flux_per_pixel_jy[safe_idx]
-    neighbour_flux = np.where(neighbours >= 0, neighbour_flux, -np.inf)
+    exists = neighbours >= 0
+    neighbour_flux = flux_per_pixel_jy[np.where(exists, neighbours, 0)]
+    centre_flux = flux_per_pixel_jy[candidates][np.newaxis, :]
+    has_brighter = np.any(exists & ~(neighbour_flux <= centre_flux), axis=0)
+    has_fainter = np.any(exists & (neighbour_flux < centre_flux), axis=0)
+    equal = exists & (neighbour_flux == centre_flux)
+    if not np.any(equal):
+        return candidates[~has_brighter & has_fainter]
 
-    centre_flux = flux_per_pixel_jy[candidates]
-    is_local_max = np.all(centre_flux[np.newaxis, :] > neighbour_flux, axis=0)
-    return candidates[is_local_max]
+    # Label each group of equal-valued neighbours by its lowest member; every
+    # member is itself a candidate, and the edges run both ways.
+    edge_from = np.nonzero(equal)[1]
+    edge_to = np.searchsorted(candidates, neighbours[equal])
+    group = np.arange(candidates.size)
+    while True:
+        lower = group.copy()
+        np.minimum.at(lower, edge_from, group[edge_to])
+        lower = lower[lower]
+        if np.array_equal(lower, group):
+            break
+        group = lower
+    group_brighter = np.zeros(candidates.size, dtype=bool)
+    group_fainter = np.zeros(candidates.size, dtype=bool)
+    np.logical_or.at(group_brighter, group, has_brighter)
+    np.logical_or.at(group_fainter, group, has_fainter)
+    is_first = group == np.arange(candidates.size)
+    return candidates[is_first & ~group_brighter & group_fainter]
 
 
 def _gnomonic_patch_coords(
@@ -549,92 +592,223 @@ def _catalog_map_angles(
     )
 
 
+@dataclass(frozen=True)
+class _SubtractionCandidates:
+    """Where to attempt subtraction, and what the catalogue expects there.
+
+    ``pixels`` are to be fitted; ``dropped_pixels`` were removed by the
+    ``max_sources`` cap. The catalogue arrays are ``None`` for automatic
+    detection. Otherwise they hold one row per pixel and one column per channel:
+    whether the catalogue passes the gate there, and the summed flux density of
+    the catalogue sources at or above the threshold.
+    """
+
+    pixels: np.ndarray
+    dropped_pixels: np.ndarray
+    catalog_gate: np.ndarray | None = None
+    catalog_flux_jy: np.ndarray | None = None
+    dropped_gate: np.ndarray | None = None
+    dropped_flux_jy: np.ndarray | None = None
+
+    @property
+    def n_candidates(self) -> int:
+        return int(self.pixels.size + self.dropped_pixels.size)
+
+
+def _channel_flux_jy(sky: SkyModel, channel: int) -> np.ndarray:
+    """Return one channel's Stokes-I map in Jy per pixel, as float64.
+
+    Uses the model's own convention, never a silent per-map fallback: under an
+    explicit Planck convention a map with any ``T <= 0`` or non-finite pixel
+    raises here.
+    """
+    healpix = sky.healpix
+    assert healpix is not None  # checked by subtract_bright_sources
+    return brightness_temp_to_flux_density(
+        np.array(healpix.maps[channel], dtype=np.float64, copy=True),
+        frequency=float(healpix.frequencies[channel]),
+        solid_angle=pixel_solid_angle(healpix.nside),
+        method=sky.brightness_conversion.value,
+    )
+
+
+def _select_catalog_candidates(
+    sky: SkyModel,
+    catalog: SkyModel,
+    *,
+    reference_channel: int,
+    flux_limit_jy: float,
+    gate_mode: SubtractionGateMode,
+    frequency_tolerance_hz: float,
+    nest: bool,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Return ``(pixels, gate, flux)`` of the catalogue sources to subtract.
+
+    ``gate`` and ``flux`` have shape ``(n_pixel, n_channel)``. Every flux
+    density comes from the source's declared spectrum
+    (:func:`~..support.point_flux.point_stokes_at_frequency`).
+    """
+    healpix = sky.healpix
+    point = catalog.point
+    if point is None or point.is_empty:
+        raise ValueError(
+            "subtract_bright_sources: the supplied catalog has no point sources "
+            + (
+                "(it is HEALPix-only)"
+                if point is None and catalog.healpix is not None
+                else "(it is empty)"
+            )
+            + ". A catalogue that lists nothing gives no positions to subtract. "
+            "Pass a point catalogue with sources, or catalog=None for automatic "
+            "detection."
+        )
+    assert healpix is not None  # checked by subtract_bright_sources
+    point.reject_ordinary_polynomial("catalog-guided bright-source subtraction")
+    ref_freq = per_source_reference_frequencies(
+        point, model_reference_frequency=catalog.reference_frequency
+    )
+    flux = np.empty((point.n_sources, healpix.n_frequencies), dtype=np.float64)
+    for channel, channel_hz in enumerate(healpix.frequencies):
+        flux[:, channel] = point_stokes_at_frequency(
+            point,
+            float(channel_hz),
+            ref_freq,
+            tolerance_hz=frequency_tolerance_hz,
+            label="subtract_bright_sources catalogue spectrum",
+        )[0]
+
+    above = flux >= flux_limit_jy
+    if gate_mode is SubtractionGateMode.REFERENCE:
+        above = np.repeat(above[:, [reference_channel]], flux.shape[1], axis=1)
+    keep = np.any(above, axis=1)
+    if not np.any(keep):
+        empty = np.zeros((0, flux.shape[1]))
+        return np.zeros(0, dtype=np.int64), empty.astype(bool), empty
+
+    theta, phi = _catalog_map_angles(
+        point.ra_rad[keep].astype(np.float64),
+        point.dec_rad[keep].astype(np.float64),
+        healpix.coordinate_frame,
+    )
+    pixels, owner = np.unique(
+        hp.ang2pix(healpix.nside, theta, phi, nest=nest), return_inverse=True
+    )
+    gate = np.zeros((pixels.size, flux.shape[1]), dtype=bool)
+    pixel_flux = np.zeros((pixels.size, flux.shape[1]), dtype=np.float64)
+    np.logical_or.at(gate, owner, above[keep])
+    np.add.at(pixel_flux, owner, np.where(above[keep], flux[keep], 0.0))
+    return pixels, gate, pixel_flux
+
+
+def _detect_candidates(
+    sky: SkyModel,
+    *,
+    reference_channel: int,
+    threshold_jy: float,
+    gate_mode: SubtractionGateMode,
+    nest: bool,
+) -> np.ndarray:
+    """Return the pixels of the local maxima to fit.
+
+    ``reference`` looks at the threshold-frequency channel only. ``per_channel``
+    looks at every channel, starting with that one; a maximum at, or adjacent
+    to, one already found in an earlier channel is the same candidate, because
+    one source's brightest pixel may move by a pixel between channels.
+    """
+    healpix = sky.healpix
+    assert healpix is not None  # checked by subtract_bright_sources
+    channels = [reference_channel]
+    if gate_mode is SubtractionGateMode.PER_CHANNEL:
+        channels += [c for c in range(healpix.n_frequencies) if c != reference_channel]
+    covered = np.zeros(hp.nside2npix(healpix.nside), dtype=bool)
+    found: list[np.ndarray] = []
+    for channel in channels:
+        maxima = _detect_local_maxima_above(
+            _channel_flux_jy(sky, channel), healpix.nside, threshold_jy, nest=nest
+        )
+        fresh = maxima[~covered[maxima]]
+        if fresh.size:
+            around = hp.get_all_neighbours(healpix.nside, fresh, nest=nest)
+            covered[fresh] = True
+            covered[around[around >= 0]] = True
+            found.append(fresh)
+    if not found:
+        return np.zeros(0, dtype=np.int64)
+    return np.sort(np.concatenate(found))
+
+
 def _select_subtraction_candidates(
     sky: SkyModel,
     *,
-    frequency_hz: float,
+    reference_channel: int,
     flux_limit_jy: float,
+    gate_mode: SubtractionGateMode,
     catalog: SkyModel | None,
     detection_peak_fraction: float,
     max_sources: int | None,
+    frequency_tolerance_hz: float = FREQUENCY_MATCH_TOLERANCE_HZ,
     nest: bool = False,
-) -> tuple[np.ndarray, np.ndarray]:
+) -> _SubtractionCandidates:
     """Pick the HEALPix pixel indices to attempt subtraction at.
 
     Two modes:
 
-    * ``catalog`` supplied: scale each catalog source's flux to
-      ``frequency_hz`` via its declared spectral index, keep those above
-      ``flux_limit_jy``, transform their ICRS positions into the map's
-      ``coordinate_frame`` (:func:`_catalog_map_angles`), and project to
-      pixel indices.
-    * ``catalog is None``: convert the reference-frequency Stokes I map to
-      Jy/pixel and call :func:`_detect_local_maxima_above` with a permissive
-      peak threshold of ``detection_peak_fraction × flux_limit_jy``.
+    * ``catalog`` supplied: evaluate each catalogue source's declared spectrum
+      in the map's channels, keep those that pass the gate, transform their
+      ICRS positions into the map's ``coordinate_frame``
+      (:func:`_catalog_map_angles`), and project to pixel indices. A catalogue
+      without point sources raises.
+    * ``catalog is None``: call :func:`_detect_local_maxima_above` on the
+      Jy/pixel map with a permissive peak threshold of
+      ``detection_peak_fraction × flux_limit_jy``. The integrated-flux gate
+      follows the fit.
 
-    Returns ``(candidate_pix, flux_per_pixel_jy)``.  ``flux_per_pixel_jy``
-    is the reference-frequency Jy map and is used by ``max_sources`` to
-    rank candidates.
+    ``max_sources`` keeps the candidates with the brightest pixel in the
+    reference channel and reports the others as dropped.
     """
-    healpix = sky.healpix
-    if healpix is None:  # subtract_bright_sources rejects a point-only model
+    if sky.healpix is None:  # subtract_bright_sources rejects a point-only model
         raise ValueError(
             "_select_subtraction_candidates requires a HEALPix payload; got a "
             "point-only model."
         )
-    nside = healpix.nside
-    pixel_area_sr = pixel_solid_angle(nside)
-
-    idx = healpix.resolve_frequency_index(frequency_hz)
-    reference_map_k = np.asarray(healpix.maps[idx], dtype=np.float64)
-    # The model's own convention, never a silent per-map fallback: under an
-    # explicit Planck convention a map with any T <= 0 pixel raises here.
-    flux_per_pixel_jy = brightness_temp_to_flux_density(
-        reference_map_k,
-        frequency=float(frequency_hz),
-        solid_angle=pixel_area_sr,
-        method=sky.brightness_conversion.value,
-    )
-
-    if catalog is not None and catalog.point is not None and not catalog.point.is_empty:
-        catalog.point.reject_ordinary_polynomial(
-            "catalog-guided bright-source subtraction"
+    gate: np.ndarray | None = None
+    flux: np.ndarray | None = None
+    if catalog is not None:
+        pixels, gate, flux = _select_catalog_candidates(
+            sky,
+            catalog,
+            reference_channel=reference_channel,
+            flux_limit_jy=flux_limit_jy,
+            gate_mode=gate_mode,
+            frequency_tolerance_hz=frequency_tolerance_hz,
+            nest=nest,
         )
-        cat_ref = (
-            catalog.point.ref_freq.astype(np.float64)
-            if catalog.point.ref_freq.size
-            else np.zeros(catalog.point.n_sources, dtype=np.float64)
-        )
-        alpha = catalog.point.spectral_index.astype(np.float64)
-        scaled_flux = catalog.point.flux.astype(np.float64).copy()
-        valid_ref = cat_ref > 0.0
-        if np.any(valid_ref):
-            scaled_flux[valid_ref] *= (
-                float(frequency_hz) / cat_ref[valid_ref]
-            ) ** alpha[valid_ref]
-        keep = scaled_flux >= flux_limit_jy
-        if not np.any(keep):
-            candidate_pix = np.asarray([], dtype=np.int64)
-        else:
-            theta, phi = _catalog_map_angles(
-                catalog.point.ra_rad[keep].astype(np.float64),
-                catalog.point.dec_rad[keep].astype(np.float64),
-                healpix.coordinate_frame,
-            )
-            candidate_pix = np.unique(hp.ang2pix(nside, theta, phi, nest=nest))
     else:
-        detection_threshold_jy = max(
-            flux_limit_jy * float(detection_peak_fraction), 0.0
-        )
-        candidate_pix = _detect_local_maxima_above(
-            flux_per_pixel_jy, nside, detection_threshold_jy, nest=nest
+        pixels = _detect_candidates(
+            sky,
+            reference_channel=reference_channel,
+            threshold_jy=max(flux_limit_jy * float(detection_peak_fraction), 0.0),
+            gate_mode=gate_mode,
+            nest=nest,
         )
 
-    if max_sources is not None and candidate_pix.size > max_sources:
-        order = np.argsort(-flux_per_pixel_jy[candidate_pix])
-        candidate_pix = candidate_pix[order[:max_sources]]
-
-    return candidate_pix, flux_per_pixel_jy
+    if max_sources is None or pixels.size <= max_sources:
+        return _SubtractionCandidates(
+            pixels=pixels,
+            dropped_pixels=np.zeros(0, dtype=np.int64),
+            catalog_gate=gate,
+            catalog_flux_jy=flux,
+        )
+    order = np.argsort(-_channel_flux_jy(sky, reference_channel)[pixels])
+    kept, dropped = order[:max_sources], order[max_sources:]
+    return _SubtractionCandidates(
+        pixels=pixels[kept],
+        dropped_pixels=pixels[dropped],
+        catalog_gate=None if gate is None else gate[kept],
+        catalog_flux_jy=None if flux is None else flux[kept],
+        dropped_gate=None if gate is None else gate[dropped],
+        dropped_flux_jy=None if flux is None else flux[dropped],
+    )
 
 
 def _fit_one_candidate_multifreq(
@@ -662,7 +836,7 @@ def _fit_one_candidate_multifreq(
         inclusive=True,
         nest=nest,
     )
-    if patch.size < 8:
+    if patch.size < _MIN_PATCH_PIXELS:
         return None
     px, py = _gnomonic_patch_coords(int(center), patch, nside, nest=nest)
     pz_per_channel = flux_per_channel_jy[:, patch]
@@ -670,57 +844,167 @@ def _fit_one_candidate_multifreq(
     return patch, px, py, fit, ok
 
 
+def _fitted_flux_outside_patch(
+    center: int,
+    patch: np.ndarray,
+    fit: dict[str, np.ndarray | float],
+    channel: int,
+    nside: int,
+) -> float:
+    """Sum the fitted Gaussian over the pixels the subtraction did not touch."""
+    radius = math.hypot(float(fit["x0"]), float(fit["y0"])) + (
+        _OUTSIDE_FLUX_SIGMA * float(fit["sigma_major"])
+    )
+    disc = hp.query_disc(
+        nside,
+        hp.pix2vec(nside, center),
+        min(radius, _OUTSIDE_FLUX_MAX_RADIUS_RAD),
+        inclusive=True,
+    )
+    outside = np.setdiff1d(disc, patch, assume_unique=True)
+    if outside.size == 0:
+        return 0.0
+    x, y = _gnomonic_patch_coords(center, outside, nside)
+    params = _multifreq_fit_to_channel_params(fit, channel)
+    return float(np.sum(_evaluate_elliptical_gaussian(params, x, y)))
+
+
+@dataclass(frozen=True)
+class _SubtractedCandidate:
+    """One candidate subtracted in at least one channel, not yet accounted for.
+
+    ``subtracted_jy`` and ``outside_jy`` hold one entry per map channel: the sum
+    of the subtracted Gaussian over the patch, and the fitted Gaussian's flux
+    outside it. ``patch`` is the pixels it was subtracted from and ``core`` the
+    part of them handed to inpainting, in ``channels``.
+    """
+
+    center: int
+    channels: tuple[int, ...]
+    patch: np.ndarray
+    core: np.ndarray
+    subtracted_jy: np.ndarray
+    outside_jy: np.ndarray
+    catalog_flux_jy: np.ndarray | None
+
+
+class _SubtractionLedger:
+    """Accumulates the outcome of every candidate in every channel."""
+
+    def __init__(self, n_freq: int, nside: int) -> None:
+        self.nside: int = nside
+        self.removed: np.ndarray = np.zeros(n_freq, dtype=np.int64)
+        self.below_threshold: np.ndarray = np.zeros(n_freq, dtype=np.int64)
+        self.not_removed: np.ndarray = np.zeros(n_freq, dtype=np.int64)
+        self.unremoved: list[UnremovedSource] = []
+        self.subtracted: list[_SubtractedCandidate] = []
+
+    def record_removed(self, channel: int) -> None:
+        self.removed[channel] += 1
+
+    def record_below_threshold(self, channels: np.ndarray) -> None:
+        self.below_threshold[channels] += 1
+
+    def record_unremoved(
+        self,
+        center: int,
+        reason: str,
+        channels: Sequence[int],
+        *,
+        expected_jy: np.ndarray | None,
+        removed_jy: np.ndarray,
+    ) -> None:
+        """List one candidate; ``expected_jy``/``removed_jy`` are per map channel."""
+        if not channels:
+            return
+        lon, lat = hp.pix2ang(self.nside, center, lonlat=True)
+        self.unremoved.append(
+            UnremovedSource(
+                lon_rad=math.radians(float(lon)),
+                lat_rad=math.radians(float(lat)),
+                reason=reason,
+                channels=tuple(int(c) for c in channels),
+                expected_jy=(
+                    None
+                    if expected_jy is None
+                    else tuple(float(expected_jy[c]) for c in channels)
+                ),
+                removed_jy=tuple(float(removed_jy[c]) for c in channels),
+            )
+        )
+        self.not_removed[list(channels)] += 1
+
+
 def _apply_multifreq_fit_to_buffers(
+    center: int,
     candidate_fit: (
         tuple[np.ndarray, np.ndarray, np.ndarray, dict[str, np.ndarray | float], bool]
         | None
     ),
     *,
     flux_per_channel_jy: np.ndarray,
-    pixel_area_sr: float,
+    nside: int,
     inpaint_mask_sigma: float,
     flux_limit_jy: float,
-    catalog_present: bool,
-    inpaint_mask: set[int],
-) -> tuple[int, int]:
-    """Apply one multi-freq fit to every channel buffer.
+    gate_mode: SubtractionGateMode,
+    reference_channel: int,
+    catalog_gate: np.ndarray | None,
+    catalog_flux_jy: np.ndarray | None,
+    inpaint_mask: np.ndarray,
+    ledger: _SubtractionLedger,
+) -> None:
+    """Gate one candidate and, in the channels that pass, remove it.
 
-    Subtracts the per-channel Gaussian + planar baseline using the
-    shared geometry and the channel-specific amplitude. Updates
-    ``inpaint_mask`` once (geometry is shared across channels).
+    The gate is one boolean per channel. With a catalogue it is the catalogue's
+    own decision (``catalog_gate``); in automatic detection it compares the
+    fitted integrated flux density with ``flux_limit_jy``, in the reference
+    channel for all channels (``reference``) or channel by channel
+    (``per_channel``). In a channel that passes, the fitted Gaussian is
+    subtracted from the patch and its core is added to that channel's row of
+    ``inpaint_mask``, shape ``(n_freq, npix)``. A channel that fails is neither
+    subtracted nor inpainted.
 
-    Returns ``(n_channel_ok, n_channel_failed)`` summed across channels.
-    The integrated-flux gate is applied per channel using that channel's
-    fitted amplitude — a candidate may pass the gate at one frequency
-    and be skipped at another.
+    Channels that fail, and candidates that could not be fitted, are entered in
+    ``ledger`` at once. A subtracted channel is only noted there; it is judged
+    by :func:`_account_for_subtracted` once the map is inpainted.
     """
-    if candidate_fit is None:
-        return 0, 0
-    patch, px, py, fit, ok = candidate_fit
-    if not ok:
-        return 0, flux_per_channel_jy.shape[0]
+    n_freq = flux_per_channel_jy.shape[0]
+    removed_jy = np.zeros(n_freq, dtype=np.float64)
 
+    if candidate_fit is None or not candidate_fit[-1]:
+        # Nothing was subtracted. A detected candidate has no known flux, so it
+        # cannot be called fainter than the threshold in any channel.
+        gate = np.ones(n_freq, dtype=bool) if catalog_gate is None else catalog_gate
+        ledger.record_below_threshold(np.flatnonzero(~gate))
+        ledger.record_unremoved(
+            center,
+            "patch_too_small" if candidate_fit is None else "fit_failed",
+            np.flatnonzero(gate).tolist(),
+            expected_jy=catalog_flux_jy,
+            removed_jy=removed_jy,
+        )
+        return
+
+    patch, px, py, fit, _ = candidate_fit
     sigma_M_fit = float(fit["sigma_major"])
     sigma_m_fit = float(fit["sigma_minor"])
-    amps = np.asarray(fit["amplitudes"])
-    n_freq = flux_per_channel_jy.shape[0]
-    n_ok = 0
-    n_failed = 0
+    if catalog_gate is not None:
+        gate = catalog_gate
+    else:
+        integrated_flux_per_channel = (
+            np.asarray(fit["amplitudes"])
+            * 2.0
+            * np.pi
+            * sigma_M_fit
+            * sigma_m_fit
+            / pixel_solid_angle(nside)
+        )
+        gate = integrated_flux_per_channel >= flux_limit_jy
+        if gate_mode is SubtractionGateMode.REFERENCE:
+            gate = np.full(n_freq, bool(gate[reference_channel]))
+    ledger.record_below_threshold(np.flatnonzero(~gate))
 
-    integrated_flux_per_channel = (
-        amps * 2.0 * np.pi * sigma_M_fit * sigma_m_fit / pixel_area_sr
-    )
-
-    for ch in range(n_freq):
-        if not catalog_present and integrated_flux_per_channel[ch] < flux_limit_jy:
-            n_failed += 1
-            continue
-        params = _multifreq_fit_to_channel_params(fit, ch)
-        model_vals = _evaluate_elliptical_gaussian(params, px, py)
-        flux_per_channel_jy[ch, patch] -= model_vals
-        n_ok += 1
-
-    # Inpaint mask uses shared geometry — same pixels for every channel.
+    # Core mask: the geometry is shared, so the same pixels in each channel.
     x0_fit = float(fit["x0"])
     y0_fit = float(fit["y0"])
     pa_fit = float(fit["pa"])
@@ -729,25 +1013,106 @@ def _apply_multifreq_fit_to_buffers(
     xr = (px - x0_fit) * cos_pa + (py - y0_fit) * sin_pa
     yr = -(px - x0_fit) * sin_pa + (py - y0_fit) * cos_pa
     ellipse_r2 = (xr / sigma_M_fit) ** 2 + (yr / sigma_m_fit) ** 2
-    core_mask = ellipse_r2 <= inpaint_mask_sigma**2
-    for p in patch[core_mask]:
-        inpaint_mask.add(int(p))
+    core = patch[ellipse_r2 <= inpaint_mask_sigma**2]
 
-    return n_ok, n_failed
+    channels = np.flatnonzero(gate).tolist()
+    if not channels:
+        return
+    subtracted_jy = np.zeros(n_freq, dtype=np.float64)
+    outside_jy = np.zeros(n_freq, dtype=np.float64)
+    for ch in channels:
+        params = _multifreq_fit_to_channel_params(fit, ch)
+        model_vals = _evaluate_elliptical_gaussian(params, px, py)
+        flux_per_channel_jy[ch, patch] -= model_vals
+        inpaint_mask[ch, core] = True
+        subtracted_jy[ch] = float(np.sum(model_vals))
+        outside_jy[ch] = _fitted_flux_outside_patch(center, patch, fit, ch, nside)
+    ledger.subtracted.append(
+        _SubtractedCandidate(
+            center=center,
+            channels=tuple(channels),
+            patch=patch,
+            core=core,
+            subtracted_jy=subtracted_jy,
+            outside_jy=outside_jy,
+            catalog_flux_jy=catalog_flux_jy,
+        )
+    )
+
+
+def _account_for_subtracted(
+    ledger: _SubtractionLedger,
+    *,
+    subtracted_flux_jy: np.ndarray,
+    final_flux_jy: np.ndarray,
+    flux_limit_jy: float,
+) -> None:
+    """Judge every subtracted (candidate, channel) against the finished map.
+
+    ``subtracted_flux_jy`` is the Jy/pixel cube after subtraction and
+    ``final_flux_jy`` the one after inpainting. The net flux removed is the
+    subtracted Gaussian minus whatever the inpainting put back in the source's
+    core. ``flux_limit_jy`` or more unaccounted for means not removed: the fitted
+    Gaussian's flux outside the patch plus what was put back, or the shortfall
+    from the catalogue's flux (``flux_left``), or the excess over it
+    (``over_subtracted``). When another candidate was subtracted from some of
+    the same pixels, the two cannot be told apart and the reason is ``blended``.
+    """
+    times_subtracted = np.zeros(final_flux_jy.shape, dtype=np.int32)
+    for item in ledger.subtracted:
+        for ch in item.channels:
+            times_subtracted[ch, item.patch] += 1
+    for item in ledger.subtracted:
+        net_removed_jy = item.subtracted_jy.copy()
+        flux_left: list[int] = []
+        over_subtracted: list[int] = []
+        blended: list[int] = []
+        for ch in item.channels:
+            put_back = float(
+                np.sum(final_flux_jy[ch, item.core])
+                - np.sum(subtracted_flux_jy[ch, item.core])
+            )
+            net_removed_jy[ch] -= put_back
+            left = float(item.outside_jy[ch]) + put_back
+            excess = 0.0
+            if item.catalog_flux_jy is not None:
+                excess = float(net_removed_jy[ch] - item.catalog_flux_jy[ch])
+                left = max(left, -excess)
+            if max(left, excess) < flux_limit_jy:
+                ledger.record_removed(ch)
+            elif np.any(times_subtracted[ch, item.patch] > 1):
+                blended.append(ch)
+            elif left >= flux_limit_jy:
+                flux_left.append(ch)
+            else:
+                over_subtracted.append(ch)
+        for reason, channels in (
+            ("flux_left", flux_left),
+            ("over_subtracted", over_subtracted),
+            ("blended", blended),
+        ):
+            ledger.record_unremoved(
+                item.center,
+                reason,
+                channels,
+                expected_jy=item.catalog_flux_jy,
+                removed_jy=net_removed_jy,
+            )
 
 
 def _fit_and_subtract_per_channel(
     sky: SkyModel,
-    candidate_pix: np.ndarray,
+    candidates: _SubtractionCandidates,
     *,
     patch_radius: float,
     sigma_init: float,
     inpaint_mask_sigma: float,
     flux_limit_jy: float,
-    catalog_present: bool,
+    gate_mode: SubtractionGateMode,
+    reference_channel: int,
     parallel: bool = False,
-) -> tuple[np.ndarray, set[int], int, int]:
-    """Multi-frequency joint Gaussian fit per candidate, then per-channel subtract.
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, _SubtractionLedger]:
+    """Multi-frequency joint Gaussian fit per candidate, then gated subtraction.
 
     For each candidate, geometry parameters ``(x0, y0, sigma_M, sigma_m, pa)``
     are fit jointly across every frequency channel; amplitudes and planar
@@ -756,32 +1121,31 @@ def _fit_and_subtract_per_channel(
     is more stable in low-SNR channels and ~``N_freq``× cheaper than the
     older one-curve-fit-per-(candidate, channel) loop.
 
-    Subtractions are applied per channel using the channel-specific
-    amplitude. The integrated-flux gate (auto-detect mode only) is also
-    per channel — a candidate that drops below ``flux_limit_jy`` at one
-    frequency stays untouched there but can still be subtracted at the
-    frequencies where it remains bright.
+    Each candidate is then gated (:func:`_apply_multifreq_fit_to_buffers`):
+    one decision for all channels under ``gate_mode="reference"``, one per
+    channel under ``"per_channel"``. Only the channels that pass are subtracted,
+    with the channel-specific amplitude, and only they enter the inpaint mask.
 
     When ``parallel=True``, the per-candidate joint fits run on a
     :class:`ThreadPoolExecutor` (scipy MINPACK / pure-numpy model
     release the GIL). Subtractions are applied serially in the input
-    ``candidate_pix`` order regardless of ``parallel``, so the two modes
+    candidate order regardless of ``parallel``, so the two modes
     produce bit-identical results — ``parallel`` is purely a wall-clock
     speedup, never a semantic switch.
 
-    Returns ``(new_maps_K, inpaint_mask_pixels, n_fits_ok, n_fits_failed)``.
-    ``n_fits_ok`` / ``n_fits_failed`` count per-(candidate, channel)
-    application outcomes so the totals are comparable to the old
-    per-channel implementation.
+    Returns ``(new_maps_K, subtracted_flux_jy, inpaint_mask, ledger)``: the
+    subtracted cube in kelvin and in Jy/pixel, and a boolean ``inpaint_mask`` of
+    shape ``(n_freq, npix)``.
     """
-    nside = sky.healpix.nside
+    healpix = sky.healpix
+    assert healpix is not None  # checked by subtract_bright_sources
+    nside = healpix.nside
     pixel_area_sr = pixel_solid_angle(nside)
-    new_maps = np.array(sky.healpix.maps, dtype=np.float64, copy=True)
+    new_maps = np.array(healpix.maps, dtype=np.float64, copy=True)
     n_freq = new_maps.shape[0]
-    cube_freqs = sky.healpix.frequencies
-    inpaint_mask: set[int] = set()
-    n_fits_ok = 0
-    n_fits_failed = 0
+    cube_freqs = healpix.frequencies
+    inpaint_mask = np.zeros(new_maps.shape, dtype=bool)
+    ledger = _SubtractionLedger(n_freq, nside)
 
     # Pre-convert the entire cube K → Jy with the model's own convention so
     # the joint fit sees one consistent flux array and the subtraction is done
@@ -790,54 +1154,51 @@ def _fit_and_subtract_per_channel(
     method = sky.brightness_conversion.value
     flux_per_channel_jy = np.empty((n_freq, new_maps.shape[1]), dtype=np.float64)
     for fi in range(n_freq):
-        flux_per_channel_jy[fi] = brightness_temp_to_flux_density(
-            new_maps[fi].copy(),
-            frequency=float(cube_freqs[fi]),
-            solid_angle=pixel_area_sr,
-            method=method,
-        )
+        flux_per_channel_jy[fi] = _channel_flux_jy(sky, fi)
     flux_before_jy = flux_per_channel_jy.copy()
 
+    centers = candidates.pixels.tolist()
+    fit_call = functools.partial(
+        _fit_one_candidate_multifreq,
+        flux_per_channel_jy=flux_per_channel_jy,
+        nside=nside,
+        patch_radius=patch_radius,
+        sigma_init=sigma_init,
+        nest=False,
+    )
     if parallel:
         # Parallel fit phase: every candidate reads the same buffer.
         n_threads = min(os.cpu_count() or 4, 8)
-        fit_call = functools.partial(
-            _fit_one_candidate_multifreq,
-            flux_per_channel_jy=flux_per_channel_jy,
-            nside=nside,
-            patch_radius=patch_radius,
-            sigma_init=sigma_init,
-            nest=False,
-        )
         with concurrent.futures.ThreadPoolExecutor(max_workers=n_threads) as pool:
-            fit_results = list(pool.map(fit_call, candidate_pix.tolist()))
+            fit_results = list(pool.map(fit_call, centers))
     else:
-        fit_results = [
-            _fit_one_candidate_multifreq(
-                int(center),
-                flux_per_channel_jy,
-                nside=nside,
-                patch_radius=patch_radius,
-                sigma_init=sigma_init,
-                nest=False,
-            )
-            for center in candidate_pix
-        ]
+        fit_results = [fit_call(center) for center in centers]
 
     # Apply subtractions in deterministic candidate order. Each fit
-    # touches one patch across every channel.
-    for fit in fit_results:
-        ok_delta, failed_delta = _apply_multifreq_fit_to_buffers(
+    # touches one patch in every channel that passes the gate.
+    for row, (center, fit) in enumerate(zip(centers, fit_results, strict=True)):
+        _apply_multifreq_fit_to_buffers(
+            center,
             fit,
             flux_per_channel_jy=flux_per_channel_jy,
-            pixel_area_sr=pixel_area_sr,
+            nside=nside,
             inpaint_mask_sigma=inpaint_mask_sigma,
             flux_limit_jy=flux_limit_jy,
-            catalog_present=catalog_present,
+            gate_mode=gate_mode,
+            reference_channel=reference_channel,
+            catalog_gate=(
+                None
+                if candidates.catalog_gate is None
+                else candidates.catalog_gate[row]
+            ),
+            catalog_flux_jy=(
+                None
+                if candidates.catalog_flux_jy is None
+                else candidates.catalog_flux_jy[row]
+            ),
             inpaint_mask=inpaint_mask,
+            ledger=ledger,
         )
-        n_fits_ok += ok_delta
-        n_fits_failed += failed_delta
 
     # Convert the subtracted pixels back to brightness temperature. Pixels no
     # fit touched keep their input bytes exactly. Nothing is clipped: under
@@ -848,9 +1209,6 @@ def _fit_and_subtract_per_channel(
     # pixel inside the mask is re-estimated by inpainting afterwards, so its
     # placeholder value here is irrelevant (the caller then validates the
     # inpainted map).
-    mask_bool = np.zeros(new_maps.shape[1], dtype=bool)
-    if inpaint_mask:
-        mask_bool[np.fromiter(inpaint_mask, dtype=np.int64)] = True
     for fi in range(n_freq):
         changed = flux_per_channel_jy[fi] != flux_before_jy[fi]
         if not np.any(changed):
@@ -858,7 +1216,7 @@ def _fit_and_subtract_per_channel(
         flux_changed = flux_per_channel_jy[fi][changed]
         if method == "planck":
             invalid = ~(np.isfinite(flux_changed) & (flux_changed > 0))
-            outside = invalid & ~mask_bool[changed]
+            outside = invalid & ~inpaint_mask[fi][changed]
             n_outside = int(np.count_nonzero(outside))
             if n_outside:
                 raise ValueError(
@@ -887,7 +1245,32 @@ def _fit_and_subtract_per_channel(
             )
         new_maps[fi, changed] = temp_changed
 
-    return new_maps, inpaint_mask, n_fits_ok, n_fits_failed
+    return new_maps, flux_per_channel_jy, inpaint_mask, ledger
+
+
+def _record_dropped_candidates(
+    candidates: _SubtractionCandidates, ledger: _SubtractionLedger
+) -> None:
+    """Enter the candidates removed by ``max_sources`` in the ledger."""
+    n_freq = ledger.removed.size
+    for row, center in enumerate(candidates.dropped_pixels.tolist()):
+        gate = (
+            np.ones(n_freq, dtype=bool)
+            if candidates.dropped_gate is None
+            else candidates.dropped_gate[row]
+        )
+        ledger.record_below_threshold(np.flatnonzero(~gate))
+        ledger.record_unremoved(
+            center,
+            "max_sources",
+            np.flatnonzero(gate).tolist(),
+            expected_jy=(
+                None
+                if candidates.dropped_flux_jy is None
+                else candidates.dropped_flux_jy[row]
+            ),
+            removed_jy=np.zeros(n_freq),
+        )
 
 
 def subtract_bright_sources(
@@ -895,6 +1278,7 @@ def subtract_bright_sources(
     *,
     flux_limit_jy: float,
     frequency_hz: float,
+    gate_mode: SubtractionGateMode | str,
     catalog: SkyModel | None = None,
     patch_radius_rad: float | None = None,
     inpaint_mask_sigma: float = 3.0,
@@ -902,6 +1286,7 @@ def subtract_bright_sources(
     inpaint_rtol: float = _DEFAULT_INPAINT_RTOL,
     max_sources: int | None = None,
     detection_peak_fraction: float = _DEFAULT_DETECTION_PEAK_FRACTION,
+    frequency_tolerance_hz: float = FREQUENCY_MATCH_TOLERANCE_HZ,
     parallel: bool = False,
 ) -> SkyModel:
     """Remove bright point sources from a HEALPix diffuse map.
@@ -911,19 +1296,23 @@ def subtract_bright_sources(
     with an independent point-source catalog without double-counting:
 
     1. **Detection.**  Either use the positions in a supplied ``catalog``
-       (flux-scaled to ``frequency_hz`` and filtered at ``flux_limit_jy``),
-       or auto-detect local maxima in the map above ``flux_limit_jy``.
+       (its fluxes evaluated in the map's channels and compared with
+       ``flux_limit_jy``), or auto-detect local maxima in the map.
     2. **Fit.**  For each candidate, project a small tangent-plane patch
        and fit a 2-D *elliptical* Gaussian (independent major/minor σ
        and a position angle) + planar baseline, matching the morphology
        fit by Remazeilles 2015.
-    3. **Subtract.**  Evaluate the fitted Gaussian on the patch and
-       subtract from the working Stokes-I cube (per frequency).
-    4. **Inpaint.**  Pixels within ``inpaint_mask_sigma × σ_fit`` of each
+    3. **Gate and subtract.**  Decide per source, or per source and channel
+       (``gate_mode``), whether it reaches ``flux_limit_jy``; where it does,
+       evaluate the fitted Gaussian on the patch and subtract it from the
+       Stokes-I cube.
+    4. **Inpaint.**  In the channels where a source was subtracted, pixels within ``inpaint_mask_sigma × σ_fit`` of each
        source centre are re-estimated via iterative harmonic-space
        round-trip smoothing (healpy analogue of the minimum-curvature spline
        used in Remazeilles 2015).
-    5. **Provenance.**  Advertise ``source_subtraction=ABOVE_THRESHOLD``.
+    5. **Provenance.**  Advertise ``source_subtraction=ABOVE_THRESHOLD`` when
+       every candidate is accounted for, ``INCOMPLETE`` otherwise, with the
+       account in ``source_subtraction_report``.
 
     Parameters
     ----------
@@ -932,15 +1321,25 @@ def subtract_bright_sources(
     flux_limit_jy
         Flux-density threshold (Jy) above which sources are removed.
     frequency_hz
-        Frequency at which the threshold is interpreted (used to convert
-        between Kelvin and Jy and to scale a supplied catalog's fluxes).
+        Threshold frequency (Hz).  Must be one of the map's channels within
+        ``frequency_tolerance_hz``; there is no nearest-channel fallback.  Under
+        ``gate_mode="reference"`` it is where every gate decision is made.
+        Under ``"per_channel"`` every channel decides for itself and this
+        channel only comes first in detection and ranks ``max_sources``.
+    gate_mode
+        Required; no default.  ``"reference"`` or ``"per_channel"``
+        (:class:`SubtractionGateMode`); see *Gate modes* below.
     catalog
         Optional point-source model providing candidate positions.  When
-        given, local-maximum detection is skipped and only catalog sources
-        whose flux at ``frequency_hz`` (power-law scaled) is above the
-        threshold are subtracted.  Catalogue positions are ICRS; they are
+        given, local-maximum detection is skipped and the catalogue fluxes,
+        evaluated from each source's declared spectrum, are the gate.  A model
+        without point sources (empty, or HEALPix-only) is rejected; pass
+        ``None`` for automatic detection.  A sampled ``PointSpectrum`` must
+        hold every channel of the map.  Catalogue positions are ICRS; they are
         transformed into the map's ``coordinate_frame`` before they are
-        projected onto pixels (see *Coordinate frames* below).
+        projected onto pixels (see *Coordinate frames* below).  They are used
+        in the precision the catalogue stores: under the ``fast`` preset that
+        is float32, an error of up to 2.4e-7 rad in a stored angle.
     patch_radius_rad
         Radius of the tangent-plane fitting patch in radians.  Defaults to
         ``3 × hp.nside2resol(nside)`` — three native pixels.
@@ -950,13 +1349,19 @@ def subtract_bright_sources(
     inpaint_max_iterations, inpaint_rtol
         Stop criteria for the harmonic-space inpaint loop.
     max_sources
-        Cap on the number of sources processed.  The brightest are kept.
+        Cap on the number of candidates fitted.  Those with the brightest pixel
+        at ``frequency_hz`` are kept.  The others stay in the map, so the result
+        is ``INCOMPLETE``.
     detection_peak_fraction
         Auto-detection uses a permissive *peak-pixel* threshold of
         ``detection_peak_fraction × flux_limit_jy`` to find candidates; the
         integrated fitted flux is then compared to ``flux_limit_jy`` before
         subtraction.  This captures resolved sources whose peak pixel holds
         only a fraction of their total flux.  Default 0.2.
+    frequency_tolerance_hz
+        Absolute tolerance (Hz) within which ``frequency_hz``, and each channel
+        in a sampled catalogue spectrum, must match.  Default 1 Hz.  Recorded in
+        the report.
 
     Returns
     -------
@@ -967,7 +1372,10 @@ def subtract_bright_sources(
     Raises
     ------
     ValueError
-        If the input does not carry a dense HEALPix payload; if a catalogue
+        If the input does not carry a dense HEALPix payload; if ``gate_mode``
+        is not one of the two modes; if ``frequency_hz`` matches no channel; if
+        ``catalog`` has no point sources, or its sampled spectrum lacks a
+        channel of the map; if a catalogue
         source above the threshold must be projected onto a map whose
         ``coordinate_frame`` has no ICRS transform here; or, under an
         explicit ``brightness_conversion="planck"``, if the input map has any
@@ -1001,26 +1409,46 @@ def subtract_bright_sources(
     Under an explicit Planck convention the subtracted map is validated and
     rejected loudly, never clipped, when it leaves the Planck domain.
 
-    **Frequency dependence of the candidate set.**  Detection — and supplied-
-    catalog filtering — is performed at ``frequency_hz`` only.  Once the
-    candidate list is fixed at that single reference frequency, the
-    Gaussian-fit-and-subtract loop is repeated independently at every
-    frequency in the cube.  Two consequences follow:
+    **Gate modes.**  A source may cross the threshold inside the band, and
+    two readings are both legitimate:
 
-    * A source above ``flux_limit_jy`` at ``frequency_hz`` is subtracted
-      at *all* output frequencies, even if its scaled flux drops below the
-      threshold elsewhere in the band.
-    * A source below the threshold at ``frequency_hz`` but above it at
-      other frequencies is *missed entirely* — it never enters the
-      candidate list and is never subtracted.
+    * ``"reference"``: one decision per source, from its flux at
+      ``frequency_hz``.  A source that passes is subtracted and inpainted in
+      every channel, including channels where it is fainter than the
+      threshold.  A source that fails is left untouched in every channel,
+      including channels where it is brighter.  Automatic detection looks at
+      the ``frequency_hz`` channel only.  This is the rule of Remazeilles,
+      Dickinson & Banday (2015) §3.
+    * ``"per_channel"``: a separate decision in every channel, against that
+      channel's own flux.  A source is subtracted and inpainted in exactly the
+      channels where it passes, and automatic detection looks at every channel.
+      A point catalogue added to such a map must be cut the same way;
+      :func:`~radiosim.core.sky.prepare_sky_model` does it (a source enters
+      channel ``k`` only where its own flux is at or above the threshold).
 
-    This is the same simplification used in Remazeilles, Dickinson &
-    Banday (2015) §3 and is acceptable for the steep, smoothly varying
-    sources that dominate diffuse-template residuals.  Spectrally
-    unusual sources (GPS, IPS, transients, sources crossing the
-    threshold within the band) require either per-frequency repetition
-    of this routine or a multi-frequency catalog evaluated at each
-    output frequency.
+    With a catalogue the decision uses the catalogue's flux, otherwise the
+    fitted Gaussian's integrated flux.  Under both modes the fit itself is joint
+    over all channels, and a channel that fails the gate is neither subtracted
+    nor inpainted: outside other sources' patches its pixels keep their input
+    values exactly.
+
+    **What the report covers.**  ``provenance.source_subtraction_report``
+    accounts for every candidate in every channel as removed, below the
+    threshold, or not removed.  The status is ``ABOVE_THRESHOLD`` only when no
+    candidate is listed as not removed, and ``INCOMPLETE`` otherwise.  A
+    candidate is listed when it was dropped by ``max_sources``, its patch was
+    too small, its fit failed, ``flux_limit_jy`` or more of it is still in the
+    map, or ``flux_limit_jy`` or more too much was taken out.  The last two use
+    the net flux removed -- the subtracted Gaussian minus what inpainting put
+    back in its core -- against the catalogue's flux in that channel, and the
+    fitted Gaussian's flux outside the patch it was subtracted from.  A catalogue
+    whose flux for a source differs from the map's by the threshold or more is
+    therefore reported too: the report cannot tell that from a source left
+    behind.  Candidates whose fitting patches overlap are fitted independently;
+    when their fluxes then do not add up they are listed as ``blended``.  The
+    report does not cover sources that were never candidates -- absent from
+    the catalogue, or with a peak pixel below ``detection_peak_fraction`` of the
+    threshold.
 
     **Cost.** This routine runs one joint multi-frequency
     ``scipy.optimize.least_squares`` call per candidate (geometry shared
@@ -1044,16 +1472,25 @@ def subtract_bright_sources(
             "subtract_bright_sources requires a HEALPix payload; got a "
             "point-only model.  Use materialize_healpix_model(...) first."
         )
-    sky.healpix.require_dense("subtract_bright_sources")
+    healpix = sky.healpix
+    _ = healpix.require_dense("subtract_bright_sources")
+    mode = SubtractionGateMode(gate_mode)
+    reference_channel = match_channel_index(
+        healpix.frequencies,
+        frequency_hz,
+        tolerance_hz=frequency_tolerance_hz,
+        label="subtract_bright_sources frequency_hz",
+    )
 
     # Fitting geometry and alm-based inpainting (map2alm/alm2map) require RING-
     # ordered map rows. Normalize NEST inputs to RING for the duration; all
     # healpy calls below use nest=False explicitly, then restore ordering.
-    restore_ordering = sky.healpix.ordering
-    if sky.healpix.is_nested:
-        sky = sky.replace(healpix=sky.healpix.reordered("ring"))
+    restore_ordering = healpix.ordering
+    if healpix.is_nested:
+        healpix = healpix.reordered("ring")
+        sky = sky.replace(healpix=healpix)
 
-    nside = sky.healpix.nside
+    nside = healpix.nside
     sigma_init = hp.nside2resol(nside) / _GAUSSIAN_FWHM_TO_SIGMA
     patch_radius = (
         float(patch_radius_rad)
@@ -1061,87 +1498,128 @@ def subtract_bright_sources(
         else 3.0 * hp.nside2resol(nside)
     )
 
-    candidate_pix, _ = _select_subtraction_candidates(
+    candidates = _select_subtraction_candidates(
         sky,
-        frequency_hz=frequency_hz,
+        reference_channel=reference_channel,
         flux_limit_jy=flux_limit_jy,
+        gate_mode=mode,
         catalog=catalog,
         detection_peak_fraction=detection_peak_fraction,
         max_sources=max_sources,
+        frequency_tolerance_hz=frequency_tolerance_hz,
         nest=False,
     )
 
-    n_freq_total = int(sky.healpix.frequencies.size)
-    if int(candidate_pix.size) > _SUBTRACT_FIT_COUNT_WARN_THRESHOLD:
+    n_freq_total = int(healpix.frequencies.size)
+    if int(candidates.pixels.size) > _SUBTRACT_FIT_COUNT_WARN_THRESHOLD:
         logger.warning(
             "subtract_bright_sources: about to run %d joint multi-frequency "
             "scipy.optimize.least_squares fits (one per candidate; geometry "
             "is shared across %d channel(s), amplitudes are per-channel). "
             "Pass max_sources=... to cap the candidate list, or filter by "
             "flux_limit_jy first.",
-            int(candidate_pix.size),
+            int(candidates.pixels.size),
             n_freq_total,
         )
 
-    if candidate_pix.size == 0:
-        new_prov = sky.provenance.replace(
-            source_subtraction=SourceSubtractionStatus.ABOVE_THRESHOLD,
-            source_subtraction_threshold_jy=float(flux_limit_jy),
-            source_subtraction_freq_hz=float(frequency_hz),
-            source_subtraction_method="gaussian_fit_inpaint",
+    healpix_out = healpix
+    new_monopole = sky.provenance.monopole_k
+    ledger = _SubtractionLedger(n_freq_total, nside)
+    if candidates.pixels.size:
+        new_maps, subtracted_flux_jy, inpaint_mask, ledger = (
+            _fit_and_subtract_per_channel(
+                sky,
+                candidates,
+                patch_radius=patch_radius,
+                sigma_init=sigma_init,
+                inpaint_mask_sigma=inpaint_mask_sigma,
+                flux_limit_jy=flux_limit_jy,
+                gate_mode=mode,
+                reference_channel=reference_channel,
+                parallel=parallel,
+            )
         )
-        healpix_out = sky.healpix
-        if restore_ordering != healpix_out.ordering:
-            healpix_out = healpix_out.reordered(restore_ordering)
-        return sky.replace(healpix=healpix_out, provenance=new_prov)
 
-    new_maps, inpaint_mask, n_fits_ok, n_fits_failed = _fit_and_subtract_per_channel(
-        sky,
-        candidate_pix,
-        patch_radius=patch_radius,
-        sigma_init=sigma_init,
-        inpaint_mask_sigma=inpaint_mask_sigma,
-        flux_limit_jy=flux_limit_jy,
-        catalog_present=catalog is not None,
-        parallel=parallel,
+        for channel in range(n_freq_total):
+            mask_pixels = np.flatnonzero(inpaint_mask[channel])
+            if mask_pixels.size:
+                new_maps[channel] = _inpaint_by_alm(
+                    new_maps[channel : channel + 1],
+                    nside=nside,
+                    mask_pixels=mask_pixels,
+                    max_iterations=inpaint_max_iterations,
+                    rtol=inpaint_rtol,
+                )[0]
+
+        if sky.brightness_conversion.value == "planck":
+            # Subtraction ran in intensity; the finished thermodynamic map must
+            # still be inside the Planck domain everywhere (inpainting may ring).
+            require_planck_temperatures(
+                new_maps,
+                context="subtract_bright_sources (subtracted and inpainted map)",
+            )
+
+        final_flux_jy = subtracted_flux_jy.copy()
+        for channel in range(n_freq_total):
+            filled = inpaint_mask[channel]
+            if np.any(filled):
+                final_flux_jy[channel, filled] = brightness_temp_to_flux_density(
+                    new_maps[channel, filled],
+                    frequency=float(healpix.frequencies[channel]),
+                    solid_angle=pixel_solid_angle(nside),
+                    method=sky.brightness_conversion.value,
+                )
+        _account_for_subtracted(
+            ledger,
+            subtracted_flux_jy=subtracted_flux_jy,
+            final_flux_jy=final_flux_jy,
+            flux_limit_jy=flux_limit_jy,
+        )
+
+        healpix_out = healpix.replace(
+            maps=new_maps.astype(healpix.maps.dtype, copy=False),
+        )
+        if new_monopole is not None:
+            new_monopole = float(np.mean(new_maps[0]))
+    _record_dropped_candidates(candidates, ledger)
+
+    report = SourceSubtractionReport(
+        candidate_origin="detection" if catalog is None else "catalog",
+        coordinate_frame=healpix.coordinate_frame,
+        channel_frequencies_hz=tuple(float(f) for f in healpix.frequencies),
+        frequency_tolerance_hz=float(frequency_tolerance_hz),
+        n_candidates=candidates.n_candidates,
+        n_removed=tuple(ledger.removed.tolist()),
+        n_below_threshold=tuple(ledger.below_threshold.tolist()),
+        n_not_removed=tuple(ledger.not_removed.tolist()),
+        unremoved=tuple(ledger.unremoved),
     )
-
-    if inpaint_mask:
-        mask_pixels = np.asarray(sorted(inpaint_mask), dtype=np.int64)
-        new_maps = _inpaint_by_alm(
-            new_maps,
-            nside=nside,
-            mask_pixels=mask_pixels,
-            max_iterations=inpaint_max_iterations,
-            rtol=inpaint_rtol,
+    if not report.is_complete:
+        logger.warning(
+            "subtract_bright_sources: source_subtraction=INCOMPLETE -- %s. See "
+            "provenance.source_subtraction_report.unremoved.",
+            report.summary(),
         )
 
-    if sky.brightness_conversion.value == "planck":
-        # Subtraction ran in intensity; the finished thermodynamic map must
-        # still be inside the Planck domain everywhere (inpainting may ring).
-        require_planck_temperatures(
-            new_maps,
-            context="subtract_bright_sources (subtracted and inpainted map)",
-        )
-
-    new_healpix = sky.healpix.replace(
-        maps=new_maps.astype(sky.healpix.maps.dtype, copy=False),
-    )
-    if restore_ordering != new_healpix.ordering:
-        new_healpix = new_healpix.reordered(restore_ordering)
-
+    if restore_ordering != healpix_out.ordering:
+        healpix_out = healpix_out.reordered(restore_ordering)
     old_prov = sky.provenance
-    new_monopole = None
-    if old_prov.monopole_k is not None:
-        new_monopole = float(np.mean(new_maps[0]))
+    note = (
+        f"subtracted>{flux_limit_jy:g}Jy@{frequency_hz / 1e6:.1f}MHz "
+        f"gate_mode={mode.value} ({report.summary()})"
+    )
     new_prov = old_prov.replace(
         monopole_k=new_monopole,
-        source_subtraction=SourceSubtractionStatus.ABOVE_THRESHOLD,
+        source_subtraction=(
+            SourceSubtractionStatus.ABOVE_THRESHOLD
+            if report.is_complete
+            else SourceSubtractionStatus.INCOMPLETE
+        ),
         source_subtraction_threshold_jy=float(flux_limit_jy),
         source_subtraction_freq_hz=float(frequency_hz),
+        source_subtraction_gate_mode=mode,
+        source_subtraction_report=report,
         source_subtraction_method="gaussian_fit_inpaint",
-        notes=((old_prov.notes + " + ") if old_prov.notes else "")
-        + f"subtracted>{flux_limit_jy:g}Jy@{frequency_hz / 1e6:.1f}MHz "
-        + f"(ok={n_fits_ok}/{n_fits_ok + n_fits_failed})",
+        notes=f"{old_prov.notes} + {note}" if old_prov.notes else note,
     )
-    return sky.replace(healpix=new_healpix, provenance=new_prov)
+    return sky.replace(healpix=healpix_out, provenance=new_prov)

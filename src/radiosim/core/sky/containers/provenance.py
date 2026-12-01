@@ -21,7 +21,9 @@ from .footprint import (
     SkyCoverage,
     SkyFootprint,
     SourceSubtractionStatus,
+    SubtractionGateMode,
 )
+from .subtraction_report import SourceSubtractionReport
 
 
 @dataclass(frozen=True, config=_FROZEN_NDARRAY_CONFIG)
@@ -67,11 +69,23 @@ class SkyProvenance:
     source_subtraction
         Whether discrete sources have been removed from the model's payload.
     source_subtraction_threshold_jy
-        If ``source_subtraction == ABOVE_THRESHOLD``, the flux-density cut
-        above which sources were removed (Jy).
+        The flux-density cut above which sources were removed (Jy). Required
+        when ``source_subtraction`` is ``ABOVE_THRESHOLD`` or ``INCOMPLETE``.
     source_subtraction_freq_hz
         Reference frequency at which ``source_subtraction_threshold_jy`` was
-        evaluated (Hz).
+        evaluated (Hz). Under ``gate_mode="per_channel"`` the threshold applies
+        at every channel's own frequency and this is only the frequency that
+        was passed to the subtraction.
+    source_subtraction_gate_mode
+        How the threshold was applied across channels
+        (:class:`SubtractionGateMode`). Required when ``source_subtraction``
+        is ``ABOVE_THRESHOLD`` or ``INCOMPLETE``: there is no default. A map
+        subtracted at one frequency, whatever was done to other channels
+        afterwards, is ``"reference"``.
+    source_subtraction_report
+        What ``subtract_bright_sources`` removed and did not remove
+        (:class:`~.subtraction_report.SourceSubtractionReport`); ``None`` for a
+        declared rather than computed subtraction.
     source_subtraction_method
         Free-form tag describing the subtraction method
         (e.g. ``"gaussian_fit_inpaint"``, ``"catalog_masking"``).
@@ -90,6 +104,8 @@ class SkyProvenance:
     source_subtraction: SourceSubtractionStatus = SourceSubtractionStatus.UNKNOWN
     source_subtraction_threshold_jy: float | None = None
     source_subtraction_freq_hz: float | None = None
+    source_subtraction_gate_mode: SubtractionGateMode | None = None
+    source_subtraction_report: SourceSubtractionReport | None = None
     source_subtraction_method: str | None = None
     notes: str | None = None
     rng_seed: int | None = None
@@ -220,14 +236,45 @@ class SkyProvenance:
                 "SkyProvenance: source_subtraction_threshold_jy was set but "
                 "source_subtraction is NONE."
             )
-        if (
-            self.source_subtraction == SourceSubtractionStatus.ABOVE_THRESHOLD
-            and self.source_subtraction_threshold_jy is None
+        if self.source_subtraction in (
+            SourceSubtractionStatus.ABOVE_THRESHOLD,
+            SourceSubtractionStatus.INCOMPLETE,
         ):
+            status = self.source_subtraction.name
+            if self.source_subtraction_threshold_jy is None:
+                raise ValueError(
+                    f"SkyProvenance: source_subtraction={status} requires a "
+                    "source_subtraction_threshold_jy."
+                )
+            if self.source_subtraction_gate_mode is None:
+                raise ValueError(
+                    f"SkyProvenance: source_subtraction={status} requires a "
+                    "source_subtraction_gate_mode: 'reference' (one decision per "
+                    "source at source_subtraction_freq_hz, applied to every "
+                    "channel) or 'per_channel' (the threshold applied separately "
+                    "in every channel). There is no default."
+                )
+        elif self.source_subtraction_gate_mode is not None:
             raise ValueError(
-                "SkyProvenance: source_subtraction=ABOVE_THRESHOLD requires a "
-                "source_subtraction_threshold_jy."
+                "SkyProvenance: source_subtraction_gate_mode was set but "
+                f"source_subtraction is {self.source_subtraction.name}."
             )
+        report = self.source_subtraction_report
+        if report is not None:
+            supported = (
+                SourceSubtractionStatus.ABOVE_THRESHOLD
+                if report.is_complete
+                else SourceSubtractionStatus.INCOMPLETE
+            )
+            if self.source_subtraction != supported:
+                raise ValueError(
+                    "SkyProvenance: source_subtraction="
+                    f"{self.source_subtraction.name} contradicts the attached "
+                    f"source_subtraction_report, which supports "
+                    f"{supported.name} ({report.summary()}). To declare a status "
+                    "established by other means, also pass "
+                    "source_subtraction_report=None."
+                )
 
         if self.sky_coverage == SkyCoverage.FULL_SKY:
             if self.coverage_fraction is None:
@@ -337,7 +384,7 @@ class SkyProvenance:
     # JSON-friendly serialization (used by skyh5 round-trip).
     # -------------------------------------------------------------------------
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         """Return a JSON-serializable dict representation.
 
         Enums are encoded as their string ``.value``.  ``coverage_footprint``
@@ -388,13 +435,23 @@ class SkyProvenance:
             "source_subtraction_freq_hz": _encode_float(
                 self.source_subtraction_freq_hz
             ),
+            "source_subtraction_gate_mode": (
+                None
+                if self.source_subtraction_gate_mode is None
+                else self.source_subtraction_gate_mode.value
+            ),
+            "source_subtraction_report": (
+                None
+                if self.source_subtraction_report is None
+                else self.source_subtraction_report.to_dict()
+            ),
             "source_subtraction_method": self.source_subtraction_method,
             "notes": self.notes,
             "rng_seed": self.rng_seed,
         }
 
     @classmethod
-    def from_dict(cls, data: dict) -> SkyProvenance:
+    def from_dict(cls, data: dict[str, Any]) -> SkyProvenance:
         """Build a :class:`SkyProvenance` from the dict produced by ``to_dict``.
 
         Tolerates missing keys (defaults are used) for forward-compatibility.
@@ -460,6 +517,18 @@ class SkyProvenance:
             ),
             source_subtraction_freq_hz=_decode_float(
                 data.get("source_subtraction_freq_hz")
+            ),
+            source_subtraction_gate_mode=(
+                None
+                if data.get("source_subtraction_gate_mode") is None
+                else SubtractionGateMode(data["source_subtraction_gate_mode"])
+            ),
+            source_subtraction_report=(
+                None
+                if data.get("source_subtraction_report") is None
+                else SourceSubtractionReport.from_dict(
+                    data["source_subtraction_report"]
+                )
             ),
             source_subtraction_method=data.get("source_subtraction_method"),
             notes=data.get("notes"),

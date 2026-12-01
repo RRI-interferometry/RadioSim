@@ -29,7 +29,10 @@ from .containers import (
     SkyFootprint,
     SkyProvenance,
     SourceArrays,
+    SourceSubtractionReport,
     SourceSubtractionStatus,
+    SubtractionGateMode,
+    UnremovedSource,
 )
 from .containers.constants import (
     C_LIGHT,
@@ -127,7 +130,10 @@ __all__ = [
     "SkyCoverage",
     "SkyFootprint",
     "MonopoleConvention",
+    "SourceSubtractionReport",
     "SourceSubtractionStatus",
+    "SubtractionGateMode",
+    "UnremovedSource",
     "estimate_healpix_memory",
     "list_all_models",
     "get_catalog_info",

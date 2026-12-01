@@ -56,6 +56,7 @@ class TestSkyProvenanceDataclass:
             sky_coverage="full_sky",
             monopole_convention="absolute_no_cmb",
             source_subtraction="above_threshold",
+            source_subtraction_gate_mode="reference",
             source_subtraction_threshold_jy=2.0,
         )
         assert prov.sky_coverage is SkyCoverage.FULL_SKY
@@ -75,6 +76,7 @@ class TestSkyProvenanceDataclass:
         with pytest.raises(ValueError, match="ABOVE_THRESHOLD requires"):
             SkyProvenance(
                 source_subtraction=SourceSubtractionStatus.ABOVE_THRESHOLD,
+                source_subtraction_gate_mode="reference",
                 source_subtraction_threshold_jy=None,
             )
 
@@ -448,6 +450,7 @@ class TestSkyH5ProvenanceRoundTrip:
             monopole_convention=MonopoleConvention.ABSOLUTE_NO_CMB,
             monopole_k=42.0,
             source_subtraction=SourceSubtractionStatus.ABOVE_THRESHOLD,
+            source_subtraction_gate_mode="reference",
             source_subtraction_threshold_jy=1.5,
             source_subtraction_freq_hz=200e6,
             source_subtraction_method="gaussian_fit_inpaint",

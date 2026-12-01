@@ -8,11 +8,14 @@ Independent references:
 
 * the Hipparcos ICRS-to-Galactic rotation matrix (ESA 1997, *The Hipparcos
   and Tycho Catalogues*, Vol. 1, Sect. 1.5.3, eq. 1.5.11), typed in below;
+* the rotation astropy's Galactic frame is defined by, built here from its
+  constants: the ICRS-to-FK5 J2000 frame bias (Wallace & Capitaine 2006) and the
+  FK5 J2000 Galactic pole and node;
 * ``astropy.coordinates.SkyCoord(...).galactic`` called directly by the test.
 
-The two agree to about 1.2e-7 rad: astropy's Galactic frame is defined from
-FK5 J2000, which differs from ICRS by the 23 mas frame bias, while the
-Hipparcos matrix identifies ICRS with FK5 J2000. Pixel indices are compared
+The Hipparcos matrix differs from the other two by about 1.2e-7 rad: astropy's
+Galactic frame is defined from FK5 J2000, which differs from ICRS by the 23 mas
+frame bias, while the Hipparcos matrix identifies ICRS with FK5 J2000. Pixel indices are compared
 exactly; the Hipparcos comparison carries that known definitional floor.
 
 Controls: the frame-blind reading ``(l, b) = (RA, Dec)`` used before the fix,
@@ -34,6 +37,7 @@ from radiosim.core.sky import (
     SkyModel,
     SkyProvenance,
     SourceSubtractionStatus,
+    SubtractionGateMode,
     create_from_arrays,
     prepare_sky_model,
     subtract_bright_sources,
@@ -74,6 +78,33 @@ def _frame_blind_angles(
 def _hipparcos_galactic_vectors(ra_rad: np.ndarray, dec_rad: np.ndarray) -> np.ndarray:
     icrs = hp.ang2vec(np.pi / 2.0 - dec_rad, ra_rad)
     return icrs @ _HIPPARCOS_ICRS_TO_GALACTIC.T
+
+
+def _rotation(axis: int, angle_rad: float) -> np.ndarray:
+    """Passive rotation of the coordinate axes about x, y or z (0, 1, 2)."""
+    c, s = np.cos(angle_rad), np.sin(angle_rad)
+    i, j = (axis + 1) % 3, (axis + 2) % 3
+    matrix = np.eye(3)
+    matrix[i, i] = matrix[j, j] = c
+    matrix[i, j], matrix[j, i] = s, -s
+    return matrix
+
+
+def _icrs_to_galactic_matrix() -> np.ndarray:
+    arcsec = np.pi / 648000.0
+    # Frame bias: eta0, xi0, dalpha0 in arcsec.
+    bias = (
+        _rotation(0, 19.9e-3 * arcsec)
+        @ _rotation(1, 9.1e-3 * arcsec)
+        @ _rotation(2, -22.9e-3 * arcsec)
+    )
+    # North Galactic pole (FK5 J2000) and the Galactic longitude of the pole.
+    galactic = (
+        _rotation(2, np.radians(180.0 - 122.9319185680026))
+        @ _rotation(1, np.radians(90.0 - 27.12825118085622))
+        @ _rotation(2, np.radians(192.8594812065348))
+    )
+    return galactic @ bias
 
 
 def _separation_rad(a: np.ndarray, b: np.ndarray) -> np.ndarray:
@@ -176,13 +207,12 @@ class TestCatalogMapAngles:
         )
         assert separation.max() < _HIPPARCOS_FLOOR_RAD
 
-    def test_galactic_matches_astropy_to_rounding(self) -> None:
+    def test_galactic_matches_the_explicit_rotation_to_rounding(self) -> None:
         ra, dec = _random_icrs(4000, seed=2)
         theta, phi = _catalog_map_angles(ra, dec, "galactic")
-        galactic = SkyCoord(ra=ra, dec=dec, unit="rad", frame="icrs").galactic
-        expected = hp.ang2vec(np.pi / 2.0 - galactic.b.rad, galactic.l.rad)
-        # Only the colatitude subtraction separates the two: one ulp of pi/2.
-        assert _separation_rad(hp.ang2vec(theta, phi), expected).max() <= 4.5e-16
+        expected = hp.ang2vec(np.pi / 2.0 - dec, ra) @ _icrs_to_galactic_matrix().T
+        # Measured maximum 1.7e-15 rad over these 4000 directions.
+        assert _separation_rad(hp.ang2vec(theta, phi), expected).max() < 3.0e-15
 
     def test_icrs_returns_the_stored_angles(self) -> None:
         ra, dec = _random_icrs(100, seed=3)
@@ -238,15 +268,16 @@ class TestGalacticCandidateSelection:
             precision=precision,
         )
         nest = ordering == "nest"
-        candidates, _ = _select_subtraction_candidates(
+        candidates = _select_subtraction_candidates(
             sky,
-            frequency_hz=_FREQ_HZ,
+            reference_channel=0,
+            gate_mode=SubtractionGateMode.REFERENCE,
             flux_limit_jy=10.0,
             catalog=catalog,
             detection_peak_fraction=0.2,
             max_sources=None,
             nest=nest,
-        )
+        ).pixels
 
         galactic = SkyCoord(ra=ra, dec=dec, unit="rad", frame="icrs").galactic
         astropy_pix = hp.ang2pix(
@@ -273,7 +304,11 @@ class TestGalacticMapSubtraction:
             sky = _one_source_sky(precision, frame, ordering)
             assert _residual_source_jy(sky) == pytest.approx(_SOURCE_JY, abs=1e-9)
             cleaned = subtract_bright_sources(
-                sky, flux_limit_jy=10.0, frequency_hz=_FREQ_HZ, catalog=catalog
+                sky,
+                flux_limit_jy=10.0,
+                frequency_hz=_FREQ_HZ,
+                catalog=catalog,
+                gate_mode="reference",
             )
             assert cleaned.healpix is not None
             assert cleaned.healpix.ordering == ordering
@@ -320,12 +355,14 @@ class TestGalacticMapSubtraction:
             flux_limit_jy=10.0,
             frequency_hz=_FREQ_HZ,
             catalog=catalog,
+            gate_mode="reference",
         )
         nest = subtract_bright_sources(
             _one_source_sky(precision, "galactic", "nest"),
             flux_limit_jy=10.0,
             frequency_hz=_FREQ_HZ,
             catalog=catalog,
+            gate_mode="reference",
         )
         assert np.array_equal(_ring_map(nest), _ring_map(ring))
 
@@ -335,11 +372,19 @@ class TestGalacticMapSubtraction:
         sky = _one_source_sky(precision, "galactic")
         catalog = _one_source_catalog(precision)
         fixed = subtract_bright_sources(
-            sky, flux_limit_jy=10.0, frequency_hz=_FREQ_HZ, catalog=catalog
+            sky,
+            flux_limit_jy=10.0,
+            frequency_hz=_FREQ_HZ,
+            catalog=catalog,
+            gate_mode="reference",
         )
         monkeypatch.setattr(subtraction, "_catalog_map_angles", _frame_blind_angles)
         blind = subtract_bright_sources(
-            sky, flux_limit_jy=10.0, frequency_hz=_FREQ_HZ, catalog=catalog
+            sky,
+            flux_limit_jy=10.0,
+            frequency_hz=_FREQ_HZ,
+            catalog=catalog,
+            gate_mode="reference",
         )
         assert abs(_residual_source_jy(fixed)) < 0.05
         assert _residual_source_jy(blind) == pytest.approx(_SOURCE_JY, abs=1e-6)
@@ -358,6 +403,7 @@ class TestGalacticMapSubtraction:
                 flux_limit_jy=10.0,
                 frequency_hz=_FREQ_HZ,
                 catalog=_one_source_catalog(precision),
+                gate_mode="reference",
             )
 
 
@@ -377,6 +423,7 @@ class TestPrepareSkyModelEndToEnd:
             flux_limit_jy=10.0,
             frequency_hz=_FREQ_HZ,
             catalog=catalog,
+            gate_mode="reference",
         )
         # The disjointness gate accepts the pair in both cases: it trusts
         # the provenance, which is why the provenance must be true.

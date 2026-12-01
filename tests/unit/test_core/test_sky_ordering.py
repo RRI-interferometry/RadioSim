@@ -215,7 +215,11 @@ class TestNestEndToEnd:
             precision=precision,
         )
         result = subtract_bright_sources(
-            sky, flux_limit_jy=2.5, frequency_hz=150e6, max_sources=5
+            sky,
+            flux_limit_jy=2.5,
+            frequency_hz=150e6,
+            max_sources=5,
+            gate_mode="reference",
         )
         assert result.healpix is not None
         assert result.healpix.ordering == "nest"

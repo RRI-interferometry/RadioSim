@@ -38,12 +38,30 @@ class SkyCoverage(str, Enum):
 
 
 class SourceSubtractionStatus(str, Enum):
-    """Whether discrete sources have been removed from a sky model's payload."""
+    """Whether discrete sources have been removed from a sky model's payload.
+
+    ``INCOMPLETE`` means a subtraction above a threshold was run, but at least
+    one candidate source is not shown to have been removed. It never satisfies
+    the disjointness check.
+    """
 
     NONE = "none"
     ABOVE_THRESHOLD = "above_threshold"
+    INCOMPLETE = "incomplete"
     ALL = "all"
     UNKNOWN = "unknown"
+
+
+class SubtractionGateMode(str, Enum):
+    """How a source-subtraction threshold is applied across a map's channels.
+
+    ``REFERENCE``: one decision per source, at the threshold frequency, for
+    every channel. ``PER_CHANNEL``: a separate decision in every channel,
+    against that channel's own flux density.
+    """
+
+    REFERENCE = "reference"
+    PER_CHANNEL = "per_channel"
 
 
 DEFAULT_COVERAGE_FOOTPRINT_NSIDE = 256

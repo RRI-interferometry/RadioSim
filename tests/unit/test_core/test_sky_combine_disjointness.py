@@ -109,6 +109,11 @@ def _diffuse(
             source_subtraction=source_subtraction,
             source_subtraction_threshold_jy=threshold_jy,
             source_subtraction_freq_hz=threshold_freq_hz,
+            source_subtraction_gate_mode=(
+                None
+                if source_subtraction is not SourceSubtractionStatus.ABOVE_THRESHOLD
+                else "reference"
+            ),
             source_subtraction_method=(
                 "gaussian_fit_inpaint" if threshold_jy is not None else None
             ),
