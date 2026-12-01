@@ -972,7 +972,8 @@ def to_pyuvdata_unprojected_convention(
 
     The factor is evaluated in ``float64`` / ``complex128`` from the exact
     channel-centre frequencies and ENU baseline vectors, and the result is cast
-    to ``dtype`` exactly once.  An autocorrelation has ``b_up == 0`` exactly, so
+    to ``dtype`` at most once, on return: a ``complex128`` ``dtype`` adds no
+    rounding.  An autocorrelation has ``b_up == 0`` exactly, so
     its factor is exactly ``1`` and an exactly real parallel-hand auto stays
     exactly real.
 
@@ -985,12 +986,15 @@ def to_pyuvdata_unprojected_convention(
     frequencies_hz
         ``(n_frequency,)`` channel-centre frequencies.
     dtype
-        The stored complex dtype.
+        The complex dtype of the returned cube.  This is not necessarily the
+        dtype a file stores: the projection asks for ``complex128`` here, phases
+        the returned cube in ``complex128``, and rounds to the stored dtype only
+        after phasing.
 
     Returns
     -------
     numpy.ndarray
-        A new C-contiguous cube in pyuvdata's unprojected convention.
+        A new C-contiguous ``dtype`` cube in pyuvdata's unprojected convention.
     """
     cube = np.asarray(visibilities)
     vectors = np.asarray(baseline_vectors_enu_m, dtype=np.float64)
@@ -1140,23 +1144,11 @@ def _stored_visibility_dtype(
     return result.visibilities.dtype
 
 
-def _phasing_visibility_dtype(
-    result: SimulationResult,
-    *,
-    format_name: Literal["ms", "uvfits"],
-) -> np.dtype[Any]:
-    """Return the dtype the convention mapping and the phasing run in.
-
-    For a Measurement Set both run in ``complex128`` and the cube is rounded to
-    ``complex64`` once, after phasing, so the stored value is the correctly
-    rounded single-precision value of the phased cube as the solver produced
-    it.  Casting before phasing would round twice (once before and once after
-    pyuvdata's in-place phase multiply).  UVFITS keeps its established
-    behaviour and works in the result dtype.
-    """
-    if format_name == "ms":
-        return np.dtype("complex128")
-    return result.visibilities.dtype
+# The dtype the convention mapping and the phasing run in, for either format and
+# either result precision.  A cube cast to ``complex64`` before phasing would be
+# rounded twice: once by that cast and once more by pyuvdata's in-place phase
+# multiply.
+_PHASING_VISIBILITY_DTYPE: Final = np.dtype("complex128")
 
 
 @runs_under_pinned_earth_orientation
@@ -1173,9 +1165,11 @@ def project_simulation_result(
     Astropy ICRS zenith of the first time sample.  The stored file data
     therefore follow pyuvdata's phased convention, not RadioSim's internal one.
 
-    For ``format="ms"`` the mapping and the phasing run in ``complex128`` and
-    the phased cube is rounded to the file's ``complex64`` exactly once, after
-    phasing; ``format="uvfits"`` works in and stores the result dtype.
+    The mapping and the phasing run in ``complex128`` for both formats and both
+    result precisions.  A cube the file stores as ``complex64`` (every
+    Measurement Set, and the UVFITS file of a ``complex64`` result) is rounded
+    to ``complex64`` once, after phasing; the UVFITS file of a ``complex128``
+    result stores the phased cube as it is.
 
     pyuvdata's LSTs, the first-time zenith and the phasing all depend on
     UT1-UTC and polar motion, so the projection runs under the same pinned
@@ -1189,7 +1183,6 @@ def project_simulation_result(
     # an imaginary part into a normalized parallel-hand auto.
     data, normalized_autos = normalize_autocorrelations(typed)
     stored_dtype = _stored_visibility_dtype(typed, format_name=format)
-    phasing_dtype = _phasing_visibility_dtype(typed, format_name=format)
     data = to_pyuvdata_unprojected_convention(
         data,
         baseline_vectors_enu_m=np.asarray(
@@ -1197,7 +1190,7 @@ def project_simulation_result(
             dtype=np.float64,
         ),
         frequencies_hz=np.asarray(typed.frequencies_hz, dtype=np.float64),
-        dtype=phasing_dtype,
+        dtype=_PHASING_VISIBILITY_DTYPE,
     )
     flags = np.array(typed.flags, dtype=np.bool_, order="C", copy=True, subok=False)
     weights = np.array(
@@ -1330,12 +1323,15 @@ def project_simulation_result(
         ),
     ).transform_to(coordinates.ICRS())
     uvdata.phase_to_time(first_time)
-    if np.asarray(uvdata.data_array).dtype != phasing_dtype:
+    # A phasing that changed the dtype would have rounded the cube inside
+    # pyuvdata, before the rounding below.  pyuvdata 3.2.1 multiplies in place,
+    # which keeps the dtype.
+    if np.asarray(uvdata.data_array).dtype != _PHASING_VISIBILITY_DTYPE:
         raise FormatRepresentationError("pyuvdata phasing changed the visibility dtype")
-    if stored_dtype != phasing_dtype:
+    if stored_dtype != _PHASING_VISIBILITY_DTYPE:
         # The one rounding to the file's storage precision, taken after every
         # transformation (convention mapping and phasing) has run in
-        # ``phasing_dtype``.  NumPy rounds the real and imaginary parts to
+        # ``complex128``.  NumPy rounds the real and imaginary parts to
         # nearest, ties to even.
         uvdata.data_array = np.array(
             uvdata.data_array,
