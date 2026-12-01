@@ -159,6 +159,72 @@ Changed
 Fixed
 ^^^^^
 
+- The VizieR point-catalogue loaders load each number as the catalogue prints
+  it, and a fetch says when it is not the whole answer.
+
+  * **Values.** A loaded flux is the double nearest the printed number in Jy.
+    Before, a mJy column was multiplied by the double 0.001, and a column
+    VizieR declares in single precision (``Sp`` of ``vlssr``, ``Sint`` of
+    ``lotss_dr1``, ``S178MHz`` of ``3c``; the sizes and position angles of
+    ``tgss``, ``sumss`` and ``nvss``; ``SpMALS`` of ``mals_dr1``) kept its
+    single-precision noise. A column is now read back through the decimal
+    ``precision`` VizieR declares for it and scaled once by an exact power of
+    ten (``VizierCatalogEntry.flux_unit_decimal_exponent``); MALS
+    ``Freq`` / ``RefFreq`` in hertz are the nearest doubles too. A value its
+    declared precision does not print raises. The one column that is not read
+    back is MALS DR2 ``FluxTot``, printed with 19 digits: it is the correctly
+    rounded thousandth of the parsed double. Sample: the rows VizieR serves for
+    a 2 deg cone per catalogue (8 deg for ``vlssr``, 1 deg box-free whole-table
+    slices for ``3c`` and ``gleam_gal``), at most 3,000 rows each, 18,331 rows
+    in all on the CfA mirror and the same on IDIA, 2026-12-01. Of their flux,
+    spectral index, size, position angle and frequency columns no value now
+    differs from the double nearest its printed text, ``FluxTot`` (3,000 rows)
+    included. Before, the flux differed by 1 ulp in 76 of 287 rows of ``tgss``,
+    48 of 303 of ``wenss``, 71 of 264 of ``sumss``, 180 of 712 of ``nvss``, 262
+    of 1,199 of ``vlass``, 790 of 3,000 of ``lotss_dr2``, 862 of 3,000 of
+    ``mals_dr1`` and 363 of 3,000 of ``mals_dr2``, and by up to 2.6e8 ulp (6e-8
+    relative) in 611 of 642 of ``vlssr`` and 2,275 of 3,000 of ``lotss_dr1``; in
+    the rows of ``3c`` and the four GLEAM catalogues it did not. ``RefFreq`` of
+    MALS DR2 differed by 1 ulp in some of the recorded answers of the test
+    suite, in none of this sample.
+  * **Flux limit.** So a row printed exactly at the limit typed loads. Over the
+    same sample, with the limit set to each row's own printed flux, 325 of 642
+    rows of ``vlssr``, 762 of 3,000 of ``lotss_dr1``, 233 of 3,000 of
+    ``mals_dr1``, 208 of 3,000 of ``lotss_dr2``, 75 of 1,199 of ``vlass``, 34 of
+    712 of ``nvss``, 14 of 264 of ``sumss`` and 11 of 287 of ``tgss`` did not
+    load before (none of the other seven catalogues); every one loads now. The
+    cut sent to the server follows the same definition.
+  * **Failed answers.** No VizieR answer is kept in astroquery's cache, which
+    holds any HTTP 200 answer for a week, so an outage page no longer fails
+    every retry until it expires (nor does ``get_catalog_columns`` keep one).
+    An answer with rows raises if it also reports an error, has an HTTP status
+    other than 200 or does not know a column it was asked for; before, the rows
+    loaded and the report was dropped. Every fetch error names the server, the
+    table and the cone or box. A multi-cone load with a failed cone already
+    raised.
+  * **Row limit.** A load whose query stopped at ``max_rows`` warns, and its
+    ``provenance.notes`` say so: it is not a complete sample, and an identical
+    request may return other rows. VizieR reports ``QUERY_STATUS="OVERFLOW"``
+    whenever it sends as many rows as the limit, also when exactly that many
+    match (VLSSr cone of 40 rows asked with limits 39, 40 and 41, both mirrors).
+    An answer cut off without a ``max_rows`` raises.
+  * A table with a name or identifier column that is not text (MALS DR1 ``ID``
+    is ``int32``) raised ``TypeError`` ("Cannot set fill value of string");
+    it is read as text, a masked entry as an empty string. A multi-cone load
+    no longer emits astropy's ``MergeConflictWarning``: the answers' blank-value
+    marker (``null="NaN"``) never equals itself, and is dropped before they are
+    joined. Converting an empty point model to HEALPix says that it holds 0
+    sources instead of asking for ``ref_frequency``. The ``3c`` entry's
+    ``vizier_id`` is ``VIII/1A``, the catalogue of its table, and an entry whose
+    ``vizier_table`` is not a table of its ``vizier_id`` is rejected.
+
+  Loads of every recorded VizieR answer in the test suite (240 answers, each
+  with every row selection, four flux limits and with or without a row limit,
+  3,864 loads) were compared with the previous version: 1,544 are identical in
+  every field, 1,388 have the same rows with values moved as above, 660 raise in
+  both, and 272 loads of MALS DR1 answers that hold ``ID`` raised before and
+  load now. Reload catalogue skies to get the printed values; the GLEAM and
+  ``3c`` ones do not change.
 - ``test_sources`` with ``distribution="random"`` (``create_test_sources``)
   now places sources uniformly on the sphere inside its declination band
   ``[max(-90, dec_deg - dec_range_deg), min(90, dec_deg + dec_range_deg)]``
@@ -308,8 +374,8 @@ Fixed
 - The VizieR point-catalogue loaders send the flux limit to the server as a
   token VizieR accepts on the column and that never excludes a row the
   loader's own cut keeps. The cut is now stated once: a row loads exactly
-  when its loaded flux in Jy (the catalogued value times the unit factor, in
-  float64) is at or above ``flux_limit``. The loader used to send the float
+  when its loaded flux in Jy is at or above ``flux_limit``. The loader used to
+  send the float
   quotient ``flux_limit / factor`` as ``>=<repr>``, which failed two ways:
 
   * WENSS ``Sint`` is an ``int32`` column and VizieR rejects a cut with a
@@ -327,18 +393,10 @@ Fixed
   * VizieR compares a column it prints with ``precision="E18"`` (MALS DR2
     ``FluxTot``) at a value a few ulps from the printed one, in either
     direction, so a cut equal to a row's flux could exclude it. With the
-    limit set to each row's own loaded flux, the parent's cut lost 13 of 60
-    rows sampled from a full ``all`` load of the 0.3 deg cone at (169.7877,
-    -6.0254) deg (IDIA mirror) and 1 of 12 sampled rows on each mirror (for
-    example the row of ``FluxTot`` 13.650388294519999 mJy at (169.68064,
-    -5.62685) deg); none is lost now. On every other registry catalogue
-    (``F`` columns printed to 1 to 6 decimals, which VizieR rounds the cut
-    to, half to even) no sampled row was lost, and at none of the round
-    limits above did the server's cut exclude a row the loader keeps. A row
-    whose loaded flux, ``value * 0.001``, falls one ulp below the double
-    nearest its printed Jy value (4.1 mJy loads as 0.0040999999999999995 Jy)
-    still does not load at that limit; this is the cut's definition and is
-    unchanged (see "VizieR Flux Limits" in the sky-model guide for counts).
+    limit set to each row's own flux, the parent's cut loses 20 of the 135 rows
+    of the 0.3 deg cone at (169.7877, -6.0254) deg (no selection, no flux
+    limit; CfA and IDIA, each row asked for in a 2 arcsec cone, remeasured
+    2026-12-01); none is lost now.
 
   A float column's cut is now the limit in the column's unit lowered by one
   part in 2**21 of its magnitude and rounded down to 9 decimals (1 mJy on
@@ -350,11 +408,8 @@ Fixed
   keeps negative fluxes down to it. The row rules are judged only on the rows
   at or above the limit: a row below it no longer hides a server that
   ignored the rules (an empty model became an error) or turns an empty
-  selection into an error. Loads of the 88 recorded non-WENSS answers and of
-  every recorded WENSS fixture are unchanged; the 38 distinct recorded requests with
-  a non-zero cut return the same rows with the new cut (IDIA, 2026-11-26).
-  Whole-mJy and 0.1 mJy grids, sampled rows and the server behaviours are
-  measured on the IDIA and CfA mirrors on 2026-11-26.
+  selection into an error. The server behaviours are measured on the IDIA and
+  CfA mirrors on 2026-11-26.
 - ``wenss`` loads each source once, from one survey part, at the frequency
   its part was observed at. ``VIII/62/wenss`` joins the main catalogue
   (``Frame`` ``WNH...``, 211,234 rows) and the polar catalogue (``WNP...``,
@@ -454,10 +509,9 @@ Fixed
   downloaded the same day) list there; a 10 arcsec cone, the 3 deg cone at
   the default 0.1 Jy limit (221 rows), a 2 x 2 deg box, a two-cone union and
   ``max_rows=25`` load as many rows as an independent reading of the same
-  answers selects. Every position is within 2.3 float64 ulps of the exact
-  value of its sexagesimal text, and every flux within 1 ulp of ``Sint /
-  1000`` (the loader multiplies by 0.001, which differs from the correctly
-  rounded quotient by 1 ulp in 12 to 15% of rows). WENSS has no null entry
+  answers selects. Every position is within 2.53 float64 ulps of the exact
+  value of its sexagesimal text in the 3 deg cone (all 685 rows; 2.20 in the
+  73 rows of the 1 deg cone; CfA, remeasured 2026-12-01). WENSS has no null entry
   in any column; a null ``Sint`` (tested by blanking one in a captured
   answer) is not loaded. Empty selections (10 arcsec, 1 and 3 deg cones, a
   box, ``max_rows`` alone and a two-cone union) still give an empty model
@@ -1178,8 +1232,10 @@ Fixed
   whole catalogues were requested and the first table returned was read when
   the named one was absent, so an empty selection could read a sibling table
   and raise a raw ``KeyError``: ``3c`` (``'S178MHz'``, 1 deg cone, 1e4 Jy
-  limit) and ``mals_dr2`` (``'FluxTot'``, a 10 arcsec cone and a two-cone
-  union at the default limit), both checked live. VizieR also returned rows
+  limit) and ``mals_dr2`` (``'FluxTot'``, a 10 arcsec cone on the pointing
+  centre (169.8222, -5.4522) deg at a 1e4 Jy limit, where the answer holds a
+  row of the pointing table, and the union of that cone with the one 1 deg
+  east), both checked live. VizieR also returned rows
   of sibling tables (for example VLASS's ``subtile``) in the answer to an
   empty selection. An empty answer was also treated as a failed download
   and raised ``RuntimeError`` ("Failed to fetch ... the VizieR schema may have
@@ -1202,10 +1258,15 @@ Fixed
   catalogues in a 10 arcsec, 1 deg and 3 deg cone, a 2 x 2 deg box and a
   two-cone union, every load returns the same rows, positions and fluxes,
   except that ``mals_dr2`` no longer raises and ``wenss`` still fails on its
-  masked integer column as before; only the requested identifier changed. A
+  masked integer column as before; only the requested identifier changed. Row
+  order can differ between requests: one LoTSS DR1 load returned the same 16
+  rows in another order, which changes the order the simulator sums them in. A
   ``max_rows`` request with no region returns as many rows as before, but
-  which rows VizieR serves for it is not fixed by the query (equivalent
-  spellings of one constraint return different slices).
+  which rows VizieR serves for it is not fixed by the query: of six identical
+  requests for 5 rows of each table, no two returned the same rows for nine of
+  the 15 catalogues on CfA (``vlass``, both LoTSS, all four GLEAM, both MALS)
+  and ten on IDIA (those and ``nvss``; ``tgss`` gave two sets), and for
+  LoTSS DR1 also in a 2 deg cone (2026-12-01). Why is not known.
 
 - ``regrid_healpix_model`` now preserves physical Stokes-I intensity when
   changing the NSIDE of a ``planck``-labelled map. It regrids each channel in
