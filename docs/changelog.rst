@@ -176,10 +176,9 @@ Fixed
     rounded thousandth of the parsed double. Sample: the rows VizieR serves for
     a 2 deg cone per catalogue (8 deg for ``vlssr``, no region for ``3c`` and
     ``gleam_gal``), at most 3,000 rows each, 20,535 rows in all on the CfA
-    mirror and as many on IDIA, 2026-12-01. Of their flux,
-    spectral index, size, position angle and frequency columns no value now
-    differs from the double nearest its printed text, ``FluxTot`` (3,000 rows)
-    included. Before, the flux differed by 1 ulp in 76 of 287 rows of ``tgss``,
+    mirror and as many on IDIA, 2026-12-01. Of their flux, spectral index, size,
+    position angle and frequency columns no value now differs from the double
+    nearest its printed text, ``FluxTot`` (3,000 rows) included. Before, the flux differed by 1 ulp in 76 of 287 rows of ``tgss``,
     48 of 303 of ``wenss``, 71 of 264 of ``sumss``, 180 of 712 of ``nvss``, 262
     of 1,199 of ``vlass``, 790 of 3,000 of ``lotss_dr2``, 862 of 3,000 of
     ``mals_dr1`` and 363 of 3,000 of ``mals_dr2``, and by up to 2.6e8 ulp (6e-8
@@ -199,9 +198,9 @@ Fixed
     every retry until it expires (nor does ``get_catalog_columns`` keep one).
     An answer with rows raises if it also reports an error, has an HTTP status
     other than 200 or does not know a column it was asked for; before,
-    astroquery parsed the rows and dropped the report. Every fetch error names the server, the
-    table and the cone or box. A multi-cone load with a failed cone already
-    raised.
+    astroquery parsed the rows and dropped the report. Every fetch error names
+    the server, the table and the cone or box. A multi-cone load with a failed
+    cone already raised.
   * **Row limit.** A load whose query stopped at ``max_rows`` warns, and its
     ``provenance.notes`` say so: it is not a complete sample, and an identical
     request may return other rows. VizieR reports ``QUERY_STATUS="OVERFLOW"``

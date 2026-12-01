@@ -31,6 +31,7 @@ from tests.fixtures.vizier_answers import (
     CDS_404_STATUS,
     answer_bytes,
     capture_log,
+    field_attributes,
     printed_columns,
     table_names,
 )
@@ -702,6 +703,29 @@ def _loaded_column(key: str, table: Table, column: str) -> np.ndarray:
     if column == info.freq_col:
         return vizier_core._catalog_frequencies_hz(table, column, catalog_key=key)
     return vizier_core._extract_masked_column(table, column, catalog_key=key)
+
+
+@pytest.mark.parametrize("key", sorted(VIZIER_TABLES))
+def test_the_declared_widths_leave_every_printed_number_recoverable(key):
+    """Whole tables, not only the captured rows: a float32 tells any two
+    decimals of up to 6 significant digits apart and a float64 of up to 15, and
+    the declared ``width`` bounds the digits of a fixed-point column. The only
+    scaled column that is wider is MALS DR2's ``E18`` flux."""
+    info = VIZIER_POINT_CATALOGS[key]
+    fields = field_attributes(key)
+    for column, exponent in _numeric_columns(info, fields):
+        declared = fields[column]
+        if declared["datatype"] == "int" or (
+            declared["datatype"] == "double" and not exponent
+        ):
+            continue
+        precision = declared["precision"]
+        if precision.startswith("E"):
+            digits = int(precision[1:]) + 1
+        else:
+            digits = int(declared["width"]) - 1  # the point takes one character
+        recoverable = digits <= (6 if declared["datatype"] == "float" else 15)
+        assert recoverable == ((key, column) != ("mals_dr2", "FluxTot")), column
 
 
 @pytest.mark.parametrize("key", sorted(VIZIER_TABLES))

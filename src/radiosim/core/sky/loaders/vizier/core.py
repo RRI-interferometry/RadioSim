@@ -84,11 +84,6 @@ def _float64_exact(data: np.ndarray) -> npt.NDArray[np.bool_]:
 # ``E18`` column as 2.644966944599999592e-01).
 _DECLARED_PRECISION = re.compile(r"(?P<form>[EF]?)(?P<digits>\d{1,2})")
 
-# A printed decimal ``n / 10**p`` is read back from its double by rounding
-# ``value * 10**p`` to the integer ``n``, whose error stays below one half up to
-# this ``n`` (2**-53 of it from the double and 2**-53 from the product).
-_RECOVERABLE_INTEGER = 2.0**51
-
 
 def _declared_precision(column: object) -> tuple[str, int] | None:
     """``(form, digits)`` of a column's VOTable ``precision``, or ``None``.
@@ -116,16 +111,18 @@ def _printed_fixed(
 ) -> npt.NDArray[np.float64] | None:
     """The doubles nearest ``printed * 10**exponent``, where ``printed`` is each
     value's own decimal number of ``decimals`` decimals, or ``None`` when some
-    value is not (or not only) the nearest of one such number."""
+    value is not (or not only) the nearest of one such number.
+
+    The number is ``n / 10**decimals`` for an integer ``n``. Two such numbers
+    share a nearest value only if it is spaced more widely than they are; where
+    it is not, ``n`` is below 2**53, an exact double, and the checked ``n`` is
+    the one printed.
+    """
     values = data.astype(np.float64)
     integers = np.rint(values * 10.0**decimals)
     back = (integers / 10.0**decimals).astype(data.dtype)
     spacing = np.spacing(np.abs(data)).astype(np.float64)
-    if not np.all(
-        (np.abs(integers) < _RECOVERABLE_INTEGER)
-        & (back == data)
-        & (spacing < 10.0**-decimals)
-    ):
+    if not np.all((back == data) & (spacing < 10.0**-decimals)):
         return None
     return _scaled(integers, exponent - decimals)
 
