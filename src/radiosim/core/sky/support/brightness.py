@@ -15,10 +15,12 @@ unrecognised unit is an error; nothing defaults to Kelvin.
 
 from __future__ import annotations
 
+import importlib
 import re
 from dataclasses import dataclass
 from typing import Any, Literal
 
+import astropy.units as u
 import numpy as np
 
 from ..containers.constants import (
@@ -68,12 +70,15 @@ _RJ_SUFFIX = re.compile(r"^(?P<base>.*?)\s*(?:_RJ|\(\s*RJ\s*\))$", re.IGNORECASE
 class ParsedBrightnessUnit:
     """A brightness unit reduced to a canonical kind and an exact scale.
 
-    ``value_in_canonical = scale * value_in_original_unit``.
+    ``value_in_canonical = scale * value_in_original_unit``. ``astropy_unit``
+    is the parsed :mod:`astropy.units` unit itself, for conversions that must
+    apply the prefix exactly as astropy does.
     """
 
     original: str
     kind: BrightnessUnitKind
     scale: float
+    astropy_unit: Any
 
     @property
     def is_flux_unit(self) -> bool:
@@ -93,8 +98,6 @@ def _accepted_units_text(allowed: tuple[BrightnessUnitKind, ...]) -> str:
 
 
 def _canonical_unit(kind: BrightnessUnitKind) -> Any:
-    import astropy.units as u
-
     return {
         "K": u.K,
         "Jy/sr": u.Jy / u.sr,
@@ -142,8 +145,6 @@ def parse_brightness_unit(
         If the unit is missing, empty, unparseable, ambiguous, or not
         convertible to one of ``allowed`` without an equivalency.
     """
-    import astropy.units as u
-
     accepted = _accepted_units_text(allowed)
 
     if isinstance(unit, u.UnitBase):
@@ -155,7 +156,9 @@ def parse_brightness_unit(
                 f"unit. Accepted units: {accepted}."
             )
         kind, scale = classified
-        return ParsedBrightnessUnit(original=original, kind=kind, scale=scale)
+        return ParsedBrightnessUnit(
+            original=original, kind=kind, scale=scale, astropy_unit=unit
+        )
 
     if unit is None:
         raise ValueError(
@@ -201,7 +204,12 @@ def parse_brightness_unit(
         assert table_kind is not None
         if table_kind not in candidate_kinds:
             raise _reject("is not a supported brightness unit here")
-        return ParsedBrightnessUnit(original=original, kind=table_kind, scale=1.0)
+        return ParsedBrightnessUnit(
+            original=original,
+            kind=table_kind,
+            scale=1.0,
+            astropy_unit=_canonical_unit(table_kind),
+        )
 
     if text == text.upper():
         # All-uppercase spellings (``JY/BEAM``, ``K``) are matched only
@@ -228,7 +236,9 @@ def parse_brightness_unit(
     if classified is None:
         raise _reject("is not a supported brightness unit")
     kind, scale = classified
-    return ParsedBrightnessUnit(original=original, kind=kind, scale=scale)
+    return ParsedBrightnessUnit(
+        original=original, kind=kind, scale=scale, astropy_unit=parsed
+    )
 
 
 def healpix_flux_row_to_brightness_temp(
@@ -271,6 +281,57 @@ def healpix_flux_row_to_brightness_temp(
 HEALPIX_STOKES_UNIT_KINDS: tuple[BrightnessUnitKind, ...] = ("K", "Jy/sr")
 
 
+def surface_brightness_to_kelvin(
+    values: np.ndarray,
+    *,
+    unit: Any,
+    freq_hz: float | np.ndarray,
+) -> np.ndarray:
+    """Convert skyh5 HEALPix surface brightness to Rayleigh-Jeans Kelvin.
+
+    This is the only ``Jy/sr`` conversion of the skyh5 loaders
+    (``pyradiosky_file`` and ``skyh5_multifile``), so both return the same
+    bits for the same file.
+
+    Parameters
+    ----------
+    values : np.ndarray
+        Stokes values expressed in ``unit``.
+    unit : astropy unit
+        A unit convertible to Jy/sr, with its prefix
+        (:attr:`ParsedBrightnessUnit.astropy_unit`).
+    freq_hz : float or np.ndarray
+        Frequency in Hz, broadcastable against ``values``.
+
+    Returns
+    -------
+    np.ndarray
+        Rayleigh-Jeans brightness temperature in K.
+    """
+    # Route: pyradiosky's ``SkyModel.jansky_to_kelvin`` then ``to_value(K)``, in
+    # its operation order: one factor per channel from ``jy_to_ksr``, multiplied
+    # into the stored values, and only then the unit prefix, scaled by astropy
+    # (whose scale differs from ``ParsedBrightnessUnit.scale`` in the last bit
+    # for some prefixes). Bit-identity with pyradiosky, the reference reader for
+    # skyh5, is what is kept here.
+    #
+    # It is not the more accurate route. Both routes use the same exact SI
+    # (CODATA 2018) c and k_B and neither is correctly rounded. Against exact
+    # rational arithmetic, for 100000 Jy/sr values (2000 frequencies in
+    # 10 MHz - 100 GHz, 50 log-normal values of sigma 6 each), the error was at
+    # most 5.6 ulp (mean 1.03, 30 % correctly rounded) here and at most 3.7 ulp
+    # (mean 0.66, 46 %) for ``flux_density_to_brightness_temp``. Most of the
+    # excess is in ``jy_to_ksr``, whose Hz -> GHz step and astropy unit scales
+    # put up to 5.1 ulp on the factor.
+    #
+    # ``import_module`` keeps the untyped third-party module out of strict
+    # type checking; pyradiosky is loaded only when a Jy/sr file needs it.
+    jy_to_ksr: Any = importlib.import_module("pyradiosky.utils").jy_to_ksr
+    kelvin_steradian_per_jansky = jy_to_ksr(freq_hz * u.Unit("Hz"))
+    temperature = (values * unit) * kelvin_steradian_per_jansky
+    return np.asarray(temperature.to_value(u.Unit("K")))
+
+
 def skyh5_stokes_slice_to_kelvin(
     stokes_slice: np.ndarray,
     *,
@@ -280,23 +341,19 @@ def skyh5_stokes_slice_to_kelvin(
 ) -> np.ndarray:
     """Convert a HEALPix skyh5 Stokes slice to Kelvin.
 
-    Any temperature unit (``K``, ``mK``, ``uK``, ...) is scaled exactly onto
-    Kelvin. Any surface-brightness unit (``Jy/sr`` with any SI prefix) is
-    scaled onto Jy/sr and then converted to K_RJ with the Rayleigh-Jeans law
-    at ``freq_hz``. Every other unit, including an empty one, raises
-    ``ValueError``.
+    Any temperature unit (``K``, ``mK``, ``uK``, ...) is scaled onto Kelvin.
+    Any surface-brightness unit (``Jy/sr`` with any SI prefix) is converted to
+    K_RJ at ``freq_hz`` by :func:`surface_brightness_to_kelvin`. Every other
+    unit, including an empty one, raises ``ValueError``.
     """
     parsed = parse_brightness_unit(
         unit, allowed=HEALPIX_STOKES_UNIT_KINDS, source=source
     )
     values = np.asarray(stokes_slice)
+    if parsed.kind == "Jy/sr":
+        return surface_brightness_to_kelvin(
+            values, unit=parsed.astropy_unit, freq_hz=freq_hz
+        )
     if parsed.scale != 1.0:
         values = values * parsed.scale
-    if parsed.kind == "K":
-        return values
-    return flux_density_to_brightness_temp(
-        values,
-        freq_hz,
-        1.0,
-        method="rayleigh-jeans",
-    )
+    return values

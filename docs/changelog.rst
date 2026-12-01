@@ -919,6 +919,32 @@ Fixed
   be converted to hertz now raises ``ValueError``. The loader no longer
   assumes hertz.
 
+- ``skyh5_multifile`` and ``pyradiosky_file`` now convert a HEALPix file
+  stored in Jy/sr (with or without a prefix) to kelvin through one shared
+  conversion, so both give bit-identical values in every sky pixel and Stokes
+  plane. The shared conversion is the one ``pyradiosky_file`` already used: it
+  reproduces pyradiosky's ``jansky_to_kelvin`` followed by its unit scaling
+  bit for bit, at the file's frequency in hertz. Before, ``skyh5_multifile``
+  used RadioSim's own closed form, which rounds differently: over 71680 pixel
+  values per unit (NSIDE 4 and 8, RING and NESTED, dense and one-third sparse,
+  four Stokes planes, seven channels from 50 MHz to 1.42 GHz) 46763 values
+  differed in Jy/sr and 48401 in mJy/sr, by at most 4 and 5 ulp and 5.8e-16
+  and 6.9e-16 relative. The largest difference over the nine units measured
+  was 6 ulp and 7.9e-16 relative, in kJy/sr.
+
+  ``skyh5_multifile`` kelvin values of Jy/sr files change by that rounding
+  difference when HEALPix maps are stored in float64 (the ``precise`` and
+  ``ultra`` presets). Compared with the previous version, the float32 maps of
+  the ``standard`` and ``fast`` presets were bit-identical in all 576 loads,
+  files stored in a temperature unit in all 960 loads, and ``pyradiosky_file``
+  HEALPix loads in all 2280 that succeed.
+
+  Neither route is correctly rounded, and the shared one is the less accurate
+  of the two. Against exact rational arithmetic, over 100000 Jy/sr values
+  (2000 frequencies from 10 MHz to 100 GHz), it is at most 5.6 ulp off with a
+  mean of 1.03 ulp, and the closed form at most 3.7 ulp with a mean of
+  0.66 ulp.
+
 - ``skyh5_multifile`` now refuses a ``spectral_type`` ``'flat'`` or
   ``'spectral_index'`` file with a ``ValueError`` that names the file and its
   spectral type, wherever it stands in the set. pyradiosky writes no
@@ -938,11 +964,10 @@ Fixed
   a ``region`` already placed the rows of a valid ``hpx_inds`` correctly. Such
   a full-sky file now loads as an ordered dense RING map with the same value
   in every sky pixel as ``pyradiosky_file`` gives for the same file
-  (bit-identical for a file stored in K; the two loaders round the Jy/sr
-  conversion differently, and ``pyradiosky_file`` keeps a NESTED file's
-  ordering); files already in ``arange`` order load bit-identically to
-  before. Reload any full-sky ``skyh5_multifile`` set whose ``hpx_inds`` is
-  not in ascending order and rerun its simulations.
+  (bit-identical for a file stored in K or in Jy/sr; ``pyradiosky_file`` keeps
+  a NESTED file's ordering); files already in ``arange`` order load
+  bit-identically to before. Reload any full-sky ``skyh5_multifile`` set whose
+  ``hpx_inds`` is not in ascending order and rerun its simulations.
 
   **Breaking:** ``hpx_inds`` is now validated for every file before data are
   read. A non-integer, non-1-D or empty array, an entry outside

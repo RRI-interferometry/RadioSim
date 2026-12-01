@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 import shutil
 from collections.abc import Iterable
+from fractions import Fraction
 from pathlib import Path
 
 import astropy.units as u
@@ -625,15 +626,11 @@ class TestHeaderFrequencyUnit:
                 np.asarray(multi.healpix.frequencies)[index : index + 1],
                 np.asarray(single.healpix.frequencies),
             )
-            # The two loaders run the Rayleigh-Jeans conversion through
-            # different arithmetic (RadioSim's closed form versus pyradiosky's
-            # ``jansky_to_kelvin``), which differ by about one float64 ulp.
-            np.testing.assert_allclose(
-                np.asarray(multi.healpix.maps)[index : index + 1],
-                np.asarray(single.healpix.maps),
-                rtol=1e-15,
-                atol=0.0,
-            )
+            for component in ("maps", "q_maps", "u_maps", "v_maps"):
+                np.testing.assert_array_equal(
+                    np.asarray(getattr(multi.healpix, component))[index : index + 1],
+                    np.asarray(getattr(single.healpix, component)),
+                )
 
     @pytest.mark.parametrize("freq_unit", list(_CHANNELS_BY_UNIT))
     def test_healpix_brightness_matches_rayleigh_jeans_closed_form(
@@ -1492,3 +1489,231 @@ class TestInvalidPixelIndices:
             loader_registry.loader("skyh5_multifile")(
                 filenames=[first[0][0], second[0][0]], precision=float64_precision
             )
+
+
+# --------------------------------------------------------------------------- #
+# Surface brightness to kelvin: one conversion for both skyh5 loaders
+# --------------------------------------------------------------------------- #
+
+_JY_SR_NSIDE = 4
+_JY_SR_NPIX = 12 * _JY_SR_NSIDE**2
+# 187.123456789 MHz and the 21 cm line are not round numbers of any unit.
+_JY_SR_CHANNELS_HZ = np.array([50e6, 150e6, 187.123456789e6, 1420.40575e6])
+_JY_SR_UNITS = {
+    "Jy/sr": u.Jy / u.sr,
+    "mJy/sr": u.mJy / u.sr,
+    "uJy/sr": u.uJy / u.sr,
+    "kJy/sr": u.kJy / u.sr,
+    "MJy/sr": u.MJy / u.sr,
+    "Jy/deg2": u.Jy / u.deg**2,
+}
+#: The decimal prefixes, exact, for the rational oracle.
+_EXACT_JANSKY_PER_STERADIAN = {
+    "Jy/sr": Fraction(1),
+    "mJy/sr": Fraction(1, 10**3),
+    "uJy/sr": Fraction(1, 10**6),
+    "kJy/sr": Fraction(10**3),
+    "MJy/sr": Fraction(10**6),
+}
+
+#: pyradiosky's route is not correctly rounded. Its worst error over the
+#: 3072 values of this sample is 3.77, 4.01, 4.33, 4.34 and 4.37 ulp for the
+#: five units above (the same under astropy 7.1.0 and 8.0.1); the bound is that
+#: maximum rounded up to the next half ulp.
+_MAX_RAYLEIGH_JEANS_ULPS = Fraction(9, 2)
+
+
+def _jy_sr_stokes(n_stored: int) -> np.ndarray:
+    """Signed log-normal values over many decades."""
+    rng = np.random.default_rng(22)
+    shape = (4, _JY_SR_CHANNELS_HZ.size, n_stored)
+    stokes = rng.lognormal(3.0, 4.0, shape)
+    stokes[1:] *= rng.choice([-1.0, 1.0], stokes[1:].shape)
+    return stokes
+
+
+def _write_jy_sr_file(
+    path: Path,
+    unit: u.UnitBase,
+    *,
+    channels: slice,
+    hpx_order: str = "ring",
+    hpx_inds: np.ndarray | None = None,
+) -> str:
+    pixels = np.arange(_JY_SR_NPIX) if hpx_inds is None else hpx_inds
+    PyRadioSkyModel(
+        component_type="healpix",
+        nside=_JY_SR_NSIDE,
+        hpx_order=hpx_order,
+        hpx_inds=pixels,
+        spectral_type="full",
+        freq_array=_JY_SR_CHANNELS_HZ[channels] * u.Hz,
+        stokes=_jy_sr_stokes(pixels.size)[:, channels] * unit,
+        frame="icrs",
+    ).write_skyh5(str(path), clobber=True)
+    return str(path)
+
+
+def _write_jy_sr_channel_files(
+    directory: Path, unit: u.UnitBase, **layout: object
+) -> list[str]:
+    return [
+        _write_jy_sr_file(
+            directory / f"channel{index}.skyh5",
+            unit,
+            channels=slice(index, index + 1),
+            **layout,
+        )
+        for index in range(_JY_SR_CHANNELS_HZ.size)
+    ]
+
+
+def _kelvin_per_ring_pixel(healpix: object) -> np.ndarray:
+    """``(stokes, channel, RING pixel)`` kelvin, NaN where nothing is stored."""
+    stored = (
+        np.arange(_JY_SR_NPIX)
+        if healpix.hpx_inds is None
+        else np.asarray(healpix.hpx_inds)
+    )
+    if healpix.ordering == "nest":
+        stored = hp.nest2ring(_JY_SR_NSIDE, stored)
+    cubes = (healpix.maps, healpix.q_maps, healpix.u_maps, healpix.v_maps)
+    out = np.full((4, len(healpix.frequencies), _JY_SR_NPIX), np.nan)
+    for stokes_index, cube in enumerate(cubes):
+        out[stokes_index][:, stored] = np.asarray(cube, dtype=np.float64)
+    return out
+
+
+def _assert_bit_identical(actual: np.ndarray, expected: np.ndarray) -> None:
+    # Values first for a readable failure, then every bit (the sign of zero).
+    np.testing.assert_array_equal(actual, expected)
+    assert actual.tobytes() == expected.tobytes()
+
+
+@pytest.mark.parametrize("n_channels", [1, 4], ids=["one-channel", "multi-channel"])
+@pytest.mark.parametrize("sparse", [False, True], ids=["dense", "sparse"])
+@pytest.mark.parametrize("hpx_order", ["ring", "nested"])
+@pytest.mark.parametrize("unit_name", list(_JY_SR_UNITS))
+def test_surface_brightness_is_bit_identical_across_skyh5_loaders(
+    tmp_path: Path,
+    float64_precision: PrecisionConfig,
+    unit_name: str,
+    hpx_order: str,
+    sparse: bool,
+    n_channels: int,
+) -> None:
+    unit = _JY_SR_UNITS[unit_name]
+    pixels = np.array([191, 3, 77, 12, 140, 5, 60, 188]) if sparse else None
+    layout = {"hpx_order": hpx_order, "hpx_inds": pixels}
+    channel_files = _write_jy_sr_channel_files(tmp_path, unit, **layout)[:n_channels]
+    cube_file = (
+        channel_files[0]
+        if n_channels == 1
+        else _write_jy_sr_file(
+            tmp_path / "cube.skyh5", unit, channels=slice(0, n_channels), **layout
+        )
+    )
+
+    single = loader_registry.loader("pyradiosky_file")(
+        filename=cube_file, precision=float64_precision
+    ).healpix
+    multi = loader_registry.loader("skyh5_multifile")(
+        filenames=channel_files, precision=float64_precision
+    ).healpix
+
+    assert single.ordering == ("nest" if hpx_order == "nested" else "ring")
+    assert multi.ordering == "ring"
+    single_kelvin = _kelvin_per_ring_pixel(single)
+    multi_kelvin = _kelvin_per_ring_pixel(multi)
+    n_stored = _JY_SR_NPIX if pixels is None else pixels.size
+    assert np.count_nonzero(np.isfinite(multi_kelvin)) == 4 * n_channels * n_stored
+    _assert_bit_identical(multi_kelvin, single_kelvin)
+
+
+def _kelvin_from_loader(
+    loader_name: str, directory: Path, unit: u.UnitBase, precision: PrecisionConfig
+) -> np.ndarray:
+    loader = loader_registry.loader(loader_name)
+    if loader_name == "pyradiosky_file":
+        path = _write_jy_sr_file(directory / "cube.skyh5", unit, channels=slice(None))
+        sky = loader(filename=path, precision=precision)
+    else:
+        sky = loader(
+            filenames=_write_jy_sr_channel_files(directory, unit), precision=precision
+        )
+    return _kelvin_per_ring_pixel(sky.healpix)
+
+
+@pytest.mark.parametrize("unit_name", list(_JY_SR_UNITS))
+@pytest.mark.parametrize("loader_name", ["pyradiosky_file", "skyh5_multifile"])
+def test_surface_brightness_matches_pyradiosky_jansky_to_kelvin(
+    tmp_path: Path,
+    float64_precision: PrecisionConfig,
+    loader_name: str,
+    unit_name: str,
+) -> None:
+    # The expected values come from pyradiosky alone: its own reader and its
+    # own ``jansky_to_kelvin``, which is what the reference simulators use.
+    unit = _JY_SR_UNITS[unit_name]
+    reference = PyRadioSkyModel()
+    reference.read(
+        _write_jy_sr_file(tmp_path / "reference.skyh5", unit, channels=slice(None))
+    )
+    reference.jansky_to_kelvin()
+
+    kelvin = _kelvin_from_loader(loader_name, tmp_path, unit, float64_precision)
+
+    _assert_bit_identical(kelvin, np.asarray(reference.stokes.to_value(u.K)))
+
+
+@pytest.mark.parametrize("unit_name", list(_EXACT_JANSKY_PER_STERADIAN))
+@pytest.mark.parametrize("loader_name", ["pyradiosky_file", "skyh5_multifile"])
+def test_surface_brightness_matches_exact_rayleigh_jeans(
+    tmp_path: Path,
+    float64_precision: PrecisionConfig,
+    loader_name: str,
+    unit_name: str,
+) -> None:
+    # T = I c^2 / (2 k_B nu^2) in exact rational arithmetic with the exact SI
+    # values of c and k_B (CODATA 2018), from the float64 values written.
+    speed_of_light = Fraction(299792458)
+    boltzmann = Fraction("1.380649e-23")
+    jansky = Fraction(1, 10**26)
+    scale = _EXACT_JANSKY_PER_STERADIAN[unit_name]
+
+    unit = _JY_SR_UNITS[unit_name]
+    kelvin = _kelvin_from_loader(loader_name, tmp_path, unit, float64_precision)
+
+    stokes = _jy_sr_stokes(_JY_SR_NPIX)
+    worst_ulps = Fraction(0)
+    for channel, freq_hz in enumerate(_JY_SR_CHANNELS_HZ):
+        factor = (
+            scale
+            * jansky
+            * speed_of_light**2
+            / (2 * boltzmann * Fraction(float(freq_hz)) ** 2)
+        )
+        for stored, loaded in zip(
+            stokes[:, channel].ravel(), kelvin[:, channel].ravel(), strict=True
+        ):
+            exact = Fraction(float(stored)) * factor
+            ulp = Fraction(float(np.spacing(abs(float(exact)))))
+            worst_ulps = max(worst_ulps, abs(Fraction(float(loaded)) - exact) / ulp)
+    assert worst_ulps <= _MAX_RAYLEIGH_JEANS_ULPS
+
+
+def test_uppercase_surface_brightness_unit_converts_like_its_canonical_spelling(
+    tmp_path: Path, float64_precision: PrecisionConfig
+) -> None:
+    import h5py
+
+    # astropy cannot parse ``JY/SR``; the loader accepts it as unprefixed Jy/sr.
+    path = _write_jy_sr_file(tmp_path / "chan.skyh5", u.Jy / u.sr, channels=slice(0, 1))
+    loader = loader_registry.loader("skyh5_multifile")
+    expected = loader(filenames=[path], precision=float64_precision).healpix
+    with h5py.File(path, "r+") as handle:
+        handle["Data/stokes"].attrs["unit"] = "JY/SR"
+    actual = loader(filenames=[path], precision=float64_precision).healpix
+    _assert_bit_identical(
+        _kelvin_per_ring_pixel(actual), _kelvin_per_ring_pixel(expected)
+    )
