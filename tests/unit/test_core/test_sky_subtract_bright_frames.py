@@ -387,7 +387,9 @@ class TestGalacticMapSubtraction:
             gate_mode="reference",
         )
         assert abs(_residual_source_jy(fixed)) < 0.05
-        assert _residual_source_jy(blind) == pytest.approx(_SOURCE_JY, abs=1e-6)
+        # The fit at the wrong, empty position may take out a few 1e-6 Jy.
+        assert _residual_source_jy(blind) == pytest.approx(_SOURCE_JY, abs=1e-4)
+        assert blind.provenance.source_subtraction is SourceSubtractionStatus.INCOMPLETE
 
     def test_unhandled_map_frame_raises_instead_of_claiming_subtraction(
         self, precision: PrecisionConfig
@@ -425,10 +427,18 @@ class TestPrepareSkyModelEndToEnd:
             catalog=catalog,
             gate_mode="reference",
         )
-        # The disjointness gate accepts the pair in both cases: it trusts
-        # the provenance, which is why the provenance must be true.
+        # The disjointness gate trusts the provenance, so it must be true: the
+        # frame-blind result says INCOMPLETE and is refused unless overridden.
+        if blind:
+            with pytest.raises(ValueError, match="source_subtraction=INCOMPLETE"):
+                prepare_sky_model(
+                    [cleaned, catalog], representation="healpix_map", nside=_NSIDE
+                )
         combined = prepare_sky_model(
-            [cleaned, catalog], representation="healpix_map", nside=_NSIDE
+            [cleaned, catalog],
+            representation="healpix_map",
+            nside=_NSIDE,
+            mixed_model_policy="allow" if blind else "error",
         )
         assert combined.healpix is not None
         assert combined.healpix.coordinate_frame == "galactic"
@@ -441,6 +451,6 @@ class TestPrepareSkyModelEndToEnd:
             np.sum(combined.healpix.maps[0][disc] - _BACKGROUND_K) * rj
         )
         if blind:
-            assert flux_at_source == pytest.approx(2.0 * _SOURCE_JY, abs=1e-6)
+            assert flux_at_source == pytest.approx(2.0 * _SOURCE_JY, abs=1e-4)
         else:
             assert flux_at_source == pytest.approx(_SOURCE_JY, abs=0.05)

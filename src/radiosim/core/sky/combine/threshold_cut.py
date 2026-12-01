@@ -8,12 +8,16 @@ above the threshold in channel ``k``; everything fainter is still in the map.
 
 from __future__ import annotations
 
-import dataclasses
 from typing import TYPE_CHECKING
 
 import numpy as np
 
-from ..containers import PointSpectrum, SourceSubtractionStatus, SubtractionGateMode
+from ..containers import (
+    PointSourceData,
+    PointSpectrum,
+    SourceSubtractionStatus,
+    SubtractionGateMode,
+)
 from ..containers.spectral import per_source_reference_frequencies
 from ..support.frequencies import FREQUENCY_MATCH_TOLERANCE_HZ
 from ..support.point_flux import point_stokes_at_frequency
@@ -162,10 +166,22 @@ def _cut_one(
         for table, value in zip(tables, values, strict=False):
             table[k] = np.where(above, value, 0.0)[enters]
 
-    # The old spectrum is dropped before masking and replaced by the cut table.
-    kept = dataclasses.replace(point, spectrum=None).masked(enters)
-    cut_point = dataclasses.replace(
-        kept,
+    kept = point.masked(enters)
+    cut_point = PointSourceData(
+        ra_rad=kept.ra_rad,
+        dec_rad=kept.dec_rad,
+        flux=kept.flux,
+        spectral_index=kept.spectral_index,
+        stokes_q=kept.stokes_q,
+        stokes_u=kept.stokes_u,
+        stokes_v=kept.stokes_v,
+        ref_freq=kept.ref_freq,
+        spectral_coeffs=kept.spectral_coeffs,
+        ordinary_polynomial_mask=kept.ordinary_polynomial_mask,
+        morphology=kept.morphology,
+        polarization=kept.polarization,
+        metadata=kept.metadata,
+        # The cut table replaces any spectrum the catalogue carried.
         spectrum=PointSpectrum(
             flux=tables[0],
             frequencies=channels,
