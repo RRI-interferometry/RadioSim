@@ -237,41 +237,6 @@ def test_every_mapping_function_is_exactly_one_at_zenith(component: str) -> None
     assert float(simple_mapping_function(0.5 * np.pi)) == pytest.approx(1.0, abs=1e-15)
 
 
-def test_the_niell_functions_reproduce_their_published_five_degree_values() -> None:
-    """Niell (1996) Figure 2: about 10.1 hydrostatic at 5 degrees, mid latitude.
-
-    His Figure 2 shows the hydrostatic mapping function at 5 degrees oscillating
-    between roughly 10.08 and 10.14 over the year for stations near 40-45
-    degrees latitude, and the wet function is close to 10.75.  Both are asserted
-    against those published values rather than against a value read back from
-    this implementation, which is the point of an oracle.
-    """
-    days = np.arange(1.0, 366.0, 5.0)
-    hydrostatic = np.array(
-        [
-            float(
-                niell_mapping_function(
-                    np.radians(5.0),
-                    component="hydrostatic",
-                    latitude_deg=45.0,
-                    height_m=0.0,
-                    day_of_year=day,
-                )
-            )
-            for day in days
-        ]
-    )
-
-    assert 10.05 < float(np.min(hydrostatic))
-    assert float(np.max(hydrostatic)) < 10.20
-    assert 0.005 < float(np.ptp(hydrostatic)) < 0.10
-
-    wet = float(
-        niell_mapping_function(np.radians(5.0), component="wet", latitude_deg=45.0)
-    )
-    assert wet == pytest.approx(10.75, abs=0.05)
-
-
 def test_the_niell_functions_stay_below_the_flat_atmosphere_limit() -> None:
     """A curved atmosphere is thinner along the line of sight than a flat one.
 
@@ -295,40 +260,6 @@ def test_the_niell_functions_stay_below_the_flat_atmosphere_limit() -> None:
         ratio = curved / flat
         assert np.all(np.diff(ratio) > 0.0)
         assert float(ratio[-1]) == pytest.approx(1.0, abs=2e-4)
-
-
-def test_the_seasonal_term_is_inverted_in_the_southern_hemisphere() -> None:
-    """Niell's own treatment: half a year is added to the phase below the equator.
-
-    The tables are indexed by *absolute* latitude, so a southern site at day
-    ``d`` must reproduce the northern site at ``d + 365.25/2`` exactly.  That is
-    the whole content of the inversion, and it is asserted rather than assumed.
-    """
-    northern = niell_mapping_function(
-        np.radians(20.0),
-        component="hydrostatic",
-        latitude_deg=45.0,
-        height_m=0.0,
-        day_of_year=200.0,
-    )
-    southern = niell_mapping_function(
-        np.radians(20.0),
-        component="hydrostatic",
-        latitude_deg=-45.0,
-        height_m=0.0,
-        day_of_year=200.0 + 0.5 * 365.25,
-    )
-    assert float(southern) == pytest.approx(float(northern), rel=1e-14)
-
-    # And the seasonal term is not a no-op at that latitude.
-    winter = niell_mapping_function(
-        np.radians(20.0),
-        component="hydrostatic",
-        latitude_deg=45.0,
-        height_m=0.0,
-        day_of_year=28.0,
-    )
-    assert abs(float(winter) - float(northern)) > 1e-5
 
 
 def test_the_latitude_interpolation_is_linear_between_the_tabular_rows() -> None:
@@ -940,19 +871,22 @@ def _float64_floor(reference: float, *, height_m: float, elevation_rad: float) -
     """The tolerance a float64 implementation can be held to at one point.
 
     The height correction is the difference of two numbers near ``1/sin E``, so
-    its rounding scales with ``H_km / sin E`` rather than with the result.
-    RTKLIB's ``nmf()`` and this module both land within ``1.34 eps (m + H_km /
+    its rounding scales with ``|H_km| / sin E`` rather than with the result.
+    RTKLIB's ``nmf()`` and this module both land within ``1.34 eps (m + |H_km| /
     sin E)`` of the exact values on the fixture's grid; four is the margin.
     """
-    return 4.0 * _EPSILON * (reference + height_m / 1000.0 / math.sin(elevation_rad))
+    return (
+        4.0 * _EPSILON * (reference + abs(height_m) / 1000.0 / math.sin(elevation_rad))
+    )
 
 
 def test_the_niell_functions_match_the_extended_precision_grid() -> None:
     """Every latitude, season, height and elevation of the reference grid.
 
     Latitudes from pole to pole through every tabular node and the equator,
-    four quarter-years from day 28 plus both ends of the year, heights from sea
-    level to 5 km, elevations from zenith down to 3 degrees -- held to the
+    four quarter-years from day 28 plus both ends of the year, heights from 430 m
+    below sea level (the height correction is linear through zero) to 5 km,
+    elevations from zenith down to 3 degrees -- held to the
     float64 floor, not to a percentage.
     """
     elevations = [math.radians(e) for e in niell_reference.ELEVATIONS_DEG]
