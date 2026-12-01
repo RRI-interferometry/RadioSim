@@ -114,3 +114,43 @@ def test_repository_sample_validates_without_runtime_construction(recording_simu
     assert "Frequency channels: 101" in result.output
     assert "Scientific input paths: 1" in result.output
     assert all(not simulator.ran for simulator in recording_simulator.instances)
+
+
+@pytest.mark.parametrize("field", ["channel_frequencies_hz", "channel_widths_hz"])
+@pytest.mark.parametrize(
+    ("text", "advice"),
+    [
+        ("1.0e8", "write it as a YAML number, for example 100000000.0 "),
+        ("1e8", "write it as a YAML number, for example 100000000.0 "),
+        ("'100000000'", "write it as a YAML number, for example 100000000.0 "),
+        ("abc", None),
+    ],
+)
+def test_validate_names_a_channel_value_that_yaml_read_as_text(
+    tmp_path, field, text, advice
+):
+    frequency = {
+        "mode": "explicit",
+        "channel_frequencies_hz": [90e6],
+        "channel_widths_hz": [1e6],
+    }
+    mapping = valid_config_mapping(tmp_path, frequency=frequency)
+    mapping["obs_frequency"][field] = ["PLACEHOLDER"]
+    config_path = write_config_yaml(tmp_path, mapping)
+    config_path.write_text(config_path.read_text().replace("PLACEHOLDER", text))
+
+    result = CliRunner().invoke(cli, ["validate", str(config_path)])
+
+    spelled = text.strip("'")
+    assert result.exit_code == 1
+    assert f"{field}[0] is the text {spelled!r}, not a number" in result.output
+    assert "must be one-dimensional" not in result.output
+    if advice is None:
+        assert "YAML" not in result.output
+    else:
+        assert advice in result.output
+
+    # An entry that is a list is still a shape error, not a text one.
+    config_path.write_text(config_path.read_text().replace(f"- {text}", "- [1.0]"))
+    nested = CliRunner().invoke(cli, ["validate", str(config_path)])
+    assert f"{field} must be one-dimensional" in nested.output

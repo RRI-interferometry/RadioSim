@@ -483,6 +483,110 @@ def test_validate_names_checks_a_failed_step_withheld(tmp_path: Path) -> None:
     ) in result.output
 
 
+def test_validate_says_a_skipped_instrument_source_did_not_fail(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "obs.uvfits").write_bytes(b"not read by validate")
+    mapping = _mmode_healpix(tmp_path)
+    mapping["instrument"]["source"] = {
+        "kind": "layout_file",
+        "path": "obs.uvfits",
+        "format": "uvfits",
+    }
+    config_path = write_config_yaml(tmp_path, mapping, name="skipped.yaml")
+
+    result = CliRunner().invoke(cli, ["validate", str(config_path)])
+
+    assert result.exit_code == 1
+    assert "1 issue(s)" in result.output
+    assert result.output.splitlines()[2:] == [
+        "  Not checked because setup reads the instrument source:",
+        "    - receptors, Jones terms, beam assignments and the beam plans "
+        "(squint, full-efield receptors): the instrument source is read at setup",
+        "    - m-mode public scope, Jones rule: the instrument source is read at setup",
+        "    - m-mode public scope, beams rule: the instrument source is read at setup",
+    ]
+
+
+def test_validate_names_the_beam_plans_a_failed_receptor_step_withheld(
+    tmp_path: Path,
+) -> None:
+    mapping = _rime(
+        tmp_path,
+        receptors={
+            "default": {"basis": "linear"},
+            "overrides": [
+                {"antenna": {"kind": "number", "number": 7}, "basis": "circular"}
+            ],
+        },
+    )
+    config_path = write_config_yaml(tmp_path, mapping, name="receptors.yaml")
+
+    result = CliRunner().invoke(cli, ["validate", str(config_path)])
+
+    assert result.exit_code == 1
+    assert result.output.splitlines()[-2:] == [
+        "  Not checked because a step they need failed:",
+        "    - beam plans (squint, full-efield receptors): receptors did not resolve",
+    ]
+
+
+def test_mmode_beams_rule_is_withheld_when_the_beam_assignments_fail(
+    tmp_path: Path,
+) -> None:
+    from tests.fixtures.beamfits import write_scalar_efield_beamfits
+
+    written = write_scalar_efield_beamfits(tmp_path / "beam")
+    mapping = _mmode(
+        tmp_path,
+        beams={
+            "mode": "per_antenna_fits",
+            "assignments": [
+                {
+                    "antenna": {"kind": "number", "number": 7},
+                    "beam": {
+                        "kind": "fits",
+                        "path": str(written.path),
+                        "normalization": "peak",
+                    },
+                }
+            ],
+        },
+    )
+    config_path = write_config_yaml(tmp_path, mapping, name="assignments.yaml")
+
+    report = Simulator.from_yaml(config_path).preflight()
+    result = CliRunner().invoke(cli, ["validate", str(config_path)])
+
+    assert [failure.stage for failure in report.failures] == ["beams"]
+    assert "m-mode public scope (components, Jones)" in report.checked
+    assert report.deferred == ()
+    assert report.withheld == (
+        "beam plans (squint, full-efield receptors): beam assignments did not resolve",
+        "m-mode public scope, beams rule: needs the beam assignments, which did "
+        "not resolve",
+    )
+    assert result.exit_code == 1
+    assert "1 issue(s)" in result.output
+    for line in report.withheld:
+        assert f"    - {line}\n" in result.output
+
+
+def test_validate_headline_claims_the_listed_checks_and_no_more(
+    tmp_path: Path,
+) -> None:
+    config_path = write_config_yaml(tmp_path, _rime(tmp_path), name="headline.yaml")
+
+    result = CliRunner().invoke(cli, ["validate", str(config_path)])
+
+    assert result.exit_code == 0
+    assert result.output.splitlines()[0] == (
+        "Configuration is valid as a document: it passed the data-free checks "
+        "listed below"
+    )
+    assert "every" not in result.output
+
+
 def test_validate_states_what_a_mmode_run_still_reads(tmp_path: Path) -> None:
     config_path = write_config_yaml(tmp_path, _mmode(tmp_path), name="m.yaml")
 

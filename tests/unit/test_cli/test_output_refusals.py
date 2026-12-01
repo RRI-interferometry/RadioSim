@@ -1,0 +1,368 @@
+"""Every output refusal that needs no visibilities precedes the simulation.
+
+The solver is watched, not replaced: the spy counts entries to the direct-sum
+``solve`` and then runs it, so a refusal that came only after the computation
+would leave a count of one and fail here.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Any
+
+import pytest
+from astropy.io import fits
+from click.testing import CliRunner
+
+from radiosim import Simulator
+from radiosim.cli.main import cli
+from radiosim.io.result_errors import FormatRepresentationError
+from radiosim.io.result_format import ResultFormat
+from radiosim.simulator.rime import RIMESimulator
+from tests.fixtures.configs import valid_config_mapping, write_config_yaml
+
+
+@pytest.fixture
+def solver_entries(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    entries: list[str] = []
+    solve = RIMESimulator.solve
+
+    def watched(self: RIMESimulator, request: Any) -> Any:
+        entries.append("solve")
+        return solve(self, request)
+
+    monkeypatch.setattr(RIMESimulator, "solve", watched)
+    return entries
+
+
+def _layout(
+    tmp_path: Path,
+    *,
+    second_number: int = 1,
+    second_name: str = "ANT1",
+    diameter_m: str = "14.0",
+    count: int = 2,
+) -> Path:
+    rows = [f"ANT0 0 0 0.0 0.0 0.0 {diameter_m}"]
+    rows.append(f"{second_name} {second_number} 0 14.0 0.0 0.0 {diameter_m}")
+    rows.extend(
+        f"A{number} {number} 0 {14.0 * number} 0.0 0.0 {diameter_m}"
+        for number in range(2, count)
+    )
+    path = tmp_path / "layout.txt"
+    path.write_text(
+        "Name Number BeamID E N U Diameter\n" + "\n".join(rows) + "\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+def _simulate(
+    layout: Path,
+    *extra: str,
+    frequencies: str = "100,101,102",
+    widths: str = "1,1,1",
+    telescope: str = "CLI Array",
+) -> Any:
+    return CliRunner().invoke(
+        cli,
+        [
+            "simulate",
+            "--antenna-layout",
+            str(layout),
+            "--telescope-name",
+            telescope,
+            "--frequencies",
+            frequencies,
+            "--channel-widths-mhz",
+            widths,
+            "--latitude",
+            "-30.7",
+            "--longitude",
+            "21.4",
+            "--height",
+            "1073",
+            "--start-time",
+            "2025-01-01T00:00:00",
+            *extra,
+        ],
+    )
+
+
+def _flat(output: str) -> str:
+    return " ".join(output.split())
+
+
+def test_omitted_output_takes_the_extension_of_the_format(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    layout = _layout(tmp_path)
+    for output_format, name in (
+        (None, "visibilities.h5"),
+        ("hdf5", "visibilities.h5"),
+        ("summary_json", "visibilities.summary.json"),
+        ("ms", "visibilities.ms"),
+        ("uvfits", "visibilities.uvfits"),
+    ):
+        work = tmp_path / f"work-{output_format}"
+        work.mkdir()
+        monkeypatch.chdir(work)
+
+        result = _simulate(
+            layout, *(() if output_format is None else ("--format", output_format))
+        )
+
+        assert result.exit_code == 0, result.output
+        assert [path.name for path in work.iterdir()] == [name]
+
+
+@pytest.mark.parametrize(
+    ("arguments", "advice"),
+    [
+        (("--format", "summary_json", "--output", "result.json"), ["result.summary"]),
+        (("--format", "summary_json", "--output", "r.h5"), ["r.summary.json", "hdf5"]),
+        (("--format", "uvfits", "--output", "r.ms"), ["'r.uvfits'", "'ms'"]),
+        (("--format", "ms", "--output", "run.v1"), ["'run_v1.ms'"]),
+        (("--output", "r.uvfits"), ["'r.h5'", "format 'uvfits'"]),
+        (("--output", "run.v1.h5"), ["one exact .h5", "'run_v1.h5'"]),
+        (("--format", "ms", "--output", "run.v1.ms"), ["'run_v1.ms'"]),
+        (("--format", "uvfits", "--output", "run.v1.uvfits"), ["'run_v1.uvfits'"]),
+    ],
+)
+def test_output_and_format_must_agree_before_the_simulation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    solver_entries: list[str],
+    arguments: tuple[str, ...],
+    advice: list[str],
+) -> None:
+    layout = _layout(tmp_path)
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+
+    result = _simulate(layout, *arguments)
+
+    flat = _flat(result.output)
+    assert result.exit_code == 1
+    assert solver_entries == []
+    assert "Output refused before the simulation" in flat
+    assert "Simulation failed" not in flat
+    # The path may be wrapped by the logger, so compare without spaces.
+    for text in advice:
+        assert text.replace(" ", "") in flat.replace(" ", ""), flat
+    assert list(work.iterdir()) == []
+
+
+_REFUSALS: dict[str, tuple[dict[str, Any], dict[str, str], str]] = {
+    # The command line the CLI help and the README print as their example.
+    "documented_example": (
+        {},
+        {"frequencies": "100,150,200", "widths": "1,1,1"},
+        "spacing must equal channel width",
+    ),
+    "unequal_widths": (
+        {},
+        {"frequencies": "100,101,102", "widths": "1,1,2"},
+        "equal channel widths",
+    ),
+    "antenna_number_255": ({"second_number": 255}, {}, "0..254"),
+    "antenna_count_256": ({"count": 256}, {}, "1 through 255 antennas"),
+    "nine_character_name": (
+        {"second_name": "ANTENNA_1"},
+        {},
+        "at most 8 ASCII characters",
+    ),
+    "non_ascii_name": ({"second_name": "Ä1"}, {}, "at most 8 ASCII characters"),
+    "diameter_not_single_precision": (
+        {"diameter_m": "14.6"},
+        {},
+        "exact single-precision values",
+    ),
+    "non_ascii_telescope": ({}, {"telescope": "Télescope"}, "name must be ASCII"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_REFUSALS))
+def test_simulate_refuses_an_unrepresentable_uvfits_run_before_it(
+    tmp_path: Path,
+    solver_entries: list[str],
+    case: str,
+) -> None:
+    layout_options, run_options, message = _REFUSALS[case]
+    layout = _layout(tmp_path, **layout_options)
+    target = tmp_path / "result.uvfits"
+
+    result = _simulate(
+        layout, "--format", "uvfits", "--output", str(target), **run_options
+    )
+
+    flat = _flat(result.output)
+    assert result.exit_code == 1
+    assert solver_entries == []
+    assert "Output refused before the simulation" in flat
+    assert message in flat
+    assert not target.exists()
+
+
+def test_simulate_decides_each_uvfits_antenna_limit_at_its_boundary(
+    tmp_path: Path,
+    solver_entries: list[str],
+) -> None:
+    target = tmp_path / "result.uvfits"
+    beyond = _layout(
+        tmp_path, second_number=255, second_name="ANTENNA_1", diameter_m="13.6"
+    )
+    refused = _simulate(beyond, "--format", "uvfits", "--output", str(target))
+    assert refused.exit_code == 1
+    assert solver_entries == []
+    for message in ("0..254", "8 ASCII characters", "single-precision"):
+        assert message in _flat(refused.output)
+
+    layout = _layout(
+        tmp_path, second_number=254, second_name="ANTENNA1", diameter_m="13.5"
+    )
+
+    result = _simulate(layout, "--format", "uvfits", "--output", str(target))
+
+    assert result.exit_code == 0, result.output
+    assert solver_entries == ["solve"]
+    with fits.open(target) as handle:
+        antennas = handle["AIPS AN"].data
+        assert [str(name) for name in antennas["ANNAME"]] == ["ANT0", "ANTENNA1"]
+        assert [float(value) for value in antennas["DIAMETER"]] == [13.5, 13.5]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+@pytest.mark.parametrize("new_directory", [False, True])
+def test_unwritable_output_directory_is_refused_before_the_simulation(
+    tmp_path: Path,
+    solver_entries: list[str],
+    new_directory: bool,
+) -> None:
+    layout = _layout(tmp_path)
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    locked.chmod(0o555)
+    parent = locked / "new" if new_directory else locked
+    mapping = valid_config_mapping(
+        tmp_path,
+        workflow={"save_results": True, "output_dir": str(parent)},
+    )
+    config_path = write_config_yaml(tmp_path, mapping, name="locked.yaml")
+    try:
+        direct = _simulate(layout, "--output", str(parent / "result.h5"))
+        configured = CliRunner().invoke(cli, ["--config", str(config_path)])
+    finally:
+        locked.chmod(0o755)
+
+    assert direct.exit_code == configured.exit_code == 1
+    assert solver_entries == []
+    assert "output directory is not writable" in _flat(direct.output)
+    assert "output directory is not writable" in _flat(configured.output)
+
+
+@pytest.mark.parametrize(
+    ("channel_width", "antenna_number", "message"),
+    [
+        (0.5, 1, "spacing must equal channel width"),
+        (1.0, 255, "UVFITS antenna numbers must be in 0..254"),
+    ],
+    ids=["channels", "antennas"],
+)
+def test_config_mode_and_validate_refuse_an_unrepresentable_uvfits_result(
+    tmp_path: Path,
+    solver_entries: list[str],
+    channel_width: float,
+    antenna_number: int,
+    message: str,
+) -> None:
+    mapping = valid_config_mapping(
+        tmp_path, workflow={"save_results": True, "result_format": "uvfits"}
+    )
+    mapping["obs_frequency"]["channel_width"] = channel_width
+    mapping["instrument"]["source"]["path"] = str(
+        _layout(tmp_path, second_number=antenna_number)
+    )
+    config_path = write_config_yaml(tmp_path, mapping, name="uvfits.yaml")
+    runner = CliRunner()
+
+    validated = runner.invoke(cli, ["validate", str(config_path)])
+    configured = runner.invoke(cli, ["--config", str(config_path)])
+
+    assert validated.exit_code == configured.exit_code == 1
+    assert message in _flat(validated.output)
+    assert message in _flat(configured.output)
+    assert "1 issue(s)" in validated.output
+    assert solver_entries == []
+    assert not (tmp_path / "output").exists()
+
+    # Without a saved result the same run is fine.
+    mapping["workflow"]["save_results"] = False
+    unsaved = write_config_yaml(tmp_path, mapping, name="unsaved.yaml")
+    assert runner.invoke(cli, ["validate", str(unsaved)]).exit_code == 0
+    assert runner.invoke(cli, ["--config", str(unsaved)]).exit_code == 0
+    assert solver_entries == ["solve"]
+
+
+def test_validate_reports_channel_and_antenna_rules_together(tmp_path: Path) -> None:
+    mapping = valid_config_mapping(
+        tmp_path, workflow={"save_results": True, "result_format": "uvfits"}
+    )
+    mapping["obs_frequency"]["channel_width"] = 0.5
+    mapping["instrument"]["source"]["path"] = str(_layout(tmp_path, second_number=300))
+    config_path = write_config_yaml(tmp_path, mapping, name="both.yaml")
+
+    result = CliRunner().invoke(cli, ["validate", str(config_path)])
+
+    assert result.exit_code == 1
+    assert "0..254" in result.output
+    assert "spacing must equal channel width" in result.output
+
+
+@pytest.mark.parametrize("skipped", [True, False], ids=["deferred", "failed"])
+def test_validate_names_the_uvfits_antenna_limits_it_could_not_check(
+    tmp_path: Path, skipped: bool
+) -> None:
+    mapping = valid_config_mapping(
+        tmp_path, workflow={"save_results": True, "result_format": "uvfits"}
+    )
+    if skipped:
+        (tmp_path / "obs.uvfits").write_bytes(b"not read by validate")
+        mapping["instrument"]["source"] = {
+            "kind": "layout_file",
+            "path": "obs.uvfits",
+            "format": "uvfits",
+        }
+        reason = "the instrument source is read at setup"
+    else:
+        mapping["instrument"]["diameter_overrides"] = [
+            {"antenna": {"kind": "number", "number": 7}, "diameter_m": 10.0}
+        ]
+        reason = "instrument resolution failed"
+    config_path = write_config_yaml(tmp_path, mapping, name="limits.yaml")
+
+    result = CliRunner().invoke(cli, ["validate", str(config_path)])
+
+    assert result.exit_code == (0 if skipped else 1)
+    assert f"UVFITS antenna and telescope-name limits: {reason}" in result.output
+
+
+def test_check_result_format_decides_without_running(
+    tmp_path: Path, solver_entries: list[str]
+) -> None:
+    mapping = valid_config_mapping(tmp_path)
+    mapping["obs_frequency"]["channel_width"] = 0.5
+    simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
+
+    for accepted in (ResultFormat.HDF5, ResultFormat.SUMMARY_JSON, ResultFormat.MS):
+        simulator.check_result_format(accepted)
+    with pytest.raises(FormatRepresentationError, match="spacing must equal"):
+        simulator.check_result_format(ResultFormat.UVFITS)
+    with pytest.raises(TypeError):
+        simulator.check_result_format("uvfits")  # type: ignore[arg-type]
+
+    assert solver_entries == []
+    assert simulator.result is None

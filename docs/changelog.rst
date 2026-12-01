@@ -159,6 +159,51 @@ Changed
 Fixed
 ^^^^^
 
+- ``radiosim simulate`` settles the output path and format before the simulation.
+  ``--output`` no longer defaults to ``visibilities.h5`` for every format: without
+  it the artifact is ``visibilities`` with the extension of ``--format``, so
+  ``--format summary_json``, ``ms`` or ``uvfits`` alone no longer fails on the
+  extension. A path that does not match the format is still refused before the
+  simulation (``--format summary_json --output result.json`` needs
+  ``.summary.json``), and the message now gives a name that is accepted and, where
+  the path names another format, that format.
+
+  Refusals that came only after the simulation had run now come before it, in
+  ``simulate`` and, where marked (c), in ``radiosim --config`` too:
+
+  - a run UVFITS cannot hold (c): unevenly spaced or unequal channels, a channel
+    width that is not the spacing (the 100, 150, 200 MHz example of the CLI help
+    with ``--format uvfits``), more than 255 antennas, or an antenna number above
+    254;
+  - antenna names longer than 8 characters or not ASCII, antenna diameters that
+    are not exact in single precision (14.6 m), and a telescope name that is not
+    ASCII (c). UVFITS refused these before as well, from its read-back check
+    or inside pyuvdata, with "temporary UVFITS readback changed telescope
+    metadata", "standard input antenna identity must be unique" or "atomic UVFITS
+    transaction failed"; the message now names the rule, also from
+    ``Simulator.save``;
+  - a name with a second dot for HDF5, MS or UVFITS, such as ``run.v1.h5``: the
+    path check accepted it and the writer refused it;
+  - an output directory that is not writable (c).
+
+  ``radiosim validate`` reports the UVFITS rules for a ``workflow`` that saves
+  UVFITS, and names the antenna rules as not checked when the instrument is not
+  resolved. ``Simulator.check_result_format(format)`` makes the same check from
+  Python without running anything. The 16000-byte limit on the MS and UVFITS
+  projection history, checks on the computed visibilities and filesystem failures
+  still come after the run.
+
+  ``radiosim validate`` no longer says that a step failed when an instrument source
+  (``uvfits``, ``measurement_set``, or ``known_telescope`` with ``allow_network``)
+  was only left to setup. Those checks are listed under "Not checked because setup
+  reads the instrument source", in the new ``PreflightReport.deferred``;
+  ``withheld`` now holds only checks kept back by a failure. The report also
+  carries the resolved ``instrument``.
+
+  A ``channel_frequencies_hz`` or ``channel_widths_hz`` entry that YAML reads as
+  text (``1.0e8``, whose exponent has no sign) is rejected with its index, its text
+  and the number to write, instead of "must be one-dimensional".
+
 - ``test_sources`` with ``distribution="random"`` (``create_test_sources``)
   now places sources uniformly on the sphere inside its declination band
   ``[max(-90, dec_deg - dec_range_deg), min(90, dec_deg + dec_range_deg)]``

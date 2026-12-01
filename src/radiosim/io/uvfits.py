@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import os
 import stat
+import sys
+from collections.abc import Sequence
+from ctypes import c_float
 from importlib import import_module
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 
@@ -49,6 +52,9 @@ from radiosim.io.standard_visibility import (
     validate_standard_metadata,
 )
 
+if TYPE_CHECKING:
+    from radiosim.core.instrument import ResolvedInstrument
+
 _FITS_BLOCK_BYTES = 2880
 _FITS_CARD_BYTES = 80
 _MAX_PRIMARY_HEADER_BYTES = 262_144
@@ -75,6 +81,73 @@ def _import_pyuvdata() -> type[Any]:
     return module.UVData
 
 
+def uvfits_instrument_failures(instrument: ResolvedInstrument) -> list[str]:
+    """Return every UVFITS rule the resolved instrument alone breaks.
+
+    These are the limits of the ``AIPS AN`` table and the FITS header that a
+    written file would fail to reproduce: antenna numbers, 8-character ASCII
+    antenna names, single-precision diameters, and an ASCII telescope name.
+    """
+    failures: list[str] = []
+    antenna_numbers = [antenna.id.number for antenna in instrument.antennas]
+    if not 1 <= len(antenna_numbers) <= 255:
+        failures.append("UVFITS requires 1 through 255 antennas")
+    if any(number < 0 or number > 254 for number in antenna_numbers):
+        failures.append("UVFITS antenna numbers must be in 0..254")
+    if len(set(antenna_numbers)) != len(antenna_numbers):
+        failures.append("UVFITS antenna numbers must be unique")
+    if any(
+        len(antenna.id.name) > 8 or not antenna.id.name.isascii()
+        for antenna in instrument.antennas
+    ):
+        failures.append("UVFITS antenna names must be at most 8 ASCII characters")
+    if any(
+        c_float(antenna.diameter_m).value != antenna.diameter_m
+        for antenna in instrument.antennas
+    ):
+        failures.append(
+            "UVFITS antenna diameters must be exact single-precision values"
+        )
+    if not instrument.name.isascii():
+        failures.append("UVFITS telescope name must be ASCII")
+    return failures
+
+
+def uvfits_channel_failures(
+    frequencies_hz: object,
+    channel_widths_hz: object,
+) -> list[str]:
+    """Return every UVFITS rule the frequency axis alone breaks."""
+    failures: list[str] = []
+    frequencies = np.asarray(frequencies_hz, dtype=np.float64)
+    widths = np.asarray(channel_widths_hz, dtype=np.float64)
+    if not np.all(np.isfinite(frequencies)):
+        failures.append("UVFITS frequency centers must be finite")
+    if not np.all(np.isfinite(widths)):
+        failures.append("UVFITS channel widths must be finite")
+    if frequencies.size > 0 and widths.size > 0:
+        scale = float(np.max(np.abs(frequencies)))
+        tolerance = 32.0 * sys.float_info.epsilon * scale
+        spacings = np.diff(frequencies)
+        if not np.allclose(spacings, spacings[:1], rtol=0.0, atol=tolerance):
+            failures.append("UVFITS frequency centers must be evenly spaced")
+        if not np.allclose(widths, widths[0], rtol=0.0, atol=tolerance):
+            failures.append("UVFITS requires equal channel widths")
+        if not np.allclose(spacings, widths[0], rtol=0.0, atol=tolerance):
+            failures.append("UVFITS frequency spacing must equal channel width")
+    return failures
+
+
+def raise_uvfits_failures(failures: Sequence[str]) -> None:
+    """Raise one error naming every distinct broken UVFITS rule, if any."""
+    if failures:
+        raise FormatRepresentationError(
+            "UVFITS representability constraints failed: "
+            + "; ".join(dict.fromkeys(failures))
+            + ". Use HDF5 or Measurement Set for unsupported results."
+        )
+
+
 def _validate_uvfits_representability(result: object) -> SimulationResult:
     """Aggregate every pure UVFITS representation constraint."""
     failures: list[str] = []
@@ -86,47 +159,10 @@ def _validate_uvfits_representability(result: object) -> SimulationResult:
         typed = result
         failures.append(str(exc))
 
-    antenna_numbers = [antenna.id.number for antenna in typed.instrument.antennas]
-    if not 1 <= len(antenna_numbers) <= 255:
-        failures.append("UVFITS requires 1 through 255 antennas")
-    if any(number < 0 or number > 254 for number in antenna_numbers):
-        failures.append("UVFITS antenna numbers must be in 0..254")
-    if len(set(antenna_numbers)) != len(antenna_numbers):
-        failures.append("UVFITS antenna numbers must be unique")
-
-    frequencies = np.asarray(typed.frequencies_hz)
-    widths = np.asarray(typed.channel_widths_hz)
-    if not np.all(np.isfinite(frequencies)):
-        failures.append("UVFITS frequency centers must be finite")
-    if not np.all(np.isfinite(widths)):
-        failures.append("UVFITS channel widths must be finite")
-    if frequencies.size > 0 and widths.size > 0:
-        scale = float(np.max(np.abs(frequencies)))
-        tolerance = 32.0 * np.finfo(np.float64).eps * scale
-        if frequencies.size >= 2:
-            spacings = np.diff(frequencies)
-            if not np.allclose(
-                spacings,
-                spacings[0],
-                rtol=0.0,
-                atol=tolerance,
-            ):
-                failures.append("UVFITS frequency centers must be evenly spaced")
-        if not np.allclose(
-            widths,
-            widths[0],
-            rtol=0.0,
-            atol=tolerance,
-        ):
-            failures.append("UVFITS requires equal channel widths")
-        if frequencies.size >= 2:
-            if not np.allclose(
-                np.diff(frequencies),
-                widths[0],
-                rtol=0.0,
-                atol=tolerance,
-            ):
-                failures.append("UVFITS frequency spacing must equal channel width")
+    failures.extend(uvfits_instrument_failures(typed.instrument))
+    failures.extend(
+        uvfits_channel_failures(typed.frequencies_hz, typed.channel_widths_hz)
+    )
     try:
         _ = require_polarization_basis(typed.correlations)
     except UnsupportedPolarizationBasisError as exc:
@@ -156,13 +192,7 @@ def _validate_uvfits_representability(result: object) -> SimulationResult:
             "UVFITS data, coordinates, weights, and metadata must be finite"
         )
 
-    if failures:
-        unique = tuple(dict.fromkeys(failures))
-        raise FormatRepresentationError(
-            "UVFITS representability constraints failed: "
-            + "; ".join(unique)
-            + ". Use HDF5 or Measurement Set for unsupported results."
-        )
+    raise_uvfits_failures(failures)
     return typed
 
 

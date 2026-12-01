@@ -1454,6 +1454,22 @@ class FrequencyGridConfig(StrictFrozenModel):
         return round(self.frequency_bandwidth / self.frequency_interval) + 1
 
 
+def _text_number_message(field_name: str, index: int, item: str) -> str:
+    """Explain an entry that is text, and how to write the number it spells."""
+    message = f"{field_name}[{index}] is the text {item!r}, not a number"
+    try:
+        number = float(item)
+    except ValueError:
+        return message
+    if not math.isfinite(number):
+        return message
+    return (
+        f"{message}; write it as a YAML number, for example {number!r} (YAML "
+        "reads an unquoted number such as 1.0e8, whose exponent has no sign, "
+        "as text)"
+    )
+
+
 class ExplicitFrequencyConfig(StrictFrozenModel):
     """Immutable explicit channel frequencies, always expressed in Hz."""
 
@@ -1482,10 +1498,14 @@ class ExplicitFrequencyConfig(StrictFrozenModel):
         if not items:
             raise ValueError("channel_frequencies_hz must be nonempty")
         copied: list[float] = []
-        for item in items:
+        for index, item in enumerate(items):
             if isinstance(item, (bool, np.bool_)):
                 raise ValueError("channel frequencies cannot be boolean")
-            if isinstance(item, (str, bytes, Mapping, Sequence)):
+            if isinstance(item, str):
+                raise ValueError(
+                    _text_number_message("channel_frequencies_hz", index, item)
+                )
+            if isinstance(item, (bytes, Mapping, Sequence)):
                 raise ValueError("channel_frequencies_hz must be one-dimensional")
             try:
                 frequency = float(item)
@@ -1519,10 +1539,12 @@ class ExplicitFrequencyConfig(StrictFrozenModel):
         if not items:
             raise ValueError("channel_widths_hz must be nonempty")
         copied: list[float] = []
-        for item in items:
+        for index, item in enumerate(items):
             if isinstance(item, (bool, np.bool_)):
                 raise ValueError("channel widths cannot be boolean")
-            if isinstance(item, (str, bytes, Mapping, Sequence)):
+            if isinstance(item, str):
+                raise ValueError(_text_number_message("channel_widths_hz", index, item))
+            if isinstance(item, (bytes, Mapping, Sequence)):
                 raise ValueError("channel_widths_hz must be one-dimensional")
             try:
                 width = float(item)

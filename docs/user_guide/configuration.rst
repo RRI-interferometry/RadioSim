@@ -463,11 +463,47 @@ keys of the simulator registry — ``rime`` and ``mmode``. A document
 that still sets ``visibility.calculation_type`` is rejected with removed-field
 guidance; see :doc:`../migration_guide`.
 
+.. _output-and-result-formats:
+
 Output and result formats
 -------------------------
 
 ``result_format`` accepts exactly ``hdf5``, ``summary_json``, ``ms``, or
-``uvfits``. HDF5 is complete; summary JSON is metadata-only. The four
+``uvfits``. HDF5 is complete; summary JSON is metadata-only.
+
+``run_subdir`` names the run directory under ``output_dir``. It is one path
+component; omitted or ``null`` derives a name from the telescope, the first
+and last channel frequency, the channel count, the start time and the duration.
+``result_filename`` is the artifact's name without an extension (default
+``visibilities``).
+
+``radiosim simulate`` writes one artifact instead. Without ``--output`` it is
+``visibilities`` with the extension of ``--format``: ``.h5``, ``.summary.json``,
+``.ms`` or ``.uvfits``. A given ``--output`` must carry that extension (it is
+appended to a name that has none), and the HDF5, MS and UVFITS names may hold no
+other dot.
+
+A path or format that can be refused without the visibilities is refused before
+the simulation starts, by ``radiosim simulate`` and ``radiosim --config``, with exit
+status 1: an extension that does not match the format, an existing target, a
+directory that is not writable, a missing dependency, and a UVFITS result of a
+run that UVFITS cannot hold. ``radiosim validate`` reports the last two for the
+``workflow`` section; it does not look at the output directory. UVFITS
+needs:
+
+- channels that are evenly spaced, of equal width, with the width equal to the
+  spacing (one channel is always accepted);
+- 1 to 255 antennas, numbered 0 to 254, with names of at most 8 ASCII characters;
+- antenna diameters that are exact in single precision (14.0 and 13.5 are, 14.6
+  is not), because the antenna table stores them so;
+- an ASCII telescope name.
+
+Use HDF5 or a Measurement Set otherwise. A few refusals still come after the
+run: those that depend on the computed visibilities (a non-finite sample, an
+autocorrelation that is not real), the 16000-byte limit on the MS and UVFITS
+projection history, and failures of the filesystem itself.
+
+The four
 ``collision_policy`` values are ``error``, ``replace``, ``suffix``, and
 ``prompt``. Only ``prompt`` may ask a question, only for a valid owned run on
 an actual TTY. A manifest safely defines run-directory ownership.
@@ -478,6 +514,14 @@ The visualization controls are ``plot_results``, ``open_plots_in_browser``,
 changes only the displayed phase axis. Configured plots render into the staged
 run directory and their published paths are opened last. Removed workflow
 fields are rejected with exact migration text; see :doc:`../migration_guide`.
+
+Numbers with an exponent
+------------------------
+
+Write the exponent's sign: ``1.0e+8``, not ``1.0e8``. YAML reads an unquoted
+``1.0e8`` or ``1e8`` as text. In ``channel_frequencies_hz`` and
+``channel_widths_hz`` the rejection names the entry, its text, and the number to
+write.
 
 Loading and serialization
 -------------------------
