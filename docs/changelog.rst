@@ -184,7 +184,7 @@ Fixed
     ``max_sources=1`` (60.07 Jy left); a 100 Jy source with a patch under 8
     pixels or a failed fit (100 Jy left); one whose catalogue position was 3, 4,
     6 or 10 pixels off (41.2, 115.4, 100.06 and 100.0 Jy left, the last one
-    counted "ok=0/1"); and one of FWHM 4 pixels, wider than its patch (12.9 Jy left).
+    counted "ok=0/1"); and one of FWHM 4 pixels, too wide for its patch (12.9 Jy left).
     A position 2.5 pixels off leaves 4.93 Jy: ``INCOMPLETE`` at a 4.9 Jy limit,
     ``ABOVE_THRESHOLD`` at 5 Jy.
   - ``provenance.source_subtraction_report`` (``SourceSubtractionReport``, new)
