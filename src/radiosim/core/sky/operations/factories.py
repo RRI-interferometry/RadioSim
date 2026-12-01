@@ -107,6 +107,17 @@ def create_from_arrays(
     (``S = I + sum_k c_k (nu/nu0 - 1)**(k+1)``, WSClean/DP3
     ``LogarithmicSI=false``); unmarked rows are log10 polynomials. See
     :class:`~radiosim.core.sky.containers.PointSourceData`.
+
+    An omitted ``spectral_index`` is flat (0). Any row with a nonzero spectral
+    index, spectral coefficient or rotation measure needs a positive reference
+    frequency: ``ref_freq`` (Hz, one per source) or ``reference_frequency``
+    (Hz, for every source when ``ref_freq`` is omitted). Neither is needed for
+    a flat row, and none is filled in from the observation.
+
+    Raises
+    ------
+    ValueError
+        If such a row has no positive, finite reference frequency.
     """
     precision = _require_precision(precision)
     brightness_conversion = BrightnessConversion(brightness_conversion)
@@ -118,15 +129,13 @@ def create_from_arrays(
 
     n = len(ra_rad)
     if spectral_index is None:
-        spectral_index = np.full(n, -0.7, dtype=si_dt)
+        spectral_index = np.zeros(n, dtype=si_dt)
     if stokes_q is None:
         stokes_q = np.zeros(n, dtype=flux_dt)
     if stokes_u is None:
         stokes_u = np.zeros(n, dtype=flux_dt)
     if stokes_v is None:
         stokes_v = np.zeros(n, dtype=flux_dt)
-    if ref_freq is None and reference_frequency is not None:
-        ref_freq = np.full(n, reference_frequency, dtype=flux_dt)
     if ref_freq is None:
         ref_freq = np.full(n, reference_frequency or 0.0, dtype=flux_dt)
 
@@ -276,7 +285,7 @@ def create_test_sources(
     num_sources: int = 100,
     flux_range: tuple[float, float] = (1.0, 10.0),
     dec_deg: float = -30.0,
-    spectral_index: float = -0.7,
+    spectral_index: float = 0.0,
     distribution: str = "uniform",
     seed: int | None = None,
     dec_range_deg: float | None = None,
@@ -302,8 +311,9 @@ def create_test_sources(
         Declination of the ring (``"uniform"``, within ``[-90, 90]``) or
         centre of the band (``"random"``), in degrees. A band centre beyond a
         pole is accepted when the band reaches the sphere.
-    spectral_index : float, default -0.7
-        Spectral index shared by every source.
+    spectral_index : float, default 0.0
+        Spectral index shared by every source. A nonzero value needs
+        ``reference_frequency``.
     distribution : {"uniform", "random"}, default "uniform"
         ``"uniform"`` is deterministic: a ring at ``dec_deg`` with right
         ascensions ``360 i / n`` deg and fluxes evenly spaced over
@@ -331,7 +341,8 @@ def create_test_sources(
         Linear polarization fraction and angle, and circular fraction, shared
         by every source.
     reference_frequency : float, optional
-        Reference frequency in Hz.
+        Frequency (Hz) at which the fluxes are defined; required when
+        ``spectral_index`` is nonzero.
     provenance : SkyProvenance, optional
         Physical-correctness metadata; a synthetic default when omitted. The
         default declares full-sky coverage whatever the declination band: a
@@ -341,7 +352,9 @@ def create_test_sources(
     Raises
     ------
     ValueError
-        If ``distribution`` is unknown; if ``dec_deg`` is not finite, or lies
+        If ``distribution`` is unknown; if ``reference_frequency`` is given
+        and not positive and finite, or is missing with a nonzero
+        ``spectral_index``; if ``dec_deg`` is not finite, or lies
         outside ``[-90, 90]`` with ``"uniform"``; or, with ``"random"``, if
         ``dec_range_deg`` is negative or not finite, or the band lies entirely
         beyond a pole. Raised before anything is drawn.
@@ -356,6 +369,21 @@ def create_test_sources(
 
     if not np.isfinite(dec_deg):
         raise ValueError(f"dec_deg must be a finite declination, got {dec_deg!r}.")
+
+    if reference_frequency is not None and not (
+        np.isfinite(reference_frequency) and reference_frequency > 0.0
+    ):
+        raise ValueError(
+            "reference_frequency must be positive and finite (Hz), got "
+            f"{reference_frequency!r}."
+        )
+    if spectral_index != 0 and reference_frequency is None:
+        raise ValueError(
+            f"spectral_index={spectral_index!r} needs a reference frequency: the "
+            "frequency (Hz) at which the test-source fluxes are defined. Set "
+            "reference_frequency (reference_frequency_hz in a test_sources "
+            "config), or spectral_index=0 for a flat spectrum."
+        )
 
     n = num_sources
 

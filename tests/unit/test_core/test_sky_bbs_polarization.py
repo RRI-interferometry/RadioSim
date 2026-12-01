@@ -521,14 +521,23 @@ def test_qu_without_rotation_measure_are_stored_as_written(tmp_path):
     assert point.polarization is None
 
 
-def test_legacy_fixed_columns_keep_rotation_measure_without_reference(tmp_path):
+@pytest.mark.parametrize("terms", ["-0.7 3.0", "-0.7 0", "0 3.0"])
+def test_legacy_fixed_columns_have_no_reference_for_a_spectrum(tmp_path, terms):
+    """The 12-column form has no reference frequency, so a spectrum is refused."""
+    path = tmp_path / "fixed.skymodel"
+    path.write_text(f"10.0 20.0 5.0 0.5 -0.2 0.1 0 {terms} 0 0 0\n")
+    with pytest.raises(ValueError, match="no positive reference frequency"):
+        load_bbs(str(path), precision=PrecisionConfig.standard())
+
+
+def test_legacy_fixed_columns_load_flat_sources(tmp_path):
     """Files without a format line are outside DP3's rules and load as before."""
     path = tmp_path / "fixed.skymodel"
-    path.write_text("10.0 20.0 5.0 0.5 -0.2 0.1 0 -0.7 3.0 0 0 0\n")
+    path.write_text("10.0 20.0 5.0 0.5 -0.2 0.1 0 0 0 0 0 0\n")
     point = load_bbs(str(path), precision=PrecisionConfig.standard()).point
     np.testing.assert_array_equal(point.stokes_q, [0.5])
     np.testing.assert_array_equal(point.stokes_u, [-0.2])
-    np.testing.assert_array_equal(point.polarization.rotation_measure, [3.0])
+    np.testing.assert_array_equal(point.ref_freq, [0.0])
 
 
 # ---------------------------------------------------------------------------

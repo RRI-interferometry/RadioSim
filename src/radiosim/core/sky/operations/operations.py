@@ -44,7 +44,6 @@ def materialize_healpix_model(
     *,
     nside: int,
     frequencies: Sequence[float] | np.ndarray | None = None,
-    ref_frequency: float | None = None,
     ordering: str = "ring",
     memmap_path: str | None = None,
     clear_other: bool = True,
@@ -96,15 +95,7 @@ def materialize_healpix_model(
     effective_ref_freq = per_source_reference_frequencies(
         sky.point,
         model_reference_frequency=sky.reference_frequency,
-        fallback=ref_frequency,
     )
-    if not np.any(effective_ref_freq > 0):
-        raise ValueError(
-            "ref_frequency must be provided when this SkyModel has no "
-            "per-source ref_freq values and no reference_frequency. "
-            "Set it via with_reference_frequency() or pass ref_frequency "
-            "explicitly."
-        )
 
     spectrum = sky.point.spectrum
     if sky.coherent_brightness_conversion:

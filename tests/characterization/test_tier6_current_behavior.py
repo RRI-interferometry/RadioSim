@@ -1167,7 +1167,6 @@ def test_hybrid_model_under_point_representation_is_now_rejected(
             resolved,
             nside=8,
             frequencies=frequencies,
-            ref_frequency=float(frequencies[0]),
             clear_other=False,
         )
         inflated = np.full_like(hybrid_sky.healpix.maps, 1.0e6)

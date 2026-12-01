@@ -171,6 +171,7 @@ class TestBasicBehavior:
             flux_range=(1.0, 5.0),
             dec_deg=-30.0,
             spectral_index=-0.8,
+            reference_frequency=150e6,
             precision=precision,
         )
         assert SkyFormat.POINT_SOURCES in sky.formats
@@ -188,10 +189,11 @@ class TestBasicBehavior:
     def test_typed_loader_replaces_from_catalog(self, precision):
         sky = load_test_sources(
             num_sources=4,
-            reference_frequency=100e6,
+            reference_frequency_hz=100e6,
             precision=precision,
         )
         assert sky.n_point_sources == 4
+        assert np.array_equal(sky.point.ref_freq, np.full(4, 100e6))
 
     def test_typed_loader_requires_precision_keyword(self):
         with pytest.raises(TypeError, match="precision"):
@@ -241,10 +243,14 @@ class TestMaterialization:
         assert sky.formats == {SkyFormat.POINT_SOURCES, SkyFormat.HEALPIX}
         assert sky.n_healpix_pixels == hp.nside2npix(16)
 
-    def test_materialize_healpix_requires_reference_frequency(self, precision):
-        sky = make_point_model(n=5, precision=precision, reference_frequency=None)
-        with pytest.raises(ValueError, match="ref_frequency must be provided"):
-            materialize_healpix_model(sky, nside=16, frequencies=np.array([100e6]))
+    def test_materialize_healpix_needs_a_reference_only_for_a_spectrum(self, precision):
+        with pytest.raises(ValueError, match="no positive reference frequency"):
+            make_point_model(n=5, precision=precision, reference_frequency=None)
+        flat = create_test_sources(num_sources=5, precision=precision)
+        maps = materialize_healpix_model(
+            flat, nside=16, frequencies=np.array([100e6])
+        ).healpix.maps
+        assert int(np.sum(maps > 0)) == 5
 
     def test_materialize_healpix_uses_per_source_reference_frequencies(self, precision):
         sky = create_from_arrays(

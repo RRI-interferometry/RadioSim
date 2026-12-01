@@ -97,6 +97,22 @@ def test_simulate_resolves_registered_sky_alias_to_typed_inputs(
     assert simulator.config.visibility["sky_representation"] == representation
 
 
+def test_simulate_default_sky_is_flat(tmp_path, recording_simulator):
+    from radiosim.core.precision import PrecisionConfig
+    from radiosim.core.sky import load_test_sources
+
+    antenna_path = write_minimal_antenna_file(tmp_path)
+    result = CliRunner().invoke(cli, _simulate_args(antenna_path))
+
+    assert result.exit_code == 0, result.output
+    (request,) = recording_simulator.instances[0].config.sky_model.sources
+    assert request.kind == "test_sources"
+    options = {k: v for k, v in request.options.items() if v is not None}
+    assert "reference_frequency_hz" not in options
+    sky = load_test_sources(**options, precision=PrecisionConfig.standard())
+    assert (sky.point.spectral_index == 0.0).all()
+
+
 @pytest.mark.parametrize(
     "frequencies",
     ["100,100", "101,100", "0,100", "-1,100", "nan,100", "100,inf"],

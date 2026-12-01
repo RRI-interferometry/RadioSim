@@ -127,13 +127,13 @@ class TestConcatPointSources:
     def test_concat_healpix_requires_explicit_lossy_opt_in(self, precision):
         sky = make_healpix_model(precision=precision)
         with pytest.raises(ValueError, match="allow_lossy_point_materialization=True"):
-            concat_point_sources([sky], reference_frequency=100e6)
+            concat_point_sources([sky], conversion_frequency=100e6)
 
     def test_concat_healpix_rejection_names_the_hybrid_alternative(self, precision):
         """The lossless mode is now offered before the lossy opt-in."""
         sky = make_healpix_model(precision=precision)
         with pytest.raises(ValueError) as excinfo:
-            concat_point_sources([sky], reference_frequency=100e6)
+            concat_point_sources([sky], conversion_frequency=100e6)
         assert str(excinfo.value) == (
             "Point-source combination requires converting a HEALPix-only model "
             "to point sources, which is lossy. Request "
@@ -146,7 +146,7 @@ class TestConcatPointSources:
         sky = make_healpix_model(precision=precision)
         data = concat_point_sources(
             [sky],
-            reference_frequency=100e6,
+            conversion_frequency=100e6,
             allow_lossy_point_materialization=True,
         )
         assert len(data["ra_rad"]) > 0

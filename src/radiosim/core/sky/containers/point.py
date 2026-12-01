@@ -558,6 +558,15 @@ class PointSourceData:
     either evaluates the mask or refuses the payload. A row with zero reference
     flux cannot carry Q/U/V (its fractional shape is undefined). An all-false
     mask is normalized to ``None``.
+
+    Reference frequency
+    -------------------
+    ``ref_freq`` is the frequency (Hz) at which ``flux`` and the Stokes
+    columns are defined. It must be positive and finite on every row whose
+    spectrum depends on it: a nonzero ``spectral_index``, any nonzero
+    ``spectral_coeffs`` term, or a nonzero rotation measure, also when a
+    sampled ``spectrum`` is attached. A row with none of these is flat and
+    may carry ``0.0`` for "no reference frequency".
     """
 
     ra_rad: np.ndarray
@@ -677,6 +686,8 @@ class PointSourceData:
                     "when I == 0."
                 )
 
+        self._require_reference_frequencies()
+
         for name in (
             *self._CORE_FIELDS,
             "spectral_coeffs",
@@ -684,6 +695,44 @@ class PointSourceData:
         ):
             _freeze(getattr(self, name))
         return self
+
+    def _require_reference_frequencies(self) -> None:
+        """Refuse a frequency-dependent row without a reference frequency.
+
+        Raises
+        ------
+        ValueError
+            If any row has a nonzero spectral index, spectral coefficient or
+            rotation measure and a ``ref_freq`` that is not positive and
+            finite.
+        """
+        without_reference = ~(np.isfinite(self.ref_freq) & (self.ref_freq > 0))
+        if not np.any(without_reference):
+            return
+        # NaN compares unequal to zero, so a NaN term counts as a spectrum.
+        terms: dict[str, np.ndarray] = {
+            "spectral_index": self.spectral_index != 0,
+        }
+        if self.spectral_coeffs is not None:
+            terms["spectral_coeffs"] = np.any(self.spectral_coeffs != 0, axis=1)
+        if self.polarization is not None:
+            terms["rotation_measure"] = self.polarization.rotation_measure != 0
+        undefined = {
+            name: without_reference & nonzero
+            for name, nonzero in terms.items()
+            if np.any(without_reference & nonzero)
+        }
+        if not undefined:
+            return
+        rows = np.flatnonzero(np.any(list(undefined.values()), axis=0))
+        shown = ", ".join(str(int(row)) for row in rows[:5])
+        raise ValueError(
+            f"PointSourceData: {rows.size} of {self.n_sources} source(s) (row "
+            f"{shown}{', ...' if rows.size > 5 else ''}) have a nonzero "
+            f"{' / '.join(undefined)} and no positive reference frequency. Their "
+            "flux is defined at no frequency; set ref_freq (Hz) on these rows, "
+            "or pass reference_frequency for the whole model."
+        )
 
     @property
     def n_sources(self) -> int:
@@ -875,33 +924,23 @@ class PointSourceData:
             ),
         )
 
-    def as_source_arrays(
-        self, flux_limit: float = 0.0, reference_frequency: float = 0.0
-    ) -> SourceArrays:
+    def as_source_arrays(self, flux_limit: float = 0.0) -> SourceArrays:
         """Convert to SourceArrays dict for visibility calculation.
 
         Parameters
         ----------
         flux_limit : float, default 0.0
             Minimum flux in Jy.
-        reference_frequency : float, default 0.0
-            Fallback reference frequency (used only if ref_freq is all-zero).
         """
         if self.is_empty:
             return empty_source_arrays()
 
         if flux_limit > 0:
             mask = self.flux >= flux_limit
-            n = int(mask.sum())
-            if n == 0:
+            if not np.any(mask):
                 return empty_source_arrays()
         else:
             mask = np.ones(self.n_sources, dtype=bool)
-            n = self.n_sources
-
-        ref_freq = self.ref_freq[mask]
-        if reference_frequency and np.all(ref_freq == 0):
-            ref_freq = np.full(n, reference_frequency, dtype=ref_freq.dtype)
 
         rotation_measure = (
             self.polarization.rotation_measure
@@ -924,7 +963,7 @@ class PointSourceData:
             "stokes_q": self.stokes_q[mask],
             "stokes_u": self.stokes_u[mask],
             "stokes_v": self.stokes_v[mask],
-            "ref_freq": ref_freq,
+            "ref_freq": self.ref_freq[mask],
             "rotation_measure": (
                 rotation_measure[mask] if rotation_measure is not None else None
             ),

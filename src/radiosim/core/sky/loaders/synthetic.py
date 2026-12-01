@@ -50,6 +50,7 @@ logger = logging.getLogger(__name__)
         "dec_deg",
         "dec_range_deg",
         "spectral_index",
+        "reference_frequency_hz",
         "representation",
         "nside",
         "polarization_fraction",
@@ -62,14 +63,14 @@ def load_test_sources(
     flux_min: float | None = None,
     flux_max: float | None = None,
     dec_deg: float = -30.0,
-    spectral_index: float = -0.7,
+    spectral_index: float = 0.0,
     distribution: str = "uniform",
     seed: int | None = None,
     dec_range_deg: float | None = None,
     representation: str = "point_sources",
     nside: int = 64,
     frequencies: Sequence[float] | np.ndarray | None = None,
-    reference_frequency: float | None = None,
+    reference_frequency_hz: float | None = None,
     brightness_conversion: str = "rayleigh-jeans",
     *,
     precision: PrecisionConfig,
@@ -88,8 +89,11 @@ def load_test_sources(
     ``[max(-90, dec_deg - w), min(90, dec_deg + w)]``, ``w = dec_range_deg``
     (default 10 deg), with flux uniform on ``[flux_min, flux_max]`` (1 to 10 Jy
     when neither bound is given; giving only one is an error).
-    ``representation="healpix_map"`` then rasterizes the catalog at ``nside``
-    over ``frequencies``.
+    Every source has the spectrum
+    ``S(nu) = S (nu / reference_frequency_hz) ** spectral_index``; a nonzero
+    ``spectral_index`` needs ``reference_frequency_hz``, and the default is
+    flat. ``representation="healpix_map"`` then rasterizes the catalog at
+    ``nside`` over ``frequencies``, with the same spectrum.
 
     Raises
     ------
@@ -128,7 +132,7 @@ def load_test_sources(
         polarization_fraction=polarization_fraction,
         polarization_angle_deg=polarization_angle_deg,
         stokes_v_fraction=stokes_v_fraction,
-        reference_frequency=reference_frequency,
+        reference_frequency=reference_frequency_hz,
     )
 
     if region is not None:
@@ -148,16 +152,10 @@ def load_test_sources(
             frequencies,
             label="load_test_sources frequencies",
         )
-        ref_frequency = reference_frequency or float(frequencies[0])
-        if ref_frequency is not None:
-            # Record the reference frequency as metadata (the synthesized
-            # fluxes are already defined at it) — not a flux re-anchor.
-            sky = sky.replace(reference_frequency=ref_frequency)
         sky = materialize_healpix_model(
             sky,
             nside=nside,
             frequencies=frequencies,
-            ref_frequency=ref_frequency,
             memmap_path=memmap_path,
             clear_other=True,
         )
@@ -443,7 +441,6 @@ def load_poisson_confusion(
             sky,
             nside=nside,
             frequencies=np.asarray(frequencies, dtype=np.float64),
-            ref_frequency=float(reference_frequency),
             memmap_path=memmap_path,
             clear_other=True,
         )

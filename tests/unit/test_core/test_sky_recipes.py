@@ -86,7 +86,7 @@ def _catalog_kwargs(**overrides):
         "flux_max": 20.0,
         "dec_deg": -30.0,
         "dec_range_deg": 30.0,
-        "reference_frequency": 200e6,
+        "reference_frequency_hz": 200e6,
         "seed": 11,
         "distribution": "random",
     }
@@ -377,7 +377,7 @@ class TestRecipeDefaultsAndOptions:
     ):
         sky = realistic_foreground_sky(
             bright_catalogs="test_sources",
-            bright_catalog_kwargs=_catalog_kwargs(reference_frequency=200e6),
+            bright_catalog_kwargs=_catalog_kwargs(reference_frequency_hz=200e6),
             frequencies=np.array([150e6]),
             nside=16,
             precision=precision,
@@ -450,7 +450,7 @@ class TestRecipeDefaultsAndOptions:
                 diffuse="haslam",
                 diffuse_kwargs={"provenance": _smooth_template_provenance()},
                 bright_catalogs="test_sources",
-                bright_catalog_kwargs=_catalog_kwargs(reference_frequency=200e6),
+                bright_catalog_kwargs=_catalog_kwargs(reference_frequency_hz=200e6),
                 confusion_flux_range_jy=(1.0, 3.3),
                 frequencies=np.array([150e6]),
                 nside=16,
@@ -464,7 +464,7 @@ class TestRecipeDefaultsAndOptions:
             diffuse="haslam",
             diffuse_kwargs={"provenance": _smooth_template_provenance()},
             bright_catalogs="test_sources",
-            bright_catalog_kwargs=_catalog_kwargs(reference_frequency=154e6),
+            bright_catalog_kwargs=_catalog_kwargs(reference_frequency_hz=154e6),
             confusion_flux_range_jy=(1.0, 3.3),
             frequencies=np.array([150e6]),
             nside=16,

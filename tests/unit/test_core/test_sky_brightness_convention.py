@@ -355,7 +355,6 @@ def test_explicit_planck_rejects_non_positive_and_matches_planck_law(
             [negative_sky, negative_sky.replace(model_name="copy")],
             ref_nside=NSIDE,
             ref_freqs=negative_sky.healpix.frequencies,
-            ref_frequency=None,
             brightness_conversion="planck",
             precision=PrecisionConfig.standard(),
         )

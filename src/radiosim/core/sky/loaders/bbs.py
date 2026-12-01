@@ -680,8 +680,9 @@ def _parse_bbs_row(
 
     if not si_coeffs:
         # An empty list is a flat ordinary polynomial (no spectral terms, as in
-        # DP3). A logarithmic row keeps RadioSim's historical -0.7 default.
-        si_coeffs = [-0.7] if logarithmic_si else [0.0]
+        # DP3). A logarithmic row keeps RadioSim's historical -0.7 default, which
+        # needs a reference frequency; without one the row is flat.
+        si_coeffs = [-0.7] if logarithmic_si and src_ref_freq > 0 else [0.0]
 
     # Gaussian morphology (with OSKAR-style aliases).
     major = float(get("majoraxis", "0"))

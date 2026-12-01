@@ -122,7 +122,6 @@ def test_mixed_labels_sum_intensities_then_invert_into_target(
             models,
             ref_nside=2,
             ref_freqs=np.array([freq_hz]),
-            ref_frequency=None,
             brightness_conversion=target,
             precision=FLOAT64,
         )
@@ -164,7 +163,6 @@ def test_same_label_inputs_are_converted_into_a_different_target(
         models,
         ref_nside=2,
         ref_freqs=np.array([freq_hz]),
-        ref_frequency=None,
         brightness_conversion=RJ,
         precision=FLOAT64,
     )
@@ -180,7 +178,6 @@ def test_same_label_inputs_are_converted_into_a_different_target(
         models,
         ref_nside=2,
         ref_freqs=np.array([freq_hz]),
-        ref_frequency=None,
         brightness_conversion=PLANCK,
         precision=FLOAT64,
     )
@@ -218,7 +215,6 @@ def test_mixed_labels_with_point_sources_and_polarization() -> None:
         [rj_map, planck_map, point],
         ref_nside=nside,
         ref_freqs=np.array([freq_hz]),
-        ref_frequency=None,
         brightness_conversion=PLANCK,
         precision=FLOAT64,
     )
@@ -265,7 +261,6 @@ def test_all_rayleigh_jeans_fast_path_is_bit_exact() -> None:
         models,
         ref_nside=2,
         ref_freqs=np.array([100e6, 150e6]),
-        ref_frequency=None,
         brightness_conversion=RJ,
         precision=FLOAT64,
     )
@@ -279,7 +274,6 @@ def test_unknown_target_label_raises() -> None:
             [model, model],
             ref_nside=2,
             ref_freqs=np.array([150e6]),
-            ref_frequency=None,
             brightness_conversion="thermodynamic",
             precision=FLOAT64,
         )

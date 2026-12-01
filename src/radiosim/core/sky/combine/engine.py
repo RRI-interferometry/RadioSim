@@ -109,7 +109,6 @@ def resolve_target_representation(
 
 def _combine_as_healpix_merge(
     models: list[SkyModel],
-    ref_frequency: float | None,
     brightness_conversion: BrightnessConversion,
     precision: PrecisionConfig,
     *,
@@ -148,7 +147,6 @@ def _combine_as_healpix_merge(
         models,
         ref_nside=ref_nside,
         ref_freqs=ref_freqs,
-        ref_frequency=ref_frequency,
         brightness_conversion=brightness_conversion,
         precision=precision,
         memmap_path=memmap_path,
@@ -185,7 +183,6 @@ def _combine_as_healpix_merge(
             v_maps=data["healpix_v_maps"],
             i_brightness_conversion=brightness_conversion.value,
         ),
-        reference_frequency=data["reference_frequency"],
         model_name="combined",
         brightness_conversion=brightness_conversion,
         provenance=provenance,
@@ -203,7 +200,7 @@ def _combine_as_point_sources(
     """Combine models by concatenating point-source arrays."""
     data = concat_point_sources(
         models,
-        reference_frequency=frequency,
+        conversion_frequency=frequency,
         brightness_conversion=brightness_conversion,
         precision=precision,
         allow_lossy_point_materialization=allow_lossy_point_materialization,
@@ -224,7 +221,6 @@ def _combine_as_hybrid(
     models: list[SkyModel],
     *,
     freq: float | None,
-    ref_freq: float | None,
     brightness_conversion: BrightnessConversion,
     precision: PrecisionConfig,
     memmap_path: str | None,
@@ -243,7 +239,7 @@ def _combine_as_hybrid(
     if point_models:
         data = concat_point_sources(
             point_models,
-            reference_frequency=freq,
+            conversion_frequency=freq,
             brightness_conversion=brightness_conversion,
             precision=precision,
             allow_lossy_point_materialization=False,
@@ -268,7 +264,6 @@ def _combine_as_hybrid(
         ]
         merged = _combine_as_healpix_merge(
             map_models,
-            ref_freq,
             brightness_conversion,
             precision,
             memmap_path=memmap_path,
@@ -294,7 +289,7 @@ def _combine_as_hybrid(
         point=point_payload,
         healpix=healpix_payload,
         model_name="combined",
-        reference_frequency=point_ref_freq if point_ref_freq is not None else ref_freq,
+        reference_frequency=point_ref_freq,
         brightness_conversion=brightness_conversion,
         provenance=provenance,
         precision=precision,
@@ -317,7 +312,6 @@ def _combine_models(
     nside: int | None = None,
     frequency: float | None = None,
     frequencies: Sequence[float] | np.ndarray | None = None,
-    ref_frequency: float | None = None,
     brightness_conversion: BrightnessConversion | str | None = None,
     allow_lossy_point_materialization: bool = False,
     mixed_model_policy: MixedModelPolicy = "error",
@@ -351,8 +345,6 @@ def _combine_models(
     frequencies : np.ndarray, optional
         Frequency array for point-to-HEALPix conversion when no input
         model already carries HEALPix maps.
-    ref_frequency : float, optional
-        Reference frequency for spectral extrapolation (Hz).
     brightness_conversion : str or BrightnessConversion, optional
         Output brightness conversion method. When omitted, all inputs must
         already agree; otherwise an explicit target is required.
@@ -414,16 +406,13 @@ def _combine_models(
         return _combine_as_hybrid(
             models,
             freq=frequency,
-            ref_freq=ref_frequency,
             brightness_conversion=brightness_conversion,
             precision=precision,
             memmap_path=memmap_path,
             backend=backend,
         )
 
-    representation, freq, ref_freq = resolve_combination_params(
-        models, target, frequency, ref_frequency
-    )
+    representation = resolve_combination_params(models, target)
 
     has_healpix_map = any(m.healpix is not None for m in models)
 
@@ -437,7 +426,6 @@ def _combine_models(
     if representation == SkyFormat.HEALPIX:
         return _combine_as_healpix_merge(
             models,
-            ref_freq,
             brightness_conversion,
             precision,
             nside=nside,
@@ -449,7 +437,7 @@ def _combine_models(
     # Point-source output: concatenate as point sources.
     return _combine_as_point_sources(
         models,
-        freq,
+        frequency,
         brightness_conversion,
         precision,
         allow_lossy_point_materialization,

@@ -1090,6 +1090,50 @@ Two things changed for documents that ran before:
   resolved. `radiosim.core.beam.runtime.check_beam_plans` runs the beam rules
   `load_beam_system` applies before its first handler.
 
+## Reference frequency of synthetic sources (2026-12-01)
+
+A spectrum needs the frequency at which its flux is defined. What changes:
+
+- **`PointSourceData` (and `create_from_arrays`, `create_test_sources` and
+  every loader that builds one) refuses a source** with a nonzero spectral
+  index, spectral coefficient or rotation measure and no positive, finite
+  `ref_freq`. It kept such a source and gave it a flat, unrotated spectrum, or
+  one anchored at the first observing channel: in a sky of several entries, in
+  HEALPix form, or under `mmode`. Pass `ref_freq` or `reference_frequency`.
+  BBS rows with a `SpectralIndex` and no `ReferenceFrequency` are refused too.
+- **`test_sources` takes `reference_frequency_hz`** in a configuration and in
+  `load_test_sources` (it was a Python-only `reference_frequency`). Config
+  validation requires it with a nonzero `spectral_index`.
+- **The default spectral index is 0** in `test_sources`,
+  `create_test_sources` and `create_from_arrays` (it was -0.7). To keep a
+  slope write, for example, `spectral_index: -0.7` and
+  `reference_frequency_hz: 150.0e6`. The default sky of `radiosim simulate`
+  and of the `radiosim init` template is flat.
+- **`flux_min` and `flux_max` are given together or not at all.** One without
+  the other was ignored in favour of 1 to 10 Jy. `realistic_foreground` passes
+  its flux floor as `flux_min`, so `bright_catalogs: test_sources` needs
+  `bright_catalog_kwargs: {flux_max: ...}`, and `reference_frequency_hz` for
+  the frequency of that floor.
+- **Declination arguments through Python.** `create_test_sources` refuses a
+  non-finite `dec_deg`, a `dec_deg` outside [-90, 90] with
+  `distribution="uniform"`, and a negative or non-finite `dec_range_deg` with
+  `distribution="random"`.
+- **Random declinations move by rounding**, and in a narrow band at a pole by
+  much more; right ascensions and fluxes for a seed do not change.
+- Removed parameters: `ref_frequency` of `materialize_healpix_model`,
+  `combine_healpix` and the internal combine functions,
+  `reference_frequency` of `PointSourceData.as_source_arrays`, and `fallback`
+  of `per_source_reference_frequencies`. `concat_point_sources` renames
+  `reference_frequency` to `conversion_frequency`. A combined model's
+  `reference_frequency` is the one its point sources with a reference share, or
+  `None`;
+  it was the `frequency` given to `prepare_sky_model`.
+
+Characterization: the eight `osx-arm64-py311` and `osx-arm64-py312` cells of
+`configs/config.yaml` in `tests/characterization/test_tier6_current_behavior.py`
+are re-measured, each in two fresh processes. The tables hold no cell of
+another platform, and none could be measured.
+
 ## Random test sources are uniform on the sphere (2026-11-26)
 
 `test_sources` with `distribution: random` (`create_test_sources(...,

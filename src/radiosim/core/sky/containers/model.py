@@ -824,10 +824,7 @@ class SkyModel:
             )
             raise ValueError(f"No point-source payload available.{hint}")
 
-        return self.point.as_source_arrays(
-            flux_limit=flux_limit,
-            reference_frequency=float(self.reference_frequency or 0.0),
-        )
+        return self.point.as_source_arrays(flux_limit=flux_limit)
 
     # =========================================================================
     # String Representation

@@ -146,7 +146,6 @@ def test_pixel_solid_angle_is_used_by_combine_and_diagnostics(monkeypatch):
         [],
         ref_nside=8,
         ref_freqs=freqs,
-        ref_frequency=100e6,
         brightness_conversion="rayleigh-jeans",
         precision=PrecisionConfig.standard(),
     )

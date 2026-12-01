@@ -137,7 +137,6 @@ class CombineHealpixData(TypedDict):
     observation_frequencies: np.ndarray
     coordinate_frame: str
     ordering: str
-    reference_frequency: float | None
 
 
 @dataclass(frozen=True)
@@ -261,7 +260,6 @@ def combine_healpix(
     models: list[SkyModel],
     ref_nside: int,
     ref_freqs: np.ndarray,
-    ref_frequency: float | None,
     brightness_conversion: str = "rayleigh-jeans",
     precision: PrecisionConfig | None = None,
     memmap_path: str | None = None,
@@ -300,9 +298,6 @@ def combine_healpix(
         Common HEALPix nside (from first ``healpix_map`` model).
     ref_freqs : np.ndarray
         Common frequency grid in Hz, shape ``(n_freq,)``.
-    ref_frequency : float or None
-        Reference frequency for spectral extrapolation of point sources; also
-        surfaced in the returned ``reference_frequency``.
     brightness_conversion : str, default ``"rayleigh-jeans"``
         Stokes-I brightness convention of the **output** maps. It does not
         relabel the inputs: each input map is interpreted in its own label.
@@ -322,7 +317,7 @@ def combine_healpix(
         ``(n_freq, npix)``), ``healpix_q_maps``, ``healpix_u_maps``,
         ``healpix_v_maps`` (same shape or ``None``), ``healpix_nside`` (int),
         ``observation_frequencies`` (``np.ndarray``), ``coordinate_frame``
-        (str), and ``reference_frequency`` (``float | None``).
+        (str), and ``ordering`` (str).
 
     Raises
     ------
@@ -378,7 +373,7 @@ def combine_healpix(
     # Collect point-source data for pixel-binning. Each entry carries the
     # pre-computed pixel indices, a stable handle to the PointSourceData, the
     # optional PointSpectrum table, and the per-source reference frequency
-    # (with fallback to the model-level / call-level frequency).
+    # (with fallback to the model-level frequency).
     ps_models_data: list[
         tuple[
             np.ndarray,
@@ -400,7 +395,6 @@ def combine_healpix(
             ps_ref_freq = per_source_reference_frequencies(
                 m.point,
                 model_reference_frequency=m.reference_frequency,
-                fallback=ref_frequency,
             )
             polarization_angle = None
             linear_columns: list[np.ndarray | None] = [
@@ -596,5 +590,4 @@ def combine_healpix(
         "observation_frequencies": ref_freqs,
         "coordinate_frame": coordinate_frame,
         "ordering": ordering,
-        "reference_frequency": ref_frequency,
     }

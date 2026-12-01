@@ -830,7 +830,11 @@ class TestSourcesConfig(SkySourceConfig):
     dec_range_deg: (
         Annotated[float, Field(ge=0.0, le=90.0, allow_inf_nan=False)] | None
     ) = None
+    #: Spectral index of every source; omitted is flat (0).
     spectral_index: FiniteFloat | None = None
+    #: Frequency (Hz) at which the fluxes are defined; required with a nonzero
+    #: ``spectral_index``.
+    reference_frequency_hz: PositiveFiniteFloat | None = None
     polarization_fraction: Annotated[
         float, Field(ge=0.0, le=1.0, allow_inf_nan=False)
     ] = 0.0
@@ -869,6 +873,7 @@ class TestSourcesConfig(SkySourceConfig):
             "dec_deg",
             "dec_range_deg",
             "spectral_index",
+            "reference_frequency_hz",
             "nside",
         ):
             value = getattr(self, name)
@@ -3029,6 +3034,17 @@ def collect_semantic_issues(config: RadioSimConfig) -> tuple[ConfigIssue, ...]:
                     )
                 )
         if isinstance(source, TestSourcesConfig):
+            if source.spectral_index and source.reference_frequency_hz is None:
+                issues.append(
+                    ConfigIssue(
+                        f"{base}.reference_frequency_hz",
+                        "missing_test_source_reference_frequency",
+                        "is required with a nonzero spectral_index: the frequency "
+                        "in Hz at which the source fluxes are defined",
+                        "Set reference_frequency_hz, or spectral_index: 0 for a "
+                        "flat spectrum.",
+                    )
+                )
             if (source.flux_min is None) != (source.flux_max is None):
                 missing = "flux_max" if source.flux_max is None else "flux_min"
                 given = "flux_min" if source.flux_max is None else "flux_max"

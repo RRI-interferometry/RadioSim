@@ -378,15 +378,20 @@ class TestReferenceFrequencyReanchor:
     ):
         from dataclasses import replace
 
-        original = self._polarized_power_law(precision, np.array([1.0, -0.35, 0.0]))
-        sky = original.replace(point=replace(original.point, ref_freq=np.zeros(3)))
+        # Only a flat, unrotated source may leave ref_freq at zero.
+        original = self._polarized_power_law(precision, np.zeros(3))
+        sky = original.replace(
+            point=replace(
+                original.point, ref_freq=np.zeros(3), spectral_index=np.zeros(3)
+            )
+        )
         out = sky.with_reference_frequency(200e6)
 
-        for frequency in (70e6, 150e6, 240e6):
-            expected = self._analytic_stokes(sky, frequency)
-            np.testing.assert_allclose(
-                self._evaluate(out, frequency), expected, rtol=2e-13, atol=2e-13
+        for name in ("flux", "stokes_q", "stokes_u", "stokes_v"):
+            np.testing.assert_array_equal(
+                getattr(out.point, name), getattr(original.point, name)
             )
+        np.testing.assert_array_equal(out.point.ref_freq, np.full(3, 200e6))
         np.testing.assert_array_equal(sky.point.ref_freq, np.zeros(3))
 
     @pytest.mark.parametrize("sampled_polarization", [False, True])
