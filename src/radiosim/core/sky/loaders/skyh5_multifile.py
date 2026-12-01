@@ -140,9 +140,25 @@ def _read_header(filename: str) -> dict[str, Any]:
     with _h5py().File(filename, "r") as f:
         header = f["Header"]
         info["component_type"] = _decode_bytes(header["component_type"][()])
-        info["spectral_type"] = _decode_bytes(header["spectral_type"][()])
+        spectral_type = _decode_bytes(header["spectral_type"][()])
+        info["spectral_type"] = spectral_type
+        # Before any frequency is read: pyradiosky writes no ``freq_array`` for
+        # a 'flat' or 'spectral_index' sky, which has no sampled channel.
+        if spectral_type not in ("full", "subband"):
+            raise ValueError(
+                f"load_skyh5_multifile: {filename!r} has spectral_type "
+                f"{spectral_type!r}; spectral_type must be 'full' or 'subband'. "
+                "'flat'/'spectral_index' files describe a model not a sampled "
+                "channel."
+            )
         info["Nfreqs"] = int(header["Nfreqs"][()])
         info["Ncomponents"] = int(header["Ncomponents"][()])
+        if "freq_array" not in header:
+            raise ValueError(
+                f"load_skyh5_multifile: {filename!r} has no Header/freq_array, "
+                f"which a spectral_type {spectral_type!r} file must store. The "
+                "file is incomplete; rewrite it with its channel frequency."
+            )
         info["freq_array"] = _read_header_frequency_hz(
             header["freq_array"], filename=filename
         )
@@ -226,12 +242,6 @@ def _validate_shared_metadata(headers: list[dict[str, Any]]) -> dict[str, Any]:
         raise ValueError(
             "load_skyh5_multifile: each file must hold exactly one "
             f"frequency; {ref['filename']} has Nfreqs={ref['Nfreqs']}."
-        )
-    if ref["spectral_type"] not in ("full", "subband"):
-        raise ValueError(
-            "load_skyh5_multifile: spectral_type must be 'full' or 'subband'; "
-            f"got {ref['spectral_type']!r}. 'flat'/'spectral_index' files "
-            "describe a model not a sampled channel."
         )
     return ref
 
@@ -362,9 +372,11 @@ def load_skyh5_multifile(
     ValueError
         If the cross-file invariants are violated (mixed component_type,
         mixed nside/frame/hpx_order/hpx_inds, mismatched source list,
-        duplicate frequencies, etc.), or if a file's ``Header/freq_array``
-        has no ``unit`` attribute or a unit not convertible to Hz. The
-        channel frequency is read in its stored unit and converted to Hz.
+        duplicate frequencies, etc.), if a file's ``spectral_type`` is not
+        ``'full'`` or ``'subband'``, or if its ``Header/freq_array`` is
+        missing, has no ``unit`` attribute or has a unit not convertible to
+        Hz. The channel frequency is read in its stored unit and converted
+        to Hz.
         Also raised when a HEALPix file's ``Header/hpx_inds`` is not a 1-D,
         non-empty integer array of distinct pixels in ``[0, npix)`` (so a
         full-length array must be a permutation), or when its length differs

@@ -919,15 +919,28 @@ Fixed
   be converted to hertz now raises ``ValueError``. The loader no longer
   assumes hertz.
 
+- ``skyh5_multifile`` now refuses a ``spectral_type`` ``'flat'`` or
+  ``'spectral_index'`` file with a ``ValueError`` that names the file and its
+  spectral type, wherever it stands in the set. pyradiosky writes no
+  ``Header/freq_array`` for a ``'spectral_index'`` sky, nor for a ``'flat'``
+  sky that was given none, so the loader raised a bare ``KeyError`` on such a
+  file before it reached its own message. A ``'full'`` or ``'subband'`` file
+  whose ``Header/freq_array`` is missing also raises a ``ValueError`` that
+  names the file and the missing entry instead of a ``KeyError``.
+
 - ``skyh5_multifile`` now places every stored HEALPix row at the pixel its
   ``Header/hpx_inds`` entry names. Before, a full-sky file loaded without a
   ``region`` ignored ``hpx_inds`` and assumed the rows were in
   ``arange(npix)`` order (a NESTED file was then reordered to RING on that
   same assumption), so a file whose ``hpx_inds`` is a permutation of all
-  pixels loaded with every pixel in the wrong place and no warning. Sparse
-  files and loads with a ``region`` were already correct. Such a file now
-  loads as an ordered dense RING map identical to ``pyradiosky_file`` on the
-  same file; files already in ``arange`` order load bit-identically to
+  pixels loaded with no warning and with every row whose ``hpx_inds`` entry
+  differs from its row number at the wrong pixel. Sparse files and loads with
+  a ``region`` already placed the rows of a valid ``hpx_inds`` correctly. Such
+  a full-sky file now loads as an ordered dense RING map with the same value
+  in every sky pixel as ``pyradiosky_file`` gives for the same file
+  (bit-identical for a file stored in K; the two loaders round the Jy/sr
+  conversion differently, and ``pyradiosky_file`` keeps a NESTED file's
+  ordering); files already in ``arange`` order load bit-identically to
   before. Reload any full-sky ``skyh5_multifile`` set whose ``hpx_inds`` is
   not in ascending order and rerun its simulations.
 
@@ -936,7 +949,13 @@ Fixed
   ``[0, 12 * nside**2)``, or a repeated entry raises ``ValueError``; a
   full-length array must therefore be a permutation of the pixel grid. A
   ``Data/stokes`` component count that differs from the ``hpx_inds`` length
-  also raises. Before, a full-sky load accepted all of these silently.
+  also raises. Before, a full-sky load without a ``region`` silently accepted
+  a full-length ``hpx_inds`` that was non-integer, non-1-D, out of range or
+  repeated; sparse and ``region`` loads truncated non-integer entries; and a
+  file with no pixels and no Stokes components loaded as an empty map. Sparse
+  and ``region`` loads already rejected a non-1-D or repeated ``hpx_inds``,
+  and every load already rejected a component-count mismatch with an
+  otherwise valid ``hpx_inds``, but without naming the file.
 
 - ``pyradiosky_file`` now returns the right map for every frequency of a
   HEALPix file whose channels are not stored in ascending frequency order. It

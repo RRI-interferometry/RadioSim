@@ -7,6 +7,8 @@ branches with minimal fixtures written through pyradiosky.
 
 from __future__ import annotations
 
+import re
+import shutil
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -17,6 +19,7 @@ import pytest
 from astropy.coordinates import Latitude, Longitude, SkyCoord
 from pyradiosky import SkyModel as PyRadioSkyModel
 
+from radiosim.api import Simulator
 from radiosim.core.precision import PrecisionConfig
 from radiosim.core.sky.containers.constants import (
     BrightnessConversion,
@@ -26,6 +29,7 @@ from radiosim.core.sky.containers.model import SkyFormat
 from radiosim.core.sky.operations.region import ConeRegion
 from radiosim.core.sky.registry import loader_registry
 from radiosim.core.sky.support.brightness import skyh5_stokes_slice_to_kelvin
+from tests.fixtures.configs import valid_config_mapping
 
 # Trigger lazy registration of built-in loaders (including skyh5_multifile).
 loader_registry.names()
@@ -819,13 +823,174 @@ class TestHeaderFrequencyUnit:
 
 
 # --------------------------------------------------------------------------- #
+# Spectral types without a sampled channel, and a missing freq_array
+# --------------------------------------------------------------------------- #
+
+
+def _write_spectral_type_skyh5(
+    path: Path,
+    *,
+    kind: str,
+    spectral_type: str,
+    freq_hz: float = 100e6,
+    with_freq_array: bool | None = None,
+) -> str:
+    """Write one file of any pyradiosky ``spectral_type`` with pyradiosky itself.
+
+    ``with_freq_array`` defaults to what the spectral type requires: pyradiosky
+    stores ``freq_array`` for 'full'/'subband' and none for
+    'flat'/'spectral_index' (it accepts an optional one for 'flat').
+    """
+    n_components = hp.nside2npix(2) if kind == "healpix" else 2
+    stokes = np.zeros((4, 1, n_components))
+    stokes[0, 0] = 1.0 + np.arange(n_components)
+    if with_freq_array is None:
+        with_freq_array = spectral_type in ("full", "subband")
+    parameters: dict[str, object] = {"spectral_type": spectral_type}
+    if with_freq_array:
+        parameters["freq_array"] = np.array([freq_hz]) * u.Hz
+    if spectral_type == "subband":
+        parameters["freq_edge_array"] = (
+            np.array([[freq_hz - 1e6], [freq_hz + 1e6]]) * u.Hz
+        )
+    if spectral_type == "spectral_index":
+        parameters["spectral_index"] = np.full(n_components, -0.8)
+        parameters["reference_frequency"] = np.full(n_components, freq_hz) * u.Hz
+    if kind == "healpix":
+        parameters.update(
+            component_type="healpix",
+            nside=2,
+            hpx_order="ring",
+            hpx_inds=np.arange(n_components),
+            frame="icrs",
+            stokes=stokes * u.K,
+        )
+    else:
+        parameters.update(
+            name=np.array(["src0", "src1"]),
+            skycoord=SkyCoord([10.0, 120.0] * u.deg, [-20.0, 30.0] * u.deg),
+            stokes=stokes * u.Jy,
+        )
+    PyRadioSkyModel(**parameters).write_skyh5(str(path), clobber=True)
+    return str(path)
+
+
+def _header_has_freq_array(path: str) -> bool:
+    import h5py
+
+    with h5py.File(path, "r") as handle:
+        return "freq_array" in handle["Header"]
+
+
+@pytest.mark.parametrize("kind", ["healpix", "point"])
+class TestSpectralTypeWithoutChannel:
+    """A file that stores no sampled channel is refused by name."""
+
+    @pytest.mark.parametrize("position", ["alone", "first", "last"])
+    @pytest.mark.parametrize("spectral_type", ["flat", "spectral_index"])
+    def test_model_spectral_type_rejected(
+        self,
+        tmp_path: Path,
+        precision: PrecisionConfig,
+        kind: str,
+        spectral_type: str,
+        position: str,
+    ) -> None:
+        model = _write_spectral_type_skyh5(
+            tmp_path / "model.skyh5", kind=kind, spectral_type=spectral_type
+        )
+        # The condition under test: pyradiosky writes no channel frequency.
+        assert not _header_has_freq_array(model)
+        channels = [
+            _write_spectral_type_skyh5(
+                tmp_path / f"channel{index}.skyh5",
+                kind=kind,
+                spectral_type="full",
+                freq_hz=100e6 + 1e6 * index,
+            )
+            for index in range(2)
+        ]
+        filenames = {
+            "alone": [model],
+            "first": [model, *channels],
+            "last": [*channels, model],
+        }[position]
+        with pytest.raises(
+            ValueError,
+            match=(
+                rf"{re.escape(repr(model))} has spectral_type '{spectral_type}'; "
+                "spectral_type must be 'full' or 'subband'"
+            ),
+        ):
+            loader_registry.loader("skyh5_multifile")(
+                filenames=filenames, precision=precision
+            )
+
+    def test_flat_file_with_frequency_rejected_by_name(
+        self, tmp_path: Path, precision: PrecisionConfig, kind: str
+    ) -> None:
+        # pyradiosky lets a 'flat' sky carry a freq_array; it is still a model.
+        model = _write_spectral_type_skyh5(
+            tmp_path / "model.skyh5",
+            kind=kind,
+            spectral_type="flat",
+            with_freq_array=True,
+        )
+        assert _header_has_freq_array(model)
+        with pytest.raises(
+            ValueError, match=rf"{re.escape(repr(model))} has spectral_type 'flat'"
+        ):
+            loader_registry.loader("skyh5_multifile")(
+                filenames=[model], precision=precision
+            )
+
+    @pytest.mark.parametrize("position", ["alone", "last"])
+    @pytest.mark.parametrize("spectral_type", ["full", "subband"])
+    def test_missing_freq_array_rejected(
+        self,
+        tmp_path: Path,
+        precision: PrecisionConfig,
+        kind: str,
+        spectral_type: str,
+        position: str,
+    ) -> None:
+        import h5py
+
+        intact = _write_spectral_type_skyh5(
+            tmp_path / "intact.skyh5", kind=kind, spectral_type=spectral_type
+        )
+        corrupt = str(tmp_path / "corrupt.skyh5")
+        shutil.copy(intact, corrupt)
+        with h5py.File(corrupt, "r+") as handle:
+            del handle["Header/freq_array"]
+        with pytest.raises(
+            ValueError,
+            match=(
+                rf"{re.escape(repr(corrupt))} has no Header/freq_array, which a "
+                f"spectral_type '{spectral_type}' file must store"
+            ),
+        ):
+            loader_registry.loader("skyh5_multifile")(
+                filenames=[corrupt] if position == "alone" else [intact, corrupt],
+                precision=precision,
+            )
+
+
+# --------------------------------------------------------------------------- #
 # Stored pixel indices (audit major 26, sky-interchange-F07)
 # --------------------------------------------------------------------------- #
 
 _INDEX_NSIDE = 4
 _INDEX_NPIX = hp.nside2npix(_INDEX_NSIDE)
 _INDEX_CHANNELS_HZ = (100e6, 120e6)
-_INDEX_REGION = ConeRegion(ra_deg=40.0, dec_deg=20.0, radius_deg=50.0)
+_INDEX_REGION_RA_DEG = 40.0
+_INDEX_REGION_DEC_DEG = 20.0
+_INDEX_REGION_RADIUS_DEG = 50.0
+_INDEX_REGION = ConeRegion(
+    ra_deg=_INDEX_REGION_RA_DEG,
+    dec_deg=_INDEX_REGION_DEC_DEG,
+    radius_deg=_INDEX_REGION_RADIUS_DEG,
+)
 
 
 def _index_permutation(name: str) -> np.ndarray:
@@ -933,10 +1098,20 @@ def _loaded_ring_maps(healpix: object, channel: int) -> list[np.ndarray]:
 
 
 def _region_ring_mask() -> np.ndarray:
-    return np.asarray(
-        _INDEX_REGION.healpix_mask(_INDEX_NSIDE, coordinate_frame="icrs", nest=False),
-        dtype=bool,
-    )
+    """RING pixels whose centre lies inside ``_INDEX_REGION``, from geometry.
+
+    The loader selects pixels with ``ConeRegion.healpix_mask``; this mask
+    compares healpy's pixel-centre vectors with the cone axis directly, so a
+    defect in the region code cannot cancel between the two.
+    """
+    axis = hp.ang2vec(_INDEX_REGION_RA_DEG, _INDEX_REGION_DEC_DEG, lonlat=True)
+    centres = np.stack(hp.pix2vec(_INDEX_NSIDE, np.arange(_INDEX_NPIX)), axis=-1)
+    separation_deg = np.rad2deg(np.arccos(np.clip(centres @ axis, -1.0, 1.0)))
+    # No centre sits on the boundary, so rounding cannot decide membership.
+    assert np.abs(separation_deg - _INDEX_REGION_RADIUS_DEG).min() > 1e-3
+    inside = separation_deg < _INDEX_REGION_RADIUS_DEG
+    assert 0 < inside.sum() < _INDEX_NPIX
+    return inside
 
 
 @pytest.mark.parametrize("use_region", [False, True], ids=["full-sky", "region"])
@@ -1014,6 +1189,131 @@ class TestStoredPixelIndices:
                 np.testing.assert_array_equal(got, want)
 
 
+def _shuffled_partial_sky() -> np.ndarray:
+    """60 of the 192 pixels, in an order that is not ascending."""
+    inds = np.random.default_rng(20261201).permutation(_INDEX_NPIX)[:60]
+    assert np.any(np.diff(inds) < 0) and np.any(np.diff(inds) > 0)
+    return inds
+
+
+@pytest.mark.parametrize("use_region", [False, True], ids=["whole-file", "region"])
+@pytest.mark.parametrize("include_pol", [False, True], ids=["I", "IQUV"])
+@pytest.mark.parametrize("hpx_order", ["ring", "nested"])
+def test_shuffled_partial_sky_rows_land_on_their_pixels(
+    tmp_path: Path,
+    float64_precision: PrecisionConfig,
+    hpx_order: str,
+    include_pol: bool,
+    use_region: bool,
+) -> None:
+    """A partial-sky file need not store its pixels in ascending order."""
+    hpx_inds = _shuffled_partial_sky()
+    written = _write_pixel_tagged_set(
+        tmp_path, hpx_order=hpx_order, hpx_inds=hpx_inds, include_pol=include_pol
+    )
+    sky = loader_registry.loader("skyh5_multifile")(
+        filenames=[path for path, _ in written][::-1],
+        precision=float64_precision,
+        region=_INDEX_REGION if use_region else None,
+    )
+    healpix = sky.healpix
+    assert healpix is not None
+    assert healpix.ordering == "ring"
+    assert healpix.hpx_inds is not None
+    stored_ring = _ring_index_of(hpx_inds, hpx_order)
+    inside = _region_ring_mask() if use_region else np.ones(_INDEX_NPIX, bool)
+    kept_ring = stored_ring[inside[stored_ring]]
+    assert 0 < kept_ring.size
+    # Each kept pixel appears exactly once (the scatter below would hide a
+    # repeated index).
+    np.testing.assert_array_equal(np.sort(healpix.hpx_inds), np.sort(kept_ring))
+    for channel, (_, stokes) in enumerate(written):
+        expected = _numpy_scattered_ring_maps(stokes, hpx_inds, hpx_order)
+        loaded = _loaded_ring_maps(healpix, channel)
+        assert len(loaded) == len(expected)
+        for got, want in zip(loaded, expected, strict=True):
+            want = want.copy()
+            want[~inside] = np.nan
+            np.testing.assert_array_equal(got, want)
+
+
+# End-to-end: the stored row order must not reach the visibilities.
+
+
+def _simulate_pixel_tagged_set(
+    directory: Path, *, hpx_order: str, hpx_inds: np.ndarray
+) -> np.ndarray:
+    """Write a set, run it through ``Simulator`` and return the visibilities."""
+    written = _write_pixel_tagged_set(
+        directory, hpx_order=hpx_order, hpx_inds=hpx_inds, include_pol=True
+    )
+    simulator = Simulator.from_mapping(
+        valid_config_mapping(
+            directory,
+            frequency={
+                "mode": "explicit",
+                "channel_frequencies_hz": list(_INDEX_CHANNELS_HZ),
+                "channel_widths_hz": [1e6] * len(_INDEX_CHANNELS_HZ),
+            },
+            sky_model={
+                "sources": [
+                    {
+                        "kind": "skyh5_multifile",
+                        "filenames": [path for path, _ in written],
+                    }
+                ]
+            },
+            visibility={"sky_representation": "healpix_map"},
+        ),
+        base_dir=directory,
+    )
+    visibilities = np.asarray(simulator.run(progress=False).visibilities)
+    # Two times, three baselines, two channels, four correlations: every
+    # element must carry signal for the comparison to mean anything.
+    assert visibilities.shape == (2, 3, 2, 4)
+    assert np.all(np.abs(visibilities) > 0.0)
+    return visibilities
+
+
+@pytest.mark.parametrize("hpx_order", ["ring", "nested"])
+class TestVisibilitiesIndependentOfStoredOrder:
+    """Files that differ only in stored row order give the same visibilities."""
+
+    @pytest.mark.parametrize("permutation", ["reversed", "random"])
+    def test_full_sky_permutation_is_bit_identical(
+        self, tmp_path: Path, hpx_order: str, permutation: str
+    ) -> None:
+        natural = _simulate_pixel_tagged_set(
+            tmp_path / "natural",
+            hpx_order=hpx_order,
+            hpx_inds=_index_permutation("identity"),
+        )
+        permuted = _simulate_pixel_tagged_set(
+            tmp_path / "permuted",
+            hpx_order=hpx_order,
+            hpx_inds=_index_permutation(permutation),
+        )
+        np.testing.assert_array_equal(permuted, natural)
+
+    def test_partial_sky_shuffle_agrees_to_rounding(
+        self, tmp_path: Path, hpx_order: str
+    ) -> None:
+        # A sparse map keeps the file's pixel order, so the solver adds the
+        # same terms in another order and the last bits differ. Measured over
+        # 24 shuffles of a 300-pixel nside-8 sky (12 RING, 12 NESTED), the
+        # largest difference was 1.2e-15 of the peak visibility amplitude.
+        shuffled_inds = _shuffled_partial_sky()
+        natural = _simulate_pixel_tagged_set(
+            tmp_path / "natural", hpx_order=hpx_order, hpx_inds=np.sort(shuffled_inds)
+        )
+        shuffled = _simulate_pixel_tagged_set(
+            tmp_path / "shuffled", hpx_order=hpx_order, hpx_inds=shuffled_inds
+        )
+        np.testing.assert_allclose(
+            shuffled, natural, rtol=0.0, atol=1e-14 * np.abs(natural).max()
+        )
+
+
 def _write_patched_index_file(
     path: Path,
     stored_inds: np.ndarray,
@@ -1025,10 +1325,24 @@ def _write_patched_index_file(
 
     pyradiosky refuses to build some of these index arrays, so the invalid
     value is written directly into the file a third-party writer could emit.
+    ``Data/stokes`` always holds one row per stored index.
     """
     import h5py
 
-    n_stored = len(stored_inds)
+    n_stored = np.size(stored_inds)
+    if n_stored == 0:
+        # pyradiosky cannot write a file with no components at all, so the
+        # last one is dropped with h5py.
+        _write_patched_index_file(
+            path, np.arange(1), hpx_order=hpx_order, freq_hz=freq_hz
+        )
+        with h5py.File(path, "r+") as handle:
+            del handle["Header/hpx_inds"], handle["Data/stokes"]
+            handle["Header/hpx_inds"] = stored_inds
+            handle["Header/Ncomponents"][()] = 0
+            handle["Data/stokes"] = np.zeros((4, 1, 0))
+            handle["Data/stokes"].attrs["unit"] = "K"
+        return str(path)
     stokes = np.zeros((4, 1, n_stored))
     stokes[0, 0] = 1000.0 + np.arange(n_stored)
     PyRadioSkyModel(
@@ -1090,6 +1404,26 @@ class TestInvalidPixelIndices:
                 np.array([3, 9, 400]),
                 r"must lie within \[0, 192\)",
                 id="sparse-out-of-range",
+            ),
+            pytest.param(
+                np.arange(_INDEX_NPIX).reshape(16, 12),
+                r"must be 1-D; got shape \(16, 12\)",
+                id="full-length-2d",
+            ),
+            pytest.param(
+                np.arange(_INDEX_NPIX)[np.newaxis, :],
+                r"must be 1-D; got shape \(1, 192\)",
+                id="full-length-2d-single-row",
+            ),
+            pytest.param(
+                np.arange(60).reshape(60, 1),
+                r"must be 1-D; got shape \(60, 1\)",
+                id="sparse-2d",
+            ),
+            pytest.param(
+                np.zeros(0, dtype=np.int64),
+                "is empty; the file stores no HEALPix pixels",
+                id="empty",
             ),
         ],
     )
