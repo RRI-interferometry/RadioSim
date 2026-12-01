@@ -921,29 +921,41 @@ Fixed
 
 - ``skyh5_multifile`` and ``pyradiosky_file`` now convert a HEALPix file
   stored in Jy/sr (with or without a prefix) to kelvin through one shared
-  conversion, so both give bit-identical values in every sky pixel and Stokes
-  plane. The shared conversion is the one ``pyradiosky_file`` already used: it
-  reproduces pyradiosky's ``jansky_to_kelvin`` followed by its unit scaling
-  bit for bit, at the file's frequency in hertz. Before, ``skyh5_multifile``
-  used RadioSim's own closed form, which rounds differently: over 71680 pixel
-  values per unit (NSIDE 4 and 8, RING and NESTED, dense and one-third sparse,
-  four Stokes planes, seven channels from 50 MHz to 1.42 GHz) 46763 values
-  differed in Jy/sr and 48401 in mJy/sr, by at most 4 and 5 ulp and 5.8e-16
-  and 6.9e-16 relative. The largest difference over the nine units measured
-  was 6 ulp and 7.9e-16 relative, in kJy/sr.
+  conversion. For ``spectral_type='full'`` files loaded on the file's own
+  channels they now give bit-identical values in every sky pixel and Stokes
+  plane; a ``'subband'`` file can still differ, because ``pyradiosky_file``
+  interpolates it to its own channel centres. Before, ``pyradiosky_file`` used
+  pyradiosky's ``jansky_to_kelvin`` and ``skyh5_multifile`` RadioSim's own
+  closed form, which round differently: over 71680 pixel values per unit (NSIDE
+  4 and 8, RING and NESTED, dense and one-third sparse, four Stokes planes,
+  seven channels from 50 MHz to 1.42 GHz, float64 maps, seed 23) 46763 values
+  differed in Jy/sr and 48401 in mJy/sr, by at most 4 and 5 ulp and 5.8e-16 and
+  6.9e-16 relative. The largest difference over the nine units measured was
+  6 ulp and 7.9e-16 relative, in kJy/sr.
 
-  ``skyh5_multifile`` kelvin values of Jy/sr files change by that rounding
-  difference when HEALPix maps are stored in float64 (the ``precise`` and
-  ``ultra`` presets). Compared with the previous version, the float32 maps of
-  the ``standard`` and ``fast`` presets were bit-identical in all 576 loads,
-  files stored in a temperature unit in all 960 loads, and ``pyradiosky_file``
-  HEALPix loads in all 2280 that succeed.
+  The shared conversion evaluates one factor per channel, unit prefix included,
+  in exact rational arithmetic, rounds it once and multiplies it into the
+  stored values. For a unit that is a power of ten times Jy/sr the result is
+  within 1.5 ulp of the exact Rayleigh-Jeans value. Against that exact value,
+  over 100000 Jy/sr values (2000 frequencies from 10 MHz to 100 GHz, half of
+  them uniform up to 50 GHz, a quarter log-uniform and a quarter on a 1 kHz grid
+  from 10 MHz to 1.5 GHz, seeds 2223 and 9, 50 values of signed
+  ``lognormal(0, 6)`` each), the error is at most 1.44 ulp with a mean of
+  0.35 ulp. pyradiosky's route is at most 5.61 ulp off with a mean of 1.03 ulp,
+  and the closed form at most 3.78 ulp with a mean of 0.66 ulp.
 
-  Neither route is correctly rounded, and the shared one is the less accurate
-  of the two. Against exact rational arithmetic, over 100000 Jy/sr values
-  (2000 frequencies from 10 MHz to 100 GHz), it is at most 5.6 ulp off with a
-  mean of 1.03 ulp, and the closed form at most 3.7 ulp with a mean of
-  0.66 ulp.
+  Kelvin values of Jy/sr files change in both loaders by that rounding
+  difference. In float64 maps (the ``precise`` and ``ultra`` presets) the change
+  is at most 6 ulp and 7.9e-16 relative in ``pyradiosky_file`` and 5 ulp and
+  6.7e-16 relative in ``skyh5_multifile`` over the 71680-value sample above. A
+  float32 map (``standard`` and ``fast``) can move too, by one float32 ulp, in
+  the rare pixels whose kelvin value lies within the rounding difference of a
+  float32 rounding midpoint: a file built from such values moved in up to 384 of
+  384 pixels in either loader, and none of 2e7 random ``lognormal(0, 3)`` values
+  at 150 MHz did. All 864 Jy/sr loads tried under these two presets were
+  bit-identical to the previous version, as were all 1872 loads of files stored
+  in a temperature unit. ``pyradiosky_file`` no longer matches pyradiosky's
+  ``jansky_to_kelvin`` bit for bit.
 
 - ``skyh5_multifile`` now refuses a ``spectral_type`` ``'flat'`` or
   ``'spectral_index'`` file with a ``ValueError`` that names the file and its
@@ -964,10 +976,11 @@ Fixed
   a ``region`` already placed the rows of a valid ``hpx_inds`` correctly. Such
   a full-sky file now loads as an ordered dense RING map with the same value
   in every sky pixel as ``pyradiosky_file`` gives for the same file
-  (bit-identical for a file stored in K or in Jy/sr; ``pyradiosky_file`` keeps
-  a NESTED file's ordering); files already in ``arange`` order load
-  bit-identically to before. Reload any full-sky ``skyh5_multifile`` set whose
-  ``hpx_inds`` is not in ascending order and rerun its simulations.
+  (bit-identical for a ``spectral_type='full'`` file stored in K or in Jy/sr and
+  loaded on its own channels; ``pyradiosky_file`` keeps a NESTED file's
+  ordering); files already in ``arange`` order load bit-identically to before.
+  Reload any full-sky ``skyh5_multifile`` set whose ``hpx_inds`` is not in
+  ascending order and rerun its simulations.
 
   **Breaking:** ``hpx_inds`` is now validated for every file before data are
   read. A non-integer, non-1-D or empty array, an entry outside

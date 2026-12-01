@@ -1505,22 +1505,44 @@ _JY_SR_UNITS = {
     "uJy/sr": u.uJy / u.sr,
     "kJy/sr": u.kJy / u.sr,
     "MJy/sr": u.MJy / u.sr,
+    "PJy/sr": u.PJy / u.sr,
     "Jy/deg2": u.Jy / u.deg**2,
+    "W/(m2 Hz sr)": u.W / (u.m**2 * u.Hz * u.sr),
 }
-#: The decimal prefixes, exact, for the rational oracle.
+#: Jy/sr per unit, exact, for the rational oracle. astropy's own scale of
+#: ``kJy/sr``, ``PJy/sr`` and ``W/(m2 Hz sr)`` is one ulp off these powers of ten.
 _EXACT_JANSKY_PER_STERADIAN = {
     "Jy/sr": Fraction(1),
     "mJy/sr": Fraction(1, 10**3),
     "uJy/sr": Fraction(1, 10**6),
     "kJy/sr": Fraction(10**3),
     "MJy/sr": Fraction(10**6),
+    "PJy/sr": Fraction(10**15),
+    "W/(m2 Hz sr)": Fraction(10**26),
 }
 
-#: pyradiosky's route is not correctly rounded. Its worst error over the
-#: 3072 values of this sample is 3.77, 4.01, 4.33, 4.34 and 4.37 ulp for the
-#: five units above (the same under astropy 7.1.0 and 8.0.1); the bound is that
-#: maximum rounded up to the next half ulp.
-_MAX_RAYLEIGH_JEANS_ULPS = Fraction(9, 2)
+#: One rounding of the channel factor (at most 1 ulp of the product) and one of
+#: the product (half an ulp). The worst error over the seven units on this
+#: sample is 1.37 ulp for the shared conversion, so the bound leaves 0.13 ulp and
+#: cannot be exceeded whatever the sample. RadioSim's closed form reaches at
+#: least 2.47 ulp in every unit and pyradiosky's route at least 3.77 ulp (the
+#: same under astropy 7.1.0 and 8.0.1).
+_MAX_RAYLEIGH_JEANS_ULPS = Fraction(3, 2)
+
+
+def _exact_rayleigh_jeans_factor(
+    freq_hz: float, jansky_per_steradian: Fraction
+) -> Fraction:
+    """``c^2 / (2 k_B nu^2)`` per unit, exact SI (CODATA 2018) c and k_B."""
+    speed_of_light = Fraction(299792458)
+    boltzmann = Fraction("1.380649e-23")
+    jansky = Fraction(1, 10**26)
+    return (
+        jansky_per_steradian
+        * jansky
+        * speed_of_light**2
+        / (2 * boltzmann * Fraction(float(freq_hz)) ** 2)
+    )
 
 
 def _jy_sr_stokes(n_stored: int) -> np.ndarray:
@@ -1646,14 +1668,16 @@ def _kelvin_from_loader(
 
 @pytest.mark.parametrize("unit_name", list(_JY_SR_UNITS))
 @pytest.mark.parametrize("loader_name", ["pyradiosky_file", "skyh5_multifile"])
-def test_surface_brightness_matches_pyradiosky_jansky_to_kelvin(
+def test_surface_brightness_agrees_with_pyradiosky_jansky_to_kelvin(
     tmp_path: Path,
     float64_precision: PrecisionConfig,
     loader_name: str,
     unit_name: str,
 ) -> None:
     # The expected values come from pyradiosky alone: its own reader and its
-    # own ``jansky_to_kelvin``, which is what the reference simulators use.
+    # own ``jansky_to_kelvin``, which rounds several times on the way to its
+    # factor. The largest difference on this sample is 6 ulp, in W/(m2 Hz sr)
+    # (the same under astropy 7.1.0 and 8.0.1); the bound leaves 2 ulp more.
     unit = _JY_SR_UNITS[unit_name]
     reference = PyRadioSkyModel()
     reference.read(
@@ -1663,7 +1687,9 @@ def test_surface_brightness_matches_pyradiosky_jansky_to_kelvin(
 
     kelvin = _kelvin_from_loader(loader_name, tmp_path, unit, float64_precision)
 
-    _assert_bit_identical(kelvin, np.asarray(reference.stokes.to_value(u.K)))
+    np.testing.assert_array_max_ulp(
+        kelvin, np.asarray(reference.stokes.to_value(u.K)), maxulp=8
+    )
 
 
 @pytest.mark.parametrize("unit_name", list(_EXACT_JANSKY_PER_STERADIAN))
@@ -1674,11 +1700,9 @@ def test_surface_brightness_matches_exact_rayleigh_jeans(
     loader_name: str,
     unit_name: str,
 ) -> None:
-    # T = I c^2 / (2 k_B nu^2) in exact rational arithmetic with the exact SI
-    # values of c and k_B (CODATA 2018), from the float64 values written.
-    speed_of_light = Fraction(299792458)
-    boltzmann = Fraction("1.380649e-23")
-    jansky = Fraction(1, 10**26)
+    # T = I c^2 / (2 k_B nu^2) in exact rational arithmetic, from the float64
+    # values written. The channel factor is rounded once, so every bit of the
+    # result is fixed.
     scale = _EXACT_JANSKY_PER_STERADIAN[unit_name]
 
     unit = _JY_SR_UNITS[unit_name]
@@ -1686,13 +1710,10 @@ def test_surface_brightness_matches_exact_rayleigh_jeans(
 
     stokes = _jy_sr_stokes(_JY_SR_NPIX)
     worst_ulps = Fraction(0)
+    expected = np.empty_like(kelvin)
     for channel, freq_hz in enumerate(_JY_SR_CHANNELS_HZ):
-        factor = (
-            scale
-            * jansky
-            * speed_of_light**2
-            / (2 * boltzmann * Fraction(float(freq_hz)) ** 2)
-        )
+        factor = _exact_rayleigh_jeans_factor(freq_hz, scale)
+        expected[:, channel] = stokes[:, channel] * float(factor)
         for stored, loaded in zip(
             stokes[:, channel].ravel(), kelvin[:, channel].ravel(), strict=True
         ):
@@ -1700,6 +1721,82 @@ def test_surface_brightness_matches_exact_rayleigh_jeans(
             ulp = Fraction(float(np.spacing(abs(float(exact)))))
             worst_ulps = max(worst_ulps, abs(Fraction(float(loaded)) - exact) / ulp)
     assert worst_ulps <= _MAX_RAYLEIGH_JEANS_ULPS
+    _assert_bit_identical(kelvin, expected)
+
+
+@pytest.mark.parametrize("loader_name", ["pyradiosky_file", "skyh5_multifile"])
+def test_float32_surface_brightness_is_converted_in_float64(
+    tmp_path: Path, float64_precision: PrecisionConfig, loader_name: str
+) -> None:
+    import h5py
+
+    stored = _jy_sr_stokes(_JY_SR_NPIX)[:, :1].astype(np.float32)
+    path = _write_jy_sr_file(tmp_path / "chan.skyh5", u.Jy / u.sr, channels=slice(0, 1))
+    with h5py.File(path, "r+") as handle:
+        attributes = dict(handle["Data/stokes"].attrs)
+        del handle["Data/stokes"]
+        handle["Data/stokes"] = stored
+        handle["Data/stokes"].attrs.update(attributes)
+    keyword = (
+        {"filename": path}
+        if loader_name == "pyradiosky_file"
+        else {"filenames": [path]}
+    )
+    sky = loader_registry.loader(loader_name)(precision=float64_precision, **keyword)
+
+    factor = _exact_rayleigh_jeans_factor(_JY_SR_CHANNELS_HZ[0], Fraction(1))
+    _assert_bit_identical(
+        _kelvin_per_ring_pixel(sky.healpix),
+        stored.astype(np.float64) * float(factor),
+    )
+
+
+@pytest.mark.parametrize("loader_name", ["pyradiosky_file", "skyh5_multifile"])
+def test_float32_maps_round_the_float64_conversion_once(
+    tmp_path: Path, loader_name: str
+) -> None:
+    # Stored values whose kelvin lies within a few float64 ulp of a float32
+    # rounding midpoint: the float32 map then depends on the last float64 bits,
+    # so another route moves it by one float32 ulp.
+    freq_hz = float(_JY_SR_CHANNELS_HZ[0])
+    factor = float(_exact_rayleigh_jeans_factor(freq_hz, Fraction(1)))
+    lower = np.random.default_rng(31).uniform(0.5, 1.0, 2000).astype(np.float32)
+    upper = np.nextafter(lower, np.float32(2))
+    centres = (lower.astype(np.float64) + upper.astype(np.float64)) / 2 / factor
+    offsets = np.arange(-4, 5) * np.spacing(centres)[:, np.newaxis]
+    candidates = (centres[:, np.newaxis] + offsets).ravel()
+    expected = (candidates * factor).astype(np.float32)
+    closed_form = flux_density_to_brightness_temp(candidates, freq_hz, 1.0)
+    sensitive = np.flatnonzero(closed_form.astype(np.float32) != expected)
+    chosen = sensitive[:_JY_SR_NPIX]
+    assert chosen.size == _JY_SR_NPIX
+
+    path = tmp_path / "chan.skyh5"
+    stokes = np.zeros((4, 1, _JY_SR_NPIX))
+    stokes[:2, 0] = candidates[chosen]
+    PyRadioSkyModel(
+        component_type="healpix",
+        nside=_JY_SR_NSIDE,
+        hpx_order="ring",
+        hpx_inds=np.arange(_JY_SR_NPIX),
+        spectral_type="full",
+        freq_array=_JY_SR_CHANNELS_HZ[:1] * u.Hz,
+        stokes=stokes * (u.Jy / u.sr),
+        frame="icrs",
+    ).write_skyh5(str(path))
+    keyword = (
+        {"filename": str(path)}
+        if loader_name == "pyradiosky_file"
+        else {"filenames": [str(path)]}
+    )
+    healpix = loader_registry.loader(loader_name)(
+        precision=PrecisionConfig.standard(), **keyword
+    ).healpix
+
+    for cube in (healpix.maps, healpix.q_maps):
+        loaded = np.asarray(cube)[0]
+        assert loaded.dtype == np.float32
+        np.testing.assert_array_equal(loaded, expected[chosen])
 
 
 def test_uppercase_surface_brightness_unit_converts_like_its_canonical_spelling(

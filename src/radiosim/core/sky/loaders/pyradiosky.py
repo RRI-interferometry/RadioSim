@@ -568,7 +568,7 @@ def _load_pyradiosky_healpix(
     if stokes_unit.kind == "Jy/sr":
         stokes_data = surface_brightness_to_kelvin(
             psky_eval.stokes.value,
-            unit=stokes_unit.astropy_unit,
+            scale=stokes_unit.scale,
             freq_hz=obs_freqs[:, np.newaxis],
         )
     else:

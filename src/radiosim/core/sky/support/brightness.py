@@ -15,15 +15,18 @@ unrecognised unit is an error; nothing defaults to Kelvin.
 
 from __future__ import annotations
 
-import importlib
+import math
 import re
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Any, Literal
 
 import astropy.units as u
 import numpy as np
 
 from ..containers.constants import (
+    C_LIGHT,
+    K_BOLTZMANN,
     flux_density_to_brightness_temp,
     rayleigh_jeans_factor,
 )
@@ -70,15 +73,12 @@ _RJ_SUFFIX = re.compile(r"^(?P<base>.*?)\s*(?:_RJ|\(\s*RJ\s*\))$", re.IGNORECASE
 class ParsedBrightnessUnit:
     """A brightness unit reduced to a canonical kind and an exact scale.
 
-    ``value_in_canonical = scale * value_in_original_unit``. ``astropy_unit``
-    is the parsed :mod:`astropy.units` unit itself, for conversions that must
-    apply the prefix exactly as astropy does.
+    ``value_in_canonical = scale * value_in_original_unit``.
     """
 
     original: str
     kind: BrightnessUnitKind
     scale: float
-    astropy_unit: Any
 
     @property
     def is_flux_unit(self) -> bool:
@@ -156,9 +156,7 @@ def parse_brightness_unit(
                 f"unit. Accepted units: {accepted}."
             )
         kind, scale = classified
-        return ParsedBrightnessUnit(
-            original=original, kind=kind, scale=scale, astropy_unit=unit
-        )
+        return ParsedBrightnessUnit(original=original, kind=kind, scale=scale)
 
     if unit is None:
         raise ValueError(
@@ -204,12 +202,7 @@ def parse_brightness_unit(
         assert table_kind is not None
         if table_kind not in candidate_kinds:
             raise _reject("is not a supported brightness unit here")
-        return ParsedBrightnessUnit(
-            original=original,
-            kind=table_kind,
-            scale=1.0,
-            astropy_unit=_canonical_unit(table_kind),
-        )
+        return ParsedBrightnessUnit(original=original, kind=table_kind, scale=1.0)
 
     if text == text.upper():
         # All-uppercase spellings (``JY/BEAM``, ``K``) are matched only
@@ -236,9 +229,7 @@ def parse_brightness_unit(
     if classified is None:
         raise _reject("is not a supported brightness unit")
     kind, scale = classified
-    return ParsedBrightnessUnit(
-        original=original, kind=kind, scale=scale, astropy_unit=parsed
-    )
+    return ParsedBrightnessUnit(original=original, kind=kind, scale=scale)
 
 
 def healpix_flux_row_to_brightness_temp(
@@ -281,10 +272,22 @@ def healpix_flux_row_to_brightness_temp(
 HEALPIX_STOKES_UNIT_KINDS: tuple[BrightnessUnitKind, ...] = ("K", "Jy/sr")
 
 
+def _exact_unit_scale(scale: float) -> Fraction:
+    """Return ``scale`` as a rational, undoing astropy's rounding of a prefix.
+
+    A float within 2 ulp of a power of ten is that power of ten: astropy gives
+    1000.0000000000001 for ``kJy/sr``. Any other scale (``Jy/deg2``) is kept.
+    """
+    power_of_ten = Fraction(10) ** round(math.log10(scale))
+    if abs(Fraction(scale) - power_of_ten) <= 2 * Fraction(math.ulp(scale)):
+        return power_of_ten
+    return Fraction(scale)
+
+
 def surface_brightness_to_kelvin(
     values: np.ndarray,
     *,
-    unit: Any,
+    scale: float,
     freq_hz: float | np.ndarray,
 ) -> np.ndarray:
     """Convert skyh5 HEALPix surface brightness to Rayleigh-Jeans Kelvin.
@@ -296,40 +299,41 @@ def surface_brightness_to_kelvin(
     Parameters
     ----------
     values : np.ndarray
-        Stokes values expressed in ``unit``.
-    unit : astropy unit
-        A unit convertible to Jy/sr, with its prefix
-        (:attr:`ParsedBrightnessUnit.astropy_unit`).
+        Stokes values in the stored unit.
+    scale : float
+        Jy/sr per stored unit (:attr:`ParsedBrightnessUnit.scale`).
     freq_hz : float or np.ndarray
-        Frequency in Hz, broadcastable against ``values``.
+        Frequency in Hz, finite and positive, broadcastable against ``values``.
 
     Returns
     -------
     np.ndarray
-        Rayleigh-Jeans brightness temperature in K.
+        Rayleigh-Jeans brightness temperature in K, float64.
     """
-    # Route: pyradiosky's ``SkyModel.jansky_to_kelvin`` then ``to_value(K)``, in
-    # its operation order: one factor per channel from ``jy_to_ksr``, multiplied
-    # into the stored values, and only then the unit prefix, scaled by astropy
-    # (whose scale differs from ``ParsedBrightnessUnit.scale`` in the last bit
-    # for some prefixes). Bit-identity with pyradiosky, the reference reader for
-    # skyh5, is what is kept here.
-    #
-    # It is not the more accurate route. Both routes use the same exact SI
-    # (CODATA 2018) c and k_B and neither is correctly rounded. Against exact
-    # rational arithmetic, for 100000 Jy/sr values (2000 frequencies in
-    # 10 MHz - 100 GHz, 50 log-normal values of sigma 6 each), the error was at
-    # most 5.6 ulp (mean 1.03, 30 % correctly rounded) here and at most 3.7 ulp
-    # (mean 0.66, 46 %) for ``flux_density_to_brightness_temp``. Most of the
-    # excess is in ``jy_to_ksr``, whose Hz -> GHz step and astropy unit scales
-    # put up to 5.1 ulp on the factor.
-    #
-    # ``import_module`` keeps the untyped third-party module out of strict
-    # type checking; pyradiosky is loaded only when a Jy/sr file needs it.
-    jy_to_ksr: Any = importlib.import_module("pyradiosky.utils").jy_to_ksr
-    kelvin_steradian_per_jansky = jy_to_ksr(freq_hz * u.Unit("Hz"))
-    temperature = (values * unit) * kelvin_steradian_per_jansky
-    return np.asarray(temperature.to_value(u.Unit("K")))
+    # T = I c^2 / (2 k_B nu^2). The factor of each channel, unit prefix
+    # included, is evaluated in exact rational arithmetic from the exact SI
+    # (CODATA 2018) c and k_B and rounded once, and the product with the stored
+    # value is rounded once, so a unit whose scale is a power of ten is within
+    # 1.5 ulp of the exact result. Evaluating it in floating point rounds more
+    # often: against the same exact result, for 100000 Jy/sr values, the largest
+    # error is 1.44 ulp here, 3.78 ulp for ``flux_density_to_brightness_temp`` and
+    # 5.61 ulp for pyradiosky's ``jansky_to_kelvin`` (means 0.35, 0.66 and 1.03).
+    # Sample: 2000 frequencies from ``default_rng(2223)``, in order 1000
+    # ``uniform(10e6, 50e9)``, 500 ``10**uniform(7, 11)`` and 500
+    # ``round(uniform(10, 1500), 3) * 1e6`` Hz; for each, 50 values
+    # ``lognormal(0, 6)`` times ``choice([-1, 1])`` from one ``default_rng(9)``.
+    jansky = Fraction(1, 10**26)
+    numerator = _exact_unit_scale(scale) * jansky * Fraction(C_LIGHT) ** 2
+    two_boltzmann = 2 * Fraction(str(K_BOLTZMANN))
+    frequencies = np.asarray(freq_hz, dtype=np.float64)
+    factors = np.array(
+        [
+            float(numerator / (two_boltzmann * Fraction(float(frequency)) ** 2))
+            for frequency in frequencies.ravel()
+        ],
+        dtype=np.float64,
+    ).reshape(frequencies.shape)
+    return np.asarray(values, dtype=np.float64) * factors
 
 
 def skyh5_stokes_slice_to_kelvin(
@@ -351,9 +355,7 @@ def skyh5_stokes_slice_to_kelvin(
     )
     values = np.asarray(stokes_slice)
     if parsed.kind == "Jy/sr":
-        return surface_brightness_to_kelvin(
-            values, unit=parsed.astropy_unit, freq_hz=freq_hz
-        )
+        return surface_brightness_to_kelvin(values, scale=parsed.scale, freq_hz=freq_hz)
     if parsed.scale != 1.0:
         values = values * parsed.scale
     return values
