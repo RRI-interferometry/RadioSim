@@ -2151,6 +2151,89 @@ _SHIPPED_CONFIG_CUBE_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
 }
 
 
+def _previous_finite_difference_tangents(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ablate the exact ICRS-to-AltAz derivative to the earlier differences.
+
+    Before the exact derivative, the Q/U transport angle and the Gaussian axes
+    were Richardson-extrapolated central differences between points that
+    ``directional_offset_by`` placed ``2**-12`` and ``2**-13`` rad away. The
+    arithmetic below is that code's, operation for operation, so the ablated
+    cubes reproduce the earlier pins bit for bit. No workload has a source
+    inside the pole branch of ``offset_by``, so that branch is left out.
+    """
+    from astropy import units as u
+    from astropy.coordinates import AltAz, SkyCoord
+
+    import radiosim.core.visibility as point
+    import radiosim.core.visibility_healpix as diffuse
+    from radiosim.core.jones.directions import equatorial_from_horizontal
+
+    def difference(coordinates: Any, frame: Any, position_angle: float) -> np.ndarray:
+        derivatives = []
+        for step in (2.0**-12, 2.0**-13):
+            plus, minus = (
+                coordinates.directional_offset_by(
+                    position_angle * u.rad, signed_step * u.rad
+                )
+                .transform_to(frame)
+                .cartesian.xyz.value.T
+                for signed_step in (step, -step)
+            )
+            derivatives.append((plus - minus) / (2 * np.sin(step)))
+        return (4 * derivatives[1] - derivatives[0]) / 3
+
+    def angle(coordinates, obstime, location, *, mask=None):
+        if mask is not None:
+            coordinates = coordinates[mask]
+        frame = AltAz(obstime=obstime, location=location, pressure=0 * u.hPa)
+        horizontal = coordinates.transform_to(frame)
+        centre = horizontal.cartesian.xyz.value.T
+        north = difference(coordinates, frame, 0)
+        north -= np.sum(north * centre, axis=-1, keepdims=True) * centre
+        hour, dec = equatorial_from_horizontal(
+            alt_rad=horizontal.alt.rad,
+            az_rad=horizontal.az.rad,
+            latitude_rad=location.lat.rad,
+        )
+        lat = location.lat.rad
+        # Astropy AltAz Cartesian axes are North, East, Up.
+        operational_north = np.stack(
+            (
+                np.cos(lat) * np.cos(dec) + np.sin(lat) * np.sin(dec) * np.cos(hour),
+                np.sin(dec) * np.sin(hour),
+                np.sin(lat) * np.cos(dec) - np.cos(lat) * np.sin(dec) * np.cos(hour),
+            ),
+            axis=-1,
+        )
+        operational_east = np.stack(
+            (-np.sin(lat) * np.sin(hour), np.cos(hour), np.cos(lat) * np.sin(hour)),
+            axis=-1,
+        )
+        return np.arctan2(
+            np.sum(north * operational_east, axis=-1),
+            np.sum(north * operational_north, axis=-1),
+        )
+
+    def icrs(ra_rad, dec_rad):
+        return SkyCoord(ra=ra_rad * u.rad, dec=dec_rad * u.rad, frame="icrs")
+
+    def axes(ra_rad, dec_rad, obstime, location):
+        frame = AltAz(obstime=obstime, location=location, pressure=0 * u.hPa)
+        coordinates = icrs(ra_rad, dec_rad)
+        return tuple(
+            difference(coordinates, frame, position_angle)[:, [1, 0, 2]]
+            for position_angle in (np.pi / 2, 0.0)
+        )
+
+    monkeypatch.setattr(
+        point,
+        "icrs_tangent_basis_angle",
+        lambda ra, dec, time, location: angle(icrs(ra, dec), time, location),
+    )
+    monkeypatch.setattr(diffuse, "tangent_basis_angle", angle)
+    monkeypatch.setattr(point, "icrs_tangent_axes_enu", axes)
+
+
 def _previous_circular_taper(monkeypatch: pytest.MonkeyPatch) -> None:
     """Ablate the exact circular-taper transforms to the pre-fix far fields.
 
@@ -2581,6 +2664,8 @@ _GAUSSIAN_PRE_PROJECTION_DIGESTS: dict[str, tuple[str, ...]] = {
 # circular-taper transform these cells pin corrected transport *under* the
 # explicit pre-exact-taper ablation; ``_EXACT_TAPER_PRODUCTION_DIGESTS`` below
 # pins the production cubes.
+# They also predate the exact tangent derivative and hold under
+# ``_previous_finite_difference_tangents``.
 # The ``osx-arm64-py312`` cells were re-measured (two fresh processes) when the
 # rime solvers began running under the pinned offline IERS table, and the
 # ``linux-64-py312`` / ``osx-64-py312`` cells were dropped: they depended on
@@ -2696,12 +2781,14 @@ _EFIELD_ZERO_SKY_FRAME_DIGESTS: dict[str, tuple[str, ...]] = {
 # them from any other table.
 # The ``osx-arm64-py312`` cells were re-measured (two fresh processes) when the
 # rime solvers began running under the pinned offline IERS table.
+# Every cell was re-measured (two fresh processes each) when the tangent
+# derivative became exact.
 _EFIELD_SKY_FRAME_PRODUCTION_DIGESTS: dict[str, tuple[str, ...]] = {
     "osx-arm64-py311": (
-        "e8cf085f96e16e2af71833cadc79ccee1da1e06149e1d80de81af4e38bc57e46",
+        "a1f8149272b379a98d1d014530fcd6e2e72430944c259b8a0ce98484990aa1f5",
     ),
     "osx-arm64-py312": (
-        "e8cf085f96e16e2af71833cadc79ccee1da1e06149e1d80de81af4e38bc57e46",
+        "a1f8149272b379a98d1d014530fcd6e2e72430944c259b8a0ce98484990aa1f5",
     ),
 }
 
@@ -2722,13 +2809,15 @@ def _zero_efield_sky_frame(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_full_efield_zero_sky_frame_ablation_fingerprint(tmp_path, monkeypatch) -> None:
     """The pre-rotation full-efield cube, reproduced under an explicit ablation.
 
-    The ablated cube must differ from the production one, which is what makes
-    the ablation a statement about the rotation alone.
+    The cells also predate the exact tangent derivative, which is ablated too.
+    The ablated cube must differ from the production one by far more than that
+    derivative moves it, so the difference states the rotation.
     """
     production_root = tmp_path / "production"
     production_root.mkdir()
     production = np.asarray(_run_full_efield_workload(production_root))
     _zero_efield_sky_frame(monkeypatch)
+    _previous_finite_difference_tangents(monkeypatch)
     cube = np.asarray(_run_full_efield_workload(tmp_path))
     assert cube.shape == _WORKLOAD_SHAPES["point_full_efield_quadrupolar"]
     assert np.max(np.abs(production - cube)) > 1e-10
@@ -2768,6 +2857,7 @@ def test_historical_gaussian_projection_ablation(tmp_path, monkeypatch):
     import radiosim.core.visibility as point
 
     monkeypatch.setattr(point, "source_tangent_uv", _unprojected_gaussian_uv)
+    _previous_finite_difference_tangents(monkeypatch)
     _previous_circular_taper(monkeypatch)
     cube = _WORKLOAD_RUNNERS["point_gaussian_morphology"](tmp_path)
     _assert_pinned_digests(
@@ -2800,12 +2890,14 @@ def test_corrected_polarized_pins_cover_the_locked_environment_matrix(
 def test_corrected_polarized_transport_pre_exact_taper_fingerprints(
     tmp_path, workload: str, monkeypatch
 ) -> None:
-    """Pin transported visibility cubes under the pre-exact-taper ablation only.
+    """Pin transported visibility cubes under the two ablations they predate.
 
-    No transport, morphology or sky-frame monkeypatch applies; the circular
-    taper alone is ablated to its pre-fix far field.
+    The circular taper is ablated to its pre-fix far field and the tangent
+    derivative to its earlier finite differences; transport, morphology and
+    sky-frame rotation stay on.
     """
     _previous_circular_taper(monkeypatch)
+    _previous_finite_difference_tangents(monkeypatch)
     cube = np.asarray(_WORKLOAD_RUNNERS[workload](tmp_path))
     assert cube.shape == _WORKLOAD_SHAPES[workload]
     assert str(cube.dtype) == "complex128"
@@ -2829,13 +2921,15 @@ def test_corrected_polarized_transport_pre_exact_taper_fingerprints(
 # other table.
 # The ``osx-arm64-py312`` cells were re-measured (two fresh processes) when the
 # rime solvers began running under the pinned offline IERS table.
+# The cells of the polarized and the Gaussian workloads were re-measured (two
+# fresh processes each) when the tangent derivative became exact.
 _EXACT_TAPER_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "healpix_polarized": {
         "osx-arm64-py311": (
-            "46fb8d740274d5586eabe8c5b83ac1e466e7b38822acb011586e3e122393487b",
+            "24748161b5921bb9166cdcdb829b4d0efad82e6551750d07991da184b99006db",
         ),
         "osx-arm64-py312": (
-            "c8ae09daf09747dd42724da5e974569f408bd108027f51b795842eed826db540",
+            "0206bb083e24b4d0cef9b596f0acbe07c78306c5e68fb183dee8d095cfbe5011",
         ),
     },
     "healpix_scalar": {
@@ -2848,34 +2942,34 @@ _EXACT_TAPER_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     },
     "heterogeneous_receptor_bases": {
         "osx-arm64-py311": (
-            "97d92b7fb4acf2da2c9eab06339174ad0d56b63671f3a8f0553de455bda1d0d1",
+            "404945a3b262d4eb4396cff93da8248056d575ced57e001ba5e75d2fd15bc7db",
         ),
         "osx-arm64-py312": (
-            "97d92b7fb4acf2da2c9eab06339174ad0d56b63671f3a8f0553de455bda1d0d1",
+            "404945a3b262d4eb4396cff93da8248056d575ced57e001ba5e75d2fd15bc7db",
         ),
     },
     "point_gaussian_morphology": {
         "osx-arm64-py311": (
-            "711e51787579079ab1475e0ddbedbc8ed5b0d97d0338739eaa10663db8050bc3",
+            "f37580e2d78688819dbdcdf77c256901ec3a1f397b558641758bf6c5bb9036e3",
         ),
         "osx-arm64-py312": (
-            "711e51787579079ab1475e0ddbedbc8ed5b0d97d0338739eaa10663db8050bc3",
+            "f37580e2d78688819dbdcdf77c256901ec3a1f397b558641758bf6c5bb9036e3",
         ),
     },
     "point_polarized_2times": {
         "osx-arm64-py311": (
-            "0f1c9f76a1819436cefe3c08f9c7aeae38722e9857e36a22b0c3a5180b4bc91f",
+            "ff8567596ef7ce221b6908e3a1c1924839b479c55786f113af51e4b68672a286",
         ),
         "osx-arm64-py312": (
-            "0f1c9f76a1819436cefe3c08f9c7aeae38722e9857e36a22b0c3a5180b4bc91f",
+            "ff8567596ef7ce221b6908e3a1c1924839b479c55786f113af51e4b68672a286",
         ),
     },
     "point_squint_rotated_linear_receptor": {
         "osx-arm64-py311": (
-            "0e130be385c0dcfb8921a0da67d5aaadabb934bb8cd5fa7f6d6759f9938059b9",
+            "408f66cc91937b5123675e9a9e3b2932a4e94ccdfa61ab941a824f53fbaa6450",
         ),
         "osx-arm64-py312": (
-            "0e130be385c0dcfb8921a0da67d5aaadabb934bb8cd5fa7f6d6759f9938059b9",
+            "408f66cc91937b5123675e9a9e3b2932a4e94ccdfa61ab941a824f53fbaa6450",
         ),
     },
     "point_unpolarized_1time_2freq": {
