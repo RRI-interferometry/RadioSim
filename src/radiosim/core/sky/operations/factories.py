@@ -238,16 +238,37 @@ def _uniform_on_sphere_dec_deg(
     """Draw ``n`` declinations (deg) uniform per unit solid angle in a band.
 
     Solid angle in a declination band is proportional to ``d(sin dec)``, so
-    the draw is uniform in ``sin dec`` on ``[sin dec_lo, sin dec_hi]`` and
-    mapped back through ``arcsin``. It takes exactly one ``size=n`` uniform
-    draw from ``rng``, the same stream consumption as a draw uniform in
-    degrees. The ``arcsin`` argument is clipped to ``[-1, 1]`` and the result
-    to the closed band, so rounding can never place a source outside it.
+    ``u`` uniform on ``[0, 1)`` maps to the declination where
+    ``sin dec = sin dec_lo + u (sin dec_hi - sin dec_lo)``. Evaluating that
+    through ``arcsin`` loses resolution where the sine is flat (near a pole),
+    so the angle ``delta`` from the band edge nearer a pole is solved for
+    instead. With ``c`` the polar distance of that edge, ``w`` the band width
+    and ``v`` the fraction of the band's solid angle between the edge and the
+    source::
+
+        t = cos c - cos(c + delta) = 2 v sin(c + w/2) sin(w/2)
+        delta = 2 atan2(t, sin c + sin(c + delta))
+        sin(c + delta)**2 = sin(c)**2 + t (2 cos c - t)
+
+    which keeps the relative precision of ``delta`` for every band, including
+    one that touches a pole. The draw takes one ``size=n`` uniform draw from
+    ``rng`` and the result is clipped to the closed band.
     """
-    sin_lo = float(np.sin(np.deg2rad(dec_lo_deg)))
-    sin_hi = float(np.sin(np.deg2rad(dec_hi_deg)))
-    sin_dec = rng.uniform(sin_lo, sin_hi, size=n)
-    dec_deg = np.rad2deg(np.arcsin(np.clip(sin_dec, -1.0, 1.0)))
+    u = rng.random(size=n)
+    # Measured from the upper edge of a band whose upper edge is nearer a
+    # pole; the mirror band is measured from its lower edge.
+    north = abs(dec_hi_deg) >= abs(dec_lo_deg)
+    polar_distance = np.deg2rad(90.0 - (dec_hi_deg if north else -dec_lo_deg))
+    half_width = 0.5 * np.deg2rad(dec_hi_deg - dec_lo_deg)
+    fraction = 1.0 - u if north else u
+
+    sin_c = np.sin(polar_distance)
+    t = 2.0 * fraction * np.sin(polar_distance + half_width) * np.sin(half_width)
+    sin_squared = sin_c * sin_c + t * (2.0 * np.cos(polar_distance) - t)
+    delta_deg = np.rad2deg(
+        2.0 * np.arctan2(t, sin_c + np.sqrt(np.maximum(sin_squared, 0.0)))
+    )
+    dec_deg = dec_hi_deg - delta_deg if north else dec_lo_deg + delta_deg
     return np.clip(dec_deg, dec_lo_deg, dec_hi_deg)
 
 
@@ -278,8 +299,9 @@ def create_test_sources(
     flux_range : tuple of float, default (1.0, 10.0)
         Stokes I flux bounds (Jy).
     dec_deg : float, default -30.0
-        Declination of the ring (``"uniform"``) or centre of the band
-        (``"random"``), in degrees.
+        Declination of the ring (``"uniform"``, within ``[-90, 90]``) or
+        centre of the band (``"random"``), in degrees. A band centre beyond a
+        pole is accepted when the band reaches the sphere.
     spectral_index : float, default -0.7
         Spectral index shared by every source.
     distribution : {"uniform", "random"}, default "uniform"
@@ -296,10 +318,11 @@ def create_test_sources(
         draw each, from ``numpy.random.default_rng(seed)``.
     seed : int, optional
         Seed for ``"random"``. ``None`` draws fresh OS entropy; the seed used
-        is recorded in ``provenance.rng_seed``.
+        is recorded in ``provenance.rng_seed``. Ignored for ``"uniform"``.
     dec_range_deg : float, optional
-        Half-width ``w`` of the ``"random"`` declination band (deg); default
-        10. Ignored for ``"uniform"``.
+        Half-width ``w`` of the ``"random"`` declination band (deg), finite
+        and not negative; default 10. Ignored, and not checked, for
+        ``"uniform"``.
     brightness_conversion : BrightnessConversion or str
         Brightness conversion recorded on the model.
     precision : PrecisionConfig
@@ -310,14 +333,18 @@ def create_test_sources(
     reference_frequency : float, optional
         Reference frequency in Hz.
     provenance : SkyProvenance, optional
-        Physical-correctness metadata; a synthetic default when omitted.
+        Physical-correctness metadata; a synthetic default when omitted. The
+        default declares full-sky coverage whatever the declination band: a
+        synthetic sky is the whole sky it describes, and no source exists
+        outside the ring or band. Pass ``provenance`` to declare otherwise.
 
     Raises
     ------
     ValueError
-        If ``distribution`` is unknown, or if the ``"random"`` declination
-        band is empty (a negative ``dec_range_deg``, or a ``dec_deg`` more
-        than ``dec_range_deg`` beyond a pole).
+        If ``distribution`` is unknown; if ``dec_deg`` is not finite, or lies
+        outside ``[-90, 90]`` with ``"uniform"``; or, with ``"random"``, if
+        ``dec_range_deg`` is negative or not finite, or the band lies entirely
+        beyond a pole. Raised before anything is drawn.
     """
     precision = _require_precision(precision)
     brightness_conversion = BrightnessConversion(brightness_conversion)
@@ -327,19 +354,25 @@ def create_test_sources(
             f"distribution must be 'uniform' or 'random', got '{distribution}'"
         )
 
+    if not np.isfinite(dec_deg):
+        raise ValueError(f"dec_deg must be a finite declination, got {dec_deg!r}.")
+
     n = num_sources
 
     resolved_seed: int | None = None
     if distribution == "random":
         half_width = dec_range_deg if dec_range_deg is not None else 10.0
+        if not np.isfinite(half_width) or half_width < 0.0:
+            raise ValueError(
+                "distribution='random' needs a finite dec_range_deg >= 0, got "
+                f"dec_range_deg={half_width!r}."
+            )
         dec_lo = max(-90.0, dec_deg - half_width)
         dec_hi = min(90.0, dec_deg + half_width)
-        # Checked on the band in degrees, before any draw: sin() folds back
-        # beyond the poles, so an empty band can look ordered in sin(dec).
         if not dec_lo <= dec_hi:
             raise ValueError(
                 "distribution='random' has an empty declination band: "
-                "dec_range_deg must be >= 0 and dec_deg must lie in "
+                "dec_deg must lie in "
                 "[-90 - dec_range_deg, 90 + dec_range_deg] degrees, got "
                 f"dec_deg={dec_deg!r} and dec_range_deg={half_width!r}."
             )
@@ -352,9 +385,14 @@ def create_test_sources(
         flux_arr = rng.uniform(flux_range[0], flux_range[1], size=n)
         logger.debug(
             f"Generated {n} random test sources "
-            f"(seed={seed}, dec=[{dec_lo:.1f}, {dec_hi:.1f}]deg)"
+            f"(seed={resolved_seed}, dec=[{dec_lo!r}, {dec_hi!r}] deg)"
         )
     else:
+        if not -90.0 <= dec_deg <= 90.0:
+            raise ValueError(
+                "distribution='uniform' places every source at dec_deg, which "
+                f"must lie in [-90, 90] degrees, got dec_deg={dec_deg!r}."
+            )
         if n == 1:
             ra_deg_arr = np.array([0.0])
             flux_arr = np.array([(flux_range[0] + flux_range[1]) / 2])

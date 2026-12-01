@@ -539,8 +539,7 @@ class TestRandomTestSourceDistribution:
             (-85.0, 10.0, -90.0, -75.0),
             (90.0, 30.0, 60.0, 90.0),
             (-90.0, 30.0, -90.0, -60.0),
-            # Narrow bands, where rounding in arcsin(sin(.)) alone leaves the
-            # band at standard precision unless the result is clipped to it.
+            # Narrow bands, where rounding through arcsin(sin(.)) left the band.
             (90.0, 3e-5, 90.0 - 3e-5, 90.0),
             (-90.0, 3e-5, -90.0, -90.0 + 3e-5),
             (85.0, 1e-12, 85.0 - 1e-12, 85.0 + 1e-12),
@@ -585,7 +584,13 @@ class TestRandomTestSourceDistribution:
     def test_empty_declination_band_is_rejected(
         self, num_sources, dec_deg, dec_range_deg, precision
     ):
-        with pytest.raises(ValueError, match=r"dec_range_deg must be >= 0 and dec_deg"):
+        if not np.isfinite(dec_deg):
+            message = "dec_deg must be a finite declination"
+        elif dec_range_deg is not None and dec_range_deg < 0.0:
+            message = "needs a finite dec_range_deg >= 0"
+        else:
+            message = "empty declination band: dec_deg must lie in"
+        with pytest.raises(ValueError, match=message):
             self._draw(num_sources, 1, dec_deg, dec_range_deg, precision)
 
     def test_empty_declination_band_is_rejected_before_any_draw(
