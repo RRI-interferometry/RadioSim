@@ -1071,14 +1071,36 @@ The VizieR loaders refuse a load with no ``region``, no ``max_rows`` and no
 ``allow_full_catalog: true``, so that a whole catalogue is never downloaded by
 accident. Without a ``region`` the recipe passes ``allow_full_catalog=True``
 itself, because its flux floor bounds the download (1,745 GLEAM EGC rows at
-3.3 Jy; a lower ``bright_catalog_flux_min_jy`` fetches more) and logs it at
-``INFO``. An ``allow_full_catalog``, ``max_rows`` or ``region`` in
+3.3 Jy) and logs it at ``INFO``. An ``allow_full_catalog``, ``max_rows`` or ``region`` in
 ``bright_catalog_kwargs`` replaces that choice:
 ``bright_catalog_kwargs: {allow_full_catalog: false}`` restores the refusal,
 and ``{max_rows: N}`` loads the first ``N`` rows VizieR serves (table order,
 not the brightest). A ``region`` restricts the diffuse and catalogue layers
-alike. RACS, which is fetched through CASDA TAP with its own ``max_rows``
+alike, and is then the combined sky's coverage. A ``region`` given only in
+``bright_catalog_kwargs`` restricts the catalogue alone: the diffuse layer still
+covers the whole sky, without bright sources outside the region, and the result
+says ``FULL_SKY``. RACS, which is fetched through CASDA TAP with its own ``max_rows``
 default, has no such guard and is called as before.
+
+``bright_catalog_flux_min_jy`` cannot be lowered freely. It must be at least the
+diffuse template's subtraction threshold scaled (alpha = -0.7) to the
+catalogue's frequency, or the sources between the two would be counted twice:
+for ``haslam`` (2 Jy at 408 MHz) that is 3.294 Jy for ``gleam`` at 200 MHz and
+4.029 Jy at 150 MHz (``tgss``). A lower floor raises ``ValueError``, and with a
+VizieR or RACS catalogue and a pygdsm template it does so before anything is
+downloaded; so do a confusion band that does not end at the floor and a dN/dS
+preset of another frequency. A lower floor fetches more rows only with a
+template subtracted deeper, declared through
+``diffuse_kwargs={"provenance": ...}``. A ``flux_limit`` in
+``bright_catalog_kwargs`` overrides the floor sent to the catalogue but not the
+one checked here; a value below the scaled threshold fails after the download,
+when the layers are combined (under the default ``mixed_model_policy``).
+
+``nvss``, ``sumss``, ``tgss`` and ``vlass`` list Gaussian shapes, which the
+recipe's HEALPix output cannot hold. A whole-sky load with a floor below the
+table's brightest row of nonzero width is refused before the download, and any
+other load of them is refused after it if it holds such a row.
+``test_sources`` applies the recipe's floor only when ``flux_max`` is given too.
 
 Test Sources
 ^^^^^^^^^^^^
