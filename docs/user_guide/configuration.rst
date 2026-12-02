@@ -501,20 +501,38 @@ not look at the output directory. UVFITS needs:
 - an ASCII telescope name.
 
 A run that breaks one of these rules can be saved as HDF5 or a Measurement Set
-instead. A run with an antenna number above 254 is written to UVFITS with a
-warning that CASA's UVFITS importer may fail on the file; a Measurement Set, or
-for an ``mwa_metafits`` source the ``correlator_input`` or ``tile_rank``
-numbering, avoids that. An antenna name holding NUL is refused when the instrument is
-resolved, before any run and whatever the output, because no result format can
-store it; the message names the antenna.
+instead. Two kinds of antenna number are written to UVFITS with a warning
+(``UvfitsAntennaNumberWarning``), given once per run:
+
+- antenna number 0. CASA 6.7.6 ``importuvfits`` failed on every UVFITS file
+  holding it that was tried (``SSMIndex::getIndex - access to non-existing row
+  18446744073709551615 in column DISH_DIAMETER``; 12- and 4-antenna layouts
+  numbered from 0, and an ``mwa_metafits`` source with the ``correlator_input``
+  numbering, which starts at 0), and imported the same files numbered from 1.
+  A Measurement Set, antennas numbered from 1, or for an ``mwa_metafits``
+  source the ``tile_rank`` numbering (1 to N) avoid it.
+- numbers above 254, which RadioSim refused before. The warning is a caution:
+  CASA 6.7.6 ``importuvfits`` imported every such file tried, numbered up to
+  1,036, 2,047, 3,000 and, in the review of this change, 16,777,216.
+
+An antenna name holding NUL is refused when the instrument is resolved, before
+any run and whatever the output, because no result format can store it; the
+message names the antenna.
 
 Other refusals still come after the run. Those known are the ones that depend
 on the computed visibilities (a non-finite sample, an autocorrelation that is
-not real) and failures of the filesystem itself. A character outside printable
-ASCII in a UVFITS HISTORY line, such as a non-ASCII letter in the antenna
-layout's path or DEL in an antenna name, is written as a JSON ``\uXXXX``
-escape, which decodes back to the same string; a Measurement Set stores it as
-UTF-8.
+not real) and failures of the filesystem itself. A FITS header card holds
+printable ASCII only, so UVFITS escapes the HISTORY characters outside it. In
+the ``RADIOSIM_PROJECTION_JSON=`` record, which is JSON, such a character (a
+non-ASCII letter in the antenna layout's path, DEL in an antenna name) becomes
+a ``\uXXXX`` escape that decodes to the same string. A HISTORY line of the
+result that holds such a character is written as
+``RADIOSIM_HISTORY_LINE_JSON=`` followed by the whole line as a JSON string in
+which the backslash, the quote and the space are escaped as well; ``json``
+decodes it, its cards joined, to the original line. A line of printable ASCII
+is written as it is, unless it starts with ``RADIOSIM_HISTORY_LINE_JSON=``, in
+which case it is written in that form too. A Measurement Set stores every line
+as UTF-8.
 
 The four
 ``collision_policy`` values are ``error``, ``replace``, ``suffix``, and

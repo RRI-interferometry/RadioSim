@@ -359,9 +359,17 @@ the instrument and beam snapshots become stubs naming the instrument and its
 history lines before RadioSim's own become one
 ``result_history_omitted=lines:N;sha256:...`` line.  The record then carries
 ``"provenance_omitted": true``, and every omitted item is in the HDF5 result
-and the summary metadata.  Every reader's count is the one checked: UVFITS
-cuts a line into 72-character cards and its header screen adds a newline per
-card, and pyuvdata's readers add their own framing and version line.
+(the summary JSON keeps the telescope name, the history and the beam, but not
+the antenna table; the stubs' older text says "available in HDF5 or summary
+metadata").  Every reader's count is the one checked: UVFITS cuts a line into
+72-character cards and its header screen adds a newline per card, and
+pyuvdata's readers add their own framing and version line.  A Measurement Set
+also keeps to its reader's 1,024 HISTORY rows.  One reader bound is not
+budgeted: the UVFITS header screen refuses a primary header over 262,144
+bytes, and a result built through the Python API with many short history
+lines can still be refused there after the run (measured on a 3-antenna
+result: 3,082 one-character lines export, 3,083 are refused).
+The two history lines ``Simulator.run()`` writes do not come near it.
 
 Direct Python and ``simulate`` calls never prompt or suffix. ``simulate`` and config
 mode refuse a result format that cannot hold the run before the run; see

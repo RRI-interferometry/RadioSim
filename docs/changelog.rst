@@ -117,7 +117,10 @@ Changed
   does not assume the ``Antenna`` and ``Tile`` orders agree. The value is
   recorded in the instrument snapshot's ``source`` block for an
   ``mwa_metafits`` instrument only, and setting it for another format is
-  rejected. Checked against pyuvdata's metafits reader (``tile``), the
+  rejected. For an ``mwa_metafits`` run with ``correlator_input`` (the old
+  numbering) ``provenance_sha256`` therefore changes, while
+  ``instrument_sha256`` and ``scientific_sha256`` do not; the configuration
+  and instrument snapshots of other sources keep their keys. Checked against pyuvdata's metafits reader (``tile``), the
   ``Antenna`` column (``correlator_input``) and WODEN's own ordering function
   (``tile_rank``, from its source at commit ``675f261``) on 5 real metafits
   files (pyuvdata's 4 test files and PyFHD's 1088285600, 128 tiles each, tile
@@ -125,20 +128,40 @@ Changed
   those 5 the ``Antenna`` and ``Tile`` orders are the same; a constructed
   metafits whose orders differ is in the tests. See
   :doc:`migration_guide`.
-- UVFITS export accepts antenna numbers above 254, up to 16,777,216, and warns
-  (``UvfitsAntennaNumberWarning``) that CASA's UVFITS importer may fail on such
-  a file, naming a Measurement Set and the two small MWA numberings as the
-  alternatives. pyuvdata stores the numbers in single-precision group
-  parameters: in a pyuvdata 3.2.1 write and read of 4 antennas, numbers up to
-  16,777,216 came back exactly and 16,777,217 came back wrong, so numbers
-  above 16,777,216 are refused before the run. Measured with pyuvdata 3.2.1,
-  numbers up to 1,036 (128 antennas), 2,047, 3,000, 65,535 and 70,000 (4
-  antennas each) were written and read back with the same numbers and
-  baselines. CASA 6.7.6's ``importuvfits`` read the files numbered up to
-  1,036, 2,047 and 3,000 and those of 256 and 300 antennas without failing, so
-  the warning is a caution, not a measured failure. The 1 to 255
-  antenna-count rule is unchanged, although pyuvdata wrote and read back 256
-  and 300 antennas.
+- UVFITS export accepts antenna numbers above 254, up to 16,777,216. pyuvdata
+  stores the numbers in single-precision group parameters, which hold every
+  integer up to 2**24 exactly; with pyuvdata 3.2.1, a 4-antenna file holding
+  16,777,217 was written but could not be read back (``ValueError``), so
+  numbers above 16,777,216 are refused before the run. The limit is
+  conservative: the review of this change read back 16,777,218, 33,554,432
+  and 2,147,483,647, which single precision holds exactly. Measured with
+  pyuvdata 3.2.1, numbers up to 1,036 (128 antennas), 2,047, 3,000, 65,535
+  and 70,000 (4 antennas each) were written and read back with the same
+  numbers and baselines. The 1 to 255 antenna-count rule is unchanged,
+  although pyuvdata wrote and read back 256 and 300 antennas.
+- A UVFITS export warns (``UvfitsAntennaNumberWarning``), once per run, about
+  two kinds of antenna number, measured with CASA 6.7.6 ``importuvfits`` on
+  ``fast`` (single-precision) files:
+
+  - antenna number 0. CASA failed on every such file tried ("SSMIndex::getIndex
+    - access to non-existing row 18446744073709551615 in column
+    DISH_DIAMETER"): a 12-antenna layout numbered 0 to 11, and in the review a
+    4-antenna layout numbered from 0 and an ``mwa_metafits`` source with
+    ``correlator_input`` (0 to 5). The same files numbered from 1, and the
+    ``tile_rank`` numbering of that source, imported. The warning names a
+    Measurement Set, numbering from 1 and ``tile_rank`` as what avoids it.
+    RadioSim neither refuses nor renumbers such a run.
+  - numbers above 254, as a caution, not a measured failure: CASA imported
+    every such file tried, numbered up to 1,036 (128 antennas), 2,047 and
+    3,000, and in the review up to 16,777,216, and files of 256 and 300
+    antennas. It names a Measurement Set and ``tile_rank``.
+
+  The above-254 warning of the first version of this change was printed twice
+  in one ``radiosim simulate`` run, by the pre-run check and by the writer,
+  because pyuvdata and Astropy enter ``warnings.catch_warnings``, which resets
+  Python's once-per-location record; ``Simulator.save`` now silences the writer's copy
+  after ``check_result_format`` has warned. A direct ``write_uvfits`` call
+  still warns.
 - ``load_diffuse_sky`` (``gsm2008``, ``gsm2016``, ``lfsm``, ``haslam``) and
   ``load_pysm3`` now default to ``brightness_conversion="rayleigh-jeans"``,
   the temperature definition their maps actually carry (pygdsm returns
@@ -202,10 +225,20 @@ Fixed
   printable ASCII in a HISTORY line, which a FITS header card cannot hold. The
   projection record carried such characters raw, for example a non-ASCII
   letter in the antenna layout's path or DEL in an antenna name (an 8-character
-  ASCII name may hold DEL). They are now written as JSON ``\uXXXX`` escapes
-  (a character above U+FFFF as its surrogate pair), which decode to the same
-  strings, in the record and in the plain HISTORY lines; the line breaks
-  pyuvdata already splits into separate cards are kept. Measured: a layout
+  ASCII name may hold DEL). In the record, which is JSON, they are now
+  written as ``\uXXXX`` escapes (a character above U+FFFF as its surrogate
+  pair), which decode to the same strings. A HISTORY line of the result that
+  holds such a character is written as ``RADIOSIM_HISTORY_LINE_JSON=`` and the
+  whole line as a JSON string, the backslash, the quote and the space escaped
+  too, so a line that already held ``\u00e9`` stays distinct from one that
+  held ``é``; a line of printable ASCII is written as it is unless it starts
+  with that prefix. Measured: 20 batches of 40 lines (the review's two lines
+  ``literal \u00e9 and real é`` and ``literal é and real é``, a Windows path
+  with backslashes, a line starting with the prefix, and 35 random lines from
+  printable ASCII, backslashes, quotes, tabs, line breaks, DEL, ``é``, CJK and
+  an emoji) were written to UVFITS and decoded with ``json`` from pyuvdata's
+  HISTORY and from Astropy's cards: 800 of 800 lines equal; the 149 printable
+  lines without the prefix stood as written. Measured: a layout
   under a folder named ``déjà 📡`` and an antenna named ``A<DEL>B`` both
   export, the record decodes to the exact path and name, and pyuvdata and
   Astropy read the DEL name back unchanged from ``ANNAME``. Measurement Set
@@ -235,9 +268,16 @@ Fixed
   there was before, so its files keep their bytes), then the telescope name
   leaves the instrument stub, then the history lines before RadioSim's own
   become one ``result_history_omitted=lines:N;sha256:...`` line. The record
-  says what it omits, and every omitted item is in the HDF5 result and the
-  summary metadata. What remains after the last step is fixed text, digests
-  and the solver and phase snapshots. Measured: 12 antennas with diameters 14,
+  says what it omits, and every omitted item is in the HDF5 result (the
+  summary JSON keeps the telescope name, history and beam, not the antenna
+  table). A Measurement Set also keeps to its reader's 1,024 HISTORY rows: a
+  result with 1,100 history lines was refused after the run and now exports
+  with the last step. What remains after the last step is fixed text, digests
+  and the solver and phase snapshots. Not budgeted: the UVFITS screen's
+  262,144-byte bound on the whole primary header, so a result built through
+  the Python API with many short history lines can still be refused after the
+  run (3,082 one-character lines export from a 3-antenna result, 3,083 are
+  refused); the two lines ``Simulator.run()`` writes do not come near it. Measured: 12 antennas with diameters 14,
   12 and 6 m (instrument snapshot 4,701 and beam snapshot 8,816 JSON bytes)
   were refused in both formats and now export with the first step. With 12
   antennas of one diameter in a sweep of 8 to 31 channels, UVFITS was refused

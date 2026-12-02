@@ -277,8 +277,10 @@ the tiles 1 to N in increasing `Tile` order (as WODEN does). The name is
 `mwa_metafits` instrument has.
 
 UVFITS export now accepts antenna numbers up to 16777216 (it refused numbers
-above 254) and warns, with `UvfitsAntennaNumberWarning`, when any number is
-above 254.
+above 254). It warns, with `UvfitsAntennaNumberWarning`, when an antenna is
+numbered 0 (CASA 6.7.6 `importuvfits` failed on such files in the cases
+measured, `correlator_input` among them; `tile_rank` numbers from 1) and, as a
+caution, when a number is above 254.
 
 ## Baseline selection
 
