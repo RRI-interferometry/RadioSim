@@ -439,6 +439,20 @@ def test_the_error_names_the_box_or_the_missing_region(server):
         _load_nvss(None, max_rows=5)
 
 
+@pytest.mark.parametrize("max_rows", [0, -1, True])
+@pytest.mark.parametrize("region", [None, WHOLE_SKY], ids=["no-region", "region"])
+def test_a_row_limit_that_is_not_positive_raises_before_any_request(
+    server: Callable[..., list[str]], max_rows: int, region: SkyRegion | None
+) -> None:
+    """astroquery reads 0 and -1 as "no limit": the parent sent
+    ``-out.max=unlimited``, and without a region it passed the guard against
+    an unasked whole-table download."""
+    sent = server((200, _nvss_body()))
+    with pytest.raises(ValueError, match="max_rows must be a positive integer"):
+        _ = _load_nvss(region, max_rows=max_rows)
+    assert sent == []
+
+
 FETCH_ERRORS: list[Exception] = [
     ConnectionError("reset"),
     ConnectionResetError("reset by peer"),

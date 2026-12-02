@@ -903,6 +903,13 @@ def _fetch_vizier_catalog(
     table. Every other sequence of answers either yields that table's rows
     from one answer or raises.
     """
+    if max_rows is not None and (isinstance(max_rows, bool) or max_rows < 1):
+        # astroquery reads a row limit of 0 as "no limit", so 0 downloaded the
+        # whole table past the guard below.
+        raise ValueError(
+            f"max_rows must be a positive integer, or None for no row limit; "
+            f"got {max_rows!r}."
+        )
     if region is None and max_rows is None and not allow_full_catalog:
         raise ValueError(
             f"Catalog '{catalog_key}' requires region=..., max_rows=..., or "
@@ -1793,7 +1800,8 @@ def _load_from_vizier_catalog(
         :func:`~radiosim.core.sky.support.region_filter.apply_point_region_filter`
         (and union deduplication when the region is a multi-cone union).
     max_rows : int, optional
-        Maximum number of rows VizieR returns per query. The server's flux
+        Maximum number of rows VizieR returns per query, a positive integer
+        (0 and negative values raise). The server's flux
         cut and the catalog's row rules are applied by the server first, so
         it counts rows that pass them. The server's flux cut is never stricter
         than ``flux_limit`` but may be looser: on a float column it is lowered
@@ -1822,8 +1830,8 @@ def _load_from_vizier_catalog(
     Raises
     ------
     ValueError
-        If ``catalog_key`` is not in ``VIZIER_POINT_CATALOGS`` or
-        ``flux_limit`` is not finite.
+        If ``catalog_key`` is not in ``VIZIER_POINT_CATALOGS``,
+        ``flux_limit`` is not finite or ``max_rows`` is not positive.
     """
     if catalog_key not in VIZIER_POINT_CATALOGS:
         raise ValueError(

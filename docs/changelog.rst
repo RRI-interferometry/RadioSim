@@ -168,6 +168,15 @@ Fixed
     loaders do. Before, the builtin ``ConnectionError`` and its subclasses
     passed through unnamed. ``TypeError``, ``AttributeError`` and
     ``NameError`` still pass through unchanged.
+  * **Breaking:** a VizieR catalogue load with ``max_rows`` 0, a negative
+    number or ``True`` raises ``ValueError`` before any request. astroquery
+    reads 0 and -1 as "no row limit", so such a load downloaded every row
+    the server selects, and without a ``region`` it was not stopped by the
+    guard that asks for ``allow_full_catalog=True``. The configuration
+    already required ``max_rows >= 1``; only the Python call took 0. A
+    ``realistic_foreground`` call that passes ``max_rows=0`` in
+    ``bright_catalog_kwargs`` is now refused by the catalogue load, which the
+    recipe runs before the diffuse one.
 
 - The UVFITS export of a ``complex64`` (``fast`` preset) result rounds each
   visibility to ``complex64`` once instead of twice. The convention-mapped cube
