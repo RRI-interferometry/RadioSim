@@ -132,10 +132,10 @@ VizieR Flux Limits
 Every VizieR point catalogue (``gleam``, ``vlass``, ``wenss``, ``nvss``,
 ``mals`` and the others in ``VIZIER_POINT_CATALOGS``) applies ``flux_limit``
 the same way: **a row loads exactly when its loaded flux in Jy is at or above
-the limit.** The loaded flux is the catalogued value times the unit factor in
-float64 (``value * 0.001`` for a mJy column), the number the model's
-``point.flux`` holds, so a row at the limit loads and the check can be made on
-the loaded model. A limit of 0 keeps every row with a non-negative flux, and a
+the limit.** The loaded flux is the double nearest the catalogue's printed
+value in Jy, the number the model's ``point.flux`` holds, so a row printed at
+the limit typed loads (4.1 mJy loads as 0.0041 Jy and passes a limit of 0.0041)
+and the check can be made on the loaded model. A limit of 0 keeps every row with a non-negative flux, and a
 positive limit below the catalogue's resolution every row with a positive one
 (a VLASS empty island of zero flux does not load); a negative limit, possible
 from Python, also keeps the catalogue's negative fluxes down to it; a NaN or
@@ -153,21 +153,32 @@ margin necessary or harmless: a column VizieR prints with ``precision="E18"``
 (MALS DR2 ``FluxTot``) is compared at a value a few ulps from the printed one
 in either direction, so a cut equal to a row's printed flux can exclude it;
 and on a column printed to a fixed number of decimals VizieR rounds the cut to
-those decimals (half to even), so ``S1.4>=4.25`` returns the 4.2 mJy rows.
-A cut above 10**15 in the column's unit is sent as that bound, and one below
+those decimals, so ``S1.4>=4.25`` returns the 4.2 mJy rows. A cut halfway
+between two printed values went to the even one in 134 of 140 cuts tried (14 on
+each of ten flux columns, the same on CfA and IDIA, 2026-12-01); the other six,
+all on GLEAM ``Fpwide``, went to the lower one. Either way rows from below the
+limit can come back, never the reverse. A cut above 10**15 in the column's unit is sent as that bound, and one below
 its negative is not sent.
 
-The rule compares the loaded flux, not the printed text. ``value * 0.001`` of
-a printed value that is not a binary fraction (4.1 mJy is
-4.0999999999999996447 as a double) can land one ulp below the double nearest
-the printed Jy value, so such a row at the limit does not load: 4.1 mJy loads
-as 0.0040999999999999995 Jy, below a limit of 0.0041. At whole-mJy limits
-from 1 mJy to 20 Jy no float64 mJy column loses its row at the limit; at the
-non-whole 0.1 mJy limits up to 2 Jy, 1,282 of 18,000 do. A single-precision
-column (LoTSS DR1 ``Sint``, VLSSr ``Sp``, 3C ``S178MHz``) is read as the
-float32 nearest the printed value, so about half of its rows at a limit
-equal to their printed value do not load (LoTSS DR1: 7,998 of those 18,000
-limits).
+Every number is loaded as printed. VizieR declares how many decimals each
+column is printed with, and a value is read back through them: a column served
+in single precision (LoTSS DR1 ``Sint``, VLSSr ``Sp``, 3C ``S178MHz``, the sizes
+of TGSS, SUMSS and NVSS, MALS DR1 ``SpMALS`` and ``Freq``) loads as the double
+nearest the printed number, and a mJy or MHz value as the double nearest its
+printed number in Jy or Hz. A value that is not one its declared decimals can
+print raises. MALS DR2 ``FluxTot`` is printed with 19 digits, more than a double
+holds: it loads as the correctly rounded thousandth of the parsed double, which
+in 3,000 rows (2 deg cone at (298.8, -19.4) deg, CfA, 2026-12-01) was the double
+nearest the printed thousandth every time.
+
+``max_rows`` is a limit per query: a union of cones makes one query per cone.
+A load that reached it warns and says so in ``provenance.notes`` ("VizieR
+stopped the query at max_rows=..."), because it is not a complete sample down
+to the flux limit, and because VizieR does not fix which rows it sends: six
+identical requests for 5 rows with no region returned six different sets of
+rows for 9 of the 15 catalogues on CfA and 10 on IDIA, and LoTSS DR1 did so in
+a 2 deg cone too (2026-12-01; which catalogues do so varies between runs). An
+answer that VizieR cuts off without ``max_rows`` raises. Even a complete answer can come back in another row order.
 
 VLASS Catalog
 ^^^^^^^^^^^^^
@@ -255,14 +266,16 @@ limit all fail the row rules sent with it (the server did not apply them, or a
 column's values or type changed): such an answer cannot show that the
 selection is empty. Rows below the flux limit are dropped whatever they hold
 and are not judged by the rules. Rows that
-fail a rule among rows that pass are dropped with a warning. astroquery caches VizieR answers, so if a server
-outage page was cached, the same query keeps raising after the server
-recovers until that cache entry expires or is cleared. Every VizieR loader
-asks for, and reads, only the one table its registry entry names
+fail a rule among rows that pass are dropped with a warning. An answer that is
+not a catalogue answer (an HTTP error, an outage page, an error VOTable), or
+that reports an error beside its rows, raises naming the server, the table and
+the cone or box; no answer is cached, so a retry asks the server again. Every
+VizieR loader asks for, and reads, only the one table its registry entry names
 (``VIZIER_POINT_CATALOGS[key].vizier_table``, e.g. ``J/ApJS/255/30/comp``),
 never another table of the same catalogue. A ``max_rows`` load without a
 ``region`` returns the first rows VizieR chooses to serve, which can change
-between requests, so use a region for a reproducible sky.
+between requests (`VizieR Flux Limits`_), so use a region without ``max_rows``
+for a reproducible set of sources.
 
 WENSS Catalog
 ^^^^^^^^^^^^^

@@ -38,6 +38,7 @@ Cases (``CASES``: catalogue, region, flux limit in Jy, row selection):
 from __future__ import annotations
 
 import json
+from html import escape
 from pathlib import Path
 
 import numpy as np
@@ -95,3 +96,11 @@ def answer_bytes(name: str) -> bytes:
 # VizieR's answer to ``Sint>=42.99999999999999`` on the integer column Sint:
 # an error VOTable ("Unrecognisable token in: >=42.99999999999999").
 UNRECOGNISABLE_TOKEN_ANSWER = answer_bytes("wenss_43mjy.parent__0")
+
+
+def unrecognisable_token_answer(token: str) -> bytes:
+    """VizieR's error answer to a constraint ``token`` it cannot read (``>=42.5``
+    on an integer column): the captured one with the token it names replaced."""
+    captured = escape(">=42.99999999999999").encode()
+    assert captured in UNRECOGNISABLE_TOKEN_ANSWER
+    return UNRECOGNISABLE_TOKEN_ANSWER.replace(captured, escape(token).encode())

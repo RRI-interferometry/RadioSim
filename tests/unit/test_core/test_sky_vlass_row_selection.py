@@ -374,6 +374,8 @@ def test_selection_loads_exactly_its_defined_rows(
     fake_vizier, row_selection, definition, n_expected
 ):
     table = vlass_cone_table()
+    # VizieR declares Ftot with three decimals (tests/fixtures/vizier_answers).
+    table["Ftot"].meta["precision"] = "3"
     fake_vizier(table)
     kwargs = {} if row_selection is None else {"row_selection": row_selection}
     sky = loader_registry.loader("vlass")(
@@ -386,7 +388,7 @@ def test_selection_loads_exactly_its_defined_rows(
     assert sky.point is not None
     np.testing.assert_allclose(
         np.sort(np.asarray(sky.point.flux)),
-        np.sort(np.asarray(expected["Ftot"], float) * 1e-3),
+        np.sort([float(f"{mjy:.3f}e-3") for mjy in expected["Ftot"]]),
         rtol=0,
         atol=0,
     )

@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<VOTABLE version="1.4" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns="http://www.ivoa.net/xml/VOTable/v1.3"
+  xsi:schemaLocation="http://www.ivoa.net/xml/VOTable/v1.3 http://www.ivoa.net/xml/VOTable/v1.3">
+ <DESCRIPTION>
+   VizieR Astronomical Server vizier.cfa.harvard.edu
+    Date: 2026-12-01T19:21:03 [V7.6.1]
+   Explanations and Statistics of UCDs:			See LINK below
+   In case of problem, please report to:	cds-question@unistra.fr
+ </DESCRIPTION>
+<!-- VOTable description at http://www.ivoa.net/Documents/latest/VOT.html -->
+<INFO name="service_protocol" value="ASU">  IVOID of the protocol through which the data was retrieved</INFO>
+<INFO name="request_date" value="2026-12-01T19:21:03">  Query execution date</INFO>
+<INFO name="request" value="https://vizier.cfa.harvard.edu/viz-bin/votable?-oc.form=d&amp;-source=J/A+A/598/A78/table3&amp;-out.max=25&amp;-out=RAJ2000,DEJ2000,Stotal,Maj,Min,PA&amp;Stotal=&amp;gt;=0&amp;">  Full request URL (POST)</INFO>
+<INFO name="contact" value="cds-question@unistra.fr">  Email or URL to contact publisher</INFO>
+<INFO name="server_software" value="VizieR/7.6.1">  Software version</INFO>
+<INFO name="publisher" value="CDS">  Data centre that produced the VOTable</INFO>
+<INFO name="header_format" value="mini"/>
+<INFO name="header_format" value="mini"/>
+
+<RESOURCE ID="yCat_35980078" name="J/A+A/598/A78" type="results">
+  <DESCRIPTION>The GMRT 150MHz all-sky radio survey (Intema+, 2017)</DESCRIPTION>  <INFO name="ivoid" value="ivo://cds.vizier/j/a+a/598/a78">    IVOID of underlying data collection  </INFO>
+  <INFO name="data_ivoid" value="ivo://cds.vizier/j/a+a/598/a78">    IVOID of underlying data collection  </INFO>
+  <INFO name="creator" value="Intema H.T.">    First author or institution  </INFO>
+  <INFO name="cites" value="bibcode:2017A&amp;A...598A..78I">    Article or Data origin sources  </INFO>
+  <INFO name="journal" value="A&amp;A">    Journal name  </INFO>
+  <INFO name="original_date" value="2017">    Year of the article publication  </INFO>
+  <INFO name="reference_url" value="https://cdsarc.cds.unistra.fr/viz-bin/cat/J/A+A/598/A78">    Dataset landing page  </INFO>
+  <INFO name="citation" value="doi:10.26093/cds/vizier.35980078">    Dataset identifier that can be used for citation  </INFO>
+  <INFO name="publication_date" value="2017-03-15">    Date of first publication in the data centre  </INFO>
+  <INFO name="rights_uri" value="https://cds.unistra.fr/vizier-org/licences_vizier.html">    Licence URI  </INFO>
+
+  <COOSYS ID="J2000" system="eq_FK5" equinox="J2000"/>
+  <TABLE ID="J_A_A_598_A78_table3" name="J/A+A/598/A78/table3">
+    <DESCRIPTION>Full source catalog of TGSS ADR1 150 MHz sources</DESCRIPTION>
+    <!-- Definitions of GROUPs and FIELDs -->
+    <FIELD name="RAJ2000" ucd="POS_EQ_RA_MAIN" ref="J2000" datatype="double" width="9" precision="5" unit="deg">
+      <DESCRIPTION>Centroid right ascension (J2000)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="DEJ2000" ucd="POS_EQ_DEC_MAIN" ref="J2000" datatype="double" width="9" precision="5" unit="deg">
+      <DESCRIPTION>Centroid declination (J2000)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="Stotal" ucd="PHOT_FLUX_RADIO_150M" datatype="double" width="9" precision="1" unit="mJy">
+      <DESCRIPTION>Total (integrated) flux density at 150MHz</DESCRIPTION>
+    </FIELD>
+    <FIELD name="Maj" ucd="EXTENSION_DIAM" datatype="float" width="5" precision="1" unit="arcsec">
+      <DESCRIPTION>Gaussian fit major axis</DESCRIPTION>
+    </FIELD>
+    <FIELD name="Min" ucd="EXTENSION_MIN" datatype="float" width="5" precision="1" unit="arcsec">
+      <DESCRIPTION>Gaussian fit minor axis</DESCRIPTION>
+    </FIELD>
+    <FIELD name="PA" ucd="POS_POS-ANG" datatype="float" width="5" precision="1" unit="deg">
+      <DESCRIPTION>[] Gaussian fit position angle (2)</DESCRIPTION>
+    </FIELD>
+<DATA><TABLEDATA>
+<TR><TD>004.96617</TD><TD>-51.50132</TD><TD>246.1</TD><TD>77.3</TD><TD>25.9</TD><TD>-1.4</TD></TR>
+<TR><TD>004.93207</TD><TD>-52.14418</TD><TD>190.0</TD><TD>78.6</TD><TD>27.8</TD><TD>-0.5</TD></TR>
+<TR><TD>004.69904</TD><TD>-50.88739</TD><TD>78.4</TD><TD>74.5</TD><TD>25.8</TD><TD>-0.5</TD></TR>
+<TR><TD>004.70384</TD><TD>-51.24956</TD><TD>3515.3</TD><TD>77.4</TD><TD>27.5</TD><TD>-0.7</TD></TR>
+<TR><TD>004.74587</TD><TD>-52.37137</TD><TD>199.1</TD><TD>84.3</TD><TD>35.2</TD><TD>-7.7</TD></TR>
+<TR><TD>004.66706</TD><TD>-51.08710</TD><TD>30.7</TD><TD>90.7</TD><TD>29.5</TD><TD>6.2</TD></TR>
+<TR><TD>004.59484</TD><TD>-50.49120</TD><TD>562.2</TD><TD>74.7</TD><TD>27.2</TD><TD>-0.7</TD></TR>
+<TR><TD>004.54188</TD><TD>-50.92740</TD><TD>121.6</TD><TD>73.2</TD><TD>25.0</TD><TD>-1.2</TD></TR>
+<TR><TD>004.62078</TD><TD>-52.55950</TD><TD>101.7</TD><TD>75.3</TD><TD>24.6</TD><TD>-1.2</TD></TR>
+<TR><TD>004.59823</TD><TD>-52.33037</TD><TD>265.9</TD><TD>77.7</TD><TD>29.3</TD><TD>-3.8</TD></TR>
+<TR><TD>004.47194</TD><TD>-50.76615</TD><TD>154.7</TD><TD>73.1</TD><TD>24.9</TD><TD>-0.6</TD></TR>
+<TR><TD>004.53177</TD><TD>-52.20119</TD><TD>76.9</TD><TD>91.9</TD><TD>27.7</TD><TD>-1.7</TD></TR>
+<TR><TD>004.53080</TD><TD>-52.54954</TD><TD>151.8</TD><TD>83.8</TD><TD>28.8</TD><TD>-2.1</TD></TR>
+<TR><TD>004.41889</TD><TD>-50.44385</TD><TD>97.5</TD><TD>85.4</TD><TD>29.9</TD><TD>0.6</TD></TR>
+<TR><TD>004.48076</TD><TD>-52.01360</TD><TD>57.1</TD><TD>76.1</TD><TD>26.2</TD><TD>-1.0</TD></TR>
+<TR><TD>004.45205</TD><TD>-51.68288</TD><TD>159.9</TD><TD>83.1</TD><TD>26.8</TD><TD>-2.5</TD></TR>
+<TR><TD>004.37048</TD><TD>-50.48365</TD><TD>374.8</TD><TD>76.0</TD><TD>26.4</TD><TD>-0.6</TD></TR>
+<TR><TD>004.30745</TD><TD>-50.42816</TD><TD>45.5</TD><TD>81.3</TD><TD>24.6</TD><TD>-0.7</TD></TR>
+<TR><TD>004.29469</TD><TD>-51.97226</TD><TD>67.6</TD><TD>85.1</TD><TD>25.5</TD><TD>-2.8</TD></TR>
+<TR><TD>004.24674</TD><TD>-51.94632</TD><TD>65.6</TD><TD>82.8</TD><TD>26.1</TD><TD>-1.1</TD></TR>
+<TR><TD>004.14665</TD><TD>-51.36666</TD><TD>131.4</TD><TD>89.5</TD><TD>26.5</TD><TD>-3.9</TD></TR>
+<TR><TD>004.11342</TD><TD>-50.46543</TD><TD>126.5</TD><TD>75.3</TD><TD>25.3</TD><TD>-1.4</TD></TR>
+<TR><TD>004.11495</TD><TD>-51.29947</TD><TD>2420.9</TD><TD>75.8</TD><TD>27.0</TD><TD>0.0</TD></TR>
+<TR><TD>004.06429</TD><TD>-50.29159</TD><TD>120.7</TD><TD>76.4</TD><TD>25.4</TD><TD>-0.6</TD></TR>
+<TR><TD>004.05351</TD><TD>-50.67125</TD><TD>86.9</TD><TD>77.5</TD><TD>26.8</TD><TD>-0.7</TD></TR>
+</TABLEDATA></DATA>
+<INFO name="matches" value="25">matching records</INFO>
+
+<INFO name="Warning" value="truncated result (maxtup=25)"/><INFO name="QUERY_STATUS" value="OVERFLOW"> value="truncated result (maxtup=25)"</INFO>
+
+  </TABLE>
+</RESOURCE>
+</VOTABLE>

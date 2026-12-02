@@ -1258,8 +1258,8 @@ def test_the_audit_frequency_is_the_catalogue_value(fake_vizier):
     below the old 1284 MHz label."""
     sky = _load("audit_9am", fake_vizier)
     index = int(np.argmax(sky.point.flux))
-    # The catalogue's mJy value times the registry's 1e-3 to Jy.
-    assert sky.point.flux[index] == 15.70989945562999779 * 1e-3
+    # VizieR prints 1.570989945562999779e+01 mJy.
+    assert sky.point.flux[index] == float("1.570989945562999779e-02")
     np.testing.assert_allclose(
         sky.point.ref_freq[index], 1270660988.124, rtol=0, atol=np.spacing(1.27e9)
     )
@@ -1337,18 +1337,21 @@ FILTERED_WORDING = "no fetched row passed the flux limit, row rules and region"
 
 
 @pytest.mark.parametrize(
-    ("kwargs", "n_fetched"),
+    ("kwargs", "n_fetched", "stopped"),
     [
-        ({"region": SkyRegion.cone(169.4435, -3.9414, 10.0 / 3600.0)}, 2),
-        ({"max_rows": 1, "allow_full_catalog": True}, 1),
+        ({"region": SkyRegion.cone(169.4435, -3.9414, 10.0 / 3600.0)}, 2, False),
+        ({"max_rows": 1, "allow_full_catalog": True}, 1, True),
     ],
     ids=["cone", "max_rows"],
 )
-def test_an_empty_load_says_rows_were_claimed(fake_vizier, caplog, kwargs, n_fetched):
+def test_an_empty_load_says_rows_were_claimed(
+    fake_vizier, caplog, kwargs, n_fetched, stopped
+):
     """J111925.22-030251.6 lists this source only as a Real = false row, so
     under ``real`` it claims the two farther detections: every fetched row is
     dropped by the coverage rule, and the one warning says so, not that no row
-    passed the flux limit (as on 0536093)."""
+    passed the flux limit (as on 0536093). A load stopped at ``max_rows`` says
+    that too, in a warning of its own and in the empty model's notes."""
     fake_vizier(full_cone("j1117_claimed_10as"))
     with caplog.at_level(logging.WARNING):
         sky = loader_registry.loader("mals")(
@@ -1356,8 +1359,10 @@ def test_an_empty_load_says_rows_were_claimed(fake_vizier, caplog, kwargs, n_fet
         )
     assert sky.n_point_sources == 0
     warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
-    assert len(warnings) == 1
-    message = warnings[0].getMessage()
+    assert len(warnings) == 1 + stopped
+    assert ("max_rows=1" in warnings[0].getMessage()) == stopped
+    assert ("max_rows=1" in sky.provenance.notes) == stopped
+    message = warnings[-1].getMessage()
     assert f"each of the {n_fetched} fetched row(s)" in message
     assert CLAIMED_WORDING in message
     assert FILTERED_WORDING not in message

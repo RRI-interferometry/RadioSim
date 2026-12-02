@@ -7,11 +7,11 @@ import logging
 from typing import Any
 
 from astroquery.utils.tap.core import TapPlus
-from astroquery.vizier import Vizier
 
 from radiosim.utils.network import require_service
 
 from ...registry import CASDA_TAP_URL, RACS_CATALOGS, VIZIER_POINT_CATALOGS
+from .core import Vizier
 
 logger = logging.getLogger(__name__)
 

@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<VOTABLE version="1.4" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns="http://www.ivoa.net/xml/VOTable/v1.3"
+  xsi:schemaLocation="http://www.ivoa.net/xml/VOTable/v1.3 http://www.ivoa.net/xml/VOTable/v1.3">
+ <DESCRIPTION>
+   VizieR Astronomical Server vizier.cfa.harvard.edu
+    Date: 2026-12-01T19:21:10 [V7.6.1]
+   Explanations and Statistics of UCDs:			See LINK below
+   In case of problem, please report to:	cds-question@unistra.fr
+ </DESCRIPTION>
+<!-- VOTable description at http://www.ivoa.net/Documents/latest/VOT.html -->
+<INFO name="service_protocol" value="ASU">  IVOID of the protocol through which the data was retrieved</INFO>
+<INFO name="request_date" value="2026-12-01T19:21:10">  Query execution date</INFO>
+<INFO name="request" value="https://vizier.cfa.harvard.edu/viz-bin/votable?-oc.form=d&amp;-source=J/A+A/622/A1/lotssdr1&amp;-out.max=25&amp;-out=RAJ2000,DEJ2000,Sint&amp;Sint=&amp;gt;=0&amp;">  Full request URL (POST)</INFO>
+<INFO name="contact" value="cds-question@unistra.fr">  Email or URL to contact publisher</INFO>
+<INFO name="server_software" value="VizieR/7.6.1">  Software version</INFO>
+<INFO name="publisher" value="CDS">  Data centre that produced the VOTable</INFO>
+<INFO name="header_format" value="mini"/>
+<INFO name="header_format" value="mini"/>
+
+<RESOURCE ID="yCat_36220001" name="J/A+A/622/A1" type="results">
+  <DESCRIPTION>LOFAR Two-metre Sky Survey DR1 source catalog (Shimwell+, 2019)</DESCRIPTION>  <INFO name="ivoid" value="ivo://cds.vizier/j/a+a/622/a1">    IVOID of underlying data collection  </INFO>
+  <INFO name="data_ivoid" value="ivo://cds.vizier/j/a+a/622/a1">    IVOID of underlying data collection  </INFO>
+  <INFO name="creator" value="Shimwell T.W.">    First author or institution  </INFO>
+  <INFO name="cites" value="bibcode:2019A&amp;A...622A...1S">    Article or Data origin sources  </INFO>
+  <INFO name="journal" value="A&amp;A">    Journal name  </INFO>
+  <INFO name="original_date" value="2019">    Year of the article publication  </INFO>
+  <INFO name="reference_url" value="https://cdsarc.cds.unistra.fr/viz-bin/cat/J/A+A/622/A1">    Dataset landing page  </INFO>
+  <INFO name="citation" value="doi:10.26093/cds/vizier.36220001">    Dataset identifier that can be used for citation  </INFO>
+  <INFO name="publication_date" value="2019-07-26">    Date of first publication in the data centre  </INFO>
+  <INFO name="rights_uri" value="https://cds.unistra.fr/vizier-org/licences_vizier.html">    Licence URI  </INFO>
+
+  <COOSYS ID="J2000" system="eq_FK5" equinox="J2000"/>
+  <TABLE ID="J_A_A_622_A1_lotssdr1" name="J/A+A/622/A1/lotssdr1">
+    <DESCRIPTION>LoTSS-DR1 source catalogue</DESCRIPTION>
+    <!-- Definitions of GROUPs and FIELDs -->
+    <FIELD name="RAJ2000" ucd="POS_EQ_RA_MAIN" ref="J2000" datatype="double" width="8" precision="4" unit="deg">
+      <DESCRIPTION>Right ascension (J2000)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="DEJ2000" ucd="POS_EQ_DEC_MAIN" ref="J2000" datatype="double" width="8" precision="4" unit="deg">
+      <DESCRIPTION>Declination (J2000)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="Sint" ucd="PHOT_FLUX_RADIO_150M" datatype="float" width="7" precision="1" unit="mJy">
+      <DESCRIPTION>Total flux at 120-168MHz</DESCRIPTION>
+    </FIELD>
+<DATA><TABLEDATA>
+<TR><TD>185.2852</TD><TD>+49.2280</TD><TD>1.5</TD></TR>
+<TR><TD>185.2827</TD><TD>+49.3311</TD><TD>0.8</TD></TR>
+<TR><TD>185.2857</TD><TD>+49.5227</TD><TD>0.4</TD></TR>
+<TR><TD>185.2668</TD><TD>+49.1399</TD><TD>2.4</TD></TR>
+<TR><TD>185.2710</TD><TD>+49.2444</TD><TD>0.4</TD></TR>
+<TR><TD>185.2780</TD><TD>+49.4056</TD><TD>0.3</TD></TR>
+<TR><TD>185.2757</TD><TD>+49.4856</TD><TD>0.7</TD></TR>
+<TR><TD>185.2694</TD><TD>+49.3688</TD><TD>0.4</TD></TR>
+<TR><TD>185.2805</TD><TD>+49.6333</TD><TD>0.5</TD></TR>
+<TR><TD>185.2703</TD><TD>+49.5648</TD><TD>0.7</TD></TR>
+<TR><TD>185.2690</TD><TD>+49.6147</TD><TD>0.3</TD></TR>
+<TR><TD>185.2669</TD><TD>+49.6745</TD><TD>36.9</TD></TR>
+<TR><TD>185.2768</TD><TD>+49.9252</TD><TD>0.5</TD></TR>
+<TR><TD>185.2392</TD><TD>+49.3306</TD><TD>60.3</TD></TR>
+<TR><TD>185.2555</TD><TD>+49.5294</TD><TD>0.6</TD></TR>
+<TR><TD>185.2614</TD><TD>+49.6500</TD><TD>0.6</TD></TR>
+<TR><TD>185.2645</TD><TD>+49.7563</TD><TD>2.0</TD></TR>
+<TR><TD>185.2492</TD><TD>+49.4052</TD><TD>0.5</TD></TR>
+<TR><TD>185.2475</TD><TD>+49.3660</TD><TD>0.3</TD></TR>
+<TR><TD>185.2547</TD><TD>+49.6758</TD><TD>48.9</TD></TR>
+<TR><TD>185.2606</TD><TD>+49.7661</TD><TD>3.5</TD></TR>
+<TR><TD>185.2556</TD><TD>+49.6235</TD><TD>0.4</TD></TR>
+<TR><TD>185.2616</TD><TD>+49.7847</TD><TD>0.6</TD></TR>
+<TR><TD>185.2721</TD><TD>+50.1093</TD><TD>0.4</TD></TR>
+<TR><TD>185.2544</TD><TD>+49.7560</TD><TD>2.3</TD></TR>
+</TABLEDATA></DATA>
+<INFO name="matches" value="25">matching records</INFO>
+
+<INFO name="Warning" value="truncated result (maxtup=25)"/><INFO name="QUERY_STATUS" value="OVERFLOW"> value="truncated result (maxtup=25)"</INFO>
+
+  </TABLE>
+</RESOURCE>
+</VOTABLE>

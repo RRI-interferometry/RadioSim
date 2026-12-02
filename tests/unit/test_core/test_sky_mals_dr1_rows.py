@@ -556,8 +556,8 @@ def test_default_load_counts_the_audit_source_once(fake_vizier):
     # The kept detection is the one nearest its pointing centre (34.45 arcmin,
     # not 76.58 arcmin from its own pointing).
     assert _loaded_keys(sky) == _table_keys(table[:1])
-    # Flux is the catalogue's mJy value times the registry's 1e-3 to Jy.
-    np.testing.assert_array_equal(sky.point.flux, [17.660 * 1e-3])
+    # 17.660 mJy as VizieR prints it: the double nearest 0.017660 Jy.
+    np.testing.assert_array_equal(sky.point.flux, [0.017660])
 
 
 @pytest.mark.parametrize("name", ["j2319_6am", "j0636_6am", "j0951_3am"])
@@ -1233,7 +1233,10 @@ def test_rows_carry_their_catalogued_frequency(fake_vizier, name, selection):
         np.round(_column(expected, "Flux"), 3).tolist(),
         strict=True,
     )
-    spmals = _column(expected, "SpMALS")
+    # SpMALS is served in single precision and printed with four decimals of
+    # its mantissa (``precision="E4"``): -4.1492e-01 loads as -0.41492, not as
+    # the single-precision -0.41492000222206116.
+    spmals = [float(f"{value:.4e}") for value in _column(expected, "SpMALS")]
     for key, hz, alpha_row in zip(keys, _printed_hz(expected), spmals, strict=True):
         ref_freq, alpha = loaded[key]
         assert ref_freq == hz  # the printed MHz value, exactly, in Hz
@@ -1250,7 +1253,7 @@ def test_audit_frequencies_are_the_catalogue_values(fake_vizier):
     spw9 = _load("audit_10as", fake_vizier, "spw9")
     assert spw2.point.ref_freq.tolist() == [1006070000.0]
     assert spw9.point.ref_freq.tolist() == [1381010000.0]
-    assert spw9.point.flux.tolist() == [13.357 * 1e-3]
+    assert spw9.point.flux.tolist() == [0.013357]
 
 
 def _audit_with(change):
