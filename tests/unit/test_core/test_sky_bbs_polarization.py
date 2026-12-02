@@ -638,6 +638,11 @@ def test_zero_qu_at_a_reference_wavelength_store_positive_zeros(tmp_path, lambda
     [
         ("PolarizedFraction, PolarizationAngle, RotationMeasure", "0, 0.3, 2.0"),
         ("Q, U, ReferenceWavelength, RotationMeasure", "0, 0, 1.5, 2.0"),
+        # DP3 refuses these two (SkymodelToSourceDB.cc:826-835); RadioSim
+        # follows PointSourceData, where a rotation with nothing to turn needs
+        # no reference frequency.
+        ("Q, U, RotationMeasure", "0, 0, 2.0"),
+        ("Q, U, RotationMeasure", "0.0, -0.0, 2.0"),
     ],
 )
 def test_zero_polarization_needs_no_reference_frequency(tmp_path, columns, values):
@@ -904,8 +909,14 @@ REJECTED = (
     pytest.param(
         "Name, Type, Ra, Dec, I, Q, U, RotationMeasure",
         "bad, POINT, 01:00:00, +10.00.00, 10.0, 1.0, 0.5, 2.0",
-        r"'bad'.*needs a ReferenceFrequency or a ReferenceWavelength",
+        r"'bad'.*nonzero Q or U needs a ReferenceFrequency or a ReferenceWavelength",
         id="qu-rm-without-reference",
+    ),
+    pytest.param(
+        "Name, Type, Ra, Dec, I, Q, U, RotationMeasure",
+        "bad, POINT, 01:00:00, +10.00.00, 10.0, 0, 0.5, 2.0",
+        r"'bad'.*nonzero Q or U needs a ReferenceFrequency or a ReferenceWavelength",
+        id="u-only-nonzero-rm-without-reference",
     ),
     pytest.param(
         f"Name, Type, Ra, Dec, I, {REF}, SpectralIndex, Q, U, RotationMeasure, "

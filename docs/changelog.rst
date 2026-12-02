@@ -224,8 +224,11 @@ Fixed
     ``ref_freq``, so ``create_from_arrays``, ``create_test_sources`` and the
     loaders do too. A rotation measure on a row whose Q and U are 0 at every
     frequency rotates nothing: that row needs no reference frequency and keeps
-    its rotation measure as stored, as DP3 loads it (a provisional reading of
-    decision D09 item 1, open to the owner). Such
+    its rotation measure as stored (decision D09 item 1, as the owner
+    accepted it). DP3 loads such a BBS row when its polarization is a
+    ``PolarizedFraction`` of 0 or ``Q = U = 0`` at a ``ReferenceWavelength``,
+    and refuses ``Q = U = 0`` with neither a reference frequency nor a
+    wavelength; RadioSim loads all three. Such
     a source used to be kept with ``ref_freq`` 0 and had no single spectrum: a
     ``test_sources`` entry with ``spectral_index: -2`` had the same flux at 100
     and 200 MHz in point form, and a 200/100 MHz kelvin ratio of 0.0625 in

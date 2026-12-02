@@ -539,8 +539,10 @@ def _read_bbs_polarization_fields(
 
     The accepted and rejected combinations are those of DP3's makesourcedb,
     ``parmdb/SkymodelToSourceDB.cc`` ``process`` (lines 820-851) and
-    ``calcRMParam`` (lines 720-722). Every rejection raises ``ValueError``
-    naming the source and the fields.
+    ``calcRMParam`` (lines 720-722), with one exception: a RotationMeasure
+    with ``Q = 0`` and ``U = 0`` needs no reference frequency or wavelength,
+    which DP3 asks for. Every rejection raises ``ValueError`` naming the
+    source and the fields.
     """
     fields = _BbsPolarizationFields(
         q=get("q", ""),
@@ -583,10 +585,15 @@ def _read_bbs_polarization_fields(
                 f"{label}: RotationMeasure with both Q/U and "
                 "PolarizedFraction/PolarizationAngle. Give one pair, not both."
             )
-        if not fields.reference_wavelength and ref_freq <= 0:
+        # DP3 refuses this row whatever Q and U hold (SkymodelToSourceDB.cc
+        # :826-835). A rotation measure turns only a nonzero Q or U, so a row
+        # whose Q and U are 0 needs no reference, as in PointSourceData.
+        rotates = float(fields.q) != 0 or float(fields.u) != 0
+        if rotates and not fields.reference_wavelength and ref_freq <= 0:
             raise ValueError(
-                f"{label}: RotationMeasure with Q/U needs a ReferenceFrequency or a "
-                "ReferenceWavelength (the wavelength at which Q and U are given)."
+                f"{label}: RotationMeasure with a nonzero Q or U needs a "
+                "ReferenceFrequency or a ReferenceWavelength (the wavelength at "
+                "which Q and U are given)."
             )
         if (
             fields.reference_wavelength
