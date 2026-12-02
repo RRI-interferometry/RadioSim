@@ -583,9 +583,12 @@ def _check_position_columns(columns: list[str], fixed: Mapping[str, str]) -> Non
     """Refuse a format that does not give each coordinate exactly once.
 
     DP3 refuses ``Ra`` together with any of ``RaH``/``RaD``/``RaM``/``RaS``,
-    and ``RaH`` with ``RaD`` (``checkRaDec``); OSKAR refuses a format with
-    more than one right-ascension column ("need one RA and one Dec column").
-    Both refuse a format with none. The same holds for ``Dec``.
+    and ``RaH`` with ``RaD`` (``checkRaDec``); it does not read ``ra_deg``.
+    OSKAR refuses a format with more than one right-ascension column ("need
+    one RA and one Dec column"), so it also refuses ``RaD`` with ``ra_deg``,
+    which DP3 does not, and DP3's ``RaH, RaM, RaS``, which DP3 reads and
+    RadioSim reads as DP3 does. Both refuse a format with none. The same
+    holds for ``Dec``.
     """
     present = {c.lower() for c in columns} | set(fixed)
     for label, (main, parts, oskar) in _POSITION_COLUMNS.items():
@@ -593,10 +596,14 @@ def _check_position_columns(columns: list[str], fixed: Mapping[str, str]) -> Non
         whole = [name for name in (main, oskar, *parts[:2]) if name in present]
         minutes_seconds = [name for name in parts[2:] if name in present]
         if len(whole) > 1:
+            readers = (
+                "DP3 and OSKAR both refuse"
+                if len([name for name in whole if name != oskar]) > 1
+                else f"OSKAR refuses (DP3 does not read {oskar})"
+            )
             raise ValueError(
                 f"the format gives the {coordinate} in more than one column "
-                f"({', '.join(whole)}). DP3 and OSKAR both refuse such a format, "
-                "so keep one."
+                f"({', '.join(whole)}). {readers} such a format, so keep one."
             )
         if minutes_seconds and whole and whole[0] in (main, oskar):
             raise ValueError(

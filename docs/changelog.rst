@@ -59,13 +59,15 @@ Added
   degrees, OSKAR's ``ra_deg``/``dec_deg``, and DP3's ``RaH``, ``RaM``,
   ``RaS``, ``DecH``, ``DecM``, ``DecS``, combined as DP3's ``string2pos`` does.
   A format that gives a coordinate twice or not at all is refused at its
-  format line, as both readers refuse it; a missing ``Ra`` column used to put
+  format line, as OSKAR refuses it (and DP3, except ``RaD`` with ``ra_deg``, a
+  name DP3 does not read); a missing ``Ra`` column used to put
   every source at Ra = 0.
 
   Rows read as DP3 and OSKAR read them, or as OSKAR reads a form only OSKAR
   reads: quoted values are read without their quotes,
   and a separator inside quotes does not split (``'1.5'`` was refused,
-  ``'GAUSSIAN'`` loaded as a point, ``"a,b"`` split the row); an empty column
+  ``'GAUSSIAN'`` with no axes escaped the empty-shape refusal and loaded as a
+  point, ``"a,b"`` split the row); an empty column
   name takes a field (it shifted every later field); ``Name=value`` without
   quotes is a default, as OSKAR reads it (the column was read as one named
   ``I=1.5``); a format line separated by blanks, and its rows, are read

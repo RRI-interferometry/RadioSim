@@ -1698,7 +1698,10 @@ define for it: ``RaD`` and ``DecD`` in degrees (both readers), OSKAR's
 ``ra_deg`` and ``dec_deg``, and DP3's parts ``RaH``, ``RaM``, ``RaS``,
 ``DecH``, ``DecM`` and ``DecS``, which DP3 adds as hours or degrees, minutes
 and seconds. A format that gives a coordinate in more than one of these, or in
-none, is refused, as both readers refuse it. A position that is not finite is
+none, is refused. OSKAR refuses every such format and DP3 all but ``RaD`` with
+``ra_deg``, a name DP3 does not read. OSKAR also refuses DP3's ``RaH``,
+``RaM``, ``RaS`` as three right-ascension columns; RadioSim reads them as DP3
+does. A position that is not finite is
 refused, as DP3 refuses it. An empty ``Ra`` or ``Dec`` field reads as 0, as
 OSKAR reads it.
 
@@ -1717,7 +1720,10 @@ the file has what it concerns, refused when the file has none, and recorded in
   with unequal axes). ``dp3`` reads them as 1 Jy, 1 arcsec and 1 deg.
   ``oskar`` reads an empty field as 0, as OSKAR and WSClean do, and refuses a
   file without a Stokes I column and a row that ends before its Stokes I
-  field, as OSKAR refuses them.
+  field, as OSKAR refuses them. It is not all of OSKAR's reading: OSKAR
+  refuses any row with fewer fields than the format, while ``oskar`` reads a
+  missing shape field as 0, so a ``GAUSSIAN`` row with an empty major axis
+  loads as a point.
 - ``polarization_spectrum`` (``fixed`` or ``follows_stokes_i``): Q, U and V of
   a row with a spectral slope and no ``RotationMeasure`` field. ``fixed`` keeps
   them at their values in the file at every frequency, as DP3 does;

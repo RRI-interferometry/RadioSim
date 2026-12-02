@@ -2640,8 +2640,8 @@ the file has what it concerns, refused when the file has none, and recorded in
 | Q, U or V with a spectral slope and no `RotationMeasure` field | Q, U, V scaled with Stokes I | needs `polarization_spectrum: follows_stokes_i` (the old reading, OSKAR's) or `fixed` (DP3's) |
 | Logarithmic row with an empty or missing `SpectralIndex` and a reference frequency | power law -0.7 | flat; write `SpectralIndex='[-0.7]'` for the old spectrum |
 | `RaD`/`DecD`, `ra_deg`/`dec_deg`, `RaH`/`RaM`/`RaS`, `DecH`/`DecD`/`DecM`/`DecS` columns | ignored; the position was 0 | read, in degrees or as DP3's parts |
-| A format with `Ra` and `RaD` (or any second right ascension or declination), or with none | the second column ignored; a missing one read as 0 | `ValueError` at the format line, as DP3 and OSKAR refuse it |
-| A quoted value (`'1.5'`, `'GAUSSIAN'`) or a comma inside quotes | `ValueError`, or the wrong type or split | the value without its quotes |
+| A format with `Ra` and `RaD` (or any second right ascension or declination), or with none | the second column ignored; a missing one read as 0 | `ValueError` at the format line, as OSKAR refuses it (DP3 too, except `RaD` with `ra_deg`, a name DP3 does not read) |
+| A quoted value (`'1.5'`, `'GAUSSIAN'`) or a comma inside quotes | `ValueError`, a split row, or (`'GAUSSIAN'` without axes) a point that escaped the empty-shape refusal | the value without its quotes |
 | An empty column name (`Name, , Ra`) | dropped, shifting later fields | a column whose field is not read |
 | `I=1.5` in the format line, without quotes | column named `I=1.5`, default lost | default `1.5`, as OSKAR reads it |
 | A format line separated by blanks (`# (Ra Dec I)=format`) | a comment (numeric layout, degrees) | a format line; its bare numbers need `plain_angle_unit` |

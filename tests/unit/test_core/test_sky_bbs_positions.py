@@ -200,11 +200,16 @@ def test_degree_columns_hold_plain_numbers_only(tmp_path, value):
 @pytest.mark.parametrize(
     ("columns", "message"),
     [
-        ("Ra, Dec, RaD, DecD", r"right ascension in more than one column \(ra, rad\)"),
+        (
+            "Ra, Dec, RaD, DecD",
+            r"right ascension in more than one column \(ra, rad\)\. DP3 and OSKAR "
+            r"both refuse",
+        ),
         ("RaH, RaD, Dec", r"right ascension in more than one column \(rah, rad\)"),
         (
             "RaD, ra_deg, Dec",
-            r"right ascension in more than one column \(ra_deg, rad\)",
+            r"right ascension in more than one column \(ra_deg, rad\)\. OSKAR "
+            r"refuses \(DP3 does not read ra_deg\)",
         ),
         ("Ra, Dec, DecD", r"declination in more than one column \(dec, decd\)"),
         ("Ra, RaM, Dec", r"gives ram with ra\. DP3 adds minute"),
@@ -213,6 +218,6 @@ def test_degree_columns_hold_plain_numbers_only(tmp_path, value):
     ],
 )
 def test_a_format_must_give_each_coordinate_once(tmp_path, columns, message):
-    """DP3 checkRaDec and OSKAR's one-RA-one-Dec rule both refuse these."""
+    """OSKAR's one-RA-one-Dec rule refuses these; DP3 checkRaDec all but ra_deg."""
     with pytest.raises(ValueError, match=r"sky\.skymodel, line 1: .*" + message):
         _load(tmp_path, f"Format = Name, Type, {columns}, I\na, POINT, 1, 2, 3, 4, 5\n")
