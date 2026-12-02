@@ -23,8 +23,8 @@ each named input file to confirm it is readable), builds no beam evaluator,
 allocates no backend, touches no network, creates no output, and opens no
 browser, so it ends by listing what it did not check: each sky source, the
 beam evaluators (analytic set-up, the beam precision this platform supports,
-FITS contents), the backend, and for m-mode the spectrum check and truncation
-gate. "Valid as a document" therefore means the listed checks passed, not that
+FITS contents), the backend, and for m-mode the spectrum and source-shape
+checks and truncation gate. "Valid as a document" therefore means the listed checks passed, not that
 the run is guaranteed to succeed.
 
 Start from a template

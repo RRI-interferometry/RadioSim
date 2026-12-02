@@ -159,6 +159,35 @@ Changed
 Fixed
 ^^^^^
 
+- **Breaking:** under ``execution.simulator: mmode``, ``Simulator.run()`` now
+  refuses a point source with a major axis greater than zero with
+  ``UnsupportedConfigError`` issue ``mmode_point_morphology``, before any solver
+  computation. The m-mode solver has no Gaussian envelope and ran such a source
+  as a point, with no message. Measured on the qualified compact m-mode
+  geometry (one source at declination -75 deg, 4 m east-west baseline, 2.5 m
+  dishes, 50 to 52 MHz, ``lmax`` 16): Gaussian sources of 1 x 0.5 deg, 5 deg
+  and 20 deg FWHM each gave a visibility cube bit-identical to the zero-size
+  source and the same ``scientific_sha256``. On that baseline ``rime``'s
+  Gaussian amplitude is 0.835 of its point amplitude for the 20 deg source; on
+  east-west baselines at 150 MHz it is 0.0790 of it for a 2 arcmin source at
+  1000 m and 0.172 for a 5 arcmin source at 300 m (XX, one instant, the same
+  source), so a point answer there is 12.7 and 5.8 times rime's.
+  The trigger is rime's own rule for a Gaussian, ``major_arcsec > 0``. A
+  positive minor axis with a zero major axis, a negative axis, or a NaN or
+  infinite axis is refused as malformed with its own issue,
+  ``mmode_point_morphology_malformed``. A nonzero position angle on a source
+  whose axes are both zero is not refused (``MModeSimulator.validate_point_morphology``
+  refused it before; it no longer reads the position angle), and a morphology
+  block whose axes are all zero still runs. Each issue's hint names the first
+  five offending rows of the resolved point-source payload, with
+  ``source_name`` and ``source_id`` where the sky has them, and counts the
+  rest. The refusal joins any ``mmode_public_*`` issues in one error. It is a
+  stopgap until the m-mode solver models Gaussian sources: it lives in
+  ``MModeSimulator.solve()``, so a direct ``solve_mmode()`` call bypasses it,
+  and no governed m-mode file changed, so no m-mode ``scientific_sha256``
+  moved. ``radiosim validate`` lists the source-shape check as not checked,
+  because it needs the loaded sky.
+
 - ``test_sources`` with ``distribution="random"`` (``create_test_sources``)
   now places sources uniformly on the sphere inside its declination band
   ``[max(-90, dec_deg - dec_range_deg), min(90, dec_deg + dec_range_deg)]``

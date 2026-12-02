@@ -122,9 +122,11 @@ power-law spectra, scalar beams, and no optional Jones terms. At ``run()``,
 after setup but before solver computation, ``UnsupportedConfigError`` rejects
 HEALPix-bearing skies, optional Jones inventories, sampled per-channel Stokes
 spectra, log-polynomial and ordinary-polynomial (BBS ``LogarithmicSI=false``)
-spectra, nonzero intrinsic RM, and non-scalar beams
+spectra, nonzero intrinsic RM, non-scalar beams
 (``beams.squint`` or full-efield FITS normalization
-``uvbeam_peak_common_v1``). See :doc:`configuration` for the exact issue codes.
+``uvbeam_peak_common_v1``), Gaussian point sources (major axis greater than
+zero), and malformed source shapes. See :doc:`configuration` for the exact
+issue codes.
 Use ``rime`` for these inputs.
 
 Receptor support by mode

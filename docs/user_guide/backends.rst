@@ -171,16 +171,20 @@ call it, and ``execution.solver.workers`` has no effect on an m-mode run.
 Backend performance of the m-mode solver remains a roadmap item; nothing here
 licenses a speedup, accelerator support, or a performance gate for it.
 
-The public m-mode path accepts point-source skies with simple power-law
-spectra, scalar beams, and no optional Jones terms. At ``run()``, after setup
-but before solver computation, typed ``UnsupportedConfigError`` issues refuse
-HEALPix-bearing skies (``mmode_public_components``), nonempty optional Jones
-inventories (``mmode_public_jones``), sampled per-channel Stokes spectra,
-log-polynomial spectra or nonzero intrinsic RM (``mmode_public_spectrum``), and
-non-scalar beams (``mmode_public_beam``). The beam rejection covers both
-``beams.squint`` and full-efield FITS normalization
+The public m-mode path accepts point-source skies of zero size with simple
+power-law spectra, scalar beams, and no optional Jones terms. At ``run()``,
+after setup but before solver computation, typed ``UnsupportedConfigError``
+issues refuse HEALPix-bearing skies (``mmode_public_components``), nonempty
+optional Jones inventories (``mmode_public_jones``), sampled per-channel Stokes
+spectra, log-polynomial spectra or nonzero intrinsic RM
+(``mmode_public_spectrum``), non-scalar beams (``mmode_public_beam``), Gaussian
+point sources (``mmode_point_morphology``: major axis greater than zero), and
+malformed source shapes (``mmode_point_morphology_malformed``). The beam
+rejection covers both ``beams.squint`` and full-efield FITS normalization
 ``uvbeam_peak_common_v1``. Use ``rime`` for these inputs. Zero RM and simple
-power-law spectra remain supported.
+power-law spectra remain supported. The two source-shape refusals are checked
+by ``MModeSimulator.solve()`` rather than the solver, so a direct
+``solve_mmode()`` call bypasses them; see :doc:`configuration`.
 
 Bounded m-mode memory
 ---------------------
