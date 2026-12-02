@@ -3,15 +3,48 @@
 from __future__ import annotations
 
 import inspect
+import math
+import re
+from collections.abc import Callable
+from fractions import Fraction
+from pathlib import Path
+from typing import NoReturn
 
 import numpy as np
 import pytest
-from astropy.table import Table
+import requests
+from astropy.config.paths import set_temp_cache
+from astropy.table import Column, MaskedColumn, Table
+from astroquery.vizier import VizierClass
+from pydantic import ValidationError
 
 from radiosim.core.precision import PrecisionConfig
 from radiosim.core.sky.loaders.vizier import core as vizier_core
+from radiosim.core.sky.loaders.vizier import inspect as vizier_inspect
 from radiosim.core.sky.loaders.vizier import point_catalogs as vizier_point_catalogs
-from radiosim.core.sky.registry import loader_registry
+from radiosim.core.sky.operations.region import SkyRegion
+from radiosim.core.sky.registry import (
+    VIZIER_POINT_CATALOGS,
+    VizierCatalogEntry,
+    loader_registry,
+)
+from tests.fixtures.vizier_answers import (
+    CDS_404_PAGE,
+    CDS_404_STATUS,
+    answer_bytes,
+    capture_log,
+    field_attributes,
+    printed_columns,
+    table_names,
+)
+from tests.fixtures.vizier_responses import (
+    NVSS_EMPTY_STATUS,
+    NVSS_EMPTY_VOTABLE,
+    NVSS_OUTAGE_STATUS,
+    NVSS_OUTAGE_VOTABLE,
+)
+
+FIXTURES = Path(__file__).parents[2] / "fixtures"
 
 
 def test_vizier_loader_extracts_sources_from_fetched_catalog(monkeypatch):
@@ -237,3 +270,736 @@ def test_load_gleam_wrapper_reaches_the_fetch_boundary(monkeypatch):
     np.testing.assert_allclose(sky.point.flux, [5.0])
     np.testing.assert_allclose(sky.point.spectral_index, [-0.9])
     assert sky.reference_frequency == 200_000_000.0
+
+
+# =========================================================================
+# The registry's tables
+# =========================================================================
+
+# The table each entry reads. ``tests/fixtures/vizier_answers`` holds the
+# server's answer to the loader's own request for each, which names it.
+VIZIER_TABLES = {
+    "vlssr": ("VIII/97", "VIII/97/catalog"),
+    "tgss": ("J/A+A/598/A78", "J/A+A/598/A78/table3"),
+    "wenss": ("VIII/62", "VIII/62/wenss"),
+    "sumss": ("VIII/81B", "VIII/81B/sumss212"),
+    "nvss": ("VIII/65", "VIII/65/nvss"),
+    "vlass": ("J/ApJS/255/30", "J/ApJS/255/30/comp"),
+    "lotss_dr1": ("J/A+A/622/A1", "J/A+A/622/A1/lotssdr1"),
+    "lotss_dr2": ("J/A+A/659/A1", "J/A+A/659/A1/catalog"),
+    "3c": ("VIII/1A", "VIII/1A/3cr"),
+    "gleam_egc": ("VIII/100/gleamegc", "VIII/100/gleamegc"),
+    "gleam_x_dr1": ("VIII/110/catalog", "VIII/110/catalog"),
+    "gleam_x_dr2": ("VIII/113/catalog2", "VIII/113/catalog2"),
+    "gleam_gal": ("VIII/102/gleamgal", "VIII/102/gleamgal"),
+    "mals_dr1": ("J/ApJS/270/33", "J/ApJS/270/33/catalog"),
+    "mals_dr2": ("J/A+A/690/A163", "J/A+A/690/A163/all"),
+}
+
+
+def test_each_entry_reads_its_own_table():
+    registered = {
+        key: (info.vizier_id, info.vizier_table)
+        for key, info in VIZIER_POINT_CATALOGS.items()
+    }
+    assert registered == VIZIER_TABLES
+
+
+@pytest.mark.parametrize("key", sorted(VIZIER_TABLES))
+def test_the_server_answers_each_entry_with_its_table(key):
+    """The captured request names the table and the answer holds it alone."""
+    table = VIZIER_TABLES[key][1]
+    assert f"-source={table}\n" in capture_log()[key]["data"]
+    assert table_names(answer_bytes(key)) == [table]
+
+
+def test_vizier_table_is_required_and_belongs_to_the_catalogue():
+    assert VizierCatalogEntry.model_fields["vizier_table"].is_required()
+    nvss = VIZIER_POINT_CATALOGS["nvss"].model_dump()
+    without = {k: v for k, v in nvss.items() if k != "vizier_table"}
+    with pytest.raises(ValidationError, match="vizier_table"):
+        VizierCatalogEntry(**without)
+    for empty in ("", None):
+        with pytest.raises(ValidationError, match="vizier_table"):
+            VizierCatalogEntry(**{**nvss, "vizier_table": empty})
+    # The 3C entry named catalogue VIII/1 beside a table of VIII/1A.
+    three_c = VIZIER_POINT_CATALOGS["3c"].model_dump()
+    for vizier_id in ("VIII/1", "VIII/1A/3", "VIII/1B"):
+        with pytest.raises(ValidationError, match="not a table of that catalogue"):
+            VizierCatalogEntry(**{**three_c, "vizier_id": vizier_id})
+
+
+# =========================================================================
+# The fetch, through astroquery, with the HTTP session replaced
+# =========================================================================
+
+HOST = "vizier.example.invalid"
+
+
+def _http_response(status: int, content: bytes) -> requests.Response:
+    response = requests.Response()
+    response.status_code = status
+    response._content = content
+    # astroquery copies the request of an answer it caches.
+    response.request = requests.PreparedRequest()
+    return response
+
+
+@pytest.fixture
+def server(monkeypatch, tmp_path):
+    """A VizieR server behind astroquery's own session and cache.
+
+    ``install(answers)`` queues ``(status, body)`` answers (the last repeats);
+    the returned list collects each request body. astroquery keeps its cache
+    in ``tmp_path``, so a cached answer would be read again."""
+
+    def install(*answers: tuple[int, bytes]) -> list[str]:
+        sent: list[str] = []
+        queue = list(answers)
+
+        def request(self, method, url, **kwargs):
+            assert url.endswith("/viz-bin/votable")
+            sent.append(kwargs["data"])
+            return _http_response(*(queue.pop(0) if len(queue) > 1 else queue[0]))
+
+        monkeypatch.setattr(requests.Session, "request", request)
+        return sent
+
+    monkeypatch.setattr(vizier_core, "require_service", lambda *_a, **_k: None)
+    client = vizier_core.Vizier
+    monkeypatch.setattr(
+        vizier_core, "Vizier", lambda **kwargs: client(vizier_server=HOST, **kwargs)
+    )
+    with set_temp_cache(tmp_path):
+        yield install
+
+
+def _nvss_body(rows: int = 3) -> bytes:
+    """The captured NVSS answer cut to its first rows, without its OVERFLOW."""
+    content = answer_bytes("nvss")
+    found = re.findall(rb"<TR>.*?</TR>\n", content, flags=re.S)
+    start = content.index(found[0])
+    end = content.index(found[-1]) + len(found[-1])
+    tail = re.sub(
+        rb'<INFO name="Warning" value="truncated.*?</INFO>', b"", content[end:]
+    )
+    assert b"OVERFLOW" not in tail
+    return content[:start] + b"".join(found[:rows]) + tail
+
+
+NVSS_FLUXES = [
+    float(Fraction(text) / 1000) for text in printed_columns(_nvss_body())["S1.4"]
+]
+WHOLE_SKY = SkyRegion.cone(0.0, 0.0, 180.0)
+OUTAGE = (NVSS_OUTAGE_STATUS, NVSS_OUTAGE_VOTABLE)
+EMPTY = (NVSS_EMPTY_STATUS, NVSS_EMPTY_VOTABLE)
+HTML_200 = (200, b"<!doctype html><html><body>down for maintenance</body></html>")
+
+
+def _load_nvss(region, **kwargs):
+    return vizier_core._load_from_vizier_catalog(
+        "nvss", 0.0, precision=PrecisionConfig.standard(), region=region, **kwargs
+    )
+
+
+def test_rows_of_one_answer_load_from_one_request(server):
+    sent = server((200, _nvss_body()))
+    sky = _load_nvss(WHOLE_SKY)
+    assert sorted(np.asarray(sky.point.flux)) == sorted(NVSS_FLUXES)
+    assert len(sent) == 1 and "-source=VIII/65/nvss\n" in sent[0]
+
+
+@pytest.mark.parametrize(
+    ("answer", "message"),
+    [
+        (OUTAGE, "Postgres connect error"),
+        (HTML_200, "not a VOTable"),
+        ((200, b""), "not a VOTable"),
+        ((CDS_404_STATUS, CDS_404_PAGE), "HTTP status 404"),
+    ],
+    ids=["outage-votable-200", "html-200", "empty-body-200", "cds-404"],
+)
+def test_an_answer_that_is_not_a_catalogue_answer_names_who_was_asked_what(
+    server, answer, message
+):
+    """The captured mirror outage (HTTP 200) and the captured CDS page (404)."""
+    server(answer)
+    with pytest.raises(RuntimeError, match=message) as raised:
+        _load_nvss(SkyRegion.cone(150.0, 2.0, 0.5))
+    text = str(raised.value)
+    assert f"({HOST}, table 'VIII/65/nvss', " in text
+    assert "SkyRegion.cone(ra=150.0000°, dec=2.0000°, radius=0.5000°)" in text
+
+
+def test_the_error_names_the_box_or_the_missing_region(server):
+    server(HTML_200)
+    with pytest.raises(RuntimeError, match=r"table 'VIII/65/nvss', SkyRegion\.box"):
+        _load_nvss(SkyRegion.box(150.0, 2.0, 2.0, 1.0))
+    with pytest.raises(RuntimeError, match=r"table 'VIII/65/nvss', no region"):
+        _load_nvss(None, max_rows=5)
+
+
+FETCH_ERRORS: list[Exception] = [
+    ConnectionError("reset"),
+    ConnectionResetError("reset by peer"),
+    TimeoutError("timed out"),
+    requests.ConnectionError("refused"),
+    requests.ReadTimeout("read timed out"),
+]
+
+
+def _error_id(error: Exception) -> str:
+    return type(error).__module__ + type(error).__name__
+
+
+def _fail_every_request(monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
+    """Make the HTTP session raise *error* instead of answering."""
+
+    def request(self: object, method: str, url: str, **kwargs: object) -> NoReturn:
+        raise error
+
+    monkeypatch.setattr(requests.Session, "request", request)
+
+
+@pytest.mark.parametrize("error", FETCH_ERRORS, ids=_error_id)
+@pytest.mark.parametrize(
+    ("region", "named"),
+    [
+        (SkyRegion.cone(150.0, 2.0, 0.5), "SkyRegion.cone(ra=150.0000°"),
+        (SkyRegion.box(150.0, 2.0, 2.0, 1.0), "SkyRegion.box("),
+    ],
+    ids=["cone", "box"],
+)
+def test_a_request_that_fails_names_who_was_asked_what(
+    server: Callable[..., list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+    region: SkyRegion,
+    named: str,
+) -> None:
+    """The builtin ``ConnectionError`` passed through unnamed, unlike every
+    other error of the request."""
+    _ = server(HTML_200)
+    _fail_every_request(monkeypatch, error)
+    with pytest.raises(RuntimeError) as raised:
+        _ = _load_nvss(region)
+    text = str(raised.value)
+    assert f"({HOST}, table 'VIII/65/nvss', {named}" in text
+    assert raised.value.__cause__ is error
+
+
+@pytest.mark.parametrize(
+    "error",
+    [TypeError("bug"), AttributeError("bug"), NameError("bug")],
+    ids=_error_id,
+)
+def test_a_programming_error_of_the_request_is_not_relabelled(
+    server: Callable[..., list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+) -> None:
+    _ = server(HTML_200)
+    _fail_every_request(monkeypatch, error)
+    with pytest.raises(Exception) as raised:
+        _ = _load_nvss(SkyRegion.cone(150.0, 2.0, 0.5))
+    assert raised.value is error
+
+
+def test_a_failed_cone_of_a_union_raises_naming_that_cone(server):
+    """The second cone's answer is the captured outage: nothing loads."""
+    server((200, _nvss_body()), OUTAGE)
+    region = SkyRegion.union(
+        [SkyRegion.cone(0.0, 0.0, 10.0), SkyRegion.cone(40.0, 0.0, 20.0)]
+    )
+    with pytest.raises(RuntimeError, match=r"SkyRegion\.cone\(ra=40\.0000°.*radius=20"):
+        _load_nvss(region)
+
+
+@pytest.mark.parametrize(
+    "bad", [OUTAGE, HTML_200], ids=["outage-votable-200", "html-200"]
+)
+@pytest.mark.parametrize("how", ["region", "max_rows"])
+def test_a_failed_answer_is_not_cached(server, tmp_path, bad, how):
+    """astroquery keeps any HTTP 200 answer for a week, so the same load went
+    on failing after the server came back."""
+    region, kwargs = (WHOLE_SKY, {}) if how == "region" else (None, {"max_rows": 5})
+    server(bad)
+    with pytest.raises(RuntimeError):
+        _load_nvss(region, **kwargs)
+    server((200, _nvss_body()))
+    sky = _load_nvss(region, **kwargs)
+    assert sky.n_point_sources == 3
+    assert list(tmp_path.rglob("*.pickle")) == []
+
+
+def test_a_catalogue_answer_is_not_read_from_a_cache_either(server):
+    server((200, _nvss_body(3)))
+    assert _load_nvss(WHOLE_SKY).n_point_sources == 3
+    server((200, _nvss_body(5)))
+    assert _load_nvss(WHOLE_SKY).n_point_sources == 5
+
+
+def test_a_genuine_empty_answer_is_an_empty_model(server):
+    sent = server(EMPTY)
+    assert _load_nvss(SkyRegion.cone(150.0, 2.0, 0.5)).n_point_sources == 0
+    # Asked again raw, since astroquery parses a failure to nothing too.
+    assert len(sent) == 2 and sent[0] == sent[1]
+
+
+def test_rows_beside_a_server_error_raise(server):
+    """Constructed: the captured rows with the captured outage's error. The
+    parent loaded the rows and dropped the error."""
+    error = b'<INFO name="Error" value="Postgres connect error"/>\n</VOTABLE>'
+    server((200, _nvss_body().replace(b"</VOTABLE>", error)))
+    with pytest.raises(RuntimeError, match="Postgres connect error"):
+        _load_nvss(WHOLE_SKY)
+
+
+def test_rows_with_an_http_error_status_raise(server):
+    server((503, _nvss_body()))
+    with pytest.raises(RuntimeError, match="HTTP status 503"):
+        _load_nvss(WHOLE_SKY)
+
+
+def test_rows_beside_an_unknown_column_raise(server):
+    """Constructed: VizieR's warning that it does not know a column asked for
+    (captured for VLASS, ``RENAMED_COLUMNS_VOTABLE``) beside rows. A missing
+    size column would otherwise load every source as a point."""
+    warning = (
+        b'<INFO name="Warning" value="Column \'MajAxis\' unknown in '
+        b"'VIII/65/nvss'\"/>\n</VOTABLE>"
+    )
+    server((200, _nvss_body().replace(b"</VOTABLE>", warning)))
+    with pytest.raises(RuntimeError, match="does not know column.*'MajAxis'"):
+        _load_nvss(WHOLE_SKY)
+
+
+def test_an_answer_cut_off_without_a_row_limit_raises(server):
+    """The captured answer says ``OVERFLOW`` because it was asked for 25 rows;
+    the same answer to a request for every row is an unknown part of them."""
+    server((200, answer_bytes("nvss")))
+    with pytest.raises(RuntimeError, match="OVERFLOW.*although no max_rows"):
+        _load_nvss(WHOLE_SKY)
+    sky = _load_nvss(None, max_rows=25)
+    assert sky.n_point_sources == 25
+    assert "VizieR stopped the query at max_rows=25" in sky.provenance.notes
+
+
+def test_the_captured_answers_report_their_truncation():
+    for key in VIZIER_TABLES:
+        content = answer_bytes(key)
+        answer = vizier_core._read_vizier_answer(
+            200, content, vizier_table=VIZIER_TABLES[key][1], columns=()
+        )
+        assert answer.truncated and answer.has_rows and answer.errors == ()
+        assert len(re.findall(rb"<TR>", content)) == 25
+        quiet = re.sub(
+            rb'<INFO name="QUERY_STATUS" value="OVERFLOW".*?</INFO>', b"", content
+        )
+        assert not vizier_core._read_vizier_answer(
+            200, quiet, vizier_table=VIZIER_TABLES[key][1], columns=()
+        ).truncated
+
+
+def test_the_stream_reader_keeps_what_an_info_before_and_after_the_rows_says():
+    """INFO elements anywhere count, whatever encloses them."""
+    table = "VIII/65/nvss"
+    body = _nvss_body()
+    for place in (b"<RESOURCE ", b"<DATA>", b"</TABLE>", b"</VOTABLE>"):
+        info = b'<INFO name="Error" value="broken"/>'
+        content = body.replace(place, info + place, 1)
+        assert content != body
+        answer = vizier_core._read_vizier_answer(
+            200, content, vizier_table=table, columns=()
+        )
+        assert answer.errors == ("broken",) and answer.has_rows, place
+    cut = body[: body.index(b"</TABLEDATA>")]
+    (error,) = vizier_core._read_vizier_answer(
+        200, cut, vizier_table=table, columns=()
+    ).errors
+    assert error.startswith("the answer is not a VOTable")
+
+
+# =========================================================================
+# Exact table names
+# =========================================================================
+
+
+def _renamed(content: bytes, old: str, new: str) -> bytes:
+    renamed = content.replace(f'name="{old}"'.encode(), f'name="{new}"'.encode())
+    assert renamed != content
+    return renamed
+
+
+@pytest.mark.parametrize(
+    "name", ["VIII/65/nvss2", "VIII/65/nvs", "III/65/nvss", "nvss"]
+)
+def test_a_table_whose_name_only_resembles_the_one_asked_for_is_not_read(server, name):
+    server((200, _renamed(_nvss_body(), "VIII/65/nvss", name)))
+    with pytest.raises(RuntimeError, match=r"not the requested\s+table 'VIII/65/nvss'"):
+        _load_nvss(WHOLE_SKY)
+
+
+def _two_tables(first: bytes, second: bytes) -> bytes:
+    """One answer holding both answers' RESOURCEs."""
+    resource = re.search(rb"<RESOURCE .*</RESOURCE>", second, flags=re.S)
+    assert resource is not None
+    body = (
+        resource.group().replace(b"VIII_65_nvss", b"other").replace(b"yCat_8065", b"o")
+    )
+    return first.replace(
+        b"</VOTABLE>",
+        body.replace(b'ID="J2000"', b'ID="K"').replace(b'ref="J2000"', b'ref="K"')
+        + b"</VOTABLE>",
+    )
+
+
+@pytest.mark.parametrize("sibling_first", [True, False])
+def test_the_named_table_is_read_among_siblings_with_similar_names(
+    server, sibling_first
+):
+    right = _nvss_body(3)
+    sibling = _renamed(_nvss_body(5), "VIII/65/nvss", "VIII/65/nvss2")
+    first, second = (sibling, right) if sibling_first else (right, sibling)
+    server((200, _two_tables(first, second)))
+    assert _load_nvss(WHOLE_SKY).n_point_sources == 3
+
+
+# =========================================================================
+# get_catalog_columns
+# =========================================================================
+
+
+@pytest.fixture
+def columns_server(server, monkeypatch):
+    monkeypatch.setattr(vizier_inspect, "Vizier", vizier_core.Vizier)
+    monkeypatch.setattr(vizier_inspect, "require_service", lambda *_a, **_k: None)
+    vizier_inspect.get_catalog_columns.cache_clear()
+    yield server
+    vizier_inspect.get_catalog_columns.cache_clear()
+
+
+def test_get_catalog_columns_asks_for_the_one_table(columns_server):
+    sent = columns_server((200, _nvss_body(1)))
+    found = vizier_inspect.get_catalog_columns("nvss")
+    assert found["columns"] == [
+        "RAJ2000",
+        "DEJ2000",
+        "S1.4",
+        "MajAxis",
+        "MinAxis",
+        "PA",
+    ]
+    assert found["column_details"]["S1.4"]["unit"] == "mJy"
+    (request,) = sent
+    assert "-source=VIII/65/nvss\n" in request
+    assert "-out.max=1\n" in request and "-out.all" in request
+
+
+def test_get_catalog_columns_reads_only_the_table_of_that_name(columns_server):
+    sibling = _renamed(_nvss_body(5), "VIII/65/nvss", "VIII/65/nvss2")
+    columns_server((200, _two_tables(sibling.replace(b'"PA"', b'"QA"'), _nvss_body(1))))
+    assert vizier_inspect.get_catalog_columns("nvss")["columns"][-1] == "PA"
+    vizier_inspect.get_catalog_columns.cache_clear()
+    columns_server((200, sibling))
+    with pytest.raises(RuntimeError, match="did not return the table 'VIII/65/nvss'"):
+        vizier_inspect.get_catalog_columns("nvss")
+
+
+def test_get_catalog_columns_uses_the_loader_client_without_a_cache(
+    server: Callable[..., list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Through the module's own client, not one a fixture puts in its place:
+    astroquery's client keeps every HTTP 200 answer on disk for a week."""
+    monkeypatch.setattr(vizier_inspect, "require_service", _no_service_check)
+    vizier_inspect.get_catalog_columns.cache_clear()
+    sent = server((200, _nvss_body(1)))
+    try:
+        assert vizier_inspect.get_catalog_columns("nvss")["columns"][0] == "RAJ2000"
+        vizier_inspect.get_catalog_columns.cache_clear()
+        assert vizier_inspect.get_catalog_columns("nvss")["columns"][0] == "RAJ2000"
+    finally:
+        vizier_inspect.get_catalog_columns.cache_clear()
+    assert len(sent) == 2
+    assert list(tmp_path.rglob("*.pickle")) == []
+
+
+def _no_service_check(*_args: object, **_kwargs: object) -> None:
+    return None
+
+
+def test_get_catalog_columns_retries_after_an_outage(columns_server):
+    """Neither its own cache nor astroquery's keeps the failure."""
+    columns_server(OUTAGE)
+    with pytest.raises(RuntimeError, match="Failed to query VizieR columns"):
+        vizier_inspect.get_catalog_columns("nvss")
+    columns_server((200, _nvss_body(1)))
+    assert vizier_inspect.get_catalog_columns("nvss")["columns"][0] == "RAJ2000"
+
+
+# =========================================================================
+# Values as printed
+# =========================================================================
+
+
+def _expected_values(texts: list[str], exponent: int) -> list[float]:
+    """The doubles nearest the printed decimals times ``10**exponent``."""
+    scale = Fraction(10) ** exponent
+    return [
+        float(Fraction(text.strip()) * scale) if text.strip() else math.nan
+        for text in texts
+    ]
+
+
+def _hexes(values) -> list[str]:
+    return [float(value).hex() for value in values]
+
+
+def _parsed(content: bytes, table: str) -> Table:
+    tables = VizierClass()._parse_result(_http_response(200, content))
+    (found,) = [t for t in tables if t.meta["name"] == table]
+    return found
+
+
+def _numeric_columns(info, names) -> list[tuple[str, int]]:
+    """The entry's number columns an answer holds, with the power of ten each
+    is loaded with (mJy to Jy, MHz to Hz)."""
+    candidates = [
+        (info.flux_col, {"Jy": 0, "Jy/beam": 0, "mJy": -3}[info.flux_unit]),
+        (info.spindex_col, 0),
+        (info.major_col, 0),
+        (info.minor_col, 0),
+        (info.pa_col, 0),
+        (info.freq_col, 6),
+    ]
+    return [(c, e) for c, e in candidates if c is not None and c in names]
+
+
+def _loaded_column(key: str, table: Table, column: str) -> np.ndarray:
+    """What the loader makes of a number column: a flux through the extractor
+    (at a limit every row passes, without row rules), a frequency through its
+    reader, any other column through the plain reader."""
+    info = VIZIER_POINT_CATALOGS[key]
+    if column == info.flux_col:
+        return vizier_core._extract_vizier_sources(
+            catalog_key=key,
+            info=info,
+            catalog=table,
+            flux_limit=-1e300,
+            freq_mhz=info.freq_mhz,
+            row_rules=(),
+            repeats=None,
+        ).flux_jy
+    if column == info.freq_col:
+        return vizier_core._catalog_frequencies_hz(table, column, catalog_key=key)
+    return vizier_core._extract_masked_column(table, column, catalog_key=key)
+
+
+@pytest.mark.parametrize("key", sorted(VIZIER_TABLES))
+def test_the_declared_widths_leave_every_printed_number_recoverable(key):
+    """Whole tables, not only the captured rows: a float32 tells any two
+    decimals of up to 6 significant digits apart and a float64 of up to 15, and
+    the declared ``width`` bounds the digits of a fixed-point column. The only
+    scaled column that is wider is MALS DR2's ``E18`` flux."""
+    info = VIZIER_POINT_CATALOGS[key]
+    fields = field_attributes(key)
+    for column, exponent in _numeric_columns(info, fields):
+        declared = fields[column]
+        if declared["datatype"] == "int" or (
+            declared["datatype"] == "double" and not exponent
+        ):
+            continue
+        precision = declared["precision"]
+        if precision.startswith("E"):
+            digits = int(precision[1:]) + 1
+        else:
+            digits = int(declared["width"]) - 1  # the point takes one character
+        recoverable = digits <= (6 if declared["datatype"] == "float" else 15)
+        assert recoverable == ((key, column) != ("mals_dr2", "FluxTot")), column
+
+
+@pytest.mark.parametrize("key", sorted(VIZIER_TABLES))
+def test_every_number_column_is_the_double_nearest_the_printed_text(key):
+    info = VIZIER_POINT_CATALOGS[key]
+    content = answer_bytes(key)
+    texts = printed_columns(content)
+    table = _parsed(content, info.vizier_table)
+    columns = _numeric_columns(info, texts)
+    assert columns[0][0] == info.flux_col
+    for column, exponent in columns:
+        assert _hexes(_loaded_column(key, table, column)) == _hexes(
+            _expected_values(texts[column], exponent)
+        ), column
+
+
+@pytest.mark.parametrize(
+    ("folder", "key"),
+    [("mals_dr1", "mals_dr1"), ("mals_dr2", "mals_dr2"), ("wenss", "wenss")],
+)
+def test_every_number_column_of_the_recorded_cones_is_as_printed(folder, key):
+    """The larger recorded answers, which hold ``SpMALS`` (single precision,
+    ``E4``) and ``FluxTot`` (``E18``, more digits than a double holds) values."""
+    info = VIZIER_POINT_CATALOGS[key]
+    compared: dict[str, int] = {}
+    for path in sorted((FIXTURES / folder).glob("*.vot")):
+        content = path.read_bytes()
+        if info.vizier_table not in table_names(content) or b"<TR>" not in content:
+            continue
+        texts = printed_columns(content)
+        table = _parsed(content, info.vizier_table)
+        for column, exponent in _numeric_columns(info, texts):
+            assert _hexes(_loaded_column(key, table, column)) == _hexes(
+                _expected_values(texts[column], exponent)
+            ), (path.name, column)
+            compared[column] = compared.get(column, 0) + sum(
+                bool(text.strip()) for text in texts[column]
+            )
+    assert compared[info.flux_col] > 100
+    if key == "mals_dr1":
+        assert compared["SpMALS"] == 51
+
+
+@pytest.mark.parametrize("key", sorted(VIZIER_TABLES))
+def test_a_row_printed_at_the_typed_limit_loads(key):
+    """The limit typed as the printed number: every row of the captured answer
+    at or above it loads, in the order served (MALS keeps one detection)."""
+    info = VIZIER_POINT_CATALOGS[key]
+    content = answer_bytes(key)
+    texts = printed_columns(content)[info.flux_col]
+    exponent = {"Jy": 0, "Jy/beam": 0, "mJy": -3}[info.flux_unit]
+    fluxes = _expected_values(texts, exponent)
+    table = _parsed(content, info.vizier_table)
+    selection = "all" if "all" in info.row_selections else None
+    for limit in sorted(set(fluxes)):
+        sources = vizier_core._extract_vizier_sources(
+            catalog_key=key,
+            info=info,
+            catalog=table,
+            flux_limit=limit,
+            freq_mhz=info.resolve_freq_mhz(selection),
+            row_rules=info.resolve_row_rules(selection),
+            repeats=info.resolve_repeat_detections(selection),
+        )
+        assert _hexes(sources.flux_jy) == _hexes(f for f in fluxes if f >= limit)
+
+
+# (catalogue, column) that loads with each power of ten.
+SCALED_COLUMNS = {
+    0: ("nvss", "MajAxis"),
+    -3: ("nvss", "S1.4"),
+    6: ("mals_dr2", "RefFreq"),
+}
+
+
+def _one_column(values, dtype, precision, exponent) -> tuple[str, Table, str]:
+    """A table whose ``SCALED_COLUMNS`` column holds ``values``."""
+    key, name = SCALED_COLUMNS[exponent]
+    column = MaskedColumn(np.array(values, dtype=dtype), name=name)
+    if precision is not None:
+        column.meta["precision"] = precision
+    if exponent == 6:
+        column.unit = "MHz"
+    place = Column(np.full(len(values), 10.0))
+    return key, Table([place, place, column], names=["RAJ2000", "DEJ2000", name]), name
+
+
+@pytest.mark.parametrize(
+    ("values", "dtype", "precision", "exponent", "expected"),
+    [
+        # Single precision: the printed decimal, not the float32 noise.
+        ([0.93, 4.1, 9999.99], np.float32, "2", 0, [0.93, 4.1, 9999.99]),
+        ([0.93, 4.1], np.float32, "F2", -3, [0.00093, 0.0041]),
+        ([-0.84743, 1.2345e-10, 0.0], np.float32, "E4", 0, [-0.84743, 1.2345e-10, 0.0]),
+        ([-0.84743], np.float32, "E4", -3, [-0.00084743]),
+        # Double precision: nearest already, unless scaled.
+        ([4.1, 0.1 + 0.2], np.float64, None, 0, [4.1, 0.1 + 0.2]),
+        ([4.1, 13.357, 1e5], np.float64, "3", -3, [0.0041, 0.013357, 100.0]),
+        ([1270.567858258, 64.009], np.float64, "9", 6, [1270567858.258, 64009000.0]),
+        # Text is exact whatever its length.
+        (["4.1", "-4.1492e-01"], "U12", None, -3, [0.0041, -0.00041492]),
+    ],
+)
+def test_numbers_are_read_back_through_their_declared_precision(
+    values, dtype, precision, exponent, expected
+):
+    key, table, name = _one_column(values, dtype, precision, exponent)
+    assert _hexes(_loaded_column(key, table, name)) == _hexes(expected)
+
+
+@pytest.mark.parametrize(
+    ("value", "dtype", "precision", "exponent"),
+    [
+        # 4.1234 is not a number of two decimals; 200000.78 is one, but one
+        # float32 is nearest to it and to 200000.79 (they are 2**-6 apart).
+        (4.1234, np.float32, "2", 0),
+        (200000.78, np.float32, "2", 0),
+        (1234.5678, np.float32, "E4", 0),
+        (4.1234, np.float64, "2", -3),
+        (1e17, np.float64, "1", -3),
+    ],
+)
+def test_a_value_its_declared_precision_does_not_print_raises(
+    value, dtype, precision, exponent
+):
+    key, table, name = _one_column([value], dtype, precision, exponent)
+    with pytest.raises(
+        RuntimeError, match=rf"'{key}': column '{re.escape(name)}'.*be recovered"
+    ):
+        _loaded_column(key, table, name)
+
+
+# =========================================================================
+# The text reader
+# =========================================================================
+
+
+@pytest.mark.parametrize(
+    ("column", "expected"),
+    [
+        (
+            MaskedColumn([17, 2, 3], dtype=np.int32, mask=[False, True, False]),
+            ["17", "", "3"],
+        ),
+        (MaskedColumn([17, 2], dtype=np.int64), ["17", "2"]),
+        (Column([17, 2], dtype=np.int16), ["17", "2"]),
+        (MaskedColumn([1.5, 2.25], mask=[True, False]), ["", "2.25"]),
+        (MaskedColumn(["a", "bb"], mask=[False, True]), ["a", ""]),
+        (Column(["a", "bb"]), ["a", "bb"]),
+        (MaskedColumn([b"a", b"bb"], mask=[False, True]), ["a", ""]),
+        (MaskedColumn(["a", "bb"], dtype=object, mask=[False, True]), ["a", ""]),
+    ],
+    ids=[
+        "masked-int",
+        "unmasked-int",
+        "plain-int",
+        "masked-float",
+        "masked-text",
+        "text",
+        "masked-bytes",
+        "masked-object",
+    ],
+)
+def test_text_reader_gives_every_column_as_text(column, expected):
+    """A masked integer column raised ``TypeError`` (it cannot be filled with
+    ``""``)."""
+    column.name = "Source_id"
+    text = vizier_core._extract_text_column(Table([column]), "Source_id")
+    assert text.dtype.kind == "U" and text.tolist() == expected
+
+
+def test_a_load_with_a_masked_integer_identifier_keeps_its_rows(monkeypatch):
+    catalog = Table(
+        {
+            "RAJ2000": [10.0, 11.0],
+            "DEJ2000": [-20.0, -21.0],
+            "S1.4": [3000.0, 2000.0],
+            "Source_id": MaskedColumn([7, 8], dtype=np.int32, mask=[False, True]),
+        }
+    )
+    monkeypatch.setattr(vizier_core, "_fetch_vizier_catalog", lambda **_kwargs: catalog)
+    sky = vizier_core._load_from_vizier_catalog(
+        "nvss", 1.0, max_rows=10, precision=PrecisionConfig.standard()
+    )
+    assert list(sky.point.metadata.source_id) == ["7", ""]

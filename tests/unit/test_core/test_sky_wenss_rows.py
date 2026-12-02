@@ -521,9 +521,8 @@ def test_each_load_gives_its_rows_at_their_part_s_frequency(captured, case, sele
         # ulps of the exact value.
         assert _ulps(ra_rad, ra * PI / 180) <= 4.0
         assert _ulps(dec_rad, dec * PI / 180) <= 4.0
-        # Sint (an integer number of mJy) in Jy: the nearest double or the
-        # next one (the loader multiplies by 0.001).
-        assert _ulps(flux, Fraction(sint, 1000)) <= 1.0
+        # Sint (an integer number of mJy) in Jy: the nearest double.
+        assert flux == float(Fraction(sint, 1000))
         assert ref_freq == PART_HZ[part]
     assert sky.reference_frequency == MAIN_HZ
     if loaded:
@@ -531,7 +530,13 @@ def test_each_load_gives_its_rows_at_their_part_s_frequency(captured, case, sele
         assert sky.provenance.flux_completeness_freq_hz == max(
             PART_HZ[part] for part in parts
         )
-        assert sky.provenance.notes == f"vizier/wenss (row_selection={selection})"
+        stopped = (
+            "; VizieR stopped the query at max_rows=25; the rows are not a complete "
+            "sample and an identical request may return others"
+        )
+        assert sky.provenance.notes == f"vizier/wenss (row_selection={selection})" + (
+            stopped if case == "max_rows" else ""
+        )
 
 
 def test_every_case_with_rows_loads_rows_in_every_selection_but_the_10as_ones():
@@ -1071,7 +1076,7 @@ def test_float64_columns_keep_every_bit(kind):
     np.testing.assert_array_equal(result, expected)
 
 
-def test_float32_columns_widen_exactly():
+def test_float32_columns_without_a_declared_precision_widen_exactly():
     values = np.array([0.1, 1381.01], dtype=np.float32)
     result = _extract(Table([MaskedColumn(values, name="Sint")]), "Sint")
     np.testing.assert_array_equal(result, [float(v) for v in values])
@@ -1129,13 +1134,68 @@ def test_a_column_that_is_not_numeric_raises_naming_it(column):
         _extract(Table([column]), "Sint")
 
 
+# None of these numbers is a float32, and the first two times 0.001 in float64
+# are not the double nearest their thousandth.
+DECIMAL_TEXT = ["4.1", "-4.1492e-01", "2.644966944599999592e-01", "junk"]
+
+
 def test_decimal_text_is_read_as_numbers():
-    column = MaskedColumn(
-        ["150.25", "-3.5e1", "junk"], name="Sint", mask=[False, False, True]
+    """Every bit: 4.1 read through float32 would be 4.099999904632568."""
+    column = MaskedColumn(DECIMAL_TEXT, name="Sint", mask=[False, False, False, True])
+    result = _extract(Table([column]), "Sint")
+    expected = [4.1, -0.41492, 0.26449669445999996]
+    assert [v.hex() for v in result[:3].tolist()] == [v.hex() for v in expected]
+    assert np.isnan(result[3])
+    assert all(float(np.float32(v)) != v for v in expected)
+
+
+def _wenss_fluxes(column: Column) -> np.ndarray:
+    """``Sint`` as the loader loads it, without row rules, at a limit every row
+    passes (a masked row has no flux and is dropped)."""
+    info = VIZIER_POINT_CATALOGS["wenss"]
+    n = len(column)
+    table = Table(
+        [["11 54 09.08"] * n, ["+50 11 56.0"] * n, column, ["WNH50_197"] * n],
+        names=["RAJ2000", "DEJ2000", "Sint", "Frame"],
     )
-    np.testing.assert_array_equal(
-        _extract(Table([column]), "Sint"), [150.25, -35.0, np.nan]
+    integer = np.asarray(column).dtype.kind == "i"
+    return vizier_core._extract_vizier_sources(
+        catalog_key="wenss",
+        info=info.model_copy(update={"flux_col_integer": integer}),
+        catalog=table,
+        flux_limit=-1e300,
+        freq_mhz=325.0,
+        row_rules=(),
+        repeats=None,
+    ).flux_jy
+
+
+@pytest.mark.parametrize("as_bytes", [False, True], ids=["str", "bytes"])
+def test_decimal_text_is_scaled_exactly(as_bytes):
+    texts = [t.encode() for t in DECIMAL_TEXT] if as_bytes else DECIMAL_TEXT
+    column = MaskedColumn(texts, name="Sint", mask=[False, False, False, True])
+    expected = [float(Fraction(text) / 1000) for text in DECIMAL_TEXT[:3]]
+    assert [v.hex() for v in _wenss_fluxes(column).tolist()] == [
+        v.hex() for v in expected
+    ]
+
+
+@pytest.mark.parametrize("kind", ["plain", "unmasked", "masked"])
+def test_integer_columns_are_scaled_exactly(kind):
+    """Integer mJy in Jy: the double nearest n / 1000. Multiplying by 0.001
+    gives another double for 2,674 of the first 20,000 integers."""
+    data = np.arange(1, 20_001, dtype=np.int32)
+    expected = np.array([float(Fraction(n, 1000)) for n in data.tolist()])
+    assert np.count_nonzero(data * 0.001 != expected) == 2674
+    mask = np.zeros(len(data), dtype=bool)
+    if kind == "masked":
+        mask[1] = True
+    column = (
+        Column(data, name="Sint")
+        if kind == "plain"
+        else MaskedColumn(data, name="Sint", mask=mask)
     )
+    np.testing.assert_array_equal(_wenss_fluxes(column), expected[~mask])
 
 
 @pytest.mark.parametrize("text", [["150.25", "11 54 09.08"], [b"1.5", b"x"]])

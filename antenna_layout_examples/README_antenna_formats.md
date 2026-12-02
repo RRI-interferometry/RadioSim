@@ -14,7 +14,21 @@ Set `instrument.source.kind` to `layout_file` and choose exactly one format:
   `example_casa_loc.cfg`.
 - `measurement_set`: a Measurement Set directory.
 - `uvfits`: a UVFITS file used as an instrument source, not an output format.
-- `mwa_metafits`: an MWA metafits file.
+- `mwa_metafits`: an MWA metafits file. It requires `antenna_numbering`, the
+  TILEDATA column that numbers the antennas: `tile` (the `Tile` column, the
+  tile ID, as pyuvdata numbers them), `correlator_input` (the `Antenna` column,
+  the 0-based correlator input) or `tile_rank` (tiles numbered 1 to N in
+  increasing `Tile` order, as WODEN numbers them). The name is `TileName`.
+
+  ```yaml
+  instrument:
+    source:
+      kind: layout_file
+      path: 1088285600.metafits
+      format: mwa_metafits
+      telescope_name: MWA
+      antenna_numbering: tile
+  ```
 
 The `radiosim`, `casa_loc`, and `mwa_metafits` formats require an explicit
 `telescope_name` and `instrument.location`. Measurement Set and UVFITS sources

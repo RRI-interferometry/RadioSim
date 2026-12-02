@@ -92,6 +92,13 @@ def materialize_healpix_model(
         label="materialize_healpix_model frequencies",
     )
 
+    if len(sky.point.ra_rad) == 0:
+        raise ValueError(
+            f"Point-source model {sky.model_name!r} holds 0 sources, so there is "
+            "nothing to convert to a HEALPix map. Check the flux limit, region "
+            "and row selection it was loaded with."
+        )
+
     effective_ref_freq = per_source_reference_frequencies(
         sky.point,
         model_reference_frequency=sky.reference_frequency,

@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<VOTABLE version="1.4" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns="http://www.ivoa.net/xml/VOTable/v1.3"
+  xsi:schemaLocation="http://www.ivoa.net/xml/VOTable/v1.3 http://www.ivoa.net/xml/VOTable/v1.3">
+ <DESCRIPTION>
+   VizieR Astronomical Server vizier.cfa.harvard.edu
+    Date: 2026-12-01T19:21:14 [V7.6.1]
+   Explanations and Statistics of UCDs:			See LINK below
+   In case of problem, please report to:	cds-question@unistra.fr
+ </DESCRIPTION>
+<!-- VOTable description at http://www.ivoa.net/Documents/latest/VOT.html -->
+<INFO name="service_protocol" value="ASU">  IVOID of the protocol through which the data was retrieved</INFO>
+<INFO name="request_date" value="2026-12-01T19:21:14">  Query execution date</INFO>
+<INFO name="request" value="https://vizier.cfa.harvard.edu/viz-bin/votable?-oc.form=d&amp;-source=VIII/113/catalog2&amp;-out.max=25&amp;-out=RAJ2000,DEJ2000,Fpwide,alpha-SP&amp;Fpwide=&amp;gt;=0&amp;">  Full request URL (POST)</INFO>
+<INFO name="contact" value="cds-question@unistra.fr">  Email or URL to contact publisher</INFO>
+<INFO name="server_software" value="VizieR/7.6.1">  Software version</INFO>
+<INFO name="publisher" value="CDS">  Data centre that produced the VOTable</INFO>
+<INFO name="header_format" value="mini"/>
+<INFO name="header_format" value="mini"/>
+
+<RESOURCE ID="yCat_8113" name="VIII/113" type="results">
+  <DESCRIPTION>GLEAM-X Data Release 2 (Ross+, 2024)</DESCRIPTION>  <INFO name="ivoid" value="ivo://cds.vizier/viii/113">    IVOID of underlying data collection  </INFO>
+  <INFO name="data_ivoid" value="ivo://cds.vizier/viii/113">    IVOID of underlying data collection  </INFO>
+  <INFO name="creator" value="Ross K.">    First author or institution  </INFO>
+  <INFO name="cites" value="bibcode:2024yCat.8113....0R">    Bibcode of the dataset  </INFO>
+  <INFO name="journal" value="yCat">    Journal name  </INFO>
+  <INFO name="original_date" value="2024">    Year of the article publication  </INFO>
+  <INFO name="reference_url" value="https://cdsarc.cds.unistra.fr/viz-bin/cat/VIII/113">    Dataset landing page  </INFO>
+  <INFO name="publication_date" value="2024-10-02">    Date of first publication in the data centre  </INFO>
+  <INFO name="rights_uri" value="https://cds.unistra.fr/vizier-org/licences_vizier.html">    Licence URI  </INFO>
+
+  <COOSYS ID="J2000" system="eq_FK5" equinox="J2000"/>
+  <TABLE ID="VIII_113_catalog2" name="VIII/113/catalog2">
+    <DESCRIPTION>Second data release of GLEAM-X</DESCRIPTION>
+    <!-- Definitions of GROUPs and FIELDs -->
+    <FIELD name="RAJ2000" ucd="POS_EQ_RA_MAIN" ref="J2000" datatype="double" width="10" precision="6" unit="deg">
+      <DESCRIPTION>Right Ascension J2000 (RAJ2000)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="DEJ2000" ucd="POS_EQ_DEC_MAIN" ref="J2000" datatype="double" width="10" precision="6" unit="deg">
+      <DESCRIPTION>DeclinationJ2000 (DEJ2000)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="Fpwide" ucd="PHOT_FLUX_RADIO_MISC" datatype="double" width="10" precision="6" unit="Jy/beam">
+      <DESCRIPTION>Peak flux in wide image (peak_flux_wide)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="alpha-SP" ucd="SPECT_SP+INDEX" datatype="double" width="18" precision="15">
+      <DESCRIPTION>? Fitted spectral index assuming power-law SED (sp_alpha)</DESCRIPTION>
+      <VALUES null="NaN" />
+    </FIELD>
+<DATA><TABLEDATA>
+<TR><TD>015.848471</TD><TD>-10.682543</TD><TD>0.006189</TD><TD>-1.084234717192240</TD></TR>
+<TR><TD>061.914986</TD><TD>-44.715275</TD><TD>0.031702</TD><TD>-1.041330597820447</TD></TR>
+<TR><TD>319.690979</TD><TD>-69.451813</TD><TD>0.035400</TD><TD>-1.022761855614844</TD></TR>
+<TR><TD>046.808247</TD><TD>+01.504347</TD><TD>0.019901</TD><TD>-0.879383195550230</TD></TR>
+<TR><TD>342.733521</TD><TD>-07.369159</TD><TD>0.021691</TD><TD>-0.881486539704908</TD></TR>
+<TR><TD>035.790237</TD><TD>-62.945839</TD><TD>0.008018</TD><TD>1.218624012781802</TD></TR>
+<TR><TD>004.097509</TD><TD>-77.879677</TD><TD>0.216172</TD><TD>-0.143243470417692</TD></TR>
+<TR><TD>060.693295</TD><TD>-16.955334</TD><TD>0.008267</TD><TD>-0.501406308545527</TD></TR>
+<TR><TD>014.203003</TD><TD>+05.119464</TD><TD>0.021595</TD><TD>-0.910546487396664</TD></TR>
+<TR><TD>348.576965</TD><TD>+13.126241</TD><TD>0.060409</TD><TD>-1.082897941411356</TD></TR>
+<TR><TD>050.922554</TD><TD>+07.307162</TD><TD>0.011290</TD><TD>-1.099162025584790</TD></TR>
+<TR><TD>353.662079</TD><TD>-19.920725</TD><TD>0.015043</TD><TD>-0.738072835281488</TD></TR>
+<TR><TD>048.253006</TD><TD>-38.216743</TD><TD>0.050961</TD><TD>-0.765660679520694</TD></TR>
+<TR><TD>028.261114</TD><TD>+18.654972</TD><TD>0.038201</TD><TD>-0.700154141604930</TD></TR>
+<TR><TD>322.229248</TD><TD>-43.206394</TD><TD>0.027629</TD><TD>-1.186168537347042</TD></TR>
+<TR><TD>010.900761</TD><TD>-07.747161</TD><TD>0.015994</TD><TD>-1.173073096664209</TD></TR>
+<TR><TD>346.672455</TD><TD>+04.806978</TD><TD>0.018620</TD><TD>-1.174774976900954</TD></TR>
+<TR><TD>078.063889</TD><TD>-21.079807</TD><TD>0.004408</TD><TD>-0.097357510097472</TD></TR>
+<TR><TD>345.362335</TD><TD>-20.246838</TD><TD>0.009369</TD><TD>0.182623828808900</TD></TR>
+<TR><TD>316.148041</TD><TD>-58.862480</TD><TD>0.011201</TD><TD>0.168546036991305</TD></TR>
+<TR><TD>046.520008</TD><TD>-60.224064</TD><TD>0.065360</TD><TD>0.637948377189392</TD></TR>
+<TR><TD>080.564613</TD><TD>-56.769901</TD><TD>0.016253</TD><TD>-0.997364865999656</TD></TR>
+<TR><TD>009.039618</TD><TD>-32.640823</TD><TD>0.004846</TD><TD>-0.174007392222907</TD></TR>
+<TR><TD>016.495571</TD><TD>-29.113840</TD><TD>0.006520</TD><TD>-0.670641262857292</TD></TR>
+<TR><TD>083.379631</TD><TD>-24.174023</TD><TD>0.006925</TD><TD>-0.900845570027607</TD></TR>
+</TABLEDATA></DATA>
+<INFO name="matches" value="25">matching records</INFO>
+
+<INFO name="Warning" value="truncated result (maxtup=25)"/><INFO name="QUERY_STATUS" value="OVERFLOW"> value="truncated result (maxtup=25)"</INFO>
+
+  </TABLE>
+</RESOURCE>
+</VOTABLE>

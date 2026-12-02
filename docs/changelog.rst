@@ -107,6 +107,61 @@ Added
 Changed
 ^^^^^^^
 
+- **Breaking:** an ``mwa_metafits`` instrument source requires
+  ``antenna_numbering``, with no default: ``tile`` (the TILEDATA ``Tile``
+  column, pyuvdata's numbering), ``correlator_input`` (the ``Antenna`` column,
+  the 0-based correlator input, which is what the loader used before) or
+  ``tile_rank`` (tiles numbered 1 to N in increasing ``Tile`` order, WODEN's
+  numbering). The name stays ``TileName``. Antenna order, baseline order and
+  number-based ``diameter_overrides`` follow the chosen numbering; the loader
+  does not assume the ``Antenna`` and ``Tile`` orders agree. The value is
+  recorded in the instrument snapshot's ``source`` block for an
+  ``mwa_metafits`` instrument only, and setting it for another format is
+  rejected. For an ``mwa_metafits`` run with ``correlator_input`` (the old
+  numbering) ``provenance_sha256`` therefore changes, while
+  ``instrument_sha256`` and ``scientific_sha256`` do not; the configuration
+  and instrument snapshots of other sources keep their keys. Checked against pyuvdata's metafits reader (``tile``), the
+  ``Antenna`` column (``correlator_input``) and WODEN's own ordering function
+  (``tile_rank``, from its source at commit ``675f261``) on 5 real metafits
+  files (pyuvdata's 4 test files and PyFHD's 1088285600, 128 tiles each, tile
+  IDs up to 168 and, in one, 1072): all three numberings agree on all 5. In
+  those 5 the ``Antenna`` and ``Tile`` orders are the same; a constructed
+  metafits whose orders differ is in the tests. See
+  :doc:`migration_guide`.
+- UVFITS export accepts antenna numbers above 254, up to 16,777,216. pyuvdata
+  stores the numbers in single-precision group parameters, which hold every
+  integer up to 2**24 exactly; with pyuvdata 3.2.1, a 4-antenna file holding
+  16,777,217 was written but could not be read back (``ValueError``), so
+  numbers above 16,777,216 are refused before the run. The limit is
+  conservative: the review of this change read back 16,777,218, 33,554,432
+  and 2,147,483,647, which single precision holds exactly. Measured with
+  pyuvdata 3.2.1, numbers up to 1,036 (128 antennas), 2,047, 3,000, 65,535
+  and 70,000 (4 antennas each) were written and read back with the same
+  numbers and baselines. The 1 to 255 antenna-count rule is unchanged,
+  although pyuvdata wrote and read back 256 and 300 antennas.
+- A UVFITS export warns (``UvfitsAntennaNumberWarning``), once per run, about
+  two kinds of antenna number, measured with CASA 6.7.6 ``importuvfits`` on
+  ``fast`` (single-precision) files:
+
+  - antenna number 0. CASA failed on every such file tried ("SSMIndex::getIndex
+    - access to non-existing row 18446744073709551615 in column
+    DISH_DIAMETER"): a 12-antenna layout numbered 0 to 11, and in the review a
+    4-antenna layout numbered from 0 and an ``mwa_metafits`` source with
+    ``correlator_input`` (0 to 5). The same files numbered from 1, and the
+    ``tile_rank`` numbering of that source, imported. The warning names a
+    Measurement Set, numbering from 1 and ``tile_rank`` as what avoids it.
+    RadioSim neither refuses nor renumbers such a run.
+  - numbers above 254, as a caution, not a measured failure: CASA imported
+    every such file tried, numbered up to 1,036 (128 antennas), 2,047 and
+    3,000, and in the review up to 16,777,216, and files of 256 and 300
+    antennas. It names a Measurement Set and ``tile_rank``.
+
+  The above-254 warning of the first version of this change was printed twice
+  in one ``radiosim simulate`` run, by the pre-run check and by the writer,
+  because pyuvdata and Astropy enter ``warnings.catch_warnings``, which resets
+  Python's once-per-location record; ``Simulator.save`` now silences the writer's copy
+  after ``check_result_format`` has warned. A direct ``write_uvfits`` call
+  still warns.
 - ``load_diffuse_sky`` (``gsm2008``, ``gsm2016``, ``lfsm``, ``haslam``) and
   ``load_pysm3`` now default to ``brightness_conversion="rayleigh-jeans"``,
   the temperature definition their maps actually carry (pygdsm returns
@@ -251,6 +306,81 @@ Fixed
   eight earlier values reproduce. ``configs/receptor_circular_example.yaml``,
   also random, did not move. The tables held no cell of another platform.
 
+- An antenna name holding NUL is refused when the instrument is resolved,
+  naming the antenna, before any run and whatever the output. HDF5,
+  Measurement Set and summary JSON refused it only after the solver had run,
+  and UVFITS had a rule of its own; that UVFITS rule is removed. Measured with
+  ``radiosim simulate`` on a two-antenna layout: all four formats now stop
+  before the solver is entered. This is a breaking change for a run that wrote
+  nothing, which used to accept such a name.
+- A UVFITS export no longer fails after the run on a character outside
+  printable ASCII in a HISTORY line, which a FITS header card cannot hold. The
+  projection record carried such characters raw, for example a non-ASCII
+  letter in the antenna layout's path or DEL in an antenna name (an 8-character
+  ASCII name may hold DEL). In the record, which is JSON, they are now
+  written as ``\uXXXX`` escapes (a character above U+FFFF as its surrogate
+  pair), which decode to the same strings. A HISTORY line of the result that
+  holds such a character is written as ``RADIOSIM_HISTORY_LINE_JSON=`` and the
+  whole line as a JSON string, the backslash, the quote and the space escaped
+  too, so a line that already held ``\u00e9`` stays distinct from one that
+  held ``é``; a line of printable ASCII is written as it is unless it starts
+  with that prefix. Measured: 20 batches of 40 lines (the review's two lines
+  ``literal \u00e9 and real é`` and ``literal é and real é``, a Windows path
+  with backslashes, a line starting with the prefix, and 35 random lines from
+  printable ASCII, backslashes, quotes, tabs, line breaks, DEL, ``é``, CJK and
+  an emoji) were written to UVFITS and decoded with ``json`` from pyuvdata's
+  HISTORY and from Astropy's cards: 800 of 800 lines equal; the 149 printable
+  lines without the prefix stood as written. Measured: a layout
+  under a folder named ``déjà 📡`` and an antenna named ``A<DEL>B`` both
+  export, the record decodes to the exact path and name, and pyuvdata and
+  Astropy read the DEL name back unchanged from ``ANNAME``. Measurement Set
+  HISTORY is unchanged (UTF-8). The 8 UVFITS files of the row-111 grid above
+  whose HISTORY is printable ASCII are byte-identical.
+- Not changed, measured: a Measurement Set of antennas numbered 0, 7 and 255
+  has 256 ``ANTENNA`` rows, 253 of them with an empty name, zero position and
+  ``FLAG_ROW`` false. This is how pyuvdata writes a sparse numbering (the
+  antenna number is the row index, as the Measurement Set definition makes
+  it), and CASA 6.7.6's own ``importuvfits`` writes such rows for a UVFITS file
+  numbered from 250. CASA's ``listobs`` lists the three antennas with their IDs
+  and names, and pyuvdata reads back the three antennas; CASA's
+  ``msmetadata.nantennas()`` returns 256.
+- A run whose provenance does not fit the projection HISTORY is exported to
+  UVFITS and Measurement Set instead of being refused after the run.
+  RadioSim's own UVFITS and Measurement Set readers refuse a HISTORY over
+  16,000 bytes; the formats set no such limit (pyuvdata 3.2.1, Astropy and
+  python-casacore read back a 1,000,000-byte HISTORY line in both formats, and
+  CASA 6.7.6 read a 100,000-byte line from a pyuvdata Measurement Set). The
+  writer shortened the record only when the record alone was over 16,000
+  bytes, and it counted the joined text while each reader counts its own way:
+  the UVFITS header screen adds a newline per 72-character card, and
+  pyuvdata's readers add their version line and, for a Measurement Set, about
+  150 bytes of framing and a newline per row. The writer now computes each
+  reader's count and shortens the record in a fixed order until all fit:
+  first the instrument and beam snapshots become stubs (the one shortening
+  there was before, so its files keep their bytes), then the telescope name
+  leaves the instrument stub, then the history lines before RadioSim's own
+  become one ``result_history_omitted=lines:N;sha256:...`` line. The record
+  says what it omits, and every omitted item is in the HDF5 result (the
+  summary JSON keeps the telescope name, history and beam, not the antenna
+  table). A Measurement Set also keeps to its reader's 1,024 HISTORY rows: a
+  result with 1,100 history lines was refused after the run and now exports
+  with the last step. What remains after the last step is fixed text, digests
+  and the solver and phase snapshots. Not budgeted: the UVFITS screen's
+  262,144-byte bound on the whole primary header, so a result built through
+  the Python API with many short history lines can still be refused after the
+  run (3,082 one-character lines export from a 3-antenna result, 3,083 are
+  refused); the two lines ``Simulator.run()`` writes do not come near it. Measured: 12 antennas with diameters 14,
+  12 and 6 m (instrument snapshot 4,701 and beam snapshot 8,816 JSON bytes)
+  were refused in both formats and now export with the first step. With 12
+  antennas of one diameter in a sweep of 8 to 31 channels, UVFITS was refused
+  from 16 channels and the Measurement Set from 18, by the read-back up to 23
+  channels and by the writer from 24 to 31; all 48 runs of the sweep now
+  export. Parent and new exports
+  of an 11-run grid (2 to 40 antennas, 3 to 300 channels, one to three
+  diameters, one run of 6 times, a cross-only run, layout paths with a space and with
+  non-ASCII letters): the 8 UVFITS files that exported before are
+  byte-identical and the 9 Measurement Sets identical in all 139 columns except
+  ``HISTORY/TIME``; 4 of the grid's refused exports now succeed.
 - The UVFITS export of a ``complex64`` (``fast`` preset) result rounds each
   visibility to ``complex64`` once instead of twice. The convention-mapped cube
   was cast to ``complex64`` before pyuvdata phased it, and the phasing then
@@ -270,7 +400,11 @@ Fixed
   of rounding the 200-bit reference once. A second sample with baselines up to
   39 km, 1.1 to 2.85 GHz, 10 antennas, 7 times (24,640 components): 6,446
   differed before and 7 after, by the ``float64`` error of the phase
-  arithmetic. Parent and new exports of the same runs compared: 7
+  arithmetic, which grows with the phase and is set by ``|V|``, not by the
+  part: the 7 lie at most 0.56 binary32 spacings from the exact value, and in
+  the ``standard`` Measurement Set export of the same run 10 parts lie more
+  than half a spacing off, the worst 1.65 spacings (a part of 9.7e-6 of the
+  largest ``|V|`` at a phase of 1.0e5 rad). Parent and new exports of the same runs compared: 7
   ``complex128`` UVFITS files are byte-identical; in 7 ``complex64`` UVFITS
   files visibilities change (5,138 to 10,527 of 39,936 components in six,
   6,447 of 24,640 in the long-baseline one) while the primary header, weights,
@@ -279,8 +413,10 @@ Fixed
   ``DATA`` is bit-identical and the one column of 139 that differs is the
   wall-clock ``HISTORY/TIME``. ``scientific_sha256`` is unchanged in these
   runs. The UVFITS projection of a ``complex64`` result needs more memory: its
-  ``tracemalloc`` peak (60 antennas, 19 times, 64 channels) rose from 359 to
-  414 MB, the value of the Measurement Set projection.
+  ``tracemalloc`` peak (60 antennas, 19 times, 64 channels) rose from 359.0 to
+  430.7 MB measured on the first projection in a fresh process (414.2 MB on a
+  projection repeated in the same process; 359.0 MB either way before), the
+  same as the Measurement Set projection's.
 - A Gaussian source at a celestial pole now keeps its shape in the direct
   solvers, and the local derivatives behind the Q/U transport angle and the
   Gaussian axes are exact instead of finite differences. The Gaussian axes
@@ -378,17 +514,23 @@ Fixed
   the default ``mixed_model_policy`` is sure to refuse beside a declared
   template fails there, by name.
   ``nvss``, ``sumss``, ``tgss`` and ``vlass`` over the whole sky are refused
-  by name before the download when the floor is below the flux of the table's
-  brightest row of nonzero width (858.4, 105.8, 9228.1 and 10.05 Jy, read from
-  VizieR on 2026-12-02): the recipe cannot rasterize a Gaussian and raised
-  after the download. Loads that may hold no such row (a ``region``,
+  by name before the download when the floor is at or below the flux the
+  loader gives the table's brightest row of nonzero width (858.423, 105.805,
+  9228.06 and 10.054172000000001 Jy, read back through the loader from VizieR
+  on 2026-12-02): the recipe cannot rasterize a Gaussian and raised after the
+  download. Loads that may hold no such row (a ``region``,
   ``max_rows``, a higher floor) are decided by the rows as before. With a
   ``region`` the combined sky's coverage is now ``PARTIAL_SKY`` with the
-  region's footprint; it was ``UNKNOWN`` for a catalogue without a packaged
-  survey footprint (GLEAM among them), although the diffuse layer fills the
-  region and the catalogue was cut to it. It stays ``UNKNOWN`` when
-  ``diffuse_kwargs`` or ``bright_catalog_kwargs`` gives its layer another
-  region. No other field changes: over 129 recipe calls that loaded before
+  region's footprint when every layer was loaded with that region and the
+  diffuse layer fills it; it was ``UNKNOWN`` for a catalogue without a packaged
+  survey footprint (GLEAM among them). "Loaded with that region" means no
+  ``region`` in ``bright_catalog_kwargs`` or ``diffuse_kwargs``, or one built
+  from the same numbers (a cone or box of equal centre and size; a union only
+  as the same object). "Fills it" means the diffuse loader declares full-sky
+  coverage or a footprint that contains the region's; a ``provenance`` in
+  ``diffuse_kwargs`` that declares neither (``UNKNOWN``) leaves the result
+  ``UNKNOWN``, and so does a region of other numbers in either keyword
+  argument. No other field changes: over 129 recipe calls that loaded before
   (GLEAM from its recorded answers, ``test_sources``, and 16 VizieR names
   answered with no row; a stand-in pygdsm map; three precision presets), every
   field of the returned model is equal bit for bit, except the coverage, its
@@ -408,7 +550,7 @@ Fixed
   - a run UVFITS cannot hold (c): unevenly spaced or unequal channels, a channel
     width that is not the spacing (the 100, 150, 200 MHz example of the CLI help
     with ``--format uvfits``), more than 255 antennas, or an antenna number above
-    254;
+    16777216 (above 254 at first; see the ``antenna_numbering`` entry);
   - for UVFITS, antenna names longer than 8 characters or not ASCII, antenna
     diameters that are not exact in single precision, and a telescope name that
     is not ASCII (c). UVFITS refused each of these after the run before as well
@@ -460,10 +602,16 @@ Fixed
   with an exponent as a float only with a decimal point and a signed exponent:
   ``1.0e+8`` is a float, ``1.0e8``, ``1e8`` and ``1e+8`` are text.
 
-- **Breaking:** ``pyradiosky_file`` and ``skyh5_multifile`` now read, interpret
-  and refuse the contents of a skyh5 file by one set of rules (``load_skyh5``
-  follows ``pyradiosky_file``, except for the native polarized files it restores
-  itself). Results change for these files:
+- **Breaking:** ``pyradiosky_file`` and ``skyh5_multifile`` now share one set of
+  rules for reading, interpreting and refusing the entries, frames, channels,
+  reference frequency and units of a skyh5 file (``load_skyh5`` follows
+  ``pyradiosky_file``, except for the native polarized files it restores
+  itself). The two loaders still differ for some files: ``skyh5_multifile``
+  takes one channel per file, reads a HEALPix file with fewer than four Stokes
+  rows, a frame name that is not all lower case (``ICRS``, ``Galactic``) and a
+  file not named ``.skyh5``, which ``pyradiosky_file`` refuses, and returns a
+  NESTED file in RING order (see :ref:`skyh5-file-rules`). Results change for
+  these files:
 
   - A HEALPix file in the Supergalactic frame loaded through ``pyradiosky_file``
     as a Galactic map with the same pixel values, because the loader looked for
@@ -517,6 +665,12 @@ Fixed
   'tobytes'`` from pyradiosky); in ``skyh5_multifile`` a HEALPix file without
   ``Header/hpx_order`` (RING, as in pyradiosky), a frequency stored without an
   axis, and a point file whose name does not end in ``.skyh5``.
+  ``pyradiosky_file``, and ``skyh5_multifile`` for a point file, read a file of
+  the first two kinds, or a HEALPix file whose unit pyradiosky does not spell
+  (``JY/SR``, ``K_RJ``), through a rewritten copy of the whole file in the
+  system temporary folder; the original is never written. If that copy cannot
+  be made, for example for lack of space, the loader raises
+  ``TemporaryCopyError``, an ``OSError`` that names the file and the folder.
 
   Errors about the contents of a file name it and are ``ValueError``. In a survey of 534 loads of valid, damaged and odd one-file and one-set
   inputs, 328 errors did not name a file before and one does not now (the
@@ -550,6 +704,13 @@ Fixed
   order and loaded with a whole-sky ``region``; their maps and pixel numbers are
   unchanged. The direct-sum solver reads each column with its own pixel number
   and is not affected; plotting, regridding and bright-source subtraction are.
+  The answer is decided once, when the map is built (the map is frozen), so a
+  read takes under 0.001 ms. For an NSIDE-1024 map that states all pixels in
+  natural order, every read took about 100 ms when it compared ``hpx_inds``
+  with a new full-length range. The check at construction adds about 1.2% to
+  building a map with a full-length ``hpx_inds`` at NSIDE 1024 and 2048 (32 ms
+  of 2.7 s, 112 ms of 9.7 s; one machine, under load) and nothing to a map
+  without one.
 
 - **Breaking:** ``pyradiosky_file`` (and ``load_skyh5``, except for the native
   polarized files it restores itself) now validates a HEALPix skyh5 file's
@@ -689,6 +850,315 @@ Fixed
   the first spectral coefficient, Gaussian axes with a non-positive major one,
   and values that are not finite. See ``docs/migration_guide.md`` and
   :ref:`bbs-files` in the sky-model guide.
+- The VizieR point-catalogue loaders load each number as the catalogue prints
+  it, and a fetch says when it is not the whole answer.
+
+  * **Values.** A loaded flux is the double nearest the printed number in Jy.
+    Before, a mJy column was multiplied by the double 0.001, and a column
+    VizieR declares in single precision (``Sp`` of ``vlssr``, ``Sint`` of
+    ``lotss_dr1``, ``S178MHz`` of ``3c``; the sizes and position angles of
+    ``tgss``, ``sumss`` and ``nvss``; ``SpMALS`` of ``mals_dr1``) kept its
+    single-precision noise. A column is now read back through the decimal
+    ``precision`` VizieR declares for it and scaled once by an exact power of
+    ten (``VizierCatalogEntry.flux_unit_decimal_exponent``); MALS
+    ``Freq`` / ``RefFreq`` in hertz are the nearest doubles too. A value its
+    declared precision does not print raises. The one column that is not read
+    back is MALS DR2 ``FluxTot``, printed with 19 digits: it is the correctly
+    rounded thousandth of the parsed double. Sample: the rows VizieR serves for
+    a 2 deg cone per catalogue (8 deg for ``vlssr``, no region for ``3c`` and
+    ``gleam_gal``), at most 3,000 rows each, 20,535 rows in all on the CfA
+    mirror and as many on IDIA, 2026-12-01. The cone centres (RA, Dec in deg):
+    (180, +20) for ``tgss``, ``nvss`` and ``vlass``; (180, +40) for
+    ``vlssr``; (180, +50) for ``wenss`` and ``lotss_dr1``; (180, +35) for
+    ``lotss_dr2``; (60, -45) for ``sumss``; (298.8, -19.4) for both MALS;
+    (60, -27) for ``gleam_egc``; (90, -27) for ``gleam_x_dr1``; (20, -27) for
+    ``gleam_x_dr2``. Of their flux, spectral index, size, position angle and
+    frequency columns no value now differs from the double nearest its printed
+    text, ``FluxTot`` (3,000 rows) included. Before, the flux differed by 1 ulp
+    in 76 of 287 rows of ``tgss``, 48 of 303 of ``wenss``, 71 of 264 of
+    ``sumss``, 180 of 712 of ``nvss``, 262 of 1,199 of ``vlass``, 790 of 3,000
+    of ``lotss_dr2``, 862 of 3,000 of ``mals_dr1`` and 363 of 3,000 of
+    ``mals_dr2``, and by up to 2.6e8 ulp (6e-8
+    relative) in 611 of 642 of ``vlssr`` and 2,275 of 3,000 of ``lotss_dr1``; in
+    the rows of ``3c`` and the four GLEAM catalogues it did not (counts the same
+    on both mirrors). ``RefFreq`` of MALS DR2 differed by 1 ulp in recorded
+    answers of the test suite, in no row of this sample.
+  * **Flux limit.** So a row printed exactly at the limit typed loads. Over the
+    same sample, with the limit set to each row's own printed flux, 325 of 642
+    rows of ``vlssr``, 762 of 3,000 of ``lotss_dr1``, 233 of 3,000 of
+    ``mals_dr1``, 208 of 3,000 of ``lotss_dr2``, 75 of 1,199 of ``vlass``, 34 of
+    712 of ``nvss``, 14 of 264 of ``sumss`` and 11 of 287 of ``tgss`` did not
+    load before (none of the other seven catalogues); every one loads now. The
+    cut sent to the server follows the same definition.
+  * **Failed answers.** No VizieR answer is kept in astroquery's cache, which
+    holds any HTTP 200 answer for a week, so an outage page no longer fails
+    every retry until it expires (nor does ``get_catalog_columns`` keep one).
+    An answer with rows raises if it also reports an error, has an HTTP status
+    other than 200 or does not know a column it was asked for; before,
+    astroquery parsed the rows and dropped the report. A fetch error, a
+    network error included, is raised as a ``RuntimeError`` that names the
+    server, the table and the cone or box (or "no region") and chains the
+    original error; before, the builtin ``ConnectionError`` and its subclasses
+    passed through unnamed. ``TypeError``, ``AttributeError`` and
+    ``NameError`` are programming errors and still pass through unchanged. A
+    multi-cone load with a failed cone already raised.
+  * **Row limit.** A load whose query stopped at ``max_rows`` warns, and its
+    ``provenance.notes`` say so: it is not a complete sample, and an identical
+    request may return other rows. VizieR reports ``QUERY_STATUS="OVERFLOW"``
+    whenever it sends as many rows as the limit, also when exactly that many
+    match (VLSSr cone of 40 rows asked with limits 39, 40 and 41, both mirrors).
+    An answer cut off without a ``max_rows`` raises.
+  * A table with a name or identifier column that is not text (MALS DR1 ``ID``
+    is ``int32``) raised ``TypeError`` ("Cannot set fill value of string");
+    it is read as text, a masked entry as an empty string. A multi-cone load
+    no longer emits astropy's ``MergeConflictWarning``: the answers' blank-value
+    marker (``null="NaN"``) never equals itself, and is dropped before they are
+    joined. Converting an empty point model to HEALPix says that it holds 0
+    sources instead of asking for ``ref_frequency``. The ``3c`` entry's
+    ``vizier_id`` is ``VIII/1A``, the catalogue of its table, and an entry whose
+    ``vizier_table`` is not a table of its ``vizier_id`` is rejected.
+
+  Loads of every recorded VizieR answer in the test suite (240 answers, each
+  with every row selection, four flux limits and with or without a row limit,
+  3,864 loads) were compared with the previous version: 1,544 are identical in
+  every field, 1,388 have the same rows with values moved as above, 660 raise in
+  both, and 272 loads of MALS DR1 answers that hold ``ID`` raised before and
+  load now. Reload catalogue skies to get the printed values; the GLEAM and
+  ``3c`` ones do not change.
+- ``subtract_bright_sources`` takes a required ``gate_mode``, never inpaints a
+  source it did not subtract, and reports what it did not remove. Unless a
+  bullet says otherwise, every number below comes from one sample: one map of
+  NSIDE 32 with a 5 K background, the ``precise`` preset (float64 maps), 10 Jy
+  limit, Gaussian sources of FWHM 1.5 pixels whose pixels sum to the stated
+  flux, the first source at RA 20 deg, Dec 10 deg and any others at RA 80, 140
+  and 200 deg, Dec -20, 30 and -5 deg. "Left" is the map's total flux above the
+  background, summed by the test, not read from the report. The numbers depend
+  on the position, the preset, the width, the source flux and the NSIDE, and
+  are not bounds.
+
+  - **Breaking:** ``gate_mode`` has no default. ``"reference"`` decides once per
+    source, at ``frequency_hz``, for every channel; ``"per_channel"`` decides
+    in each channel against that channel's flux, with per-channel inpainting
+    masks and detection in every channel.
+  - A candidate that fails the gate is left untouched. Before, it was inpainted
+    in every channel: a 5 Jy source in a one-channel map kept 0.03 Jy, and one
+    of 20, 8 and 4 Jy at 100, 150 and 200 MHz, with the threshold at either 100
+    or 150 MHz, kept 0.002, 0.04 and 0.02 Jy. Now the 5 Jy source is bit-identical;
+    of the second, ``reference`` at 150 MHz keeps all three channels
+    bit-identical, ``reference`` at 100 MHz removes all three (0.002, 0.001 and
+    0.001 Jy left), and ``per_channel`` removes the 100 MHz channel and keeps
+    the other two bit-identical.
+  - **Breaking:** the result is ``source_subtraction=INCOMPLETE`` (new status)
+    when a candidate is not shown to be removed, and ``prepare_sky_model``
+    refuses that beside a catalogue under its default policy. Before, all of
+    these were ``ABOVE_THRESHOLD``: 100, 40 and 20 Jy catalogue sources with
+    ``max_sources=1`` (60.07 Jy left); a 100 Jy source with a patch under 8
+    pixels or a failed fit (100 Jy left); a 100 Jy source whose catalogue
+    position was 3, 4, 6 or 10 pixels off (41.2, 115.4, 100.06 and 100.0 Jy
+    left, the last one counted "ok=0/1"). The flux a misplaced position leaves
+    depends on where the source sits. Over eight positions (the four above and
+    RA 289.8, 290.9, 185.5 and 102.9 deg, Dec -45.5, -10.8, -8.4 and -46.7 deg,
+    drawn with ``numpy.random.default_rng(5)`` as RA uniform in [0, 2 pi) and
+    Dec = arcsin of a uniform in [-0.8, 0.8]), with the catalogue position moved
+    north, 3 pixels off left 3.9 to 108.6 Jy and 2.5 pixels off 1.4 to 23.8 Jy
+    (both presets). At RA 20 deg, Dec 10 deg,
+    2.5 pixels off leaves 4.93 Jy: ``INCOMPLETE`` at a 4.9 Jy limit,
+    ``ABOVE_THRESHOLD`` at 5 Jy.
+  - A source wider than the fit can follow is ``INCOMPLETE`` too. With a
+    catalogue, the shortfall from the catalogue flux is reported
+    (``flux_left``). In automatic detection the fitted Gaussian's width is
+    capped at FWHM 5 pixels; a fit that ends on that cap is reported as
+    ``width_at_bound`` (new reason), and a balance of ``flux_limit_jy`` or more
+    in either direction between the fitted Gaussian and the flux removed is
+    reported (``flux_left``, or ``over_subtracted`` when more was removed than
+    the Gaussian holds). Sample: one 100 Jy source at FWHM 1 to 12 pixels in
+    steps of 0.5, at six positions (the four above and RA 225.0 and 323.0 deg,
+    Dec 26.2 and -26.1 deg, drawn as above with ``default_rng(7)``), in
+    detection and with a catalogue, under ``precise`` and ``standard`` (552
+    maps). Before, detection reported sources of FWHM 5.5 to 10 pixels as
+    removed with 29.4 to 70.3 Jy left (at FWHM 7 pixels and RA 20 deg, Dec 10
+    deg, 50.85 Jy left, and the combination with a catalogue held 150.85 Jy for
+    the 100 Jy source); they are now ``width_at_bound``. No status changed below
+    FWHM 5.5 pixels or with a catalogue, and the reporting change moves no map
+    (552 of 552 bit-identical).
+  - Known limits of automatic detection, where ``ABOVE_THRESHOLD`` is not proof
+    that the flux left is below the limit. Sample: one source on a 5 K
+    background at the six positions of the bullet above, 10 Jy limit, NSIDE 16,
+    32 and 64; at FWHM 1.5 to 5 pixels in steps of 0.5 with 14 fluxes from 15 to
+    3000 Jy (12 spaced evenly in log, plus 53.35 and 94.87 Jy) under both
+    presets (4032 maps), and at FWHM 3.5 to 5 pixels with 25 to 65 Jy in steps
+    of 2.5 Jy under ``precise`` (1224 maps). The two presets gave the same
+    status in all 2016 pairs, with the flux left within 0.021 Jy.
+
+    * The report estimates what a detected source left as the fitted
+      Gaussian's flux outside the patch plus what inpainting put back. The
+      fit's planar baseline absorbs part of the source, which stays in the map
+      uncounted (in four maps checked, the baseline's excess over the true
+      background inside the patch was 42 to 91 % of the shortfall), so the
+      estimate reads low by a share of the source's flux that grows on coarser maps: the flux
+      left minus the estimate was 0.15 to 8.6 % of the source at NSIDE 16, 0.03
+      to 2.5 % at NSIDE 32 and 0.01 to 0.6 % at NSIDE 64. Where the estimate
+      falls below the limit and the flux left does not, the source is counted
+      removed. Maps of the sample counted removed with 10 Jy or more left
+      (``precise``, both grids; on the 4032-map grid ``standard`` flagged the
+      same sources):
+
+      - NSIDE 16: 127, from 42.5 to 3000 Jy at FWHM 2.5 to 5 pixels. Most left
+        in Jy: 52.35 Jy of a 3000 Jy source of FWHM 3 pixels (1.7 %); largest
+        share: 13.13 Jy of 52.5 Jy at FWHM 5 pixels (25.0 %); smallest source:
+        42.5 Jy (FWHM 5 pixels, 10.59 Jy left).
+      - NSIDE 32: 31, from 39.31 to 3000 Jy at FWHM 2.5 to 5 pixels. Most left:
+        12.83 Jy of 3000 Jy at FWHM 2.5 pixels (0.43 %); largest share and
+        smallest source: 10.44 Jy of 39.31 Jy at FWHM 5 pixels (26.5 %).
+      - NSIDE 64: 10, from 42.5 to 1853 Jy at FWHM 2.5 to 5 pixels. Most left:
+        10.51 Jy of 707 Jy at FWHM 3 pixels (1.5 %); largest share and smallest
+        source: 10.06 Jy of 42.5 Jy at FWHM 5 pixels (23.7 %).
+
+      The cases of the review, at the six positions: 100 Jy, FWHM 4 pixels,
+      NSIDE 32, counted removed at four positions, one with 10 Jy or more left
+      (RA 140 deg, Dec 30 deg: 11.10 Jy against an estimate of 9.92 Jy); 94.87 Jy, FWHM 4.5 pixels, NSIDE 16, counted removed at two
+      positions with 15.51 and 15.87 Jy left; 53.35 Jy, FWHM 5 pixels, NSIDE
+      16, counted removed at all six with 12.33 to 13.35 Jy left; 3000 Jy,
+      FWHM 2.5 pixels, NSIDE 32, counted removed at four with 5.74 to 12.83 Jy
+      left; 3000 Jy, FWHM 3 pixels, NSIDE 16, counted removed at two with 50.80
+      and 52.35 Jy left. The review measured 15.89, 14.29 (53 Jy), 15.14 and
+      57.16 Jy for the last four at its own positions. Such a map passes the
+      disjointness check, so beside a catalogue of the same source the source
+      is counted twice: under the default policy the combined map held 3012.83
+      Jy for the 3000 Jy source of FWHM 2.5 pixels at RA 140 deg, Dec 30 deg
+      (NSIDE 32), and 111.10 Jy for the 100 Jy one of FWHM 4 pixels. The fix
+      is a local background model in the fit, queued separately.
+    * The gate reads the capped fit's integrated flux, so a source wider than
+      the cap can be counted below the threshold and left whole, with the map
+      ``ABOVE_THRESHOLD``. Where that starts depends on the source's flux. At
+      NSIDE 16 and 32 (FWHM 5.5 to 12 pixels in steps of 0.5, ``precise``) it
+      was from FWHM 6 pixels for 15 Jy, 6.5 for 20 Jy, 7.5 for 30 Jy, 8.5 for
+      50 Jy, and 10 (two of six positions) or 10.5 for 100 Jy; a 300 Jy source
+      was ``width_at_bound`` up to 12 pixels. In the 552 maps above (100 Jy,
+      NSIDE 32) that is 26 of the 138 detection maps under each preset.
+    * A source whose peak pixel is below ``detection_peak_fraction`` times the
+      limit is never a candidate, and the map is ``ABOVE_THRESHOLD`` with the
+      whole source in it. At NSIDE 64 that was 15 Jy from FWHM 3.5 pixels,
+      24.28 and 25 Jy from 4.5, 30 Jy from 5, 50 Jy from 6.5 and 100 Jy from
+      9 (up to 12); at NSIDE 16 and 32 every source of the sample was a
+      candidate.
+
+    Where it matters, give a catalogue: then the shortfall is measured against
+    the catalogue's flux and reported.
+  - ``provenance.source_subtraction_report`` (``SourceSubtractionReport``, new)
+    counts every candidate in every channel as removed, below the threshold or
+    not removed, and lists each unremoved one with its position, reason,
+    catalogue flux and net flux removed. For a 100 Jy source with its
+    catalogue position 2.5, 3, 4 and 5 pixels off, at the eight positions of
+    the ``INCOMPLETE`` bullet, 100 Jy minus
+    the reported net flux matched the flux left to 5e-14 Jy on float64 maps
+    (``precise``) and 9.1e-6 Jy on float32 maps (``standard``).
+  - **Breaking:** a catalogue with no point sources (empty, or HEALPix-only)
+    raises ``ValueError``. Before, it fell back to automatic detection with the
+    flux gate off: a 5 Jy source was removed at a 10 Jy limit.
+  - **Breaking:** ``frequency_hz`` must be a channel of the map within
+    ``frequency_tolerance_hz`` (new, 1 Hz by default, recorded in the report).
+    Before, 180 MHz on a 150 MHz map logged a warning and used 150 MHz.
+  - A catalogue's fluxes come from its declared spectrum (log-polynomial and
+    sampled spectra included); before, only ``spectral_index`` was read. A
+    sampled spectrum must hold every channel of the map.
+  - ``prepare_sky_model`` cuts a point catalogue to match a ``per_channel`` map:
+    a source enters a channel only where its own flux is at or above the
+    threshold. Sample: four catalogue sources of 20, 8.89, 5; 4, 9, 16; 30, 30,
+    30 and 3, 3, 3 Jy at 100, 150 and 200 MHz. The catalogue adds 50, 30 and 46
+    Jy to the ``healpix_map`` result, to 1e-11 relative; uncut it would add 57,
+    50.9 and 54 Jy.
+  - **Breaking:** ``SkyProvenance`` and the YAML ``provenance_override`` gained
+    ``source_subtraction_gate_mode``, required with ``above_threshold`` and
+    ``incomplete``. ``haslam`` declares ``reference``. Merging maps that declare
+    different thresholds or gate modes gives ``UNKNOWN``; different thresholds
+    raised a ``ValidationError``.
+  - Automatic detection finds a peak shared equally by neighbouring pixels: a
+    100 Jy source split over two equal pixels was missed (100 Jy left, now
+    0.02 Jy). The fit's starting width uses ``2 sqrt(2 ln 2)`` instead of 2.3548.
+    With 2.3548 the maps of this sample, from sources that pass the gate in
+    every channel, are bit-identical to before; the exact factor moves them.
+    Sample: 100, 40 and
+    20 Jy sources in three channels, FWHM 1, 1.5 and 2.5 pixels, with and
+    without a catalogue. At the three positions named above the largest change
+    is 1.1e-7 K under ``precise`` and 4.8e-7 K (one float32 step at 5 K) under
+    ``standard``; over eight draws of three positions (drawn in turn from one
+    ``default_rng(11)``, each draw RA uniform in [0, 2 pi) then Dec = arcsin of
+    a uniform in [-0.8, 0.8]) it is up to
+    1.4e-3 K (``precise``) and 3.8e-4 K (``standard``), median 2.6e-6 K and
+    4.8e-7 K.
+
+  See ``docs/migration_guide.md``.
+- **Breaking:** under ``execution.simulator: mmode``, ``Simulator.run()`` now
+  refuses a point source with a major axis greater than zero with
+  ``UnsupportedConfigError`` issue ``mmode_point_morphology``, before any solver
+  computation. The m-mode solver has no Gaussian envelope and ran such a source
+  as a point, with no message. Measured on the qualified compact m-mode
+  geometry (one source at declination -75 deg, 4 m east-west baseline, 2.5 m
+  dishes, 50 to 52 MHz, ``lmax`` 16): Gaussian sources of 1 x 0.5 deg, 5 deg
+  and 20 deg FWHM each gave a visibility cube bit-identical to the zero-size
+  source and the same ``scientific_sha256``. On that baseline ``rime``'s
+  Gaussian amplitude is 0.835 of its point amplitude for the 20 deg source; on
+  east-west baselines at 150 MHz it is 0.0790 of it for a 2 arcmin source at
+  3000 m and 0.172 for a 5 arcmin source at 1000 m (XX, one instant, the same
+  source), so a point answer there is 12.7 and 5.8 times rime's.
+  The trigger is rime's own rule for a Gaussian, ``major_arcsec > 0``. A
+  positive minor axis with a zero major axis, a negative axis, or a NaN or
+  infinite axis is refused as malformed with its own issue,
+  ``mmode_point_morphology_malformed``. A nonzero position angle on a source
+  whose axes are both zero is not refused (``MModeSimulator.validate_point_morphology``
+  refused it before; it no longer reads the position angle), and a morphology
+  block whose axes are all zero still runs. Each issue's hint names the first
+  five offending rows of the resolved point-source payload, with
+  ``source_name`` and ``source_id`` where the sky has them, and counts the
+  rest. The refusal joins any ``mmode_public_*`` issues in one error. It is a
+  stopgap until the m-mode solver models Gaussian sources: it lives in
+  ``MModeSimulator.solve()``, so a direct ``solve_mmode()`` call bypasses it,
+  and no governed m-mode file changed, so no m-mode ``scientific_sha256``
+  moved. ``radiosim validate`` lists the source-shape check as not checked,
+  because it needs the loaded sky.
+
+- **Breaking:** the ``beams.aperture_physics`` transform now gives each
+  aperture patch at ``u`` the factor ``exp(+i k s_perp . u)``, the
+  per-element sign of the geometric phase ``K``; it used ``exp(-i k s_perp .
+  u)``, so its beam was the physical pattern mirrored through the boresight,
+  ``e_old(s) = e_new(-s)``. An excess path that grows toward North (or East)
+  now steers the beam North (or East); it steered it South (or West). The
+  surface term ``exp(-i 4 pi h / lambda)``, the aperture axes (ground-projected
+  North and East, viewed from the sky, azimuth North through East) and the
+  quadrature are unchanged; the sign is not a setting. The Ruze power
+  diagnostic (``BeamSystem.evaluate_ruze_power_diagnostic``) uses the same
+  aperture wavevector and changes with it. Measured on a 60-direction grid
+  (altitude 30 to 90 deg in 15 deg steps, azimuth 0 to 330 deg in 30 deg
+  steps), 14 m dish, 150 MHz, 0.1 m Zernike coefficients:
+  ``max |e_new(s) - e_old(-s)|`` is at most ``5.3e-16`` in all 22 configurations
+  measured. Ideal pupils, a central blockage alone, even-``m`` modes
+  (``Z_2^0``, ``Z_2^{+-2}``, ``Z_4^0``, ``Z_4^4``), and opposed or four-fold
+  leg sets with or without defocus change by at most ``5.8e-16`` in ``e``:
+  round-off from evaluating the phase at the negated argument, not
+  bit-identical, so the result digest of every run with an
+  ``aperture_physics`` block changes (a run without one is untouched; its beam
+  never reaches the transform).
+  Odd-``m`` modes change ``|e|`` by up to ``0.20`` (coma ``Z_3^{+-1}``),
+  ``0.13`` (trefoil ``Z_3^{+-3}``) and ``0.23`` (coma with a 0.2 central
+  blockage). A centrally asymmetric leg set without a surface (one leg; legs at
+  0 and 90 deg; a tripod at 0, 120 and 240 deg) changes ``e`` to its complex
+  conjugate exactly, by up to ``0.085`` in ``e`` and ``0`` in ``|e|``, which
+  moves a visibility only between antennas whose beams differ (for example
+  different diameters); with defocus added the tripod changes ``|e|`` by
+  ``0.023``. The test that checked the surface transform compared it with a
+  copy of its own integrand and could not see the sign; it is replaced by a
+  phased-array oracle built from ``geometric_phase``, a closed-form steering
+  test, and a stored OSKAR 2.12.3 station beam of the same coma phase screen
+  (``tests/fixtures/oskar_coma_station_answers.py``), which the new transform
+  matches to ``6.0e-15`` (max complex difference over 73 directions) and the
+  old one missed by ``0.418``. ``execution.simulator: mmode`` accepts
+  ``aperture_physics`` beams and changes with them: on the SCI-004
+  ``mmode_point_stokes_i`` family with a uniform 2.5 m aperture at 50 MHz, a
+  0.5 m ``Z_3^1`` surface moved the visibilities by up to ``0.86`` (largest
+  ``|V|`` ``1.85``), a 0.5 m ``Z_2^0`` surface by ``1.1e-15``. No
+  characterization pin uses ``aperture_physics``; none moved.
+
 - ``test_sources`` with ``distribution="random"`` (``create_test_sources``)
   now places sources uniformly on the sphere inside its declination band
   ``[max(-90, dec_deg - dec_range_deg), min(90, dec_deg + dec_range_deg)]``
@@ -809,8 +1279,8 @@ Fixed
   is 0.492 at 150 MHz and 0.497 at 180 MHz; a float64 oracle adds its own
   rounding, so the fraction near one half depends on how it is evaluated. The
   worst relative difference is in a 180 MHz pixel where the bright layer is
-  0.924 K and the diffuse layer 617.74 K (total 618.67 K). Empty pixels were exactly 0, and the summed flux agreed
-  to 1 ulp (14457.2261 Jy at 150 MHz).
+  0.924 K and the diffuse layer 617.74 K (total 618.67 K). Empty pixels were
+  exactly 0, and the summed flux agreed to 1 ulp (14457.2261 Jy at 150 MHz).
 - The direct solvers' Q/U transport angle (``tangent_basis_angle``) is now
   right for a source exactly at a coordinate pole. It differentiated the
   Astropy transform between ``directional_offset_by(0, +step)`` and
@@ -846,8 +1316,8 @@ Fixed
 - The VizieR point-catalogue loaders send the flux limit to the server as a
   token VizieR accepts on the column and that never excludes a row the
   loader's own cut keeps. The cut is now stated once: a row loads exactly
-  when its loaded flux in Jy (the catalogued value times the unit factor, in
-  float64) is at or above ``flux_limit``. The loader used to send the float
+  when its loaded flux in Jy is at or above ``flux_limit``. The loader used to
+  send the float
   quotient ``flux_limit / factor`` as ``>=<repr>``, which failed two ways:
 
   * WENSS ``Sint`` is an ``int32`` column and VizieR rejects a cut with a
@@ -865,18 +1335,10 @@ Fixed
   * VizieR compares a column it prints with ``precision="E18"`` (MALS DR2
     ``FluxTot``) at a value a few ulps from the printed one, in either
     direction, so a cut equal to a row's flux could exclude it. With the
-    limit set to each row's own loaded flux, the parent's cut lost 13 of 60
-    rows sampled from a full ``all`` load of the 0.3 deg cone at (169.7877,
-    -6.0254) deg (IDIA mirror) and 1 of 12 sampled rows on each mirror (for
-    example the row of ``FluxTot`` 13.650388294519999 mJy at (169.68064,
-    -5.62685) deg); none is lost now. On every other registry catalogue
-    (``F`` columns printed to 1 to 6 decimals, which VizieR rounds the cut
-    to, half to even) no sampled row was lost, and at none of the round
-    limits above did the server's cut exclude a row the loader keeps. A row
-    whose loaded flux, ``value * 0.001``, falls one ulp below the double
-    nearest its printed Jy value (4.1 mJy loads as 0.0040999999999999995 Jy)
-    still does not load at that limit; this is the cut's definition and is
-    unchanged (see "VizieR Flux Limits" in the sky-model guide for counts).
+    limit set to each row's own flux, the parent's cut loses 20 of the 135 rows
+    of the 0.3 deg cone at (169.7877, -6.0254) deg (no selection, no flux
+    limit; CfA and IDIA, each row asked for in a 2 arcsec cone, remeasured
+    2026-12-01); none is lost now.
 
   A float column's cut is now the limit in the column's unit lowered by one
   part in 2**21 of its magnitude and rounded down to 9 decimals (1 mJy on
@@ -888,11 +1350,8 @@ Fixed
   keeps negative fluxes down to it. The row rules are judged only on the rows
   at or above the limit: a row below it no longer hides a server that
   ignored the rules (an empty model became an error) or turns an empty
-  selection into an error. Loads of the 88 recorded non-WENSS answers and of
-  every recorded WENSS fixture are unchanged; the 38 distinct recorded requests with
-  a non-zero cut return the same rows with the new cut (IDIA, 2026-11-26).
-  Whole-mJy and 0.1 mJy grids, sampled rows and the server behaviours are
-  measured on the IDIA and CfA mirrors on 2026-11-26.
+  selection into an error. The server behaviours are measured on the IDIA and
+  CfA mirrors on 2026-11-26.
 - ``wenss`` loads each source once, from one survey part, at the frequency
   its part was observed at. ``VIII/62/wenss`` joins the main catalogue
   (``Frame`` ``WNH...``, 211,234 rows) and the polar catalogue (``WNP...``,
@@ -992,11 +1451,12 @@ Fixed
   downloaded the same day) list there; a 10 arcsec cone, the 3 deg cone at
   the default 0.1 Jy limit (221 rows), a 2 x 2 deg box, a two-cone union and
   ``max_rows=25`` load as many rows as an independent reading of the same
-  answers selects. Every position is within 2.3 float64 ulps of the exact
-  value of its sexagesimal text, and every flux within 1 ulp of ``Sint /
-  1000`` (the loader multiplies by 0.001, which differs from the correctly
-  rounded quotient by 1 ulp in 12 to 15% of rows). WENSS has no null entry
-  in any column; a null ``Sint`` (tested by blanking one in a captured
+  answers selects. Every position is within 2.53 float64 ulps of the exact
+  value of its sexagesimal text in the 3 deg cone (all 685 rows; 2.19 in the
+  73 rows of the 1 deg cone; both cones around (180, +50) deg, CfA, remeasured
+  2026-12-02; largest values 2.5290 and 2.1937, rounded to two decimals).
+  WENSS has no null entry in any column; a null ``Sint`` (tested by blanking
+  one in a captured
   answer) is not loaded. Empty selections (10 arcsec, 1 and 3 deg cones, a
   box, ``max_rows`` alone and a two-cone union) still give an empty model
   with one warning, unchanged. The registry's WENSS description said "325
@@ -1469,10 +1929,11 @@ Fixed
   pyradiosky's ``jansky_to_kelvin`` and ``skyh5_multifile`` RadioSim's own
   closed form, which round differently: over 71680 pixel values per unit 47605
   values differed in Jy/sr and 50001 in mJy/sr, by at most 5 and 6 ulp and
-  7.1e-16 and 8.6e-16 relative. The largest difference over the nine units
-  measured was 7 ulp and 8.9e-16 relative, in kJy/sr. The sample, drawn again
-  for each unit (Jy/sr, its m, u, k, M and G prefixes, Jy/deg2, Jy/arcsec2 and
-  W/(m2 Hz sr)) from one ``default_rng(23)``: for NSIDE 4 then 8, RING then
+  7.1e-16 and 8.5e-16 relative. The largest difference over the nine units
+  measured was 7 ulp and 8.9e-16 relative, in kJy/sr. The sample, drawn for
+  each unit (Jy/sr, its m, u, k, M and G prefixes, Jy/deg2, Jy/arcsec2 and
+  W/(m2 Hz sr)) from a new ``default_rng(23)`` started for that unit, so that
+  every unit gets the same values: for NSIDE 4 then 8, RING then
   NESTED, all ``n`` pixels then every third, the values
   ``lognormal(0, 3, (4, 7, n))`` with Q, U and V then multiplied by
   ``choice([-1, 1])``, in channels at 50, 100, 123.456789, 150, 187.123456789,
@@ -1491,7 +1952,7 @@ Fixed
 
   Kelvin values of Jy/sr files change in both loaders by that rounding
   difference. In float64 maps (the ``precise`` and ``ultra`` presets) the change
-  is at most 6 ulp and 7.8e-16 relative in ``pyradiosky_file`` and 5 ulp and
+  is at most 6 ulp and 7.7e-16 relative in ``pyradiosky_file`` and 5 ulp and
   6.7e-16 relative in ``skyh5_multifile`` over the 71680-value sample above. A
   float32 map (``standard`` and ``fast``) can move too, by one float32 ulp, in
   the rare pixels whose kelvin value lies within the rounding difference of a
@@ -1674,9 +2135,9 @@ Fixed
   catalogue's ICRS positions into the map's ``coordinate_frame`` before
   projecting them onto pixels. Before, RA/Dec were read as the map's
   longitude and latitude whatever its frame, so on a Galactic map each source
-  was searched for at ``(l, b) = (RA, Dec)``, a median 95.6 deg from its true
-  position over 2000 random directions (correct only on the axis of the
-  121.5 deg ICRS-to-Galactic rotation). The source was left in the map, yet the result
+  was searched for at ``(l, b) = (RA, Dec)``, the ICRS-to-Galactic rotation of
+  121.457 deg away from its true position: correct only on the axis, and a
+  median 98.13 deg off over the sphere (``2 asin(sin(121.457/2 deg) sqrt(3)/2)``). The source was left in the map, yet the result
   still declared ``source_subtraction=ABOVE_THRESHOLD``, so the disjointness
   check in ``prepare_sky_model`` accepted it and the catalogue was counted
   twice. Measured at NSIDE 32 for a 100 Jy Gaussian (FWHM 2.5 pixels) at
@@ -1686,14 +2147,18 @@ Fixed
   with its catalogue through ``prepare_sky_model(representation="healpix_map")``
   put 200.00 Jy within 10 deg of the source; it now puts 100.02 Jy there. The
   transform is astropy's ICRS-to-Galactic rotation, the one point-to-HEALPix
-  binning already uses; it agrees with a direct astropy call to 2.2e-16 rad
-  and with the Hipparcos ICRS-to-Galactic matrix to 1.2e-7 rad (astropy
+  binning already uses; it agrees with that rotation written out as matrices
+  (the ICRS-to-FK5 frame bias and the FK5 Galactic pole and node) to 1.7e-15 rad
+  over four samples of 4000 random directions, and with the Hipparcos ICRS-to-Galactic matrix to 1.2e-7 rad (astropy
   defines Galactic from FK5 J2000, 23 mas from ICRS), far below the
   1.2e-4 rad pixel scale of NSIDE 8192, so the selected pixel is the one
   containing the true position. The ICRS and Galactic maps of one sky then agree to the
-  Gaussian fit's accuracy on each pixel grid (within 0.032 Jy of a 100 Jy
-  source over 20 positions at NSIDE 32), not pixel for pixel, because the two
-  grids sample the source differently. A map frame with no transform raises
+  Gaussian fit's accuracy on each pixel grid, not pixel for pixel, because the
+  two grids sample the source differently. How closely depends on the
+  positions: over five samples of 20 random positions (100 Jy source, FWHM 1.5
+  pixels, NSIDE 32) the median difference in flux left was 0.004 to 0.008 Jy
+  and the largest 0.01 to 0.99 Jy, the three largest for sources within 10 deg of
+  a pole of one of the two grids. A map frame with no transform raises
   ``ValueError`` instead of proceeding. ICRS maps, and auto-detection
   (``catalog=None``) in any frame, give byte-identical results to before.
   Rerun catalogue-guided subtraction on Galactic maps (from
@@ -1741,8 +2206,10 @@ Fixed
   whole catalogues were requested and the first table returned was read when
   the named one was absent, so an empty selection could read a sibling table
   and raise a raw ``KeyError``: ``3c`` (``'S178MHz'``, 1 deg cone, 1e4 Jy
-  limit) and ``mals_dr2`` (``'FluxTot'``, a 10 arcsec cone and a two-cone
-  union at the default limit), both checked live. VizieR also returned rows
+  limit) and ``mals_dr2`` (``'FluxTot'``, a 10 arcsec cone on the pointing
+  centre (169.8222, -5.4522) deg at a 1e4 Jy limit, where the answer holds a
+  row of the pointing table, and the union of that cone with the one 1 deg
+  east), both checked live. VizieR also returned rows
   of sibling tables (for example VLASS's ``subtile``) in the answer to an
   empty selection. An empty answer was also treated as a failed download
   and raised ``RuntimeError`` ("Failed to fetch ... the VizieR schema may have
@@ -1765,10 +2232,16 @@ Fixed
   catalogues in a 10 arcsec, 1 deg and 3 deg cone, a 2 x 2 deg box and a
   two-cone union, every load returns the same rows, positions and fluxes,
   except that ``mals_dr2`` no longer raises and ``wenss`` still fails on its
-  masked integer column as before; only the requested identifier changed. A
+  masked integer column as before; only the requested identifier changed. Row
+  order can differ between requests: one LoTSS DR1 load returned the same 16
+  rows in another order, which changes the order the simulator sums them in. A
   ``max_rows`` request with no region returns as many rows as before, but
-  which rows VizieR serves for it is not fixed by the query (equivalent
-  spellings of one constraint return different slices).
+  which rows VizieR serves for it is not fixed by the query: of six identical
+  requests for 5 rows of each table, no two returned the same rows for nine of
+  the 15 catalogues on CfA (``vlass``, both LoTSS, all four GLEAM, both MALS)
+  and ten on IDIA (those and ``nvss``; ``tgss`` gave two sets), and for
+  LoTSS DR1 also in a 2 deg cone (2026-12-01). Which catalogues do so varies
+  between runs, so these counts do not reproduce exactly. Why is not known.
 
 - ``regrid_healpix_model`` now preserves physical Stokes-I intensity when
   changing the NSIDE of a ``planck``-labelled map. It regrids each channel in

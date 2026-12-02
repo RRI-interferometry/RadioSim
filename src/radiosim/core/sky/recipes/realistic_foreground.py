@@ -23,7 +23,7 @@ from __future__ import annotations
 import inspect
 import logging
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 
@@ -43,6 +43,7 @@ from ..containers.constants import (
 from ..containers.model import SkyFormat, SkyModel
 from ..loaders.diffuse import declared_diffuse_provenance
 from ..loaders.synthetic import load_poisson_confusion
+from ..operations.region import BoxRegion, ConeRegion, SkyRegion
 from ..registry import (
     RACS_CATALOGS,
     VIZIER_POINT_CATALOGS,
@@ -56,24 +57,25 @@ from ..support.healpix_geometry import scale_flux_power_law
 if TYPE_CHECKING:
     from radiosim.core.precision import PrecisionConfig
 
-    from ..operations.region import SkyRegion
-
 logger = logging.getLogger(__name__)
 
 # The recipe's output is a HEALPix map, and a point source with a Gaussian shape
 # cannot be binned into one. Flux (Jy) of the brightest row with a nonzero
-# width of each VizieR table with Gaussian columns: a whole-sky load with a
-# lower floor holds that row. Read from the CfA mirror on 2026-12-02, sorted by
+# width of each VizieR table with Gaussian columns. Read from the CfA mirror on 2026-12-02, sorted by
 # flux: NVSS 19 59 32.07 +40 43 47.9, 28.6 x 14.2 arcsec; SUMSS 13 25 15.17
 # -43 03 07.6, 179.1 x 89.3 arcsec (one brighter row, 342 Jy, has zero width);
 # TGSS 299.85254 +40.73056 deg, 109.3 x 31.6 arcsec; VLASS 187.70084534
 # +12.39280387 deg, 14.2 x 3.5 arcsec, which every row selection keeps
-# (DupFlag 0, MainSample 1, QualFlag 0).
+# (DupFlag 0, MainSample 1, QualFlag 0). Each value is the flux the loader
+# produces for that row (the served mJy times 0.001, read back through the
+# loader on 2026-12-02; VLASS's 10054.172 mJy loads as 10.054172000000001 Jy).
+# The loader keeps a row whose loaded flux is at or above the floor, and the
+# server's cut is never stricter, so a floor at or below the value holds it.
 _BRIGHTEST_EXTENDED_ROW_JY: dict[str, float] = {
     "nvss": 858.423,
     "sumss": 105.805,
     "tgss": 9228.06,
-    "vlass": 10.054172,
+    "vlass": 10.054172000000001,
 }
 
 
@@ -279,12 +281,12 @@ def _reject_whole_sky_gaussian_catalog(
     if options.get("region") is not None or options.get("max_rows"):
         return
     floor = float(options["flux_limit"])
-    if not floor < brightest:
+    if floor > brightest:
         return
     raise ValueError(
         f"realistic_foreground_sky cannot use '{name}' over the whole sky down to "
-        f"{floor:g} Jy: its rows carry Gaussian shapes, at least one row of nonzero "
-        f"width is brighter than that ({brightest:g} Jy), and the recipe's HEALPix "
+        f"{floor!r} Jy: its rows carry Gaussian shapes, at least one row of nonzero "
+        f"width loads at or above that ({brightest!r} Jy), and the recipe's HEALPix "
         "output cannot rasterize extended Gaussian sources. Nothing was "
         "downloaded. Choose a catalog without shapes, or combine the point "
         "catalog and the diffuse map yourself in hybrid mode "
@@ -399,6 +401,44 @@ def _apply_recipe_coverage(
     return sky.replace(provenance=provenance)
 
 
+def _degrees(angle: object) -> float:
+    """``angle.deg`` as a float; astropy's angle attributes are untyped."""
+    return float(cast(Any, angle).deg)
+
+
+def _region_parameters(region: SkyRegion) -> tuple[float, ...] | None:
+    """The numbers a cone or box region is built from, in degrees, else
+    ``None``."""
+    if isinstance(region, ConeRegion):
+        centre = cast(Any, region.center)
+        return (_degrees(centre.ra), _degrees(centre.dec), _degrees(region.radius))
+    if isinstance(region, BoxRegion):
+        centre = cast(Any, region.center)
+        return (
+            _degrees(centre.ra),
+            _degrees(centre.dec),
+            _degrees(region.width),
+            _degrees(region.height),
+        )
+    return None
+
+
+def _same_region(a: object, b: SkyRegion) -> bool:
+    """Whether ``a`` is the region ``b``: the same object, or a cone or a box
+    built from the same numbers (after the region's own normalization: right
+    ascension wrapped into [0, 360), a box clamped to 360 by 180 degrees).
+
+    Any other region, a union among them, is the same only as the same object.
+    ``SkyRegion`` defines no equality of its own, so ``==`` tests identity.
+    """
+    if a is b:
+        return True
+    if not isinstance(a, SkyRegion) or type(a) is not type(b):
+        return False
+    params = _region_parameters(a)
+    return params is not None and params == _region_parameters(b)
+
+
 def _apply_combined_region_coverage(
     combined: SkyModel,
     diffuse_sky: SkyModel,
@@ -487,11 +527,16 @@ def _check_threshold_chain(
         If any adjacent layers overlap in flux at the catalog's reference
         frequency.
     """
-    at_freq = (
-        f" at {bright_catalog_freqs_hz[0] / 1e6:.1f} MHz"
-        if len(bright_catalog_freqs_hz) == 1
-        else ""
-    )
+    if len(bright_catalog_freqs_hz) == 1:
+        at_freq = f" at {bright_catalog_freqs_hz[0] / 1e6:.1f} MHz"
+    elif bright_catalog_freqs_hz:
+        listed = " or ".join(f"{f / 1e6:.1f}" for f in bright_catalog_freqs_hz)
+        at_freq = f" at the catalog's reference frequency ({listed} MHz)"
+    else:
+        at_freq = (
+            " at the catalog's reference frequency (not known before the "
+            "catalog is loaded)"
+        )
     # First, the confusion band itself must be sane.
     if confusion_flux_range_jy is not None:
         s_conf_min, s_conf_max = confusion_flux_range_jy
@@ -694,8 +739,15 @@ def realistic_foreground_sky(
     nside
         Output HEALPix nside.
     region
-        Optional sky region restricting every loader; it is the combined
-        sky's coverage. ``None`` (the default) builds the whole sky.
+        Optional sky region restricting every loader. ``None`` (the default)
+        builds the whole sky. The combined sky's coverage is the region when
+        ``bright_catalog_kwargs`` and ``diffuse_kwargs`` give no other
+        ``region`` (a cone or box built from the same numbers counts as the
+        same; a union only as the same object) and the diffuse loader declares
+        full-sky coverage or a footprint containing the region's. Otherwise it
+        is what the merge of the layers' footprints gives: ``UNKNOWN`` beside a
+        catalog without a packaged survey footprint (GLEAM), including when a
+        ``provenance`` in ``diffuse_kwargs`` declares no coverage.
     include_cmb
         If True, the diffuse loader is asked to include the CMB directly.
         Only the pygdsm models accept it; for ``"pysm3"`` add a ``"c1"``
@@ -875,8 +927,8 @@ def realistic_foreground_sky(
 
     layers_share_region = (
         region is not None
-        and catalog_kwargs.get("region") is region
-        and "region" not in (diffuse_kwargs or {})
+        and _same_region(catalog_kwargs.get("region"), region)
+        and _same_region((diffuse_kwargs or {}).get("region", region), region)
     )
     if region is not None and layers_share_region:
         combined = _apply_combined_region_coverage(combined, diffuse_sky, region)

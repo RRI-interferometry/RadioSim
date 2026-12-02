@@ -35,6 +35,29 @@ else:
     NativeMaterialization = PolarizationMaterializationEvidence
 
 
+_NATURAL_ORDER_CHUNK = 1 << 20
+
+
+def _is_natural_order(indices: np.ndarray) -> bool:
+    """True when ``indices`` is ``0, 1, ..., len(indices) - 1``.
+
+    Compared one chunk at a time, so no full-length range is built and the
+    scan stops at the first chunk that differs.
+    """
+    n = len(indices)
+    if n == 0:
+        return True
+    if indices[0] != 0 or indices[-1] != n - 1:
+        return False
+    for start in range(0, n, _NATURAL_ORDER_CHUNK):
+        stop = min(start + _NATURAL_ORDER_CHUNK, n)
+        if not np.array_equal(
+            indices[start:stop], np.arange(start, stop, dtype=indices.dtype)
+        ):
+            return False
+    return True
+
+
 @dataclass(frozen=True, eq=False, config=_FROZEN_NDARRAY_CONFIG)
 class HealpixData:
     """Multi-frequency HEALPix brightness temperature maps.
@@ -374,7 +397,17 @@ class HealpixData:
         ):
             _freeze(arr)
         self.validate_polarization_materialization()
+        # Decided once, here, so that the instance's state (and its pickle or
+        # copy) does not depend on whether ``is_sparse`` has been read.
+        object.__setattr__(self, "_is_sparse", self._compute_is_sparse())
         return self
+
+    def _compute_is_sparse(self) -> bool:
+        if self.hpx_inds is None:
+            return False
+        if len(self.hpx_inds) < self.full_n_pixels:
+            return True
+        return not _is_natural_order(self.hpx_inds)
 
     @property
     def is_nested(self) -> bool:
@@ -412,13 +445,11 @@ class HealpixData:
         names, so the maps cannot be used as a full-sky array until
         :meth:`to_dense` has placed them. All pixels in their natural order
         are dense, whether or not ``hpx_inds`` states that order.
+
+        The answer is decided when the instance is built and kept: the
+        instance is frozen and its ``hpx_inds`` is read-only.
         """
-        if self.hpx_inds is None:
-            return False
-        npix = self.full_n_pixels
-        return len(self.hpx_inds) < npix or not np.array_equal(
-            self.hpx_inds, np.arange(npix, dtype=np.int64)
-        )
+        return bool(self.__dict__["_is_sparse"])
 
     @property
     def pixel_indices(self) -> np.ndarray:

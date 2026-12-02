@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<VOTABLE version="1.4" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns="http://www.ivoa.net/xml/VOTable/v1.3"
+  xsi:schemaLocation="http://www.ivoa.net/xml/VOTable/v1.3 http://www.ivoa.net/xml/VOTable/v1.3">
+ <DESCRIPTION>
+   VizieR Astronomical Server vizier.cfa.harvard.edu
+    Date: 2026-12-01T19:21:09 [V7.6.1]
+   Explanations and Statistics of UCDs:			See LINK below
+   In case of problem, please report to:	cds-question@unistra.fr
+ </DESCRIPTION>
+<!-- VOTable description at http://www.ivoa.net/Documents/latest/VOT.html -->
+<INFO name="service_protocol" value="ASU">  IVOID of the protocol through which the data was retrieved</INFO>
+<INFO name="request_date" value="2026-12-01T19:21:09">  Query execution date</INFO>
+<INFO name="request" value="https://vizier.cfa.harvard.edu/viz-bin/votable?-oc.form=d&amp;-source=J/ApJS/255/30/comp&amp;-out.max=25&amp;-out=RAJ2000,DEJ2000,Ftot,DCMaj,DCMin,DCPA,DupFlag&amp;Ftot=&amp;gt;=0&amp;DupFlag==0,1&amp;">  Full request URL (POST)</INFO>
+<INFO name="contact" value="cds-question@unistra.fr">  Email or URL to contact publisher</INFO>
+<INFO name="server_software" value="VizieR/7.6.1">  Software version</INFO>
+<INFO name="publisher" value="CDS">  Data centre that produced the VOTable</INFO>
+<INFO name="header_format" value="mini"/>
+<INFO name="header_format" value="mini"/>
+
+<RESOURCE ID="yCat_22550030" name="J/ApJS/255/30" type="results">
+  <DESCRIPTION>VLASS QL Ep.1 Catalog, CIRADA version (Gordon+, 2021)</DESCRIPTION>  <INFO name="ivoid" value="ivo://cds.vizier/j/apjs/255/30">    IVOID of underlying data collection  </INFO>
+  <INFO name="data_ivoid" value="ivo://cds.vizier/j/apjs/255/30">    IVOID of underlying data collection  </INFO>
+  <INFO name="creator" value="Gordon Y.A.">    First author or institution  </INFO>
+  <INFO name="cites" value="bibcode:2021ApJS..255...30G">    Article or Data origin sources  </INFO>
+  <INFO name="journal" value="ApJS">    Journal name  </INFO>
+  <INFO name="original_date" value="2021">    Year of the article publication  </INFO>
+  <INFO name="reference_url" value="https://cdsarc.cds.unistra.fr/viz-bin/cat/J/ApJS/255/30">    Dataset landing page  </INFO>
+  <INFO name="citation" value="doi:10.26093/cds/vizier.22550030">    Dataset identifier that can be used for citation  </INFO>
+  <INFO name="publication_date" value="2022-02-09">    Date of first publication in the data centre  </INFO>
+  <INFO name="rights_uri" value="https://cds.unistra.fr/vizier-org/licences_vizier.html">    Licence URI  </INFO>
+
+  <COOSYS ID="J2000" system="eq_FK5" equinox="J2000"/>
+  <TABLE ID="J_ApJS_255_30_comp" name="J/ApJS/255/30/comp">
+    <DESCRIPTION>Detected components and properties</DESCRIPTION>
+    <!-- Definitions of GROUPs and FIELDs -->
+    <FIELD name="RAJ2000" ucd="POS_EQ_RA_MAIN" ref="J2000" datatype="double" width="12" precision="8" unit="deg">
+      <DESCRIPTION>[0.0/360.0] Right Ascension (J2000) (RA)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="DEJ2000" ucd="POS_EQ_DEC_MAIN" ref="J2000" datatype="double" width="12" precision="8" unit="deg">
+      <DESCRIPTION>[-40.02/89.83] Declination (J2000) (DEC)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="Ftot" ucd="PHOT_FLUX_RADIO_2.7G" datatype="double" width="9" precision="3" unit="mJy">
+      <DESCRIPTION>The integrated flux density of the component in the S-band (2-4GHz) (Total_flux) (3)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="DCMaj" ucd="EXTENSION_DIAM" datatype="double" width="8" precision="4" unit="arcsec">
+      <DESCRIPTION>? Major axis of the component fit after deconvolution from the VLASS beam (DC_Maj) (3)</DESCRIPTION>
+      <VALUES null="NaN" />
+    </FIELD>
+    <FIELD name="DCMin" ucd="EXTENSION_MIN" datatype="double" width="8" precision="4" unit="arcsec">
+      <DESCRIPTION>? Minor axis of the component fit after deconvolution from the VLASS beam (DC_Min) (3)</DESCRIPTION>
+      <VALUES null="NaN" />
+    </FIELD>
+    <FIELD name="DCPA" ucd="POS_POS-ANG" datatype="double" width="8" precision="4" unit="deg">
+      <DESCRIPTION>? Position angle of the component fit after deconvolution from the VLASS beam (DC_PA) (3)</DESCRIPTION>
+      <VALUES null="NaN" />
+    </FIELD>
+    <FIELD name="DupFlag" ucd="CODE_MISC" datatype="unsignedByte" width="1">
+      <DESCRIPTION>[0/2] Flag to identify duplicate detections (Duplicate) (9)</DESCRIPTION>
+    </FIELD>
+<DATA><TABLEDATA>
+<TR><TD>000.00017676</TD><TD>+80.01266745</TD><TD>0.819</TD><TD>2.1369</TD><TD>0.0000</TD><TD>47.0511</TD><TD>0</TD></TR>
+<TR><TD>000.00022179</TD><TD>+44.16959552</TD><TD>5.167</TD><TD>6.7802</TD><TD>3.1038</TD><TD>111.4934</TD><TD>0</TD></TR>
+<TR><TD>000.00029568</TD><TD>-06.49184830</TD><TD>1.906</TD><TD>3.4068</TD><TD>0.8190</TD><TD>61.6970</TD><TD>0</TD></TR>
+<TR><TD>000.00036917</TD><TD>+27.84943727</TD><TD>0.000</TD><TD>0.0000</TD><TD>0.0000</TD><TD>0.0000</TD><TD>0</TD></TR>
+<TR><TD>000.00042933</TD><TD>+19.04440022</TD><TD>3.904</TD><TD>0.0000</TD><TD>0.0000</TD><TD>0.0000</TD><TD>1</TD></TR>
+<TR><TD>000.00048354</TD><TD>+44.03677081</TD><TD>4.073</TD><TD>2.3601</TD><TD>0.8927</TD><TD>99.1950</TD><TD>0</TD></TR>
+<TR><TD>000.00061723</TD><TD>-08.60578683</TD><TD>0.000</TD><TD>0.0000</TD><TD>0.0000</TD><TD>0.0000</TD><TD>0</TD></TR>
+<TR><TD>000.00089897</TD><TD>-04.04502551</TD><TD>45.730</TD><TD>1.3556</TD><TD>0.0000</TD><TD>57.2285</TD><TD>1</TD></TR>
+<TR><TD>000.00100769</TD><TD>+69.00596712</TD><TD>3.065</TD><TD>3.2615</TD><TD>1.8575</TD><TD>25.4428</TD><TD>0</TD></TR>
+<TR><TD>000.00139815</TD><TD>+61.14030414</TD><TD>0.000</TD><TD>0.0000</TD><TD>0.0000</TD><TD>0.0000</TD><TD>0</TD></TR>
+<TR><TD>000.00140620</TD><TD>-31.58067554</TD><TD>0.000</TD><TD>0.0000</TD><TD>0.0000</TD><TD>0.0000</TD><TD>0</TD></TR>
+<TR><TD>000.00152715</TD><TD>+38.68431738</TD><TD>2.919</TD><TD>2.4184</TD><TD>0.6755</TD><TD>108.0626</TD><TD>0</TD></TR>
+<TR><TD>000.00158806</TD><TD>+57.20652979</TD><TD>2.407</TD><TD>1.4178</TD><TD>0.6687</TD><TD>115.9491</TD><TD>1</TD></TR>
+<TR><TD>000.00159649</TD><TD>-10.24748467</TD><TD>0.000</TD><TD>0.0000</TD><TD>0.0000</TD><TD>0.0000</TD><TD>0</TD></TR>
+<TR><TD>000.00223881</TD><TD>+32.20927661</TD><TD>3.742</TD><TD>1.7519</TD><TD>1.2547</TD><TD>84.2422</TD><TD>1</TD></TR>
+<TR><TD>000.00234785</TD><TD>+76.09312772</TD><TD>1.730</TD><TD>2.8759</TD><TD>1.1683</TD><TD>131.1176</TD><TD>1</TD></TR>
+<TR><TD>000.00236300</TD><TD>-25.66053311</TD><TD>2.794</TD><TD>3.1346</TD><TD>0.5295</TD><TD>164.3657</TD><TD>1</TD></TR>
+<TR><TD>000.00237803</TD><TD>+00.67978904</TD><TD>6.604</TD><TD>8.3429</TD><TD>3.8904</TD><TD>135.9482</TD><TD>0</TD></TR>
+<TR><TD>000.00265583</TD><TD>+12.64671708</TD><TD>0.927</TD><TD>0.0000</TD><TD>0.0000</TD><TD>0.0000</TD><TD>0</TD></TR>
+<TR><TD>000.00279177</TD><TD>+12.33952849</TD><TD>1.075</TD><TD>0.0000</TD><TD>0.0000</TD><TD>0.0000</TD><TD>0</TD></TR>
+<TR><TD>000.00283677</TD><TD>+10.34015684</TD><TD>4.173</TD><TD>4.4121</TD><TD>2.1153</TD><TD>91.1703</TD><TD>0</TD></TR>
+<TR><TD>000.00303501</TD><TD>+00.68137038</TD><TD>0.000</TD><TD>0.0000</TD><TD>0.0000</TD><TD>0.0000</TD><TD>1</TD></TR>
+<TR><TD>000.00309586</TD><TD>+51.98705541</TD><TD>3.923</TD><TD>2.1293</TD><TD>1.0774</TD><TD>17.3048</TD><TD>1</TD></TR>
+<TR><TD>000.00364135</TD><TD>+12.98721584</TD><TD>1.017</TD><TD>0.0000</TD><TD>0.0000</TD><TD>0.0000</TD><TD>1</TD></TR>
+<TR><TD>000.00375140</TD><TD>+23.50105716</TD><TD>2.603</TD><TD>0.0000</TD><TD>0.0000</TD><TD>0.0000</TD><TD>0</TD></TR>
+</TABLEDATA></DATA>
+<INFO name="matches" value="25">matching records</INFO>
+
+<INFO name="Warning" value="truncated result (maxtup=25)"/><INFO name="QUERY_STATUS" value="OVERFLOW"> value="truncated result (maxtup=25)"</INFO>
+
+  </TABLE>
+</RESOURCE>
+</VOTABLE>

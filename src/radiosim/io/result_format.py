@@ -148,11 +148,13 @@ def require_result_representation(
         raise_uvfits_failures,
         uvfits_channel_failures,
         uvfits_instrument_failures,
+        warn_uvfits_antenna_numbers,
     )
 
     failures: list[str] = []
     if instrument is not None:
         failures.extend(uvfits_instrument_failures(instrument))
+        warn_uvfits_antenna_numbers(instrument)
     failures.extend(uvfits_channel_failures(frequencies_hz, channel_widths_hz))
     raise_uvfits_failures(failures)
 

@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import copy
+import dataclasses
+import pickle
+
 import matplotlib
 
 matplotlib.use("Agg")
@@ -20,6 +24,7 @@ from radiosim.backends import get_backend
 from radiosim.core.instrument_adapters import SolverInstrumentView
 from radiosim.core.precision import PrecisionConfig
 from radiosim.core.sky import HealpixData, SkyFormat, SkyModel
+from radiosim.core.sky.containers import healpix as healpix_module
 from radiosim.core.sky.io.serialization import to_pyradiosky
 from radiosim.core.sky.loaders.pyradiosky import _load_pyradiosky_healpix
 from radiosim.core.sky.operations.operations import materialize_point_sources_model
@@ -341,6 +346,75 @@ class TestFullLengthPermutedIndices:
         assert not healpix.is_sparse
         assert healpix.require_dense("x") is healpix
         assert healpix.to_dense() is healpix
+
+    @pytest.mark.parametrize("chunk", [1, 5, 64, 191, 192, 1 << 20])
+    def test_every_adjacent_swap_is_sparse_whatever_the_chunk(
+        self, monkeypatch: pytest.MonkeyPatch, chunk: int
+    ) -> None:
+        # The natural-order check compares one chunk at a time; a swap on or
+        # across a chunk boundary must still be found.
+        monkeypatch.setattr(healpix_module, "_NATURAL_ORDER_CHUNK", chunk)
+        maps = np.zeros((1, self.NPIX))
+        natural = np.arange(self.NPIX)
+        for i in range(self.NPIX - 1):
+            swapped = natural.copy()
+            swapped[[i, i + 1]] = swapped[[i + 1, i]]
+            healpix = HealpixData(
+                maps=maps, nside=self.NSIDE, frequencies=[1e8], hpx_inds=swapped
+            )
+            assert healpix.is_sparse, i
+        dense = HealpixData(
+            maps=maps, nside=self.NSIDE, frequencies=[1e8], hpx_inds=natural
+        )
+        assert not dense.is_sparse
+
+    def test_is_sparse_is_decided_once_when_built(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        calls: list[int] = []
+        check = healpix_module._is_natural_order
+
+        def counted(indices: np.ndarray) -> bool:
+            calls.append(len(indices))
+            return check(indices)
+
+        monkeypatch.setattr(healpix_module, "_is_natural_order", counted)
+        healpix = HealpixData(
+            maps=np.zeros((1, self.NPIX)),
+            nside=self.NSIDE,
+            frequencies=[1e8],
+            hpx_inds=np.arange(self.NPIX),
+        )
+        assert calls == [self.NPIX]
+        assert [healpix.is_sparse for _ in range(5)] == [False] * 5
+        assert calls == [self.NPIX]
+
+    @pytest.mark.parametrize("permuted", [False, True])
+    def test_reading_is_sparse_does_not_change_the_state(self, permuted: bool) -> None:
+        healpix = (
+            self._cube()[0]
+            if permuted
+            else HealpixData(
+                maps=np.zeros((1, self.NPIX)),
+                nside=self.NSIDE,
+                frequencies=[1e8],
+                hpx_inds=np.arange(self.NPIX),
+            )
+        )
+        fields = {f.name: getattr(healpix, f.name) for f in dataclasses.fields(healpix)}
+        state = dict(vars(healpix))
+        pickled = pickle.dumps(healpix)
+        deep = pickle.dumps(copy.deepcopy(healpix))
+        shallow = pickle.dumps(copy.copy(healpix))
+        assert healpix.is_sparse is permuted
+        assert vars(healpix).keys() == state.keys()
+        assert pickle.dumps(healpix) == pickled
+        assert pickle.dumps(copy.deepcopy(healpix)) == deep
+        assert pickle.dumps(copy.copy(healpix)) == shallow
+        assert healpix == healpix
+        for name, value in fields.items():
+            assert getattr(healpix, name) is value
+        assert pickle.loads(pickled).is_sparse is permuted
 
     def test_to_dense_places_every_column(self) -> None:
         healpix, _ = self._cube()

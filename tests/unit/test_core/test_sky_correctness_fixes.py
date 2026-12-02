@@ -163,6 +163,7 @@ def test_save_and_load_skyh5_preserves_provenance(
         monopole_convention=MonopoleConvention.ABSOLUTE_NO_CMB,
         monopole_k=42.0,
         source_subtraction=SourceSubtractionStatus.ABOVE_THRESHOLD,
+        source_subtraction_gate_mode="reference",
         source_subtraction_threshold_jy=1.0,
         source_subtraction_freq_hz=150e6,
         source_subtraction_method="gaussian_fit_inpaint",

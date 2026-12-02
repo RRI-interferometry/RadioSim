@@ -99,6 +99,7 @@ class FakeInternetConfig:
 
 
 def _layout(path: Path, source_format: str) -> LayoutFileSourceConfig:
+    # These metafits fixtures carry only the Antenna column.
     return LayoutFileSourceConfig(
         path=path,
         format=source_format,
@@ -106,6 +107,9 @@ def _layout(path: Path, source_format: str) -> LayoutFileSourceConfig:
             "Local Array"
             if source_format in {"radiosim", "casa_loc", "mwa_metafits"}
             else None
+        ),
+        antenna_numbering=(
+            "correlator_input" if source_format == "mwa_metafits" else None
         ),
     )
 

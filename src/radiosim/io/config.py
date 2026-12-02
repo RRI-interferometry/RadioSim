@@ -54,6 +54,7 @@ from radiosim.core.sky.containers import (
     MonopoleConvention,
     SkyCoverage,
     SourceSubtractionStatus,
+    SubtractionGateMode,
 )
 from radiosim.core.sky.containers.constants import (
     DEFAULT_BRIGHT_CATALOG_FLUX_MIN_JY,
@@ -403,6 +404,7 @@ class SkyProvenanceInput(StrictFrozenModel):
     source_subtraction: SourceSubtractionStatus = SourceSubtractionStatus.UNKNOWN
     source_subtraction_threshold_jy: NonNegativeFiniteFloat | None = None
     source_subtraction_freq_hz: PositiveFiniteFloat | None = None
+    source_subtraction_gate_mode: SubtractionGateMode | None = None
     source_subtraction_method: str | None = None
     notes: str | None = None
     rng_seed: int | None = None
@@ -2197,15 +2199,35 @@ def _provenance_semantic_issues(
             )
         )
     threshold = provenance.source_subtraction_threshold_jy
-    if (
-        provenance.source_subtraction == SourceSubtractionStatus.ABOVE_THRESHOLD
-        and threshold is None
-    ):
+    has_cut = provenance.source_subtraction in (
+        SourceSubtractionStatus.ABOVE_THRESHOLD,
+        SourceSubtractionStatus.INCOMPLETE,
+    )
+    status = provenance.source_subtraction.value
+    if has_cut and threshold is None:
         issues.append(
             ConfigIssue(
                 f"{path}.source_subtraction_threshold_jy",
                 "missing_subtraction_threshold",
-                "is required for source_subtraction='above_threshold'",
+                f"is required for source_subtraction={status!r}",
+            )
+        )
+    if has_cut and provenance.source_subtraction_gate_mode is None:
+        issues.append(
+            ConfigIssue(
+                f"{path}.source_subtraction_gate_mode",
+                "missing_subtraction_gate_mode",
+                f"is required for source_subtraction={status!r}: 'reference' (one "
+                "decision per source at source_subtraction_freq_hz for every "
+                "channel) or 'per_channel' (a separate decision in every channel)",
+            )
+        )
+    if not has_cut and provenance.source_subtraction_gate_mode is not None:
+        issues.append(
+            ConfigIssue(
+                f"{path}.source_subtraction_gate_mode",
+                "subtraction_gate_mode_contradiction",
+                f"must not be set for source_subtraction={status!r}",
             )
         )
     if threshold is not None and provenance.source_subtraction_freq_hz is None:

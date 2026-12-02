@@ -10,7 +10,11 @@ from __future__ import annotations
 import warnings
 from typing import TYPE_CHECKING, Literal
 
-from ..containers import MonopoleConvention, SourceSubtractionStatus
+from ..containers import (
+    MonopoleConvention,
+    SourceSubtractionStatus,
+    SubtractionGateMode,
+)
 from ..containers.constants import SYNCHROTRON_SPECTRAL_INDEX, BrightnessConversion
 from ..containers.model import SkyFormat
 from ..support.healpix_geometry import scale_flux_power_law
@@ -57,8 +61,46 @@ def _disjoint_pair_failures(
     if d_prov.source_subtraction == SourceSubtractionStatus.ALL:
         return []
 
+    # Rule 2.2b — diffuse is source-subtracted channel by channel. The combine
+    # engine cuts the catalogue to the same channels (``threshold_cut``), so no
+    # source is counted twice; only a catalogue that ends below the threshold
+    # leaves a gap.
+    if (
+        d_prov.source_subtraction == SourceSubtractionStatus.ABOVE_THRESHOLD
+        and d_prov.source_subtraction_gate_mode == SubtractionGateMode.PER_CHANNEL
+    ):
+        t_d = d_prov.source_subtraction_threshold_jy
+        completeness = p_prov.flux_completeness_jy
+        nu_p = p_prov.flux_completeness_freq_hz
+        if (
+            t_d is not None
+            and diffuse.healpix is not None
+            and completeness is not None
+            and nu_p is not None
+        ):
+            highest = max(
+                scale_flux_power_law(t_d, float(nu), nu_p, alpha=alpha)
+                for nu in diffuse.healpix.frequencies
+            )
+            completeness_max = float(completeness[1])
+            if completeness_max >= highest:
+                return []
+            reasons.append(
+                f"diffuse '{diffuse.model_name}' is source-subtracted per channel "
+                f"at {t_d:g} Jy (up to {highest:g} Jy scaled with α={alpha:+.2f} to "
+                f"{nu_p / 1e6:.1f} MHz), but catalog '{point.model_name}' "
+                f"completeness ends at {completeness_max:g} Jy — sources in "
+                f"({completeness_max:g}, {highest:g}] Jy are present in neither "
+                "layer (coverage gap)."
+            )
+        else:
+            reasons.append(
+                f"diffuse '{diffuse.model_name}' declares a per_channel "
+                "ABOVE_THRESHOLD subtraction but threshold / completeness metadata "
+                "is incomplete (cannot verify)."
+            )
     # Rule 2.2 — diffuse is source-subtracted at S* ≥ catalog completeness min.
-    if d_prov.source_subtraction == SourceSubtractionStatus.ABOVE_THRESHOLD:
+    elif d_prov.source_subtraction == SourceSubtractionStatus.ABOVE_THRESHOLD:
         t_d = d_prov.source_subtraction_threshold_jy
         nu_d = d_prov.source_subtraction_freq_hz
         completeness = p_prov.flux_completeness_jy
@@ -102,6 +144,14 @@ def _disjoint_pair_failures(
                 f"diffuse '{diffuse.model_name}' declares ABOVE_THRESHOLD but "
                 "threshold / completeness metadata is incomplete (cannot verify)."
             )
+    elif d_prov.source_subtraction == SourceSubtractionStatus.INCOMPLETE:
+        report = d_prov.source_subtraction_report
+        detail = "" if report is None else f": {report.summary()}"
+        reasons.append(
+            f"diffuse '{diffuse.model_name}' has source_subtraction=INCOMPLETE — "
+            "at least one source above its threshold is not shown to have been "
+            f"removed, so catalog '{point.model_name}' may count it twice{detail}."
+        )
     elif d_prov.source_subtraction == SourceSubtractionStatus.NONE:
         reasons.append(
             f"diffuse '{diffuse.model_name}' has source_subtraction=NONE — it "
@@ -226,7 +276,10 @@ def check_physical_disjointness(
     1. Diffuse is fully source-subtracted (``SourceSubtractionStatus.ALL``).
     2. Diffuse is source-subtracted above a threshold that, scaled to the
        point catalog's reference frequency, sits at or below the catalog's
-       flux-completeness minimum (layers tile the flux axis disjointly).
+       flux-completeness minimum (layers tile the flux axis disjointly). A
+       diffuse map subtracted with ``gate_mode="per_channel"`` instead relies
+       on the combine engine cutting the catalogue to the same channels, and
+       only has to reach the catalogue's completeness maximum.
     3. Diffuse's maximum angular scale is strictly below the point model's
        minimum angular scale (scale-separation recipe).
 
@@ -312,6 +365,7 @@ def check_physical_disjointness(
         "or ALL,\n"
         "      source_subtraction_threshold_jy=<S*> Jy,\n"
         "      source_subtraction_freq_hz=<nu> Hz,\n"
+        "      source_subtraction_gate_mode='reference' or 'per_channel',\n"
         "      angular_resolution_rad=(theta_min, theta_max) rad,\n"
         "    )\n"
         "  • Point catalog — SkyProvenance(\n"

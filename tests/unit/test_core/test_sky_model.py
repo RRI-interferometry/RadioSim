@@ -15,12 +15,14 @@ from radiosim.core.sky import (
     create_test_sources,
     materialize_healpix_model,
     materialize_point_sources_model,
+    prepare_sky_model,
     with_memmap_backing,
 )
 from radiosim.core.sky.containers.model import SkyFormat, SkyModel
 from radiosim.core.sky.containers.point import PointMetadata, PointMorphology
 from radiosim.core.sky.diagnostics.discovery import estimate_healpix_memory
 from radiosim.core.sky.loaders import load_test_sources
+from radiosim.core.sky.operations.factories import create_empty
 
 
 @pytest.fixture
@@ -251,6 +253,28 @@ class TestMaterialization:
             flat, nside=16, frequencies=np.array([100e6])
         ).healpix.maps
         assert int(np.sum(maps > 0)) == 5
+
+    def test_empty_point_model_cannot_become_healpix_and_says_so(self, precision):
+        """An empty model has a reference frequency; what it lacks is sources."""
+        empty = create_empty(
+            "nvss", "rayleigh-jeans", precision=precision, reference_frequency=1.4e9
+        )
+        for convert in (
+            lambda: materialize_healpix_model(
+                empty, nside=8, frequencies=np.array([100e6])
+            ),
+            lambda: prepare_sky_model(
+                [empty],
+                representation="healpix_map",
+                nside=8,
+                frequencies=np.array([100e6]),
+                precision=precision,
+            ),
+        ):
+            with pytest.raises(ValueError, match="holds 0 sources") as raised:
+                convert()
+            assert "'nvss'" in str(raised.value)
+            assert "ref_frequency" not in str(raised.value)
 
     def test_materialize_healpix_uses_per_source_reference_frequencies(self, precision):
         sky = create_from_arrays(

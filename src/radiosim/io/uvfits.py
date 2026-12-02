@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import stat
 import sys
+import warnings
 from collections.abc import Sequence
 from ctypes import c_float
 from importlib import import_module
@@ -61,13 +62,28 @@ _MAX_PRIMARY_HEADER_BYTES = 262_144
 _MAX_PROJECTION_HISTORY_BYTES = 16_000
 # pyuvdata's UVFITS reader removes "!" and BEL from every ``ANNAME`` it reads
 # (``pyuvdata/uvdata/uvfits.py``), so a name holding one cannot read back equal.
-# It removes NUL too, but NUL has its own rule: saving as HDF5, Measurement Set
-# or summary JSON refuses a NUL name as well, so another format is no cure.
+# It removes NUL too, but a NUL name is refused when the instrument is resolved,
+# for every format.
 _READER_DELETED_NAME_CHARACTERS = frozenset("!\x07")
-_NUL_NAME_FAILURE = (
-    "UVFITS antenna names must not contain NUL, which saving as HDF5, "
-    "Measurement Set or summary JSON refuses too; remove it from the name"
+# pyuvdata stores the antenna numbers of a UVFITS file in float32 random-group
+# parameters.  Every integer up to 16777216 (2**24) is exact there; files
+# holding 16777217 could not be read back by pyuvdata 3.2.1 (ValueError).  The
+# limit is conservative: larger numbers that float32 holds exactly read back.
+_MAX_UVFITS_ANTENNA_NUMBER = 16_777_216
+# The largest number the AIPS one-byte baseline code holds; RadioSim refused
+# larger numbers before, and some readers may still expect them.
+_LARGEST_AIPS_BASELINE_NUMBER = 254
+# What CASA 6.7.6 importuvfits reported for every UVFITS file holding antenna
+# number 0 that was tried (fix 38 and its review); the same files numbered
+# from 1 imported.
+_CASA_ZERO_NUMBER_ERROR = (
+    "SSMIndex::getIndex - access to non-existing row 18446744073709551615 "
+    "in column DISH_DIAMETER"
 )
+
+
+class UvfitsAntennaNumberWarning(UserWarning):
+    """A UVFITS file will hold antenna number 0, or numbers above 254."""
 
 
 def _pyuvdata_version() -> str:
@@ -95,18 +111,21 @@ def uvfits_instrument_failures(instrument: ResolvedInstrument) -> list[str]:
 
     These are the limits of the ``AIPS AN`` table and the FITS header that a
     written file would fail to reproduce: antenna numbers, 8-character ASCII
-    antenna names without NUL or the characters pyuvdata's reader deletes,
+    antenna names without the characters pyuvdata's reader deletes,
     single-precision diameters, and an ASCII telescope name.  A character
-    outside printable ASCII in a string the projection HISTORY record carries
-    (an input file path, for example) is refused only by the writer, because
-    that record is built from the finished result.
+    outside printable ASCII in a HISTORY line (an input file path in the
+    projection record, for example) needs no rule: the writer escapes it.
     """
     failures: list[str] = []
     antenna_numbers = [antenna.id.number for antenna in instrument.antennas]
     if not 1 <= len(antenna_numbers) <= 255:
         failures.append("UVFITS requires 1 through 255 antennas")
-    if any(number < 0 or number > 254 for number in antenna_numbers):
-        failures.append("UVFITS antenna numbers must be in 0..254")
+    if any(
+        number < 0 or number > _MAX_UVFITS_ANTENNA_NUMBER for number in antenna_numbers
+    ):
+        failures.append(
+            f"UVFITS antenna numbers must be in 0..{_MAX_UVFITS_ANTENNA_NUMBER}"
+        )
     if len(set(antenna_numbers)) != len(antenna_numbers):
         failures.append("UVFITS antenna numbers must be unique")
     if any(
@@ -122,8 +141,6 @@ def uvfits_instrument_failures(instrument: ResolvedInstrument) -> list[str]:
             "UVFITS antenna names must not contain '!' or BEL, "
             "which the UVFITS reader deletes"
         )
-    if any("\x00" in antenna.id.name for antenna in instrument.antennas):
-        failures.append(_NUL_NAME_FAILURE)
     if any(
         c_float(antenna.diameter_m).value != antenna.diameter_m
         for antenna in instrument.antennas
@@ -134,6 +151,46 @@ def uvfits_instrument_failures(instrument: ResolvedInstrument) -> list[str]:
     if not instrument.name.isascii():
         failures.append("UVFITS telescope name must be ASCII")
     return failures
+
+
+def warn_uvfits_antenna_numbers(instrument: ResolvedInstrument) -> None:
+    """Warn about antenna numbers that a UVFITS reader may not accept.
+
+    pyuvdata writes and reads back every number this writer accepts.  Two
+    cases are warned about, each naming what avoids it:
+
+    * antenna number 0, on which CASA 6.7.6 ``importuvfits`` failed in every
+      case measured;
+    * numbers above 254, which RadioSim refused before and which CASA's
+      importer may not accept, although CASA 6.7.6 imported every such file
+      tried.
+
+    :meth:`radiosim.Simulator.save` silences the writer's call when
+    :meth:`radiosim.Simulator.check_result_format` already warned for the run.
+    """
+    numbers = sorted(antenna.id.number for antenna in instrument.antennas)
+    if numbers and numbers[0] == 0:
+        warnings.warn(
+            "UVFITS antenna number 0: CASA 6.7.6 importuvfits failed on every "
+            f"UVFITS file holding antenna number 0 that was tried ('{_CASA_ZERO_NUMBER_ERROR}'), "
+            "and imported the same files numbered from 1. To avoid it, save a "
+            "Measurement Set, number the antennas from 1, or number an "
+            "mwa_metafits source with antenna_numbering 'tile_rank' (1 to N).",
+            UvfitsAntennaNumberWarning,
+            stacklevel=2,
+        )
+    large = [number for number in numbers if number > _LARGEST_AIPS_BASELINE_NUMBER]
+    if large:
+        warnings.warn(
+            f"UVFITS antenna numbers above {_LARGEST_AIPS_BASELINE_NUMBER} "
+            f"({len(large)} antennas, up to {large[-1]}): CASA's UVFITS "
+            "importer may not accept them, although CASA 6.7.6 importuvfits "
+            "imported every such file tried, numbered up to 16777216. To avoid "
+            "the question, save a Measurement Set or, for an mwa_metafits "
+            "source, use antenna_numbering 'tile_rank' (1 to N).",
+            UvfitsAntennaNumberWarning,
+            stacklevel=2,
+        )
 
 
 def uvfits_channel_failures(
@@ -164,17 +221,10 @@ def uvfits_channel_failures(
 def raise_uvfits_failures(failures: Sequence[str]) -> None:
     """Raise one error naming every distinct broken UVFITS rule, if any."""
     if failures:
-        # The format advice does not hold for a NUL name, whose failure text
-        # carries its own advice.
-        advice = (
-            ". Use HDF5 or Measurement Set for unsupported results."
-            if any(failure != _NUL_NAME_FAILURE for failure in failures)
-            else "."
-        )
         raise FormatRepresentationError(
             "UVFITS representability constraints failed: "
             + "; ".join(dict.fromkeys(failures))
-            + advice
+            + ". Use HDF5 or Measurement Set for unsupported results."
         )
 
 
@@ -190,6 +240,7 @@ def _validate_uvfits_representability(result: object) -> SimulationResult:
         failures.append(str(exc))
 
     failures.extend(uvfits_instrument_failures(typed.instrument))
+    warn_uvfits_antenna_numbers(typed.instrument)
     failures.extend(
         uvfits_channel_failures(typed.frequencies_hz, typed.channel_widths_hz)
     )

@@ -25,12 +25,13 @@ from .mals_dr1_pointings import (
 from .mals_dr2_pointings import MALS_DR2_POINTINGS, MALS_DR2_SIGMA20
 from .wenss_overlap import WENSS_MAIN_ROWS_LISTED_BY_POLAR
 
-# Conversion factor from a catalog's native flux unit to Jy.  Catalogs that
-# report flux in mJy multiply by 1e-3; ``Jy``/``Jy/beam`` use 1.0.
-_FLUX_UNIT_TO_JY: dict[str, float] = {
-    "Jy": 1.0,
-    "Jy/beam": 1.0,
-    "mJy": 1e-3,
+# Power of ten of a catalog's native flux unit in Jy.  It is an exponent and not
+# a factor because 0.001 is not a double: a printed value times 0.001 can land
+# one ulp from the double nearest the value in Jy.
+_FLUX_UNIT_DECIMAL_EXPONENT: dict[str, int] = {
+    "Jy": 0,
+    "Jy/beam": 0,
+    "mJy": -3,
 }
 
 
@@ -38,12 +39,12 @@ def _check_flux_unit(flux_unit: str, entry_type_name: str) -> None:
     """Raise ``ValueError`` if ``flux_unit`` is not a known catalog flux unit.
 
     Shared by every catalog entry's ``flux_unit`` validator so the supported-
-    unit set lives in exactly one place (:data:`_FLUX_UNIT_TO_JY`).
+    unit set lives in exactly one place (:data:`_FLUX_UNIT_DECIMAL_EXPONENT`).
     """
-    if flux_unit not in _FLUX_UNIT_TO_JY:
+    if flux_unit not in _FLUX_UNIT_DECIMAL_EXPONENT:
         raise ValueError(
             f"{entry_type_name}: unknown flux_unit {flux_unit!r}; "
-            f"supported: {sorted(_FLUX_UNIT_TO_JY)}"
+            f"supported: {sorted(_FLUX_UNIT_DECIMAL_EXPONENT)}"
         )
 
 
@@ -110,26 +111,32 @@ class _CatalogBase(BaseModel):
     )
 
     @property
-    def flux_unit_conversion_factor(self) -> float:
-        """Multiplier that converts the catalog's native flux unit to Jy.
+    def flux_unit_decimal_exponent(self) -> int:
+        """Power of ten that converts the catalog's native flux unit to Jy.
 
-        Looked up from :data:`_FLUX_UNIT_TO_JY` using the entry's declared
-        ``flux_unit``.  Subclasses without a ``flux_unit`` field raise
+        Looked up from :data:`_FLUX_UNIT_DECIMAL_EXPONENT` using the entry's
+        declared ``flux_unit``.  Subclasses without a ``flux_unit`` field raise
         ``AttributeError``.
         """
         unit = getattr(self, "flux_unit", None)
         if unit is None:
             raise AttributeError(
                 f"{type(self).__name__} has no flux_unit; "
-                "flux_unit_conversion_factor only applies to catalog entries."
+                "flux_unit_decimal_exponent only applies to catalog entries."
             )
         try:
-            return _FLUX_UNIT_TO_JY[unit]
+            return _FLUX_UNIT_DECIMAL_EXPONENT[unit]
         except KeyError as exc:
             raise ValueError(
                 f"Unknown flux_unit {unit!r} on {type(self).__name__}; "
-                f"supported units: {sorted(_FLUX_UNIT_TO_JY)}"
+                f"supported units: {sorted(_FLUX_UNIT_DECIMAL_EXPONENT)}"
             ) from exc
+
+    @property
+    def flux_unit_conversion_factor(self) -> float:
+        """Nearest double to the factor that converts the native flux unit to
+        Jy (RACS; the VizieR loader uses :attr:`flux_unit_decimal_exponent`)."""
+        return float(f"1e{self.flux_unit_decimal_exponent}")
 
 
 class DiffuseModelEntry(_CatalogBase):
@@ -811,6 +818,17 @@ class VizierCatalogEntry(_CatalogBase):
     @model_validator(mode="after")
     def _validate_flux_unit(self) -> VizierCatalogEntry:
         _check_flux_unit(self.flux_unit, "VizierCatalogEntry")
+        return self
+
+    @model_validator(mode="after")
+    def _validate_vizier_table(self) -> VizierCatalogEntry:
+        if self.vizier_table != self.vizier_id and not self.vizier_table.startswith(
+            f"{self.vizier_id}/"
+        ):
+            raise ValueError(
+                f"VizierCatalogEntry({self.vizier_id}): vizier_table "
+                f"{self.vizier_table!r} is not a table of that catalogue"
+            )
         return self
 
     @model_validator(mode="after")
@@ -1705,7 +1723,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
     ),
     "3c": VizierCatalogEntry(
         **_vizier_registry_identity("3c"),
-        vizier_id="VIII/1",
+        vizier_id="VIII/1A",
         vizier_table="VIII/1A/3cr",
         description=(
             "3CR: Revised Third Cambridge Catalogue (Bennett 1962). "

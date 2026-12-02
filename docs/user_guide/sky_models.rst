@@ -22,7 +22,11 @@ the envelope amplitude with converged resolved-brightness quadrature for narrow
 circular and elliptical sources. Zero-size components follow the point-source
 path, and zero baselines retain the component's integrated flux.
 
-This morphology is supported by ``rime``; ``mmode`` rejects Gaussian components.
+This morphology is supported by ``rime``. Under ``mmode``, ``Simulator.run()``
+refuses a component with a major axis greater than zero
+(``mmode_point_morphology``) and a shape that is neither a point nor a
+Gaussian (``mmode_point_morphology_malformed``) until the m-mode solver models
+Gaussian sources; see :doc:`configuration`.
 
 Point-to-HEALPix materialization and HEALPix-targeted combination reject
 components with either Gaussian width nonzero. They currently bin delta
@@ -88,14 +92,113 @@ onto pixels directly; on a Galactic map each position is first transformed to
 Galactic ``(l, b)`` with astropy, the same rotation point-to-HEALPix binning
 uses, so a source is searched for in the pixel that contains its true
 position. A map frame without such a transform raises ``ValueError`` rather
-than reading RA/Dec as that frame's longitude and latitude, so the result
-never declares ``source_subtraction=ABOVE_THRESHOLD`` for sources that were
-looked for in the wrong place. The fit, subtraction and inpainting work on the
+than reading RA/Dec as that frame's longitude and latitude. The fit, subtraction and inpainting work on the
 map's own pixels, and auto-detection (``catalog=None``) uses no external
 direction, so neither depends on the frame. One sky held in ICRS and in
 Galactic coordinates is pixelised on two different grids; the two
 subtractions agree to the accuracy of the Gaussian fit on each grid, not pixel
 for pixel.
+
+Bright-source subtraction: gate modes and report
+------------------------------------------------
+
+``subtract_bright_sources`` requires ``gate_mode``; there is no default,
+because a source may cross the threshold inside the band and two readings are
+legitimate:
+
+``"reference"``
+   One decision per source, from its flux at ``frequency_hz``, applied to every
+   channel. A source that passes is removed everywhere, including channels
+   where it is fainter than the threshold.
+
+``"per_channel"``
+   A separate decision in every channel, against that channel's own flux. The
+   source stays in the channels where it is fainter.
+
+Under both, a source that fails is neither subtracted nor inpainted. With a
+``catalog`` the decision uses the catalogue's flux, evaluated from each source's
+declared spectrum in the map's channels; otherwise the fitted Gaussian's
+integrated flux. A catalogue without point sources is rejected, and so is a
+``frequency_hz`` that is not a channel of the map within
+``frequency_tolerance_hz`` (1 Hz by default).
+
+.. code-block:: python
+
+   cleaned = subtract_bright_sources(
+       sky,
+       flux_limit_jy=2.0,
+       frequency_hz=150e6,
+       gate_mode="per_channel",
+       catalog=catalog,
+   )
+   report = cleaned.provenance.source_subtraction_report
+   print(report.summary())
+   for source in report.unremoved:
+       print(source.reason, source.lon_rad, source.lat_rad, source.removed_jy)
+
+The report counts every candidate in every channel as removed, below the
+threshold, or not removed. The status is ``ABOVE_THRESHOLD`` when no candidate is
+listed as not removed and ``INCOMPLETE`` otherwise; ``INCOMPLETE`` never passes
+the disjointness check. The reasons are:
+
+* ``max_sources``: dropped by the cap, so still in the map;
+* ``patch_too_small``, ``fit_failed``: could not be fitted;
+* ``flux_left``: ``flux_limit_jy`` or more is still in the map. The net flux
+  removed (the subtracted Gaussian minus what inpainting put back) falls that far
+  short of the catalogue flux, or of the fitted Gaussian's total flux. A wrong
+  catalogue position shows up here;
+* ``over_subtracted``: ``flux_limit_jy`` or more above the catalogue flux, or in
+  automatic detection above the fitted Gaussian's total flux, was removed;
+* ``blended``: the same mismatch, on a patch shared with another candidate;
+* ``width_at_bound``: automatic detection only. The fitted width ended on its
+  upper bound (FWHM 5 pixels), so the source may be wider than the fit and its
+  flux outside the patch is unknown. Such a candidate is never counted removed,
+  even when less than ``flux_limit_jy`` is left: in the changelog's sample,
+  sources of 15 to 30 Jy at FWHM 5.5 pixels (and 20 Jy at 6) left 4.3 to 9.96 Jy
+  at a 10 Jy limit (NSIDE 16 and 32), and such a map, ``INCOMPLETE``, is refused
+  beside a catalogue under the default policy.
+
+In automatic detection ``ABOVE_THRESHOLD`` is not proof that less than
+``flux_limit_jy`` is left. The fitted Gaussian is the only reference, and its
+planar baseline absorbs part of the source, which stays in the map uncounted, so
+the report's estimate of the flux left reads low. The shortfall is a share of
+the source's flux, so it grows with the flux, and it grows on coarser maps. In
+the changelog's sample (one source of 15 to 3000 Jy, FWHM 1.5 to 5 pixels, six
+positions, 10 Jy limit) maps counted removed still held up to 52.4 Jy (a 3000 Jy
+source of FWHM 3 pixels) at NSIDE 16, 12.8 Jy at NSIDE 32 and 10.5 Jy at NSIDE
+64, and up to 26.5 % of a source of 39 to 53 Jy at FWHM 5 pixels. Two
+more cases leave a whole source in an ``ABOVE_THRESHOLD`` map: the detection gate
+reads the capped fit, so a source wider than the cap can be counted below the
+threshold (in the changelog's samples from FWHM 6 pixels for 15 Jy, 7.5 for 30 Jy and 10 to
+10.5 for 100 Jy at NSIDE 16 and 32), and a source whose peak pixel is below
+``detection_peak_fraction`` of the threshold is never a candidate (at NSIDE 64,
+15 Jy from FWHM 3.5 pixels, 50 Jy from 6.5 and 100 Jy from 9).
+
+When this matters, give a ``catalog``: then the decision and the shortfall are
+measured against the catalogue's flux, and a source left behind is reported as
+``flux_left``. Do not combine a map subtracted by automatic detection with a
+catalogue of the same sources without first checking the residual map at the
+catalogue positions.
+
+A catalogue whose flux for a source differs from the map's by the threshold or
+more is listed as well, because the report cannot tell that from a source left
+behind. The report covers candidates only: a source absent from the catalogue,
+or whose peak pixel is below ``detection_peak_fraction`` of the threshold, is not
+in it. If you have established the status by other means, declare it with
+``sky.provenance.replace(source_subtraction=..., source_subtraction_report=None)``.
+
+``prepare_sky_model`` cuts a point catalogue to match a ``per_channel`` map. A
+source enters a channel only where its own flux is at or above the threshold
+there, as a ``PointSpectrum`` sampled on the map's channels; sources below it in
+every channel are dropped. The cut applies under every ``mixed_model_policy``
+and is recorded in the catalogue's ``provenance.notes``.
+
+Declared provenance states the mode too: ``source_subtraction_gate_mode`` is
+required in ``SkyProvenance`` and in a source's ``provenance_override`` when
+``source_subtraction`` is ``above_threshold`` or ``incomplete``.
+
+Under the ``fast`` preset a catalogue stores RA and Dec as float32, an error of
+up to 2.4e-7 rad in each angle. The subtraction uses the positions as stored.
 
 Available Sky Models
 --------------------
@@ -132,10 +235,10 @@ VizieR Flux Limits
 Every VizieR point catalogue (``gleam``, ``vlass``, ``wenss``, ``nvss``,
 ``mals`` and the others in ``VIZIER_POINT_CATALOGS``) applies ``flux_limit``
 the same way: **a row loads exactly when its loaded flux in Jy is at or above
-the limit.** The loaded flux is the catalogued value times the unit factor in
-float64 (``value * 0.001`` for a mJy column), the number the model's
-``point.flux`` holds, so a row at the limit loads and the check can be made on
-the loaded model. A limit of 0 keeps every row with a non-negative flux, and a
+the limit.** The loaded flux is the double nearest the catalogue's printed
+value in Jy, the number the model's ``point.flux`` holds, so a row printed at
+the limit typed loads (4.1 mJy loads as 0.0041 Jy and passes a limit of 0.0041)
+and the check can be made on the loaded model. A limit of 0 keeps every row with a non-negative flux, and a
 positive limit below the catalogue's resolution every row with a positive one
 (a VLASS empty island of zero flux does not load); a negative limit, possible
 from Python, also keeps the catalogue's negative fluxes down to it; a NaN or
@@ -153,21 +256,32 @@ margin necessary or harmless: a column VizieR prints with ``precision="E18"``
 (MALS DR2 ``FluxTot``) is compared at a value a few ulps from the printed one
 in either direction, so a cut equal to a row's printed flux can exclude it;
 and on a column printed to a fixed number of decimals VizieR rounds the cut to
-those decimals (half to even), so ``S1.4>=4.25`` returns the 4.2 mJy rows.
-A cut above 10**15 in the column's unit is sent as that bound, and one below
+those decimals, so ``S1.4>=4.25`` returns the 4.2 mJy rows. A cut halfway
+between two printed values went to the even one in 134 of 140 cuts tried (14 on
+each of ten flux columns, the same on CfA and IDIA, 2026-12-01); the other six,
+all on GLEAM ``Fpwide``, went to the lower one. Either way rows from below the
+limit can come back, never the reverse. A cut above 10**15 in the column's unit is sent as that bound, and one below
 its negative is not sent.
 
-The rule compares the loaded flux, not the printed text. ``value * 0.001`` of
-a printed value that is not a binary fraction (4.1 mJy is
-4.0999999999999996447 as a double) can land one ulp below the double nearest
-the printed Jy value, so such a row at the limit does not load: 4.1 mJy loads
-as 0.0040999999999999995 Jy, below a limit of 0.0041. At whole-mJy limits
-from 1 mJy to 20 Jy no float64 mJy column loses its row at the limit; at the
-non-whole 0.1 mJy limits up to 2 Jy, 1,282 of 18,000 do. A single-precision
-column (LoTSS DR1 ``Sint``, VLSSr ``Sp``, 3C ``S178MHz``) is read as the
-float32 nearest the printed value, so about half of its rows at a limit
-equal to their printed value do not load (LoTSS DR1: 7,998 of those 18,000
-limits).
+Every number is loaded as printed. VizieR declares how many decimals each
+column is printed with, and a value is read back through them: a column served
+in single precision (LoTSS DR1 ``Sint``, VLSSr ``Sp``, 3C ``S178MHz``, the sizes
+of TGSS, SUMSS and NVSS, MALS DR1 ``SpMALS`` and ``Freq``) loads as the double
+nearest the printed number, and a mJy or MHz value as the double nearest its
+printed number in Jy or Hz. A value that is not one its declared decimals can
+print raises. MALS DR2 ``FluxTot`` is printed with 19 digits, more than a double
+holds: it loads as the correctly rounded thousandth of the parsed double, which
+in 3,000 rows (2 deg cone at (298.8, -19.4) deg, CfA, 2026-12-01) was the double
+nearest the printed thousandth every time.
+
+``max_rows`` is a limit per query: a union of cones makes one query per cone.
+A load that reached it warns and says so in ``provenance.notes`` ("VizieR
+stopped the query at max_rows=..."), because it is not a complete sample down
+to the flux limit, and because VizieR does not fix which rows it sends: six
+identical requests for 5 rows with no region returned six different sets of
+rows for 9 of the 15 catalogues on CfA and 10 on IDIA, and LoTSS DR1 did so in
+a 2 deg cone too (2026-12-01; which catalogues do so varies between runs). An
+answer that VizieR cuts off without ``max_rows`` raises. Even a complete answer can come back in another row order.
 
 VLASS Catalog
 ^^^^^^^^^^^^^
@@ -255,14 +369,16 @@ limit all fail the row rules sent with it (the server did not apply them, or a
 column's values or type changed): such an answer cannot show that the
 selection is empty. Rows below the flux limit are dropped whatever they hold
 and are not judged by the rules. Rows that
-fail a rule among rows that pass are dropped with a warning. astroquery caches VizieR answers, so if a server
-outage page was cached, the same query keeps raising after the server
-recovers until that cache entry expires or is cleared. Every VizieR loader
-asks for, and reads, only the one table its registry entry names
+fail a rule among rows that pass are dropped with a warning. An answer that is
+not a catalogue answer (an HTTP error, an outage page, an error VOTable), or
+that reports an error beside its rows, raises naming the server, the table and
+the cone or box; no answer is cached, so a retry asks the server again. Every
+VizieR loader asks for, and reads, only the one table its registry entry names
 (``VIZIER_POINT_CATALOGS[key].vizier_table``, e.g. ``J/ApJS/255/30/comp``),
 never another table of the same catalogue. A ``max_rows`` load without a
 ``region`` returns the first rows VizieR chooses to serve, which can change
-between requests, so use a region for a reproducible sky.
+between requests (`VizieR Flux Limits`_), so use a region without ``max_rows``
+for a reproducible set of sources.
 
 WENSS Catalog
 ^^^^^^^^^^^^^
@@ -1076,20 +1192,33 @@ itself, because its flux floor bounds the download (1,745 GLEAM EGC rows at
 ``bright_catalog_kwargs: {allow_full_catalog: false}`` restores the refusal,
 and ``{max_rows: N}`` loads the first ``N`` rows VizieR serves (table order,
 not the brightest). A ``region`` restricts the diffuse and catalogue layers
-alike, and is then the combined sky's coverage. A ``region`` given only in
-``bright_catalog_kwargs`` restricts the catalogue alone: the diffuse layer still
-covers the whole sky, without bright sources outside the region, and the result
-says ``FULL_SKY``. RACS, which is fetched through CASDA TAP with its own ``max_rows``
-default, has no such guard and is called as before.
+alike. The combined sky's coverage is then the region (``PARTIAL_SKY`` with
+the region's footprint) when ``bright_catalog_kwargs`` and ``diffuse_kwargs``
+give no other ``region`` (one built from the same numbers counts as the same:
+a cone or box of equal centre and size, a union only as the same object) and
+the diffuse loader declares full-sky coverage or a footprint that contains the
+region's. Otherwise, for a catalogue without a packaged survey footprint such
+as GLEAM, it is ``UNKNOWN``; that includes a ``provenance`` in
+``diffuse_kwargs`` that declares no coverage. A ``region`` given only in
+``bright_catalog_kwargs`` restricts the catalogue alone: the diffuse layer
+still covers the whole sky, without bright sources outside the region, and the
+result says ``FULL_SKY``. RACS, which is fetched through CASDA TAP with its own
+``max_rows`` default, has no such guard and is called as before.
 
 ``bright_catalog_flux_min_jy`` cannot be lowered freely. It must be at least the
 diffuse template's subtraction threshold scaled (alpha = -0.7) to the
 catalogue's frequency, or the sources between the two would be counted twice:
 for ``haslam`` (2 Jy at 408 MHz) that is 3.294 Jy for ``gleam`` at 200 MHz and
-4.029 Jy at 150 MHz (``tgss``). A lower floor raises ``ValueError``, and with a
+4.029 Jy at 150 MHz (``tgss``). A lower floor raises ``ValueError``. With a
 VizieR or RACS catalogue and a pygdsm template it does so before anything is
-downloaded; so do a confusion band that does not end at the floor and a dN/dS
-preset of another frequency. A lower floor fetches more rows only with a
+downloaded when the floor fails at every frequency the catalogue's flux limit
+can be at. That is one frequency for every catalogue but WENSS, whose loaded
+rows decide between its parts' 325 and 352 MHz: with ``haslam`` a WENSS floor
+below 2.2177 Jy fails at both and is refused first, while one from 2.2177 to
+just below 2.3452 Jy fails at 325 MHz only and is refused after the download
+if the loaded rows are at 325 MHz. A confusion band that does not end at the
+floor and a dN/dS preset of another frequency are refused before any download
+too. A lower floor fetches more rows only with a
 template subtracted deeper, declared through
 ``diffuse_kwargs={"provenance": ...}``. A ``flux_limit`` in
 ``bright_catalog_kwargs`` overrides the floor sent to the catalogue but not the
@@ -1097,9 +1226,11 @@ one checked here; a value below the scaled threshold fails after the download,
 when the layers are combined (under the default ``mixed_model_policy``).
 
 ``nvss``, ``sumss``, ``tgss`` and ``vlass`` list Gaussian shapes, which the
-recipe's HEALPix output cannot hold. A whole-sky load with a floor below the
-table's brightest row of nonzero width is refused before the download, and any
-other load of them is refused after it if it holds such a row.
+recipe's HEALPix output cannot hold. A whole-sky load with a floor at or below
+the flux the loader gives the table's brightest row of nonzero width (858.423,
+105.805, 9228.06 and 10.054172000000001 Jy, read on 2026-12-02) is refused
+before the download, and any other load of them is refused after it if it
+holds such a row.
 ``test_sources`` applies the recipe's floor only when ``flux_max`` is given too.
 
 Test Sources
@@ -1379,15 +1510,18 @@ location). Every file of a ``skyh5_multifile`` set must use the same frame.
 What the skyh5 loaders accept
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-``pyradiosky_file`` and ``skyh5_multifile`` apply the same rules to the contents
-of a skyh5 file, and an error about a file names it:
+``pyradiosky_file`` and ``skyh5_multifile`` share the rules below for the
+contents of a skyh5 file, and an error about a file names it. Where the two
+loaders still differ is listed at the end of this section.
 
 - **Entries.** A missing entry, or one of the wrong kind, is an error.
   ``Header/history`` may be absent, and so may ``Header/hpx_order``, which is then
   RING. Text may be stored as fixed- or variable-length strings.
 - **HEALPix frames.** ICRS and Galactic. Older layouts that state the frame in a
   text ``Header/hpx_frame`` or ``Header/frame`` are read as pyradiosky reads them;
-  a file that states none is ICRS, with a warning.
+  a file that states none is ICRS, with a warning. ``skyh5_multifile``'s warning
+  names the file; ``pyradiosky_file`` passes on pyradiosky's own warning, which
+  does not.
 - **Channels** at most 1 Hz apart are the same channel, and a file or set that
   holds two such channels is rejected.
 - **Reference frequency.** A point file without ``reference_frequency_hz`` is
@@ -1397,6 +1531,37 @@ of a skyh5 file, and an error about a file names it:
   astropy spells, ``MK`` being megakelvin, and also in the spellings ``JY/SR``,
   ``JY/STERADIAN``, ``KELVIN`` (in any case) and ``K_RJ`` / ``K (RJ)`` with any
   prefix other than one that makes the whole unit upper case.
+- **Temporary copy.** pyradiosky cannot read a variable-length string, a missing
+  ``Header/history``, or a HEALPix unit spelled ``JY/SR`` or ``K_RJ``. When such a
+  file is read through pyradiosky (every ``pyradiosky_file`` load, and a point
+  file in ``skyh5_multifile``), the whole file is copied into a new folder under
+  the system temporary folder (Python's ``tempfile.gettempdir()``, which follows
+  ``TMPDIR``), those entries are rewritten in the copy, and the folder is removed
+  after the read. The copy is as large as the file, so the temporary folder needs
+  that much free space. The original file is only read, never written. If the
+  copy cannot be made (the file cannot be read, or the copy cannot be written),
+  the loader raises
+  ``radiosim.core.sky.loaders._skyh5.TemporaryCopyError`` (an ``OSError``) naming
+  the file and the folder.
+
+The two loaders differ for these files:
+
+- ``skyh5_multifile`` builds a set from files of one channel each and refuses a
+  file with more; ``pyradiosky_file`` reads any number of channels.
+- A HEALPix file whose ``Data/stokes`` has one, two or three Stokes rows loads
+  through ``skyh5_multifile``; ``pyradiosky_file`` refuses it, because pyradiosky
+  needs all four.
+- A HEALPix frame name that is not all lower case (for example ``ICRS``,
+  ``Icrs``, ``GALACTIC`` or ``Galactic``) loads through ``skyh5_multifile``,
+  wherever the file states it (``Header/hpx_frame/frame``, a text
+  ``Header/hpx_frame`` or a text ``Header/frame``). ``pyradiosky_file`` refuses
+  it, because pyradiosky, like astropy, knows only the lower-case names
+  ``icrs`` and ``galactic``.
+- A file whose name does not end in ``.skyh5`` (for example ``.h5``) loads through
+  ``skyh5_multifile``; ``pyradiosky_file`` needs ``filetype="skyh5"`` for it.
+- A NESTED HEALPix file comes back NESTED from ``pyradiosky_file`` and RING from
+  ``skyh5_multifile``. For the full-sky and partial NSIDE-4 files tested, the
+  maps and pixel numbers are identical after reordering to RING.
 
 .. _bbs-files:
 

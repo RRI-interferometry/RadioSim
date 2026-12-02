@@ -15,6 +15,7 @@ from ..containers import (
     SkyCoverage,
     SkyProvenance,
     SourceSubtractionStatus,
+    SubtractionGateMode,
 )
 
 if TYPE_CHECKING:
@@ -146,13 +147,21 @@ def _merge_angular_resolution(
 
 def _merge_source_subtraction(
     models: list[SkyModel],
-) -> tuple[SourceSubtractionStatus, float | None, float | None, str | None]:
-    """Reduce source-subtraction to ``(status, threshold, freq, method)``.
+) -> tuple[
+    SourceSubtractionStatus,
+    float | None,
+    float | None,
+    SubtractionGateMode | None,
+    str | None,
+]:
+    """Reduce source-subtraction to ``(status, threshold, freq, gate, method)``.
 
-    Promoted to ALL only when every input is ALL; ABOVE_THRESHOLD / NONE only
-    when homogeneous; else UNKNOWN.  Threshold + frequency + method carry
-    through only when all contributors share them exactly in the homogeneous
-    ABOVE_THRESHOLD case.
+    Promoted to ALL only when every input is ALL; ABOVE_THRESHOLD /
+    INCOMPLETE / NONE only when homogeneous; else UNKNOWN.  ABOVE_THRESHOLD and
+    INCOMPLETE additionally need one threshold and one gate mode shared by
+    every contributor, because two different cuts are not one cut; otherwise
+    the result is UNKNOWN.  Frequency and method carry through only when they
+    are shared exactly.  Per-run subtraction reports are not merged.
     """
     statuses = {m.provenance.source_subtraction for m in models}
     if statuses == {SourceSubtractionStatus.ALL}:
@@ -161,22 +170,31 @@ def _merge_source_subtraction(
         status = SourceSubtractionStatus.ABOVE_THRESHOLD
     elif statuses == {SourceSubtractionStatus.NONE}:
         status = SourceSubtractionStatus.NONE
+    elif statuses == {SourceSubtractionStatus.INCOMPLETE}:
+        status = SourceSubtractionStatus.INCOMPLETE
     else:
         status = SourceSubtractionStatus.UNKNOWN
 
     thresholds = {m.provenance.source_subtraction_threshold_jy for m in models}
+    gates = {m.provenance.source_subtraction_gate_mode for m in models}
     freqs = {m.provenance.source_subtraction_freq_hz for m in models}
     methods = {m.provenance.source_subtraction_method for m in models}
-    threshold = (
-        next(iter(thresholds))
-        if status == SourceSubtractionStatus.ABOVE_THRESHOLD and len(thresholds) == 1
-        else None
-    )
+    threshold: float | None = None
+    gate: SubtractionGateMode | None = None
+    if status in (
+        SourceSubtractionStatus.ABOVE_THRESHOLD,
+        SourceSubtractionStatus.INCOMPLETE,
+    ):
+        if len(thresholds) == 1 and len(gates) == 1:
+            threshold = next(iter(thresholds))
+            gate = next(iter(gates))
+        else:
+            status = SourceSubtractionStatus.UNKNOWN
     freq = next(iter(freqs)) if threshold is not None and len(freqs) == 1 else None
     method = (
         next(iter(methods)) if threshold is not None and len(methods) == 1 else None
     )
-    return status, threshold, freq, method
+    return status, threshold, freq, gate, method
 
 
 def _merge_notes(
@@ -211,6 +229,7 @@ def merge_provenance(models: list[SkyModel]) -> SkyProvenance:
         combined_status,
         combined_threshold,
         combined_freq,
+        combined_gate,
         combined_method,
     ) = _merge_source_subtraction(models)
     combined_notes = _merge_notes(models, monopole_drop_reason)
@@ -227,6 +246,7 @@ def merge_provenance(models: list[SkyModel]) -> SkyProvenance:
         source_subtraction=combined_status,
         source_subtraction_threshold_jy=combined_threshold,
         source_subtraction_freq_hz=combined_freq,
+        source_subtraction_gate_mode=combined_gate,
         source_subtraction_method=combined_method,
         notes=combined_notes,
     )

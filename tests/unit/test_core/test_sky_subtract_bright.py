@@ -21,6 +21,7 @@ from radiosim.core.sky import (
     SkyModel,
     SkyProvenance,
     SourceSubtractionStatus,
+    SubtractionGateMode,
     create_from_arrays,
     subtract_bright_sources,
 )
@@ -110,14 +111,18 @@ class TestSubtractBrightSourcesDetection:
     def test_residual_peak_below_injected(self, precision):
         sky, _, _, _ = _make_synthetic_diffuse_with_sources(precision)
         input_peak = float(sky.healpix.maps[0].max())
-        result = subtract_bright_sources(sky, flux_limit_jy=2.5, frequency_hz=150e6)
+        result = subtract_bright_sources(
+            sky, flux_limit_jy=2.5, frequency_hz=150e6, gate_mode="reference"
+        )
         # Residual peak is dominated by either inpaint artefacts or the
         # background floor — well under a third of the injected peak.
         assert float(result.healpix.maps[0].max()) < 0.3 * input_peak
 
     def test_off_source_flux_preserved(self, precision):
         sky, src_ra, src_dec, _ = _make_synthetic_diffuse_with_sources(precision)
-        result = subtract_bright_sources(sky, flux_limit_jy=2.5, frequency_hz=150e6)
+        result = subtract_bright_sources(
+            sky, flux_limit_jy=2.5, frequency_hz=150e6, gate_mode="reference"
+        )
         nside = sky.healpix.nside
         # Find a "far" pixel: ≥ 20 pixel radii from every source.
         far_radius = 20 * hp.nside2resol(nside)
@@ -139,7 +144,9 @@ class TestSubtractBrightSourcesDetection:
 
     def test_provenance_updated(self, precision):
         sky, _, _, _ = _make_synthetic_diffuse_with_sources(precision)
-        result = subtract_bright_sources(sky, flux_limit_jy=2.5, frequency_hz=150e6)
+        result = subtract_bright_sources(
+            sky, flux_limit_jy=2.5, frequency_hz=150e6, gate_mode="reference"
+        )
         assert (
             result.provenance.source_subtraction
             is SourceSubtractionStatus.ABOVE_THRESHOLD
@@ -163,6 +170,7 @@ class TestSubtractBrightSourcesDetection:
             sky,
             flux_limit_jy=2.5,
             frequency_hz=float(sky.healpix.frequencies[0]),
+            gate_mode="reference",
         )
         assert cleaned.healpix is not None
         residual_peaks = cleaned.healpix.maps.max(axis=1)
@@ -185,10 +193,18 @@ class TestSubtractBrightSourcesDetection:
         """
         sky, _, _, _ = _make_synthetic_diffuse_with_sources(precision)
         serial = subtract_bright_sources(
-            sky, flux_limit_jy=2.5, frequency_hz=150e6, parallel=False
+            sky,
+            flux_limit_jy=2.5,
+            frequency_hz=150e6,
+            parallel=False,
+            gate_mode="reference",
         )
         parallel = subtract_bright_sources(
-            sky, flux_limit_jy=2.5, frequency_hz=150e6, parallel=True
+            sky,
+            flux_limit_jy=2.5,
+            frequency_hz=150e6,
+            parallel=True,
+            gate_mode="reference",
         )
         assert serial.healpix is not None
         assert parallel.healpix is not None
@@ -216,6 +232,7 @@ class TestSubtractBrightSourcesCatalogPath:
             flux_limit_jy=2.5,
             frequency_hz=150e6,
             catalog=catalog,
+            gate_mode="reference",
         )
         # The same physical outcome: residual peak much smaller than input.
         assert result.healpix.maps[0].max() < 0.3 * sky.healpix.maps[0].max()
@@ -241,6 +258,7 @@ class TestSubtractBrightSourcesCatalogPath:
             flux_limit_jy=100.0,
             frequency_hz=150e6,
             catalog=catalog,
+            gate_mode="reference",
         )
         assert np.array_equal(result.healpix.maps[0], pre)
         assert (
@@ -270,6 +288,7 @@ class TestSubtractBrightSourcesCatalogPath:
             flux_limit_jy=6.0,
             frequency_hz=150e6,
             catalog=catalog,
+            gate_mode="reference",
         )
 
         src_pix = hp.ang2pix(sky.healpix.nside, np.pi / 2 - src_dec, src_ra)
@@ -287,7 +306,9 @@ class TestSubtractBrightSourcesGuards:
             num_sources=5, precision=precision, reference_frequency=150e6
         )
         with pytest.raises(ValueError, match="requires a HEALPix payload"):
-            subtract_bright_sources(sky, flux_limit_jy=1.0, frequency_hz=150e6)
+            subtract_bright_sources(
+                sky, flux_limit_jy=1.0, frequency_hz=150e6, gate_mode="reference"
+            )
 
     def test_sparse_healpix_raises(self, precision):
         nside = 8
@@ -309,7 +330,9 @@ class TestSubtractBrightSourcesGuards:
             precision=precision,
         )
         with pytest.raises(ValueError, match="dense HEALPix"):
-            subtract_bright_sources(sky, flux_limit_jy=1.0, frequency_hz=150e6)
+            subtract_bright_sources(
+                sky, flux_limit_jy=1.0, frequency_hz=150e6, gate_mode="reference"
+            )
 
 
 class TestSubtractionHelpers:
@@ -357,14 +380,15 @@ class TestSubtractionHelpers:
             precision=precision,
             model_name="cat",
         )
-        candidates, _ = _select_subtraction_candidates(
+        candidates = _select_subtraction_candidates(
             sky,
-            frequency_hz=150e6,
+            reference_channel=0,
+            gate_mode=SubtractionGateMode.REFERENCE,
             flux_limit_jy=1.0,
             catalog=catalog,
             detection_peak_fraction=0.2,
             max_sources=None,
-        )
+        ).pixels
         assert candidates.size == 1  # only the bright source survives
         # Recover the surviving pixel and check it matches the bright source.
         expected_pix = hp.ang2pix(nside, np.pi / 2 - 0.1, 1.0)
@@ -399,13 +423,14 @@ class TestSubtractionHelpers:
             ),
             precision=precision,
         )
-        candidates, _ = _select_subtraction_candidates(
+        candidates = _select_subtraction_candidates(
             sky,
-            frequency_hz=150e6,
+            reference_channel=0,
+            gate_mode=SubtractionGateMode.REFERENCE,
             flux_limit_jy=0.5,
             catalog=None,
             detection_peak_fraction=0.2,
             max_sources=2,
-        )
+        ).pixels
         # Cap of 2 → only the two brightest sources kept.
         assert candidates.size <= 2

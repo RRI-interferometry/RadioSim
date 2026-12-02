@@ -3,16 +3,15 @@
 The solver is watched, not replaced: the spy counts entries to the direct-sum
 ``solve`` and then runs it, so a refusal that came only after the computation
 would leave a count of one and fail here.  A NUL in an antenna name is refused
-before the run for UVFITS but still after it for HDF5, MS and summary JSON;
-a test below pins that, because the UVFITS message relies on it.  Two UVFITS
-refusals still come from the writer after the run and are not tested here: a
-projection HISTORY over 16000 bytes, and a character outside printable ASCII
-in a string that HISTORY record carries.
+when the instrument is resolved, for every format.  A character outside
+printable ASCII in a UVFITS HISTORY line is escaped, not refused.
 """
 
 from __future__ import annotations
 
+import json
 import os
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +23,7 @@ from radiosim import Simulator
 from radiosim.cli.main import cli
 from radiosim.io.result_errors import FormatRepresentationError, OutputPathError
 from radiosim.io.result_format import ResultFormat, preflight_result_target
+from radiosim.io.uvfits import UvfitsAntennaNumberWarning
 from radiosim.simulator.rime import RIMESimulator
 from tests.fixtures.configs import valid_config_mapping, write_config_yaml
 
@@ -173,7 +173,12 @@ _REFUSALS: dict[str, tuple[dict[str, Any], dict[str, str], str]] = {
         {"frequencies": "100,101,102", "widths": "1,1,2"},
         "equal channel widths",
     ),
-    "antenna_number_255": ({"second_number": 255}, {}, "0..254"),
+    # pyuvdata reads back numbers up to 2**24 exactly, not beyond.
+    "antenna_number_beyond_2_24": (
+        {"second_number": 16_777_217},
+        {},
+        "0..16777216",
+    ),
     "antenna_count_256": ({"count": 256}, {}, "1 through 255 antennas"),
     "nine_character_name": (
         {"second_name": "ANTENNA_1"},
@@ -188,7 +193,6 @@ _REFUSALS: dict[str, tuple[dict[str, Any], dict[str, str], str]] = {
         "must not contain '!' or BEL",
     ),
     "name_with_bel": ({"second_name": "A\x07B"}, {}, "must not contain '!' or BEL"),
-    "name_with_nul": ({"second_name": "A\x00B"}, {}, "must not contain NUL"),
     "diameter_not_single_precision": (
         {"diameter_m": "14.6"},
         {},
@@ -220,63 +224,105 @@ def test_simulate_refuses_an_unrepresentable_uvfits_run_before_it(
     assert not target.exists()
 
 
-@pytest.mark.parametrize("output_format", ["hdf5", "summary_json", "ms"])
-def test_no_other_format_writes_a_nul_antenna_name(
+@pytest.mark.parametrize(
+    ("output_format", "suffix"),
+    [
+        ("hdf5", ".h5"),
+        ("summary_json", ".summary.json"),
+        ("ms", ".ms"),
+        ("uvfits", ".uvfits"),
+    ],
+)
+def test_a_nul_antenna_name_is_refused_before_the_run_for_every_format(
     tmp_path: Path,
     solver_entries: list[str],
     output_format: str,
+    suffix: str,
 ) -> None:
-    # Pins what the UVFITS NUL advice relies on: these refuse it after the run.
+    # No format can store it, so the instrument refuses it, naming the antenna.
     layout = _layout(tmp_path, second_name="A\x00B")
     output = tmp_path / "out"
     output.mkdir()
-    suffix = {"hdf5": ".h5", "summary_json": ".summary.json", "ms": ".ms"}
 
     result = _simulate(
         layout,
         "--format",
         output_format,
         "--output",
-        str(output / f"result{suffix[output_format]}"),
+        str(output / f"result{suffix}"),
     )
 
+    flat = _flat(result.output)
     assert result.exit_code == 1
-    assert solver_entries == ["solve"]
-    assert "NUL" in _flat(result.output)
+    assert solver_entries == []
+    assert "antenna 1 name 'A\\x00B' contains NUL" in flat
+    assert "remove it from the name" in flat
+    assert "Use HDF5" not in flat
     assert list(output.iterdir()) == []
 
 
-def test_a_nul_antenna_name_is_not_sent_to_another_format(
+def _uvfits_projection_record(path: Path) -> dict[str, Any]:
+    with fits.open(path) as handle:
+        cards = [
+            str(card.value)
+            for card in handle[0].header.cards
+            if card.keyword == "HISTORY"
+        ]
+    starts = [
+        index
+        for index, card in enumerate(cards)
+        if card.startswith("RADIOSIM_PROJECTION_JSON=")
+    ]
+    assert len(starts) == 1
+    text = "".join(cards[starts[0] :])[len("RADIOSIM_PROJECTION_JSON=") :]
+    record, _end = json.JSONDecoder().raw_decode(text)
+    return record
+
+
+def test_uvfits_escapes_a_non_ascii_layout_path_in_its_history(
     tmp_path: Path,
     solver_entries: list[str],
 ) -> None:
+    folder = tmp_path / "d\u00e9j\u00e0 \U0001f4e1"
+    folder.mkdir()
+    layout = _layout(folder)
     target = tmp_path / "result.uvfits"
-    alone = _simulate(
-        _layout(tmp_path, second_name="A\x00B"),
-        "--format",
-        "uvfits",
-        "--output",
-        str(target),
-    )
-    flat = _flat(alone.output)
-    assert alone.exit_code == 1
-    assert "remove it from the name" in flat
-    assert "Use HDF5" not in flat
 
-    # The format advice stays for the rule that another format does cure.
-    both = _simulate(
-        _layout(tmp_path, second_name="A\x00B", diameter_m="14.6"),
-        "--format",
-        "uvfits",
-        "--output",
-        str(target),
-    )
-    flat = _flat(both.output)
-    assert both.exit_code == 1
-    assert "remove it from the name" in flat
-    assert "single-precision values. Use HDF5 or Measurement Set" in flat
-    assert solver_entries == []
-    assert not target.exists()
+    result = _simulate(layout, "--format", "uvfits", "--output", str(target))
+
+    assert result.exit_code == 0, result.output
+    assert solver_entries == ["solve"]
+    with fits.open(target) as handle:
+        history = "".join(
+            str(card.value)
+            for card in handle[0].header.cards
+            if card.keyword == "HISTORY"
+        )
+    assert "d\\u00e9j\\u00e0 \\ud83d\\udce1" in history
+    record = _uvfits_projection_record(target)
+    # JSON escapes decode back to the path exactly, astral character included.
+    assert str(layout) in json.dumps(record, ensure_ascii=False)
+
+
+def test_uvfits_writes_and_reads_back_a_name_holding_del(
+    tmp_path: Path,
+    solver_entries: list[str],
+) -> None:
+    layout = _layout(tmp_path, second_name="A\x7fB")
+    target = tmp_path / "result.uvfits"
+
+    result = _simulate(layout, "--format", "uvfits", "--output", str(target))
+
+    assert result.exit_code == 0, result.output
+    assert solver_entries == ["solve"]
+    with fits.open(target) as handle:
+        names = [str(name) for name in handle["AIPS AN"].data["ANNAME"]]
+    assert names == ["ANT0", "A\x7fB"]
+    record = _uvfits_projection_record(target)
+    assert [antenna["name"] for antenna in record["instrument"]["antennas"]] == [
+        "ANT0",
+        "A\x7fB",
+    ]
 
 
 def test_simulate_decides_each_uvfits_antenna_limit_at_its_boundary(
@@ -285,16 +331,19 @@ def test_simulate_decides_each_uvfits_antenna_limit_at_its_boundary(
 ) -> None:
     target = tmp_path / "result.uvfits"
     beyond = _layout(
-        tmp_path, second_number=255, second_name="ANTENNA_1", diameter_m="13.6"
+        tmp_path,
+        second_number=16_777_217,
+        second_name="ANTENNA_1",
+        diameter_m="13.6",
     )
     refused = _simulate(beyond, "--format", "uvfits", "--output", str(target))
     assert refused.exit_code == 1
     assert solver_entries == []
-    for message in ("0..254", "8 ASCII characters", "single-precision"):
+    for message in ("0..16777216", "8 ASCII characters", "single-precision"):
         assert message in _flat(refused.output)
 
     layout = _layout(
-        tmp_path, second_number=254, second_name="ANTENNA1", diameter_m="13.5"
+        tmp_path, second_number=16_777_216, second_name="ANTENNA1", diameter_m="13.5"
     )
 
     result = _simulate(layout, "--format", "uvfits", "--output", str(target))
@@ -399,7 +448,7 @@ def test_replacing_a_target_needs_a_writable_directory(tmp_path: Path) -> None:
     ("channel_width", "antenna_number", "message"),
     [
         (0.5, 1, "spacing must equal channel width"),
-        (1.0, 255, "UVFITS antenna numbers must be in 0..254"),
+        (1.0, 16_777_217, "UVFITS antenna numbers must be in 0..16777216"),
     ],
     ids=["channels", "antennas"],
 )
@@ -443,13 +492,15 @@ def test_validate_reports_channel_and_antenna_rules_together(tmp_path: Path) -> 
         tmp_path, workflow={"save_results": True, "result_format": "uvfits"}
     )
     mapping["obs_frequency"]["channel_width"] = 0.5
-    mapping["instrument"]["source"]["path"] = str(_layout(tmp_path, second_number=300))
+    mapping["instrument"]["source"]["path"] = str(
+        _layout(tmp_path, second_number=16_777_217)
+    )
     config_path = write_config_yaml(tmp_path, mapping, name="both.yaml")
 
     result = CliRunner().invoke(cli, ["validate", str(config_path)])
 
     assert result.exit_code == 1
-    assert "0..254" in result.output
+    assert "0..16777216" in result.output
     assert "spacing must equal channel width" in result.output
 
 
@@ -501,3 +552,28 @@ def test_check_result_format_decides_without_running(
 
     assert solver_entries == []
     assert simulator.result is None
+
+
+def test_each_uvfits_antenna_number_warning_is_given_once_per_run(
+    tmp_path: Path,
+    solver_entries: list[str],
+) -> None:
+    # Numbers 0 and 300: both warnings apply.  The pre-run check gives them;
+    # the writer, which warns too when called on its own, stays silent.
+    layout = _layout(tmp_path, second_number=300)
+    target = tmp_path / "result.uvfits"
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = _simulate(layout, "--format", "uvfits", "--output", str(target))
+
+    assert result.exit_code == 0, result.output
+    assert solver_entries == ["solve"]
+    messages = [
+        str(item.message)
+        for item in caught
+        if issubclass(item.category, UvfitsAntennaNumberWarning)
+    ]
+    assert len(messages) == 2
+    assert sum("antenna number 0" in message for message in messages) == 1
+    assert sum("above 254" in message for message in messages) == 1

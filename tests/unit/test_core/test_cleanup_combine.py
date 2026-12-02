@@ -522,6 +522,7 @@ def _diffuse_subtracted(nside, freqs, threshold_jy, nu_hz, name):
     return sky.replace(
         provenance=sky.provenance.replace(
             source_subtraction=SourceSubtractionStatus.ABOVE_THRESHOLD,
+            source_subtraction_gate_mode="reference",
             source_subtraction_threshold_jy=threshold_jy,
             source_subtraction_freq_hz=nu_hz,
             angular_resolution_rad=(0.05, 0.1),

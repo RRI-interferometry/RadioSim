@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<VOTABLE version="1.4" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns="http://www.ivoa.net/xml/VOTable/v1.3"
+  xsi:schemaLocation="http://www.ivoa.net/xml/VOTable/v1.3 http://www.ivoa.net/xml/VOTable/v1.3">
+ <DESCRIPTION>
+   VizieR Astronomical Server vizier.cfa.harvard.edu
+    Date: 2026-12-01T19:21:11 [V7.6.1]
+   Explanations and Statistics of UCDs:			See LINK below
+   In case of problem, please report to:	cds-question@unistra.fr
+ </DESCRIPTION>
+<!-- VOTable description at http://www.ivoa.net/Documents/latest/VOT.html -->
+<INFO name="service_protocol" value="ASU">  IVOID of the protocol through which the data was retrieved</INFO>
+<INFO name="request_date" value="2026-12-01T19:21:11">  Query execution date</INFO>
+<INFO name="request" value="https://vizier.cfa.harvard.edu/viz-bin/votable?-oc.form=d&amp;-source=VIII/1A/3cr&amp;-out.max=25&amp;-out=RA1950,DE1950,S178MHz&amp;S178MHz=&amp;gt;=0&amp;">  Full request URL (POST)</INFO>
+<INFO name="contact" value="cds-question@unistra.fr">  Email or URL to contact publisher</INFO>
+<INFO name="server_software" value="VizieR/7.6.1">  Software version</INFO>
+<INFO name="publisher" value="CDS">  Data centre that produced the VOTable</INFO>
+<INFO name="header_format" value="mini"/>
+<INFO name="header_format" value="mini"/>
+
+<RESOURCE ID="yCat_8001" name="VIII/1A" type="results">
+  <DESCRIPTION>The 3C and 3CR Catalogues (Edge+ 1959-1962)</DESCRIPTION>  <INFO name="ivoid" value="ivo://cds.vizier/viii/1a">    IVOID of underlying data collection  </INFO>
+  <INFO name="data_ivoid" value="ivo://cds.vizier/viii/1a">    IVOID of underlying data collection  </INFO>
+  <INFO name="creator" value="Edge D.O.">    First author or institution  </INFO>
+  <INFO name="cites" value="bibcode:1959MmRAS..68...37E">    Article or Data origin sources  </INFO>
+  <INFO name="journal" value="MmRA">    Journal name  </INFO>
+  <INFO name="original_date" value="1959">    Year of the article publication  </INFO>
+  <INFO name="reference_url" value="https://cdsarc.cds.unistra.fr/viz-bin/cat/VIII/1A">    Dataset landing page  </INFO>
+  <INFO name="publication_date" value="2012-09-24">    Date of first publication in the data centre  </INFO>
+  <INFO name="rights_uri" value="https://cds.unistra.fr/vizier-org/licences_vizier.html">    Licence URI  </INFO>
+
+  <COOSYS ID="B1950" system="eq_FK4" equinox="B1950"/>
+  <TABLE ID="VIII_1A_3cr" name="VIII/1A/3cr">
+    <DESCRIPTION>The revised 3C catalogue of radio sources (1962)</DESCRIPTION>
+    <!-- RowName: ${3CR} -->
+    <!-- Definitions of GROUPs and FIELDs -->
+<!--The precision of the computed positions has been increased compared to the original positions-->
+    <FIELD name="RA1950" ucd="POS_EQ_RA_MAIN" ref="B1950" datatype="char" arraysize="10" xtype="hms">
+      <DESCRIPTION>Right ascension (1950.0)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="DE1950" ucd="POS_EQ_DEC_MAIN" ref="B1950" datatype="char" arraysize="8" xtype="dms">
+      <DESCRIPTION>Declination (1950.0)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="S178MHz" ucd="PHOT_FLUX_RADIO_175M" datatype="float" width="7" precision="1" unit="Jy">
+      <DESCRIPTION>Flux density at 178MHz</DESCRIPTION>
+    </FIELD>
+<DATA><TABLEDATA>
+<TR><TD>00 03 49.0</TD><TD>-00 23.0</TD><TD>15.0</TD></TR>
+<TR><TD>00 14 12.0</TD><TD>+79 24.0</TD><TD>16.0</TD></TR>
+<TR><TD>00 17 50.0</TD><TD>+15 23.0</TD><TD>15.0</TD></TR>
+<TR><TD>00 22 48.1</TD><TD>+63 50.7</TD><TD>134.0</TD></TR>
+<TR><TD>00 27 06.0</TD><TD>+63 24.0</TD><TD>11.5</TD></TR>
+<TR><TD>00 31 35.0</TD><TD>+39 03.0</TD><TD>10.5</TD></TR>
+<TR><TD>00 33 30.6</TD><TD>+18 20.7</TD><TD>9.5</TD></TR>
+<TR><TD>00 33 36.0</TD><TD>+59 30.0</TD><TD>14.0</TD></TR>
+<TR><TD>00 34 33.0</TD><TD>-01 31.0</TD><TD>14.5</TD></TR>
+<TR><TD>00 35 06.0</TD><TD>+12 50.0</TD><TD>11.5</TD></TR>
+<TR><TD>00 35 52.0</TD><TD>-02 16.0</TD><TD>21.0</TD></TR>
+<TR><TD>00 38 14.0</TD><TD>+32 54.0</TD><TD>9.0</TD></TR>
+<TR><TD>00 38 15.0</TD><TD>+09 54.0</TD><TD>23.0</TD></TR>
+<TR><TD>00 40 19.9</TD><TD>+51 46.0</TD><TD>41.0</TD></TR>
+<TR><TD>00 42 30.0</TD><TD>+67 48.0</TD><TD>9.0</TD></TR>
+<TR><TD>00 48 06.2</TD><TD>+50 56.7</TD><TD>14.5</TD></TR>
+<TR><TD>00 52 42.0</TD><TD>+68 13.0</TD><TD>24.0</TD></TR>
+<TR><TD>00 53 09.4</TD><TD>+26 07.9</TD><TD>14.0</TD></TR>
+<TR><TD>00 55 03.0</TD><TD>-01 35.0</TD><TD>15.0</TD></TR>
+<TR><TD>01 04 42.0</TD><TD>+32 07.5</TD><TD>15.5</TD></TR>
+<TR><TD>01 06 13.7</TD><TD>+13 04.3</TD><TD>49.0</TD></TR>
+<TR><TD>01 06 24.0</TD><TD>+72 54.0</TD><TD>12.0</TD></TR>
+<TR><TD>01 06 54.0</TD><TD>+69 06.0</TD><TD>9.0</TD></TR>
+<TR><TD>01 07 32.4</TD><TD>+31 30.1</TD><TD>11.0</TD></TR>
+<TR><TD>01 09 07.1</TD><TD>+49 10.3</TD><TD>12.5</TD></TR>
+</TABLEDATA></DATA>
+<INFO name="matches" value="25">matching records</INFO>
+
+<INFO name="Warning" value="truncated result (maxtup=25)"/><INFO name="QUERY_STATUS" value="OVERFLOW"> value="truncated result (maxtup=25)"</INFO>
+
+  </TABLE>
+</RESOURCE>
+</VOTABLE>

@@ -180,7 +180,9 @@ instrument:
 ```
 
 The retained file-format names are `radiosim`, `casa_loc`,
-`measurement_set`, `uvfits`, and `mwa_metafits`. A registry request is instead:
+`measurement_set`, `uvfits`, and `mwa_metafits`; an `mwa_metafits` source also
+needs `antenna_numbering` (see "MWA metafits antenna numbering" below). A
+registry request is instead:
 
 ```yaml
 instrument:
@@ -248,6 +250,37 @@ binary, `1.0e+8`, `.inf`/`.nan`, `null` and timestamps are read exactly as
 before. A float written without a decimal point, such as `1e8`, remains a
 string under YAML 1.1 as it always was: fields that accept numeric text read
 it, strict float fields reject it; write `1.0e+8` or `100000000.0`.
+
+## MWA metafits antenna numbering
+
+An `mwa_metafits` source now requires `antenna_numbering`, with no default, and
+a document without it is rejected. Before, the antennas were numbered by the
+TILEDATA `Antenna` column with no way to choose; that numbering is now
+`correlator_input`:
+
+```yaml
+instrument:
+  source:
+    kind: layout_file
+    path: 1088285600.metafits
+    format: mwa_metafits
+    telescope_name: MWA
+    antenna_numbering: correlator_input   # the numbers you had before
+```
+
+`tile` numbers by the `Tile` column (as pyuvdata does) and `tile_rank` numbers
+the tiles 1 to N in increasing `Tile` order (as WODEN does). The name is
+`TileName` in every case, and antenna order, baseline order and number-based
+`diameter_overrides` follow the chosen numbering. A non-MWA source that sets
+`antenna_numbering` is rejected. The chosen value appears as
+`antenna_numbering` in the instrument snapshot's `source` block, which only an
+`mwa_metafits` instrument has.
+
+UVFITS export now accepts antenna numbers up to 16777216 (it refused numbers
+above 254). It warns, with `UvfitsAntennaNumberWarning`, when an antenna is
+numbered 0 (CASA 6.7.6 `importuvfits` failed on such files in the cases
+measured, `correlator_input` among them; `tile_rank` numbers from 1) and, as a
+caution, when a number is above 254.
 
 ## Baseline selection
 
@@ -1060,6 +1093,53 @@ Two things changed for documents that ran before:
   first one silently won when no HEALPix map carried the other. Write one
   value.
 
+## Aperture-physics beams are no longer mirrored through the boresight (2026-12-02)
+
+The `beams.aperture_physics` transform gives each aperture patch at `u` the
+factor `exp(+i k s_perp . u)`, the per-element sign of the geometric phase `K`.
+It used `exp(-i k s_perp . u)`, so every aperture-physics beam was its
+physical pattern mirrored through the boresight: `e_old(s) = e_new(-s)`,
+measured to `5.3e-16` or better (max complex difference) on a 60-direction
+grid (altitude 30 to 90 deg, azimuth every 30 deg, 14 m dish, 150 MHz) for
+each of 22 pupil, blockage, leg and Zernike configurations. An excess path that
+grows toward North now steers the beam North; it steered it South. The sign is
+fixed, not a setting, and the surface term `exp(-i 4 pi h / lambda)` is
+unchanged.
+
+Who is affected:
+
+- **Anyone with an odd-`m` Zernike mode** (coma `m = +-1`, trefoil `m = +-3`,
+  or any other odd `m`; measured for `Z_3^{+-1}`, `Z_3^{+-3}` and `Z_5^1`) in
+  `zernike_surface`. The beam pattern moves to the opposite
+  side of the boresight: on the grid above, `|e|` changed by up to 0.20 for
+  0.1 m of coma and 0.13 for 0.1 m of trefoil. Visibilities and the Ruze
+  power diagnostic change accordingly. An authored surface map that was tuned
+  by eye against the old, mirrored beam needs its odd-`m` coefficients negated
+  to keep the same beam (exact when the mask is centrally symmetric, because
+  negating the odd-`m` terms is the map `h(u) -> h(-u)`); one taken from a physical measurement in the stated
+  frame (ground-projected North and East, seen from the sky, azimuth North
+  through East) needs no change.
+- **Anyone with a centrally asymmetric `support_legs` set** (a single leg, a
+  tripod at 0, 120 and 240 deg, legs not in opposed pairs). Without a surface
+  map the beam becomes its complex conjugate (`|e|` unchanged, `e` moved by up
+  to 0.085 on the grid), which changes a visibility only between antennas
+  whose beams differ, for example different diameters. With a surface map as
+  well the amplitude changes too: a tripod with 0.1 m of defocus moved `|e|` by
+  0.023.
+- **Not affected beyond round-off**, `5.8e-16` or less in `e` on the grid: a
+  central blockage alone, even-`m` Zernike modes only, and leg sets made of
+  opposed pairs (with or without even-`m` modes). These values are not
+  bit-identical, so the result digest of every run with an `aperture_physics`
+  block changes. A run without an `aperture_physics` block is untouched.
+- **m-mode runs** (`execution.simulator: mmode`) accept `aperture_physics`
+  beams and follow the same rules: a 0.5 m coma surface on the SCI-004
+  `mmode_point_stokes_i` family (2.5 m uniform aperture, 50 MHz) moved the
+  visibilities by up to 0.86 (largest `|V|` 1.85), a 0.5 m defocus surface by
+  `1.1e-15`.
+
+Regenerate results of affected configurations. There is no option to restore
+the old sign. No characterization pin uses `aperture_physics`, and none moved.
+
 ## `radiosim validate` runs the data-free setup checks; `init` writes a runnable template (2026-11-26)
 
 - `radiosim validate` now exits 1 for documents it used to accept and a run
@@ -1147,6 +1227,55 @@ Characterization: the eight `osx-arm64-py311` and `osx-arm64-py312` cells of
 `configs/config.yaml` in `tests/characterization/test_tier6_current_behavior.py`
 are re-measured, each in two fresh processes. The tables hold no cell of
 another platform, and none could be measured.
+
+## Bright-source subtraction states its gate mode (2026-12-01)
+
+- `subtract_bright_sources(...)` needs `gate_mode="reference"` or
+  `gate_mode="per_channel"`. In the changelog's samples, `"reference"` with
+  every source above the threshold in every channel gave the previous maps
+  apart from the exact FWHM-to-sigma factor, whose effect depends on the map
+  (NSIDE 32, 5 K): 1.1e-7 K at its three named positions under `precise`, and up
+  to 1.4e-3 K over eight draws of three positions from `default_rng(11)`. A
+  candidate that fails the gate is now left untouched; it used to be
+  inpainted.
+- A source above the threshold at `frequency_hz` is removed in every channel
+  under `"reference"`, including channels where it is fainter. In automatic
+  detection those channels used to be skipped by the subtraction and inpainted.
+- `source_subtraction` can be the new `INCOMPLETE`, which `prepare_sky_model`
+  refuses beside a catalogue by default. Read
+  `provenance.source_subtraction_report` for the sources it names; correct the
+  catalogue, raise `max_sources`, or enlarge `patch_radius_rad`. A detected
+  source reported `width_at_bound` is wider than the fit can follow (FWHM 5
+  pixels); subtract it with a catalogue. `ABOVE_THRESHOLD` from automatic
+  detection is not proof that less than `flux_limit_jy` is left (the changelog's
+  known limits give the sizes, up to 52.4 Jy left at a 10 Jy limit in its
+  sample); check the residual, or use a catalogue, before combining such a map
+  with a catalogue of the same sources. To declare a
+  status you established yourself, replace it together with
+  `source_subtraction_report=None`.
+- An empty or HEALPix-only `catalog` raises `ValueError`. Pass `catalog=None` for
+  automatic detection.
+- `frequency_hz` must be a channel of the map within `frequency_tolerance_hz`
+  (1 Hz by default); there is no nearest-channel fallback. A catalogue with a
+  sampled `PointSpectrum` must hold every channel of the map.
+- A `SkyProvenance`, or a YAML `provenance_override`, that declares
+  `above_threshold` must state `source_subtraction_gate_mode`. A template
+  subtracted at one frequency is `reference`:
+
+  ```yaml
+  provenance_override:
+    source_subtraction: above_threshold
+    source_subtraction_threshold_jy: 2.0
+    source_subtraction_freq_hz: 408.0e6
+    source_subtraction_gate_mode: reference
+  ```
+
+  skyh5 files whose saved provenance declares `above_threshold` without a gate
+  mode no longer load; regenerate them.
+- `provenance.notes` of a subtracted map is worded differently, and is written
+  when no candidate was found as well.
+- Combining a `per_channel` map with a point catalogue changes the catalogue: it
+  is cut per channel and carries a `PointSpectrum` on the map's channels.
 
 ## Random test sources are uniform on the sphere (2026-11-26)
 
@@ -1283,6 +1412,31 @@ Read the value with `get_required_services(sky_model_config)`, which returns
 the set of services a configuration will actually reach. A custom loader that
 imports a network client and declares no service is now a test failure, not a
 silent one.
+
+## m-mode refuses Gaussian point sources (2026-12-02)
+
+Under `execution.simulator: mmode`, `Simulator.run()` now raises
+`UnsupportedConfigError` for a point source whose major axis is greater than
+zero (`mmode_point_morphology`), before any solver computation. The m-mode
+solver has no Gaussian envelope and ran such a source as a point, without a
+message, so its answer for a resolved source was the point-source answer. A
+shape that is neither a point nor a Gaussian (a positive minor axis with a zero
+major axis, a negative axis, or a NaN or infinite axis) is refused as
+`mmode_point_morphology_malformed`. A position angle on a zero-size source is
+not refused, and a morphology block of zero axes runs as before.
+
+Skies that carry sizes therefore no longer run under `mmode`. In this release
+the loaders that fill the size columns are `bbs` (the `MajorAxis`,
+`MinorAxis` and `Orientation` columns or their OSKAR aliases, read on every
+row whatever its `Type`) and the `tgss`, `sumss`, `nvss` and `vlass`
+catalogues (their major-axis, minor-axis and position-angle columns); a sky
+built with a `PointMorphology` block carries them too. A run of such a sky
+under `mmode` is refused when any loaded row has a major axis greater than
+zero. Use `execution.simulator: rime` with its UTC-interval
+time grid for such skies, or remove the sizes. The refusal is a stopgap until
+the m-mode solver models Gaussian sources; it is applied by
+`MModeSimulator.solve()`, so a direct `solve_mmode()` call does not apply it.
+No m-mode `scientific_sha256` changes for skies without sizes.
 
 ## m-mode now rejects unused scientific inputs
 

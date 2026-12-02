@@ -59,12 +59,15 @@ def _local_source(
     path: str = "layouts/array.txt",
     telescope_name: str = "Example Array",
 ) -> dict[str, Any]:
-    return {
+    source: dict[str, Any] = {
         "kind": "layout_file",
         "path": path,
         "format": format,
         "telescope_name": telescope_name,
     }
+    if format == "mwa_metafits":
+        source["antenna_numbering"] = "tile"
+    return source
 
 
 def _instrument(**updates: Any) -> dict[str, Any]:
@@ -146,6 +149,49 @@ def test_local_layout_formats_require_explicit_identity(format):
     source.pop("telescope_name")
 
     with pytest.raises(ValidationError, match="telescope_name"):
+        SOURCE_ADAPTER.validate_python(source)
+
+
+@pytest.mark.parametrize("numbering", ["tile", "correlator_input", "tile_rank"])
+def test_mwa_metafits_accepts_each_antenna_numbering(numbering):
+    source = SOURCE_ADAPTER.validate_python(
+        {**_local_source(format="mwa_metafits"), "antenna_numbering": numbering}
+    )
+
+    assert isinstance(source, LayoutFileSourceConfig)
+    assert source.antenna_numbering == numbering
+    assert source.model_dump()["antenna_numbering"] == numbering
+    # Unset, the key stays out of the dump, so the configuration snapshot of
+    # every other source keeps its keys.
+    other = SOURCE_ADAPTER.validate_python(_local_source(format="radiosim"))
+    assert "antenna_numbering" not in other.model_dump()
+    assert "antenna_numbering" not in other.model_dump(mode="json")
+    for value in ("Tile", "rank", "", 1, None):
+        with pytest.raises(ValidationError):
+            SOURCE_ADAPTER.validate_python(
+                {**_local_source(format="mwa_metafits"), "antenna_numbering": value}
+            )
+
+
+def test_mwa_metafits_requires_antenna_numbering_with_no_default():
+    source = _local_source(format="mwa_metafits")
+    source.pop("antenna_numbering")
+
+    with pytest.raises(ValidationError) as error:
+        SOURCE_ADAPTER.validate_python(source)
+    for text in ("antenna_numbering is required", "Tile", "Antenna", "tile_rank"):
+        assert text in str(error.value)
+
+
+@pytest.mark.parametrize(
+    "format", ["radiosim", "casa_loc", "measurement_set", "uvfits"]
+)
+def test_antenna_numbering_is_refused_for_other_formats(format):
+    source = {**_local_source(format=format), "antenna_numbering": "tile"}
+    if format in {"measurement_set", "uvfits"}:
+        source.pop("telescope_name")
+
+    with pytest.raises(ValidationError, match="applies only to layout format"):
         SOURCE_ADAPTER.validate_python(source)
 
 

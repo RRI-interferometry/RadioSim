@@ -22,7 +22,8 @@ Containers
 Frozen dataclasses: ``SkyModel`` itself, the ``PointSourceData`` columnar
 arrays with their morphology, polarization, metadata and per-channel spectrum
 sub-blocks, ``HealpixData`` with first-class sparse support, the coverage
-footprint, and ``SkyProvenance``.
+footprint, and ``SkyProvenance`` with the ``SourceSubtractionReport`` that
+``subtract_bright_sources`` attaches to it.
 
 ``TangentPolarizationFrame`` is the tangent-basis record a polarized payload
 carries beside its ``Q``/``U`` arrays: six fixed keys naming the coordinate
