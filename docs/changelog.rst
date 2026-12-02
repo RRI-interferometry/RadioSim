@@ -268,7 +268,11 @@ Fixed
   of rounding the 200-bit reference once. A second sample with baselines up to
   39 km, 1.1 to 2.85 GHz, 10 antennas, 7 times (24,640 components): 6,446
   differed before and 7 after, by the ``float64`` error of the phase
-  arithmetic. Parent and new exports of the same runs compared: 7
+  arithmetic, which grows with the phase and is set by ``|V|``, not by the
+  part: the 7 lie at most 0.56 binary32 spacings from the exact value, and in
+  the ``standard`` Measurement Set export of the same run 10 parts lie more
+  than half a spacing off, the worst 1.65 spacings (a part of 9.7e-6 of the
+  largest ``|V|`` at a phase of 1.0e5 rad). Parent and new exports of the same runs compared: 7
   ``complex128`` UVFITS files are byte-identical; in 7 ``complex64`` UVFITS
   files visibilities change (5,138 to 10,527 of 39,936 components in six,
   6,447 of 24,640 in the long-baseline one) while the primary header, weights,
@@ -277,8 +281,10 @@ Fixed
   ``DATA`` is bit-identical and the one column of 139 that differs is the
   wall-clock ``HISTORY/TIME``. ``scientific_sha256`` is unchanged in these
   runs. The UVFITS projection of a ``complex64`` result needs more memory: its
-  ``tracemalloc`` peak (60 antennas, 19 times, 64 channels) rose from 359 to
-  414 MB, the value of the Measurement Set projection.
+  ``tracemalloc`` peak (60 antennas, 19 times, 64 channels) rose from 359.0 to
+  430.7 MB measured on the first projection in a fresh process (414.2 MB on a
+  projection repeated in the same process; 359.0 MB either way before), the
+  same as the Measurement Set projection's.
 - A Gaussian source at a celestial pole now keeps its shape in the direct
   solvers, and the local derivatives behind the Q/U transport angle and the
   Gaussian axes are exact instead of finite differences. The Gaussian axes

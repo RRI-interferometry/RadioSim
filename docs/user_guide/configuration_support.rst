@@ -319,12 +319,18 @@ to the ``complex128`` phased value (ties to even).  For a part of magnitude
 has only the absolute bound ``2**-150`` (``7.0e-46``) and can lose all its
 digits.  The ``complex128`` phased value itself carries ``float64`` phase
 arithmetic, an error of the order of ``2.2e-16 * |V|`` times the phase in
-radians, so a part lying that close to a rounding midpoint can be rounded the
-other way from the exact value.  Measured on polarized Measurement Set exports:
-none of 39,936 parts of a 12-antenna run with baselines up to 814 m (8 times, 8
+radians, where ``|V|`` is the modulus of the whole visibility.  A part that
+close to a rounding midpoint can be rounded the other way from the exact
+value, and a part much smaller than ``|V|`` can be stored more than one
+binary32 spacing from it.  Measured on polarized Measurement Set exports,
+counting parts stored more than half a spacing from the exact value: none of
+39,936 parts of a 12-antenna run with baselines up to 814 m (8 times, 8
 channels, 101 to 197 MHz), and 7 (``fast``) and 10 (``standard``) of 24,640 of
 a 10-antenna run with baselines up to 39 km (7 times, 8 channels, 1.1 to
-2.85 GHz).  The phase uses the ``w`` that pyuvdata and Astropy compute, which
+2.85 GHz).  The worst of those 17 is 1.65 spacings off, in the ``standard``
+run: a part of ``9.7e-6`` of the largest ``|V|`` at a phase of ``1.0e5`` rad.
+The review of this export measured a part of ``1.1e-5`` of ``|V|`` at
+``2.9e4`` rad stored 2.75 spacings off.  The phase uses the ``w`` that pyuvdata and Astropy compute, which
 differs slightly between versions: an environment with pyuvdata 3.2.1, Astropy
 7.1.0 and NumPy 2.3.2 and one with 3.2.4, 8.0.3 and 2.4.6, given the same
 Earth-orientation table, differ in ``w`` by at most ``4.3e-14`` m and
