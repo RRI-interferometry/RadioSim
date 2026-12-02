@@ -238,6 +238,35 @@ Fixed
   colatitude: up to 4.0e-12 rad on 480 pixels at nside 8192 (the first and
   last 40 and 400 random ones) and 4.9e-13 rad on the same choice at nside
   1024, now 3.3e-16 rad at both.
+- **Breaking:** ``niell_mapping_function`` and ``simple_mapping_function`` raise a
+  ``ValueError`` that names the function and the elevation when a direction is
+  not above the horizon (``0 < alt_rad < pi``) or is ``nan``. The Niell functions
+  used to return a number there: at 45 deg N on day 28, 37.36 (hydrostatic, sea
+  level) and 57.14 (wet) at 0 deg, 56.31 and 130.23 at -0.57 deg, -10.77 and
+  -10.88 at -5 deg, and ``inf`` at 0 deg for the hydrostatic function at 1073 m;
+  ``1 / sin(el)`` returned ``inf`` at 0 deg and negative values below it.
+  ``TroposphereJones.compute_jones_batch`` refuses the same directions through
+  them; with ``minimum_elevation_deg: 0`` and a zenith opacity of 0.1 it used to
+  return a matrix of modulus 152 at -0.57 deg. ``TroposphereJones.opacity_attenuation``
+  refuses them too when called on its own, with or without an opacity; it used
+  to return that gain of 152. No run through the solvers
+  changes: both keep a direction only when its altitude is strictly positive,
+  and the lowest altitude that reached a mapping function in six runs (five
+  point-source runs with 3000 sources over 12 h, one NSIDE-16 HEALPix run over
+  10 h) was 2.7e-4 deg. Those six cubes are bit-identical to before, as are
+  540,960 values from 1e-12 deg to zenith: the mapping factors from pole to pole
+  and from -430 m to 5 km, and ``T`` matrices at four latitudes.
+
+  Two conventions of the Niell hydrostatic function that implementations do not
+  share are now documented and unchanged. The height correction stays linear for
+  a site below sea level, as in RTKLIB and GNSSTk; Orekit drops it there. At
+  -430 m and 3 deg that changes the mapping function by 0.0253 in absolute
+  terms, about 1.7e-3 of its value, or 58 mm on a 2.3 m zenith delay. The
+  southern half-year is 182.625 days, as in RTKLIB and GNSSTk; Schueler (2001)
+  and Orekit use 183 days. At 3 deg that changes the mapping function by at
+  most 5.6e-4 in absolute terms, 3.8e-5 of its value, or 1.3 mm on a 2.3 m
+  zenith delay (scan of southern latitudes every 2.5 deg and days every 0.25).
+
 - ``test_sources`` with ``distribution="random"`` (``create_test_sources``)
   now places sources uniformly on the sphere inside its declination band
   ``[max(-90, dec_deg - dec_range_deg), min(90, dec_deg + dec_range_deg)]``
@@ -581,11 +610,14 @@ Fixed
   The error is the same for every antenna of a run, so it cancels in
   visibilities whenever the antennas' zenith hydrostatic delays are equal (an
   ``explicit`` delay, or ``saastamoinen`` on a flat array): those cubes differ
-  from before only at rounding level (measured up to 9.5e-16 of the largest
-  amplitude for an ``explicit`` delay on a sloped two-antenna array and
-  3.0e-16 for ``saastamoinen`` on a flat one; the independent review of this
-  fix measured 3.5e-15 for another ``explicit`` configuration on a sloped
-  array). With
+  from before at rounding level, by an amount that depends on the
+  configuration. Measured as the largest difference over the largest
+  amplitude, at 100 to 102 MHz on three antennas up to 1.2 km apart in
+  height: with an ``explicit`` 2.3 m delay, 1.8e-15 for 2 sources over 2 s at
+  30.7 deg S, 3.9e-16 and 7.1e-15 for 3000 sources over 12 h at 30.7 deg S and
+  45 deg N, and 2.9e-14 for one source over 24 h at 45 deg N; with
+  ``saastamoinen`` on a flat array, 2.0e-16 and 3.0e-16 for 3000 sources over
+  12 h at 30.7 deg S and 52.9 deg N. With
   ``saastamoinen`` and antennas at different heights, a baseline's phase
   changes by ``2 pi nu (ZHD_p - ZHD_q) dm / c``. Measured with two antennas
   900 m apart in height at 30.72 deg S and 1073 m (0.583 mm apart in zenith
