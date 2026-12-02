@@ -327,7 +327,8 @@ value, and a part much smaller than ``|V|`` can be stored more than one
 binary32 spacing from it.  Measured on polarized Measurement Set exports,
 counting parts stored more than half a spacing from the exact value: none of
 39,936 parts of a 12-antenna run with baselines up to 814 m (8 times, 8
-channels, 101 to 197 MHz), and 7 (``fast``) and 10 (``standard``) of 24,640 of
+channels, 101 to 197 MHz), and 7 (the former ``fast`` preset, before its
+phase path became ``float64``) and 10 (``standard``, now ``double``) of 24,640 of
 a 10-antenna run with baselines up to 39 km (7 times, 8 channels, 1.1 to
 2.85 GHz).  The worst of those 17 is 1.65 spacings off, in the ``standard``
 run: a part of ``9.7e-6`` of the largest ``|V|`` at a phase of ``1.0e5`` rad.

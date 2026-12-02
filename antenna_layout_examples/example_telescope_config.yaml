@@ -45,7 +45,7 @@ beams:
 execution:
   backend: numpy
   precision:
-    preset: standard
+    preset: double
   simulator: rime
   offline: true
 

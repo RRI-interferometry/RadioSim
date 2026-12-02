@@ -1068,6 +1068,43 @@ frequency)` step. A subclass that implemented the old methods will fail to
 instantiate rather than silently do nothing: both batched methods are
 `@abstractmethod`.
 
+## Precision presets renamed by content; the phase path is always float64 (2026-12-02)
+
+| Old | New | Content |
+| --- | --- | --- |
+| (none) | `single` | float32 compute, accumulation, output and sky storage |
+| `fast` | `mixed` | float64 accumulation; float32 compute, output and sky storage |
+| `standard` | `double` | float64 compute, accumulation, output and point-source storage; float32 HEALPix maps |
+| `precise`, `ultra` | `extended` | float128 compute, accumulation, output, flux and spectral index; float64 HEALPix maps |
+
+Under every preset and every custom precision the phase path is float64 and has
+no key: baseline vectors, stored source positions and their conversion,
+direction cosines, the phase argument and the phasor (complex128).
+
+What to change:
+
+- `preset: fast` → `mixed`, `preset: standard` → `double`, `preset: precise`
+  or `ultra` → `extended`, in documents, in `SimulationOverrides(precision=...)`
+  and in `resolve_precision(...)`. `PrecisionConfig.fast()` and the other old
+  factories no longer exist; an old name is rejected with its replacement named.
+- Delete `execution.precision.coordinates` and `execution.precision.jones`. If
+  you set `jones.beam`, set `default` instead: the beam is evaluated at the
+  `default` precision.
+- Delete `execution.precision.sky_model.source_positions`; positions are always
+  float64.
+- `extended` differs from the old `precise` in that compute and output are now
+  float128 too (as in the old `ultra`), so a BeamFITS beam refuses it; for
+  float64 compute with float128 accumulation write a custom precision:
+  `{default: float64, accumulation: float128, output: float64,
+  sky_model: {flux: float64, spectral_index: float64, healpix_maps: float64}}`.
+
+Results under `fast` (now `mixed`) change: the phase is now float64. On one
+source at 150 MHz the old phase error was 3.1e-3 rad on a 10 km baseline and
+3.3e-2 rad on 100 km; it is now at most 2.7e-8 rad. Under `standard` (now
+`double`) the visibilities and `scientific_sha256` are unchanged;
+`provenance_sha256` changes for every run, because the recorded precision tree
+no longer has the removed keys and names the new preset.
+
 ## Typed complex Jones values need `jones.value_convention` (2026-12-02)
 
 A `jones:` section whose values include any of the following is now rejected

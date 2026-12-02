@@ -262,6 +262,42 @@ Changed
 Fixed
 ^^^^^
 
+- **Breaking:** the phase path is ``float64`` under every precision setting, and
+  the precision presets are renamed by content. Before, the ``fast`` preset
+  stored source positions in ``float32`` and formed the direction cosines,
+  baseline vectors and phase argument in ``float32``. Measured on one 1 Jy source
+  at about 58 degrees altitude, east-west baselines from one antenna, 150 MHz,
+  one instant, XX phase against an exact phase (astropy geometry in RadioSim's
+  pinned Earth-orientation context, phase in mpmath at 60 digits): ``fast`` was
+  off by ``3.3e-4``, ``3.1e-3`` and ``3.3e-2`` rad on 1, 10 and 100 km;
+  ``float32`` source-position storage alone gave ``2.9e-4``, ``2.9e-3`` and
+  ``2.9e-2`` rad, and a ``float32`` compute precision alone ``9.0e-5``,
+  ``1.7e-4`` and ``9.5e-3`` rad. Now the baseline vectors, the stored source
+  positions and the solver's conversion of them, the direction cosines, the
+  phase argument and the phasor (``complex128``) are ``float64`` in code, with
+  no key; on the same baselines ``mixed`` (the former ``fast``) is off by at
+  most ``2.7e-8`` rad, its ``complex64`` output rounding, and ``double`` (the
+  former ``standard``) by at most ``2.2e-12`` rad, the same values as
+  ``standard`` before. The presets are ``single`` (new: ``float32`` compute,
+  accumulation, output and sky storage), ``mixed``, ``double`` and ``extended``
+  (``float128`` compute, accumulation, output, flux and spectral index,
+  ``float64`` HEALPix maps; it replaces both ``precise`` and ``ultra``). The old
+  names are rejected in a document (``removed_value``), in a
+  ``SimulationOverrides`` value and by ``resolve_precision``, each naming the
+  replacement. ``execution.precision.coordinates``,
+  ``execution.precision.jones`` and
+  ``execution.precision.sky_model.source_positions`` are rejected as removed
+  fields with guidance; ``CoordinatePrecision``, ``JonesPrecision``,
+  ``ResolvedJonesDtypes.by_term`` and ``PRECISION_FIELD_BY_TERM`` are removed.
+  Of the removed ``jones`` fields only ``beam`` was read; the beam is now
+  evaluated at the ``default`` precision, which gives every former preset the
+  beam dtype it had. Provenance records only the remaining keys, so
+  ``provenance_sha256`` changes for every run while ``scientific_sha256`` does
+  not. No characterization pin moved: none of them runs the former ``fast``
+  preset. The
+  m-mode solver's phase-manifest literal still reads ``"standard"``
+  (``core/mmode/solver.py``, governed). See ``docs/migration_guide.md``.
+
 - **Breaking:** synthetic sources, and every other point source, now have a
   stated reference frequency or a flat spectrum, and random test-source
   declinations keep their resolution at a pole. What changes:

@@ -261,7 +261,8 @@ values depends on how CASA parameterizes each term, and for ``X`` and ``Kd`` it
 does not do so unchanged. Measured with CASA 6.7.6 (``applycal`` and
 ``calibrater.corrupt``) on RadioSim's own Measurement Sets: 4 alt-az antennas
 with ``P``, 4 polarized point sources, 3 times 300 s apart, 4 channels at
-100–130 MHz, cross-correlations, the ``standard`` preset. The metric is the
+100–130 MHz, cross-correlations, the ``double`` preset (then named
+``standard``). The metric is the
 largest absolute difference between CASA's corrected data and the uncorrupted
 run, relative to the largest uncorrupted amplitude; the ``DATA`` column is
 ``complex64``, so a few times :math:`10^{-7}` is the floor. Calibration tables

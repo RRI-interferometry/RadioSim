@@ -197,8 +197,8 @@ Declared provenance states the mode too: ``source_subtraction_gate_mode`` is
 required in ``SkyProvenance`` and in a source's ``provenance_override`` when
 ``source_subtraction`` is ``above_threshold`` or ``incomplete``.
 
-Under the ``fast`` preset a catalogue stores RA and Dec as float32, an error of
-up to 2.4e-7 rad in each angle. The subtraction uses the positions as stored.
+Source positions are stored in ``float64`` under every precision preset (they
+are part of the phase path). The subtraction uses the positions as stored.
 
 Available Sky Models
 --------------------
@@ -214,7 +214,7 @@ point source positions and fluxes.
    from radiosim.core.precision import PrecisionConfig
    from radiosim.core.sky.loaders import load_gleam
 
-   precision = PrecisionConfig.standard()
+   precision = PrecisionConfig.double()
    sky = load_gleam(flux_limit=1.0, max_rows=10000, precision=precision)
 
 Configuration:
@@ -392,7 +392,7 @@ excluding sidelobes.
    from radiosim.core.sky.loaders import load_vlass
    from radiosim.core.sky.operations.region import SkyRegion
 
-   precision = PrecisionConfig.standard()
+   precision = PrecisionConfig.double()
    region = SkyRegion.cone(150.0, 2.0, 1.0)
    sky = load_vlass(region=region, precision=precision)  # main_sample
    every = load_vlass(region=region, row_selection="all", precision=precision)
@@ -551,7 +551,7 @@ Whole table at flux limit 0 (CfA mirror, 2026-11-25): ``sources`` loads
    from radiosim.core.sky.loaders import load_wenss
    from radiosim.core.sky.operations.region import SkyRegion
 
-   precision = PrecisionConfig.standard()
+   precision = PrecisionConfig.double()
    region = SkyRegion.cone(0.0, 75.2, 1.0)
    sky = load_wenss(region=region, precision=precision)  # sources
    parts = load_wenss(region=region, row_selection="components", precision=precision)
@@ -737,7 +737,7 @@ detection from a nearer pointing.
    from radiosim.core.sky.loaders import load_mals
    from radiosim.core.sky.operations.region import SkyRegion
 
-   precision = PrecisionConfig.standard()
+   precision = PrecisionConfig.double()
    region = SkyRegion.cone(169.7877, -6.0254, 0.5)
    spw2 = load_mals(release="dr1", flux_limit=1e-3, region=region, precision=precision)
    spw9 = load_mals(
@@ -1016,7 +1016,7 @@ holds them without the group's detection from a nearer pointing.
    from radiosim.core.sky.loaders import load_mals
    from radiosim.core.sky.operations.region import SkyRegion
 
-   precision = PrecisionConfig.standard()
+   precision = PrecisionConfig.double()
    region = SkyRegion.cone(169.7877, -6.0254, 0.5)
    real = load_mals(flux_limit=1e-3, region=region, precision=precision)
    every_row = load_mals(
@@ -1046,7 +1046,7 @@ The Global Sky Model provides diffuse emission.
    from radiosim.core.precision import PrecisionConfig
    from radiosim.core.sky.loaders import load_diffuse_sky
 
-   precision = PrecisionConfig.standard()
+   precision = PrecisionConfig.double()
    frequencies = np.linspace(100e6, 200e6, 11)  # Hz
    sky = load_diffuse_sky(
        model="gsm2008",
@@ -1204,7 +1204,7 @@ Combine diffuse and point source emission:
    from radiosim.core.precision import PrecisionConfig
    import numpy as np
 
-   precision = PrecisionConfig.standard()
+   precision = PrecisionConfig.double()
    frequencies = np.linspace(100e6, 200e6, 11)
 
    gleam = load_gleam(flux_limit=1.0, max_rows=10000, precision=precision)
@@ -1274,7 +1274,7 @@ EGC) row at or above 3.3 Jy at 200 MHz, at NSIDE 128.
    from radiosim.core.sky import realistic_foreground_sky
 
    sky = realistic_foreground_sky(
-       frequencies=np.array([150e6]), precision=PrecisionConfig.standard()
+       frequencies=np.array([150e6]), precision=PrecisionConfig.double()
    )
 
 .. code-block:: yaml
@@ -1343,7 +1343,7 @@ Simple point sources for testing:
    from radiosim.core.sky import create_test_sources
    from radiosim.core.precision import PrecisionConfig
 
-   precision = PrecisionConfig.standard()
+   precision = PrecisionConfig.double()
    sky = create_test_sources(
        num_sources=100,
        flux_range=(2.0, 8.0),
@@ -1418,7 +1418,7 @@ power-law 2PACF (Rana & Bagla 2019: ``A=7.8e-3``, ``gamma=0.821``; pass
    from radiosim.core.sky import load_extragalactic_point_sources
    from radiosim.core.precision import PrecisionConfig
 
-   precision = PrecisionConfig.standard()
+   precision = PrecisionConfig.double()
 
    # Discrete sources for the point-source RIME (exact positions).
    sky = load_extragalactic_point_sources(
@@ -1503,7 +1503,7 @@ Define custom point sources programmatically using ``create_from_arrays()``:
    from radiosim.core.sky import create_from_arrays
    from radiosim.core.precision import PrecisionConfig
 
-   precision = PrecisionConfig.standard()
+   precision = PrecisionConfig.double()
    sky = create_from_arrays(
        ra_rad=np.deg2rad([0.0, 15.0]),
        dec_rad=np.deg2rad([-30.0, -30.0]),
