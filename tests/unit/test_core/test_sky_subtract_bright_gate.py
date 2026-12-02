@@ -1020,6 +1020,21 @@ def test_cut_refuses_two_different_thresholds_or_grids() -> None:
         )
 
 
+def test_cut_refuses_a_reference_map_beside_a_per_channel_map() -> None:
+    """No single catalogue cut matches both maps, so nothing is cut silently."""
+    sky, catalog = _population()
+    per_channel = _subtract(sky, "per_channel", catalog=catalog)
+    reference = _subtract(sky, "reference", catalog=catalog)
+    with pytest.raises(ValueError, match="reference-subtracted map"):
+        cut_catalogs_per_channel([per_channel, reference, catalog])
+    with pytest.raises(ValueError, match="reference-subtracted map"):
+        prepare_sky_model(
+            [per_channel, reference, catalog],
+            representation="healpix_map",
+            mixed_model_policy="allow",
+        )
+
+
 def test_per_channel_disjointness_needs_the_catalog_to_reach_the_threshold() -> None:
     sky, catalog = _population()
     cleaned = _subtract(sky, "per_channel", catalog=catalog)

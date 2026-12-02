@@ -26,17 +26,19 @@ if TYPE_CHECKING:
     from ..containers.model import SkyModel
 
 
-def _is_per_channel_subtracted(model: SkyModel) -> bool:
+def _subtracted_gate_mode(model: SkyModel) -> SubtractionGateMode | None:
+    """The gate mode of a HEALPix map subtracted above a threshold, else None."""
     prov = model.provenance
-    return (
-        model.healpix is not None
-        and prov.source_subtraction
-        in (
-            SourceSubtractionStatus.ABOVE_THRESHOLD,
-            SourceSubtractionStatus.INCOMPLETE,
-        )
-        and prov.source_subtraction_gate_mode == SubtractionGateMode.PER_CHANNEL
-    )
+    if model.healpix is None or prov.source_subtraction not in (
+        SourceSubtractionStatus.ABOVE_THRESHOLD,
+        SourceSubtractionStatus.INCOMPLETE,
+    ):
+        return None
+    return prov.source_subtraction_gate_mode
+
+
+def _is_per_channel_subtracted(model: SkyModel) -> bool:
+    return _subtracted_gate_mode(model) == SubtractionGateMode.PER_CHANNEL
 
 
 def _has_polarization(model: SkyModel) -> bool:
@@ -80,12 +82,21 @@ def cut_catalogs_per_channel(
     ------
     ValueError
         If two per-channel subtracted maps carry different thresholds or
-        channel grids, so that no single cut matches both, or if a sampled
-        catalogue spectrum lacks one of the map's channels.
+        channel grids, or a per-channel subtracted map comes with a map
+        subtracted with ``gate_mode="reference"``, so that no single cut matches
+        both; or if a sampled catalogue spectrum lacks one of the map's channels.
     """
     maps = [m for m in models if _is_per_channel_subtracted(m)]
     if not maps or all(m.point is None or m.point.is_empty for m in models):
         return models
+    if any(_subtracted_gate_mode(m) == SubtractionGateMode.REFERENCE for m in models):
+        raise ValueError(
+            "Cannot cut a point catalogue for a per_channel-subtracted map combined "
+            "with a reference-subtracted map: the first lacks a source only in the "
+            "channels where it reaches the threshold, the second in every channel "
+            "once it reaches it at the threshold frequency, so no single catalogue "
+            "matches both. Combine each map with its own catalogue."
+        )
 
     thresholds = {m.provenance.source_subtraction_threshold_jy for m in maps}
     if len(thresholds) > 1:
