@@ -2645,7 +2645,9 @@ the file has what it concerns, refused when the file has none, and recorded in
 | `I=1.5` in the format line, without quotes | column named `I=1.5`, default lost | default `1.5`, as OSKAR reads it |
 | A format line separated by blanks (`# (Ra Dec I)=format`) | a comment (numeric layout, degrees) | a format line; its bare numbers need `plain_angle_unit` |
 | OSKAR numeric row of 11 numbers | `RotationMeasure` and axes read one column early, angle lost | OSKAR's older row: axes and angle, no rotation measure |
-| OSKAR numeric row of 10 or more than 12 numbers | read as a 12-column row | `ValueError` (OSKAR skips it) |
+| OSKAR numeric row of 10 numbers | read as a 12-column row | `ValueError`; OSKAR skips the line and reads the rest of the file |
+| OSKAR numeric row with a field starting with `#` (`10 20 2 # note`) | `ValueError` | the row ends at that field, as OSKAR reads it |
+| OSKAR numeric row of more than 12 fields | the first 12 read, no message | the first 12 read, as OSKAR reads them, with a warning |
 | A position that is not finite (`nandeg`) | NaN, or dropped by a region | `ValueError` naming the line |
 | `LogarithmicSI` that is not a whole word (`tru`, `fals`, `nope`, `10`) | `ValueError` | read by its first character, as DP3 and OSKAR read it; a first character that is neither true (`t`, `y`, `1`) nor false (`f`, `n`, `0`) is still refused, as DP3 refuses it (OSKAR reads it as true) |
 

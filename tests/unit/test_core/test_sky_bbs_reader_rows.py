@@ -10,12 +10,15 @@ Each expectation is DP3's and OSKAR's reading, from their source:
 * a blank after a column name is its separator (DP3 ``getFormat``); OSKAR
   splits format lines and rows on commas and blanks alike;
 * OSKAR's numeric row of 11 numbers is its older layout without a rotation
-  measure (``oskar_sky_set_source_str``);
+  measure (``oskar_sky_set_source_str``), and OSKAR reads no field after the
+  twelfth number or after one that starts with ``#``
+  (``oskar_string_to_array_d``);
 * DP3 refuses a position that is not finite (its RA and DEC bounds check).
 """
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 from pathlib import Path
@@ -104,11 +107,37 @@ def test_oskar_eleven_number_rows_have_no_rotation_measure(tmp_path):
     assert sky.point.polarization is None
 
 
-@pytest.mark.parametrize("count", [10, 13])
-def test_oskar_rows_of_other_lengths_are_refused(tmp_path, count):
-    row = " ".join(["10", "20", "1"] + ["0"] * (count - 3))
-    with pytest.raises(ValueError, match=rf"line 1: {count} fields in OSKAR's numeric"):
-        _load(tmp_path, row + "\n")
+def test_oskar_rows_of_ten_numbers_are_refused(tmp_path):
+    with pytest.raises(ValueError, match=r"line 1: 10 fields in OSKAR's numeric"):
+        _load(tmp_path, "10 20 1 0 0 0 150e6 -0.7 0 30\n")
+
+
+@pytest.mark.parametrize(
+    "tail", ["99", "99 98 97", "# tail", "x"], ids=["13", "15", "comment", "text"]
+)
+def test_oskar_reads_twelve_numbers_and_no_more(tmp_path, caplog, tail):
+    """OSKAR's ``oskar_string_to_array_d`` stops after 12 numbers."""
+    with caplog.at_level(logging.WARNING, logger="radiosim"):
+        sky = _load(tmp_path, f"10 20 2 0 0 0 150e6 -0.7 0 30 3 40 {tail}\n")
+    morphology = sky.point.morphology
+    np.testing.assert_array_equal(sky.point.flux, [2.0])
+    np.testing.assert_array_equal(
+        [morphology.major_arcsec[0], morphology.minor_arcsec[0], morphology.pa_deg[0]],
+        [30.0, 3.0, 40.0],
+    )
+    if tail.startswith("#"):
+        assert "after the twelfth" not in caplog.text
+    else:
+        assert "1 row(s) of OSKAR's numeric layout have fields after the" in (
+            caplog.text
+        )
+
+
+def test_a_comment_ends_an_oskar_numeric_row(tmp_path):
+    """OSKAR stops reading a row at a field that starts with ``#``."""
+    sky = _load(tmp_path, "10 20 2 # tail\n10 20 3 0 0 0 150e6 -0.7 0 30 3 # c\n")
+    np.testing.assert_array_equal(sky.point.flux, [2.0, 3.0])
+    assert sky.point.polarization is None
 
 
 @pytest.mark.parametrize(

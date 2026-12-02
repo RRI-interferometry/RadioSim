@@ -1685,7 +1685,10 @@ as true).
 A file without a format line is read in one of two layouts, chosen by its first
 row: a right ascension in the first column is OSKAR's numeric layout (angles in
 degrees; a row of 11 numbers is OSKAR's older row without a rotation measure,
-and one of 10 or more than 12 numbers is refused), and a source type in the
+and one of 10 is refused, where OSKAR skips that line and reads the rest of the
+file; as in OSKAR, a row ends at a field that starts with ``#`` and after its
+twelfth number, and a warning counts the rows with fields after the twelfth),
+and a source type in the
 second column is DP3's default layout, ``Name, Type, Ra, Dec, I, Q, U, V,
 MajorAxis, MinorAxis, Orientation``, comma-separated.
 

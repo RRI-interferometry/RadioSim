@@ -448,21 +448,31 @@ def _layout_from_first_row(line: str, format_comment: str | None) -> _BbsFormat:
     )
 
 
-def _oskar_numeric_columns(fields: list[str]) -> list[str]:
-    """The columns of one row of OSKAR's numeric layout, by its field count.
+def _oskar_numeric_row(fields: list[str]) -> tuple[list[str], list[str], int]:
+    """The columns and fields of one row of OSKAR's numeric layout.
 
-    OSKAR's ``oskar_sky_set_source_str`` reads up to 9 numbers as the first
-    columns of the 12-column row, 11 as its older row without a rotation
-    measure, 12 as the full row, and skips a line with 10 or more than 12.
+    OSKAR's ``oskar_string_to_array_d`` stops at a field that starts with ``#``
+    and after 12 numbers, so later fields are not read. Its
+    ``oskar_sky_set_source_str`` then reads up to 9 numbers as the first columns
+    of the 12-column row, 11 as its older row without a rotation measure and 12
+    as the full row, and skips a line of 10. Returns the columns, the fields
+    read, and how many fields after the twelfth were not read.
     """
+    for index, field in enumerate(fields):
+        if field.startswith("#"):
+            fields = fields[:index]
+            break
+    n_unread = max(len(fields) - len(_FIXED_FORMAT_COLUMNS), 0)
+    fields = fields[: len(_FIXED_FORMAT_COLUMNS)]
     if len(fields) == 11:
-        return _OSKAR_OLD_COLUMNS
-    if len(fields) == 10 or len(fields) > 12:
+        return _OSKAR_OLD_COLUMNS, fields, n_unread
+    if len(fields) == 10:
         raise ValueError(
-            f"{len(fields)} fields in OSKAR's numeric layout, which has rows of "
-            "3 to 9, 11 or 12 numbers; OSKAR skips such a line."
+            "10 fields in OSKAR's numeric layout, which has rows of 3 to 9, 11 "
+            "or 12 numbers; OSKAR skips such a line and reads the rest of the "
+            "file, RadioSim refuses it."
         )
-    return _FIXED_FORMAT_COLUMNS
+    return _FIXED_FORMAT_COLUMNS, fields, n_unread
 
 
 def _check_dp3_default_row(fields: list[str]) -> None:
@@ -1506,6 +1516,8 @@ def _parse_bbs_lines(
     has_spectral_coeffs = False
     n_dropped_nonpositive = 0
     n_dropped_nonfinite = 0
+    # OSKAR numeric rows with fields after the twelfth, which OSKAR does not read.
+    n_rows_past_twelve = 0
 
     for line_number, line in enumerate(lines, start=1):
         line = line.strip()
@@ -1540,7 +1552,9 @@ def _parse_bbs_lines(
                 _check_dp3_default_row(fields)
             columns = layout.columns
             if layout is _OSKAR_FIXED_LAYOUT:
-                columns = _oskar_numeric_columns(fields)
+                columns, fields, n_unread = _oskar_numeric_row(fields)
+                if n_unread:
+                    n_rows_past_twelve += 1
             row, skip_reason = _parse_bbs_row(
                 columns,
                 layout.place_fields(fields),
@@ -1606,6 +1620,13 @@ def _parse_bbs_lines(
             "%s: dropped %d LogarithmicSI=false component(s) with non-finite Stokes I.",
             filename,
             n_dropped_nonfinite,
+        )
+    if n_rows_past_twelve:
+        logger.warning(
+            "%s: %d row(s) of OSKAR's numeric layout have fields after the "
+            "twelfth; they are not read, as OSKAR does not read them.",
+            filename,
+            n_rows_past_twelve,
         )
     if not flux_list:
         logger.warning(f"No sources found in {filename}")

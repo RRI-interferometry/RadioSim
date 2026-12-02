@@ -60,7 +60,8 @@ Added
   format line, as both readers refuse it; a missing ``Ra`` column used to put
   every source at Ra = 0.
 
-  Rows both readers read alike: quoted values are read without their quotes,
+  Rows read as DP3 and OSKAR read them, or as OSKAR reads a form only OSKAR
+  reads: quoted values are read without their quotes,
   and a separator inside quotes does not split (``'1.5'`` was refused,
   ``'GAUSSIAN'`` loaded as a point, ``"a,b"`` split the row); an empty column
   name takes a field (it shifted every later field); ``Name=value`` without
@@ -69,10 +70,14 @@ Added
   (``# (Ra Dec I)=format`` was a comment, so the file was read in degrees in
   OSKAR's numeric layout; its bare numbers now need ``plain_angle_unit``); a
   numeric row of 11 numbers is OSKAR's older row without a rotation measure
-  (its axes were read one column early and its position angle lost), and one
-  of 10 or more than 12 numbers is refused; a position that is not finite is
-  refused, as DP3 refuses it (it loaded as NaN, or a region dropped it without
-  a message); ``load_bbs`` accepts a ``pathlib.Path``.
+  (its axes were read one column early and its position angle lost), one of
+  10 numbers is refused (OSKAR skips that line and reads the rest of the
+  file), and a numeric row ends at a field that starts with ``#``, as OSKAR
+  reads it (such a row was refused); a numeric row of more than 12 fields is
+  still read as its first 12, as OSKAR reads it, now with a warning; a
+  position that is not finite is refused, as DP3 refuses it (it loaded as
+  NaN, or a region dropped it without a message); ``load_bbs`` accepts a
+  ``pathlib.Path``.
 
   Sample: 4,000 generated valid files (2,385 with a format line, 807 in DP3's
   default layout, 808 in OSKAR's numeric layout; one to five rows; positions
