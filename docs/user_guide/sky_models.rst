@@ -199,17 +199,23 @@ with its own mask, and what was chosen is recorded in
    band-limited at ``inpaint_lmax`` (required) again and again, replacing only
    the hole pixels, until the remaining change is below ``inpaint_rtol``
    (default 1e-6) of the local scale. If that takes more than
-   ``inpaint_max_iterations`` (default 1000) it raises. A hole much wider than
-   the band limit resolves converges slowly or not at all: lower
-   ``inpaint_lmax``. It needs every pixel outside the holes finite.
+   ``inpaint_max_iterations`` (default 1000) it raises. The remaining change is
+   estimated from the last two steps, so it can stop early when the steps do
+   not shrink geometrically. A hole much wider than the band limit resolves
+   converges slowly or not at all, and so does a map where the transform's own
+   error at that band limit exceeds the target (an exactly constant map at a
+   high ``inpaint_lmax``): lower ``inpaint_lmax``. It needs every pixel outside
+   the holes finite.
 
 ``"fitted_background"``
    The planar background of each source's own Gaussian fit, evaluated on the
    hole.
 
 Under every method a hole with no known pixel around it, or a fill that takes
-a channel that was positive everywhere to zero or below, raises
-``InpaintError``.
+a channel that was positive at every finite pixel to zero or below, raises
+``InpaintError``. NaN pixels (the outside of a partial-sky map densified with
+NaN) are not judged; a channel with a finite pixel at or below zero is not
+checked, and a channel with no finite pixel has no known pixel to fill from.
 
 On a real map the methods differ. The changelog's real-map sample adds eight
 100 Jy sources (FWHM 2 pixels) to the Remazeilles et al. Haslam 408 MHz map at

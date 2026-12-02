@@ -1106,8 +1106,8 @@ Two things changed for documents that ran before:
 - A fill that fails raises `InpaintError` (a `ValueError`): a hole with no known
   pixel around it, a harmonic fill that does not converge (lower
   `inpaint_lmax` or raise `inpaint_max_iterations`), a harmonic fill on a map
-  with non-finite pixels, or a fill that takes a channel that was positive
-  everywhere to zero or below.
+  with non-finite pixels, or a fill that takes a channel that was positive at
+  every finite pixel to zero or below.
 - `SourceSubtractionReport` has a required `inpaint` field (`InpaintSettings`
   or `None`); code that builds a report by hand must pass it. A map subtracted
   with `inpaint_mask_sigma=0` records `source_subtraction_method="gaussian_fit"`.

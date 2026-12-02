@@ -327,6 +327,12 @@ class SourceSubtractionReport:
         values["unremoved"] = tuple(
             UnremovedSource(**entry) for entry in values.get("unremoved", ())
         )
+        if "inpaint" not in values:
+            raise ValueError(
+                "SourceSubtractionReport.from_dict: the saved report has no "
+                "'inpaint' record (it was written before inpaint_method existed); "
+                "subtract again to regenerate it."
+            )
         inpaint = values["inpaint"]
         if inpaint is not None:
             inpaint = dict(inpaint)

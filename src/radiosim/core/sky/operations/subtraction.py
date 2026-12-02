@@ -1319,7 +1319,13 @@ def _resolve_inpaint_settings(
             "'fitted_background', or pass inpaint_mask_sigma=0 to leave the "
             "subtracted pixels unfilled."
         )
-    method = InpaintMethod(inpaint_method)
+    try:
+        method = InpaintMethod(inpaint_method)
+    except ValueError:
+        raise ValueError(
+            f"subtract_bright_sources: inpaint_method must be one of "
+            f"{[m.value for m in InpaintMethod]}, got {inpaint_method!r}."
+        ) from None
     if method is not InpaintMethod.HARMONIC:
         given = [name for name, value in harmonic_args.items() if value is not None]
         if given:
@@ -1429,8 +1435,9 @@ def _inpaint_subtracted(
 ) -> InpaintSettings:
     """Fill each channel's masked pixels in place; return the settings to record.
 
-    A channel whose input pixels are all positive must stay positive on the
-    filled pixels, or :class:`InpaintError` is raised.
+    A channel whose finite input pixels are all positive must stay positive on
+    the filled pixels, or :class:`InpaintError` is raised. A channel with no
+    finite pixel, or with a finite pixel at or below zero, is not checked.
     """
     method = InpaintMethod(settings.method)
     background_k = (
@@ -1478,13 +1485,16 @@ def _inpaint_subtracted(
             new_maps[channel] = fill_from_values(
                 new_maps[channel], nside, mask, background_k[channel], context=context
             )
-        if np.all(input_maps[channel] > 0.0):
-            n_bad = int(np.count_nonzero(new_maps[channel][mask] <= 0.0))
+        # Positive means positive at every finite (observed) pixel: a partial
+        # map densified with NaN is judged on the pixels it holds.
+        observed = input_maps[channel][np.isfinite(input_maps[channel])]
+        if observed.size and np.all(observed > 0.0):
+            n_bad = int(np.count_nonzero(~(new_maps[channel][mask] > 0.0)))
             if n_bad:
                 raise InpaintError(
                     f"{context}: the fill takes {n_bad} pixel(s) of a map that is "
-                    "positive everywhere to zero or below. Choose another "
-                    "inpaint_method or a smaller inpaint_mask_sigma."
+                    "positive at every finite pixel to zero or below. Choose "
+                    "another inpaint_method or a smaller inpaint_mask_sigma."
                 )
     if method is InpaintMethod.HARMONIC:
         return InpaintSettings(
@@ -1622,7 +1632,7 @@ def subtract_bright_sources(
     InpaintError
         A ``ValueError``: a hole has no known pixel around it, the harmonic fill
         did not converge, or a fill takes a pixel of a channel that was
-        positive everywhere to zero or below.
+        positive at every finite pixel to zero or below.
 
     Notes
     -----
@@ -1709,7 +1719,9 @@ def subtract_bright_sources(
       normalized mean of its pixel vectors).  A background that is a uniform
       slope on that plane is returned to rounding.  The paper does not say
       which known pixels its spline used; the 3-step ring is this
-      implementation's choice.
+      implementation's choice.  The paper offers the spline as an alternative
+      to Gaussian fitting; here it fills the core left after the fitted
+      Gaussian is subtracted.
     * ``"harmonic"``: each hole starts at the mean of the known pixels
       bordering it; then the channel is taken to spherical harmonics up to
       ``inpaint_lmax`` and back (``healpy.map2alm`` with 3 Jacobi iterations)
@@ -1718,7 +1730,8 @@ def subtract_bright_sources(
       d_{k-1}``, converged means ``d_k · rho / (1 - rho) <= inpaint_rtol × s``,
       where ``s`` is the largest absolute value of the known pixels bordering
       the holes, or ``d_k`` below 100 float64 epsilons of ``s``.  Otherwise it
-      raises after ``inpaint_max_iterations``.  A map band-limited at
+      raises after ``inpaint_max_iterations``.  The two-step estimate assumes
+      the steps shrink geometrically and can stop early.  A map band-limited at
       ``inpaint_lmax`` is a fixed point; a hole much wider than the band limit
       resolves converges slowly or not at all.
     * ``"fitted_background"``: each filled pixel takes the planar background
@@ -1728,8 +1741,10 @@ def subtract_bright_sources(
       returned to the accuracy of the fit.
 
     Under every method a hole with no known pixel around it raises, and so
-    does a fill that takes a pixel of a channel whose input was positive
-    everywhere to zero or below.
+    does a fill that takes a pixel of a channel whose input was positive at
+    every finite pixel to zero or below (NaN pixels of a partial-sky map are
+    not judged; a channel with a finite pixel at or below zero is not
+    checked).
 
     **Cost.** This routine runs one joint multi-frequency
     ``scipy.optimize.least_squares`` call per candidate (geometry shared

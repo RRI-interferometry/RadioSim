@@ -11,7 +11,9 @@ HEALPix map (pixels sharing an edge or a corner, as
     pixels around each hole on the plane tangent to the sphere at the hole's
     centre and evaluated at the hole's pixels. The spline carries a linear
     term, so a background that is a uniform slope on that plane is returned to
-    rounding.
+    rounding. The paper offers the spline as an alternative to Gaussian fitting
+    for sources the fit handles badly; here it fills the core left after the
+    fitted Gaussian is subtracted, so only the surface is taken from the paper.
 ``harmonic``
     Repeated band limiting: each hole is seeded with the mean of the known
     pixels bordering it, then the channel is taken to spherical harmonics up to
@@ -217,6 +219,13 @@ def fill_harmonic(
     ``rtol`` times the largest absolute value among the known pixels bordering
     the holes, or when ``d_k`` is below 100 float64 epsilons of that scale.
     Otherwise, after ``max_iterations``, :class:`InpaintError` is raised.
+
+    The remaining change is estimated from two steps, so it assumes the steps
+    shrink geometrically and can stop early: the review measured a fill 4.1e-5 K
+    from its fixed point after 2 iterations against a target of about 6e-6 K
+    (map band-limited at 8, 13-pixel hole, lmax 8, NSIDE 32). It can also fail
+    to converge where the transform's own error exceeds the target, as on an
+    exactly constant map at a high ``lmax``.
     """
     out = np.array(channel, dtype=np.float64, copy=True)
     n_bad = int(np.count_nonzero(~np.isfinite(out[~mask])))
@@ -253,9 +262,12 @@ def fill_harmonic(
     raise InpaintError(
         f"{context}: the harmonic fill did not converge in {max_iterations} "
         f"iteration(s) at lmax={lmax} (last change {step:.3g}, target "
-        f"{target:.3g} = rtol x {scale:.3g}). A hole wider than the band limit "
-        "resolves converges slowly: lower inpaint_lmax, raise "
-        "inpaint_max_iterations, or use another inpaint_method."
+        f"{target:.3g} = rtol x {scale:.3g}). Either the hole is wider than the "
+        "band limit resolves, so the change shrinks slowly, or the transform's "
+        "own error at this band limit is above the target, so it stops "
+        "shrinking (an exactly constant map at a high lmax does this): lower "
+        "inpaint_lmax, raise inpaint_max_iterations or inpaint_rtol, or use "
+        "another inpaint_method."
     )
 
 

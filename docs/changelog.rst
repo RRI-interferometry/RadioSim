@@ -166,7 +166,7 @@ Fixed
   the whole channel, and returned after 80 iterations without error whether
   or not that test was met. Measured on NSIDE 32 holes of 2, 3 and 5 pixels at
   colatitude 80 deg, longitude 20 deg: with a dipole background ``20 + 10 n.a``
-  K the filled pixels were 3.9 to 4.4 K wrong where the truth spans 1.0 to 2.9 K
+  K, ``a`` the unit vector along (0.3, -0.5, 0.81), the filled pixels were 3.9 to 4.4 K wrong where the truth spans 1.0 to 2.9 K
   across the hole, and with a step tolerance of 1e-12 (never met) it returned
   after 1, 5, 20, 80 and 400 iterations without error. On the real-map sample
   below it left 78 to 104 Jy of each 100 Jy source in the four quiet fields.
@@ -206,7 +206,13 @@ Fixed
     above, band-limited at 2, to 6e-10 K. At the full band limit 95 on a
     5-pixel hole (the same map, ``rtol`` 1e-6) it had not converged after 1000
     or 5000 iterations (last step 1.3e-4 and 2.4e-5 K against a target of
-    1.9e-5 K) and raised.
+    1.9e-5 K) and raised. The two-step estimate can stop early when the steps
+    do not shrink geometrically (the review measured 4.1e-5 K from the fixed
+    point after 2 iterations against a target of about 6e-6 K: band-limited
+    at 8, a 13-pixel hole, ``lmax`` 8), and on an exactly constant 5 K map the
+    transform's own error (4.5e-4 K at ``lmax`` 95 for a 13-pixel hole, 5.8e-6
+    K at 64 for a 79-pixel hole, the review's figures) keeps it from
+    converging, so it raises there although the seed is already the answer.
   - ``"fitted_background"``: each filled pixel takes the planar background of
     its source's own Gaussian fit (the source with the nearest centre pixel
     where holes overlap). For a source of the fit's own form on a slope that is
@@ -214,8 +220,10 @@ Fixed
     came back to within 1.1e-13 K of that slope at three positions (colatitude 80 deg,
     3 deg and 88 deg; NSIDE 32, ``precise``).
   - Under every method: a hole with no known pixel around it raises, and so
-    does a fill that takes a pixel of a channel that was positive everywhere to
-    zero or below (``InpaintError``, a ``ValueError``). Non-finite pixels, such
+    does a fill that takes a pixel of a channel that was positive at every
+    finite pixel to zero or below (``InpaintError``, a ``ValueError``); NaN
+    pixels are not judged, and a channel with a finite pixel at or below zero,
+    or with no finite pixel, is not checked. Non-finite pixels, such
     as the outside of a partial-sky map densified with NaN, are not known: the
     two local fills skip them, the harmonic fill raises. Sparse maps are still
     refused before any subtraction. Each channel is filled with its own mask,
@@ -246,8 +254,14 @@ Fixed
     fill did not converge on this map. The test is
     ``tests/unit/test_core/test_sky_inpaint_real_map.py``; it reads the map from the
     astropy download cache and is skipped when it is not there.
-  - **Results change:** every map subtracted with inpainting. No
-    characterization test subtracts sources, so no pin moved.
+  - **Results change:** every map subtracted with inpainting. A 100 Jy source
+    subtracted with its catalogue on a flat background (NSIDE 32, ICRS and
+    Galactic grids) now leaves 0.052 and 0.046 Jy under
+    ``minimum_curvature``, 0.034 and 0.028 Jy under ``harmonic`` at ``lmax``
+    32, 0.027 and 0.023 Jy under ``fitted_background``, where the removed fill
+    left 0.018 and 0.015 Jy; the frame test's tolerance rose from 0.05 to
+    0.06 Jy for this. No characterization test subtracts sources, so no pin
+    moved.
   - The detection limit of the ``subtract_bright_sources`` entry below, again
     for each method (same sample: one source on 5 K at six positions, 14 fluxes
     from 15 to 3000 Jy, FWHM 1.5 to 5 pixels, 10 Jy limit, ``precise``, 672

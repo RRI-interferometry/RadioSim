@@ -230,7 +230,8 @@ def test_each_method_fills_only_the_channels_it_subtracted(
         assert report.inpaint.iterations[1:] == (0, 0)
 
 
-def test_a_fill_that_takes_a_positive_map_negative_is_an_error() -> None:
+def _fill_with_background(input_maps: np.ndarray, background_jy: float) -> np.ndarray:
+    """Fill a 2-pixel disc with a given fitted background through the real path."""
     ledger = subtraction._SubtractionLedger(1, NSIDE)  # pyright: ignore[reportPrivateUsage]
     core = HOLES["disc of 2 pixels"]
     ledger.subtracted.append(
@@ -243,38 +244,115 @@ def test_a_fill_that_takes_a_positive_map_negative_is_an_error() -> None:
             outside_jy=np.array([0.0]),
             catalog_flux_jy=None,
             width_at_bound=False,
-            core_background_jy=np.full((1, core.size), -0.5),
+            core_background_jy=np.full((1, core.size), background_jy),
         )
     )
-    settings = InpaintSettings(method="fitted_background", mask_sigma=3.0)
-    mask = _mask(core)[None, :]
-    positive = np.full((1, NPIX), 5.0)
-    with pytest.raises(inpainting.InpaintError, match="zero or below"):
-        subtraction._inpaint_subtracted(  # pyright: ignore[reportPrivateUsage]
-            positive.copy(),
-            input_maps=positive,
-            inpaint_mask=mask,
-            settings=settings,
-            ledger=ledger,
-            nside=NSIDE,
-            frequencies=np.array([FREQ]),
-            brightness_conversion="rayleigh-jeans",
-        )
-    # A map that already had a non-positive pixel may be filled below zero.
-    signed = positive.copy()
-    signed[0, -1] = -1.0
-    filled = signed.copy()
-    subtraction._inpaint_subtracted(  # pyright: ignore[reportPrivateUsage]
+    filled = input_maps.copy()
+    _ = subtraction._inpaint_subtracted(  # pyright: ignore[reportPrivateUsage]
         filled,
-        input_maps=signed,
-        inpaint_mask=mask,
-        settings=settings,
+        input_maps=input_maps,
+        inpaint_mask=_mask(core)[None, :],
+        settings=InpaintSettings(method="fitted_background", mask_sigma=3.0),
         ledger=ledger,
         nside=NSIDE,
         frequencies=np.array([FREQ]),
         brightness_conversion="rayleigh-jeans",
     )
-    assert np.all(filled[0, core] < 0.0)
+    return filled
+
+
+@pytest.mark.parametrize("unobserved", [0, 1, 500])
+def test_a_fill_that_takes_a_positive_map_negative_is_an_error(unobserved: int) -> None:
+    """Positive means positive at every finite pixel, NaN pixels aside."""
+    maps = np.full((1, NPIX), 5.0)
+    maps[0, NPIX - unobserved :] = np.nan
+    with pytest.raises(inpainting.InpaintError, match="zero or below"):
+        _ = _fill_with_background(maps, -0.5)
+
+
+@pytest.mark.parametrize("value", [0.0, -1.0])
+def test_a_map_with_a_pixel_at_or_below_zero_is_not_checked(value: float) -> None:
+    maps = np.full((1, NPIX), 5.0)
+    maps[0, -1] = value
+    filled = _fill_with_background(maps, -0.5)
+    assert np.all(filled[0, HOLES["disc of 2 pixels"]] < 0.0)
+
+
+def test_a_channel_with_no_finite_pixel_has_nothing_to_fill_from() -> None:
+    maps = np.full((1, NPIX), np.nan)
+    with pytest.raises(inpainting.InpaintError, match="no known pixel"):
+        _ = _fill_with_background(maps, 1.0)
+
+
+@pytest.mark.parametrize("partial", [False, True], ids=["full sky", "one NaN pixel"])
+def test_a_negative_fill_is_caught_on_a_partial_map(partial: bool) -> None:
+    """A 30 K cliff one pixel from a 100 Jy source on 0.01 K: the fitted plane
+    goes below zero in the hole. One unobserved (NaN) pixel far away must not
+    switch the check off."""
+    _, lat_deg = hp.pix2ang(NSIDE, np.arange(NPIX), lonlat=True)
+    ra, dec = np.radians(20.0), np.radians(10.0)
+    maps = np.where(np.radians(lat_deg) > dec + RESOL, 30.0, 0.01)
+    centre = hp.ang2vec(np.pi / 2.0 - dec, ra)
+    distance = np.arccos(np.clip(centre @ VECTORS, -1.0, 1.0))
+    sigma = 1.5 * RESOL / np.sqrt(8.0 * np.log(2.0))
+    shape = np.exp(-0.5 * (distance / sigma) ** 2)
+    maps = maps + shape / shape.sum() * 100.0 / _jy_per_kelvin()
+    if partial:
+        maps[-1] = np.nan
+    catalog = create_from_arrays(
+        ra_rad=np.array([ra]),
+        dec_rad=np.array([dec]),
+        flux=np.array([100.0]),
+        spectral_index=np.array([0.0]),
+        ref_freq=np.array([FREQ]),
+        reference_frequency=FREQ,
+        precision=PrecisionConfig.precise(),
+        model_name="catalog",
+    )
+    with pytest.raises(inpainting.InpaintError, match="zero or below"):
+        _ = subtract_bright_sources(
+            _sky(maps),
+            flux_limit_jy=10.0,
+            frequency_hz=FREQ,
+            gate_mode="reference",
+            catalog=catalog,
+            inpaint_method="fitted_background",
+        )
+
+
+def test_overlapping_cores_take_the_nearest_source_background() -> None:
+    """Where two sources' cores overlap, each pixel takes the plane of the source
+    whose centre pixel is nearer."""
+    first = int(hp.ang2pix(NSIDE, np.radians(80.0), np.radians(20.0)))
+    second = int(hp.ang2pix(NSIDE, np.radians(80.0), np.radians(20.0) + 2 * RESOL))
+    core = hp.query_disc(NSIDE, VECTORS[:, first], 4.0 * RESOL)
+    ledger = subtraction._SubtractionLedger(1, NSIDE)  # pyright: ignore[reportPrivateUsage]
+    for center, background in ((first, 1.0), (second, 3.0)):
+        ledger.subtracted.append(
+            subtraction._SubtractedCandidate(  # pyright: ignore[reportPrivateUsage]
+                center=center,
+                channels=(0,),
+                patch=core,
+                core=core,
+                subtracted_jy=np.array([1.0]),
+                outside_jy=np.array([0.0]),
+                catalog_flux_jy=None,
+                width_at_bound=False,
+                core_background_jy=np.full((1, core.size), background),
+            )
+        )
+    values_k = subtraction._fitted_background_k(  # pyright: ignore[reportPrivateUsage]
+        ledger,
+        nside=NSIDE,
+        frequencies=np.array([FREQ]),
+        brightness_conversion="rayleigh-jeans",
+        shape=(1, NPIX),
+    )
+    near_first = VECTORS[:, core].T @ VECTORS[:, first]
+    near_second = VECTORS[:, core].T @ VECTORS[:, second]
+    expected_jy = np.where(near_second > near_first, 3.0, 1.0)
+    assert np.allclose(values_k[0, core] * _jy_per_kelvin(), expected_jy, rtol=1e-12)
+    assert {1.0, 3.0} == set(np.round(values_k[0, core] * _jy_per_kelvin(), 9))
 
 
 # --------------------------------------------------------------------------- #

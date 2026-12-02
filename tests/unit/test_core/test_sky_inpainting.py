@@ -237,3 +237,35 @@ def test_harmonic_needs_a_finite_map() -> None:
             max_iterations=5,
             context="t",
         )
+
+
+def test_harmonic_seeds_each_hole_with_its_own_border(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The first transform sees each hole at the mean of the known pixels
+    bordering it, not at the channel mean."""
+    hole_a = HOLES["disc of 2 pixels"]
+    hole_b = HOLES["disc of 5 pixels"]
+    channel = np.full(NPIX, 5.0)
+    channel[hp.query_disc(NSIDE, VECTORS[:, hole_a[0]], 6.0 * RESOL)] = 50.0
+    mask = _mask(np.concatenate([hole_a, hole_b]))
+    seen: list[np.ndarray] = []
+
+    class _Stop(Exception):
+        pass
+
+    def first_transform(values: np.ndarray, **_: object) -> np.ndarray:
+        seen.append(np.array(values, copy=True))
+        raise _Stop
+
+    monkeypatch.setattr(inpainting.hp, "map2alm", first_transform, raising=False)
+    with pytest.raises(_Stop):
+        _ = inpainting.fill_harmonic(
+            channel, NSIDE, mask, lmax=8, rtol=1e-6, max_iterations=5, context="t"
+        )
+    for hole in (hole_a, hole_b):
+        border = np.unique(np.asarray(hp.get_all_neighbours(NSIDE, hole)).ravel())
+        border = border[(border >= 0) & ~mask[border]]
+        assert np.all(seen[0][hole] == np.mean(channel[border]))
+    assert seen[0][hole_a][0] == 50.0
+    assert seen[0][hole_b][0] == 5.0
