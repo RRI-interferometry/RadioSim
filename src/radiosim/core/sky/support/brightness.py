@@ -106,6 +106,16 @@ def _canonical_unit(kind: BrightnessUnitKind) -> Any:
     }[kind]
 
 
+def _is_linear_unit(unit: object) -> bool:
+    """True for a unit that scales a quantity (``mK``), not a function unit.
+
+    ``u.Unit("dex(K)")`` returns a logarithmic unit and ``u.Unit("(K, mK)")``
+    a structured one; neither is a :class:`~astropy.units.UnitBase`, whatever
+    astropy's annotations say.
+    """
+    return isinstance(unit, u.UnitBase)
+
+
 def _classify_astropy_unit(
     unit: Any, allowed: tuple[BrightnessUnitKind, ...]
 ) -> tuple[BrightnessUnitKind, float] | None:
@@ -225,6 +235,15 @@ def parse_brightness_unit(
             return _from_table()
         raise _reject("could not be parsed by astropy.units") from None
 
+    if not _is_linear_unit(parsed):
+        # A logarithmic unit (``dex(K)``, ``mag(K)``, ``dB(K)``) stores the
+        # logarithm of a brightness, and a structured one (``(K, mK)``) several
+        # quantities: neither is a brightness times a scale factor. astropy
+        # would still hand back one number (10 for ``dex(K)``).
+        raise _reject(
+            "is a logarithmic or structured unit, not a brightness that can be "
+            "scaled onto K or Jy"
+        )
     classified = _classify_astropy_unit(parsed, candidate_kinds)
     if classified is None:
         raise _reject("is not a supported brightness unit")
@@ -282,6 +301,27 @@ def _exact_unit_scale(scale: float) -> Fraction:
     if abs(Fraction(scale) - power_of_ten) <= 2 * Fraction(math.ulp(scale)):
         return power_of_ten
     return Fraction(scale)
+
+
+def scale_by_unit(values: np.ndarray, scale: float) -> np.ndarray:
+    """Return ``values`` times a unit's ``scale`` in float64.
+
+    A power-of-ten scale (an SI prefix, as in ``mK`` or ``kK``) is applied
+    exactly: the values are divided by ``10**k`` for ``scale = 10**-k`` and
+    multiplied by ``10**k`` otherwise, both exact integers up to ``10**22``,
+    so every result is the correctly rounded product of the stored value and
+    the exact prefix. Multiplying by the float ``0.001`` is not: it is one ulp
+    off for some values. Any other scale is multiplied as the float it is.
+    """
+    data = np.asarray(values, dtype=np.float64)
+    exact = _exact_unit_scale(scale)
+    if exact.numerator == 1 and exact.denominator <= 10**22:
+        if exact.denominator == 10 ** round(math.log10(exact.denominator)):
+            return data / float(exact.denominator)
+    if exact.denominator == 1 and exact.numerator <= 10**22:
+        if exact.numerator == 10 ** round(math.log10(exact.numerator)):
+            return data * float(exact.numerator)
+    return data * scale
 
 
 def surface_brightness_to_kelvin(
@@ -357,5 +397,5 @@ def skyh5_stokes_slice_to_kelvin(
     if parsed.kind == "Jy/sr":
         return surface_brightness_to_kelvin(values, scale=parsed.scale, freq_hz=freq_hz)
     if parsed.scale != 1.0:
-        values = values * parsed.scale
+        values = scale_by_unit(values, parsed.scale)
     return values

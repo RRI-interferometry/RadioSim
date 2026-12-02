@@ -4,8 +4,7 @@
 the header (and a HEALPix payload) with h5py and a point payload through
 pyradiosky. Both apply the rules here, so they read, interpret and refuse a
 file's entries, frames, channels and units alike. The differences that remain
-(channels per file, fewer than four Stokes rows, the case of a frame name, file
-names, and the ordering of a NESTED map) are listed in the sky-model user
+(channels per file, file names, and the ordering of a NESTED map) are listed in the sky-model user
 guide under "What the skyh5 loaders accept". The shared rules:
 
 * an entry the file must store is refused by name when it is missing, is a
@@ -14,7 +13,8 @@ guide under "What the skyh5 loaders accept". The shared rules:
   ``Header/history`` (which carries no sky data) may be absent;
 * ``Header/hpx_order`` is optional and then ``'ring'``, as in pyradiosky;
 * a HEALPix frame is looked up where pyradiosky looks for it, current and
-  older file layouts alike;
+  older file layouts alike; it must be ``icrs`` or ``galactic`` in lower case,
+  and a file that states none is refused;
 * ``Data/stokes`` units are read as astropy reads them, then in the spellings
   :func:`~radiosim.core.sky.support.brightness.parse_brightness_unit` adds.
 
@@ -28,7 +28,6 @@ from __future__ import annotations
 import os
 import shutil
 import tempfile
-import warnings
 from collections.abc import Iterator
 from contextlib import contextmanager
 from importlib import import_module
@@ -235,9 +234,18 @@ def healpix_coordinate_frame(name: Any, *, source: str) -> str:
 
     Only ICRS and Galactic maps can be stored; any other frame, including
     those whose name contains ``galactic`` (``supergalactic``,
-    ``galacticlsr``), is refused.
+    ``galacticlsr``), is refused. The name must be written as pyradiosky
+    writes it and as astropy knows it, in lower case: ``ICRS`` or
+    ``Galactic`` is refused by name, in both skyh5 loaders.
     """
-    frame = str(name).lower()
+    stated = str(name)
+    frame = stated.lower()
+    if frame in _HEALPIX_FRAMES and stated != frame:
+        raise ValueError(
+            f"{source} names its HEALPix coordinate frame {stated!r}, which is not "
+            f"in lower case. pyradiosky and astropy know only {frame!r}; rewrite "
+            "the frame name in lower case."
+        )
     if frame not in _HEALPIX_FRAMES:
         raise ValueError(
             f"{source} stores its HEALPix map in the coordinate frame {frame!r}. "
@@ -272,8 +280,8 @@ def read_healpix_frame(handle: Any, *, source: str) -> str:
 
     The frame is looked up in pyradiosky's order: the ``Header/hpx_frame``
     group of current files; the ``Header/hpx_frame`` text and then the
-    ``Header/frame`` text of older ones. A file with none of them is ICRS,
-    the frame pyradiosky assumes for it, with a warning.
+    ``Header/frame`` text of older ones. A file with none of them is refused
+    by name; pyradiosky would read it as ICRS.
     """
     group = "Header/hpx_frame"
     if has_entry(handle, group):
@@ -291,14 +299,12 @@ def read_healpix_frame(handle: Any, *, source: str) -> str:
             source=source,
         )
     else:
-        warnings.warn(
-            f"{source} states no coordinate frame (neither Header/hpx_frame nor "
-            "Header/frame); ICRS is assumed, as pyradiosky does. Rewrite the file "
-            "with its frame.",
-            UserWarning,
-            stacklevel=2,
+        raise ValueError(
+            f"{source} states no coordinate frame: it has no Header/hpx_frame "
+            "(the group pyradiosky writes, with a 'frame' entry) and no "
+            "Header/frame. RadioSim does not assume one; rewrite the file with "
+            "its frame ('icrs' or 'galactic')."
         )
-        frame = "icrs"
     return healpix_coordinate_frame(frame, source=source)
 
 

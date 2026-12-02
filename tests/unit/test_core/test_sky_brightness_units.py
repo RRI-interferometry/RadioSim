@@ -25,6 +25,7 @@ from radiosim.core.precision import PrecisionConfig
 from radiosim.core.sky.loaders.fits import load_fits_image
 from radiosim.core.sky.loaders.pyradiosky import load_pyradiosky_file
 from radiosim.core.sky.loaders.skyh5_multifile import load_skyh5_multifile
+from radiosim.core.sky.support.brightness import parse_brightness_unit
 
 pytest.importorskip("reproject")
 
@@ -315,6 +316,27 @@ def test_fits_unrecognised_bunit_raises_naming_value_and_accepted_units(
     assert "BUNIT" in message
     assert "Accepted units" in message
     assert "mJy/beam" in message
+
+
+@pytest.mark.parametrize("bunit", ["dex(K)", "mag(K)", "dB(K)", "dex(Jy/beam)"])
+def test_fits_logarithmic_bunit_is_refused(tmp_path, precision, bunit):
+    # astropy reads dex(K) as a unit whose value 1 converts to 10 K; a stored
+    # 2.0 was loaded as 20 K, not as 10**2 K, and not refused.
+    path = _write_uniform_image(tmp_path, bunit=bunit, value=2.0, stem="log_bunit")
+    with pytest.raises(ValueError) as excinfo:
+        _load(path, precision)
+    message = str(excinfo.value)
+    assert "BUNIT" in message
+    assert repr(bunit) in message
+    assert "is a logarithmic or structured unit" in message
+
+
+@pytest.mark.parametrize(
+    "unit", ["dex(K)", "mag(K)", "dB(K)", "dex(Jy/sr)", "dex(Jy/beam)", "(K, mK)"]
+)
+def test_parser_refuses_logarithmic_and_structured_units(unit):
+    with pytest.raises(ValueError, match="is a logarithmic or structured unit"):
+        parse_brightness_unit(unit)
 
 
 # --------------------------------------------------------------------------- #
