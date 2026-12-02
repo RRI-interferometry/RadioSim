@@ -236,20 +236,29 @@ Fixed
     declination near declination 80 deg. A source may now move by at most 1e-9
     rad on the sky, measured as a great-circle angle, at every position and
     across right ascension 0. The error gives the largest move.
-  - ``parse_brightness_unit`` refuses a logarithmic or structured unit
-    (``dex(K)``, ``mag(K)``, ``dB(K)``, ``dex(Jy/sr)``, ``(K, mK)``). It returned
-    the factor astropy gives for one unit (10 for ``dex(K)``), so a FITS image
-    with ``BUNIT = 'dex(K)'`` and a stored 2.0 loaded as 20 K, and ``mag(K)`` as
+  - ``parse_brightness_unit`` refuses a logarithmic unit (``dex(K)``,
+    ``mag(K)``, ``dB(K)``, ``dex(Jy/sr)``). It returned the factor astropy
+    gives for one unit (10 for ``dex(K)``), so a FITS image with
+    ``BUNIT = 'dex(K)'`` and a stored 2.0 loaded as 20 K, and ``mag(K)`` as
     0.796 K (measured with ``load_fits_image``). The skyh5 loaders already
-    refused these units.
+    refused these units. A structured unit (``(K, mK)``) was already refused and
+    is now refused with the same message.
 
-- Kelvin values of skyh5 HEALPix files stored in a temperature with a
-  power-of-ten prefix (``mK``, ``uK``, ``kK``) are now the stored value times
-  the exact prefix, rounded once to float64, in ``pyradiosky_file``,
-  ``skyh5_multifile`` and ``load_skyh5``. The loaders multiplied by the float
-  ``0.001``: over 768 values of one NSIDE-4 file (seed 117, ``lognormal(0, 3)``
-  with signed Q, U and V), 95 float64 and 111 float32-stored values in mK were
-  1 ulp from the correctly rounded value, and none are now. In the valid-file
+- Kelvin values of skyh5 HEALPix files stored in a temperature with an SI
+  prefix, every one from ``qK`` (10^-30) to ``QK`` (10^30), are now the stored
+  value times the exact prefix, rounded once to float64, in
+  ``pyradiosky_file``, ``skyh5_multifile`` and ``load_skyh5``. Up to 10^±22 the
+  prefix is an exact float64 and NumPy divides or multiplies by it; for ``q``,
+  ``r``, ``y``, ``Y``, ``R`` and ``Q`` no float64 holds it, so each value is
+  computed in exact integer arithmetic, about 0.7 µs per value (10^6 values,
+  one machine). The loaders multiplied by the float ``0.001``: over 768 values
+  of one NSIDE-4 file in mK (``lognormal(0, 3)`` with Q, U and V given random
+  signs, drawn from ``numpy.random.default_rng(117)``), 95 float64-stored values
+  were 1 ulp from the correctly rounded value, and 111 float32-stored values
+  drawn next from the same generator (103 from a fresh ``default_rng(117)``);
+  none are now. Over 5,008 signed values across the float64 range, every
+  prefix from ``qK`` to ``QK`` gives the correctly rounded product, subnormal
+  results, infinities and the sign of zero included. In the valid-file
   corpus of 1,942 loads, 188 of the 288 loads of mK and uK files change: those
   with float64 maps (the ``precise`` preset), in the maps, Q, U and V only, by at
   most 1 ulp. The 100 with float32 maps (``standard`` and ``fast``) and the other
