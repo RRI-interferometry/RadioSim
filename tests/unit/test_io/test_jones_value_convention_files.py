@@ -4,8 +4,9 @@ The two settings are promises about two different reading domains, so each is
 checked in its own domain, with matrices written out here from the typed
 numbers and nothing asked of RadioSim:
 
-* ``pyuvdata``: RadioSim's UVFITS file, read back by pyuvdata into a ``UVData``
-  object, carries the typed values unchanged:
+* ``pyuvdata``: RadioSim's UVFITS file, written with the antenna numbers kept
+  and at ``float64``, read back by pyuvdata into a ``UVData`` object, carries
+  the typed values unchanged:
   ``V(with) = M o (J V(without) J^H)`` with ``J = G X D`` built from the typed
   numbers as written.
 * ``casa_disk``: the raw ``DATA`` column of RadioSim's Measurement Set, read
@@ -135,12 +136,20 @@ def _ms_cube(path) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 def test_pyuvdata_values_appear_unchanged_in_the_uvdata_object(tmp_path) -> None:
     pytest.importorskip("pyuvdata")
 
+    # ``keep``: the oracle looks up the typed values by the antenna numbers
+    # pyuvdata reads from the file, and ``_TYPED`` is keyed by the run's own
+    # numbers 0 and 1. pyuvdata does not undo ``add_one``, so that choice would
+    # hand the oracle 1 and 2. ``float64``: the comparison is at 1e-12, and a
+    # ``float32`` file of this run departs from the oracle by 5.4e-8.
+    choices = {"uvfits_antenna_numbers": "keep", "uvfits_precision": "float64"}
     clean_sim = _simulator(tmp_path, None)
     clean_sim.run(progress=False)
-    clean_path = clean_sim.save(tmp_path / "clean.uvfits", format=ResultFormat.UVFITS)
+    clean_path = clean_sim.save(
+        tmp_path / "clean.uvfits", format=ResultFormat.UVFITS, **choices
+    )
     sim = _simulator(tmp_path, _jones("pyuvdata"))
     sim.run(progress=False)
-    path = sim.save(tmp_path / "typed.uvfits", format=ResultFormat.UVFITS)
+    path = sim.save(tmp_path / "typed.uvfits", format=ResultFormat.UVFITS, **choices)
 
     clean, first, second = _uvdata_cube(clean_path)
     corrupted, first_c, second_c = _uvdata_cube(path)
