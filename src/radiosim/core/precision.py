@@ -17,7 +17,7 @@ Presets are named by content:
 
 - ``single``: float32 everywhere except the float64 phase path
 - ``mixed``: float64 phase path and accumulation, float32 elsewhere
-- ``double``: float64 everywhere except float32 HEALPix map storage
+- ``double``: float64 everywhere, HEALPix map storage included
 - ``extended``: float128 where available
 
 The removed names ``fast``, ``standard``, ``precise`` and ``ultra`` are rejected
@@ -262,7 +262,7 @@ class SkyModelPrecision(_StrictFrozenPrecisionModel):
         default="float64", description="Power-law spectral index precision"
     )
     healpix_maps: PrecisionLevel = Field(
-        default="float32", description="HEALPix brightness temperature map precision"
+        default="float64", description="HEALPix brightness temperature map precision"
     )
 
     @field_validator("*", mode="before")
@@ -408,9 +408,8 @@ class PrecisionConfig(_StrictFrozenPrecisionModel):
 
     @classmethod
     def double(cls) -> PrecisionConfig:
-        """``float64`` compute, accumulation, output and point-source storage.
-
-        HEALPix map storage is ``float32``.
+        """``float64`` everywhere: compute, accumulation, output and sky storage,
+        HEALPix maps included.
         """
         return cls(default="float64")
 

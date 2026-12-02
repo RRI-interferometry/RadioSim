@@ -282,7 +282,12 @@ def test_bound_load_refuses_invalid_actual_input(
             )
         return
     with pytest.raises(ValueError, match="float64 HEALPix storage"):
-        _ = load_skyh5(str(destination), precision=PrecisionConfig.double())
+        _ = load_skyh5(
+            str(destination),
+            precision=PrecisionConfig.double().with_overrides(
+                sky_model={"healpix_maps": "float32"}
+            ),
+        )
 
 
 def test_raw_sparse_unsorted_export_retains_literal_compatibility() -> None:

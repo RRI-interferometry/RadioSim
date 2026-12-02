@@ -80,8 +80,9 @@ class TestWithMonopole:
         )
         shifted = with_monopole(sky, 5.0)
         assert shifted.healpix.maps[0].mean() == pytest.approx(6.0)
-        assert np.all(shifted.healpix.q_maps == 0.1)
-        assert np.all(shifted.healpix.u_maps == 0.2)
+        # The inputs are float32; storage widens them exactly.
+        assert np.all(shifted.healpix.q_maps == np.float32(0.1))
+        assert np.all(shifted.healpix.u_maps == np.float32(0.2))
 
     def test_convention_is_set(self, precision):
         sky = _healpix_sky(precision, convention=MonopoleConvention.ABSOLUTE_NO_CMB)

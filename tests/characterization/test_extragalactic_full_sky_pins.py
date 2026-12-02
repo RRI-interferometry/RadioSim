@@ -49,7 +49,10 @@ def _environment_key() -> str:
 
 _ENVIRONMENT_KEY = _environment_key()
 
-#: (source or pixel count, sha256 of the float64 payload) per draw.
+#: (source or pixel count, sha256 of the float64 payload) per draw.  The HEALPix
+#: draws were re-measured (osx-arm64 py311 and py312, identical) when
+#: ``PrecisionConfig.double()`` began storing HEALPix maps in float64 (owner
+#: decision D08); the old maps equal the new ones rounded to float32.
 _FULL_SKY = {
     "point_isotropic": (
         286560,
@@ -61,11 +64,11 @@ _FULL_SKY = {
     ),
     "healpix_isotropic": (
         3072,
-        "9abf4867ebf08b0304ab166b6d64f557475064b1b61cf72744f1c8d924f07613",
+        "ba8cb98dfd47c46b79cb8381b5d301d8932e157a0fbaf396ecdc8f651096dea4",
     ),
     "healpix_clustered": (
         3072,
-        "d119a61413e94898f7f36f5a95e1ba2140f3f40dfdd78358571bbdc39820238b",
+        "8f93d458b5de938ceca5a58718f42e7fc60b2e817cb13819c9d8f6b41190914f",
     ),
 }
 _PINS = {"osx-arm64-py311": _FULL_SKY, "osx-arm64-py312": _FULL_SKY}

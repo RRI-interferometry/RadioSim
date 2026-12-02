@@ -75,7 +75,7 @@ _PRESET_CONTENT = {
         "sky_model": {
             "flux": "float64",
             "spectral_index": "float64",
-            "healpix_maps": "float32",
+            "healpix_maps": "float64",
         },
     },
     "extended": {

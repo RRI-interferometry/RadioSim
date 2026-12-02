@@ -1617,7 +1617,7 @@ class SkyModelPrecisionInput(StrictFrozenModel):
 
     flux: PrecisionLevel = "float64"
     spectral_index: PrecisionLevel = "float64"
-    healpix_maps: PrecisionLevel = "float32"
+    healpix_maps: PrecisionLevel = "float64"
 
 
 class PrecisionInput(StrictFrozenModel):
