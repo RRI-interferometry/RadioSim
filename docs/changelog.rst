@@ -165,9 +165,10 @@ Fixed
   ``pyradiosky_file``, except for the native polarized files it restores
   itself). The two loaders still differ for some files: ``skyh5_multifile``
   takes one channel per file, reads a HEALPix file with fewer than four Stokes
-  rows, a frame spelled ``ICRS`` and a file not named ``.skyh5``, which
-  ``pyradiosky_file`` refuses, and returns a NESTED file in RING order (see
-  :ref:`skyh5-file-rules`). Results change for these files:
+  rows, a frame name that is not all lower case (``ICRS``, ``Galactic``) and a
+  file not named ``.skyh5``, which ``pyradiosky_file`` refuses, and returns a
+  NESTED file in RING order (see :ref:`skyh5-file-rules`). Results change for
+  these files:
 
   - A HEALPix file in the Supergalactic frame loaded through ``pyradiosky_file``
     as a Galactic map with the same pixel values, because the loader looked for
@@ -225,7 +226,7 @@ Fixed
   the first two kinds, or a HEALPix file whose unit pyradiosky does not spell
   (``JY/SR``, ``K_RJ``), through a rewritten copy of the whole file in the
   system temporary folder; the original is never written. If that copy cannot
-  be written, for example for lack of space, the loader raises
+  be made, for example for lack of space, the loader raises
   ``TemporaryCopyError``, an ``OSError`` that names the file and the folder.
 
   Errors about the contents of a file name it and are ``ValueError``. In a survey of 534 loads of valid, damaged and odd one-file and one-set
@@ -260,10 +261,13 @@ Fixed
   order and loaded with a whole-sky ``region``; their maps and pixel numbers are
   unchanged. The direct-sum solver reads each column with its own pixel number
   and is not affected; plotting, regridding and bright-source subtraction are.
-  The answer is computed on the first read and kept, since the map is frozen:
-  for an NSIDE-1024 map that states all pixels in natural order, later reads
-  take under 0.001 ms, against about 100 ms when every read compared
-  ``hpx_inds`` with a new full-length range (one machine, under load).
+  The answer is decided once, when the map is built (the map is frozen), so a
+  read takes under 0.001 ms. For an NSIDE-1024 map that states all pixels in
+  natural order, every read took about 100 ms when it compared ``hpx_inds``
+  with a new full-length range. The check at construction adds about 1.2% to
+  building a map with a full-length ``hpx_inds`` at NSIDE 1024 and 2048 (32 ms
+  of 2.7 s, 112 ms of 9.7 s; one machine, under load) and nothing to a map
+  without one.
 
 - **Breaking:** ``pyradiosky_file`` (and ``load_skyh5``, except for the native
   polarized files it restores itself) now validates a HEALPix skyh5 file's

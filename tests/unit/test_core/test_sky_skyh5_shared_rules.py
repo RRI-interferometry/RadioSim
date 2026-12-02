@@ -25,7 +25,7 @@ import pytest
 from astropy.coordinates import FK5, Galactic, SkyCoord, Supergalactic
 
 from radiosim.core.precision import PrecisionConfig
-from radiosim.core.sky.loaders._skyh5 import TemporaryCopyError
+from radiosim.core.sky.loaders._skyh5 import TemporaryCopyError, read_integer
 from radiosim.core.sky.loaders.pyradiosky import load_pyradiosky_file
 from radiosim.core.sky.loaders.skyh5_multifile import load_skyh5_multifile
 from radiosim.core.sky.operations.region import SkyRegion
@@ -381,7 +381,10 @@ def test_unwritable_temporary_folder_is_reported_as_a_failed_copy(
         locked.chmod(0o755)
     message = str(excinfo.value)
     assert repr(path) in message
-    assert f"writing that copy in {locked} failed: PermissionError" in message
+    assert (
+        f"making that copy in {locked} (reading the file or writing the copy) "
+        "failed: PermissionError"
+    ) in message
     assert "could not be read by pyradiosky" not in message
 
 
@@ -402,9 +405,41 @@ def test_copy_without_space_is_reported_as_a_failed_copy(
     assert excinfo.value.errno == errno.ENOSPC
     message = str(excinfo.value)
     assert repr(path) in message
-    assert f"writing that copy in {tempfile.gettempdir()}" in message
+    assert f"making that copy in {tempfile.gettempdir()}" in message
     assert "No space left on device" in message
     assert "could not be read by pyradiosky" not in message
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [
+        (np.array([4]), 4),
+        (np.array([[4]]), 4),
+        (np.array([4.0]), 4),
+        (np.array([4], dtype=np.uint8), 4),
+        (np.int64(4), 4),
+        (np.array(4.0), 4),
+    ],
+)
+def test_one_number_is_read_without_numpy_deprecation(stored, expected):
+    with h5py.File("integer.h5", "w", driver="core", backing_store=False) as handle:
+        handle["Header/Nfreqs"] = stored
+        with warnings.catch_warnings():
+            # int() of a one-element array is deprecated by numpy.
+            warnings.simplefilter("error", DeprecationWarning)
+            number = read_integer(
+                handle["Header/Nfreqs"], name="Header/Nfreqs", source="file"
+            )
+    assert number == expected
+    assert type(number) is int
+
+
+@pytest.mark.parametrize("stored", [np.array([4.5]), np.array([4, 4]), np.array([])])
+def test_not_one_whole_number_is_refused(stored):
+    with h5py.File("integer.h5", "w", driver="core", backing_store=False) as handle:
+        handle["Header/Nfreqs"] = stored
+        with pytest.raises(ValueError, match="Header/Nfreqs must be one integer"):
+            read_integer(handle["Header/Nfreqs"], name="Header/Nfreqs", source="file")
 
 
 _TEXT_ENTRIES = [

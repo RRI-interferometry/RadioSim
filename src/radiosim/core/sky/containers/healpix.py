@@ -9,7 +9,6 @@ re-runs every pydantic validator (use it instead of
 
 from __future__ import annotations
 
-from functools import cached_property
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -398,7 +397,17 @@ class HealpixData:
         ):
             _freeze(arr)
         self.validate_polarization_materialization()
+        # Decided once, here, so that the instance's state (and its pickle or
+        # copy) does not depend on whether ``is_sparse`` has been read.
+        object.__setattr__(self, "_is_sparse", self._compute_is_sparse())
         return self
+
+    def _compute_is_sparse(self) -> bool:
+        if self.hpx_inds is None:
+            return False
+        if len(self.hpx_inds) < self.full_n_pixels:
+            return True
+        return not _is_natural_order(self.hpx_inds)
 
     @property
     def is_nested(self) -> bool:
@@ -427,7 +436,7 @@ class HealpixData:
 
         return pixel_solid_angle(self.nside)
 
-    @cached_property
+    @property
     def is_sparse(self) -> bool:
         """True when a stored column is not the pixel of the same number.
 
@@ -437,15 +446,10 @@ class HealpixData:
         :meth:`to_dense` has placed them. All pixels in their natural order
         are dense, whether or not ``hpx_inds`` states that order.
 
-        The answer is computed on first access and kept: the instance is
-        frozen and its ``hpx_inds`` is read-only after construction.
+        The answer is decided when the instance is built and kept: the
+        instance is frozen and its ``hpx_inds`` is read-only.
         """
-        if self.hpx_inds is None:
-            return False
-        npix = self.full_n_pixels
-        if len(self.hpx_inds) < npix:
-            return True
-        return not _is_natural_order(self.hpx_inds)
+        return bool(self.__dict__["_is_sparse"])
 
     @property
     def pixel_indices(self) -> np.ndarray:

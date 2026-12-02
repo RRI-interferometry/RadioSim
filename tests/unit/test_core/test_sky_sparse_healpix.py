@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import copy
+import dataclasses
+import pickle
+
 import matplotlib
 
 matplotlib.use("Agg")
@@ -364,7 +368,9 @@ class TestFullLengthPermutedIndices:
         )
         assert not dense.is_sparse
 
-    def test_is_sparse_is_computed_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_is_sparse_is_decided_once_when_built(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         calls: list[int] = []
         check = healpix_module._is_natural_order
 
@@ -379,8 +385,36 @@ class TestFullLengthPermutedIndices:
             frequencies=[1e8],
             hpx_inds=np.arange(self.NPIX),
         )
+        assert calls == [self.NPIX]
         assert [healpix.is_sparse for _ in range(5)] == [False] * 5
         assert calls == [self.NPIX]
+
+    @pytest.mark.parametrize("permuted", [False, True])
+    def test_reading_is_sparse_does_not_change_the_state(self, permuted: bool) -> None:
+        healpix = (
+            self._cube()[0]
+            if permuted
+            else HealpixData(
+                maps=np.zeros((1, self.NPIX)),
+                nside=self.NSIDE,
+                frequencies=[1e8],
+                hpx_inds=np.arange(self.NPIX),
+            )
+        )
+        fields = {f.name: getattr(healpix, f.name) for f in dataclasses.fields(healpix)}
+        state = dict(vars(healpix))
+        pickled = pickle.dumps(healpix)
+        deep = pickle.dumps(copy.deepcopy(healpix))
+        shallow = pickle.dumps(copy.copy(healpix))
+        assert healpix.is_sparse is permuted
+        assert vars(healpix).keys() == state.keys()
+        assert pickle.dumps(healpix) == pickled
+        assert pickle.dumps(copy.deepcopy(healpix)) == deep
+        assert pickle.dumps(copy.copy(healpix)) == shallow
+        assert healpix == healpix
+        for name, value in fields.items():
+            assert getattr(healpix, name) is value
+        assert pickle.loads(pickled).is_sparse is permuted
 
     def test_to_dense_places_every_column(self) -> None:
         healpix, _ = self._cube()

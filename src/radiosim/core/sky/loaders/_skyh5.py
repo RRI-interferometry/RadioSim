@@ -20,7 +20,7 @@ guide under "What the skyh5 loaders accept". The shared rules:
 
 Every error about the contents of a file is a ``ValueError`` that starts with
 ``source``, which names the loader and the file. A temporary copy that cannot
-be written raises :class:`TemporaryCopyError` (an ``OSError``) instead.
+be made raises :class:`TemporaryCopyError` (an ``OSError``) instead.
 """
 
 from __future__ import annotations
@@ -406,7 +406,7 @@ def _rewritten_stokes_units(handle: Any) -> dict[str, str]:
 
 
 class TemporaryCopyError(OSError):
-    """The rewritten temporary copy of a skyh5 file could not be written."""
+    """The rewritten temporary copy of a skyh5 file could not be made."""
 
 
 def _rewrite_copy(
@@ -443,9 +443,10 @@ def pyradiosky_readable(filename: str, *, source: str) -> Iterator[str]:
     Raises
     ------
     TemporaryCopyError
-        When the folder, the copy or the rewrite cannot be written (for
-        example when the temporary folder has no space for a copy of the
-        file). The message starts with ``source`` and names the folder.
+        When the folder cannot be created, the file cannot be copied into it
+        (read or written, for example when the temporary folder has no space
+        for a copy of the file), or the copy cannot be rewritten. The message
+        starts with ``source`` and names the folder.
     """
     h5 = h5py_module() if os.path.isfile(filename) else None
     if h5 is None or not h5.is_hdf5(filename):
@@ -476,14 +477,19 @@ def pyradiosky_readable(filename: str, *, source: str) -> Iterator[str]:
 
 
 def _copy_failed(exc: OSError, *, source: str, folder: str) -> TemporaryCopyError:
-    """The error for a temporary copy that could not be written to ``folder``."""
+    """The error for a temporary copy that could not be made in ``folder``.
+
+    The failure may be in reading the file or in writing the copy; the
+    message covers both, and ``exc`` names the path involved.
+    """
     return TemporaryCopyError(
         exc.errno,
         f"{source} must be read through a rewritten temporary copy (it has a "
         "variable-length string, no Header/history, or a unit spelling "
-        f"pyradiosky does not read), and writing that copy in {folder} failed: "
-        f"{type(exc).__name__}: {exc}. The copy is as large as the file; free "
-        "space there or point TMPDIR at a folder with room.",
+        f"pyradiosky does not read), and making that copy in {folder} (reading "
+        f"the file or writing the copy) failed: {type(exc).__name__}: {exc}. The "
+        "copy is as large as the file; if the folder lacks the space, free space "
+        "there or point TMPDIR at a folder with room.",
     )
 
 

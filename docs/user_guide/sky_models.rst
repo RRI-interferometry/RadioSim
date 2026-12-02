@@ -1355,7 +1355,8 @@ loaders still differ is listed at the end of this section.
   ``TMPDIR``), those entries are rewritten in the copy, and the folder is removed
   after the read. The copy is as large as the file, so the temporary folder needs
   that much free space. The original file is only read, never written. If the
-  copy cannot be written, the loader raises
+  copy cannot be made (the file cannot be read, or the copy cannot be written),
+  the loader raises
   ``radiosim.core.sky.loaders._skyh5.TemporaryCopyError`` (an ``OSError``) naming
   the file and the folder.
 
@@ -1366,9 +1367,12 @@ The two loaders differ for these files:
 - A HEALPix file whose ``Data/stokes`` has one, two or three Stokes rows loads
   through ``skyh5_multifile``; ``pyradiosky_file`` refuses it, because pyradiosky
   needs all four.
-- A HEALPix frame entry spelled ``ICRS`` or ``Icrs`` loads through
-  ``skyh5_multifile``; ``pyradiosky_file`` refuses it, because pyradiosky does not
-  know the name. ``GALACTIC`` and ``Galactic`` load through both.
+- A HEALPix frame name that is not all lower case (for example ``ICRS``,
+  ``Icrs``, ``GALACTIC`` or ``Galactic``) loads through ``skyh5_multifile``,
+  wherever the file states it (``Header/hpx_frame/frame``, a text
+  ``Header/hpx_frame`` or a text ``Header/frame``). ``pyradiosky_file`` refuses
+  it, because pyradiosky, like astropy, knows only the lower-case names
+  ``icrs`` and ``galactic``.
 - A file whose name does not end in ``.skyh5`` (for example ``.h5``) loads through
   ``skyh5_multifile``; ``pyradiosky_file`` needs ``filetype="skyh5"`` for it.
 - A NESTED HEALPix file comes back NESTED from ``pyradiosky_file`` and RING from
