@@ -28,6 +28,7 @@ from radiosim.core.sky.registry import (
     VizierCatalogEntry,
     loader_registry,
 )
+from radiosim.utils import network
 from tests.fixtures.vizier_answers import (
     CDS_404_PAGE,
     CDS_404_STATUS,
@@ -451,6 +452,69 @@ def test_a_row_limit_that_is_not_positive_raises_before_any_request(
     with pytest.raises(ValueError, match="max_rows must be a positive integer"):
         _ = _load_nvss(region, max_rows=max_rows)
     assert sent == []
+
+
+CDS = "vizier.cds.unistra.fr"
+
+
+def _probe_with_reachable(
+    monkeypatch: pytest.MonkeyPatch, *reachable: str
+) -> list[str]:
+    """Run the real availability probe against sockets that answer only for
+    the general check and the ``reachable`` hosts; return the hosts probed."""
+    probed: list[str] = []
+
+    def check_socket(host: str, port: int, timeout: float) -> bool:
+        probed.append(host)
+        return host == "8.8.8.8" or host in reachable
+
+    network.clear_cache()
+    monkeypatch.setattr(network, "_check_socket", check_socket)
+    monkeypatch.setattr(vizier_core, "require_service", network.require_service)
+    return probed
+
+
+def test_the_probe_asks_the_host_the_query_goes_to(
+    server: Callable[..., list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The client queries ``HOST``; CDS is down. The parent probed CDS alone
+    and refused a load the queried server would have answered."""
+    sent = server((200, _nvss_body()))
+    probed = _probe_with_reachable(monkeypatch, HOST)
+    try:
+        assert _load_nvss(WHOLE_SKY).n_point_sources == 3
+    finally:
+        network.clear_cache()
+    assert CDS not in probed and HOST in probed
+    assert len(sent) == 1
+
+
+def test_an_unreachable_queried_host_is_named_although_cds_answers(
+    server: Callable[..., list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent = server((200, _nvss_body()))
+    _ = _probe_with_reachable(monkeypatch, CDS)
+    try:
+        with pytest.raises(ConnectionError, match=rf"VizieR \({HOST}\) is unreachable"):
+            _ = _load_nvss(WHOLE_SKY)
+    finally:
+        network.clear_cache()
+    assert sent == []
+
+
+def test_get_catalog_columns_probes_the_host_it_queries(
+    columns_server: Callable[..., list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``columns_server`` gives the inspector the loader's client for ``HOST``."""
+    monkeypatch.setattr(vizier_inspect, "require_service", network.require_service)
+    sent = columns_server((200, _nvss_body(1)))
+    probed = _probe_with_reachable(monkeypatch, HOST)
+    try:
+        assert vizier_inspect.get_catalog_columns("nvss")["columns"][0] == "RAJ2000"
+    finally:
+        network.clear_cache()
+    assert CDS not in probed and HOST in probed
+    assert len(sent) == 1
 
 
 FETCH_ERRORS: list[Exception] = [

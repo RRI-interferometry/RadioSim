@@ -917,32 +917,35 @@ def _fetch_vizier_catalog(
         )
 
     logger.info(f"Fetching {info.description}")
-    require_service("vizier", f"download catalog '{catalog_key}' from VizieR")
+    needed_cols = [info.ra_col, info.dec_col, info.flux_col]
+    if info.spindex_col:
+        needed_cols.append(info.spindex_col)
+    if info.major_col:
+        needed_cols.extend([info.major_col, info.minor_col, info.pa_col])
+    if info.freq_col:
+        needed_cols.append(info.freq_col)
+    if info.survey_parts is not None:
+        needed_cols.append(info.survey_parts.column)
+    if repeats is not None:
+        needed_cols.extend([repeats.image_col, repeats.preferred_min_col])
+        if repeats.extended_col is not None and repeats.size_col is not None:
+            needed_cols.extend([repeats.extended_col, repeats.size_col])
+    needed_cols.extend(rule.column for rule in row_rules)
+    # A rule may constrain a column read for another purpose (MALS DR2's
+    # DistPtg is the repeat preference and the 1.1 deg cut): ask once.
+    needed_cols = list(dict.fromkeys(needed_cols))
+    v: _VizierQueries = Vizier(columns=needed_cols, row_limit=max_rows or -1)
+    # The availability probe asks the host this client queries.
+    server: str | None = getattr(v, "VIZIER_SERVER", None)
+    require_service(
+        "vizier", f"download catalog '{catalog_key}' from VizieR", host=server
+    )
     logger.info("Downloading from VizieR...")
 
     # What was being asked of whom, for an error message.
-    asked = f"table {info.vizier_table!r}"
+    table = f"{server or 'VizieR'}, table {info.vizier_table!r}"
+    asked = table
     try:
-        needed_cols = [info.ra_col, info.dec_col, info.flux_col]
-        if info.spindex_col:
-            needed_cols.append(info.spindex_col)
-        if info.major_col:
-            needed_cols.extend([info.major_col, info.minor_col, info.pa_col])
-        if info.freq_col:
-            needed_cols.append(info.freq_col)
-        if info.survey_parts is not None:
-            needed_cols.append(info.survey_parts.column)
-        if repeats is not None:
-            needed_cols.extend([repeats.image_col, repeats.preferred_min_col])
-            if repeats.extended_col is not None and repeats.size_col is not None:
-                needed_cols.extend([repeats.extended_col, repeats.size_col])
-        needed_cols.extend(rule.column for rule in row_rules)
-        # A rule may constrain a column read for another purpose (MALS DR2's
-        # DistPtg is the repeat preference and the 1.1 deg cut): ask once.
-        needed_cols = list(dict.fromkeys(needed_cols))
-        v: _VizierQueries = Vizier(columns=needed_cols, row_limit=max_rows or -1)
-        table = f"{getattr(v, 'VIZIER_SERVER', 'VizieR')}, {asked}"
-
         # The row rules go to the server with the flux cut, so ``row_limit``
         # (``max_rows``) counts rows that pass every rule and the server's
         # flux cut, which may keep a few rows just below the limit (see

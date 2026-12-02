@@ -11,7 +11,7 @@ from astroquery.utils.tap.core import TapPlus
 from radiosim.utils.network import require_service
 
 from ...registry import CASDA_TAP_URL, RACS_CATALOGS, VIZIER_POINT_CATALOGS
-from .core import Vizier
+from .core import Vizier, _VizierQueries
 
 logger = logging.getLogger(__name__)
 
@@ -228,10 +228,14 @@ def get_catalog_columns(catalog_key: str) -> dict[str, Any]:
 
     info = VIZIER_POINT_CATALOGS[catalog_key]
 
-    require_service("vizier", f"query live columns for '{catalog_key}' from VizieR")
+    # The availability probe asks the host this client queries.
+    v: _VizierQueries = Vizier(columns=["**"], row_limit=1)
+    server: str | None = getattr(v, "VIZIER_SERVER", None)
+    require_service(
+        "vizier", f"query live columns for '{catalog_key}' from VizieR", host=server
+    )
 
     try:
-        v = Vizier(columns=["**"], row_limit=1)
         tables = v.get_catalogs(info.vizier_table)
         if not tables:
             raise RuntimeError(f"No tables returned from VizieR for '{catalog_key}'.")

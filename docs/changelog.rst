@@ -177,6 +177,19 @@ Fixed
     ``realistic_foreground`` call that passes ``max_rows=0`` in
     ``bright_catalog_kwargs`` is now refused by the catalogue load, which the
     recipe runs before the diffuse one.
+  * **The VizieR availability check asks the server the load queries.**
+    Before a VizieR load or ``get_catalog_columns`` call, the TCP check
+    probed ``vizier.cds.unistra.fr`` whatever server astroquery's VizieR
+    client was set to query, so with CDS unreachable it refused a load the
+    configured mirror would have answered, and it passed a load whose own
+    server was unreachable. It now probes the host of the client that makes
+    the query, and its error names that host. ``check_service("vizier")``,
+    ``check_all_services()`` and ``radiosim status`` resolve VizieR's host the
+    same way (new ``service_endpoint()``); ``check_service`` and
+    ``require_service`` take an optional ``host``. Valid loads are unchanged:
+    the 15 recorded answers, each loaded with ``max_rows=25`` with no region
+    and in a whole-sky cone, gave the same request bodies, rows and
+    provenance as before.
 
 - The UVFITS export of a ``complex64`` (``fast`` preset) result rounds each
   visibility to ``complex64`` once instead of twice. The convention-mapped cube

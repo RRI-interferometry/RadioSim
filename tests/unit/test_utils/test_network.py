@@ -1,10 +1,13 @@
 """Tests for radiosim.utils.network connectivity detection."""
 
+import importlib
 from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from radiosim.utils import network
 from radiosim.utils.network import (
     SERVICE_ENDPOINTS,
     NetworkStatus,
@@ -17,13 +20,26 @@ from radiosim.utils.network import (
     get_sky_model_services,
     is_online,
     offline_policy,
+    require_service,
+    service_endpoint,
     set_offline_policy,
 )
 
 
+def _set_vizier_client_host(monkeypatch: pytest.MonkeyPatch, host: str) -> None:
+    """Set the host a new astroquery VizieR client queries, as a ``[vizier]
+    server`` entry in astroquery's configuration file does at import."""
+    vizier: Any = importlib.import_module("astroquery.vizier")
+    defaults: dict[str, object] | None = vizier.VizierClass.__init__.__kwdefaults__
+    assert defaults is not None
+    monkeypatch.setitem(defaults, "vizier_server", host)
+
+
 @pytest.fixture(autouse=True)
-def _clear_network_cache():
-    """Ensure a clean cache and an online policy for every test."""
+def _clear_network_cache(monkeypatch: pytest.MonkeyPatch):
+    """Ensure a clean cache and an online policy for every test, and
+    astroquery's default VizieR host whatever a local configuration file says."""
+    _set_vizier_client_host(monkeypatch, "vizier.cds.unistra.fr")
     clear_cache()
     yield
     clear_cache()
@@ -110,6 +126,57 @@ class TestCheckService:
     def test_unknown_service(self):
         with pytest.raises(ValueError, match="Unknown service"):
             check_service("nonexistent")
+
+
+# ---------------------------------------------------------------------------
+# The VizieR host
+# ---------------------------------------------------------------------------
+
+
+class TestVizierHost:
+    """VizieR is probed where astroquery's VizieR client sends its queries."""
+
+    MIRROR = "vizier.cfa.harvard.edu"
+
+    def _record_probes(self, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+        probed: list[str] = []
+
+        def check_socket(host: str, port: int, timeout: float) -> bool:
+            probed.append(host)
+            return host != "vizier.cds.unistra.fr"
+
+        monkeypatch.setattr(network, "_check_socket", check_socket)
+        return probed
+
+    def test_the_endpoint_is_the_client_host(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _set_vizier_client_host(monkeypatch, self.MIRROR)
+        assert service_endpoint("vizier") == (self.MIRROR, 443)
+        assert service_endpoint("casda") == SERVICE_ENDPOINTS["casda"]
+        with pytest.raises(ValueError, match="Unknown service"):
+            _ = service_endpoint("nonexistent")
+
+    def test_every_probe_follows_the_client_host(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """CDS is down and the configured mirror answers."""
+        _set_vizier_client_host(monkeypatch, self.MIRROR)
+        probed = self._record_probes(monkeypatch)
+        assert check_service("vizier") is True
+        assert check_all_services().vizier is True
+        require_service("vizier", "test")
+        assert "vizier.cds.unistra.fr" not in probed
+        assert probed.count(self.MIRROR) == 3
+
+    def test_a_named_host_is_probed_and_named(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        probed = self._record_probes(monkeypatch)
+        assert check_service("vizier", host=self.MIRROR) is True
+        with pytest.raises(ConnectionError, match=r"VizieR \(vizier\.cds"):
+            require_service("vizier", "test")
+        assert probed[0] == self.MIRROR
 
 
 # ---------------------------------------------------------------------------

@@ -5,6 +5,7 @@ specific services (VizieR, CASDA, pygdsm data, PySM3 data) that RadioSim
 depends on for sky model downloads.
 """
 
+import importlib
 import socket
 import time
 from dataclasses import dataclass, field
@@ -25,6 +26,9 @@ _SERVICE_TIMEOUT = 3.0
 _CACHE_TTL = 300.0  # seconds
 
 SERVICE_ENDPOINTS: dict[str, tuple[str, int]] = {
+    # VizieR is probed at the host astroquery's VizieR client queries, which
+    # is this one unless astroquery's configuration names a mirror
+    # (:func:`service_endpoint`).
     "vizier": ("vizier.cds.unistra.fr", 443),
     "casda": ("casda.csiro.au", 443),
     "pygdsm_data": ("zenodo.org", 443),
@@ -239,7 +243,45 @@ def is_online(timeout: float = _GENERAL_TIMEOUT) -> bool:
     return result
 
 
-def check_service(service: str, timeout: float = _SERVICE_TIMEOUT) -> bool:
+def _vizier_client_host() -> str:
+    """The host astroquery's VizieR client queries.
+
+    astroquery binds it when ``astroquery.vizier`` is first imported, from its
+    configuration file (``[vizier] server`` in ``astroquery.cfg``; default
+    ``vizier.cds.unistra.fr``); setting ``astroquery.vizier.conf.server``
+    later does not change it.
+    """
+    vizier: Any = importlib.import_module("astroquery.vizier")
+    return str(vizier.VizierClass().VIZIER_SERVER)
+
+
+def service_endpoint(service: str) -> tuple[str, int]:
+    """Return the ``(host, port)`` a service is probed at.
+
+    For ``"vizier"`` the host is the one astroquery's VizieR client queries
+    (:func:`_vizier_client_host`), so the probe and the catalogue query ask
+    the same server; every other service has the fixed endpoint of
+    :data:`SERVICE_ENDPOINTS`.
+
+    Raises
+    ------
+    ValueError
+        If *service* is not a known service name.
+    """
+    if service not in SERVICE_ENDPOINTS:
+        raise ValueError(
+            f"Unknown service {service!r}. "
+            f"Known services: {', '.join(SERVICE_ENDPOINTS)}"
+        )
+    host, port = SERVICE_ENDPOINTS[service]
+    if service == "vizier":
+        host = _vizier_client_host()
+    return host, port
+
+
+def check_service(
+    service: str, timeout: float = _SERVICE_TIMEOUT, *, host: str | None = None
+) -> bool:
     """Check whether a specific service is reachable.
 
     Parameters
@@ -248,6 +290,9 @@ def check_service(service: str, timeout: float = _SERVICE_TIMEOUT) -> bool:
         Service name (one of: vizier, casda, pygdsm_data, pysm3_data).
     timeout : float
         TCP connection timeout in seconds (default 3).
+    host : str, optional
+        The host to probe, at the service's port: the one the caller is about
+        to query. ``None`` probes :func:`service_endpoint`.
 
     Returns
     -------
@@ -266,7 +311,10 @@ def check_service(service: str, timeout: float = _SERVICE_TIMEOUT) -> bool:
         )
     if _offline_policy:
         return False
-    host, port = SERVICE_ENDPOINTS[service]
+    if host is None:
+        host, port = service_endpoint(service)
+    else:
+        port = SERVICE_ENDPOINTS[service][1]
     return _check_socket(host, port, timeout)
 
 
@@ -305,7 +353,8 @@ def check_all_services(timeout: float = _SERVICE_TIMEOUT) -> NetworkStatus:
     )
 
     service_results: dict[str, bool] = {}
-    for name, (host, port) in SERVICE_ENDPOINTS.items():
+    for name in SERVICE_ENDPOINTS:
+        host, port = service_endpoint(name)
         service_results[name] = _check_socket(host, port, timeout)
 
     status = NetworkStatus(
@@ -394,7 +443,9 @@ def get_required_services(sky_config: dict[str, Any]) -> dict[str, list[str]]:
     return required
 
 
-def require_service(service: str, action: str, *, strict: bool = True) -> None:
+def require_service(
+    service: str, action: str, *, strict: bool = True, host: str | None = None
+) -> None:
     """Check network connectivity for a service.
 
     When ``strict=True`` (default), raises :class:`ConnectionError` if the
@@ -417,6 +468,9 @@ def require_service(service: str, action: str, *, strict: bool = True) -> None:
         If True, raise :class:`ConnectionError` when unavailable.
         If False, log a warning for a naturally unavailable service so a local
         cache can still be tried.  This never overrides a forced-offline policy.
+    host : str, optional
+        The host the caller is about to query; it is probed instead of
+        :func:`service_endpoint` (see :func:`check_service`).
 
     Raises
     ------
@@ -449,9 +503,10 @@ def require_service(service: str, action: str, *, strict: bool = True) -> None:
         )
         return
 
-    if not check_service(service):
+    if not check_service(service, host=host):
+        where = service_endpoint(service)[0] if host is None else host
         msg = (
-            f"{display} ({service}) is unreachable. Cannot {action}.\n"
+            f"{display} ({where}) is unreachable. Cannot {action}.\n"
             f"The service may be temporarily down. Try again later, or use "
             f"SkyModel.get_catalog_info(key) for offline metadata."
         )
