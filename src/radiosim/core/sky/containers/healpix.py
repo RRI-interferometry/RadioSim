@@ -9,6 +9,7 @@ re-runs every pydantic validator (use it instead of
 
 from __future__ import annotations
 
+from functools import cached_property
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -33,6 +34,29 @@ if TYPE_CHECKING:
     NativeMaterialization = PolarizationMaterializationEvidence | NativeChainEvidence
 else:
     NativeMaterialization = PolarizationMaterializationEvidence
+
+
+_NATURAL_ORDER_CHUNK = 1 << 20
+
+
+def _is_natural_order(indices: np.ndarray) -> bool:
+    """True when ``indices`` is ``0, 1, ..., len(indices) - 1``.
+
+    Compared one chunk at a time, so no full-length range is built and the
+    scan stops at the first chunk that differs.
+    """
+    n = len(indices)
+    if n == 0:
+        return True
+    if indices[0] != 0 or indices[-1] != n - 1:
+        return False
+    for start in range(0, n, _NATURAL_ORDER_CHUNK):
+        stop = min(start + _NATURAL_ORDER_CHUNK, n)
+        if not np.array_equal(
+            indices[start:stop], np.arange(start, stop, dtype=indices.dtype)
+        ):
+            return False
+    return True
 
 
 @dataclass(frozen=True, eq=False, config=_FROZEN_NDARRAY_CONFIG)
@@ -403,7 +427,7 @@ class HealpixData:
 
         return pixel_solid_angle(self.nside)
 
-    @property
+    @cached_property
     def is_sparse(self) -> bool:
         """True when a stored column is not the pixel of the same number.
 
@@ -412,13 +436,16 @@ class HealpixData:
         names, so the maps cannot be used as a full-sky array until
         :meth:`to_dense` has placed them. All pixels in their natural order
         are dense, whether or not ``hpx_inds`` states that order.
+
+        The answer is computed on first access and kept: the instance is
+        frozen and its ``hpx_inds`` is read-only after construction.
         """
         if self.hpx_inds is None:
             return False
         npix = self.full_n_pixels
-        return len(self.hpx_inds) < npix or not np.array_equal(
-            self.hpx_inds, np.arange(npix, dtype=np.int64)
-        )
+        if len(self.hpx_inds) < npix:
+            return True
+        return not _is_natural_order(self.hpx_inds)
 
     @property
     def pixel_indices(self) -> np.ndarray:

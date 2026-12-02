@@ -9,7 +9,10 @@ from healpy, never from the other loader.
 
 from __future__ import annotations
 
+import errno
 import hashlib
+import shutil
+import tempfile
 import warnings
 from fractions import Fraction
 from pathlib import Path
@@ -22,6 +25,7 @@ import pytest
 from astropy.coordinates import FK5, Galactic, SkyCoord, Supergalactic
 
 from radiosim.core.precision import PrecisionConfig
+from radiosim.core.sky.loaders._skyh5 import TemporaryCopyError
 from radiosim.core.sky.loaders.pyradiosky import load_pyradiosky_file
 from radiosim.core.sky.loaders.skyh5_multifile import load_skyh5_multifile
 from radiosim.core.sky.operations.region import SkyRegion
@@ -37,6 +41,13 @@ N_SRC = 4
 FLUX_JY = np.array([1.5, 2.5, 3.5, 4.5])
 LOADERS = ("pyradiosky_file", "skyh5_multifile")
 KINDS = ("healpix", "point")
+# The loads that read a file through pyradiosky (skyh5_multifile reads a
+# HEALPix payload with h5py and needs no temporary copy).
+_COPY_READS = [
+    ("pyradiosky_file", "healpix"),
+    ("pyradiosky_file", "point"),
+    ("skyh5_multifile", "point"),
+]
 
 
 # --------------------------------------------------------------------------- #
@@ -350,6 +361,50 @@ def test_history_is_optional(tmp_path, loader, kind):
     _assert_written_sky(kind, _load(loader, path))
     # The file itself is never rewritten.
     assert hashlib.sha256(Path(path).read_bytes()).hexdigest() == before
+
+
+@pytest.mark.parametrize(("loader", "kind"), _COPY_READS)
+def test_unwritable_temporary_folder_is_reported_as_a_failed_copy(
+    tmp_path, monkeypatch, loader, kind
+):
+    path = _write(kind, tmp_path / "history.skyh5")
+    with h5py.File(path, "r+") as handle:
+        del handle["Header/history"]
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    locked.chmod(0o555)
+    monkeypatch.setattr(tempfile, "tempdir", str(locked))
+    try:
+        with pytest.raises(TemporaryCopyError) as excinfo:
+            _load(loader, path)
+    finally:
+        locked.chmod(0o755)
+    message = str(excinfo.value)
+    assert repr(path) in message
+    assert f"writing that copy in {locked} failed: PermissionError" in message
+    assert "could not be read by pyradiosky" not in message
+
+
+@pytest.mark.parametrize(("loader", "kind"), _COPY_READS)
+def test_copy_without_space_is_reported_as_a_failed_copy(
+    tmp_path, monkeypatch, loader, kind
+):
+    path = _write(kind, tmp_path / "history.skyh5")
+    with h5py.File(path, "r+") as handle:
+        del handle["Header/history"]
+
+    def no_space(source: str, destination: str) -> str:
+        raise OSError(errno.ENOSPC, "No space left on device", destination)
+
+    monkeypatch.setattr(shutil, "copyfile", no_space)
+    with pytest.raises(TemporaryCopyError) as excinfo:
+        _load(loader, path)
+    assert excinfo.value.errno == errno.ENOSPC
+    message = str(excinfo.value)
+    assert repr(path) in message
+    assert f"writing that copy in {tempfile.gettempdir()}" in message
+    assert "No space left on device" in message
+    assert "could not be read by pyradiosky" not in message
 
 
 _TEXT_ENTRIES = [

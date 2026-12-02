@@ -20,6 +20,7 @@ from radiosim.backends import get_backend
 from radiosim.core.instrument_adapters import SolverInstrumentView
 from radiosim.core.precision import PrecisionConfig
 from radiosim.core.sky import HealpixData, SkyFormat, SkyModel
+from radiosim.core.sky.containers import healpix as healpix_module
 from radiosim.core.sky.io.serialization import to_pyradiosky
 from radiosim.core.sky.loaders.pyradiosky import _load_pyradiosky_healpix
 from radiosim.core.sky.operations.operations import materialize_point_sources_model
@@ -341,6 +342,45 @@ class TestFullLengthPermutedIndices:
         assert not healpix.is_sparse
         assert healpix.require_dense("x") is healpix
         assert healpix.to_dense() is healpix
+
+    @pytest.mark.parametrize("chunk", [1, 5, 64, 191, 192, 1 << 20])
+    def test_every_adjacent_swap_is_sparse_whatever_the_chunk(
+        self, monkeypatch: pytest.MonkeyPatch, chunk: int
+    ) -> None:
+        # The natural-order check compares one chunk at a time; a swap on or
+        # across a chunk boundary must still be found.
+        monkeypatch.setattr(healpix_module, "_NATURAL_ORDER_CHUNK", chunk)
+        maps = np.zeros((1, self.NPIX))
+        natural = np.arange(self.NPIX)
+        for i in range(self.NPIX - 1):
+            swapped = natural.copy()
+            swapped[[i, i + 1]] = swapped[[i + 1, i]]
+            healpix = HealpixData(
+                maps=maps, nside=self.NSIDE, frequencies=[1e8], hpx_inds=swapped
+            )
+            assert healpix.is_sparse, i
+        dense = HealpixData(
+            maps=maps, nside=self.NSIDE, frequencies=[1e8], hpx_inds=natural
+        )
+        assert not dense.is_sparse
+
+    def test_is_sparse_is_computed_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        calls: list[int] = []
+        check = healpix_module._is_natural_order
+
+        def counted(indices: np.ndarray) -> bool:
+            calls.append(len(indices))
+            return check(indices)
+
+        monkeypatch.setattr(healpix_module, "_is_natural_order", counted)
+        healpix = HealpixData(
+            maps=np.zeros((1, self.NPIX)),
+            nside=self.NSIDE,
+            frequencies=[1e8],
+            hpx_inds=np.arange(self.NPIX),
+        )
+        assert [healpix.is_sparse for _ in range(5)] == [False] * 5
+        assert calls == [self.NPIX]
 
     def test_to_dense_places_every_column(self) -> None:
         healpix, _ = self._cube()
