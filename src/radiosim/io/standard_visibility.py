@@ -76,6 +76,8 @@ _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 # untrusted file can make them parse); FITS, pyuvdata, casacore and CASA impose
 # no such limit.  The writer shortens the record to fit it.
 _PROJECTION_HISTORY_LIMIT = 16_000
+# The Measurement Set reader refuses a HISTORY table of more rows than this.
+MS_HISTORY_ROWS_LIMIT: Final = 1024
 # What pyuvdata's Measurement Set reader puts around the messages of a HISTORY
 # table that pyuvdata wrote (``pyuvdata.utils.io.ms.read_ms_history``).
 _PYUVDATA_MS_HISTORY_FRAME: Final = (
@@ -1130,13 +1132,9 @@ def _projection_history(
         if format_name == "uvfits":
             # A FITS header card holds printable ASCII only.  The record is
             # JSON, whose ``\uXXXX`` escapes decode to the same strings; a
-            # plain line is escaped the same way but keeps the line breaks
-            # that pyuvdata already splits into separate cards.
+            # plain line that needs escaping becomes one JSON string line.
             encoded = _escape_outside_printable_ascii(encoded)
-            stage_history = tuple(
-                _escape_outside_printable_ascii(line, keep=_LINE_BOUNDARIES)
-                for line in stage_lines
-            )
+            stage_history = tuple(_uvfits_history_line(line) for line in stage_lines)
         projection_line = PROJECTION_HISTORY_PREFIX + encoded
         complete_history = "\n".join(stage_history + (projection_line,))
         try:
@@ -1156,6 +1154,11 @@ def _projection_history(
                 reader_version_line=reader_version_line,
             )
             <= _PROJECTION_HISTORY_LIMIT
+        ) and (
+            # pyuvdata writes one Measurement Set HISTORY row per line, and the
+            # reader refuses more than MS_HISTORY_ROWS_LIMIT rows.
+            format_name != "ms"
+            or len(complete_history.splitlines()) <= MS_HISTORY_ROWS_LIMIT
         ):
             return stage_history, projection_line
     raise FormatRepresentationError(
@@ -1165,26 +1168,44 @@ def _projection_history(
 
 
 _OMITTED_PROVENANCE: Final = "available in HDF5 or summary metadata"
-# The characters ``str.splitlines`` breaks a line at; pyuvdata writes each
-# piece as its own UVFITS HISTORY card.
-_LINE_BOUNDARIES: Final = frozenset("\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029")
+# A UVFITS HISTORY line holding a character outside printable ASCII is written
+# as this prefix and the line as a JSON string literal, in which the backslash,
+# the quote, the space and every character outside printable ASCII are escaped.
+# ``json.loads`` of the rest of such a line (its 72-character cards joined)
+# gives the original line back exactly; a line of printable ASCII that does not
+# start with the prefix is written as it is.
+UVFITS_ESCAPED_HISTORY_PREFIX: Final = "RADIOSIM_HISTORY_LINE_JSON="
 
 
-def _escape_outside_printable_ascii(
-    text: str,
-    *,
-    keep: frozenset[str] = frozenset(),
-) -> str:
+def _is_printable_ascii(text: str) -> bool:
+    return all(" " <= character <= "~" for character in text)
+
+
+def _uvfits_history_line(line: str) -> str:
+    """Return ``line`` as one UVFITS HISTORY line that reads back unambiguously."""
+    if _is_printable_ascii(line) and not line.startswith(UVFITS_ESCAPED_HISTORY_PREFIX):
+        return line
+    literal = json.dumps(line, ensure_ascii=True)
+    # ``json.dumps`` leaves DEL and the space as they are.  The space is escaped
+    # so that no reader's stripping of a card's trailing blanks can change it.
+    return UVFITS_ESCAPED_HISTORY_PREFIX + literal.replace("\x7f", "\\u007f").replace(
+        " ", "\\u0020"
+    )
+
+
+def _escape_outside_printable_ascii(text: str) -> str:
     """Write each character outside printable ASCII as a JSON ``\\uXXXX`` escape.
 
-    A character above U+FFFF becomes its UTF-16 surrogate pair, as JSON writes
-    it; characters in ``keep`` stay as they are.
+    Used on the projection record, which is JSON: a character outside
+    printable ASCII can stand only inside one of its strings there.  A
+    character above U+FFFF becomes its UTF-16 surrogate pair, as JSON writes
+    it.
     """
-    if all(" " <= character <= "~" or character in keep for character in text):
+    if _is_printable_ascii(text):
         return text
     pieces: list[str] = []
     for character in text:
-        if " " <= character <= "~" or character in keep:
+        if " " <= character <= "~":
             pieces.append(character)
             continue
         code = ord(character)

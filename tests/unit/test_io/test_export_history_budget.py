@@ -1,9 +1,13 @@
-"""The projection HISTORY is shortened to fit its readers, never refused for size.
+"""The projection HISTORY is shortened to fit its readers' HISTORY bounds.
 
 RadioSim's UVFITS and Measurement Set readers refuse a HISTORY longer than
 16,000 bytes, each counted its own way: the UVFITS header screen adds one
 newline per 72-character card, and pyuvdata's readers add their own framing
-and version line.  These tests read the written files with pyuvdata, Astropy
+and version line.  The Measurement Set reader also refuses more than 1,024
+HISTORY rows.  Not budgeted, and not tested here: the UVFITS screen's
+262,144-byte bound on the whole primary header, which a result built with
+thousands of short history lines can still exceed.  Escaped UVFITS history
+lines are decoded with ``json`` and compared with the originals.  These tests read the written files with pyuvdata, Astropy
 and casacore, decode the projection record with their own code, and count the
 bytes those readers return, so they do not rely on the writer's own checks.
 """
@@ -12,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import random
 import warnings
 from collections.abc import Mapping
 from importlib.util import find_spec
@@ -270,3 +275,130 @@ def test_a_long_name_alone_drops_only_the_name(
     assert not any(
         line.startswith("result_history_omitted=") for line in loaded.splitlines()
     )
+
+
+_LINE_PREFIX = "RADIOSIM_HISTORY_LINE_JSON="
+
+
+def _history_lines(seed: int) -> tuple[str, ...]:
+    # Lines that need escaping, lines that do not, and lines that look escaped.
+    fixed = (
+        "literal \\u00e9 and real \u00e9",
+        "literal \u00e9 and real \u00e9",
+        "C:\\data\\new\\x",
+        _LINE_PREFIX + "not json",
+        'tab\there and a quote " here',
+        "carriage\rreturn",
+        "dish \U0001f4e1 and DEL \x7f",
+        "plain ascii line",
+    )
+    rng = random.Random(seed)
+    alphabet = [chr(code) for code in range(0x20, 0x7F)] + list(
+        '\\"\t\r\x0b\x0c\x85\u2028\x7f\u00e9\u4e2d\U0001f4e1'
+    )
+    drawn: list[str] = []
+    while len(drawn) < 24:
+        line = "".join(rng.choice(alphabet) for _ in range(rng.randint(1, 60)))
+        if line.strip() == line and line:
+            drawn.append(line[:72])
+    return fixed + tuple(drawn)
+
+
+def _decode_lines(text_lines: list[str]) -> list[str]:
+    """Decode HISTORY lines with ``json``: an escaped line is one JSON string."""
+    decoded: list[str] = []
+    index = 0
+    while index < len(text_lines):
+        line = text_lines[index]
+        if line.startswith("radiosim_version="):
+            break
+        if not line.startswith(_LINE_PREFIX):
+            decoded.append(line)
+            index += 1
+            continue
+        joined = line[len(_LINE_PREFIX) :]
+        while True:
+            try:
+                value, end = json.JSONDecoder().raw_decode(joined)
+            except json.JSONDecodeError:
+                end = -1
+            if end == len(joined):
+                break
+            index += 1
+            joined += text_lines[index]
+        decoded.append(value)
+        index += 1
+    return decoded
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_uvfits_history_lines_read_back_exactly(tmp_path: Path, seed: int) -> None:
+    history = _history_lines(seed)
+    result = build_standard_result(tmp_path / "inputs", history=history)
+
+    target = write_uvfits(result, tmp_path / "history.uvfits")
+
+    with fits.open(target) as handle:
+        cards = [
+            str(card.value)
+            for card in handle[0].header.cards
+            if card.keyword == "HISTORY"
+        ]
+    assert all(" " <= character <= "~" for card in cards for character in card)
+    # The reviewer's two lines differ by one backslash; they stay distinct.
+    assert _decode_lines(cards)[: len(history)] == list(history)
+    assert _decode_lines(_loaded_history(target).splitlines())[: len(history)] == (
+        list(history)
+    )
+    # A line of printable ASCII that does not start with the prefix is kept.
+    for line in history:
+        if all(" " <= character <= "~" for character in line) and not (
+            line.startswith(_LINE_PREFIX)
+        ):
+            assert line in cards
+
+    # A Measurement Set stores the same lines as written, one row per line (a
+    # line pyuvdata splits, at a carriage return for example, spans rows).
+    if find_spec("casacore") is None:
+        return
+    import casacore.tables as tables
+
+    stored = write_measurement_set(result, tmp_path / "history.ms")
+    with tables.table(str(stored / "HISTORY"), ack=False) as table:
+        messages = [str(message) for message in table.getcol("MESSAGE")]
+    expected = [piece for line in history for piece in line.splitlines()]
+    assert messages[: len(expected)] == expected
+
+
+def test_the_uvfits_count_includes_pyuvdata_s_version_line(tmp_path: Path) -> None:
+    # Pad until pyuvdata's own HISTORY string, version line included, is just
+    # over the limit while the cards alone are under it.
+    base = build_standard_result(tmp_path / "base", history=("pad",))
+    loaded = len(_loaded_history(write_uvfits(base, tmp_path / "base.uvfits")).encode())
+    padding = _LIMIT + 10 - loaded
+    count, remainder = divmod(padding, 71)
+    history = ("pad" + "p" * remainder,) + tuple(
+        f"{index:05d}" + "q" * 65 for index in range(count)
+    )
+    result = build_standard_result(tmp_path / "padded", history=history)
+
+    target = write_uvfits(result, tmp_path / "padded.uvfits")
+
+    record = _record(_assert_within_every_reader(target))
+    assert record["provenance_omitted"] is True
+
+
+@_needs_casacore
+def test_a_measurement_set_holds_at_most_1024_history_rows(tmp_path: Path) -> None:
+    history = tuple(f"n{index}" for index in range(1_100))
+    result = build_standard_result(tmp_path / "inputs", history=history)
+
+    target = write_measurement_set(result, tmp_path / "rows.ms")
+
+    import casacore.tables as tables
+
+    with tables.table(str(target / "HISTORY"), ack=False) as table:
+        assert table.nrows() <= 1_024
+    loaded = _assert_within_every_reader(target)
+    digest = hashlib.sha256("\n".join(history).encode("utf-8")).hexdigest()
+    assert f"result_history_omitted=lines:1100;sha256:{digest};" in loaded
