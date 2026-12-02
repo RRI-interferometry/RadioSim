@@ -171,29 +171,35 @@ Fixed
   diagnostic (``BeamSystem.evaluate_ruze_power_diagnostic``) uses the same
   aperture wavevector and changes with it. Measured on a 60-direction grid
   (altitude 30 to 90 deg in 15 deg steps, azimuth 0 to 330 deg in 30 deg
-  steps), 14 m dish, 150 MHz, 0.1 m Zernike coefficients:
+  steps), 14 m dish, 150 MHz, 0.1 m Zernike coefficients, support legs
+  0.7 m wide with a 0.1 central diameter ratio:
   ``max |e_new(s) - e_old(-s)|`` is at most ``5.3e-16`` in all 22 configurations
   measured. Ideal pupils, a central blockage alone, even-``m`` modes
-  (``Z_2^0``, ``Z_2^{+-2}``, ``Z_4^0``, ``Z_4^4``), and opposed or four-fold
-  leg sets with or without defocus change by at most ``5.8e-16`` in ``e``:
+  (``Z_2^0``, ``Z_2^{+-2}``, ``Z_4^0``, ``Z_4^4``), and centrally symmetric
+  leg sets (an opposed pair of equal widths, four legs 90 deg apart) with or
+  without defocus change by at most ``5.8e-16`` in ``e``:
   round-off from evaluating the phase at the negated argument, not
   bit-identical, so the result digest of every run with an
   ``aperture_physics`` block changes (a run without one is untouched; its beam
   never reaches the transform).
   Odd-``m`` modes change ``|e|`` by up to ``0.20`` (coma ``Z_3^{+-1}``),
   ``0.13`` (trefoil ``Z_3^{+-3}``) and ``0.23`` (coma with a 0.2 central
-  blockage). A centrally asymmetric leg set without a surface (one leg; legs at
-  0 and 90 deg; a tripod at 0, 120 and 240 deg) changes ``e`` to its complex
-  conjugate exactly, by up to ``0.085`` in ``e`` and ``0`` in ``|e|``, which
-  moves a visibility only between antennas whose beams differ (for example
-  different diameters); with defocus added the tripod changes ``|e|`` by
-  ``0.023``. The test that checked the surface transform compared it with a
+  blockage). What decides whether a mask changes is central symmetry, not
+  pairing. A centrally asymmetric leg set without a surface (one leg; legs at
+  0 and 90 deg; a tripod at 0, 120 and 240 deg; all 0.7 m wide) changes ``e``
+  to its complex conjugate exactly, by up to ``0.085`` in ``e`` and ``0`` in
+  ``|e|``, which moves a visibility only between antennas whose beams differ
+  (for example different diameters); so does an opposed pair of unequal widths
+  (0.3 m at 0 deg and 0.2 m at 180 deg, 0.1 central ratio): ``6.1e-3`` in
+  ``e``, ``0`` in ``|e|``. With 0.1 m of defocus added the 0.7 m tripod changes
+  ``|e|`` by ``0.023``. The test that checked the surface transform compared it with a
   copy of its own integrand and could not see the sign; it is replaced by a
   phased-array oracle built from ``geometric_phase``, a closed-form steering
-  test, and a stored OSKAR 2.12.3 station beam of the same coma phase screen
-  (``tests/fixtures/oskar_coma_station_answers.py``), which the new transform
-  matches to ``6.0e-15`` (max complex difference over 73 directions) and the
-  old one missed by ``0.418``. ``execution.simulator: mmode`` accepts
+  test, and a stored OSKAR station beam (recorded version string
+  ``2.12.3-dev 2026-03-06 a31fa3e``) of the same coma phase screen
+  (``tests/fixtures/oskar_coma_station_answers.py``). The new transform matches
+  it to within ``6.1e-15`` (largest complex difference over the 73 stored
+  directions, measured ``6.04e-15``); the old one missed by ``0.418``. ``execution.simulator: mmode`` accepts
   ``aperture_physics`` beams and changes with them: on the SCI-004
   ``mmode_point_stokes_i`` family with a uniform 2.5 m aperture at 50 MHz, a
   0.5 m ``Z_3^1`` surface moved the visibilities by up to ``0.86`` (largest

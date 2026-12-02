@@ -381,7 +381,12 @@ grows toward North, :math:`2h=\alpha u_N`, steers the beam peak to
 are the ground-projected North and East of the beam frame, viewed from the sky
 looking down onto the dish; the aperture azimuth :math:`\varphi` of a surface
 map is measured North through East in that view. The sign is fixed, not a
-setting. It is checked against a phased array built from ``K``, against the
+setting. Reversing it would mirror the beam through the boresight, which
+leaves a beam unchanged only when the whole aperture function
+:math:`A M \exp(-i4\pi h/\lambda)` is centrally symmetric
+(:math:`\mathbf u\to-\mathbf u`): even-:math:`m` surface modes and a
+centrally symmetric mask. An odd-:math:`m` mode, a single leg, a tripod or an
+opposed leg pair of unequal widths is not. It is checked against a phased array built from ``K``, against the
 closed-form steered disk pattern of a pure tilt, and against an OSKAR station
 beam of the same phase screen (``tests/fixtures/oskar_coma_station_answers.py``;
 OSKAR has no reflector integral, so it confirms the pairing of the geometric

@@ -303,6 +303,7 @@ def _aperture_nodes(
     *,
     radial_order: int = 32,
     angular_order: int = 64,
+    diameter_m: float = FIXTURE_DIAMETER_M,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Return ``(north_m, east_m, weight, height_m)`` for the unmasked disk.
 
@@ -322,7 +323,7 @@ def _aperture_nodes(
     height = np.zeros_like(rho)
     for n, m, coefficient in modes:
         height = height + coefficient * _noll_zernike(n, m, rho, phi)
-    radius = 0.5 * FIXTURE_DIAMETER_M
+    radius = 0.5 * diameter_m
     return (
         radius * rho * np.cos(phi),
         radius * rho * np.sin(phi),
@@ -339,20 +340,23 @@ def _pair_oracle(
     rms_surface_error_m: float,
     correlation_length_m: float,
     modes: tuple[tuple[int, int, float], ...],
+    diameter_m: float = FIXTURE_DIAMETER_M,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """The displayed double integral, evaluated pair by pair.
 
     This is the forbidden-in-production ``O(SQ^2)`` form, written independently
     here so that a factor of two, a missing ``1/pi``, a dropped deterministic
-    phase difference, a flipped forward-transform sign, or a renormalized
-    ``N_0`` all show up as a residual.  Each node is a radiator whose geometric
-    factor is the per-element factor of the geometric phase ``K`` and whose
-    deterministic surface enters as the delay of its excess path ``2 h``
-    (``element_voltage`` and ``excess_path_voltage``), so the sign is taken
-    from ``K`` rather than from the transform under test.  A flipped sign is
-    visible only for a surface with an odd-``m`` mode.
+    phase difference, or a renormalized ``N_0`` all show up as a residual.
+    Each node is a radiator whose geometric factor is the per-element factor of
+    the geometric phase ``K`` and whose deterministic surface enters as the
+    delay of its excess path ``2 h`` (``element_voltage`` and
+    ``excess_path_voltage``), so the sign is taken from ``K`` rather than from
+    the transform under test.  A flipped sign shows up only for a surface with
+    an odd-``m`` mode: the shared ``oracle_case`` is defocus only and cannot see
+    it, while :func:`test_the_scattered_power_has_the_per_element_sign_of_k`
+    uses odd modes.
     """
-    north, east, weight, height = _aperture_nodes(modes)
+    north, east, weight, height = _aperture_nodes(modes, diameter_m=diameter_m)
     kappa = 4.0 * np.pi / wavelength_m
     s_squared = (kappa * rms_surface_error_m) ** 2
     coherent = np.empty(altitude_rad.shape, dtype=np.float64)
@@ -766,8 +770,18 @@ def test_a_vanishing_mu_resolves_the_frozen_zero_term_poisson_case(
     assert not np.any(np.signbit(scattered))
 
 
+@pytest.mark.parametrize(
+    "modes",
+    [
+        # Z_3^1 is odd in North and even in East: it pins q_north.
+        pytest.param(((2, 0, 0.05), (3, 1, -0.02)), id="coma-north"),
+        # Z_3^-1 is odd in East and even in North: it pins q_east.
+        pytest.param(((2, 0, 0.05), (3, -1, -0.02)), id="coma-east"),
+    ],
+)
 def test_the_diagnostic_wavevector_has_the_per_element_sign_of_k(
     tmp_path: Path,
+    modes: tuple[tuple[int, int, float], ...],
 ) -> None:
     """The diagnostic's coherent power is that of the ``K``-signed phased array.
 
@@ -776,11 +790,11 @@ def test_the_diagnostic_wavevector_has_the_per_element_sign_of_k(
     surface (coma beside defocus) makes ``|e(s)|`` differ from ``|e(-s)|``; a
     vanishing ``mu`` keeps the case in the zero-term Poisson state, so the
     run costs one coherent solve and ``B_coherent = exp(-mu) |e_det|^2``
-    exactly.  An odd-``m`` case with a scattered term costs minutes, so the
-    scattered integral, which uses the same wavevector array, is held by the
-    even-``m`` pair oracle above.
+    exactly.  Each case pins one wavevector component: ``Z_3^1`` is odd in
+    North and even in East, ``Z_3^-1`` the reverse.  The scattered integral
+    is held separately by
+    :func:`test_the_scattered_power_has_the_per_element_sign_of_k`.
     """
-    modes = ((2, 0, 0.05), (3, 1, -0.02))
     system, frequency_hz = _beam_system(
         tmp_path, _oracle_beams(rms_surface_error_m=1.0e-8, modes=modes)
     )
@@ -817,6 +831,77 @@ def test_the_diagnostic_wavevector_has_the_per_element_sign_of_k(
     observed = np.asarray(diagnostic.coherent_main_power, dtype=np.float64)
     _assert_within_frozen_tolerance(observed, expected)
     assert float(np.max(np.abs(expected - mirrored))) > 1e-3
+
+
+def test_the_scattered_power_has_the_per_element_sign_of_k() -> None:
+    """The scattered term, with an odd surface, against the ``K``-signed pairs.
+
+    The scattered power is a separation-domain integral with its own phase
+    kernel, so its sign is checked on its own.  An odd-``m`` surface makes
+    the paired-pupil autocorrelation complex, so ``P_sc(s)`` and ``P_sc(-s)``
+    differ; an even surface cannot show this.  Every odd-``m`` case costs a
+    per-angle autocorrelation loop, so this is the cheapest configuration
+    found that runs within the fixed caps: a 2 m uniform dish at 100 MHz,
+    ``0.01 m`` of ``Z_3^1`` and of ``Z_3^-1``, ``rms = 2 mm`` (two Poisson
+    terms), ``L = 1 m``, one direction and its mirror.  Measured on
+    2026-12-02 (osx-arm64, load average about 180): 81 s of user CPU time for
+    the production call, 7.5 to 12 minutes of wall time per run of this test.  The two directions are evaluated in one
+    call and compared with the independent pair oracle, which evaluates the
+    displayed double integral with the ``K`` element factor.
+    """
+    from radiosim.core.beam.aperture import (
+        ApertureSpecification,
+        evaluate_ruze_power_diagnostic,
+    )
+
+    diameter_m = 2.0
+    frequency_hz = 1.0e8
+    rms_m = 0.002
+    correlation_m = 1.0
+    modes = ((3, 1, 0.01), (3, -1, 0.01))
+    altitude = np.array([0.8, 0.8])
+    azimuth = np.array([0.4, 0.4 + np.pi])
+    spec = ApertureSpecification(
+        diameter_m=diameter_m,
+        profile_kind="uniform",
+        pedestal=1.0,
+        epsilon=None,
+        legs=(),
+        modes=modes,
+    )
+
+    diagnostic = evaluate_ruze_power_diagnostic(
+        spec,
+        antenna_id=0,
+        altitude_rad=altitude,
+        azimuth_rad=azimuth,
+        frequency_hz=frequency_hz,
+        time_mjd=60000.0,
+        rms_surface_error_m=rms_m,
+        correlation_length_m=correlation_m,
+        real_dtype=np.dtype(np.float64),
+        complex_dtype=np.dtype(np.complex128),
+    )
+    _coherent, total, scattered = _pair_oracle(
+        altitude_rad=altitude,
+        azimuth_rad=azimuth,
+        wavelength_m=_SPEED_OF_LIGHT_M_PER_S / frequency_hz,
+        rms_surface_error_m=rms_m,
+        correlation_length_m=correlation_m,
+        modes=modes,
+        diameter_m=diameter_m,
+    )
+
+    assert diagnostic.convergence.poisson_term_count > 0
+    observed = np.asarray(diagnostic.scattered_power, dtype=np.float64)
+    _assert_within_frozen_tolerance(observed, scattered)
+    _assert_within_frozen_tolerance(
+        np.asarray(diagnostic.total_ensemble_power, dtype=np.float64), total
+    )
+    # The case can see the mirror: the oracle's P_sc(s) and P_sc(-s) differ by
+    # far more than the frozen limit.
+    limit = ATOL + RTOL * float(np.max(np.abs(scattered)))
+    assert abs(float(scattered[0] - scattered[1])) > 1.0e3 * limit
 
 
 def test_two_sided_poisson_tail_is_contiguous_and_internally_consistent(
