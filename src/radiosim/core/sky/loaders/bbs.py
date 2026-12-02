@@ -812,22 +812,25 @@ def _require_bbs_reference_frequency(
     ref_freq: float,
     spectral_terms: list[float],
     rotation_measure: float,
+    stokes_q: float,
+    stokes_u: float,
     has_format_line: bool,
 ) -> None:
     """Refuse a row whose spectrum needs a reference frequency it lacks.
 
     The same rule as :class:`~..containers.point.PointSourceData`, checked per
-    row so the caller can name the file and line: a nonzero spectral term or
-    rotation measure needs a positive finite ReferenceFrequency. A NaN term
-    counts as nonzero.
+    row so the caller can name the file and line: a nonzero spectral term, or
+    a nonzero rotation measure on a row with a nonzero Q or U, needs a positive
+    finite ReferenceFrequency. A rotation measure on a row whose Q and U are 0
+    rotates nothing and needs none. A NaN value counts as nonzero.
     """
     if math.isfinite(ref_freq) and ref_freq > 0:
         return
     needs: list[str] = []
     if any(term != 0 for term in spectral_terms):
         needs.append(f"SpectralIndex {spectral_terms}")
-    if rotation_measure != 0:
-        needs.append(f"RotationMeasure={rotation_measure:g}")
+    if rotation_measure != 0 and (stokes_q != 0 or stokes_u != 0):
+        needs.append(f"RotationMeasure={rotation_measure:g} with a nonzero Q or U")
     if not needs:
         return
     where = (
@@ -968,6 +971,8 @@ def _parse_bbs_row(
         ref_freq=src_ref_freq,
         spectral_terms=si_coeffs,
         rotation_measure=rm,
+        stokes_q=stokes_q,
+        stokes_u=stokes_u,
         has_format_line=has_format_line,
     )
 

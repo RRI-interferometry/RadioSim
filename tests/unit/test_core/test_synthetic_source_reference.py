@@ -135,8 +135,54 @@ class TestContainerRequiresAReferenceFrequency:
             _point(
                 7,
                 spectral_index=np.full(7, -0.7),
+                stokes_u=np.full(7, 0.3),
                 polarization=PointPolarization(rotation_measure=np.ones(7)),
             )
+
+    # The coordinator's provisional reading of decision D09 item 1: a rotation
+    # measure needs a reference frequency only on a row it can rotate.
+    @pytest.mark.parametrize(
+        "columns",
+        [
+            pytest.param({}, id="unpolarized"),
+            pytest.param({"stokes_v": np.array([0.0, 0.4, 0.0])}, id="stokes-v-only"),
+            pytest.param(
+                {
+                    "spectrum": PointSpectrum(
+                        flux=np.ones((2, 3)),
+                        frequencies=np.array([NU0, 2 * NU0]),
+                        stokes_q=np.zeros((2, 3)),
+                        stokes_u=np.zeros((2, 3)),
+                    )
+                },
+                id="sampled-q-u-zero",
+            ),
+        ],
+    )
+    def test_a_rotation_measure_with_nothing_to_rotate_needs_none(self, columns):
+        rm = PointPolarization(rotation_measure=np.array([0.0, -3.0, 0.0]))
+        kept = _point(**columns, polarization=rm)
+        assert np.array_equal(kept.ref_freq, np.zeros(3))
+        assert np.array_equal(kept.polarization.rotation_measure, [0.0, -3.0, 0.0])
+
+    @pytest.mark.parametrize("stokes", ["stokes_q", "stokes_u"])
+    @pytest.mark.parametrize("value", [0.2, np.nan])
+    def test_a_sampled_q_or_u_needs_a_reference_for_a_rotation(self, stokes, value):
+        table = {"stokes_q": np.zeros((2, 3)), "stokes_u": np.zeros((2, 3))}
+        table[stokes][1, 1] = value
+        spectrum = PointSpectrum(
+            flux=np.ones((2, 3)), frequencies=np.array([NU0, 2 * NU0]), **table
+        )
+        rm = PointPolarization(rotation_measure=np.array([0.0, -3.0, 0.0]))
+        with pytest.raises(
+            ValueError,
+            match=r"1 of 3 source\(s\) \(row 1\) have a nonzero rotation_measure",
+        ):
+            _point(spectrum=spectrum, polarization=rm)
+        kept = _point(
+            spectrum=spectrum, polarization=rm, ref_freq=np.array([0.0, NU0, 0.0])
+        )
+        assert np.array_equal(kept.ref_freq, [0.0, NU0, 0.0])
 
     def test_a_sampled_spectrum_does_not_exempt_a_slope(self):
         spectrum = PointSpectrum(flux=np.ones((1, 3)), frequencies=np.array([NU0]))

@@ -564,9 +564,13 @@ class PointSourceData:
     ``ref_freq`` is the frequency (Hz) at which ``flux`` and the Stokes
     columns are defined. It must be positive and finite on every row whose
     spectrum depends on it: a nonzero ``spectral_index``, any nonzero
-    ``spectral_coeffs`` term, or a nonzero rotation measure, also when a
-    sampled ``spectrum`` is attached. A row with none of these is flat and
-    may carry ``0.0`` for "no reference frequency".
+    ``spectral_coeffs`` term, or a nonzero rotation measure on a row with a
+    nonzero Stokes Q or U (at the reference or in the sampled ``spectrum``),
+    also when a sampled ``spectrum`` is attached. A rotation measure on a row
+    whose Q and U are 0 at every frequency rotates nothing; such a row needs
+    no reference frequency and keeps its rotation measure as stored. A row
+    with none of these is flat and may carry ``0.0`` for "no reference
+    frequency".
     """
 
     ra_rad: np.ndarray
@@ -702,9 +706,10 @@ class PointSourceData:
         Raises
         ------
         ValueError
-            If any row has a nonzero spectral index, spectral coefficient or
-            rotation measure and a ``ref_freq`` that is not positive and
-            finite.
+            If any row has a nonzero spectral index or spectral coefficient,
+            or a nonzero rotation measure together with a nonzero Q or U (at
+            the reference or in the sampled ``spectrum``), and a ``ref_freq``
+            that is not positive and finite.
         """
         without_reference = ~(np.isfinite(self.ref_freq) & (self.ref_freq > 0))
         if not np.any(without_reference):
@@ -716,7 +721,11 @@ class PointSourceData:
         if self.spectral_coeffs is not None:
             terms["spectral_coeffs"] = np.any(self.spectral_coeffs != 0, axis=1)
         if self.polarization is not None:
-            terms["rotation_measure"] = self.polarization.rotation_measure != 0
+            # A rotation measure turns linear polarization only; a row whose Q
+            # and U are 0 at every frequency has nothing to rotate.
+            terms["rotation_measure"] = (
+                self.polarization.rotation_measure != 0
+            ) & self._linearly_polarized_rows()
         undefined = {
             name: without_reference & nonzero
             for name, nonzero in terms.items()
@@ -733,6 +742,19 @@ class PointSourceData:
             "flux is defined at no frequency; set ref_freq (Hz) on these rows, "
             "or pass reference_frequency for the whole model."
         )
+
+    def _linearly_polarized_rows(self) -> np.ndarray:
+        """Rows with a nonzero Q or U at the reference or in the sampled table.
+
+        NaN compares unequal to zero, so a NaN value counts as polarized.
+        """
+        polarized = (self.stokes_q != 0) | (self.stokes_u != 0)
+        spectrum = self.spectrum
+        if spectrum is not None and spectrum.stokes_q is not None:
+            polarized = polarized | np.any(spectrum.stokes_q != 0, axis=0)
+        if spectrum is not None and spectrum.stokes_u is not None:
+            polarized = polarized | np.any(spectrum.stokes_u != 0, axis=0)
+        return polarized
 
     @property
     def n_sources(self) -> int:

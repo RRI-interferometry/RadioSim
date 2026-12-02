@@ -1285,12 +1285,15 @@ RadioSim keeps custom catalogs in columnar arrays rather than per-source
 dictionaries, so ``create_from_arrays()`` is the direct construction API.
 
 An omitted ``spectral_index`` is 0 (flat). Every source with a nonzero
-spectral index, spectral coefficient or rotation measure needs a positive
-reference frequency, from ``ref_freq`` (Hz, one per source) or
+spectral index or spectral coefficient, or with a nonzero rotation measure and
+a nonzero Stokes Q or U, needs a positive reference frequency, from ``ref_freq`` (Hz, one per source) or
 ``reference_frequency`` (Hz, for every source when ``ref_freq`` is omitted).
 A missing one is an error, whichever way the source was built: the check is in
 ``PointSourceData``, so it also covers files that state a slope and no
-reference frequency.
+reference frequency. A rotation measure on a source whose Q and U are 0 at
+every frequency rotates nothing, so that source needs no reference frequency
+and keeps its rotation measure as stored (a provisional reading of decision
+D09 item 1).
 
 Polarized Sources
 ^^^^^^^^^^^^^^^^^

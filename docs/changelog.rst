@@ -163,21 +163,26 @@ Fixed
   stated reference frequency or a flat spectrum, and random test-source
   declinations keep their resolution at a pole. What changes:
 
-  - ``PointSourceData`` refuses a row with a nonzero spectral index, spectral
-    coefficient or rotation measure and no positive, finite ``ref_freq``, so
-    ``create_from_arrays``, ``create_test_sources`` and the loaders do too. Such
+  - ``PointSourceData`` refuses a row with a nonzero spectral index or spectral
+    coefficient, or a nonzero rotation measure on a row with a nonzero Stokes Q
+    or U (at the reference or in a sampled spectrum), and no positive, finite
+    ``ref_freq``, so ``create_from_arrays``, ``create_test_sources`` and the
+    loaders do too. A rotation measure on a row whose Q and U are 0 at every
+    frequency rotates nothing: that row needs no reference frequency and keeps
+    its rotation measure as stored, as DP3 loads it (a provisional reading of
+    decision D09 item 1, open to the owner). Such
     a source used to be kept with ``ref_freq`` 0 and had no single spectrum: a
     ``test_sources`` entry with ``spectral_index: -2`` had the same flux at 100
     and 200 MHz in point form, and a 200/100 MHz kelvin ratio of 0.0625 in
     HEALPix form (0.25 is a flat source), and with a second sky entry the first
-    observing channel became its reference. A rotation measure without a
-    reference was ignored in a one-entry ``rime`` sky. In 192 generated
+    observing channel became its reference. A rotation measure of a polarized
+    source without a reference was ignored in a one-entry ``rime`` sky. In 192 generated
     pyradiosky loads (``pyradiosky_file`` and ``skyh5_multifile``; 'full',
     'subband', 'spectral_index' and 'flat' files, some rows at 0 Hz; four
     ``reference_frequency_hz`` choices) 95 loaded before, 32 of them with a slope
     and no reference; 63 load now, none of them so. BBS rows with a
-    ``SpectralIndex`` or ``RotationMeasure`` and no reference frequency are
-    refused, which includes every such row of a file without a format line: that
+    ``SpectralIndex``, or a ``RotationMeasure`` with a nonzero Q or U, and no
+    reference frequency are refused, which includes every such row of a file without a format line: that
     layout has no reference frequency. A BBS row with neither an index nor a
     reference frequency loads flat; it was stored with an index of -0.7 that
     nothing applied in a one-entry ``rime`` sky.

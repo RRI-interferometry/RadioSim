@@ -1096,8 +1096,12 @@ A spectrum needs the frequency at which its flux is defined. What changes:
 
 - **`PointSourceData` (and `create_from_arrays`, `create_test_sources` and
   every loader that builds one) refuses a source** with a nonzero spectral
-  index, spectral coefficient or rotation measure and no positive, finite
-  `ref_freq`. It kept such a source and gave it a flat, unrotated spectrum, or
+  index or spectral coefficient, or a nonzero rotation measure and a nonzero
+  Stokes Q or U (at the reference or in a sampled spectrum), and no positive,
+  finite `ref_freq`. A rotation measure on a source whose Q and U are 0 at every
+  frequency rotates nothing; that source needs no reference frequency and keeps
+  its rotation measure as stored (a provisional reading of decision D09 item 1,
+  open to the owner). It kept such a source and gave it a flat, unrotated spectrum, or
   one anchored at the first observing channel: in a sky of several entries, in
   HEALPix form, or under `mmode`. Pass `ref_freq` or `reference_frequency`.
   BBS rows with a `SpectralIndex` and no `ReferenceFrequency` are refused too.
