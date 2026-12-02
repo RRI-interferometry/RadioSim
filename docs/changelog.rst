@@ -1179,12 +1179,17 @@ Fixed
     dropped where the claiming pointing lists nothing within 100 arcsec, and
     of the 325 of those above 3 mJy, 69 have an NVSS or SUMSS source within
     30 arcsec (2.047 Jy at their MALS reading, 0.963 Jy by the survey).
-    Ratios from 3.5 to 10.8 give the same sky (``real``): 61 rows (1.431
-    Jy) come back, all in sky J124448.99-044610.2 claimed, 48 above 3 mJy,
-    34 of them with an NVSS source within 30 arcsec (1.161 Jy, 0.599 Jy by
-    NVSS); 5 is used. 3 also gives back one 11.7 mJy row SUMSS does not
+    Every ratio from 3.5087 up to (not including) 10.7933 gives the same sky
+    (``real``): 61 rows (1.431 Jy) come back, all in sky
+    J124448.99-044610.2 claimed, 48 above 3 mJy, 34 of them with an NVSS
+    source within 30 arcsec (1.161 Jy, 0.599 Jy by NVSS); 5 is used. Both
+    ends are ratios of two pointings' ``sigma20``, and a pointing exactly at
+    the ratio claims. 3 also gives back one 11.7 mJy row SUMSS does not
     list; 2 and 1.5 give back 136 and 337 rows with 0.336 and 1.173 Jy of
-    them fragments; above 10.8 nothing comes back.
+    them fragments. From 10.7933 only the 15 rows (0.489 Jy) of
+    J124604.15-073047.4 come back, and from 11.4141 none (2.5 deg cone
+    about J124448.99-044610.2, CfA, 2026-12-02). Corrected: this entry said
+    "3.5 to 10.8" and "above 10.8 nothing comes back".
   - *Choice of detection.* A detection's flux grows with its distance from
     its own pointing centre. Over groups of one row in each of two pointings
     whose nearer detection is within 45 arcmin of its centre (no S/N cut),

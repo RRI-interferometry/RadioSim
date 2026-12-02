@@ -783,17 +783,21 @@ none       6981.074     0            0            0.073 Jy      325 (69, 2.047 J
 10         6982.505     61, 1.431    0.054 Jy     0.073 Jy      280 (35, 0.886 Jy)
 ========== ============ ============ ============ ============= ====================
 
-Every ratio from 3.5 to 10.8 gives the same sky. Above 10.8
-J124448.99-044610.2 (10.8 and 11.4 times its quieter neighbours
-J125203.09-040638.5 and J124604.15-073047.4) claims again; at 3 one more
-row loads, an 11.7 mJy row of J132846.53-485638.7 that J132132.30-455401.8
-(3.50 times noisier) covers and that SUMSS does not list within 60 arcsec;
-below 3 the fragment measure grows (0.336 Jy at 2, 1.173 Jy at 1.5). The
-61 rows given back at 5 are all in sky J124448.99-044610.2 claimed (46 of
-J125203.09-040638.5, 15 of J124604.15-073047.4); 48 are above 3 mJy and 34
-of those have an NVSS source within 30 arcsec (1.161 Jy at their MALS
-reading, 0.599 Jy by NVSS). ``all`` gives the same plateau (76 rows, 1.507
-Jy given back at 5) and ``real_within_1.1deg`` too (12 rows, 0.028 Jy).
+Every ratio from 3.5087 up to, not including, 10.7933 gives the same sky.
+Both ends are ratios of two pointings' packaged ``sigma20``, and a pointing
+whose ``sigma20`` is exactly the ratio times the row's own claims. From
+10.7933 J124448.99-044610.2 claims the 46 rows of J125203.09-040638.5 again
+(0.941 Jy), and from 11.4141 also the 15 of J124604.15-073047.4 (0.489 Jy;
+measured in a 2.5 deg cone about J124448.99-044610.2, CfA, 2026-12-02).
+Below 3.5087 one more row loads, an 11.7 mJy row of J132846.53-485638.7 that
+J132132.30-455401.8 (3.509 times noisier) covers and that SUMSS does not
+list within 60 arcsec; below 3 the fragment measure grows (0.336 Jy at 2,
+1.173 Jy at 1.5). The 61 rows given back at 5 are all in sky
+J124448.99-044610.2 claimed (46 of J125203.09-040638.5, 15 of
+J124604.15-073047.4); 48 are above 3 mJy and 34 of those have an NVSS
+source within 30 arcsec (1.161 Jy at their MALS reading, 0.599 Jy by NVSS).
+``all`` gives the same plateau (76 rows, 1.507 Jy given back at 5) and
+``real_within_1.1deg`` too (12 rows, 0.028 Jy).
 
 Residual double counting, measured two ways that do not use the rule:
 
