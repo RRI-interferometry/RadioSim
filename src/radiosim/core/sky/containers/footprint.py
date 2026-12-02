@@ -42,7 +42,9 @@ class SourceSubtractionStatus(str, Enum):
 
     ``INCOMPLETE`` means a subtraction above a threshold was run, but at least
     one candidate source is not shown to have been removed. It never satisfies
-    the disjointness check.
+    the disjointness check. ``ABOVE_THRESHOLD`` from automatic detection is not
+    proof that every source above the threshold is gone; see
+    :class:`~radiosim.core.sky.containers.subtraction_report.SourceSubtractionReport`.
     """
 
     NONE = "none"

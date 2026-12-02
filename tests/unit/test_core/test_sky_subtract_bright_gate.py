@@ -557,6 +557,63 @@ def test_width_bound_does_not_judge_a_catalog_source() -> None:
     assert abs(100.0 - entry.removed_jy[0] - _flux_jy(cleaned)) <= 1e-9
 
 
+def _elliptical_gaussian(
+    ra: float, dec: float, fwhm_east_pix: float, fwhm_north_pix: float
+) -> np.ndarray:
+    """Unit-sum Gaussian with separate widths along local east and north."""
+    east = np.array([-np.sin(ra), np.cos(ra), 0.0])
+    north = np.array(
+        [-np.sin(dec) * np.cos(ra), -np.sin(dec) * np.sin(ra), np.cos(dec)]
+    )
+    to_sigma = RESOL / np.sqrt(8.0 * np.log(2.0))
+    x = (east @ PIXEL_VECTORS) / (fwhm_east_pix * to_sigma)
+    y = (north @ PIXEL_VECTORS) / (fwhm_north_pix * to_sigma)
+    centre = np.array([np.cos(dec) * np.cos(ra), np.cos(dec) * np.sin(ra), np.sin(dec)])
+    front = centre @ PIXEL_VECTORS > 0.0
+    shape = np.where(front, np.exp(-0.5 * (x**2 + y**2)), 0.0)
+    return shape / shape.sum()
+
+
+def test_width_bound_reads_the_major_width() -> None:
+    """An elongated source is on the bound along its long axis only."""
+    shape = _elliptical_gaussian(RA[0], DEC[0], 8.0, 2.0)
+    maps = np.full((1, NPIX), BACKGROUND_K) + shape * 100.0 / _jy_per_kelvin(150e6)
+    sky = _sky([], (150e6,)).replace(
+        healpix=HealpixData(maps=maps, nside=NSIDE, frequencies=np.array([150e6]))
+    )
+    cleaned = _subtract(sky)
+    assert _flux_jy(cleaned) >= LIMIT_JY
+    assert [e.reason for e in _report(cleaned).unremoved] == ["width_at_bound"]
+
+
+def test_width_at_bound_takes_precedence_over_blended() -> None:
+    """Two detected candidates share pixels; the one on the bound says so."""
+    ledger = subtraction._SubtractionLedger(1, NSIDE)  # pyright: ignore[reportPrivateUsage]
+    flux = np.zeros((1, NPIX))
+    for center, at_bound in ((0, True), (10, False)):
+        ledger.subtracted.append(
+            subtraction._SubtractedCandidate(  # pyright: ignore[reportPrivateUsage]
+                center=center,
+                channels=(0,),
+                patch=np.arange(center, center + 20),
+                core=np.arange(center, center + 4),
+                subtracted_jy=np.array([100.0]),
+                outside_jy=np.array([2.0 * LIMIT_JY]),
+                catalog_flux_jy=None,
+                width_at_bound=at_bound,
+            )
+        )
+    subtraction._account_for_subtracted(  # pyright: ignore[reportPrivateUsage]
+        ledger, subtracted_flux_jy=flux, final_flux_jy=flux, flux_limit_jy=LIMIT_JY
+    )
+    assert ledger.removed.tolist() == [0]
+    x, y, z = PIXEL_VECTORS[:, [0, 10]]
+    expected = np.column_stack([np.mod(np.arctan2(y, x), 2.0 * np.pi), np.arcsin(z)])
+    got = np.array([(e.lon_rad, e.lat_rad) for e in ledger.unremoved])
+    assert np.allclose(got, expected)
+    assert [e.reason for e in ledger.unremoved] == ["width_at_bound", "blended"]
+
+
 @pytest.mark.parametrize("fwhm_pix", [7.0, 8.0])
 def test_detection_flags_more_removed_than_the_fit_holds(
     fwhm_pix: float, monkeypatch: pytest.MonkeyPatch

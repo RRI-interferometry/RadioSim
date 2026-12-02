@@ -75,9 +75,12 @@ _FIT_SIGMA_MAX_FACTOR: float = 5.0
 
 # A fitted σ within this relative distance of its upper bound is "on the bound":
 # the source may be wider than the fit, so the fit cannot vouch for its flux
-# outside the patch. The least-squares solver stops within about 1e-9 of an
-# active bound; a free fit of a source of FWHM exactly 5 pixels ends about 2e-3
-# below it (NSIDE 32, four positions, both presets).
+# outside the patch. Measured on one circular Gaussian on a 5 K background at six
+# positions: fits of FWHM 5.5 to 12 pixels that ended on the bound sat within
+# 8.5e-10 of it (578 fits, NSIDE 16, 32 and 64, ``precise``); free fits of FWHM
+# exactly 5 pixels ended 7.3e-3 to 9.5e-3 below it at NSIDE 16, 1.9e-3 to 2.5e-3
+# at NSIDE 32 and 4.8e-4 to 6.3e-4 at NSIDE 64 (480 fits, 15 to 3000 Jy, both
+# presets).
 _FIT_WIDTH_AT_BOUND_RTOL: float = 1e-6
 
 # How far past the fitted centre the Gaussian's flux outside the fitting patch
@@ -1480,7 +1483,13 @@ def subtract_bright_sources(
     when their fluxes then do not add up they are listed as ``blended``.  The
     report does not cover sources that were never candidates -- absent from
     the catalogue, or with a peak pixel below ``detection_peak_fraction`` of the
-    threshold.
+    threshold.  In automatic detection ``ABOVE_THRESHOLD`` is not proof that
+    less than ``flux_limit_jy`` is left: the fit's planar baseline absorbs part
+    of a source, which then stays in the map unreported, by a share of the
+    source's flux that grows on coarser maps (up to 52.4 Jy left of a 3000 Jy
+    source at NSIDE 16 in the changelog's sample), and the gate can count a
+    source wider than the fit below the threshold.  Give a ``catalog`` when
+    that matters.
 
     **Cost.** This routine runs one joint multi-frequency
     ``scipy.optimize.least_squares`` call per candidate (geometry shared
