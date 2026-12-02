@@ -49,7 +49,7 @@ BACKGROUND_K = 5.0
 BAND = (100e6, 150e6, 200e6)
 LIMIT_JY = 10.0
 PIXEL_VECTORS = np.array(hp.pix2vec(NSIDE, np.arange(NPIX)))
-# Well-separated pixel centres away from the poles.
+# Well-separated positions away from the poles (plain degree values).
 RA = np.radians([20.0, 80.0, 140.0, 200.0])
 DEC = np.radians([10.0, -20.0, 30.0, -5.0])
 
@@ -507,6 +507,129 @@ def test_flux_outside_the_patch_is_reported_without_a_catalog() -> None:
         assert (left >= limit_jy) is (status is SourceSubtractionStatus.INCOMPLETE)
 
 
+@pytest.mark.parametrize(
+    ("fwhm_pix", "min_left_jy"), [(6.0, 40.0), (7.0, 50.0), (8.0, 59.0)]
+)
+def test_source_wider_than_the_width_bound_is_not_reported_removed(
+    fwhm_pix: float, min_left_jy: float
+) -> None:
+    """Detection: a fit whose width ends on its bound cannot vouch for the flux.
+
+    The fit's width is capped at FWHM 5 pixels. Inpainting lowers the core of a
+    wider source and cancels the fitted Gaussian's flux outside the patch, so the
+    old accounting saw nothing left while 40 to 59 Jy stayed in the map.
+    """
+    sky = _sky([(RA[0], DEC[0], 100.0)], (150e6,), fwhm_pix=fwhm_pix)
+    cleaned = _subtract(sky)
+    left = _flux_jy(cleaned)
+    assert left > min_left_jy
+    assert cleaned.provenance.source_subtraction is SourceSubtractionStatus.INCOMPLETE
+    report = _report(cleaned)
+    assert report.n_removed == (0,)
+    (entry,) = report.unremoved
+    assert entry.reason == "width_at_bound"
+    assert entry.expected_jy is None
+    assert abs(entry.removed_jy[0] - (100.0 - left)) <= 1e-9
+
+
+def test_source_at_the_width_bound_is_refused_beside_its_catalog() -> None:
+    sky = _sky([(RA[0], DEC[0], 100.0)], (150e6,), fwhm_pix=7.0)
+    cleaned = _subtract(sky)
+    catalog = _catalog(RA[:1], DEC[:1], np.array([100.0]))
+    catalog = catalog.replace(
+        provenance=catalog.provenance.replace(flux_completeness_jy=(10.0, 1e6))
+    )
+    with pytest.raises(ValueError, match="source_subtraction=INCOMPLETE"):
+        _ = prepare_sky_model([cleaned, catalog])
+    # Control: let through, the source is counted once and a half.
+    combined = prepare_sky_model(
+        [cleaned, catalog], representation="healpix_map", mixed_model_policy="allow"
+    )
+    assert _flux_jy(combined) > 100.0 + 4.0 * LIMIT_JY
+
+
+def test_width_bound_does_not_judge_a_catalog_source() -> None:
+    """With a catalogue its flux is the reference, so the shortfall is reported."""
+    sky = _sky([(RA[0], DEC[0], 100.0)], (150e6,), fwhm_pix=7.0)
+    cleaned = _subtract(sky, catalog=_catalog(RA[:1], DEC[:1], np.array([100.0])))
+    (entry,) = _report(cleaned).unremoved
+    assert entry.reason == "flux_left"
+    assert abs(100.0 - entry.removed_jy[0] - _flux_jy(cleaned)) <= 1e-9
+
+
+@pytest.mark.parametrize("fwhm_pix", [7.0, 8.0])
+def test_detection_flags_more_removed_than_the_fit_holds(
+    fwhm_pix: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With the width-bound rule off, the negative balance alone is flagged."""
+    monkeypatch.setattr(subtraction, "_FIT_WIDTH_AT_BOUND_RTOL", -1.0)
+    sky = _sky([(RA[0], DEC[0], 100.0)], (150e6,), fwhm_pix=fwhm_pix)
+    cleaned = _subtract(sky)
+    (entry,) = _report(cleaned).unremoved
+    assert entry.reason == "over_subtracted"
+    assert abs(entry.removed_jy[0] - (100.0 - _flux_jy(cleaned))) <= 1e-9
+
+
+@pytest.mark.parametrize(
+    ("put_back_jy", "reason"),
+    [
+        (15.0, "flux_left"),
+        (-15.0, "over_subtracted"),
+        (LIMIT_JY, "flux_left"),
+        (-LIMIT_JY, "over_subtracted"),
+        (9.0, None),
+        (-9.0, None),
+    ],
+)
+def test_detection_balance_counts_what_inpainting_put_back(
+    put_back_jy: float, reason: str | None
+) -> None:
+    """Flux unaccounted for in either direction, from inpainting alone."""
+    ledger = subtraction._SubtractionLedger(1, NSIDE)  # pyright: ignore[reportPrivateUsage]
+    core = np.arange(4)
+    after_subtraction = np.zeros((1, NPIX))
+    after_inpainting = after_subtraction.copy()
+    after_inpainting[0, core] += put_back_jy / core.size
+    ledger.subtracted.append(
+        subtraction._SubtractedCandidate(  # pyright: ignore[reportPrivateUsage]
+            center=0,
+            channels=(0,),
+            patch=np.arange(20),
+            core=core,
+            subtracted_jy=np.array([100.0]),
+            outside_jy=np.array([0.0]),
+            catalog_flux_jy=None,
+            width_at_bound=False,
+        )
+    )
+    subtraction._account_for_subtracted(  # pyright: ignore[reportPrivateUsage]
+        ledger,
+        subtracted_flux_jy=after_subtraction,
+        final_flux_jy=after_inpainting,
+        flux_limit_jy=LIMIT_JY,
+    )
+    if reason is None:
+        assert ledger.removed.tolist() == [1]
+        assert ledger.unremoved == []
+    else:
+        assert ledger.removed.tolist() == [0]
+        (entry,) = ledger.unremoved
+        assert entry.reason == reason
+        assert abs(entry.removed_jy[0] - (100.0 - put_back_jy)) <= 1e-12
+
+
+def test_catalog_source_exactly_at_the_threshold_is_removed() -> None:
+    sky = _sky([(RA[0], DEC[0], LIMIT_JY)], (150e6,))
+    at = _subtract(sky, catalog=_catalog(RA[:1], DEC[:1], np.array([LIMIT_JY])))
+    assert _report(at).n_removed == (1,)
+    assert _flux_jy(at) < 0.01 * LIMIT_JY
+    below = np.nextafter(LIMIT_JY, 0.0)
+    kept = _subtract(sky, catalog=_catalog(RA[:1], DEC[:1], np.array([below])))
+    # Below the threshold in every channel, so not a candidate at all.
+    assert _report(kept).n_candidates == 0
+    assert np.array_equal(_maps(kept), _maps(sky))
+
+
 def test_removing_more_than_the_catalog_flux_is_reported() -> None:
     sky = _sky([(RA[0], DEC[0], 100.0)], (150e6,))
     cleaned = _subtract(sky, catalog=_catalog(RA[:1], DEC[:1], np.array([80.0])))
@@ -798,6 +921,19 @@ def test_cut_is_exact_at_the_threshold_and_idempotent() -> None:
     assert twice.point is not None and once.point.spectrum == twice.point.spectrum
 
 
+def test_incomplete_per_channel_map_still_cuts_the_catalog() -> None:
+    """The map kept what it did not subtract, so the catalogue is cut all the same."""
+    sky, catalog = _population()
+    complete = _subtract(sky, "per_channel", catalog=catalog)
+    capped = _subtract(sky, "per_channel", catalog=catalog, max_sources=1)
+    assert capped.provenance.source_subtraction is SourceSubtractionStatus.INCOMPLETE
+    expected = cut_catalogs_per_channel([complete, catalog])[1]
+    cut = cut_catalogs_per_channel([capped, catalog])[1]
+    assert cut.point is not None and expected.point is not None
+    assert cut.point.spectrum is not None
+    assert cut.point.spectrum == expected.point.spectrum
+
+
 def test_reference_maps_leave_the_catalog_alone() -> None:
     sky, catalog = _population()
     models = [_subtract(sky, "reference", catalog=catalog), catalog]
@@ -842,6 +978,26 @@ def test_per_channel_disjointness_needs_the_catalog_to_reach_the_threshold() -> 
     )
     with pytest.raises(ValueError, match="cannot verify"):
         check_physical_disjointness([cleaned, unknown], "error")
+
+
+def test_per_channel_disjointness_checks_the_highest_scaled_threshold() -> None:
+    """The 10 Jy cut at 200 MHz is 16.2 Jy at the catalogue's 100 MHz (alpha -0.7)."""
+    sky, catalog = _population()
+    cleaned = _subtract(sky, "per_channel", catalog=catalog)
+    highest = LIMIT_JY * (100e6 / 200e6) ** -0.7
+    lowest = LIMIT_JY
+    for maximum in (lowest + 1.0, np.nextafter(highest, 0.0)):
+        short = catalog.replace(
+            provenance=catalog.provenance.replace(flux_completeness_jy=(1.0, maximum))
+        )
+        with pytest.raises(ValueError, match="coverage gap"):
+            check_physical_disjointness([cleaned, short], "error", alpha=-0.7)
+    enough = catalog.replace(
+        provenance=catalog.provenance.replace(
+            flux_completeness_jy=(1.0, highest * (1.0 + 1e-12))
+        )
+    )
+    check_physical_disjointness([cleaned, enough], "error", alpha=-0.7)
 
 
 @pytest.mark.parametrize("field", ["threshold", "gate"])

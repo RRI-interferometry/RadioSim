@@ -69,6 +69,17 @@ _DEFAULT_INPAINT_RTOL: float = 1e-3
 # width bounds.
 _GAUSSIAN_FWHM_TO_SIGMA: float = 2.0 * math.sqrt(2.0 * math.log(2.0))
 
+# Upper bound on the fitted σ, in units of the starting σ (one pixel FWHM), so
+# FWHM 5 pixels.
+_FIT_SIGMA_MAX_FACTOR: float = 5.0
+
+# A fitted σ within this relative distance of its upper bound is "on the bound":
+# the source may be wider than the fit, so the fit cannot vouch for its flux
+# outside the patch. The least-squares solver stops within about 1e-9 of an
+# active bound; a free fit of a source of FWHM exactly 5 pixels ends about 2e-3
+# below it (NSIDE 32, four positions, both presets).
+_FIT_WIDTH_AT_BOUND_RTOL: float = 1e-6
+
 # How far past the fitted centre the Gaussian's flux outside the fitting patch
 # is summed, in units of its major-axis σ (a 2-D Gaussian holds 1.5e-8 of its
 # flux beyond 6σ), and the cap on that radius (tangent-plane coordinates need
@@ -228,8 +239,8 @@ def _fit_elliptical_gaussian(
         np.inf,
         float(x.max()),
         float(y.max()),
-        sigma_init_rad * 5.0,
-        sigma_init_rad * 5.0,
+        sigma_init_rad * _FIT_SIGMA_MAX_FACTOR,
+        sigma_init_rad * _FIT_SIGMA_MAX_FACTOR,
         np.pi / 2.0,
         np.inf,
         np.inf,
@@ -419,9 +430,9 @@ def _fit_multifreq_gaussian(
     lower[1] = float(y.min())
     upper[1] = float(y.max())
     lower[2] = sigma_init_rad * 0.2
-    upper[2] = sigma_init_rad * 5.0
+    upper[2] = sigma_init_rad * _FIT_SIGMA_MAX_FACTOR
     lower[3] = sigma_init_rad * 0.2
-    upper[3] = sigma_init_rad * 5.0
+    upper[3] = sigma_init_rad * _FIT_SIGMA_MAX_FACTOR
     lower[4] = -np.pi / 2.0
     upper[4] = np.pi / 2.0
     lower[layout.amp] = 0.0  # amplitudes non-negative
@@ -876,7 +887,8 @@ class _SubtractedCandidate:
     ``subtracted_jy`` and ``outside_jy`` hold one entry per map channel: the sum
     of the subtracted Gaussian over the patch, and the fitted Gaussian's flux
     outside it. ``patch`` is the pixels it was subtracted from and ``core`` the
-    part of them handed to inpainting, in ``channels``.
+    part of them handed to inpainting, in ``channels``. ``width_at_bound`` is
+    true when the fitted width ended on its upper bound.
     """
 
     center: int
@@ -886,6 +898,7 @@ class _SubtractedCandidate:
     subtracted_jy: np.ndarray
     outside_jy: np.ndarray
     catalog_flux_jy: np.ndarray | None
+    width_at_bound: bool
 
 
 class _SubtractionLedger:
@@ -944,6 +957,7 @@ def _apply_multifreq_fit_to_buffers(
     *,
     flux_per_channel_jy: np.ndarray,
     nside: int,
+    sigma_init: float,
     inpaint_mask_sigma: float,
     flux_limit_jy: float,
     gate_mode: SubtractionGateMode,
@@ -1036,6 +1050,8 @@ def _apply_multifreq_fit_to_buffers(
             subtracted_jy=subtracted_jy,
             outside_jy=outside_jy,
             catalog_flux_jy=catalog_flux_jy,
+            width_at_bound=sigma_M_fit
+            >= sigma_init * _FIT_SIGMA_MAX_FACTOR * (1.0 - _FIT_WIDTH_AT_BOUND_RTOL),
         )
     )
 
@@ -1052,11 +1068,20 @@ def _account_for_subtracted(
     ``subtracted_flux_jy`` is the Jy/pixel cube after subtraction and
     ``final_flux_jy`` the one after inpainting. The net flux removed is the
     subtracted Gaussian minus whatever the inpainting put back in the source's
-    core. ``flux_limit_jy`` or more unaccounted for means not removed: the fitted
-    Gaussian's flux outside the patch plus what was put back, or the shortfall
-    from the catalogue's flux (``flux_left``), or the excess over it
-    (``over_subtracted``). When another candidate was subtracted from some of
-    the same pixels, the two cannot be told apart and the reason is ``blended``.
+    core. ``flux_limit_jy`` or more unaccounted for, in either direction, means
+    not removed.
+
+    With a catalogue, the reference is the catalogue's flux: a shortfall from it,
+    or the fitted Gaussian's flux outside the patch plus what was put back, is
+    ``flux_left``; an excess over it is ``over_subtracted``. In automatic
+    detection the only reference is the fitted Gaussian: its flux outside the
+    patch plus what was put back is the flux unaccounted for, ``flux_left`` when
+    positive and ``over_subtracted`` when negative (more removed than the
+    Gaussian holds). A detected candidate whose fitted width ended on its upper
+    bound may be wider than the fit, so the fit cannot vouch for its flux outside
+    the patch; it is never counted removed (``width_at_bound``). When another
+    candidate was subtracted from some of the same pixels, the two cannot be
+    told apart and the reason is ``blended``.
     """
     times_subtracted = np.zeros(final_flux_jy.shape, dtype=np.int32)
     for item in ledger.subtracted:
@@ -1064,9 +1089,11 @@ def _account_for_subtracted(
             times_subtracted[ch, item.patch] += 1
     for item in ledger.subtracted:
         net_removed_jy = item.subtracted_jy.copy()
+        width_at_bound = item.catalog_flux_jy is None and item.width_at_bound
         flux_left: list[int] = []
         over_subtracted: list[int] = []
         blended: list[int] = []
+        at_bound: list[int] = []
         for ch in item.channels:
             put_back = float(
                 np.sum(final_flux_jy[ch, item.core])
@@ -1074,12 +1101,15 @@ def _account_for_subtracted(
             )
             net_removed_jy[ch] -= put_back
             left = float(item.outside_jy[ch]) + put_back
-            excess = 0.0
             if item.catalog_flux_jy is not None:
                 excess = float(net_removed_jy[ch] - item.catalog_flux_jy[ch])
                 left = max(left, -excess)
-            if max(left, excess) < flux_limit_jy:
+            else:
+                excess = -left
+            if not width_at_bound and max(left, excess) < flux_limit_jy:
                 ledger.record_removed(ch)
+            elif width_at_bound:
+                at_bound.append(ch)
             elif np.any(times_subtracted[ch, item.patch] > 1):
                 blended.append(ch)
             elif left >= flux_limit_jy:
@@ -1090,6 +1120,7 @@ def _account_for_subtracted(
             ("flux_left", flux_left),
             ("over_subtracted", over_subtracted),
             ("blended", blended),
+            ("width_at_bound", at_bound),
         ):
             ledger.record_unremoved(
                 item.center,
@@ -1182,6 +1213,7 @@ def _fit_and_subtract_per_channel(
             fit,
             flux_per_channel_jy=flux_per_channel_jy,
             nside=nside,
+            sigma_init=sigma_init,
             inpaint_mask_sigma=inpaint_mask_sigma,
             flux_limit_jy=flux_limit_jy,
             gate_mode=gate_mode,

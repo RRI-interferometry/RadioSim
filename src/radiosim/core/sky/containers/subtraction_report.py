@@ -22,11 +22,17 @@ UNREMOVED_REASONS: dict[str, str] = {
     "fit_failed": "the Gaussian fit failed",
     "flux_left": "at least flux_limit_jy of the source is still in the map",
     "over_subtracted": (
-        "at least flux_limit_jy more than the catalogue flux was removed"
+        "at least flux_limit_jy more than the catalogue flux, or in automatic "
+        "detection than the fitted Gaussian holds, was removed"
     ),
     "blended": (
         "its fitting patch overlaps another candidate's, and at least flux_limit_jy "
         "is unaccounted for"
+    ),
+    "width_at_bound": (
+        "automatic detection only: the fitted width ended on its upper bound (FWHM "
+        "5 pixels), so the source may be wider and its flux outside the fitting "
+        "patch is unknown"
     ),
 }
 
