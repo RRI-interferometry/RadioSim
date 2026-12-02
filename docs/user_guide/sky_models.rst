@@ -1071,14 +1071,36 @@ The VizieR loaders refuse a load with no ``region``, no ``max_rows`` and no
 ``allow_full_catalog: true``, so that a whole catalogue is never downloaded by
 accident. Without a ``region`` the recipe passes ``allow_full_catalog=True``
 itself, because its flux floor bounds the download (1,745 GLEAM EGC rows at
-3.3 Jy; a lower ``bright_catalog_flux_min_jy`` fetches more) and logs it at
-``INFO``. An ``allow_full_catalog``, ``max_rows`` or ``region`` in
+3.3 Jy) and logs it at ``INFO``. An ``allow_full_catalog``, ``max_rows`` or ``region`` in
 ``bright_catalog_kwargs`` replaces that choice:
 ``bright_catalog_kwargs: {allow_full_catalog: false}`` restores the refusal,
 and ``{max_rows: N}`` loads the first ``N`` rows VizieR serves (table order,
 not the brightest). A ``region`` restricts the diffuse and catalogue layers
-alike. RACS, which is fetched through CASDA TAP with its own ``max_rows``
+alike, and is then the combined sky's coverage. A ``region`` given only in
+``bright_catalog_kwargs`` restricts the catalogue alone: the diffuse layer still
+covers the whole sky, without bright sources outside the region, and the result
+says ``FULL_SKY``. RACS, which is fetched through CASDA TAP with its own ``max_rows``
 default, has no such guard and is called as before.
+
+``bright_catalog_flux_min_jy`` cannot be lowered freely. It must be at least the
+diffuse template's subtraction threshold scaled (alpha = -0.7) to the
+catalogue's frequency, or the sources between the two would be counted twice:
+for ``haslam`` (2 Jy at 408 MHz) that is 3.294 Jy for ``gleam`` at 200 MHz and
+4.029 Jy at 150 MHz (``tgss``). A lower floor raises ``ValueError``, and with a
+VizieR or RACS catalogue and a pygdsm template it does so before anything is
+downloaded; so do a confusion band that does not end at the floor and a dN/dS
+preset of another frequency. A lower floor fetches more rows only with a
+template subtracted deeper, declared through
+``diffuse_kwargs={"provenance": ...}``. A ``flux_limit`` in
+``bright_catalog_kwargs`` overrides the floor sent to the catalogue but not the
+one checked here; a value below the scaled threshold fails after the download,
+when the layers are combined (under the default ``mixed_model_policy``).
+
+``nvss``, ``sumss``, ``tgss`` and ``vlass`` list Gaussian shapes, which the
+recipe's HEALPix output cannot hold. A whole-sky load with a floor below the
+table's brightest row of nonzero width is refused before the download, and any
+other load of them is refused after it if it holds such a row.
+``test_sources`` applies the recipe's floor only when ``flux_max`` is given too.
 
 Test Sources
 ^^^^^^^^^^^^
@@ -1323,12 +1345,20 @@ sources:
 
   - frames whose path to ICRS is a chain of rotation matrices: FK5 at any
     equinox, FK4NoETerms, Galactic, Supergalactic, and the barycentric
-    ecliptic frames;
+    ecliptic frames (BarycentricMeanEcliptic, BarycentricTrueEcliptic and
+    CustomBarycentricEcliptic);
   - FK4, whose E-terms of aberration make the map slightly non-rigid: they
     are differentiated analytically.
 
   At a pole of the file frame, North is the limit along the stored longitude.
 - **Stokes I and V** are unchanged; they do not depend on the basis.
+
+pyuvsim does not rotate: it transforms the positions of such a file to ICRS and
+keeps Q and U as the file stores them, in the file frame's basis (checked with
+pyuvsim 1.4.2 on FK5, FK5-B1950, FK4 and Galactic files). A polarized
+point file in a frame other than ICRS therefore gives different linear
+polarization in RadioSim and in pyuvsim. Convert the file to ICRS, Q and U
+included, to compare the two.
 
 Any other frame (CIRS, GCRS, the geocentric ecliptic frames, ...) has
 aberration and other direction-dependent terms and no exact rotation here: a
@@ -1339,6 +1369,80 @@ zero, and a linearly polarized one raises
 a time-dependent frame stored without an ``obstime``, and for a frame
 astropy cannot transform to ICRS (for example ``altaz`` without a
 location). Every file of a ``skyh5_multifile`` set must use the same frame.
+
+.. _skyh5-file-rules:
+
+What the skyh5 loaders accept
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+``pyradiosky_file`` and ``skyh5_multifile`` apply the same rules to the contents
+of a skyh5 file, and an error about a file names it:
+
+- **Entries.** A missing entry, or one of the wrong kind, is an error.
+  ``Header/history`` may be absent, and so may ``Header/hpx_order``, which is then
+  RING. Text may be stored as fixed- or variable-length strings.
+- **HEALPix frames.** ICRS and Galactic. Older layouts that state the frame in a
+  text ``Header/hpx_frame`` or ``Header/frame`` are read as pyradiosky reads them;
+  a file that states none is ICRS, with a warning.
+- **Channels** at most 1 Hz apart are the same channel, and a file or set that
+  holds two such channels is rejected.
+- **Reference frequency.** A point file without ``reference_frequency_hz`` is
+  referenced to its lowest channel, whatever the order the channels are stored in.
+- **Units.** Point files hold flux densities (``Jy`` with any prefix); ``K sr`` is
+  rejected. HEALPix files hold temperatures or surface brightnesses in any unit
+  astropy spells, ``MK`` being megakelvin, and also in the spellings ``JY/SR``,
+  ``JY/STERADIAN``, ``KELVIN`` (in any case) and ``K_RJ`` / ``K (RJ)`` with any
+  prefix other than one that makes the whole unit upper case.
+
+.. _bbs-files:
+
+BBS / DP3 / WSClean sky model files
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The ``bbs`` loader reads text sky models with a format line,
+``# (Name, Type, Ra, Dec, I, ...) = format`` or ``Format = Name, Type, ...``.
+``Column='value'`` gives the value of an empty field, and the column still has
+a field in every row; ``Column=fixed'value'`` gives the value of every row, and
+the column has no field in the rows. Single and double quotes are equivalent.
+``LogarithmicSI`` is ``true``, ``t``, ``yes``, ``y`` or ``1``, or ``false``,
+``f``, ``no``, ``n`` or ``0``, in any letter case.
+
+A file without a format line is read in one of two layouts, chosen by its first
+row: a right ascension in the first column is OSKAR's 12-column numeric layout
+(angles in degrees), and a source type in the second column is DP3's default
+layout, ``Name, Type, Ra, Dec, I, Q, U, V, MajorAxis, MinorAxis, Orientation``,
+comma-separated. In DP3's default layout a position must carry its unit (a
+sexagesimal value, or a ``deg`` or ``rad`` suffix).
+
+DP3, OSKAR and WSClean do not agree on every empty field. A source row with an
+empty or missing Stokes I, and a ``GAUSSIAN`` row with an empty or missing axis
+(or orientation, with unequal axes), raise ``ValueError``: an empty Stokes I is
+1 Jy in DP3 and 0 Jy in OSKAR and WSClean, and a format without a Stokes I
+column is 1 Jy in DP3, 0 Jy in WSClean and refused by OSKAR. Two rows refused
+only after every row is read are checked per row: an
+ordinary-polynomial row with Stokes I = 0 (in the model's flux precision) that
+carries Q, U or V, and, with a ``region``, a position the region filter
+refuses. Arithmetic beyond the floating-point range while a polarized row is
+evaluated is reported with the fields involved. In 120,000 generated files
+with extreme, non-finite and malformed values (see the changelog), every
+exception was a ``ValueError`` naming the file and the line. A file that is not
+UTF-8 text raises Python's ``UnicodeDecodeError``, which names neither.
+
+:func:`~radiosim.core.sky.write_bbs` writes a point-source model so that the
+loader reads it back to the same sources, and raises ``ValueError`` for a model
+the format cannot hold. Numbers carry every digit of their float64 value.
+Positions are written in degrees; a position whose radians no degree value
+reproduces comes back one unit in the last place away (at most 8.9e-16 rad). It
+always writes ``OrientationIsAbsolute='true'`` with Gaussian sources, because
+RadioSim's position angle is measured from the north at the source. Five things
+are not kept: load-time settings (precision, brightness conversion, provenance,
+model name); an all-zero rotation-measure or morphology block or a one-column
+``spectral_coeffs`` (read back as ``None``); the absence of a name (an unnamed
+source gets ``<model name>_<index>``); a source ``ref_freq`` of 0 in a model
+with a reference frequency (read back as that frequency); and the
+``spectral_index`` of an ordinary-polynomial source, which the file has no
+place for (read back as ``c_0 / I``). The last four do not change an
+evaluated spectrum.
 
 .. _bbs-polarization:
 
@@ -1375,10 +1479,16 @@ reference frequency, and ``PolarizedFraction``, ``PolarizationAngle`` and
 ``ReferenceWavelength`` are not allowed. A format-line default counts as a
 value on every row. The loader stores each row as Q and U at its
 ``ReferenceFrequency`` with its rotation measure, so the solvers evaluate it
-exactly as DP3 does. Combinations DP3 rejects raise ``ValueError`` naming the
+exactly as DP3 does. Polarization combinations DP3 rejects raise ``ValueError`` naming the
 source and the fields; so do two that RadioSim cannot store (a nonzero
 ``RotationMeasure`` without a ``ReferenceFrequency``, and a polarized row with
-Stokes I = 0 at the reference frequency). A file without a format line (legacy
+Stokes I = 0 at the reference frequency). The check is made on source rows;
+patch rows are skipped first. A row with zero polarization has nothing to
+rotate: it needs no ``ReferenceFrequency`` when it has no spectral terms and,
+if it gives Q = U = 0 rather than a zero ``PolarizedFraction``, a
+``ReferenceWavelength``. A zero-polarization row with a ``SpectralIndex`` and no
+``ReferenceFrequency``, or with Q = U = 0 and neither reference, still raises
+``ValueError``. A file without a format line (legacy
 fixed columns) is read with ``Q`` and ``U`` at the reference frequency
 rotated by its ``RotationMeasure``.
 

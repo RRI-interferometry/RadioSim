@@ -910,7 +910,9 @@ hydrostatic coefficient :math:`\xi \in \{a, b, c\}` is
 
 linear in :math:`|\phi|` between the tabular latitudes 15°–75° and constant
 outside them, with :math:`t` the day of year (1.0 at 1 January 00:00 UTC) and
-half a year added to the phase south of the equator. The amplitudes are
+half a year (182.625 days, half the sinusoid's period, so that the hemispheres
+are antisymmetric in time; some implementations round it to 183) added to the
+phase south of the equator. The amplitudes are
 positive and a larger coefficient means a smaller mapping function, so the
 hydrostatic function peaks in the local winter, when the atmosphere is coldest
 and shallowest. Niell's eq. (5) as printed in JGR adds the amplitude instead;
@@ -920,8 +922,13 @@ the minus sign, and Niell's own Fig. 2 shows the hydrostatic function largest
 in winter). The continued fraction above is likewise the corrected form of his
 eq. (4). The height correction adds
 :math:`\bigl(1/\sin \mathrm{el} - m(\mathrm{el}; a_\mathrm{ht}, b_\mathrm{ht},
-c_\mathrm{ht})\bigr)\, h_\mathrm{km}`. Both functions are exactly ``1`` at
-zenith, which is what makes a *zenith* delay meaningful. At 5° elevation and
+c_\mathrm{ht})\bigr)\, h_\mathrm{km}`, linear in the height and applied to a site
+below sea level as well. Niell gives his functions for elevations down to 3°.
+At or below the horizon there is no slant path, and both ``niell`` and
+``simple`` raise a ``ValueError`` naming the elevation, as does the opacity
+factor ``exp(-tau_0 / (2 sin el))``, which below the horizon would be a gain; the
+solvers' strict horizon mask never passes them such a direction. Both functions are exactly
+``1`` at zenith, which is what makes a *zenith* delay meaningful. At 5° elevation and
 45° N at sea level the hydrostatic function runs from 10.152 on day 28 to 10.106
 half a year later, against the flat-atmosphere 11.47.
 

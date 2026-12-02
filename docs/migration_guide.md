@@ -1730,10 +1730,10 @@ sample. Flipping the time convention conjugates every field phasor, so the
 correlation labels are not swapped and the physical sign of Stokes V is
 preserved: the conjugate of RadioSim's coherency is pyradiosky's
 `(1/2)[[I+Q, U-iV], [U+iV, I-Q]]`. Autocorrelations have `b_up = 0`, so they
-are only conjugated. The conversion is evaluated in `complex128`. For MS the
-conversion and pyuvdata's phasing both run in `complex128` and the phased cube
-is rounded once to the stored `complex64`; UVFITS casts the conversion to the
-result dtype, which it stores, before pyuvdata phases it.
+are only conjugated. The conversion and pyuvdata's phasing both run in
+`complex128` for MS and UVFITS alike, and a cube the file stores as `complex64`
+(every MS, and the UVFITS file of a `complex64` result) is rounded once, after
+phasing.
 
 Earlier exports stored the internal cube unconverted. Those files were
 phase-conjugated: a source at the declared phase centre showed twice its
@@ -2353,3 +2353,43 @@ What changes:
   elevation. Re-run such simulations if that matters to you. With an
   `explicit` zenith delay, or on a flat array, results are unchanged up to
   rounding.
+
+## BBS files: rejected rows, and what `write_bbs` writes
+
+`load_bbs` (YAML `kind: bbs`) rejects rows that DP3, OSKAR and WSClean read
+differently, with the file and line in the message:
+
+| Row | Before | Now |
+| --- | --- | --- |
+| Empty Stokes I field | dropped; kept at 0 Jy with `LogarithmicSI=false` | `ValueError`; write the flux (DP3 reads 1 Jy, OSKAR and WSClean 0 Jy) |
+| No Stokes I column, or a row that ends before it | dropped; kept at 0 Jy with `LogarithmicSI=false` | `ValueError`; add the column or the field (without the column DP3 reads 1 Jy, WSClean 0 Jy, and OSKAR refuses the file) |
+| `GAUSSIAN` with an empty or missing `MajorAxis` or `MinorAxis` | axis 0 | `ValueError`; write the axes (an empty axis is 1 arcsec in DP3, 0 in OSKAR and WSClean) |
+| `GAUSSIAN` with unequal axes and an empty or missing `Orientation` | 0 deg | `ValueError`; write the angle (an empty one is 1 deg in DP3, 0 in OSKAR and WSClean) |
+| No format line, first row neither numeric nor DP3's default layout | raw `ValueError`, or dropped where Stokes I was missing | `ValueError` naming both layouts |
+
+A format line with a fixed value, `Type=fixed'POINT'`, now takes no field of the
+rows (DP3's rule). A file that carries a field for such a column anyway, because
+the old reader needed one, must drop that field. `# (...)=format` without a
+space is a format line; it used to be a comment, and a numeric file that has one
+is now read in the columns it names.
+
+`write_bbs` writes different files:
+
+- Positions are in degrees (`123.4deg`), not sexagesimal. DP3 and OSKAR read
+  both; WSClean reads sexagesimal positions only, so a file for WSClean needs
+  them converted.
+- `Q`, `U`, `V` appear when any of them is present or any source has a rotation
+  measure; `OrientationIsAbsolute='true'` appears before `Orientation` with
+  Gaussian sources (WSClean does not know that column); every spectral term is
+  written.
+- `ReferenceFrequency` has a format-line value only when the model has a
+  reference frequency or `reference_frequency_hz` is given. There is no 100 MHz
+  fallback: a source without a reference frequency is refused unless
+  `reference_frequency_hz` is given.
+- A model the format cannot hold is refused before the file is opened. To write
+  one whose metadata is the problem, remove it:
+  `sky.replace(point=dataclasses.replace(sky.point, metadata=None))`.
+
+A file that the old `write_bbs` wrote from a model with a rotation measure and
+Q = U = 0 everywhere has no `Q` and `U` columns and cannot be loaded; add them
+with zeros, or write the model again.

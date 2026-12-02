@@ -29,8 +29,9 @@ Jy::
     S(nu) = I + sum_k c_k (nu / nu0 - 1) ** (k + 1)
 
 (WSClean ``doc/source/component_list.rst``; DP3 ``base/PointSource.cc``).
-The value is case-insensitive ``true`` or ``false``; anything else is
-rejected. Ordinary-polynomial rows are stored exactly, marked by
+The value is case-insensitive ``true``, ``t``, ``yes``, ``y`` or ``1``, or
+``false``, ``f``, ``no``, ``n`` or ``0``; anything else is rejected.
+Ordinary-polynomial rows are stored exactly, marked by
 ``PointSourceData.ordinary_polynomial_mask``, and evaluated exactly by the
 ``rime`` solver. Their reference Stokes I may be negative (WSClean CLEAN
 components are) and is kept; only a non-finite I is dropped. A logarithmic row
@@ -64,6 +65,30 @@ lambda0**2)``. Without a ``RotationMeasure``, ``Q`` and ``U`` are taken as
 given at ``nu0``. Combinations DP3 rejects raise :class:`ValueError` naming
 the source and the fields. Files without a format line (legacy fixed
 columns) keep reading ``Q``/``U`` at ``nu0`` with ``RotationMeasure``.
+
+Format line and rejected rows
+-----------------------------
+``Name='value'`` in the format line is a default: the column still takes a
+field of every row, and the default fills an empty one. ``Name=fixed'value'``
+is a fixed value: the column takes no field, and the value applies to every row
+(DP3 ``SkymodelToSourceDB.cc`` ``getFormat`` and ``process``). Single and
+double quotes are equivalent.
+
+A file without a format line is OSKAR's 12-column numeric layout, or DP3's
+default layout ``Name, Type, Ra, Dec, I, Q, U, V, MajorAxis, MinorAxis,
+Orientation`` (``ReadFormat``). The first data row decides: a position in its
+first column is OSKAR's layout, a source type in its second column is DP3's.
+
+Where DP3, OSKAR and WSClean read the same row differently, the row is
+rejected: an empty Stokes I (1 Jy in DP3, 0 Jy in OSKAR and WSClean), a missing
+Stokes I column (1 Jy in DP3, 0 Jy in WSClean, a refused file in OSKAR) and an
+empty or missing Gaussian axis (an empty one is 1 arcsec in DP3, 0 in the
+others). An ordinary-polynomial row with Stokes I = 0 in the flux precision
+that carries Q, U or V, and a position the ``region`` filter refuses, both
+refused only after every row is read, are checked per row. In 120,000
+generated files with extreme, non-finite and malformed values, every exception
+was a :class:`ValueError` naming the file and the line. A file that is not
+UTF-8 text raises :class:`UnicodeDecodeError`, which names neither.
 """
 
 from __future__ import annotations
@@ -71,19 +96,22 @@ from __future__ import annotations
 import logging
 import math
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
 
 from ..containers.constants import C_LIGHT
+from ..containers.spectral import per_source_reference_frequencies
 from ..registry import loader_registry
 
 if TYPE_CHECKING:
+    from numpy.typing import DTypeLike
+
     from radiosim.core.precision import PrecisionConfig
 
-    from ..containers import SkyProvenance
+    from ..containers import PointSourceData, SkyProvenance
     from ..containers.model import SkyModel
     from ..operations.region import SkyRegion
 
@@ -111,15 +139,19 @@ def _parse_bbs_ra(ra_str: str) -> float:
         h = float(parts[0])
         m = float(parts[1]) if len(parts) > 1 else 0.0
         s = float(parts[2]) if len(parts) > 2 else 0.0
-        sign = -1 if h < 0 else 1
+        # From the text: float("-00") is -0.0, which is not below zero.
+        sign = -1 if ra_str.startswith("-") else 1
         return sign * (abs(h) + m / 60.0 + s / 3600.0) * 15.0
     if "h" in ra_str.lower():
         parts = re.split(r"[hHmMsS]", ra_str)
         parts = [p for p in parts if p.strip()]
+        if not parts:
+            raise ValueError(f"Ra {ra_str!r} has no number.")
         h = float(parts[0])
         m = float(parts[1]) if len(parts) > 1 else 0.0
         s = float(parts[2]) if len(parts) > 2 else 0.0
-        return (h + m / 60.0 + s / 3600.0) * 15.0
+        sign = -1 if ra_str.startswith("-") else 1
+        return sign * (abs(h) + m / 60.0 + s / 3600.0) * 15.0
     return float(ra_str)
 
 
@@ -174,6 +206,8 @@ def _parse_bbs_dec(dec_str: str) -> float:
     if fmt == "dms":
         parts = re.split(r"[dDmMsS]", dec_str)
         parts = [p for p in parts if p.strip()]
+        if not parts:
+            raise ValueError(f"Dec {dec_str!r} has no number.")
         d = float(parts[0])
         m = float(parts[1]) if len(parts) > 1 else 0.0
         s = float(parts[2]) if len(parts) > 2 else 0.0
@@ -195,56 +229,44 @@ def _parse_bbs_dec(dec_str: str) -> float:
     return float(dec_str)
 
 
-def _format_ra_bbs(ra_deg: float) -> str:
-    """Format RA degrees to BBS sexagesimal ``hh:mm:ss.ssssss``."""
-    ra_h = ra_deg / 15.0
-    sign = -1 if ra_h < 0 else 1
-    total_s = abs(ra_h) * 3600.0
-    h = int(total_s // 3600)
-    total_s -= h * 3600
-    m = int(total_s // 60)
-    s = total_s - m * 60
-    if s >= 59.9999995:
-        s = 0.0
-        m += 1
-    if m >= 60:
-        m = 0
-        h += 1
-    prefix = "-" if sign < 0 else ""
-    return f"{prefix}{h:02d}:{m:02d}:{s:09.6f}"
-
-
-def _format_dec_bbs(dec_deg: float) -> str:
-    """Format Dec degrees to BBS sexagesimal ``+dd.mm.ss.sssss``."""
-    sign = -1 if dec_deg < 0 else 1
-    total_s = abs(dec_deg) * 3600.0
-    d = int(total_s // 3600)
-    total_s -= d * 3600
-    m = int(total_s // 60)
-    s = total_s - m * 60
-    if s >= 59.999995:
-        s = 0.0
-        m += 1
-    if m >= 60:
-        m = 0
-        d += 1
-    prefix = "-" if sign < 0 else "+"
-    return f"{prefix}{d:02d}.{m:02d}.{s:08.5f}"
-
-
 # ============================================================================
 # Format header parsing
 # ============================================================================
 
-_DEFAULT_RE = re.compile(r"(\w+)\s*=\s*'([^']*)'")
-_DEFAULT_FIXED_RE = re.compile(r"(\w+)\s*=\s*fixed'([^']*)'")
+# One ``Name='value'`` (default) or ``Name=fixed'value'`` item of a format line.
+_FORMAT_VALUE_RE = re.compile(
+    r"""(\w+)\s*=\s*(fixed)?(?:'([^']*)'|"([^"]*)")""", re.IGNORECASE
+)
 
 
-def _parse_format_header(line: str) -> tuple[list[str], dict[str, str]]:
-    """Parse BBS or WSClean format header.
+@dataclass(frozen=True)
+class _BbsFormat:
+    """A parsed format line.
 
-    Returns (column_names, defaults_dict).
+    ``defaults`` and ``fixed`` are keyed by lower-case column name. A default
+    fills an empty field; a fixed value replaces the field, which is then not
+    present in the rows (DP3 ``SkymodelToSourceDB.cc:760-769``).
     """
+
+    columns: list[str]
+    defaults: dict[str, str]
+    fixed: dict[str, str]
+
+    def place_fields(self, fields: list[str]) -> list[str]:
+        """Return a row's fields with the fixed values put in their columns."""
+        if not self.fixed:
+            return fields
+        remaining = iter(fields)
+        return [
+            self.fixed[column.lower()]
+            if column.lower() in self.fixed
+            else next(remaining, "")
+            for column in self.columns
+        ]
+
+
+def _parse_format_header(line: str) -> _BbsFormat:
+    """Parse a BBS or WSClean format line."""
     line = line.strip()
 
     # BBS style: # (col1, col2, ...) = format
@@ -257,20 +279,20 @@ def _parse_format_header(line: str) -> tuple[list[str], dict[str, str]]:
 
     body = m.group(1).strip()
 
-    # Extract defaults like ReferenceFrequency='150e6'
+    # Extract values like ReferenceFrequency='150e6' or Type=fixed'POINT'
     defaults: dict[str, str] = {}
-    for dm in _DEFAULT_RE.finditer(body):
-        defaults[dm.group(1).lower()] = dm.group(2)
-    for dm in _DEFAULT_FIXED_RE.finditer(body):
-        defaults[dm.group(1).lower()] = dm.group(2)
+    fixed: dict[str, str] = {}
+    for item in _FORMAT_VALUE_RE.finditer(body):
+        name, is_fixed, single_quoted, double_quoted = item.groups()
+        value = single_quoted if single_quoted is not None else double_quoted
+        (fixed if is_fixed else defaults)[name.lower()] = value
 
-    # Strip default values from column names
-    clean = _DEFAULT_RE.sub(lambda x: x.group(1), body)
-    clean = _DEFAULT_FIXED_RE.sub(lambda x: x.group(1), clean)
+    # Strip the values from the column names
+    clean = _FORMAT_VALUE_RE.sub(lambda x: x.group(1), body)
 
     # Split by comma, strip whitespace
     cols = [c.strip() for c in clean.split(",") if c.strip()]
-    return cols, defaults
+    return _BbsFormat(columns=cols, defaults=defaults, fixed=fixed)
 
 
 _FIXED_FORMAT_COLUMNS = [
@@ -287,6 +309,105 @@ _FIXED_FORMAT_COLUMNS = [
     "MinorAxis",
     "Orientation",
 ]
+
+# The format DP3 assumes for a file without one (SkymodelToSourceDB.cc:1097).
+_DP3_DEFAULT_COLUMNS = [
+    "Name",
+    "Type",
+    "Ra",
+    "Dec",
+    "I",
+    "Q",
+    "U",
+    "V",
+    "MajorAxis",
+    "MinorAxis",
+    "Orientation",
+]
+# The two layouts of a file without a format line, recognised by identity: a
+# format line may list the same columns.
+_OSKAR_FIXED_LAYOUT = _BbsFormat(columns=_FIXED_FORMAT_COLUMNS, defaults={}, fixed={})
+_DP3_DEFAULT_LAYOUT = _BbsFormat(columns=_DP3_DEFAULT_COLUMNS, defaults={}, fixed={})
+
+# DP3's source types; an empty one is POINT (SkymodelToSourceDB.cc:360-372).
+_DP3_SOURCE_TYPES = ("", "point", "gaussian", "disk", "shapelet")
+
+# ``# (...)=format`` without a space is a format line to DP3 and OSKAR
+# (SkymodelToSourceDB.cc:1066-1068); OSKAR also takes ``# Format = ...``.
+_DP3_FORMAT_LINE_RE = re.compile(r"#\s*\(.+\)\s*=\s*format\s*$", re.IGNORECASE)
+_FORMAT_COMMENT_RE = re.compile(r"#\s*(?:format\s*=|.*=\s*format\s*$)", re.IGNORECASE)
+
+
+def _is_format_line(line: str) -> bool:
+    low = line.lower()
+    if "= format" in low or low.startswith("format"):
+        return True
+    if not _DP3_FORMAT_LINE_RE.match(line):
+        return False
+    columns = {column.lower() for column in _parse_format_header(line).columns}
+    return {"ra", "dec"} <= columns
+
+
+def _parses_as(parse: Callable[[str], float], text: str) -> bool:
+    try:
+        _ = parse(text)
+    except (ValueError, IndexError):
+        return False
+    return True
+
+
+def _layout_from_first_row(line: str, format_comment: str | None) -> _BbsFormat:
+    """Return the layout of a file without a plain format line.
+
+    OSKAR's numeric layout starts with two positions and DP3's default layout
+    with a name and a source type, so the first row decides. ``format_comment``
+    is the first comment matching ``_FORMAT_COMMENT_RE``, if any.
+    """
+    fields = _tokenize_data_line(line)
+    second = fields[1] if len(fields) > 1 else ""
+    if _parses_as(_parse_bbs_ra, fields[0]) and (
+        not second or _parses_as(_parse_bbs_dec, second)
+    ):
+        return _OSKAR_FIXED_LAYOUT
+    if format_comment is not None:
+        raise ValueError(
+            f"the comment {format_comment!r} looks like a format line but is not "
+            "one RadioSim reads. Write it as '# (Name, Type, ...) = format' or "
+            "'Format = Name, Type, ...'."
+        )
+    if len(fields) > 1 and second.lower() in _DP3_SOURCE_TYPES:
+        return _DP3_DEFAULT_LAYOUT
+    raise ValueError(
+        "the file has no format line, and its first row is neither OSKAR's "
+        "numeric layout (Ra, Dec, I, ...) nor DP3's default layout "
+        f"({', '.join(_DP3_DEFAULT_COLUMNS)})."
+    )
+
+
+def _check_dp3_default_row(fields: list[str]) -> None:
+    """Reject rows that DP3's default layout cannot carry unambiguously."""
+    if len(fields) > len(_DP3_DEFAULT_COLUMNS):
+        raise ValueError(
+            f"{len(fields)} fields, but a file without a format line has the "
+            f"{len(_DP3_DEFAULT_COLUMNS)} columns of DP3's default layout "
+            f"({', '.join(_DP3_DEFAULT_COLUMNS)})."
+        )
+    fields = fields + [""] * (len(_DP3_DEFAULT_COLUMNS) - len(fields))
+    name, source_type, ra_text, dec_text = fields[:4]
+    if not name:
+        raise ValueError("the source has no Name.")
+    if source_type.lower() not in ("", "point", "gaussian", "shapelet"):
+        raise ValueError(
+            f"BBS source {name!r}: source type {source_type!r} is not supported."
+        )
+    for column, text in (("Ra", ra_text), ("Dec", dec_text)):
+        if not text:
+            raise ValueError(f"BBS source {name!r}: {column} is empty.")
+        if _parses_as(float, text):
+            raise ValueError(
+                f"BBS source {name!r}: {column}={text} has no unit. Give it as a "
+                "sexagesimal value or with a 'deg' or 'rad' suffix."
+            )
 
 
 def _tokenize_data_line(line: str) -> list[str]:
@@ -374,14 +495,20 @@ _SKIP_NONFINITE = "nonfinite"
 
 
 def _parse_logarithmic_si(value: str) -> bool:
-    """Parse one ``LogarithmicSI`` value (case-insensitive ``true``/``false``)."""
+    """Parse one ``LogarithmicSI`` value.
+
+    DP3 looks at the first letter only (``strToBool``, ``StringTools.cc:77-88``).
+    The same letters, and the words they abbreviate, are accepted here; a word
+    that merely starts with one is not.
+    """
     normalized = value.strip().strip("'\"").lower()
-    if normalized == "true":
+    if normalized in ("true", "t", "yes", "y", "1"):
         return True
-    if normalized == "false":
+    if normalized in ("false", "f", "no", "n", "0"):
         return False
     raise ValueError(
-        f"LogarithmicSI must be 'true' or 'false' (case-insensitive), got {value!r}."
+        "LogarithmicSI must be 'true' or 'false' (or t, f, yes, no, y, n, 1 or 0; "
+        f"case-insensitive), got {value!r}."
     )
 
 
@@ -517,11 +644,19 @@ def _bbs_stokes_qu_at_reference(
     if fields.q and not fields.reference_wavelength:
         return float(fields.q), float(fields.u), rotation_measure
 
+    # A fraction of 0, or Q = U = 0 on a row with a Stokes I, has no angle to
+    # reference: Q and U are 0 at every frequency and need no ReferenceFrequency.
+    unpolarized = (
+        float(fields.q) == 0 and float(fields.u) == 0 and stokes_i != 0
+        if fields.q
+        else float(fields.polarized_fraction) == 0
+    )
     label = f"BBS source {source_name!r}"
-    if ref_freq <= 0 and (rotation_measure != 0 or spectral_terms):
+    rotates = rotation_measure != 0 and not unpolarized
+    if ref_freq <= 0 and (rotates or spectral_terms):
         needs = (
             f"RotationMeasure={fields.rotation_measure}"
-            if rotation_measure != 0
+            if rotates
             else "SpectralIndex with a RotationMeasure"
         )
         raise ValueError(
@@ -529,6 +664,9 @@ def _bbs_stokes_qu_at_reference(
             "stores Q and U at the reference frequency and applies the rotation "
             "and spectrum from there; this row has none."
         )
+
+    if unpolarized:
+        return 0.0, 0.0, rotation_measure
 
     c_light = float(C_LIGHT)
     if fields.q:
@@ -541,12 +679,29 @@ def _bbs_stokes_qu_at_reference(
         spectral_factor = 1.0
         if spectral_terms:
             ratio = (c_light / lambda_ref) / ref_freq
+            if ratio == 0:
+                raise ValueError(
+                    f"{label}: ReferenceWavelength={fields.reference_wavelength} "
+                    f"with ReferenceFrequency={ref_freq:g} gives a frequency ratio "
+                    "c / ReferenceWavelength / ReferenceFrequency that underflows "
+                    "to 0, so the SpectralIndex cannot give Stokes I at the "
+                    "ReferenceWavelength."
+                )
             exponent = 0.0
             power = 1.0
             for coefficient in spectral_terms:
                 exponent += power * coefficient
                 power *= math.log10(ratio)
-            spectral_factor = math.pow(ratio, exponent)
+            try:
+                spectral_factor = math.pow(ratio, exponent)
+            except OverflowError:
+                raise ValueError(
+                    f"{label}: Stokes I at the ReferenceWavelength is beyond the "
+                    f"floating-point range: the SpectralIndex {spectral_terms} "
+                    f"raises the frequency ratio {ratio:g} (c / "
+                    f"ReferenceWavelength={fields.reference_wavelength} / "
+                    f"ReferenceFrequency={ref_freq:g}) to the power {exponent:g}."
+                ) from None
         stokes_i_ref = stokes_i * spectral_factor
         if stokes_i_ref == 0:
             raise ValueError(
@@ -554,10 +709,17 @@ def _bbs_stokes_qu_at_reference(
                 "fraction of the given Q/U is undefined."
             )
         polarized_fraction = math.sqrt(q_ref * q_ref + u_ref * u_ref) / stokes_i_ref
-        angle_at_zero = math.fmod(
-            0.5 * math.atan2(u_ref, q_ref) - lambda_ref * lambda_ref * rotation_measure,
-            math.pi,
+        unwrapped_angle = (
+            0.5 * math.atan2(u_ref, q_ref) - lambda_ref * lambda_ref * rotation_measure
         )
+        if math.isinf(unwrapped_angle):
+            raise ValueError(
+                f"{label}: ReferenceWavelength={fields.reference_wavelength} "
+                f"squared times RotationMeasure={fields.rotation_measure} is beyond "
+                "the floating-point range, so the polarization angle at wavelength "
+                "0 is undefined."
+            )
+        angle_at_zero = math.fmod(unwrapped_angle, math.pi)
         if angle_at_zero < 0:
             angle_at_zero += math.pi
     else:
@@ -575,11 +737,72 @@ def _bbs_stokes_qu_at_reference(
     if rotation_measure != 0:
         lambda0 = c_light / ref_freq
         angle_at_reference = angle_at_zero + rotation_measure * lambda0 * lambda0
+    if math.isinf(2.0 * angle_at_reference):
+        terms = [
+            f"the angle at wavelength 0 ({angle_at_zero:g} rad)"
+            if fields.q
+            else f"PolarizationAngle={fields.polarization_angle}"
+        ]
+        if rotation_measure != 0:
+            terms.append(
+                f"RotationMeasure={fields.rotation_measure} times "
+                f"(c / ReferenceFrequency)**2 with ReferenceFrequency={ref_freq:g}"
+            )
+        raise ValueError(
+            f"{label}: the polarization angle at the ReferenceFrequency "
+            f"({' plus '.join(terms)}) is beyond the floating-point range, so Q "
+            "and U there are undefined."
+        )
     polarized_flux = stokes_i * polarized_fraction
     return (
         polarized_flux * math.cos(2.0 * angle_at_reference),
         polarized_flux * math.sin(2.0 * angle_at_reference),
         rotation_measure,
+    )
+
+
+def _missing_stokes_i_message(
+    col_lower: list[str],
+    fields: list[str],
+    source_name: str,
+    *,
+    has_format_line: bool,
+    dp3_default_layout: bool,
+) -> str:
+    """Describe a row without a Stokes I value, in the terms of its layout."""
+    if not has_format_line:
+        return (
+            "the row has no Stokes I value, the third column of OSKAR's numeric layout."
+        )
+    prefix = f"BBS source {source_name!r}: "
+    if dp3_default_layout:
+        if col_lower.index("i") >= len(fields):
+            return prefix + (
+                "the row ends before its Stokes I field, the fifth column of DP3's "
+                "default layout, and a file without a format line has no default "
+                "for it, so the value must be given."
+            )
+        return prefix + (
+            "Stokes I is empty. DP3 reads an empty field as 1 Jy "
+            "(SkymodelToSourceDB.cc:797); OSKAR reads a file without a format "
+            "line in its numeric layout and WSClean needs a format line, so the "
+            "value must be given."
+        )
+    if "i" not in col_lower:
+        return prefix + (
+            "the format has no Stokes I column and no default for it. DP3 then "
+            "reads Stokes I as 1 Jy (SkymodelToSourceDB.cc:797), WSClean as "
+            "0 Jy, and OSKAR refuses the file, so the column must be given."
+        )
+    if col_lower.index("i") >= len(fields):
+        return prefix + (
+            "the row ends before its Stokes I field, and the format gives no "
+            "default, so the value must be given."
+        )
+    return prefix + (
+        "Stokes I is empty. DP3 reads an empty field as 1 Jy "
+        "(SkymodelToSourceDB.cc:797), OSKAR and WSClean as 0 Jy, so the value "
+        "must be given."
     )
 
 
@@ -590,12 +813,15 @@ def _parse_bbs_row(
     *,
     ref_freq_from_header: float,
     has_format_line: bool,
+    dp3_default_layout: bool,
+    fixed: Mapping[str, str],
 ) -> tuple[_BbsRow | None, str | None]:
     """Parse one tokenized BBS data row.
 
     ``has_format_line`` selects DP3's polarization rules (see the module
     docstring); ``False`` is the legacy fixed-column layout, whose Q/U are
-    read at ``nu0``.
+    read at ``nu0``. ``fixed`` holds the format line's fixed values, already
+    placed in ``fields``.
 
     Returns ``(row, None)`` for a kept component, or ``(None, reason)`` for a
     skipped one, where *reason* is one of ``_SKIP_PATCH`` (patch definition
@@ -613,6 +839,13 @@ def _parse_bbs_row(
         type_idx = col_lower.index("type")
         name_val = fields[name_idx] if name_idx < len(fields) else ""
         type_val = fields[type_idx] if type_idx < len(fields) else ""
+        if "type" in fixed:
+            # A fixed Type says nothing about one row: as in DP3, a row without
+            # a Name is a patch definition and must name its patch
+            # (SkymodelToSourceDB.cc:895-898).
+            type_val = ""
+            if not name_val.strip() and not get("patch", ""):
+                raise ValueError("the row has neither a Name nor a Patch.")
         if not name_val.strip() and not type_val.strip():
             return None, _SKIP_PATCH
 
@@ -626,8 +859,8 @@ def _parse_bbs_row(
     # Spectral index (bracket array or single value), as written in the file.
     si_str = get("spectralindex", "[]").strip("[]")
     si_coeffs = [float(x) for x in si_str.split(",") if x.strip()] if si_str else []
-    # DP3 rejects a bad polarization combination whatever else the row holds,
-    # so the fields are checked before any row is skipped.
+    # DP3 rejects a bad polarization combination whatever else the source row
+    # holds, so the fields are checked before any source is skipped.
     polarization_fields = (
         _read_bbs_polarization_fields(
             get,
@@ -648,7 +881,18 @@ def _parse_bbs_row(
     # neither the makesourcedb/DP3 default ``true``.
     logarithmic_si = _parse_logarithmic_si(get("logarithmicsi", "true"))
 
-    stokes_i = float(get("i", "0"))
+    stokes_i_text = get("i", "")
+    if not stokes_i_text:
+        raise ValueError(
+            _missing_stokes_i_message(
+                col_lower,
+                fields,
+                source_name,
+                has_format_line=has_format_line,
+                dp3_default_layout=dp3_default_layout,
+            )
+        )
+    stokes_i = float(stokes_i_text)
     if logarithmic_si:
         if not np.isfinite(stokes_i) or stokes_i <= 0:
             # Non-positive / non-finite Stokes I on a log10-polynomial row is
@@ -694,6 +938,26 @@ def _parse_bbs_row(
         minor = float(get("minor_ax", "0"))
     if orientation == 0:
         orientation = float(get("positionangle", "0"))
+    if src_type == "GAUSSIAN":
+        missing = [
+            label
+            for label, names in (
+                ("MajorAxis", ("majoraxis", "major_ax")),
+                ("MinorAxis", ("minoraxis", "minor_ax")),
+                ("Orientation", ("orientation", "positionangle")),
+            )
+            if not any(get(name, "") for name in names)
+        ]
+        # The orientation of a circular Gaussian has no effect.
+        if missing == ["Orientation"] and major == minor:
+            missing = []
+        if missing:
+            raise ValueError(
+                f"BBS source {source_name!r}: GAUSSIAN with empty "
+                f"{', '.join(missing)}. DP3 reads an empty axis as 1 arcsec and an "
+                "empty orientation as 1 deg (SkymodelToSourceDB.cc:887-889), OSKAR "
+                "and WSClean as 0, so the values must be given."
+            )
 
     row = _BbsRow(
         ra_deg=ra_deg,
@@ -736,6 +1000,8 @@ class _BbsParsedSources:
     # True where the row's SpectralIndex is an ordinary polynomial
     # (LogarithmicSI=false).
     ordinary_polynomial: np.ndarray
+    # The file line of each kept row, for messages raised after the row loop.
+    line_number: np.ndarray
 
 
 # ============================================================================
@@ -743,8 +1009,53 @@ class _BbsParsedSources:
 # ============================================================================
 
 
-def _parse_bbs_lines(lines: Iterable[str], *, filename: str) -> _BbsParsedSources:
-    columns, defaults = None, {}
+def _header_reference_frequency(layout: _BbsFormat) -> float:
+    """Return the format line's ``ReferenceFrequency`` value, or 0."""
+    name = "referencefrequency"
+    return float(layout.fixed.get(name, layout.defaults.get(name, "0")))
+
+
+def _check_zero_reference_polarization(
+    row: _BbsRow, *, flux_limit: float, flux_dtype: DTypeLike
+) -> None:
+    """Reject a kept ordinary-polynomial row whose stored Stokes I is 0 under Q/U/V.
+
+    ``PointSourceData`` refuses such a source, but only once the model is
+    built, after every row is read. Checking here names the row. A row the
+    flux limit removes is not checked, and the values are compared as stored,
+    in ``flux_dtype``, so the check refuses exactly the rows the model would.
+    """
+    if row.logarithmic_si or (flux_limit > 0 and not row.flux >= flux_limit):
+        return
+    with np.errstate(over="ignore", under="ignore"):
+        stored = np.asarray(
+            [row.flux, row.stokes_q, row.stokes_u, row.stokes_v], dtype=np.float64
+        ).astype(flux_dtype)
+    if stored[0] != 0 or not np.any(stored[1:] != 0):
+        return
+    stokes_i = (
+        "Stokes I = 0"
+        if row.flux == 0
+        else f"Stokes I = {row.flux:g}, which is 0 in the {np.dtype(flux_dtype)} "
+        "flux precision,"
+    )
+    raise ValueError(
+        f"BBS source {row.source_name!r}: an ordinary-polynomial row "
+        f"(LogarithmicSI=false) with {stokes_i} cannot carry Q, U or V (Q = "
+        f"{row.stokes_q:g}, U = {row.stokes_u:g}, V = {row.stokes_v:g}): RadioSim "
+        "scales polarization by S(nu) / I, which is undefined when I = 0."
+    )
+
+
+def _parse_bbs_lines(
+    lines: Iterable[str],
+    *,
+    filename: str,
+    flux_limit: float = 0.0,
+    flux_dtype: DTypeLike = np.float64,
+) -> _BbsParsedSources:
+    layout: _BbsFormat | None = None
+    format_comment: str | None = None
     ref_freq_from_header: float = 0.0
     has_format_line = False
 
@@ -762,41 +1073,55 @@ def _parse_bbs_lines(lines: Iterable[str], *, filename: str) -> _BbsParsedSource
     pa_list: list[float] = []
     sp_coeffs_list: list[list[float]] = []
     name_list: list[str] = []
+    line_number_list: list[int] = []
     ordinary_list: list[bool] = []
     has_gaussian = False
     has_spectral_coeffs = False
     n_dropped_nonpositive = 0
     n_dropped_nonfinite = 0
 
-    for line in lines:
+    for line_number, line in enumerate(lines, start=1):
         line = line.strip()
         if not line:
             continue
 
-        # Detect format header
-        if columns is None:
-            low = line.lower()
-            if "= format" in low or low.startswith("format"):
-                columns, defaults = _parse_format_header(line)
-                ref_freq_from_header = float(defaults.get("referencefrequency", "0"))
-                has_format_line = True
-                continue
+        try:
+            # Detect format header
+            if layout is None:
+                if _is_format_line(line):
+                    layout = _parse_format_header(line)
+                    ref_freq_from_header = _header_reference_frequency(layout)
+                    has_format_line = True
+                    continue
+                if line.startswith("#"):
+                    if format_comment is None and _FORMAT_COMMENT_RE.match(line):
+                        format_comment = line
+                    continue
+                layout = _layout_from_first_row(line, format_comment)
+                # DP3's default layout follows DP3's rules for its fields.
+                has_format_line = layout is not _OSKAR_FIXED_LAYOUT
+
             if line.startswith("#"):
                 continue
-            # Fixed-format (no header) -- legacy OSKAR 12-column
-            columns = list(_FIXED_FORMAT_COLUMNS)
 
-        if line.startswith("#"):
-            continue
-
-        fields = _tokenize_data_line(line)
-        row, skip_reason = _parse_bbs_row(
-            columns,
-            fields,
-            defaults,
-            ref_freq_from_header=ref_freq_from_header,
-            has_format_line=has_format_line,
-        )
+            fields = _tokenize_data_line(line)
+            if layout is _DP3_DEFAULT_LAYOUT:
+                _check_dp3_default_row(fields)
+            row, skip_reason = _parse_bbs_row(
+                layout.columns,
+                layout.place_fields(fields),
+                layout.defaults,
+                ref_freq_from_header=ref_freq_from_header,
+                has_format_line=has_format_line,
+                dp3_default_layout=layout is _DP3_DEFAULT_LAYOUT,
+                fixed=layout.fixed,
+            )
+            if row is not None:
+                _check_zero_reference_polarization(
+                    row, flux_limit=flux_limit, flux_dtype=flux_dtype
+                )
+        except ValueError as error:
+            raise ValueError(f"{filename}, line {line_number}: {error}") from error
         if row is None:
             if skip_reason == _SKIP_NONPOSITIVE:
                 n_dropped_nonpositive += 1
@@ -825,6 +1150,7 @@ def _parse_bbs_lines(lines: Iterable[str], *, filename: str) -> _BbsParsedSource
         minor_list.append(row.minor_arcsec)
         pa_list.append(row.pa_deg)
         name_list.append(row.source_name)
+        line_number_list.append(line_number)
 
         if row.major_arcsec > 0:
             has_gaussian = True
@@ -867,7 +1193,40 @@ def _parse_bbs_lines(lines: Iterable[str], *, filename: str) -> _BbsParsedSource
         has_gaussian=has_gaussian,
         has_spectral_coeffs=has_spectral_coeffs,
         ordinary_polynomial=np.array(ordinary_list, dtype=bool),
+        line_number=np.array(line_number_list, dtype=np.int64),
     )
+
+
+def _region_row_error(
+    sky: SkyModel,
+    region: SkyRegion,
+    *,
+    filename: str,
+    line_numbers: np.ndarray,
+) -> ValueError | None:
+    """Name the first row whose stored position the region filter refuses.
+
+    ``region.contains`` is called on one stored row at a time, so the row is
+    found by the same check, in the same precision, as the one that failed.
+    Returns ``None`` when no single row fails.
+    """
+    point = sky.point
+    assert point is not None
+    for index in range(point.n_sources):
+        try:
+            _ = region.contains(
+                point.ra_rad[index : index + 1], point.dec_rad[index : index + 1]
+            )
+        except ValueError as row_error:
+            names = None if point.metadata is None else point.metadata.source_name
+            label = "" if names is None else f"BBS source {str(names[index])!r}: "
+            return ValueError(
+                f"{filename}, line {int(line_numbers[index])}: {label}the region "
+                f"filter refuses the position Ra = "
+                f"{float(np.rad2deg(point.ra_rad[index])):g} deg, Dec = "
+                f"{float(np.rad2deg(point.dec_rad[index])):g} deg ({row_error})"
+            )
+    return None
 
 
 def _build_bbs_sky(
@@ -898,6 +1257,7 @@ def _build_bbs_sky(
     has_gaussian = parsed.has_gaussian
     has_spectral_coeffs = parsed.has_spectral_coeffs
     ordinary_arr = parsed.ordinary_polynomial
+    line_number_arr = parsed.line_number
 
     # Apply flux limit as a vectorized mask
     if flux_limit > 0 and n_parsed > 0:
@@ -916,6 +1276,7 @@ def _build_bbs_sky(
         pa_arr = pa_arr[mask]
         sp_coeffs_list = [sp_coeffs_list[i] for i in np.flatnonzero(mask)]
         ordinary_arr = ordinary_arr[mask]
+        line_number_arr = line_number_arr[mask]
         if source_name_arr is not None:
             source_name_arr = source_name_arr[mask]
 
@@ -979,7 +1340,15 @@ def _build_bbs_sky(
         sky = sky.replace(reference_frequency=parsed.ref_freq_from_header)
 
     if region is not None:
-        sky = sky.filter_region(region)
+        try:
+            sky = sky.filter_region(region)
+        except ValueError as error:
+            row_error = _region_row_error(
+                sky, region, filename=filename, line_numbers=line_number_arr
+            )
+            if row_error is None:
+                raise
+            raise row_error from error
 
     logger.info(f"Loaded {sky.n_point_sources} sources from BBS file {filename}")
     if provenance is not None:
@@ -1035,7 +1404,12 @@ def load_bbs(
         raise OSError(f"Could not open BBS sky model file {filename!r}: {e}") from e
 
     with source_file as f:
-        parsed = _parse_bbs_lines(f, filename=filename)
+        parsed = _parse_bbs_lines(
+            f,
+            filename=filename,
+            flux_limit=flux_limit,
+            flux_dtype=precision.sky_model.get_dtype("flux"),
+        )
 
     return _build_bbs_sky(
         parsed=parsed,
@@ -1048,21 +1422,206 @@ def load_bbs(
     )
 
 
+# Characters a name cannot hold: the reader splits a row on commas outside
+# square brackets, and DP3 also gives quotes a meaning.
+_NAME_FORBIDDEN = frozenset(",[]'\"\r\n")
+
+
+def _is_writable_name(name: str) -> bool:
+    """True when ``name`` reads back unchanged as a row's first field."""
+    return (
+        bool(name)
+        and name == name.strip()
+        and not name.startswith("#")
+        # DP3 skips a row that looks like a format line.
+        and re.match(r"format\s*=", name, re.IGNORECASE) is None
+        and len(name.splitlines()) == 1
+        and _NAME_FORBIDDEN.isdisjoint(name)
+    )
+
+
+def _number_text(value: float | np.floating, *, label: str) -> str:
+    """Return the shortest text that reads back as exactly ``value``."""
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError(f"write_bbs: {label} is {number}, which is not a number.")
+    if number != value:
+        raise ValueError(
+            f"write_bbs: {label}={value!r} has no exact float64 value, and the text "
+            "is read as float64."
+        )
+    return repr(number)
+
+
+def _angle_text(angle_rad: float | np.floating, *, label: str) -> str:
+    """Return ``<degrees>deg`` whose loaded radians are nearest ``angle_rad``.
+
+    The loader converts the degrees with ``np.deg2rad``. Where some float64
+    degree value converts to exactly ``angle_rad``, that one is written;
+    otherwise the loaded angle differs by one unit in the last place.
+    """
+    target = float(angle_rad)
+    if not math.isfinite(target):
+        raise ValueError(f"write_bbs: {label} is {target}, which is not a number.")
+    if target != angle_rad:
+        raise ValueError(
+            f"write_bbs: {label}={angle_rad!r} has no exact float64 value, and the "
+            "text is read as float64."
+        )
+    start = float(np.rad2deg(target))
+    candidates = [
+        start,
+        math.nextafter(start, math.inf),
+        math.nextafter(start, -math.inf),
+    ]
+    best = min(candidates, key=lambda degrees: abs(float(np.deg2rad(degrees)) - target))
+    return f"{best!r}deg"
+
+
+def _bbs_names(sky_model: SkyModel, point: PointSourceData) -> list[str]:
+    """Return one writable name per source, or raise for lossy metadata."""
+    metadata = point.metadata
+    source_name = metadata.source_name if metadata is not None else None
+    source_id = metadata.source_id if metadata is not None else None
+    if metadata is not None and metadata.extra_columns:
+        raise ValueError(
+            "write_bbs: the BBS format has no place for the extra columns "
+            f"{sorted(metadata.extra_columns)}. Remove them from point.metadata first."
+        )
+    prefix = sky_model.model_name or "src"
+    if not _is_writable_name(f"{prefix}_0"):
+        prefix = "src"
+
+    names: list[str] = []
+    for i in range(point.n_sources):
+        name = ""
+        if source_name is not None and source_name[i]:
+            name = str(source_name[i])
+        identifier = ""
+        if source_id is not None and source_id[i] is not None:
+            identifier = str(source_id[i])
+        if name and identifier and name != identifier:
+            raise ValueError(
+                f"write_bbs: source {i} has the name {name!r} and the different id "
+                f"{identifier!r}, and a BBS row holds one Name. Remove source_name or "
+                "source_id from point.metadata first."
+            )
+        # An unnamed source gets a generated name: the Name column is required.
+        name = name or identifier or f"{prefix}_{i}"
+        if not _is_writable_name(name):
+            raise ValueError(
+                f"write_bbs: source {i} has the name {name!r}, which a BBS row cannot "
+                "hold (no commas, quotes, square brackets, line breaks, leading "
+                "'#' or surrounding blanks)."
+            )
+        names.append(name)
+    return names
+
+
+def _bbs_reference_frequencies(
+    sky_model: SkyModel,
+    point: PointSourceData,
+    reference_frequency_hz: float | None,
+    names: list[str],
+) -> tuple[float | None, list[float]]:
+    """Return the format-line frequency (or None) and one frequency per source.
+
+    A source takes its own reference frequency, or the model's where no source
+    has one (:func:`per_source_reference_frequencies`, as the solvers do), or
+    ``reference_frequency_hz``. A source with none of these is refused: DP3
+    rejects a SpectralIndex without a ReferenceFrequency.
+    """
+    header = reference_frequency_hz
+    if header is None:
+        header = sky_model.reference_frequency
+    if header is not None:
+        header = float(header)
+        if not (math.isfinite(header) and header > 0):
+            raise ValueError(
+                f"write_bbs: the reference frequency must be positive, got {header} Hz."
+            )
+    effective = per_source_reference_frequencies(
+        point,
+        model_reference_frequency=sky_model.reference_frequency,
+    )
+    frequencies: list[float] = []
+    for i, (name, value) in enumerate(zip(names, effective.tolist(), strict=True)):
+        _ = _number_text(point.ref_freq[i], label=f"source {name!r}: ref_freq")
+        if value == 0 and reference_frequency_hz is not None:
+            value = float(reference_frequency_hz)
+        if not (math.isfinite(value) and value > 0):
+            raise ValueError(
+                f"write_bbs: source {name!r} has the reference frequency {value} Hz, "
+                "and a BBS spectrum needs a positive one. Pass "
+                "reference_frequency_hz= to give one to the sources without it."
+            )
+        frequencies.append(value)
+    return header, frequencies
+
+
+def _bbs_spectral_terms(point: PointSourceData, i: int, name: str) -> str:
+    """Return source ``i``'s ``SpectralIndex`` list, every term written."""
+    mask = point.ordinary_polynomial_mask
+    is_ordinary = mask is not None and bool(mask[i])
+    index_text = _number_text(
+        point.spectral_index[i], label=f"source {name!r}: spectral_index"
+    )
+    coefficients = point.spectral_coeffs
+    if coefficients is None or coefficients.shape[1] == 0:
+        return f"[{index_text}]"
+    terms = [
+        _number_text(value, label=f"source {name!r}: spectral_coeffs")
+        for value in coefficients[i]
+    ]
+    # The reader takes the spectral index of a logarithmic row from the first
+    # term; on an ordinary row it is the derived display slope c_0 / I.
+    if not is_ordinary and coefficients[i, 0] != point.spectral_index[i]:
+        raise ValueError(
+            f"write_bbs: source {name!r} has spectral_index {index_text} but first "
+            f"spectral coefficient {terms[0]}, and a BBS row holds one of them."
+        )
+    return "[" + ",".join(terms) + "]"
+
+
 def write_bbs(
     sky_model: SkyModel,
     filename: str,
     *,
     reference_frequency_hz: float | None = None,
 ) -> None:
-    """Write a SkyModel to BBS/DP3 format.
+    """Write a point-source SkyModel to BBS/DP3 format.
+
+    :func:`load_bbs` reads the file back to the same sources: every number is
+    written with the digits that identify its float64 value, and the position in
+    degrees such that the loaded radians are the same, or one unit in the last
+    place away where no degree value gives them.
 
     Every row carries its ``LogarithmicSI`` value: ``true`` for power-law and
     log10-polynomial sources, ``false`` for ordinary-polynomial sources
     (``PointSourceData.ordinary_polynomial_mask``), whose coefficients are
-    written unchanged so :func:`load_bbs` reads the identical spectrum back. A
-    source whose own ``ref_freq`` differs from the header reference frequency
-    has it written on its row, because both polynomial forms are anchored at
-    ``nu0``.
+    written unchanged. A source whose own ``ref_freq`` differs from the format
+    line's reference frequency has it written on its row, because both
+    polynomial forms are anchored at ``nu0``. Stokes Q, U and V are written when
+    any source has one, or a rotation measure (DP3 rejects a
+    ``RotationMeasure`` without ``Q`` and ``U``). Gaussian sources carry
+    ``OrientationIsAbsolute=true``: RadioSim's position angle is measured from
+    the north at the source, and DP3 without that column measures it from the
+    north at the phase centre.
+
+    A model the format cannot hold raises :class:`ValueError` before the file is
+    opened: a HEALPix payload, a per-channel spectrum, extra metadata columns,
+    a name that is not the source id, a name with a separator in it, a source
+    without a reference frequency, a logarithmic source with non-positive
+    Stokes I (the loader drops it), a spectral index that is not the first
+    spectral coefficient, a Gaussian without a positive major axis, or a value
+    that is not finite. What is not kept: the load-time settings (precision,
+    brightness conversion, provenance, model name), an all-zero rotation
+    measure or morphology block and a one-column ``spectral_coeffs`` (loaded as
+    None), the missing name of an unnamed source (it gets
+    ``<model name>_<index>``), a source ``ref_freq`` of 0 in a model with a
+    reference frequency (loaded as that frequency), and the ``spectral_index``
+    of an ordinary-polynomial source, which the file has no place for (loaded
+    as ``c_0 / I``). The last four do not change an evaluated spectrum.
 
     Parameters
     ----------
@@ -1071,27 +1630,40 @@ def write_bbs(
     filename : str
         Output file path (typically ``*.skymodel``).
     reference_frequency_hz : float, optional
-        Override reference frequency. Defaults to ``sky_model.reference_frequency``.
+        Reference frequency of the format line, and of the sources that have
+        none. Defaults to ``sky_model.reference_frequency``.
     """
     point = sky_model.point
     if point is None or point.is_empty:
         raise ValueError("Cannot write an empty SkyModel to BBS format.")
+    if sky_model.healpix is not None:
+        raise ValueError(
+            "write_bbs: the model also has a HEALPix payload, which BBS cannot hold."
+        )
+    if point.spectrum is not None:
+        raise ValueError(
+            "write_bbs: the model has a per-channel spectrum, which BBS cannot hold."
+        )
 
-    ref_freq = reference_frequency_hz or sky_model.reference_frequency or 1e8
     n = point.n_sources
-    prefix = sky_model.model_name or "src"
+    names = _bbs_names(sky_model, point)
+    ref_freq, source_ref_freqs = _bbs_reference_frequencies(
+        sky_model, point, reference_frequency_hz, names
+    )
 
-    polarization = point.polarization
     rotation_measure = (
-        polarization.rotation_measure if polarization is not None else None
+        point.polarization.rotation_measure if point.polarization is not None else None
     )
     morphology = point.morphology
-    metadata = point.metadata
     ordinary_mask = point.ordinary_polynomial_mask
 
-    has_rm = rotation_measure is not None and np.any(rotation_measure != 0)
-    has_gauss = morphology is not None and np.any(morphology.major_arcsec > 0)
-    has_pol = np.any(point.stokes_q != 0) or np.any(point.stokes_u != 0)
+    has_rm = rotation_measure is not None and bool(np.any(rotation_measure != 0))
+    has_gauss = morphology is not None and bool(np.any(morphology.major_arcsec > 0))
+    # DP3 needs Q and U beside a RotationMeasure. A negative zero is written too.
+    has_pol = has_rm or any(
+        bool(np.any((stokes != 0) | np.signbit(stokes)))
+        for stokes in (point.stokes_q, point.stokes_u, point.stokes_v)
+    )
 
     # Build format header
     cols = ["Name", "Type", "Ra", "Dec", "I"]
@@ -1099,77 +1671,85 @@ def write_bbs(
         cols.extend(["Q", "U", "V"])
     cols.extend(
         [
-            f"ReferenceFrequency='{ref_freq}'",
+            "ReferenceFrequency"
+            if ref_freq is None
+            else f"ReferenceFrequency='{ref_freq!r}'",
             "SpectralIndex='[]'",
             "LogarithmicSI='true'",
         ]
     )
     if has_gauss:
-        cols.extend(["MajorAxis", "MinorAxis", "Orientation"])
+        # OSKAR reads every column whose name starts with "Ori" as the position
+        # angle, the last one winning, so Orientation comes after
+        # OrientationIsAbsolute.
+        cols.extend(
+            ["MajorAxis", "MinorAxis", "OrientationIsAbsolute='true'", "Orientation"]
+        )
     if has_rm:
         cols.append("RotationMeasure")
 
-    header = f"# ({', '.join(cols)}) = format\n"
+    rows = [f"# ({', '.join(cols)}) = format\n"]
+    for i, name in enumerate(names):
+        label = f"source {name!r}"
+
+        def number(value: float | np.floating, field: str, where: str = label) -> str:
+            return _number_text(value, label=f"{where}: {field}")
+
+        is_ordinary = ordinary_mask is not None and bool(ordinary_mask[i])
+        flux_text = number(point.flux[i], "Stokes I")
+        if not is_ordinary and point.flux[i] <= 0:
+            raise ValueError(
+                f"write_bbs: {label} has Stokes I = {flux_text} Jy on a logarithmic "
+                "spectrum, which is undefined there; load_bbs drops such a row."
+            )
+        major = minor = pa = 0.0
+        if morphology is not None:
+            major = float(morphology.major_arcsec[i])
+            minor = float(morphology.minor_arcsec[i])
+            pa = float(morphology.pa_deg[i])
+            if not major >= 0 or not minor >= 0 or (major == 0 and minor != 0):
+                raise ValueError(
+                    f"write_bbs: {label} has Gaussian axes {major} x {minor} arcsec; "
+                    "the major axis must be positive, or both axes 0."
+                )
+
+        parts = [
+            name,
+            "GAUSSIAN" if major > 0 else "POINT",
+            _angle_text(point.ra_rad[i], label=f"{label}: ra_rad"),
+            _angle_text(point.dec_rad[i], label=f"{label}: dec_rad"),
+            flux_text,
+        ]
+        if has_pol:
+            parts.extend(
+                [
+                    number(point.stokes_q[i], "Stokes Q"),
+                    number(point.stokes_u[i], "Stokes U"),
+                    number(point.stokes_v[i], "Stokes V"),
+                ]
+            )
+        parts.extend(
+            [
+                "" if source_ref_freqs[i] == ref_freq else repr(source_ref_freqs[i]),
+                _bbs_spectral_terms(point, i, name),
+                "false" if is_ordinary else "true",
+            ]
+        )
+        if has_gauss:
+            parts.extend(
+                [
+                    number(major, "major axis"),
+                    number(minor, "minor axis"),
+                    "",
+                    number(pa, "position angle"),
+                ]
+            )
+        if has_rm:
+            assert rotation_measure is not None
+            parts.append(number(rotation_measure[i], "rotation measure"))
+        rows.append(", ".join(parts) + "\n")
 
     with open(filename, "w") as f:
-        f.write(header)
+        f.writelines(rows)
 
-        ra_deg = np.rad2deg(point.ra_rad)
-        dec_deg = np.rad2deg(point.dec_rad)
-        source_name = metadata.source_name if metadata is not None else None
-        source_id = metadata.source_id if metadata is not None else None
-
-        for i in range(n):
-            if source_name is not None and source_name[i]:
-                name = str(source_name[i])
-            elif source_id is not None and source_id[i] is not None:
-                name = str(source_id[i])
-            else:
-                name = f"{prefix}_{i}"
-            is_gauss = (
-                morphology is not None and has_gauss and morphology.major_arcsec[i] > 0
-            )
-            src_type = "GAUSSIAN" if is_gauss else "POINT"
-            ra_str = _format_ra_bbs(ra_deg[i])
-            dec_str = _format_dec_bbs(dec_deg[i])
-            flux_i = point.flux[i]
-
-            # Spectral index
-            if point.spectral_coeffs is not None:
-                si_list = point.spectral_coeffs[i].tolist()
-                # Trim trailing zeros
-                while len(si_list) > 1 and si_list[-1] == 0:
-                    si_list.pop()
-                si_str = "[" + ",".join(f"{c}" for c in si_list) + "]"
-            else:
-                si_str = f"[{point.spectral_index[i]}]"
-
-            parts = [name, src_type, ra_str, dec_str, f"{flux_i}"]
-
-            if has_pol:
-                q = point.stokes_q[i]
-                u = point.stokes_u[i]
-                v = point.stokes_v[i]
-                parts.extend([f"{q}", f"{u}", f"{v}"])
-
-            source_ref = point.ref_freq[i]
-            ref_str = (
-                f"{source_ref}" if source_ref > 0 and source_ref != ref_freq else ""
-            )
-            is_ordinary = ordinary_mask is not None and bool(ordinary_mask[i])
-            parts.extend([ref_str, si_str, "false" if is_ordinary else "true"])
-
-            if has_gauss:
-                assert morphology is not None
-                maj = morphology.major_arcsec[i] if is_gauss else 0.0
-                mi = morphology.minor_arcsec[i] if is_gauss else 0.0
-                pa = morphology.pa_deg[i] if is_gauss else 0.0
-                parts.extend([f"{maj}", f"{mi}", f"{pa}"])
-
-            if has_rm:
-                rm_val = rotation_measure[i] if rotation_measure is not None else 0.0
-                parts.append(f"{rm_val}")
-
-            f.write(", ".join(parts) + "\n")
-
-    logger.info(f"SkyModel written to BBS format: {filename}")
+    logger.info(f"SkyModel written to BBS format: {filename} ({n} sources)")

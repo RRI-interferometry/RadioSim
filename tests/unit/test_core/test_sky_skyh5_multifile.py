@@ -1238,9 +1238,18 @@ def test_shuffled_partial_sky_rows_land_on_their_pixels(
 
 
 def _simulate_pixel_tagged_set(
-    directory: Path, *, hpx_order: str, hpx_inds: np.ndarray
+    directory: Path,
+    *,
+    hpx_order: str,
+    hpx_inds: np.ndarray,
+    numpy_placed: bool = False,
 ) -> np.ndarray:
-    """Write a set, run it through ``Simulator`` and return the visibilities."""
+    """Write a set, run it through ``Simulator`` and return the visibilities.
+
+    With ``numpy_placed`` the maps the loader returned are replaced before the
+    run by the ones numpy scatters from the written rows, so no pixel placement
+    of the loader reaches the result.
+    """
     written = _write_pixel_tagged_set(
         directory, hpx_order=hpx_order, hpx_inds=hpx_inds, include_pol=True
     )
@@ -1264,6 +1273,25 @@ def _simulate_pixel_tagged_set(
         ),
         base_dir=directory,
     )
+    if numpy_placed:
+        simulator.setup()
+        healpix = simulator._sky_model.healpix
+        cubes: dict[str, list[np.ndarray]] = {
+            name: [] for name in ("maps", "q_maps", "u_maps", "v_maps")
+        }
+        for _, stokes in written:
+            rows = _numpy_scattered_ring_maps(stokes, hpx_inds, hpx_order)
+            for name, row in zip(cubes, rows, strict=True):
+                cubes[name].append(np.where(np.isnan(row), 0.0, row))
+        simulator._sky_model = simulator._sky_model.replace(
+            healpix=healpix.replace(
+                hpx_inds=None,
+                **{
+                    name: np.stack(rows).astype(healpix.maps.dtype)
+                    for name, rows in cubes.items()
+                },
+            )
+        )
     visibilities = np.asarray(simulator.run(progress=False).visibilities)
     # Two times, three baselines, two channels, four correlations: every
     # element must carry signal for the comparison to mean anything.
@@ -1274,40 +1302,47 @@ def _simulate_pixel_tagged_set(
 
 @pytest.mark.parametrize("hpx_order", ["ring", "nested"])
 class TestVisibilitiesIndependentOfStoredOrder:
-    """Files that differ only in stored row order give the same visibilities."""
+    """The visibilities are those of the rows at the pixels ``hpx_inds`` names.
 
-    @pytest.mark.parametrize("permutation", ["reversed", "random"])
+    The reference sky is scattered by numpy from the rows the test wrote, so an
+    error the loader makes for every stored order alike is seen too.
+    """
+
+    @pytest.mark.parametrize("permutation", ["identity", "reversed", "random"])
     def test_full_sky_permutation_is_bit_identical(
         self, tmp_path: Path, hpx_order: str, permutation: str
     ) -> None:
-        natural = _simulate_pixel_tagged_set(
-            tmp_path / "natural",
+        hpx_inds = _index_permutation(permutation)
+        reference = _simulate_pixel_tagged_set(
+            tmp_path / "reference",
             hpx_order=hpx_order,
-            hpx_inds=_index_permutation("identity"),
+            hpx_inds=hpx_inds,
+            numpy_placed=True,
         )
-        permuted = _simulate_pixel_tagged_set(
-            tmp_path / "permuted",
-            hpx_order=hpx_order,
-            hpx_inds=_index_permutation(permutation),
+        loaded = _simulate_pixel_tagged_set(
+            tmp_path / "loaded", hpx_order=hpx_order, hpx_inds=hpx_inds
         )
-        np.testing.assert_array_equal(permuted, natural)
+        np.testing.assert_array_equal(loaded, reference)
 
     def test_partial_sky_shuffle_agrees_to_rounding(
         self, tmp_path: Path, hpx_order: str
     ) -> None:
-        # A sparse map keeps the file's pixel order, so the solver adds the
-        # same terms in another order and the last bits differ. Measured over
-        # 24 shuffles of a 300-pixel nside-8 sky (12 RING, 12 NESTED), the
-        # largest difference was 1.2e-15 of the peak visibility amplitude.
-        shuffled_inds = _shuffled_partial_sky()
-        natural = _simulate_pixel_tagged_set(
-            tmp_path / "natural", hpx_order=hpx_order, hpx_inds=np.sort(shuffled_inds)
+        # A sparse map keeps the file's pixel order and the reference is a
+        # dense map with zeros elsewhere, so the solver adds the same terms in
+        # another order and the last bits differ, by a few 1e-15 of the peak
+        # amplitude at most.
+        hpx_inds = _shuffled_partial_sky()
+        reference = _simulate_pixel_tagged_set(
+            tmp_path / "reference",
+            hpx_order=hpx_order,
+            hpx_inds=hpx_inds,
+            numpy_placed=True,
         )
-        shuffled = _simulate_pixel_tagged_set(
-            tmp_path / "shuffled", hpx_order=hpx_order, hpx_inds=shuffled_inds
+        loaded = _simulate_pixel_tagged_set(
+            tmp_path / "loaded", hpx_order=hpx_order, hpx_inds=hpx_inds
         )
         np.testing.assert_allclose(
-            shuffled, natural, rtol=0.0, atol=1e-14 * np.abs(natural).max()
+            loaded, reference, rtol=0.0, atol=1e-14 * np.abs(reference).max()
         )
 
 
@@ -1749,6 +1784,16 @@ def test_float32_surface_brightness_is_converted_in_float64(
         _kelvin_per_ring_pixel(sky.healpix),
         stored.astype(np.float64) * float(factor),
     )
+
+
+def test_float32_slice_is_converted_in_float64() -> None:
+    # ``skyh5_multifile`` hands this helper float64 rows, so its loader test
+    # above does not see the helper's own cast.
+    stored = _jy_sr_stokes(_JY_SR_NPIX)[:, 0].astype(np.float32)
+    freq_hz = float(_JY_SR_CHANNELS_HZ[0])
+    kelvin = skyh5_stokes_slice_to_kelvin(stored, unit="Jy/sr", freq_hz=freq_hz)
+    factor = _exact_rayleigh_jeans_factor(freq_hz, Fraction(1))
+    _assert_bit_identical(kelvin, stored.astype(np.float64) * float(factor))
 
 
 @pytest.mark.parametrize("loader_name", ["pyradiosky_file", "skyh5_multifile"])

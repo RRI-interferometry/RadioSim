@@ -266,7 +266,7 @@ def _make_point_psky_factory():
         def __call__(self):
             return self
 
-        def read(self, path):
+        def read(self, path, filetype=None):
             state["path"] = path
             self._stokes = files[path]
 
@@ -509,7 +509,7 @@ def test_skyh5_multifile_explicit_frequency_cross_check(monkeypatch, tmp_path):
         def __call__(self):
             return self
 
-        def read(self, path):
+        def read(self, path, filetype=None):
             self._stokes = stokes_by_path[path]
 
         @property

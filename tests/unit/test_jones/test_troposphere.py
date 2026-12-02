@@ -237,41 +237,6 @@ def test_every_mapping_function_is_exactly_one_at_zenith(component: str) -> None
     assert float(simple_mapping_function(0.5 * np.pi)) == pytest.approx(1.0, abs=1e-15)
 
 
-def test_the_niell_functions_reproduce_their_published_five_degree_values() -> None:
-    """Niell (1996) Figure 2: about 10.1 hydrostatic at 5 degrees, mid latitude.
-
-    His Figure 2 shows the hydrostatic mapping function at 5 degrees oscillating
-    between roughly 10.08 and 10.14 over the year for stations near 40-45
-    degrees latitude, and the wet function is close to 10.75.  Both are asserted
-    against those published values rather than against a value read back from
-    this implementation, which is the point of an oracle.
-    """
-    days = np.arange(1.0, 366.0, 5.0)
-    hydrostatic = np.array(
-        [
-            float(
-                niell_mapping_function(
-                    np.radians(5.0),
-                    component="hydrostatic",
-                    latitude_deg=45.0,
-                    height_m=0.0,
-                    day_of_year=day,
-                )
-            )
-            for day in days
-        ]
-    )
-
-    assert 10.05 < float(np.min(hydrostatic))
-    assert float(np.max(hydrostatic)) < 10.20
-    assert 0.005 < float(np.ptp(hydrostatic)) < 0.10
-
-    wet = float(
-        niell_mapping_function(np.radians(5.0), component="wet", latitude_deg=45.0)
-    )
-    assert wet == pytest.approx(10.75, abs=0.05)
-
-
 def test_the_niell_functions_stay_below_the_flat_atmosphere_limit() -> None:
     """A curved atmosphere is thinner along the line of sight than a flat one.
 
@@ -295,40 +260,6 @@ def test_the_niell_functions_stay_below_the_flat_atmosphere_limit() -> None:
         ratio = curved / flat
         assert np.all(np.diff(ratio) > 0.0)
         assert float(ratio[-1]) == pytest.approx(1.0, abs=2e-4)
-
-
-def test_the_seasonal_term_is_inverted_in_the_southern_hemisphere() -> None:
-    """Niell's own treatment: half a year is added to the phase below the equator.
-
-    The tables are indexed by *absolute* latitude, so a southern site at day
-    ``d`` must reproduce the northern site at ``d + 365.25/2`` exactly.  That is
-    the whole content of the inversion, and it is asserted rather than assumed.
-    """
-    northern = niell_mapping_function(
-        np.radians(20.0),
-        component="hydrostatic",
-        latitude_deg=45.0,
-        height_m=0.0,
-        day_of_year=200.0,
-    )
-    southern = niell_mapping_function(
-        np.radians(20.0),
-        component="hydrostatic",
-        latitude_deg=-45.0,
-        height_m=0.0,
-        day_of_year=200.0 + 0.5 * 365.25,
-    )
-    assert float(southern) == pytest.approx(float(northern), rel=1e-14)
-
-    # And the seasonal term is not a no-op at that latitude.
-    winter = niell_mapping_function(
-        np.radians(20.0),
-        component="hydrostatic",
-        latitude_deg=45.0,
-        height_m=0.0,
-        day_of_year=28.0,
-    )
-    assert abs(float(winter) - float(northern)) > 1e-5
 
 
 def test_the_latitude_interpolation_is_linear_between_the_tabular_rows() -> None:
@@ -360,10 +291,135 @@ def test_the_height_correction_applies_only_to_the_hydrostatic_component() -> No
     )
     assert np.all(elevated > sea_level)
 
+    wet_sea_level = niell_mapping_function(
+        altitudes, component="wet", latitude_deg=45.0, height_m=0.0
+    )
+    wet_elevated = niell_mapping_function(
+        altitudes, component="wet", latitude_deg=45.0, height_m=2000.0
+    )
+    np.testing.assert_array_equal(wet_elevated, wet_sea_level)
+
     with pytest.raises(TypeError):
         niell_mapping_function(  # type: ignore[call-arg]
             altitudes, component="wet", latitude_deg=45.0, unknown=1.0
         )
+
+
+_AT_OR_BELOW_THE_HORIZON_DEG = [0.0, -1e-6, -0.57, -5.0, -90.0, 180.0, 185.0]
+
+
+@pytest.mark.parametrize("alt_deg", _AT_OR_BELOW_THE_HORIZON_DEG)
+@pytest.mark.parametrize("component", ["hydrostatic", "wet"])
+def test_the_niell_functions_refuse_a_direction_at_or_below_the_horizon(
+    component: str, alt_deg: float
+) -> None:
+    """No slant path leaves the antenna there, so no number is the right one.
+
+    The continued fraction does not diverge at the horizon: unrefused, it runs
+    on to 56.3 (hydrostatic, 45 degrees north, sea level) and 130.2 (wet) at
+    -0.57 degrees, which look like mapping factors.  The message names the
+    function and the offending elevation, also when it hides in a batch of
+    good ones.
+    """
+    alt_rad = math.radians(alt_deg)
+    for value in (alt_rad, np.array([0.5, alt_rad, 1.0])):
+        with pytest.raises(
+            ValueError, match="niell_mapping_function is defined only above the"
+        ) as caught:
+            niell_mapping_function(
+                value, component=component, latitude_deg=45.0, height_m=1073.0
+            )
+        assert f"alt_rad={alt_rad!r} " in str(caught.value)
+
+
+@pytest.mark.parametrize("alt_deg", _AT_OR_BELOW_THE_HORIZON_DEG)
+def test_the_flat_mapping_refuses_a_direction_at_or_below_the_horizon(
+    alt_deg: float,
+) -> None:
+    """``1 / sin(el)`` is infinite at the horizon and negative below it."""
+    with pytest.raises(
+        ValueError, match="simple_mapping_function is defined only above the"
+    ):
+        simple_mapping_function(math.radians(alt_deg))
+
+
+def test_a_nan_elevation_is_refused_rather_than_mapped() -> None:
+    with pytest.raises(ValueError, match="niell_mapping_function .* alt_rad=nan"):
+        niell_mapping_function(math.nan, component="wet", latitude_deg=45.0)
+    with pytest.raises(ValueError, match="simple_mapping_function .* alt_rad=nan"):
+        simple_mapping_function(math.nan)
+
+
+@pytest.mark.parametrize("mapping_function", ["niell", "simple"])
+@pytest.mark.parametrize("zenith_opacity", [None, 0.1])
+def test_the_term_refuses_a_direction_below_the_horizon(
+    mapping_function: str, zenith_opacity: float | None
+) -> None:
+    """``minimum_elevation_deg: 0`` accepts what the horizon mask passes, no more.
+
+    Unrefused, an opacity below the horizon is a gain: ``exp(-tau_0 / (2 sin
+    el))`` is 152 at -0.57 degrees for ``tau_0 = 0.1``.
+    """
+    term = _term(mapping_function=mapping_function, zenith_opacity=zenith_opacity)
+    with pytest.raises(ValueError, match="is defined only above the horizon"):
+        _evaluate(term, _directions(np.array([30.0, -0.57])))
+
+
+@pytest.mark.parametrize("mapping_function", ["niell", "simple"])
+def test_an_opacity_only_term_refuses_a_direction_below_the_horizon(
+    mapping_function: str,
+) -> None:
+    """With both zenith delays zero the opacity is the term's only effect.
+
+    The refusal must not depend on the delay path running first.
+    """
+    term = _term(
+        hydrostatic_m=0.0,
+        wet_m=0.0,
+        mapping_function=mapping_function,
+        zenith_opacity=0.1,
+    )
+    with pytest.raises(ValueError, match="is defined only above the horizon"):
+        _evaluate(term, _directions(np.array([30.0, -0.57])))
+
+
+@pytest.mark.parametrize("alt_deg", [0.0, -1e-6, -0.57, -5.0, -90.0])
+@pytest.mark.parametrize("zenith_opacity", [None, 0.1])
+def test_the_opacity_attenuation_refuses_a_direction_at_or_below_the_horizon(
+    zenith_opacity: float | None, alt_deg: float
+) -> None:
+    """Called on its own, the factor would be a gain: 152 at -0.57 degrees.
+
+    ``exp(-tau_0 / (2 sin el))`` with ``sin el < 0`` exceeds one, so an
+    unrefused call would brighten the sky.  The refusal holds without an
+    opacity too, so the method has one domain whatever the configuration.
+    """
+    term = _term(zenith_opacity=zenith_opacity)
+    with pytest.raises(
+        ValueError,
+        match="TroposphereJones.opacity_attenuation is defined only above the",
+    ):
+        term.opacity_attenuation(_directions(np.array([30.0, alt_deg])))
+
+
+def test_the_refusal_names_the_first_offending_elevation() -> None:
+    """In a batch with several bad directions the message names the first."""
+    directions = _directions(np.array([30.0, -0.1, 60.0, -0.2]))
+    altitudes = np.asarray(directions.alt_rad, dtype=np.float64)
+    first, second = float(altitudes[1]), float(altitudes[3])
+    calls = (
+        lambda: niell_mapping_function(
+            altitudes, component="hydrostatic", latitude_deg=45.0
+        ),
+        lambda: simple_mapping_function(altitudes),
+        lambda: _term(zenith_opacity=0.1).opacity_attenuation(directions),
+    )
+    for call in calls:
+        with pytest.raises(ValueError) as caught:
+            call()
+        message = str(caught.value)
+        assert f"alt_rad={first!r} " in message
+        assert repr(second) not in message
 
 
 def test_an_unknown_component_is_rejected() -> None:
@@ -880,19 +936,22 @@ def _float64_floor(reference: float, *, height_m: float, elevation_rad: float) -
     """The tolerance a float64 implementation can be held to at one point.
 
     The height correction is the difference of two numbers near ``1/sin E``, so
-    its rounding scales with ``H_km / sin E`` rather than with the result.
-    RTKLIB's ``nmf()`` and this module both land within ``1.34 eps (m + H_km /
+    its rounding scales with ``|H_km| / sin E`` rather than with the result.
+    RTKLIB's ``nmf()`` and this module both land within ``1.34 eps (m + |H_km| /
     sin E)`` of the exact values on the fixture's grid; four is the margin.
     """
-    return 4.0 * _EPSILON * (reference + height_m / 1000.0 / math.sin(elevation_rad))
+    return (
+        4.0 * _EPSILON * (reference + abs(height_m) / 1000.0 / math.sin(elevation_rad))
+    )
 
 
 def test_the_niell_functions_match_the_extended_precision_grid() -> None:
     """Every latitude, season, height and elevation of the reference grid.
 
     Latitudes from pole to pole through every tabular node and the equator,
-    four quarter-years from day 28 plus both ends of the year, heights from sea
-    level to 5 km, elevations from zenith down to 3 degrees -- held to the
+    four quarter-years from day 28 plus both ends of the year, heights from 430 m
+    below sea level (the height correction is linear through zero) to 5 km,
+    elevations from zenith down to 3 degrees -- held to the
     float64 floor, not to a percentage.
     """
     elevations = [math.radians(e) for e in niell_reference.ELEVATIONS_DEG]

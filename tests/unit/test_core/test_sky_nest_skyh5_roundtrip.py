@@ -460,12 +460,12 @@ def test_single_pixel_stored_without_a_pixel_axis_still_loads(
     np.testing.assert_array_equal(np.asarray(healpix.v_maps)[:, 0], stokes[3])
 
 
-def test_missing_indices_are_reported_by_pyradiosky(precision, tmp_path):
+def test_missing_indices_are_refused_by_name(precision, tmp_path):
     path = tmp_path / "missing.skyh5"
     _write_index_file(path, np.arange(10), hpx_order="ring")
     with h5py.File(path, "r+") as handle:
         del handle["Header/hpx_inds"]
-    with pytest.raises(ValueError, match="Expected parameter hpx_inds is missing"):
+    with pytest.raises(ValueError, match=r"missing\.skyh5' has no Header/hpx_inds"):
         load_pyradiosky_file(str(path), precision=precision)
 
 

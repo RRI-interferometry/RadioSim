@@ -190,9 +190,12 @@ def cli(
 )
 @click.option(
     "--output",
-    default="visibilities.h5",
-    show_default=True,
-    help="Exact final result artifact path",
+    default=None,
+    help=(
+        "Exact final result artifact path, with the extension of --format: "
+        ".h5, .summary.json, .ms or .uvfits (appended when the name has none)  "
+        "[default: 'visibilities' with that extension]"
+    ),
 )
 @click.option(
     "--format",
@@ -200,7 +203,11 @@ def cli(
     type=_RESULT_FORMAT_CHOICES,
     default="hdf5",
     show_default=True,
-    help="Output format",
+    help=(
+        "Output format. A path or run this format cannot hold is refused "
+        "before anything is computed, apart from the refusals the user guide "
+        "lists as coming after the run"
+    ),
 )
 @click.option(
     "--backend",
@@ -261,7 +268,7 @@ def simulate(
     frequencies: str,
     channel_widths_mhz: str,
     sky_model: str,
-    output: str,
+    output: str | None,
     output_format: str,
     backend: BackendStrategy,
     latitude: float,
@@ -271,7 +278,14 @@ def simulate(
     duration_seconds: float,
     time_step_seconds: float,
 ) -> None:
-    """Run simulation with CLI arguments."""
+    """Run a simulation from CLI arguments and save one result artifact.
+
+    --output and --format must agree, and the format must be able to hold the
+    run. UVFITS needs evenly spaced channels as wide as their spacing, 1 to
+    255 antennas numbered 0 to 254, antenna names of at most 8 ASCII
+    characters, diameters exact in single precision and an ASCII telescope
+    name. A refusal exits 1 before the simulation starts.
+    """
     sys.exit(
         run_simulate_mode(
             antenna_layout=antenna_layout,
@@ -396,8 +410,9 @@ def run_config_mode(
             ),
             check_input_paths=True,
         )
+        workflow = bundle.workflow
         workflow_plan = preflight_cli_workflow(
-            bundle.workflow,
+            workflow,
             runtime=bundle.runtime,
         )
     except ConfigResolutionError as error:
@@ -435,6 +450,12 @@ def run_config_mode(
 
     simulator = Simulator.from_resolved(bundle)
     try:
+        if workflow.save_results:
+            try:
+                simulator.check_result_format(workflow.result_format)
+            except ResultIOError as error:
+                render_workflow_error(error, command="config mode")
+                return 1
         simulator.run()
     except Exception as error:
         logger.error(f"Simulation failed: {error}")
@@ -449,7 +470,7 @@ def run_config_mode(
 
         saved_files = run_cli_workflow(
             simulator,
-            bundle.workflow,
+            workflow,
             runtime=bundle.runtime,
             provenance=bundle.provenance,
             verbose=verbose,
@@ -477,7 +498,7 @@ def run_simulate_mode(
     frequencies: str,
     channel_widths_mhz: str,
     sky_model: str,
-    output: str,
+    output: str | None,
     output_format: str,
     backend: BackendStrategy,
     latitude: float,
@@ -541,19 +562,27 @@ def run_simulate_mode(
             InstrumentLocationConfig,
             LayoutFileSourceConfig,
         )
+        from radiosim.io.result_errors import ResultIOError
         from radiosim.io.result_format import (
             ResultFormat,
+            default_result_name,
             preflight_result_target,
             require_result_dependencies,
         )
 
         result_format = ResultFormat(output_format)
-        _ = preflight_result_target(
-            output,
-            result_format,
-            overwrite=False,
-        )
-        require_result_dependencies(result_format)
+        if output is None:
+            output = default_result_name(result_format)
+        try:
+            _ = preflight_result_target(
+                output,
+                result_format,
+                overwrite=False,
+            )
+            require_result_dependencies(result_format)
+        except ResultIOError as error:
+            logger.error(f"Output refused before the simulation: {error}")
+            return 1
 
         loader_name, defaults = loader_registry.resolve_request(sky_model, {})
         meta = loader_registry.meta(sky_model)
@@ -607,6 +636,12 @@ def run_simulate_mode(
             visibility=visibility,
             execution=execution,
         )
+
+        try:
+            simulator.check_result_format(result_format)
+        except ResultIOError as error:
+            logger.error(f"Output refused before the simulation: {error}")
+            return 1
 
         _ = simulator.run()
         saved_path = simulator.save(
@@ -693,19 +728,28 @@ def run_validate_mode(config: str) -> int:
         check_workflow_document,
         render_preflight_failures,
         render_resolved_summary,
+        unresolved_instrument_checks,
     )
 
     report = Simulator.from_resolved(bundle).preflight()
+    workflow = bundle.workflow
+    if report.instrument is None:
+        report = unresolved_instrument_checks(workflow, report)
     failures: list[tuple[str, Exception]] = [
         (failure.stage, failure.error) for failure in report.failures
     ]
     failures.extend(
         ("workflow", error)
-        for error in check_workflow_document(bundle.workflow, runtime=bundle.runtime)
+        for error in check_workflow_document(
+            workflow, runtime=bundle.runtime, instrument=report.instrument
+        )
     )
     if failures:
         render_preflight_failures(
-            failures, command="validate", withheld=report.withheld
+            failures,
+            command="validate",
+            withheld=report.withheld,
+            deferred=report.deferred,
         )
         return 1
 

@@ -238,6 +238,444 @@ Fixed
   eight earlier values reproduce. ``configs/receptor_circular_example.yaml``,
   also random, did not move. The tables held no cell of another platform.
 
+- The UVFITS export of a ``complex64`` (``fast`` preset) result rounds each
+  visibility to ``complex64`` once instead of twice. The convention-mapped cube
+  was cast to ``complex64`` before pyuvdata phased it, and the phasing then
+  rounded the product to ``complex64`` again. UVFITS now does what the
+  Measurement Set export does: the mapping and the phasing run in
+  ``complex128`` and the phased cube is rounded once. **Results
+  change:** the visibilities of ``complex64`` UVFITS files.
+  Sample: polarized five-source runs of 12 antennas (78 baselines with the
+  autos), 8 times 437 s apart, 8 channels from 101.3 to 197.2 MHz; the real and
+  imaginary parts are counted separately (39,936 per file). Metric: the stored
+  component, read from the file, against the solver's value phased with 200-bit
+  arithmetic (using the phased ``w`` of the projected object) and rounded once to binary32.
+  Before, 10,360 components differed (linear receptors) and 10,464 (circular),
+  and 5,138 with an unpolarized sky; after, none in all three. Linear polarized
+  case, component error as a fraction of the largest ``|V|``: worst 8.0e-8
+  before and 4.5e-8 after, RMS 3.0e-9 and 2.1e-9; the after values equal those
+  of rounding the 200-bit reference once. A second sample with baselines up to
+  39 km, 1.1 to 2.85 GHz, 10 antennas, 7 times (24,640 components): 6,446
+  differed before and 7 after, by the ``float64`` error of the phase
+  arithmetic. Parent and new exports of the same runs compared: 7
+  ``complex128`` UVFITS files are byte-identical; in 7 ``complex64`` UVFITS
+  files visibilities change (5,138 to 10,527 of 39,936 components in six,
+  6,447 of 24,640 in the long-baseline one) while the primary header, weights,
+  group parameters and antenna table rows do not; in 16 Measurement Sets
+  (``complex128`` and ``complex64``, including flagged and subnormal data)
+  ``DATA`` is bit-identical and the one column of 139 that differs is the
+  wall-clock ``HISTORY/TIME``. ``scientific_sha256`` is unchanged in these
+  runs. The UVFITS projection of a ``complex64`` result needs more memory: its
+  ``tracemalloc`` peak (60 antennas, 19 times, 64 channels) rose from 359 to
+  414 MB, the value of the Measurement Set projection.
+- A Gaussian source at a celestial pole now keeps its shape in the direct
+  solvers, and the local derivatives behind the Q/U transport angle and the
+  Gaussian axes are exact instead of finite differences. The Gaussian axes
+  (``icrs_tangent_axes_enu``) were differences of Astropy
+  ``directional_offset_by`` points, and Astropy's ``offset_by`` ignores the
+  sign of the step for a start point with ``cos(lat) < 1e-12``; both axes of
+  such a source were ``[0, 0, 0]`` to rounding and it was solved as a point
+  source. End to end through ``rime`` (60 x 20 arcsec FWHM at PA 30 deg, RA
+  0.6 rad, sites at latitude +-85 deg, the 10 km east-west baseline, first of
+  two times), the Gaussian-to-point amplitude ratio at the pole was 1 at both
+  100 and 150 MHz and is now 0.066490 and 0.002245 (north pole), 0.082293 and
+  0.003627 (south pole). These equal, to the six digits printed, the ratios of
+  the same source 2e-12 to 1e-4 rad off the pole along its RA, on the old and
+  the new code. The supplied RA names the axes of a source exactly at a pole.
+  The new module ``core/apparent_tangents.py`` differentiates Astropy's
+  pressure-zero ICRS to AltAz map (solar light deflection, aberration, one
+  rotation) analytically, with the parameters from Astropy's ``erfa_astrom``.
+  Measured against a 60-digit reference on 1,000 random directions at each of
+  2 sites and 2 epochs, the largest transport-angle error (absolute, in the
+  basis at Astropy's float64 alt/az) falls from 7.2e-12 to 2.2e-15 rad in
+  ICRS, 9.7e-12 to 8.0e-16 in Galactic and 1.3e-11 to 1.2e-15 in FK5
+  coordinates, and the largest error of a Gaussian axis component from 1.2e-11
+  to 5.4e-16. Within 1e-3 rad of a pole the axes were further off: up to
+  1.3e-8 in a component, now 4.2e-16 (17 colatitudes from 1e-11 to 1e-3 rad,
+  both poles, 2 sites x 2 epochs). Polarized visibilities and Gaussian
+  envelopes change accordingly. Next to the Sun the finite differences were
+  further off: on 7 directions at each separation (one site and epoch) the
+  angle error was up to 1.6e-9 rad at 0.3 deg from the Sun's centre and 1.0e-2
+  rad at 0.0811 deg, and is now at most 4.1e-15 rad at both. The angle no
+  longer uses ``offset_by`` or a copy of its 1e-12 threshold, accepts
+  coordinates of any shape, and raises ``ValueError`` for an array of times or
+  for a frame whose map to ICRS is not a rotation (FK4 or an apparent frame;
+  the solvers pass ICRS and Galactic coordinates). One limit is unchanged and
+  is now in the docstring of ``tangent_basis_angle``: the angle follows
+  catalogue North alone, and light deflection shears the map, so it differs
+  from the rotation read from East by up to 2.0e-8 rad at 90 deg from the Sun
+  and 2.6e-6 rad at 10 deg (9 directions at each separation).
+  Six production characterization cubes move on osx-arm64, in both locked
+  Python environments (five tapered-beam workloads and the full-efield one).
+  Against the same runs with the reference's angles and axes, the largest
+  difference falls from between 1.5e-13 and 2.1e-13 of the largest
+  visibility to at most 1.4e-16 of it (Python 3.11). The historical pins are
+  kept, under an ablation that restores the finite differences.
+  The conversion of a Galactic HEALPix map to point sources rotates Q/U by
+  the angle of the rotated Galactic North vector. It used the position angle
+  towards the Galactic pole, whose error grows as about 1e-16 over the
+  colatitude: up to 4.0e-12 rad on 480 pixels at nside 8192 (the first and
+  last 40 and 400 random ones) and 4.9e-13 rad on the same choice at nside
+  1024, now 3.3e-16 rad at both.
+- **Breaking:** ``niell_mapping_function`` and ``simple_mapping_function`` raise a
+  ``ValueError`` that names the function and the elevation when a direction is
+  not above the horizon (``0 < alt_rad < pi``) or is ``nan``. The Niell functions
+  used to return a number there: at 45 deg N on day 28, 37.36 (hydrostatic, sea
+  level) and 57.14 (wet) at 0 deg, 56.31 and 130.23 at -0.57 deg, -10.77 and
+  -10.88 at -5 deg, and ``inf`` at 0 deg for the hydrostatic function at 1073 m;
+  ``1 / sin(el)`` returned ``inf`` at 0 deg and negative values below it.
+  ``TroposphereJones.compute_jones_batch`` refuses the same directions through
+  them; with ``minimum_elevation_deg: 0`` and a zenith opacity of 0.1 it used to
+  return a matrix of modulus 152 at -0.57 deg. ``TroposphereJones.opacity_attenuation``
+  refuses them too when called on its own, with or without an opacity; it used
+  to return that gain of 152. No run through the solvers
+  changes: both keep a direction only when its altitude is strictly positive,
+  and the lowest altitude that reached a mapping function in six runs (five
+  point-source runs with 3000 sources over 12 h, one NSIDE-16 HEALPix run over
+  10 h) was 2.7e-4 deg. Those six cubes are bit-identical to before, as are
+  540,960 values from 1e-12 deg to zenith: the mapping factors from pole to pole
+  and from -430 m to 5 km, and ``T`` matrices at four latitudes.
+
+  Two conventions of the Niell hydrostatic function that implementations do not
+  share are now documented and unchanged. The height correction stays linear for
+  a site below sea level, as in RTKLIB and GNSSTk; Orekit drops it there. At
+  -430 m and 3 deg that changes the mapping function by 0.0253 in absolute
+  terms, about 1.7e-3 of its value, or 58 mm on a 2.3 m zenith delay. The
+  southern half-year is 182.625 days, as in RTKLIB and GNSSTk; Schueler (2001)
+  and Orekit use 183 days. At 3 deg that changes the mapping function by at
+  most 5.6e-4 in absolute terms, 3.8e-5 of its value, or 1.3 mm on a 2.3 m
+  zenith delay (scan of southern latitudes every 2.5 deg and days every 0.25).
+
+- ``realistic_foreground_sky`` makes the checks that need no data before any
+  request. It loaded the diffuse map, then the bright catalogue, and only then
+  checked the threshold chain, so a floor that had to fail downloaded the whole
+  catalogue first: with the default ``haslam`` + ``gleam`` and
+  ``bright_catalog_flux_min_jy`` of 3.29, 3.0 and 0.5 Jy (the scaled cut is
+  3.294 Jy), one pygdsm construction and one VizieR table request each, then
+  "Threshold-chain violation". Those three floors now raise the same message
+  with no request of either kind. The catalogue's frequency comes from its
+  registry entry (for WENSS, whose loaded rows decide between its parts' 325 and
+  352 MHz, a floor is refused early only if it fails at both) and the diffuse
+  subtraction from the registry or the ``provenance`` in ``diffuse_kwargs``. The
+  confusion band, its dN/dS preset's frequency and an unsubtracted template
+  (``gsm2008``, ``gsm2016``, ``lfsm``) are checked there too. What only the
+  diffuse load can tell is checked before the catalogue is requested, and the
+  whole check still runs on the loaded layers. A catalogue that needs no network
+  (``test_sources``) is now loaded before the diffuse map, and one that
+  the default ``mixed_model_policy`` is sure to refuse beside a declared
+  template fails there, by name.
+  ``nvss``, ``sumss``, ``tgss`` and ``vlass`` over the whole sky are refused
+  by name before the download when the floor is below the flux of the table's
+  brightest row of nonzero width (858.4, 105.8, 9228.1 and 10.05 Jy, read from
+  VizieR on 2026-12-02): the recipe cannot rasterize a Gaussian and raised
+  after the download. Loads that may hold no such row (a ``region``,
+  ``max_rows``, a higher floor) are decided by the rows as before. With a
+  ``region`` the combined sky's coverage is now ``PARTIAL_SKY`` with the
+  region's footprint; it was ``UNKNOWN`` for a catalogue without a packaged
+  survey footprint (GLEAM among them), although the diffuse layer fills the
+  region and the catalogue was cut to it. It stays ``UNKNOWN`` when
+  ``diffuse_kwargs`` or ``bright_catalog_kwargs`` gives its layer another
+  region. No other field changes: over 129 recipe calls that loaded before
+  (GLEAM from its recorded answers, ``test_sources``, and 16 VizieR names
+  answered with no row; a stand-in pygdsm map; three precision presets), every
+  field of the returned model is equal bit for bit, except the coverage, its
+  fraction and its footprint in 13 calls with a ``region``.
+- ``radiosim simulate`` settles the output path and format before the simulation.
+  ``--output`` no longer defaults to ``visibilities.h5`` for every format: without
+  it the artifact is ``visibilities`` with the extension of ``--format``, so
+  ``--format summary_json``, ``ms`` or ``uvfits`` alone no longer fails on the
+  extension. A path that does not match the format is still refused before the
+  simulation (``--format summary_json --output result.json`` needs
+  ``.summary.json``), and the message now gives a name that is accepted and, where
+  the path names another format, that format.
+
+  Refusals that came only after the simulation had run now come before it, in
+  ``simulate`` and, where marked (c), in ``radiosim --config`` too:
+
+  - a run UVFITS cannot hold (c): unevenly spaced or unequal channels, a channel
+    width that is not the spacing (the 100, 150, 200 MHz example of the CLI help
+    with ``--format uvfits``), more than 255 antennas, or an antenna number above
+    254;
+  - for UVFITS, antenna names longer than 8 characters or not ASCII, antenna
+    diameters that are not exact in single precision, and a telescope name that
+    is not ASCII (c). UVFITS refused each of these after the run before as well
+    (sample: one ``simulate`` run per case at the parent commit): "temporary
+    UVFITS readback changed telescope metadata" for a 9-character name and for
+    14.6 m, "standard input antenna identity must be unique" for two names
+    sharing their first 8 characters, and "atomic UVFITS transaction failed" for
+    a non-ASCII antenna name and for a non-ASCII telescope name. The message now
+    names the rule, also from ``Simulator.save``;
+  - for UVFITS, antenna names holding ``!`` or BEL, which pyuvdata's UVFITS
+    reader deletes (c). Before, the run finished and UVFITS refused the name
+    with "temporary UVFITS readback changed telescope metadata" (one run each).
+    HDF5 and MS write such names, and they read back unchanged (one run per
+    character and format);
+  - for UVFITS, antenna names holding NUL (c). Before, all four formats refused
+    such a name after the run and left no file (one run per format): UVFITS and
+    MS with "telescope_snapshot.antennas[1].name must not contain NUL", HDF5
+    with "instrument/antenna/name[1] contains a NUL byte", summary JSON with
+    "summary strings must be NUL-free". HDF5, MS and summary JSON still refuse
+    it only after the run. The UVFITS message says to remove the NUL; the other
+    UVFITS rules still advise HDF5 or MS, which wrote one case of each listed
+    rule (11 cases);
+  - a name with a second dot for HDF5, MS or UVFITS, such as ``run.v1.h5``: the
+    path check accepted it and the writer refused it;
+  - an output directory that is not writable (c).
+
+  ``radiosim validate`` reports the UVFITS rules for a ``workflow`` that saves
+  UVFITS, and names the antenna rules as not checked when the instrument is not
+  resolved. ``Simulator.check_result_format(format)`` makes the same check from
+  Python without running anything. Refusals that still come after the run
+  include the 16000-byte limit on the MS and UVFITS projection history, a
+  character outside printable ASCII in a string the UVFITS projection history
+  carries (a non-ASCII antenna layout path, or DEL in an antenna name), checks on
+  the computed visibilities, and filesystem failures.
+
+  ``radiosim validate`` no longer says that a step failed when an instrument source
+  (``uvfits``, ``measurement_set``, or ``known_telescope`` with ``allow_network``)
+  was only left to setup. Those checks, baseline selection among them, are listed
+  under "Not checked because setup reads the instrument source", in the new
+  ``PreflightReport.deferred``;
+  ``withheld`` now holds only checks kept back by a failure. Its line for a
+  failed instrument resolution, which ends "instrument resolution failed", now
+  names baseline selection too. The report also carries the resolved
+  ``instrument``.
+
+  A ``channel_frequencies_hz`` or ``channel_widths_hz`` entry that YAML reads as
+  text is rejected with its index, its text and a spelling of the number that YAML
+  reads as a float, instead of "must be one-dimensional". PyYAML reads a number
+  with an exponent as a float only with a decimal point and a signed exponent:
+  ``1.0e+8`` is a float, ``1.0e8``, ``1e8`` and ``1e+8`` are text.
+
+- **Breaking:** ``pyradiosky_file`` and ``skyh5_multifile`` now read, interpret
+  and refuse the contents of a skyh5 file by one set of rules (``load_skyh5``
+  follows ``pyradiosky_file``, except for the native polarized files it restores
+  itself). Results change for these files:
+
+  - A HEALPix file in the Supergalactic frame loaded through ``pyradiosky_file``
+    as a Galactic map with the same pixel values, because the loader looked for
+    the text ``galactic`` in the frame name (``galacticlsr`` matched too). Both
+    loaders now refuse every HEALPix frame other than ICRS and Galactic, naming
+    the file and the frame. ``skyh5_multifile`` refused a Supergalactic file
+    with a raw pydantic ``ValidationError``.
+  - ``skyh5_multifile`` now honours the frame of older file layouts, where
+    pyradiosky looks for it. A HEALPix file with the text entry ``Header/frame``
+    and no ``Header/hpx_frame`` was read as ICRS whatever the entry said, and one
+    with a text ``Header/hpx_frame`` raised a ``KeyError``. A file that states no
+    frame is still ICRS, as in pyradiosky, now with a warning that names it. A
+    frame group without a ``frame`` entry, which pyradiosky reads as ICRS without
+    a warning, is refused.
+  - The default reference frequency of a ``pyradiosky_file`` point source file is
+    its lowest channel; it was the first channel as stored. ``skyh5_multifile``
+    already used the lowest. The reference flux, Q, U and V, ``ref_freq`` and
+    the sources a ``flux_limit`` keeps change for a ``full`` or ``subband`` point
+    file whose first channel is not its lowest, unless
+    ``reference_frequency_hz`` is given.
+  - ``pyradiosky_file`` scales a HEALPix file stored in float32 in a prefixed
+    temperature unit (mK, uK, kK, ...) to kelvin in float64; it did so in
+    float32, off by up to 1.03e-7 relative in the 384 I and Q values of an NSIDE-4
+    file in mK.
+  - Channels at most 1 Hz apart, in one file or in the files of a set, are the
+    same channel and are refused, naming them; frequencies further apart are
+    distinct. ``skyh5_multifile`` already did this; ``pyradiosky_file`` refused
+    an exactly repeated HEALPix frequency only, and raised a raw
+    ``ValidationError`` for an exactly repeated point frequency.
+  - A frequency that is not finite and positive names the file; a single-channel
+    ``full`` point file with one loaded through ``pyradiosky_file``. A
+    logarithmic unit (``dex(Hz)``) or a structured one (``(Hz, Hz)``) is refused
+    by name.
+  - A HEALPix ``Data/stokes`` unit is read as astropy reads it and otherwise in
+    the spellings RadioSim adds, in both loaders. ``JY/SR``, ``JY/STERADIAN``,
+    ``K_RJ``, ``K (RJ)``, ``mK_RJ`` and ``KELVIN`` now load through
+    ``pyradiosky_file`` too, and the text ``TK`` or ``MK``, which pyradiosky
+    writes for tera- and megakelvin, through ``skyh5_multifile``. A unit of
+    ``dex(K)`` loaded through ``skyh5_multifile`` as 10 K per unit and is refused.
+  - ``skyh5_multifile`` refuses, as pyradiosky does, a ``Header/hpx_order`` other
+    than ``ring`` and ``nested`` in any case (any other text, ``nest`` included,
+    was read as RING), a ``Header/Nfreqs`` that is not a whole number, a HEALPix ``Data/stokes`` with more than one frequency or more than four Stokes
+    parameters (the rest was ignored), a ``Header/freq_array`` of more than one
+    frequency, and a ``Header/Ncomponents`` that disagrees with ``hpx_inds``. Both
+    loaders refuse a ``Header/nside`` that is not a whole number (4.5 was read as
+    4).
+
+  Files that loaded through one loader or failed without reason now load through
+  both: a file without ``Header/history``; a file whose text entries are
+  variable-length strings (``AttributeError: 'bytes' object has no attribute
+  'tobytes'`` from pyradiosky); in ``skyh5_multifile`` a HEALPix file without
+  ``Header/hpx_order`` (RING, as in pyradiosky), a frequency stored without an
+  axis, and a point file whose name does not end in ``.skyh5``.
+
+  Errors about the contents of a file name it and are ``ValueError``. In a survey of 534 loads of valid, damaged and odd one-file and one-set
+  inputs, 328 errors did not name a file before and one does not now (the
+  ``frequencies`` cross-check of a ``skyh5_multifile`` set, which concerns no
+  single file). Among them: a missing entry (``KeyError``), a group in place of a
+  dataset (``TypeError``), an ``nside`` that is not a power of two, a point file
+  in ``K sr`` (``UnitConversionError``; convert it to Jy first), a ``subband``
+  HEALPix file of one to three channels (scipy's error about boundary
+  derivatives: pyradiosky's cubic interpolation needs four), a requested
+  frequency the file does not hold, and a file that is not HDF5. The frame
+  mismatch error of a ``skyh5_multifile`` point set gives both frames with their
+  attributes.
+
+  Valid files load as before. Of 1942 loads (NSIDE-4 HEALPix and point files
+  written by pyradiosky, not a full cross product of these factors: six pixel layouts, RING and NESTED, six units, float32
+  and float64, four spectral types, ICRS, Galactic and six other point frames, Hz
+  and MHz, three presets, no region, a cone and the whole sky; 1334
+  through ``pyradiosky_file``, 384 through ``skyh5_multifile`` and 224 through
+  ``load_skyh5``), all succeed on both versions, 1874 are identical in
+  every field of the model, and the other 68 are the intended changes above: 64
+  of float32 files in mK, uK or kK and 4 of unsorted point files read at the
+  default reference frequency.
+
+- ``HealpixData.is_sparse`` is now true for a full-sky map whose ``hpx_inds`` is
+  not in ascending order. Such a map counted as dense, so ``require_dense`` and
+  ``to_dense`` returned it with its columns in the stored order, and
+  ``reordered``, ``zero_outside_mask``, ``cropped_to_mask`` and the conversion to
+  point sources used column ``j`` as pixel ``j``. ``to_dense`` now places every
+  column at the pixel ``hpx_inds`` names, and operations that need a dense map ask
+  for it. The loaders reach this state for a full-sky file stored in another
+  order and loaded with a whole-sky ``region``; their maps and pixel numbers are
+  unchanged. The direct-sum solver reads each column with its own pixel number
+  and is not affected; plotting, regridding and bright-source subtraction are.
+
+- **Breaking:** ``pyradiosky_file`` (and ``load_skyh5``, except for the native
+  polarized files it restores itself) now validates a HEALPix skyh5 file's
+  ``Header/hpx_inds`` before pyradiosky reads it, with the checks
+  ``skyh5_multifile`` applies. A non-integer, non-1-D or empty array, an entry
+  outside ``[0, 12 * nside**2)``, a repeated entry, and a three-dimensional
+  ``Data/stokes`` whose pixel axis differs in length from ``hpx_inds`` each
+  raise a ``ValueError`` that names the file and the problem, for full-sky and
+  partial-sky files, RING and NESTED, with and without a ``region``. What the
+  same loads did before, measured on one-channel NSIDE-4 files in both
+  orderings:
+
+  - A full-length array with a repeated entry loaded with no error when no
+    ``region`` was given: the pixel named twice (6, at positions 5 and 6) kept
+    the later row and the pixel named by no entry (5) was 0 K. An array of 193
+    entries, the whole grid and then pixel 0 again, also loaded, with pixel 0
+    holding the last row.
+  - A full-length array with negative entries between -192 and -1 loaded with no
+    error when no ``region`` was given, the negative entries counting back from
+    the end of the map. With -1 in place of 0, row 0 went to pixel 191 and was
+    overwritten by row 191, and pixel 0 was 0 K. With -1 in place of 191, or
+    with every entry shifted down by 192, the map was the valid file's. An
+    unsigned 64-bit entry of ``2**64 - 1`` was read as -1.
+  - A full-length array with an entry of 192 or 1000000 raised a bare
+    ``IndexError`` when no ``region`` was given.
+  - A 0-d ``hpx_inds`` loaded as a one-pixel sky.
+  - Repeated, negative and too-large entries in a partial-sky file, and in a
+    full-length array loaded with a ``region``, already raised ``ValueError``,
+    without naming the file.
+  - pyradiosky's reader already stopped non-integer (float, bool, complex and
+    byte-string) and 2-D arrays and arrays whose length differs from the Stokes
+    pixel axis, with a ``ValueError`` that does not name the file, and an empty
+    array, with a bare ``IndexError``.
+
+  No load of a valid ``hpx_inds`` changed in the sample tried: 1752 loads of
+  NSIDE-4 files and one point file, not a full cross product of these factors:
+  natural, reversed and permuted full sky, ascending and shuffled partial sky,
+  all pixels but one and a single pixel; five integer types of ``hpx_inds``;
+  RING and NESTED; K, mK and Jy/sr; ICRS and Galactic; 'full', 'subband',
+  'spectral_index' and 'flat'; no ``region``, a cone and the whole sky; the
+  precise and standard presets; the file's frequencies and explicit ones. The
+  1584 that loaded before are bit-identical in every field of the model; the
+  other 168 ('spectral_index' and 'flat' without frequencies) fail identically.
+
+- The ``bbs`` loader now reads the following as DP3 does, where it misread or
+  rejected them (``SkymodelToSourceDB.cc``). A right ascension with a negative
+  zero hour field keeps its sign (``-00:30:00`` loaded as +7.5 deg, now
+  -7.5 deg), and the ``h``/``m``/``s`` form subtracts the minutes of any
+  negative hour (``-01h30m00s`` loaded as -7.5 deg, now -22.5 deg). A fixed
+  value in the format line (``Type=fixed'POINT'``) takes no field of the rows;
+  it used to take one, which shifted every later field. Double-quoted
+  format-line values are read; they were ignored. ``LogarithmicSI`` also accepts
+  ``t``, ``yes``, ``y``, ``1``, ``f``, ``no``, ``n`` and ``0`` in any letter
+  case. A file without a format line whose first row holds a source type is read in DP3's
+  default layout (``Name, Type, Ra, Dec, I, Q, U, V, MajorAxis, MinorAxis,
+  Orientation``); the numeric 12-column layout is unchanged and stays in
+  degrees. ``# (...)=format`` without a space is a format line. In a file with
+  a format line, a row with zero polarization and a ``RotationMeasure`` stores
+  Q = U = +0 (one or both could be -0). It needs no ``ReferenceFrequency``
+  when it has no spectral terms and, if it gives Q = U = 0 rather than a zero
+  ``PolarizedFraction``, a ``ReferenceWavelength``; a zero-polarization row
+  with a ``SpectralIndex`` and no ``ReferenceFrequency``, or with Q = U = 0
+  and neither reference, is still rejected (OSKAR's numeric layout reads Q, U
+  and ``RotationMeasure`` as before). Sample: 4,000 generated
+  files of one to three rows with these features, against DP3's own parser
+  functions compiled from its source and linked to casacore. Metric: every
+  stored field. 2,990 files load on both sides with equal Stokes values,
+  reference frequencies, spectral terms, ``LogarithmicSI`` and Gaussian shapes
+  and with positions within 2.7e-15 rad; RadioSim rejects the other 1,010, for
+  the reasons in the next paragraph or, in 142 of them, for a value DP3 rejects
+  as well. 3,000 generated files without these features load bit-identically
+  to before.
+
+  **Breaking:** where DP3, OSKAR and WSClean read a row differently, the row is
+  rejected. An empty Stokes I field is 1 Jy in DP3 and 0 Jy in OSKAR and
+  WSClean. A format without a Stokes I column gives 1 Jy in DP3 and 0 Jy in
+  WSClean, and OSKAR refuses the file. RadioSim dropped such a row, or kept it
+  at 0 Jy with ``LogarithmicSI=false``; it now rejects an empty or missing
+  Stokes I. A ``GAUSSIAN`` row with an empty or missing ``MajorAxis`` or
+  ``MinorAxis``, or an empty or missing ``Orientation`` with unequal axes, is
+  rejected too: an empty field is 1 arcsec or 1 deg in DP3 and 0 in the others,
+  and RadioSim used 0. ``LogarithmicSI`` words DP3 reads by their first letter
+  only (``tru``) are still rejected.
+
+  More rejected rows raise a ``ValueError`` naming the file and the line. A
+  position field without a number, such as ``h`` or ``d``, raised a bare
+  ``IndexError``. Arithmetic beyond the floating-point range while a polarized
+  row is evaluated raised a bare ``OverflowError``, or a ``ValueError`` whose
+  only reason was "math domain error"; the message now names the fields
+  involved. An ordinary-polynomial row with Stokes I = 0 that carries Q, U or
+  V, also one whose Stokes I is 0 only in the model's flux precision
+  (``1e-50`` under ``PrecisionConfig.fast()``), was refused by the model after
+  every row was read, naming neither the file nor the row; it is now checked
+  per row, so a file with a later bad row names this one if it comes first,
+  and a row the flux limit removes is not checked. With a ``region``, a
+  position the region filter refuses (a declination beyond a pole) raised
+  astropy's error without a line; the row is now named. A file that is not
+  UTF-8 text still raises Python's ``UnicodeDecodeError``, which names neither
+  the file nor the line. In 120,000 generated files in the three layouts, with
+  extreme and non-finite numbers (from ``5e-324`` to ``1e400``, ``inf`` and
+  ``nan``) and malformed words, arrays and positions in up to six fields of a
+  row, zero and negative Stokes I under both ``LogarithmicSI`` values, one to
+  four rows, both precisions, and with and without a flux limit or a region,
+  every exception was a ``ValueError`` naming the file and the line. On the
+  same files the loader before this change raised 878 bare ``OverflowError``,
+  1,655 model ``ValidationError`` and 565 ``ValueError`` without a line, and
+  the 60,832 files that load give bit-identical models on both.
+
+  ``write_bbs`` writes a file that ``load_bbs`` reads back to the same sources.
+  It writes Stokes Q, U and V when any is present (V was dropped when Q and U
+  were zero everywhere), Q and U beside every ``RotationMeasure`` (without
+  them the file could not be loaded again, nor read by DP3),
+  ``OrientationIsAbsolute='true'`` for Gaussian sources (without it DP3
+  measures the position angle from the north at the phase centre; RadioSim
+  measures it at the source), every spectral term (trailing zeros were cut, so
+  a ``spectral_coeffs`` table could come back narrower or as None), each
+  source's own reference frequency (a model without one got 100 MHz), and
+  positions in degrees with every digit instead of sexagesimal microseconds.
+  Sample: 1,500 generated models in standard and fast precision, whose
+  ordinary-polynomial sources have the ``spectral_index`` the loader gives them
+  (``c_0 / I``). Metric: bit-identity of every point-source array. All
+  non-position arrays are bit-identical (an all-zero rotation-measure block
+  loads as None, as before).
+  Positions, on 10,000 directions: all 20,000 coordinates are
+  bit-identical when they come from degrees, and 18,130 of 20,000 when the
+  radians are arbitrary, the rest one unit in the last place away (at most
+  8.9e-16 rad); before, none was, with errors up to 3.6e-11 rad (7.5e-6
+  arcsec).
+
+  **Breaking:** ``write_bbs`` refuses, before opening the file, a model the
+  format cannot hold: a HEALPix payload, a per-channel spectrum, extra
+  metadata columns, a source whose name and id differ, a name with a comma,
+  quote, square bracket or line break, a name that starts with ``#`` or
+  ``format=`` or has leading or trailing blanks, a ``reference_frequency_hz``
+  that is zero, negative or NaN, a source without a reference frequency,
+  a logarithmic source with non-positive Stokes I, a spectral index that is not
+  the first spectral coefficient, Gaussian axes with a non-positive major one,
+  and values that are not finite. See ``docs/migration_guide.md`` and
+  :ref:`bbs-files` in the sky-model guide.
 - ``test_sources`` with ``distribution="random"`` (``create_test_sources``)
   now places sources uniformly on the sphere inside its declination band
   ``[max(-90, dec_deg - dec_range_deg), min(90, dec_deg + dec_range_deg)]``
@@ -267,8 +705,11 @@ Fixed
   pyuvdata phased it, and the phasing then rounded the product to
   ``complex64`` again. The mapping and the phasing now run in ``complex128`` and
   the phased cube is rounded once, after phasing, for both ``complex128`` and
-  ``complex64`` results, so every stored ``DATA`` value is the correctly
-  rounded ``complex64`` value of the phased cube as the solver produced it.
+  ``complex64`` results, so a stored ``DATA`` value is the ``complex64``
+  rounding of the cube phased in ``float64`` arithmetic. It is not correctly
+  rounded with respect to the exact phased value where the error of the phase
+  product, of the order of ``2.2e-16 * |V|`` times the phase in radians,
+  straddles a rounding midpoint.
   Sample: a four-antenna array (10 baselines, six crosses with nonzero ``w``),
   four times 300 s apart, four channels from 150 to 180 MHz, five test sources.
   Metric: stored ``DATA`` against the cube phased in ``complex128`` and rounded
@@ -280,8 +721,9 @@ Fixed
   7.1 and 134.8 spacings. After, all 640 are bit-identical in all four cases and
   the worst error is 0.50 spacings. As a fraction of the largest ``|V|``, the
   RMS error of the ``complex128`` runs fell from 7.8e-9 to 6.7e-9 (unpolarized)
-  and from 5.8e-9 to 4.9e-9 (polarized). UVFITS output, the solver result and
-  ``scientific_sha256``, and every other Measurement Set column are unchanged.
+  and from 5.8e-9 to 4.9e-9 (polarized). This change leaves UVFITS output, the
+  solver result and ``scientific_sha256``, and every other Measurement Set
+  column unchanged.
 - ``radiosim validate`` now runs the setup checks that need no data, so it no
   longer reports these documents valid that a run then rejects. It resolved
   the document and stopped, so ``jones: {G: {}}`` (a block that is exactly the identity)
@@ -347,10 +789,14 @@ Fixed
   was compared with an oracle built from a raw ASU-TSV fetch of
   ``VIII/100/gleamegc`` (``S = Fpwide (nu / 200 MHz)^alpha``, nearest-pixel
   RING binning, ``T = S c^2 / (2 k nu^2 Omega_pix)``). The worst per-pixel
-  relative difference was 4.5e-14 (median 2.9e-15), every pixel within half of
-  the ``total - diffuse`` rounding budget of one ulp of the total plus four
-  ulps of the oracle. The worst pixel holds a 0.924 K source on 618.7 K of
-  diffuse emission. Empty pixels were exactly 0, and the summed flux agreed
+  relative difference was 4.5e-14 (median 2.9e-15), every pixel within the
+  ``total - diffuse`` rounding budget of one ulp of the total plus four
+  ulps of the oracle. Re-measured on 2026-12-02 from the recorded rows against
+  the same formula in 50-digit arithmetic, the largest fraction of that budget
+  is 0.492 at 150 MHz and 0.497 at 180 MHz; a float64 oracle adds its own
+  rounding, so the fraction near one half depends on how it is evaluated. The
+  worst relative difference is in a 180 MHz pixel where the bright layer is
+  0.924 K and the diffuse layer 617.74 K (total 618.67 K). Empty pixels were exactly 0, and the summed flux agreed
   to 1 ulp (14457.2261 Jy at 150 MHz).
 - The direct solvers' Q/U transport angle (``tangent_basis_angle``) is now
   right for a source exactly at a coordinate pole. It differentiated the
@@ -359,13 +805,12 @@ Fixed
   ``cos(lat) < 1e-12`` as the pole itself and ignores the sign of the
   distance there, so both offsets were one point, or two points on one
   meridian. The angle came out as exactly 0 at an exact pole and for
-  colatitudes up to about 1e-13 rad, and from a near-zero difference vector
+  colatitudes up to 2.3e-13 rad (4,000 colatitudes from 0 to 4.8e-13 rad, 3
+  RAs, both poles, 2 sites x 2 epochs), and from a near-zero difference vector
   up to 1e-12 rad. Measured against an independent oracle (explicit meridian
   points through the same public transform, sixth-order Richardson) at both
   poles, 8 RAs, 2 sites, 2 epochs, ICRS and Galactic frames, the angle error
-  fell from up to 3.13 rad to at most 4.9e-12 rad; against the W3-15 audit's
-  analytic oracle (152 pole points, 2 sites x 2 epochs) from up to 3.07 rad
-  to at most 4.5e-12 rad. The error that matters for Q/U (the angle modulo
+  fell from up to 3.14 rad to at most 5.2e-12 rad. The error that matters for Q/U (the angle modulo
   pi) reached 1.2 rad anywhere below 1e-12 rad colatitude (241 colatitudes
   from 0 to 1.2e-12 rad, 3 RAs, both poles, 2 sites x 2 epochs).
   The supplied longitude now defines the tangent basis at a pole, as
@@ -378,8 +823,9 @@ Fixed
   end through ``rime``, in the linear and the circular basis, a polarized
   source at a pole and the same source 1e-10 rad off it along its RA now
   differ by at most 1.8e-8 of the polarized flux (maximum over 3 baselines,
-  2 times, 2 channels and 4 correlations, sites at latitude +-85 deg),
-  where they differed by 0.36 to 0.40 of it for every offset from 1e-4 to
+  2 times, 2 channels and 4 correlations, sites at latitude +-85 deg; the
+  source has RA 0.6 rad and I, Q, U, V = 5, 1.2, -0.8, 0.3 Jy), where they
+  differed by 0.365 to 0.411 of it at offsets of 1e-4, 1e-5, 1e-6, 1e-8 and
   1e-10 rad. HEALPix maps have no pixel centre at a pole and are
   unaffected. The m-mode solver does not use this function; it keeps
   catalogue Q/U in the ICRS basis (a known open defect), so a pole
@@ -577,11 +1023,14 @@ Fixed
   The error is the same for every antenna of a run, so it cancels in
   visibilities whenever the antennas' zenith hydrostatic delays are equal (an
   ``explicit`` delay, or ``saastamoinen`` on a flat array): those cubes differ
-  from before only at rounding level (measured up to 9.5e-16 of the largest
-  amplitude for an ``explicit`` delay on a sloped two-antenna array and
-  3.0e-16 for ``saastamoinen`` on a flat one; the independent review of this
-  fix measured 3.5e-15 for another ``explicit`` configuration on a sloped
-  array). With
+  from before at rounding level, by an amount that depends on the
+  configuration. Measured as the largest difference over the largest
+  amplitude, at 100 to 102 MHz on three antennas up to 1.2 km apart in
+  height: with an ``explicit`` 2.3 m delay, 1.8e-15 for 2 sources over 2 s at
+  30.7 deg S, 3.9e-16 and 7.1e-15 for 3000 sources over 12 h at 30.7 deg S and
+  45 deg N, and 2.9e-14 for one source over 24 h at 45 deg N; with
+  ``saastamoinen`` on a flat array, 2.0e-16 and 3.0e-16 for 3000 sources over
+  12 h at 30.7 deg S and 52.9 deg N. With
   ``saastamoinen`` and antennas at different heights, a baseline's phase
   changes by ``2 pi nu (ZHD_p - ZHD_q) dm / c``. Measured with two antennas
   900 m apart in height at 30.72 deg S and 1073 m (0.583 mm apart in zenith
@@ -1005,12 +1454,16 @@ Fixed
   plane; a ``'subband'`` file can still differ, because ``pyradiosky_file``
   interpolates it to its own channel centres. Before, ``pyradiosky_file`` used
   pyradiosky's ``jansky_to_kelvin`` and ``skyh5_multifile`` RadioSim's own
-  closed form, which round differently: over 71680 pixel values per unit (NSIDE
-  4 and 8, RING and NESTED, dense and one-third sparse, four Stokes planes,
-  seven channels from 50 MHz to 1.42 GHz, float64 maps, seed 23) 46763 values
-  differed in Jy/sr and 48401 in mJy/sr, by at most 4 and 5 ulp and 5.8e-16 and
-  6.9e-16 relative. The largest difference over the nine units measured was
-  6 ulp and 7.9e-16 relative, in kJy/sr.
+  closed form, which round differently: over 71680 pixel values per unit 47605
+  values differed in Jy/sr and 50001 in mJy/sr, by at most 5 and 6 ulp and
+  7.1e-16 and 8.6e-16 relative. The largest difference over the nine units
+  measured was 7 ulp and 8.9e-16 relative, in kJy/sr. The sample, drawn again
+  for each unit (Jy/sr, its m, u, k, M and G prefixes, Jy/deg2, Jy/arcsec2 and
+  W/(m2 Hz sr)) from one ``default_rng(23)``: for NSIDE 4 then 8, RING then
+  NESTED, all ``n`` pixels then every third, the values
+  ``lognormal(0, 3, (4, 7, n))`` with Q, U and V then multiplied by
+  ``choice([-1, 1])``, in channels at 50, 100, 123.456789, 150, 187.123456789,
+  408 and 1420.40575 MHz, stored and loaded as float64 (``precise``).
 
   The shared conversion evaluates one factor per channel, unit prefix included,
   in exact rational arithmetic, rounds it once and multiplies it into the
@@ -1025,7 +1478,7 @@ Fixed
 
   Kelvin values of Jy/sr files change in both loaders by that rounding
   difference. In float64 maps (the ``precise`` and ``ultra`` presets) the change
-  is at most 6 ulp and 7.9e-16 relative in ``pyradiosky_file`` and 5 ulp and
+  is at most 6 ulp and 7.8e-16 relative in ``pyradiosky_file`` and 5 ulp and
   6.7e-16 relative in ``skyh5_multifile`` over the 71680-value sample above. A
   float32 map (``standard`` and ``fast``) can move too, by one float32 ulp, in
   the rare pixels whose kelvin value lies within the rounding difference of a
@@ -1043,7 +1496,10 @@ Fixed
   sky that was given none, so the loader raised a bare ``KeyError`` on such a
   file before it reached its own message. A ``'full'`` or ``'subband'`` file
   whose ``Header/freq_array`` is missing also raises a ``ValueError`` that
-  names the file and the missing entry instead of a ``KeyError``.
+  names the file and the missing entry instead of a ``KeyError``. A set that has
+  such a file and another fault as well (mixed ``component_type`` or
+  ``spectral_type``, more than one frequency in a file) is now refused for the
+  former.
 
 - ``skyh5_multifile`` now places every stored HEALPix row at the pixel its
   ``Header/hpx_inds`` entry names. Before, a full-sky file loaded without a
@@ -1073,45 +1529,6 @@ Fixed
   and ``region`` loads already rejected a non-1-D or repeated ``hpx_inds``,
   and every load already rejected a component-count mismatch with an
   otherwise valid ``hpx_inds``, but without naming the file.
-
-- **Breaking:** ``pyradiosky_file`` (and ``load_skyh5``, except for the native
-  polarized files it restores itself) now validates a HEALPix skyh5 file's
-  ``Header/hpx_inds`` before pyradiosky reads it, with the checks
-  ``skyh5_multifile`` applies. A non-integer, non-1-D or empty array, an entry
-  outside ``[0, 12 * nside**2)``, a repeated entry, and a three-dimensional
-  ``Data/stokes`` whose pixel axis differs in length from ``hpx_inds`` each
-  raise a ``ValueError`` that names the file and the problem, for full-sky and
-  partial-sky files, RING and NESTED, with and without a ``region``. What the
-  same loads did before, measured on one-channel NSIDE-4 files in both
-  orderings:
-
-  - A full-length array with a repeated entry loaded with no error when no
-    ``region`` was given: the pixel named twice (6, at positions 5 and 6) kept
-    the later row and the pixel named by no entry (5) was 0 K. An array of 193
-    entries, the whole grid and then pixel 0 again, also loaded, with pixel 0
-    holding the last row.
-  - A full-length array with negative entries between -192 and -1 loaded with no
-    error when no ``region`` was given, the negative entries counting back from
-    the end of the map. With -1 in place of 0, row 0 went to pixel 191 and was
-    overwritten by row 191, and pixel 0 was 0 K. With -1 in place of 191, or
-    with every entry shifted down by 192, the map was the valid file's. An
-    unsigned 64-bit entry of ``2**64 - 1`` was read as -1.
-  - A full-length array with an entry of 192 or 1000000 raised a bare
-    ``IndexError`` when no ``region`` was given.
-  - A 0-d ``hpx_inds`` loaded as a one-pixel sky.
-  - Repeated, negative and too-large entries in a partial-sky file, and in a
-    full-length array loaded with a ``region``, already raised ``ValueError``,
-    without naming the file.
-  - pyradiosky's reader already stopped non-integer (float, bool, complex and
-    byte-string) and 2-D arrays and arrays whose length differs from the Stokes
-    pixel axis, with a ``ValueError`` that does not name the file, and an empty
-    array, with a bare ``IndexError``.
-
-  No load of a valid ``hpx_inds`` changed in the sample tried. All 1584 loads
-  that succeeded before are bit-identical in every field of the model (NSIDE 4;
-  natural, reversed and permuted full sky, ascending and shuffled partial sky,
-  all pixels but one, and a single pixel; RING and NESTED; K, mK and Jy/sr; with
-  and without a ``region``; 'full', 'subband', 'spectral_index' and 'flat').
 
 - ``pyradiosky_file`` now returns the right map for every frequency of a
   HEALPix file whose channels are not stored in ascending frequency order. It
@@ -1155,11 +1572,15 @@ Fixed
   position-angle offset at each source; I and V are unchanged. Before, both
   loaders read the file frame's longitude and latitude as ICRS right
   ascension and declination and kept Q/U in the file's basis, with no
-  warning: an FK4 or FK5-B1950 file was mispositioned by about 2300 arcsec
-  (about 0.64 deg) and its Q + iU was wrong by 1.4e-2 of the polarized flux
-  at declination -70 deg, more towards the poles; an FK5-J2000 file was off
-  by 0.03 arcsec, with a basis error of up to 1.5e-7 rad; any other frame
-  with ``ra``/``dec`` components (CIRS, GCRS, ...) was likewise read as ICRS;
+  warning. Over 720 longitudes, 0.5 deg apart, at one declination, in the
+  file's frame: an FK4 or FK5-B1950 file was mispositioned by a median of 2412
+  arcsec (0.67 deg) at declination 0, at most 2515 arcsec, and of 1275 arcsec
+  at -70 deg, and its Q + iU was wrong by up to 9.7e-3 of the polarized flux at
+  declination 0, 2.8e-2 at -70 deg and 0.11 at 85 deg; an FK5-J2000 file was
+  off by at most 0.032 arcsec, with a basis error of up to 1.1e-7 rad at
+  declination 0, 3.1e-7 rad at -70 deg and 1.2e-6 rad at 85 deg (Q + iU is wrong
+  by twice that angle). Any other frame
+  with ``ra``/``dec`` components (CIRS, GCRS, ...) was likewise read as ICRS,
   and the ``region`` filter selected on the misread positions. A file in a
   frame whose components are not named ``ra``/``dec`` (Galactic,
   Supergalactic, the ecliptic frames, ...) failed with a raw
@@ -1169,7 +1590,9 @@ Fixed
 
   **Breaking:** a linearly polarized point file in a frame without an exact
   tangent-basis rotation (any frame other than ICRS, FK5, FK4, FK4NoETerms,
-  Galactic, Supergalactic and the barycentric ecliptic frames: for example
+  Galactic, Supergalactic and the barycentric ecliptic frames
+  BarycentricMeanEcliptic, BarycentricTrueEcliptic and
+  CustomBarycentricEcliptic: for example
   CIRS or GCRS), a time-dependent frame stored without an ``obstime``, and a
   frame astropy cannot transform to ICRS now raise
   ``UnsupportedPointFrameError`` (a ``ValueError``) naming the file and its
@@ -1185,17 +1608,20 @@ Fixed
   ``PolarizedFraction`` + ``PolarizationAngle`` rows took the angle in degrees
   and as the angle at ``ReferenceFrequency`` ``nu0``, then rotated by
   ``RM (lambda**2 - lambda0**2)``, so the angle was off by ``RM lambda0**2``
-  (7.99 rad, 82.3 deg modulo 180 deg, for RM = 2 rad/m**2 at 150 MHz) plus the
-  degree misreading. Measured against DP3 over 100-240 MHz with |P| = 5 Jy:
+  (7.99 rad or 457.7 deg, which is 97.7 deg modulo 180 deg, for RM = 2 rad/m**2
+  at 150 MHz) plus the degree misreading. Measured against DP3's formula over
+  100-240 MHz with ``|P|`` = 5 Jy at ``nu0``:
   ``PolarizationAngle=0``, RM = 2 gave a Q/U error of 9.91 Jy at ``nu0``
-  (1.98 |P|); the degree misreading alone gives up to 1.87 |P|; together, for
-  ``PolarizationAngle=pi/6``, RM = 2, up to 1.59 |P|. ``ReferenceWavelength``
+  (1.98 ``|P|``); the degree misreading alone (RM = 0) gave 0.98 ``|P|`` for
+  ``PolarizationAngle=pi/6``, and at most 1.85 ``|P|`` over the angles 0.2, 0.9,
+  1.1, 2.0, 3.5 and -0.6 rad (the largest at 2.0 rad); together, for
+  ``PolarizationAngle=pi/6``, RM = 2, up to 1.59 ``|P|``. ``ReferenceWavelength``
   was never read, so ``Q``/``U`` given at ``lambda_ref`` were taken to be at
   ``c / nu0``, with the angle off by ``RM (lambda_ref**2 - lambda0**2)`` and
   the polarized fraction referenced to I at ``nu0`` instead of at
   ``c / lambda_ref``: for ``lambda_ref`` = 2.5 m, RM = -3, ``nu0`` = 150 MHz,
-  spectral index -0.7, the error was up to 1.02 |P|. Rows now match DP3 to
-  float64 rounding (at most 1.2e-14 of |P| in the regression cases).
+  spectral index -0.7, the error was up to 1.02 ``|P|``. Rows now match DP3 to
+  float64 rounding (at most 1.2e-14 of ``|P|`` in the regression cases).
   ``Q``/``U`` + ``RotationMeasure`` rows without a ``ReferenceWavelength``
   already agreed with DP3 and load bit-identically to before, as do rows with
   no polarization fields, rows with ``Q``/``U`` and no ``RotationMeasure``,
@@ -1206,8 +1632,10 @@ Fixed
   **Breaking:** ``PolarizationAngle`` is now in radians at ``lambda = 0``
   (DP3's unit and reference); it was degrees at ``nu0``. A file written for
   the old reading must have its angles converted to
-  ``deg2rad(angle) - RM * (c / nu0)**2``. Every combination DP3 rejects now
-  raises ``ValueError`` naming the source and the fields:
+  ``deg2rad(angle) - RM * (c / nu0)**2``. On a source row, these combinations,
+  which DP3 rejects, now raise ``ValueError`` naming the source and the fields
+  (patch rows are skipped before the check, so a ``RotationMeasure`` default on
+  the format line loads with patch rows where DP3 rejects them):
   ``PolarizedFraction``, ``PolarizationAngle`` or ``ReferenceWavelength``
   without ``RotationMeasure``; a ``RotationMeasure`` with neither ``Q`` and
   ``U`` nor ``PolarizedFraction`` and ``PolarizationAngle`` (including a
@@ -1223,7 +1651,11 @@ Fixed
   RadioSim stores Q/U at ``nu0`` and cannot represent them: a nonzero
   ``RotationMeasure`` (or a ``SpectralIndex`` with ``ReferenceWavelength``) on
   a row with no ``ReferenceFrequency``, and a polarized row whose Stokes I at
-  ``nu0`` is 0 (possible only with ``LogarithmicSI=false``).
+  ``nu0`` is 0 (possible only with ``LogarithmicSI=false``). A file that
+  ``write_bbs`` wrote from a model with a nonzero rotation measure and
+  Q = U = 0 everywhere has a ``RotationMeasure`` column without ``Q`` and
+  ``U``, and is rejected too; write it again (the ``write_bbs`` entry at the
+  top of this section).
 
 - Catalogue-guided ``subtract_bright_sources`` now transforms the
   catalogue's ICRS positions into the map's ``coordinate_frame`` before

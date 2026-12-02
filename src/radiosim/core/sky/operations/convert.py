@@ -292,20 +292,30 @@ def healpix_map_to_point_arrays(
     if frame == "galactic":
         from astropy.coordinates import SkyCoord
 
-        icrs = cast(
-            SkyCoord, SkyCoord(l=phi, b=lat_rad, unit="rad", frame="galactic").icrs
-        )
+        galactic = SkyCoord(l=phi, b=lat_rad, unit="rad", frame="galactic")
+        icrs = cast(SkyCoord, galactic.icrs)
         ra_rad = icrs.ra.rad
         dec_rad = icrs.dec.rad
         if healpix_q_maps is not None or healpix_u_maps is not None:
-            # Galactic->ICRS is a rigid rotation: the great circle towards
-            # the transformed Galactic pole gives local Galactic North's
-            # position angle, measured North through East in the ICRS basis.
-            north_galactic_pole = cast(
-                SkyCoord, SkyCoord(l=0.0, b=90.0, unit="deg", frame="galactic").icrs
+            from radiosim.core.apparent_tangents import (
+                icrs_unit_vectors,
+                spherical_tangent_basis,
+            )
+
+            # Galactic->ICRS is a rigid rotation: rotate Galactic North itself
+            # and read its position angle, North through East, in the ICRS
+            # basis that the source's RA names. The position angle towards the
+            # distant pole loses precision as the pole comes closer.
+            _, _, galactic_north = icrs_unit_vectors(galactic)
+            _, icrs_east, icrs_north = spherical_tangent_basis(
+                cast(npt.NDArray[np.float64], ra_rad),
+                cast(npt.NDArray[np.float64], dec_rad),
             )
             galactic_tangent_angle = np.asarray(
-                icrs.position_angle(north_galactic_pole).to_value("rad"),
+                np.arctan2(
+                    np.sum(galactic_north * icrs_east, axis=-1),
+                    np.sum(galactic_north * icrs_north, axis=-1),
+                ),
                 dtype=np.float64,
             )
     else:

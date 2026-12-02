@@ -1,4 +1,4 @@
-"""Q/U transport angle for a source at, or within ``offset_by``'s reach of, a pole.
+"""Q/U transport angle for a source at, or next to, a pole.
 
 Convention.  At an exact coordinate pole the supplied longitude still defines
 the tangent basis: catalogue North is the direction of increasing latitude
@@ -114,10 +114,11 @@ def test_exact_pole_angle_follows_the_supplied_meridian(
 def test_angle_is_continuous_along_the_meridian_into_the_pole(
     pole: float, site: str, epoch: str
 ) -> None:
-    """No jump where ``offset_by``'s pole branch (``cos(lat) < 1e-12``) starts.
+    """No jump close to the pole.
 
-    The dense colatitudes straddle that boundary; the angle is linear in
-    colatitude there to rounding, and it matches the oracle out to 1e-3 rad.
+    The dense colatitudes straddle ``cos(lat) == 1e-12``, below which Astropy's
+    ``offset_by`` has a pole branch. The angle is linear in colatitude there to
+    rounding, and it matches the oracle out to 1e-3 rad.
     """
     location, time = SITES[site], Time(epoch)
     dense = np.linspace(0.0, 2e-12, 201)
@@ -135,27 +136,6 @@ def test_angle_is_continuous_along_the_meridian_into_the_pole(
         design = np.vstack((np.ones(dense.size), dense)).T
         coefficients, *_ = np.linalg.lstsq(design, unwrapped, rcond=None)
         np.testing.assert_array_less(np.abs(unwrapped - design @ coefficients), 1e-11)
-
-
-def test_offset_by_pole_branch_is_the_one_the_angle_replaces() -> None:
-    """Pin the Astropy behaviour behind the fix.
-
-    Inside ``offset_by``'s pole branch, offsets of ``+step`` and ``-step``
-    along position angle 0 land on one meridian, so their difference has no
-    component along catalogue North. Just outside it they land on opposite
-    meridians, as they should.
-    """
-    step = 2.0**-12 * u.rad
-    lon = 0.7
-    for colatitude, same_meridian in ((0.0, True), (5e-13, True), (2e-12, False)):
-        for pole in (1.0, -1.0):
-            source = SkyCoord(
-                ra=lon * u.rad, dec=pole * (np.pi / 2 - colatitude) * u.rad
-            )
-            plus = source.directional_offset_by(0 * u.rad, step)
-            minus = source.directional_offset_by(0 * u.rad, -step)
-            separation = np.angle(np.exp(1j * (plus.ra.rad - minus.ra.rad)))
-            assert np.isclose(abs(separation), 0.0 if same_meridian else np.pi)
 
 
 @pytest.mark.parametrize("pole", [1.0, -1.0], ids=["north", "south"])

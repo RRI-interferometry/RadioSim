@@ -6,7 +6,7 @@ import logging
 import os
 import re
 import stat
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -21,6 +21,7 @@ from radiosim.io.atomic_paths import (
     open_parent_directory,
     publish_directory_no_clobber,
     remove_directory_by_identity,
+    require_writable_location,
 )
 from radiosim.io.config_resolution import ConfigResolutionError
 from radiosim.io.result_errors import (
@@ -31,7 +32,11 @@ from radiosim.io.result_errors import (
     ResultIOError,
     UnsafeOutputDirectoryError,
 )
-from radiosim.io.result_format import ResultFormat, require_result_dependencies
+from radiosim.io.result_format import (
+    ResultFormat,
+    require_result_dependencies,
+    require_result_representation,
+)
 from radiosim.io.workflow_artifacts import (
     validate_owned_run_directory,
     write_resolved_config_artifact,
@@ -42,6 +47,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from radiosim.api.simulator import PreflightReport, Simulator
+    from radiosim.core.instrument import ResolvedInstrument
     from radiosim.core.runtime_config import (
         ConfigurationProvenance,
         ResolvedConfiguration,
@@ -198,7 +204,7 @@ def render_resolved_summary(
     for item in (*report.checked, "workflow output settings"):
         click.echo(f"  Checked: {item}")
     click.echo("  Not checked (needs data or the run environment):")
-    for item in (*report.unchecked, *report.withheld):
+    for item in (*report.unchecked, *report.deferred, *report.withheld):
         click.echo(f"    - {item}")
     click.echo("  A run can still fail on what was not checked.")
 
@@ -208,13 +214,15 @@ def render_preflight_failures(
     *,
     command: str,
     withheld: Sequence[str] = (),
+    deferred: Sequence[str] = (),
 ) -> None:
     """Render every setup-check rejection, each under the stage that raised it.
 
     A typed configuration error contributes each of its issues; any other
     error contributes its own message, which is the message a run prints.
-    ``withheld`` names the data-free checks a failure kept from running, so
-    a fix can surface further rejections only where the output says so.
+    ``withheld`` names the data-free checks a failure kept from running, and
+    ``deferred`` those that wait for an instrument source only setup reads,
+    so a fix can surface further rejections only where the output says so.
     """
     lines: list[str] = []
     for stage, error in failures:
@@ -227,10 +235,14 @@ def render_preflight_failures(
     )
     for index, line in enumerate(lines, 1):
         click.echo(f"  [{index}] {line}")
-    if withheld:
-        click.echo("  Not checked because a step they need failed:")
-        for item in withheld:
-            click.echo(f"    - {item}")
+    for heading, items in (
+        ("Not checked because a step they need failed:", withheld),
+        ("Not checked because setup reads the instrument source:", deferred),
+    ):
+        if items:
+            click.echo(f"  {heading}")
+            for item in items:
+                click.echo(f"    - {item}")
 
 
 def _safe_fragment(value: str) -> str:
@@ -463,14 +475,17 @@ def check_workflow_document(
     workflow: CliWorkflowConfig,
     *,
     runtime: ResolvedSimulationConfig,
+    instrument: ResolvedInstrument | None = None,
 ) -> list[Exception]:
     """Return every workflow rejection that needs no filesystem state.
 
-    These are the plot request, the result writer's optional dependencies,
-    and the output precision the chosen format can hold.  ``preflight_cli_workflow``
-    raises the first of them before any directory work, and ``radiosim
-    validate`` reports all of them.  The collision outcome is left out: it
-    depends on what exists under ``output_dir`` when the run starts.
+    These are the plot request, the result writer's optional dependencies, the
+    output precision the chosen format can hold, and the frequency axis (and
+    the instrument, where one has been resolved) it can hold.
+    ``preflight_cli_workflow`` raises the first of them before any directory
+    work, and ``radiosim validate`` reports all of them.  The collision
+    outcome and the write permission are left out: they depend on what exists
+    under ``output_dir`` when the run starts.
     """
     rejections: list[Exception] = []
     try:
@@ -481,7 +496,38 @@ def check_workflow_document(
         _validate_format_preflight(workflow, runtime)
     except Exception as error:
         rejections.append(error)
+    if workflow.save_results:
+        try:
+            require_result_representation(
+                workflow.result_format,
+                frequencies_hz=runtime.frequency.channel_frequencies_hz,
+                channel_widths_hz=runtime.frequency.channel_widths_hz,
+                instrument=instrument,
+            )
+        except Exception as error:
+            rejections.append(error)
     return rejections
+
+
+def unresolved_instrument_checks(
+    workflow: CliWorkflowConfig,
+    report: PreflightReport,
+) -> PreflightReport:
+    """Add the writer's instrument rules to a report whose instrument is unknown."""
+    if not (workflow.save_results and workflow.result_format is ResultFormat.UVFITS):
+        return report
+    rule = "UVFITS antenna and telescope-name limits: "
+    if report.deferred:
+        return replace(
+            report,
+            deferred=(
+                *report.deferred,
+                rule + "the instrument source is read at setup",
+            ),
+        )
+    return replace(
+        report, withheld=(*report.withheld, rule + "instrument resolution failed")
+    )
 
 
 def preflight_cli_workflow(
@@ -499,6 +545,7 @@ def preflight_cli_workflow(
     run_subdir = workflow.run_subdir or deterministic_run_subdir(runtime)
     target = Path(os.path.abspath(os.path.normpath(workflow.output_dir / run_subdir)))
     _validate_target_ancestors(target)
+    require_writable_location(target)
     status = _path_status(target)
     if status is None:
         return WorkflowExecutionPlan(True, False, target, "no_clobber")
@@ -789,6 +836,7 @@ __all__ = [
     "render_resolved_summary",
     "render_workflow_error",
     "run_cli_workflow",
+    "unresolved_instrument_checks",
     "WorkflowExecutionPlan",
     "WorkflowOutputError",
 ]

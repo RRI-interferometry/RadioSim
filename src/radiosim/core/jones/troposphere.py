@@ -236,14 +236,44 @@ def _julian_day_number(year: int, month: int, day: int) -> int:
     )
 
 
+def _sine_above_horizon(function_name: str, alt_rad: Any) -> npt.NDArray[np.float64]:
+    """Return ``sin(el)``, refusing a direction at or below the horizon.
+
+    A mapping function is the ratio of a slant path to the zenith path, and no
+    slant path leaves the antenna at or below the horizon.  The formulae do not
+    notice: ``1 / sin(el)`` changes sign there, and Niell's continued fraction
+    runs on through the horizon with finite positive values before it changes
+    sign further down, so a wrong number would look like a real one.
+
+    Both solvers mask with a strict ``alt > 0`` before they build a
+    ``DirectionBatch``, so no run reaches this refusal; it is for a caller that
+    does not go through a solver.
+    """
+    elevation = np.asarray(alt_rad, dtype=np.float64)
+    above = (elevation > 0.0) & (elevation < np.pi)
+    if not bool(above.all()):
+        worst = float(elevation[~above].flat[0])
+        raise ValueError(
+            f"{function_name} is defined only above the horizon "
+            f"(0 < alt_rad < pi); got alt_rad={worst!r} "
+            f"({math.degrees(worst)!r} deg)"
+        )
+    return np.sin(elevation)
+
+
 def simple_mapping_function(alt_rad: Any) -> npt.NDArray[np.float64]:
     """Return the flat-atmosphere mapping ``1 / sin(el)``.
 
     The elementary model, offered because it is the one whose behaviour a reader
     can verify by hand, and because it is the limit the Niell function is
     compared against at high elevation.
+
+    Raises
+    ------
+    ValueError
+        A direction at or below the horizon, or a ``nan``.
     """
-    return 1.0 / np.sin(np.asarray(alt_rad, dtype=np.float64))
+    return 1.0 / _sine_above_horizon("simple_mapping_function", alt_rad)
 
 
 def _continued_fraction(
@@ -292,7 +322,13 @@ def _seasonal_coefficient(
     ``xi(phi, t) = xi_avg(phi) - xi_amp(phi) cos(2 pi (t - 28) / 365.25)``, with
     half a year added to the phase in the southern hemisphere -- Niell's own
     treatment of the inverted seasons, adopted because no southern radiosonde
-    data entered the fit.
+    data entered the fit.  Half a year is ``365.25 / 2 = 182.625`` days, half
+    the sinusoid's own period, so that the two hemispheres are antisymmetric in
+    time (Estefan & Sovers 1994, p. 28, of Niell's assumption); RTKLIB and GNSSTk
+    use it too.  Schueler (2001, eq. 3-92) and Orekit round it to a whole day,
+    183 (day 211), which is not antisymmetric and changes the mapping function
+    by at most 5.6e-4 in absolute terms (3.8e-5 of its value) at 3 degrees
+    elevation (poleward of 75 degrees, where the amplitudes are largest).
 
     The amplitude is **subtracted**, although Niell's eq. (5) as printed in JGR
     (p. 3234) adds it.  The printed plus sign is a recognised misprint: RTKLIB's
@@ -330,7 +366,9 @@ def niell_mapping_function(
     Parameters
     ----------
     alt_rad : array_like
-        Direction elevations in radians.
+        Direction elevations in radians, every one above the horizon.  Niell
+        (1996) gives his functions for elevations down to 3 degrees; nothing here
+        stops at 3 degrees, which is what ``minimum_elevation_deg`` is for.
     component : {"hydrostatic", "wet"}
         Which of the two published tables to use.  They are different functions
         of different arguments, not two scalings of one function: the wet one has
@@ -341,7 +379,11 @@ def niell_mapping_function(
         magnitude interpolates the tables.
     height_m : float
         The site's height above sea level, in metres.  Used only by the
-        hydrostatic component's published height correction.
+        hydrostatic component's published height correction, which is linear in
+        the height.  It is applied to a negative height as well, as RTKLIB's
+        ``nmf()`` and GNSSTk apply it; Orekit replaces a negative height by zero,
+        which neither Estefan & Sovers (1994, eqs. 53-55) nor Schueler (2001,
+        eqs. 3-93 and 3-94) prescribes.
     day_of_year : float
         Fractional day of year, from :func:`day_of_year_from_mjd`.  Ignored by
         the wet component.
@@ -350,8 +392,13 @@ def niell_mapping_function(
     -------
     ndarray
         ``float64`` mapping factors, ``1`` at zenith for both components.
+
+    Raises
+    ------
+    ValueError
+        An unknown component, a direction at or below the horizon, or a ``nan``.
     """
-    sine_elevation = np.sin(np.asarray(alt_rad, dtype=np.float64))
+    sine_elevation = _sine_above_horizon("niell_mapping_function", alt_rad)
     if component == "wet":
         coefficients = tuple(
             _interpolate_in_latitude(table, latitude_deg) for table in NIELL_WET
@@ -691,11 +738,20 @@ class TroposphereJones(JonesTerm):
         One factor of two, stated once: ``tau_0`` is a power opacity and this is
         a voltage Jones matrix, so a baseline of two identical antennas is scaled
         by ``exp(-tau_0 / sin el)`` in visibility amplitude.
+
+        Raises:
+            ValueError: If a direction is at or below the horizon, or its
+                elevation is ``nan``, whether or not an opacity is set.  Below
+                the horizon ``sin el`` is negative and the factor would be a
+                gain (152 at -0.57 degrees for ``tau_0 = 0.1``).
         """
+        sine_elevation = _sine_above_horizon(
+            "TroposphereJones.opacity_attenuation", directions.alt_rad
+        )
         if not self._has_opacity:
             return np.ones(directions.n_dir, dtype=np.float64)
         assert self._zenith_opacity is not None
-        airmass = 1.0 / np.sin(np.asarray(directions.alt_rad, dtype=np.float64))
+        airmass = 1.0 / sine_elevation
         return np.exp(-0.5 * self._zenith_opacity * airmass)
 
     def _require_row(self, antenna_idx: int) -> int:
