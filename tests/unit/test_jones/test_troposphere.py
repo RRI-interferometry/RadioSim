@@ -542,7 +542,9 @@ def test_the_three_delay_like_terms_are_distinguishable() -> None:
     low, high = 1.0e8, 2.0e8
 
     troposphere = _term(hydrostatic_m=2.3, wet_m=0.1)
-    instrumental = DelayJones(delays_s=np.full((2, 2), 5.0e-9))
+    instrumental = DelayJones(
+        delays_s=np.full((2, 2), 5.0e-9), reference_frequency_hz=0.0
+    )
     ionosphere = IonosphereJones(
         tec_model=ResolvedTecModel(vertical_tec_tecu=20.0),
         antenna_positions_enu_m=np.zeros((2, 3)),

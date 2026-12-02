@@ -44,8 +44,11 @@ NONTRIVIAL_BANDPASS: dict[str, Any] = {
 NONTRIVIAL_LEAKAGE: dict[str, Any] = {
     "d_terms": {"kind": "explicit", "d0": [0.02, 0.0], "d1": [0.0, 0.02]}
 }
-NONTRIVIAL_CROSSHAND: dict[str, Any] = {"phase_rad": 0.35}
-NONTRIVIAL_DELAY: dict[str, Any] = {"delay_s": 2.0e-9}
+NONTRIVIAL_CROSSHAND: dict[str, Any] = {
+    "phase_rad": 0.35,
+    "reference_frequency_hz": 0.0,
+}
+NONTRIVIAL_DELAY: dict[str, Any] = {"delay_s": 2.0e-9, "reference_frequency_hz": 0.0}
 NONTRIVIAL_REFLECTION: dict[str, Any] = {"amplitude": 0.02, "cable_delay_s": 1.5e-7}
 
 #: Every D, Kd or Rc term whose ``per_antenna`` entries are keyed by
@@ -790,6 +793,7 @@ def test_an_unknown_antenna_number_is_rejected_for_the_crosshand_term(
             {
                 "value_convention": "casa_disk",
                 "X": {
+                    "reference_frequency_hz": 0.0,
                     "phase_rad": 0.2,
                     "per_antenna": [{"antenna": 4242, "phase_rad": 1.0}],
                 },
@@ -834,6 +838,7 @@ def test_a_duplicate_antenna_is_rejected_for_the_crosshand_term(tmp_path) -> Non
             {
                 "value_convention": "casa_disk",
                 "X": {
+                    "reference_frequency_hz": 0.0,
                     "phase_rad": 0.2,
                     "per_antenna": [
                         {"antenna": 0, "phase_rad": 1.0},
@@ -934,10 +939,10 @@ def test_a_per_antenna_reflection_amplitude_is_range_checked_too(tmp_path) -> No
                 }
             },
         ),
-        ("X", {"phase_rad": 0.0, "delay_s": 0.0}),
-        ("X", {}),
-        ("Kd", {"delay_s": 0.0}),
-        ("Kd", {}),
+        ("X", {"phase_rad": 0.0, "delay_s": 0.0, "reference_frequency_hz": 0.0}),
+        ("X", {"reference_frequency_hz": 1.0e8}),
+        ("Kd", {"delay_s": 0.0, "reference_frequency_hz": 0.0}),
+        ("Kd", {"reference_frequency_hz": 1.0e8}),
     ],
 )
 def test_a_7e_term_that_resolves_to_the_identity_gets_the_r7_message(
@@ -970,6 +975,7 @@ def test_a_term_saved_from_the_identity_by_one_override_is_accepted(
         tmp_path,
         {
             "Kd": {
+                "reference_frequency_hz": 0.0,
                 "delay_s": 0.0,
                 "per_antenna": [{"antenna": 1, "feed": 0, "delay_s": 3.0e-9}],
             }
@@ -993,7 +999,7 @@ def test_the_reflection_range_check_precedes_the_identity_check(tmp_path) -> Non
         resolve_for(
             tmp_path,
             {
-                "Kd": {"delay_s": 0.0},
+                "Kd": {"reference_frequency_hz": 0.0, "delay_s": 0.0},
                 "Rc": {"amplitude": 1.0, "cable_delay_s": 1.5e-7},
             },
         )
@@ -1147,6 +1153,7 @@ def test_a_crosshand_override_may_change_only_one_of_its_two_values(
         {
             "value_convention": "casa_disk",
             "X": {
+                "reference_frequency_hz": 0.0,
                 "phase_rad": 0.25,
                 "delay_s": 1.0e-9,
                 "per_antenna": [{"antenna": 1, "delay_s": 5.0e-9}],

@@ -96,6 +96,7 @@ def _leakage_block() -> dict[str, Any]:
 def _crosshand_block(delay_s: float = 0.0) -> dict[str, Any]:
     return {
         "delay_s": delay_s,
+        "reference_frequency_hz": 0.0,
         "per_antenna": [
             {"antenna": antenna, "phase_rad": phase}
             for antenna, phase in _CROSSHAND.items()
@@ -316,7 +317,7 @@ def test_the_record_keeps_the_typed_values_and_names_their_convention(
     jones = {
         "value_convention": "pyuvdata",
         "G": {"phase_error_rad": 0.3},
-        "Kd": {"delay_s": 2.0e-9},
+        "Kd": {"reference_frequency_hz": 0.0, "delay_s": 2.0e-9},
         "M": {"matrix": [[1.02, 0.98], [0.99, 1.01]]},
     }
     from radiosim.core.jones_terms import VALUE_CONVENTION_SNAPSHOT_KEY
@@ -348,7 +349,7 @@ def test_a_run_with_no_complex_value_records_no_convention(tmp_path) -> None:
     jones = {
         "G": {"amplitude_error": 0.05, "phase_error_rad": 0.0},
         "D": {"d_terms": {"kind": "ixr", "ixr_db": 20.0}},
-        "X": {"delay_s": 1.0e-9},
+        "X": {"reference_frequency_hz": 0.0, "delay_s": 1.0e-9},
     }
     from radiosim.core.jones_terms import VALUE_CONVENTION_SNAPSHOT_KEY
 

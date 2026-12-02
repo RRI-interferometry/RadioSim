@@ -3,7 +3,10 @@
 ``X`` is the relative phase between an antenna's two feed paths, constant in
 frequency or linear in it::
 
-    X_p(nu) = diag( 1, exp( i (phi_x + 2 pi nu tau_x) ) )
+    X_p(nu) = diag( 1, exp( i (phi_x + 2 pi (nu - nu_ref) tau_x) ) )
+
+with ``nu_ref`` the required ``reference_frequency_hz``, so that ``phi_x`` is
+the in-band phase at ``nu_ref`` (``0`` is the absolute-frequency form).
 
 Cross-hand phase and cross-hand delay are the same diagonal matrix -- one
 frequency-constant term and one frequency-linear one -- so they are one term
@@ -23,11 +26,12 @@ Sign, and where the phase lands
 The phase is written with a **positive** exponent on feed 1.  That is **not**
 CASA's layout: CASA's one-parameter ``Xf`` is ``diag(x, 1)``, with the phase on
 feed 0, so a CASA phase ``theta`` common to the array is ``phase_rad =
--theta``, a per-antenna one also needs a compensating ``G`` phase, and CASA's
-``Kcross`` delay has the opposite sign and a reference frequency (measured;
+-theta``, a per-antenna one also needs a compensating ``G`` phase, and with
+``reference_frequency_hz`` equal to a CASA ``Kcross`` table's reference
+frequency that table's feed-0 delay is ``-delay_s`` (measured;
 ``docs/user_guide/jones_terms.rst``).  Under ``jones.value_convention:
-pyuvdata`` the typed ``phase_rad`` is negated before use and ``delay_s`` is
-not.  This is not in tension with the ``exp(-i phi)`` rule for a *delay*: ``phi_x`` and
+pyuvdata`` the typed ``phase_rad`` is negated before use; ``delay_s`` and
+``reference_frequency_hz`` are not.  This is not in tension with the ``exp(-i phi)`` rule for a *delay*: ``phi_x`` and
 ``tau_x`` are a calibration-frame relative phase and its frequency slope, not
 an excess path length on a signal, and the delay terms (``Kd``, ``Rc``, ``T``,
 ``Z``) are the ones that rule governs.  The
@@ -60,6 +64,7 @@ import numpy as np
 import numpy.typing as npt
 
 from radiosim.core.jones.base import JonesTerm
+from radiosim.core.jones.delay import reference_frequency
 from radiosim.core.jones_errors import require_finite_jones_block
 
 if TYPE_CHECKING:
@@ -87,6 +92,10 @@ class CrosshandJones(JonesTerm):
         the phase *between* the two feeds.
     delays_s : ndarray
         ``(n_antenna_rows,)`` cross-hand delay ``tau_x`` in seconds.
+    reference_frequency_hz : float
+        ``nu_ref``: the feed-1 phase is ``phi_x + 2 pi (nu - nu_ref) tau_x``,
+        so ``phi_x`` is the phase at ``nu_ref``.  Finite and non-negative;
+        ``0`` is the absolute-frequency form.
     """
 
     def __init__(
@@ -94,6 +103,7 @@ class CrosshandJones(JonesTerm):
         *,
         phases_rad: npt.NDArray[np.float64],
         delays_s: npt.NDArray[np.float64],
+        reference_frequency_hz: float,
     ) -> None:
         phases = np.array(phases_rad, dtype=np.float64, copy=True, order="C")
         delays = np.array(delays_s, dtype=np.float64, copy=True, order="C")
@@ -113,6 +123,14 @@ class CrosshandJones(JonesTerm):
         delays.setflags(write=False)
         self._phases_rad = phases
         self._delays_s = delays
+        self._reference_frequency_hz = reference_frequency(
+            "CrosshandJones", reference_frequency_hz
+        )
+
+    @property
+    def reference_frequency_hz(self) -> float:
+        """``nu_ref``, the frequency at which the delay adds no phase."""
+        return self._reference_frequency_hz
 
     @property
     def name(self) -> str:
@@ -182,7 +200,8 @@ class CrosshandJones(JonesTerm):
         Public because it is the closed form the invariant tests compare
         against.
         """
-        angles = self._phases_rad + 2.0 * math.pi * float(frequency_hz) * self._delays_s
+        offset = float(frequency_hz) - self._reference_frequency_hz
+        angles = self._phases_rad + 2.0 * math.pi * offset * self._delays_s
         return np.asarray(np.exp(1j * angles), dtype=np.complex128)
 
     def compute_jones_batch(
@@ -211,8 +230,9 @@ class CrosshandJones(JonesTerm):
                 f"CrosshandJones has phases for {self._phases_rad.size} antenna "
                 f"rows; row {row} is out of range."
             )
+        offset = float(frequency_hz) - self._reference_frequency_hz
         angle = float(self._phases_rad[row]) + (
-            2.0 * math.pi * float(frequency_hz) * float(self._delays_s[row])
+            2.0 * math.pi * offset * float(self._delays_s[row])
         )
         block = np.zeros((1, 2, 2), dtype=np.complex128)
         block[0, 0, 0] = 1.0

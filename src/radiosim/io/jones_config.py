@@ -129,6 +129,9 @@ __all__ = [
 
 _StrictFiniteFloat = Annotated[float, Field(strict=True, allow_inf_nan=False)]
 _StrictPositiveFloat = Annotated[float, Field(strict=True, allow_inf_nan=False, gt=0.0)]
+_StrictNonNegativeFloat = Annotated[
+    float, Field(strict=True, allow_inf_nan=False, ge=0.0)
+]
 
 #: A complex configuration value: ``[re, im]``, or a bare real number.
 ComplexInput: TypeAlias = (
@@ -538,7 +541,8 @@ class DelayOverrideConfig(StrictFrozenModel):
 class DelayTermConfig(StrictFrozenModel):
     """The ``Kd`` term: instrumental delay offset.
 
-    ``Kd_p(nu) = diag(exp(-2 pi i nu tau_p0), exp(-2 pi i nu tau_p1))``.
+    ``Kd_p(nu) = diag(exp(-2 pi i (nu - nu_ref) tau_p0),
+    exp(-2 pi i (nu - nu_ref) tau_p1))``.
 
     Parameters
     ----------
@@ -547,11 +551,18 @@ class DelayTermConfig(StrictFrozenModel):
         an override.  Defaults to zero so that a block written with overrides
         alone means "these antennas only"; a block that resolves to zero
         everywhere is rejected as the identity.
+    reference_frequency_hz
+        ``nu_ref``, the frequency at which every delay's phase is zero.
+        Required, with no default, as CASA's ``K`` solutions carry one: with
+        ``nu_ref`` equal to a CASA ``K`` table's reference frequency, that
+        table's delay is ``-delay_s``.  ``0`` references the phase to zero
+        frequency, which is what every release before this field did.
     per_antenna
         Ordered per-``(antenna, feed)`` overrides.
     """
 
     delay_s: _StrictFiniteFloat = 0.0
+    reference_frequency_hz: _StrictNonNegativeFloat
     per_antenna: tuple[DelayOverrideConfig, ...] = ()
 
 
@@ -588,27 +599,36 @@ class CrosshandOverrideConfig(StrictFrozenModel):
 class CrosshandTermConfig(StrictFrozenModel):
     """The ``X`` term: cross-hand phase and delay.
 
-    ``X_p(nu) = diag(1, exp(i (phi_x + 2 pi nu tau_x)))``.
+    ``X_p(nu) = diag(1, exp(i (phi_x + 2 pi (nu - nu_ref) tau_x)))``.
 
     Parameters
     ----------
     phase_rad
-        The frequency-constant relative phase between the two feeds.  It is
+        The relative phase between the two feeds at ``nu_ref``.  It is
         governed by ``jones.value_convention`` (negated under ``pyuvdata``).
         It is not the phase of a CASA ``Xf`` table: CASA puts its phase on
         feed 0, so a common CASA ``Xf`` phase ``theta`` is ``phase_rad =
         -theta`` (see ``docs/user_guide/jones_terms.rst``).
     delay_s
         The cross-hand delay, in seconds: the frequency slope of that same
-        relative phase, referenced to zero frequency.  Read in the internal
-        convention under either ``value_convention``.  Cross-hand phase and
-        cross-hand delay are one term, because they are one matrix.
+        relative phase.  Read in the internal convention under either
+        ``value_convention``.  Cross-hand phase and cross-hand delay are one
+        term, because they are one matrix.
+    reference_frequency_hz
+        ``nu_ref``, the frequency at which the delay adds no phase, so that
+        ``phase_rad`` is the in-band phase there.  Required, with no default,
+        as CASA's ``KCROSS`` solutions carry one; it is a frequency and is read
+        the same way under either ``value_convention``.  ``0`` references the
+        delay to zero frequency, which is what every release before this field
+        did.
     per_antenna
-        Ordered per-antenna overrides, keyed by antenna number alone.
+        Ordered per-antenna overrides, keyed by antenna number alone.  The
+        reference frequency is array-wide.
     """
 
     phase_rad: _StrictFiniteFloat = 0.0
     delay_s: _StrictFiniteFloat = 0.0
+    reference_frequency_hz: _StrictNonNegativeFloat
     per_antenna: tuple[CrosshandOverrideConfig, ...] = ()
 
 
