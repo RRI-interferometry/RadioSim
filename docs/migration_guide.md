@@ -1119,16 +1119,19 @@ Who is affected:
   negating the odd-`m` terms is the map `h(u) -> h(-u)`); one taken from a physical measurement in the stated
   frame (ground-projected North and East, seen from the sky, azimuth North
   through East) needs no change.
-- **Anyone with a centrally asymmetric `support_legs` set** (a single leg, a
-  tripod at 0, 120 and 240 deg, legs not in opposed pairs). Without a surface
-  map the beam becomes its complex conjugate (`|e|` unchanged, `e` moved by up
-  to 0.085 on the grid), which changes a visibility only between antennas
-  whose beams differ, for example different diameters. With a surface map as
-  well the amplitude changes too: a tripod with 0.1 m of defocus moved `|e|` by
-  0.023.
+- **Anyone whose blockage mask is not centrally symmetric**, that is not
+  unchanged under `u -> -u`: a single leg, a tripod at 0, 120 and 240 deg, or
+  an opposed pair of unequal widths. Without a surface map the beam becomes its
+  complex conjugate (`|e|` unchanged), which changes a visibility only between
+  antennas whose beams differ, for example different diameters. On the grid,
+  with a 0.1 central diameter ratio: legs 0.7 m wide moved `e` by up to 0.085
+  (tripod); an opposed pair 0.3 m and 0.2 m wide moved it by 0.0061. With a
+  surface map as well the amplitude changes too: the 0.7 m tripod with 0.1 m
+  of defocus moved `|e|` by 0.023.
 - **Not affected beyond round-off**, `5.8e-16` or less in `e` on the grid: a
-  central blockage alone, even-`m` Zernike modes only, and leg sets made of
-  opposed pairs (with or without even-`m` modes). These values are not
+  central blockage alone, even-`m` Zernike modes only, and centrally symmetric
+  leg sets (an opposed pair of equal widths, four equal legs 90 deg apart),
+  with or without even-`m` modes. These values are not
   bit-identical, so the result digest of every run with an `aperture_physics`
   block changes. A run without an `aperture_physics` block is untouched.
 - **m-mode runs** (`execution.simulator: mmode`) accept `aperture_physics`

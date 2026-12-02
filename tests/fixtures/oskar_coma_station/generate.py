@@ -3,8 +3,10 @@
 Run in the separate OSKAR environment, never in the RadioSim one (this script
 imports nothing from ``radiosim``)::
 
-    source tmp/crossenv-oskar/env.sh
+    source <OSKAR environment>/env.sh   # sets OSKAR_PREFIX and OSKAR_PY
     $OSKAR_PY -I tests/fixtures/oskar_coma_station/generate.py <scratch workdir>
+
+The OSKAR install is found through the ``OSKAR_PREFIX`` environment variable.
 
 The station is a 14 m uniform disk sampled at ``NR`` Gauss-Legendre radii times
 ``NPHI`` equally spaced azimuths (North through East).  Every node is one
@@ -25,6 +27,7 @@ directions exactly as OSKAR read them (degrees), and OSKAR's complex output.
 import datetime
 import json
 import math
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -32,8 +35,6 @@ from pathlib import Path
 import numpy as np
 import oskar  # type: ignore[import-not-found]
 
-ROOT = Path("/Volumes/ExternalDrive/Projects/RadioSim/tmp/crossenv-oskar")
-BINARY = ROOT / "prefix" / "bin" / "oskar_sim_beam_pattern"
 OUTPUT = Path(__file__).with_name("oskar_beam.json")
 
 FREQUENCY_HZ = 150e6
@@ -63,7 +64,19 @@ def noll(n: int, m: int, rho: np.ndarray, phi: np.ndarray) -> np.ndarray:
     return math.sqrt(2 * (n + 1)) * radial * angular
 
 
+def _beam_pattern_binary() -> Path:
+    """``oskar_sim_beam_pattern`` under ``$OSKAR_PREFIX`` (set by ``env.sh``)."""
+    prefix = os.environ.get("OSKAR_PREFIX")
+    if not prefix:
+        raise SystemExit("set OSKAR_PREFIX to the OSKAR install prefix (env.sh does)")
+    binary = Path(prefix) / "bin" / "oskar_sim_beam_pattern"
+    if not binary.is_file():
+        raise SystemExit(f"no oskar_sim_beam_pattern under {prefix}")
+    return binary
+
+
 def main() -> None:
+    binary = _beam_pattern_binary()
     work = Path(sys.argv[1]).resolve()
     work.mkdir(parents=True, exist_ok=True)
     abscissa, gauss = np.polynomial.legendre.leggauss(NR)
@@ -127,7 +140,7 @@ def main() -> None:
     for key, value in settings.items():
         if str(tree[key]).lower() != value.lower():
             raise SystemExit(f"setting {key}: requested {value!r}, got {tree[key]!r}")
-    subprocess.run([str(BINARY), "-q", str(ini)], cwd=work, check=True)
+    subprocess.run([str(binary), "-q", str(ini)], cwd=work, check=True)
     raw = np.loadtxt(work / "beam_S0000_TIME_SEP_CHAN_SEP_RAW_COMPLEX.txt")
     version = next(
         line.split("=", 1)[1]

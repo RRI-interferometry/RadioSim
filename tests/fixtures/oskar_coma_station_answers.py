@@ -1,11 +1,12 @@
 """Stored OSKAR station beam of a dish-shaped array with coma weights.
 
-Source: OSKAR 2.12.3 (CPU, double precision) in the separate environment under
-``tmp/crossenv-oskar/``, run by ``tests/fixtures/oskar_coma_station/generate.py``
+Source: OSKAR, recorded version string ``2.12.3-dev 2026-03-06 a31fa3e`` (CPU,
+double precision), in a separate environment, run by
+``tests/fixtures/oskar_coma_station/generate.py``
 (which imports nothing from ``radiosim``) and stored as
 ``tests/fixtures/oskar_coma_station/oskar_beam.json``.  Regenerate with::
 
-    source tmp/crossenv-oskar/env.sh
+    source <OSKAR environment>/env.sh   # sets OSKAR_PREFIX and OSKAR_PY
     $OSKAR_PY -I tests/fixtures/oskar_coma_station/generate.py <scratch workdir>
 
 The station is a 14 m uniform disk sampled at 48 Gauss-Legendre radii by 64
