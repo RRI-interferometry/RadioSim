@@ -542,6 +542,15 @@ class ApertureSpecification:
     illumination ``A(1)/A(0) = 10^(-T/20)`` of the pupil, the same profile the
     scalar transform uses, so the unmasked, unaberrated transform reproduces the
     accepted scalar Hankel response exactly.
+
+    ``modes`` takes any ``(n, m)`` the real unit-RMS basis defines, piston
+    ``(0, 0)`` and tip/tilt ``(1, +-1)`` included, and the transform is exact
+    for them: a tip or tilt steers the beam, which the absolute steering test
+    uses as its closed-form oracle.  Configuration refuses those three modes
+    (:class:`~radiosim.core.beam.models.ResolvedZernikeMode`) because the
+    delay and pointing terms own them, so a configured beam cannot state one
+    effect twice; this class is internal and only that resolved route builds
+    it at runtime.
     """
 
     diameter_m: float
@@ -851,6 +860,15 @@ def _transmitting_intervals(
 # --- the one production transform --------------------------------
 
 
+class _PhaseCapExceeded(BeamSamplingDerivationError):
+    """One solve exceeded the fixed direction-node phase cap.
+
+    The cap bounds one solve, whose phase evaluations grow with its direction
+    count; :func:`evaluate_aperture_response` catches only this and evaluates
+    the batch as its two halves.
+    """
+
+
 @dataclass(frozen=True, slots=True)
 class _Bandwidths:
     radial: float
@@ -987,7 +1005,7 @@ def _evaluate_once(
                     f"{_MAX_NODES_PER_DIRECTION} node-per-direction cap."
                 )
             if budget["phases"] > _MAX_PHASE_EVALUATIONS:
-                raise BeamSamplingDerivationError(
+                raise _PhaseCapExceeded(
                     "Aperture quadrature exceeded the fixed "
                     f"{_MAX_PHASE_EVALUATIONS} direction-node phase cap."
                 )
@@ -1261,6 +1279,12 @@ def evaluate_aperture_response(
     geometric phase ``K`` (see the module docstring).  The existing pointing transform
     and true-horizon gate stay exactly where they are in the canonical beam
     runtime; this function sees the directions they produced.
+
+    The directions are solved in internal batches of at most 256.  The
+    quadrature orders and the convergence test are set per batch, so a value
+    depends on its batch within the convergence tolerance.  A batch whose
+    solve exceeds the fixed direction-node phase cap is evaluated as its two
+    halves, each exactly as a separate call on that half would evaluate it.
     """
     altitude = np.asarray(altitude_rad, dtype=real_dtype)
     azimuth = np.asarray(azimuth_rad, dtype=real_dtype)
@@ -1278,18 +1302,58 @@ def evaluate_aperture_response(
         ),
         axis=1,
     )
-    batch = aperture_batch_size(int(altitude.size))
+    return _response_from_wavevectors(
+        spec,
+        wavevectors,
+        wavelength_m=wavelength_m,
+        real_dtype=real_dtype,
+        complex_dtype=complex_dtype,
+    )
+
+
+def _response_from_wavevectors(
+    spec: ApertureSpecification,
+    wavevectors: np.ndarray,
+    *,
+    wavelength_m: float,
+    real_dtype: np.dtype[Any],
+    complex_dtype: np.dtype[Any],
+) -> np.ndarray:
+    """Solve ``wavevectors`` in internal batches of :func:`aperture_batch_size`.
+
+    The fixed phase cap bounds one solve.  A batch whose solve exceeds it is
+    evaluated as its two halves, each exactly as this function evaluates it
+    alone, so the values equal those of separate calls on the two halves bit
+    for bit.  A single direction that exceeds the cap raises the cap error.
+    """
+    batch = aperture_batch_size(int(wavevectors.shape[0]))
     pieces: list[np.ndarray] = []
     for start in range(0, wavevectors.shape[0], batch):
-        pieces.append(
-            evaluate_aperture_transform(
-                spec,
-                wavevectors[start : start + batch],
-                wavelength_m=wavelength_m,
-                real_dtype=real_dtype,
-                complex_dtype=complex_dtype,
+        chunk = wavevectors[start : start + batch]
+        try:
+            pieces.append(
+                evaluate_aperture_transform(
+                    spec,
+                    chunk,
+                    wavelength_m=wavelength_m,
+                    real_dtype=real_dtype,
+                    complex_dtype=complex_dtype,
+                )
             )
-        )
+        except _PhaseCapExceeded:
+            if chunk.shape[0] == 1:
+                raise
+            half = chunk.shape[0] // 2
+            for part in (chunk[:half], chunk[half:]):
+                pieces.append(
+                    _response_from_wavevectors(
+                        spec,
+                        part,
+                        wavelength_m=wavelength_m,
+                        real_dtype=real_dtype,
+                        complex_dtype=complex_dtype,
+                    )
+                )
     return np.concatenate(pieces)
 
 

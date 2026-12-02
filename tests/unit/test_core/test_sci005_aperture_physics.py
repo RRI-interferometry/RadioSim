@@ -1180,6 +1180,105 @@ def test_coma_aperture_matches_a_stored_oskar_station_with_coma_weights() -> Non
     assert float(np.max(np.abs(observed[direct] - record.beam[mirror]))) > 0.1
 
 
+def _cap_sample_wavevectors(
+    count: int, frequency_hz: float
+) -> tuple[np.ndarray, np.ndarray, float]:
+    """Return ``count`` directions of a fixed 13 x 20 grid and the wavelength.
+
+    Altitude 30 to 90 deg in 13 steps, azimuth 0 to 342 deg in 18 deg steps,
+    altitude-major.
+    """
+    altitude = np.radians(np.repeat(np.linspace(30.0, 90.0, 13), 20))[:count]
+    azimuth = np.radians(np.tile(np.arange(20) * 18.0, 13))[:count]
+    return altitude, azimuth, _SPEED_OF_LIGHT_M_PER_S / frequency_hz
+
+
+def _cap_response(
+    spec: Any, altitude: np.ndarray, azimuth: np.ndarray, wavelength_m: float
+) -> np.ndarray:
+    from radiosim.core.beam.aperture import evaluate_aperture_response
+
+    return evaluate_aperture_response(
+        spec,
+        altitude,
+        azimuth,
+        wavelength_m=wavelength_m,
+        real_dtype=np.dtype(np.float64),
+        complex_dtype=np.dtype(np.complex128),
+    )
+
+
+def test_a_batch_over_the_phase_cap_is_evaluated_as_its_two_halves(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The phase cap bounds one solve, not one call.
+
+    With the cap lowered to 5,000,000, one solve of these 8 directions needs
+    7,016,016 phase evaluations and one of 4 needs 3,508,008.  The 8-direction
+    call must equal the two 4-direction calls bit for bit, and a single
+    direction over the cap must still raise the cap error.
+    """
+    from radiosim.core.beam import aperture
+    from radiosim.core.beam.aperture import ApertureSpecification
+    from radiosim.core.beam.errors import BeamSamplingDerivationError
+
+    spec = ApertureSpecification(
+        diameter_m=14.0,
+        profile_kind="uniform",
+        pedestal=1.0,
+        epsilon=None,
+        legs=(),
+        modes=((2, 2, 0.002),),
+    )
+    altitude, azimuth, wavelength_m = _cap_sample_wavevectors(8, 150e6)
+    monkeypatch.setattr(aperture, "_MAX_PHASE_EVALUATIONS", 5_000_000)
+
+    whole = _cap_response(spec, altitude, azimuth, wavelength_m)
+    halves = np.concatenate(
+        [
+            _cap_response(spec, altitude[:4], azimuth[:4], wavelength_m),
+            _cap_response(spec, altitude[4:], azimuth[4:], wavelength_m),
+        ]
+    )
+    assert whole.tobytes() == halves.tobytes()
+
+    monkeypatch.setattr(aperture, "_MAX_PHASE_EVALUATIONS", 100_000)
+    with pytest.raises(BeamSamplingDerivationError, match="phase cap"):
+        _cap_response(spec, altitude[:1], azimuth[:1], wavelength_m)
+
+
+@pytest.mark.slow
+def test_the_reported_260_direction_call_runs_under_the_fixed_phase_cap() -> None:
+    """The row 127 case: ``Z_2^2`` 0.1 m, 14 m, 150 MHz, 260 directions.
+
+    One solve of the first 256 directions needs more than the fixed 2**28
+    phase evaluations (measured 268,468,992 when it stops); one of 128 needs
+    166,201,728.  The call must run and equal separate calls on 0:128,
+    128:256 and 256:260 bit for bit.
+    """
+    from radiosim.core.beam.aperture import ApertureSpecification
+
+    spec = ApertureSpecification(
+        diameter_m=14.0,
+        profile_kind="uniform",
+        pedestal=1.0,
+        epsilon=None,
+        legs=(),
+        modes=((2, 2, 0.1),),
+    )
+    altitude, azimuth, wavelength_m = _cap_sample_wavevectors(260, 150e6)
+
+    whole = _cap_response(spec, altitude, azimuth, wavelength_m)
+    pieces = np.concatenate(
+        [
+            _cap_response(spec, altitude[a:b], azimuth[a:b], wavelength_m)
+            for a, b in ((0, 128), (128, 256), (256, 260))
+        ]
+    )
+    assert whole.shape == (260,)
+    assert whole.tobytes() == pieces.tobytes()
+
+
 def test_composed_mask_and_phase_differ_from_a_product_of_far_field_factors(
     tmp_path: Path,
 ) -> None:
