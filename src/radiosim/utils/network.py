@@ -478,7 +478,6 @@ def require_service(
         service is unreachable.
     """
     display = SERVICE_DISPLAY_NAMES.get(service, service)
-    where, _port = service_endpoint(service, host=host)
 
     no_internet_message = (
         f"No internet connection. Cannot {action}.\n"
@@ -503,6 +502,9 @@ def require_service(
         )
         return
 
+    # After the offline checks, which answer whatever the host: a VizieR
+    # check without a stated host raises here.
+    where, _port = service_endpoint(service, host=host)
     if not check_service(service, host=host):
         msg = (
             f"{display} ({where}) is unreachable. Cannot {action}.\n"
