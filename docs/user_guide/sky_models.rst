@@ -1677,8 +1677,10 @@ refuses it). A column with an empty name takes a field that is not read. Column
 names may be separated by commas or by blanks; the rows use the same
 separator. In a row, a separator inside quotes or square brackets does not
 split, and the quotes around a value are removed, as both DP3 and OSKAR read
-it. ``LogarithmicSI`` is ``true``, ``t``, ``yes``, ``y`` or ``1``, or
-``false``, ``f``, ``no``, ``n`` or ``0``, in any letter case.
+it. ``LogarithmicSI`` is read by its first character, in either case, as DP3
+and OSKAR read it: ``t``, ``y`` or ``1`` is true and ``f``, ``n`` or ``0``
+false. Any other first character is refused, as DP3 refuses it (OSKAR reads it
+as true).
 
 A file without a format line is read in one of two layouts, chosen by its first
 row: a right ascension in the first column is OSKAR's numeric layout (angles in

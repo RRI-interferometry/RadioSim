@@ -29,8 +29,10 @@ Jy::
     S(nu) = I + sum_k c_k (nu / nu0 - 1) ** (k + 1)
 
 (WSClean ``doc/source/component_list.rst``; DP3 ``base/PointSource.cc``).
-The value is case-insensitive ``true``, ``t``, ``yes``, ``y`` or ``1``, or
-``false``, ``f``, ``no``, ``n`` or ``0``; anything else is rejected.
+The value is read by its first character, in either case, as DP3 and OSKAR
+read it: ``t``, ``y`` or ``1`` is true and ``f``, ``n`` or ``0`` false (so
+``tru`` is true). Any other first character is refused, as DP3 refuses it
+(OSKAR reads it as true).
 Ordinary-polynomial rows are stored exactly, marked by
 ``PointSourceData.ordinary_polynomial_mask``, and evaluated exactly by the
 ``rime`` solver. Their reference Stokes I may be negative (WSClean CLEAN
@@ -781,20 +783,27 @@ _SKIP_NONFINITE = "nonfinite"
 
 
 def _parse_logarithmic_si(value: str) -> bool:
-    """Parse one ``LogarithmicSI`` value.
+    """Parse one ``LogarithmicSI`` value by its first character.
 
-    DP3 looks at the first letter only (``strToBool``, ``StringTools.cc:77-88``).
-    The same letters, and the words they abbreviate, are accepted here; a word
-    that merely starts with one is not.
+    DP3 (``strToBool``, ``common/StringTools.cc:77-88``) reads ``t``, ``T``,
+    ``1``, ``y``, ``Y`` as true and ``f``, ``F``, ``0``, ``n``, ``N`` as false,
+    whatever follows (so ``tru`` is true), and refuses any other first
+    character. OSKAR (``oskar_sky_load_named_columns``) reads ``f``, ``n``, ``0``
+    in either case as false and anything else as true. Both trim the field and
+    remove its quotes first, and both read an empty one as the format default,
+    else true; the caller passes that default. Where they differ, a first
+    character that is neither, DP3's refusal is followed.
     """
-    normalized = value.strip().strip("'\"").lower()
-    if normalized in ("true", "t", "yes", "y", "1"):
+    normalized = value.strip().strip("'\"").strip()
+    first = normalized[:1].lower()
+    if first in ("t", "y", "1"):
         return True
-    if normalized in ("false", "f", "no", "n", "0"):
+    if first in ("f", "n", "0"):
         return False
     raise ValueError(
-        "LogarithmicSI must be 'true' or 'false' (or t, f, yes, no, y, n, 1 or 0; "
-        f"case-insensitive), got {value!r}."
+        f"LogarithmicSI={value!r} starts with neither a true letter (t, y, 1) nor "
+        "a false one (f, n, 0), in either case. DP3 refuses such a value and "
+        "OSKAR reads it as true; it is refused."
     )
 
 

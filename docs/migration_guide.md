@@ -2057,8 +2057,9 @@ only hand-written files are affected.
 `load_bbs` (YAML `kind: bbs`) now honours the `LogarithmicSI` column of
 BBS / makesourcedb / DP3 / WSClean sky models. It is read per row, then from
 the format-line default (`LogarithmicSI='false'`), then defaults to `true`,
-as in DP3. Accepted values are `true` and `false` in any letter case; any
-other value raises `ValueError`.
+as in DP3. A value is read by its first character in either case (`t`, `y`,
+`1` true; `f`, `n`, `0` false), as DP3 and OSKAR read it; any other first
+character raises `ValueError`.
 
 | `LogarithmicSI` | Meaning of `SpectralIndex = [c0, c1, ...]` | Before | Now |
 |-----------------|---------------------------------------------|--------|-----|
@@ -2646,6 +2647,7 @@ the file has what it concerns, refused when the file has none, and recorded in
 | OSKAR numeric row of 11 numbers | `RotationMeasure` and axes read one column early, angle lost | OSKAR's older row: axes and angle, no rotation measure |
 | OSKAR numeric row of 10 or more than 12 numbers | read as a 12-column row | `ValueError` (OSKAR skips it) |
 | A position that is not finite (`nandeg`) | NaN, or dropped by a region | `ValueError` naming the line |
+| `LogarithmicSI` that is not a whole word (`tru`, `fals`, `nope`, `10`) | `ValueError` | read by its first character, as DP3 and OSKAR read it; a first character that is neither true (`t`, `y`, `1`) nor false (`f`, `n`, `0`) is still refused, as DP3 refuses it (OSKAR reads it as true) |
 
 A model with `fixed_polarization_mask` (from `polarization_spectrum: fixed`)
 runs under `execution.simulator: rime` only; `mmode`,

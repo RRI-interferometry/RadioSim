@@ -241,14 +241,31 @@ def test_per_row_logarithmic_si_overrides_the_format_default(
         np.testing.assert_allclose(stokes_i, expected, rtol=1e-12)
 
 
-@pytest.mark.parametrize("value", ["maybe", "tru", "fals", "none", "2", "on"])
+@pytest.mark.parametrize("value", ["maybe", "2", "on", "-1", "x"])
 def test_invalid_logarithmic_si_value_is_rejected(tmp_path, value):
-    """DP3 would read any word by its first letter; only the words are accepted."""
+    """A first character neither true nor false: DP3 refuses, OSKAR reads true."""
     with pytest.raises(
         ValueError,
-        match=r"sky\.skymodel, line 2: LogarithmicSI must be 'true' or 'false'",
+        match=r"sky\.skymodel, line 2: LogarithmicSI='.*' starts with neither a "
+        r"true letter \(t, y, 1\) nor a false one \(f, n, 0\)",
     ):
         _load(tmp_path, _override_text("false", [("bad", value)]))
+
+
+@pytest.mark.parametrize("default", ["true", "false"])
+@pytest.mark.parametrize(
+    ("value", "ordinary"),
+    [(value, False) for value in ("tru", "Tr", "yep", "Yes please", "10")]
+    + [(value, True) for value in ("fals", "nope", "0.5", "N/A", "none")],
+)
+def test_logarithmic_si_is_read_by_its_first_character(
+    tmp_path, default, value, ordinary
+):
+    """DP3 strToBool and OSKAR both read only the first character."""
+    in_row = _load(tmp_path, _override_text(default, [("row", value)])).point
+    as_default = _load(tmp_path, _override_text(value, [("blank", "")])).point
+    for point in (in_row, as_default):
+        assert (point.ordinary_polynomial_mask is not None) == ordinary
 
 
 @pytest.mark.parametrize("default", ["true", "false"])

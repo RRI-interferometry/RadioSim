@@ -39,6 +39,14 @@ Added
     ``RotationMeasure`` where the file has that column, and refuses a model
     whose rows need both readings in a file without one.
 
+  ``LogarithmicSI`` is read by its first character, in either case, as DP3
+  (``strToBool``) and OSKAR read it: ``t``, ``y`` or ``1`` is true and ``f``,
+  ``n`` or ``0`` false, so ``tru``, ``fals``, ``nope`` and ``10`` are read
+  where the whole-word rule refused them. Both readers trim the field, remove
+  its quotes and read an empty one as the format default, else true. They
+  differ on a first character that is neither: DP3 refuses it and OSKAR reads
+  it as true; RadioSim refuses it, as DP3 does.
+
   An empty or missing ``SpectralIndex`` is flat on every row; a logarithmic
   row with a reference frequency used to get the power law -0.7. This also
   makes a logarithmic Q/U row without spectral terms give back the Q and U it
@@ -981,12 +989,12 @@ Fixed
   rejected. An empty Stokes I field is 1 Jy in DP3 and 0 Jy in OSKAR and
   WSClean. A format without a Stokes I column gives 1 Jy in DP3 and 0 Jy in
   WSClean, and OSKAR refuses the file. RadioSim dropped such a row, or kept it
-  at 0 Jy with ``LogarithmicSI=false``; it now rejects an empty or missing
-  Stokes I. A ``GAUSSIAN`` row with an empty or missing ``MajorAxis`` or
-  ``MinorAxis``, or an empty or missing ``Orientation`` with unequal axes, is
-  rejected too: an empty field is 1 arcsec or 1 deg in DP3 and 0 in the others,
-  and RadioSim used 0. ``LogarithmicSI`` words DP3 reads by their first letter
-  only (``tru``) are still rejected.
+  at 0 Jy with ``LogarithmicSI=false``. An empty or missing ``MajorAxis`` or
+  ``MinorAxis`` of a ``GAUSSIAN`` row, or an empty or missing ``Orientation``
+  with unequal axes, is 1 arcsec or 1 deg in DP3 and 0 in the others, and
+  RadioSim used 0. These were rejected in this release first; the entry for
+  ``empty_field_convention`` above now reads them as the stated reader does.
+  ``LogarithmicSI`` is read by its first letter (see above).
 
   More rejected rows raise a ``ValueError`` naming the file and the line. A
   position field without a number, such as ``h`` or ``d``, raised a bare
