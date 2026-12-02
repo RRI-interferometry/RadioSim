@@ -1132,6 +1132,7 @@ def test_written_standard_files_match_pyuvsim_without_any_mapping(
 
     from radiosim.io.measurement_set import write_measurement_set
     from radiosim.io.uvfits import write_uvfits
+    from tests.support.uvfits_choices import uvfits_choices_for
 
     assert astropy.__version__ == REFERENCE_ASTROPY_VERSION
     assert pyradiosky.__version__ == REFERENCE_PYRADIOSKY_VERSION
@@ -1177,7 +1178,9 @@ def test_written_standard_files_match_pyuvsim_without_any_mapping(
         )
         theirs = _pyuvsim_cube(result, unit_beamfits, sky)
         files = {
-            "uvfits": write_uvfits(result, tmp_path / "file-level.uvfits"),
+            "uvfits": write_uvfits(
+                result, tmp_path / "file-level.uvfits", **uvfits_choices_for(result)
+            ),
             "ms": write_measurement_set(result, tmp_path / "file-level.ms"),
         }
         cubes = {

@@ -33,6 +33,11 @@ from radiosim.io.hdf5 import load_result_hdf5, write_result_hdf5
 from radiosim.io.measurement_set import write_measurement_set
 from radiosim.io.standard_visibility import project_simulation_result
 from radiosim.io.uvfits import write_uvfits
+from tests.support.uvfits_choices import (
+    UVFITS_KEEP_FLOAT64_OPTIONS,
+    uvfits_choices_for,
+    uvfits_choices_if,
+)
 from tests.unit.test_io.test_standard_visibility import build_standard_result
 
 _PREFIX = "RADIOSIM_PROJECTION_JSON="
@@ -82,6 +87,7 @@ def _simulate(layout: Path, output: Path, output_format: str, channels: int) -> 
             output_format,
             "--output",
             str(output),
+            *(UVFITS_KEEP_FLOAT64_OPTIONS if output_format == "uvfits" else ()),
         ],
     )
 
@@ -154,7 +160,9 @@ def _joined_history_bytes(result: Any, output_format: str) -> int:
 
     Only the size of the padding depends on it; the assertions read the files.
     """
-    projected = project_simulation_result(result, format=output_format)
+    projected = project_simulation_result(
+        result, format=output_format, **uvfits_choices_if(result, output_format)
+    )
     return len(str(projected.uvdata.history).encode())
 
 
@@ -189,7 +197,7 @@ def test_a_record_that_does_not_fit_its_readers_is_shortened(
     target = tmp_path / f"result{_EXTENSIONS[output_format]}"
     writer = write_uvfits if output_format == "uvfits" else write_measurement_set
 
-    _ = writer(result, target)
+    _ = writer(result, target, **uvfits_choices_if(result, output_format))
 
     loaded = _assert_within_every_reader(target)
     record = _record(loaded)
@@ -217,7 +225,7 @@ def test_omitted_items_are_named_in_the_file_and_kept_in_hdf5(
     target = tmp_path / f"result{_EXTENSIONS[output_format]}"
     writer = write_uvfits if output_format == "uvfits" else write_measurement_set
 
-    _ = writer(result, target)
+    _ = writer(result, target, **uvfits_choices_if(result, output_format))
 
     loaded = _assert_within_every_reader(target)
     record = _record(loaded)
@@ -267,7 +275,7 @@ def test_a_long_name_alone_drops_only_the_name(
     target = tmp_path / f"result{_EXTENSIONS[output_format]}"
     writer = write_uvfits if output_format == "uvfits" else write_measurement_set
 
-    _ = writer(result, target)
+    _ = writer(result, target, **uvfits_choices_if(result, output_format))
 
     loaded = _assert_within_every_reader(target)
     assert _record(loaded)["instrument"]["name_omitted"] is True
@@ -336,7 +344,9 @@ def test_uvfits_history_lines_read_back_exactly(tmp_path: Path, seed: int) -> No
     history = _history_lines(seed)
     result = build_standard_result(tmp_path / "inputs", history=history)
 
-    target = write_uvfits(result, tmp_path / "history.uvfits")
+    target = write_uvfits(
+        result, tmp_path / "history.uvfits", **uvfits_choices_for(result)
+    )
 
     with fits.open(target) as handle:
         cards = [
@@ -374,7 +384,11 @@ def test_the_uvfits_count_includes_pyuvdata_s_version_line(tmp_path: Path) -> No
     # Pad until pyuvdata's own HISTORY string, version line included, is just
     # over the limit while the cards alone are under it.
     base = build_standard_result(tmp_path / "base", history=("pad",))
-    loaded = len(_loaded_history(write_uvfits(base, tmp_path / "base.uvfits")).encode())
+    loaded = len(
+        _loaded_history(
+            write_uvfits(base, tmp_path / "base.uvfits", **uvfits_choices_for(base))
+        ).encode()
+    )
     padding = _LIMIT + 10 - loaded
     count, remainder = divmod(padding, 71)
     history = ("pad" + "p" * remainder,) + tuple(
@@ -382,7 +396,9 @@ def test_the_uvfits_count_includes_pyuvdata_s_version_line(tmp_path: Path) -> No
     )
     result = build_standard_result(tmp_path / "padded", history=history)
 
-    target = write_uvfits(result, tmp_path / "padded.uvfits")
+    target = write_uvfits(
+        result, tmp_path / "padded.uvfits", **uvfits_choices_for(result)
+    )
 
     record = _record(_assert_within_every_reader(target))
     assert record["provenance_omitted"] is True

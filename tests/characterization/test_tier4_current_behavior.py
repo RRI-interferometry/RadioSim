@@ -22,6 +22,7 @@ from radiosim.core.visibility_healpix import calculate_visibility_healpix
 from radiosim.io.config import RadioSimConfig, collect_unsupported_issues
 from radiosim.io.result_format import ResultFormat
 from tests.fixtures.configs import valid_config_mapping
+from tests.support.uvfits_choices import uvfits_choices_for
 
 FREQUENCIES_HZ = np.array([100_000_000.0], dtype=np.float64)
 LOCATION = EarthLocation.from_geodetic(
@@ -232,5 +233,12 @@ def test_uvfits_config_and_direct_save_are_available(
     simulator.run(progress=False)
     output = tmp_path / "direct.uvfits"
 
-    assert simulator.save(output, format=ResultFormat.UVFITS) == output
+    assert (
+        simulator.save(
+            output,
+            format=ResultFormat.UVFITS,
+            **uvfits_choices_for(simulator.result),
+        )
+        == output
+    )
     assert output.is_file()

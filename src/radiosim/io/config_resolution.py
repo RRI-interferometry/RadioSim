@@ -422,9 +422,11 @@ class SimulationOverrides(StrictFrozenModel):
 
 
 class WorkflowOverrides(StrictFrozenModel):
-    """CLI-only path replacements that cannot enter runtime state."""
+    """CLI-only workflow replacements that cannot enter runtime state."""
 
     output_dir: Path | None = None
+    uvfits_antenna_numbers: Literal["keep", "add_one"] | None = None
+    uvfits_precision: Literal["float32", "float64"] | None = None
 
     @field_validator("output_dir", mode="before")
     @classmethod
@@ -813,6 +815,11 @@ def _apply_overrides(
             update={"output_dir": workflow.output_dir}
         )
         origins["workflow.output_dir"] = "override"
+    for name in ("uvfits_antenna_numbers", "uvfits_precision"):
+        value = getattr(workflow, name)
+        if value is not None:
+            workflow_config = workflow_config.model_copy(update={name: value})
+            origins[f"workflow.{name}"] = "override"
     candidate = config.model_copy(
         update={
             "instrument": instrument,

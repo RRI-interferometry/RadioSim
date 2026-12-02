@@ -40,6 +40,7 @@ from radiosim.core.time_grid import build_observation_time_grid
 from radiosim.io.config_resolution import ConfigSemanticError
 from radiosim.io.result_format import ResultFormat
 from tests.fixtures.configs import hybrid_config_mapping, valid_config_mapping
+from tests.support.uvfits_choices import uvfits_choices_for
 
 PACKAGED_RESOURCE = "data/finals2000A.all"
 #: The ERA rate, d(ERA)/d(UT1) = 2 pi * 1.00273781191135448 turns per UT1 day
@@ -187,7 +188,11 @@ def test_standard_exports_reads_and_dataset_instruments_never_download(
     from radiosim.io.uvfits import read_uvfits
 
     simulator, _ = _run_hybrid(tmp_path, "point")
-    uvfits_path = simulator.save(tmp_path / "result.uvfits", format=ResultFormat.UVFITS)
+    uvfits_path = simulator.save(
+        tmp_path / "result.uvfits",
+        format=ResultFormat.UVFITS,
+        **uvfits_choices_for(simulator.result),
+    )
     ms_path = simulator.save(tmp_path / "result.ms", format=ResultFormat.MS)
     assert network_blocked == []
 
@@ -636,13 +641,17 @@ def test_standard_projection_ignores_the_ambient_iers_table(tmp_path: Path) -> N
     from radiosim.io.standard_visibility import project_simulation_result
 
     _, result = _run_hybrid(tmp_path, "point")
-    reference = project_simulation_result(result, format="uvfits").uvdata
+    reference = project_simulation_result(
+        result, format="uvfits", **uvfits_choices_for(result)
+    ).uvdata
     with _ambient(
         _perturbed_table(ut1_seconds=0.1, pm_arcsec=0.1),
         auto_download=True,
         degraded="warn",
     ):
-        ambient = project_simulation_result(result, format="uvfits").uvdata
+        ambient = project_simulation_result(
+            result, format="uvfits", **uvfits_choices_for(result)
+        ).uvdata
 
     assert np.array_equal(ambient.lst_array, reference.lst_array)
     assert np.array_equal(ambient.uvw_array, reference.uvw_array)

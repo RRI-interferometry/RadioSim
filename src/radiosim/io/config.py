@@ -24,6 +24,7 @@ from typing import (
     Final,
     Literal,
     NoReturn,
+    Self,
     TypeVar,
     cast,
     get_type_hints,
@@ -38,10 +39,12 @@ from pydantic import (
     Field,
     PlainSerializer,
     SerializeAsAny,
+    SerializerFunctionWrapHandler,
     TypeAdapter,
     ValidationError,
     field_serializer,
     field_validator,
+    model_serializer,
     model_validator,
 )
 from pydantic import (
@@ -1859,6 +1862,36 @@ class CliWorkflowConfig(StrictFrozenModel):
     plotting_backend: Literal["bokeh", "matplotlib"] = "bokeh"
     save_log: bool = False
     visibility_phase_unit: Literal["radians", "degrees"] = "radians"
+    #: UVFITS export choice: ``keep`` the antenna numbers or ``add_one`` to
+    #: each.  Required when ``result_format`` is ``uvfits`` and the numbers
+    #: include 0; refused for any other result format.
+    uvfits_antenna_numbers: Literal["keep", "add_one"] | None = None
+    #: UVFITS export precision, ``float32`` or ``float64``.  Required when
+    #: ``result_format`` is ``uvfits`` and the output precision is ``float64``;
+    #: refused for any other result format.
+    uvfits_precision: Literal["float32", "float64"] | None = None
+
+    @model_validator(mode="after")
+    def refuse_uvfits_choices_for_other_formats(self) -> Self:
+        if self.result_format is not ResultFormat.UVFITS:
+            for name in ("uvfits_antenna_numbers", "uvfits_precision"):
+                if getattr(self, name) is not None:
+                    raise ValueError(
+                        f"workflow.{name} applies to result_format uvfits only, "
+                        f"not {self.result_format.value}"
+                    )
+        return self
+
+    @model_serializer(mode="wrap")
+    def omit_unset_uvfits_choices(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, Any]:
+        # A document that states neither keeps its configuration snapshot.
+        dumped = cast(dict[str, Any], handler(self))
+        for name in ("uvfits_antenna_numbers", "uvfits_precision"):
+            if getattr(self, name) is None:
+                dumped.pop(name, None)
+        return dumped
 
     @model_validator(mode="before")
     @classmethod
