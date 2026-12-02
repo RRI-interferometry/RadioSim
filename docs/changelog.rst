@@ -43,9 +43,11 @@ Added
   (``strToBool``) and OSKAR read it: ``t``, ``y`` or ``1`` is true and ``f``,
   ``n`` or ``0`` false, so ``tru``, ``fals``, ``nope`` and ``10`` are read
   where the whole-word rule refused them. Both readers trim the field, remove
-  its quotes and read an empty one as the format default, else true. They
-  differ on a first character that is neither: DP3 refuses it and OSKAR reads
-  it as true; RadioSim refuses it, as DP3 does.
+  one pair of quotes but not the blanks inside them, and read an empty field
+  as the format default, else true. They differ on a first character that is
+  neither, a blank inside quotes (``' t'``) included: DP3 refuses it and OSKAR
+  reads it as true; RadioSim refuses it, as DP3 does (``' t'`` was read as
+  true before).
 
   An empty or missing ``SpectralIndex`` is flat on every row; a logarithmic
   row with a reference frequency used to get the power law -0.7. This also

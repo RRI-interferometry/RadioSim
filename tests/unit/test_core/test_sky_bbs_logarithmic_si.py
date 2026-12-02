@@ -612,3 +612,13 @@ def test_container_invariants_for_ordinary_polynomial_rows():
         build(spectral_coeffs=np.array([[-0.7], [0.5]]))
     with pytest.raises(ValueError, match="zero reference Stokes I"):
         build(flux=np.array([1.0, 0.0]), stokes_q=np.array([0.0, 0.1]))
+
+
+@pytest.mark.parametrize("inside", [" t", " f", "  ", " 1"])
+def test_a_blank_inside_the_quotes_is_the_first_character(tmp_path, inside):
+    """DP3 unquotes without trimming inside, so the blank is refused (OSKAR: true)."""
+    message = r"LogarithmicSI='.*' starts with neither a true letter"
+    with pytest.raises(ValueError, match=rf"line 2: {message}"):
+        _load(tmp_path, _override_text("false", [("row", f"'{inside}'")]))
+    with pytest.raises(ValueError, match=rf"line 2: {message}"):
+        _load(tmp_path, _override_text(inside, [("blank", "")]))

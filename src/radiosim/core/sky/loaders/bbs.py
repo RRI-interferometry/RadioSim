@@ -737,7 +737,9 @@ def _outside_quotes(line: str) -> str:
 class _FieldGetter(Protocol):
     """A row's case-insensitive ``get(col_name, default)`` field accessor."""
 
-    def __call__(self, col_name: str, default: str = "0") -> str: ...
+    def __call__(
+        self, col_name: str, default: str = "0", *, strip: bool = True
+    ) -> str: ...
 
 
 def _make_field_getter(
@@ -752,12 +754,17 @@ def _make_field_getter(
     """
     col_lower = [c.lower() for c in columns]
 
-    def get(col_name: str, default: str = "0") -> str:
+    def get(col_name: str, default: str = "0", *, strip: bool = True) -> str:
+        # ``strip=False`` returns the field as DP3 reads it: without its outer
+        # blanks and one pair of quotes, but with blanks inside the quotes.
         cn = col_name.lower()
         if cn in col_lower:
             idx = col_lower.index(cn)
-            if idx < len(fields) and fields[idx].strip():
-                return fields[idx].strip()
+            field = fields[idx] if idx < len(fields) else ""
+            if field and not strip:
+                return field
+            if field.strip():
+                return field.strip()
         return defaults.get(cn, default)
 
     return get
@@ -800,12 +807,13 @@ def _parse_logarithmic_si(value: str) -> bool:
     whatever follows (so ``tru`` is true), and refuses any other first
     character. OSKAR (``oskar_sky_load_named_columns``) reads ``f``, ``n``, ``0``
     in either case as false and anything else as true. Both trim the field and
-    remove its quotes first, and both read an empty one as the format default,
-    else true; the caller passes that default. Where they differ, a first
-    character that is neither, DP3's refusal is followed.
+    remove one pair of quotes first, but not the blanks inside the quotes, so
+    ``' t'`` starts with a blank; both read an empty field as the format
+    default, else true, and the caller passes that default. Where they differ,
+    a first character that is neither (a blank included), DP3's refusal is
+    followed.
     """
-    normalized = value.strip().strip("'\"").strip()
-    first = normalized[:1].lower()
+    first = value[:1].lower()
     if first in ("t", "y", "1"):
         return True
     if first in ("f", "n", "0"):
@@ -1265,7 +1273,7 @@ def _parse_bbs_row(
 
     # A row without a LogarithmicSI value takes the format default, and with
     # neither the makesourcedb/DP3 default ``true``.
-    logarithmic_si = _parse_logarithmic_si(get("logarithmicsi", "true"))
+    logarithmic_si = _parse_logarithmic_si(get("logarithmicsi", "true", strip=False))
 
     stokes_i_text = get("i", "")
     if not stokes_i_text:

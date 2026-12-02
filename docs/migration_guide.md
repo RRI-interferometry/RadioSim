@@ -2059,7 +2059,8 @@ BBS / makesourcedb / DP3 / WSClean sky models. It is read per row, then from
 the format-line default (`LogarithmicSI='false'`), then defaults to `true`,
 as in DP3. A value is read by its first character in either case (`t`, `y`,
 `1` true; `f`, `n`, `0` false), as DP3 and OSKAR read it; any other first
-character raises `ValueError`.
+character raises `ValueError`, as in DP3, including a blank inside quotes
+(`' t'`, which was read as true).
 
 | `LogarithmicSI` | Meaning of `SpectralIndex = [c0, c1, ...]` | Before | Now |
 |-----------------|---------------------------------------------|--------|-----|
