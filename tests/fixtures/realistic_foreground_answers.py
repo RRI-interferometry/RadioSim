@@ -146,7 +146,8 @@ class ReplayGleamVizier:
     holding only those rows, parsed by astroquery as a live answer is. A
     request the recording cannot answer (another table or column set, a cut
     below 3.0 Jy, a box, a constraint on another column, no matching row, a tie
-    the server does not round by a known rule) fails the test. Every request is appended to :attr:`requests`.
+    the server does not round by a known rule) fails the test. Every request
+    is appended to :attr:`requests`.
     """
 
     requests: list[dict[str, Any]] = []
