@@ -1,9 +1,14 @@
 """Tests for catalog metadata Pydantic models and entries."""
 
+from typing import NoReturn
+
 import pytest
+import requests
 from pydantic import ValidationError
 
 import radiosim.core.sky.loaders.vizier.racs as racs_mod
+from radiosim.core.precision import PrecisionConfig
+from radiosim.core.sky.operations.region import SkyRegion
 from radiosim.core.sky.registry import (
     CASDA_TAP_URL,
     DIFFUSE_MODELS,
@@ -250,28 +255,87 @@ def test_casda_tap_url():
     assert CASDA_TAP_URL.startswith("https://")
 
 
-def test_run_racs_tap_job_classifies_errors(monkeypatch):
-    class ConnectionFailingTap:
-        def __init__(self, url):
+def _failing_tap(error: Exception) -> type:
+    """A ``TapPlus`` stand-in whose query raises *error*."""
+
+    class FailingTap:
+        def __init__(self, url: str) -> None:
             self.url = url
 
-        def launch_job(self, adql):
-            raise ConnectionError("network down")
+        def launch_job(self, adql: str) -> NoReturn:
+            raise error
 
-    monkeypatch.setattr(racs_mod, "TapPlus", ConnectionFailingTap)
-    with pytest.raises(ConnectionError, match="network down"):
-        racs_mod._run_racs_tap_job("SELECT 1")
+    return FailingTap
 
-    class GenericFailingTap:
-        def __init__(self, url):
-            self.url = url
 
-        def launch_job(self, adql):
-            raise ValueError("schema changed")
+@pytest.mark.parametrize(
+    "error",
+    [
+        ConnectionError("network down"),
+        ConnectionResetError("reset by peer"),
+        TimeoutError("timed out"),
+        requests.ConnectionError("refused"),
+        ValueError("schema changed"),
+    ],
+    ids=lambda error: type(error).__module__ + type(error).__name__,
+)
+@pytest.mark.parametrize(
+    ("region", "named"),
+    [
+        (SkyRegion.cone(150.0, -30.0, 0.5), "SkyRegion.cone(ra=150.0000°"),
+        (None, "no region"),
+    ],
+    ids=["cone", "no-region"],
+)
+def test_a_failed_racs_query_names_who_was_asked_what(
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+    region: SkyRegion | None,
+    named: str,
+) -> None:
+    """The builtin ``ConnectionError`` passed through unnamed, unlike every
+    other error of the query and unlike the VizieR loaders."""
+    monkeypatch.setattr(racs_mod, "TapPlus", _failing_tap(error))
+    with pytest.raises(RuntimeError, match="Failed to fetch RACS-low") as raised:
+        _ = racs_mod._run_racs_tap_job(
+            "SELECT 1",
+            table="casda.racs_dr1_sources_v2021_08_v01",
+            region=region,
+            band="low",
+        )
+    expected = f"({CASDA_TAP_URL}, table 'casda.racs_dr1_sources_v2021_08_v01', {named}"
+    assert expected in str(raised.value)
+    assert raised.value.__cause__ is error
 
-    monkeypatch.setattr(racs_mod, "TapPlus", GenericFailingTap)
-    with pytest.raises(RuntimeError, match="Failed to fetch RACS"):
-        racs_mod._run_racs_tap_job("SELECT 1")
+
+@pytest.mark.parametrize(
+    "error",
+    [TypeError("bug"), AttributeError("bug"), NameError("bug")],
+    ids=lambda error: type(error).__name__,
+)
+def test_a_programming_error_of_a_racs_query_is_not_relabelled(
+    monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    monkeypatch.setattr(racs_mod, "TapPlus", _failing_tap(error))
+    with pytest.raises(Exception) as raised:
+        _ = racs_mod._run_racs_tap_job("SELECT 1", table="t", region=None)
+    assert raised.value is error
+
+
+def test_load_racs_names_its_table_and_region_on_a_network_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    error = ConnectionError("network down")
+    monkeypatch.setattr(racs_mod, "require_service", lambda *_a, **_k: None)
+    monkeypatch.setattr(racs_mod, "TapPlus", _failing_tap(error))
+    region = SkyRegion.cone(150.0, -30.0, 0.5)
+    with pytest.raises(RuntimeError) as raised:
+        _ = racs_mod.load_racs(
+            "low", flux_limit=0.1, precision=PrecisionConfig.standard(), region=region
+        )
+    table = RACS_CATALOGS["low"].tap_table
+    assert f"({CASDA_TAP_URL}, table {table!r}, {region!r})" in str(raised.value)
+    assert raised.value.__cause__ is error
 
 
 class TestFootprintAssets:

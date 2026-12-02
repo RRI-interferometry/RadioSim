@@ -159,6 +159,16 @@ Changed
 Fixed
 ^^^^^
 
+- VizieR and RACS catalogue loader notes (queue rows 36, 42, 44, 46, 54, 55,
+  120 and 122).
+
+  * **RACS names a network error.** A failed CASDA TAP query of ``racs`` is
+    raised as a ``RuntimeError`` that names the server, the table and the
+    region (or "no region") and chains the original error, as the VizieR
+    loaders do. Before, the builtin ``ConnectionError`` and its subclasses
+    passed through unnamed. ``TypeError``, ``AttributeError`` and
+    ``NameError`` still pass through unchanged.
+
 - The UVFITS export of a ``complex64`` (``fast`` preset) result rounds each
   visibility to ``complex64`` once instead of twice. The convention-mapped cube
   was cast to ``complex64`` before pyuvdata phased it, and the phasing then
