@@ -126,6 +126,7 @@ integrated flux. A catalogue without point sources is rejected, and so is a
        frequency_hz=150e6,
        gate_mode="per_channel",
        catalog=catalog,
+       inpaint_method="minimum_curvature",
    )
    report = cleaned.provenance.source_subtraction_report
    print(report.summary())
