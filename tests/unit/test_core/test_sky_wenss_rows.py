@@ -527,9 +527,14 @@ def test_each_load_gives_its_rows_at_their_part_s_frequency(captured, case, sele
     assert sky.reference_frequency == MAIN_HZ
     if loaded:
         parts = {part for *_rest, part in expected}
-        assert sky.provenance.flux_completeness_freq_hz == max(
-            PART_HZ[part] for part in parts
-        )
+        if case == "max_rows":
+            # Stopped at the row limit: no completeness band is declared.
+            assert sky.provenance.flux_completeness_jy is None
+            assert sky.provenance.flux_completeness_freq_hz is None
+        else:
+            assert sky.provenance.flux_completeness_freq_hz == max(
+                PART_HZ[part] for part in parts
+            )
         stopped = (
             "; VizieR stopped the query at max_rows=25; the rows are not a complete "
             "sample and an identical request may return others"

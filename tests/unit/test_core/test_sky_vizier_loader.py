@@ -663,6 +663,25 @@ def test_an_answer_cut_off_without_a_row_limit_raises(server):
     assert "VizieR stopped the query at max_rows=25" in sky.provenance.notes
 
 
+def test_a_load_stopped_at_max_rows_declares_no_completeness_band(
+    server: Callable[..., list[str]],
+) -> None:
+    """The parent declared the band from the flux cut although the 25 rows are
+    not every NVSS source above it, so the combiner's flux-tiling rule could
+    pass a catalogue that is incomplete."""
+    _ = server((200, answer_bytes("nvss")))
+    stopped = _load_nvss(None, max_rows=25)
+    assert stopped.provenance.notes is not None
+    assert "VizieR stopped the query at max_rows=25" in stopped.provenance.notes
+    assert stopped.provenance.flux_completeness_jy is None
+    assert stopped.provenance.flux_completeness_freq_hz is None
+    assert not stopped.provenance.has_flux_completeness
+    # 25 rows under a limit of 26 did not stop, and keep the band.
+    complete = _load_nvss(None, max_rows=26)
+    assert complete.provenance.flux_completeness_jy == (0.0, math.inf)
+    assert complete.provenance.flux_completeness_freq_hz == 1.4e9
+
+
 def test_the_captured_answers_report_their_truncation():
     for key in VIZIER_TABLES:
         content = answer_bytes(key)

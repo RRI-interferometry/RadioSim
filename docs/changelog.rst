@@ -190,6 +190,17 @@ Fixed
     the 15 recorded answers, each loaded with ``max_rows=25`` with no region
     and in a whole-sky cone, gave the same request bodies, rows and
     provenance as before.
+  * **A VizieR load stopped at** ``max_rows`` **declares no completeness
+    band.** Its ``provenance.flux_completeness_jy`` and
+    ``flux_completeness_freq_hz`` are ``None``; they were the flux cut to the
+    catalogue's upper bound, although such a load is not every catalogued
+    source above the cut. The combiner reads that band to accept a diffuse
+    map subtracted above a threshold (``check_physical_disjointness``), so a
+    truncated catalogue could be accepted as filling the flux range the map
+    no longer holds; the rule now reports the band as missing. A load that
+    holds fewer rows than ``max_rows`` keeps its band. Not changed: a
+    ``racs`` load sends ``TOP max_rows`` and never compares the rows it gets
+    with it, so one cut off there neither warns nor drops its band.
 
 - The UVFITS export of a ``complex64`` (``fast`` preset) result rounds each
   visibility to ``complex64`` once instead of twice. The convention-mapped cube
