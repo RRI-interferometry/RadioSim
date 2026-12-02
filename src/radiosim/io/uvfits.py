@@ -623,8 +623,7 @@ def write_uvfits(
         Replace an existing file.
     uvfits_antenna_numbers
         ``"keep"`` writes the antenna numbers as they are and ``"add_one"``
-        writes every number plus 1, as CASA's ``exportuvfits`` numbers a
-        Measurement Set's antennas.  Required when the numbers include 0, on
+        writes every number plus 1.  Required when the numbers include 0, on
         which CASA 6.7.6 ``importuvfits`` failed in every case measured.  The
         file's HISTORY records the choice and the offset, and
         :func:`read_uvfits` subtracts it again.

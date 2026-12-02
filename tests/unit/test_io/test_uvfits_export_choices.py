@@ -26,7 +26,7 @@ from radiosim import Simulator
 from radiosim.cli.main import cli
 from radiosim.io.result_errors import FormatRepresentationError
 from radiosim.io.result_format import ResultFormat
-from radiosim.io.uvfits import read_uvfits
+from radiosim.io.uvfits import UvfitsAntennaNumberWarning, read_uvfits
 from radiosim.simulator.rime import RIMESimulator
 
 
@@ -408,11 +408,74 @@ def test_a_single_precision_result_from_one_needs_no_choice(
         uvfits_precision="float64",
     )
 
+    kept = simulator.save(
+        tmp_path / "kept.uvfits",
+        format=ResultFormat.UVFITS,
+        uvfits_antenna_numbers="keep",
+    )
+
     assert fits.getheader(plain, 0)["BITPIX"] == -32
     assert fits.getheader(wide, 0)["BITPIX"] == -64
     assert not any(
         line.startswith("uvfits_antenna_numbers=") for line in _history(plain)
     )
+    # keep where no number is 0 changes nothing, so it records nothing.
+    assert kept.read_bytes() == plain.read_bytes()
+
+
+def test_the_caution_counts_the_numbers_the_file_will_hold(tmp_path: Path) -> None:
+    layout = tmp_path / "edge.txt"
+    layout.write_text(
+        "Name Number BeamID E N U Diameter\nA0 0 0 0 0 0 14.0\nA254 254 0 14 0 0 14.0\n"
+    )
+    mapping = _mapping(tmp_path, 0, "fast")
+    mapping["instrument"]["source"]["path"] = str(layout)
+    simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
+
+    def cautions(choice: str) -> list[str]:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            simulator.check_result_format(
+                ResultFormat.UVFITS, uvfits_antenna_numbers=choice
+            )
+        return [
+            str(item.message)
+            for item in caught
+            if issubclass(item.category, UvfitsAntennaNumberWarning)
+        ]
+
+    # 254 stays 254 under keep; under add_one the file holds 255.
+    assert cautions("keep") == []
+    shifted = cautions("add_one")
+    assert len(shifted) == 1
+    assert "up to 255" in shifted[0]
+
+
+def test_a_uvfits_option_on_another_format_is_refused_by_name(
+    tmp_path: Path,
+    solver_entries: list[str],
+) -> None:
+    import yaml
+
+    mapping = _mapping(tmp_path, 1, "fast")
+    mapping["workflow"] = {
+        "save_results": True,
+        "result_format": "hdf5",
+        "output_dir": str(tmp_path / "out"),
+    }
+    config = tmp_path / "hdf5.yaml"
+    config.write_text(yaml.safe_dump(mapping))
+
+    refused = CliRunner().invoke(
+        cli, ["--config", str(config), "--uvfits-precision", "float32"]
+    )
+
+    flat = " ".join(refused.output.split())
+    assert refused.exit_code == 1
+    assert solver_entries == []
+    assert "overrides.workflow.uvfits_precision" in flat
+    assert "applies to result_format uvfits only, not hdf5" in flat
+    assert "pydantic" not in flat
 
 
 def test_add_one_cannot_pass_the_uvfits_number_limit(tmp_path: Path) -> None:

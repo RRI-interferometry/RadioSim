@@ -1360,8 +1360,8 @@ _ANTENNA_NUMBERS_REQUIRED: Final = (
     "uvfits_antenna_numbers is required because the antenna numbers include 0, "
     "on which CASA 6.7.6 importuvfits failed in every case measured: state "
     "'keep' to write the numbers as they are, or 'add_one' to write every "
-    "number plus 1, as CASA's exportuvfits numbers a Measurement Set's "
-    "antennas (the file records the choice; CLI --uvfits-antenna-numbers)"
+    "number plus 1, which CASA 6.7.6 importuvfits imported in every case "
+    "measured (the file records the choice; CLI --uvfits-antenna-numbers)"
 )
 _PRECISION_REQUIRED: Final = (
     "uvfits_precision is required because the result is double precision "

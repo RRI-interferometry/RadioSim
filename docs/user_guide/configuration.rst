@@ -532,9 +532,8 @@ and ``--uvfits-precision`` for ``radiosim simulate`` and ``radiosim --config``
 ``Simulator.check_result_format``, ``Simulator.save`` and ``write_uvfits``:
 
 - ``uvfits_antenna_numbers``: ``keep`` writes the antenna numbers as they are;
-  ``add_one`` writes every number plus 1, as CASA's ``exportuvfits`` numbers a
-  Measurement Set's antennas (an MS numbered 0 to 5 is exported as stations 1
-  to 6). Required when the numbers include 0: CASA 6.7.6 ``importuvfits``
+  ``add_one`` writes every number plus 1. Required when the numbers include
+  0: CASA 6.7.6 ``importuvfits``
   failed on every UVFITS file holding antenna number 0 that was tried
   (``SSMIndex::getIndex - access to non-existing row 18446744073709551615 in
   column DISH_DIAMETER``; layouts of 12, 6 and 4 antennas numbered from 0, and
@@ -545,9 +544,14 @@ and ``--uvfits-precision`` for ``radiosim simulate`` and ``radiosim --config``
   ``uvfits_antenna_numbers=...`` and ``antenna_number_offset=0`` or ``1``,
   and the projection record holds ``antenna_number_offset``. RadioSim's reader
   subtracts the offset again; another reader sees the file's numbers. A
-  Measurement Set needs no such choice: CASA 6.7.6 read an MS numbered from 0
-  with ``listobs``, ``msmetadata``, ``flagdata``, ``split``, ``tclean`` and
-  ``exportuvfits``.
+  Measurement Set needs no such choice: CASA reads it directly, and CASA
+  6.7.6 read RadioSim Measurement Sets numbered from 0 (6 antennas; telescope
+  names VLA, EVLA, MeerKAT and HERA) with ``listobs``, ``msmetadata``,
+  ``flagdata``, ``split`` and ``tclean``. CASA's own conversion of such an MS
+  to UVFITS depends on the telescope name: ``exportuvfits`` wrote stations 1
+  to 6 for MeerKAT and HERA, and ``importuvfits`` read that file back, but it
+  wrote stations 0 to 5 for VLA and EVLA, and ``importuvfits`` then failed on
+  its own file with the error above.
 - ``uvfits_precision``: ``float32`` or ``float64``, the width the visibilities
   are stored in. Required when the output precision is ``float64`` (the
   ``standard`` preset, and ``radiosim simulate``'s default), because CASA
@@ -587,7 +591,7 @@ CASA's ``importuvfits`` puts each antenna's number in the ``ANTENNA`` table's
 A UVFITS file holding an antenna number above 254 is written with a caution,
 ``UvfitsAntennaNumberWarning``, given once per run: RadioSim refused such
 numbers before, and CASA 6.7.6 ``importuvfits`` imported every such file
-tried, numbered up to 1,036, 2,047, 3,000 and, in the review of fix 38,
+tried, numbered up to 1,036, 2,047, 3,000 and, in one further measurement,
 16,777,216.
 
 An antenna name holding NUL is refused when the instrument is resolved, before

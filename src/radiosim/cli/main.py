@@ -113,7 +113,7 @@ _RESULT_FORMAT_CHOICES = _ResultFormatChoice(["hdf5", "summary_json", "ms", "uvf
     default=None,
     help=(
         "UVFITS export only: write the antenna numbers as they are (keep) or "
-        "each plus 1 (add_one, as CASA's exportuvfits numbers stations). "
+        "each plus 1 (add_one). "
         "Required when the numbers include 0, on which CASA 6.7.6 importuvfits "
         "failed in every case measured"
     ),
@@ -292,7 +292,7 @@ def cli(
     default=None,
     help=(
         "UVFITS export only: write the antenna numbers as they are (keep) or "
-        "each plus 1 (add_one, as CASA's exportuvfits numbers stations). "
+        "each plus 1 (add_one). "
         "Required when the numbers include 0, on which CASA 6.7.6 importuvfits "
         "failed in every case measured"
     ),

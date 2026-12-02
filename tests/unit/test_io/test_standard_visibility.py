@@ -994,6 +994,25 @@ def test_projection_history_rejects_unsafe_text_and_structure(
         projection_record_from_history(history)
 
 
+@pytest.mark.parametrize("offset", [2, -1, True, 1.0, "1"])
+def test_projection_history_refuses_an_antenna_number_offset_other_than_0_or_1(
+    offset: object,
+) -> None:
+    record = _projection_json_record()
+    record["antenna_number_offset"] = offset
+    with pytest.raises(UnsafeResultInputError, match="antenna_number_offset"):
+        projection_record_from_history(_projection_history(record))
+
+    for accepted in (0, 1):
+        record["antenna_number_offset"] = accepted
+        assert (
+            projection_record_from_history(_projection_history(record))[0][
+                "antenna_number_offset"
+            ]
+            == accepted
+        )
+
+
 def test_projection_history_rejects_oversized_utf8_before_json_decode() -> None:
     history = PROJECTION_HISTORY_PREFIX + '{"value":"' + ("é" * 8_000) + '"}'
     with pytest.raises(UnsafeResultInputError, match="16000 UTF-8 bytes"):

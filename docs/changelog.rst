@@ -115,9 +115,8 @@ Changed
   and as arguments of ``Simulator.check_result_format``, ``Simulator.save`` and
   ``write_uvfits``. See :doc:`migration_guide`.
 
-  - ``uvfits_antenna_numbers``: ``keep`` or ``add_one`` (every number plus 1,
-    as CASA's ``exportuvfits`` numbers a Measurement Set's antennas: an MS
-    numbered 0 to 5 is exported as stations 1 to 6). Required when the
+  - ``uvfits_antenna_numbers``: ``keep`` or ``add_one`` (every number plus
+    1). Required when the
     antenna numbers include 0, on which CASA 6.7.6-14 ``importuvfits`` failed
     in every case measured (layouts of 12, 6 and 4 antennas numbered from 0,
     and an ``mwa_metafits`` source with ``correlator_input``); the same files
@@ -127,15 +126,23 @@ Changed
     ``antenna_number_offset=``, and the projection record's
     ``antenna_number_offset``) and RadioSim's reader subtracts the offset. It
     replaces the warning for antenna number 0 added earlier in this release.
-    A Measurement Set needs no such choice: CASA 6.7.6 read a 6-antenna MS
-    numbered from 0 with ``listobs``, ``msmetadata``, ``flagdata``, ``split``,
-    ``tclean`` and ``exportuvfits`` followed by ``importuvfits``.
+    A Measurement Set needs no such choice: CASA 6.7.6 read 4 RadioSim
+    Measurement Sets of 6 antennas numbered from 0 (telescope names VLA,
+    EVLA, MeerKAT, HERA) with ``listobs``, ``msmetadata``, ``flagdata``,
+    ``split`` and ``tclean``. CASA's own ``exportuvfits`` of those files wrote
+    stations 1 to 6 for MeerKAT and HERA, which ``importuvfits`` read back,
+    and stations 0 to 5 for VLA and EVLA, on which its ``importuvfits`` then
+    failed; that conversion is CASA's, not RadioSim's export.
   - ``uvfits_precision``: ``float32`` or ``float64``. Required when the result
     is ``complex128`` (the ``standard`` preset and ``radiosim simulate``'s
     default), because CASA 6.7.6 ``importuvfits`` refuses a ``BITPIX -64``
-    file. A ``complex64`` result is not asked: ``float32`` holds it exactly and
-    is used unless ``float64`` is given, which also holds it exactly but which
-    CASA refuses. ``float32`` rounds each part of a ``complex128`` result once:
+    file. A ``complex64`` result is not asked: it is stored in ``float32``
+    unless ``float64`` is given, which CASA refuses. Both widths hold the
+    result's own ``complex64`` samples, but the phasing runs in ``complex128``
+    and only a ``float32`` file rounds it, so the two files differ in value:
+    on a polarized 12-antenna ``fast`` run (39,936 parts) 33,792 parts
+    differ, by at most ``4.4e-8`` of the largest ``|V|``, and the ``float32``
+    file equals the ``float64`` file rounded to nearest. ``float32`` rounds each part of a ``complex128`` result once:
     on a polarized 12-antenna ``standard`` run (39,936 parts) the ``float32``
     file equals the ``float64`` file rounded to nearest in every part, at most
     half a binary32 spacing (``5.9e-8`` of the part) and ``4.5e-8`` of the
@@ -269,11 +276,11 @@ Fixed
   ``# coordsys=LOC (local tangent plane)``, now loads. The loader read only
   ``#coordsys=`` with no blank and required the value to be exactly ``LOC`` or
   ``ENU``. That refused ``antenna_layout_examples/example_casa_loc.cfg`` and
-  all 150 of the 241 ``.cfg`` files shipped with casadata (CASA 6.7.6) that
-  state a ``LOC`` frame; CASA's own ``simutil`` reads the frame from the first
+  all 149 of the 241 ``.cfg`` files shipped with casadata (CASA 6.7.6,
+  ``alma/simmos``) that state a ``LOC`` frame; CASA's own ``simutil`` reads the frame from the first
   letters of the value. The loader now reads ``#``, ``coordsys`` and ``=``
   with or without blanks and takes the first word of the value. Measured: the
-  example loads (10 antennas), and 144 of those 150 files load; the other 6
+  example loads (10 antennas), and 143 of those 149 files load; the other 6
   (ALMA ``aca.cycle*.named.cfg``) are still refused because their rows carry
   more than six fields. The 92 files stating an ``XYZ`` or ``UTM`` frame are
   refused as before, now with the frame named.
