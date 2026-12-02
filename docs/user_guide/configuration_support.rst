@@ -37,14 +37,20 @@ Entry points
    * - ``radiosim validate``
      - YAML document
      - Resolution, the data-free setup checks of ``Simulator.preflight()``,
-       and the workflow output settings, plus a list of what a run still
+       and the workflow output settings (with the UVFITS limits on the
+       channels and the resolved antennas), plus a list of what a run still
        builds or loads; no sky load, beam-data read, beam-evaluator build,
        backend, network, or output work
    * - ``Simulator.preflight()``
      - A constructed Simulator
      - ``PreflightReport``: the setup steps that need no data, run through
        the same functions ``setup()`` uses, with their failures, the checks
-       a failure withheld, and what a run still builds or loads
+       a failure withheld, the checks deferred because only setup reads the
+       instrument source, and what a run still builds or loads
+   * - ``Simulator.check_result_format(format)``
+     - A constructed Simulator and a ``ResultFormat``
+     - Nothing, or the refusal ``save()`` would raise for this instrument and
+       frequency axis; resolves the instrument and runs nothing
 
 Scientific ownership
 --------------------
@@ -333,7 +339,9 @@ in HISTORY; use HDF5 or UVFITS to keep the result dtype.  An export always
 holds one spectral window, also when the channels are unevenly spaced (which
 UVFITS rejects), and the readers reject a file with more than one.
 
-Direct Python and ``simulate`` calls never prompt or suffix. Config mode preflights
+Direct Python and ``simulate`` calls never prompt or suffix. ``simulate`` and config
+mode refuse a result format that cannot hold the run before the run; see
+:ref:`output-and-result-formats`. Config mode preflights
 ``collision_policy`` and manifest ownership before runtime, builds the complete
 run in sibling staging, and publishes atomically. Summary JSON is explicitly
 incomplete metadata; HDF5 is the complete reconstructable result.

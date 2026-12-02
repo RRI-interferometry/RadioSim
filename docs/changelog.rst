@@ -301,6 +301,73 @@ Fixed
   answered with no row; a stand-in pygdsm map; three precision presets), every
   field of the returned model is equal bit for bit, except the coverage, its
   fraction and its footprint in 13 calls with a ``region``.
+- ``radiosim simulate`` settles the output path and format before the simulation.
+  ``--output`` no longer defaults to ``visibilities.h5`` for every format: without
+  it the artifact is ``visibilities`` with the extension of ``--format``, so
+  ``--format summary_json``, ``ms`` or ``uvfits`` alone no longer fails on the
+  extension. A path that does not match the format is still refused before the
+  simulation (``--format summary_json --output result.json`` needs
+  ``.summary.json``), and the message now gives a name that is accepted and, where
+  the path names another format, that format.
+
+  Refusals that came only after the simulation had run now come before it, in
+  ``simulate`` and, where marked (c), in ``radiosim --config`` too:
+
+  - a run UVFITS cannot hold (c): unevenly spaced or unequal channels, a channel
+    width that is not the spacing (the 100, 150, 200 MHz example of the CLI help
+    with ``--format uvfits``), more than 255 antennas, or an antenna number above
+    254;
+  - for UVFITS, antenna names longer than 8 characters or not ASCII, antenna
+    diameters that are not exact in single precision, and a telescope name that
+    is not ASCII (c). UVFITS refused each of these after the run before as well
+    (sample: one ``simulate`` run per case at the parent commit): "temporary
+    UVFITS readback changed telescope metadata" for a 9-character name and for
+    14.6 m, "standard input antenna identity must be unique" for two names
+    sharing their first 8 characters, and "atomic UVFITS transaction failed" for
+    a non-ASCII antenna name and for a non-ASCII telescope name. The message now
+    names the rule, also from ``Simulator.save``;
+  - for UVFITS, antenna names holding ``!`` or BEL, which pyuvdata's UVFITS
+    reader deletes (c). Before, the run finished and UVFITS refused the name
+    with "temporary UVFITS readback changed telescope metadata" (one run each).
+    HDF5 and MS write such names, and they read back unchanged (one run per
+    character and format);
+  - for UVFITS, antenna names holding NUL (c). Before, all four formats refused
+    such a name after the run and left no file (one run per format): UVFITS and
+    MS with "telescope_snapshot.antennas[1].name must not contain NUL", HDF5
+    with "instrument/antenna/name[1] contains a NUL byte", summary JSON with
+    "summary strings must be NUL-free". HDF5, MS and summary JSON still refuse
+    it only after the run. The UVFITS message says to remove the NUL; the other
+    UVFITS rules still advise HDF5 or MS, which wrote one case of each listed
+    rule (11 cases);
+  - a name with a second dot for HDF5, MS or UVFITS, such as ``run.v1.h5``: the
+    path check accepted it and the writer refused it;
+  - an output directory that is not writable (c).
+
+  ``radiosim validate`` reports the UVFITS rules for a ``workflow`` that saves
+  UVFITS, and names the antenna rules as not checked when the instrument is not
+  resolved. ``Simulator.check_result_format(format)`` makes the same check from
+  Python without running anything. Refusals that still come after the run
+  include the 16000-byte limit on the MS and UVFITS projection history, a
+  character outside printable ASCII in a string the UVFITS projection history
+  carries (a non-ASCII antenna layout path, or DEL in an antenna name), checks on
+  the computed visibilities, and filesystem failures.
+
+  ``radiosim validate`` no longer says that a step failed when an instrument source
+  (``uvfits``, ``measurement_set``, or ``known_telescope`` with ``allow_network``)
+  was only left to setup. Those checks, baseline selection among them, are listed
+  under "Not checked because setup reads the instrument source", in the new
+  ``PreflightReport.deferred``;
+  ``withheld`` now holds only checks kept back by a failure. Its line for a
+  failed instrument resolution, which ends "instrument resolution failed", now
+  names baseline selection too. The report also carries the resolved
+  ``instrument``.
+
+  A ``channel_frequencies_hz`` or ``channel_widths_hz`` entry that YAML reads as
+  text is rejected with its index, its text and a spelling of the number that YAML
+  reads as a float, instead of "must be one-dimensional". PyYAML reads a number
+  with an exponent as a float only with a decimal point and a signed exponent:
+  ``1.0e+8`` is a float, ``1.0e8``, ``1e8`` and ``1e+8`` are text.
+
 - ``test_sources`` with ``distribution="random"`` (``create_test_sources``)
   now places sources uniformly on the sphere inside its declination band
   ``[max(-90, dec_deg - dec_range_deg), min(90, dec_deg + dec_range_deg)]``

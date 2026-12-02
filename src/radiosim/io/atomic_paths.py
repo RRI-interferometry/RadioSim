@@ -84,6 +84,19 @@ def _validate_existing_ancestors(parent: Path) -> None:
             )
 
 
+def require_writable_location(path: Path) -> None:
+    """Refuse a target whose nearest existing ancestor cannot be written to.
+
+    A writer creates missing parents and a temporary sibling there, so a
+    directory that refuses new entries would fail only after the run.
+    """
+    current = path.parent
+    while _path_kind(current) is None:
+        current = current.parent
+    if not os.access(current, os.W_OK | os.X_OK):
+        raise OutputPathError(f"output directory is not writable: {current}")
+
+
 def validate_output_target(
     value: str | Path,
     *,

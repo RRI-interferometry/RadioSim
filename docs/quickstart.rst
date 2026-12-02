@@ -27,6 +27,21 @@ FITS contents), the backend, and for m-mode the spectrum check and truncation
 gate. "Valid as a document" therefore means the listed checks passed, not that
 the run is guaranteed to succeed.
 
+An instrument source that is a whole dataset (``uvfits``,
+``measurement_set``), or a ``known_telescope`` with ``registry_policy:
+allow_network``, is not resolved by ``validate``. Nothing that needs the
+antennas is then checked: baseline selection, receptors, the Jones inventory
+(so ``jones: {G: {}}`` validates and the run rejects it), beam assignments and
+plans, the m-mode Jones and beams rules, and the antenna limits of a UVFITS
+result. The output lists each of them under "Not checked because setup reads
+the instrument source".
+
+The time ``validate`` takes grows with the number of candidate baselines, which
+is ``N (N + 1) / 2`` for ``N`` antennas whatever ``baseline_selection`` keeps:
+it builds all of them. A few antennas take about two seconds, nearly all of it
+start-up; 2000 antennas (2,001,000 baselines) took 58 seconds on an Apple M1
+Max, and several times that on the same machine under load.
+
 Start from a template
 ---------------------
 
@@ -79,6 +94,11 @@ through the typed API:
 HDF5 is complete and reconstructable. ``SUMMARY_JSON`` is bounded metadata
 only; ``MS`` and ``UVFITS`` are explicit standard-format projections. Python
 and direct ``simulate`` calls never prompt or apply CLI suffix policy.
+
+Call ``simulator.check_result_format(ResultFormat.UVFITS)`` before ``run()`` to
+learn whether the format can hold the run; it resolves the instrument and
+computes nothing. ``radiosim simulate`` and ``radiosim --config`` make this check
+themselves. See :ref:`output-and-result-formats`.
 
 Render the published result into one explicit directory:
 

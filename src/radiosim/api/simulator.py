@@ -124,7 +124,8 @@ class PreflightReport:
 
     ``checked`` names the steps that ran and passed; ``failures`` holds every
     step that raised; ``withheld`` names data-free checks that could not run
-    because a step they need failed; ``unchecked`` names what a run still
+    because a step they need failed; ``deferred`` names those that wait for an
+    instrument source only setup reads; ``unchecked`` names what a run still
     builds or reads (sky contents, beam evaluators and files, datasets, the
     backend, the network) and so could still reject.  An empty ``failures``
     means the checks in ``checked`` passed, never "this run will succeed".
@@ -132,10 +133,15 @@ class PreflightReport:
 
     checked: tuple[str, ...]
     failures: tuple[PreflightFailure, ...]
-    #: Data-free checks that did not run because a step they need failed or
-    #: was skipped; each entry names the step it waited on.
+    #: Data-free checks that did not run because a step they need failed;
+    #: each entry names the step it waited on.
     withheld: tuple[str, ...]
+    #: Data-free checks that did not run because the instrument source was
+    #: left to setup; nothing failed.
+    deferred: tuple[str, ...]
     unchecked: tuple[str, ...]
+    #: The resolved instrument, or ``None`` when it was left to setup or failed.
+    instrument: ResolvedInstrument | None
 
     @property
     def ok(self) -> bool:
@@ -857,10 +863,11 @@ class Simulator:
           the document decides (HEALPix-bearing or hybrid representation, a
           nonempty Jones inventory, a non-scalar beam).
 
-        A check whose input did not resolve is listed in ``withheld``.  An
+        A check whose input failed to resolve is listed in ``withheld``.  An
         instrument source that would read a whole dataset (``uvfits``,
         ``measurement_set``) or may use the network (``known_telescope`` with
-        ``registry_policy: allow_network``) is not resolved here.  Building
+        ``registry_policy: allow_network``) is not resolved here, and the
+        checks that need it are listed in ``deferred``.  Building
         the beam evaluators (analytic set-up, beam precision support on this
         platform, FITS reads) is left to setup and listed in ``unchecked``.
 
@@ -870,14 +877,15 @@ class Simulator:
         Returns
         -------
         PreflightReport
-            Passed steps, failures, withheld checks, and what was left
-            unchecked.
+            Passed steps, failures, withheld and deferred checks, and what
+            was left unchecked.
         """
         from radiosim.io.instrument_config import KnownTelescopeSourceConfig
 
         checked: list[str] = []
         failures: list[PreflightFailure] = []
         withheld: list[str] = []
+        deferred: list[str] = []
         unchecked: list[str] = []
         is_mmode = self._resolved.execution.simulator == "mmode"
 
@@ -930,15 +938,14 @@ class Simulator:
                 else:
                     checked.append(label)
         else:
-            reason = (
-                "the instrument source is read at setup"
-                if skip_reason is not None
-                else "instrument resolution failed"
+            waiting = (
+                "baseline selection, receptors, Jones terms, beam assignments "
+                "and the beam plans (squint, full-efield receptors): "
             )
-            withheld.append(
-                "receptors, Jones terms, beam assignments and the beam plans "
-                f"(squint, full-efield receptors): {reason}"
-            )
+            if skip_reason is not None:
+                deferred.append(waiting + "the instrument source is read at setup")
+            else:
+                withheld.append(waiting + "instrument resolution failed")
 
         if self._beam_assignments is not None and self._receptor_set is not None:
             try:
@@ -961,11 +968,22 @@ class Simulator:
             )
 
         if is_mmode:
-            self._preflight_mmode_scope(checked, failures, withheld)
+            self._preflight_mmode_scope(
+                checked,
+                failures,
+                withheld=withheld,
+                deferred=deferred,
+                instrument_skipped=skip_reason is not None,
+            )
 
         unchecked.extend(self._preflight_data_dependencies())
         return PreflightReport(
-            tuple(checked), tuple(failures), tuple(withheld), tuple(unchecked)
+            checked=tuple(checked),
+            failures=tuple(failures),
+            withheld=tuple(withheld),
+            deferred=tuple(deferred),
+            unchecked=tuple(unchecked),
+            instrument=self.instrument if instrument_ready else None,
         )
 
     def _check_beam_plans(self) -> None:
@@ -986,13 +1004,17 @@ class Simulator:
         self,
         checked: list[str],
         failures: list[PreflightFailure],
+        *,
         withheld: list[str],
+        deferred: list[str],
+        instrument_skipped: bool,
     ) -> None:
         """Apply every m-mode public-scope rule whose input has resolved.
 
         The components rule needs only the requested representation, so it
         always runs; the Jones and beam rules need the resolved inventory and
-        assignments, and are reported as withheld when those failed.
+        assignments, and are reported as withheld when those failed or as
+        deferred when the instrument source was left to setup.
         """
         from radiosim.io.config_resolution import UnsupportedConfigError
         from radiosim.simulator.mmode import static_public_capability_issues
@@ -1008,10 +1030,16 @@ class Simulator:
             ("beams", self._beam_assignments, "the beam assignments"),
         ):
             if value is None:
-                withheld.append(
-                    f"m-mode public scope, {rule} rule: needs {needs}, which "
-                    "did not resolve"
-                )
+                if instrument_skipped:
+                    deferred.append(
+                        f"m-mode public scope, {rule} rule: the instrument "
+                        "source is read at setup"
+                    )
+                else:
+                    withheld.append(
+                        f"m-mode public scope, {rule} rule: needs {needs}, "
+                        "which did not resolve"
+                    )
             else:
                 rules.append(rule)
         if issues:
@@ -2133,6 +2161,44 @@ class Simulator:
 
             return write_uvfits(self._result, final, overwrite=overwrite)
         raise AssertionError("unreachable ResultFormat dispatch")
+
+    def check_result_format(self, format: ResultFormat) -> None:
+        """Refuse a result format this run's result could not be saved in.
+
+        Call it before :meth:`run`, so that a refusal which needs no
+        visibilities costs no computation.  It resolves the instrument
+        (retained for the run), checks the format's dependencies, and applies
+        the writer's own rules to the instrument and the frequency axis.
+        Refusals that depend on the computed visibilities still come from
+        :meth:`save`.
+
+        Parameters
+        ----------
+        format : ResultFormat
+            The format a later :meth:`save` will use.
+
+        Raises
+        ------
+        radiosim.io.result_errors.FormatRepresentationError
+            The format cannot hold this instrument or frequency axis.
+        radiosim.io.result_errors.OptionalResultDependencyError
+            A package the format's writer needs is missing.
+        """
+        from radiosim.io.result_format import (
+            require_result_dependencies,
+            require_result_format,
+            require_result_representation,
+        )
+
+        typed_format = require_result_format(format)
+        require_result_dependencies(typed_format)
+        self._ensure_instrument_state()
+        require_result_representation(
+            typed_format,
+            frequencies_hz=self._resolved.frequency.channel_frequencies_hz,
+            channel_widths_hz=self._resolved.frequency.channel_widths_hz,
+            instrument=self.instrument,
+        )
 
     def get_memory_estimate(self) -> dict[str, Any]:
         """
