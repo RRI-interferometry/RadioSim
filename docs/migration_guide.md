@@ -1432,6 +1432,51 @@ platform, take the measured `raw cube sha256` from the failure message, check
 that it is byte-stable across two runs, and record it as a new observation.
 The earlier values are void. No other pin moved.
 
+## The VizieR host is required (2026-12-02)
+
+Every VizieR catalogue load names the VizieR server it asks, and there is no
+default. Before, the loaders asked whatever host astroquery's own
+configuration named (`vizier.cds.unistra.fr` unless `astroquery.cfg` said
+otherwise); CDS answered every request with HTTP 404 on 2026-12-02, so a
+default load failed. A load that does not state the host now fails before any
+request, naming the setting. Add it:
+
+- Python: the `vizier_host` keyword of `load_gleam`, `load_mals`, `load_lotss`,
+  `load_vlssr`, `load_tgss`, `load_wenss`, `load_sumss`, `load_nvss`, `load_3c`,
+  `load_vlass` and of `get_catalog_columns`, for example
+  `load_nvss(..., vizier_host="vizier.cfa.harvard.edu")`. It is
+  keyword-only and has no default, so a call without it raises `TypeError`.
+  `get_catalog_info(key, live=True)` takes it for a VizieR catalogue.
+- Configuration: `vizier_host` on a `gleam`, `mals` or `lotss` source;
+  `options.vizier_host` on the other VizieR kinds (`nvss`, `vlass`, `wenss`,
+  `mals_dr1`, `mals_dr2`, `gleam_egc`, ...); and
+  `bright_catalog_kwargs.vizier_host` on a `realistic_foreground` source whose
+  bright catalogue is a VizieR one, which includes the default `gleam`
+  (`realistic_foreground_sky(..., bright_catalog_kwargs={"vizier_host": ...})`
+  in Python). A missing one is rejected when the configuration is read.
+- Command line: `radiosim simulate --sky-model gleam` needs
+  `--vizier-host HOST`, and refuses it with another sky model;
+  `radiosim status --vizier-host HOST` checks VizieR at that host and, without
+  it, reports VizieR as not checked.
+
+The value is a host name (`vizier.cfa.harvard.edu`, `vizier.cds.unistra.fr`,
+`vizier.idia.ac.za`, ...) with no scheme or path. It need not be on
+astroquery's list of mirrors. `astroquery.vizier.conf.server` and
+`astroquery.cfg` no longer choose the host; an `astroquery.cfg` naming a host
+outside astroquery's list still makes astroquery fail to import, so remove that
+entry. For a given host the request bodies and the loaded rows are unchanged
+(the 15 recorded answers, three loads each). `provenance.notes` of a VizieR
+model now name the host: `vizier/nvss (host=vizier.cfa.harvard.edu)` and
+`vizier/wenss (host=..., row_selection=sources)`, where they were
+`vizier/nvss` and `vizier/wenss (row_selection=sources)`.
+
+`radiosim.utils.network`: `SERVICE_ENDPOINTS["vizier"]` has no host (`None`);
+`service_endpoint("vizier", host=...)`, `check_service("vizier", host=...)` and
+`require_service("vizier", ..., host=...)` need the host and raise
+`ValueError` without it; `check_all_services(vizier_host=...)` probes VizieR
+only when given one (`NetworkStatus.vizier` is `None` otherwise). RACS (CASDA
+TAP) is unchanged.
+
 ## VizieR flux limits (2026-11-26)
 
 Every VizieR point-catalogue loader applies `flux_limit` by one rule: a row

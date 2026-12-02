@@ -49,6 +49,10 @@ from tests.fixtures.mals_dr2_answers import (
     parse_answer,
 )
 
+# The VizieR host every load of this file states (no request leaves the
+# test process: the client is replaced).
+VIZIER_HOST = "vizier.example.invalid"
+
 PRECISION = PrecisionConfig.standard()
 # Wagenveld et al. 2024, Sect. 2: "The zeroth order Taylor term image
 # represents the total intensity at the central frequency, 1.27 GHz".
@@ -344,7 +348,8 @@ class _FakeVizier:
     honour_constraints: bool = True
     raw_answers: list[bytes] = []
 
-    def __init__(self, columns, row_limit):
+    def __init__(self, columns, row_limit, vizier_server=None):
+        self.vizier_server = vizier_server
         self.columns = list(columns)
         self.row_limit = row_limit
         self.column_filters: dict[str, str] = {}
@@ -423,6 +428,7 @@ def _load_table(table: Table, fake_vizier, region, selection: str | None = None)
         region=region,
         precision=PRECISION,
         **kwargs,
+        vizier_host=VIZIER_HOST,
     )
 
 
@@ -573,6 +579,7 @@ def test_request_carries_the_selection(fake_vizier, selection):
         region=_cone("audit_9am"),
         precision=PRECISION,
         **kwargs,
+        vizier_host=VIZIER_HOST,
     )
     (instance,) = _FakeVizier.instances
     if selection == "all":
@@ -602,6 +609,7 @@ def test_a_server_ignoring_the_real_constraint_cannot_load_flagged_rows(
             release="dr2",
             region=_cone("audit_9am"),
             precision=PRECISION,
+            vizier_host=VIZIER_HOST,
         )
     assert _loaded_keys(sky) == _table_keys(_expected_rows(table, "real"))
     assert any("fail the catalog's row rules" in r.getMessage() for r in caplog.records)
@@ -618,6 +626,7 @@ def test_an_answer_of_only_flagged_rows_raises(fake_vizier):
             release="dr2",
             region=_cone("audit_9am"),
             precision=PRECISION,
+            vizier_host=VIZIER_HOST,
         )
 
 
@@ -635,6 +644,7 @@ def test_a_bytes_real_column_selects_as_text(fake_vizier, server_filters):
         release="dr2",
         region=_cone("audit_9am"),
         precision=PRECISION,
+        vizier_host=VIZIER_HOST,
     )
     assert _loaded_keys(sky) == _table_keys(_expected_rows(table, "real"))
 
@@ -648,6 +658,7 @@ def test_a_selection_dr2_lacks_is_rejected_before_any_download(fake_vizier, sele
             region=_cone("audit_9am"),
             precision=PRECISION,
             row_selection=selection,
+            vizier_host=VIZIER_HOST,
         )
     assert _FakeVizier.instances == []
 
@@ -787,6 +798,7 @@ def _load_synthetic(table, fake_vizier, **kwargs):
         allow_full_catalog=True,
         precision=PRECISION,
         **kwargs,
+        vizier_host=VIZIER_HOST,
     )
 
 
@@ -1177,6 +1189,7 @@ def test_a_server_ignoring_the_cut_cannot_load_rows_beyond_it(fake_vizier, caplo
             region=_cone("audit_9am"),
             precision=PRECISION,
             row_selection="real_within_1.1deg",
+            vizier_host=VIZIER_HOST,
         )
     assert _loaded_keys(sky) == _table_keys(_expected_rows(table, "real_within_1.1deg"))
     assert any("fail the catalog's row rules" in r.getMessage() for r in caplog.records)
@@ -1212,6 +1225,7 @@ def test_a_text_distance_column_raises(fake_vizier):
             region=_cone("audit_9am"),
             precision=PRECISION,
             row_selection="real_within_1.1deg",
+            vizier_host=VIZIER_HOST,
         )
 
 
@@ -1285,7 +1299,10 @@ def test_rows_carry_their_image_reference_frequency(fake_vizier, name, selection
     expected = _expected_rows(table, selection)
     sky = _load(name, fake_vizier, selection)
     assert sky.reference_frequency == NOMINAL_HZ
-    assert sky.provenance.notes == f"vizier/mals_dr2 (row_selection={selection})"
+    assert (
+        sky.provenance.notes
+        == f"vizier/mals_dr2 (host={VIZIER_HOST}, row_selection={selection})"
+    )
     if not len(expected):
         assert sky.n_point_sources == 0
         return
@@ -1307,7 +1324,10 @@ def test_rows_carry_their_image_reference_frequency(fake_vizier, name, selection
     assert not np.any(np.asarray(point.ref_freq) == OLD_LABEL_HZ)
     assert sky.reference_frequency == NOMINAL_HZ
     assert sky.provenance.flux_completeness_freq_hz == NOMINAL_HZ
-    assert sky.provenance.notes == f"vizier/mals_dr2 (row_selection={selection})"
+    assert (
+        sky.provenance.notes
+        == f"vizier/mals_dr2 (host={VIZIER_HOST}, row_selection={selection})"
+    )
 
 
 def test_the_audit_frequency_is_the_catalogue_value(fake_vizier):
@@ -1377,6 +1397,7 @@ def test_empty_selection_gives_an_empty_model_and_one_warning(
             max_rows=max_rows,
             precision=PRECISION,
             row_selection=selection,
+            vizier_host=VIZIER_HOST,
         )
     assert sky.n_point_sources == 0
     warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
@@ -1412,7 +1433,11 @@ def test_an_empty_load_says_rows_were_claimed(
     fake_vizier(full_cone("j1117_claimed_10as"))
     with caplog.at_level(logging.WARNING):
         sky = loader_registry.loader("mals")(
-            flux_limit=0.0, release="dr2", precision=PRECISION, **kwargs
+            flux_limit=0.0,
+            release="dr2",
+            precision=PRECISION,
+            **kwargs,
+            vizier_host=VIZIER_HOST,
         )
     assert sky.n_point_sources == 0
     warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
@@ -1436,6 +1461,7 @@ def test_an_empty_load_of_trimmed_rows_says_so(fake_vizier, caplog):
             release="dr2",
             region=_cone("j0001_3am"),
             precision=PRECISION,
+            vizier_host=VIZIER_HOST,
         )
     assert sky.n_point_sources == 0
     warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
@@ -1541,11 +1567,14 @@ def test_a_pointing_without_a_noise_value_is_rejected():
 @pytest.mark.parametrize(
     "document",
     [
-        {"kind": "mals"},
-        {"kind": "mals", "release": "dr2"},
-        {"kind": "mals", "release": "DR2"},
-        {"kind": "mals_dr2"},
-        {"kind": "mals_dr2", "options": {"flux_limit": 0.001}},
+        {"kind": "mals", "vizier_host": VIZIER_HOST},
+        {"kind": "mals", "release": "dr2", "vizier_host": VIZIER_HOST},
+        {"kind": "mals", "release": "DR2", "vizier_host": VIZIER_HOST},
+        {"kind": "mals_dr2", "options": {"vizier_host": VIZIER_HOST}},
+        {
+            "kind": "mals_dr2",
+            "options": {"flux_limit": 0.001, "vizier_host": VIZIER_HOST},
+        },
     ],
 )
 def test_yaml_spellings_reaching_dr2_validate_and_use_the_default(document):
@@ -1564,16 +1593,19 @@ def test_yaml_spellings_reaching_dr2_validate_and_use_the_default(document):
 @pytest.mark.parametrize(
     "document",
     [
-        {"kind": "mals"},
-        {"kind": "mals", "release": "dr2"},
-        {"kind": "mals_dr2", "options": {}},
+        {"kind": "mals", "vizier_host": VIZIER_HOST},
+        {"kind": "mals", "release": "dr2", "vizier_host": VIZIER_HOST},
+        {"kind": "mals_dr2", "options": {"vizier_host": VIZIER_HOST}},
     ],
 )
 def test_yaml_row_selection_reaches_the_dr2_loader(document, selection):
     from radiosim.io.config import SkyLoaderRequestContext, parse_sky_source_config
 
     if "options" in document:
-        document = {**document, "options": {"row_selection": selection}}
+        document = {
+            **document,
+            "options": {"row_selection": selection, "vizier_host": VIZIER_HOST},
+        }
     else:
         document = {**document, "row_selection": selection}
     config = parse_sky_source_config(document)
@@ -1587,11 +1619,30 @@ def test_yaml_row_selection_reaches_the_dr2_loader(document, selection):
 @pytest.mark.parametrize(
     "document",
     [
-        {"kind": "mals_dr2", "options": {"row_selection": "spw2"}},
-        {"kind": "mals_dr1", "options": {"row_selection": "real"}},
-        {"kind": "mals_dr1", "options": {"row_selection": "all"}},
-        {"kind": "mals", "release": "dr2", "row_selection": "spw9"},
-        {"kind": "mals", "release": "dr1", "row_selection": "real"},
+        {
+            "kind": "mals_dr2",
+            "options": {"row_selection": "spw2", "vizier_host": VIZIER_HOST},
+        },
+        {
+            "kind": "mals_dr1",
+            "options": {"row_selection": "real", "vizier_host": VIZIER_HOST},
+        },
+        {
+            "kind": "mals_dr1",
+            "options": {"row_selection": "all", "vizier_host": VIZIER_HOST},
+        },
+        {
+            "kind": "mals",
+            "release": "dr2",
+            "row_selection": "spw9",
+            "vizier_host": VIZIER_HOST,
+        },
+        {
+            "kind": "mals",
+            "release": "dr1",
+            "row_selection": "real",
+            "vizier_host": VIZIER_HOST,
+        },
     ],
 )
 def test_yaml_rejects_a_selection_of_the_other_release(document):
@@ -1607,15 +1658,24 @@ def test_yaml_rejects_a_selection_of_the_other_release(document):
     ("document", "allowed"),
     [
         (
-            {"kind": "mals_dr2", "options": {"row_selection": "bogus"}},
+            {
+                "kind": "mals_dr2",
+                "options": {"row_selection": "bogus", "vizier_host": VIZIER_HOST},
+            },
             "['all', 'real', 'real_within_1.1deg']",
         ),
         (
-            {"kind": "mals_dr1", "options": {"row_selection": "bogus"}},
+            {
+                "kind": "mals_dr1",
+                "options": {"row_selection": "bogus", "vizier_host": VIZIER_HOST},
+            },
             "['spw2', 'spw9']",
         ),
         (
-            {"kind": "vlass", "options": {"row_selection": "bogus"}},
+            {
+                "kind": "vlass",
+                "options": {"row_selection": "bogus", "vizier_host": VIZIER_HOST},
+            },
             "['all', 'main_sample', 'most_reliable']",
         ),
     ],
@@ -1721,7 +1781,11 @@ def test_simulator_visibilities_use_real_rows_once_at_their_frequency(
         sky_sources=[
             {
                 "kind": "mals_dr2",
-                "options": {"flux_limit": 0.001, "allow_full_catalog": True},
+                "options": {
+                    "flux_limit": 0.001,
+                    "allow_full_catalog": True,
+                    "vizier_host": VIZIER_HOST,
+                },
             }
         ],
         execution={"sky_loading": {"executor": "thread", "max_workers": 1}},

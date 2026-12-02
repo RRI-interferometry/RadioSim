@@ -2411,6 +2411,7 @@ def test_shipped_realistic_foreground_config_cannot_run_at_this_gate(
         flux_limit=1000.0,
         max_rows=1,
         precision=PrecisionConfig.standard(),
+        vizier_host="vizier.example.invalid",
     )
     assert sky.n_point_sources == 1
 

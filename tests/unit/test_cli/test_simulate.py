@@ -87,8 +87,9 @@ def test_simulate_resolves_registered_sky_alias_to_typed_inputs(
 ):
     antenna_path = write_minimal_antenna_file(tmp_path)
 
+    host = ["--vizier-host", "vizier.example.invalid"] if sky_alias == "gleam" else []
     result = CliRunner().invoke(
-        cli, _simulate_args(antenna_path, "--sky-model", sky_alias)
+        cli, _simulate_args(antenna_path, "--sky-model", sky_alias, *host)
     )
 
     assert result.exit_code == 0, result.output
@@ -282,4 +283,29 @@ def test_direct_simulate_rejects_legacy_json_with_exact_guidance(
         "visibility data; use 'summary_json' for metadata or 'hdf5' for a "
         "lossless RadioSim result"
     ) in normalized
+    assert recording_simulator.instances == []
+
+
+def test_simulate_with_a_vizier_sky_needs_the_host(tmp_path, recording_simulator):
+    antenna_path = write_minimal_antenna_file(tmp_path)
+    result = CliRunner().invoke(
+        cli, _simulate_args(antenna_path, "--sky-model", "gleam")
+    )
+    assert result.exit_code == 1
+    assert "--vizier-host is required" in result.output
+    assert recording_simulator.instances == []
+
+
+def test_simulate_refuses_a_host_a_non_vizier_sky_would_not_use(
+    tmp_path, recording_simulator
+):
+    antenna_path = write_minimal_antenna_file(tmp_path)
+    result = CliRunner().invoke(
+        cli,
+        _simulate_args(
+            antenna_path, "--sky-model", "test", "--vizier-host", "vizier.idia.ac.za"
+        ),
+    )
+    assert result.exit_code == 1
+    assert "--vizier-host applies only to a VizieR sky model" in result.output
     assert recording_simulator.instances == []

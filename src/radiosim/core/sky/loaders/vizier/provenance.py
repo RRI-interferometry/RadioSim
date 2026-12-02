@@ -28,6 +28,7 @@ def _build_point_catalog_provenance(
     row_selection: str | None = None,
     freq_mhz: float | None = None,
     row_limit_note: str | None = None,
+    host: str | None = None,
 ) -> SkyProvenance:
     """Build a ``SkyProvenance`` for a point-source catalog from its metadata.
 
@@ -42,8 +43,10 @@ def _build_point_catalog_provenance(
     brightest source actually present in the loaded subset is irrelevant.
 
     ``row_selection`` names the catalog row selection the rows were loaded
-    with (VizieR entries with ``row_selections`` only); it is recorded in
-    ``notes`` so a loaded model says which selection it came from.
+    with (VizieR entries with ``row_selections`` only), and ``host`` the
+    VizieR server that was asked (the ``vizier_host`` setting); both are
+    recorded in ``notes``, as ``vizier/<key> (host=<host>, row_selection=<name>)``,
+    so a loaded model says where and with which selection it was loaded.
 
     ``freq_mhz`` is the frequency (MHz) of the flux limit and so of the
     completeness band: the nominal frequency of the row selection loaded
@@ -107,9 +110,12 @@ def _build_point_catalog_provenance(
     # separate bookkeeping axis from the diffuse-map monopole. ``monopole_k``
     # stays None here and is filled by the combiner once a frequency is known.
     if isinstance(info, VizierCatalogEntry):
-        notes = f"vizier/{catalog_key}"
+        details = [] if host is None else [f"host={host}"]
         if row_selection is not None:
-            notes += f" (row_selection={row_selection})"
+            details.append(f"row_selection={row_selection}")
+        notes = f"vizier/{catalog_key}"
+        if details:
+            notes += f" ({', '.join(details)})"
     else:
         notes = f"racs/{catalog_key}"
     if row_limit_note is not None:

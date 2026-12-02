@@ -38,6 +38,10 @@ from tests.fixtures.configs import (
     write_config_yaml,
 )
 
+# The VizieR host every load of this file states (no request leaves the
+# test process: the client is replaced).
+VIZIER_HOST = "vizier.example.invalid"
+
 
 def _all_strict_model_types() -> set[type[StrictFrozenModel]]:
     found: set[type[StrictFrozenModel]] = set()
@@ -54,7 +58,11 @@ def _all_strict_model_types() -> set[type[StrictFrozenModel]]:
 def test_load_config_requires_complete_tagged_target_shape(tmp_path):
     data = valid_config_mapping(
         tmp_path,
-        sky_model={"sources": [{"kind": "gleam", "flux_limit": 1.5}]},
+        sky_model={
+            "sources": [
+                {"kind": "gleam", "flux_limit": 1.5, "vizier_host": VIZIER_HOST}
+            ]
+        },
     )
 
     bundle = load_config(write_config_yaml(tmp_path, data))
@@ -89,7 +97,10 @@ def test_registered_alias_uses_explicit_strict_options_envelope():
 
 def test_registered_catalog_options_are_typed_and_frozen():
     source = parse_sky_source_config(
-        {"kind": "nvss", "options": {"max_rows": 5, "flux_limit": 0.5}}
+        {
+            "kind": "nvss",
+            "options": {"max_rows": 5, "flux_limit": 0.5, "vizier_host": VIZIER_HOST},
+        }
     )
 
     assert isinstance(source.options, FrozenDict)
@@ -104,9 +115,9 @@ def test_registered_catalog_options_are_typed_and_frozen():
 @pytest.mark.parametrize(
     "source",
     [
-        {"kind": "nvss", "max_rows": 5},
-        {"kind": "nvss", "options": {"unknown": True}},
-        {"kind": "nvss", "options": {"max_rows": "many"}},
+        {"kind": "nvss", "max_rows": 5, "options": {"vizier_host": VIZIER_HOST}},
+        {"kind": "nvss", "options": {"unknown": True, "vizier_host": VIZIER_HOST}},
+        {"kind": "nvss", "options": {"max_rows": "many", "vizier_host": VIZIER_HOST}},
     ],
 )
 def test_registered_sources_reject_direct_unknown_or_wrong_typed_options(source):
@@ -117,7 +128,9 @@ def test_registered_sources_reject_direct_unknown_or_wrong_typed_options(source)
 def test_registered_unknown_option_reports_full_indexed_path(tmp_path):
     data = valid_config_mapping(
         tmp_path,
-        sky_sources=[{"kind": "nvss", "options": {"unknown": True}}],
+        sky_sources=[
+            {"kind": "nvss", "options": {"unknown": True, "vizier_host": VIZIER_HOST}}
+        ],
     )
 
     issues = collect_schema_issues(data)
@@ -141,6 +154,7 @@ def test_source_region_and_brightness_override_global_context():
                 "center_dec_deg": 0.0,
                 "radius_deg": 5.0,
             },
+            "vizier_host": VIZIER_HOST,
         }
     )
 
@@ -434,7 +448,7 @@ def test_beam_input_has_no_mutable_mapping_surface(tmp_path):
 def test_caller_owned_containers_are_copied(tmp_path):
     data = valid_config_mapping(tmp_path)
     diameters = [{"antenna": {"kind": "number", "number": 0}, "diameter_m": 14.0}]
-    options = {"max_rows": 5}
+    options = {"max_rows": 5, "vizier_host": VIZIER_HOST}
     source_entries = [{"kind": "nvss", "options": options}]
     precision = {"coordinates": {"uvw": "float32"}}
     beam_assignments = [
@@ -576,7 +590,14 @@ def test_dump_config_preserves_paths_maps_order_precision_and_workflow(tmp_path)
         },
         sky_sources=[
             {"kind": "test_sources", "num_sources": 1},
-            {"kind": "nvss", "options": {"max_rows": 5, "flux_limit": 0.5}},
+            {
+                "kind": "nvss",
+                "options": {
+                    "max_rows": 5,
+                    "flux_limit": 0.5,
+                    "vizier_host": VIZIER_HOST,
+                },
+            },
         ],
         workflow={
             "output_dir": str(tmp_path / "custom-output"),
@@ -614,6 +635,7 @@ def test_dump_config_preserves_paths_maps_order_precision_and_workflow(tmp_path)
     assert document["sky_model"]["sources"][1]["options"] == {
         "max_rows": 5,
         "flux_limit": 0.5,
+        "vizier_host": VIZIER_HOST,
     }
     assert document["execution"]["precision"]["coordinates"]["uvw"] == "float32"
     assert document["workflow"]["collision_policy"] == "replace"
@@ -1051,3 +1073,89 @@ def test_visibility_admits_the_hybrid_solve_mode_and_its_rasterization_opt_in():
         VisibilityConfig(sky_representation="hybrid_map")
     with pytest.raises(ValidationError):
         VisibilityConfig(allow_lossy_point_rasterization="not-a-bool")
+
+
+# ---------------------------------------------------------------------------
+# The VizieR host (queue row 131): required, no default, asked only for VizieR
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("document", "named"),
+    [
+        ({"kind": "gleam", "flux_limit": 1.0}, "vizier_host"),
+        ({"kind": "mals", "release": "dr1"}, "vizier_host"),
+        ({"kind": "lotss"}, "vizier_host"),
+        ({"kind": "nvss", "options": {"max_rows": 5}}, "options.vizier_host"),
+        ({"kind": "mals_dr2"}, "options.vizier_host"),
+        ({"kind": "realistic_foreground"}, "bright_catalog_kwargs.vizier_host"),
+        (
+            {"kind": "realistic_foreground", "bright_catalog_kwargs": {"max_rows": 5}},
+            "bright_catalog_kwargs.vizier_host",
+        ),
+    ],
+    ids=["gleam", "mals", "lotss", "nvss", "mals_dr2", "recipe", "recipe-kwargs"],
+)
+def test_a_vizier_source_without_a_host_is_refused_by_name(
+    document: dict[str, object], named: str
+) -> None:
+    from radiosim.io.config import parse_sky_source_config
+
+    with pytest.raises(ValidationError) as raised:
+        _ = parse_sky_source_config(document)
+    errors = raised.value.errors()
+    assert any(
+        named in str(error["msg"]) or named == ".".join(map(str, error["loc"][-1:]))
+        for error in errors
+    ), errors
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        {"kind": "racs", "band": "low"},
+        {"kind": "test_sources", "num_sources": 3},
+        {"kind": "realistic_foreground", "bright_catalogs": "test_sources"},
+    ],
+    ids=["racs", "test_sources", "recipe-test_sources"],
+)
+def test_a_source_that_loads_no_vizier_catalogue_is_not_asked_for_a_host(
+    document: dict[str, object],
+) -> None:
+    from radiosim.io.config import parse_sky_source_config
+
+    _ = parse_sky_source_config(document)
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        {"kind": "gleam", "vizier_host": "vizier.idia.ac.za"},
+        {"kind": "nvss", "options": {"vizier_host": "vizier.idia.ac.za"}},
+        {
+            "kind": "realistic_foreground",
+            "bright_catalog_kwargs": {"vizier_host": "vizier.idia.ac.za"},
+        },
+    ],
+    ids=["gleam", "nvss", "recipe"],
+)
+def test_the_stated_host_reaches_the_loader(document: dict[str, object]) -> None:
+    from radiosim.io.config import parse_sky_source_config
+
+    _, kwargs = parse_sky_source_config(document).to_loader_request()
+    nested = kwargs.get("bright_catalog_kwargs", kwargs)
+    assert nested["vizier_host"] == "vizier.idia.ac.za"
+
+
+@pytest.mark.parametrize(
+    "host", ["https://vizier.cfa.harvard.edu", "", "vizier.cfa.harvard.edu/x"]
+)
+def test_a_host_that_is_not_a_host_name_is_refused(host: str) -> None:
+    from radiosim.io.config import parse_sky_source_config
+
+    for document in (
+        {"kind": "gleam", "vizier_host": host},
+        {"kind": "nvss", "options": {"vizier_host": host}},
+    ):
+        with pytest.raises(ValidationError, match="must be a host name"):
+            _ = parse_sky_source_config(document)

@@ -9,6 +9,7 @@ from typing import Any
 from astroquery.utils.tap.core import TapPlus
 
 from radiosim.utils.network import require_service
+from radiosim.utils.vizier_host import validate_vizier_host
 
 from ...registry import CASDA_TAP_URL, RACS_CATALOGS, VIZIER_POINT_CATALOGS
 from .core import Vizier, _VizierQueries
@@ -67,6 +68,9 @@ def get_point_catalog_metadata(catalog_key: str) -> dict[str, Any]:
     ----------
     catalog_key : str
         Key in ``VIZIER_POINT_CATALOGS`` (e.g. ``"gleam_egc"``, ``"nvss"``).
+    vizier_host : str
+        The VizieR server to ask, such as ``"vizier.cfa.harvard.edu"``;
+        required, no default. The query and the availability check go there.
 
     Returns
     -------
@@ -171,7 +175,7 @@ def get_racs_metadata(band: str) -> dict[str, Any]:
 
 
 @functools.lru_cache(maxsize=32)
-def get_catalog_columns(catalog_key: str) -> dict[str, Any]:
+def get_catalog_columns(catalog_key: str, *, vizier_host: str) -> dict[str, Any]:
     """Query VizieR for all available columns in a point-source catalog.
 
     Fetches one row from VizieR and returns the full list of column names
@@ -211,7 +215,7 @@ def get_catalog_columns(catalog_key: str) -> dict[str, Any]:
 
     .. code-block:: python
 
-        info = get_catalog_columns("nvss")
+        info = get_catalog_columns("nvss", vizier_host="vizier.cfa.harvard.edu")
         print(info["columns"][:5])
         # ['recno', 'Field', 'Xpos', 'Ypos', 'NVSS']
         print(info["used_by_radiosim"])
@@ -227,12 +231,14 @@ def get_catalog_columns(catalog_key: str) -> dict[str, Any]:
         )
 
     info = VIZIER_POINT_CATALOGS[catalog_key]
+    vizier_host = validate_vizier_host(vizier_host)
 
-    # The availability probe asks the host this client queries.
-    v: _VizierQueries = Vizier(columns=["**"], row_limit=1)
-    server: str | None = getattr(v, "VIZIER_SERVER", None)
+    # Built for the stated host, which the availability check probes too.
+    v: _VizierQueries = Vizier(columns=["**"], row_limit=1, vizier_server=vizier_host)
     require_service(
-        "vizier", f"query live columns for '{catalog_key}' from VizieR", host=server
+        "vizier",
+        f"query live columns for '{catalog_key}' from VizieR",
+        host=vizier_host,
     )
 
     try:
@@ -264,7 +270,8 @@ def get_catalog_columns(catalog_key: str) -> dict[str, Any]:
         # single transient network failure. A raised exception is not cached,
         # so the next call retries cleanly.
         raise RuntimeError(
-            f"Failed to query VizieR columns for '{catalog_key}': {e}"
+            f"Failed to query VizieR columns for '{catalog_key}' from "
+            f"{vizier_host}: {e}"
         ) from e
 
     return {
