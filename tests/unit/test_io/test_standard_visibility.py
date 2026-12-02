@@ -44,6 +44,7 @@ from radiosim.io.standard_visibility import (
     require_polarization_basis,
     to_pyuvdata_unprojected_convention,
 )
+from tests.support.uvfits_choices import uvfits_choices_for, uvfits_choices_if
 
 
 def _result_mapping(
@@ -435,6 +436,8 @@ def test_standard_public_factory_and_projection_signatures_are_stable() -> None:
     assert tuple(inspect.signature(project_simulation_result).parameters) == (
         "result",
         "format",
+        "uvfits_antenna_numbers",
+        "uvfits_precision",
     )
 
 
@@ -446,7 +449,9 @@ def test_shared_projection_has_canonical_blt_polarization_and_phase(
     result = build_standard_result(tmp_path, dtype="complex64")
     before = result.visibilities.tobytes()
 
-    projected = project_simulation_result(result, format=format_name)
+    projected = project_simulation_result(
+        result, format=format_name, **uvfits_choices_if(result, format_name)
+    )
     uvdata = projected.uvdata
 
     baseline_count = len(result.selection.baselines)
@@ -540,7 +545,9 @@ def test_the_projection_stores_pyuvdata_convention_data_for_every_solver(
     """
     builder = build_standard_result if solver == "rime" else build_mmode_result
     result = builder(tmp_path)
-    projected = project_simulation_result(result, format=format_name)
+    projected = project_simulation_result(
+        result, format=format_name, **uvfits_choices_if(result, format_name)
+    )
     unprojected = projected.uvdata.copy()
     unprojected.unproject_phase()
 
@@ -720,7 +727,9 @@ def test_projection_writes_the_resolved_basis_into_pyuvdata(
     assert result.polarization_basis == basis
     assert result.correlations == labels
 
-    projected = project_simulation_result(result, format=format_name)
+    projected = project_simulation_result(
+        result, format=format_name, **uvfits_choices_if(result, format_name)
+    )
     telescope = projected.uvdata.telescope
     antenna_count = len(result.instrument.antennas)
 
@@ -743,7 +752,9 @@ def test_projection_history_records_the_basis_and_receptor_fingerprint(
 ) -> None:
     """The projection record gains two short scalars."""
     result = build_standard_result(tmp_path, receptors=CIRCULAR_RECEPTORS)
-    projected = project_simulation_result(result, format="uvfits")
+    projected = project_simulation_result(
+        result, format="uvfits", **uvfits_choices_for(result)
+    )
     record, _lines = projection_record_from_history(projected.uvdata.history)
     assert record["polarization_basis"] == "circular_rl"
     assert record["receptor_sha256"] == result.receptors.provenance.receptor_sha256
@@ -983,6 +994,25 @@ def test_projection_history_rejects_unsafe_text_and_structure(
         projection_record_from_history(history)
 
 
+@pytest.mark.parametrize("offset", [2, -1, True, 1.0, "1"])
+def test_projection_history_refuses_an_antenna_number_offset_other_than_0_or_1(
+    offset: object,
+) -> None:
+    record = _projection_json_record()
+    record["antenna_number_offset"] = offset
+    with pytest.raises(UnsafeResultInputError, match="antenna_number_offset"):
+        projection_record_from_history(_projection_history(record))
+
+    for accepted in (0, 1):
+        record["antenna_number_offset"] = accepted
+        assert (
+            projection_record_from_history(_projection_history(record))[0][
+                "antenna_number_offset"
+            ]
+            == accepted
+        )
+
+
 def test_projection_history_rejects_oversized_utf8_before_json_decode() -> None:
     history = PROJECTION_HISTORY_PREFIX + '{"value":"' + ("é" * 8_000) + '"}'
     with pytest.raises(UnsafeResultInputError, match="16000 UTF-8 bytes"):
@@ -1049,7 +1079,9 @@ def test_projection_history_names_every_solved_component(
         components=components,
         component_element_counts=counts,
     )
-    projected = project_simulation_result(result, format=format_name)
+    projected = project_simulation_result(
+        result, format=format_name, **uvfits_choices_if(result, format_name)
+    )
 
     lines = projected.data.history
     assert f"sky_representation={representation}" in lines
@@ -1097,7 +1129,9 @@ def test_the_projection_carries_a_full_efield_run_in_the_declared_basis(
     basis, labels, feeds = _STAGE3_PROJECTION_BASES[authored_basis]
     workload = run_full_efield_workload(tmp_path, output_basis=authored_basis)
     result = workload.result
-    projected = project_simulation_result(result, format=format_name)
+    projected = project_simulation_result(
+        result, format=format_name, **uvfits_choices_if(result, format_name)
+    )
 
     assert projected.data.format == format_name
     assert projected.data.correlations == labels
@@ -1391,7 +1425,9 @@ def test_an_mmode_result_projects_with_four_correlation_products(
     """
     result = build_mmode_result(tmp_path)
 
-    projected = project_simulation_result(result, format="uvfits")
+    projected = project_simulation_result(
+        result, format="uvfits", **uvfits_choices_for(result)
+    )
 
     assert projected.data.format == "uvfits"
     assert len(projected.data.correlations) == 4
@@ -1410,7 +1446,9 @@ def test_the_projected_history_names_the_mmode_frame_and_harmonic_conventions(
     """
     result = build_mmode_result(tmp_path)
 
-    projected = project_simulation_result(result, format="uvfits")
+    projected = project_simulation_result(
+        result, format="uvfits", **uvfits_choices_for(result)
+    )
     history = str(projected.uvdata.history)
     # "History *lines*", so the embedded projection record does not count: that
     # JSON already carried the snapshot before this phase, and reading the
@@ -1439,7 +1477,9 @@ def test_the_projection_record_carries_the_complete_tagged_mmode_snapshot(
     """
     result = build_mmode_result(tmp_path)
 
-    projected = project_simulation_result(result, format="uvfits")
+    projected = project_simulation_result(
+        result, format="uvfits", **uvfits_choices_for(result)
+    )
     record, _lines = projection_record_from_history(projected.uvdata.history)
     solver = record["solver"]
 
@@ -1468,7 +1508,9 @@ def test_the_projection_reader_never_relabels_an_mmode_run_as_rime(
     """
     result = build_mmode_result(tmp_path)
 
-    projected = project_simulation_result(result, format="uvfits")
+    projected = project_simulation_result(
+        result, format="uvfits", **uvfits_choices_for(result)
+    )
     record, _lines = projection_record_from_history(projected.uvdata.history)
     solver = record["solver"]
 
@@ -1493,7 +1535,9 @@ def test_the_projection_writes_the_synthesized_utc_centres_and_widths(
 
     assert len(set(widths.tolist())) > 1, "the ERA-derived widths are not uniform"
 
-    projected = project_simulation_result(result, format="uvfits")
+    projected = project_simulation_result(
+        result, format="uvfits", **uvfits_choices_for(result)
+    )
     stored = np.asarray(projected.uvdata.integration_time, dtype=np.float64)
     stored_by_time = stored.reshape(len(result.time_grid), -1)
 

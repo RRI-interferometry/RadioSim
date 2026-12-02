@@ -40,6 +40,7 @@ from pyuvdata import UVData
 
 from radiosim import ResultFormat
 from radiosim.api.simulator import Simulator
+from tests.support.uvfits_choices import uvfits_choices_for
 
 pytestmark = pytest.mark.integration
 
@@ -206,7 +207,12 @@ def _export(work: Path, *, source: SkyCoord, basis: str) -> ExportedRun:
         ("uvfits", ResultFormat.UVFITS),
         ("ms", ResultFormat.MS),
     ):
-        path = simulator.save(work / f"export.{name}", format=result_format)
+        choices = (
+            uvfits_choices_for(simulator.result)
+            if result_format is ResultFormat.UVFITS
+            else {}
+        )
+        path = simulator.save(work / f"export.{name}", format=result_format, **choices)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             files[name] = UVData.from_file(str(path))

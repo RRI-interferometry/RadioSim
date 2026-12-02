@@ -90,6 +90,9 @@ _MAX_PROJECTION_JSON_DEPTH = 64
 _PYUVDATA_HISTORY_TRAILING = re.compile(
     r"Read/written with pyuvdata version: [0-9A-Za-z][0-9A-Za-z.+-]*\.\Z"
 )
+_OPTIONAL_PROJECTION_RECORD_FIELDS = frozenset(
+    {"provenance_omitted", "antenna_number_offset"}
+)
 _PROJECTION_RECORD_FIELDS = {
     "schema",
     "projected_phase",
@@ -1043,9 +1046,24 @@ def _projection_history(
     stored_visibility_dtype: str,
     normalized_autos: int,
     reader_version_line: str,
+    antenna_number_offset: int | None = None,
 ) -> tuple[tuple[str, ...], str]:
     input_dtype = result.visibilities.dtype.name
-    lossy = format_name == "ms" and input_dtype == "complex128"
+    lossy = input_dtype == "complex128" and stored_visibility_dtype == "complex64"
+    # Present only when the UVFITS antenna-number choice was made and matters,
+    # so every other file keeps its lines and its record.
+    antenna_number_lines: tuple[str, ...] = ()
+    if antenna_number_offset is not None:
+        antenna_number_lines = (
+            "uvfits_antenna_numbers="
+            + ("add_one" if antenna_number_offset else "keep"),
+            f"antenna_number_offset={antenna_number_offset}"
+            + (
+                ";file_number=resolved_number+1;resolved_number=file_number-1"
+                if antenna_number_offset
+                else ""
+            ),
+        )
     # Neither format has a place for component provenance, and
     # a summed hybrid visibility is not reconstructible from the file, so the
     # component list is stated in plain HISTORY text as well as inside the
@@ -1082,6 +1100,7 @@ def _projection_history(
             f"input_visibility_dtype={input_dtype}",
             f"stored_visibility_dtype={stored_visibility_dtype}",
             f"lossy_visibility_conversion={'true' if lossy else 'false'}",
+            *antenna_number_lines,
             f"input_weight_dtype={result.weights.dtype.name}",
             "stored_weight_dtype=float32",
             f"normalized_parallel_auto_samples={normalized_autos}",
@@ -1107,6 +1126,8 @@ def _projection_history(
         "beam": _json_tree(result.beam_state.to_snapshot()),
         "solver": _json_tree(result.solver.to_snapshot()),
     }
+    if antenna_number_offset is not None:
+        record["antenna_number_offset"] = antenna_number_offset
     ordered_solver = solver.solver == MMODE_SOLVER_KEY
     # The readers bound the HISTORY they accept (see ``_PROJECTION_HISTORY_LIMIT``),
     # so the record is shortened, in this fixed order, until every reader's own
@@ -1301,15 +1322,19 @@ def _stored_visibility_dtype(
     result: SimulationResult,
     *,
     format_name: Literal["ms", "uvfits"],
+    uvfits_precision: str | None = None,
 ) -> np.dtype[Any]:
     """Return the complex dtype the file stores.
 
     The Measurement Set ``DATA`` column pyuvdata writes is single-precision
     ``Complex``, so an MS stores ``complex64`` whatever the result precision.
-    UVFITS stores the result dtype.
+    UVFITS stores the stated ``uvfits_precision``, or the result dtype of a
+    ``complex64`` result that states none.
     """
     if format_name == "ms":
         return np.dtype("complex64")
+    if uvfits_precision is not None:
+        return _UVFITS_PRECISION_DTYPES[uvfits_precision]
     return result.visibilities.dtype
 
 
@@ -1319,12 +1344,85 @@ def _stored_visibility_dtype(
 # multiply.
 _PHASING_VISIBILITY_DTYPE: Final = np.dtype("complex128")
 
+#: How a UVFITS export writes the antenna numbers: as they are, or each plus 1.
+UvfitsAntennaNumbers = Literal["keep", "add_one"]
+#: The floating-point width a UVFITS export stores the visibilities in.
+UvfitsPrecision = Literal["float32", "float64"]
+UVFITS_ANTENNA_NUMBER_CHOICES: Final = ("keep", "add_one")
+UVFITS_PRECISION_CHOICES: Final = ("float32", "float64")
+# pyuvdata stores UVFITS antenna numbers in float32 random-group parameters,
+# which hold every integer up to 2**24 exactly (see ``radiosim.io.uvfits``).
+UVFITS_MAX_ANTENNA_NUMBER: Final = 16_777_216
+_UVFITS_PRECISION_DTYPES: Final[Mapping[str, np.dtype[Any]]] = MappingProxyType(
+    {"float32": np.dtype("complex64"), "float64": np.dtype("complex128")}
+)
+_ANTENNA_NUMBERS_REQUIRED: Final = (
+    "uvfits_antenna_numbers is required because the antenna numbers include 0, "
+    "on which CASA 6.7.6 importuvfits failed in every case measured: state "
+    "'keep' to write the numbers as they are, or 'add_one' to write every "
+    "number plus 1, which CASA 6.7.6 importuvfits imported in every case "
+    "measured (the file records the choice; CLI --uvfits-antenna-numbers)"
+)
+_PRECISION_REQUIRED: Final = (
+    "uvfits_precision is required because the result is double precision "
+    "(complex128): state 'float64' to store it as it is (CASA 6.7.6 "
+    "importuvfits refuses such a file) or 'float32' to round each real and "
+    "imaginary part once to single precision (CLI --uvfits-precision)"
+)
+
+
+def uvfits_choice_failures(
+    antenna_numbers: Sequence[int] | None,
+    *,
+    result_dtype: str | None,
+    uvfits_antenna_numbers: object,
+    uvfits_precision: object,
+) -> list[str]:
+    """Return what a UVFITS export's two stated choices leave unsettled.
+
+    ``uvfits_antenna_numbers`` is required when the numbers include 0 and
+    ``uvfits_precision`` when the result is ``complex128``; each may be given
+    otherwise.  ``antenna_numbers`` or ``result_dtype`` is ``None`` while it is
+    not yet known, and its rule is then left for later.
+    """
+    failures: list[str] = []
+    if uvfits_antenna_numbers is not None and (
+        uvfits_antenna_numbers not in UVFITS_ANTENNA_NUMBER_CHOICES
+    ):
+        failures.append(
+            "uvfits_antenna_numbers must be 'keep' or 'add_one', not "
+            f"{uvfits_antenna_numbers!r}"
+        )
+    if uvfits_precision is not None and uvfits_precision not in (
+        UVFITS_PRECISION_CHOICES
+    ):
+        failures.append(
+            f"uvfits_precision must be 'float32' or 'float64', not {uvfits_precision!r}"
+        )
+    if antenna_numbers is not None and len(antenna_numbers) > 0:
+        if uvfits_antenna_numbers is None and min(antenna_numbers) == 0:
+            failures.append(_ANTENNA_NUMBERS_REQUIRED)
+        if (
+            uvfits_antenna_numbers == "add_one"
+            and max(antenna_numbers) + 1 > UVFITS_MAX_ANTENNA_NUMBER
+        ):
+            failures.append(
+                "uvfits_antenna_numbers 'add_one' would write antenna number "
+                f"{max(antenna_numbers) + 1}, above the UVFITS limit "
+                f"{UVFITS_MAX_ANTENNA_NUMBER}"
+            )
+    if result_dtype == "complex128" and uvfits_precision is None:
+        failures.append(_PRECISION_REQUIRED)
+    return failures
+
 
 @runs_under_pinned_earth_orientation
 def project_simulation_result(
     result: SimulationResult,
     *,
     format: Literal["ms", "uvfits"],
+    uvfits_antenna_numbers: UvfitsAntennaNumbers | None = None,
+    uvfits_precision: UvfitsPrecision | None = None,
 ) -> _ProjectedVisibility:
     """Build, explicitly phase, check, and snapshot one standard UVData view.
 
@@ -1336,9 +1434,17 @@ def project_simulation_result(
 
     The mapping and the phasing run in ``complex128`` for both formats and both
     result precisions.  A cube the file stores as ``complex64`` (every
-    Measurement Set, and the UVFITS file of a ``complex64`` result) is rounded
-    to ``complex64`` once, after phasing; the UVFITS file of a ``complex128``
-    result stores the phased cube as it is.
+    Measurement Set, and a UVFITS file at ``uvfits_precision`` ``float32`` or
+    of a ``complex64`` result that states none) is rounded to ``complex64``
+    once, after phasing; a UVFITS file at ``float64`` stores the phased cube
+    as it is.
+
+    ``uvfits_antenna_numbers`` (required when the numbers include 0) and
+    ``uvfits_precision`` (required for a ``complex128`` result) apply to UVFITS
+    only; see :func:`uvfits_choice_failures`.  ``add_one`` writes every antenna
+    number plus 1 into the pyuvdata object (positions, names and baselines go
+    with their antennas); the HISTORY records the offset, and RadioSim's
+    reader subtracts it again.
 
     pyuvdata's LSTs, the first-time zenith and the phasing all depend on
     UT1-UTC and polar motion, so the projection runs under the same pinned
@@ -1346,12 +1452,37 @@ def project_simulation_result(
     (:func:`radiosim.core.iers.pinned_earth_orientation`) and never downloads.
     """
     typed = validate_projection_result(result, format_name=format)
+    resolved_numbers = [antenna.id.number for antenna in typed.instrument.antennas]
+    if format == "ms":
+        if uvfits_antenna_numbers is not None or uvfits_precision is not None:
+            raise ValueError(
+                "uvfits_antenna_numbers and uvfits_precision apply to UVFITS only"
+            )
+    else:
+        choice_failures = uvfits_choice_failures(
+            resolved_numbers,
+            result_dtype=typed.visibilities.dtype.name,
+            uvfits_antenna_numbers=uvfits_antenna_numbers,
+            uvfits_precision=uvfits_precision,
+        )
+        if choice_failures:
+            raise FormatRepresentationError("; ".join(choice_failures))
+    # The offset is recorded whenever the choice changed the numbers or was
+    # required; a file that needed no choice and shifted nothing records none.
+    antenna_number_offset: int | None = None
+    if uvfits_antenna_numbers == "add_one" or (
+        uvfits_antenna_numbers == "keep" and min(resolved_numbers) == 0
+    ):
+        antenna_number_offset = 1 if uvfits_antenna_numbers == "add_one" else 0
+    file_offset = antenna_number_offset or 0
     basis = require_polarization_basis(typed.correlations)
     # Normalization runs on the internal cube first; the convention mapping
     # leaves every autocorrelation's factor exactly 1, so it cannot reintroduce
     # an imaginary part into a normalized parallel-hand auto.
     data, normalized_autos = normalize_autocorrelations(typed)
-    stored_dtype = _stored_visibility_dtype(typed, format_name=format)
+    stored_dtype = _stored_visibility_dtype(
+        typed, format_name=format, uvfits_precision=uvfits_precision
+    )
     data = to_pyuvdata_unprojected_convention(
         data,
         baseline_vectors_enu_m=np.asarray(
@@ -1392,7 +1523,7 @@ def project_simulation_result(
         dtype=np.float64,
     )
     relative_ecef = absolute_ecef - center_ecef
-    antenna_numbers = [antenna.id.number for antenna in typed.instrument.antennas]
+    antenna_numbers = [number + file_offset for number in resolved_numbers]
     telescope = pyuvdata.Telescope.new(
         name=typed.instrument.name,
         instrument=typed.instrument.name,
@@ -1418,12 +1549,15 @@ def project_simulation_result(
         (baseline.ant1.number, baseline.ant2.number)
         for baseline in typed.selection.baselines
     ]
+    file_pairs = [
+        (first + file_offset, second + file_offset) for first, second in pairs
+    ]
     time_count, baseline_count, frequency_count, _ = data.shape
     uvdata = pyuvdata.UVData.new(
         freq_array=np.array(typed.frequencies_hz, dtype=np.float64, copy=True),
         polarization_array=list(PYUVDATA_POLARIZATIONS[basis]),
         times=typed.time_grid.to_jd(),
-        antpairs=pairs,
+        antpairs=file_pairs,
         telescope=telescope,
         do_blt_outer=True,
         time_axis_faster_than_bls=False,
@@ -1544,6 +1678,7 @@ def project_simulation_result(
         stored_visibility_dtype=stored_dtype.name,
         normalized_autos=normalized_autos,
         reader_version_line=str(uvdata.pyuvdata_version_str),
+        antenna_number_offset=antenna_number_offset,
     )
     uvdata.history = "\n".join(history + (projection_line,))
     if uvdata.check() is not True:
@@ -1757,12 +1892,20 @@ def _validate_json_depth(
 
 def _validate_projection_record(record: dict[str, object]) -> None:
     fields = set(record)
-    if fields not in (
-        _PROJECTION_RECORD_FIELDS,
-        _PROJECTION_RECORD_FIELDS | {"provenance_omitted"},
+    if not (
+        _PROJECTION_RECORD_FIELDS
+        <= fields
+        <= _PROJECTION_RECORD_FIELDS | _OPTIONAL_PROJECTION_RECORD_FIELDS
     ):
         raise UnsafeResultInputError(
             "standard input projection HISTORY has unexpected record fields"
+        )
+    if "antenna_number_offset" in record and (
+        type(record["antenna_number_offset"]) is not int
+        or record["antenna_number_offset"] not in (0, 1)
+    ):
+        raise UnsafeResultInputError(
+            "standard input projection HISTORY antenna_number_offset must be 0 or 1"
         )
     if record.get("schema") != PROJECTED_PHASE_SCHEMA:
         raise UnsafeResultInputError(
@@ -1979,6 +2122,23 @@ def standard_visibility_from_uvdata(
     ):
         raise UnsafeResultInputError(
             "loaded projection HISTORY disagrees with the bounded preflight record"
+        )
+    offset = cast(int, record.get("antenna_number_offset", 0))
+    if offset:
+        # The file holds every number plus the recorded offset (UVFITS
+        # ``add_one``); return the numbers the result was resolved with.
+        telescope = uvdata.telescope
+        file_numbers = np.asarray(telescope.antenna_numbers, dtype=np.int64)
+        if np.any(file_numbers < offset):
+            raise UnsafeResultInputError(
+                "standard input antenna numbers disagree with the recorded "
+                "antenna_number_offset"
+            )
+        telescope.antenna_numbers = file_numbers - offset
+        uvdata.ant_1_array = np.asarray(uvdata.ant_1_array, dtype=np.int64) - offset
+        uvdata.ant_2_array = np.asarray(uvdata.ant_2_array, dtype=np.int64) - offset
+        uvdata.baseline_array = uvdata.antnums_to_baseline(
+            uvdata.ant_1_array, uvdata.ant_2_array
         )
     if record["polarization_basis"] != basis:
         raise UnsafeResultInputError(

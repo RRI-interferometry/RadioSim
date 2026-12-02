@@ -97,7 +97,9 @@ and direct ``simulate`` calls never prompt or apply CLI suffix policy.
 
 Call ``simulator.check_result_format(ResultFormat.UVFITS)`` before ``run()`` to
 learn whether the format can hold the run; it resolves the instrument and
-computes nothing. ``radiosim simulate`` and ``radiosim --config`` make this check
+computes nothing.  A UVFITS export states ``uvfits_antenna_numbers`` when the
+antenna numbers include 0 and ``uvfits_precision`` for a double-precision
+result, to both ``check_result_format`` and ``save``. ``radiosim simulate`` and ``radiosim --config`` make this check
 themselves. See :ref:`output-and-result-formats`.
 
 Render the published result into one explicit directory:

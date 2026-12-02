@@ -108,6 +108,28 @@ _RESULT_FORMAT_CHOICES = _ResultFormatChoice(["hdf5", "summary_json", "ms", "uvf
 )
 @click.option("-q", "--quiet", is_flag=True, help="Suppress non-error output")
 @click.option(
+    "--uvfits-antenna-numbers",
+    type=click.Choice(["keep", "add_one"]),
+    default=None,
+    help=(
+        "UVFITS export only: write the antenna numbers as they are (keep) or "
+        "each plus 1 (add_one). "
+        "Required when the numbers include 0, on which CASA 6.7.6 importuvfits "
+        "failed in every case measured"
+    ),
+)
+@click.option(
+    "--uvfits-precision",
+    type=click.Choice(["float32", "float64"]),
+    default=None,
+    help=(
+        "UVFITS export only: store the visibilities in float32 (CASA 6.7.6 "
+        "importuvfits reads it; a double-precision result is rounded once) or "
+        "float64 (CASA 6.7.6 importuvfits refuses it). Required for a "
+        "double-precision result"
+    ),
+)
+@click.option(
     "--offline/--online",
     default=None,
     help="Override network mode; omit to preserve the configuration",
@@ -121,6 +143,8 @@ def cli(
     backend: BackendStrategy | None,
     verbose: int,
     quiet: bool,
+    uvfits_antenna_numbers: Literal["keep", "add_one"] | None,
+    uvfits_precision: Literal["float32", "float64"] | None,
     offline: bool | None,
 ) -> None:
     """RadioSim — Radio Interferometer Visibility Simulator."""
@@ -143,6 +167,8 @@ def cli(
                     verbose=verbose,
                     quiet=quiet,
                     offline=offline,
+                    uvfits_antenna_numbers=uvfits_antenna_numbers,
+                    uvfits_precision=uvfits_precision,
                 )
             )
         else:
@@ -260,6 +286,28 @@ def cli(
     show_default=True,
     help="Observation cadence in seconds",
 )
+@click.option(
+    "--uvfits-antenna-numbers",
+    type=click.Choice(["keep", "add_one"]),
+    default=None,
+    help=(
+        "UVFITS export only: write the antenna numbers as they are (keep) or "
+        "each plus 1 (add_one). "
+        "Required when the numbers include 0, on which CASA 6.7.6 importuvfits "
+        "failed in every case measured"
+    ),
+)
+@click.option(
+    "--uvfits-precision",
+    type=click.Choice(["float32", "float64"]),
+    default=None,
+    help=(
+        "UVFITS export only: store the visibilities in float32 (CASA 6.7.6 "
+        "importuvfits reads it; a double-precision result is rounded once) or "
+        "float64 (CASA 6.7.6 importuvfits refuses it). Required for a "
+        "double-precision result"
+    ),
+)
 def simulate(
     antenna_layout: str,
     telescope_name: str,
@@ -277,15 +325,18 @@ def simulate(
     start_time: str,
     duration_seconds: float,
     time_step_seconds: float,
+    uvfits_antenna_numbers: Literal["keep", "add_one"] | None,
+    uvfits_precision: Literal["float32", "float64"] | None,
 ) -> None:
     """Run a simulation from CLI arguments and save one result artifact.
 
     --output and --format must agree, and the format must be able to hold the
     run. UVFITS needs evenly spaced channels as wide as their spacing, 1 to
-    255 antennas numbered 0 to 16777216 (antenna number 0 brings a warning,
-    because CASA 6.7.6 importuvfits failed on such files; numbers above 254
-    bring a caution), antenna names of at most 8 ASCII characters, diameters
-    exact in single precision and an ASCII telescope name. A refusal exits 1
+    255 antennas numbered 0 to 16777216 (numbers above 254 bring a caution),
+    antenna names of at most 8 ASCII characters, diameters exact in single
+    precision and an ASCII telescope name, and it needs
+    --uvfits-antenna-numbers when the numbers include 0 and --uvfits-precision
+    for this command's default double-precision result. A refusal exits 1
     before the simulation starts.
     """
     sys.exit(
@@ -306,6 +357,8 @@ def simulate(
             start_time=start_time,
             duration_seconds=duration_seconds,
             time_step_seconds=time_step_seconds,
+            uvfits_antenna_numbers=uvfits_antenna_numbers,
+            uvfits_precision=uvfits_precision,
         )
     )
 
@@ -361,6 +414,8 @@ def run_config_mode(
     verbose: int,
     quiet: bool,
     offline: bool | None = None,
+    uvfits_antenna_numbers: Literal["keep", "add_one"] | None = None,
+    uvfits_precision: Literal["float32", "float64"] | None = None,
 ) -> int:
     """Resolve one document, run its scientific state, then its workflow."""
     if quiet:
@@ -409,6 +464,8 @@ def run_config_mode(
             ),
             workflow_overrides=WorkflowOverrides(
                 output_dir=None if sim_data_dir is None else Path(sim_data_dir),
+                uvfits_antenna_numbers=uvfits_antenna_numbers,
+                uvfits_precision=uvfits_precision,
             ),
             check_input_paths=True,
         )
@@ -454,7 +511,14 @@ def run_config_mode(
     try:
         if workflow.save_results:
             try:
-                simulator.check_result_format(workflow.result_format)
+                from radiosim.io.result_format import uvfits_choice_arguments
+
+                simulator.check_result_format(
+                    workflow.result_format,
+                    **uvfits_choice_arguments(
+                        workflow.uvfits_antenna_numbers, workflow.uvfits_precision
+                    ),
+                )
             except ResultIOError as error:
                 render_workflow_error(error, command="config mode")
                 return 1
@@ -509,6 +573,8 @@ def run_simulate_mode(
     start_time: str,
     duration_seconds: float = 1.0,
     time_step_seconds: float = 1.0,
+    uvfits_antenna_numbers: Literal["keep", "add_one"] | None = None,
+    uvfits_precision: Literal["float32", "float64"] | None = None,
 ) -> int:
     """Resolve typed scientific parameters, run, and save explicitly."""
     from radiosim.utils.logging import get_logger, setup_logging
@@ -639,8 +705,12 @@ def run_simulate_mode(
             execution=execution,
         )
 
+        # Only stated choices are passed, so other formats see no new argument.
+        from radiosim.io.result_format import uvfits_choice_arguments
+
+        choices = uvfits_choice_arguments(uvfits_antenna_numbers, uvfits_precision)
         try:
-            simulator.check_result_format(result_format)
+            simulator.check_result_format(result_format, **choices)
         except ResultIOError as error:
             logger.error(f"Output refused before the simulation: {error}")
             return 1
@@ -650,6 +720,7 @@ def run_simulate_mode(
             output,
             format=result_format,
             overwrite=False,
+            **choices,
         )
 
         logger.info(f"Results saved to: {saved_path}")

@@ -279,7 +279,14 @@ def test_simulator_save_signature_is_final_path_and_typed_format():
 
     parameters = inspect.signature(Simulator.save).parameters
 
-    assert list(parameters) == ["self", "path", "format", "overwrite"]
+    assert list(parameters) == [
+        "self",
+        "path",
+        "format",
+        "overwrite",
+        "uvfits_antenna_numbers",
+        "uvfits_precision",
+    ]
     assert parameters["path"].kind is inspect.Parameter.POSITIONAL_ONLY
     assert parameters["format"].default is ResultFormat.HDF5
 

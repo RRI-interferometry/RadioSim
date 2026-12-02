@@ -312,7 +312,9 @@ and the physical sign of Stokes ``V`` are unchanged by the mapping.  The
 
 A Measurement Set stores ``complex64`` visibilities whatever precision the run
 selected, because the ``DATA`` column is single-precision ``Complex``; UVFITS
-stores the result dtype.  Both exports map and phase the cube in
+stores ``uvfits_precision`` (``float32`` or ``float64``), which a
+``complex128`` result must state and a ``complex64`` result may (it is
+``float32`` otherwise).  Both exports map and phase the cube in
 ``complex128``, and a cube stored as ``complex64`` is rounded once, after
 phasing, so each stored real and imaginary part is the binary32 value nearest
 to the ``complex128`` phased value (ties to even).  For a part of magnitude
@@ -338,6 +340,16 @@ differs slightly between versions: an environment with pyuvdata 3.2.1, Astropy
 Earth-orientation table, differ in ``w`` by at most ``4.3e-14`` m and
 ``1.8e-12`` m on those two arrays, which changes 0 of 39,936 and 24 of 24,640
 parts of the ``standard`` runs after rounding.
+
+A ``complex128`` result exported to UVFITS at ``uvfits_precision: float32``
+is rounded the same way.  Measured on a polarized 12-antenna ``standard`` run
+(78 baselines with the autos, 8 times, 8 channels from 101.3 to 197.2 MHz;
+39,936 real and imaginary parts): the ``float32`` file equals the ``float64``
+file of the same result rounded to the nearest binary32 value in every part.
+The largest difference is half a binary32 spacing, ``5.9e-8`` of the part
+(``2**-24`` is ``6.0e-8``), and ``4.5e-8`` of the largest ``|V|`` (RMS
+``2.3e-9``).  The file records ``stored_visibility_dtype=complex64`` and
+``lossy_visibility_conversion=true``.
 
 On a four-antenna, four-time, four-channel point-source run (10 baselines, six
 of them crosses with nonzero ``w``), the stored ``DATA`` of a ``complex128``
