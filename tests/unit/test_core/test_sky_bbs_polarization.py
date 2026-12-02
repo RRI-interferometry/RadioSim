@@ -646,8 +646,8 @@ def test_zero_qu_at_a_reference_wavelength_store_positive_zeros(tmp_path, lambda
     ],
 )
 def test_zero_polarization_needs_no_reference_frequency(tmp_path, columns, values):
-    """As in DP3: there is no Q/U to rotate (the coordinator's provisional
-    reading of decision D09 item 1)."""
+    """There is no Q/U to rotate (decision D09 item 1, as the owner accepted
+    it)."""
     point = _load(
         tmp_path,
         f"Name, Type, Ra, Dec, I, {columns}",
@@ -823,7 +823,7 @@ def test_legacy_fixed_columns_have_no_reference_for_a_spectrum(tmp_path, terms):
 @pytest.mark.parametrize(("q", "u", "v"), [("0", "0", "0"), ("0", "0", "0.4")])
 def test_legacy_fixed_columns_rotate_nothing_without_q_or_u(tmp_path, q, u, v):
     """A rotation measure with Q = U = 0 needs no reference frequency, also
-    beside a Stokes V (the coordinator's provisional reading of D09 item 1)."""
+    beside a Stokes V (decision D09 item 1, as the owner accepted it)."""
     path = tmp_path / "fixed.skymodel"
     path.write_text(f"10.0 20.0 5.0 {q} {u} {v} 0 0 3.0 0 0 0\n")
     point = load_bbs(str(path), precision=PrecisionConfig.standard()).point

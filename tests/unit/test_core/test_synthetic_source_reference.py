@@ -139,8 +139,8 @@ class TestContainerRequiresAReferenceFrequency:
                 polarization=PointPolarization(rotation_measure=np.ones(7)),
             )
 
-    # The coordinator's provisional reading of decision D09 item 1: a rotation
-    # measure needs a reference frequency only on a row it can rotate.
+    # Decision D09 item 1, as the owner accepted it: a rotation measure needs a
+    # reference frequency only on a row it can rotate.
     @pytest.mark.parametrize(
         "columns",
         [

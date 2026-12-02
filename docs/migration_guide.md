@@ -1180,17 +1180,26 @@ A spectrum needs the frequency at which its flux is defined. What changes:
   Stokes Q or U (at the reference or in a sampled spectrum), and no positive,
   finite `ref_freq`. A rotation measure on a source whose Q and U are 0 at every
   frequency rotates nothing; that source needs no reference frequency and keeps
-  its rotation measure as stored (a provisional reading of decision D09 item 1,
-  open to the owner). It kept such a source and gave it a flat, unrotated spectrum, or
+  its rotation measure as stored (decision D09 item 1). It kept such a source and gave it a flat, unrotated spectrum, or
   one anchored at the first observing channel: in a sky of several entries, in
   HEALPix form, or under `mmode`. Pass `ref_freq` or `reference_frequency`.
   BBS rows are refused too, with the file and line in the message, when they
-  have a nonzero `SpectralIndex`, or a `RotationMeasure` with a nonzero Q or U,
-  and no positive `ReferenceFrequency` in the row or as the format line's
-  default. In the numeric layout of a file without a format line the seventh
-  column is the reference frequency, and the same rule holds for it. A BBS row
+  have a nonzero `SpectralIndex`, or a `RotationMeasure` with a nonzero Q or U
+  (also when Q and U are given as a nonzero `PolarizedFraction` and an angle,
+  or at a `ReferenceWavelength`), and no positive `ReferenceFrequency` in the
+  row or as the format line's default. In the numeric layout of a file without
+  a format line the seventh column is the reference frequency, and the same
+  rule holds for it. A `RotationMeasure` with Q = U = 0, or with a
+  `PolarizedFraction` of 0, loads without a reference frequency, in every
+  form; DP3 refuses the form with explicit `Q = 0, U = 0` and neither a
+  reference frequency nor a wavelength, which fix 25 refused too. A BBS row
   with neither a spectral index nor a reference frequency loads flat (it was
   stored with an index of -0.7).
+- **A `pyradiosky_file` component with a nonzero `spectral_index` and a
+  `reference_frequency` of 0 Hz is refused** by `PointSourceData`. The message
+  names no file: its row numbers count the components kept after the flux cut
+  and the region filter, not the file's components. `reference_frequency_hz`
+  does not fill such a component; write its reference frequency into the file.
 - **Writing a flat synthetic sky to BBS needs `reference_frequency_hz`.**
   `write_bbs` refuses a source without a reference frequency unless
   `reference_frequency_hz` is given, and a flat `test_sources` sky (the default,

@@ -1424,8 +1424,7 @@ A missing one is an error, whichever way the source was built: the check is in
 ``PointSourceData``, so it also covers files that state a slope and no
 reference frequency. A rotation measure on a source whose Q and U are 0 at
 every frequency rotates nothing, so that source needs no reference frequency
-and keeps its rotation measure as stored (a provisional reading of decision
-D09 item 1).
+and keeps its rotation measure as stored (decision D09 item 1).
 
 Polarized Sources
 ^^^^^^^^^^^^^^^^^
