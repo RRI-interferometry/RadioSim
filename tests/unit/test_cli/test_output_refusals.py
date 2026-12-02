@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,7 @@ from radiosim import Simulator
 from radiosim.cli.main import cli
 from radiosim.io.result_errors import FormatRepresentationError, OutputPathError
 from radiosim.io.result_format import ResultFormat, preflight_result_target
+from radiosim.io.uvfits import UvfitsAntennaNumberWarning
 from radiosim.simulator.rime import RIMESimulator
 from tests.fixtures.configs import valid_config_mapping, write_config_yaml
 
@@ -550,3 +552,28 @@ def test_check_result_format_decides_without_running(
 
     assert solver_entries == []
     assert simulator.result is None
+
+
+def test_each_uvfits_antenna_number_warning_is_given_once_per_run(
+    tmp_path: Path,
+    solver_entries: list[str],
+) -> None:
+    # Numbers 0 and 300: both warnings apply.  The pre-run check gives them;
+    # the writer, which warns too when called on its own, stays silent.
+    layout = _layout(tmp_path, second_number=300)
+    target = tmp_path / "result.uvfits"
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = _simulate(layout, "--format", "uvfits", "--output", str(target))
+
+    assert result.exit_code == 0, result.output
+    assert solver_entries == ["solve"]
+    messages = [
+        str(item.message)
+        for item in caught
+        if issubclass(item.category, UvfitsAntennaNumberWarning)
+    ]
+    assert len(messages) == 2
+    assert sum("antenna number 0" in message for message in messages) == 1
+    assert sum("above 254" in message for message in messages) == 1

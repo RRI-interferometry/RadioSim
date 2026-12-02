@@ -66,16 +66,24 @@ _MAX_PROJECTION_HISTORY_BYTES = 16_000
 # for every format.
 _READER_DELETED_NAME_CHARACTERS = frozenset("!\x07")
 # pyuvdata stores the antenna numbers of a UVFITS file in float32 random-group
-# parameters: 16777216 (2**24) and below read back exactly, while measured
-# files with 16777217 read back with wrong numbers or baselines.
+# parameters.  Every integer up to 16777216 (2**24) is exact there; files
+# holding 16777217 could not be read back by pyuvdata 3.2.1 (ValueError).  The
+# limit is conservative: larger numbers that float32 holds exactly read back.
 _MAX_UVFITS_ANTENNA_NUMBER = 16_777_216
 # The largest number the AIPS one-byte baseline code holds; RadioSim refused
 # larger numbers before, and some readers may still expect them.
 _LARGEST_AIPS_BASELINE_NUMBER = 254
+# What CASA 6.7.6 importuvfits reported for every UVFITS file holding antenna
+# number 0 that was tried (fix 38 and its review); the same files numbered
+# from 1 imported.
+_CASA_ZERO_NUMBER_ERROR = (
+    "SSMIndex::getIndex - access to non-existing row 18446744073709551615 "
+    "in column DISH_DIAMETER"
+)
 
 
 class UvfitsAntennaNumberWarning(UserWarning):
-    """A UVFITS file will hold antenna numbers above 254."""
+    """A UVFITS file will hold antenna number 0, or numbers above 254."""
 
 
 def _pyuvdata_version() -> str:
@@ -146,29 +154,43 @@ def uvfits_instrument_failures(instrument: ResolvedInstrument) -> list[str]:
 
 
 def warn_uvfits_antenna_numbers(instrument: ResolvedInstrument) -> None:
-    """Warn, once per run, that a UVFITS file will hold numbers above 254.
+    """Warn about antenna numbers that a UVFITS reader may not accept.
 
-    pyuvdata writes and reads such numbers back; the warning names readers
-    that may not, and the ways to keep the numbers small.
+    pyuvdata writes and reads back every number this writer accepts.  Two
+    cases are warned about, each naming what avoids it:
+
+    * antenna number 0, on which CASA 6.7.6 ``importuvfits`` failed in every
+      case measured;
+    * numbers above 254, which RadioSim refused before and which CASA's
+      importer may not accept, although CASA 6.7.6 imported every such file
+      tried.
+
+    :meth:`radiosim.Simulator.save` silences the writer's call when
+    :meth:`radiosim.Simulator.check_result_format` already warned for the run.
     """
-    large = sorted(
-        antenna.id.number
-        for antenna in instrument.antennas
-        if antenna.id.number > _LARGEST_AIPS_BASELINE_NUMBER
-    )
-    if not large:
-        return
-    # One call site, so Python's default filter shows it once per run even
-    # when the pre-run check and the writer both call this.
-    warnings.warn(
-        f"UVFITS antenna numbers above {_LARGEST_AIPS_BASELINE_NUMBER} "
-        f"({len(large)} antennas, up to {large[-1]}): CASA's UVFITS importer "
-        "may fail on such a file. To avoid that, save a Measurement Set, or "
-        "number an mwa_metafits source with antenna_numbering "
-        "'correlator_input' or 'tile_rank'.",
-        UvfitsAntennaNumberWarning,
-        stacklevel=1,
-    )
+    numbers = sorted(antenna.id.number for antenna in instrument.antennas)
+    if numbers and numbers[0] == 0:
+        warnings.warn(
+            "UVFITS antenna number 0: CASA 6.7.6 importuvfits failed on every "
+            f"UVFITS file holding antenna number 0 that was tried ('{_CASA_ZERO_NUMBER_ERROR}'), "
+            "and imported the same files numbered from 1. To avoid it, save a "
+            "Measurement Set, number the antennas from 1, or number an "
+            "mwa_metafits source with antenna_numbering 'tile_rank' (1 to N).",
+            UvfitsAntennaNumberWarning,
+            stacklevel=2,
+        )
+    large = [number for number in numbers if number > _LARGEST_AIPS_BASELINE_NUMBER]
+    if large:
+        warnings.warn(
+            f"UVFITS antenna numbers above {_LARGEST_AIPS_BASELINE_NUMBER} "
+            f"({len(large)} antennas, up to {large[-1]}): CASA's UVFITS "
+            "importer may not accept them, although CASA 6.7.6 importuvfits "
+            "imported every such file tried, numbered up to 16777216. To avoid "
+            "the question, save a Measurement Set or, for an mwa_metafits "
+            "source, use antenna_numbering 'tile_rank' (1 to N).",
+            UvfitsAntennaNumberWarning,
+            stacklevel=2,
+        )
 
 
 def uvfits_channel_failures(

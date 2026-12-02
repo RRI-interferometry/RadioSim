@@ -28,6 +28,7 @@ import logging
 import math
 import threading
 import time
+import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -227,6 +228,8 @@ class Simulator:
         self._resolved = resolved
         self._provenance: ConfigurationProvenance | None = None
         self._result: SimulationResult | None = None
+        #: Result formats check_result_format has passed for this simulator.
+        self._checked_result_formats: set[ResultFormat] = set()
         self._backend_name = resolved.execution.backend_strategy
         self._precision = resolved.execution.precision
         self._simulator_name = resolved.execution.simulator
@@ -2157,9 +2160,17 @@ class Simulator:
 
             return write_measurement_set(self._result, final, overwrite=overwrite)
         if typed_format is ResultFormat.UVFITS:
-            from radiosim.io.uvfits import write_uvfits
+            from radiosim.io.uvfits import UvfitsAntennaNumberWarning, write_uvfits
 
-            return write_uvfits(self._result, final, overwrite=overwrite)
+            if ResultFormat.UVFITS not in self._checked_result_formats:
+                return write_uvfits(self._result, final, overwrite=overwrite)
+            # check_result_format already gave the antenna-number warnings for
+            # this run.  Python's own once-per-location rule cannot be relied
+            # on: pyuvdata and Astropy enter warnings.catch_warnings, which
+            # resets it, and the writer's copy was printed a second time.
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", UvfitsAntennaNumberWarning)
+                return write_uvfits(self._result, final, overwrite=overwrite)
         raise AssertionError("unreachable ResultFormat dispatch")
 
     def check_result_format(self, format: ResultFormat) -> None:
@@ -2199,6 +2210,7 @@ class Simulator:
             channel_widths_hz=self._resolved.frequency.channel_widths_hz,
             instrument=self.instrument,
         )
+        self._checked_result_formats.add(typed_format)
 
     def get_memory_estimate(self) -> dict[str, Any]:
         """

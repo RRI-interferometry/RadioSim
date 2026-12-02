@@ -234,19 +234,39 @@ def test_a_diameter_override_by_number_follows_the_numbering(
     assert diameters == {"HexS31": 6.0, "Tile011": 4.0, "LBE42": 4.0, "Tile105": 4.0}
 
 
-def test_tile_numbering_exports_to_uvfits_with_a_warning(tmp_path: Path) -> None:
+def _antenna_number_warnings(caught: list[warnings.WarningMessage]) -> list[str]:
+    return [
+        str(item.message)
+        for item in caught
+        if issubclass(item.category, uvfits_module.UvfitsAntennaNumberWarning)
+    ]
+
+
+def test_tile_numbering_exports_to_uvfits_with_one_caution(tmp_path: Path) -> None:
     simulator = Simulator.from_mapping(_mapping(tmp_path, "tile"), base_dir=tmp_path)
 
-    with pytest.warns(uvfits_module.UvfitsAntennaNumberWarning) as caught:
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
         simulator.check_result_format(ResultFormat.UVFITS)
-    message = str(caught[0].message)
-    for text in ("above 254", "up to 2042", "Measurement Set", "tile_rank"):
-        assert text in message
+    messages = _antenna_number_warnings(caught)
+    assert len(messages) == 1
+    for text in (
+        "above 254",
+        "up to 2042",
+        "CASA 6.7.6",
+        "Measurement Set",
+        "tile_rank",
+    ):
+        assert text in messages[0]
+    # Only what was measured to import is recommended.
+    assert "correlator_input" not in messages[0]
 
     simulator.run()
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", uvfits_module.UvfitsAntennaNumberWarning)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
         target = simulator.save(tmp_path / "mwa.uvfits", format=ResultFormat.UVFITS)
+    # The pre-run check gave the caution for this run; the writer does not repeat it.
+    assert _antenna_number_warnings(caught) == []
 
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -260,12 +280,54 @@ def test_tile_numbering_exports_to_uvfits_with_a_warning(tmp_path: Path) -> None
     ) == _expected(tmp_path, "tile")
 
 
-@pytest.mark.parametrize("numbering", ["correlator_input", "tile_rank"])
-def test_the_small_numberings_export_to_uvfits_without_the_warning(
-    tmp_path: Path, numbering: str
-) -> None:
-    simulator = Simulator.from_mapping(_mapping(tmp_path, numbering), base_dir=tmp_path)
+def test_correlator_input_warns_of_the_measured_casa_failure(tmp_path: Path) -> None:
+    # Its numbers start at 0, on which CASA 6.7.6 importuvfits failed.
+    simulator = Simulator.from_mapping(
+        _mapping(tmp_path, "correlator_input"), base_dir=tmp_path
+    )
 
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", uvfits_module.UvfitsAntennaNumberWarning)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
         simulator.check_result_format(ResultFormat.UVFITS)
+
+    messages = _antenna_number_warnings(caught)
+    assert len(messages) == 1
+    for text in (
+        "antenna number 0",
+        "CASA 6.7.6 importuvfits failed",
+        "column DISH_DIAMETER",
+        "Measurement Set",
+        "from 1",
+        "tile_rank",
+    ):
+        assert text in messages[0]
+
+
+def test_tile_rank_exports_to_uvfits_without_a_warning(tmp_path: Path) -> None:
+    simulator = Simulator.from_mapping(
+        _mapping(tmp_path, "tile_rank"), base_dir=tmp_path
+    )
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        simulator.check_result_format(ResultFormat.UVFITS)
+        simulator.run()
+        _ = simulator.save(tmp_path / "rank.uvfits", format=ResultFormat.UVFITS)
+
+    assert _antenna_number_warnings(caught) == []
+
+
+def test_a_direct_write_uvfits_call_warns(tmp_path: Path) -> None:
+    # Without the pre-run check, the writer gives the warning itself.
+    simulator = Simulator.from_mapping(
+        _mapping(tmp_path, "correlator_input"), base_dir=tmp_path
+    )
+    result = simulator.run()
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        _ = uvfits_module.write_uvfits(result, tmp_path / "direct.uvfits")
+
+    messages = _antenna_number_warnings(caught)
+    assert len(messages) == 1
+    assert "antenna number 0" in messages[0]
