@@ -1376,15 +1376,18 @@ location). Every file of a ``skyh5_multifile`` set must use the same frame.
 What the skyh5 loaders accept
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-``pyradiosky_file`` and ``skyh5_multifile`` apply the same rules to the contents
-of a skyh5 file, and an error about a file names it:
+``pyradiosky_file`` and ``skyh5_multifile`` share the rules below for the
+contents of a skyh5 file, and an error about a file names it. Where the two
+loaders still differ is listed at the end of this section.
 
 - **Entries.** A missing entry, or one of the wrong kind, is an error.
   ``Header/history`` may be absent, and so may ``Header/hpx_order``, which is then
   RING. Text may be stored as fixed- or variable-length strings.
 - **HEALPix frames.** ICRS and Galactic. Older layouts that state the frame in a
   text ``Header/hpx_frame`` or ``Header/frame`` are read as pyradiosky reads them;
-  a file that states none is ICRS, with a warning.
+  a file that states none is ICRS, with a warning. ``skyh5_multifile``'s warning
+  names the file; ``pyradiosky_file`` passes on pyradiosky's own warning, which
+  does not.
 - **Channels** at most 1 Hz apart are the same channel, and a file or set that
   holds two such channels is rejected.
 - **Reference frequency.** A point file without ``reference_frequency_hz`` is
@@ -1394,6 +1397,37 @@ of a skyh5 file, and an error about a file names it:
   astropy spells, ``MK`` being megakelvin, and also in the spellings ``JY/SR``,
   ``JY/STERADIAN``, ``KELVIN`` (in any case) and ``K_RJ`` / ``K (RJ)`` with any
   prefix other than one that makes the whole unit upper case.
+- **Temporary copy.** pyradiosky cannot read a variable-length string, a missing
+  ``Header/history``, or a HEALPix unit spelled ``JY/SR`` or ``K_RJ``. When such a
+  file is read through pyradiosky (every ``pyradiosky_file`` load, and a point
+  file in ``skyh5_multifile``), the whole file is copied into a new folder under
+  the system temporary folder (Python's ``tempfile.gettempdir()``, which follows
+  ``TMPDIR``), those entries are rewritten in the copy, and the folder is removed
+  after the read. The copy is as large as the file, so the temporary folder needs
+  that much free space. The original file is only read, never written. If the
+  copy cannot be made (the file cannot be read, or the copy cannot be written),
+  the loader raises
+  ``radiosim.core.sky.loaders._skyh5.TemporaryCopyError`` (an ``OSError``) naming
+  the file and the folder.
+
+The two loaders differ for these files:
+
+- ``skyh5_multifile`` builds a set from files of one channel each and refuses a
+  file with more; ``pyradiosky_file`` reads any number of channels.
+- A HEALPix file whose ``Data/stokes`` has one, two or three Stokes rows loads
+  through ``skyh5_multifile``; ``pyradiosky_file`` refuses it, because pyradiosky
+  needs all four.
+- A HEALPix frame name that is not all lower case (for example ``ICRS``,
+  ``Icrs``, ``GALACTIC`` or ``Galactic``) loads through ``skyh5_multifile``,
+  wherever the file states it (``Header/hpx_frame/frame``, a text
+  ``Header/hpx_frame`` or a text ``Header/frame``). ``pyradiosky_file`` refuses
+  it, because pyradiosky, like astropy, knows only the lower-case names
+  ``icrs`` and ``galactic``.
+- A file whose name does not end in ``.skyh5`` (for example ``.h5``) loads through
+  ``skyh5_multifile``; ``pyradiosky_file`` needs ``filetype="skyh5"`` for it.
+- A NESTED HEALPix file comes back NESTED from ``pyradiosky_file`` and RING from
+  ``skyh5_multifile``. For the full-sky and partial NSIDE-4 files tested, the
+  maps and pixel numbers are identical after reordering to RING.
 
 .. _bbs-files:
 

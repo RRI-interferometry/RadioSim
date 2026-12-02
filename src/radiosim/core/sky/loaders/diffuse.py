@@ -42,7 +42,7 @@ def _pysm3() -> Any:
     """Import ``pysm3`` (and its units) on demand with a friendly error.
 
     PySM3 is an optional dependency; this lazy helper keeps the sky package
-    importable without it and mirrors ``_pyradiosky_cls()``/``_h5py()``.
+    importable without it and mirrors ``_pyradiosky_cls()``.
 
     Returns
     -------

@@ -374,10 +374,16 @@ Fixed
   with an exponent as a float only with a decimal point and a signed exponent:
   ``1.0e+8`` is a float, ``1.0e8``, ``1e8`` and ``1e+8`` are text.
 
-- **Breaking:** ``pyradiosky_file`` and ``skyh5_multifile`` now read, interpret
-  and refuse the contents of a skyh5 file by one set of rules (``load_skyh5``
-  follows ``pyradiosky_file``, except for the native polarized files it restores
-  itself). Results change for these files:
+- **Breaking:** ``pyradiosky_file`` and ``skyh5_multifile`` now share one set of
+  rules for reading, interpreting and refusing the entries, frames, channels,
+  reference frequency and units of a skyh5 file (``load_skyh5`` follows
+  ``pyradiosky_file``, except for the native polarized files it restores
+  itself). The two loaders still differ for some files: ``skyh5_multifile``
+  takes one channel per file, reads a HEALPix file with fewer than four Stokes
+  rows, a frame name that is not all lower case (``ICRS``, ``Galactic``) and a
+  file not named ``.skyh5``, which ``pyradiosky_file`` refuses, and returns a
+  NESTED file in RING order (see :ref:`skyh5-file-rules`). Results change for
+  these files:
 
   - A HEALPix file in the Supergalactic frame loaded through ``pyradiosky_file``
     as a Galactic map with the same pixel values, because the loader looked for
@@ -431,6 +437,12 @@ Fixed
   'tobytes'`` from pyradiosky); in ``skyh5_multifile`` a HEALPix file without
   ``Header/hpx_order`` (RING, as in pyradiosky), a frequency stored without an
   axis, and a point file whose name does not end in ``.skyh5``.
+  ``pyradiosky_file``, and ``skyh5_multifile`` for a point file, read a file of
+  the first two kinds, or a HEALPix file whose unit pyradiosky does not spell
+  (``JY/SR``, ``K_RJ``), through a rewritten copy of the whole file in the
+  system temporary folder; the original is never written. If that copy cannot
+  be made, for example for lack of space, the loader raises
+  ``TemporaryCopyError``, an ``OSError`` that names the file and the folder.
 
   Errors about the contents of a file name it and are ``ValueError``. In a survey of 534 loads of valid, damaged and odd one-file and one-set
   inputs, 328 errors did not name a file before and one does not now (the
@@ -464,6 +476,13 @@ Fixed
   order and loaded with a whole-sky ``region``; their maps and pixel numbers are
   unchanged. The direct-sum solver reads each column with its own pixel number
   and is not affected; plotting, regridding and bright-source subtraction are.
+  The answer is decided once, when the map is built (the map is frozen), so a
+  read takes under 0.001 ms. For an NSIDE-1024 map that states all pixels in
+  natural order, every read took about 100 ms when it compared ``hpx_inds``
+  with a new full-length range. The check at construction adds about 1.2% to
+  building a map with a full-length ``hpx_inds`` at NSIDE 1024 and 2048 (32 ms
+  of 2.7 s, 112 ms of 9.7 s; one machine, under load) and nothing to a map
+  without one.
 
 - **Breaking:** ``pyradiosky_file`` (and ``load_skyh5``, except for the native
   polarized files it restores itself) now validates a HEALPix skyh5 file's
@@ -1448,10 +1467,11 @@ Fixed
   pyradiosky's ``jansky_to_kelvin`` and ``skyh5_multifile`` RadioSim's own
   closed form, which round differently: over 71680 pixel values per unit 47605
   values differed in Jy/sr and 50001 in mJy/sr, by at most 5 and 6 ulp and
-  7.1e-16 and 8.6e-16 relative. The largest difference over the nine units
-  measured was 7 ulp and 8.9e-16 relative, in kJy/sr. The sample, drawn again
-  for each unit (Jy/sr, its m, u, k, M and G prefixes, Jy/deg2, Jy/arcsec2 and
-  W/(m2 Hz sr)) from one ``default_rng(23)``: for NSIDE 4 then 8, RING then
+  7.1e-16 and 8.5e-16 relative. The largest difference over the nine units
+  measured was 7 ulp and 8.9e-16 relative, in kJy/sr. The sample, drawn for
+  each unit (Jy/sr, its m, u, k, M and G prefixes, Jy/deg2, Jy/arcsec2 and
+  W/(m2 Hz sr)) from a new ``default_rng(23)`` started for that unit, so that
+  every unit gets the same values: for NSIDE 4 then 8, RING then
   NESTED, all ``n`` pixels then every third, the values
   ``lognormal(0, 3, (4, 7, n))`` with Q, U and V then multiplied by
   ``choice([-1, 1])``, in channels at 50, 100, 123.456789, 150, 187.123456789,
@@ -1470,7 +1490,7 @@ Fixed
 
   Kelvin values of Jy/sr files change in both loaders by that rounding
   difference. In float64 maps (the ``precise`` and ``ultra`` presets) the change
-  is at most 6 ulp and 7.8e-16 relative in ``pyradiosky_file`` and 5 ulp and
+  is at most 6 ulp and 7.7e-16 relative in ``pyradiosky_file`` and 5 ulp and
   6.7e-16 relative in ``skyh5_multifile`` over the 71680-value sample above. A
   float32 map (``standard`` and ``fast``) can move too, by one float32 ulp, in
   the rare pixels whose kelvin value lies within the rounding difference of a

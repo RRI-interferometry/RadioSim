@@ -2,8 +2,11 @@
 
 ``pyradiosky_file`` reads a file through pyradiosky; ``skyh5_multifile`` reads
 the header (and a HEALPix payload) with h5py and a point payload through
-pyradiosky. The rules here are applied by both, so the same file is accepted,
-refused and interpreted in the same way:
+pyradiosky. Both apply the rules here, so they read, interpret and refuse a
+file's entries, frames, channels and units alike. The differences that remain
+(channels per file, fewer than four Stokes rows, the case of a frame name, file
+names, and the ordering of a NESTED map) are listed in the sky-model user
+guide under "What the skyh5 loaders accept". The shared rules:
 
 * an entry the file must store is refused by name when it is missing, is a
   group instead of a dataset, or holds a value of the wrong kind;
@@ -15,8 +18,9 @@ refused and interpreted in the same way:
 * ``Data/stokes`` units are read as astropy reads them, then in the spellings
   :func:`~radiosim.core.sky.support.brightness.parse_brightness_unit` adds.
 
-Every error is a ``ValueError`` that starts with ``source``, which names the
-loader and the file.
+Every error about the contents of a file is a ``ValueError`` that starts with
+``source``, which names the loader and the file. A temporary copy that cannot
+be made raises :class:`TemporaryCopyError` (an ``OSError``) instead.
 """
 
 from __future__ import annotations
@@ -28,7 +32,7 @@ import warnings
 from collections.abc import Iterator
 from contextlib import contextmanager
 from importlib import import_module
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -122,7 +126,12 @@ def read_text(dataset: Any, *, name: str, source: str) -> str:
 
 def read_integer(dataset: Any, *, name: str, source: str) -> int:
     """Read one integer entry; a number that is not whole is refused."""
-    value: Any = dataset[()]
+    stored: Any = dataset[()]
+    value: Any = stored
+    if isinstance(stored, np.ndarray):
+        array = cast("npt.NDArray[Any]", stored)
+        if array.size == 1 and array.dtype.kind in "biuf":
+            value = array.reshape(-1)[0]  # int() of a 1-element array is deprecated
     try:
         number = int(value)
         whole = isinstance(value, bytes | str) or bool(np.all(value == number))
@@ -396,16 +405,48 @@ def _rewritten_stokes_units(handle: Any) -> dict[str, str]:
     return rewritten
 
 
+class TemporaryCopyError(OSError):
+    """The rewritten temporary copy of a skyh5 file could not be made."""
+
+
+def _rewrite_copy(
+    h5: Any, path: str, strings: list[str], add_history: bool, units: dict[str, str]
+) -> None:
+    """Rewrite, in the copy at ``path``, the entries pyradiosky cannot read."""
+    with h5.File(path, "r+") as handle:
+        for name in strings:
+            attributes = dict(handle[name].attrs)
+            text = np.asarray(handle[name][()], dtype=np.bytes_)
+            del handle[name]
+            # HDF5 has no zero-length string type.
+            handle[name] = text if text.dtype.itemsize else text.astype("S1")
+            handle[name].attrs.update(attributes)
+        if add_history:
+            handle["Header/history"] = np.array(b"", dtype="S1")
+        for name, unit in units.items():
+            handle[name].attrs["unit"] = unit
+
+
 @contextmanager
-def pyradiosky_readable(filename: str) -> Iterator[str]:
+def pyradiosky_readable(filename: str, *, source: str) -> Iterator[str]:
     """Yield a path pyradiosky's skyh5 reader can read ``filename`` from.
 
     pyradiosky's reader fails on a variable-length string, on a missing
     ``Header/history`` and on a brightness unit astropy does not spell
     (``JY/SR``, ``K_RJ``). None of these changes the sky. Such a file is
-    copied to a temporary folder with those entries rewritten (the strings at
-    fixed length, an empty history, the same unit as astropy spells it) and
-    the copy's path is yielded; any other file is yielded as it is.
+    copied whole into a new folder under :func:`tempfile.gettempdir` with
+    those entries rewritten (the strings at fixed length, an empty history,
+    the same unit as astropy spells it), the copy's path is yielded, and the
+    folder is removed afterwards. The original file is only read. Any other
+    file is yielded as it is.
+
+    Raises
+    ------
+    TemporaryCopyError
+        When the folder cannot be created, the file cannot be copied into it
+        (read or written, for example when the temporary folder has no space
+        for a copy of the file), or the copy cannot be rewritten. The message
+        starts with ``source`` and names the folder.
     """
     h5 = h5py_module() if os.path.isfile(filename) else None
     if h5 is None or not h5.is_hdf5(filename):
@@ -420,22 +461,36 @@ def pyradiosky_readable(filename: str) -> Iterator[str]:
     if not strings and not add_history and not units:
         yield filename
         return
-    with tempfile.TemporaryDirectory() as folder:
+    folder = tempfile.gettempdir()
+    try:
+        temporary = tempfile.TemporaryDirectory()
+    except OSError as exc:
+        raise _copy_failed(exc, source=source, folder=folder) from exc
+    with temporary as folder:
         path = os.path.join(folder, os.path.basename(filename))
-        _ = shutil.copyfile(filename, path)
-        with h5.File(path, "r+") as handle:
-            for name in strings:
-                attributes = dict(handle[name].attrs)
-                text = np.asarray(handle[name][()], dtype=np.bytes_)
-                del handle[name]
-                # HDF5 has no zero-length string type.
-                handle[name] = text if text.dtype.itemsize else text.astype("S1")
-                handle[name].attrs.update(attributes)
-            if add_history:
-                handle["Header/history"] = np.array(b"", dtype="S1")
-            for name, unit in units.items():
-                handle[name].attrs["unit"] = unit
+        try:
+            _ = shutil.copyfile(filename, path)
+            _rewrite_copy(h5, path, strings, add_history, units)
+        except OSError as exc:
+            raise _copy_failed(exc, source=source, folder=folder) from exc
         yield path
+
+
+def _copy_failed(exc: OSError, *, source: str, folder: str) -> TemporaryCopyError:
+    """The error for a temporary copy that could not be made in ``folder``.
+
+    The failure may be in reading the file or in writing the copy; the
+    message covers both, and ``exc`` names the path involved.
+    """
+    return TemporaryCopyError(
+        exc.errno,
+        f"{source} must be read through a rewritten temporary copy (it has a "
+        "variable-length string, no Header/history, or a unit spelling "
+        f"pyradiosky does not read), and making that copy in {folder} (reading "
+        f"the file or writing the copy) failed: {type(exc).__name__}: {exc}. The "
+        "copy is as large as the file; if the folder lacks the space, free space "
+        "there or point TMPDIR at a folder with room.",
+    )
 
 
 def read_with_pyradiosky(
@@ -446,12 +501,19 @@ def read_with_pyradiosky(
     pyradiosky reports a file it cannot read with several exception types and
     without its name. Each is raised again as a ``ValueError`` that starts with
     ``source``; errors that are not about the contents of the file (a missing
-    optional package, a missing file, no permission, no memory) pass through.
+    optional package, a missing file, no permission, no memory, a temporary
+    copy that could not be written) pass through.
     """
     try:
-        with pyradiosky_readable(filename) as path:
+        with pyradiosky_readable(filename, source=source) as path:
             sky.read(path, filetype=filetype)
-    except (ImportError, FileNotFoundError, PermissionError, MemoryError):
+    except (
+        ImportError,
+        FileNotFoundError,
+        PermissionError,
+        MemoryError,
+        TemporaryCopyError,
+    ):
         raise
     except Exception as exc:  # pyradiosky and h5py raise many unrelated types
         raise ValueError(
