@@ -963,6 +963,56 @@ def test_polarized_row_with_zero_reference_flux_is_rejected(tmp_path):
         )
 
 
+OUT_OF_RANGE = (
+    pytest.param(
+        QU_WAVELENGTH_COLUMNS,
+        _row("big", 2.0, LOG_TERMS, False, "0.5", "0.3", "3", "1e200"),
+        r"Stokes I at the ReferenceWavelength is beyond the floating-point "
+        r"range: the SpectralIndex \[-0\.7, 0\.1\] raises the frequency ratio",
+        id="spectral-factor-overflows",
+    ),
+    pytest.param(
+        QU_WAVELENGTH_COLUMNS,
+        _row("big", 2.0, (-0.7,), False, "0.5", "0.3", "3", "inf"),
+        r"ReferenceWavelength=inf with ReferenceFrequency=1\.5e\+08 gives a "
+        r"frequency ratio .* that underflows to 0",
+        id="frequency-ratio-underflows",
+    ),
+    pytest.param(
+        QU_WAVELENGTH_COLUMNS,
+        _row("big", 2.0, (-0.7,), False, "0.5", "0.3", "3", "1e155"),
+        r"ReferenceWavelength=1e155 squared times RotationMeasure=3 is beyond "
+        r"the floating-point range",
+        id="angle-at-zero-overflows",
+    ),
+    pytest.param(
+        FRACTION_COLUMNS,
+        _row("big", 2.0, LOG_TERMS, True, "0.2", "1e308", "3"),
+        r"the polarization angle at the ReferenceFrequency \(PolarizationAngle="
+        r"1e308 plus RotationMeasure=3 times .*\) is beyond the floating-point",
+        id="angle-overflows",
+    ),
+    pytest.param(
+        FRACTION_COLUMNS.replace(f"='{NU0_HZ!r}'", ""),
+        _row("big", 2.0, LOG_TERMS, True, "0.2", "0.1", "3", ref_freq="1e-300"),
+        r"RotationMeasure=3 times \(c / ReferenceFrequency\)\*\*2 with "
+        r"ReferenceFrequency=1e-300\) is beyond the floating-point range",
+        id="rotation-at-reference-overflows",
+    ),
+)
+
+
+@pytest.mark.parametrize(("columns", "row", "message"), OUT_OF_RANGE)
+def test_out_of_range_polarization_names_the_line_and_field(
+    tmp_path, columns, row, message
+):
+    """Arithmetic beyond the float range is a ValueError naming the row."""
+    with pytest.raises(ValueError) as excinfo:
+        _load(tmp_path, columns, row)
+    assert re.match(r".*pol\.skymodel, line 2: BBS source 'big': ", str(excinfo.value))
+    assert re.search(message, str(excinfo.value))
+
+
 # ---------------------------------------------------------------------------
 # 6. End to end: YAML (kind: bbs) -> Simulator -> rime visibilities
 # ---------------------------------------------------------------------------

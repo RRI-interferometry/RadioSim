@@ -171,13 +171,14 @@ Fixed
   case. A file without a format line whose first row holds a source type is read in DP3's
   default layout (``Name, Type, Ra, Dec, I, Q, U, V, MajorAxis, MinorAxis,
   Orientation``); the numeric 12-column layout is unchanged and stays in
-  degrees. ``# (...)=format`` without a space is a format line. A row with
-  zero polarization and a ``RotationMeasure`` stores Q = U = +0 (one or both
-  could be -0). It needs no ``ReferenceFrequency`` when it has no spectral
-  terms and, if it gives Q = U = 0 rather than a zero ``PolarizedFraction``, a
-  ``ReferenceWavelength``; a zero-polarization row with a ``SpectralIndex``
-  and no ``ReferenceFrequency``, or with Q = U = 0 and neither reference, is
-  still rejected. Sample: 4,000 generated
+  degrees. ``# (...)=format`` without a space is a format line. In a file with
+  a format line, a row with zero polarization and a ``RotationMeasure`` stores
+  Q = U = +0 (one or both could be -0). It needs no ``ReferenceFrequency``
+  when it has no spectral terms and, if it gives Q = U = 0 rather than a zero
+  ``PolarizedFraction``, a ``ReferenceWavelength``; a zero-polarization row
+  with a ``SpectralIndex`` and no ``ReferenceFrequency``, or with Q = U = 0
+  and neither reference, is still rejected (OSKAR's numeric layout reads Q, U
+  and ``RotationMeasure`` as before). Sample: 4,000 generated
   files of one to three rows with these features, against DP3's own parser
   functions compiled from its source and linked to casacore. Metric: every
   stored field. 2,990 files load on both sides with equal Stokes values,
@@ -196,12 +197,31 @@ Fixed
   ``MinorAxis``, or an empty or missing ``Orientation`` with unequal axes, is
   rejected too: an empty field is 1 arcsec or 1 deg in DP3 and 0 in the others,
   and RadioSim used 0. ``LogarithmicSI`` words DP3 reads by their first letter
-  only (``tru``) are still rejected. Every rejection of a row is now a
-  ``ValueError`` naming the file and the line; a position field without a
-  number, such as ``h`` or ``d``, raised a bare ``IndexError``. Sample: 126,000
-  generated files with malformed rows (odd positions, numbers, arrays and words
-  in up to six fields, in the three layouts): no other exception type, and no
-  ``ValueError`` without the file and the line.
+  only (``tru``) are still rejected.
+
+  More rejected rows raise a ``ValueError`` naming the file and the line. A
+  position field without a number, such as ``h`` or ``d``, raised a bare
+  ``IndexError``. Arithmetic beyond the floating-point range while a polarized
+  row is evaluated raised a bare ``OverflowError``, or a ``ValueError`` whose
+  only reason was "math domain error"; the message now names the fields
+  involved. An ordinary-polynomial row with Stokes I = 0 that carries Q, U or
+  V, also one whose Stokes I is 0 only in the model's flux precision
+  (``1e-50`` under ``PrecisionConfig.fast()``), was refused by the model after
+  every row was read, naming neither the file nor the row; it is now checked
+  per row, so a file with a later bad row names this one if it comes first,
+  and a row the flux limit removes is not checked. With a ``region``, a
+  position the region filter refuses (a declination beyond a pole) raised
+  astropy's error without a line; the row is now named. A file that is not
+  UTF-8 text still raises Python's ``UnicodeDecodeError``, which names neither
+  the file nor the line. In 120,000 generated files in the three layouts, with
+  extreme and non-finite numbers (from ``5e-324`` to ``1e400``, ``inf`` and
+  ``nan``) and malformed words, arrays and positions in up to six fields of a
+  row, zero and negative Stokes I under both ``LogarithmicSI`` values, one to
+  four rows, both precisions, and with and without a flux limit or a region,
+  every exception was a ``ValueError`` naming the file and the line. On the
+  same files the loader before this change raised 878 bare ``OverflowError``,
+  1,655 model ``ValidationError`` and 565 ``ValueError`` without a line, and
+  the 60,832 files that load give bit-identical models on both.
 
   ``write_bbs`` writes a file that ``load_bbs`` reads back to the same sources.
   It writes Stokes Q, U and V when any is present (V was dropped when Q and U

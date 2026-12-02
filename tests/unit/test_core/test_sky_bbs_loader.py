@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import re
 from pathlib import Path
 
 import numpy as np
@@ -240,8 +241,26 @@ def test_empty_stokes_i_is_rejected(tmp_path, spectral):
             r"line 1: the row has no Stokes I value, the third column of "
             r"OSKAR's numeric layout\.$",
         ),
+        (
+            "a, POINT, 10:00:00, 20.00.00, , 0, 0, 0\n",
+            r"line 1: BBS source 'a': Stokes I is empty\. DP3 reads an empty field "
+            r"as 1 Jy \(SkymodelToSourceDB\.cc:797\); OSKAR reads a file without a "
+            r"format line in its numeric layout and WSClean needs a format line",
+        ),
+        (
+            "a, POINT, 10:00:00, 20.00.00\n",
+            r"line 1: BBS source 'a': the row ends before its Stokes I field, the "
+            r"fifth column of DP3's default layout, and a file without a format "
+            r"line has no default for it",
+        ),
     ],
-    ids=["no-column", "short-row", "fixed-columns"],
+    ids=[
+        "no-column",
+        "short-row",
+        "fixed-columns",
+        "dp3-default-empty",
+        "dp3-default-short-row",
+    ],
 )
 def test_missing_stokes_i_is_rejected(tmp_path, text, message):
     """A missing value is not an empty field: OSKAR refuses a file without I."""
@@ -261,6 +280,84 @@ def test_missing_stokes_i_is_rejected(tmp_path, text, message):
 def test_position_without_a_number_names_the_line(tmp_path, ra, dec, message):
     with pytest.raises(ValueError, match=message):
         _load(tmp_path, f"Format = Name, Type, Ra, Dec, I\na, POINT, {ra}, {dec}, 1\n")
+
+
+ORDINARY_HEADER = (
+    "Format = Name, Type, Ra, Dec, I, Q, U, V, ReferenceFrequency, SpectralIndex, "
+    "LogarithmicSI\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("rows", "precision", "message"),
+    [
+        (
+            "a, POINT, 10deg, 20deg, 0, 0.5, 0.3, 0, 150e6, [-0.7, 0.1], false\n",
+            PrecisionConfig.standard(),
+            r"line 2: BBS source 'a': an ordinary-polynomial row "
+            r"\(LogarithmicSI=false\) with Stokes I = 0 cannot carry Q, U or V "
+            r"\(Q = 0\.5, U = 0\.3, V = 0\)",
+        ),
+        (
+            "b, POINT, 10deg, 20deg, 1, 0, 0, 0, 150e6, [-0.7, 0.1], false\n"
+            "z, POINT, 11deg, 21deg, 0, 0, 0, -0.25, 150e6, [-0.7, 0.1], false\n",
+            PrecisionConfig.standard(),
+            r"line 3: BBS source 'z': an ordinary-polynomial row "
+            r"\(LogarithmicSI=false\) with Stokes I = 0 cannot carry",
+        ),
+        (
+            "a, POINT, 10deg, 20deg, 1e-50, 0.5, 0.3, 0, 150e6, [-0.7, 0.1], false\n",
+            PrecisionConfig.fast(),
+            r"line 2: BBS source 'a': an ordinary-polynomial row "
+            r"\(LogarithmicSI=false\) with Stokes I = 1e-50, which is 0 in the "
+            r"float32 flux precision, cannot carry",
+        ),
+    ],
+    ids=["first-row", "second-row", "zero-only-when-stored"],
+)
+def test_zero_reference_ordinary_row_with_polarization_names_the_line(
+    tmp_path, rows, precision, message
+):
+    """The model refuses this row; the loader names it, as for any other row."""
+    with pytest.raises(ValueError) as excinfo:
+        _load(tmp_path, ORDINARY_HEADER + rows, precision=precision)
+    assert type(excinfo.value) is ValueError
+    assert re.match(r".*sky\.skymodel, " + message, str(excinfo.value))
+
+
+def test_zero_reference_ordinary_row_removed_by_the_flux_limit_loads(tmp_path):
+    path = tmp_path / "sky.skymodel"
+    path.write_text(
+        ORDINARY_HEADER
+        + "b, POINT, 10deg, 20deg, 1, 0, 0, 0, 150e6, [-0.7, 0.1], false\n"
+        + "z, POINT, 11deg, 21deg, 0, 0.5, 0.3, 0, 150e6, [-0.7, 0.1], false\n",
+        encoding="utf-8",
+    )
+    sky = load_bbs(str(path), flux_limit=0.5, precision=PrecisionConfig.standard())
+    assert sky.point is not None
+    np.testing.assert_array_equal(sky.point.flux, [1.0])
+
+
+@pytest.mark.parametrize("dec", ["95deg", "inf"])
+def test_region_filter_refusing_a_position_names_the_line(tmp_path, dec):
+    """A declination beyond a pole loads, but a region filter refuses it."""
+    from radiosim.core.sky.operations.region import SkyRegion
+
+    path = tmp_path / "sky.skymodel"
+    path.write_text(
+        "Format = Name, Type, Ra, Dec, I\n"
+        "a, POINT, 10deg, 20deg, 1\n"
+        f"far, POINT, 11deg, {dec}, 1\n",
+        encoding="utf-8",
+    )
+    region = SkyRegion.cone(ra_deg=10.0, dec_deg=20.0, radius_deg=30.0)
+    with pytest.raises(ValueError) as excinfo:
+        load_bbs(str(path), region=region, precision=PrecisionConfig.standard())
+    assert re.match(
+        r".*sky\.skymodel, line 3: BBS source 'far': the region filter refuses "
+        r"the position Ra = 11 deg, Dec = ",
+        str(excinfo.value),
+    )
 
 
 def test_patch_rows_and_format_defaults_need_no_stokes_i(tmp_path):

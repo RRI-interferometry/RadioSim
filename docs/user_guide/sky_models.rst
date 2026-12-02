@@ -1337,8 +1337,15 @@ DP3, OSKAR and WSClean do not agree on every empty field. A source row with an
 empty or missing Stokes I, and a ``GAUSSIAN`` row with an empty or missing axis
 (or orientation, with unequal axes), raise ``ValueError``: an empty Stokes I is
 1 Jy in DP3 and 0 Jy in OSKAR and WSClean, and a format without a Stokes I
-column is 1 Jy in DP3, 0 Jy in WSClean and refused by OSKAR. Every rejected row
-raises ``ValueError`` naming the file and the line.
+column is 1 Jy in DP3, 0 Jy in WSClean and refused by OSKAR. Two rows refused
+only after every row is read are checked per row: an
+ordinary-polynomial row with Stokes I = 0 (in the model's flux precision) that
+carries Q, U or V, and, with a ``region``, a position the region filter
+refuses. Arithmetic beyond the floating-point range while a polarized row is
+evaluated is reported with the fields involved. In 120,000 generated files
+with extreme, non-finite and malformed values (see the changelog), every
+exception was a ``ValueError`` naming the file and the line. A file that is not
+UTF-8 text raises Python's ``UnicodeDecodeError``, which names neither.
 
 :func:`~radiosim.core.sky.write_bbs` writes a point-source model so that the
 loader reads it back to the same sources, and raises ``ValueError`` for a model
@@ -1353,8 +1360,8 @@ model name); an all-zero rotation-measure or morphology block or a one-column
 source gets ``<model name>_<index>``); a source ``ref_freq`` of 0 in a model
 with a reference frequency (read back as that frequency); and the
 ``spectral_index`` of an ordinary-polynomial source, which the file has no
-place for (read back as ``c_0 / I``). None of these changes an evaluated
-spectrum.
+place for (read back as ``c_0 / I``). The last four do not change an
+evaluated spectrum.
 
 .. _bbs-polarization:
 

@@ -83,7 +83,12 @@ Where DP3, OSKAR and WSClean read the same row differently, the row is
 rejected: an empty Stokes I (1 Jy in DP3, 0 Jy in OSKAR and WSClean), a missing
 Stokes I column (1 Jy in DP3, 0 Jy in WSClean, a refused file in OSKAR) and an
 empty or missing Gaussian axis (an empty one is 1 arcsec in DP3, 0 in the
-others). Every rejection is a :class:`ValueError` naming the file and the line.
+others). An ordinary-polynomial row with Stokes I = 0 in the flux precision
+that carries Q, U or V, and a position the ``region`` filter refuses, both
+refused only after every row is read, are checked per row. In 120,000
+generated files with extreme, non-finite and malformed values, every exception
+was a :class:`ValueError` naming the file and the line. A file that is not
+UTF-8 text raises :class:`UnicodeDecodeError`, which names neither.
 """
 
 from __future__ import annotations
@@ -102,6 +107,8 @@ from ..containers.spectral import per_source_reference_frequencies
 from ..registry import loader_registry
 
 if TYPE_CHECKING:
+    from numpy.typing import DTypeLike
+
     from radiosim.core.precision import PrecisionConfig
 
     from ..containers import PointSourceData, SkyProvenance
@@ -672,12 +679,29 @@ def _bbs_stokes_qu_at_reference(
         spectral_factor = 1.0
         if spectral_terms:
             ratio = (c_light / lambda_ref) / ref_freq
+            if ratio == 0:
+                raise ValueError(
+                    f"{label}: ReferenceWavelength={fields.reference_wavelength} "
+                    f"with ReferenceFrequency={ref_freq:g} gives a frequency ratio "
+                    "c / ReferenceWavelength / ReferenceFrequency that underflows "
+                    "to 0, so the SpectralIndex cannot give Stokes I at the "
+                    "ReferenceWavelength."
+                )
             exponent = 0.0
             power = 1.0
             for coefficient in spectral_terms:
                 exponent += power * coefficient
                 power *= math.log10(ratio)
-            spectral_factor = math.pow(ratio, exponent)
+            try:
+                spectral_factor = math.pow(ratio, exponent)
+            except OverflowError:
+                raise ValueError(
+                    f"{label}: Stokes I at the ReferenceWavelength is beyond the "
+                    f"floating-point range: the SpectralIndex {spectral_terms} "
+                    f"raises the frequency ratio {ratio:g} (c / "
+                    f"ReferenceWavelength={fields.reference_wavelength} / "
+                    f"ReferenceFrequency={ref_freq:g}) to the power {exponent:g}."
+                ) from None
         stokes_i_ref = stokes_i * spectral_factor
         if stokes_i_ref == 0:
             raise ValueError(
@@ -685,10 +709,17 @@ def _bbs_stokes_qu_at_reference(
                 "fraction of the given Q/U is undefined."
             )
         polarized_fraction = math.sqrt(q_ref * q_ref + u_ref * u_ref) / stokes_i_ref
-        angle_at_zero = math.fmod(
-            0.5 * math.atan2(u_ref, q_ref) - lambda_ref * lambda_ref * rotation_measure,
-            math.pi,
+        unwrapped_angle = (
+            0.5 * math.atan2(u_ref, q_ref) - lambda_ref * lambda_ref * rotation_measure
         )
+        if math.isinf(unwrapped_angle):
+            raise ValueError(
+                f"{label}: ReferenceWavelength={fields.reference_wavelength} "
+                f"squared times RotationMeasure={fields.rotation_measure} is beyond "
+                "the floating-point range, so the polarization angle at wavelength "
+                "0 is undefined."
+            )
+        angle_at_zero = math.fmod(unwrapped_angle, math.pi)
         if angle_at_zero < 0:
             angle_at_zero += math.pi
     else:
@@ -706,6 +737,22 @@ def _bbs_stokes_qu_at_reference(
     if rotation_measure != 0:
         lambda0 = c_light / ref_freq
         angle_at_reference = angle_at_zero + rotation_measure * lambda0 * lambda0
+    if math.isinf(2.0 * angle_at_reference):
+        terms = [
+            f"the angle at wavelength 0 ({angle_at_zero:g} rad)"
+            if fields.q
+            else f"PolarizationAngle={fields.polarization_angle}"
+        ]
+        if rotation_measure != 0:
+            terms.append(
+                f"RotationMeasure={fields.rotation_measure} times "
+                f"(c / ReferenceFrequency)**2 with ReferenceFrequency={ref_freq:g}"
+            )
+        raise ValueError(
+            f"{label}: the polarization angle at the ReferenceFrequency "
+            f"({' plus '.join(terms)}) is beyond the floating-point range, so Q "
+            "and U there are undefined."
+        )
     polarized_flux = stokes_i * polarized_fraction
     return (
         polarized_flux * math.cos(2.0 * angle_at_reference),
@@ -720,6 +767,7 @@ def _missing_stokes_i_message(
     source_name: str,
     *,
     has_format_line: bool,
+    dp3_default_layout: bool,
 ) -> str:
     """Describe a row without a Stokes I value, in the terms of its layout."""
     if not has_format_line:
@@ -727,6 +775,19 @@ def _missing_stokes_i_message(
             "the row has no Stokes I value, the third column of OSKAR's numeric layout."
         )
     prefix = f"BBS source {source_name!r}: "
+    if dp3_default_layout:
+        if col_lower.index("i") >= len(fields):
+            return prefix + (
+                "the row ends before its Stokes I field, the fifth column of DP3's "
+                "default layout, and a file without a format line has no default "
+                "for it, so the value must be given."
+            )
+        return prefix + (
+            "Stokes I is empty. DP3 reads an empty field as 1 Jy "
+            "(SkymodelToSourceDB.cc:797); OSKAR reads a file without a format "
+            "line in its numeric layout and WSClean needs a format line, so the "
+            "value must be given."
+        )
     if "i" not in col_lower:
         return prefix + (
             "the format has no Stokes I column and no default for it. DP3 then "
@@ -752,6 +813,7 @@ def _parse_bbs_row(
     *,
     ref_freq_from_header: float,
     has_format_line: bool,
+    dp3_default_layout: bool,
     fixed: Mapping[str, str],
 ) -> tuple[_BbsRow | None, str | None]:
     """Parse one tokenized BBS data row.
@@ -823,7 +885,11 @@ def _parse_bbs_row(
     if not stokes_i_text:
         raise ValueError(
             _missing_stokes_i_message(
-                col_lower, fields, source_name, has_format_line=has_format_line
+                col_lower,
+                fields,
+                source_name,
+                has_format_line=has_format_line,
+                dp3_default_layout=dp3_default_layout,
             )
         )
     stokes_i = float(stokes_i_text)
@@ -933,6 +999,8 @@ class _BbsParsedSources:
     # True where the row's SpectralIndex is an ordinary polynomial
     # (LogarithmicSI=false).
     ordinary_polynomial: np.ndarray
+    # The file line of each kept row, for messages raised after the row loop.
+    line_number: np.ndarray
 
 
 # ============================================================================
@@ -946,7 +1014,45 @@ def _header_reference_frequency(layout: _BbsFormat) -> float:
     return float(layout.fixed.get(name, layout.defaults.get(name, "0")))
 
 
-def _parse_bbs_lines(lines: Iterable[str], *, filename: str) -> _BbsParsedSources:
+def _check_zero_reference_polarization(
+    row: _BbsRow, *, flux_limit: float, flux_dtype: DTypeLike
+) -> None:
+    """Reject a kept ordinary-polynomial row whose stored Stokes I is 0 under Q/U/V.
+
+    ``PointSourceData`` refuses such a source, but only once the model is
+    built, after every row is read. Checking here names the row. A row the
+    flux limit removes is not checked, and the values are compared as stored,
+    in ``flux_dtype``, so the check refuses exactly the rows the model would.
+    """
+    if row.logarithmic_si or (flux_limit > 0 and not row.flux >= flux_limit):
+        return
+    with np.errstate(over="ignore", under="ignore"):
+        stored = np.asarray(
+            [row.flux, row.stokes_q, row.stokes_u, row.stokes_v], dtype=np.float64
+        ).astype(flux_dtype)
+    if stored[0] != 0 or not np.any(stored[1:] != 0):
+        return
+    stokes_i = (
+        "Stokes I = 0"
+        if row.flux == 0
+        else f"Stokes I = {row.flux:g}, which is 0 in the {np.dtype(flux_dtype)} "
+        "flux precision,"
+    )
+    raise ValueError(
+        f"BBS source {row.source_name!r}: an ordinary-polynomial row "
+        f"(LogarithmicSI=false) with {stokes_i} cannot carry Q, U or V (Q = "
+        f"{row.stokes_q:g}, U = {row.stokes_u:g}, V = {row.stokes_v:g}): RadioSim "
+        "scales polarization by S(nu) / I, which is undefined when I = 0."
+    )
+
+
+def _parse_bbs_lines(
+    lines: Iterable[str],
+    *,
+    filename: str,
+    flux_limit: float = 0.0,
+    flux_dtype: DTypeLike = np.float64,
+) -> _BbsParsedSources:
     layout: _BbsFormat | None = None
     format_comment: str | None = None
     ref_freq_from_header: float = 0.0
@@ -966,6 +1072,7 @@ def _parse_bbs_lines(lines: Iterable[str], *, filename: str) -> _BbsParsedSource
     pa_list: list[float] = []
     sp_coeffs_list: list[list[float]] = []
     name_list: list[str] = []
+    line_number_list: list[int] = []
     ordinary_list: list[bool] = []
     has_gaussian = False
     has_spectral_coeffs = False
@@ -1005,8 +1112,13 @@ def _parse_bbs_lines(lines: Iterable[str], *, filename: str) -> _BbsParsedSource
                 layout.defaults,
                 ref_freq_from_header=ref_freq_from_header,
                 has_format_line=has_format_line,
+                dp3_default_layout=layout is _DP3_DEFAULT_LAYOUT,
                 fixed=layout.fixed,
             )
+            if row is not None:
+                _check_zero_reference_polarization(
+                    row, flux_limit=flux_limit, flux_dtype=flux_dtype
+                )
         except ValueError as error:
             raise ValueError(f"{filename}, line {line_number}: {error}") from error
         if row is None:
@@ -1037,6 +1149,7 @@ def _parse_bbs_lines(lines: Iterable[str], *, filename: str) -> _BbsParsedSource
         minor_list.append(row.minor_arcsec)
         pa_list.append(row.pa_deg)
         name_list.append(row.source_name)
+        line_number_list.append(line_number)
 
         if row.major_arcsec > 0:
             has_gaussian = True
@@ -1079,7 +1192,40 @@ def _parse_bbs_lines(lines: Iterable[str], *, filename: str) -> _BbsParsedSource
         has_gaussian=has_gaussian,
         has_spectral_coeffs=has_spectral_coeffs,
         ordinary_polynomial=np.array(ordinary_list, dtype=bool),
+        line_number=np.array(line_number_list, dtype=np.int64),
     )
+
+
+def _region_row_error(
+    sky: SkyModel,
+    region: SkyRegion,
+    *,
+    filename: str,
+    line_numbers: np.ndarray,
+) -> ValueError | None:
+    """Name the first row whose stored position the region filter refuses.
+
+    ``region.contains`` is called on one stored row at a time, so the row is
+    found by the same check, in the same precision, as the one that failed.
+    Returns ``None`` when no single row fails.
+    """
+    point = sky.point
+    assert point is not None
+    for index in range(point.n_sources):
+        try:
+            _ = region.contains(
+                point.ra_rad[index : index + 1], point.dec_rad[index : index + 1]
+            )
+        except ValueError as row_error:
+            names = None if point.metadata is None else point.metadata.source_name
+            label = "" if names is None else f"BBS source {str(names[index])!r}: "
+            return ValueError(
+                f"{filename}, line {int(line_numbers[index])}: {label}the region "
+                f"filter refuses the position Ra = "
+                f"{float(np.rad2deg(point.ra_rad[index])):g} deg, Dec = "
+                f"{float(np.rad2deg(point.dec_rad[index])):g} deg ({row_error})"
+            )
+    return None
 
 
 def _build_bbs_sky(
@@ -1110,6 +1256,7 @@ def _build_bbs_sky(
     has_gaussian = parsed.has_gaussian
     has_spectral_coeffs = parsed.has_spectral_coeffs
     ordinary_arr = parsed.ordinary_polynomial
+    line_number_arr = parsed.line_number
 
     # Apply flux limit as a vectorized mask
     if flux_limit > 0 and n_parsed > 0:
@@ -1128,6 +1275,7 @@ def _build_bbs_sky(
         pa_arr = pa_arr[mask]
         sp_coeffs_list = [sp_coeffs_list[i] for i in np.flatnonzero(mask)]
         ordinary_arr = ordinary_arr[mask]
+        line_number_arr = line_number_arr[mask]
         if source_name_arr is not None:
             source_name_arr = source_name_arr[mask]
 
@@ -1191,7 +1339,15 @@ def _build_bbs_sky(
         sky = sky.replace(reference_frequency=parsed.ref_freq_from_header)
 
     if region is not None:
-        sky = sky.filter_region(region)
+        try:
+            sky = sky.filter_region(region)
+        except ValueError as error:
+            row_error = _region_row_error(
+                sky, region, filename=filename, line_numbers=line_number_arr
+            )
+            if row_error is None:
+                raise
+            raise row_error from error
 
     logger.info(f"Loaded {sky.n_point_sources} sources from BBS file {filename}")
     if provenance is not None:
@@ -1247,7 +1403,12 @@ def load_bbs(
         raise OSError(f"Could not open BBS sky model file {filename!r}: {e}") from e
 
     with source_file as f:
-        parsed = _parse_bbs_lines(f, filename=filename)
+        parsed = _parse_bbs_lines(
+            f,
+            filename=filename,
+            flux_limit=flux_limit,
+            flux_dtype=precision.sky_model.get_dtype("flux"),
+        )
 
     return _build_bbs_sky(
         parsed=parsed,
@@ -1460,7 +1621,7 @@ def write_bbs(
     ``<model name>_<index>``), a source ``ref_freq`` of 0 in a model with a
     reference frequency (loaded as that frequency), and the ``spectral_index``
     of an ordinary-polynomial source, which the file has no place for (loaded
-    as ``c_0 / I``). None of these changes an evaluated spectrum.
+    as ``c_0 / I``). The last four do not change an evaluated spectrum.
 
     Parameters
     ----------
