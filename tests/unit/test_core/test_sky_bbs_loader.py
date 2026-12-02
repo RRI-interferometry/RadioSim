@@ -364,7 +364,7 @@ def test_zero_reference_ordinary_row_removed_by_the_flux_limit_loads(tmp_path):
     np.testing.assert_array_equal(sky.point.flux, [1.0])
 
 
-@pytest.mark.parametrize("dec", ["95deg", "infdeg"])
+@pytest.mark.parametrize("dec", ["95deg", "-95deg"])
 def test_region_filter_refusing_a_position_names_the_line(tmp_path, dec):
     """A declination beyond a pole loads, but a region filter refuses it."""
     from radiosim.core.sky.operations.region import SkyRegion
@@ -523,9 +523,12 @@ def test_format_line_without_a_space_is_not_taken_for_a_comment(tmp_path):
     np.testing.assert_array_equal(point.stokes_v, [0.25])
 
 
-def test_space_separated_format_comment_leaves_a_numeric_file_alone(tmp_path):
-    """RadioSim reads comma-separated format lines only, so this is a comment."""
-    point = _point(tmp_path, "# (Ra Dec I)=format\n10.0 20.0 5.0\n")
+def test_space_separated_format_line_is_a_format_line(tmp_path):
+    """DP3 (a blank after a name is its separator) and OSKAR both read it."""
+    text = "# (Ra Dec I)=format\n10.0 20.0 5.0\n"
+    with pytest.raises(ValueError, match=r"line 2: Ra=10\.0 is a bare number"):
+        _load(tmp_path, text)
+    point = _load(tmp_path, text, plain_angle_unit="deg").point
     np.testing.assert_array_equal(point.ra_rad, np.deg2rad([10.0]))
     np.testing.assert_array_equal(point.flux, [5.0])
 

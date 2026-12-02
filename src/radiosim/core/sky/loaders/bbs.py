@@ -95,6 +95,7 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
@@ -233,9 +234,12 @@ def _parse_bbs_dec(dec_str: str) -> float:
 # Format header parsing
 # ============================================================================
 
-# One ``Name='value'`` (default) or ``Name=fixed'value'`` item of a format line.
+# One ``Name='value'`` (default) or ``Name=fixed'value'`` item of a format line,
+# or ``Name=value`` without quotes, which OSKAR reads as a default
+# (``parse_header_columns``) and DP3 refuses.
 _FORMAT_VALUE_RE = re.compile(
-    r"""(\w+)\s*=\s*(fixed)?(?:'([^']*)'|"([^"]*)")""", re.IGNORECASE
+    r"""(\w+)\s*=\s*(?:(fixed)?(?:'([^']*)'|"([^"]*)")|([^,\s'"]+))""",
+    re.IGNORECASE,
 )
 
 
@@ -251,6 +255,10 @@ class _BbsFormat:
     columns: list[str]
     defaults: dict[str, str]
     fixed: dict[str, str]
+    # The row separator: "," for a comma-separated format line, " " for one
+    # whose columns are separated by blanks (DP3 takes the character after
+    # each name; OSKAR splits on either).
+    separator: str = ","
 
     def place_fields(self, fields: list[str]) -> list[str]:
         """Return a row's fields with the fixed values put in their columns."""
@@ -283,16 +291,26 @@ def _parse_format_header(line: str) -> _BbsFormat:
     defaults: dict[str, str] = {}
     fixed: dict[str, str] = {}
     for item in _FORMAT_VALUE_RE.finditer(body):
-        name, is_fixed, single_quoted, double_quoted = item.groups()
-        value = single_quoted if single_quoted is not None else double_quoted
+        name, is_fixed, single_quoted, double_quoted, unquoted = item.groups()
+        value = next(
+            v for v in (single_quoted, double_quoted, unquoted) if v is not None
+        )
         (fixed if is_fixed else defaults)[name.lower()] = value
 
     # Strip the values from the column names
     clean = _FORMAT_VALUE_RE.sub(lambda x: x.group(1), body)
 
-    # Split by comma, strip whitespace
-    cols = [c.strip() for c in clean.split(",") if c.strip()]
-    return _BbsFormat(columns=cols, defaults=defaults, fixed=fixed)
+    if "," in clean:
+        # An empty name between separators is a column too, one whose field is
+        # skipped (DP3 SKIPFIELD, OSKAR an unknown column); a trailing
+        # separator adds none in either reader.
+        cols = [c.strip() for c in clean.split(",")]
+        if cols and not cols[-1]:
+            cols = cols[:-1]
+        return _BbsFormat(columns=cols, defaults=defaults, fixed=fixed)
+    return _BbsFormat(
+        columns=clean.split(), defaults=defaults, fixed=fixed, separator=" "
+    )
 
 
 _FIXED_FORMAT_COLUMNS = [
@@ -305,6 +323,22 @@ _FIXED_FORMAT_COLUMNS = [
     "ReferenceFrequency",
     "SpectralIndex",
     "RotationMeasure",
+    "MajorAxis",
+    "MinorAxis",
+    "Orientation",
+]
+
+# OSKAR's older 11-column row, without a rotation measure
+# (oskar_sky_set_source_str, "Old format").
+_OSKAR_OLD_COLUMNS = [
+    "Ra",
+    "Dec",
+    "I",
+    "Q",
+    "U",
+    "V",
+    "ReferenceFrequency",
+    "SpectralIndex",
     "MajorAxis",
     "MinorAxis",
     "Orientation",
@@ -385,6 +419,23 @@ def _layout_from_first_row(line: str, format_comment: str | None) -> _BbsFormat:
         "numeric layout (Ra, Dec, I, ...) nor DP3's default layout "
         f"({', '.join(_DP3_DEFAULT_COLUMNS)})."
     )
+
+
+def _oskar_numeric_columns(fields: list[str]) -> list[str]:
+    """The columns of one row of OSKAR's numeric layout, by its field count.
+
+    OSKAR's ``oskar_sky_set_source_str`` reads up to 9 numbers as the first
+    columns of the 12-column row, 11 as its older row without a rotation
+    measure, 12 as the full row, and skips a line with 10 or more than 12.
+    """
+    if len(fields) == 11:
+        return _OSKAR_OLD_COLUMNS
+    if len(fields) == 10 or len(fields) > 12:
+        raise ValueError(
+            f"{len(fields)} fields in OSKAR's numeric layout, which has rows of "
+            "3 to 9, 11 or 12 numbers; OSKAR skips such a line."
+        )
+    return _FIXED_FORMAT_COLUMNS
 
 
 def _check_dp3_default_row(fields: list[str]) -> None:
@@ -556,7 +607,10 @@ def _parse_position(
     present = set(col_lower) | set(fixed)
     title = label.capitalize()
     if main in present:
-        text = get(main)
+        text = get(main, "")
+        if not text:
+            # An empty field reads as 0, as OSKAR reads it (DP3 takes 1e-9 rad).
+            return 0.0
         if dp3_rules and _is_bare_number(text):
             unit = conventions.require(
                 "plain_angle_unit",
@@ -590,32 +644,57 @@ def _parse_position(
     return value
 
 
-def _tokenize_data_line(line: str) -> list[str]:
+def _unquote(value: str) -> str:
+    """Remove one pair of matching quotes around a value (DP3 ``unquote``)."""
+    if len(value) > 1 and value[0] == value[-1] and value[0] in "'\"":
+        return value[1:-1]
+    return value
+
+
+def _tokenize_data_line(line: str, separator: str | None = None) -> list[str]:
     """Split a BBS data line into its column fields.
 
-    Comma-separated (BBS/WSClean) lines are split on top-level commas only,
-    so bracket-delimited arrays such as ``[-0.7,-0.05]`` are kept intact as a
-    single field.  Whitespace-separated (legacy fixed-format) lines are split
-    on whitespace.
+    ``separator`` is ``","`` or ``" "``; ``None`` takes ``","`` when the line
+    has a comma outside quotes, else blanks. Separators inside square brackets
+    (arrays such as ``[-0.7,-0.05]``) or inside quotes do not split, and one
+    pair of quotes around a field is removed, as DP3 (``nextValue``,
+    ``unquote``) and OSKAR (``split_tokens``) read rows.
     """
-    if "," not in line:
-        return line.split()
-
+    if separator is None:
+        separator = "," if "," in _outside_quotes(line) else " "
     fields: list[str] = []
     current = ""
     depth = 0
+    quote = ""
     for ch in line:
-        if ch == "[":
+        if quote:
+            current += ch
+            if ch == quote:
+                quote = ""
+            continue
+        if ch in "'\"":
+            quote = ch
+        elif ch == "[":
             depth += 1
         elif ch == "]":
             depth -= 1
-        if ch == "," and depth == 0:
-            fields.append(current.strip())
+        split = (ch == "," if separator == "," else ch.isspace()) and depth == 0
+        if split and not quote:
+            fields.append(current)
             current = ""
         else:
             current += ch
-    fields.append(current.strip())
-    return fields
+    if quote:
+        raise ValueError(f"the row has an unclosed {quote} quote.")
+    fields.append(current)
+    if separator == " ":
+        fields = [field for field in fields if field.strip()]
+    return [_unquote(field.strip()) for field in fields]
+
+
+def _outside_quotes(line: str) -> str:
+    """The line with every quoted part removed."""
+    return re.sub(r"'[^']*'|\"[^\"]*\"", "", line)
 
 
 class _FieldGetter(Protocol):
@@ -1176,6 +1255,13 @@ def _parse_bbs_row(
     dec_deg = _parse_position(
         get, col_lower, fixed, "dec", conventions=conventions, dp3_rules=has_format_line
     )
+    for coordinate, value in (("Ra", ra_deg), ("Dec", dec_deg)):
+        if not math.isfinite(value):
+            raise ValueError(
+                f"BBS source {source_name!r}: {coordinate} is {value} deg, which is "
+                "not a position. DP3 refuses it (SkymodelToSourceDB.cc, the RA and "
+                "DEC bounds check)."
+            )
 
     stokes_v = float(get("v", "0"))
     if polarization_fields is None:
@@ -1362,6 +1448,8 @@ def _parse_bbs_lines(
     format_comment: str | None = None
     ref_freq_from_header: float = 0.0
     has_format_line = False
+    # A format line was read (not a layout taken from the first row).
+    format_line_read = False
 
     ra_deg_list: list[float] = []
     dec_deg_list: list[float] = []
@@ -1398,6 +1486,7 @@ def _parse_bbs_lines(
                     _check_position_columns(layout.columns, layout.fixed)
                     ref_freq_from_header = _header_reference_frequency(layout)
                     has_format_line = True
+                    format_line_read = True
                     continue
                 if line.startswith("#"):
                     if format_comment is None and _FORMAT_COMMENT_RE.match(line):
@@ -1410,11 +1499,16 @@ def _parse_bbs_lines(
             if line.startswith("#"):
                 continue
 
-            fields = _tokenize_data_line(line)
+            fields = _tokenize_data_line(
+                line, layout.separator if format_line_read else None
+            )
             if layout is _DP3_DEFAULT_LAYOUT:
                 _check_dp3_default_row(fields)
+            columns = layout.columns
+            if layout is _OSKAR_FIXED_LAYOUT:
+                columns = _oskar_numeric_columns(fields)
             row, skip_reason = _parse_bbs_row(
-                layout.columns,
+                columns,
                 layout.place_fields(fields),
                 layout.defaults,
                 ref_freq_from_header=ref_freq_from_header,
@@ -1643,7 +1737,7 @@ def _build_bbs_sky(
             if source_name_arr is not None and np.any(source_name_arr != "")
             else None
         ),
-        model_name=f"bbs:{filename.split('/')[-1]}",
+        model_name=f"bbs:{os.path.basename(filename)}",
         brightness_conversion=brightness_conversion,
         precision=precision,
     )
@@ -1693,7 +1787,7 @@ def _build_bbs_sky(
     ],
 )
 def load_bbs(
-    filename: str,
+    filename: str | os.PathLike[str],
     *,
     flux_limit: float = 0.0,
     region: SkyRegion | None = None,
@@ -1716,7 +1810,7 @@ def load_bbs(
 
     Parameters
     ----------
-    filename : str
+    filename : str or os.PathLike
         Path to the sky model file.
     flux_limit : float, default 0.0
         Minimum reference-frequency Stokes I in Jy. Any positive limit also
@@ -1752,6 +1846,7 @@ def load_bbs(
         when none does, and recorded in ``provenance.reader_conventions``.
         OSKAR's numeric layout follows Stokes I and does not use it.
     """
+    filename = os.fspath(filename)
     conventions = _BbsConventions(
         {
             "plain_angle_unit": plain_angle_unit,
