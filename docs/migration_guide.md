@@ -1104,7 +1104,17 @@ A spectrum needs the frequency at which its flux is defined. What changes:
   open to the owner). It kept such a source and gave it a flat, unrotated spectrum, or
   one anchored at the first observing channel: in a sky of several entries, in
   HEALPix form, or under `mmode`. Pass `ref_freq` or `reference_frequency`.
-  BBS rows with a `SpectralIndex` and no `ReferenceFrequency` are refused too.
+  BBS rows are refused too, with the file and line in the message, when they
+  have a nonzero `SpectralIndex`, or a `RotationMeasure` with a nonzero Q or U,
+  and no positive `ReferenceFrequency` in the row or as the format line's
+  default. In the numeric layout of a file without a format line the seventh
+  column is the reference frequency, and the same rule holds for it. A BBS row
+  with neither a spectral index nor a reference frequency loads flat (it was
+  stored with an index of -0.7).
+- **Writing a flat synthetic sky to BBS needs `reference_frequency_hz`.**
+  `write_bbs` refuses a source without a reference frequency unless
+  `reference_frequency_hz` is given, and a flat `test_sources` sky (the default,
+  also of `radiosim simulate`) has none.
 - **`test_sources` takes `reference_frequency_hz`** in a configuration and in
   `load_test_sources` (it was a Python-only `reference_frequency`). Config
   validation requires it with a nonzero `spectral_index`.
@@ -1118,8 +1128,8 @@ A spectrum needs the frequency at which its flux is defined. What changes:
   its flux floor as `flux_min`, so `bright_catalogs: test_sources` needs
   `bright_catalog_kwargs: {flux_max: ...}`, and `reference_frequency_hz` for
   the frequency of that floor.
-- **Declination arguments through Python.** `create_test_sources` refuses a
-  non-finite `dec_deg`, a `dec_deg` outside [-90, 90] with
+- **Arguments of `create_test_sources` through Python.** It refuses a
+  `reference_frequency` that is not positive and finite, a non-finite `dec_deg`, a `dec_deg` outside [-90, 90] with
   `distribution="uniform"`, and a negative or non-finite `dec_range_deg` with
   `distribution="random"`.
 - **Random declinations move by rounding**, and in a narrow band at a pole by

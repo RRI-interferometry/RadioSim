@@ -176,14 +176,17 @@ Fixed
     and 200 MHz in point form, and a 200/100 MHz kelvin ratio of 0.0625 in
     HEALPix form (0.25 is a flat source), and with a second sky entry the first
     observing channel became its reference. A rotation measure of a polarized
-    source without a reference was ignored in a one-entry ``rime`` sky. In 192 generated
-    pyradiosky loads (``pyradiosky_file`` and ``skyh5_multifile``; 'full',
-    'subband', 'spectral_index' and 'flat' files, some rows at 0 Hz; four
-    ``reference_frequency_hz`` choices) 95 loaded before, 32 of them with a slope
-    and no reference; 63 load now, none of them so. BBS rows with a
+    source without a reference was ignored in a one-entry ``rime`` sky. In 96
+    generated ``pyradiosky_file`` loads ('full', 'subband', 'spectral_index' and
+    'flat' files, some rows at 0 Hz; four ``reference_frequency_hz`` choices) 95
+    loaded before, 32 of them with a slope and no reference; 63 load now, none of
+    them so, and the 32 are refused naming their rows. The same 24 files through
+    ``skyh5_multifile`` load 8 times before and now, never with a slope: that
+    loader takes only single-channel 'full' and 'subband' files. BBS rows with a
     ``SpectralIndex``, or a ``RotationMeasure`` with a nonzero Q or U, and no
-    reference frequency are refused, which includes every such row of a file without a format line: that
-    layout has no reference frequency. A BBS row with neither an index nor a
+    reference frequency are refused with the file and line, also in the numeric
+    layout of a file without a format line, whose seventh column is the
+    reference frequency. A BBS row with neither an index nor a
     reference frequency loads flat; it was stored with an index of -0.7 that
     nothing applied in a one-entry ``rime`` sky.
   - No observing channel stands in for a missing reference frequency in the
@@ -216,17 +219,22 @@ Fixed
     a pole instead of through ``arcsin``. Bands of half-width 1e-6 deg: 2
     distinct declinations in 100,000 draws at either pole before, more than
     99,000 now; 549 in 1,000,000 at 89.9999 deg before, more than 99,000 in
-    100,000 now. Against a 60-digit inverse of the band's CDF (400 draws per
-    band, 22 bands from zero width to the full sky), the largest error in degrees
-    is 7.3 times the spacing of doubles at the band edge (band [-90, 89]; at
-    most 2.7 in the other bands); it was 5e7 for a 1e-6 deg cap and 404 for
-    [89, 90]. Right ascensions, fluxes and Stokes columns for a seed are
+    100,000 now. Against a 60-digit inverse of the band's CDF, in one sample
+    (400 draws per band, 22 bands from zero width to the full sky), the largest
+    error in degrees is 7.3 times the spacing of doubles at the band edge (band
+    [-90, 89]; at most 2.7 in the other bands of that sample); it was 5e7 for a
+    1e-6 deg cap and 404 for [89, 90]. The review's sample of 336 bands gave at
+    most 8.9 (band [-89, 90]); wide bands that cross the equator lose a few
+    spacings against the earlier form. Right ascensions, fluxes and Stokes columns for a seed are
     bit-identical in the 180 random skies compared (3 seeds, up to 100,000
     sources, 10 bands, standard and fast precision). Their declinations at
     standard precision moved by at most 4e-14 deg for the full sky and the bands
-    that stay 10 deg or more from a pole, 1.2e-12 deg in [-90, -60], 1.5e-11 deg
+    that stay 10 deg or more from a pole, 1.2e-12 deg in [-90, -60] (2.6e-12 deg
+    in the review's sample), 1.5e-11 deg
     in [84, 90], 3.6e-9 deg in a 2e-6 deg band at 89.9999 deg and 7.1e-7 deg in
     the 1e-6 deg cap.
+  - ``create_test_sources`` refuses a ``reference_frequency`` that is not
+    positive and finite; it was accepted.
   - ``create_test_sources`` refuses a non-finite ``dec_deg`` (a NaN gave a
     full-sky random band, or NaN positions in a ring), a ring outside
     [-90, 90] deg, and, in random mode, a non-finite or negative

@@ -739,8 +739,9 @@ class PointSourceData:
             f"PointSourceData: {rows.size} of {self.n_sources} source(s) (row "
             f"{shown}{', ...' if rows.size > 5 else ''}) have a nonzero "
             f"{' / '.join(undefined)} and no positive reference frequency. Their "
-            "flux is defined at no frequency; set ref_freq (Hz) on these rows, "
-            "or pass reference_frequency for the whole model."
+            "flux is defined at no frequency. Give each such row its own "
+            "reference frequency: the ref_freq argument of create_from_arrays, "
+            "or the row's reference-frequency field in the file it was read from."
         )
 
     def _linearly_polarized_rows(self) -> np.ndarray:

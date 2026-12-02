@@ -441,13 +441,14 @@ class TestNoChannelIsUsedAsAReference:
             call()
 
     def test_a_bright_catalogue_without_a_frequency_is_refused(self, monkeypatch):
+        """Refused when the local catalogue is loaded, before the diffuse map,
+        which may be downloaded, is requested."""
         import radiosim.core.sky.recipes.realistic_foreground as recipe
 
-        monkeypatch.setattr(recipe, "_load_diffuse", lambda *_a, **_k: object())
-        monkeypatch.setattr(recipe, "_apply_recipe_coverage", lambda sky, _region: sky)
-        monkeypatch.setattr(
-            recipe, "_require_scientific_diffuse_ready", lambda *_a, **_k: None
-        )
+        def no_diffuse(*_args: Any, **_kwargs: Any) -> None:
+            raise AssertionError("the diffuse map was requested")
+
+        monkeypatch.setattr(recipe, "_load_diffuse", no_diffuse)
         with pytest.raises(ValueError, match="states no frequency for its fluxes"):
             realistic_foreground_sky(
                 bright_catalogs="test_sources",

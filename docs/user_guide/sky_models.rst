@@ -1127,7 +1127,8 @@ Every source has the spectrum
 ``spectral_index`` is 0 (flat), which needs no reference frequency; a nonzero
 one without a reference frequency is an error, because no observing channel is
 ever used in its place. The point and HEALPix representations have the same
-spectrum, under either simulator. In a configuration the field is
+spectrum; a point sky has it under either simulator (``mmode`` takes no HEALPix
+sky). In a configuration the field is
 ``reference_frequency_hz``.
 
 The default ``distribution="uniform"`` is deterministic: a ring of
