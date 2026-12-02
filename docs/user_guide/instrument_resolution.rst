@@ -22,6 +22,22 @@ provide embedded identity and location. An explicit matching value takes
 precedence; a conflicting identity or location fails resolution, while both
 source and explicit facts remain recorded in provenance.
 
+An ``mwa_metafits`` source also requires ``source.antenna_numbering``, which
+names the TILEDATA column the antenna numbers come from; it has no default and
+is rejected for every other format:
+
+- ``tile``: the ``Tile`` column, the tile ID (pyuvdata's numbering; Phase II
+  tile IDs reach past 1000);
+- ``correlator_input``: the ``Antenna`` column, the 0-based correlator input;
+- ``tile_rank``: the tiles numbered 1 to N in increasing ``Tile`` order (WODEN's
+  numbering).
+
+The antenna name is ``TileName`` whichever is chosen. Antennas, and so
+baselines, are ordered by the chosen number, which need not be the order of the
+other column. Per-antenna references by number, such as
+``diameter_overrides``, use the chosen numbering. The value is recorded as
+``antenna_numbering`` in the instrument snapshot's ``source`` block.
+
 ``measurement_set`` and ``uvfits`` sources are read metadata-only through
 pyuvdata. A Measurement Set is read with its single-channel spectral windows
 included, so a file whose windows each hold one channel is a valid instrument

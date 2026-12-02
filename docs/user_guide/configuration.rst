@@ -492,24 +492,47 @@ not look at the output directory. UVFITS needs:
 
 - channels that are evenly spaced, of equal width, with the width equal to the
   spacing (one channel is always accepted);
-- 1 to 255 antennas, numbered 0 to 254, with names of at most 8 ASCII characters
-  that hold no ``!`` or BEL (pyuvdata's UVFITS reader deletes both) and no NUL;
+- 1 to 255 antennas, numbered 0 to 16777216 (pyuvdata stores the numbers as
+  single-precision values, exact up to ``2**24``), with names of at most 8
+  ASCII characters that hold no ``!`` or BEL (pyuvdata's UVFITS reader deletes
+  both);
 - antenna diameters that are exact in single precision (14.0 and 13.5 are, 14.6
   is not), because the antenna table stores them so;
 - an ASCII telescope name.
 
 A run that breaks one of these rules can be saved as HDF5 or a Measurement Set
-instead, except for a NUL in an antenna name: saving as HDF5, a Measurement Set
-or summary JSON refuses that too, so remove it from the name.
+instead. Two kinds of antenna number are written to UVFITS with a warning
+(``UvfitsAntennaNumberWarning``), given once per run:
 
-Other refusals still come after the run. Those known are: the ones that depend
+- antenna number 0. CASA 6.7.6 ``importuvfits`` failed on every UVFITS file
+  holding it that was tried (``SSMIndex::getIndex - access to non-existing row
+  18446744073709551615 in column DISH_DIAMETER``; 12- and 4-antenna layouts
+  numbered from 0, and an ``mwa_metafits`` source with the ``correlator_input``
+  numbering, which starts at 0), and imported the same files numbered from 1.
+  A Measurement Set, antennas numbered from 1, or for an ``mwa_metafits``
+  source the ``tile_rank`` numbering (1 to N) avoid it.
+- numbers above 254, which RadioSim refused before. The warning is a caution:
+  CASA 6.7.6 ``importuvfits`` imported every such file tried, numbered up to
+  1,036, 2,047, 3,000 and, in the review of this change, 16,777,216.
+
+An antenna name holding NUL is refused when the instrument is resolved, before
+any run and whatever the output, because no result format can store it; the
+message names the antenna.
+
+Other refusals still come after the run. Those known are the ones that depend
 on the computed visibilities (a non-finite sample, an autocorrelation that is
-not real); a NUL in an antenna name, for HDF5, a Measurement Set and summary
-JSON; the 16000-byte limit on the MS and UVFITS projection history; a character
-outside printable ASCII in a string the UVFITS projection history carries, such
-as a non-ASCII character in the antenna layout's path or DEL in an antenna name
-(that record is built from the finished result, so the writer decides it); and
-failures of the filesystem itself.
+not real) and failures of the filesystem itself. A FITS header card holds
+printable ASCII only, so UVFITS escapes the HISTORY characters outside it. In
+the ``RADIOSIM_PROJECTION_JSON=`` record, which is JSON, such a character (a
+non-ASCII letter in the antenna layout's path, DEL in an antenna name) becomes
+a ``\uXXXX`` escape that decodes to the same string. A HISTORY line of the
+result that holds such a character is written as
+``RADIOSIM_HISTORY_LINE_JSON=`` followed by the whole line as a JSON string in
+which the backslash, the quote and the space are escaped as well; ``json``
+decodes it, its cards joined, to the original line. A line of printable ASCII
+is written as it is, unless it starts with ``RADIOSIM_HISTORY_LINE_JSON=``, in
+which case it is written in that form too. A Measurement Set stores every line
+as UTF-8.
 
 The four
 ``collision_policy`` values are ``error``, ``replace``, ``suffix``, and

@@ -52,6 +52,7 @@ def _result_mapping(
     frequencies_hz: tuple[float, ...],
     channel_widths_hz: tuple[float, ...],
     receptors: dict[str, object] | None = None,
+    telescope_name: str = "Tier4E Array",
 ) -> dict[str, object]:
     tmp_path.mkdir(parents=True, exist_ok=True)
     layout = tmp_path / "standard-antennas.txt"
@@ -68,7 +69,7 @@ def _result_mapping(
                 "kind": "layout_file",
                 "path": str(layout),
                 "format": "radiosim",
-                "telescope_name": "Tier4E Array",
+                "telescope_name": telescope_name,
             },
             "location": {
                 "longitude_deg": 21.4,
@@ -115,6 +116,8 @@ def build_standard_result(
     components: tuple[str, ...] = ("point",),
     component_element_counts: tuple[int, ...] = (3,),
     receptor_matrix: np.ndarray | None = None,
+    telescope_name: str = "Tier4E Array",
+    history: tuple[str, ...] = ("Tier 4E standard fixture",),
 ):
     """Build a nontrivial canonical result with autos and crosses.
 
@@ -127,6 +130,7 @@ def build_standard_result(
         frequencies_hz=frequencies_hz,
         channel_widths_hz=channel_widths_hz,
         receptors=receptors,
+        telescope_name=telescope_name,
     )
     mapping["visibility"] = {"sky_representation": sky_representation}
     simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
@@ -201,7 +205,7 @@ def build_standard_result(
             host_transfer_seconds=0.0,
             total_seconds=0.0,
         ),
-        history=("Tier 4E standard fixture",),
+        history=history,
     )
 
 

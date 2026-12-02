@@ -60,6 +60,9 @@ def _local_config(path: Path, source_format: str) -> InstrumentConfig:
             path=path,
             format=source_format,
             telescope_name="Local Array",
+            antenna_numbering=(
+                "correlator_input" if source_format == "mwa_metafits" else None
+            ),
         ),
         location=InstrumentLocationConfig(
             longitude_deg=116.67,

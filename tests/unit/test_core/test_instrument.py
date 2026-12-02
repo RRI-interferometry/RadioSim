@@ -83,6 +83,7 @@ EXPECTED_FIELDS = {
         "pyuvdata_version",
         "source_sha256",
         "instrument_sha256",
+        "antenna_numbering",
     ),
     ResolvedInstrument: ("name", "location", "antennas", "provenance"),
 }
@@ -339,6 +340,13 @@ def test_antenna_id_normalizes_name_without_case_folding():
 def test_antenna_id_rejects_blank_or_nonstring_name(name):
     with pytest.raises((TypeError, ValueError)):
         AntennaId(0, name)
+
+
+@pytest.mark.parametrize("name", ["A\x00B", "\x00AB", "AB\x00"])
+def test_antenna_id_refuses_a_nul_naming_the_antenna(name):
+    # HDF5, Measurement Set and summary JSON cannot store it, so no run starts.
+    with pytest.raises(ValueError, match=r"antenna 7 name .* contains NUL"):
+        AntennaId(7, name)
 
 
 def test_field_source_enum_is_exact_stable_string_vocabulary():
@@ -1336,3 +1344,31 @@ def test_public_state_contains_only_models_enums_and_builtin_immutable_values():
     assert not isinstance(instrument.provenance.source_location_itrs_xyz_m, np.ndarray)
     assert not isinstance(instrument.provenance.source_reference, Path)
     assert not isinstance(instrument.antennas, Mapping)
+
+
+@pytest.mark.parametrize(
+    ("source_format", "numbering", "accepted"),
+    [
+        ("mwa_metafits", "tile", True),
+        ("mwa_metafits", "correlator_input", True),
+        ("mwa_metafits", "tile_rank", True),
+        ("mwa_metafits", None, False),
+        ("mwa_metafits", "Tile", False),
+        ("radiosim", None, True),
+        ("radiosim", "tile", False),
+        (None, "tile_rank", False),
+    ],
+)
+def test_instrument_provenance_holds_a_numbering_exactly_for_mwa_metafits(
+    source_format, numbering, accepted
+):
+    reference = _instrument_provenance("b" * 64)
+    values = {item.name: getattr(reference, item.name) for item in fields(reference)}
+    values["source_format"] = source_format
+    values["antenna_numbering"] = numbering
+
+    if accepted:
+        assert InstrumentProvenance(**values).antenna_numbering == numbering
+    else:
+        with pytest.raises(ValueError, match="antenna_numbering"):
+            InstrumentProvenance(**values)

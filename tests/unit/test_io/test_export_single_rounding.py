@@ -1,12 +1,15 @@
 """complex64 exports hold the phased cube rounded to complex64 once.
 
-The reference is evaluated with 200-bit ``mpmath`` arithmetic and shares no
-code with the exporter.  For every stored value it computes
+The reference does its arithmetic and its rounding with 200-bit ``mpmath``
+and its own binary32 rounder, not the exporter's.  It takes one input from the
+code under test: the phased ``w`` of each baseline and time, read from
+``project_simulation_result(...).uvdata`` (pyuvdata and Astropy compute it;
+both formats use the same ``w``).  For every stored value it computes
 ``conj(V) * exp(2 pi i (b_up - w) nu / c)`` from the solver's cube, the ENU
-baseline vectors, the channel frequencies and the phased ``w`` the projected
-object carries, and rounds each component to IEEE binary32 (nearest, ties to
-even, with gradual underflow) from that value.  ``numpy.longdouble`` is not
-used: it is plain ``float64`` on some supported platforms.
+baseline vectors, the channel frequencies and that ``w``, and rounds each
+component to IEEE binary32 (nearest, ties to even, with gradual underflow) from
+that value.  ``numpy.longdouble`` is not used: it is plain ``float64`` on some
+supported platforms.  Every case is a ``fast`` (``complex64``) result.
 
 The exporter evaluates the two phase factors in ``float64``, so its value
 before rounding is not exact.  ``_arithmetic_bound`` bounds that error; a

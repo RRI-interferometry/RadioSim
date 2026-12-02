@@ -9,9 +9,16 @@ from __future__ import annotations
 import re
 import unicodedata
 from pathlib import Path
-from typing import Annotated, Any, Literal, Self
+from typing import Annotated, Any, Literal, Self, cast
 
-from pydantic import Field, ValidationInfo, field_validator, model_validator
+from pydantic import (
+    Field,
+    SerializerFunctionWrapHandler,
+    ValidationInfo,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 from radiosim.io.model_base import StrictFrozenModel
 from radiosim.utils.geodesy import (
@@ -80,6 +87,13 @@ class LayoutFileSourceConfig(StrictFrozenModel):
         Exact retained source-format contract.
     telescope_name
         Explicit normalized instrument identity where required by the format.
+    antenna_numbering
+        Required for ``mwa_metafits`` and rejected for every other format: the
+        TILEDATA column that numbers the antennas.  ``tile`` is the ``Tile``
+        column (the tile ID, as pyuvdata numbers MWA antennas),
+        ``correlator_input`` the ``Antenna`` column (the 0-based correlator
+        slot), and ``tile_rank`` numbers the tiles 1 to N in increasing ``Tile``
+        order (as WODEN does).  The antenna name is ``TileName`` in every case.
     """
 
     kind: Literal["layout_file"] = "layout_file"
@@ -92,6 +106,7 @@ class LayoutFileSourceConfig(StrictFrozenModel):
         "mwa_metafits",
     ]
     telescope_name: str | None = None
+    antenna_numbering: Literal["tile", "correlator_input", "tile_rank"] | None = None
 
     @field_validator("path", mode="before")
     @classmethod
@@ -112,6 +127,34 @@ class LayoutFileSourceConfig(StrictFrozenModel):
                 f"telescope_name is required for layout format {self.format!r}"
             )
         return self
+
+    @model_validator(mode="after")
+    def require_mwa_antenna_numbering(self) -> Self:
+        if self.format == "mwa_metafits" and self.antenna_numbering is None:
+            raise ValueError(
+                "antenna_numbering is required for layout format 'mwa_metafits': "
+                "'tile' (the TILEDATA Tile column, pyuvdata's numbering), "
+                "'correlator_input' (the Antenna column, the 0-based correlator "
+                "slot) or 'tile_rank' (tiles numbered 1 to N in increasing Tile "
+                "order, WODEN's numbering)"
+            )
+        if self.format != "mwa_metafits" and self.antenna_numbering is not None:
+            raise ValueError(
+                "antenna_numbering applies only to layout format 'mwa_metafits', "
+                f"not {self.format!r}"
+            )
+        return self
+
+    @model_serializer(mode="wrap")
+    def omit_unused_antenna_numbering(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, Any]:
+        # Only an mwa_metafits source has the field, so the configuration
+        # snapshot of every other source keeps its keys and its digest.
+        dumped = cast(dict[str, Any], handler(self))
+        if self.antenna_numbering is None:
+            dumped.pop("antenna_numbering", None)
+        return dumped
 
 
 class KnownTelescopeSourceConfig(StrictFrozenModel):

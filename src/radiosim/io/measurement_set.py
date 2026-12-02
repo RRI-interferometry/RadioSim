@@ -43,6 +43,7 @@ from radiosim.io.result_errors import (
     UnsafeResultInputError,
 )
 from radiosim.io.standard_visibility import (
+    MS_HISTORY_ROWS_LIMIT,
     StandardReadLimits,
     StandardVisibilityData,
     enforce_standard_read_limits,
@@ -76,7 +77,6 @@ _CASA_TO_AIPS: Final[Mapping[int, int]] = MappingProxyType(
     }
 )
 _MS_METADATA_CHUNK_ROWS = 4096
-_MS_HISTORY_ROWS_LIMIT = 1024
 _MS_HISTORY_STORAGE_LIMIT = 262_144
 _MS_HISTORY_ENTRY_LIMIT = 4096
 
@@ -293,7 +293,7 @@ def _bounded_ms_history(
     row_count = int(history.nrows())
     if row_count <= 0:
         raise UnsafeResultInputError("Measurement Set HISTORY is empty")
-    if row_count > _MS_HISTORY_ROWS_LIMIT:
+    if row_count > MS_HISTORY_ROWS_LIMIT:
         raise UnsafeResultInputError(
             "Measurement Set HISTORY exceeds the bounded row limit"
         )

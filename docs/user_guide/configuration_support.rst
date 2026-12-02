@@ -95,9 +95,11 @@ Instrument source support
 -------------------------
 
 ``layout_file`` supports ``radiosim``, ``casa_loc``, ``measurement_set``,
-``uvfits``, and ``mwa_metafits``. ``known_telescope`` uses a named registry
-source with an explicit offline/network policy. It is a source kind, not a
-file format. See :doc:`instrument_resolution`.
+``uvfits``, and ``mwa_metafits``; ``mwa_metafits`` requires
+``antenna_numbering`` (``tile``, ``correlator_input`` or ``tile_rank``).
+``known_telescope`` uses a named registry source with an explicit
+offline/network policy. It is a source kind, not a file format. See
+:doc:`instrument_resolution`.
 
 Feature boundaries
 ------------------
@@ -317,12 +319,18 @@ to the ``complex128`` phased value (ties to even).  For a part of magnitude
 has only the absolute bound ``2**-150`` (``7.0e-46``) and can lose all its
 digits.  The ``complex128`` phased value itself carries ``float64`` phase
 arithmetic, an error of the order of ``2.2e-16 * |V|`` times the phase in
-radians, so a part lying that close to a rounding midpoint can be rounded the
-other way from the exact value.  Measured on polarized Measurement Set exports:
-none of 39,936 parts of a 12-antenna run with baselines up to 814 m (8 times, 8
+radians, where ``|V|`` is the modulus of the whole visibility.  A part that
+close to a rounding midpoint can be rounded the other way from the exact
+value, and a part much smaller than ``|V|`` can be stored more than one
+binary32 spacing from it.  Measured on polarized Measurement Set exports,
+counting parts stored more than half a spacing from the exact value: none of
+39,936 parts of a 12-antenna run with baselines up to 814 m (8 times, 8
 channels, 101 to 197 MHz), and 7 (``fast``) and 10 (``standard``) of 24,640 of
 a 10-antenna run with baselines up to 39 km (7 times, 8 channels, 1.1 to
-2.85 GHz).  The phase uses the ``w`` that pyuvdata and Astropy compute, which
+2.85 GHz).  The worst of those 17 is 1.65 spacings off, in the ``standard``
+run: a part of ``9.7e-6`` of the largest ``|V|`` at a phase of ``1.0e5`` rad.
+The review of this export measured a part of ``1.1e-5`` of ``|V|`` at
+``2.9e4`` rad stored 2.75 spacings off.  The phase uses the ``w`` that pyuvdata and Astropy compute, which
 differs slightly between versions: an environment with pyuvdata 3.2.1, Astropy
 7.1.0 and NumPy 2.3.2 and one with 3.2.4, 8.0.3 and 2.4.6, given the same
 Earth-orientation table, differ in ``w`` by at most ``4.3e-14`` m and
@@ -338,6 +346,30 @@ polarized).  A ``complex128`` Measurement Set export records
 in HISTORY; use HDF5 or UVFITS to keep the result dtype.  An export always
 holds one spectral window, also when the channels are unevenly spaced (which
 UVFITS rejects), and the readers reject a file with more than one.
+
+Each export ends its HISTORY with one ``RADIOSIM_PROJECTION_JSON=`` record that
+carries the instrument, beam and solver snapshots.  RadioSim's own UVFITS and
+Measurement Set readers refuse a HISTORY longer than 16,000 bytes, a bound on
+what an untrusted file can make them parse; the formats themselves set no such
+limit (pyuvdata, Astropy and python-casacore read back a 1,000,000-byte line
+in both formats).  When the record would not fit, the writer shortens it in
+this order, keeping each earlier omission, until every reader's count fits:
+the instrument and beam snapshots become stubs naming the instrument and its
+``instrument_sha256``; the telescope name leaves the instrument stub; the
+history lines before RadioSim's own become one
+``result_history_omitted=lines:N;sha256:...`` line.  The record then carries
+``"provenance_omitted": true``, and every omitted item is in the HDF5 result
+(the summary JSON keeps the telescope name, the history and the beam, but not
+the antenna table; the stubs' older text says "available in HDF5 or summary
+metadata").  Every reader's count is the one checked: UVFITS cuts a line into
+72-character cards and its header screen adds a newline per card, and
+pyuvdata's readers add their own framing and version line.  A Measurement Set
+also keeps to its reader's 1,024 HISTORY rows.  One reader bound is not
+budgeted: the UVFITS header screen refuses a primary header over 262,144
+bytes, and a result built through the Python API with many short history
+lines can still be refused there after the run (measured on a 3-antenna
+result: 3,082 one-character lines export, 3,083 are refused).
+The two history lines ``Simulator.run()`` writes do not come near it.
 
 Direct Python and ``simulate`` calls never prompt or suffix. ``simulate`` and config
 mode refuse a result format that cannot hold the run before the run; see
