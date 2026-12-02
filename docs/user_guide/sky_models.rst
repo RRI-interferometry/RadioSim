@@ -402,6 +402,29 @@ it replaces. Matching each dropped main source with the polar sources within
 in all. The largest is B0342.2+7506 with B0342.3+7506, 753 mJy of main rows,
 against polar ``C`` rows of 69 mJy whose fit is flagged (``flg2 = *``).
 
+**Duplicates inside one part.** Neighbouring mosaic frames of one part
+overlap too, and the catalogue lists some sources once per frame; no selection
+removes these. Counting pairs of rows of one part from different ``Frame``
+values with fluxes within a factor 1.5, and the fainter row's ``Sint`` as the
+flux loaded twice (whole table, CfA, 2026-12-02):
+
+- ``sources``: main part, 270 pairs within 30 arcsec (38.068 Jy) and 333
+  within 60 arcsec (50.859 Jy); polar part, 42 (2.911 Jy) and 51
+  (3.411 Jy).
+- ``components``: main part, 344 within 10 arcsec (41.881 Jy) and 566
+  within 30 arcsec (62.164 Jy); polar part, 79 (4.231 Jy) and 100
+  (4.727 Jy).
+
+For example B0816.2+7129 is an ``S`` row of 2,596 mJy in ``WNH70_130`` and,
+0.2 arcsec away, a ``C`` row of 2,350 mJy (of a 2,895 mJy ``M`` row) in
+``WNH70_117``. The table also has 8 pairs of rows at the same position with
+the same ``Sint`` (1.139 Jy; mostly a ``C`` row listed both with and without
+its component letter), 6 ``M`` names that occur twice in the main part,
+10 rows with ``Sint`` of 0 or below (2 zero, 8 negative, -1.333 Jy in all),
+and one ``E`` row of 6,692 Jy, B2321.1+5832 (Cas A). Whether a selection
+should drop such duplicates is an open choice (queue row 75); nothing here
+does.
+
 Those 602 sources (638 rows) are packaged with the registry
 (``radiosim.core.sky.registry.wenss_overlap``), not worked out from the rows
 a query returns, so a region loads exactly the rows of the whole-table
