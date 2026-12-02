@@ -434,10 +434,12 @@ MALS DR1 Catalog
 ``load_mals(release="dr1")`` (YAML ``kind: mals_dr1``) loads the MeerKAT
 Absorption Line Survey DR1 catalogue (Deka et al. 2024, ApJS 270, 33; VizieR
 ``J/ApJS/270/33``, table ``catalog``). The default release of ``load_mals``
-is DR2, described in the next section. The DR1 table has 735,646 rows:
-the SPW2 catalogue (495,325 sources at 1006.0 MHz over 2289 deg2) followed by
-the SPW9 catalogue (240,321 sources at 1380.9 MHz over 1132 deg2), each built
-from 391 pointings. Which rows load is set in the registry entry
+is DR2, described in the next section. The DR1 table has 735,646 rows,
+those of the SPW2 catalogue (495,325 sources at 1006.0 MHz over 2289 deg2)
+and of the SPW9 catalogue (240,321 sources at 1380.9 MHz over 1132 deg2),
+each built from 391 pointings. The two are interleaved: in record order
+(``recno``) the table runs through 164 stretches of one window, the first
+19,048 records SPW9 (CfA, 2026-12-02). Which rows load is set in the registry entry
 ``VIZIER_POINT_CATALOGS["mals_dr1"]``.
 
 **One spectral window per load.** ``SPW/WB`` says which window a row comes

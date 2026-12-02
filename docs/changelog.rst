@@ -1272,9 +1272,10 @@ Fixed
   ``kind: mals`` with ``release: dr1``) now loads one spectral window, each
   row at its catalogued frequency, and takes each source and each piece of
   sky from one pointing. The VizieR table
-  ``J/ApJS/270/33/catalog`` (Deka et al. 2024) is the SPW2 catalogue
-  (1006.0 MHz) followed by the SPW9 catalogue (1380.9 MHz), and each lists a
-  source once per pointing that detected it. Before, every row loaded as its
+  ``J/ApJS/270/33/catalog`` (Deka et al. 2024) holds both the SPW2
+  catalogue (1006.0 MHz) and the SPW9 catalogue (1380.9 MHz), their rows
+  interleaved in record order (164 runs of one window; remeasured on CfA on
+  2026-12-02), and each lists a source once per pointing that detected it. Before, every row loaded as its
   own source with ``ref_freq`` 1200 MHz. That label is 19.3% above every SPW2
   row's ``Freq`` (1005.88-1006.14 MHz) and 13.1% below every SPW9 row's
   (1380.75-1381.11 MHz).
