@@ -339,6 +339,22 @@ in HISTORY; use HDF5 or UVFITS to keep the result dtype.  An export always
 holds one spectral window, also when the channels are unevenly spaced (which
 UVFITS rejects), and the readers reject a file with more than one.
 
+Each export ends its HISTORY with one ``RADIOSIM_PROJECTION_JSON=`` record that
+carries the instrument, beam and solver snapshots.  RadioSim's own UVFITS and
+Measurement Set readers refuse a HISTORY longer than 16,000 bytes, a bound on
+what an untrusted file can make them parse; the formats themselves set no such
+limit (pyuvdata, Astropy and python-casacore read back a 1,000,000-byte line
+in both formats).  When the record would not fit, the writer shortens it in
+this order, keeping each earlier omission, until every reader's count fits:
+the instrument and beam snapshots become stubs naming the instrument and its
+``instrument_sha256``; the telescope name leaves the instrument stub; the
+history lines before RadioSim's own become one
+``result_history_omitted=lines:N;sha256:...`` line.  The record then carries
+``"provenance_omitted": true``, and every omitted item is in the HDF5 result
+and the summary metadata.  Every reader's count is the one checked: UVFITS
+cuts a line into 72-character cards and its header screen adds a newline per
+card, and pyuvdata's readers add their own framing and version line.
+
 Direct Python and ``simulate`` calls never prompt or suffix. ``simulate`` and config
 mode refuse a result format that cannot hold the run before the run; see
 :ref:`output-and-result-formats`. Config mode preflights

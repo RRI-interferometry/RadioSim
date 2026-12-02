@@ -159,6 +159,36 @@ Changed
 Fixed
 ^^^^^
 
+- A run whose provenance does not fit the projection HISTORY is exported to
+  UVFITS and Measurement Set instead of being refused after the run.
+  RadioSim's own UVFITS and Measurement Set readers refuse a HISTORY over
+  16,000 bytes; the formats set no such limit (pyuvdata 3.2.1, Astropy and
+  python-casacore read back a 1,000,000-byte HISTORY line in both formats, and
+  CASA 6.7.6 read a 100,000-byte line from a pyuvdata Measurement Set). The
+  writer shortened the record only when the record alone was over 16,000
+  bytes, and it counted the joined text while each reader counts its own way:
+  the UVFITS header screen adds a newline per 72-character card, and
+  pyuvdata's readers add their version line and, for a Measurement Set, about
+  150 bytes of framing and a newline per row. The writer now computes each
+  reader's count and shortens the record in a fixed order until all fit:
+  first the instrument and beam snapshots become stubs (the one shortening
+  there was before, so its files keep their bytes), then the telescope name
+  leaves the instrument stub, then the history lines before RadioSim's own
+  become one ``result_history_omitted=lines:N;sha256:...`` line. The record
+  says what it omits, and every omitted item is in the HDF5 result and the
+  summary metadata. What remains after the last step is fixed text, digests
+  and the solver and phase snapshots. Measured: 12 antennas with diameters 14,
+  12 and 6 m (instrument snapshot 4,701 and beam snapshot 8,816 JSON bytes)
+  were refused in both formats and now export with the first step. With 12
+  antennas of one diameter in a sweep of 8 to 31 channels, UVFITS was refused
+  from 16 channels and the Measurement Set from 18, by the read-back up to 23
+  channels and by the writer from 24 to 31; all 48 runs of the sweep now
+  export. Parent and new exports
+  of an 11-run grid (2 to 40 antennas, 3 to 300 channels, one to three
+  diameters, one run of 6 times, a cross-only run, layout paths with a space and with
+  non-ASCII letters): the 8 UVFITS files that exported before are
+  byte-identical and the 9 Measurement Sets identical in all 139 columns except
+  ``HISTORY/TIME``; 4 of the grid's refused exports now succeed.
 - The UVFITS export of a ``complex64`` (``fast`` preset) result rounds each
   visibility to ``complex64`` once instead of twice. The convention-mapped cube
   was cast to ``complex64`` before pyuvdata phased it, and the phasing then

@@ -4,10 +4,9 @@ The solver is watched, not replaced: the spy counts entries to the direct-sum
 ``solve`` and then runs it, so a refusal that came only after the computation
 would leave a count of one and fail here.  A NUL in an antenna name is refused
 before the run for UVFITS but still after it for HDF5, MS and summary JSON;
-a test below pins that, because the UVFITS message relies on it.  Two UVFITS
-refusals still come from the writer after the run and are not tested here: a
-projection HISTORY over 16000 bytes, and a character outside printable ASCII
-in a string that HISTORY record carries.
+a test below pins that, because the UVFITS message relies on it.  One UVFITS
+refusal still comes from the writer after the run and is not tested here: a
+character outside printable ASCII in a string the HISTORY record carries.
 """
 
 from __future__ import annotations

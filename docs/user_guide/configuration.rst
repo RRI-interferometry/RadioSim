@@ -505,7 +505,7 @@ or summary JSON refuses that too, so remove it from the name.
 Other refusals still come after the run. Those known are: the ones that depend
 on the computed visibilities (a non-finite sample, an autocorrelation that is
 not real); a NUL in an antenna name, for HDF5, a Measurement Set and summary
-JSON; the 16000-byte limit on the MS and UVFITS projection history; a character
+JSON; a character
 outside printable ASCII in a string the UVFITS projection history carries, such
 as a non-ASCII character in the antenna layout's path or DEL in an antenna name
 (that record is built from the finished result, so the writer decides it); and

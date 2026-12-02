@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
@@ -71,7 +72,18 @@ _NOMINAL_FEED_ANGLES_RAD: Final[Mapping[PolarizationBasis, tuple[float, float]]]
     )
 )
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
+# RadioSim's own readers refuse a HISTORY longer than this (a bound on what an
+# untrusted file can make them parse); FITS, pyuvdata, casacore and CASA impose
+# no such limit.  The writer shortens the record to fit it.
 _PROJECTION_HISTORY_LIMIT = 16_000
+# What pyuvdata's Measurement Set reader puts around the messages of a HISTORY
+# table that pyuvdata wrote (``pyuvdata.utils.io.ms.read_ms_history``).
+_PYUVDATA_MS_HISTORY_FRAME: Final = (
+    "Begin measurement set history\n"
+    "APP_PARAMS;CLI_COMMAND;"
+    "APPLICATION;MESSAGE;OBJECT_ID;OBSERVATION_ID;ORIGIN;PRIORITY;TIME\n"
+    "End measurement set history.\n"
+)
 _MAX_PROJECTION_JSON_DEPTH = 64
 _PYUVDATA_HISTORY_TRAILING = re.compile(
     r"Read/written with pyuvdata version: [0-9A-Za-z][0-9A-Za-z.+-]*\.\Z"
@@ -1028,6 +1040,7 @@ def _projection_history(
     format_name: str,
     stored_visibility_dtype: str,
     normalized_autos: int,
+    reader_version_line: str,
 ) -> tuple[tuple[str, ...], str]:
     input_dtype = result.visibilities.dtype.name
     lossy = format_name == "ms" and input_dtype == "complex128"
@@ -1093,39 +1106,133 @@ def _projection_history(
         "solver": _json_tree(result.solver.to_snapshot()),
     }
     ordered_solver = solver.solver == MMODE_SOLVER_KEY
-    encoded = _encode_projection_record(record, ordered_solver=ordered_solver)
-    if (
-        len((PROJECTION_HISTORY_PREFIX + encoded).encode("utf-8"))
-        > _PROJECTION_HISTORY_LIMIT
-    ):
-        record["instrument"] = {
-            "name": result.instrument.name,
-            "instrument_sha256": result.instrument.provenance.instrument_sha256,
-        }
-        record["beam"] = {
-            "provenance_omitted": True,
-            "full_provenance": "available in HDF5 or summary metadata",
-        }
-        record["solver"] = _json_tree(result.solver.to_snapshot())
-        record["provenance_omitted"] = True
-        encoded = _encode_projection_record(record, ordered_solver=ordered_solver)
-    projection_line = PROJECTION_HISTORY_PREFIX + encoded
-    complete_history = "\n".join(history + (projection_line,))
-    try:
-        complete_encoded = complete_history.encode("utf-8", errors="strict")
-    except UnicodeEncodeError as exc:
-        raise FormatRepresentationError(
-            "standard projection HISTORY must be strict UTF-8"
-        ) from exc
-    if "\x00" in complete_history:
-        raise FormatRepresentationError(
-            "standard projection HISTORY must not contain NUL"
-        )
-    if len(complete_encoded) > _PROJECTION_HISTORY_LIMIT:
-        raise FormatRepresentationError(
-            "standard projection HISTORY exceeds 16000 UTF-8 bytes"
-        )
-    return history, projection_line
+    # The readers bound the HISTORY they accept (see ``_PROJECTION_HISTORY_LIMIT``),
+    # so the record is shortened, in this fixed order, until every reader's own
+    # count of what it will read fits; each later stage keeps the previous one's
+    # omissions.  1: the instrument and beam snapshots become stubs (the only
+    # shortening there was before, so a file it produced keeps its bytes);
+    # 2: the instrument stub drops the telescope name; 3: the earlier history
+    # lines become one line giving their count and SHA-256.  Every omitted item
+    # is in the HDF5 result and the summary metadata.  What is left after stage
+    # 3 is fixed text, digests and the bounded solver and phase snapshots.
+    stages = (
+        (record, history),
+        (_omit_instrument_and_beam(record, result), history),
+        (_omit_instrument_name(record, result), history),
+        (
+            _omit_instrument_name(record, result),
+            _omit_result_history(result) + history[len(result.history) :],
+        ),
+    )
+    for stage_record, stage_history in stages:
+        encoded = _encode_projection_record(stage_record, ordered_solver=ordered_solver)
+        projection_line = PROJECTION_HISTORY_PREFIX + encoded
+        complete_history = "\n".join(stage_history + (projection_line,))
+        try:
+            _ = complete_history.encode("utf-8", errors="strict")
+        except UnicodeEncodeError as exc:
+            raise FormatRepresentationError(
+                "standard projection HISTORY must be strict UTF-8"
+            ) from exc
+        if "\x00" in complete_history:
+            raise FormatRepresentationError(
+                "standard projection HISTORY must not contain NUL"
+            )
+        if (
+            _reader_history_bytes(
+                complete_history,
+                format_name=format_name,
+                reader_version_line=reader_version_line,
+            )
+            <= _PROJECTION_HISTORY_LIMIT
+        ):
+            return stage_history, projection_line
+    raise FormatRepresentationError(
+        "standard projection HISTORY exceeds 16000 UTF-8 bytes "
+        "even with every omittable item omitted"
+    )
+
+
+_OMITTED_PROVENANCE: Final = "available in HDF5 or summary metadata"
+
+
+def _omit_instrument_and_beam(
+    record: Mapping[str, object],
+    result: SimulationResult,
+) -> dict[str, object]:
+    shortened = dict(record)
+    shortened["instrument"] = {
+        "name": result.instrument.name,
+        "instrument_sha256": result.instrument.provenance.instrument_sha256,
+    }
+    shortened["beam"] = {
+        "provenance_omitted": True,
+        "full_provenance": _OMITTED_PROVENANCE,
+    }
+    shortened["provenance_omitted"] = True
+    return shortened
+
+
+def _omit_instrument_name(
+    record: Mapping[str, object],
+    result: SimulationResult,
+) -> dict[str, object]:
+    shortened = _omit_instrument_and_beam(record, result)
+    shortened["instrument"] = {
+        "instrument_sha256": result.instrument.provenance.instrument_sha256,
+        "name_omitted": True,
+        "full_provenance": _OMITTED_PROVENANCE,
+    }
+    return shortened
+
+
+def _omit_result_history(result: SimulationResult) -> tuple[str, ...]:
+    if not result.history:
+        return ()
+    digest = hashlib.sha256("\n".join(result.history).encode("utf-8")).hexdigest()
+    return (
+        f"result_history_omitted=lines:{len(result.history)};sha256:{digest};"
+        "full_history=available-in-hdf5-or-summary-metadata",
+    )
+
+
+def _reader_history_bytes(
+    history: str,
+    *,
+    format_name: str,
+    reader_version_line: str,
+) -> int:
+    """Return the largest HISTORY byte count a RadioSim reader will measure.
+
+    Each reader compares its own count with ``_PROJECTION_HISTORY_LIMIT``, and
+    none of them counts the text this module joins:
+
+    * UVFITS: pyuvdata writes one ``add_history`` per line, which Astropy cuts
+      into 72-character cards.  The header screen joins the right-stripped card
+      values with newlines; pyuvdata's reader joins the card values and appends
+      its version line.
+    * Measurement Set: pyuvdata writes one ``HISTORY`` row per line.  The table
+      screen counts the messages and one newline between rows; pyuvdata's
+      reader adds its measurement-set framing, one newline per row and its
+      version line.
+    """
+    lines = history.splitlines()
+    if format_name == "uvfits":
+        fits = import_module("astropy.io.fits")
+        header = fits.Header()
+        for line in lines:
+            header.add_history(line)
+        cards = [card for card in header.cards if card.keyword == "HISTORY"]
+        screened = "\n".join(card.image[8:].rstrip(" ") for card in cards)
+        loaded = str(header["HISTORY"]) + reader_version_line
+        return max(len(screened.encode()), len(loaded.encode()))
+    screened_ms = "\n".join(lines)
+    loaded_ms = (
+        _PYUVDATA_MS_HISTORY_FRAME
+        + "".join(f"{line}\n" for line in lines)
+        + reader_version_line
+    )
+    return max(len(screened_ms.encode()), len(loaded_ms.encode()))
 
 
 def _stored_visibility_dtype(
@@ -1374,6 +1481,7 @@ def project_simulation_result(
         format_name=format,
         stored_visibility_dtype=stored_dtype.name,
         normalized_autos=normalized_autos,
+        reader_version_line=str(uvdata.pyuvdata_version_str),
     )
     uvdata.history = "\n".join(history + (projection_line,))
     if uvdata.check() is not True:
