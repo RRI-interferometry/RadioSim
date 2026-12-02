@@ -654,6 +654,8 @@ def test_other_healpix_units_are_refused_by_both_loaders(tmp_path, loader, unit)
         # Megakelvin with a Rayleigh-Jeans qualifier: astropy does not spell
         # it, so the all-uppercase rule of the added spellings applies.
         assert "cannot distinguish" in _refusal(loader, path)
+    elif unit in ("dex(K)", "(K, K)"):
+        assert "structured or logarithmic" in _refusal(loader, path)
     else:
         _ = _refusal(loader, path)
 
