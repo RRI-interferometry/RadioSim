@@ -562,6 +562,17 @@ def test_older_file_layout_in_another_frame_is_refused(tmp_path, loader, layout)
 
 
 @pytest.mark.parametrize("loader", LOADERS)
+@pytest.mark.parametrize("layout", ["group", "hpx_frame", "frame"])
+@pytest.mark.parametrize("name", ["SUPERGALACTIC", "Fk5", "GalacticLSR"])
+def test_refused_frame_is_reported_as_stored(tmp_path, loader, layout, name):
+    path = _write("healpix", tmp_path / "frame.skyh5")
+    _write_frame_name(path, layout, name)
+    message = _refusal(loader, path)
+    assert f"coordinate frame {name!r}" in message
+    assert f"coordinate frame {name.lower()!r}" not in message
+
+
+@pytest.mark.parametrize("loader", LOADERS)
 def test_file_that_states_no_frame_is_refused_by_name(tmp_path, loader):
     path = _write("healpix", tmp_path / "noframe.skyh5")
     with h5py.File(path, "r+") as handle:
@@ -749,6 +760,13 @@ _TEMPERATURE_UNITS = {
     "kK": Fraction(1000),
     "MK": Fraction(10**6),
     "TK": Fraction(10**12),
+    # Beyond 10**22 no float64 holds the prefix.
+    "qK": Fraction(1, 10**30),
+    "rK_RJ": Fraction(1, 10**27),
+    "yK": Fraction(1, 10**24),
+    "YK": Fraction(10**24),
+    "RK": Fraction(10**27),
+    "QK": Fraction(10**30),
 }
 
 

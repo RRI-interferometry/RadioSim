@@ -303,25 +303,73 @@ def _exact_unit_scale(scale: float) -> Fraction:
     return Fraction(scale)
 
 
+#: Largest ``k`` for which ``10**k`` is exactly a float64 (``5**22 < 2**53``).
+_LARGEST_EXACT_FLOAT_POWER_OF_TEN = 22
+
+
+def _power_of_ten_exponent(exact: Fraction) -> int | None:
+    """Return ``k`` when ``exact`` is ``10**k`` for an integer ``k``, else None."""
+    exponent = round(math.log10(exact))
+    return exponent if exact == Fraction(10) ** exponent else None
+
+
+def _scale_by_power_of_ten_exactly(data: np.ndarray, exponent: int) -> np.ndarray:
+    """Return the correctly rounded ``data * 10**exponent``, element by element.
+
+    Each finite value is split into the integers of
+    :meth:`float.as_integer_ratio` and divided as Python integers, which
+    CPython rounds correctly (subnormal results included); a product too large
+    for a float becomes the infinity of its sign, which is its correct
+    rounding. NaN and infinities pass through, and the sign of zero is kept.
+    This runs in Python, about a microsecond per value, so it is used only
+    where ``10**exponent`` is not a float64.
+    """
+    flat = data.ravel()
+    result = flat.copy()
+    finite = np.isfinite(flat)
+    scaled: list[float] = []
+    if exponent < 0:
+        divisor = 10**-exponent
+        for value in flat[finite].tolist():
+            numerator, denominator = float(value).as_integer_ratio()
+            scaled.append(numerator / (denominator * divisor))
+    else:
+        factor = 10**exponent
+        for value in flat[finite].tolist():
+            numerator, denominator = float(value).as_integer_ratio()
+            try:
+                scaled.append((numerator * factor) / denominator)
+            except OverflowError:
+                scaled.append(math.copysign(math.inf, numerator))
+    result[finite] = np.asarray(scaled, dtype=np.float64)
+    return np.copysign(result, flat).reshape(data.shape)
+
+
 def scale_by_unit(values: np.ndarray, scale: float) -> np.ndarray:
     """Return ``values`` times a unit's ``scale`` in float64.
 
-    A power-of-ten scale (an SI prefix, as in ``mK`` or ``kK``) is applied
-    exactly: the values are divided by ``10**k`` for ``scale = 10**-k`` and
-    multiplied by ``10**k`` otherwise, both exact integers up to ``10**22``,
-    so every result is the correctly rounded product of the stored value and
-    the exact prefix. Multiplying by the float ``0.001`` is not: it is one ulp
-    off for some values. Any other scale is multiplied as the float it is.
+    A power-of-ten scale (every SI prefix, ``qK`` to ``QK``) is applied
+    exactly: every result is the correctly rounded product of the stored
+    value and the exact ``10**k``. For ``|k| <= 22``, where ``10**k`` is an
+    exact float64, the values are divided by ``10**-k`` or multiplied by
+    ``10**k`` in NumPy, which IEEE arithmetic rounds correctly. Beyond that
+    (``q``, ``r``, ``y``, ``Y``, ``R``, ``Q``) no float64 holds ``10**k``, so
+    :func:`_scale_by_power_of_ten_exactly` computes each value in exact
+    integer arithmetic, more slowly. Multiplying by the float ``0.001`` is not
+    exact: it is one ulp off for some values. Any other scale is multiplied as
+    the float it is.
     """
     data = np.asarray(values, dtype=np.float64)
-    exact = _exact_unit_scale(scale)
-    if exact.numerator == 1 and exact.denominator <= 10**22:
-        if exact.denominator == 10 ** round(math.log10(exact.denominator)):
-            return data / float(exact.denominator)
-    if exact.denominator == 1 and exact.numerator <= 10**22:
-        if exact.numerator == 10 ** round(math.log10(exact.numerator)):
-            return data * float(exact.numerator)
-    return data * scale
+    exponent = _power_of_ten_exponent(_exact_unit_scale(scale))
+    if exponent is None:
+        return data * scale
+    if exponent < -_LARGEST_EXACT_FLOAT_POWER_OF_TEN:
+        return _scale_by_power_of_ten_exactly(data, exponent)
+    if exponent < 0:
+        return data / float(10**-exponent)
+    if exponent <= _LARGEST_EXACT_FLOAT_POWER_OF_TEN:
+        return data * float(10**exponent)
+    return _scale_by_power_of_ten_exactly(data, exponent)
 
 
 def surface_brightness_to_kelvin(

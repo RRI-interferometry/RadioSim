@@ -12,6 +12,7 @@ reference-pixel area ``|CDELT1 CDELT2|``.
 from __future__ import annotations
 
 import math
+from fractions import Fraction
 from pathlib import Path
 
 import astropy.units as u
@@ -25,7 +26,10 @@ from radiosim.core.precision import PrecisionConfig
 from radiosim.core.sky.loaders.fits import load_fits_image
 from radiosim.core.sky.loaders.pyradiosky import load_pyradiosky_file
 from radiosim.core.sky.loaders.skyh5_multifile import load_skyh5_multifile
-from radiosim.core.sky.support.brightness import parse_brightness_unit
+from radiosim.core.sky.support.brightness import (
+    parse_brightness_unit,
+    scale_by_unit,
+)
 
 pytest.importorskip("reproject")
 
@@ -337,6 +341,56 @@ def test_fits_logarithmic_bunit_is_refused(tmp_path, precision, bunit):
 def test_parser_refuses_logarithmic_and_structured_units(unit):
     with pytest.raises(ValueError, match="is a logarithmic or structured unit"):
         parse_brightness_unit(unit)
+
+
+#: Every SI prefix astropy knows, smallest to largest.
+_SI_PREFIXES = "qryzafpnum kMGTPEZYRQ".replace(" ", "")
+
+
+def _prefix_test_values() -> np.ndarray:
+    """5,000 signed values across the float64 range, plus edge values."""
+    rng = np.random.default_rng(20261202)
+    spread = rng.standard_normal(5000) * 10.0 ** rng.uniform(-300, 300, 5000)
+    edges = [0.0, -0.0, 5e-324, -5e-324, 2.2e-308, 1.0, 1.7e308, -1.7e308]
+    return np.concatenate([spread, edges])
+
+
+def _correctly_rounded(value: float, scale: Fraction) -> float:
+    try:
+        result = float(Fraction(value) * scale)
+    except OverflowError:
+        return math.copysign(math.inf, value)
+    return math.copysign(result, value) if result == 0 else result
+
+
+@pytest.mark.parametrize("prefix", list(_SI_PREFIXES))
+def test_every_si_prefix_is_applied_exactly(prefix):
+    unit = u.Unit(f"{prefix}K")
+    exponent = round(math.log10(unit.to(u.K)))
+    scale = Fraction(10) ** exponent
+    assert prefix in "qryYRQ" or abs(exponent) <= 21
+    values = _prefix_test_values()
+
+    scaled = scale_by_unit(values, unit.to(u.K))
+
+    expected = np.array([_correctly_rounded(v, scale) for v in values.tolist()])
+    # Bit for bit: the sign of zero and infinities included.
+    np.testing.assert_array_equal(scaled.view(np.int64), expected.view(np.int64))
+
+
+@pytest.mark.parametrize("prefix", ["q", "Q"])
+def test_outer_prefixes_keep_shape_nan_and_infinities(prefix):
+    scale = u.Unit(f"{prefix}K").to(u.K)
+    values = np.array([[np.nan, np.inf], [-np.inf, 3.0]], dtype=np.float32)
+
+    scaled = scale_by_unit(values, scale)
+
+    assert scaled.dtype == np.float64
+    assert scaled.shape == (2, 2)
+    assert np.isnan(scaled[0, 0])
+    assert scaled[0, 1] == np.inf
+    assert scaled[1, 0] == -np.inf
+    assert scaled[1, 1] == float(3 * Fraction(10) ** round(math.log10(scale)))
 
 
 # --------------------------------------------------------------------------- #

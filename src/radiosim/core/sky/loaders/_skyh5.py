@@ -248,7 +248,7 @@ def healpix_coordinate_frame(name: Any, *, source: str) -> str:
         )
     if frame not in _HEALPIX_FRAMES:
         raise ValueError(
-            f"{source} stores its HEALPix map in the coordinate frame {frame!r}. "
+            f"{source} stores its HEALPix map in the coordinate frame {stated!r}. "
             "RadioSim reads HEALPix files in ICRS or Galactic only; rewrite the "
             "file in one of them."
         )
