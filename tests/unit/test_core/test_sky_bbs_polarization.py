@@ -640,18 +640,19 @@ def test_zero_qu_at_a_reference_wavelength_store_positive_zeros(tmp_path, lambda
         ("Q, U, ReferenceWavelength, RotationMeasure", "0, 0, 1.5, 2.0"),
     ],
 )
-def test_zero_polarization_needs_no_reference_frequency(tmp_path, columns, values):
-    """As in DP3: there is no Q/U to rotate."""
-    point = _load(
-        tmp_path,
-        f"Name, Type, Ra, Dec, I, {columns}",
-        f"a, POINT, 01:00:00, +10.00.00, 10.0, {values}",
-    ).point
-    np.testing.assert_array_equal(point.stokes_q, [0.0])
-    np.testing.assert_array_equal(point.stokes_u, [0.0])
-    np.testing.assert_array_equal(point.polarization.rotation_measure, [2.0])
-    for nu in FREQUENCIES_HZ:
-        assert _loaded_qu(point, nu) == (0.0, 0.0)
+def test_zero_polarization_needs_a_reference_frequency(tmp_path, columns, values):
+    """DP3 loads it (there is no Q/U to rotate); decision D09 item 1 asks for a
+    reference frequency whenever the rotation measure is nonzero."""
+    with pytest.raises(
+        ValueError,
+        match=r"pol\.skymodel, line 2: BBS source 'a': RotationMeasure=2 needs a "
+        "positive ReferenceFrequency",
+    ):
+        _load(
+            tmp_path,
+            f"Name, Type, Ra, Dec, I, {columns}",
+            f"a, POINT, 01:00:00, +10.00.00, 10.0, {values}",
+        )
 
 
 def test_zero_fraction_with_a_spectral_index_still_needs_a_reference(tmp_path):
@@ -802,11 +803,25 @@ def test_qu_without_rotation_measure_are_stored_as_written(tmp_path):
 
 @pytest.mark.parametrize("terms", ["-0.7 3.0", "-0.7 0", "0 3.0"])
 def test_legacy_fixed_columns_have_no_reference_for_a_spectrum(tmp_path, terms):
-    """The 12-column form has no reference frequency, so a spectrum is refused."""
+    """A 12-column row with a reference frequency of 0 cannot carry a spectrum."""
     path = tmp_path / "fixed.skymodel"
     path.write_text(f"10.0 20.0 5.0 0.5 -0.2 0.1 0 {terms} 0 0 0\n")
-    with pytest.raises(ValueError, match="no positive reference frequency"):
+    with pytest.raises(
+        ValueError,
+        match=r"fixed\.skymodel, line 1: BBS source '': .* needs a positive "
+        r"ReferenceFrequency, and the row has 0 Hz\. In the numeric layout",
+    ):
         load_bbs(str(path), precision=PrecisionConfig.standard())
+
+
+def test_legacy_fixed_columns_carry_a_reference_frequency(tmp_path):
+    """The seventh column of the 12-column form is the reference frequency."""
+    path = tmp_path / "fixed.skymodel"
+    path.write_text("10.0 20.0 5.0 0.5 -0.2 0.1 150e6 -0.7 3.0 0 0 0\n")
+    point = load_bbs(str(path), precision=PrecisionConfig.standard()).point
+    np.testing.assert_array_equal(point.ref_freq, [150e6])
+    np.testing.assert_array_equal(point.spectral_index, [-0.7])
+    np.testing.assert_array_equal(point.polarization.rotation_measure, [3.0])
 
 
 def test_legacy_fixed_columns_load_flat_sources(tmp_path):

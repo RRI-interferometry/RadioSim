@@ -806,6 +806,42 @@ def _missing_stokes_i_message(
     )
 
 
+def _require_bbs_reference_frequency(
+    *,
+    source_name: str,
+    ref_freq: float,
+    spectral_terms: list[float],
+    rotation_measure: float,
+    has_format_line: bool,
+) -> None:
+    """Refuse a row whose spectrum needs a reference frequency it lacks.
+
+    The same rule as :class:`~..containers.point.PointSourceData`, checked per
+    row so the caller can name the file and line: a nonzero spectral term or
+    rotation measure needs a positive finite ReferenceFrequency. A NaN term
+    counts as nonzero.
+    """
+    if math.isfinite(ref_freq) and ref_freq > 0:
+        return
+    needs: list[str] = []
+    if any(term != 0 for term in spectral_terms):
+        needs.append(f"SpectralIndex {spectral_terms}")
+    if rotation_measure != 0:
+        needs.append(f"RotationMeasure={rotation_measure:g}")
+    if not needs:
+        return
+    where = (
+        "Give the row a ReferenceFrequency, or the Format line a default one."
+        if has_format_line
+        else "In the numeric layout of a file without a format line the "
+        "seventh column is the ReferenceFrequency."
+    )
+    raise ValueError(
+        f"BBS source {source_name!r}: {' and '.join(needs)} needs a positive "
+        f"ReferenceFrequency, and the row has {ref_freq:g} Hz. {where}"
+    )
+
+
 def _parse_bbs_row(
     columns: list[str],
     fields: list[str],
@@ -927,6 +963,13 @@ def _parse_bbs_row(
         # DP3). A logarithmic row keeps RadioSim's historical -0.7 default, which
         # needs a reference frequency; without one the row is flat.
         si_coeffs = [-0.7] if logarithmic_si and src_ref_freq > 0 else [0.0]
+    _require_bbs_reference_frequency(
+        source_name=source_name,
+        ref_freq=src_ref_freq,
+        spectral_terms=si_coeffs,
+        rotation_measure=rm,
+        has_format_line=has_format_line,
+    )
 
     # Gaussian morphology (with OSKAR-style aliases).
     major = float(get("majoraxis", "0"))

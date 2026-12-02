@@ -189,7 +189,11 @@ class TestBbsRowsWithoutAReference:
         assert np.array_equal(_stokes_i(sky, 2 * NU0), [5.0])
 
     def test_a_row_that_states_a_slope_is_refused(self, tmp_path):
-        with pytest.raises(ValueError, match="no positive reference frequency"):
+        with pytest.raises(
+            ValueError,
+            match=r"sloped\.skymodel, line 2: BBS source 'a': SpectralIndex \[-0\.5\] "
+            "needs a positive ReferenceFrequency, and the row has 0 Hz",
+        ):
             self._load(tmp_path / "sloped.skymodel", ", SpectralIndex='[]'", ", [-0.5]")
 
 
