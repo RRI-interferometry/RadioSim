@@ -1315,14 +1315,41 @@ Characterization: the eight `osx-arm64-py311` and `osx-arm64-py312` cells of
 are re-measured, each in two fresh processes. The tables hold no cell of
 another platform, and none could be measured.
 
+## Bright-source subtraction states its inpainting method (2026-12-02)
+
+- `subtract_bright_sources(...)` needs `inpaint_method` whenever
+  `inpaint_mask_sigma > 0` (the default 3): `"minimum_curvature"`,
+  `"harmonic"` (with `inpaint_lmax`, from 0 to `3 * nside - 1`) or
+  `"fitted_background"`. There is no default. With `inpaint_mask_sigma=0` no
+  `inpaint_*` argument is accepted.
+- The old fill (whole-channel mean seed, 80 iterations, no convergence error)
+  is gone, so every inpainted map changes. To stay closest to the old method,
+  `"harmonic"` is its repaired form; the changelog's real-map comparison gives
+  the size of the change for each method.
+- `inpaint_max_iterations` and `inpaint_rtol` now default to 1000 and 1e-6 and
+  belong to `"harmonic"` only; passing them with another method raises.
+- A fill that fails raises `InpaintError` (a `ValueError`): a hole with no known
+  pixel around it, a harmonic fill that does not converge (lower
+  `inpaint_lmax` or raise `inpaint_max_iterations`), a harmonic fill on a map
+  with non-finite pixels, or a fill that takes a channel that was positive at
+  every finite pixel to zero or below.
+- `SourceSubtractionReport` has a required `inpaint` field (`InpaintSettings`
+  or `None`); code that builds a report by hand must pass it. A map subtracted
+  with `inpaint_mask_sigma=0` records `source_subtraction_method="gaussian_fit"`.
+- `prepare_sky_model` raises when a point catalogue is combined with both a
+  `per_channel`-subtracted map and a `reference`-subtracted map; combine each
+  map with its own catalogue.
+
 ## Bright-source subtraction states its gate mode (2026-12-01)
 
 - `subtract_bright_sources(...)` needs `gate_mode="reference"` or
   `gate_mode="per_channel"`. In the changelog's samples, `"reference"` with
   every source above the threshold in every channel gave the previous maps
   apart from the exact FWHM-to-sigma factor, whose effect depends on the map
-  (NSIDE 32, 5 K): 1.1e-7 K at its three named positions under `precise`, and up
-  to 1.4e-3 K over eight draws of three positions from `default_rng(11)`. A
+  (NSIDE 32, 5 K, with the fill of that time): up to 3.8e-4 K under `standard`
+  over eight draws of three positions from `default_rng(11)`; under `precise`
+  the figure depends on round-off in how the map is built (1.4e-3 K in one
+  construction, 4.7e-5 K in another). A
   candidate that fails the gate is now left untouched; it used to be
   inpainted.
 - A source above the threshold at `frequency_hz` is removed in every channel
@@ -1335,8 +1362,8 @@ another platform, and none could be measured.
   source reported `width_at_bound` is wider than the fit can follow (FWHM 5
   pixels); subtract it with a catalogue. `ABOVE_THRESHOLD` from automatic
   detection is not proof that less than `flux_limit_jy` is left (the changelog's
-  known limits give the sizes, up to 52.4 Jy left at a 10 Jy limit in its
-  sample); check the residual, or use a catalogue, before combining such a map
+  known limits give the sizes for each inpainting method, up to 33.6 Jy left at
+  a 10 Jy limit in its sample); check the residual, or use a catalogue, before combining such a map
   with a catalogue of the same sources. To declare a
   status you established yourself, replace it together with
   `source_subtraction_report=None`.

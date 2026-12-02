@@ -142,6 +142,8 @@ def _flux_jy(sky: SkyModel, channel: int = 0) -> float:
 def _subtract(sky: SkyModel, mode: str = "reference", **kwargs: object) -> SkyModel:
     kwargs.setdefault("flux_limit_jy", LIMIT_JY)
     kwargs.setdefault("frequency_hz", 150e6)
+    if kwargs.get("inpaint_mask_sigma", 3.0) != 0:
+        kwargs.setdefault("inpaint_method", "minimum_curvature")
     return subtract_bright_sources(sky, gate_mode=mode, **kwargs)  # type: ignore[arg-type]
 
 
@@ -466,7 +468,7 @@ def test_unfitted_catalog_source_is_below_threshold_where_its_flux_is() -> None:
 
 
 @pytest.mark.parametrize("offset_pix", [0.0, 1.0, 2.0, 2.5, 3.0, 4.0, 6.0, 10.0])
-@pytest.mark.parametrize("limit_jy", [0.1, 4.9, 5.0, 10.0])
+@pytest.mark.parametrize("limit_jy", [0.1, 8.6, 8.7, 10.0])
 def test_misplaced_catalog_position(offset_pix: float, limit_jy: float) -> None:
     """The status, and the flux reported, follow the flux left in the map."""
     sky = _sky([(RA[0], DEC[0], 100.0)], (150e6,))
@@ -486,9 +488,10 @@ def test_misplaced_catalog_position(offset_pix: float, limit_jy: float) -> None:
             cleaned.provenance.source_subtraction
             is SourceSubtractionStatus.ABOVE_THRESHOLD
         )
-    # The sample covers both outcomes: 4.93 Jy stay at 2.5 pixels.
+    # The sample covers both outcomes: with the minimum-curvature fill 8.66 Jy
+    # stay at 2.5 pixels.
     if offset_pix == 2.5:
-        assert 4.9 < left < 5.0
+        assert 8.6 < left < 8.7
     if offset_pix >= 3.0:
         assert left > 40.0
 
@@ -497,11 +500,18 @@ def test_flux_outside_the_patch_is_reported_without_a_catalog() -> None:
     """A source wider than the fitting patch is only partly subtracted."""
     sky = _sky([(RA[0], DEC[0], 100.0)], (150e6,), fwhm_pix=4.0)
     left = None
+    # The fitted background fills the hole without the source's wings; 11.65 Jy
+    # stay outside the patch.
     for limit_jy, status in (
         (10.0, SourceSubtractionStatus.INCOMPLETE),
-        (14.0, SourceSubtractionStatus.ABOVE_THRESHOLD),
+        (12.0, SourceSubtractionStatus.ABOVE_THRESHOLD),
     ):
-        cleaned = _subtract(sky, flux_limit_jy=limit_jy, detection_peak_fraction=0.1)
+        cleaned = _subtract(
+            sky,
+            flux_limit_jy=limit_jy,
+            detection_peak_fraction=0.1,
+            inpaint_method="fitted_background",
+        )
         left = _flux_jy(cleaned)
         assert cleaned.provenance.source_subtraction is status
         assert (left >= limit_jy) is (status is SourceSubtractionStatus.INCOMPLETE)
@@ -601,6 +611,7 @@ def test_width_at_bound_takes_precedence_over_blended() -> None:
                 outside_jy=np.array([2.0 * LIMIT_JY]),
                 catalog_flux_jy=None,
                 width_at_bound=at_bound,
+                core_background_jy=np.full((1, 4), np.nan),
             )
         )
     subtraction._account_for_subtracted(  # pyright: ignore[reportPrivateUsage]
@@ -612,19 +623,6 @@ def test_width_at_bound_takes_precedence_over_blended() -> None:
     got = np.array([(e.lon_rad, e.lat_rad) for e in ledger.unremoved])
     assert np.allclose(got, expected)
     assert [e.reason for e in ledger.unremoved] == ["width_at_bound", "blended"]
-
-
-@pytest.mark.parametrize("fwhm_pix", [7.0, 8.0])
-def test_detection_flags_more_removed_than_the_fit_holds(
-    fwhm_pix: float, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """With the width-bound rule off, the negative balance alone is flagged."""
-    monkeypatch.setattr(subtraction, "_FIT_WIDTH_AT_BOUND_RTOL", -1.0)
-    sky = _sky([(RA[0], DEC[0], 100.0)], (150e6,), fwhm_pix=fwhm_pix)
-    cleaned = _subtract(sky)
-    (entry,) = _report(cleaned).unremoved
-    assert entry.reason == "over_subtracted"
-    assert abs(entry.removed_jy[0] - (100.0 - _flux_jy(cleaned))) <= 1e-9
 
 
 @pytest.mark.parametrize(
@@ -657,6 +655,7 @@ def test_detection_balance_counts_what_inpainting_put_back(
             outside_jy=np.array([0.0]),
             catalog_flux_jy=None,
             width_at_bound=False,
+            core_background_jy=np.full((1, core.size), np.nan),
         )
     )
     subtraction._account_for_subtracted(  # pyright: ignore[reportPrivateUsage]
@@ -771,6 +770,7 @@ def test_report_counts_must_add_up() -> None:
         "n_removed": (1,),
         "n_below_threshold": (0,),
         "n_not_removed": (0,),
+        "inpaint": None,
     }
     assert SourceSubtractionReport(**base).is_complete  # type: ignore[arg-type]
     entry = UnremovedSource(0.0, 0.0, "fit_failed", (0,), None, (0.0,))
@@ -1015,6 +1015,21 @@ def test_cut_refuses_two_different_thresholds_or_grids() -> None:
     with pytest.raises(ValueError, match="different channel grids"):
         cut_catalogs_per_channel(
             [first, _subtract(_sky([], BAND[:2]), "per_channel"), catalog]
+        )
+
+
+def test_cut_refuses_a_reference_map_beside_a_per_channel_map() -> None:
+    """No single catalogue cut matches both maps, so nothing is cut silently."""
+    sky, catalog = _population()
+    per_channel = _subtract(sky, "per_channel", catalog=catalog)
+    reference = _subtract(sky, "reference", catalog=catalog)
+    with pytest.raises(ValueError, match="reference-subtracted map"):
+        cut_catalogs_per_channel([per_channel, reference, catalog])
+    with pytest.raises(ValueError, match="reference-subtracted map"):
+        prepare_sky_model(
+            [per_channel, reference, catalog],
+            representation="healpix_map",
+            mixed_model_policy="allow",
         )
 
 

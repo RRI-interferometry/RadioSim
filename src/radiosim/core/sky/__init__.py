@@ -22,6 +22,8 @@ from .combine.pipeline import prepare_sky_model
 from .combine.regrid import regrid_healpix_model
 from .containers import (
     HealpixData,
+    InpaintMethod,
+    InpaintSettings,
     MonopoleConvention,
     PointSourceData,
     PointSpectrum,
@@ -130,6 +132,8 @@ __all__ = [
     "SkyCoverage",
     "SkyFootprint",
     "MonopoleConvention",
+    "InpaintMethod",
+    "InpaintSettings",
     "SourceSubtractionReport",
     "SourceSubtractionStatus",
     "SubtractionGateMode",

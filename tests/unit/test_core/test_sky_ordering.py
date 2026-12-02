@@ -217,6 +217,7 @@ class TestNestEndToEnd:
             frequency_hz=150e6,
             max_sources=5,
             gate_mode="reference",
+            inpaint_method="minimum_curvature",
         )
         assert result.healpix is not None
         assert result.healpix.ordering == "nest"

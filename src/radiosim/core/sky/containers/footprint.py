@@ -66,6 +66,22 @@ class SubtractionGateMode(str, Enum):
     PER_CHANNEL = "per_channel"
 
 
+class InpaintMethod(str, Enum):
+    """How the pixels masked around a subtracted source are filled.
+
+    ``MINIMUM_CURVATURE``: a thin-plate spline through the known pixels around
+    each hole, on the plane tangent at the hole's centre (Remazeilles, Dickinson
+    & Banday 2015, §3.4.2). ``HARMONIC``: repeated band limiting at a stated
+    ``lmax``, seeded with the mean of the known pixels bordering each hole, run
+    to a stated convergence. ``FITTED_BACKGROUND``: the planar background of
+    each source's own Gaussian fit.
+    """
+
+    MINIMUM_CURVATURE = "minimum_curvature"
+    HARMONIC = "harmonic"
+    FITTED_BACKGROUND = "fitted_background"
+
+
 DEFAULT_COVERAGE_FOOTPRINT_NSIDE = 256
 DEFAULT_COVERAGE_FOOTPRINT_COORDINATE_FRAME = "icrs"
 

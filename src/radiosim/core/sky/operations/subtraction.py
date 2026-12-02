@@ -18,6 +18,8 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from ..containers import (
+    InpaintMethod,
+    InpaintSettings,
     SourceSubtractionReport,
     SourceSubtractionStatus,
     SubtractionGateMode,
@@ -33,6 +35,14 @@ from ..support.frequencies import FREQUENCY_MATCH_TOLERANCE_HZ, match_channel_in
 from ..support.healpix_geometry import gnomonic_rotate, pixel_solid_angle
 from ..support.healpy import lazy_healpy as hp
 from ..support.point_flux import point_stokes_at_frequency
+from .inpainting import (
+    DEFAULT_HARMONIC_MAX_ITERATIONS,
+    DEFAULT_HARMONIC_RTOL,
+    InpaintError,
+    fill_from_values,
+    fill_harmonic,
+    fill_minimum_curvature,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -58,12 +68,6 @@ _DEFAULT_DETECTION_PEAK_FRACTION: float = 0.2
 # this caps the warned regime to ≲ 5 s worth of fitting; users hitting
 # thousands of fits get a heads-up so they can cap with ``max_sources``.
 _SUBTRACT_FIT_COUNT_WARN_THRESHOLD: int = 1000
-
-# Stop criteria for the harmonic-space inpaint loop.  80 iterations is more
-# than sufficient for an ℓ_max ≈ 2·nside band-limited fill at the rtol below;
-# tighten only if the inpainted pixels visibly diverge.
-_DEFAULT_INPAINT_MAX_ITERATIONS: int = 80
-_DEFAULT_INPAINT_RTOL: float = 1e-3
 
 # FWHM = 2·sqrt(2·ln 2)·σ for a Gaussian. Sets the fit's starting width and its
 # width bounds.
@@ -526,47 +530,6 @@ def _multifreq_fit_to_channel_params(
     )
 
 
-def _inpaint_by_alm(
-    maps: np.ndarray,
-    nside: int,
-    mask_pixels: np.ndarray,
-    max_iterations: int,
-    rtol: float,
-) -> np.ndarray:
-    """Iteratively fill ``mask_pixels`` by harmonic-space smoothing.
-
-    At each iteration the current map is round-tripped through
-    :func:`healpy.map2alm` and :func:`alm2map` — which implicitly
-    band-limits at ``ℓ_max = 2·nside`` — and the *masked* pixels are
-    replaced by the smoothed values.  Unmasked pixels stay untouched.
-
-    Returns a fresh array in all cases; the input ``maps`` is never
-    returned or mutated in place.
-    """
-    if mask_pixels.size == 0:
-        return maps.astype(maps.dtype, copy=True)
-
-    working = maps.astype(np.float64, copy=True)
-    for fi in range(working.shape[0]):
-        chan = working[fi]
-        unmasked = np.ones_like(chan, dtype=bool)
-        unmasked[mask_pixels] = False
-        baseline = float(np.mean(chan[unmasked])) if np.any(unmasked) else 0.0
-        chan[mask_pixels] = baseline
-
-        ref_scale = max(abs(chan).max(), 1e-30)
-        for _ in range(max_iterations):
-            alm = hp.map2alm(chan, lmax=None, use_weights=False, iter=1)
-            smoothed = hp.alm2map(alm, nside=nside)
-            delta = np.abs(smoothed[mask_pixels] - chan[mask_pixels]).max()
-            chan[mask_pixels] = smoothed[mask_pixels]
-            if delta <= rtol * ref_scale:
-                break
-        working[fi] = chan
-
-    return working.astype(maps.dtype, copy=False)
-
-
 def _catalog_map_angles(
     ra_rad: np.ndarray,
     dec_rad: np.ndarray,
@@ -891,7 +854,9 @@ class _SubtractedCandidate:
     of the subtracted Gaussian over the patch, and the fitted Gaussian's flux
     outside it. ``patch`` is the pixels it was subtracted from and ``core`` the
     part of them handed to inpainting, in ``channels``. ``width_at_bound`` is
-    true when the fitted width ended on its upper bound.
+    true when the fitted width ended on its upper bound. ``core_background_jy``,
+    shape ``(n_freq, core.size)``, is the fit's planar background on ``core``
+    (Jy/pixel) in the subtracted channels and NaN elsewhere.
     """
 
     center: int
@@ -902,6 +867,7 @@ class _SubtractedCandidate:
     outside_jy: np.ndarray
     catalog_flux_jy: np.ndarray | None
     width_at_bound: bool
+    core_background_jy: np.ndarray
 
 
 class _SubtractionLedger:
@@ -1030,13 +996,16 @@ def _apply_multifreq_fit_to_buffers(
     xr = (px - x0_fit) * cos_pa + (py - y0_fit) * sin_pa
     yr = -(px - x0_fit) * sin_pa + (py - y0_fit) * cos_pa
     ellipse_r2 = (xr / sigma_M_fit) ** 2 + (yr / sigma_m_fit) ** 2
-    core = patch[ellipse_r2 <= inpaint_mask_sigma**2]
+    in_core = ellipse_r2 <= inpaint_mask_sigma**2
+    core = patch[in_core]
 
     channels = np.flatnonzero(gate).tolist()
     if not channels:
         return
     subtracted_jy = np.zeros(n_freq, dtype=np.float64)
     outside_jy = np.zeros(n_freq, dtype=np.float64)
+    core_background_jy = np.full((n_freq, core.size), np.nan)
+    baselines = np.asarray(fit["baselines"])
     for ch in channels:
         params = _multifreq_fit_to_channel_params(fit, ch)
         model_vals = _evaluate_elliptical_gaussian(params, px, py)
@@ -1044,6 +1013,8 @@ def _apply_multifreq_fit_to_buffers(
         inpaint_mask[ch, core] = True
         subtracted_jy[ch] = float(np.sum(model_vals))
         outside_jy[ch] = _fitted_flux_outside_patch(center, patch, fit, ch, nside)
+        bx, by, c0 = baselines[ch]
+        core_background_jy[ch] = bx * px[in_core] + by * py[in_core] + c0
     ledger.subtracted.append(
         _SubtractedCandidate(
             center=center,
@@ -1055,6 +1026,7 @@ def _apply_multifreq_fit_to_buffers(
             catalog_flux_jy=catalog_flux_jy,
             width_at_bound=sigma_M_fit
             >= sigma_init * _FIT_SIGMA_MAX_FACTOR * (1.0 - _FIT_WIDTH_AT_BOUND_RTOL),
+            core_background_jy=core_background_jy,
         )
     )
 
@@ -1308,6 +1280,234 @@ def _record_dropped_candidates(
         )
 
 
+def _resolve_inpaint_settings(
+    *,
+    inpaint_mask_sigma: float,
+    inpaint_method: InpaintMethod | str | None,
+    inpaint_lmax: int | None,
+    inpaint_max_iterations: int | None,
+    inpaint_rtol: float | None,
+    nside: int,
+) -> InpaintSettings | None:
+    """Check the inpainting arguments and return what will be recorded."""
+    sigma = float(inpaint_mask_sigma)
+    if not (math.isfinite(sigma) and sigma >= 0.0):
+        raise ValueError(
+            "subtract_bright_sources: inpaint_mask_sigma must be finite and >= 0, "
+            f"got {inpaint_mask_sigma!r}."
+        )
+    harmonic_args = {
+        "inpaint_lmax": inpaint_lmax,
+        "inpaint_max_iterations": inpaint_max_iterations,
+        "inpaint_rtol": inpaint_rtol,
+    }
+    if sigma == 0.0:
+        given = [name for name, value in harmonic_args.items() if value is not None]
+        if inpaint_method is not None:
+            given.insert(0, "inpaint_method")
+        if given:
+            raise ValueError(
+                "subtract_bright_sources: inpainting is off (inpaint_mask_sigma=0), "
+                f"so {', '.join(given)} has no effect; remove it."
+            )
+        return None
+    if inpaint_method is None:
+        raise ValueError(
+            "subtract_bright_sources: inpaint_method is required when inpainting "
+            "is on (inpaint_mask_sigma > 0); there is no default. Choose "
+            "'minimum_curvature', 'harmonic' (with inpaint_lmax) or "
+            "'fitted_background', or pass inpaint_mask_sigma=0 to leave the "
+            "subtracted pixels unfilled."
+        )
+    try:
+        method = InpaintMethod(inpaint_method)
+    except ValueError:
+        raise ValueError(
+            f"subtract_bright_sources: inpaint_method must be one of "
+            f"{[m.value for m in InpaintMethod]}, got {inpaint_method!r}."
+        ) from None
+    if method is not InpaintMethod.HARMONIC:
+        given = [name for name, value in harmonic_args.items() if value is not None]
+        if given:
+            raise ValueError(
+                f"subtract_bright_sources: {', '.join(given)} belong(s) to "
+                f"inpaint_method='harmonic', not {method.value!r}."
+            )
+        return InpaintSettings(method=method.value, mask_sigma=sigma)
+    if inpaint_lmax is None:
+        raise ValueError(
+            "subtract_bright_sources: inpaint_method='harmonic' needs "
+            "inpaint_lmax, the band limit of the fill; there is no default."
+        )
+    lmax_limit = 3 * nside - 1
+    if (
+        isinstance(inpaint_lmax, bool)
+        or int(inpaint_lmax) != inpaint_lmax
+        or not (0 <= int(inpaint_lmax) <= lmax_limit)
+    ):
+        raise ValueError(
+            "subtract_bright_sources: inpaint_lmax must be an integer from 0 to "
+            f"3*nside-1 = {lmax_limit}, got {inpaint_lmax!r}."
+        )
+    max_iterations = (
+        DEFAULT_HARMONIC_MAX_ITERATIONS
+        if inpaint_max_iterations is None
+        else inpaint_max_iterations
+    )
+    rtol = DEFAULT_HARMONIC_RTOL if inpaint_rtol is None else float(inpaint_rtol)
+    if (
+        isinstance(max_iterations, bool)
+        or int(max_iterations) != max_iterations
+        or (int(max_iterations) < 1)
+    ):
+        raise ValueError(
+            "subtract_bright_sources: inpaint_max_iterations must be a positive "
+            f"integer, got {inpaint_max_iterations!r}."
+        )
+    if not (math.isfinite(rtol) and rtol > 0.0):
+        raise ValueError(
+            f"subtract_bright_sources: inpaint_rtol must be positive, got {inpaint_rtol!r}."
+        )
+    return InpaintSettings(
+        method=method.value,
+        mask_sigma=sigma,
+        lmax=int(inpaint_lmax),
+        rtol=rtol,
+        max_iterations=int(max_iterations),
+        iterations=(),
+    )
+
+
+def _fitted_background_k(
+    ledger: _SubtractionLedger,
+    *,
+    nside: int,
+    frequencies: np.ndarray,
+    brightness_conversion: str,
+    shape: tuple[int, int],
+) -> np.ndarray:
+    """The fits' planar backgrounds on the masked pixels, in kelvin (NaN elsewhere).
+
+    A pixel in the masked core of several candidates takes the background of
+    the candidate whose centre pixel is nearest.
+    """
+    values_jy = np.full(shape, np.nan)
+    distance = np.full(shape, np.inf)
+    for item in ledger.subtracted:
+        centre = np.asarray(hp.pix2vec(nside, item.center))
+        vectors = np.asarray(hp.pix2vec(nside, item.core))
+        separation = np.arccos(np.clip(centre @ vectors, -1.0, 1.0))
+        for ch in item.channels:
+            closer = separation < distance[ch, item.core]
+            pixels = item.core[closer]
+            distance[ch, pixels] = separation[closer]
+            values_jy[ch, pixels] = item.core_background_jy[ch][closer]
+    values_k = np.full(shape, np.nan)
+    for ch in range(shape[0]):
+        known = np.isfinite(values_jy[ch])
+        if not np.any(known):
+            continue
+        if brightness_conversion == "planck" and np.any(values_jy[ch, known] <= 0.0):
+            raise InpaintError(
+                "subtract_bright_sources: inpaint_method='fitted_background' "
+                f"gives a non-positive intensity at {float(frequencies[ch]) / 1e6:.6g} "
+                "MHz, which has no Planck temperature."
+            )
+        values_k[ch, known] = flux_density_to_brightness_temp(
+            values_jy[ch, known],
+            frequency=float(frequencies[ch]),
+            solid_angle=pixel_solid_angle(nside),
+            method=brightness_conversion,
+        )
+    return values_k
+
+
+def _inpaint_subtracted(
+    new_maps: np.ndarray,
+    *,
+    input_maps: np.ndarray,
+    inpaint_mask: np.ndarray,
+    settings: InpaintSettings,
+    ledger: _SubtractionLedger,
+    nside: int,
+    frequencies: np.ndarray,
+    brightness_conversion: str,
+) -> InpaintSettings:
+    """Fill each channel's masked pixels in place; return the settings to record.
+
+    A channel whose finite input pixels are all positive must stay positive on
+    the filled pixels, or :class:`InpaintError` is raised. A channel with no
+    finite pixel, or with a finite pixel at or below zero, is not checked.
+    """
+    method = InpaintMethod(settings.method)
+    background_k = (
+        _fitted_background_k(
+            ledger,
+            nside=nside,
+            frequencies=frequencies,
+            brightness_conversion=brightness_conversion,
+            shape=new_maps.shape,
+        )
+        if method is InpaintMethod.FITTED_BACKGROUND
+        else None
+    )
+    iterations: list[int] = []
+    for channel in range(new_maps.shape[0]):
+        mask = inpaint_mask[channel]
+        if not np.any(mask):
+            iterations.append(0)
+            continue
+        context = (
+            f"subtract_bright_sources ({method.value} fill at "
+            f"{float(frequencies[channel]) / 1e6:.6g} MHz)"
+        )
+        if method is InpaintMethod.MINIMUM_CURVATURE:
+            new_maps[channel] = fill_minimum_curvature(
+                new_maps[channel], nside, mask, context=context
+            )
+        elif method is InpaintMethod.HARMONIC:
+            assert settings.lmax is not None
+            assert settings.rtol is not None
+            assert settings.max_iterations is not None
+            result = fill_harmonic(
+                new_maps[channel],
+                nside,
+                mask,
+                lmax=settings.lmax,
+                rtol=settings.rtol,
+                max_iterations=settings.max_iterations,
+                context=context,
+            )
+            new_maps[channel] = result.values
+            iterations.append(result.iterations)
+        else:
+            assert background_k is not None
+            new_maps[channel] = fill_from_values(
+                new_maps[channel], nside, mask, background_k[channel], context=context
+            )
+        # Positive means positive at every finite (observed) pixel: a partial
+        # map densified with NaN is judged on the pixels it holds.
+        observed = input_maps[channel][np.isfinite(input_maps[channel])]
+        if observed.size and np.all(observed > 0.0):
+            n_bad = int(np.count_nonzero(~(new_maps[channel][mask] > 0.0)))
+            if n_bad:
+                raise InpaintError(
+                    f"{context}: the fill takes {n_bad} pixel(s) of a map that is "
+                    "positive at every finite pixel to zero or below. Choose "
+                    "another inpaint_method or a smaller inpaint_mask_sigma."
+                )
+    if method is InpaintMethod.HARMONIC:
+        return InpaintSettings(
+            method=settings.method,
+            mask_sigma=settings.mask_sigma,
+            lmax=settings.lmax,
+            rtol=settings.rtol,
+            max_iterations=settings.max_iterations,
+            iterations=tuple(iterations),
+        )
+    return settings
+
+
 def subtract_bright_sources(
     sky: SkyModel,
     *,
@@ -1317,8 +1517,10 @@ def subtract_bright_sources(
     catalog: SkyModel | None = None,
     patch_radius_rad: float | None = None,
     inpaint_mask_sigma: float = 3.0,
-    inpaint_max_iterations: int = _DEFAULT_INPAINT_MAX_ITERATIONS,
-    inpaint_rtol: float = _DEFAULT_INPAINT_RTOL,
+    inpaint_method: InpaintMethod | str | None = None,
+    inpaint_lmax: int | None = None,
+    inpaint_max_iterations: int | None = None,
+    inpaint_rtol: float | None = None,
     max_sources: int | None = None,
     detection_peak_fraction: float = _DEFAULT_DETECTION_PEAK_FRACTION,
     frequency_tolerance_hz: float = FREQUENCY_MATCH_TOLERANCE_HZ,
@@ -1341,10 +1543,9 @@ def subtract_bright_sources(
        (``gate_mode``), whether it reaches ``flux_limit_jy``; where it does,
        evaluate the fitted Gaussian on the patch and subtract it from the
        Stokes-I cube.
-    4. **Inpaint.**  In the channels where a source was subtracted, pixels within ``inpaint_mask_sigma × σ_fit`` of each
-       source centre are re-estimated via iterative harmonic-space
-       round-trip smoothing (healpy analogue of the minimum-curvature spline
-       used in Remazeilles 2015).
+    4. **Inpaint.**  In the channels where a source was subtracted, pixels
+       within ``inpaint_mask_sigma`` fitted sigmas of its centre are filled by
+       ``inpaint_method`` (see *Inpainting* below).
     5. **Provenance.**  Advertise ``source_subtraction=ABOVE_THRESHOLD`` when
        every candidate is accounted for, ``INCOMPLETE`` otherwise, with the
        account in ``source_subtraction_report``.
@@ -1379,10 +1580,20 @@ def subtract_bright_sources(
         Radius of the tangent-plane fitting patch in radians.  Defaults to
         ``3 × hp.nside2resol(nside)`` — three native pixels.
     inpaint_mask_sigma
-        Pixels within ``inpaint_mask_sigma × σ_fit`` of a source centre are
-        inpainted.
+        Pixels within ``inpaint_mask_sigma`` fitted sigmas (along each axis of
+        the fitted ellipse) of a source centre are filled.  ``0`` leaves the
+        subtracted pixels unfilled; then no ``inpaint_*`` argument may be given.
+    inpaint_method
+        Required when ``inpaint_mask_sigma > 0``; no default.
+        ``"minimum_curvature"``, ``"harmonic"`` or ``"fitted_background"``
+        (:class:`~radiosim.core.sky.InpaintMethod`); see *Inpainting* below.
+        Recorded in ``source_subtraction_report.inpaint``.
+    inpaint_lmax
+        Band limit of the harmonic fill, ``0 <= inpaint_lmax <= 3·nside - 1``.
+        Required with ``inpaint_method="harmonic"`` and rejected otherwise.
     inpaint_max_iterations, inpaint_rtol
-        Stop criteria for the harmonic-space inpaint loop.
+        Stop criteria of the harmonic fill (defaults 1000 and 1e-6); rejected
+        with the other methods.
     max_sources
         Cap on the number of candidates fitted.  Those with the brightest pixel
         at ``frequency_hz`` are kept.  The others stay in the map, so the result
@@ -1416,7 +1627,12 @@ def subtract_bright_sources(
         explicit ``brightness_conversion="planck"``, if the input map has any
         pixel with ``T <= 0`` or a non-finite value, a subtracted pixel
         outside the inpaint mask is left without a positive intensity, or the
-        finished (inpainted) map has any pixel with ``T <= 0``.
+        finished (inpainted) map has any pixel with ``T <= 0``; if the
+        inpainting arguments are missing or contradict each other.
+    InpaintError
+        A ``ValueError``: a hole has no known pixel around it, the harmonic fill
+        did not converge, or a fill takes a pixel of a channel that was
+        positive at every finite pixel to zero or below.
 
     Notes
     -----
@@ -1486,10 +1702,49 @@ def subtract_bright_sources(
     threshold.  In automatic detection ``ABOVE_THRESHOLD`` is not proof that
     less than ``flux_limit_jy`` is left: the fit's planar baseline absorbs part
     of a source, which then stays in the map unreported, by a share of the
-    source's flux that grows on coarser maps (up to 52.4 Jy left of a 3000 Jy
-    source at NSIDE 16 in the changelog's sample), and the gate can count a
+    source's flux that grows on coarser maps (up to 33.6 Jy left of a 3000 Jy
+    source at NSIDE 16 in the changelog's sample, depending on
+    ``inpaint_method``), and the gate can count a
     source wider than the fit below the threshold.  Give a ``catalog`` when
     that matters.
+
+    **Inpainting.**  A hole is one connected set of filled pixels in one
+    channel; channels are filled separately, each with its own mask.
+
+    * ``"minimum_curvature"``: the minimum-curvature (thin-plate spline)
+      surface of Remazeilles, Dickinson & Banday (2015) §3.4.2, which cites
+      Franke (1982).  For each hole the unmasked pixels within 3 neighbour
+      steps are the data; the spline, with its linear term and no smoothing,
+      is solved on the plane tangent to the sphere at the hole's centre (the
+      normalized mean of its pixel vectors).  A background that is a uniform
+      slope on that plane is returned to rounding.  The paper does not say
+      which known pixels its spline used; the 3-step ring is this
+      implementation's choice.  The paper offers the spline as an alternative
+      to Gaussian fitting; here it fills the core left after the fitted
+      Gaussian is subtracted.
+    * ``"harmonic"``: each hole starts at the mean of the known pixels
+      bordering it; then the channel is taken to spherical harmonics up to
+      ``inpaint_lmax`` and back (``healpy.map2alm`` with 3 Jacobi iterations)
+      and only the hole pixels are replaced, until converged.  With ``d_k`` the
+      largest change of a hole pixel in iteration ``k`` and ``rho = d_k /
+      d_{k-1}``, converged means ``d_k · rho / (1 - rho) <= inpaint_rtol × s``,
+      where ``s`` is the largest absolute value of the known pixels bordering
+      the holes, or ``d_k`` below 100 float64 epsilons of ``s``.  Otherwise it
+      raises after ``inpaint_max_iterations``.  The two-step estimate assumes
+      the steps shrink geometrically and can stop early.  A map band-limited at
+      ``inpaint_lmax`` is a fixed point; a hole much wider than the band limit
+      resolves converges slowly or not at all.
+    * ``"fitted_background"``: each filled pixel takes the planar background
+      ``bx·x + by·y + c`` of its source's own Gaussian fit, evaluated on the
+      fit's tangent plane; where cores overlap, the source with the nearest
+      centre pixel.  A background that is a uniform slope on that plane is
+      returned to the accuracy of the fit.
+
+    Under every method a hole with no known pixel around it raises, and so
+    does a fill that takes a pixel of a channel whose input was positive at
+    every finite pixel to zero or below (NaN pixels of a partial-sky map are
+    not judged; a channel with a finite pixel at or below zero is not
+    checked).
 
     **Cost.** This routine runs one joint multi-frequency
     ``scipy.optimize.least_squares`` call per candidate (geometry shared
@@ -1532,6 +1787,14 @@ def subtract_bright_sources(
         sky = sky.replace(healpix=healpix)
 
     nside = healpix.nside
+    inpaint_settings = _resolve_inpaint_settings(
+        inpaint_mask_sigma=inpaint_mask_sigma,
+        inpaint_method=inpaint_method,
+        inpaint_lmax=inpaint_lmax,
+        inpaint_max_iterations=inpaint_max_iterations,
+        inpaint_rtol=inpaint_rtol,
+        nside=nside,
+    )
     sigma_init = hp.nside2resol(nside) / _GAUSSIAN_FWHM_TO_SIGMA
     patch_radius = (
         float(patch_radius_rad)
@@ -1581,16 +1844,17 @@ def subtract_bright_sources(
             )
         )
 
-        for channel in range(n_freq_total):
-            mask_pixels = np.flatnonzero(inpaint_mask[channel])
-            if mask_pixels.size:
-                new_maps[channel] = _inpaint_by_alm(
-                    new_maps[channel : channel + 1],
-                    nside=nside,
-                    mask_pixels=mask_pixels,
-                    max_iterations=inpaint_max_iterations,
-                    rtol=inpaint_rtol,
-                )[0]
+        if inpaint_settings is not None:
+            inpaint_settings = _inpaint_subtracted(
+                new_maps,
+                input_maps=np.asarray(healpix.maps),
+                inpaint_mask=inpaint_mask,
+                settings=inpaint_settings,
+                ledger=ledger,
+                nside=nside,
+                frequencies=healpix.frequencies,
+                brightness_conversion=sky.brightness_conversion.value,
+            )
 
         if sky.brightness_conversion.value == "planck":
             # Subtraction ran in intensity; the finished thermodynamic map must
@@ -1623,6 +1887,20 @@ def subtract_bright_sources(
         if new_monopole is not None:
             new_monopole = float(np.mean(new_maps[0]))
     _record_dropped_candidates(candidates, ledger)
+    if (
+        inpaint_settings is not None
+        and inpaint_settings.iterations is not None
+        and len(inpaint_settings.iterations) != n_freq_total
+    ):
+        # No candidate was subtracted, so nothing was filled in any channel.
+        inpaint_settings = InpaintSettings(
+            method=inpaint_settings.method,
+            mask_sigma=inpaint_settings.mask_sigma,
+            lmax=inpaint_settings.lmax,
+            rtol=inpaint_settings.rtol,
+            max_iterations=inpaint_settings.max_iterations,
+            iterations=(0,) * n_freq_total,
+        )
 
     report = SourceSubtractionReport(
         candidate_origin="detection" if catalog is None else "catalog",
@@ -1633,6 +1911,7 @@ def subtract_bright_sources(
         n_removed=tuple(ledger.removed.tolist()),
         n_below_threshold=tuple(ledger.below_threshold.tolist()),
         n_not_removed=tuple(ledger.not_removed.tolist()),
+        inpaint=inpaint_settings,
         unremoved=tuple(ledger.unremoved),
     )
     if not report.is_complete:
@@ -1660,7 +1939,9 @@ def subtract_bright_sources(
         source_subtraction_freq_hz=float(frequency_hz),
         source_subtraction_gate_mode=mode,
         source_subtraction_report=report,
-        source_subtraction_method="gaussian_fit_inpaint",
+        source_subtraction_method=(
+            "gaussian_fit" if inpaint_settings is None else "gaussian_fit_inpaint"
+        ),
         notes=f"{old_prov.notes} + {note}" if old_prov.notes else note,
     )
     return sky.replace(healpix=healpix_out, provenance=new_prov)

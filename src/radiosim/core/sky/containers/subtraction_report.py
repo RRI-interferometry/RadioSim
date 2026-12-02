@@ -39,6 +39,64 @@ UNREMOVED_REASONS: dict[str, str] = {
 #: The two ways candidates are found.
 CANDIDATE_ORIGINS: tuple[str, ...] = ("catalog", "detection")
 
+#: Values of ``InpaintSettings.method`` (``InpaintMethod`` values).
+INPAINT_METHODS: tuple[str, ...] = (
+    "minimum_curvature",
+    "harmonic",
+    "fitted_background",
+)
+
+
+@dataclass(frozen=True, config=_REPORT_CONFIG)
+class InpaintSettings:
+    """How the pixels masked around subtracted sources were filled.
+
+    Attributes
+    ----------
+    method
+        ``"minimum_curvature"``, ``"harmonic"`` or ``"fitted_background"``
+        (:class:`~radiosim.core.sky.InpaintMethod`).
+    mask_sigma
+        Pixels within ``mask_sigma`` fitted sigmas of a source centre were
+        filled.
+    lmax, rtol, max_iterations
+        The band limit and stop criteria of the harmonic fill; ``None`` for the
+        other methods.
+    iterations
+        Iterations the harmonic fill took in each channel of the map (0 where
+        nothing was filled); ``None`` for the other methods.
+    """
+
+    method: str
+    mask_sigma: float
+    lmax: int | None = None
+    rtol: float | None = None
+    max_iterations: int | None = None
+    iterations: tuple[int, ...] | None = None
+
+    @model_validator(mode="after")
+    def _validate(self) -> InpaintSettings:
+        if self.method not in INPAINT_METHODS:
+            raise ValueError(
+                f"InpaintSettings.method must be one of {INPAINT_METHODS}, got "
+                f"{self.method!r}."
+            )
+        if not self.mask_sigma > 0.0:
+            raise ValueError("InpaintSettings.mask_sigma must be positive.")
+        harmonic = (self.lmax, self.rtol, self.max_iterations, self.iterations)
+        if self.method == "harmonic":
+            if any(value is None for value in harmonic):
+                raise ValueError(
+                    "InpaintSettings: the harmonic fill records lmax, rtol, "
+                    "max_iterations and iterations."
+                )
+        elif any(value is not None for value in harmonic):
+            raise ValueError(
+                "InpaintSettings: lmax, rtol, max_iterations and iterations "
+                "belong to the harmonic fill only."
+            )
+        return self
+
 
 @dataclass(frozen=True, config=_REPORT_CONFIG)
 class UnremovedSource:
@@ -101,7 +159,8 @@ class SourceSubtractionReport:
     the fitted Gaussian, whose planar baseline absorbs part of the source; the
     shortfall is a share of the source's flux that grows on coarser maps (in
     the changelog's sample, maps counted removed at a 10 Jy limit still held up
-    to 52.4 Jy at NSIDE 16 and 12.8 Jy at NSIDE 32). A source wider than the
+    to 33.6 Jy at NSIDE 16 and 13.7 Jy at NSIDE 32, depending on the inpaint
+    method). A source wider than the
     fit can also be counted in ``n_below_threshold`` and left whole, and a
     source whose peak pixel is below ``detection_peak_fraction`` of the
     threshold is not a candidate at all. With a catalogue the shortfall is
@@ -127,6 +186,9 @@ class SourceSubtractionReport:
         Candidates that failed the gate in the channel and were left untouched.
     n_not_removed
         Candidates listed in ``unremoved`` for the channel.
+    inpaint
+        How the masked pixels were filled; ``None`` when nothing was inpainted
+        (``inpaint_mask_sigma=0``).
     unremoved
         The candidates counted in ``n_not_removed``.
     """
@@ -139,6 +201,7 @@ class SourceSubtractionReport:
     n_removed: tuple[int, ...]
     n_below_threshold: tuple[int, ...]
     n_not_removed: tuple[int, ...]
+    inpaint: InpaintSettings | None
     unremoved: tuple[UnremovedSource, ...] = ()
 
     @model_validator(mode="after")
@@ -169,6 +232,15 @@ class SourceSubtractionReport:
                     "SourceSubtractionReport: outcome counts need one entry per "
                     "channel."
                 )
+        if (
+            self.inpaint is not None
+            and self.inpaint.iterations is not None
+            and len(self.inpaint.iterations) != n_freq
+        ):
+            raise ValueError(
+                "SourceSubtractionReport: inpaint.iterations needs one entry per "
+                "channel."
+            )
         if any(
             removed + below + left != self.n_candidates
             for removed, below, left in zip(
@@ -217,6 +289,22 @@ class SourceSubtractionReport:
             "n_removed": list(self.n_removed),
             "n_below_threshold": list(self.n_below_threshold),
             "n_not_removed": list(self.n_not_removed),
+            "inpaint": (
+                None
+                if self.inpaint is None
+                else {
+                    "method": self.inpaint.method,
+                    "mask_sigma": self.inpaint.mask_sigma,
+                    "lmax": self.inpaint.lmax,
+                    "rtol": self.inpaint.rtol,
+                    "max_iterations": self.inpaint.max_iterations,
+                    "iterations": (
+                        None
+                        if self.inpaint.iterations is None
+                        else list(self.inpaint.iterations)
+                    ),
+                }
+            ),
             "unremoved": [
                 {
                     "lon_rad": source.lon_rad,
@@ -239,4 +327,16 @@ class SourceSubtractionReport:
         values["unremoved"] = tuple(
             UnremovedSource(**entry) for entry in values.get("unremoved", ())
         )
+        if "inpaint" not in values:
+            raise ValueError(
+                "SourceSubtractionReport.from_dict: the saved report has no "
+                "'inpaint' record (it was written before inpaint_method existed); "
+                "subtract again to regenerate it."
+            )
+        inpaint = values["inpaint"]
+        if inpaint is not None:
+            inpaint = dict(inpaint)
+            if inpaint.get("iterations") is not None:
+                inpaint["iterations"] = tuple(inpaint["iterations"])
+            values["inpaint"] = InpaintSettings(**inpaint)
         return cls(**values)
