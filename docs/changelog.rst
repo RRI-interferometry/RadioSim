@@ -9,6 +9,76 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **Breaking:** the ``bbs`` loader asks which reading a file means where DP3
+  and OSKAR read it differently, and reads it as both do where they agree
+  (owner decisions D23 1-7, review item 6, R1 item 11; queue rows 82, 133,
+  114). ``load_bbs`` and ``kind: bbs`` gain three options, each with no
+  default, required only when the file has what it concerns, refused when it
+  has none, and recorded in the new ``SkyProvenance.reader_conventions`` as
+  ``(source, name, value)``:
+
+  * ``plain_angle_unit`` (``rad`` or ``deg``) for an ``Ra`` or ``Dec`` written
+    as a bare number in a file with a format line or in DP3's default layout.
+    Such a value was read as degrees. OSKAR reads it as radians; what DP3 reads
+    was not checked. The bare-number refusal in DP3's default layout is gone.
+    OSKAR's numeric layout stays in degrees.
+  * ``empty_field_convention`` (``dp3`` or ``oskar``) for an empty or missing
+    Stokes I, and a ``GAUSSIAN`` row's empty or missing axis or orientation,
+    which were refused. ``dp3``: 1 Jy, 1 arcsec, 1 deg. ``oskar``: 0, and a
+    format without a Stokes I column or a row that ends before its Stokes I
+    field is refused, as OSKAR refuses them.
+  * ``polarization_spectrum`` (``fixed`` or ``follows_stokes_i``) for Q, U and
+    V of a row with a spectral slope and no ``RotationMeasure`` field: DP3 keeps
+    them fixed in Jy, OSKAR scales them with Stokes I, as RadioSim did. Such a
+    row that loaded before needs it now. ``PointSourceData`` gains
+    ``fixed_polarization_mask`` for the DP3 reading; the ``rime`` solver
+    evaluates it on the NumPy, JAX and Dask backends, ``mmode`` refuses it
+    (``mmode_fixed_polarization``), and HEALPix materialization and
+    combination, catalog-guided bright-source subtraction and ``to_pyradiosky``
+    refuse it by name. ``write_bbs`` writes a fixed row with an empty
+    ``RotationMeasure`` where the file has that column, and refuses a model
+    whose rows need both readings in a file without one.
+
+  An empty or missing ``SpectralIndex`` is flat on every row; a logarithmic
+  row with a reference frequency used to get the power law -0.7. This also
+  makes a logarithmic Q/U row without spectral terms give back the Q and U it
+  states at its ``ReferenceWavelength`` (0.091 Jy off before for Q = 0.3,
+  U = 0.4, RM = 5, ``ReferenceWavelength`` = 1.5 m).
+
+  The position columns DP3 and OSKAR define are read: ``RaD``/``DecD`` in
+  degrees, OSKAR's ``ra_deg``/``dec_deg``, and DP3's ``RaH``, ``RaM``,
+  ``RaS``, ``DecH``, ``DecM``, ``DecS``, combined as DP3's ``string2pos`` does.
+  A format that gives a coordinate twice or not at all is refused at its
+  format line, as both readers refuse it; a missing ``Ra`` column used to put
+  every source at Ra = 0.
+
+  Rows both readers read alike: quoted values are read without their quotes,
+  and a separator inside quotes does not split (``'1.5'`` was refused,
+  ``'GAUSSIAN'`` loaded as a point, ``"a,b"`` split the row); an empty column
+  name takes a field (it shifted every later field); ``Name=value`` without
+  quotes is a default, as OSKAR reads it (the column was read as one named
+  ``I=1.5``); a format line separated by blanks, and its rows, are read
+  (``# (Ra Dec I)=format`` was a comment, so the file was read in degrees in
+  OSKAR's numeric layout; its bare numbers now need ``plain_angle_unit``); a
+  numeric row of 11 numbers is OSKAR's older row without a rotation measure
+  (its axes were read one column early and its position angle lost), and one
+  of 10 or more than 12 numbers is refused; a position that is not finite is
+  refused, as DP3 refuses it (it loaded as NaN, or a region dropped it without
+  a message); ``load_bbs`` accepts a ``pathlib.Path``.
+
+  Sample: 4,000 generated valid files (2,385 with a format line, 807 in DP3's
+  default layout, 808 in OSKAR's numeric layout; one to five rows; positions
+  in every form; Gaussian, polarized, rotation-measure, logarithmic and
+  ordinary rows), each loaded at standard and fast precision before and after,
+  with the old reading stated where the new loader asks
+  (``plain_angle_unit='deg'`` in 483 files, ``polarization_spectrum=
+  'follows_stokes_i'`` in 479). Metric: every stored array, name and model
+  field. 2,943 files load bit-identically; the other 1,057 differ in
+  ``spectral_index`` only, on the 1,368 logarithmic rows with an empty
+  ``SpectralIndex`` and a reference frequency (-0.7 before, 0 now). Written
+  back with ``write_bbs``, the 1,598 of the 2,943 that the writer takes give
+  byte-identical files, and the other 1,345 are refused with the same message.
+
 - **Breaking:** ``jones.value_convention`` (``casa_disk`` or ``pyuvdata``, no
   default) says which domain typed complex ``G``, ``B``, ``X``, ``D`` and ``M``
   values are written in. ``casa_disk`` is RadioSim's internal convention, the

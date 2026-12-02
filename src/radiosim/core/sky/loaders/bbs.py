@@ -61,8 +61,11 @@ The loader converts every such row to the point container's one meaning,
 Q and U at the row's ``ReferenceFrequency`` ``nu0`` (``lambda0 = c / nu0``),
 ``Q0 + i U0 = I(nu0) * p * exp(2i (chi0 + RM * lambda0**2))``, which the
 solvers scale by ``I(nu) / I(nu0)`` and rotate by ``RM * (lambda**2 -
-lambda0**2)``. Without a ``RotationMeasure``, ``Q`` and ``U`` are taken as
-given at ``nu0``. Combinations DP3 rejects raise :class:`ValueError` naming
+lambda0**2)``. Without a ``RotationMeasure``, ``Q``, ``U`` and ``V`` are taken
+as given at ``nu0``; on a row with a spectral slope they then keep those values
+or follow Stokes I as ``polarization_spectrum`` states. ``V`` on a row with a
+``RotationMeasure`` follows Stokes I, as OSKAR reads it (DP3 keeps it fixed).
+Combinations DP3 rejects raise :class:`ValueError` naming
 the source and the fields. Files without a format line (legacy fixed
 columns) keep reading ``Q``/``U`` at ``nu0`` with ``RotationMeasure``.
 
@@ -72,23 +75,45 @@ Format line and rejected rows
 field of every row, and the default fills an empty one. ``Name=fixed'value'``
 is a fixed value: the column takes no field, and the value applies to every row
 (DP3 ``SkymodelToSourceDB.cc`` ``getFormat`` and ``process``). Single and
-double quotes are equivalent.
+double quotes are equivalent, and ``Name=value`` without quotes is a default,
+as OSKAR reads it. An empty column name takes a field that is not read. A
+format line whose names are separated by blanks has rows separated by blanks.
+In a row, separators inside quotes or square brackets do not split, and one
+pair of quotes around a value is removed.
 
-A file without a format line is OSKAR's 12-column numeric layout, or DP3's
-default layout ``Name, Type, Ra, Dec, I, Q, U, V, MajorAxis, MinorAxis,
-Orientation`` (``ReadFormat``). The first data row decides: a position in its
-first column is OSKAR's layout, a source type in its second column is DP3's.
+A file without a format line is OSKAR's numeric layout (rows of 3 to 9, 11 or
+12 numbers, angles in degrees; 11 numbers are OSKAR's older row without a
+rotation measure), or DP3's default layout ``Name, Type, Ra, Dec, I, Q, U, V,
+MajorAxis, MinorAxis, Orientation`` (``ReadFormat``). The first data row
+decides: a position in its first column is OSKAR's layout, a source type in its
+second column is DP3's.
 
-Where DP3, OSKAR and WSClean read the same row differently, the row is
-rejected: an empty Stokes I (1 Jy in DP3, 0 Jy in OSKAR and WSClean), a missing
-Stokes I column (1 Jy in DP3, 0 Jy in WSClean, a refused file in OSKAR) and an
-empty or missing Gaussian axis (an empty one is 1 arcsec in DP3, 0 in the
-others). An ordinary-polynomial row with Stokes I = 0 in the flux precision
-that carries Q, U or V, and a position the ``region`` filter refuses, both
-refused only after every row is read, are checked per row. In 120,000
-generated files with extreme, non-finite and malformed values, every exception
-was a :class:`ValueError` naming the file and the line. A file that is not
-UTF-8 text raises :class:`UnicodeDecodeError`, which names neither.
+Positions are ``Ra``/``Dec``, or the degree and part columns ``RaD``/``DecD``
+(DP3 and OSKAR), ``ra_deg``/``dec_deg`` (OSKAR) and ``RaH``, ``RaM``, ``RaS``,
+``DecH``, ``DecM``, ``DecS`` (DP3). A format that gives a coordinate twice, or
+not at all, is refused, as both readers refuse it. A position that is not
+finite is refused, as DP3 refuses it.
+
+Conventions the file does not fix
+---------------------------------
+Where DP3 and OSKAR read the same row differently, the caller states which
+reading is meant, and the file is refused without the statement. Each
+statement is required only when the file needs it, refused when it does not,
+and recorded in ``SkyProvenance.reader_conventions``:
+
+* ``plain_angle_unit`` (``rad`` or ``deg``): an ``Ra`` or ``Dec`` written as a
+  bare number in a file read with DP3's rules (OSKAR reads radians);
+* ``empty_field_convention`` (``dp3`` or ``oskar``): an empty or missing
+  Stokes I (1 Jy in DP3, 0 Jy in OSKAR and WSClean) or Gaussian shape field;
+* ``polarization_spectrum`` (``fixed`` or ``follows_stokes_i``): Q, U and V on
+  a row with a spectral slope and no ``RotationMeasure`` field, fixed in Jy in
+  DP3 and scaled with Stokes I in OSKAR.
+
+An ordinary-polynomial row with Stokes I = 0 in the flux precision that
+carries Q, U or V that follow Stokes I, and a position the ``region`` filter
+refuses, both refused only after every row is read, are checked per row. A
+file that is not UTF-8 text raises :class:`UnicodeDecodeError`, which names
+neither the file nor the line.
 """
 
 from __future__ import annotations
