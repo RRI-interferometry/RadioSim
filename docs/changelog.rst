@@ -107,6 +107,35 @@ Added
 Changed
 ^^^^^^^
 
+- **Breaking:** every beam with a ``beams.aperture_physics`` block gets a new
+  beam-configuration fingerprint. The aperture convention record names the
+  transform sign as ``aperture_axes: north_east_azimuth_north_through_east_v2``
+  (``v1`` evaluated ``exp(-i k s_perp . u)``, the beam mirrored through the
+  boresight; ``v2`` evaluates ``exp(+i k s_perp . u)``), so a result made
+  before the sign fix no longer shares a fingerprint with one made after it,
+  even where the beam values agree to round-off (a central blockage alone,
+  even-``m`` modes). Measured over 14 configurations in fresh processes on
+  both trees: the 6 with an ``aperture_physics`` block (blockage with legs,
+  tripod, defocus, coma, blockage with defocus, and an aperture with the Ruze
+  diagnostic) change every assignment, state, handler and loaded fingerprint
+  and ``handler_id``; the model ``definition_fingerprint`` never carries the
+  block and does not change. The 8 without one (analytic models, a surface
+  error, the Ruze diagnostic, a pointing offset and a shared FITS beam) keep
+  every fingerprint byte for byte. The handler ``scientific_fingerprint``
+  enters ``scientific_sha256``, so the result digest of every run with an
+  ``aperture_physics`` block changes in either solver while its visibilities
+  do not. Measured: a ``rime`` run with a uniform 14 m aperture and a 0.15
+  central blockage moved from ``e2fa802e…`` to ``11c39089…``, visibilities
+  byte-identical (the same run without the block stays ``8ce80c9e…``). Measured on ``mmode`` (the SCI-004
+  ``mmode_single_scalar_mode`` family, 2.5 m dish at 50 MHz, with a uniform
+  taper and a 0.15 central blockage): ``e0609f1e…`` became ``43cd53ff…``,
+  visibilities byte-identical, and the beam snapshots differ only in the
+  fingerprints and handler ids. Every ``aperture_physics`` beam that m-mode
+  runs is affected: on this release that is every such beam, and once m-mode
+  refuses support legs and Zernike surfaces it is a central blockage alone.
+  No governed m-mode
+  file changed and no characterization pin uses ``aperture_physics``.
+
 - **Breaking:** an ``mwa_metafits`` instrument source requires
   ``antenna_numbering``, with no default: ``tile`` (the TILEDATA ``Tile``
   column, pyuvdata's numbering), ``correlator_input`` (the ``Antenna`` column,
@@ -213,6 +242,24 @@ Changed
 
 Fixed
 ^^^^^
+
+- An ``aperture_physics`` beam evaluated at many directions in one call no
+  longer stops at the fixed ``2**28`` phase-evaluation cap when the same
+  directions in smaller calls run. The cap bounds one solve of an internal
+  batch (at most 256 directions); a batch over it is now solved as its two
+  halves, each exactly as a call with that half alone would solve it, and
+  only a single direction over the cap is still refused. Measured on the case
+  that failed (``Z_2^2`` of 0.1 m on a 14 m uniform dish at 150 MHz, 260
+  directions at altitude 30 to 90 deg and azimuth every 18 deg): the solve of
+  the first 256 directions stopped at 268,468,992 phase evaluations; one of
+  128 needs 166,201,728. The call now runs and equals separate calls on
+  directions 0:128, 128:256 and 256:260 bit for bit. It is not bit-identical
+  to calls of 36 directions, which group the directions differently: the
+  quadrature orders and the convergence test are set per batch, and the two
+  agree to ``5.8e-16`` (largest ``|e|`` ``0.82``), with 36 of the 260 values
+  equal bit for bit. A call
+  whose batches stay under the cap takes the same path as before. The Ruze
+  diagnostic solves its directions in one solve and keeps its own caps.
 
 - An antenna name holding NUL is refused when the instrument is resolved,
   naming the antenna, before any run and whatever the output. HDF5,
