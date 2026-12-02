@@ -52,8 +52,11 @@ __all__ = [
     "MMODE_M1_SCALAR_ONLY_CODE",
     "MMODE_M1_SCALAR_ONLY_MESSAGE",
     "MMODE_POINT_MORPHOLOGY_CODE",
+    "MMODE_POINT_MORPHOLOGY_MALFORMED_CODE",
+    "MMODE_POINT_MORPHOLOGY_MALFORMED_MESSAGE",
     "MMODE_POINT_MORPHOLOGY_MESSAGE",
     "MModeSimulator",
+    "point_morphology_issues",
     "static_public_capability_issues",
 ]
 
@@ -70,6 +73,17 @@ MMODE_POINT_MORPHOLOGY_MESSAGE: Final = (
     "execution.simulator='mmode' does not yet support Gaussian point-source "
     "morphology; use rime or remove the morphology."
 )
+
+#: The exact ``mmode_point_morphology_malformed`` code and message.
+MMODE_POINT_MORPHOLOGY_MALFORMED_CODE: Final = "mmode_point_morphology_malformed"
+MMODE_POINT_MORPHOLOGY_MALFORMED_MESSAGE: Final = (
+    "execution.simulator='mmode' refuses a malformed point-source shape: a "
+    "positive minor axis with a zero major axis, a negative axis, or a "
+    "non-finite axis is neither a point nor a Gaussian; correct the shape."
+)
+
+#: How many offending rows a morphology hint names before it only counts.
+_NAMED_ROWS: Final = 5
 
 _POLARIZED_STOKES: Final[tuple[str, ...]] = ("Q", "U", "V")
 
@@ -169,42 +183,59 @@ class MModeSimulator(VisibilitySimulator):
     def validate_point_morphology(
         self,
         *,
-        major_arcsec: float | None = None,
-        minor_arcsec: float | None = None,
-        pa_deg: float | None = None,
+        major_arcsec: Any = None,
+        minor_arcsec: Any = None,
+        pa_deg: Any = None,
+        source_names: Any = None,
+        source_ids: Any = None,
     ) -> None:
-        """Reject Gaussian point-source morphology.
+        """Reject Gaussian and malformed point-source shapes.
 
-        It is rejected because a baseline-dependent envelope is not one
-        common sky field; adding analytic extended-source harmonics requires a
-        design successor rather than a runtime approximation.
+        The m-mode solver has no Gaussian envelope: a baseline-dependent
+        envelope is not one common sky field, so adding analytic
+        extended-source harmonics requires a design successor rather than a
+        runtime approximation.  Until then this is the stopgap that keeps a
+        Gaussian source from running as a point (owner decision D14).
+
+        Each row is classified from its two axes alone:
+
+        * **malformed** -- an axis is not finite, an axis is negative, or the
+          minor axis is positive while the major axis is zero;
+        * **Gaussian** -- otherwise, a major axis above zero, which is rime's
+          own rule for a Gaussian (``major_arcsec > 0``);
+        * **point** -- both axes zero (either sign of zero).
+
+        The position angle is never read: on a zero-size source it changes
+        nothing, so a nonzero ``pa_deg`` alone is not a trigger.  The
+        parameter is accepted so callers can pass a whole morphology block.
+
+        Parameters
+        ----------
+        major_arcsec, minor_arcsec : array_like or None
+            Per-row FWHM axes in arcseconds; ``None`` means zero.
+        pa_deg : array_like or None
+            Per-row position angles; ignored.
+        source_names, source_ids : array_like or None
+            Optional per-row labels used to name offending rows.
 
         Raises
         ------
         radiosim.io.config_resolution.UnsupportedConfigError
-            With issue ``mmode_point_morphology`` and the exact
-            message.
+            With issue ``mmode_point_morphology`` for Gaussian rows and
+            ``mmode_point_morphology_malformed`` for malformed rows, each
+            with its exact message and a hint naming the rows.
         """
-        from radiosim.io.config import ConfigIssue
         from radiosim.io.config_resolution import UnsupportedConfigError
 
-        declared = [
-            value
-            for value in (major_arcsec, minor_arcsec, pa_deg)
-            if value is not None and _has_nonzero(value)
-        ]
-        if not declared:
-            return
-        raise UnsupportedConfigError(
-            [
-                ConfigIssue(
-                    "sky_model",
-                    MMODE_POINT_MORPHOLOGY_CODE,
-                    MMODE_POINT_MORPHOLOGY_MESSAGE,
-                    stage="unsupported",
-                )
-            ]
+        del pa_deg  # never a trigger; see the docstring
+        issues = point_morphology_issues(
+            major_arcsec,
+            minor_arcsec,
+            source_names=source_names,
+            source_ids=source_ids,
         )
+        if issues:
+            raise UnsupportedConfigError(issues)
 
     # -- memory estimate -------------------------------------------
 
@@ -292,8 +323,20 @@ class MModeSimulator(VisibilitySimulator):
         direction ledger; the authoritative complete frozen-direct
         gate then runs before any result exists.
 
+        Before ``solve_mmode`` is called, the point-source shapes are checked
+        here (the D14 stopgap, see :meth:`validate_point_morphology`).  A
+        Gaussian or malformed row raises ``UnsupportedConfigError`` together
+        with every public-scope issue ``solve_mmode`` would itself raise, so
+        all refusals are reported at once.  The check lives in this strategy,
+        not in the governed solver, so it guards ``Simulator.run()`` only: a
+        direct call to ``solve_mmode`` bypasses it.
+
         Raises
         ------
+        radiosim.io.config_resolution.UnsupportedConfigError
+            If a point source is Gaussian or malformed
+            (``mmode_point_morphology``, ``mmode_point_morphology_malformed``),
+            or for any ``mmode_public_*`` issue.
         radiosim.core.mmode.frame.MModeHorizonUnresolved
             If either horizon census cannot be certified.
         radiosim.core.mmode.solver.MModeTruncationGateFailed
@@ -301,9 +344,18 @@ class MModeSimulator(VisibilitySimulator):
             limits.  Those limits are fixed bounds and are
             never widened to admit a run.
         """
-        from radiosim.core.mmode.solver import solve_mmode
+        from radiosim.core.mmode import solver
+        from radiosim.io.config_resolution import UnsupportedConfigError
 
-        return solve_mmode(request)
+        morphology = _request_morphology_issues(request)
+        if morphology:
+            public = solver._rejects_public_capability(  # pyright: ignore[reportPrivateUsage]
+                request
+            )
+            raise UnsupportedConfigError(
+                [*cast("list[ConfigIssue]", public), *morphology]
+            )
+        return solver.solve_mmode(request)
 
 
 def _has_nonzero(value: Any) -> bool:
@@ -315,6 +367,134 @@ def _has_nonzero(value: Any) -> bool:
         return False
     finite = array[np.isfinite(array)]
     return bool(np.any(finite != 0.0))
+
+
+def _axis(value: Any, n: int) -> np.ndarray:
+    """Return one morphology axis as a float64 row vector; ``None`` is zero."""
+    if value is None:
+        return np.zeros(n, dtype=np.float64)
+    return np.atleast_1d(np.asarray(value, dtype=np.float64))
+
+
+def _labels(values: Any, n: int) -> list[str] | None:
+    """Return per-row labels, or ``None`` when absent or not one per row."""
+    if values is None:
+        return None
+    array = np.atleast_1d(np.asarray(values))
+    if array.shape != (n,):
+        return None
+    return [str(value) for value in array.tolist()]
+
+
+def _row_hint(
+    rows: np.ndarray,
+    what: str,
+    names: list[str] | None,
+    ids: list[str] | None,
+) -> str:
+    """Name the first offending rows and count the rest."""
+    named: list[str] = []
+    for row in rows[:_NAMED_ROWS].tolist():
+        labels = [
+            f"{kind} {column[row]!r}"
+            for kind, column in (("name", names), ("id", ids))
+            if column is not None
+        ]
+        named.append(f"row {row}" + (f" ({', '.join(labels)})" if labels else ""))
+    count = int(rows.size)
+    rest = count - len(named)
+    listing = ", ".join(named) + (f", and {rest} more" if rest else "")
+    noun = "point source" if count == 1 else "point sources"
+    return f"{count} {noun} with {what}: {listing}."
+
+
+def point_morphology_issues(
+    major_arcsec: Any,
+    minor_arcsec: Any,
+    *,
+    source_names: Any = None,
+    source_ids: Any = None,
+) -> tuple[ConfigIssue, ...]:
+    """Return the D14 stopgap issues for one set of point-source shapes.
+
+    See :meth:`MModeSimulator.validate_point_morphology` for the row rules.
+    Row numbers are positions in the resolved point-source payload the solver
+    receives, which may differ from line numbers in a catalogue file.
+
+    Returns
+    -------
+    tuple of ConfigIssue
+        At most one ``mmode_point_morphology`` and one
+        ``mmode_point_morphology_malformed`` issue, empty when every row is a
+        point.
+    """
+    from radiosim.io.config import ConfigIssue
+
+    if major_arcsec is None and minor_arcsec is None:
+        return ()
+    n = int(np.size(major_arcsec if major_arcsec is not None else minor_arcsec))
+    major = _axis(major_arcsec, n)
+    minor = _axis(minor_arcsec, n)
+    if major.shape != minor.shape:
+        raise ValueError(
+            "point morphology axes must have one value per row: "
+            f"major {major.shape}, minor {minor.shape}"
+        )
+    finite = np.isfinite(major) & np.isfinite(minor)
+    with np.errstate(invalid="ignore"):
+        malformed = (
+            ~finite | (major < 0.0) | (minor < 0.0) | ((major == 0.0) & (minor > 0.0))
+        )
+        gaussian = ~malformed & (major > 0.0)
+    names = _labels(source_names, major.size)
+    ids = _labels(source_ids, major.size)
+    issues: list[ConfigIssue] = []
+    for mask, code, message, what in (
+        (
+            gaussian,
+            MMODE_POINT_MORPHOLOGY_CODE,
+            MMODE_POINT_MORPHOLOGY_MESSAGE,
+            "major axis > 0",
+        ),
+        (
+            malformed,
+            MMODE_POINT_MORPHOLOGY_MALFORMED_CODE,
+            MMODE_POINT_MORPHOLOGY_MALFORMED_MESSAGE,
+            "a malformed shape",
+        ),
+    ):
+        rows = np.flatnonzero(mask)
+        if rows.size:
+            issues.append(
+                ConfigIssue(
+                    "sky_model",
+                    code,
+                    message,
+                    _row_hint(rows, what, names, ids),
+                    stage="unsupported",
+                )
+            )
+    return tuple(issues)
+
+
+def _request_morphology_issues(request: SkySolveRequest) -> tuple[ConfigIssue, ...]:
+    """Apply :func:`point_morphology_issues` to the request's point payload.
+
+    The shapes are read from ``request.source_arrays``, the payload the solver
+    integrates; names and ids come from the resolved sky model's point
+    metadata when it has one label per row.
+    """
+    arrays = request.source_arrays
+    if arrays is None:
+        return ()
+    point = getattr(request.sky_model, "point", None)
+    metadata = getattr(point, "metadata", None)
+    return point_morphology_issues(
+        arrays.get("major_arcsec"),
+        arrays.get("minor_arcsec"),
+        source_names=getattr(metadata, "source_name", None),
+        source_ids=getattr(metadata, "source_id", None),
+    )
 
 
 def static_public_capability_issues(
