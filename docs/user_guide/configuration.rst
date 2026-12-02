@@ -390,13 +390,20 @@ So ``MModeSimulator.solve()`` refuses such a beam until the governed
 m-mode change lifts the rule with a test; a direct ``solve_mmode()`` call
 bypasses it. The hint names the affected antennas (the first five, then a
 count) and the refused legs and modes. A central blockage alone is real and
-axisymmetric, and is accepted: on the compact m-mode test geometry (4 m
-baseline, 2.5 m dishes, 50 to 52 MHz, ``central_diameter_ratio`` 0.2) its
-m-mode cube matches the same run fed the closed-form annular-pupil beam
-``2 J1(x)/x - eps^2 2 J1(eps x)/(eps x)`` to ``1.8e-15`` of the peak
-visibility (``3.3e-15`` Jy on ``1.80`` Jy, maximum over the cube), against
-``6.3e-16`` for the unblocked disk and its closed-form beam; the blockage itself
-changes that cube by ``0.175`` Jy.
+axisymmetric, and is accepted. On the compact m-mode fixture of
+``tests/unit/test_simulator/test_mmode_aperture_stopgap.py`` (one 5.5 Jy
+source at declination -75 deg, 4 m baseline, 2.5 m dishes with a uniform
+taper, 50 to 52 MHz, ``central_diameter_ratio`` 0.2), its m-mode cube differs
+from the same run fed the closed-form annular-pupil beam
+``2 J1(x)/x - eps^2 2 J1(eps x)/(eps x)`` by at most ``4.0e-15`` Jy, which is
+``2.0e-15`` of the ``1.98`` Jy peak, against ``6.1e-16`` of the ``2.17`` Jy
+peak for the unblocked disk and its closed-form beam; the blockage itself
+changes that cube by up to ``0.193`` Jy. Only this uniform pupil was compared
+under m-mode here. For the other pupils that accept ``aperture_physics``
+(``parabolic`` and ``parabolic_squared`` tapers at 10 dB, and
+``analytical_illumination`` with a corrugated horn or a dipole), only the beam
+was checked, with ``central_diameter_ratio`` 0.2 at 50 MHz: imaginary part at
+most ``1.5e-16`` and azimuth spread at most ``4.7e-16`` over 1080 directions.
 
 ``mmode_m1_scalar_only`` keeps its exact message on ``MModeSimulator``
 (``validate_scalar_sky_payload``), but the public run path does not call it.

@@ -309,6 +309,9 @@ def test_a_central_blockage_mmode_run_matches_the_closed_form_annular_beam(
         jones[:, 1, 1] = e
         return jones
 
+    # The closed form has no horizon cut of its own: the solver multiplies every
+    # kernel by its own strict horizon factor, so the two runs differ only in
+    # the beam values above the horizon.
     monkeypatch.setattr(runtime.BeamSystem, "evaluate_jones", closed_form)
     reference = np.asarray(
         Simulator.from_mapping(_compact_mapping(tmp_path / "b"), base_dir=tmp_path)
@@ -320,7 +323,8 @@ def test_a_central_blockage_mmode_run_matches_the_closed_form_annular_beam(
     assert float(np.max(np.abs(produced - reference))) <= TOLERANCE_RELATIVE * scale
 
 
-#: Measured on the base commit: ``1.8e-15`` of the peak (``3.3e-15`` Jy on
-#: ``1.80`` Jy); the unblocked disk against its closed form gives ``6.3e-16``.
-#: Ignoring the blockage changes the cube by ``9.7e-2`` of the peak.
+#: Measured on the parent commit ``2e1baec`` with this fixture (5.5 Jy source):
+#: ``4.0e-15`` Jy, ``2.0e-15`` of the ``1.98`` Jy peak; the unblocked disk
+#: against its closed form gives ``6.1e-16`` of its ``2.17`` Jy peak.  Ignoring
+#: the blockage changes the cube by up to ``0.193`` Jy, ``9.7e-2`` of the peak.
 TOLERANCE_RELATIVE = 1e-14
