@@ -159,7 +159,8 @@ class SourceSubtractionReport:
     the fitted Gaussian, whose planar baseline absorbs part of the source; the
     shortfall is a share of the source's flux that grows on coarser maps (in
     the changelog's sample, maps counted removed at a 10 Jy limit still held up
-    to 52.4 Jy at NSIDE 16 and 12.8 Jy at NSIDE 32). A source wider than the
+    to 33.6 Jy at NSIDE 16 and 13.7 Jy at NSIDE 32, depending on the inpaint
+    method). A source wider than the
     fit can also be counted in ``n_below_threshold`` and left whole, and a
     source whose peak pixel is below ``detection_peak_fraction`` of the
     threshold is not a candidate at all. With a catalogue the shortfall is

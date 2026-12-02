@@ -138,7 +138,7 @@ def test_minimum_curvature_returns_a_constant() -> None:
 
 
 def test_minimum_curvature_on_a_quadratic() -> None:
-    """Not exact for curvature: measured 0.27 % of the quadratic's span here."""
+    """Not exact for curvature: measured 0.25 % of the quadratic's span here."""
     hole = HOLES["disc of 5 pixels"]
     b = np.array([-0.7, 0.2, 0.68]) / np.linalg.norm([-0.7, 0.2, 0.68])
     truth = 20.0 + 30.0 * (b @ VECTORS) ** 2

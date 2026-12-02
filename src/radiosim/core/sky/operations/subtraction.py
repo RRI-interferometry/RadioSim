@@ -1692,8 +1692,9 @@ def subtract_bright_sources(
     threshold.  In automatic detection ``ABOVE_THRESHOLD`` is not proof that
     less than ``flux_limit_jy`` is left: the fit's planar baseline absorbs part
     of a source, which then stays in the map unreported, by a share of the
-    source's flux that grows on coarser maps (up to 52.4 Jy left of a 3000 Jy
-    source at NSIDE 16 in the changelog's sample), and the gate can count a
+    source's flux that grows on coarser maps (up to 33.6 Jy left of a 3000 Jy
+    source at NSIDE 16 in the changelog's sample, depending on
+    ``inpaint_method``), and the gate can count a
     source wider than the fit below the threshold.  Give a ``catalog`` when
     that matters.
 

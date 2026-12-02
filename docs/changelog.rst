@@ -159,6 +159,131 @@ Changed
 Fixed
 ^^^^^
 
+- ``subtract_bright_sources`` fills the subtracted pixels with a method you
+  choose, recorded in the result. The old fill is removed: it seeded every hole
+  with the mean of the whole channel, band-limited at ``3 nside - 1`` although
+  its docstring said ``2 nside``, compared its step with the largest value of
+  the whole channel, and returned after 80 iterations without error whether
+  or not that test was met. Measured on NSIDE 32 holes of 2, 3 and 5 pixels at
+  colatitude 80 deg, longitude 20 deg: with a dipole background ``20 + 10 n.a``
+  K the filled pixels were 3.9 to 4.4 K wrong where the truth spans 1.0 to 2.9 K
+  across the hole, and with a step tolerance of 1e-12 (never met) it returned
+  after 1, 5, 20, 80 and 400 iterations without error. On the real-map sample
+  below it left 78 to 104 Jy of each 100 Jy source in the four quiet fields.
+
+  - **Breaking:** ``inpaint_method`` is required whenever
+    ``inpaint_mask_sigma > 0`` (the default 3) and refused when it is 0, as is
+    every other ``inpaint_*`` argument. ``"harmonic"`` also needs
+    ``inpaint_lmax`` (0 to ``3 nside - 1``, no default); ``inpaint_rtol`` and
+    ``inpaint_max_iterations`` (defaults 1e-6 and 1000, before 1e-3 and 80)
+    belong to it and are refused with the other methods. The choice, the band
+    limit, the tolerances and the iterations taken in each channel are in
+    ``source_subtraction_report.inpaint`` (``InpaintSettings``, new; ``None``
+    when nothing was inpainted), which is saved with the provenance in skyh5
+    files. A map subtracted without inpainting now records
+    ``source_subtraction_method="gaussian_fit"`` (it recorded
+    ``"gaussian_fit_inpaint"``).
+  - ``"minimum_curvature"``: a thin-plate spline, the minimum-curvature surface
+    of Remazeilles, Dickinson & Banday (2015) section 3.4.2, through the known
+    pixels within 3 neighbour steps of each hole, on the plane tangent at the
+    hole's centre. The paper does not say which pixels its spline used; the
+    ring is this implementation's choice. A uniform slope on that plane comes
+    back to rounding: at most 3.6e-14 K on values of 20 to 39 K over six NSIDE
+    32 holes (one pixel, discs of 2 and 5 pixels, near the north pole, across
+    RA 0, and an elongated 12 by 2.4 pixel hole). A quadratic ``20 + 30
+    (n.b)^2`` K is not exact: 0.03 % of its span across a 2-pixel disc and 0.25
+    % across a 5-pixel disc.
+  - ``"harmonic"``: each hole starts at the mean of the known pixels bordering
+    it; the channel is taken to harmonics up to ``inpaint_lmax`` and back and
+    only the hole pixels are replaced, until converged. Converged means the
+    remaining change estimated from the last two steps, ``d_k rho / (1 - rho)``
+    with ``rho = d_k / d_(k-1)``, is at most ``inpaint_rtol`` times the largest
+    absolute value of the known pixels bordering the holes (or ``d_k`` below 100
+    float64 epsilons of it); otherwise it raises after
+    ``inpaint_max_iterations``. A map band-limited at ``lmax`` 8 came back to at
+    most 2.2e-8 K (values up to 31.6 K) in 6 to 20 iterations over holes of 2
+    and 5 pixels and one across RA 0 (NSIDE 32, ``rtol`` 1e-9); the quadratic
+    above, band-limited at 2, to 6e-10 K. At the full band limit 95 on a
+    5-pixel hole (the same map, ``rtol`` 1e-6) it had not converged after 1000
+    or 5000 iterations (last step 1.3e-4 and 2.4e-5 K against a target of
+    1.9e-5 K) and raised.
+  - ``"fitted_background"``: each filled pixel takes the planar background of
+    its source's own Gaussian fit (the source with the nearest centre pixel
+    where holes overlap). For a source of the fit's own form on a slope that is
+    planar on the fit's tangent plane, the pixels within 2 pixels of the source
+    came back to within 1.1e-13 K of that slope at three positions (colatitude 80 deg,
+    3 deg and 88 deg; NSIDE 32, ``precise``).
+  - Under every method: a hole with no known pixel around it raises, and so
+    does a fill that takes a pixel of a channel that was positive everywhere to
+    zero or below (``InpaintError``, a ``ValueError``). Non-finite pixels, such
+    as the outside of a partial-sky map densified with NaN, are not known: the
+    two local fills skip them, the harmonic fill raises. Sparse maps are still
+    refused before any subtraction. Each channel is filled with its own mask,
+    so ``gate_mode="per_channel"`` leaves the channels it did not subtract
+    unchanged under every method.
+  - Real map, compared with the known truth. Sample: the Remazeilles et al.
+    (2015) 408 MHz Haslam map averaged to NSIDE 128, eight 100 Jy Gaussians of
+    FWHM 2 pixels added, subtracted with a catalogue at a 10 Jy limit,
+    ``precise``. Four sit next to bright Galactic structure (l, b = 15, 1.5;
+    80, 1.5; 300, -1; 0, 4 deg) and four in quiet fields (150, 60; 250, -55;
+    40, 75; 200, -30 deg). Metrics: the rms error of the filled pixels against
+    the truth, and the net flux left (positive) or taken (negative) within 6
+    pixels of the source, against the truth.
+
+    =======================  ==================  ==================  ===================  ==================
+    method                   quiet: fill rms     quiet: net flux     structure: fill rms  structure: net flux
+    =======================  ==================  ==================  ===================  ==================
+    minimum_curvature        0.20 to 0.28 K      -0.18 to +0.91 Jy   1.8 to 32.0 K        +1.1 to +208 Jy
+    fitted_background        0.15 to 0.54 K      -0.72 to +1.51 Jy   4.6 to 66.5 K        -85 to +16 Jy
+    harmonic, lmax 64        0.90 to 1.65 K      -10.7 to +8.3 Jy    29 to 55 K           -268 to +42 Jy
+    harmonic, lmax 128       1.09 to 2.96 K      -1.8 to +18.1 Jy    24 to 53 K           +119 to +305 Jy
+    removed fill             12 to 17 K          +78 to +104 Jy      79 to 296 K          -1107 to -288 Jy
+    no fill                  --                  -0.65 to +1.58 Jy   --                   -76 to +15 Jy
+    =======================  ==================  ==================  ===================  ==================
+
+    Next to Galactic structure the Gaussian fit itself is off (the "no fill"
+    row), and no method recovers the truth there. At ``lmax`` 255 the harmonic
+    fill did not converge on this map. The test is
+    ``tests/integration/test_inpaint_real_map.py``; it reads the map from the
+    astropy download cache and is skipped when it is not there.
+  - **Results change:** every map subtracted with inpainting. No
+    characterization test subtracts sources, so no pin moved.
+  - The detection limit of the ``subtract_bright_sources`` entry below, again
+    for each method (same sample: one source on 5 K at six positions, 14 fluxes
+    from 15 to 3000 Jy, FWHM 1.5 to 5 pixels, 10 Jy limit, ``precise``, 672
+    maps per NSIDE; the harmonic fill at ``lmax = nside``, measured at NSIDE 16
+    only). Maps counted removed with 10 Jy or more left, the most left, and the
+    smallest source among them:
+
+    - ``minimum_curvature``: NSIDE 16: 26 (32.24 Jy of 3000 Jy; 15 Jy at FWHM 5
+      pixels, 10.03 Jy left); NSIDE 32: 10 (13.50 Jy of 3000 Jy; 15 Jy, 10.35
+      Jy left); NSIDE 64: 1 (10.03 Jy of 53.35 Jy). The fill puts the unsubtracted
+      wings of a wider source back into the hole, where the report sees them,
+      so more sources are ``INCOMPLETE`` than before: the review's 100 Jy source
+      of FWHM 4 pixels at NSIDE 32, RA 140 deg, Dec 30 deg leaves 38.25 Jy and
+      is ``INCOMPLETE``.
+    - ``fitted_background``: NSIDE 16: 69 (33.60 Jy of 3000 Jy; 39.31 Jy at FWHM
+      5 pixels, 10.42 Jy left); NSIDE 32: 17 (13.72 Jy of 3000 Jy; 63.63 Jy,
+      10.43 Jy left); NSIDE 64: 1 (10.31 Jy of 707 Jy). The review's 100 Jy
+      source above leaves 10.24 Jy and is counted removed.
+    - ``harmonic``: NSIDE 16: 21 (23.42 Jy of 1853 Jy; 24.28 Jy at FWHM 4
+      pixels, 10.98 Jy left).
+
+    Comparing the fitted baseline with a plane fitted to the known pixels 1 to
+    3 pixels outside the patch does not close these: on the sample it marked
+    21 of the 26, 5 of the 10 and none of the 1 ``minimum_curvature`` maps
+    above, and 28 of 69, 6 of 17 and none of 1 ``fitted_background`` maps,
+    marking no map with less than 10 Jy left; even the exact background leaves
+    4 and 22 of the NSIDE 16 cases, because the rest is flux beyond the patch
+    that the fitted Gaussian under-reads. On the real-map sample it misjudged
+    the flux the baseline absorbed by 1.0 to 8.2 Jy in the quiet fields and by
+    128 to 667 Jy next to Galactic structure, which would mark correctly removed sources
+    ``INCOMPLETE``. It is therefore not used, and the limit stands as stated.
+- A point catalogue combined with both a ``gate_mode="per_channel"`` map and a
+  ``gate_mode="reference"`` map raises ``ValueError``. It was cut for the
+  per-channel map without a message, which is wrong for the reference map;
+  no single cut matches both.
+
 - The UVFITS export of a ``complex64`` (``fast`` preset) result rounds each
   visibility to ``complex64`` once instead of twice. The convention-mapped cube
   was cast to ``complex64`` before pyuvdata phased it, and the phasing then
@@ -706,7 +831,10 @@ Fixed
   and 200 deg, Dec -20, 30 and -5 deg. "Left" is the map's total flux above the
   background, summed by the test, not read from the report. The numbers depend
   on the position, the preset, the width, the source flux and the NSIDE, and
-  are not bounds.
+  are not bounds. They were measured with the global-mean harmonic fill that
+  the inpainting entry above removes; every number that depends on what the
+  fill put back (the flux left after a subtraction) moves with the fill now
+  chosen, and that entry gives the detection limit again for each method.
 
   - **Breaking:** ``gate_mode`` has no default. ``"reference"`` decides once per
     source, at ``frequency_hz``, for every channel; ``"per_channel"`` decides
@@ -760,13 +888,19 @@ Fixed
     3000 Jy (12 spaced evenly in log, plus 53.35 and 94.87 Jy) under both
     presets (4032 maps), and at FWHM 3.5 to 5 pixels with 25 to 65 Jy in steps
     of 2.5 Jy under ``precise`` (1224 maps). The two presets gave the same
-    status in all 2016 pairs, with the flux left within 0.021 Jy.
+    status in all 2016 pairs, with the flux left within 0.021 Jy for our
+    construction of the float32 maps (an independent construction of the same
+    sample gave 0.012 Jy).
 
     * The report estimates what a detected source left as the fitted
       Gaussian's flux outside the patch plus what inpainting put back. The
       fit's planar baseline absorbs part of the source, which stays in the map
-      uncounted (in four maps checked, the baseline's excess over the true
-      background inside the patch was 42 to 91 % of the shortfall), so the
+      uncounted (in four maps at NSIDE 32, ``precise`` -- 100 Jy at FWHM 4
+      pixels, RA 140 deg, Dec 30 deg; 100 Jy at FWHM 3 pixels, RA 20 deg, Dec
+      10 deg; 3000 Jy at FWHM 2.5 pixels, RA 140 deg, Dec 30 deg; 100 Jy at FWHM
+      5 pixels, RA 80 deg, Dec -20 deg -- the baseline's excess over the true
+      background inside the patch was 42 to 91 % of the shortfall; an
+      independent check of 14 maps of the review cases gave 42 to 94 %), so the
       estimate reads low by a share of the source's flux that grows on coarser maps: the flux
       left minus the estimate was 0.15 to 8.6 % of the source at NSIDE 16, 0.03
       to 2.5 % at NSIDE 32 and 0.01 to 0.6 % at NSIDE 64. Where the estimate
@@ -856,9 +990,13 @@ Fixed
     is 1.1e-7 K under ``precise`` and 4.8e-7 K (one float32 step at 5 K) under
     ``standard``; over eight draws of three positions (drawn in turn from one
     ``default_rng(11)``, each draw RA uniform in [0, 2 pi) then Dec = arcsin of
-    a uniform in [-0.8, 0.8]) it is up to
-    1.4e-3 K (``precise``) and 3.8e-4 K (``standard``), median 2.6e-6 K and
-    4.8e-7 K.
+    a uniform in [-0.8, 0.8]) it is up to 3.8e-4 K under ``standard``
+    (median 4.8e-7 K), reproduced exactly by an independent construction of
+    the same maps. Under ``precise`` the figure depends on round-off in how the
+    float64 map is built and is not reproducible from the seed alone: we
+    measured up to 1.4e-3 K (median 2.6e-6 K), an independent construction of
+    the same draws 4.7e-5 K (median 4.7e-7 K), and further draws of the same
+    generator reached 4.1e-3 K.
 
   See ``docs/migration_guide.md``.
 - ``test_sources`` with ``distribution="random"`` (``create_test_sources``)

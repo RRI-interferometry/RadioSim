@@ -159,15 +159,16 @@ In automatic detection ``ABOVE_THRESHOLD`` is not proof that less than
 ``flux_limit_jy`` is left. The fitted Gaussian is the only reference, and its
 planar baseline absorbs part of the source, which stays in the map uncounted, so
 the report's estimate of the flux left reads low. The shortfall is a share of
-the source's flux, so it grows with the flux, and it grows on coarser maps. In
-the changelog's sample (one source of 15 to 3000 Jy, FWHM 1.5 to 5 pixels, six
-positions, 10 Jy limit) maps counted removed still held up to 52.4 Jy (a 3000 Jy
-source of FWHM 3 pixels) at NSIDE 16, 12.8 Jy at NSIDE 32 and 10.5 Jy at NSIDE
-64, and up to 26.5 % of a source of 39 to 53 Jy at FWHM 5 pixels. Two
-more cases leave a whole source in an ``ABOVE_THRESHOLD`` map: the detection gate
-reads the capped fit, so a source wider than the cap can be counted below the
-threshold (in the changelog's samples from FWHM 6 pixels for 15 Jy, 7.5 for 30 Jy and 10 to
-10.5 for 100 Jy at NSIDE 16 and 32), and a source whose peak pixel is below
+the source's flux, so it grows with the flux, and it grows on coarser maps; its
+size also depends on ``inpaint_method``. In the changelog's sample (one source
+of 15 to 3000 Jy, FWHM 1.5 to 5 pixels, six positions, 10 Jy limit) maps counted
+removed still held up to 32.2 Jy (``minimum_curvature``) or 33.6 Jy
+(``fitted_background``) at NSIDE 16, 13.5 or 13.7 Jy at NSIDE 32 and 10.0 or
+10.3 Jy at NSIDE 64. Two more cases leave a whole source in an
+``ABOVE_THRESHOLD`` map: the detection gate reads the capped fit, so a source
+wider than the cap can be counted below the threshold (in the changelog's
+samples from FWHM 6 pixels for 15 Jy, 7.5 for 30 Jy and 10 to 10.5 for 100 Jy at
+NSIDE 16 and 32), and a source whose peak pixel is below
 ``detection_peak_fraction`` of the threshold is never a candidate (at NSIDE 64,
 15 Jy from FWHM 3.5 pixels, 50 Jy from 6.5 and 100 Jy from 9).
 
@@ -176,6 +177,51 @@ measured against the catalogue's flux, and a source left behind is reported as
 ``flux_left``. Do not combine a map subtracted by automatic detection with a
 catalogue of the same sources without first checking the residual map at the
 catalogue positions.
+
+Inpainting
+^^^^^^^^^^
+
+With ``inpaint_mask_sigma > 0`` (the default 3) the pixels within that many
+fitted sigmas of each subtracted source are filled, and ``inpaint_method`` is
+required: there is no default. ``inpaint_mask_sigma=0`` leaves the subtracted
+pixels as they are and takes no ``inpaint_*`` argument. Each channel is filled
+with its own mask, and what was chosen is recorded in
+``source_subtraction_report.inpaint``.
+
+``"minimum_curvature"``
+   A thin-plate spline through the known pixels within 3 neighbour steps of
+   each hole, on the plane tangent at the hole's centre: the minimum-curvature
+   surface of Remazeilles, Dickinson & Banday (2015). A uniform slope across
+   the hole comes back to rounding.
+
+``"harmonic"``
+   Each hole starts at the mean of the known pixels bordering it; the channel is
+   band-limited at ``inpaint_lmax`` (required) again and again, replacing only
+   the hole pixels, until the remaining change is below ``inpaint_rtol``
+   (default 1e-6) of the local scale. If that takes more than
+   ``inpaint_max_iterations`` (default 1000) it raises. A hole much wider than
+   the band limit resolves converges slowly or not at all: lower
+   ``inpaint_lmax``. It needs every pixel outside the holes finite.
+
+``"fitted_background"``
+   The planar background of each source's own Gaussian fit, evaluated on the
+   hole.
+
+Under every method a hole with no known pixel around it, or a fill that takes
+a channel that was positive everywhere to zero or below, raises
+``InpaintError``.
+
+On a real map the methods differ. The changelog's real-map sample adds eight
+100 Jy sources (FWHM 2 pixels) to the Remazeilles et al. Haslam 408 MHz map at
+NSIDE 128, four next to bright Galactic structure and four in quiet fields, and
+subtracts them with a catalogue. In the quiet fields the filled pixels were
+0.20 to 0.28 K rms from the truth with ``minimum_curvature``, 0.15 to 0.54 K with
+``fitted_background``, and 0.90 to 1.65 K and 1.09 to 2.96 K with ``harmonic``
+at ``lmax`` 64 and 128; the net flux left within 6 pixels was -0.18 to +0.91 Jy,
+-0.72 to +1.51 Jy, -10.7 to +8.3 Jy and -1.8 to +18.1 Jy. Next to Galactic
+structure the Gaussian fit itself is off by -76 to +15 Jy before any fill, and
+every method is tens of kelvin wrong there. These are eight positions on one
+map at one flux and width; they do not rank the methods in general.
 
 A catalogue whose flux for a source differs from the map's by the threshold or
 more is listed as well, because the report cannot tell that from a source left
