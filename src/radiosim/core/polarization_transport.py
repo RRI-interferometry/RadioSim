@@ -10,10 +10,10 @@ from astropy.coordinates import (
     CartesianRepresentation,
     EarthLocation,
     SkyCoord,
-    UnitSphericalRepresentation,
 )
 from astropy.time import Time
 
+from radiosim.core.apparent_tangents import apparent_enu_tangents, icrs_unit_vectors
 from radiosim.core.jones.directions import equatorial_from_horizontal
 
 
@@ -76,51 +76,6 @@ def icrs_to_galactic_tangent_angle(
     )
 
 
-# ``astropy.coordinates.offset_by`` treats every start point whose
-# ``cos(lat)`` is below this value as lying exactly at its pole. There it takes
-# the longitude change from the position angle alone and ignores the sign of
-# the distance, so offsets of ``+step`` and ``-step`` along position angle 0
-# return one and the same point.
-_OFFSET_BY_POLE_COSINE = 1e-12
-
-
-def _horizontal_xyz(coordinates: Any, frame: AltAz) -> npt.NDArray[np.float64]:
-    """Return the AltAz unit vectors of ``coordinates`` with shape ``(..., 3)``."""
-    # C order, so that a reshape to ``(-1, 3)`` is a view that can be assigned.
-    return np.ascontiguousarray(
-        coordinates.transform_to(frame).cartesian.xyz.value.T, dtype=np.float64
-    )
-
-
-def _meridian_offset_xyz(
-    coordinates: Any,
-    lon_rad: npt.NDArray[np.float64],
-    lat_rad: npt.NDArray[np.float64],
-    step: float,
-    frame: AltAz,
-) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
-    """Transform the points ``step`` north and south along each source meridian.
-
-    The meridian is the one the supplied longitude names, also for a source
-    at a pole; moving past a pole continues on the opposite meridian. These
-    are the points ``offset_by`` returns away from its pole branch.
-    """
-    points: list[npt.NDArray[np.float64]] = []
-    for signed_step in (step, -step):
-        moved = lat_rad + signed_step
-        crossed = np.abs(moved) > np.pi / 2
-        offset = UnitSphericalRepresentation(
-            lon=u.Quantity(np.where(crossed, lon_rad + np.pi, lon_rad), "rad"),
-            lat=u.Quantity(
-                np.where(crossed, np.copysign(np.pi, moved) - moved, moved), "rad"
-            ),
-        )
-        points.append(
-            _horizontal_xyz(SkyCoord(coordinates.frame.realize_frame(offset)), frame)
-        )
-    return points[0], points[1]
-
-
 def tangent_basis_angle(
     coordinates: SkyCoord,
     obstime: Time,
@@ -130,61 +85,50 @@ def tangent_basis_angle(
 ) -> np.ndarray:
     """Return source-north position angles in the operational North/East basis.
 
-    Differentiate the public, pressure-zero Astropy transform along catalogue
-    north. Central differences at two angular steps are Richardson-extrapolated.
+    Catalogue North is pushed through the exact derivative of the pressure-zero
+    Astropy transform at each source (:mod:`radiosim.core.apparent_tangents`).
     This transports the local tangent, rather than a distant zenith position
     angle or a single rotation fitted to the whole sky. The result is host-side
-    float64, evaluated once per time step before backend arithmetic.
+    float64 with the shape of ``coordinates`` (after ``mask``), evaluated once
+    per time step before backend arithmetic. ``obstime`` is one scalar time.
 
-    Catalogue north is the direction of increasing latitude, in the frame of
+    Catalogue North is the direction of increasing latitude, in the frame of
     ``coordinates``, along the meridian of the supplied longitude. That
     longitude still defines it for a source exactly at a pole, so the angle
-    there is the limit of the angle along that meridian. Sources within
-    ``offset_by``'s pole branch are offset along their meridian directly.
+    there is the limit of the angle along that meridian. The frame's map to
+    ICRS must be a rotation, as for ICRS, Galactic and FK5.
+
+    Notes
+    -----
+    The angle is that of the image of catalogue North alone. Light deflection
+    by the Sun shears the map, so the images of North and East are not exactly
+    perpendicular. The rotation read from East would differ by that skew: up to
+    2e-8 rad at 90 degrees from the Sun and 2.6e-6 rad at 10 degrees, growing
+    towards it as the inverse square of the angle.
     """
     if mask is not None:
         coordinates = coordinates[mask]
     frame = AltAz(obstime=obstime, location=location, pressure=0 * u.hPa)
     horizontal = coordinates.transform_to(frame)
-    centre = horizontal.cartesian.xyz.value.T
-    # The same expression ``offset_by`` tests, on the same latitudes.
-    spherical = cast(Any, coordinates).represent_as(UnitSphericalRepresentation)
-    pole_rows = np.flatnonzero(
-        np.asarray(np.cos(spherical.lat) < _OFFSET_BY_POLE_COSINE)
-    )
-    pole_coordinates = cast(Any, coordinates).reshape(-1)[pole_rows]
-    pole_lon = np.asarray(spherical.lon.rad, dtype=np.float64).reshape(-1)[pole_rows]
-    pole_lat = np.asarray(spherical.lat.rad, dtype=np.float64).reshape(-1)[pole_rows]
-    derivatives = []
-    for step in (2.0**-12, 2.0**-13):
-        plus = coordinates.directional_offset_by(0 * u.rad, step * u.rad)
-        minus = coordinates.directional_offset_by(0 * u.rad, -step * u.rad)
-        plus_xyz = _horizontal_xyz(plus, frame)
-        minus_xyz = _horizontal_xyz(minus, frame)
-        if pole_rows.size:
-            (
-                plus_xyz.reshape(-1, 3)[pole_rows],
-                minus_xyz.reshape(-1, 3)[pole_rows],
-            ) = _meridian_offset_xyz(pole_coordinates, pole_lon, pole_lat, step, frame)
-        derivatives.append((plus_xyz - minus_xyz) / (2 * np.sin(step)))
-    north = (4 * derivatives[1] - derivatives[0]) / 3
-    north -= np.sum(north * centre, axis=-1, keepdims=True) * centre
+    position, _, catalogue_north = icrs_unit_vectors(coordinates)
+    (north,) = apparent_enu_tangents(position, (catalogue_north,), frame)
     hour, dec = equatorial_from_horizontal(
         alt_rad=horizontal.alt.rad,
         az_rad=horizontal.az.rad,
         latitude_rad=location.lat.rad,
     )
     lat = location.lat.rad
+    # Both in East, North, Up axes.
     operational_north = np.stack(
         (
-            np.cos(lat) * np.cos(dec) + np.sin(lat) * np.sin(dec) * np.cos(hour),
             np.sin(dec) * np.sin(hour),
+            np.cos(lat) * np.cos(dec) + np.sin(lat) * np.sin(dec) * np.cos(hour),
             np.sin(lat) * np.cos(dec) - np.cos(lat) * np.sin(dec) * np.cos(hour),
         ),
         axis=-1,
     )
     operational_east = np.stack(
-        (-np.sin(lat) * np.sin(hour), np.cos(hour), np.cos(lat) * np.sin(hour)), axis=-1
+        (np.cos(hour), -np.sin(lat) * np.sin(hour), np.cos(lat) * np.sin(hour)), axis=-1
     )
     return np.arctan2(
         np.sum(north * operational_east, axis=-1),

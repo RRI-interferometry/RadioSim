@@ -189,6 +189,55 @@ Fixed
   runs. The UVFITS projection of a ``complex64`` result needs more memory: its
   ``tracemalloc`` peak (60 antennas, 19 times, 64 channels) rose from 359 to
   414 MB, the value of the Measurement Set projection.
+- A Gaussian source at a celestial pole now keeps its shape in the direct
+  solvers, and the local derivatives behind the Q/U transport angle and the
+  Gaussian axes are exact instead of finite differences. The Gaussian axes
+  (``icrs_tangent_axes_enu``) were differences of Astropy
+  ``directional_offset_by`` points, and Astropy's ``offset_by`` ignores the
+  sign of the step for a start point with ``cos(lat) < 1e-12``; both axes of
+  such a source were ``[0, 0, 0]`` to rounding and it was solved as a point
+  source. End to end through ``rime`` (60 x 20 arcsec FWHM at PA 30 deg, RA
+  0.6 rad, sites at latitude +-85 deg, the 10 km east-west baseline, first of
+  two times), the Gaussian-to-point amplitude ratio at the pole was 1 at both
+  100 and 150 MHz and is now 0.066490 and 0.002245 (north pole), 0.082293 and
+  0.003627 (south pole). These equal, to the six digits printed, the ratios of
+  the same source 2e-12 to 1e-4 rad off the pole along its RA, on the old and
+  the new code. The supplied RA names the axes of a source exactly at a pole.
+  The new module ``core/apparent_tangents.py`` differentiates Astropy's
+  pressure-zero ICRS to AltAz map (solar light deflection, aberration, one
+  rotation) analytically, with the parameters from Astropy's ``erfa_astrom``.
+  Measured against a 60-digit reference on 1,000 random directions at each of
+  2 sites and 2 epochs, the largest transport-angle error (absolute, in the
+  basis at Astropy's float64 alt/az) falls from 7.2e-12 to 2.2e-15 rad in
+  ICRS, 9.7e-12 to 8.0e-16 in Galactic and 1.3e-11 to 1.2e-15 in FK5
+  coordinates, and the largest error of a Gaussian axis component from 1.2e-11
+  to 5.4e-16. Within 1e-3 rad of a pole the axes were further off: up to
+  1.3e-8 in a component, now 4.2e-16 (17 colatitudes from 1e-11 to 1e-3 rad,
+  both poles, 2 sites x 2 epochs). Polarized visibilities and Gaussian
+  envelopes change accordingly. Next to the Sun the finite differences were
+  further off: on 7 directions at each separation (one site and epoch) the
+  angle error was up to 1.6e-9 rad at 0.3 deg from the Sun's centre and 1.0e-2
+  rad at 0.0811 deg, and is now at most 4.1e-15 rad at both. The angle no
+  longer uses ``offset_by`` or a copy of its 1e-12 threshold, accepts
+  coordinates of any shape, and raises ``ValueError`` for an array of times or
+  for a frame whose map to ICRS is not a rotation (FK4 or an apparent frame;
+  the solvers pass ICRS and Galactic coordinates). One limit is unchanged and
+  is now in the docstring of ``tangent_basis_angle``: the angle follows
+  catalogue North alone, and light deflection shears the map, so it differs
+  from the rotation read from East by up to 2.0e-8 rad at 90 deg from the Sun
+  and 2.6e-6 rad at 10 deg (9 directions at each separation).
+  Six production characterization cubes move on osx-arm64, in both locked
+  Python environments (five tapered-beam workloads and the full-efield one).
+  Against the same runs with the reference's angles and axes, the largest
+  difference falls from between 1.5e-13 and 2.1e-13 of the largest
+  visibility to at most 1.4e-16 of it (Python 3.11). The historical pins are
+  kept, under an ablation that restores the finite differences.
+  The conversion of a Galactic HEALPix map to point sources rotates Q/U by
+  the angle of the rotated Galactic North vector. It used the position angle
+  towards the Galactic pole, whose error grows as about 1e-16 over the
+  colatitude: up to 4.0e-12 rad on 480 pixels at nside 8192 (the first and
+  last 40 and 400 random ones) and 4.9e-13 rad on the same choice at nside
+  1024, now 3.3e-16 rad at both.
 - ``test_sources`` with ``distribution="random"`` (``create_test_sources``)
   now places sources uniformly on the sphere inside its declination band
   ``[max(-90, dec_deg - dec_range_deg), min(90, dec_deg + dec_range_deg)]``
@@ -314,13 +363,12 @@ Fixed
   ``cos(lat) < 1e-12`` as the pole itself and ignores the sign of the
   distance there, so both offsets were one point, or two points on one
   meridian. The angle came out as exactly 0 at an exact pole and for
-  colatitudes up to about 1e-13 rad, and from a near-zero difference vector
+  colatitudes up to 2.3e-13 rad (4,000 colatitudes from 0 to 4.8e-13 rad, 3
+  RAs, both poles, 2 sites x 2 epochs), and from a near-zero difference vector
   up to 1e-12 rad. Measured against an independent oracle (explicit meridian
   points through the same public transform, sixth-order Richardson) at both
   poles, 8 RAs, 2 sites, 2 epochs, ICRS and Galactic frames, the angle error
-  fell from up to 3.13 rad to at most 4.9e-12 rad; against the W3-15 audit's
-  analytic oracle (152 pole points, 2 sites x 2 epochs) from up to 3.07 rad
-  to at most 4.5e-12 rad. The error that matters for Q/U (the angle modulo
+  fell from up to 3.14 rad to at most 5.2e-12 rad. The error that matters for Q/U (the angle modulo
   pi) reached 1.2 rad anywhere below 1e-12 rad colatitude (241 colatitudes
   from 0 to 1.2e-12 rad, 3 RAs, both poles, 2 sites x 2 epochs).
   The supplied longitude now defines the tangent basis at a pole, as
@@ -333,8 +381,9 @@ Fixed
   end through ``rime``, in the linear and the circular basis, a polarized
   source at a pole and the same source 1e-10 rad off it along its RA now
   differ by at most 1.8e-8 of the polarized flux (maximum over 3 baselines,
-  2 times, 2 channels and 4 correlations, sites at latitude +-85 deg),
-  where they differed by 0.36 to 0.40 of it for every offset from 1e-4 to
+  2 times, 2 channels and 4 correlations, sites at latitude +-85 deg; the
+  source has RA 0.6 rad and I, Q, U, V = 5, 1.2, -0.8, 0.3 Jy), where they
+  differed by 0.365 to 0.411 of it at offsets of 1e-4, 1e-5, 1e-6, 1e-8 and
   1e-10 rad. HEALPix maps have no pixel centre at a pole and are
   unaffected. The m-mode solver does not use this function; it keeps
   catalogue Q/U in the ICRS basis (a known open defect), so a pole

@@ -1,0 +1,537 @@
+"""Local tangents of the ICRS to AltAz map against a 50-digit reference.
+
+Oracle.  ``_ApparentMap`` evaluates the pressure-zero apparent-place formulae
+(solar light deflection, aberration, then the bias-precession-nutation, Earth
+rotation, polar motion and latitude rotations) in 50-digit arithmetic. The
+astrometry parameters are the float64 ones ERFA forms for the site and time,
+taken as exact. It differentiates by a central difference with a step of 1e-18,
+whose truncation and rounding are both far below float64. It shares no code
+with RadioSim, and ``test_reference_map_is_the_astropy_transform`` ties it to
+the public Astropy transform.
+
+At a pole the supplied longitude names the tangent basis. The reference takes
+East and North from that longitude at every latitude.
+"""
+
+from __future__ import annotations
+
+import pathlib
+from typing import Any
+
+import healpy as hp
+import mpmath as mp
+import numpy as np
+import pytest
+from astropy import units as u
+from astropy.coordinates import (
+    FK4,
+    AltAz,
+    CartesianRepresentation,
+    EarthLocation,
+    SkyCoord,
+)
+from astropy.coordinates.erfa_astrom import erfa_astrom
+from astropy.time import Time
+from astropy.utils import iers
+
+from radiosim.core.gaussian_morphology import icrs_tangent_axes_enu
+from radiosim.core.iers import pinned_earth_orientation
+from radiosim.core.jones.directions import equatorial_from_horizontal
+from radiosim.core.polarization_transport import tangent_basis_angle
+
+SITES = {
+    "high_north": EarthLocation.from_geodetic(15.6 * u.deg, 78.2 * u.deg, 500 * u.m),
+    "hera": EarthLocation.from_geodetic(21.4283 * u.deg, -30.72152 * u.deg, 1073 * u.m),
+}
+EPOCHS = ("2025-01-01T00:00:00", "2025-07-01T13:21:00")
+# Machine precision: nine float64 spacings at 1.
+TOLERANCE = 2e-15
+# The same at the deflection limiter, 1.4e-3 rad from the Sun's centre, where
+# the map's derivative changes by 4e-2 over 1.4e-3 rad: one float64 spacing of
+# the direction moves it by a few 1e-15.
+SOLAR_TOLERANCE = 1e-14
+
+Vector = list[Any]
+
+
+@pytest.fixture(autouse=True)
+def offline_iers() -> Any:
+    with iers.conf.set_temp("auto_download", False), mp.workdps(50):
+        yield
+
+
+def _dot(first: Vector, second: Vector) -> Any:
+    return sum(a * b for a, b in zip(first, second, strict=True))
+
+
+def _cross(a: Vector, b: Vector) -> Vector:
+    return [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+
+
+def _unit(vector: Vector) -> Vector:
+    length = mp.sqrt(_dot(vector, vector))
+    return [x / length for x in vector]
+
+
+def _matrix(rows: Any, vector: Vector) -> Vector:
+    return [_dot(list(row), vector) for row in rows]
+
+
+def _exact(values: Any) -> Any:
+    array = np.asarray(values, dtype=np.float64)
+    if array.ndim == 0:
+        return mp.mpf(float(array))
+    return [_exact(value) for value in array]
+
+
+class _ApparentMap:
+    """ICRS unit vector to local East, North, Up, in 50-digit arithmetic."""
+
+    def __init__(self, time: Time, location: Any) -> None:
+        frame = AltAz(obstime=time, location=location, pressure=0 * u.hPa)
+        astrom = erfa_astrom.get().apco(frame)
+        for zero in ("refa", "refb", "diurab"):
+            assert float(astrom[zero]) == 0.0
+        for name in "eh em v bm1 bpn eral xpl ypl sphi cphi".split():
+            setattr(self, name, _exact(astrom[name]))
+        # ERFA rounds this unit vector to float64. Next to the Sun its length
+        # error would enter ``1 + p.e`` divided by that small number.
+        self.eh: Vector = _unit(self.eh)
+        self.latitude = mp.mpf(float(location.lat.rad))
+
+    def __call__(self: Any, p: Vector) -> Vector:
+        # Twice the Sun's gravitational radius in au, the ERFA constant.
+        potential = mp.mpf(1.97412574336e-8) / self.em
+        sun = self.eh
+        separation = _dot(p, [a + b for a, b in zip(p, sun, strict=True)])
+        weight = potential / max(separation, mp.mpf(1e-6))
+        bend = _cross(p, _cross(sun, p))
+        p = [a + weight * b for a, b in zip(p, bend, strict=True)]
+        along = _dot(p, self.v)
+        p = _unit(
+            [
+                a * self.bm1
+                + (1 + along / (1 + self.bm1)) * b
+                + potential * (b - along * a)
+                for a, b in zip(p, self.v, strict=True)
+            ]
+        )
+        p = _matrix(self.bpn, p)
+        c, s = mp.cos(self.eral), mp.sin(self.eral)
+        x, y, z = p[0] * c + p[1] * s, p[1] * c - p[0] * s, p[2]
+        sx, cx = mp.sin(self.xpl), mp.cos(self.xpl)
+        sy, cy = mp.sin(self.ypl), mp.cos(self.ypl)
+        x, y, z = (
+            cx * x + sx * z,
+            sx * sy * x + cy * y - cx * sy * z,
+            -sx * cy * x + sy * y + cx * cy * z,
+        )
+        return [y, self.cphi * z - self.sphi * x, self.cphi * x + self.sphi * z]
+
+    def derivative(self, position: Vector, tangent: Vector) -> Vector:
+        step = mp.mpf(10) ** -18
+
+        def image(h: Any) -> Vector:
+            return self(
+                [
+                    mp.cos(h) * a + mp.sin(h) * b
+                    for a, b in zip(position, tangent, strict=True)
+                ]
+            )
+
+        return [
+            (a - b) / (2 * step) for a, b in zip(image(step), image(-step), strict=True)
+        ]
+
+
+def _basis(lon: float, lat: float) -> tuple[Vector, Vector, Vector]:
+    lon_mp, lat_mp = mp.mpf(float(lon)), mp.mpf(float(lat))
+    cl, sl = mp.cos(lon_mp), mp.sin(lon_mp)
+    cb, sb = mp.cos(lat_mp), mp.sin(lat_mp)
+    return [cb * cl, cb * sl, sb], [-sl, cl, mp.mpf(0)], [-sb * cl, -sb * sl, cb]
+
+
+def _rotation_to_icrs(frame: str) -> Any:
+    """Return Astropy's float64 matrix from ``frame`` to ICRS as exact rows."""
+    if frame == "icrs":
+        return _exact(np.eye(3))
+    axes = SkyCoord(CartesianRepresentation(np.eye(3)), frame=frame)
+    return _exact(axes.icrs.cartesian.xyz.value)
+
+
+def _coordinates(frame: str, lon: np.ndarray, lat: np.ndarray) -> SkyCoord:
+    return SkyCoord(lon * u.rad, lat * u.rad, frame=frame)
+
+
+def _reference_angle(
+    apparent: _ApparentMap, rows: Any, lon: float, lat: float, alt: float, az: float
+) -> Any:
+    """Return North's angle in the operational basis the solver uses.
+
+    That basis is named by the float64 hour angle at Astropy's ``(alt, az)``,
+    the one the parallactic-angle term also reads. Close to the apparent pole
+    the hour angle itself is ill-conditioned, so a basis from the exact
+    direction would differ from the solver's by that rounding.
+    """
+    position, _, north = (_matrix(rows, vector) for vector in _basis(lon, lat))
+    image = apparent.derivative(position, north)
+    hour, _ = equatorial_from_horizontal(
+        alt_rad=alt, az_rad=az, latitude_rad=float(apparent.latitude)
+    )
+    hour_mp = mp.mpf(float(hour))
+    alt_mp, az_mp = mp.mpf(float(alt)), mp.mpf(float(az))
+    centre = [
+        mp.cos(alt_mp) * mp.sin(az_mp),
+        mp.cos(alt_mp) * mp.cos(az_mp),
+        mp.sin(alt_mp),
+    ]
+    operational_east = [
+        mp.cos(hour_mp),
+        -mp.sin(apparent.latitude) * mp.sin(hour_mp),
+        mp.cos(apparent.latitude) * mp.sin(hour_mp),
+    ]
+    operational_north = _cross(centre, operational_east)
+    return mp.atan2(_dot(image, operational_east), _dot(image, operational_north))
+
+
+def _angle_errors(
+    coordinates: SkyCoord,
+    angles: np.ndarray,
+    lon: np.ndarray,
+    lat: np.ndarray,
+    time: Time,
+    location: Any,
+) -> np.ndarray:
+    apparent = _ApparentMap(time, location)
+    rows = _rotation_to_icrs(coordinates.frame.name)
+    horizontal = coordinates.transform_to(
+        AltAz(obstime=time, location=location, pressure=0 * u.hPa)
+    )
+    errors = []
+    for angle, *direction in zip(
+        angles, lon, lat, horizontal.alt.rad, horizontal.az.rad, strict=True
+    ):
+        error = mp.mpf(float(angle)) - _reference_angle(apparent, rows, *direction)
+        errors.append(abs(float(mp.atan2(mp.sin(error), mp.cos(error)))))
+    return np.array(errors)
+
+
+def _sample() -> tuple[np.ndarray, np.ndarray]:
+    """Return 24 directions over the sphere and 16 at or next to both poles."""
+    rng = np.random.default_rng(58)
+    colatitude = np.array([0.0, 5e-13, 2e-12, 1e-9, 1e-6, 1e-3, 0.0, 5e-13])
+    lat = np.concatenate(
+        (
+            np.arcsin(rng.uniform(-1, 1, 24)),
+            np.pi / 2 - colatitude,
+            colatitude - np.pi / 2,
+        )
+    )
+    return rng.uniform(0, 2 * np.pi, lat.size), lat
+
+
+@pytest.mark.parametrize("epoch", EPOCHS)
+@pytest.mark.parametrize("site", sorted(SITES))
+def test_reference_map_is_the_astropy_transform(site: str, epoch: str) -> None:
+    """The oracle's positions are the public transform's, to rounding."""
+    location, time = SITES[site], Time(epoch)
+    lon, lat = _sample()
+    apparent = _ApparentMap(time, location)
+    expected = np.array(
+        [
+            [float(x) for x in apparent(_basis(*point)[0])]
+            for point in zip(lon, lat, strict=True)
+        ]
+    )
+    frame = AltAz(obstime=time, location=location, pressure=0 * u.hPa)
+    north_east_up = _coordinates("icrs", lon, lat).transform_to(frame).cartesian.xyz
+    actual = north_east_up.value.T[:, [1, 0, 2]]
+    np.testing.assert_allclose(actual, expected, atol=3e-15, rtol=0)
+
+
+@pytest.mark.parametrize("frame", ["icrs", "galactic", "fk5"])
+@pytest.mark.parametrize("epoch", EPOCHS)
+@pytest.mark.parametrize("site", sorted(SITES))
+def test_transport_angle_has_machine_precision(
+    site: str, epoch: str, frame: str
+) -> None:
+    location, time = SITES[site], Time(epoch)
+    lon, lat = _sample()
+    coordinates = _coordinates(frame, lon, lat)
+    angles = tangent_basis_angle(coordinates, time, location)
+    errors = _angle_errors(coordinates, angles, lon, lat, time, location)
+    np.testing.assert_array_less(errors, TOLERANCE)
+
+
+@pytest.mark.parametrize("epoch", EPOCHS)
+@pytest.mark.parametrize("site", sorted(SITES))
+def test_gaussian_axes_have_machine_precision(site: str, epoch: str) -> None:
+    """Both axes, on the sphere and at both poles, where they used to vanish."""
+    location, time = SITES[site], Time(epoch)
+    lon, lat = _sample()
+    actual = np.stack(icrs_tangent_axes_enu(lon, lat, time, location))
+    apparent = _ApparentMap(time, location)
+    errors = np.empty((2, lat.size))
+    for row, point in enumerate(zip(lon, lat, strict=True)):
+        position, east, north = _basis(*point)
+        for axis, tangent in enumerate((east, north)):
+            expected = apparent.derivative(position, tangent)
+            errors[axis, row] = max(
+                abs(float(mp.mpf(float(a)) - b))
+                for a, b in zip(actual[axis, row], expected, strict=True)
+            )
+    np.testing.assert_array_less(errors, TOLERANCE)
+
+
+# 0.05 deg lies inside the limiter, 0.0810 and 0.0811 deg on both sides of its
+# edge (``1 + cos(angle to the anti-solar point) == 1e-6``).
+@pytest.mark.parametrize("separation_deg", [0.05, 0.081, 0.0811, 0.3, 1.0, 10.0])
+def test_axes_and_angle_next_to_the_sun(separation_deg: float) -> None:
+    """The deflection varies within arcminutes of the Sun's centre."""
+    location, time = SITES["hera"], Time(EPOCHS[0])
+    apparent: Any = _ApparentMap(time, location)
+    sun = -np.array([float(x) for x in apparent.eh])
+    side = np.cross(sun, [0.0, 0.0, 1.0])
+    side /= np.linalg.norm(side)
+    up = np.cross(side, sun)
+    turn = np.linspace(0.2, 6.2, 7)[:, None]
+    theta = np.deg2rad(separation_deg)
+    points = np.cos(theta) * sun + np.sin(theta) * (
+        np.cos(turn) * side + np.sin(turn) * up
+    )
+    lon = np.arctan2(points[:, 1], points[:, 0])
+    lat = np.arcsin(points[:, 2])
+    coordinates = _coordinates("icrs", lon, lat)
+    angles = tangent_basis_angle(coordinates, time, location)
+    errors = _angle_errors(coordinates, angles, lon, lat, time, location)
+    np.testing.assert_array_less(errors, SOLAR_TOLERANCE)
+    actual = np.stack(icrs_tangent_axes_enu(lon, lat, time, location))
+    for row, point in enumerate(zip(lon, lat, strict=True)):
+        position, east, north = _basis(*point)
+        for axis, tangent in enumerate((east, north)):
+            expected = np.array(
+                [float(x) for x in apparent.derivative(position, tangent)]
+            )
+            np.testing.assert_allclose(
+                actual[axis, row], expected, atol=SOLAR_TOLERANCE, rtol=0
+            )
+
+
+@pytest.mark.parametrize("frame", ["icrs", "galactic"])
+def test_mask_selects_pole_rows_too(frame: str) -> None:
+    """A masked call keeps each kept row's own angle, at a pole or not."""
+    location, time = SITES["high_north"], Time(EPOCHS[0])
+    lon, lat = _sample()
+    # Keep rows on the sphere and at both poles, dropping some of each.
+    mask = np.arange(lat.size) % 3 != 0
+    assert np.any(mask & (np.abs(lat) == np.pi / 2))
+    assert np.any(~mask & (np.abs(lat) == np.pi / 2))
+    coordinates = _coordinates(frame, lon, lat)
+    angles = tangent_basis_angle(coordinates, time, location, mask=mask)
+    assert angles.shape == (np.count_nonzero(mask),)
+    errors = _angle_errors(
+        coordinates[mask], angles, lon[mask], lat[mask], time, location
+    )
+    np.testing.assert_array_less(errors, TOLERANCE)
+
+
+def test_angle_keeps_the_shape_of_its_coordinates() -> None:
+    location, time = SITES["hera"], Time(EPOCHS[0])
+    lon, lat = (values[:36].reshape(4, 9) for values in _sample())
+    coordinates = _coordinates("icrs", lon, lat)
+    angles = tangent_basis_angle(coordinates, time, location)
+    assert angles.shape == (4, 9)
+    errors = _angle_errors(
+        coordinates.reshape(-1),
+        angles.ravel(),
+        lon.ravel(),
+        lat.ravel(),
+        time,
+        location,
+    )
+    np.testing.assert_array_less(errors, TOLERANCE)
+
+
+def test_inputs_without_an_exact_transport_are_refused() -> None:
+    location, time = SITES["hera"], Time(EPOCHS[0])
+    lon, lat = _sample()
+    fk4 = SkyCoord(lon * u.rad, lat * u.rad, frame=FK4())
+    with pytest.raises(ValueError, match="fk4.*not a rotation"):
+        tangent_basis_angle(fk4, time, location)
+    icrs = _coordinates("icrs", lon, lat)
+    with pytest.raises(ValueError, match="one scalar time"):
+        tangent_basis_angle(icrs, Time([EPOCHS[0]] * lat.size), location)
+
+
+def test_refracted_frame_is_refused() -> None:
+    from radiosim.core.apparent_tangents import apparent_enu_tangents
+
+    location, time = SITES["hera"], Time(EPOCHS[0])
+    refracted = AltAz(obstime=time, location=location, pressure=1000 * u.hPa)
+    with pytest.raises(ValueError, match="zero pressure"):
+        apparent_enu_tangents(np.eye(3), (), refracted)
+
+
+@pytest.mark.parametrize("pole", [1.0, -1.0], ids=["north", "south"])
+def test_rime_gaussian_at_a_pole_has_its_shape(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, pole: float
+) -> None:
+    """A resolved Gaussian at a pole has the closed-form Gaussian envelope.
+
+    The ratio to a point source at the same place is
+    ``exp(-2 pi**2 (sa**2 ua**2 + sb**2 ub**2))``, with the baseline projected
+    on the reference tangents along the major and minor axes.
+    """
+    from radiosim import Simulator
+    from radiosim.core.precision import PrecisionConfig
+    from radiosim.core.sky import create_from_arrays
+    from radiosim.core.sky.operations import parallel
+    from tests.fixtures.configs import valid_config_mapping
+
+    ra, dec, pa_deg = 0.6, pole * np.pi / 2, 30.0
+    major, minor = 60.0, 20.0
+    frequencies = [100e6, 150e6]
+    antennas = np.array([[0.0, 0, 0], [3000, 0, 0], [-500, 2000, 300]])
+
+    def run(major_arcsec: float, minor_arcsec: float) -> Any:
+        sky = create_from_arrays(
+            np.array([ra]),
+            np.array([dec]),
+            np.ones(1),
+            spectral_index=np.zeros(1),
+            reference_frequency=100e6,
+            precision=PrecisionConfig.standard(),
+            major_arcsec=np.array([major_arcsec]),
+            minor_arcsec=np.array([minor_arcsec]),
+            pa_deg=np.array([pa_deg]),
+        )
+        monkeypatch.setattr(parallel, "_run_one_loader", lambda *args: sky)
+        directory = tmp_path / f"run{major_arcsec}"
+        directory.mkdir()
+        mapping = valid_config_mapping(
+            directory,
+            execution={
+                "backend": "numpy",
+                "sky_loading": {"executor": "thread", "max_workers": 1},
+            },
+            frequency={
+                "mode": "explicit",
+                "channel_frequencies_hz": frequencies,
+                "channel_widths_hz": [1e6, 1e6],
+            },
+        )
+        mapping["instrument"]["location"]["latitude_deg"] = 85.0 * pole
+        pathlib.Path(mapping["instrument"]["source"]["path"]).write_text(
+            "Name Number BeamID E N U Diameter\n"
+            + "".join(
+                f"ANT{i} {i} 0 {e} {n} {up} 14\n"
+                for i, (e, n, up) in enumerate(antennas)
+            )
+        )
+        simulator = Simulator.from_mapping(mapping, base_dir=directory)
+        return simulator, simulator.run(progress=False)
+
+    simulator, gaussian = run(major, minor)
+    _, point = run(0.0, 0.0)
+    # Parallel hands only: the source is unpolarized.
+    ratio = np.abs(
+        np.asarray(gaussian.visibilities)[..., [0, 3]]
+        / np.asarray(point.visibilities)[..., [0, 3]]
+    )
+    sigmas = [
+        mp.radians(mp.mpf(width) / 3600) / (2 * mp.sqrt(2 * mp.log(2)))
+        for width in (major, minor)
+    ]
+    angle = mp.radians(mp.mpf(pa_deg))
+    position, east, north = _basis(ra, dec)
+    pairs = [(0, 1), (0, 2), (1, 2)]
+    times = simulator.config.observation.time_grid.as_astropy()
+    for time_index, time in enumerate(times):
+        # The solver's own Earth-orientation table, not the ambient one.
+        with pinned_earth_orientation():
+            apparent = _ApparentMap(time, simulator._location)
+        east_image = apparent.derivative(position, east)
+        north_image = apparent.derivative(position, north)
+        for channel, frequency in enumerate(frequencies):
+            for first, second in pairs:
+                uvw = [
+                    mp.mpf(float(x)) * mp.mpf(frequency) / 299792458
+                    for x in antennas[second] - antennas[first]
+                ]
+                along_east, along_north = _dot(uvw, east_image), _dot(uvw, north_image)
+                along_major = along_east * mp.sin(angle) + along_north * mp.cos(angle)
+                along_minor = along_east * mp.cos(angle) - along_north * mp.sin(angle)
+                expected = float(
+                    mp.exp(
+                        -2
+                        * mp.pi**2
+                        * (
+                            (sigmas[0] * along_major) ** 2
+                            + (sigmas[1] * along_minor) ** 2
+                        )
+                    )
+                )
+                assert 0.05 < expected < 0.99
+                row = _baseline_row(simulator, first, second)
+                np.testing.assert_allclose(
+                    ratio[time_index, row, channel], expected, rtol=1e-12
+                )
+
+
+def _baseline_row(simulator: Any, first: int, second: int) -> int:
+    """Return the baseline row of an antenna pair."""
+    pairs = [tuple(sorted((b.ant1.number, b.ant2.number))) for b in simulator.baselines]
+    return pairs.index((first, second))
+
+
+def test_galactic_map_pixels_next_to_the_pole_rotate_exactly() -> None:
+    """HEALPix to point Q/U rotation in the rings closest to a Galactic pole."""
+    from radiosim.core.precision import PrecisionConfig
+    from radiosim.core.sky.operations.convert import healpix_map_to_point_arrays
+
+    nside = 256
+    npix = hp.nside2npix(nside)
+    pixels = np.concatenate(
+        (np.arange(24), [100_000, 400_000], npix - 24 + np.arange(24))
+    )
+    intensity = np.zeros(npix)
+    intensity[pixels] = 1.0
+    angle_in = 0.3
+    precision = PrecisionConfig.standard().with_overrides(
+        sky_model={
+            "source_positions": "float64",
+            "flux": "float64",
+            "spectral_index": "float64",
+            "healpix_maps": "float64",
+        }
+    )
+    arrays = healpix_map_to_point_arrays(
+        intensity,
+        100e6,
+        "rayleigh-jeans",
+        healpix_q_maps=(intensity * np.cos(2 * angle_in))[None, :],
+        healpix_u_maps=(intensity * np.sin(2 * angle_in))[None, :],
+        observation_frequencies=np.array([100e6]),
+        freq_index=0,
+        healpix_maps=intensity[None, :],
+        coordinate_frame="galactic",
+        precision=precision,
+        warn=False,
+    )
+    rows = _rotation_to_icrs("galactic")
+    theta, phi = hp.pix2ang(nside, np.sort(pixels))
+    flux = np.asarray(arrays["flux"])
+    for k in range(pixels.size):
+        _, _, north = _basis(phi[k], np.pi / 2 - theta[k])
+        galactic_north = _matrix(rows, north)
+        _, icrs_east, icrs_north = _basis(arrays["ra_rad"][k], arrays["dec_rad"][k])
+        turn = mp.atan2(
+            _dot(galactic_north, icrs_east), _dot(galactic_north, icrs_north)
+        )
+        expected = mp.mpf(float(flux[k])) * mp.expj(2 * (mp.mpf(angle_in) + turn))
+        actual = mp.mpc(float(arrays["stokes_q"][k]), float(arrays["stokes_u"][k]))
+        assert float(abs(actual - expected) / flux[k]) < TOLERANCE
