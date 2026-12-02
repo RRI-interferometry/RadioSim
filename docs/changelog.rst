@@ -159,6 +159,36 @@ Changed
 Fixed
 ^^^^^
 
+- The UVFITS export of a ``complex64`` (``fast`` preset) result rounds each
+  visibility to ``complex64`` once instead of twice. The convention-mapped cube
+  was cast to ``complex64`` before pyuvdata phased it, and the phasing then
+  rounded the product to ``complex64`` again. UVFITS now does what the
+  Measurement Set export does: the mapping and the phasing run in
+  ``complex128`` and the phased cube is rounded once. **Results
+  change:** the visibilities of ``complex64`` UVFITS files.
+  Sample: polarized five-source runs of 12 antennas (78 baselines with the
+  autos), 8 times 437 s apart, 8 channels from 101.3 to 197.2 MHz; the real and
+  imaginary parts are counted separately (39,936 per file). Metric: the stored
+  component, read from the file, against the solver's value phased with 200-bit
+  arithmetic (using the phased ``w`` of the projected object) and rounded once to binary32.
+  Before, 10,360 components differed (linear receptors) and 10,464 (circular),
+  and 5,138 with an unpolarized sky; after, none in all three. Linear polarized
+  case, component error as a fraction of the largest ``|V|``: worst 8.0e-8
+  before and 4.5e-8 after, RMS 3.0e-9 and 2.1e-9; the after values equal those
+  of rounding the 200-bit reference once. A second sample with baselines up to
+  39 km, 1.1 to 2.85 GHz, 10 antennas, 7 times (24,640 components): 6,446
+  differed before and 7 after, by the ``float64`` error of the phase
+  arithmetic. Parent and new exports of the same runs compared: 7
+  ``complex128`` UVFITS files are byte-identical; in 7 ``complex64`` UVFITS
+  files visibilities change (5,138 to 10,527 of 39,936 components in six,
+  6,447 of 24,640 in the long-baseline one) while the primary header, weights,
+  group parameters and antenna table rows do not; in 16 Measurement Sets
+  (``complex128`` and ``complex64``, including flagged and subnormal data)
+  ``DATA`` is bit-identical and the one column of 139 that differs is the
+  wall-clock ``HISTORY/TIME``. ``scientific_sha256`` is unchanged in these
+  runs. The UVFITS projection of a ``complex64`` result needs more memory: its
+  ``tracemalloc`` peak (60 antennas, 19 times, 64 channels) rose from 359 to
+  414 MB, the value of the Measurement Set projection.
 - ``test_sources`` with ``distribution="random"`` (``create_test_sources``)
   now places sources uniformly on the sphere inside its declination band
   ``[max(-90, dec_deg - dec_range_deg), min(90, dec_deg + dec_range_deg)]``
@@ -188,8 +218,11 @@ Fixed
   pyuvdata phased it, and the phasing then rounded the product to
   ``complex64`` again. The mapping and the phasing now run in ``complex128`` and
   the phased cube is rounded once, after phasing, for both ``complex128`` and
-  ``complex64`` results, so every stored ``DATA`` value is the correctly
-  rounded ``complex64`` value of the phased cube as the solver produced it.
+  ``complex64`` results, so a stored ``DATA`` value is the ``complex64``
+  rounding of the cube phased in ``float64`` arithmetic. It is not correctly
+  rounded with respect to the exact phased value where the error of the phase
+  product, of the order of ``2.2e-16 * |V|`` times the phase in radians,
+  straddles a rounding midpoint.
   Sample: a four-antenna array (10 baselines, six crosses with nonzero ``w``),
   four times 300 s apart, four channels from 150 to 180 MHz, five test sources.
   Metric: stored ``DATA`` against the cube phased in ``complex128`` and rounded
@@ -201,8 +234,9 @@ Fixed
   7.1 and 134.8 spacings. After, all 640 are bit-identical in all four cases and
   the worst error is 0.50 spacings. As a fraction of the largest ``|V|``, the
   RMS error of the ``complex128`` runs fell from 7.8e-9 to 6.7e-9 (unpolarized)
-  and from 5.8e-9 to 4.9e-9 (polarized). UVFITS output, the solver result and
-  ``scientific_sha256``, and every other Measurement Set column are unchanged.
+  and from 5.8e-9 to 4.9e-9 (polarized). This change leaves UVFITS output, the
+  solver result and ``scientific_sha256``, and every other Measurement Set
+  column unchanged.
 - ``radiosim validate`` now runs the setup checks that need no data, so it no
   longer reports these documents valid that a run then rejects. It resolved
   the document and stopped, so ``jones: {G: {}}`` (a block that is exactly the identity)
