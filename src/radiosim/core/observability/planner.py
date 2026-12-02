@@ -1678,6 +1678,7 @@ class ObservabilityPlanner:
             None,
             context.frequency_hz,
             ordinary_polynomial_mask=point.ordinary_polynomial_mask,
+            fixed_polarization_mask=point.fixed_polarization_mask,
         )
         return np.asarray(flux, dtype=np.float64)
 

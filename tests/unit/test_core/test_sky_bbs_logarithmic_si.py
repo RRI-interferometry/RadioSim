@@ -73,10 +73,10 @@ def log_polynomial(stokes_i: float, coeffs, ratio: float) -> float:
     return stokes_i * math.pow(10.0, exponent)
 
 
-def _load(tmp_path: Path, text: str, name: str = "sky.skymodel"):
+def _load(tmp_path: Path, text: str, name: str = "sky.skymodel", **conventions: str):
     path = tmp_path / name
     path.write_text(text, encoding="utf-8")
-    return load_bbs(str(path), precision=PrecisionConfig.standard())
+    return load_bbs(str(path), precision=PrecisionConfig.standard(), **conventions)
 
 
 def _stokes_at(point, freq_hz: float):
@@ -368,7 +368,13 @@ def test_simulator_visibilities_follow_the_ordinary_polynomial(tmp_path, backend
             "channel_frequencies_hz": frequencies,
             "channel_widths_hz": [0.1e6] * len(frequencies),
         },
-        sky_sources=[{"kind": "bbs", "filename": str(sky_file)}],
+        sky_sources=[
+            {
+                "kind": "bbs",
+                "filename": str(sky_file),
+                "polarization_spectrum": "follows_stokes_i",
+            }
+        ],
         execution={"backend": backend},
     )
     mapping["obs_time"] = {
@@ -461,7 +467,9 @@ def test_write_bbs_round_trip_preserves_ordinary_and_log_spectra(tmp_path):
         "logarithmic, POINT, 12.0deg, -22.0deg, 1.5, 0.1, 0.0, 0.0, "
         "[-0.8,0.3], true, , , ,\n"
     )
-    original = _load(tmp_path, text, "original.skymodel")
+    original = _load(
+        tmp_path, text, "original.skymodel", polarization_spectrum="follows_stokes_i"
+    )
     written = tmp_path / "written.skymodel"
     write_bbs(original, str(written))
     rows = [
@@ -473,7 +481,11 @@ def test_write_bbs_round_trip_preserves_ordinary_and_log_spectra(tmp_path):
     # LogarithmicSI, ...
     assert [row[10] for row in rows] == ["false", "false", "true"]
 
-    reloaded = load_bbs(str(written), precision=PrecisionConfig.standard())
+    reloaded = load_bbs(
+        str(written),
+        precision=PrecisionConfig.standard(),
+        polarization_spectrum="follows_stokes_i",
+    )
     assert reloaded.point is not None and original.point is not None
     np.testing.assert_array_equal(
         reloaded.point.ordinary_polynomial_mask, [True, True, False]

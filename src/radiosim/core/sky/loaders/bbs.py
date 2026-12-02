@@ -414,12 +414,16 @@ def _check_dp3_default_row(fields: list[str]) -> None:
 _CONVENTION_CHOICES: dict[str, tuple[str, ...]] = {
     "plain_angle_unit": ("rad", "deg"),
     "empty_field_convention": ("dp3", "oskar"),
+    "polarization_spectrum": ("fixed", "follows_stokes_i"),
 }
 # What a file holds when it needs each convention, for the refusal of an unused one.
 _CONVENTION_NEED: dict[str, str] = {
     "plain_angle_unit": "Ra or Dec given as a bare number",
     "empty_field_convention": (
         "empty or missing Stokes I and no Gaussian with an empty or missing shape field"
+    ),
+    "polarization_spectrum": (
+        "row with a spectral slope and a Q, U or V that no rotation measure sets"
     ),
 }
 
@@ -661,6 +665,8 @@ class _BbsRow:
     pa_deg: float
     source_name: str
     logarithmic_si: bool
+    # Q, U and V stay fixed in Jy (DP3, on a row without a rotation measure).
+    fixed_polarization: bool = False
 
 
 # Skip-reason sentinels returned by ``_parse_bbs_row`` alongside ``None``.
@@ -1033,6 +1039,35 @@ def _require_bbs_reference_frequency(
     )
 
 
+def _polarization_is_fixed(
+    *,
+    source_name: str,
+    spectral_terms: list[float],
+    stokes: tuple[float, float, float],
+    conventions: _BbsConventions,
+) -> bool:
+    """Return whether a row without a rotation measure keeps Q, U and V fixed.
+
+    On a row without a ``RotationMeasure`` field DP3 keeps Q, U and V at their
+    reference values in Jy (``base/PointSource.cc`` ``PointSource::stokes``);
+    OSKAR scales them by ``I(nu) / I(nu0)``
+    (``define_sky_scale_flux_with_frequency.h``). The two readings differ only
+    on a row with a spectral slope and a nonzero Q, U or V, so only that row
+    needs ``polarization_spectrum``.
+    """
+    if not any(term != 0 for term in spectral_terms):
+        return False
+    if not any(value != 0 for value in stokes):
+        return False
+    convention = conventions.require(
+        "polarization_spectrum",
+        f"BBS source {source_name!r}: a spectral slope with Q, U or V and no "
+        "RotationMeasure. DP3 keeps Q, U and V fixed in Jy "
+        "(PointSource::stokes); OSKAR scales them with Stokes I.",
+    )
+    return convention == "fixed"
+
+
 def _parse_bbs_row(
     columns: list[str],
     fields: list[str],
@@ -1170,6 +1205,16 @@ def _parse_bbs_row(
         stokes_u=stokes_u,
         has_format_line=has_format_line,
     )
+    fixed_polarization = (
+        polarization_fields is not None
+        and not polarization_fields.rotation_measure
+        and _polarization_is_fixed(
+            source_name=source_name,
+            spectral_terms=si_coeffs,
+            stokes=(stokes_q, stokes_u, stokes_v),
+            conventions=conventions,
+        )
+    )
 
     # Gaussian morphology (with OSKAR-style aliases).
     major = float(get("majoraxis", "0"))
@@ -1222,6 +1267,7 @@ def _parse_bbs_row(
         pa_deg=orientation,
         source_name=source_name,
         logarithmic_si=logarithmic_si,
+        fixed_polarization=fixed_polarization,
     )
     return row, None
 
@@ -1248,6 +1294,8 @@ class _BbsParsedSources:
     # True where the row's SpectralIndex is an ordinary polynomial
     # (LogarithmicSI=false).
     ordinary_polynomial: np.ndarray
+    # True where the row's Q, U and V stay fixed in Jy (DP3, no rotation measure).
+    fixed_polarization: np.ndarray
     # The file line of each kept row, for messages raised after the row loop.
     line_number: np.ndarray
     # The stated conventions the file needed, by name.
@@ -1276,6 +1324,9 @@ def _check_zero_reference_polarization(
     in ``flux_dtype``, so the check refuses exactly the rows the model would.
     """
     if row.logarithmic_si or (flux_limit > 0 and not row.flux >= flux_limit):
+        return
+    # Fixed polarization does not depend on Stokes I (PointSourceData's rule).
+    if row.fixed_polarization:
         return
     with np.errstate(over="ignore", under="ignore"):
         stored = np.asarray(
@@ -1328,6 +1379,7 @@ def _parse_bbs_lines(
     name_list: list[str] = []
     line_number_list: list[int] = []
     ordinary_list: list[bool] = []
+    fixed_list: list[bool] = []
     has_gaussian = False
     has_spectral_coeffs = False
     n_dropped_nonpositive = 0
@@ -1396,6 +1448,7 @@ def _parse_bbs_lines(
                 row.spectral_coeffs[0] / row.flux if row.flux != 0 else 0.0
             )
         ordinary_list.append(not row.logarithmic_si)
+        fixed_list.append(row.fixed_polarization)
         sq_list.append(row.stokes_q)
         su_list.append(row.stokes_u)
         sv_list.append(row.stokes_v)
@@ -1449,6 +1502,7 @@ def _parse_bbs_lines(
         has_gaussian=has_gaussian,
         has_spectral_coeffs=has_spectral_coeffs,
         ordinary_polynomial=np.array(ordinary_list, dtype=bool),
+        fixed_polarization=np.array(fixed_list, dtype=bool),
         line_number=np.array(line_number_list, dtype=np.int64),
         conventions=conventions,
     )
@@ -1514,6 +1568,7 @@ def _build_bbs_sky(
     has_gaussian = parsed.has_gaussian
     has_spectral_coeffs = parsed.has_spectral_coeffs
     ordinary_arr = parsed.ordinary_polynomial
+    fixed_arr = parsed.fixed_polarization
     line_number_arr = parsed.line_number
 
     # Apply flux limit as a vectorized mask
@@ -1533,6 +1588,7 @@ def _build_bbs_sky(
         pa_arr = pa_arr[mask]
         sp_coeffs_list = [sp_coeffs_list[i] for i in np.flatnonzero(mask)]
         ordinary_arr = ordinary_arr[mask]
+        fixed_arr = fixed_arr[mask]
         line_number_arr = line_number_arr[mask]
         if source_name_arr is not None:
             source_name_arr = source_name_arr[mask]
@@ -1575,6 +1631,7 @@ def _build_bbs_sky(
         pa_deg=pa_arr,
         spectral_coeffs=sp_coeffs_arr,
         ordinary_polynomial_mask=ordinary_mask,
+        fixed_polarization_mask=fixed_arr if np.any(fixed_arr) else None,
         ref_freq=ref_freq_arr,
         source_name=(
             source_name_arr
@@ -1632,6 +1689,7 @@ def _build_bbs_sky(
         "flux_limit",
         "plain_angle_unit",
         "empty_field_convention",
+        "polarization_spectrum",
     ],
 )
 def load_bbs(
@@ -1644,6 +1702,7 @@ def load_bbs(
     provenance: SkyProvenance | None = None,
     plain_angle_unit: Literal["rad", "deg"] | None = None,
     empty_field_convention: Literal["dp3", "oskar"] | None = None,
+    polarization_spectrum: Literal["fixed", "follows_stokes_i"] | None = None,
 ) -> SkyModel:
     """Load a sky model from BBS/DP3/WSClean format.
 
@@ -1683,11 +1742,21 @@ def load_bbs(
         column or a row without its Stokes I field is refused, as OSKAR
         refuses them. Required when the file has such a field, refused when it
         has none, and recorded in ``provenance.reader_conventions``.
+    polarization_spectrum : {"fixed", "follows_stokes_i"}, optional
+        How Q, U and V follow frequency on a row with a spectral slope and no
+        ``RotationMeasure`` field, in a file read with DP3's rules.
+        ``"fixed"``: they keep their reference values in Jy (DP3
+        ``PointSource::stokes``).
+        ``"follows_stokes_i"``: they scale by ``I(nu) / I(nu0)`` (OSKAR, and
+        RadioSim before this option). Required when a row needs it, refused
+        when none does, and recorded in ``provenance.reader_conventions``.
+        OSKAR's numeric layout follows Stokes I and does not use it.
     """
     conventions = _BbsConventions(
         {
             "plain_angle_unit": plain_angle_unit,
             "empty_field_convention": empty_field_convention,
+            "polarization_spectrum": polarization_spectrum,
         }
     )
     try:
@@ -1876,6 +1945,46 @@ def _bbs_spectral_terms(point: PointSourceData, i: int, name: str) -> str:
     return "[" + ",".join(terms) + "]"
 
 
+def _bbs_needs_polarization_spectrum(point: PointSourceData) -> np.ndarray:
+    """Rows a written file leaves without a rotation measure that need the choice.
+
+    Those are the rows with a spectral slope, a nonzero Q, U or V and no
+    ``RotationMeasure`` field: every row when the file has no such column, and
+    the fixed rows when it has one (the others carry ``0`` there).
+    """
+    slope = point.spectral_index != 0
+    if point.spectral_coeffs is not None:
+        slope = slope | np.any(point.spectral_coeffs != 0, axis=1)
+    carries = (point.stokes_q != 0) | (point.stokes_u != 0) | (point.stokes_v != 0)
+    needs = slope & carries
+    rotation = point.polarization
+    if rotation is not None and np.any(rotation.rotation_measure != 0):
+        fixed = point.fixed_polarization_mask
+        needs = needs & (fixed if fixed is not None else False)
+    return needs
+
+
+def _bbs_single_polarization_spectrum(point: PointSourceData) -> None:
+    """Refuse a model whose rows need different ``polarization_spectrum`` values.
+
+    One file states one value, and only rows without a ``RotationMeasure``
+    field that have a spectral slope and a Q, U or V read differently under
+    the two values.
+    """
+    if point.fixed_polarization_mask is None:
+        return
+    needs = _bbs_needs_polarization_spectrum(point)
+    fixed = point.fixed_polarization_mask
+    if np.any(needs & fixed) and np.any(needs & ~fixed):
+        raise ValueError(
+            "write_bbs: the model has sources whose Q, U or V stays fixed in Jy "
+            f"({int(np.sum(needs & fixed))}) and sources whose Q, U or V follows "
+            f"Stokes I ({int(np.sum(needs & ~fixed))}) on a spectral slope, with "
+            "no rotation measure to tell them apart. A BBS file is read with one "
+            "polarization_spectrum, so it cannot hold both."
+        )
+
+
 def write_bbs(
     sky_model: SkyModel,
     filename: str,
@@ -1916,6 +2025,16 @@ def write_bbs(
     of an ordinary-polynomial source, which the file has no place for (loaded
     as ``c_0 / I``). The last four do not change an evaluated spectrum.
 
+    A file cannot say whether Q, U and V stay fixed in Jy or follow Stokes I
+    (``fixed_polarization_mask``); the reader is told with
+    ``polarization_spectrum`` on the rows whose spectrum depends on it (a
+    spectral slope with Q, U or V and no ``RotationMeasure`` field). A fixed
+    row is written with an empty ``RotationMeasure`` when the file has that
+    column, and the others with ``0``, which DP3 also reads as Q and U that
+    follow Stokes I. A model whose such rows differ, in a file without that
+    column, is refused. On a row without a spectral slope or polarization the
+    mask is not kept, which changes no evaluated spectrum.
+
     Parameters
     ----------
     sky_model : SkyModel
@@ -1938,6 +2057,7 @@ def write_bbs(
             "write_bbs: the model has a per-channel spectrum, which BBS cannot hold."
         )
 
+    _bbs_single_polarization_spectrum(point)
     n = point.n_sources
     names = _bbs_names(sky_model, point)
     ref_freq, source_ref_freqs = _bbs_reference_frequencies(
@@ -2039,7 +2159,13 @@ def write_bbs(
             )
         if has_rm:
             assert rotation_measure is not None
-            parts.append(number(rotation_measure[i], "rotation measure"))
+            # A fixed row has no rotation measure: an empty field keeps it so.
+            fixed_row = point.fixed_polarization_mask is not None and bool(
+                point.fixed_polarization_mask[i]
+            )
+            parts.append(
+                "" if fixed_row else number(rotation_measure[i], "rotation measure")
+            )
         rows.append(", ".join(parts) + "\n")
 
     with open(filename, "w") as f:

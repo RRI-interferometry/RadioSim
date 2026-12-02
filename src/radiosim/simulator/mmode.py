@@ -49,6 +49,8 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
     from radiosim.io.config import ConfigIssue
 
 __all__ = [
+    "MMODE_FIXED_POLARIZATION_CODE",
+    "MMODE_FIXED_POLARIZATION_MESSAGE",
     "MMODE_M1_SCALAR_ONLY_CODE",
     "MMODE_M1_SCALAR_ONLY_MESSAGE",
     "MMODE_POINT_MORPHOLOGY_CODE",
@@ -80,6 +82,14 @@ MMODE_POINT_MORPHOLOGY_MALFORMED_MESSAGE: Final = (
     "execution.simulator='mmode' refuses a malformed point-source shape: a "
     "positive minor axis with a zero major axis, a negative axis, or a "
     "non-finite axis is neither a point nor a Gaussian; correct the shape."
+)
+
+#: The exact ``mmode_fixed_polarization`` code and message.
+MMODE_FIXED_POLARIZATION_CODE: Final = "mmode_fixed_polarization"
+MMODE_FIXED_POLARIZATION_MESSAGE: Final = (
+    "execution.simulator='mmode' scales Q, U and V with Stokes I; a point "
+    "source whose polarization stays fixed in Jy (fixed_polarization_mask, as "
+    "a BBS file read with polarization_spectrum='fixed') requires rime."
 )
 
 #: How many offending rows a morphology hint names before it only counts.
@@ -347,13 +357,16 @@ class MModeSimulator(VisibilitySimulator):
         from radiosim.core.mmode import solver
         from radiosim.io.config_resolution import UnsupportedConfigError
 
-        morphology = _request_morphology_issues(request)
-        if morphology:
+        refusals = (
+            *_request_morphology_issues(request),
+            *_request_fixed_polarization_issues(request),
+        )
+        if refusals:
             public = solver._rejects_public_capability(  # pyright: ignore[reportPrivateUsage]
                 request
             )
             raise UnsupportedConfigError(
-                [*cast("list[ConfigIssue]", public), *morphology]
+                [*cast("list[ConfigIssue]", public), *refusals]
             )
         return solver.solve_mmode(request)
 
@@ -494,6 +507,34 @@ def _request_morphology_issues(request: SkySolveRequest) -> tuple[ConfigIssue, .
         arrays.get("minor_arcsec"),
         source_names=getattr(metadata, "source_name", None),
         source_ids=getattr(metadata, "source_id", None),
+    )
+
+
+def _request_fixed_polarization_issues(
+    request: SkySolveRequest,
+) -> tuple[ConfigIssue, ...]:
+    """Refuse point sources whose polarization stays fixed in Jy.
+
+    The m-mode kernel scales every Stokes parameter of a power-law source with
+    Stokes I, so a row marked by ``fixed_polarization_mask`` would be solved
+    with a polarization spectrum it does not have.
+    """
+    from radiosim.io.config import ConfigIssue
+
+    arrays = request.source_arrays
+    if arrays is None:
+        return ()
+    mask = arrays.get("fixed_polarization_mask")
+    if mask is None or not bool(np.any(mask)):
+        return ()
+    return (
+        ConfigIssue(
+            "sky_model",
+            MMODE_FIXED_POLARIZATION_CODE,
+            MMODE_FIXED_POLARIZATION_MESSAGE,
+            f"{int(np.sum(mask))} source(s) carry it.",
+            stage="unsupported",
+        ),
     )
 
 

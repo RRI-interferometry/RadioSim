@@ -729,10 +729,12 @@ class BbsSourceConfig(SkySourceConfig):
     """A BBS / DP3 / WSClean / OSKAR text sky model.
 
     ``plain_angle_unit`` is the unit of a bare-number ``Ra`` or ``Dec`` in a
-    file read with DP3's rules, and ``empty_field_convention`` the reading of
-    an empty or missing Stokes I or Gaussian shape field. Neither has a
-    default: each is required when the file has what it concerns and refused
-    when it has none, which only the loader can tell.
+    file read with DP3's rules, ``empty_field_convention`` the reading of
+    an empty or missing Stokes I or Gaussian shape field, and
+    ``polarization_spectrum`` whether Q, U and V that no rotation measure sets
+    stay fixed in Jy (DP3) or follow Stokes I (OSKAR) on a row with a spectral
+    slope. None has a default: each is required when the file has what it
+    concerns and refused when it has none, which only the loader can tell.
     """
 
     kind: Literal["bbs"] = "bbs"
@@ -740,6 +742,7 @@ class BbsSourceConfig(SkySourceConfig):
     flux_limit: NonNegativeFiniteFloat | None = None
     plain_angle_unit: Literal["rad", "deg"] | None = None
     empty_field_convention: Literal["dp3", "oskar"] | None = None
+    polarization_spectrum: Literal["fixed", "follows_stokes_i"] | None = None
 
     @field_validator("filename", mode="before")
     @classmethod
@@ -758,6 +761,8 @@ class BbsSourceConfig(SkySourceConfig):
             kwargs["plain_angle_unit"] = self.plain_angle_unit
         if self.empty_field_convention is not None:
             kwargs["empty_field_convention"] = self.empty_field_convention
+        if self.polarization_spectrum is not None:
+            kwargs["polarization_spectrum"] = self.polarization_spectrum
         return self.kind, kwargs
 
 

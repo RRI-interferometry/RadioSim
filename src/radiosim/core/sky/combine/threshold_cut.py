@@ -172,6 +172,7 @@ def _cut_one(
         ref_freq=kept.ref_freq,
         spectral_coeffs=kept.spectral_coeffs,
         ordinary_polynomial_mask=kept.ordinary_polynomial_mask,
+        fixed_polarization_mask=kept.fixed_polarization_mask,
         morphology=kept.morphology,
         polarization=kept.polarization,
         metadata=kept.metadata,

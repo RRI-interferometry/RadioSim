@@ -19,10 +19,18 @@ from radiosim.core.sky.loaders.bbs import load_bbs, write_bbs
 from radiosim.core.sky.operations.factories import create_from_arrays
 
 
-def _load(tmp_path: Path, text: str, *, precision: PrecisionConfig | None = None):
+def _load(
+    tmp_path: Path,
+    text: str,
+    *,
+    precision: PrecisionConfig | None = None,
+    **conventions: str,
+):
     path = tmp_path / "sky.skymodel"
     path.write_text(text, encoding="utf-8")
-    return load_bbs(str(path), precision=precision or PrecisionConfig.standard())
+    return load_bbs(
+        str(path), precision=precision or PrecisionConfig.standard(), **conventions
+    )
 
 
 def _point(tmp_path: Path, text: str):
@@ -189,6 +197,7 @@ def test_double_quoted_default_is_read(tmp_path):
         'Format = Name, Type, Ra, Dec, I, ReferenceFrequency="150e6", '
         'SpectralIndex="[-0.7,0.1]", Q\n'
         "a, POINT, 10deg, 20deg, 2.0, , , 0.25\n",
+        polarization_spectrum="follows_stokes_i",
     )
     assert sky.reference_frequency == 150e6
     np.testing.assert_array_equal(sky.point.ref_freq, [150e6])
@@ -327,7 +336,12 @@ def test_zero_reference_ordinary_row_with_polarization_names_the_line(
 ):
     """The model refuses this row; the loader names it, as for any other row."""
     with pytest.raises(ValueError) as excinfo:
-        _load(tmp_path, ORDINARY_HEADER + rows, precision=precision)
+        _load(
+            tmp_path,
+            ORDINARY_HEADER + rows,
+            precision=precision,
+            polarization_spectrum="follows_stokes_i",
+        )
     assert type(excinfo.value) is ValueError
     assert re.match(r".*sky\.skymodel, " + message, str(excinfo.value))
 
@@ -340,7 +354,12 @@ def test_zero_reference_ordinary_row_removed_by_the_flux_limit_loads(tmp_path):
         + "z, POINT, 11deg, 21deg, 0, 0.5, 0.3, 0, 150e6, [-0.7, 0.1], false\n",
         encoding="utf-8",
     )
-    sky = load_bbs(str(path), flux_limit=0.5, precision=PrecisionConfig.standard())
+    sky = load_bbs(
+        str(path),
+        flux_limit=0.5,
+        precision=PrecisionConfig.standard(),
+        polarization_spectrum="follows_stokes_i",
+    )
     assert sky.point is not None
     np.testing.assert_array_equal(sky.point.flux, [1.0])
 
@@ -556,10 +575,10 @@ def _sky(n=3, *, precision=None, **fields):
     return create_from_arrays(**values)
 
 
-def _round_trip(tmp_path, sky, **kwargs):
+def _round_trip(tmp_path, sky, *, load_kwargs=None, **kwargs):
     path = tmp_path / "written.skymodel"
     write_bbs(sky, str(path), **kwargs)
-    return load_bbs(str(path), precision=sky.precision)
+    return load_bbs(str(path), precision=sky.precision, **(load_kwargs or {}))
 
 
 def _bits(array):
@@ -677,7 +696,18 @@ def _assert_same_sources(sky, reloaded):
 )
 def test_write_bbs_reloads_bit_identically(tmp_path, make_precision, fields):
     sky = _sky(precision=make_precision(), **fields)
-    _assert_same_sources(sky, _round_trip(tmp_path, sky))
+    # Every _sky source has a spectral slope; with Q, U or V and no rotation
+    # measure the reader must be told how the polarization follows frequency.
+    polarized = any(
+        np.any(np.asarray(fields.get(name, 0.0)) != 0)
+        for name in ("stokes_q", "stokes_u", "stokes_v")
+    )
+    load_kwargs = (
+        {"polarization_spectrum": "follows_stokes_i"}
+        if polarized and "rotation_measure" not in fields
+        else None
+    )
+    _assert_same_sources(sky, _round_trip(tmp_path, sky, load_kwargs=load_kwargs))
 
 
 def test_write_bbs_keeps_names_and_names_the_unnamed(tmp_path):

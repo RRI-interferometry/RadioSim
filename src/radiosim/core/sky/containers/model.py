@@ -14,7 +14,7 @@ the frequency axis.
 import logging
 from dataclasses import field
 from enum import Enum
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 from pydantic import model_validator
@@ -169,7 +169,8 @@ class SkyModel:
 
         prov = kwargs.get("provenance")
         if isinstance(prov, dict):
-            kwargs["provenance"] = SkyProvenance(**prov)
+            prov_fields = cast("dict[str, Any]", prov)
+            kwargs["provenance"] = SkyProvenance(**prov_fields)
         elif prov is not None and not isinstance(prov, SkyProvenance):
             raise TypeError(
                 "SkyModel.provenance must be a SkyProvenance or a dict of its "
@@ -323,6 +324,7 @@ class SkyModel:
                 else np.asarray(point.spectral_coeffs, dtype=si_dt)
             ),
             ordinary_polynomial_mask=point.ordinary_polynomial_mask,
+            fixed_polarization_mask=point.fixed_polarization_mask,
             metadata=(
                 None
                 if metadata is None
@@ -785,13 +787,19 @@ class SkyModel:
             if point.polarization is not None
             else None
         )
+        # Fixed polarization keeps its value in Jy at the new reference.
+        polarization_scale = (
+            scale
+            if point.fixed_polarization_mask is None
+            else np.where(point.fixed_polarization_mask, 1.0, scale)
+        )
         new_q, new_u = apply_faraday_rotation(
             point.stokes_q,
             point.stokes_u,
             rotation_measure,
             stored_new_freq,
             old_ref,
-            scale,
+            polarization_scale,
         )
         new_point = PointSourceData(
             ra_rad=point.ra_rad,
@@ -800,9 +808,10 @@ class SkyModel:
             spectral_index=point.spectral_index,
             stokes_q=new_q,
             stokes_u=new_u,
-            stokes_v=point.stokes_v * scale,
+            stokes_v=point.stokes_v * polarization_scale,
             ref_freq=new_ref,
             spectral_coeffs=None,
+            fixed_polarization_mask=point.fixed_polarization_mask,
             morphology=point.morphology,
             polarization=point.polarization,
             metadata=point.metadata,

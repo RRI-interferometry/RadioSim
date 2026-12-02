@@ -93,10 +93,16 @@ def dp3_fraction_and_angle(stokes_i0, q, u, terms, rotation_measure, lambda_ref)
 # ---------------------------------------------------------------------------
 
 
-def _load(tmp_path: Path, columns: str, *rows: str, name: str = "pol.skymodel"):
+def _load(
+    tmp_path: Path,
+    columns: str,
+    *rows: str,
+    name: str = "pol.skymodel",
+    **conventions: str,
+):
     path = tmp_path / name
     path.write_text(f"# ({columns}) = format\n" + "\n".join(rows) + "\n")
-    return load_bbs(str(path), precision=PrecisionConfig.standard())
+    return load_bbs(str(path), precision=PrecisionConfig.standard(), **conventions)
 
 
 def _loaded_qu(point, nu):
@@ -819,6 +825,7 @@ def test_qu_without_rotation_measure_are_stored_as_written(tmp_path):
         BASE_COLUMNS + ", Q, U, V",
         _row("a", 5.0, LOG_TERMS, True, "0.3", "-0.7", "0.1", ref_freq="150e6"),
         _row("b", 2.0, LOG_TERMS, True, "", "", "", ref_freq="150e6"),
+        polarization_spectrum="follows_stokes_i",
     )
     point = sky.point
     np.testing.assert_array_equal(point.stokes_q, [0.3, 0.0])
