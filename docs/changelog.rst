@@ -267,6 +267,40 @@ Fixed
   most 5.6e-4 in absolute terms, 3.8e-5 of its value, or 1.3 mm on a 2.3 m
   zenith delay (scan of southern latitudes every 2.5 deg and days every 0.25).
 
+- ``realistic_foreground_sky`` makes the checks that need no data before any
+  request. It loaded the diffuse map, then the bright catalogue, and only then
+  checked the threshold chain, so a floor that had to fail downloaded the whole
+  catalogue first: with the default ``haslam`` + ``gleam`` and
+  ``bright_catalog_flux_min_jy`` of 3.29, 3.0 and 0.5 Jy (the scaled cut is
+  3.294 Jy), one pygdsm construction and one VizieR table request each, then
+  "Threshold-chain violation". Those three floors now raise the same message
+  with no request of either kind. The catalogue's frequency comes from its
+  registry entry (for WENSS, whose loaded rows decide between its parts' 325 and
+  352 MHz, a floor is refused early only if it fails at both) and the diffuse
+  subtraction from the registry or the ``provenance`` in ``diffuse_kwargs``. The
+  confusion band, its dN/dS preset's frequency and an unsubtracted template
+  (``gsm2008``, ``gsm2016``, ``lfsm``) are checked there too. What only the
+  diffuse load can tell is checked before the catalogue is requested, and the
+  whole check still runs on the loaded layers. A catalogue that needs no network
+  (``test_sources``) is now loaded before the diffuse map, and one that
+  the default ``mixed_model_policy`` is sure to refuse beside a declared
+  template fails there, by name.
+  ``nvss``, ``sumss``, ``tgss`` and ``vlass`` over the whole sky are refused
+  by name before the download when the floor is below the flux of the table's
+  brightest row of nonzero width (858.4, 105.8, 9228.1 and 10.05 Jy, read from
+  VizieR on 2026-12-02): the recipe cannot rasterize a Gaussian and raised
+  after the download. Loads that may hold no such row (a ``region``,
+  ``max_rows``, a higher floor) are decided by the rows as before. With a
+  ``region`` the combined sky's coverage is now ``PARTIAL_SKY`` with the
+  region's footprint; it was ``UNKNOWN`` for a catalogue without a packaged
+  survey footprint (GLEAM among them), although the diffuse layer fills the
+  region and the catalogue was cut to it. It stays ``UNKNOWN`` when
+  ``diffuse_kwargs`` or ``bright_catalog_kwargs`` gives its layer another
+  region. No other field changes: over 129 recipe calls that loaded before
+  (GLEAM from its recorded answers, ``test_sources``, and 16 VizieR names
+  answered with no row; a stand-in pygdsm map; three precision presets), every
+  field of the returned model is equal bit for bit, except the coverage, its
+  fraction and its footprint in 13 calls with a ``region``.
 - ``test_sources`` with ``distribution="random"`` (``create_test_sources``)
   now places sources uniformly on the sphere inside its declination band
   ``[max(-90, dec_deg - dec_range_deg), min(90, dec_deg + dec_range_deg)]``
@@ -380,10 +414,14 @@ Fixed
   was compared with an oracle built from a raw ASU-TSV fetch of
   ``VIII/100/gleamegc`` (``S = Fpwide (nu / 200 MHz)^alpha``, nearest-pixel
   RING binning, ``T = S c^2 / (2 k nu^2 Omega_pix)``). The worst per-pixel
-  relative difference was 4.5e-14 (median 2.9e-15), every pixel within half of
-  the ``total - diffuse`` rounding budget of one ulp of the total plus four
-  ulps of the oracle. The worst pixel holds a 0.924 K source on 618.7 K of
-  diffuse emission. Empty pixels were exactly 0, and the summed flux agreed
+  relative difference was 4.5e-14 (median 2.9e-15), every pixel within the
+  ``total - diffuse`` rounding budget of one ulp of the total plus four
+  ulps of the oracle. Re-measured on 2026-12-02 from the recorded rows against
+  the same formula in 50-digit arithmetic, the largest fraction of that budget
+  is 0.492 at 150 MHz and 0.497 at 180 MHz; a float64 oracle adds its own
+  rounding, so the fraction near one half depends on how it is evaluated. The
+  worst relative difference is in a 180 MHz pixel where the bright layer is
+  0.924 K and the diffuse layer 617.74 K (total 618.67 K). Empty pixels were exactly 0, and the summed flux agreed
   to 1 ulp (14457.2261 Jy at 150 MHz).
 - The direct solvers' Q/U transport angle (``tangent_basis_angle``) is now
   right for a source exactly at a coordinate pole. It differentiated the

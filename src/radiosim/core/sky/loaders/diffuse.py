@@ -149,6 +149,25 @@ def get_diffuse_model_info(model_name: str) -> dict[str, Any]:
     }
 
 
+def declared_diffuse_provenance(model: str) -> SkyProvenance | None:
+    """Provenance ``load_diffuse_sky(model)`` declares for the whole sky.
+
+    Built from registry metadata alone; nothing is downloaded or read, so the
+    monopole temperature is ``None``. ``None`` for an unknown model name.
+    """
+    model = model.lower()
+    if model not in DIFFUSE_MODELS:
+        return None
+    info = DIFFUSE_MODELS[model]
+    return _build_diffuse_provenance(
+        model=model,
+        info=info,
+        init_kwargs=dict(info.init_kwargs),
+        region=None,
+        first_full_sky_mean=None,
+    )
+
+
 # =========================================================================
 # Registered loader functions
 # =========================================================================

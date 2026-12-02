@@ -19,10 +19,30 @@ byte count, the SHA-256, the server's ``request_date`` and the row count.
 
 On these four answers the server behaves as :class:`ReplayGleamVizier` does:
 it keeps, in table order, each row whose printed ``Fpwide`` is at or above the
-cut rounded half-to-even to the column's 6 decimals and, for a cone, whose
+cut rounded to the nearest of the column's 6 decimals and, for a cone, whose
 printed position lies within the radius of the FK5 centre, then truncates to
 ``row_limit``. The double's answers to the three 3.3 Jy requests have exactly
 the server's rows (``test_sky_recipes.py`` checks this).
+
+A cut halfway between two 6-decimal values is a separate matter; none of the
+recorded requests sends one. Measured on the CfA mirror on 2026-12-02 (UTC),
+one request per row (a 5 arcsec cone at the row's printed position):
+
+- Off a tie, 14 rows drawn at random from ``superset_3p0jy__0``, each with a
+  cut above its own printed value by 0.2, 0.4, 0.49, 0.499 (row kept, 56 of
+  56), 0.501, 0.51, 0.6, 0.9 and 1.0 (row dropped, 70 of 70) units of the last
+  decimal: rounding to nearest.
+- At a tie, 354 distinct values of that answer, each with a cut half a unit
+  above it. All 187 values with an even last digit were kept, as half-to-even
+  rounding says. Of the 167 with an odd one, half-to-even says drop, but 127
+  were kept (``3.759209`` with ``>=3.7592095`` among them) and 40 dropped, and
+  no rounding rule tried (decimal half-even, half-down and half-up, C
+  ``sprintf`` of the double or float32 cut, and ``rint`` of the scaled cut)
+  reproduces which.
+
+So the double rounds a tie down onto an even digit, and refuses a tie whose
+lower neighbour has an odd last digit and is some recorded row's value, the
+one case in which the direction decides a row and is not known.
 """
 
 from __future__ import annotations
@@ -31,7 +51,7 @@ import importlib
 import json
 import re
 from collections.abc import Callable
-from decimal import ROUND_HALF_EVEN, Decimal
+from decimal import ROUND_FLOOR, ROUND_HALF_EVEN, Decimal
 from pathlib import Path
 from typing import Any
 
@@ -125,8 +145,8 @@ class ReplayGleamVizier:
     request carries select the rows, and the answer is the recorded VOTable
     holding only those rows, parsed by astroquery as a live answer is. A
     request the recording cannot answer (another table or column set, a cut
-    below 3.0 Jy, a box, a constraint on another column, no matching row)
-    fails the test. Every request is appended to :attr:`requests`.
+    below 3.0 Jy, a box, a constraint on another column, no matching row, a tie
+    the server does not round by a known rule) fails the test. Every request is appended to :attr:`requests`.
     """
 
     requests: list[dict[str, Any]] = []
@@ -160,10 +180,15 @@ class ReplayGleamVizier:
         cut = Decimal(self.column_filters["Fpwide"].removeprefix(">="))
         floor = Decimal(str(recorded["filters"]["Fpwide"]).removeprefix(">="))
         assert cut >= floor, f"the recording holds no row below {floor} Jy"
-        cut = cut.quantize(decimals, rounding=ROUND_HALF_EVEN)
-
         rows = _rows_of(content)
         cells = [row_cells(row) for row in rows]
+        below = cut.quantize(decimals, rounding=ROUND_FLOOR)
+        if cut - below == decimals / 2 and int(below / decimals) % 2 == 1:
+            assert all(Decimal(c[2]) != below for c in cells), (
+                f"whether the server keeps the {below} Jy row at the tie {cut} "
+                "is not known"
+            )
+        cut = cut.quantize(decimals, rounding=ROUND_HALF_EVEN)
         keep = np.array([Decimal(c[2]) >= cut for c in cells], dtype=bool)
         if center is not None:
             fk5: Any = center.fk5
