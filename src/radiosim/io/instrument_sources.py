@@ -375,6 +375,11 @@ def _load_radiosim(path: Path, telescope_name: str) -> LoadedInstrumentSource:
     )
 
 
+# ``#coordsys=VALUE`` with or without blanks around ``#`` and ``=``, as CASA's
+# own configuration files write it (``# coordsys=LOC (local tangent plane)``).
+_CASA_COORDSYS_HEADER = re.compile(r"#\s*coordsys\s*=(.*)", re.IGNORECASE)
+
+
 def _load_casa_loc(path: Path, telescope_name: str) -> LoadedInstrumentSource:
     lines = _text_lines(path, source_format="casa_loc")
     frame: str | None = None
@@ -383,8 +388,12 @@ def _load_casa_loc(path: Path, telescope_name: str) -> LoadedInstrumentSource:
         stripped = line.strip()
         if not stripped:
             continue
-        if stripped.startswith("#coordsys="):
-            candidate = stripped.removeprefix("#coordsys=").strip().upper()
+        header = _CASA_COORDSYS_HEADER.fullmatch(stripped)
+        if header is not None:
+            # CASA writes ``# coordsys=LOC (local tangent plane)``: the frame
+            # is the first word of the value, as CASA's simutil reads it.
+            words = header.group(1).split()
+            candidate = words[0].upper() if words else ""
             if frame is not None and candidate != frame:
                 raise InstrumentFormatError(
                     f"{path} line {line_number}: conflicting coordinate headers"
@@ -397,7 +406,7 @@ def _load_casa_loc(path: Path, telescope_name: str) -> LoadedInstrumentSource:
     if frame not in {"LOC", "ENU"}:
         shown = "missing" if frame is None else frame
         raise InstrumentFormatError(
-            f"{path}: casa_loc coordinate header must be exactly LOC or ENU; got {shown}"
+            f"{path}: casa_loc coordinate header must name LOC or ENU; got {shown}"
         )
     antennas: list[SourceAntenna] = []
     for row_number, (line_number, row) in enumerate(raw_rows):
