@@ -418,6 +418,26 @@ def test_qu_at_reference_wavelength_reproduce_the_given_qu_there(tmp_path):
     assert math.hypot(loaded[0] - q, loaded[1] - u) <= bound
 
 
+@pytest.mark.parametrize("terms", ["[]", ""], ids=["empty-list", "empty-field"])
+def test_qu_at_reference_wavelength_without_spectral_terms_are_reproduced(
+    tmp_path, terms
+):
+    """D23 item 2: a logarithmic row with no SpectralIndex returns its own Q/U.
+
+    The fraction and Stokes I use the same flat spectrum, so at
+    ``nu = c / lambda_ref`` the stored row gives back the file's Q and U.
+    """
+    q, u, rotation_measure, lambda_ref = 0.3, 0.4, 5.0, 1.5
+    row = (
+        f"flat, POINT, 01:00:00, +10.00.00, 2.0, , {terms}, true, "
+        f"{q!r}, {u!r}, {rotation_measure!r}, {lambda_ref!r}"
+    )
+    point = _load(tmp_path, QU_WAVELENGTH_COLUMNS, row).point
+    loaded = _loaded_qu(point, C_LIGHT / lambda_ref)
+    bound = _rounding_bound(rotation_measure, lambda_ref) * math.hypot(q, u)
+    assert math.hypot(loaded[0] - q, loaded[1] - u) <= bound
+
+
 def test_reference_wavelength_on_an_ordinary_row_follows_calc_rm_param(tmp_path):
     """DP3 takes I at the reference wavelength from the logarithmic formula even
     for a ``LogarithmicSI=false`` row (calcRMParam); RadioSim follows it."""

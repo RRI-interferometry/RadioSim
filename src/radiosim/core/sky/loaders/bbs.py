@@ -969,10 +969,10 @@ def _parse_bbs_row(
         )
 
     if not si_coeffs:
-        # An empty list is a flat ordinary polynomial (no spectral terms, as in
-        # DP3). A logarithmic row keeps RadioSim's historical -0.7 default, which
-        # needs a reference frequency; without one the row is flat.
-        si_coeffs = [-0.7] if logarithmic_si and src_ref_freq > 0 else [0.0]
+        # An empty or missing SpectralIndex has no spectral terms, so the
+        # spectrum is flat on every row, logarithmic or not, as DP3, OSKAR and
+        # WSClean read it (DP3 PointSource::hasSpectralTerms).
+        si_coeffs = [0.0]
     _require_bbs_reference_frequency(
         source_name=source_name,
         ref_freq=src_ref_freq,

@@ -289,6 +289,28 @@ def test_one_term_and_empty_ordinary_polynomials(tmp_path):
         )
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Format = Name, Type, Ra, Dec, I, ReferenceFrequency, SpectralIndex, "
+        "LogarithmicSI\nflat, POINT, 10deg, -20deg, 3.0, 150e6, [], true\n",
+        "Format = Name, Type, Ra, Dec, I, ReferenceFrequency, SpectralIndex\n"
+        "flat, POINT, 10deg, -20deg, 3.0, 150e6, \n",
+        "Format = Name, Type, Ra, Dec, I, ReferenceFrequency\n"
+        "flat, POINT, 10deg, -20deg, 3.0, 150e6\n",
+        "10.0 -20.0 3.0 0 0 0 150e6\n",
+    ],
+    ids=["log-empty-list", "log-empty-field", "no-column", "numeric-layout"],
+)
+def test_an_empty_spectral_index_is_flat_on_a_logarithmic_row(tmp_path, text):
+    """No spectral terms means a flat spectrum (DP3 hasSpectralTerms), never -0.7."""
+    point = _load(tmp_path, text).point
+    assert point is not None
+    for ratio in FREQUENCY_RATIOS:
+        stokes_i = _stokes_at(point, ratio * 150e6)[0]
+        assert float(stokes_i[0]) == 3.0
+
+
 # ---------------------------------------------------------------------------
 # 4. End to end: YAML (kind: bbs) -> Simulator -> rime visibilities
 # ---------------------------------------------------------------------------
