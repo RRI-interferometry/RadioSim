@@ -175,7 +175,11 @@ Fixed
   ``max |e_new(s) - e_old(-s)|`` is at most ``5.3e-16`` in all 22 configurations
   measured. Ideal pupils, a central blockage alone, even-``m`` modes
   (``Z_2^0``, ``Z_2^{+-2}``, ``Z_4^0``, ``Z_4^4``), and opposed or four-fold
-  leg sets with or without defocus change by at most ``5.8e-16`` in ``e``.
+  leg sets with or without defocus change by at most ``5.8e-16`` in ``e``:
+  round-off from evaluating the phase at the negated argument, not
+  bit-identical, so the result digest of every run with an
+  ``aperture_physics`` block changes (a run without one is untouched; its beam
+  never reaches the transform).
   Odd-``m`` modes change ``|e|`` by up to ``0.20`` (coma ``Z_3^{+-1}``),
   ``0.13`` (trefoil ``Z_3^{+-3}``) and ``0.23`` (coma with a 0.2 central
   blockage). A centrally asymmetric leg set without a surface (one leg; legs at
@@ -189,8 +193,12 @@ Fixed
   test, and a stored OSKAR 2.12.3 station beam of the same coma phase screen
   (``tests/fixtures/oskar_coma_station_answers.py``), which the new transform
   matches to ``6.0e-15`` (max complex difference over 73 directions) and the
-  old one missed by ``0.418``. No characterization pin uses
-  ``aperture_physics``; none moved.
+  old one missed by ``0.418``. ``execution.simulator: mmode`` accepts
+  ``aperture_physics`` beams and changes with them: on the SCI-004
+  ``mmode_point_stokes_i`` family with a uniform 2.5 m aperture at 50 MHz, a
+  0.5 m ``Z_3^1`` surface moved the visibilities by up to ``0.86`` (largest
+  ``|V|`` ``1.85``), a 0.5 m ``Z_2^0`` surface by ``1.1e-15``. No
+  characterization pin uses ``aperture_physics``; none moved.
 
 - ``test_sources`` with ``distribution="random"`` (``create_test_sources``)
   now places sources uniformly on the sphere inside its declination band

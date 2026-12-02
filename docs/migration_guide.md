@@ -1093,9 +1093,16 @@ Who is affected:
   whose beams differ, for example different diameters. With a surface map as
   well the amplitude changes too: a tripod with 0.1 m of defocus moved `|e|` by
   0.023.
-- **Not affected**, to `5.8e-16` in `e` on the grid: no `aperture_physics`
-  block, a central blockage alone, even-`m` Zernike modes only, and leg sets
-  made of opposed pairs (with or without even-`m` modes).
+- **Not affected beyond round-off**, `5.8e-16` or less in `e` on the grid: a
+  central blockage alone, even-`m` Zernike modes only, and leg sets made of
+  opposed pairs (with or without even-`m` modes). These values are not
+  bit-identical, so the result digest of every run with an `aperture_physics`
+  block changes. A run without an `aperture_physics` block is untouched.
+- **m-mode runs** (`execution.simulator: mmode`) accept `aperture_physics`
+  beams and follow the same rules: a 0.5 m coma surface on the SCI-004
+  `mmode_point_stokes_i` family (2.5 m uniform aperture, 50 MHz) moved the
+  visibilities by up to 0.86 (largest `|V|` 1.85), a 0.5 m defocus surface by
+  `1.1e-15`.
 
 Regenerate results of affected configurations. There is no option to restore
 the old sign. No characterization pin uses `aperture_physics`, and none moved.
