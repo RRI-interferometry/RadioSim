@@ -1093,6 +1093,53 @@ Two things changed for documents that ran before:
   first one silently won when no HEALPix map carried the other. Write one
   value.
 
+## Aperture-physics beams are no longer mirrored through the boresight (2026-12-02)
+
+The `beams.aperture_physics` transform gives each aperture patch at `u` the
+factor `exp(+i k s_perp . u)`, the per-element sign of the geometric phase `K`.
+It used `exp(-i k s_perp . u)`, so every aperture-physics beam was its
+physical pattern mirrored through the boresight: `e_old(s) = e_new(-s)`,
+measured to `5.3e-16` or better (max complex difference) on a 60-direction
+grid (altitude 30 to 90 deg, azimuth every 30 deg, 14 m dish, 150 MHz) for
+each of 22 pupil, blockage, leg and Zernike configurations. An excess path that
+grows toward North now steers the beam North; it steered it South. The sign is
+fixed, not a setting, and the surface term `exp(-i 4 pi h / lambda)` is
+unchanged.
+
+Who is affected:
+
+- **Anyone with an odd-`m` Zernike mode** (coma `m = +-1`, trefoil `m = +-3`,
+  or any other odd `m`; measured for `Z_3^{+-1}`, `Z_3^{+-3}` and `Z_5^1`) in
+  `zernike_surface`. The beam pattern moves to the opposite
+  side of the boresight: on the grid above, `|e|` changed by up to 0.20 for
+  0.1 m of coma and 0.13 for 0.1 m of trefoil. Visibilities and the Ruze
+  power diagnostic change accordingly. An authored surface map that was tuned
+  by eye against the old, mirrored beam needs its odd-`m` coefficients negated
+  to keep the same beam (exact when the mask is centrally symmetric, because
+  negating the odd-`m` terms is the map `h(u) -> h(-u)`); one taken from a physical measurement in the stated
+  frame (ground-projected North and East, seen from the sky, azimuth North
+  through East) needs no change.
+- **Anyone with a centrally asymmetric `support_legs` set** (a single leg, a
+  tripod at 0, 120 and 240 deg, legs not in opposed pairs). Without a surface
+  map the beam becomes its complex conjugate (`|e|` unchanged, `e` moved by up
+  to 0.085 on the grid), which changes a visibility only between antennas
+  whose beams differ, for example different diameters. With a surface map as
+  well the amplitude changes too: a tripod with 0.1 m of defocus moved `|e|` by
+  0.023.
+- **Not affected beyond round-off**, `5.8e-16` or less in `e` on the grid: a
+  central blockage alone, even-`m` Zernike modes only, and leg sets made of
+  opposed pairs (with or without even-`m` modes). These values are not
+  bit-identical, so the result digest of every run with an `aperture_physics`
+  block changes. A run without an `aperture_physics` block is untouched.
+- **m-mode runs** (`execution.simulator: mmode`) accept `aperture_physics`
+  beams and follow the same rules: a 0.5 m coma surface on the SCI-004
+  `mmode_point_stokes_i` family (2.5 m uniform aperture, 50 MHz) moved the
+  visibilities by up to 0.86 (largest `|V|` 1.85), a 0.5 m defocus surface by
+  `1.1e-15`.
+
+Regenerate results of affected configurations. There is no option to restore
+the old sign. No characterization pin uses `aperture_physics`, and none moved.
+
 ## `radiosim validate` runs the data-free setup checks; `init` writes a runnable template (2026-11-26)
 
 - `radiosim validate` now exits 1 for documents it used to accept and a run

@@ -162,7 +162,52 @@ def _disk_quadrature(
     )
 
 
-def _aperture_oracle(
+def element_voltage(
+    *,
+    north_m: np.ndarray,
+    east_m: np.ndarray,
+    altitude_rad: float,
+    azimuth_rad: float,
+    wavelength_m: float,
+) -> np.ndarray:
+    """The per-element voltage factor of RadioSim's geometric phase ``K``.
+
+    ``geometric_phase`` returns ``K = exp(-2 pi i b . s / lambda)`` for the
+    baseline ``b = x_q - x_p``, and ``V_pq`` is linear in ``p`` and
+    conjugate-linear in ``q``, so ``K = g(x_p) g(x_q)*``.  With the reference
+    element ``p`` at the dish centre, ``g(0) = 1`` and the element at ``x``
+    carries ``g(x) = conj(K(b = x))``.  The elements lie on the aperture plane
+    (``w = 0``) at explicit East/North positions, and the direction cosines are
+    the ENU ones, ``l`` East and ``m`` North.  Nothing here imports or repeats
+    ``radiosim.core.beam.aperture``; the sign is taken from ``K`` itself.
+    """
+    from radiosim.backends import get_backend
+    from radiosim.core.jones.geometric import geometric_phase
+
+    uvw = np.stack((east_m, north_m, np.zeros_like(east_m)), axis=1) / wavelength_m
+    cosine = math.cos(altitude_rad)
+    k_phase = geometric_phase(
+        uvw_wavelengths=uvw,
+        dir_l=np.array([cosine * math.sin(azimuth_rad)]),
+        dir_m=np.array([cosine * math.cos(azimuth_rad)]),
+        dir_n=np.array([math.sin(altitude_rad)]),
+        backend=get_backend("numpy"),
+    )
+    return np.conj(np.asarray(k_phase)[:, 0])
+
+
+def excess_path_voltage(excess_path_m: np.ndarray, wavelength_m: float) -> np.ndarray:
+    """The factor an excess path ``L`` puts on an element, ``exp(-2 pi i L/lambda)``.
+
+    ``K`` fixes RadioSim's delay convention: the unconjugated antenna ``p`` lags
+    ``q`` by ``tau = b . s / c`` and ``V_pq`` carries ``exp(-2 pi i nu tau)``, so
+    a delay ``tau`` multiplies a voltage by ``exp(-i omega tau)``.  A reflector
+    height ``h`` is an excess path ``2h``, a delay ``2h/c``.
+    """
+    return np.exp(-2j * np.pi * np.asarray(excess_path_m) / wavelength_m)
+
+
+def phased_array_oracle(
     *,
     altitude_rad: np.ndarray,
     azimuth_rad: np.ndarray,
@@ -170,27 +215,41 @@ def _aperture_oracle(
     wavelength_m: float,
     modes: tuple[tuple[int, int, float], ...] = (),
 ) -> np.ndarray:
-    """Evaluate the normalized integral for an unmasked disk.
+    """The dish as a phased array of point radiators on an unmasked disk.
 
-    Only the smooth (unmasked) case is used as an oracle: a hard mask needs the
+    The radiators sit at explicit aperture positions ``(north, east) =
+    R rho (cos phi, sin phi)``, ``phi`` North through East, with the weights of
+    a quadrature built in this module (``_disk_quadrature``).  Each radiator's
+    voltage is the product of its ``K`` element factor (:func:`element_voltage`)
+    and the delay of its excess path ``2 h`` (:func:`excess_path_voltage`), with
+    ``h`` the Noll Zernike sum evaluated here.  The direct sum over radiators is
+    the normalized beam.  It is independent of the code under test: it does not
+    import ``aperture.py``, it does not write the transform's phase, and the
+    geometric sign comes from ``K``.  It depends on ``K``, which is the point:
+    the owner's decision is that the aperture agrees with ``K``.
+
+    Only the smooth (unmasked) case is used: a hard mask needs the
     boundary-fitted panels the production rule owns, and comparing against a
     smooth product rule there would measure the oracle, not the implementation.
     """
     rho, phi, weight = _disk_quadrature()
-    kappa = 4.0 * np.pi / wavelength_m
+    radius = 0.5 * diameter_m
+    north = (radius * rho * np.cos(phi)).ravel()
+    east = (radius * rho * np.sin(phi)).ravel()
     height = np.zeros_like(rho)
     for n, m, coefficient in modes:
         height = height + coefficient * _noll_zernike(n, m, rho, phi)
-    radius = 0.5 * diameter_m
-    wavenumber = 2.0 * np.pi / wavelength_m
+    surface = excess_path_voltage(2.0 * height.ravel(), wavelength_m)
     values = np.empty(altitude_rad.shape, dtype=np.complex128)
     for index in range(altitude_rad.size):
-        q_north = wavenumber * np.cos(altitude_rad[index]) * np.cos(azimuth_rad[index])
-        q_east = wavenumber * np.cos(altitude_rad[index]) * np.sin(azimuth_rad[index])
-        phase = kappa * height + rho * radius * (
-            q_north * np.cos(phi) + q_east * np.sin(phi)
+        geometry = element_voltage(
+            north_m=north,
+            east_m=east,
+            altitude_rad=float(altitude_rad[index]),
+            azimuth_rad=float(azimuth_rad[index]),
+            wavelength_m=wavelength_m,
         )
-        values[index] = np.sum(weight * np.exp(-1j * phase))
+        values[index] = np.sum(weight.ravel() * surface * geometry)
     return values
 
 
@@ -846,15 +905,29 @@ def test_tapered_blockage_boresight_is_illumination_weighted(
     assert abs(observed - (1.0 - epsilon**2)) > 1e-3
 
 
-def test_zernike_surface_matches_an_independent_aperture_integral(
+@pytest.mark.parametrize(
+    "modes",
+    [
+        pytest.param(((2, 0, 0.05), (3, 1, -0.02)), id="defocus-and-coma"),
+        pytest.param(((3, -1, 0.04),), id="coma-east"),
+        pytest.param(((3, 3, 0.03), (4, 2, -0.02)), id="trefoil-and-astigmatism"),
+    ],
+)
+def test_zernike_surface_matches_a_phased_array_built_from_k(
     tmp_path: Path,
+    modes: tuple[tuple[int, int, float], ...],
 ) -> None:
-    """The one integral, evaluated independently on the unmasked disk.
+    """The dish equals a phased array whose element phase is that of ``K``.
 
-    The surface phase makes ``e`` complex, so this also proves the sign of the
-    negative-forward transform and of ``exp(-i*4*pi*h/lambda)`` together.
+    Every case carries an odd-``m`` mode, so ``e(s)`` and its mirror ``e(-s)``
+    differ (a purely odd surface gives a real ``e`` that is still not
+    symmetric under ``s -> -s``).  The comparison therefore
+    fixes the sign of the geometric term against the per-element factor of the
+    geometric phase ``K`` (``exp(+i k s . x)``) together with the surface delay
+    ``exp(-i 4 pi h / lambda)``.  The test it replaces compared production with
+    a copy of production's own integrand, ``exp(-i (kappa h + q . u))`` with
+    ``q = +k s_perp``, so a sign shared by both could not be seen.
     """
-    modes = ((2, 0, 0.05), (3, 1, -0.02))
     system, frequency_hz = _beam_system(
         tmp_path,
         _analytic_beams(
@@ -870,15 +943,165 @@ def test_zernike_surface_matches_an_independent_aperture_integral(
 
     observed = _voltage(system, frequency_hz)
 
-    expected = _aperture_oracle(
+    expected = phased_array_oracle(
         altitude_rad=_ALTITUDE_RAD,
         azimuth_rad=_AZIMUTH_RAD,
         diameter_m=FIXTURE_DIAMETER_M,
         wavelength_m=wavelength_m,
         modes=modes,
     )
+    mirrored = phased_array_oracle(
+        altitude_rad=_ALTITUDE_RAD,
+        azimuth_rad=_AZIMUTH_RAD + np.pi,
+        diameter_m=FIXTURE_DIAMETER_M,
+        wavelength_m=wavelength_m,
+        modes=modes,
+    )
     _assert_within_frozen_tolerance(observed, expected)
-    assert float(np.max(np.abs(observed.imag))) > 1e-3
+    # The case can see the mirror: a sign error would miss by this much.
+    assert float(np.max(np.abs(expected - mirrored))) > 1e-3
+
+
+def _tilted_disk_specification(n: int, m: int, coefficient_m: float) -> Any:
+    """A uniform 14 m disk with a single tip/tilt surface term.
+
+    Tip/tilt is owned by pointing and cannot be authored in YAML, so the
+    steering tests build the aperture specification directly.
+    """
+    from radiosim.core.beam.aperture import ApertureSpecification
+
+    return ApertureSpecification(
+        diameter_m=FIXTURE_DIAMETER_M,
+        profile_kind="uniform",
+        pedestal=1.0,
+        epsilon=None,
+        legs=(),
+        modes=((n, m, coefficient_m),),
+    )
+
+
+@pytest.mark.parametrize(
+    ("m", "toward_azimuth_rad", "away_azimuth_rad", "axis"),
+    [
+        pytest.param(1, 0.0, np.pi, "north", id="north"),
+        pytest.param(-1, 0.5 * np.pi, 1.5 * np.pi, "east", id="east"),
+    ],
+)
+def test_excess_path_growing_toward_a_side_steers_the_beam_to_that_side(
+    m: int,
+    toward_azimuth_rad: float,
+    away_azimuth_rad: float,
+    axis: str,
+) -> None:
+    """Excess path on the north side steers the beam North (and East likewise).
+
+    ``Z_1^1 = 2 rho cos(phi)`` with ``phi`` North through East is ``2 u_N / R``,
+    so a coefficient ``c`` is the excess path ``2h = alpha u_N`` with
+    ``alpha = 4c/R``; ``Z_1^-1`` is the same toward East.  An element displaced
+    toward the source by ``s . x`` receives the wavefront early, which cancels
+    the excess delay where ``s_N = alpha``: the beam is the unaberrated uniform
+    disk pattern ``2 J_1(x)/x`` centred on the tilted direction, an absolute
+    closed form with no quadrature in it.  The intended tilt here is 0.5 deg at
+    1.5 GHz.
+    """
+    from radiosim.core.beam.aperture import evaluate_aperture_response
+
+    wavelength_m = _SPEED_OF_LIGHT_M_PER_S / 1.5e9
+    radius_m = 0.5 * FIXTURE_DIAMETER_M
+    alpha = math.sin(math.radians(0.5))
+    spec = _tilted_disk_specification(1, m, alpha * radius_m / 4.0)
+    theta = np.radians(np.linspace(0.0, 1.0, 101))
+    altitude = 0.5 * np.pi - theta
+    wavenumber = 2.0 * np.pi / wavelength_m
+
+    def response(azimuth_rad: float) -> np.ndarray:
+        return evaluate_aperture_response(
+            spec,
+            altitude,
+            np.full_like(altitude, azimuth_rad),
+            wavelength_m=wavelength_m,
+            real_dtype=np.dtype(np.float64),
+            complex_dtype=np.dtype(np.complex128),
+        )
+
+    toward = response(toward_azimuth_rad)
+    away = response(away_azimuth_rad)
+
+    # Along the cut toward the tilt, s_axis = sin(theta); away from it,
+    # s_axis = -sin(theta).  The beam is the disk pattern of |s_axis - alpha|.
+    expected_toward = _blocked_uniform_voltage(
+        wavenumber * radius_m * np.abs(np.sin(theta) - alpha), 0.0
+    )
+    expected_away = _blocked_uniform_voltage(
+        wavenumber * radius_m * np.abs(-np.sin(theta) - alpha), 0.0
+    )
+    _assert_within_frozen_tolerance(np.abs(toward), np.abs(expected_toward))
+    _assert_within_frozen_tolerance(np.abs(away), np.abs(expected_away))
+    peak = int(np.argmax(np.abs(toward)))
+    assert math.isclose(float(theta[peak]), math.radians(0.5), abs_tol=1e-12), axis
+    assert float(np.max(np.abs(away))) < 0.7, axis
+
+
+def test_coma_aperture_matches_a_stored_oskar_station_with_coma_weights() -> None:
+    """The transform equals OSKAR's station beam of the same phase screen.
+
+    The record (``tests/fixtures/oskar_coma_station_answers.py``) is an OSKAR
+    aperture-array station whose isotropic elements sit on the quadrature nodes
+    of a 14 m uniform disk, apodised by their weights, with the coma-plus-defocus
+    excess path ``2 h`` as each element's cable length error.  OSKAR pairs an
+    element's ``exp(+i k x . s)`` with ``exp(-i k L)`` for a delay ``L``, written
+    independently of RadioSim, and the element sum is converged, so the
+    continuous transform must reproduce it.  OSKAR has no reflector integral:
+    this establishes the sign of the geometric term relative to a delay, not the
+    height-to-path mapping, which is an input.
+    """
+    from radiosim.core.beam.aperture import (
+        ApertureSpecification,
+        evaluate_aperture_response,
+    )
+    from tests.fixtures.oskar_coma_station_answers import load_oskar_coma_station
+
+    record = load_oskar_coma_station()
+    spec = ApertureSpecification(
+        diameter_m=record.diameter_m,
+        profile_kind="uniform",
+        pedestal=1.0,
+        epsilon=None,
+        legs=(),
+        modes=record.modes,
+    )
+    wavelength_m = _SPEED_OF_LIGHT_M_PER_S / record.frequency_hz
+
+    observed = evaluate_aperture_response(
+        spec,
+        record.altitude_rad,
+        record.azimuth_rad,
+        wavelength_m=wavelength_m,
+        real_dtype=np.dtype(np.float64),
+        complex_dtype=np.dtype(np.complex128),
+    )
+
+    _assert_within_frozen_tolerance(observed, record.beam)
+    # The record holds every direction's mirror (same altitude, azimuth + 180
+    # deg), so it can see a mirrored beam: OSKAR's own e(-s) differs from
+    # e(s) by more than this.
+    index = {
+        (round(float(alt), 9), round(float(az) % (2.0 * np.pi), 9)): position
+        for position, (alt, az) in enumerate(
+            zip(record.altitude_rad, record.azimuth_rad, strict=True)
+        )
+    }
+    mirror = [
+        index[(round(float(alt), 9), round(float(az + np.pi) % (2.0 * np.pi), 9))]
+        for alt, az in zip(record.altitude_rad, record.azimuth_rad, strict=True)
+        if alt < 0.5 * np.pi
+    ]
+    direct = [
+        position
+        for position, alt in enumerate(record.altitude_rad)
+        if alt < 0.5 * np.pi
+    ]
+    assert float(np.max(np.abs(observed[direct] - record.beam[mirror]))) > 0.1
 
 
 def test_composed_mask_and_phase_differ_from_a_product_of_far_field_factors(

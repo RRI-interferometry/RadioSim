@@ -351,7 +351,41 @@ deterministic surface height :math:`h(\mathbf u)`, the voltage response is
    \exp\!\left[-i\frac{4\pi}{\lambda}h(\mathbf u)\right]
    \exp(-i\mathbf q\cdot\mathbf u)\,d^{2}u,
    \qquad
-   N_0=\int_{\mathcal P_0} A(\mathbf u)\,d^{2}u.
+   N_0=\int_{\mathcal P_0} A(\mathbf u)\,d^{2}u,
+
+with the aperture wavevector
+
+.. math::
+
+   \mathbf q=-\frac{2\pi}{\lambda}\cos(\mathrm{alt})\,
+   (\cos\mathrm{az},\ \sin\mathrm{az})=-k\,\mathbf s_\perp
+
+in the beam-frame (North, East) axes, so each aperture patch at
+:math:`\mathbf u` contributes :math:`\exp(+ik\,\mathbf s_\perp\cdot\mathbf u)`.
+
+**Sign, steering direction and viewing frame.** RadioSim writes a time delay
+:math:`\tau` as :math:`\exp(-i\omega\tau)` (the :math:`\exp(+i\omega t)`
+phasor convention). The geometric phase
+:math:`K=\exp[-2\pi i(\mathbf x_q-\mathbf x_p)\cdot\mathbf s/\lambda]`, with
+:math:`V_{pq}` linear in antenna :math:`p` and conjugate-linear in :math:`q`,
+factors as :math:`g(\mathbf x_p)\,g(\mathbf x_q)^{*}` with
+:math:`g(\mathbf x)=\exp(+ik\,\mathbf s\cdot\mathbf x)`: an element displaced
+toward the source receives the wavefront early. A dish is that phased array
+summed over its aperture, so the patch at :math:`\mathbf u` carries
+:math:`\exp(+ik\,\mathbf s_\perp\cdot\mathbf u)`, while the surface excess path
+:math:`2h` is a delay :math:`2h/c` and carries
+:math:`\exp(-i\,4\pi h/\lambda)`. The two cancel where
+:math:`k\,\mathbf s_\perp\cdot\mathbf u = 4\pi h/\lambda`: an excess path that
+grows toward North, :math:`2h=\alpha u_N`, steers the beam peak to
+:math:`s_N=+\alpha`, **toward North**, and likewise for East. The aperture axes
+are the ground-projected North and East of the beam frame, viewed from the sky
+looking down onto the dish; the aperture azimuth :math:`\varphi` of a surface
+map is measured North through East in that view. The sign is fixed, not a
+setting. It is checked against a phased array built from ``K``, against the
+closed-form steered disk pattern of a pure tilt, and against an OSKAR station
+beam of the same phase screen (``tests/fixtures/oskar_coma_station_answers.py``;
+OSKAR has no reflector integral, so it confirms the pairing of the geometric
+phase with a delay, not the height-to-path mapping).
 
 Three properties of that single integral matter in practice:
 
@@ -517,7 +551,9 @@ each Poisson mixture term is
    e^{-|\boldsymbol\Delta|^{2}/\ell_m^{2}}\,d^{2}\Delta,
    \qquad \ell_m=L/\sqrt m,
 
-which is the same integral as the shifted-wavevector form, evaluated in a
+with the same aperture wavevector :math:`\mathbf q=-k\,\mathbf s_\perp` as the
+deterministic transform. This is the same integral as the shifted-wavevector
+form, evaluated in a
 variable where it costs :math:`O(1)` in :math:`D/L`: :math:`C` carries no
 far-field oscillation, the Gaussian confines the separation to a few
 :math:`\ell_m`, and one :math:`C` array serves every retained order and every

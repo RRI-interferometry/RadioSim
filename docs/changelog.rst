@@ -1026,6 +1026,47 @@ Fixed
   moved. ``radiosim validate`` lists the source-shape check as not checked,
   because it needs the loaded sky.
 
+- **Breaking:** the ``beams.aperture_physics`` transform now gives each
+  aperture patch at ``u`` the factor ``exp(+i k s_perp . u)``, the
+  per-element sign of the geometric phase ``K``; it used ``exp(-i k s_perp .
+  u)``, so its beam was the physical pattern mirrored through the boresight,
+  ``e_old(s) = e_new(-s)``. An excess path that grows toward North (or East)
+  now steers the beam North (or East); it steered it South (or West). The
+  surface term ``exp(-i 4 pi h / lambda)``, the aperture axes (ground-projected
+  North and East, viewed from the sky, azimuth North through East) and the
+  quadrature are unchanged; the sign is not a setting. The Ruze power
+  diagnostic (``BeamSystem.evaluate_ruze_power_diagnostic``) uses the same
+  aperture wavevector and changes with it. Measured on a 60-direction grid
+  (altitude 30 to 90 deg in 15 deg steps, azimuth 0 to 330 deg in 30 deg
+  steps), 14 m dish, 150 MHz, 0.1 m Zernike coefficients:
+  ``max |e_new(s) - e_old(-s)|`` is at most ``5.3e-16`` in all 22 configurations
+  measured. Ideal pupils, a central blockage alone, even-``m`` modes
+  (``Z_2^0``, ``Z_2^{+-2}``, ``Z_4^0``, ``Z_4^4``), and opposed or four-fold
+  leg sets with or without defocus change by at most ``5.8e-16`` in ``e``:
+  round-off from evaluating the phase at the negated argument, not
+  bit-identical, so the result digest of every run with an
+  ``aperture_physics`` block changes (a run without one is untouched; its beam
+  never reaches the transform).
+  Odd-``m`` modes change ``|e|`` by up to ``0.20`` (coma ``Z_3^{+-1}``),
+  ``0.13`` (trefoil ``Z_3^{+-3}``) and ``0.23`` (coma with a 0.2 central
+  blockage). A centrally asymmetric leg set without a surface (one leg; legs at
+  0 and 90 deg; a tripod at 0, 120 and 240 deg) changes ``e`` to its complex
+  conjugate exactly, by up to ``0.085`` in ``e`` and ``0`` in ``|e|``, which
+  moves a visibility only between antennas whose beams differ (for example
+  different diameters); with defocus added the tripod changes ``|e|`` by
+  ``0.023``. The test that checked the surface transform compared it with a
+  copy of its own integrand and could not see the sign; it is replaced by a
+  phased-array oracle built from ``geometric_phase``, a closed-form steering
+  test, and a stored OSKAR 2.12.3 station beam of the same coma phase screen
+  (``tests/fixtures/oskar_coma_station_answers.py``), which the new transform
+  matches to ``6.0e-15`` (max complex difference over 73 directions) and the
+  old one missed by ``0.418``. ``execution.simulator: mmode`` accepts
+  ``aperture_physics`` beams and changes with them: on the SCI-004
+  ``mmode_point_stokes_i`` family with a uniform 2.5 m aperture at 50 MHz, a
+  0.5 m ``Z_3^1`` surface moved the visibilities by up to ``0.86`` (largest
+  ``|V|`` ``1.85``), a 0.5 m ``Z_2^0`` surface by ``1.1e-15``. No
+  characterization pin uses ``aperture_physics``; none moved.
+
 - ``test_sources`` with ``distribution="random"`` (``create_test_sources``)
   now places sources uniformly on the sphere inside its declination band
   ``[max(-90, dec_deg - dec_range_deg), min(90, dec_deg + dec_range_deg)]``
