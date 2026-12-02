@@ -214,6 +214,60 @@ Changed
 Fixed
 ^^^^^
 
+- **Breaking:** skyh5 frames, Stokes rows, point sets and logarithmic units.
+  These inputs loaded and are now refused with a ``ValueError`` that names the
+  file (see the migration guide):
+
+  - A HEALPix skyh5 file that states no frame (no ``Header/hpx_frame`` and no
+    ``Header/frame``) is refused by ``pyradiosky_file`` and ``skyh5_multifile``,
+    naming the missing entries. Both read it as ICRS with a warning.
+  - A HEALPix frame name not in lower case (``ICRS``, ``Icrs``, ``GALACTIC``,
+    ``Galactic``), in any of the three places a file can state it, is refused by
+    both loaders. ``skyh5_multifile`` loaded it and ``pyradiosky_file`` refused
+    it through pyradiosky; the rule is now pyradiosky's and astropy's, which know
+    only ``icrs`` and ``galactic``.
+  - ``skyh5_multifile`` refuses a HEALPix ``Data/stokes`` with one, two or three
+    Stokes rows, which pyradiosky cannot read and ``pyradiosky_file`` already
+    refused.
+  - The files of a ``skyh5_multifile`` point set counted as one source list when
+    ``np.allclose`` with ``atol=1e-9`` and its default ``rtol=1e-5`` accepted
+    their longitudes and latitudes: near right ascension 360 deg a source could
+    move 12 arcsec between files (13 arcsec was refused), and 2.5 arcsec in
+    declination near declination 80 deg. A source may now move by at most 1e-9
+    rad on the sky, measured as a great-circle angle, at every position and
+    across right ascension 0. The error gives the largest move.
+  - ``parse_brightness_unit`` refuses a logarithmic or structured unit
+    (``dex(K)``, ``mag(K)``, ``dB(K)``, ``dex(Jy/sr)``, ``(K, mK)``). It returned
+    the factor astropy gives for one unit (10 for ``dex(K)``), so a FITS image
+    with ``BUNIT = 'dex(K)'`` and a stored 2.0 loaded as 20 K, and ``mag(K)`` as
+    0.796 K (measured with ``load_fits_image``). The skyh5 loaders already
+    refused these units.
+
+- Kelvin values of skyh5 HEALPix files stored in a temperature with a
+  power-of-ten prefix (``mK``, ``uK``, ``kK``) are now the stored value times
+  the exact prefix, rounded once to float64, in ``pyradiosky_file``,
+  ``skyh5_multifile`` and ``load_skyh5``. The loaders multiplied by the float
+  ``0.001``: over 768 values of one NSIDE-4 file (seed 117, ``lognormal(0, 3)``
+  with signed Q, U and V), 95 float64 and 111 float32-stored values in mK were
+  1 ulp from the correctly rounded value, and none are now. In the valid-file
+  corpus of 1,942 loads, 188 of the 288 loads of mK and uK files change: those
+  with float64 maps (the ``precise`` preset), in the maps, Q, U and V only, by at
+  most 1 ulp. The 100 with float32 maps (``standard`` and ``fast``) and the other
+  1,654 loads are identical in every field. A prefix that is not a power of ten (``0.3 K``) is
+  multiplied as before (row 104).
+
+- Building or replacing a ``HealpixData`` with a full-length ``hpx_inds`` no
+  longer sorts it to look for a duplicate pixel. Measured with one float32
+  channel, natural and permuted order, on one machine under load (load average
+  about 190): at NSIDE 1024, build 2.7 s and 6.8 s and ``replace`` 1.7 s and
+  5.4 s before, 0.96 s and 0.05 s and 0.24 s and 0.06 s now; at NSIDE 4096,
+  build 49 s and 136 s before, 1.2 s and 1.3 s now, and peak memory 9.2 GB
+  before, 3.5 GB now. A duplicate is still refused with the same message;
+  over 288 test arrays the new check and ``np.unique`` agree. A ``HealpixData``
+  unpickled from a pickle written before ``is_sparse`` was stored (fix 32's
+  commits ``8c09e0f`` and ``baead7b``) raised ``KeyError: '_is_sparse'``; its
+  answer is now worked out when it is unpickled.
+
 - An antenna name holding NUL is refused when the instrument is resolved,
   naming the antenna, before any run and whatever the output. HDF5,
   Measurement Set and summary JSON refused it only after the solver had run,
@@ -515,11 +569,12 @@ Fixed
   reference frequency and units of a skyh5 file (``load_skyh5`` follows
   ``pyradiosky_file``, except for the native polarized files it restores
   itself). The two loaders still differ for some files: ``skyh5_multifile``
-  takes one channel per file, reads a HEALPix file with fewer than four Stokes
-  rows, a frame name that is not all lower case (``ICRS``, ``Galactic``) and a
-  file not named ``.skyh5``, which ``pyradiosky_file`` refuses, and returns a
-  NESTED file in RING order (see :ref:`skyh5-file-rules`). Results change for
-  these files:
+  takes one channel per file, reads a file not named ``.skyh5``, which
+  ``pyradiosky_file`` refuses, and returns a NESTED file in RING order (see
+  :ref:`skyh5-file-rules`). Two differences this entry first listed, a HEALPix
+  file with fewer than four Stokes rows and a frame name not in lower case, are
+  now refused by both loaders (see the entry on skyh5 frames and point sets
+  above). Results change for these files:
 
   - A HEALPix file in the Supergalactic frame loaded through ``pyradiosky_file``
     as a Galactic map with the same pixel values, because the loader looked for
@@ -531,7 +586,8 @@ Fixed
     pyradiosky looks for it. A HEALPix file with the text entry ``Header/frame``
     and no ``Header/hpx_frame`` was read as ICRS whatever the entry said, and one
     with a text ``Header/hpx_frame`` raised a ``KeyError``. A file that states no
-    frame is still ICRS, as in pyradiosky, now with a warning that names it. A
+    frame is now refused by both loaders (see the entry on skyh5 frames and
+    point sets above; this entry first kept it ICRS with a warning). A
     frame group without a ``frame`` entry, which pyradiosky reads as ICRS without
     a warning, is refused.
   - The default reference frequency of a ``pyradiosky_file`` point source file is

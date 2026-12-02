@@ -1486,11 +1486,17 @@ loaders still differ is listed at the end of this section.
 - **Entries.** A missing entry, or one of the wrong kind, is an error.
   ``Header/history`` may be absent, and so may ``Header/hpx_order``, which is then
   RING. Text may be stored as fixed- or variable-length strings.
-- **HEALPix frames.** ICRS and Galactic. Older layouts that state the frame in a
-  text ``Header/hpx_frame`` or ``Header/frame`` are read as pyradiosky reads them;
-  a file that states none is ICRS, with a warning. ``skyh5_multifile``'s warning
-  names the file; ``pyradiosky_file`` passes on pyradiosky's own warning, which
-  does not.
+- **HEALPix frames.** ICRS and Galactic, written in lower case (``icrs``,
+  ``galactic``) as pyradiosky writes them and astropy knows them; ``ICRS`` or
+  ``Galactic`` is refused by name. Older layouts that state the frame in a text
+  ``Header/hpx_frame`` or ``Header/frame`` are read as pyradiosky reads them. A
+  file that states no frame at all is refused, naming the missing entries;
+  RadioSim does not assume ICRS for it.
+- **Stokes rows.** A HEALPix ``Data/stokes`` stores all four Stokes parameters,
+  ``(4, Nfreqs, Ncomponents)``; a file with fewer rows is refused.
+- **Point sets.** The files of a ``skyh5_multifile`` point set must hold the same
+  sources at the same positions: no source may move by more than 1e-9 rad (about
+  0.2 milliarcsecond) on the sky between files, at any position.
 - **Channels** at most 1 Hz apart are the same channel, and a file or set that
   holds two such channels is rejected.
 - **Reference frequency.** A point file without ``reference_frequency_hz`` is
@@ -1499,7 +1505,10 @@ loaders still differ is listed at the end of this section.
   rejected. HEALPix files hold temperatures or surface brightnesses in any unit
   astropy spells, ``MK`` being megakelvin, and also in the spellings ``JY/SR``,
   ``JY/STERADIAN``, ``KELVIN`` (in any case) and ``K_RJ`` / ``K (RJ)`` with any
-  prefix other than one that makes the whole unit upper case.
+  prefix other than one that makes the whole unit upper case. A logarithmic or
+  structured unit (``dex(K)``, ``mag(K)``, ``(K, K)``) is refused. A temperature
+  with an SI prefix (``mK``, ``uK``, ``kK``) is scaled onto kelvin exactly: each
+  value is the stored value times the exact prefix, rounded once to float64.
 - **Temporary copy.** pyradiosky cannot read a variable-length string, a missing
   ``Header/history``, or a HEALPix unit spelled ``JY/SR`` or ``K_RJ``. When such a
   file is read through pyradiosky (every ``pyradiosky_file`` load, and a point
@@ -1517,15 +1526,6 @@ The two loaders differ for these files:
 
 - ``skyh5_multifile`` builds a set from files of one channel each and refuses a
   file with more; ``pyradiosky_file`` reads any number of channels.
-- A HEALPix file whose ``Data/stokes`` has one, two or three Stokes rows loads
-  through ``skyh5_multifile``; ``pyradiosky_file`` refuses it, because pyradiosky
-  needs all four.
-- A HEALPix frame name that is not all lower case (for example ``ICRS``,
-  ``Icrs``, ``GALACTIC`` or ``Galactic``) loads through ``skyh5_multifile``,
-  wherever the file states it (``Header/hpx_frame/frame``, a text
-  ``Header/hpx_frame`` or a text ``Header/frame``). ``pyradiosky_file`` refuses
-  it, because pyradiosky, like astropy, knows only the lower-case names
-  ``icrs`` and ``galactic``.
 - A file whose name does not end in ``.skyh5`` (for example ``.h5``) loads through
   ``skyh5_multifile``; ``pyradiosky_file`` needs ``filetype="skyh5"`` for it.
 - A NESTED HEALPix file comes back NESTED from ``pyradiosky_file`` and RING from
