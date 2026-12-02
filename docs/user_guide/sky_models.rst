@@ -1076,20 +1076,33 @@ itself, because its flux floor bounds the download (1,745 GLEAM EGC rows at
 ``bright_catalog_kwargs: {allow_full_catalog: false}`` restores the refusal,
 and ``{max_rows: N}`` loads the first ``N`` rows VizieR serves (table order,
 not the brightest). A ``region`` restricts the diffuse and catalogue layers
-alike, and is then the combined sky's coverage. A ``region`` given only in
-``bright_catalog_kwargs`` restricts the catalogue alone: the diffuse layer still
-covers the whole sky, without bright sources outside the region, and the result
-says ``FULL_SKY``. RACS, which is fetched through CASDA TAP with its own ``max_rows``
-default, has no such guard and is called as before.
+alike. The combined sky's coverage is then the region (``PARTIAL_SKY`` with
+the region's footprint) when ``bright_catalog_kwargs`` and ``diffuse_kwargs``
+give no other ``region`` (one built from the same numbers counts as the same:
+a cone or box of equal centre and size, a union only as the same object) and
+the diffuse loader declares full-sky coverage or a footprint that contains the
+region's. Otherwise, for a catalogue without a packaged survey footprint such
+as GLEAM, it is ``UNKNOWN``; that includes a ``provenance`` in
+``diffuse_kwargs`` that declares no coverage. A ``region`` given only in
+``bright_catalog_kwargs`` restricts the catalogue alone: the diffuse layer
+still covers the whole sky, without bright sources outside the region, and the
+result says ``FULL_SKY``. RACS, which is fetched through CASDA TAP with its own
+``max_rows`` default, has no such guard and is called as before.
 
 ``bright_catalog_flux_min_jy`` cannot be lowered freely. It must be at least the
 diffuse template's subtraction threshold scaled (alpha = -0.7) to the
 catalogue's frequency, or the sources between the two would be counted twice:
 for ``haslam`` (2 Jy at 408 MHz) that is 3.294 Jy for ``gleam`` at 200 MHz and
-4.029 Jy at 150 MHz (``tgss``). A lower floor raises ``ValueError``, and with a
+4.029 Jy at 150 MHz (``tgss``). A lower floor raises ``ValueError``. With a
 VizieR or RACS catalogue and a pygdsm template it does so before anything is
-downloaded; so do a confusion band that does not end at the floor and a dN/dS
-preset of another frequency. A lower floor fetches more rows only with a
+downloaded when the floor fails at every frequency the catalogue's flux limit
+can be at. That is one frequency for every catalogue but WENSS, whose loaded
+rows decide between its parts' 325 and 352 MHz: with ``haslam`` a WENSS floor
+below 2.2177 Jy fails at both and is refused first, while one from 2.2177 to
+just below 2.3452 Jy fails at 325 MHz only and is refused after the download
+if the loaded rows are at 325 MHz. A confusion band that does not end at the
+floor and a dN/dS preset of another frequency are refused before any download
+too. A lower floor fetches more rows only with a
 template subtracted deeper, declared through
 ``diffuse_kwargs={"provenance": ...}``. A ``flux_limit`` in
 ``bright_catalog_kwargs`` overrides the floor sent to the catalogue but not the
@@ -1097,9 +1110,11 @@ one checked here; a value below the scaled threshold fails after the download,
 when the layers are combined (under the default ``mixed_model_policy``).
 
 ``nvss``, ``sumss``, ``tgss`` and ``vlass`` list Gaussian shapes, which the
-recipe's HEALPix output cannot hold. A whole-sky load with a floor below the
-table's brightest row of nonzero width is refused before the download, and any
-other load of them is refused after it if it holds such a row.
+recipe's HEALPix output cannot hold. A whole-sky load with a floor at or below
+the flux the loader gives the table's brightest row of nonzero width (858.423,
+105.805, 9228.06 and 10.054172000000001 Jy, read on 2026-12-02) is refused
+before the download, and any other load of them is refused after it if it
+holds such a row.
 ``test_sources`` applies the recipe's floor only when ``flux_max`` is given too.
 
 Test Sources

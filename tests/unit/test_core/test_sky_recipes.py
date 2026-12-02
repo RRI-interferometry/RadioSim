@@ -1223,6 +1223,50 @@ class TestChecksBeforeAnyRequest:
             )
         assert requests_made.diffuse == [] and requests_made.catalog == []
 
+    @pytest.mark.parametrize(
+        ("catalog", "catalog_kwargs", "where"),
+        [
+            ("gleam", None, " at 200.0 MHz"),
+            (
+                "wenss",
+                None,
+                " at the catalog's reference frequency (325.0 or 352.0 MHz)",
+            ),
+            (
+                "test_sources",
+                _catalog_kwargs(),
+                " at the catalog's reference frequency (not known before the "
+                "catalog is loaded)",
+            ),
+        ],
+    )
+    @pytest.mark.parametrize(
+        ("band", "message"),
+        [
+            ((1.0, 4.0), "confusion band reaches 4 Jy"),
+            ((1.0, 3.0), "only reaches 3 Jy"),
+        ],
+    )
+    def test_a_confusion_band_message_names_the_frequencies(
+        self,
+        requests_made: _Requests,
+        catalog: str,
+        catalog_kwargs: dict[str, Any] | None,
+        where: str,
+        band: tuple[float, float],
+        message: str,
+    ) -> None:
+        """Parent: with no single declared frequency the message named none."""
+        with pytest.raises(ValueError, match="Threshold-chain") as refused:
+            _ = _recipe(
+                bright_catalogs=catalog,
+                bright_catalog_kwargs=catalog_kwargs,
+                diffuse_kwargs={"provenance": _smooth_template_provenance()},
+                confusion_flux_range_jy=band,
+            )
+        assert f"{message}{where}" in str(refused.value)
+        assert requests_made.diffuse == [] and requests_made.catalog == []
+
     @pytest.mark.parametrize("diffuse", ["gsm2008", "gsm2016", "lfsm"])
     def test_an_unsubtracted_template_requests_nothing(
         self, requests_made: _Requests, diffuse: str
@@ -1289,6 +1333,52 @@ class TestChecksBeforeAnyRequest:
                 bright_catalog_kwargs={"flux_limit": 4.5},
             )
         assert requests_made.diffuse == [] and requests_made.catalog == []
+
+    def test_the_refusal_bounds_are_the_loaded_fluxes(self) -> None:
+        """Each bound is the flux the loader produces for the table's brightest
+        row of nonzero width: the served mJy times 0.001 (read back through
+        the loader from the CfA mirror on 2026-12-02). Parent: VLASS was
+        10.054172, one ulp below the loaded 10.054172000000001."""
+        bounds: dict[str, float] = _recipe_module()._BRIGHTEST_EXTENDED_ROW_JY
+        assert bounds == {
+            "nvss": 858423.0 * 0.001,
+            "sumss": 105805.0 * 0.001,
+            "tgss": 9228060.0 * 0.001,
+            "vlass": 10054.172 * 0.001,
+        }
+        assert bounds["vlass"] == math.nextafter(10.054172, 11.0)
+
+    @pytest.mark.parametrize(
+        ("name", "loaded_jy"),
+        [
+            ("nvss", 858.423),
+            ("sumss", 105.805),
+            ("tgss", 9228.06),
+            ("vlass", 10.054172000000001),
+        ],
+    )
+    def test_the_refusal_ends_at_the_loaded_flux(
+        self, requests_made: _Requests, name: str, loaded_jy: float
+    ) -> None:
+        """A floor at the row's loaded flux still loads that row, of nonzero
+        width, so it is refused before any request; one ulp higher is let
+        through. Parent: a floor equal to the bound downloaded the table, and
+        VLASS's bound was one ulp low."""
+        with pytest.raises(ValueError, match=f"cannot use '{name}'") as refused:
+            _ = _recipe(bright_catalogs=name, bright_catalog_flux_min_jy=loaded_jy)
+        assert f"down to {loaded_jy!r} Jy" in str(refused.value)
+        assert f"({loaded_jy!r} Jy)" in str(refused.value)
+        assert requests_made.diffuse == [] and requests_made.catalog == []
+        above = math.nextafter(loaded_jy, math.inf)
+        _ = _recipe(bright_catalogs=name, bright_catalog_flux_min_jy=above)
+        assert requests_made.catalog == [name]
+
+    def test_the_refusal_prints_floors_that_differ_differently(
+        self, requests_made: _Requests
+    ) -> None:
+        """Parent: "down to 858.423 Jy ... brighter than that (858.423 Jy)"."""
+        with pytest.raises(ValueError, match=r"down to 858\.4229 Jy.*\(858\.423 Jy\)"):
+            _ = _recipe(bright_catalogs="nvss", bright_catalog_flux_min_jy=858.4229)
 
     @pytest.mark.parametrize(
         ("name", "floor"),
@@ -1438,6 +1528,92 @@ class TestRegionCoverage:
         region = SkyRegion.cone(60.0, -30.0, 12.0)
         sky = _recipe(region=region, precision=precision, **options)
         assert sky.provenance.sky_coverage is SkyCoverage.UNKNOWN
+
+    @pytest.mark.parametrize(
+        "options",
+        [
+            {"bright_catalog_kwargs": {"region": SkyRegion.cone(180.0, -30.0, 10.0)}},
+            {"bright_catalog_kwargs": {"region": SkyRegion.cone(540.0, -30.0, 10.0)}},
+            {"diffuse_kwargs": {"region": _CONE}},
+            {"diffuse_kwargs": {"region": SkyRegion.cone(180.0, -30.0, 10.0)}},
+            {
+                "bright_catalog_kwargs": {"region": SkyRegion.cone(180.0, -30.0, 10.0)},
+                "diffuse_kwargs": {"region": SkyRegion.cone(180.0, -30.0, 10.0)},
+            },
+        ],
+        ids=[
+            "equal-catalog-region",
+            "equal-catalog-region-ra-wrapped",
+            "recipe-region-repeated-for-diffuse",
+            "equal-diffuse-region",
+            "equal-regions-for-both",
+        ],
+    )
+    def test_the_same_region_given_again_is_the_recipe_region(
+        self,
+        precision: PrecisionConfig,
+        fake_pygdsm: None,
+        gleam_replay: _Replay,
+        options: dict[str, Any],
+    ) -> None:
+        """Parent (9f14c91): UNKNOWN. It tested the catalogue's region by
+        identity and refused any ``region`` key in ``diffuse_kwargs``, although
+        each of these loads every layer inside the same cone."""
+        sky = _recipe(region=_CONE, precision=precision, **options)
+        provenance = sky.provenance
+        assert provenance.sky_coverage is SkyCoverage.PARTIAL_SKY
+        footprint = provenance.coverage_footprint
+        assert footprint is not None and footprint.coordinate_frame == "icrs"
+        expected = self._cone_pixels(footprint.nside, 180.0, -30.0, 10.0)
+        np.testing.assert_array_equal(footprint.hpx_inds, expected)
+        assert provenance.coverage_fraction == expected.size / hp.nside2npix(
+            footprint.nside
+        )
+        plain = _recipe(region=_CONE, precision=precision)
+        assert sky.healpix is not None and plain.healpix is not None
+        np.testing.assert_array_equal(sky.healpix.maps, plain.healpix.maps)
+
+    @pytest.mark.parametrize(
+        "region",
+        [
+            SkyRegion.cone(180.0, -30.0, math.nextafter(10.0, 11.0)),
+            SkyRegion.cone(math.nextafter(180.0, 181.0), -30.0, 10.0),
+            SkyRegion.box(180.0, -30.0, 20.0, 20.0),
+        ],
+        ids=["radius-one-ulp-wider", "centre-one-ulp-east", "box"],
+    )
+    def test_a_region_of_other_numbers_is_another_region(
+        self,
+        precision: PrecisionConfig,
+        fake_pygdsm: None,
+        gleam_replay: _Replay,
+        region: SkyRegion,
+    ) -> None:
+        """Regions are compared by the numbers they are built from, exactly."""
+        sky = _recipe(
+            region=_CONE, diffuse_kwargs={"region": region}, precision=precision
+        )
+        assert sky.provenance.sky_coverage is SkyCoverage.UNKNOWN
+
+    def test_a_declared_diffuse_provenance_without_coverage_stays_unknown(
+        self, precision: PrecisionConfig, fake_pygdsm: None, gleam_replay: _Replay
+    ) -> None:
+        """Documented limit: a template whose declared provenance names no
+        coverage is not known to fill the region, so the union with GLEAM stays
+        unknown. Declaring ``FULL_SKY`` makes it the region."""
+        unknown = _smooth_template_provenance().replace(
+            sky_coverage=SkyCoverage.UNKNOWN
+        )
+        sky = _recipe(
+            region=_CONE, diffuse_kwargs={"provenance": unknown}, precision=precision
+        )
+        assert sky.provenance.sky_coverage is SkyCoverage.UNKNOWN
+        full = _recipe(
+            region=_CONE,
+            diffuse_kwargs={"provenance": _smooth_template_provenance()},
+            precision=precision,
+        )
+        assert full.provenance.sky_coverage is SkyCoverage.PARTIAL_SKY
 
     def test_a_declared_diffuse_footprint_smaller_than_the_region_is_kept(
         self, precision: PrecisionConfig, fake_pygdsm: None, gleam_replay: _Replay

@@ -286,17 +286,23 @@ Fixed
   the default ``mixed_model_policy`` is sure to refuse beside a declared
   template fails there, by name.
   ``nvss``, ``sumss``, ``tgss`` and ``vlass`` over the whole sky are refused
-  by name before the download when the floor is below the flux of the table's
-  brightest row of nonzero width (858.4, 105.8, 9228.1 and 10.05 Jy, read from
-  VizieR on 2026-12-02): the recipe cannot rasterize a Gaussian and raised
-  after the download. Loads that may hold no such row (a ``region``,
+  by name before the download when the floor is at or below the flux the
+  loader gives the table's brightest row of nonzero width (858.423, 105.805,
+  9228.06 and 10.054172000000001 Jy, read back through the loader from VizieR
+  on 2026-12-02): the recipe cannot rasterize a Gaussian and raised after the
+  download. Loads that may hold no such row (a ``region``,
   ``max_rows``, a higher floor) are decided by the rows as before. With a
   ``region`` the combined sky's coverage is now ``PARTIAL_SKY`` with the
-  region's footprint; it was ``UNKNOWN`` for a catalogue without a packaged
-  survey footprint (GLEAM among them), although the diffuse layer fills the
-  region and the catalogue was cut to it. It stays ``UNKNOWN`` when
-  ``diffuse_kwargs`` or ``bright_catalog_kwargs`` gives its layer another
-  region. No other field changes: over 129 recipe calls that loaded before
+  region's footprint when every layer was loaded with that region and the
+  diffuse layer fills it; it was ``UNKNOWN`` for a catalogue without a packaged
+  survey footprint (GLEAM among them). "Loaded with that region" means no
+  ``region`` in ``bright_catalog_kwargs`` or ``diffuse_kwargs``, or one built
+  from the same numbers (a cone or box of equal centre and size; a union only
+  as the same object). "Fills it" means the diffuse loader declares full-sky
+  coverage or a footprint that contains the region's; a ``provenance`` in
+  ``diffuse_kwargs`` that declares neither (``UNKNOWN``) leaves the result
+  ``UNKNOWN``, and so does a region of other numbers in either keyword
+  argument. No other field changes: over 129 recipe calls that loaded before
   (GLEAM from its recorded answers, ``test_sources``, and 16 VizieR names
   answered with no row; a stand-in pygdsm map; three precision presets), every
   field of the returned model is equal bit for bit, except the coverage, its
@@ -717,8 +723,8 @@ Fixed
   is 0.492 at 150 MHz and 0.497 at 180 MHz; a float64 oracle adds its own
   rounding, so the fraction near one half depends on how it is evaluated. The
   worst relative difference is in a 180 MHz pixel where the bright layer is
-  0.924 K and the diffuse layer 617.74 K (total 618.67 K). Empty pixels were exactly 0, and the summed flux agreed
-  to 1 ulp (14457.2261 Jy at 150 MHz).
+  0.924 K and the diffuse layer 617.74 K (total 618.67 K). Empty pixels were
+  exactly 0, and the summed flux agreed to 1 ulp (14457.2261 Jy at 150 MHz).
 - The direct solvers' Q/U transport angle (``tangent_basis_angle``) is now
   right for a source exactly at a coordinate pole. It differentiated the
   Astropy transform between ``directional_offset_by(0, +step)`` and
