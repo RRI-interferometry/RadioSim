@@ -178,7 +178,41 @@ to the flux limit, and because VizieR does not fix which rows it sends: six
 identical requests for 5 rows with no region returned six different sets of
 rows for 9 of the 15 catalogues on CfA and 10 on IDIA, and LoTSS DR1 did so in
 a 2 deg cone too (2026-12-01; which catalogues do so varies between runs). An
-answer that VizieR cuts off without ``max_rows`` raises. Even a complete answer can come back in another row order.
+answer that VizieR cuts off without ``max_rows`` raises. Even a complete
+answer can come back in another row order. ``max_rows`` must be a positive
+integer; 0, which astroquery would read as no limit, raises.
+
+**Which VizieR server answers.** The loaders query the host that astroquery's
+VizieR client is set to, and the availability check before a load probes that
+same host; error messages name it. The host is ``vizier.cds.unistra.fr``
+unless astroquery's configuration file names a mirror. astroquery takes the
+host from the file once, when ``astroquery.vizier`` is imported, so setting
+``astroquery.vizier.conf.server`` from Python afterwards changes nothing for
+these loads. Write it in the file, which a new process reads when it imports
+astroquery:
+
+.. code-block:: ini
+
+   # astroquery.cfg, in the directory that astropy.config.get_config_dir() names
+   [vizier]
+   server = vizier.cfa.harvard.edu
+
+astroquery 0.4.10 accepts only the hosts in its own list
+(``vizier.cds.unistra.fr``, ``vizier.cfa.harvard.edu``, ``vizier.nao.ac.jp``,
+``vizier.hia.nrc.ca``, ``vizier.ast.cam.ac.uk``, ``vizier.iucaa.ernet.in`` and
+``vizier.china-vo.org``); any other value, IDIA's ``vizier.idia.ac.za``
+included, makes the import raise ``TypeError``. On 2026-12-02 at 08:10 UTC a
+one-row NVSS request to each host got: HTTP 404 and an HTML page from CDS,
+the row from CfA and from IDIA, and no answer from the other five (connection
+timed out after 20 s or failed). With the file naming CfA, a 50 mJy ``nvss``
+load in a 1 deg cone at (150, +2) deg loaded 10 rows; without it, the same
+load raised on the CDS answer. RadioSim has no host setting of its own.
+
+An answer with no ``TABLE`` element and no error loads as an empty model,
+because that is how VizieR answers a request of the loader's form that selects
+no row: ``nvss``, ``vlass``, ``wenss`` and ``gleam_egc`` with a 1000 Jy cut
+in a 0.5 or 1 deg cone, on CfA on 2026-12-02, each came back with no
+``TABLE``. A failed request that looks the same cannot be told apart from it.
 
 VLASS Catalog
 ^^^^^^^^^^^^^
