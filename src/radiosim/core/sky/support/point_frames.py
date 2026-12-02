@@ -23,8 +23,10 @@ Linear polarization
     float64 rounding) where that pushforward can be evaluated in closed form:
 
     - frames whose path to ICRS is a chain of matrix transforms (FK5 at any
-      equinox, FK4NoETerms, Galactic, Supergalactic, the barycentric ecliptic
-      frames): the tangent vector is pushed through the same linear map;
+      equinox, FK4NoETerms, Galactic, Supergalactic, and the barycentric
+      ecliptic frames BarycentricMeanEcliptic, BarycentricTrueEcliptic and
+      CustomBarycentricEcliptic): the tangent vector is pushed through the
+      same linear map;
     - FK4: astropy's E-terms-of-aberration map is differentiated analytically,
       then pushed through the FK4NoETerms matrix chain.
 
@@ -40,6 +42,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from importlib import import_module
 from typing import Any, Protocol, TypeVar
 
 import numpy as np
@@ -48,6 +51,7 @@ import numpy.typing as npt
 __all__ = [
     "IcrsPointFrame",
     "UnsupportedPointFrameError",
+    "frame_label",
     "point_frame_to_icrs",
 ]
 
@@ -138,6 +142,22 @@ def _frame_obstime(frame: _EpochFrame) -> object:
     return frame.obstime
 
 
+def _cartesian_components(coordinate: Any) -> npt.NDArray[np.float64]:
+    """Return an astropy coordinate's Cartesian components, shaped ``(N, 3)``."""
+    return np.asarray(coordinate.cartesian.xyz.value, dtype=np.float64).T
+
+
+def _frame_class(frame: object) -> type:
+    """Return the class of an astropy frame."""
+    return type(frame)
+
+
+def _fk4_e_terms(equinox: object) -> npt.NDArray[np.float64]:
+    """Return astropy's E-terms-of-aberration vector at an FK4 equinox."""
+    fk4: Any = import_module("astropy.coordinates.builtin_frames.fk4")
+    return np.asarray(fk4.fk4_e_terms(equinox), dtype=np.float64)
+
+
 def _is_matrix_chain(from_frame_cls: type, to_frame_cls: type) -> bool:
     """Whether astropy's path between two frame classes is purely linear."""
     from astropy.coordinates import (
@@ -161,8 +181,8 @@ def _is_matrix_chain(from_frame_cls: type, to_frame_cls: type) -> bool:
     )
 
 
-def _frame_label(frame: Any) -> str:
-    """Return ``name (attr=value, ...)`` for an error message."""
+def frame_label(frame: Any) -> str:
+    """Return an astropy frame's ``name (attr=value, ...)`` for error messages."""
     attributes = ", ".join(
         f"{name}={getattr(frame, name)}" for name in frame.frame_attributes
     )
@@ -190,13 +210,7 @@ def _pushed_position_angle(
         SkyCoord(vector_frame.realize_frame(CartesianRepresentation(vectors.T))),
         ICRS(),
     )
-    pushed_cartesian = pushed.cartesian
-    if not isinstance(pushed_cartesian, CartesianRepresentation):
-        raise TypeError(  # astropy's frame.cartesian is a CartesianRepresentation
-            "astropy returned a "
-            f"{type(pushed_cartesian).__name__} for SkyCoord.cartesian."
-        )
-    pushed_xyz = np.asarray(pushed_cartesian.xyz.value, dtype=np.float64).T
+    pushed_xyz = _cartesian_components(pushed)
     icrs_north, icrs_east = _north_east_basis(ra_rad, dec_rad)
     return np.asarray(
         np.arctan2(
@@ -228,12 +242,11 @@ def _file_north_position_angle(
     if isinstance(frame, FK4):
         if not _is_matrix_chain(FK4NoETerms, ICRS):
             return None, "astropy's FK4NoETerms-to-ICRS path is not a matrix chain"
-        from astropy.coordinates.builtin_frames.fk4 import fk4_e_terms
 
         # astropy maps a unit FK4 direction v to normalize(v - e + (e.v) v),
         # with e the E-terms vector of the frame's equinox. Its differential
         # along a tangent t is (1 + e.v) t + (e.t) v, before normalization.
-        e_terms = np.asarray(fk4_e_terms(_frame_equinox(frame)), dtype=np.float64)
+        e_terms = _fk4_e_terms(_frame_equinox(frame))
         position = np.stack(
             (np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)),
             axis=-1,
@@ -246,7 +259,7 @@ def _file_north_position_angle(
         )
         return _pushed_position_angle(pushed, no_e_terms, ra_rad, dec_rad), None
 
-    if _is_matrix_chain(type(frame), ICRS):
+    if _is_matrix_chain(_frame_class(frame), ICRS):
         return _pushed_position_angle(north, frame, ra_rad, dec_rad), None
 
     return None, (
@@ -364,7 +377,7 @@ def point_frame_to_icrs(skycoord: Any, *, filename: str) -> IcrsPointFrame:
             is_icrs=True,
         )
 
-    label = _frame_label(frame)
+    label = frame_label(frame)
     # FK4 and FK4NoETerms define a default obstime as the equinox; for every
     # other frame an unstored obstime is only astropy's placeholder.
     if (

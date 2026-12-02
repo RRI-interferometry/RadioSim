@@ -368,6 +368,140 @@ Fixed
   with an exponent as a float only with a decimal point and a signed exponent:
   ``1.0e+8`` is a float, ``1.0e8``, ``1e8`` and ``1e+8`` are text.
 
+- **Breaking:** ``pyradiosky_file`` and ``skyh5_multifile`` now read, interpret
+  and refuse the contents of a skyh5 file by one set of rules (``load_skyh5``
+  follows ``pyradiosky_file``, except for the native polarized files it restores
+  itself). Results change for these files:
+
+  - A HEALPix file in the Supergalactic frame loaded through ``pyradiosky_file``
+    as a Galactic map with the same pixel values, because the loader looked for
+    the text ``galactic`` in the frame name (``galacticlsr`` matched too). Both
+    loaders now refuse every HEALPix frame other than ICRS and Galactic, naming
+    the file and the frame. ``skyh5_multifile`` refused a Supergalactic file
+    with a raw pydantic ``ValidationError``.
+  - ``skyh5_multifile`` now honours the frame of older file layouts, where
+    pyradiosky looks for it. A HEALPix file with the text entry ``Header/frame``
+    and no ``Header/hpx_frame`` was read as ICRS whatever the entry said, and one
+    with a text ``Header/hpx_frame`` raised a ``KeyError``. A file that states no
+    frame is still ICRS, as in pyradiosky, now with a warning that names it. A
+    frame group without a ``frame`` entry, which pyradiosky reads as ICRS without
+    a warning, is refused.
+  - The default reference frequency of a ``pyradiosky_file`` point source file is
+    its lowest channel; it was the first channel as stored. ``skyh5_multifile``
+    already used the lowest. The reference flux, Q, U and V, ``ref_freq`` and
+    the sources a ``flux_limit`` keeps change for a ``full`` or ``subband`` point
+    file whose first channel is not its lowest, unless
+    ``reference_frequency_hz`` is given.
+  - ``pyradiosky_file`` scales a HEALPix file stored in float32 in a prefixed
+    temperature unit (mK, uK, kK, ...) to kelvin in float64; it did so in
+    float32, off by up to 1.03e-7 relative in the 384 I and Q values of an NSIDE-4
+    file in mK.
+  - Channels at most 1 Hz apart, in one file or in the files of a set, are the
+    same channel and are refused, naming them; frequencies further apart are
+    distinct. ``skyh5_multifile`` already did this; ``pyradiosky_file`` refused
+    an exactly repeated HEALPix frequency only, and raised a raw
+    ``ValidationError`` for an exactly repeated point frequency.
+  - A frequency that is not finite and positive names the file; a single-channel
+    ``full`` point file with one loaded through ``pyradiosky_file``. A
+    logarithmic unit (``dex(Hz)``) or a structured one (``(Hz, Hz)``) is refused
+    by name.
+  - A HEALPix ``Data/stokes`` unit is read as astropy reads it and otherwise in
+    the spellings RadioSim adds, in both loaders. ``JY/SR``, ``JY/STERADIAN``,
+    ``K_RJ``, ``K (RJ)``, ``mK_RJ`` and ``KELVIN`` now load through
+    ``pyradiosky_file`` too, and the text ``TK`` or ``MK``, which pyradiosky
+    writes for tera- and megakelvin, through ``skyh5_multifile``. A unit of
+    ``dex(K)`` loaded through ``skyh5_multifile`` as 10 K per unit and is refused.
+  - ``skyh5_multifile`` refuses, as pyradiosky does, a ``Header/hpx_order`` other
+    than ``ring`` and ``nested`` in any case (any other text, ``nest`` included,
+    was read as RING), a ``Header/Nfreqs`` that is not a whole number, a HEALPix ``Data/stokes`` with more than one frequency or more than four Stokes
+    parameters (the rest was ignored), a ``Header/freq_array`` of more than one
+    frequency, and a ``Header/Ncomponents`` that disagrees with ``hpx_inds``. Both
+    loaders refuse a ``Header/nside`` that is not a whole number (4.5 was read as
+    4).
+
+  Files that loaded through one loader or failed without reason now load through
+  both: a file without ``Header/history``; a file whose text entries are
+  variable-length strings (``AttributeError: 'bytes' object has no attribute
+  'tobytes'`` from pyradiosky); in ``skyh5_multifile`` a HEALPix file without
+  ``Header/hpx_order`` (RING, as in pyradiosky), a frequency stored without an
+  axis, and a point file whose name does not end in ``.skyh5``.
+
+  Errors about the contents of a file name it and are ``ValueError``. In a survey of 534 loads of valid, damaged and odd one-file and one-set
+  inputs, 328 errors did not name a file before and one does not now (the
+  ``frequencies`` cross-check of a ``skyh5_multifile`` set, which concerns no
+  single file). Among them: a missing entry (``KeyError``), a group in place of a
+  dataset (``TypeError``), an ``nside`` that is not a power of two, a point file
+  in ``K sr`` (``UnitConversionError``; convert it to Jy first), a ``subband``
+  HEALPix file of one to three channels (scipy's error about boundary
+  derivatives: pyradiosky's cubic interpolation needs four), a requested
+  frequency the file does not hold, and a file that is not HDF5. The frame
+  mismatch error of a ``skyh5_multifile`` point set gives both frames with their
+  attributes.
+
+  Valid files load as before. Of 1942 loads (NSIDE-4 HEALPix and point files
+  written by pyradiosky, not a full cross product of these factors: six pixel layouts, RING and NESTED, six units, float32
+  and float64, four spectral types, ICRS, Galactic and six other point frames, Hz
+  and MHz, three presets, no region, a cone and the whole sky; 1334
+  through ``pyradiosky_file``, 384 through ``skyh5_multifile`` and 224 through
+  ``load_skyh5``), all succeed on both versions, 1874 are identical in
+  every field of the model, and the other 68 are the intended changes above: 64
+  of float32 files in mK, uK or kK and 4 of unsorted point files read at the
+  default reference frequency.
+
+- ``HealpixData.is_sparse`` is now true for a full-sky map whose ``hpx_inds`` is
+  not in ascending order. Such a map counted as dense, so ``require_dense`` and
+  ``to_dense`` returned it with its columns in the stored order, and
+  ``reordered``, ``zero_outside_mask``, ``cropped_to_mask`` and the conversion to
+  point sources used column ``j`` as pixel ``j``. ``to_dense`` now places every
+  column at the pixel ``hpx_inds`` names, and operations that need a dense map ask
+  for it. The loaders reach this state for a full-sky file stored in another
+  order and loaded with a whole-sky ``region``; their maps and pixel numbers are
+  unchanged. The direct-sum solver reads each column with its own pixel number
+  and is not affected; plotting, regridding and bright-source subtraction are.
+
+- **Breaking:** ``pyradiosky_file`` (and ``load_skyh5``, except for the native
+  polarized files it restores itself) now validates a HEALPix skyh5 file's
+  ``Header/hpx_inds`` before pyradiosky reads it, with the checks
+  ``skyh5_multifile`` applies. A non-integer, non-1-D or empty array, an entry
+  outside ``[0, 12 * nside**2)``, a repeated entry, and a three-dimensional
+  ``Data/stokes`` whose pixel axis differs in length from ``hpx_inds`` each
+  raise a ``ValueError`` that names the file and the problem, for full-sky and
+  partial-sky files, RING and NESTED, with and without a ``region``. What the
+  same loads did before, measured on one-channel NSIDE-4 files in both
+  orderings:
+
+  - A full-length array with a repeated entry loaded with no error when no
+    ``region`` was given: the pixel named twice (6, at positions 5 and 6) kept
+    the later row and the pixel named by no entry (5) was 0 K. An array of 193
+    entries, the whole grid and then pixel 0 again, also loaded, with pixel 0
+    holding the last row.
+  - A full-length array with negative entries between -192 and -1 loaded with no
+    error when no ``region`` was given, the negative entries counting back from
+    the end of the map. With -1 in place of 0, row 0 went to pixel 191 and was
+    overwritten by row 191, and pixel 0 was 0 K. With -1 in place of 191, or
+    with every entry shifted down by 192, the map was the valid file's. An
+    unsigned 64-bit entry of ``2**64 - 1`` was read as -1.
+  - A full-length array with an entry of 192 or 1000000 raised a bare
+    ``IndexError`` when no ``region`` was given.
+  - A 0-d ``hpx_inds`` loaded as a one-pixel sky.
+  - Repeated, negative and too-large entries in a partial-sky file, and in a
+    full-length array loaded with a ``region``, already raised ``ValueError``,
+    without naming the file.
+  - pyradiosky's reader already stopped non-integer (float, bool, complex and
+    byte-string) and 2-D arrays and arrays whose length differs from the Stokes
+    pixel axis, with a ``ValueError`` that does not name the file, and an empty
+    array, with a bare ``IndexError``.
+
+  No load of a valid ``hpx_inds`` changed in the sample tried: 1752 loads of
+  NSIDE-4 files and one point file, not a full cross product of these factors:
+  natural, reversed and permuted full sky, ascending and shuffled partial sky,
+  all pixels but one and a single pixel; five integer types of ``hpx_inds``;
+  RING and NESTED; K, mK and Jy/sr; ICRS and Galactic; 'full', 'subband',
+  'spectral_index' and 'flat'; no ``region``, a cone and the whole sky; the
+  precise and standard presets; the file's frequencies and explicit ones. The
+  1584 that loaded before are bit-identical in every field of the model; the
+  other 168 ('spectral_index' and 'flat' without frequencies) fail identically.
+
 - ``test_sources`` with ``distribution="random"`` (``create_test_sources``)
   now places sources uniformly on the sphere inside its declination band
   ``[max(-90, dec_deg - dec_range_deg), min(90, dec_deg + dec_range_deg)]``
@@ -1146,12 +1280,16 @@ Fixed
   plane; a ``'subband'`` file can still differ, because ``pyradiosky_file``
   interpolates it to its own channel centres. Before, ``pyradiosky_file`` used
   pyradiosky's ``jansky_to_kelvin`` and ``skyh5_multifile`` RadioSim's own
-  closed form, which round differently: over 71680 pixel values per unit (NSIDE
-  4 and 8, RING and NESTED, dense and one-third sparse, four Stokes planes,
-  seven channels from 50 MHz to 1.42 GHz, float64 maps, seed 23) 46763 values
-  differed in Jy/sr and 48401 in mJy/sr, by at most 4 and 5 ulp and 5.8e-16 and
-  6.9e-16 relative. The largest difference over the nine units measured was
-  6 ulp and 7.9e-16 relative, in kJy/sr.
+  closed form, which round differently: over 71680 pixel values per unit 47605
+  values differed in Jy/sr and 50001 in mJy/sr, by at most 5 and 6 ulp and
+  7.1e-16 and 8.6e-16 relative. The largest difference over the nine units
+  measured was 7 ulp and 8.9e-16 relative, in kJy/sr. The sample, drawn again
+  for each unit (Jy/sr, its m, u, k, M and G prefixes, Jy/deg2, Jy/arcsec2 and
+  W/(m2 Hz sr)) from one ``default_rng(23)``: for NSIDE 4 then 8, RING then
+  NESTED, all ``n`` pixels then every third, the values
+  ``lognormal(0, 3, (4, 7, n))`` with Q, U and V then multiplied by
+  ``choice([-1, 1])``, in channels at 50, 100, 123.456789, 150, 187.123456789,
+  408 and 1420.40575 MHz, stored and loaded as float64 (``precise``).
 
   The shared conversion evaluates one factor per channel, unit prefix included,
   in exact rational arithmetic, rounds it once and multiplies it into the
@@ -1166,7 +1304,7 @@ Fixed
 
   Kelvin values of Jy/sr files change in both loaders by that rounding
   difference. In float64 maps (the ``precise`` and ``ultra`` presets) the change
-  is at most 6 ulp and 7.9e-16 relative in ``pyradiosky_file`` and 5 ulp and
+  is at most 6 ulp and 7.8e-16 relative in ``pyradiosky_file`` and 5 ulp and
   6.7e-16 relative in ``skyh5_multifile`` over the 71680-value sample above. A
   float32 map (``standard`` and ``fast``) can move too, by one float32 ulp, in
   the rare pixels whose kelvin value lies within the rounding difference of a
@@ -1184,7 +1322,10 @@ Fixed
   sky that was given none, so the loader raised a bare ``KeyError`` on such a
   file before it reached its own message. A ``'full'`` or ``'subband'`` file
   whose ``Header/freq_array`` is missing also raises a ``ValueError`` that
-  names the file and the missing entry instead of a ``KeyError``.
+  names the file and the missing entry instead of a ``KeyError``. A set that has
+  such a file and another fault as well (mixed ``component_type`` or
+  ``spectral_type``, more than one frequency in a file) is now refused for the
+  former.
 
 - ``skyh5_multifile`` now places every stored HEALPix row at the pixel its
   ``Header/hpx_inds`` entry names. Before, a full-sky file loaded without a
@@ -1214,45 +1355,6 @@ Fixed
   and ``region`` loads already rejected a non-1-D or repeated ``hpx_inds``,
   and every load already rejected a component-count mismatch with an
   otherwise valid ``hpx_inds``, but without naming the file.
-
-- **Breaking:** ``pyradiosky_file`` (and ``load_skyh5``, except for the native
-  polarized files it restores itself) now validates a HEALPix skyh5 file's
-  ``Header/hpx_inds`` before pyradiosky reads it, with the checks
-  ``skyh5_multifile`` applies. A non-integer, non-1-D or empty array, an entry
-  outside ``[0, 12 * nside**2)``, a repeated entry, and a three-dimensional
-  ``Data/stokes`` whose pixel axis differs in length from ``hpx_inds`` each
-  raise a ``ValueError`` that names the file and the problem, for full-sky and
-  partial-sky files, RING and NESTED, with and without a ``region``. What the
-  same loads did before, measured on one-channel NSIDE-4 files in both
-  orderings:
-
-  - A full-length array with a repeated entry loaded with no error when no
-    ``region`` was given: the pixel named twice (6, at positions 5 and 6) kept
-    the later row and the pixel named by no entry (5) was 0 K. An array of 193
-    entries, the whole grid and then pixel 0 again, also loaded, with pixel 0
-    holding the last row.
-  - A full-length array with negative entries between -192 and -1 loaded with no
-    error when no ``region`` was given, the negative entries counting back from
-    the end of the map. With -1 in place of 0, row 0 went to pixel 191 and was
-    overwritten by row 191, and pixel 0 was 0 K. With -1 in place of 191, or
-    with every entry shifted down by 192, the map was the valid file's. An
-    unsigned 64-bit entry of ``2**64 - 1`` was read as -1.
-  - A full-length array with an entry of 192 or 1000000 raised a bare
-    ``IndexError`` when no ``region`` was given.
-  - A 0-d ``hpx_inds`` loaded as a one-pixel sky.
-  - Repeated, negative and too-large entries in a partial-sky file, and in a
-    full-length array loaded with a ``region``, already raised ``ValueError``,
-    without naming the file.
-  - pyradiosky's reader already stopped non-integer (float, bool, complex and
-    byte-string) and 2-D arrays and arrays whose length differs from the Stokes
-    pixel axis, with a ``ValueError`` that does not name the file, and an empty
-    array, with a bare ``IndexError``.
-
-  No load of a valid ``hpx_inds`` changed in the sample tried. All 1584 loads
-  that succeeded before are bit-identical in every field of the model (NSIDE 4;
-  natural, reversed and permuted full sky, ascending and shuffled partial sky,
-  all pixels but one, and a single pixel; RING and NESTED; K, mK and Jy/sr; with
-  and without a ``region``; 'full', 'subband', 'spectral_index' and 'flat').
 
 - ``pyradiosky_file`` now returns the right map for every frequency of a
   HEALPix file whose channels are not stored in ascending frequency order. It
@@ -1296,11 +1398,15 @@ Fixed
   position-angle offset at each source; I and V are unchanged. Before, both
   loaders read the file frame's longitude and latitude as ICRS right
   ascension and declination and kept Q/U in the file's basis, with no
-  warning: an FK4 or FK5-B1950 file was mispositioned by about 2300 arcsec
-  (about 0.64 deg) and its Q + iU was wrong by 1.4e-2 of the polarized flux
-  at declination -70 deg, more towards the poles; an FK5-J2000 file was off
-  by 0.03 arcsec, with a basis error of up to 1.5e-7 rad; any other frame
-  with ``ra``/``dec`` components (CIRS, GCRS, ...) was likewise read as ICRS;
+  warning. Over 720 longitudes, 0.5 deg apart, at one declination, in the
+  file's frame: an FK4 or FK5-B1950 file was mispositioned by a median of 2412
+  arcsec (0.67 deg) at declination 0, at most 2515 arcsec, and of 1275 arcsec
+  at -70 deg, and its Q + iU was wrong by up to 9.7e-3 of the polarized flux at
+  declination 0, 2.8e-2 at -70 deg and 0.11 at 85 deg; an FK5-J2000 file was
+  off by at most 0.032 arcsec, with a basis error of up to 1.1e-7 rad at
+  declination 0, 3.1e-7 rad at -70 deg and 1.2e-6 rad at 85 deg (Q + iU is wrong
+  by twice that angle). Any other frame
+  with ``ra``/``dec`` components (CIRS, GCRS, ...) was likewise read as ICRS,
   and the ``region`` filter selected on the misread positions. A file in a
   frame whose components are not named ``ra``/``dec`` (Galactic,
   Supergalactic, the ecliptic frames, ...) failed with a raw
@@ -1310,7 +1416,9 @@ Fixed
 
   **Breaking:** a linearly polarized point file in a frame without an exact
   tangent-basis rotation (any frame other than ICRS, FK5, FK4, FK4NoETerms,
-  Galactic, Supergalactic and the barycentric ecliptic frames: for example
+  Galactic, Supergalactic and the barycentric ecliptic frames
+  BarycentricMeanEcliptic, BarycentricTrueEcliptic and
+  CustomBarycentricEcliptic: for example
   CIRS or GCRS), a time-dependent frame stored without an ``obstime``, and a
   frame astropy cannot transform to ICRS now raise
   ``UnsupportedPointFrameError`` (a ``ValueError``) naming the file and its

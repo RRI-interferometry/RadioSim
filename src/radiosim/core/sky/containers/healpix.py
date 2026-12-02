@@ -40,10 +40,11 @@ class HealpixData:
     """Multi-frequency HEALPix brightness temperature maps.
 
     Dense maps have shape ``(n_freq, npix)`` where
-    ``npix = hp.nside2npix(nside)``.  Sparse maps have shape
-    ``(n_freq, n_stored_pix)`` with ``hpx_inds`` giving the full-sky
-    HEALPix indices for each stored pixel.  The ``frequencies`` array
-    provides the frequency axis in Hz.
+    ``npix = hp.nside2npix(nside)``, column ``j`` being pixel ``j``.
+    Sparse maps have shape ``(n_freq, n_stored_pix)`` with ``hpx_inds``
+    giving the full-sky HEALPix indices for each stored pixel; a full-sky
+    map whose ``hpx_inds`` is not in ascending order is sparse too.  The
+    ``frequencies`` array provides the frequency axis in Hz.
 
     Pixel ordering (RING / NEST)
     ----------------------------
@@ -404,8 +405,20 @@ class HealpixData:
 
     @property
     def is_sparse(self) -> bool:
-        """True when the maps only store a subset of HEALPix pixels."""
-        return self.hpx_inds is not None and len(self.hpx_inds) < self.full_n_pixels
+        """True when a stored column is not the pixel of the same number.
+
+        That is the case for a subset of the HEALPix pixels, and for all of
+        them in another order: a column then belongs to the pixel ``hpx_inds``
+        names, so the maps cannot be used as a full-sky array until
+        :meth:`to_dense` has placed them. All pixels in their natural order
+        are dense, whether or not ``hpx_inds`` states that order.
+        """
+        if self.hpx_inds is None:
+            return False
+        npix = self.full_n_pixels
+        return len(self.hpx_inds) < npix or not np.array_equal(
+            self.hpx_inds, np.arange(npix, dtype=np.int64)
+        )
 
     @property
     def pixel_indices(self) -> np.ndarray:
@@ -514,9 +527,12 @@ class HealpixData:
         self.validate_polarization_materialization()
         if not self.is_sparse:
             return self
+        order = (
+            "" if self.n_pixels < self.full_n_pixels else ", not in their natural order"
+        )
         raise ValueError(
             f"{operation} requires a dense HEALPix cube; the input has "
-            f"{self.n_pixels}/{self.full_n_pixels} pixels stored. "
+            f"{self.n_pixels}/{self.full_n_pixels} pixels stored{order}. "
             "Call sky.replace(healpix=sky.healpix.to_dense()) first to opt "
             "in to densification."
         )
@@ -524,7 +540,8 @@ class HealpixData:
     def to_dense(self, fill: float = 0.0) -> HealpixData:
         """Return a dense copy with full-sky arrays.
 
-        Pixels not present in the sparse ``hpx_inds`` are set to ``fill``
+        Every stored column is placed at the pixel ``hpx_inds`` names. Pixels
+        not present in the sparse ``hpx_inds`` are set to ``fill``
         (cast to each Stokes map's dtype). The same ``fill`` is applied to
         every Stokes map (I and any Q/U/V).
 
