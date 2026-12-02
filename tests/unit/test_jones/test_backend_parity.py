@@ -403,15 +403,17 @@ def test_healpix_path_parity_with_a_full_efield_beam(
 
 
 _PARITY_GAIN = {
+    "value_convention": "casa_disk",
     "G": {
         "amplitude_error": 0.35,
         "phase_error_rad": 0.8,
         "per_antenna": [{"antenna": 1, "feed": 0, "amplitude_error": -0.4}],
         "time_model": {"kind": "sinusoidal", "depth": 0.3, "period_hours": 0.5},
-    }
+    },
 }
 
 _PARITY_BANDPASS = {
+    "value_convention": "casa_disk",
     "B": {
         "model": {
             "kind": "polynomial",
@@ -424,7 +426,7 @@ _PARITY_BANDPASS = {
                 "model": {"kind": "polynomial", "coefficients": [0.5, -0.25]},
             }
         ],
-    }
+    },
 }
 
 
@@ -434,6 +436,7 @@ _PARITY_BANDPASS = {
 # passes because the term barely moved the numbers is a parity test of nothing.
 
 _PARITY_LEAKAGE = {
+    "value_convention": "casa_disk",
     "D": {
         "d_terms": {"kind": "explicit", "d0": [0.3, 0.15], "d1": [-0.2, 0.25]},
         "per_antenna": [
@@ -443,15 +446,16 @@ _PARITY_LEAKAGE = {
                 "d_term": {"kind": "frequency_polynomial", "coefficients": [0.4, 0.2]},
             }
         ],
-    }
+    },
 }
 
 _PARITY_CROSSHAND = {
+    "value_convention": "casa_disk",
     "X": {
         "phase_rad": 1.1,
         "delay_s": 3.0e-8,
         "per_antenna": [{"antenna": 1, "phase_rad": -0.7}],
-    }
+    },
 }
 
 _PARITY_DELAY = {
@@ -753,6 +757,7 @@ _PARITY_IONOSPHERE_GRADIENT: dict[str, Any] = {
 #: are not; the per-baseline override on the one cross baseline is complex
 #: throughout, which is where a Hadamard transposition would show.
 _PARITY_CLOSURE_ERROR: dict[str, Any] = {
+    "value_convention": "casa_disk",
     "M": {
         "matrix": [[[1.3, 0.0], [0.9, -0.1]], [[1.1, 0.25], [0.7, 0.0]]],
         "per_baseline": [
@@ -761,7 +766,7 @@ _PARITY_CLOSURE_ERROR: dict[str, Any] = {
                 "matrix": [[[0.4, -0.6], [1.2, 0.3]], [[0.8, 0.15], [1.5, -0.2]]],
             }
         ],
-    }
+    },
 }
 _PARITY_SMEARING: dict[str, Any] = {
     "Q": {"bandwidth_smearing": True, "time_smearing": True}

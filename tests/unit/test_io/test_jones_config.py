@@ -50,6 +50,7 @@ from tests.fixtures.configs import valid_config_mapping
 
 _GAIN_WITH_EVERYTHING = """
 jones:
+  value_convention: casa_disk
   G:
     amplitude_error: 0.02
     phase_error_rad: 0.0
@@ -77,6 +78,7 @@ jones:
 
 _BANDPASS_TABULATED = """
 jones:
+  value_convention: casa_disk
   B:
     model:
       kind: tabulated
@@ -217,7 +219,10 @@ def test_no_term_letter_is_accepted_ahead_of_its_physics(tmp_path) -> None:
     import radiosim.core.jones as jones_package
     from radiosim.io.jones_config import JONES_TERM_LETTERS
 
-    assert set(JonesConfig.model_fields) == set(JONES_TERM_LETTERS)
+    # ``value_convention`` is the one field of the section that is not a term.
+    assert set(JonesConfig.model_fields) == set(JONES_TERM_LETTERS) | {
+        "value_convention"
+    }
 
     status_by_letter = {
         "G": jones_package.GainJones,
@@ -267,6 +272,7 @@ def test_the_known_field_table_covers_the_new_section(tmp_path) -> None:
         "Z",
         "M",
         "Q",
+        "value_convention",
     }
     assert set(_KNOWN_FIELDS_BY_PARENT["jones.P"]) == {"enabled"}
     assert set(_KNOWN_FIELDS_BY_PARENT["jones.Q"]) == {
@@ -482,6 +488,8 @@ def test_every_unit_bearing_field_carries_its_unit_in_its_name() -> None:
         "time_smearing",
         "M",
         "Q",
+        # ``value_convention`` names a sign convention, not a quantity.
+        "value_convention",
     }
     # ``_tecu`` (electron column), ``_m2`` (rotation measure, rad m^-2) and
     # ``_hpa`` (surface pressure) join the table with the ``T`` and ``Z`` terms.  The

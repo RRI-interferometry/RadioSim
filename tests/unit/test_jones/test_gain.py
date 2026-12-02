@@ -242,7 +242,10 @@ def test_the_elevation_curve_is_evaluated_at_the_pointing_elevation(
     expected = coefficients[0] + coefficients[1] * 90.0
 
     resolved = resolve_for(
-        tmp_path, {"G": {"amplitude_error": 0.0, "elevation_curve": coefficients}}
+        tmp_path,
+        {
+            "G": {"amplitude_error": 0.0, "elevation_curve": coefficients},
+        },
     )
     term = resolved.term("G")
     assert term is not None
@@ -461,7 +464,9 @@ def test_configured_linear_feed_values_select_east_x_and_north_y(tmp_path) -> No
     baseline = _cube(tmp_path, None)
     asymmetric = _cube(
         tmp_path,
-        {"G": {"amplitude_error": 0.0, "per_antenna": per_antenna}},
+        {
+            "G": {"amplitude_error": 0.0, "per_antenna": per_antenna},
+        },
     )
 
     np.testing.assert_allclose(
@@ -500,7 +505,9 @@ def test_a_common_phase_error_leaves_every_correlation_amplitude_unchanged(
     ``G`` is applied as a voltage gain and conjugated on the second antenna.
     """
     baseline = _cube(tmp_path, None)
-    rotated = _cube(tmp_path, {"G": {"phase_error_rad": 0.7}})
+    rotated = _cube(
+        tmp_path, {"value_convention": "casa_disk", "G": {"phase_error_rad": 0.7}}
+    )
 
     np.testing.assert_allclose(rotated, baseline, rtol=1e-13, atol=0.0)
 
@@ -518,13 +525,14 @@ def test_a_per_antenna_phase_error_changes_phase_and_not_amplitude(
     rotated = _cube(
         tmp_path,
         {
+            "value_convention": "casa_disk",
             "G": {
                 "phase_error_rad": 0.0,
                 "per_antenna": [
                     {"antenna": 0, "feed": 0, "phase_error_rad": 0.9},
                     {"antenna": 0, "feed": 1, "phase_error_rad": 0.9},
                 ],
-            }
+            },
         },
     )
 
@@ -544,6 +552,7 @@ def test_a_gain_leaves_the_closure_phase_invariant(tmp_path) -> None:
     from radiosim.core.instrument_adapters import SolverInstrumentView
 
     jones = {
+        "value_convention": "casa_disk",
         "G": {
             "phase_error_rad": 0.0,
             "per_antenna": [
@@ -554,7 +563,7 @@ def test_a_gain_leaves_the_closure_phase_invariant(tmp_path) -> None:
                 {"antenna": 2, "feed": 0, "phase_error_rad": 1.42},
                 {"antenna": 2, "feed": 1, "phase_error_rad": 1.42},
             ],
-        }
+        },
     }
     triangle = three_antenna_layout(tmp_path)
     instrument = solver_components_with_jones(tmp_path, jones, **triangle)[0]

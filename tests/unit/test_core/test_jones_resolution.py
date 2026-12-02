@@ -58,6 +58,16 @@ FEED_KEYED_7E_TERMS: dict[str, dict[str, Any]] = {
     "Rc": NONTRIVIAL_REFLECTION,
 }
 
+#: ``jones.value_convention`` for a document whose complex ``G``, ``B``,
+#: ``X``, ``D`` or ``M`` values are meant as typed.  ``NONTRIVIAL_LEAKAGE``,
+#: ``NONTRIVIAL_CROSSHAND`` and ``NONTRIVIAL_CLOSURE`` all carry such a value.
+CASA_DISK: dict[str, str] = {"value_convention": "casa_disk"}
+
+
+def convention_for(letter: str) -> dict[str, str]:
+    """Return :data:`CASA_DISK` for the one feed-keyed term with a complex value."""
+    return CASA_DISK if letter == "D" else {}
+
 
 def restamp_mount_types(
     simulator: Simulator,
@@ -333,6 +343,7 @@ def test_an_explicit_per_antenna_entry_beats_the_array_wide_default(
     resolved = resolve_for(
         tmp_path,
         {
+            "value_convention": "casa_disk",
             "G": {
                 "amplitude_error": 0.02,
                 "phase_error_rad": 0.0,
@@ -340,7 +351,7 @@ def test_an_explicit_per_antenna_entry_beats_the_array_wide_default(
                     {"antenna": 1, "feed": 0, "amplitude_error": 0.5},
                     {"antenna": 1, "feed": 1, "phase_error_rad": 0.25},
                 ],
-            }
+            },
         },
     )
     gain = resolved.term("G")
@@ -426,13 +437,14 @@ def test_a_duplicate_antenna_feed_pair_is_rejected_with_the_r5_message(
         resolve_for(
             tmp_path,
             {
+                "value_convention": "casa_disk",
                 "G": {
                     "amplitude_error": 0.02,
                     "per_antenna": [
                         {"antenna": 0, "feed": 1, "amplitude_error": 0.1},
                         {"antenna": 0, "feed": 1, "phase_error_rad": 0.2},
                     ],
-                }
+                },
             },
         )
 
@@ -704,6 +716,7 @@ def test_all_six_configurable_terms_resolve_in_canonical_order(tmp_path) -> None
     resolved = resolve_for(
         tmp_path,
         {
+            **CASA_DISK,
             "D": NONTRIVIAL_LEAKAGE,
             "G": NONTRIVIAL_GAIN,
             "Rc": NONTRIVIAL_REFLECTION,
@@ -748,9 +761,10 @@ def test_an_unknown_antenna_number_is_rejected_for_every_7e_term(
         resolve_for(
             tmp_path,
             {
+                **convention_for(letter),
                 letter: _override(
                     letter, antenna=9999, feed=0, **_override_payload(letter)
-                )
+                ),
             },
         )
 
@@ -774,10 +788,11 @@ def test_an_unknown_antenna_number_is_rejected_for_the_crosshand_term(
         resolve_for(
             tmp_path,
             {
+                "value_convention": "casa_disk",
                 "X": {
                     "phase_rad": 0.2,
                     "per_antenna": [{"antenna": 4242, "phase_rad": 1.0}],
-                }
+                },
             },
         )
 
@@ -797,7 +812,7 @@ def test_a_duplicate_antenna_feed_pair_is_rejected_for_every_7e_term(
     block = dict(FEED_KEYED_7E_TERMS[letter]) | {"per_antenna": [entry, dict(entry)]}
 
     with pytest.raises(InvalidJonesConfigError) as caught:
-        resolve_for(tmp_path, {letter: block})
+        resolve_for(tmp_path, {**convention_for(letter), letter: block})
 
     assert str(caught.value) == (
         f"jones.{letter}.per_antenna contains a duplicate entry for antenna 0 "
@@ -817,13 +832,14 @@ def test_a_duplicate_antenna_is_rejected_for_the_crosshand_term(tmp_path) -> Non
         resolve_for(
             tmp_path,
             {
+                "value_convention": "casa_disk",
                 "X": {
                     "phase_rad": 0.2,
                     "per_antenna": [
                         {"antenna": 0, "phase_rad": 1.0},
                         {"antenna": 0, "delay_s": 1.0e-9},
                     ],
-                }
+                },
             },
         )
 
@@ -845,9 +861,10 @@ def test_a_feed_index_outside_zero_and_one_is_rejected_for_every_7e_term(
         resolve_for(
             tmp_path,
             {
+                **convention_for(letter),
                 letter: _override(
                     letter, antenna=0, feed=feed, **_override_payload(letter)
-                )
+                ),
             },
         )
 
@@ -991,6 +1008,7 @@ def test_the_structural_check_precedes_the_reflection_range_check(tmp_path) -> N
         resolve_for(
             tmp_path,
             {
+                **CASA_DISK,
                 "D": _override(
                     "D",
                     antenna=31337,
@@ -1014,6 +1032,7 @@ def test_a_leakage_override_replaces_only_that_feeds_coefficient(tmp_path) -> No
     resolved = resolve_for(
         tmp_path,
         {
+            "value_convention": "casa_disk",
             "D": {
                 "d_terms": {"kind": "explicit", "d0": [0.02, 0.0], "d1": [0.0, 0.03]},
                 "per_antenna": [
@@ -1023,7 +1042,7 @@ def test_a_leakage_override_replaces_only_that_feeds_coefficient(tmp_path) -> No
                         "d_term": {"kind": "explicit", "d": [0.1, -0.05]},
                     }
                 ],
-            }
+            },
         },
     )
     term = resolved.term("D")
@@ -1047,12 +1066,13 @@ def test_an_ixr_override_on_both_feeds_replaces_that_antennas_pair(tmp_path) -> 
     resolved = resolve_for(
         tmp_path,
         {
+            **CASA_DISK,
             "D": {
                 "d_terms": {"kind": "explicit", "d0": [0.02, 0.0], "d1": [0.0, 0.03]},
                 "per_antenna": [
                     {"antenna": 1, "feed": feed, "d_term": override} for feed in (0, 1)
                 ],
-            }
+            },
         },
     )
     term = resolved.term("D")
@@ -1067,37 +1087,46 @@ def test_an_ixr_override_on_both_feeds_replaces_that_antennas_pair(tmp_path) -> 
 
 
 @pytest.mark.parametrize(
-    "block",
+    ("block", "convention"),
     [
         # An array-wide ixr whose antenna 1 has one feed replaced explicitly.
-        {
-            "d_terms": {"kind": "ixr", "ixr_db": 25.0},
-            "per_antenna": [
-                {"antenna": 1, "feed": 0, "d_term": {"kind": "explicit", "d": 0.01}}
-            ],
-        },
+        (
+            {
+                "d_terms": {"kind": "ixr", "ixr_db": 25.0},
+                "per_antenna": [
+                    {"antenna": 1, "feed": 0, "d_term": {"kind": "explicit", "d": 0.01}}
+                ],
+            },
+            {},
+        ),
         # An explicit array whose antenna 1 has an ixr on one feed only.
-        {
-            "d_terms": {"kind": "explicit", "d0": 0.02, "d1": 0.03},
-            "per_antenna": [
-                {"antenna": 1, "feed": 1, "d_term": {"kind": "ixr", "ixr_db": 20.0}}
-            ],
-        },
+        (
+            {
+                "d_terms": {"kind": "explicit", "d0": 0.02, "d1": 0.03},
+                "per_antenna": [
+                    {"antenna": 1, "feed": 1, "d_term": {"kind": "ixr", "ixr_db": 20.0}}
+                ],
+            },
+            {},
+        ),
         # Two ixr feeds of one antenna that disagree on the phase.
-        {
-            "d_terms": {"kind": "ixr", "ixr_db": 25.0},
-            "per_antenna": [
-                {
-                    "antenna": 1,
-                    "feed": 1,
-                    "d_term": {"kind": "ixr", "ixr_db": 25.0, "phase_rad": 0.2},
-                }
-            ],
-        },
+        (
+            {
+                "d_terms": {"kind": "ixr", "ixr_db": 25.0},
+                "per_antenna": [
+                    {
+                        "antenna": 1,
+                        "feed": 1,
+                        "d_term": {"kind": "ixr", "ixr_db": 25.0, "phase_rad": 0.2},
+                    }
+                ],
+            },
+            CASA_DISK,
+        ),
     ],
 )
 def test_an_antenna_with_a_split_ixr_leakage_is_rejected_with_r18(
-    tmp_path, block: dict[str, Any]
+    tmp_path, block: dict[str, Any], convention: dict[str, str]
 ) -> None:
     """R18: the IXR is a property of an antenna's whole ``D``, not of a feed.
 
@@ -1106,7 +1135,7 @@ def test_an_antenna_with_a_split_ixr_leakage_is_rejected_with_r18(
     refused rather than run.
     """
     with pytest.raises(InvalidJonesConfigError, match="antenna 1 an 'ixr' leakage"):
-        resolve_for(tmp_path, {"D": block})
+        resolve_for(tmp_path, {**convention, "D": block})
 
 
 def test_a_crosshand_override_may_change_only_one_of_its_two_values(
@@ -1116,11 +1145,12 @@ def test_a_crosshand_override_may_change_only_one_of_its_two_values(
     resolved = resolve_for(
         tmp_path,
         {
+            "value_convention": "casa_disk",
             "X": {
                 "phase_rad": 0.25,
                 "delay_s": 1.0e-9,
                 "per_antenna": [{"antenna": 1, "delay_s": 5.0e-9}],
-            }
+            },
         },
     )
     term = resolved.term("X")
@@ -1443,6 +1473,7 @@ def test_all_nine_configurable_terms_resolve_in_canonical_order(tmp_path) -> Non
     resolved = resolve_for(
         tmp_path,
         {
+            **CASA_DISK,
             "Z": NONTRIVIAL_IONOSPHERE,
             "D": NONTRIVIAL_LEAKAGE,
             "G": NONTRIVIAL_GAIN,
@@ -1954,7 +1985,7 @@ def test_a_baseline_term_is_resolved_outside_the_chain(tmp_path) -> None:
     )
 
     resolved = resolve_for(
-        tmp_path, {"M": NONTRIVIAL_CLOSURE, "Q": NONTRIVIAL_SMEARING}
+        tmp_path, {**CASA_DISK, "M": NONTRIVIAL_CLOSURE, "Q": NONTRIVIAL_SMEARING}
     )
 
     assert resolved.chain_terms == ()
@@ -1972,7 +2003,7 @@ def test_a_baseline_term_is_resolved_outside_the_chain(tmp_path) -> None:
 def test_baseline_terms_are_ordered_canonically_not_as_written(tmp_path) -> None:
     """``M`` before ``Q``, whichever order the document used."""
     resolved = resolve_for(
-        tmp_path, {"Q": NONTRIVIAL_SMEARING, "M": NONTRIVIAL_CLOSURE}
+        tmp_path, {**CASA_DISK, "Q": NONTRIVIAL_SMEARING, "M": NONTRIVIAL_CLOSURE}
     )
 
     assert [term.name for term in resolved.baseline_terms] == ["M", "Q"]
@@ -1983,6 +2014,7 @@ def test_a_baseline_term_composes_with_the_chain_terms(tmp_path) -> None:
     resolved = resolve_for(
         tmp_path,
         {
+            **CASA_DISK,
             "G": {"amplitude_error": 0.03},
             "M": NONTRIVIAL_CLOSURE,
             "Q": NONTRIVIAL_SMEARING,
@@ -2103,10 +2135,13 @@ def test_the_baseline_rejections_keep_the_mandatory_failure_order(tmp_path) -> N
 
 def test_the_baseline_terms_enter_the_fingerprint(tmp_path) -> None:
     """For the two letters that are not in the chain."""
-    base = resolve_for(tmp_path, {"M": NONTRIVIAL_CLOSURE, "Q": NONTRIVIAL_SMEARING})
+    base = resolve_for(
+        tmp_path, {**CASA_DISK, "M": NONTRIVIAL_CLOSURE, "Q": NONTRIVIAL_SMEARING}
+    )
     changed_matrix = resolve_for(
         tmp_path,
         {
+            **CASA_DISK,
             "M": {
                 "matrix": [[[1.05, 0.0], [0.98, 0.02]], [[1.01, -0.03], [0.96, 0.0]]]
             },
@@ -2116,6 +2151,7 @@ def test_the_baseline_terms_enter_the_fingerprint(tmp_path) -> None:
     changed_smearing = resolve_for(
         tmp_path,
         {
+            **CASA_DISK,
             "M": NONTRIVIAL_CLOSURE,
             "Q": {"bandwidth_smearing": True, "time_smearing": False},
         },

@@ -20,14 +20,18 @@ from radiosim.io.result_format import ResultFormat
 from tests.fixtures.configs import valid_config_mapping
 
 _TERM_CONFIGURATIONS: dict[str, dict[str, Any]] = {
-    "G": {"G": {"amplitude_error": 0.08, "phase_error_rad": 0.35}},
+    "G": {
+        "value_convention": "casa_disk",
+        "G": {"amplitude_error": 0.08, "phase_error_rad": 0.35},
+    },
     "B": {
+        "value_convention": "casa_disk",
         "B": {
             "model": {
                 "kind": "polynomial",
                 "coefficients": [1.0, [0.15, 0.05], -0.06],
             }
-        }
+        },
     },
     "G+B": {
         "G": {
@@ -42,6 +46,7 @@ _TERM_CONFIGURATIONS: dict[str, dict[str, Any]] = {
         },
     },
     "D": {
+        "value_convention": "casa_disk",
         "D": {
             "d_terms": {"kind": "explicit", "d0": [0.03, 0.01], "d1": [-0.02, 0.04]},
             # An ``ixr`` override must name both feeds of its antenna with the
@@ -54,9 +59,9 @@ _TERM_CONFIGURATIONS: dict[str, dict[str, Any]] = {
                 }
                 for feed in (0, 1)
             ],
-        }
+        },
     },
-    "X": {"X": {"phase_rad": 0.42, "delay_s": 5.0e-9}},
+    "X": {"value_convention": "casa_disk", "X": {"phase_rad": 0.42, "delay_s": 5.0e-9}},
     "Kd": {
         "Kd": {
             "delay_s": 3.0e-9,
@@ -106,6 +111,7 @@ _TERM_CONFIGURATIONS: dict[str, dict[str, Any]] = {
     # ``Q`` has no parameter at all, so the run's own 1 MHz channels and
     # 1-second cadence are what it smears over.
     "M": {
+        "value_convention": "casa_disk",
         "M": {
             "matrix": [[[1.05, 0.0], [0.97, -0.01]], [[1.02, 0.0], [0.94, 0.0]]],
             "per_baseline": [
@@ -117,7 +123,7 @@ _TERM_CONFIGURATIONS: dict[str, dict[str, Any]] = {
                     ],
                 }
             ],
-        }
+        },
     },
     "Q": {"Q": {"bandwidth_smearing": True, "time_smearing": True}},
     "M+Q": {
@@ -125,6 +131,7 @@ _TERM_CONFIGURATIONS: dict[str, dict[str, Any]] = {
         "Q": {"bandwidth_smearing": True, "time_smearing": False},
     },
     "all": {
+        "value_convention": "casa_disk",
         "G": {"amplitude_error": 0.05},
         "B": {"model": {"kind": "polynomial", "coefficients": [1.0, 0.1]}},
         "Rc": {"amplitude": 0.04, "cable_delay_s": 2.0e-7},
@@ -231,7 +238,8 @@ def test_a_configured_term_survives_setup_run_and_save(tmp_path, label: str) -> 
     assert dict(loaded.jones) == dict(result.jones)
 
     payload = json.loads(summary_path.read_text(encoding="utf-8"))
-    assert set(payload["jones"]["terms"]) == set(jones)
+    assert set(payload["jones"]["terms"]) == set(jones) - {"value_convention"}
+    assert payload["jones"]["value_convention"] == jones.get("value_convention")
     assert payload["jones"]["jones_sha256"] == dict(result.jones)["jones_sha256"]
 
 

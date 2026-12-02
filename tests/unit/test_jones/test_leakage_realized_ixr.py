@@ -123,7 +123,11 @@ def test_an_ixr_block_realizes_the_configured_ratio_on_every_antenna(
     """
     matrices = _resolved_d_matrices(
         tmp_path,
-        {"D": {"d_terms": {"kind": "ixr", "ixr_db": ixr_db, "phase_rad": phase_rad}}},
+        {
+            # A zero ixr phase is a real leakage, which needs no value convention.
+            **({"value_convention": "casa_disk"} if phase_rad != 0.0 else {}),
+            "D": {"d_terms": {"kind": "ixr", "ixr_db": ixr_db, "phase_rad": phase_rad}},
+        },
     )
 
     assert len(matrices) >= 2
@@ -144,12 +148,13 @@ def test_a_per_antenna_ixr_override_realizes_its_own_ratio(tmp_path) -> None:
     matrices = _resolved_d_matrices(
         tmp_path,
         {
+            "value_convention": "casa_disk",
             "D": {
                 "d_terms": {"kind": "ixr", "ixr_db": 32.0},
                 "per_antenna": [
                     {"antenna": 1, "feed": feed, "d_term": override} for feed in (0, 1)
                 ],
-            }
+            },
         },
     )
 
@@ -197,7 +202,11 @@ def test_an_unpolarized_sky_acquires_the_instrumental_polarization_of_its_ixr(
     clean, pairs = _run(tmp_path / "clean", None)
     leaked, leaked_pairs = _run(
         tmp_path / "leaked",
-        {"D": {"d_terms": {"kind": "ixr", "ixr_db": ixr_db, "phase_rad": phase_rad}}},
+        {
+            # A zero ixr phase is a real leakage, which needs no value convention.
+            **({"value_convention": "casa_disk"} if phase_rad != 0.0 else {}),
+            "D": {"d_terms": {"kind": "ixr", "ixr_db": ixr_db, "phase_rad": phase_rad}},
+        },
     )
     assert pairs == leaked_pairs
     scale = float(np.max(np.abs(clean)))
@@ -241,6 +250,7 @@ def test_casa_style_explicit_d_terms_give_the_classic_unpolarized_response(
         1: (-0.022 + 0.009j, 0.015 - 0.028j),
     }
     jones = {
+        "value_convention": "casa_disk",
         "D": {
             "d_terms": {"kind": "explicit", "d0": 0.0, "d1": 0.0},
             "per_antenna": [
@@ -252,7 +262,7 @@ def test_casa_style_explicit_d_terms_give_the_classic_unpolarized_response(
                 for antenna, values in casa_d_terms.items()
                 for feed, value in enumerate(values)
             ],
-        }
+        },
     }
 
     clean, pairs = _run(tmp_path / "clean", None)
