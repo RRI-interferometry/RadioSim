@@ -170,7 +170,7 @@ Fixed
   source and the same ``scientific_sha256``. On that baseline ``rime``'s
   Gaussian amplitude is 0.835 of its point amplitude for the 20 deg source; on
   east-west baselines at 150 MHz it is 0.0790 of it for a 2 arcmin source at
-  1000 m and 0.172 for a 5 arcmin source at 300 m (XX, one instant, the same
+  3000 m and 0.172 for a 5 arcmin source at 1000 m (XX, one instant, the same
   source), so a point answer there is 12.7 and 5.8 times rime's.
   The trigger is rime's own rule for a Gaussian, ``major_arcsec > 0``. A
   positive minor axis with a zero major axis, a negative axis, or a NaN or
