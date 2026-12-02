@@ -471,8 +471,8 @@ those of the SPW2 catalogue (495,325 sources at 1006.0 MHz over 2289 deg2)
 and of the SPW9 catalogue (240,321 sources at 1380.9 MHz over 1132 deg2),
 each built from 391 pointings. The two are interleaved: in record order
 (``recno``) the table runs through 164 stretches of one window, the first
-19,048 records SPW9 (CfA, 2026-12-02). Which rows load is set in the registry entry
-``VIZIER_POINT_CATALOGS["mals_dr1"]``.
+19,048 records SPW9 (CfA, 2026-12-02). Which rows load is set in the
+registry entry ``VIZIER_POINT_CATALOGS["mals_dr1"]``.
 
 **One spectral window per load.** ``SPW/WB`` says which window a row comes
 from ("LSPW_2 and LSPW_9 correspond to SPW2 and SPW9 of the L band", VizieR
@@ -859,7 +859,8 @@ Residual double counting, measured two ways that do not use the rule:
   own, and neither pointing claims the other's rows. At (191.61, -4.25) the
   loaded flux (213.4 mJy) is below
   what J125203.09-040638.5 alone lists (247.1 mJy). ``all``: 0.081 Jy at
-  6 positions (0.078 Jy without the condition); ``real_within_1.1deg``:
+  6 positions (0.077 Jy at 5 without the condition; remeasured on the
+  whole table, CfA, 2026-12-02); ``real_within_1.1deg``:
   below 0.0001 Jy.
 
 Real sky the rule can lose: every dropped row of at least 3 mJy where no
@@ -887,8 +888,12 @@ detections before the rules, as for DR1. Where a source's nearer detection
 is below the limit, its pointing still covers the sky there, so usually
 nothing loads, as when the unlimited load is cut at the limit: at 5 mJy, 4
 of 1,187 such groups load another pointing's detection, and a 5 mJy load
-has 6 rows (0.057 Jy) more and 1 fewer than the unlimited load cut at
-5 mJy (0 at 1 mJy). A region usually loads the rows a larger cone loads
+has 6 rows (0.057 Jy) more and 1 (0.037 Jy) fewer than the unlimited load
+cut at 5 mJy (0 at 1 mJy); a 100 mJy load has 2 rows (0.216 Jy) more and
+none fewer than the unlimited load cut at 100 mJy (``real``, whole table,
+CfA, 2026-12-02). ``max_rows: N`` can load fewer than N sources: the
+recorded 25-row answer for ``all`` with no region (CfA, 2026-12-01; the test
+fixture ``mals_dr2.vot``) loads 12. A region usually loads the rows a larger cone loads
 inside it: over 1,920 loads of cones, boxes and unions inside 40
 one-degree cones, at flux limits 0 and 10 mJy, in all three selections, no
 row differed. It is not exact: when a region's edge passes between a

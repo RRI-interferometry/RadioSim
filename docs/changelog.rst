@@ -1242,7 +1242,10 @@ Fixed
   The flux limit is applied by VizieR to each detection before the rules.
   Where a source's nearer detection is below it, usually nothing loads, as
   when the unlimited load is cut at the limit (4 of 1,187 such groups load
-  another pointing's detection at 5 mJy). A region usually loads the rows a
+  another pointing's detection at 5 mJy). Against the unlimited ``real``
+  load cut at the same limit, a load at 1 mJy has the same rows, one at
+  5 mJy 6 rows (0.057 Jy) more and 1 (0.037 Jy) fewer, and one at 100 mJy
+  2 rows (0.216 Jy) more and none fewer (whole table, CfA, 2026-12-02). A region usually loads the rows a
   larger cone loads inside it (1,920 loads of cones, boxes and unions in 40
   one-degree cones, three selections, 0 and 10 mJy: no differing row), but
   when a region's edge passes between a source's detections the one inside
