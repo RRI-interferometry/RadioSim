@@ -1095,16 +1095,20 @@ Two things changed for documents that ran before:
 - `subtract_bright_sources(...)` needs `gate_mode="reference"` or
   `gate_mode="per_channel"`. For candidates that passed the flux gate,
   `"reference"` with a source above the threshold in every channel gives the
-  previous maps (up to 1.1e-7 K in the changelog's sample, from the exact
-  FWHM-to-sigma factor). A candidate that fails the gate is now left untouched;
-  it used to be inpainted.
+  previous maps apart from the exact FWHM-to-sigma factor, whose effect depends
+  on the map: in the changelog's samples (NSIDE 32, 5 K) it was 1.1e-7 K at its
+  three named positions under `precise`, and up to 1.4e-3 K over eight random
+  draws of positions. A candidate that fails the gate is now left untouched; it
+  used to be inpainted.
 - A source above the threshold at `frequency_hz` is removed in every channel
   under `"reference"`, including channels where it is fainter. In automatic
   detection those channels used to be skipped by the subtraction and inpainted.
 - `source_subtraction` can be the new `INCOMPLETE`, which `prepare_sky_model`
   refuses beside a catalogue by default. Read
   `provenance.source_subtraction_report` for the sources it names; correct the
-  catalogue, raise `max_sources`, or enlarge `patch_radius_rad`. To declare a
+  catalogue, raise `max_sources`, or enlarge `patch_radius_rad`. A detected
+  source reported `width_at_bound` is wider than the fit can follow (FWHM 5
+  pixels); subtract it with a catalogue. To declare a
   status you established yourself, replace it together with
   `source_subtraction_report=None`.
 - An empty or HEALPix-only `catalog` raises `ValueError`. Pass `catalog=None` for

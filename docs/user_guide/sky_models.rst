@@ -141,11 +141,22 @@ the disjointness check. The reasons are:
 * ``patch_too_small``, ``fit_failed``: could not be fitted;
 * ``flux_left``: ``flux_limit_jy`` or more is still in the map. The net flux
   removed (the subtracted Gaussian minus what inpainting put back) falls that far
-  short of the catalogue flux, or the fitted Gaussian reaches that far outside
-  its patch. A wrong catalogue position shows up here;
-* ``over_subtracted``: ``flux_limit_jy`` or more above the catalogue flux was
-  removed;
-* ``blended``: the same mismatch, on a patch shared with another candidate.
+  short of the catalogue flux, or of the fitted Gaussian's total flux. A wrong
+  catalogue position shows up here;
+* ``over_subtracted``: ``flux_limit_jy`` or more above the catalogue flux, or in
+  automatic detection above the fitted Gaussian's total flux, was removed;
+* ``blended``: the same mismatch, on a patch shared with another candidate;
+* ``width_at_bound``: automatic detection only. The fitted width ended on its
+  upper bound (FWHM 5 pixels), so the source may be wider than the fit and its
+  flux outside the patch is unknown.
+
+In automatic detection the fitted Gaussian is the only reference, and it
+under-reads a source a few pixels wide: its planar baseline absorbs part of the
+wings. In the changelog's sample a source of FWHM 4 pixels left 11.1 Jy against
+an estimate of 9.9 Jy and was counted removed at a 10 Jy limit. The detection
+gate also reads the capped fit, so a source of FWHM 10 pixels or more can be
+counted below the threshold and left whole. Subtract wide sources with a
+catalogue.
 
 A catalogue whose flux for a source differs from the map's by the threshold or
 more is listed as well, because the report cannot tell that from a source left
