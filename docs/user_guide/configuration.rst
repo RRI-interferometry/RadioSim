@@ -1042,9 +1042,11 @@ its integration time come from the observation, not from the term.
        cable_delay_s: 1.5e-7
      Kd:
        delay_s: 1.0e-9
+       reference_frequency_hz: 1.15e+8  # required; 0.0 = zero frequency
      X:
        phase_rad: 0.1
        delay_s: 0.0
+       reference_frequency_hz: 1.15e+8  # required; 0.0 = zero frequency
      D:
        d_terms:
          kind: explicit          # explicit | ixr | frequency_polynomial
@@ -1057,7 +1059,7 @@ its integration time come from the observation, not from the term.
          kind: saastamoinen      # explicit | saastamoinen
          surface_pressure_hpa: 1013.25
          zenith_wet_delay_m: 0.05
-       mapping_function: niell   # simple | niell
+       mapping_function: niell   # simple | niell; required, no default
        minimum_elevation_deg: 5.0
        opacity:                  # optional; absent means transparent
          zenith_opacity: 0.02
@@ -1077,6 +1079,11 @@ its integration time come from the observation, not from the term.
      Q:
        bandwidth_smearing: true  # both switches required; no default
        time_smearing: true
+
+``Kd`` and ``X`` each require ``reference_frequency_hz``, with no default: the
+frequency at which their delays add no phase, as CASA's ``K`` and ``KCROSS``
+solutions have one. ``0`` references the delays to zero frequency, which is
+what releases before the field did. A block without it is rejected by name.
 
 ``value_convention`` is the one key of the section that is not a term. It says
 whether the complex ``G``, ``B``, ``X``, ``D`` and ``M`` values are written in

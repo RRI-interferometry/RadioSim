@@ -55,10 +55,11 @@ def _jones(convention: str) -> dict[str, Any]:
             ]
         },
         "X": {
+            "reference_frequency_hz": 0.0,
             "per_antenna": [
                 {"antenna": antenna, "phase_rad": phase}
                 for antenna, (_, _, phase) in _TYPED.items()
-            ]
+            ],
         },
         "D": {
             "d_terms": {"kind": "explicit", "d0": 0.0, "d1": 0.0},

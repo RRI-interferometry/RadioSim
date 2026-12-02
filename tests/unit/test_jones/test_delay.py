@@ -59,11 +59,17 @@ def _empty_directions():
     )
 
 
-def _term(delay_0: float = 0.0, delay_1: float | None = None) -> DelayJones:
+def _term(
+    delay_0: float = 0.0,
+    delay_1: float | None = None,
+    *,
+    reference_frequency_hz: float = 0.0,
+) -> DelayJones:
     """Build one two-row ``Kd`` with the same delays on both antenna rows."""
     second = delay_0 if delay_1 is None else delay_1
     return DelayJones(
-        delays_s=np.array([[delay_0, second], [delay_0, second]], dtype=np.float64)
+        delays_s=np.array([[delay_0, second], [delay_0, second]], dtype=np.float64),
+        reference_frequency_hz=reference_frequency_hz,
     )
 
 
@@ -143,7 +149,9 @@ def test_a_positive_delay_gives_a_negative_phase(tmp_path) -> None:
 
     # And the same sign through the resolved configuration path, so that the
     # convention cannot be inverted by the resolution step.
-    resolved = resolve_for(tmp_path, {"Kd": {"delay_s": delay}})
+    resolved = resolve_for(
+        tmp_path, {"Kd": {"reference_frequency_hz": 0.0, "delay_s": delay}}
+    )
     term = resolved.term("Kd")
     assert term is not None
     assert cmath.phase(term.phasors_at_frequency(frequency)[0, 0]) < 0.0
@@ -240,15 +248,23 @@ def test_the_term_status_is_implemented() -> None:
 def test_a_non_finite_delay_cannot_be_constructed() -> None:
     """Caught at construction, so no ``nan`` ever reaches a chain."""
     with pytest.raises(ValueError):
-        DelayJones(delays_s=np.array([[np.nan, 0.0]], dtype=np.float64))
+        DelayJones(
+            delays_s=np.array([[np.nan, 0.0]], dtype=np.float64),
+            reference_frequency_hz=0.0,
+        )
 
 
 def test_a_wrongly_shaped_delay_table_is_rejected() -> None:
     """One delay per antenna row per feed, or nothing."""
     with pytest.raises(ValueError):
-        DelayJones(delays_s=np.array([1.0e-9, 2.0e-9], dtype=np.float64))
+        DelayJones(
+            delays_s=np.array([1.0e-9, 2.0e-9], dtype=np.float64),
+            reference_frequency_hz=0.0,
+        )
     with pytest.raises(ValueError):
-        DelayJones(delays_s=np.zeros((0, 2), dtype=np.float64))
+        DelayJones(
+            delays_s=np.zeros((0, 2), dtype=np.float64), reference_frequency_hz=0.0
+        )
 
 
 def test_an_antenna_row_outside_the_array_is_rejected() -> None:
@@ -312,6 +328,7 @@ def test_a_configured_delay_changes_the_visibilities(tmp_path) -> None:
         tmp_path,
         {
             "Kd": {
+                "reference_frequency_hz": 0.0,
                 "delay_s": 0.0,
                 "per_antenna": [{"antenna": 0, "feed": 1, "delay_s": 2.0e-8}],
             }
@@ -341,7 +358,7 @@ def test_a_delay_common_to_every_antenna_cancels_on_every_baseline(
     """
     delay = 1.3e-8
     baseline = _cube(tmp_path, None)
-    delayed = _cube(tmp_path, {"Kd": {"delay_s": delay}})
+    delayed = _cube(tmp_path, {"Kd": {"reference_frequency_hz": 0.0, "delay_s": delay}})
 
     # A one-sided application would look like this, and it does not.  The delay
     # is deliberately not a whole number of turns at the band centre: a delay of
@@ -374,6 +391,7 @@ def test_a_differential_delay_is_a_pure_baseline_phase_slope(tmp_path) -> None:
         tmp_path,
         {
             "Kd": {
+                "reference_frequency_hz": 0.0,
                 "delay_s": 0.0,
                 "per_antenna": [
                     {"antenna": 0, "feed": 0, "delay_s": delay},
@@ -417,6 +435,7 @@ def test_a_delay_leaves_the_closure_phase_invariant(tmp_path) -> None:
 
     jones = {
         "Kd": {
+            "reference_frequency_hz": 0.0,
             "delay_s": 0.0,
             "per_antenna": [
                 {"antenna": antenna, "feed": feed, "delay_s": delay}
@@ -453,6 +472,7 @@ def test_a_per_antenna_entry_beats_the_array_wide_default(tmp_path) -> None:
         tmp_path,
         {
             "Kd": {
+                "reference_frequency_hz": 0.0,
                 "delay_s": 1.0e-9,
                 "per_antenna": [{"antenna": 1, "feed": 0, "delay_s": 6.0e-9}],
             }

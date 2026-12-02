@@ -62,11 +62,13 @@ def _term(
     delay_s: float = 0.0,
     *,
     rows: int = 2,
+    reference_frequency_hz: float = 0.0,
 ) -> CrosshandJones:
     """Build one ``X`` with the same phase and delay on every antenna row."""
     return CrosshandJones(
         phases_rad=np.full(rows, phase_rad, dtype=np.float64),
         delays_s=np.full(rows, delay_s, dtype=np.float64),
+        reference_frequency_hz=reference_frequency_hz,
     )
 
 
@@ -230,15 +232,27 @@ def test_the_term_status_is_implemented() -> None:
 def test_a_non_finite_parameter_cannot_be_constructed() -> None:
     """Caught at construction, so no ``nan`` ever reaches a chain."""
     with pytest.raises(ValueError):
-        CrosshandJones(phases_rad=np.array([np.nan]), delays_s=np.array([0.0]))
+        CrosshandJones(
+            phases_rad=np.array([np.nan]),
+            delays_s=np.array([0.0]),
+            reference_frequency_hz=0.0,
+        )
     with pytest.raises(ValueError):
-        CrosshandJones(phases_rad=np.array([0.0]), delays_s=np.array([np.inf]))
+        CrosshandJones(
+            phases_rad=np.array([0.0]),
+            delays_s=np.array([np.inf]),
+            reference_frequency_hz=0.0,
+        )
 
 
 def test_mismatched_parameter_lengths_are_rejected() -> None:
     """One phase and one delay per antenna row, or nothing."""
     with pytest.raises(ValueError):
-        CrosshandJones(phases_rad=np.array([0.1, 0.2]), delays_s=np.array([0.0]))
+        CrosshandJones(
+            phases_rad=np.array([0.1, 0.2]),
+            delays_s=np.array([0.0]),
+            reference_frequency_hz=0.0,
+        )
 
 
 def test_an_antenna_row_outside_the_array_is_rejected() -> None:
@@ -281,7 +295,11 @@ def test_a_configured_cross_hand_phase_changes_the_visibilities(tmp_path) -> Non
     """A configured term changes the visibilities."""
     baseline = _cube(tmp_path, None)
     perturbed = _cube(
-        tmp_path, {"value_convention": "casa_disk", "X": {"phase_rad": 0.35}}
+        tmp_path,
+        {
+            "value_convention": "casa_disk",
+            "X": {"reference_frequency_hz": 0.0, "phase_rad": 0.35},
+        },
     )
 
     scale = float(np.max(np.abs(baseline)))
@@ -306,7 +324,11 @@ def test_a_cross_hand_phase_rotates_u_into_v_and_leaves_the_parallel_hands(
     phase = 0.63
     clean = _cube(tmp_path, None)
     rotated = _cube(
-        tmp_path, {"value_convention": "casa_disk", "X": {"phase_rad": phase}}
+        tmp_path,
+        {
+            "value_convention": "casa_disk",
+            "X": {"reference_frequency_hz": 0.0, "phase_rad": phase},
+        },
     )
 
     np.testing.assert_allclose(rotated[..., 0, 0], clean[..., 0, 0], rtol=1e-13)
@@ -355,7 +377,11 @@ def test_a_cross_hand_phase_common_to_the_array_does_not_cancel(tmp_path) -> Non
     """
     clean = _cube(tmp_path, None)
     rotated = _cube(
-        tmp_path, {"value_convention": "casa_disk", "X": {"phase_rad": 0.5}}
+        tmp_path,
+        {
+            "value_convention": "casa_disk",
+            "X": {"reference_frequency_hz": 0.0, "phase_rad": 0.5},
+        },
     )
 
     scale = float(np.max(np.abs(clean)))
@@ -374,7 +400,7 @@ def test_a_cross_hand_delay_produces_a_frequency_dependent_rotation(
     clean = _cube(tmp_path, None)
     delayed = _cube(
         tmp_path,
-        {"X": {"phase_rad": 0.0, "delay_s": delay}},
+        {"X": {"reference_frequency_hz": 0.0, "phase_rad": 0.0, "delay_s": delay}},
     )
 
     for index, frequency in enumerate(frequencies):
@@ -414,7 +440,7 @@ def test_x_commutes_with_gain_bandpass_delay_and_cable_reflection(tmp_path) -> N
         tmp_path,
         {
             "value_convention": "casa_disk",
-            "X": {"phase_rad": 0.4},
+            "X": {"reference_frequency_hz": 0.0, "phase_rad": 0.4},
             "G": {"amplitude_error": 0.2},
         },
     )
@@ -423,7 +449,7 @@ def test_x_commutes_with_gain_bandpass_delay_and_cable_reflection(tmp_path) -> N
         {
             "value_convention": "casa_disk",
             "G": {"amplitude_error": 0.2},
-            "X": {"phase_rad": 0.4},
+            "X": {"reference_frequency_hz": 0.0, "phase_rad": 0.4},
         },
     )
     np.testing.assert_array_equal(written_one_way, written_the_other_way)
@@ -452,7 +478,10 @@ def test_a_cross_hand_phase_on_a_circular_receptor_moves_q_into_u(
     clean = _cube(tmp_path, None, **receptors)
     phased = _cube(
         tmp_path,
-        {"value_convention": "casa_disk", "X": {"phase_rad": phase}},
+        {
+            "value_convention": "casa_disk",
+            "X": {"reference_frequency_hz": 0.0, "phase_rad": phase},
+        },
         **receptors,
     )
 
@@ -491,6 +520,7 @@ def test_a_per_antenna_entry_beats_the_array_wide_default(tmp_path) -> None:
         {
             "value_convention": "casa_disk",
             "X": {
+                "reference_frequency_hz": 0.0,
                 "phase_rad": 0.2,
                 "delay_s": 0.0,
                 "per_antenna": [{"antenna": 1, "phase_rad": 1.3, "delay_s": 5.0e-9}],

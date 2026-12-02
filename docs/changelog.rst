@@ -9,6 +9,41 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **Breaking:** ``jones.T.mapping_function`` (``niell`` or ``simple``) is
+  required, with no default; a ``T`` block without it is rejected at schema
+  validation at ``jones.T.mapping_function``. Earlier releases used ``niell``
+  silently. A document that writes ``mapping_function: niell`` gives the same
+  cube, ``T`` snapshot, ``jones_sha256`` and ``scientific_sha256`` as the same
+  document without it on the parent commit (one run of the test fixture with
+  a Saastamoinen zenith delay and an opacity), because the snapshot already
+  recorded the default value.
+- **Breaking:** ``jones.Kd`` and ``jones.X`` require ``reference_frequency_hz``
+  (finite, non-negative, no default), as CASA's ``K`` and ``KCROSS`` solutions
+  are referenced to a frequency. ``Kd`` becomes
+  :math:`\mathrm{diag}(e^{-2\pi i(\nu-\nu_\mathrm{ref})\tau_{p0}},
+  e^{-2\pi i(\nu-\nu_\mathrm{ref})\tau_{p1}})` and ``X``
+  :math:`\mathrm{diag}(1, e^{i(\phi_x+2\pi(\nu-\nu_\mathrm{ref})\tau_x)})`,
+  so ``phase_rad`` is the in-band phase at the reference. A block without the
+  field is rejected at schema validation at
+  ``jones.Kd.reference_frequency_hz`` or ``jones.X.reference_frequency_hz``,
+  for ``X`` also when no delay is set. ``0`` reproduces the earlier
+  zero-frequency form: three runs (``Kd``; ``X`` with a common phase and
+  delay; ``X`` with a phase and delay per antenna) gave cubes bit-identical to
+  the parent's. The field is recorded in the term snapshot, so ``jones_sha256``
+  and ``scientific_sha256`` of every run with ``Kd`` or ``X`` change.
+  ``jones.value_convention: pyuvdata`` negates ``phase_rad`` only, not
+  ``delay_s`` or the reference. Measured with CASA 6.7.6 on RadioSim's
+  Measurement Sets (4 alt-az antennas with ``P``, 4 polarized point sources, 3
+  times 300 s apart, 4 channels at 100–130 MHz, cross-correlations; largest
+  absolute difference between ``applycal``-corrected and uncorrupted data,
+  relative to the largest uncorrupted amplitude), with the reference set to
+  the caltables' 120 MHz: a ``K`` table holding ``-delay_s`` reproduces ``Kd``
+  to 9.8e-8 with no other table (1.35 with ``+delay_s``; 1.94 for the same
+  table against a run referenced to 0); ``Kcross`` ``-delay_s`` with ``Xf``
+  :math:`e^{-i\phi_x}` reproduces a common ``X`` to 1.7e-7 (0.090 with
+  ``+delay_s``; 0.27 against a run referenced to 0); a per-antenna ``X`` with
+  delays needs a ``B`` table for the per-antenna scalar and reaches 2.0e-7.
+
 - **Breaking:** ``jones.value_convention`` (``casa_disk`` or ``pyuvdata``, no
   default) says which domain typed complex ``G``, ``B``, ``X``, ``D`` and ``M``
   values are written in. ``casa_disk`` is RadioSim's internal convention, the

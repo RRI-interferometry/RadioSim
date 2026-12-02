@@ -1098,6 +1098,55 @@ frequency)` step. A subclass that implemented the old methods will fail to
 instantiate rather than silently do nothing: both batched methods are
 `@abstractmethod`.
 
+## `jones.T.mapping_function` is required (2026-12-02)
+
+A `jones.T` block without `mapping_function` is now rejected at schema
+validation; there is no default. Earlier releases used `niell` silently. Write
+
+```yaml
+jones:
+  T:
+    mapping_function: niell   # or simple
+```
+
+to keep the results you had: with `niell` written out, the visibilities,
+the `T` term snapshot, `jones_sha256` and `scientific_sha256` are the same as
+before, because the snapshot already recorded the default value.
+
+## `jones.Kd` and `jones.X` need `reference_frequency_hz` (2026-12-02)
+
+Every `Kd` and `X` block must now state the frequency its delays are
+referenced to; a block without it is rejected at schema validation. To keep
+the results you had, write `0.0`: that is the zero-frequency form every
+earlier release used, and it gives the same visibilities bit for bit (the
+recorded `jones_sha256` and `scientific_sha256` change, because the field is
+now part of the term record).
+
+```yaml
+jones:
+  Kd:
+    delay_s: 2.0e-9
+    reference_frequency_hz: 0.0
+  X:
+    phase_rad: 0.3
+    delay_s: 1.0e-9
+    reference_frequency_hz: 0.0
+  value_convention: casa_disk   # required by the X phase
+```
+
+`X` needs the field even when it has no delay.
+
+To use delays from CASA calibration tables, set `reference_frequency_hz` to
+the table's reference frequency (its spectral window's single channel
+frequency) and reverse the sign: a `K` table delay `t` is `delay_s: -t`, and a
+`Kcross` table delay `t` with `Xf` phase `theta`, both common to the array, is
+`delay_s: -t`, `phase_rad: -theta`. No extra phase table is needed then. A
+config that had added a compensating `G` phase for the zero-frequency
+reference no longer needs it once the reference matches the table.
+
+hera_sim delays are referenced to zero frequency: write them unchanged with
+`reference_frequency_hz: 0.0`.
+
 ## Typed complex Jones values need `jones.value_convention` (2026-12-02)
 
 A `jones:` section whose values include any of the following is now rejected
@@ -2675,7 +2724,7 @@ is `UnionRegion.contains`, `healpix_mask` and `healpix_cover`.
 
 ## The Niell hydrostatic mapping function peaks in winter
 
-`jones.T` with `mapping_function: niell` (the default) computed each
+`jones.T` with `mapping_function: niell` (then the default) computed each
 hydrostatic coefficient as `xi_avg + xi_amp cos(2 pi (doy - 28) / 365.25)`.
 That is Niell's eq. (5) as printed in JGR (1996, p. 3234), but the printed
 plus sign is a recognised misprint: RTKLIB's `tropmapf()` notes that the

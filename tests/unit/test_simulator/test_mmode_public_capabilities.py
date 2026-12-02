@@ -161,8 +161,8 @@ _JONES_CASES = {
     "G": {"amplitude_error": 0.02},
     "B": {"model": {"kind": "polynomial", "coefficients": [1.0, 0.0, -0.05]}},
     "Rc": {"amplitude": 0.02, "cable_delay_s": 1.5e-7},
-    "Kd": {"delay_s": 2.0e-9},
-    "X": {"phase_rad": 0.35},
+    "Kd": {"reference_frequency_hz": 0.0, "delay_s": 2.0e-9},
+    "X": {"reference_frequency_hz": 0.0, "phase_rad": 0.35},
     "D": {"d_terms": {"kind": "explicit", "d0": [0.02, 0.0], "d1": [0.0, 0.02]}},
     "P": {"enabled": True},
     "T": {

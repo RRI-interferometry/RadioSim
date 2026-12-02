@@ -452,6 +452,7 @@ _PARITY_LEAKAGE = {
 _PARITY_CROSSHAND = {
     "value_convention": "casa_disk",
     "X": {
+        "reference_frequency_hz": 0.0,
         "phase_rad": 1.1,
         "delay_s": 3.0e-8,
         "per_antenna": [{"antenna": 1, "phase_rad": -0.7}],
@@ -460,6 +461,7 @@ _PARITY_CROSSHAND = {
 
 _PARITY_DELAY = {
     "Kd": {
+        "reference_frequency_hz": 0.0,
         "delay_s": 2.5e-8,
         "per_antenna": [{"antenna": 0, "feed": 1, "delay_s": -4.0e-8}],
     }

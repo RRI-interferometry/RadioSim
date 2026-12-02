@@ -3,9 +3,11 @@ reflection (Rc).
 
 ``Kd`` is a per-antenna, per-feed instrumental delay offset::
 
-    Kd_p(nu) = diag( exp(-2 pi i nu tau_p0), exp(-2 pi i nu tau_p1) )
+    Kd_p(nu) = diag( exp(-2 pi i (nu - nu_ref) tau_p0),
+                     exp(-2 pi i (nu - nu_ref) tau_p1) )
 
-whose negative exponent matches the geometric phase's own ``exp(-2 pi i b.s)``
+with ``nu_ref`` the required ``reference_frequency_hz`` (``0`` is the
+absolute-frequency form), and whose negative exponent matches the geometric phase's own ``exp(-2 pi i b.s)``
 (``visibility.py``), so that a positive delay produces ``exp(-i * positive)`` on
 both paths.  That is invariant **I4**, and it is the one sign convention the
 whole tier shares.
@@ -80,6 +82,21 @@ def _per_feed_table(name: str, field: str, values: Any) -> npt.NDArray[np.float6
     return table
 
 
+def reference_frequency(term: str, value: float) -> float:
+    """Return a validated delay reference frequency ``nu_ref`` in hertz.
+
+    Shared by ``Kd`` and ``X``: finite and non-negative, because ``0`` is the
+    absolute-frequency form and a negative frequency names no channel.
+    """
+    reference = float(value)
+    if not math.isfinite(reference) or reference < 0.0:
+        raise ValueError(
+            f"{term} reference_frequency_hz must be finite and non-negative, got "
+            f"{value!r}"
+        )
+    return reference
+
+
 class DelayJones(JonesTerm):
     """Instrumental delay ``Kd``.
 
@@ -92,10 +109,27 @@ class DelayJones(JonesTerm):
     delays_s : ndarray
         ``(n_antenna_rows, 2)`` delay ``tau_pf`` in seconds, in solver
         antenna-row order.
+    reference_frequency_hz : float
+        ``nu_ref``: every feed's phase is ``-2 pi (nu - nu_ref) tau_pf``, zero at
+        ``nu_ref``.  Finite and non-negative; ``0`` is the absolute-frequency
+        form.
     """
 
-    def __init__(self, *, delays_s: npt.NDArray[np.float64]) -> None:
+    def __init__(
+        self,
+        *,
+        delays_s: npt.NDArray[np.float64],
+        reference_frequency_hz: float,
+    ) -> None:
         self._delays_s = _per_feed_table("DelayJones", "delays_s", delays_s)
+        self._reference_frequency_hz = reference_frequency(
+            "DelayJones", reference_frequency_hz
+        )
+
+    @property
+    def reference_frequency_hz(self) -> float:
+        """``nu_ref``, the frequency at which every delay phase is zero."""
+        return self._reference_frequency_hz
 
     @property
     def name(self) -> str:
@@ -154,7 +188,8 @@ class DelayJones(JonesTerm):
         against, and because a caller inspecting a resolved delay should not have
         to build a Jones block to read it.
         """
-        angles = -2.0 * math.pi * float(frequency_hz) * self._delays_s
+        offset = float(frequency_hz) - self._reference_frequency_hz
+        angles = -2.0 * math.pi * offset * self._delays_s
         return np.asarray(np.exp(1j * angles), dtype=np.complex128)
 
     def compute_jones_batch(
@@ -183,11 +218,10 @@ class DelayJones(JonesTerm):
                 f"DelayJones has delays for {self._delays_s.shape[0]} antenna rows; "
                 f"row {row} is out of range."
             )
+        offset = float(frequency_hz) - self._reference_frequency_hz
         block = np.zeros((1, 2, 2), dtype=np.complex128)
         for feed in (0, 1):
-            angle = (
-                -2.0 * math.pi * float(frequency_hz) * float(self._delays_s[row, feed])
-            )
+            angle = -2.0 * math.pi * offset * float(self._delays_s[row, feed])
             block[0, feed, feed] = complex(math.cos(angle), math.sin(angle))
         require_finite_jones_block(self.name, block)
         return backend.xp.array(block, dtype=dtype)
