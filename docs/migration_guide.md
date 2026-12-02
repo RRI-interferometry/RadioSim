@@ -1093,13 +1093,13 @@ Two things changed for documents that ran before:
 ## Bright-source subtraction states its gate mode (2026-12-01)
 
 - `subtract_bright_sources(...)` needs `gate_mode="reference"` or
-  `gate_mode="per_channel"`. For candidates that passed the flux gate,
-  `"reference"` with a source above the threshold in every channel gives the
-  previous maps apart from the exact FWHM-to-sigma factor, whose effect depends
-  on the map: in the changelog's samples (NSIDE 32, 5 K) it was 1.1e-7 K at its
-  three named positions under `precise`, and up to 1.4e-3 K over eight random
-  draws of positions. A candidate that fails the gate is now left untouched; it
-  used to be inpainted.
+  `gate_mode="per_channel"`. In the changelog's samples, `"reference"` with
+  every source above the threshold in every channel gave the previous maps
+  apart from the exact FWHM-to-sigma factor, whose effect depends on the map
+  (NSIDE 32, 5 K): 1.1e-7 K at its three named positions under `precise`, and up
+  to 1.4e-3 K over eight draws of three positions from `default_rng(11)`. A
+  candidate that fails the gate is now left untouched; it used to be
+  inpainted.
 - A source above the threshold at `frequency_hz` is removed in every channel
   under `"reference"`, including channels where it is fainter. In automatic
   detection those channels used to be skipped by the subtraction and inpainted.
@@ -1108,7 +1108,11 @@ Two things changed for documents that ran before:
   `provenance.source_subtraction_report` for the sources it names; correct the
   catalogue, raise `max_sources`, or enlarge `patch_radius_rad`. A detected
   source reported `width_at_bound` is wider than the fit can follow (FWHM 5
-  pixels); subtract it with a catalogue. To declare a
+  pixels); subtract it with a catalogue. `ABOVE_THRESHOLD` from automatic
+  detection is not proof that less than `flux_limit_jy` is left (the changelog's
+  known limits give the sizes, up to 52.4 Jy left at a 10 Jy limit in its
+  sample); check the residual, or use a catalogue, before combining such a map
+  with a catalogue of the same sources. To declare a
   status you established yourself, replace it together with
   `source_subtraction_report=None`.
 - An empty or HEALPix-only `catalog` raises `ValueError`. Pass `catalog=None` for

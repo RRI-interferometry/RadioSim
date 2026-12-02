@@ -148,15 +148,33 @@ the disjointness check. The reasons are:
 * ``blended``: the same mismatch, on a patch shared with another candidate;
 * ``width_at_bound``: automatic detection only. The fitted width ended on its
   upper bound (FWHM 5 pixels), so the source may be wider than the fit and its
-  flux outside the patch is unknown.
+  flux outside the patch is unknown. Such a candidate is never counted removed,
+  even when less than ``flux_limit_jy`` is left: in the changelog's sample,
+  sources of 15 to 30 Jy at FWHM 5.5 pixels (and 20 Jy at 6) left 4.3 to 9.96 Jy
+  at a 10 Jy limit (NSIDE 16 and 32), and such a map, ``INCOMPLETE``, is refused
+  beside a catalogue under the default policy.
 
-In automatic detection the fitted Gaussian is the only reference, and it
-under-reads a source a few pixels wide: its planar baseline absorbs part of the
-wings. In the changelog's sample a source of FWHM 4 pixels left 11.1 Jy against
-an estimate of 9.9 Jy and was counted removed at a 10 Jy limit. The detection
-gate also reads the capped fit, so a source of FWHM 10 pixels or more can be
-counted below the threshold and left whole. Subtract wide sources with a
-catalogue.
+In automatic detection ``ABOVE_THRESHOLD`` is not proof that less than
+``flux_limit_jy`` is left. The fitted Gaussian is the only reference, and its
+planar baseline absorbs part of the source, which stays in the map uncounted, so
+the report's estimate of the flux left reads low. The shortfall is a share of
+the source's flux, so it grows with the flux, and it grows on coarser maps. In
+the changelog's sample (one source of 15 to 3000 Jy, FWHM 1.5 to 5 pixels, six
+positions, 10 Jy limit) maps counted removed still held up to 52.4 Jy (a 3000 Jy
+source of FWHM 3 pixels) at NSIDE 16, 12.8 Jy at NSIDE 32 and 10.5 Jy at NSIDE
+64, and up to 26.5 % of a source of 39 to 53 Jy at FWHM 5 pixels. Two
+more cases leave a whole source in an ``ABOVE_THRESHOLD`` map: the detection gate
+reads the capped fit, so a source wider than the cap can be counted below the
+threshold (in the changelog's samples from FWHM 6 pixels for 15 Jy, 7.5 for 30 Jy and 10 to
+10.5 for 100 Jy at NSIDE 16 and 32), and a source whose peak pixel is below
+``detection_peak_fraction`` of the threshold is never a candidate (at NSIDE 64,
+15 Jy from FWHM 3.5 pixels, 50 Jy from 6.5 and 100 Jy from 9).
+
+When this matters, give a ``catalog``: then the decision and the shortfall are
+measured against the catalogue's flux, and a source left behind is reported as
+``flux_left``. Do not combine a map subtracted by automatic detection with a
+catalogue of the same sources without first checking the residual map at the
+catalogue positions.
 
 A catalogue whose flux for a source differs from the map's by the threshold or
 more is listed as well, because the report cannot tell that from a source left

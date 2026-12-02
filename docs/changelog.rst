@@ -167,7 +167,8 @@ Fixed
   flux, the first source at RA 20 deg, Dec 10 deg and any others at RA 80, 140
   and 200 deg, Dec -20, 30 and -5 deg. "Left" is the map's total flux above the
   background, summed by the test, not read from the report. The numbers depend
-  on the position, the preset and the width, and are not bounds.
+  on the position, the preset, the width, the source flux and the NSIDE, and
+  are not bounds.
 
   - **Breaking:** ``gate_mode`` has no default. ``"reference"`` decides once per
     source, at ``frequency_hz``, for every channel; ``"per_channel"`` decides
@@ -189,8 +190,12 @@ Fixed
     pixels or a failed fit (100 Jy left); a 100 Jy source whose catalogue
     position was 3, 4, 6 or 10 pixels off (41.2, 115.4, 100.06 and 100.0 Jy
     left, the last one counted "ok=0/1"). The flux a misplaced position leaves
-    depends on where the source sits: over eight positions, 3 pixels off left
-    3.9 to 108.6 Jy and 2.5 pixels off 1.4 to 23.8 Jy. At RA 20 deg, Dec 10 deg,
+    depends on where the source sits. Over eight positions (the four above and
+    RA 289.8, 290.9, 185.5 and 102.9 deg, Dec -45.5, -10.8, -8.4 and -46.7 deg,
+    drawn with ``numpy.random.default_rng(5)`` as RA uniform in [0, 2 pi) and
+    Dec = arcsin of a uniform in [-0.8, 0.8]), with the catalogue position moved
+    north, 3 pixels off left 3.9 to 108.6 Jy and 2.5 pixels off 1.4 to 23.8 Jy
+    (both presets). At RA 20 deg, Dec 10 deg,
     2.5 pixels off leaves 4.93 Jy: ``INCOMPLETE`` at a 4.9 Jy limit,
     ``ABOVE_THRESHOLD`` at 5 Jy.
   - A source wider than the fit can follow is ``INCOMPLETE`` too. With a
@@ -201,7 +206,8 @@ Fixed
     in either direction between the fitted Gaussian and the flux removed is
     reported (``flux_left``, or ``over_subtracted`` when more was removed than
     the Gaussian holds). Sample: one 100 Jy source at FWHM 1 to 12 pixels in
-    steps of 0.5, at six positions (the four above and two random ones), in
+    steps of 0.5, at six positions (the four above and RA 225.0 and 323.0 deg,
+    Dec 26.2 and -26.1 deg, drawn as above with ``default_rng(7)``), in
     detection and with a catalogue, under ``precise`` and ``standard`` (552
     maps). Before, detection reported sources of FWHM 5.5 to 10 pixels as
     removed with 29.4 to 70.3 Jy left (at FWHM 7 pixels and RA 20 deg, Dec 10
@@ -209,23 +215,76 @@ Fixed
     the 100 Jy source); they are now ``width_at_bound``. No status changed below
     FWHM 5.5 pixels or with a catalogue, and the reporting change moves no map
     (552 of 552 bit-identical).
-  - Known limits, from the same 552 maps. In automatic detection the flux
-    unaccounted for is estimated from the fitted Gaussian, whose planar baseline
-    absorbs part of a wide source's wings; for FWHM 3 to 5 pixels at the six
-    positions (``precise``) the estimate read 0.4 to 2.5 Jy below the flux left,
-    8 to 29 % of it. One map is reported
-    removed with more than the limit left: FWHM 4 pixels at RA 140 deg, Dec 30
-    deg, 11.10 Jy left against an estimate of 9.92 Jy, under both presets. And
-    the detection gate still reads the capped fit's integrated flux, so a
-    source of FWHM 10 pixels or more (26 of the 138 detection maps under each
-    preset: 10 pixels at two positions, 10.5 to 12 pixels at all six) is
-    counted below the threshold and left whole, 100 Jy, with the map
-    ``ABOVE_THRESHOLD``. Use a catalogue for sources this wide.
+  - Known limits of automatic detection, where ``ABOVE_THRESHOLD`` is not proof
+    that the flux left is below the limit. Sample: one source on a 5 K
+    background at the six positions of the bullet above, 10 Jy limit, NSIDE 16,
+    32 and 64; at FWHM 1.5 to 5 pixels in steps of 0.5 with 14 fluxes from 15 to
+    3000 Jy (12 spaced evenly in log, plus 53.35 and 94.87 Jy) under both
+    presets (4032 maps), and at FWHM 3.5 to 5 pixels with 25 to 65 Jy in steps
+    of 2.5 Jy under ``precise`` (1224 maps). The two presets gave the same
+    status in all 2016 pairs, with the flux left within 0.021 Jy.
+
+    * The report estimates what a detected source left as the fitted
+      Gaussian's flux outside the patch plus what inpainting put back. The
+      fit's planar baseline absorbs part of the source, which stays in the map
+      uncounted (in four maps checked, the baseline's excess over the true
+      background inside the patch was 42 to 91 % of the shortfall), so the
+      estimate reads low by a share of the source's flux that grows on coarser maps: the flux
+      left minus the estimate was 0.15 to 8.6 % of the source at NSIDE 16, 0.03
+      to 2.5 % at NSIDE 32 and 0.01 to 0.6 % at NSIDE 64. Where the estimate
+      falls below the limit and the flux left does not, the source is counted
+      removed. Maps of the sample counted removed with 10 Jy or more left
+      (``precise``, both grids; on the 4032-map grid ``standard`` flagged the
+      same sources):
+
+      - NSIDE 16: 127, from 42.5 to 3000 Jy at FWHM 2.5 to 5 pixels. Most left
+        in Jy: 52.35 Jy of a 3000 Jy source of FWHM 3 pixels (1.7 %); largest
+        share: 13.13 Jy of 52.5 Jy at FWHM 5 pixels (25.0 %); smallest source:
+        42.5 Jy (FWHM 5 pixels, 10.59 Jy left).
+      - NSIDE 32: 31, from 39.31 to 3000 Jy at FWHM 2.5 to 5 pixels. Most left:
+        12.83 Jy of 3000 Jy at FWHM 2.5 pixels (0.43 %); largest share and
+        smallest source: 10.44 Jy of 39.31 Jy at FWHM 5 pixels (26.5 %).
+      - NSIDE 64: 10, from 42.5 to 1853 Jy at FWHM 2.5 to 5 pixels. Most left:
+        10.51 Jy of 707 Jy at FWHM 3 pixels (1.5 %); largest share and smallest
+        source: 10.06 Jy of 42.5 Jy at FWHM 5 pixels (23.7 %).
+
+      The cases of the review, at the six positions: 100 Jy, FWHM 4 pixels,
+      NSIDE 32, counted removed at four positions, one with 10 Jy or more left
+      (RA 140 deg, Dec 30 deg: 11.10 Jy against an estimate of 9.92 Jy); 94.87 Jy, FWHM 4.5 pixels, NSIDE 16, counted removed at two
+      positions with 15.51 and 15.87 Jy left; 53.35 Jy, FWHM 5 pixels, NSIDE
+      16, counted removed at all six with 12.33 to 13.35 Jy left; 3000 Jy,
+      FWHM 2.5 pixels, NSIDE 32, counted removed at four with 5.74 to 12.83 Jy
+      left; 3000 Jy, FWHM 3 pixels, NSIDE 16, counted removed at two with 50.80
+      and 52.35 Jy left. The review measured 15.89, 14.29 (53 Jy), 15.14 and
+      57.16 Jy for the last four at its own positions. Such a map passes the
+      disjointness check, so beside a catalogue of the same source the source
+      is counted twice: under the default policy the combined map held 3012.83
+      Jy for the 3000 Jy source of FWHM 2.5 pixels at RA 140 deg, Dec 30 deg
+      (NSIDE 32), and 111.10 Jy for the 100 Jy one of FWHM 4 pixels. The fix
+      is a local background model in the fit, queued separately.
+    * The gate reads the capped fit's integrated flux, so a source wider than
+      the cap can be counted below the threshold and left whole, with the map
+      ``ABOVE_THRESHOLD``. Where that starts depends on the source's flux. At
+      NSIDE 16 and 32 (FWHM 5.5 to 12 pixels in steps of 0.5, ``precise``) it
+      was from FWHM 6 pixels for 15 Jy, 6.5 for 20 Jy, 7.5 for 30 Jy, 8.5 for
+      50 Jy, and 10 (two of six positions) or 10.5 for 100 Jy; a 300 Jy source
+      was ``width_at_bound`` up to 12 pixels. In the 552 maps above (100 Jy,
+      NSIDE 32) that is 26 of the 138 detection maps under each preset.
+    * A source whose peak pixel is below ``detection_peak_fraction`` times the
+      limit is never a candidate, and the map is ``ABOVE_THRESHOLD`` with the
+      whole source in it. At NSIDE 64 that was 15 Jy from FWHM 3.5 pixels,
+      24.28 and 25 Jy from 4.5, 30 Jy from 5, 50 Jy from 6.5 and 100 Jy from
+      9 (up to 12); at NSIDE 16 and 32 every source of the sample was a
+      candidate.
+
+    Where it matters, give a catalogue: then the shortfall is measured against
+    the catalogue's flux and reported.
   - ``provenance.source_subtraction_report`` (``SourceSubtractionReport``, new)
     counts every candidate in every channel as removed, below the threshold or
     not removed, and lists each unremoved one with its position, reason,
     catalogue flux and net flux removed. For a 100 Jy source with its
-    catalogue position 2.5 to 5 pixels off, at eight positions, 100 Jy minus
+    catalogue position 2.5, 3, 4 and 5 pixels off, at the eight positions of
+    the ``INCOMPLETE`` bullet, 100 Jy minus
     the reported net flux matched the flux left to 5e-14 Jy on float64 maps
     (``precise``) and 9.1e-6 Jy on float32 maps (``standard``).
   - **Breaking:** a catalogue with no point sources (empty, or HEALPix-only)
@@ -251,12 +310,15 @@ Fixed
   - Automatic detection finds a peak shared equally by neighbouring pixels: a
     100 Jy source split over two equal pixels was missed (100 Jy left, now
     0.02 Jy). The fit's starting width uses ``2 sqrt(2 ln 2)`` instead of 2.3548.
-    With 2.3548 every map from sources that pass the gate in every channel is
-    bit-identical to before; the exact factor moves them. Sample: 100, 40 and
+    With 2.3548 the maps of this sample, from sources that pass the gate in
+    every channel, are bit-identical to before; the exact factor moves them.
+    Sample: 100, 40 and
     20 Jy sources in three channels, FWHM 1, 1.5 and 2.5 pixels, with and
     without a catalogue. At the three positions named above the largest change
     is 1.1e-7 K under ``precise`` and 4.8e-7 K (one float32 step at 5 K) under
-    ``standard``; over eight random draws of three positions it is up to
+    ``standard``; over eight draws of three positions (drawn in turn from one
+    ``default_rng(11)``, each draw RA uniform in [0, 2 pi) then Dec = arcsin of
+    a uniform in [-0.8, 0.8]) it is up to
     1.4e-3 K (``precise``) and 3.8e-4 K (``standard``), median 2.6e-6 K and
     4.8e-7 K.
 
