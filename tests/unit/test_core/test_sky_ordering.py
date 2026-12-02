@@ -78,7 +78,6 @@ class TestNestEndToEnd:
             sky,
             nside=32,
             frequencies=freqs,
-            ref_frequency=150e6,
             ordering="nest",
         )
         assert nest_sky.healpix is not None
@@ -97,14 +96,12 @@ class TestNestEndToEnd:
             sky,
             nside=nside,
             frequencies=freqs,
-            ref_frequency=150e6,
             ordering="ring",
         )
         nest_sky = materialize_healpix_model(
             sky,
             nside=nside,
             frequencies=freqs,
-            ref_frequency=150e6,
             ordering="nest",
         )
         assert ring_sky.healpix is not None

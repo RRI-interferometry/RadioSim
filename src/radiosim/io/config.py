@@ -822,6 +822,7 @@ class TestSourcesConfig(SkySourceConfig):
     distribution: Literal["uniform", "random"] = "uniform"
     #: Seed of the ``random`` draw; omitted draws fresh OS entropy.
     seed: int | None = None
+    #: Flux bounds, given together; neither draws 1 to 10 Jy.
     flux_min: NonNegativeFiniteFloat | None = None
     flux_max: NonNegativeFiniteFloat | None = None
     dec_deg: Annotated[float, Field(ge=-90.0, le=90.0, allow_inf_nan=False)] | None = (
@@ -831,7 +832,11 @@ class TestSourcesConfig(SkySourceConfig):
     dec_range_deg: (
         Annotated[float, Field(ge=0.0, le=90.0, allow_inf_nan=False)] | None
     ) = None
+    #: Spectral index of every source; omitted is flat (0).
     spectral_index: FiniteFloat | None = None
+    #: Frequency (Hz) at which the fluxes are defined; required with a nonzero
+    #: ``spectral_index``.
+    reference_frequency_hz: PositiveFiniteFloat | None = None
     polarization_fraction: Annotated[
         float, Field(ge=0.0, le=1.0, allow_inf_nan=False)
     ] = 0.0
@@ -870,6 +875,7 @@ class TestSourcesConfig(SkySourceConfig):
             "dec_deg",
             "dec_range_deg",
             "spectral_index",
+            "reference_frequency_hz",
             "nside",
         ):
             value = getattr(self, name)
@@ -3076,6 +3082,27 @@ def collect_semantic_issues(config: RadioSimConfig) -> tuple[ConfigIssue, ...]:
                     )
                 )
         if isinstance(source, TestSourcesConfig):
+            if source.spectral_index and source.reference_frequency_hz is None:
+                issues.append(
+                    ConfigIssue(
+                        f"{base}.reference_frequency_hz",
+                        "missing_test_source_reference_frequency",
+                        "is required with a nonzero spectral_index: the frequency "
+                        "in Hz at which the source fluxes are defined",
+                        "Set reference_frequency_hz, or spectral_index: 0 for a "
+                        "flat spectrum.",
+                    )
+                )
+            if (source.flux_min is None) != (source.flux_max is None):
+                missing = "flux_max" if source.flux_max is None else "flux_min"
+                given = "flux_min" if source.flux_max is None else "flux_max"
+                issues.append(
+                    ConfigIssue(
+                        f"{base}.{missing}",
+                        "incomplete_test_source_flux_range",
+                        f"must be given with {given}; give both bounds or neither",
+                    )
+                )
             if (
                 source.flux_min is not None
                 and source.flux_max is not None
@@ -3911,8 +3938,8 @@ def create_default_config(output_path: str | Path) -> DefaultConfigFiles:
     """Write a runnable starter configuration and the layout it names.
 
     The template is a complete, valid document: a five-antenna HERA-like
-    array at the HERA site, ten synthetic ``test_sources`` (no download),
-    two 60 s integrations in three 1 MHz channels at 100-102 MHz, the
+    array at the HERA site, ten synthetic ``test_sources`` with a flat
+    spectrum (no download), two 60 s integrations in three 1 MHz channels at 100-102 MHz, the
     ``rime`` solver on the NumPy backend, and ``offline: true``.  Its
     layout is written next to it as ``antenna_layout.txt``, and its workflow
     saves an HDF5 result, so running it unedited writes
@@ -3958,7 +3985,7 @@ def create_default_config(output_path: str | Path) -> DefaultConfigFiles:
                     "flux_max": 5.0,
                     "dec_deg": -30.72,
                     "dec_range_deg": 10.0,
-                    "spectral_index": -0.7,
+                    "spectral_index": 0.0,
                 }
             ]
         },

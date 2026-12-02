@@ -539,8 +539,10 @@ def _read_bbs_polarization_fields(
 
     The accepted and rejected combinations are those of DP3's makesourcedb,
     ``parmdb/SkymodelToSourceDB.cc`` ``process`` (lines 820-851) and
-    ``calcRMParam`` (lines 720-722). Every rejection raises ``ValueError``
-    naming the source and the fields.
+    ``calcRMParam`` (lines 720-722), with one exception: a RotationMeasure
+    with ``Q = 0`` and ``U = 0`` needs no reference frequency or wavelength,
+    which DP3 asks for. Every rejection raises ``ValueError`` naming the
+    source and the fields.
     """
     fields = _BbsPolarizationFields(
         q=get("q", ""),
@@ -583,10 +585,15 @@ def _read_bbs_polarization_fields(
                 f"{label}: RotationMeasure with both Q/U and "
                 "PolarizedFraction/PolarizationAngle. Give one pair, not both."
             )
-        if not fields.reference_wavelength and ref_freq <= 0:
+        # DP3 refuses this row whatever Q and U hold (SkymodelToSourceDB.cc
+        # :826-835). A rotation measure turns only a nonzero Q or U, so a row
+        # whose Q and U are 0 needs no reference, as in PointSourceData.
+        rotates = float(fields.q) != 0 or float(fields.u) != 0
+        if rotates and not fields.reference_wavelength and ref_freq <= 0:
             raise ValueError(
-                f"{label}: RotationMeasure with Q/U needs a ReferenceFrequency or a "
-                "ReferenceWavelength (the wavelength at which Q and U are given)."
+                f"{label}: RotationMeasure with a nonzero Q or U needs a "
+                "ReferenceFrequency or a ReferenceWavelength (the wavelength at "
+                "which Q and U are given)."
             )
         if (
             fields.reference_wavelength
@@ -806,6 +813,45 @@ def _missing_stokes_i_message(
     )
 
 
+def _require_bbs_reference_frequency(
+    *,
+    source_name: str,
+    ref_freq: float,
+    spectral_terms: list[float],
+    rotation_measure: float,
+    stokes_q: float,
+    stokes_u: float,
+    has_format_line: bool,
+) -> None:
+    """Refuse a row whose spectrum needs a reference frequency it lacks.
+
+    The same rule as :class:`~..containers.point.PointSourceData`, checked per
+    row so the caller can name the file and line: a nonzero spectral term, or
+    a nonzero rotation measure on a row with a nonzero Q or U, needs a positive
+    finite ReferenceFrequency. A rotation measure on a row whose Q and U are 0
+    rotates nothing and needs none. A NaN value counts as nonzero.
+    """
+    if math.isfinite(ref_freq) and ref_freq > 0:
+        return
+    needs: list[str] = []
+    if any(term != 0 for term in spectral_terms):
+        needs.append(f"SpectralIndex {spectral_terms}")
+    if rotation_measure != 0 and (stokes_q != 0 or stokes_u != 0):
+        needs.append(f"RotationMeasure={rotation_measure:g} with a nonzero Q or U")
+    if not needs:
+        return
+    where = (
+        "Give the row a ReferenceFrequency, or the Format line a default one."
+        if has_format_line
+        else "In the numeric layout of a file without a format line the "
+        "seventh column is the ReferenceFrequency."
+    )
+    raise ValueError(
+        f"BBS source {source_name!r}: {' and '.join(needs)} needs a positive "
+        f"ReferenceFrequency, and the row has {ref_freq:g} Hz. {where}"
+    )
+
+
 def _parse_bbs_row(
     columns: list[str],
     fields: list[str],
@@ -924,8 +970,18 @@ def _parse_bbs_row(
 
     if not si_coeffs:
         # An empty list is a flat ordinary polynomial (no spectral terms, as in
-        # DP3). A logarithmic row keeps RadioSim's historical -0.7 default.
-        si_coeffs = [-0.7] if logarithmic_si else [0.0]
+        # DP3). A logarithmic row keeps RadioSim's historical -0.7 default, which
+        # needs a reference frequency; without one the row is flat.
+        si_coeffs = [-0.7] if logarithmic_si and src_ref_freq > 0 else [0.0]
+    _require_bbs_reference_frequency(
+        source_name=source_name,
+        ref_freq=src_ref_freq,
+        spectral_terms=si_coeffs,
+        rotation_measure=rm,
+        stokes_q=stokes_q,
+        stokes_u=stokes_u,
+        has_format_line=has_format_line,
+    )
 
     # Gaussian morphology (with OSKAR-style aliases).
     major = float(get("majoraxis", "0"))
@@ -1542,7 +1598,6 @@ def _bbs_reference_frequencies(
     effective = per_source_reference_frequencies(
         point,
         model_reference_frequency=sky_model.reference_frequency,
-        fallback=reference_frequency_hz,
     )
     frequencies: list[float] = []
     for i, (name, value) in enumerate(zip(names, effective.tolist(), strict=True)):

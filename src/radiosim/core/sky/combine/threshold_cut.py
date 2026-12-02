@@ -53,11 +53,7 @@ def _has_polarization(model: SkyModel) -> bool:
     return any(column is not None and bool(np.any(column != 0)) for column in columns)
 
 
-def cut_catalogs_per_channel(
-    models: list[SkyModel],
-    *,
-    ref_frequency: float | None = None,
-) -> list[SkyModel]:
+def cut_catalogs_per_channel(models: list[SkyModel]) -> list[SkyModel]:
     """Cut every point payload to match per-channel subtracted maps.
 
     Returns ``models`` itself when no input map was subtracted with
@@ -68,13 +64,14 @@ def cut_catalogs_per_channel(
     parameters elsewhere. Sources below the threshold in every channel are
     dropped. The cut is recorded in the catalogue's ``provenance.notes``.
 
+    Each source's spectrum is evaluated at its own reference frequency, which
+    :class:`PointSourceData` requires of every row whose spectrum depends on
+    one; a flat row has none and needs none, so no other frequency stands in.
+
     Parameters
     ----------
     models
         Models about to be combined.
-    ref_frequency
-        Reference frequency (Hz) for sources that declare none, as used by the
-        combination itself.
 
     Raises
     ------
@@ -118,7 +115,6 @@ def cut_catalogs_per_channel(
             channels,
             threshold,
             tolerance_hz=tolerance,
-            ref_frequency=ref_frequency,
             with_polarization=with_polarization,
         )
         for m in models
@@ -131,7 +127,6 @@ def _cut_one(
     threshold_jy: float,
     *,
     tolerance_hz: float,
-    ref_frequency: float | None,
     with_polarization: bool,
 ) -> SkyModel:
     point = model.point
@@ -140,7 +135,6 @@ def _cut_one(
     ref_freq = per_source_reference_frequencies(
         point,
         model_reference_frequency=model.reference_frequency,
-        fallback=ref_frequency,
     )
     label = f"per-channel cut of catalogue {model.model_name or 'unnamed'!r}"
 

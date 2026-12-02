@@ -172,13 +172,15 @@ def test_default_format_value_still_takes_a_field(tmp_path):
     """The other half of the rule: a default column is present in every row."""
     point = _point(
         tmp_path,
-        "Format = Name, Type='POINT', Ra, Dec, I='1.5', SpectralIndex='[-0.7,0.1]'\n"
-        "a, , 10deg, 20deg, , \n"
-        "b, POINT, 11deg, 21deg, 3.0, [-0.5]\n",
+        "Format = Name, Type='POINT', Ra, Dec, I='1.5', SpectralIndex='[-0.7,0.1]', "
+        "ReferenceFrequency='150e6'\n"
+        "a, , 10deg, 20deg, , , \n"
+        "b, POINT, 11deg, 21deg, 3.0, [-0.5], 1.4e8\n",
     )
     np.testing.assert_array_equal(point.ra_rad, np.deg2rad([10.0, 11.0]))
     np.testing.assert_array_equal(point.flux, [1.5, 3.0])
     np.testing.assert_array_equal(point.spectral_coeffs, [[-0.7, 0.1], [-0.5, 0.0]])
+    np.testing.assert_array_equal(point.ref_freq, [150e6, 1.4e8])
 
 
 def test_double_quoted_default_is_read(tmp_path):
@@ -218,9 +220,10 @@ def test_empty_stokes_i_is_rejected(tmp_path, spectral):
     ):
         _load(
             tmp_path,
-            "Format = Name, Type, Ra, Dec, I, SpectralIndex, LogarithmicSI\n"
-            "a, POINT, 10deg, 20deg, 2.0, [-0.7], true\n"
-            f"b, POINT, 11deg, 21deg, , {spectral}\n",
+            "Format = Name, Type, Ra, Dec, I, SpectralIndex, LogarithmicSI, "
+            "ReferenceFrequency='150e6'\n"
+            "a, POINT, 10deg, 20deg, 2.0, [-0.7], true, \n"
+            f"b, POINT, 11deg, 21deg, , {spectral}, \n",
         )
 
 
@@ -740,16 +743,23 @@ def test_write_bbs_rotation_measure_comes_with_q_and_u(tmp_path):
 
 def test_write_bbs_reference_frequency(tmp_path):
     # The override is the format line's value and serves sources without one.
-    sky = _sky(reference_frequency=None)
+    # A source without a reference frequency is flat (decision D09 item 1).
+    sky = _sky(spectral_index=np.zeros(3), reference_frequency=None)
     reloaded = _round_trip(tmp_path, sky, reference_frequency_hz=2e8)
     assert reloaded.reference_frequency == 2e8
     np.testing.assert_array_equal(reloaded.point.ref_freq, [2e8] * 3)
     # It never replaces a source's own frequency.
-    own = _sky(ref_freq=np.array([1e8, 0.0, 2e8]), reference_frequency=None)
+    own = _sky(
+        spectral_index=np.array([-1.1, 0.0, 0.3]),
+        ref_freq=np.array([1e8, 0.0, 2e8]),
+        reference_frequency=None,
+    )
     reloaded = _round_trip(tmp_path, own, reference_frequency_hz=2e8)
     np.testing.assert_array_equal(reloaded.point.ref_freq, [1e8, 2e8, 2e8])
     # Nor the model's frequency, which the solvers use when no source has one.
-    model = _sky(reference_frequency=None).replace(reference_frequency=1.5e8)
+    model = _sky(spectral_index=np.zeros(3), reference_frequency=None).replace(
+        reference_frequency=1.5e8
+    )
     reloaded = _round_trip(tmp_path, model, reference_frequency_hz=2e8)
     np.testing.assert_array_equal(reloaded.point.ref_freq, [1.5e8] * 3)
 
@@ -792,12 +802,16 @@ def _hybrid(sky):
             id="name-and-id",
         ),
         pytest.param(
-            lambda: _sky(reference_frequency=None),
+            lambda: _sky(spectral_index=np.zeros(3), reference_frequency=None),
             r"'custom_0' has the reference frequency 0\.0 Hz",
             id="no-reference-frequency",
         ),
         pytest.param(
-            lambda: _sky(ref_freq=np.array([1e8, 0.0, 1e8]), reference_frequency=None),
+            lambda: _sky(
+                spectral_index=np.array([-1.1, 0.0, 0.3]),
+                ref_freq=np.array([1e8, 0.0, 1e8]),
+                reference_frequency=None,
+            ),
             r"'custom_1' has the reference frequency 0\.0 Hz",
             id="one-without-reference-frequency",
         ),

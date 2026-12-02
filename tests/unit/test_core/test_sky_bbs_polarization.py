@@ -638,10 +638,16 @@ def test_zero_qu_at_a_reference_wavelength_store_positive_zeros(tmp_path, lambda
     [
         ("PolarizedFraction, PolarizationAngle, RotationMeasure", "0, 0.3, 2.0"),
         ("Q, U, ReferenceWavelength, RotationMeasure", "0, 0, 1.5, 2.0"),
+        # DP3 refuses these two (SkymodelToSourceDB.cc:826-835); RadioSim
+        # follows PointSourceData, where a rotation with nothing to turn needs
+        # no reference frequency.
+        ("Q, U, RotationMeasure", "0, 0, 2.0"),
+        ("Q, U, RotationMeasure", "0.0, -0.0, 2.0"),
     ],
 )
 def test_zero_polarization_needs_no_reference_frequency(tmp_path, columns, values):
-    """As in DP3: there is no Q/U to rotate."""
+    """There is no Q/U to rotate (decision D09 item 1, as the owner accepted
+    it)."""
     point = _load(
         tmp_path,
         f"Name, Type, Ra, Dec, I, {columns}",
@@ -649,6 +655,7 @@ def test_zero_polarization_needs_no_reference_frequency(tmp_path, columns, value
     ).point
     np.testing.assert_array_equal(point.stokes_q, [0.0])
     np.testing.assert_array_equal(point.stokes_u, [0.0])
+    np.testing.assert_array_equal(point.ref_freq, [0.0])
     np.testing.assert_array_equal(point.polarization.rotation_measure, [2.0])
     for nu in FREQUENCIES_HZ:
         assert _loaded_qu(point, nu) == (0.0, 0.0)
@@ -800,14 +807,49 @@ def test_qu_without_rotation_measure_are_stored_as_written(tmp_path):
     assert point.polarization is None
 
 
-def test_legacy_fixed_columns_keep_rotation_measure_without_reference(tmp_path):
+@pytest.mark.parametrize("terms", ["-0.7 3.0", "-0.7 0", "0 3.0"])
+def test_legacy_fixed_columns_have_no_reference_for_a_spectrum(tmp_path, terms):
+    """A 12-column row with a reference frequency of 0 cannot carry a spectrum."""
+    path = tmp_path / "fixed.skymodel"
+    path.write_text(f"10.0 20.0 5.0 0.5 -0.2 0.1 0 {terms} 0 0 0\n")
+    with pytest.raises(
+        ValueError,
+        match=r"fixed\.skymodel, line 1: BBS source '': .* needs a positive "
+        r"ReferenceFrequency, and the row has 0 Hz\. In the numeric layout",
+    ):
+        load_bbs(str(path), precision=PrecisionConfig.standard())
+
+
+@pytest.mark.parametrize(("q", "u", "v"), [("0", "0", "0"), ("0", "0", "0.4")])
+def test_legacy_fixed_columns_rotate_nothing_without_q_or_u(tmp_path, q, u, v):
+    """A rotation measure with Q = U = 0 needs no reference frequency, also
+    beside a Stokes V (decision D09 item 1, as the owner accepted it)."""
+    path = tmp_path / "fixed.skymodel"
+    path.write_text(f"10.0 20.0 5.0 {q} {u} {v} 0 0 3.0 0 0 0\n")
+    point = load_bbs(str(path), precision=PrecisionConfig.standard()).point
+    np.testing.assert_array_equal(point.ref_freq, [0.0])
+    np.testing.assert_array_equal(point.stokes_v, [float(v)])
+    np.testing.assert_array_equal(point.polarization.rotation_measure, [3.0])
+
+
+def test_legacy_fixed_columns_carry_a_reference_frequency(tmp_path):
+    """The seventh column of the 12-column form is the reference frequency."""
+    path = tmp_path / "fixed.skymodel"
+    path.write_text("10.0 20.0 5.0 0.5 -0.2 0.1 150e6 -0.7 3.0 0 0 0\n")
+    point = load_bbs(str(path), precision=PrecisionConfig.standard()).point
+    np.testing.assert_array_equal(point.ref_freq, [150e6])
+    np.testing.assert_array_equal(point.spectral_index, [-0.7])
+    np.testing.assert_array_equal(point.polarization.rotation_measure, [3.0])
+
+
+def test_legacy_fixed_columns_load_flat_sources(tmp_path):
     """Files without a format line are outside DP3's rules and load as before."""
     path = tmp_path / "fixed.skymodel"
-    path.write_text("10.0 20.0 5.0 0.5 -0.2 0.1 0 -0.7 3.0 0 0 0\n")
+    path.write_text("10.0 20.0 5.0 0.5 -0.2 0.1 0 0 0 0 0 0\n")
     point = load_bbs(str(path), precision=PrecisionConfig.standard()).point
     np.testing.assert_array_equal(point.stokes_q, [0.5])
     np.testing.assert_array_equal(point.stokes_u, [-0.2])
-    np.testing.assert_array_equal(point.polarization.rotation_measure, [3.0])
+    np.testing.assert_array_equal(point.ref_freq, [0.0])
 
 
 # ---------------------------------------------------------------------------
@@ -867,8 +909,14 @@ REJECTED = (
     pytest.param(
         "Name, Type, Ra, Dec, I, Q, U, RotationMeasure",
         "bad, POINT, 01:00:00, +10.00.00, 10.0, 1.0, 0.5, 2.0",
-        r"'bad'.*needs a ReferenceFrequency or a ReferenceWavelength",
+        r"'bad'.*nonzero Q or U needs a ReferenceFrequency or a ReferenceWavelength",
         id="qu-rm-without-reference",
+    ),
+    pytest.param(
+        "Name, Type, Ra, Dec, I, Q, U, RotationMeasure",
+        "bad, POINT, 01:00:00, +10.00.00, 10.0, 0, 0.5, 2.0",
+        r"'bad'.*nonzero Q or U needs a ReferenceFrequency or a ReferenceWavelength",
+        id="u-only-nonzero-rm-without-reference",
     ),
     pytest.param(
         f"Name, Type, Ra, Dec, I, {REF}, SpectralIndex, Q, U, RotationMeasure, "

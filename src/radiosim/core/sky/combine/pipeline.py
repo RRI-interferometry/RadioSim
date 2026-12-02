@@ -169,7 +169,6 @@ def prepare_sky_model(
             sky,
             nside=64 if nside is None else nside,
             frequencies=requested_freqs,
-            ref_frequency=frequency,
             memmap_path=memmap_path,
             clear_other=True,
             backend=backend,

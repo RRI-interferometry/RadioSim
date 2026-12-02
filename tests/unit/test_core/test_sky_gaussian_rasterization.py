@@ -165,7 +165,6 @@ def test_low_level_combination_rejects_before_binning_or_creating_scratch(
             [gaussian, diffuse],
             ref_nside=NSIDE,
             ref_freqs=FREQUENCIES_HZ,
-            ref_frequency=150e6,
             precision=PRECISION,
             memmap_path=str(scratch),
         )

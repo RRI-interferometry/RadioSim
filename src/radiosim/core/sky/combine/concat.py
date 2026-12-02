@@ -276,7 +276,7 @@ def _concat_extra_columns(models: list[SkyModel]) -> dict[str, np.ndarray]:
 
 def concat_point_sources(
     models: list[SkyModel],
-    reference_frequency: float | None = None,
+    conversion_frequency: float | None = None,
     brightness_conversion: BrightnessConversion | str | None = None,
     precision: PrecisionConfig | None = None,
     allow_lossy_point_materialization: bool = False,
@@ -291,8 +291,9 @@ def concat_point_sources(
     ----------
     models : list of SkyModel
         Models to concatenate.
-    reference_frequency : float, optional
-        Reference frequency for healpix-to-point-source conversion.
+    conversion_frequency : float, optional
+        Channel (Hz) of a lossy HEALPix-to-point-source conversion. It is never
+        the reference frequency of a source that has none.
     brightness_conversion : str, default ``"rayleigh-jeans"``
         Brightness conversion method (carried through to the result).
     precision : PrecisionConfig, optional
@@ -340,7 +341,7 @@ def concat_point_sources(
                 )
             m = materialize_point_sources_model(
                 m,
-                frequency=reference_frequency,
+                frequency=conversion_frequency,
                 lossy=True,
                 clear_other=True,
             )
@@ -388,7 +389,6 @@ def concat_point_sources(
             per_source_reference_frequencies(
                 m.point,
                 model_reference_frequency=m.reference_frequency,
-                fallback=reference_frequency,
             )
             for m in populated
             if m.point is not None
@@ -469,11 +469,13 @@ def concat_point_sources(
             ]
         )
 
-    ref_freq_val = reference_frequency
-    if ref_freq_val is None:
-        positive = ref_freq_arr[ref_freq_arr > 0]
-        if positive.size > 0 and np.allclose(positive, positive[0]):
-            ref_freq_val = float(positive[0])
+    # A label for the model, when every source that has a reference frequency
+    # shares it: never the frequency a caller asked for, and no spectrum is read
+    # from it.
+    ref_freq_val: float | None = None
+    positive = ref_freq_arr[ref_freq_arr > 0]
+    if positive.size > 0 and np.allclose(positive, positive[0]):
+        ref_freq_val = float(positive[0])
 
     logger.info(f"Concatenated {len(populated)} models: {n} total sources")
 

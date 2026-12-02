@@ -173,6 +173,7 @@ class TestBasicBehavior:
             flux_range=(1.0, 5.0),
             dec_deg=-30.0,
             spectral_index=-0.8,
+            reference_frequency=150e6,
             precision=precision,
         )
         assert SkyFormat.POINT_SOURCES in sky.formats
@@ -190,10 +191,11 @@ class TestBasicBehavior:
     def test_typed_loader_replaces_from_catalog(self, precision):
         sky = load_test_sources(
             num_sources=4,
-            reference_frequency=100e6,
+            reference_frequency_hz=100e6,
             precision=precision,
         )
         assert sky.n_point_sources == 4
+        assert np.array_equal(sky.point.ref_freq, np.full(4, 100e6))
 
     def test_typed_loader_requires_precision_keyword(self):
         with pytest.raises(TypeError, match="precision"):
@@ -243,10 +245,14 @@ class TestMaterialization:
         assert sky.formats == {SkyFormat.POINT_SOURCES, SkyFormat.HEALPIX}
         assert sky.n_healpix_pixels == hp.nside2npix(16)
 
-    def test_materialize_healpix_requires_reference_frequency(self, precision):
-        sky = make_point_model(n=5, precision=precision, reference_frequency=None)
-        with pytest.raises(ValueError, match="ref_frequency must be provided"):
-            materialize_healpix_model(sky, nside=16, frequencies=np.array([100e6]))
+    def test_materialize_healpix_needs_a_reference_only_for_a_spectrum(self, precision):
+        with pytest.raises(ValueError, match="no positive reference frequency"):
+            make_point_model(n=5, precision=precision, reference_frequency=None)
+        flat = create_test_sources(num_sources=5, precision=precision)
+        maps = materialize_healpix_model(
+            flat, nside=16, frequencies=np.array([100e6])
+        ).healpix.maps
+        assert int(np.sum(maps > 0)) == 5
 
     def test_empty_point_model_cannot_become_healpix_and_says_so(self, precision):
         """An empty model has a reference frequency; what it lacks is sources."""
@@ -563,8 +569,7 @@ class TestRandomTestSourceDistribution:
             (-85.0, 10.0, -90.0, -75.0),
             (90.0, 30.0, 60.0, 90.0),
             (-90.0, 30.0, -90.0, -60.0),
-            # Narrow bands, where rounding in arcsin(sin(.)) alone leaves the
-            # band at standard precision unless the result is clipped to it.
+            # Narrow bands, where rounding through arcsin(sin(.)) left the band.
             (90.0, 3e-5, 90.0 - 3e-5, 90.0),
             (-90.0, 3e-5, -90.0, -90.0 + 3e-5),
             (85.0, 1e-12, 85.0 - 1e-12, 85.0 + 1e-12),
@@ -609,7 +614,13 @@ class TestRandomTestSourceDistribution:
     def test_empty_declination_band_is_rejected(
         self, num_sources, dec_deg, dec_range_deg, precision
     ):
-        with pytest.raises(ValueError, match=r"dec_range_deg must be >= 0 and dec_deg"):
+        if not np.isfinite(dec_deg):
+            message = "dec_deg must be a finite declination"
+        elif dec_range_deg is not None and dec_range_deg < 0.0:
+            message = "needs a finite dec_range_deg >= 0"
+        else:
+            message = "empty declination band: dec_deg must lie in"
+        with pytest.raises(ValueError, match=message):
             self._draw(num_sources, 1, dec_deg, dec_range_deg, precision)
 
     def test_empty_declination_band_is_rejected_before_any_draw(

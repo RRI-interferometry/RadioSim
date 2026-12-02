@@ -36,6 +36,7 @@ def test_sky(precision):
         flux_range=(0.1, 10.0),
         dec_deg=-30.0,
         spectral_index=-0.7,
+        reference_frequency=100e6,
         precision=precision,
     )
 

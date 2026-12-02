@@ -127,7 +127,6 @@ def test_combine_healpix_shapes_and_keys(conversion, n_freq):
         [a, b],
         ref_nside=nside,
         ref_freqs=freqs,
-        ref_frequency=None,
         brightness_conversion=conversion,
         precision=_precision(),
     )
@@ -144,7 +143,6 @@ def test_combine_healpix_shapes_and_keys(conversion, n_freq):
         "observation_frequencies",
         "coordinate_frame",
         "ordering",
-        "reference_frequency",
     ):
         assert key in out
     assert out["healpix_maps"].shape == (n_freq, npix)
@@ -176,7 +174,6 @@ def test_combine_healpix_two_diffuse_additive(conversion):
         [a, b],
         ref_nside=nside,
         ref_freqs=freqs,
-        ref_frequency=None,
         brightness_conversion=conversion,
         precision=_precision(),
     )
@@ -209,7 +206,6 @@ def test_combine_healpix_rj_linear_scaling():
         [a, b],
         ref_nside=nside,
         ref_freqs=freqs,
-        ref_frequency=None,
         brightness_conversion=conv,
         precision=_precision(),
     )
@@ -217,7 +213,6 @@ def test_combine_healpix_rj_linear_scaling():
         [a2, b2],
         ref_nside=nside,
         ref_freqs=freqs,
-        ref_frequency=None,
         brightness_conversion=conv,
         precision=_precision(),
     )
@@ -244,7 +239,6 @@ def test_combine_healpix_with_point_contribution_raises_peak(conversion):
         [diffuse, point],
         ref_nside=nside,
         ref_freqs=freqs,
-        ref_frequency=150e6,
         brightness_conversion=conversion,
         precision=_precision(),
     )
@@ -252,7 +246,6 @@ def test_combine_healpix_with_point_contribution_raises_peak(conversion):
         [diffuse],
         ref_nside=nside,
         ref_freqs=freqs,
-        ref_frequency=150e6,
         brightness_conversion=conversion,
         precision=_precision(),
     )
@@ -287,7 +280,6 @@ def test_combine_healpix_point_flux_conserved_in_jy(conversion):
         [diffuse, point],
         ref_nside=nside,
         ref_freqs=freqs,
-        ref_frequency=150e6,
         brightness_conversion=conversion,
         precision=_precision(),
     )
@@ -348,7 +340,6 @@ def test_combine_healpix_planck_low_freq_matches_rj():
         [a_rj, b_rj],
         ref_nside=nside,
         ref_freqs=freqs,
-        ref_frequency=None,
         brightness_conversion=BrightnessConversion.RAYLEIGH_JEANS,
         precision=_precision(),
     )
@@ -356,7 +347,6 @@ def test_combine_healpix_planck_low_freq_matches_rj():
         [a_pl, b_pl],
         ref_nside=nside,
         ref_freqs=freqs,
-        ref_frequency=None,
         brightness_conversion=BrightnessConversion.PLANCK,
         precision=_precision(),
     )
@@ -392,28 +382,11 @@ def test_combine_healpix_output_dtype_follows_precision(conversion):
         [a, b],
         ref_nside=nside,
         ref_freqs=freqs,
-        ref_frequency=None,
         brightness_conversion=conversion,
         precision=fast,
     )
     expected = fast.sky_model.get_dtype("healpix_maps")
     assert np.asarray(out["healpix_maps"]).dtype == expected
-
-
-def test_combine_healpix_propagates_ref_frequency():
-    """G2: the accepted ref_frequency surfaces in the output dict."""
-    nside = 8
-    freqs = np.array([150e6])
-    a = _healpix_sky(nside=nside, frequencies=freqs, fill=2.0, name="a")
-    out = combine_healpix(
-        [a],
-        ref_nside=nside,
-        ref_freqs=freqs,
-        ref_frequency=150e6,
-        brightness_conversion=BrightnessConversion.PLANCK,
-        precision=_precision(),
-    )
-    assert out["reference_frequency"] == 150e6
 
 
 # --------------------------------------------------------------------------- #

@@ -118,6 +118,17 @@ def test_default_config_generator_emits_tier1_input_shape(tmp_path):
     assert load_config(output, check_input_paths=True).workflow.save_results
 
 
+def test_default_config_generator_writes_a_flat_sky(tmp_path):
+    output = tmp_path / "generated.yaml"
+    _ = create_default_config(output)
+    (source,) = yaml.safe_load(output.read_text(encoding="utf-8"))["sky_model"][
+        "sources"
+    ]
+    assert source["kind"] == "test_sources"
+    assert source["spectral_index"] == 0.0
+    assert "reference_frequency_hz" not in source
+
+
 def test_shipped_input_model_serializes_and_reloads_at_input_boundary(tmp_path):
     source = REPOSITORY_ROOT / "configs" / "config.yaml"
     input_config = RadioSimConfig.model_validate(

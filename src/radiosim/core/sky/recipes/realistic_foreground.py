@@ -771,10 +771,11 @@ def realistic_foreground_sky(
     Raises
     ------
     ValueError
-        If the threshold chain is physically inconsistent, if the diffuse
-        template is not already scientifically prepared, or if confusion is
-        requested with a non-smooth diffuse layer; also if the catalog would
-        bring extended Gaussian sources, which the HEALPix output cannot hold.
+        If the threshold chain is physically inconsistent, if the bright
+        catalog states no frequency for its fluxes, if the diffuse template is
+        not already scientifically prepared, or if confusion is requested with
+        a non-smooth diffuse layer; also if the catalog would bring extended
+        Gaussian sources, which the HEALPix output cannot hold.
     """
     freqs = np.asarray(frequencies, dtype=np.float64)
     if freqs.size == 0:
@@ -845,7 +846,13 @@ def realistic_foreground_sky(
         cat_sky = _apply_recipe_coverage(cat_sky, region)
         nu = cat_sky.provenance.flux_completeness_freq_hz or cat_sky.reference_frequency
         if nu is None or nu <= 0:
-            nu = float(freqs[0])
+            raise ValueError(
+                f"Bright catalog loader '{bright_catalogs}' states no frequency "
+                "for its fluxes, so its "
+                f"{bright_catalog_flux_min_jy:g} Jy floor cannot be compared with "
+                "the diffuse and confusion layers. For 'test_sources' pass "
+                "bright_catalog_kwargs={'reference_frequency_hz': ...}."
+            )
         return cat_sky, float(nu)
 
     catalog: tuple[SkyModel, float] | None = None

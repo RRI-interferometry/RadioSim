@@ -1286,8 +1286,6 @@ class Simulator:
 
         region = build_sky_region(sky_config.region)
 
-        frequency = float(self._frequencies_hz[0])
-
         # Collect all requested sky models
         sky_models: list[SkyModel] = []
         from radiosim.core.sky.registry import loader_registry
@@ -1397,7 +1395,13 @@ class Simulator:
             sky_models,
             representation=combine_representation,
             nside=requested_nside,
-            frequency=frequency,
+            # Only the channel of a requested lossy HEALPix-to-point
+            # conversion; never a reference frequency for point sources.
+            frequency=(
+                float(self._frequencies_hz[0])
+                if allow_lossy_point_materialization
+                else None
+            ),
             frequencies=self._frequencies_hz,
             allow_lossy=allow_lossy_point_materialization,
             mixed_model_policy=mixed_model_policy,

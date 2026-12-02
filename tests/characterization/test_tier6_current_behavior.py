@@ -1167,7 +1167,6 @@ def test_hybrid_model_under_point_representation_is_now_rejected(
             resolved,
             nside=8,
             frequencies=frequencies,
-            ref_frequency=float(frequencies[0]),
             clear_other=False,
         )
         inflated = np.full_like(hybrid_sky.healpix.maps, 1.0e6)
@@ -2039,13 +2038,21 @@ def test_recommend_executor_is_registry_driven() -> None:
 # platform, read the measured ``raw cube sha256`` from the failure message,
 # confirm it is byte-stable across two runs, and record it as a new
 # observation (the earlier values are void and must not be restored).
+#
+# When that draw was solved from the band edge nearer a pole instead of through
+# ``arcsin``, its declinations moved by rounding only.  The eight ``osx-arm64``
+# cells of ``config.yaml`` moved and were re-measured in two fresh processes per
+# Python environment; no visibility moved by more than 6.6e-16 of the largest
+# one, and with only the declination step reverted all eight earlier values
+# reproduce.  ``receptor_circular_example.yaml`` (three sources) did not move.
+# No cell of another platform was left in these tables to drop.
 _SHIPPED_CONFIG_PRE_TAPER_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = {
     "config.yaml": {
         "osx-arm64-py311": (
-            "d701a024c04d417fa433cd1cca5dd64d3595821df1f753dcafdb9430ec653cb0",
+            "6b5b89500d6095806ec187299690a9bb6fb8e26ddad9165ce011e6cd3a6cc69a",
         ),
         "osx-arm64-py312": (
-            "756ed160d711c2b4ee8bf18fed86d7901fc3e2491bc374aaa1c9cd65d8b8f8d4",
+            "4484ba6b9ea5ae0f4927e029b9a4bd0f426df2ee7973aeb35fd5b3db0d2468df",
         ),
     },
     "receptor_circular_example.yaml": {
@@ -2077,10 +2084,10 @@ _SHIPPED_CONFIG_PRE_TAPER_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = 
 _SHIPPED_CONFIG_PRE_TAPER_CUBE_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "config.yaml": {
         "osx-arm64-py311": (
-            "89cf491687c51b870bb2317b1889604b57640c4a9af14a5fe72679cc9922a32e",
+            "14579529387d6aa9f57d9dd6692aece9c2249689382f844fa0907da8eb570e93",
         ),
         "osx-arm64-py312": (
-            "cd53d35b296fe69f65fde36a1d7c2f09d214e11b6cab1b1a3eb97422740250b0",
+            "998dafaf978fa6e33b47c32b564db60cc77a56bf6c4c861d7ecd5eb59966fa90",
         ),
     },
     "receptor_circular_example.yaml": {
@@ -2112,14 +2119,15 @@ def _raw_cube_digest(cube: Any) -> str:
 # py312 cube cells were re-measured (two fresh processes each) when the rime
 # solver began running under, and recording, the pinned offline IERS table.
 # All four cells of each configuration were re-measured again (two fresh
-# processes each) when the random test-source declination law changed.
+# processes each) when the random test-source declination law changed, and the
+# ``config.yaml`` cells once more when its rounding did (see above).
 _SHIPPED_CONFIG_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = {
     "config.yaml": {
         "osx-arm64-py311": (
-            "4cb25b41e015e625c06dfe5567985d807873d6fa727ce9a93a4fdf289d9f347a",
+            "9b88211ff8e9080dfd02f985b2a0c9c9defc01f1fec088a5305403a2c2797c0a",
         ),
         "osx-arm64-py312": (
-            "750e4cc3a1f8a4985925aa3c825a8d561f8f5fea295bfc0ba99f678327d6826b",
+            "32fc194bf41d453e33b3915a2e88bb1f7929ceff6b986b9d8ce9625b0eaa894e",
         ),
     },
     "receptor_circular_example.yaml": {
@@ -2134,10 +2142,10 @@ _SHIPPED_CONFIG_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = {
 _SHIPPED_CONFIG_CUBE_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "config.yaml": {
         "osx-arm64-py311": (
-            "2b5aaf164f7f29ac4da609ed3a1606909f5b7c9315e39991bad2365917094c33",
+            "710def464fa2734b2d28012e194e04e5a9e7a7fd7d9ecdc1285ed1cbe599c15e",
         ),
         "osx-arm64-py312": (
-            "932fdda8c85b9e93e2adf4eb3382f2dca839714e78aebcecc57bc9a68e777c83",
+            "a763caf0757773d6a68737a26d26f3e3d8021db33ac649f16a99bd484ccc9202",
         ),
     },
     "receptor_circular_example.yaml": {

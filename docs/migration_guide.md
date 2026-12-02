@@ -1173,6 +1173,73 @@ the old sign. No characterization pin uses `aperture_physics`, and none moved.
   resolved. `radiosim.core.beam.runtime.check_beam_plans` runs the beam rules
   `load_beam_system` applies before its first handler.
 
+## Reference frequency of synthetic sources (2026-12-01)
+
+A spectrum needs the frequency at which its flux is defined. What changes:
+
+- **`PointSourceData` (and `create_from_arrays`, `create_test_sources` and
+  every loader that builds one) refuses a source** with a nonzero spectral
+  index or spectral coefficient, or a nonzero rotation measure and a nonzero
+  Stokes Q or U (at the reference or in a sampled spectrum), and no positive,
+  finite `ref_freq`. A rotation measure on a source whose Q and U are 0 at every
+  frequency rotates nothing; that source needs no reference frequency and keeps
+  its rotation measure as stored (decision D09 item 1). It kept such a source and gave it a flat, unrotated spectrum, or
+  one anchored at the first observing channel: in a sky of several entries, in
+  HEALPix form, or under `mmode`. Pass `ref_freq` or `reference_frequency`.
+  BBS rows are refused too, with the file and line in the message, when they
+  have a nonzero `SpectralIndex`, or a `RotationMeasure` with a nonzero Q or U
+  (also when Q and U are given as a nonzero `PolarizedFraction` and an angle,
+  or at a `ReferenceWavelength`), and no positive `ReferenceFrequency` in the
+  row or as the format line's default. In the numeric layout of a file without
+  a format line the seventh column is the reference frequency, and the same
+  rule holds for it. A `RotationMeasure` with Q = U = 0, or with a
+  `PolarizedFraction` of 0, loads without a reference frequency, in every
+  form; DP3 refuses the form with explicit `Q = 0, U = 0` and neither a
+  reference frequency nor a wavelength, which fix 25 refused too. A BBS row
+  with neither a spectral index nor a reference frequency loads flat (it was
+  stored with an index of -0.7).
+- **A `pyradiosky_file` component with a nonzero `spectral_index` and a
+  `reference_frequency` of 0 Hz is refused** by `PointSourceData`. The message
+  names no file: its row numbers count the components kept after the flux cut
+  and the region filter, not the file's components. `reference_frequency_hz`
+  does not fill such a component; write its reference frequency into the file.
+- **Writing a flat synthetic sky to BBS needs `reference_frequency_hz`.**
+  `write_bbs` refuses a source without a reference frequency unless
+  `reference_frequency_hz` is given, and a flat `test_sources` sky (the default,
+  also of `radiosim simulate`) has none.
+- **`test_sources` takes `reference_frequency_hz`** in a configuration and in
+  `load_test_sources` (it was a Python-only `reference_frequency`). Config
+  validation requires it with a nonzero `spectral_index`.
+- **The default spectral index is 0** in `test_sources`,
+  `create_test_sources` and `create_from_arrays` (it was -0.7). To keep a
+  slope write, for example, `spectral_index: -0.7` and
+  `reference_frequency_hz: 150.0e6`. The default sky of `radiosim simulate`
+  and of the `radiosim init` template is flat.
+- **`flux_min` and `flux_max` are given together or not at all.** One without
+  the other was ignored in favour of 1 to 10 Jy. `realistic_foreground` passes
+  its flux floor as `flux_min`, so `bright_catalogs: test_sources` needs
+  `bright_catalog_kwargs: {flux_max: ...}`, and `reference_frequency_hz` for
+  the frequency of that floor.
+- **Arguments of `create_test_sources` through Python.** It refuses a
+  `reference_frequency` that is not positive and finite, a non-finite `dec_deg`, a `dec_deg` outside [-90, 90] with
+  `distribution="uniform"`, and a negative or non-finite `dec_range_deg` with
+  `distribution="random"`.
+- **Random declinations move by rounding**, and in a narrow band at a pole by
+  much more; right ascensions and fluxes for a seed do not change.
+- Removed parameters: `ref_frequency` of `materialize_healpix_model`,
+  `combine_healpix` and the internal combine functions,
+  `reference_frequency` of `PointSourceData.as_source_arrays`, and `fallback`
+  of `per_source_reference_frequencies`. `concat_point_sources` renames
+  `reference_frequency` to `conversion_frequency`. A combined model's
+  `reference_frequency` is the one its point sources with a reference share, or
+  `None`;
+  it was the `frequency` given to `prepare_sky_model`.
+
+Characterization: the eight `osx-arm64-py311` and `osx-arm64-py312` cells of
+`configs/config.yaml` in `tests/characterization/test_tier6_current_behavior.py`
+are re-measured, each in two fresh processes. The tables hold no cell of
+another platform, and none could be measured.
+
 ## Bright-source subtraction states its gate mode (2026-12-01)
 
 - `subtract_bright_sources(...)` needs `gate_mode="reference"` or

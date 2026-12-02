@@ -1249,8 +1249,18 @@ Simple point sources for testing:
        flux_range=(2.0, 8.0),
        dec_deg=-30.0,
        spectral_index=-0.8,
+       reference_frequency=150e6,  # Hz, where flux_range is defined
        precision=precision,
    )
+
+Every source has the spectrum
+``S(nu) = S (nu / reference_frequency) ** spectral_index``. The default
+``spectral_index`` is 0 (flat), which needs no reference frequency; a nonzero
+one without a reference frequency is an error, because no observing channel is
+ever used in its place. The point and HEALPix representations have the same
+spectrum; a point sky has it under either simulator (``mmode`` takes no HEALPix
+sky). In a configuration the field is
+``reference_frequency_hz``.
 
 The default ``distribution="uniform"`` is deterministic: a ring of
 ``num_sources`` sources at ``dec_deg``, right ascensions ``360 i / n`` deg,
@@ -1260,7 +1270,9 @@ positions **uniform on the sphere** inside the declination band
 (``dec_range_deg`` defaults to 10): right ascension uniform on ``[0, 360)``
 deg, ``sin(dec)`` uniform between the sines of the band edges (so the density
 per degree of declination is proportional to ``cos(dec)``, not flat), and flux
-uniform on ``flux_range``. The three are drawn in that order from
+uniform on ``flux_range`` (``flux_min`` and ``flux_max`` in a configuration,
+given together or not at all). A band that touches a pole keeps its resolution
+however narrow it is. The three are drawn in that order from
 ``numpy.random.default_rng(seed)``; a fixed ``seed`` reproduces the sky, and
 the seed used is recorded in ``provenance.rng_seed``.
 
@@ -1279,6 +1291,12 @@ Configuration:
          seed: 42
          dec_deg: -30.0
          dec_range_deg: 10.0
+         spectral_index: -0.7
+         reference_frequency_hz: 150.0e6
+
+The default provenance declares full-sky coverage whatever the declination
+band: the sources are the whole synthetic sky, and nothing exists outside the
+band. Set ``provenance_override`` to declare otherwise.
 
 Extragalactic Point Sources (Mittal et al. 2024)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -1391,11 +1409,22 @@ Define custom point sources programmatically using ``create_from_arrays()``:
        dec_rad=np.deg2rad([-30.0, -30.0]),
        flux=np.array([10.0, 5.0]),
        spectral_index=np.array([-0.7, -0.8]),
+       reference_frequency=150e6,  # Hz, where flux is defined
        precision=precision,
    )
 
 RadioSim keeps custom catalogs in columnar arrays rather than per-source
 dictionaries, so ``create_from_arrays()`` is the direct construction API.
+
+An omitted ``spectral_index`` is 0 (flat). Every source with a nonzero
+spectral index or spectral coefficient, or with a nonzero rotation measure and
+a nonzero Stokes Q or U, needs a positive reference frequency, from ``ref_freq`` (Hz, one per source) or
+``reference_frequency`` (Hz, for every source when ``ref_freq`` is omitted).
+A missing one is an error, whichever way the source was built: the check is in
+``PointSourceData``, so it also covers files that state a slope and no
+reference frequency. A rotation measure on a source whose Q and U are 0 at
+every frequency rotates nothing, so that source needs no reference frequency
+and keeps its rotation measure as stored (decision D09 item 1).
 
 Polarized Sources
 ^^^^^^^^^^^^^^^^^
@@ -1409,6 +1438,7 @@ Include polarization (Stokes I, Q, U, V):
        dec_rad=np.deg2rad([-30.0]),
        flux=np.array([10.0]),
        spectral_index=np.array([-0.7]),
+       reference_frequency=150e6,
        stokes_q=np.array([1.0]),
        stokes_u=np.array([0.5]),
        stokes_v=np.array([0.0]),

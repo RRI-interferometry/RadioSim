@@ -896,9 +896,7 @@ def test_uncut_catalog_would_count_the_faint_channels_twice(
 
     sky, catalog = _population()
     cleaned = _subtract(sky, "per_channel", catalog=catalog)
-    monkeypatch.setattr(
-        engine, "cut_catalogs_per_channel", lambda models, ref_frequency: models
-    )
+    monkeypatch.setattr(engine, "cut_catalogs_per_channel", lambda models: models)
     combined = prepare_sky_model([cleaned, catalog], representation="healpix_map")
     for channel in range(3):
         flux = _population_flux(channel)

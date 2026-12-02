@@ -55,11 +55,11 @@ Start from a template
 HERA-like ``antenna_layout.txt`` it names, so the template is valid wherever it
 is created (an installed package does not ship the repository's
 ``antenna_layout_examples/``). Unedited it simulates ten synthetic
-``test_sources`` (no download), two 60 s integrations in three 1 MHz channels
-at 100-102 MHz, with the ``rime`` solver on NumPy and ``offline: true``, and
-writes ``output/starter/visibilities.h5`` beside the template; later runs take
-the next free ``starter-NNN`` directory. Relative paths in the template resolve
-against its own directory.
+``test_sources`` with a flat spectrum (no download), two 60 s integrations in
+three 1 MHz channels at 100-102 MHz, with the ``rime`` solver on NumPy and
+``offline: true``, and writes ``output/starter/visibilities.h5`` beside the
+template; later runs take the next free ``starter-NNN`` directory. Relative
+paths in the template resolve against its own directory.
 
 YAML construction
 -----------------

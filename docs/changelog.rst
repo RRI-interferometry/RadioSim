@@ -214,6 +214,101 @@ Changed
 Fixed
 ^^^^^
 
+- **Breaking:** synthetic sources, and every other point source, now have a
+  stated reference frequency or a flat spectrum, and random test-source
+  declinations keep their resolution at a pole. What changes:
+
+  - ``PointSourceData`` refuses a row with a nonzero spectral index or spectral
+    coefficient, or a nonzero rotation measure on a row with a nonzero Stokes Q
+    or U (at the reference or in a sampled spectrum), and no positive, finite
+    ``ref_freq``, so ``create_from_arrays``, ``create_test_sources`` and the
+    loaders do too. A rotation measure on a row whose Q and U are 0 at every
+    frequency rotates nothing: that row needs no reference frequency and keeps
+    its rotation measure as stored (decision D09 item 1, as the owner
+    accepted it). DP3 loads such a BBS row when its polarization is a
+    ``PolarizedFraction`` of 0 or ``Q = U = 0`` at a ``ReferenceWavelength``,
+    and refuses ``Q = U = 0`` with neither a reference frequency nor a
+    wavelength; RadioSim loads all three. Such
+    a source used to be kept with ``ref_freq`` 0 and had no single spectrum: a
+    ``test_sources`` entry with ``spectral_index: -2`` had the same flux at 100
+    and 200 MHz in point form, and a 200/100 MHz kelvin ratio of 0.0625 in
+    HEALPix form (0.25 is a flat source), and with a second sky entry the first
+    observing channel became its reference. A rotation measure of a polarized
+    source without a reference was ignored in a one-entry ``rime`` sky. In 96
+    generated ``pyradiosky_file`` loads ('full', 'subband', 'spectral_index' and
+    'flat' files, some rows at 0 Hz; four ``reference_frequency_hz`` choices) 95
+    loaded before, 32 of them with a slope and no reference; 63 load now, none of
+    them so, and the 32 are refused naming their rows. The same 24 files through
+    ``skyh5_multifile`` load 8 times before and now, never with a slope: that
+    loader takes only single-channel 'full' and 'subband' files. BBS rows with a
+    ``SpectralIndex``, or a ``RotationMeasure`` with a nonzero Q or U, and no
+    reference frequency are refused with the file and line, also in the numeric
+    layout of a file without a format line, whose seventh column is the
+    reference frequency. A BBS row with neither an index nor a
+    reference frequency loads flat; it was stored with an index of -0.7 that
+    nothing applied in a one-entry ``rime`` sky.
+  - No observing channel stands in for a missing reference frequency in the
+    point and HEALPix combination, HEALPix materialization, the
+    ``test_sources`` HEALPix form, ``Simulator`` setup or
+    ``realistic_foreground``, whose bright catalogue must now state the
+    frequency of its fluxes. The first channel is still the reference of a
+    lossy HEALPix-to-point conversion
+    (``visibility.allow_lossy_point_materialization``), where it is the channel
+    the fluxes are read from. For a common ``spectral_index`` of -0.7 and a
+    reference of 137 MHz, on no channel, each visibility of a 20-source ring on
+    three baselines equals the flat sky's times ``(nu / nu0) ** -0.7`` to 1e-12
+    relative, with and without a second entry that never rises and for a band
+    starting at 100 or at 150 MHz.
+  - ``test_sources`` takes ``reference_frequency_hz``, in a configuration (which
+    requires it with a nonzero ``spectral_index``) and in ``load_test_sources``,
+    where it replaces ``reference_frequency``. The default spectral index of
+    ``test_sources``, ``create_test_sources`` and ``create_from_arrays`` is 0
+    instead of -0.7.
+  - The sky of the ``radiosim init`` template is flat (it stated a
+    ``spectral_index`` of -0.7, which a ``rime`` run did not apply), and so is
+    the default sky of ``radiosim simulate``. There is no option to use a
+    channel as the reference frequency.
+  - ``flux_min`` or ``flux_max`` alone is refused by ``load_test_sources`` and by
+    config validation. It was ignored: ``flux_min=20`` gave fluxes of 1 to 10
+    Jy. ``realistic_foreground`` gives its flux floor as ``flux_min``, so
+    ``bright_catalogs: test_sources`` needs ``flux_max`` in
+    ``bright_catalog_kwargs``.
+  - ``distribution: random`` measures each declination from the band edge nearer
+    a pole instead of through ``arcsin``. Bands of half-width 1e-6 deg: 2
+    distinct declinations in 100,000 draws at either pole before, more than
+    99,000 now; 549 in 1,000,000 at 89.9999 deg before, more than 99,000 in
+    100,000 now. Against a 60-digit inverse of the band's CDF, in one sample
+    (400 draws per band, 22 bands from zero width to the full sky), the largest
+    error in degrees is 7.3 times the spacing of doubles at the band edge (band
+    [-90, 89]; at most 2.7 in the other bands of that sample); it was 5e7 for a
+    1e-6 deg cap and 404 for [89, 90]. The review's sample of 336 bands gave at
+    most 8.9 (band [-89, 90]); wide bands that cross the equator lose a few
+    spacings against the earlier form. Right ascensions, fluxes and Stokes columns for a seed are
+    bit-identical in the 180 random skies compared (3 seeds, up to 100,000
+    sources, 10 bands, standard and fast precision). Their declinations at
+    standard precision moved by at most 4e-14 deg for the full sky and the bands
+    that stay 10 deg or more from a pole, 1.2e-12 deg in [-90, -60] (2.6e-12 deg
+    in the review's sample), 1.5e-11 deg
+    in [84, 90], 3.6e-9 deg in a 2e-6 deg band at 89.9999 deg and 7.1e-7 deg in
+    the 1e-6 deg cap.
+  - ``create_test_sources`` refuses a ``reference_frequency`` that is not
+    positive and finite; it was accepted.
+  - ``create_test_sources`` refuses a non-finite ``dec_deg`` (a NaN gave a
+    full-sky random band, or NaN positions in a ring), a ring outside
+    [-90, 90] deg, and, in random mode, a non-finite or negative
+    ``dec_range_deg`` (-1e-20 was accepted at 30 deg). ``dec_deg`` and
+    ``dec_range_deg`` of -0.0 give a ring at the equator; numpy rejected them.
+    The debug log names the seed used. The default provenance still declares
+    full-sky coverage for any band, now documented: the sources are the whole
+    synthetic sky.
+
+  Pins: ``configs/config.yaml`` draws a random sky, and its eight osx-arm64
+  cells (production and pre-exact-taper ablation; scientific fingerprint and raw
+  cube; Python 3.11 and 3.12) are re-measured. No visibility moved by more than
+  6.6e-16 of the largest one, and with the earlier declination step restored all
+  eight earlier values reproduce. ``configs/receptor_circular_example.yaml``,
+  also random, did not move. The tables held no cell of another platform.
+
 - An antenna name holding NUL is refused when the instrument is resolved,
   naming the antenna, before any run and whatever the output. HDF5,
   Measurement Set and summary JSON refused it only after the solver had run,

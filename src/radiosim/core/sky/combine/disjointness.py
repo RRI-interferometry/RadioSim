@@ -407,13 +407,8 @@ def resolve_brightness_conversion(
 def resolve_combination_params(
     models: list[SkyModel],
     representation: SkyFormat | str | None,
-    frequency: float | None,
-    ref_frequency: float | None,
-) -> tuple[SkyFormat, float | None, float | None]:
-    """Auto-detect representation and resolve frequency defaults.
-
-    Returns (representation, frequency, ref_frequency).
-    """
+) -> SkyFormat:
+    """Return the requested representation, auto-detected when omitted."""
     # Coerce string to SkyFormat
     if isinstance(representation, str) and not isinstance(representation, SkyFormat):
         representation = SkyFormat(representation)
@@ -426,8 +421,4 @@ def resolve_combination_params(
             else SkyFormat.POINT_SOURCES
         )
 
-    freq = frequency
-    if ref_frequency is None:
-        ref_frequency = freq
-
-    return representation, freq, ref_frequency
+    return representation
