@@ -44,6 +44,7 @@ def load_gleam(
     brightness_conversion: str = "rayleigh-jeans",
     *,
     precision: PrecisionConfig,
+    vizier_host: str,
     region: SkyRegion | None = None,
     max_rows: int | None = None,
     allow_full_catalog: bool = False,
@@ -61,6 +62,9 @@ def load_gleam(
         ``"gleam_gal"``.
     precision : PrecisionConfig
         Precision configuration for array dtypes.
+    vizier_host : str
+        The VizieR server to ask, such as ``"vizier.cfa.harvard.edu"``;
+        required, no default.
 
     Returns
     -------
@@ -75,6 +79,7 @@ def load_gleam(
         flux_limit,
         brightness_conversion,
         precision=precision,
+        vizier_host=vizier_host,
         region=region,
         max_rows=max_rows,
         allow_full_catalog=allow_full_catalog,
@@ -94,6 +99,7 @@ def load_mals(
     brightness_conversion: str = "rayleigh-jeans",
     *,
     precision: PrecisionConfig,
+    vizier_host: str,
     region: SkyRegion | None = None,
     max_rows: int | None = None,
     allow_full_catalog: bool = False,
@@ -122,6 +128,9 @@ def load_mals(
         other release raises ``ValueError``.
     precision : PrecisionConfig
         Precision configuration for array dtypes.
+    vizier_host : str
+        The VizieR server to ask, such as ``"vizier.cfa.harvard.edu"``;
+        required, no default.
 
     Returns
     -------
@@ -140,6 +149,7 @@ def load_mals(
         flux_limit,
         brightness_conversion,
         precision=precision,
+        vizier_host=vizier_host,
         region=region,
         max_rows=max_rows,
         allow_full_catalog=allow_full_catalog,
@@ -210,6 +220,9 @@ def _simple_loader_doc(catalog_key: str, selection_doc: str) -> str:
         f"    Conversion method: 'planck' or 'rayleigh-jeans'.\n"
         f"precision : PrecisionConfig\n"
         f"    Precision configuration for array dtypes.\n"
+        f"vizier_host : str\n"
+        f"    The VizieR server to ask, such as 'vizier.cfa.harvard.edu';\n"
+        f"    required, no default.\n"
         f"region : SkyRegion, optional\n"
         f"    Spatial filter.\n"
         f"{selection_doc}\n"
@@ -232,6 +245,7 @@ def _make_selecting_vizier_loader(catalog_key: str):
         brightness_conversion: str = "rayleigh-jeans",
         *,
         precision: PrecisionConfig,
+        vizier_host: str,
         region: SkyRegion | None = None,
         max_rows: int | None = None,
         allow_full_catalog: bool = False,
@@ -242,6 +256,7 @@ def _make_selecting_vizier_loader(catalog_key: str):
             flux_limit,
             brightness_conversion,
             precision=precision,
+            vizier_host=vizier_host,
             region=region,
             max_rows=max_rows,
             allow_full_catalog=allow_full_catalog,
@@ -274,6 +289,7 @@ def _make_simple_vizier_loader(catalog_key: str):
         brightness_conversion: str = "rayleigh-jeans",
         *,
         precision: PrecisionConfig,
+        vizier_host: str,
         region: SkyRegion | None = None,
         max_rows: int | None = None,
         allow_full_catalog: bool = False,
@@ -283,6 +299,7 @@ def _make_simple_vizier_loader(catalog_key: str):
             flux_limit,
             brightness_conversion,
             precision=precision,
+            vizier_host=vizier_host,
             region=region,
             max_rows=max_rows,
             allow_full_catalog=allow_full_catalog,
@@ -324,6 +341,7 @@ def load_lotss(
     brightness_conversion: str = "rayleigh-jeans",
     *,
     precision: PrecisionConfig,
+    vizier_host: str,
     region: SkyRegion | None = None,
     max_rows: int | None = None,
     allow_full_catalog: bool = False,
@@ -344,6 +362,9 @@ def load_lotss(
         Conversion method: "planck" or "rayleigh-jeans".
     precision : PrecisionConfig
         Precision configuration for array dtypes.
+    vizier_host : str
+        The VizieR server to ask, such as ``"vizier.cfa.harvard.edu"``;
+        required, no default.
 
     Returns
     -------
@@ -362,6 +383,7 @@ def load_lotss(
         flux_limit,
         brightness_conversion,
         precision=precision,
+        vizier_host=vizier_host,
         region=region,
         max_rows=max_rows,
         allow_full_catalog=allow_full_catalog,

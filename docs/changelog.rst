@@ -155,6 +155,38 @@ Added
 Changed
 ^^^^^^^
 
+- **Breaking:** every VizieR catalogue load states the VizieR server it asks,
+  with no default (queue row 131). The setting is ``vizier_host``: a keyword of
+  every VizieR loader, ``get_catalog_columns`` and
+  ``get_catalog_info(..., live=True)``; a field of ``gleam``, ``mals`` and
+  ``lotss`` sources, ``options.vizier_host`` of the other VizieR kinds and
+  ``bright_catalog_kwargs.vizier_host`` of a ``realistic_foreground`` source
+  whose bright catalogue is a VizieR one (the default ``gleam`` is); and
+  ``--vizier-host`` of ``radiosim simulate --sky-model gleam`` and
+  ``radiosim status``. A load without it is refused by name before any
+  request; a source that loads no VizieR catalogue (RACS, ``test_sources``,
+  the diffuse models) is not asked. Every request of a load goes to
+  ``https://<vizier_host>/viz-bin/...``: the client is built for the stated
+  host, so astroquery's ``conf.server`` and ``astroquery.cfg`` no longer
+  choose it and a host outside astroquery's list of mirrors (IDIA's
+  ``vizier.idia.ac.za``) is asked like any other. The availability check
+  probes the stated host, errors name it, and ``provenance.notes`` record it
+  (``vizier/nvss (host=vizier.cfa.harvard.edu)``). Before, every load asked
+  astroquery's configured host, ``vizier.cds.unistra.fr`` unless its
+  configuration file named another, and CDS answered HTTP 404 on 2026-12-02.
+  Request bodies and loaded rows for a given host are unchanged: the 15
+  recorded answers, each loaded with ``max_rows=25`` and no region, with
+  ``max_rows=25`` in a whole-sky cone and in a whole-sky cone alone (45
+  loads), sent the same URLs and bodies and gave the same rows, bands and
+  errors as the parent with CfA named in ``astroquery.cfg``; only the notes
+  gained the host. Live on 2026-12-02 at 19:07 UTC a 50 mJy ``nvss`` load at
+  CfA in a 1 deg cone at (150, +2) deg loaded 10 rows with ``astroquery.cfg``
+  naming CDS; at IDIA the same load timed out after 60 s. In
+  ``radiosim.utils.network`` VizieR has no default endpoint
+  (``SERVICE_ENDPOINTS["vizier"]`` is ``(None, 443)``), and
+  ``check_all_services`` probes it only when given ``vizier_host``. The
+  shipped ``configs/realistic_foreground_example.yaml`` names CfA. See
+  ``docs/migration_guide.md``.
 - **Breaking:** an ``mwa_metafits`` instrument source requires
   ``antenna_numbering``, with no default: ``tile`` (the TILEDATA ``Tile``
   column, pyuvdata's numbering), ``correlator_input`` (the ``Antenna`` column,

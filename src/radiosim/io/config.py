@@ -62,6 +62,8 @@ from radiosim.core.sky.containers.constants import (
 )
 from radiosim.io.model_base import StrictFrozenModel
 from radiosim.io.result_format import ResultFormat
+from radiosim.utils.vizier_host import VIZIER_HOST_FIELD as _VIZIER_HOST_OPTION
+from radiosim.utils.vizier_host import validate_vizier_host
 
 if TYPE_CHECKING:
     from radiosim.core.runtime_config import ResolvedConfiguration
@@ -976,7 +978,16 @@ def _validate_registered_options(
         annotations = {}
     signature = inspect.signature(definition.loader)
     validated: dict[str, Any] = {}
+    if _VIZIER_HOST_OPTION in source_to_loader and _VIZIER_HOST_OPTION not in provided:
+        # A VizieR catalogue has no default host: the setting is asked for
+        # whenever one is loaded.
+        _ = validate_vizier_host(None, where=f"{field_name}.{_VIZIER_HOST_OPTION}")
     for source_name, value in provided.items():
+        if source_name == _VIZIER_HOST_OPTION:
+            validated[source_name] = validate_vizier_host(
+                value, where=f"{field_name}.{_VIZIER_HOST_OPTION}"
+            )
+            continue
         if source_name in {"flux_limit", "max_rows", "allow_full_catalog"}:
             validated[source_name] = _validate_catalog_option(source_name, value)
             continue
@@ -1014,6 +1025,19 @@ def _validate_registered_options(
                 f"option {source_name!r} has an invalid value: {exc.errors()[0]['msg']}"
             ) from exc
     return _freeze_dict(validated)
+
+
+def _loader_takes_vizier_host(kind: str) -> bool:
+    """Whether the registered loader ``kind`` names loads from VizieR (it
+    maps the ``vizier_host`` setting); an unknown kind is left to the checks
+    that report it."""
+    from radiosim.core.sky.registry import loader_registry
+
+    try:
+        definition = loader_registry.definition(kind)
+    except (KeyError, ValueError):
+        return False
+    return _VIZIER_HOST_OPTION in definition.config_fields.values()
 
 
 def _alias_row_selections(kind: str) -> tuple[str, ...]:
@@ -1094,6 +1118,18 @@ class RealisticForegroundSourceConfig(SkySourceConfig):
             )
         return copied
 
+    @model_validator(mode="after")
+    def require_vizier_host(self) -> RealisticForegroundSourceConfig:
+        """A VizieR bright catalogue needs its host even when no other option
+        is given (``bright_catalog_kwargs`` omitted)."""
+        if self.bright_catalog_kwargs is None and _loader_takes_vizier_host(
+            self.bright_catalogs
+        ):
+            _ = validate_vizier_host(
+                None, where=f"bright_catalog_kwargs.{_VIZIER_HOST_OPTION}"
+            )
+        return self
+
     @override
     def _build_loader_request(
         self, context: SkyLoaderRequestContext
@@ -1122,7 +1158,25 @@ class RealisticForegroundSourceConfig(SkySourceConfig):
         return self.kind, kwargs
 
 
-class GleamSourceConfig(FullCatalogPointSourceConfig):
+class VizierCatalogSourceConfig(FullCatalogPointSourceConfig):
+    """A typed VizieR catalogue source: ``vizier_host`` is required, with no
+    default, and every request of the load goes there."""
+
+    vizier_host: str
+
+    @field_validator("vizier_host", mode="before")
+    @classmethod
+    def validate_vizier_host_value(cls, value: Any) -> str:
+        return validate_vizier_host(value)
+
+    @override
+    def _build_catalog_kwargs(self, context: SkyLoaderRequestContext) -> dict[str, Any]:
+        kwargs = super()._build_catalog_kwargs(context)
+        kwargs[_VIZIER_HOST_OPTION] = self.vizier_host
+        return kwargs
+
+
+class GleamSourceConfig(VizierCatalogSourceConfig):
     kind: Literal["gleam"] = "gleam"
     flux_limit: NonNegativeFiniteFloat = 1.0
     catalog: str = "gleam_egc"
@@ -1136,7 +1190,7 @@ class GleamSourceConfig(FullCatalogPointSourceConfig):
         return self.kind, kwargs
 
 
-class MalsSourceConfig(FullCatalogPointSourceConfig):
+class MalsSourceConfig(VizierCatalogSourceConfig):
     kind: Literal["mals"] = "mals"
     flux_limit: NonNegativeFiniteFloat = 1.0
     release: str = "dr2"
@@ -1170,7 +1224,7 @@ class MalsSourceConfig(FullCatalogPointSourceConfig):
         return self.kind, kwargs
 
 
-class LotssSourceConfig(FullCatalogPointSourceConfig):
+class LotssSourceConfig(VizierCatalogSourceConfig):
     kind: Literal["lotss"] = "lotss"
     flux_limit: NonNegativeFiniteFloat = 0.001
     release: str = "dr2"

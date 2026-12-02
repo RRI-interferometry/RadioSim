@@ -63,6 +63,10 @@ from tests.fixtures.wenss_answers import (
     answers,
 )
 
+# The VizieR host every load of this file states (no request leaves the
+# test process: the client is replaced).
+VIZIER_HOST = "vizier.example.invalid"
+
 PRECISION = PrecisionConfig.standard()
 # pi to 50 decimals, so radians are exact to far below one float64 ulp.
 PI = Fraction("3.14159265358979323846264338327950288419716939937510")
@@ -347,7 +351,8 @@ class _CapturedVizier:
 
     queue: list[tuple[dict, bytes, int]] = []
 
-    def __init__(self, columns, row_limit):
+    def __init__(self, columns, row_limit, vizier_server=None):
+        self.vizier_server = vizier_server
         self.columns = list(columns)
         self.row_limit = row_limit
         self.column_filters: dict[str, str] = {}
@@ -415,7 +420,9 @@ def _load(case: str, selection: str | None, captured, *, answered_by=None, **ove
         kwargs["max_rows"] = max_rows
     if selection is not None:
         kwargs["row_selection"] = selection
-    sky = loader_registry.loader("wenss")(region=region, precision=PRECISION, **kwargs)
+    sky = loader_registry.loader("wenss")(
+        region=region, precision=PRECISION, **kwargs, vizier_host=VIZIER_HOST
+    )
     assert fake.queue == [], "a captured answer was not asked for"
     return sky
 
@@ -542,8 +549,10 @@ def test_each_load_gives_its_rows_at_their_part_s_frequency(captured, case, sele
             "; VizieR stopped the query at max_rows=25; the rows are not a complete "
             "sample and an identical request may return others"
         )
-        assert sky.provenance.notes == f"vizier/wenss (row_selection={selection})" + (
-            stopped if case == "max_rows" else ""
+        assert (
+            sky.provenance.notes
+            == f"vizier/wenss (host={VIZIER_HOST}, row_selection={selection})"
+            + (stopped if case == "max_rows" else "")
         )
 
 
@@ -559,7 +568,10 @@ def test_every_case_with_rows_loads_rows_in_every_selection_but_the_10as_ones():
 def test_the_default_selection_is_sources(captured):
     sky = _load("main_1deg", None, captured, answered_by="main_1deg.sources")
     assert len(_loaded(sky)) == len(_expected("main_1deg", "sources")) == 62
-    assert sky.provenance.notes == "vizier/wenss (row_selection=sources)"
+    assert (
+        sky.provenance.notes
+        == f"vizier/wenss (host={VIZIER_HOST}, row_selection=sources)"
+    )
     assert VIZIER_POINT_CATALOGS["wenss"].default_row_selection == "sources"
 
 
@@ -984,7 +996,10 @@ def _load_unchecked(load: str, case: str, monkeypatch) -> list[tuple[int, float]
     monkeypatch.setattr(vizier_core, "require_service", lambda *_a, **_k: None)
     region, flux_limit, _max_rows = CASES[case]
     sky = loader_registry.loader("wenss")(
-        region=region, flux_limit=flux_limit, precision=PRECISION
+        region=region,
+        flux_limit=flux_limit,
+        precision=PRECISION,
+        vizier_host=VIZIER_HOST,
     )
     loaded = _loaded(sky)
     return sorted((round(f * 1000), hz) for *_p, f, hz in loaded)
@@ -1055,6 +1070,7 @@ def test_an_unknown_selection_is_rejected_before_any_download(captured):
             region=SkyRegion.cone(180.0, 50.0, 1.0),
             precision=PRECISION,
             row_selection="spw2",
+            vizier_host=VIZIER_HOST,
         )
 
 
@@ -1063,7 +1079,10 @@ def test_yaml_row_selection_reaches_the_wenss_loader(selection):
     from radiosim.io.config import SkyLoaderRequestContext, parse_sky_source_config
 
     config = parse_sky_source_config(
-        {"kind": "wenss", "options": {"row_selection": selection}}
+        {
+            "kind": "wenss",
+            "options": {"row_selection": selection, "vizier_host": VIZIER_HOST},
+        }
     )
     name, kwargs = loader_registry.resolve_request(
         *config._build_loader_request(SkyLoaderRequestContext())
@@ -1079,7 +1098,10 @@ def test_yaml_rejects_a_selection_wenss_does_not_have(selection):
 
     with pytest.raises((ValidationError, ValueError)) as info:
         parse_sky_source_config(
-            {"kind": "wenss", "options": {"row_selection": selection}}
+            {
+                "kind": "wenss",
+                "options": {"row_selection": selection, "vizier_host": VIZIER_HOST},
+            }
         )
     assert "['all', 'components', 'sources']" in str(info.value)
 

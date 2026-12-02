@@ -89,7 +89,7 @@ def test_forced_offline_short_circuits_is_online_without_a_probe(forbidden_socke
 
 def test_forced_offline_short_circuits_check_service_without_a_probe(forbidden_socket):
     set_offline_policy(True)
-    assert check_service("vizier") is False
+    assert check_service("vizier", host="vizier.example.invalid") is False
     assert forbidden_socket == []
 
 
@@ -116,7 +116,11 @@ def test_forced_offline_defeats_a_populated_online_cache(forbidden_socket):
 def test_require_service_raises_from_the_policy_without_a_probe(forbidden_socket):
     set_offline_policy(True)
     with pytest.raises(ConnectionError, match="No internet connection"):
-        require_service("vizier", "download catalog 'gleam' from VizieR")
+        require_service(
+            "vizier",
+            "download catalog 'gleam' from VizieR",
+            host="vizier.example.invalid",
+        )
     assert forbidden_socket == []
 
 

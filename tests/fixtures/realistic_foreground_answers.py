@@ -152,7 +152,10 @@ class ReplayGleamVizier:
 
     requests: list[dict[str, Any]] = []
 
-    def __init__(self, columns: list[str], row_limit: int):
+    def __init__(
+        self, columns: list[str], row_limit: int, vizier_server: str | None = None
+    ):
+        self.vizier_server = vizier_server
         self.columns = list(columns)
         self.row_limit = row_limit
         self.column_filters: dict[str, str] = {}

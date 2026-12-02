@@ -27,6 +27,8 @@ from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 
+from radiosim.utils.vizier_host import validate_vizier_host
+
 from ..combine.disjointness import check_physical_disjointness
 from ..combine.engine import MixedModelPolicy
 from ..combine.pipeline import prepare_sky_model
@@ -120,6 +122,13 @@ def _bright_catalog_request(
         kwargs["region"] = region
 
     extra_kwargs = dict(extra_kwargs or {})
+    if "vizier_host" in accepts:
+        # A VizieR catalogue has no default host; asked for here, before any
+        # request of the recipe.
+        extra_kwargs["vizier_host"] = validate_vizier_host(
+            extra_kwargs.get("vizier_host"),
+            where="bright_catalog_kwargs['vizier_host']",
+        )
     explicit_flux_floor_keys = {
         "flux_limit",
         "flux_min",
@@ -713,7 +722,11 @@ def realistic_foreground_sky(
         cross-match deduplication this recipe does not do). The catalog is
         loaded at ``flux_limit = bright_catalog_flux_min_jy``.
     bright_catalog_kwargs
-        Extra keyword arguments forwarded to the bright-catalog loader; they
+        Extra keyword arguments forwarded to the bright-catalog loader. A
+        VizieR catalog (the default ``gleam`` among them) needs
+        ``{"vizier_host": ...}``, the VizieR server to ask, such as
+        ``"vizier.cfa.harvard.edu"``; there is no default, and its absence is
+        refused before any request. The other keyword arguments
         override what the recipe passes. Without ``region`` the recipe passes
         ``allow_full_catalog=True`` to a loader that has that guard (the
         VizieR catalogs), so the whole sky is loaded down to the flux floor

@@ -26,6 +26,7 @@ from astroquery.vizier import VizierClass
 from typing_extensions import override
 
 from radiosim.utils.network import require_service
+from radiosim.utils.vizier_host import validate_vizier_host
 
 from ...operations.factories import create_empty, create_from_arrays
 from ...operations.region import BoxRegion, ConeRegion, SkyRegion
@@ -478,6 +479,7 @@ def _empty_vizier_sky(
     region: SkyRegion | None,
     row_selection: str | None,
     row_limit_note: str | None = None,
+    vizier_host: str,
 ):
     provenance = _build_point_catalog_provenance(
         info=info,
@@ -488,6 +490,7 @@ def _empty_vizier_sky(
         row_selection=row_selection,
         freq_mhz=_completeness_freq_mhz(info, _empty_vizier_sources(), freq_mhz),
         row_limit_note=row_limit_note,
+        host=vizier_host,
     )
     return create_empty(
         catalog_key,
@@ -892,8 +895,12 @@ def _fetch_vizier_catalog(
     allow_full_catalog: bool,
     row_rules: tuple[VizierRowRule, ...],
     repeats: VizierRepeatDetections | None,
+    vizier_host: str,
 ) -> Table | None:
     """Fetch the rows VizieR selects from ``info.vizier_table``, or ``None``.
+
+    Every request goes to ``vizier_host``, and the availability check probes
+    that host.
 
     ``repeats`` is the selection's repeat rule
     (:meth:`VizierCatalogEntry.resolve_repeat_detections`); its columns are
@@ -943,16 +950,18 @@ def _fetch_vizier_catalog(
     # A rule may constrain a column read for another purpose (MALS DR2's
     # DistPtg is the repeat preference and the 1.1 deg cut): ask once.
     needed_cols = list(dict.fromkeys(needed_cols))
-    v: _VizierQueries = Vizier(columns=needed_cols, row_limit=max_rows or -1)
-    # The availability probe asks the host this client queries.
-    server: str | None = getattr(v, "VIZIER_SERVER", None)
+    # The stated host, not astroquery's configured one: the client is built
+    # for it, so every request of this load goes there.
+    v: _VizierQueries = Vizier(
+        columns=needed_cols, row_limit=max_rows or -1, vizier_server=vizier_host
+    )
     require_service(
-        "vizier", f"download catalog '{catalog_key}' from VizieR", host=server
+        "vizier", f"download catalog '{catalog_key}' from VizieR", host=vizier_host
     )
     logger.info("Downloading from VizieR...")
 
     # What was being asked of whom, for an error message.
-    table = f"{server or 'VizieR'}, table {info.vizier_table!r}"
+    table = f"{vizier_host}, table {info.vizier_table!r}"
     asked = table
     try:
         # The row rules go to the server with the flux cut, so ``row_limit``
@@ -1782,6 +1791,7 @@ def _load_from_vizier_catalog(
     max_rows: int | None = None,
     allow_full_catalog: bool = False,
     row_selection: str | None = None,
+    vizier_host: str,
 ) -> SkyModel:
     """
     Load a point-source catalog from VizieR using unified metadata.
@@ -1828,6 +1838,12 @@ def _load_from_vizier_catalog(
         detections of another image (``repeat_detections``, MALS) and the rows
         of a survey part whose source another part supplies (``survey_parts``,
         WENSS).
+    vizier_host : str
+        The VizieR server to ask, a host name such as
+        ``"vizier.cfa.harvard.edu"``; required, with no default. Every request
+        of the load goes to ``https://<vizier_host>/viz-bin/...``, whatever
+        astroquery's own configuration names; the availability check probes
+        it and the model's ``provenance.notes`` record it.
     row_selection : str, optional
         Name of one of the catalog's ``row_selections`` (registry metadata);
         ``None`` uses its ``default_row_selection``. A catalog's
@@ -1855,6 +1871,7 @@ def _load_from_vizier_catalog(
         raise ValueError(
             f"flux_limit must be a finite number of Jy, got {flux_limit!r}."
         )
+    vizier_host = validate_vizier_host(vizier_host)
     info = VIZIER_POINT_CATALOGS[catalog_key]
     row_rules = info.resolve_row_rules(row_selection)
     resolved_selection = (
@@ -1874,6 +1891,7 @@ def _load_from_vizier_catalog(
         allow_full_catalog=allow_full_catalog,
         row_rules=row_rules,
         repeats=repeats,
+        vizier_host=vizier_host,
     )
     if catalog is None:
         _warn_empty_load(
@@ -1892,6 +1910,7 @@ def _load_from_vizier_catalog(
             precision=precision,
             region=region,
             row_selection=resolved_selection,
+            vizier_host=vizier_host,
         )
     row_limit_note = _row_limit_note(catalog)
     if row_limit_note is not None:
@@ -1956,6 +1975,7 @@ def _load_from_vizier_catalog(
             region=region,
             row_selection=resolved_selection,
             row_limit_note=row_limit_note,
+            vizier_host=vizier_host,
         )
 
     logger.info(
@@ -1988,6 +2008,7 @@ def _load_from_vizier_catalog(
         row_selection=resolved_selection,
         freq_mhz=_completeness_freq_mhz(info, sources, freq_mhz),
         row_limit_note=row_limit_note,
+        host=vizier_host,
     )
     return sky.replace(provenance=provenance)
 

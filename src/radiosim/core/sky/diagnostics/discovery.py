@@ -11,6 +11,8 @@ from typing import Any
 
 import numpy as np
 
+from radiosim.utils.vizier_host import validate_vizier_host
+
 from ..support.healpix_geometry import pixel_solid_angle
 from ..support.healpy import lazy_healpy as hp
 
@@ -108,7 +110,9 @@ def list_all_models() -> dict[str, dict[str, str]]:
     return {key: dict(sorted(value.items())) for key, value in groups.items()}
 
 
-def get_catalog_info(catalog_key: str, live: bool = False) -> dict[str, Any]:
+def get_catalog_info(
+    catalog_key: str, live: bool = False, *, vizier_host: str | None = None
+) -> dict[str, Any]:
     """Resolve a catalog/model identifier to its registry metadata.
 
     Every supported identifier — canonical loader name (``"gleam"``,
@@ -126,6 +130,10 @@ def get_catalog_info(catalog_key: str, live: bool = False) -> dict[str, Any]:
         If True, augment the registry metadata with live VizieR / CASDA
         column information for VizieR catalogs and RACS bands. Network
         I/O — falls back to cached metadata silently on failure.
+    vizier_host : str, optional
+        The VizieR server a live query of a VizieR catalog asks, such as
+        ``"vizier.cfa.harvard.edu"``. Required with ``live=True`` for a
+        VizieR catalog (there is no default host); not used otherwise.
     """
     from ..loaders.diffuse import get_diffuse_model_info
     from ..registry import DIFFUSE_MODELS, loader_registry
@@ -164,12 +172,14 @@ def get_catalog_info(catalog_key: str, live: bool = False) -> dict[str, Any]:
         info["diffuse_model_info"] = get_diffuse_model_info(model_name)
 
     if live:
-        info.update(_fetch_live_columns(loader_name, resolved_kwargs))
+        if "vizier" in definition.network_services:
+            vizier_host = validate_vizier_host(vizier_host)
+        info.update(_fetch_live_columns(loader_name, resolved_kwargs, vizier_host))
     return info
 
 
 def _fetch_live_columns(
-    loader_name: str, resolved_kwargs: dict[str, Any]
+    loader_name: str, resolved_kwargs: dict[str, Any], vizier_host: str | None
 ) -> dict[str, Any]:
     """Augment registry metadata with live VizieR / CASDA column info.
 
@@ -189,7 +199,11 @@ def _fetch_live_columns(
                 return {}
             if loader_name in ("mals", "lotss"):
                 sub_key = f"{loader_name}_{sub_key.lower()}"
-            return {"live_columns": get_catalog_columns(sub_key)}
+            if vizier_host is None:
+                return {}
+            return {
+                "live_columns": get_catalog_columns(sub_key, vizier_host=vizier_host)
+            }
         if loader_name == "racs":
             band = resolved_kwargs.get("band")
             if band is None:

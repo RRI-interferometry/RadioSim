@@ -25,10 +25,13 @@ from radiosim.utils.network import (
     set_offline_policy,
 )
 
+# A stated VizieR host (VizieR has no default one).
+VIZIER_HOST = "vizier.example.invalid"
+
 
 def _set_vizier_client_host(monkeypatch: pytest.MonkeyPatch, host: str) -> None:
-    """Set the host a new astroquery VizieR client queries, as a ``[vizier]
-    server`` entry in astroquery's configuration file does at import."""
+    """Set the host a new astroquery VizieR client queries by default, as a
+    ``[vizier] server`` entry in astroquery's configuration file does."""
     vizier: Any = importlib.import_module("astroquery.vizier")
     defaults: dict[str, object] | None = vizier.VizierClass.__init__.__kwdefaults__
     assert defaults is not None
@@ -36,10 +39,8 @@ def _set_vizier_client_host(monkeypatch: pytest.MonkeyPatch, host: str) -> None:
 
 
 @pytest.fixture(autouse=True)
-def _clear_network_cache(monkeypatch: pytest.MonkeyPatch):
-    """Ensure a clean cache and an online policy for every test, and
-    astroquery's default VizieR host whatever a local configuration file says."""
-    _set_vizier_client_host(monkeypatch, "vizier.cds.unistra.fr")
+def _clear_network_cache():
+    """Ensure a clean cache and an online policy for every test."""
     clear_cache()
     yield
     clear_cache()
@@ -117,11 +118,12 @@ class TestCheckService:
     @patch("radiosim.utils.network._check_socket", return_value=True)
     def test_known_service(self, mock_check):
         for name in SERVICE_ENDPOINTS:
-            assert check_service(name) is True
+            host = VIZIER_HOST if name == "vizier" else None
+            assert check_service(name, host=host) is True
 
     @patch("radiosim.utils.network._check_socket", return_value=False)
     def test_unreachable_service(self, mock_check):
-        assert check_service("vizier") is False
+        assert check_service("vizier", host=VIZIER_HOST) is False
 
     def test_unknown_service(self):
         with pytest.raises(ValueError, match="Unknown service"):
@@ -134,7 +136,8 @@ class TestCheckService:
 
 
 class TestVizierHost:
-    """VizieR is probed where astroquery's VizieR client sends its queries."""
+    """VizieR has no default host: it is probed at the stated host only,
+    whatever astroquery's configuration names."""
 
     MIRROR = "vizier.cfa.harvard.edu"
 
@@ -148,35 +151,49 @@ class TestVizierHost:
         monkeypatch.setattr(network, "_check_socket", check_socket)
         return probed
 
-    def test_the_endpoint_is_the_client_host(
+    def test_the_endpoint_is_the_stated_host(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        _set_vizier_client_host(monkeypatch, self.MIRROR)
-        assert service_endpoint("vizier") == (self.MIRROR, 443)
+        # astroquery's configured host plays no part.
+        _set_vizier_client_host(monkeypatch, "vizier.cds.unistra.fr")
+        assert service_endpoint("vizier", host=self.MIRROR) == (self.MIRROR, 443)
         assert service_endpoint("casda") == SERVICE_ENDPOINTS["casda"]
+        with pytest.raises(ValueError, match="vizier_host is required"):
+            _ = service_endpoint("vizier")
         with pytest.raises(ValueError, match="Unknown service"):
             _ = service_endpoint("nonexistent")
 
-    def test_every_probe_follows_the_client_host(
+    def test_every_probe_asks_the_stated_host(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """CDS is down and the configured mirror answers."""
-        _set_vizier_client_host(monkeypatch, self.MIRROR)
+        """CDS is down and the stated mirror answers."""
+        _set_vizier_client_host(monkeypatch, "vizier.cds.unistra.fr")
         probed = self._record_probes(monkeypatch)
-        assert check_service("vizier") is True
-        assert check_all_services().vizier is True
-        require_service("vizier", "test")
+        assert check_service("vizier", host=self.MIRROR) is True
+        assert check_all_services(vizier_host=self.MIRROR).vizier is True
+        require_service("vizier", "test", host=self.MIRROR)
         assert "vizier.cds.unistra.fr" not in probed
         assert probed.count(self.MIRROR) == 3
 
-    def test_a_named_host_is_probed_and_named(
+    def test_without_a_host_vizier_is_refused_or_not_checked(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         probed = self._record_probes(monkeypatch)
-        assert check_service("vizier", host=self.MIRROR) is True
-        with pytest.raises(ConnectionError, match=r"VizieR \(vizier\.cds"):
+        with pytest.raises(ValueError, match="vizier_host is required"):
+            _ = check_service("vizier")
+        with pytest.raises(ValueError, match="vizier_host is required"):
             require_service("vizier", "test")
-        assert probed[0] == self.MIRROR
+        status = check_all_services()
+        assert status.vizier is None and status.casda is True
+        assert not any("vizier" in host for host in probed)
+
+    def test_an_unreachable_stated_host_is_named(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        probed = self._record_probes(monkeypatch)
+        with pytest.raises(ConnectionError, match=r"VizieR \(vizier\.cds\.unistra"):
+            require_service("vizier", "test", host="vizier.cds.unistra.fr")
+        assert "vizier.cds.unistra.fr" in probed
 
 
 # ---------------------------------------------------------------------------
@@ -187,7 +204,7 @@ class TestVizierHost:
 class TestCheckAllServices:
     @patch("radiosim.utils.network._check_socket", return_value=True)
     def test_all_online(self, mock_check):
-        status = check_all_services()
+        status = check_all_services(vizier_host=VIZIER_HOST)
         assert status.internet is True
         assert status.vizier is True
         assert status.casda is True
@@ -200,7 +217,7 @@ class TestCheckAllServices:
 
     @patch("radiosim.utils.network._check_socket", return_value=False)
     def test_all_offline(self, mock_check):
-        status = check_all_services()
+        status = check_all_services(vizier_host=VIZIER_HOST)
         assert status.internet is False
         assert status.vizier is False
         assert status.is_online is False
@@ -210,12 +227,12 @@ class TestCheckAllServices:
         def side_effect(host, port, timeout):
             if host == "8.8.8.8":
                 return True
-            if host == "vizier.cds.unistra.fr":
+            if host == VIZIER_HOST:
                 return True
             return False
 
         mock_check.side_effect = side_effect
-        status = check_all_services()
+        status = check_all_services(vizier_host=VIZIER_HOST)
         assert status.internet is True
         assert status.vizier is True
         assert status.casda is False
@@ -386,7 +403,7 @@ class TestOfflinePolicy:
     def test_policy_wins_over_a_reachable_network(self, mock_check):
         set_offline_policy(True)
         assert is_online() is False
-        assert check_service("vizier") is False
+        assert check_service("vizier", host=VIZIER_HOST) is False
         mock_check.assert_not_called()
 
     @patch("radiosim.utils.network._check_socket", return_value=True)

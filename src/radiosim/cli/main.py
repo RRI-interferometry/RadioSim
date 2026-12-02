@@ -189,6 +189,14 @@ def cli(
     help="Sky model to use",
 )
 @click.option(
+    "--vizier-host",
+    default=None,
+    help=(
+        "VizieR server a VizieR sky model (gleam) is loaded from, e.g. "
+        "vizier.cfa.harvard.edu. Required with --sky-model gleam; no default."
+    ),
+)
+@click.option(
     "--output",
     default=None,
     help=(
@@ -268,6 +276,7 @@ def simulate(
     frequencies: str,
     channel_widths_mhz: str,
     sky_model: str,
+    vizier_host: str | None,
     output: str | None,
     output_format: str,
     backend: BackendStrategy,
@@ -297,6 +306,7 @@ def simulate(
             frequencies=frequencies,
             channel_widths_mhz=channel_widths_mhz,
             sky_model=sky_model,
+            vizier_host=vizier_host,
             output=output,
             output_format=output_format,
             backend=backend,
@@ -342,10 +352,20 @@ def validate(config: str) -> None:
 
 
 @cli.command()
+@click.option(
+    "--vizier-host",
+    default=None,
+    help=(
+        "VizieR server to check, e.g. vizier.cfa.harvard.edu. VizieR has no "
+        "default host; without this option it is not checked."
+    ),
+)
 @click.pass_context
-def status(ctx: click.Context) -> None:
+def status(ctx: click.Context, vizier_host: str | None) -> None:
     """Check network connectivity and service availability."""
-    sys.exit(run_status_mode(verbose=ctx.obj.get("verbose", 0)))
+    sys.exit(
+        run_status_mode(verbose=ctx.obj.get("verbose", 0), vizier_host=vizier_host)
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -509,8 +529,13 @@ def run_simulate_mode(
     start_time: str,
     duration_seconds: float = 1.0,
     time_step_seconds: float = 1.0,
+    vizier_host: str | None = None,
 ) -> int:
-    """Resolve typed scientific parameters, run, and save explicitly."""
+    """Resolve typed scientific parameters, run, and save explicitly.
+
+    ``vizier_host`` is the VizieR server of a VizieR sky model; it is
+    required for one (there is no default) and refused for any other.
+    """
     from radiosim.utils.logging import get_logger, setup_logging
 
     setup_logging()
@@ -571,6 +596,7 @@ def run_simulate_mode(
             preflight_result_target,
             require_result_dependencies,
         )
+        from radiosim.utils.vizier_host import validate_vizier_host
 
         result_format = ResultFormat(output_format)
         if output is None:
@@ -588,6 +614,23 @@ def run_simulate_mode(
 
         loader_name, defaults = loader_registry.resolve_request(sky_model, {})
         meta = loader_registry.meta(sky_model)
+        source: dict[str, object] = {"kind": loader_name, **defaults}
+        takes_host = "vizier_host" in (
+            loader_registry.definition(loader_name).config_fields.values()
+        )
+        if takes_host:
+            try:
+                source["vizier_host"] = validate_vizier_host(
+                    vizier_host, where="--vizier-host"
+                )
+            except ValueError as error:
+                logger.error(str(error))
+                return 1
+        elif vizier_host is not None:
+            logger.error(
+                f"--vizier-host applies only to a VizieR sky model, not {sky_model!r}"
+            )
+            return 1
         try:
             instrument = InstrumentConfig(
                 source=LayoutFileSourceConfig(
@@ -606,7 +649,7 @@ def run_simulate_mode(
             sky_input = SkyModelConfig.model_validate(
                 {
                     "flux_unit": "Jy",
-                    "sources": [{"kind": loader_name, **defaults}],
+                    "sources": [source],
                 }
             )
             visibility = VisibilityConfig(
@@ -759,8 +802,12 @@ def run_validate_mode(config: str) -> int:
     return 0
 
 
-def run_status_mode(verbose: int = 0) -> int:
-    """Check and display network connectivity status."""
+def run_status_mode(verbose: int = 0, vizier_host: str | None = None) -> int:
+    """Check and display network connectivity status.
+
+    VizieR is checked at ``vizier_host`` (``--vizier-host``); it has no
+    default host, so without one its row says so and it is not checked.
+    """
     from rich.panel import Panel
     from rich.table import Table
 
@@ -771,12 +818,19 @@ def run_status_mode(verbose: int = 0) -> int:
         check_all_services,
         service_endpoint,
     )
+    from radiosim.utils.vizier_host import validate_vizier_host
 
     setup_logging(level=logging.DEBUG if verbose >= 2 else logging.INFO)
 
     console.print()
+    if vizier_host is not None:
+        try:
+            vizier_host = validate_vizier_host(vizier_host, where="--vizier-host")
+        except ValueError as exc:
+            console.print(f"[red]{exc}[/red]")
+            return 2
     with console.status("Checking network connectivity..."):
-        net_status = check_all_services()
+        net_status = check_all_services(vizier_host=vizier_host)
 
     table = Table(show_header=True, header_style="bold cyan", padding=(0, 1))
     table.add_column("Service", style="white")
@@ -792,7 +846,12 @@ def run_status_mode(verbose: int = 0) -> int:
 
     # Per-service rows
     for name in SERVICE_ENDPOINTS:
-        host, _port = service_endpoint(name)
+        if name == "vizier" and vizier_host is None:
+            host = "no host stated (--vizier-host)"
+        else:
+            host, _port = service_endpoint(
+                name, host=vizier_host if name == "vizier" else None
+            )
         available = net_status.service_available(name)
         display = SERVICE_DISPLAY_NAMES.get(name, name)
         if available is True:
