@@ -214,6 +214,35 @@ Changed
 Fixed
 ^^^^^
 
+- **Breaking:** under ``execution.simulator: mmode``, ``Simulator.run()`` now
+  refuses ``beams.aperture_physics`` with support legs or a Zernike surface,
+  with ``UnsupportedConfigError`` issue ``mmode_aperture_physics`` on
+  ``beams.aperture_physics``, before any solver computation, and
+  ``radiosim validate`` reports it from the document. No test checks the
+  m-mode solver against such a beam, and the m-mode solver ran one with no
+  message: on the compact m-mode test geometry (one source at declination
+  -75 deg, 4 m east-west baseline, 2.5 m uniform pupils, 50 to 52 MHz,
+  ``lmax`` 16) a coma surface (``n`` 3, ``m`` 1, 0.3 m) ran to a cube that
+  differs from the unaberrated disk's by up to 0.586 Jy (peak 1.41 Jy). Measured on single beams at 50 MHz on the same
+  pupil, four 0.1 m legs and every one of the modes ``(2, 2)``, ``(3, 1)``
+  and ``(3, 3)`` made the beam depend on azimuth, and the modes ``(2, 0)``,
+  ``(4, 0)`` and ``(2, 2)`` made it complex. A blockage with a central shadow
+  and no legs still runs: its beam matches the closed-form annular pupil
+  ``2 J1(x)/x - eps^2 2 J1(eps x)/(eps x)`` to ``1.0e-15`` (``eps`` 0.2, 1080
+  directions, 50 and 52 MHz), and its m-mode cube matches the same run fed
+  that closed form to ``1.8e-15`` of the peak visibility, against ``6.3e-16``
+  for the unblocked disk and its Airy beam. The hint names the affected
+  antennas (the first five, then a count) and the refused legs and modes. The
+  refusal joins any ``mmode_public_*`` issue in one error. It is a stopgap
+  until the governed m-mode change lifts it with a test: it lives in
+  ``MModeSimulator.solve()`` and in the ``validate`` rule set, so a direct
+  ``solve_mmode()`` call bypasses it, and no governed m-mode file changed, so no
+  m-mode ``scientific_sha256`` moved. ``MMODE_ISSUE_MESSAGES`` now also holds
+  ``mmode_point_morphology_malformed`` and ``mmode_aperture_physics``, and two
+  guide sentences from the Gaussian-source stopgap are corrected (which
+  function ``solve()`` calls, and that a malformed shape needs correcting rather
+  than ``rime``). See ``docs/migration_guide.md``.
+
 - An antenna name holding NUL is refused when the instrument is resolved,
   naming the antenna, before any run and whatever the output. HDF5,
   Measurement Set and summary JSON refused it only after the solver had run,

@@ -563,6 +563,11 @@ DOI 10.1109/PROC.1966.4784).
 An absent ``aperture_physics`` block changes nothing at all — the same resolved
 configuration, fingerprints, result bytes and logs as before.
 
+Under ``execution.simulator: mmode``, ``Simulator.run()`` refuses support legs
+and a Zernike surface (``mmode_aperture_physics``) until a test checks the
+m-mode solver against such beams; a central blockage alone runs. See
+:doc:`configuration`.
+
 .. _stage2-beam-squint:
 
 Beam squint

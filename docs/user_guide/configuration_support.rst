@@ -133,9 +133,10 @@ spectra, log-polynomial and ordinary-polynomial (BBS ``LogarithmicSI=false``)
 spectra, nonzero intrinsic RM, non-scalar beams
 (``beams.squint`` or full-efield FITS normalization
 ``uvbeam_peak_common_v1``), Gaussian point sources (major axis greater than
-zero), and malformed source shapes. See :doc:`configuration` for the exact
-issue codes.
-Use ``rime`` for these inputs.
+zero), malformed source shapes, and ``beams.aperture_physics`` with support
+legs or a Zernike surface. See :doc:`configuration` for the exact issue codes.
+Use ``rime`` for these inputs, except a malformed source shape, which needs
+correcting.
 
 Receptor support by mode
 ------------------------
@@ -212,7 +213,8 @@ Beam support by stage
    * - ``beams.aperture_physics``
      - Supported
      - Not applicable
-     - Supported on the declared circular pupils only
+     - Supported on the declared circular pupils only; under ``mmode`` a
+       central blockage only (support legs and a Zernike surface are refused)
    * - ``beams.surface_error.*.error_beam_diagnostic``
      - Supported
      - Not applicable
