@@ -86,9 +86,11 @@ Added
   with the old reading stated where the new loader asks
   (``plain_angle_unit='deg'`` in 483 files, ``polarization_spectrum=
   'follows_stokes_i'`` in 479). Metric: every stored array, name and model
-  field. 2,943 files load bit-identically; the other 1,057 differ in
-  ``spectral_index`` only, on the 1,368 logarithmic rows with an empty
-  ``SpectralIndex`` and a reference frequency (-0.7 before, 0 now). Written
+  field. 2,943 files load bit-identically; the other 1,057 differ only on the
+  1,368 logarithmic rows with an empty ``SpectralIndex`` and a reference
+  frequency, where -0.7 became 0: in ``spectral_index`` (all 1,057 files) and
+  in the first column of ``spectral_coeffs`` (883 of them, 1,140 rows: the
+  files that store a coefficient table); no other array changes. Written
   back with ``write_bbs``, the 1,598 of the 2,943 that the writer takes give
   byte-identical files, and the other 1,345 are refused with the same message.
 
