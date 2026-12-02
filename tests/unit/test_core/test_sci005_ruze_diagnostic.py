@@ -89,6 +89,9 @@ from tests.unit.test_core.test_sci005_aperture_physics import (
     _assert_within_frozen_tolerance,
     _beam_system,
     _noll_zernike,
+    element_voltage,
+    excess_path_voltage,
+    phased_array_oracle,
 )
 
 #: The exact public result fields, in their declared order.
@@ -342,22 +345,29 @@ def _pair_oracle(
     This is the forbidden-in-production ``O(SQ^2)`` form, written independently
     here so that a factor of two, a missing ``1/pi``, a dropped deterministic
     phase difference, a flipped forward-transform sign, or a renormalized
-    ``N_0`` all show up as a residual.
+    ``N_0`` all show up as a residual.  Each node is a radiator whose geometric
+    factor is the per-element factor of the geometric phase ``K`` and whose
+    deterministic surface enters as the delay of its excess path ``2 h``
+    (``element_voltage`` and ``excess_path_voltage``), so the sign is taken
+    from ``K`` rather than from the transform under test.  A flipped sign is
+    visible only for a surface with an odd-``m`` mode.
     """
     north, east, weight, height = _aperture_nodes(modes)
     kappa = 4.0 * np.pi / wavelength_m
-    wavenumber = 2.0 * np.pi / wavelength_m
     s_squared = (kappa * rms_surface_error_m) ** 2
     coherent = np.empty(altitude_rad.shape, dtype=np.float64)
     total = np.empty(altitude_rad.shape, dtype=np.float64)
-    detector_phase = np.exp(-1j * kappa * height)
+    detector_phase = excess_path_voltage(2.0 * height, wavelength_m)
     block = 256
     for index in range(altitude_rad.size):
-        q_north = wavenumber * np.cos(altitude_rad[index]) * np.cos(azimuth_rad[index])
-        q_east = wavenumber * np.cos(altitude_rad[index]) * np.sin(azimuth_rad[index])
-        factor = (
-            weight * detector_phase * np.exp(-1j * (q_north * north + q_east * east))
+        geometry = element_voltage(
+            north_m=north,
+            east_m=east,
+            altitude_rad=float(altitude_rad[index]),
+            azimuth_rad=float(azimuth_rad[index]),
+            wavelength_m=wavelength_m,
         )
+        factor = weight * detector_phase * geometry
         coherent[index] = math.exp(-s_squared) * abs(complex(np.sum(factor))) ** 2
         accumulated = 0.0
         for start in range(0, north.size, block):
@@ -754,6 +764,59 @@ def test_a_vanishing_mu_resolves_the_frozen_zero_term_poisson_case(
     scattered = np.asarray(diagnostic.scattered_power)
     np.testing.assert_array_equal(scattered, np.zeros_like(scattered))
     assert not np.any(np.signbit(scattered))
+
+
+def test_the_diagnostic_wavevector_has_the_per_element_sign_of_k(
+    tmp_path: Path,
+) -> None:
+    """The diagnostic's coherent power is that of the ``K``-signed phased array.
+
+    The diagnostic builds its own aperture wavevector rather than calling the
+    deterministic beam, so its sign is checked on its own.  An odd-``m``
+    surface (coma beside defocus) makes ``|e(s)|`` differ from ``|e(-s)|``; a
+    vanishing ``mu`` keeps the case in the zero-term Poisson state, so the
+    run costs one coherent solve and ``B_coherent = exp(-mu) |e_det|^2``
+    exactly.  An odd-``m`` case with a scattered term costs minutes, so the
+    scattered integral, which uses the same wavevector array, is held by the
+    even-``m`` pair oracle above.
+    """
+    modes = ((2, 0, 0.05), (3, 1, -0.02))
+    system, frequency_hz = _beam_system(
+        tmp_path, _oracle_beams(rms_surface_error_m=1.0e-8, modes=modes)
+    )
+    wavelength_m = _SPEED_OF_LIGHT_M_PER_S / frequency_hz
+
+    diagnostic = _evaluate(system, frequency_hz)
+
+    assert diagnostic.convergence.poisson_term_count == 0
+    mu = diagnostic.convergence.poisson_mu
+    expected = math.exp(-mu) * (
+        np.abs(
+            phased_array_oracle(
+                altitude_rad=_ALTITUDE_RAD,
+                azimuth_rad=_AZIMUTH_RAD,
+                diameter_m=FIXTURE_DIAMETER_M,
+                wavelength_m=wavelength_m,
+                modes=modes,
+            )
+        )
+        ** 2
+    )
+    mirrored = math.exp(-mu) * (
+        np.abs(
+            phased_array_oracle(
+                altitude_rad=_ALTITUDE_RAD,
+                azimuth_rad=_AZIMUTH_RAD + np.pi,
+                diameter_m=FIXTURE_DIAMETER_M,
+                wavelength_m=wavelength_m,
+                modes=modes,
+            )
+        )
+        ** 2
+    )
+    observed = np.asarray(diagnostic.coherent_main_power, dtype=np.float64)
+    _assert_within_frozen_tolerance(observed, expected)
+    assert float(np.max(np.abs(expected - mirrored))) > 1e-3
 
 
 def test_two_sided_poisson_tail_is_contiguous_and_internally_consistent(
