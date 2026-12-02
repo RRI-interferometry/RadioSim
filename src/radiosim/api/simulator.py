@@ -218,6 +218,12 @@ class Simulator:
     radiosim.backends : Computation backends
     """
 
+    #: Result formats :meth:`check_result_format` has passed for this
+    #: simulator, so :meth:`save` does not repeat their warnings.  A class
+    #: default, so that a simulator whose result was set without ``__init__``
+    #: (``object.__new__``, or a restored result) can still :meth:`save`.
+    _checked_result_formats: frozenset[ResultFormat] = frozenset()
+
     def __init__(self, resolved: ResolvedSimulationConfig, /) -> None:
         """Construct from an already validated immutable runtime config."""
         from radiosim.core.runtime_config import ResolvedSimulationConfig
@@ -229,8 +235,6 @@ class Simulator:
         self._resolved = resolved
         self._provenance: ConfigurationProvenance | None = None
         self._result: SimulationResult | None = None
-        #: Result formats check_result_format has passed for this simulator.
-        self._checked_result_formats: set[ResultFormat] = set()
         self._backend_name = resolved.execution.backend_strategy
         self._precision = resolved.execution.precision
         self._simulator_name = resolved.execution.simulator
@@ -2248,7 +2252,8 @@ class Simulator:
             uvfits_antenna_numbers=uvfits_antenna_numbers,
             uvfits_precision=uvfits_precision,
         )
-        self._checked_result_formats.add(typed_format)
+        # Rebound, never mutated: the class default is shared.
+        self._checked_result_formats = self._checked_result_formats | {typed_format}
 
     def get_memory_estimate(self) -> dict[str, Any]:
         """
