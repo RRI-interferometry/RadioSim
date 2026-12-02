@@ -110,11 +110,18 @@ __all__ = [
 #: Every literal here is a *version* of a scientific convention, not a tuning
 #: knob: none of them can be authored in YAML, and each enters the scientific
 #: fingerprint whenever a feature is explicit.
+#:
+#: ``aperture_axes`` is ``v2`` because the mapping from aperture coordinates to
+#: the sky changed: ``v1`` evaluated ``exp(-i k s_perp . u)``, the physical beam
+#: mirrored through the boresight, and ``v2`` evaluates ``exp(+i k s_perp . u)``,
+#: the per-element sign of the geometric phase ``K`` (see "Sign and steering"
+#: above).  The axes themselves (ground-projected North and East, azimuth North
+#: through East, viewed from the sky) did not change.
 STAGE1_SCIENTIFIC_CONVENTIONS: Final[Mapping[str, str]] = MappingProxyType(
     {
         "pupil_profile_set": "radiosim.circular_stage1_pupil_profiles.v2",
         "aperture_normalization": "unmodified_ideal_aperture_v1",
-        "aperture_axes": "north_east_azimuth_north_through_east_v1",
+        "aperture_axes": "north_east_azimuth_north_through_east_v2",
         "support_mask": "radiosim.central_disk_outward_half_strip_ne.v1",
         "zernike_surface": "radiosim.real_unit_rms_disk_surface_height.v1",
         "aperture_method": "boundary_fitted_polar_gauss_legendre_v1",

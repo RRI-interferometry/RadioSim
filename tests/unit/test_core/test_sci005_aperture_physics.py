@@ -72,7 +72,7 @@ RTOL = max(1e-10, 32.0 * _EPS)
 EXPECTED_CONVENTIONS: dict[str, str] = {
     "pupil_profile_set": "radiosim.circular_stage1_pupil_profiles.v2",
     "aperture_normalization": "unmodified_ideal_aperture_v1",
-    "aperture_axes": "north_east_azimuth_north_through_east_v1",
+    "aperture_axes": "north_east_azimuth_north_through_east_v2",
     "support_mask": "radiosim.central_disk_outward_half_strip_ne.v1",
     "zernike_surface": "radiosim.real_unit_rms_disk_surface_height.v1",
     "aperture_method": "boundary_fitted_polar_gauss_legendre_v1",
@@ -403,6 +403,82 @@ def _voltage(
 def test_stage1_scientific_conventions_are_the_frozen_literals() -> None:
     """The convention record carries the exact documented mapping."""
     assert dict(STAGE1_SCIENTIFIC_CONVENTIONS) == EXPECTED_CONVENTIONS
+
+
+def test_the_fingerprinted_payload_carries_the_recorded_aperture_axes(
+    tmp_path: Path,
+) -> None:
+    """The beam fingerprint names the transform convention the record names.
+
+    ``aperture_axes`` is ``v2`` since the transform took the per-element sign
+    of ``K``; the payload that enters every aperture beam's fingerprint keeps
+    its own copy of the literal, so the two copies are held together here.
+    """
+    from radiosim.core.beam.models import (
+        _aperture_physics_payload,  # pyright: ignore[reportPrivateUsage]
+    )
+
+    system, _ = _beam_system(
+        tmp_path,
+        _analytic_beams(
+            aperture_physics=_aperture_block(
+                zernike_modes=[{"n": 2, "m": 0, "surface_height_coefficient_m": 0.05}]
+            )
+        ),
+    )
+    aperture = system.state.resolved.assignments[0].aperture_physics
+    payload = _aperture_physics_payload(aperture)
+
+    assert payload["aperture_axes"] == STAGE1_SCIENTIFIC_CONVENTIONS["aperture_axes"]
+    assert payload["aperture_axes"] == "north_east_azimuth_north_through_east_v2"
+
+
+@pytest.mark.parametrize(
+    ("aperture_physics", "assignment_fingerprints"),
+    [
+        # An even-m surface: its values did not move with the sign, its
+        # fingerprints do.  Under v1 they were 11ac49cd1e33a7d6890c3b5d2a49dcd7
+        # 70c6379b0a304874403f4706d9a73ca5 and 013edaa2e27c5bcc5db5998dfda2dd89
+        # d6069e8e31e12e60a5a191c4e008e96f.
+        pytest.param(
+            {"zernike_modes": [{"n": 2, "m": 0, "surface_height_coefficient_m": 5e-4}]},
+            (
+                "ef88410d40f1748fa0ae8c8fa7975d2d5f991ef1e6c98b295d76409feda9f44e",
+                "cd353ec53cb98416c0e902e515ce7420b25a231d521b9d4fea7ff053b31d73fa",
+            ),
+            id="aperture-defocus",
+        ),
+        # No aperture block: unchanged by the bump, byte for byte.
+        pytest.param(
+            None,
+            (
+                "43c675a4848329ae3c2aec4cf41e1513d5b320ed2e2ae9fbd9282623fd318af1",
+                "996ccd4ab8f68d23e43735dd5174709e8890d20d9f624b66f15dcec999596e34",
+            ),
+            id="no-aperture-block",
+        ),
+    ],
+)
+def test_aperture_axes_v2_moves_only_aperture_beam_fingerprints(
+    tmp_path: Path,
+    aperture_physics: dict[str, Any] | None,
+    assignment_fingerprints: tuple[str, str],
+) -> None:
+    """Every ``aperture_physics`` assignment has a new fingerprint; others keep theirs.
+
+    The pinned values were measured on 2026-12-02 in two fresh processes for a
+    uniform 14 m circular aperture on the fixture array; the no-block value is
+    the same before and after the ``aperture_axes`` bump.
+    """
+    block = None if aperture_physics is None else _aperture_block(**aperture_physics)
+    system, _ = _beam_system(tmp_path, _analytic_beams(aperture_physics=block))
+
+    fingerprints = tuple(
+        assignment.assignment_fingerprint
+        for assignment in system.state.resolved.assignments
+    )
+
+    assert fingerprints == assignment_fingerprints
 
 
 def test_zernike_upper_radial_order_bound_is_thirty_two() -> None:
