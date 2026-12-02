@@ -1035,6 +1035,51 @@ frequency)` step. A subclass that implemented the old methods will fail to
 instantiate rather than silently do nothing: both batched methods are
 `@abstractmethod`.
 
+## Typed complex Jones values need `jones.value_convention` (2026-12-02)
+
+A `jones:` section whose values include any of the following is now rejected
+at schema validation until it says which convention they are written in:
+
+- a non-zero `G` `phase_error_rad` (array-wide or in an override);
+- a `B` polynomial coefficient or tabulated gain with a non-zero imaginary
+  part;
+- a non-zero `X` `phase_rad`;
+- a `D` `explicit` value or `frequency_polynomial` coefficient with a non-zero
+  imaginary part, or an `ixr` model with a non-zero `phase_rad`;
+- an `M` matrix entry with a non-zero imaginary part.
+
+To keep the results you had, add one line:
+
+```yaml
+jones:
+  value_convention: casa_disk
+  G:
+    phase_error_rad: 0.3
+```
+
+`casa_disk` is the convention every earlier release used: the values are used
+as typed, and the visibilities are the same as before, bit for bit.
+`scientific_sha256` and `jones_sha256` do change for such a run, because the
+convention is now part of the recorded configuration.
+
+Choose `pyuvdata` instead when the numbers come from a pyuvdata `UVData`
+object, a UVH5 file or hera_sim. RadioSim then conjugates the complex `G`, `B`,
+`D` and `M` values and negates the `X` phases before use. It does not convert
+delays (`Kd.delay_s`, `X.delay_s`, `Rc.cable_delay_s`) or any `Rc` value: a
+hera_sim delay is the same number as `Kd.delay_s`, and a hera_sim reflection
+phase is `-Rc.phase_rad`.
+
+A section whose `G`, `B`, `X`, `D` and `M` values are all real is unchanged and
+must **not** set the field; setting it there is rejected, because it cannot
+change the run.
+
+Values taken from CASA calibration tables are not always written unchanged
+under `casa_disk`. `G`, `B` and `Dgen`/`Dfgen`/`DfLLS` values are; `Xf`, `K`
+and `Kcross` values and `D` combined with `X` need the conversions listed in
+the "value convention" section of `docs/user_guide/jones_terms.rst`.
+Leakages from AIPS or MIRIAD have not been measured, and the earlier statement
+that they map unchanged is withdrawn.
+
 ## HEALPix NSIDE: the maps' own NSIDE unless one is requested
 
 A HEALPix run no longer invents `nside=64` when no source writes one. The
@@ -2002,10 +2047,14 @@ said, and an unpolarized source acquired no cross-hand power at all.
 What changes:
 
 - **The matrix is now `D = [[1, d0], [d1, 1]]`**, the Conway & Kronberg /
-  Thompson, Moran & Swenson (2017, Chapter 4) form that a CASA `D` table
-  stores. A CASA, AIPS or MIRIAD leakage solution `(d_X, d_Y)` (or `(d_R, d_L)`)
-  is written as `d0: d_X`, `d1: d_Y` with no sign or conjugate. An unpolarized
-  source gives `XY = c (d_p0 + d_q1^*)` and `YX = c (d_p1 + d_q0^*)`.
+  Thompson, Moran & Swenson (2017, Chapter 4) form that a CASA `Dgen`, `Dfgen`
+  or `DfLLS` table stores. Under `jones.value_convention: casa_disk` such a
+  table's `(c0, c1)` is written as `d0: c0`, `d1: c1` with no sign or
+  conjugate when `D` is used alone or with `G`; see "Typed complex Jones values
+  need `jones.value_convention`" above for the other cases. (An earlier version
+  of this entry also promised AIPS and MIRIAD solutions; that was never
+  measured and is withdrawn.) An unpolarized source gives
+  `XY = c (d_p0 + d_q1^*)` and `YX = c (d_p1 + d_q0^*)`.
 - **An `explicit` or `frequency_polynomial` block written for the old form**
   reproduces its old matrix if every `d1` (or `coefficients1` entry) is
   replaced by `-conj(d1)`; `d0` is unchanged.
