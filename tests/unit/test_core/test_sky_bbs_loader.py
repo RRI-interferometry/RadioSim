@@ -224,17 +224,43 @@ def test_empty_stokes_i_is_rejected(tmp_path, spectral):
 
 
 @pytest.mark.parametrize(
-    "text",
+    ("text", "message"),
     [
-        "Format = Name, Type, Ra, Dec\na, POINT, 10deg, 20deg\n",
-        "Format = Name, Type, Ra, Dec, I\na, POINT, 10deg, 20deg\n",
-        "10.0 20.0\n",
+        (
+            "Format = Name, Type, Ra, Dec\na, POINT, 10deg, 20deg\n",
+            r"line 2: BBS source 'a': the format has no Stokes I column .*"
+            r"OSKAR refuses the file",
+        ),
+        (
+            "Format = Name, Type, Ra, Dec, I\na, POINT, 10deg, 20deg\n",
+            r"line 2: BBS source 'a': the row ends before its Stokes I field",
+        ),
+        (
+            "10.0 20.0\n",
+            r"line 1: the row has no Stokes I value, the third column of "
+            r"OSKAR's numeric layout\.$",
+        ),
     ],
     ids=["no-column", "short-row", "fixed-columns"],
 )
-def test_missing_stokes_i_is_rejected(tmp_path, text):
-    with pytest.raises(ValueError, match="Stokes I is empty"):
+def test_missing_stokes_i_is_rejected(tmp_path, text, message):
+    """A missing value is not an empty field: OSKAR refuses a file without I."""
+    with pytest.raises(ValueError, match=message):
         _load(tmp_path, text)
+
+
+@pytest.mark.parametrize(
+    ("ra", "dec", "message"),
+    [
+        ("h", "20deg", r"line 2: Ra 'h' has no number\."),
+        ("hms", "20deg", r"line 2: Ra 'hms' has no number\."),
+        ("10deg", "d", r"line 2: Dec 'd' has no number\."),
+        ("10deg", "dms", r"line 2: Dec 'dms' has no number\."),
+    ],
+)
+def test_position_without_a_number_names_the_line(tmp_path, ra, dec, message):
+    with pytest.raises(ValueError, match=message):
+        _load(tmp_path, f"Format = Name, Type, Ra, Dec, I\na, POINT, {ra}, {dec}, 1\n")
 
 
 def test_patch_rows_and_format_defaults_need_no_stokes_i(tmp_path):

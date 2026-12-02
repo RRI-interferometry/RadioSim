@@ -80,9 +80,10 @@ Orientation`` (``ReadFormat``). The first data row decides: a position in its
 first column is OSKAR's layout, a source type in its second column is DP3's.
 
 Where DP3, OSKAR and WSClean read the same row differently, the row is
-rejected: an empty Stokes I (1 Jy in DP3, 0 Jy in OSKAR and WSClean) and an
-empty Gaussian axis (1 arcsec in DP3, 0 in the others). Every rejection is a
-:class:`ValueError` naming the file and the line.
+rejected: an empty Stokes I (1 Jy in DP3, 0 Jy in OSKAR and WSClean), a missing
+Stokes I column (1 Jy in DP3, 0 Jy in WSClean, a refused file in OSKAR) and an
+empty or missing Gaussian axis (an empty one is 1 arcsec in DP3, 0 in the
+others). Every rejection is a :class:`ValueError` naming the file and the line.
 """
 
 from __future__ import annotations
@@ -137,6 +138,8 @@ def _parse_bbs_ra(ra_str: str) -> float:
     if "h" in ra_str.lower():
         parts = re.split(r"[hHmMsS]", ra_str)
         parts = [p for p in parts if p.strip()]
+        if not parts:
+            raise ValueError(f"Ra {ra_str!r} has no number.")
         h = float(parts[0])
         m = float(parts[1]) if len(parts) > 1 else 0.0
         s = float(parts[2]) if len(parts) > 2 else 0.0
@@ -196,6 +199,8 @@ def _parse_bbs_dec(dec_str: str) -> float:
     if fmt == "dms":
         parts = re.split(r"[dDmMsS]", dec_str)
         parts = [p for p in parts if p.strip()]
+        if not parts:
+            raise ValueError(f"Dec {dec_str!r} has no number.")
         d = float(parts[0])
         m = float(parts[1]) if len(parts) > 1 else 0.0
         s = float(parts[2]) if len(parts) > 2 else 0.0
@@ -709,6 +714,37 @@ def _bbs_stokes_qu_at_reference(
     )
 
 
+def _missing_stokes_i_message(
+    col_lower: list[str],
+    fields: list[str],
+    source_name: str,
+    *,
+    has_format_line: bool,
+) -> str:
+    """Describe a row without a Stokes I value, in the terms of its layout."""
+    if not has_format_line:
+        return (
+            "the row has no Stokes I value, the third column of OSKAR's numeric layout."
+        )
+    prefix = f"BBS source {source_name!r}: "
+    if "i" not in col_lower:
+        return prefix + (
+            "the format has no Stokes I column and no default for it. DP3 then "
+            "reads Stokes I as 1 Jy (SkymodelToSourceDB.cc:797), WSClean as "
+            "0 Jy, and OSKAR refuses the file, so the column must be given."
+        )
+    if col_lower.index("i") >= len(fields):
+        return prefix + (
+            "the row ends before its Stokes I field, and the format gives no "
+            "default, so the value must be given."
+        )
+    return prefix + (
+        "Stokes I is empty. DP3 reads an empty field as 1 Jy "
+        "(SkymodelToSourceDB.cc:797), OSKAR and WSClean as 0 Jy, so the value "
+        "must be given."
+    )
+
+
 def _parse_bbs_row(
     columns: list[str],
     fields: list[str],
@@ -786,9 +822,9 @@ def _parse_bbs_row(
     stokes_i_text = get("i", "")
     if not stokes_i_text:
         raise ValueError(
-            f"BBS source {source_name!r}: Stokes I is empty. DP3 reads that as 1 Jy "
-            "(SkymodelToSourceDB.cc:797), OSKAR and WSClean as 0 Jy, so the value "
-            "must be given."
+            _missing_stokes_i_message(
+                col_lower, fields, source_name, has_format_line=has_format_line
+            )
         )
     stokes_i = float(stokes_i_text)
     if logarithmic_si:
@@ -1420,8 +1456,11 @@ def write_bbs(
     that is not finite. What is not kept: the load-time settings (precision,
     brightness conversion, provenance, model name), an all-zero rotation
     measure or morphology block and a one-column ``spectral_coeffs`` (loaded as
-    None), and the missing name of an unnamed source (it gets
-    ``<model name>_<index>``).
+    None), the missing name of an unnamed source (it gets
+    ``<model name>_<index>``), a source ``ref_freq`` of 0 in a model with a
+    reference frequency (loaded as that frequency), and the ``spectral_index``
+    of an ordinary-polynomial source, which the file has no place for (loaded
+    as ``c_0 / I``). None of these changes an evaluated spectrum.
 
     Parameters
     ----------

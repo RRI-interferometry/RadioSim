@@ -1334,9 +1334,11 @@ comma-separated. In DP3's default layout a position must carry its unit (a
 sexagesimal value, or a ``deg`` or ``rad`` suffix).
 
 DP3, OSKAR and WSClean do not agree on every empty field. A source row with an
-empty Stokes I, and a ``GAUSSIAN`` row with an empty axis (or an empty
-orientation and unequal axes), raise ``ValueError``. Every rejected row is named
-by file and line.
+empty or missing Stokes I, and a ``GAUSSIAN`` row with an empty or missing axis
+(or orientation, with unequal axes), raise ``ValueError``: an empty Stokes I is
+1 Jy in DP3 and 0 Jy in OSKAR and WSClean, and a format without a Stokes I
+column is 1 Jy in DP3, 0 Jy in WSClean and refused by OSKAR. Every rejected row
+raises ``ValueError`` naming the file and the line.
 
 :func:`~radiosim.core.sky.write_bbs` writes a point-source model so that the
 loader reads it back to the same sources, and raises ``ValueError`` for a model
@@ -1344,11 +1346,15 @@ the format cannot hold. Numbers carry every digit of their float64 value.
 Positions are written in degrees; a position whose radians no degree value
 reproduces comes back one unit in the last place away (at most 8.9e-16 rad). It
 always writes ``OrientationIsAbsolute='true'`` with Gaussian sources, because
-RadioSim's position angle is measured from the north at the source. Three things
+RadioSim's position angle is measured from the north at the source. Five things
 are not kept: load-time settings (precision, brightness conversion, provenance,
-model name), an all-zero rotation-measure or morphology block or a one-column
-``spectral_coeffs`` (read back as ``None``), and the absence of a name (an
-unnamed source gets ``<model name>_<index>``).
+model name); an all-zero rotation-measure or morphology block or a one-column
+``spectral_coeffs`` (read back as ``None``); the absence of a name (an unnamed
+source gets ``<model name>_<index>``); a source ``ref_freq`` of 0 in a model
+with a reference frequency (read back as that frequency); and the
+``spectral_index`` of an ordinary-polynomial source, which the file has no
+place for (read back as ``c_0 / I``). None of these changes an evaluated
+spectrum.
 
 .. _bbs-polarization:
 
@@ -1390,7 +1396,11 @@ source and the fields; so do two that RadioSim cannot store (a nonzero
 ``RotationMeasure`` without a ``ReferenceFrequency``, and a polarized row with
 Stokes I = 0 at the reference frequency). The check is made on source rows;
 patch rows are skipped first. A row with zero polarization has nothing to
-rotate and needs no ``ReferenceFrequency``. A file without a format line (legacy
+rotate: it needs no ``ReferenceFrequency`` when it has no spectral terms and,
+if it gives Q = U = 0 rather than a zero ``PolarizedFraction``, a
+``ReferenceWavelength``. A zero-polarization row with a ``SpectralIndex`` and no
+``ReferenceFrequency``, or with Q = U = 0 and neither reference, still raises
+``ValueError``. A file without a format line (legacy
 fixed columns) is read with ``Q`` and ``U`` at the reference frequency
 rotated by its ``RotationMeasure``.
 

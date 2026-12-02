@@ -173,7 +173,11 @@ Fixed
   Orientation``); the numeric 12-column layout is unchanged and stays in
   degrees. ``# (...)=format`` without a space is a format line. A row with
   zero polarization and a ``RotationMeasure`` stores Q = U = +0 (one or both
-  could be -0) and needs no ``ReferenceFrequency``. Sample: 4,000 generated
+  could be -0). It needs no ``ReferenceFrequency`` when it has no spectral
+  terms and, if it gives Q = U = 0 rather than a zero ``PolarizedFraction``, a
+  ``ReferenceWavelength``; a zero-polarization row with a ``SpectralIndex``
+  and no ``ReferenceFrequency``, or with Q = U = 0 and neither reference, is
+  still rejected. Sample: 4,000 generated
   files of one to three rows with these features, against DP3's own parser
   functions compiled from its source and linked to casacore. Metric: every
   stored field. 2,990 files load on both sides with equal Stokes values,
@@ -184,13 +188,20 @@ Fixed
   to before.
 
   **Breaking:** where DP3, OSKAR and WSClean read a row differently, the row is
-  rejected. An empty or missing Stokes I is 1 Jy in DP3 and 0 Jy in the others;
-  RadioSim dropped such a row, or kept it at 0 Jy with ``LogarithmicSI=false``.
-  A ``GAUSSIAN`` row with an empty ``MajorAxis`` or ``MinorAxis``, or an empty
-  ``Orientation`` with unequal axes, has 1 arcsec and 1 deg in DP3 and 0 in the
-  others; RadioSim used 0. ``LogarithmicSI`` words DP3 reads by their first
-  letter only (``tru``) are still rejected. Every rejection of a row now names
-  the file and the line.
+  rejected. An empty Stokes I field is 1 Jy in DP3 and 0 Jy in OSKAR and
+  WSClean. A format without a Stokes I column gives 1 Jy in DP3 and 0 Jy in
+  WSClean, and OSKAR refuses the file. RadioSim dropped such a row, or kept it
+  at 0 Jy with ``LogarithmicSI=false``; it now rejects an empty or missing
+  Stokes I. A ``GAUSSIAN`` row with an empty or missing ``MajorAxis`` or
+  ``MinorAxis``, or an empty or missing ``Orientation`` with unequal axes, is
+  rejected too: an empty field is 1 arcsec or 1 deg in DP3 and 0 in the others,
+  and RadioSim used 0. ``LogarithmicSI`` words DP3 reads by their first letter
+  only (``tru``) are still rejected. Every rejection of a row is now a
+  ``ValueError`` naming the file and the line; a position field without a
+  number, such as ``h`` or ``d``, raised a bare ``IndexError``. Sample: 126,000
+  generated files with malformed rows (odd positions, numbers, arrays and words
+  in up to six fields, in the three layouts): no other exception type, and no
+  ``ValueError`` without the file and the line.
 
   ``write_bbs`` writes a file that ``load_bbs`` reads back to the same sources.
   It writes Stokes Q, U and V when any is present (V was dropped when Q and U
@@ -202,9 +213,11 @@ Fixed
   a ``spectral_coeffs`` table could come back narrower or as None), each
   source's own reference frequency (a model without one got 100 MHz), and
   positions in degrees with every digit instead of sexagesimal microseconds.
-  Sample: 1,500 generated models in standard and fast precision. Metric:
-  bit-identity of every point-source array. All non-position arrays are
-  bit-identical (an all-zero rotation-measure block loads as None, as before).
+  Sample: 1,500 generated models in standard and fast precision, whose
+  ordinary-polynomial sources have the ``spectral_index`` the loader gives them
+  (``c_0 / I``). Metric: bit-identity of every point-source array. All
+  non-position arrays are bit-identical (an all-zero rotation-measure block
+  loads as None, as before).
   Positions, on 10,000 directions: all 20,000 coordinates are
   bit-identical when they come from degrees, and 18,130 of 20,000 when the
   radians are arbitrary, the rest one unit in the last place away (at most
@@ -214,7 +227,9 @@ Fixed
   **Breaking:** ``write_bbs`` refuses, before opening the file, a model the
   format cannot hold: a HEALPix payload, a per-channel spectrum, extra
   metadata columns, a source whose name and id differ, a name with a comma,
-  quote, square bracket or line break, a source without a reference frequency,
+  quote, square bracket or line break, a name that starts with ``#`` or
+  ``format=`` or has leading or trailing blanks, a ``reference_frequency_hz``
+  that is zero, negative or NaN, a source without a reference frequency,
   a logarithmic source with non-positive Stokes I, a spectral index that is not
   the first spectral coefficient, Gaussian axes with a non-positive major one,
   and values that are not finite. See ``docs/migration_guide.md`` and

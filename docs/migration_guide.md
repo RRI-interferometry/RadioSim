@@ -2317,9 +2317,10 @@ differently, with the file and line in the message:
 
 | Row | Before | Now |
 | --- | --- | --- |
-| Empty or missing Stokes I | dropped; kept at 0 Jy with `LogarithmicSI=false` | `ValueError`; write the flux (DP3 reads 1 Jy, OSKAR and WSClean 0 Jy) |
-| `GAUSSIAN` with an empty `MajorAxis` or `MinorAxis` | axis 0 | `ValueError`; write the axes (DP3 reads 1 arcsec, OSKAR and WSClean 0) |
-| `GAUSSIAN` with unequal axes and an empty `Orientation` | 0 deg | `ValueError`; write the angle (DP3 reads 1 deg, OSKAR and WSClean 0) |
+| Empty Stokes I field | dropped; kept at 0 Jy with `LogarithmicSI=false` | `ValueError`; write the flux (DP3 reads 1 Jy, OSKAR and WSClean 0 Jy) |
+| No Stokes I column, or a row that ends before it | dropped; kept at 0 Jy with `LogarithmicSI=false` | `ValueError`; add the column or the field (without the column DP3 reads 1 Jy, WSClean 0 Jy, and OSKAR refuses the file) |
+| `GAUSSIAN` with an empty or missing `MajorAxis` or `MinorAxis` | axis 0 | `ValueError`; write the axes (an empty axis is 1 arcsec in DP3, 0 in OSKAR and WSClean) |
+| `GAUSSIAN` with unequal axes and an empty or missing `Orientation` | 0 deg | `ValueError`; write the angle (an empty one is 1 deg in DP3, 0 in OSKAR and WSClean) |
 | No format line, first row neither numeric nor DP3's default layout | raw `ValueError`, or dropped where Stokes I was missing | `ValueError` naming both layouts |
 
 A format line with a fixed value, `Type=fixed'POINT'`, now takes no field of the
