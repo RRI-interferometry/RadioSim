@@ -1,11 +1,13 @@
-"""Output refusals that need no visibilities precede the simulation.
+"""Output refusals that precede the simulation, and one known not to.
 
 The solver is watched, not replaced: the spy counts entries to the direct-sum
 ``solve`` and then runs it, so a refusal that came only after the computation
-would leave a count of one and fail here.  Two UVFITS refusals still come
-from the writer after the run and are not tested here: a projection HISTORY
-over 16000 bytes, and a character outside printable ASCII in a string that
-HISTORY record carries.
+would leave a count of one and fail here.  A NUL in an antenna name is refused
+before the run for UVFITS but still after it for HDF5, MS and summary JSON;
+a test below pins that, because the UVFITS message relies on it.  Two UVFITS
+refusals still come from the writer after the run and are not tested here: a
+projection HISTORY over 16000 bytes, and a character outside printable ASCII
+in a string that HISTORY record carries.
 """
 
 from __future__ import annotations
@@ -179,14 +181,14 @@ _REFUSALS: dict[str, tuple[dict[str, Any], dict[str, str], str]] = {
         "at most 8 ASCII characters",
     ),
     "non_ascii_name": ({"second_name": "Ä1"}, {}, "at most 8 ASCII characters"),
-    # pyuvdata's reader deletes these three from every name it reads back.
+    # pyuvdata's reader deletes these two from every name it reads back.
     "name_with_exclamation_mark": (
         {"second_name": "AB!C"},
         {},
-        "must not contain '!', BEL or NUL",
+        "must not contain '!' or BEL",
     ),
-    "name_with_bel": ({"second_name": "A\x07B"}, {}, "must not contain '!', BEL"),
-    "name_with_nul": ({"second_name": "A\x00B"}, {}, "must not contain '!', BEL"),
+    "name_with_bel": ({"second_name": "A\x07B"}, {}, "must not contain '!' or BEL"),
+    "name_with_nul": ({"second_name": "A\x00B"}, {}, "must not contain NUL"),
     "diameter_not_single_precision": (
         {"diameter_m": "14.6"},
         {},
@@ -215,6 +217,65 @@ def test_simulate_refuses_an_unrepresentable_uvfits_run_before_it(
     assert solver_entries == []
     assert "Output refused before the simulation" in flat
     assert message in flat
+    assert not target.exists()
+
+
+@pytest.mark.parametrize("output_format", ["hdf5", "summary_json", "ms"])
+def test_no_other_format_writes_a_nul_antenna_name(
+    tmp_path: Path,
+    solver_entries: list[str],
+    output_format: str,
+) -> None:
+    # Pins what the UVFITS NUL advice relies on: these refuse it after the run.
+    layout = _layout(tmp_path, second_name="A\x00B")
+    output = tmp_path / "out"
+    output.mkdir()
+    suffix = {"hdf5": ".h5", "summary_json": ".summary.json", "ms": ".ms"}
+
+    result = _simulate(
+        layout,
+        "--format",
+        output_format,
+        "--output",
+        str(output / f"result{suffix[output_format]}"),
+    )
+
+    assert result.exit_code == 1
+    assert solver_entries == ["solve"]
+    assert "NUL" in _flat(result.output)
+    assert list(output.iterdir()) == []
+
+
+def test_a_nul_antenna_name_is_not_sent_to_another_format(
+    tmp_path: Path,
+    solver_entries: list[str],
+) -> None:
+    target = tmp_path / "result.uvfits"
+    alone = _simulate(
+        _layout(tmp_path, second_name="A\x00B"),
+        "--format",
+        "uvfits",
+        "--output",
+        str(target),
+    )
+    flat = _flat(alone.output)
+    assert alone.exit_code == 1
+    assert "remove it from the name" in flat
+    assert "Use HDF5" not in flat
+
+    # The format advice stays for the rule that another format does cure.
+    both = _simulate(
+        _layout(tmp_path, second_name="A\x00B", diameter_m="14.6"),
+        "--format",
+        "uvfits",
+        "--output",
+        str(target),
+    )
+    flat = _flat(both.output)
+    assert both.exit_code == 1
+    assert "remove it from the name" in flat
+    assert "single-precision values. Use HDF5 or Measurement Set" in flat
+    assert solver_entries == []
     assert not target.exists()
 
 
@@ -418,6 +479,10 @@ def test_validate_names_the_uvfits_antenna_limits_it_could_not_check(
 
     assert result.exit_code == (0 if skipped else 1)
     assert f"UVFITS antenna and telescope-name limits: {reason}" in result.output
+    assert (
+        "baseline selection, receptors, Jones terms, beam assignments and the "
+        f"beam plans (squint, full-efield receptors): {reason}"
+    ) in result.output
 
 
 def test_check_result_format_decides_without_running(

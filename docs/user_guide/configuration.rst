@@ -486,26 +486,30 @@ other dot.
 These refusals come before the simulation starts, from ``radiosim simulate`` and
 ``radiosim --config``, with exit status 1: an extension that does not match the
 format, an existing target, a directory that is not writable, a missing
-dependency, and a UVFITS result of a run that breaks a rule listed below. ``radiosim validate`` reports the last two for the
-``workflow`` section; it does not look at the output directory. UVFITS
-needs:
+dependency, and a UVFITS result of a run that breaks a rule listed below.
+``radiosim validate`` reports the last two for the ``workflow`` section; it does
+not look at the output directory. UVFITS needs:
 
 - channels that are evenly spaced, of equal width, with the width equal to the
   spacing (one channel is always accepted);
 - 1 to 255 antennas, numbered 0 to 254, with names of at most 8 ASCII characters
-  that hold no ``!``, BEL or NUL (pyuvdata's UVFITS reader deletes those three);
+  that hold no ``!`` or BEL (pyuvdata's UVFITS reader deletes both) and no NUL;
 - antenna diameters that are exact in single precision (14.0 and 13.5 are, 14.6
   is not), because the antenna table stores them so;
 - an ASCII telescope name.
 
-Use HDF5 or a Measurement Set otherwise. Other refusals still come after the
-run. Those known are: the ones that depend on the computed visibilities (a
-non-finite sample, an autocorrelation that is not real); the 16000-byte limit on
-the MS and UVFITS projection history; a character outside printable ASCII in a
-string the UVFITS projection history carries, such as a non-ASCII character in
-the antenna layout's path or DEL in an antenna name (that record is built from the
-finished result, so the writer decides it); and failures of the filesystem
-itself.
+A run that breaks one of these rules can be saved as HDF5 or a Measurement Set
+instead, except for a NUL in an antenna name: saving as HDF5, a Measurement Set
+or summary JSON refuses that too, so remove it from the name.
+
+Other refusals still come after the run. Those known are: the ones that depend
+on the computed visibilities (a non-finite sample, an autocorrelation that is
+not real); a NUL in an antenna name, for HDF5, a Measurement Set and summary
+JSON; the 16000-byte limit on the MS and UVFITS projection history; a character
+outside printable ASCII in a string the UVFITS projection history carries, such
+as a non-ASCII character in the antenna layout's path or DEL in an antenna name
+(that record is built from the finished result, so the writer decides it); and
+failures of the filesystem itself.
 
 The four
 ``collision_policy`` values are ``error``, ``replace``, ``suffix``, and

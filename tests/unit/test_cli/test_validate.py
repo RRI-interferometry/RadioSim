@@ -126,6 +126,8 @@ def test_repository_sample_validates_without_runtime_construction(recording_simu
         ("1e+8", "100000000.0"),
         ("1.0E8", "100000000.0"),
         ("1e-8", "1.0e-08"),
+        # Prints with a decimal point already, so none is added.
+        ("1.5e300", "1.5e+300"),
         ("'100000000'", "100000000.0"),
         ("abc", None),
         ("nan", None),

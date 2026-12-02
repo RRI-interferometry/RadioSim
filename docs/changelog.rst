@@ -175,14 +175,28 @@ Fixed
     width that is not the spacing (the 100, 150, 200 MHz example of the CLI help
     with ``--format uvfits``), more than 255 antennas, or an antenna number above
     254;
-  - antenna names longer than 8 characters, not ASCII, or holding ``!``, BEL or
-    NUL (pyuvdata's UVFITS reader deletes those three), antenna diameters that
-    are not exact in single precision (14.6 m), and a telescope name that is not
-    ASCII (c). UVFITS refused these before as well, from its read-back check
-    or inside pyuvdata, with "temporary UVFITS readback changed telescope
-    metadata", "standard input antenna identity must be unique" or "atomic UVFITS
-    transaction failed"; the message now names the rule, also from
-    ``Simulator.save``;
+  - for UVFITS, antenna names longer than 8 characters or not ASCII, antenna
+    diameters that are not exact in single precision, and a telescope name that
+    is not ASCII (c). UVFITS refused each of these after the run before as well
+    (sample: one ``simulate`` run per case at the parent commit): "temporary
+    UVFITS readback changed telescope metadata" for a 9-character name and for
+    14.6 m, "standard input antenna identity must be unique" for two names
+    sharing their first 8 characters, and "atomic UVFITS transaction failed" for
+    a non-ASCII antenna name and for a non-ASCII telescope name. The message now
+    names the rule, also from ``Simulator.save``;
+  - for UVFITS, antenna names holding ``!`` or BEL, which pyuvdata's UVFITS
+    reader deletes (c). Before, the run finished and UVFITS refused the name
+    with "temporary UVFITS readback changed telescope metadata" (one run each).
+    HDF5 and MS write such names, and they read back unchanged (one run per
+    character and format);
+  - for UVFITS, antenna names holding NUL (c). Before, all four formats refused
+    such a name after the run and left no file (one run per format): UVFITS and
+    MS with "telescope_snapshot.antennas[1].name must not contain NUL", HDF5
+    with "instrument/antenna/name[1] contains a NUL byte", summary JSON with
+    "summary strings must be NUL-free". HDF5, MS and summary JSON still refuse
+    it only after the run. The UVFITS message says to remove the NUL; the other
+    UVFITS rules still advise HDF5 or MS, which wrote one case of each listed
+    rule (11 cases);
   - a name with a second dot for HDF5, MS or UVFITS, such as ``run.v1.h5``: the
     path check accepted it and the writer refused it;
   - an output directory that is not writable (c).
@@ -201,8 +215,10 @@ Fixed
   was only left to setup. Those checks, baseline selection among them, are listed
   under "Not checked because setup reads the instrument source", in the new
   ``PreflightReport.deferred``;
-  ``withheld`` now holds only checks kept back by a failure. The report also
-  carries the resolved ``instrument``.
+  ``withheld`` now holds only checks kept back by a failure. Its line for a
+  failed instrument resolution, which ends "instrument resolution failed", now
+  names baseline selection too. The report also carries the resolved
+  ``instrument``.
 
   A ``channel_frequencies_hz`` or ``channel_widths_hz`` entry that YAML reads as
   text is rejected with its index, its text and a spelling of the number that YAML

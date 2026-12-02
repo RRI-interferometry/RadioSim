@@ -59,9 +59,15 @@ _FITS_BLOCK_BYTES = 2880
 _FITS_CARD_BYTES = 80
 _MAX_PRIMARY_HEADER_BYTES = 262_144
 _MAX_PROJECTION_HISTORY_BYTES = 16_000
-# pyuvdata's UVFITS reader removes these from every ``ANNAME`` it reads
+# pyuvdata's UVFITS reader removes "!" and BEL from every ``ANNAME`` it reads
 # (``pyuvdata/uvdata/uvfits.py``), so a name holding one cannot read back equal.
-_READER_DELETED_NAME_CHARACTERS = frozenset("!\x07\x00")
+# It removes NUL too, but NUL has its own rule: saving as HDF5, Measurement Set
+# or summary JSON refuses a NUL name as well, so another format is no cure.
+_READER_DELETED_NAME_CHARACTERS = frozenset("!\x07")
+_NUL_NAME_FAILURE = (
+    "UVFITS antenna names must not contain NUL, which saving as HDF5, "
+    "Measurement Set or summary JSON refuses too; remove it from the name"
+)
 
 
 def _pyuvdata_version() -> str:
@@ -89,7 +95,7 @@ def uvfits_instrument_failures(instrument: ResolvedInstrument) -> list[str]:
 
     These are the limits of the ``AIPS AN`` table and the FITS header that a
     written file would fail to reproduce: antenna numbers, 8-character ASCII
-    antenna names without the characters pyuvdata's reader deletes,
+    antenna names without NUL or the characters pyuvdata's reader deletes,
     single-precision diameters, and an ASCII telescope name.  A character
     outside printable ASCII in a string the projection HISTORY record carries
     (an input file path, for example) is refused only by the writer, because
@@ -113,9 +119,11 @@ def uvfits_instrument_failures(instrument: ResolvedInstrument) -> list[str]:
         for antenna in instrument.antennas
     ):
         failures.append(
-            "UVFITS antenna names must not contain '!', BEL or NUL, "
+            "UVFITS antenna names must not contain '!' or BEL, "
             "which the UVFITS reader deletes"
         )
+    if any("\x00" in antenna.id.name for antenna in instrument.antennas):
+        failures.append(_NUL_NAME_FAILURE)
     if any(
         c_float(antenna.diameter_m).value != antenna.diameter_m
         for antenna in instrument.antennas
@@ -156,10 +164,17 @@ def uvfits_channel_failures(
 def raise_uvfits_failures(failures: Sequence[str]) -> None:
     """Raise one error naming every distinct broken UVFITS rule, if any."""
     if failures:
+        # The format advice does not hold for a NUL name, whose failure text
+        # carries its own advice.
+        advice = (
+            ". Use HDF5 or Measurement Set for unsupported results."
+            if any(failure != _NUL_NAME_FAILURE for failure in failures)
+            else "."
+        )
         raise FormatRepresentationError(
             "UVFITS representability constraints failed: "
             + "; ".join(dict.fromkeys(failures))
-            + ". Use HDF5 or Measurement Set for unsupported results."
+            + advice
         )
 
 
