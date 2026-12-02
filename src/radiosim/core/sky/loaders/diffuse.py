@@ -19,6 +19,7 @@ from ..containers import (
     MonopoleConvention,
     SkyProvenance,
     SourceSubtractionStatus,
+    SubtractionGateMode,
     TangentPolarizationFrame,
 )
 from ..containers.point import POSITION_ANGLE_NORTH_THROUGH_WEST
@@ -427,11 +428,15 @@ def _build_diffuse_provenance(
             else None
         )
         src_sub_method = "gaussian_fit_inpaint"
+        # Subtracted once, on the single-frequency survey map the model scales
+        # to every other frequency.
+        src_sub_gate = SubtractionGateMode.REFERENCE
     else:
         src_sub = SourceSubtractionStatus.NONE
         src_sub_threshold = None
         src_sub_freq = None
         src_sub_method = None
+        src_sub_gate = None
 
     coverage = coverage_provenance(is_full_sky=True, region=region)
     monopole_k = first_full_sky_mean if region is None else None
@@ -448,6 +453,7 @@ def _build_diffuse_provenance(
         source_subtraction=src_sub,
         source_subtraction_threshold_jy=src_sub_threshold,
         source_subtraction_freq_hz=src_sub_freq,
+        source_subtraction_gate_mode=src_sub_gate,
         source_subtraction_method=src_sub_method,
         notes=f"pygdsm/{model}",
     )

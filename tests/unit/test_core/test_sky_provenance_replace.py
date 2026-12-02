@@ -62,6 +62,7 @@ class TestReplaceReRunsValidators:
     def test_above_threshold_requires_threshold(self):
         prov = SkyProvenance(
             source_subtraction=SourceSubtractionStatus.ABOVE_THRESHOLD,
+            source_subtraction_gate_mode="reference",
             source_subtraction_threshold_jy=1.0,
         )
         with pytest.raises(ValueError, match="threshold_jy"):

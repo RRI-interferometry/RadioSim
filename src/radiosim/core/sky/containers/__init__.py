@@ -13,6 +13,7 @@ from .footprint import (
     SkyCoverage,
     SkyFootprint,
     SourceSubtractionStatus,
+    SubtractionGateMode,
 )
 from .healpix import HealpixData
 from .point import (
@@ -31,6 +32,7 @@ from .polarization_materialization import (
     PolarizationOperation,
 )
 from .provenance import SkyProvenance
+from .subtraction_report import SourceSubtractionReport, UnremovedSource
 
 __all__ = [
     "DEFAULT_COVERAGE_FOOTPRINT_COORDINATE_FRAME",
@@ -50,6 +52,9 @@ __all__ = [
     "SkyProvenance",
     "TangentPolarizationFrame",
     "SourceArrays",
+    "SourceSubtractionReport",
     "SourceSubtractionStatus",
+    "SubtractionGateMode",
+    "UnremovedSource",
     "empty_source_arrays",
 ]

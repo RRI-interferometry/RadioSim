@@ -1090,6 +1090,55 @@ Two things changed for documents that ran before:
   resolved. `radiosim.core.beam.runtime.check_beam_plans` runs the beam rules
   `load_beam_system` applies before its first handler.
 
+## Bright-source subtraction states its gate mode (2026-12-01)
+
+- `subtract_bright_sources(...)` needs `gate_mode="reference"` or
+  `gate_mode="per_channel"`. In the changelog's samples, `"reference"` with
+  every source above the threshold in every channel gave the previous maps
+  apart from the exact FWHM-to-sigma factor, whose effect depends on the map
+  (NSIDE 32, 5 K): 1.1e-7 K at its three named positions under `precise`, and up
+  to 1.4e-3 K over eight draws of three positions from `default_rng(11)`. A
+  candidate that fails the gate is now left untouched; it used to be
+  inpainted.
+- A source above the threshold at `frequency_hz` is removed in every channel
+  under `"reference"`, including channels where it is fainter. In automatic
+  detection those channels used to be skipped by the subtraction and inpainted.
+- `source_subtraction` can be the new `INCOMPLETE`, which `prepare_sky_model`
+  refuses beside a catalogue by default. Read
+  `provenance.source_subtraction_report` for the sources it names; correct the
+  catalogue, raise `max_sources`, or enlarge `patch_radius_rad`. A detected
+  source reported `width_at_bound` is wider than the fit can follow (FWHM 5
+  pixels); subtract it with a catalogue. `ABOVE_THRESHOLD` from automatic
+  detection is not proof that less than `flux_limit_jy` is left (the changelog's
+  known limits give the sizes, up to 52.4 Jy left at a 10 Jy limit in its
+  sample); check the residual, or use a catalogue, before combining such a map
+  with a catalogue of the same sources. To declare a
+  status you established yourself, replace it together with
+  `source_subtraction_report=None`.
+- An empty or HEALPix-only `catalog` raises `ValueError`. Pass `catalog=None` for
+  automatic detection.
+- `frequency_hz` must be a channel of the map within `frequency_tolerance_hz`
+  (1 Hz by default); there is no nearest-channel fallback. A catalogue with a
+  sampled `PointSpectrum` must hold every channel of the map.
+- A `SkyProvenance`, or a YAML `provenance_override`, that declares
+  `above_threshold` must state `source_subtraction_gate_mode`. A template
+  subtracted at one frequency is `reference`:
+
+  ```yaml
+  provenance_override:
+    source_subtraction: above_threshold
+    source_subtraction_threshold_jy: 2.0
+    source_subtraction_freq_hz: 408.0e6
+    source_subtraction_gate_mode: reference
+  ```
+
+  skyh5 files whose saved provenance declares `above_threshold` without a gate
+  mode no longer load; regenerate them.
+- `provenance.notes` of a subtracted map is worded differently, and is written
+  when no candidate was found as well.
+- Combining a `per_channel` map with a point catalogue changes the catalogue: it
+  is cut per channel and carries a `PointSpectrum` on the map's channels.
+
 ## Random test sources are uniform on the sphere (2026-11-26)
 
 `test_sources` with `distribution: random` (`create_test_sources(...,
