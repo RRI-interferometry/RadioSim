@@ -925,8 +925,9 @@ eq. (4). The height correction adds
 c_\mathrm{ht})\bigr)\, h_\mathrm{km}`, linear in the height and applied to a site
 below sea level as well. Niell gives his functions for elevations down to 3°.
 At or below the horizon there is no slant path, and both ``niell`` and
-``simple`` raise a ``ValueError`` naming the elevation; the solvers' strict
-horizon mask never passes them such a direction. Both functions are exactly
+``simple`` raise a ``ValueError`` naming the elevation, as does the opacity
+factor ``exp(-tau_0 / (2 sin el))``, which below the horizon would be a gain; the
+solvers' strict horizon mask never passes them such a direction. Both functions are exactly
 ``1`` at zenith, which is what makes a *zenith* delay meaningful. At 5° elevation and
 45° N at sea level the hydrostatic function runs from 10.152 on day 28 to 10.106
 half a year later, against the flat-atmosphere 11.47.

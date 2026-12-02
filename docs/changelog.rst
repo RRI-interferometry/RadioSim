@@ -168,7 +168,9 @@ Fixed
   ``1 / sin(el)`` returned ``inf`` at 0 deg and negative values below it.
   ``TroposphereJones.compute_jones_batch`` refuses the same directions through
   them; with ``minimum_elevation_deg: 0`` and a zenith opacity of 0.1 it used to
-  return a matrix of modulus 152 at -0.57 deg. No run through the solvers
+  return a matrix of modulus 152 at -0.57 deg. ``TroposphereJones.opacity_attenuation``
+  refuses them too when called on its own, with or without an opacity; it used
+  to return that gain of 152. No run through the solvers
   changes: both keep a direction only when its altitude is strictly positive,
   and the lowest altitude that reached a mapping function in six runs (five
   point-source runs with 3000 sources over 12 h, one NSIDE-16 HEALPix run over
@@ -178,12 +180,13 @@ Fixed
 
   Two conventions of the Niell hydrostatic function that implementations do not
   share are now documented and unchanged. The height correction stays linear for
-  a site below sea level, as in RTKLIB and GNSSTk; Orekit drops it there (0.0253
-  of the mapping function, 58 mm on a 2.3 m zenith delay, at -430 m and 3 deg).
-  The southern half-year is 182.625 days, as in RTKLIB and GNSSTk; Schueler
-  (2001) and Orekit use 183 days (at most 5.6e-4 of the mapping function and
-  1.3 mm on a 2.3 m zenith delay at 3 deg, on a scan of southern latitudes every
-  2.5 deg and days every 0.25).
+  a site below sea level, as in RTKLIB and GNSSTk; Orekit drops it there. At
+  -430 m and 3 deg that changes the mapping function by 0.0253 in absolute
+  terms, about 1.7e-3 of its value, or 58 mm on a 2.3 m zenith delay. The
+  southern half-year is 182.625 days, as in RTKLIB and GNSSTk; Schueler (2001)
+  and Orekit use 183 days. At 3 deg that changes the mapping function by at
+  most 5.6e-4 in absolute terms, 3.8e-5 of its value, or 1.3 mm on a 2.3 m
+  zenith delay (scan of southern latitudes every 2.5 deg and days every 0.25).
 
 - ``test_sources`` with ``distribution="random"`` (``create_test_sources``)
   now places sources uniformly on the sphere inside its declination band

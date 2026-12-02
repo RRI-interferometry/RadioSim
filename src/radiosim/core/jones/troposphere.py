@@ -326,9 +326,9 @@ def _seasonal_coefficient(
     the sinusoid's own period, so that the two hemispheres are antisymmetric in
     time (Estefan & Sovers 1994, p. 28, of Niell's assumption); RTKLIB and GNSSTk
     use it too.  Schueler (2001, eq. 3-92) and Orekit round it to a whole day,
-    183 (day 211), which is not antisymmetric and moves the mapping function by
-    up to 5.6e-4 at 3 degrees elevation (poleward of 75 degrees, where the
-    amplitudes are largest).
+    183 (day 211), which is not antisymmetric and changes the mapping function
+    by at most 5.6e-4 in absolute terms (3.8e-5 of its value) at 3 degrees
+    elevation (poleward of 75 degrees, where the amplitudes are largest).
 
     The amplitude is **subtracted**, although Niell's eq. (5) as printed in JGR
     (p. 3234) adds it.  The printed plus sign is a recognised misprint: RTKLIB's
@@ -738,11 +738,20 @@ class TroposphereJones(JonesTerm):
         One factor of two, stated once: ``tau_0`` is a power opacity and this is
         a voltage Jones matrix, so a baseline of two identical antennas is scaled
         by ``exp(-tau_0 / sin el)`` in visibility amplitude.
+
+        Raises:
+            ValueError: If a direction is at or below the horizon, or its
+                elevation is ``nan``, whether or not an opacity is set.  Below
+                the horizon ``sin el`` is negative and the factor would be a
+                gain (152 at -0.57 degrees for ``tau_0 = 0.1``).
         """
+        sine_elevation = _sine_above_horizon(
+            "TroposphereJones.opacity_attenuation", directions.alt_rad
+        )
         if not self._has_opacity:
             return np.ones(directions.n_dir, dtype=np.float64)
         assert self._zenith_opacity is not None
-        airmass = 1.0 / np.sin(np.asarray(directions.alt_rad, dtype=np.float64))
+        airmass = 1.0 / sine_elevation
         return np.exp(-0.5 * self._zenith_opacity * airmass)
 
     def _require_row(self, antenna_idx: int) -> int:

@@ -59,8 +59,8 @@ every wet value to within 2.8e-16, when the fixture was written; the values at
 -430 m were added later and checked against a float64 Python transcription of
 the same three functions, not against the compiled ones.  Over all four heights
 the transcription and ``radiosim`` give the same worst case, 1.671e-15 relative
-(7.53 machine epsilons, or 15 units in the last place, because the value there
-is 1.99), at 5000 m and 30 degrees.  Their largest error is ``1.34 eps (m +
+(7.5248 machine epsilons, 7.52 to three figures; 15 units in the last place,
+because the value there is 1.99), at 5000 m and 30 degrees.  Their largest error is ``1.34 eps (m +
 |H_km| / sin E)``: the height correction is the difference of two numbers near
 ``1/sin E``, so its rounding scales with ``|H|``, and that is the float64 floor
 a double-precision implementation can be held to.

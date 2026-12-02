@@ -291,6 +291,14 @@ def test_the_height_correction_applies_only_to_the_hydrostatic_component() -> No
     )
     assert np.all(elevated > sea_level)
 
+    wet_sea_level = niell_mapping_function(
+        altitudes, component="wet", latitude_deg=45.0, height_m=0.0
+    )
+    wet_elevated = niell_mapping_function(
+        altitudes, component="wet", latitude_deg=45.0, height_m=2000.0
+    )
+    np.testing.assert_array_equal(wet_elevated, wet_sea_level)
+
     with pytest.raises(TypeError):
         niell_mapping_function(  # type: ignore[call-arg]
             altitudes, component="wet", latitude_deg=45.0, unknown=1.0
@@ -355,6 +363,63 @@ def test_the_term_refuses_a_direction_below_the_horizon(
     term = _term(mapping_function=mapping_function, zenith_opacity=zenith_opacity)
     with pytest.raises(ValueError, match="is defined only above the horizon"):
         _evaluate(term, _directions(np.array([30.0, -0.57])))
+
+
+@pytest.mark.parametrize("mapping_function", ["niell", "simple"])
+def test_an_opacity_only_term_refuses_a_direction_below_the_horizon(
+    mapping_function: str,
+) -> None:
+    """With both zenith delays zero the opacity is the term's only effect.
+
+    The refusal must not depend on the delay path running first.
+    """
+    term = _term(
+        hydrostatic_m=0.0,
+        wet_m=0.0,
+        mapping_function=mapping_function,
+        zenith_opacity=0.1,
+    )
+    with pytest.raises(ValueError, match="is defined only above the horizon"):
+        _evaluate(term, _directions(np.array([30.0, -0.57])))
+
+
+@pytest.mark.parametrize("alt_deg", [0.0, -1e-6, -0.57, -5.0, -90.0])
+@pytest.mark.parametrize("zenith_opacity", [None, 0.1])
+def test_the_opacity_attenuation_refuses_a_direction_at_or_below_the_horizon(
+    zenith_opacity: float | None, alt_deg: float
+) -> None:
+    """Called on its own, the factor would be a gain: 152 at -0.57 degrees.
+
+    ``exp(-tau_0 / (2 sin el))`` with ``sin el < 0`` exceeds one, so an
+    unrefused call would brighten the sky.  The refusal holds without an
+    opacity too, so the method has one domain whatever the configuration.
+    """
+    term = _term(zenith_opacity=zenith_opacity)
+    with pytest.raises(
+        ValueError,
+        match="TroposphereJones.opacity_attenuation is defined only above the",
+    ):
+        term.opacity_attenuation(_directions(np.array([30.0, alt_deg])))
+
+
+def test_the_refusal_names_the_first_offending_elevation() -> None:
+    """In a batch with several bad directions the message names the first."""
+    directions = _directions(np.array([30.0, -0.1, 60.0, -0.2]))
+    altitudes = np.asarray(directions.alt_rad, dtype=np.float64)
+    first, second = float(altitudes[1]), float(altitudes[3])
+    calls = (
+        lambda: niell_mapping_function(
+            altitudes, component="hydrostatic", latitude_deg=45.0
+        ),
+        lambda: simple_mapping_function(altitudes),
+        lambda: _term(zenith_opacity=0.1).opacity_attenuation(directions),
+    )
+    for call in calls:
+        with pytest.raises(ValueError) as caught:
+            call()
+        message = str(caught.value)
+        assert f"alt_rad={first!r} " in message
+        assert repr(second) not in message
 
 
 def test_an_unknown_component_is_rejected() -> None:
