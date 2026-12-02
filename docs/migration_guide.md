@@ -1308,6 +1308,31 @@ the set of services a configuration will actually reach. A custom loader that
 imports a network client and declares no service is now a test failure, not a
 silent one.
 
+## m-mode refuses Gaussian point sources (2026-12-02)
+
+Under `execution.simulator: mmode`, `Simulator.run()` now raises
+`UnsupportedConfigError` for a point source whose major axis is greater than
+zero (`mmode_point_morphology`), before any solver computation. The m-mode
+solver has no Gaussian envelope and ran such a source as a point, without a
+message, so its answer for a resolved source was the point-source answer. A
+shape that is neither a point nor a Gaussian (a positive minor axis with a zero
+major axis, a negative axis, or a NaN or infinite axis) is refused as
+`mmode_point_morphology_malformed`. A position angle on a zero-size source is
+not refused, and a morphology block of zero axes runs as before.
+
+Skies that carry sizes therefore no longer run under `mmode`. In this release
+the loaders that fill the size columns are `bbs` (the `MajorAxis`,
+`MinorAxis` and `Orientation` columns or their OSKAR aliases, read on every
+row whatever its `Type`) and the `tgss`, `sumss`, `nvss` and `vlass`
+catalogues (their major-axis, minor-axis and position-angle columns); a sky
+built with a `PointMorphology` block carries them too. A run of such a sky
+under `mmode` is refused when any loaded row has a major axis greater than
+zero. Use `execution.simulator: rime` with its UTC-interval
+time grid for such skies, or remove the sizes. The refusal is a stopgap until
+the m-mode solver models Gaussian sources; it is applied by
+`MModeSimulator.solve()`, so a direct `solve_mmode()` call does not apply it.
+No m-mode `scientific_sha256` changes for skies without sizes.
+
 ## m-mode now rejects unused scientific inputs
 
 The public `mmode` path accepts point-source skies with simple power-law

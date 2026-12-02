@@ -322,9 +322,10 @@ allocation, output-path creation, or any harmonic work. A polarized source that
 declares no tangent-polarization frame is likewise rejected at config time with
 ``mmode_polarization_frame``.
 
-The public m-mode scope is point-source skies with simple power-law spectra,
-scalar beams, and no optional Jones terms. The following payload checks raise
-``UnsupportedConfigError`` at ``run()`` rather than at config time:
+The public m-mode scope is point-source skies of zero size with simple
+power-law spectra, scalar beams, and no optional Jones terms. The following
+payload checks raise ``UnsupportedConfigError`` at ``run()`` rather than at
+config time:
 
 .. list-table::
    :header-rows: 1
@@ -343,6 +344,13 @@ scalar beams, and no optional Jones terms. The following payload checks raise
    * - ``mmode_public_beam``
      - A non-scalar resolved beam: ``beams.squint`` or full-efield FITS
        ``normalization: uvbeam_peak_common_v1``.
+   * - ``mmode_point_morphology``
+     - A Gaussian point source: major axis greater than zero, the same rule
+       ``rime`` uses to select its Gaussian envelope.
+   * - ``mmode_point_morphology_malformed``
+     - A point-source shape that is neither a point nor a Gaussian: a positive
+       minor axis with a zero major axis, a negative axis, or a NaN or
+       infinite axis.
 
 At ``run()`` these checks run after setup has resolved the instrument, loaded
 the beams and the sky, and allocated the backend, but before the frame
@@ -350,14 +358,25 @@ certificate or any harmonic work. ``radiosim validate`` (through
 ``Simulator.preflight()``) applies the same rule set to what the document
 decides on its own -- a ``healpix_map`` or ``hybrid`` representation, a
 nonempty ``jones:`` inventory, ``beams.squint`` or a ``uvbeam_peak_common_v1``
-FITS beam -- and reports those before any data is read. The spectrum rule
-needs the loaded source columns, so ``validate`` lists it as not checked and
-only a run decides it. Use ``rime`` for the unsupported inputs.
+FITS beam -- and reports those before any data is read. The spectrum and
+source-shape rules need the loaded source columns, so ``validate`` lists them
+as not checked and only a run decides them. Use ``rime`` for the unsupported
+inputs other than a malformed shape, which needs correcting.
 
-``mmode_point_morphology`` and ``mmode_m1_scalar_only`` keep their exact
-messages on ``MModeSimulator`` (``validate_point_morphology`` and
-``validate_scalar_sky_payload``), but the public run path calls neither. The
-full-Stokes m-mode path admits non-zero Stokes ``Q``, ``U`` and ``V``, so
+The two source-shape rules are a stopgap until the m-mode solver models
+Gaussian sources. They are checked by ``MModeSimulator.solve()`` (through
+``validate_point_morphology``), not by the solver itself, so they guard
+``Simulator.run()`` only; a direct call to ``solve_mmode()`` bypasses them and
+still treats a Gaussian source as a point. A nonzero position angle on a
+source whose two axes are zero is not refused, and the position angle is never
+read. The issue's hint names the offending rows of the resolved point-source
+payload (the first five, with ``source_name`` and ``source_id`` when the sky
+carries them) and counts the rest. Until Gaussian sources are modelled, a
+catalogue with source sizes runs under ``mmode`` only with the sizes removed.
+
+``mmode_m1_scalar_only`` keeps its exact message on ``MModeSimulator``
+(``validate_scalar_sky_payload``), but the public run path does not call it.
+The full-Stokes m-mode path admits non-zero Stokes ``Q``, ``U`` and ``V``, so
 ``mmode_m1_scalar_only`` is no longer raised.
 
 Worker policy
