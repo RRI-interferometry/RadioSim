@@ -11,13 +11,41 @@ The beam is one normalized aperture transform
     \\qquad
     N_0=\\int_{\\mathcal P_0}A(\\mathbf u)\\,d^2u,
 
-in which the central blockage, the support shadows, and the deterministic
+with the aperture wavevector
+
+.. math::
+
+    \\mathbf q=-\\frac{2\\pi}{\\lambda}\\cos(\\mathrm{alt})\\,
+    (\\cos\\mathrm{az},\\ \\sin\\mathrm{az})
+    =-k\\,\\mathbf s_\\perp
+
+in the ground-projected (North, East) aperture axes, so each aperture patch at
+``u`` carries ``exp(+i k s_perp . u)``.
+
+In this integral the central blockage, the support shadows, and the deterministic
 Zernike surface height are a mask and a phase *inside one integral*.  ``N_0`` is
 always the unmodified ideal-aperture integral: it is not recomputed after
 masking and the modified beam is never re-peak-normalized, so blockage and
 aberration loss occur exactly once in ``E``.  Separately evaluated far-field
 patterns are never multiplied, because the Fourier transform does not
 distribute over aperture multiplication.
+
+Sign and steering
+-----------------
+RadioSim writes a time delay ``tau`` as ``exp(-i omega tau)`` (the ``exp(+i
+omega t)`` phasor convention).  The geometric phase ``K =
+exp(-2 pi i (x_q - x_p) . s / lambda)`` of
+:func:`radiosim.core.jones.geometric.geometric_phase` with ``V_pq`` linear in
+antenna ``p`` and conjugate-linear in ``q`` factors as ``g(x_p) g(x_q)*`` with
+``g(x) = exp(+i k s . x)``: an element displaced toward the source receives the
+wavefront early.  A dish is that same phased array summed over its aperture,
+so the patch at ``u`` carries ``exp(+i k s_perp . u)``, and the surface excess
+path ``2h`` is a delay ``2h/c``, giving ``exp(-i 4 pi h / lambda)``.  The two
+balance where ``k s_perp . u = 4 pi h / lambda``: an excess path that grows
+toward North, ``2h = alpha u_N``, steers the beam peak to ``s_N = +alpha``,
+toward North.  The azimuth ``phi`` of a surface map is measured North through
+East in these ground-projected axes, as seen from the sky looking down onto
+the dish.
 
 This module is the sole production owner of the pupil profiles, the
 support mask, the Zernike phase, and the boundary-fitted polar Gauss-Legendre
@@ -1034,7 +1062,9 @@ def solve_aperture_transform(
 
     Args:
         spec: The resolved aperture specification.
-        wavevectors: ``(S, 2)`` array of ``(q_north, q_east)`` in rad/m.
+        wavevectors: ``(S, 2)`` array of ``(q_north, q_east)`` in rad/m, the
+            ``q`` of ``exp(-i q . u)``; a sky direction maps to
+            ``q = -k s_perp`` (see :func:`evaluate_aperture_response`).
         wavelength_m: Observing wavelength in metres.
         real_dtype: Resolved real width.
         complex_dtype: Resolved complex width.
@@ -1218,8 +1248,10 @@ def evaluate_aperture_response(
     """Return the scalar voltage response for one beam-frame direction batch.
 
     for an outer resolved beam-frame direction,
-    ``q_N = (2 pi / lambda) cos(alt) cos(az)`` and
-    ``q_E = (2 pi / lambda) cos(alt) sin(az)``.  The existing pointing transform
+    ``q_N = -(2 pi / lambda) cos(alt) cos(az)`` and
+    ``q_E = -(2 pi / lambda) cos(alt) sin(az)``, so that
+    ``exp(-i q . u) = exp(+i k s_perp . u)``: the per-element sign of the
+    geometric phase ``K`` (see the module docstring).  The existing pointing transform
     and true-horizon gate stay exactly where they are in the canonical beam
     runtime; this function sees the directions they produced.
     """
@@ -1231,10 +1263,11 @@ def evaluate_aperture_response(
         return np.zeros(0, dtype=complex_dtype)
     wavenumber = real_dtype.type(2.0) * _pi(real_dtype) / real_dtype.type(wavelength_m)
     cosine = np.cos(altitude)
+    # q = -k s_perp: each aperture patch carries exp(+i k s_perp . u).
     wavevectors = np.stack(
         (
-            wavenumber * cosine * np.cos(azimuth),
-            wavenumber * cosine * np.sin(azimuth),
+            -(wavenumber * cosine * np.cos(azimuth)),
+            -(wavenumber * cosine * np.sin(azimuth)),
         ),
         axis=1,
     )
@@ -2263,7 +2296,8 @@ def evaluate_ruze_power_diagnostic(
         e^{-|\\boldsymbol\\Delta|^2/\\ell_m^2}\\,d^2\\Delta,
 
     the exact separation-variable form of the shifted-wavevector integral, with
-    ``C`` the paired-pupil autocorrelation.  No rule here scales with ``D/L``:
+    ``C`` the paired-pupil autocorrelation and ``q = -k s_perp``, the same
+    aperture wavevector as the deterministic transform.  No rule here scales with ``D/L``:
     ``C`` carries no far-field oscillation, the Gaussian confines the separation
     to a few ``ell_m``, and one ``C`` array serves every retained order and
     every requested direction.
@@ -2300,8 +2334,12 @@ def evaluate_ruze_power_diagnostic(
     }
     wavenumber = 2.0 * math.pi / wavelength_m
     cosine = np.cos(altitude)
+    # q = -k s_perp, the same sign as the deterministic transform.
     wavevectors = np.stack(
-        (wavenumber * cosine * np.cos(azimuth), wavenumber * cosine * np.sin(azimuth)),
+        (
+            -(wavenumber * cosine * np.cos(azimuth)),
+            -(wavenumber * cosine * np.sin(azimuth)),
+        ),
         axis=1,
     )
     base = solve_aperture_transform(
