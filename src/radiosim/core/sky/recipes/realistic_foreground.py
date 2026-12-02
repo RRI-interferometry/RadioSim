@@ -704,7 +704,9 @@ def realistic_foreground_sky(
         ``allow_full_catalog``, ``max_rows`` or ``region`` here replaces that
         opt-in: ``{"allow_full_catalog": False}`` restores the loader's
         refusal, and ``{"max_rows": n}`` loads the first ``n`` rows the
-        server returns (table order, not the brightest). A ``region`` given
+        server returns (table order, not the brightest). A load that reaches
+        ``n`` declares no flux-completeness band, so the combination's
+        disjointness check then refuses it. A ``region`` given
         only here restricts the catalog alone; the diffuse layer and the
         result's coverage stay whole-sky.
     bright_catalog_flux_min_jy

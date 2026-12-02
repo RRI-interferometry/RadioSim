@@ -198,7 +198,13 @@ Fixed
     map subtracted above a threshold (``check_physical_disjointness``), so a
     truncated catalogue could be accepted as filling the flux range the map
     no longer holds; the rule now reports the band as missing. A load that
-    holds fewer rows than ``max_rows`` keeps its band. Not changed: a
+    holds fewer rows than ``max_rows`` keeps its band. **Breaking** for
+    ``realistic_foreground``: a ``max_rows`` in ``bright_catalog_kwargs``
+    that the catalogue load reaches now makes the recipe raise
+    ``ValueError`` ("completeness metadata is incomplete") when it combines
+    the layers, after the diffuse map is loaded; before, it returned a sky
+    that could lack catalogued sources above the floor in both layers
+    (GLEAM EGC answer stopped at 50 rows, Haslam). Not changed: a
     ``racs`` load sends ``TOP max_rows`` and never compares the rows it gets
     with it, so one cut off there neither warns nor drops its band.
 

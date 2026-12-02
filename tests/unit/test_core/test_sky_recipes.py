@@ -780,19 +780,20 @@ class TestWholeSkyBrightCatalog:
         recipe_components: list[list[SkyModel]],
         gleam_loader_calls: list[dict[str, Any]],
     ) -> None:
-        _ = realistic_foreground_sky(
-            frequencies=np.array([150e6]),
-            nside=16,
-            bright_catalog_kwargs={"max_rows": 50},
-            precision=precision,
-        )
+        # The answer stops at the 50 rows asked for, so the catalogue declares
+        # no completeness band (queue row 120): the combination with a diffuse
+        # map subtracted above the floor can no longer be verified disjoint.
+        with pytest.raises(ValueError, match="completeness metadata is incomplete"):
+            _ = realistic_foreground_sky(
+                frequencies=np.array([150e6]),
+                nside=16,
+                bright_catalog_kwargs={"max_rows": 50},
+                precision=precision,
+            )
         (call,) = gleam_loader_calls
         assert call["max_rows"] == 50 and call["allow_full_catalog"] is False
         (request,) = gleam_replay.requests
         assert request["row_limit"] == 50
-        _assert_rows(
-            _bright_rows(recipe_components), _expected_rows(gleam_answers.MAX_ROWS_50)
-        )
 
     def test_a_region_restricts_the_load_without_the_opt_in(
         self,
