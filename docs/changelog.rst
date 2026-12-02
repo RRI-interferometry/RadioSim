@@ -244,7 +244,7 @@ Fixed
     Next to Galactic structure the Gaussian fit itself is off (the "no fill"
     row), and no method recovers the truth there. At ``lmax`` 255 the harmonic
     fill did not converge on this map. The test is
-    ``tests/integration/test_inpaint_real_map.py``; it reads the map from the
+    ``tests/unit/test_core/test_sky_inpaint_real_map.py``; it reads the map from the
     astropy download cache and is skipped when it is not there.
   - **Results change:** every map subtracted with inpainting. No
     characterization test subtracts sources, so no pin moved.
