@@ -229,10 +229,19 @@ def test_a_block_without_a_reference_is_refused_by_name(
     ]
 
 
-@pytest.mark.parametrize("value", [-1.0, float("inf"), float("nan"), "1.0e+8", None])
+@pytest.mark.parametrize(
+    ("value", "error_type"),
+    [
+        (-1.0, "greater_than_equal"),
+        (float("inf"), "finite_number"),
+        (float("nan"), "finite_number"),
+        ("1.0e+8", "float_type"),
+        (None, "float_type"),
+    ],
+)
 @pytest.mark.parametrize("letter", ["Kd", "X"])
 def test_a_reference_that_is_not_a_finite_non_negative_frequency_is_refused(
-    tmp_path, letter: str, value: Any
+    tmp_path, letter: str, value: Any, error_type: str
 ) -> None:
     data = valid_config_mapping(tmp_path)
     data["jones"] = {letter: {"delay_s": 2.0e-9, "reference_frequency_hz": value}}
@@ -240,11 +249,9 @@ def test_a_reference_that_is_not_a_finite_non_negative_frequency_is_refused(
     with pytest.raises(ValidationError) as caught:
         RadioSimConfig.model_validate(data)
 
-    assert caught.value.errors()[0]["loc"] == (
-        "jones",
-        letter,
-        "reference_frequency_hz",
-    )
+    assert [(error["loc"], error["type"]) for error in caught.value.errors()] == [
+        (("jones", letter, "reference_frequency_hz"), error_type)
+    ]
 
 
 @pytest.mark.parametrize("value", [-1.0, math.inf, math.nan])
