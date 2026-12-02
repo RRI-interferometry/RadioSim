@@ -176,12 +176,18 @@ Fixed
     rounded thousandth of the parsed double. Sample: the rows VizieR serves for
     a 2 deg cone per catalogue (8 deg for ``vlssr``, no region for ``3c`` and
     ``gleam_gal``), at most 3,000 rows each, 20,535 rows in all on the CfA
-    mirror and as many on IDIA, 2026-12-01. Of their flux, spectral index, size,
-    position angle and frequency columns no value now differs from the double
-    nearest its printed text, ``FluxTot`` (3,000 rows) included. Before, the flux differed by 1 ulp in 76 of 287 rows of ``tgss``,
-    48 of 303 of ``wenss``, 71 of 264 of ``sumss``, 180 of 712 of ``nvss``, 262
-    of 1,199 of ``vlass``, 790 of 3,000 of ``lotss_dr2``, 862 of 3,000 of
-    ``mals_dr1`` and 363 of 3,000 of ``mals_dr2``, and by up to 2.6e8 ulp (6e-8
+    mirror and as many on IDIA, 2026-12-01. The cone centres (RA, Dec in deg):
+    (180, +20) for ``tgss``, ``nvss`` and ``vlass``; (180, +40) for
+    ``vlssr``; (180, +50) for ``wenss`` and ``lotss_dr1``; (180, +35) for
+    ``lotss_dr2``; (60, -45) for ``sumss``; (298.8, -19.4) for both MALS;
+    (60, -27) for ``gleam_egc``; (90, -27) for ``gleam_x_dr1``; (20, -27) for
+    ``gleam_x_dr2``. Of their flux, spectral index, size, position angle and
+    frequency columns no value now differs from the double nearest its printed
+    text, ``FluxTot`` (3,000 rows) included. Before, the flux differed by 1 ulp
+    in 76 of 287 rows of ``tgss``, 48 of 303 of ``wenss``, 71 of 264 of
+    ``sumss``, 180 of 712 of ``nvss``, 262 of 1,199 of ``vlass``, 790 of 3,000
+    of ``lotss_dr2``, 862 of 3,000 of ``mals_dr1`` and 363 of 3,000 of
+    ``mals_dr2``, and by up to 2.6e8 ulp (6e-8
     relative) in 611 of 642 of ``vlssr`` and 2,275 of 3,000 of ``lotss_dr1``; in
     the rows of ``3c`` and the four GLEAM catalogues it did not (counts the same
     on both mirrors). ``RefFreq`` of MALS DR2 differed by 1 ulp in recorded
@@ -198,9 +204,13 @@ Fixed
     every retry until it expires (nor does ``get_catalog_columns`` keep one).
     An answer with rows raises if it also reports an error, has an HTTP status
     other than 200 or does not know a column it was asked for; before,
-    astroquery parsed the rows and dropped the report. Every fetch error names
-    the server, the table and the cone or box. A multi-cone load with a failed
-    cone already raised.
+    astroquery parsed the rows and dropped the report. A fetch error, a
+    network error included, is raised as a ``RuntimeError`` that names the
+    server, the table and the cone or box (or "no region") and chains the
+    original error; before, the builtin ``ConnectionError`` and its subclasses
+    passed through unnamed. ``TypeError``, ``AttributeError`` and
+    ``NameError`` are programming errors and still pass through unchanged. A
+    multi-cone load with a failed cone already raised.
   * **Row limit.** A load whose query stopped at ``max_rows`` warns, and its
     ``provenance.notes`` say so: it is not a complete sample, and an identical
     request may return other rows. VizieR reports ``QUERY_STATUS="OVERFLOW"``
@@ -509,9 +519,11 @@ Fixed
   the default 0.1 Jy limit (221 rows), a 2 x 2 deg box, a two-cone union and
   ``max_rows=25`` load as many rows as an independent reading of the same
   answers selects. Every position is within 2.53 float64 ulps of the exact
-  value of its sexagesimal text in the 3 deg cone (all 685 rows; 2.20 in the
-  73 rows of the 1 deg cone; CfA, remeasured 2026-12-01). WENSS has no null entry
-  in any column; a null ``Sint`` (tested by blanking one in a captured
+  value of its sexagesimal text in the 3 deg cone (all 685 rows; 2.19 in the
+  73 rows of the 1 deg cone; both cones around (180, +50) deg, CfA, remeasured
+  2026-12-02; largest values 2.5290 and 2.1937, rounded to two decimals).
+  WENSS has no null entry in any column; a null ``Sint`` (tested by blanking
+  one in a captured
   answer) is not loaded. Empty selections (10 arcsec, 1 and 3 deg cones, a
   box, ``max_rows`` alone and a two-cone union) still give an empty model
   with one warning, unchanged. The registry's WENSS description said "325
@@ -1265,7 +1277,8 @@ Fixed
   requests for 5 rows of each table, no two returned the same rows for nine of
   the 15 catalogues on CfA (``vlass``, both LoTSS, all four GLEAM, both MALS)
   and ten on IDIA (those and ``nvss``; ``tgss`` gave two sets), and for
-  LoTSS DR1 also in a 2 deg cone (2026-12-01). Why is not known.
+  LoTSS DR1 also in a 2 deg cone (2026-12-01). Which catalogues do so varies
+  between runs, so these counts do not reproduce exactly. Why is not known.
 
 - ``regrid_healpix_model`` now preserves physical Stokes-I intensity when
   changing the NSIDE of a ``planck``-labelled map. It regrids each channel in

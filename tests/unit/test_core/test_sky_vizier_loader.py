@@ -5,8 +5,10 @@ from __future__ import annotations
 import inspect
 import math
 import re
+from collections.abc import Callable
 from fractions import Fraction
 from pathlib import Path
+from typing import NoReturn
 
 import numpy as np
 import pytest
@@ -437,6 +439,72 @@ def test_the_error_names_the_box_or_the_missing_region(server):
         _load_nvss(None, max_rows=5)
 
 
+FETCH_ERRORS: list[Exception] = [
+    ConnectionError("reset"),
+    ConnectionResetError("reset by peer"),
+    TimeoutError("timed out"),
+    requests.ConnectionError("refused"),
+    requests.ReadTimeout("read timed out"),
+]
+
+
+def _error_id(error: Exception) -> str:
+    return type(error).__module__ + type(error).__name__
+
+
+def _fail_every_request(monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
+    """Make the HTTP session raise *error* instead of answering."""
+
+    def request(self: object, method: str, url: str, **kwargs: object) -> NoReturn:
+        raise error
+
+    monkeypatch.setattr(requests.Session, "request", request)
+
+
+@pytest.mark.parametrize("error", FETCH_ERRORS, ids=_error_id)
+@pytest.mark.parametrize(
+    ("region", "named"),
+    [
+        (SkyRegion.cone(150.0, 2.0, 0.5), "SkyRegion.cone(ra=150.0000°"),
+        (SkyRegion.box(150.0, 2.0, 2.0, 1.0), "SkyRegion.box("),
+    ],
+    ids=["cone", "box"],
+)
+def test_a_request_that_fails_names_who_was_asked_what(
+    server: Callable[..., list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+    region: SkyRegion,
+    named: str,
+) -> None:
+    """The builtin ``ConnectionError`` passed through unnamed, unlike every
+    other error of the request."""
+    _ = server(HTML_200)
+    _fail_every_request(monkeypatch, error)
+    with pytest.raises(RuntimeError) as raised:
+        _ = _load_nvss(region)
+    text = str(raised.value)
+    assert f"({HOST}, table 'VIII/65/nvss', {named}" in text
+    assert raised.value.__cause__ is error
+
+
+@pytest.mark.parametrize(
+    "error",
+    [TypeError("bug"), AttributeError("bug"), NameError("bug")],
+    ids=_error_id,
+)
+def test_a_programming_error_of_the_request_is_not_relabelled(
+    server: Callable[..., list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+) -> None:
+    _ = server(HTML_200)
+    _fail_every_request(monkeypatch, error)
+    with pytest.raises(Exception) as raised:
+        _ = _load_nvss(SkyRegion.cone(150.0, 2.0, 0.5))
+    assert raised.value is error
+
+
 def test_a_failed_cone_of_a_union_raises_naming_that_cone(server):
     """The second cone's answer is the captured outage: nothing loads."""
     server((200, _nvss_body()), OUTAGE)
@@ -636,6 +704,30 @@ def test_get_catalog_columns_reads_only_the_table_of_that_name(columns_server):
     columns_server((200, sibling))
     with pytest.raises(RuntimeError, match="did not return the table 'VIII/65/nvss'"):
         vizier_inspect.get_catalog_columns("nvss")
+
+
+def test_get_catalog_columns_uses_the_loader_client_without_a_cache(
+    server: Callable[..., list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Through the module's own client, not one a fixture puts in its place:
+    astroquery's client keeps every HTTP 200 answer on disk for a week."""
+    monkeypatch.setattr(vizier_inspect, "require_service", _no_service_check)
+    vizier_inspect.get_catalog_columns.cache_clear()
+    sent = server((200, _nvss_body(1)))
+    try:
+        assert vizier_inspect.get_catalog_columns("nvss")["columns"][0] == "RAJ2000"
+        vizier_inspect.get_catalog_columns.cache_clear()
+        assert vizier_inspect.get_catalog_columns("nvss")["columns"][0] == "RAJ2000"
+    finally:
+        vizier_inspect.get_catalog_columns.cache_clear()
+    assert len(sent) == 2
+    assert list(tmp_path.rglob("*.pickle")) == []
+
+
+def _no_service_check(*_args: object, **_kwargs: object) -> None:
+    return None
 
 
 def test_get_catalog_columns_retries_after_an_outage(columns_server):

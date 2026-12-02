@@ -987,10 +987,11 @@ def _fetch_vizier_catalog(
         rows = _require_table(tables, info)
         stopped = _stopped_at_row_limit(v, rows, max_rows)
         return _with_row_limit_note(rows, max_rows, int(stopped), 1)
-    except (ConnectionError, TypeError, AttributeError, NameError):
-        # Network errors propagate as-is; programming errors (TypeError/
-        # AttributeError/NameError) are NOT relabeled as "schema may have
-        # changed" — they should surface as the real bug they are.
+    except (TypeError, AttributeError, NameError):
+        # Programming errors are NOT relabeled as "schema may have changed":
+        # they surface as the real bug they are. A network error (the builtin
+        # ``ConnectionError`` and its subclasses included) is a fetch error and
+        # is named below like any other.
         raise
     except Exception as e:
         raise RuntimeError(

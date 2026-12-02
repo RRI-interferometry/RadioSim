@@ -177,8 +177,8 @@ stopped the query at max_rows=..."), because it is not a complete sample down
 to the flux limit, and because VizieR does not fix which rows it sends: six
 identical requests for 5 rows with no region returned six different sets of
 rows for 9 of the 15 catalogues on CfA and 10 on IDIA, and LoTSS DR1 did so in
-a 2 deg cone too (2026-12-01). An answer that VizieR cuts off without
-``max_rows`` raises. Even a complete answer can come back in another row order.
+a 2 deg cone too (2026-12-01; which catalogues do so varies between runs). An
+answer that VizieR cuts off without ``max_rows`` raises. Even a complete answer can come back in another row order.
 
 VLASS Catalog
 ^^^^^^^^^^^^^

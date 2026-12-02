@@ -7,9 +7,10 @@ catalogue has one (else its default), stored byte for byte; ``capture_log.json``
 holds each request body, the HTTP status and the server's date. Each answer
 holds 25 rows and says ``QUERY_STATUS="OVERFLOW"``.
 
-``cds_404.html`` is what the main host ``vizier.cds.unistra.fr`` answered to a
-``/viz-bin/votable`` request on the same day: HTTP 404 and an HTML page ("This
-page is currently unavailable").
+``cds_404_page.txt`` is what the main host ``vizier.cds.unistra.fr`` answered
+to a ``/viz-bin/votable`` request on the same day: HTTP 404 and an HTML page
+("This page is currently unavailable"). It is stored as ``.txt`` because the
+repository ignores ``*.html``.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ from pathlib import Path
 
 FIXTURE_DIR = Path(__file__).parent
 CDS_404_STATUS = 404
-CDS_404_PAGE = (FIXTURE_DIR / "cds_404.html").read_bytes()
+CDS_404_PAGE = (FIXTURE_DIR / "cds_404_page.txt").read_bytes()
 
 
 def capture_log() -> dict[str, dict]:
