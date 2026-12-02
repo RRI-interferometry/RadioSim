@@ -173,10 +173,20 @@ Fixed
     reads 0 and -1 as "no row limit", so such a load downloaded every row
     the server selects, and without a ``region`` it was not stopped by the
     guard that asks for ``allow_full_catalog=True``. The configuration
-    already required ``max_rows >= 1``; only the Python call took 0. A
-    ``realistic_foreground`` call that passes ``max_rows=0`` in
-    ``bright_catalog_kwargs`` is now refused by the catalogue load, which the
-    recipe runs before the diffuse one.
+    already required ``max_rows >= 1``; only the Python call took 0.
+    ``realistic_foreground`` runs the same check among its checks that need
+    no data, so such a ``max_rows`` in ``bright_catalog_kwargs`` for a VizieR
+    catalogue raises before the diffuse map or the catalogue is requested.
+    The recipe loads a catalogue that needs the network after the diffuse
+    map, so without this the diffuse map was requested first; and with 0,
+    ``nvss`` and ``vlass`` were refused as a whole-sky load holding Gaussian
+    sources. Measured with a request spy (``gleam``, ``nvss``, ``tgss``,
+    ``vlass``; ``max_rows`` 0, -3 and ``True``): 12 of 12 calls raise this
+    ``ValueError`` with no diffuse and no catalogue request; ``max_rows=1``
+    with ``gleam`` and ``nvss`` still reaches both loads. Not covered:
+    ``racs``, whose loader refuses 0 and negative numbers when it builds the
+    query, so in the recipe after the diffuse map is loaded and CASDA is
+    probed, and which sends ``True`` as ``TOP 1``.
   * **The VizieR availability check asks the server the load queries.**
     Before a VizieR load or ``get_catalog_columns`` call, the TCP check
     probed ``vizier.cds.unistra.fr`` whatever server astroquery's VizieR
@@ -186,10 +196,15 @@ Fixed
     the query, and its error names that host. ``check_service("vizier")``,
     ``check_all_services()`` and ``radiosim status`` resolve VizieR's host the
     same way (new ``service_endpoint()``); ``check_service`` and
-    ``require_service`` take an optional ``host``. Valid loads are unchanged:
-    the 15 recorded answers, each loaded with ``max_rows=25`` with no region
-    and in a whole-sky cone, gave the same request bodies, rows and
-    provenance as before.
+    ``require_service`` take an optional ``host``. The 15 recorded answers
+    (``tests/fixtures/vizier_answers``), each loaded as recorded
+    (``flux_limit=0``, ``max_rows=25``, ``row_selection="all"`` for
+    ``mals_dr2``, ``vlass`` and ``wenss``) with no region and in a whole-sky
+    cone, give the same request bodies and the same arrays as before in 30 of
+    30 loads (724 rows). Their provenance differs in 30 of 30, in two fields
+    only, through the next item: each answer stops at 25 rows, so
+    ``flux_completeness_jy`` (was ``(0.0, inf)``) and
+    ``flux_completeness_freq_hz`` are now ``None``.
   * **A VizieR load stopped at** ``max_rows`` **declares no completeness
     band.** Its ``provenance.flux_completeness_jy`` and
     ``flux_completeness_freq_hz`` are ``None``; they were the flux cut to the
@@ -198,13 +213,21 @@ Fixed
     map subtracted above a threshold (``check_physical_disjointness``), so a
     truncated catalogue could be accepted as filling the flux range the map
     no longer holds; the rule now reports the band as missing. A load that
-    holds fewer rows than ``max_rows`` keeps its band. **Breaking** for
+    holds fewer rows than ``max_rows`` keeps its band. The loader counts an
+    answer of exactly ``max_rows`` rows as stopped, so such a load loses its
+    band even when the selection had no more rows. **Breaking** for
     ``realistic_foreground``: a ``max_rows`` in ``bright_catalog_kwargs``
-    that the catalogue load reaches now makes the recipe raise
-    ``ValueError`` ("completeness metadata is incomplete") when it combines
-    the layers, after the diffuse map is loaded; before, it returned a sky
-    that could lack catalogued sources above the floor in both layers
-    (GLEAM EGC answer stopped at 50 rows, Haslam). Not changed: a
+    that the catalogue load reaches now fails the disjointness check of the
+    recipe's combination, after the diffuse map is loaded. Under the default
+    ``mixed_model_policy="error"`` the recipe raises ``ValueError``
+    ("completeness metadata is incomplete"); under ``"warn"`` it returns the
+    sky with one disjointness warning, and under ``"allow"`` without one.
+    Before, it returned a sky under all three with no warning, although the
+    sky could lack catalogued sources above the floor in both layers.
+    Measured before and after on the recorded GLEAM EGC answer stopped at 50
+    rows beside a stand-in Haslam map, one call per policy with and without
+    ``max_rows=50``; without it the sky is built under all three, before and
+    after, with no warning. Not changed: a
     ``racs`` load sends ``TOP max_rows`` and never compares the rows it gets
     with it, so one cut off there neither warns nor drops its band.
 
@@ -987,8 +1010,9 @@ Fixed
   B1816.6+7458B and B2118.4+7458B, lie 27.2 and 125.5 arcsec from every polar
   row while their ``M`` rows lie 17.7 and 6.2 arcsec from one (remeasured on
   the whole table, CfA, 2026-12-02; this entry said "every dropped row" and
-  "25.4", which rounded down the largest source distance, 25.437 arcsec). Afterwards no main row
-  has a polar row within 60 arcsec; one has within 120 arcsec (B0404.0+7524,
+  "25.4", which rounded down the largest source distance, 25.437 arcsec).
+  Afterwards no main row has a polar row within 60 arcsec; one has within 120
+  arcsec (B0404.0+7524,
   58 mJy where the main part's local noise is 15.4 mJy/beam, 114 arcsec from
   a 43 mJy polar source: too far apart to be one detection) and 17 within
   300 arcsec (``sources``). Before (every row): 659 polar rows had a main row
@@ -1251,8 +1275,9 @@ Fixed
   another pointing's detection at 5 mJy). Against the unlimited ``real``
   load cut at the same limit, a load at 1 mJy has the same rows, one at
   5 mJy 6 rows (0.057 Jy) more and 1 (0.037 Jy) fewer, and one at 100 mJy
-  2 rows (0.216 Jy) more and none fewer (whole table, CfA, 2026-12-02). A region usually loads the rows a
-  larger cone loads inside it (1,920 loads of cones, boxes and unions in 40
+  2 rows (0.216 Jy) more and none fewer (whole table, CfA, 2026-12-02). A
+  region usually loads the rows a larger cone loads inside it (1,920 loads of
+  cones, boxes and unions in 40
   one-degree cones, three selections, 0 and 10 mJy: no differing row), but
   when a region's edge passes between a source's detections the one inside
   can load alone: 73 rows (3.094 Jy) on the whole ``real`` table, 59 of
@@ -1294,9 +1319,10 @@ Fixed
   ``J/ApJS/270/33/catalog`` (Deka et al. 2024) holds both the SPW2
   catalogue (1006.0 MHz) and the SPW9 catalogue (1380.9 MHz), their rows
   interleaved in record order (164 runs of one window; remeasured on CfA on
-  2026-12-02), and each lists a source once per pointing that detected it. Before, every row loaded as its
-  own source with ``ref_freq`` 1200 MHz. That label is 19.3% above every SPW2
-  row's ``Freq`` (1005.88-1006.14 MHz) and 13.1% below every SPW9 row's
+  2026-12-02), and each lists a source once per pointing that detected it.
+  Before, every row loaded as its own source with ``ref_freq`` 1200 MHz. That
+  label is 19.3% above every SPW2 row's ``Freq`` (1005.88-1006.14 MHz) and
+  13.1% below every SPW9 row's
   (1380.75-1381.11 MHz).
 
   Measured with the loader on the whole DR1 table (735,646 rows, downloaded

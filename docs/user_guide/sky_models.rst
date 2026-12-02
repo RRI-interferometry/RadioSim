@@ -184,8 +184,10 @@ are neither the brightest nor the nearest the centre: three identical NVSS
 requests for 5 rows on CfA on 2026-12-02 returned records (``recno``) 1 to 5
 with no region and, in a 1 deg cone at (150, +2) deg, the 5 lowest record
 numbers of its 179 rows, which hold 2.6 to 9.2 mJy (the cone's brightest row
-holds 488.2 mJy) and lie 0.94 to 0.98 deg from the centre. ``max_rows`` must be a positive integer; 0, which
-astroquery would read as no limit, raises.
+holds 488.2 mJy) and lie 0.94 to 0.98 deg from the centre.
+A ``max_rows`` of 0 (which astroquery would read as no limit), a negative
+number or ``True`` raises before any request, also inside
+``realistic_foreground``.
 
 **Which VizieR server answers.** The loaders query the host that astroquery's
 VizieR client is set to, and the availability check before a load probes that
@@ -216,8 +218,10 @@ load raised on the CDS answer. RadioSim has no host setting of its own.
 An answer with no ``TABLE`` element and no error loads as an empty model,
 because that is how VizieR answers a request of the loader's form that selects
 no row: ``nvss``, ``vlass``, ``wenss`` and ``gleam_egc`` with a 1000 Jy cut
-in a 0.5 or 1 deg cone, on CfA on 2026-12-02, each came back with no
-``TABLE``. A failed request that looks the same cannot be told apart from it.
+in cones of 0.5 and 1 deg at (150, +2) deg, on CfA on 2026-12-02, came back
+with no ``TABLE`` and no error in 8 of 8 loads (HTTP 200, the first answer and
+the loader's raw repeat alike). A failed request that looks the same cannot be
+told apart from it.
 
 VLASS Catalog
 ^^^^^^^^^^^^^
@@ -248,8 +252,7 @@ the five cones of 1 deg at (150, +2), (200, +30), (40, -20), (300, +60) and
 cone's loaded flux (the copies' ``Ftot`` over that of the loaded rows): 7
 under an empty-island preferred entry, 5 under a preferred entry below the
 flux limit, and 3 under one flagged ``QualFlag = 1`` (copies of 2.839, 9.216
-and 12.143 mJy). Whether to load the copy instead is an open choice (queue row
-75).
+and 12.143 mJy). Whether to load the copy instead is not yet decided.
 
 **Quality selection** is the ``row_selection`` option:
 
@@ -422,8 +425,7 @@ the same ``Sint`` (1.139 Jy; mostly a ``C`` row listed both with and without
 its component letter), 6 ``M`` names that occur twice in the main part,
 10 rows with ``Sint`` of 0 or below (2 zero, 8 negative, -1.333 Jy in all),
 and one ``E`` row of 6,692 Jy, B2321.1+5832 (Cas A). Whether a selection
-should drop such duplicates is an open choice (queue row 75); nothing here
-does.
+should drop such duplicates is not yet decided; nothing here does.
 
 Those 602 sources (638 rows) are packaged with the registry
 (``radiosim.core.sky.registry.wenss_overlap``), not worked out from the rows
@@ -828,8 +830,10 @@ list within 60 arcsec; below 3 the fragment measure grows (0.336 Jy at 2,
 J124448.99-044610.2 claimed (46 of J125203.09-040638.5, 15 of
 J124604.15-073047.4); 48 are above 3 mJy and 34 of those have an NVSS
 source within 30 arcsec (1.161 Jy at their MALS reading, 0.599 Jy by NVSS).
-``all`` gives the same plateau (76 rows, 1.507 Jy given back at 5) and
-``real_within_1.1deg`` too (12 rows, 0.028 Jy).
+With ``all`` the cone about J124448.99-044610.2 gives back 76 rows
+(1.507 Jy) at 5 and has the same upper edges (10.7933 and 11.4141); its lower
+edge was not measured. ``real_within_1.1deg`` gives back 12 rows (0.028 Jy)
+at 5.
 
 Residual double counting, measured two ways that do not use the rule:
 

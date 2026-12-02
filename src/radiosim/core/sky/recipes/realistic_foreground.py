@@ -263,6 +263,20 @@ def _declared_diffuse_provenance(
     return declared_diffuse_provenance(str(options["model"]))
 
 
+def _reject_invalid_row_limit(resolved: ResolvedLoader, kwargs: dict[str, Any]) -> None:
+    """Refuse, before any request, a VizieR ``max_rows`` the loader would
+    refuse (0, a negative number or ``True``).
+
+    The loader refuses it too, but the recipe loads a catalog that needs the
+    network only after the diffuse map, which may be downloaded first.
+    """
+    if _vizier_catalog_key(resolved, kwargs) is None:
+        return
+    from ..loaders.vizier.core import check_row_limit
+
+    check_row_limit(_loader_options(resolved, kwargs).get("max_rows"))
+
+
 def _reject_whole_sky_gaussian_catalog(
     name: str, resolved: ResolvedLoader, kwargs: dict[str, Any]
 ) -> None:
@@ -271,7 +285,10 @@ def _reject_whole_sky_gaussian_catalog(
 
     A ``region`` or ``max_rows`` load is let through: it can hold no row with
     a width (SUMSS and VLASS list bright rows with zero width) or no row at
-    all, and is refused after the load if it does.
+    all, and is refused after the load if it holds a row with a width. (A
+    ``max_rows`` load the answer reaches can still fail the disjointness
+    check of the combination; see ``bright_catalog_kwargs`` of
+    :func:`realistic_foreground_sky`.)
     """
     key = _vizier_catalog_key(resolved, kwargs)
     brightest = None if key is None else _BRIGHTEST_EXTENDED_ROW_JY.get(key)
@@ -706,7 +723,10 @@ def realistic_foreground_sky(
         refusal, and ``{"max_rows": n}`` loads the first ``n`` rows the
         server returns (table order, not the brightest). A load that reaches
         ``n`` declares no flux-completeness band, so the combination's
-        disjointness check then refuses it. A ``region`` given
+        disjointness check then fails: it raises under the default
+        ``mixed_model_policy="error"``, warns under ``"warn"`` and passes
+        under ``"allow"``. A VizieR ``max_rows`` of 0, a negative number or
+        ``True`` raises before any request. A ``region`` given
         only here restricts the catalog alone; the diffuse layer and the
         result's coverage stay whole-sky.
     bright_catalog_flux_min_jy
@@ -806,6 +826,7 @@ def realistic_foreground_sky(
         brightness_conversion=brightness_conversion,
         extra_kwargs=bright_catalog_kwargs,
     )
+    _reject_invalid_row_limit(resolved_catalog, catalog_kwargs)
     catalog_needs_network = bool(resolved_catalog.definition.network_services)
     declared_freqs = _declared_catalog_freqs_hz(resolved_catalog, catalog_kwargs)
     declared_diffuse = _declared_diffuse_provenance(diffuse, diffuse_kwargs)

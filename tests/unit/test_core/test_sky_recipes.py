@@ -772,12 +772,11 @@ class TestWholeSkyBrightCatalog:
             )
         assert gleam_replay.requests == []
 
-    def test_explicit_max_rows_caps_the_load_without_the_opt_in(
+    def test_a_max_rows_the_answer_reaches_is_refused_without_the_opt_in(
         self,
         precision: PrecisionConfig,
         fake_pygdsm: None,
         gleam_replay: _Replay,
-        recipe_components: list[list[SkyModel]],
         gleam_loader_calls: list[dict[str, Any]],
     ) -> None:
         # The answer stops at the 50 rows asked for, so the catalogue declares
@@ -794,6 +793,30 @@ class TestWholeSkyBrightCatalog:
         assert call["max_rows"] == 50 and call["allow_full_catalog"] is False
         (request,) = gleam_replay.requests
         assert request["row_limit"] == 50
+
+    def test_a_max_rows_the_answer_does_not_reach_loads_every_row(
+        self,
+        precision: PrecisionConfig,
+        fake_pygdsm: None,
+        gleam_replay: _Replay,
+        recipe_components: list[list[SkyModel]],
+        gleam_loader_calls: list[dict[str, Any]],
+    ) -> None:
+        """A limit above the 1,745 rows of the recorded whole-sky answer keeps
+        the band, so the recipe builds with every row of that answer."""
+        _ = realistic_foreground_sky(
+            frequencies=np.array([150e6]),
+            nside=16,
+            bright_catalog_kwargs={"max_rows": 100_000},
+            precision=precision,
+        )
+        (call,) = gleam_loader_calls
+        assert call["max_rows"] == 100_000 and call["allow_full_catalog"] is False
+        (request,) = gleam_replay.requests
+        assert request["row_limit"] == 100_000
+        _assert_rows(
+            _bright_rows(recipe_components), _expected_rows(gleam_answers.WHOLE_SKY)
+        )
 
     def test_a_region_restricts_the_load_without_the_opt_in(
         self,
@@ -1334,6 +1357,30 @@ class TestChecksBeforeAnyRequest:
                 bright_catalog_kwargs={"flux_limit": 4.5},
             )
         assert requests_made.diffuse == [] and requests_made.catalog == []
+
+    @pytest.mark.parametrize("name", ["gleam", "nvss", "vlass"])
+    @pytest.mark.parametrize("max_rows", [0, -1, True], ids=["0", "-1", "True"])
+    def test_a_row_limit_the_loader_refuses_requests_nothing(
+        self, requests_made: _Requests, name: str, max_rows: int
+    ) -> None:
+        """Parent: the diffuse map was requested, then the catalogue fetch
+        raised (or, for 0 with ``nvss`` and ``vlass``, the whole-sky Gaussian
+        refusal fired, since 0 reads as no limit there)."""
+        with pytest.raises(ValueError, match="max_rows must be a positive integer"):
+            _ = _recipe(
+                bright_catalogs=name, bright_catalog_kwargs={"max_rows": max_rows}
+            )
+        assert requests_made.diffuse == [] and requests_made.catalog == []
+
+    @pytest.mark.parametrize("name", ["gleam", "nvss"])
+    def test_a_positive_row_limit_reaches_both_loads(
+        self, requests_made: _Requests, name: str
+    ) -> None:
+        """The early refusal stops nothing else: the spy answers the catalogue
+        with no row, so the sky is the diffuse map alone."""
+        _ = _recipe(bright_catalogs=name, bright_catalog_kwargs={"max_rows": 1})
+        assert requests_made.diffuse == ["probe pygdsm_data", "pygdsm"]
+        assert requests_made.catalog == ["gleam_egc" if name == "gleam" else name]
 
     def test_the_refusal_bounds_are_the_loaded_fluxes(self) -> None:
         """Each bound is the flux the loader produces for the table's brightest

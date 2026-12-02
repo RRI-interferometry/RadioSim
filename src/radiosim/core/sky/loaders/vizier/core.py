@@ -867,6 +867,21 @@ def _stack_tables(tables: list[Table]) -> Table:
     return vstack(tables)
 
 
+def check_row_limit(max_rows: int | None) -> None:
+    """Refuse a VizieR ``max_rows`` of 0, a negative number or ``True``.
+
+    astroquery reads a row limit of 0 as "no limit", so 0 downloaded the whole
+    table past the full-catalogue guard. ``None`` means no row limit. The
+    check needs only the argument, so callers that load later (the
+    ``realistic_foreground`` recipe) run it before any request.
+    """
+    if max_rows is not None and (isinstance(max_rows, bool) or max_rows < 1):
+        raise ValueError(
+            f"max_rows must be a positive integer, or None for no row limit; "
+            f"got {max_rows!r}."
+        )
+
+
 def _fetch_vizier_catalog(
     *,
     catalog_key: str,
@@ -903,13 +918,7 @@ def _fetch_vizier_catalog(
     table. Every other sequence of answers either yields that table's rows
     from one answer or raises.
     """
-    if max_rows is not None and (isinstance(max_rows, bool) or max_rows < 1):
-        # astroquery reads a row limit of 0 as "no limit", so 0 downloaded the
-        # whole table past the guard below.
-        raise ValueError(
-            f"max_rows must be a positive integer, or None for no row limit; "
-            f"got {max_rows!r}."
-        )
+    check_row_limit(max_rows)
     if region is None and max_rows is None and not allow_full_catalog:
         raise ValueError(
             f"Catalog '{catalog_key}' requires region=..., max_rows=..., or "
