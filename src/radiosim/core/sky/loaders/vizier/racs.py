@@ -112,20 +112,35 @@ def _build_racs_adql(
     return adql
 
 
-def _run_racs_tap_job(adql: str, *, band: str | None = None) -> Any:
-    """Run one CASDA TAP query and classify network/schema failures."""
+def _run_racs_tap_job(
+    adql: str,
+    *,
+    table: str,
+    region: SkyRegion | None,
+    band: str | None = None,
+) -> Any:
+    """Run one CASDA TAP query and classify network/schema failures.
+
+    A failure is raised as a ``RuntimeError`` naming the server, ``table`` and
+    ``region`` (or "no region"), with the original error chained; a network
+    error (the builtin ``ConnectionError`` and its subclasses included) is one
+    of them. ``TypeError``, ``AttributeError`` and ``NameError`` are
+    programming errors and pass through unchanged.
+    """
+    asked = f"{CASDA_TAP_URL}, table {table!r}, " + (
+        "no region" if region is None else repr(region)
+    )
     try:
         tap = TapPlus(url=CASDA_TAP_URL)
         job = tap.launch_job(adql)
         return job.get_results()
-    except (ConnectionError, TypeError, AttributeError, NameError):
-        # Network errors propagate as-is; programming errors are not relabeled
-        # as a CASDA schema change.
+    except (TypeError, AttributeError, NameError):
+        # Programming errors are not relabeled as a CASDA schema change.
         raise
     except Exception as e:
         label = "RACS" if band is None else f"RACS-{band}"
         raise RuntimeError(
-            f"Failed to fetch {label} from CASDA TAP: {e}\n"
+            f"Failed to fetch {label} from CASDA TAP ({asked}): {e}\n"
             f"If this is a network issue, check your connection. "
             f"If the error persists, the CASDA schema may have changed -- "
             f"please report at https://github.com/RRI-interferometry/RadioSim/issues"
@@ -206,7 +221,7 @@ def load_racs(
         region=region,
     )
 
-    result = _run_racs_tap_job(adql, band=band)
+    result = _run_racs_tap_job(adql, table=info.tap_table, region=region, band=band)
 
     freq_hz = info.freq_mhz * 1e6
 

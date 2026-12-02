@@ -15,8 +15,8 @@ Derived from the whole table (229,420 rows) read from the CfA VizieR mirror on
 own without the final letter; the 5 ``C`` rows whose names differ from their ``M`` row's
 belong to the nearest ``M`` row of their frame). A source is listed by the polar part when
 any of its rows has a polar row of any type within 60 arcsec; all its rows are then
-entries, so a selection drops it whole. 602 main sources have a polar row within 25.4
-arcsec, and no main source has its nearest polar row between 25.4 and 113.9 arcsec, so
+entries, so a selection drops it whole. 602 main sources have a polar row within 25.44
+arcsec, and no main source has its nearest polar row between 25.44 and 113.9 arcsec, so
 any radius in that gap selects the same 602 sources; 60 arcsec is about one restoring
 beam (54 x 54 cosec dec arcsec). They are 638 rows: 584 ``S``, 18 ``M`` and 36 ``C``; no
 other main-part row has the same key.

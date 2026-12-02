@@ -20,6 +20,7 @@ also run against the parent commit as the control.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from decimal import Decimal
 
 import astropy.units as u
@@ -791,6 +792,53 @@ def test_repeats_are_found_across_ra_zero_and_near_the_pole(
         flux_limit=0.0, release="dr1", allow_full_catalog=True, precision=PRECISION
     )
     np.testing.assert_array_equal(np.sort(sky.point.flux * 1e3), [10.0, 30.0])
+
+
+def test_rows_of_one_image_are_not_linked_to_each_other(
+    fake_vizier: Callable[..., None],
+) -> None:
+    """a1 and a2 of LONE are 5 arcsec apart; FAR1's row b is 3 arcsec from a2
+    and 8 arcsec from a1. {a2, b} keeps FAR1 (the smaller ``SepPtg``) and a1
+    is a source of its own: [10, 30]. Linking the rows of one image would put
+    a1 in the group and drop it: [30]. (With one image only, as in the test
+    below, such a link changes nothing, since a group keeps every row of the
+    image it chooses.)"""
+    table = _three_rows([LONE, LONE, FAR1], [60.0, 50.0, 10.0], [0.0, 5.0, 8.0])
+    fake_vizier(table)
+    sky = loader_registry.loader("mals")(
+        flux_limit=0.0, release="dr1", allow_full_catalog=True, precision=PRECISION
+    )
+    np.testing.assert_array_equal(np.sort(sky.point.flux * 1e3), [10.0, 30.0])
+
+
+@pytest.mark.parametrize(
+    ("scode", "maj_fwhm", "expected_flux"),
+    [
+        # 10 arcsec apart is beyond 6 arcsec: not a repeat. FAR1's row lies
+        # at LONE's centre and LONE has no row in its group, so LONE's image
+        # claims it.
+        ("S", 40.0, [10.0, 30.0]),
+        # An M row's radius is half its major axis, 12 arcsec: the two rows
+        # are one source, kept from FAR1 (the smaller SepPtg).
+        ("M", 24.0, [20.0, 30.0]),
+        # Half of 19 arcsec is 9.5, short of 10.
+        ("M", 19.0, [10.0, 30.0]),
+    ],
+)
+def test_only_an_m_row_matches_within_half_its_major_axis(
+    fake_vizier: Callable[..., None],
+    scode: str,
+    maj_fwhm: float,
+    expected_flux: list[float],
+) -> None:
+    table = _three_rows([LONE, FAR1, LONE], [50.0, 4.0, 60.0], [0.0, 10.0, 100.0])
+    table["Scode"][0] = scode
+    table["MajFWHM"][0] = maj_fwhm
+    fake_vizier(table)
+    sky = loader_registry.loader("mals")(
+        flux_limit=0.0, release="dr1", allow_full_catalog=True, precision=PRECISION
+    )
+    np.testing.assert_array_equal(np.sort(sky.point.flux * 1e3), expected_flux)
 
 
 def test_rows_of_one_image_are_never_merged(fake_vizier):

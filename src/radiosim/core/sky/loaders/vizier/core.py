@@ -867,6 +867,21 @@ def _stack_tables(tables: list[Table]) -> Table:
     return vstack(tables)
 
 
+def check_row_limit(max_rows: int | None) -> None:
+    """Refuse a VizieR ``max_rows`` of 0, a negative number or ``True``.
+
+    astroquery reads a row limit of 0 as "no limit", so 0 downloaded the whole
+    table past the full-catalogue guard. ``None`` means no row limit. The
+    check needs only the argument, so callers that load later (the
+    ``realistic_foreground`` recipe) run it before any request.
+    """
+    if max_rows is not None and (isinstance(max_rows, bool) or max_rows < 1):
+        raise ValueError(
+            f"max_rows must be a positive integer, or None for no row limit; "
+            f"got {max_rows!r}."
+        )
+
+
 def _fetch_vizier_catalog(
     *,
     catalog_key: str,
@@ -903,6 +918,7 @@ def _fetch_vizier_catalog(
     table. Every other sequence of answers either yields that table's rows
     from one answer or raises.
     """
+    check_row_limit(max_rows)
     if region is None and max_rows is None and not allow_full_catalog:
         raise ValueError(
             f"Catalog '{catalog_key}' requires region=..., max_rows=..., or "
@@ -910,32 +926,35 @@ def _fetch_vizier_catalog(
         )
 
     logger.info(f"Fetching {info.description}")
-    require_service("vizier", f"download catalog '{catalog_key}' from VizieR")
+    needed_cols = [info.ra_col, info.dec_col, info.flux_col]
+    if info.spindex_col:
+        needed_cols.append(info.spindex_col)
+    if info.major_col:
+        needed_cols.extend([info.major_col, info.minor_col, info.pa_col])
+    if info.freq_col:
+        needed_cols.append(info.freq_col)
+    if info.survey_parts is not None:
+        needed_cols.append(info.survey_parts.column)
+    if repeats is not None:
+        needed_cols.extend([repeats.image_col, repeats.preferred_min_col])
+        if repeats.extended_col is not None and repeats.size_col is not None:
+            needed_cols.extend([repeats.extended_col, repeats.size_col])
+    needed_cols.extend(rule.column for rule in row_rules)
+    # A rule may constrain a column read for another purpose (MALS DR2's
+    # DistPtg is the repeat preference and the 1.1 deg cut): ask once.
+    needed_cols = list(dict.fromkeys(needed_cols))
+    v: _VizierQueries = Vizier(columns=needed_cols, row_limit=max_rows or -1)
+    # The availability probe asks the host this client queries.
+    server: str | None = getattr(v, "VIZIER_SERVER", None)
+    require_service(
+        "vizier", f"download catalog '{catalog_key}' from VizieR", host=server
+    )
     logger.info("Downloading from VizieR...")
 
     # What was being asked of whom, for an error message.
-    asked = f"table {info.vizier_table!r}"
+    table = f"{server or 'VizieR'}, table {info.vizier_table!r}"
+    asked = table
     try:
-        needed_cols = [info.ra_col, info.dec_col, info.flux_col]
-        if info.spindex_col:
-            needed_cols.append(info.spindex_col)
-        if info.major_col:
-            needed_cols.extend([info.major_col, info.minor_col, info.pa_col])
-        if info.freq_col:
-            needed_cols.append(info.freq_col)
-        if info.survey_parts is not None:
-            needed_cols.append(info.survey_parts.column)
-        if repeats is not None:
-            needed_cols.extend([repeats.image_col, repeats.preferred_min_col])
-            if repeats.extended_col is not None and repeats.size_col is not None:
-                needed_cols.extend([repeats.extended_col, repeats.size_col])
-        needed_cols.extend(rule.column for rule in row_rules)
-        # A rule may constrain a column read for another purpose (MALS DR2's
-        # DistPtg is the repeat preference and the 1.1 deg cut): ask once.
-        needed_cols = list(dict.fromkeys(needed_cols))
-        v: _VizierQueries = Vizier(columns=needed_cols, row_limit=max_rows or -1)
-        table = f"{getattr(v, 'VIZIER_SERVER', 'VizieR')}, {asked}"
-
         # The row rules go to the server with the flux cut, so ``row_limit``
         # (``max_rows``) counts rows that pass every rule and the server's
         # flux cut, which may keep a few rows just below the limit (see
@@ -1793,7 +1812,8 @@ def _load_from_vizier_catalog(
         :func:`~radiosim.core.sky.support.region_filter.apply_point_region_filter`
         (and union deduplication when the region is a multi-cone union).
     max_rows : int, optional
-        Maximum number of rows VizieR returns per query. The server's flux
+        Maximum number of rows VizieR returns per query, a positive integer
+        (0 and negative values raise). The server's flux
         cut and the catalog's row rules are applied by the server first, so
         it counts rows that pass them. The server's flux cut is never stricter
         than ``flux_limit`` but may be looser: on a float column it is lowered
@@ -1822,8 +1842,8 @@ def _load_from_vizier_catalog(
     Raises
     ------
     ValueError
-        If ``catalog_key`` is not in ``VIZIER_POINT_CATALOGS`` or
-        ``flux_limit`` is not finite.
+        If ``catalog_key`` is not in ``VIZIER_POINT_CATALOGS``,
+        ``flux_limit`` is not finite or ``max_rows`` is not positive.
     """
     if catalog_key not in VIZIER_POINT_CATALOGS:
         raise ValueError(

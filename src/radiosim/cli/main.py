@@ -769,6 +769,7 @@ def run_status_mode(verbose: int = 0) -> int:
         SERVICE_DISPLAY_NAMES,
         SERVICE_ENDPOINTS,
         check_all_services,
+        service_endpoint,
     )
 
     setup_logging(level=logging.DEBUG if verbose >= 2 else logging.INFO)
@@ -790,7 +791,8 @@ def run_status_mode(verbose: int = 0) -> int:
     table.add_row("Internet", "8.8.8.8:53", inet_status)
 
     # Per-service rows
-    for name, (host, _port) in SERVICE_ENDPOINTS.items():
+    for name in SERVICE_ENDPOINTS:
+        host, _port = service_endpoint(name)
         available = net_status.service_available(name)
         display = SERVICE_DISPLAY_NAMES.get(name, name)
         if available is True:

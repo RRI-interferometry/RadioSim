@@ -29,15 +29,18 @@ also run against the parent commit as the control.
 
 from __future__ import annotations
 
+import hashlib
 import inspect
 import io
 import logging
+import os
 import warnings
 from fractions import Fraction
 
 import astropy.units as u
 import numpy as np
 import pytest
+import requests
 from astropy.coordinates import SkyCoord
 from astropy.io import votable
 from astropy.io.votable.exceptions import VOWarning
@@ -527,9 +530,14 @@ def test_each_load_gives_its_rows_at_their_part_s_frequency(captured, case, sele
     assert sky.reference_frequency == MAIN_HZ
     if loaded:
         parts = {part for *_rest, part in expected}
-        assert sky.provenance.flux_completeness_freq_hz == max(
-            PART_HZ[part] for part in parts
-        )
+        if case == "max_rows":
+            # Stopped at the row limit: no completeness band is declared.
+            assert sky.provenance.flux_completeness_jy is None
+            assert sky.provenance.flux_completeness_freq_hz is None
+        else:
+            assert sky.provenance.flux_completeness_freq_hz == max(
+                PART_HZ[part] for part in parts
+            )
         stopped = (
             "; VizieR stopped the query at max_rows=25; the rows are not a complete "
             "sample and an identical request may return others"
@@ -713,6 +721,133 @@ def test_the_packaged_list_agrees_with_every_reference_answer():
     assert DECIDABLE > LISTED
     for row in DECIDABLE:
         assert (key(row) in packaged) == (row in LISTED), row
+
+
+# SHA-256 of the packaged list, one "RA Dec Sint" line per entry in its order.
+# 531 of the 638 entries lie outside every captured answer, so only this digest
+# notices a changed entry there.
+WENSS_OVERLAP_SHA256 = (
+    "eb2fcb45eaa91d29fd13fc1b26a831a3ba23665fc3d6e18b4e7b3160b9852ecf"
+)
+
+
+def _overlap_digest(entries: tuple[tuple[int, int, int], ...]) -> str:
+    lines = [f"{ra} {dec} {sint}" for ra, dec, sint in entries]
+    return hashlib.sha256("\n".join(lines).encode()).hexdigest()
+
+
+def test_the_packaged_overlap_list_is_pinned_by_its_digest() -> None:
+    from radiosim.core.sky.registry.wenss_overlap import (
+        WENSS_MAIN_ROWS_LISTED_BY_POLAR,
+    )
+
+    assert len(WENSS_MAIN_ROWS_LISTED_BY_POLAR) == 638
+    assert _overlap_digest(WENSS_MAIN_ROWS_LISTED_BY_POLAR) == WENSS_OVERLAP_SHA256
+
+
+def _derive_overlap_list(tsv: str) -> list[tuple[int, int, int]]:
+    """The packaged list's rule, read from a VizieR TSV answer of the whole
+    table: a main-part source (an ``S`` or ``E`` row, or an ``M`` row with its
+    ``C`` rows; a ``C`` row belongs to the ``M`` row of its frame named as it
+    is without its last letter, else to the nearest ``M`` row of its frame) is
+    listed by the polar part when any of its rows has a polar row within
+    60 arcsec; every row of such a source is an entry."""
+    rows = [
+        [field.strip() for field in line.split("\t")]
+        for line in tsv.splitlines()
+        if line[:1] != "#" and line.split("\t")[0].strip().isdigit()
+    ]
+    name = [r[1] for r in rows]
+    flg1 = [r[2] for r in rows]
+    frame = [r[6] for r in rows]
+
+    def ra_key(text: str) -> int:
+        h, m, s = text.split()
+        return int(h) * 360_000 + int(m) * 6_000 + round(float(s) * 100)
+
+    def dec_key(text: str) -> int:
+        d, m, s = text.lstrip("+-").split()
+        sign = -1 if text.startswith("-") else 1
+        return sign * (int(d) * 36_000 + int(m) * 600 + round(float(s) * 10))
+
+    ra = np.array([ra_key(r[3]) for r in rows])
+    dec = np.array([dec_key(r[4]) for r in rows])
+    sint = [int(r[5]) for r in rows]
+    lon, lat = np.deg2rad(ra / 360_000 * 15), np.deg2rad(dec / 36_000)
+    xyz = np.stack(
+        [np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)], 1
+    )
+    main = np.array([f.startswith("WNH") for f in frame])
+    m_rows = {
+        (frame[i], name[i]): i for i in range(len(rows)) if main[i] and flg1[i] == "M"
+    }
+    source = list(range(len(rows)))
+    main_rows: list[int] = np.flatnonzero(main).tolist()
+    for i in main_rows:
+        if flg1[i] == "C":
+            owner = m_rows.get((frame[i], name[i][:-1]))
+            if owner is None:
+                same_frame = [k for (f, _), k in m_rows.items() if f == frame[i]]
+                owner = min(
+                    same_frame, key=lambda k: float(np.sum((xyz[k] - xyz[i]) ** 2))
+                )
+            source[i] = owner
+    polar_xyz = xyz[~main]
+    chord = 2.0 * np.sin(np.deg2rad(60.0 / 3600.0) / 2.0)
+    listed: set[int] = {
+        source[i]
+        for i in main_rows
+        if np.min(np.linalg.norm(polar_xyz - xyz[i], axis=1)) <= chord
+    }
+    return [
+        (int(ra[i]), int(dec[i]), sint[i]) for i in main_rows if source[i] in listed
+    ]
+
+
+LIVE_VIZIER_HOST = os.environ.get("RADIOSIM_LIVE_VIZIER", "")
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(
+    not LIVE_VIZIER_HOST,
+    reason="set RADIOSIM_LIVE_VIZIER to a VizieR host to re-derive the list",
+)
+def test_the_served_table_still_gives_the_packaged_overlap_list() -> None:
+    """Re-derives the list from the whole table the server serves now (about
+    18 MB), so a changed table cannot silently double count or drop a source.
+    Run with, for example, ``RADIOSIM_LIVE_VIZIER=vizier.cfa.harvard.edu``."""
+    from radiosim.core.sky.registry.wenss_overlap import (
+        WENSS_MAIN_ROWS_LISTED_BY_POLAR,
+    )
+
+    answer = requests.post(
+        f"https://{LIVE_VIZIER_HOST}/viz-bin/asu-tsv",
+        data=(
+            "-source=VIII/62/wenss\n-out=recno,Name,flg1,RAJ2000,DEJ2000,Sint,Frame\n"
+            "-out.max=unlimited\n"
+        ),
+        timeout=900,
+    )
+    assert answer.status_code == 200
+    derived = _derive_overlap_list(answer.text)
+    assert len(derived) == 638
+    assert sorted(derived) == sorted(WENSS_MAIN_ROWS_LISTED_BY_POLAR)
+
+
+def test_a_masked_source_type_raises() -> None:
+    """A masked ``flg1`` cannot show what the row is, whatever value lies
+    under the mask; it raises like a blank one. Ignoring the mask would drop
+    the row without a word (the masked branch had no test, row 55)."""
+    rules = VIZIER_POINT_CATALOGS["wenss"].resolve_row_rules("sources")
+    table = Table({"flg1": MaskedColumn(["S", "S"], mask=[False, True])})
+    row_rule_mask = vars(vizier_core)["_row_rule_mask"]
+    with pytest.raises(RuntimeError, match="blank, masked or not one of"):
+        row_rule_mask(
+            catalog_key="wenss",
+            catalog=table,
+            row_rules=rules,
+            rows=np.ones(2, dtype=np.bool_),
+        )
 
 
 def test_the_pole_and_the_polar_part_load_at_352_mhz(captured):

@@ -27,6 +27,8 @@ also run against the parent commit as the control.
 from __future__ import annotations
 
 import logging
+import math
+from collections.abc import Callable
 from decimal import Decimal
 
 import astropy.units as u
@@ -1078,6 +1080,61 @@ def test_the_claim_noise_ratio_is_5(fake_vizier, ratio_low, ratio_high, claimed)
         {NOISY_LONE} if claimed else set()
     )
     assert (ratio <= CLAIM_NOISE_RATIO) == claimed
+    sky = _load_synthetic(table, fake_vizier)
+    assert sky.n_point_sources == (0 if claimed else 3)
+
+
+def _exact_ratio_pointing() -> tuple[str, float]:
+    """A pointing ``own`` and the ratio ``r`` of NOISY_LONE's sigma20 to its
+    own for which ``r * sigma20(own)`` is NOISY_LONE's sigma20 exactly in
+    binary64, while the next smaller double falls short."""
+    noise = _sigma20()
+    for name in _pointing_names():
+        ratio = noise[NOISY_LONE] / noise[name]
+        if (
+            name != NOISY_LONE
+            and 1.0 < ratio < 10.0
+            and ratio * noise[name] == noise[NOISY_LONE]
+            and math.nextafter(ratio, 0.0) * noise[name] < noise[NOISY_LONE]
+        ):
+            return name, ratio
+    raise AssertionError("no such pointing")
+
+
+@pytest.mark.parametrize(("step", "claimed"), [(0, True), (-1, False), (1, True)])
+def test_a_pointing_exactly_at_the_noise_ratio_claims(
+    fake_vizier: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+    step: int,
+    claimed: bool,
+) -> None:
+    """The claim holds when the claimer's sigma20 is *at most* the ratio times
+    the row's own pointing's: at exactly the ratio it claims, one double below
+    it does not. Rows of ``own`` 30 arcmin north of NOISY_LONE's centre, with
+    the ratio set to that pair's own noise ratio (row 46: the registry's 5 and
+    a test between real pairs left ``<=`` against ``<`` open)."""
+    own, ratio = _exact_ratio_pointing()
+    for _ in range(abs(step)):
+        ratio = math.nextafter(ratio, math.inf if step > 0 else 0.0)
+    entry = VIZIER_POINT_CATALOGS["mals_dr2"]
+    repeats = entry.repeat_detections
+    assert repeats is not None
+    monkeypatch.setitem(
+        VIZIER_POINT_CATALOGS,
+        "mals_dr2",
+        entry.model_copy(
+            update={
+                "repeat_detections": repeats.model_copy(
+                    update={"claim_noise_ratio": ratio}
+                )
+            }
+        ),
+    )
+    ra0, dec0 = _name_centre_deg(NOISY_LONE)
+    table = _dr2_rows([own, own, own], [80.0, 80.0, 80.0], [0.0, 100.0, 200.0])
+    table["RAJ2000"] = np.full(3, ra0)
+    table["DEJ2000"] = dec0 + (1800.0 + np.array([0.0, 100.0, 200.0])) / 3600.0
+    assert _covering_nearer(ra0, dec0 + 0.5, own) == {NOISY_LONE}
     sky = _load_synthetic(table, fake_vizier)
     assert sky.n_point_sources == (0 if claimed else 3)
 

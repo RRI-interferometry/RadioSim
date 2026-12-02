@@ -281,7 +281,50 @@ to the flux limit, and because VizieR does not fix which rows it sends: six
 identical requests for 5 rows with no region returned six different sets of
 rows for 9 of the 15 catalogues on CfA and 10 on IDIA, and LoTSS DR1 did so in
 a 2 deg cone too (2026-12-01; which catalogues do so varies between runs). An
-answer that VizieR cuts off without ``max_rows`` raises. Even a complete answer can come back in another row order.
+answer that VizieR cuts off without ``max_rows`` raises. Even a complete
+answer can come back in another row order. The rows a limited answer holds
+are neither the brightest nor the nearest the centre: three identical NVSS
+requests for 5 rows on CfA on 2026-12-02 returned records (``recno``) 1 to 5
+with no region and, in a 1 deg cone at (150, +2) deg, the 5 lowest record
+numbers of its 179 rows, which hold 2.6 to 9.2 mJy (the cone's brightest row
+holds 488.2 mJy) and lie 0.94 to 0.98 deg from the centre.
+A ``max_rows`` of 0 (which astroquery would read as no limit), a negative
+number or ``True`` raises before any request, also inside
+``realistic_foreground``.
+
+**Which VizieR server answers.** The loaders query the host that astroquery's
+VizieR client is set to, and the availability check before a load probes that
+same host; error messages name it. The host is ``vizier.cds.unistra.fr``
+unless astroquery's configuration file names a mirror. astroquery takes the
+host from the file once, when ``astroquery.vizier`` is imported, so setting
+``astroquery.vizier.conf.server`` from Python afterwards changes nothing for
+these loads. Write it in the file, which a new process reads when it imports
+astroquery:
+
+.. code-block:: ini
+
+   # astroquery.cfg, in the directory that astropy.config.get_config_dir() names
+   [vizier]
+   server = vizier.cfa.harvard.edu
+
+astroquery 0.4.10 accepts only the hosts in its own list
+(``vizier.cds.unistra.fr``, ``vizier.cfa.harvard.edu``, ``vizier.nao.ac.jp``,
+``vizier.hia.nrc.ca``, ``vizier.ast.cam.ac.uk``, ``vizier.iucaa.ernet.in`` and
+``vizier.china-vo.org``); any other value, IDIA's ``vizier.idia.ac.za``
+included, makes the import raise ``TypeError``. On 2026-12-02 at 08:10 UTC a
+one-row NVSS request to each host got: HTTP 404 and an HTML page from CDS,
+the row from CfA and from IDIA, and no answer from the other five (connection
+timed out after 20 s or failed). With the file naming CfA, a 50 mJy ``nvss``
+load in a 1 deg cone at (150, +2) deg loaded 10 rows; without it, the same
+load raised on the CDS answer. RadioSim has no host setting of its own.
+
+An answer with no ``TABLE`` element and no error loads as an empty model,
+because that is how VizieR answers a request of the loader's form that selects
+no row: ``nvss``, ``vlass``, ``wenss`` and ``gleam_egc`` with a 1000 Jy cut
+in cones of 0.5 and 1 deg at (150, +2) deg, on CfA on 2026-12-02, came back
+with no ``TABLE`` and no error in 8 of 8 loads (HTTP 200, the first answer and
+the loader's raw repeat alike). A failed request that looks the same cannot be
+told apart from it.
 
 VLASS Catalog
 ^^^^^^^^^^^^^
@@ -303,7 +346,16 @@ the same emission twice. The preferred entry is the one with the higher peak
 signal-to-noise, and its total flux can differ from the other copy's, so the
 flux limit decides on the preferred entry's flux. In a few cases the preferred
 entry is an empty island (``SCode = E``) with zero total flux; the source then
-carries no flux in any selection, as in the authors' own samples.
+carries no flux in any selection, as in the authors' own samples. The same
+happens when the preferred entry fails the selection's quality cut and the
+other copy would pass it: the copy is never loaded, so the source is lost. In
+the five cones of 1 deg at (150, +2), (200, +30), (40, -20), (300, +60) and
+(10, +10) deg with the 2.5 mJy limit and ``main_sample`` (CfA, 2026-12-02),
+15 sources were lost although their copy would pass, 0.46% to 1.96% of the
+cone's loaded flux (the copies' ``Ftot`` over that of the loaded rows): 7
+under an empty-island preferred entry, 5 under a preferred entry below the
+flux limit, and 3 under one flagged ``QualFlag = 1`` (copies of 2.839, 9.216
+and 12.143 mJy). Whether to load the copy instead is not yet decided.
 
 **Quality selection** is the ``row_selection`` option:
 
@@ -319,7 +371,11 @@ carries no flux in any selection, as in the authors' own samples.
    inspection are 92% real, so it is less complete.
 ``all``
    Every component, flagged or not, and empty islands. Duplicates are still
-   dropped.
+   dropped. Empty islands have zero total flux (``Ftot`` is 0.000 on all
+   453 in the five 1 deg cones above, 418 of them not duplicates), so
+   ``all`` loads them only with a flux limit of 0 or below, and they then add
+   rows but no flux. ``main_sample`` excludes them by definition, and
+   ``most_reliable`` kept none of them in those cones.
 
 ``QualFlag`` adds 1 when the peak-to-ring ratio is below 2 for a component more
 than 20 arcsec from any other (a possible sidelobe), 2 when the peak is below 5
@@ -438,10 +494,41 @@ of its rows has a polar row within 60 arcsec, and then none of its rows loads,
 so a multicomponent source is kept or left out whole in both ``sources`` and
 ``components``. No other row of either part is dropped, so no catalogued
 source is lost. The radius comes from the table: 602 main sources have a
-polar row within 25.4 arcsec (their polar/main flux ratio has median 0.946,
+polar row within 25.44 arcsec (their polar/main flux ratio has median 0.946,
 what 352 and 325 MHz predict at spectral index -0.7), and no main source has
-its nearest polar row between 25.4 and 113.9 arcsec, so any radius in that
-gap selects the same sources; 60 arcsec is about one beam.
+its nearest polar row between 25.44 and 113.9 arcsec, so any radius in that
+gap selects the same sources; 60 arcsec is about one beam. The distance is a
+source's: two dropped component rows lie 27.2 and 125.5 arcsec from every
+polar row, their ``M`` rows 17.7 and 6.2 arcsec from one.
+
+In ``components`` the polar part does not always give back the flux of what
+it replaces. Matching each dropped main source with the polar sources within
+60 arcsec of its rows gives 595 groups (CfA, 2026-12-02); in 11 the polar
+``S``, ``C`` and ``E`` rows carry less than half the main ones, 1.268 Jy less
+in all. The largest is B0342.2+7506 with B0342.3+7506, 753 mJy of main rows,
+against polar ``C`` rows of 69 mJy whose fit is flagged (``flg2 = *``).
+
+**Duplicates inside one part.** Neighbouring mosaic frames of one part
+overlap too, and the catalogue lists some sources once per frame; no selection
+removes these. Counting pairs of rows of one part from different ``Frame``
+values with fluxes within a factor 1.5, and the fainter row's ``Sint`` as the
+flux loaded twice (whole table, CfA, 2026-12-02):
+
+- ``sources``: main part, 270 pairs within 30 arcsec (38.068 Jy) and 333
+  within 60 arcsec (50.859 Jy); polar part, 42 (2.911 Jy) and 51
+  (3.411 Jy).
+- ``components``: main part, 344 within 10 arcsec (41.881 Jy) and 566
+  within 30 arcsec (62.164 Jy); polar part, 79 (4.231 Jy) and 100
+  (4.727 Jy).
+
+For example B0816.2+7129 is an ``S`` row of 2,596 mJy in ``WNH70_130`` and,
+0.2 arcsec away, a ``C`` row of 2,350 mJy (of a 2,895 mJy ``M`` row) in
+``WNH70_117``. The table also has 8 pairs of rows at the same position with
+the same ``Sint`` (1.139 Jy; mostly a ``C`` row listed both with and without
+its component letter), 6 ``M`` names that occur twice in the main part,
+10 rows with ``Sint`` of 0 or below (2 zero, 8 negative, -1.333 Jy in all),
+and one ``E`` row of 6,692 Jy, B2321.1+5832 (Cas A). Whether a selection
+should drop such duplicates is not yet decided; nothing here does.
 
 Those 602 sources (638 rows) are packaged with the registry
 (``radiosim.core.sky.registry.wenss_overlap``), not worked out from the rows
@@ -484,11 +571,13 @@ MALS DR1 Catalog
 ``load_mals(release="dr1")`` (YAML ``kind: mals_dr1``) loads the MeerKAT
 Absorption Line Survey DR1 catalogue (Deka et al. 2024, ApJS 270, 33; VizieR
 ``J/ApJS/270/33``, table ``catalog``). The default release of ``load_mals``
-is DR2, described in the next section. The DR1 table has 735,646 rows:
-the SPW2 catalogue (495,325 sources at 1006.0 MHz over 2289 deg2) followed by
-the SPW9 catalogue (240,321 sources at 1380.9 MHz over 1132 deg2), each built
-from 391 pointings. Which rows load is set in the registry entry
-``VIZIER_POINT_CATALOGS["mals_dr1"]``.
+is DR2, described in the next section. The DR1 table has 735,646 rows,
+those of the SPW2 catalogue (495,325 sources at 1006.0 MHz over 2289 deg2)
+and of the SPW9 catalogue (240,321 sources at 1380.9 MHz over 1132 deg2),
+each built from 391 pointings. The two are interleaved: in record order
+(``recno``) the table runs through 164 stretches of one window, the first
+19,048 records SPW9 (CfA, 2026-12-02). Which rows load is set in the
+registry entry ``VIZIER_POINT_CATALOGS["mals_dr1"]``.
 
 **One spectral window per load.** ``SPW/WB`` says which window a row comes
 from ("LSPW_2 and LSPW_9 correspond to SPW2 and SPW9 of the L band", VizieR
@@ -831,17 +920,23 @@ none       6981.074     0            0            0.073 Jy      325 (69, 2.047 J
 10         6982.505     61, 1.431    0.054 Jy     0.073 Jy      280 (35, 0.886 Jy)
 ========== ============ ============ ============ ============= ====================
 
-Every ratio from 3.5 to 10.8 gives the same sky. Above 10.8
-J124448.99-044610.2 (10.8 and 11.4 times its quieter neighbours
-J125203.09-040638.5 and J124604.15-073047.4) claims again; at 3 one more
-row loads, an 11.7 mJy row of J132846.53-485638.7 that J132132.30-455401.8
-(3.50 times noisier) covers and that SUMSS does not list within 60 arcsec;
-below 3 the fragment measure grows (0.336 Jy at 2, 1.173 Jy at 1.5). The
-61 rows given back at 5 are all in sky J124448.99-044610.2 claimed (46 of
-J125203.09-040638.5, 15 of J124604.15-073047.4); 48 are above 3 mJy and 34
-of those have an NVSS source within 30 arcsec (1.161 Jy at their MALS
-reading, 0.599 Jy by NVSS). ``all`` gives the same plateau (76 rows, 1.507
-Jy given back at 5) and ``real_within_1.1deg`` too (12 rows, 0.028 Jy).
+Every ratio from 3.5087 up to, not including, 10.7933 gives the same sky.
+Both ends are ratios of two pointings' packaged ``sigma20``, and a pointing
+whose ``sigma20`` is exactly the ratio times the row's own claims. From
+10.7933 J124448.99-044610.2 claims the 46 rows of J125203.09-040638.5 again
+(0.941 Jy), and from 11.4141 also the 15 of J124604.15-073047.4 (0.489 Jy;
+measured in a 2.5 deg cone about J124448.99-044610.2, CfA, 2026-12-02).
+Below 3.5087 one more row loads, an 11.7 mJy row of J132846.53-485638.7 that
+J132132.30-455401.8 (3.509 times noisier) covers and that SUMSS does not
+list within 60 arcsec; below 3 the fragment measure grows (0.336 Jy at 2,
+1.173 Jy at 1.5). The 61 rows given back at 5 are all in sky
+J124448.99-044610.2 claimed (46 of J125203.09-040638.5, 15 of
+J124604.15-073047.4); 48 are above 3 mJy and 34 of those have an NVSS
+source within 30 arcsec (1.161 Jy at their MALS reading, 0.599 Jy by NVSS).
+With ``all`` the cone about J124448.99-044610.2 gives back 76 rows
+(1.507 Jy) at 5 and has the same upper edges (10.7933 and 11.4141); its lower
+edge was not measured. ``real_within_1.1deg`` gives back 12 rows (0.028 Jy)
+at 5.
 
 Residual double counting, measured two ways that do not use the rule:
 
@@ -871,7 +966,8 @@ Residual double counting, measured two ways that do not use the rule:
   own, and neither pointing claims the other's rows. At (191.61, -4.25) the
   loaded flux (213.4 mJy) is below
   what J125203.09-040638.5 alone lists (247.1 mJy). ``all``: 0.081 Jy at
-  6 positions (0.078 Jy without the condition); ``real_within_1.1deg``:
+  6 positions (0.077 Jy at 5 without the condition; remeasured on the
+  whole table, CfA, 2026-12-02); ``real_within_1.1deg``:
   below 0.0001 Jy.
 
 Real sky the rule can lose: every dropped row of at least 3 mJy where no
@@ -899,8 +995,12 @@ detections before the rules, as for DR1. Where a source's nearer detection
 is below the limit, its pointing still covers the sky there, so usually
 nothing loads, as when the unlimited load is cut at the limit: at 5 mJy, 4
 of 1,187 such groups load another pointing's detection, and a 5 mJy load
-has 6 rows (0.057 Jy) more and 1 fewer than the unlimited load cut at
-5 mJy (0 at 1 mJy). A region usually loads the rows a larger cone loads
+has 6 rows (0.057 Jy) more and 1 (0.037 Jy) fewer than the unlimited load
+cut at 5 mJy (0 at 1 mJy); a 100 mJy load has 2 rows (0.216 Jy) more and
+none fewer than the unlimited load cut at 100 mJy (``real``, whole table,
+CfA, 2026-12-02). ``max_rows: N`` can load fewer than N sources: the
+recorded 25-row answer for ``all`` with no region (CfA, 2026-12-01; the test
+fixture ``mals_dr2.vot``) loads 12. A region usually loads the rows a larger cone loads
 inside it: over 1,920 loads of cones, boxes and unions inside 40
 one-degree cones, at flux limits 0 and 10 mJy, in all three selections, no
 row differed. It is not exact: when a region's edge passes between a

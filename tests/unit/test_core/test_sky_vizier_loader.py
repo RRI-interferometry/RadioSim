@@ -28,6 +28,7 @@ from radiosim.core.sky.registry import (
     VizierCatalogEntry,
     loader_registry,
 )
+from radiosim.utils import network
 from tests.fixtures.vizier_answers import (
     CDS_404_PAGE,
     CDS_404_STATUS,
@@ -439,6 +440,83 @@ def test_the_error_names_the_box_or_the_missing_region(server):
         _load_nvss(None, max_rows=5)
 
 
+@pytest.mark.parametrize("max_rows", [0, -1, True])
+@pytest.mark.parametrize("region", [None, WHOLE_SKY], ids=["no-region", "region"])
+def test_a_row_limit_that_is_not_positive_raises_before_any_request(
+    server: Callable[..., list[str]], max_rows: int, region: SkyRegion | None
+) -> None:
+    """astroquery reads 0 and -1 as "no limit": the parent sent
+    ``-out.max=unlimited``, and without a region it passed the guard against
+    an unasked whole-table download."""
+    sent = server((200, _nvss_body()))
+    with pytest.raises(ValueError, match="max_rows must be a positive integer"):
+        _ = _load_nvss(region, max_rows=max_rows)
+    assert sent == []
+
+
+CDS = "vizier.cds.unistra.fr"
+
+
+def _probe_with_reachable(
+    monkeypatch: pytest.MonkeyPatch, *reachable: str
+) -> list[str]:
+    """Run the real availability probe against sockets that answer only for
+    the general check and the ``reachable`` hosts; return the hosts probed."""
+    probed: list[str] = []
+
+    def check_socket(host: str, port: int, timeout: float) -> bool:
+        probed.append(host)
+        return host == "8.8.8.8" or host in reachable
+
+    network.clear_cache()
+    monkeypatch.setattr(network, "_check_socket", check_socket)
+    monkeypatch.setattr(vizier_core, "require_service", network.require_service)
+    return probed
+
+
+def test_the_probe_asks_the_host_the_query_goes_to(
+    server: Callable[..., list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The client queries ``HOST``; CDS is down. The parent probed CDS alone
+    and refused a load the queried server would have answered."""
+    sent = server((200, _nvss_body()))
+    probed = _probe_with_reachable(monkeypatch, HOST)
+    try:
+        assert _load_nvss(WHOLE_SKY).n_point_sources == 3
+    finally:
+        network.clear_cache()
+    assert CDS not in probed and HOST in probed
+    assert len(sent) == 1
+
+
+def test_an_unreachable_queried_host_is_named_although_cds_answers(
+    server: Callable[..., list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent = server((200, _nvss_body()))
+    _ = _probe_with_reachable(monkeypatch, CDS)
+    try:
+        with pytest.raises(ConnectionError, match=rf"VizieR \({HOST}\) is unreachable"):
+            _ = _load_nvss(WHOLE_SKY)
+    finally:
+        network.clear_cache()
+    assert sent == []
+
+
+def test_get_catalog_columns_probes_the_host_it_queries(
+    columns_server: Callable[..., list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``columns_server`` gives the inspector the loader's client for ``HOST``."""
+    monkeypatch.setattr(vizier_inspect, "require_service", network.require_service)
+    sent = columns_server((200, _nvss_body(1)))
+    probed = _probe_with_reachable(monkeypatch, HOST)
+    try:
+        assert vizier_inspect.get_catalog_columns("nvss")["columns"][0] == "RAJ2000"
+    finally:
+        network.clear_cache()
+    assert CDS not in probed and HOST in probed
+    assert len(sent) == 1
+
+
 FETCH_ERRORS: list[Exception] = [
     ConnectionError("reset"),
     ConnectionResetError("reset by peer"),
@@ -583,6 +661,25 @@ def test_an_answer_cut_off_without_a_row_limit_raises(server):
     sky = _load_nvss(None, max_rows=25)
     assert sky.n_point_sources == 25
     assert "VizieR stopped the query at max_rows=25" in sky.provenance.notes
+
+
+def test_a_load_stopped_at_max_rows_declares_no_completeness_band(
+    server: Callable[..., list[str]],
+) -> None:
+    """The parent declared the band from the flux cut although the 25 rows are
+    not every NVSS source above it, so the combiner's flux-tiling rule could
+    pass a catalogue that is incomplete."""
+    _ = server((200, answer_bytes("nvss")))
+    stopped = _load_nvss(None, max_rows=25)
+    assert stopped.provenance.notes is not None
+    assert "VizieR stopped the query at max_rows=25" in stopped.provenance.notes
+    assert stopped.provenance.flux_completeness_jy is None
+    assert stopped.provenance.flux_completeness_freq_hz is None
+    assert not stopped.provenance.has_flux_completeness
+    # 25 rows under a limit of 26 did not stop, and keep the band.
+    complete = _load_nvss(None, max_rows=26)
+    assert complete.provenance.flux_completeness_jy == (0.0, math.inf)
+    assert complete.provenance.flux_completeness_freq_hz == 1.4e9
 
 
 def test_the_captured_answers_report_their_truncation():

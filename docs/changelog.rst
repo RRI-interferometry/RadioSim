@@ -384,6 +384,78 @@ Fixed
   non-ASCII letters): the 8 UVFITS files that exported before are
   byte-identical and the 9 Measurement Sets identical in all 139 columns except
   ``HISTORY/TIME``; 4 of the grid's refused exports now succeed.
+- VizieR and RACS catalogue loader notes (queue rows 36, 42, 44, 46, 54, 55,
+  120 and 122).
+
+  * **RACS names a network error.** A failed CASDA TAP query of ``racs`` is
+    raised as a ``RuntimeError`` that names the server, the table and the
+    region (or "no region") and chains the original error, as the VizieR
+    loaders do. Before, the builtin ``ConnectionError`` and its subclasses
+    passed through unnamed. ``TypeError``, ``AttributeError`` and
+    ``NameError`` still pass through unchanged.
+  * **Breaking:** a VizieR catalogue load with ``max_rows`` 0, a negative
+    number or ``True`` raises ``ValueError`` before any request. astroquery
+    reads 0 and -1 as "no row limit", so such a load downloaded every row
+    the server selects, and without a ``region`` it was not stopped by the
+    guard that asks for ``allow_full_catalog=True``. The configuration
+    already required ``max_rows >= 1``; only the Python call took 0.
+    ``realistic_foreground`` runs the same check among its checks that need
+    no data, so such a ``max_rows`` in ``bright_catalog_kwargs`` for a VizieR
+    catalogue raises before the diffuse map or the catalogue is requested.
+    The recipe loads a catalogue that needs the network after the diffuse
+    map, so without this the diffuse map was requested first; and with 0,
+    ``nvss`` and ``vlass`` were refused as a whole-sky load holding Gaussian
+    sources. Measured with a request spy (``gleam``, ``nvss``, ``tgss``,
+    ``vlass``; ``max_rows`` 0, -3 and ``True``): 12 of 12 calls raise this
+    ``ValueError`` with no diffuse and no catalogue request; ``max_rows=1``
+    with ``gleam`` and ``nvss`` still reaches both loads. Not covered:
+    ``racs``, whose loader refuses 0 and negative numbers when it builds the
+    query, so in the recipe after the diffuse map is loaded and CASDA is
+    probed, and which sends ``True`` as ``TOP 1``.
+  * **The VizieR availability check asks the server the load queries.**
+    Before a VizieR load or ``get_catalog_columns`` call, the TCP check
+    probed ``vizier.cds.unistra.fr`` whatever server astroquery's VizieR
+    client was set to query, so with CDS unreachable it refused a load the
+    configured mirror would have answered, and it passed a load whose own
+    server was unreachable. It now probes the host of the client that makes
+    the query, and its error names that host. ``check_service("vizier")``,
+    ``check_all_services()`` and ``radiosim status`` resolve VizieR's host the
+    same way (new ``service_endpoint()``); ``check_service`` and
+    ``require_service`` take an optional ``host``. The 15 recorded answers
+    (``tests/fixtures/vizier_answers``), each loaded as recorded
+    (``flux_limit=0``, ``max_rows=25``, ``row_selection="all"`` for
+    ``mals_dr2``, ``vlass`` and ``wenss``) with no region and in a whole-sky
+    cone, give the same request bodies and the same arrays as before in 30 of
+    30 loads (724 rows). Their provenance differs in 30 of 30, in two fields
+    only, through the next item: each answer stops at 25 rows, so
+    ``flux_completeness_jy`` (was ``(0.0, inf)``) and
+    ``flux_completeness_freq_hz`` are now ``None``.
+  * **A VizieR load stopped at** ``max_rows`` **declares no completeness
+    band.** Its ``provenance.flux_completeness_jy`` and
+    ``flux_completeness_freq_hz`` are ``None``; they were the flux cut to the
+    catalogue's upper bound, although such a load is not every catalogued
+    source above the cut. The combiner reads that band to accept a diffuse
+    map subtracted above a threshold (``check_physical_disjointness``), so a
+    truncated catalogue could be accepted as filling the flux range the map
+    no longer holds; the rule now reports the band as missing. A load that
+    holds fewer rows than ``max_rows`` keeps its band. The loader counts an
+    answer of exactly ``max_rows`` rows as stopped, so such a load loses its
+    band even when the selection had no more rows. **Breaking** for
+    ``realistic_foreground``: a ``max_rows`` in ``bright_catalog_kwargs``
+    that the catalogue load reaches now fails the disjointness check of the
+    recipe's combination, after the diffuse map is loaded. Under the default
+    ``mixed_model_policy="error"`` the recipe raises ``ValueError``
+    ("completeness metadata is incomplete"); under ``"warn"`` it returns the
+    sky with one disjointness warning, and under ``"allow"`` without one.
+    Before, it returned a sky under all three with no warning, although the
+    sky could lack catalogued sources above the floor in both layers.
+    Measured before and after on the recorded GLEAM EGC answer stopped at 50
+    rows beside a stand-in Haslam map, one call per policy with and without
+    ``max_rows=50``; without it the sky is built under all three, before and
+    after, with no warning. Not changed: a
+    ``racs`` load sends ``TOP max_rows`` and never compares the rows it gets
+    with it, so one cut off there neither warns nor drops its band.
+
 - The UVFITS export of a ``complex64`` (``fast`` preset) result rounds each
   visibility to ``complex64`` once instead of twice. The convention-mapped cube
   was cast to ``complex64`` before pyuvdata phased it, and the phasing then
@@ -1410,9 +1482,9 @@ Fixed
     instead of being kept.
 
   Why 60 arcsec: across the overlap a main source's nearest polar row is
-  within 25.4 arcsec for 602 sources (median polar/main flux ratio 0.946 over
+  within 25.44 arcsec for 602 sources (median polar/main flux ratio 0.946 over
   the 595 matched groups; 352 and 325 MHz at spectral index -0.7 predict
-  0.946), and no main source has its nearest polar row between 25.4 and 113.9
+  0.946), and no main source has its nearest polar row between 25.44 and 113.9
   arcsec, so every radius in that gap selects the same sources; 60 arcsec is
   about one beam. Whole table at flux limit 0 (CfA mirror, 2026-11-25;
   229,412 rows with ``Sint >= 0``): ``all`` loads 229,412 rows (42,849.458
@@ -1422,9 +1494,15 @@ Fixed
   for row equal to an independent reading of the table; the difference is
   the dropped main rows (137.017 and 137.007 Jy) less the 8 rows with
   negative ``Sint`` (-1.333 Jy) that the limit excludes. No ``M`` row loads
-  with any of its ``C`` rows. Every dropped row has a polar row of its source
-  within 25.4 arcsec, so no catalogued source is lost. Afterwards no main row
-  has a polar row within 60 arcsec; one has within 120 arcsec (B0404.0+7524,
+  with any of its ``C`` rows. Every dropped source has a polar row within
+  25.44 arcsec of one of its rows, so no catalogued source is lost. Per row
+  it holds for 636 of the 638 dropped rows; two component rows,
+  B1816.6+7458B and B2118.4+7458B, lie 27.2 and 125.5 arcsec from every polar
+  row while their ``M`` rows lie 17.7 and 6.2 arcsec from one (remeasured on
+  the whole table, CfA, 2026-12-02; this entry said "every dropped row" and
+  "25.4", which rounded down the largest source distance, 25.437 arcsec).
+  Afterwards no main row has a polar row within 60 arcsec; one has within 120
+  arcsec (B0404.0+7524,
   58 mJy where the main part's local noise is 15.4 mJy/beam, 114 arcsec from
   a 43 mJy polar source: too far apart to be one detection) and 17 within
   300 arcsec (``sources``). Before (every row): 659 polar rows had a main row
@@ -1626,12 +1704,17 @@ Fixed
     dropped where the claiming pointing lists nothing within 100 arcsec, and
     of the 325 of those above 3 mJy, 69 have an NVSS or SUMSS source within
     30 arcsec (2.047 Jy at their MALS reading, 0.963 Jy by the survey).
-    Ratios from 3.5 to 10.8 give the same sky (``real``): 61 rows (1.431
-    Jy) come back, all in sky J124448.99-044610.2 claimed, 48 above 3 mJy,
-    34 of them with an NVSS source within 30 arcsec (1.161 Jy, 0.599 Jy by
-    NVSS); 5 is used. 3 also gives back one 11.7 mJy row SUMSS does not
+    Every ratio from 3.5087 up to (not including) 10.7933 gives the same sky
+    (``real``): 61 rows (1.431 Jy) come back, all in sky
+    J124448.99-044610.2 claimed, 48 above 3 mJy, 34 of them with an NVSS
+    source within 30 arcsec (1.161 Jy, 0.599 Jy by NVSS); 5 is used. Both
+    ends are ratios of two pointings' ``sigma20``, and a pointing exactly at
+    the ratio claims. 3 also gives back one 11.7 mJy row SUMSS does not
     list; 2 and 1.5 give back 136 and 337 rows with 0.336 and 1.173 Jy of
-    them fragments; above 10.8 nothing comes back.
+    them fragments. From 10.7933 only the 15 rows (0.489 Jy) of
+    J124604.15-073047.4 come back, and from 11.4141 none (2.5 deg cone
+    about J124448.99-044610.2, CfA, 2026-12-02). Corrected: this entry said
+    "3.5 to 10.8" and "above 10.8 nothing comes back".
   - *Choice of detection.* A detection's flux grows with its distance from
     its own pointing centre. Over groups of one row in each of two pointings
     whose nearer detection is within 45 arcmin of its centre (no S/N cut),
@@ -1679,8 +1762,12 @@ Fixed
   The flux limit is applied by VizieR to each detection before the rules.
   Where a source's nearer detection is below it, usually nothing loads, as
   when the unlimited load is cut at the limit (4 of 1,187 such groups load
-  another pointing's detection at 5 mJy). A region usually loads the rows a
-  larger cone loads inside it (1,920 loads of cones, boxes and unions in 40
+  another pointing's detection at 5 mJy). Against the unlimited ``real``
+  load cut at the same limit, a load at 1 mJy has the same rows, one at
+  5 mJy 6 rows (0.057 Jy) more and 1 (0.037 Jy) fewer, and one at 100 mJy
+  2 rows (0.216 Jy) more and none fewer (whole table, CfA, 2026-12-02). A
+  region usually loads the rows a larger cone loads inside it (1,920 loads of
+  cones, boxes and unions in 40
   one-degree cones, three selections, 0 and 10 mJy: no differing row), but
   when a region's edge passes between a source's detections the one inside
   can load alone: 73 rows (3.094 Jy) on the whole ``real`` table, 59 of
@@ -1719,11 +1806,13 @@ Fixed
   ``kind: mals`` with ``release: dr1``) now loads one spectral window, each
   row at its catalogued frequency, and takes each source and each piece of
   sky from one pointing. The VizieR table
-  ``J/ApJS/270/33/catalog`` (Deka et al. 2024) is the SPW2 catalogue
-  (1006.0 MHz) followed by the SPW9 catalogue (1380.9 MHz), and each lists a
-  source once per pointing that detected it. Before, every row loaded as its
-  own source with ``ref_freq`` 1200 MHz. That label is 19.3% above every SPW2
-  row's ``Freq`` (1005.88-1006.14 MHz) and 13.1% below every SPW9 row's
+  ``J/ApJS/270/33/catalog`` (Deka et al. 2024) holds both the SPW2
+  catalogue (1006.0 MHz) and the SPW9 catalogue (1380.9 MHz), their rows
+  interleaved in record order (164 runs of one window; remeasured on CfA on
+  2026-12-02), and each lists a source once per pointing that detected it.
+  Before, every row loaded as its own source with ``ref_freq`` 1200 MHz. That
+  label is 19.3% above every SPW2 row's ``Freq`` (1005.88-1006.14 MHz) and
+  13.1% below every SPW9 row's
   (1380.75-1381.11 MHz).
 
   Measured with the loader on the whole DR1 table (735,646 rows, downloaded
@@ -2186,7 +2275,9 @@ Fixed
   were loaded; 7 rows (48.270 mJy, 5.53% of the loaded flux) were copies
   lying 0.015 to 0.436 arcsec from their preferred entries with flux ratios
   0.881 to 1.023. The copies' share is sample dependent: 2.38% to 31.57% of
-  the loaded flux in five other cones of 1 to 2 deg at the same flux limit,
+  the loaded flux in five other cones at the same flux limit (2.38% in 2 deg
+  at (150, +2) deg; 3.82%, 31.57%, 23.36% and 15.90% in 1 deg at (200, +30),
+  (40, -20), (300, +60) and (10, +10) deg; remeasured on CfA on 2026-12-02),
   and 9.18% (17.622 of 191.864 mJy, 7 of 57 rows) in a 0.5 deg cone at the
   same centre with no flux cut (downloaded 2026-11-18). ``DupFlag = 2`` rows are now never loaded. The new
   ``row_selection`` option (Python keyword, or ``options.row_selection`` in a
