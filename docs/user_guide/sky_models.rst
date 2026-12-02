@@ -388,10 +388,19 @@ of its rows has a polar row within 60 arcsec, and then none of its rows loads,
 so a multicomponent source is kept or left out whole in both ``sources`` and
 ``components``. No other row of either part is dropped, so no catalogued
 source is lost. The radius comes from the table: 602 main sources have a
-polar row within 25.4 arcsec (their polar/main flux ratio has median 0.946,
+polar row within 25.44 arcsec (their polar/main flux ratio has median 0.946,
 what 352 and 325 MHz predict at spectral index -0.7), and no main source has
-its nearest polar row between 25.4 and 113.9 arcsec, so any radius in that
-gap selects the same sources; 60 arcsec is about one beam.
+its nearest polar row between 25.44 and 113.9 arcsec, so any radius in that
+gap selects the same sources; 60 arcsec is about one beam. The distance is a
+source's: two dropped component rows lie 27.2 and 125.5 arcsec from every
+polar row, their ``M`` rows 17.7 and 6.2 arcsec from one.
+
+In ``components`` the polar part does not always give back the flux of what
+it replaces. Matching each dropped main source with the polar sources within
+60 arcsec of its rows gives 595 groups (CfA, 2026-12-02); in 11 the polar
+``S``, ``C`` and ``E`` rows carry less than half the main ones, 1.268 Jy less
+in all. The largest is B0342.2+7506 with B0342.3+7506, 753 mJy of main rows,
+against polar ``C`` rows of 69 mJy whose fit is flagged (``flg2 = *``).
 
 Those 602 sources (638 rows) are packaged with the registry
 (``radiosim.core.sky.registry.wenss_overlap``), not worked out from the rows

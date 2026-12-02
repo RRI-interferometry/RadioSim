@@ -963,9 +963,9 @@ Fixed
     instead of being kept.
 
   Why 60 arcsec: across the overlap a main source's nearest polar row is
-  within 25.4 arcsec for 602 sources (median polar/main flux ratio 0.946 over
+  within 25.44 arcsec for 602 sources (median polar/main flux ratio 0.946 over
   the 595 matched groups; 352 and 325 MHz at spectral index -0.7 predict
-  0.946), and no main source has its nearest polar row between 25.4 and 113.9
+  0.946), and no main source has its nearest polar row between 25.44 and 113.9
   arcsec, so every radius in that gap selects the same sources; 60 arcsec is
   about one beam. Whole table at flux limit 0 (CfA mirror, 2026-11-25;
   229,412 rows with ``Sint >= 0``): ``all`` loads 229,412 rows (42,849.458
@@ -975,8 +975,13 @@ Fixed
   for row equal to an independent reading of the table; the difference is
   the dropped main rows (137.017 and 137.007 Jy) less the 8 rows with
   negative ``Sint`` (-1.333 Jy) that the limit excludes. No ``M`` row loads
-  with any of its ``C`` rows. Every dropped row has a polar row of its source
-  within 25.4 arcsec, so no catalogued source is lost. Afterwards no main row
+  with any of its ``C`` rows. Every dropped source has a polar row within
+  25.44 arcsec of one of its rows, so no catalogued source is lost. Per row
+  it holds for 636 of the 638 dropped rows; two component rows,
+  B1816.6+7458B and B2118.4+7458B, lie 27.2 and 125.5 arcsec from every polar
+  row while their ``M`` rows lie 17.7 and 6.2 arcsec from one (remeasured on
+  the whole table, CfA, 2026-12-02; this entry said "every dropped row" and
+  "25.4", which rounded down the largest source distance, 25.437 arcsec). Afterwards no main row
   has a polar row within 60 arcsec; one has within 120 arcsec (B0404.0+7524,
   58 mJy where the main part's local noise is 15.4 mJy/beam, 114 arcsec from
   a 43 mJy polar source: too far apart to be one detection) and 17 within
