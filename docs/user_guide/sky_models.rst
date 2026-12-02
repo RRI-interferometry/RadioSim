@@ -215,7 +215,10 @@ point source positions and fluxes.
    from radiosim.core.sky.loaders import load_gleam
 
    precision = PrecisionConfig.standard()
-   sky = load_gleam(flux_limit=1.0, max_rows=10000, precision=precision)
+   sky = load_gleam(
+       flux_limit=1.0, max_rows=10000, precision=precision,
+       vizier_host="vizier.cfa.harvard.edu",
+   )
 
 Configuration:
 
@@ -228,6 +231,7 @@ Configuration:
          flux_limit: 1.0
          max_rows: 10000
          catalog: gleam_egc
+         vizier_host: vizier.cfa.harvard.edu
 
 VizieR Flux Limits
 ^^^^^^^^^^^^^^^^^^
@@ -292,31 +296,48 @@ A ``max_rows`` of 0 (which astroquery would read as no limit), a negative
 number or ``True`` raises before any request, also inside
 ``realistic_foreground``.
 
-**Which VizieR server answers.** The loaders query the host that astroquery's
-VizieR client is set to, and the availability check before a load probes that
-same host; error messages name it. The host is ``vizier.cds.unistra.fr``
-unless astroquery's configuration file names a mirror. astroquery takes the
-host from the file once, when ``astroquery.vizier`` is imported, so setting
-``astroquery.vizier.conf.server`` from Python afterwards changes nothing for
-these loads. Write it in the file, which a new process reads when it imports
-astroquery:
+**Which VizieR server answers: the** ``vizier_host`` **setting.** Every
+VizieR load names the server it asks, and there is no default. In Python it is
+the ``vizier_host`` keyword of every VizieR loader (``load_gleam``,
+``load_mals``, ``load_nvss`` and the others), of ``get_catalog_columns`` and
+of ``get_catalog_info(..., live=True)``; in a configuration it is
+``vizier_host`` on a ``gleam``, ``mals`` or ``lotss`` source,
+``options.vizier_host`` on the other VizieR kinds (``nvss``, ``vlass``,
+``mals_dr2``, ...), and ``bright_catalog_kwargs.vizier_host`` for a
+``realistic_foreground`` whose bright catalogue is a VizieR one (``gleam``, its
+default, is); on the command line it is ``radiosim simulate --sky-model gleam
+--vizier-host HOST`` and ``radiosim status --vizier-host HOST``. A missing host
+is refused by name when the configuration is read or the loader is called,
+before any request. The value is a host name such as
+``vizier.cfa.harvard.edu``, with no ``https://`` and no path.
 
-.. code-block:: ini
+Every request of the load goes to ``https://<vizier_host>/viz-bin/...``, the
+availability check before it probes that host, error messages name it, and
+the model's ``provenance.notes`` record it, for example ``vizier/nvss
+(host=vizier.cfa.harvard.edu)``. astroquery's own configuration
+(``conf.server``, ``astroquery.cfg``) is not read for the host, and a host
+outside astroquery's list of mirrors works too: IDIA's ``vizier.idia.ac.za``,
+which astroquery 0.4.10 does not list, is asked like any other. One limit
+remains: an ``astroquery.cfg`` whose ``[vizier] server`` names a host outside
+that list makes ``astroquery.vizier`` fail to import (``TypeError``), and with
+it RadioSim's catalogue loaders and its configuration reader, before any
+setting is read (measured with ``vizier.idia.ac.za`` in the file); remove that
+entry, which the ``vizier_host`` setting does not need.
 
-   # astroquery.cfg, in the directory that astropy.config.get_config_dir() names
-   [vizier]
-   server = vizier.cfa.harvard.edu
-
-astroquery 0.4.10 accepts only the hosts in its own list
-(``vizier.cds.unistra.fr``, ``vizier.cfa.harvard.edu``, ``vizier.nao.ac.jp``,
-``vizier.hia.nrc.ca``, ``vizier.ast.cam.ac.uk``, ``vizier.iucaa.ernet.in`` and
-``vizier.china-vo.org``); any other value, IDIA's ``vizier.idia.ac.za``
-included, makes the import raise ``TypeError``. On 2026-12-02 at 08:10 UTC a
-one-row NVSS request to each host got: HTTP 404 and an HTML page from CDS,
-the row from CfA and from IDIA, and no answer from the other five (connection
-timed out after 20 s or failed). With the file naming CfA, a 50 mJy ``nvss``
-load in a 1 deg cone at (150, +2) deg loaded 10 rows; without it, the same
-load raised on the CDS answer. RadioSim has no host setting of its own.
+For a given host the requests and the loaded rows are those the loader sent
+and loaded before the setting existed, when the host came from astroquery's
+configuration (the 15 recorded answers, each loaded three ways, compared
+request for request against CfA named in ``astroquery.cfg``); only
+``provenance.notes`` gained the host. Which hosts answer changes during a day.
+On 2026-12-02 at 08:10 UTC a one-row NVSS request got HTTP 404 and an HTML page
+from CDS, the row from CfA and from IDIA, and no answer from the other five
+hosts astroquery lists; at 18:44 UTC CDS still answered 404, CfA answered with
+a database error ("Couldn't connect with server") and IDIA did not answer
+within 30 s; at 19:07 UTC a 50 mJy ``nvss`` load with
+``vizier_host="vizier.cfa.harvard.edu"`` in a 1 deg cone at (150, +2) deg
+loaded 10 rows, every request going to CfA while ``astroquery.cfg`` named
+CDS, and the same load with ``vizier.idia.ac.za`` timed out after 60 s. A
+load names the host it asked in its error, so another one can be tried.
 
 An answer with no ``TABLE`` element and no error loads as an empty model,
 because that is how VizieR answers a request of the loader's form that selects
@@ -394,8 +415,14 @@ excluding sidelobes.
 
    precision = PrecisionConfig.standard()
    region = SkyRegion.cone(150.0, 2.0, 1.0)
-   sky = load_vlass(region=region, precision=precision)  # main_sample
-   every = load_vlass(region=region, row_selection="all", precision=precision)
+   sky = load_vlass(
+       region=region, precision=precision,
+       vizier_host="vizier.cfa.harvard.edu",
+   )
+   every = load_vlass(
+       region=region, row_selection="all", precision=precision,
+       vizier_host="vizier.cfa.harvard.edu",
+   )
 
 .. code-block:: yaml
 
@@ -406,6 +433,7 @@ excluding sidelobes.
            flux_limit: 0.0025
            max_rows: 10000
            row_selection: most_reliable
+           vizier_host: vizier.cfa.harvard.edu
 
 The flag rules are sent to VizieR with the flux cut, so ``max_rows`` limits
 rows that pass them: ``max_rows: 10000`` loads up to 10000 selected
@@ -553,8 +581,16 @@ Whole table at flux limit 0 (CfA mirror, 2026-11-25): ``sources`` loads
 
    precision = PrecisionConfig.standard()
    region = SkyRegion.cone(0.0, 75.2, 1.0)
-   sky = load_wenss(region=region, precision=precision)  # sources
-   parts = load_wenss(region=region, row_selection="components", precision=precision)
+   sky = load_wenss(
+       region=region, precision=precision,
+       vizier_host="vizier.cfa.harvard.edu",
+   )
+   parts = load_wenss(
+       region=region,
+       row_selection="components",
+       precision=precision,
+       vizier_host="vizier.cfa.harvard.edu",
+   )
 
 .. code-block:: yaml
 
@@ -564,6 +600,7 @@ Whole table at flux limit 0 (CfA mirror, 2026-11-25): ``sources`` loads
          options:
            flux_limit: 0.1
            row_selection: components
+           vizier_host: vizier.cfa.harvard.edu
 
 MALS DR1 Catalog
 ^^^^^^^^^^^^^^^^
@@ -739,10 +776,13 @@ detection from a nearer pointing.
 
    precision = PrecisionConfig.standard()
    region = SkyRegion.cone(169.7877, -6.0254, 0.5)
-   spw2 = load_mals(release="dr1", flux_limit=1e-3, region=region, precision=precision)
+   spw2 = load_mals(
+       release="dr1", flux_limit=1e-3, region=region, precision=precision,
+       vizier_host="vizier.cfa.harvard.edu",
+   )
    spw9 = load_mals(
        release="dr1", flux_limit=1e-3, region=region, row_selection="spw9",
-       precision=precision,
+       precision=precision, vizier_host="vizier.cfa.harvard.edu",
    )
 
 .. code-block:: yaml
@@ -753,6 +793,7 @@ detection from a nearer pointing.
          options:
            flux_limit: 0.001
            row_selection: spw9
+           vizier_host: vizier.cfa.harvard.edu
 
 or, equivalently, through the typed ``mals`` entry:
 
@@ -764,6 +805,7 @@ or, equivalently, through the typed ``mals`` entry:
          release: dr1
          flux_limit: 0.001
          row_selection: spw9
+         vizier_host: vizier.cfa.harvard.edu
 
 ``row_selection`` takes the selections of the release it is given with: a
 DR2 selection (``real``, ``all``) with ``release: dr1`` or ``kind: mals_dr1``,
@@ -1018,9 +1060,13 @@ holds them without the group's detection from a nearer pointing.
 
    precision = PrecisionConfig.standard()
    region = SkyRegion.cone(169.7877, -6.0254, 0.5)
-   real = load_mals(flux_limit=1e-3, region=region, precision=precision)
+   real = load_mals(
+       flux_limit=1e-3, region=region, precision=precision,
+       vizier_host="vizier.cfa.harvard.edu",
+   )
    every_row = load_mals(
-       flux_limit=1e-3, region=region, row_selection="all", precision=precision
+       flux_limit=1e-3, region=region, row_selection="all", precision=precision,
+       vizier_host="vizier.cfa.harvard.edu",
    )
 
 .. code-block:: yaml
@@ -1031,6 +1077,7 @@ holds them without the group's detection from a nearer pointing.
          options:
            flux_limit: 0.001
            row_selection: all
+           vizier_host: vizier.cfa.harvard.edu
 
 The selection used is recorded in ``provenance.notes``, for example
 ``vizier/mals_dr2 (row_selection=real)``.
@@ -1207,7 +1254,10 @@ Combine diffuse and point source emission:
    precision = PrecisionConfig.standard()
    frequencies = np.linspace(100e6, 200e6, 11)
 
-   gleam = load_gleam(flux_limit=1.0, max_rows=10000, precision=precision)
+   gleam = load_gleam(
+       flux_limit=1.0, max_rows=10000, precision=precision,
+       vizier_host="vizier.cfa.harvard.edu",
+   )
    gsm = load_diffuse_sky(
        model="gsm2008",
        frequencies=frequencies,
@@ -1274,7 +1324,9 @@ EGC) row at or above 3.3 Jy at 200 MHz, at NSIDE 128.
    from radiosim.core.sky import realistic_foreground_sky
 
    sky = realistic_foreground_sky(
-       frequencies=np.array([150e6]), precision=PrecisionConfig.standard()
+       frequencies=np.array([150e6]),
+       precision=PrecisionConfig.standard(),
+       bright_catalog_kwargs={"vizier_host": "vizier.cfa.harvard.edu"},
    )
 
 .. code-block:: yaml
@@ -1282,6 +1334,12 @@ EGC) row at or above 3.3 Jy at 200 MHz, at NSIDE 128.
    sky_model:
      sources:
        - kind: realistic_foreground
+         bright_catalog_kwargs:
+           vizier_host: vizier.cfa.harvard.edu
+
+The default bright catalogue, ``gleam``, is a VizieR catalogue, so the
+recipe needs ``bright_catalog_kwargs: {vizier_host: ...}`` (see "Which VizieR
+server answers" above); a missing host is refused before any request.
 
 The VizieR loaders refuse a load with no ``region``, no ``max_rows`` and no
 ``allow_full_catalog: true``, so that a whole catalogue is never downloaded by
@@ -1944,10 +2002,16 @@ Control simulation speed with flux limits:
 .. code-block:: python
 
    # Only sources brighter than 1 Jy
-   sky = load_gleam(flux_limit=1.0, max_rows=10000, precision=precision)
+   sky = load_gleam(
+       flux_limit=1.0, max_rows=10000, precision=precision,
+       vizier_host="vizier.cfa.harvard.edu",
+   )
 
    # Include fainter sources (slower)
-   sky = load_gleam(flux_limit=0.1, max_rows=10000, precision=precision)
+   sky = load_gleam(
+       flux_limit=0.1, max_rows=10000, precision=precision,
+       vizier_host="vizier.cfa.harvard.edu",
+   )
 
 Spectral Index
 --------------
