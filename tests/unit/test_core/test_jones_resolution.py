@@ -1569,6 +1569,7 @@ def test_an_explicit_zenith_delay_is_used_as_written(tmp_path) -> None:
         tmp_path,
         {
             "T": {
+                "mapping_function": "niell",
                 "zenith_delay": {
                     "kind": "explicit",
                     "zenith_hydrostatic_delay_m": 2.15,
@@ -1738,6 +1739,7 @@ def test_a_zero_opacity_is_accepted_and_a_zero_screen_is_not(tmp_path) -> None:
             tmp_path,
             {
                 "T": {
+                    "mapping_function": "niell",
                     "zenith_delay": {"kind": "explicit"},
                     "minimum_elevation_deg": 1.0,
                     "opacity": {"zenith_opacity": 0.0},
@@ -1814,6 +1816,7 @@ def test_the_range_rejections_precede_the_identity_check(tmp_path) -> None:
             tmp_path,
             {
                 "T": {
+                    "mapping_function": "niell",
                     "zenith_delay": {"kind": "explicit"},
                     "minimum_elevation_deg": 1.0,
                     "opacity": {"zenith_opacity": -1.0},
@@ -1854,6 +1857,7 @@ def test_every_7g_rejection_precedes_the_first_side_effect(tmp_path) -> None:
         },
         {
             "T": {
+                "mapping_function": "niell",
                 "zenith_delay": {"kind": "explicit", "zenith_hydrostatic_delay_m": 2.3},
                 "minimum_elevation_deg": 1.0,
                 "opacity": {"zenith_opacity": -0.5},

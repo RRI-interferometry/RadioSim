@@ -965,7 +965,7 @@ its integration time come from the observation, not from the term.
          kind: saastamoinen      # explicit | saastamoinen
          surface_pressure_hpa: 1013.25
          zenith_wet_delay_m: 0.05
-       mapping_function: niell   # simple | niell
+       mapping_function: niell   # simple | niell; required, no default
        minimum_elevation_deg: 5.0
        opacity:                  # optional; absent means transparent
          zenith_opacity: 0.02

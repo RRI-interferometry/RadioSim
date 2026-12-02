@@ -9,6 +9,14 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **Breaking:** ``jones.T.mapping_function`` (``niell`` or ``simple``) is
+  required, with no default; a ``T`` block without it is rejected at schema
+  validation at ``jones.T.mapping_function``. Earlier releases used ``niell``
+  silently. A document that writes ``mapping_function: niell`` gives the same
+  cube, ``T`` snapshot, ``jones_sha256`` and ``scientific_sha256`` as the same
+  document without it on the parent commit (one run of the test fixture with
+  a Saastamoinen zenith delay and an opacity), because the snapshot already
+  recorded the default value.
 - **Breaking:** ``jones.Kd`` and ``jones.X`` require ``reference_frequency_hz``
   (finite, non-negative, no default), as CASA's ``K`` and ``KCROSS`` solutions
   are referenced to a frequency. ``Kd`` becomes

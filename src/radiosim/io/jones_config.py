@@ -928,7 +928,9 @@ class TroposphereTermConfig(StrictFrozenModel):
     mapping_function
         ``simple`` is the flat-atmosphere ``1 / sin(el)``; ``niell`` is the
         Niell (1996) three-term continued fraction with its published
-        latitude-, season- and height-dependent coefficients.
+        latitude-, season- and height-dependent coefficients.  Required, with
+        no default: which atmosphere model a run uses is a scientific decision.
+        ``niell`` is what a block without the field used to get.
     minimum_elevation_deg
         The elevation below which this run declines to evaluate the mapping
         function, which diverges at the horizon.  Required, and not
@@ -942,7 +944,7 @@ class TroposphereTermConfig(StrictFrozenModel):
     """
 
     zenith_delay: ZenithDelayConfig
-    mapping_function: Literal["simple", "niell"] = "niell"
+    mapping_function: Literal["simple", "niell"]
     minimum_elevation_deg: Annotated[
         float, Field(strict=True, allow_inf_nan=False, ge=0.0, lt=90.0)
     ]

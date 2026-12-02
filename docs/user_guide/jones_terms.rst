@@ -1157,6 +1157,11 @@ remove.
 Mapping functions
 ~~~~~~~~~~~~~~~~~
 
+``mapping_function`` is **required**, with no default: which atmosphere model a
+run uses is a scientific decision, and a block that omits it is rejected by
+name. Earlier releases silently used ``niell``; writing ``niell`` gives those
+results bit for bit.
+
 ``simple`` is the flat-atmosphere :math:`1/\sin(\mathrm{el})`. ``niell`` is the
 Niell (1996) three-term continued fraction
 
@@ -1211,7 +1216,7 @@ Configuration
          kind: saastamoinen         # explicit | saastamoinen
          surface_pressure_hpa: 1013.25
          zenith_wet_delay_m: 0.05
-       mapping_function: niell      # simple | niell
+       mapping_function: niell      # simple | niell; required, no default
        minimum_elevation_deg: 5.0
        opacity:                     # optional; absent means transparent
          zenith_opacity: 0.02

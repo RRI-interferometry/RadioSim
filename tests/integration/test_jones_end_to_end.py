@@ -144,6 +144,7 @@ _TERM_CONFIGURATIONS: dict[str, dict[str, Any]] = {
         "D": {"d_terms": {"kind": "ixr", "ixr_db": 30.0}},
         "P": {"enabled": True},
         "T": {
+            "mapping_function": "niell",
             "zenith_delay": {"kind": "explicit", "zenith_hydrostatic_delay_m": 2.3},
             "minimum_elevation_deg": 1.0,
             "opacity": {"zenith_opacity": 0.02},

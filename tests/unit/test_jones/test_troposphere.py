@@ -828,6 +828,7 @@ def test_a_configured_troposphere_changes_the_visibilities(tmp_path) -> None:
         tmp_path,
         {
             "T": {
+                "mapping_function": "niell",
                 "zenith_delay": {"kind": "explicit"},
                 "minimum_elevation_deg": 0.0,
                 "opacity": {"zenith_opacity": 0.3},

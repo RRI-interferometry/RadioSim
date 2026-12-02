@@ -1068,6 +1068,21 @@ frequency)` step. A subclass that implemented the old methods will fail to
 instantiate rather than silently do nothing: both batched methods are
 `@abstractmethod`.
 
+## `jones.T.mapping_function` is required (2026-12-02)
+
+A `jones.T` block without `mapping_function` is now rejected at schema
+validation; there is no default. Earlier releases used `niell` silently. Write
+
+```yaml
+jones:
+  T:
+    mapping_function: niell   # or simple
+```
+
+to keep the results you had: with `niell` written out, the visibilities,
+the `T` term snapshot, `jones_sha256` and `scientific_sha256` are the same as
+before, because the snapshot already recorded the default value.
+
 ## `jones.Kd` and `jones.X` need `reference_frequency_hz` (2026-12-02)
 
 Every `Kd` and `X` block must now state the frequency its delays are
@@ -2587,7 +2602,7 @@ is `UnionRegion.contains`, `healpix_mask` and `healpix_cover`.
 
 ## The Niell hydrostatic mapping function peaks in winter
 
-`jones.T` with `mapping_function: niell` (the default) computed each
+`jones.T` with `mapping_function: niell` (then the default) computed each
 hydrostatic coefficient as `xi_avg + xi_amp cos(2 pi (doy - 28) / 365.25)`.
 That is Niell's eq. (5) as printed in JGR (1996, p. 3234), but the printed
 plus sign is a recognised misprint: RTKLIB's `tropmapf()` notes that the
