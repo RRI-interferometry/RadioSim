@@ -22,6 +22,7 @@ from __future__ import annotations
 import io
 import logging
 import warnings
+from collections.abc import Callable
 from xml.sax.saxutils import quoteattr
 
 import astropy.units as u
@@ -533,6 +534,25 @@ def test_missing_flag_column_raises():
             freq_mhz=VIZIER_POINT_CATALOGS["vlass"].freq_mhz,
             row_rules=VIZIER_POINT_CATALOGS["vlass"].resolve_row_rules("all"),
             repeats=None,
+        )
+
+
+@pytest.mark.parametrize("kind", ["U", "S"])
+def test_a_flag_column_served_as_text_raises(
+    fake_vizier: Callable[..., object], kind: str
+) -> None:
+    """``DupFlag`` as text ("0", "1", "2") matches none of the integer values
+    the rule keeps. Row 36 reported that every row was then dropped with only
+    a warning, which loads an empty sky; it must raise."""
+    table = vlass_cone_table()
+    table["DupFlag"] = np.asarray(table["DupFlag"]).astype(str).astype(kind)
+    _ = fake_vizier(table, honour_constraints=False)
+    with pytest.raises(RuntimeError, match="none satisfies the row rules"):
+        _ = loader_registry.loader("vlass")(
+            flux_limit=0.0,
+            region=_cone_region(),
+            precision=PRECISION,
+            row_selection="all",
         )
 
 

@@ -179,8 +179,13 @@ identical requests for 5 rows with no region returned six different sets of
 rows for 9 of the 15 catalogues on CfA and 10 on IDIA, and LoTSS DR1 did so in
 a 2 deg cone too (2026-12-01; which catalogues do so varies between runs). An
 answer that VizieR cuts off without ``max_rows`` raises. Even a complete
-answer can come back in another row order. ``max_rows`` must be a positive
-integer; 0, which astroquery would read as no limit, raises.
+answer can come back in another row order. The rows a limited answer holds
+are neither the brightest nor the nearest the centre: three identical NVSS
+requests for 5 rows on CfA on 2026-12-02 returned records (``recno``) 1 to 5
+with no region and, in a 1 deg cone at (150, +2) deg, the 5 lowest record
+numbers of its 179 rows, which hold 2.6 to 9.2 mJy (the cone's brightest row
+holds 488.2 mJy) and lie 0.94 to 0.98 deg from the centre. ``max_rows`` must be a positive integer; 0, which
+astroquery would read as no limit, raises.
 
 **Which VizieR server answers.** The loaders query the host that astroquery's
 VizieR client is set to, and the availability check before a load probes that
@@ -234,7 +239,17 @@ the same emission twice. The preferred entry is the one with the higher peak
 signal-to-noise, and its total flux can differ from the other copy's, so the
 flux limit decides on the preferred entry's flux. In a few cases the preferred
 entry is an empty island (``SCode = E``) with zero total flux; the source then
-carries no flux in any selection, as in the authors' own samples.
+carries no flux in any selection, as in the authors' own samples. The same
+happens when the preferred entry fails the selection's quality cut and the
+other copy would pass it: the copy is never loaded, so the source is lost. In
+the five cones of 1 deg at (150, +2), (200, +30), (40, -20), (300, +60) and
+(10, +10) deg with the 2.5 mJy limit and ``main_sample`` (CfA, 2026-12-02),
+15 sources were lost although their copy would pass, 0.46% to 1.96% of the
+cone's loaded flux (the copies' ``Ftot`` over that of the loaded rows): 7
+under an empty-island preferred entry, 5 under a preferred entry below the
+flux limit, and 3 under one flagged ``QualFlag = 1`` (copies of 2.839, 9.216
+and 12.143 mJy). Whether to load the copy instead is an open choice (queue row
+75).
 
 **Quality selection** is the ``row_selection`` option:
 
@@ -250,7 +265,11 @@ carries no flux in any selection, as in the authors' own samples.
    inspection are 92% real, so it is less complete.
 ``all``
    Every component, flagged or not, and empty islands. Duplicates are still
-   dropped.
+   dropped. Empty islands have zero total flux (``Ftot`` is 0.000 on all
+   453 in the five 1 deg cones above, 418 of them not duplicates), so
+   ``all`` loads them only with a flux limit of 0 or below, and they then add
+   rows but no flux. ``main_sample`` excludes them by definition, and
+   ``most_reliable`` kept none of them in those cones.
 
 ``QualFlag`` adds 1 when the peak-to-ring ratio is below 2 for a component more
 than 20 arcsec from any other (a possible sidelobe), 2 when the peak is below 5

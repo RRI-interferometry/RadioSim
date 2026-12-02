@@ -1734,7 +1734,9 @@ Fixed
   were loaded; 7 rows (48.270 mJy, 5.53% of the loaded flux) were copies
   lying 0.015 to 0.436 arcsec from their preferred entries with flux ratios
   0.881 to 1.023. The copies' share is sample dependent: 2.38% to 31.57% of
-  the loaded flux in five other cones of 1 to 2 deg at the same flux limit,
+  the loaded flux in five other cones at the same flux limit (2.38% in 2 deg
+  at (150, +2) deg; 3.82%, 31.57%, 23.36% and 15.90% in 1 deg at (200, +30),
+  (40, -20), (300, +60) and (10, +10) deg; remeasured on CfA on 2026-12-02),
   and 9.18% (17.622 of 191.864 mJy, 7 of 57 rows) in a 0.5 deg cone at the
   same centre with no flux cut (downloaded 2026-11-18). ``DupFlag = 2`` rows are now never loaded. The new
   ``row_selection`` option (Python keyword, or ``options.row_selection`` in a
