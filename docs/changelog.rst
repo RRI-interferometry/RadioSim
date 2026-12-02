@@ -159,6 +159,34 @@ Changed
 Fixed
 ^^^^^
 
+- An antenna name holding NUL is refused when the instrument is resolved,
+  naming the antenna, before any run and whatever the output. HDF5,
+  Measurement Set and summary JSON refused it only after the solver had run,
+  and UVFITS had a rule of its own; that UVFITS rule is removed. Measured with
+  ``radiosim simulate`` on a two-antenna layout: all four formats now stop
+  before the solver is entered. This is a breaking change for a run that wrote
+  nothing, which used to accept such a name.
+- A UVFITS export no longer fails after the run on a character outside
+  printable ASCII in a HISTORY line, which a FITS header card cannot hold. The
+  projection record carried such characters raw, for example a non-ASCII
+  letter in the antenna layout's path or DEL in an antenna name (an 8-character
+  ASCII name may hold DEL). They are now written as JSON ``\uXXXX`` escapes
+  (a character above U+FFFF as its surrogate pair), which decode to the same
+  strings, in the record and in the plain HISTORY lines; the line breaks
+  pyuvdata already splits into separate cards are kept. Measured: a layout
+  under a folder named ``déjà 📡`` and an antenna named ``A<DEL>B`` both
+  export, the record decodes to the exact path and name, and pyuvdata and
+  Astropy read the DEL name back unchanged from ``ANNAME``. Measurement Set
+  HISTORY is unchanged (UTF-8). The 8 UVFITS files of the row-111 grid above
+  whose HISTORY is printable ASCII are byte-identical.
+- Not changed, measured: a Measurement Set of antennas numbered 0, 7 and 255
+  has 256 ``ANTENNA`` rows, 253 of them with an empty name, zero position and
+  ``FLAG_ROW`` false. This is how pyuvdata writes a sparse numbering (the
+  antenna number is the row index, as the Measurement Set definition makes
+  it), and CASA 6.7.6's own ``importuvfits`` writes such rows for a UVFITS file
+  numbered from 250. CASA's ``listobs`` lists the three antennas with their IDs
+  and names, and pyuvdata reads back the three antennas; CASA's
+  ``msmetadata.nantennas()`` returns 256.
 - A run whose provenance does not fit the projection HISTORY is exported to
   UVFITS and Measurement Set instead of being refused after the run.
   RadioSim's own UVFITS and Measurement Set readers refuse a HISTORY over

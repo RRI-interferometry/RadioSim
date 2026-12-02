@@ -1124,8 +1124,19 @@ def _projection_history(
             _omit_result_history(result) + history[len(result.history) :],
         ),
     )
-    for stage_record, stage_history in stages:
+    for stage_record, stage_lines in stages:
         encoded = _encode_projection_record(stage_record, ordered_solver=ordered_solver)
+        stage_history = stage_lines
+        if format_name == "uvfits":
+            # A FITS header card holds printable ASCII only.  The record is
+            # JSON, whose ``\uXXXX`` escapes decode to the same strings; a
+            # plain line is escaped the same way but keeps the line breaks
+            # that pyuvdata already splits into separate cards.
+            encoded = _escape_outside_printable_ascii(encoded)
+            stage_history = tuple(
+                _escape_outside_printable_ascii(line, keep=_LINE_BOUNDARIES)
+                for line in stage_lines
+            )
         projection_line = PROJECTION_HISTORY_PREFIX + encoded
         complete_history = "\n".join(stage_history + (projection_line,))
         try:
@@ -1154,6 +1165,36 @@ def _projection_history(
 
 
 _OMITTED_PROVENANCE: Final = "available in HDF5 or summary metadata"
+# The characters ``str.splitlines`` breaks a line at; pyuvdata writes each
+# piece as its own UVFITS HISTORY card.
+_LINE_BOUNDARIES: Final = frozenset("\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029")
+
+
+def _escape_outside_printable_ascii(
+    text: str,
+    *,
+    keep: frozenset[str] = frozenset(),
+) -> str:
+    """Write each character outside printable ASCII as a JSON ``\\uXXXX`` escape.
+
+    A character above U+FFFF becomes its UTF-16 surrogate pair, as JSON writes
+    it; characters in ``keep`` stay as they are.
+    """
+    if all(" " <= character <= "~" or character in keep for character in text):
+        return text
+    pieces: list[str] = []
+    for character in text:
+        if " " <= character <= "~" or character in keep:
+            pieces.append(character)
+            continue
+        code = ord(character)
+        if code > 0xFFFF:
+            code -= 0x10000
+            pieces.append(f"\\u{0xD800 | (code >> 10):04x}")
+            pieces.append(f"\\u{0xDC00 | (code & 0x3FF):04x}")
+        else:
+            pieces.append(f"\\u{code:04x}")
+    return "".join(pieces)
 
 
 def _omit_instrument_and_beam(

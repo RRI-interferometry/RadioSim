@@ -3,14 +3,13 @@
 The solver is watched, not replaced: the spy counts entries to the direct-sum
 ``solve`` and then runs it, so a refusal that came only after the computation
 would leave a count of one and fail here.  A NUL in an antenna name is refused
-before the run for UVFITS but still after it for HDF5, MS and summary JSON;
-a test below pins that, because the UVFITS message relies on it.  One UVFITS
-refusal still comes from the writer after the run and is not tested here: a
-character outside printable ASCII in a string the HISTORY record carries.
+when the instrument is resolved, for every format.  A character outside
+printable ASCII in a UVFITS HISTORY line is escaped, not refused.
 """
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 from typing import Any
@@ -187,7 +186,6 @@ _REFUSALS: dict[str, tuple[dict[str, Any], dict[str, str], str]] = {
         "must not contain '!' or BEL",
     ),
     "name_with_bel": ({"second_name": "A\x07B"}, {}, "must not contain '!' or BEL"),
-    "name_with_nul": ({"second_name": "A\x00B"}, {}, "must not contain NUL"),
     "diameter_not_single_precision": (
         {"diameter_m": "14.6"},
         {},
@@ -219,63 +217,105 @@ def test_simulate_refuses_an_unrepresentable_uvfits_run_before_it(
     assert not target.exists()
 
 
-@pytest.mark.parametrize("output_format", ["hdf5", "summary_json", "ms"])
-def test_no_other_format_writes_a_nul_antenna_name(
+@pytest.mark.parametrize(
+    ("output_format", "suffix"),
+    [
+        ("hdf5", ".h5"),
+        ("summary_json", ".summary.json"),
+        ("ms", ".ms"),
+        ("uvfits", ".uvfits"),
+    ],
+)
+def test_a_nul_antenna_name_is_refused_before_the_run_for_every_format(
     tmp_path: Path,
     solver_entries: list[str],
     output_format: str,
+    suffix: str,
 ) -> None:
-    # Pins what the UVFITS NUL advice relies on: these refuse it after the run.
+    # No format can store it, so the instrument refuses it, naming the antenna.
     layout = _layout(tmp_path, second_name="A\x00B")
     output = tmp_path / "out"
     output.mkdir()
-    suffix = {"hdf5": ".h5", "summary_json": ".summary.json", "ms": ".ms"}
 
     result = _simulate(
         layout,
         "--format",
         output_format,
         "--output",
-        str(output / f"result{suffix[output_format]}"),
+        str(output / f"result{suffix}"),
     )
 
+    flat = _flat(result.output)
     assert result.exit_code == 1
-    assert solver_entries == ["solve"]
-    assert "NUL" in _flat(result.output)
+    assert solver_entries == []
+    assert "antenna 1 name 'A\\x00B' contains NUL" in flat
+    assert "remove it from the name" in flat
+    assert "Use HDF5" not in flat
     assert list(output.iterdir()) == []
 
 
-def test_a_nul_antenna_name_is_not_sent_to_another_format(
+def _uvfits_projection_record(path: Path) -> dict[str, Any]:
+    with fits.open(path) as handle:
+        cards = [
+            str(card.value)
+            for card in handle[0].header.cards
+            if card.keyword == "HISTORY"
+        ]
+    starts = [
+        index
+        for index, card in enumerate(cards)
+        if card.startswith("RADIOSIM_PROJECTION_JSON=")
+    ]
+    assert len(starts) == 1
+    text = "".join(cards[starts[0] :])[len("RADIOSIM_PROJECTION_JSON=") :]
+    record, _end = json.JSONDecoder().raw_decode(text)
+    return record
+
+
+def test_uvfits_escapes_a_non_ascii_layout_path_in_its_history(
     tmp_path: Path,
     solver_entries: list[str],
 ) -> None:
+    folder = tmp_path / "d\u00e9j\u00e0 \U0001f4e1"
+    folder.mkdir()
+    layout = _layout(folder)
     target = tmp_path / "result.uvfits"
-    alone = _simulate(
-        _layout(tmp_path, second_name="A\x00B"),
-        "--format",
-        "uvfits",
-        "--output",
-        str(target),
-    )
-    flat = _flat(alone.output)
-    assert alone.exit_code == 1
-    assert "remove it from the name" in flat
-    assert "Use HDF5" not in flat
 
-    # The format advice stays for the rule that another format does cure.
-    both = _simulate(
-        _layout(tmp_path, second_name="A\x00B", diameter_m="14.6"),
-        "--format",
-        "uvfits",
-        "--output",
-        str(target),
-    )
-    flat = _flat(both.output)
-    assert both.exit_code == 1
-    assert "remove it from the name" in flat
-    assert "single-precision values. Use HDF5 or Measurement Set" in flat
-    assert solver_entries == []
-    assert not target.exists()
+    result = _simulate(layout, "--format", "uvfits", "--output", str(target))
+
+    assert result.exit_code == 0, result.output
+    assert solver_entries == ["solve"]
+    with fits.open(target) as handle:
+        history = "".join(
+            str(card.value)
+            for card in handle[0].header.cards
+            if card.keyword == "HISTORY"
+        )
+    assert "d\\u00e9j\\u00e0 \\ud83d\\udce1" in history
+    record = _uvfits_projection_record(target)
+    # JSON escapes decode back to the path exactly, astral character included.
+    assert str(layout) in json.dumps(record, ensure_ascii=False)
+
+
+def test_uvfits_writes_and_reads_back_a_name_holding_del(
+    tmp_path: Path,
+    solver_entries: list[str],
+) -> None:
+    layout = _layout(tmp_path, second_name="A\x7fB")
+    target = tmp_path / "result.uvfits"
+
+    result = _simulate(layout, "--format", "uvfits", "--output", str(target))
+
+    assert result.exit_code == 0, result.output
+    assert solver_entries == ["solve"]
+    with fits.open(target) as handle:
+        names = [str(name) for name in handle["AIPS AN"].data["ANNAME"]]
+    assert names == ["ANT0", "A\x7fB"]
+    record = _uvfits_projection_record(target)
+    assert [antenna["name"] for antenna in record["instrument"]["antennas"]] == [
+        "ANT0",
+        "A\x7fB",
+    ]
 
 
 def test_simulate_decides_each_uvfits_antenna_limit_at_its_boundary(

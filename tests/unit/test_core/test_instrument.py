@@ -341,6 +341,13 @@ def test_antenna_id_rejects_blank_or_nonstring_name(name):
         AntennaId(0, name)
 
 
+@pytest.mark.parametrize("name", ["A\x00B", "\x00AB", "AB\x00"])
+def test_antenna_id_refuses_a_nul_naming_the_antenna(name):
+    # HDF5, Measurement Set and summary JSON cannot store it, so no run starts.
+    with pytest.raises(ValueError, match=r"antenna 7 name .* contains NUL"):
+        AntennaId(7, name)
+
+
 def test_field_source_enum_is_exact_stable_string_vocabulary():
     assert [member.value for member in AntennaFieldSource] == [
         "explicit_config",

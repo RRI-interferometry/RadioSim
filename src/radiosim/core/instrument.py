@@ -176,11 +176,16 @@ class AntennaId:
                 maximum=_MAX_ANTENNA_NUMBER,
             ),
         )
-        object.__setattr__(
-            self,
-            "name",
-            _normalize_nonblank_string(self.name, field_name="name"),
-        )
+        name = _normalize_nonblank_string(self.name, field_name="name")
+        # No result format can store a NUL in a name (HDF5, Measurement Set and
+        # summary JSON refuse it, and UVFITS readers delete it), so it is
+        # refused here, before any run, whatever the output.
+        if "\x00" in name:
+            raise ValueError(
+                f"antenna {self.number} name {name!r} contains NUL, which no "
+                "result format can store; remove it from the name"
+            )
+        object.__setattr__(self, "name", name)
 
 
 @dataclass(frozen=True, slots=True)

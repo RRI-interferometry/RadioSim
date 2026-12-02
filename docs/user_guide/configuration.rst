@@ -493,23 +493,23 @@ not look at the output directory. UVFITS needs:
 - channels that are evenly spaced, of equal width, with the width equal to the
   spacing (one channel is always accepted);
 - 1 to 255 antennas, numbered 0 to 254, with names of at most 8 ASCII characters
-  that hold no ``!`` or BEL (pyuvdata's UVFITS reader deletes both) and no NUL;
+  that hold no ``!`` or BEL (pyuvdata's UVFITS reader deletes both);
 - antenna diameters that are exact in single precision (14.0 and 13.5 are, 14.6
   is not), because the antenna table stores them so;
 - an ASCII telescope name.
 
 A run that breaks one of these rules can be saved as HDF5 or a Measurement Set
-instead, except for a NUL in an antenna name: saving as HDF5, a Measurement Set
-or summary JSON refuses that too, so remove it from the name.
+instead. An antenna name holding NUL is refused when the instrument is
+resolved, before any run and whatever the output, because no result format can
+store it; the message names the antenna.
 
-Other refusals still come after the run. Those known are: the ones that depend
+Other refusals still come after the run. Those known are the ones that depend
 on the computed visibilities (a non-finite sample, an autocorrelation that is
-not real); a NUL in an antenna name, for HDF5, a Measurement Set and summary
-JSON; a character
-outside printable ASCII in a string the UVFITS projection history carries, such
-as a non-ASCII character in the antenna layout's path or DEL in an antenna name
-(that record is built from the finished result, so the writer decides it); and
-failures of the filesystem itself.
+not real) and failures of the filesystem itself. A character outside printable
+ASCII in a UVFITS HISTORY line, such as a non-ASCII letter in the antenna
+layout's path or DEL in an antenna name, is written as a JSON ``\uXXXX``
+escape, which decodes back to the same string; a Measurement Set stores it as
+UTF-8.
 
 The four
 ``collision_policy`` values are ``error``, ``replace``, ``suffix``, and
