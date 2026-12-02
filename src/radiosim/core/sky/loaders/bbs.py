@@ -98,7 +98,7 @@ import math
 import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
 
 import numpy as np
 
@@ -345,7 +345,10 @@ def _is_format_line(line: str) -> bool:
     if not _DP3_FORMAT_LINE_RE.match(line):
         return False
     columns = {column.lower() for column in _parse_format_header(line).columns}
-    return {"ra", "dec"} <= columns
+    return all(
+        columns & {main, oskar, *parts}
+        for main, parts, oskar in _POSITION_COLUMNS.values()
+    )
 
 
 def _parses_as(parse: Callable[[str], float], text: str) -> bool:
@@ -403,11 +406,180 @@ def _check_dp3_default_row(fields: list[str]) -> None:
     for column, text in (("Ra", ra_text), ("Dec", dec_text)):
         if not text:
             raise ValueError(f"BBS source {name!r}: {column} is empty.")
-        if _parses_as(float, text):
+
+
+# The conventions a file can need that it does not fix itself, with the values
+# each may take. Each is stated by the caller, required only when the file needs
+# it, refused when the file does not, and recorded in the model's provenance.
+_CONVENTION_CHOICES: dict[str, tuple[str, ...]] = {
+    "plain_angle_unit": ("rad", "deg"),
+}
+# What a file holds when it needs each convention, for the refusal of an unused one.
+_CONVENTION_NEED: dict[str, str] = {
+    "plain_angle_unit": "Ra or Dec given as a bare number",
+}
+
+
+class _BbsConventions:
+    """The conventions the caller stated, and which of them the file needed."""
+
+    def __init__(self, stated: Mapping[str, str | None]) -> None:
+        for name, value in stated.items():
+            choices = _CONVENTION_CHOICES[name]
+            if value is not None and value not in choices:
+                raise ValueError(
+                    f"{name} must be one of {', '.join(repr(c) for c in choices)}"
+                    f" or None, got {value!r}."
+                )
+        self._stated = dict(stated)
+        self._used: set[str] = set()
+
+    def require(self, name: str, why: str) -> str:
+        """Return the stated value of ``name``, or refuse the row without it."""
+        value = self._stated.get(name)
+        if value is None:
+            choices = " or ".join(repr(c) for c in _CONVENTION_CHOICES[name])
             raise ValueError(
-                f"BBS source {name!r}: {column}={text} has no unit. Give it as a "
-                "sexagesimal value or with a 'deg' or 'rad' suffix."
+                f"{why} The file does not say which reading it means, so state "
+                f"{name}: {choices}. There is no default."
             )
+        self._used.add(name)
+        return value
+
+    def check_all_used(self, filename: str) -> None:
+        """Refuse a stated convention the file never needed."""
+        for name, value in self._stated.items():
+            if value is not None and name not in self._used:
+                raise ValueError(
+                    f"{filename}: {name}={value!r} was given, but the file has no "
+                    f"{_CONVENTION_NEED[name]}, so it has no meaning here. "
+                    "Remove it."
+                )
+
+    def recorded(self, source: str) -> tuple[tuple[str, str, str], ...]:
+        """The stated conventions the file needed, as provenance triples."""
+        return tuple(
+            (source, name, value)
+            for name, value in self._stated.items()
+            if value is not None and name in self._used
+        )
+
+
+def _is_bare_number(text: str) -> bool:
+    """True for a position written as a number with no unit or separator."""
+    return _parses_as(float, text)
+
+
+# Position columns. ``Ra``/``Dec`` take any form the reader knows; the others
+# are plain numbers: DP3's parts (``SkymodelToSourceDB.cc`` ``fillKnown``,
+# ``string2pos``) ``RaH``/``RaD`` hours or degrees, ``RaM`` minutes and ``RaS``
+# seconds (``DecH``/``DecD``/``DecM``/``DecS`` the same), and OSKAR's
+# ``ra_deg``/``dec_deg`` (``oskar_sky_column_type_from_name``). ``RaD`` and
+# ``DecD`` are degrees in both readers. Names are compared in lower case, as
+# both readers do.
+_POSITION_COLUMNS = {
+    "ra": ("ra", ("rah", "rad", "ram", "ras"), "ra_deg"),
+    "dec": ("dec", ("dech", "decd", "decm", "decs"), "dec_deg"),
+}
+
+
+def _check_position_columns(columns: list[str], fixed: Mapping[str, str]) -> None:
+    """Refuse a format that does not give each coordinate exactly once.
+
+    DP3 refuses ``Ra`` together with any of ``RaH``/``RaD``/``RaM``/``RaS``,
+    and ``RaH`` with ``RaD`` (``checkRaDec``); OSKAR refuses a format with
+    more than one right-ascension column ("need one RA and one Dec column").
+    Both refuse a format with none. The same holds for ``Dec``.
+    """
+    present = {c.lower() for c in columns} | set(fixed)
+    for label, (main, parts, oskar) in _POSITION_COLUMNS.items():
+        coordinate = "right ascension" if label == "ra" else "declination"
+        whole = [name for name in (main, oskar, *parts[:2]) if name in present]
+        minutes_seconds = [name for name in parts[2:] if name in present]
+        if len(whole) > 1:
+            raise ValueError(
+                f"the format gives the {coordinate} in more than one column "
+                f"({', '.join(whole)}). DP3 and OSKAR both refuse such a format, "
+                "so keep one."
+            )
+        if minutes_seconds and whole and whole[0] in (main, oskar):
+            raise ValueError(
+                f"the format gives {', '.join(minutes_seconds)} with {whole[0]}. "
+                f"DP3 adds minute and second columns only to {parts[0]} or "
+                f"{parts[1]}, so remove one."
+            )
+        if not whole and not minutes_seconds:
+            raise ValueError(
+                f"the format has no {coordinate} column ({main}, {oskar} or "
+                f"{', '.join(parts)}). DP3 and OSKAR both refuse a file without "
+                "one."
+            )
+
+
+def _position_part(get: _FieldGetter, name: str) -> float | None:
+    """Read one numeric position column, or ``None`` when it is empty."""
+    text = get(name, "")
+    if not text:
+        return None
+    if not _is_bare_number(text):
+        raise ValueError(
+            f"{name}={text} is not a plain number. The degree, hour, minute and "
+            "second position columns hold numbers only."
+        )
+    return float(text)
+
+
+def _parse_position(
+    get: _FieldGetter,
+    col_lower: list[str],
+    fixed: Mapping[str, str],
+    label: str,
+    *,
+    conventions: _BbsConventions,
+    dp3_rules: bool,
+) -> float:
+    """Return a row's right ascension or declination in degrees.
+
+    ``label`` is ``"ra"`` or ``"dec"``. A bare number in ``Ra``/``Dec`` is read
+    in the stated ``plain_angle_unit`` in a file read with DP3's rules, and in
+    degrees in OSKAR's numeric layout.
+    """
+    main, parts, oskar = _POSITION_COLUMNS[label]
+    present = set(col_lower) | set(fixed)
+    title = label.capitalize()
+    if main in present:
+        text = get(main)
+        if dp3_rules and _is_bare_number(text):
+            unit = conventions.require(
+                "plain_angle_unit",
+                f"{title}={text} is a bare number, which readers take in different "
+                "units (OSKAR reads radians).",
+            )
+            value = float(text)
+            return float(np.degrees(value)) if unit == "rad" else value
+        return _parse_bbs_ra(text) if label == "ra" else _parse_bbs_dec(text)
+    if oskar in present:
+        value = _position_part(get, oskar)
+        if value is None:
+            raise ValueError(f"{oskar} is empty.")
+        return value
+    # DP3 string2pos: hours or degrees, then minutes and seconds added away
+    # from zero by the sign of the first part, then hours times 15.
+    hours = _position_part(get, parts[0]) if parts[0] in present else None
+    degrees = _position_part(get, parts[1]) if parts[1] in present else None
+    minutes = _position_part(get, parts[2]) if parts[2] in present else None
+    seconds = _position_part(get, parts[3]) if parts[3] in present else None
+    if hours is None and degrees is None and minutes is None and seconds is None:
+        raise ValueError(
+            f"every {title} column ({', '.join(p for p in parts if p in present)}) "
+            "is empty."
+        )
+    value = hours if hours is not None else (degrees if degrees is not None else 0.0)
+    fraction = (minutes or 0.0) + (seconds or 0.0) / 60.0
+    value = value - fraction / 60.0 if value < 0 else value + fraction / 60.0
+    if parts[0] in present:
+        value *= 15.0
+    return value
 
 
 def _tokenize_data_line(line: str) -> list[str]:
@@ -861,6 +1033,7 @@ def _parse_bbs_row(
     has_format_line: bool,
     dp3_default_layout: bool,
     fixed: Mapping[str, str],
+    conventions: _BbsConventions,
 ) -> tuple[_BbsRow | None, str | None]:
     """Parse one tokenized BBS data row.
 
@@ -951,8 +1124,12 @@ def _parse_bbs_row(
         # non-finite value is dropped.
         return None, _SKIP_NONFINITE
 
-    ra_deg = _parse_bbs_ra(get("ra"))
-    dec_deg = _parse_bbs_dec(get("dec"))
+    ra_deg = _parse_position(
+        get, col_lower, fixed, "ra", conventions=conventions, dp3_rules=has_format_line
+    )
+    dec_deg = _parse_position(
+        get, col_lower, fixed, "dec", conventions=conventions, dp3_rules=has_format_line
+    )
 
     stokes_v = float(get("v", "0"))
     if polarization_fields is None:
@@ -1057,6 +1234,8 @@ class _BbsParsedSources:
     ordinary_polynomial: np.ndarray
     # The file line of each kept row, for messages raised after the row loop.
     line_number: np.ndarray
+    # The stated conventions the file needed, by name.
+    conventions: _BbsConventions
 
 
 # ============================================================================
@@ -1108,7 +1287,10 @@ def _parse_bbs_lines(
     filename: str,
     flux_limit: float = 0.0,
     flux_dtype: DTypeLike = np.float64,
+    conventions: _BbsConventions | None = None,
 ) -> _BbsParsedSources:
+    if conventions is None:
+        conventions = _BbsConventions(dict.fromkeys(_CONVENTION_CHOICES))
     layout: _BbsFormat | None = None
     format_comment: str | None = None
     ref_freq_from_header: float = 0.0
@@ -1145,6 +1327,7 @@ def _parse_bbs_lines(
             if layout is None:
                 if _is_format_line(line):
                     layout = _parse_format_header(line)
+                    _check_position_columns(layout.columns, layout.fixed)
                     ref_freq_from_header = _header_reference_frequency(layout)
                     has_format_line = True
                     continue
@@ -1170,6 +1353,7 @@ def _parse_bbs_lines(
                 has_format_line=has_format_line,
                 dp3_default_layout=layout is _DP3_DEFAULT_LAYOUT,
                 fixed=layout.fixed,
+                conventions=conventions,
             )
             if row is not None:
                 _check_zero_reference_polarization(
@@ -1228,6 +1412,7 @@ def _parse_bbs_lines(
         )
     if not flux_list:
         logger.warning(f"No sources found in {filename}")
+    conventions.check_all_used(filename)
 
     return _BbsParsedSources(
         ref_freq_from_header=ref_freq_from_header,
@@ -1249,6 +1434,7 @@ def _parse_bbs_lines(
         has_spectral_coeffs=has_spectral_coeffs,
         ordinary_polynomial=np.array(ordinary_list, dtype=bool),
         line_number=np.array(line_number_list, dtype=np.int64),
+        conventions=conventions,
     )
 
 
@@ -1408,6 +1594,13 @@ def _build_bbs_sky(
     logger.info(f"Loaded {sky.n_point_sources} sources from BBS file {filename}")
     if provenance is not None:
         sky = sky.replace(provenance=provenance)
+    stated = parsed.conventions.recorded(sky.model_name or f"bbs:{filename}")
+    if stated:
+        sky = sky.replace(
+            provenance=sky.provenance.replace(
+                reader_conventions=sky.provenance.reader_conventions + stated
+            )
+        )
     return sky
 
 
@@ -1418,7 +1611,7 @@ def _build_bbs_sky(
     category="file",
     requires_file=True,
     network_services=(),
-    config_fields=["filename", "flux_limit"],
+    config_fields=["filename", "flux_limit", "plain_angle_unit"],
 )
 def load_bbs(
     filename: str,
@@ -1428,6 +1621,7 @@ def load_bbs(
     precision: PrecisionConfig,
     brightness_conversion: str = "rayleigh-jeans",
     provenance: SkyProvenance | None = None,
+    plain_angle_unit: Literal["rad", "deg"] | None = None,
 ) -> SkyModel:
     """Load a sky model from BBS/DP3/WSClean format.
 
@@ -1452,7 +1646,15 @@ def load_bbs(
         Precision configuration.
     brightness_conversion : str, default ``"rayleigh-jeans"``
         Brightness conversion method: ``"planck"`` or ``"rayleigh-jeans"``.
+    plain_angle_unit : {"rad", "deg"}, optional
+        The unit of an ``Ra`` or ``Dec`` written as a bare number (no unit,
+        no sexagesimal separators) in a file read with DP3's rules: one with
+        a format line, or DP3's default layout. Required when the file has
+        such a position, refused when it has none, and recorded in
+        ``provenance.reader_conventions``. OSKAR's numeric layout is in
+        degrees and does not use it.
     """
+    conventions = _BbsConventions({"plain_angle_unit": plain_angle_unit})
     try:
         source_file = open(filename)
     except OSError as e:
@@ -1464,6 +1666,7 @@ def load_bbs(
             filename=filename,
             flux_limit=flux_limit,
             flux_dtype=precision.sky_model.get_dtype("flux"),
+            conventions=conventions,
         )
 
     return _build_bbs_sky(

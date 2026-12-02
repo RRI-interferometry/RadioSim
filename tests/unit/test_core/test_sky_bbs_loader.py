@@ -341,7 +341,7 @@ def test_zero_reference_ordinary_row_removed_by_the_flux_limit_loads(tmp_path):
     np.testing.assert_array_equal(sky.point.flux, [1.0])
 
 
-@pytest.mark.parametrize("dec", ["95deg", "inf"])
+@pytest.mark.parametrize("dec", ["95deg", "infdeg"])
 def test_region_filter_refusing_a_position_names_the_line(tmp_path, dec):
     """A declination beyond a pole loads, but a region filter refuses it."""
     from radiosim.core.sky.operations.region import SkyRegion
@@ -457,8 +457,8 @@ def test_names_that_resemble_positions_do_not_hide_the_dp3_layout(tmp_path, name
     ("row", "message"),
     [
         ("a,POINT,10deg,20deg,1,,,,,,,150e6", r"12 fields, but .* 11 columns"),
-        ("a,POINT,1.25,20deg,1", r"'a': Ra=1\.25 has no unit"),
-        ("a,POINT,10deg,-0.5,1", r"'a': Dec=-0\.5 has no unit"),
+        ("a,POINT,1.25,20deg,1", r"Ra=1\.25 is a bare number.* plain_angle_unit"),
+        ("a,POINT,10deg,-0.5,1", r"Dec=-0\.5 is a bare number.* plain_angle_unit"),
         ("a,POINT,,20deg,1", r"'a': Ra is empty"),
         ("a,POINT,10deg,,1", r"'a': Dec is empty"),
         ("a,DISK,10deg,20deg,1", r"'a': source type 'DISK' is not supported"),
