@@ -277,10 +277,40 @@ the tiles 1 to N in increasing `Tile` order (as WODEN does). The name is
 `mwa_metafits` instrument has.
 
 UVFITS export now accepts antenna numbers up to 16777216 (it refused numbers
-above 254). It warns, with `UvfitsAntennaNumberWarning`, when an antenna is
-numbered 0 (CASA 6.7.6 `importuvfits` failed on such files in the cases
-measured, `correlator_input` among them; `tile_rank` numbers from 1) and, as a
-caution, when a number is above 254.
+above 254). It warns, with `UvfitsAntennaNumberWarning`, as a caution when a
+number is above 254. Antenna number 0 needs the stated `uvfits_antenna_numbers`
+choice (see "UVFITS export choices" below); `correlator_input` numbers from 0,
+`tile_rank` from 1.
+
+## UVFITS export choices
+
+A UVFITS export states `uvfits_antenna_numbers` (`keep` or `add_one`) when the
+antenna numbers include 0, and `uvfits_precision` (`float32` or `float64`) when
+the result is `complex128`. Without them such an export is refused before the
+run. To write the file the export wrote before, state `keep` and `float64`:
+
+```yaml
+workflow:
+  save_results: true
+  result_format: uvfits
+  uvfits_antenna_numbers: keep    # only needed when a number is 0
+  uvfits_precision: float64       # only needed for a complex128 result
+```
+
+```bash
+radiosim simulate ... --format uvfits --uvfits-antenna-numbers keep --uvfits-precision float64
+```
+
+```python
+simulator.save(path, format=ResultFormat.UVFITS,
+               uvfits_antenna_numbers="keep", uvfits_precision="float64")
+```
+
+For a file CASA 6.7.6 `importuvfits` reads, state `add_one` (or number the
+antennas from 1) and `float32`. `add_one` writes every number plus 1 and records
+the offset; RadioSim's reader subtracts it. Both fields are refused for any
+other result format. The `UvfitsAntennaNumberWarning` for antenna number 0 is
+gone; the one for numbers above 254 stays.
 
 ## Baseline selection
 

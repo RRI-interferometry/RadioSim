@@ -520,19 +520,75 @@ not look at the output directory. UVFITS needs:
 - an ASCII telescope name.
 
 A run that breaks one of these rules can be saved as HDF5 or a Measurement Set
-instead. Two kinds of antenna number are written to UVFITS with a warning
-(``UvfitsAntennaNumberWarning``), given once per run:
+instead.
 
-- antenna number 0. CASA 6.7.6 ``importuvfits`` failed on every UVFITS file
-  holding it that was tried (``SSMIndex::getIndex - access to non-existing row
-  18446744073709551615 in column DISH_DIAMETER``; 12- and 4-antenna layouts
-  numbered from 0, and an ``mwa_metafits`` source with the ``correlator_input``
-  numbering, which starts at 0), and imported the same files numbered from 1.
-  A Measurement Set, antennas numbered from 1, or for an ``mwa_metafits``
-  source the ``tile_rank`` numbering (1 to N) avoid it.
-- numbers above 254, which RadioSim refused before. The warning is a caution:
-  CASA 6.7.6 ``importuvfits`` imported every such file tried, numbered up to
-  1,036, 2,047, 3,000 and, in the review of this change, 16,777,216.
+A UVFITS export also states two choices where they matter. Each is refused by
+name before the run when it is required and missing, and each is refused for
+any other result format. They are ``workflow.uvfits_antenna_numbers`` and
+``workflow.uvfits_precision`` in a configuration, ``--uvfits-antenna-numbers``
+and ``--uvfits-precision`` for ``radiosim simulate`` and ``radiosim --config``
+(the command line replaces the document's value), and the
+``uvfits_antenna_numbers`` and ``uvfits_precision`` arguments of
+``Simulator.check_result_format``, ``Simulator.save`` and ``write_uvfits``:
+
+- ``uvfits_antenna_numbers``: ``keep`` writes the antenna numbers as they are;
+  ``add_one`` writes every number plus 1, as CASA's ``exportuvfits`` numbers a
+  Measurement Set's antennas (an MS numbered 0 to 5 is exported as stations 1
+  to 6). Required when the numbers include 0: CASA 6.7.6 ``importuvfits``
+  failed on every UVFITS file holding antenna number 0 that was tried
+  (``SSMIndex::getIndex - access to non-existing row 18446744073709551615 in
+  column DISH_DIAMETER``; layouts of 12, 6 and 4 antennas numbered from 0, and
+  an ``mwa_metafits`` source with the ``correlator_input`` numbering), and
+  imported the same files numbered from 1. ``add_one`` keeps each name,
+  position and baseline with its antenna. Whenever the choice is recorded
+  (it was required, or it is ``add_one``), the file's HISTORY holds
+  ``uvfits_antenna_numbers=...`` and ``antenna_number_offset=0`` or ``1``,
+  and the projection record holds ``antenna_number_offset``. RadioSim's reader
+  subtracts the offset again; another reader sees the file's numbers. A
+  Measurement Set needs no such choice: CASA 6.7.6 read an MS numbered from 0
+  with ``listobs``, ``msmetadata``, ``flagdata``, ``split``, ``tclean`` and
+  ``exportuvfits``.
+- ``uvfits_precision``: ``float32`` or ``float64``, the width the visibilities
+  are stored in. Required when the output precision is ``float64`` (the
+  ``standard`` preset, and ``radiosim simulate``'s default), because CASA
+  6.7.6 ``importuvfits`` refuses a ``BITPIX -64`` file ("this class handles
+  only FLOAT, SHORT, LONG and BYTE data"). ``float32`` rounds each real and
+  imaginary part once to the nearest binary32 value; see
+  :doc:`configuration_support` for its size. A single-precision result is
+  stored in ``float32`` unless ``float64`` is given, which widens it without
+  loss.
+
+Readers measured with each width (``BITPIX -32`` and ``-64`` files written by
+this export):
+
+.. list-table::
+   :header-rows: 1
+
+   * - Reader
+     - ``float32``
+     - ``float64``
+   * - CASA 6.7.6 ``importuvfits``
+     - imports
+     - refuses
+   * - pyuvdata 3.2.1 and 3.2.4
+     - reads
+     - reads
+   * - Astropy 7.1.0 (``astropy.io.fits``)
+     - reads
+     - reads
+   * - eht-imaging 1.3.2 ``load_uvfits``
+     - refuses (it expects Stokes as ``CTYPE3``)
+     - refuses (same)
+
+CASA's ``importuvfits`` puts each antenna's number in the ``ANTENNA`` table's
+``NAME`` column and the file's ``ANNAME`` in ``STATION``, with
+``antnamescheme`` ``old`` or ``new``; the names are kept, in another column.
+
+A UVFITS file holding an antenna number above 254 is written with a caution,
+``UvfitsAntennaNumberWarning``, given once per run: RadioSim refused such
+numbers before, and CASA 6.7.6 ``importuvfits`` imported every such file
+tried, numbered up to 1,036, 2,047, 3,000 and, in the review of fix 38,
+16,777,216.
 
 An antenna name holding NUL is refused when the instrument is resolved, before
 any run and whatever the output, because no result format can store it; the

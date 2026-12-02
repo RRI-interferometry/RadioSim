@@ -107,6 +107,57 @@ Added
 Changed
 ^^^^^^^
 
+- **Breaking:** a UVFITS export states two choices where they matter, each
+  refused by name before the run when required and missing, and refused for
+  any other result format. They are given as ``workflow.uvfits_antenna_numbers``
+  and ``workflow.uvfits_precision``, as ``--uvfits-antenna-numbers`` and
+  ``--uvfits-precision`` for ``radiosim simulate`` and ``radiosim --config``,
+  and as arguments of ``Simulator.check_result_format``, ``Simulator.save`` and
+  ``write_uvfits``. See :doc:`migration_guide`.
+
+  - ``uvfits_antenna_numbers``: ``keep`` or ``add_one`` (every number plus 1,
+    as CASA's ``exportuvfits`` numbers a Measurement Set's antennas: an MS
+    numbered 0 to 5 is exported as stations 1 to 6). Required when the
+    antenna numbers include 0, on which CASA 6.7.6-14 ``importuvfits`` failed
+    in every case measured (layouts of 12, 6 and 4 antennas numbered from 0,
+    and an ``mwa_metafits`` source with ``correlator_input``); the same files
+    numbered from 1 imported. ``add_one`` keeps names, positions and baselines
+    with their antennas (a test reads both files with pyuvdata). The file
+    records the choice (HISTORY ``uvfits_antenna_numbers=`` and
+    ``antenna_number_offset=``, and the projection record's
+    ``antenna_number_offset``) and RadioSim's reader subtracts the offset. It
+    replaces the warning for antenna number 0 added earlier in this release.
+    A Measurement Set needs no such choice: CASA 6.7.6 read a 6-antenna MS
+    numbered from 0 with ``listobs``, ``msmetadata``, ``flagdata``, ``split``,
+    ``tclean`` and ``exportuvfits`` followed by ``importuvfits``.
+  - ``uvfits_precision``: ``float32`` or ``float64``. Required when the result
+    is ``complex128`` (the ``standard`` preset and ``radiosim simulate``'s
+    default), because CASA 6.7.6 ``importuvfits`` refuses a ``BITPIX -64``
+    file. A ``complex64`` result is not asked: ``float32`` holds it exactly and
+    is used unless ``float64`` is given, which also holds it exactly but which
+    CASA refuses. ``float32`` rounds each part of a ``complex128`` result once:
+    on a polarized 12-antenna ``standard`` run (39,936 parts) the ``float32``
+    file equals the ``float64`` file rounded to nearest in every part, at most
+    half a binary32 spacing (``5.9e-8`` of the part) and ``4.5e-8`` of the
+    largest ``|V|`` (RMS ``2.3e-9``); the file records
+    ``lossy_visibility_conversion=true``.
+  - Readers measured: CASA 6.7.6 ``importuvfits`` imports ``float32`` and
+    refuses ``float64``; pyuvdata 3.2.1 and 3.2.4 and Astropy 7.1.0 read both;
+    eht-imaging 1.3.2 refuses both RadioSim files for another reason (it
+    expects Stokes as ``CTYPE3``). CASA puts each antenna's number in
+    ``ANTENNA/NAME`` and the file's name in ``STATION``, with
+    ``antnamescheme`` ``old`` or ``new``.
+  - Files that needed neither choice are unchanged: in a grid of 5 runs
+    numbered from 1 with ``fast`` results (6 to 30 antennas, 3 to 40
+    channels, one or three diameters) the parent's and the new UVFITS files
+    are byte-identical, and in 7 Measurement Sets (including one numbered from
+    0 and one ``standard``) all 139 columns but ``HISTORY/TIME`` are
+    identical. ``scientific_sha256`` is part of each file's HISTORY and so did
+    not change in these runs. A configuration that states neither field keeps
+    its configuration snapshot (the fields are left out when unset).
+  - Still not budgeted, as before: the UVFITS reader's 262,144-byte bound on
+    the whole primary header (measured boundary 3,082 one-character history
+    lines on a 3-antenna result).
 - **Breaking:** an ``mwa_metafits`` instrument source requires
   ``antenna_numbering``, with no default: ``tile`` (the TILEDATA ``Tile``
   column, pyuvdata's numbering), ``correlator_input`` (the ``Antenna`` column,
@@ -148,9 +199,9 @@ Changed
     DISH_DIAMETER"): a 12-antenna layout numbered 0 to 11, and in the review a
     4-antenna layout numbered from 0 and an ``mwa_metafits`` source with
     ``correlator_input`` (0 to 5). The same files numbered from 1, and the
-    ``tile_rank`` numbering of that source, imported. The warning names a
-    Measurement Set, numbering from 1 and ``tile_rank`` as what avoids it.
-    RadioSim neither refuses nor renumbers such a run.
+    ``tile_rank`` numbering of that source, imported. This warning is
+    replaced by the required ``uvfits_antenna_numbers`` choice (see the
+    UVFITS export choices entry above); it is no longer given.
   - numbers above 254, as a caution, not a measured failure: CASA imported
     every such file tried, numbered up to 1,036 (128 antennas), 2,047 and
     3,000, and in the review up to 16,777,216, and files of 256 and 300
@@ -214,6 +265,18 @@ Changed
 Fixed
 ^^^^^
 
+- A ``casa_loc`` layout whose coordinate line is written as CASA writes it,
+  ``# coordsys=LOC (local tangent plane)``, now loads. The loader read only
+  ``#coordsys=`` with no blank and required the value to be exactly ``LOC`` or
+  ``ENU``. That refused ``antenna_layout_examples/example_casa_loc.cfg`` and
+  all 150 of the 241 ``.cfg`` files shipped with casadata (CASA 6.7.6) that
+  state a ``LOC`` frame; CASA's own ``simutil`` reads the frame from the first
+  letters of the value. The loader now reads ``#``, ``coordsys`` and ``=``
+  with or without blanks and takes the first word of the value. Measured: the
+  example loads (10 antennas), and 144 of those 150 files load; the other 6
+  (ALMA ``aca.cycle*.named.cfg``) are still refused because their rows carry
+  more than six fields. The 92 files stating an ``XYZ`` or ``UTM`` frame are
+  refused as before, now with the frame named.
 - An antenna name holding NUL is refused when the instrument is resolved,
   naming the antenna, before any run and whatever the output. HDF5,
   Measurement Set and summary JSON refused it only after the solver had run,
