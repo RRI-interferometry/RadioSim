@@ -1074,7 +1074,7 @@ instantiate rather than silently do nothing: both batched methods are
 | --- | --- | --- |
 | (none) | `single` | float32 compute, accumulation, output and sky storage |
 | `fast` | `mixed` | float64 accumulation; float32 compute, output and sky storage |
-| `standard` | `double` | float64 compute, accumulation, output and point-source storage; float32 HEALPix maps |
+| `standard` | `double` | float64 everywhere, HEALPix map storage included (`standard` stored maps in float32) |
 | `precise`, `ultra` | `extended` | float128 compute, accumulation, output, flux and spectral index; float64 HEALPix maps |
 
 Under every preset and every custom precision the phase path is float64 and has
@@ -1100,8 +1100,17 @@ What to change:
 
 Results under `fast` (now `mixed`) change: the phase is now float64. On one
 source at 150 MHz the old phase error was 3.1e-3 rad on a 10 km baseline and
-3.3e-2 rad on 100 km; it is now at most 2.7e-8 rad. Under `standard` (now
-`double`) the visibilities and `scientific_sha256` are unchanged;
+3.3e-2 rad on 100 km; it is now at most 2.7e-8 rad.
+
+`double` stores HEALPix maps in float64 where `standard` stored them in float32,
+and an omitted `sky_model.healpix_maps` in a custom precision now means float64
+too. A HEALPix map therefore takes twice the memory: measured on a 2-channel
+NSIDE-256 map from the `extragalactic_point_sources` loader, 12.0 MiB against
+6.0 MiB. HEALPix results change by the float32 rounding of the maps (the old
+map is the new one rounded to float32; visibility cubes of the characterization
+workloads changed by at most 3e-8 of their peak). To keep float32 maps write a
+custom precision with `sky_model: {healpix_maps: float32}`. For point-source
+skies under `double` the visibilities and `scientific_sha256` are unchanged.
 `provenance_sha256` changes for every run, because the recorded precision tree
 no longer has the removed keys and names the new preset.
 

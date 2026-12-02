@@ -368,9 +368,9 @@ Presets are named by content:
      - ``float64`` phase path and accumulation; ``float32`` compute, output and
        sky storage.
    * - ``double``
-     - ``float64`` compute, accumulation, output and point-source storage;
-       ``float32`` HEALPix map storage. The default when ``precision`` is
-       omitted.
+     - ``float64`` everywhere: compute, accumulation, output and sky storage,
+       HEALPix maps included. The default when ``precision`` is omitted, and
+       the default of every omitted key in a custom precision.
    * - ``extended``
      - ``float128`` compute, accumulation, output, flux and spectral index;
        ``float64`` HEALPix maps and phase path. ``float128`` exists only on the

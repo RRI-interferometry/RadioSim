@@ -278,8 +278,13 @@ Fixed
   no key; on the same baselines ``mixed`` (the former ``fast``) is off by at
   most ``2.7e-8`` rad, its ``complex64`` output rounding, and ``double`` (the
   former ``standard``) by at most ``2.2e-12`` rad, the same values as
-  ``standard`` before. The presets are ``single`` (new: ``float32`` compute,
-  accumulation, output and sky storage), ``mixed``, ``double`` and ``extended``
+  ``standard`` before. ``double`` is ``float64`` everywhere: it stores HEALPix
+  maps in ``float64`` where ``standard`` stored ``float32``, and an omitted
+  ``sky_model.healpix_maps`` now means ``float64``. That doubles map memory:
+  12.0 MiB against 6.0 MiB for a 2-channel NSIDE-256 map from the
+  ``extragalactic_point_sources`` loader. The presets are ``single`` (new:
+  ``float32`` compute, accumulation, output and sky storage), ``mixed``,
+  ``double`` and ``extended``
   (``float128`` compute, accumulation, output, flux and spectral index,
   ``float64`` HEALPix maps; it replaces both ``precise`` and ``ultra``). The old
   names are rejected in a document (``removed_value``), in a
@@ -292,9 +297,20 @@ Fixed
   Of the removed ``jones`` fields only ``beam`` was read; the beam is now
   evaluated at the ``default`` precision, which gives every former preset the
   beam dtype it had. Provenance records only the remaining keys, so
-  ``provenance_sha256`` changes for every run while ``scientific_sha256`` does
-  not. No characterization pin moved: none of them runs the former ``fast``
-  preset. The
+  ``provenance_sha256`` changes for every run, while ``scientific_sha256`` is
+  unchanged for point-source skies under ``double`` (measured on the default
+  test run). Thirteen characterization pins built with ``standard()`` HEALPix
+  storage moved, each only by the ``float32`` rounding of the maps: in the eight
+  map pins (``test_extragalactic_full_sky_pins`` ``healpix_clustered`` and
+  ``healpix_isotropic``; ``test_region_draw_pins`` cone, box and union draws of
+  both) the old map equals the new ``float64`` map rounded to ``float32``,
+  largest relative change ``5.9e-8``, pixel indices unchanged; in the five
+  tier-6 HEALPix visibility cubes (scalar and polarized workloads under the
+  section 13.4, exact-taper production and polarized-transport pins) the
+  largest change is ``1.4e-7`` Jy, ``3.0e-8`` of the cube's peak. Their
+  osx-arm64 py311 and py312 cells were re-measured in two fresh processes each;
+  the linux-64 and osx-64 cells keep their former values. No pin runs the former
+  ``fast`` preset, and no m-mode pin moved. The
   m-mode solver's phase-manifest literal still reads ``"standard"``
   (``core/mmode/solver.py``, governed). See ``docs/migration_guide.md``.
 
