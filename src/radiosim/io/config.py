@@ -1463,10 +1463,14 @@ def _text_number_message(field_name: str, index: int, item: str) -> str:
         return message
     if not math.isfinite(number):
         return message
+    mantissa, marker, exponent = repr(number).partition("e")
+    if marker and "." not in mantissa:
+        mantissa += ".0"
     return (
-        f"{message}; write it as a YAML number, for example {number!r} (YAML "
-        "reads an unquoted number such as 1.0e8, whose exponent has no sign, "
-        "as text)"
+        f"{message}; write it as a YAML number, for example "
+        f"{mantissa}{marker}{exponent} (YAML reads a number with an exponent "
+        "as text unless it has a decimal point and a signed exponent, as in "
+        "1.0e+8)"
     )
 
 

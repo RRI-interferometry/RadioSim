@@ -28,15 +28,12 @@ Provides the main entry point for running simulations from the command line.
 import logging
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, cast
+from typing import Literal, cast
 
 import click
 from typing_extensions import override
 
 from radiosim.__about__ import __description__, __version__
-
-if TYPE_CHECKING:
-    from radiosim.io.config import CliWorkflowConfig
 
 _BACKEND_CHOICES = click.Choice(["auto", "numpy", "jax", "dask"])
 BackendStrategy = Literal["auto", "numpy", "jax", "dask"]
@@ -207,8 +204,9 @@ def cli(
     default="hdf5",
     show_default=True,
     help=(
-        "Output format; a path or a run this format cannot hold is refused "
-        "before anything is computed"
+        "Output format. A path or run this format cannot hold is refused "
+        "before anything is computed, apart from the refusals the user guide "
+        "lists as coming after the run"
     ),
 )
 @click.option(
@@ -412,7 +410,7 @@ def run_config_mode(
             ),
             check_input_paths=True,
         )
-        workflow = cast("CliWorkflowConfig", bundle.workflow)
+        workflow = bundle.workflow
         workflow_plan = preflight_cli_workflow(
             workflow,
             runtime=bundle.runtime,
@@ -734,7 +732,7 @@ def run_validate_mode(config: str) -> int:
     )
 
     report = Simulator.from_resolved(bundle).preflight()
-    workflow = cast("CliWorkflowConfig", bundle.workflow)
+    workflow = bundle.workflow
     if report.instrument is None:
         report = unresolved_instrument_checks(workflow, report)
     failures: list[tuple[str, Exception]] = [

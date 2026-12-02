@@ -59,6 +59,9 @@ _FITS_BLOCK_BYTES = 2880
 _FITS_CARD_BYTES = 80
 _MAX_PRIMARY_HEADER_BYTES = 262_144
 _MAX_PROJECTION_HISTORY_BYTES = 16_000
+# pyuvdata's UVFITS reader removes these from every ``ANNAME`` it reads
+# (``pyuvdata/uvdata/uvfits.py``), so a name holding one cannot read back equal.
+_READER_DELETED_NAME_CHARACTERS = frozenset("!\x07\x00")
 
 
 def _pyuvdata_version() -> str:
@@ -86,7 +89,11 @@ def uvfits_instrument_failures(instrument: ResolvedInstrument) -> list[str]:
 
     These are the limits of the ``AIPS AN`` table and the FITS header that a
     written file would fail to reproduce: antenna numbers, 8-character ASCII
-    antenna names, single-precision diameters, and an ASCII telescope name.
+    antenna names without the characters pyuvdata's reader deletes,
+    single-precision diameters, and an ASCII telescope name.  A character
+    outside printable ASCII in a string the projection HISTORY record carries
+    (an input file path, for example) is refused only by the writer, because
+    that record is built from the finished result.
     """
     failures: list[str] = []
     antenna_numbers = [antenna.id.number for antenna in instrument.antennas]
@@ -101,6 +108,14 @@ def uvfits_instrument_failures(instrument: ResolvedInstrument) -> list[str]:
         for antenna in instrument.antennas
     ):
         failures.append("UVFITS antenna names must be at most 8 ASCII characters")
+    if any(
+        not _READER_DELETED_NAME_CHARACTERS.isdisjoint(antenna.id.name)
+        for antenna in instrument.antennas
+    ):
+        failures.append(
+            "UVFITS antenna names must not contain '!', BEL or NUL, "
+            "which the UVFITS reader deletes"
+        )
     if any(
         c_float(antenna.diameter_m).value != antenna.diameter_m
         for antenna in instrument.antennas

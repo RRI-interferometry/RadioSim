@@ -175,7 +175,8 @@ Fixed
     width that is not the spacing (the 100, 150, 200 MHz example of the CLI help
     with ``--format uvfits``), more than 255 antennas, or an antenna number above
     254;
-  - antenna names longer than 8 characters or not ASCII, antenna diameters that
+  - antenna names longer than 8 characters, not ASCII, or holding ``!``, BEL or
+    NUL (pyuvdata's UVFITS reader deletes those three), antenna diameters that
     are not exact in single precision (14.6 m), and a telescope name that is not
     ASCII (c). UVFITS refused these before as well, from its read-back check
     or inside pyuvdata, with "temporary UVFITS readback changed telescope
@@ -189,20 +190,25 @@ Fixed
   ``radiosim validate`` reports the UVFITS rules for a ``workflow`` that saves
   UVFITS, and names the antenna rules as not checked when the instrument is not
   resolved. ``Simulator.check_result_format(format)`` makes the same check from
-  Python without running anything. The 16000-byte limit on the MS and UVFITS
-  projection history, checks on the computed visibilities and filesystem failures
-  still come after the run.
+  Python without running anything. Refusals that still come after the run
+  include the 16000-byte limit on the MS and UVFITS projection history, a
+  character outside printable ASCII in a string the UVFITS projection history
+  carries (a non-ASCII antenna layout path, or DEL in an antenna name), checks on
+  the computed visibilities, and filesystem failures.
 
   ``radiosim validate`` no longer says that a step failed when an instrument source
   (``uvfits``, ``measurement_set``, or ``known_telescope`` with ``allow_network``)
-  was only left to setup. Those checks are listed under "Not checked because setup
-  reads the instrument source", in the new ``PreflightReport.deferred``;
+  was only left to setup. Those checks, baseline selection among them, are listed
+  under "Not checked because setup reads the instrument source", in the new
+  ``PreflightReport.deferred``;
   ``withheld`` now holds only checks kept back by a failure. The report also
   carries the resolved ``instrument``.
 
   A ``channel_frequencies_hz`` or ``channel_widths_hz`` entry that YAML reads as
-  text (``1.0e8``, whose exponent has no sign) is rejected with its index, its text
-  and the number to write, instead of "must be one-dimensional".
+  text is rejected with its index, its text and a spelling of the number that YAML
+  reads as a float, instead of "must be one-dimensional". PyYAML reads a number
+  with an exponent as a float only with a decimal point and a signed exponent:
+  ``1.0e+8`` is a float, ``1.0e8``, ``1e8`` and ``1e+8`` are text.
 
 - ``test_sources`` with ``distribution="random"`` (``create_test_sources``)
   now places sources uniformly on the sphere inside its declination band

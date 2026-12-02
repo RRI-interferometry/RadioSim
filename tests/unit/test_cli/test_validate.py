@@ -7,6 +7,7 @@ import webbrowser
 from pathlib import Path
 
 import pytest
+import yaml
 from click.testing import CliRunner
 
 from radiosim.cli.main import cli
@@ -120,10 +121,15 @@ def test_repository_sample_validates_without_runtime_construction(recording_simu
 @pytest.mark.parametrize(
     ("text", "advice"),
     [
-        ("1.0e8", "write it as a YAML number, for example 100000000.0 "),
-        ("1e8", "write it as a YAML number, for example 100000000.0 "),
-        ("'100000000'", "write it as a YAML number, for example 100000000.0 "),
+        ("1.0e8", "100000000.0"),
+        ("1e8", "100000000.0"),
+        ("1e+8", "100000000.0"),
+        ("1.0E8", "100000000.0"),
+        ("1e-8", "1.0e-08"),
+        ("'100000000'", "100000000.0"),
         ("abc", None),
+        ("nan", None),
+        ("inf", None),
     ],
 )
 def test_validate_names_a_channel_value_that_yaml_read_as_text(
@@ -148,7 +154,11 @@ def test_validate_names_a_channel_value_that_yaml_read_as_text(
     if advice is None:
         assert "YAML" not in result.output
     else:
-        assert advice in result.output
+        flat = " ".join(result.output.split())
+        assert f"write it as a YAML number, for example {advice} (" in flat
+        assert "a decimal point and a signed exponent" in flat
+        # The advice must be a spelling PyYAML itself reads as that number.
+        assert yaml.safe_load(f"x: {advice}") == {"x": float(spelled)}
 
     # An entry that is a list is still a shape error, not a text one.
     config_path.write_text(config_path.read_text().replace(f"- {text}", "- [1.0]"))

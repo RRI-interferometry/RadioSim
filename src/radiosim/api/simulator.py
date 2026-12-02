@@ -939,8 +939,8 @@ class Simulator:
                     checked.append(label)
         else:
             waiting = (
-                "receptors, Jones terms, beam assignments and the beam plans "
-                "(squint, full-efield receptors): "
+                "baseline selection, receptors, Jones terms, beam assignments "
+                "and the beam plans (squint, full-efield receptors): "
             )
             if skip_reason is not None:
                 deferred.append(waiting + "the instrument source is read at setup")

@@ -33,7 +33,8 @@ allow_network``, is not resolved by ``validate``. Nothing that needs the
 antennas is then checked: baseline selection, receptors, the Jones inventory
 (so ``jones: {G: {}}`` validates and the run rejects it), beam assignments and
 plans, the m-mode Jones and beams rules, and the antenna limits of a UVFITS
-result. The output says so, apart from any check that failed.
+result. The output lists each of them under "Not checked because setup reads
+the instrument source".
 
 The time ``validate`` takes grows with the number of candidate baselines, which
 is ``N (N + 1) / 2`` for ``N`` antennas whatever ``baseline_selection`` keeps:

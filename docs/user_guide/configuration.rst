@@ -483,25 +483,29 @@ and last channel frequency, the channel count, the start time and the duration.
 appended to a name that has none), and the HDF5, MS and UVFITS names may hold no
 other dot.
 
-A path or format that can be refused without the visibilities is refused before
-the simulation starts, by ``radiosim simulate`` and ``radiosim --config``, with exit
-status 1: an extension that does not match the format, an existing target, a
-directory that is not writable, a missing dependency, and a UVFITS result of a
-run that UVFITS cannot hold. ``radiosim validate`` reports the last two for the
+These refusals come before the simulation starts, from ``radiosim simulate`` and
+``radiosim --config``, with exit status 1: an extension that does not match the
+format, an existing target, a directory that is not writable, a missing
+dependency, and a UVFITS result of a run that breaks a rule listed below. ``radiosim validate`` reports the last two for the
 ``workflow`` section; it does not look at the output directory. UVFITS
 needs:
 
 - channels that are evenly spaced, of equal width, with the width equal to the
   spacing (one channel is always accepted);
-- 1 to 255 antennas, numbered 0 to 254, with names of at most 8 ASCII characters;
+- 1 to 255 antennas, numbered 0 to 254, with names of at most 8 ASCII characters
+  that hold no ``!``, BEL or NUL (pyuvdata's UVFITS reader deletes those three);
 - antenna diameters that are exact in single precision (14.0 and 13.5 are, 14.6
   is not), because the antenna table stores them so;
 - an ASCII telescope name.
 
-Use HDF5 or a Measurement Set otherwise. A few refusals still come after the
-run: those that depend on the computed visibilities (a non-finite sample, an
-autocorrelation that is not real), the 16000-byte limit on the MS and UVFITS
-projection history, and failures of the filesystem itself.
+Use HDF5 or a Measurement Set otherwise. Other refusals still come after the
+run. Those known are: the ones that depend on the computed visibilities (a
+non-finite sample, an autocorrelation that is not real); the 16000-byte limit on
+the MS and UVFITS projection history; a character outside printable ASCII in a
+string the UVFITS projection history carries, such as a non-ASCII character in
+the antenna layout's path or DEL in an antenna name (that record is built from the
+finished result, so the writer decides it); and failures of the filesystem
+itself.
 
 The four
 ``collision_policy`` values are ``error``, ``replace``, ``suffix``, and
@@ -518,10 +522,11 @@ fields are rejected with exact migration text; see :doc:`../migration_guide`.
 Numbers with an exponent
 ------------------------
 
-Write the exponent's sign: ``1.0e+8``, not ``1.0e8``. YAML reads an unquoted
-``1.0e8`` or ``1e8`` as text. In ``channel_frequencies_hz`` and
-``channel_widths_hz`` the rejection names the entry, its text, and the number to
-write.
+Write a number with an exponent with both a decimal point and the exponent's
+sign: ``1.0e+8`` or ``1.e+8``. PyYAML reads an unquoted ``1.0e8``, ``1e8`` or
+``1e+8`` as text, and ``1.0e-8`` as a float but ``1e-8`` as text. In
+``channel_frequencies_hz`` and ``channel_widths_hz`` the rejection names the
+entry, its text, and a spelling of the number that YAML reads as a float.
 
 Loading and serialization
 -------------------------

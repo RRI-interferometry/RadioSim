@@ -1,8 +1,11 @@
-"""Every output refusal that needs no visibilities precedes the simulation.
+"""Output refusals that need no visibilities precede the simulation.
 
 The solver is watched, not replaced: the spy counts entries to the direct-sum
 ``solve`` and then runs it, so a refusal that came only after the computation
-would leave a count of one and fail here.
+would leave a count of one and fail here.  Two UVFITS refusals still come
+from the writer after the run and are not tested here: a projection HISTORY
+over 16000 bytes, and a character outside printable ASCII in a string that
+HISTORY record carries.
 """
 
 from __future__ import annotations
@@ -17,8 +20,8 @@ from click.testing import CliRunner
 
 from radiosim import Simulator
 from radiosim.cli.main import cli
-from radiosim.io.result_errors import FormatRepresentationError
-from radiosim.io.result_format import ResultFormat
+from radiosim.io.result_errors import FormatRepresentationError, OutputPathError
+from radiosim.io.result_format import ResultFormat, preflight_result_target
 from radiosim.simulator.rime import RIMESimulator
 from tests.fixtures.configs import valid_config_mapping, write_config_yaml
 
@@ -176,6 +179,14 @@ _REFUSALS: dict[str, tuple[dict[str, Any], dict[str, str], str]] = {
         "at most 8 ASCII characters",
     ),
     "non_ascii_name": ({"second_name": "Ä1"}, {}, "at most 8 ASCII characters"),
+    # pyuvdata's reader deletes these three from every name it reads back.
+    "name_with_exclamation_mark": (
+        {"second_name": "AB!C"},
+        {},
+        "must not contain '!', BEL or NUL",
+    ),
+    "name_with_bel": ({"second_name": "A\x07B"}, {}, "must not contain '!', BEL"),
+    "name_with_nul": ({"second_name": "A\x00B"}, {}, "must not contain '!', BEL"),
     "diameter_not_single_precision": (
         {"diameter_m": "14.6"},
         {},
@@ -235,6 +246,22 @@ def test_simulate_decides_each_uvfits_antenna_limit_at_its_boundary(
         assert [float(value) for value in antennas["DIAMETER"]] == [13.5, 13.5]
 
 
+def test_simulate_writes_antenna_names_with_other_punctuation(
+    tmp_path: Path,
+    solver_entries: list[str],
+) -> None:
+    layout = _layout(tmp_path, second_name="A#$%&B")
+    target = tmp_path / "result.uvfits"
+
+    result = _simulate(layout, "--format", "uvfits", "--output", str(target))
+
+    assert result.exit_code == 0, result.output
+    assert solver_entries == ["solve"]
+    with fits.open(target) as handle:
+        names = [str(name) for name in handle["AIPS AN"].data["ANNAME"]]
+    assert names == ["ANT0", "A#$%&B"]
+
+
 @pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
 @pytest.mark.parametrize("new_directory", [False, True])
 def test_unwritable_output_directory_is_refused_before_the_simulation(
@@ -262,6 +289,49 @@ def test_unwritable_output_directory_is_refused_before_the_simulation(
     assert solver_entries == []
     assert "output directory is not writable" in _flat(direct.output)
     assert "output directory is not writable" in _flat(configured.output)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+def test_output_directory_without_search_permission_is_refused_before_the_run(
+    tmp_path: Path,
+    solver_entries: list[str],
+) -> None:
+    # Writable but not searchable: the run directory could not be created in it.
+    unsearchable = tmp_path / "unsearchable"
+    unsearchable.mkdir()
+    mapping = valid_config_mapping(
+        tmp_path,
+        workflow={"save_results": True, "output_dir": str(unsearchable)},
+    )
+    config_path = write_config_yaml(tmp_path, mapping, name="unsearchable.yaml")
+    unsearchable.chmod(0o600)
+    try:
+        configured = CliRunner().invoke(cli, ["--config", str(config_path)])
+    finally:
+        unsearchable.chmod(0o755)
+
+    assert configured.exit_code == 1
+    assert solver_entries == []
+    assert "output directory is not writable" in _flat(configured.output)
+    assert list(unsearchable.iterdir()) == []
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+def test_replacing_a_target_needs_a_writable_directory(tmp_path: Path) -> None:
+    # Replacing writes a temporary sibling first, so the directory must take one.
+    directory = tmp_path / "results"
+    directory.mkdir()
+    target = directory / "result.h5"
+    target.write_bytes(b"previous result")
+    directory.chmod(0o555)
+    try:
+        with pytest.raises(OutputPathError, match="output directory is not writable"):
+            preflight_result_target(target, ResultFormat.HDF5, overwrite=True)
+    finally:
+        directory.chmod(0o755)
+
+    assert preflight_result_target(target, ResultFormat.HDF5, overwrite=True) == target
+    assert target.read_bytes() == b"previous result"
 
 
 @pytest.mark.parametrize(

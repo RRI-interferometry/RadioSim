@@ -458,8 +458,9 @@ def test_validate_leaves_dataset_instrument_sources_to_setup(
     assert "the dataset is read at setup" in result.output
     assert "Checked: instrument" not in result.output
     assert (
-        "receptors, Jones terms, beam assignments and the beam plans "
-        "(squint, full-efield receptors): the instrument source is read at setup"
+        "baseline selection, receptors, Jones terms, beam assignments and the "
+        "beam plans (squint, full-efield receptors): the instrument source is "
+        "read at setup"
     ) in result.output
 
 
@@ -501,8 +502,9 @@ def test_validate_says_a_skipped_instrument_source_did_not_fail(
     assert "1 issue(s)" in result.output
     assert result.output.splitlines()[2:] == [
         "  Not checked because setup reads the instrument source:",
-        "    - receptors, Jones terms, beam assignments and the beam plans "
-        "(squint, full-efield receptors): the instrument source is read at setup",
+        "    - baseline selection, receptors, Jones terms, beam assignments and "
+        "the beam plans (squint, full-efield receptors): the instrument source "
+        "is read at setup",
         "    - m-mode public scope, Jones rule: the instrument source is read at setup",
         "    - m-mode public scope, beams rule: the instrument source is read at setup",
     ]
