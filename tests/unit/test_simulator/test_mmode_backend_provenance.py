@@ -14,7 +14,7 @@ from tests.unit.test_simulator.test_mmode_public_memory import _mapping
 
 
 @pytest.mark.parametrize("backend", ["numpy", "auto", "jax"])
-@pytest.mark.parametrize("precision", ["standard", "fast"])
+@pytest.mark.parametrize("precision", ["double", "mixed"])
 def test_public_mmode_reports_numpy_cpu_without_jit(
     tmp_path, monkeypatch, backend, precision
 ):
@@ -66,7 +66,7 @@ def test_public_mmode_reports_numpy_cpu_without_jit(
     assert result.backend.compilation_used is False
     assert result.backend.result_dtype == result.visibilities.dtype.name
     assert result.backend.result_dtype == (
-        "complex64" if precision == "fast" else "complex128"
+        "complex64" if precision == "mixed" else "complex128"
     )
     assert result.solver.solver == "mmode"
     path = tmp_path / "result.h5"

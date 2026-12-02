@@ -109,7 +109,7 @@ def test_simulate_default_sky_is_flat(tmp_path, recording_simulator):
     assert request.kind == "test_sources"
     options = {k: v for k, v in request.options.items() if v is not None}
     assert "reference_frequency_hz" not in options
-    sky = load_test_sources(**options, precision=PrecisionConfig.standard())
+    sky = load_test_sources(**options, precision=PrecisionConfig.double())
     assert (sky.point.spectral_index == 0.0).all()
 
 

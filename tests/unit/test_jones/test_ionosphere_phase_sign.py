@@ -271,7 +271,7 @@ def _write_sky(path: Path, ra_deg: float, dec_deg: float) -> Path:
         flux=np.array([1.0]),
         spectral_index=np.array([0.0]),
         reference_frequency=_FREQUENCY_HZ,
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
     )
     write_bbs(sky, str(path), reference_frequency_hz=_FREQUENCY_HZ)
     return path

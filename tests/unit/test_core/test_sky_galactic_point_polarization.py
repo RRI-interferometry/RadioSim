@@ -26,9 +26,8 @@ CHANNEL = 2
 
 
 def _precision(dtype: str) -> PrecisionConfig:
-    return PrecisionConfig.standard().with_overrides(
+    return PrecisionConfig.double().with_overrides(
         sky_model={
-            "source_positions": dtype,
             "flux": dtype,
             "spectral_index": dtype,
             "healpix_maps": "float64",

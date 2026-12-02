@@ -63,6 +63,7 @@ from radiosim.core.polarization_transport import (
     icrs_tangent_basis_angle,
     transport_linear_stokes,
 )
+from radiosim.core.precision import PHASE_PATH_REAL_DTYPE
 from radiosim.core.receptor import ResolvedReceptorSet
 from radiosim.core.runtime_config import ResolvedSolverExecutionConfig
 from radiosim.core.sky.containers.constants import C_LIGHT
@@ -595,9 +596,10 @@ def _calculate_visibility(
     # The one compiled kernel, built once per call rather than per step: a fresh
     # closure on every step would defeat the compilation cache entirely
     contraction = baseline_contraction_for(backend)
+    # The phase path is float64 under every precision configuration.
     baseline_vectors = backend.asarray(
         instrument.baseline_vectors_enu_m,
-        dtype=backend.default_real_dtype,
+        dtype=PHASE_PATH_REAL_DTYPE,
     )
 
     # Run-constant Jones inputs, resolved once above the time loop: the two
@@ -631,7 +633,10 @@ def _calculate_visibility(
     if len(_ra_rad) == 0 or n_times == 0 or n_baselines == 0 or n_freq == 0:
         return _zero_cube()
 
-    # Build SkyCoord from RA/Dec arrays (time-invariant)
+    # Build SkyCoord from RA/Dec arrays (time-invariant).  Source positions
+    # are part of the phase path: the conversion runs in float64.
+    _ra_rad = np.asarray(_ra_rad, dtype=PHASE_PATH_REAL_DTYPE)
+    _dec_rad = np.asarray(_dec_rad, dtype=PHASE_PATH_REAL_DTYPE)
     source_coords = SkyCoord(
         ra=np.rad2deg(_ra_rad) * u.deg,
         dec=np.rad2deg(_dec_rad) * u.deg,
@@ -891,9 +896,9 @@ def _calculate_visibility(
                 location,
             ),
         )
-        l_dir = backend.asarray(l_np, dtype=backend.default_real_dtype)
-        m_dir = backend.asarray(m_np, dtype=backend.default_real_dtype)
-        n_dir = backend.asarray(n_np, dtype=backend.default_real_dtype)
+        l_dir = backend.asarray(l_np, dtype=PHASE_PATH_REAL_DTYPE)
+        m_dir = backend.asarray(m_np, dtype=PHASE_PATH_REAL_DTYPE)
+        n_dir = backend.asarray(n_np, dtype=PHASE_PATH_REAL_DTYPE)
         source_stokes_I_t = backend.asarray(
             source_stokes_I_t, dtype=backend.default_real_dtype
         )

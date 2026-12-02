@@ -32,7 +32,7 @@ FREQS = np.array([100e6, 150e6], dtype=np.float64)
 
 @pytest.fixture
 def precision() -> PrecisionConfig:
-    return PrecisionConfig.precise()
+    return PrecisionConfig.extended()
 
 
 def _nest_model(precision: PrecisionConfig, hpx_inds: np.ndarray | None) -> SkyModel:

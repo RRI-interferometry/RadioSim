@@ -32,7 +32,7 @@ from tests.fixtures import realistic_foreground_answers as gleam_answers
 
 @pytest.fixture
 def precision() -> PrecisionConfig:
-    return PrecisionConfig.standard()
+    return PrecisionConfig.double()
 
 
 @pytest.fixture
@@ -1105,7 +1105,7 @@ def _recipe(**kwargs: Any) -> SkyModel:
     call: dict[str, Any] = {
         "frequencies": np.array([150e6]),
         "nside": 16,
-        "precision": PrecisionConfig.standard(),
+        "precision": PrecisionConfig.double(),
         **kwargs,
     }
     return realistic_foreground_sky(**call)
@@ -1314,7 +1314,7 @@ class TestChecksBeforeAnyRequest:
             model=model,
             nside=16,
             frequencies=np.array([150e6]),
-            precision=PrecisionConfig.standard(),
+            precision=PrecisionConfig.double(),
         )
         assert declared is not None
         assert declared.replace(monopole_k=10.0) == loaded.provenance.replace(

@@ -87,7 +87,7 @@ def _measure(name: str) -> tuple[int, str]:
         "clustering_amp": 0.0 if mode == "isotropic" else 7.8e-3,
         "nside": 16,
         "seed": 12345,
-        "precision": PrecisionConfig.standard(),
+        "precision": PrecisionConfig.double(),
     }
     if representation == "point":
         sky = load_extragalactic_point_sources(**kwargs)

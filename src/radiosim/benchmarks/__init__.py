@@ -273,7 +273,7 @@ class Sci004WorkloadIdentity:
     comparison_group_id: str
     sky_representation: str
     device_kind: str = "cpu"
-    precision: str = "standard"
+    precision: str = "double"
     accumulation_dtype: str = "complex128"
     result_dtype: str = "complex128"
 

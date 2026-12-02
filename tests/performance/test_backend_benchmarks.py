@@ -311,7 +311,7 @@ def measured(tmp_path_factory) -> BenchmarkDocument:
     )
 
     environment = describe_environment()
-    precision = PrecisionConfig.standard()
+    precision = PrecisionConfig.double()
     records: list[BenchmarkRecord] = []
 
     for workload in WORKLOADS:
@@ -350,7 +350,7 @@ def measured(tmp_path_factory) -> BenchmarkDocument:
                     timing=timing,
                     deviation=deviation,
                     precision=precision,
-                    precision_preset="standard",
+                    precision_preset="double",
                 )
             )
 
@@ -658,7 +658,7 @@ def _perf001_logical_arrays(
 
 
 def test_perf001_p_a_records_bounded_leaf_pairs_and_lower_large_wrapper_peak() -> None:
-    backend = get_backend("numpy", precision="standard")
+    backend = get_backend("numpy", precision="double")
     reference, production = measure_perf001_memory_scaling_pair(
         backend,
         provenance=_perf001_measurement_test_provenance(),

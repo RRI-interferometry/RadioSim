@@ -122,7 +122,7 @@ def _sky(spectrum_kind: str) -> SkyModel:
             **kwargs,
         ),
         reference_frequency=100e6,
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
     )
 
 

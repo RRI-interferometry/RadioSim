@@ -15,7 +15,7 @@ from radiosim.core.sky.loaders.pyradiosky import load_pyradiosky_file
 
 @pytest.fixture
 def precision() -> PrecisionConfig:
-    return PrecisionConfig.standard()
+    return PrecisionConfig.double()
 
 
 class FakePyRadioSkyPointModel:

@@ -30,7 +30,7 @@ from radiosim.core.sky.containers.constants import rayleigh_jeans_factor
 
 @pytest.fixture
 def precision() -> PrecisionConfig:
-    return PrecisionConfig.standard()
+    return PrecisionConfig.double()
 
 
 def _inject_gaussian_sources(

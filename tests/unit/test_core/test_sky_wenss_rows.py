@@ -63,7 +63,7 @@ from tests.fixtures.wenss_answers import (
     answers,
 )
 
-PRECISION = PrecisionConfig.standard()
+PRECISION = PrecisionConfig.double()
 # pi to 50 decimals, so radians are exact to far below one float64 ulp.
 PI = Fraction("3.14159265358979323846264338327950288419716939937510")
 # VizieR ReadMe of VIII/62, note on Speak, Sint.

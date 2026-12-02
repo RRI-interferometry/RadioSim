@@ -36,7 +36,7 @@ def _sky(coords, flux, **kwargs):
         np.atleast_1d(flux),
         spectral_index=np.zeros(np.size(flux)),
         reference_frequency=100e6,
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
         **kwargs,
     )
 

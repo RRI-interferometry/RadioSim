@@ -60,7 +60,7 @@ from tests.fixtures.vlass_cone import (
     vlass_cone_table,
 )
 
-PRECISION = PrecisionConfig.standard()
+PRECISION = PrecisionConfig.double()
 
 # ---------------------------------------------------------------------------
 # Independent masks from the catalogue's definitions (VizieR notes 9-11)

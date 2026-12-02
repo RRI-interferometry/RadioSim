@@ -23,7 +23,7 @@ from radiosim.core.sky import (
 
 @pytest.fixture
 def precision() -> PrecisionConfig:
-    return PrecisionConfig.standard()
+    return PrecisionConfig.double()
 
 
 def _healpix_sky(

@@ -319,7 +319,7 @@ class TestSourceSpecs:
         with pytest.raises(ValueError, match="region=.*max_rows=.*allow_full_catalog"):
             _load_from_vizier_catalog(
                 "nvss",
-                precision=PrecisionConfig.standard(),
+                precision=PrecisionConfig.double(),
             )
 
     def test_diffuse_request_uses_explicit_frequencies(self):

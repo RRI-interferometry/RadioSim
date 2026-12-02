@@ -522,7 +522,7 @@ def test_fast_healpix_preserves_pre_p_b_cast_before_scale_bytes(
         {"mode": "analytic"},
     )
     backend_kwargs = {"mode": "cpu"} if backend_name == "dask" else {}
-    backend = get_backend(backend_name, precision="fast", **backend_kwargs)
+    backend = get_backend(backend_name, precision="mixed", **backend_kwargs)
     scale = 1.0000000596046448
     healpix = _ThreePixelHealpix()
     healpix.pixel_solid_angle = scale

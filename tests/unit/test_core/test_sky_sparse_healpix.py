@@ -36,7 +36,7 @@ from tests.fixtures.configs import valid_config_mapping
 
 @pytest.fixture
 def precision() -> PrecisionConfig:
-    return PrecisionConfig.standard()
+    return PrecisionConfig.double()
 
 
 def make_sparse_healpix_model(

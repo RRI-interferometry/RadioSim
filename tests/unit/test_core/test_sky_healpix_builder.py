@@ -59,7 +59,7 @@ def test_build_dense_full_sky_healpix_data():
         nside=nside,
         frequencies=frequencies,
         coordinate_frame="icrs",
-        precision=PrecisionConfig.fast(),
+        precision=PrecisionConfig.mixed(),
     )
 
     assert not healpix.is_sparse
@@ -79,7 +79,7 @@ def test_build_sparse_healpix_data_preserves_indices():
         nside=1,
         frequencies=frequencies,
         coordinate_frame="galactic",
-        precision=PrecisionConfig.fast(),
+        precision=PrecisionConfig.mixed(),
         hpx_inds=hpx_inds,
     )
 
@@ -101,7 +101,7 @@ def test_region_crop_dense_input_builds_sparse_output():
         nside=nside,
         frequencies=np.array([100e6]),
         coordinate_frame="icrs",
-        precision=PrecisionConfig.fast(),
+        precision=PrecisionConfig.mixed(),
         region=MaskRegion(mask),
     )
 
@@ -121,7 +121,7 @@ def test_region_crop_sparse_input_builds_sparse_output():
         nside=1,
         frequencies=np.array([100e6]),
         coordinate_frame="icrs",
-        precision=PrecisionConfig.fast(),
+        precision=PrecisionConfig.mixed(),
         hpx_inds=hpx_inds,
         region=MaskRegion(mask),
     )
@@ -145,7 +145,7 @@ def test_build_iquv_allocates_present_polarization_maps():
         nside=1,
         frequencies=np.array([100e6]),
         coordinate_frame="icrs",
-        precision=PrecisionConfig.fast(),
+        precision=PrecisionConfig.mixed(),
     )
 
     assert np.array_equal(healpix.maps, np.full((1, npix), 1.0, dtype=np.float32))
@@ -160,7 +160,7 @@ def test_i_only_leaves_polarization_maps_absent():
         nside=1,
         frequencies=np.array([100e6]),
         coordinate_frame="icrs",
-        precision=PrecisionConfig.fast(),
+        precision=PrecisionConfig.mixed(),
     )
 
     assert healpix.q_maps is None
@@ -184,7 +184,7 @@ def test_memmap_output_is_finalized_read_only(tmp_path):
         nside=1,
         frequencies=np.array([100e6]),
         coordinate_frame="icrs",
-        precision=PrecisionConfig.fast(),
+        precision=PrecisionConfig.mixed(),
         memmap_path=str(tmp_path),
     )
 
@@ -209,7 +209,7 @@ class TestBuilderInputValidation:
                 nside=1,
                 frequencies=np.array([], dtype=np.float64),
                 coordinate_frame="icrs",
-                precision=PrecisionConfig.fast(),
+                precision=PrecisionConfig.mixed(),
             )
         assert consumed is False
 
@@ -224,7 +224,7 @@ class TestBuilderInputValidation:
                 nside=1,
                 frequencies=frequencies,
                 coordinate_frame="icrs",
-                precision=PrecisionConfig.fast(),
+                precision=PrecisionConfig.mixed(),
             )
 
     def test_rejects_duplicate_hpx_inds_early(self):
@@ -234,7 +234,7 @@ class TestBuilderInputValidation:
                 nside=1,
                 frequencies=np.array([100e6]),
                 coordinate_frame="icrs",
-                precision=PrecisionConfig.fast(),
+                precision=PrecisionConfig.mixed(),
                 hpx_inds=np.array([0, 0, 1]),
             )
 
@@ -247,6 +247,6 @@ class TestBuilderInputValidation:
             nside=1,
             frequencies=np.array([200e6, 100e6]),
             coordinate_frame="icrs",
-            precision=PrecisionConfig.fast(),
+            precision=PrecisionConfig.mixed(),
         )
         np.testing.assert_allclose(hpx.frequencies, np.array([200e6, 100e6]))

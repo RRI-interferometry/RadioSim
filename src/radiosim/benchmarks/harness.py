@@ -1165,8 +1165,8 @@ def _precision_values(backend: ArrayBackend) -> tuple[str, str, str, str]:
     """Return the preset label and exact three common precision fields."""
     from radiosim.core.precision import PrecisionConfig
 
-    precision = backend.precision or PrecisionConfig.standard()
-    preset = "standard" if backend.precision is None else "explicit"
+    precision = backend.precision or PrecisionConfig.double()
+    preset = "double" if backend.precision is None else "explicit"
     return preset, precision.default, precision.accumulation, precision.output
 
 
@@ -1291,8 +1291,8 @@ def build_perf001_workload_record(
     backend_facts = describe_backend(backend, requested=requested)
     from radiosim.core.precision import PrecisionConfig
 
-    if backend.precision != PrecisionConfig.standard():
-        raise BenchmarkRecordError("workload matrix requires exact standard precision")
+    if backend.precision != PrecisionConfig.double():
+        raise BenchmarkRecordError("workload matrix requires exact double precision")
     policy_id = (
         "gpu_workload_matrix_v1" if requested == "gpu" else "cpu_workload_matrix_v1"
     )
@@ -1306,7 +1306,7 @@ def build_perf001_workload_record(
             "tracemalloc excludes backend-native and device allocations",
             "timing values are observational and are not acceptance thresholds",
         ),
-        precision_preset="standard",
+        precision_preset="double",
     )
     return WorkloadBenchmarkRecordV2.create(
         schema_version=PERF001_WORKLOAD_SCHEMA_VERSION,

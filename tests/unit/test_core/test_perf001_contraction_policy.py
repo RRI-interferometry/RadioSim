@@ -209,9 +209,9 @@ def test_jax_cpu_chunking_matches_unbounded_control_within_tolerance(
     scalar_envelope: bool,
 ) -> None:
     precision = (
-        PrecisionConfig.fast()
+        PrecisionConfig.mixed()
         if np.dtype(dtype) == np.dtype(np.complex64)
-        else PrecisionConfig.standard()
+        else PrecisionConfig.double()
     )
     backend = get_backend("jax", device="cpu", precision=precision)
     values = _inputs(

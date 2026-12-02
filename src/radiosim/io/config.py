@@ -49,7 +49,11 @@ from pydantic import (
 )
 from typing_extensions import override
 
-from radiosim.core.precision import PrecisionLevel
+from radiosim.core.precision import (
+    REMOVED_PRESET_REPLACEMENTS,
+    PrecisionLevel,
+    removed_preset_message,
+)
 from radiosim.core.sky.containers import (
     MonopoleConvention,
     SkyCoverage,
@@ -1604,54 +1608,30 @@ class VisibilityConfig(StrictFrozenModel):
     allow_lossy_point_rasterization: bool = False
 
 
-class CoordinatePrecisionInput(StrictFrozenModel):
-    antenna_positions: PrecisionLevel = "float64"
-    source_positions: PrecisionLevel = "float64"
-    direction_cosines: PrecisionLevel = "float64"
-    uvw: PrecisionLevel = "float64"
+class SkyModelPrecisionInput(StrictFrozenModel):
+    """Sky-model storage precision input.
 
-
-class JonesPrecisionInput(StrictFrozenModel):
-    """Per-Jones-term precision input.
-
-    One field per term letter, including ``C``, ``H`` and the extended
-    calibration terms -- so that no term in the canonical chain is without a
-    declared precision.
+    There is no ``source_positions`` key: source positions are part of the
+    phase path and are always stored in ``float64``.
     """
 
-    geometric_phase: PrecisionLevel = "float64"
-    beam: PrecisionLevel = "float64"
-    ionosphere: PrecisionLevel = "float64"
-    troposphere: PrecisionLevel = "float64"
-    parallactic: PrecisionLevel = "float64"
-    gain: PrecisionLevel = "float64"
-    bandpass: PrecisionLevel = "float64"
-    polarization_leakage: PrecisionLevel = "float64"
-    receptor_config: PrecisionLevel = "float64"
-    basis_transform: PrecisionLevel = "float64"
-    crosshand: PrecisionLevel = "float64"
-    delay: PrecisionLevel = "float64"
-    cable_reflection: PrecisionLevel = "float64"
-    baseline_multiplicative: PrecisionLevel = "float64"
-    smearing: PrecisionLevel = "float64"
-
-
-class SkyModelPrecisionInput(StrictFrozenModel):
-    source_positions: PrecisionLevel = "float64"
     flux: PrecisionLevel = "float64"
     spectral_index: PrecisionLevel = "float64"
     healpix_maps: PrecisionLevel = "float32"
 
 
 class PrecisionInput(StrictFrozenModel):
-    """Preset or complete custom precision input."""
+    """Preset or complete custom precision input.
 
-    preset: Literal["standard", "fast", "precise", "ultra"] | None = None
+    Presets are named by content: ``single``, ``mixed``, ``double`` and
+    ``extended``.  The phase path is ``float64`` under every input and has no
+    key.  The removed presets ``fast``, ``standard``, ``precise`` and ``ultra``
+    and the removed ``coordinates`` and ``jones`` groups are rejected with
+    guidance.
+    """
+
+    preset: Literal["single", "mixed", "double", "extended"] | None = None
     default: PrecisionLevel = "float64"
-    coordinates: CoordinatePrecisionInput = Field(
-        default_factory=CoordinatePrecisionInput
-    )
-    jones: JonesPrecisionInput = Field(default_factory=JonesPrecisionInput)
     sky_model: SkyModelPrecisionInput = Field(default_factory=SkyModelPrecisionInput)
     accumulation: PrecisionLevel = "float64"
     output: PrecisionLevel = "float64"
@@ -1662,29 +1642,19 @@ class PrecisionInput(StrictFrozenModel):
 
     def float128_paths(self) -> tuple[str, ...]:
         paths: list[str] = []
-        if self.preset in {"precise", "ultra"}:
+        if self.preset == "extended":
             paths.append(f"preset.{self.preset}")
         for field in ("default", "accumulation", "output"):
             if getattr(self, field) == "float128":
                 paths.append(field)
-        for group, nested in (
-            ("coordinates", self.coordinates),
-            ("jones", self.jones),
-            ("sky_model", self.sky_model),
-        ):
-            for field, value in nested.model_dump().items():
-                if value == "float128":
-                    paths.append(f"{group}.{field}")
+        for field, value in self.sky_model.model_dump().items():
+            if value == "float128":
+                paths.append(f"sky_model.{field}")
         return tuple(paths)
 
     def to_precision_config(self):
         """Convert a non-contradictory input into frozen runtime precision."""
-        from radiosim.core.precision import (
-            CoordinatePrecision,
-            JonesPrecision,
-            PrecisionConfig,
-            SkyModelPrecision,
-        )
+        from radiosim.core.precision import PrecisionConfig, SkyModelPrecision
 
         if self.has_preset_custom_contradiction:
             raise ValueError(
@@ -1692,15 +1662,13 @@ class PrecisionInput(StrictFrozenModel):
             )
         if self.preset is not None:
             return {
-                "standard": PrecisionConfig.standard,
-                "fast": PrecisionConfig.fast,
-                "precise": PrecisionConfig.precise,
-                "ultra": PrecisionConfig.ultra,
+                "single": PrecisionConfig.single,
+                "mixed": PrecisionConfig.mixed,
+                "double": PrecisionConfig.double,
+                "extended": PrecisionConfig.extended,
             }[self.preset]()
         return PrecisionConfig(
             default=self.default,
-            coordinates=CoordinatePrecision(**self.coordinates.model_dump()),
-            jones=JonesPrecision(**self.jones.model_dump()),
             sky_model=SkyModelPrecision(**self.sky_model.model_dump()),
             accumulation=self.accumulation,
             output=self.output,
@@ -1809,7 +1777,7 @@ class ExecutionConfig(StrictFrozenModel):
 
     backend: Literal["auto", "numpy", "jax", "dask"] = "numpy"
     precision: PrecisionInput = Field(
-        default_factory=lambda: PrecisionInput(preset="standard")
+        default_factory=lambda: PrecisionInput(preset="double")
     )
     #: The accepted values here are exactly the simulator registry keys, which
     #: are ``{"rime", "mmode"}``.
@@ -2688,12 +2656,15 @@ def _stage2_unsupported_issues(config: RadioSimConfig) -> list[ConfigIssue]:
 
 
 def _resolved_beam_precision(config: RadioSimConfig) -> str:
-    """Return the resolved ``jones.beam`` precision level for the document."""
+    """Return the beam evaluation precision level for the document.
+
+    The beam is evaluated at the compute precision (``default``).
+    """
     precision = config.execution.precision
     try:
-        return str(precision.to_precision_config().jones.beam)
+        return str(precision.to_precision_config().default)
     except (TypeError, ValueError):  # pragma: no cover - preset contradiction
-        return str(precision.jones.beam)
+        return str(precision.default)
 
 
 def _stage1_unsupported_issues(config: RadioSimConfig) -> list[ConfigIssue]:
@@ -3343,6 +3314,22 @@ _REMOVED_FIELD_GUIDANCE: dict[str, tuple[str, str]] = {
         "Delete the key; 'execution.simulator: rime' already selects the "
         "direct-sum RIME solver, and 'mmode' selects the m-mode solver.",
     ),
+    "execution.precision.coordinates": (
+        "execution.precision.coordinates was removed before v1.0; nothing read it",
+        "Delete the block. The phase path (baseline vectors, source positions, "
+        "direction cosines, phase and phasor) is always float64.",
+    ),
+    "execution.precision.jones": (
+        "execution.precision.jones was removed before v1.0; only its 'beam' "
+        "field was read",
+        "Delete the block. The Jones chain is composed at the 'accumulation' "
+        "precision and the beam is evaluated at the 'default' precision.",
+    ),
+    "execution.precision.sky_model.source_positions": (
+        "execution.precision.sky_model.source_positions was removed before v1.0",
+        "Delete the key. Source positions are part of the phase path and are "
+        "always stored in float64.",
+    ),
     "workflow.overwrite": (
         "workflow.overwrite: removed before v1.0; use workflow.collision_policy",
         "Use collision_policy=error, replace, suffix, or prompt.",
@@ -3619,6 +3606,18 @@ def schema_issues_from_validation_error(
                 "Use the strict tagged beams.mode values: analytic, shared_fits, "
                 "per_antenna_fits, or mixed."
             )
+            code = "removed_value"
+        if (
+            path == "execution.precision.preset"
+            and code == "literal_error"
+            and item.get("input") in REMOVED_PRESET_REPLACEMENTS
+        ):
+            removed = str(item["input"])
+            message = (
+                f"precision preset {removed!r} was renamed before v1.0; use "
+                f"{REMOVED_PRESET_REPLACEMENTS[removed]!r}"
+            )
+            hint = removed_preset_message(removed)
             code = "removed_value"
         if code == "literal_error":
             receptor_guidance = _receptor_literal_guidance(path)
@@ -4001,7 +4000,7 @@ def create_default_config(output_path: str | Path) -> DefaultConfigFiles:
         },
         "execution": {
             "backend": "numpy",
-            "precision": {"preset": "standard"},
+            "precision": {"preset": "double"},
             "simulator": "rime",
             "offline": True,
         },
@@ -4033,7 +4032,6 @@ __all__ = [
     "BbsSourceConfig",
     "CliWorkflowConfig",
     "ConfigIssue",
-    "CoordinatePrecisionInput",
     "CustomRegisteredSourceConfig",
     "DEFAULT_TEMPLATE_LAYOUT_NAME",
     "DefaultConfigFiles",
@@ -4044,7 +4042,6 @@ __all__ = [
     "FrequencyGridConfig",
     "FrozenDict",
     "GleamSourceConfig",
-    "JonesPrecisionInput",
     "InstrumentConfig",
     "InstrumentLocationConfig",
     "LotssSourceConfig",

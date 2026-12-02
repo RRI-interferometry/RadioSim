@@ -254,7 +254,7 @@ def healpix_map_to_point_arrays(
     if precision is None:
         from radiosim.core.precision import PrecisionConfig
 
-        precision = PrecisionConfig.standard()
+        precision = PrecisionConfig.double()
     pol_method = str(polarization_brightness_conversion).lower()
     if pol_method not in {"rayleigh-jeans", "planck"}:
         raise ValueError(

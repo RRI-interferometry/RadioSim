@@ -53,7 +53,7 @@ from tests.fixtures.flux_cut_answers import (
 )
 from tests.fixtures.vizier_answers import field_attributes
 
-PRECISION = PrecisionConfig.standard()
+PRECISION = PrecisionConfig.double()
 MAX_TOKEN = ">=1000000000000000"
 
 

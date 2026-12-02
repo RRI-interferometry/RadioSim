@@ -161,7 +161,7 @@ def _digest(notes: str, *arrays: np.ndarray) -> str:
 def _measure(name: str) -> tuple[int, str]:
     region_name, draw = name.split("/")
     region = _regions()[region_name]
-    precision = PrecisionConfig.standard()
+    precision = PrecisionConfig.double()
     if draw == "poisson_point":
         sky = load_poisson_confusion(
             # A full-sky draw over the regional band would hold ~1e7 sources.

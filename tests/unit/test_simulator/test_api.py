@@ -95,7 +95,7 @@ def test_simulator_constructor_accepts_only_resolved_runtime(tmp_path):
     assert simulator.config is bundle.runtime
     assert simulator.provenance is None
     assert simulator._backend_name == "numpy"
-    assert simulator._precision == PrecisionConfig.standard()
+    assert simulator._precision == PrecisionConfig.double()
 
     for invalid in (
         {},
@@ -153,7 +153,7 @@ def test_public_constructor_signatures_are_disjoint_and_explicit():
         {"antenna_layout": "antennas.txt"},
         {"frequencies": [100.0]},
         {"backend": "numpy"},
-        {"precision": "fast"},
+        {"precision": "mixed"},
         {"simulator": "rime"},
         {"sky_model": "test"},
     ],
@@ -250,13 +250,13 @@ def test_from_parameters_honors_explicit_base_dir(tmp_path, monkeypatch):
 def test_backend_and_precision_are_identical_across_python_entry_points(tmp_path):
     data = _explicit_data(
         tmp_path,
-        execution={"backend": "jax", "precision": {"preset": "standard"}},
+        execution={"backend": "jax", "precision": {"preset": "double"}},
     )
     model = RadioSimConfig.model_validate(data)
     path = write_config_yaml(tmp_path, data)
     overrides = SimulationOverrides(
         backend="auto",
-        precision=PrecisionInput(preset="fast"),
+        precision=PrecisionInput(preset="mixed"),
     )
 
     simulators = (
@@ -269,14 +269,14 @@ def test_backend_and_precision_are_identical_across_python_entry_points(tmp_path
     for simulator in simulators:
         assert simulator._backend_name == "auto"
         assert simulator.config.execution.backend_strategy == "auto"
-        assert simulator._precision == PrecisionConfig.fast()
-        assert simulator.precision == PrecisionConfig.fast()
+        assert simulator._precision == PrecisionConfig.mixed()
+        assert simulator.precision == PrecisionConfig.mixed()
 
 
 def test_none_preserves_document_values_and_auto_is_a_real_override(tmp_path):
     data = _explicit_data(
         tmp_path,
-        execution={"backend": "numpy", "precision": {"preset": "precise"}},
+        execution={"backend": "numpy", "precision": {"preset": "extended"}},
     )
 
     document = Simulator.from_mapping(
@@ -288,14 +288,14 @@ def test_none_preserves_document_values_and_auto_is_a_real_override(tmp_path):
         data,
         base_dir=tmp_path,
         overrides=SimulationOverrides(
-            backend="auto", precision=PrecisionInput(preset="fast")
+            backend="auto", precision=PrecisionInput(preset="mixed")
         ),
     )
 
     assert document._backend_name == "numpy"
-    assert document._precision == PrecisionConfig.precise()
+    assert document._precision == PrecisionConfig.extended()
     assert overridden._backend_name == "auto"
-    assert overridden._precision == PrecisionConfig.fast()
+    assert overridden._precision == PrecisionConfig.mixed()
     assert overridden._precision != document._precision
 
 
@@ -327,14 +327,14 @@ def test_from_parameters_accepts_typed_preset_execution_config(tmp_path):
     data = _explicit_data(tmp_path)
     execution = ExecutionConfig(
         backend="numpy",
-        precision=PrecisionInput(preset="standard"),
+        precision=PrecisionInput(preset="double"),
         offline=True,
     )
 
     simulator = _from_parameters(tmp_path, data, execution=execution)
 
     assert simulator.config.execution.backend_strategy == "numpy"
-    assert simulator.config.execution.precision == PrecisionConfig.standard()
+    assert simulator.config.execution.precision == PrecisionConfig.double()
     assert simulator.config.execution.offline is True
 
 
@@ -601,7 +601,7 @@ def test_setup_uses_resolved_backend_precision_frequency_and_runtime_fields(tmp_
     simulator.setup()
 
     assert simulator._backend.name == "numpy-cpu"
-    assert simulator._backend.precision == PrecisionConfig.standard()
+    assert simulator._backend.precision == PrecisionConfig.double()
     assert simulator._simulator.name == "rime"
     np.testing.assert_array_equal(
         simulator._frequencies_hz,

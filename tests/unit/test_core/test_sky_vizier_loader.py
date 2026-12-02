@@ -77,7 +77,7 @@ def test_vizier_loader_extracts_sources_from_fetched_catalog(monkeypatch):
         "nvss",
         flux_limit=1.0,
         max_rows=10,
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
     )
 
     assert sky.n_point_sources == 1
@@ -159,7 +159,7 @@ def test_vizier_point_loader_calls_helper_with_conforming_signature(
 ):
     """Every registered VizieR point loader must satisfy the helper signature."""
     calls = _install_signature_checking_spy(monkeypatch)
-    precision = PrecisionConfig.standard()
+    precision = PrecisionConfig.double()
 
     loader = loader_registry.loader(loader_name)
     result = loader(precision=precision, max_rows=5, **extra_kwargs)
@@ -176,7 +176,7 @@ def test_vizier_point_loader_calls_helper_with_conforming_signature(
 def test_vizier_point_loader_forwards_every_pass_through_argument(monkeypatch):
     """The wrapper must forward all optional arguments, not just ``precision``."""
     calls = _install_signature_checking_spy(monkeypatch)
-    precision = PrecisionConfig.precise()
+    precision = PrecisionConfig.extended()
 
     loader_registry.loader("nvss")(
         flux_limit=0.5,
@@ -221,7 +221,7 @@ def test_load_nvss_wrapper_reaches_the_fetch_boundary(monkeypatch):
     sky = loader_registry.loader("nvss")(
         flux_limit=1.0,
         max_rows=10,
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
     )
 
     assert fetched == ["nvss"]
@@ -261,7 +261,7 @@ def test_load_gleam_wrapper_reaches_the_fetch_boundary(monkeypatch):
     sky = vizier_point_catalogs.load_gleam(
         flux_limit=1.0,
         max_rows=10,
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
     )
 
     assert fetched == ["gleam_egc"]
@@ -399,7 +399,7 @@ HTML_200 = (200, b"<!doctype html><html><body>down for maintenance</body></html>
 
 def _load_nvss(region, **kwargs):
     return vizier_core._load_from_vizier_catalog(
-        "nvss", 0.0, precision=PrecisionConfig.standard(), region=region, **kwargs
+        "nvss", 0.0, precision=PrecisionConfig.double(), region=region, **kwargs
     )
 
 
@@ -1097,6 +1097,6 @@ def test_a_load_with_a_masked_integer_identifier_keeps_its_rows(monkeypatch):
     )
     monkeypatch.setattr(vizier_core, "_fetch_vizier_catalog", lambda **_kwargs: catalog)
     sky = vizier_core._load_from_vizier_catalog(
-        "nvss", 1.0, max_rows=10, precision=PrecisionConfig.standard()
+        "nvss", 1.0, max_rows=10, precision=PrecisionConfig.double()
     )
     assert list(sky.point.metadata.source_id) == ["7", ""]

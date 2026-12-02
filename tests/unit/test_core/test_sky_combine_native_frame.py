@@ -37,9 +37,7 @@ from radiosim.core.sky.containers._polarization_materialization import (
 from radiosim.core.sky.containers.point import TangentPolarizationFrame
 from tests.fixtures.configs import valid_config_mapping
 
-FLOAT64 = PrecisionConfig.standard().with_overrides(
-    sky_model={"healpix_maps": "float64"}
-)
+FLOAT64 = PrecisionConfig.double().with_overrides(sky_model={"healpix_maps": "float64"})
 FREQ_HZ = 150e6
 NSIDE = 2
 NPIX = 12 * NSIDE**2

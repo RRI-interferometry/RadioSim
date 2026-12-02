@@ -61,6 +61,7 @@ from radiosim.core.polarization_transport import (
     tangent_basis_angle,
     transport_linear_stokes,
 )
+from radiosim.core.precision import PHASE_PATH_REAL_DTYPE
 from radiosim.core.receptor import ResolvedReceptorSet
 from radiosim.core.runtime_config import ResolvedSolverExecutionConfig
 from radiosim.core.sky import (
@@ -445,10 +446,11 @@ def _calculate_visibility_healpix(
     n_baselines = len(selected_pairs)
     n_freqs = len(frequencies)
 
-    # Pre-compute baseline vectors in local ENU
+    # Pre-compute baseline vectors in local ENU.  The phase path is float64
+    # under every precision configuration.
     baseline_vectors = backend.asarray(
         instrument.baseline_vectors_enu_m,
-        dtype=backend.default_real_dtype,
+        dtype=PHASE_PATH_REAL_DTYPE,
     )
 
     logger.info(
@@ -547,9 +549,9 @@ def _calculate_visibility_healpix(
         dir_l = _pad_host_repeated(dir_l, source_bucket)
         dir_m = _pad_host_repeated(dir_m, source_bucket)
         dir_n = _pad_host_repeated(dir_n, source_bucket)
-        dir_l_xp = backend.asarray(dir_l, dtype=backend.default_real_dtype)
-        dir_m_xp = backend.asarray(dir_m, dtype=backend.default_real_dtype)
-        dir_n_xp = backend.asarray(dir_n, dtype=backend.default_real_dtype)
+        dir_l_xp = backend.asarray(dir_l, dtype=PHASE_PATH_REAL_DTYPE)
+        dir_m_xp = backend.asarray(dir_m, dtype=PHASE_PATH_REAL_DTYPE)
+        dir_n_xp = backend.asarray(dir_n, dtype=PHASE_PATH_REAL_DTYPE)
         kernel_n_visible = source_bucket.kernel_count
         logger.debug(
             "HEALPix source bucket at time step %d/%d: logical=%d, kernel=%d",

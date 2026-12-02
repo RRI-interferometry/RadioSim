@@ -167,7 +167,7 @@ def _healpix_model(*, polarized: bool = False) -> SkyModel:
         ),
         model_name="backend-test",
         brightness_conversion="rayleigh-jeans",
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
     )
 
 
@@ -347,13 +347,13 @@ def test_point_source_visibility_jax_matches_numpy(tmp_path):
 
 
 def test_point_source_fast_precision_casts_explicitly_at_output_boundary(tmp_path):
-    precision = PrecisionConfig.fast()
+    precision = PrecisionConfig.mixed()
     data = valid_config_mapping(
         tmp_path,
         baseline_selection={"correlations": "cross"},
         execution={
             "backend": "numpy",
-            "precision": {"preset": "fast"},
+            "precision": {"preset": "mixed"},
             "offline": True,
         },
     )
@@ -383,13 +383,13 @@ def test_point_source_fast_precision_casts_explicitly_at_output_boundary(tmp_pat
 def test_polarized_healpix_fast_precision_casts_explicitly_at_output_boundary(
     tmp_path,
 ):
-    precision = PrecisionConfig.fast()
+    precision = PrecisionConfig.mixed()
     data = valid_config_mapping(
         tmp_path,
         baseline_selection={"correlations": "cross"},
         execution={
             "backend": "numpy",
-            "precision": {"preset": "fast"},
+            "precision": {"preset": "mixed"},
             "offline": True,
         },
     )

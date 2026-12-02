@@ -34,7 +34,7 @@ from radiosim.core.sky.containers.constants import (
 
 @pytest.fixture
 def precision() -> PrecisionConfig:
-    return PrecisionConfig.standard()
+    return PrecisionConfig.double()
 
 
 def _make_spectrum_sky(

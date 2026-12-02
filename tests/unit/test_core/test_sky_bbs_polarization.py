@@ -96,7 +96,7 @@ def dp3_fraction_and_angle(stokes_i0, q, u, terms, rotation_measure, lambda_ref)
 def _load(tmp_path: Path, columns: str, *rows: str, name: str = "pol.skymodel"):
     path = tmp_path / name
     path.write_text(f"# ({columns}) = format\n" + "\n".join(rows) + "\n")
-    return load_bbs(str(path), precision=PrecisionConfig.standard())
+    return load_bbs(str(path), precision=PrecisionConfig.double())
 
 
 def _loaded_qu(point, nu):
@@ -721,7 +721,7 @@ def test_healpix_route_follows_dp3(tmp_path):
     path = tmp_path / "mixed.skymodel"
     path.write_text(f"# ({MIXED_COLUMNS}) = format\n" + "\n".join(MIXED_ROWS) + "\n")
     # The preset that keeps HEALPix maps in float64.
-    sky = load_bbs(str(path), precision=PrecisionConfig.precise())
+    sky = load_bbs(str(path), precision=PrecisionConfig.extended())
     nside = 8
     maps = materialize_healpix_model(
         sky, nside=nside, frequencies=np.array(FREQUENCIES_HZ)
@@ -750,8 +750,8 @@ def test_healpix_route_follows_dp3(tmp_path):
 
 @pytest.mark.parametrize(
     "precision",
-    [PrecisionConfig.standard(), PrecisionConfig.fast()],
-    ids=["standard", "fast"],
+    [PrecisionConfig.double(), PrecisionConfig.mixed()],
+    ids=["double", "mixed"],
 )
 def test_dp3_polarization_forms_survive_write_bbs(tmp_path, precision):
     """load -> write -> load keeps every bit, and the result is still DP3's."""
@@ -817,7 +817,7 @@ def test_legacy_fixed_columns_have_no_reference_for_a_spectrum(tmp_path, terms):
         match=r"fixed\.skymodel, line 1: BBS source '': .* needs a positive "
         r"ReferenceFrequency, and the row has 0 Hz\. In the numeric layout",
     ):
-        load_bbs(str(path), precision=PrecisionConfig.standard())
+        load_bbs(str(path), precision=PrecisionConfig.double())
 
 
 @pytest.mark.parametrize(("q", "u", "v"), [("0", "0", "0"), ("0", "0", "0.4")])
@@ -826,7 +826,7 @@ def test_legacy_fixed_columns_rotate_nothing_without_q_or_u(tmp_path, q, u, v):
     beside a Stokes V (decision D09 item 1, as the owner accepted it)."""
     path = tmp_path / "fixed.skymodel"
     path.write_text(f"10.0 20.0 5.0 {q} {u} {v} 0 0 3.0 0 0 0\n")
-    point = load_bbs(str(path), precision=PrecisionConfig.standard()).point
+    point = load_bbs(str(path), precision=PrecisionConfig.double()).point
     np.testing.assert_array_equal(point.ref_freq, [0.0])
     np.testing.assert_array_equal(point.stokes_v, [float(v)])
     np.testing.assert_array_equal(point.polarization.rotation_measure, [3.0])
@@ -836,7 +836,7 @@ def test_legacy_fixed_columns_carry_a_reference_frequency(tmp_path):
     """The seventh column of the 12-column form is the reference frequency."""
     path = tmp_path / "fixed.skymodel"
     path.write_text("10.0 20.0 5.0 0.5 -0.2 0.1 150e6 -0.7 3.0 0 0 0\n")
-    point = load_bbs(str(path), precision=PrecisionConfig.standard()).point
+    point = load_bbs(str(path), precision=PrecisionConfig.double()).point
     np.testing.assert_array_equal(point.ref_freq, [150e6])
     np.testing.assert_array_equal(point.spectral_index, [-0.7])
     np.testing.assert_array_equal(point.polarization.rotation_measure, [3.0])
@@ -846,7 +846,7 @@ def test_legacy_fixed_columns_load_flat_sources(tmp_path):
     """Files without a format line are outside DP3's rules and load as before."""
     path = tmp_path / "fixed.skymodel"
     path.write_text("10.0 20.0 5.0 0.5 -0.2 0.1 0 0 0 0 0 0\n")
-    point = load_bbs(str(path), precision=PrecisionConfig.standard()).point
+    point = load_bbs(str(path), precision=PrecisionConfig.double()).point
     np.testing.assert_array_equal(point.stokes_q, [0.5])
     np.testing.assert_array_equal(point.stokes_u, [-0.2])
     np.testing.assert_array_equal(point.ref_freq, [0.0])
@@ -1153,7 +1153,7 @@ def test_simulator_visibilities_match_explicit_reference_stokes(tmp_path, monkey
             rotation_measure=rotation_measure,
             ref_freq=np.full(3, NU0_HZ),
             model_name="explicit",
-            precision=PrecisionConfig.standard(),
+            precision=PrecisionConfig.double(),
         )
 
     explicit = explicit_sky(q0, u0)

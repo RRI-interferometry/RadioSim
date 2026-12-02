@@ -175,7 +175,7 @@ def test_visibility_and_top_level_defaults_match_target(tmp_path):
     assert config.beams.model.taper.edge_taper_db == 10.0
     assert config.baseline_selection.correlations == "all"
     assert config.execution.backend == "numpy"
-    assert config.execution.precision.preset == "standard"
+    assert config.execution.precision.preset == "double"
     assert config.execution.simulator == "rime"
     assert config.workflow == CliWorkflowConfig()
     assert collect_config_issues(config) == ()
@@ -265,13 +265,13 @@ def test_unknown_builtin_source_and_precision_leaf_are_rejected(tmp_path):
     data = valid_config_mapping(tmp_path)
     data["sky_model"]["sources"][0]["typo"] = True
     data["execution"]["precision"] = {
-        "coordinates": {"antenna_positions": "float64", "typo": "float32"}
+        "sky_model": {"flux": "float64", "typo": "float32"}
     }
 
     issues = collect_schema_issues(data)
 
     assert {issue.path for issue in issues} == {
-        "execution.precision.coordinates.typo",
+        "execution.precision.sky_model.typo",
         "sky_model.sources[0].test_sources.typo",
     }
 
@@ -284,7 +284,7 @@ def test_unknown_builtin_source_and_precision_leaf_are_rejected(tmp_path):
         ("location", {}, "instrument.location"),
         ("feeds", {}, "'receptors' section"),
         ("compute", {"backend": "numpy"}, "execution"),
-        ("precision", {"preset": "fast"}, "execution.precision"),
+        ("precision", {"preset": "mixed"}, "execution.precision"),
         ("simulators", {"name": "rime"}, "execution.simulator"),
         ("output", {}, "workflow"),
     ],
@@ -403,7 +403,7 @@ def test_deep_immutability_rejects_nested_assignment_and_mapping_mutation(tmp_pa
     with pytest.raises(ValidationError, match="frozen"):
         config.execution.backend = "jax"
     with pytest.raises(ValidationError, match="frozen"):
-        config.execution.precision.coordinates.uvw = "float32"
+        config.execution.precision.sky_model.flux = "float32"
     with pytest.raises(TypeError):
         config.instrument.diameter_overrides[0] = None
     with pytest.raises(TypeError):
@@ -436,7 +436,7 @@ def test_caller_owned_containers_are_copied(tmp_path):
     diameters = [{"antenna": {"kind": "number", "number": 0}, "diameter_m": 14.0}]
     options = {"max_rows": 5}
     source_entries = [{"kind": "nvss", "options": options}]
-    precision = {"coordinates": {"uvw": "float32"}}
+    precision = {"sky_model": {"flux": "float32"}}
     beam_assignments = [
         {
             "antenna": {"kind": "number", "number": 0},
@@ -452,13 +452,13 @@ def test_caller_owned_containers_are_copied(tmp_path):
     source_entries.append({"kind": "test_sources"})
     diameters[0]["diameter_m"] = 99.0
     options["max_rows"] = 6
-    precision["coordinates"]["uvw"] = "float64"
+    precision["sky_model"]["flux"] = "float64"
     beam_assignments[0]["antenna"]["number"] = 99
 
     assert len(config.sky_model.sources) == 1
     assert config.instrument.diameter_overrides[0].diameter_m == 14.0
     assert config.sky_model.sources[0].options["max_rows"] == 5
-    assert config.execution.precision.coordinates.uvw == "float32"
+    assert config.execution.precision.sky_model.flux == "float32"
     assert config.beams.assignments[0].antenna.number == 0
 
 
@@ -506,7 +506,7 @@ def test_standard_model_dump_mapping_round_trips_preset_precision(tmp_path):
     config = valid_input_config(tmp_path)
     dumped = config.model_dump(mode="json")
 
-    assert dumped["execution"]["precision"] == {"preset": "standard"}
+    assert dumped["execution"]["precision"] == {"preset": "double"}
     reparsed = RadioSimConfig.model_validate(dumped)
     bundle = resolve_config(
         dumped,
@@ -516,7 +516,7 @@ def test_standard_model_dump_mapping_round_trips_preset_precision(tmp_path):
         ),
     )
 
-    assert reparsed.execution.precision.preset == "standard"
+    assert reparsed.execution.precision.preset == "double"
     assert bundle.runtime.execution.precision.default == "float64"
 
 
@@ -585,7 +585,7 @@ def test_dump_config_preserves_paths_maps_order_precision_and_workflow(tmp_path)
     )
     data["execution"]["precision"] = {
         "default": "float32",
-        "coordinates": {"uvw": "float32"},
+        "sky_model": {"flux": "float32"},
         "accumulation": "float64",
         "output": "float32",
     }
@@ -615,7 +615,7 @@ def test_dump_config_preserves_paths_maps_order_precision_and_workflow(tmp_path)
         "max_rows": 5,
         "flux_limit": 0.5,
     }
-    assert document["execution"]["precision"]["coordinates"]["uvw"] == "float32"
+    assert document["execution"]["precision"]["sky_model"]["flux"] == "float32"
     assert document["workflow"]["collision_policy"] == "replace"
     assert "runtime" not in document
     assert "provenance" not in document
@@ -626,7 +626,7 @@ def test_dump_config_preserves_paths_maps_order_precision_and_workflow(tmp_path)
         "test_sources",
         "nvss",
     ]
-    assert bundle.runtime.execution.precision.coordinates.uvw == "float32"
+    assert bundle.runtime.execution.precision.sky_model.flux == "float32"
     assert bundle.workflow.output_dir == tmp_path / "custom-output"
 
 
@@ -785,7 +785,7 @@ def test_semantic_collector_aggregates_stably_without_mutating_config(tmp_path):
         obs_time={"duration_seconds": 1.0, "time_step_seconds": 2.0},
         execution={
             "backend": "jax",
-            "precision": {"preset": "ultra", "output": "float128"},
+            "precision": {"preset": "extended", "output": "float128"},
         },
         workflow={"collision_policy": "error"},
     )
@@ -800,7 +800,7 @@ def test_semantic_collector_aggregates_stably_without_mutating_config(tmp_path):
     )
     assert {
         "execution.precision",
-        "execution.precision.preset.ultra",
+        "execution.precision.preset.extended",
         "obs_time.time_step_seconds",
     } <= {item.path for item in first}
     assert config.model_dump(mode="json") == before

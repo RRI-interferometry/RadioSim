@@ -404,7 +404,7 @@ def test_rime_gaussian_at_a_pole_has_its_shape(
             np.ones(1),
             spectral_index=np.zeros(1),
             reference_frequency=100e6,
-            precision=PrecisionConfig.standard(),
+            precision=PrecisionConfig.double(),
             major_arcsec=np.array([major_arcsec]),
             minor_arcsec=np.array([minor_arcsec]),
             pa_deg=np.array([pa_deg]),
@@ -501,9 +501,8 @@ def test_galactic_map_pixels_next_to_the_pole_rotate_exactly() -> None:
     intensity = np.zeros(npix)
     intensity[pixels] = 1.0
     angle_in = 0.3
-    precision = PrecisionConfig.standard().with_overrides(
+    precision = PrecisionConfig.double().with_overrides(
         sky_model={
-            "source_positions": "float64",
             "flux": "float64",
             "spectral_index": "float64",
             "healpix_maps": "float64",

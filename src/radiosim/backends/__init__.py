@@ -35,15 +35,15 @@ True
 With precision control:
 
 >>> from radiosim.core.precision import PrecisionConfig
->>> get_backend("numpy", precision="fast").name  # Use fast preset
+>>> get_backend("numpy", precision="mixed").name  # Use the mixed preset
 'numpy-cpu'
->>> get_backend("numpy", precision=PrecisionConfig.standard()).name
+>>> get_backend("numpy", precision=PrecisionConfig.double()).name
 'numpy-cpu'
 
-``PrecisionConfig.precise()`` and ``PrecisionConfig.ultra()`` request
+``PrecisionConfig.extended()`` requests
 ``float128``, which the NumPy backend rejects with
 ``BackendNotAvailableError`` on platforms that do not provide it (Apple
-Silicon among them), so they are not shown as executed examples here.
+Silicon among them), so it is not shown as an executed example here.
 """
 
 from typing import TYPE_CHECKING, Union
@@ -122,7 +122,7 @@ def get_backend(
         Precision configuration. Can be:
 
         - None: Use the standard precision preset
-        - str: Preset name ("standard", "fast", "precise", "ultra")
+        - str: Preset name ("single", "mixed", "double", "extended")
         - PrecisionConfig: Full configuration object
     **kwargs
         Backend-specific options:
@@ -151,14 +151,14 @@ def get_backend(
     >>> backend = get_backend("numpy")
 
     >>> # With precision control
-    >>> backend = get_backend("numpy", precision="fast")
+    >>> backend = get_backend("numpy", precision="mixed")
 
     >>> # NumPy operations with a local Dask cluster
     >>> backend = get_backend("dask", mode="cpu", n_workers=4)
 
     >>> # JAX on an explicitly requested device, when available
     >>> from radiosim.core.precision import PrecisionConfig
-    >>> backend = get_backend("jax", device="cpu", precision=PrecisionConfig.fast())
+    >>> backend = get_backend("jax", device="cpu", precision=PrecisionConfig.mixed())
     """
     name = name.lower()
 

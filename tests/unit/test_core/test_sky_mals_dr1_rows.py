@@ -42,7 +42,7 @@ from tests.fixtures.mals_dr1_answers import (
     pointing_names,
 )
 
-PRECISION = PrecisionConfig.standard()
+PRECISION = PrecisionConfig.double()
 SPW_COLUMN = "SPW/WB"
 SPW_OF = {"spw2": "LSPW_2", "spw9": "LSPW_9"}
 # Deka et al. 2024, Table 1: reference frequency of the SPW2 / SPW9 images.

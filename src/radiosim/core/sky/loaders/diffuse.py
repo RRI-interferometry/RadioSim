@@ -250,7 +250,7 @@ def load_diffuse_sky(
     --------
     >>> freqs = np.linspace(100e6, 120e6, 20)
     >>> from radiosim.core.precision import PrecisionConfig
-    >>> precision = PrecisionConfig.standard()
+    >>> precision = PrecisionConfig.double()
     >>> sky = load_diffuse_sky(
     ...     model="gsm2008",
     ...     nside=32,

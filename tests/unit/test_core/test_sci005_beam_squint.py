@@ -218,7 +218,7 @@ def _resolve(
         overrides["receptors"] = receptors
     data = valid_config_mapping(tmp_path, **overrides)
     if beam_precision is not None:
-        data["execution"]["precision"] = {"jones": {"beam": beam_precision}}
+        data["execution"]["precision"] = {"default": beam_precision}
     return resolve_config(
         data,
         source=ConfigurationSource.for_mapping(

@@ -578,7 +578,7 @@ class _AnalyticScience:
 
 
 def _result_dtype(precision: PrecisionConfig) -> np.dtype[Any]:
-    requested = precision.jones.beam
+    requested = precision.default
     if requested == "float32":
         return np.dtype(np.complex64)
     if requested == "float64":

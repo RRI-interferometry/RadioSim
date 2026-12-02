@@ -66,7 +66,7 @@ from radiosim.core.precision import PrecisionConfig
 import radiosim.core.sky as sky
 
 assert "healpy" not in sys.modules
-sky.create_test_sources(precision=PrecisionConfig.standard())
+sky.create_test_sources(precision=PrecisionConfig.double())
 region = sky.SkyRegion.cone(0.0, 0.0, 5.0)
 import numpy as np
 region.contains(np.array([0.0]), np.array([0.0]))

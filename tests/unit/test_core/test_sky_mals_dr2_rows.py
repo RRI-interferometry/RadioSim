@@ -49,7 +49,7 @@ from tests.fixtures.mals_dr2_answers import (
     parse_answer,
 )
 
-PRECISION = PrecisionConfig.standard()
+PRECISION = PrecisionConfig.double()
 # Wagenveld et al. 2024, Sect. 2: "The zeroth order Taylor term image
 # represents the total intensity at the central frequency, 1.27 GHz".
 NOMINAL_HZ = 1270.0e6

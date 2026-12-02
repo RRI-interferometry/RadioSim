@@ -48,7 +48,7 @@ def test_region_masks_point_spectrum_like_scalar_columns(tmp_path, n_sources, n_
     region = SkyRegion.cone(ra_deg=10.0, dec_deg=-30.0, radius_deg=2.0)
 
     sky = load_pyradiosky_file(
-        str(path), region=region, precision=PrecisionConfig.standard()
+        str(path), region=region, precision=PrecisionConfig.double()
     )
 
     expected = np.arange(n_sources) < n_sources // 2

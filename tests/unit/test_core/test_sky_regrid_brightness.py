@@ -69,7 +69,7 @@ def _model(
     nested_maps: np.ndarray | None = None,
     polarized: bool = False,
 ) -> SkyModel:
-    precision = PrecisionConfig.standard().with_overrides(
+    precision = PrecisionConfig.double().with_overrides(
         sky_model={"healpix_maps": dtype}
     )
     maps = _nonuniform_temperatures(nside) if nested_maps is None else nested_maps

@@ -40,7 +40,7 @@ from radiosim.core.sky.operations import subtraction
 from radiosim.core.sky.operations.subtraction import _detect_local_maxima_above
 from radiosim.core.sky.support.frequencies import match_channel_index
 
-PRECISION = PrecisionConfig.precise()
+PRECISION = PrecisionConfig.extended()
 NSIDE = 32
 NPIX = hp.nside2npix(NSIDE)
 RESOL = hp.nside2resol(NSIDE)

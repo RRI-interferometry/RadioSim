@@ -43,12 +43,12 @@ from radiosim.core.sky.containers import (
 
 @pytest.fixture
 def precision() -> PrecisionConfig:
-    return PrecisionConfig.standard()
+    return PrecisionConfig.double()
 
 
 @pytest.fixture
 def fast_precision() -> PrecisionConfig:
-    return PrecisionConfig.fast()
+    return PrecisionConfig.mixed()
 
 
 # ---------------------------------------------------------------------------

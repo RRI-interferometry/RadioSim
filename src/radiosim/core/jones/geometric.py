@@ -65,24 +65,30 @@ def geometric_phase(
         ``(n_baselines, 3)`` baseline vectors in wavelengths, from
         :func:`uvw_in_wavelengths`.
     dir_l, dir_m, dir_n : array
-        ``(n_dir,)`` direction cosines **already in the backend's array domain
-        and in the backend's resolved real dtype**.  They are passed as arrays
-        rather than as a :class:`~radiosim.core.jones.directions.DirectionBatch`
-        deliberately: the batch is the host-side description of the directions,
-        while the phase is the
-        hottest array expression in the solver and must run in whatever real
-        precision ``PrecisionConfig`` resolved -- ``float32`` under the ``fast``
-        preset -- not silently in the batch's ``float64``.
+        ``(n_dir,)`` direction cosines in the backend's array domain.
     backend : ArrayBackend
         The backend whose ``exp`` evaluates the phase.
 
     Returns
     -------
     array
-        ``(n_baselines, n_dir)`` complex phase factors.
+        ``(n_baselines, n_dir)`` ``complex128`` phase factors.
+
+    Notes
+    -----
+    The phase path is ``float64`` under every precision configuration: every
+    input is brought to ``float64`` here, so the phase argument is formed in
+    ``float64`` and the phasor is ``complex128`` whatever dtype a caller
+    passes.  The argument grows with baseline length, so its absolute rounding
+    error in ``float32`` (about ``6e-8`` of its value) would grow with it.
     """
-    bl_u = uvw_wavelengths[:, 0:1]
-    bl_v = uvw_wavelengths[:, 1:2]
-    bl_w = uvw_wavelengths[:, 2:3]
+    real = np.float64
+    uvw = backend.asarray(uvw_wavelengths, dtype=real)
+    bl_u = uvw[:, 0:1]
+    bl_v = uvw[:, 1:2]
+    bl_w = uvw[:, 2:3]
+    dir_l = backend.asarray(dir_l, dtype=real)
+    dir_m = backend.asarray(dir_m, dtype=real)
+    dir_n = backend.asarray(dir_n, dtype=real)
     b_dot_s = bl_u * dir_l + bl_v * dir_m + bl_w * (dir_n - 1.0)
     return backend.exp(-2j * np.pi * b_dot_s)

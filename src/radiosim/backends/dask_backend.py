@@ -21,7 +21,7 @@ Usage:
 
 With precision control:
     >>> from radiosim.core.precision import PrecisionConfig
-    >>> backend = get_backend("dask", precision="fast")
+    >>> backend = get_backend("dask", precision="mixed")
 
 The strict high-level resolver rejects incompatible Dask/float128 requests
 before constructing this lower-level backend.
@@ -84,7 +84,7 @@ class DaskBackend(ArrayBackend):
 
         >>> # With precision control
         >>> from radiosim.core.precision import PrecisionConfig
-        >>> backend = DaskBackend(precision="fast")
+        >>> backend = DaskBackend(precision="mixed")
     """
 
     def __init__(
@@ -113,7 +113,7 @@ class DaskBackend(ArrayBackend):
         precision : PrecisionConfig, str, or None
             Precision configuration. Can be:
             - None: Use the standard precision preset
-            - str: Preset name ("standard", "fast", "precise", "ultra")
+            - str: Preset name ("single", "mixed", "double", "extended")
             - PrecisionConfig: Full configuration object
             Note: float128 is not supported and falls back to float64.
 

@@ -15,7 +15,7 @@ def _mapping(
     nside=4,
     samples=49,
     budget=1 << 28,
-    precision="standard",
+    precision="double",
 ):
     mapping = valid_config_mapping(tmp_path)
     mapping["obs_time"] = {
@@ -43,7 +43,7 @@ def _mapping(
 
 
 @pytest.mark.parametrize("setup_first", [False, True])
-@pytest.mark.parametrize("precision", ["standard", "fast"])
+@pytest.mark.parametrize("precision", ["double", "mixed"])
 @pytest.mark.parametrize("dimensions", [(4, 3, 4, 49), (8, 6, 8, 97)])
 def test_public_mmode_memory_estimate_uses_resolved_dimensions(
     tmp_path, monkeypatch, setup_first, precision, dimensions

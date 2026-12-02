@@ -920,7 +920,7 @@ def _workload_healpix_model(*, polarized: bool) -> SkyModel:
         ),
         model_name="tier6a-workload",
         brightness_conversion="rayleigh-jeans",
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
     )
 
 
@@ -1240,7 +1240,7 @@ def test_point_target_combine_still_drops_a_hybrid_contributor_maps() -> None:
     (``tests/unit/test_core/test_hybrid_visibility.py``).  This test pins both
     halves of that boundary.
     """
-    precision = PrecisionConfig.standard()
+    precision = PrecisionConfig.double()
     frequencies = np.asarray([100e6, 150e6], dtype=np.float64)
     npix = 12
     point_only = create_from_arrays(
@@ -1294,7 +1294,7 @@ def test_healpix_target_combine_rasterizes_only_behind_the_new_opt_in() -> None:
     configuration can only reach it by setting
     ``visibility.allow_lossy_point_rasterization``.
     """
-    precision = PrecisionConfig.standard()
+    precision = PrecisionConfig.double()
     frequencies = np.asarray([100e6, 150e6], dtype=np.float64)
     npix = 12
     point_only = create_from_arrays(
@@ -1348,7 +1348,7 @@ def test_point_target_combine_rejects_a_healpix_only_contributor() -> None:
 
     The rejection message names ``hybrid`` as the lossless alternative.
     """
-    precision = PrecisionConfig.standard()
+    precision = PrecisionConfig.double()
     frequencies = np.asarray([100e6, 150e6], dtype=np.float64)
     point_only = create_from_arrays(
         ra_rad=np.asarray([0.1]),
@@ -1954,7 +1954,7 @@ def test_an_explicit_process_request_is_rejected_and_auto_degradation_recorded(
         load_models_parallel(
             loaders,
             2,
-            precision=PrecisionConfig.standard(),
+            precision=PrecisionConfig.double(),
             strict=True,
             executor="process",
         )
@@ -1963,7 +1963,7 @@ def test_an_explicit_process_request_is_rejected_and_auto_degradation_recorded(
         models, record = load_models_parallel(
             loaders,
             2,
-            precision=PrecisionConfig.standard(),
+            precision=PrecisionConfig.double(),
             strict=True,
             executor="auto",
         )
@@ -2410,7 +2410,7 @@ def test_shipped_realistic_foreground_config_cannot_run_at_this_gate(
     sky = load_gleam(
         flux_limit=1000.0,
         max_rows=1,
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
     )
     assert sky.n_point_sources == 1
 

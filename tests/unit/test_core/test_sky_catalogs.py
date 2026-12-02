@@ -331,7 +331,7 @@ def test_load_racs_names_its_table_and_region_on_a_network_error(
     region = SkyRegion.cone(150.0, -30.0, 0.5)
     with pytest.raises(RuntimeError) as raised:
         _ = racs_mod.load_racs(
-            "low", flux_limit=0.1, precision=PrecisionConfig.standard(), region=region
+            "low", flux_limit=0.1, precision=PrecisionConfig.double(), region=region
         )
     table = RACS_CATALOGS["low"].tap_table
     assert f"({CASDA_TAP_URL}, table {table!r}, {region!r})" in str(raised.value)

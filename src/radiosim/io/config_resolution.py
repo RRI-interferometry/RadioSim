@@ -77,7 +77,7 @@ from radiosim.io.instrument_config import (
 
 SourceKind = Literal["yaml", "mapping", "model", "parameters"]
 BackendStrategy = Literal["auto", "numpy", "jax", "dask"]
-PrecisionPreset = Literal["standard", "fast", "precise", "ultra"]
+PrecisionPreset = Literal["single", "mixed", "double", "extended"]
 
 _STAGE_ORDER = {
     "source": 0,
@@ -409,6 +409,19 @@ class SimulationOverrides(StrictFrozenModel):
     location: InstrumentLocationConfig | None = None
     start_time: str | None = None
     simulator: Literal["rime"] | None = None
+
+    @field_validator("precision", mode="before")
+    @classmethod
+    def reject_removed_preset(cls, value: Any) -> Any:
+        """Name the replacement of a removed preset instead of a bare literal error."""
+        from radiosim.core.precision import (
+            REMOVED_PRESET_REPLACEMENTS,
+            removed_preset_message,
+        )
+
+        if isinstance(value, str) and value in REMOVED_PRESET_REPLACEMENTS:
+            raise ValueError(removed_preset_message(value))
+        return value
 
     @field_validator("start_time")
     @classmethod

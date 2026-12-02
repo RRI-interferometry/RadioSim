@@ -147,7 +147,7 @@ def test_pixel_solid_angle_is_used_by_combine_and_diagnostics(monkeypatch):
         ref_nside=8,
         ref_freqs=freqs,
         brightness_conversion="rayleigh-jeans",
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
     )
     assert model["healpix_maps"].shape == (1, npix)
     assert calls == [8, 8, 8]
@@ -491,17 +491,18 @@ def _basic_columns(n=3):
 
 
 def test_point_source_data_from_mapping_builds_valid_object():
-    precision = PrecisionConfig.standard()
+    precision = PrecisionConfig.double()
     psd = point_source_data_from_mapping(_basic_columns(), precision)
     assert isinstance(psd, PointSourceData)
     assert psd.n_sources == 3
 
 
 def test_point_source_data_from_mapping_applies_precision_dtypes():
-    precision = PrecisionConfig.fast()  # source_positions/flux/si all float32
+    precision = PrecisionConfig.mixed()  # flux/si float32; positions float64
     psd = point_source_data_from_mapping(_basic_columns(), precision)
-    assert psd.ra_rad.dtype == np.float32
-    assert psd.dec_rad.dtype == np.float32
+    # Source positions are part of the phase path: float64 under every preset.
+    assert psd.ra_rad.dtype == np.float64
+    assert psd.dec_rad.dtype == np.float64
     assert psd.flux.dtype == np.float32
     assert psd.spectral_index.dtype == np.float32
     assert psd.stokes_q.dtype == np.float32
@@ -509,14 +510,14 @@ def test_point_source_data_from_mapping_applies_precision_dtypes():
 
 
 def test_point_source_data_from_mapping_standard_precision_float64():
-    precision = PrecisionConfig.standard()
+    precision = PrecisionConfig.double()
     psd = point_source_data_from_mapping(_basic_columns(), precision)
     assert psd.ra_rad.dtype == np.float64
     assert psd.flux.dtype == np.float64
 
 
 def test_point_source_data_from_mapping_optional_sub_blocks():
-    precision = PrecisionConfig.standard()
+    precision = PrecisionConfig.double()
     cols = _basic_columns()
     cols["rotation_measure"] = np.full(3, 2.0)
     cols["major_arcsec"] = np.full(3, 10.0)
@@ -543,7 +544,7 @@ def test_require_precision_raises_on_none():
 def test_resolve_combine_precision_from_models():
     from radiosim.core.sky.operations.factories import create_from_arrays
 
-    precision = PrecisionConfig.standard()
+    precision = PrecisionConfig.double()
     model = create_from_arrays(
         ra_rad=[0.1],
         dec_rad=[0.2],
@@ -564,8 +565,8 @@ def test_combine_models_empty_without_precision_raises():
 def test_resolve_combine_precision_prefers_explicit():
     from radiosim.core.sky.operations.factories import create_from_arrays
 
-    precision = PrecisionConfig.standard()
-    fast = PrecisionConfig.fast()
+    precision = PrecisionConfig.double()
+    fast = PrecisionConfig.mixed()
     model = create_from_arrays(
         ra_rad=[0.1],
         dec_rad=[0.2],
@@ -693,7 +694,7 @@ def test_skyh5_stokes_slice_to_kelvin_converts_jy_per_sr():
 def test_point_source_data_from_mapping_matches_create_from_arrays():
     from radiosim.core.sky.operations.factories import create_from_arrays
 
-    precision = PrecisionConfig.fast()
+    precision = PrecisionConfig.mixed()
     cols = _basic_columns()
     expected = create_from_arrays(
         ra_rad=cols["ra_rad"],

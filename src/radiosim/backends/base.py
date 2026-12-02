@@ -50,7 +50,7 @@ class ArrayBackend(ABC):
 
         # With precision control:
         >>> from radiosim.core.precision import PrecisionConfig
-        >>> backend = get_backend("numpy", precision=PrecisionConfig.fast())
+        >>> backend = get_backend("numpy", precision=PrecisionConfig.mixed())
     """
 
     _precision: Optional["PrecisionConfig"] = None

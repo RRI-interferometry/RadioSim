@@ -76,7 +76,7 @@ def log_polynomial(stokes_i: float, coeffs, ratio: float) -> float:
 def _load(tmp_path: Path, text: str, name: str = "sky.skymodel"):
     path = tmp_path / name
     path.write_text(text, encoding="utf-8")
-    return load_bbs(str(path), precision=PrecisionConfig.standard())
+    return load_bbs(str(path), precision=PrecisionConfig.double())
 
 
 def _stokes_at(point, freq_hz: float):
@@ -451,7 +451,7 @@ def test_write_bbs_round_trip_preserves_ordinary_and_log_spectra(tmp_path):
     # LogarithmicSI, ...
     assert [row[10] for row in rows] == ["false", "false", "true"]
 
-    reloaded = load_bbs(str(written), precision=PrecisionConfig.standard())
+    reloaded = load_bbs(str(written), precision=PrecisionConfig.double())
     assert reloaded.point is not None and original.point is not None
     np.testing.assert_array_equal(
         reloaded.point.ordinary_polynomial_mask, [True, True, False]

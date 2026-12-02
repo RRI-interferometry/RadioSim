@@ -22,7 +22,7 @@ from radiosim.core.sky.operations.factories import create_from_arrays
 def _load(tmp_path: Path, text: str, *, precision: PrecisionConfig | None = None):
     path = tmp_path / "sky.skymodel"
     path.write_text(text, encoding="utf-8")
-    return load_bbs(str(path), precision=precision or PrecisionConfig.standard())
+    return load_bbs(str(path), precision=precision or PrecisionConfig.double())
 
 
 def _point(tmp_path: Path, text: str):
@@ -49,7 +49,7 @@ def test_bbs_loader_parses_wsclean_format_with_metadata(tmp_path):
     sky = load_bbs(
         str(model_file),
         flux_limit=1.0,
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
     )
 
     assert sky.n_point_sources == 1
@@ -76,7 +76,7 @@ def test_bbs_loader_missing_file_has_actionable_error(tmp_path):
     missing = tmp_path / "missing.skymodel"
 
     with pytest.raises(OSError, match="Could not open BBS sky model file"):
-        load_bbs(str(missing), precision=PrecisionConfig.standard())
+        load_bbs(str(missing), precision=PrecisionConfig.double())
 
 
 # ---------------------------------------------------------------------------
@@ -296,7 +296,7 @@ ORDINARY_HEADER = (
     [
         (
             "a, POINT, 10deg, 20deg, 0, 0.5, 0.3, 0, 150e6, [-0.7, 0.1], false\n",
-            PrecisionConfig.standard(),
+            PrecisionConfig.double(),
             r"line 2: BBS source 'a': an ordinary-polynomial row "
             r"\(LogarithmicSI=false\) with Stokes I = 0 cannot carry Q, U or V "
             r"\(Q = 0\.5, U = 0\.3, V = 0\)",
@@ -304,13 +304,13 @@ ORDINARY_HEADER = (
         (
             "b, POINT, 10deg, 20deg, 1, 0, 0, 0, 150e6, [-0.7, 0.1], false\n"
             "z, POINT, 11deg, 21deg, 0, 0, 0, -0.25, 150e6, [-0.7, 0.1], false\n",
-            PrecisionConfig.standard(),
+            PrecisionConfig.double(),
             r"line 3: BBS source 'z': an ordinary-polynomial row "
             r"\(LogarithmicSI=false\) with Stokes I = 0 cannot carry",
         ),
         (
             "a, POINT, 10deg, 20deg, 1e-50, 0.5, 0.3, 0, 150e6, [-0.7, 0.1], false\n",
-            PrecisionConfig.fast(),
+            PrecisionConfig.mixed(),
             r"line 2: BBS source 'a': an ordinary-polynomial row "
             r"\(LogarithmicSI=false\) with Stokes I = 1e-50, which is 0 in the "
             r"float32 flux precision, cannot carry",
@@ -336,7 +336,7 @@ def test_zero_reference_ordinary_row_removed_by_the_flux_limit_loads(tmp_path):
         + "z, POINT, 11deg, 21deg, 0, 0.5, 0.3, 0, 150e6, [-0.7, 0.1], false\n",
         encoding="utf-8",
     )
-    sky = load_bbs(str(path), flux_limit=0.5, precision=PrecisionConfig.standard())
+    sky = load_bbs(str(path), flux_limit=0.5, precision=PrecisionConfig.double())
     assert sky.point is not None
     np.testing.assert_array_equal(sky.point.flux, [1.0])
 
@@ -355,7 +355,7 @@ def test_region_filter_refusing_a_position_names_the_line(tmp_path, dec):
     )
     region = SkyRegion.cone(ra_deg=10.0, dec_deg=20.0, radius_deg=30.0)
     with pytest.raises(ValueError) as excinfo:
-        load_bbs(str(path), region=region, precision=PrecisionConfig.standard())
+        load_bbs(str(path), region=region, precision=PrecisionConfig.double())
     assert re.match(
         r".*sky\.skymodel, line 3: BBS source 'far': the region filter refuses "
         r"the position Ra = 11 deg, Dec = ",
@@ -531,8 +531,8 @@ def test_unreadable_values_name_the_file_and_the_line(tmp_path, text):
 # ---------------------------------------------------------------------------
 
 PRECISIONS = [
-    pytest.param(PrecisionConfig.standard, id="standard"),
-    pytest.param(PrecisionConfig.fast, id="fast"),
+    pytest.param(PrecisionConfig.double, id="double"),
+    pytest.param(PrecisionConfig.mixed, id="mixed"),
 ]
 
 
@@ -543,7 +543,7 @@ def _sky(n=3, *, precision=None, **fields):
         "flux": np.linspace(0.1, 3.3, n),
         "spectral_index": np.linspace(-1.1, 0.3, n),
         "reference_frequency": 125584411.621094,
-        "precision": precision or PrecisionConfig.standard(),
+        "precision": precision or PrecisionConfig.double(),
     }
     values.update(fields)
     return create_from_arrays(**values)

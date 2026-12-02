@@ -27,7 +27,7 @@ from radiosim.core.sky.operations.factories import create_empty
 
 @pytest.fixture
 def precision():
-    return PrecisionConfig.standard()
+    return PrecisionConfig.double()
 
 
 @pytest.fixture
@@ -446,8 +446,8 @@ class TestMemmapAndEquality:
         compare as unequal even when the only differences are representation
         error.  ``is_close`` is the appropriate tool for cross-precision
         comparisons."""
-        f32 = PrecisionConfig.fast()
-        f64 = PrecisionConfig.precise()
+        f32 = PrecisionConfig.mixed()
+        f64 = PrecisionConfig.extended()
         sky_f32 = make_point_model(n=5, precision=f32, seed=42)
         sky_f64 = make_point_model(n=5, precision=f64, seed=42)
         # The two models hold the same logical sky; their array dtypes differ.
@@ -517,7 +517,7 @@ class TestRandomTestSourceDistribution:
             seed=seed,
             dec_deg=dec_deg,
             dec_range_deg=dec_range_deg,
-            precision=precision or PrecisionConfig.standard(),
+            precision=precision or PrecisionConfig.double(),
         )
 
     def test_full_sky_fraction_beyond_sixty_degrees(self):
@@ -556,9 +556,11 @@ class TestRandomTestSourceDistribution:
         ks = stats.kstest(dec, lambda d: (np.sin(d) - sin_lo) / (sin_hi - sin_lo))
         assert ks.pvalue > self._P_FLOOR, ks
 
-    # Declination dtypes the generator returned before the fix, per preset.
+    # Declination dtypes per preset: source positions are part of the phase
+    # path and are float64 under every preset (owner decision D08).
     @pytest.mark.parametrize(
-        ("precision_name", "dtype"), [("standard", np.float64), ("fast", np.float32)]
+        ("precision_name", "dtype"),
+        [("double", np.float64), ("mixed", np.float64), ("single", np.float64)],
     )
     @pytest.mark.parametrize(
         ("dec_deg", "dec_range_deg", "lo", "hi"),
