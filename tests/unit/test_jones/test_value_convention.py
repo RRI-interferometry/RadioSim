@@ -19,7 +19,6 @@ from typing import Any
 import numpy as np
 import pytest
 
-from radiosim.core.jones_terms import VALUE_CONVENTION_SNAPSHOT_KEY
 from tests.unit.test_core.test_jones_resolution import (
     resolve_for,
     solver_components_with_jones,
@@ -320,6 +319,8 @@ def test_the_record_keeps_the_typed_values_and_names_their_convention(
         "Kd": {"delay_s": 2.0e-9},
         "M": {"matrix": [[1.02, 0.98], [0.99, 1.01]]},
     }
+    from radiosim.core.jones_terms import VALUE_CONVENTION_SNAPSHOT_KEY
+
     resolved = resolve_for(tmp_path, jones)
     snapshots = resolved.provenance.term_snapshots
 
@@ -349,6 +350,8 @@ def test_a_run_with_no_complex_value_records_no_convention(tmp_path) -> None:
         "D": {"d_terms": {"kind": "ixr", "ixr_db": 20.0}},
         "X": {"delay_s": 1.0e-9},
     }
+    from radiosim.core.jones_terms import VALUE_CONVENTION_SNAPSHOT_KEY
+
     resolved = resolve_for(tmp_path, jones)
 
     assert resolved.value_convention is None

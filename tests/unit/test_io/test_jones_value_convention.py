@@ -269,14 +269,16 @@ def test_a_yaml_document_without_the_field_fails_schema_validation(tmp_path) -> 
         load_config(path)
 
 
-def test_an_unknown_convention_is_rejected(tmp_path) -> None:
-    with pytest.raises(ValidationError):
+def test_an_unknown_convention_is_rejected_listing_the_two_values(tmp_path) -> None:
+    with pytest.raises(ValidationError) as caught:
         _validate(
             _document(
                 tmp_path,
                 {"value_convention": "casa", "G": {"phase_error_rad": 0.2}},
             )
         )
+
+    assert "'casa_disk' or 'pyuvdata'" in str(caught.value)
 
 
 # ---------------------------------------------------------------------------
