@@ -70,7 +70,34 @@ def _sky(precision: PrecisionConfig, ra_deg: float) -> SkyModel:
     )
 
 
-def _mapping(tmp_path: Path, preset: str) -> dict[str, Any]:
+#: The contents of ``single`` and ``mixed``, written as custom precisions so the
+#: same document is valid before and after the presets were renamed: the test
+#: then fails on the old tree for the phase error, not for a missing name.
+_CONTENTS: dict[str, dict[str, Any]] = {
+    "single": {
+        "default": "float32",
+        "accumulation": "float32",
+        "output": "float32",
+        "sky_model": {
+            "flux": "float32",
+            "spectral_index": "float32",
+            "healpix_maps": "float32",
+        },
+    },
+    "mixed": {
+        "default": "float32",
+        "accumulation": "float64",
+        "output": "float32",
+        "sky_model": {
+            "flux": "float32",
+            "spectral_index": "float32",
+            "healpix_maps": "float32",
+        },
+    },
+}
+
+
+def _mapping(tmp_path: Path, precision: dict[str, Any]) -> dict[str, Any]:
     mapping = valid_config_mapping(tmp_path)
     rows = "".join(f"ANT{i} {i} 0 {e} 0.0 0.0 2.0\n" for i, e in enumerate(_EAST_M))
     Path(mapping["instrument"]["source"]["path"]).write_text(
@@ -93,7 +120,7 @@ def _mapping(tmp_path: Path, preset: str) -> dict[str, Any]:
     }
     mapping["execution"] = {
         **mapping["execution"],
-        "precision": {"preset": preset},
+        "precision": precision,
         "sky_loading": {"executor": "thread", "max_workers": 1},
     }
     return mapping
@@ -118,20 +145,20 @@ def _oracle_phasor(sample_time: Any, ra_deg: float, east_m: float) -> complex:
         return complex(mpmath.cos(phase), mpmath.sin(phase))
 
 
-@pytest.mark.parametrize("preset", ["single", "mixed"])
-def test_the_phase_of_a_single_precision_preset_matches_the_exact_oracle(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, preset: str
+@pytest.mark.parametrize("content", sorted(_CONTENTS))
+def test_the_phase_of_a_float32_compute_precision_matches_the_exact_oracle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, content: str
 ) -> None:
     from radiosim.core.sky.operations import parallel
 
     ra_deg = _source_ra_deg()
-    precision = getattr(PrecisionConfig, preset)()
+    precision = PrecisionConfig.model_validate(_CONTENTS[content])
     monkeypatch.setattr(
         parallel, "_run_one_loader", lambda *_args: _sky(precision, ra_deg)
     )
-    result = Simulator.from_mapping(_mapping(tmp_path, preset), base_dir=tmp_path).run(
-        progress=False
-    )
+    result = Simulator.from_mapping(
+        _mapping(tmp_path, _CONTENTS[content]), base_dir=tmp_path
+    ).run(progress=False)
     visibilities = np.asarray(result.visibilities)
     sample_time = result.time_grid.as_astropy()[0]
     checked = 0
@@ -179,11 +206,11 @@ def test_geometric_phase_is_complex128_for_float32_inputs() -> None:
     assert abs(complex(phasor[0, 0]) - exact) < 1e-10
 
 
-@pytest.mark.parametrize("preset", ["single", "mixed", "double"])
-def test_source_positions_are_stored_in_float64_under_every_preset(
-    preset: str,
+@pytest.mark.parametrize("content", sorted(_CONTENTS))
+def test_source_positions_are_stored_in_float64_under_float32_storage(
+    content: str,
 ) -> None:
-    sky = _sky(getattr(PrecisionConfig, preset)(), 33.3)
+    sky = _sky(PrecisionConfig.model_validate(_CONTENTS[content]), 33.3)
     assert sky.point is not None
     assert sky.point.ra_rad.dtype == np.float64
     assert sky.point.dec_rad.dtype == np.float64
