@@ -180,7 +180,9 @@ instrument:
 ```
 
 The retained file-format names are `radiosim`, `casa_loc`,
-`measurement_set`, `uvfits`, and `mwa_metafits`. A registry request is instead:
+`measurement_set`, `uvfits`, and `mwa_metafits`; an `mwa_metafits` source also
+needs `antenna_numbering` (see "MWA metafits antenna numbering" below). A
+registry request is instead:
 
 ```yaml
 instrument:
@@ -248,6 +250,35 @@ binary, `1.0e+8`, `.inf`/`.nan`, `null` and timestamps are read exactly as
 before. A float written without a decimal point, such as `1e8`, remains a
 string under YAML 1.1 as it always was: fields that accept numeric text read
 it, strict float fields reject it; write `1.0e+8` or `100000000.0`.
+
+## MWA metafits antenna numbering
+
+An `mwa_metafits` source now requires `antenna_numbering`, with no default, and
+a document without it is rejected. Before, the antennas were numbered by the
+TILEDATA `Antenna` column with no way to choose; that numbering is now
+`correlator_input`:
+
+```yaml
+instrument:
+  source:
+    kind: layout_file
+    path: 1088285600.metafits
+    format: mwa_metafits
+    telescope_name: MWA
+    antenna_numbering: correlator_input   # the numbers you had before
+```
+
+`tile` numbers by the `Tile` column (as pyuvdata does) and `tile_rank` numbers
+the tiles 1 to N in increasing `Tile` order (as WODEN does). The name is
+`TileName` in every case, and antenna order, baseline order and number-based
+`diameter_overrides` follow the chosen numbering. A non-MWA source that sets
+`antenna_numbering` is rejected. The chosen value appears as
+`antenna_numbering` in the instrument snapshot's `source` block, which only an
+`mwa_metafits` instrument has.
+
+UVFITS export now accepts antenna numbers up to 16777216 (it refused numbers
+above 254) and warns, with `UvfitsAntennaNumberWarning`, when any number is
+above 254.
 
 ## Baseline selection
 

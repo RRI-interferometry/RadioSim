@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import stat
 import sys
+import warnings
 from collections.abc import Sequence
 from ctypes import c_float
 from importlib import import_module
@@ -64,6 +65,17 @@ _MAX_PROJECTION_HISTORY_BYTES = 16_000
 # It removes NUL too, but a NUL name is refused when the instrument is resolved,
 # for every format.
 _READER_DELETED_NAME_CHARACTERS = frozenset("!\x07")
+# pyuvdata stores the antenna numbers of a UVFITS file in float32 random-group
+# parameters: 16777216 (2**24) and below read back exactly, while measured
+# files with 16777217 read back with wrong numbers or baselines.
+_MAX_UVFITS_ANTENNA_NUMBER = 16_777_216
+# The largest number the AIPS one-byte baseline code holds; RadioSim refused
+# larger numbers before, and some readers may still expect them.
+_LARGEST_AIPS_BASELINE_NUMBER = 254
+
+
+class UvfitsAntennaNumberWarning(UserWarning):
+    """A UVFITS file will hold antenna numbers above 254."""
 
 
 def _pyuvdata_version() -> str:
@@ -100,8 +112,12 @@ def uvfits_instrument_failures(instrument: ResolvedInstrument) -> list[str]:
     antenna_numbers = [antenna.id.number for antenna in instrument.antennas]
     if not 1 <= len(antenna_numbers) <= 255:
         failures.append("UVFITS requires 1 through 255 antennas")
-    if any(number < 0 or number > 254 for number in antenna_numbers):
-        failures.append("UVFITS antenna numbers must be in 0..254")
+    if any(
+        number < 0 or number > _MAX_UVFITS_ANTENNA_NUMBER for number in antenna_numbers
+    ):
+        failures.append(
+            f"UVFITS antenna numbers must be in 0..{_MAX_UVFITS_ANTENNA_NUMBER}"
+        )
     if len(set(antenna_numbers)) != len(antenna_numbers):
         failures.append("UVFITS antenna numbers must be unique")
     if any(
@@ -127,6 +143,32 @@ def uvfits_instrument_failures(instrument: ResolvedInstrument) -> list[str]:
     if not instrument.name.isascii():
         failures.append("UVFITS telescope name must be ASCII")
     return failures
+
+
+def warn_uvfits_antenna_numbers(instrument: ResolvedInstrument) -> None:
+    """Warn, once per run, that a UVFITS file will hold numbers above 254.
+
+    pyuvdata writes and reads such numbers back; the warning names readers
+    that may not, and the ways to keep the numbers small.
+    """
+    large = sorted(
+        antenna.id.number
+        for antenna in instrument.antennas
+        if antenna.id.number > _LARGEST_AIPS_BASELINE_NUMBER
+    )
+    if not large:
+        return
+    # One call site, so Python's default filter shows it once per run even
+    # when the pre-run check and the writer both call this.
+    warnings.warn(
+        f"UVFITS antenna numbers above {_LARGEST_AIPS_BASELINE_NUMBER} "
+        f"({len(large)} antennas, up to {large[-1]}): CASA's UVFITS importer "
+        "may fail on such a file. To avoid that, save a Measurement Set, or "
+        "number an mwa_metafits source with antenna_numbering "
+        "'correlator_input' or 'tile_rank'.",
+        UvfitsAntennaNumberWarning,
+        stacklevel=1,
+    )
 
 
 def uvfits_channel_failures(
@@ -176,6 +218,7 @@ def _validate_uvfits_representability(result: object) -> SimulationResult:
         failures.append(str(exc))
 
     failures.extend(uvfits_instrument_failures(typed.instrument))
+    warn_uvfits_antenna_numbers(typed.instrument)
     failures.extend(
         uvfits_channel_failures(typed.frequencies_hz, typed.channel_widths_hz)
     )

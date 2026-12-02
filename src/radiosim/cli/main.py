@@ -282,9 +282,10 @@ def simulate(
 
     --output and --format must agree, and the format must be able to hold the
     run. UVFITS needs evenly spaced channels as wide as their spacing, 1 to
-    255 antennas numbered 0 to 254, antenna names of at most 8 ASCII
-    characters, diameters exact in single precision and an ASCII telescope
-    name. A refusal exits 1 before the simulation starts.
+    255 antennas numbered 0 to 16777216 (numbers above 254 bring a warning:
+    CASA's UVFITS importer may fail on them), antenna names of at most 8
+    ASCII characters, diameters exact in single precision and an ASCII
+    telescope name. A refusal exits 1 before the simulation starts.
     """
     sys.exit(
         run_simulate_mode(

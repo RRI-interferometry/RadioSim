@@ -375,6 +375,9 @@ class ResolvedAntenna:
         object.__setattr__(self, "beam_id", normalized_beam_id)
 
 
+_MWA_ANTENNA_NUMBERINGS = frozenset({None, "tile", "correlator_input", "tile_rank"})
+
+
 def _normalize_sha256(value: object, *, field_name: str) -> str:
     normalized = _normalize_nonblank_string(value, field_name=field_name)
     if _SHA256_PATTERN.fullmatch(normalized) is None:
@@ -400,8 +403,19 @@ class InstrumentProvenance:
     pyuvdata_version: str | None
     source_sha256: str | None
     instrument_sha256: str
+    #: The TILEDATA numbering of an ``mwa_metafits`` source; None for any other.
+    antenna_numbering: str | None = None
 
     def __post_init__(self) -> None:
+        if self.antenna_numbering not in _MWA_ANTENNA_NUMBERINGS:
+            raise ValueError(
+                "antenna_numbering must be None or one of "
+                f"{sorted(n for n in _MWA_ANTENNA_NUMBERINGS if n is not None)}"
+            )
+        if (self.antenna_numbering is None) == (self.source_format == "mwa_metafits"):
+            raise ValueError(
+                "antenna_numbering is given exactly for an mwa_metafits source"
+            )
         schema_version = _normalize_nonblank_string(
             self.schema_version,
             field_name="schema_version",
@@ -705,6 +719,13 @@ class ResolvedInstrument:
                 "source_sha256": provenance.source_sha256,
                 "pyuvdata_version": provenance.pyuvdata_version,
                 "telescope_name_source": provenance.telescope_name_source.value,
+                # Only an mwa_metafits source records it, so the snapshot of
+                # every other source keeps its keys.
+                **(
+                    {"antenna_numbering": provenance.antenna_numbering}
+                    if provenance.antenna_numbering is not None
+                    else {}
+                ),
             },
             "location": {
                 "longitude_deg": self.location.longitude_deg,
@@ -1342,6 +1363,7 @@ def _create_resolved_instrument(  # pyright: ignore[reportUnusedFunction]
     location_separation_m: float | None,
     pyuvdata_version: str | None,
     source_sha256: str | None,
+    antenna_numbering: str | None = None,
 ) -> ResolvedInstrument:
     """Create a canonical instrument through the existing fingerprint seam."""
     canonical_antennas = _canonicalize_antennas(antennas)
@@ -1365,6 +1387,7 @@ def _create_resolved_instrument(  # pyright: ignore[reportUnusedFunction]
         pyuvdata_version=pyuvdata_version,
         source_sha256=source_sha256,
         instrument_sha256=instrument_sha256,
+        antenna_numbering=antenna_numbering,
     )
     return ResolvedInstrument(
         name=name,

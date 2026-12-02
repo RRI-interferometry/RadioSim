@@ -16,11 +16,12 @@ import hashlib
 import os
 import re
 import threading
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, replace
 from importlib import import_module
 from pathlib import Path
+from types import MappingProxyType
 from typing import Literal, Protocol, cast
 
 from radiosim.core.instrument_resolution import (
@@ -193,6 +194,8 @@ class LoadedInstrumentSource:
     registry_policy: Literal["offline", "allow_network"] | None
     pyuvdata_version: str | None
     source_sha256: str | None
+    #: The TILEDATA numbering chosen for an ``mwa_metafits`` source, else None.
+    antenna_numbering: str | None = None
 
 
 def _hash_file(path: Path) -> str:
@@ -474,12 +477,28 @@ def _optional_dependency_error(
     )
 
 
+MwaAntennaNumbering = Literal["tile", "correlator_input", "tile_rank"]
+# The TILEDATA column each numbering reads.
+_MWA_NUMBER_COLUMNS: Mapping[str, str] = MappingProxyType(
+    {"tile": "Tile", "correlator_input": "Antenna", "tile_rank": "Tile"}
+)
+
+
 def _load_mwa(
     path: Path,
     telescope_name: str,
+    antenna_numbering: MwaAntennaNumbering,
     *,
     module_importer: ModuleImporter,
 ) -> LoadedInstrumentSource:
+    """Load the TILEDATA tiles of one MWA metafits file.
+
+    Each tile has one row per polarization; the rows of one tile must agree.
+    ``antenna_numbering`` picks the number (see ``LayoutFileSourceConfig``);
+    the name is always ``TileName``.  The antennas are ordered by the chosen
+    number, which need not be the order of the other column.
+    """
+    number_column = _MWA_NUMBER_COLUMNS[antenna_numbering]
     try:
         fits_module = cast(_FitsModule, module_importer("astropy.io.fits"))
     except (ImportError, ModuleNotFoundError) as error:
@@ -497,13 +516,15 @@ def _load_mwa(
                 raise EmptyInstrumentError(
                     f"{path}: TILEDATA contains zero antenna records"
                 )
-            required = ("TileName", "Antenna", "East", "North", "Height")
+            required = ("TileName", number_column, "East", "North", "Height")
             names = tuple(table.names or ())
             missing = tuple(column for column in required if column not in names)
             if missing:
                 raise InstrumentFormatError(
                     f"{path}: TILEDATA is missing required column(s): "
                     + ", ".join(missing)
+                    + f" (antenna_numbering {antenna_numbering!r} reads "
+                    + f"{number_column})"
                 )
             row_count = len(table)
             if row_count == 0:
@@ -538,7 +559,7 @@ def _load_mwa(
             raw_name, reference=diagnostic_reference, label="antenna name"
         )
         number = normalize_antenna_number(
-            column_values["Antenna"][index], reference=diagnostic_reference
+            column_values[number_column][index], reference=diagnostic_reference
         )
         position = normalize_position(
             (
@@ -567,7 +588,7 @@ def _load_mwa(
         elif replace(previous, source_record=reference) != candidate:
             raise AntennaIdentifierError(
                 f"{path} {reference}: repeated MWA polarization records conflict "
-                f"for antenna {number}/{name}"
+                f"for {number_column} {number}/{name}"
             )
         else:
             row_indices[key].append(index)
@@ -582,6 +603,20 @@ def _load_mwa(
         )
         for key, antenna in by_identity.items()
     )
+    # Two names under one Tile, or one name under two, are refused here (as
+    # duplicate numbers or names) before any rank is taken.
+    validate_unique_antennas(collapsed, source_reference=str(path))
+    if antenna_numbering == "tile_rank":
+        by_tile = sorted(collapsed, key=lambda antenna: antenna.number)
+        collapsed = tuple(
+            replace(
+                antenna,
+                number=rank,
+                number_generated=True,
+                source_record=f"{antenna.source_record} (Tile {antenna.number})",
+            )
+            for rank, antenna in enumerate(by_tile, start=1)
+        )
     return LoadedInstrumentSource(
         source_kind="layout_file",
         source_reference=str(path),
@@ -594,6 +629,7 @@ def _load_mwa(
         registry_policy=None,
         pyuvdata_version=None,
         source_sha256=_hash_file(path),
+        antenna_numbering=antenna_numbering,
     )
 
 
@@ -1040,9 +1076,11 @@ def load_instrument_source(
         return _load_casa_loc(path, source.telescope_name)
     if source_format == "mwa_metafits":
         assert source.telescope_name is not None
+        assert source.antenna_numbering is not None
         return _load_mwa(
             path,
             source.telescope_name,
+            source.antenna_numbering,
             module_importer=module_importer,
         )
     return _load_dataset(

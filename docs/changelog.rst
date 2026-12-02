@@ -107,6 +107,38 @@ Added
 Changed
 ^^^^^^^
 
+- **Breaking:** an ``mwa_metafits`` instrument source requires
+  ``antenna_numbering``, with no default: ``tile`` (the TILEDATA ``Tile``
+  column, pyuvdata's numbering), ``correlator_input`` (the ``Antenna`` column,
+  the 0-based correlator input, which is what the loader used before) or
+  ``tile_rank`` (tiles numbered 1 to N in increasing ``Tile`` order, WODEN's
+  numbering). The name stays ``TileName``. Antenna order, baseline order and
+  number-based ``diameter_overrides`` follow the chosen numbering; the loader
+  does not assume the ``Antenna`` and ``Tile`` orders agree. The value is
+  recorded in the instrument snapshot's ``source`` block for an
+  ``mwa_metafits`` instrument only, and setting it for another format is
+  rejected. Checked against pyuvdata's metafits reader (``tile``), the
+  ``Antenna`` column (``correlator_input``) and WODEN's own ordering function
+  (``tile_rank``, from its source at commit ``675f261``) on 5 real metafits
+  files (pyuvdata's 4 test files and PyFHD's 1088285600, 128 tiles each, tile
+  IDs up to 168 and, in one, 1072): all three numberings agree on all 5. In
+  those 5 the ``Antenna`` and ``Tile`` orders are the same; a constructed
+  metafits whose orders differ is in the tests. See
+  :doc:`migration_guide`.
+- UVFITS export accepts antenna numbers above 254, up to 16,777,216, and warns
+  (``UvfitsAntennaNumberWarning``) that CASA's UVFITS importer may fail on such
+  a file, naming a Measurement Set and the two small MWA numberings as the
+  alternatives. pyuvdata stores the numbers in single-precision group
+  parameters: in a pyuvdata 3.2.1 write and read of 4 antennas, numbers up to
+  16,777,216 came back exactly and 16,777,217 came back wrong, so numbers
+  above 16,777,216 are refused before the run. Measured with pyuvdata 3.2.1,
+  numbers up to 1,036 (128 antennas), 2,047, 3,000, 65,535 and 70,000 (4
+  antennas each) were written and read back with the same numbers and
+  baselines. CASA 6.7.6's ``importuvfits`` read the files numbered up to
+  1,036, 2,047 and 3,000 and those of 256 and 300 antennas without failing, so
+  the warning is a caution, not a measured failure. The 1 to 255
+  antenna-count rule is unchanged, although pyuvdata wrote and read back 256
+  and 300 antennas.
 - ``load_diffuse_sky`` (``gsm2008``, ``gsm2016``, ``lfsm``, ``haslam``) and
   ``load_pysm3`` now default to ``brightness_conversion="rayleigh-jeans"``,
   the temperature definition their maps actually carry (pygdsm returns
@@ -374,7 +406,7 @@ Fixed
   - a run UVFITS cannot hold (c): unevenly spaced or unequal channels, a channel
     width that is not the spacing (the 100, 150, 200 MHz example of the CLI help
     with ``--format uvfits``), more than 255 antennas, or an antenna number above
-    254;
+    16777216 (above 254 at first; see the ``antenna_numbering`` entry);
   - for UVFITS, antenna names longer than 8 characters or not ASCII, antenna
     diameters that are not exact in single precision, and a telescope name that
     is not ASCII (c). UVFITS refused each of these after the run before as well

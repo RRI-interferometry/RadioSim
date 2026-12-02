@@ -492,14 +492,19 @@ not look at the output directory. UVFITS needs:
 
 - channels that are evenly spaced, of equal width, with the width equal to the
   spacing (one channel is always accepted);
-- 1 to 255 antennas, numbered 0 to 254, with names of at most 8 ASCII characters
-  that hold no ``!`` or BEL (pyuvdata's UVFITS reader deletes both);
+- 1 to 255 antennas, numbered 0 to 16777216 (pyuvdata stores the numbers as
+  single-precision values, exact up to ``2**24``), with names of at most 8
+  ASCII characters that hold no ``!`` or BEL (pyuvdata's UVFITS reader deletes
+  both);
 - antenna diameters that are exact in single precision (14.0 and 13.5 are, 14.6
   is not), because the antenna table stores them so;
 - an ASCII telescope name.
 
 A run that breaks one of these rules can be saved as HDF5 or a Measurement Set
-instead. An antenna name holding NUL is refused when the instrument is
+instead. A run with an antenna number above 254 is written to UVFITS with a
+warning that CASA's UVFITS importer may fail on the file; a Measurement Set, or
+for an ``mwa_metafits`` source the ``correlator_input`` or ``tile_rank``
+numbering, avoids that. An antenna name holding NUL is refused when the instrument is
 resolved, before any run and whatever the output, because no result format can
 store it; the message names the antenna.
 

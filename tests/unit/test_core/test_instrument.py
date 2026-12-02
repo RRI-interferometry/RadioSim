@@ -83,6 +83,7 @@ EXPECTED_FIELDS = {
         "pyuvdata_version",
         "source_sha256",
         "instrument_sha256",
+        "antenna_numbering",
     ),
     ResolvedInstrument: ("name", "location", "antennas", "provenance"),
 }

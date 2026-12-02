@@ -195,6 +195,7 @@ class StagedInstrumentProvenance:
     location_separation_m: float | None
     pyuvdata_version: str | None
     source_sha256: str | None
+    antenna_numbering: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -862,6 +863,7 @@ def resolve_instrument_source(
             location_separation_m=separation,
             pyuvdata_version=loaded.pyuvdata_version,
             source_sha256=loaded.source_sha256,
+            antenna_numbering=loaded.antenna_numbering,
         ),
     )
 
@@ -917,6 +919,7 @@ def _finalize_staged_instrument(
         location_separation_m=provenance.location_separation_m,
         pyuvdata_version=provenance.pyuvdata_version,
         source_sha256=provenance.source_sha256,
+        antenna_numbering=provenance.antenna_numbering,
     )
 
 

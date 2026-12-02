@@ -171,7 +171,12 @@ _REFUSALS: dict[str, tuple[dict[str, Any], dict[str, str], str]] = {
         {"frequencies": "100,101,102", "widths": "1,1,2"},
         "equal channel widths",
     ),
-    "antenna_number_255": ({"second_number": 255}, {}, "0..254"),
+    # pyuvdata reads back numbers up to 2**24 exactly, not beyond.
+    "antenna_number_beyond_2_24": (
+        {"second_number": 16_777_217},
+        {},
+        "0..16777216",
+    ),
     "antenna_count_256": ({"count": 256}, {}, "1 through 255 antennas"),
     "nine_character_name": (
         {"second_name": "ANTENNA_1"},
@@ -324,16 +329,19 @@ def test_simulate_decides_each_uvfits_antenna_limit_at_its_boundary(
 ) -> None:
     target = tmp_path / "result.uvfits"
     beyond = _layout(
-        tmp_path, second_number=255, second_name="ANTENNA_1", diameter_m="13.6"
+        tmp_path,
+        second_number=16_777_217,
+        second_name="ANTENNA_1",
+        diameter_m="13.6",
     )
     refused = _simulate(beyond, "--format", "uvfits", "--output", str(target))
     assert refused.exit_code == 1
     assert solver_entries == []
-    for message in ("0..254", "8 ASCII characters", "single-precision"):
+    for message in ("0..16777216", "8 ASCII characters", "single-precision"):
         assert message in _flat(refused.output)
 
     layout = _layout(
-        tmp_path, second_number=254, second_name="ANTENNA1", diameter_m="13.5"
+        tmp_path, second_number=16_777_216, second_name="ANTENNA1", diameter_m="13.5"
     )
 
     result = _simulate(layout, "--format", "uvfits", "--output", str(target))
@@ -438,7 +446,7 @@ def test_replacing_a_target_needs_a_writable_directory(tmp_path: Path) -> None:
     ("channel_width", "antenna_number", "message"),
     [
         (0.5, 1, "spacing must equal channel width"),
-        (1.0, 255, "UVFITS antenna numbers must be in 0..254"),
+        (1.0, 16_777_217, "UVFITS antenna numbers must be in 0..16777216"),
     ],
     ids=["channels", "antennas"],
 )
@@ -482,13 +490,15 @@ def test_validate_reports_channel_and_antenna_rules_together(tmp_path: Path) -> 
         tmp_path, workflow={"save_results": True, "result_format": "uvfits"}
     )
     mapping["obs_frequency"]["channel_width"] = 0.5
-    mapping["instrument"]["source"]["path"] = str(_layout(tmp_path, second_number=300))
+    mapping["instrument"]["source"]["path"] = str(
+        _layout(tmp_path, second_number=16_777_217)
+    )
     config_path = write_config_yaml(tmp_path, mapping, name="both.yaml")
 
     result = CliRunner().invoke(cli, ["validate", str(config_path)])
 
     assert result.exit_code == 1
-    assert "0..254" in result.output
+    assert "0..16777216" in result.output
     assert "spacing must equal channel width" in result.output
 
 
