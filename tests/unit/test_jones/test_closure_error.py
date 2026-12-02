@@ -254,12 +254,13 @@ def test_a_per_baseline_entry_overrides_the_array_wide_default(tmp_path) -> None
     resolved = resolve_for(
         tmp_path,
         {
+            "value_convention": "casa_disk",
             "M": {
                 "matrix": _complex_matrix(default),
                 "per_baseline": [
                     {"antennas": [0, 1], "matrix": _complex_matrix(override)}
                 ],
-            }
+            },
         },
     )
 
@@ -283,7 +284,7 @@ def test_a_baseline_named_by_nothing_is_left_exactly_alone(tmp_path) -> None:
                 "per_baseline": [
                     {"antennas": [0, 1], "matrix": _complex_matrix(override)}
                 ]
-            }
+            },
         },
     )
 
@@ -301,6 +302,7 @@ def test_a_pair_outside_the_selection_is_rejected_with_the_r14_message(
         resolve_for(
             tmp_path,
             {
+                "value_convention": "casa_disk",
                 "M": {
                     "per_baseline": [
                         {
@@ -308,7 +310,7 @@ def test_a_pair_outside_the_selection_is_rejected_with_the_r14_message(
                             "matrix": _complex_matrix(_NON_NEUTRAL[0]),
                         }
                     ]
-                }
+                },
             },
         )
 
@@ -331,6 +333,7 @@ def test_the_reversed_pair_of_a_selected_baseline_is_still_not_in_it(
         resolve_for(
             tmp_path,
             {
+                "value_convention": "casa_disk",
                 "M": {
                     "per_baseline": [
                         {
@@ -338,7 +341,7 @@ def test_the_reversed_pair_of_a_selected_baseline_is_still_not_in_it(
                             "matrix": _complex_matrix(_NON_NEUTRAL[0]),
                         }
                     ]
-                }
+                },
             },
         )
 
@@ -349,7 +352,13 @@ def test_a_duplicate_baseline_entry_is_rejected_with_the_r5_message(tmp_path) ->
     """The duplicate-entry message, in the bounded form that applies to ``M``."""
     entry = {"antennas": [0, 1], "matrix": _complex_matrix(_NON_NEUTRAL[0])}
     with pytest.raises(InvalidJonesConfigError) as caught:
-        resolve_for(tmp_path, {"M": {"per_baseline": [entry, dict(entry)]}})
+        resolve_for(
+            tmp_path,
+            {
+                "value_convention": "casa_disk",
+                "M": {"per_baseline": [entry, dict(entry)]},
+            },
+        )
 
     assert str(caught.value) == (
         "jones.M.per_baseline contains a duplicate entry for baseline (0, 1); "
@@ -377,7 +386,7 @@ def test_an_all_ones_configuration_is_rejected_with_the_r7_message(
                             "matrix": _complex_matrix(np.ones((2, 2))),
                         }
                     ]
-                }
+                },
             },
         )
 
@@ -398,7 +407,11 @@ def test_a_block_that_configures_no_matrix_at_all_is_the_same_rejection(
 def test_m_is_a_baseline_term_and_never_enters_the_chain(tmp_path) -> None:
     """The structural half of Workstream D's "enforce the distinction"."""
     resolved = resolve_for(
-        tmp_path, {"M": {"matrix": _complex_matrix(_NON_NEUTRAL[0])}}
+        tmp_path,
+        {
+            "value_convention": "casa_disk",
+            "M": {"matrix": _complex_matrix(_NON_NEUTRAL[0])},
+        },
     )
 
     assert resolved.chain_terms == ()
@@ -428,10 +441,11 @@ def test_a_closure_error_multiplies_the_finished_visibility_elementwise(
     left = np.array([[1.3 + 0.2j, 0.05 - 0.01j], [-0.02 + 0.03j, 0.7 - 0.4j]])
     right = np.array([[0.9 + 0.0j, 0.0 + 0.0j], [0.0 + 0.0j, 1.1 + 0.0j]])
     jones = {
+        "value_convention": "casa_disk",
         "M": {
             "matrix": _complex_matrix(right),
             "per_baseline": [{"antennas": [0, 1], "matrix": _complex_matrix(left)}],
-        }
+        },
     }
 
     clean = _cube(tmp_path, None)
@@ -459,6 +473,7 @@ def test_a_closure_error_changes_the_closure_phase_by_the_predicted_amount(
     """
     phases = {(0, 1): 0.37, (1, 2): -0.81, (0, 2): 0.19}
     jones = {
+        "value_convention": "casa_disk",
         "M": {
             "per_baseline": [
                 {
@@ -467,7 +482,7 @@ def test_a_closure_error_changes_the_closure_phase_by_the_predicted_amount(
                 }
                 for pair, phase in phases.items()
             ]
-        }
+        },
     }
     triangle = three_antenna_layout(tmp_path)
 
@@ -503,6 +518,7 @@ def test_a_closure_error_is_not_expressible_as_any_pair_of_antenna_gains(
     """
     triangle = three_antenna_layout(tmp_path)
     jones = {
+        "value_convention": "casa_disk",
         "M": {
             "per_baseline": [
                 {
@@ -510,7 +526,7 @@ def test_a_closure_error_is_not_expressible_as_any_pair_of_antenna_gains(
                     "matrix": _complex_matrix(np.full((2, 2), np.exp(1j * 0.6))),
                 }
             ]
-        }
+        },
     }
 
     clean = _cube(tmp_path, None, **triangle)
@@ -543,11 +559,12 @@ def test_a_configured_closure_error_changes_the_visibilities(tmp_path) -> None:
     perturbed = _cube(
         tmp_path,
         {
+            "value_convention": "casa_disk",
             "M": {
                 "matrix": _complex_matrix(
                     np.array([[1.02 + 0.0j, 1.0 + 0.01j], [1.0 - 0.01j, 0.98 + 0.0j]])
                 )
-            }
+            },
         },
     )
 
@@ -569,7 +586,10 @@ def test_a_complex_autocorrelation_factor_is_rejected_with_the_r17_message(
     with pytest.raises(InvalidJonesConfigError) as caught:
         resolve_for(
             tmp_path,
-            {"M": {"matrix": _complex_matrix(np.full((2, 2), 1.05 + 0.02j))}},
+            {
+                "value_convention": "casa_disk",
+                "M": {"matrix": _complex_matrix(np.full((2, 2), 1.05 + 0.02j))},
+            },
         )
 
     assert str(caught.value) == (
@@ -586,7 +606,10 @@ def test_an_autocorrelations_cross_hand_factor_may_be_complex(tmp_path) -> None:
     factor there is a description of a real effect and is accepted.
     """
     matrix = np.array([[1.05 + 0.0j, 0.9 - 0.2j], [1.1 + 0.3j, 0.98 + 0.0j]])
-    resolved = resolve_for(tmp_path, {"M": {"matrix": _complex_matrix(matrix)}})
+    resolved = resolve_for(
+        tmp_path,
+        {"value_convention": "casa_disk", "M": {"matrix": _complex_matrix(matrix)}},
+    )
 
     (term,) = resolved.baseline_terms
     np.testing.assert_allclose(term.matrices[0], matrix, rtol=0.0, atol=0.0)
@@ -598,11 +621,12 @@ def test_a_complex_error_on_a_cross_baseline_is_accepted(tmp_path) -> None:
     resolved = resolve_for(
         tmp_path,
         {
+            "value_convention": "casa_disk",
             "M": {
                 "per_baseline": [
                     {"antennas": [0, 1], "matrix": _complex_matrix(matrix)}
                 ]
-            }
+            },
         },
     )
 

@@ -517,6 +517,7 @@ def test_the_two_sky_paths_agree_with_six_direction_independent_terms_enabled(
     # matrix factors out of the source sum. Direction-dependent P/T/Z and the
     # baseline terms M/Q require their own non-factorized oracles.
     jones = {
+        "value_convention": "casa_disk",
         "G": {"amplitude_error": 0.3, "phase_error_rad": 0.4},
         "B": {"model": {"kind": "polynomial", "coefficients": [1.0, 0.25]}},
         "Rc": {"amplitude": 0.2, "cable_delay_s": 1.5e-7, "phase_rad": 0.3},
@@ -914,6 +915,7 @@ def test_enabling_a_jones_term_leaves_observability_bit_identical(
     without = plan_snapshot(None)
     with_terms = plan_snapshot(
         {
+            "value_convention": "casa_disk",
             "G": {"amplitude_error": 0.4, "phase_error_rad": 1.1},
             "B": {"model": {"kind": "polynomial", "coefficients": [1.0, 0.5]}},
         }
@@ -1020,6 +1022,7 @@ def test_both_sky_paths_carry_the_closure_error(tmp_path) -> None:
 
     matrix = np.array([[1.4 + 0.0j, 0.6 - 0.3j], [1.2 + 0.5j, 0.7 + 0.0j]])
     jones = {
+        "value_convention": "casa_disk",
         "M": {
             "matrix": [
                 [
@@ -1028,7 +1031,7 @@ def test_both_sky_paths_carry_the_closure_error(tmp_path) -> None:
                 ]
                 for row in (0, 1)
             ]
-        }
+        },
     }
 
     clean_point, clean_diffuse, _ = _baseline_path_cubes(tmp_path, None)
@@ -1163,6 +1166,7 @@ def test_the_closure_error_does_not_move_the_accumulation(tmp_path) -> None:
     )
 
     jones = {
+        "value_convention": "casa_disk",
         "M": {"matrix": [[[1.2, 0.0], [0.8, 0.1]], [[0.9, -0.2], [1.1, 0.0]]]},
         "Q": {"bandwidth_smearing": True, "time_smearing": True},
     }

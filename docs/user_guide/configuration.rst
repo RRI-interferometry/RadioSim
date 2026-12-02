@@ -928,6 +928,7 @@ its integration time come from the observation, not from the term.
 .. code-block:: yaml
 
    jones:
+     value_convention: casa_disk # required here: G, X, D and M carry complex values
      G:
        amplitude_error: 0.02
        phase_error_rad: 0.1
@@ -982,6 +983,17 @@ its integration time come from the observation, not from the term.
      Q:
        bandwidth_smearing: true  # both switches required; no default
        time_smearing: true
+
+``value_convention`` is the one key of the section that is not a term. It says
+whether the complex ``G``, ``B``, ``X``, ``D`` and ``M`` values are written in
+RadioSim's internal convention, which is what CASA reads from the Measurement
+Set and UVFITS files RadioSim writes (``casa_disk``), or in the conjugate
+convention of a pyuvdata ``UVData`` object, UVH5 and hera_sim (``pyuvdata``).
+It has no default: a document with a non-zero ``G`` phase, an ``X`` phase, or
+a ``B``, ``D`` or ``M`` value with an imaginary part is rejected without it,
+and a document with none of those is rejected with it. See
+:ref:`jones-value-convention` for the rule term by term, what it does not
+cover, and the measured CASA and hera_sim mappings.
 
 Terms are applied in the canonical chain order regardless of the order the keys
 appear in the document, so two files that enable the same terms produce the same

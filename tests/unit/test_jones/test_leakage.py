@@ -232,7 +232,8 @@ def test_the_ixr_parameterization_matches_carozzi_and_woan(
     leakage, and 30 dB must be about 3%, not about 94%.
     """
     resolved = resolve_for(
-        tmp_path, {"D": {"d_terms": {"kind": "ixr", "ixr_db": ixr_db}}}
+        tmp_path,
+        {"D": {"d_terms": {"kind": "ixr", "ixr_db": ixr_db}}},
     )
     term = resolved.term("D")
     assert term is not None
@@ -267,7 +268,10 @@ def test_the_ixr_phase_is_carried_onto_both_feeds(tmp_path) -> None:
     phase = 0.6
     resolved = resolve_for(
         tmp_path,
-        {"D": {"d_terms": {"kind": "ixr", "ixr_db": 26.0, "phase_rad": phase}}},
+        {
+            "value_convention": "casa_disk",
+            "D": {"d_terms": {"kind": "ixr", "ixr_db": 26.0, "phase_rad": phase}},
+        },
     )
     term = resolved.term("D")
     assert term is not None
@@ -448,7 +452,12 @@ def test_a_configured_leakage_changes_the_visibilities(tmp_path) -> None:
     baseline = _cube(tmp_path, None)
     perturbed = _cube(
         tmp_path,
-        {"D": {"d_terms": {"kind": "explicit", "d0": [0.02, 0.0], "d1": [0.0, 0.02]}}},
+        {
+            "value_convention": "casa_disk",
+            "D": {
+                "d_terms": {"kind": "explicit", "d0": [0.02, 0.0], "d1": [0.0, 0.02]}
+            },
+        },
     )
 
     scale = float(np.max(np.abs(baseline)))
@@ -499,6 +508,7 @@ def test_an_unpolarized_source_acquires_exactly_the_predicted_cross_hands(
         (1, 1): -0.024 + 0.008j,
     }
     jones = {
+        "value_convention": "casa_disk",
         "D": {
             "d_terms": {"kind": "explicit", "d0": [0.0, 0.0], "d1": [0.0, 0.0]},
             "per_antenna": [
@@ -509,7 +519,7 @@ def test_an_unpolarized_source_acquires_exactly_the_predicted_cross_hands(
                 }
                 for (antenna, feed), value in leakages.items()
             ],
-        }
+        },
     }
 
     clean = _cube(tmp_path, None, polarized=False)
@@ -543,6 +553,7 @@ def test_the_leakage_multiplies_the_visibility_on_both_sides(tmp_path) -> None:
     d_p = (0.04 + 0.02j, -0.01 + 0.03j)
     d_q = (-0.02 - 0.05j, 0.06 + 0.0j)
     jones = {
+        "value_convention": "casa_disk",
         "D": {
             "d_terms": {"kind": "explicit", "d0": [0.0, 0.0], "d1": [0.0, 0.0]},
             "per_antenna": [
@@ -554,7 +565,7 @@ def test_the_leakage_multiplies_the_visibility_on_both_sides(tmp_path) -> None:
                 for antenna, values in ((0, d_p), (1, d_q))
                 for feed, value in enumerate(values)
             ],
-        }
+        },
     }
 
     clean = _cube(tmp_path, None)
@@ -594,6 +605,7 @@ def test_leakage_does_not_commute_with_a_feed_asymmetric_gain(tmp_path) -> None:
     np.testing.assert_allclose(symmetric @ leakage, leakage @ symmetric)
 
     jones = {
+        "value_convention": "casa_disk",
         "D": {
             "d_terms": {
                 "kind": "explicit",
@@ -651,13 +663,14 @@ def test_leakage_reaches_a_circular_receptor_in_its_own_basis(tmp_path) -> None:
     }
     d0, d1 = 0.06 + 0.03j, -0.02 + 0.05j
     jones = {
+        "value_convention": "casa_disk",
         "D": {
             "d_terms": {
                 "kind": "explicit",
                 "d0": [d0.real, d0.imag],
                 "d1": [d1.real, d1.imag],
             }
-        }
+        },
     }
 
     clean = _cube(tmp_path, None, **receptors)

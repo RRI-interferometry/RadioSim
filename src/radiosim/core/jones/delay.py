@@ -41,7 +41,9 @@ its forward-model content is exactly ``G`` times ``Kd`` times a phase rate.
 References
 ----------
 Thompson, Moran & Swenson (2017), *Interferometry and Synthesis in Radio
-Astronomy*, 3rd ed., Chapter 7 -- instrumental delay; CASA ``K`` Jones.
+Astronomy*, 3rd ed., Chapter 7 -- instrumental delay.  CASA's ``K`` Jones has
+the opposite delay sign and a reference frequency, so it is not ``Kd`` with
+the same number (measured; ``docs/user_guide/jones_terms.rst``).
 Kern et al. (2020), ApJ 888, 70 -- HERA cable reflections as a delay-domain
 ripple.
 Beardsley et al. (2016), ApJ 833, 102.

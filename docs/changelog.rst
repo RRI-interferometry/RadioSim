@@ -9,6 +9,54 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **Breaking:** ``jones.value_convention`` (``casa_disk`` or ``pyuvdata``, no
+  default) says which domain typed complex ``G``, ``B``, ``X``, ``D`` and ``M``
+  values are written in. ``casa_disk`` is RadioSim's internal convention, the
+  one CASA reads from the Measurement Set and UVFITS files RadioSim writes;
+  values are used as typed, and every cube is unchanged. ``pyuvdata`` is the
+  conjugate convention of a pyuvdata ``UVData`` object, UVH5 and hera_sim: every
+  complex ``G``, ``B``, ``D`` and ``M`` value is conjugated and every ``X``
+  ``phase_rad`` negated, once, before any matrix is built.
+
+  * **When it is required.** A document is rejected at schema validation,
+    naming the terms, when it has a non-zero ``G`` ``phase_error_rad``, a
+    non-zero ``X`` ``phase_rad``, a non-zero ``ixr`` ``phase_rad`` in ``D``, or
+    a ``B``, ``D`` or ``M`` value with a non-zero imaginary part, and sets no
+    convention. A document with none of those is rejected if it sets one.
+    Delays in seconds and every ``Rc``, ``Kd``, ``P``, ``T``, ``Z`` and ``Q``
+    value are outside the field. Documents whose ``G``, ``B``, ``X``, ``D`` and
+    ``M`` values are real need no change and keep their ``jones_sha256``.
+  * **Record.** Each ``G``, ``B``, ``X``, ``D`` or ``M`` term snapshot whose
+    block is complex records ``value_convention`` beside the values as typed,
+    so it enters ``jones_sha256`` and ``scientific_sha256``; the summary's
+    ``jones`` block reports it. A document that adds ``value_convention:
+    casa_disk`` to its complex values gives the same cube as before, bit for
+    bit, and a new ``scientific_sha256`` (nine variants of the W2-07 workload
+    below: ``G``, ``B``, ``D``, ``X`` per antenna, ``X`` common, ``X`` with a
+    delay, ``D`` with ``X``, ``G`` with ``D``, ``M``).
+  * **Measured.** Workload: 4 alt-az antennas with ``P``, 4 polarized point
+    sources, 3 times 300 s apart, 4 channels at 100–130 MHz,
+    cross-correlations, ``standard`` preset; metric: the largest absolute
+    difference relative to the largest reference amplitude. With ``pyuvdata``,
+    values typed as hera_sim/pyuvdata numbers reproduce hera_sim 4.3.1
+    (``G``, ``B``) and :math:`J_p V J_q^H` written in NumPy (``D``, ``X``,
+    ``M``) on RadioSim's UVFITS read by pyuvdata 3.2.4 to 3.7e-16 or better;
+    read as ``casa_disk`` they were off by 0.13 to 1.46. With ``casa_disk``,
+    CASA 6.7.6 ``G``, ``B`` and ``Dgen``/``Dfgen``/``DfLLS`` tables holding the
+    typed values reproduce the runs through the Measurement Set to 2.0e-7,
+    3.7e-7 and 1.9e-7 (the ``complex64`` floor).
+  * **Documentation.** :ref:`jones-value-convention` states the data domain
+    and the measured CASA mapping of each term, including the ones that are
+    not "unchanged": a CASA ``Xf`` phase is ``-phase_rad`` and sits on feed 0
+    (0.194 if entered with the same sign), a per-antenna ``X`` needs a
+    compensating ``G`` phase (0.71 without it), CASA applies ``D`` before
+    ``X`` (6.3e-2 if the single-term values are used together), CASA ``K`` and
+    ``Kcross`` delays have the opposite sign and a reference frequency, and
+    CASA's default ``Df`` leakage is linearised (1.04e-2 at :math:`|d|` =
+    0.06). The claim that CASA, AIPS and MIRIAD leakages map unchanged is
+    withdrawn: AIPS and MIRIAD were never measured. Migration:
+    ``docs/migration_guide.md``.
+
 - The m-mode full-sidereal harmonic forward model is
   registered as ``execution.simulator: mmode``. It is a second *complete*
   forward model, not a Jones term, a point-source optimization, a map maker, or

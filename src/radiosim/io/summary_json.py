@@ -91,6 +91,11 @@ def _jones_summary(result: SimulationResult) -> dict[str, object]:
     "an older summary".  Solver-owned ``H``, ``C``, and ``E`` remain active and
     are represented by their owning result records.
 
+    ``value_convention`` is the ``jones.value_convention`` the run's complex
+    ``G``, ``B``, ``X``, ``D`` or ``M`` values were written in, and ``null`` when
+    no such value was configured.  The per-term parameters are the values as
+    written, before any conversion to the internal convention.
+
     """
     snapshot = dict(result.jones)
     if not snapshot:
@@ -98,14 +103,32 @@ def _jones_summary(result: SimulationResult) -> dict[str, object]:
             "enabled_terms": [],
             "chain_order": [],
             "jones_sha256": None,
+            "value_convention": None,
             "terms": {},
         }
+    terms = dict(snapshot["term_snapshots"])
     return {
         "enabled_terms": list(snapshot["enabled_terms"]),
         "chain_order": list(snapshot["chain_order"]),
         "jones_sha256": snapshot["jones_sha256"],
-        "terms": dict(snapshot["term_snapshots"]),
+        "value_convention": _recorded_value_convention(terms),
+        "terms": terms,
     }
+
+
+def _recorded_value_convention(terms: Mapping[str, object]) -> object:
+    """Return the ``jones.value_convention`` the term snapshots record, or ``None``.
+
+    Only a ``G``, ``B``, ``X``, ``D`` or ``M`` snapshot whose block carried a
+    complex value records it (``VALUE_CONVENTION_SNAPSHOT_KEY``), and all of
+    them record the same one, so the first found is the run's.
+    """
+    from radiosim.core.jones_terms import VALUE_CONVENTION_SNAPSHOT_KEY
+
+    for term in terms.values():
+        if isinstance(term, Mapping) and VALUE_CONVENTION_SNAPSHOT_KEY in term:
+            return cast(Mapping[str, object], term)[VALUE_CONVENTION_SNAPSHOT_KEY]
+    return None
 
 
 def _execution_summary(result: SimulationResult) -> dict[str, object]:

@@ -11,12 +11,15 @@ so that the two chain voltages are ``v_0 = e_0 + d_p0 e_1`` and
 ``|d| ~ 0.01-0.05`` is typical of a well built receiver.
 
 This is the Conway & Kronberg (1969) D-term form that Thompson, Moran & Swenson
-(2017, Chapter 4) use and that CASA's ``D`` Jones table stores (one complex
-``d`` per feed, written ``[[1, d_X], [d_Y, 1]]`` for linear and
-``[[1, d_R], [d_L, 1]]`` for circular feeds): a leakage solved by CASA, AIPS or
-MIRIAD, or exported from a CASA ``D`` table, maps onto ``d0 = d_X`` (or
-``d_R``) and ``d1 = d_Y`` (or ``d_L``) with no sign or conjugate.  The
-lower-left entry carries no conjugate and no minus sign.
+(2017, Chapter 4) use, and the matrix a CASA ``Dgen``, ``Dfgen`` or ``DfLLS``
+table applies (``[[1, c0], [c1, 1]]``).  The lower-left entry carries no
+conjugate and no minus sign.  What a typed ``d`` means is set by
+``jones.value_convention``: under ``casa_disk`` the two parameters of such a
+CASA table are written here unchanged when ``D`` is used alone or with ``G``
+(measured through RadioSim's Measurement Set); CASA's linearised ``D``/``Df``
+types, ``D`` combined with ``X``, and AIPS or MIRIAD solutions are not
+covered by that statement.  ``docs/user_guide/jones_terms.rst`` gives the
+measured mappings.
 
 ``D`` sits **correlator-side of ``C``**, so it is defined per feed *index* 0/1 in the antenna's own
 receptor basis and not per ``x``/``y``.  That placement is a physical claim, not
@@ -94,7 +97,8 @@ cross-hand response ``(d_p + d_q^*) I``.
 Hamaker, Bregman & Sault (1996), A&AS 117, 137 -- the Jones-matrix measurement
 equation the ``D`` factor sits in.
 Smirnov (2011), A&A 527, A106 (Paper I), Section 6.4.
-CASA ``D`` (instrumental polarization) Jones and calibration tables.
+CASA 6.7.6 ``Dgen``/``Dfgen``/``DfLLS`` and ``D``/``Df`` tables, measured
+against this term (``docs/user_guide/jones_terms.rst``).
 Carozzi & Woan (2011), "A fundamental figure of merit for radio
 polarimeters", IEEE Trans. Antennas Propag. 59, 2058 -- the IXR.
 """

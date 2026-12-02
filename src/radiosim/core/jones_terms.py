@@ -64,7 +64,7 @@ import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 
@@ -132,6 +132,7 @@ __all__ = [
     "ResolvedJonesDtypes",
     "ResolvedJonesTerms",
     "SOLVER_OWNED_TERMS",
+    "VALUE_CONVENTION_SNAPSHOT_KEY",
     "resolve_jones_terms",
 ]
 
@@ -175,6 +176,10 @@ SOLVER_OWNED_TERMS: tuple[str, ...] = ("H", "C", "E")
 #: chain order would be the category error ``JonesBaselineTerm`` exists to
 #: prevent.
 BASELINE_TERM_ORDER: tuple[str, ...] = ("M", "Q")
+
+#: The key under which a governed term's snapshot records the
+#: ``jones.value_convention`` its complex values were written in.
+VALUE_CONVENTION_SNAPSHOT_KEY = "value_convention"
 
 #: Term letter -> the ``JonesPrecision`` field that declares its precision.
 #: Every term in ``CANONICAL_CHAIN_ORDER`` and both baseline terms has one.
@@ -237,6 +242,18 @@ class ResolvedJonesDtypes:
         object.__setattr__(self, "by_term", MappingProxyType(dict(self.by_term)))
 
 
+def _recorded_value_conventions(term_snapshots: Mapping[str, Any]) -> set[str]:
+    """Return the ``value_convention`` labels the term snapshots carry."""
+    conventions: set[str] = set()
+    for snapshot in term_snapshots.values():
+        if not isinstance(snapshot, Mapping):
+            continue
+        value = cast(Mapping[str, object], snapshot).get(VALUE_CONVENTION_SNAPSHOT_KEY)
+        if value is not None:
+            conventions.add(str(value))
+    return conventions
+
+
 @dataclass(frozen=True, slots=True)
 class JonesProvenance:
     """Versioned explanation and fingerprint of one resolved Jones inventory.
@@ -259,9 +276,12 @@ class JonesProvenance:
         chain position, and recording one would be the category error the
         separate ABC exists to prevent.
     term_snapshots
-        Term letter to its frozen, JSON-safe configuration snapshot.  Pure
-        configuration: nothing filesystem-path-derived enters it, which is the
-        ``RUN-005``/``RUN-006`` lesson applied to a new section.
+        Term letter to its frozen, JSON-safe configuration snapshot, with the
+        values as written.  Pure configuration: nothing filesystem-path-derived
+        enters it, which is the ``RUN-005``/``RUN-006`` lesson applied to a new
+        section.  A ``G``, ``B``, ``X``, ``D`` or ``M`` snapshot whose block
+        carries a complex value also holds ``value_convention`` (see
+        :attr:`value_convention`).
     mount_types
         Antenna number to resolved mount type, recorded because ``P``'s validity
         depends on it and because a record that explains a field rotation must
@@ -298,6 +318,23 @@ class JonesProvenance:
             raise ValueError(
                 "jones_sha256 does not match canonical Jones configuration content"
             )
+        conventions = _recorded_value_conventions(self.term_snapshots)
+        if len(conventions) > 1:
+            raise ValueError(
+                "term_snapshots record more than one value_convention: "
+                f"{sorted(conventions)}"
+            )
+
+    @property
+    def value_convention(self) -> str | None:
+        """Return the ``jones.value_convention`` of this run's complex values.
+
+        ``None`` when no governed term carried a complex value, which is also
+        when the document could not set the field.  Derived from the term
+        snapshots, which are what ``jones_sha256`` covers, so the record has one
+        source for it.
+        """
+        return next(iter(_recorded_value_conventions(self.term_snapshots)), None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -377,6 +414,11 @@ class ResolvedJonesTerms:
     def is_empty(self) -> bool:
         """``True`` when this run configured no optional Jones or baseline term."""
         return not self.chain_terms and not self.baseline_terms
+
+    @property
+    def value_convention(self) -> str | None:
+        """Return the recorded ``jones.value_convention``, or ``None``."""
+        return self.provenance.value_convention
 
     @property
     def configured_letters(self) -> tuple[str, ...]:
@@ -1321,6 +1363,28 @@ def _resolved_dtypes(precision: PrecisionConfig | None) -> ResolvedJonesDtypes:
     )
 
 
+def _term_snapshots(written: JonesConfig) -> dict[str, Any]:
+    """Return each configured term's snapshot, values exactly as written.
+
+    A governed term whose block carries a complex value also records the
+    ``value_convention`` those values were written in, under
+    :data:`VALUE_CONVENTION_SNAPSHOT_KEY`.  The convention therefore enters
+    ``jones_sha256`` (and through it ``scientific_sha256``) exactly when it can
+    change the run, and a snapshot of a block it cannot change is the bare
+    ``model_dump`` it always was, so such a run keeps its digest.  The key lives
+    inside the term snapshot because the top-level Jones snapshot has a fixed
+    key set that loaded files are checked against.
+    """
+    complex_terms = set(written.complex_valued_terms)
+    snapshots: dict[str, Any] = {}
+    for letter in written.configured_terms:
+        snapshot = getattr(written, letter).model_dump(mode="json")
+        if letter in complex_terms:
+            snapshot[VALUE_CONVENTION_SNAPSHOT_KEY] = written.value_convention
+        snapshots[letter] = snapshot
+    return snapshots
+
+
 def resolve_jones_terms(
     config: JonesConfig | None,
     instrument: ResolvedInstrument,
@@ -1437,6 +1501,12 @@ def resolve_jones_terms(
             "jones: is present but configures no term; remove the section or "
             "configure at least one term."
         )
+
+    # The value convention is applied here, once, before any check reads a
+    # value: every term below is built from ``config`` in RadioSim's internal
+    # convention, while the record keeps the values as written.
+    written = config
+    config = written.in_internal_convention()
 
     antenna_numbers = tuple(antenna.id.number for antenna in instrument.antennas)
     selected_pairs = tuple(
@@ -1679,9 +1749,7 @@ def resolve_jones_terms(
     enabled_terms = chain_order + tuple(
         letter for letter in BASELINE_TERM_ORDER if letter in built_baseline
     )
-    term_snapshots = {
-        letter: getattr(config, letter).model_dump(mode="json") for letter in configured
-    }
+    term_snapshots = _term_snapshots(written)
     provenance = JonesProvenance(
         schema_version=JONES_SCHEMA_VERSION,
         enabled_terms=enabled_terms,

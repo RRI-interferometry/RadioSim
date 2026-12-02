@@ -280,7 +280,9 @@ def _cube(
 def test_a_configured_cross_hand_phase_changes_the_visibilities(tmp_path) -> None:
     """A configured term changes the visibilities."""
     baseline = _cube(tmp_path, None)
-    perturbed = _cube(tmp_path, {"X": {"phase_rad": 0.35}})
+    perturbed = _cube(
+        tmp_path, {"value_convention": "casa_disk", "X": {"phase_rad": 0.35}}
+    )
 
     scale = float(np.max(np.abs(baseline)))
     assert scale > 0.0
@@ -303,7 +305,9 @@ def test_a_cross_hand_phase_rotates_u_into_v_and_leaves_the_parallel_hands(
     """
     phase = 0.63
     clean = _cube(tmp_path, None)
-    rotated = _cube(tmp_path, {"X": {"phase_rad": phase}})
+    rotated = _cube(
+        tmp_path, {"value_convention": "casa_disk", "X": {"phase_rad": phase}}
+    )
 
     np.testing.assert_allclose(rotated[..., 0, 0], clean[..., 0, 0], rtol=1e-13)
     np.testing.assert_allclose(rotated[..., 1, 1], clean[..., 1, 1], rtol=1e-13)
@@ -350,7 +354,9 @@ def test_a_cross_hand_phase_common_to_the_array_does_not_cancel(tmp_path) -> Non
     value.  This is the property that makes ``X`` non-degenerate with ``G``.
     """
     clean = _cube(tmp_path, None)
-    rotated = _cube(tmp_path, {"X": {"phase_rad": 0.5}})
+    rotated = _cube(
+        tmp_path, {"value_convention": "casa_disk", "X": {"phase_rad": 0.5}}
+    )
 
     scale = float(np.max(np.abs(clean)))
     assert float(np.max(np.abs(rotated[..., 0, 1] - clean[..., 0, 1]))) / scale > 1e-6
@@ -366,7 +372,10 @@ def test_a_cross_hand_delay_produces_a_frequency_dependent_rotation(
     )
 
     clean = _cube(tmp_path, None)
-    delayed = _cube(tmp_path, {"X": {"phase_rad": 0.0, "delay_s": delay}})
+    delayed = _cube(
+        tmp_path,
+        {"X": {"phase_rad": 0.0, "delay_s": delay}},
+    )
 
     for index, frequency in enumerate(frequencies):
         expected = cmath.exp(-2j * math.pi * float(frequency) * delay)
@@ -403,11 +412,19 @@ def test_x_commutes_with_gain_bandpass_delay_and_cable_reflection(tmp_path) -> N
     # to the same cube whichever way the two are written in the document.
     written_one_way = _cube(
         tmp_path,
-        {"X": {"phase_rad": 0.4}, "G": {"amplitude_error": 0.2}},
+        {
+            "value_convention": "casa_disk",
+            "X": {"phase_rad": 0.4},
+            "G": {"amplitude_error": 0.2},
+        },
     )
     written_the_other_way = _cube(
         tmp_path,
-        {"G": {"amplitude_error": 0.2}, "X": {"phase_rad": 0.4}},
+        {
+            "value_convention": "casa_disk",
+            "G": {"amplitude_error": 0.2},
+            "X": {"phase_rad": 0.4},
+        },
     )
     np.testing.assert_array_equal(written_one_way, written_the_other_way)
 
@@ -433,7 +450,11 @@ def test_a_cross_hand_phase_on_a_circular_receptor_moves_q_into_u(
     }
 
     clean = _cube(tmp_path, None, **receptors)
-    phased = _cube(tmp_path, {"X": {"phase_rad": phase}}, **receptors)
+    phased = _cube(
+        tmp_path,
+        {"value_convention": "casa_disk", "X": {"phase_rad": phase}},
+        **receptors,
+    )
 
     crosshand = np.diag(np.array([1.0 + 0.0j, cmath.exp(1j * phase)]))
     s_matrix = np.array([[1.0, 1.0j], [1.0, -1.0j]], dtype=np.complex128) / math.sqrt(
@@ -468,11 +489,12 @@ def test_a_per_antenna_entry_beats_the_array_wide_default(tmp_path) -> None:
     resolved = resolve_for(
         tmp_path,
         {
+            "value_convention": "casa_disk",
             "X": {
                 "phase_rad": 0.2,
                 "delay_s": 0.0,
                 "per_antenna": [{"antenna": 1, "phase_rad": 1.3, "delay_s": 5.0e-9}],
-            }
+            },
         },
     )
     term = resolved.term("X")

@@ -139,6 +139,226 @@ order.
    rejected with a type error.
 
 
+.. _jones-value-convention:
+
+The value convention of typed complex values
+--------------------------------------------
+
+A complex number typed into ``G``, ``B``, ``X``, ``D`` or ``M`` has a sign
+convention, and the two places such numbers usually come from hold visibilities
+that are complex conjugates of each other. ``jones.value_convention`` says
+which one the document's values are written in:
+
+.. code-block:: yaml
+
+   jones:
+     value_convention: casa_disk   # casa_disk | pyuvdata; no default
+     G:
+       phase_error_rad: 0.3
+
+``casa_disk``
+    RadioSim's internal convention: the one its in-memory cube, its HDF5 file
+    and its summary use, :math:`V_{pq} = \sum_s J_p B_s J_q^H
+    e^{-2\pi i(ul + vm + w(n-1))}` with an :math:`e^{+i\omega t}` time
+    dependence. The Measurement Set and UVFITS files RadioSim writes hold this
+    cube times one scalar per (row, channel), common to the four correlations
+    (measured on the run described below: 5.2e-8 for the Measurement Set and
+    2.1e-16 for UVFITS, as the largest departure of ``XY``, ``YX`` and ``YY``
+    from that scalar times the in-memory cell, relative to the largest file
+    amplitude), so CASA reads those files in this convention. Values are used
+    as typed.
+``pyuvdata``
+    The convention of a pyuvdata ``UVData`` object — the object pyuvdata makes
+    when it reads RadioSim's UVFITS or Measurement Set, the object RadioSim's
+    writers build internally, and any UVH5 file written from it — and of
+    hera_sim, which corrupts such objects. They hold the complex conjugate of
+    the internal cube. Before any matrix is built, every complex ``G``, ``B``,
+    ``D`` and ``M`` value is conjugated and every ``X`` ``phase_rad`` is
+    negated, in one place
+    (:meth:`~radiosim.io.jones_config.JonesConfig.in_internal_convention`), so
+    every solver and every backend sees the same numbers.
+
+When the field is required
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The field has **no default**. It is required exactly when a block carries a
+value whose meaning the convention changes, and it is **rejected** when no block
+does, because a setting that cannot change the run would be a configuration
+surface with nothing behind it. Both rejections happen at configuration
+validation, before anything is resolved, and name the terms involved.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 10 50 40
+
+   * - Term
+     - Makes the field required
+     - Never makes it required
+   * - ``G``
+     - a non-zero ``phase_error_rad``, array-wide or in an override
+     - ``amplitude_error``, ``elevation_curve``, every ``time_model`` (the
+       sinusoidal ``phase_rad`` is the phase of a real modulation)
+   * - ``B``
+     - a polynomial coefficient or tabulated gain with a non-zero imaginary
+       part
+     - real coefficients and gains
+   * - ``X``
+     - a non-zero ``phase_rad``
+     - ``delay_s`` (see below)
+   * - ``D``
+     - an ``explicit`` value or ``frequency_polynomial`` coefficient with a
+       non-zero imaginary part; an ``ixr`` model with a non-zero ``phase_rad``
+     - real leakages; ``ixr`` with zero phase
+   * - ``M``
+     - a matrix entry with a non-zero imaginary part
+     - real entries
+
+The rule reads the values as written, array-wide defaults and overrides alike;
+it does not ask whether an override hides a default from every antenna, because
+configuration validation does not know the instrument. A phase written as
+``0`` or ``-0.0`` and an imaginary part written as ``0`` or ``-0.0`` are real.
+No governed term draws values from a random distribution or reads them from a
+file, so the written values are the whole input. A run whose ``G``, ``B``,
+``X``, ``D`` and ``M`` values are all real runs exactly as it did before the
+field existed, needs no field, and keeps its ``jones_sha256``.
+
+What the field does not cover
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Delays in seconds (``Kd.delay_s``, ``X.delay_s``, ``Rc.cable_delay_s``) and
+every ``Rc``, ``P``, ``T``, ``Z`` and ``Q`` value are read in the internal
+convention under either setting. In particular ``value_convention: pyuvdata``
+negates an ``X`` ``phase_rad`` but not its ``delay_s``, so it is not the plain
+conjugate of an ``X`` that has a delay. Users bringing values from hera_sim
+must convert the uncovered ones themselves; measured against hera_sim 4.3.1
+(``sigchain.Bandpass`` and ``sigchain.Reflections`` applied to RadioSim's own
+UVFITS read by pyuvdata 3.2.4; 4 antennas, 4 channels at 100–130 MHz, 3 times;
+largest absolute difference relative to the largest reference amplitude):
+
+* ``Kd``: a hera_sim delay is the same number as ``Kd.delay_s``
+  (:math:`9.8\times10^{-16}`; the negated delay is off by 1.92).
+* ``Rc``: hera_sim's reflection phase is ``-phase_rad`` with the same amplitude
+  and delay (:math:`8.3\times10^{-16}`; the unnegated phase is off by 0.099).
+
+Where the record is
+~~~~~~~~~~~~~~~~~~~
+
+The term snapshots keep the values **as typed**. Each ``G``, ``B``, ``X``,
+``D`` or ``M`` snapshot whose block carries a complex value also holds
+``value_convention``, so the setting enters ``jones_sha256`` and through it
+``scientific_sha256``: one document run under the two settings gives two
+different fingerprints, as it gives two different cubes. The HDF5 ``jones/``
+group carries the snapshots, and the summary's ``jones`` block reports
+``value_convention`` (``null`` when no complex value was configured).
+``ResolvedJonesTerms.value_convention`` returns it in code.
+
+What ``casa_disk`` promises, term by term
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``casa_disk`` means "used as typed, in the convention CASA reads from
+RadioSim's files". Whether a CASA calibration table then reproduces the typed
+values depends on how CASA parameterizes each term, and for ``X`` and ``Kd`` it
+does not do so unchanged. Measured with CASA 6.7.6 (``applycal`` and
+``calibrater.corrupt``) on RadioSim's own Measurement Sets: 4 alt-az antennas
+with ``P``, 4 polarized point sources, 3 times 300 s apart, 4 channels at
+100–130 MHz, cross-correlations, the ``standard`` preset. The metric is the
+largest absolute difference between CASA's corrected data and the uncorrupted
+run, relative to the largest uncorrupted amplitude; the ``DATA`` column is
+``complex64``, so a few times :math:`10^{-7}` is the floor. Calibration tables
+were written with ``calibrater.createcaltable`` and filled with the table tool,
+not solved.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 12 50 18 20
+
+   * - Term
+     - CASA table that reproduces the typed values
+     - Residual
+     - Wrong mapping
+   * - ``G``
+     - ``G Jones`` ``CPARAM`` :math:`=(1+a)e^{+i\phi}`, unchanged
+     - 2.0e-7
+     - conjugate: 1.95
+   * - ``B``
+     - ``B Jones`` ``CPARAM`` :math:`=b(\nu)`, unchanged
+     - 3.7e-7
+     - conjugate: 0.27
+   * - ``D`` alone, or with ``G``
+     - ``Dgen``, ``Dfgen`` or ``DfLLS`` ``CPARAM`` :math:`(c_0,c_1)=(d_0,d_1)`,
+       unchanged
+     - 1.9e-7 (``G`` with ``D``: 2.9e-7)
+     - conjugate: 0.145; feed swap: 0.12
+   * - ``D`` with CASA ``Df``
+     - none: CASA's ``D`` and ``Df`` types (``polcal``'s default family) are a
+       linearised leakage, not :math:`[[1,d_0],[d_1,1]]`
+     - 1.04e-2 at :math:`\max|d|=0.061`
+     -
+   * - ``X``, phase common to the array
+     - ``Xf`` with :math:`x=e^{-i\phi_x}`, i.e. CASA's phase is ``-phase_rad``
+     - 9.6e-8
+     - :math:`x=e^{+i\phi_x}`: 0.194
+   * - ``X``, a phase per antenna
+     - ``Xf`` with :math:`x_p=e^{-i\phi_{x,p}}` **and** a ``G`` table phase
+       :math:`e^{+i\phi_{x,p}}` on both feeds of antenna :math:`p`
+     - 1.8e-7
+     - ``Xf`` alone: 0.71
+   * - ``X`` with a delay (common)
+     - ``Kcross`` with delay :math:`-\tau_x` on feed 0 and 0 on feed 1, plus
+       ``Xf`` :math:`x=e^{-i(\phi_x+2\pi\tau_x\nu_r)}`
+     - 1.4e-7
+     - no :math:`\nu_r` phase: 0.27; :math:`+\tau_x`: 0.26
+   * - ``D`` and ``X`` together
+     - ``Dfgen`` :math:`c_0=d_0e^{-i\phi_x}`, :math:`c_1=d_1e^{+i\phi_x}` with
+       ``Xf`` :math:`x=e^{-i\phi_x}`
+     - 1.9e-7
+     - single-term mappings: 6.3e-2; opposite signs: 0.119
+   * - ``Kd``
+     - ``K Jones`` ``FPARAM`` :math:`=-\tau` (in ns) **plus** a ``G`` phase
+       :math:`e^{-2\pi i\tau\nu_K}` on that feed
+     - 1.9e-7
+     - :math:`-\tau` alone: 1.94; :math:`+\tau`: 1.81
+   * - ``M``
+     - no CASA table; the Measurement Set's ``DATA`` carries the typed
+       :math:`M_{pq}` entry by entry
+     - 7.0e-8
+     - conjugate: 0.12
+
+Why ``X``, ``Kd`` and ``D`` with ``X`` need a conversion:
+
+* CASA's one-parameter ``Xf`` is :math:`\mathrm{diag}(x, 1)`, with the phase
+  on feed 0, while RadioSim's ``X`` is :math:`\mathrm{diag}(1, e^{i\phi_x}) =
+  e^{i\phi_x}\,\mathrm{diag}(e^{-i\phi_x}, 1)`. The scalar cancels only when
+  every antenna has the same phase, which is why a per-antenna phase needs the
+  compensating ``G`` phase.
+* CASA applies ``D`` then ``X`` (:math:`J = D X`; measured on a random model:
+  1.2e-7 against 0.29 for :math:`X D`), RadioSim ``X`` then ``D``
+  (:math:`J = X D`).
+* CASA's ``K`` and ``Kcross`` are
+  :math:`e^{+2\pi i\tau(\nu-\nu_r)}`: the opposite delay sign to ``Kd``, and
+  referenced to a frequency :math:`\nu_r`, the single channel frequency of the
+  table's spectral window (120 MHz for a ``createcaltable`` table of the four
+  channels above, 115 MHz, the band centre, for a ``gencal`` ``sbd`` table).
+  RadioSim's ``Kd`` and ``X`` delays are referenced to zero frequency, so the
+  reference phase must be carried by another table.
+
+Through CASA's ``importuvfits`` of RadioSim's UVFITS file the same mappings give
+9.6e-8 to 3.7e-7 for ``G``, ``B``, ``D``, ``X`` and ``Kd``. AIPS and MIRIAD
+solutions have not been measured; no mapping is promised for them.
+
+What ``pyuvdata`` promises
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The typed values reproduce the same values applied directly to the pyuvdata
+``UVData`` object of the uncorrupted run. Measured with the array and band
+above, against hera_sim 4.3.1 ``sigchain.apply_gains`` for ``G`` and ``B`` and
+against :math:`J_p V J_q^H` (or :math:`M \odot V`) written in NumPy for ``D``,
+``X`` (a phase per antenna) and ``M``, on RadioSim's UVFITS files read by
+pyuvdata 3.2.4: ``G`` 3.2e-16, ``B`` 3.6e-16, ``D`` 3.7e-16, ``X`` 2.2e-16,
+``M`` 1.8e-16. The same typed numbers run as ``casa_disk`` are off by 1.46,
+0.27, 0.145, 0.71 and 0.13. ``Kd`` and ``Rc`` are outside the field; see above.
+
+
 G — complex electronic gain
 ---------------------------
 
@@ -159,7 +379,9 @@ own receptor basis**. ``G`` sits correlator-side of ``C``, which is why it is
 defined per feed index rather than per ``x``/``y``.
 
 *Reference:* Hamaker, Bregman & Sault (1996), A&AS **117**, 137; Smirnov (2011),
-A&A **527**, A106, §6.
+A&A **527**, A106, §6. A non-zero phase follows ``jones.value_convention``
+(:ref:`jones-value-convention`); under ``casa_disk`` a CASA ``G Jones`` table's
+``(1 + a) e^{i phi}`` is written unchanged.
 
 Configuration
 ~~~~~~~~~~~~~
@@ -167,6 +389,7 @@ Configuration
 .. code-block:: yaml
 
    jones:
+     value_convention: casa_disk    # required: the override below has a phase
      G:
        amplitude_error: 0.02          # fractional, array-wide default
        phase_error_rad: 0.0
@@ -255,8 +478,9 @@ matrix, with structure across the band rather than across time.
 
    B_p(\nu) = \mathrm{diag}\bigl(b_{p0}(\nu),\, b_{p1}(\nu)\bigr)
 
-*Reference:* Smirnov (2011), A&A **527**, A106, §6; CASA ``bandpass``
-conventions.
+*Reference:* Smirnov (2011), A&A **527**, A106, §6. Complex values follow
+``jones.value_convention`` (:ref:`jones-value-convention`); under
+``casa_disk`` a CASA ``B Jones`` table's values are written unchanged.
 
 Configuration
 ~~~~~~~~~~~~~
@@ -300,6 +524,7 @@ different band widths — resolution rejects it and asks for
 .. code-block:: yaml
 
    jones:
+     value_convention: casa_disk      # required: two gains are complex
      B:
        model:
          kind: tabulated
@@ -403,8 +628,12 @@ The **negative** exponent is RadioSim's one delay-sign convention, the same one
 the geometric phase :math:`e^{-2\pi i\, \vec b \cdot \vec s}` uses: a positive
 delay produces :math:`e^{-i\,\text{positive}}` everywhere.
 
-*Reference:* Thompson, Moran & Swenson (2017), 3rd ed., Chapter 7; CASA ``K``
-Jones.
+*Reference:* Thompson, Moran & Swenson (2017), 3rd ed., Chapter 7. ``Kd`` is
+**not** CASA's ``K Jones``: CASA's delay has the opposite sign and is
+referenced to a frequency :math:`\nu_K`, so a CASA ``K`` table with delay
+:math:`-\tau` reproduces ``Kd`` only together with a ``G`` phase
+:math:`e^{-2\pi i\tau\nu_K}` (measured, :ref:`jones-value-convention`).
+``delay_s`` is read the same way under either ``jones.value_convention``.
 
 Configuration
 ~~~~~~~~~~~~~
@@ -460,8 +689,14 @@ factorizes into a common phase, which ``G`` owns and which cancels on every
 baseline, times a relative phase, which is this term. A second parameter here
 would be exactly degenerate with ``G``.
 
-*Reference:* CASA ``crosshand phase`` (``Xf``) and ``KCROSS`` conventions;
-Sault, Hamaker & Bregman (1996), A&AS **117**, 149; Smirnov (2011), §6.
+*Reference:* Sault, Hamaker & Bregman (1996), A&AS **117**, 149; Smirnov
+(2011), §6. ``phase_rad`` follows ``jones.value_convention`` and ``delay_s`` is
+read the same way under either setting. This is **not** CASA's layout: CASA's
+``Xf`` carries its phase on feed 0 and its ``Kcross`` delay is referenced to a
+frequency, so a CASA phase :math:`\theta` common to the array is ``phase_rad
+= -theta``, a per-antenna phase needs a compensating ``G`` phase, and CASA
+applies ``D`` before ``X`` — see the measured mappings in
+:ref:`jones-value-convention`.
 
 Configuration
 ~~~~~~~~~~~~~
@@ -469,6 +704,7 @@ Configuration
 .. code-block:: yaml
 
    jones:
+     value_convention: casa_disk    # required: phase_rad is not zero
      X:
        phase_rad: 0.1
        delay_s: 0.0
@@ -522,15 +758,19 @@ is direction-independent, optionally frequency-dependent, **non-diagonal** and
 :math:`|d| \sim 0.01`–:math:`0.05` is typical of a well built receiver.
 
 **Convention.** This is the D-term form of Conway & Kronberg (1969) and
-Thompson, Moran & Swenson (2017, Chapter 4), and the form a CASA ``D``
-(instrumental polarization) calibration table stores:
-:math:`\bigl[\begin{smallmatrix}1 & d_X\\ d_Y & 1\end{smallmatrix}\bigr]` for
-linear feeds and
-:math:`\bigl[\begin{smallmatrix}1 & d_R\\ d_L & 1\end{smallmatrix}\bigr]` for
-circular ones. A CASA, AIPS or MIRIAD leakage solution therefore maps onto
-RadioSim with **no sign change and no conjugate**: ``d0`` is :math:`d_X` (or
-:math:`d_R`) and ``d1`` is :math:`d_Y` (or :math:`d_L`), in the antenna's
-native feed order (X = feed 0 = East for a native linear antenna).
+Thompson, Moran & Swenson (2017, Chapter 4), with ``d0`` on feed 0 and ``d1`` on
+feed 1 in the antenna's native feed order (X = feed 0 = East for a native linear
+antenna; R = feed 0 for a native circular one). Complex values follow
+``jones.value_convention`` (:ref:`jones-value-convention`). Under
+``casa_disk``, the two parameters of a CASA ``Dgen``, ``Dfgen`` or ``DfLLS``
+table are written here unchanged when ``D`` is enabled alone or with ``G`` —
+measured through RadioSim's Measurement Set at 1.9e-7, against 0.145 for their
+conjugates. Three cases are not "unchanged": CASA's ``polcal`` default types
+``D`` and ``Df`` are a *linearised* leakage that differs from this matrix by
+1.04e-2 at :math:`|d| = 0.06`; with ``X`` also enabled, CASA's ``D``-then-``X``
+order needs :math:`c_0 = d_0 e^{-i\phi_x}`, :math:`c_1 = d_1 e^{+i\phi_x}`
+(6.3e-2 if the single-term values are used); and AIPS and MIRIAD solutions
+have not been measured.
 
 *Reference:* Conway & Kronberg (1969), MNRAS **142**, 11; Thompson, Moran &
 Swenson (2017), *Interferometry and Synthesis in Radio Astronomy*, 3rd ed.,
@@ -544,6 +784,7 @@ Configuration
 .. code-block:: yaml
 
    jones:
+     value_convention: casa_disk  # required: d1 is complex
      D:
        d_terms:                 # the array-wide model, naming BOTH feeds
          kind: explicit         # explicit | ixr | frequency_polynomial
@@ -568,8 +809,8 @@ The three kinds
 ``explicit``
     Complex ``d0`` and ``d1``, each written ``[re, im]`` or as a bare real
     number. Both default to zero, so a block may name one feed only. This is
-    the kind to use for leakages exported from a CASA ``D`` table (see the
-    convention above).
+    the kind to use for leakages exported from a CASA ``Dgen``, ``Dfgen`` or
+    ``DfLLS`` table (see the convention above).
 
 ``ixr``
     An intrinsic cross-polarization ratio in decibels, realized as the
@@ -1181,6 +1422,13 @@ conjugated and once not, so the gains cancel — and an enabled ``M`` moves it b
 
    \Delta\phi_c = \arg M_{01} + \arg M_{12} - \arg M_{02}
 
+with :math:`M` the internal-convention values and :math:`\phi_c` the closure
+phase of the internal cube. Under ``value_convention: casa_disk`` those are the
+typed entries. Under ``pyuvdata`` the internal values are the conjugates of the
+typed ones, so the internal closure phase moves by minus the formula of the
+typed entries, and the closure phase of the pyuvdata ``UVData`` object, which
+holds the conjugate cube, moves by plus it.
+
 Every other term on this page leaves the closure phase alone. ``M`` is the one
 that does not, which is why it is the term that tests the distinction.
 
@@ -1190,6 +1438,7 @@ Configuration
 .. code-block:: yaml
 
    jones:
+     value_convention: casa_disk  # required: the override is complex
      M:
        # optional array-wide default, applied to every selected baseline
        matrix: [[[1.01, 0.0], [0.99, 0.0]],

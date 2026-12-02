@@ -20,9 +20,14 @@ independent, and it is why the parameter has no feed index in configuration.
 
 Sign, and where the phase lands
 -------------------------------
-The phase is written with a **positive** exponent, following the CASA
-``crosshand phase`` (``Xf``) and ``KCROSS`` conventions that the parameter is
-quoted in.  This is not in tension with the ``exp(-i phi)`` rule for a *delay*: ``phi_x`` and
+The phase is written with a **positive** exponent on feed 1.  That is **not**
+CASA's layout: CASA's one-parameter ``Xf`` is ``diag(x, 1)``, with the phase on
+feed 0, so a CASA phase ``theta`` common to the array is ``phase_rad =
+-theta``, a per-antenna one also needs a compensating ``G`` phase, and CASA's
+``Kcross`` delay has the opposite sign and a reference frequency (measured;
+``docs/user_guide/jones_terms.rst``).  Under ``jones.value_convention:
+pyuvdata`` the typed ``phase_rad`` is negated before use and ``delay_s`` is
+not.  This is not in tension with the ``exp(-i phi)`` rule for a *delay*: ``phi_x`` and
 ``tau_x`` are a calibration-frame relative phase and its frequency slope, not
 an excess path length on a signal, and the delay terms (``Kd``, ``Rc``, ``T``,
 ``Z``) are the ones that rule governs.  The
@@ -39,7 +44,8 @@ output retains the exact subsequent ``H`` transform.
 
 References
 ----------
-CASA ``crosshand phase`` (``Xf``) and ``KCROSS`` calibration conventions.
+CASA 6.7.6 ``Xf`` and ``Kcross`` tables, measured against this term
+(``docs/user_guide/jones_terms.rst``; the mapping is not the identity).
 Sault, Hamaker & Bregman (1996), A&AS 117, 149.
 Smirnov (2011), A&A 527, A106 (Paper I), Section 6.
 Thompson, Moran & Swenson (2017), 3rd ed., Chapter 7.

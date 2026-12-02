@@ -182,6 +182,9 @@ _JONES_CASES = {
     "Q": {"bandwidth_smearing": True, "time_smearing": False},
 }
 
+#: The cases above whose values are complex, and so need jones.value_convention.
+_COMPLEX_JONES_CASES = frozenset({"X", "D", "M"})
+
 
 @pytest.mark.parametrize("term", _JONES_CASES)
 def test_mmode_rejects_each_resolved_optional_jones_term_before_computation(
@@ -191,6 +194,8 @@ def test_mmode_rejects_each_resolved_optional_jones_term_before_computation(
 ) -> None:
     mapping = _mapping(tmp_path)
     mapping["jones"] = {term: _JONES_CASES[term]}
+    if term in _COMPLEX_JONES_CASES:
+        mapping["jones"]["value_convention"] = "casa_disk"
     simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
     if term == "P":
         from tests.unit.test_core.test_jones_resolution import restamp_mount_types

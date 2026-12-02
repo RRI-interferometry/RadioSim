@@ -232,6 +232,7 @@ def test_a_summary_from_a_run_with_no_optional_terms_says_so_explicitly(
         "enabled_terms": [],
         "chain_order": [],
         "jones_sha256": None,
+        "value_convention": None,
         "terms": {},
     }
 

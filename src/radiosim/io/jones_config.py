@@ -44,6 +44,31 @@ The one departure from the ``_s`` suffix rule is deliberate: the gain time model
 in **hours** (``rate_per_hour``, ``period_hours``), because an observation is hours long and
 a per-second drift rate would be written as ``2.8e-6`` in every real
 configuration.
+
+The value convention
+--------------------
+A complex number typed into ``G``, ``B``, ``X``, ``D`` or ``M`` has a sign
+convention, and the two visibility domains RadioSim's users bring values from
+are complex conjugates of each other.  ``jones.value_convention`` names the one
+the document's values are written in:
+
+``casa_disk``
+    RadioSim's internal convention, which is also what CASA reads from the
+    Measurement Set and UVFITS files RadioSim writes.  Values are used as typed.
+``pyuvdata``
+    The convention of a pyuvdata ``UVData`` object, a UVH5 file and hera_sim,
+    which hold the complex conjugate of the internal visibilities.
+    :meth:`JonesConfig.in_internal_convention` conjugates every complex ``G``,
+    ``B``, ``D`` and ``M`` value and negates every ``X`` phase before any
+    matrix is built.
+
+The field has no default.  It is required exactly when a block carries a value
+whose meaning the convention changes (:attr:`JonesConfig.complex_valued_terms`
+lists the rule term by term), and it is rejected when no block does, because a
+setting that cannot change the run is a configuration surface that cannot be
+honoured.  Delays in seconds (``Kd.delay_s``, ``X.delay_s``,
+``Rc.cable_delay_s``) and every ``Rc``, ``P``, ``T``, ``Z`` and ``Q`` value are
+read in the internal convention under either setting.
 """
 
 from __future__ import annotations
@@ -85,7 +110,9 @@ __all__ = [
     "IonosphericFaradayConfig",
     "IonosphericFaradayOverrideConfig",
     "JONES_TERM_LETTERS",
+    "JONES_VALUE_CONVENTIONS",
     "JonesConfig",
+    "JonesValueConvention",
     "LeakageOverrideConfig",
     "LeakageTermConfig",
     "LinearDriftTimeModel",
@@ -96,6 +123,7 @@ __all__ = [
     "StaticTimeModel",
     "TroposphereTermConfig",
     "TroposphericOpacityConfig",
+    "VALUE_CONVENTION_TERMS",
     "as_complex",
 ]
 
@@ -134,6 +162,15 @@ JONES_TERM_LETTERS: tuple[str, ...] = (
 )
 
 
+#: The accepted values of ``jones.value_convention``.  See the module docstring.
+JonesValueConvention: TypeAlias = Literal["casa_disk", "pyuvdata"]
+JONES_VALUE_CONVENTIONS: tuple[str, ...] = ("casa_disk", "pyuvdata")
+
+#: The term letters whose typed values ``jones.value_convention`` governs, in
+#: canonical chain order and then the baseline term.
+VALUE_CONVENTION_TERMS: tuple[str, ...] = ("G", "B", "X", "D", "M")
+
+
 def as_complex(value: ComplexInput) -> complex:
     """Return one Python ``complex`` from a configured complex value.
 
@@ -144,6 +181,37 @@ def as_complex(value: ComplexInput) -> complex:
         return complex(float(value), 0.0)
     real, imaginary = value
     return complex(float(real), float(imaginary))
+
+
+def _has_imaginary_part(value: ComplexInput) -> bool:
+    """Return whether one configured complex value has a non-zero imaginary part.
+
+    ``-0.0`` compares equal to zero, so ``[1.0, -0.0]`` is a real value.
+    """
+    return as_complex(value).imag != 0.0
+
+
+def _is_nonzero_phase(value: float | None) -> bool:
+    """Return whether one configured phase is present and not zero."""
+    return value is not None and value != 0.0
+
+
+def _conjugate_value(value: ComplexInput) -> ComplexInput:
+    """Return the complex conjugate of one configured value, in its written shape.
+
+    A bare real number is returned unchanged, and a zero imaginary part stays
+    ``+0.0``, so a real value converts to exactly what a user typing it in the
+    other convention would have written.
+    """
+    if isinstance(value, (int, float)):
+        return value
+    real, imaginary = value
+    return (real, -imaginary if imaginary != 0.0 else 0.0)
+
+
+def _negate_phase(value: float) -> float:
+    """Return ``-value``, keeping a zero phase ``+0.0``."""
+    return -value if value != 0.0 else 0.0
 
 
 # --------------------------------------------------------------------------- G
@@ -525,11 +593,16 @@ class CrosshandTermConfig(StrictFrozenModel):
     Parameters
     ----------
     phase_rad
-        The frequency-constant relative phase between the two feeds.
+        The frequency-constant relative phase between the two feeds.  It is
+        governed by ``jones.value_convention`` (negated under ``pyuvdata``).
+        It is not the phase of a CASA ``Xf`` table: CASA puts its phase on
+        feed 0, so a common CASA ``Xf`` phase ``theta`` is ``phase_rad =
+        -theta`` (see ``docs/user_guide/jones_terms.rst``).
     delay_s
         The cross-hand delay, in seconds: the frequency slope of that same
-        relative phase.  Cross-hand phase and cross-hand delay are one term,
-        because they are one matrix.
+        relative phase, referenced to zero frequency.  Read in the internal
+        convention under either ``value_convention``.  Cross-hand phase and
+        cross-hand delay are one term, because they are one matrix.
     per_antenna
         Ordered per-antenna overrides, keyed by antenna number alone.
     """
@@ -549,10 +622,14 @@ class ExplicitLeakageModel(StrictFrozenModel):
     ----------
     d0, d1
         The leakage of feed 1 into feed 0's chain and the converse, in
-        ``D = [[1, d0], [d1, 1]]`` -- the CASA ``D``-table form, so a CASA
-        ``d_X``/``d_Y`` (or ``d_R``/``d_L``) is written here unchanged.  Both
-        default to zero so that a block naming only one feed is legal; a block
-        that resolves to zero everywhere is rejected as the identity.
+        ``D = [[1, d0], [d1, 1]]``.  Under ``value_convention: casa_disk`` the
+        two parameters of a CASA ``Dgen``, ``Dfgen`` or ``DfLLS`` table are
+        written here unchanged when ``D`` is the only term besides ``G`` and
+        ``B``; CASA's default ``polcal`` types ``D`` and ``Df`` are a
+        linearised leakage, not this matrix.  ``docs/user_guide/jones_terms.rst``
+        gives the measured mappings, including the one ``D`` with ``X`` needs.
+        Both default to zero so that a block naming only one feed is legal; a
+        block that resolves to zero everywhere is rejected as the identity.
     """
 
     kind: Literal["explicit"]
@@ -695,7 +772,8 @@ class LeakageOverrideConfig(StrictFrozenModel):
 class LeakageTermConfig(StrictFrozenModel):
     """The ``D`` term: polarization leakage.
 
-    ``D_p(nu) = [[1, d_p0(nu)], [d_p1(nu), 1]]`` (the CASA ``D``-table form).
+    ``D_p(nu) = [[1, d_p0(nu)], [d_p1(nu), 1]]`` (the form of a CASA ``Dgen``,
+    ``Dfgen`` or ``DfLLS`` table).
 
     Parameters
     ----------
@@ -1079,21 +1157,280 @@ class SmearingTermConfig(StrictFrozenModel):
     time_smearing: bool
 
 
+# --------------------------------------------------------- the value convention
+#
+# One pair of functions per governed term: ``_<term>_is_complex`` decides whether
+# the block carries a value whose meaning the convention changes, and
+# ``_conjugated_<term>`` returns the block with every such value conjugated.
+# Both read exactly the same fields, so the rule and the conversion cannot drift.
+
+_BandpassModel: TypeAlias = BandpassPolynomialModel | BandpassTabulatedModel
+_LeakageModel: TypeAlias = (
+    ExplicitLeakageModel
+    | IXRLeakageModel
+    | FrequencyPolynomialLeakageModel
+    | ExplicitFeedLeakage
+    | IXRFeedLeakage
+    | FrequencyPolynomialFeedLeakage
+)
+
+
+def _gain_is_complex(block: GainTermConfig) -> bool:
+    """``G`` is complex when any written ``phase_error_rad`` is not zero.
+
+    The amplitude error, the elevation curve and every time model are real
+    factors (the sinusoidal ``phase_rad`` is the phase of a real modulation),
+    so none of them is affected by the convention.
+    """
+    return _is_nonzero_phase(block.phase_error_rad) or any(
+        _is_nonzero_phase(entry.phase_error_rad) for entry in block.per_antenna
+    )
+
+
+def _conjugated_gain(block: GainTermConfig) -> GainTermConfig:
+    """Return ``G`` with every written phase negated: ``g -> conj(g)``."""
+    return block.model_copy(
+        update={
+            "phase_error_rad": _negate_phase(block.phase_error_rad),
+            "per_antenna": tuple(
+                entry.model_copy(
+                    update={
+                        "phase_error_rad": None
+                        if entry.phase_error_rad is None
+                        else _negate_phase(entry.phase_error_rad)
+                    }
+                )
+                for entry in block.per_antenna
+            ),
+        }
+    )
+
+
+def _bandpass_model_is_complex(model: _BandpassModel) -> bool:
+    values = (
+        model.coefficients
+        if isinstance(model, BandpassPolynomialModel)
+        else model.gains
+    )
+    return any(_has_imaginary_part(value) for value in values)
+
+
+def _conjugated_bandpass_model(model: _BandpassModel) -> _BandpassModel:
+    if isinstance(model, BandpassPolynomialModel):
+        return model.model_copy(
+            update={
+                "coefficients": tuple(
+                    _conjugate_value(value) for value in model.coefficients
+                )
+            }
+        )
+    return model.model_copy(
+        update={"gains": tuple(_conjugate_value(value) for value in model.gains)}
+    )
+
+
+def _bandpass_is_complex(block: BandpassTermConfig) -> bool:
+    """``B`` is complex when any coefficient or node gain has an imaginary part.
+
+    The polynomial variable ``x`` is real, so conjugating the coefficients
+    conjugates ``b(nu)`` at every frequency; the spline of a tabulated model
+    interpolates the real and imaginary parts separately, so conjugating the
+    node gains conjugates the interpolant.
+    """
+    return _bandpass_model_is_complex(block.model) or any(
+        _bandpass_model_is_complex(entry.model) for entry in block.per_antenna
+    )
+
+
+def _conjugated_bandpass(block: BandpassTermConfig) -> BandpassTermConfig:
+    return block.model_copy(
+        update={
+            "model": _conjugated_bandpass_model(block.model),
+            "per_antenna": tuple(
+                entry.model_copy(
+                    update={"model": _conjugated_bandpass_model(entry.model)}
+                )
+                for entry in block.per_antenna
+            ),
+        }
+    )
+
+
+def _crosshand_is_complex(block: CrosshandTermConfig) -> bool:
+    """``X`` is complex when any written ``phase_rad`` is not zero.
+
+    ``delay_s`` is a delay in seconds, read in the internal convention under
+    either setting, exactly as ``Kd.delay_s`` is, so a delay-only ``X`` needs
+    no convention.
+    """
+    return _is_nonzero_phase(block.phase_rad) or any(
+        _is_nonzero_phase(entry.phase_rad) for entry in block.per_antenna
+    )
+
+
+def _conjugated_crosshand(block: CrosshandTermConfig) -> CrosshandTermConfig:
+    """Return ``X`` with every written ``phase_rad`` negated, delays unchanged."""
+    return block.model_copy(
+        update={
+            "phase_rad": _negate_phase(block.phase_rad),
+            "per_antenna": tuple(
+                entry.model_copy(
+                    update={
+                        "phase_rad": None
+                        if entry.phase_rad is None
+                        else _negate_phase(entry.phase_rad)
+                    }
+                )
+                for entry in block.per_antenna
+            ),
+        }
+    )
+
+
+def _leakage_model_is_complex(model: _LeakageModel) -> bool:
+    if isinstance(model, ExplicitFeedLeakage):
+        return _has_imaginary_part(model.d)
+    if isinstance(model, ExplicitLeakageModel):
+        return _has_imaginary_part(model.d0) or _has_imaginary_part(model.d1)
+    if isinstance(model, (IXRLeakageModel, IXRFeedLeakage)):
+        return _is_nonzero_phase(model.phase_rad)
+    if isinstance(model, FrequencyPolynomialFeedLeakage):
+        return any(_has_imaginary_part(value) for value in model.coefficients)
+    return any(
+        _has_imaginary_part(value)
+        for value in (*model.coefficients0, *model.coefficients1)
+    )
+
+
+def _conjugated_leakage_model(model: _LeakageModel) -> _LeakageModel:
+    if isinstance(model, ExplicitFeedLeakage):
+        return model.model_copy(update={"d": _conjugate_value(model.d)})
+    if isinstance(model, ExplicitLeakageModel):
+        return model.model_copy(
+            update={
+                "d0": _conjugate_value(model.d0),
+                "d1": _conjugate_value(model.d1),
+            }
+        )
+    if isinstance(model, (IXRLeakageModel, IXRFeedLeakage)):
+        # ``d0 = |d| e^{i phi}`` and ``d1 = conj(d0)``: negating ``phi``
+        # conjugates both feeds and keeps the matrix Hermitian.
+        return model.model_copy(update={"phase_rad": _negate_phase(model.phase_rad)})
+    if isinstance(model, FrequencyPolynomialFeedLeakage):
+        return model.model_copy(
+            update={
+                "coefficients": tuple(
+                    _conjugate_value(value) for value in model.coefficients
+                )
+            }
+        )
+    return model.model_copy(
+        update={
+            "coefficients0": tuple(
+                _conjugate_value(value) for value in model.coefficients0
+            ),
+            "coefficients1": tuple(
+                _conjugate_value(value) for value in model.coefficients1
+            ),
+        }
+    )
+
+
+def _leakage_is_complex(block: LeakageTermConfig) -> bool:
+    """``D`` is complex when any leakage has an imaginary part or an ``ixr`` phase.
+
+    An ``explicit`` value or a ``frequency_polynomial`` coefficient counts when
+    its imaginary part is not zero, an ``ixr`` model when its ``phase_rad`` is
+    not zero (an ``ixr`` model with zero phase is real on both feeds).
+    """
+    return _leakage_model_is_complex(block.d_terms) or any(
+        _leakage_model_is_complex(entry.d_term) for entry in block.per_antenna
+    )
+
+
+def _conjugated_leakage(block: LeakageTermConfig) -> LeakageTermConfig:
+    return block.model_copy(
+        update={
+            "d_terms": _conjugated_leakage_model(block.d_terms),
+            "per_antenna": tuple(
+                entry.model_copy(
+                    update={"d_term": _conjugated_leakage_model(entry.d_term)}
+                )
+                for entry in block.per_antenna
+            ),
+        }
+    )
+
+
+def _closure_matrix_is_complex(matrix: ComplexMatrix2x2) -> bool:
+    return any(_has_imaginary_part(entry) for row in matrix for entry in row)
+
+
+def _conjugated_closure_matrix(matrix: ComplexMatrix2x2) -> ComplexMatrix2x2:
+    return (
+        (_conjugate_value(matrix[0][0]), _conjugate_value(matrix[0][1])),
+        (_conjugate_value(matrix[1][0]), _conjugate_value(matrix[1][1])),
+    )
+
+
+def _closure_is_complex(block: BaselineErrorTermConfig) -> bool:
+    """``M`` is complex when any matrix entry has an imaginary part.
+
+    The written value converts by an entry-wise conjugate for the same baseline
+    key and the same correlation: RadioSim's writer maps every correlation onto
+    the pyuvdata domain by plain conjugation, with ``ant1 = p``, ``ant2 = q``
+    and no label swap.
+    """
+    return (block.matrix is not None and _closure_matrix_is_complex(block.matrix)) or (
+        any(_closure_matrix_is_complex(entry.matrix) for entry in block.per_baseline)
+    )
+
+
+def _conjugated_closure(block: BaselineErrorTermConfig) -> BaselineErrorTermConfig:
+    return block.model_copy(
+        update={
+            "matrix": None
+            if block.matrix is None
+            else _conjugated_closure_matrix(block.matrix),
+            "per_baseline": tuple(
+                entry.model_copy(
+                    update={"matrix": _conjugated_closure_matrix(entry.matrix)}
+                )
+                for entry in block.per_baseline
+            ),
+        }
+    )
+
+
+#: What each governed term counts as complex, for the rejection messages.
+_COMPLEX_VALUE_DESCRIPTIONS: dict[str, str] = {
+    "G": "a non-zero phase_error_rad",
+    "B": "a coefficient or node gain with a non-zero imaginary part",
+    "X": "a non-zero phase_rad",
+    "D": "a leakage with a non-zero imaginary part or a non-zero ixr phase_rad",
+    "M": "a matrix entry with a non-zero imaginary part",
+}
+
+
 # ------------------------------------------------------------------- the section
 
 
 class JonesConfig(StrictFrozenModel):
     """The ``jones:`` section: which Jones terms this run enables.
 
-    Every field is optional and defaults to ``None``.  A ``None`` term is not
-    resolved, not constructed, and not in the optional chain, and adds no Jones
-    component to the scientific fingerprint.  Always-present beam, receptor,
-    reporting-basis, and geometric factors remain independent.
+    Every term field is optional and defaults to ``None``.  A ``None`` term is
+    not resolved, not constructed, and not in the optional chain, and adds no
+    Jones component to the scientific fingerprint.  Always-present beam,
+    receptor, reporting-basis, and geometric factors remain independent.
 
     A present-but-empty section (``jones: {}``) is rejected at resolution
     rather than treated as absent, because writing an empty section is a
     statement of intent that the file does not carry out, and silently accepting
     it would hide a deleted term or a mis-indented key.
+
+    ``value_convention`` is not a term.  It is required when
+    :attr:`complex_valued_terms` is not empty and rejected when it is; see the
+    module docstring for the two values.
     """
 
     G: GainTermConfig | None = None
@@ -1107,6 +1444,91 @@ class JonesConfig(StrictFrozenModel):
     Z: IonosphereTermConfig | None = None
     M: BaselineErrorTermConfig | None = None
     Q: SmearingTermConfig | None = None
+    value_convention: JonesValueConvention | None = None
+
+    @property
+    def complex_valued_terms(self) -> tuple[str, ...]:
+        """Return the governed term letters whose block carries a complex value.
+
+        In :data:`VALUE_CONVENTION_TERMS` order.  The rule reads the values as
+        written, array-wide default and overrides alike, and does not ask
+        whether an override hides a default from every antenna: configuration
+        validation does not know the instrument.  A phase written as ``0`` or
+        ``-0.0`` and an imaginary part written as ``0`` are real.  No governed
+        term draws random values or reads values from a file, so the written
+        values are the whole input.
+
+        * ``G``: a non-zero ``phase_error_rad``.
+        * ``B``: a polynomial coefficient or tabulated gain with a non-zero
+          imaginary part.
+        * ``X``: a non-zero ``phase_rad`` (``delay_s`` does not count).
+        * ``D``: an ``explicit`` value or ``frequency_polynomial`` coefficient
+          with a non-zero imaginary part, or an ``ixr`` model with a non-zero
+          ``phase_rad``.
+        * ``M``: a matrix entry with a non-zero imaginary part.
+        """
+        checks = (
+            ("G", self.G is not None and _gain_is_complex(self.G)),
+            ("B", self.B is not None and _bandpass_is_complex(self.B)),
+            ("X", self.X is not None and _crosshand_is_complex(self.X)),
+            ("D", self.D is not None and _leakage_is_complex(self.D)),
+            ("M", self.M is not None and _closure_is_complex(self.M)),
+        )
+        return tuple(letter for letter, is_complex in checks if is_complex)
+
+    @model_validator(mode="after")
+    def require_value_convention_exactly_when_it_matters(self) -> Self:
+        complex_terms = self.complex_valued_terms
+        if complex_terms and self.value_convention is None:
+            named = "; ".join(
+                f"jones.{letter} has {_COMPLEX_VALUE_DESCRIPTIONS[letter]}"
+                for letter in complex_terms
+            )
+            raise ValueError(
+                f"jones.value_convention is required because {named}. Set it to "
+                "'casa_disk' (RadioSim's internal convention, which is what CASA "
+                "reads from the Measurement Set and UVFITS files RadioSim writes) "
+                "or 'pyuvdata' (the convention of a pyuvdata UVData object, UVH5 "
+                "and hera_sim, whose complex G, B, D and M values are conjugated "
+                "and whose X phases are negated before use). There is no default."
+            )
+        if not complex_terms and self.value_convention is not None:
+            raise ValueError(
+                f"jones.value_convention is set to {self.value_convention!r}, but "
+                "no jones.G, jones.B, jones.X, jones.D or jones.M value in this "
+                "document has a phase or an imaginary part, so the convention "
+                "cannot change this run; remove the field. It governs only those "
+                "values: delays in seconds and every Rc, Kd, P, T, Z and Q value "
+                "are read the same way under either setting."
+            )
+        return self
+
+    def in_internal_convention(self) -> JonesConfig:
+        """Return this section with every governed value in the internal convention.
+
+        ``casa_disk`` and ``None`` return ``self`` unchanged, so a run that does
+        not use ``pyuvdata`` builds its matrices from the very objects it parsed.
+        ``pyuvdata`` returns a copy whose complex ``G``, ``B``, ``D`` and ``M``
+        values are conjugated and whose ``X`` phases are negated, recorded as
+        ``casa_disk`` so that converting it again changes nothing.  This is the
+        only conversion: :func:`~radiosim.core.jones_terms.resolve_jones_terms`
+        builds every term from its result, so every consumer sees one set of
+        values.
+        """
+        if self.value_convention != "pyuvdata":
+            return self
+        update: dict[str, object] = {"value_convention": "casa_disk"}
+        if self.G is not None:
+            update["G"] = _conjugated_gain(self.G)
+        if self.B is not None:
+            update["B"] = _conjugated_bandpass(self.B)
+        if self.X is not None:
+            update["X"] = _conjugated_crosshand(self.X)
+        if self.D is not None:
+            update["D"] = _conjugated_leakage(self.D)
+        if self.M is not None:
+            update["M"] = _conjugated_closure(self.M)
+        return self.model_copy(update=update)
 
     @property
     def configured_terms(self) -> tuple[str, ...]:
