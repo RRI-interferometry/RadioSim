@@ -41,4 +41,5 @@ def test_status_without_a_host_does_not_check_vizier(probed: list[str]) -> None:
 def test_status_refuses_a_value_that_is_not_a_host_name(probed: list[str]) -> None:
     result = CliRunner().invoke(cli, ["status", "--vizier-host", "https://x.org/a"])
     assert result.exit_code == 2
+    assert "--vizier-host must be a host name" in result.output
     assert probed == []
