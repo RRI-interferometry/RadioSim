@@ -502,6 +502,101 @@ Fixed
   1584 that loaded before are bit-identical in every field of the model; the
   other 168 ('spectral_index' and 'flat' without frequencies) fail identically.
 
+- The ``bbs`` loader now reads the following as DP3 does, where it misread or
+  rejected them (``SkymodelToSourceDB.cc``). A right ascension with a negative
+  zero hour field keeps its sign (``-00:30:00`` loaded as +7.5 deg, now
+  -7.5 deg), and the ``h``/``m``/``s`` form subtracts the minutes of any
+  negative hour (``-01h30m00s`` loaded as -7.5 deg, now -22.5 deg). A fixed
+  value in the format line (``Type=fixed'POINT'``) takes no field of the rows;
+  it used to take one, which shifted every later field. Double-quoted
+  format-line values are read; they were ignored. ``LogarithmicSI`` also accepts
+  ``t``, ``yes``, ``y``, ``1``, ``f``, ``no``, ``n`` and ``0`` in any letter
+  case. A file without a format line whose first row holds a source type is read in DP3's
+  default layout (``Name, Type, Ra, Dec, I, Q, U, V, MajorAxis, MinorAxis,
+  Orientation``); the numeric 12-column layout is unchanged and stays in
+  degrees. ``# (...)=format`` without a space is a format line. In a file with
+  a format line, a row with zero polarization and a ``RotationMeasure`` stores
+  Q = U = +0 (one or both could be -0). It needs no ``ReferenceFrequency``
+  when it has no spectral terms and, if it gives Q = U = 0 rather than a zero
+  ``PolarizedFraction``, a ``ReferenceWavelength``; a zero-polarization row
+  with a ``SpectralIndex`` and no ``ReferenceFrequency``, or with Q = U = 0
+  and neither reference, is still rejected (OSKAR's numeric layout reads Q, U
+  and ``RotationMeasure`` as before). Sample: 4,000 generated
+  files of one to three rows with these features, against DP3's own parser
+  functions compiled from its source and linked to casacore. Metric: every
+  stored field. 2,990 files load on both sides with equal Stokes values,
+  reference frequencies, spectral terms, ``LogarithmicSI`` and Gaussian shapes
+  and with positions within 2.7e-15 rad; RadioSim rejects the other 1,010, for
+  the reasons in the next paragraph or, in 142 of them, for a value DP3 rejects
+  as well. 3,000 generated files without these features load bit-identically
+  to before.
+
+  **Breaking:** where DP3, OSKAR and WSClean read a row differently, the row is
+  rejected. An empty Stokes I field is 1 Jy in DP3 and 0 Jy in OSKAR and
+  WSClean. A format without a Stokes I column gives 1 Jy in DP3 and 0 Jy in
+  WSClean, and OSKAR refuses the file. RadioSim dropped such a row, or kept it
+  at 0 Jy with ``LogarithmicSI=false``; it now rejects an empty or missing
+  Stokes I. A ``GAUSSIAN`` row with an empty or missing ``MajorAxis`` or
+  ``MinorAxis``, or an empty or missing ``Orientation`` with unequal axes, is
+  rejected too: an empty field is 1 arcsec or 1 deg in DP3 and 0 in the others,
+  and RadioSim used 0. ``LogarithmicSI`` words DP3 reads by their first letter
+  only (``tru``) are still rejected.
+
+  More rejected rows raise a ``ValueError`` naming the file and the line. A
+  position field without a number, such as ``h`` or ``d``, raised a bare
+  ``IndexError``. Arithmetic beyond the floating-point range while a polarized
+  row is evaluated raised a bare ``OverflowError``, or a ``ValueError`` whose
+  only reason was "math domain error"; the message now names the fields
+  involved. An ordinary-polynomial row with Stokes I = 0 that carries Q, U or
+  V, also one whose Stokes I is 0 only in the model's flux precision
+  (``1e-50`` under ``PrecisionConfig.fast()``), was refused by the model after
+  every row was read, naming neither the file nor the row; it is now checked
+  per row, so a file with a later bad row names this one if it comes first,
+  and a row the flux limit removes is not checked. With a ``region``, a
+  position the region filter refuses (a declination beyond a pole) raised
+  astropy's error without a line; the row is now named. A file that is not
+  UTF-8 text still raises Python's ``UnicodeDecodeError``, which names neither
+  the file nor the line. In 120,000 generated files in the three layouts, with
+  extreme and non-finite numbers (from ``5e-324`` to ``1e400``, ``inf`` and
+  ``nan``) and malformed words, arrays and positions in up to six fields of a
+  row, zero and negative Stokes I under both ``LogarithmicSI`` values, one to
+  four rows, both precisions, and with and without a flux limit or a region,
+  every exception was a ``ValueError`` naming the file and the line. On the
+  same files the loader before this change raised 878 bare ``OverflowError``,
+  1,655 model ``ValidationError`` and 565 ``ValueError`` without a line, and
+  the 60,832 files that load give bit-identical models on both.
+
+  ``write_bbs`` writes a file that ``load_bbs`` reads back to the same sources.
+  It writes Stokes Q, U and V when any is present (V was dropped when Q and U
+  were zero everywhere), Q and U beside every ``RotationMeasure`` (without
+  them the file could not be loaded again, nor read by DP3),
+  ``OrientationIsAbsolute='true'`` for Gaussian sources (without it DP3
+  measures the position angle from the north at the phase centre; RadioSim
+  measures it at the source), every spectral term (trailing zeros were cut, so
+  a ``spectral_coeffs`` table could come back narrower or as None), each
+  source's own reference frequency (a model without one got 100 MHz), and
+  positions in degrees with every digit instead of sexagesimal microseconds.
+  Sample: 1,500 generated models in standard and fast precision, whose
+  ordinary-polynomial sources have the ``spectral_index`` the loader gives them
+  (``c_0 / I``). Metric: bit-identity of every point-source array. All
+  non-position arrays are bit-identical (an all-zero rotation-measure block
+  loads as None, as before).
+  Positions, on 10,000 directions: all 20,000 coordinates are
+  bit-identical when they come from degrees, and 18,130 of 20,000 when the
+  radians are arbitrary, the rest one unit in the last place away (at most
+  8.9e-16 rad); before, none was, with errors up to 3.6e-11 rad (7.5e-6
+  arcsec).
+
+  **Breaking:** ``write_bbs`` refuses, before opening the file, a model the
+  format cannot hold: a HEALPix payload, a per-channel spectrum, extra
+  metadata columns, a source whose name and id differ, a name with a comma,
+  quote, square bracket or line break, a name that starts with ``#`` or
+  ``format=`` or has leading or trailing blanks, a ``reference_frequency_hz``
+  that is zero, negative or NaN, a source without a reference frequency,
+  a logarithmic source with non-positive Stokes I, a spectral index that is not
+  the first spectral coefficient, Gaussian axes with a non-positive major one,
+  and values that are not finite. See ``docs/migration_guide.md`` and
+  :ref:`bbs-files` in the sky-model guide.
 - ``test_sources`` with ``distribution="random"`` (``create_test_sources``)
   now places sources uniformly on the sphere inside its declination band
   ``[max(-90, dec_deg - dec_range_deg), min(90, dec_deg + dec_range_deg)]``
@@ -1434,17 +1529,20 @@ Fixed
   ``PolarizedFraction`` + ``PolarizationAngle`` rows took the angle in degrees
   and as the angle at ``ReferenceFrequency`` ``nu0``, then rotated by
   ``RM (lambda**2 - lambda0**2)``, so the angle was off by ``RM lambda0**2``
-  (7.99 rad, 82.3 deg modulo 180 deg, for RM = 2 rad/m**2 at 150 MHz) plus the
-  degree misreading. Measured against DP3 over 100-240 MHz with |P| = 5 Jy:
+  (7.99 rad or 457.7 deg, which is 97.7 deg modulo 180 deg, for RM = 2 rad/m**2
+  at 150 MHz) plus the degree misreading. Measured against DP3's formula over
+  100-240 MHz with ``|P|`` = 5 Jy at ``nu0``:
   ``PolarizationAngle=0``, RM = 2 gave a Q/U error of 9.91 Jy at ``nu0``
-  (1.98 |P|); the degree misreading alone gives up to 1.87 |P|; together, for
-  ``PolarizationAngle=pi/6``, RM = 2, up to 1.59 |P|. ``ReferenceWavelength``
+  (1.98 ``|P|``); the degree misreading alone (RM = 0) gave 0.98 ``|P|`` for
+  ``PolarizationAngle=pi/6``, and at most 1.85 ``|P|`` over the angles 0.2, 0.9,
+  1.1, 2.0, 3.5 and -0.6 rad (the largest at 2.0 rad); together, for
+  ``PolarizationAngle=pi/6``, RM = 2, up to 1.59 ``|P|``. ``ReferenceWavelength``
   was never read, so ``Q``/``U`` given at ``lambda_ref`` were taken to be at
   ``c / nu0``, with the angle off by ``RM (lambda_ref**2 - lambda0**2)`` and
   the polarized fraction referenced to I at ``nu0`` instead of at
   ``c / lambda_ref``: for ``lambda_ref`` = 2.5 m, RM = -3, ``nu0`` = 150 MHz,
-  spectral index -0.7, the error was up to 1.02 |P|. Rows now match DP3 to
-  float64 rounding (at most 1.2e-14 of |P| in the regression cases).
+  spectral index -0.7, the error was up to 1.02 ``|P|``. Rows now match DP3 to
+  float64 rounding (at most 1.2e-14 of ``|P|`` in the regression cases).
   ``Q``/``U`` + ``RotationMeasure`` rows without a ``ReferenceWavelength``
   already agreed with DP3 and load bit-identically to before, as do rows with
   no polarization fields, rows with ``Q``/``U`` and no ``RotationMeasure``,
@@ -1455,8 +1553,10 @@ Fixed
   **Breaking:** ``PolarizationAngle`` is now in radians at ``lambda = 0``
   (DP3's unit and reference); it was degrees at ``nu0``. A file written for
   the old reading must have its angles converted to
-  ``deg2rad(angle) - RM * (c / nu0)**2``. Every combination DP3 rejects now
-  raises ``ValueError`` naming the source and the fields:
+  ``deg2rad(angle) - RM * (c / nu0)**2``. On a source row, these combinations,
+  which DP3 rejects, now raise ``ValueError`` naming the source and the fields
+  (patch rows are skipped before the check, so a ``RotationMeasure`` default on
+  the format line loads with patch rows where DP3 rejects them):
   ``PolarizedFraction``, ``PolarizationAngle`` or ``ReferenceWavelength``
   without ``RotationMeasure``; a ``RotationMeasure`` with neither ``Q`` and
   ``U`` nor ``PolarizedFraction`` and ``PolarizationAngle`` (including a
@@ -1472,7 +1572,11 @@ Fixed
   RadioSim stores Q/U at ``nu0`` and cannot represent them: a nonzero
   ``RotationMeasure`` (or a ``SpectralIndex`` with ``ReferenceWavelength``) on
   a row with no ``ReferenceFrequency``, and a polarized row whose Stokes I at
-  ``nu0`` is 0 (possible only with ``LogarithmicSI=false``).
+  ``nu0`` is 0 (possible only with ``LogarithmicSI=false``). A file that
+  ``write_bbs`` wrote from a model with a nonzero rotation measure and
+  Q = U = 0 everywhere has a ``RotationMeasure`` column without ``Q`` and
+  ``U``, and is rejected too; write it again (the ``write_bbs`` entry at the
+  top of this section).
 
 - Catalogue-guided ``subtract_bright_sources`` now transforms the
   catalogue's ICRS positions into the map's ``coordinate_frame`` before
