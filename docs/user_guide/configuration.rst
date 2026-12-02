@@ -323,9 +323,9 @@ declares no tangent-polarization frame is likewise rejected at config time with
 ``mmode_polarization_frame``.
 
 The public m-mode scope is point-source skies of zero size with simple
-power-law spectra, scalar beams, and no optional Jones terms. The following
-payload checks raise ``UnsupportedConfigError`` at ``run()`` rather than at
-config time:
+power-law spectra, scalar beams without aperture-physics support legs or a
+Zernike surface, and no optional Jones terms. The following payload checks
+raise ``UnsupportedConfigError`` at ``run()`` rather than at config time:
 
 .. list-table::
    :header-rows: 1
@@ -351,21 +351,26 @@ config time:
      - A point-source shape that is neither a point nor a Gaussian: a positive
        minor axis with a zero major axis, a negative axis, or a NaN or
        infinite axis.
+   * - ``mmode_aperture_physics``
+     - ``beams.aperture_physics`` with support legs or a Zernike surface. A
+       blockage with a central shadow and no legs is accepted.
 
 At ``run()`` these checks run after setup has resolved the instrument, loaded
 the beams and the sky, and allocated the backend, but before the frame
 certificate or any harmonic work. ``radiosim validate`` (through
 ``Simulator.preflight()``) applies the same rule set to what the document
 decides on its own -- a ``healpix_map`` or ``hybrid`` representation, a
-nonempty ``jones:`` inventory, ``beams.squint`` or a ``uvbeam_peak_common_v1``
-FITS beam -- and reports those before any data is read. The spectrum and
+nonempty ``jones:`` inventory, ``beams.squint``, a ``uvbeam_peak_common_v1``
+FITS beam, or aperture-physics support legs or a Zernike surface -- and
+reports those before any data is read. The spectrum and
 source-shape rules need the loaded source columns, so ``validate`` lists them
 as not checked and only a run decides them. Use ``rime`` for the unsupported
 inputs other than a malformed shape, which needs correcting.
 
 The two source-shape rules are a stopgap until the m-mode solver models
-Gaussian sources. They are checked by ``MModeSimulator.solve()`` (through
-``validate_point_morphology``), not by the solver itself, so they guard
+Gaussian sources. They are checked by ``MModeSimulator.solve()`` (with
+``point_morphology_issues``, the rule ``validate_point_morphology`` also
+applies), not by the solver itself, so they guard
 ``Simulator.run()`` only; a direct call to ``solve_mmode()`` bypasses them and
 still treats a Gaussian source as a point. A nonzero position angle on a
 source whose two axes are zero is not refused, and the position angle is never
@@ -373,6 +378,32 @@ read. The issue's hint names the offending rows of the resolved point-source
 payload (the first five, with ``source_name`` and ``source_id`` when the sky
 carries them) and counts the rest. Until Gaussian sources are modelled, a
 catalogue with source sizes runs under ``mmode`` only with the sizes removed.
+
+The aperture-physics rule is a stopgap of the same kind: no test yet checks
+the m-mode solver against a beam with support legs or a Zernike surface.
+Measured at 50 MHz on a 2.5 m uniform pupil (four 0.1 m legs; single modes
+``(2, 0)``, ``(4, 0)``, ``(2, 2)``, ``(3, 1)`` and ``(3, 3)`` of 0.3 m each),
+the legs and every mode with ``m != 0`` made the beam depend on azimuth, and
+every mode with even ``m`` (including ``m = 0``) made it complex; the odd-``m``
+modes left it real.
+So ``MModeSimulator.solve()`` refuses such a beam until the governed
+m-mode change lifts the rule with a test; a direct ``solve_mmode()`` call
+bypasses it. The hint names the affected antennas (the first five, then a
+count) and the refused legs and modes. A central blockage alone is real and
+axisymmetric, and is accepted. On the compact m-mode fixture of
+``tests/unit/test_simulator/test_mmode_aperture_stopgap.py`` (one 5.5 Jy
+source at declination -75 deg, 4 m baseline, 2.5 m dishes with a uniform
+taper, 50 to 52 MHz, ``central_diameter_ratio`` 0.2), its m-mode cube differs
+from the same run fed the closed-form annular-pupil beam
+``2 J1(x)/x - eps^2 2 J1(eps x)/(eps x)`` by at most ``4.0e-15`` Jy, which is
+``2.0e-15`` of the ``1.98`` Jy peak, against ``6.1e-16`` of the ``2.17`` Jy
+peak for the unblocked disk and its closed-form beam; the blockage itself
+changes that cube by up to ``0.193`` Jy. Only this uniform pupil was compared
+under m-mode here. For the other pupils that accept ``aperture_physics``
+(``parabolic`` and ``parabolic_squared`` tapers at 10 dB, and
+``analytical_illumination`` with a corrugated horn or a dipole), only the beam
+was checked, with ``central_diameter_ratio`` 0.2 at 50 MHz: imaginary part at
+most ``1.5e-16`` and azimuth spread at most ``4.7e-16`` over 1080 directions.
 
 ``mmode_m1_scalar_only`` keeps its exact message on ``MModeSimulator``
 (``validate_scalar_sky_payload``), but the public run path does not call it.
@@ -766,7 +797,10 @@ compact aperture-plane profile: ``circular_aperture`` with a ``uniform``,
 with a ``parabolic`` or ``parabolic_squared`` taper profile. Gaussian, cosine
 and numerical illuminations, the rectangular and elliptical families, and every
 BeamFITS source are rejected with ``UnsupportedConfigError`` and a stable issue
-code under ``beam.aperture_physics.*``. :ref:`stage1-aperture-physics` gives the
+code under ``beam.aperture_physics.*``. Under ``execution.simulator: mmode``,
+support legs and a Zernike surface are refused at ``run()`` with
+``mmode_aperture_physics`` (see the m-mode section above); a central blockage
+alone runs. :ref:`stage1-aperture-physics` gives the
 physics, the conventions and the published closed forms.
 
 Three authoring rules follow the same discipline as ``pointing`` and

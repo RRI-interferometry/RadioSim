@@ -1527,6 +1527,26 @@ the set of services a configuration will actually reach. A custom loader that
 imports a network client and declares no service is now a test failure, not a
 silent one.
 
+## m-mode refuses aperture-physics legs and surfaces (2026-12-02)
+
+Under `execution.simulator: mmode`, `Simulator.run()` now raises
+`UnsupportedConfigError` (`mmode_aperture_physics`, path
+`beams.aperture_physics`) for a `beams.aperture_physics` block with
+`blockage.support_legs` or a `zernike_surface`, before any solver computation,
+and `radiosim validate` reports the same issue from the document. Such beams
+ran under `mmode` before with no message, and no test checks the m-mode solver
+against them. The issue's hint names the antennas that carry the block and the
+refused legs and modes.
+
+What still runs: a `blockage` with a `central_diameter_ratio` and no support
+legs, which is real and axisymmetric and was measured against the closed-form
+annular-pupil beam under m-mode. What to do with a refused document: run it
+with `execution.simulator: rime` and its UTC-interval time grid, or remove the
+legs and the surface. The refusal is a stopgap until the governed m-mode change
+lifts it with a test; it is applied by `MModeSimulator.solve()` and by
+`validate`, so a direct `solve_mmode()` call does not apply it. No m-mode
+`scientific_sha256` changes for documents that still run.
+
 ## m-mode refuses Gaussian point sources (2026-12-02)
 
 Under `execution.simulator: mmode`, `Simulator.run()` now raises

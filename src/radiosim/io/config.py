@@ -2865,6 +2865,16 @@ MMODE_ISSUE_MESSAGES: dict[str, str] = {
         "execution.simulator='mmode' does not yet support Gaussian point-source "
         "morphology; use rime or remove the morphology."
     ),
+    "mmode_point_morphology_malformed": (
+        "execution.simulator='mmode' refuses a malformed point-source shape: a "
+        "positive minor axis with a zero major axis, a negative axis, or a "
+        "non-finite axis is neither a point nor a Gaussian; correct the shape."
+    ),
+    "mmode_aperture_physics": (
+        "execution.simulator='mmode' does not yet support beams.aperture_physics "
+        "support legs or a Zernike surface; use rime or remove them. A central "
+        "blockage alone is supported."
+    ),
     "mmode_polarization_frame": (
         "polarized m-mode input requires an explicit canonical "
         "tangent-polarization frame."

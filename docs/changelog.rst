@@ -427,6 +427,42 @@ Fixed
   (ALMA ``aca.cycle*.named.cfg``) are still refused because their rows carry
   more than six fields. The 92 files stating an ``XYZ`` or ``UTM`` frame are
   refused as before, now with the frame named.
+- **Breaking:** under ``execution.simulator: mmode``, ``Simulator.run()`` now
+  refuses ``beams.aperture_physics`` with support legs or a Zernike surface,
+  with ``UnsupportedConfigError`` issue ``mmode_aperture_physics`` on
+  ``beams.aperture_physics``, before any solver computation, and
+  ``radiosim validate`` reports it from the document. No test checks the
+  m-mode solver against such a beam, and the m-mode solver ran one with no
+  message: on the compact m-mode fixture of the new test
+  (``_compact_mapping`` in ``tests/unit/test_simulator/test_mmode_aperture_stopgap.py``:
+  one 5.5 Jy ``test_sources`` source, seed 1, at declination -75 deg, 4 m
+  east-west baseline, 2.5 m uniform pupils, 50 to 52 MHz, ``lmax`` 16),
+  measured on the parent ``2e1baec``, a coma surface (``n`` 3, ``m`` 1,
+  0.3 m) ran to a cube that differs from the unaberrated disk's by up to
+  0.645 Jy (coma cube peak 1.55 Jy). This corrects the figure in the message
+  of commit ``b54e78c`` (0.586 Jy on a 1.41 Jy peak), which came from a
+  separate 5.0 Jy source rather than the fixture's 5.5 Jy one; the fractions
+  are unchanged. Measured on single beams at 50 MHz on the same
+  pupil, four 0.1 m legs and every one of the modes ``(2, 2)``, ``(3, 1)``
+  and ``(3, 3)`` made the beam depend on azimuth, and the modes ``(2, 0)``,
+  ``(4, 0)`` and ``(2, 2)`` made it complex. A blockage with a central shadow
+  and no legs still runs: its beam matches the closed-form annular pupil
+  ``2 J1(x)/x - eps^2 2 J1(eps x)/(eps x)`` to ``1.0e-15`` (``eps`` 0.2, 1080
+  directions, 50 and 52 MHz), and on the same fixture its m-mode cube differs
+  from the same run fed that closed form by at most ``4.0e-15`` Jy, ``2.0e-15``
+  of the 1.98 Jy peak, against ``6.1e-16`` of the 2.17 Jy peak for the
+  unblocked disk and its Airy beam. The hint names the affected
+  antennas (the first five, then a count) and the refused legs and modes. The
+  refusal joins any ``mmode_public_*`` issue in one error. It is a stopgap
+  until the governed m-mode change lifts it with a test: it lives in
+  ``MModeSimulator.solve()`` and in the ``validate`` rule set, so a direct
+  ``solve_mmode()`` call bypasses it, and no governed m-mode file changed, so no
+  m-mode ``scientific_sha256`` moved. ``MMODE_ISSUE_MESSAGES`` now also holds
+  ``mmode_point_morphology_malformed`` and ``mmode_aperture_physics``, and two
+  guide sentences from the Gaussian-source stopgap are corrected (which
+  function ``solve()`` calls, and that a malformed shape needs correcting rather
+  than ``rime``). See ``docs/migration_guide.md``.
+
 - An antenna name holding NUL is refused when the instrument is resolved,
   naming the antenna, before any run and whatever the output. HDF5,
   Measurement Set and summary JSON refused it only after the solver had run,
