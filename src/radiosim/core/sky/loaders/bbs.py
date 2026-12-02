@@ -413,10 +413,14 @@ def _check_dp3_default_row(fields: list[str]) -> None:
 # it, refused when the file does not, and recorded in the model's provenance.
 _CONVENTION_CHOICES: dict[str, tuple[str, ...]] = {
     "plain_angle_unit": ("rad", "deg"),
+    "empty_field_convention": ("dp3", "oskar"),
 }
 # What a file holds when it needs each convention, for the refusal of an unused one.
 _CONVENTION_NEED: dict[str, str] = {
     "plain_angle_unit": "Ra or Dec given as a bare number",
+    "empty_field_convention": (
+        "empty or missing Stokes I and no Gaussian with an empty or missing shape field"
+    ),
 }
 
 
@@ -940,49 +944,54 @@ def _bbs_stokes_qu_at_reference(
     )
 
 
-def _missing_stokes_i_message(
-    col_lower: list[str],
-    fields: list[str],
+def _stokes_i_gap(col_lower: list[str], fields: list[str]) -> str:
+    """Name how a row lacks its Stokes I value: ``column``, ``short`` or ``empty``."""
+    if "i" not in col_lower:
+        return "column"
+    if col_lower.index("i") >= len(fields):
+        return "short"
+    return "empty"
+
+
+_STOKES_I_GAP_TEXT = {
+    "column": "the format has no Stokes I column and no default for it.",
+    "short": "the row ends before its Stokes I field, and there is no default.",
+    "empty": "Stokes I is empty.",
+}
+
+
+def _empty_stokes_i_value(
+    gap: str,
     source_name: str,
     *,
-    has_format_line: bool,
+    conventions: _BbsConventions,
     dp3_default_layout: bool,
 ) -> str:
-    """Describe a row without a Stokes I value, in the terms of its layout."""
-    if not has_format_line:
-        return (
-            "the row has no Stokes I value, the third column of OSKAR's numeric layout."
-        )
-    prefix = f"BBS source {source_name!r}: "
-    if dp3_default_layout:
-        if col_lower.index("i") >= len(fields):
-            return prefix + (
-                "the row ends before its Stokes I field, the fifth column of DP3's "
-                "default layout, and a file without a format line has no default "
-                "for it, so the value must be given."
-            )
-        return prefix + (
-            "Stokes I is empty. DP3 reads an empty field as 1 Jy "
-            "(SkymodelToSourceDB.cc:797); OSKAR reads a file without a format "
-            "line in its numeric layout and WSClean needs a format line, so the "
-            "value must be given."
-        )
-    if "i" not in col_lower:
-        return prefix + (
-            "the format has no Stokes I column and no default for it. DP3 then "
-            "reads Stokes I as 1 Jy (SkymodelToSourceDB.cc:797), WSClean as "
-            "0 Jy, and OSKAR refuses the file, so the column must be given."
-        )
-    if col_lower.index("i") >= len(fields):
-        return prefix + (
-            "the row ends before its Stokes I field, and the format gives no "
-            "default, so the value must be given."
-        )
-    return prefix + (
-        "Stokes I is empty. DP3 reads an empty field as 1 Jy "
-        "(SkymodelToSourceDB.cc:797), OSKAR and WSClean as 0 Jy, so the value "
-        "must be given."
+    """Return the Stokes I text a stated convention gives a row without one.
+
+    DP3 reads an empty or absent I as 1 Jy (``SkymodelToSourceDB.cc:797``).
+    OSKAR reads an empty one as 0 Jy, and refuses a file without a Stokes I
+    column and a row with fewer fields than the format
+    (``oskar_sky_load_named_columns``); WSClean reads an empty one as 0 Jy.
+    """
+    label = f"BBS source {source_name!r}: {_STOKES_I_GAP_TEXT[gap]}"
+    readers = (
+        "DP3 reads it as 1 Jy; OSKAR reads a file without a format line in its "
+        "numeric layout, and WSClean needs a format line."
+        if dp3_default_layout
+        else "DP3 reads it as 1 Jy; OSKAR and WSClean read an empty field as 0 Jy, "
+        "and OSKAR refuses a file without the column or a row without the field."
     )
+    convention = conventions.require("empty_field_convention", f"{label} {readers}")
+    if convention == "dp3":
+        return "1"
+    if gap != "empty":
+        raise ValueError(
+            f"{label} Under empty_field_convention='oskar' this is refused, as "
+            "OSKAR refuses a file without a Stokes I column and a row with fewer "
+            "fields than its format."
+        )
+    return "0"
 
 
 def _require_bbs_reference_frequency(
@@ -1102,14 +1111,16 @@ def _parse_bbs_row(
 
     stokes_i_text = get("i", "")
     if not stokes_i_text:
-        raise ValueError(
-            _missing_stokes_i_message(
-                col_lower,
-                fields,
-                source_name,
-                has_format_line=has_format_line,
-                dp3_default_layout=dp3_default_layout,
+        if not has_format_line:
+            raise ValueError(
+                "the row has no Stokes I value, the third column of OSKAR's "
+                "numeric layout."
             )
+        stokes_i_text = _empty_stokes_i_value(
+            _stokes_i_gap(col_lower, fields),
+            source_name,
+            conventions=conventions,
+            dp3_default_layout=dp3_default_layout,
         )
     stokes_i = float(stokes_i_text)
     if logarithmic_si:
@@ -1184,12 +1195,17 @@ def _parse_bbs_row(
         if missing == ["Orientation"] and major == minor:
             missing = []
         if missing:
-            raise ValueError(
-                f"BBS source {source_name!r}: GAUSSIAN with empty "
-                f"{', '.join(missing)}. DP3 reads an empty axis as 1 arcsec and an "
-                "empty orientation as 1 deg (SkymodelToSourceDB.cc:887-889), OSKAR "
-                "and WSClean as 0, so the values must be given."
+            convention = conventions.require(
+                "empty_field_convention",
+                f"BBS source {source_name!r}: GAUSSIAN with empty or missing "
+                f"{', '.join(missing)}. DP3 reads an empty or missing axis as "
+                "1 arcsec and orientation as 1 deg (SkymodelToSourceDB.cc:887-889); "
+                "OSKAR and WSClean read an empty one as 0.",
             )
+            if convention == "dp3":
+                major = 1.0 if "MajorAxis" in missing else major
+                minor = 1.0 if "MinorAxis" in missing else minor
+                orientation = 1.0 if "Orientation" in missing else orientation
 
     row = _BbsRow(
         ra_deg=ra_deg,
@@ -1611,7 +1627,12 @@ def _build_bbs_sky(
     category="file",
     requires_file=True,
     network_services=(),
-    config_fields=["filename", "flux_limit", "plain_angle_unit"],
+    config_fields=[
+        "filename",
+        "flux_limit",
+        "plain_angle_unit",
+        "empty_field_convention",
+    ],
 )
 def load_bbs(
     filename: str,
@@ -1622,6 +1643,7 @@ def load_bbs(
     brightness_conversion: str = "rayleigh-jeans",
     provenance: SkyProvenance | None = None,
     plain_angle_unit: Literal["rad", "deg"] | None = None,
+    empty_field_convention: Literal["dp3", "oskar"] | None = None,
 ) -> SkyModel:
     """Load a sky model from BBS/DP3/WSClean format.
 
@@ -1653,8 +1675,21 @@ def load_bbs(
         such a position, refused when it has none, and recorded in
         ``provenance.reader_conventions``. OSKAR's numeric layout is in
         degrees and does not use it.
+    empty_field_convention : {"dp3", "oskar"}, optional
+        How to read an empty or missing Stokes I, and an empty or missing
+        Gaussian axis or orientation, in a file read with DP3's rules.
+        ``"dp3"``: 1 Jy, 1 arcsec and 1 deg (DP3 ``SkymodelToSourceDB.cc``).
+        ``"oskar"``: 0 (OSKAR and WSClean), and a format without a Stokes I
+        column or a row without its Stokes I field is refused, as OSKAR
+        refuses them. Required when the file has such a field, refused when it
+        has none, and recorded in ``provenance.reader_conventions``.
     """
-    conventions = _BbsConventions({"plain_angle_unit": plain_angle_unit})
+    conventions = _BbsConventions(
+        {
+            "plain_angle_unit": plain_angle_unit,
+            "empty_field_convention": empty_field_convention,
+        }
+    )
     try:
         source_file = open(filename)
     except OSError as e:

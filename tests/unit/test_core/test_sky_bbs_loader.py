@@ -214,9 +214,11 @@ def test_row_without_a_name_is_a_patch_when_type_is_fixed(tmp_path):
 
 
 @pytest.mark.parametrize("spectral", ["[-0.7], true", "[0.5], false"])
-def test_empty_stokes_i_is_rejected(tmp_path, spectral):
+def test_empty_stokes_i_needs_empty_field_convention(tmp_path, spectral):
     with pytest.raises(
-        ValueError, match=r"sky\.skymodel, line 3: BBS source 'b': Stokes I is empty"
+        ValueError,
+        match=r"sky\.skymodel, line 3: BBS source 'b': Stokes I is empty\. .*"
+        r"state empty_field_convention: 'dp3' or 'oskar'\. There is no default\.",
     ):
         _load(
             tmp_path,
@@ -232,12 +234,14 @@ def test_empty_stokes_i_is_rejected(tmp_path, spectral):
     [
         (
             "Format = Name, Type, Ra, Dec\na, POINT, 10deg, 20deg\n",
-            r"line 2: BBS source 'a': the format has no Stokes I column .*"
-            r"OSKAR refuses the file",
+            r"line 2: BBS source 'a': the format has no Stokes I column and no "
+            r"default for it\. DP3 reads it as 1 Jy; OSKAR and WSClean .* OSKAR "
+            r"refuses a file without the column .*empty_field_convention",
         ),
         (
             "Format = Name, Type, Ra, Dec, I\na, POINT, 10deg, 20deg\n",
-            r"line 2: BBS source 'a': the row ends before its Stokes I field",
+            r"line 2: BBS source 'a': the row ends before its Stokes I field, and "
+            r"there is no default\. .*empty_field_convention",
         ),
         (
             "10.0 20.0\n",
@@ -246,15 +250,15 @@ def test_empty_stokes_i_is_rejected(tmp_path, spectral):
         ),
         (
             "a, POINT, 10:00:00, 20.00.00, , 0, 0, 0\n",
-            r"line 1: BBS source 'a': Stokes I is empty\. DP3 reads an empty field "
-            r"as 1 Jy \(SkymodelToSourceDB\.cc:797\); OSKAR reads a file without a "
-            r"format line in its numeric layout and WSClean needs a format line",
+            r"line 1: BBS source 'a': Stokes I is empty\. DP3 reads it as 1 Jy; "
+            r"OSKAR reads a file without a format line in its numeric layout, and "
+            r"WSClean needs a format line\. .*empty_field_convention",
         ),
         (
             "a, POINT, 10:00:00, 20.00.00\n",
-            r"line 1: BBS source 'a': the row ends before its Stokes I field, the "
-            r"fifth column of DP3's default layout, and a file without a format "
-            r"line has no default for it",
+            r"line 1: BBS source 'a': the row ends before its Stokes I field, and "
+            r"there is no default\. DP3 reads it as 1 Jy; OSKAR reads a file "
+            r"without a format line in its numeric layout",
         ),
     ],
     ids=[
@@ -265,8 +269,8 @@ def test_empty_stokes_i_is_rejected(tmp_path, spectral):
         "dp3-default-short-row",
     ],
 )
-def test_missing_stokes_i_is_rejected(tmp_path, text, message):
-    """A missing value is not an empty field: OSKAR refuses a file without I."""
+def test_missing_stokes_i_needs_empty_field_convention(tmp_path, text, message):
+    """Without a statement every reading of a missing Stokes I is refused."""
     with pytest.raises(ValueError, match=message):
         _load(tmp_path, text)
 
@@ -390,10 +394,13 @@ GAUSSIAN_HEADER = (
         ("30, 20", "Orientation"),
     ],
 )
-def test_gaussian_with_an_empty_shape_field_is_rejected(tmp_path, axes, missing):
+def test_gaussian_with_an_empty_shape_field_needs_empty_field_convention(
+    tmp_path, axes, missing
+):
     with pytest.raises(
         ValueError,
-        match=rf"line 3: BBS source 'b': GAUSSIAN with empty {missing}\.",
+        match=rf"line 3: BBS source 'b': GAUSSIAN with empty or missing {missing}\. "
+        r".*state empty_field_convention",
     ):
         _load(tmp_path, GAUSSIAN_HEADER + f"b, gaussian, 11deg, 21deg, 2.0, {axes}\n")
 

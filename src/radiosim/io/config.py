@@ -729,15 +729,17 @@ class BbsSourceConfig(SkySourceConfig):
     """A BBS / DP3 / WSClean / OSKAR text sky model.
 
     ``plain_angle_unit`` is the unit of a bare-number ``Ra`` or ``Dec`` in a
-    file read with DP3's rules. It has no default: it is required when the
-    file has such a position and refused when it has none, which only the
-    loader can tell.
+    file read with DP3's rules, and ``empty_field_convention`` the reading of
+    an empty or missing Stokes I or Gaussian shape field. Neither has a
+    default: each is required when the file has what it concerns and refused
+    when it has none, which only the loader can tell.
     """
 
     kind: Literal["bbs"] = "bbs"
     filename: Path
     flux_limit: NonNegativeFiniteFloat | None = None
     plain_angle_unit: Literal["rad", "deg"] | None = None
+    empty_field_convention: Literal["dp3", "oskar"] | None = None
 
     @field_validator("filename", mode="before")
     @classmethod
@@ -754,6 +756,8 @@ class BbsSourceConfig(SkySourceConfig):
             kwargs["flux_limit"] = self._scaled_flux(self.flux_limit, context)
         if self.plain_angle_unit is not None:
             kwargs["plain_angle_unit"] = self.plain_angle_unit
+        if self.empty_field_convention is not None:
+            kwargs["empty_field_convention"] = self.empty_field_convention
         return self.kind, kwargs
 
 
