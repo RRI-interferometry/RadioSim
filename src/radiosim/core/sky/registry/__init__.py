@@ -6,6 +6,7 @@ from .catalogs import (
     CASDA_TAP_URL,
     DIFFUSE_MODELS,
     DIFFUSE_SKY_LOADER_REGISTRY,
+    FLAGGED_POINTING_RULES,
     FLUX_QUANTITIES,
     GMRT_LATITUDE_DEG,
     RACS_CATALOGS,
@@ -57,6 +58,8 @@ from .facade import (
 )
 
 __all__ = [
+    "FLAGGED_POINTING_RULES",
+    "FlaggedImage",
     "CatalogSpectralIndex",
     "IndexScreening",
     "SCREENING_CRITERIA",

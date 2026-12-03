@@ -46,7 +46,7 @@ from ...support.region_filter import (
     deduplicate_union_point_sources,
 )
 from ...support.server_region import enclosing_cone
-from .conventions import flux_limit_message
+from .conventions import flux_limit_message, pointing_option_messages
 from .provenance import _build_point_catalog_provenance
 from .sizes import SizeRule, finish_sizes, load_sizes, resolve_size_rule
 from .spectral import IndexRule, assign_indices, index_report, resolve_index_rule
@@ -1840,14 +1840,16 @@ def _keep_one_detection(
     catalog_key: str,
     repeats: VizierRepeatDetections | None,
     sources: _VizierSources,
-) -> _VizierSources:
+) -> tuple[_VizierSources, int]:
     """Apply ``repeats`` (the selection's repeat rule): keep one image of each
-    repeat group.
+    repeat group; also return how many groups the noise rule decided.
 
     Each group of repeat detections (:func:`_repeat_groups`) keeps only its
     rows from the image of the row with the smallest preference value; on a
     tie, the image whose name sorts first, so the choice does not depend on
-    the order VizieR returns rows in. A row with no repeat is its own group
+    the order VizieR returns rows in. With ``repeats.winner_noise_ratio``, a
+    row whose image's noise exceeds that ratio times the quietest member
+    image's noise is not a candidate (a group's quietest image always is). A row with no repeat is its own group
     and is kept. With image centres, a kept row is then dropped when a nearer
     image covers it (:func:`_covered_by_nearer_image`).
     """
@@ -1855,13 +1857,38 @@ def _keep_one_detection(
     preference = sources.preference
     radius = sources.match_radius_arcsec
     if repeats is None or image is None or preference is None or radius is None:
-        return sources
+        return sources, 0
+    if sources.n_sources == 0:
+        return sources, 0
     labels = _repeat_groups(sources.ra_rad, sources.dec_rad, image, radius)
     _, group = np.unique(labels, return_inverse=True)
-    order = np.lexsort((image, preference, group))
-    starts = np.ones(len(order), dtype=np.bool_)
-    starts[1:] = group[order][1:] != group[order][:-1]
-    kept_image = image[order[starts]]
+
+    def winners(*keys: np.ndarray) -> np.ndarray:
+        order = np.lexsort((image, preference, *keys, group))
+        starts = np.ones(len(order), dtype=np.bool_)
+        starts[1:] = group[order][1:] != group[order][:-1]
+        return image[order[starts]]
+
+    kept_image = winners()
+    n_noise_decided = 0
+    if repeats.winner_noise_ratio is not None and repeats.image_noise:
+        noise_of = dict(zip(repeats.image_centres, repeats.image_noise, strict=True))
+        row_noise = np.array(
+            [noise_of.get(str(name), np.nan) for name in image], dtype=np.float64
+        )
+        if not np.all(np.isfinite(row_noise)):
+            unknown = sorted({str(n) for n in image[~np.isfinite(row_noise)]})
+            raise RuntimeError(
+                f"Catalog '{catalog_key}': rows name image(s) {unknown[:5]} that "
+                "are not among the catalog's image centres, so their noise is "
+                "unknown. The catalogue may have changed."
+            )
+        quietest = np.full(int(group.max()) + 1, np.inf)
+        np.minimum.at(quietest, group, row_noise)
+        too_noisy = row_noise > repeats.winner_noise_ratio * quietest[group]
+        nearest = kept_image
+        kept_image = winners(too_noisy)
+        n_noise_decided = int(np.count_nonzero(kept_image != nearest))
     keep = image == kept_image[group]
     n_dropped = int(np.count_nonzero(~keep))
     n_covered = 0
@@ -1877,7 +1904,7 @@ def _keep_one_detection(
         n_covered = int(np.count_nonzero(covered))
         keep &= ~covered
     if n_dropped == 0 and n_covered == 0:
-        return sources
+        return sources, n_noise_decided
     if n_dropped:
         n_groups = int(np.count_nonzero(np.bincount(group) > 1))
         logger.info(
@@ -1895,7 +1922,149 @@ def _keep_one_detection(
         name: None if values is None else values[keep]
         for name, values in sources.arrays().items()
     }
-    return _sources_from_arrays(kept)
+    return _sources_from_arrays(kept), n_noise_decided
+
+
+def _without_images(
+    sources: _VizierSources, names: frozenset[str]
+) -> tuple[_VizierSources, _VizierSources]:
+    """``sources`` without the rows of the images ``names``, and those rows."""
+    image = sources.image
+    if image is None or not names:
+        return sources, _empty_vizier_sources()
+    dropped = np.isin(np.asarray(image).astype(str), sorted(names))
+    if not np.any(dropped):
+        return sources, _empty_vizier_sources()
+    arrays = sources.arrays()
+    kept = {name: None if v is None else v[~dropped] for name, v in arrays.items()}
+    gone = {name: None if v is None else v[dropped] for name, v in arrays.items()}
+    return _sources_from_arrays(kept), _sources_from_arrays(gone)
+
+
+def _pointing_exclusions(
+    *,
+    info: VizierCatalogEntry,
+    selection: str | None,
+    repeats: VizierRepeatDetections | None,
+    flagged_pointings: str | None,
+    max_pointing_noise_ujy: float | None,
+) -> tuple[frozenset[str], frozenset[str]]:
+    """The images a load drops: those the authors flag for ``selection``
+    (under ``flagged_pointings="exclude"``) and those noisier than
+    ``max_pointing_noise_ujy``; and the images flagged for ``selection``."""
+    flagged = frozenset(
+        image.name for image in info.flagged_images if selection in image.selections
+    )
+    dropped: set[str] = set(flagged) if flagged_pointings == "exclude" else set()
+    if max_pointing_noise_ujy is not None and repeats is not None:
+        dropped.update(
+            name
+            for name, noise in zip(
+                repeats.image_centres, repeats.image_noise, strict=True
+            )
+            if noise > max_pointing_noise_ujy
+        )
+    return frozenset(dropped), flagged
+
+
+def _pointing_report(
+    *,
+    repeats: VizierRepeatDetections | None,
+    flagged: frozenset[str],
+    flagged_pointings: str | None,
+    max_pointing_noise_ujy: float | None,
+    excluded: _VizierSources,
+    sources: _VizierSources,
+    n_noise_decided: int,
+) -> str:
+    """Which flagged or noisy pointings the loaded rows come from, and what was
+    dropped (no '; ' inside: the provenance notes are joined with it)."""
+    image = (
+        np.zeros(0, dtype=str)
+        if sources.image is None
+        else np.asarray(sources.image).astype(str)
+    )
+    flux = np.asarray(sources.flux_jy, dtype=np.float64)
+
+    def rows_and_flux(names: set[str] | frozenset[str]) -> str:
+        parts: list[str] = []
+        for name in sorted(names):
+            mask = image == name
+            if np.any(mask):
+                parts.append(
+                    f"{name} {int(np.count_nonzero(mask)):,} rows "
+                    f"{float(np.sum(flux[mask])):.6g} Jy"
+                )
+        return ", ".join(parts) if parts else "none"
+
+    parts: list[str] = []
+    if flagged_pointings is not None:
+        parts.append(
+            f"flagged_pointings={flagged_pointings}: "
+            + (
+                f"dropped {excluded.n_sources:,} rows "
+                f"({float(np.sum(excluded.flux_jy)):.6g} Jy) of the flagged and "
+                "too noisy pointings"
+                if excluded.n_sources
+                else "dropped no row"
+            )
+            + f", loaded rows from flagged pointings: {rows_and_flux(flagged)}"
+        )
+    if repeats is not None and repeats.image_noise and image.size:
+        noise_of = dict(zip(repeats.image_centres, repeats.image_noise, strict=True))
+        present = sorted(set(image.tolist()), key=lambda n: -noise_of.get(n, 0.0))
+        noisiest = present[:3]
+        parts.append(
+            "noisiest loaded pointings: "
+            + ", ".join(
+                f"{name} (noise {noise_of.get(name, float('nan')):g}) "
+                f"{int(np.count_nonzero(image == name)):,} rows "
+                f"{float(np.sum(flux[image == name])):.6g} Jy"
+                for name in noisiest
+            )
+        )
+    if max_pointing_noise_ujy is not None:
+        parts.append(f"max_pointing_noise_ujy={max_pointing_noise_ujy:g}")
+    if repeats is not None and repeats.winner_noise_ratio is not None:
+        parts.append(
+            f"the noise rule (winner_noise_ratio "
+            f"{repeats.winner_noise_ratio:g}) chose another pointing than the "
+            f"nearest-centre one in {n_noise_decided:,} repeat groups"
+        )
+    return ", ".join(parts)
+
+
+def _with_winner_noise_ratio(
+    catalog_key: str,
+    repeats: VizierRepeatDetections | None,
+    ratio: float | None,
+) -> VizierRepeatDetections | None:
+    """``repeats`` with its repeat winner's noise ratio set to ``ratio``
+    (``None`` keeps the registry's: 3 for MALS DR1, none for DR2)."""
+    if ratio is None:
+        return repeats
+    if repeats is None or not repeats.image_noise:
+        raise ValueError(
+            f"Catalog '{catalog_key}': winner_noise_ratio applies only to a "
+            "catalogue whose images have a noise (MALS)"
+        )
+    return repeats.model_copy(update={"winner_noise_ratio": float(ratio)})
+
+
+def _without_image_centres(
+    repeats: VizierRepeatDetections | None, names: frozenset[str]
+) -> VizierRepeatDetections | None:
+    """``repeats`` whose coverage rule no longer counts the images ``names``
+    (dropped images claim no sky)."""
+    if repeats is None or not names or not repeats.image_centres:
+        return repeats
+    keep = [i for i, name in enumerate(repeats.image_centres) if name not in names]
+    update: dict[str, object] = {
+        "image_centres": tuple(repeats.image_centres[i] for i in keep)
+    }
+    if repeats.image_noise:
+        update["image_noise"] = tuple(repeats.image_noise[i] for i in keep)
+    return repeats.model_copy(update=update)
 
 
 # =========================================================================
@@ -2213,6 +2382,9 @@ def _load_from_vizier_catalog(
     min_signal_to_noise: float | None = None,
     max_pointing_distance_arcmin: float | None = None,
     report_frequencies_hz: Any = None,
+    winner_noise_ratio: float | None = None,
+    flagged_pointings: str | None = None,
+    max_pointing_noise_ujy: float | None = None,
 ) -> SkyModel:
     """
     Load a point-source catalog from VizieR using unified metadata.
@@ -2393,6 +2565,30 @@ def _load_from_vizier_catalog(
     )
     if repeats is not None and repeats.claim_noise_ratio is not None:
         settings.append(f"coverage_noise_ratio={repeats.claim_noise_ratio:g}")
+    pointing_messages = pointing_option_messages(
+        info,
+        {
+            "flagged_pointings": flagged_pointings,
+            "max_pointing_noise_ujy": max_pointing_noise_ujy,
+            "winner_noise_ratio": winner_noise_ratio,
+        },
+    )
+    if pointing_messages:
+        raise ValueError(f"Catalog '{catalog_key}': " + "; ".join(pointing_messages))
+    repeats = _with_winner_noise_ratio(catalog_key, repeats, winner_noise_ratio)
+    if repeats is not None and repeats.winner_noise_ratio is not None:
+        settings.append(f"winner_noise_ratio={repeats.winner_noise_ratio:g}")
+    if info.flagged_images:
+        settings.append(f"flagged_pointings={flagged_pointings}")
+    if max_pointing_noise_ujy is not None:
+        settings.append(f"max_pointing_noise_ujy={max_pointing_noise_ujy:g}")
+    dropped_images, flagged_images = _pointing_exclusions(
+        info=info,
+        selection=resolved_selection,
+        repeats=repeats,
+        flagged_pointings=flagged_pointings,
+        max_pointing_noise_ujy=max_pointing_noise_ujy,
+    )
     outer = info.outer_flux_report
     catalog = _fetch_vizier_catalog(
         catalog_key=catalog_key,
@@ -2509,9 +2705,12 @@ def _load_from_vizier_catalog(
             parts=info.survey_parts,
             sources=sources,
         )
+    sources, excluded = _without_images(sources, dropped_images)
     n_passed = sources.n_sources
-    sources = _keep_one_detection(
-        catalog_key=catalog_key, repeats=repeats, sources=sources
+    sources, n_noise_decided = _keep_one_detection(
+        catalog_key=catalog_key,
+        repeats=_without_image_centres(repeats, dropped_images),
+        sources=sources,
     )
 
     if sources.n_sources == 0:
@@ -2556,6 +2755,20 @@ def _load_from_vizier_catalog(
 
     if outer is not None:
         reports.append(_outer_flux_report(catalog_key, outer, sources))
+    if info.flagged_images or (
+        repeats is not None and repeats.winner_noise_ratio is not None
+    ):
+        pointing_report = _pointing_report(
+            repeats=repeats,
+            flagged=flagged_images,
+            flagged_pointings=flagged_pointings,
+            max_pointing_noise_ujy=max_pointing_noise_ujy,
+            excluded=excluded,
+            sources=sources,
+            n_noise_decided=n_noise_decided,
+        )
+        reports.append(pointing_report)
+        logger.info(f"Catalog '{catalog_key}': {pointing_report}.")
 
     fallback_rows = sources.extras.get("flux_fallback")
     if fallback_rows is not None and flux.fallback_column is not None:

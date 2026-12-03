@@ -18,6 +18,7 @@ from ..containers import MonopoleConvention
 # itself lives in ``registry.footprint_assets`` (no IO in this metadata module).
 from .footprint_assets import load_catalog_footprint_asset
 from .mals_dr1_pointings import (
+    MALS_DR1_FLAGGED_POINTINGS,
     MALS_DR1_POINTINGS,
     MALS_DR1_SIGMA20_SPW2,
     MALS_DR1_SIGMA20_SPW9,
@@ -65,6 +66,8 @@ __all__ = [
     "RESOLVED_TESTS",
     "SIZE_UPPER_LIMIT_RULES",
     "SOURCE_SIZES",
+    "FLAGGED_POINTING_RULES",
+    "FlaggedImage",
     "SCREENING_CRITERIA",
     "SPECTRAL_INDEX_POLICIES",
     "CatalogSpectralIndex",
@@ -555,6 +558,23 @@ def size_config_fields(sizes: CatalogSizes | None) -> dict[str, str]:
     return {name: name for name in names}
 
 
+#: ``flagged_pointings``: load the rows of the pointings the catalogue's
+#: authors flag, or drop them.
+FLAGGED_POINTING_RULES = ("include", "exclude")
+
+
+class FlaggedImage(BaseModel):
+    """An image (pointing) the catalogue's authors flag, the row selections
+    (spectral windows) the flag concerns, and why."""
+
+    model_config = {"frozen": True}
+
+    name: str = Field(..., min_length=1)
+    flag: str = Field(..., min_length=1)
+    selections: tuple[str, ...] = Field(..., min_length=1)
+    reason: str = Field(..., min_length=1)
+
+
 class VizierRowRule(BaseModel):
     """Keep a VizieR row only when one column has an allowed value.
 
@@ -814,6 +834,17 @@ class VizierRepeatDetections(BaseModel):
             "Largest ratio of a claiming image's noise to the row's own image's noise"
         ),
     )
+    winner_noise_ratio: float | None = Field(
+        default=None,
+        gt=0.0,
+        allow_inf_nan=False,
+        description=(
+            "With ``image_noise``: before a repeat group keeps the image of its "
+            "nearest-centre detection, an image whose noise exceeds this ratio "
+            "times the quietest member image's noise is dropped from the "
+            "choice. None: the nearest-centre detection alone decides"
+        ),
+    )
     description: str = Field(
         ...,
         min_length=1,
@@ -822,6 +853,10 @@ class VizierRepeatDetections(BaseModel):
 
     @model_validator(mode="after")
     def _validate_coverage_rule(self) -> VizierRepeatDetections:
+        if self.winner_noise_ratio is not None and not self.image_noise:
+            raise ValueError(
+                "VizierRepeatDetections: winner_noise_ratio needs image_noise"
+            )
         footprints = [
             footprint
             for footprint in (self.image_half_side_arcsec, self.image_semi_axes_arcsec)
@@ -1127,6 +1162,13 @@ class VizierCatalogEntry(_CatalogBase):
         description=(
             "How duplicated entries pair up, for the stated option "
             "``load_duplicate_partners`` (VLASS), or None"
+        ),
+    )
+    flagged_images: tuple[FlaggedImage, ...] = Field(
+        default=(),
+        description=(
+            "Images the authors flag (MALS DR1), for the required "
+            "``flagged_pointings`` statement; empty: the statement is refused"
         ),
     )
     outer_flux_report: OuterFluxReport | None = Field(
@@ -1840,6 +1882,7 @@ def _mals_dr1_repeats(
         image_semi_axes_arcsec=semi_axes_arcsec,
         image_noise=sigma20,
         claim_noise_ratio=3.0,
+        winner_noise_ratio=3.0,
         description=(
             "Each spectral-window catalogue lists a source once per "
             "pointing that detected it, and no DR1 column links the "
@@ -2597,10 +2640,28 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                 "vizier_host": "vizier_host",
                 "row_selection": "row_selection",
                 "coverage_noise_ratio": "coverage_noise_ratio",
+                "winner_noise_ratio": "winner_noise_ratio",
+                "flagged_pointings": "flagged_pointings",
+                "max_pointing_noise_ujy": "max_pointing_noise_ujy",
             },
         ),
         vizier_id="J/ApJS/270/33",
         vizier_table="J/ApJS/270/33/catalog",
+        flagged_images=tuple(
+            FlaggedImage(
+                name=name,
+                flag=flag,
+                selections=windows,
+                reason=(
+                    "unusually high rms in the SPW2 images (Deka et al. 2024, "
+                    "Sect. 5.2.1, Table 5)"
+                    if flag == "*"
+                    else "extreme flux density offsets, ~30% median (Deka et "
+                    "al. 2024, Sects. 4.2, 5.3, Table 5)"
+                ),
+            )
+            for name, flag, windows in MALS_DR1_FLAGGED_POINTINGS
+        ),
         description=(
             "MALS DR1: MeerKAT Absorption Line Survey (Deka et al. 2024), "
             "391 L-band pointings imaged in two spectral windows: SPW2 at "
@@ -2706,6 +2767,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                 "vizier_host": "vizier_host",
                 "row_selection": "row_selection",
                 "coverage_noise_ratio": "coverage_noise_ratio",
+                "winner_noise_ratio": "winner_noise_ratio",
             },
         ),
         vizier_id="J/A+A/690/A163",

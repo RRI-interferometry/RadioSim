@@ -21,6 +21,7 @@ from ...registry import (
     vizier_simple_loader_registration,
 )
 from .conventions import (
+    FlaggedPointings,
     FluxQuantity,
     ResolvedTest,
     SizeUpperLimits,
@@ -133,6 +134,9 @@ def load_mals(
     report_frequencies_hz: Any = None,
     row_selection: str | None = None,
     coverage_noise_ratio: float | None = None,
+    winner_noise_ratio: float | None = None,
+    flagged_pointings: FlaggedPointings | None = None,
+    max_pointing_noise_ujy: float | None = None,
 ) -> SkyModel:
     """
     Load MALS catalog from VizieR.
@@ -156,6 +160,18 @@ def load_mals(
         ``"real_within_1.1deg"`` (those rows within 66 arcmin of their
         pointing centre, the paper's own sample) or ``"all"``. A name of the
         other release raises ``ValueError``.
+    winner_noise_ratio : float, optional
+        Before a repeat group keeps its nearest-centre detection, a pointing
+        noisier than this ratio times the group's quietest pointing is not a
+        candidate. Omitted: 3 for DR1; for DR2 none (nearest centre alone).
+        Recorded in provenance.
+    flagged_pointings : {"include", "exclude"}
+        DR1: required, with no default. Load or drop the rows of the
+        pointings Deka et al. 2024 flag for the loaded window (Table 5; the
+        star for high SPW2 rms, the dagger for flux offsets). Refused for DR2.
+    max_pointing_noise_ujy : float, optional
+        DR1: drop the rows of every pointing whose window ``sigma20``
+        (uJy/beam) exceeds this; off unless written.
     coverage_noise_ratio : float, optional
         The coverage rule's noise ratio: an image claims a row only if its
         noise (``sigma20``) is at most this many times that of the row's own
@@ -198,6 +214,9 @@ def load_mals(
         report_frequencies_hz=report_frequencies_hz,
         row_selection=row_selection,
         coverage_noise_ratio=coverage_noise_ratio,
+        winner_noise_ratio=winner_noise_ratio,
+        flagged_pointings=flagged_pointings,
+        max_pointing_noise_ujy=max_pointing_noise_ujy,
     )
 
 

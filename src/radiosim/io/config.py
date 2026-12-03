@@ -1418,6 +1418,12 @@ class MalsSourceConfig(VizierCatalogSourceConfig):
         "min_signal_to_noise",
         "max_pointing_distance_arcmin",
     )
+    #: DR1: load or drop the flagged pointings' rows; required for DR1.
+    flagged_pointings: Literal["include", "exclude"] | None = None
+    #: DR1: drop pointings noisier than this sigma20 (uJy/beam); off unless written.
+    max_pointing_noise_ujy: PositiveFiniteFloat | None = None
+    #: The repeat winner's noise ratio; omitted, the release's (DR1 3, DR2 none).
+    winner_noise_ratio: PositiveFiniteFloat | None = None
 
     @override
     def _catalogue_identity(self) -> dict[str, Any]:
@@ -1434,6 +1440,21 @@ class MalsSourceConfig(VizierCatalogSourceConfig):
                 f"row_selection {self.row_selection!r} is not available for MALS "
                 f"release {self.release!r}; allowed: {allowed or 'none'}"
             )
+        from radiosim.core.sky.loaders.vizier.conventions import (
+            pointing_option_messages,
+        )
+
+        if entry is not None:
+            messages = pointing_option_messages(
+                entry,
+                {
+                    "flagged_pointings": self.flagged_pointings,
+                    "max_pointing_noise_ujy": self.max_pointing_noise_ujy,
+                    "winner_noise_ratio": self.winner_noise_ratio,
+                },
+            )
+            if messages:
+                raise ValueError("'mals' source: " + "; ".join(messages))
         return self
 
     @override
@@ -1445,6 +1466,14 @@ class MalsSourceConfig(VizierCatalogSourceConfig):
         kwargs["row_selection"] = self.row_selection
         if self.coverage_noise_ratio is not None:
             kwargs["coverage_noise_ratio"] = self.coverage_noise_ratio
+        for name in (
+            "flagged_pointings",
+            "max_pointing_noise_ujy",
+            "winner_noise_ratio",
+        ):
+            value = getattr(self, name)
+            if value is not None:
+                kwargs[name] = value
         return self.kind, kwargs
 
 

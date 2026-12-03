@@ -1657,6 +1657,8 @@ def test_registry_declares_the_window_frequency_and_repeat_rule():
             image_semi_axes_arcsec=FOOTPRINT_ARCSEC[spw],
             image_noise=tuple(_sigma20(spw).values()),
             claim_noise_ratio=CLAIM_NOISE_RATIO,
+            # The noise-aware repeat winner starts at 3 (owner D27, row 79).
+            winner_noise_ratio=3.0,
             description=rule.description,
         )
     # No default window (row 75): a load names one.
@@ -1869,7 +1871,7 @@ def test_yaml_kind_mals_with_release_dr1_selects_a_window(release):
             "release": release,
             "row_selection": "spw9",
             "vizier_host": VIZIER_HOST,
-            **stated("mals_dr2"),
+            **stated("mals_dr1"),
             "flux_limit": former_flux_limit("mals_dr2"),
         }
     )
@@ -1885,7 +1887,7 @@ def test_yaml_kind_mals_with_release_dr1_selects_a_window(release):
                 "kind": "mals",
                 "release": release,
                 "vizier_host": VIZIER_HOST,
-                **stated("mals_dr2"),
+                **stated("mals_dr1"),
                 "flux_limit": former_flux_limit("mals_dr2"),
             }
         )

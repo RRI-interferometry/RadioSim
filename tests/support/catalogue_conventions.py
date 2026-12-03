@@ -45,6 +45,9 @@ def stated(catalog_key: str) -> dict[str, Any]:
     if catalog_key in _SIZE_CATALOGS:
         conventions["source_sizes"] = "none"
     conventions.update(former_index(catalog_key))
+    if catalog_key == "mals_dr1":
+        # The parent loaded every pointing's rows.
+        conventions["flagged_pointings"] = "include"
     return conventions
 
 
@@ -93,12 +96,17 @@ _SIZE_CATALOGS = ("tgss", "sumss", "nvss", "vlass")
 
 
 def without_index_report(notes: str | None) -> str | None:
-    """``notes`` without the spectral-index report every load ends with (the
-    tests of that report are in ``test_sky_catalogue_spectral_index.py``)."""
+    """``notes`` without the spectral-index report every load ends with and
+    the MALS pointing report (tested in ``test_sky_catalogue_spectral_index.py``
+    and ``test_sky_mals_dr1_pointings.py``)."""
     if notes is None:
         return None
     return "; ".join(
-        part for part in notes.split("; ") if not part.startswith("spectral index")
+        part
+        for part in notes.split("; ")
+        if not part.startswith(
+            ("spectral index", "flagged_pointings=", "the noise rule")
+        )
     )
 
 
@@ -138,6 +146,10 @@ def expected_notes(
     )
     if repeats is not None and repeats.claim_noise_ratio is not None:
         details.append(f"coverage_noise_ratio={repeats.claim_noise_ratio:g}")
+    if repeats is not None and repeats.winner_noise_ratio is not None:
+        details.append(f"winner_noise_ratio={repeats.winner_noise_ratio:g}")
+    if catalog_key == "mals_dr1":
+        details.append("flagged_pointings=include")
     notes = f"vizier/{catalog_key} ({', '.join(details)})"
     for report in reports:
         notes += f"; {report}"

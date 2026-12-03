@@ -34,6 +34,10 @@ ResolvedTest = Literal["size_errors", "flux_ratio"]
 #: published index where it passes stated criteria.
 SpectralIndexPolicy = Literal["catalogue", "fixed", "screened"]
 
+#: ``flagged_pointings``: load or drop the rows of the pointings the
+#: catalogue's authors flag (MALS DR1).
+FlaggedPointings = Literal["include", "exclude"]
+
 #: The spectral-index options, in signature order.
 INDEX_OPTIONS = (
     "spectral_index",
@@ -73,6 +77,9 @@ def annotate_conventions(loader: Any) -> Any:
         "max_spectral_index_error": float | None,
         "min_signal_to_noise": float | None,
         "max_pointing_distance_arcmin": float | None,
+        "flagged_pointings": FlaggedPointings | None,
+        "max_pointing_noise_ujy": float | None,
+        "winner_noise_ratio": float | None,
     }
     for name, annotation in real.items():
         if name in loader.__annotations__:
@@ -89,6 +96,8 @@ __all__ = [
     "INDEX_OPTIONS",
     "SpectralIndexPolicy",
     "keep_options",
+    "pointing_option_messages",
+    "FlaggedPointings",
     "FluxQuantity",
     "RacsTableKind",
     "catalogue_entry_for_kind",
@@ -203,12 +212,62 @@ def missing_catalogue_options(
         )
     )
     if not isinstance(entry, RacsCatalogEntry):
+        missing.extend(pointing_option_messages(entry, options))
         from .sizes import size_option_messages
 
         missing.extend(
             size_option_messages(entry.sizes, options, catalog=_catalog_label(entry))
         )
     return missing
+
+
+def pointing_option_messages(entry: Any, options: Mapping[str, object]) -> list[str]:
+    """Why ``options`` do not state the pointing choices of ``entry``:
+    ``flagged_pointings`` is required where the authors flag pointings (MALS
+    DR1) and refused elsewhere, as is ``max_pointing_noise_ujy``;
+    ``winner_noise_ratio`` applies where images have a noise (MALS)."""
+    import math
+
+    messages: list[str] = []
+    flagged = options.get("flagged_pointings")
+    label = _catalog_label(entry)
+    if entry.flagged_images:
+        if flagged is None:
+            names = ", ".join(
+                f"{image.name} ({image.flag}, {'/'.join(image.selections)})"
+                for image in entry.flagged_images
+            )
+            messages.append(
+                "flagged_pointings is required, with no default: give 'include' "
+                "or 'exclude' for the pointings the authors flag in the loaded "
+                f"window: {names}"
+            )
+        elif flagged not in ("include", "exclude"):
+            messages.append(
+                f"flagged_pointings must be 'include' or 'exclude', got {flagged!r}"
+            )
+    else:
+        for name in ("flagged_pointings", "max_pointing_noise_ujy"):
+            if options.get(name) is not None:
+                messages.append(f"{label} flags no pointings, so {name} is refused")
+    for name in ("max_pointing_noise_ujy", "winner_noise_ratio"):
+        value = options.get(name)
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            messages.append(f"{name} must be a number, got {value!r}")
+        elif not math.isfinite(float(value)) or float(value) <= 0.0:
+            messages.append(f"{name} must be a finite positive number, got {value!r}")
+    noisy = any(
+        repeats is not None and bool(repeats.image_noise)
+        for repeats in (
+            entry.resolve_repeat_detections(name)
+            for name in (entry.row_selections or {None: None})
+        )
+    )
+    if options.get("winner_noise_ratio") is not None and not noisy:
+        messages.append(f"{label} has no image noise, so winner_noise_ratio is refused")
+    return messages
 
 
 def _catalog_label(entry: Any) -> str:
