@@ -366,6 +366,23 @@ def _check_local_catalog_disjoint(
         ) from exc
 
 
+def _require_diffuse_output_frame(
+    name: str, extra_kwargs: dict[str, Any] | None
+) -> None:
+    """Refuse, before any load, a registered diffuse loader given no frame."""
+    resolved = loader_registry.resolve_callable(name)
+    if resolved.canonical_name not in ("diffuse_sky", "pysm3"):
+        return
+    if "output_frame" in (extra_kwargs or {}):
+        return
+    raise ValueError(
+        f"realistic_foreground_sky: diffuse '{name}' needs an output frame. Pass "
+        "diffuse_kwargs={'output_frame': 'icrs'} to rotate the Galactic map into "
+        "ICRS at the model's native resolution, or {'output_frame': 'galactic'} "
+        "to keep its Galactic pixels with no interpolation. Nothing was loaded."
+    )
+
+
 def _load_diffuse(
     name: str,
     *,
@@ -768,7 +785,12 @@ def realistic_foreground_sky(
         ``"lfsm"`` and ``"pysm3"`` are rejected unless ``diffuse_kwargs``
         carries an explicit ``provenance`` that declares their subtraction.
     diffuse_kwargs
-        Extra keyword arguments forwarded to the diffuse loader.
+        Extra keyword arguments forwarded to the diffuse loader. For the
+        registered diffuse loaders (``diffuse_sky`` and its aliases,
+        ``pysm3``) it must name ``output_frame`` (``"icrs"`` or
+        ``"galactic"``): the recipe does not choose the map's frame. The
+        bright catalog and the confusion layer are rasterized into the
+        diffuse map's frame. ``working_nside`` may be given too.
     bright_catalogs
         One registered point-catalog loader name (despite the plural, exactly
         one catalog is loaded; several overlapping catalogs would need
@@ -886,6 +908,7 @@ def realistic_foreground_sky(
     )
 
     # --- 1) Every check that needs no data, before any request ---
+    _require_diffuse_output_frame(diffuse, diffuse_kwargs)
     resolved_catalog, catalog_kwargs, _ = _bright_catalog_request(
         bright_catalogs,
         bright_catalog_flux_min_jy,

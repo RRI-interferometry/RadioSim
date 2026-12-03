@@ -9,6 +9,54 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **Breaking:** the diffuse loaders take a required ``output_frame``
+  (``icrs`` or ``galactic``, no default): ``load_diffuse_sky`` and
+  ``load_pysm3``, ``kind: diffuse_sky`` and ``kind: pysm3``, the diffuse
+  aliases' ``options`` (``gsm2008``, ``haslam``, ...), the
+  ``realistic_foreground`` recipe's ``diffuse_kwargs``, and ``radiosim
+  simulate --sky-model gsm`` (``--output-frame``). A source without it is
+  rejected when the document is validated; the Python loaders raise
+  ``TypeError``. ``galactic`` keeps pygdsm's and PySM3's Galactic pixels and
+  only averages them down (``healpy.ud_grade``). ``icrs`` rotates the map at
+  ``working_nside`` and then averages it down; earlier releases averaged the
+  native map down to the target NSIDE first and rotated it there.
+  ``working_nside`` (new, optional) defaults to the model's native NSIDE
+  (pygdsm's map; for PySM3 the largest ``max_nside`` of the components in
+  PySM3's ``presets.cfg``). On pygdsm's 150 MHz maps, the rms of
+  ``(map - reference) / reference``, with the reference the native map's
+  area average over each ICRS output pixel (64 x 64 samples per pixel), went
+  from 1.7e-2 to 1.8e-4 (Haslam, NSIDE 64), 2.2e-2 to 2.1e-4 (GSM2008, 64),
+  5.0e-3 to 2.7e-4 (LFSM, 64) and 1.7e-1 to 6.3e-4 (GSM2016, 64); the
+  reference's own sampling error at those NSIDEs is 4.5e-5 to 2.9e-4 rms
+  (64 against 32 samples per side). ``docs/user_guide/sky_models.rst``
+  ("Output frame") lists NSIDE 32 to 512. Every diffuse map and every
+  visibility computed from one changes; no characterization pin loads a
+  diffuse model.
+- The Galactic-to-ICRS rotation is astropy's (true ICRS), replacing healpy's
+  ``coord=["G", "C"]`` matrix, whose FK5-like equatorial frame is 1.58e-7 rad
+  from ICRS.
+- PySM3's polarized and unpolarized loads give the same Stokes I. The
+  polarized path rotated I by spherical harmonics and the unpolarized one by
+  pixels; on PySM3 ``s1`` at 150 MHz and NSIDE 64 the two differed by
+  3.6e-2 rms relative (0.69 at most). Both now rotate I by pixel. Q/U are
+  rotated by spin-2 harmonics with healpy's pixel weights (``map2alm``,
+  ``rotate_alm``, ``alm2map`` at ``lmax = 3 * NSIDE - 1``): on the exact
+  l = 2 spin-2 field of a constant tensor the rotated Q/U match the field in
+  ICRS to 4.1e-13 of its peak at NSIDE 32 to 128.
+- ``convert_healpix_frame(model, "icrs" | "galactic", working_nside=None)``
+  converts a loaded full-sky HEALPix map between the two frames (pixel
+  rotation for I and V, spin-2 harmonic rotation for Q/U, Planck Stokes I in
+  intensity), so a Galactic map can be combined with ICRS components. The
+  rotation primitives ``rotate_scalar_map``, ``rotate_linear_polarization``,
+  ``galactic_to_icrs_matrix`` and ``frame_rotation_matrix`` are exported from
+  ``radiosim.core.sky``.
+- A document whose sources fix HEALPix maps in two frames (a Galactic diffuse
+  source with an ICRS one, a ``fits_image`` or a ``healpix_map`` test
+  source) is rejected at validation instead of failing in
+  ``prepare_sky_model`` after loading; ``radiosim validate`` reports
+  polarized point sources binned into a polarized Galactic PySM3 map under
+  ``healpix_map`` as ``healpix_frame_polarized_binning``.
+
 - **Breaking:** ``jones.T.mapping_function`` (``niell`` or ``simple``) is
   required, with no default; a ``T`` block without it is rejected at schema
   validation at ``jones.T.mapping_function``. Earlier releases used ``niell``

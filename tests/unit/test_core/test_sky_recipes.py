@@ -73,6 +73,7 @@ def test_config_and_recipe_defaults_agree():
     config = RealisticForegroundSourceConfig(
         kind="realistic_foreground",
         diffuse="haslam",
+        diffuse_kwargs={"output_frame": "icrs"},
         bright_catalogs="gleam",
         bright_catalog_kwargs={"vizier_host": VIZIER_HOST},
     )
@@ -108,6 +109,7 @@ class TestRecipeHappyPath:
         self, precision, fake_pygdsm
     ):
         sky = realistic_foreground_sky(
+            diffuse_kwargs={"output_frame": "icrs"},
             diffuse="haslam",
             bright_catalogs="test_sources",
             bright_catalog_kwargs=_catalog_kwargs(),
@@ -134,6 +136,7 @@ class TestRecipeHappyPath:
     ):
         base_kwargs = {
             "diffuse": "haslam",
+            "diffuse_kwargs": {"output_frame": "icrs"},
             "bright_catalogs": "test_sources",
             "bright_catalog_kwargs": _catalog_kwargs(seed=3),
             "bright_catalog_flux_min_jy": 3.5,
@@ -162,6 +165,7 @@ class TestRecipeHappyPath:
     def test_gsm2016_rejected_in_scientific_mode(self, precision, fake_pygdsm):
         with pytest.raises(ValueError, match="only accepts pre-subtracted diffuse"):
             realistic_foreground_sky(
+                diffuse_kwargs={"output_frame": "icrs"},
                 diffuse="gsm2016",
                 bright_catalogs="test_sources",
                 bright_catalog_kwargs=_catalog_kwargs(seed=5),
@@ -176,6 +180,7 @@ class TestThresholdChain:
     def test_catalog_floor_below_scaled_haslam_cut_raises(self, precision, fake_pygdsm):
         with pytest.raises(ValueError, match="Threshold-chain violation"):
             realistic_foreground_sky(
+                diffuse_kwargs={"output_frame": "icrs"},
                 diffuse="haslam",
                 bright_catalogs="test_sources",
                 bright_catalog_kwargs=_catalog_kwargs(seed=7),
@@ -188,6 +193,7 @@ class TestThresholdChain:
     def test_confusion_requires_fully_subtracted_diffuse(self, precision, fake_pygdsm):
         with pytest.raises(ValueError, match="source_subtraction=ALL"):
             realistic_foreground_sky(
+                diffuse_kwargs={"output_frame": "icrs"},
                 diffuse="haslam",
                 bright_catalogs="test_sources",
                 bright_catalog_kwargs=_catalog_kwargs(seed=7),
@@ -219,10 +225,12 @@ class TestRegistryIntegration:
                 "bright_catalogs": "gleam",
                 "bright_catalog_flux_min_jy": 3.5,
                 "nside": 128,
+                "diffuse_kwargs": {"output_frame": "galactic"},
                 "bright_catalog_kwargs": {"vizier_host": VIZIER_HOST},
             }
         )
         assert spec.kind == "realistic_foreground"
+        assert spec.declared_healpix_frame() == "galactic"
         assert spec.bright_catalog_flux_min_jy == pytest.approx(3.5)
         assert spec.confusion_dn_ds == "franzen2019_gleam_154mhz"
 
@@ -347,11 +355,17 @@ def fake_pysm3(monkeypatch):
         def get_emission(self, _freq):
             return _Emission(np.full((3, self._npix), 10.0))
 
+    # The presets table the loader reads the native NSIDE from.
+    sky_module = types.ModuleType("pysm3.sky")
+    sky_module.PRESET_MODELS = {"s1": {"max_nside": 16}, "c1": {"max_nside": 16}}
+
     pysm3 = types.ModuleType("pysm3")
     pysm3.Sky = _Sky
     pysm3.units = units
+    pysm3.sky = sky_module
     monkeypatch.setitem(sys.modules, "pysm3", pysm3)
     monkeypatch.setitem(sys.modules, "pysm3.units", units)
+    monkeypatch.setitem(sys.modules, "pysm3.sky", sky_module)
 
 
 def _smooth_template_provenance():
@@ -386,6 +400,7 @@ class TestRecipeDefaultsAndOptions:
         self, precision, fake_pygdsm
     ):
         sky = realistic_foreground_sky(
+            diffuse_kwargs={"output_frame": "icrs"},
             bright_catalogs="test_sources",
             bright_catalog_kwargs=_catalog_kwargs(reference_frequency_hz=200e6),
             frequencies=np.array([150e6]),
@@ -402,6 +417,7 @@ class TestRecipeDefaultsAndOptions:
         # (previously: TypeError on include_cmb).
         with pytest.raises(ValueError, match="only accepts pre-subtracted diffuse"):
             realistic_foreground_sky(
+                diffuse_kwargs={"output_frame": "icrs"},
                 diffuse="pysm3",
                 bright_catalogs="test_sources",
                 bright_catalog_kwargs=_catalog_kwargs(),
@@ -413,7 +429,10 @@ class TestRecipeDefaultsAndOptions:
     def test_pysm3_with_declared_provenance_builds(self, precision, fake_pysm3):
         sky = realistic_foreground_sky(
             diffuse="pysm3",
-            diffuse_kwargs={"provenance": _smooth_template_provenance()},
+            diffuse_kwargs={
+                "output_frame": "icrs",
+                "provenance": _smooth_template_provenance(),
+            },
             bright_catalogs="test_sources",
             bright_catalog_kwargs=_catalog_kwargs(),
             frequencies=np.array([150e6]),
@@ -427,6 +446,7 @@ class TestRecipeDefaultsAndOptions:
     ):
         with pytest.raises(ValueError, match="'c1'"):
             realistic_foreground_sky(
+                diffuse_kwargs={"output_frame": "icrs"},
                 diffuse="pysm3",
                 bright_catalogs="test_sources",
                 bright_catalog_kwargs=_catalog_kwargs(),
@@ -439,6 +459,7 @@ class TestRecipeDefaultsAndOptions:
     def test_multiple_bright_catalogs_rejected(self, precision):
         with pytest.raises(ValueError, match="exactly one bright catalog"):
             realistic_foreground_sky(
+                diffuse_kwargs={"output_frame": "icrs"},
                 bright_catalogs=["gleam", "nvss"],
                 frequencies=np.array([150e6]),
                 precision=precision,
@@ -448,6 +469,7 @@ class TestRecipeDefaultsAndOptions:
         # No fake loaders installed: the preset must fail before any load.
         with pytest.raises(KeyError, match="no_such_preset"):
             realistic_foreground_sky(
+                diffuse_kwargs={"output_frame": "icrs"},
                 confusion_flux_range_jy=(0.1, 3.3),
                 confusion_dn_ds="no_such_preset",
                 frequencies=np.array([150e6]),
@@ -459,7 +481,10 @@ class TestRecipeDefaultsAndOptions:
         with pytest.raises(ValueError, match="calibrated at 154.000 MHz"):
             realistic_foreground_sky(
                 diffuse="haslam",
-                diffuse_kwargs={"provenance": _smooth_template_provenance()},
+                diffuse_kwargs={
+                    "output_frame": "icrs",
+                    "provenance": _smooth_template_provenance(),
+                },
                 bright_catalogs="test_sources",
                 bright_catalog_kwargs=_catalog_kwargs(reference_frequency_hz=200e6),
                 confusion_flux_range_jy=(1.0, 3.3),
@@ -473,7 +498,10 @@ class TestRecipeDefaultsAndOptions:
     ):
         sky = realistic_foreground_sky(
             diffuse="haslam",
-            diffuse_kwargs={"provenance": _smooth_template_provenance()},
+            diffuse_kwargs={
+                "output_frame": "icrs",
+                "provenance": _smooth_template_provenance(),
+            },
             bright_catalogs="test_sources",
             bright_catalog_kwargs=_catalog_kwargs(reference_frequency_hz=154e6),
             confusion_flux_range_jy=(1.0, 3.3),
@@ -666,16 +694,18 @@ class TestWholeSkyBrightCatalog:
             with pytest.raises(AssertionError, match=f"{value} Jy row"):
                 _ = keeps(value, f"{value}5")
 
-    def test_recipe_builds_at_its_literal_defaults(
+    def test_recipe_builds_with_only_its_required_choices(
         self,
         precision: PrecisionConfig,
         fake_pygdsm: None,
         gleam_replay: _Replay,
         recipe_components: list[list[SkyModel]],
     ) -> None:
-        """No keyword beyond the two required ones. Parent: the loader's
-        full-catalogue ValueError."""
+        """No keyword beyond the required ones (frequencies, precision, the
+        VizieR host and the diffuse map's output frame). Parent of fix 18: the
+        loader's full-catalogue ValueError."""
         sky = realistic_foreground_sky(
+            diffuse_kwargs={"output_frame": "icrs"},
             frequencies=np.array([150e6]),
             precision=precision,
             bright_catalog_kwargs={"vizier_host": VIZIER_HOST},
@@ -692,7 +722,7 @@ class TestWholeSkyBrightCatalog:
             _bright_rows(recipe_components), _expected_rows(gleam_answers.WHOLE_SKY)
         )
 
-    def test_registered_name_builds_at_its_literal_defaults(
+    def test_registered_name_builds_with_only_its_required_choices(
         self,
         precision: PrecisionConfig,
         fake_pygdsm: None,
@@ -701,10 +731,11 @@ class TestWholeSkyBrightCatalog:
     ) -> None:
         from radiosim.core.sky.registry import loader_registry
 
-        # Every default but the VizieR host, which has none.
+        # Every default but the VizieR host and the frame, which have none.
         loader = loader_registry.resolve_callable("realistic_foreground")
         sky: SkyModel = loader(
             frequencies=np.array([150e6]),
+            diffuse_kwargs={"output_frame": "icrs"},
             precision=precision,
             bright_catalog_kwargs={"vizier_host": VIZIER_HOST},
         )
@@ -714,7 +745,7 @@ class TestWholeSkyBrightCatalog:
             _bright_rows(recipe_components), _expected_rows(gleam_answers.WHOLE_SKY)
         )
 
-    def test_yaml_source_with_only_its_kind_builds(
+    def test_yaml_source_with_only_its_required_choices_builds(
         self,
         tmp_path: Path,
         fake_pygdsm: None,
@@ -758,6 +789,7 @@ class TestWholeSkyBrightCatalog:
                 "sources": [
                     {
                         "kind": "realistic_foreground",
+                        "diffuse_kwargs": {"output_frame": "icrs"},
                         "bright_catalog_kwargs": {"vizier_host": VIZIER_HOST},
                     }
                 ]
@@ -782,12 +814,14 @@ class TestWholeSkyBrightCatalog:
     ) -> None:
         frequencies = np.array([150e6])
         default = realistic_foreground_sky(
+            diffuse_kwargs={"output_frame": "icrs"},
             frequencies=frequencies,
             nside=16,
             precision=precision,
             bright_catalog_kwargs={"vizier_host": VIZIER_HOST},
         )
         explicit = realistic_foreground_sky(
+            diffuse_kwargs={"output_frame": "icrs"},
             frequencies=frequencies,
             nside=16,
             bright_catalog_kwargs={
@@ -811,6 +845,7 @@ class TestWholeSkyBrightCatalog:
     ) -> None:
         with pytest.raises(ValueError, match=_FULL_CATALOG_REFUSAL):
             _ = realistic_foreground_sky(
+                diffuse_kwargs={"output_frame": "icrs"},
                 frequencies=np.array([150e6]),
                 nside=16,
                 bright_catalog_kwargs={
@@ -833,6 +868,7 @@ class TestWholeSkyBrightCatalog:
         # map subtracted above the floor can no longer be verified disjoint.
         with pytest.raises(ValueError, match="completeness metadata is incomplete"):
             _ = realistic_foreground_sky(
+                diffuse_kwargs={"output_frame": "icrs"},
                 frequencies=np.array([150e6]),
                 nside=16,
                 bright_catalog_kwargs={"max_rows": 50, "vizier_host": VIZIER_HOST},
@@ -854,6 +890,7 @@ class TestWholeSkyBrightCatalog:
         """A limit above the 1,745 rows of the recorded whole-sky answer keeps
         the band, so the recipe builds with every row of that answer."""
         _ = realistic_foreground_sky(
+            diffuse_kwargs={"output_frame": "icrs"},
             frequencies=np.array([150e6]),
             nside=16,
             bright_catalog_kwargs={"max_rows": 100_000, "vizier_host": VIZIER_HOST},
@@ -876,6 +913,7 @@ class TestWholeSkyBrightCatalog:
         gleam_loader_calls: list[dict[str, Any]],
     ) -> None:
         sky = realistic_foreground_sky(
+            diffuse_kwargs={"output_frame": "icrs"},
             frequencies=np.array([150e6]),
             nside=16,
             region=SkyRegion.sky_circle(180.0, -30.0, 10.0),
@@ -1151,6 +1189,12 @@ def requests_made(monkeypatch: pytest.MonkeyPatch) -> _Requests:
     return made
 
 
+def loader_registry_name(name: str) -> str:
+    from radiosim.core.sky.registry import loader_registry
+
+    return loader_registry.resolve_name(name)
+
+
 def _recipe(**kwargs: Any) -> SkyModel:
     call: dict[str, Any] = {
         "frequencies": np.array([150e6]),
@@ -1158,6 +1202,11 @@ def _recipe(**kwargs: Any) -> SkyModel:
         "precision": PrecisionConfig.standard(),
         **kwargs,
     }
+    if loader_registry_name(call.get("diffuse", "haslam")) in ("diffuse_sky", "pysm3"):
+        call["diffuse_kwargs"] = {
+            "output_frame": "icrs",
+            **(call.get("diffuse_kwargs") or {}),
+        }
     bright = call.get("bright_catalogs", "gleam")
     if isinstance(bright, str):
         call["bright_catalog_kwargs"] = _with_vizier_host(
@@ -1369,11 +1418,17 @@ class TestChecksBeforeAnyRequest:
             model=model,
             nside=16,
             frequencies=np.array([150e6]),
+            output_frame="galactic",
             precision=PrecisionConfig.standard(),
         )
         assert declared is not None
+        # The load also records its frame choice in the note.
+        assert loaded.provenance.notes == (
+            f"{declared.notes}; output_frame=galactic, kept Galactic, averaged "
+            "from working_nside=32"
+        )
         assert declared.replace(monopole_k=10.0) == loaded.provenance.replace(
-            monopole_k=10.0
+            monopole_k=10.0, notes=declared.notes
         )
         assert declared_diffuse_provenance("no_such_model") is None
 
@@ -1751,6 +1806,7 @@ def test_yaml_bright_catalog_kwargs_accept_the_opt_in_switches() -> None:
     spec = parse_sky_source_config(
         {
             "kind": "realistic_foreground",
+            "diffuse_kwargs": {"output_frame": "icrs"},
             "bright_catalog_kwargs": {
                 "allow_full_catalog": False,
                 "max_rows": 5,
@@ -1773,7 +1829,10 @@ def test_a_vizier_bright_catalog_without_a_host_is_refused_before_any_request(
     ``vizier_host`` nothing is requested, neither map nor catalogue."""
     with pytest.raises(ValueError, match=r"bright_catalog_kwargs\['vizier_host'\]"):
         _ = realistic_foreground_sky(
-            frequencies=np.array([150e6]), nside=16, precision=precision
+            diffuse_kwargs={"output_frame": "icrs"},
+            frequencies=np.array([150e6]),
+            nside=16,
+            precision=precision,
         )
     assert gleam_replay.requests == []
 
@@ -1785,6 +1844,7 @@ def test_the_stated_host_reaches_the_bright_catalog_load(
     recipe_components: list[list[SkyModel]],
 ) -> None:
     _ = realistic_foreground_sky(
+        diffuse_kwargs={"output_frame": "icrs"},
         frequencies=np.array([150e6]),
         nside=16,
         precision=precision,

@@ -2980,3 +2980,28 @@ runs under `execution.simulator: rime` only; `mmode`,
 `subtract_bright_sources` and `to_pyradiosky` refuse it. `write_bbs` writes a
 fixed row with an empty `RotationMeasure` field where the file has that
 column; load the file with `polarization_spectrum: fixed`.
+
+## Diffuse loaders take a required `output_frame`
+
+pygdsm and PySM3 maps are written on Galactic HEALPix pixels. Every diffuse
+source now chooses the frame of the map it loads; there is no default.
+
+- Python: `load_diffuse_sky(..., output_frame="icrs")`,
+  `load_pysm3(..., output_frame="galactic")`. Without it the loaders raise
+  `TypeError`.
+- Configuration: `output_frame:` on `kind: diffuse_sky` and `kind: pysm3`,
+  in `options:` of a diffuse alias (`gsm2008`, `gsm2016`, `lfsm`, `haslam`),
+  and in `diffuse_kwargs:` of `kind: realistic_foreground`.
+- CLI: `radiosim simulate --sky-model gsm --output-frame icrs`.
+
+`output_frame: icrs` is the closest to the old behaviour, but its values
+change: the map is rotated at `working_nside` (the model's native NSIDE by
+default) before it is averaged down, where earlier releases averaged down
+first, and the rotation is astropy's true ICRS instead of healpy's FK5-like
+frame. `output_frame: galactic` keeps the Galactic pixels and only averages;
+it is the route with no interpolation error. Combine a Galactic map with ICRS
+maps through `radiosim.core.sky.convert_healpix_frame`, or load every diffuse
+source in one frame: a document that mixes frames is rejected. The PySM3
+polarized load's Stokes I now equals the unpolarized load's. The provenance
+note of a diffuse load ends with its frame and working NSIDE.
+

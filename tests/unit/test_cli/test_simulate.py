@@ -88,14 +88,41 @@ def test_simulate_resolves_registered_sky_alias_to_typed_inputs(
     antenna_path = write_minimal_antenna_file(tmp_path)
 
     host = ["--vizier-host", "vizier.example.invalid"] if sky_alias == "gleam" else []
+    frame = ["--output-frame", "galactic"] if sky_alias == "gsm" else []
     result = CliRunner().invoke(
-        cli, _simulate_args(antenna_path, "--sky-model", sky_alias, *host)
+        cli, _simulate_args(antenna_path, "--sky-model", sky_alias, *host, *frame)
     )
 
     assert result.exit_code == 0, result.output
     simulator = recording_simulator.instances[0]
     assert simulator.config.sky_model.sources[0].kind == kind
     assert simulator.config.visibility["sky_representation"] == representation
+    if sky_alias == "gsm":
+        assert (
+            simulator.config.sky_model.sources[0].options["output_frame"] == "galactic"
+        )
+
+
+def test_simulate_requires_the_diffuse_output_frame(tmp_path, recording_simulator):
+    """``--sky-model gsm`` without ``--output-frame`` exits 1 before any run
+    (parent: no such option, the map was rotated into ICRS silently)."""
+    antenna_path = write_minimal_antenna_file(tmp_path)
+    result = CliRunner().invoke(cli, _simulate_args(antenna_path, "--sky-model", "gsm"))
+    assert result.exit_code == 1
+    assert "--output-frame is required with --sky-model gsm" in result.output
+    assert recording_simulator.instances == []
+
+
+def test_simulate_refuses_an_output_frame_for_a_point_sky(
+    tmp_path, recording_simulator
+):
+    antenna_path = write_minimal_antenna_file(tmp_path)
+    result = CliRunner().invoke(
+        cli, _simulate_args(antenna_path, "--output-frame", "icrs")
+    )
+    assert result.exit_code == 1
+    assert "--output-frame applies only to a diffuse sky model" in result.output
+    assert recording_simulator.instances == []
 
 
 def test_simulate_default_sky_is_flat(tmp_path, recording_simulator):

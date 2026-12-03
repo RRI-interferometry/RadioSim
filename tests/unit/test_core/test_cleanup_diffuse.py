@@ -61,6 +61,7 @@ def test_load_diffuse_sky_emits_ring_ordering(patched_diffuse):
     from radiosim.core.sky.loaders.diffuse import load_diffuse_sky
 
     sky = load_diffuse_sky(
+        output_frame="icrs",
         model="gsm2008",
         nside=patched_diffuse,
         frequencies=np.array([100e6]),
@@ -96,6 +97,7 @@ def test_load_diffuse_sky_ud_grade_uses_ring_order_in_out(monkeypatch, patched_d
     monkeypatch.setattr(diffuse_mod, "require_service", lambda *a, **k: None)
 
     sky = load_diffuse_sky(
+        output_frame="icrs",
         model="gsm2008",
         nside=target_nside,
         frequencies=np.array([100e6]),
@@ -117,6 +119,7 @@ def test_load_diffuse_sky_full_sky_invariants(patched_diffuse):
     precision = PrecisionConfig.standard()
 
     sky = load_diffuse_sky(
+        output_frame="icrs",
         model="gsm2008",
         nside=nside,
         frequencies=freqs,
@@ -145,6 +148,7 @@ def test_load_diffuse_sky_haslam_source_subtraction_provenance(patched_diffuse):
     from radiosim.core.sky.loaders.diffuse import load_diffuse_sky
 
     sky = load_diffuse_sky(
+        output_frame="icrs",
         model="haslam",
         nside=patched_diffuse,
         frequencies=np.array([100e6, 200e6]),
@@ -162,6 +166,7 @@ def test_load_diffuse_sky_requires_exactly_one_freq_source(patched_diffuse):
 
     with pytest.raises(ValueError):
         load_diffuse_sky(
+            output_frame="icrs",
             model="gsm2008",
             nside=patched_diffuse,
             precision=PrecisionConfig.standard(),
@@ -174,6 +179,7 @@ def test_load_diffuse_sky_rejects_descending_explicit_frequencies(patched_diffus
 
     with pytest.raises(ValueError, match="strictly ascending"):
         load_diffuse_sky(
+            output_frame="icrs",
             model="gsm2008",
             nside=patched_diffuse,
             frequencies=np.array([120e6, 100e6]),
@@ -195,6 +201,7 @@ def test_load_diffuse_sky_provenance_override(patched_diffuse):
         notes="explicit-override",
     )
     sky = load_diffuse_sky(
+        output_frame="icrs",
         model="gsm2008",
         nside=patched_diffuse,
         frequencies=np.array([100e6]),
@@ -578,6 +585,7 @@ def test_load_diffuse_sky_defaults_to_rayleigh_jeans(patched_diffuse, model):
     from radiosim.core.sky.loaders.diffuse import load_diffuse_sky
 
     sky = load_diffuse_sky(
+        output_frame="icrs",
         model=model,
         nside=patched_diffuse,
         frequencies=np.array([100e6]),

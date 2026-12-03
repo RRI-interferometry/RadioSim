@@ -1298,6 +1298,7 @@ The Global Sky Model provides diffuse emission.
        model="gsm2008",
        frequencies=frequencies,
        nside=64,
+       output_frame="icrs",
        precision=precision,
    )
 
@@ -1311,6 +1312,82 @@ Configuration:
        - kind: gsm2008
          options:
            nside: 64
+           output_frame: icrs
+
+Output frame
+^^^^^^^^^^^^
+
+pygdsm (GSM2008, GSM2016, LFSM, Haslam) and PySM3 write their maps on
+Galactic HEALPix pixels. ``load_diffuse_sky`` and ``load_pysm3``, their
+``kind: diffuse_sky`` / ``kind: pysm3`` blocks and the diffuse aliases
+(``gsm2008``, ``haslam``, ...) take a required ``output_frame``, with no
+default:
+
+* ``galactic`` keeps the Galactic pixels. The native map is averaged down to
+  ``nside`` (``healpy.ud_grade``) with no rotation and no interpolation, and
+  the map is labelled Galactic. This is the exact route: each output pixel is
+  the native area average. The HEALPix solver carries Galactic pixel centres
+  and the Galactic Q/U basis to the sky through astropy, as it does ICRS ones.
+* ``icrs`` rotates the map into ICRS at ``working_nside`` and then averages
+  it down to ``nside``. Stokes I is rotated by pixel (each ICRS pixel centre
+  is carried into Galactic and the map is read there by bilinear
+  interpolation); PySM3's Q/U by spin-2 harmonic rotation (``map2alm`` with
+  healpy's pixel weights at ``lmax = 3 * working_nside - 1``, ``rotate_alm``,
+  ``alm2map``), so the polarization basis turns with the frame. The
+  polarized and unpolarized PySM3 loads give the same Stokes I.
+
+The rotation is astropy's Galactic-to-ICRS transform (true ICRS), not
+healpy's ``coord=["G", "C"]``, whose equatorial frame is FK5-like and 1.58e-7
+rad (32.5 mas) from ICRS. healvis uses healpy's frame, so its diffuse
+visibilities no longer agree with RadioSim's to the last digits.
+
+``working_nside`` defaults to the model's native NSIDE (GSM2008 and Haslam
+512, GSM2016 1024, LFSM 256; for PySM3 the largest ``max_nside`` of the
+components in PySM3's ``presets.cfg``, 512 for a preset that names none and
+up to 8192) and can be set to any power of two. PySM3 computes the emission
+at ``working_nside``, which for a high-resolution preset takes time and
+memory. The provenance note records the frame and the working NSIDE.
+
+The ``icrs`` route keeps a small interpolation residual. Measured on pygdsm's
+150 MHz maps, as the rms of ``(map - reference) / reference`` over all
+pixels, where the reference is each ICRS output pixel's area average of the
+native map (64 x 64 samples per pixel at NSIDE 32 and 64, 32 x 32 at 128,
+16 x 16 at 256, 8 x 8 at 512):
+
+============ ====== =========== ============= ==========================
+Model        NSIDE  ``icrs``    before D25    reference sampling (rms)
+============ ====== =========== ============= ==========================
+Haslam       32     1.3e-4      2.4e-2        1.0e-4
+Haslam       64     1.8e-4      1.7e-2        6.8e-5
+Haslam       128    2.8e-4      7.5e-3        1.4e-4
+Haslam       256    4.3e-4      2.4e-3        2.9e-4
+Haslam       512    8.0e-4      8.0e-4        5.4e-4
+GSM2008      64     2.1e-4      2.2e-2        7.4e-5
+LFSM         64     2.7e-4      5.0e-3        4.5e-5
+GSM2016      64     6.3e-4      1.7e-1        2.9e-4
+============ ====== =========== ============= ==========================
+
+"Before D25" is the earlier route (average down to ``nside`` first, then
+rotate with healpy's matrix). The last column compares the reference with
+one built from half as many samples per side, a bound on the reference's own
+error, which is of the same order as the ``icrs`` figures. LFSM is
+interpolated once already inside pygdsm (equatorial to Galactic), which this
+choice cannot undo.
+
+``radiosim.core.sky.convert_healpix_frame(model, "icrs" | "galactic",
+working_nside=None)`` performs the same rotation on a loaded full-sky map
+(pixel rotation for I and V, spin-2 harmonic rotation for Q/U, Planck
+Stokes I in intensity), so a Galactic map can be combined with ICRS
+components in Python. Its ``working_nside`` defaults to the map's own NSIDE.
+
+HEALPix maps in different frames cannot be combined, so a document whose
+sources fix two frames (a Galactic diffuse source with an ICRS one, a
+``fits_image``, or a ``healpix_map`` test source) is rejected when it is
+validated. Point sources are binned into a Galactic map. Under
+``visibility.sky_representation: healpix_map``, polarized point sources
+cannot be binned into a polarized Galactic PySM3 map; ``radiosim validate``
+reports that as ``healpix_frame_polarized_binning``, and ``hybrid`` or
+``output_frame: icrs`` avoids it.
 
 Brightness convention
 ^^^^^^^^^^^^^^^^^^^^^
@@ -1383,10 +1460,12 @@ and explicit fields still win:
        - kind: gsm2016
          options:
            nside: 128
+           output_frame: icrs
        - kind: gsm2016
          options:
            model: haslam
            nside: 64
+           output_frame: icrs
 
 HEALPix NSIDE
 ^^^^^^^^^^^^^
@@ -1437,6 +1516,7 @@ depends on a file's own NSIDE is reported at setup, before any visibility work.
        - kind: gsm2008             # loads at 32 by default: a conflict ...
          options:
            nside: 16               # ... resolved by matching the file
+           output_frame: icrs
 
 Combined Models
 ^^^^^^^^^^^^^^^
@@ -1461,6 +1541,7 @@ Combine diffuse and point source emission:
        model="gsm2008",
        frequencies=frequencies,
        nside=64,
+       output_frame="icrs",
        precision=precision,
    )
    combined = prepare_sky_model(
@@ -1525,6 +1606,7 @@ EGC) row at or above 3.3 Jy at 200 MHz, at NSIDE 128.
    sky = realistic_foreground_sky(
        frequencies=np.array([150e6]),
        precision=PrecisionConfig.standard(),
+       diffuse_kwargs={"output_frame": "icrs"},
        bright_catalog_kwargs={"vizier_host": "vizier.cfa.harvard.edu"},
    )
 
@@ -1533,8 +1615,14 @@ EGC) row at or above 3.3 Jy at 200 MHz, at NSIDE 128.
    sky_model:
      sources:
        - kind: realistic_foreground
+         diffuse_kwargs:
+           output_frame: icrs
          bright_catalog_kwargs:
            vizier_host: vizier.cfa.harvard.edu
+
+The recipe does not choose the diffuse map's frame: ``diffuse_kwargs`` must
+name ``output_frame`` (see "Output frame" above), and the bright catalogue
+and the confusion layer are binned into that frame.
 
 The default bright catalogue, ``gleam``, is a VizieR catalogue, so the
 recipe needs ``bright_catalog_kwargs: {vizier_host: ...}`` (see "Which VizieR

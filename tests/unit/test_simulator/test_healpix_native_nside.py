@@ -209,6 +209,7 @@ def _direct_diffuse(nside: int):
     from radiosim.core.sky.loaders.diffuse import load_diffuse_sky
 
     return load_diffuse_sky(
+        output_frame="icrs",
         model="gsm2008",
         nside=nside,
         frequencies=np.asarray(FREQUENCIES_HZ),
@@ -225,7 +226,11 @@ def test_diffuse_alias_without_nside_runs_at_its_default_32(tmp_path: Path) -> N
     documented_default = inspect.signature(load_diffuse_sky).parameters["nside"].default
     assert documented_default == 32
     simulator = Simulator.from_mapping(
-        _mapping(tmp_path, [{"kind": "gsm2008"}], executor="thread"),
+        _mapping(
+            tmp_path,
+            [{"kind": "gsm2008", "options": {"output_frame": "icrs"}}],
+            executor="thread",
+        ),
         base_dir=tmp_path,
     )
 
@@ -280,7 +285,7 @@ def test_file_and_diffuse_alias_conflict_names_the_key_to_set(tmp_path: Path) ->
             tmp_path,
             [
                 {"kind": "pyradiosky_file", "filename": str(path)},
-                {"kind": "gsm2008"},
+                {"kind": "gsm2008", "options": {"output_frame": "icrs"}},
             ],
             executor="thread",
         ),
@@ -305,7 +310,7 @@ def test_matching_nside_option_resolves_the_conflict(tmp_path: Path) -> None:
             tmp_path,
             [
                 {"kind": "pyradiosky_file", "filename": str(path)},
-                {"kind": "gsm2008", "options": {"nside": 16}},
+                {"kind": "gsm2008", "options": {"nside": 16, "output_frame": "icrs"}},
             ],
             executor="thread",
         ),
@@ -322,7 +327,13 @@ def test_statically_known_conflict_is_reported_by_validate(tmp_path: Path) -> No
     # gsm2008 loads at 32 and diffuse_sky at 64 when neither writes nside: the
     # document alone fixes both NSIDEs, so validation rejects it before any
     # loader runs.
-    mapping = _mapping(tmp_path, [{"kind": "gsm2008"}, {"kind": "diffuse_sky"}])
+    mapping = _mapping(
+        tmp_path,
+        [
+            {"kind": "gsm2008", "options": {"output_frame": "icrs"}},
+            {"kind": "diffuse_sky", "output_frame": "icrs"},
+        ],
+    )
     with pytest.raises(ConfigSemanticError) as caught:
         Simulator.from_mapping(mapping, base_dir=tmp_path)
     message = str(caught.value)
@@ -343,8 +354,8 @@ def test_conflicting_explicit_requests_are_reported_by_validate(tmp_path: Path) 
     mapping = _mapping(
         tmp_path,
         [
-            {"kind": "gsm2008", "options": {"nside": 16}},
-            {"kind": "pysm3", "nside": 32},
+            {"kind": "gsm2008", "options": {"nside": 16, "output_frame": "icrs"}},
+            {"kind": "pysm3", "nside": 32, "output_frame": "icrs"},
         ],
     )
     with pytest.raises(ConfigSemanticError, match="Conflicting HEALPix NSIDE"):
@@ -390,7 +401,7 @@ def test_explicit_diffuse_request_loads_exactly_at_the_request(tmp_path: Path) -
     simulator = Simulator.from_mapping(
         _mapping(
             tmp_path,
-            [{"kind": "gsm2008", "options": {"nside": 16}}],
+            [{"kind": "gsm2008", "options": {"nside": 16, "output_frame": "icrs"}}],
             executor="thread",
         ),
         base_dir=tmp_path,
@@ -401,19 +412,26 @@ def test_explicit_diffuse_request_loads_exactly_at_the_request(tmp_path: Path) -
     healpix = simulator._sky_model.healpix
     assert healpix is not None
     assert healpix.nside == 16
-    # The loader's own regrid of the NSIDE-64 source map to the request (an
-    # ``hp.ud_grade`` then a Galactic -> ICRS pixel rotation), with nothing
-    # added or changed afterwards.
-    rotator = hp.Rotator(coord=["G", "C"])
+    # The loader's own resampling of the NSIDE-64 source map to the request,
+    # with nothing added or changed afterwards: rotated Galactic -> ICRS at the
+    # source's NSIDE (each ICRS pixel centre carried into Galactic by astropy's
+    # own frame transform, the map read there bilinearly), then averaged down.
+    from astropy.coordinates import SkyCoord
+
+    theta, phi = hp.pix2ang(64, np.arange(hp.nside2npix(64)))
+    galactic = SkyCoord(
+        ra=phi, dec=np.pi / 2 - theta, unit="rad", frame="icrs"
+    ).galactic
     for index, frequency in enumerate(FREQUENCIES_HZ):
         source_map = _FakeDiffuseModel().generate(frequency)
-        expected = rotator.rotate_map_pixel(
-            hp.ud_grade(source_map, nside_out=16, order_in="RING", order_out="RING")
+        rotated = hp.get_interp_val(
+            source_map, np.pi / 2 - galactic.b.rad, galactic.l.rad
         )
+        expected = hp.ud_grade(rotated, nside_out=16, order_in="RING", order_out="RING")
         np.testing.assert_allclose(
             np.asarray(healpix.maps[index], dtype=np.float64),
             expected,
-            rtol=1e-6,
+            rtol=1e-6,  # float32 map storage under the standard preset
             atol=0.0,
         )
 

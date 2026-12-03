@@ -335,7 +335,9 @@ class TestSourceSpecs:
 
     def test_diffuse_request_uses_explicit_frequencies(self):
         freqs = np.array([100e6, 101e6])
-        spec = parse_sky_source_config({"kind": "diffuse_sky", "model": "gsm2008"})
+        spec = parse_sky_source_config(
+            {"kind": "diffuse_sky", "model": "gsm2008", "output_frame": "icrs"}
+        )
         assert isinstance(spec, DiffuseSkySourceConfig)
 
         kind, kwargs = spec.to_loader_request(
@@ -347,13 +349,17 @@ class TestSourceSpecs:
         np.testing.assert_array_equal(kwargs["frequencies"], [100e6, 101e6])
 
     def test_diffuse_alias_preserves_selected_model(self):
-        spec = parse_sky_source_config({"kind": "diffuse_sky", "model": "gsm2016"})
+        spec = parse_sky_source_config(
+            {"kind": "diffuse_sky", "model": "gsm2016", "output_frame": "icrs"}
+        )
         kind, kwargs = spec.to_loader_request()
         assert kind == "diffuse_sky"
         assert kwargs["model"] == "gsm2016"
 
     def test_diffuse_alias_kind_applies_alias_defaults(self):
-        spec = parse_sky_source_config({"kind": "gsm2016", "options": {"nside": 64}})
+        spec = parse_sky_source_config(
+            {"kind": "gsm2016", "options": {"nside": 64, "output_frame": "icrs"}}
+        )
         kind, kwargs = spec.to_loader_request()
         assert kind == "diffuse_sky"
         assert kwargs["model"] == "gsm2016"
@@ -363,7 +369,7 @@ class TestSourceSpecs:
         spec = parse_sky_source_config(
             {
                 "kind": "gsm2016",
-                "options": {"model": "haslam", "nside": 128},
+                "options": {"model": "haslam", "nside": 128, "output_frame": "icrs"},
             }
         )
         kind, kwargs = spec.to_loader_request()
