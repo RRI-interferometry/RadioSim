@@ -32,8 +32,9 @@ if TYPE_CHECKING:
 # One arcminute on every side of a server query. The largest separation found
 # between VizieR's own J2000 position of a row (``_RAJ2000``/``_DEJ2000``, what
 # its cone search compares) and the position the loader parses from that row
-# was 0.08 arcsec (VLSSr, 37 rows; WENSS, SUMSS and NVSS below 0.001 arcsec;
-# CfA, 2026-12-02). The pad only widens the query; membership is decided by
+# was 0.27 arcsec (3C, whose rows give B1950 positions; measured in review);
+# VLSSr 0.08 arcsec (37 rows), WENSS, SUMSS and NVSS below 0.001 arcsec (CfA,
+# 2026-12-02 and -03). The pad only widens the query; membership is decided by
 # the exact trim, so the result does not depend on its size.
 SERVER_QUERY_PAD_DEG = 1.0 / 60.0
 
