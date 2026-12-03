@@ -100,10 +100,7 @@ def materialize_healpix_model(
             "and row selection it was loaded with."
         )
 
-    effective_ref_freq = per_source_reference_frequencies(
-        sky.point,
-        model_reference_frequency=sky.reference_frequency,
-    )
+    effective_ref_freq = per_source_reference_frequencies(sky.point)
 
     spectrum = sky.point.spectrum
     if sky.coherent_brightness_conversion:
@@ -188,6 +185,39 @@ def materialize_healpix_model(
     return sky.replace(healpix=new_healpix, provenance=new_prov)
 
 
+def _lossy_conversion_frequency(
+    frequency: float | None,
+    model_reference_frequency: float | None,
+    channels: np.ndarray,
+) -> float:
+    """The frequency (Hz) whose map becomes the point fluxes.
+
+    ``frequency`` if given, else the model's reference frequency, else the
+    map's only channel. A map of several channels with neither is refused:
+    no channel is chosen for the caller.
+    """
+    chosen = frequency if frequency is not None else model_reference_frequency
+    if chosen is None:
+        if len(channels) != 1:
+            shown = ", ".join(f"{float(f):.6g}" for f in channels[:6])
+            raise ValueError(
+                "HEALPix-to-point-source conversion needs the frequency whose map "
+                f"becomes the point fluxes: the map has {len(channels)} channels "
+                f"({shown}{', ...' if len(channels) > 6 else ''} Hz) and the model "
+                "states no reference_frequency. Pass frequency= (Hz) to "
+                "materialize_point_sources_model, or to prepare_sky_model with "
+                "allow_lossy=True."
+            )
+        chosen = float(channels[0])
+    chosen = float(chosen)
+    if not (np.isfinite(chosen) and chosen > 0.0):
+        raise ValueError(
+            "HEALPix-to-point-source conversion needs a positive, finite frequency "
+            f"(Hz), got {chosen!r}."
+        )
+    return chosen
+
+
 def materialize_point_sources_model(
     sky: SkyModel,
     frequency: float | None = None,
@@ -203,6 +233,12 @@ def materialize_point_sources_model(
     payload is dropped so the simulator and downstream code see exactly
     one representation. Pass ``clear_other=False`` to keep the HEALPix
     payload alongside the new point payload (a hybrid model).
+
+    The point fluxes are read from the map at ``frequency`` (Hz), which is
+    also their reference frequency; without it, at the model's
+    ``reference_frequency``; without either, at the map's only channel. A map
+    of several channels with neither raises ``ValueError``, as does a
+    frequency that is not positive and finite.
 
     Raw Galactic Q/U are rotated from the map's IAU tangent basis into the
     ICRS basis of the returned point coordinates. I and V are invariant under
@@ -231,9 +267,11 @@ def materialize_point_sources_model(
             "Call materialize_point_sources_model(..., lossy=True) to opt in."
         )
 
-    freq = frequency or sky.reference_frequency
     healpix = sky.healpix.to_dense() if sky.healpix.is_sparse else sky.healpix
     n_freq = len(healpix.frequencies)
+    resolve_freq = _lossy_conversion_frequency(
+        frequency, sky.reference_frequency, healpix.frequencies
+    )
     resol_arcmin = float(hp.nside2resol(healpix.nside, arcmin=True))
     warnings.warn(
         f"HEALPix-to-point-source conversion is lossy: positions are "
@@ -244,11 +282,6 @@ def materialize_point_sources_model(
         stacklevel=2,
     )
 
-    resolve_freq = freq or float(healpix.frequencies[0])
-    if resolve_freq is None:
-        raise ValueError(
-            "frequency is required for HEALPix-to-point-source conversion."
-        )
     fi = healpix.resolve_frequency_index(resolve_freq)
     temp_map = healpix.maps[fi]
     if sky.coherent_brightness_conversion:

@@ -766,20 +766,14 @@ class SkyModel:
             per_source_reference_frequencies,
         )
 
-        old_ref = per_source_reference_frequencies(
-            point, model_reference_frequency=self.reference_frequency
-        )
-        if np.any(old_ref <= 0):
-            raise ValueError(
-                "with_reference_frequency requires a positive reference "
-                "frequency for every source (set per-source ref_freq or the "
-                "model reference_frequency before re-anchoring)."
-            )
-
         new_ref = np.full(point.n_sources, new_freq, dtype=point.ref_freq.dtype)
         # Use the frequency actually stored, including under float32 precision,
         # so subsequent evaluation subtracts the same reference wavelength.
         stored_new_freq = float(new_ref[0])
+        # A row without a positive reference frequency is one whose flux
+        # nothing scales or rotates (PointSourceData admits no other);
+        # compute_spectral_scale and apply_faraday_rotation leave it unchanged.
+        old_ref = per_source_reference_frequencies(point)
         scale = compute_spectral_scale(
             point.spectral_index, None, stored_new_freq, old_ref
         )

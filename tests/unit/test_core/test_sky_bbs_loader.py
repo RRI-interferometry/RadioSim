@@ -803,11 +803,15 @@ def test_write_bbs_reference_frequency(tmp_path):
     )
     reloaded = _round_trip(tmp_path, own, reference_frequency_hz=2e8)
     np.testing.assert_array_equal(reloaded.point.ref_freq, [1e8, 2e8, 2e8])
-    # Nor the model's frequency, which the solvers use when no source has one.
+    # It also takes precedence over the model's frequency for sources without
+    # one: those take the format line's value.
     model = _sky(spectral_index=np.zeros(3), reference_frequency=None).replace(
         reference_frequency=1.5e8
     )
     reloaded = _round_trip(tmp_path, model, reference_frequency_hz=2e8)
+    np.testing.assert_array_equal(reloaded.point.ref_freq, [2e8] * 3)
+    # Without the override the model's frequency is the format line's value.
+    reloaded = _round_trip(tmp_path, model)
     np.testing.assert_array_equal(reloaded.point.ref_freq, [1.5e8] * 3)
 
 
