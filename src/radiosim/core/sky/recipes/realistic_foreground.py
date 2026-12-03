@@ -37,6 +37,7 @@ from ..containers import (
     SkyCoverage,
     SkyProvenance,
     SourceSubtractionStatus,
+    SubtractionGateMode,
 )
 from ..containers.constants import (
     DEFAULT_BRIGHT_CATALOG_FLUX_MIN_JY,
@@ -536,6 +537,7 @@ def _check_threshold_chain(
     bright_catalog_freqs_hz: tuple[float, ...],
     confusion_flux_range_jy: tuple[float, float] | None,
     diffuse_provenance: SkyProvenance | None,
+    diffuse_frequencies_hz: tuple[float, ...],
 ) -> None:
     """Validate that bright catalog / confusion / diffuse subtraction tile the
     flux axis without overlap.
@@ -546,6 +548,17 @@ def _check_threshold_chain(
     frequency raises only if it fails at every one of them, so it is skipped
     when there is none. ``diffuse_provenance`` is ``None`` while the diffuse
     subtraction is unknown.
+
+    A diffuse map subtracted with ``gate_mode="reference"`` lacks a source in
+    every channel once it reaches the threshold at the threshold frequency, so
+    the catalog must not reach below that threshold scaled to its own frequency
+    (those sources would be counted twice). A map subtracted with
+    ``gate_mode="per_channel"`` lacks a source in each channel
+    (``diffuse_frequencies_hz``) where the source reaches the threshold there;
+    the combine cuts the catalog to the same channels, so a fainter catalog
+    floor counts nothing twice, but the catalog must reach down to the lowest
+    of the per-channel thresholds scaled to its frequency, or a source removed
+    from the map in some channel may be in neither layer.
 
     Raises
     ------
@@ -599,6 +612,33 @@ def _check_threshold_chain(
     ):
         return
     threshold_jy = diffuse_provenance.source_subtraction_threshold_jy
+    if (
+        diffuse_provenance.source_subtraction_gate_mode
+        is SubtractionGateMode.PER_CHANNEL
+    ):
+        lowest, freq_hz = max(
+            (
+                min(
+                    scale_flux_power_law(threshold_jy, channel_hz, cat_hz)
+                    for channel_hz in diffuse_frequencies_hz
+                ),
+                cat_hz,
+            )
+            for cat_hz in bright_catalog_freqs_hz
+        )
+        if bright_catalog_flux_min_jy > lowest + 1e-12:
+            raise ValueError(
+                "Threshold-chain violation: bright_catalog_flux_min_jy="
+                f"{bright_catalog_flux_min_jy:g} Jy is above the diffuse map's "
+                f"per-channel subtraction threshold of {threshold_jy:g} Jy, which "
+                "scaled from its channels to the catalog's "
+                f"{freq_hz / 1e6:.1f} MHz reference reaches down to "
+                f"~{lowest:g} Jy: a source removed from the map in some channel "
+                "may be in neither layer. Lower bright_catalog_flux_min_jy to at "
+                "most the lowest scaled threshold (the combine cuts the catalog "
+                "to the map's channels, so a fainter floor counts nothing twice)."
+            )
+        return
     threshold_freq_hz = diffuse_provenance.source_subtraction_freq_hz
     thresh_at_cat, freq_hz = min(
         (
@@ -859,6 +899,7 @@ def realistic_foreground_sky(
             bright_catalog_freqs_hz=freqs_hz,
             confusion_flux_range_jy=confusion_flux_range_jy,
             diffuse_provenance=diffuse_provenance,
+            diffuse_frequencies_hz=tuple(float(f) for f in freqs),
         )
         if confusion_model is not None:
             _check_confusion_frequency(freqs_hz, confusion_model)
