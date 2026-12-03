@@ -53,8 +53,7 @@ frequency- or time-dependent receptor basis, and arbitrary polarized BeamFITS
 variants. At `run()`, before solver computation, m-mode raises
 `UnsupportedConfigError` for a HEALPix-bearing sky, optional Jones terms,
 sampled per-channel Stokes spectra, log-polynomial spectra, nonzero intrinsic
-rotation measure, or a non-scalar beam (`beams.squint` or
-`normalization: uvbeam_peak_common_v1`). These payload checks run after setup;
+rotation measure, or `beams.squint`. These payload checks run after setup;
 config validation alone does not establish m-mode support. Use `rime` for those
 inputs. Heterogeneous beams are active in both direct-sum visibility paths;
 observability requires an explicit canonical reference antenna unless all

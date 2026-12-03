@@ -384,10 +384,11 @@ def test_rime_keeps_fixed_polarization_fixed(tmp_path, backend):
         )
 
 
-def test_mmode_refuses_fixed_polarization(tmp_path, monkeypatch):
+def test_mmode_takes_fixed_polarization(tmp_path, monkeypatch):
+    """The m-mode solver evaluates a fixed row (its accuracy is held in
+    ``tests/unit/test_core/test_mmode_qu_transport.py``)."""
     from radiosim.core.mmode import solver
     from radiosim.core.sky.operations import parallel
-    from radiosim.io.config_resolution import UnsupportedConfigError
     from tests.unit.test_simulator.test_mmode_public_capabilities import (
         PipelineReached,
         _mapping,
@@ -409,9 +410,6 @@ def test_mmode_refuses_fixed_polarization(tmp_path, monkeypatch):
     simulator = Simulator.from_mapping(
         with_receptor_frame(_mapping(tmp_path)), base_dir=tmp_path
     )
-    with pytest.raises(UnsupportedConfigError) as raised:
+    with pytest.raises(PipelineReached):
         simulator.run(progress=False)
-    assert any(
-        issue.code == "mmode_fixed_polarization" for issue in raised.value.issues
-    )
-    assert reached == []
+    assert len(reached) == 1

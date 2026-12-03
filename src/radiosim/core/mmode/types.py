@@ -89,7 +89,7 @@ TAU: Final[float] = float.fromhex("0x1.921fb54442d18p+2")
 
 MMODE_CONVENTION: Final = "radiosim.mmode-forward.v1"
 MMODE_FRAME_MODEL: Final = "radiosim.frozen-cirs-rigid-era.v1"
-MMODE_HARMONIC_CONVENTION: Final = "radiosim.shaw-polarized-harmonics.v1"
+MMODE_HARMONIC_CONVENTION: Final = "radiosim.shaw-polarized-harmonics.v2"
 MMODE_TIME_GRID_CONVENTION: Final = "radiosim.mmode-era-turn-grid.v1"
 MMODE_RADIAN_GRID_CONVENTION: Final = "radiosim.mmode-era-grid.v2"
 MMODE_TANGENT_FRAME_V1: Final = "radiosim.sky-tangent-polarization.v1"
@@ -101,9 +101,17 @@ MMODE_EXECUTION_POLICY: Final = "host_harmonics_backend_native_dense_v1"
 
 SCALAR_BLOCK_TABLE_DOMAIN: Final = "radiosim.mmode-packed-block-table.v1"
 
-#: The science field order and its spin labels.
+#: The science field order and the spin of the harmonics each field is
+#: expanded in.  The fields keep Shaw's names: ``"+2"`` is ``Q_H + i U_H`` and
+#: ``"-2"`` its conjugate.  Under this package's harmonics (``spin_ylm``) and
+#: the North/East-to-theta/phi bridge, a smooth polarization field
+#: ``Q_H + i U_H`` has spin weight ``-2``: it is band-limited in the spin
+#: ``-2`` harmonics and converges only as ``1/l`` in the spin ``+2`` ones, and
+#: so does the transfer's ``K^Q - i K^U`` with the opposite pairing.  Each
+#: field is therefore paired with the harmonics of its own spin
+#: (``radiosim.shaw-polarized-harmonics.v2``).
 FIELD_ORDER: Final[tuple[str, ...]] = ("I", "+2", "-2", "V")
-SPIN_ORDER: Final[tuple[int, ...]] = (0, 2, -2, 0)
+SPIN_ORDER: Final[tuple[int, ...]] = (0, -2, 2, 0)
 
 #: The four Stokes brightness components, in the RadioSim IAU order the
 #: resolved payload and the bridge both use.  It is *not* the

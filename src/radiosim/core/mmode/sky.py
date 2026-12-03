@@ -205,8 +205,8 @@ def resolve_stokes_fields(
 
     .. math::
 
-        Q_H+iU_H=\sum a^{(+2)}_{lm}\,{}_{+2}Y_{lm},\qquad
-        Q_H-iU_H=\sum a^{(-2)}_{lm}\,{}_{-2}Y_{lm},
+        Q_H+iU_H=\sum a^{(+2)}_{lm}\,{}_{-2}Y_{lm},\qquad
+        Q_H-iU_H=\sum a^{(-2)}_{lm}\,{}_{+2}Y_{lm},
 
     so the ``+2`` field value is ``Q_H + i U_H = Q - i U`` and the ``-2`` field
     value is its complex conjugate.  ``I`` and ``V`` are scalar (spin-0)
@@ -271,8 +271,8 @@ def point_polarized_coefficients(
     ``(I, Q_H, U_H, V)`` at ``n_s`` that gives exactly
 
     ``a^I_lm = I conj(Y_lm(n_s))``,
-    ``a^(+2)_lm = (Q_H + i U_H) conj(_{+2}Y_lm(n_s))``,
-    ``a^(-2)_lm = (Q_H - i U_H) conj(_{-2}Y_lm(n_s))`` and
+    ``a^(+2)_lm = (Q_H + i U_H) conj(_{-2}Y_lm(n_s))``,
+    ``a^(-2)_lm = (Q_H - i U_H) conj(_{+2}Y_lm(n_s))`` and
     ``a^V_lm = V conj(Y_lm(n_s))``.
 
     Parameters

@@ -325,7 +325,7 @@ PHASE2_QUADRATURE_NSIDE = 8
 
 #: Science field order and spin labels.
 FIELD_ORDER: tuple[str, ...] = ("I", "+2", "-2", "V")
-SPIN_ORDER: tuple[int, ...] = (0, 2, -2, 0)
+SPIN_ORDER: tuple[int, ...] = (0, -2, 2, 0)  # Q_H + i U_H is spin -2 (v2)
 
 
 def _phase2_spin_two(
@@ -470,7 +470,7 @@ def test_the_polarized_transfer_carries_the_four_science_fields() -> None:
 
 
 def test_the_spin_transfer_matches_the_section_6_conjugate_placement() -> None:
-    """``B^(+2) = int (K^Q - i K^U) _{+2}Y``, ``B^(-2)`` its partner.
+    """``B^(+2) = int (K^Q - i K^U) _{-2}Y``, ``B^(-2)`` its partner (v2 pairing).
 
     The reference integral is summed here on the production grid, from the
     written-out unit-beam response matrices and the published spin closed forms.
@@ -505,14 +505,14 @@ def test_the_spin_transfer_matches_the_section_6_conjugate_placement() -> None:
         for order in range(-min(degree, PHASE2_MMAX), min(degree, PHASE2_MMAX) + 1):
             plus_basis = np.asarray(
                 [
-                    _phase2_spin_two(2, degree, order, float(t), float(p))
+                    _phase2_spin_two(-2, degree, order, float(t), float(p))
                     for t, p in zip(theta, phi, strict=True)
                 ],
                 dtype=np.complex128,
             )
             minus_basis = np.asarray(
                 [
-                    _phase2_spin_two(-2, degree, order, float(t), float(p))
+                    _phase2_spin_two(2, degree, order, float(t), float(p))
                     for t, p in zip(theta, phi, strict=True)
                 ],
                 dtype=np.complex128,

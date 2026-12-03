@@ -1158,12 +1158,24 @@ def _characterization_geometry(
             "labels",
             "feed_rotation_rad_f64be",
             "feed_angle_rad_f64be",
+            "receptor_frame",
+            "mount_type",
+            "full_efield",
+            "parked_feed_angle_rad_f64be",
         ),
         field_name="receptors",
     )
+    from radiosim.core.receptor import is_full_efield_definition
+
+    definitions = {
+        assignment.antenna_id.number: assignment.definition
+        for assignment in result.beam_state.resolved.assignments
+    }
+    frame = result.receptors.frame
     expected_receptors: list[dict[str, object]] = []
     for index, antenna in enumerate(result.instrument.antennas):
         resolved = result.receptors.receptor_by_antenna[antenna.id]
+        parked = resolved.parked_feed_angle_rad
         expected_receptors.append(
             {
                 "antenna_index": index,
@@ -1173,6 +1185,14 @@ def _characterization_geometry(
                 "feed_angle_rad_f64be": [
                     f64be(value) for value in resolved.feed_angle_rad
                 ],
+                "receptor_frame": "omitted" if frame is None else frame,
+                "mount_type": antenna.mount_type or "unspecified",
+                "full_efield": bool(
+                    is_full_efield_definition(definitions[antenna.id.number])
+                ),
+                "parked_feed_angle_rad_f64be": (
+                    None if parked is None else f64be(parked)
+                ),
             }
         )
     _characterization_equal(receptors, expected_receptors, "result receptors")

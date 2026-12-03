@@ -2129,7 +2129,7 @@ class MModeExecutionConfig(StrictFrozenModel):
 
     convention: Literal["radiosim.mmode-forward.v1"]
     frame_model: Literal["radiosim.frozen-cirs-rigid-era.v1"]
-    harmonic_convention: Literal["radiosim.shaw-polarized-harmonics.v1"]
+    harmonic_convention: Literal["radiosim.shaw-polarized-harmonics.v2"]
     lmax: Annotated[int, Field(strict=True, ge=0)]
     mmax: Annotated[int, Field(strict=True, ge=0)]
     quadrature_nside: Annotated[int, Field(strict=True, ge=2)]
@@ -3221,19 +3221,16 @@ MMODE_ISSUE_MESSAGES: dict[str, str] = {
         "execution.simulator='mmode' requires the canonical fixed zenith-drift "
         "phase centre."
     ),
-    "mmode_point_morphology": (
-        "execution.simulator='mmode' does not yet support Gaussian point-source "
-        "morphology; use rime or remove the morphology."
-    ),
     "mmode_point_morphology_malformed": (
         "execution.simulator='mmode' refuses a malformed point-source shape: a "
         "positive minor axis with a zero major axis, a negative axis, or a "
         "non-finite axis is neither a point nor a Gaussian; correct the shape."
     ),
-    "mmode_aperture_physics": (
-        "execution.simulator='mmode' does not yet support beams.aperture_physics "
-        "support legs or a Zernike surface; use rime or remove them. A central "
-        "blockage alone is supported."
+    "mmode_gaussian_extent": (
+        "execution.simulator='mmode' integrates a Gaussian source on its "
+        "orthographic tangent plane, and this source is too extended for it: its "
+        "quadrature reaches beyond the plane's hemisphere or needs more nodes than "
+        "the solver allows; use rime or a smaller source."
     ),
     "mmode_polarization_frame": (
         "polarized m-mode input requires an explicit canonical "

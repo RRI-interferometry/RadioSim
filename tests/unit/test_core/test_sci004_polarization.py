@@ -31,7 +31,7 @@ stays **inside** ``J_NE``: it is not replaced by ``D``, and the two matrices are
 not even similar -- ``D`` is diagonal, the permutation is antidiagonal.
 
 **Spin-weighted harmonics.** The literal
-``radiosim.shaw-polarized-harmonics.v1`` fixes orthonormal complex
+``radiosim.shaw-polarized-harmonics.v2`` fixes orthonormal complex
 Condon-Shortley harmonics, scalar expansions for ``I`` and ``V``, Shaw's
 spin-labelled expansions
 
@@ -67,7 +67,7 @@ from typing import Any
 import numpy as np
 
 #: Fixed harmonic literal.
-HARMONIC_CONVENTION = "radiosim.shaw-polarized-harmonics.v1"
+HARMONIC_CONVENTION = "radiosim.shaw-polarized-harmonics.v2"
 
 #: Exact tangent-frame literal and its six-key surface.
 TANGENT_FRAME_SCHEMA = "radiosim.sky-tangent-polarization.v1"
@@ -85,7 +85,7 @@ STOKES_V_BASIS_BRIDGE = "radiosim.stokes-ne-theta-phi.v1"
 
 #: Science field order and its spin labels.
 FIELD_ORDER: tuple[str, ...] = ("I", "+2", "-2", "V")
-SPIN_ORDER: tuple[int, ...] = (0, 2, -2, 0)
+SPIN_ORDER: tuple[int, ...] = (0, -2, 2, 0)  # Q_H + i U_H is spin -2 (v2)
 
 #: Analytic complex128 residual limit.
 ANALYTIC_RESIDUAL_LIMIT = 5e-12

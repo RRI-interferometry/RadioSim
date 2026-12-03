@@ -1,6 +1,6 @@
 r"""Tests for the scalar spherical-harmonic surface of the m-mode solver.
 
-The literal ``radiosim.shaw-polarized-harmonics.v1`` fixes right-handed
+The literal ``radiosim.shaw-polarized-harmonics.v2`` fixes right-handed
 spherical coordinates ``(theta, phi)`` with colatitude ``theta in [0, pi]`` and
 ``phi`` increasing eastward, **orthonormal complex Condon-Shortley** harmonics
 satisfying ``integral(sY_lm conj(sY_l'm')) = delta_ll' delta_mm'``, scalar
@@ -39,11 +39,11 @@ import struct
 from typing import Any
 
 BLOCK_TABLE_DOMAIN = "radiosim.mmode-packed-block-table.v1"
-HARMONIC_CONVENTION = "radiosim.shaw-polarized-harmonics.v1"
+HARMONIC_CONVENTION = "radiosim.shaw-polarized-harmonics.v2"
 
 #: Science field order and its spin labels.
 FIELD_ORDER: tuple[str, ...] = ("I", "+2", "-2", "V")
-SPIN_ORDER: tuple[int, ...] = (0, 2, -2, 0)
+SPIN_ORDER: tuple[int, ...] = (0, -2, 2, 0)  # Q_H + i U_H is spin -2 (v2)
 
 #: Exact scalar block-row field order.
 SCALAR_BLOCK_FIELDS: tuple[str, ...] = (

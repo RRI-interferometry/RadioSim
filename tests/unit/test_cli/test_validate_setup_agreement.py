@@ -60,7 +60,7 @@ def _mmode(tmp_path: Path, **sections: Any) -> dict[str, Any]:
             "mmode": {
                 "convention": "radiosim.mmode-forward.v1",
                 "frame_model": "radiosim.frozen-cirs-rigid-era.v1",
-                "harmonic_convention": "radiosim.shaw-polarized-harmonics.v1",
+                "harmonic_convention": "radiosim.shaw-polarized-harmonics.v2",
                 "lmax": 4,
                 "mmax": 4,
                 "quadrature_nside": 8,
@@ -273,7 +273,7 @@ _CASES: dict[str, tuple[Builder, bool]] = {
     ),
     "mmode_full_efield_fits_beam": (
         lambda p: _mmode(p, beams=_fits_beams(p, full_efield=True)),
-        False,
+        True,
     ),
     "mmode_scalar_fits_beam": (
         lambda p: _mmode(p, beams=_fits_beams(p, full_efield=False)),
@@ -281,11 +281,11 @@ _CASES: dict[str, tuple[Builder, bool]] = {
     ),
     "mmode_aperture_support_legs": (
         lambda p: _mmode(p, beams=_aperture_beams(legs=True)),
-        False,
+        True,
     ),
     "mmode_aperture_zernike_surface": (
         lambda p: _mmode(p, beams=_aperture_beams(surface=True)),
-        False,
+        True,
     ),
     "mmode_aperture_central_blockage": (
         lambda p: _mmode(p, beams=_aperture_beams()),
@@ -397,7 +397,7 @@ def test_validate_reports_every_independent_setup_rejection_at_once(
     assert "4 issue(s)" in result.output
     assert "receptors.overrides[0] references antenna number 7" in result.output
     for code_message in (
-        "supports the scalar beam response only",
+        "does not support beams.squint",
         "does not yet support optional Jones terms",
         "supports point-source components only",
     ):

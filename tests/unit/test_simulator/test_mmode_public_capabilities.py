@@ -53,7 +53,7 @@ def _mapping(tmp_path: Path) -> dict[str, Any]:
             "mmode": {
                 "convention": "radiosim.mmode-forward.v1",
                 "frame_model": "radiosim.frozen-cirs-rigid-era.v1",
-                "harmonic_convention": "radiosim.shaw-polarized-harmonics.v1",
+                "harmonic_convention": "radiosim.shaw-polarized-harmonics.v2",
                 "lmax": 4,
                 "mmax": 4,
                 "quadrature_nside": 8,
@@ -67,6 +67,8 @@ def _mapping(tmp_path: Path) -> dict[str, Any]:
         "sidereal_samples": 97,
         "integration_fraction": 1.0,
     }
+    # Polarized m-mode runs, like rime ones, must name the receptor frame.
+    mapping["receptors"] = {**(mapping.get("receptors") or {}), "frame": "celestial"}
     return mapping
 
 
@@ -253,41 +255,52 @@ def test_mmode_keeps_supported_point_spectra_and_stokes_on_the_public_path(
     assert simulator.result is None
 
 
-@pytest.mark.parametrize(
-    "variant", ["squint", "shared_fits", "per_antenna_fits", "mixed"]
-)
-def test_mmode_rejects_non_scalar_beam_variants_before_computation(
+def test_mmode_rejects_a_squinted_beam_before_computation(
     tmp_path: Path,
     pipeline_sentinel: list[Any],
-    variant: str,
 ) -> None:
     mapping = _mapping(tmp_path)
-    if variant == "squint":
-        mapping["beams"]["squint"] = {
-            "default": {
-                "convention": "cotton_uson_exact_v1",
-                "reference_frequency_hz": 100e6,
-                "per_feed_offset_deg_at_reference": 0.5,
-                "mechanical_feed_position_angle_deg": 90.0,
-                "positive_native_feed": "x",
-            }
+    mapping["beams"]["squint"] = {
+        "default": {
+            "convention": "cotton_uson_exact_v1",
+            "reference_frequency_hz": 100e6,
+            "per_feed_offset_deg_at_reference": 0.5,
+            "mechanical_feed_position_angle_deg": 90.0,
+            "positive_native_feed": "x",
         }
-    else:
-        from tests.fixtures.beamfits import (
-            FULL_EFIELD_NORMALIZATION,
-            fits_beams_block,
-            write_efield_beamfits,
-        )
-
-        written = write_efield_beamfits(tmp_path / "beam")
-        mapping["beams"] = _fits_assignments(
-            variant,
-            fits_beams_block(written.path, normalization=FULL_EFIELD_NORMALIZATION),
-        )
+    }
     simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
     _assert_rejected(
         simulator, pipeline_sentinel, code="mmode_public_beam", path="beams"
     )
+
+
+@pytest.mark.parametrize("variant", ["shared_fits", "per_antenna_fits", "mixed"])
+def test_mmode_takes_full_efield_fits_beams_on_the_public_path(
+    tmp_path: Path,
+    pipeline_sentinel: list[Any],
+    variant: str,
+) -> None:
+    from tests.fixtures.beamfits import (
+        FULL_EFIELD_NORMALIZATION,
+        fits_beams_block,
+        write_efield_beamfits,
+    )
+
+    mapping = _mapping(tmp_path)
+    written = write_efield_beamfits(tmp_path / "beam")
+    mapping["beams"] = _fits_assignments(
+        variant,
+        fits_beams_block(written.path, normalization=FULL_EFIELD_NORMALIZATION),
+    )
+    if variant == "mixed":
+        # A scalar antenna beside full-efield ones is rotated unlike them, so
+        # the receptor frame must be named even for an unpolarized sky.
+        mapping["receptors"] = {**mapping.get("receptors", {}), "frame": "celestial"}
+    simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
+    with pytest.raises(PipelineReached):
+        simulator.run(progress=False)
+    assert len(pipeline_sentinel) == 1
 
 
 def _fits_assignments(mode: str, shared: dict[str, Any]) -> dict[str, Any]:

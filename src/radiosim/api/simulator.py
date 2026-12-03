@@ -870,7 +870,7 @@ class Simulator:
           squint feed label against the receptor basis, full-efield receptors);
         - for ``execution.simulator: mmode``, the m-mode public-scope rules
           the document decides (HEALPix-bearing or hybrid representation, a
-          nonempty Jones inventory, a non-scalar beam).
+          nonempty Jones inventory, ``beams.squint``).
 
         A check whose input failed to resolve is listed in ``withheld``.  An
         instrument source that would read a whole dataset (``uvfits``,
@@ -1014,14 +1014,10 @@ class Simulator:
         """Reject an omitted ``receptors.frame`` where the frame changes the result.
 
         Runs once the sky is loaded, because whether the sky carries Stokes Q
-        or U is part of the rule.  Under ``mmode`` an omitted frame keeps that
-        solver's celestial receptors (queue row 103 owns its frames), so the
-        rule applies to the ``rime`` solver.
+        or U is part of the rule.  The rule is the same for both solvers.
         """
         from radiosim.core.receptor import check_receptor_frame_named
 
-        if self._resolved.execution.simulator != "rime":
-            return
         assert self._receptor_set is not None
         assert self._beam_assignments is not None
         check_receptor_frame_named(
@@ -1066,7 +1062,6 @@ class Simulator:
             sky_representation=str(self._resolved.visibility["sky_representation"]),
             jones=self._jones_terms,
             beam_assignments=self._beam_assignments,
-            receptors=self._receptor_set,
         )
         rules = ["components"]
         for rule, value, needs in (
@@ -1111,7 +1106,7 @@ class Simulator:
                 )
         payload_rules = "its payload decides the sky-representation checks" + (
             ", the m-mode spectrum check (sampled, log-polynomial, rotation measure)"
-            " and the m-mode source-shape check (Gaussian or malformed axes)"
+            " and the m-mode source-shape check (malformed axes, Gaussian extent)"
             if is_mmode
             else ""
         )

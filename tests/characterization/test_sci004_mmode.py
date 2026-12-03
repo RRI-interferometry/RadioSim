@@ -17,10 +17,10 @@ input-identity digests use the namespaced domains
 ``SimulationResult`` exactly as the strict validator re-derives them; the
 solver-internal domains do not apply to a result-derived record.
 
-The public solve path supports point-source skies with scalar beams only, so
-HEALPix-bearing skies and non-scalar resolved beam systems are refused with
-typed ``mmode_public_components`` and ``mmode_public_beam`` issues before any
-solver work.  The rejection oracles at the end of the file pin those codes and
+The public solve path supports point and Gaussian skies with scalar and
+full-efield beams, so HEALPix-bearing skies and squinted beams are refused
+with typed ``mmode_public_components`` and ``mmode_public_beam`` issues before
+any solver work.  The rejection oracles at the end of the file pin those codes and
 messages.  A family fixture must also run to completion, not merely resolve:
 a configuration that resolves but yields an identically zero cube would pass
 the truncation gate vacuously, so the end-to-end control runs one family.
@@ -117,7 +117,7 @@ FAMILY_WORKING_MEMORY_BYTES = 1 << 30
 
 MMODE_CONVENTION = "radiosim.mmode-forward.v1"
 MMODE_FRAME_MODEL = "radiosim.frozen-cirs-rigid-era.v1"
-MMODE_HARMONIC_CONVENTION = "radiosim.shaw-polarized-harmonics.v1"
+MMODE_HARMONIC_CONVENTION = "radiosim.shaw-polarized-harmonics.v2"
 TANGENT_FRAME_SCHEMA = "radiosim.sky-tangent-polarization.v1"
 
 #: The exact six-key canonical tangent-polarization block. A polarized
@@ -140,8 +140,9 @@ MMODE_PUBLIC_COMPONENTS_MESSAGE = (
 )
 MMODE_PUBLIC_BEAM_CODE = "mmode_public_beam"
 MMODE_PUBLIC_BEAM_MESSAGE = (
-    "execution.simulator='mmode' supports the scalar beam response only in this "
-    "phase; a non-scalar resolved beam system requires a future accepted phase."
+    "execution.simulator='mmode' does not support beams.squint; use rime or "
+    "remove the squint. Scalar beams, full-efield FITS beams and the analytic "
+    "short_dipole are supported."
 )
 
 
@@ -187,10 +188,16 @@ _FAMILY_SKY: dict[str, dict[str, Any]] = {
 
 #: ``mmode_circular_receptor`` is the full-Stokes point fixture under the
 #: circular receptor basis: the sky is the full-Stokes one, and the receptor
-#: declaration is what distinguishes the family. Every other family takes the
-#: shipped default, which is already east-X.
+#: declaration is what distinguishes the family. The two families whose sky
+#: carries Stokes Q and U name ``receptors.frame: celestial``, which a polarized
+#: run must name (owner decision D01). The scalar families take the shipped
+#: default, which is already east-X, and need no frame.
 _FAMILY_RECEPTORS: dict[str, dict[str, Any]] = {
-    "mmode_circular_receptor": {"default": {"basis": "circular"}}
+    "mmode_point_full_stokes": {"frame": "celestial"},
+    "mmode_circular_receptor": {
+        "frame": "celestial",
+        "default": {"basis": "circular"},
+    },
 }
 
 
@@ -432,13 +439,13 @@ def healpix_bearing_mapping(tmp_path: Path) -> dict[str, Any]:
 
 
 def non_scalar_beam_mapping(tmp_path: Path) -> dict[str, Any]:
-    """Return a public m-mode configuration whose resolved beam is non-scalar.
+    """Return a public m-mode configuration whose beam is squinted.
 
-    ``beams.squint`` is the one analytic non-scalar ``E``, so it is the input
-    ``mmode_public_beam`` must refuse.  Without the guard the run fails after
-    ``108.8 s`` deep inside beam evaluation, with an untyped
-    ``BeamEvaluationError`` naming a missing ``boresight_parallactic_rad``
-    rather than a typed rejection before any work.
+    ``beams.squint`` is the one beam subset the m-mode solver still refuses
+    (``mmode_public_beam``).  Without the guard the run fails after ``108.8 s``
+    deep inside beam evaluation, with an untyped ``BeamEvaluationError``
+    naming a missing ``boresight_parallactic_rad`` rather than a typed
+    rejection before any work.
     """
     mapping = family_mapping(tmp_path, "mmode_point_stokes_i")
     mapping["beams"] = {
@@ -920,7 +927,7 @@ def test_a_healpix_bearing_sky_is_rejected_before_any_solver_work(
     assert MMODE_PUBLIC_COMPONENTS_MESSAGE in messages
 
 
-def test_a_non_scalar_resolved_beam_system_is_rejected_before_any_solver_work(
+def test_a_squinted_beam_is_rejected_before_any_solver_work(
     tmp_path: Path,
 ) -> None:
     """``mmode_public_beam`` is raised, with its exact message.
