@@ -1098,6 +1098,27 @@ frequency)` step. A subclass that implemented the old methods will fail to
 instantiate rather than silently do nothing: both batched methods are
 `@abstractmethod`.
 
+## Rayleigh-Jeans conversions round once and check their inputs (2026-12-03)
+
+Every Rayleigh-Jeans conversion between jansky and kelvin multiplies by one
+factor computed exactly and rounded once, so converted values change in their
+last bits (see the changelog for the measured sizes). Callers see three API
+changes:
+
+- A frequency or solid angle that is not finite and positive raises
+  `ValueError` in `rayleigh_jeans_factor`, the new
+  `rayleigh_jeans_kelvin_per_jansky`, `flux_density_to_brightness_temp` and
+  `brightness_temp_to_flux_density` (the converters check in their
+  Rayleigh-Jeans branch; their Planck branch is unchanged). In particular,
+  K to Jy at a zero frequency or a zero solid angle used to return 0 Jy and
+  now raises; Jy to K there used to return `inf`. Pass a channel frequency and
+  a pixel area, or skip the conversion for an empty selection.
+- `ParsedBrightnessUnit` is built with `exact_scale=ExactScale(...)` instead of
+  `scale=`; `scale` is now a read-only property, the exact scale rounded once.
+- `surface_brightness_to_kelvin(..., scale=)` takes an `ExactScale` (pass
+  `parsed.exact_scale`), and `healpix_flux_row_to_brightness_temp` gained a
+  `scale=` argument of that type for the stored unit.
+
 ## `jones.T.mapping_function` is required (2026-12-02)
 
 A `jones.T` block without `mapping_function` is now rejected at schema

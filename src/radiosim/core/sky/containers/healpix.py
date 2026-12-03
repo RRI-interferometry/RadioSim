@@ -293,13 +293,19 @@ class HealpixData:
         if freqs is None:
             return values
         freqs = np.asarray(freqs, dtype=np.float64)
+        # An invalid axis is left to the frequency validator to report.
+        frequencies_valid = freqs.ndim == 1 and bool(
+            np.all(np.isfinite(freqs) & (freqs > 0))
+        )
 
         from .constants import flux_density_to_brightness_temp
 
         def _convert(map_key: str, unit_key: str) -> None:
             arr = kwargs.get(map_key)
             unit = kwargs.get(unit_key, "K")
-            if arr is None or unit is None or str(unit) != "Jy/sr":
+            if not frequencies_valid or arr is None or unit is None:
+                return
+            if str(unit) != "Jy/sr":
                 return
             arr = np.asarray(arr)
             if arr.ndim != 2 or arr.shape[0] != freqs.size:

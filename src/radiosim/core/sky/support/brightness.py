@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import math
 import re
+import warnings
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any, Literal
@@ -175,7 +176,9 @@ def _exact_unit_ratio(unit: Any, target: Any) -> ExactScale:
 
     Falls back to astropy's own float when a unit cannot be expanded (a
     fractional power, a scale that is no short decimal, sixtieth or multiple of
-    pi) or when the expansion disagrees with astropy by more than 4 ulp.
+    pi) or when the expansion disagrees with astropy by more than 4 ulp. The
+    second case warns: the unit then loses the 1.5 ulp bound of the
+    Rayleigh-Jeans conversion.
     """
     astropy_value = float(unit.to(target))
     expanded, expanded_target = _expand_unit(unit), _expand_unit(target)
@@ -186,6 +189,14 @@ def _exact_unit_ratio(unit: Any, target: Any) -> ExactScale:
             exact = ExactScale(rational / target_rational, pi_power - target_pi_power)
             if abs(exact.value - astropy_value) <= 4 * math.ulp(astropy_value):
                 return exact
+            warnings.warn(
+                f"The scale of {unit} in {target} rebuilt from astropy's unit "
+                f"definitions ({exact.value!r}) disagrees with astropy's own "
+                f"value ({astropy_value!r}) by more than 4 ulp; astropy's value "
+                "is used, so conversions in this unit are not held to 1.5 ulp.",
+                UserWarning,
+                stacklevel=2,
+            )
     return ExactScale(Fraction(astropy_value))
 
 

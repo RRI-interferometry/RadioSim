@@ -281,3 +281,115 @@ def test_combined_point_flux_uses_the_shared_factor() -> None:
         factor = _kelvin_per_jansky(float(freq_hz), omega)
         _assert_bit_identical(combined["healpix_maps"][index, pixels], flux * factor)
         _assert_bit_identical(q_maps[index, pixels], stokes_q * factor)
+
+
+@pytest.mark.parametrize("direction", ["jansky_to_kelvin", "kelvin_to_jansky"])
+def test_float32_conversions_round_the_float64_product_once(direction: str) -> None:
+    # With ``dtype=float32`` the value is cast to float32 and multiplied by the
+    # float64 factor in float64; only that product is rounded to float32.
+    values = _VALUES.astype(np.float32)
+    for freq_hz in _FREQUENCIES_HZ[::10]:
+        if direction == "jansky_to_kelvin":
+            converted = flux_density_to_brightness_temp(
+                values, float(freq_hz), _PIXEL_SR, dtype=np.float32
+            )
+            factor = _kelvin_per_jansky(float(freq_hz), _PIXEL_SR)
+        else:
+            converted = brightness_temp_to_flux_density(
+                values, float(freq_hz), _PIXEL_SR, dtype=np.float32
+            )
+            factor = _jansky_per_kelvin(float(freq_hz), _PIXEL_SR)
+        assert converted.dtype == np.float32
+        _assert_bit_identical(
+            converted, (values.astype(np.float64) * factor).astype(np.float32)
+        )
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda: rayleigh_jeans_factor(0.0, 1.0),
+        lambda: rayleigh_jeans_factor(1e8, 0.0),
+        lambda: rayleigh_jeans_factor(-1e8, 1.0),
+        lambda: rayleigh_jeans_factor(1e8, -1.0),
+        lambda: rayleigh_jeans_factor(float("nan"), 1.0),
+        lambda: rayleigh_jeans_factor(float("inf"), 1.0),
+        lambda: brightness_temp_to_flux_density(np.ones(2), 0.0, 1.0),
+        lambda: brightness_temp_to_flux_density(np.ones(2), 1e8, 0.0),
+        lambda: flux_density_to_brightness_temp(np.ones(2), 0.0, 1.0),
+        lambda: flux_density_to_brightness_temp(np.ones(2), 1e8, float("inf")),
+        lambda: flux_density_to_brightness_temp(np.ones(2), -1e8, 1.0),
+    ],
+    ids=[
+        "factor-zero-frequency",
+        "factor-zero-solid-angle",
+        "factor-negative-frequency",
+        "factor-negative-solid-angle",
+        "factor-nan-frequency",
+        "factor-inf-frequency",
+        "k-to-jy-zero-frequency",
+        "k-to-jy-zero-solid-angle",
+        "jy-to-k-zero-frequency",
+        "jy-to-k-inf-solid-angle",
+        "jy-to-k-negative-frequency",
+    ],
+)
+def test_rayleigh_jeans_rejects_a_frequency_or_solid_angle_out_of_range(
+    call: object,
+) -> None:
+    # Before, these returned 0, inf, nan, or the value at |nu| or -Omega.
+    with pytest.raises(ValueError, match="must be finite and positive"):
+        call()  # type: ignore[operator]
+
+
+def test_fits_planck_row_applies_the_prefix(tmp_path: Path) -> None:
+    # A Planck Stokes-I row is scaled before reprojection: a kJy/sr image loads
+    # exactly as the same image times 1000 stored in Jy/sr.
+    data = np.abs(np.resize(_VALUES, (16, 16))) + 1.0
+    precision = PrecisionConfig.precise()
+    prefixed = load_fits_image(
+        _write_fits(tmp_path / "prefixed.fits", "kJy/sr", data),
+        nside=16,
+        brightness_conversion="planck",
+        precision=precision,
+    ).healpix
+    unprefixed = load_fits_image(
+        _write_fits(tmp_path / "unprefixed.fits", "Jy/sr", data * 1000.0),
+        nside=16,
+        brightness_conversion="planck",
+        precision=precision,
+    ).healpix
+    assert np.count_nonzero(np.asarray(unprefixed.maps[0])) > 10
+    _assert_bit_identical(np.asarray(prefixed.maps[0]), np.asarray(unprefixed.maps[0]))
+
+
+def test_unit_scale_that_disagrees_with_astropy_warns(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import radiosim.core.sky.support.brightness as brightness
+
+    original = brightness._expand_unit  # pyright: ignore[reportPrivateUsage]
+
+    def off_by_a_part_per_million(unit: object):  # type: ignore[no-untyped-def]
+        expanded = original(unit)
+        if expanded is None or str(unit) != "Jy / deg2":
+            return expanded
+        rational, pi_power, bases = expanded
+        return rational * (1 + brightness.Fraction(1, 10**6)), pi_power, bases
+
+    monkeypatch.setattr(brightness, "_expand_unit", off_by_a_part_per_million)
+    with pytest.warns(UserWarning, match="disagrees with astropy"):
+        parsed = brightness.parse_brightness_unit("Jy/deg2", allowed=("Jy/sr",))
+    assert parsed.scale == 3282.8063500117437
+
+
+def test_healpix_data_reports_a_bad_frequency_before_converting() -> None:
+    # Guards this change's own first version, where the Jy/sr conversion
+    # raised the Rayleigh-Jeans message before the frequency validator ran.
+    with pytest.raises(ValueError, match="frequencies"):
+        HealpixData(
+            maps=np.ones((1, hp.nside2npix(4))),
+            nside=4,
+            frequencies=np.array([0.0]),
+            i_unit="Jy/sr",
+        )

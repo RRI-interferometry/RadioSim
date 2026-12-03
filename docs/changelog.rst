@@ -388,69 +388,92 @@ Fixed
 ^^^^^
 
 - **Breaking:** every Rayleigh-Jeans conversion between jansky and kelvin now
-  multiplies by one factor rounded once, so the same value converts to the
-  same bits at every site. ``rayleigh_jeans_factor`` (Jy per K) and the new
+  multiplies by one factor rounded once, so the same value converts to the same
+  bits at every site. ``rayleigh_jeans_factor`` (Jy per K) and the new
   ``rayleigh_jeans_kelvin_per_jansky`` (K per Jy, with an exact unit scale)
   evaluate ``2 k_B nu^2 Omega / c^2`` and its inverse in exact rational
   arithmetic from the exact SI c and k_B, the float64 frequency and solid angle
   taken as exact, and round once. The sites that use them:
   ``flux_density_to_brightness_temp`` and ``brightness_temp_to_flux_density``
   (and through them ``HealpixData(i_unit="Jy/sr")``, point-source binning,
-  bright-source subtraction and the extragalactic loader),
-  the FITS loader, the skyh5 loaders (``pyradiosky_file``,
-  ``skyh5_multifile``), HEALPix combination and the HEALPix visibility solver.
-  Jy to K is never computed as ``1 / rayleigh_jeans_factor`` any more (point
-  binning and HEALPix combination did). The Planck formulas are unchanged.
+  bright-source subtraction and the extragalactic loader), the FITS loader, the
+  skyh5 loaders (``pyradiosky_file``, ``skyh5_multifile``), HEALPix combination
+  and the HEALPix visibility solver. Jy to K is never computed as ``1 /
+  rayleigh_jeans_factor`` any more (point binning and HEALPix combination did).
+  The Planck formulas are unchanged.
 
-  Sample for all numbers here: 1000 frequencies ``10**uniform(7, 11)`` Hz
-  (``default_rng(105)``) times 192 values ``lognormal(0, 4)`` with a random
-  sign (``default_rng(1050)``), float64; errors are in ulp of the correctly
-  rounded result, against mpmath at 200 bits. Before, Jy/sr to K differed
-  between sites: ``flux_density_to_brightness_temp`` at 1 sr differed from the
-  skyh5 conversion in 109734 of 192000 values (at most 4 ulp), the FITS Q/U/V
-  row in 109307. Against the exact value, Jy to K at 1 sr was up to 3.70 ulp off
-  (mean 0.68), Jy to K at an NSIDE-64 pixel up to 4.13 and K to Jy there up to
-  3.75 (``brightness_temp_to_flux_density``) and 3.95 (times
-  ``rayleigh_jeans_factor``). Now 0 of 192000 differ between the sites, and the
-  same four are at most 1.44, 1.46, 1.43 and 1.43 ulp off (means 0.34 to 0.35),
-  within the 1.5 ulp that two roundings allow.
+  Sample for all numbers here, unless stated: 1000 frequencies ``10**uniform(7,
+  11)`` Hz (``default_rng(105)``), each with its own 192 values, 192000 in all,
+  drawn as ``lognormal(0, 4, (1000, 192))`` times ``choice([-1, 1], (1000,
+  192))`` from one ``default_rng(1050)``, float64; errors are in ulp of the
+  correctly rounded result, against mpmath at 200 bits. Before, Jy/sr to K
+  differed between sites, all at 1 sr: ``flux_density_to_brightness_temp``
+  differed from the skyh5 conversion in 109734 of 192000 values (at most 4
+  ulp), the FITS Q/U/V row in 109307. Against the exact value, Jy to K at 1 sr
+  was up to 3.70 ulp off (mean 0.68), Jy to K at an NSIDE-64 pixel up to 4.13
+  and K to Jy there up to 3.75 (``brightness_temp_to_flux_density``) and 3.95
+  (times ``rayleigh_jeans_factor``). Now 0 of 192000 differ between the sites,
+  and the same four are at most 1.44, 1.46, 1.43 and 1.43 ulp off (means 0.34
+  to 0.35), within the 1.5 ulp that two roundings allow.
 
   A unit's scale now enters that factor exactly. Astropy hands a scale over as
   a rounded float (``kJy/sr`` as 1000.0000000000001, ``Jy/deg2`` as
   ``(180/pi)**2`` rounded); the parser rebuilds it from astropy's own unit
   definitions as a rational times a power of pi and falls back to astropy's
   float only when it cannot. Before, the skyh5 conversion took a scale that is
-  not a power of ten as exact; worst error over 200 frequencies times 50 values
-  of the sample, before and after: ``Jy/deg2`` 1.63 and 1.41 ulp,
-  ``MJy/deg2`` 1.84 and 1.44, ``mJy/arcsec2`` 2.26 and 1.25, ``Jy/arcmin2``
-  2.70 and 1.45, ``kJy/arcmin2`` 4.51 and 1.32 (mean 2.44 and 0.36, none of
-  its values correctly rounded before), ``Jy/mas2`` 2.95 and 1.36,
-  ``0.3 Jy/sr`` 1.66 and 1.33. The FITS loader applies the scale through the
-  factor too, for Rayleigh-Jeans rows; temperature units and a Planck Stokes-I
-  row are still scaled before reprojection.
+  not a power of ten as exact; worst error over every fifth frequency of the
+  sample and its first 50 values, before and after: ``Jy/deg2`` 1.63 and 1.41
+  ulp, ``MJy/deg2`` 1.84 and 1.44, ``mJy/arcsec2`` 2.26 and 1.25,
+  ``Jy/arcmin2`` 2.70 and 1.45, ``kJy/arcmin2`` 4.51 and 1.32 (mean 2.44 and
+  0.36, none of its values correctly rounded before), ``Jy/mas2`` 2.95 and
+  1.36, ``0.3 Jy/sr`` 1.66 and 1.33. The FITS loader applies the scale through
+  the factor too, for Rayleigh-Jeans rows, so for those rows the scale now acts
+  after reprojection instead of before; temperature units and a Planck Stokes-I
+  row are still scaled before reprojection. For a prefixed unit this moves a
+  pixel where the bilinear interpolation nearly cancels by more than the
+  rounding of the factor: one signed 32 x 32 image (``normal(0, 1)``,
+  ``default_rng(54)``, NSIDE 32, float64) moved by up to 84 ulp (1.1e-14
+  relative) in ``mJy/beam``, 28 to 62 ulp in ``kJy/sr``, ``mJy/sr``,
+  ``Jy/deg2`` and ``kJy/arcmin2``, and 2 ulp in ``Jy/sr``; at most 5.3e-16 of
+  the map's largest value in every case. A unit whose rebuilt scale disagrees
+  with astropy's by more than 4 ulp keeps astropy's value and warns (none of
+  the units tried does).
 
   Converted values change in the last bits: over the sample, Jy/sr to K
   (``flux_density_to_brightness_temp`` at 1 sr) in 109734 of 192000 values by
   at most 4 ulp (5.8e-16 relative), K to Jy at an NSIDE-64 pixel in 114207 by
-  at most 4 ulp, a FITS Q/U/V row in 115991 by at most 5 ulp, a ``kJy/arcmin2``
-  skyh5 map in 191978 by at most 5 ulp (7.0e-16). A map stored in float32 can
-  move by one float32 ulp in a pixel whose kelvin value lies that close to a
-  float32 rounding midpoint. The HEALPix visibility solver multiplies by the
-  new factor, so its visibilities change in the last bits too: five
-  characterization pins of the ``healpix_scalar`` and ``healpix_polarized``
-  workloads moved by at most 4.1e-16 relative (12 to 23 of 48 cube cells), on
-  osx-arm64 under Python 3.11 and 3.12, and were re-recorded there; their
-  ``linux-64-py311`` and ``osx-64-py311`` cells are not re-measured yet.
-  Round trips K to Jy to K are not exact, as before.
+  at most 4 ulp, the FITS Q/U/V row function at that pixel in 115991 by at most
+  5 ulp, a ``kJy/arcmin2`` skyh5 map in 191978 by at most 5 ulp (7.0e-16). A
+  map stored in float32 can move by one float32 ulp in a pixel whose kelvin
+  value lies that close to a float32 rounding midpoint. The HEALPix visibility
+  solver multiplies by the new factor, so its visibilities change in the last
+  bits too: five characterization pins of the ``healpix_scalar`` and
+  ``healpix_polarized`` workloads moved by at most 4.1e-16 relative (12 to 23
+  of 48 cube cells), on osx-arm64 under Python 3.11 and 3.12, and were
+  re-recorded there; their ``linux-64-py311`` and ``osx-64-py311`` cells are
+  not re-measured yet. Round trips K to Jy to K are not exact, as before.
+  ``flux_density_to_brightness_temp`` and ``brightness_temp_to_flux_density``
+  with ``dtype=np.float32`` now multiply the float32 values by the float64
+  factor in float64 and round the product once to float32; before, they
+  computed in float32. Over 38400 values ``lognormal(0, 4)``
+  (``default_rng(3)``) at 150 MHz and 1e-4 sr, Jy to K moved in 18356 values by
+  at most 2 float32 ulp and K to Jy in 25003 by at most 4. No caller in
+  RadioSim passes ``dtype=np.float32``.
 
   API changes: ``ParsedBrightnessUnit`` takes ``exact_scale`` (an
   ``ExactScale``, ``rational * pi**pi_power``) and ``scale`` is that value
   rounded once (1000.0 for ``kJy/sr``, ``kJy/beam``, ``PJy/sr`` 1e15 and
   ``W/(m2 Hz sr)`` 1e26, which were one ulp off).
   ``surface_brightness_to_kelvin`` takes an ``ExactScale``, and
-  ``healpix_flux_row_to_brightness_temp`` takes one as ``scale``. Both factors
-  raise ``ValueError`` for a frequency or solid angle that is not finite and
-  positive, where the old arithmetic returned ``inf`` or ``nan``.
+  ``healpix_flux_row_to_brightness_temp`` takes one as ``scale``. Both factors,
+  and so the Rayleigh-Jeans branches of both converters, raise ``ValueError``
+  for a frequency or solid angle that is not finite and positive. Before, the
+  arithmetic returned: 0 for K to Jy at a zero frequency or solid angle;
+  ``inf`` for Jy to K there; ``inf`` or ``nan`` for a non-finite input; at a
+  negative frequency the same value as at its absolute value; and at a negative
+  solid angle the value with its sign flipped. The Planck branches of the two
+  converters do not check. ``HealpixData`` with a ``Jy/sr`` map and such a
+  frequency still reports the frequency axis, not the conversion.
 
   Not changed: pyuvsim does not convert a Jy/sr HEALPix sky to kelvin at all
   (it multiplies by the pixel area and stays in Jy), so no kelvin route
