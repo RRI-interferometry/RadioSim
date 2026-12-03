@@ -1013,9 +1013,13 @@ What breaks, and the edit for each:
   that names neither keeps its fingerprint. A former `jones.P` run's
   `jones_sha256` changes, because the `P` block is no longer in its Jones
   record.
-- **`mmode`** keeps its celestial receptors when the frame is omitted, accepts
-  `celestial`, and rejects `az_za` and `ludwig3` (`mmode_receptor_frame`) until
-  queue row 103.
+- **`mmode` still reads an omitted frame as `celestial`**, also for a sky with
+  Stokes Q or U. This differs from `rime`, which rejects that run. The `mmode`
+  refusal arrives with queue row 103, because the governed m-mode
+  characterization pins run polarized skies without a frame. Name
+  `frame: celestial` now to keep such a document valid after that change.
+  `mmode` accepts `celestial` and rejects `az_za` and `ludwig3`
+  (`mmode_receptor_frame`).
 - **`ParallacticAngleJones`** is now built by the solver from the frame, not
   from a `jones:` block: its constructor takes `latitude_rad`, `frame` and one
   `ReceptorFrameAntenna` per antenna row (`radiosim.core.receptor.receptor_frame_plan`).

@@ -1072,16 +1072,24 @@ a zero tilt): such a dish has no azimuth, so nothing else fixes which way its
 feeds point. It is rejected wherever it would not be read: under any other
 frame, on a ``fixed``, unspecified or ``equatorial`` antenna, and on a dish
 whose pointing offset tilts its boresight off the zenith
-(``ParkedFeedAngleError``). With a pure-azimuth pointing offset the dish's beam
-frame is already turned by that azimuth, and the parked angle adds to it.
+(``ParkedFeedAngleError``). For an ``alt-az`` dish whose boresight a
+``beams.pointing`` offset tilts off the zenith, ``ludwig3`` takes the feed
+azimuth from the offset's ``azimuth_offset_deg`` (the beam frame's own
+orientation), so a parked feed angle is then rejected. With a pure-azimuth
+pointing offset (zero tilt) the dish's beam frame is already turned by that
+azimuth, and the parked angle adds to it.
 
 There is no ``jones.P`` block any more; a document that still writes one is
 rejected with guidance naming ``receptors.frame``.
 
-Under ``execution.simulator: mmode`` an omitted frame keeps that solver's
-celestial receptors, ``celestial`` is accepted, and ``az_za`` and ``ludwig3``
-are rejected (``mmode_receptor_frame``) until the governed m-mode change (queue
-row 103) adds them.
+Under ``execution.simulator: mmode`` an omitted frame is still read as
+``celestial``, also for a sky with Stokes Q or U. This differs from ``rime``,
+which rejects such a run (``ReceptorFrameRequiredError``). The ``mmode``
+refusal arrives with the governed m-mode change (queue row 103), because the
+governed m-mode characterization pins run polarized skies without a frame;
+name ``frame: celestial`` now to keep a polarized ``mmode`` document valid
+after it. ``celestial`` is accepted, and ``az_za`` and ``ludwig3`` are rejected
+(``mmode_receptor_frame``) until that change adds them.
 
 Rejections
 ~~~~~~~~~~

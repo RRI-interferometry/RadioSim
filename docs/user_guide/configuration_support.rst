@@ -121,7 +121,9 @@ and the two baseline-dependent terms ``M`` and ``Q``; all of them are
 configured under ``jones``, supported by ``rime``, and documented in
 :doc:`jones_terms`. The receptor frame (the ``P`` slot: ``celestial``,
 ``az_za`` or ``ludwig3``) is set by ``receptors.frame``; ``rime`` supports all
-three, ``mmode`` only ``celestial``. Elliptical or non-orthogonal feed pairs,
+three, ``mmode`` only ``celestial``. ``mmode`` still reads an omitted frame as
+``celestial`` even for a sky with Stokes Q or U, where ``rime`` rejects the run;
+the ``mmode`` refusal arrives with queue row 103. Elliptical or non-orthogonal feed pairs,
 single-feed and multi-feed antennas, and a frequency- or time-dependent receptor
 basis are not implemented. Arbitrary BeamFITS variants and explicit Measurement
 Set phase centres are also not implemented; worker policy is configurable

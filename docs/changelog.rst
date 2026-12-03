@@ -30,9 +30,13 @@ Added
   - The frame is required where it can change the result: a sky with Stokes
     Q or U, or antennas that would not all be rotated alike. Such a ``rime``
     run that omits it is rejected after the sky loads
-    (``ReceptorFrameRequiredError``). ``mmode`` keeps its celestial receptors
-    when it is omitted and rejects ``az_za`` and ``ludwig3``
-    (``mmode_receptor_frame``) until queue row 103.
+    (``ReceptorFrameRequiredError``). ``mmode`` differs: it still reads an
+    omitted frame as ``celestial``, also for a sky with Stokes Q or U, so a
+    polarized ``mmode`` run without the frame is accepted where the same
+    ``rime`` run is rejected. The ``mmode`` refusal arrives with queue row 103,
+    because the governed m-mode characterization pins run polarized skies
+    without a frame. ``mmode`` accepts ``celestial`` and rejects ``az_za`` and
+    ``ludwig3`` (``mmode_receptor_frame``).
   - ``parked_feed_angle_deg`` (default block or override) is required under
     ``ludwig3`` for every ``alt-az`` or Nasmyth antenna whose boresight is
     exactly the zenith, and rejected wherever it is not read
