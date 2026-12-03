@@ -350,10 +350,11 @@ def scale_by_unit(values: np.ndarray, scale: float) -> np.ndarray:
 
     A power-of-ten scale (every SI prefix, ``qK`` to ``QK``) is applied
     exactly: every result is the correctly rounded product of the stored
-    value and the exact ``10**k``. For ``|k| <= 22``, where ``10**k`` is an
-    exact float64, the values are divided by ``10**-k`` or multiplied by
+    value and the exact ``10**k``. ``10**abs(k)`` is an exact float64 up to
+    ``abs(k) = 22`` (``10**k`` itself is not, for negative ``k``), so for
+    ``abs(k) <= 22`` the values are divided by ``10**-k`` or multiplied by
     ``10**k`` in NumPy, which IEEE arithmetic rounds correctly. Beyond that
-    (``q``, ``r``, ``y``, ``Y``, ``R``, ``Q``) no float64 holds ``10**k``, so
+    (``q``, ``r``, ``y``, ``Y``, ``R``, ``Q``) no float64 holds ``10**abs(k)``, so
     :func:`_scale_by_power_of_ten_exactly` computes each value in exact
     integer arithmetic, more slowly. Multiplying by the float ``0.001`` is not
     exact: it is one ulp off for some values. Any other scale is multiplied as

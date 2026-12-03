@@ -1509,8 +1509,10 @@ loaders still differ is listed at the end of this section.
   structured unit (``dex(K)``, ``mag(K)``, ``(K, K)``) is refused. A temperature
   with an SI prefix, any from ``qK`` to ``QK``, is scaled onto kelvin exactly:
   each value is the stored value times the exact prefix, rounded once to
-  float64. The prefixes beyond 10^±22 (``q``, ``r``, ``y``, ``Y``, ``R``,
-  ``Q``), which no float64 holds, are computed in integer arithmetic, about
+  float64. Positive powers of ten up to 10^22 are exact float64 values, so a
+  prefix up to 10^±22 multiplies or divides by an exact number. For the
+  prefixes beyond 10^±22 (``q``, ``r``, ``y``, ``Y``, ``R``, ``Q``) no float64
+  holds the power of ten, so they are computed in integer arithmetic, about
   0.7 µs per value.
 - **Temporary copy.** pyradiosky cannot read a variable-length string, a missing
   ``Header/history``, or a HEALPix unit spelled ``JY/SR`` or ``K_RJ``. When such a

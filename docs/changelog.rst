@@ -247,23 +247,25 @@ Fixed
 - Kelvin values of skyh5 HEALPix files stored in a temperature with an SI
   prefix, every one from ``qK`` (10^-30) to ``QK`` (10^30), are now the stored
   value times the exact prefix, rounded once to float64, in
-  ``pyradiosky_file``, ``skyh5_multifile`` and ``load_skyh5``. Up to 10^±22 the
-  prefix is an exact float64 and NumPy divides or multiplies by it; for ``q``,
-  ``r``, ``y``, ``Y``, ``R`` and ``Q`` no float64 holds it, so each value is
-  computed in exact integer arithmetic, about 0.7 µs per value (10^6 values,
-  one machine). The loaders multiplied by the float ``0.001``: over 768 values
-  of one NSIDE-4 file in mK (``lognormal(0, 3)`` with Q, U and V given random
-  signs, drawn from ``numpy.random.default_rng(117)``), 95 float64-stored values
-  were 1 ulp from the correctly rounded value, and 111 float32-stored values
-  drawn next from the same generator (103 from a fresh ``default_rng(117)``);
-  none are now. Over 5,008 signed values across the float64 range, every
-  prefix from ``qK`` to ``QK`` gives the correctly rounded product, subnormal
-  results, infinities and the sign of zero included. In the valid-file
-  corpus of 1,942 loads, 188 of the 288 loads of mK and uK files change: those
-  with float64 maps (the ``precise`` preset), in the maps, Q, U and V only, by at
-  most 1 ulp. The 100 with float32 maps (``standard`` and ``fast``) and the other
-  1,654 loads are identical in every field. A prefix that is not a power of ten (``0.3 K``) is
-  multiplied as before (row 104).
+  ``pyradiosky_file``, ``skyh5_multifile`` and ``load_skyh5``. Positive powers
+  of ten up to 10^22 are exact float64 values, so a prefix up to 10^±22 is
+  applied in NumPy by multiplying or dividing by an exact number (``mK``
+  divides by ``1000.0``; ``0.001`` is not exact). For ``q``, ``r``, ``y``,
+  ``Y``, ``R`` and ``Q`` (10^±24 to 10^±30) no float64 holds the power of ten,
+  so each value is computed in exact integer arithmetic, about 0.7 µs per value
+  (10^6 values, one machine). The loaders multiplied by the float ``0.001``:
+  over 768 values of one NSIDE-4 file in mK (``lognormal(0, 3)`` with Q, U and
+  V given random signs, drawn from ``numpy.random.default_rng(117)``), 95
+  float64-stored values were 1 ulp from the correctly rounded value, and 111
+  float32-stored values drawn next from the same generator (103 from a fresh
+  ``default_rng(117)``); none are now. Over 5,008 signed values across the
+  float64 range, every prefix from ``qK`` to ``QK`` gives the correctly rounded
+  product, subnormal results, infinities and the sign of zero included. In the
+  valid-file corpus of 1,942 loads, 188 of the 288 loads of mK and uK files
+  change: those with float64 maps (the ``precise`` preset), in the maps, Q, U
+  and V only, by at most 1 ulp. The 100 with float32 maps (``standard`` and
+  ``fast``) and the other 1,654 loads are identical in every field. A prefix
+  that is not a power of ten (``0.3 K``) is multiplied as before (row 104).
 
 - Building or replacing a ``HealpixData`` with a full-length ``hpx_inds`` no
   longer sorts it to look for a duplicate pixel. Measured with one float32
