@@ -289,27 +289,77 @@ apply as for any array. CASA 6.7.6 `importuvfits` imported 256- and 300-antenna
 files written with `add_one` (or numbered from 1) at `float32`, and failed on
 the same arrays kept numbered from 0.
 
+## Measurement Set and UVFITS export convention
+
+Every Measurement Set and UVFITS export now states `export_pol_convention`:
+`sum` or `avg`. It has no default. Without it, the export is refused before the
+run, by name, from `radiosim simulate`, `radiosim --config`, `radiosim
+validate`, `Simulator.check_result_format`, `Simulator.save`,
+`write_measurement_set` and `write_uvfits`. It is refused for HDF5 and summary
+JSON, which hold the result as computed.
+
+- `sum` writes the values every file held before: the visibilities as computed,
+  with `XX + YY = I`.
+- `avg` writes every correlation multiplied by exactly 2, with
+  `I = (XX + YY) / 2`. This is the convention CASA forms Stokes I with. CASA
+  6.7.6 read half the source's Stokes I from a `sum` file and all of it from an
+  `avg` file.
+
+```yaml
+workflow:
+  save_results: true
+  result_format: ms
+  export_pol_convention: sum      # the values written before; avg for CASA
+```
+
+```bash
+radiosim simulate ... --format ms --export-pol-convention sum
+```
+
+```python
+simulator.save(path, format=ResultFormat.MS, export_pol_convention="sum")
+write_measurement_set(result, path, export_pol_convention="sum")
+```
+
+The file declares the choice:
+- through pyuvdata's `pol_convention`, which UVFITS stores as the `POLCONV`
+  header keyword and a Measurement Set as the main-table keyword
+  `pyuvdata_polconv`;
+- in a HISTORY line;
+- in the projection record.
+
+`read_measurement_set` and `read_uvfits` divide an `avg` file by 2 again. Both
+also refuse a file that declares no convention, including every MS and UVFITS
+file written before this change. Write such a file again from its HDF5 result.
+`StandardVisibilityData` gains the field `export_pol_convention`, which names
+what the file declared, and `build_standard_visibility_data` requires it.
+`project_simulation_result` takes `export_pol_convention` as well. Its `UVData`
+object stays unscaled and declares `pol_convention="sum"`; the writers apply
+the file's convention only when they write.
+
 ## UVFITS export choices
 
 A UVFITS export states `uvfits_antenna_numbers` (`keep` or `add_one`) when the
 antenna numbers include 0, and `uvfits_precision` (`float32` or `float64`) when
 the result is `complex128`. Without them such an export is refused before the
-run. To write the file the export wrote before, state `keep` and `float64`:
+run. To write the file the export wrote before, state `keep` and `float64`,
+with `export_pol_convention: sum` (see above):
 
 ```yaml
 workflow:
   save_results: true
   result_format: uvfits
+  export_pol_convention: sum
   uvfits_antenna_numbers: keep    # only needed when a number is 0
   uvfits_precision: float64       # only needed for a complex128 result
 ```
 
 ```bash
-radiosim simulate ... --format uvfits --uvfits-antenna-numbers keep --uvfits-precision float64
+radiosim simulate ... --format uvfits --export-pol-convention sum --uvfits-antenna-numbers keep --uvfits-precision float64
 ```
 
 ```python
-simulator.save(path, format=ResultFormat.UVFITS,
+simulator.save(path, format=ResultFormat.UVFITS, export_pol_convention="sum",
                uvfits_antenna_numbers="keep", uvfits_precision="float64")
 ```
 

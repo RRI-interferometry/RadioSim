@@ -426,6 +426,7 @@ class WorkflowOverrides(StrictFrozenModel):
     """CLI-only workflow replacements that cannot enter runtime state."""
 
     output_dir: Path | None = None
+    export_pol_convention: Literal["sum", "avg"] | None = None
     uvfits_antenna_numbers: Literal["keep", "add_one"] | None = None
     uvfits_precision: Literal["float32", "float64"] | None = None
 
@@ -816,6 +817,25 @@ def _apply_overrides(
             update={"output_dir": workflow.output_dir}
         )
         origins["workflow.output_dir"] = "override"
+    if workflow.export_pol_convention is not None:
+        if workflow_config.result_format not in (ResultFormat.MS, ResultFormat.UVFITS):
+            raise ConfigOverrideError(
+                [
+                    ConfigIssue(
+                        "overrides.workflow.export_pol_convention",
+                        "export_pol_convention_requires_ms_or_uvfits",
+                        "--export-pol-convention applies to result_format ms or "
+                        f"uvfits only, not {workflow_config.result_format.value}",
+                        "Drop the option, or set workflow.result_format: ms or uvfits.",
+                        stage="override",
+                        category="override",
+                    )
+                ]
+            )
+        workflow_config = workflow_config.model_copy(
+            update={"export_pol_convention": workflow.export_pol_convention}
+        )
+        origins["workflow.export_pol_convention"] = "override"
     for name in ("uvfits_antenna_numbers", "uvfits_precision"):
         value = getattr(workflow, name)
         if value is None:

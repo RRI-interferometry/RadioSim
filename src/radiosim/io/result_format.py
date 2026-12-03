@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from enum import Enum
 from importlib.util import find_spec
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, TypedDict
+from typing import TYPE_CHECKING, Final, Literal, TypedDict
 
 from radiosim.io.atomic_paths import normalize_path, require_writable_location
 from radiosim.io.result_errors import (
@@ -39,6 +39,11 @@ class ResultFormat(str, Enum):
             ResultFormat.MS: ".ms",
             ResultFormat.UVFITS: ".uvfits",
         }[self]
+
+
+#: The formats that require ``export_pol_convention``: the two written through
+#: pyuvdata, which declares the convention in the file.
+EXPORT_POL_CONVENTION_FORMATS: Final = frozenset({ResultFormat.MS, ResultFormat.UVFITS})
 
 
 def require_result_format(value: object) -> ResultFormat:
@@ -123,23 +128,27 @@ def require_result_dependencies(format: ResultFormat) -> None:
             )
 
 
-class UvfitsChoiceArguments(TypedDict, total=False):
-    """The stated UVFITS export choices, as keyword arguments."""
+class ExportChoiceArguments(TypedDict, total=False):
+    """The stated Measurement Set and UVFITS export choices, as keyword arguments."""
 
+    export_pol_convention: Literal["sum", "avg"]
     uvfits_antenna_numbers: Literal["keep", "add_one"]
     uvfits_precision: Literal["float32", "float64"]
 
 
-def uvfits_choice_arguments(
+def export_choice_arguments(
+    export_pol_convention: Literal["sum", "avg"] | None,
     uvfits_antenna_numbers: Literal["keep", "add_one"] | None,
     uvfits_precision: Literal["float32", "float64"] | None,
-) -> UvfitsChoiceArguments:
-    """Return the stated UVFITS export choices as keyword arguments.
+) -> ExportChoiceArguments:
+    """Return the stated export choices as keyword arguments.
 
     Only a stated choice is returned, so a call for another format passes no
     new argument.
     """
-    choices: UvfitsChoiceArguments = {}
+    choices: ExportChoiceArguments = {}
+    if export_pol_convention is not None:
+        choices["export_pol_convention"] = export_pol_convention
     if uvfits_antenna_numbers is not None:
         choices["uvfits_antenna_numbers"] = uvfits_antenna_numbers
     if uvfits_precision is not None:
@@ -165,6 +174,7 @@ def require_result_representation(
     channel_widths_hz: Sequence[float],
     instrument: ResolvedInstrument | None = None,
     result_dtype: str | None = None,
+    export_pol_convention: object = None,
     uvfits_antenna_numbers: object = None,
     uvfits_precision: object = None,
 ) -> None:
@@ -172,13 +182,14 @@ def require_result_representation(
 
     This applies the writer's own rules to what is known before a run: the
     frequency axis, the instrument when ``instrument`` is given, and the
-    result dtype when ``result_dtype`` is given.  UVFITS is the format with
-    such rules, and the one with stated export choices:
-    ``uvfits_antenna_numbers`` is required when the antenna numbers include 0
-    and ``uvfits_precision`` when the result is ``complex128``.  Both are
-    refused for any other format.  What depends on the computed cube
-    (non-finite samples, autocorrelations that are not real) is still decided
-    by the writer.
+    result dtype when ``result_dtype`` is given.  Measurement Set and UVFITS
+    require ``export_pol_convention`` (``sum`` or ``avg``), refused for any
+    other format.  UVFITS is the format with rules of its own and with two
+    more stated choices: ``uvfits_antenna_numbers`` is required when the
+    antenna numbers include 0 and ``uvfits_precision`` when the result is
+    ``complex128``.  Both are refused for any other format.  What depends on
+    the computed cube (non-finite samples, autocorrelations that are not
+    real) is still decided by the writer.
 
     Raises
     ------
@@ -187,13 +198,30 @@ def require_result_representation(
         export choice left unsettled.
     """
     typed_format = require_result_format(format)
+    if typed_format not in EXPORT_POL_CONVENTION_FORMATS:
+        if export_pol_convention is not None:
+            raise FormatRepresentationError(
+                "export_pol_convention applies to the ms and uvfits result "
+                f"formats only, not {typed_format.value}"
+            )
     if typed_format is not ResultFormat.UVFITS:
         if uvfits_antenna_numbers is not None or uvfits_precision is not None:
             raise FormatRepresentationError(
                 "uvfits_antenna_numbers and uvfits_precision apply to the "
                 f"uvfits result format only, not {typed_format.value}"
             )
+        if typed_format is ResultFormat.MS:
+            from radiosim.io.standard_visibility import (
+                export_pol_convention_failures,
+            )
+
+            failures = export_pol_convention_failures(export_pol_convention)
+            if failures:
+                raise FormatRepresentationError(
+                    "Measurement Set export choices: " + "; ".join(failures)
+                )
         return
+    from radiosim.io.standard_visibility import export_pol_convention_failures
     from radiosim.io.uvfits import (
         raise_uvfits_choice_failures,
         raise_uvfits_failures,
@@ -212,7 +240,8 @@ def require_result_representation(
     failures.extend(uvfits_channel_failures(frequencies_hz, channel_widths_hz))
     raise_uvfits_failures(failures)
     raise_uvfits_choice_failures(
-        uvfits_choice_failures(
+        export_pol_convention_failures(export_pol_convention)
+        + uvfits_choice_failures(
             None
             if instrument is None
             else [antenna.id.number for antenna in instrument.antennas],

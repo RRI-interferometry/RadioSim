@@ -49,8 +49,9 @@ Entry points
        instrument source, and what a run still builds or loads
    * - ``Simulator.check_result_format(format)``
      - A constructed Simulator and a ``ResultFormat``
-     - Nothing, or the refusal ``save()`` would raise for this instrument and
-       frequency axis; resolves the instrument and runs nothing
+     - Nothing, or the refusal ``save()`` would raise for this instrument,
+       frequency axis and the export choices given (``export_pol_convention``
+       for MS and UVFITS); resolves the instrument and runs nothing
 
 Scientific ownership
 --------------------

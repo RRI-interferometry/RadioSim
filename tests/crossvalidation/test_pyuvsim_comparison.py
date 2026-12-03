@@ -1181,7 +1181,9 @@ def test_written_standard_files_match_pyuvsim_without_any_mapping(
             "uvfits": write_uvfits(
                 result, tmp_path / "file-level.uvfits", **uvfits_choices_for(result)
             ),
-            "ms": write_measurement_set(result, tmp_path / "file-level.ms"),
+            "ms": write_measurement_set(
+                result, tmp_path / "file-level.ms", export_pol_convention="sum"
+            ),
         }
         cubes = {
             name: _unprojected_file_cube(path, result) for name, path in files.items()

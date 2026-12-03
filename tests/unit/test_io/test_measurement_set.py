@@ -52,6 +52,8 @@ _PY312_MS_WARNING = (
 
 
 def _write_checked(*args: object, **kwargs: object) -> Path:
+    # The convention every file held before it was required.
+    kwargs.setdefault("export_pol_convention", "sum")
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         try:
@@ -70,7 +72,8 @@ def _write_checked(*args: object, **kwargs: object) -> Path:
 def test_measurement_set_public_signatures_and_removed_surface() -> None:
     assert str(inspect.signature(write_measurement_set)) == (
         "(result: 'SimulationResult', path: 'str | Path', *, "
-        "overwrite: 'bool' = False) -> 'Path'"
+        "overwrite: 'bool' = False, "
+        "export_pol_convention: 'ExportPolConvention | None' = None) -> 'Path'"
     )
     assert str(inspect.signature(read_measurement_set)) == (
         "(path: 'str | Path', *, data_column: 'str' = 'DATA', "
@@ -107,7 +110,9 @@ def test_measurement_set_round_trip_and_raw_storage(
 
     returned = _write_checked(result, target)
     loaded = read_measurement_set(target)
-    expected = project_simulation_result(result, format="ms").data
+    expected = project_simulation_result(
+        result, format="ms", export_pol_convention="sum"
+    ).data
 
     assert returned == target.absolute()
     assert type(loaded) is StandardVisibilityData
@@ -241,7 +246,9 @@ def test_measurement_set_polarization_metadata_round_trips_both_bases(
     )
     assert list(raw.telescope.mount_type) == ["fixed"] * antenna_count
 
-    expected = project_simulation_result(result, format="ms").data
+    expected = project_simulation_result(
+        result, format="ms", export_pol_convention="sum"
+    ).data
     np.testing.assert_allclose(
         loaded.visibilities,
         expected.visibilities,
@@ -1008,7 +1015,9 @@ def test_measurement_set_serializes_a_full_efield_run_in_the_declared_basis(
     target = tmp_path / f"efield-{authored_basis}.ms"
     _write_checked(result, target)
     loaded = read_measurement_set(target)
-    expected = project_simulation_result(result, format="ms").data
+    expected = project_simulation_result(
+        result, format="ms", export_pol_convention="sum"
+    ).data
 
     assert loaded.correlations == labels
     assert loaded.visibilities.shape[-1] == 4

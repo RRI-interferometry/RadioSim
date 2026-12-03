@@ -138,6 +138,8 @@ def _simulate(layout: Path, target: Path, *options: str) -> Any:
             "uvfits",
             "--output",
             str(target),
+            "--export-pol-convention",
+            "sum",
             *options,
         ],
     )
@@ -196,6 +198,7 @@ def test_config_mode_and_validate_name_the_missing_choices(
     mapping["workflow"] = {
         "save_results": True,
         "result_format": "uvfits",
+        "export_pol_convention": "sum",
         "output_dir": str(tmp_path / "out"),
     }
     config = tmp_path / "choices.yaml"
@@ -255,24 +258,32 @@ def test_the_choices_are_refused_for_other_formats(tmp_path: Path) -> None:
     assert "uvfits_precision" not in dumped
     assert (
         CliWorkflowConfig(
-            result_format=ResultFormat.UVFITS, uvfits_precision="float32"
+            result_format=ResultFormat.UVFITS,
+            export_pol_convention="sum",
+            uvfits_precision="float32",
         ).model_dump()["uvfits_precision"]
         == "float32"
     )
 
     simulator = Simulator.from_mapping(_mapping(tmp_path, 0, "fast"), base_dir=tmp_path)
     with pytest.raises(FormatRepresentationError, match="uvfits result format only"):
-        simulator.check_result_format(ResultFormat.MS, uvfits_precision="float32")
+        simulator.check_result_format(
+            ResultFormat.MS, export_pol_convention="sum", uvfits_precision="float32"
+        )
     simulator.run(progress=False)
     with pytest.raises(ValueError, match="uvfits result format only"):
         simulator.save(
             tmp_path / "r.ms", format=ResultFormat.MS, uvfits_antenna_numbers="keep"
         )
     # A Measurement Set numbered from 0 needs no choice: CASA 6.7.6 reads it.
-    assert simulator.save(tmp_path / "r.ms", format=ResultFormat.MS).is_dir()
+    assert simulator.save(
+        tmp_path / "r.ms", format=ResultFormat.MS, export_pol_convention="sum"
+    ).is_dir()
     with pytest.raises(FormatRepresentationError, match="'keep' or 'add_one'"):
         simulator.check_result_format(
-            ResultFormat.UVFITS, uvfits_antenna_numbers="plus_one"
+            ResultFormat.UVFITS,
+            uvfits_antenna_numbers="plus_one",
+            export_pol_convention="sum",
         )
 
 
@@ -285,11 +296,13 @@ def test_add_one_moves_every_number_and_keeps_names_positions_and_baselines(
         tmp_path / "keep.uvfits",
         format=ResultFormat.UVFITS,
         uvfits_antenna_numbers="keep",
+        export_pol_convention="sum",
     )
     shifted = simulator.save(
         tmp_path / "add_one.uvfits",
         format=ResultFormat.UVFITS,
         uvfits_antenna_numbers="add_one",
+        export_pol_convention="sum",
     )
 
     plain, plus = _read(kept), _read(shifted)
@@ -364,19 +377,25 @@ def test_float32_rounds_a_double_result_once_and_records_it(tmp_path: Path) -> N
         _mapping(tmp_path, 1, "standard"), base_dir=tmp_path
     )
     with pytest.raises(FormatRepresentationError, match="uvfits_precision is required"):
-        simulator.check_result_format(ResultFormat.UVFITS)
+        simulator.check_result_format(ResultFormat.UVFITS, export_pol_convention="sum")
     simulator.run(progress=False)
     with pytest.raises(FormatRepresentationError, match="uvfits_precision is required"):
-        simulator.save(tmp_path / "missing.uvfits", format=ResultFormat.UVFITS)
+        simulator.save(
+            tmp_path / "missing.uvfits",
+            format=ResultFormat.UVFITS,
+            export_pol_convention="sum",
+        )
 
     single = simulator.save(
         tmp_path / "single.uvfits",
         format=ResultFormat.UVFITS,
+        export_pol_convention="sum",
         uvfits_precision="float32",
     )
     double = simulator.save(
         tmp_path / "double.uvfits",
         format=ResultFormat.UVFITS,
+        export_pol_convention="sum",
         uvfits_precision="float64",
     )
 
@@ -399,12 +418,17 @@ def test_a_single_precision_result_from_one_needs_no_choice(
     # Numbered from 1 and single precision: what exported before is unchanged,
     # and widening to float64 is allowed.
     simulator = Simulator.from_mapping(_mapping(tmp_path, 1, "fast"), base_dir=tmp_path)
-    simulator.check_result_format(ResultFormat.UVFITS)
+    simulator.check_result_format(ResultFormat.UVFITS, export_pol_convention="sum")
     simulator.run(progress=False)
-    plain = simulator.save(tmp_path / "plain.uvfits", format=ResultFormat.UVFITS)
+    plain = simulator.save(
+        tmp_path / "plain.uvfits",
+        format=ResultFormat.UVFITS,
+        export_pol_convention="sum",
+    )
     wide = simulator.save(
         tmp_path / "wide.uvfits",
         format=ResultFormat.UVFITS,
+        export_pol_convention="sum",
         uvfits_precision="float64",
     )
 
@@ -412,6 +436,7 @@ def test_a_single_precision_result_from_one_needs_no_choice(
         tmp_path / "kept.uvfits",
         format=ResultFormat.UVFITS,
         uvfits_antenna_numbers="keep",
+        export_pol_convention="sum",
     )
 
     assert fits.getheader(plain, 0)["BITPIX"] == -32
@@ -436,7 +461,9 @@ def test_the_caution_counts_the_numbers_the_file_will_hold(tmp_path: Path) -> No
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             simulator.check_result_format(
-                ResultFormat.UVFITS, uvfits_antenna_numbers=choice
+                ResultFormat.UVFITS,
+                uvfits_antenna_numbers=choice,
+                export_pol_convention="sum",
             )
         return [
             str(item.message)
@@ -491,10 +518,14 @@ def test_add_one_cannot_pass_the_uvfits_number_limit(tmp_path: Path) -> None:
 
     with pytest.raises(FormatRepresentationError, match="16777217"):
         simulator.check_result_format(
-            ResultFormat.UVFITS, uvfits_antenna_numbers="add_one"
+            ResultFormat.UVFITS,
+            uvfits_antenna_numbers="add_one",
+            export_pol_convention="sum",
         )
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         simulator.check_result_format(
-            ResultFormat.UVFITS, uvfits_antenna_numbers="keep"
+            ResultFormat.UVFITS,
+            uvfits_antenna_numbers="keep",
+            export_pol_convention="sum",
         )

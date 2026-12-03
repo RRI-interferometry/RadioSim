@@ -56,6 +56,27 @@ EXPORT_VISIBILITY_CONVENTION: Final = (
 _SPEED_OF_LIGHT_M_PER_S: Final = 299792458.0
 PROJECTION_HISTORY_PREFIX: Final = "RADIOSIM_PROJECTION_JSON="
 
+#: How a Measurement Set or UVFITS file relates its correlations to Stokes I,
+#: in pyuvdata's ``pol_convention`` terms.  ``sum`` stores the visibilities as
+#: computed, so ``I = XX + YY`` (RadioSim's coherency carries the factor 1/2);
+#: ``avg`` stores every correlation multiplied by exactly 2, so
+#: ``I = (XX + YY) / 2``.  The choice is required for both formats and is
+#: written through pyuvdata (UVFITS ``POLCONV``, Measurement Set
+#: ``pyuvdata_polconv``).
+ExportPolConvention = Literal["sum", "avg"]
+EXPORT_POL_CONVENTION_CHOICES: Final = ("sum", "avg")
+# The factor each convention applies to every stored correlation.  Both are
+# powers of two, so scaling and unscaling are exact in binary floating point.
+_EXPORT_POL_CONVENTION_SCALE: Final[Mapping[str, float]] = MappingProxyType(
+    {"sum": 1.0, "avg": 2.0}
+)
+_EXPORT_POL_CONVENTION_LINES: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "sum": "export_pol_convention=sum;stokes_i=XX+YY;stored=as_computed",
+        "avg": "export_pol_convention=avg;stokes_i=(XX+YY)/2;stored=2*as_computed",
+    }
+)
+
 # The nominal pyuvdata feed orientation for each output basis, written uniformly
 # for every antenna.  These reproduce
 # ``radiosim.core.receptor``'s zero-rotation ``feed_angle_rad``: an unrotated
@@ -95,6 +116,7 @@ _OPTIONAL_PROJECTION_RECORD_FIELDS = frozenset(
 )
 _PROJECTION_RECORD_FIELDS = {
     "schema",
+    "export_pol_convention",
     "projected_phase",
     "source_scientific_sha256",
     "source_provenance_sha256",
@@ -599,10 +621,16 @@ def _telescope_snapshot(value: object) -> FrozenMapping:
 
 @dataclass(frozen=True, slots=True, init=False, eq=False)
 class StandardVisibilityData:
-    """Immutable canonical view returned by MS and UVFITS readers."""
+    """Immutable canonical view returned by MS and UVFITS readers.
+
+    ``visibilities`` are always in the ``sum`` convention (``I = XX + YY``),
+    the convention RadioSim computes in; ``export_pol_convention`` names the
+    convention the file declares and stores, which a reader has undone.
+    """
 
     schema_version: str
     format: str
+    export_pol_convention: str
     visibilities: np.ndarray
     flags: np.ndarray
     weights: np.ndarray
@@ -637,6 +665,7 @@ class StandardVisibilityData:
         return bool(
             self.schema_version == typed.schema_version
             and self.format == typed.format
+            and self.export_pol_convention == typed.export_pol_convention
             and self.correlations == typed.correlations
             and self.telescope_snapshot == typed.telescope_snapshot
             and self.phase_center == typed.phase_center
@@ -669,6 +698,7 @@ class StandardVisibilityData:
 def build_standard_visibility_data(
     *,
     format: object,
+    export_pol_convention: object,
     visibilities: object,
     flags: object,
     weights: object,
@@ -691,6 +721,11 @@ def build_standard_visibility_data(
     if type(format) is not str or format not in {"ms", "uvfits"}:
         raise ValueError("format must be exactly 'ms' or 'uvfits'")
     format_value = cast(Literal["ms", "uvfits"], format)
+    if (
+        type(export_pol_convention) is not str
+        or export_pol_convention not in EXPORT_POL_CONVENTION_CHOICES
+    ):
+        raise ValueError("export_pol_convention must be exactly 'sum' or 'avg'")
     if type(phase_center) is not ProjectedPhaseCenter:
         raise TypeError("phase_center must be an exact ProjectedPhaseCenter")
     phase_value = phase_center
@@ -832,6 +867,7 @@ def build_standard_visibility_data(
     for name, value in {
         "schema_version": STANDARD_SCHEMA,
         "format": format_value,
+        "export_pol_convention": export_pol_convention,
         "visibilities": visibility_array,
         "flags": flag_array,
         "weights": weight_array,
@@ -1043,6 +1079,7 @@ def _projection_history(
     phase_center: ProjectedPhaseCenter,
     *,
     format_name: str,
+    export_pol_convention: str,
     stored_visibility_dtype: str,
     normalized_autos: int,
     reader_version_line: str,
@@ -1108,11 +1145,13 @@ def _projection_history(
             f"source_provenance_sha256={result.provenance_sha256}",
             "original_phase_model=zenith_drift-altaz-time_dependent",
             f"visibility_convention={EXPORT_VISIBILITY_CONVENTION}",
+            _EXPORT_POL_CONVENTION_LINES[export_pol_convention],
             "full_provenance=available-in-hdf5-or-summary-metadata",
         )
     )
     record: dict[str, object] = {
         "schema": PROJECTED_PHASE_SCHEMA,
+        "export_pol_convention": export_pol_convention,
         "projected_phase": _json_tree(phase_center.to_snapshot()),
         "source_scientific_sha256": result.scientific_sha256,
         "source_provenance_sha256": result.provenance_sha256,
@@ -1371,6 +1410,86 @@ _PRECISION_REQUIRED: Final = (
 )
 
 
+_EXPORT_POL_CONVENTION_REQUIRED: Final = (
+    "export_pol_convention is required for a Measurement Set or UVFITS result: "
+    "state 'sum' to store the visibilities as computed (Stokes I = XX + YY, "
+    "the convention of RadioSim's own results, pyuvdata and pyuvsim) or 'avg' "
+    "to store every correlation multiplied by exactly 2 (Stokes I = "
+    "(XX + YY) / 2, the convention CASA forms Stokes I with); the file declares "
+    "the choice through pyuvdata's pol_convention (CLI --export-pol-convention)"
+)
+
+
+def export_pol_convention_failures(export_pol_convention: object) -> list[str]:
+    """Return what the Measurement Set and UVFITS convention choice leaves open.
+
+    The choice has no default: ``None`` is refused, and so is any value other
+    than ``"sum"`` or ``"avg"``.
+    """
+    if export_pol_convention is None:
+        return [_EXPORT_POL_CONVENTION_REQUIRED]
+    if (
+        type(export_pol_convention) is not str
+        or export_pol_convention not in EXPORT_POL_CONVENTION_CHOICES
+    ):
+        return [
+            "export_pol_convention must be 'sum' or 'avg', not "
+            f"{export_pol_convention!r}"
+        ]
+    return []
+
+
+def apply_export_pol_convention(
+    uvdata: Any, export_pol_convention: ExportPolConvention
+) -> None:
+    """Scale and declare a projected ``UVData`` for the file, in place.
+
+    The projection holds the ``sum`` convention and declares it; this is the
+    one step that applies the chosen file convention, run by each writer just
+    before pyuvdata writes the file.  ``avg`` multiplies every correlation by
+    exactly 2; ``sum`` leaves the data unchanged.  Either way the convention
+    is set as pyuvdata's ``pol_convention``, which pyuvdata writes as UVFITS
+    ``POLCONV`` and Measurement Set ``pyuvdata_polconv``.
+    """
+    failures = export_pol_convention_failures(export_pol_convention)
+    if failures:
+        raise FormatRepresentationError("; ".join(failures))
+    if uvdata.pol_convention != "sum":
+        raise FormatRepresentationError(
+            "the projected UVData must hold the sum convention before export"
+        )
+    scale = _EXPORT_POL_CONVENTION_SCALE[export_pol_convention]
+    if scale != 1.0:
+        data = np.asarray(uvdata.data_array)
+        if not np.all(np.isfinite(data * scale)):
+            raise FormatRepresentationError(
+                f"export_pol_convention {export_pol_convention!r} overflows the "
+                f"stored {data.dtype.name} visibilities"
+            )
+        uvdata.data_array = scale_by_power_of_two(data, scale)
+    uvdata.pol_convention = export_pol_convention
+
+
+def scale_by_power_of_two(data: np.ndarray, factor: float) -> np.ndarray:
+    """Return complex ``data`` times a power of two, part by part.
+
+    The real and imaginary parts are scaled separately (``ldexp`` on the
+    interleaved parts), so the result is exact (barring overflow) and keeps
+    the sign of every zero part, which a complex-by-complex product does not
+    (``(a + ib)(2 + 0i)`` has real part ``2a - 0b``).  The dtype is kept.
+    """
+    if not math.isfinite(factor) or factor <= 0.0 or math.frexp(factor)[0] != 0.5:
+        raise ValueError("factor must be a positive power of two")
+    exponent = np.int32(math.frexp(factor)[1] - 1)
+    complex_dtype = np.dtype(data.dtype)
+    part_dtype = np.finfo(complex_dtype).dtype
+    parts = np.ascontiguousarray(data).view(part_dtype)
+    scaled = np.ldexp(parts, exponent)
+    if scaled.dtype != part_dtype:
+        raise TypeError("power-of-two scaling changed the visibility dtype")
+    return scaled.view(complex_dtype).reshape(data.shape)
+
+
 def uvfits_choice_failures(
     antenna_numbers: Sequence[int] | None,
     *,
@@ -1421,10 +1540,20 @@ def project_simulation_result(
     result: SimulationResult,
     *,
     format: Literal["ms", "uvfits"],
+    export_pol_convention: ExportPolConvention | None = None,
     uvfits_antenna_numbers: UvfitsAntennaNumbers | None = None,
     uvfits_precision: UvfitsPrecision | None = None,
 ) -> _ProjectedVisibility:
     """Build, explicitly phase, check, and snapshot one standard UVData view.
+
+    ``export_pol_convention`` (``"sum"`` or ``"avg"``, required) is the
+    convention the file will store and declare.  The returned ``UVData``
+    holds the ``sum`` convention, the one RadioSim computes in, and declares
+    it as ``pol_convention="sum"``; a writer applies the file convention with
+    :func:`apply_export_pol_convention` just before writing.  The HISTORY and
+    the projection record name the file convention, and the returned
+    :class:`StandardVisibilityData` (the view a reader returns) holds the
+    ``sum`` data.
 
     The RadioSim cube is first mapped onto pyuvdata's unprojected convention
     (:func:`to_pyuvdata_unprojected_convention`), handed to
@@ -1452,6 +1581,10 @@ def project_simulation_result(
     (:func:`radiosim.core.iers.pinned_earth_orientation`) and never downloads.
     """
     typed = validate_projection_result(result, format_name=format)
+    convention_failures = export_pol_convention_failures(export_pol_convention)
+    if convention_failures:
+        raise FormatRepresentationError("; ".join(convention_failures))
+    file_convention = cast(ExportPolConvention, export_pol_convention)
     resolved_numbers = [antenna.id.number for antenna in typed.instrument.antennas]
     if format == "ms":
         if uvfits_antenna_numbers is not None or uvfits_precision is not None:
@@ -1675,16 +1808,21 @@ def project_simulation_result(
         typed,
         projected_phase,
         format_name=format,
+        export_pol_convention=file_convention,
         stored_visibility_dtype=stored_dtype.name,
         normalized_autos=normalized_autos,
         reader_version_line=str(uvdata.pyuvdata_version_str),
         antenna_number_offset=antenna_number_offset,
     )
     uvdata.history = "\n".join(history + (projection_line,))
+    # The projection is the public in-memory view: it keeps the convention
+    # RadioSim computes in and declares it.  Only the file is scaled.
+    uvdata.pol_convention = "sum"
     if uvdata.check() is not True:
         raise FormatRepresentationError("UVData.check() did not return success")
     standard = build_standard_visibility_data(
         format=format,
+        export_pol_convention=file_convention,
         visibilities=np.asarray(uvdata.data_array).reshape(
             time_count,
             baseline_count,
@@ -1892,6 +2030,16 @@ def _validate_json_depth(
 
 def _validate_projection_record(record: dict[str, object]) -> None:
     fields = set(record)
+    if (
+        "export_pol_convention" not in fields
+        and _PROJECTION_RECORD_FIELDS - {"export_pol_convention"} <= fields
+    ):
+        raise FormatRepresentationError(
+            "standard input projection HISTORY records no export_pol_convention, "
+            "so the relation of its correlations to Stokes I is unknown (a file "
+            "written before the convention was required); write it again with "
+            "export_pol_convention 'sum' or 'avg'"
+        )
     if not (
         _PROJECTION_RECORD_FIELDS
         <= fields
@@ -1910,6 +2058,11 @@ def _validate_projection_record(record: dict[str, object]) -> None:
     if record.get("schema") != PROJECTED_PHASE_SCHEMA:
         raise UnsafeResultInputError(
             "standard input projection HISTORY has the wrong schema"
+        )
+    if record["export_pol_convention"] not in EXPORT_POL_CONVENTION_CHOICES:
+        raise UnsafeResultInputError(
+            "standard input projection HISTORY export_pol_convention must be "
+            "'sum' or 'avg'"
         )
     if "provenance_omitted" in record and record["provenance_omitted"] is not True:
         raise UnsafeResultInputError(
@@ -2108,6 +2261,36 @@ def _snapshot_from_uvdata(uvdata: Any) -> dict[str, object]:
     }
 
 
+def require_declared_pol_convention(
+    uvdata: Any, record: Mapping[str, object]
+) -> ExportPolConvention:
+    """Return the file's declared convention, refusing a missing or odd one.
+
+    The file must declare ``sum`` or ``avg`` through pyuvdata's
+    ``pol_convention`` (UVFITS ``POLCONV``, Measurement Set
+    ``pyuvdata_polconv``), and the RadioSim projection record must name the
+    same one.
+    """
+    declared = getattr(uvdata, "pol_convention", None)
+    if declared is None:
+        raise FormatRepresentationError(
+            "standard input declares no pol_convention (UVFITS POLCONV or "
+            "Measurement Set pyuvdata_polconv), so its relation to Stokes I is "
+            "unknown"
+        )
+    if declared not in EXPORT_POL_CONVENTION_CHOICES:
+        raise FormatRepresentationError(
+            f"standard input pol_convention must be 'sum' or 'avg', not {declared!r}"
+        )
+    if record.get("export_pol_convention") != declared:
+        raise UnsafeResultInputError(
+            f"standard input declares pol_convention={declared!r} but its "
+            "projection HISTORY records export_pol_convention="
+            f"{record.get('export_pol_convention')!r}"
+        )
+    return declared
+
+
 def standard_visibility_from_uvdata(
     uvdata: Any,
     *,
@@ -2123,6 +2306,7 @@ def standard_visibility_from_uvdata(
         raise UnsafeResultInputError(
             "loaded projection HISTORY disagrees with the bounded preflight record"
         )
+    file_convention = require_declared_pol_convention(uvdata, record)
     offset = cast(int, record.get("antenna_number_offset", 0))
     if offset:
         # The file holds every number plus the recorded offset (UVFITS
@@ -2189,6 +2373,10 @@ def standard_visibility_from_uvdata(
         int(np.flatnonzero(codes == code)[0]) for code in AIPS_CODES_CANONICAL[basis]
     ]
     data = np.asarray(uvdata.data_array)[row_order][:, :, canonical_indices]
+    scale = _EXPORT_POL_CONVENTION_SCALE[file_convention]
+    if scale != 1.0:
+        # Undo the file convention: the view holds the sum convention.
+        data = scale_by_power_of_two(np.asarray(data), 1.0 / scale)
     flags = np.asarray(uvdata.flag_array)[row_order][:, :, canonical_indices]
     weights = np.asarray(uvdata.nsample_array)[row_order][:, :, canonical_indices]
     time_count = unique_times.size
@@ -2220,6 +2408,7 @@ def standard_visibility_from_uvdata(
     provenance = cast(str, record["source_provenance_sha256"])
     return build_standard_visibility_data(
         format=format,
+        export_pol_convention=file_convention,
         visibilities=np.asarray(data),
         flags=np.asarray(flags, dtype=np.bool_),
         weights=weights,

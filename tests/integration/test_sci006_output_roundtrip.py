@@ -94,9 +94,13 @@ def test_corrected_east_x_products_and_metadata_survive_every_output(
         atol=5e-8,
     )
 
-    ms_path = write_measurement_set(result, tmp_path / "sci006.ms")
+    ms_path = write_measurement_set(
+        result, tmp_path / "sci006.ms", export_pol_convention="sum"
+    )
     loaded_ms = read_measurement_set(ms_path)
-    expected_ms = project_simulation_result(result, format="ms").data
+    expected_ms = project_simulation_result(
+        result, format="ms", export_pol_convention="sum"
+    ).data
     _assert_corrected_linear_products(loaded_ms.visibilities, expected_ms.visibilities)
     assert loaded_ms.correlations == result.correlations
     raw_ms = UVData()

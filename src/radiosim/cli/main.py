@@ -108,6 +108,17 @@ _RESULT_FORMAT_CHOICES = _ResultFormatChoice(["hdf5", "summary_json", "ms", "uvf
 )
 @click.option("-q", "--quiet", is_flag=True, help="Suppress non-error output")
 @click.option(
+    "--export-pol-convention",
+    type=click.Choice(["sum", "avg"]),
+    default=None,
+    help=(
+        "Measurement Set and UVFITS export only, required for both: store the "
+        "visibilities as computed (sum: Stokes I = XX + YY) or every "
+        "correlation multiplied by 2 (avg: Stokes I = (XX + YY) / 2, the "
+        "convention CASA forms Stokes I with). The file declares the choice"
+    ),
+)
+@click.option(
     "--uvfits-antenna-numbers",
     type=click.Choice(["keep", "add_one"]),
     default=None,
@@ -143,6 +154,7 @@ def cli(
     backend: BackendStrategy | None,
     verbose: int,
     quiet: bool,
+    export_pol_convention: Literal["sum", "avg"] | None,
     uvfits_antenna_numbers: Literal["keep", "add_one"] | None,
     uvfits_precision: Literal["float32", "float64"] | None,
     offline: bool | None,
@@ -167,6 +179,7 @@ def cli(
                     verbose=verbose,
                     quiet=quiet,
                     offline=offline,
+                    export_pol_convention=export_pol_convention,
                     uvfits_antenna_numbers=uvfits_antenna_numbers,
                     uvfits_precision=uvfits_precision,
                 )
@@ -295,6 +308,17 @@ def cli(
     help="Observation cadence in seconds",
 )
 @click.option(
+    "--export-pol-convention",
+    type=click.Choice(["sum", "avg"]),
+    default=None,
+    help=(
+        "Measurement Set and UVFITS export only, required for both: store the "
+        "visibilities as computed (sum: Stokes I = XX + YY) or every "
+        "correlation multiplied by 2 (avg: Stokes I = (XX + YY) / 2, the "
+        "convention CASA forms Stokes I with). The file declares the choice"
+    ),
+)
+@click.option(
     "--uvfits-antenna-numbers",
     type=click.Choice(["keep", "add_one"]),
     default=None,
@@ -334,6 +358,7 @@ def simulate(
     start_time: str,
     duration_seconds: float,
     time_step_seconds: float,
+    export_pol_convention: Literal["sum", "avg"] | None,
     uvfits_antenna_numbers: Literal["keep", "add_one"] | None,
     uvfits_precision: Literal["float32", "float64"] | None,
 ) -> None:
@@ -345,8 +370,9 @@ def simulate(
     antenna names of at most 8 ASCII characters, diameters exact in single
     precision and an ASCII telescope name, and it needs
     --uvfits-antenna-numbers when the numbers include 0 and --uvfits-precision
-    for this command's default double-precision result. A refusal exits 1
-    before the simulation starts.
+    for this command's default double-precision result. Measurement Set and
+    UVFITS both need --export-pol-convention. A refusal exits 1 before the
+    simulation starts.
     """
     sys.exit(
         run_simulate_mode(
@@ -367,6 +393,7 @@ def simulate(
             start_time=start_time,
             duration_seconds=duration_seconds,
             time_step_seconds=time_step_seconds,
+            export_pol_convention=export_pol_convention,
             uvfits_antenna_numbers=uvfits_antenna_numbers,
             uvfits_precision=uvfits_precision,
         )
@@ -434,6 +461,7 @@ def run_config_mode(
     verbose: int,
     quiet: bool,
     offline: bool | None = None,
+    export_pol_convention: Literal["sum", "avg"] | None = None,
     uvfits_antenna_numbers: Literal["keep", "add_one"] | None = None,
     uvfits_precision: Literal["float32", "float64"] | None = None,
 ) -> int:
@@ -484,6 +512,7 @@ def run_config_mode(
             ),
             workflow_overrides=WorkflowOverrides(
                 output_dir=None if sim_data_dir is None else Path(sim_data_dir),
+                export_pol_convention=export_pol_convention,
                 uvfits_antenna_numbers=uvfits_antenna_numbers,
                 uvfits_precision=uvfits_precision,
             ),
@@ -531,12 +560,14 @@ def run_config_mode(
     try:
         if workflow.save_results:
             try:
-                from radiosim.io.result_format import uvfits_choice_arguments
+                from radiosim.io.result_format import export_choice_arguments
 
                 simulator.check_result_format(
                     workflow.result_format,
-                    **uvfits_choice_arguments(
-                        workflow.uvfits_antenna_numbers, workflow.uvfits_precision
+                    **export_choice_arguments(
+                        workflow.export_pol_convention,
+                        workflow.uvfits_antenna_numbers,
+                        workflow.uvfits_precision,
                     ),
                 )
             except ResultIOError as error:
@@ -593,6 +624,7 @@ def run_simulate_mode(
     start_time: str,
     duration_seconds: float = 1.0,
     time_step_seconds: float = 1.0,
+    export_pol_convention: Literal["sum", "avg"] | None = None,
     uvfits_antenna_numbers: Literal["keep", "add_one"] | None = None,
     uvfits_precision: Literal["float32", "float64"] | None = None,
     vizier_host: str | None = None,
@@ -749,9 +781,11 @@ def run_simulate_mode(
         )
 
         # Only stated choices are passed, so other formats see no new argument.
-        from radiosim.io.result_format import uvfits_choice_arguments
+        from radiosim.io.result_format import export_choice_arguments
 
-        choices = uvfits_choice_arguments(uvfits_antenna_numbers, uvfits_precision)
+        choices = export_choice_arguments(
+            export_pol_convention, uvfits_antenna_numbers, uvfits_precision
+        )
         try:
             simulator.check_result_format(result_format, **choices)
         except ResultIOError as error:

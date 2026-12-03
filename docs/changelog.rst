@@ -9,6 +9,47 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **Breaking:** Measurement Set and UVFITS exports require
+  ``export_pol_convention``, ``sum`` or ``avg``, with no default
+  (``workflow.export_pol_convention``, ``--export-pol-convention``, and the
+  ``export_pol_convention`` argument of ``Simulator.check_result_format``,
+  ``Simulator.save``, ``write_measurement_set`` and ``write_uvfits``). A missing
+  choice is refused by name before the run; the choice is refused for HDF5 and
+  summary JSON.
+
+  - ``sum`` stores the visibilities as computed (``I = XX + YY``, the values
+    every file held before).
+  - ``avg`` stores every correlation multiplied by exactly 2
+    (``I = (XX + YY) / 2``).
+
+  The file declares the choice through pyuvdata's ``pol_convention`` (UVFITS
+  ``POLCONV``, Measurement Set ``pyuvdata_polconv``), a HISTORY line and the
+  projection record; before, no file declared a convention. RadioSim's readers
+  require the flag, refuse a file whose flag is missing, unrecognised or
+  different from its record (every MS and UVFITS file written before this
+  change has none), and divide an ``avg`` file by 2. The in-memory result, HDF5,
+  summary JSON and the ``UVData`` object of ``project_simulation_result`` stay
+  ``sum``; that object declares ``pol_convention="sum"``, and the writers scale
+  only the file. The choice is not part of ``scientific_sha256``.
+
+  Measured on one 2 Jy source (Q = 0.6, U = 0.4, V = -0.2 Jy) on the phase
+  centre, three antennas, two times and two channels:
+
+  - **Stored values.** In every cell, the ``avg`` file held exactly twice the
+    ``sum`` file (pyuvdata read-back of the Measurement Set and of the
+    ``float32`` and ``float64`` UVFITS files). At the first time, both files
+    matched the closed-form Stokes products within 1e-8 Jy. The ``sum`` files'
+    data were byte-identical to the parent commit's files of the same run.
+  - **Read-back.** RadioSim's readers returned byte-identical arrays for the two
+    choices.
+  - **CASA 6.7.6.** CASA's own Stokes I (the ``ms`` tool, polarization ``I``)
+    was 0.5 of the source's I from ``sum`` and 1.0 from ``avg``. This held for
+    the Measurement Set and for the ``float32`` UVFITS file after
+    ``importuvfits``. CASA did not follow the keyword (0.5 with
+    ``pyuvdata_polconv`` set to ``sum``), and ``importuvfits`` did not carry
+    ``POLCONV`` into its Measurement Set.
+
+  See :ref:`export-pol-convention` and the migration guide.
 - **Breaking:** ``jones.T.mapping_function`` (``niell`` or ``simple``) is
   required, with no default; a ``T`` block without it is rejected at schema
   validation at ``jones.T.mapping_function``. Earlier releases used ``niell``

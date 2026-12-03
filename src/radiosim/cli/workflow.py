@@ -34,10 +34,10 @@ from radiosim.io.result_errors import (
 )
 from radiosim.io.result_format import (
     ResultFormat,
+    export_choice_arguments,
     planned_result_dtype,
     require_result_dependencies,
     require_result_representation,
-    uvfits_choice_arguments,
 )
 from radiosim.io.workflow_artifacts import (
     validate_owned_run_directory,
@@ -506,6 +506,7 @@ def check_workflow_document(
                 channel_widths_hz=runtime.frequency.channel_widths_hz,
                 instrument=instrument,
                 result_dtype=planned_result_dtype(runtime.execution.precision),
+                export_pol_convention=workflow.export_pol_convention,
                 uvfits_antenna_numbers=workflow.uvfits_antenna_numbers,
                 uvfits_precision=workflow.uvfits_precision,
             )
@@ -726,8 +727,10 @@ def run_cli_workflow(
                 staging / workflow.result_filename,
                 format=workflow.result_format,
                 overwrite=False,
-                **uvfits_choice_arguments(
-                    workflow.uvfits_antenna_numbers, workflow.uvfits_precision
+                **export_choice_arguments(
+                    workflow.export_pol_convention,
+                    workflow.uvfits_antenna_numbers,
+                    workflow.uvfits_precision,
                 ),
             )
             artifact_names.append(result_path.name)

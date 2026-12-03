@@ -341,6 +341,17 @@ Measurement Set
 
 .. autofunction:: radiosim.io.measurement_set.read_measurement_set
 
+Both writers require ``export_pol_convention``, ``"sum"`` or ``"avg"``.
+``"sum"`` stores the visibilities as computed (``I = XX + YY``); ``"avg"``
+stores every correlation multiplied by exactly 2 (``I = (XX + YY) / 2``, the
+convention CASA forms Stokes I with).  The file declares the choice through
+pyuvdata's ``pol_convention``: the Measurement Set main-table keyword
+``pyuvdata_polconv``, or the UVFITS header keyword ``POLCONV``.  Both readers
+require it, refuse a file without it, and divide an ``"avg"`` file by 2, so
+``StandardVisibilityData.visibilities`` always hold the ``sum`` convention, and
+``StandardVisibilityData.export_pol_convention`` names what the file declared.
+See :ref:`export-pol-convention`.
+
 Measurement Set support is loaded only for a requested operation.  Its
 optional dependencies are installed with ``radiosim[ms]``.  DATA storage is
 complex64: complex64 input is retained within the documented tolerance, while
