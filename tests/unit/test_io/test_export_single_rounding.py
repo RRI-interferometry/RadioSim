@@ -322,7 +322,9 @@ def _check_both_exports(
     exact, bound = _reference(result, phased_w_m)
 
     # The Measurement Set projection of the same result.
-    measurement_set = project_simulation_result(result, format="ms")
+    measurement_set = project_simulation_result(
+        result, format="ms", export_pol_convention="sum"
+    )
     assert np.array_equal(
         np.asarray(measurement_set.uvdata.uvw_array)[:, 2], phased_w_m
     )
@@ -335,7 +337,7 @@ def _check_both_exports(
     flags = np.asarray(result.flags).reshape(shape)
     if find_spec("casacore") is not None:
         ms_path = target.with_suffix(".ms")
-        _ = write_measurement_set(result, ms_path)
+        _ = write_measurement_set(result, ms_path, export_pol_convention="sum")
         stored, stored_flags = _measurement_set_components(ms_path)
         _assert_rounded_once(
             stored,
@@ -425,4 +427,6 @@ def test_projection_refuses_a_phasing_that_rounds_inside_pyuvdata(
             FormatRepresentationError,
             match="phasing changed the visibility dtype",
         ):
-            _ = project_simulation_result(result, format=export_format)
+            _ = project_simulation_result(
+                result, format=export_format, export_pol_convention="sum"
+            )

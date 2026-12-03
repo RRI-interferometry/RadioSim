@@ -42,14 +42,18 @@ from radiosim.io.result_errors import (
 )
 from radiosim.io.standard_visibility import (
     UVFITS_MAX_ANTENNA_NUMBER,
+    ExportPolConvention,
     StandardReadLimits,
     StandardVisibilityData,
     UvfitsAntennaNumbers,
     UvfitsPrecision,
+    apply_export_pol_convention,
     enforce_standard_read_limits,
+    export_pol_convention_failures,
     normalize_autocorrelations,
     project_simulation_result,
     projection_record_from_history,
+    require_file_pol_convention,
     require_polarization_basis,
     standard_visibility_from_uvdata,
     uvfits_choice_failures,
@@ -229,6 +233,7 @@ def raise_uvfits_failures(failures: Sequence[str]) -> None:
 def _validate_uvfits_representability(
     result: object,
     *,
+    export_pol_convention: object = None,
     uvfits_antenna_numbers: object = None,
     uvfits_precision: object = None,
 ) -> SimulationResult:
@@ -280,7 +285,8 @@ def _validate_uvfits_representability(
 
     raise_uvfits_failures(failures)
     raise_uvfits_choice_failures(
-        uvfits_choice_failures(
+        export_pol_convention_failures(export_pol_convention)
+        + uvfits_choice_failures(
             [antenna.id.number for antenna in typed.instrument.antennas],
             result_dtype=typed.visibilities.dtype.name,
             uvfits_antenna_numbers=uvfits_antenna_numbers,
@@ -443,6 +449,9 @@ def _inspect_uvfits_headers(
                 raise FormatRepresentationError(
                     "UVFITS input must contain exactly four polarizations"
                 )
+            _ = require_file_pol_convention(
+                primary.get("POLCONV"), projection_record, keyword="POLCONV"
+            )
             if frequency_count > limits.max_frequencies:
                 raise UnsafeResultInputError("standard input exceeds max_frequencies")
             elements = group_count * frequency_count * polarization_count
@@ -478,6 +487,7 @@ def _assert_round_trip(
     if observed.format != "uvfits":
         raise AtomicWriteError("temporary UVFITS readback has the wrong format")
     for field_name in (
+        "export_pol_convention",
         "correlations",
         "source_scientific_sha256",
         "source_provenance_sha256",
@@ -606,6 +616,7 @@ def write_uvfits(
     path: str | Path,
     *,
     overwrite: bool = False,
+    export_pol_convention: ExportPolConvention | None = None,
     uvfits_antenna_numbers: UvfitsAntennaNumbers | None = None,
     uvfits_precision: UvfitsPrecision | None = None,
 ) -> Path:
@@ -619,6 +630,12 @@ def write_uvfits(
         The final ``.uvfits`` path.
     overwrite
         Replace an existing file.
+    export_pol_convention
+        ``"sum"`` stores the visibilities as computed (Stokes I = XX + YY);
+        ``"avg"`` stores every correlation multiplied by exactly 2 (Stokes
+        I = (XX + YY) / 2).  Required, with no default.  The file declares the
+        choice as ``POLCONV``, and :func:`read_uvfits` divides by 2 again for
+        ``"avg"``.
     uvfits_antenna_numbers
         ``"keep"`` writes the antenna numbers as they are and ``"add_one"``
         writes every number plus 1.  Required when the numbers include 0, on
@@ -634,9 +651,11 @@ def write_uvfits(
     """
     typed = _validate_uvfits_representability(
         result,
+        export_pol_convention=export_pol_convention,
         uvfits_antenna_numbers=uvfits_antenna_numbers,
         uvfits_precision=uvfits_precision,
     )
+    file_convention = cast(ExportPolConvention, export_pol_convention)
     final = validate_output_target(
         path,
         extension=".uvfits",
@@ -646,6 +665,7 @@ def write_uvfits(
     projected = project_simulation_result(
         typed,
         format="uvfits",
+        export_pol_convention=file_convention,
         uvfits_antenna_numbers=uvfits_antenna_numbers,
         uvfits_precision=uvfits_precision,
     )
@@ -659,6 +679,7 @@ def write_uvfits(
         temporary_fd, temporary = create_sibling_temporary(final, parent_fd)
         os.close(temporary_fd)
         temporary_fd = None
+        apply_export_pol_convention(projected.uvdata, file_convention)
         _write_uvfits(projected.uvdata, temporary, force_phase=False)
         temporary_fd = os.open(
             temporary.name,
@@ -717,7 +738,12 @@ def read_uvfits(
     *,
     limits: StandardReadLimits = StandardReadLimits(),
 ) -> StandardVisibilityData:
-    """Read and validate one bounded canonical UVFITS view."""
+    """Read and validate one bounded canonical UVFITS view.
+
+    The file must declare ``POLCONV`` ``sum`` or ``avg``, matching its
+    RadioSim projection record; the returned visibilities hold the ``sum``
+    convention (an ``avg`` file's correlations are divided by 2).
+    """
     if type(limits) is not StandardReadLimits:
         raise TypeError("limits must be an exact StandardReadLimits")
     try:

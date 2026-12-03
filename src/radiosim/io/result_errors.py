@@ -74,25 +74,28 @@ class UnsupportedSchemaVersionError(UnsafeResultInputError):
 
     The schema version names the on-disk *format*, which is the only
     compatibility key a reader checks.  It is independent of the RadioSim
-    release that wrote the file: any release that reads format ``4.0.0`` reads
-    every ``4.0.0`` file, whichever release produced it.
+    release that wrote the file: any release that reads format ``5.0.0`` reads
+    every ``5.0.0`` file, whichever release produced it.
     """
 
-    SUPPORTED_VERSION = "4.0.0"
+    SUPPORTED_VERSION = "5.0.0"
     NEWER_GUIDANCE = (
-        "This file uses a radiosim.visibility format newer than the 4.0.0 "
+        "This file uses a radiosim.visibility format newer than the 5.0.0 "
         "format this RadioSim reads; it was written by a newer RadioSim "
         "release. Upgrade RadioSim to a release that reads this format."
     )
     GUIDANCE = (
-        "Schema 4.0.0 replaced radiosim.visibility 3.0.0 and adds the "
+        "Schema 5.0.0 replaced radiosim.visibility 4.0.0 and adds the "
+        "required pol_convention root attribute, 'sum' (I = XX + YY), which "
+        "declares how the correlations relate to Stokes I; 4.0.0 added the "
         "optional jones group recording which Jones terms a run enabled, their "
         "resolved parameters, and the jones_sha256 that enters the scientific "
         "fingerprint. Schema 1.0.0 (no polarization basis, no receptor set), "
-        "schema 2.0.0 (no component provenance) and schema 3.0.0 (no Jones "
+        "schema 2.0.0 (no component provenance), schema 3.0.0 (no Jones "
         "record, so a corrupted visibility could not be told from a clean one) "
-        "are all rejected, and none is upgraded in place: there is no upgrade "
-        "path by design, so re-run the simulation to write a 4.0.0 file."
+        "and schema 4.0.0 (no declared Stokes convention) are all rejected, "
+        "and none is upgraded in place: there is no upgrade path by design, so "
+        "re-run the simulation to write a 5.0.0 file."
     )
 
     def __init__(self, version: object) -> None:

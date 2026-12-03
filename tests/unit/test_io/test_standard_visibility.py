@@ -229,6 +229,7 @@ def _standard_data(**overrides: object) -> StandardVisibilityData:
     ).astype(np.complex128)
     values: dict[str, object] = {
         "format": "ms",
+        "export_pol_convention": "sum",
         "visibilities": visibilities,
         "flags": np.zeros(shape, dtype=np.bool_),
         "weights": np.full(shape, 2.5, dtype=np.float32),
@@ -415,6 +416,7 @@ def test_standard_visibility_rejects_subclass_and_memmap_aliases(
 def test_standard_public_factory_and_projection_signatures_are_stable() -> None:
     assert tuple(inspect.signature(build_standard_visibility_data).parameters) == (
         "format",
+        "export_pol_convention",
         "visibilities",
         "flags",
         "weights",
@@ -436,6 +438,7 @@ def test_standard_public_factory_and_projection_signatures_are_stable() -> None:
     assert tuple(inspect.signature(project_simulation_result).parameters) == (
         "result",
         "format",
+        "export_pol_convention",
         "uvfits_antenna_numbers",
         "uvfits_precision",
     )
@@ -600,7 +603,7 @@ def test_shared_projection_rejects_large_parallel_auto_imaginary_part(
     )
 
     with pytest.raises(FormatRepresentationError, match="autocorrelation"):
-        project_simulation_result(result, format="ms")
+        project_simulation_result(result, format="ms", export_pol_convention="sum")
 
 
 # ---------------------------------------------------------------------------
@@ -896,6 +899,7 @@ def test_autocorrelation_normalization_acts_on_the_parallel_hands_of_each_basis(
 def _projection_json_record() -> dict[str, object]:
     return {
         "schema": PROJECTED_PHASE_SCHEMA,
+        "export_pol_convention": "sum",
         "projected_phase": {
             "schema_version": PROJECTED_PHASE_SCHEMA,
             "kind": "sidereal",

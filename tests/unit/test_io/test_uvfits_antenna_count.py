@@ -89,6 +89,7 @@ def test_pyuvdata_reads_back_every_antenna_and_baseline(
             tmp_path / "large.uvfits",
             format=ResultFormat.UVFITS,
             uvfits_antenna_numbers=numbering,
+            export_pol_convention="sum",
             uvfits_precision="float64",
         )
     # Numbers above 254 still bring RadioSim's caution.
@@ -158,6 +159,7 @@ def test_radiosim_reads_back_the_run_own_numbers(
             tmp_path / "large.uvfits",
             format=ResultFormat.UVFITS,
             uvfits_antenna_numbers=numbering,
+            export_pol_convention="sum",
             uvfits_precision="float64",
         )
     loaded: Any = read_uvfits(path)

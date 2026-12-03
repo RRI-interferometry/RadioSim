@@ -34,6 +34,7 @@ from radiosim.io.measurement_set import write_measurement_set
 from radiosim.io.standard_visibility import project_simulation_result
 from radiosim.io.uvfits import write_uvfits
 from tests.support.uvfits_choices import (
+    SUM_CONVENTION_OPTIONS,
     UVFITS_KEEP_FLOAT64_OPTIONS,
     uvfits_choices_for,
     uvfits_choices_if,
@@ -87,6 +88,7 @@ def _simulate(layout: Path, output: Path, output_format: str, channels: int) -> 
             output_format,
             "--output",
             str(output),
+            *SUM_CONVENTION_OPTIONS,
             *(UVFITS_KEEP_FLOAT64_OPTIONS if output_format == "uvfits" else ()),
         ],
     )
@@ -373,7 +375,9 @@ def test_uvfits_history_lines_read_back_exactly(tmp_path: Path, seed: int) -> No
         return
     import casacore.tables as tables
 
-    stored = write_measurement_set(result, tmp_path / "history.ms")
+    stored = write_measurement_set(
+        result, tmp_path / "history.ms", export_pol_convention="sum"
+    )
     with tables.table(str(stored / "HISTORY"), ack=False) as table:
         messages = [str(message) for message in table.getcol("MESSAGE")]
     expected = [piece for line in history for piece in line.splitlines()]
@@ -409,7 +413,9 @@ def test_a_measurement_set_holds_at_most_1024_history_rows(tmp_path: Path) -> No
     history = tuple(f"n{index}" for index in range(1_100))
     result = build_standard_result(tmp_path / "inputs", history=history)
 
-    target = write_measurement_set(result, tmp_path / "rows.ms")
+    target = write_measurement_set(
+        result, tmp_path / "rows.ms", export_pol_convention="sum"
+    )
 
     import casacore.tables as tables
 
