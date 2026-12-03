@@ -2599,7 +2599,9 @@ differently, with the file and line in the message:
 | No format line, first row neither numeric nor DP3's default layout | raw `ValueError`, or dropped where Stokes I was missing | `ValueError` naming both layouts |
 
 A format line with a fixed value, `Type=fixed'POINT'`, now takes no field of the
-rows (DP3's rule). A file that carries a field for such a column anyway, because
+rows (DP3's rule) under `empty_field_convention: dp3`, which such a file needs;
+under `oskar` the column takes a field and the fixed value is not used, as OSKAR
+reads it. A file that carries a field for such a column anyway, because
 the old reader needed one, must drop that field. `# (...)=format` without a
 space is a format line; it used to be a comment, and a numeric file that has one
 is now read in the columns it names.

@@ -131,14 +131,19 @@ def test_ra_sign_is_read_from_the_text(tmp_path, text, hours):
     ],
 )
 def test_fixed_format_value_takes_no_field(tmp_path, item):
-    """DP3 SkymodelToSourceDB.cc:760-761: a fixed column is not in the rows."""
-    point = _point(
+    """DP3 SkymodelToSourceDB.cc:760-761: a fixed column is not in the rows.
+
+    DP3 and OSKAR read a fixed column differently, so the file needs
+    empty_field_convention; dp3 is DP3's reading.
+    """
+    point = _load(
         tmp_path,
         f"# (Name, {item}, Ra, Dec, I, ReferenceFrequency='150e6', SpectralIndex) "
         "= format\n"
         "a, 10deg, 20deg, 2.0, , [-0.8]\n"
         "b, 11deg, 21deg, 3.0, 140e6, [-0.5]\n",
-    )
+        empty_field_convention="dp3",
+    ).point
     np.testing.assert_array_equal(point.ra_rad, np.deg2rad([10.0, 11.0]))
     np.testing.assert_array_equal(point.dec_rad, np.deg2rad([20.0, 21.0]))
     np.testing.assert_array_equal(point.flux, [2.0, 3.0])
@@ -154,6 +159,7 @@ def test_fixed_values_apply_to_every_row_and_set_the_header_frequency(tmp_path):
         'Orientation=fixed"12.5"\n'
         "a, 10deg, 20deg, 2.0, 30, 15\n"
         "b, 11deg, 21deg, 3.0, 40, 25\n",
+        empty_field_convention="dp3",
     )
     point = sky.point
     assert sky.reference_frequency == 74e6
@@ -167,11 +173,12 @@ def test_fixed_values_apply_to_every_row_and_set_the_header_frequency(tmp_path):
 
 
 def test_short_row_with_a_fixed_value_takes_the_defaults(tmp_path):
-    point = _point(
+    point = _load(
         tmp_path,
         "# (Name, Type=fixed'POINT', Ra, Dec, I, ReferenceFrequency='150e6') = format\n"
         "a, 10deg, 20deg, 2.0\n",
-    )
+        empty_field_convention="dp3",
+    ).point
     np.testing.assert_array_equal(point.flux, [2.0])
     np.testing.assert_array_equal(point.ref_freq, [150e6])
 
@@ -208,13 +215,16 @@ def test_double_quoted_default_is_read(tmp_path):
 def test_row_without_a_name_is_a_patch_when_type_is_fixed(tmp_path):
     """DP3 SkymodelToSourceDB.cc:895-898: no Name and a Patch defines a patch."""
     header = "# (Name, Type=fixed'POINT', Patch, Ra, Dec, I) = format\n"
-    point = _point(
+    point = _load(
         tmp_path,
         header + ", centre, 10deg, 20deg,\na, centre, 11deg, 21deg, 2.0\n",
-    )
+        empty_field_convention="dp3",
+    ).point
     np.testing.assert_array_equal(point.flux, [2.0])
     with pytest.raises(ValueError, match=r"line 2: .*neither a Name nor a Patch"):
-        _load(tmp_path, header + ", , 10deg, 20deg, 2.0\n")
+        _load(
+            tmp_path, header + ", , 10deg, 20deg, 2.0\n", empty_field_convention="dp3"
+        )
 
 
 # ---------------------------------------------------------------------------

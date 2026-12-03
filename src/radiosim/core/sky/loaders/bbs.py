@@ -76,9 +76,10 @@ Format line and rejected rows
 ``Name='value'`` in the format line is a default: the column still takes a
 field of every row, and the default fills an empty one. ``Name=fixed'value'``
 is a fixed value: the column takes no field, and the value applies to every row
-(DP3 ``SkymodelToSourceDB.cc`` ``getFormat`` and ``process``). Under
-``empty_field_convention='oskar'`` it is an ordinary column with no default, as
-OSKAR reads it: every row has a field for it. Single and
+(DP3 ``SkymodelToSourceDB.cc`` ``getFormat`` and ``process``). OSKAR does not
+know ``fixed`` and reads such a column as an ordinary one whose field is read,
+so a format line with a fixed column needs ``empty_field_convention``: ``dp3``
+for DP3's reading, ``oskar`` for OSKAR's. Single and
 double quotes are equivalent, and ``Name=value`` without quotes is a default,
 as OSKAR reads it. An empty column name takes a field that is not read. A
 format line whose names are separated by blanks has rows separated by blanks.
@@ -110,9 +111,9 @@ it is not kept, so it does not shape the model.
 * ``plain_angle_unit`` (``rad`` or ``deg``): an ``Ra`` or ``Dec`` written as a
   bare number in a file read with DP3's rules (OSKAR reads radians);
 * ``empty_field_convention`` (``dp3`` or ``oskar``): an empty or missing
-  Stokes I (1 Jy in DP3, 0 Jy in OSKAR and WSClean) or Gaussian shape field;
-  ``oskar`` also refuses a row with fewer fields than its format line, as
-  OSKAR does;
+  Stokes I (1 Jy in DP3, 0 Jy in OSKAR and WSClean) or Gaussian shape field,
+  and a format column with a fixed value; ``oskar`` also refuses a row with
+  fewer fields than its format line, as OSKAR does;
 * ``polarization_spectrum`` (``fixed`` or ``follows_stokes_i``): Q, U and V on
   a row with a spectral slope and no ``RotationMeasure`` field, fixed in Jy in
   DP3 and scaled with Stokes I in OSKAR.
@@ -522,6 +523,28 @@ def _oskar_format(layout: _BbsFormat) -> _BbsFormat:
     )
 
 
+def _read_fixed_columns(layout: _BbsFormat, conventions: _BbsConventions) -> _BbsFormat:
+    """Return a format line read as the stated reader reads its fixed columns.
+
+    DP3 gives a ``Name=fixed'value'`` column no field and every row the value;
+    OSKAR gives it a field of every row and never uses the value
+    (``_oskar_format``). The two readings differ for every row, so a format
+    line with a fixed column needs ``empty_field_convention``, which is then
+    recorded.
+    """
+    if not layout.fixed:
+        return layout
+    names = [column for column in layout.columns if column.lower() in layout.fixed]
+    convention = conventions.require(
+        "empty_field_convention",
+        f"the format line gives {', '.join(names)} a fixed value. DP3 gives such "
+        "a column no field of the rows and every row the fixed value; OSKAR "
+        "does not know 'fixed', so the column takes a field of every row and "
+        "the fixed value is not used.",
+    )
+    return _oskar_format(layout) if convention == "oskar" else layout
+
+
 def _check_oskar_row_length(fields: list[str], layout: _BbsFormat) -> None:
     """Refuse a row shorter than its format line, as OSKAR refuses it.
 
@@ -554,7 +577,8 @@ _CONVENTION_CHOICES: dict[str, tuple[str, ...]] = {
 _CONVENTION_NEED: dict[str, str] = {
     "plain_angle_unit": "Ra or Dec given as a bare number",
     "empty_field_convention": (
-        "empty or missing Stokes I and no Gaussian with an empty or missing shape field"
+        "empty or missing Stokes I, no Gaussian with an empty or missing shape "
+        "field and no format column with a fixed value"
     ),
     "polarization_spectrum": (
         "row with a spectral slope and a Q, U or V that no rotation measure sets"
@@ -1668,8 +1692,7 @@ def _parse_bbs_lines(
                 if _is_format_line(line):
                     layout = _parse_format_header(line)
                     _check_position_columns(layout.columns, layout.fixed)
-                    if conventions.stated("empty_field_convention") == "oskar":
-                        layout = _oskar_format(layout)
+                    layout = _read_fixed_columns(layout, conventions)
                     ref_freq_from_header = _header_reference_frequency(layout)
                     has_format_line = True
                     format_line_read = True
@@ -2039,7 +2062,8 @@ def load_bbs(
         ``"oskar"``: 0 (OSKAR and WSClean), and a format without a Stokes I
         column or a row with fewer fields than its format line is refused, as
         OSKAR refuses them, and a column with a fixed value takes a field of
-        every row and has no default, as OSKAR reads it. Required when the file has such a field, refused
+        every row and has no default, as OSKAR reads it. Required when the
+        file has such a field or a format column with a fixed value, refused
         when it has none, and recorded in ``provenance.reader_conventions``.
     polarization_spectrum : {"fixed", "follows_stokes_i"}, optional
         How Q, U and V follow frequency on a row with a spectral slope and no

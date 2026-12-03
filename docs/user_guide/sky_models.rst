@@ -1726,9 +1726,12 @@ OSKAR refuses it:
   with unequal axes). ``dp3`` reads them as 1 Jy, 1 arcsec and 1 deg.
   ``oskar`` reads an empty field as 0, as OSKAR and WSClean do, and refuses a
   file without a Stokes I column and a row with fewer fields than its format
-  line, whatever its flux, as OSKAR refuses them. Under ``oskar`` a column with
-  a fixed value (``Type=fixed'POINT'``) takes a field of every row and has no
-  default, as OSKAR reads it; under ``dp3`` it takes no field, as DP3 reads it.
+  line, whatever its flux, as OSKAR refuses them. A format line with a column
+  that has a fixed value (``Type=fixed'POINT'``) also needs this option, since
+  the readers differ on every row: under ``dp3`` the column takes no field and
+  every row gets the value, as DP3 reads it; under ``oskar`` it takes a field
+  of every row, which is read, and the fixed value is not used, as OSKAR reads
+  it.
   A file without a format line is not checked for short rows: OSKAR reads such
   a file in its numeric layout. It is not all of OSKAR's reading: OSKAR also
   refuses a row with more fields than its format line, which ``oskar`` reads

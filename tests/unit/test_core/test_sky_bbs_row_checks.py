@@ -202,3 +202,109 @@ def test_a_row_the_flux_limit_removes_does_not_shape_the_model(tmp_path):
     assert without.morphology is None
     assert without.spectral_coeffs is None
     np.testing.assert_array_equal(with_removed.flux, without.flux)
+
+
+# --- A format line with a fixed column needs empty_field_convention ---------
+
+# The reviewer's five files (verify 53, round 2), each with no empty field: OSKAR
+# 0.3.0 loads every one, reading the row's field for the fixed column.
+FIXED_FILES = {
+    "type-gaussian": (
+        "Format = Name, Type=fixed'GAUSSIAN', Ra, Dec, I, MajorAxis, MinorAxis, "
+        "Orientation\ng, GAUSSIAN, 01:00:00, +20.00.00, 2, 30, 20, 10\n"
+    ),
+    "type-point": (
+        "Format = Name, Type=fixed'POINT', Ra, Dec, I, Q\n"
+        "a, POINT, 01:00:00, +20.00.00, 2, 0\n"
+    ),
+    "stokes-i": (
+        "Format = Name, Type, Ra, Dec, I=fixed'7', Q\n"
+        "a, POINT, 01:00:00, +20.00.00, 2, 0\n"
+    ),
+    "reference-frequency": (
+        "Format = Name, Type, Ra, Dec, I, SpectralIndex, "
+        "ReferenceFrequency=fixed'150e6'\n"
+        "a, POINT, 01:00:00, +20.00.00, 2, [-0.7], 100e6\n"
+    ),
+    "ra": (
+        "Format = Name, Type, Ra=fixed'01:00:00', Dec, I\na, POINT, 02:00:00, +20.00.00, 2\n"
+    ),
+}
+_RECORDED = {
+    convention: (("bbs:sky.skymodel", "empty_field_convention", convention),)
+    for convention in ("dp3", "oskar")
+}
+
+
+@pytest.mark.parametrize("name", list(FIXED_FILES))
+def test_under_oskar_a_complete_fixed_column_row_loads_as_in_oskar(tmp_path, name):
+    sky = _load(tmp_path, FIXED_FILES[name], empty_field_convention="oskar")
+    point = sky.point
+    assert sky.provenance.reader_conventions == _RECORDED["oskar"]
+    np.testing.assert_array_equal(point.flux, [2.0])
+    np.testing.assert_array_equal(point.stokes_q, [0.0])
+    if name == "type-gaussian":
+        np.testing.assert_array_equal(point.morphology.major_arcsec, [30.0])
+        np.testing.assert_array_equal(point.morphology.minor_arcsec, [20.0])
+        np.testing.assert_array_equal(point.morphology.pa_deg, [10.0])
+    if name == "reference-frequency":
+        np.testing.assert_array_equal(point.ref_freq, [100e6])
+    expected_ra = 30.0 if name == "ra" else 15.0
+    np.testing.assert_allclose(np.rad2deg(point.ra_rad), [expected_ra], rtol=1e-14)
+
+
+@pytest.mark.parametrize("name", list(FIXED_FILES))
+def test_a_fixed_column_without_a_convention_is_refused(tmp_path, name):
+    column = FIXED_FILES[name].split("=fixed")[0].rsplit(", ", 1)[-1]
+    with pytest.raises(
+        ValueError,
+        match=rf"sky\.skymodel, line 1: the format line gives {column} a fixed "
+        r"value\. DP3 gives such a column no field of the rows and every row the "
+        r"fixed value; OSKAR does not know 'fixed', so the column takes a field "
+        r"of every row and the fixed value is not used\. .*state "
+        r"empty_field_convention: 'dp3' or 'oskar'",
+    ):
+        _load(tmp_path, FIXED_FILES[name])
+
+
+@pytest.mark.parametrize(
+    ("name", "flux", "stokes_q", "ref_freq"),
+    [("stokes-i", 7.0, 2.0, 0.0), ("reference-frequency", 2.0, 0.0, 150e6)],
+)
+def test_under_dp3_a_fixed_column_is_read_as_dp3_reads_it(
+    tmp_path, name, flux, stokes_q, ref_freq
+):
+    sky = _load(tmp_path, FIXED_FILES[name], empty_field_convention="dp3")
+    assert sky.provenance.reader_conventions == _RECORDED["dp3"]
+    np.testing.assert_array_equal(sky.point.flux, [flux])
+    np.testing.assert_array_equal(sky.point.stokes_q, [stokes_q])
+    np.testing.assert_array_equal(sky.point.ref_freq, [ref_freq])
+
+
+@pytest.mark.parametrize("name", ["type-gaussian", "type-point", "ra"])
+def test_under_dp3_a_field_for_a_fixed_column_shifts_the_row(tmp_path, name):
+    """DP3 reads the field after Ra as Dec and the one after Dec as I, as before."""
+    with pytest.raises(ValueError, match=r"line 2: could not convert string to float"):
+        _load(tmp_path, FIXED_FILES[name], empty_field_convention="dp3")
+
+
+def test_under_oskar_the_format_keeps_its_defaults(tmp_path):
+    text = (
+        "Format = Name, Type=fixed'POINT', Ra, Dec, I, ReferenceFrequency='150e6', "
+        "SpectralIndex\na, POINT, 01:00:00, +20.00.00, 2, , [-0.7]\n"
+    )
+    sky = _load(tmp_path, text, empty_field_convention="oskar")
+    np.testing.assert_array_equal(sky.point.ref_freq, [150e6])
+
+
+def test_a_default_layout_row_without_stokes_i_names_oskars_numeric_layout(tmp_path):
+    """Under oskar the parent's refusal stays; OSKAR is not said to refuse it."""
+    with pytest.raises(
+        ValueError,
+        match=r"line 1: BBS source 'a': the row ends before its Stokes I field, and "
+        r"there is no default\. "
+        r"Under empty_field_convention='oskar' this is refused; OSKAR reads a "
+        r"file without a format line in its numeric layout, so it has no reading "
+        r"of this row\.",
+    ):
+        _load(tmp_path, "a, POINT, 10deg, 20deg\n", empty_field_convention="oskar")
