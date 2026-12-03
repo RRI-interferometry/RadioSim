@@ -684,12 +684,14 @@ def _require_characterization_digest(
 #: other cell and every newly observed NumPy/OpenBLAS dispatch class is admitted
 #: afterwards.
 #:
-#: These four ``scientific_sha256`` values were measured on 2026-11-05 from the
-#: live family fixtures on ``osx-arm64-py311``, after every tapered circular
-#: aperture (the families use the 10 dB Gaussian) became the exact transform of
-#: its illumination, at the gate dimensions -- ``49`` sidereal samples,
-#: ``lmax = mmax = 16``, ``quadrature_nside = 8``, one 50 MHz channel, the
-#: qualified two-antenna compact geometry -- and each family passed the
+#: These four ``scientific_sha256`` values were measured on 2026-12-03 from the
+#: live family fixtures on ``osx-arm64-py311``, after the governed m-mode change
+#: of queue row 103 (receptor frames and full 2x2 beams, the ICRS-to-CIRS
+#: transport of Q and U, Gaussian sources, the spin -2 expansion of
+#: ``Q_H + i U_H``), with the two polarized families naming
+#: ``receptors.frame: celestial``, at the gate dimensions -- ``49`` sidereal
+#: samples, ``lmax = mmax = 16``, ``quadrature_nside = 8``, one 50 MHz channel,
+#: the qualified two-antenna compact geometry -- and each family passed the
 #: every-run two-tier gate on real numbers rather than through its exact-zero
 #: corner:
 #:
@@ -698,15 +700,14 @@ def _require_characterization_digest(
 #: ===========================  ==================  ==============  ========
 #: ``mmode_single_scalar_mode``  1.281e-13/2.327e-08  0.7367>0.1959>0.1240  5.943
 #: ``mmode_point_stokes_i``      3.624e-13/6.627e-08  1.6323>0.5060>0.3165  5.157
-#: ``mmode_point_full_stokes``   3.633e-13/8.088e-08  2.6409>1.0654>0.4336  6.090
-#: ``mmode_circular_receptor``   3.801e-13/7.289e-08  1.7956>0.9388>0.3482  5.157
+#: ``mmode_point_full_stokes``   3.650e-13/8.088e-08  2.6425>1.0641>0.4325  6.109
+#: ``mmode_circular_receptor``   3.801e-13/7.289e-08  1.7956>0.9371>0.3482  5.157
 #: ===========================  ==================  ==============  ========
 #:
-#: The 2026-08-24 harvest these replace was no longer reproduced by the parent
-#: commit of the taper fix either (its ``mmode_single_scalar_mode`` digest was
-#: ``95245fe5...``, which the fix's explicit pre-exact-taper ablation
-#: reproduces bit for bit); the gate statistics of that parent matched the old
-#: table to every printed digit.
+#: The 2026-11-05 values they replace (``3bb674a9...``, ``aa1fb642...``,
+#: ``e10c8bb8...``, ``1e68c61d...``) were reproduced on the parent commit
+#: ``1bd0ae4`` before the change; the two scalar families' gate statistics are
+#: unchanged to every printed digit, and only their source-byte identity moved.
 #:
 #: No other environment cell is claimed.  A further cell is admitted only after
 #: review, never by appending a digest a CI run printed.
@@ -717,28 +718,28 @@ _MMODE_CHARACTERIZATION_OBSERVATIONS: Final[
         "mmode_single_scalar_mode": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "3bb674a95d5c44372d99880669fc6006004994ca89e0e9c330f43634a244560c",
+                    "7ed6b7da5a6406575aaff94783b42b6ea143c880aca98d5b690aae1aff97813c",
                 )
             }
         ),
         "mmode_point_stokes_i": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "aa1fb642cff1114b4b73a2f066b36de609b63132ab91d70c99993ceebac9731a",
+                    "10b9c778d6ec70681107363747f3c68d4740a8d3f10ce782090e5356be470c1a",
                 )
             }
         ),
         "mmode_point_full_stokes": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "e10c8bb8794c8eb730c65ffc568788d799340a3fb1e522e4f5b3a7f304620e33",
+                    "3862fc181e4230e297e6f6b96bdab0a785aa63485cbc009586193839ce7fc344",
                 )
             }
         ),
         "mmode_circular_receptor": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "1e68c61dcdd3be7e9f8754e474fb1a7307791fd403bb3416bc7e59b8920b58ea",
+                    "755702b81e5d5ea28b194addf902e5a8aae3079f0639273e058cde76c361595f",
                 )
             }
         ),

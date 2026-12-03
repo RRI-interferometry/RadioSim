@@ -310,11 +310,14 @@ def test_validate_lists_the_source_shape_check_as_not_checked(
 
 # --- the real solver: point shapes are unchanged ----------------------------------
 
-#: ``scientific_sha256`` of the point-only run below, measured on the parent
-#: commit ``abc1517`` (before the stopgap).  A morphology block of zero axes
-#: gives the same cube; the stopgap must change neither.
+#: ``scientific_sha256`` of the point-only run below.  Re-measured on
+#: 2026-12-03 after the governed m-mode change of queue row 103, which moved
+#: it through the m-mode modules' own source bytes (the Stokes-I family cube of
+#: ``tests/characterization`` stayed bit-identical); it was ``ae648cc8...`` on
+#: the parent ``1bd0ae4``.  A morphology
+#: block of zero axes gives the same cube.
 POINT_ONLY_SCIENTIFIC_SHA256 = (
-    "ae648cc823d9a428f32c39e13feaa2b4fc6bcf2ead4b52732382664639286032"
+    "6989e1b2574eac60d323f369978aae120e1444740d89e0e424faf5a8085c6895"
 )
 
 
