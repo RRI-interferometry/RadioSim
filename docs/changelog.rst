@@ -295,7 +295,8 @@ Fixed
   naming the replacement. ``execution.precision.coordinates``,
   ``execution.precision.jones`` and
   ``execution.precision.sky_model.source_positions`` are rejected as removed
-  fields with guidance naming what replaced them, in a document and in
+  fields with guidance naming what replaced them, in a document (each at its
+  own path, reported together with every other error of the block) and in
   ``PrecisionInput``, ``PrecisionConfig``, ``SkyModelPrecision`` and a
   ``SimulationOverrides`` dict; ``CoordinatePrecision``, ``JonesPrecision``,
   ``ResolvedJonesDtypes.by_term`` and ``PRECISION_FIELD_BY_TERM`` are removed.
@@ -310,13 +311,20 @@ Fixed
   phasor, the coherencies, Stokes I and the envelope are cast to the
   accumulation dtype before the sum. Before, the ``complex128`` phasor
   promoted the sum to ``complex128`` whatever ``accumulation`` said, and only
-  the finished block was rounded. This changes ``single`` only, whose sum is
-  now ``complex64``: against the ``double`` run, one 1 Jy point source
+  the finished block was rounded. Of the presets this changes only
+  ``single``, whose sum is now ``complex64``; it also changes, as intended,
+  every custom precision with ``accumulation: float32``. With ``default:
+  float64, accumulation: float32, output: float64`` none of 9 cubes (the three
+  skies below, on NumPy, JAX and Dask) was identical to before, and the
+  largest difference from ``double`` went from ``6.2e-8``..``9.1e-8`` to
+  ``8.9e-8``..``1.7e-7`` of the peak. Under ``single``, against the ``double`` run, one 1 Jy point source
   (unpolarized or with Stokes Q) moved by at most ``3.0e-7`` of the peak and
   an NSIDE-16 HEALPix sky by at most ``2.5e-7``; on a 400-source point sky
   and a 300-source NSIDE-16 HEALPix sky (two antennas, 100 and 101 MHz) the
   largest difference from ``double`` went from ``4.1e-7`` to ``8.7e-7`` of the peak (points) and from
-  ``5.3e-7`` to ``6.0e-7`` (HEALPix). ``mixed`` and ``double`` are
+  ``5.3e-7`` to ``6.0e-7`` (HEALPix). The ``float32`` sum's error grows with
+  the number of terms: on a 20,000-source point sky the review measured
+  ``9.4e-7`` of the peak before and ``5.3e-6`` after. ``mixed`` and ``double`` are
   bit-identical to before on NumPy, JAX and Dask for those skies; ``extended``
   was not measured, because the measuring platform has no ``float128``. Provenance records only the remaining keys, so
   ``provenance_sha256`` changes for every run, while ``scientific_sha256`` is

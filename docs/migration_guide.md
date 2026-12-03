@@ -1103,9 +1103,13 @@ What to change:
 
 The sum over sources (and over HEALPix pixels) runs at the `accumulation`
 precision on every backend: the phasor is formed in float64 and cast to the
-accumulation dtype after the exponential. This changes only `single`, whose sum
-is complex64; `mixed` and `double` were bit-identical to before on the
-measured point and HEALPix skies, on NumPy, JAX and Dask.
+accumulation dtype after the exponential. Of the presets this changes only
+`single`, whose sum is complex64; it also changes, as intended, every custom
+precision with `accumulation: float32`, whose sum was complex128 before. The
+error of a float32 sum grows with the number of sources (from 9.4e-7 to 5.3e-6
+of the peak on a 20,000-source sky under `single`). `mixed` and `double` were
+bit-identical to before on the measured point and HEALPix skies, on NumPy, JAX
+and Dask.
 
 Results under `fast` (now `mixed`) change: the phase is now float64. On one
 source at 150 MHz the old phase error was 3.1e-3 rad on a 10 km baseline and
