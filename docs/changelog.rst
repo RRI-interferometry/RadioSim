@@ -387,6 +387,111 @@ Changed
 Fixed
 ^^^^^
 
+- **Breaking:** bright-source subtraction fits overlapping candidates together,
+  and in automatic detection measures the flux each source leaves instead of
+  inferring it from the fit (queue row 121, the parts fix 40 left). What
+  changes:
+
+  - Candidates whose fitting patches share a pixel, directly or through a chain
+    of others, are fitted in one least-squares solve, each with its own Gaussian
+    and planar baseline on its own patch (a pixel's background is the baseline
+    of the candidate whose centre pixel is nearest), with an analytic sparse
+    Jacobian. Fitted one at a time, each fit held part of its neighbour. Sample:
+    100 and 60 Jy sources of FWHM 1.5 pixels at RA 20 deg, Dec 10 deg and 1 to 8
+    pixels east, NSIDE 32, 10 Jy limit, ``precise``, flux left read as the map's
+    sum less the 5 K background. On ``main`` (``4b404ac``), with the catalogue
+    and inpainting off, 1 to 2 pixels apart 155.3 to 177.8 Jy too much was
+    removed and 3 pixels apart 74.9 Jy was left; in detection, 4 pixels apart,
+    the map was ``ABOVE_THRESHOLD`` with 34.80 Jy left. Now 0.03 to 0.07 Jy is
+    left at every separation from 1 to 8 pixels with the catalogue (each fill
+    method and inpainting off) and from 3 to 8 pixels in detection, all
+    ``ABOVE_THRESHOLD``; at 1 to 2 pixels detection finds one candidate, as
+    before. Two catalogue sources less than half a pixel apart can exhaust the
+    solve's 2000 evaluations per candidate and are then ``fit_failed``. A
+    candidate alone is fitted as before: 576 maps of isolated sources (NSIDE 16
+    and 32, FWHM 1.5 to 6 pixels, 30 and 300 Jy, three positions, both presets,
+    all three fill settings, detection and catalogue) are bit-identical. The
+    solve costs time where candidates chain. Automatic detection on the
+    408 MHz Haslam map at a 30 Jy limit took 36 s against 23 s at NSIDE 32
+    (largest group 107 candidates) and 323 s against 109 s at NSIDE 64 (one
+    group of 1177 candidates along the Galactic plane took 318 s); NSIDE 128,
+    where that map gives a group of 4528 at a 10 Jy limit, was not timed.
+  - In automatic detection the report measures what each subtracted source
+    left on the finished map: the map less a local background, summed over the
+    pixels within the fitted centre's offset plus ``flux_left_radius_sigma``
+    fitted major-axis sigmas and over the fitting patch. The background is the
+    thin-plate spline through the known pixels within 3 neighbour steps of that
+    disc (the ``minimum_curvature`` surface), so a uniform background or a
+    uniform slope on the disc's tangent plane is removed to rounding (a 7.25 Jy
+    residual on such a background, on a disc of 103 pixels at NSIDE 32, came
+    back within 2.6e-13 Jy of its own pixel sum for slopes up to 50 Jy per
+    radian). ``flux_left_radius_sigma`` is required in
+    detection, with no default, rejected with a catalogue, and recorded in the
+    report (``SourceSubtractionReport.flux_left_radius_sigma``, a required
+    field). Before, the report took the fitted Gaussian's flux outside the patch
+    plus what inpainting put back, and the fit's planar baseline absorbed part
+    of the source. Sample: one source on a 5 K background at six positions (RA
+    20, 80, 140, 200, 225.03 and 279.25 deg, Dec 10, -20, 30, -5, 39.46 and
+    -26.08 deg; the last two drawn with ``numpy.random.default_rng(7)``), 14
+    fluxes from 15 to 3000 Jy (12 spaced evenly in log, plus 53.35 and 94.87
+    Jy), FWHM 1.5 to 5 pixels in steps of 0.5, 10 Jy limit, ``precise``, radius
+    5, 672 maps per cell. Maps counted removed with 10 Jy or more left, on
+    ``main`` and now:
+
+    =======  ======================  =====================  ===========
+    NSIDE    ``fitted_background``   ``minimum_curvature``  now (both)
+    =======  ======================  =====================  ===========
+    16       68 (up to 33.60 Jy)     25 (up to 32.24 Jy)    0
+    32       18 (up to 15.20 Jy)     8 (up to 13.50 Jy)     0
+    64       2 (up to 10.48 Jy)      2 (up to 10.47 Jy)     0
+    =======  ======================  =====================  ===========
+
+    No map of that sample with less than 10 Jy left is ``INCOMPLETE`` now. On a
+    background with a 3 K dipole added (axis (0.3, -0.5, 0.81), NSIDE 32), which
+    is not planar across the disc, 2 maps per method are still counted removed
+    with 10.13 and 10.46 Jy left (``main``: 20 and 8, up to 15.07 Jy), and 3 and
+    2 maps with 9.72 to 9.93 Jy left are ``INCOMPLETE``. The measurement is only
+    as good as the local background. On the Haslam map with no source at all
+    (40 positions per cell, ``default_rng(3)``, radius 5, Jy at 408 MHz), the
+    median of what it read for fits of FWHM 1.5, 3 and 5 pixels was 3.2, 8.3
+    and 26 Jy at NSIDE 128 above 30 deg of Galactic latitude, 17, 54 and 171 Jy
+    at NSIDE 64, and 100 to 1276 Jy at NSIDE 32; within 5 deg of the plane, 12
+    to 675 Jy at NSIDE 128 and 55 to 2678 Jy at NSIDE 64. On such maps most
+    detected sources are listed as not removed. The median was larger at radius
+    6 than at 5 in 26 of those 27 cells, and on the dipole sample the largest
+    error was 4.85 Jy at radius 6 against 1.93 Jy at 5; radius 4 cut off up to
+    0.8 Jy of a 3000 Jy source's residual on the flat background.
+  - A detected fit that ends on its width bound is judged by the same
+    measurement. It used to be ``width_at_bound`` and never counted removed: a
+    15 Jy source of FWHM 5.5 pixels at NSIDE 16 and 32 (two positions) left
+    5.97 to 6.50 Jy and was ``INCOMPLETE``; it is now counted removed. With
+    ``flux_limit_jy`` or more left the reason is still ``width_at_bound``.
+  - New unremoved reason ``unmeasured``: the measuring disc would reach beyond
+    60 deg of the source (at NSIDE 4, five sigmas of a fit on the width bound
+    are about 156 deg), or the known pixels around it do not span a plane.
+  - The disjointness check's rule for a ``per_channel`` map (rule 2.2b) also
+    reads where the catalogue's completeness starts: a catalogue complete only
+    from 500 Jy (or 11 Jy) was accepted beside a map subtracted per channel at
+    10 Jy, leaving 10 to 500 Jy in neither layer; it is refused now, as before
+    when the completeness ends below the highest scaled threshold.
+  - ``realistic_foreground_sky`` read a ``per_channel`` template's threshold as
+    a cut at one frequency. With a template subtracted per channel at 10 Jy
+    (150 MHz) and a catalogue at 150 MHz it refused a 5 Jy floor, which the
+    combine's per-channel cut makes safe, and accepted a 50 Jy floor, which
+    leaves 10 to 50 Jy in neither layer. It now requires the floor to be at
+    most the lowest per-channel threshold scaled from the recipe's channels to
+    the catalogue's frequency. Templates subtracted under ``reference``, every
+    registered one, are checked as before.
+  - Not changed (decision D19's documented limit): the detection gate reads the
+    fit, so a source wider than the fit's width cap is counted below the
+    threshold and left whole. Re-measured at RA 20 deg, Dec 10 deg and RA 80
+    deg, Dec -20 deg, NSIDE 16 and 32, ``fitted_background``: from FWHM 6
+    pixels for 15 Jy and 8 for 30 Jy at both positions, and for 100 Jy from 10
+    at one position and 12 at both, as the review measured. A source alone is
+    fitted as before, so this fix does not move that limit.
+  - Also in row 121, already fixed by fix 40 (``068812a``): a ``reference``
+    and a ``per_channel`` map combined with one catalogue raise.
+
 - **Breaking:** synthetic sources, and every other point source, now have a
   stated reference frequency or a flat spectrum, and random test-source
   declinations keep their resolution at a pole. What changes:
@@ -1470,8 +1575,8 @@ Fixed
       disjointness check, so beside a catalogue of the same source the source
       is counted twice: under the default policy the combined map held 3012.83
       Jy for the 3000 Jy source of FWHM 2.5 pixels at RA 140 deg, Dec 30 deg
-      (NSIDE 32), and 111.10 Jy for the 100 Jy one of FWHM 4 pixels. The fix
-      is a local background model in the fit, queued separately.
+      (NSIDE 32), and 111.10 Jy for the 100 Jy one of FWHM 4 pixels. Fixed
+      later by measuring the flux left (row 121).
     * The gate reads the capped fit's integrated flux, so a source wider than
       the cap can be counted below the threshold and left whole, with the map
       ``ABOVE_THRESHOLD``. Where that starts depends on the source's flux. At
