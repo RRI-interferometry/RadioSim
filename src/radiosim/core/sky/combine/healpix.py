@@ -25,6 +25,7 @@ from ..containers.constants import (
     brightness_temp_to_flux_density,
     flux_density_to_brightness_temp,
     rayleigh_jeans_factor,
+    rayleigh_jeans_kelvin_per_jansky,
     require_planck_temperatures,
 )
 from ..containers.spectral import (
@@ -198,18 +199,18 @@ class _BrightnessStrategy:
             t_map, freq, omega, method=BrightnessConversion.PLANCK
         )
 
-    def point_i_scale(self, rj_factor: float) -> float:
+    def point_i_scale(self, kelvin_per_jansky: float) -> float:
         """Multiplier applied to binned point Stokes-I flux (Jy)."""
-        return _rj_inv(rj_factor) if self.kelvin_space else 1.0
+        return kelvin_per_jansky if self.kelvin_space else 1.0
 
     def accum_i_to_tb(
-        self, accum: np.ndarray, freq: float, omega: float, rj_factor: float
+        self, accum: np.ndarray, freq: float, omega: float, kelvin_per_jansky: float
     ) -> np.ndarray:
         """Read the finished Stokes-I accumulator back in the target label."""
         if self.kelvin_space:
             return accum
         if self.target is BrightnessConversion.RAYLEIGH_JEANS:
-            return accum * _rj_inv(rj_factor)
+            return accum * kelvin_per_jansky
         # Planck target: an exactly empty pixel (0 Jy) reads back as exactly
         # 0 K; a negative or non-finite accumulated flux raises.
         try:
@@ -233,17 +234,13 @@ class _BrightnessStrategy:
         """Multiplier applied to a diffuse polarized map (always K_RJ)."""
         return 1.0 if self.kelvin_space else rj_factor
 
-    def point_pol_scale(self, rj_factor: float) -> float:
+    def point_pol_scale(self, kelvin_per_jansky: float) -> float:
         """Multiplier applied to binned point polarized flux (Jy)."""
-        return _rj_inv(rj_factor) if self.kelvin_space else 1.0
+        return kelvin_per_jansky if self.kelvin_space else 1.0
 
-    def pol_accum_to_k(self, rj_factor: float) -> float:
+    def pol_accum_to_k(self, kelvin_per_jansky: float) -> float:
         """Multiplier converting the polarization accumulator back to K_RJ."""
-        return 1.0 if self.kelvin_space else _rj_inv(rj_factor)
-
-
-def _rj_inv(rj_factor: float) -> float:
-    return 1.0 / rj_factor if rj_factor != 0 else 0.0
+        return 1.0 if self.kelvin_space else kelvin_per_jansky
 
 
 def _make_strategy(
@@ -485,10 +482,14 @@ def combine_healpix(
 
     for freq_idx, freq_hz in enumerate(ref_freqs):
         freq = float(freq_hz)
+        # Each direction has its own factor, rounded once: K -> Jy multiplies
+        # by ``rj_factor`` and Jy -> K by ``kelvin_per_jansky``, never by
+        # ``1 / rj_factor``.
         rj_factor = rayleigh_jeans_factor(freq, omega_pixel)
-        point_i_scale = strategy.point_i_scale(rj_factor)
+        kelvin_per_jansky = rayleigh_jeans_kelvin_per_jansky(freq, omega_pixel)
+        point_i_scale = strategy.point_i_scale(kelvin_per_jansky)
         diffuse_pol_scale = strategy.diffuse_pol_scale(rj_factor)
-        point_pol_scale = strategy.point_pol_scale(rj_factor)
+        point_pol_scale = strategy.point_pol_scale(kelvin_per_jansky)
 
         # The accumulators work in the strategy's units: Kelvin when every
         # input and the target are RJ (bit-exact, no round-trip), Jy otherwise.
@@ -556,12 +557,12 @@ def combine_healpix(
 
         # --- Read back Stokes I as brightness temperature ---
         combined_I[freq_idx] = strategy.accum_i_to_tb(
-            accum_i, freq, omega_pixel, rj_factor
+            accum_i, freq, omega_pixel, kelvin_per_jansky
         ).astype(hp_dtype)
 
         # --- Polarization: accumulator → K_RJ (identity in K, ÷rj from Jy)
         if any_pol:
-            pol_to_k = strategy.pol_accum_to_k(rj_factor)
+            pol_to_k = strategy.pol_accum_to_k(kelvin_per_jansky)
             combined_Q[freq_idx] = (accum_q * pol_to_k).astype(hp_dtype)
             combined_U[freq_idx] = (accum_u * pol_to_k).astype(hp_dtype)
             combined_V[freq_idx] = (accum_v * pol_to_k).astype(hp_dtype)
