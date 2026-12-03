@@ -13,6 +13,7 @@ column and dropping a blank value, as VizieR does.
 
 from __future__ import annotations
 
+import math
 import re
 from typing import Any
 
@@ -405,4 +406,42 @@ def test_yaml_racs_requires_its_table():
     with pytest.raises(ValueError, match="table is required"):
         parse_sky_source_config(
             {"kind": "racs_mid", "options": {"flux_quantity": "peak"}}
+        )
+
+
+def test_racs_sends_the_flux_limit_in_the_column_unit(recording_tap):
+    """The RACS flux columns are mJy (CASDA TAP_SCHEMA): 0.1 Jy is sent as
+    100, never as 0.1."""
+    loader_registry.loader("racs")(
+        "mid",
+        0.1,
+        precision=PRECISION,
+        table="components",
+        flux_quantity="peak",
+        spectral_index="fixed",
+        fixed_spectral_index=0.0,
+    )
+    (query,) = recording_tap.queries
+    sent = float(re.search(r"WHERE peak_flux >= (\S+)", query).group(1))
+    assert math.isclose(sent, 100.0, rel_tol=1e-12)
+
+
+@pytest.mark.parametrize(
+    ("kind", "quantity"), [("nvss", "peak"), ("vlssr", "integrated"), ("3c", "peak")]
+)
+def test_yaml_refuses_a_quantity_the_catalogue_does_not_publish(kind, quantity):
+    """The parent accepted it at validation and refused it only at load."""
+    with pytest.raises(ValueError, match=f"publishes no '{quantity}' flux"):
+        parse_sky_source_config(
+            {
+                "kind": kind,
+                "options": {
+                    "vizier_host": VIZIER_HOST,
+                    "flux_limit": 0.01,
+                    "flux_quantity": quantity,
+                    "spectral_index": "fixed",
+                    "fixed_spectral_index": -0.7,
+                    **({"source_sizes": "none"} if kind == "nvss" else {}),
+                },
+            }
         )

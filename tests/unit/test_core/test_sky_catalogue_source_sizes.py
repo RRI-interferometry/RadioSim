@@ -412,6 +412,29 @@ def test_tgss_flux_ratio_deconvolves_the_resolved_rows(served):
     ) in notes
 
 
+def test_the_flux_ratio_envelope_is_the_paper_s_two_sigma_about_1_071(served):
+    """At SNR 100, sigma = 0.029183 and the threshold 1.071 + 2 sigma =
+    1.12937. A ratio of 1.125 lies above a 1 sigma envelope (1.10018) and
+    above a 2 sigma one about 1.063 (1.12137), yet is unresolved; 1.135 is
+    resolved."""
+    rows = [
+        _row(Stotal=112.5, Maj=40.0, Min=30.0, PA=10.0),
+        _row(Stotal=113.5, Maj=40.0, Min=30.0, PA=10.0),
+    ]
+    assert [
+        _flux_ratio_resolved(r["Stotal"], r["Speak"], r["Noise"]) for r in rows
+    ] == [
+        False,
+        True,
+    ]
+    served(_tgss(rows))
+    sky = _load("tgss", source_sizes="intrinsic", resolved_test="flux_ratio")
+    order = np.argsort(np.asarray(sky.point.ra_rad))
+    np.testing.assert_allclose(
+        _morphology(sky)[order][:, 0], [0.0, math.sqrt(40**2 - 25**2)], rtol=1e-6
+    )
+
+
 def test_tgss_size_errors_compares_the_excess_over_the_beam_with_the_error(served):
     rows = [
         _row(Maj=30.0, e_Maj=1.0, Min=26.0, PA=5.0),  # 5 > 3 x 1: resolved

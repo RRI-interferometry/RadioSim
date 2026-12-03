@@ -189,9 +189,16 @@ def missing_catalogue_options(
         if not isinstance(entry, RacsCatalogEntry) and quantity in entry.fluxes:
             flux = entry.fluxes[str(quantity)]
         missing.append(flux_limit_message(_catalog_label(entry), flux, entry.freq_mhz))
-    if options.get("flux_quantity") is None:
-        offered = " or ".join(repr(q) for q in _offered_quantities(entry))
+    quantity = options.get("flux_quantity")
+    offered_quantities = _offered_quantities(entry)
+    if quantity is None:
+        offered = " or ".join(repr(q) for q in offered_quantities)
         missing.append(f"flux_quantity is required, with no default: give {offered}")
+    elif quantity not in offered_quantities:
+        missing.append(
+            f"{_catalog_label(entry)} publishes no {quantity!r} flux: give "
+            + " or ".join(repr(q) for q in offered_quantities)
+        )
     selections = getattr(entry, "row_selections", {})
     if len(selections) > 1 and options.get("row_selection") is None:
         missing.append(

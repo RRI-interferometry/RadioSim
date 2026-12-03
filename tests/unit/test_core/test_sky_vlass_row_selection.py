@@ -2013,6 +2013,30 @@ def test_a_stated_duplicate_partner_option_loads_the_other_entry(fake_vizier, pa
         assert "load_duplicate_partners" not in notes
 
 
+def test_the_partner_report_says_when_nothing_was_added(fake_vizier):
+    """The parent said the sample "no longer equals the authors' published
+    one" after adding no entry. The region holds P3 to U: P4's other entry
+    O4 is below 5 sigma, so nothing stands in."""
+    fake_vizier(_partner_table(), honour_constraints=True)
+    sky = loader_registry.loader("vlass")(
+        0.001,
+        region=SkyRegion.sky_circle(150.035, 2.0, 0.0175),
+        precision=PRECISION,
+        vizier_host=VIZIER_HOST,
+        row_selection="main_sample",
+        load_duplicate_partners=True,
+        **stated("vlass"),
+    )
+    notes = sky.provenance.notes.split("; ")
+    (report,) = [part for part in notes if part.startswith("load_duplicate_partners")]
+    assert report == (
+        "load_duplicate_partners added no other entry: no preferred entry here "
+        "is an empty island or fails row_selection=main_sample with another entry "
+        "that "
+        "passes it, so the sample is the selection's own"
+    )
+
+
 def test_the_duplicate_partner_option_is_refused_for_another_catalogue():
     with pytest.raises(ValueError, match="load_duplicate_partners applies only"):
         vizier_core._load_from_vizier_catalog(

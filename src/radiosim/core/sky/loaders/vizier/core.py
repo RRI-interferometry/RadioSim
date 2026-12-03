@@ -2305,12 +2305,23 @@ def _with_duplicate_partners(
             for name, values in partners.arrays().items()
         }
     )
-    report = (
-        f"load_duplicate_partners added {int(np.count_nonzero(add)):,} other "
-        f"entries ({float(np.sum(added.flux_jy)):.6g} Jy) whose preferred entry "
-        f"is an empty island or fails row_selection={selection}; the sample "
-        "no longer equals the authors' published one"
-    )
+    # Count only the entries the load keeps: the server answers a cone that
+    # encloses the region, so some may lie outside it.
+    added = _apply_region_and_dedup(sources=added, region=region)
+    n_added = added.n_sources
+    if n_added:
+        report = (
+            f"load_duplicate_partners added {n_added:,} other entries "
+            f"({float(np.sum(added.flux_jy)):.6g} Jy) whose preferred entry is an "
+            f"empty island or fails row_selection={selection}, so the sample no "
+            "longer equals the authors' published one"
+        )
+    else:
+        report = (
+            "load_duplicate_partners added no other entry: no preferred entry "
+            f"here is an empty island or fails row_selection={selection} with "
+            "another entry that passes it, so the sample is the selection's own"
+        )
     logger.warning(f"Catalog '{catalog_key}': {report}.")
     return _concat_sources(sources, added), report
 

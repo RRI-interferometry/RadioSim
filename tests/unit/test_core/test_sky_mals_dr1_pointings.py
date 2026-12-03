@@ -60,9 +60,9 @@ def _sep_arcmin(a: str, b: str) -> float:
     return math.degrees(2 * math.asin(math.sqrt(h))) * 60
 
 
-def _two_detections() -> Table:
+def _two_detections(window: str = "spw2") -> Table:
     """The source once in the flagged pointing (44.127 mJy, nearer its centre)
-    and once in the quiet one (606.585 mJy), SPW2."""
+    and once in the quiet one (606.585 mJy), in ``window``."""
     ra, dec = j2000_name_position_deg(SOURCE)
     table = Table(
         {
@@ -70,14 +70,14 @@ def _two_detections() -> Table:
             "DEJ2000": [dec, dec + 1.0 / 3600.0],
             "Flux": [44.127, 606.585],
             "SpMALS": np.ma.masked_array(np.zeros(2, np.float32), mask=True),
-            "Freq": np.full(2, 1006.0, np.float32),
+            "Freq": np.full(2, 1006.0 if window == "spw2" else 1380.9, np.float32),
             "Pointing": [FLAGGED, QUIET],
             "SepPtg": np.array(
                 [_sep_arcmin(SOURCE, FLAGGED), _sep_arcmin(SOURCE, QUIET)], np.float32
             ),
             "Scode": ["S", "S"],
             "MajFWHM": [10.0, 10.0],
-            SPW_COLUMN: ["LSPW_2", "LSPW_2"],
+            SPW_COLUMN: [f"LSPW_{window[-1]}"] * 2,
         }
     )
     table["Freq"].unit = u.MHz
@@ -209,3 +209,23 @@ def test_the_registry_packages_the_paper_s_flags():
     dr2 = VIZIER_POINT_CATALOGS["mals_dr2"]
     assert dr2.flagged_images == ()
     assert dr2.resolve_repeat_detections("all").winner_noise_ratio is None
+
+
+def test_a_star_flag_does_not_drop_rows_in_spw9(fake_vizier):  # noqa: F811
+    """The star is for unusually high SPW2 rms (Sect. 5.2.1): in SPW9 the
+    flagged pointing's row stays under ``exclude``."""
+    fake_vizier(_two_detections("spw9"))
+    sky = loader_registry.loader("mals")(
+        flux_limit=0.0,
+        release="dr1",
+        allow_full_catalog=True,
+        precision=PRECISION,
+        vizier_host=VIZIER_HOST,
+        row_selection="spw9",
+        **(
+            stated("mals_dr1")
+            | {"flagged_pointings": "exclude", "winner_noise_ratio": 1e9}
+        ),
+    )
+    assert _mjy(sky) == [44.127]
+    assert "flagged_pointings=exclude: dropped no row" in sky.provenance.notes
