@@ -72,7 +72,7 @@ RTOL = max(1e-10, 32.0 * _EPS)
 EXPECTED_CONVENTIONS: dict[str, str] = {
     "pupil_profile_set": "radiosim.circular_stage1_pupil_profiles.v2",
     "aperture_normalization": "unmodified_ideal_aperture_v1",
-    "aperture_axes": "north_east_azimuth_north_through_east_v1",
+    "aperture_axes": "north_east_azimuth_north_through_east_v2",
     "support_mask": "radiosim.central_disk_outward_half_strip_ne.v1",
     "zernike_surface": "radiosim.real_unit_rms_disk_surface_height.v1",
     "aperture_method": "boundary_fitted_polar_gauss_legendre_v1",
@@ -403,6 +403,82 @@ def _voltage(
 def test_stage1_scientific_conventions_are_the_frozen_literals() -> None:
     """The convention record carries the exact documented mapping."""
     assert dict(STAGE1_SCIENTIFIC_CONVENTIONS) == EXPECTED_CONVENTIONS
+
+
+def test_the_fingerprinted_payload_carries_the_recorded_aperture_axes(
+    tmp_path: Path,
+) -> None:
+    """The beam fingerprint names the transform convention the record names.
+
+    ``aperture_axes`` is ``v2`` since the transform took the per-element sign
+    of ``K``; the payload that enters every aperture beam's fingerprint keeps
+    its own copy of the literal, so the two copies are held together here.
+    """
+    from radiosim.core.beam.models import (
+        _aperture_physics_payload,  # pyright: ignore[reportPrivateUsage]
+    )
+
+    system, _ = _beam_system(
+        tmp_path,
+        _analytic_beams(
+            aperture_physics=_aperture_block(
+                zernike_modes=[{"n": 2, "m": 0, "surface_height_coefficient_m": 0.05}]
+            )
+        ),
+    )
+    aperture = system.state.resolved.assignments[0].aperture_physics
+    payload = _aperture_physics_payload(aperture)
+
+    assert payload["aperture_axes"] == STAGE1_SCIENTIFIC_CONVENTIONS["aperture_axes"]
+    assert payload["aperture_axes"] == "north_east_azimuth_north_through_east_v2"
+
+
+@pytest.mark.parametrize(
+    ("aperture_physics", "assignment_fingerprints"),
+    [
+        # An even-m surface: its values did not move with the sign, its
+        # fingerprints do.  Under v1 they were 11ac49cd1e33a7d6890c3b5d2a49dcd7
+        # 70c6379b0a304874403f4706d9a73ca5 and 013edaa2e27c5bcc5db5998dfda2dd89
+        # d6069e8e31e12e60a5a191c4e008e96f.
+        pytest.param(
+            {"zernike_modes": [{"n": 2, "m": 0, "surface_height_coefficient_m": 5e-4}]},
+            (
+                "ef88410d40f1748fa0ae8c8fa7975d2d5f991ef1e6c98b295d76409feda9f44e",
+                "cd353ec53cb98416c0e902e515ce7420b25a231d521b9d4fea7ff053b31d73fa",
+            ),
+            id="aperture-defocus",
+        ),
+        # No aperture block: unchanged by the bump, byte for byte.
+        pytest.param(
+            None,
+            (
+                "43c675a4848329ae3c2aec4cf41e1513d5b320ed2e2ae9fbd9282623fd318af1",
+                "996ccd4ab8f68d23e43735dd5174709e8890d20d9f624b66f15dcec999596e34",
+            ),
+            id="no-aperture-block",
+        ),
+    ],
+)
+def test_aperture_axes_v2_moves_only_aperture_beam_fingerprints(
+    tmp_path: Path,
+    aperture_physics: dict[str, Any] | None,
+    assignment_fingerprints: tuple[str, str],
+) -> None:
+    """Every ``aperture_physics`` assignment has a new fingerprint; others keep theirs.
+
+    The pinned values were measured on 2026-12-02 in two fresh processes for a
+    uniform 14 m circular aperture on the fixture array; the no-block value is
+    the same before and after the ``aperture_axes`` bump.
+    """
+    block = None if aperture_physics is None else _aperture_block(**aperture_physics)
+    system, _ = _beam_system(tmp_path, _analytic_beams(aperture_physics=block))
+
+    fingerprints = tuple(
+        assignment.assignment_fingerprint
+        for assignment in system.state.resolved.assignments
+    )
+
+    assert fingerprints == assignment_fingerprints
 
 
 def test_zernike_upper_radial_order_bound_is_thirty_two() -> None:
@@ -1102,6 +1178,105 @@ def test_coma_aperture_matches_a_stored_oskar_station_with_coma_weights() -> Non
         if alt < 0.5 * np.pi
     ]
     assert float(np.max(np.abs(observed[direct] - record.beam[mirror]))) > 0.1
+
+
+def _cap_sample_wavevectors(
+    count: int, frequency_hz: float
+) -> tuple[np.ndarray, np.ndarray, float]:
+    """Return ``count`` directions of a fixed 13 x 20 grid and the wavelength.
+
+    Altitude 30 to 90 deg in 13 steps, azimuth 0 to 342 deg in 18 deg steps,
+    altitude-major.
+    """
+    altitude = np.radians(np.repeat(np.linspace(30.0, 90.0, 13), 20))[:count]
+    azimuth = np.radians(np.tile(np.arange(20) * 18.0, 13))[:count]
+    return altitude, azimuth, _SPEED_OF_LIGHT_M_PER_S / frequency_hz
+
+
+def _cap_response(
+    spec: Any, altitude: np.ndarray, azimuth: np.ndarray, wavelength_m: float
+) -> np.ndarray:
+    from radiosim.core.beam.aperture import evaluate_aperture_response
+
+    return evaluate_aperture_response(
+        spec,
+        altitude,
+        azimuth,
+        wavelength_m=wavelength_m,
+        real_dtype=np.dtype(np.float64),
+        complex_dtype=np.dtype(np.complex128),
+    )
+
+
+def test_a_batch_over_the_phase_cap_is_evaluated_as_its_two_halves(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The phase cap bounds one solve, not one call.
+
+    With the cap lowered to 5,000,000, one solve of these 8 directions needs
+    7,016,016 phase evaluations and one of 4 needs 3,508,008.  The 8-direction
+    call must equal the two 4-direction calls bit for bit, and a single
+    direction over the cap must still raise the cap error.
+    """
+    from radiosim.core.beam import aperture
+    from radiosim.core.beam.aperture import ApertureSpecification
+    from radiosim.core.beam.errors import BeamSamplingDerivationError
+
+    spec = ApertureSpecification(
+        diameter_m=14.0,
+        profile_kind="uniform",
+        pedestal=1.0,
+        epsilon=None,
+        legs=(),
+        modes=((2, 2, 0.002),),
+    )
+    altitude, azimuth, wavelength_m = _cap_sample_wavevectors(8, 150e6)
+    monkeypatch.setattr(aperture, "_MAX_PHASE_EVALUATIONS", 5_000_000)
+
+    whole = _cap_response(spec, altitude, azimuth, wavelength_m)
+    halves = np.concatenate(
+        [
+            _cap_response(spec, altitude[:4], azimuth[:4], wavelength_m),
+            _cap_response(spec, altitude[4:], azimuth[4:], wavelength_m),
+        ]
+    )
+    assert whole.tobytes() == halves.tobytes()
+
+    monkeypatch.setattr(aperture, "_MAX_PHASE_EVALUATIONS", 100_000)
+    with pytest.raises(BeamSamplingDerivationError, match="phase cap"):
+        _cap_response(spec, altitude[:1], azimuth[:1], wavelength_m)
+
+
+@pytest.mark.slow
+def test_the_reported_260_direction_call_runs_under_the_fixed_phase_cap() -> None:
+    """The row 127 case: ``Z_2^2`` 0.1 m, 14 m, 150 MHz, 260 directions.
+
+    One solve of the first 256 directions needs more than the fixed 2**28
+    phase evaluations (measured 268,468,992 when it stops); one of 128 needs
+    166,201,728.  The call must run and equal separate calls on 0:128,
+    128:256 and 256:260 bit for bit.
+    """
+    from radiosim.core.beam.aperture import ApertureSpecification
+
+    spec = ApertureSpecification(
+        diameter_m=14.0,
+        profile_kind="uniform",
+        pedestal=1.0,
+        epsilon=None,
+        legs=(),
+        modes=((2, 2, 0.1),),
+    )
+    altitude, azimuth, wavelength_m = _cap_sample_wavevectors(260, 150e6)
+
+    whole = _cap_response(spec, altitude, azimuth, wavelength_m)
+    pieces = np.concatenate(
+        [
+            _cap_response(spec, altitude[a:b], azimuth[a:b], wavelength_m)
+            for a, b in ((0, 128), (128, 256), (256, 260))
+        ]
+    )
+    assert whole.shape == (260,)
+    assert whole.tobytes() == pieces.tobytes()
 
 
 def test_composed_mask_and_phase_differ_from_a_product_of_far_field_factors(

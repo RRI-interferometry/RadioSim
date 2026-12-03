@@ -1654,7 +1654,7 @@ def _aperture_physics_payload(aperture: ResolvedAperturePhysics) -> dict[str, An
     payload: dict[str, Any] = {
         "normalization": aperture.normalization,
         "pupil_profile_set": "radiosim.circular_stage1_pupil_profiles.v2",
-        "aperture_axes": "north_east_azimuth_north_through_east_v1",
+        "aperture_axes": "north_east_azimuth_north_through_east_v2",
         "aperture_method": "boundary_fitted_polar_gauss_legendre_v1",
     }
     if aperture.blockage is not None:

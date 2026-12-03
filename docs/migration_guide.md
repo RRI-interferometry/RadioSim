@@ -1267,6 +1267,41 @@ Who is affected:
 Regenerate results of affected configurations. There is no option to restore
 the old sign. No characterization pin uses `aperture_physics`, and none moved.
 
+## Aperture-physics beam fingerprints and result digests change (2026-12-02)
+
+The aperture convention record now names the transform sign of the entry
+above: `aperture_axes` is `north_east_azimuth_north_through_east_v2` (`v1` was
+the mirrored sign). The record enters the fingerprint of every beam with a
+`beams.aperture_physics` block, so every such beam gets new assignment,
+state, handler and loaded fingerprints and a new `handler_id`, even where its
+values agree with the old ones to round-off (a central blockage alone,
+even-`m` modes). The beam model `definition_fingerprint` does not carry the
+block and does not change. Beams without an `aperture_physics` block keep
+every fingerprint byte for byte (measured on analytic models, a surface error,
+the Ruze diagnostic, a pointing offset and a shared FITS beam).
+
+Who is affected:
+
+- **Anything that compares or caches beam fingerprints** of an
+  aperture-physics beam: a stored fingerprint no longer matches a new run of
+  the same configuration. That is the intent: a result made with the old sign
+  must not look like one made with the new sign.
+- **Result digests.** The handler `scientific_fingerprint` enters
+  `scientific_sha256`, so the digest of every run with an `aperture_physics`
+  block changes, in `rime` and in `mmode`, while the visibilities themselves
+  do not change. Measured on `rime` (a uniform 14 m aperture with a 0.15
+  central blockage): `e2fa802e…` became `11c39089…`, visibilities
+  byte-identical. Measured on `mmode` (the SCI-004 `mmode_single_scalar_mode`
+  family, 2.5 m dish at 50 MHz, with a uniform taper and a 0.15 central
+  blockage): `e0609f1e…` became `43cd53ff…`, visibilities byte-identical.
+  Every `aperture_physics` beam that m-mode runs is affected: today that is
+  every such beam, and once m-mode refuses support legs and Zernike surfaces
+  it is a central blockage alone.
+
+Regenerate stored digests or fingerprints of affected runs; there is no option
+to keep the old ones. No governed m-mode file changed, and no characterization
+pin uses `aperture_physics`.
+
 ## `radiosim validate` runs the data-free setup checks; `init` writes a runnable template (2026-11-26)
 
 - `radiosim validate` now exits 1 for documents it used to accept and a run
