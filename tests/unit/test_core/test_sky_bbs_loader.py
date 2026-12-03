@@ -353,7 +353,7 @@ def test_region_filter_refusing_a_position_names_the_line(tmp_path, dec):
         f"far, POINT, 11deg, {dec}, 1\n",
         encoding="utf-8",
     )
-    region = SkyRegion.cone(ra_deg=10.0, dec_deg=20.0, radius_deg=30.0)
+    region = SkyRegion.sky_circle(ra_deg=10.0, dec_deg=20.0, radius_deg=30.0)
     with pytest.raises(ValueError) as excinfo:
         load_bbs(str(path), region=region, precision=PrecisionConfig.standard())
     assert re.match(

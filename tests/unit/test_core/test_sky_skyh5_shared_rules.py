@@ -856,7 +856,7 @@ def test_whole_sky_region_load_of_a_permuted_file_is_not_dense(
     with h5py.File(path, "r+") as handle:
         handle["Header/hpx_inds"][...] = permutation
 
-    healpix = _load(loader, path, region=SkyRegion.cone(0.0, 0.0, 180.0)).healpix
+    healpix = _load(loader, path, region=SkyRegion.sky_circle(0.0, 0.0, 180.0)).healpix
 
     # Every pixel is stored, none in its natural column.
     assert healpix.n_pixels == healpix.full_n_pixels

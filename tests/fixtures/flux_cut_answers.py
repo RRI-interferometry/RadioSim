@@ -56,34 +56,44 @@ WENSS_383_JY = 383 * 0.001
 
 # case: (catalogue, region, flux limit in Jy, row selection)
 CASES: dict[str, tuple[str, SkyRegion, float, str | None]] = {
-    "wenss_43mjy": ("wenss", SkyRegion.cone(180.0, 50.0, 1.0), 0.043, "sources"),
-    "wenss_42p5mjy": ("wenss", SkyRegion.cone(180.0, 50.0, 1.0), 0.0425, "sources"),
-    "wenss_4001mjy": ("wenss", SkyRegion.cone(180.0, 50.0, 3.0), 4.001, "sources"),
+    "wenss_43mjy": ("wenss", SkyRegion.sky_circle(180.0, 50.0, 1.0), 0.043, "sources"),
+    "wenss_42p5mjy": (
+        "wenss",
+        SkyRegion.sky_circle(180.0, 50.0, 1.0),
+        0.0425,
+        "sources",
+    ),
+    "wenss_4001mjy": (
+        "wenss",
+        SkyRegion.sky_circle(180.0, 50.0, 3.0),
+        4.001,
+        "sources",
+    ),
     "wenss_at_383": (
         "wenss",
-        SkyRegion.cone(178.5378333, 50.1988889, 10 * ARCSEC),
+        SkyRegion.sky_circle(178.5378333, 50.1988889, 10 * ARCSEC),
         WENSS_383_JY,
         "sources",
     ),
     "wenss_above_383": (
         "wenss",
-        SkyRegion.cone(178.5378333, 50.1988889, 10 * ARCSEC),
+        SkyRegion.sky_circle(178.5378333, 50.1988889, 10 * ARCSEC),
         float(np.nextafter(WENSS_383_JY, np.inf)),
         "sources",
     ),
     "mals_dr2_at_row": (
         "mals_dr2",
-        SkyRegion.cone(169.49892297947002, -5.94292790801, 2 * ARCSEC),
+        SkyRegion.sky_circle(169.49892297947002, -5.94292790801, 2 * ARCSEC),
         MALS_ROW_JY,
         "all",
     ),
     "mals_dr2_above_row": (
         "mals_dr2",
-        SkyRegion.cone(169.49892297947002, -5.94292790801, 2 * ARCSEC),
+        SkyRegion.sky_circle(169.49892297947002, -5.94292790801, 2 * ARCSEC),
         float(np.nextafter(MALS_ROW_JY, np.inf)),
         "all",
     ),
-    "nvss_4p1mjy": ("nvss", SkyRegion.cone(150.0, 2.0, 0.5), 0.0041, None),
+    "nvss_4p1mjy": ("nvss", SkyRegion.sky_circle(150.0, 2.0, 0.5), 0.0041, None),
 }
 
 

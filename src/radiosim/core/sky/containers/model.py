@@ -641,7 +641,8 @@ class SkyModel:
         Parameters
         ----------
         region : SkyRegion
-            Sky region to filter to (cone, box, or union).
+            Sky region to filter to (sky circle, coordinate range, sky rectangle,
+            or a union of them).
 
         Returns
         -------

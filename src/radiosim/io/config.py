@@ -278,38 +278,131 @@ def _validate_nside(value: int) -> int:
     return value
 
 
-class SkyRegionEntryConfig(StrictFrozenModel):
-    """One immutable cone or box region input."""
+_RA_DEG = Annotated[float, Field(ge=0.0, lt=360.0, allow_inf_nan=False)]
+_DEC_DEG = Annotated[float, Field(ge=-90.0, le=90.0, allow_inf_nan=False)]
+_RA_BOUND_DEG = Annotated[float, Field(ge=0.0, le=360.0, allow_inf_nan=False)]
+_REGION_SHAPES = "'sky_circle', 'coordinate_range' or 'sky_rectangle'"
 
-    shape: Literal["cone", "box"] = "cone"
-    center_ra_deg: Annotated[float, Field(ge=0.0, lt=360.0, allow_inf_nan=False)]
-    center_dec_deg: Annotated[float, Field(ge=-90.0, le=90.0, allow_inf_nan=False)]
-    radius_deg: (
-        Annotated[float, Field(gt=0.0, le=180.0, allow_inf_nan=False)] | None
-    ) = None
-    width_deg: Annotated[float, Field(gt=0.0, le=360.0, allow_inf_nan=False)] | None = (
-        None
-    )
-    height_deg: (
-        Annotated[float, Field(gt=0.0, le=180.0, allow_inf_nan=False)] | None
-    ) = None
 
+class SkyCircleRegionConfig(StrictFrozenModel):
+    """Every point within ``radius_deg`` of a centre (great-circle distance,
+    boundary included)."""
+
+    shape: Literal["sky_circle"]
+    center_ra_deg: _RA_DEG
+    center_dec_deg: _DEC_DEG
+    radius_deg: Annotated[float, Field(gt=0.0, le=180.0, allow_inf_nan=False)]
+
+
+class CoordinateRangeRegionConfig(StrictFrozenModel):
+    """Explicit right-ascension and declination bounds, every bound included.
+
+    ``ra_min_deg`` greater than ``ra_max_deg`` wraps through right ascension
+    0; ``0`` to ``360`` is every right ascension. A declination bound may be a
+    pole exactly, and then holds that pole whatever its right ascension.
+    """
+
+    shape: Literal["coordinate_range"]
+    ra_min_deg: _RA_BOUND_DEG
+    ra_max_deg: _RA_BOUND_DEG
+    dec_min_deg: Annotated[float, Field(allow_inf_nan=False)]
+    dec_max_deg: Annotated[float, Field(allow_inf_nan=False)]
+
+    @field_validator("dec_min_deg", "dec_max_deg")
+    @classmethod
+    def declination_within_the_poles(cls, value: float) -> float:
+        if not -90.0 <= value <= 90.0:
+            raise ValueError(
+                f"must be in [-90, 90], got {value}: a coordinate range cannot "
+                "extend across a pole; use shape 'sky_rectangle' for a region "
+                "that does"
+            )
+        return value
+
+    @model_validator(mode="after")
+    def bounds_are_ordered(self) -> CoordinateRangeRegionConfig:
+        if self.ra_min_deg == self.ra_max_deg:
+            raise ValueError(
+                f"ra_min_deg and ra_max_deg are equal ({self.ra_min_deg}): give 0 "
+                "and 360 for every right ascension, or two different bounds"
+            )
+        if not self.dec_min_deg < self.dec_max_deg:
+            raise ValueError(
+                "dec_min_deg must be less than dec_max_deg, got "
+                f"{self.dec_min_deg} and {self.dec_max_deg}"
+            )
+        return self
+
+
+class SkyRectangleRegionConfig(StrictFrozenModel):
+    """A rectangle on the gnomonic plane tangent at the centre: full angular
+    ``width_deg`` (east-west) and ``height_deg`` (north-south) measured through
+    the centre, each below 180 degrees; edges are great circles."""
+
+    shape: Literal["sky_rectangle"]
+    center_ra_deg: _RA_DEG
+    center_dec_deg: _DEC_DEG
+    width_deg: Annotated[float, Field(gt=0.0, lt=180.0, allow_inf_nan=False)]
+    height_deg: Annotated[float, Field(gt=0.0, lt=180.0, allow_inf_nan=False)]
+
+
+SkyRegionEntryConfig = Annotated[
+    SkyCircleRegionConfig | CoordinateRangeRegionConfig | SkyRectangleRegionConfig,
+    Field(discriminator="shape"),
+]
+_SKY_REGION_ENTRY_ADAPTER: TypeAdapter[Any] = TypeAdapter(SkyRegionEntryConfig)
+_SkyRegionEntry = (
+    SkyCircleRegionConfig | CoordinateRangeRegionConfig | SkyRectangleRegionConfig
+)
 
 SkyRegionInput = SkyRegionEntryConfig | tuple[SkyRegionEntryConfig, ...] | None
 
+_RETIRED_REGION_SHAPES = {
+    "box": (
+        "region shape 'box' is retired: its width_deg read either as a span of "
+        "right ascension or as an angle on the sky. Use shape 'coordinate_range' "
+        "(ra_min_deg, ra_max_deg, dec_min_deg, dec_max_deg) for explicit bounds, "
+        "or shape 'sky_rectangle' (center_ra_deg, center_dec_deg, width_deg, "
+        "height_deg) for an angular rectangle centred on a sky position"
+    ),
+    "cone": (
+        "region shape 'cone' is retired: use shape 'sky_circle' (center_ra_deg, "
+        "center_dec_deg, radius_deg), the same great-circle circle with its "
+        "boundary included"
+    ),
+}
+
+
+def _check_region_shape(entry: Any) -> None:
+    """Refuse a region entry without a shape, or with a retired one, by name."""
+    if not isinstance(entry, Mapping):
+        return
+    mapping = cast(Mapping[str, Any], entry)
+    if "shape" not in mapping:
+        raise ValueError(
+            f"a region needs a shape: {_REGION_SHAPES}; there is no default"
+        )
+    shape = mapping["shape"]
+    if isinstance(shape, str) and shape in _RETIRED_REGION_SHAPES:
+        raise ValueError(_RETIRED_REGION_SHAPES[shape])
+
 
 def _copy_region_sequence(value: Any) -> Any:
-    if isinstance(value, list):
-        return tuple(cast(list[Any], value))
+    if isinstance(value, (list, tuple)):
+        entries = cast(Sequence[Any], value)
+        for entry in entries:
+            _check_region_shape(entry)
+        return tuple(entries)
+    _check_region_shape(value)
     return value
 
 
 def build_sky_region(
-    config: SkyRegionEntryConfig
-    | tuple[SkyRegionEntryConfig, ...]
-    | list[SkyRegionEntryConfig]
-    | dict[str, Any]
-    | list[dict[str, Any]]
+    config: _SkyRegionEntry
+    | tuple[_SkyRegionEntry, ...]
+    | list[_SkyRegionEntry]
+    | Mapping[str, Any]
+    | Sequence[Mapping[str, Any]]
     | None,
 ) -> Any:
     """Build a runtime ``SkyRegion`` from already validated config input."""
@@ -318,19 +411,25 @@ def build_sky_region(
 
     from radiosim.core.sky.operations.region import SkyRegion
 
-    def _build_one(entry: SkyRegionEntryConfig | dict[str, Any]) -> Any:
-        if not isinstance(entry, SkyRegionEntryConfig):
-            entry = SkyRegionEntryConfig.model_validate(entry)
-        if entry.shape == "cone":
-            assert entry.radius_deg is not None
-            return SkyRegion.cone(
-                entry.center_ra_deg,
-                entry.center_dec_deg,
-                entry.radius_deg,
+    def _build_one(entry: _SkyRegionEntry | Mapping[str, Any]) -> Any:
+        if isinstance(entry, Mapping):
+            # Validated input frozen into the runtime config arrives as a
+            # read-only mapping.
+            _check_region_shape(entry)
+            entry = _SKY_REGION_ENTRY_ADAPTER.validate_python(dict(entry))
+        if isinstance(entry, SkyCircleRegionConfig):
+            return SkyRegion.sky_circle(
+                entry.center_ra_deg, entry.center_dec_deg, entry.radius_deg
             )
-        assert entry.width_deg is not None
-        assert entry.height_deg is not None
-        return SkyRegion.box(
+        if isinstance(entry, CoordinateRangeRegionConfig):
+            return SkyRegion.coordinate_range(
+                entry.ra_min_deg,
+                entry.ra_max_deg,
+                entry.dec_min_deg,
+                entry.dec_max_deg,
+            )
+        assert isinstance(entry, SkyRectangleRegionConfig)
+        return SkyRegion.sky_rectangle(
             entry.center_ra_deg,
             entry.center_dec_deg,
             entry.width_deg,
@@ -338,8 +437,9 @@ def build_sky_region(
         )
 
     if isinstance(config, (list, tuple)):
-        return SkyRegion.union([_build_one(entry) for entry in config])
-    return _build_one(config)
+        entries = cast(Sequence[_SkyRegionEntry | Mapping[str, Any]], config)
+        return SkyRegion.union([_build_one(entry) for entry in entries])
+    return _build_one(cast(_SkyRegionEntry | Mapping[str, Any], config))
 
 
 class SkyFootprintInput(StrictFrozenModel):
@@ -2187,37 +2287,6 @@ class RadioSimConfig(StrictFrozenModel):
         return value
 
 
-def _region_semantic_issues(
-    region: SkyRegionInput,
-    path: str,
-) -> list[ConfigIssue]:
-    if region is None:
-        return []
-    entries = region if isinstance(region, tuple) else (region,)
-    issues: list[ConfigIssue] = []
-    for index, entry in enumerate(entries):
-        entry_path = f"{path}[{index}]" if isinstance(region, tuple) else path
-        if entry.shape == "cone" and entry.radius_deg is None:
-            issues.append(
-                ConfigIssue(
-                    f"{entry_path}.radius_deg",
-                    "region_missing_radius",
-                    "radius_deg is required when shape='cone'",
-                )
-            )
-        if entry.shape == "box":
-            for field in ("width_deg", "height_deg"):
-                if getattr(entry, field) is None:
-                    issues.append(
-                        ConfigIssue(
-                            f"{entry_path}.{field}",
-                            "region_missing_dimension",
-                            f"{field} is required when shape='box'",
-                        )
-                    )
-    return issues
-
-
 def _provenance_semantic_issues(
     provenance: SkyProvenanceInput | None,
     path: str,
@@ -3109,10 +3178,8 @@ def collect_semantic_issues(config: RadioSimConfig) -> tuple[ConfigIssue, ...]:
             )
         )
 
-    issues.extend(_region_semantic_issues(config.sky_model.region, "sky_model.region"))
     for index, source in enumerate(config.sky_model.sources):
         base = f"sky_model.sources[{index}]"
-        issues.extend(_region_semantic_issues(source.region, f"{base}.region"))
         issues.extend(
             _provenance_semantic_issues(
                 source.provenance_override, f"{base}.provenance_override"
@@ -4116,6 +4183,9 @@ __all__ = [
     "SkyModelConfig",
     "SkyModelPrecisionInput",
     "SkyProvenanceInput",
+    "CoordinateRangeRegionConfig",
+    "SkyCircleRegionConfig",
+    "SkyRectangleRegionConfig",
     "SkyRegionEntryConfig",
     "SkySourceConfig",
     "Skyh5MultifileSourceConfig",

@@ -66,13 +66,15 @@ _ENVIRONMENT_KEY = _environment_key()
 def _regions() -> dict[str, SkyRegion | None]:
     return {
         "sky": None,
-        "cone": SkyRegion.cone(150.0, -25.0, 3.0),
-        "box": SkyRegion.box(359.5, 40.0, 6.0, 4.0),
+        "cone": SkyRegion.sky_circle(150.0, -25.0, 3.0),
+        # The retired box (359.5, 40, 6 x 4 deg) as its coordinate range.
+        "box": SkyRegion.coordinate_range(356.5, 2.5, 38.0, 42.0),
         "union": SkyRegion.union(
             [
-                SkyRegion.cone(150.0, -25.0, 1.5),
-                SkyRegion.cone(151.5, -25.0, 1.5),
-                SkyRegion.box(152.5, -24.0, 2.0, 1.5),
+                SkyRegion.sky_circle(150.0, -25.0, 1.5),
+                SkyRegion.sky_circle(151.5, -25.0, 1.5),
+                # The retired box (152.5, -24, 2 x 1.5 deg) as its range.
+                SkyRegion.coordinate_range(151.5, 153.5, -24.75, -23.25),
             ]
         ),
     }

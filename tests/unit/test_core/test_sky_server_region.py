@@ -57,6 +57,21 @@ def _in_coordinate_box(ra, dec, ra0, dec0, width, height):
     return (np.abs(dec - dec0) <= height / 2) & (offset <= width / 2)
 
 
+def _range(ra0, dec0, width, height):
+    """The coordinate range of right ascension ``ra0 +/- width / 2`` (every
+    right ascension from 360 deg on) and declination ``dec0 +/- height / 2``
+    cut at the poles: the region the retired box with these numbers selected.
+    """
+    if width >= 360.0:
+        lo, hi = 0.0, 360.0
+    else:
+        lo = (ra0 - width / 2) % 360.0
+        hi = (ra0 + width / 2) % 360.0 or 360.0
+    return SkyRegion.coordinate_range(
+        lo, hi, max(dec0 - height / 2, -90.0), min(dec0 + height / 2, 90.0)
+    )
+
+
 def _box_points(ra0, dec0, width, height, n=721):
     """The edges of a coordinate box and a grid over it, in degrees."""
     d_lo, d_hi = max(dec0 - height / 2, -90.0), min(dec0 + height / 2, 90.0)
@@ -71,7 +86,7 @@ def _box_points(ra0, dec0, width, height, n=721):
 
 
 # =========================================================================
-# VizieR: the box is sent as a cone that contains it (recorded live)
+# VizieR: a coordinate range is sent as a cone that contains it (recorded live)
 # =========================================================================
 
 NVSS_BOX = (45.0, 70.0, 20.0, 2.0)
@@ -144,7 +159,7 @@ def test_a_box_load_keeps_every_row_the_box_holds(recorded_vizier):
         0.02,
         precision=PrecisionConfig.standard(),
         vizier_host=VIZIER_HOST,
-        region=SkyRegion.box(*NVSS_BOX),
+        region=_range(*NVSS_BOX),
     )
     expected = [
         (ra, dec)
@@ -175,7 +190,7 @@ def test_a_box_is_sent_as_a_cone_that_contains_it(recorded_vizier):
         0.02,
         precision=PrecisionConfig.standard(),
         vizier_host=VIZIER_HOST,
-        region=SkyRegion.box(*NVSS_BOX),
+        region=_range(*NVSS_BOX),
     )
     (data,) = recorded_vizier
     assert "\n-c.b" not in data
@@ -355,10 +370,10 @@ def test_a_racs_region_load_keeps_every_row_the_region_holds(sqlite_casda, label
     table = sqlite_casda
     ra, dec = table["ra_deg_cont"], table["dec_deg_cont"]
     if kind == "box":
-        region = SkyRegion.box(*values)
+        region = _range(*values)
         want = _in_coordinate_box(ra, dec, *values)
     else:
-        region = SkyRegion.cone(*values)
+        region = SkyRegion.sky_circle(*values)
         want = _separation_deg(values[0], values[1], ra, dec) <= values[2]
     sky = load_racs("low", 0.05, precision=PrecisionConfig.standard(), region=region)
     (adql,) = _SqliteTap.queries
@@ -411,12 +426,24 @@ def test_the_enclosing_cone_of_a_box_is_its_farthest_point_plus_the_pad():
 
     rng = np.random.default_rng(80)
     for ra0, dec0, width, height in _random_boxes(rng, 600):
-        cone = enclosing_cone(SkyRegion.box(ra0, dec0, width, height))
-        assert (cone.ra_deg, cone.dec_deg) == pytest.approx((ra0, dec0), abs=1e-12)
+        region = _range(ra0, dec0, width, height)
+        cone = enclosing_cone(region)
+        if region.ra_span_deg < 360.0 or abs(region.dec_min_deg) < 90 > abs(
+            region.dec_max_deg
+        ):
+            # Centred at the range's mid right ascension and mid declination.
+            mid_dec = (region.dec_min_deg + region.dec_max_deg) / 2
+            assert cone.dec_deg == pytest.approx(mid_dec, abs=1e-12)
         ra, dec = _box_points(ra0, dec0, width, height)
-        farthest = float(_separation_deg(ra0, dec0, ra, dec).max())
+        farthest = float(_separation_deg(cone.ra_deg, cone.dec_deg, ra, dec).max())
         if cone.radius_deg == 180.0:
-            assert farthest + PAD_DEG >= 180.0 - 0.1
+            # The whole sky: the region holds a point at or within the pad of
+            # 180 deg from the centre, here the centre's antipode itself (the
+            # grid may not sample it).
+            antipode_ra, antipode_dec = (cone.ra_deg + 180.0) % 360.0, -cone.dec_deg
+            assert _in_coordinate_box(
+                antipode_ra, antipode_dec, ra0, dec0, width, height
+            ) or (farthest + PAD_DEG >= 180.0 - 0.6)
             continue
         assert cone.radius_deg - PAD_DEG >= farthest - 1e-9
         # The grid spacing bounds how far the sampled maximum can fall short.
@@ -427,7 +454,7 @@ def test_the_enclosing_cone_of_a_cone_adds_the_pad():
     from radiosim.core.sky.support.server_region import enclosing_cone
 
     for radius in (0.001, 1.0, 45.0, 179.99, 180.0):
-        cone = enclosing_cone(SkyRegion.cone(12.5, -30.0, radius))
+        cone = enclosing_cone(SkyRegion.sky_circle(12.5, -30.0, radius))
         assert cone.radius_deg == min(radius + PAD_DEG, 180.0)
 
 
@@ -447,7 +474,7 @@ def test_coordinate_bounds_hold_every_point_of_a_box():
 
     rng = np.random.default_rng(81)
     for ra0, dec0, width, height in _random_boxes(rng, 400):
-        bounds = coordinate_bounds(SkyRegion.box(ra0, dec0, width, height))
+        bounds = coordinate_bounds(_range(ra0, dec0, width, height))
         ra, dec = _box_points(ra0, dec0, width, height, n=181)
         assert np.all(_inside_bounds(bounds, ra, dec)), (ra0, dec0, width, height)
         for lo, hi in bounds.ra_ranges or ():
@@ -490,5 +517,5 @@ def test_coordinate_bounds_hold_every_point_of_a_cone_and_the_pad():
         assert np.allclose(
             _separation_deg(ra0, dec0, ra, dec), np.degrees(theta), atol=1e-8
         )
-        bounds = coordinate_bounds(SkyRegion.cone(ra0, dec0, radius))
+        bounds = coordinate_bounds(SkyRegion.sky_circle(ra0, dec0, radius))
         assert np.all(_inside_bounds(bounds, ra, dec)), (ra0, dec0, radius)

@@ -62,7 +62,8 @@ def _adql_number(value: float) -> str:
 def _racs_region_predicate(region: SkyRegion, ra_col: str, dec_col: str) -> str:
     """ADQL predicate on the coordinate columns that contains ``region``.
 
-    Each cone or box of the region becomes plain ``BETWEEN`` ranges on the
+    Each part of the region (sky circle, coordinate range or sky rectangle)
+    becomes plain ``BETWEEN`` ranges on the
     same columns the loader trims on (:func:`coordinate_bounds`), with the
     right-ascension wrap at 0/360 written as two ranges, and the parts of a
     union are joined with ``OR``. No ADQL geometry (``BOX``, ``CIRCLE``) is

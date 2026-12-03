@@ -739,7 +739,8 @@ def _query_vizier_region(
 ) -> object:
     """One cone query that contains ``sub``; ``raw`` returns the HTTP response.
 
-    A cone or box region is sent as the cone of :func:`enclosing_cone`, never
+    A sky circle, coordinate range or sky rectangle is sent as the cone of
+    :func:`enclosing_cone`, never
     as VizieR's own box, whose shape is not RadioSim's coordinate box; the
     loader's exact trim then decides which rows are in ``sub``.
     """
@@ -920,7 +921,7 @@ def _fetch_vizier_catalog(
     table's ``meta`` (:data:`_ROW_LIMIT_META`); one the server cut off without
     being asked to raises.
 
-    Invariant: ``None`` is returned, and a sub-cone of a union is skipped, only
+    Invariant: ``None`` is returned, and a part of a union is skipped, only
     if one single VizieR answer was an HTTP 200 VOTable with no error, no
     warning that a requested or constrained column is unknown in
     ``info.vizier_table``, no row in that table, and no row in any other
@@ -991,7 +992,7 @@ def _fetch_vizier_catalog(
                     all_tables.append(_require_table(tables, info))
                     n_stopped += _stopped_at_row_limit(v, all_tables[-1], max_rows)
                 else:
-                    # An errored sub-cone raises; only a genuinely empty one
+                    # An errored part raises; only a genuinely empty one
                     # is skipped.
                     _check_empty_answer(
                         _query_vizier_region(v, sub, info.vizier_table, raw=True),
@@ -1818,8 +1819,8 @@ def _load_from_vizier_catalog(
     brightness_conversion : str, default="rayleigh-jeans"
         Conversion method: "planck" or "rayleigh-jeans".
     region : SkyRegion, optional
-        If given, only sources inside this sky region are loaded. Each cone
-        or box of the region is sent to VizieR as one cone that contains it
+        If given, only sources inside this sky region are loaded. Each part
+        of the region is sent to VizieR as one cone that contains it
         with a margin (:func:`~radiosim.core.sky.support.server_region.enclosing_cone`),
         never as VizieR's own box; the client-side trim
         :func:`~radiosim.core.sky.support.region_filter.apply_point_region_filter`

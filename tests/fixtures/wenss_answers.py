@@ -81,44 +81,56 @@ HIGH_JY = 1e6
 
 
 def _union(*cones: tuple[float, float, float]) -> SkyRegion:
-    return SkyRegion.union([SkyRegion.cone(ra, dec, r) for ra, dec, r in cones])
+    return SkyRegion.union([SkyRegion.sky_circle(ra, dec, r) for ra, dec, r in cones])
 
 
 # case: (region, flux limit in Jy or None for the loader default, max_rows)
 CASES: dict[str, tuple[SkyRegion | None, float | None, int | None]] = {
-    "main_10as": (SkyRegion.cone(178.5378333, 50.1988889, 10 * ARCSEC), 0.0, None),
-    "main_m_10as": (SkyRegion.cone(179.3643333, 49.5833889, 10 * ARCSEC), 0.0, None),
-    "main_1deg": (SkyRegion.cone(180.0, 50.0, 1.0), 0.0, None),
-    "main_3deg": (SkyRegion.cone(180.0, 50.0, 3.0), None, None),
-    "main_box": (SkyRegion.box(180.0, 50.0, 2.0, 2.0), 0.0, None),
-    "main_union": (_union((180.0, 50.0, 0.5), (180.6, 50.3, 0.5)), 0.0, None),
-    "max_rows": (None, None, 25),
-    "polar_1deg": (SkyRegion.cone(90.0, 82.0, 1.0), 0.0, None),
-    "pole_1deg": (SkyRegion.cone(0.0, 90.0, 1.0), 0.0, None),
-    "overlap_1deg": (SkyRegion.cone(0.0, 75.2, 1.0), 0.0, None),
-    "overlap_3deg": (SkyRegion.cone(210.0, 75.2, 3.0), None, None),
-    "overlap_box": (SkyRegion.box(120.0, 75.2, 4.0, 1.0), 0.0, None),
-    "overlap_union": (_union((100.0, 74.9, 0.4), (100.0, 75.5, 0.4)), 0.0, None),
-    "overlap_pair_10as": (SkyRegion.cone(213.6013, 75.1137, 10 * ARCSEC), 0.0, None),
-    "overlap_polar_10as": (
-        SkyRegion.cone(180.581417, 75.049, 10 * ARCSEC),
+    "main_10as": (
+        SkyRegion.sky_circle(178.5378333, 50.1988889, 10 * ARCSEC),
         0.0,
         None,
     ),
-    "ra0_box": (SkyRegion.box(0.0, 60.0, 2.0, 1.0), 0.0, None),
-    "main_only_0p25deg": (SkyRegion.cone(0.7243, 75.2653, 0.25), 0.0, None),
+    "main_m_10as": (
+        SkyRegion.sky_circle(179.3643333, 49.5833889, 10 * ARCSEC),
+        0.0,
+        None,
+    ),
+    "main_1deg": (SkyRegion.sky_circle(180.0, 50.0, 1.0), 0.0, None),
+    "main_3deg": (SkyRegion.sky_circle(180.0, 50.0, 3.0), None, None),
+    "main_box": (SkyRegion.coordinate_range(179.0, 181.0, 49.0, 51.0), 0.0, None),
+    "main_union": (_union((180.0, 50.0, 0.5), (180.6, 50.3, 0.5)), 0.0, None),
+    "max_rows": (None, None, 25),
+    "polar_1deg": (SkyRegion.sky_circle(90.0, 82.0, 1.0), 0.0, None),
+    "pole_1deg": (SkyRegion.sky_circle(0.0, 90.0, 1.0), 0.0, None),
+    "overlap_1deg": (SkyRegion.sky_circle(0.0, 75.2, 1.0), 0.0, None),
+    "overlap_3deg": (SkyRegion.sky_circle(210.0, 75.2, 3.0), None, None),
+    "overlap_box": (SkyRegion.coordinate_range(118.0, 122.0, 74.7, 75.7), 0.0, None),
+    "overlap_union": (_union((100.0, 74.9, 0.4), (100.0, 75.5, 0.4)), 0.0, None),
+    "overlap_pair_10as": (
+        SkyRegion.sky_circle(213.6013, 75.1137, 10 * ARCSEC),
+        0.0,
+        None,
+    ),
+    "overlap_polar_10as": (
+        SkyRegion.sky_circle(180.581417, 75.049, 10 * ARCSEC),
+        0.0,
+        None,
+    ),
+    "ra0_box": (SkyRegion.coordinate_range(359.0, 1.0, 59.5, 60.5), 0.0, None),
+    "main_only_0p25deg": (SkyRegion.sky_circle(0.7243, 75.2653, 0.25), 0.0, None),
     "split_main_side": (
-        SkyRegion.cone(356.926125, 75.3656667, 4.5 * ARCSEC),
+        SkyRegion.sky_circle(356.926125, 75.3656667, 4.5 * ARCSEC),
         0.0,
         None,
     ),
     "split_polar_side": (
-        SkyRegion.cone(356.9158333, 75.3646389, 4.5 * ARCSEC),
+        SkyRegion.sky_circle(356.9158333, 75.3646389, 4.5 * ARCSEC),
         0.0,
         None,
     ),
-    "main_m_polar_s": (SkyRegion.cone(319.56325, 75.1933333, 0.1), 0.0, None),
-    "main_s_polar_m": (SkyRegion.cone(8.445375, 75.6396389, 0.05), 0.0, None),
+    "main_m_polar_s": (SkyRegion.sky_circle(319.56325, 75.1933333, 0.1), 0.0, None),
+    "main_s_polar_m": (SkyRegion.sky_circle(8.445375, 75.6396389, 0.05), 0.0, None),
 }
 
 # Reference answers: every documented column (no flux constraint) of a cone that
@@ -136,24 +148,28 @@ REFERENCE_COLUMNS = (
     "Frame",
 )
 REFERENCES: dict[str, SkyRegion] = {
-    "overlap_1deg": SkyRegion.cone(0.0, 75.2, 1.15),
-    "overlap_3deg": SkyRegion.cone(210.0, 75.2, 3.15),
-    "overlap_box": SkyRegion.cone(120.0, 75.2, 0.9),
-    "overlap_union": SkyRegion.cone(100.0, 75.2, 0.9),
-    "overlap_pair_10as": SkyRegion.cone(213.6013, 75.1137, 0.15),
-    "overlap_polar_10as": SkyRegion.cone(180.581417, 75.049, 0.15),
-    "main_only_0p25deg": SkyRegion.cone(0.7243, 75.2653, 0.4),
-    "split_main_side": SkyRegion.cone(356.926125, 75.3656667, 0.15),
-    "split_polar_side": SkyRegion.cone(356.9158333, 75.3646389, 0.15),
-    "main_m_polar_s": SkyRegion.cone(319.56325, 75.1933333, 0.25),
-    "main_s_polar_m": SkyRegion.cone(8.445375, 75.6396389, 0.2),
+    "overlap_1deg": SkyRegion.sky_circle(0.0, 75.2, 1.15),
+    "overlap_3deg": SkyRegion.sky_circle(210.0, 75.2, 3.15),
+    "overlap_box": SkyRegion.sky_circle(120.0, 75.2, 0.9),
+    "overlap_union": SkyRegion.sky_circle(100.0, 75.2, 0.9),
+    "overlap_pair_10as": SkyRegion.sky_circle(213.6013, 75.1137, 0.15),
+    "overlap_polar_10as": SkyRegion.sky_circle(180.581417, 75.049, 0.15),
+    "main_only_0p25deg": SkyRegion.sky_circle(0.7243, 75.2653, 0.4),
+    "split_main_side": SkyRegion.sky_circle(356.926125, 75.3656667, 0.15),
+    "split_polar_side": SkyRegion.sky_circle(356.9158333, 75.3646389, 0.15),
+    "main_m_polar_s": SkyRegion.sky_circle(319.56325, 75.1933333, 0.25),
+    "main_s_polar_m": SkyRegion.sky_circle(8.445375, 75.6396389, 0.2),
 }
 
 EMPTY_CASES: dict[str, tuple[SkyRegion | None, float | None, int | None]] = {
-    "empty_blank_10as": (SkyRegion.cone(180.0, 50.0, 10 * ARCSEC), 0.0, None),
-    "empty_10as": (SkyRegion.cone(178.5378333, 50.1988889, 10 * ARCSEC), HIGH_JY, None),
-    "empty_1deg": (SkyRegion.cone(0.0, 75.2, 1.0), HIGH_JY, None),
-    "empty_box": (SkyRegion.box(180.0, 50.0, 2.0, 2.0), HIGH_JY, None),
+    "empty_blank_10as": (SkyRegion.sky_circle(180.0, 50.0, 10 * ARCSEC), 0.0, None),
+    "empty_10as": (
+        SkyRegion.sky_circle(178.5378333, 50.1988889, 10 * ARCSEC),
+        HIGH_JY,
+        None,
+    ),
+    "empty_1deg": (SkyRegion.sky_circle(0.0, 75.2, 1.0), HIGH_JY, None),
+    "empty_box": (SkyRegion.coordinate_range(179.0, 181.0, 49.0, 51.0), HIGH_JY, None),
     "empty_union": (_union((180.0, 50.0, 0.5), (180.6, 50.3, 0.5)), HIGH_JY, None),
     "empty_max_rows": (None, HIGH_JY, 25),
 }

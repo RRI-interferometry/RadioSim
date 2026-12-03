@@ -27,7 +27,7 @@ from radiosim.core.sky.containers.constants import (
     flux_density_to_brightness_temp,
 )
 from radiosim.core.sky.containers.model import SkyFormat
-from radiosim.core.sky.operations.region import ConeRegion
+from radiosim.core.sky.operations.region import SkyCircleRegion
 from radiosim.core.sky.registry import loader_registry
 from radiosim.core.sky.support.brightness import skyh5_stokes_slice_to_kelvin
 from tests.fixtures.configs import valid_config_mapping
@@ -383,7 +383,7 @@ class TestPointBranch:
             flux_jy=[1.0, 2.0, 3.0],
         )
         # Cone around RA=120, Dec=0 with generous radius; keep only middle source.
-        region = ConeRegion(ra_deg=120.0, dec_deg=0.0, radius_deg=1.0)
+        region = SkyCircleRegion(ra_deg=120.0, dec_deg=0.0, radius_deg=1.0)
         loader = loader_registry.loader("skyh5_multifile")
         sky = loader(
             filenames=[str(tmp_path / "a.skyh5"), str(tmp_path / "b.skyh5")],
@@ -983,7 +983,7 @@ _INDEX_CHANNELS_HZ = (100e6, 120e6)
 _INDEX_REGION_RA_DEG = 40.0
 _INDEX_REGION_DEC_DEG = 20.0
 _INDEX_REGION_RADIUS_DEG = 50.0
-_INDEX_REGION = ConeRegion(
+_INDEX_REGION = SkyCircleRegion(
     ra_deg=_INDEX_REGION_RA_DEG,
     dec_deg=_INDEX_REGION_DEC_DEG,
     radius_deg=_INDEX_REGION_RADIUS_DEG,
@@ -1097,7 +1097,7 @@ def _loaded_ring_maps(healpix: object, channel: int) -> list[np.ndarray]:
 def _region_ring_mask() -> np.ndarray:
     """RING pixels whose centre lies inside ``_INDEX_REGION``, from geometry.
 
-    The loader selects pixels with ``ConeRegion.healpix_mask``; this mask
+    The loader selects pixels with ``SkyCircleRegion.healpix_mask``; this mask
     compares healpy's pixel-centre vectors with the cone axis directly, so a
     defect in the region code cannot cancel between the two.
     """

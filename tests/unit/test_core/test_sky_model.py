@@ -341,7 +341,7 @@ class TestFilteringAndAccessors:
             frequencies=observation_frequencies,
             clear_other=False,
         )
-        region = SkyRegion.cone(
+        region = SkyRegion.sky_circle(
             np.rad2deg(test_sky.point.ra_rad[0]),
             np.rad2deg(test_sky.point.dec_rad[0]),
             2.0,

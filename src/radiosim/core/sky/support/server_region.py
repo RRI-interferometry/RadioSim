@@ -6,13 +6,13 @@ trim (:func:`~radiosim.core.sky.support.region_filter.apply_point_region_filter`
 alone decides membership. The answer therefore never depends on how a server
 defines a box, a circle or the right-ascension wrap at 0/360 degrees.
 
-- :func:`enclosing_cone` gives one cone around a cone or box region, for
-  VizieR. VizieR's own box (``-c.bd``) is not a coordinate box: its edges
+- :func:`enclosing_cone` gives one cone around a sky circle, coordinate
+  range or sky rectangle, for VizieR. VizieR's own box (``-c.bd``) is not a coordinate box: its edges
   away from the equator lie inside a constant-declination line, and a load
-  through it lost rows that the box contains (NVSS, a 20 x 4 deg box at
-  declination +30: 99 of 3,017 rows, CfA, 2026-12-02).
+  through it lost rows that the box contains (NVSS, a coordinate range of 20
+  x 4 deg at declination +30: 99 of 3,017 rows, CfA, 2026-12-02).
 - :func:`coordinate_bounds` gives declination and right-ascension ranges
-  around a cone or box region, for a TAP query written as plain column
+  around any of the three, for a TAP query written as plain column
   predicates on the same columns RadioSim trims on.
 
 Both add :data:`SERVER_QUERY_PAD_DEG` on every side. The pad covers the
@@ -96,36 +96,71 @@ def _float(value: Any) -> float:
     return float(value)
 
 
-def enclosing_cone(region: SkyRegion) -> EnclosingCone:
-    """One cone that contains a cone or box ``region``, plus the pad.
+def _angle_rad(value_deg: float) -> float:
+    """Degrees to radians. ``math.radians`` gives the same double as astropy's
+    ``Angle(value, "deg").rad``, the conversion the region classes use (equal
+    in 307,201 values from -360 to 360 deg tried), so a request built from
+    the same numbers is the same text."""
+    return math.radians(value_deg)
 
-    The cone is centred on the region's centre. For a cone region its radius
-    is the region's; for a box region it is the largest distance from the
-    centre to a point of the box (:func:`_box_max_separation_rad`). The pad is
-    then added and the radius capped at 180 degrees (the whole sky).
+
+def _range_centre_deg(region: Any) -> tuple[float, float]:
+    """Centre of a coordinate range: mid right ascension, mid declination."""
+    ra = (region.ra_min_deg + region.ra_span_deg / 2.0) % 360.0
+    return ra, (region.dec_min_deg + region.dec_max_deg) / 2.0
+
+
+def enclosing_cone(region: SkyRegion) -> EnclosingCone:
+    """One cone that contains a ``region`` (not a union), plus the pad.
+
+    - A sky circle: its own centre and radius.
+    - A coordinate range: centred at its mid right ascension and mid
+      declination, the radius being the largest distance from there to a
+      point of the range (:func:`_box_max_separation_rad`); a range of every
+      right ascension that touches a pole is centred on that pole instead.
+    - A sky rectangle: its centre and its circumradius (the distance to a
+      corner, its farthest point).
+
+    The pad is then added and the radius capped at 180 degrees (the whole
+    sky).
     """
-    from ..operations.region import BoxRegion, ConeRegion
+    from ..operations.region import (
+        CoordinateRangeRegion,
+        SkyCircleRegion,
+        SkyRectangleRegion,
+    )
 
     shape: Any = region
-    if isinstance(region, ConeRegion):
+    if isinstance(region, SkyCircleRegion):
+        ra_deg, dec_deg = _float(shape.center.ra.deg), _float(shape.center.dec.deg)
         radius = _float(shape.radius.rad)
-    elif isinstance(region, BoxRegion):
-        half_h = _float(shape.height.rad) / 2.0
-        dec_c = _float(shape.center.dec.rad)
-        radius = _box_max_separation_rad(
-            dec_c,
-            _float(shape.width.rad) / 2.0,
-            max(dec_c - half_h, -math.pi / 2),
-            min(dec_c + half_h, math.pi / 2),
-        )
+    elif isinstance(region, SkyRectangleRegion):
+        ra_deg, dec_deg = _float(shape.center.ra.deg), _float(shape.center.dec.deg)
+        radius = region.circumradius_rad
+    elif isinstance(region, CoordinateRangeRegion):
+        if region.ra_span_deg >= 360.0 and region.dec_max_deg == 90.0:
+            ra_deg, dec_deg = 0.0, 90.0
+            radius = _angle_rad(90.0 - region.dec_min_deg)
+        elif region.ra_span_deg >= 360.0 and region.dec_min_deg == -90.0:
+            ra_deg, dec_deg = 0.0, -90.0
+            radius = _angle_rad(region.dec_max_deg + 90.0)
+        else:
+            ra_deg, dec_deg = _range_centre_deg(region)
+            half_h = _angle_rad(region.dec_max_deg - region.dec_min_deg) / 2.0
+            dec_c = _angle_rad(dec_deg)
+            radius = _box_max_separation_rad(
+                dec_c,
+                _angle_rad(region.ra_span_deg) / 2.0,
+                max(dec_c - half_h, -math.pi / 2),
+                min(dec_c + half_h, math.pi / 2),
+            )
     else:
-        raise TypeError(f"server queries take cone or box regions, not {region!r}")
+        raise TypeError(
+            "server queries take sky_circle, coordinate_range or sky_rectangle "
+            f"regions, not {region!r}"
+        )
     radius_deg = min(math.degrees(radius) + SERVER_QUERY_PAD_DEG, 180.0)
-    return EnclosingCone(
-        ra_deg=_float(shape.center.ra.deg),
-        dec_deg=_float(shape.center.dec.deg),
-        radius_deg=radius_deg,
-    )
+    return EnclosingCone(ra_deg=ra_deg, dec_deg=dec_deg, radius_deg=radius_deg)
 
 
 def _ra_ranges(
@@ -143,31 +178,8 @@ def _ra_ranges(
     return ((lo, hi),)
 
 
-def coordinate_bounds(region: SkyRegion) -> CoordinateBounds:
-    """Declination and right-ascension ranges that contain ``region``, plus the pad.
-
-    A box region is already a coordinate range; the pad is added to each side
-    of it (as declination and as right-ascension coordinate). A cone region
-    gets the smallest coordinate ranges of the cone of radius ``radius + pad``:
-    every right ascension when that cone reaches a pole, otherwise
-    ``centre +/- arcsin(sin(radius) / cos(dec_centre))``.
-    """
-    from ..operations.region import BoxRegion, ConeRegion
-
-    pad = SERVER_QUERY_PAD_DEG
-    shape: Any = region
-    if not isinstance(region, (BoxRegion, ConeRegion)):
-        raise TypeError(f"server queries take cone or box regions, not {region!r}")
-    ra_c = _float(shape.center.ra.deg)
-    dec_c = _float(shape.center.dec.deg)
-    if isinstance(region, BoxRegion):
-        half_h = _float(shape.height.deg) / 2.0
-        return CoordinateBounds(
-            dec_min_deg=max(dec_c - half_h - pad, -90.0),
-            dec_max_deg=min(dec_c + half_h + pad, 90.0),
-            ra_ranges=_ra_ranges(ra_c, _float(shape.width.deg) / 2.0 + pad),
-        )
-    radius = _float(shape.radius.deg) + pad
+def _cap_bounds(ra_c: float, dec_c: float, radius: float) -> CoordinateBounds:
+    """The smallest coordinate ranges holding a cap of ``radius`` degrees."""
     dec_min, dec_max = dec_c - radius, dec_c + radius
     if dec_min <= -90.0 or dec_max >= 90.0:
         ra_ranges = None
@@ -178,4 +190,53 @@ def coordinate_bounds(region: SkyRegion) -> CoordinateBounds:
         dec_min_deg=max(dec_min, -90.0),
         dec_max_deg=min(dec_max, 90.0),
         ra_ranges=ra_ranges,
+    )
+
+
+def coordinate_bounds(region: SkyRegion) -> CoordinateBounds:
+    """Declination and right-ascension ranges that contain ``region``, plus the pad.
+
+    - A coordinate range is already one: the pad is added to each side (as
+      declination and as right-ascension coordinate). A range that touches a
+      pole holds the pole at every right ascension, so it gets every right
+      ascension.
+    - A sky circle gets the smallest coordinate ranges of the circle of radius
+      ``radius + pad``: every right ascension when that circle reaches a pole,
+      otherwise ``centre +/- arcsin(sin(radius) / cos(dec_centre))``.
+    - A sky rectangle gets those of its circumscribing circle (its centre and
+      circumradius) plus the pad.
+    """
+    from ..operations.region import (
+        CoordinateRangeRegion,
+        SkyCircleRegion,
+        SkyRectangleRegion,
+    )
+
+    pad = SERVER_QUERY_PAD_DEG
+    shape: Any = region
+    if isinstance(region, CoordinateRangeRegion):
+        ra_c, _dec_c = _range_centre_deg(region)
+        touches_pole = region.dec_max_deg == 90.0 or region.dec_min_deg == -90.0
+        return CoordinateBounds(
+            dec_min_deg=max(region.dec_min_deg - pad, -90.0),
+            dec_max_deg=min(region.dec_max_deg + pad, 90.0),
+            ra_ranges=None
+            if touches_pole
+            else _ra_ranges(ra_c, region.ra_span_deg / 2.0 + pad),
+        )
+    if isinstance(region, SkyCircleRegion):
+        return _cap_bounds(
+            _float(shape.center.ra.deg),
+            _float(shape.center.dec.deg),
+            _float(shape.radius.deg) + pad,
+        )
+    if isinstance(region, SkyRectangleRegion):
+        return _cap_bounds(
+            _float(shape.center.ra.deg),
+            _float(shape.center.dec.deg),
+            math.degrees(region.circumradius_rad) + pad,
+        )
+    raise TypeError(
+        "server queries take sky_circle, coordinate_range or sky_rectangle "
+        f"regions, not {region!r}"
     )

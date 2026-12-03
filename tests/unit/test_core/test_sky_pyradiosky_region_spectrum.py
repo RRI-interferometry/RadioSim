@@ -45,7 +45,7 @@ def _write_full_spectrum_skyh5(path, n_sources: int, n_freq: int) -> np.ndarray:
 def test_region_masks_point_spectrum_like_scalar_columns(tmp_path, n_sources, n_freq):
     path = tmp_path / "full.skyh5"
     flux = _write_full_spectrum_skyh5(path, n_sources, n_freq)
-    region = SkyRegion.cone(ra_deg=10.0, dec_deg=-30.0, radius_deg=2.0)
+    region = SkyRegion.sky_circle(ra_deg=10.0, dec_deg=-30.0, radius_deg=2.0)
 
     sky = load_pyradiosky_file(
         str(path), region=region, precision=PrecisionConfig.standard()

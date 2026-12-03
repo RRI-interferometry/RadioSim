@@ -45,7 +45,12 @@ from ..containers.constants import (
 from ..containers.model import SkyFormat, SkyModel
 from ..loaders.diffuse import declared_diffuse_provenance
 from ..loaders.synthetic import load_poisson_confusion
-from ..operations.region import BoxRegion, ConeRegion, SkyRegion
+from ..operations.region import (
+    CoordinateRangeRegion,
+    SkyCircleRegion,
+    SkyRectangleRegion,
+    SkyRegion,
+)
 from ..registry import (
     RACS_CATALOGS,
     VIZIER_POINT_CATALOGS,
@@ -433,12 +438,19 @@ def _degrees(angle: object) -> float:
 
 
 def _region_parameters(region: SkyRegion) -> tuple[float, ...] | None:
-    """The numbers a cone or box region is built from, in degrees, else
-    ``None``."""
-    if isinstance(region, ConeRegion):
+    """The numbers a sky circle, coordinate range or sky rectangle is built
+    from, in degrees, else ``None``."""
+    if isinstance(region, SkyCircleRegion):
         centre = cast(Any, region.center)
         return (_degrees(centre.ra), _degrees(centre.dec), _degrees(region.radius))
-    if isinstance(region, BoxRegion):
+    if isinstance(region, CoordinateRangeRegion):
+        return (
+            region.ra_min_deg,
+            region.ra_max_deg,
+            region.dec_min_deg,
+            region.dec_max_deg,
+        )
+    if isinstance(region, SkyRectangleRegion):
         centre = cast(Any, region.center)
         return (
             _degrees(centre.ra),
@@ -450,9 +462,10 @@ def _region_parameters(region: SkyRegion) -> tuple[float, ...] | None:
 
 
 def _same_region(a: object, b: SkyRegion) -> bool:
-    """Whether ``a`` is the region ``b``: the same object, or a cone or a box
-    built from the same numbers (after the region's own normalization: right
-    ascension wrapped into [0, 360), a box clamped to 360 by 180 degrees).
+    """Whether ``a`` is the region ``b``: the same object, or a sky circle,
+    coordinate range or sky rectangle of the same kind built from the same
+    numbers (after the region's own normalization: a centre's right ascension
+    wrapped into [0, 360)).
 
     Any other region, a union among them, is the same only as the same object.
     ``SkyRegion`` defines no equality of its own, so ``==`` tests identity.
@@ -777,7 +790,8 @@ def realistic_foreground_sky(
         Optional sky region restricting every loader. ``None`` (the default)
         builds the whole sky. The combined sky's coverage is the region when
         ``bright_catalog_kwargs`` and ``diffuse_kwargs`` give no other
-        ``region`` (a cone or box built from the same numbers counts as the
+        ``region`` (a sky circle, coordinate range or sky rectangle built from
+        the same numbers counts as the
         same; a union only as the same object) and the diffuse loader declares
         full-sky coverage or a footprint containing the region's. Otherwise it
         is what the merge of the layers' footprints gives: ``UNKNOWN`` beside a

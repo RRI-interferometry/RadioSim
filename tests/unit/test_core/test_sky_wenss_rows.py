@@ -143,23 +143,23 @@ def _answer_rows(load: str) -> list[Row]:
 
 
 def _inside(region: SkyRegion | None, ra_deg: float, dec_deg: float) -> bool:
-    """Region membership written here: a cone by great-circle separation, a box
-    as the RA and Dec ranges around its centre (in coordinates, not on the
-    sky, RA wrapped), a union as any of its parts."""
+    """Region membership written here: a sky circle by great-circle
+    separation, a coordinate range by its RA bounds (wrapping through 0 when
+    the minimum exceeds the maximum) and Dec bounds, a union as any of its
+    parts."""
     if region is None:
         return True
     parts = region._iter_atomic()
     if len(parts) > 1:
         return any(_inside(part, ra_deg, dec_deg) for part in parts)
-    centre = region.center
     radius = getattr(region, "radius", None)
     if radius is not None:
         point = SkyCoord(ra_deg * u.deg, dec_deg * u.deg, frame="icrs")
-        return bool(point.separation(centre) <= radius)
-    half_w = region.width.deg / 2
-    half_h = region.height.deg / 2
-    d_ra = (ra_deg - centre.ra.deg + 180.0) % 360.0 - 180.0
-    return abs(d_ra) <= half_w and abs(dec_deg - centre.dec.deg) <= half_h
+        return bool(point.separation(region.center) <= radius)
+    lo, hi = region.ra_min_deg, region.ra_max_deg
+    ra = ra_deg % 360.0
+    in_ra = (lo <= ra <= hi) if lo < hi else (ra >= lo or ra <= hi)
+    return in_ra and region.dec_min_deg <= dec_deg <= region.dec_max_deg
 
 
 def _part(frame: str) -> str:
@@ -1098,7 +1098,7 @@ def test_the_registry_offers_three_selections_and_sends_their_rules():
 def test_an_unknown_selection_is_rejected_before_any_download(captured):
     with pytest.raises(ValueError, match="Unknown row_selection 'spw2'"):
         loader_registry.loader("wenss")(
-            region=SkyRegion.cone(180.0, 50.0, 1.0),
+            region=SkyRegion.sky_circle(180.0, 50.0, 1.0),
             precision=PRECISION,
             row_selection="spw2",
             vizier_host=VIZIER_HOST,

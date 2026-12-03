@@ -441,7 +441,7 @@ def fake_vizier(monkeypatch):
 
 def _cone(name: str):
     ra, dec, radius = CONES_DEG[name]
-    return SkyRegion.cone(ra, dec, radius)
+    return SkyRegion.sky_circle(ra, dec, radius)
 
 
 def _load(name: str, fake_vizier, selection: str | None = None):
@@ -1248,14 +1248,17 @@ def test_an_elliptical_coverage_rule_is_given_whole():
 
 
 _NESTED_REGIONS = [
-    SkyRegion.cone(298.81, -19.43, 0.02),
-    SkyRegion.cone(298.82, -19.42, 0.05),
-    SkyRegion.cone(298.70, -19.50, 0.10),
-    SkyRegion.cone(298.90, -19.35, 0.08),
-    SkyRegion.cone(298.7953, -19.4380, 0.2),
-    SkyRegion.box(298.80, -19.44, 0.2, 0.15),
+    SkyRegion.sky_circle(298.81, -19.43, 0.02),
+    SkyRegion.sky_circle(298.82, -19.42, 0.05),
+    SkyRegion.sky_circle(298.70, -19.50, 0.10),
+    SkyRegion.sky_circle(298.90, -19.35, 0.08),
+    SkyRegion.sky_circle(298.7953, -19.4380, 0.2),
+    SkyRegion.coordinate_range(298.7, 298.90000000000003, -19.515, -19.365000000000002),
     SkyRegion.union(
-        [SkyRegion.cone(298.81, -19.43, 0.03), SkyRegion.cone(298.65, -19.50, 0.06)]
+        [
+            SkyRegion.sky_circle(298.81, -19.43, 0.03),
+            SkyRegion.sky_circle(298.65, -19.50, 0.06),
+        ]
     ),
 ]
 
@@ -1535,16 +1538,20 @@ def test_dr2_rejects_a_dr1_window(fake_vizier):
 @pytest.mark.parametrize(
     ("region", "max_rows", "answers"),
     [
-        (SkyRegion.cone(169.7877, -6.0254, 10 / 3600), None, ["empty_cone_10as"]),
-        (SkyRegion.cone(169.7877, -6.0254, 1.0), None, ["empty_cone_1deg"]),
-        (SkyRegion.cone(169.7877, -6.0254, 3.0), None, ["empty_cone_3deg"]),
-        (SkyRegion.box(169.7877, -6.0254, 2.0, 2.0), None, ["empty_box_2deg"]),
+        (SkyRegion.sky_circle(169.7877, -6.0254, 10 / 3600), None, ["empty_cone_10as"]),
+        (SkyRegion.sky_circle(169.7877, -6.0254, 1.0), None, ["empty_cone_1deg"]),
+        (SkyRegion.sky_circle(169.7877, -6.0254, 3.0), None, ["empty_cone_3deg"]),
+        (
+            SkyRegion.coordinate_range(168.7877, 170.7877, -7.0254, -5.0254),
+            None,
+            ["empty_box_2deg"],
+        ),
         (None, 50, ["empty_max_rows"]),
         (
             SkyRegion.union(
                 [
-                    SkyRegion.cone(169.7877, -6.0254, 10 / 3600),
-                    SkyRegion.cone(349.4047, -42.2960, 0.5),
+                    SkyRegion.sky_circle(169.7877, -6.0254, 10 / 3600),
+                    SkyRegion.sky_circle(349.4047, -42.2960, 0.5),
                 ]
             ),
             None,
@@ -1762,7 +1769,7 @@ def test_other_catalogues_send_the_same_request(fake_vizier, key, selection):
             key,
             0.001,
             precision=PRECISION,
-            region=SkyRegion.cone(150.0, 2.0, 0.5),
+            region=SkyRegion.sky_circle(150.0, 2.0, 0.5),
             row_selection=selection,
             vizier_host=VIZIER_HOST,
         )

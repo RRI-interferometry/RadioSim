@@ -155,6 +155,51 @@ Added
 Changed
 ^^^^^^^
 
+- **Breaking:** sky regions are three named shapes, ``sky_circle``,
+  ``coordinate_range`` and ``sky_rectangle``, and the ambiguous ``box`` is
+  retired (D30 items 2 to 12, queue row 81).
+
+  * **Shapes.** ``sky_circle`` is the former cone (great-circle separation
+    ``<=`` the radius) under its new name. ``coordinate_range`` takes explicit
+    bounds ``ra_min_deg``, ``ra_max_deg``, ``dec_min_deg``, ``dec_max_deg``: a
+    minimum right ascension above the maximum wraps through 0, ``0`` to ``360``
+    is every right ascension, a declination bound may be a pole exactly and
+    the range then holds that pole at every right ascension, and a bound
+    outside [-90, 90] is refused naming ``sky_rectangle``. ``sky_rectangle``
+    is a rectangle on the gnomonic plane tangent at its centre, with full
+    angular ``width_deg`` and ``height_deg`` measured along the east-west and
+    north-south axes through the centre, each in (0, 180); its edges are great
+    circles and it may hold a pole. Every boundary is included.
+  * **Refused by name.** ``SkyRegion.box`` and a configuration ``shape: box``
+    raise, naming ``coordinate_range`` and ``sky_rectangle``;
+    ``SkyRegion.cone`` and ``shape: cone`` raise, naming ``sky_circle``. A
+    configuration region without ``shape`` is refused: it used to default to
+    a cone. ``ConeRegion`` and ``BoxRegion`` are now ``SkyCircleRegion`` and
+    ``CoordinateRangeRegion``, with ``SkyRectangleRegion`` new.
+  * **Everywhere a region goes.** Every shape has ``contains``, a HEALPix mask
+    of its centre-inside pixels, a HEALPix cover, a closed-form ``area_sr``,
+    and its exact share of a union's ``area_sr``; the VizieR and RACS server
+    queries of fix 50 hold every shape (a rectangle through its
+    circumscribing circle, a range touching a pole with every right
+    ascension).
+  * **Checked independently.** ``sky_rectangle`` membership against wcslib's
+    gnomonic projection: 0 disagreements in 200,000 points per rectangle, in
+    seven rectangles (mid declination, across RA 0, holding a pole, centred
+    on each pole, 170 x 100 deg, 0.2 x 0.1 deg); points 1e-9 inside its four
+    edges in, 1e-9 outside out (8,004 each way per rectangle); its area
+    against Gauss-Bonnet on wcslib's corners (within 1e-9 relative) and a
+    30-digit quadrature of the gnomonic area element (1e-12); its HEALPix mask
+    equal to the oracle's centre-inside pixels (six rectangles, ICRS and
+    galactic, RING and NESTED, nside 32). Five unions with rectangles against
+    a 30-digit quadrature whose edges come from wcslib's corners: 1.6e-16 to
+    4.9e-13 relative. ``coordinate_range``: 0 disagreements with plain bound
+    comparisons in 200,000 points and the bounds themselves, in five ranges.
+  * **Unchanged.** A coordinate range with the bounds of a former box selects
+    the same rows and pixels: the 16 seeded draw pins of
+    ``tests/characterization/test_region_draw_pins.py`` (circle, range, union)
+    are bit-identical, and the recorded VizieR requests of the WENSS and NVSS
+    test fixtures are the same text.
+
 - **Breaking:** every VizieR catalogue load states the VizieR server it asks,
   with no default (queue row 131). The setting is ``vizier_host``: a keyword of
   every VizieR loader, ``get_catalog_columns`` and

@@ -48,7 +48,7 @@ sky_model:
   flux_unit: Jy
   mixed_model_policy: error
   region:
-    shape: cone
+    shape: sky_circle
     center_ra_deg: 180.0
     center_dec_deg: -30.0
     radius_deg: 10.0

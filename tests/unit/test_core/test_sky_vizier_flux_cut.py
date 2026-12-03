@@ -770,7 +770,7 @@ def test_a_union_says_how_many_of_its_queries_stopped(model_server, monkeypatch)
 
     monkeypatch.setattr(_ModelServer, "query_region", query_region)
     region = SkyRegion.union(
-        [SkyRegion.cone(150.0, 2.0, 0.5), SkyRegion.cone(150.4, 2.0, 0.5)]
+        [SkyRegion.sky_circle(150.0, 2.0, 0.5), SkyRegion.sky_circle(150.4, 2.0, 0.5)]
     )
     sky = vizier_core._load_from_vizier_catalog(
         "nvss",
@@ -789,7 +789,7 @@ def test_a_union_load_merges_its_answers_without_a_warning(model_server):
     conflict. The blank position angles stay blank (0 on the model)."""
     model_server("exact", PRINTED)
     region = SkyRegion.union(
-        [SkyRegion.cone(150.0, 2.0, 0.5), SkyRegion.cone(150.4, 2.0, 0.5)]
+        [SkyRegion.sky_circle(150.0, 2.0, 0.5), SkyRegion.sky_circle(150.4, 2.0, 0.5)]
     )
     with warnings.catch_warnings():
         warnings.simplefilter("error", MergeConflictWarning)
@@ -800,7 +800,7 @@ def test_a_union_load_merges_its_answers_without_a_warning(model_server):
         "nvss",
         0.0041,
         precision=PRECISION,
-        region=SkyRegion.cone(150.0, 2.0, 0.5),
+        region=SkyRegion.sky_circle(150.0, 2.0, 0.5),
         vizier_host=VIZIER_HOST,
     )
     assert sorted(np.asarray(sky.point.flux)) == sorted(np.asarray(single.point.flux))

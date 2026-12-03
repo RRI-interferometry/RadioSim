@@ -282,7 +282,7 @@ def _failing_tap(error: Exception) -> type:
 @pytest.mark.parametrize(
     ("region", "named"),
     [
-        (SkyRegion.cone(150.0, -30.0, 0.5), "SkyRegion.cone(ra=150.0000°"),
+        (SkyRegion.sky_circle(150.0, -30.0, 0.5), "SkyRegion.sky_circle(ra=150.0000°"),
         (None, "no region"),
     ],
     ids=["cone", "no-region"],
@@ -328,7 +328,7 @@ def test_load_racs_names_its_table_and_region_on_a_network_error(
     error = ConnectionError("network down")
     monkeypatch.setattr(racs_mod, "require_service", lambda *_a, **_k: None)
     monkeypatch.setattr(racs_mod, "TapPlus", _failing_tap(error))
-    region = SkyRegion.cone(150.0, -30.0, 0.5)
+    region = SkyRegion.sky_circle(150.0, -30.0, 0.5)
     with pytest.raises(RuntimeError) as raised:
         _ = racs_mod.load_racs(
             "low", flux_limit=0.1, precision=PrecisionConfig.standard(), region=region
