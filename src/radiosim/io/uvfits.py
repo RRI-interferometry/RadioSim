@@ -42,6 +42,8 @@ from radiosim.io.result_errors import (
 )
 from radiosim.io.standard_visibility import (
     UVFITS_MAX_ANTENNA_NUMBER,
+    UVFITS_MAX_PRIMARY_HEADER_BYTES,
+    UVFITS_MAX_PRIMARY_HEADER_CARDS,
     ExportPolConvention,
     StandardReadLimits,
     StandardVisibilityData,
@@ -57,6 +59,7 @@ from radiosim.io.standard_visibility import (
     require_polarization_basis,
     standard_visibility_from_uvdata,
     uvfits_choice_failures,
+    uvfits_other_header_images,
     validate_projection_result,
     validate_standard_metadata,
 )
@@ -66,7 +69,7 @@ if TYPE_CHECKING:
 
 _FITS_BLOCK_BYTES = 2880
 _FITS_CARD_BYTES = 80
-_MAX_PRIMARY_HEADER_BYTES = 262_144
+_MAX_PRIMARY_HEADER_BYTES = UVFITS_MAX_PRIMARY_HEADER_BYTES
 _MAX_PROJECTION_HISTORY_BYTES = 16_000
 # pyuvdata's UVFITS reader removes "!" and BEL from every ``ANNAME`` it reads
 # (``pyuvdata/uvdata/uvfits.py``), so a name holding one cannot read back equal.
@@ -81,6 +84,9 @@ _MAX_UVFITS_ANTENNA_NUMBER = UVFITS_MAX_ANTENNA_NUMBER
 # The largest number the AIPS one-byte baseline code holds; RadioSim refused
 # larger numbers before, and some readers may still expect them.
 _LARGEST_AIPS_BASELINE_NUMBER = 254
+# pyuvdata writes the BASELINE random-group parameter only when every antenna
+# number in the file is below this.
+_PYUVDATA_BASELINE_LIMIT = 255
 
 
 class UvfitsAntennaNumberWarning(UserWarning):
@@ -150,6 +156,52 @@ def uvfits_instrument_failures(instrument: ResolvedInstrument) -> list[str]:
     if not instrument.name.isascii():
         failures.append("UVFITS telescope name must be ASCII")
     return failures
+
+
+def uvfits_header_failures(
+    instrument: ResolvedInstrument,
+    *,
+    single_precision: bool,
+    uvfits_antenna_numbers: object = None,
+) -> list[str]:
+    """Return the primary-header bound the instrument alone already breaks.
+
+    The telescope name is the one run input pyuvdata writes into the primary
+    header outside HISTORY (as TELESCOP and INSTRUME).  With the stored
+    precision and the antenna numbering known before the run, every other
+    non-HISTORY card is counted exactly; HISTORY is counted as one card, the
+    fewest any export writes (BASELINE is counted only when every antenna
+    number the file holds is below 255).  A name for which even that header
+    is too long is refused here, before the run.  The HISTORY's own length
+    depends on the run (its projection record holds snapshots of the run's
+    solver, beam and phase centre), so the full header is counted exactly
+    when the file is projected, before anything is written.
+    """
+    if not instrument.name.isascii():
+        return []
+    offset = 1 if uvfits_antenna_numbers == "add_one" else 0
+    largest = max(antenna.id.number for antenna in instrument.antennas) + offset
+    fewest = (
+        uvfits_other_header_images(
+            telescope_name=instrument.name,
+            instrument=instrument.name,
+            object_name="",
+            vis_units="Jy",
+            frame="icrs",
+            pol_convention="sum",
+            single_precision=single_precision,
+            baseline_parameter=largest < _PYUVDATA_BASELINE_LIMIT,
+        )
+        + 1
+    )
+    if fewest <= UVFITS_MAX_PRIMARY_HEADER_CARDS:
+        return []
+    return [
+        f"UVFITS telescope name of {len(instrument.name)} characters gives a "
+        f"primary header of at least {fewest} card images, more than the "
+        f"{UVFITS_MAX_PRIMARY_HEADER_CARDS} that fit in the "
+        f"{UVFITS_MAX_PRIMARY_HEADER_BYTES} bytes the UVFITS reader scans"
+    ]
 
 
 def warn_uvfits_antenna_numbers(
@@ -248,6 +300,18 @@ def _validate_uvfits_representability(
         failures.append(str(exc))
 
     failures.extend(uvfits_instrument_failures(typed.instrument))
+    if uvfits_precision in (None, "float32", "float64"):
+        failures.extend(
+            uvfits_header_failures(
+                typed.instrument,
+                single_precision=uvfits_precision == "float32"
+                or (
+                    uvfits_precision is None
+                    and typed.visibilities.dtype == np.complex64
+                ),
+                uvfits_antenna_numbers=uvfits_antenna_numbers,
+            )
+        )
     warn_uvfits_antenna_numbers(
         typed.instrument, uvfits_antenna_numbers=uvfits_antenna_numbers
     )

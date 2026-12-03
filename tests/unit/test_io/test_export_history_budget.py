@@ -4,9 +4,10 @@ RadioSim's UVFITS and Measurement Set readers refuse a HISTORY longer than
 16,000 bytes, each counted its own way: the UVFITS header screen adds one
 newline per 72-character card, and pyuvdata's readers add their own framing
 and version line.  The Measurement Set reader also refuses more than 1,024
-HISTORY rows.  Not budgeted, and not tested here: the UVFITS screen's
-262,144-byte bound on the whole primary header, which a result built with
-thousands of short history lines can still exceed.  Escaped UVFITS history
+HISTORY rows.  The UVFITS screen also reads at most 262,144 bytes of the
+primary header (3,276 card images), so thousands of short history lines, or a
+telescope name of about 105,000 characters, are budgeted too: the card images
+are counted from the files' raw bytes here.  Escaped UVFITS history
 lines are decoded with ``json`` and compared with the originals.  These tests read the written files with pyuvdata, Astropy
 and casacore, decode the projection record with their own code, and count the
 bytes those readers return, so they do not rely on the writer's own checks.
@@ -424,3 +425,160 @@ def test_a_measurement_set_holds_at_most_1024_history_rows(tmp_path: Path) -> No
     loaded = _assert_within_every_reader(target)
     digest = hashlib.sha256("\n".join(history).encode("utf-8")).hexdigest()
     assert f"result_history_omitted=lines:1100;sha256:{digest};" in loaded
+
+
+def _primary_header_images(path: Path) -> tuple[int, int]:
+    """Count a file's primary-header card images, END included, from its bytes.
+
+    Returns the total and the HISTORY images.  Read with plain file I/O, not
+    with Astropy or the writer's own screen.
+    """
+    images = 0
+    history = 0
+    with path.open("rb") as handle:
+        while True:
+            block = handle.read(2880)
+            assert len(block) == 2880
+            for offset in range(0, 2880, 80):
+                card = block[offset : offset + 80]
+                images += 1
+                history += card[:8] == b"HISTORY "
+                if card[:8] == b"END     ":
+                    return images, history
+
+
+# 262,144 bytes is 91 whole blocks of 2,880 bytes, 36 card images each.
+_MAX_HEADER_IMAGES = (262_144 // 2880) * 36
+
+
+@pytest.mark.parametrize("count", [3_082, 3_200, 20_000])
+def test_many_short_history_lines_fit_the_whole_primary_header(
+    tmp_path: Path, count: int
+) -> None:
+    # Before the budget, 3,082 one-character lines on this fixture wrote a
+    # primary header the reader then refused ("exceeds the bounded size").
+    history = tuple("x" for _ in range(count))
+    result = build_standard_result(tmp_path / "inputs", history=history)
+
+    target = write_uvfits(
+        result, tmp_path / "short-lines.uvfits", **uvfits_choices_for(result)
+    )
+
+    images, _history = _primary_header_images(target)
+    assert images <= _MAX_HEADER_IMAGES
+    loaded = _assert_within_every_reader(target)
+    if count == 20_000:
+        digest = hashlib.sha256("\n".join(history).encode("utf-8")).hexdigest()
+        # UVFITS cuts the line into 72-character cards; join them to search.
+        joined = loaded.replace("\n", "")
+        assert f"result_history_omitted=lines:20000;sha256:{digest};" in joined
+
+
+@pytest.mark.parametrize(
+    ("preset", "first", "name_length", "precision", "convention"),
+    [
+        ("double", 1, 12, "float32", "sum"),
+        ("double", 1, 12, "float64", "avg"),
+        ("mixed", 1, 69, None, "sum"),
+        ("double", 300, 300, "float32", "sum"),
+        ("double", 300, 300, "float64", "sum"),
+    ],
+)
+def test_the_other_primary_header_cards_are_counted_exactly(
+    tmp_path: Path,
+    preset: str,
+    first: int,
+    name_length: int,
+    precision: str | None,
+    convention: str,
+) -> None:
+    from radiosim import Simulator
+    from radiosim.io.result_format import ResultFormat
+    from radiosim.io.standard_visibility import uvfits_other_header_images
+    from tests.unit.test_io.test_uvfits_export_choices import _mapping
+
+    mapping = _mapping(tmp_path, first, preset)
+    name = ("Array" + "N" * name_length)[:name_length]
+    mapping["instrument"]["source"]["telescope_name"] = name
+    simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
+    simulator.run(progress=False)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        target = simulator.save(
+            tmp_path / "cards.uvfits",
+            format=ResultFormat.UVFITS,
+            export_pol_convention=convention,
+            uvfits_precision=precision,
+        )
+
+    images, history = _primary_header_images(target)
+    header = fits.getheader(target, 0)
+    assert header["TELESCOP"] == name
+    predicted = uvfits_other_header_images(
+        telescope_name=name,
+        instrument=name,
+        object_name=str(header["OBJECT"]),
+        vis_units="Jy",
+        frame="icrs",
+        pol_convention=convention,
+        single_precision=header["BITPIX"] == -32,
+        baseline_parameter=first + 4 < 255,
+    )
+    assert images - history == predicted
+
+
+def _long_name_simulator(tmp_path: Path, length: int) -> Any:
+    from radiosim import Simulator
+    from tests.unit.test_io.test_uvfits_export_choices import _mapping
+
+    mapping = _mapping(tmp_path, 1, "double")
+    mapping["instrument"]["source"]["telescope_name"] = "T" * length
+    return Simulator.from_mapping(mapping, base_dir=tmp_path)
+
+
+_UVFITS_FLOAT32 = {"export_pol_convention": "sum", "uvfits_precision": "float32"}
+
+
+def test_a_telescope_name_too_long_for_any_header_is_refused_before_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from radiosim.io.result_errors import FormatRepresentationError
+    from radiosim.io.result_format import ResultFormat
+    from radiosim.simulator.rime import RIMESimulator
+
+    def forbidden(self: object, request: object) -> object:
+        raise AssertionError("the solver ran")
+
+    monkeypatch.setattr(RIMESimulator, "solve", forbidden)
+    # TELESCOP and INSTRUME both hold the name; at 106,531 characters they
+    # alone, with the other cards and one HISTORY card, pass 3,276 images.
+    simulator = _long_name_simulator(tmp_path, 106_531)
+    with pytest.raises(
+        FormatRepresentationError, match="telescope name of 106531 characters"
+    ):
+        simulator.check_result_format(ResultFormat.UVFITS, **_UVFITS_FLOAT32)
+
+
+@pytest.mark.parametrize(("length", "exports"), [(100_000, True), (105_500, False)])
+def test_a_long_telescope_name_is_budgeted_before_the_file_is_written(
+    tmp_path: Path, length: int, exports: bool
+) -> None:
+    from radiosim.io.result_errors import FormatRepresentationError
+    from radiosim.io.result_format import ResultFormat
+
+    simulator = _long_name_simulator(tmp_path, length)
+    simulator.check_result_format(ResultFormat.UVFITS, **_UVFITS_FLOAT32)
+    simulator.run(progress=False)
+    target = tmp_path / "named.uvfits"
+    if exports:
+        simulator.save(target, format=ResultFormat.UVFITS, **_UVFITS_FLOAT32)
+        assert _primary_header_images(target)[0] <= _MAX_HEADER_IMAGES
+        assert fits.getheader(target, 0)["TELESCOP"] == "T" * length
+        return
+    with pytest.raises(
+        FormatRepresentationError, match="even with every omittable item omitted"
+    ):
+        simulator.save(target, format=ResultFormat.UVFITS, **_UVFITS_FLOAT32)
+    assert (
+        sorted(path.name for path in tmp_path.iterdir() if "named" in path.name) == []
+    )

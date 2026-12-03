@@ -97,6 +97,29 @@ _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 # untrusted file can make them parse); FITS, pyuvdata, casacore and CASA impose
 # no such limit.  The writer shortens the record to fit it.
 _PROJECTION_HISTORY_LIMIT = 16_000
+# RadioSim's UVFITS reader scans at most this many primary-header bytes for
+# END, so a written primary header must end within its first
+# ``262_144 // 2880 == 91`` blocks: 3,276 card images of 80 bytes, END included.
+UVFITS_MAX_PRIMARY_HEADER_BYTES: Final = 262_144
+_FITS_BLOCK_BYTES: Final = 2880
+_FITS_CARD_BYTES: Final = 80
+UVFITS_MAX_PRIMARY_HEADER_CARDS: Final = (
+    UVFITS_MAX_PRIMARY_HEADER_BYTES // _FITS_BLOCK_BYTES
+) * (_FITS_BLOCK_BYTES // _FITS_CARD_BYTES)
+# The primary-header cards pyuvdata 3.2 ``UVData.write_uvfits`` writes, with
+# the defaults RadioSim's writer keeps (``write_lst``, ``uvw_double``, no
+# MIRIAD convention) and one phase centre, other than its string-valued cards
+# and the PTYPE/PSCAL/PZERO triples: SIMPLE, BITPIX, NAXIS, NAXIS1..7, EXTEND,
+# GROUPS, PCOUNT, GCOUNT (14); DATE-OBS; CTYPE/CRVAL/CRPIX/CDELT 2..5 (16);
+# CTYPE6, CRVAL6, CTYPE7, CRVAL7; BSCALE, BZERO; LAT, LON, ALT, EPOCH.  Each
+# is one card image (``pyuvdata/uvdata/uvfits.py``, ``write_uvfits``).
+_PYUVDATA_UVFITS_SINGLE_CARDS: Final = 41
+# Random-group parameters: UU, VV, WW, DATE, SOURCE, ANTENNA1, ANTENNA2,
+# SUBARRAY, INTTIM and LST; single precision adds DATE2, UU2, VV2, WW2 and
+# LST2; BASELINE is added when every antenna number is below 255.
+_PYUVDATA_UVFITS_PARAMETERS: Final = 10
+_PYUVDATA_UVFITS_SINGLE_EXTRA_PARAMETERS: Final = 5
+_PYUVDATA_UVFITS_BASELINE_LIMIT: Final = 255
 # The Measurement Set reader refuses a HISTORY table of more rows than this.
 MS_HISTORY_ROWS_LIMIT: Final = 1024
 # What pyuvdata's Measurement Set reader puts around the messages of a HISTORY
@@ -298,6 +321,55 @@ def _sorted_tree(value: object) -> object:
     if isinstance(value, list):
         return [_sorted_tree(item) for item in cast(Sequence[object], value)]
     return value
+
+
+def _fits_card_images(keyword: str, value: object) -> int:
+    """Return how many 80-byte card images Astropy writes for one card.
+
+    A string value longer than one card continues on ``CONTINUE`` cards, and
+    a ``HISTORY`` value longer than 72 characters on further ``HISTORY``
+    cards; Astropy's own ``Card`` does the splitting here.
+    """
+    fits = import_module("astropy.io.fits")
+    return len(fits.Card(keyword, value).image) // _FITS_CARD_BYTES
+
+
+def uvfits_history_header_images(lines: Sequence[str]) -> int:
+    """Return the card images of the given HISTORY lines in a UVFITS header."""
+    return sum(_fits_card_images("HISTORY", line) for line in lines)
+
+
+def uvfits_other_header_images(
+    *,
+    telescope_name: str,
+    instrument: str,
+    object_name: str,
+    vis_units: str,
+    frame: str,
+    pol_convention: str,
+    single_precision: bool,
+    baseline_parameter: bool,
+) -> int:
+    """Return the card images, END included, of a UVFITS primary header
+    other than its HISTORY, as pyuvdata 3.2 writes it for a RadioSim export.
+
+    The count is exact for pyuvdata 3.2's ``write_uvfits`` (see
+    ``_PYUVDATA_UVFITS_SINGLE_CARDS``); a test compares it with written files.
+    """
+    parameters = (
+        _PYUVDATA_UVFITS_PARAMETERS
+        + (_PYUVDATA_UVFITS_SINGLE_EXTRA_PARAMETERS if single_precision else 0)
+        + (1 if baseline_parameter else 0)
+    )
+    strings = (
+        _fits_card_images("BUNIT", vis_units)
+        + _fits_card_images("OBJECT", object_name)
+        + _fits_card_images("TELESCOP", telescope_name)
+        + _fits_card_images("INSTRUME", instrument)
+        + _fits_card_images("RADESYS", frame)
+        + _fits_card_images("POLCONV", pol_convention)
+    )
+    return _PYUVDATA_UVFITS_SINGLE_CARDS + 3 * parameters + strings + 1
 
 
 def _encode_projection_record(
@@ -1085,6 +1157,7 @@ def _projection_history(
     reader_version_line: str,
     antenna_number_offset: int | None = None,
     uvfits_precision: str | None = None,
+    uvfits_other_images: int | None = None,
 ) -> tuple[tuple[str, ...], str]:
     input_dtype = result.visibilities.dtype.name
     lossy = input_dtype == "complex128" and stored_visibility_dtype == "complex64"
@@ -1187,6 +1260,13 @@ def _projection_history(
     # lines become one line giving their count and SHA-256.  Every omitted item
     # is in the HDF5 result and the summary metadata.  What is left after stage
     # 3 is fixed text, digests and the bounded solver and phase snapshots.
+    # A UVFITS file is also bounded by the reader's primary-header scan (see
+    # ``UVFITS_MAX_PRIMARY_HEADER_CARDS``): its HISTORY card images and the
+    # header's other cards (``uvfits_other_images``) are counted at each stage
+    # too, so many short history lines are collapsed by stage 3 as well.
+    if format_name == "uvfits" and uvfits_other_images is None:
+        raise ValueError("a UVFITS projection needs its other header card count")
+    header_images = 0
     stages = (
         (record, history),
         (_omit_instrument_and_beam(record, result), history),
@@ -1217,20 +1297,41 @@ def _projection_history(
             raise FormatRepresentationError(
                 "standard projection HISTORY must not contain NUL"
             )
-        if (
-            _reader_history_bytes(
-                complete_history,
-                format_name=format_name,
-                reader_version_line=reader_version_line,
+        if uvfits_other_images is not None:
+            header_images = uvfits_other_images + uvfits_history_header_images(
+                stage_history + (projection_line,)
             )
-            <= _PROJECTION_HISTORY_LIMIT
-        ) and (
-            # pyuvdata writes one Measurement Set HISTORY row per line, and the
-            # reader refuses more than MS_HISTORY_ROWS_LIMIT rows.
-            format_name != "ms"
-            or len(complete_history.splitlines()) <= MS_HISTORY_ROWS_LIMIT
+        if (
+            (
+                _reader_history_bytes(
+                    complete_history,
+                    format_name=format_name,
+                    reader_version_line=reader_version_line,
+                )
+                <= _PROJECTION_HISTORY_LIMIT
+            )
+            and (
+                uvfits_other_images is None
+                or header_images <= UVFITS_MAX_PRIMARY_HEADER_CARDS
+            )
+            and (
+                # pyuvdata writes one Measurement Set HISTORY row per line, and the
+                # reader refuses more than MS_HISTORY_ROWS_LIMIT rows.
+                format_name != "ms"
+                or len(complete_history.splitlines()) <= MS_HISTORY_ROWS_LIMIT
+            )
         ):
             return stage_history, projection_line
+    if uvfits_other_images is not None and (
+        header_images > UVFITS_MAX_PRIMARY_HEADER_CARDS
+    ):
+        raise FormatRepresentationError(
+            "UVFITS primary header would hold "
+            f"{header_images} card images even with every omittable item "
+            f"omitted ({uvfits_other_images} of them not HISTORY), more than the "
+            f"{UVFITS_MAX_PRIMARY_HEADER_CARDS} that fit in the "
+            f"{UVFITS_MAX_PRIMARY_HEADER_BYTES} bytes the UVFITS reader scans"
+        )
     raise FormatRepresentationError(
         "standard projection HISTORY exceeds 16000 UTF-8 bytes "
         "even with every omittable item omitted"
@@ -1814,6 +1915,11 @@ def project_simulation_result(
         original_phase_snapshot=dict(typed.phase_center.to_snapshot()),
         transformation=PROJECTION_TRANSFORMATION,
     )
+    if format == "uvfits" and (uvdata.blt_order is not None or uvdata.extra_keywords):
+        # Either would add primary-header cards the budget does not count.
+        raise FormatRepresentationError(
+            "standard projection must not set blt_order or extra_keywords"
+        )
     history, projection_line = _projection_history(
         typed,
         projected_phase,
@@ -1824,6 +1930,23 @@ def project_simulation_result(
         reader_version_line=str(uvdata.pyuvdata_version_str),
         antenna_number_offset=antenna_number_offset,
         uvfits_precision=uvfits_precision if format == "uvfits" else None,
+        uvfits_other_images=(
+            uvfits_other_header_images(
+                telescope_name=str(uvdata.telescope.name),
+                instrument=str(uvdata.telescope.instrument),
+                object_name=str(catalog["cat_name"]),
+                vis_units=str(uvdata.vis_units),
+                frame=str(catalog["cat_frame"]),
+                pol_convention=file_convention,
+                single_precision=stored_dtype == np.dtype("complex64"),
+                baseline_parameter=max(
+                    int(np.max(uvdata.ant_1_array)), int(np.max(uvdata.ant_2_array))
+                )
+                < _PYUVDATA_UVFITS_BASELINE_LIMIT,
+            )
+            if format == "uvfits"
+            else None
+        ),
     )
     uvdata.history = "\n".join(history + (projection_line,))
     # The projection is the public in-memory view: it keeps the convention
