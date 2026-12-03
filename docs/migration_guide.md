@@ -1170,6 +1170,37 @@ frequency)` step. A subclass that implemented the old methods will fail to
 instantiate rather than silently do nothing: both batched methods are
 `@abstractmethod`.
 
+## Point-source spectra: sampled-table polarization, piecewise power laws, polarization tables (2026-12-03)
+
+- A `PointSpectrum` without Q/U (or V) on a source whose reference Q/U (or V)
+  is nonzero is refused unless it states
+  `polarization_from_reference="fractional"` (Q, U, V at the reference
+  polarized fraction of the table's Stokes I, rotation measure applied).
+  Before, those values stayed fixed in Jy; that reading is gone. To keep a
+  polarization that does not follow Stokes I, give explicit tables, for
+  example with `PointSpectrum.from_polarization_fractions(...)`.
+- The `fractional` source needs a table channel within 1 Hz of its reference
+  frequency, a positive Stokes I there, and a scalar `flux` equal to that
+  table value.
+- A nonzero rotation measure on a source whose table Q or U is nonzero is
+  refused: remove it (the table is as observed) or build the table from
+  intrinsic fractions with `from_polarization_fractions`.
+- The statement is refused where nothing depends on it; `masked()` drops it
+  when no kept source needs it.
+- `evaluate_point_flux_at_freq` and the point-to-HEALPix conversion inputs no
+  longer substitute the reference Q/U/V for a missing table: a nonzero one
+  raises. Pass the payload's `as_source_arrays()` (which makes a `fractional`
+  table explicit) or call `PointSourceData.with_explicit_polarization()`.
+- `SourceArrays` has two new keys, `piecewise` and `polarization_table`;
+  code that builds the dictionary by hand adds them (`None` when unused).
+- New: `PointSourceData.piecewise` (`PointPiecewiseSpectrum`),
+  `PointSourceData.polarization_table` (`PointPolarizationTable`),
+  `PointSourceData.sampled_at(frequencies)`, and
+  `SpectralType.PIECEWISE_POWER_LAW`. A piecewise source's `spectral_index`
+  must equal its reference segment's index. `to_pyradiosky` and `write_bbs`
+  refuse these forms; `save_skyh5`/`load_skyh5` keep them. `mmode` refuses
+  them by name.
+
 ## Rayleigh-Jeans conversions round once and check their inputs (2026-12-03)
 
 Every Rayleigh-Jeans conversion between jansky and kelvin multiplies by one

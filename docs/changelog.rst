@@ -9,6 +9,67 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **Breaking:** point-source spectra (owner decisions D24 and D29 addenda 3
+  to 5; queue rows 83 and 101).
+
+  *A sampled spectrum without Q/U or V.* A ``PointSpectrum`` that has no Q and
+  U (or no V) on a source whose reference Q/U (or V) is nonzero now needs
+  ``polarization_from_reference``, with no default; a payload without it is
+  refused by name. Its one value ``"fractional"`` keeps the reference
+  polarized fraction against the table's Stokes I at the channel within 1 Hz
+  of the reference frequency and applies the rotation measure. Before, such
+  Q, U and V were held fixed in Jy and the rotation measure was ignored: for a
+  table of 4, 2, 1 Jy at 100, 150, 200 MHz with reference Q, U, V = 0.2, 0.1,
+  0.05 Jy at 150 MHz and RM = 5 rad/m², the polarized fraction went 5.6 %,
+  11.2 %, 22.4 % across the three channels; it is now 11.18 % at all three,
+  with Q and U rotated by RM (lambda² - lambda_ref²). The fixed-in-Jy reading
+  is removed, not offered as a value.
+  ``PointSpectrum.from_polarization_fractions`` builds explicit Q/U/V tables
+  from fractions, a rotation measure and a stated reference wavelength. A nonzero rotation measure on a source
+  whose table Q or U is nonzero is refused (table values are as observed).
+  The solver, HEALPix materialization and combination, and the catalogue cut
+  apply the same rule, and the raw evaluators
+  refuse a sampled table with a nonzero reference value it lacks instead of
+  using that value in Jy. ``to_pyradiosky`` and ``save_skyh5`` now write the
+  explicit tables: the same source exported as ``[I, 0, 0, 0]`` before
+  (FINDINGS-medium #61) and now carries Q, U, V with the 11.18 % fraction.
+
+  *A piecewise power-law spectrum* for any point source:
+  ``PointSourceData.piecewise`` (``PointPiecewiseSpectrum``) holds ordered
+  break frequencies, one index per segment and optional lower and upper
+  validity bounds. The flux is continuous at every break, a reference
+  frequency may lie on a break, and a frequency outside a bound raises. Q, U
+  and V follow the same scaling by default, and the rotation measure is
+  applied after it. Against ``mpmath`` at 50 digits, the scale
+  ``S(nu)/S_ref`` was within 2.67 eps (float64 relative) in 3,374 measured
+  cases (random breaks, indices from -3 to 2, frequencies 10 MHz to 2 GHz and
+  on the breaks); across 1,012 breaks one ulp of frequency either side moved
+  it by at most 3.75 eps; inside the reference segment it is the single power
+  law expression, bit-identical in the three frequencies tested.
+
+  *An independent polarization table*: ``PointSourceData.polarization_table``
+  (``PointPolarizationTable``) gives Q, U, V per source as rows of frequency,
+  Q, U, V, interpolated linearly; a frequency outside the table raises. Its
+  declaration is required: ``"intrinsic"`` (rotated by RM lambda²) or
+  ``"rotated"`` (passed through whatever the rotation measure). The rime
+  solver evaluates both forms once per run on the simulated channels: for a
+  two-source sky (one piecewise with bounds and RM, one with an intrinsic
+  table), 3 baselines, 2 times and 4 channels, its visibilities matched those
+  of the closed-form Stokes values written as a sampled spectrum within
+  3.51 eps of the largest visibility (1.8e-15 Jy of 2.29 Jy).
+
+  ``save_skyh5`` writes such a payload in full (HDF5 group
+  ``radiosim_point_spectrum``, schema ``radiosim.point-spectrum.v1``,
+  documented in the sky-model guide) and ``load_skyh5`` restores breaks,
+  indices, bounds, the table with its declaration and the rotation measure
+  bit for bit; ``to_pyradiosky`` and ``write_bbs`` refuse it.
+  The observability planner evaluates the piecewise form too.
+  ``execution.simulator: mmode`` refuses it by name
+  (``mmode_piecewise_spectrum``, ``mmode_polarization_table``); m-mode
+  support comes with queue row 103. ``SpectralType`` gains
+  ``PIECEWISE_POWER_LAW``, and ``SourceArrays`` gains the keys ``piecewise``
+  and ``polarization_table``.
+
 - **Breaking:** Measurement Set and UVFITS exports require
   ``export_pol_convention``, ``sum`` or ``avg``, with no default
   (``workflow.export_pol_convention``, ``--export-pol-convention``, and the
