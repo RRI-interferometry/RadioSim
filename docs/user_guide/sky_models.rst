@@ -130,6 +130,7 @@ integrated flux. A catalogue without point sources is rejected, and so is a
        frequency_hz=150e6,
        gate_mode="per_channel",
        catalog=catalog,
+       inpaint_method="minimum_curvature",
    )
    report = cleaned.provenance.source_subtraction_report
    print(report.summary())
@@ -143,42 +144,117 @@ the disjointness check. The reasons are:
 
 * ``max_sources``: dropped by the cap, so still in the map;
 * ``patch_too_small``, ``fit_failed``: could not be fitted;
-* ``flux_left``: ``flux_limit_jy`` or more is still in the map. The net flux
-  removed (the subtracted Gaussian minus what inpainting put back) falls that far
-  short of the catalogue flux, or of the fitted Gaussian's total flux. A wrong
-  catalogue position shows up here;
+* ``flux_left``: ``flux_limit_jy`` or more is still in the map. With a
+  catalogue, the net flux removed (the subtracted Gaussian minus what inpainting
+  put back) falls that far short of the catalogue flux; a wrong catalogue
+  position shows up here. In automatic detection, the flux left is measured on
+  the finished map (see below);
 * ``over_subtracted``: ``flux_limit_jy`` or more above the catalogue flux, or in
-  automatic detection above the fitted Gaussian's total flux, was removed;
-* ``blended``: the same mismatch, on a patch shared with another candidate;
+  automatic detection above what was in the map over the local background, was
+  removed;
+* ``blended``: the same mismatch, where the pixels it was judged on (with a
+  catalogue the fitting patch, in automatic detection the measuring disc) hold
+  pixels another candidate was subtracted from;
 * ``width_at_bound``: automatic detection only. The fitted width ended on its
-  upper bound (FWHM 5 pixels), so the source may be wider than the fit and its
-  flux outside the patch is unknown. Such a candidate is never counted removed,
-  even when less than ``flux_limit_jy`` is left: in the changelog's sample,
-  sources of 15 to 30 Jy at FWHM 5.5 pixels (and 20 Jy at 6) left 4.3 to 9.96 Jy
-  at a 10 Jy limit (NSIDE 16 and 32), and such a map, ``INCOMPLETE``, is refused
-  beside a catalogue under the default policy.
+  upper bound (FWHM 5 pixels) and ``flux_limit_jy`` or more is left. A candidate
+  on the bound with less left is counted removed;
+* ``unmeasured``: automatic detection only. The flux left could not be measured,
+  because the measuring disc would reach beyond 60 degrees of the source or the
+  known pixels around it do not span a plane (at NSIDE 4, five sigmas of a fit
+  on the width bound are about 156 degrees).
 
-In automatic detection ``ABOVE_THRESHOLD`` is not proof that less than
-``flux_limit_jy`` is left. The fitted Gaussian is the only reference, and its
-planar baseline absorbs part of the source, which stays in the map uncounted, so
-the report's estimate of the flux left reads low. The shortfall is a share of
-the source's flux, so it grows with the flux, and it grows on coarser maps. In
-the changelog's sample (one source of 15 to 3000 Jy, FWHM 1.5 to 5 pixels, six
-positions, 10 Jy limit) maps counted removed still held up to 52.4 Jy (a 3000 Jy
-source of FWHM 3 pixels) at NSIDE 16, 12.8 Jy at NSIDE 32 and 10.5 Jy at NSIDE
-64, and up to 26.5 % of a source of 39 to 53 Jy at FWHM 5 pixels. Two
-more cases leave a whole source in an ``ABOVE_THRESHOLD`` map: the detection gate
-reads the capped fit, so a source wider than the cap can be counted below the
-threshold (in the changelog's samples from FWHM 6 pixels for 15 Jy, 7.5 for 30 Jy and 10 to
-10.5 for 100 Jy at NSIDE 16 and 32), and a source whose peak pixel is below
-``detection_peak_fraction`` of the threshold is never a candidate (at NSIDE 64,
-15 Jy from FWHM 3.5 pixels, 50 Jy from 6.5 and 100 Jy from 9).
+Candidates whose fitting patches share a pixel, directly or through a chain of
+others, are fitted together in one least-squares solve: each keeps its own
+Gaussian and its own planar baseline, and a pixel's background is the baseline
+of the candidate whose centre is nearest. Fitted one at a time, each fit held
+part of its neighbour, and the overlap was subtracted by both or by neither.
+On maps where candidates chain across a large area (automatic detection along
+the Galactic plane) this solve is the slow part of the subtraction; see the
+changelog for timings.
+
+In automatic detection there is no reference flux, and the fit cannot vouch for
+itself: its planar baseline absorbs part of a source the patch is too small for.
+So the flux left is measured on the finished map: the map less a local
+background, summed over the pixels within the fitted centre's offset plus
+``flux_left_radius_sigma`` fitted major-axis sigmas of the candidate and over
+its patch. ``flux_left_radius_sigma`` is required in automatic detection, with
+no default, and rejected with a ``catalog``. A larger disc holds more of a
+source whose wings the fit under-reads; a smaller one draws its background from
+nearer, where the map differs less from it. The background is
+the thin-plate spline through the known pixels within 3 neighbour steps of that
+disc (the surface of ``"minimum_curvature"``), so a background that is uniform
+or a uniform slope on the disc's tangent plane is removed to rounding; structure
+in the map around the disc moves the measurement, either way. On the 408 MHz
+Haslam map, with no source at all, the measurement read a median of 3 to 8 Jy
+at NSIDE 128 above 30 degrees of Galactic latitude (radius 5, fits of FWHM 1.5
+to 3 pixels) and hundreds to thousands of Jy near the Galactic plane at NSIDE 32
+and 64 (see the changelog); on such a map most detected sources are listed as
+not removed, which is what the report can show. A source next to
+another one, subtracted or not, has the other's residual or flux in its disc or
+in the pixels the background is drawn from.
+
+Two cases still leave a whole source in an ``ABOVE_THRESHOLD`` map: the
+detection gate reads the fit, whose width is capped, so a source wider than the
+cap can be counted below the threshold (in the changelog's samples from FWHM 6
+pixels for 15 Jy, 8 for 30 Jy and 10 to 12 for 100 Jy at NSIDE 16 and 32), and a
+source whose peak pixel is below ``detection_peak_fraction`` of the threshold is
+never a candidate (at NSIDE 64, 15 Jy from FWHM 3.5 pixels, 50 Jy from 6.5 and
+100 Jy from 9).
 
 When this matters, give a ``catalog``: then the decision and the shortfall are
 measured against the catalogue's flux, and a source left behind is reported as
-``flux_left``. Do not combine a map subtracted by automatic detection with a
-catalogue of the same sources without first checking the residual map at the
-catalogue positions.
+``flux_left``.
+
+Inpainting
+^^^^^^^^^^
+
+With ``inpaint_mask_sigma > 0`` (the default 3) the pixels within that many
+fitted sigmas of each subtracted source are filled, and ``inpaint_method`` is
+required: there is no default. ``inpaint_mask_sigma=0`` leaves the subtracted
+pixels as they are and takes no ``inpaint_*`` argument. Each channel is filled
+with its own mask, and what was chosen is recorded in
+``source_subtraction_report.inpaint``.
+
+``"minimum_curvature"``
+   A thin-plate spline through the known pixels within 3 neighbour steps of
+   each hole, on the plane tangent at the hole's centre: the minimum-curvature
+   surface of Remazeilles, Dickinson & Banday (2015). A uniform slope across
+   the hole comes back to rounding.
+
+``"harmonic"``
+   Each hole starts at the mean of the known pixels bordering it; the channel is
+   band-limited at ``inpaint_lmax`` (required) again and again, replacing only
+   the hole pixels, until the remaining change is below ``inpaint_rtol``
+   (default 1e-6) of the local scale. If that takes more than
+   ``inpaint_max_iterations`` (default 1000) it raises. The remaining change is
+   estimated from the last two steps, so it can stop early when the steps do
+   not shrink geometrically. A hole much wider than the band limit resolves
+   converges slowly or not at all, and so does a map where the transform's own
+   error at that band limit exceeds the target (an exactly constant map at a
+   high ``inpaint_lmax``): lower ``inpaint_lmax``. It needs every pixel outside
+   the holes finite.
+
+``"fitted_background"``
+   The planar background of each source's own Gaussian fit, evaluated on the
+   hole.
+
+Under every method a hole with no known pixel around it, or a fill that takes
+a channel that was positive at every finite pixel to zero or below, raises
+``InpaintError``. NaN pixels (the outside of a partial-sky map densified with
+NaN) are not judged; a channel with a finite pixel at or below zero is not
+checked, and a channel with no finite pixel has no known pixel to fill from.
+
+On a real map the methods differ. The changelog's real-map sample adds eight
+100 Jy sources (FWHM 2 pixels) to the Remazeilles et al. Haslam 408 MHz map at
+NSIDE 128, four next to bright Galactic structure and four in quiet fields, and
+subtracts them with a catalogue. In the quiet fields the filled pixels were
+0.20 to 0.28 K rms from the truth with ``minimum_curvature``, 0.15 to 0.54 K with
+``fitted_background``, and 0.90 to 1.65 K and 1.09 to 2.96 K with ``harmonic``
+at ``lmax`` 64 and 128; the net flux left within 6 pixels was -0.18 to +0.91 Jy,
+-0.72 to +1.51 Jy, -10.7 to +8.3 Jy and -1.8 to +18.1 Jy. Next to Galactic
+structure the Gaussian fit itself is off by -76 to +15 Jy before any fill, and
+every method is tens of kelvin wrong there. These are eight positions on one
+map at one flux and width; they do not rank the methods in general.
 
 A catalogue whose flux for a source differs from the map's by the threshold or
 more is listed as well, because the report cannot tell that from a source left
@@ -191,7 +267,13 @@ in it. If you have established the status by other means, declare it with
 source enters a channel only where its own flux is at or above the threshold
 there, as a ``PointSpectrum`` sampled on the map's channels; sources below it in
 every channel are dropped. The cut applies under every ``mixed_model_policy``
-and is recorded in the catalogue's ``provenance.notes``.
+and is recorded in the catalogue's ``provenance.notes``. Because of the cut a
+catalogue that reaches below the threshold counts nothing twice, but it must be
+complete from the threshold up in every channel: the disjointness check refuses
+a catalogue whose ``flux_completeness_jy`` starts above the lowest of the
+per-channel thresholds scaled to its frequency (sources between the two are
+removed from the map in some channel and may be missing from the catalogue), or
+ends below the highest.
 
 Declared provenance states the mode too: ``source_subtraction_gate_mode`` is
 required in ``SkyProvenance`` and in a source's ``provenance_override`` when
@@ -199,6 +281,96 @@ required in ``SkyProvenance`` and in a source's ``provenance_override`` when
 
 Source positions are stored in ``float64`` under every precision preset (they
 are part of the phase path). The subtraction uses the positions as stored.
+
+Sky Regions
+-----------
+
+A ``region`` restricts a loader, a recipe or ``SkyModel.filter_region`` to
+part of the sky. There are three shapes, each chosen by name, and a union of
+them; no shape is a default. What holds at a boundary is stated with each
+shape below.
+
+``sky_circle``
+   Every point within ``radius_deg`` of a centre by great-circle separation
+   (``separation <= radius``, computed in float64). A point exactly on the
+   boundary is decided by that computed separation, whose rounding can put it
+   on either side. The radius is in (0, 180]; 180 deg is the whole sky.
+
+``coordinate_range``
+   Explicit bounds ``ra_min_deg``, ``ra_max_deg``, ``dec_min_deg``,
+   ``dec_max_deg``. Right ascension runs eastward from the minimum to the
+   maximum; a minimum greater than the maximum wraps through 0 (``350`` to
+   ``10`` is 20 deg wide), and ``0`` to ``360`` is every right ascension.
+   Declinations lie in [-90, 90]; a bound may be a pole exactly, and the
+   range then holds that pole whatever its right ascension. A range cannot
+   extend across a pole: such a region is a ``sky_rectangle``. A source's
+   coordinates are compared in radians with ``np.radians`` of each bound, so a
+   source placed with ``np.radians(bound)`` lies on the bound and is inside.
+   ``360`` to ``0`` (one right ascension) is refused.
+
+``sky_rectangle``
+   A rectangle on the gnomonic plane tangent at a centre: it spans
+   ``tan(width_deg / 2)`` on each side along the east-west axis and
+   ``tan(height_deg / 2)`` along the north-south axis, so ``width_deg`` and
+   ``height_deg`` are its full angular width and height measured through the
+   centre. Its edges are great-circle arcs, it may hold a pole, and each side
+   is below 180 deg (a gnomonic plane covers less than a hemisphere). At a
+   centre on a pole the axes follow the centre's right ascension. A point is
+   inside when each of four edge dot products, computed in float64, is not
+   negative; a point exactly on an edge is decided by that computed value and
+   can fall on either side.
+
+.. code-block:: yaml
+
+   sky_model:
+     region:
+       shape: coordinate_range
+       ra_min_deg: 350.0
+       ra_max_deg: 10.0
+       dec_min_deg: -35.0
+       dec_max_deg: -25.0
+     sources:
+       - kind: nvss
+         region:                      # a source's own region replaces the global one
+           - shape: sky_circle        # a list is a union
+             center_ra_deg: 83.6
+             center_dec_deg: 22.0
+             radius_deg: 5.0
+           - shape: sky_rectangle
+             center_ra_deg: 180.0
+             center_dec_deg: 89.0
+             width_deg: 10.0
+             height_deg: 6.0
+         options:
+           vizier_host: vizier.cfa.harvard.edu
+
+.. code-block:: python
+
+   from radiosim.core.sky.operations.region import SkyRegion
+
+   circle = SkyRegion.sky_circle(ra_deg=83.6, dec_deg=22.0, radius_deg=5.0)
+   band = SkyRegion.coordinate_range(350.0, 10.0, -35.0, -25.0)
+   patch = SkyRegion.sky_rectangle(ra_deg=180.0, dec_deg=89.0, width_deg=10.0, height_deg=6.0)
+   region = SkyRegion.union([circle, band, patch])
+
+The retired ``box`` (``width_deg``, ``height_deg``), whose width read either
+as a span of right ascension or as an angle on the sky, is refused with the
+names of both replacements, and ``cone`` is refused with the name
+``sky_circle``; a region without a ``shape`` is refused too.
+
+What was checked: ``sky_rectangle`` membership agreed with wcslib's gnomonic
+(``TAN``) projection through ``astropy.wcs`` at every one of 200,000 points in
+each of seven rectangles (at mid declination, across RA 0, holding a pole,
+centred on each pole, 170 x 100 deg, and 0.2 x 0.1 deg), its area with
+Gauss-Bonnet on wcslib's corners to 1e-9 relative and with a quadrature of the
+gnomonic area element to 1e-12, and its HEALPix mask with the centre-inside
+pixels of that oracle; a ``coordinate_range`` agreed with plain bound
+comparisons at every one of 200,000 points in each of five ranges (across RA
+0, ending at 360, a polar cap, touching the south pole), and a source placed
+with ``np.radians`` of an integer bound was inside for every integer value of
+each of the four bounds. ``region.area_sr()``
+is exact for every shape and for unions: five unions holding rectangles agreed
+with a 30-digit quadrature to better than 5e-13 relative.
 
 Available Sky Models
 --------------------
@@ -215,7 +387,10 @@ point source positions and fluxes.
    from radiosim.core.sky.loaders import load_gleam
 
    precision = PrecisionConfig.double()
-   sky = load_gleam(flux_limit=1.0, max_rows=10000, precision=precision)
+   sky = load_gleam(
+       flux_limit=1.0, max_rows=10000, precision=precision,
+       vizier_host="vizier.cfa.harvard.edu",
+   )
 
 Configuration:
 
@@ -228,6 +403,7 @@ Configuration:
          flux_limit: 1.0
          max_rows: 10000
          catalog: gleam_egc
+         vizier_host: vizier.cfa.harvard.edu
 
 VizieR Flux Limits
 ^^^^^^^^^^^^^^^^^^
@@ -274,7 +450,7 @@ holds: it loads as the correctly rounded thousandth of the parsed double, which
 in 3,000 rows (2 deg cone at (298.8, -19.4) deg, CfA, 2026-12-01) was the double
 nearest the printed thousandth every time.
 
-``max_rows`` is a limit per query: a union of cones makes one query per cone.
+``max_rows`` is a limit per query: a union makes one query per member.
 A load that reached it warns and says so in ``provenance.notes`` ("VizieR
 stopped the query at max_rows=..."), because it is not a complete sample down
 to the flux limit, and because VizieR does not fix which rows it sends: six
@@ -292,31 +468,75 @@ A ``max_rows`` of 0 (which astroquery would read as no limit), a negative
 number or ``True`` raises before any request, also inside
 ``realistic_foreground``.
 
-**Which VizieR server answers.** The loaders query the host that astroquery's
-VizieR client is set to, and the availability check before a load probes that
-same host; error messages name it. The host is ``vizier.cds.unistra.fr``
-unless astroquery's configuration file names a mirror. astroquery takes the
-host from the file once, when ``astroquery.vizier`` is imported, so setting
-``astroquery.vizier.conf.server`` from Python afterwards changes nothing for
-these loads. Write it in the file, which a new process reads when it imports
-astroquery:
+**Which rows a region loads.** A load with a ``region`` asks the server for an
+area that contains the region, and RadioSim's own trim (the region's
+``contains``) alone decides which rows are inside. A VizieR load sends each
+part of the region as one cone: a sky circle with its radius plus one
+arcminute, a coordinate range with the largest great-circle distance from its
+middle to a point of the range plus one arcminute, a sky rectangle with the
+distance from its centre to a corner plus one arcminute. VizieR's own box query
+is not used, because its shape is not RadioSim's: through it, an NVSS box (now
+a coordinate range) of 20 x 4 deg
+centred at (150, +30) deg loaded 2,918 of the 3,017 rows at or above 3 mJy
+that the box holds, and the boxes 20 x 2 deg at (45, +70), 16 x 2 deg at
+(0, +50), 40 x 2 deg at (0, +84) and 20 x 2 deg at (200, -20) lost 29 of 563,
+30 of 793, 12 of 335 and 73 of 1,504; the rows lost lay near the edge farther
+from the equator, and every one of those boxes loads in full through the
+enclosing cone (CfA, 2026-12-02 and -03; the full count of each box is that of
+a cone half a degree larger trimmed to the box). No cone load lost a row in
+the same measurement. A RACS load sends each part as declination and
+right-ascension ranges on the columns RadioSim trims on (a rectangle as those
+of its circumscribing circle, a range touching a pole with every right
+ascension), a region crossing right ascension 0 as two ranges, and no ADQL
+``BOX`` or ``CIRCLE``. The server's area is larger than the region, by up to
+about the factor between a coordinate range and its enclosing cone (1.57 for
+a small square, more for a long thin range, up to the whole catalogue for a
+range spanning every right ascension), so a load
+downloads more rows than it keeps, and ``max_rows`` counts rows of that area
+outside the region.
 
-.. code-block:: ini
+**Which VizieR server answers: the** ``vizier_host`` **setting.** Every
+VizieR load names the server it asks, and there is no default. In Python it is
+the ``vizier_host`` keyword of every VizieR loader (``load_gleam``,
+``load_mals``, ``load_nvss`` and the others), of ``get_catalog_columns`` and
+of ``get_catalog_info(..., live=True)``; in a configuration it is
+``vizier_host`` on a ``gleam``, ``mals`` or ``lotss`` source,
+``options.vizier_host`` on the other VizieR kinds (``nvss``, ``vlass``,
+``mals_dr2``, ...), and ``bright_catalog_kwargs.vizier_host`` for a
+``realistic_foreground`` whose bright catalogue is a VizieR one (``gleam``, its
+default, is); on the command line it is ``radiosim simulate --sky-model gleam
+--vizier-host HOST`` and ``radiosim status --vizier-host HOST``. A missing host
+is refused by name when the configuration is read or the loader is called,
+before any request. The value is a host name such as
+``vizier.cfa.harvard.edu``, with no ``https://`` and no path.
 
-   # astroquery.cfg, in the directory that astropy.config.get_config_dir() names
-   [vizier]
-   server = vizier.cfa.harvard.edu
+Every request of the load goes to ``https://<vizier_host>/viz-bin/...``, the
+availability check before it probes that host, error messages name it, and
+the model's ``provenance.notes`` record it, for example ``vizier/nvss
+(host=vizier.cfa.harvard.edu)``. astroquery's own configuration
+(``conf.server``, ``astroquery.cfg``) is not read for the host, and a host
+outside astroquery's list of mirrors works too: IDIA's ``vizier.idia.ac.za``,
+which astroquery 0.4.10 does not list, is asked like any other. One limit
+remains: an ``astroquery.cfg`` whose ``[vizier] server`` names a host outside
+that list makes ``astroquery.vizier`` fail to import (``TypeError``), and with
+it RadioSim's catalogue loaders and its configuration reader, before any
+setting is read (measured with ``vizier.idia.ac.za`` in the file); remove that
+entry, which the ``vizier_host`` setting does not need.
 
-astroquery 0.4.10 accepts only the hosts in its own list
-(``vizier.cds.unistra.fr``, ``vizier.cfa.harvard.edu``, ``vizier.nao.ac.jp``,
-``vizier.hia.nrc.ca``, ``vizier.ast.cam.ac.uk``, ``vizier.iucaa.ernet.in`` and
-``vizier.china-vo.org``); any other value, IDIA's ``vizier.idia.ac.za``
-included, makes the import raise ``TypeError``. On 2026-12-02 at 08:10 UTC a
-one-row NVSS request to each host got: HTTP 404 and an HTML page from CDS,
-the row from CfA and from IDIA, and no answer from the other five (connection
-timed out after 20 s or failed). With the file naming CfA, a 50 mJy ``nvss``
-load in a 1 deg cone at (150, +2) deg loaded 10 rows; without it, the same
-load raised on the CDS answer. RadioSim has no host setting of its own.
+For a given host the requests and the loaded rows are those the loader sent
+and loaded before the setting existed, when the host came from astroquery's
+configuration (the 15 recorded answers, each loaded three ways, compared
+request for request against CfA named in ``astroquery.cfg``); only
+``provenance.notes`` gained the host. Which hosts answer changes during a day.
+On 2026-12-02 at 08:10 UTC a one-row NVSS request got HTTP 404 and an HTML page
+from CDS, the row from CfA and from IDIA, and no answer from the other five
+hosts astroquery lists; at 18:44 UTC CDS still answered 404, CfA answered with
+a database error ("Couldn't connect with server") and IDIA did not answer
+within 30 s; at 19:07 UTC a 50 mJy ``nvss`` load with
+``vizier_host="vizier.cfa.harvard.edu"`` in a 1 deg cone at (150, +2) deg
+loaded 10 rows, every request going to CfA while ``astroquery.cfg`` named
+CDS, and the same load with ``vizier.idia.ac.za`` timed out after 60 s. A
+load names the host it asked in its error, so another one can be tried.
 
 An answer with no ``TABLE`` element and no error loads as an empty model,
 because that is how VizieR answers a request of the loader's form that selects
@@ -393,9 +613,15 @@ excluding sidelobes.
    from radiosim.core.sky.operations.region import SkyRegion
 
    precision = PrecisionConfig.double()
-   region = SkyRegion.cone(150.0, 2.0, 1.0)
-   sky = load_vlass(region=region, precision=precision)  # main_sample
-   every = load_vlass(region=region, row_selection="all", precision=precision)
+   region = SkyRegion.sky_circle(150.0, 2.0, 1.0)
+   sky = load_vlass(
+       region=region, precision=precision,
+       vizier_host="vizier.cfa.harvard.edu",
+   )
+   every = load_vlass(
+       region=region, row_selection="all", precision=precision,
+       vizier_host="vizier.cfa.harvard.edu",
+   )
 
 .. code-block:: yaml
 
@@ -406,6 +632,7 @@ excluding sidelobes.
            flux_limit: 0.0025
            max_rows: 10000
            row_selection: most_reliable
+           vizier_host: vizier.cfa.harvard.edu
 
 The flag rules are sent to VizieR with the flux cut, so ``max_rows`` limits
 rows that pass them: ``max_rows: 10000`` loads up to 10000 selected
@@ -428,7 +655,7 @@ and are not judged by the rules. Rows that
 fail a rule among rows that pass are dropped with a warning. An answer that is
 not a catalogue answer (an HTTP error, an outage page, an error VOTable), or
 that reports an error beside its rows, raises naming the server, the table and
-the cone or box; no answer is cached, so a retry asks the server again. Every
+the region part; no answer is cached, so a retry asks the server again. Every
 VizieR loader asks for, and reads, only the one table its registry entry names
 (``VIZIER_POINT_CATALOGS[key].vizier_table``, e.g. ``J/ApJS/255/30/comp``),
 never another table of the same catalogue. A ``max_rows`` load without a
@@ -552,9 +779,17 @@ Whole table at flux limit 0 (CfA mirror, 2026-11-25): ``sources`` loads
    from radiosim.core.sky.operations.region import SkyRegion
 
    precision = PrecisionConfig.double()
-   region = SkyRegion.cone(0.0, 75.2, 1.0)
-   sky = load_wenss(region=region, precision=precision)  # sources
-   parts = load_wenss(region=region, row_selection="components", precision=precision)
+   region = SkyRegion.sky_circle(0.0, 75.2, 1.0)
+   sky = load_wenss(
+       region=region, precision=precision,
+       vizier_host="vizier.cfa.harvard.edu",
+   )
+   parts = load_wenss(
+       region=region,
+       row_selection="components",
+       precision=precision,
+       vizier_host="vizier.cfa.harvard.edu",
+   )
 
 .. code-block:: yaml
 
@@ -564,6 +799,7 @@ Whole table at flux limit 0 (CfA mirror, 2026-11-25): ``sources`` loads
          options:
            flux_limit: 0.1
            row_selection: components
+           vizier_host: vizier.cfa.harvard.edu
 
 MALS DR1 Catalog
 ^^^^^^^^^^^^^^^^
@@ -738,11 +974,14 @@ detection from a nearer pointing.
    from radiosim.core.sky.operations.region import SkyRegion
 
    precision = PrecisionConfig.double()
-   region = SkyRegion.cone(169.7877, -6.0254, 0.5)
-   spw2 = load_mals(release="dr1", flux_limit=1e-3, region=region, precision=precision)
+   region = SkyRegion.sky_circle(169.7877, -6.0254, 0.5)
+   spw2 = load_mals(
+       release="dr1", flux_limit=1e-3, region=region, precision=precision,
+       vizier_host="vizier.cfa.harvard.edu",
+   )
    spw9 = load_mals(
        release="dr1", flux_limit=1e-3, region=region, row_selection="spw9",
-       precision=precision,
+       precision=precision, vizier_host="vizier.cfa.harvard.edu",
    )
 
 .. code-block:: yaml
@@ -753,6 +992,7 @@ detection from a nearer pointing.
          options:
            flux_limit: 0.001
            row_selection: spw9
+           vizier_host: vizier.cfa.harvard.edu
 
 or, equivalently, through the typed ``mals`` entry:
 
@@ -764,6 +1004,7 @@ or, equivalently, through the typed ``mals`` entry:
          release: dr1
          flux_limit: 0.001
          row_selection: spw9
+         vizier_host: vizier.cfa.harvard.edu
 
 ``row_selection`` takes the selections of the release it is given with: a
 DR2 selection (``real``, ``all``) with ``release: dr1`` or ``kind: mals_dr1``,
@@ -1017,10 +1258,14 @@ holds them without the group's detection from a nearer pointing.
    from radiosim.core.sky.operations.region import SkyRegion
 
    precision = PrecisionConfig.double()
-   region = SkyRegion.cone(169.7877, -6.0254, 0.5)
-   real = load_mals(flux_limit=1e-3, region=region, precision=precision)
+   region = SkyRegion.sky_circle(169.7877, -6.0254, 0.5)
+   real = load_mals(
+       flux_limit=1e-3, region=region, precision=precision,
+       vizier_host="vizier.cfa.harvard.edu",
+   )
    every_row = load_mals(
-       flux_limit=1e-3, region=region, row_selection="all", precision=precision
+       flux_limit=1e-3, region=region, row_selection="all", precision=precision,
+       vizier_host="vizier.cfa.harvard.edu",
    )
 
 .. code-block:: yaml
@@ -1031,6 +1276,7 @@ holds them without the group's detection from a nearer pointing.
          options:
            flux_limit: 0.001
            row_selection: all
+           vizier_host: vizier.cfa.harvard.edu
 
 The selection used is recorded in ``provenance.notes``, for example
 ``vizier/mals_dr2 (row_selection=real)``.
@@ -1207,7 +1453,10 @@ Combine diffuse and point source emission:
    precision = PrecisionConfig.double()
    frequencies = np.linspace(100e6, 200e6, 11)
 
-   gleam = load_gleam(flux_limit=1.0, max_rows=10000, precision=precision)
+   gleam = load_gleam(
+       flux_limit=1.0, max_rows=10000, precision=precision,
+       vizier_host="vizier.cfa.harvard.edu",
+   )
    gsm = load_diffuse_sky(
        model="gsm2008",
        frequencies=frequencies,
@@ -1274,7 +1523,9 @@ EGC) row at or above 3.3 Jy at 200 MHz, at NSIDE 128.
    from radiosim.core.sky import realistic_foreground_sky
 
    sky = realistic_foreground_sky(
-       frequencies=np.array([150e6]), precision=PrecisionConfig.double()
+       frequencies=np.array([150e6]),
+       precision=PrecisionConfig.double(),
+       bright_catalog_kwargs={"vizier_host": "vizier.cfa.harvard.edu"},
    )
 
 .. code-block:: yaml
@@ -1282,6 +1533,12 @@ EGC) row at or above 3.3 Jy at 200 MHz, at NSIDE 128.
    sky_model:
      sources:
        - kind: realistic_foreground
+         bright_catalog_kwargs:
+           vizier_host: vizier.cfa.harvard.edu
+
+The default bright catalogue, ``gleam``, is a VizieR catalogue, so the
+recipe needs ``bright_catalog_kwargs: {vizier_host: ...}`` (see "Which VizieR
+server answers" above); a missing host is refused before any request.
 
 The VizieR loaders refuse a load with no ``region``, no ``max_rows`` and no
 ``allow_full_catalog: true``, so that a whole catalogue is never downloaded by
@@ -1295,7 +1552,8 @@ not the brightest). A ``region`` restricts the diffuse and catalogue layers
 alike. The combined sky's coverage is then the region (``PARTIAL_SKY`` with
 the region's footprint) when ``bright_catalog_kwargs`` and ``diffuse_kwargs``
 give no other ``region`` (one built from the same numbers counts as the same:
-a cone or box of equal centre and size, a union only as the same object) and
+a circle, range or rectangle of the same kind and numbers, a union only as the
+same object) and
 the diffuse loader declares full-sky coverage or a footprint that contains the
 region's. Otherwise, for a catalogue without a packaged survey footprint such
 as GLEAM, it is ``UNKNOWN``; that includes a ``provenance`` in
@@ -1305,10 +1563,17 @@ still covers the whole sky, without bright sources outside the region, and the
 result says ``FULL_SKY``. RACS, which is fetched through CASDA TAP with its own
 ``max_rows`` default, has no such guard and is called as before.
 
-``bright_catalog_flux_min_jy`` cannot be lowered freely. It must be at least the
-diffuse template's subtraction threshold scaled (alpha = -0.7) to the
-catalogue's frequency, or the sources between the two would be counted twice:
-for ``haslam`` (2 Jy at 408 MHz) that is 3.294 Jy for ``gleam`` at 200 MHz and
+``bright_catalog_flux_min_jy`` cannot be lowered freely. For a template
+subtracted with ``gate_mode="reference"`` it must be at least the diffuse
+template's subtraction threshold scaled (alpha = -0.7) to the
+catalogue's frequency, or the sources between the two would be counted twice.
+For a template subtracted with ``gate_mode="per_channel"`` it is the other way
+round: the combine cuts the catalogue to the map's channels, so a lower floor
+counts nothing twice, and the floor must be at most the lowest of the
+per-channel thresholds scaled from the recipe's channels to the catalogue's
+frequency, or a source removed from the map in some channel may be in neither
+layer. For ``haslam`` (2 Jy at 408 MHz, ``reference``) the floor is at least
+3.294 Jy for ``gleam`` at 200 MHz and
 4.029 Jy at 150 MHz (``tgss``). A lower floor raises ``ValueError``. With a
 VizieR or RACS catalogue and a pygdsm template it does so before anything is
 downloaded when the floor fails at every frequency the catalogue's flux limit
@@ -1462,7 +1727,7 @@ Expect this loader to produce the brighter, count-consistent sky; see
 ``radiosim/core/sky/loaders/extragalactic.py`` for the full deviation
 list.
 
-**Region-limited draws.** With a ``region`` (cone, box, or union), the
+**Region-limited draws.** With a ``region`` (any shape or a union), the
 expected source count is ``λ = counts_per_sr × region.area_sr()`` in every
 mode and representation, the value the loader logs and records in the
 provenance notes, and every source lies inside the region, however small the
@@ -1473,7 +1738,7 @@ every pixel that *intersects* the region
 (``SkyRegion.healpix_cover``, not the centre-inside ``healpix_mask``), place
 each source uniformly inside its pixel at 1/256 of the pixel scale, and
 reject those outside the region, so a boundary pixel contributes only its
-in-region share and a cone smaller than a pixel still receives its expected
+in-region share and a circle smaller than a pixel still receives its expected
 sources. The 1/256 child granularity biases ``λ`` by at most about
 ``perimeter × (pixel scale / 256) / area`` (below 0.15% for the sub-degree to
 few-degree regions tested at ``nside`` 32-128). A region-limited
@@ -1484,11 +1749,11 @@ the flux of in-region sources. Cropping it again with
 boundary flux.
 
 ``region.area_sr()`` is the exact solid angle for every region shape:
-closed forms for a cone and a box, and for a union the exact union solid
-angle, independent of any pixelization (disjoint members sum, two
-overlapping cones subtract their closed-form lens, and any other overlap is
-integrated exactly in ``sin(dec)`` between the declinations where member
-boundaries meet). So the logged ``λ``, the ``max_sources`` guard and the
+closed forms for a circle, a coordinate range and a rectangle, and for a union
+the exact union solid angle, independent of any pixelization (disjoint
+members sum, two overlapping circles subtract their closed-form lens, and any
+other overlap is integrated exactly in ``sin(dec)`` between the declinations
+where member boundaries meet). So the logged ``λ``, the ``max_sources`` guard and the
 isotropic draw use the same area that the clustered and HEALPix draws
 realize, for unions of sub-degree members too.
 
@@ -1616,11 +1881,17 @@ loaders still differ is listed at the end of this section.
 - **Entries.** A missing entry, or one of the wrong kind, is an error.
   ``Header/history`` may be absent, and so may ``Header/hpx_order``, which is then
   RING. Text may be stored as fixed- or variable-length strings.
-- **HEALPix frames.** ICRS and Galactic. Older layouts that state the frame in a
-  text ``Header/hpx_frame`` or ``Header/frame`` are read as pyradiosky reads them;
-  a file that states none is ICRS, with a warning. ``skyh5_multifile``'s warning
-  names the file; ``pyradiosky_file`` passes on pyradiosky's own warning, which
-  does not.
+- **HEALPix frames.** ICRS and Galactic, written in lower case (``icrs``,
+  ``galactic``) as pyradiosky writes them and astropy knows them; ``ICRS`` or
+  ``Galactic`` is refused by name. Older layouts that state the frame in a text
+  ``Header/hpx_frame`` or ``Header/frame`` are read as pyradiosky reads them. A
+  file that states no frame at all is refused, naming the missing entries;
+  RadioSim does not assume ICRS for it.
+- **Stokes rows.** A HEALPix ``Data/stokes`` stores all four Stokes parameters,
+  ``(4, Nfreqs, Ncomponents)``; a file with fewer rows is refused.
+- **Point sets.** The files of a ``skyh5_multifile`` point set must hold the same
+  sources at the same positions: no source may move by more than 1e-9 rad (about
+  0.2 milliarcsecond) on the sky between files, at any position.
 - **Channels** at most 1 Hz apart are the same channel, and a file or set that
   holds two such channels is rejected.
 - **Reference frequency.** A point file without ``reference_frequency_hz`` is
@@ -1629,7 +1900,15 @@ loaders still differ is listed at the end of this section.
   rejected. HEALPix files hold temperatures or surface brightnesses in any unit
   astropy spells, ``MK`` being megakelvin, and also in the spellings ``JY/SR``,
   ``JY/STERADIAN``, ``KELVIN`` (in any case) and ``K_RJ`` / ``K (RJ)`` with any
-  prefix other than one that makes the whole unit upper case.
+  prefix other than one that makes the whole unit upper case. A logarithmic or
+  structured unit (``dex(K)``, ``mag(K)``, ``(K, K)``) is refused. A temperature
+  with an SI prefix, any from ``qK`` to ``QK``, is scaled onto kelvin exactly:
+  each value is the stored value times the exact prefix, rounded once to
+  float64. Positive powers of ten up to 10^22 are exact float64 values, so a
+  prefix up to 10^±22 multiplies or divides by an exact number. For the
+  prefixes beyond 10^±22 (``q``, ``r``, ``y``, ``Y``, ``R``, ``Q``) no float64
+  holds the power of ten, so they are computed in integer arithmetic, about
+  0.7 µs per value.
 - **Temporary copy.** pyradiosky cannot read a variable-length string, a missing
   ``Header/history``, or a HEALPix unit spelled ``JY/SR`` or ``K_RJ``. When such a
   file is read through pyradiosky (every ``pyradiosky_file`` load, and a point
@@ -1647,15 +1926,6 @@ The two loaders differ for these files:
 
 - ``skyh5_multifile`` builds a set from files of one channel each and refuses a
   file with more; ``pyradiosky_file`` reads any number of channels.
-- A HEALPix file whose ``Data/stokes`` has one, two or three Stokes rows loads
-  through ``skyh5_multifile``; ``pyradiosky_file`` refuses it, because pyradiosky
-  needs all four.
-- A HEALPix frame name that is not all lower case (for example ``ICRS``,
-  ``Icrs``, ``GALACTIC`` or ``Galactic``) loads through ``skyh5_multifile``,
-  wherever the file states it (``Header/hpx_frame/frame``, a text
-  ``Header/hpx_frame`` or a text ``Header/frame``). ``pyradiosky_file`` refuses
-  it, because pyradiosky, like astropy, knows only the lower-case names
-  ``icrs`` and ``galactic``.
 - A file whose name does not end in ``.skyh5`` (for example ``.h5``) loads through
   ``skyh5_multifile``; ``pyradiosky_file`` needs ``filetype="skyh5"`` for it.
 - A NESTED HEALPix file comes back NESTED from ``pyradiosky_file`` and RING from
@@ -1671,30 +1941,93 @@ The ``bbs`` loader reads text sky models with a format line,
 ``# (Name, Type, Ra, Dec, I, ...) = format`` or ``Format = Name, Type, ...``.
 ``Column='value'`` gives the value of an empty field, and the column still has
 a field in every row; ``Column=fixed'value'`` gives the value of every row, and
-the column has no field in the rows. Single and double quotes are equivalent.
-``LogarithmicSI`` is ``true``, ``t``, ``yes``, ``y`` or ``1``, or ``false``,
-``f``, ``no``, ``n`` or ``0``, in any letter case.
+the column has no field in the rows. Single and double quotes are equivalent,
+and ``Column=value`` without quotes is a default, as OSKAR reads it (DP3
+refuses it). A column with an empty name takes a field that is not read. Column
+names may be separated by commas or by blanks; the rows use the same
+separator. In a row, a separator inside quotes or square brackets does not
+split, and the quotes around a value are removed, as both DP3 and OSKAR read
+it. ``LogarithmicSI`` is read by its first character, in either case, as DP3
+and OSKAR read it: ``t``, ``y`` or ``1`` is true and ``f``, ``n`` or ``0``
+false. Any other first character is refused, as DP3 refuses it (OSKAR reads it
+as true); that includes a blank inside quotes, so ``' t'`` is refused, because
+both readers remove the quotes but not the blanks inside them.
 
 A file without a format line is read in one of two layouts, chosen by its first
-row: a right ascension in the first column is OSKAR's 12-column numeric layout
-(angles in degrees), and a source type in the second column is DP3's default
-layout, ``Name, Type, Ra, Dec, I, Q, U, V, MajorAxis, MinorAxis, Orientation``,
-comma-separated. In DP3's default layout a position must carry its unit (a
-sexagesimal value, or a ``deg`` or ``rad`` suffix).
+row: a right ascension in the first column is OSKAR's numeric layout (angles in
+degrees; a row of 11 numbers is OSKAR's older row without a rotation measure,
+and one of 10 is refused, where OSKAR skips that line and reads the rest of the
+file; as in OSKAR, a row ends at a field that starts with ``#`` and after its
+twelfth number, and a warning counts the rows with fields after the twelfth),
+and a source type in the
+second column is DP3's default layout, ``Name, Type, Ra, Dec, I, Q, U, V,
+MajorAxis, MinorAxis, Orientation``, comma-separated.
 
-DP3, OSKAR and WSClean do not agree on every empty field. A source row with an
-empty or missing Stokes I, and a ``GAUSSIAN`` row with an empty or missing axis
-(or orientation, with unequal axes), raise ``ValueError``: an empty Stokes I is
-1 Jy in DP3 and 0 Jy in OSKAR and WSClean, and a format without a Stokes I
-column is 1 Jy in DP3, 0 Jy in WSClean and refused by OSKAR. Two rows refused
-only after every row is read are checked per row: an
+A position is read from ``Ra`` and ``Dec``, or from the columns DP3 and OSKAR
+define for it: ``RaD`` and ``DecD`` in degrees (both readers), OSKAR's
+``ra_deg`` and ``dec_deg``, and DP3's parts ``RaH``, ``RaM``, ``RaS``,
+``DecH``, ``DecM`` and ``DecS``, which DP3 adds as hours or degrees, minutes
+and seconds. A format that gives a coordinate in more than one of these, or in
+none, is refused. OSKAR refuses every such format and DP3 all but ``RaD`` with
+``ra_deg``, a name DP3 does not read. OSKAR also refuses DP3's ``RaH``,
+``RaM``, ``RaS`` as three right-ascension columns; RadioSim reads them as DP3
+does. A position that is not finite is
+refused, as DP3 refuses it. An empty ``Ra`` or ``Dec`` field reads as 0, as
+OSKAR reads it.
+
+Where DP3 and OSKAR read the same row differently, the loader asks which
+reading is meant. Each of these options has no default; it is required when
+the file has what it concerns, refused when the file has none, and recorded in
+``provenance.reader_conventions``. A row whose Stokes I ``flux_limit``
+removes needs none of them: it is still checked, but it is not asked, and it
+does not shape the model. An option that only such rows would need is refused.
+An empty Stokes I field is removed this way only by a limit above 1 Jy (DP3
+reads it as 1 Jy, OSKAR as 0 Jy); a row without its Stokes I field, or a
+format without the column, still needs ``empty_field_convention``, since
+OSKAR refuses it:
+
+- ``plain_angle_unit`` (``rad`` or ``deg``): the unit of an ``Ra`` or ``Dec``
+  written as a bare number, with no unit and no sexagesimal separators, in a
+  file with a format line or in DP3's default layout. OSKAR reads such a value
+  as radians; what DP3 reads was not checked. OSKAR's numeric layout is in
+  degrees and does not use it.
+- ``empty_field_convention`` (``dp3`` or ``oskar``): an empty or missing
+  Stokes I, and a ``GAUSSIAN`` row's empty or missing axis (or orientation,
+  with unequal axes). ``dp3`` reads them as 1 Jy, 1 arcsec and 1 deg.
+  ``oskar`` reads an empty field as 0, as OSKAR and WSClean do, and refuses a
+  file without a Stokes I column and a row with fewer fields than its format
+  line, whatever its flux, as OSKAR refuses them. A format line with a column
+  that has a fixed value (``Type=fixed'POINT'``) also needs this option, since
+  the readers differ on every row: under ``dp3`` the column takes no field and
+  every row gets the value, as DP3 reads it; under ``oskar`` it takes a field
+  of every row, which is read, and the fixed value is not used, as OSKAR reads
+  it.
+  A file without a format line is not checked for short rows: OSKAR reads such
+  a file in its numeric layout. It is not all of OSKAR's reading: OSKAR also
+  refuses a row with more fields than its format line, which ``oskar`` reads
+  without the extra fields, and a ``GAUSSIAN`` row with an empty major axis
+  loads as a point.
+- ``polarization_spectrum`` (``fixed`` or ``follows_stokes_i``): Q, U and V of
+  a row with a spectral slope and no ``RotationMeasure`` field. ``fixed`` keeps
+  them at their values in the file at every frequency, as DP3 does;
+  ``follows_stokes_i`` scales them by ``I(nu) / I(nu0)``, as OSKAR does.
+
+.. code-block:: yaml
+
+   sky_model:
+     sources:
+       - kind: bbs
+         filename: sky.txt
+         plain_angle_unit: deg
+         polarization_spectrum: fixed
+
+Two rows refused only after every row is read are checked per row: an
 ordinary-polynomial row with Stokes I = 0 (in the model's flux precision) that
-carries Q, U or V, and, with a ``region``, a position the region filter
-refuses. Arithmetic beyond the floating-point range while a polarized row is
-evaluated is reported with the fields involved. In 120,000 generated files
-with extreme, non-finite and malformed values (see the changelog), every
-exception was a ``ValueError`` naming the file and the line. A file that is not
-UTF-8 text raises Python's ``UnicodeDecodeError``, which names neither.
+carries Q, U or V that follow Stokes I, and, with a ``region``, a position the
+region filter refuses. Arithmetic beyond the floating-point range while a
+polarized row is evaluated is reported with the fields involved. A file that is
+not UTF-8 text raises Python's ``UnicodeDecodeError``, which names neither the
+file nor the line.
 
 :func:`~radiosim.core.sky.write_bbs` writes a point-source model so that the
 loader reads it back to the same sources, and raises ``ValueError`` for a model
@@ -1746,8 +2079,12 @@ Without a ``RotationMeasure``, ``Q`` and ``U`` are the values at the
 reference frequency, and ``PolarizedFraction``, ``PolarizationAngle`` and
 ``ReferenceWavelength`` are not allowed. A format-line default counts as a
 value on every row. The loader stores each row as Q and U at its
-``ReferenceFrequency`` with its rotation measure, so the solvers evaluate it
-exactly as DP3 does. Polarization combinations DP3 rejects raise ``ValueError`` naming the
+``ReferenceFrequency`` with its rotation measure. The solvers then evaluate
+Stokes I, and Q and U of a row with a ``RotationMeasure``, with DP3's formulas
+above. They differ from DP3 in two places: Q, U and V of a row without a
+``RotationMeasure`` follow ``polarization_spectrum`` (DP3's reading is
+``fixed``), and V of a row with one follows Stokes I, as OSKAR reads it, where
+DP3 keeps it fixed. Polarization combinations DP3 rejects raise ``ValueError`` naming the
 source and the fields; so do two that RadioSim cannot store (a nonzero
 ``RotationMeasure`` without a ``ReferenceFrequency``, and a polarized row with
 Stokes I = 0 at the reference frequency). The check is made on source rows;
@@ -1944,10 +2281,16 @@ Control simulation speed with flux limits:
 .. code-block:: python
 
    # Only sources brighter than 1 Jy
-   sky = load_gleam(flux_limit=1.0, max_rows=10000, precision=precision)
+   sky = load_gleam(
+       flux_limit=1.0, max_rows=10000, precision=precision,
+       vizier_host="vizier.cfa.harvard.edu",
+   )
 
    # Include fainter sources (slower)
-   sky = load_gleam(flux_limit=0.1, max_rows=10000, precision=precision)
+   sky = load_gleam(
+       flux_limit=0.1, max_rows=10000, precision=precision,
+       vizier_host="vizier.cfa.harvard.edu",
+   )
 
 Spectral Index
 --------------

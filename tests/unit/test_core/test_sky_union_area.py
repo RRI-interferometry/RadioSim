@@ -55,13 +55,67 @@ def _mp_cap(region) -> mp.mpf:
         return 2 * mp.pi * (1 - mp.cos(mp.mpf(region.radius.rad)))
 
 
+def _mp_range(region) -> tuple[mp.mpf, mp.mpf, mp.mpf, mp.mpf]:
+    """A coordinate range's RA start, RA width, Dec bottom and top (radians)."""
+    lo = mp.mpf(region.ra_min_deg)
+    span = mp.mpf(region.ra_max_deg) - lo
+    if region.ra_min_deg > region.ra_max_deg:
+        span += 360
+    return (
+        mp.radians(lo),
+        mp.radians(span),
+        mp.radians(mp.mpf(region.dec_min_deg)),
+        mp.radians(mp.mpf(region.dec_max_deg)),
+    )
+
+
+def _mp_rectangle_edges(region):
+    """A sky rectangle's inward edge normals and corner declinations, from
+    the corners wcslib's gnomonic projection places at ``(+/-x, +/-y)``: each
+    normal is the cross product of two neighbouring corners, turned towards
+    the centre."""
+    from astropy.wcs import WCS
+
+    ra0, dec0 = float(region.center.ra.deg), float(region.center.dec.deg)
+    w = WCS(naxis=2)
+    w.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    w.wcs.crval = [ra0, dec0]
+    w.wcs.crpix = [1.0, 1.0]
+    w.wcs.cdelt = [1.0, 1.0]
+    half_x = np.degrees(np.tan(np.radians(float(region.width.deg)) / 2))
+    half_y = np.degrees(np.tan(np.radians(float(region.height.deg)) / 2))
+    ra, dec = w.wcs_pix2world(
+        np.array([half_x, -half_x, -half_x, half_x]),
+        np.array([half_y, half_y, -half_y, -half_y]),
+        0,
+    )
+
+    def unit(a, d):
+        a, d = mp.radians(mp.mpf(a)), mp.radians(mp.mpf(d))
+        return [mp.cos(d) * mp.cos(a), mp.cos(d) * mp.sin(a), mp.sin(d)]
+
+    corners = [unit(a, d) for a, d in zip(ra, dec, strict=True)]
+    centre = unit(ra0, dec0)
+    normals = []
+    for i in range(4):
+        p, q = corners[i], corners[(i + 1) % 4]
+        n = [
+            p[1] * q[2] - p[2] * q[1],
+            p[2] * q[0] - p[0] * q[2],
+            p[0] * q[1] - p[1] * q[0],
+        ]
+        norm = mp.sqrt(sum(x * x for x in n))
+        n = [x / norm for x in n]
+        if sum(x * y for x, y in zip(n, centre, strict=True)) < 0:
+            n = [-x for x in n]
+        normals.append(n)
+    return normals, [mp.asin(c[2]) for c in corners]
+
+
 def _mp_box(region) -> mp.mpf:
     with mp.workdps(40):
-        dec = mp.mpf(region.center.dec.rad)
-        half_h = mp.mpf(region.height.rad) / 2
-        top = min(dec + half_h, mp.pi / 2)
-        bottom = max(dec - half_h, -mp.pi / 2)
-        return mp.mpf(region.width.rad) * (mp.sin(top) - mp.sin(bottom))
+        _lo, width, bottom, top = _mp_range(region)
+        return width * (mp.sin(top) - mp.sin(bottom))
 
 
 def _mp_separation(a, b) -> mp.mpf:
@@ -120,11 +174,7 @@ def _two_box_union(a, b) -> float:
     with mp.workdps(40):
 
         def bounds(box):
-            dec = mp.mpf(box.center.dec.rad)
-            half_h = mp.mpf(box.height.rad) / 2
-            w = mp.mpf(box.width.rad)
-            lo = mp.mpf(box.center.ra.rad) - w / 2
-            return lo, w, max(dec - half_h, -mp.pi / 2), min(dec + half_h, mp.pi / 2)
+            return _mp_range(box)
 
         lo_a, w_a, bot_a, top_a = bounds(a)
         lo_b, w_b, bot_b, top_b = bounds(b)
@@ -141,20 +191,13 @@ def _quadrature_union(regions) -> float:
         half_pi = mp.pi / 2
         members = []
         for r in regions:
-            ra, dec = mp.mpf(r.center.ra.rad), mp.mpf(r.center.dec.rad)
             if hasattr(r, "radius"):
+                ra, dec = mp.mpf(r.center.ra.rad), mp.mpf(r.center.dec.rad)
                 members.append(("cone", ra, dec, mp.mpf(r.radius.rad)))
+            elif hasattr(r, "width"):
+                members.append(("rect", *_mp_rectangle_edges(r)))
             else:
-                w, h = mp.mpf(r.width.rad), mp.mpf(r.height.rad)
-                members.append(
-                    (
-                        "box",
-                        ra - w / 2,
-                        w,
-                        max(dec - h / 2, -half_pi),
-                        min(dec + h / 2, half_pi),
-                    )
-                )
+                members.append(("box", *_mp_range(r)))
 
         def unit(ra, dec):
             return [mp.cos(dec) * mp.cos(ra), mp.cos(dec) * mp.sin(ra), mp.sin(dec)]
@@ -163,6 +206,8 @@ def _quadrature_union(regions) -> float:
             # (plane normal, cos r) of each boundary circle that can bound an arc
             if m[0] == "cone":
                 return [(unit(m[1], m[2]), mp.cos(m[3]))]
+            if m[0] == "rect":
+                return [(list(n), mp.mpf(0)) for n in m[1]]
             return [
                 ([-mp.sin(e), mp.cos(e), mp.mpf(0)], mp.mpf(0))
                 for e in (m[1], m[1] + m[2])
@@ -199,12 +244,62 @@ def _quadrature_union(regions) -> float:
                         else (-mp.pi - v if v < -half_pi else v)
                     )
                     kinks.add(v)
+            elif m[0] == "rect":
+                normals, corner_decs = m[1], m[2]
+                kinks |= set(corner_decs)
+                for n in normals:
+                    top = mp.asin(mp.sqrt(max(1 - n[2] ** 2, 0)))
+                    kinks |= {top, -top}
+                for (c1, k1), (c2, k2) in itertools.combinations(circles(m), 2):
+                    kinks |= set(crossings(c1, k1, c2, k2))
             else:
                 kinks |= {m[3], m[4]}
         for a, b in itertools.combinations(members, 2):
             for (c1, k1), (c2, k2) in itertools.product(circles(a), circles(b)):
                 kinks |= set(crossings(c1, k1, c2, k2))
         kinks = sorted(k for k in kinks if -half_pi <= k <= half_pi)
+
+        def hemisphere_arc(n, dec):
+            """The RA arc of the parallel at ``dec`` where ``x . n >= 0``."""
+            rad = mp.sqrt(n[0] ** 2 + n[1] ** 2)
+            if rad == 0:
+                return "full" if n[2] * mp.sin(dec) >= 0 else None
+            k = -n[2] * mp.sin(dec) / (rad * mp.cos(dec))
+            if k <= -1:
+                return "full"
+            if k >= 1:
+                return None
+            half = mp.acos(k)
+            return (mp.atan2(n[1], n[0]) - half, 2 * half)
+
+        def rect_arcs(m, dec):
+            pieces = None
+            for n in m[1]:
+                a = hemisphere_arc(n, dec)
+                if a is None:
+                    return []
+                if a == "full":
+                    continue
+                lo, w = a
+                if pieces is None:
+                    pieces = [(lo, lo + w)]
+                    continue
+                cut = []
+                for p_lo, p_hi in pieces:
+                    for shift in (-2 * mp.pi, 0, 2 * mp.pi):
+                        x_lo, x_hi = max(p_lo, lo + shift), min(p_hi, lo + w + shift)
+                        if x_hi > x_lo:
+                            cut.append((x_lo, x_hi))
+                pieces = cut
+            if pieces is None:
+                return [(mp.mpf(0), 2 * mp.pi)]
+            return [(lo, hi - lo) for lo, hi in pieces]
+
+        def arcs_of(m, dec):
+            if m[0] == "rect":
+                return rect_arcs(m, dec)
+            a = arc(m, dec)
+            return [] if a is None else [a]
 
         def arc(m, dec):
             if m[0] == "box":
@@ -220,7 +315,7 @@ def _quadrature_union(regions) -> float:
 
         def length(z):
             dec = mp.asin(z)
-            arcs = [a for a in (arc(m, dec) for m in members) if a is not None]
+            arcs = [a for m in members for a in arcs_of(m, dec)]
             if not arcs:
                 return mp.mpf(0)
             two_pi = 2 * mp.pi
@@ -266,26 +361,35 @@ def test_area_sr_has_the_abstract_signature():
 
 DISJOINT = [
     pytest.param(
-        [SkyRegion.cone(10.0, 0.0, 0.3), SkyRegion.cone(20.0, 0.0, 0.3)],
+        [SkyRegion.sky_circle(10.0, 0.0, 0.3), SkyRegion.sky_circle(20.0, 0.0, 0.3)],
         id="two_0p3deg_cones",
     ),
     pytest.param(
-        [SkyRegion.cone(150.0, -25.0, 0.3), SkyRegion.cone(150.7, -25.0, 0.3)],
+        [
+            SkyRegion.sky_circle(150.0, -25.0, 0.3),
+            SkyRegion.sky_circle(150.7, -25.0, 0.3),
+        ],
         id="two_0p3deg_cones_nearly_touching",
     ),
     pytest.param(
-        [SkyRegion.cone(40.0, 10.0, 0.4), SkyRegion.box(41.0, 10.0, 0.5, 0.5)],
+        [
+            SkyRegion.sky_circle(40.0, 10.0, 0.4),
+            SkyRegion.coordinate_range(40.75, 41.25, 9.75, 10.25),
+        ],
         id="cone_and_box",
     ),
     pytest.param(
-        [SkyRegion.box(359.0, 10.0, 1.0, 1.0), SkyRegion.box(0.8, 10.0, 1.0, 1.0)],
+        [
+            SkyRegion.coordinate_range(358.5, 359.5, 9.5, 10.5),
+            SkyRegion.coordinate_range(0.30000000000000004, 1.3, 9.5, 10.5),
+        ],
         id="two_boxes_across_ra_0",
     ),
     pytest.param(
         [
-            SkyRegion.box(359.8, -30.0, 0.6, 0.3),
-            SkyRegion.box(0.2, -30.0, 0.15, 0.3),
-            SkyRegion.cone(0.0, -29.0, 0.2),
+            SkyRegion.coordinate_range(359.5, 0.10000000000002274, -30.15, -29.85),
+            SkyRegion.coordinate_range(0.125, 0.275, -30.15, -29.85),
+            SkyRegion.sky_circle(0.0, -29.0, 0.2),
         ],
         id="ra_wrapping_box_plus_two",
     ),
@@ -309,52 +413,58 @@ def test_disjoint_union_is_the_sum_of_member_areas(regions):
 
 CONE_PAIRS = [
     pytest.param(
-        SkyRegion.cone(150.0, -25.0, 0.5),
-        SkyRegion.cone(150.6, -25.0, 0.5),
+        SkyRegion.sky_circle(150.0, -25.0, 0.5),
+        SkyRegion.sky_circle(150.6, -25.0, 0.5),
         id="0p5deg_overlap",
     ),
     pytest.param(
-        SkyRegion.cone(30.0, 0.0, 0.5),
-        SkyRegion.cone(30.2, 0.0, 0.5),
+        SkyRegion.sky_circle(30.0, 0.0, 0.5),
+        SkyRegion.sky_circle(30.2, 0.0, 0.5),
         id="0p5deg_deep_overlap",
     ),
     pytest.param(
-        SkyRegion.cone(30.0, 0.0, 0.05),
-        SkyRegion.cone(30.06, 0.0, 0.05),
+        SkyRegion.sky_circle(30.0, 0.0, 0.05),
+        SkyRegion.sky_circle(30.06, 0.0, 0.05),
         id="0p05deg_overlap",
     ),
     pytest.param(
-        SkyRegion.cone(0.0, 0.0, 1.0),
-        SkyRegion.cone(1.999999, 0.0, 1.0),
+        SkyRegion.sky_circle(0.0, 0.0, 1.0),
+        SkyRegion.sky_circle(1.999999, 0.0, 1.0),
         id="almost_tangent",
     ),
     pytest.param(
-        SkyRegion.cone(0.0, 0.0, 1.0), SkyRegion.cone(2.0, 0.0, 1.0), id="tangent"
+        SkyRegion.sky_circle(0.0, 0.0, 1.0),
+        SkyRegion.sky_circle(2.0, 0.0, 1.0),
+        id="tangent",
     ),
     pytest.param(
-        SkyRegion.cone(80.0, 40.0, 2.0), SkyRegion.cone(80.5, 40.2, 0.4), id="nested"
+        SkyRegion.sky_circle(80.0, 40.0, 2.0),
+        SkyRegion.sky_circle(80.5, 40.2, 0.4),
+        id="nested",
     ),
     pytest.param(
-        SkyRegion.cone(80.0, 40.0, 2.0), SkyRegion.cone(80.0, 40.0, 2.0), id="identical"
+        SkyRegion.sky_circle(80.0, 40.0, 2.0),
+        SkyRegion.sky_circle(80.0, 40.0, 2.0),
+        id="identical",
     ),
     pytest.param(
-        SkyRegion.cone(10.0, 88.5, 3.0),
-        SkyRegion.cone(190.0, 88.0, 2.0),
+        SkyRegion.sky_circle(10.0, 88.5, 3.0),
+        SkyRegion.sky_circle(190.0, 88.0, 2.0),
         id="across_the_pole",
     ),
     pytest.param(
-        SkyRegion.cone(0.0, 0.0, 90.0),
-        SkyRegion.cone(178.0, 0.0, 90.5),
+        SkyRegion.sky_circle(0.0, 0.0, 90.0),
+        SkyRegion.sky_circle(178.0, 0.0, 90.5),
         id="antipodal_large_lens",
     ),
     pytest.param(
-        SkyRegion.cone(0.0, 10.0, 120.0),
-        SkyRegion.cone(179.0, -10.0, 59.5),
+        SkyRegion.sky_circle(0.0, 10.0, 120.0),
+        SkyRegion.sky_circle(179.0, -10.0, 59.5),
         id="antipodal_large_unequal",
     ),
     pytest.param(
-        SkyRegion.cone(0.0, 0.0, 95.0),
-        SkyRegion.cone(175.0, 0.0, 95.0),
+        SkyRegion.sky_circle(0.0, 0.0, 95.0),
+        SkyRegion.sky_circle(175.0, 0.0, 95.0),
         id="antipodal_covers_sphere",
     ),
 ]
@@ -368,8 +478,8 @@ def test_two_cone_union_matches_the_published_lens_formula(a, b):
 
 
 def test_identical_and_nested_cones_reduce_to_the_larger_cap():
-    big = SkyRegion.cone(80.0, 40.0, 2.0)
-    small = SkyRegion.cone(80.5, 40.2, 0.4)
+    big = SkyRegion.sky_circle(80.0, 40.0, 2.0)
+    small = SkyRegion.sky_circle(80.5, 40.2, 0.4)
     cap = float(_mp_cap(big))
     assert SkyRegion.union([big, big]).area_sr() == pytest.approx(cap, rel=EXACT_RTOL)
     assert SkyRegion.union([big, small]).area_sr() == pytest.approx(cap, rel=EXACT_RTOL)
@@ -381,53 +491,55 @@ def test_identical_and_nested_cones_reduce_to_the_larger_cap():
 
 BOX_PAIRS = [
     pytest.param(
-        SkyRegion.box(10.0, 30.0, 2.0, 2.0),
-        SkyRegion.box(11.0, 30.5, 2.0, 2.0),
+        SkyRegion.coordinate_range(9.0, 11.0, 29.0, 31.0),
+        SkyRegion.coordinate_range(10.0, 12.0, 29.5, 31.5),
         id="plain",
     ),
     pytest.param(
-        SkyRegion.box(359.0, 10.0, 4.0, 3.0),
-        SkyRegion.box(1.0, 11.0, 3.0, 3.0),
+        SkyRegion.coordinate_range(357.0, 1.0, 8.5, 11.5),
+        SkyRegion.coordinate_range(359.5, 2.5, 9.5, 12.5),
         id="ra_wrap",
     ),
     pytest.param(
-        SkyRegion.box(0.3, -40.0, 0.4, 0.2),
-        SkyRegion.box(359.9, -40.05, 0.5, 0.2),
+        SkyRegion.coordinate_range(0.09999999999999998, 0.5, -40.1, -39.9),
+        SkyRegion.coordinate_range(
+            359.65, 0.14999999999997726, -40.15, -39.949999999999996
+        ),
         id="ra_wrap_subdegree",
     ),
     pytest.param(
-        SkyRegion.box(30.0, 85.0, 40.0, 20.0),
-        SkyRegion.box(50.0, 88.0, 80.0, 6.0),
+        SkyRegion.coordinate_range(10.0, 50.0, 75.0, 90.0),
+        SkyRegion.coordinate_range(10.0, 90.0, 85.0, 90.0),
         id="pole_clipped",
     ),
     pytest.param(
-        SkyRegion.box(200.0, -86.0, 30.0, 12.0),
-        SkyRegion.box(170.0, -88.0, 50.0, 8.0),
+        SkyRegion.coordinate_range(185.0, 215.0, -90.0, -80.0),
+        SkyRegion.coordinate_range(145.0, 195.0, -90.0, -84.0),
         id="south_pole_clipped",
     ),
     pytest.param(
-        SkyRegion.box(0.0, 0.0, 400.0, 10.0),
-        SkyRegion.box(90.0, 4.0, 20.0, 6.0),
+        SkyRegion.coordinate_range(0.0, 360.0, -5.0, 5.0),
+        SkyRegion.coordinate_range(80.0, 100.0, 1.0, 7.0),
         id="full_ra_band",
     ),
     pytest.param(
-        SkyRegion.box(100.0, 10.0, 6.0, 2.0),
-        SkyRegion.box(100.0, 10.0, 2.0, 2.0),
+        SkyRegion.coordinate_range(97.0, 103.0, 9.0, 11.0),
+        SkyRegion.coordinate_range(99.0, 101.0, 9.0, 11.0),
         id="nested",
     ),
     pytest.param(
-        SkyRegion.box(100.0, 10.0, 2.0, 2.0),
-        SkyRegion.box(100.0, 10.0, 2.0, 2.0),
+        SkyRegion.coordinate_range(99.0, 101.0, 9.0, 11.0),
+        SkyRegion.coordinate_range(99.0, 101.0, 9.0, 11.0),
         id="identical",
     ),
     pytest.param(
-        SkyRegion.box(100.0, 10.0, 2.0, 2.0),
-        SkyRegion.box(102.0, 10.0, 2.0, 2.0),
+        SkyRegion.coordinate_range(99.0, 101.0, 9.0, 11.0),
+        SkyRegion.coordinate_range(101.0, 103.0, 9.0, 11.0),
         id="shared_edge",
     ),
     pytest.param(
-        SkyRegion.box(10.0, 0.0, 300.0, 4.0),
-        SkyRegion.box(190.0, 1.0, 100.0, 4.0),
+        SkyRegion.coordinate_range(220.0, 160.0, -2.0, 2.0),
+        SkyRegion.coordinate_range(140.0, 240.0, -1.0, 3.0),
         id="overlap_on_both_ends",
     ),
 ]
@@ -446,50 +558,123 @@ def test_two_box_union_matches_interval_intersection(a, b):
 
 GENERAL = [
     pytest.param(
-        [SkyRegion.cone(10.0, 20.0, 2.0), SkyRegion.box(12.0, 20.0, 3.0, 2.0)],
+        [
+            SkyRegion.sky_circle(10.0, 20.0, 2.0),
+            SkyRegion.coordinate_range(10.5, 13.5, 19.0, 21.0),
+        ],
         id="cone_box",
     ),
     pytest.param(
-        [SkyRegion.cone(0.3, -5.0, 0.4), SkyRegion.box(0.0, -5.0, 0.5, 0.3)],
+        [
+            SkyRegion.sky_circle(0.3, -5.0, 0.4),
+            SkyRegion.coordinate_range(359.75, 0.25, -5.15, -4.85),
+        ],
         id="cone_box_ra_wrap",
     ),
     pytest.param(
         [
-            SkyRegion.cone(150.0, -25.0, 0.5),
-            SkyRegion.cone(150.6, -25.0, 0.5),
-            SkyRegion.cone(150.3, -24.6, 0.4),
+            SkyRegion.sky_circle(150.0, -25.0, 0.5),
+            SkyRegion.sky_circle(150.6, -25.0, 0.5),
+            SkyRegion.sky_circle(150.3, -24.6, 0.4),
         ],
         id="three_mutually_overlapping_cones",
     ),
     pytest.param(
         [
-            SkyRegion.cone(200.0, 45.0, 0.05),
-            SkyRegion.box(200.04, 45.0, 0.06, 0.05),
-            SkyRegion.cone(200.0, 45.05, 0.05),
+            SkyRegion.sky_circle(200.0, 45.0, 0.05),
+            SkyRegion.coordinate_range(200.01, 200.07, 44.975, 45.025),
+            SkyRegion.sky_circle(200.0, 45.05, 0.05),
         ],
         id="0p05deg_cones_and_box",
     ),
     pytest.param(
-        [SkyRegion.cone(0.0, 88.0, 5.0), SkyRegion.box(30.0, 85.0, 40.0, 4.0)],
+        [
+            SkyRegion.sky_circle(0.0, 88.0, 5.0),
+            SkyRegion.coordinate_range(10.0, 50.0, 83.0, 87.0),
+        ],
         id="cone_over_pole_and_box",
     ),
     pytest.param(
-        [SkyRegion.cone(0.0, 90.0, 3.0), SkyRegion.cone(10.0, 87.0, 2.0)],
+        [SkyRegion.sky_circle(0.0, 90.0, 3.0), SkyRegion.sky_circle(10.0, 87.0, 2.0)],
         id="cone_centred_on_pole",
     ),
     pytest.param(
-        [SkyRegion.cone(0.0, 0.0, 100.0), SkyRegion.box(180.0, 0.0, 100.0, 60.0)],
+        [
+            SkyRegion.sky_circle(0.0, 0.0, 100.0),
+            SkyRegion.coordinate_range(130.0, 230.0, -30.0, 30.0),
+        ],
         id="large_cone_and_box",
     ),
     pytest.param(
         [
-            SkyRegion.box(10.0, 30.0, 2.0, 2.0),
-            SkyRegion.box(11.0, 30.5, 2.0, 2.0),
-            SkyRegion.box(10.5, 29.5, 1.0, 3.0),
+            SkyRegion.coordinate_range(9.0, 11.0, 29.0, 31.0),
+            SkyRegion.coordinate_range(10.0, 12.0, 29.5, 31.5),
+            SkyRegion.coordinate_range(10.0, 11.0, 28.0, 31.0),
         ],
         id="three_boxes",
     ),
 ]
+
+
+RECTANGLE_UNIONS = [
+    pytest.param(
+        [
+            SkyRegion.sky_rectangle(10.0, 20.0, 4.0, 2.0),
+            SkyRegion.sky_circle(11.0, 20.5, 1.0),
+        ],
+        id="rectangle_and_circle",
+    ),
+    pytest.param(
+        [
+            SkyRegion.sky_rectangle(0.5, -30.0, 6.0, 3.0),
+            SkyRegion.coordinate_range(358.0, 4.0, -31.0, -29.5),
+        ],
+        id="rectangle_and_range_across_ra_0",
+    ),
+    pytest.param(
+        [
+            SkyRegion.sky_rectangle(100.0, 40.0, 8.0, 5.0),
+            SkyRegion.sky_rectangle(103.0, 41.0, 6.0, 6.0),
+        ],
+        id="two_rectangles",
+    ),
+    pytest.param(
+        [
+            SkyRegion.sky_rectangle(100.0, 89.0, 10.0, 6.0),
+            SkyRegion.sky_circle(280.0, 88.0, 2.5),
+        ],
+        id="rectangle_holding_the_pole_and_circle",
+    ),
+    pytest.param(
+        [
+            SkyRegion.sky_rectangle(300.0, 10.0, 120.0, 80.0),
+            SkyRegion.coordinate_range(330.0, 30.0, -10.0, 20.0),
+            SkyRegion.sky_circle(250.0, 40.0, 15.0),
+        ],
+        id="large_rectangle_range_and_circle",
+    ),
+]
+
+
+@pytest.mark.parametrize("regions", RECTANGLE_UNIONS)
+def test_union_with_rectangles_matches_quadrature(regions):
+    """The sweep with rectangle members against the 30-digit quadrature whose
+    rectangle edges come from wcslib's corners."""
+    assert SkyRegion.union(regions).area_sr() == pytest.approx(
+        _quadrature_union(regions), rel=EXACT_RTOL, abs=0.0
+    )
+
+
+def test_a_rectangle_disjoint_from_the_rest_adds_its_closed_form():
+    regions = [
+        SkyRegion.sky_rectangle(10.0, 20.0, 4.0, 2.0),
+        SkyRegion.sky_circle(60.0, 20.0, 1.0),
+    ]
+    union = SkyRegion.union(regions)
+    assert union.area_sr() == pytest.approx(
+        sum(r.area_sr() for r in regions), rel=1e-15
+    )
+    assert union.area_sr() == pytest.approx(_quadrature_union(regions), rel=EXACT_RTOL)
 
 
 @pytest.mark.parametrize("regions", GENERAL)
@@ -500,9 +685,9 @@ def test_general_union_matches_quadrature(regions):
 
 
 def test_nested_union_via_create_matches_the_flat_union():
-    c1 = SkyRegion.cone(150.0, -25.0, 0.5)
-    c2 = SkyRegion.cone(150.6, -25.0, 0.5)
-    box = SkyRegion.box(150.9, -25.2, 0.6, 0.4)
+    c1 = SkyRegion.sky_circle(150.0, -25.0, 0.5)
+    c2 = SkyRegion.sky_circle(150.6, -25.0, 0.5)
+    box = SkyRegion.coordinate_range(150.6, 151.20000000000002, -25.4, -25.0)
     nested = SkyRegion.union([SkyRegion.union([c1, c2]), box])
     # Also a union object built directly around another union.
     direct = UnionRegion([UnionRegion([c1, c2]), box])
@@ -513,7 +698,10 @@ def test_nested_union_via_create_matches_the_flat_union():
 
 def test_union_with_a_whole_sphere_cone_is_the_sphere():
     union = SkyRegion.union(
-        [SkyRegion.cone(0.0, 0.0, 200.0), SkyRegion.box(0.0, 0.0, 10.0, 10.0)]
+        [
+            SkyRegion.sky_circle(0.0, 0.0, 180.0),
+            SkyRegion.coordinate_range(355.0, 5.0, -5.0, 5.0),
+        ]
     )
     assert union.area_sr() == pytest.approx(4.0 * np.pi, rel=1e-14)
 
@@ -532,8 +720,10 @@ def test_unsupported_member_is_rejected():
         def area_sr(self):
             return 1.0
 
-    with pytest.raises(TypeError, match="cone, box and union members"):
-        UnionRegion([Strip(), SkyRegion.cone(0.0, 0.0, 1.0)]).area_sr()
+    with pytest.raises(
+        TypeError, match="sky_circle, coordinate_range, sky_rectangle and union"
+    ):
+        UnionRegion([Strip(), SkyRegion.sky_circle(0.0, 0.0, 1.0)]).area_sr()
 
 
 # ---------------------------------------------------------------------------
@@ -544,12 +734,27 @@ def test_unsupported_member_is_rejected():
 @pytest.mark.parametrize(
     "box",
     [
-        pytest.param(SkyRegion.box(0.0, 0.0, 400.0, 10.0), id="width_over_360_clamped"),
-        pytest.param(SkyRegion.box(0.0, 85.0, 10.0, 20.0), id="north_pole_clipped"),
-        pytest.param(SkyRegion.box(0.0, -89.0, 10.0, 4.0), id="south_pole_clipped"),
-        pytest.param(SkyRegion.box(0.0, 0.0, 360.0, 200.0), id="whole_sphere"),
-        pytest.param(SkyRegion.box(0.0, 90.0, 30.0, 10.0), id="centred_on_pole"),
-        pytest.param(SkyRegion.box(359.9, 0.0, 0.2, 0.2), id="tiny_across_ra_0"),
+        pytest.param(
+            SkyRegion.coordinate_range(0.0, 360.0, -5.0, 5.0),
+            id="width_over_360_clamped",
+        ),
+        pytest.param(
+            SkyRegion.coordinate_range(355.0, 5.0, 75.0, 90.0), id="north_pole_clipped"
+        ),
+        pytest.param(
+            SkyRegion.coordinate_range(355.0, 5.0, -90.0, -87.0),
+            id="south_pole_clipped",
+        ),
+        pytest.param(
+            SkyRegion.coordinate_range(0.0, 360.0, -90.0, 90.0), id="whole_sphere"
+        ),
+        pytest.param(
+            SkyRegion.coordinate_range(345.0, 15.0, 85.0, 90.0), id="centred_on_pole"
+        ),
+        pytest.param(
+            SkyRegion.coordinate_range(359.79999999999995, 360.0, -0.1, 0.1),
+            id="tiny_across_ra_0",
+        ),
     ],
 )
 def test_box_area_matches_its_clipped_closed_form(box):
@@ -557,10 +762,10 @@ def test_box_area_matches_its_clipped_closed_form(box):
 
 
 def test_whole_sphere_box_and_cone():
-    assert SkyRegion.box(0.0, 0.0, 360.0, 180.0).area_sr() == pytest.approx(4.0 * np.pi)
-    assert SkyRegion.cone(0.0, 0.0, 180.0).area_sr() == pytest.approx(4.0 * np.pi)
-    # A radius beyond 180 deg still contains every direction.
-    assert SkyRegion.cone(0.0, 0.0, 270.0).area_sr() == pytest.approx(4.0 * np.pi)
+    assert SkyRegion.coordinate_range(
+        0.0, 360.0, -90.0, 90.0
+    ).area_sr() == pytest.approx(4.0 * np.pi)
+    assert SkyRegion.sky_circle(0.0, 0.0, 180.0).area_sr() == pytest.approx(4.0 * np.pi)
 
 
 # ---------------------------------------------------------------------------
@@ -573,9 +778,11 @@ def _ten_member_union() -> list[SkyRegion]:
     for i in range(10):
         ra, dec = 100.0 + 0.3 * i, -30.0 + 0.1 * i
         if i % 2:
-            regions.append(SkyRegion.cone(ra, dec, 0.4))
+            regions.append(SkyRegion.sky_circle(ra, dec, 0.4))
         else:
-            regions.append(SkyRegion.box(ra, dec, 0.5, 0.4))
+            regions.append(
+                SkyRegion.coordinate_range(ra - 0.25, ra + 0.25, dec - 0.2, dec + 0.2)
+            )
     return regions
 
 
@@ -603,8 +810,8 @@ def test_ten_member_union_is_fast_deterministic_and_exact():
 # ---------------------------------------------------------------------------
 
 _OVERLAPPING_HALF_DEG = [
-    SkyRegion.cone(150.0, -25.0, 0.5),
-    SkyRegion.cone(150.6, -25.0, 0.5),
+    SkyRegion.sky_circle(150.0, -25.0, 0.5),
+    SkyRegion.sky_circle(150.6, -25.0, 0.5),
 ]
 
 

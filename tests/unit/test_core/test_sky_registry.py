@@ -25,6 +25,10 @@ from radiosim.io.config import (
     parse_sky_source_config,
 )
 
+# The VizieR host every load of this file states (no request leaves the
+# test process: the client is replaced).
+VIZIER_HOST = "vizier.example.invalid"
+
 
 class TestRegistry:
     def test_register_and_get_loader(self):
@@ -287,7 +291,11 @@ class TestSourceSpecs:
         spec = parse_sky_source_config(
             {
                 "kind": "vlssr",
-                "options": {"flux_limit": 2.0, "max_rows": 1000},
+                "options": {
+                    "flux_limit": 2.0,
+                    "max_rows": 1000,
+                    "vizier_host": VIZIER_HOST,
+                },
             }
         )
         assert isinstance(spec, CustomRegisteredSourceConfig)
@@ -305,7 +313,9 @@ class TestSourceSpecs:
         assert kwargs["brightness_conversion"] == "rayleigh-jeans"
 
     def test_simple_catalog_request_uses_loader_signature_default(self):
-        spec = parse_sky_source_config({"kind": "nvss", "options": {"max_rows": 10}})
+        spec = parse_sky_source_config(
+            {"kind": "nvss", "options": {"max_rows": 10, "vizier_host": VIZIER_HOST}}
+        )
         assert isinstance(spec, CustomRegisteredSourceConfig)
 
         kind, kwargs = spec.to_loader_request()
@@ -320,6 +330,7 @@ class TestSourceSpecs:
             _load_from_vizier_catalog(
                 "nvss",
                 precision=PrecisionConfig.double(),
+                vizier_host=VIZIER_HOST,
             )
 
     def test_diffuse_request_uses_explicit_frequencies(self):
@@ -428,14 +439,18 @@ class TestSourceSpecs:
             )
 
     def test_giant_source_model_replaced_by_discriminated_union(self):
-        spec = parse_sky_source_config({"kind": "gleam", "flux_limit": 1.0})
+        spec = parse_sky_source_config(
+            {"kind": "gleam", "flux_limit": 1.0, "vizier_host": VIZIER_HOST}
+        )
         assert isinstance(spec, GleamSourceConfig)
         assert spec.kind == "gleam"
         assert spec.catalog == "gleam_egc"
 
     def test_unexpected_fields_are_rejected_by_loader_model(self):
         with pytest.raises(ValidationError):
-            parse_sky_source_config({"kind": "gleam", "nside": 64})
+            parse_sky_source_config(
+                {"kind": "gleam", "nside": 64, "vizier_host": VIZIER_HOST}
+            )
 
 
 class TestPublicBoundary:

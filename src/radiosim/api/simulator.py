@@ -40,6 +40,7 @@ from astropy.constants import c as speed_of_light
 
 from radiosim.__about__ import __version__
 from radiosim.io.result_format import ResultFormat
+from radiosim.io.standard_visibility import UvfitsAntennaNumbers, UvfitsPrecision
 from radiosim.utils.logging import (
     console,
     print_header,
@@ -2142,8 +2143,16 @@ class Simulator:
         *,
         format: ResultFormat = ResultFormat.HDF5,
         overwrite: bool = False,
+        uvfits_antenna_numbers: UvfitsAntennaNumbers | None = None,
+        uvfits_precision: UvfitsPrecision | None = None,
     ) -> Path:
-        """Save the last successful result to one exact final artifact path."""
+        """Save the last successful result to one exact final artifact path.
+
+        ``uvfits_antenna_numbers`` (``"keep"`` or ``"add_one"``) and
+        ``uvfits_precision`` (``"float32"`` or ``"float64"``) are UVFITS export
+        choices, refused for any other format; see
+        :func:`radiosim.io.uvfits.write_uvfits` for when each is required.
+        """
         from radiosim.core.result import ResultUnavailableError
         from radiosim.io.result_format import (
             normalize_result_path,
@@ -2155,6 +2164,13 @@ class Simulator:
                 "no successfully published SimulationResult is available to save"
             )
         typed_format = require_result_format(format)
+        if typed_format is not ResultFormat.UVFITS and (
+            uvfits_antenna_numbers is not None or uvfits_precision is not None
+        ):
+            raise ValueError(
+                "uvfits_antenna_numbers and uvfits_precision apply to the "
+                f"uvfits result format only, not {typed_format.value}"
+            )
         final = normalize_result_path(path, typed_format)
         if typed_format is ResultFormat.HDF5:
             from radiosim.io.hdf5 import write_result_hdf5
@@ -2171,18 +2187,29 @@ class Simulator:
         if typed_format is ResultFormat.UVFITS:
             from radiosim.io.uvfits import UvfitsAntennaNumberWarning, write_uvfits
 
+            choices: dict[str, Any] = {
+                "overwrite": overwrite,
+                "uvfits_antenna_numbers": uvfits_antenna_numbers,
+                "uvfits_precision": uvfits_precision,
+            }
             if ResultFormat.UVFITS not in self._checked_result_formats:
-                return write_uvfits(self._result, final, overwrite=overwrite)
+                return write_uvfits(self._result, final, **choices)
             # check_result_format already gave the antenna-number warnings for
             # this run.  Python's own once-per-location rule cannot be relied
             # on: pyuvdata and Astropy enter warnings.catch_warnings, which
             # resets it, and the writer's copy was printed a second time.
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore", UvfitsAntennaNumberWarning)
-                return write_uvfits(self._result, final, overwrite=overwrite)
+                return write_uvfits(self._result, final, **choices)
         raise AssertionError("unreachable ResultFormat dispatch")
 
-    def check_result_format(self, format: ResultFormat) -> None:
+    def check_result_format(
+        self,
+        format: ResultFormat,
+        *,
+        uvfits_antenna_numbers: UvfitsAntennaNumbers | None = None,
+        uvfits_precision: UvfitsPrecision | None = None,
+    ) -> None:
         """Refuse a result format this run's result could not be saved in.
 
         Call it before :meth:`run`, so that a refusal which needs no
@@ -2196,6 +2223,12 @@ class Simulator:
         ----------
         format : ResultFormat
             The format a later :meth:`save` will use.
+        uvfits_antenna_numbers, uvfits_precision
+            The UVFITS export choices a later :meth:`save` will state.  A
+            missing required choice is refused here, by name: the antenna
+            numbering when the numbers include 0, the precision when the
+            configured output precision is ``float64`` (a ``complex128``
+            result).
 
         Raises
         ------
@@ -2205,6 +2238,7 @@ class Simulator:
             A package the format's writer needs is missing.
         """
         from radiosim.io.result_format import (
+            planned_result_dtype,
             require_result_dependencies,
             require_result_format,
             require_result_representation,
@@ -2218,6 +2252,9 @@ class Simulator:
             frequencies_hz=self._resolved.frequency.channel_frequencies_hz,
             channel_widths_hz=self._resolved.frequency.channel_widths_hz,
             instrument=self.instrument,
+            result_dtype=planned_result_dtype(self._resolved.execution.precision),
+            uvfits_antenna_numbers=uvfits_antenna_numbers,
+            uvfits_precision=uvfits_precision,
         )
         # Rebound, never mutated: the class default is shared.
         self._checked_result_formats = self._checked_result_formats | {typed_format}

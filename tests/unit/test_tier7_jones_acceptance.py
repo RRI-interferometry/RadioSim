@@ -521,8 +521,8 @@ def test_the_two_sky_paths_agree_with_six_direction_independent_terms_enabled(
         "G": {"amplitude_error": 0.3, "phase_error_rad": 0.4},
         "B": {"model": {"kind": "polynomial", "coefficients": [1.0, 0.25]}},
         "Rc": {"amplitude": 0.2, "cable_delay_s": 1.5e-7, "phase_rad": 0.3},
-        "Kd": {"delay_s": 4.0e-9},
-        "X": {"phase_rad": 0.5, "delay_s": 2.0e-9},
+        "Kd": {"reference_frequency_hz": 0.0, "delay_s": 4.0e-9},
+        "X": {"reference_frequency_hz": 0.0, "phase_rad": 0.5, "delay_s": 2.0e-9},
         "D": {"d_terms": {"kind": "explicit", "d0": [0.05, 0.02], "d1": [-0.03, 0.04]}},
     }
     from radiosim.backends import get_backend

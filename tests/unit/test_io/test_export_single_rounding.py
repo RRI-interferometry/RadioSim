@@ -38,6 +38,7 @@ from radiosim.io.measurement_set import write_measurement_set
 from radiosim.io.result_errors import FormatRepresentationError
 from radiosim.io.standard_visibility import project_simulation_result
 from radiosim.io.uvfits import write_uvfits
+from tests.support.uvfits_choices import uvfits_choices_for
 
 _SPEED_OF_LIGHT_M_PER_S = 299792458
 _REFERENCE_BITS = 200
@@ -307,7 +308,9 @@ def _check_both_exports(
 ) -> None:
     n_time, n_baseline, n_frequency, n_correlation = result.visibilities.shape
     shape = (n_time * n_baseline, n_frequency, n_correlation)
-    projected = project_simulation_result(result, format="uvfits")
+    projected = project_simulation_result(
+        result, format="uvfits", **uvfits_choices_for(result)
+    )
     phased_w_m = np.asarray(projected.uvdata.uvw_array, dtype=np.float64)[:, 2]
     crosses = np.array(
         [baseline.ant1 != baseline.ant2 for baseline in result.selection.baselines]
@@ -344,7 +347,7 @@ def _check_both_exports(
 
     # The UVFITS bytes.
     uvfits_path = target.with_suffix(".uvfits")
-    _ = write_uvfits(result, uvfits_path)
+    _ = write_uvfits(result, uvfits_path, **uvfits_choices_for(result))
     order = _UVFITS_POLARIZATION_ORDER
     np.testing.assert_array_equal(
         _uvfits_weights(uvfits_path, shape) < 0.0, flags[:, :, order]

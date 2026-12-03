@@ -7,10 +7,11 @@ from collections.abc import Sequence
 from enum import Enum
 from importlib.util import find_spec
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal, TypedDict
 
 from radiosim.io.atomic_paths import normalize_path, require_writable_location
 from radiosim.io.result_errors import (
+    FormatRepresentationError,
     OptionalResultDependencyError,
     OutputPathError,
     OverwriteRefusedError,
@@ -122,31 +123,82 @@ def require_result_dependencies(format: ResultFormat) -> None:
             )
 
 
+class UvfitsChoiceArguments(TypedDict, total=False):
+    """The stated UVFITS export choices, as keyword arguments."""
+
+    uvfits_antenna_numbers: Literal["keep", "add_one"]
+    uvfits_precision: Literal["float32", "float64"]
+
+
+def uvfits_choice_arguments(
+    uvfits_antenna_numbers: Literal["keep", "add_one"] | None,
+    uvfits_precision: Literal["float32", "float64"] | None,
+) -> UvfitsChoiceArguments:
+    """Return the stated UVFITS export choices as keyword arguments.
+
+    Only a stated choice is returned, so a call for another format passes no
+    new argument.
+    """
+    choices: UvfitsChoiceArguments = {}
+    if uvfits_antenna_numbers is not None:
+        choices["uvfits_antenna_numbers"] = uvfits_antenna_numbers
+    if uvfits_precision is not None:
+        choices["uvfits_precision"] = uvfits_precision
+    return choices
+
+
+def planned_result_dtype(precision: object) -> str | None:
+    """Return the visibility dtype a run with ``precision`` will produce.
+
+    The result is ``complex64`` for ``output`` precision ``float32`` and
+    ``complex128`` for ``float64``; any other value returns ``None``, which
+    leaves the rules that need the dtype to the writer.
+    """
+    output = getattr(precision, "output", None)
+    return {"float32": "complex64", "float64": "complex128"}.get(str(output))
+
+
 def require_result_representation(
     format: ResultFormat,
     *,
     frequencies_hz: Sequence[float],
     channel_widths_hz: Sequence[float],
     instrument: ResolvedInstrument | None = None,
+    result_dtype: str | None = None,
+    uvfits_antenna_numbers: object = None,
+    uvfits_precision: object = None,
 ) -> None:
     """Refuse a run whose result one format cannot hold, before it is computed.
 
     This applies the writer's own rules to what is known before a run: the
-    frequency axis, and the instrument when ``instrument`` is given.  UVFITS is
-    the format with such rules.  What depends on the computed cube (non-finite
-    samples, autocorrelations that are not real) is still decided by the
-    writer.
+    frequency axis, the instrument when ``instrument`` is given, and the
+    result dtype when ``result_dtype`` is given.  UVFITS is the format with
+    such rules, and the one with stated export choices:
+    ``uvfits_antenna_numbers`` is required when the antenna numbers include 0
+    and ``uvfits_precision`` when the result is ``complex128``.  Both are
+    refused for any other format.  What depends on the computed cube
+    (non-finite samples, autocorrelations that are not real) is still decided
+    by the writer.
 
     Raises
     ------
     FormatRepresentationError
-        Naming every rule that the axes and the instrument break.
+        Naming every rule that the axes and the instrument break, or every
+        export choice left unsettled.
     """
-    if require_result_format(format) is not ResultFormat.UVFITS:
+    typed_format = require_result_format(format)
+    if typed_format is not ResultFormat.UVFITS:
+        if uvfits_antenna_numbers is not None or uvfits_precision is not None:
+            raise FormatRepresentationError(
+                "uvfits_antenna_numbers and uvfits_precision apply to the "
+                f"uvfits result format only, not {typed_format.value}"
+            )
         return
     from radiosim.io.uvfits import (
+        raise_uvfits_choice_failures,
         raise_uvfits_failures,
         uvfits_channel_failures,
+        uvfits_choice_failures,
         uvfits_instrument_failures,
         warn_uvfits_antenna_numbers,
     )
@@ -154,9 +206,21 @@ def require_result_representation(
     failures: list[str] = []
     if instrument is not None:
         failures.extend(uvfits_instrument_failures(instrument))
-        warn_uvfits_antenna_numbers(instrument)
+        warn_uvfits_antenna_numbers(
+            instrument, uvfits_antenna_numbers=uvfits_antenna_numbers
+        )
     failures.extend(uvfits_channel_failures(frequencies_hz, channel_widths_hz))
     raise_uvfits_failures(failures)
+    raise_uvfits_choice_failures(
+        uvfits_choice_failures(
+            None
+            if instrument is None
+            else [antenna.id.number for antenna in instrument.antennas],
+            result_dtype=result_dtype,
+            uvfits_antenna_numbers=uvfits_antenna_numbers,
+            uvfits_precision=uvfits_precision,
+        )
+    )
 
 
 def preflight_result_target(

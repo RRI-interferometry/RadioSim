@@ -277,10 +277,47 @@ the tiles 1 to N in increasing `Tile` order (as WODEN does). The name is
 `mwa_metafits` instrument has.
 
 UVFITS export now accepts antenna numbers up to 16777216 (it refused numbers
-above 254). It warns, with `UvfitsAntennaNumberWarning`, when an antenna is
-numbered 0 (CASA 6.7.6 `importuvfits` failed on such files in the cases
-measured, `correlator_input` among them; `tile_rank` numbers from 1) and, as a
-caution, when a number is above 254.
+above 254). It warns, with `UvfitsAntennaNumberWarning`, as a caution when a
+number is above 254. Antenna number 0 needs the stated `uvfits_antenna_numbers`
+choice (see "UVFITS export choices" below); `correlator_input` numbers from 0,
+`tile_rank` from 1.
+
+UVFITS export also accepts more than 255 antennas; it refused such a run before
+it started ("UVFITS requires 1 through 255 antennas"). Nothing needs to change
+in a document: such a run is written where it was refused. The choices below
+apply as for any array. CASA 6.7.6 `importuvfits` imported 256- and 300-antenna
+files written with `add_one` (or numbered from 1) at `float32`, and failed on
+the same arrays kept numbered from 0.
+
+## UVFITS export choices
+
+A UVFITS export states `uvfits_antenna_numbers` (`keep` or `add_one`) when the
+antenna numbers include 0, and `uvfits_precision` (`float32` or `float64`) when
+the result is `complex128`. Without them such an export is refused before the
+run. To write the file the export wrote before, state `keep` and `float64`:
+
+```yaml
+workflow:
+  save_results: true
+  result_format: uvfits
+  uvfits_antenna_numbers: keep    # only needed when a number is 0
+  uvfits_precision: float64       # only needed for a complex128 result
+```
+
+```bash
+radiosim simulate ... --format uvfits --uvfits-antenna-numbers keep --uvfits-precision float64
+```
+
+```python
+simulator.save(path, format=ResultFormat.UVFITS,
+               uvfits_antenna_numbers="keep", uvfits_precision="float64")
+```
+
+For a file CASA 6.7.6 `importuvfits` reads, state `add_one` (or number the
+antennas from 1) and `float32`. `add_one` writes every number plus 1 and records
+the offset; RadioSim's reader subtracts it. Both fields are refused for any
+other result format. The `UvfitsAntennaNumberWarning` for antenna number 0 is
+gone; the one for numbers above 254 stays.
 
 ## Baseline selection
 
@@ -1127,6 +1164,55 @@ skies under `double` the visibilities and `scientific_sha256` are unchanged.
 `provenance_sha256` changes for every run, because the recorded precision tree
 no longer has the removed keys and names the new preset.
 
+## `jones.T.mapping_function` is required (2026-12-02)
+
+A `jones.T` block without `mapping_function` is now rejected at schema
+validation; there is no default. Earlier releases used `niell` silently. Write
+
+```yaml
+jones:
+  T:
+    mapping_function: niell   # or simple
+```
+
+to keep the results you had: with `niell` written out, the visibilities,
+the `T` term snapshot, `jones_sha256` and `scientific_sha256` are the same as
+before, because the snapshot already recorded the default value.
+
+## `jones.Kd` and `jones.X` need `reference_frequency_hz` (2026-12-02)
+
+Every `Kd` and `X` block must now state the frequency its delays are
+referenced to; a block without it is rejected at schema validation. To keep
+the results you had, write `0.0`: that is the zero-frequency form every
+earlier release used, and it gives the same visibilities bit for bit (the
+recorded `jones_sha256` and `scientific_sha256` change, because the field is
+now part of the term record).
+
+```yaml
+jones:
+  Kd:
+    delay_s: 2.0e-9
+    reference_frequency_hz: 0.0
+  X:
+    phase_rad: 0.3
+    delay_s: 1.0e-9
+    reference_frequency_hz: 0.0
+  value_convention: casa_disk   # required by the X phase
+```
+
+`X` needs the field even when it has no delay.
+
+To use delays from CASA calibration tables, set `reference_frequency_hz` to
+the table's reference frequency (its spectral window's single channel
+frequency) and reverse the sign: a `K` table delay `t` is `delay_s: -t`, and a
+`Kcross` table delay `t` with `Xf` phase `theta`, both common to the array, is
+`delay_s: -t`, `phase_rad: -theta`. No extra phase table is needed then. A
+config that had added a compensating `G` phase for the zero-frequency
+reference no longer needs it once the reference matches the table.
+
+hera_sim delays are referenced to zero frequency: write them unchanged with
+`reference_frequency_hz: 0.0`.
+
 ## Typed complex Jones values need `jones.value_convention` (2026-12-02)
 
 A `jones:` section whose values include any of the following is now rejected
@@ -1247,6 +1333,41 @@ Who is affected:
 Regenerate results of affected configurations. There is no option to restore
 the old sign. No characterization pin uses `aperture_physics`, and none moved.
 
+## Aperture-physics beam fingerprints and result digests change (2026-12-02)
+
+The aperture convention record now names the transform sign of the entry
+above: `aperture_axes` is `north_east_azimuth_north_through_east_v2` (`v1` was
+the mirrored sign). The record enters the fingerprint of every beam with a
+`beams.aperture_physics` block, so every such beam gets new assignment,
+state, handler and loaded fingerprints and a new `handler_id`, even where its
+values agree with the old ones to round-off (a central blockage alone,
+even-`m` modes). The beam model `definition_fingerprint` does not carry the
+block and does not change. Beams without an `aperture_physics` block keep
+every fingerprint byte for byte (measured on analytic models, a surface error,
+the Ruze diagnostic, a pointing offset and a shared FITS beam).
+
+Who is affected:
+
+- **Anything that compares or caches beam fingerprints** of an
+  aperture-physics beam: a stored fingerprint no longer matches a new run of
+  the same configuration. That is the intent: a result made with the old sign
+  must not look like one made with the new sign.
+- **Result digests.** The handler `scientific_fingerprint` enters
+  `scientific_sha256`, so the digest of every run with an `aperture_physics`
+  block changes, in `rime` and in `mmode`, while the visibilities themselves
+  do not change. Measured on `rime` (a uniform 14 m aperture with a 0.15
+  central blockage): `e2fa802e…` became `11c39089…`, visibilities
+  byte-identical. Measured on `mmode` (the SCI-004 `mmode_single_scalar_mode`
+  family, 2.5 m dish at 50 MHz, with a uniform taper and a 0.15 central
+  blockage): `e0609f1e…` became `43cd53ff…`, visibilities byte-identical.
+  Every `aperture_physics` beam that m-mode runs is affected: today that is
+  every such beam, and once m-mode refuses support legs and Zernike surfaces
+  it is a central blockage alone.
+
+Regenerate stored digests or fingerprints of affected runs; there is no option
+to keep the old ones. No governed m-mode file changed, and no characterization
+pin uses `aperture_physics`.
+
 ## `radiosim validate` runs the data-free setup checks; `init` writes a runnable template (2026-11-26)
 
 - `radiosim validate` now exits 1 for documents it used to accept and a run
@@ -1344,14 +1465,75 @@ Characterization: the eight `osx-arm64-py311` and `osx-arm64-py312` cells of
 are re-measured, each in two fresh processes. The tables hold no cell of
 another platform, and none could be measured.
 
+## Bright-source subtraction measures what detection leaves (2026-12-03)
+
+- Candidates whose fitting patches share a pixel are fitted together, so every
+  map with such candidates changes, and the gate can decide differently for
+  them. A candidate alone is fitted as before: in 576 maps of isolated
+  sources the output maps were bit-identical to the previous release.
+- In automatic detection the report measures the flux left on the finished
+  map instead of inferring it from the fit, so statuses change: a source the
+  fit's baseline had absorbed is now `INCOMPLETE` (`flux_left`), and a fit
+  that ended on its width bound with less than `flux_limit_jy` left is now
+  counted removed. `prepare_sky_model` refuses the first beside a catalogue
+  and accepts the second.
+- Automatic detection (`catalog=None`) needs `flux_left_radius_sigma`, the
+  radius in fitted sigmas of the disc the flux left is measured over; there is
+  no default, and a run with a catalogue rejects it. The tests and the
+  changelog's samples use 5. `SourceSubtractionReport` has a required
+  `flux_left_radius_sigma` field (`None` for a catalogue run); code that builds
+  a report by hand must pass it, and a report saved without it does not load.
+- `UnremovedSource.reason` has a new value, `"unmeasured"`, for a detected
+  candidate whose flux left cannot be measured (the measuring disc would reach
+  beyond 60 degrees, as at NSIDE 4 for a fit on the width bound). Code that
+  switches on `UNREMOVED_REASONS` must handle it.
+- `check_physical_disjointness` (and so `prepare_sky_model`) refuses a
+  catalogue beside a `per_channel`-subtracted map when its
+  `flux_completeness_jy` starts above the lowest per-channel threshold scaled
+  to its frequency. Lower the catalogue's floor; the combine cuts it per
+  channel, so nothing is counted twice.
+- `realistic_foreground_sky` with a template subtracted under
+  `gate_mode="per_channel"` now requires `bright_catalog_flux_min_jy` to be at
+  most the lowest per-channel threshold scaled to the catalogue's frequency,
+  where it used to require it to be at least the threshold scaled from the
+  threshold frequency. Templates subtracted under `"reference"` (every
+  registered one) are checked as before.
+
+## Bright-source subtraction states its inpainting method (2026-12-02)
+
+- `subtract_bright_sources(...)` needs `inpaint_method` whenever
+  `inpaint_mask_sigma > 0` (the default 3): `"minimum_curvature"`,
+  `"harmonic"` (with `inpaint_lmax`, from 0 to `3 * nside - 1`) or
+  `"fitted_background"`. There is no default. With `inpaint_mask_sigma=0` no
+  `inpaint_*` argument is accepted.
+- The old fill (whole-channel mean seed, 80 iterations, no convergence error)
+  is gone, so every inpainted map changes. To stay closest to the old method,
+  `"harmonic"` is its repaired form; the changelog's real-map comparison gives
+  the size of the change for each method.
+- `inpaint_max_iterations` and `inpaint_rtol` now default to 1000 and 1e-6 and
+  belong to `"harmonic"` only; passing them with another method raises.
+- A fill that fails raises `InpaintError` (a `ValueError`): a hole with no known
+  pixel around it, a harmonic fill that does not converge (lower
+  `inpaint_lmax` or raise `inpaint_max_iterations`), a harmonic fill on a map
+  with non-finite pixels, or a fill that takes a channel that was positive at
+  every finite pixel to zero or below.
+- `SourceSubtractionReport` has a required `inpaint` field (`InpaintSettings`
+  or `None`); code that builds a report by hand must pass it. A map subtracted
+  with `inpaint_mask_sigma=0` records `source_subtraction_method="gaussian_fit"`.
+- `prepare_sky_model` raises when a point catalogue is combined with both a
+  `per_channel`-subtracted map and a `reference`-subtracted map; combine each
+  map with its own catalogue.
+
 ## Bright-source subtraction states its gate mode (2026-12-01)
 
 - `subtract_bright_sources(...)` needs `gate_mode="reference"` or
   `gate_mode="per_channel"`. In the changelog's samples, `"reference"` with
   every source above the threshold in every channel gave the previous maps
   apart from the exact FWHM-to-sigma factor, whose effect depends on the map
-  (NSIDE 32, 5 K): 1.1e-7 K at its three named positions under `precise`, and up
-  to 1.4e-3 K over eight draws of three positions from `default_rng(11)`. A
+  (NSIDE 32, 5 K, with the fill of that time): up to 3.8e-4 K under `standard`
+  over eight draws of three positions from `default_rng(11)`; under `precise`
+  the figure depends on round-off in how the map is built (1.4e-3 K in one
+  construction, 4.7e-5 K in another). A
   candidate that fails the gate is now left untouched; it used to be
   inpainted.
 - A source above the threshold at `frequency_hz` is removed in every channel
@@ -1364,8 +1546,8 @@ another platform, and none could be measured.
   source reported `width_at_bound` is wider than the fit can follow (FWHM 5
   pixels); subtract it with a catalogue. `ABOVE_THRESHOLD` from automatic
   detection is not proof that less than `flux_limit_jy` is left (the changelog's
-  known limits give the sizes, up to 52.4 Jy left at a 10 Jy limit in its
-  sample); check the residual, or use a catalogue, before combining such a map
+  known limits give the sizes for each inpainting method, up to 33.6 Jy left at
+  a 10 Jy limit in its sample); check the residual, or use a catalogue, before combining such a map
   with a catalogue of the same sources. To declare a
   status you established yourself, replace it together with
   `source_subtraction_report=None`.
@@ -1434,6 +1616,85 @@ platform, take the measured `raw cube sha256` from the failure message, check
 that it is byte-stable across two runs, and record it as a new observation.
 The earlier values are void. No other pin moved.
 
+## Sky regions are named shapes (2026-12-03)
+
+The `box` region is retired: its `width_deg` read either as a span of right
+ascension or as an angle on the sky. `cone` is renamed `sky_circle`, and a
+region now always names its shape. A region that uses an old name, or no
+`shape`, is refused with the names of the replacements.
+
+| Before | Now |
+| --- | --- |
+| `shape: cone` (or no `shape`), `center_ra_deg`, `center_dec_deg`, `radius_deg` | `shape: sky_circle`, same fields |
+| `shape: box`, `center_ra_deg: a`, `center_dec_deg: d`, `width_deg: w`, `height_deg: h` (a span of RA, as RadioSim used it) | `shape: coordinate_range`, `ra_min_deg: a - w/2`, `ra_max_deg: a + w/2` (each taken modulo 360; `0` and `360` for a full circle), `dec_min_deg: d - h/2`, `dec_max_deg: d + h/2` (cut at -90 and 90) |
+| a box meant as an angle on the sky | `shape: sky_rectangle`, `center_ra_deg`, `center_dec_deg`, `width_deg`, `height_deg` (each below 180) |
+| `SkyRegion.cone(ra, dec, r)` | `SkyRegion.sky_circle(ra, dec, r)` |
+| `SkyRegion.box(ra, dec, w, h)` | `SkyRegion.coordinate_range(ra - w/2, ra + w/2, dec - h/2, dec + h/2)` (wrapped and cut as above) or `SkyRegion.sky_rectangle(ra, dec, w, h)` |
+| `ConeRegion`, `BoxRegion` | `SkyCircleRegion`, `CoordinateRangeRegion`; `SkyRectangleRegion` is new |
+
+The coordinate range is the old box's meaning, and in the measured cases (the
+16 seeded region-draw pins, the WENSS and NVSS request fixtures) its draws,
+pixels and VizieR requests are identical to the box's; its area and cover are
+computed from the bounds, so they can differ from the box's in the last bits.
+One difference: a range whose declination bound is a pole now holds that pole
+at every right ascension, where the box kept only the pole points of
+its right-ascension span. A range cannot extend across a pole (the old box was
+cut there); use `sky_rectangle` for a region that does. A range has no width
+limit of 360 to clamp: give `0` and `360` for every right ascension.
+
+At a bound itself the range and the box can differ in the last bit: the range
+compares a source's radians with `np.radians` of each bound, where the box
+converted the source back to degrees. A source placed with `np.radians(60.0)`
+on a declination bound of 60 is now inside; the box lost it, since
+`np.degrees(np.radians(60.0))` is 59.99999999999999. `360` to `0` is refused,
+and `SkyRegion.sky_circle` refuses a radius above 180 deg, which used to mean
+the whole sky (give 180).
+
+## The VizieR host is required (2026-12-02)
+
+Every VizieR catalogue load names the VizieR server it asks, and there is no
+default. Before, the loaders asked whatever host astroquery's own
+configuration named (`vizier.cds.unistra.fr` unless `astroquery.cfg` said
+otherwise); CDS answered every request with HTTP 404 on 2026-12-02, so a
+default load failed. A load that does not state the host now fails before any
+request, naming the setting. Add it:
+
+- Python: the `vizier_host` keyword of `load_gleam`, `load_mals`, `load_lotss`,
+  `load_vlssr`, `load_tgss`, `load_wenss`, `load_sumss`, `load_nvss`, `load_3c`,
+  `load_vlass` and of `get_catalog_columns`, for example
+  `load_nvss(..., vizier_host="vizier.cfa.harvard.edu")`. It is
+  keyword-only and has no default, so a call without it raises `TypeError`.
+  `get_catalog_info(key, live=True)` takes it for a VizieR catalogue.
+- Configuration: `vizier_host` on a `gleam`, `mals` or `lotss` source;
+  `options.vizier_host` on the other VizieR kinds (`nvss`, `vlass`, `wenss`,
+  `mals_dr1`, `mals_dr2`, `gleam_egc`, ...); and
+  `bright_catalog_kwargs.vizier_host` on a `realistic_foreground` source whose
+  bright catalogue is a VizieR one, which includes the default `gleam`
+  (`realistic_foreground_sky(..., bright_catalog_kwargs={"vizier_host": ...})`
+  in Python). A missing one is rejected when the configuration is read.
+- Command line: `radiosim simulate --sky-model gleam` needs
+  `--vizier-host HOST`, and refuses it with another sky model;
+  `radiosim status --vizier-host HOST` checks VizieR at that host and, without
+  it, reports VizieR as not checked.
+
+The value is a host name (`vizier.cfa.harvard.edu`, `vizier.cds.unistra.fr`,
+`vizier.idia.ac.za`, ...) with no scheme or path. It need not be on
+astroquery's list of mirrors. `astroquery.vizier.conf.server` and
+`astroquery.cfg` no longer choose the host; an `astroquery.cfg` naming a host
+outside astroquery's list still makes astroquery fail to import, so remove that
+entry. For a given host the request bodies and the loaded rows are unchanged
+(the 15 recorded answers, three loads each). `provenance.notes` of a VizieR
+model now name the host: `vizier/nvss (host=vizier.cfa.harvard.edu)` and
+`vizier/wenss (host=..., row_selection=sources)`, where they were
+`vizier/nvss` and `vizier/wenss (row_selection=sources)`.
+
+`radiosim.utils.network`: `SERVICE_ENDPOINTS["vizier"]` has no host (`None`);
+`service_endpoint("vizier", host=...)`, `check_service("vizier", host=...)` and
+`require_service("vizier", ..., host=...)` need the host and raise
+`ValueError` without it; `check_all_services(vizier_host=...)` probes VizieR
+only when given one (`NetworkStatus.vizier` is `None` otherwise). RACS (CASDA
+TAP) is unchanged.
+
 ## VizieR flux limits (2026-11-26)
 
 Every VizieR point-catalogue loader applies `flux_limit` by one rule: a row
@@ -1500,6 +1761,47 @@ and `VizierCatalogEntry` gained `survey_parts` (`VizierSurveyParts` of
 `VizierSurveyPart`, each with its `superseded_rows`), with `keep_part_overlap`
 on `VizierRowSelection`.
 
+## skyh5 frames, Stokes rows, point sets and logarithmic units (2026-12-02)
+
+These files loaded before and are now refused with a `ValueError` that names
+the file:
+
+| Input | Before | Now |
+|---|---|---|
+| HEALPix skyh5 file with no `Header/hpx_frame` and no `Header/frame` | ICRS, with a warning (both loaders) | refused by both loaders, naming the missing entries |
+| HEALPix frame name not in lower case (`ICRS`, `Galactic`, in any of the three places a file can state it) | loaded by `skyh5_multifile`; refused by `pyradiosky_file` | refused by both, naming the frame |
+| HEALPix `Data/stokes` with 1, 2 or 3 Stokes rows | loaded by `skyh5_multifile`; refused by `pyradiosky_file` | refused by both |
+| `skyh5_multifile` point set whose files place a source up to about 13 arcsec apart | one source list | refused when any source moves by more than 1e-9 rad on the sky |
+| FITS `BUNIT` `dex(K)`, `mag(K)`, `dB(K)`, `dex(Jy/sr)` | `dex(K)` read as 10 K per stored unit, `mag(K)` as 0.398 K, `dB(K)` as 1.26 K | refused as logarithmic or structured |
+
+To keep using such a file, rewrite it:
+
+```python
+import h5py
+import numpy as np
+
+with h5py.File("map.skyh5", "r+") as handle:
+    # A file that states no frame: write the frame the map is in.
+    # A fixed-length string, as pyradiosky writes it.
+    handle["Header/hpx_frame/frame"] = np.bytes_("icrs")  # or "galactic"
+```
+
+A frame written as `ICRS` or `Galactic` is replaced the same way, after
+`del handle["Header/hpx_frame/frame"]` (or the text `Header/hpx_frame` or
+`Header/frame` entry that holds it). A HEALPix file with fewer than four Stokes
+rows needs the missing rows written as zeros, with the same `unit` attribute.
+Point files of one set must be written from the same positions. A logarithmic
+unit has no linear brightness to convert: convert the values to K or Jy first.
+The skyh5 loaders already refused these units, and a structured unit such as
+`(K, mK)` was already refused everywhere; it is now refused with the same
+message.
+
+Kelvin values of HEALPix files in `mK`, `uK`, `nK` or any other SI prefix of
+kelvin, from `qK` to `QK`, change by at most one unit in the last place in both
+skyh5 loaders: they are now the exact stored value times the exact prefix,
+rounded once. The prefixes beyond 10^±22 (`q`, `r`, `y`, `Y`, `R`, `Q`) are
+computed in integer arithmetic and load more slowly, about 0.7 µs per value.
+
 ## Sky-loader network declarations (2026-08-02)
 
 ### `LoaderDefinition.network_service` became `network_services`
@@ -1528,6 +1830,26 @@ Read the value with `get_required_services(sky_model_config)`, which returns
 the set of services a configuration will actually reach. A custom loader that
 imports a network client and declares no service is now a test failure, not a
 silent one.
+
+## m-mode refuses aperture-physics legs and surfaces (2026-12-02)
+
+Under `execution.simulator: mmode`, `Simulator.run()` now raises
+`UnsupportedConfigError` (`mmode_aperture_physics`, path
+`beams.aperture_physics`) for a `beams.aperture_physics` block with
+`blockage.support_legs` or a `zernike_surface`, before any solver computation,
+and `radiosim validate` reports the same issue from the document. Such beams
+ran under `mmode` before with no message, and no test checks the m-mode solver
+against them. The issue's hint names the antennas that carry the block and the
+refused legs and modes.
+
+What still runs: a `blockage` with a `central_diameter_ratio` and no support
+legs, which is real and axisymmetric and was measured against the closed-form
+annular-pupil beam under m-mode. What to do with a refused document: run it
+with `execution.simulator: rime` and its UTC-interval time grid, or remove the
+legs and the surface. The refusal is a stopgap until the governed m-mode change
+lifts it with a test; it is applied by `MModeSimulator.solve()` and by
+`validate`, so a direct `solve_mmode()` call does not apply it. No m-mode
+`scientific_sha256` changes for documents that still run.
 
 ## m-mode refuses Gaussian point sources (2026-12-02)
 
@@ -2116,8 +2438,10 @@ only hand-written files are affected.
 `load_bbs` (YAML `kind: bbs`) now honours the `LogarithmicSI` column of
 BBS / makesourcedb / DP3 / WSClean sky models. It is read per row, then from
 the format-line default (`LogarithmicSI='false'`), then defaults to `true`,
-as in DP3. Accepted values are `true` and `false` in any letter case; any
-other value raises `ValueError`.
+as in DP3. A value is read by its first character in either case (`t`, `y`,
+`1` true; `f`, `n`, `0` false), as DP3 and OSKAR read it; any other first
+character raises `ValueError`, as in DP3, including a blank inside quotes
+(`' t'`, which was read as true).
 
 | `LogarithmicSI` | Meaning of `SpectralIndex = [c0, c1, ...]` | Before | Now |
 |-----------------|---------------------------------------------|--------|-----|
@@ -2133,12 +2457,12 @@ frequency; regenerate any visibilities simulated from one. Other changes on
   flux at a channel may be negative where the polynomial crosses zero; it is
   never clipped. A positive `flux_limit` still removes negative components,
   because it compares reference-frequency Stokes I.
-- An empty `SpectralIndex` (`[]`) is a flat spectrum, not the `-0.7` power law
-  a logarithmic row defaults to.
-- Q/U/V scale by `S(nu)/I`, keeping fractional polarization constant. (DP3
-  scales only Stokes I by the spectrum; its Q/U follow I only through a
-  rotation-measure polarized fraction.) A source with zero reference
-  Stokes I cannot carry Q/U/V and is rejected.
+- An empty `SpectralIndex` (`[]`) is a flat spectrum, on logarithmic rows too
+  (see "BBS files: stated conventions" below).
+- Q/U/V without a `RotationMeasure` field follow `polarization_spectrum`:
+  `follows_stokes_i` scales them by `S(nu)/I`, keeping fractional polarization
+  constant, and `fixed` keeps them in Jy as DP3 does. A source with zero
+  reference Stokes I cannot carry Q/U/V that follow Stokes I and is rejected.
 - `point.spectral_index` holds only the display slope `c0 / I`; the spectrum is
   `point.spectral_coeffs` on the rows `point.ordinary_polynomial_mask` selects.
 - `execution.simulator: mmode`, `materialize_healpix_model`, HEALPix
@@ -2612,7 +2936,7 @@ is `UnionRegion.contains`, `healpix_mask` and `healpix_cover`.
 
 ## The Niell hydrostatic mapping function peaks in winter
 
-`jones.T` with `mapping_function: niell` (the default) computed each
+`jones.T` with `mapping_function: niell` (then the default) computed each
 hydrostatic coefficient as `xi_avg + xi_amp cos(2 pi (doy - 28) / 365.25)`.
 That is Niell's eq. (5) as printed in JGR (1996, p. 3234), but the printed
 plus sign is a recognised misprint: RTKLIB's `tropmapf()` notes that the
@@ -2649,14 +2973,16 @@ differently, with the file and line in the message:
 
 | Row | Before | Now |
 | --- | --- | --- |
-| Empty Stokes I field | dropped; kept at 0 Jy with `LogarithmicSI=false` | `ValueError`; write the flux (DP3 reads 1 Jy, OSKAR and WSClean 0 Jy) |
-| No Stokes I column, or a row that ends before it | dropped; kept at 0 Jy with `LogarithmicSI=false` | `ValueError`; add the column or the field (without the column DP3 reads 1 Jy, WSClean 0 Jy, and OSKAR refuses the file) |
-| `GAUSSIAN` with an empty or missing `MajorAxis` or `MinorAxis` | axis 0 | `ValueError`; write the axes (an empty axis is 1 arcsec in DP3, 0 in OSKAR and WSClean) |
-| `GAUSSIAN` with unequal axes and an empty or missing `Orientation` | 0 deg | `ValueError`; write the angle (an empty one is 1 deg in DP3, 0 in OSKAR and WSClean) |
+| Empty Stokes I field | dropped; kept at 0 Jy with `LogarithmicSI=false` | needs `empty_field_convention`: `dp3` reads 1 Jy, `oskar` 0 Jy (OSKAR and WSClean) |
+| No Stokes I column, or a row that ends before it | dropped; kept at 0 Jy with `LogarithmicSI=false` | needs `empty_field_convention`: `dp3` reads 1 Jy; `oskar` refuses it, as OSKAR does |
+| `GAUSSIAN` with an empty or missing `MajorAxis` or `MinorAxis` | axis 0 | needs `empty_field_convention`: `dp3` reads 1 arcsec, `oskar` 0 |
+| `GAUSSIAN` with unequal axes and an empty or missing `Orientation` | 0 deg | needs `empty_field_convention`: `dp3` reads 1 deg, `oskar` 0 |
 | No format line, first row neither numeric nor DP3's default layout | raw `ValueError`, or dropped where Stokes I was missing | `ValueError` naming both layouts |
 
 A format line with a fixed value, `Type=fixed'POINT'`, now takes no field of the
-rows (DP3's rule). A file that carries a field for such a column anyway, because
+rows (DP3's rule) under `empty_field_convention: dp3`, which such a file needs;
+under `oskar` the column takes a field and the fixed value is not used, as OSKAR
+reads it. A file that carries a field for such a column anyway, because
 the old reader needed one, must drop that field. `# (...)=format` without a
 space is a format line; it used to be a comment, and a numeric file that has one
 is now read in the columns it names.
@@ -2681,3 +3007,37 @@ is now read in the columns it names.
 A file that the old `write_bbs` wrote from a model with a rotation measure and
 Q = U = 0 everywhere has no `Q` and `U` columns and cannot be loaded; add them
 with zeros, or write the model again.
+
+## BBS files: stated conventions, position columns and reader rows
+
+`load_bbs` (YAML `kind: bbs`) asks which reading a file means where DP3 and
+OSKAR read it differently. Each option has no default; it is required only when
+the file has what it concerns, refused when the file has none, and recorded in
+`sky.provenance.reader_conventions`.
+
+| File content | Before | Now |
+| --- | --- | --- |
+| `Ra` or `Dec` as a bare number (`10.5`), format line | degrees | needs `plain_angle_unit: rad` or `deg` (OSKAR reads radians) |
+| `Ra` or `Dec` as a bare number, DP3's default layout | `ValueError` | needs `plain_angle_unit` |
+| Empty or missing Stokes I, or Gaussian axis or orientation | `ValueError` | needs `empty_field_convention: dp3` or `oskar` (table above) |
+| Q, U or V with a spectral slope and no `RotationMeasure` field | Q, U, V scaled with Stokes I | needs `polarization_spectrum: follows_stokes_i` (the old reading, OSKAR's) or `fixed` (DP3's) |
+| Logarithmic row with an empty or missing `SpectralIndex` and a reference frequency | power law -0.7 | flat; write `SpectralIndex='[-0.7]'` for the old spectrum |
+| `RaD`/`DecD`, `ra_deg`/`dec_deg`, `RaH`/`RaM`/`RaS`, `DecH`/`DecD`/`DecM`/`DecS` columns | ignored; the position was 0 | read, in degrees or as DP3's parts |
+| A format with `Ra` and `RaD` (or any second right ascension or declination), or with none | the second column ignored; a missing one read as 0 | `ValueError` at the format line, as OSKAR refuses it (DP3 too, except `RaD` with `ra_deg`, a name DP3 does not read) |
+| A quoted value (`'1.5'`, `'GAUSSIAN'`) or a comma inside quotes | `ValueError`, a split row, or (`'GAUSSIAN'` without axes) a point that escaped the empty-shape refusal | the value without its quotes |
+| An empty column name (`Name, , Ra`) | dropped, shifting later fields | a column whose field is not read |
+| `I=1.5` in the format line, without quotes | column named `I=1.5`, default lost | default `1.5`, as OSKAR reads it |
+| A format line separated by blanks (`# (Ra Dec I)=format`) | a comment (numeric layout, degrees) | a format line; its bare numbers need `plain_angle_unit` |
+| OSKAR numeric row of 11 numbers | `RotationMeasure` and axes read one column early, angle lost | OSKAR's older row: axes and angle, no rotation measure |
+| OSKAR numeric row of 10 numbers | read as a 12-column row | `ValueError`; OSKAR skips the line and reads the rest of the file |
+| OSKAR numeric row with a field starting with `#` (`10 20 2 # note`) | `ValueError` | the row ends at that field, as OSKAR reads it |
+| OSKAR numeric row of more than 12 fields | the first 12 read, no message | the first 12 read, as OSKAR reads them, with a warning |
+| A position that is not finite (`nandeg`) | NaN, or dropped by a region | `ValueError` naming the line |
+| `LogarithmicSI` that is not a whole word (`tru`, `fals`, `nope`, `10`) | `ValueError` | read by its first character, as DP3 and OSKAR read it; a first character that is neither true (`t`, `y`, `1`) nor false (`f`, `n`, `0`) is still refused, as DP3 refuses it (OSKAR reads it as true) |
+
+A model with `fixed_polarization_mask` (from `polarization_spectrum: fixed`)
+runs under `execution.simulator: rime` only; `mmode`,
+`materialize_healpix_model`, HEALPix combination, catalog-guided
+`subtract_bright_sources` and `to_pyradiosky` refuse it. `write_bbs` writes a
+fixed row with an empty `RotationMeasure` field where the file has that
+column; load the file with `polarization_spectrum: fixed`.

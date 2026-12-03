@@ -9,6 +9,7 @@ importable directly when stricter dependency hygiene is wanted.
 from .footprint import (
     DEFAULT_COVERAGE_FOOTPRINT_COORDINATE_FRAME,
     DEFAULT_COVERAGE_FOOTPRINT_NSIDE,
+    InpaintMethod,
     MonopoleConvention,
     SkyCoverage,
     SkyFootprint,
@@ -32,12 +33,18 @@ from .polarization_materialization import (
     PolarizationOperation,
 )
 from .provenance import SkyProvenance
-from .subtraction_report import SourceSubtractionReport, UnremovedSource
+from .subtraction_report import (
+    InpaintSettings,
+    SourceSubtractionReport,
+    UnremovedSource,
+)
 
 __all__ = [
     "DEFAULT_COVERAGE_FOOTPRINT_COORDINATE_FRAME",
     "DEFAULT_COVERAGE_FOOTPRINT_NSIDE",
     "HealpixData",
+    "InpaintMethod",
+    "InpaintSettings",
     "MonopoleConvention",
     "PolarizationOperation",
     "PolarizationMaterialization",

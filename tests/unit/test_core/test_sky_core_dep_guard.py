@@ -67,7 +67,7 @@ import radiosim.core.sky as sky
 
 assert "healpy" not in sys.modules
 sky.create_test_sources(precision=PrecisionConfig.double())
-region = sky.SkyRegion.cone(0.0, 0.0, 5.0)
+region = sky.SkyRegion.sky_circle(0.0, 0.0, 5.0)
 import numpy as np
 region.contains(np.array([0.0]), np.array([0.0]))
 assert "healpy" not in sys.modules
@@ -91,6 +91,6 @@ print("ok")
 
         import radiosim.core.sky as sky
 
-        region = sky.SkyRegion.cone(0.0, 0.0, 5.0)
+        region = sky.SkyRegion.sky_circle(0.0, 0.0, 5.0)
         region.healpix_mask(nside=8)
         assert "healpy" in sys.modules

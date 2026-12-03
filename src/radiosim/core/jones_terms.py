@@ -843,7 +843,10 @@ def _resolve_delay_term(
             override = overrides.get((number, feed))
             delay = config.delay_s if override is None else override.delay_s
             delays[row, feed] = float(delay)
-    return DelayJones(delays_s=delays)
+    return DelayJones(
+        delays_s=delays,
+        reference_frequency_hz=float(config.reference_frequency_hz),
+    )
 
 
 def _resolve_crosshand_term(
@@ -867,7 +870,11 @@ def _resolve_crosshand_term(
                 delay = override.delay_s
         phases[row] = float(phase)
         delays[row] = float(delay)
-    return CrosshandJones(phases_rad=phases, delays_s=delays)
+    return CrosshandJones(
+        phases_rad=phases,
+        delays_s=delays,
+        reference_frequency_hz=float(config.reference_frequency_hz),
+    )
 
 
 def _leakage_normalization(

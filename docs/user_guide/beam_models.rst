@@ -381,7 +381,11 @@ grows toward North, :math:`2h=\alpha u_N`, steers the beam peak to
 are the ground-projected North and East of the beam frame, viewed from the sky
 looking down onto the dish; the aperture azimuth :math:`\varphi` of a surface
 map is measured North through East in that view. The sign is fixed, not a
-setting. Reversing it would mirror the beam through the boresight, which
+setting. The convention record names it ``aperture_axes:
+north_east_azimuth_north_through_east_v2`` (``v1`` was the mirrored sign), and
+that record enters the fingerprint of every ``aperture_physics`` beam, so a
+result made with the old sign does not share a beam fingerprint with one made
+now. Reversing it would mirror the beam through the boresight, which
 leaves a beam unchanged only when the whole aperture function
 :math:`A M \exp(-i4\pi h/\lambda)` is centrally symmetric
 (:math:`\mathbf u\to-\mathbf u`): even-:math:`m` surface modes and a
@@ -493,7 +497,12 @@ Gauss-Legendre rule whose radial panels split at the central-shadow radius,
 every leg saturation radius, every support-topology radius and every periodic
 cut, and whose per-panel orders are seeded from both the far-field bandwidth
 and the surface-phase bandwidth. Every tolerance, order and resource cap is
-fixed by the design and cannot be authored in YAML. Extended-precision beams
+fixed by the design and cannot be authored in YAML. Directions are solved in
+internal batches of at most 256, and the orders and the convergence test are
+set per batch, so a value depends on its batch within the convergence
+tolerance. The fixed phase-evaluation cap bounds one solve: a batch over it is
+solved as its two halves, each exactly as a call with that half alone would
+solve it, and only a single direction over the cap is refused. Extended-precision beams
 keep their width: nodes, weights and accumulation never pass through float64
 when the resolved dtype is wider.
 
@@ -567,6 +576,11 @@ DOI 10.1109/PROC.1966.4784).
 
 An absent ``aperture_physics`` block changes nothing at all — the same resolved
 configuration, fingerprints, result bytes and logs as before.
+
+Under ``execution.simulator: mmode``, ``Simulator.run()`` refuses support legs
+and a Zernike surface (``mmode_aperture_physics``) until a test checks the
+m-mode solver against such beams; a central blockage alone runs. See
+:doc:`configuration`.
 
 .. _stage2-beam-squint:
 

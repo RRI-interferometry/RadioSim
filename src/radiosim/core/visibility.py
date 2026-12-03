@@ -661,6 +661,8 @@ def _calculate_visibility(
     # (LogarithmicSI=false) polynomials rather than log10 polynomials.
     source_spectral_coeffs_orig = source_arrays["spectral_coeffs"]
     source_ordinary_mask_orig = source_arrays.get("ordinary_polynomial_mask")
+    # Rows whose V, and Q/U without a rotation measure, stay fixed in Jy (DP3).
+    source_fixed_mask_orig = source_arrays.get("fixed_polarization_mask")
 
     # Per-channel Stokes tables (lossless multi-frequency spectrum).
     # When populated, evaluate_point_flux_at_freq short-circuits to
@@ -766,6 +768,11 @@ def _calculate_visibility(
             if source_ordinary_mask_orig is not None
             else None
         )
+        source_fixed_mask_t = (
+            source_fixed_mask_orig[above_horizon]
+            if source_fixed_mask_orig is not None
+            else None
+        )
         source_per_channel_flux_t = (
             source_per_channel_flux_orig[:, above_horizon]
             if source_per_channel_flux_orig is not None
@@ -841,6 +848,9 @@ def _calculate_visibility(
                 source_ordinary_mask_t,
                 source_bucket,
             )
+        if source_fixed_mask_t is not None:
+            # Padded sources have zero Q, U and V, so False changes nothing.
+            source_fixed_mask_t = _pad_host_zeros(source_fixed_mask_t, source_bucket)
         if source_per_channel_flux_t is not None:
             source_per_channel_flux_t = _pad_host_zeros(
                 source_per_channel_flux_t,
@@ -926,6 +936,8 @@ def _calculate_visibility(
             source_ordinary_mask_t = backend.asarray(
                 source_ordinary_mask_t, dtype=np.bool_
             )
+        if source_fixed_mask_t is not None:
+            source_fixed_mask_t = backend.asarray(source_fixed_mask_t, dtype=np.bool_)
         if source_per_channel_flux_t is not None:
             source_per_channel_flux_t = backend.asarray(
                 source_per_channel_flux_t, dtype=backend.default_real_dtype
@@ -982,6 +994,7 @@ def _calculate_visibility(
                 source_channel_frequencies,
                 freq,
                 ordinary_polynomial_mask=source_ordinary_mask_t,
+                fixed_polarization_mask=source_fixed_mask_t,
                 xp=xp,
             )
 

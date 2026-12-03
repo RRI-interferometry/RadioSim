@@ -308,7 +308,7 @@ def concat_point_sources(
         ``spectral_index``, ``stokes_q``, ``stokes_u``, ``stokes_v``,
         ``ref_freq``, ``rotation_measure``, ``major_arcsec``,
         ``minor_arcsec``, ``pa_deg``, ``spectral_coeffs``,
-        ``ordinary_polynomial_mask``, ``source_name``,
+        ``ordinary_polynomial_mask``, ``fixed_polarization_mask``, ``source_name``,
         ``source_id``, ``extra_columns``, ``spectrum``, and
         ``reference_frequency``. Array values are ``np.ndarray``; optional
         fields are ``None`` when no model contributes data.  An empty-model
@@ -469,6 +469,24 @@ def concat_point_sources(
             ]
         )
 
+    # --- Optional: fixed-polarization row mask (False = follows Stokes I) ---
+    fixed_mask: np.ndarray | None = None
+    if any(
+        m.point is not None and m.point.fixed_polarization_mask is not None
+        for m in populated
+    ):
+        fixed_mask = np.concatenate(
+            [
+                (
+                    m.point.fixed_polarization_mask
+                    if m.point.fixed_polarization_mask is not None
+                    else np.zeros(m.point.n_sources, dtype=bool)
+                )
+                for m in populated
+                if m.point is not None
+            ]
+        )
+
     # A label for the model, when every source that has a reference frequency
     # shares it: never the frequency a caller asked for, and no spectrum is read
     # from it.
@@ -494,6 +512,7 @@ def concat_point_sources(
         "pa_deg": pa,
         "spectral_coeffs": sp_coeffs,
         "ordinary_polynomial_mask": ordinary_mask,
+        "fixed_polarization_mask": fixed_mask,
         "source_name": _concat_string_metadata(populated, "source_name"),
         "source_id": _concat_object_metadata(populated, "source_id"),
         "extra_columns": _concat_extra_columns(populated),

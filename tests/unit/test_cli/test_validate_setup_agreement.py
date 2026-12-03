@@ -127,6 +127,34 @@ def _squint(
     }
 
 
+def _aperture_beams(*, legs: bool = False, surface: bool = False) -> dict[str, Any]:
+    """A uniform circular pupil with ``beams.aperture_physics``."""
+    aperture: dict[str, Any] = {
+        "normalization": "unmodified_ideal_aperture_v1",
+        "blockage": {
+            "central_diameter_ratio": 0.15,
+            "support_legs": (
+                [
+                    {"position_angle_deg": 0.0, "width_m": 0.3},
+                    {"position_angle_deg": 180.0, "width_m": 0.3},
+                ]
+                if legs
+                else []
+            ),
+        },
+    }
+    if surface:
+        aperture["zernike_surface"] = {
+            "convention": "radiosim.real_unit_rms_disk_surface_height.v1",
+            "modes": [{"n": 2, "m": 0, "surface_height_coefficient_m": 0.0005}],
+        }
+    return {
+        "mode": "analytic",
+        "model": {"kind": "circular_aperture", "taper": {"kind": "uniform"}},
+        "aperture_physics": aperture,
+    }
+
+
 def _rime_squint(tmp_path: Path, **sections: Any) -> dict[str, Any]:
     squint = sections.pop("squint")
     mapping = _rime(tmp_path, **sections)
@@ -249,6 +277,22 @@ _CASES: dict[str, tuple[Builder, bool]] = {
     ),
     "mmode_scalar_fits_beam": (
         lambda p: _mmode(p, beams=_fits_beams(p, full_efield=False)),
+        True,
+    ),
+    "mmode_aperture_support_legs": (
+        lambda p: _mmode(p, beams=_aperture_beams(legs=True)),
+        False,
+    ),
+    "mmode_aperture_zernike_surface": (
+        lambda p: _mmode(p, beams=_aperture_beams(surface=True)),
+        False,
+    ),
+    "mmode_aperture_central_blockage": (
+        lambda p: _mmode(p, beams=_aperture_beams()),
+        True,
+    ),
+    "rime_aperture_support_legs_and_surface": (
+        lambda p: _rime(p, beams=_aperture_beams(legs=True, surface=True)),
         True,
     ),
 }

@@ -48,7 +48,7 @@ sky_model:
   flux_unit: Jy
   mixed_model_policy: error
   region:
-    shape: cone
+    shape: sky_circle
     center_ra_deg: 180.0
     center_dec_deg: -30.0
     radius_deg: 10.0
@@ -56,6 +56,10 @@ sky_model:
     - kind: realistic_foreground
       diffuse: haslam
       bright_catalogs: gleam
+      bright_catalog_kwargs:
+        # The VizieR server to ask (required, no default): any VizieR host,
+        # for example vizier.cds.unistra.fr (CDS) or vizier.idia.ac.za (IDIA).
+        vizier_host: vizier.cfa.harvard.edu
       bright_catalog_flux_min_jy: 3.5
       nside: 128
       include_cmb: false

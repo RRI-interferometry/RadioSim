@@ -112,7 +112,12 @@ class TestSubtractBrightSourcesDetection:
         sky, _, _, _ = _make_synthetic_diffuse_with_sources(precision)
         input_peak = float(sky.healpix.maps[0].max())
         result = subtract_bright_sources(
-            sky, flux_limit_jy=2.5, frequency_hz=150e6, gate_mode="reference"
+            sky,
+            flux_limit_jy=2.5,
+            frequency_hz=150e6,
+            gate_mode="reference",
+            flux_left_radius_sigma=5.0,
+            inpaint_method="minimum_curvature",
         )
         # Residual peak is dominated by either inpaint artefacts or the
         # background floor — well under a third of the injected peak.
@@ -121,7 +126,12 @@ class TestSubtractBrightSourcesDetection:
     def test_off_source_flux_preserved(self, precision):
         sky, src_ra, src_dec, _ = _make_synthetic_diffuse_with_sources(precision)
         result = subtract_bright_sources(
-            sky, flux_limit_jy=2.5, frequency_hz=150e6, gate_mode="reference"
+            sky,
+            flux_limit_jy=2.5,
+            frequency_hz=150e6,
+            gate_mode="reference",
+            flux_left_radius_sigma=5.0,
+            inpaint_method="minimum_curvature",
         )
         nside = sky.healpix.nside
         # Find a "far" pixel: ≥ 20 pixel radii from every source.
@@ -145,7 +155,12 @@ class TestSubtractBrightSourcesDetection:
     def test_provenance_updated(self, precision):
         sky, _, _, _ = _make_synthetic_diffuse_with_sources(precision)
         result = subtract_bright_sources(
-            sky, flux_limit_jy=2.5, frequency_hz=150e6, gate_mode="reference"
+            sky,
+            flux_limit_jy=2.5,
+            frequency_hz=150e6,
+            gate_mode="reference",
+            flux_left_radius_sigma=5.0,
+            inpaint_method="minimum_curvature",
         )
         assert (
             result.provenance.source_subtraction
@@ -171,6 +186,8 @@ class TestSubtractBrightSourcesDetection:
             flux_limit_jy=2.5,
             frequency_hz=float(sky.healpix.frequencies[0]),
             gate_mode="reference",
+            flux_left_radius_sigma=5.0,
+            inpaint_method="minimum_curvature",
         )
         assert cleaned.healpix is not None
         residual_peaks = cleaned.healpix.maps.max(axis=1)
@@ -198,6 +215,8 @@ class TestSubtractBrightSourcesDetection:
             frequency_hz=150e6,
             parallel=False,
             gate_mode="reference",
+            flux_left_radius_sigma=5.0,
+            inpaint_method="minimum_curvature",
         )
         parallel = subtract_bright_sources(
             sky,
@@ -205,6 +224,8 @@ class TestSubtractBrightSourcesDetection:
             frequency_hz=150e6,
             parallel=True,
             gate_mode="reference",
+            flux_left_radius_sigma=5.0,
+            inpaint_method="minimum_curvature",
         )
         assert serial.healpix is not None
         assert parallel.healpix is not None
@@ -233,6 +254,7 @@ class TestSubtractBrightSourcesCatalogPath:
             frequency_hz=150e6,
             catalog=catalog,
             gate_mode="reference",
+            inpaint_method="minimum_curvature",
         )
         # The same physical outcome: residual peak much smaller than input.
         assert result.healpix.maps[0].max() < 0.3 * sky.healpix.maps[0].max()
@@ -259,6 +281,7 @@ class TestSubtractBrightSourcesCatalogPath:
             frequency_hz=150e6,
             catalog=catalog,
             gate_mode="reference",
+            inpaint_method="minimum_curvature",
         )
         assert np.array_equal(result.healpix.maps[0], pre)
         assert (
@@ -289,6 +312,7 @@ class TestSubtractBrightSourcesCatalogPath:
             frequency_hz=150e6,
             catalog=catalog,
             gate_mode="reference",
+            inpaint_method="minimum_curvature",
         )
 
         src_pix = hp.ang2pix(sky.healpix.nside, np.pi / 2 - src_dec, src_ra)
@@ -307,7 +331,12 @@ class TestSubtractBrightSourcesGuards:
         )
         with pytest.raises(ValueError, match="requires a HEALPix payload"):
             subtract_bright_sources(
-                sky, flux_limit_jy=1.0, frequency_hz=150e6, gate_mode="reference"
+                sky,
+                flux_limit_jy=1.0,
+                frequency_hz=150e6,
+                gate_mode="reference",
+                flux_left_radius_sigma=5.0,
+                inpaint_method="minimum_curvature",
             )
 
     def test_sparse_healpix_raises(self, precision):
@@ -331,7 +360,12 @@ class TestSubtractBrightSourcesGuards:
         )
         with pytest.raises(ValueError, match="dense HEALPix"):
             subtract_bright_sources(
-                sky, flux_limit_jy=1.0, frequency_hz=150e6, gate_mode="reference"
+                sky,
+                flux_limit_jy=1.0,
+                frequency_hz=150e6,
+                gate_mode="reference",
+                flux_left_radius_sigma=5.0,
+                inpaint_method="minimum_curvature",
             )
 
 

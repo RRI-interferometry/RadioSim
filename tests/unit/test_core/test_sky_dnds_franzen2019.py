@@ -147,7 +147,7 @@ class TestFranzen2019PoissonRealization:
     def test_realized_count_matches_analytic_expectation(self):
         precision = PrecisionConfig.double()
         radius_deg = 20.0
-        region = SkyRegion.cone(ra_deg=30.0, dec_deg=-30.0, radius_deg=radius_deg)
+        region = SkyRegion.sky_circle(ra_deg=30.0, dec_deg=-30.0, radius_deg=radius_deg)
         area_sr = 2.0 * np.pi * (1.0 - np.cos(np.deg2rad(radius_deg)))
         band = (0.1, 1.0)
         split_jy = 0.3

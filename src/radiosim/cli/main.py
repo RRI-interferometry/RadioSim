@@ -108,6 +108,28 @@ _RESULT_FORMAT_CHOICES = _ResultFormatChoice(["hdf5", "summary_json", "ms", "uvf
 )
 @click.option("-q", "--quiet", is_flag=True, help="Suppress non-error output")
 @click.option(
+    "--uvfits-antenna-numbers",
+    type=click.Choice(["keep", "add_one"]),
+    default=None,
+    help=(
+        "UVFITS export only: write the antenna numbers as they are (keep) or "
+        "each plus 1 (add_one). "
+        "Required when the numbers include 0, on which CASA 6.7.6 importuvfits "
+        "failed in every case measured"
+    ),
+)
+@click.option(
+    "--uvfits-precision",
+    type=click.Choice(["float32", "float64"]),
+    default=None,
+    help=(
+        "UVFITS export only: store the visibilities in float32 (CASA 6.7.6 "
+        "importuvfits reads it; a double-precision result is rounded once) or "
+        "float64 (CASA 6.7.6 importuvfits refuses it). Required for a "
+        "double-precision result"
+    ),
+)
+@click.option(
     "--offline/--online",
     default=None,
     help="Override network mode; omit to preserve the configuration",
@@ -121,6 +143,8 @@ def cli(
     backend: BackendStrategy | None,
     verbose: int,
     quiet: bool,
+    uvfits_antenna_numbers: Literal["keep", "add_one"] | None,
+    uvfits_precision: Literal["float32", "float64"] | None,
     offline: bool | None,
 ) -> None:
     """RadioSim — Radio Interferometer Visibility Simulator."""
@@ -143,6 +167,8 @@ def cli(
                     verbose=verbose,
                     quiet=quiet,
                     offline=offline,
+                    uvfits_antenna_numbers=uvfits_antenna_numbers,
+                    uvfits_precision=uvfits_precision,
                 )
             )
         else:
@@ -187,6 +213,14 @@ def cli(
     default="test",
     show_default=True,
     help="Sky model to use",
+)
+@click.option(
+    "--vizier-host",
+    default=None,
+    help=(
+        "VizieR server a VizieR sky model (gleam) is loaded from, e.g. "
+        "vizier.cfa.harvard.edu. Required with --sky-model gleam; no default."
+    ),
 )
 @click.option(
     "--output",
@@ -260,6 +294,28 @@ def cli(
     show_default=True,
     help="Observation cadence in seconds",
 )
+@click.option(
+    "--uvfits-antenna-numbers",
+    type=click.Choice(["keep", "add_one"]),
+    default=None,
+    help=(
+        "UVFITS export only: write the antenna numbers as they are (keep) or "
+        "each plus 1 (add_one). "
+        "Required when the numbers include 0, on which CASA 6.7.6 importuvfits "
+        "failed in every case measured"
+    ),
+)
+@click.option(
+    "--uvfits-precision",
+    type=click.Choice(["float32", "float64"]),
+    default=None,
+    help=(
+        "UVFITS export only: store the visibilities in float32 (CASA 6.7.6 "
+        "importuvfits reads it; a double-precision result is rounded once) or "
+        "float64 (CASA 6.7.6 importuvfits refuses it). Required for a "
+        "double-precision result"
+    ),
+)
 def simulate(
     antenna_layout: str,
     telescope_name: str,
@@ -268,6 +324,7 @@ def simulate(
     frequencies: str,
     channel_widths_mhz: str,
     sky_model: str,
+    vizier_host: str | None,
     output: str | None,
     output_format: str,
     backend: BackendStrategy,
@@ -277,15 +334,18 @@ def simulate(
     start_time: str,
     duration_seconds: float,
     time_step_seconds: float,
+    uvfits_antenna_numbers: Literal["keep", "add_one"] | None,
+    uvfits_precision: Literal["float32", "float64"] | None,
 ) -> None:
     """Run a simulation from CLI arguments and save one result artifact.
 
     --output and --format must agree, and the format must be able to hold the
-    run. UVFITS needs evenly spaced channels as wide as their spacing, 1 to
-    255 antennas numbered 0 to 16777216 (antenna number 0 brings a warning,
-    because CASA 6.7.6 importuvfits failed on such files; numbers above 254
-    bring a caution), antenna names of at most 8 ASCII characters, diameters
-    exact in single precision and an ASCII telescope name. A refusal exits 1
+    run. UVFITS needs evenly spaced channels as wide as their spacing, antennas
+    numbered 0 to 16777216 (numbers above 254 bring a caution),
+    antenna names of at most 8 ASCII characters, diameters exact in single
+    precision and an ASCII telescope name, and it needs
+    --uvfits-antenna-numbers when the numbers include 0 and --uvfits-precision
+    for this command's default double-precision result. A refusal exits 1
     before the simulation starts.
     """
     sys.exit(
@@ -297,6 +357,7 @@ def simulate(
             frequencies=frequencies,
             channel_widths_mhz=channel_widths_mhz,
             sky_model=sky_model,
+            vizier_host=vizier_host,
             output=output,
             output_format=output_format,
             backend=backend,
@@ -306,6 +367,8 @@ def simulate(
             start_time=start_time,
             duration_seconds=duration_seconds,
             time_step_seconds=time_step_seconds,
+            uvfits_antenna_numbers=uvfits_antenna_numbers,
+            uvfits_precision=uvfits_precision,
         )
     )
 
@@ -342,10 +405,20 @@ def validate(config: str) -> None:
 
 
 @cli.command()
+@click.option(
+    "--vizier-host",
+    default=None,
+    help=(
+        "VizieR server to check, e.g. vizier.cfa.harvard.edu. VizieR has no "
+        "default host; without this option it is not checked."
+    ),
+)
 @click.pass_context
-def status(ctx: click.Context) -> None:
+def status(ctx: click.Context, vizier_host: str | None) -> None:
     """Check network connectivity and service availability."""
-    sys.exit(run_status_mode(verbose=ctx.obj.get("verbose", 0)))
+    sys.exit(
+        run_status_mode(verbose=ctx.obj.get("verbose", 0), vizier_host=vizier_host)
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -361,6 +434,8 @@ def run_config_mode(
     verbose: int,
     quiet: bool,
     offline: bool | None = None,
+    uvfits_antenna_numbers: Literal["keep", "add_one"] | None = None,
+    uvfits_precision: Literal["float32", "float64"] | None = None,
 ) -> int:
     """Resolve one document, run its scientific state, then its workflow."""
     if quiet:
@@ -409,6 +484,8 @@ def run_config_mode(
             ),
             workflow_overrides=WorkflowOverrides(
                 output_dir=None if sim_data_dir is None else Path(sim_data_dir),
+                uvfits_antenna_numbers=uvfits_antenna_numbers,
+                uvfits_precision=uvfits_precision,
             ),
             check_input_paths=True,
         )
@@ -454,7 +531,14 @@ def run_config_mode(
     try:
         if workflow.save_results:
             try:
-                simulator.check_result_format(workflow.result_format)
+                from radiosim.io.result_format import uvfits_choice_arguments
+
+                simulator.check_result_format(
+                    workflow.result_format,
+                    **uvfits_choice_arguments(
+                        workflow.uvfits_antenna_numbers, workflow.uvfits_precision
+                    ),
+                )
             except ResultIOError as error:
                 render_workflow_error(error, command="config mode")
                 return 1
@@ -509,8 +593,15 @@ def run_simulate_mode(
     start_time: str,
     duration_seconds: float = 1.0,
     time_step_seconds: float = 1.0,
+    uvfits_antenna_numbers: Literal["keep", "add_one"] | None = None,
+    uvfits_precision: Literal["float32", "float64"] | None = None,
+    vizier_host: str | None = None,
 ) -> int:
-    """Resolve typed scientific parameters, run, and save explicitly."""
+    """Resolve typed scientific parameters, run, and save explicitly.
+
+    ``vizier_host`` is the VizieR server of a VizieR sky model; it is
+    required for one (there is no default) and refused for any other.
+    """
     from radiosim.utils.logging import get_logger, setup_logging
 
     setup_logging()
@@ -571,6 +662,7 @@ def run_simulate_mode(
             preflight_result_target,
             require_result_dependencies,
         )
+        from radiosim.utils.vizier_host import validate_vizier_host
 
         result_format = ResultFormat(output_format)
         if output is None:
@@ -588,6 +680,23 @@ def run_simulate_mode(
 
         loader_name, defaults = loader_registry.resolve_request(sky_model, {})
         meta = loader_registry.meta(sky_model)
+        source: dict[str, object] = {"kind": loader_name, **defaults}
+        takes_host = "vizier_host" in (
+            loader_registry.definition(loader_name).config_fields.values()
+        )
+        if takes_host:
+            try:
+                source["vizier_host"] = validate_vizier_host(
+                    vizier_host, where="--vizier-host"
+                )
+            except ValueError as error:
+                logger.error(str(error))
+                return 1
+        elif vizier_host is not None:
+            logger.error(
+                f"--vizier-host applies only to a VizieR sky model, not {sky_model!r}"
+            )
+            return 1
         try:
             instrument = InstrumentConfig(
                 source=LayoutFileSourceConfig(
@@ -606,7 +715,7 @@ def run_simulate_mode(
             sky_input = SkyModelConfig.model_validate(
                 {
                     "flux_unit": "Jy",
-                    "sources": [{"kind": loader_name, **defaults}],
+                    "sources": [source],
                 }
             )
             visibility = VisibilityConfig(
@@ -639,8 +748,12 @@ def run_simulate_mode(
             execution=execution,
         )
 
+        # Only stated choices are passed, so other formats see no new argument.
+        from radiosim.io.result_format import uvfits_choice_arguments
+
+        choices = uvfits_choice_arguments(uvfits_antenna_numbers, uvfits_precision)
         try:
-            simulator.check_result_format(result_format)
+            simulator.check_result_format(result_format, **choices)
         except ResultIOError as error:
             logger.error(f"Output refused before the simulation: {error}")
             return 1
@@ -650,6 +763,7 @@ def run_simulate_mode(
             output,
             format=result_format,
             overwrite=False,
+            **choices,
         )
 
         logger.info(f"Results saved to: {saved_path}")
@@ -759,8 +873,12 @@ def run_validate_mode(config: str) -> int:
     return 0
 
 
-def run_status_mode(verbose: int = 0) -> int:
-    """Check and display network connectivity status."""
+def run_status_mode(verbose: int = 0, vizier_host: str | None = None) -> int:
+    """Check and display network connectivity status.
+
+    VizieR is checked at ``vizier_host`` (``--vizier-host``); it has no
+    default host, so without one its row says so and it is not checked.
+    """
     from rich.panel import Panel
     from rich.table import Table
 
@@ -771,12 +889,19 @@ def run_status_mode(verbose: int = 0) -> int:
         check_all_services,
         service_endpoint,
     )
+    from radiosim.utils.vizier_host import validate_vizier_host
 
     setup_logging(level=logging.DEBUG if verbose >= 2 else logging.INFO)
 
     console.print()
+    if vizier_host is not None:
+        try:
+            vizier_host = validate_vizier_host(vizier_host, where="--vizier-host")
+        except ValueError as exc:
+            console.print(f"[red]{exc}[/red]")
+            return 2
     with console.status("Checking network connectivity..."):
-        net_status = check_all_services()
+        net_status = check_all_services(vizier_host=vizier_host)
 
     table = Table(show_header=True, header_style="bold cyan", padding=(0, 1))
     table.add_column("Service", style="white")
@@ -792,7 +917,12 @@ def run_status_mode(verbose: int = 0) -> int:
 
     # Per-service rows
     for name in SERVICE_ENDPOINTS:
-        host, _port = service_endpoint(name)
+        if name == "vizier" and vizier_host is None:
+            host = "no host stated (--vizier-host)"
+        else:
+            host, _port = service_endpoint(
+                name, host=vizier_host if name == "vizier" else None
+            )
         available = net_status.service_available(name)
         display = SERVICE_DISPLAY_NAMES.get(name, name)
         if available is True:

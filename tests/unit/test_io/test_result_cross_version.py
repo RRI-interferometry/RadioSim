@@ -45,6 +45,7 @@ from radiosim.io.result_errors import (
 )
 from radiosim.io.result_format import ResultFormat
 from radiosim.io.summary_json import write_result_summary_json
+from tests.support.uvfits_choices import uvfits_choices_for
 from tests.unit.test_core.test_result import _mapping, _oracle_json
 
 #: Recorded before any test patches anything: the version the producer run
@@ -486,7 +487,9 @@ def test_uvfits_history_reports_the_producer_and_reads_under_a_new_version(
 
     result, _hdf5, _summary = saved
     _install(monkeypatch, "9.9.9")
-    target = write_uvfits(result, tmp_path / "later.uvfits")
+    target = write_uvfits(
+        result, tmp_path / "later.uvfits", **uvfits_choices_for(result)
+    )
     _install(monkeypatch, "0.4.1")
 
     data = read_uvfits(target)

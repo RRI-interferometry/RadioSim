@@ -24,6 +24,7 @@ from typing import (
     Final,
     Literal,
     NoReturn,
+    Self,
     TypeVar,
     cast,
     get_type_hints,
@@ -38,10 +39,12 @@ from pydantic import (
     Field,
     PlainSerializer,
     SerializeAsAny,
+    SerializerFunctionWrapHandler,
     TypeAdapter,
     ValidationError,
     field_serializer,
     field_validator,
+    model_serializer,
     model_validator,
 )
 from pydantic import (
@@ -70,6 +73,8 @@ from radiosim.core.sky.containers.constants import (
 )
 from radiosim.io.model_base import StrictFrozenModel
 from radiosim.io.result_format import ResultFormat
+from radiosim.utils.vizier_host import VIZIER_HOST_FIELD as _VIZIER_HOST_OPTION
+from radiosim.utils.vizier_host import validate_vizier_host
 
 if TYPE_CHECKING:
     from radiosim.core.runtime_config import ResolvedConfiguration
@@ -284,38 +289,152 @@ def _validate_nside(value: int) -> int:
     return value
 
 
-class SkyRegionEntryConfig(StrictFrozenModel):
-    """One immutable cone or box region input."""
-
-    shape: Literal["cone", "box"] = "cone"
-    center_ra_deg: Annotated[float, Field(ge=0.0, lt=360.0, allow_inf_nan=False)]
-    center_dec_deg: Annotated[float, Field(ge=-90.0, le=90.0, allow_inf_nan=False)]
-    radius_deg: (
-        Annotated[float, Field(gt=0.0, le=180.0, allow_inf_nan=False)] | None
-    ) = None
-    width_deg: Annotated[float, Field(gt=0.0, le=360.0, allow_inf_nan=False)] | None = (
-        None
-    )
-    height_deg: (
-        Annotated[float, Field(gt=0.0, le=180.0, allow_inf_nan=False)] | None
-    ) = None
+_RA_DEG = Annotated[float, Field(ge=0.0, lt=360.0, allow_inf_nan=False)]
+_DEC_DEG = Annotated[float, Field(ge=-90.0, le=90.0, allow_inf_nan=False)]
+_RA_BOUND_DEG = Annotated[float, Field(ge=0.0, le=360.0, allow_inf_nan=False)]
+_REGION_SHAPES = "'sky_circle', 'coordinate_range' or 'sky_rectangle'"
 
 
-SkyRegionInput = SkyRegionEntryConfig | tuple[SkyRegionEntryConfig, ...] | None
+class SkyCircleRegionConfig(StrictFrozenModel):
+    """Every point within ``radius_deg`` of a centre: great-circle separation,
+    computed in float64, at most the radius."""
+
+    shape: Literal["sky_circle"]
+    center_ra_deg: _RA_DEG
+    center_dec_deg: _DEC_DEG
+    radius_deg: Annotated[float, Field(gt=0.0, le=180.0, allow_inf_nan=False)]
+
+
+class CoordinateRangeRegionConfig(StrictFrozenModel):
+    """Explicit right-ascension and declination bounds; a source on a bound (its
+    radians equal to ``np.radians`` of the bound) is inside.
+
+    ``ra_min_deg`` greater than ``ra_max_deg`` wraps through right ascension
+    0; ``0`` to ``360`` is every right ascension. A declination bound may be a
+    pole exactly, and then holds that pole whatever its right ascension.
+    """
+
+    shape: Literal["coordinate_range"]
+    ra_min_deg: _RA_BOUND_DEG
+    ra_max_deg: _RA_BOUND_DEG
+    dec_min_deg: Annotated[float, Field(allow_inf_nan=False)]
+    dec_max_deg: Annotated[float, Field(allow_inf_nan=False)]
+
+    @field_validator("dec_min_deg", "dec_max_deg")
+    @classmethod
+    def declination_within_the_poles(cls, value: float) -> float:
+        if not -90.0 <= value <= 90.0:
+            raise ValueError(
+                f"must be in [-90, 90], got {value}: a coordinate range cannot "
+                "extend across a pole; use shape 'sky_rectangle' for a region "
+                "that does"
+            )
+        return value
+
+    @model_validator(mode="after")
+    def bounds_are_ordered(self) -> CoordinateRangeRegionConfig:
+        if self.ra_min_deg == self.ra_max_deg:
+            raise ValueError(
+                f"ra_min_deg and ra_max_deg are equal ({self.ra_min_deg}): give 0 "
+                "and 360 for every right ascension, or two different bounds"
+            )
+        if self.ra_min_deg == 360.0 and self.ra_max_deg == 0.0:
+            raise ValueError(
+                "ra_min_deg 360 and ra_max_deg 0 are the same right ascension, a "
+                "range of width 0: give 0 and 360 for every right ascension, or "
+                "two different bounds"
+            )
+        if not self.dec_min_deg < self.dec_max_deg:
+            raise ValueError(
+                "dec_min_deg must be less than dec_max_deg, got "
+                f"{self.dec_min_deg} and {self.dec_max_deg}"
+            )
+        return self
+
+
+class SkyRectangleRegionConfig(StrictFrozenModel):
+    """A rectangle on the gnomonic plane tangent at the centre: full angular
+    ``width_deg`` (east-west) and ``height_deg`` (north-south) measured through
+    the centre, each below 180 degrees; edges are great circles."""
+
+    shape: Literal["sky_rectangle"]
+    center_ra_deg: _RA_DEG
+    center_dec_deg: _DEC_DEG
+    width_deg: Annotated[float, Field(gt=0.0, lt=180.0, allow_inf_nan=False)]
+    height_deg: Annotated[float, Field(gt=0.0, lt=180.0, allow_inf_nan=False)]
+
+
+SkyRegionEntryConfig = Annotated[
+    SkyCircleRegionConfig | CoordinateRangeRegionConfig | SkyRectangleRegionConfig,
+    Field(discriminator="shape"),
+]
+_SKY_REGION_ENTRY_ADAPTER: TypeAdapter[Any] = TypeAdapter(SkyRegionEntryConfig)
+_SkyRegionEntry = (
+    SkyCircleRegionConfig | CoordinateRangeRegionConfig | SkyRectangleRegionConfig
+)
+
+
+def _region_input_kind(value: Any) -> str:
+    """``many`` for a list of region entries (a union), ``one`` otherwise."""
+    return "many" if isinstance(value, (list, tuple)) else "one"
+
+
+# A single entry or a list of them, told apart before validation, so a refused
+# entry reports its own error and not also "should be a valid tuple".
+SkyRegionInput = (
+    Annotated[
+        Annotated[SkyRegionEntryConfig, PydanticTag("one")]
+        | Annotated[tuple[SkyRegionEntryConfig, ...], PydanticTag("many")],
+        PydanticDiscriminator(_region_input_kind),
+    ]
+    | None
+)
+
+_RETIRED_REGION_SHAPES = {
+    "box": (
+        "region shape 'box' is retired: its width_deg read either as a span of "
+        "right ascension or as an angle on the sky. Use shape 'coordinate_range' "
+        "(ra_min_deg, ra_max_deg, dec_min_deg, dec_max_deg) for explicit bounds, "
+        "or shape 'sky_rectangle' (center_ra_deg, center_dec_deg, width_deg, "
+        "height_deg) for an angular rectangle centred on a sky position"
+    ),
+    "cone": (
+        "region shape 'cone' is retired: use shape 'sky_circle' (center_ra_deg, "
+        "center_dec_deg, radius_deg), the same great-circle circle"
+    ),
+}
+
+
+def _check_region_shape(entry: Any) -> None:
+    """Refuse a region entry without a shape, or with a retired one, by name."""
+    if not isinstance(entry, Mapping):
+        return
+    mapping = cast(Mapping[str, Any], entry)
+    if "shape" not in mapping:
+        raise ValueError(
+            f"a region needs a shape: {_REGION_SHAPES}; there is no default"
+        )
+    shape = mapping["shape"]
+    if isinstance(shape, str) and shape in _RETIRED_REGION_SHAPES:
+        raise ValueError(_RETIRED_REGION_SHAPES[shape])
 
 
 def _copy_region_sequence(value: Any) -> Any:
-    if isinstance(value, list):
-        return tuple(cast(list[Any], value))
+    if isinstance(value, (list, tuple)):
+        entries = cast(Sequence[Any], value)
+        for entry in entries:
+            _check_region_shape(entry)
+        return tuple(entries)
+    _check_region_shape(value)
     return value
 
 
 def build_sky_region(
-    config: SkyRegionEntryConfig
-    | tuple[SkyRegionEntryConfig, ...]
-    | list[SkyRegionEntryConfig]
-    | dict[str, Any]
-    | list[dict[str, Any]]
+    config: _SkyRegionEntry
+    | tuple[_SkyRegionEntry, ...]
+    | list[_SkyRegionEntry]
+    | Mapping[str, Any]
+    | Sequence[Mapping[str, Any]]
     | None,
 ) -> Any:
     """Build a runtime ``SkyRegion`` from already validated config input."""
@@ -324,19 +443,25 @@ def build_sky_region(
 
     from radiosim.core.sky.operations.region import SkyRegion
 
-    def _build_one(entry: SkyRegionEntryConfig | dict[str, Any]) -> Any:
-        if not isinstance(entry, SkyRegionEntryConfig):
-            entry = SkyRegionEntryConfig.model_validate(entry)
-        if entry.shape == "cone":
-            assert entry.radius_deg is not None
-            return SkyRegion.cone(
-                entry.center_ra_deg,
-                entry.center_dec_deg,
-                entry.radius_deg,
+    def _build_one(entry: _SkyRegionEntry | Mapping[str, Any]) -> Any:
+        if isinstance(entry, Mapping):
+            # Validated input frozen into the runtime config arrives as a
+            # read-only mapping.
+            _check_region_shape(entry)
+            entry = _SKY_REGION_ENTRY_ADAPTER.validate_python(dict(entry))
+        if isinstance(entry, SkyCircleRegionConfig):
+            return SkyRegion.sky_circle(
+                entry.center_ra_deg, entry.center_dec_deg, entry.radius_deg
             )
-        assert entry.width_deg is not None
-        assert entry.height_deg is not None
-        return SkyRegion.box(
+        if isinstance(entry, CoordinateRangeRegionConfig):
+            return SkyRegion.coordinate_range(
+                entry.ra_min_deg,
+                entry.ra_max_deg,
+                entry.dec_min_deg,
+                entry.dec_max_deg,
+            )
+        assert isinstance(entry, SkyRectangleRegionConfig)
+        return SkyRegion.sky_rectangle(
             entry.center_ra_deg,
             entry.center_dec_deg,
             entry.width_deg,
@@ -344,8 +469,9 @@ def build_sky_region(
         )
 
     if isinstance(config, (list, tuple)):
-        return SkyRegion.union([_build_one(entry) for entry in config])
-    return _build_one(config)
+        entries = cast(Sequence[_SkyRegionEntry | Mapping[str, Any]], config)
+        return SkyRegion.union([_build_one(entry) for entry in entries])
+    return _build_one(cast(_SkyRegionEntry | Mapping[str, Any], config))
 
 
 class SkyFootprintInput(StrictFrozenModel):
@@ -734,9 +860,23 @@ class PyradioskyFileSourceConfig(SkySourceConfig):
 
 
 class BbsSourceConfig(SkySourceConfig):
+    """A BBS / DP3 / WSClean / OSKAR text sky model.
+
+    ``plain_angle_unit`` is the unit of a bare-number ``Ra`` or ``Dec`` in a
+    file read with DP3's rules, ``empty_field_convention`` the reading of
+    an empty or missing Stokes I or Gaussian shape field, and
+    ``polarization_spectrum`` whether Q, U and V that no rotation measure sets
+    stay fixed in Jy (DP3) or follow Stokes I (OSKAR) on a row with a spectral
+    slope. None has a default: each is required when the file has what it
+    concerns and refused when it has none, which only the loader can tell.
+    """
+
     kind: Literal["bbs"] = "bbs"
     filename: Path
     flux_limit: NonNegativeFiniteFloat | None = None
+    plain_angle_unit: Literal["rad", "deg"] | None = None
+    empty_field_convention: Literal["dp3", "oskar"] | None = None
+    polarization_spectrum: Literal["fixed", "follows_stokes_i"] | None = None
 
     @field_validator("filename", mode="before")
     @classmethod
@@ -751,6 +891,12 @@ class BbsSourceConfig(SkySourceConfig):
         kwargs["filename"] = str(self.filename)
         if self.flux_limit is not None:
             kwargs["flux_limit"] = self._scaled_flux(self.flux_limit, context)
+        if self.plain_angle_unit is not None:
+            kwargs["plain_angle_unit"] = self.plain_angle_unit
+        if self.empty_field_convention is not None:
+            kwargs["empty_field_convention"] = self.empty_field_convention
+        if self.polarization_spectrum is not None:
+            kwargs["polarization_spectrum"] = self.polarization_spectrum
         return self.kind, kwargs
 
 
@@ -984,7 +1130,16 @@ def _validate_registered_options(
         annotations = {}
     signature = inspect.signature(definition.loader)
     validated: dict[str, Any] = {}
+    if _VIZIER_HOST_OPTION in source_to_loader and _VIZIER_HOST_OPTION not in provided:
+        # A VizieR catalogue has no default host: the setting is asked for
+        # whenever one is loaded.
+        _ = validate_vizier_host(None, where=f"{field_name}.{_VIZIER_HOST_OPTION}")
     for source_name, value in provided.items():
+        if source_name == _VIZIER_HOST_OPTION:
+            validated[source_name] = validate_vizier_host(
+                value, where=f"{field_name}.{_VIZIER_HOST_OPTION}"
+            )
+            continue
         if source_name in {"flux_limit", "max_rows", "allow_full_catalog"}:
             validated[source_name] = _validate_catalog_option(source_name, value)
             continue
@@ -1022,6 +1177,19 @@ def _validate_registered_options(
                 f"option {source_name!r} has an invalid value: {exc.errors()[0]['msg']}"
             ) from exc
     return _freeze_dict(validated)
+
+
+def _loader_takes_vizier_host(kind: str) -> bool:
+    """Whether the registered loader ``kind`` names loads from VizieR (it
+    maps the ``vizier_host`` setting); an unknown kind is left to the checks
+    that report it."""
+    from radiosim.core.sky.registry import loader_registry
+
+    try:
+        definition = loader_registry.definition(kind)
+    except (KeyError, ValueError):
+        return False
+    return _VIZIER_HOST_OPTION in definition.config_fields.values()
 
 
 def _alias_row_selections(kind: str) -> tuple[str, ...]:
@@ -1102,6 +1270,18 @@ class RealisticForegroundSourceConfig(SkySourceConfig):
             )
         return copied
 
+    @model_validator(mode="after")
+    def require_vizier_host(self) -> RealisticForegroundSourceConfig:
+        """A VizieR bright catalogue needs its host even when no other option
+        is given (``bright_catalog_kwargs`` omitted)."""
+        if self.bright_catalog_kwargs is None and _loader_takes_vizier_host(
+            self.bright_catalogs
+        ):
+            _ = validate_vizier_host(
+                None, where=f"bright_catalog_kwargs.{_VIZIER_HOST_OPTION}"
+            )
+        return self
+
     @override
     def _build_loader_request(
         self, context: SkyLoaderRequestContext
@@ -1130,7 +1310,25 @@ class RealisticForegroundSourceConfig(SkySourceConfig):
         return self.kind, kwargs
 
 
-class GleamSourceConfig(FullCatalogPointSourceConfig):
+class VizierCatalogSourceConfig(FullCatalogPointSourceConfig):
+    """A typed VizieR catalogue source: ``vizier_host`` is required, with no
+    default, and every request of the load goes there."""
+
+    vizier_host: str
+
+    @field_validator("vizier_host", mode="before")
+    @classmethod
+    def validate_vizier_host_value(cls, value: Any) -> str:
+        return validate_vizier_host(value)
+
+    @override
+    def _build_catalog_kwargs(self, context: SkyLoaderRequestContext) -> dict[str, Any]:
+        kwargs = super()._build_catalog_kwargs(context)
+        kwargs[_VIZIER_HOST_OPTION] = self.vizier_host
+        return kwargs
+
+
+class GleamSourceConfig(VizierCatalogSourceConfig):
     kind: Literal["gleam"] = "gleam"
     flux_limit: NonNegativeFiniteFloat = 1.0
     catalog: str = "gleam_egc"
@@ -1144,7 +1342,7 @@ class GleamSourceConfig(FullCatalogPointSourceConfig):
         return self.kind, kwargs
 
 
-class MalsSourceConfig(FullCatalogPointSourceConfig):
+class MalsSourceConfig(VizierCatalogSourceConfig):
     kind: Literal["mals"] = "mals"
     flux_limit: NonNegativeFiniteFloat = 1.0
     release: str = "dr2"
@@ -1178,7 +1376,7 @@ class MalsSourceConfig(FullCatalogPointSourceConfig):
         return self.kind, kwargs
 
 
-class LotssSourceConfig(FullCatalogPointSourceConfig):
+class LotssSourceConfig(VizierCatalogSourceConfig):
     kind: Literal["lotss"] = "lotss"
     flux_limit: NonNegativeFiniteFloat = 0.001
     release: str = "dr2"
@@ -1863,6 +2061,36 @@ class CliWorkflowConfig(StrictFrozenModel):
     plotting_backend: Literal["bokeh", "matplotlib"] = "bokeh"
     save_log: bool = False
     visibility_phase_unit: Literal["radians", "degrees"] = "radians"
+    #: UVFITS export choice: ``keep`` the antenna numbers or ``add_one`` to
+    #: each.  Required when ``result_format`` is ``uvfits`` and the numbers
+    #: include 0; refused for any other result format.
+    uvfits_antenna_numbers: Literal["keep", "add_one"] | None = None
+    #: UVFITS export precision, ``float32`` or ``float64``.  Required when
+    #: ``result_format`` is ``uvfits`` and the output precision is ``float64``;
+    #: refused for any other result format.
+    uvfits_precision: Literal["float32", "float64"] | None = None
+
+    @model_validator(mode="after")
+    def refuse_uvfits_choices_for_other_formats(self) -> Self:
+        if self.result_format is not ResultFormat.UVFITS:
+            for name in ("uvfits_antenna_numbers", "uvfits_precision"):
+                if getattr(self, name) is not None:
+                    raise ValueError(
+                        f"workflow.{name} applies to result_format uvfits only, "
+                        f"not {self.result_format.value}"
+                    )
+        return self
+
+    @model_serializer(mode="wrap")
+    def omit_unset_uvfits_choices(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, Any]:
+        # A document that states neither keeps its configuration snapshot.
+        dumped = cast(dict[str, Any], handler(self))
+        for name in ("uvfits_antenna_numbers", "uvfits_precision"):
+            if getattr(self, name) is None:
+                dumped.pop(name, None)
+        return dumped
 
     @model_validator(mode="before")
     @classmethod
@@ -2129,37 +2357,6 @@ class RadioSimConfig(StrictFrozenModel):
         ):
             raise ValueError("beams must be an exact beam mode model")
         return value
-
-
-def _region_semantic_issues(
-    region: SkyRegionInput,
-    path: str,
-) -> list[ConfigIssue]:
-    if region is None:
-        return []
-    entries = region if isinstance(region, tuple) else (region,)
-    issues: list[ConfigIssue] = []
-    for index, entry in enumerate(entries):
-        entry_path = f"{path}[{index}]" if isinstance(region, tuple) else path
-        if entry.shape == "cone" and entry.radius_deg is None:
-            issues.append(
-                ConfigIssue(
-                    f"{entry_path}.radius_deg",
-                    "region_missing_radius",
-                    "radius_deg is required when shape='cone'",
-                )
-            )
-        if entry.shape == "box":
-            for field in ("width_deg", "height_deg"):
-                if getattr(entry, field) is None:
-                    issues.append(
-                        ConfigIssue(
-                            f"{entry_path}.{field}",
-                            "region_missing_dimension",
-                            f"{field} is required when shape='box'",
-                        )
-                    )
-    return issues
 
 
 def _provenance_semantic_issues(
@@ -2833,6 +3030,16 @@ MMODE_ISSUE_MESSAGES: dict[str, str] = {
         "execution.simulator='mmode' does not yet support Gaussian point-source "
         "morphology; use rime or remove the morphology."
     ),
+    "mmode_point_morphology_malformed": (
+        "execution.simulator='mmode' refuses a malformed point-source shape: a "
+        "positive minor axis with a zero major axis, a negative axis, or a "
+        "non-finite axis is neither a point nor a Gaussian; correct the shape."
+    ),
+    "mmode_aperture_physics": (
+        "execution.simulator='mmode' does not yet support beams.aperture_physics "
+        "support legs or a Zernike surface; use rime or remove them. A central "
+        "blockage alone is supported."
+    ),
     "mmode_polarization_frame": (
         "polarized m-mode input requires an explicit canonical "
         "tangent-polarization frame."
@@ -3056,10 +3263,8 @@ def collect_semantic_issues(config: RadioSimConfig) -> tuple[ConfigIssue, ...]:
             )
         )
 
-    issues.extend(_region_semantic_issues(config.sky_model.region, "sky_model.region"))
     for index, source in enumerate(config.sky_model.sources):
         base = f"sky_model.sources[{index}]"
-        issues.extend(_region_semantic_issues(source.region, f"{base}.region"))
         issues.extend(
             _provenance_semantic_issues(
                 source.provenance_override, f"{base}.provenance_override"
@@ -4093,6 +4298,9 @@ __all__ = [
     "SkyModelConfig",
     "SkyModelPrecisionInput",
     "SkyProvenanceInput",
+    "CoordinateRangeRegionConfig",
+    "SkyCircleRegionConfig",
+    "SkyRectangleRegionConfig",
     "SkyRegionEntryConfig",
     "SkySourceConfig",
     "Skyh5MultifileSourceConfig",

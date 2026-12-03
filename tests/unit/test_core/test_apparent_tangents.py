@@ -36,7 +36,6 @@ from astropy.utils import iers
 
 from radiosim.core.gaussian_morphology import icrs_tangent_axes_enu
 from radiosim.core.iers import pinned_earth_orientation
-from radiosim.core.jones.directions import equatorial_from_horizontal
 from radiosim.core.polarization_transport import tangent_basis_angle
 
 SITES = {
@@ -50,6 +49,8 @@ TOLERANCE = 2e-15
 # the map's derivative changes by 4e-2 over 1.4e-3 rad: one float64 spacing of
 # the direction moves it by a few 1e-15.
 SOLAR_TOLERANCE = 1e-14
+# Far above any accuracy error and far below the error of a wrong row.
+MASK_TOLERANCE = 1e-9
 
 Vector = list[Any]
 
@@ -98,9 +99,6 @@ class _ApparentMap:
             assert float(astrom[zero]) == 0.0
         for name in "eh em v bm1 bpn eral xpl ypl sphi cphi".split():
             setattr(self, name, _exact(astrom[name]))
-        # ERFA rounds this unit vector to float64. Next to the Sun its length
-        # error would enter ``1 + p.e`` divided by that small number.
-        self.eh: Vector = _unit(self.eh)
         self.latitude = mp.mpf(float(location.lat.rad))
 
     def __call__(self: Any, p: Vector) -> Vector:
@@ -170,30 +168,21 @@ def _coordinates(frame: str, lon: np.ndarray, lat: np.ndarray) -> SkyCoord:
 def _reference_angle(
     apparent: _ApparentMap, rows: Any, lon: float, lat: float, alt: float, az: float
 ) -> Any:
-    """Return North's angle in the operational basis the solver uses.
+    """Return North's angle in the operational basis at Astropy's ``(alt, az)``.
 
-    That basis is named by the float64 hour angle at Astropy's ``(alt, az)``,
-    the one the parallactic-angle term also reads. Close to the apparent pole
-    the hour angle itself is ill-conditioned, so a basis from the exact
-    direction would differ from the solver's by that rounding.
+    The basis is the exact tangent basis there of the site's celestial pole
+    ``(0, cos lat, sin lat)`` in East, North, Up: East along ``pole x r``.
     """
     position, _, north = (_matrix(rows, vector) for vector in _basis(lon, lat))
     image = apparent.derivative(position, north)
-    hour, _ = equatorial_from_horizontal(
-        alt_rad=alt, az_rad=az, latitude_rad=float(apparent.latitude)
-    )
-    hour_mp = mp.mpf(float(hour))
     alt_mp, az_mp = mp.mpf(float(alt)), mp.mpf(float(az))
     centre = [
         mp.cos(alt_mp) * mp.sin(az_mp),
         mp.cos(alt_mp) * mp.cos(az_mp),
         mp.sin(alt_mp),
     ]
-    operational_east = [
-        mp.cos(hour_mp),
-        -mp.sin(apparent.latitude) * mp.sin(hour_mp),
-        mp.cos(apparent.latitude) * mp.sin(hour_mp),
-    ]
+    pole = [mp.mpf(0), mp.cos(apparent.latitude), mp.sin(apparent.latitude)]
+    operational_east = _unit(_cross(pole, centre))
     operational_north = _cross(centre, operational_east)
     return mp.atan2(_dot(image, operational_east), _dot(image, operational_north))
 
@@ -289,10 +278,18 @@ def test_gaussian_axes_have_machine_precision(site: str, epoch: str) -> None:
 
 # 0.05 deg lies inside the limiter, 0.0810 and 0.0811 deg on both sides of its
 # edge (``1 + cos(angle to the anti-solar point) == 1e-6``).
+@pytest.mark.parametrize("epoch", EPOCHS)
+@pytest.mark.parametrize("site", sorted(SITES))
 @pytest.mark.parametrize("separation_deg", [0.05, 0.081, 0.0811, 0.3, 1.0, 10.0])
-def test_axes_and_angle_next_to_the_sun(separation_deg: float) -> None:
-    """The deflection varies within arcminutes of the Sun's centre."""
-    location, time = SITES["hera"], Time(EPOCHS[0])
+def test_axes_and_angle_next_to_the_sun(
+    separation_deg: float, site: str, epoch: str
+) -> None:
+    """The deflection varies within arcminutes of the Sun's centre.
+
+    The reference takes ERFA's Sun vector as ERFA holds it, unit only to
+    rounding; next to the Sun that rounding is divided by ``1 + p.e``.
+    """
+    location, time = SITES[site], Time(epoch)
     apparent: Any = _ApparentMap(time, location)
     sun = -np.array([float(x) for x in apparent.eh])
     side = np.cross(sun, [0.0, 0.0, 1.0])
@@ -323,7 +320,12 @@ def test_axes_and_angle_next_to_the_sun(separation_deg: float) -> None:
 
 @pytest.mark.parametrize("frame", ["icrs", "galactic"])
 def test_mask_selects_pole_rows_too(frame: str) -> None:
-    """A masked call keeps each kept row's own angle, at a pole or not."""
+    """A masked call keeps each kept row's own angle, at a pole or not.
+
+    The tolerance tests the mask, not the accuracy: a row that is not its own
+    is off by much more than 1e-9 rad, and the earlier finite differences
+    (5e-12 rad at a pole) pass.
+    """
     location, time = SITES["high_north"], Time(EPOCHS[0])
     lon, lat = _sample()
     # Keep rows on the sphere and at both poles, dropping some of each.
@@ -336,7 +338,7 @@ def test_mask_selects_pole_rows_too(frame: str) -> None:
     errors = _angle_errors(
         coordinates[mask], angles, lon[mask], lat[mask], time, location
     )
-    np.testing.assert_array_less(errors, TOLERANCE)
+    np.testing.assert_array_less(errors, MASK_TOLERANCE)
 
 
 def test_angle_keeps_the_shape_of_its_coordinates() -> None:
@@ -363,8 +365,77 @@ def test_inputs_without_an_exact_transport_are_refused() -> None:
     with pytest.raises(ValueError, match="fk4.*not a rotation"):
         tangent_basis_angle(fk4, time, location)
     icrs = _coordinates("icrs", lon, lat)
-    with pytest.raises(ValueError, match="one scalar time"):
-        tangent_basis_angle(icrs, Time([EPOCHS[0]] * lat.size), location)
+    times = Time(list(EPOCHS))
+    with pytest.raises(ValueError, match="one (scalar )?time"):
+        tangent_basis_angle(icrs[:2], times, location)
+    with pytest.raises(ValueError, match="one (scalar )?time"):
+        icrs_tangent_axes_enu(lon[:2], lat[:2], times, location)
+
+
+def test_an_array_of_locations_is_refused() -> None:
+    lon, lat = _sample()
+    sites = EarthLocation.from_geodetic(
+        [21.4283, 15.6] * u.deg, [-30.72152, 78.2] * u.deg, [1073, 500] * u.m
+    )
+    time = Time(EPOCHS[0])
+    with pytest.raises(ValueError, match="one location"):
+        icrs_tangent_axes_enu(lon[:2], lat[:2], time, sites)
+    with pytest.raises(ValueError, match="one location"):
+        tangent_basis_angle(_coordinates("icrs", lon[:2], lat[:2]), time, sites)
+
+
+def test_one_coordinate_and_one_time_give_a_scalar() -> None:
+    coordinate = SkyCoord(0.3 * u.rad, 0.2 * u.rad)
+    angle = tangent_basis_angle(coordinate, Time([EPOCHS[0]]), SITES["hera"])
+    assert np.shape(angle) == ()
+
+
+POLAR_SITES = {
+    "north_pole": EarthLocation.from_geodetic(0 * u.deg, 90 * u.deg, 0 * u.m),
+    "south_pole": EarthLocation.from_geodetic(0 * u.deg, -90 * u.deg, 0 * u.m),
+    "near_north_pole": EarthLocation.from_geodetic(10 * u.deg, 89.99 * u.deg, 0 * u.m),
+}
+
+
+@pytest.mark.parametrize("epoch", EPOCHS)
+@pytest.mark.parametrize("site", sorted(POLAR_SITES))
+def test_transport_angle_at_a_site_next_to_a_geographic_pole(
+    site: str, epoch: str
+) -> None:
+    """The celestial pole stands near the zenith; its neighbours take any azimuth."""
+    location, time = POLAR_SITES[site], Time(epoch)
+    pole = 1.0 if location.lat.deg > 0 else -1.0
+    colatitude = np.repeat([0.0, 1e-6, 1e-4, 2.5e-3, 1e-2, 0.1], 8)
+    lon = np.tile(np.linspace(0.1, 6.1, 8), 6)
+    lat = pole * (np.pi / 2 - colatitude)
+    coordinates = _coordinates("icrs", lon, lat)
+    angles = tangent_basis_angle(coordinates, time, location)
+    errors = _angle_errors(coordinates, angles, lon, lat, time, location)
+    np.testing.assert_array_less(errors, TOLERANCE)
+
+
+@pytest.mark.parametrize("site", sorted(SITES))
+def test_a_time_array_of_length_one_is_one_time(site: str) -> None:
+    """Angle and axes accept ``Time([t])`` as the one time ``t``."""
+    location = SITES[site]
+    lon, lat = _sample()
+    coordinates = _coordinates("icrs", lon, lat)
+    angles = tangent_basis_angle(coordinates, Time([EPOCHS[1]]), location)
+    assert angles.shape == lon.shape
+    errors = _angle_errors(coordinates, angles, lon, lat, Time(EPOCHS[1]), location)
+    np.testing.assert_array_less(errors, TOLERANCE)
+    actual = np.stack(icrs_tangent_axes_enu(lon, lat, Time([EPOCHS[1]]), location))
+    apparent = _ApparentMap(Time(EPOCHS[1]), location)
+    errors_axes = np.empty((2, lat.size))
+    for row, point in enumerate(zip(lon, lat, strict=True)):
+        position, east, north = _basis(*point)
+        for axis, tangent in enumerate((east, north)):
+            expected = apparent.derivative(position, tangent)
+            errors_axes[axis, row] = max(
+                abs(float(mp.mpf(float(a)) - b))
+                for a, b in zip(actual[axis, row], expected, strict=True)
+            )
+    np.testing.assert_array_less(errors_axes, TOLERANCE)
 
 
 def test_refracted_frame_is_refused() -> None:

@@ -18,6 +18,7 @@ import pytest
 from radiosim.api.simulator import Simulator
 from radiosim.io.result_format import ResultFormat
 from tests.fixtures.configs import valid_config_mapping
+from tests.support.uvfits_choices import uvfits_choices_for
 
 _TERM_CONFIGURATIONS: dict[str, dict[str, Any]] = {
     "G": {
@@ -61,9 +62,13 @@ _TERM_CONFIGURATIONS: dict[str, dict[str, Any]] = {
             ],
         },
     },
-    "X": {"value_convention": "casa_disk", "X": {"phase_rad": 0.42, "delay_s": 5.0e-9}},
+    "X": {
+        "value_convention": "casa_disk",
+        "X": {"reference_frequency_hz": 0.0, "phase_rad": 0.42, "delay_s": 5.0e-9},
+    },
     "Kd": {
         "Kd": {
+            "reference_frequency_hz": 0.0,
             "delay_s": 3.0e-9,
             "per_antenna": [{"antenna": 0, "feed": 1, "delay_s": -8.0e-9}],
         }
@@ -135,11 +140,12 @@ _TERM_CONFIGURATIONS: dict[str, dict[str, Any]] = {
         "G": {"amplitude_error": 0.05},
         "B": {"model": {"kind": "polynomial", "coefficients": [1.0, 0.1]}},
         "Rc": {"amplitude": 0.04, "cable_delay_s": 2.0e-7},
-        "Kd": {"delay_s": 2.0e-9},
-        "X": {"phase_rad": 0.3},
+        "Kd": {"reference_frequency_hz": 0.0, "delay_s": 2.0e-9},
+        "X": {"reference_frequency_hz": 0.0, "phase_rad": 0.3},
         "D": {"d_terms": {"kind": "ixr", "ixr_db": 30.0}},
         "P": {"enabled": True},
         "T": {
+            "mapping_function": "niell",
             "zenith_delay": {"kind": "explicit", "zenith_hydrostatic_delay_m": 2.3},
             "minimum_elevation_deg": 1.0,
             "opacity": {"zenith_opacity": 0.02},
@@ -268,7 +274,14 @@ def test_the_standard_visibility_formats_carry_the_corrupted_cube(
     result = simulator.run(progress=False)
 
     suffix = ".ms" if result_format is ResultFormat.MS else ".uvfits"
-    written = simulator.save(tmp_path / f"{label}{suffix}", format=result_format)
+    choices = (
+        uvfits_choices_for(simulator.result)
+        if result_format is ResultFormat.UVFITS
+        else {}
+    )
+    written = simulator.save(
+        tmp_path / f"{label}{suffix}", format=result_format, **choices
+    )
 
     assert written.exists()
     assert float(np.max(np.abs(result.visibilities))) > 0.0

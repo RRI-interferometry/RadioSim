@@ -918,7 +918,7 @@ def test_save_dispatches_exact_typed_format_to_final_artifact(
     simulator._result = result
     calls = []
 
-    def writer(observed_result, path, *, overwrite):
+    def writer(observed_result, path, *, overwrite, **_uvfits_choices):
         calls.append((observed_result, path, overwrite))
         return Path(path)
 

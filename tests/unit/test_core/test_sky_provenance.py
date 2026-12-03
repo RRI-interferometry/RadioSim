@@ -342,7 +342,7 @@ class TestLoaderPopulation:
             model="gsm2008",
             nside=nside,
             frequencies=np.array([150e6]),
-            region=SkyRegion.cone(180.0, -30.0, 10.0),
+            region=SkyRegion.sky_circle(180.0, -30.0, 10.0),
             precision=precision,
         )
         assert sky.provenance.sky_coverage is SkyCoverage.PARTIAL_SKY
@@ -374,7 +374,7 @@ class TestLoaderPopulation:
             diffuse_mod, "_resolve_model_class", lambda _path: FakePyGDSM
         )
 
-        region = SkyRegion.cone(180.0, -30.0, 10.0)
+        region = SkyRegion.sky_circle(180.0, -30.0, 10.0)
         override = SkyProvenance(
             coverage_footprint=region.footprint(),
             monopole_convention=MonopoleConvention.ABSOLUTE_NO_CMB,

@@ -697,6 +697,7 @@ class VizierCatalogEntry(_CatalogBase):
             "flux_limit": "flux_limit",
             "max_rows": "max_rows",
             "allow_full_catalog": "allow_full_catalog",
+            "vizier_host": "vizier_host",
         },
         description="Config field to loader kwarg mapping",
     )
@@ -1062,6 +1063,7 @@ def _vizier_registry_identity(
                 "catalog": "catalog",
                 "max_rows": "max_rows",
                 "allow_full_catalog": "allow_full_catalog",
+                "vizier_host": "vizier_host",
             },
         }
     if catalog_key.startswith("mals_"):
@@ -1078,6 +1080,7 @@ def _vizier_registry_identity(
                 "release": "release",
                 "max_rows": "max_rows",
                 "allow_full_catalog": "allow_full_catalog",
+                "vizier_host": "vizier_host",
             },
         }
     if catalog_key.startswith("lotss_"):
@@ -1093,6 +1096,7 @@ def _vizier_registry_identity(
                 "release": "release",
                 "max_rows": "max_rows",
                 "allow_full_catalog": "allow_full_catalog",
+                "vizier_host": "vizier_host",
             },
         }
     identity: _VizierRegistryIdentity = {
@@ -1432,6 +1436,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                 "flux_limit": "flux_limit",
                 "max_rows": "max_rows",
                 "allow_full_catalog": "allow_full_catalog",
+                "vizier_host": "vizier_host",
                 "row_selection": "row_selection",
             },
         ),
@@ -1603,6 +1608,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                 "flux_limit": "flux_limit",
                 "max_rows": "max_rows",
                 "allow_full_catalog": "allow_full_catalog",
+                "vizier_host": "vizier_host",
                 "row_selection": "row_selection",
             },
         ),
@@ -1829,6 +1835,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                 "release": "release",
                 "max_rows": "max_rows",
                 "allow_full_catalog": "allow_full_catalog",
+                "vizier_host": "vizier_host",
                 "row_selection": "row_selection",
             },
         ),
@@ -1916,6 +1923,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                 "release": "release",
                 "max_rows": "max_rows",
                 "allow_full_catalog": "allow_full_catalog",
+                "vizier_host": "vizier_host",
                 "row_selection": "row_selection",
             },
         ),

@@ -32,13 +32,16 @@ from radiosim.io.standard_visibility import (
     projection_record_from_history,
 )
 from radiosim.io.uvfits import read_uvfits, write_uvfits
+from tests.support.uvfits_choices import uvfits_choices_for
 from tests.unit.test_io.test_standard_visibility import build_standard_result
 
 
 def test_uvfits_public_signatures() -> None:
     assert str(inspect.signature(write_uvfits)) == (
         "(result: 'SimulationResult', path: 'str | Path', *, "
-        "overwrite: 'bool' = False) -> 'Path'"
+        "overwrite: 'bool' = False, "
+        "uvfits_antenna_numbers: 'UvfitsAntennaNumbers | None' = None, "
+        "uvfits_precision: 'UvfitsPrecision | None' = None) -> 'Path'"
     )
     assert str(inspect.signature(read_uvfits)) == (
         "(path: 'str | Path', *, limits: 'StandardReadLimits' = "
@@ -54,9 +57,13 @@ def test_uvfits_round_trip_preserves_supported_dtype_and_raw_contract(
     result = build_standard_result(tmp_path, dtype=dtype)
     target = tmp_path / f"canonical-{dtype}.uvfits"
 
-    assert write_uvfits(result, target) == target.absolute()
+    assert (
+        write_uvfits(result, target, **uvfits_choices_for(result)) == target.absolute()
+    )
     loaded = read_uvfits(target)
-    expected = project_simulation_result(result, format="uvfits").data
+    expected = project_simulation_result(
+        result, format="uvfits", **uvfits_choices_for(result)
+    ).data
 
     assert type(loaded) is StandardVisibilityData
     assert not isinstance(loaded, (SimulationResult, LoadedSimulationResult))
@@ -112,7 +119,9 @@ def test_uvfits_polarization_metadata_round_trips_both_bases(
     assert result.correlations == labels
     target = tmp_path / "basis.uvfits"
 
-    assert write_uvfits(result, target) == target.absolute()
+    assert (
+        write_uvfits(result, target, **uvfits_choices_for(result)) == target.absolute()
+    )
     loaded = read_uvfits(target)
     assert loaded.correlations == labels
 
@@ -130,7 +139,9 @@ def test_uvfits_polarization_metadata_round_trips_both_bases(
         assert int(primary["CRVAL3"]) == file_codes[0]
         assert int(primary["CDELT3"]) == -1
 
-    expected = project_simulation_result(result, format="uvfits").data
+    expected = project_simulation_result(
+        result, format="uvfits", **uvfits_choices_for(result)
+    ).data
     np.testing.assert_allclose(
         loaded.visibilities,
         expected.visibilities,
@@ -145,7 +156,7 @@ def test_uvfits_history_records_the_resolved_basis(tmp_path: Path) -> None:
         receptors={"default": {"basis": "circular"}},
     )
     target = tmp_path / "circular-history.uvfits"
-    write_uvfits(result, target)
+    write_uvfits(result, target, **uvfits_choices_for(result))
 
     loaded = read_uvfits(target)
     # UVFITS wraps long HISTORY cards, so the record spans several lines.
@@ -161,7 +172,7 @@ def test_uvfits_rejects_a_record_basis_that_contradicts_the_code_axis(
     """A forged record cannot relabel a linear file as circular."""
     result = build_standard_result(tmp_path)
     target = tmp_path / "forged.uvfits"
-    write_uvfits(result, target)
+    write_uvfits(result, target, **uvfits_choices_for(result))
 
     original = uvfits_module.projection_record_from_history
 
@@ -212,7 +223,7 @@ def test_uvfits_representability_rejects_each_spectral_constraint_before_import(
     monkeypatch.setattr(uvfits_module, "_import_pyuvdata", fail_import)
     target = tmp_path / "invalid.uvfits"
     with pytest.raises(FormatRepresentationError, match=expected):
-        write_uvfits(result, target)
+        write_uvfits(result, target, **uvfits_choices_for(result))
     assert not imported
     assert not target.exists()
 
@@ -226,7 +237,7 @@ def test_uvfits_aggregates_multiple_representability_failures(
         channel_widths_hz=(2e6, 3e6, 4e6),
     )
     with pytest.raises(FormatRepresentationError) as caught:
-        write_uvfits(result, tmp_path / "invalid.uvfits")
+        write_uvfits(result, tmp_path / "invalid.uvfits", **uvfits_choices_for(result))
     message = str(caught.value)
     assert "evenly spaced" in message
     assert "equal channel widths" in message
@@ -247,7 +258,7 @@ def test_uvfits_writer_passes_force_phase_false_and_no_clobber(
         return real_write(uvdata, path, **kwargs)
 
     monkeypatch.setattr(uvfits_module, "_write_uvfits", recording_write)
-    write_uvfits(result, tmp_path / "arguments.uvfits")
+    write_uvfits(result, tmp_path / "arguments.uvfits", **uvfits_choices_for(result))
     assert len(calls) == 1
     assert calls[0][1] == {"force_phase": False}
     assert isinstance(calls[0][0][0].polarization_array, np.ndarray)
@@ -261,10 +272,10 @@ def test_uvfits_collision_replace_and_prepublication_failure_retention(
     first = build_standard_result(tmp_path / "first", dtype="complex64")
     second = build_standard_result(tmp_path / "second", dtype="complex64")
     target = tmp_path / "replace.uvfits"
-    write_uvfits(first, target)
+    write_uvfits(first, target, **uvfits_choices_for(first))
     original = target.read_bytes()
     with pytest.raises(OverwriteRefusedError):
-        write_uvfits(second, target)
+        write_uvfits(second, target, **uvfits_choices_for(second))
     assert target.read_bytes() == original
 
     monkeypatch.setattr(
@@ -273,7 +284,7 @@ def test_uvfits_collision_replace_and_prepublication_failure_retention(
         lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("verify")),
     )
     with pytest.raises(Exception, match="verify|atomic"):
-        write_uvfits(second, target, overwrite=True)
+        write_uvfits(second, target, overwrite=True, **uvfits_choices_for(second))
     assert target.read_bytes() == original
 
 
@@ -283,7 +294,7 @@ def test_uvfits_header_limits_precede_pyuvdata_data_read(
 ) -> None:
     result = build_standard_result(tmp_path, dtype="complex64")
     target = tmp_path / "limited.uvfits"
-    write_uvfits(result, target)
+    write_uvfits(result, target, **uvfits_choices_for(result))
     data_reads = 0
     real_read = uvfits_module._read_uvfits
 
@@ -328,7 +339,9 @@ def test_uvfits_oversized_primary_history_rejects_before_json_or_science(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     result = build_standard_result(tmp_path, dtype="complex64")
-    valid = write_uvfits(result, tmp_path / "bounded.uvfits")
+    valid = write_uvfits(
+        result, tmp_path / "bounded.uvfits", **uvfits_choices_for(result)
+    )
     hostile = tmp_path / "oversized-history.uvfits"
     _insert_primary_history_bytes(valid, hostile, byte_count=1024 * 1024)
     json_reads = 0
@@ -363,7 +376,9 @@ def test_uvfits_hostile_history_subprocess_allocation_is_bounded(
     tmp_path: Path,
 ) -> None:
     result = build_standard_result(tmp_path, dtype="complex64")
-    valid = write_uvfits(result, tmp_path / "subprocess-bounded.uvfits")
+    valid = write_uvfits(
+        result, tmp_path / "subprocess-bounded.uvfits", **uvfits_choices_for(result)
+    )
     hostile = tmp_path / "subprocess-hostile.uvfits"
     _insert_primary_history_bytes(valid, hostile, byte_count=1024 * 1024)
     script = """
@@ -430,7 +445,9 @@ def test_uvfits_projection_history_rejects_before_science_read(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     result = build_standard_result(tmp_path, dtype="complex64")
-    valid = write_uvfits(result, tmp_path / "valid-history.uvfits")
+    valid = write_uvfits(
+        result, tmp_path / "valid-history.uvfits", **uvfits_choices_for(result)
+    )
     raw = UVData()
     raw.read_uvfits(str(valid))
     record, _lines = projection_record_from_history(raw.history)
@@ -480,7 +497,9 @@ def test_uvfits_rejects_partial_trailing_block_before_science_read(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     result = build_standard_result(tmp_path, dtype="complex64")
-    valid = write_uvfits(result, tmp_path / "valid-tail.uvfits")
+    valid = write_uvfits(
+        result, tmp_path / "valid-tail.uvfits", **uvfits_choices_for(result)
+    )
     hostile = tmp_path / "partial-tail.uvfits"
     hostile.write_bytes(valid.read_bytes() + b"BAD")
 
@@ -503,7 +522,9 @@ def test_uvfits_rejects_extra_full_trailing_block_before_science_read(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     result = build_standard_result(tmp_path, dtype="complex64")
-    valid = write_uvfits(result, tmp_path / "valid-full-tail.uvfits")
+    valid = write_uvfits(
+        result, tmp_path / "valid-full-tail.uvfits", **uvfits_choices_for(result)
+    )
     hostile = tmp_path / "full-tail.uvfits"
     hostile.write_bytes(valid.read_bytes() + b"\x00" * 2880)
 
@@ -547,7 +568,7 @@ def test_uvfits_optional_dependency_failure_precedes_parent_creation(
         ),
     )
     with pytest.raises(OptionalResultDependencyError, match="format=uvfits"):
-        write_uvfits(result, target)
+        write_uvfits(result, target, **uvfits_choices_for(result))
     assert not target.parent.exists()
 
 
@@ -559,7 +580,9 @@ def test_uvfits_one_channel_round_trip(tmp_path: Path) -> None:
         channel_widths_hz=(2e6,),
     )
 
-    target = write_uvfits(result, tmp_path / "one-channel.uvfits")
+    target = write_uvfits(
+        result, tmp_path / "one-channel.uvfits", **uvfits_choices_for(result)
+    )
     loaded = read_uvfits(target)
 
     assert loaded.frequencies_hz.tolist() == [100e6]
@@ -571,7 +594,6 @@ def test_uvfits_one_channel_round_trip(tmp_path: Path) -> None:
     ("mutation", "expected"),
     [
         ("unsupported_dtype", "float64"),
-        ("antenna_count", "1 through 255"),
         ("antenna_number", "0..16777216"),
         ("nonfinite_weight", "finite"),
     ],
@@ -589,12 +611,6 @@ def test_uvfits_each_nonspectral_constraint_fails_before_import(
             result,
             "visibilities",
             np.ndarray(values.shape, dtype=values.dtype, buffer=values.tobytes()),
-        )
-    elif mutation == "antenna_count":
-        object.__setattr__(
-            result.instrument,
-            "antennas",
-            tuple(result.instrument.antennas[0] for _ in range(256)),
         )
     elif mutation == "antenna_number":
         object.__setattr__(result.instrument.antennas[0].id, "number", 16_777_217)
@@ -615,7 +631,9 @@ def test_uvfits_each_nonspectral_constraint_fails_before_import(
 
     monkeypatch.setattr(uvfits_module, "_import_pyuvdata", fail_import)
     with pytest.raises(FormatRepresentationError, match=expected):
-        write_uvfits(result, tmp_path / "unsupported.uvfits")
+        write_uvfits(
+            result, tmp_path / "unsupported.uvfits", **uvfits_choices_for(result)
+        )
     assert not imported
 
 
@@ -636,7 +654,7 @@ def test_uvfits_writer_rejects_nonregular_target(
         os.mkfifo(target)
 
     with pytest.raises(OutputPathError):
-        write_uvfits(result, target, overwrite=True)
+        write_uvfits(result, target, overwrite=True, **uvfits_choices_for(result))
 
 
 def test_uvfits_oversized_header_precedes_pyuvdata_read(
@@ -644,7 +662,9 @@ def test_uvfits_oversized_header_precedes_pyuvdata_read(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     result = build_standard_result(tmp_path, dtype="complex64")
-    target = write_uvfits(result, tmp_path / "oversized.uvfits")
+    target = write_uvfits(
+        result, tmp_path / "oversized.uvfits", **uvfits_choices_for(result)
+    )
     read_called = False
 
     def fail_read(*_args: object, **_kwargs: object) -> object:
@@ -672,7 +692,9 @@ def test_standard_writers_never_prompt(
             AssertionError("writer must not prompt")
         ),
     )
-    target = write_uvfits(result, tmp_path / "no-prompt.uvfits")
+    target = write_uvfits(
+        result, tmp_path / "no-prompt.uvfits", **uvfits_choices_for(result)
+    )
     assert target.is_file()
     assert any(
         item.startswith("RADIOSIM_PROJECTION_JSON=")
@@ -689,7 +711,7 @@ def test_uvfits_history_names_every_solved_component(tmp_path: Path) -> None:
         component_element_counts=(3, 3072),
     )
     target = tmp_path / "hybrid-components.uvfits"
-    write_uvfits(result, target)
+    write_uvfits(result, target, **uvfits_choices_for(result))
 
     loaded = read_uvfits(target)
     joined = "\n".join(loaded.history)
@@ -748,9 +770,13 @@ def test_uvfits_serializes_a_full_efield_run_in_the_declared_basis(
     assert result.polarization_basis == basis
 
     target = tmp_path / f"efield-{authored_basis}.uvfits"
-    assert write_uvfits(result, target) == target.absolute()
+    assert (
+        write_uvfits(result, target, **uvfits_choices_for(result)) == target.absolute()
+    )
     loaded = read_uvfits(target)
-    expected = project_simulation_result(result, format="uvfits").data
+    expected = project_simulation_result(
+        result, format="uvfits", **uvfits_choices_for(result)
+    ).data
 
     assert loaded.correlations == labels
     assert loaded.visibilities.shape[-1] == 4
@@ -804,7 +830,10 @@ def test_a_scalar_peak_uvfits_run_keeps_its_zero_cross_hands(tmp_path: Path) -> 
 
     workload = run_scalar_beamfits_workload(tmp_path)
     target = tmp_path / "scalar.uvfits"
-    assert write_uvfits(workload.result, target) == target.absolute()
+    assert (
+        write_uvfits(workload.result, target, **uvfits_choices_for(workload.result))
+        == target.absolute()
+    )
     loaded = read_uvfits(target)
 
     assert loaded.correlations == ("XX", "XY", "YX", "YY")
@@ -844,7 +873,9 @@ def test_an_mmode_result_round_trips_through_uvfits(tmp_path: Path) -> None:
     result = build_mmode_result(tmp_path)
     target = tmp_path / "mmode.uvfits"
 
-    assert write_uvfits(result, target) == target.absolute()
+    assert (
+        write_uvfits(result, target, **uvfits_choices_for(result)) == target.absolute()
+    )
     loaded = read_uvfits(target)
 
     assert loaded.format == "uvfits"
@@ -875,7 +906,7 @@ def test_the_published_uvfits_history_names_the_mmode_conventions(
 
     result = build_mmode_result(tmp_path)
     target = tmp_path / "mmode-history.uvfits"
-    write_uvfits(result, target)
+    write_uvfits(result, target, **uvfits_choices_for(result))
 
     with fits.open(target, memmap=False) as handle:
         assert handle[0].header["HISTORY"] is not None
@@ -902,7 +933,7 @@ def test_the_published_uvfits_carries_the_synthesized_utc_grid(
     grid = result.time_grid
     widths = np.asarray(grid.integration_time_seconds, dtype=np.float64)
     target = tmp_path / "mmode-time.uvfits"
-    write_uvfits(result, target)
+    write_uvfits(result, target, **uvfits_choices_for(result))
 
     loaded = read_uvfits(target)
     exposures = np.asarray(loaded.exposure_seconds, dtype=np.float64)

@@ -121,7 +121,7 @@ class TestWithMonopole:
 
     def test_rejects_partial_sky_models(self, precision):
         sky = _healpix_sky(precision, value_k=100.0, monopole_k=100.0)
-        partial = sky.filter_region(SkyRegion.cone(180.0, 0.0, 20.0))
+        partial = sky.filter_region(SkyRegion.sky_circle(180.0, 0.0, 20.0))
         with pytest.raises(ValueError, match="full-sky"):
             with_monopole(partial, 2.725)
 
@@ -186,6 +186,6 @@ class TestWithMonopoleSubtracted:
 
     def test_rejects_partial_sky_models(self, precision):
         sky = _healpix_sky(precision, value_k=100.0, monopole_k=100.0)
-        partial = sky.filter_region(SkyRegion.cone(180.0, 0.0, 20.0))
+        partial = sky.filter_region(SkyRegion.sky_circle(180.0, 0.0, 20.0))
         with pytest.raises(ValueError, match="full-sky"):
             with_monopole_subtracted(partial)

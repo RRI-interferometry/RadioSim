@@ -875,3 +875,55 @@ def test_private_source_and_staging_records_are_not_module_exports() -> None:
         "StagedInstrument",
         "StagedInstrumentProvenance",
     }.isdisjoint(resolution_module.__all__)
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        # CASA's own configuration files write this form (149 of the 241
+        # .cfg files shipped with casadata 6.7.6), and CASA's simutil reads the
+        # frame from the first letters of the value.
+        "# coordsys=LOC (local tangent plane)",
+        "#coordsys=LOC (local tangent plane)",
+        "#  coordsys = ENU",
+        "# COORDSYS=loc",
+    ],
+)
+def test_casa_loc_reads_the_frame_from_casa_s_header_forms(
+    tmp_path: Path, header: str
+) -> None:
+    path = tmp_path / "array.cfg"
+    path.write_text(f"{header}\n0 0 0 12 S0 A0\n10 0 1 12 S1 A1\n", encoding="utf-8")
+
+    loaded = load_instrument_source(_layout(path, "casa_loc"))
+
+    assert [antenna.position_m for antenna in loaded.antennas] == [
+        (0.0, 0.0, 0.0),
+        (10.0, 0.0, 1.0),
+    ]
+
+
+@pytest.mark.parametrize("frame", ["XYZ", "UTM"])
+def test_casa_loc_reads_and_refuses_casa_s_other_frames(
+    tmp_path: Path, frame: str
+) -> None:
+    # The header is read, not skipped as a comment, and its frame is named.
+    path = tmp_path / "array.cfg"
+    path.write_text(f"# coordsys={frame}\n0 0 0 12 S0 A0\n", encoding="utf-8")
+
+    with pytest.raises(
+        InstrumentFormatError, match=f"must name LOC or ENU; got {frame}"
+    ):
+        load_instrument_source(_layout(path, "casa_loc"))
+
+
+def test_the_shipped_casa_loc_example_loads() -> None:
+    example = (
+        Path(__file__).resolve().parents[3]
+        / "antenna_layout_examples"
+        / "example_casa_loc.cfg"
+    )
+
+    loaded = load_instrument_source(_layout(example, "casa_loc"))
+
+    assert len(loaded.antennas) == 10

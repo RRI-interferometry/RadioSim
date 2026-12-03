@@ -12,6 +12,7 @@ import yaml
 from radiosim.api import Simulator
 from radiosim.core.result import SimulationResult
 from tests.fixtures.configs import hybrid_config_mapping
+from tests.support.uvfits_choices import uvfits_choices_for
 
 pytestmark = pytest.mark.integration
 
@@ -251,7 +252,7 @@ def test_hybrid_uvfits_history_reports_both_components(tmp_path) -> None:
 
     result = _run(tmp_path, "hybrid")
     target = tmp_path / "hybrid.uvfits"
-    write_uvfits(result, target)
+    write_uvfits(result, target, **uvfits_choices_for(result))
 
     loaded = read_uvfits(target)
     joined = "\n".join(loaded.history)

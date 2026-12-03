@@ -74,6 +74,7 @@ from radiosim.io.instrument_config import (
     KnownTelescopeSourceConfig,
     LayoutFileSourceConfig,
 )
+from radiosim.io.result_format import ResultFormat
 
 SourceKind = Literal["yaml", "mapping", "model", "parameters"]
 BackendStrategy = Literal["auto", "numpy", "jax", "dask"]
@@ -452,9 +453,11 @@ class SimulationOverrides(StrictFrozenModel):
 
 
 class WorkflowOverrides(StrictFrozenModel):
-    """CLI-only path replacements that cannot enter runtime state."""
+    """CLI-only workflow replacements that cannot enter runtime state."""
 
     output_dir: Path | None = None
+    uvfits_antenna_numbers: Literal["keep", "add_one"] | None = None
+    uvfits_precision: Literal["float32", "float64"] | None = None
 
     @field_validator("output_dir", mode="before")
     @classmethod
@@ -843,6 +846,26 @@ def _apply_overrides(
             update={"output_dir": workflow.output_dir}
         )
         origins["workflow.output_dir"] = "override"
+    for name in ("uvfits_antenna_numbers", "uvfits_precision"):
+        value = getattr(workflow, name)
+        if value is None:
+            continue
+        if workflow_config.result_format is not ResultFormat.UVFITS:
+            raise ConfigOverrideError(
+                [
+                    ConfigIssue(
+                        f"overrides.workflow.{name}",
+                        "uvfits_choice_requires_uvfits",
+                        f"--{name.replace('_', '-')} applies to result_format "
+                        f"uvfits only, not {workflow_config.result_format.value}",
+                        "Drop the option, or set workflow.result_format: uvfits.",
+                        stage="override",
+                        category="override",
+                    )
+                ]
+            )
+        workflow_config = workflow_config.model_copy(update={name: value})
+        origins[f"workflow.{name}"] = "override"
     candidate = config.model_copy(
         update={
             "instrument": instrument,

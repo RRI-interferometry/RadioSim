@@ -801,7 +801,11 @@ def test_each_zenith_delay_kind_selects_its_own_model(
 ) -> None:
     """The union is discriminated by Pydantic, not by a hand-written branch."""
     config = TroposphereTermConfig.model_validate(
-        {"zenith_delay": block, "minimum_elevation_deg": 5.0}
+        {
+            "mapping_function": "niell",
+            "zenith_delay": block,
+            "minimum_elevation_deg": 5.0,
+        }
     )
     assert type(config.zenith_delay) is expected
 
@@ -853,6 +857,7 @@ def test_an_unknown_tec_or_delay_kind_is_rejected_by_the_discriminator() -> None
     with pytest.raises(ValidationError):
         TroposphereTermConfig.model_validate(
             {
+                "mapping_function": "niell",
                 "zenith_delay": {"kind": "vmf3", "zenith_wet_delay_m": 0.1},
                 "minimum_elevation_deg": 5.0,
             }
@@ -881,7 +886,10 @@ def test_the_minimum_elevation_is_required_and_bounded(model: type) -> None:
     functions are defined on: ``[0, 90)``.
     """
     base: dict[str, Any] = (
-        {"zenith_delay": {"kind": "explicit", "zenith_hydrostatic_delay_m": 2.3}}
+        {
+            "mapping_function": "niell",
+            "zenith_delay": {"kind": "explicit", "zenith_hydrostatic_delay_m": 2.3},
+        }
         if model is TroposphereTermConfig
         else {"tec": {"kind": "constant", "vertical_tec_tecu": 5.0}}
     )

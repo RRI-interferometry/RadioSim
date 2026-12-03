@@ -9,6 +9,7 @@ printable ASCII in a UVFITS HISTORY line is escaped, not refused.
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import warnings
@@ -26,6 +27,7 @@ from radiosim.io.result_format import ResultFormat, preflight_result_target
 from radiosim.io.uvfits import UvfitsAntennaNumberWarning
 from radiosim.simulator.rime import RIMESimulator
 from tests.fixtures.configs import valid_config_mapping, write_config_yaml
+from tests.support.uvfits_choices import UVFITS_KEEP_FLOAT64_OPTIONS
 
 
 @pytest.fixture
@@ -69,7 +71,17 @@ def _simulate(
     frequencies: str = "100,101,102",
     widths: str = "1,1,1",
     telescope: str = "CLI Array",
+    uvfits_choices: bool = True,
 ) -> Any:
+    # A UVFITS run states the choices that reproduce the file written before
+    # they were required (the layouts here number from 0, and simulate's
+    # default output precision is float64), unless the test states its own.
+    if (
+        uvfits_choices
+        and "uvfits" in extra
+        and not any(option.startswith("--uvfits-") for option in extra)
+    ):
+        extra = (*extra, *UVFITS_KEEP_FLOAT64_OPTIONS)
     return CliRunner().invoke(
         cli,
         [
@@ -179,7 +191,6 @@ _REFUSALS: dict[str, tuple[dict[str, Any], dict[str, str], str]] = {
         {},
         "0..16777216",
     ),
-    "antenna_count_256": ({"count": 256}, {}, "1 through 255 antennas"),
     "nine_character_name": (
         {"second_name": "ANTENNA_1"},
         {},
@@ -222,6 +233,34 @@ def test_simulate_refuses_an_unrepresentable_uvfits_run_before_it(
     assert "Output refused before the simulation" in flat
     assert message in flat
     assert not target.exists()
+
+
+def test_simulate_writes_a_uvfits_file_of_256_antennas(
+    tmp_path: Path,
+    solver_entries: list[str],
+) -> None:
+    # 1 to 255 antennas were required before; pyuvdata writes the numbers in
+    # ANTENNA1 and ANTENNA2 and reads every antenna back.
+    uvdata_class: Any = importlib.import_module("pyuvdata").UVData
+    layout = _layout(tmp_path, count=256)
+    target = tmp_path / "result.uvfits"
+
+    result = _simulate(
+        layout,
+        "--format",
+        "uvfits",
+        "--output",
+        str(target),
+        frequencies="100",
+        widths="1",
+    )
+
+    assert result.exit_code == 0, result.output
+    assert solver_entries == ["solve"]
+    uvdata: Any = uvdata_class.from_file(str(target))
+    assert uvdata.telescope.Nants == 256
+    assert sorted(uvdata.telescope.antenna_numbers.tolist()) == list(range(256))
+    assert uvdata.Nbls == 256 * 257 // 2
 
 
 @pytest.mark.parametrize(
@@ -460,7 +499,13 @@ def test_config_mode_and_validate_refuse_an_unrepresentable_uvfits_result(
     message: str,
 ) -> None:
     mapping = valid_config_mapping(
-        tmp_path, workflow={"save_results": True, "result_format": "uvfits"}
+        tmp_path,
+        workflow={
+            "save_results": True,
+            "result_format": "uvfits",
+            "uvfits_antenna_numbers": "keep",
+            "uvfits_precision": "float64",
+        },
     )
     mapping["obs_frequency"]["channel_width"] = channel_width
     mapping["instrument"]["source"]["path"] = str(
@@ -489,7 +534,13 @@ def test_config_mode_and_validate_refuse_an_unrepresentable_uvfits_result(
 
 def test_validate_reports_channel_and_antenna_rules_together(tmp_path: Path) -> None:
     mapping = valid_config_mapping(
-        tmp_path, workflow={"save_results": True, "result_format": "uvfits"}
+        tmp_path,
+        workflow={
+            "save_results": True,
+            "result_format": "uvfits",
+            "uvfits_antenna_numbers": "keep",
+            "uvfits_precision": "float64",
+        },
     )
     mapping["obs_frequency"]["channel_width"] = 0.5
     mapping["instrument"]["source"]["path"] = str(
@@ -509,7 +560,13 @@ def test_validate_names_the_uvfits_antenna_limits_it_could_not_check(
     tmp_path: Path, skipped: bool
 ) -> None:
     mapping = valid_config_mapping(
-        tmp_path, workflow={"save_results": True, "result_format": "uvfits"}
+        tmp_path,
+        workflow={
+            "save_results": True,
+            "result_format": "uvfits",
+            "uvfits_antenna_numbers": "keep",
+            "uvfits_precision": "float64",
+        },
     )
     if skipped:
         (tmp_path / "obs.uvfits").write_bytes(b"not read by validate")
@@ -554,12 +611,13 @@ def test_check_result_format_decides_without_running(
     assert simulator.result is None
 
 
-def test_each_uvfits_antenna_number_warning_is_given_once_per_run(
+def test_the_uvfits_antenna_number_caution_is_given_once_per_run(
     tmp_path: Path,
     solver_entries: list[str],
 ) -> None:
-    # Numbers 0 and 300: both warnings apply.  The pre-run check gives them;
-    # the writer, which warns too when called on its own, stays silent.
+    # Numbers 0 and 300: the caution above 254 applies, and number 0 needs the
+    # stated numbering (keep here).  The pre-run check gives the caution; the
+    # writer, which warns too when called on its own, stays silent.
     layout = _layout(tmp_path, second_number=300)
     target = tmp_path / "result.uvfits"
 
@@ -574,6 +632,5 @@ def test_each_uvfits_antenna_number_warning_is_given_once_per_run(
         for item in caught
         if issubclass(item.category, UvfitsAntennaNumberWarning)
     ]
-    assert len(messages) == 2
-    assert sum("antenna number 0" in message for message in messages) == 1
-    assert sum("above 254" in message for message in messages) == 1
+    assert len(messages) == 1
+    assert "above 254" in messages[0]

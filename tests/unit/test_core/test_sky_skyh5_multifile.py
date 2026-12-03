@@ -27,7 +27,8 @@ from radiosim.core.sky.containers.constants import (
     flux_density_to_brightness_temp,
 )
 from radiosim.core.sky.containers.model import SkyFormat
-from radiosim.core.sky.operations.region import ConeRegion
+from radiosim.core.sky.loaders.skyh5_multifile import load_skyh5_multifile
+from radiosim.core.sky.operations.region import SkyCircleRegion
 from radiosim.core.sky.registry import loader_registry
 from radiosim.core.sky.support.brightness import skyh5_stokes_slice_to_kelvin
 from tests.fixtures.configs import valid_config_mapping
@@ -347,6 +348,81 @@ class TestPointBranch:
         np.testing.assert_allclose(sky.point.flux, sky.point.spectrum.flux[1, :])
         assert sky.point.ref_freq[0] == pytest.approx(150e6)
 
+    @pytest.mark.parametrize(
+        ("ra_deg", "dec_deg", "move", "same_list"),
+        [
+            # rtol=1e-5 of a longitude near 2 pi let 13 arcsec through.
+            (359.9, 0.0, ("ra", 2e-9), False),
+            (359.9, 0.0, ("ra", 13.0 / 206264.80624709636), False),
+            (10.0, 80.0, ("dec", 2e-9), False),
+            (10.0, 0.0, ("ra", 0.5e-9), True),
+            (10.0, -45.0, ("dec", 0.5e-9), True),
+            # Across longitude 0: 0.5e-9 rad apart on the sky.
+            (0.0, 0.0, ("ra", -0.5e-9), True),
+        ],
+        ids=[
+            "2e-9-rad-near-ra-360",
+            "13-arcsec-near-ra-360",
+            "2e-9-rad-near-the-pole",
+            "half-1e-9-rad",
+            "half-1e-9-rad-in-dec",
+            "half-1e-9-rad-across-ra-0",
+        ],
+    )
+    def test_positions_match_within_1e_9_rad_on_the_sky(
+        self,
+        tmp_path: Path,
+        precision: PrecisionConfig,
+        ra_deg: float,
+        dec_deg: float,
+        move: tuple[str, float],
+        same_list: bool,
+    ) -> None:
+        axis, angle_rad = move
+        moved_ra = ra_deg + (np.rad2deg(angle_rad) if axis == "ra" else 0.0)
+        moved_dec = dec_deg + (np.rad2deg(angle_rad) if axis == "dec" else 0.0)
+        _write_point_skyh5(
+            tmp_path / "a.skyh5",
+            100e6,
+            ra_deg=[ra_deg, 200.0],
+            dec_deg=[dec_deg, 5.0],
+            flux_jy=[1.0, 2.0],
+        )
+        _write_point_skyh5(
+            tmp_path / "b.skyh5",
+            200e6,
+            ra_deg=[moved_ra % 360.0, 200.0],
+            dec_deg=[moved_dec, 5.0],
+            flux_jy=[1.0, 2.0],
+        )
+        filenames = [str(tmp_path / "a.skyh5"), str(tmp_path / "b.skyh5")]
+        if same_list:
+            sky = load_skyh5_multifile(filenames=filenames, precision=precision)
+            assert sky.point is not None
+            assert sky.point.ra_rad.size == 2
+        else:
+            with pytest.raises(ValueError, match="source positions differ"):
+                load_skyh5_multifile(filenames=filenames, precision=precision)
+
+    def test_position_mismatch_names_its_size(
+        self, tmp_path: Path, precision: PrecisionConfig
+    ) -> None:
+        _write_point_skyh5(
+            tmp_path / "a.skyh5", 100e6, ra_deg=[359.9], dec_deg=[0.0], flux_jy=[1.0]
+        )
+        _write_point_skyh5(
+            tmp_path / "b.skyh5",
+            200e6,
+            ra_deg=[359.9 + 13.0 / 3600],
+            dec_deg=[0.0],
+            flux_jy=[1.0],
+        )
+        with pytest.raises(ValueError, match=r"by up to 13 arcsec \(at most 1e-09 rad"):
+            load_skyh5_multifile(
+                filenames=[str(tmp_path / "a.skyh5"), str(tmp_path / "b.skyh5")],
+                precision=precision,
+            )
+
     def test_rejects_mismatched_source_list(
         self, tmp_path: Path, precision: PrecisionConfig
     ) -> None:
@@ -365,7 +441,7 @@ class TestPointBranch:
             flux_jy=[1.0, 2.0],
         )
         loader = loader_registry.loader("skyh5_multifile")
-        with pytest.raises(ValueError, match="RA/Dec differ"):
+        with pytest.raises(ValueError, match="source positions differ"):
             loader(
                 filenames=[str(tmp_path / "a.skyh5"), str(tmp_path / "b.skyh5")],
                 precision=precision,
@@ -389,7 +465,7 @@ class TestPointBranch:
             flux_jy=[1.0, 2.0, 3.0],
         )
         # Cone around RA=120, Dec=0 with generous radius; keep only middle source.
-        region = ConeRegion(ra_deg=120.0, dec_deg=0.0, radius_deg=1.0)
+        region = SkyCircleRegion(ra_deg=120.0, dec_deg=0.0, radius_deg=1.0)
         loader = loader_registry.loader("skyh5_multifile")
         sky = loader(
             filenames=[str(tmp_path / "a.skyh5"), str(tmp_path / "b.skyh5")],
@@ -412,36 +488,20 @@ class TestBrightnessConversionDefault:
         self,
         tmp_path: Path,
         precision: PrecisionConfig,
-        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        # Unpolarized (Stokes I only) HEALPix input must adopt the package-wide
-        # rayleigh-jeans default, matching every sibling loader. pyradiosky writes a
-        # 4-row Stokes dataset even when Q/U/V are zero, so patch the header peek
-        # to exercise the loader's Stokes-I-only branch without hand-writing the
-        # full skyh5 schema.
-        from radiosim.core.sky.loaders import skyh5_multifile as mf
-
+        # A skyh5 file always stores four Stokes rows; an unpolarized one has
+        # zero Q, U and V. Without an explicit choice the loader adopts the
+        # package-wide rayleigh-jeans default, matching every sibling loader.
         _write_healpix_skyh5(tmp_path / "a.skyh5", 100e6, include_pol=False)
         _write_healpix_skyh5(tmp_path / "b.skyh5", 200e6, include_pol=False)
-        original_read_header = mf._read_header
-
-        def _read_unpolarized_header(filename: str):
-            header = original_read_header(filename)
-            header["stokes_shape"] = (
-                1,
-                header["stokes_shape"][1],
-                header["stokes_shape"][2],
-            )
-            return header
-
-        monkeypatch.setattr(mf, "_read_header", _read_unpolarized_header)
         loader = loader_registry.loader("skyh5_multifile")
         sky = loader(
             filenames=[str(tmp_path / "a.skyh5"), str(tmp_path / "b.skyh5")],
             precision=precision,
         )
         assert sky.healpix is not None
-        assert not sky.healpix.has_polarization
+        for cube in (sky.healpix.q_maps, sky.healpix.u_maps, sky.healpix.v_maps):
+            assert cube is None or not np.any(cube)
         assert sky.brightness_conversion == BrightnessConversion.RAYLEIGH_JEANS
 
     def test_polarized_forces_rayleigh_jeans(
@@ -989,7 +1049,7 @@ _INDEX_CHANNELS_HZ = (100e6, 120e6)
 _INDEX_REGION_RA_DEG = 40.0
 _INDEX_REGION_DEC_DEG = 20.0
 _INDEX_REGION_RADIUS_DEG = 50.0
-_INDEX_REGION = ConeRegion(
+_INDEX_REGION = SkyCircleRegion(
     ra_deg=_INDEX_REGION_RA_DEG,
     dec_deg=_INDEX_REGION_DEC_DEG,
     radius_deg=_INDEX_REGION_RADIUS_DEG,
@@ -1103,7 +1163,7 @@ def _loaded_ring_maps(healpix: object, channel: int) -> list[np.ndarray]:
 def _region_ring_mask() -> np.ndarray:
     """RING pixels whose centre lies inside ``_INDEX_REGION``, from geometry.
 
-    The loader selects pixels with ``ConeRegion.healpix_mask``; this mask
+    The loader selects pixels with ``SkyCircleRegion.healpix_mask``; this mask
     compares healpy's pixel-centre vectors with the cone axis directly, so a
     defect in the region code cannot cancel between the two.
     """

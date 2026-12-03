@@ -472,7 +472,12 @@ def test_subtract_bright_sources_keeps_negative_pixels_under_rayleigh_jeans() ->
     assert np.count_nonzero(before[:, far] < 0.0) > 1000
 
     result = subtract_bright_sources(
-        sky, flux_limit_jy=5.0, frequency_hz=150e6, gate_mode="reference"
+        sky,
+        flux_limit_jy=5.0,
+        frequency_hz=150e6,
+        gate_mode="reference",
+        flux_left_radius_sigma=5.0,
+        inpaint_method="minimum_curvature",
     )
     assert result.healpix is not None
     after = np.asarray(result.healpix.maps)
@@ -497,7 +502,12 @@ def test_subtract_bright_sources_under_planck_rejects_non_positive_map() -> None
     sky, _ = _signed_background_with_source("planck")
     with pytest.raises(ValueError, match=r"brightness_conversion='planck'"):
         subtract_bright_sources(
-            sky, flux_limit_jy=5.0, frequency_hz=150e6, gate_mode="reference"
+            sky,
+            flux_limit_jy=5.0,
+            frequency_hz=150e6,
+            gate_mode="reference",
+            flux_left_radius_sigma=5.0,
+            inpaint_method="minimum_curvature",
         )
 
 

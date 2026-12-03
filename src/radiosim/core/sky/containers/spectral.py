@@ -345,6 +345,7 @@ def evaluate_point_flux_at_freq(
     freq: float,
     *,
     ordinary_polynomial_mask: np.ndarray | None = None,
+    fixed_polarization_mask: np.ndarray | None = None,
     xp: ModuleType = np,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Evaluate Stokes I/Q/U/V at a single observation frequency.
@@ -380,6 +381,10 @@ def evaluate_point_flux_at_freq(
         Boolean ``(N,)`` mask of the ``spectral_coeffs`` rows that are ordinary
         polynomials (``LogarithmicSI=false``). ``None`` means every row is
         logarithmic and the evaluation is unchanged.
+    fixed_polarization_mask : np.ndarray or None
+        Boolean ``(N,)`` mask of the rows whose Q, U and V keep their
+        reference values in Jy (DP3, on rows without a rotation measure).
+        ``None`` means every row's polarization follows Stokes I.
     xp : module
         Array namespace forwarded to the math primitives.
 
@@ -413,8 +418,20 @@ def evaluate_point_flux_at_freq(
         ref_freq,
         xp=xp,
     )
+    polarization_scale = scale
+    if fixed_polarization_mask is not None:
+        # A fixed row has no rotation measure, so its rotation is the identity.
+        polarization_scale = xp.where(
+            fixed_polarization_mask, xp.ones_like(scale), scale
+        )
     q_out, u_out = apply_faraday_rotation(
-        stokes_q, stokes_u, rotation_measure, freq, ref_freq, scale, xp=xp
+        stokes_q,
+        stokes_u,
+        rotation_measure,
+        freq,
+        ref_freq,
+        polarization_scale,
+        xp=xp,
     )
-    v_out = stokes_v * scale
+    v_out = stokes_v * polarization_scale
     return i_out, q_out, u_out, v_out

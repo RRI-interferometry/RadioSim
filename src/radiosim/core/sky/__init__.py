@@ -22,6 +22,8 @@ from .combine.pipeline import prepare_sky_model
 from .combine.regrid import regrid_healpix_model
 from .containers import (
     HealpixData,
+    InpaintMethod,
+    InpaintSettings,
     MonopoleConvention,
     PointSourceData,
     PointSpectrum,
@@ -87,7 +89,13 @@ from .operations.operations import (
     with_monopole,
     with_monopole_subtracted,
 )
-from .operations.region import BoxRegion, ConeRegion, SkyRegion, UnionRegion
+from .operations.region import (
+    CoordinateRangeRegion,
+    SkyCircleRegion,
+    SkyRectangleRegion,
+    SkyRegion,
+    UnionRegion,
+)
 from .operations.subtraction import subtract_bright_sources
 from .recipes import realistic_foreground_sky
 
@@ -108,8 +116,9 @@ __all__ = [
     "save_skyh5",
     "load_skyh5",
     "write_bbs",
-    "ConeRegion",
-    "BoxRegion",
+    "SkyCircleRegion",
+    "CoordinateRangeRegion",
+    "SkyRectangleRegion",
     "UnionRegion",
     "realistic_foreground_sky",
     "K_BOLTZMANN",
@@ -130,6 +139,8 @@ __all__ = [
     "SkyCoverage",
     "SkyFootprint",
     "MonopoleConvention",
+    "InpaintMethod",
+    "InpaintSettings",
     "SourceSubtractionReport",
     "SourceSubtractionStatus",
     "SubtractionGateMode",

@@ -9,6 +9,160 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **Breaking:** ``jones.T.mapping_function`` (``niell`` or ``simple``) is
+  required, with no default; a ``T`` block without it is rejected at schema
+  validation at ``jones.T.mapping_function``. Earlier releases used ``niell``
+  silently. A document that writes ``mapping_function: niell`` gives the same
+  cube, ``T`` snapshot, ``jones_sha256`` and ``scientific_sha256`` as the same
+  document without it on the parent commit (one run of the test fixture with
+  a Saastamoinen zenith delay and an opacity), because the snapshot already
+  recorded the default value.
+- **Breaking:** ``jones.Kd`` and ``jones.X`` require ``reference_frequency_hz``
+  (finite, non-negative, no default), as CASA's ``K`` and ``KCROSS`` solutions
+  are referenced to a frequency. ``Kd`` becomes
+  :math:`\mathrm{diag}(e^{-2\pi i(\nu-\nu_\mathrm{ref})\tau_{p0}},
+  e^{-2\pi i(\nu-\nu_\mathrm{ref})\tau_{p1}})` and ``X``
+  :math:`\mathrm{diag}(1, e^{i(\phi_x+2\pi(\nu-\nu_\mathrm{ref})\tau_x)})`,
+  so ``phase_rad`` is the in-band phase at the reference. A block without the
+  field is rejected at schema validation at
+  ``jones.Kd.reference_frequency_hz`` or ``jones.X.reference_frequency_hz``,
+  for ``X`` also when no delay is set. ``0`` reproduces the earlier
+  zero-frequency form: three runs (``Kd``; ``X`` with a common phase and
+  delay; ``X`` with a phase and delay per antenna) gave cubes bit-identical to
+  the parent's. The field is recorded in the term snapshot, so ``jones_sha256``
+  and ``scientific_sha256`` of every run with ``Kd`` or ``X`` change.
+  ``jones.value_convention: pyuvdata`` negates ``phase_rad`` only, not
+  ``delay_s`` or the reference. Measured with CASA 6.7.6 on RadioSim's
+  Measurement Sets (4 alt-az antennas with ``P``, 4 polarized point sources, 3
+  times 300 s apart, 4 channels at 100–130 MHz, cross-correlations; largest
+  absolute difference between ``applycal``-corrected and uncorrupted data,
+  relative to the largest uncorrupted amplitude), with the reference set to
+  the caltables' 120 MHz: a ``K`` table holding ``-delay_s`` reproduces ``Kd``
+  to 9.8e-8 with no other table (1.35 with ``+delay_s``; 1.94 for the same
+  table against a run referenced to 0); ``Kcross`` ``-delay_s`` with ``Xf``
+  :math:`e^{-i\phi_x}` reproduces a common ``X`` to 1.7e-7 (0.090 with
+  ``+delay_s``; 0.27 against a run referenced to 0); a per-antenna ``X`` with
+  delays needs a ``B`` table for the per-antenna scalar and reaches 2.0e-7.
+
+- **Breaking:** the ``bbs`` loader asks which reading a file means where DP3
+  and OSKAR read it differently, and reads it as both do where they agree
+  (owner decisions D23 1-7, review item 6, R1 item 11; queue rows 82, 133,
+  114). ``load_bbs`` and ``kind: bbs`` gain three options, each with no
+  default, required only when the file has what it concerns, refused when it
+  has none, and recorded in the new ``SkyProvenance.reader_conventions`` as
+  ``(source, name, value)``:
+
+  * ``plain_angle_unit`` (``rad`` or ``deg``) for an ``Ra`` or ``Dec`` written
+    as a bare number in a file with a format line or in DP3's default layout.
+    Such a value was read as degrees. OSKAR reads it as radians; what DP3 reads
+    was not checked. The bare-number refusal in DP3's default layout is gone.
+    OSKAR's numeric layout stays in degrees.
+  * ``empty_field_convention`` (``dp3`` or ``oskar``) for an empty or missing
+    Stokes I, and a ``GAUSSIAN`` row's empty or missing axis or orientation,
+    which were refused. ``dp3``: 1 Jy, 1 arcsec, 1 deg. ``oskar``: 0, and a
+    format without a Stokes I column or a row that ends before its Stokes I
+    field is refused, as OSKAR refuses them.
+  * ``polarization_spectrum`` (``fixed`` or ``follows_stokes_i``) for Q, U and
+    V of a row with a spectral slope and no ``RotationMeasure`` field: DP3 keeps
+    them fixed in Jy, OSKAR scales them with Stokes I, as RadioSim did. Such a
+    row that loaded before needs it now. ``PointSourceData`` gains
+    ``fixed_polarization_mask`` for the DP3 reading; the ``rime`` solver
+    evaluates it on the NumPy, JAX and Dask backends, ``mmode`` refuses it
+    (``mmode_fixed_polarization``), and HEALPix materialization and
+    combination, catalog-guided bright-source subtraction and ``to_pyradiosky``
+    refuse it by name. ``write_bbs`` writes a fixed row with an empty
+    ``RotationMeasure`` where the file has that column, and refuses a model
+    whose rows need both readings in a file without one.
+
+  ``LogarithmicSI`` is read by its first character, in either case, as DP3
+  (``strToBool``) and OSKAR read it: ``t``, ``y`` or ``1`` is true and ``f``,
+  ``n`` or ``0`` false, so ``tru``, ``fals``, ``nope`` and ``10`` are read
+  where the whole-word rule refused them. Both readers trim the field, remove
+  one pair of quotes but not the blanks inside them, and read an empty field
+  as the format default, else true. They differ on a first character that is
+  neither, a blank inside quotes (``' t'``) included: DP3 refuses it and OSKAR
+  reads it as true; RadioSim refuses it, as DP3 does (``' t'`` was read as
+  true before).
+
+  An empty or missing ``SpectralIndex`` is flat on every row; a logarithmic
+  row with a reference frequency used to get the power law -0.7. This also
+  makes a logarithmic Q/U row without spectral terms give back the Q and U it
+  states at its ``ReferenceWavelength`` (0.091 Jy off before for Q = 0.3,
+  U = 0.4, RM = 5, ``ReferenceWavelength`` = 1.5 m).
+
+  The position columns DP3 and OSKAR define are read: ``RaD``/``DecD`` in
+  degrees, OSKAR's ``ra_deg``/``dec_deg``, and DP3's ``RaH``, ``RaM``,
+  ``RaS``, ``DecH``, ``DecM``, ``DecS``, combined as DP3's ``string2pos`` does.
+  A format that gives a coordinate twice or not at all is refused at its
+  format line, as OSKAR refuses it (and DP3, except ``RaD`` with ``ra_deg``, a
+  name DP3 does not read); a missing ``Ra`` column used to put
+  every source at Ra = 0.
+
+  Rows read as DP3 and OSKAR read them, or as OSKAR reads a form only OSKAR
+  reads: quoted values are read without their quotes,
+  and a separator inside quotes does not split (``'1.5'`` was refused,
+  ``'GAUSSIAN'`` with no axes escaped the empty-shape refusal and loaded as a
+  point, ``"a,b"`` split the row); an empty column
+  name takes a field (it shifted every later field); ``Name=value`` without
+  quotes is a default, as OSKAR reads it (the column was read as one named
+  ``I=1.5``); a format line separated by blanks, and its rows, are read
+  (``# (Ra Dec I)=format`` was a comment, so the file was read in degrees in
+  OSKAR's numeric layout; its bare numbers now need ``plain_angle_unit``); a
+  numeric row of 11 numbers is OSKAR's older row without a rotation measure
+  (its axes were read one column early and its position angle lost), one of
+  10 numbers is refused (OSKAR skips that line and reads the rest of the
+  file), and a numeric row ends at a field that starts with ``#``, as OSKAR
+  reads it (such a row was refused); a numeric row of more than 12 fields is
+  still read as its first 12, as OSKAR reads it, now with a warning; a
+  position that is not finite is refused, as DP3 refuses it (it loaded as
+  NaN, or a region dropped it without a message); ``load_bbs`` accepts a
+  ``pathlib.Path``.
+
+  Sample: 4,000 generated valid files (2,385 with a format line, 807 in DP3's
+  default layout, 808 in OSKAR's numeric layout; one to five rows; positions
+  in every form; Gaussian, polarized, rotation-measure, logarithmic and
+  ordinary rows), each loaded at standard and fast precision before and after,
+  with the old reading stated where the new loader asks
+  (``plain_angle_unit='deg'`` in 483 files, ``polarization_spectrum=
+  'follows_stokes_i'`` in 479). Metric: every stored array, name and model
+  field. 2,943 files load bit-identically; the other 1,057 differ only on the
+  1,368 logarithmic rows with an empty ``SpectralIndex`` and a reference
+  frequency, where -0.7 became 0: in ``spectral_index`` (all 1,057 files) and
+  in the first column of ``spectral_coeffs`` (883 of them, 1,140 rows: the
+  files that store a coefficient table); no other array changes. Written
+  back with ``write_bbs``, the 1,598 of the 2,943 that the writer takes give
+  byte-identical files, and the other 1,345 are refused with the same message.
+
+- UVFITS export accepts more than 255 antennas. It refused them before the run
+  ("UVFITS requires 1 through 255 antennas"; reproduced with ``radiosim
+  simulate`` at 256 and 300); such a run is now written. The rule's lower bound
+  needs no replacement, because an instrument holds at least one antenna. Measured on 12 files written by ``radiosim
+  simulate`` (256 and 300 antennas, 2 times, 2 channels; a layout numbered from
+  0 under ``keep`` and under ``add_one``, and one numbered from 1; each at
+  ``float32`` and ``float64``):
+
+  - pyuvdata 3.2.1 stores the numbers in the ``ANTENNA1`` and ``ANTENNA2`` group
+    parameters and, once a number reaches 255, writes no ``BASELINE``
+    parameter, so the one-byte baseline code the old limit came from is not
+    used. It read every file back with all 256 or 300 antennas and all 32,896
+    or 45,150 baselines (autocorrelations included), and RadioSim's reader
+    returned the run's own numbers (``add_one`` undone).
+  - CASA 6.7.6 ``importuvfits`` imported every ``float32`` file numbered from 1
+    (``add_one``, or the layout numbered from 1): 256 or 300 antennas, every
+    row's antenna pair found in pyuvdata's reading of the same file, and each
+    row's power summed over the four correlations equal to pyuvdata's. It
+    failed on the ``keep`` files, which hold antenna number 0, with the error it
+    gives on number 0 at 6 antennas ("access to non-existing row
+    18446744073709551615 in column DISH_DIAMETER"), and refused the
+    ``float64`` files (``BITPIX -64``), as for smaller arrays.
+  - No crash was seen. pyuvdata's writer warns that numbers above 255 may
+    crash ``importuvfits``; in these files ``importuvfits`` either imported or
+    raised ``RuntimeError`` inside a process that then exited normally.
+  - No new choice is needed. The one combination CASA failed on, a number 0
+    kept as 0, already needs ``uvfits_antenna_numbers`` stated (see the UVFITS
+    export choices entry under Changed), and ``UvfitsAntennaNumberWarning``
+    still cautions about numbers above 254.
+
 - **Breaking:** ``jones.value_convention`` (``casa_disk`` or ``pyuvdata``, no
   default) says which domain typed complex ``G``, ``B``, ``X``, ``D`` and ``M``
   values are written in. ``casa_disk`` is RadioSim's internal convention, the
@@ -155,6 +309,220 @@ Added
 Changed
 ^^^^^^^
 
+- **Breaking:** a UVFITS export states two choices where they matter, each
+  refused by name before the run when required and missing, and refused for
+  any other result format. They are given as ``workflow.uvfits_antenna_numbers``
+  and ``workflow.uvfits_precision``, as ``--uvfits-antenna-numbers`` and
+  ``--uvfits-precision`` for ``radiosim simulate`` and ``radiosim --config``,
+  and as arguments of ``Simulator.check_result_format``, ``Simulator.save`` and
+  ``write_uvfits``. See :doc:`migration_guide`.
+
+  - ``uvfits_antenna_numbers``: ``keep`` or ``add_one`` (every number plus
+    1). Required when the
+    antenna numbers include 0, on which CASA 6.7.6-14 ``importuvfits`` failed
+    in every case measured (layouts of 12, 6 and 4 antennas numbered from 0,
+    and an ``mwa_metafits`` source with ``correlator_input``); the same files
+    numbered from 1 imported. ``add_one`` keeps names, positions and baselines
+    with their antennas (a test reads both files with pyuvdata). The file
+    records the choice (HISTORY ``uvfits_antenna_numbers=`` and
+    ``antenna_number_offset=``, and the projection record's
+    ``antenna_number_offset``) and RadioSim's reader subtracts the offset. It
+    replaces the warning for antenna number 0 added earlier in this release.
+    A Measurement Set needs no such choice: CASA 6.7.6 read 4 RadioSim
+    Measurement Sets of 6 antennas numbered from 0 (telescope names VLA,
+    EVLA, MeerKAT, HERA) with ``listobs``, ``msmetadata``, ``flagdata``,
+    ``split`` and ``tclean``. CASA's own ``exportuvfits`` of those files wrote
+    stations 1 to 6 for MeerKAT and HERA, which ``importuvfits`` read back,
+    and stations 0 to 5 for VLA and EVLA, on which its ``importuvfits`` then
+    failed; that conversion is CASA's, not RadioSim's export.
+  - ``uvfits_precision``: ``float32`` or ``float64``. Required when the result
+    is ``complex128`` (the ``standard`` preset and ``radiosim simulate``'s
+    default), because CASA 6.7.6 ``importuvfits`` refuses a ``BITPIX -64``
+    file. A ``complex64`` result is not asked: it is stored in ``float32``
+    unless ``float64`` is given, which CASA refuses. Both widths hold the
+    result's own ``complex64`` samples, but the phasing runs in ``complex128``
+    and only a ``float32`` file rounds it, so the two files differ in value:
+    on a polarized 12-antenna ``fast`` run (39,936 parts) 33,792 parts
+    differ, by at most ``4.4e-8`` of the largest ``|V|``, and the ``float32``
+    file equals the ``float64`` file rounded to nearest. ``float32`` rounds each part of a ``complex128`` result once:
+    on a polarized 12-antenna ``standard`` run (39,936 parts) the ``float32``
+    file equals the ``float64`` file rounded to nearest in every part, at most
+    half a binary32 spacing (``5.9e-8`` of the part) and ``4.5e-8`` of the
+    largest ``|V|`` (RMS ``2.3e-9``); the file records
+    ``lossy_visibility_conversion=true``.
+  - Readers measured: CASA 6.7.6 ``importuvfits`` imports ``float32`` and
+    refuses ``float64``; pyuvdata 3.2.1 and 3.2.4 and Astropy 7.1.0 read both;
+    eht-imaging 1.3.2 refuses both RadioSim files for another reason (it
+    expects Stokes as ``CTYPE3``). CASA puts each antenna's number in
+    ``ANTENNA/NAME`` and the file's name in ``STATION``, with
+    ``antnamescheme`` ``old`` or ``new``.
+  - Files that needed neither choice are unchanged: in a grid of 5 runs
+    numbered from 1 with ``fast`` results (6 to 30 antennas, 3 to 40
+    channels, one or three diameters) the parent's and the new UVFITS files
+    are byte-identical, and in 7 Measurement Sets (including one numbered from
+    0 and one ``standard``) all 139 columns but ``HISTORY/TIME`` are
+    identical. ``scientific_sha256`` is part of each file's HISTORY and so did
+    not change in these runs. A configuration that states neither field keeps
+    its configuration snapshot (the fields are left out when unset).
+  - Still not budgeted, as before: the UVFITS reader's 262,144-byte bound on
+    the whole primary header (measured boundary 3,082 one-character history
+    lines on a 3-antenna result).
+- **Breaking:** sky regions are three named shapes, ``sky_circle``,
+  ``coordinate_range`` and ``sky_rectangle``, and the ambiguous ``box`` is
+  retired (D30 items 2 to 12, queue row 81).
+
+  * **Shapes.** ``sky_circle`` is the former cone (great-circle separation
+    ``<=`` the radius) under its new name. ``coordinate_range`` takes explicit
+    bounds ``ra_min_deg``, ``ra_max_deg``, ``dec_min_deg``, ``dec_max_deg``: a
+    minimum right ascension above the maximum wraps through 0, ``0`` to ``360``
+    is every right ascension, a declination bound may be a pole exactly and
+    the range then holds that pole at every right ascension, and a bound
+    outside [-90, 90] is refused naming ``sky_rectangle``. ``sky_rectangle``
+    is a rectangle on the gnomonic plane tangent at its centre, with full
+    angular ``width_deg`` and ``height_deg`` measured along the east-west and
+    north-south axes through the centre, each in (0, 180); its edges are great
+    circles and it may hold a pole. What holds at a boundary: a
+    ``coordinate_range`` compares a source's radians with ``np.radians`` of each
+    bound, so a source placed with ``np.radians(bound)`` lies on the bound and
+    is inside (every integer bound checked); a ``sky_circle`` includes a point
+    whose separation from the centre, computed in float64, is at most the
+    radius, and a ``sky_rectangle`` one whose four edge dot products, computed
+    in float64, are not negative, so a point exactly on a circle's or
+    rectangle's edge is decided by rounding and can fall on either side.
+  * **Refused by name.** ``SkyRegion.box`` and a configuration ``shape: box``
+    raise, naming ``coordinate_range`` and ``sky_rectangle``;
+    ``SkyRegion.cone`` and ``shape: cone`` raise, naming ``sky_circle``. A
+    configuration region without ``shape`` is refused: it used to default to
+    a cone. A range from ``360`` to ``0`` (one right ascension, width 0) is
+    refused. The Python API refuses what the configuration refuses: a
+    ``sky_circle`` radius above 180 deg (it used to mean the whole sky) and a
+    centre declination outside [-90, 90], with RadioSim's own message; a
+    ``sky_rectangle`` centre outside right ascension [0, 360]. A refused configuration region reports its own error
+    only, no longer also "should be a valid tuple". ``ConeRegion`` and
+    ``BoxRegion`` are now ``SkyCircleRegion`` and ``CoordinateRangeRegion``,
+    with ``SkyRectangleRegion`` new.
+  * **Everywhere a region goes.** Every shape has ``contains``, a HEALPix mask
+    of its centre-inside pixels, a HEALPix cover, a closed-form ``area_sr``,
+    and its exact share of a union's ``area_sr``; the VizieR and RACS server
+    queries of fix 50 hold every shape (a rectangle through its
+    circumscribing circle, a range touching a pole with every right
+    ascension).
+  * **Checked independently.** ``sky_rectangle`` membership against wcslib's
+    gnomonic projection: 0 disagreements in 200,000 points per rectangle, in
+    seven rectangles (mid declination, across RA 0, holding a pole, centred
+    on each pole, 170 x 100 deg, 0.2 x 0.1 deg); points 1e-9 inside its four
+    edges in, 1e-9 outside out (8,004 each way per rectangle); its area
+    against Gauss-Bonnet on wcslib's corners (within 1e-9 relative) and a
+    30-digit quadrature of the gnomonic area element (1e-12); its HEALPix mask
+    equal to the oracle's centre-inside pixels (six rectangles, ICRS and
+    galactic, RING and NESTED, nside 32). Five unions with rectangles against
+    a 30-digit quadrature whose edges come from wcslib's corners: 1.6e-16 to
+    4.9e-13 relative. ``coordinate_range``: 0 disagreements with plain bound
+    comparisons in 200,000 points and the bounds themselves, in five ranges;
+    a source placed with ``np.radians`` of an integer bound is inside for every
+    one (180 values of each declination bound, 719 of each right-ascension
+    bound with and without a wrap), where comparing in degrees lost 12, 12, 14
+    and 62 of them (``np.degrees(np.radians(60.0))`` is 59.99999999999999).
+  * **Unchanged.** A coordinate range with the bounds of a former box selects
+    the same rows and pixels except at a bound itself, where its comparison in
+    radians and the box's in degrees can differ in the last bit: the 16 seeded
+    draw pins of
+    ``tests/characterization/test_region_draw_pins.py`` (circle, range, union)
+    are bit-identical, and the recorded VizieR requests of the WENSS and NVSS
+    test fixtures are the same text.
+
+- **Breaking:** every VizieR catalogue load states the VizieR server it asks,
+  with no default (queue row 131). The setting is ``vizier_host``: a keyword of
+  every VizieR loader, ``get_catalog_columns`` and
+  ``get_catalog_info(..., live=True)``; a field of ``gleam``, ``mals`` and
+  ``lotss`` sources, ``options.vizier_host`` of the other VizieR kinds and
+  ``bright_catalog_kwargs.vizier_host`` of a ``realistic_foreground`` source
+  whose bright catalogue is a VizieR one (the default ``gleam`` is); and
+  ``--vizier-host`` of ``radiosim simulate --sky-model gleam`` and
+  ``radiosim status``. A load without it is refused by name before any
+  request; a source that loads no VizieR catalogue (RACS, ``test_sources``,
+  the diffuse models) is not asked. Every request of a load goes to
+  ``https://<vizier_host>/viz-bin/...``: the client is built for the stated
+  host, so astroquery's ``conf.server`` and ``astroquery.cfg`` no longer
+  choose it and a host outside astroquery's list of mirrors (IDIA's
+  ``vizier.idia.ac.za``) is asked like any other. The availability check
+  probes the stated host, errors name it, and ``provenance.notes`` record it
+  (``vizier/nvss (host=vizier.cfa.harvard.edu)``). Before, every load asked
+  astroquery's configured host, ``vizier.cds.unistra.fr`` unless its
+  configuration file named another, and CDS answered HTTP 404 on 2026-12-02.
+  Request bodies and loaded rows for a given host are unchanged: the 15
+  recorded answers, each loaded with ``max_rows=25`` and no region, with
+  ``max_rows=25`` in a whole-sky cone and in a whole-sky cone alone (45
+  loads), sent the same URLs and bodies and gave the same rows, bands and
+  errors as the parent with CfA named in ``astroquery.cfg``; only the notes
+  gained the host. Live on 2026-12-02 at 19:07 UTC a 50 mJy ``nvss`` load at
+  CfA in a 1 deg cone at (150, +2) deg loaded 10 rows with ``astroquery.cfg``
+  naming CDS; at IDIA the same load timed out after 60 s. In
+  ``radiosim.utils.network`` VizieR has no default endpoint
+  (``SERVICE_ENDPOINTS["vizier"]`` is ``(None, 443)``), and
+  ``check_all_services`` probes it only when given ``vizier_host``. The
+  shipped ``configs/realistic_foreground_example.yaml`` names CfA. See
+  ``docs/migration_guide.md``.
+- **Breaking:** every beam with a ``beams.aperture_physics`` block gets a new
+  beam-configuration fingerprint. The aperture convention record names the
+  transform sign as ``aperture_axes: north_east_azimuth_north_through_east_v2``
+  (``v1`` evaluated ``exp(-i k s_perp . u)``, the beam mirrored through the
+  boresight; ``v2`` evaluates ``exp(+i k s_perp . u)``), so a result made
+  before the sign fix no longer shares a fingerprint with one made after it,
+  even where the beam values agree to round-off (a central blockage alone,
+  even-``m`` modes). Measured over 14 configurations in fresh processes on
+  both trees: the 6 with an ``aperture_physics`` block (blockage with legs,
+  tripod, defocus, coma, blockage with defocus, and an aperture with the Ruze
+  diagnostic) change every assignment, state, handler and loaded fingerprint
+  and ``handler_id``; the model ``definition_fingerprint`` never carries the
+  block and does not change. The 8 without one (analytic models, a surface
+  error, the Ruze diagnostic, a pointing offset and a shared FITS beam) keep
+  every fingerprint byte for byte. The handler ``scientific_fingerprint``
+  enters ``scientific_sha256``, so the result digest of every run with an
+  ``aperture_physics`` block changes in either solver while its visibilities
+  do not. Measured: a ``rime`` run with a uniform 14 m aperture and a 0.15
+  central blockage moved from ``e2fa802e…`` to ``11c39089…``, visibilities
+  byte-identical (the same run without the block stays ``8ce80c9e…``). Measured on ``mmode`` (the SCI-004
+  ``mmode_single_scalar_mode`` family, 2.5 m dish at 50 MHz, with a uniform
+  taper and a 0.15 central blockage): ``e0609f1e…`` became ``43cd53ff…``,
+  visibilities byte-identical, and the beam snapshots differ only in the
+  fingerprints and handler ids. Every ``aperture_physics`` beam that m-mode
+  runs is affected: on this release that is every such beam, and once m-mode
+  refuses support legs and Zernike surfaces it is a central blockage alone.
+  No governed m-mode
+  file changed and no characterization pin uses ``aperture_physics``.
+
+- **Breaking:** two ``bbs`` loader rules, decided by the owner on 2026-12-03
+  (queue row 139).
+
+  * ``empty_field_convention: oskar`` refuses a row with fewer fields than its
+    format line, naming the file and line, as OSKAR's
+    ``oskar_sky_load_named_columns`` refuses the file. Such a row used to load
+    with the missing fields empty. A short row is refused whatever its flux.
+    A file without a format line (DP3's default layout) is read as before:
+    OSKAR reads such a file in its numeric layout. ``dp3`` still reads missing
+    fields as empty.
+  * A format line with a column that has a fixed value (``Type=fixed'POINT'``,
+    ``I=fixed'7'``) needs ``empty_field_convention``, which is recorded, since
+    DP3 and OSKAR read every row of it differently. Without it the file is
+    refused at the format line with both readings named; it used to load
+    DP3's reading without a message, or fail with ``could not convert string
+    to float`` on a row with a field for the fixed column. ``dp3`` is DP3's
+    reading: the column takes no field and every row gets the fixed value.
+    ``oskar`` is OSKAR's: OSKAR does not know ``fixed``, so the column takes a
+    field of every row, the row's field is read and the fixed value is not
+    used; a row with that field loads, one without it is refused.
+  * ``flux_limit`` removes rows before ``plain_angle_unit``,
+    ``empty_field_convention`` or ``polarization_spectrum`` is required. A
+    row whose Stokes I the limit removes is still checked, but no longer makes
+    the load fail for want of an option, and an option that only such rows
+    would need is refused as unused. An empty Stokes I counts as removed only
+    under a limit above 1 Jy, DP3's reading; a row without its Stokes I field
+    still needs ``empty_field_convention``, since OSKAR refuses it. A removed
+    row is no longer kept until the model is built, so it no longer gives the
+    kept rows a zero shape block or a spectral-coefficient table they would
+    not otherwise have: the model is the one loaded from the file without it.
+
 - **Breaking:** an ``mwa_metafits`` instrument source requires
   ``antenna_numbering``, with no default: ``tile`` (the TILEDATA ``Tile``
   column, pyuvdata's numbering), ``correlator_input`` (the ``Antenna`` column,
@@ -185,8 +553,8 @@ Changed
   and 2,147,483,647, which single precision holds exactly. Measured with
   pyuvdata 3.2.1, numbers up to 1,036 (128 antennas), 2,047, 3,000, 65,535
   and 70,000 (4 antennas each) were written and read back with the same
-  numbers and baselines. The 1 to 255 antenna-count rule is unchanged,
-  although pyuvdata wrote and read back 256 and 300 antennas.
+  numbers and baselines. The 1 to 255 antenna-count rule is removed; see the
+  first entry under Added.
 - A UVFITS export warns (``UvfitsAntennaNumberWarning``), once per run, about
   two kinds of antenna number, measured with CASA 6.7.6 ``importuvfits`` on
   ``fast`` (single-precision) files:
@@ -196,9 +564,9 @@ Changed
     DISH_DIAMETER"): a 12-antenna layout numbered 0 to 11, and in the review a
     4-antenna layout numbered from 0 and an ``mwa_metafits`` source with
     ``correlator_input`` (0 to 5). The same files numbered from 1, and the
-    ``tile_rank`` numbering of that source, imported. The warning names a
-    Measurement Set, numbering from 1 and ``tile_rank`` as what avoids it.
-    RadioSim neither refuses nor renumbers such a run.
+    ``tile_rank`` numbering of that source, imported. This warning is
+    replaced by the required ``uvfits_antenna_numbers`` choice (see the
+    UVFITS export choices entry above); it is no longer given.
   - numbers above 254, as a caution, not a measured failure: CASA imported
     every such file tried, numbered up to 1,036 (128 antennas), 2,047 and
     3,000, and in the review up to 16,777,216, and files of 256 and 300
@@ -346,6 +714,279 @@ Fixed
   m-mode solver's phase-manifest literal still reads ``"standard"``
   (``core/mmode/solver.py``, governed). See ``docs/migration_guide.md``.
 
+- A VizieR or RACS load with a ``region`` asks the server for an area that
+  contains the region, and RadioSim's exact trim alone decides which rows are
+  inside (D30 item 1, queue row 80). Before, a VizieR box load sent VizieR's
+  own box (``-c.bd``), whose shape is not RadioSim's coordinate box, and lost
+  rows the box holds; a RACS load sent ADQL ``BOX`` and ``CIRCLE`` and so
+  depended on how CASDA defines them.
+
+  * **VizieR.** Each cone or box of the region is sent as one cone
+    (``-c.rd``): a cone with its radius plus one arcminute, a box with the
+    largest great-circle distance from its centre to a point of the box plus
+    one arcminute (``radiosim.core.sky.support.server_region``).
+  * **RACS.** Each cone or box is sent as ``BETWEEN`` ranges of declination
+    and right ascension on the columns the loader trims on, plus one
+    arcminute; a region crossing right ascension 0 becomes two right-ascension
+    ranges, a cone reaching a pole has no right-ascension range, and no ADQL
+    geometry is sent.
+  * **Measured before.** NVSS at or above 3 mJy on CfA (2026-12-02 and -03),
+    rows a box holds (a cone half a degree larger trimmed to the box by an
+    independent haversine and coordinate test) against rows loaded: 20 x 4 deg
+    at (150, +30) deg, 2,918 of 3,017; 20 x 2 deg at (45, +70), 534 of 563; 16 x
+    2 deg at (0, +50), crossing right ascension 0, 763 of 793; 40 x 2 deg at (0,
+    +84), 323 of 335; 20 x 2 deg at (200, -20), 1,431 of 1,504. All 243 lost
+    rows lay nearer the box edge farther from the equator, up to 1,232 arcsec
+    from it. Five other boxes (2 to 6 deg of right ascension, and one of 20 deg
+    at declination +87) and three 1 deg cones (one crossing right ascension 0,
+    one holding the north pole) lost none. MALS DR1 row 1333597 (queue item 41)
+    was lost from a 2 x 2 deg box whose southern edge lay 2, 5 or 10 arcsec
+    south of it, the row 0.95 deg of right ascension from the centre, and loaded
+    at 20 arcsec.
+  * **Measured after.** The same thirteen NVSS regions load every row the oracle
+    finds (0 lost, 0 extra), and row 1333597 loads in all four boxes. RACS:
+    the loader's queries were run against an existing CASDA table
+    (``AS110.racs_mid_components_v01``, because none of the registry's three
+    RACS tables, such as ``casda.racs_dr1_sources_v2021_08_v01``, was known to
+    CASDA on 2026-12-02, which this change does not address), nine regions (six
+    boxes, three cones; five crossing right ascension 0, one holding the south
+    pole): 0 rows lost before and after. A tenth, a 50 x 2 deg box at (0,
+    -89.5) deg reaching the south pole, lost 4 of its 29 rows at or above 10
+    mJy before, through ADQL ``BOX``, and 0 after (2026-12-03; the review of
+    this change found 1 lost row in the same box).
+  * **Not a region effect.** The other row of item 41, MALS DR1 866851, loads
+    in neither version: it lies 10.81 arcsec from row 1009221 of a pointing
+    whose centre is nearer (SepPtg 49.94 against 56.28 arcmin), an ``M``
+    source with ``MajFWHM`` 24.38 arcsec, so the repeat-detection rule's match
+    radius of half that (12.19 arcsec) keeps 1009221 alone.
+  * **MALS at a region edge: unchanged.** The MALS loaders trim the rows to
+    the region before choosing one detection of a source, so the rows the
+    server returns outside the region reach no MALS decision, and a
+    detection inside a region's edge can still load alone where the group's
+    other detection lies outside (the user guide's whole-table counts, 169 DR1
+    and 73 DR2 rows, still hold).
+  * **Cost.** The server's area is larger than the region (about 1.57 times
+    for a small square box, up to the whole sky for a box spanning every right
+    ascension), so a box load downloads more rows than it keeps, and
+    ``max_rows``, a limit per query, counts rows of that area outside the
+    region.
+
+- **Breaking:** bright-source subtraction fits overlapping candidates together,
+  and in automatic detection measures the flux each source leaves instead of
+  inferring it from the fit (queue row 121, the parts fix 40 left). What
+  changes:
+
+  - Candidates whose fitting patches share a pixel, directly or through a chain
+    of others, are fitted in one least-squares solve, each with its own Gaussian
+    and planar baseline on its own patch (a pixel's background is the baseline
+    of the candidate whose centre pixel is nearest), with an analytic sparse
+    Jacobian. Fitted one at a time, each fit held part of its neighbour. Sample:
+    100 and 60 Jy sources of FWHM 1.5 pixels at RA 20 deg, Dec 10 deg and 1 to 8
+    pixels east, NSIDE 32, 10 Jy limit, ``precise``, flux left read as the map's
+    sum less the 5 K background. On ``main`` (``4b404ac``), with the catalogue
+    and inpainting off, 1 to 2 pixels apart 155.3 to 177.8 Jy too much was
+    removed and 3 pixels apart 74.9 Jy was left; in detection, 4 pixels apart,
+    the map was ``ABOVE_THRESHOLD`` with 34.80 Jy left. Now 0.03 to 0.07 Jy is
+    left at every separation from 1 to 8 pixels with the catalogue (each fill
+    method and inpainting off) and from 3 to 8 pixels in detection, all
+    ``ABOVE_THRESHOLD``; at 1 to 2 pixels detection finds one candidate, as
+    before. Two catalogue sources less than half a pixel apart can exhaust the
+    solve's 2000 evaluations per candidate and are then ``fit_failed``. A
+    candidate alone is fitted as before: 576 maps of isolated sources (NSIDE 16
+    and 32, FWHM 1.5 to 6 pixels, 30 and 300 Jy, three positions, both presets,
+    all three fill settings, detection and catalogue) are bit-identical. The
+    solve costs time where candidates chain. Automatic detection on the
+    408 MHz Haslam map at a 30 Jy limit took 36 s against 23 s at NSIDE 32
+    (largest group 107 candidates) and 323 s against 109 s at NSIDE 64 (one
+    group of 1177 candidates along the Galactic plane took 318 s); NSIDE 128,
+    where that map gives a group of 4528 at a 10 Jy limit, was not timed.
+  - In automatic detection the report measures what each subtracted source
+    left on the finished map: the map less a local background, summed over the
+    pixels within the fitted centre's offset plus ``flux_left_radius_sigma``
+    fitted major-axis sigmas and over the fitting patch. The background is the
+    thin-plate spline through the known pixels within 3 neighbour steps of that
+    disc (the ``minimum_curvature`` surface), so a uniform background or a
+    uniform slope on the disc's tangent plane is removed to rounding (a 7.25 Jy
+    residual on such a background, on a disc of 103 pixels at NSIDE 32, came
+    back within 2.6e-13 Jy of its own pixel sum for slopes up to 50 Jy per
+    radian). ``flux_left_radius_sigma`` is required in
+    detection, with no default, rejected with a catalogue, and recorded in the
+    report (``SourceSubtractionReport.flux_left_radius_sigma``, a required
+    field). Before, the report took the fitted Gaussian's flux outside the patch
+    plus what inpainting put back, and the fit's planar baseline absorbed part
+    of the source. Sample: one source on a 5 K background at six positions (RA
+    20, 80, 140, 200, 225.03 and 279.25 deg, Dec 10, -20, 30, -5, 39.46 and
+    -26.08 deg; the last two drawn with ``numpy.random.default_rng(7)``), 14
+    fluxes from 15 to 3000 Jy (12 spaced evenly in log, plus 53.35 and 94.87
+    Jy), FWHM 1.5 to 5 pixels in steps of 0.5, 10 Jy limit, ``precise``, radius
+    5, 672 maps per cell. Maps counted removed with 10 Jy or more left, on
+    ``main`` and now:
+
+    =======  ======================  =====================  ===========
+    NSIDE    ``fitted_background``   ``minimum_curvature``  now (both)
+    =======  ======================  =====================  ===========
+    16       68 (up to 33.60 Jy)     25 (up to 32.24 Jy)    0
+    32       18 (up to 15.20 Jy)     8 (up to 13.50 Jy)     0
+    64       2 (up to 10.48 Jy)      2 (up to 10.47 Jy)     0
+    =======  ======================  =====================  ===========
+
+    No map of that sample with less than 10 Jy left is ``INCOMPLETE`` now. On a
+    background with a 3 K dipole added (axis (0.3, -0.5, 0.81), NSIDE 32), which
+    is not planar across the disc, 2 maps per method are still counted removed
+    with 10.13 and 10.46 Jy left (``main``: 20 and 8, up to 15.07 Jy), and 3 and
+    2 maps with 9.72 to 9.93 Jy left are ``INCOMPLETE``. The measurement is only
+    as good as the local background. On the Haslam map with no source at all
+    (40 positions per cell, ``default_rng(3)``, radius 5, Jy at 408 MHz), the
+    median of what it read for fits of FWHM 1.5, 3 and 5 pixels was 3.2, 8.3
+    and 26 Jy at NSIDE 128 above 30 deg of Galactic latitude, 17, 54 and 171 Jy
+    at NSIDE 64, and 100 to 1276 Jy at NSIDE 32; within 5 deg of the plane, 12
+    to 675 Jy at NSIDE 128 and 55 to 2678 Jy at NSIDE 64. On such maps most
+    detected sources are listed as not removed. The median was larger at radius
+    6 than at 5 in 26 of those 27 cells, and on the dipole sample the largest
+    error was 4.85 Jy at radius 6 against 1.93 Jy at 5; radius 4 cut off up to
+    0.8 Jy of a 3000 Jy source's residual on the flat background.
+  - A detected fit that ends on its width bound is judged by the same
+    measurement. It used to be ``width_at_bound`` and never counted removed: a
+    15 Jy source of FWHM 5.5 pixels at NSIDE 16 and 32 (two positions) left
+    5.97 to 6.50 Jy and was ``INCOMPLETE``; it is now counted removed. With
+    ``flux_limit_jy`` or more left the reason is still ``width_at_bound``.
+  - New unremoved reason ``unmeasured``: the measuring disc would reach beyond
+    60 deg of the source (at NSIDE 4, five sigmas of a fit on the width bound
+    are about 156 deg), or the known pixels around it do not span a plane.
+  - The disjointness check's rule for a ``per_channel`` map (rule 2.2b) also
+    reads where the catalogue's completeness starts: a catalogue complete only
+    from 500 Jy (or 11 Jy) was accepted beside a map subtracted per channel at
+    10 Jy, leaving 10 to 500 Jy in neither layer; it is refused now, as before
+    when the completeness ends below the highest scaled threshold.
+  - ``realistic_foreground_sky`` read a ``per_channel`` template's threshold as
+    a cut at one frequency. With a template subtracted per channel at 10 Jy
+    (150 MHz) and a catalogue at 150 MHz it refused a 5 Jy floor, which the
+    combine's per-channel cut makes safe, and accepted a 50 Jy floor, which
+    leaves 10 to 50 Jy in neither layer. It now requires the floor to be at
+    most the lowest per-channel threshold scaled from the recipe's channels to
+    the catalogue's frequency. Templates subtracted under ``reference``, every
+    registered one, are checked as before.
+  - Not changed (decision D19's documented limit): the detection gate reads the
+    fit, so a source wider than the fit's width cap is counted below the
+    threshold and left whole. Re-measured at RA 20 deg, Dec 10 deg and RA 80
+    deg, Dec -20 deg, NSIDE 16 and 32, ``fitted_background``: from FWHM 6
+    pixels for 15 Jy and 8 for 30 Jy at both positions, and for 100 Jy from 10
+    at one position and 12 at both, as the review measured. A source alone is
+    fitted as before, so this fix does not move that limit.
+  - Also in row 121, already fixed by fix 40 (``068812a``): a ``reference``
+    and a ``per_channel`` map combined with one catalogue raise.
+
+- **Breaking:** just above the horizon the troposphere's mapping functions
+  and ``T`` give a finite value wherever float64 can hold it. Where it cannot,
+  they raise ``OverflowError`` naming the function, the elevation and the part
+  of the mapping that diverges, instead of returning ``inf``; the exception is
+  ``T`` with an opacity factor that rounds to ``0``, which returns ``0``. Below
+  ``sin(el)`` of 1/1.8e308, about 5.6e-309 rad, ``1 / sin(el)`` is not
+  representable. What changes (45 deg N, day 28, unless stated):
+
+  - ``niell_mapping_function`` (hydrostatic) formed its height correction as
+    ``(1 / sin(el) - f_ht) H_km`` and returned ``inf`` where only
+    ``1 / sin(el)`` overflowed. At 1 m and 1e-309 rad it now returns
+    9.999999999999981e305. Four cases (1e-309 and 1e-310 rad at 1 m, 1e-310
+    rad at -1 m, 2e-309 rad at 100 m) lie within 0.23 eps of a 40-digit
+    ``mpmath`` evaluation of Niell's printed coefficients.
+  - Where the value itself passes 1.8e308, ``simple_mapping_function`` (below
+    5.563e-309 rad) and the hydrostatic function with a height correction (at
+    1073 m, below about 5.97e-309 rad) raise ``OverflowError``. Without a
+    height correction, and for the wet component, the continued fraction
+    stays finite down to the horizon: 37.357 and 57.139 at 1e-310 rad.
+  - ``TroposphereJones.compute_jones_batch`` used to raise
+    ``JonesEvaluationError``, calling the ``nan`` from ``inf`` a defect in the
+    term, at 1e-310 rad and 150 MHz in every combination tried: ``niell`` at a
+    1073 m site and ``simple``, each with and without a zenith opacity of 0.1,
+    and with zero zenith delays. Its outcome now depends on whether the delay
+    phase ``2 pi nu tau`` is a finite float64:
+
+    - Where the phase is finite, it returns the matrix. At 1e-310 rad that
+      holds for ``niell`` with no hydrostatic delay (the wet mapping stays at
+      57.139) and for ``niell`` at a 1 m site (a phase of 7.2e307 rad). It
+      also holds for ``niell`` at a sea-level site, which returned the same
+      value before.
+    - Where the phase is not finite and the opacity factor rounds to ``0`` (a
+      zenith opacity of 0.1 at 1e-310 rad, a factor below 2**-1075), it
+      returns exactly ``0``. That is the correctly rounded matrix, whatever the
+      phase.
+    - Where the phase is not finite and the factor is not ``0``, it raises
+      ``OverflowError`` naming the delay phase. At 1e-310 rad and 150 MHz with
+      no opacity that happens for ``simple``, also with only a 0.1 m wet delay,
+      and for ``niell`` at 1073 m: the phase there is beyond 1e310.
+
+    A ``frequency_hz`` of ``inf`` or ``nan`` now raises ``ValueError`` instead
+    of being reported as an overflow at the horizon.
+  - ``TroposphereJones.delay_s`` returns the delay wherever it is
+    representable: 8.0055e301 s at 1e-310 rad for ``simple`` with 2.4 m of
+    zenith delay, against ``inf`` before. It raises ``OverflowError`` once the
+    delay itself passes 1.8e308 s, below about 4.3e-317 rad for a 2.3 m zenith
+    delay. ``opacity_attenuation`` forms its exponent as
+    ``(tau_0 / 2) / sin(el)`` where the airmass overflows, so a zenith opacity
+    of 1e-320 at 1e-310 rad gives ``exp(-5e-11)`` instead of ``0``.
+  - Elevations between 90 and 180 deg remain accepted, as a direction past the
+    zenith, ``180 deg - el`` above the horizon on the opposite azimuth (an
+    over-the-top mount). Both mapping functions and the opacity depend on the
+    elevation only through ``sin(el)``. A new test holds them to the 40-digit
+    evaluation from just past ``pi / 2`` to one double below ``pi``.
+
+  Eight ``Simulator`` runs gave cubes and ``scientific_sha256``
+  bit-identical to the parent: seven point-source runs of 3000 sources over
+  12 h (``niell`` and ``simple``, opacity-only runs, a site at -430 m) and one
+  NSIDE-16 HEALPix run. Their horizon mask keeps only altitudes above zero,
+  and the lowest altitude that reached ``T`` in them was 1.12e-5 deg, far
+  above 5.6e-309 rad. A further 4,050,194 values are bit-identical:
+  mapping functions, delays, attenuation and ``T`` from 1e-300 rad to 179.99
+  deg, and mapping functions at 5.6e-309 to 2.3e-308 rad for heights where the
+  parent was finite.
+
+- The Q/U transport angle and the Gaussian axes now reach machine precision
+  next to the Sun, and the transport angle and the operational hour angle
+  and declination (``equatorial_from_horizontal``, also read by
+  ``DirectionBatch``, the parallactic-angle term and beam squint) next to a
+  celestial pole, at any site latitude from -90 to 90 deg. The angle is
+  measured in the operational basis at Astropy's float64 alt/az; against the
+  basis at the exact apparent direction it stays limited by the rounding of
+  that direction, about 1e-16 over its distance from the observer's
+  celestial pole. Next to the Sun the deflection strength divides by ``1 +
+  p.e``, about 1e-6 there, and the code formed it as ``|p + e|**2 / 2``,
+  which assumes a unit Sun vector; ERFA's is unit only to about 1e-16. It
+  now adds ``1 - |e|**2``, formed exactly once per time. Against a 60-digit
+  reference that takes ERFA's vector as ERFA holds it, 7 directions at each
+  separation, 2 sites x 2 epochs, the largest angle error falls from 3.6e-12
+  to 5.4e-15 rad at 0.0811 deg from the Sun's centre and from 1.9e-14 to
+  3.3e-16 rad at 0.3 deg, and the largest axis-component error from 4.7e-12
+  to 2.4e-15 and from 2.5e-14 to 3.7e-16. Far from the Sun the added term
+  moves only last bits: on 20,000 random directions x 3 sites x 2 epochs,
+  beyond 5 deg from the Sun, 7 axis rows change, by at most 1.1e-16. Next to
+  a celestial pole ``cos(lat) sin(alt) - sin(lat) cos(alt) cos(az)`` cancels
+  and the arcsine of ``sin(dec)`` loses precision, both by about 1e-16 /
+  cos(dec). Where cos(dec) < 1/2 the hour angle now comes from ``sin(alt -+
+  lat) +- 2 sin(lat) cos(alt) {sin, cos}^2(az / 2)``, with the sign of
+  ``sin(dec)``, whose difference ``alt -+ lat`` is exact next to that pole
+  whatever the azimuth, and the declination from an arctangent. Where
+  cos(dec) >= 1/2 hour angle and declination keep their earlier bits (all of
+  1,732,776 random directions over 10 latitudes from -90 to 90 deg). Against
+  50-digit trigonometry on the same float64 inputs, 384 directions from 1e-8
+  to 0.5 rad of both celestial poles at each of 11 latitudes (-90, -89.99,
+  -85, -30.7, 0, 52.9, 78.2, 85, 89.9, 89.99, 90 deg), the largest
+  hour-angle error falls from up to 8.1e-9 rad (4.6e-12 at +-89.99 deg;
+  3e-16 at 0 and +-90 deg, where the earlier form did not cancel) to at most
+  5.0e-16 rad, and the largest declination error from 1.0e-8 to 1.1e-8 rad
+  at every latitude to at most 3.2e-16 rad. The transport angle of a source
+  at the ICRS or FK5 pole (8 longitudes, both poles, 2 sites x 2 epochs)
+  falls from 4.6e-14 to 4.3e-16 rad; at colatitudes 1e-3, 3e-3 and 1e-2 rad
+  it was up to 1.35e-13 rad and is now at most 4.8e-16 rad. At sites at
+  latitude 90, -90 and 89.99 deg (8 longitudes at colatitudes 0 to 0.1 rad
+  of the visible pole, 2 epochs) it is at most 5.2e-16 rad. A ``Time`` array
+  of length one is now taken as its one time by ``tangent_basis_angle`` and
+  ``icrs_tangent_axes_enu`` (one coordinate then gives a scalar angle); more
+  than one time, or more than one location, is refused.
+  ``equatorial_from_horizontal`` broadcasts altitude and azimuth against
+  each other. No characterization pin moves.
+  ``docs/user_guide/jones_terms.rst`` no longer describes the earlier finite
+  differences.
 - **Breaking:** synthetic sources, and every other point source, now have a
   stated reference frequency or a flat spectrum, and random test-source
   declinations keep their resolution at a pole. What changes:
@@ -440,6 +1081,137 @@ Fixed
   6.6e-16 of the largest one, and with the earlier declination step restored all
   eight earlier values reproduce. ``configs/receptor_circular_example.yaml``,
   also random, did not move. The tables held no cell of another platform.
+
+- A ``casa_loc`` layout whose coordinate line is written as CASA writes it,
+  ``# coordsys=LOC (local tangent plane)``, now loads. The loader read only
+  ``#coordsys=`` with no blank and required the value to be exactly ``LOC`` or
+  ``ENU``. That refused ``antenna_layout_examples/example_casa_loc.cfg`` and
+  all 149 of the 241 ``.cfg`` files shipped with casadata (CASA 6.7.6,
+  ``alma/simmos``) that state a ``LOC`` frame; CASA's own ``simutil`` reads the frame from the first
+  letters of the value. The loader now reads ``#``, ``coordsys`` and ``=``
+  with or without blanks and takes the first word of the value. Measured: the
+  example loads (10 antennas), and 143 of those 149 files load; the other 6
+  (ALMA ``aca.cycle*.named.cfg``) are still refused because their rows carry
+  more than six fields. The 92 files stating an ``XYZ`` or ``UTM`` frame are
+  refused as before, now with the frame named.
+- **Breaking:** under ``execution.simulator: mmode``, ``Simulator.run()`` now
+  refuses ``beams.aperture_physics`` with support legs or a Zernike surface,
+  with ``UnsupportedConfigError`` issue ``mmode_aperture_physics`` on
+  ``beams.aperture_physics``, before any solver computation, and
+  ``radiosim validate`` reports it from the document. No test checks the
+  m-mode solver against such a beam, and the m-mode solver ran one with no
+  message: on the compact m-mode fixture of the new test
+  (``_compact_mapping`` in ``tests/unit/test_simulator/test_mmode_aperture_stopgap.py``:
+  one 5.5 Jy ``test_sources`` source, seed 1, at declination -75 deg, 4 m
+  east-west baseline, 2.5 m uniform pupils, 50 to 52 MHz, ``lmax`` 16),
+  measured on the parent ``2e1baec``, a coma surface (``n`` 3, ``m`` 1,
+  0.3 m) ran to a cube that differs from the unaberrated disk's by up to
+  0.645 Jy (coma cube peak 1.55 Jy). This corrects the figure in the message
+  of commit ``b54e78c`` (0.586 Jy on a 1.41 Jy peak), which came from a
+  separate 5.0 Jy source rather than the fixture's 5.5 Jy one; the fractions
+  are unchanged. Measured on single beams at 50 MHz on the same
+  pupil, four 0.1 m legs and every one of the modes ``(2, 2)``, ``(3, 1)``
+  and ``(3, 3)`` made the beam depend on azimuth, and the modes ``(2, 0)``,
+  ``(4, 0)`` and ``(2, 2)`` made it complex. A blockage with a central shadow
+  and no legs still runs: its beam matches the closed-form annular pupil
+  ``2 J1(x)/x - eps^2 2 J1(eps x)/(eps x)`` to ``1.0e-15`` (``eps`` 0.2, 1080
+  directions, 50 and 52 MHz), and on the same fixture its m-mode cube differs
+  from the same run fed that closed form by at most ``4.0e-15`` Jy, ``2.0e-15``
+  of the 1.98 Jy peak, against ``6.1e-16`` of the 2.17 Jy peak for the
+  unblocked disk and its Airy beam. The hint names the affected
+  antennas (the first five, then a count) and the refused legs and modes. The
+  refusal joins any ``mmode_public_*`` issue in one error. It is a stopgap
+  until the governed m-mode change lifts it with a test: it lives in
+  ``MModeSimulator.solve()`` and in the ``validate`` rule set, so a direct
+  ``solve_mmode()`` call bypasses it, and no governed m-mode file changed, so no
+  m-mode ``scientific_sha256`` moved. ``MMODE_ISSUE_MESSAGES`` now also holds
+  ``mmode_point_morphology_malformed`` and ``mmode_aperture_physics``, and two
+  guide sentences from the Gaussian-source stopgap are corrected (which
+  function ``solve()`` calls, and that a malformed shape needs correcting rather
+  than ``rime``). See ``docs/migration_guide.md``.
+
+- An ``aperture_physics`` beam evaluated at many directions in one call no
+  longer stops at the fixed ``2**28`` phase-evaluation cap when the same
+  directions in smaller calls run. The cap bounds one solve of an internal
+  batch (at most 256 directions); a batch over it is now solved as its two
+  halves, each exactly as a call with that half alone would solve it, and
+  only a single direction over the cap is still refused. Measured on the case
+  that failed (``Z_2^2`` of 0.1 m on a 14 m uniform dish at 150 MHz, 260
+  directions at altitude 30 to 90 deg and azimuth every 18 deg): the solve of
+  the first 256 directions stopped at 268,468,992 phase evaluations; one of
+  128 needs 166,201,728. The call now runs and equals separate calls on
+  directions 0:128, 128:256 and 256:260 bit for bit. It is not bit-identical
+  to calls of 36 directions, which group the directions differently: the
+  quadrature orders and the convergence test are set per batch, and the two
+  agree to ``5.8e-16`` (largest ``|e|`` ``0.82``), with 36 of the 260 values
+  equal bit for bit. A call
+  whose batches stay under the cap takes the same path as before. The Ruze
+  diagnostic solves its directions in one solve and keeps its own caps.
+
+- **Breaking:** skyh5 frames, Stokes rows, point sets and logarithmic units.
+  These inputs loaded and are now refused with a ``ValueError`` that names the
+  file (see the migration guide):
+
+  - A HEALPix skyh5 file that states no frame (no ``Header/hpx_frame`` and no
+    ``Header/frame``) is refused by ``pyradiosky_file`` and ``skyh5_multifile``,
+    naming the missing entries. Both read it as ICRS with a warning.
+  - A HEALPix frame name not in lower case (``ICRS``, ``Icrs``, ``GALACTIC``,
+    ``Galactic``), in any of the three places a file can state it, is refused by
+    both loaders. ``skyh5_multifile`` loaded it and ``pyradiosky_file`` refused
+    it through pyradiosky; the rule is now pyradiosky's and astropy's, which know
+    only ``icrs`` and ``galactic``.
+  - ``skyh5_multifile`` refuses a HEALPix ``Data/stokes`` with one, two or three
+    Stokes rows, which pyradiosky cannot read and ``pyradiosky_file`` already
+    refused.
+  - The files of a ``skyh5_multifile`` point set counted as one source list when
+    ``np.allclose`` with ``atol=1e-9`` and its default ``rtol=1e-5`` accepted
+    their longitudes and latitudes: near right ascension 360 deg a source could
+    move 12 arcsec between files (13 arcsec was refused), and 2.5 arcsec in
+    declination near declination 80 deg. A source may now move by at most 1e-9
+    rad on the sky, measured as a great-circle angle, at every position and
+    across right ascension 0. The error gives the largest move.
+  - ``parse_brightness_unit`` refuses a logarithmic unit (``dex(K)``,
+    ``mag(K)``, ``dB(K)``, ``dex(Jy/sr)``). It returned the factor astropy
+    gives for one unit (10 for ``dex(K)``), so a FITS image with
+    ``BUNIT = 'dex(K)'`` and a stored 2.0 loaded as 20 K, and ``mag(K)`` as
+    0.796 K (measured with ``load_fits_image``). The skyh5 loaders already
+    refused these units. A structured unit (``(K, mK)``) was already refused and
+    is now refused with the same message.
+
+- Kelvin values of skyh5 HEALPix files stored in a temperature with an SI
+  prefix, every one from ``qK`` (10^-30) to ``QK`` (10^30), are now the stored
+  value times the exact prefix, rounded once to float64, in
+  ``pyradiosky_file``, ``skyh5_multifile`` and ``load_skyh5``. Positive powers
+  of ten up to 10^22 are exact float64 values, so a prefix up to 10^±22 is
+  applied in NumPy by multiplying or dividing by an exact number (``mK``
+  divides by ``1000.0``; ``0.001`` is not exact). For ``q``, ``r``, ``y``,
+  ``Y``, ``R`` and ``Q`` (10^±24 to 10^±30) no float64 holds the power of ten,
+  so each value is computed in exact integer arithmetic, about 0.7 µs per value
+  (10^6 values, one machine). The loaders multiplied by the float ``0.001``:
+  over 768 values of one NSIDE-4 file in mK (``lognormal(0, 3)`` with Q, U and
+  V given random signs, drawn from ``numpy.random.default_rng(117)``), 95
+  float64-stored values were 1 ulp from the correctly rounded value, and 111
+  float32-stored values drawn next from the same generator (103 from a fresh
+  ``default_rng(117)``); none are now. Over 5,008 signed values across the
+  float64 range, every prefix from ``qK`` to ``QK`` gives the correctly rounded
+  product, subnormal results, infinities and the sign of zero included. In the
+  valid-file corpus of 1,942 loads, 188 of the 288 loads of mK and uK files
+  change: those with float64 maps (the ``precise`` preset), in the maps, Q, U
+  and V only, by at most 1 ulp. The 100 with float32 maps (``standard`` and
+  ``fast``) and the other 1,654 loads are identical in every field. A prefix
+  that is not a power of ten (``0.3 K``) is multiplied as before (row 104).
+
+- Building or replacing a ``HealpixData`` with a full-length ``hpx_inds`` no
+  longer sorts it to look for a duplicate pixel. Measured with one float32
+  channel, natural and permuted order, on one machine under load (load average
+  about 190): at NSIDE 1024, build 2.7 s and 6.8 s and ``replace`` 1.7 s and
+  5.4 s before, 0.96 s and 0.05 s and 0.24 s and 0.06 s now; at NSIDE 4096,
+  build 49 s and 136 s before, 1.2 s and 1.3 s now, and peak memory 9.2 GB
+  before, 3.5 GB now. A duplicate is still refused with the same message;
+  over 288 test arrays the new check and ``np.unique`` agree. A ``HealpixData``
+  unpickled from a pickle written before ``is_sparse`` was stored (fix 32's
+  commits ``8c09e0f`` and ``baead7b``) raised ``KeyError: '_is_sparse'``; its
+  answer is now worked out when it is unpickled.
 
 - An antenna name holding NUL is refused when the instrument is resolved,
   naming the antenna, before any run and whatever the output. HDF5,
@@ -588,6 +1360,145 @@ Fixed
     ``racs`` load sends ``TOP max_rows`` and never compares the rows it gets
     with it, so one cut off there neither warns nor drops its band.
 
+- ``subtract_bright_sources`` fills the subtracted pixels with a method you
+  choose, recorded in the result. The old fill is removed: it seeded every hole
+  with the mean of the whole channel, band-limited at ``3 nside - 1`` although
+  its docstring said ``2 nside``, compared its step with the largest value of
+  the whole channel, and returned after 80 iterations without error whether
+  or not that test was met. Measured on NSIDE 32 holes of 2, 3 and 5 pixels at
+  colatitude 80 deg, longitude 20 deg: with a dipole background ``20 + 10 n.a``
+  K, ``a`` the unit vector along (0.3, -0.5, 0.81), the filled pixels were 3.9 to 4.4 K wrong where the truth spans 1.0 to 2.9 K
+  across the hole, and with a step tolerance of 1e-12 (never met) it returned
+  after 1, 5, 20, 80 and 400 iterations without error. On the real-map sample
+  below it left 78 to 104 Jy of each 100 Jy source in the four quiet fields.
+
+  - **Breaking:** ``inpaint_method`` is required whenever
+    ``inpaint_mask_sigma > 0`` (the default 3) and refused when it is 0, as is
+    every other ``inpaint_*`` argument. ``"harmonic"`` also needs
+    ``inpaint_lmax`` (0 to ``3 nside - 1``, no default); ``inpaint_rtol`` and
+    ``inpaint_max_iterations`` (defaults 1e-6 and 1000, before 1e-3 and 80)
+    belong to it and are refused with the other methods. The choice, the band
+    limit, the tolerances and the iterations taken in each channel are in
+    ``source_subtraction_report.inpaint`` (``InpaintSettings``, new; ``None``
+    when nothing was inpainted), which is saved with the provenance in skyh5
+    files. A map subtracted without inpainting now records
+    ``source_subtraction_method="gaussian_fit"`` (it recorded
+    ``"gaussian_fit_inpaint"``).
+  - ``"minimum_curvature"``: a thin-plate spline, the minimum-curvature surface
+    of Remazeilles, Dickinson & Banday (2015) section 3.4.2, through the known
+    pixels within 3 neighbour steps of each hole, on the plane tangent at the
+    hole's centre. The paper does not say which pixels its spline used; the
+    ring is this implementation's choice. A uniform slope on that plane comes
+    back to rounding: at most 3.6e-14 K on values of 20 to 39 K over six NSIDE
+    32 holes (one pixel, discs of 2 and 5 pixels, near the north pole, across
+    RA 0, and an elongated 12 by 2.4 pixel hole). A quadratic ``20 + 30
+    (n.b)^2`` K is not exact: 0.03 % of its span across a 2-pixel disc and 0.25
+    % across a 5-pixel disc.
+  - ``"harmonic"``: each hole starts at the mean of the known pixels bordering
+    it; the channel is taken to harmonics up to ``inpaint_lmax`` and back and
+    only the hole pixels are replaced, until converged. Converged means the
+    remaining change estimated from the last two steps, ``d_k rho / (1 - rho)``
+    with ``rho = d_k / d_(k-1)``, is at most ``inpaint_rtol`` times the largest
+    absolute value of the known pixels bordering the holes (or ``d_k`` below 100
+    float64 epsilons of it); otherwise it raises after
+    ``inpaint_max_iterations``. A map band-limited at ``lmax`` 8 came back to at
+    most 2.2e-8 K (values up to 31.6 K) in 6 to 20 iterations over holes of 2
+    and 5 pixels and one across RA 0 (NSIDE 32, ``rtol`` 1e-9); the quadratic
+    above, band-limited at 2, to 6e-10 K. At the full band limit 95 on a
+    5-pixel hole (the same map, ``rtol`` 1e-6) it had not converged after 1000
+    or 5000 iterations (last step 1.3e-4 and 2.4e-5 K against a target of
+    1.9e-5 K) and raised. The two-step estimate can stop early when the steps
+    do not shrink geometrically (the review measured 4.1e-5 K from the fixed
+    point after 2 iterations against a target of about 6e-6 K: band-limited
+    at 8, a 13-pixel hole, ``lmax`` 8), and on an exactly constant 5 K map the
+    transform's own error (4.5e-4 K at ``lmax`` 95 for a 13-pixel hole, 5.8e-6
+    K at 64 for a 79-pixel hole, the review's figures) keeps it from
+    converging, so it raises there although the seed is already the answer.
+  - ``"fitted_background"``: each filled pixel takes the planar background of
+    its source's own Gaussian fit (the source with the nearest centre pixel
+    where holes overlap). For a source of the fit's own form on a slope that is
+    planar on the fit's tangent plane, the pixels within 2 pixels of the source
+    came back to within 1.1e-13 K of that slope at three positions (colatitude 80 deg,
+    3 deg and 88 deg; NSIDE 32, ``precise``).
+  - Under every method: a hole with no known pixel around it raises, and so
+    does a fill that takes a pixel of a channel that was positive at every
+    finite pixel to zero or below (``InpaintError``, a ``ValueError``); NaN
+    pixels are not judged, and a channel with a finite pixel at or below zero,
+    or with no finite pixel, is not checked. Non-finite pixels, such
+    as the outside of a partial-sky map densified with NaN, are not known: the
+    two local fills skip them, the harmonic fill raises. Sparse maps are still
+    refused before any subtraction. Each channel is filled with its own mask,
+    so ``gate_mode="per_channel"`` leaves the channels it did not subtract
+    unchanged under every method.
+  - Real map, compared with the known truth. Sample: the Remazeilles et al.
+    (2015) 408 MHz Haslam map averaged to NSIDE 128, eight 100 Jy Gaussians of
+    FWHM 2 pixels added, subtracted with a catalogue at a 10 Jy limit,
+    ``precise``. Four sit next to bright Galactic structure (l, b = 15, 1.5;
+    80, 1.5; 300, -1; 0, 4 deg) and four in quiet fields (150, 60; 250, -55;
+    40, 75; 200, -30 deg). Metrics: the rms error of the filled pixels against
+    the truth, and the net flux left (positive) or taken (negative) within 6
+    pixels of the source, against the truth.
+
+    =======================  ==================  ==================  ===================  ==================
+    method                   quiet: fill rms     quiet: net flux     structure: fill rms  structure: net flux
+    =======================  ==================  ==================  ===================  ==================
+    minimum_curvature        0.20 to 0.28 K      -0.18 to +0.91 Jy   1.8 to 32.0 K        +1.1 to +208 Jy
+    fitted_background        0.15 to 0.54 K      -0.72 to +1.51 Jy   4.6 to 66.5 K        -85 to +16 Jy
+    harmonic, lmax 64        0.90 to 1.65 K      -10.7 to +8.3 Jy    29 to 55 K           -268 to +42 Jy
+    harmonic, lmax 128       1.09 to 2.96 K      -1.8 to +18.1 Jy    24 to 53 K           +119 to +305 Jy
+    removed fill             12 to 17 K          +78 to +104 Jy      79 to 296 K          -1107 to -288 Jy
+    no fill                  --                  -0.65 to +1.58 Jy   --                   -76 to +15 Jy
+    =======================  ==================  ==================  ===================  ==================
+
+    Next to Galactic structure the Gaussian fit itself is off (the "no fill"
+    row), and no method recovers the truth there. At ``lmax`` 255 the harmonic
+    fill did not converge on this map. The test is
+    ``tests/unit/test_core/test_sky_inpaint_real_map.py``; it reads the map from the
+    astropy download cache and is skipped when it is not there.
+  - **Results change:** every map subtracted with inpainting. A 100 Jy source
+    subtracted with its catalogue on a flat background (NSIDE 32, ICRS and
+    Galactic grids) now leaves 0.052 and 0.046 Jy under
+    ``minimum_curvature``, 0.034 and 0.028 Jy under ``harmonic`` at ``lmax``
+    32, 0.027 and 0.023 Jy under ``fitted_background``, where the removed fill
+    left 0.018 and 0.015 Jy; the frame test's tolerance rose from 0.05 to
+    0.06 Jy for this. No characterization test subtracts sources, so no pin
+    moved.
+  - The detection limit of the ``subtract_bright_sources`` entry below, again
+    for each method (same sample: one source on 5 K at six positions, 14 fluxes
+    from 15 to 3000 Jy, FWHM 1.5 to 5 pixels, 10 Jy limit, ``precise``, 672
+    maps per NSIDE; the harmonic fill at ``lmax = nside``, measured at NSIDE 16
+    only). Maps counted removed with 10 Jy or more left, the most left, and the
+    smallest source among them:
+
+    - ``minimum_curvature``: NSIDE 16: 26 (32.24 Jy of 3000 Jy; 15 Jy at FWHM 5
+      pixels, 10.03 Jy left); NSIDE 32: 10 (13.50 Jy of 3000 Jy; 15 Jy, 10.35
+      Jy left); NSIDE 64: 1 (10.03 Jy of 53.35 Jy). The fill puts the unsubtracted
+      wings of a wider source back into the hole, where the report sees them,
+      so more sources are ``INCOMPLETE`` than before: the review's 100 Jy source
+      of FWHM 4 pixels at NSIDE 32, RA 140 deg, Dec 30 deg leaves 38.25 Jy and
+      is ``INCOMPLETE``.
+    - ``fitted_background``: NSIDE 16: 69 (33.60 Jy of 3000 Jy; 39.31 Jy at FWHM
+      5 pixels, 10.42 Jy left); NSIDE 32: 17 (13.72 Jy of 3000 Jy; 63.63 Jy,
+      10.43 Jy left); NSIDE 64: 1 (10.31 Jy of 707 Jy). The review's 100 Jy
+      source above leaves 10.24 Jy and is counted removed.
+    - ``harmonic``: NSIDE 16: 21 (23.42 Jy of 1853 Jy; 24.28 Jy at FWHM 4
+      pixels, 10.98 Jy left).
+
+    Comparing the fitted baseline with a plane fitted to the known pixels 1 to
+    3 pixels outside the patch does not close these: on the sample it marked
+    21 of the 26, 5 of the 10 and none of the 1 ``minimum_curvature`` maps
+    above, and 28 of 69, 6 of 17 and none of 1 ``fitted_background`` maps,
+    marking no map with less than 10 Jy left; even the exact background leaves
+    4 and 22 of the NSIDE 16 cases, because the rest is flux beyond the patch
+    that the fitted Gaussian under-reads. On the real-map sample it misjudged
+    the flux the baseline absorbed by 1.0 to 8.2 Jy in the quiet fields and by
+    128 to 667 Jy next to Galactic structure, which would mark correctly removed sources
+    ``INCOMPLETE``. It is therefore not used, and the limit stands as stated.
+- A point catalogue combined with both a ``gate_mode="per_channel"`` map and a
+  ``gate_mode="reference"`` map raises ``ValueError``. It was cut for the
+  per-channel map without a message, which is wrong for the reference map;
+  no single cut matches both.
+
 - The UVFITS export of a ``complex64`` (``fast`` preset) result rounds each
   visibility to ``complex64`` once instead of twice. The convention-mapped cube
   was cast to ``complex64`` before pyuvdata phased it, and the phasing then
@@ -629,9 +1540,10 @@ Fixed
   Gaussian axes are exact instead of finite differences. The Gaussian axes
   (``icrs_tangent_axes_enu``) were differences of Astropy
   ``directional_offset_by`` points, and Astropy's ``offset_by`` ignores the
-  sign of the step for a start point with ``cos(lat) < 1e-12``; both axes of
-  such a source were ``[0, 0, 0]`` to rounding and it was solved as a point
-  source. End to end through ``rime`` (60 x 20 arcsec FWHM at PA 30 deg, RA
+  sign of the step for a start point with ``cos(lat) < 1e-12``; for such a
+  source the East axis was exactly ``[0, 0, 0]`` and the North axis nearly so
+  (exactly 0 at the pole, norm 9.3e-9 at colatitude 5e-13 rad), and it was
+  solved as a point source. End to end through ``rime`` (60 x 20 arcsec FWHM at PA 30 deg, RA
   0.6 rad, sites at latitude +-85 deg, the 10 km east-west baseline, first of
   two times), the Gaussian-to-point amplitude ratio at the pole was 1 at both
   100 and 150 MHz and is now 0.066490 and 0.002245 (north pole), 0.082293 and
@@ -641,7 +1553,8 @@ Fixed
   The new module ``core/apparent_tangents.py`` differentiates Astropy's
   pressure-zero ICRS to AltAz map (solar light deflection, aberration, one
   rotation) analytically, with the parameters from Astropy's ``erfa_astrom``.
-  Measured against a 60-digit reference on 1,000 random directions at each of
+  Measured against a 60-digit reference (the unit tests' oracle runs at 50
+  digits) on 1,000 random directions at each of
   2 sites and 2 epochs, the largest transport-angle error (absolute, in the
   basis at Astropy's float64 alt/az) falls from 7.2e-12 to 2.2e-15 rad in
   ICRS, 9.7e-12 to 8.0e-16 in Galactic and 1.3e-11 to 1.2e-15 in FK5
@@ -652,10 +1565,13 @@ Fixed
   envelopes change accordingly. Next to the Sun the finite differences were
   further off: on 7 directions at each separation (one site and epoch) the
   angle error was up to 1.6e-9 rad at 0.3 deg from the Sun's centre and 1.0e-2
-  rad at 0.0811 deg, and is now at most 4.1e-15 rad at both. The angle no
+  rad at 0.0811 deg. It became at most 4.1e-15 rad at both against a
+  reference that re-normalises ERFA's Sun vector, but 3.6e-12 rad against
+  that vector as ERFA holds it (corrected in a later entry). The angle no
   longer uses ``offset_by`` or a copy of its 1e-12 threshold, accepts
-  coordinates of any shape, and raises ``ValueError`` for an array of times or
-  for a frame whose map to ICRS is not a rotation (FK4 or an apparent frame;
+  coordinates of any shape, and raises ``ValueError`` for an array of times
+  (in ``icrs_tangent_axes_enu`` too, and, until a later entry, for one of
+  length one) or for a frame whose map to ICRS is not a rotation (FK4 or an apparent frame;
   the solvers pass ICRS and Galactic coordinates). One limit is unchanged and
   is now in the docstring of ``tangent_basis_angle``: the angle follows
   catalogue North alone, and light deflection shears the map, so it differs
@@ -756,8 +1672,9 @@ Fixed
 
   - a run UVFITS cannot hold (c): unevenly spaced or unequal channels, a channel
     width that is not the spacing (the 100, 150, 200 MHz example of the CLI help
-    with ``--format uvfits``), more than 255 antennas, or an antenna number above
-    16777216 (above 254 at first; see the ``antenna_numbering`` entry);
+    with ``--format uvfits``), or an antenna number above 16777216 (above 254
+    at first; see the ``antenna_numbering`` entry). More than 255 antennas was
+    refused here too at first; that rule is removed (first entry under Added);
   - for UVFITS, antenna names longer than 8 characters or not ASCII, antenna
     diameters that are not exact in single precision, and a telescope name that
     is not ASCII (c). UVFITS refused each of these after the run before as well
@@ -814,11 +1731,12 @@ Fixed
   reference frequency and units of a skyh5 file (``load_skyh5`` follows
   ``pyradiosky_file``, except for the native polarized files it restores
   itself). The two loaders still differ for some files: ``skyh5_multifile``
-  takes one channel per file, reads a HEALPix file with fewer than four Stokes
-  rows, a frame name that is not all lower case (``ICRS``, ``Galactic``) and a
-  file not named ``.skyh5``, which ``pyradiosky_file`` refuses, and returns a
-  NESTED file in RING order (see :ref:`skyh5-file-rules`). Results change for
-  these files:
+  takes one channel per file, reads a file not named ``.skyh5``, which
+  ``pyradiosky_file`` refuses, and returns a NESTED file in RING order (see
+  :ref:`skyh5-file-rules`). Two differences this entry first listed, a HEALPix
+  file with fewer than four Stokes rows and a frame name not in lower case, are
+  now refused by both loaders (see the entry on skyh5 frames and point sets
+  above). Results change for these files:
 
   - A HEALPix file in the Supergalactic frame loaded through ``pyradiosky_file``
     as a Galactic map with the same pixel values, because the loader looked for
@@ -830,7 +1748,8 @@ Fixed
     pyradiosky looks for it. A HEALPix file with the text entry ``Header/frame``
     and no ``Header/hpx_frame`` was read as ICRS whatever the entry said, and one
     with a text ``Header/hpx_frame`` raised a ``KeyError``. A file that states no
-    frame is still ICRS, as in pyradiosky, now with a warning that names it. A
+    frame is now refused by both loaders (see the entry on skyh5 frames and
+    point sets above; this entry first kept it ICRS with a warning). A
     frame group without a ``frame`` entry, which pyradiosky reads as ICRS without
     a warning, is refused.
   - The default reference frequency of a ``pyradiosky_file`` point source file is
@@ -995,12 +1914,12 @@ Fixed
   rejected. An empty Stokes I field is 1 Jy in DP3 and 0 Jy in OSKAR and
   WSClean. A format without a Stokes I column gives 1 Jy in DP3 and 0 Jy in
   WSClean, and OSKAR refuses the file. RadioSim dropped such a row, or kept it
-  at 0 Jy with ``LogarithmicSI=false``; it now rejects an empty or missing
-  Stokes I. A ``GAUSSIAN`` row with an empty or missing ``MajorAxis`` or
-  ``MinorAxis``, or an empty or missing ``Orientation`` with unequal axes, is
-  rejected too: an empty field is 1 arcsec or 1 deg in DP3 and 0 in the others,
-  and RadioSim used 0. ``LogarithmicSI`` words DP3 reads by their first letter
-  only (``tru``) are still rejected.
+  at 0 Jy with ``LogarithmicSI=false``. An empty or missing ``MajorAxis`` or
+  ``MinorAxis`` of a ``GAUSSIAN`` row, or an empty or missing ``Orientation``
+  with unequal axes, is 1 arcsec or 1 deg in DP3 and 0 in the others, and
+  RadioSim used 0. These were rejected in this release first; the entry for
+  ``empty_field_convention`` above now reads them as the stated reader does.
+  ``LogarithmicSI`` is read by its first letter (see above).
 
   More rejected rows raise a ``ValueError`` naming the file and the line. A
   position field without a number, such as ``h`` or ``d``, raised a bare
@@ -1141,7 +2060,10 @@ Fixed
   and 200 deg, Dec -20, 30 and -5 deg. "Left" is the map's total flux above the
   background, summed by the test, not read from the report. The numbers depend
   on the position, the preset, the width, the source flux and the NSIDE, and
-  are not bounds.
+  are not bounds. They were measured with the global-mean harmonic fill that
+  the inpainting entry above removes; every number that depends on what the
+  fill put back (the flux left after a subtraction) moves with the fill now
+  chosen, and that entry gives the detection limit again for each method.
 
   - **Breaking:** ``gate_mode`` has no default. ``"reference"`` decides once per
     source, at ``frequency_hz``, for every channel; ``"per_channel"`` decides
@@ -1195,13 +2117,19 @@ Fixed
     3000 Jy (12 spaced evenly in log, plus 53.35 and 94.87 Jy) under both
     presets (4032 maps), and at FWHM 3.5 to 5 pixels with 25 to 65 Jy in steps
     of 2.5 Jy under ``precise`` (1224 maps). The two presets gave the same
-    status in all 2016 pairs, with the flux left within 0.021 Jy.
+    status in all 2016 pairs, with the flux left within 0.021 Jy for our
+    construction of the float32 maps (an independent construction of the same
+    sample gave 0.012 Jy).
 
     * The report estimates what a detected source left as the fitted
       Gaussian's flux outside the patch plus what inpainting put back. The
       fit's planar baseline absorbs part of the source, which stays in the map
-      uncounted (in four maps checked, the baseline's excess over the true
-      background inside the patch was 42 to 91 % of the shortfall), so the
+      uncounted (in four maps at NSIDE 32, ``precise`` -- 100 Jy at FWHM 4
+      pixels, RA 140 deg, Dec 30 deg; 100 Jy at FWHM 3 pixels, RA 20 deg, Dec
+      10 deg; 3000 Jy at FWHM 2.5 pixels, RA 140 deg, Dec 30 deg; 100 Jy at FWHM
+      5 pixels, RA 80 deg, Dec -20 deg -- the baseline's excess over the true
+      background inside the patch was 42 to 91 % of the shortfall; an
+      independent check of 14 maps of the review cases gave 42 to 94 %), so the
       estimate reads low by a share of the source's flux that grows on coarser maps: the flux
       left minus the estimate was 0.15 to 8.6 % of the source at NSIDE 16, 0.03
       to 2.5 % at NSIDE 32 and 0.01 to 0.6 % at NSIDE 64. Where the estimate
@@ -1233,8 +2161,8 @@ Fixed
       disjointness check, so beside a catalogue of the same source the source
       is counted twice: under the default policy the combined map held 3012.83
       Jy for the 3000 Jy source of FWHM 2.5 pixels at RA 140 deg, Dec 30 deg
-      (NSIDE 32), and 111.10 Jy for the 100 Jy one of FWHM 4 pixels. The fix
-      is a local background model in the fit, queued separately.
+      (NSIDE 32), and 111.10 Jy for the 100 Jy one of FWHM 4 pixels. Fixed
+      later by measuring the flux left (row 121).
     * The gate reads the capped fit's integrated flux, so a source wider than
       the cap can be counted below the threshold and left whole, with the map
       ``ABOVE_THRESHOLD``. Where that starts depends on the source's flux. At
@@ -1291,9 +2219,13 @@ Fixed
     is 1.1e-7 K under ``precise`` and 4.8e-7 K (one float32 step at 5 K) under
     ``standard``; over eight draws of three positions (drawn in turn from one
     ``default_rng(11)``, each draw RA uniform in [0, 2 pi) then Dec = arcsin of
-    a uniform in [-0.8, 0.8]) it is up to
-    1.4e-3 K (``precise``) and 3.8e-4 K (``standard``), median 2.6e-6 K and
-    4.8e-7 K.
+    a uniform in [-0.8, 0.8]) it is up to 3.8e-4 K under ``standard``
+    (median 4.8e-7 K), reproduced exactly by an independent construction of
+    the same maps. Under ``precise`` the figure depends on round-off in how the
+    float64 map is built and is not reproducible from the seed alone: we
+    measured up to 1.4e-3 K (median 2.6e-6 K), an independent construction of
+    the same draws 4.7e-5 K (median 4.7e-7 K), and further draws of the same
+    generator reached 4.1e-3 K.
 
   See ``docs/migration_guide.md``.
 - **Breaking:** under ``execution.simulator: mmode``, ``Simulator.run()`` now

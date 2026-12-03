@@ -25,7 +25,7 @@ override is declared rather than inherited.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Final, cast
 
 import numpy as np
@@ -49,6 +49,10 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
     from radiosim.io.config import ConfigIssue
 
 __all__ = [
+    "MMODE_APERTURE_PHYSICS_CODE",
+    "MMODE_APERTURE_PHYSICS_MESSAGE",
+    "MMODE_FIXED_POLARIZATION_CODE",
+    "MMODE_FIXED_POLARIZATION_MESSAGE",
     "MMODE_M1_SCALAR_ONLY_CODE",
     "MMODE_M1_SCALAR_ONLY_MESSAGE",
     "MMODE_POINT_MORPHOLOGY_CODE",
@@ -56,6 +60,7 @@ __all__ = [
     "MMODE_POINT_MORPHOLOGY_MALFORMED_MESSAGE",
     "MMODE_POINT_MORPHOLOGY_MESSAGE",
     "MModeSimulator",
+    "aperture_physics_issues",
     "point_morphology_issues",
     "static_public_capability_issues",
 ]
@@ -80,6 +85,22 @@ MMODE_POINT_MORPHOLOGY_MALFORMED_MESSAGE: Final = (
     "execution.simulator='mmode' refuses a malformed point-source shape: a "
     "positive minor axis with a zero major axis, a negative axis, or a "
     "non-finite axis is neither a point nor a Gaussian; correct the shape."
+)
+
+#: The exact ``mmode_aperture_physics`` code and message.
+MMODE_APERTURE_PHYSICS_CODE: Final = "mmode_aperture_physics"
+MMODE_APERTURE_PHYSICS_MESSAGE: Final = (
+    "execution.simulator='mmode' does not yet support beams.aperture_physics "
+    "support legs or a Zernike surface; use rime or remove them. A central "
+    "blockage alone is supported."
+)
+
+#: The exact ``mmode_fixed_polarization`` code and message.
+MMODE_FIXED_POLARIZATION_CODE: Final = "mmode_fixed_polarization"
+MMODE_FIXED_POLARIZATION_MESSAGE: Final = (
+    "execution.simulator='mmode' scales Q, U and V with Stokes I; a point "
+    "source whose polarization stays fixed in Jy (fixed_polarization_mask, as "
+    "a BBS file read with polarization_spectrum='fixed') requires rime."
 )
 
 #: How many offending rows a morphology hint names before it only counts.
@@ -323,20 +344,23 @@ class MModeSimulator(VisibilitySimulator):
         direction ledger; the authoritative complete frozen-direct
         gate then runs before any result exists.
 
-        Before ``solve_mmode`` is called, the point-source shapes are checked
-        here (the D14 stopgap, see :meth:`validate_point_morphology`).  A
-        Gaussian or malformed row raises ``UnsupportedConfigError`` together
-        with every public-scope issue ``solve_mmode`` would itself raise, so
-        all refusals are reported at once.  The check lives in this strategy,
-        not in the governed solver, so it guards ``Simulator.run()`` only: a
-        direct call to ``solve_mmode`` bypasses it.
+        Before ``solve_mmode`` is called, two stopgaps are checked here: the
+        point-source shapes (the D14 stopgap, :func:`point_morphology_issues`)
+        and the aperture-physics beams (:func:`aperture_physics_issues`).  A
+        refused input raises ``UnsupportedConfigError`` together with every
+        public-scope issue ``solve_mmode`` would itself raise, so all refusals
+        are reported at once.  The checks live in this strategy, not in the
+        governed solver, so they guard ``Simulator.run()`` only: a direct call
+        to ``solve_mmode`` bypasses them.
 
         Raises
         ------
         radiosim.io.config_resolution.UnsupportedConfigError
             If a point source is Gaussian or malformed
             (``mmode_point_morphology``, ``mmode_point_morphology_malformed``),
-            or for any ``mmode_public_*`` issue.
+            if a beam carries aperture-physics support legs or a Zernike
+            surface (``mmode_aperture_physics``), or for any
+            ``mmode_public_*`` issue.
         radiosim.core.mmode.frame.MModeHorizonUnresolved
             If either horizon census cannot be certified.
         radiosim.core.mmode.solver.MModeTruncationGateFailed
@@ -347,14 +371,16 @@ class MModeSimulator(VisibilitySimulator):
         from radiosim.core.mmode import solver
         from radiosim.io.config_resolution import UnsupportedConfigError
 
-        morphology = _request_morphology_issues(request)
-        if morphology:
+        stopgap = (
+            *_request_morphology_issues(request),
+            *aperture_physics_issues(request.beam_system.state.resolved.assignments),
+            *_request_fixed_polarization_issues(request),
+        )
+        if stopgap:
             public = solver._rejects_public_capability(  # pyright: ignore[reportPrivateUsage]
                 request
             )
-            raise UnsupportedConfigError(
-                [*cast("list[ConfigIssue]", public), *morphology]
-            )
+            raise UnsupportedConfigError([*cast("list[ConfigIssue]", public), *stopgap])
         return solver.solve_mmode(request)
 
 
@@ -497,6 +523,106 @@ def _request_morphology_issues(request: SkySolveRequest) -> tuple[ConfigIssue, .
     )
 
 
+def aperture_physics_issues(assignments: Sequence[Any]) -> tuple[ConfigIssue, ...]:
+    """Return the aperture-physics stopgap issue for resolved beam assignments.
+
+    No test checks the m-mode solver against an aperture-physics beam with
+    support legs or a Zernike surface, which make the beam depend on azimuth
+    (legs, modes with ``m != 0``) or complex (modes with even ``m``, including
+    ``m = 0``), so such a beam is refused under m-mode until the governed
+    m-mode change lifts it with a test.  A blockage with a central shadow and no
+    support legs is accepted: it is real and axisymmetric, and its m-mode
+    result was measured against the closed-form annular-pupil beam.
+
+    Parameters
+    ----------
+    assignments : sequence of ResolvedBeamAssignment
+        The resolved per-antenna beam assignments.
+
+    Returns
+    -------
+    tuple of ConfigIssue
+        One ``mmode_aperture_physics`` issue on ``beams.aperture_physics``
+        whose hint names the affected antennas (the first five, then a count)
+        and the refused children, or an empty tuple.
+    """
+    from radiosim.io.config import ConfigIssue
+
+    affected: list[Any] = []
+    legs: set[float] = set()
+    modes: set[tuple[int, int]] = set()
+    for assignment in assignments:
+        aperture = getattr(assignment, "aperture_physics", None)
+        if aperture is None:
+            continue
+        blockage = aperture.blockage
+        assignment_legs = () if blockage is None else blockage.support_legs
+        surface = aperture.zernike_surface
+        if not assignment_legs and surface is None:
+            continue
+        affected.append(assignment.antenna_id)
+        legs.update(leg.position_angle_deg for leg in assignment_legs)
+        if surface is not None:
+            modes.update((mode.n, mode.m) for mode in surface.modes)
+    if not affected:
+        return ()
+    named = [
+        f"number {antenna.number} ({antenna.name!r})"
+        for antenna in affected[:_NAMED_ROWS]
+    ]
+    rest = len(affected) - len(named)
+    listing = ", ".join(named) + (f", and {rest} more" if rest else "")
+    noun = "antenna" if len(affected) == 1 else "antennas"
+    children: list[str] = []
+    if legs:
+        angles = ", ".join(format(angle, "g") for angle in sorted(legs))
+        children.append(f"support legs at {angles} deg")
+    if modes:
+        pairs = ", ".join(f"({n}, {m})" for n, m in sorted(modes))
+        children.append(f"Zernike modes (n, m) {pairs}")
+    hint = (
+        f"{len(affected)} {noun} carry it: {listing}; refused: "
+        f"{' and '.join(children)}."
+    )
+    return (
+        ConfigIssue(
+            "beams.aperture_physics",
+            MMODE_APERTURE_PHYSICS_CODE,
+            MMODE_APERTURE_PHYSICS_MESSAGE,
+            hint,
+            stage="unsupported",
+        ),
+    )
+
+
+def _request_fixed_polarization_issues(
+    request: SkySolveRequest,
+) -> tuple[ConfigIssue, ...]:
+    """Refuse point sources whose polarization stays fixed in Jy.
+
+    The m-mode kernel scales every Stokes parameter of a power-law source with
+    Stokes I, so a row marked by ``fixed_polarization_mask`` would be solved
+    with a polarization spectrum it does not have.
+    """
+    from radiosim.io.config import ConfigIssue
+
+    arrays = request.source_arrays
+    if arrays is None:
+        return ()
+    mask = arrays.get("fixed_polarization_mask")
+    if mask is None or not bool(np.any(mask)):
+        return ()
+    return (
+        ConfigIssue(
+            "sky_model",
+            MMODE_FIXED_POLARIZATION_CODE,
+            MMODE_FIXED_POLARIZATION_MESSAGE,
+            f"{int(np.sum(mask))} source(s) carry it.",
+            stage="unsupported",
+        ),
+    )
+
+
 def static_public_capability_issues(
     *,
     sky_representation: str,
@@ -515,7 +641,9 @@ def static_public_capability_issues(
     therefore decides on the requested representation alone, which is
     complete: under ``point_sources`` setup refuses any sky that would still
     carry a HEALPix payload.  The spectrum rule reads the loaded point-source
-    columns, so it cannot fire here and is applied at ``run()``.
+    columns, so it cannot fire here and is applied at ``run()``.  The
+    aperture-physics stopgap (:func:`aperture_physics_issues`) needs only the
+    resolved beam assignments, so it is applied here as well.
 
     Parameters
     ----------
@@ -532,7 +660,8 @@ def static_public_capability_issues(
     Returns
     -------
     tuple of ConfigIssue
-        The ``mmode_public_*`` issues, empty when none applies.
+        The ``mmode_public_*`` issues and any ``mmode_aperture_physics``
+        issue, empty when none applies.
     """
     from types import SimpleNamespace
 
@@ -553,4 +682,9 @@ def static_public_capability_issues(
     issues = solver._rejects_public_capability(  # pyright: ignore[reportPrivateUsage]
         cast("SkySolveRequest", view)
     )
-    return tuple(cast("list[ConfigIssue]", issues))
+    aperture = (
+        ()
+        if beam_assignments is None
+        else aperture_physics_issues(beam_assignments.assignments)
+    )
+    return (*cast("list[ConfigIssue]", issues), *aperture)

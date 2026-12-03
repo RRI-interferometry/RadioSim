@@ -64,7 +64,7 @@ def test_pysm3_region_returns_sparse_partial_sky(monkeypatch):
         components="s1",
         nside=8,
         frequencies=np.array([150e6]),
-        region=SkyRegion.cone(180.0, -30.0, 10.0),
+        region=SkyRegion.sky_circle(180.0, -30.0, 10.0),
         precision=precision,
     )
 

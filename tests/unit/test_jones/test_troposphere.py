@@ -46,6 +46,7 @@ zenith; the day of year against astropy over nineteen years of dates.
 from __future__ import annotations
 
 import math
+import sys
 
 import numpy as np
 import pytest
@@ -79,7 +80,13 @@ _TIME_MJD = 60_676.0
 
 
 def _directions(alt_deg) -> DirectionBatch:
-    alt = np.radians(np.atleast_1d(np.asarray(alt_deg, dtype=np.float64)))
+    return _directions_rad(
+        np.radians(np.atleast_1d(np.asarray(alt_deg, dtype=np.float64)))
+    )
+
+
+def _directions_rad(alt_rad) -> DirectionBatch:
+    alt = np.atleast_1d(np.asarray(alt_rad, dtype=np.float64))
     az = np.linspace(0.0, 2.0 * np.pi, alt.size, endpoint=False)
     return DirectionBatch.from_horizontal(
         alt_rad=alt,
@@ -422,6 +429,306 @@ def test_the_refusal_names_the_first_offending_elevation() -> None:
         assert repr(second) not in message
 
 
+# ---------------------------------------------------------------------------
+# Just above the horizon, and past the zenith
+# ---------------------------------------------------------------------------
+
+#: The largest finite float64, from the interpreter rather than the module.
+_FLOAT64_MAX = sys.float_info.max
+#: Niell evaluated in 40-digit ``mpmath`` from the printed coefficients.
+_MP, _REFERENCE_HYDROSTATIC, _REFERENCE_WET = niell_reference.mpmath_reference(40)
+#: An elevation where ``1 / sin(el)``, 1e310, has no float64 value.
+_GRAZING_RAD = 1e-310
+
+
+def _reference_t_phase(mapping: object, *, zenith_m: float) -> object:
+    """``2 pi nu ZHD m / c`` at the term's test frequency, in 40 digits."""
+    mp = _MP
+    return (2 * mp.pi * mp.mpf(1.5e8) * mp.mpf(zenith_m) * mp.mpf(mapping)) / mp.mpf(
+        C_LIGHT
+    )
+
+
+@pytest.mark.parametrize(
+    ("alt_rad", "height_m"),
+    [(1e-309, 1.0), (_GRAZING_RAD, 1.0), (_GRAZING_RAD, -1.0), (2e-309, 100.0)],
+)
+def test_a_representable_height_correction_is_returned_just_above_the_horizon(
+    alt_rad: float, height_m: float
+) -> None:
+    """``1 / sin(el)`` overflows below about 5.6e-309 rad; ``H / sin(el)`` need not.
+
+    At 1 m and 1e-309 rad the hydrostatic function is 1.0e306, a finite
+    float64, but the height correction was formed as ``(1 / sin(el) - f_ht)
+    H_km`` and came back as ``inf``.  The oracle is the 40-digit evaluation of
+    Niell's printed coefficients at the same double.
+    """
+    assert 1 / _MP.sin(_MP.mpf(alt_rad)) > _FLOAT64_MAX
+    expected = float(_REFERENCE_HYDROSTATIC(alt_rad, 45.0, 28.0, height_m))
+    assert math.isfinite(expected)
+
+    value = float(
+        niell_mapping_function(
+            alt_rad,
+            component="hydrostatic",
+            latitude_deg=45.0,
+            height_m=height_m,
+            day_of_year=28.0,
+        )
+    )
+
+    assert abs(value - expected) <= 4.0 * _EPSILON * abs(expected)
+
+
+@pytest.mark.parametrize("alt_rad", [5e-324, _GRAZING_RAD, 5.5e-309])
+def test_a_mapping_beyond_the_float64_range_is_refused_by_name(alt_rad: float) -> None:
+    """No float64 holds the value, so the function says so instead of ``inf``.
+
+    The 40-digit values exceed the largest float64; the refusal names the
+    function, the elevation and the diverging part.  The continued fractions
+    without a height correction stay finite down to the horizon, and the first
+    representable flat value, just above 5.6e-309 rad, is returned.
+    """
+    sine = _MP.sin(_MP.mpf(alt_rad))
+    assert 1 / sine > _FLOAT64_MAX
+    assert _REFERENCE_HYDROSTATIC(alt_rad, 45.0, 28.0, 1073.0) > _FLOAT64_MAX
+
+    with pytest.raises(OverflowError, match="has no float64 value") as flat:
+        simple_mapping_function(alt_rad)
+    assert f"simple_mapping_function at alt_rad={alt_rad!r} " in str(flat.value)
+    assert "1 / sin(el) diverges" in str(flat.value)
+    with pytest.raises(OverflowError, match="has no float64 value") as height:
+        niell_mapping_function(
+            np.array([0.5, alt_rad]),
+            component="hydrostatic",
+            latitude_deg=45.0,
+            height_m=1073.0,
+            day_of_year=28.0,
+        )
+    assert f"niell_mapping_function at alt_rad={alt_rad!r} " in str(height.value)
+    assert "height correction" in str(height.value)
+
+    for component, reference in (
+        ("hydrostatic", _REFERENCE_HYDROSTATIC(alt_rad, 45.0, 28.0, 0.0)),
+        ("wet", _REFERENCE_WET(alt_rad, 45.0)),
+    ):
+        value = float(
+            niell_mapping_function(
+                alt_rad, component=component, latitude_deg=45.0, day_of_year=28.0
+            )
+        )
+        assert abs(value - float(reference)) <= 4.0 * _EPSILON * float(reference)
+    first_representable = 5.6e-309
+    assert float(simple_mapping_function(first_representable)) == pytest.approx(
+        float(1 / _MP.sin(_MP.mpf(first_representable))), rel=2.0 * _EPSILON
+    )
+
+
+@pytest.mark.parametrize("mapping_function", ["niell", "simple"])
+@pytest.mark.parametrize(("hydrostatic_m", "wet_m"), [(2.3, 0.1), (0.0, 0.0)])
+def test_t_is_zero_where_the_opacity_rounds_it_to_zero_at_the_horizon(
+    mapping_function: str, hydrostatic_m: float, wet_m: float
+) -> None:
+    """An opaque grazing path gives the correctly rounded matrix, ``0``.
+
+    ``|T| = exp(-tau_0 / (2 sin el))`` is below the smallest subnormal, 2**-1075,
+    at 1e-310 rad, so ``T`` rounds to zero whatever its phase.  The delay there
+    has no float64 phase (or, with no zenith delay, is zero), which used to
+    reach the finiteness check as a ``nan`` reported as a defect in the term.
+    """
+    mp = _MP
+    assert mp.exp(-mp.mpf(0.1) / 2 / mp.sin(mp.mpf(_GRAZING_RAD))) < mp.mpf(2) ** -1075
+    term = _term(
+        hydrostatic_m=hydrostatic_m,
+        wet_m=wet_m,
+        mapping_function=mapping_function,
+        zenith_opacity=0.1,
+    )
+
+    block = _evaluate(term, _directions_rad(np.array([_GRAZING_RAD, math.pi / 6])))
+
+    assert np.all(block[0] == 0.0)
+    assert abs(complex(block[1, 0, 0])) == pytest.approx(math.exp(-0.1), rel=1e-14)
+
+
+def test_a_zero_zenith_delay_contributes_nothing_at_the_horizon() -> None:
+    """``0 * inf`` is not a delay: an absent hydrostatic component adds zero.
+
+    With only a wet delay, ``T`` at 1e-310 rad is the wet phase, from a wet
+    mapping that stays finite (57.14 at 45 degrees north); the hydrostatic
+    mapping at 1073 m, whose height correction overflows there, has a zero
+    coefficient and is not evaluated.
+    """
+    term = TroposphereJones(
+        zenith_hydrostatic_delay_m=np.zeros(1),
+        zenith_wet_delay_m=np.full(1, 0.1),
+        mapping_function="niell",
+        latitude_deg=45.0,
+        heights_m=np.array([1073.0]),
+        zenith_opacity=None,
+        minimum_elevation_deg=0.0,
+    )
+    phase = _reference_t_phase(_REFERENCE_WET(_GRAZING_RAD, 45.0), zenith_m=0.1)
+    expected = complex(_MP.cos(phase), -_MP.sin(phase))
+
+    block = _evaluate(term, _directions_rad(np.array([_GRAZING_RAD])))
+
+    assert abs(complex(block[0, 0, 0]) - expected) <= 1e-13
+    assert complex(block[0, 0, 1]) == 0.0
+
+
+@pytest.mark.parametrize("mapping_function", ["niell", "simple"])
+@pytest.mark.parametrize("zenith_opacity", [None, 1e-320])
+def test_t_names_a_delay_phase_beyond_the_float64_range(
+    mapping_function: str, zenith_opacity: float | None
+) -> None:
+    """Where no float64 holds the phase and the matrix is not zero, ``T`` says so.
+
+    At 1e-310 rad the phase ``2 pi nu ZHD m / c`` is beyond 1e310 for either
+    mapping, and an opacity of 1e-320 attenuates by ``exp(-5e-11)``, not to
+    zero.  The refusal names the phase and the diverging mapping, instead of
+    the finiteness check calling the ``nan`` a defect in the term.  The delay
+    itself, about 8e301 s, still has a float64 value, and ``delay_s`` returns
+    it.
+    """
+    mp = _MP
+    sine = mp.sin(mp.mpf(_GRAZING_RAD))
+    assert _reference_t_phase(1 / sine, zenith_m=2.3) > _FLOAT64_MAX
+    if zenith_opacity is not None:
+        assert mp.exp(-mp.mpf(zenith_opacity) / 2 / sine) > mp.mpf("0.99")
+    term = _term(mapping_function=mapping_function, zenith_opacity=zenith_opacity)
+    directions = _directions_rad(np.array([math.pi / 6, _GRAZING_RAD]))
+
+    cause = (
+        "1 / sin(el) diverges"
+        if mapping_function == "simple"
+        else ("height correction (1 / sin(el) - f_ht) H_km diverges")
+    )
+    with pytest.raises(
+        OverflowError, match="the delay phase 2 pi nu tau has no float64 value"
+    ) as caught:
+        _evaluate(term, directions)
+    assert f"TroposphereJones.compute_jones_batch at alt_rad={_GRAZING_RAD!r} " in str(
+        caught.value
+    )
+    assert cause in str(caught.value)
+
+    delay = term.delay_s(0, _directions_rad(np.array([_GRAZING_RAD])), _TIME_MJD)
+    if mapping_function == "simple":
+        mapping_h = mapping_w = 1 / sine
+    else:
+        # The day of year moves the finite part of the mapping by O(1) against
+        # a 1e310 total, far below a float64 rounding, so any day serves.
+        mapping_h = _REFERENCE_HYDROSTATIC(
+            _GRAZING_RAD, _SITE_LATITUDE_DEG, 1.0, 1073.0
+        )
+        mapping_w = _REFERENCE_WET(_GRAZING_RAD, _SITE_LATITUDE_DEG)
+    expected = (mp.mpf(2.3) * mapping_h + mp.mpf(0.1) * mapping_w) / mp.mpf(C_LIGHT)
+    assert float(delay[0]) == pytest.approx(float(expected), rel=4.0 * _EPSILON)
+
+
+@pytest.mark.parametrize("mapping_function", ["niell", "simple"])
+def test_a_delay_beyond_the_float64_range_is_refused_by_name(
+    mapping_function: str,
+) -> None:
+    """Below about 4.3e-317 rad a 2.3 m zenith delay has no float64 value in seconds."""
+    mp = _MP
+    alt_rad = 1e-318
+    assert mp.mpf(2.3) / mp.mpf(C_LIGHT) / mp.sin(mp.mpf(alt_rad)) > _FLOAT64_MAX
+    term = _term(mapping_function=mapping_function)
+    cause = (
+        "1 / sin(el) diverges"
+        if mapping_function == "simple"
+        else ("height correction (1 / sin(el) - f_ht) H_km diverges")
+    )
+
+    with pytest.raises(OverflowError, match="the slant delay has no float64") as caught:
+        term.delay_s(0, _directions_rad(np.array([alt_rad])), _TIME_MJD)
+    assert f"TroposphereJones.delay_s at alt_rad={alt_rad!r} " in str(caught.value)
+    assert cause in str(caught.value)
+
+
+@pytest.mark.parametrize("zenith_opacity", [1e-320, 1e-310])
+def test_the_opacity_keeps_its_half_where_the_airmass_overflows(
+    zenith_opacity: float,
+) -> None:
+    """``exp(-(tau_0 / 2) / sin el)`` past the airmass overflow, not ``0``.
+
+    At 1e-310 rad the airmass ``1 / sin el`` has no float64 value, but for a
+    small enough ``tau_0`` the exponent does: ``exp(-5e-11)`` for 1e-320 and
+    ``exp(-0.5)`` for 1e-310.  The oracle is the 40-digit value at the same
+    doubles; the subnormal ``tau_0`` carries about 44 bits, so the tolerance
+    is 1e-12.
+    """
+    mp = _MP
+    expected = mp.exp(-(mp.mpf(zenith_opacity) / 2) / mp.sin(mp.mpf(_GRAZING_RAD)))
+    term = _term(zenith_opacity=zenith_opacity)
+
+    factor = term.opacity_attenuation(_directions_rad(np.array([_GRAZING_RAD])))
+
+    assert float(factor[0]) == pytest.approx(float(expected), rel=1e-12)
+
+
+@pytest.mark.parametrize("frequency_hz", [math.inf, math.nan])
+def test_t_refuses_a_frequency_that_is_not_finite(frequency_hz: float) -> None:
+    """A non-finite frequency is the caller's error, not a horizon overflow."""
+    term = _term(zenith_opacity=0.1)
+    with pytest.raises(ValueError, match="needs a finite frequency_hz"):
+        _evaluate(term, _directions(np.array([28.6])), frequency_hz=frequency_hz)
+
+
+def _past_the_zenith_rad() -> list[float]:
+    """Elevations between 90 and 180 degrees, ending one double short of ``pi``."""
+    reflected = [math.radians(180.0 - e) for e in niell_reference.ELEVATIONS_DEG[1:]]
+    return [
+        float(np.nextafter(math.pi / 2, 4.0)),
+        math.radians(100.0),
+        *reflected,
+        math.radians(179.0),
+        float(np.nextafter(math.pi, 0.0)),
+    ]
+
+
+@pytest.mark.parametrize("height_m", [0.0, 1073.0])
+def test_an_elevation_past_the_zenith_is_mapped_through_its_sine(
+    height_m: float,
+) -> None:
+    """``pi - el`` above the horizon on the far azimuth: the same slant path.
+
+    An over-the-top mount reports elevations past 90 degrees; both mapping
+    functions depend on the elevation only through ``sin(el)``, so they are
+    accepted and held to the 40-digit evaluation at the same double.  This pins
+    retained behaviour: the accepted range was already ``0 < alt_rad < pi``.
+    """
+    elevations = _past_the_zenith_rad()
+    hydrostatic = niell_mapping_function(
+        np.array(elevations),
+        component="hydrostatic",
+        latitude_deg=-30.7,
+        height_m=height_m,
+        day_of_year=210.625,
+    )
+    wet = niell_mapping_function(
+        np.array(elevations), component="wet", latitude_deg=-30.7
+    )
+    flat = simple_mapping_function(np.array(elevations))
+    for index, elevation in enumerate(elevations):
+        sine = _MP.sin(_MP.mpf(elevation))
+        checks = (
+            (
+                hydrostatic[index],
+                _REFERENCE_HYDROSTATIC(elevation, -30.7, 210.625, height_m),
+                height_m,
+            ),
+            (wet[index], _REFERENCE_WET(elevation, -30.7), 0.0),
+            (flat[index], 1 / sine, 0.0),
+        )
+        for value, reference, height in checks:
+            assert abs(float(value) - float(reference)) <= _float64_floor(
+                float(reference), height_m=height, elevation_rad=elevation
+            ), (math.degrees(elevation), float(value), float(reference))
+
+
 def test_an_unknown_component_is_rejected() -> None:
     with pytest.raises(ValueError, match="hydrostatic"):
         niell_mapping_function(
@@ -542,7 +849,9 @@ def test_the_three_delay_like_terms_are_distinguishable() -> None:
     low, high = 1.0e8, 2.0e8
 
     troposphere = _term(hydrostatic_m=2.3, wet_m=0.1)
-    instrumental = DelayJones(delays_s=np.full((2, 2), 5.0e-9))
+    instrumental = DelayJones(
+        delays_s=np.full((2, 2), 5.0e-9), reference_frequency_hz=0.0
+    )
     ionosphere = IonosphereJones(
         tec_model=ResolvedTecModel(vertical_tec_tecu=20.0),
         antenna_positions_enu_m=np.zeros((2, 3)),
@@ -826,6 +1135,7 @@ def test_a_configured_troposphere_changes_the_visibilities(tmp_path) -> None:
         tmp_path,
         {
             "T": {
+                "mapping_function": "niell",
                 "zenith_delay": {"kind": "explicit"},
                 "minimum_elevation_deg": 0.0,
                 "opacity": {"zenith_opacity": 0.3},

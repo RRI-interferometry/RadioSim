@@ -13,6 +13,7 @@ from radiosim.io.hdf5 import load_result_hdf5, write_result_hdf5
 from radiosim.io.measurement_set import read_measurement_set, write_measurement_set
 from radiosim.io.standard_visibility import project_simulation_result
 from radiosim.io.uvfits import read_uvfits, write_uvfits
+from tests.support.uvfits_choices import uvfits_choices_for
 from tests.unit.test_io.test_standard_visibility import build_standard_result
 
 
@@ -72,9 +73,13 @@ def test_corrected_east_x_products_and_metadata_survive_every_output(
             atol=0.0,
         )
 
-    uvfits_path = write_uvfits(result, tmp_path / "sci006.uvfits")
+    uvfits_path = write_uvfits(
+        result, tmp_path / "sci006.uvfits", **uvfits_choices_for(result)
+    )
     loaded_uvfits = read_uvfits(uvfits_path)
-    expected_uvfits = project_simulation_result(result, format="uvfits").data
+    expected_uvfits = project_simulation_result(
+        result, format="uvfits", **uvfits_choices_for(result)
+    ).data
     _assert_corrected_linear_products(
         loaded_uvfits.visibilities, expected_uvfits.visibilities
     )

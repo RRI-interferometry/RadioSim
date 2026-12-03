@@ -60,8 +60,16 @@ _COMPLEX_BLOCKS: list[tuple[str, dict[str, Any]]] = [
             }
         },
     ),
-    ("X", {"X": {"phase_rad": 0.4}}),
-    ("X", {"X": {"per_antenna": [{"antenna": 0, "phase_rad": -0.4}]}}),
+    ("X", {"X": {"reference_frequency_hz": 0.0, "phase_rad": 0.4}}),
+    (
+        "X",
+        {
+            "X": {
+                "reference_frequency_hz": 0.0,
+                "per_antenna": [{"antenna": 0, "phase_rad": -0.4}],
+            }
+        },
+    ),
     ("D", {"D": {"d_terms": {"kind": "explicit", "d0": [0.02, 0.01]}}}),
     ("D", {"D": {"d_terms": {"kind": "explicit", "d1": [0.0, -0.03]}}}),
     ("D", {"D": {"d_terms": {"kind": "ixr", "ixr_db": 20.0, "phase_rad": 0.3}}}),
@@ -154,8 +162,8 @@ _REAL_BLOCKS: list[dict[str, Any]] = [
     },
     {"B": {"model": {**_POLY, "coefficients": [1.0, 0.0, -0.05]}}},
     {"B": {"model": {**_POLY, "coefficients": [[1.0, 0.0], [0.1, -0.0]]}}},
-    {"X": {"delay_s": 2.0e-9}},
-    {"X": {"phase_rad": 0.0, "delay_s": 2.0e-9}},
+    {"X": {"reference_frequency_hz": 0.0, "delay_s": 2.0e-9}},
+    {"X": {"reference_frequency_hz": 0.0, "phase_rad": 0.0, "delay_s": 2.0e-9}},
     {"D": {"d_terms": {"kind": "explicit", "d0": [0.02, 0.0], "d1": 0.01}}},
     {"D": {"d_terms": {"kind": "ixr", "ixr_db": 20.0}}},
     {"D": {"d_terms": {"kind": "ixr", "ixr_db": 20.0, "phase_rad": 0.0}}},
@@ -170,7 +178,7 @@ _REAL_BLOCKS: list[dict[str, Any]] = [
     },
     {"M": {"matrix": [[1.02, [0.98, 0.0]], [0.99, 1.01]]}},
     # Outside the convention altogether, even where a phase is written.
-    {"Kd": {"delay_s": 2.0e-9}},
+    {"Kd": {"reference_frequency_hz": 0.0, "delay_s": 2.0e-9}},
     {"Rc": {"amplitude": 0.05, "cable_delay_s": 1.5e-7, "phase_rad": 0.7}},
     {"P": {"enabled": True}},
     {"Q": {"bandwidth_smearing": True, "time_smearing": False}},
@@ -244,7 +252,7 @@ def test_the_rejection_names_every_complex_term_in_chain_order(tmp_path) -> None
         "M": {"matrix": [[1.0, [1.0, 0.1]], [1.0, 1.0]]},
         "D": {"d_terms": {"kind": "explicit", "d0": [0.0, 0.01]}},
         "G": {"phase_error_rad": 0.2},
-        "Kd": {"delay_s": 1.0e-9},
+        "Kd": {"reference_frequency_hz": 0.0, "delay_s": 1.0e-9},
     }
     with pytest.raises(ValidationError) as caught:
         _validate(_document(tmp_path, jones))
@@ -257,7 +265,7 @@ def test_the_rejection_names_every_complex_term_in_chain_order(tmp_path) -> None
 
 def test_a_yaml_document_without_the_field_fails_schema_validation(tmp_path) -> None:
     """The same rejection through the YAML loader and the pre-flight validator."""
-    data = _document(tmp_path, {"X": {"phase_rad": 0.4}})
+    data = _document(tmp_path, {"X": {"reference_frequency_hz": 0.0, "phase_rad": 0.4}})
     issues = collect_schema_issues(data)
     assert [issue.path for issue in issues] == ["jones"]
     assert issues[0].stage == "schema"
@@ -317,6 +325,7 @@ _TYPED_PYUVDATA: dict[str, Any] = {
         ],
     },
     "X": {
+        "reference_frequency_hz": 0.0,
         "phase_rad": 0.4,
         "delay_s": 3.0e-9,
         "per_antenna": [{"antenna": 1, "phase_rad": -1.2, "delay_s": 1.0e-9}],
@@ -348,7 +357,7 @@ _TYPED_PYUVDATA: dict[str, Any] = {
             {"antennas": [0, 1], "matrix": [[1.0, [0.97, 0.05]], [[1.01, -0.02], 1.0]]}
         ],
     },
-    "Kd": {"delay_s": 2.0e-9},
+    "Kd": {"reference_frequency_hz": 0.0, "delay_s": 2.0e-9},
     "Rc": {"amplitude": 0.05, "cable_delay_s": 1.5e-7, "phase_rad": 0.7},
 }
 
@@ -385,6 +394,7 @@ _WRITTEN_INTERNAL: dict[str, Any] = {
         ],
     },
     "X": {
+        "reference_frequency_hz": 0.0,
         "phase_rad": -0.4,
         "delay_s": 3.0e-9,
         "per_antenna": [{"antenna": 1, "phase_rad": 1.2, "delay_s": 1.0e-9}],
@@ -416,7 +426,7 @@ _WRITTEN_INTERNAL: dict[str, Any] = {
             {"antennas": [0, 1], "matrix": [[1.0, [0.97, -0.05]], [[1.01, 0.02], 1.0]]}
         ],
     },
-    "Kd": {"delay_s": 2.0e-9},
+    "Kd": {"reference_frequency_hz": 0.0, "delay_s": 2.0e-9},
     "Rc": {"amplitude": 0.05, "cable_delay_s": 1.5e-7, "phase_rad": 0.7},
 }
 

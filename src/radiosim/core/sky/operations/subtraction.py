@@ -13,11 +13,13 @@ import logging
 import math
 import os
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 
 from ..containers import (
+    InpaintMethod,
+    InpaintSettings,
     SourceSubtractionReport,
     SourceSubtractionStatus,
     SubtractionGateMode,
@@ -33,9 +35,18 @@ from ..support.frequencies import FREQUENCY_MATCH_TOLERANCE_HZ, match_channel_in
 from ..support.healpix_geometry import gnomonic_rotate, pixel_solid_angle
 from ..support.healpy import lazy_healpy as hp
 from ..support.point_flux import point_stokes_at_frequency
+from .inpainting import (
+    DEFAULT_HARMONIC_MAX_ITERATIONS,
+    DEFAULT_HARMONIC_RTOL,
+    InpaintError,
+    fill_from_values,
+    fill_harmonic,
+    fill_minimum_curvature,
+    minimum_curvature_surface,
+)
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
     from ..containers.model import SkyModel
 
@@ -59,12 +70,6 @@ _DEFAULT_DETECTION_PEAK_FRACTION: float = 0.2
 # thousands of fits get a heads-up so they can cap with ``max_sources``.
 _SUBTRACT_FIT_COUNT_WARN_THRESHOLD: int = 1000
 
-# Stop criteria for the harmonic-space inpaint loop.  80 iterations is more
-# than sufficient for an ℓ_max ≈ 2·nside band-limited fill at the rtol below;
-# tighten only if the inpainted pixels visibly diverge.
-_DEFAULT_INPAINT_MAX_ITERATIONS: int = 80
-_DEFAULT_INPAINT_RTOL: float = 1e-3
-
 # FWHM = 2·sqrt(2·ln 2)·σ for a Gaussian. Sets the fit's starting width and its
 # width bounds.
 _GAUSSIAN_FWHM_TO_SIGMA: float = 2.0 * math.sqrt(2.0 * math.log(2.0))
@@ -74,8 +79,8 @@ _GAUSSIAN_FWHM_TO_SIGMA: float = 2.0 * math.sqrt(2.0 * math.log(2.0))
 _FIT_SIGMA_MAX_FACTOR: float = 5.0
 
 # A fitted σ within this relative distance of its upper bound is "on the bound":
-# the source may be wider than the fit, so the fit cannot vouch for its flux
-# outside the patch. Measured on one circular Gaussian on a 5 K background at six
+# the source may be wider than the fit; a detected candidate on the bound that is
+# not counted removed is reported as ``width_at_bound``. Measured on one circular Gaussian on a 5 K background at six
 # positions: fits of FWHM 5.5 to 12 pixels that ended on the bound sat within
 # 8.5e-10 of it (578 fits, NSIDE 16, 32 and 64, the former ``precise`` preset); free fits of FWHM
 # exactly 5 pixels ended 7.3e-3 to 9.5e-3 below it at NSIDE 16, 1.9e-3 to 2.5e-3
@@ -92,6 +97,11 @@ _OUTSIDE_FLUX_MAX_RADIUS_RAD: float = math.pi / 3.0
 
 # A patch with fewer pixels than this is not fitted.
 _MIN_PATCH_PIXELS: int = 8
+
+# Function evaluations allowed to a fit, per candidate fitted. Candidates whose
+# patches overlap are fitted together; their parameters differ in scale by many
+# orders (radians against Jy), so that solve scales them by the Jacobian.
+_FIT_MAX_EVALUATIONS: int = 2000
 
 
 def _detect_local_maxima_above(
@@ -468,7 +478,7 @@ def _fit_multifreq_gaussian(
             _residuals,
             p0,
             bounds=(lower, upper),
-            max_nfev=2000,
+            max_nfev=_FIT_MAX_EVALUATIONS,
         )
     except (RuntimeError, ValueError):
         return seed_dict, False
@@ -524,47 +534,6 @@ def _multifreq_fit_to_channel_params(
             float(baselines[channel_index, 2]),
         ]
     )
-
-
-def _inpaint_by_alm(
-    maps: np.ndarray,
-    nside: int,
-    mask_pixels: np.ndarray,
-    max_iterations: int,
-    rtol: float,
-) -> np.ndarray:
-    """Iteratively fill ``mask_pixels`` by harmonic-space smoothing.
-
-    At each iteration the current map is round-tripped through
-    :func:`healpy.map2alm` and :func:`alm2map` — which implicitly
-    band-limits at ``ℓ_max = 2·nside`` — and the *masked* pixels are
-    replaced by the smoothed values.  Unmasked pixels stay untouched.
-
-    Returns a fresh array in all cases; the input ``maps`` is never
-    returned or mutated in place.
-    """
-    if mask_pixels.size == 0:
-        return maps.astype(maps.dtype, copy=True)
-
-    working = maps.astype(np.float64, copy=True)
-    for fi in range(working.shape[0]):
-        chan = working[fi]
-        unmasked = np.ones_like(chan, dtype=bool)
-        unmasked[mask_pixels] = False
-        baseline = float(np.mean(chan[unmasked])) if np.any(unmasked) else 0.0
-        chan[mask_pixels] = baseline
-
-        ref_scale = max(abs(chan).max(), 1e-30)
-        for _ in range(max_iterations):
-            alm = hp.map2alm(chan, lmax=None, use_weights=False, iter=1)
-            smoothed = hp.alm2map(alm, nside=nside)
-            delta = np.abs(smoothed[mask_pixels] - chan[mask_pixels]).max()
-            chan[mask_pixels] = smoothed[mask_pixels]
-            if delta <= rtol * ref_scale:
-                break
-        working[fi] = chan
-
-    return working.astype(maps.dtype, copy=False)
 
 
 def _catalog_map_angles(
@@ -678,6 +647,7 @@ def _select_catalog_candidates(
         )
     assert healpix is not None  # checked by subtract_bright_sources
     point.reject_ordinary_polynomial("catalog-guided bright-source subtraction")
+    point.reject_fixed_polarization("catalog-guided bright-source subtraction")
     ref_freq = per_source_reference_frequencies(
         point, model_reference_frequency=catalog.reference_frequency
     )
@@ -825,37 +795,334 @@ def _select_subtraction_candidates(
     )
 
 
-def _fit_one_candidate_multifreq(
-    center: int,
+@dataclass(frozen=True)
+class _CandidateFit:
+    """One candidate's Gaussian fit.
+
+    ``patch`` is the candidate's own patch, fitted and later subtracted from;
+    ``px`` and ``py`` are its tangent-plane coordinates about the candidate's
+    centre pixel and ``fit`` the fitted geometry, amplitudes and baseline in
+    that frame. ``background_jy``, shape ``(n_freq, patch.size)``, is the
+    fitted planar background on ``patch`` (Jy/pixel). ``joint`` is true when the
+    patch shares a pixel with another candidate's, so the candidate was fitted
+    together with its group (:func:`_fit_candidate_group`).
+    """
+
+    patch: np.ndarray
+    px: np.ndarray
+    py: np.ndarray
+    fit: dict[str, np.ndarray | float]
+    background_jy: np.ndarray
+    ok: bool
+    joint: bool
+
+
+def _candidate_patch(center: int, *, nside: int, patch_radius: float) -> np.ndarray:
+    """The pixels within ``patch_radius`` of a candidate's centre pixel."""
+    return hp.query_disc(nside, hp.pix2vec(nside, center), patch_radius, inclusive=True)
+
+
+def _overlapping_groups(patches: Sequence[np.ndarray | None]) -> list[list[int]]:
+    """Group the candidates whose patches share a pixel, directly or in a chain.
+
+    ``None`` marks a candidate with no patch to fit; it is in no group. Groups
+    are ordered by their first member and list their members in input order.
+    """
+    parent = list(range(len(patches)))
+
+    def root(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    owner: dict[int, int] = {}
+    for i, patch in enumerate(patches):
+        if patch is None:
+            continue
+        for pixel in patch.tolist():
+            j = owner.setdefault(int(pixel), i)
+            if j != i:
+                ri, rj = root(i), root(j)
+                if ri != rj:
+                    parent[max(ri, rj)] = min(ri, rj)
+    groups: dict[int, list[int]] = {}
+    for i, patch in enumerate(patches):
+        if patch is not None:
+            groups.setdefault(root(i), []).append(i)
+    return list(groups.values())
+
+
+def _planar_background(
+    baselines: np.ndarray, x: np.ndarray, y: np.ndarray
+) -> np.ndarray:
+    """``bx*x + by*y + c`` for every channel row ``[bx, by, c]``."""
+    baselines = np.asarray(baselines)
+    return (
+        baselines[:, 0, None] * x[None, :]
+        + baselines[:, 1, None] * y[None, :]
+        + baselines[:, 2, None]
+    )
+
+
+def _fit_candidate_group(
+    members: Sequence[int],
+    *,
+    centers: Sequence[int],
+    patches: Sequence[np.ndarray | None],
+    flux_per_channel_jy: np.ndarray,
+    nside: int,
+    sigma_init: float,
+) -> list[_CandidateFit]:
+    """Fit one group of candidates from :func:`_overlapping_groups`.
+
+    A candidate alone is fitted on its own patch with one Gaussian and one
+    planar baseline (:func:`_fit_multifreq_gaussian`). The candidates of a group
+    of several are fitted at once, by one least-squares solve on the union of
+    their patches: each has its own Gaussian and its own planar baseline, both
+    in the tangent frame of its own centre pixel and both defined on its own
+    patch only (where its Gaussian will be subtracted). A pixel's model is the
+    sum of the Gaussians whose patch holds it plus the mean of their baselines.
+    Each Gaussian starts at its own centre pixel and its centre is bounded by
+    its own patch. Pure read of ``flux_per_channel_jy``, so groups can be
+    fitted in parallel safely.
+    """
+    frames: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []
+    for m in members:
+        patch = patches[m]
+        assert patch is not None
+        px, py = _gnomonic_patch_coords(centers[m], patch, nside)
+        frames.append((patch, px, py))
+    if len(members) == 1:
+        patch, px, py = frames[0]
+        fit, ok = _fit_multifreq_gaussian(
+            px, py, flux_per_channel_jy[:, patch], sigma_init_rad=sigma_init
+        )
+        background = _planar_background(np.asarray(fit["baselines"]), px, py)
+        return [_CandidateFit(patch, px, py, fit, background, ok, joint=False)]
+
+    fits, backgrounds = _fit_overlapping_gaussians(
+        frames,
+        [centers[m] for m in members],
+        flux_per_channel_jy,
+        nside=nside,
+        sigma_init_rad=sigma_init,
+    )
+    return [
+        _CandidateFit(patch, px, py, fit, background, ok, joint=True)
+        for (patch, px, py), (fit, ok), background in zip(
+            frames, fits, backgrounds, strict=True
+        )
+    ]
+
+
+def _fit_overlapping_gaussians(
+    frames: Sequence[tuple[np.ndarray, np.ndarray, np.ndarray]],
+    centers: Sequence[int],
     flux_per_channel_jy: np.ndarray,
     *,
     nside: int,
-    patch_radius: float,
-    sigma_init: float,
-    nest: bool = False,
-) -> (
-    tuple[np.ndarray, np.ndarray, np.ndarray, dict[str, np.ndarray | float], bool]
-    | None
-):
-    """One candidate's patch + multi-frequency joint Gaussian fit.
+    sigma_init_rad: float,
+) -> tuple[list[tuple[dict[str, np.ndarray | float], bool]], list[np.ndarray]]:
+    """The joint fit of :func:`_fit_candidate_group` for a group of several.
 
-    Returns ``(patch_indices, px, py, fit_dict, ok)`` or ``None`` when the
-    patch is too small to fit. Pure read of ``flux_per_channel_jy``, so
-    multiple candidates can be fit in parallel safely.
+    ``frames`` holds each member's ``(patch, px, py)``. Each member's parameters
+    are laid out as one :class:`_MultifreqParamLayout` block, the blocks one
+    after another; the Jacobian is analytic and sparse (a pixel depends only on
+    the members whose patch holds it). Returns one ``(fit, ok)`` per member, as
+    :func:`_fit_multifreq_gaussian` returns it (``"baselines"`` the member's own
+    plane), and each member's background on its own patch, shape
+    ``(n_freq, patch.size)``: the mean of the baselines of the members whose
+    patch holds the pixel. When the solve fails every member is
+    ``(seed, False)``; otherwise a member whose width collapsed below a quarter
+    of ``sigma_init_rad`` or whose amplitude is zero in every channel is
+    ``(seed, False)`` and the others stand.
     """
-    patch = hp.query_disc(
-        nside,
-        hp.pix2vec(nside, center, nest=nest),
-        patch_radius,
-        inclusive=True,
-        nest=nest,
+    from scipy.optimize import (  # pyright: ignore[reportMissingTypeStubs]
+        least_squares,  # pyright: ignore[reportUnknownVariableType]
     )
-    if patch.size < _MIN_PATCH_PIXELS:
-        return None
-    px, py = _gnomonic_patch_coords(int(center), patch, nside, nest=nest)
-    pz_per_channel = flux_per_channel_jy[:, patch]
-    fit, ok = _fit_multifreq_gaussian(px, py, pz_per_channel, sigma_init_rad=sigma_init)
-    return patch, px, py, fit, ok
+    from scipy.sparse import coo_matrix  # pyright: ignore[reportMissingTypeStubs]
+
+    # scipy ships no type stubs; the solver's result is read as plain values.
+    solve = cast("Callable[..., Any]", least_squares)
+
+    n_freq = flux_per_channel_jy.shape[0]
+    n_members = len(frames)
+    layout = _MultifreqParamLayout(n_freq=n_freq)
+    block = layout.n_params
+    union = np.unique(np.concatenate([patch for patch, _, _ in frames]))
+    n_union = union.size
+    z_per_channel = flux_per_channel_jy[:, union]
+    # One element per (member, pixel of its patch).
+    member = np.concatenate(
+        [np.full(patch.size, k) for k, (patch, _, _) in enumerate(frames)]
+    )
+    at = np.concatenate([np.searchsorted(union, patch) for patch, _, _ in frames])
+    ex = np.concatenate([px for _, px, _ in frames])
+    ey = np.concatenate([py for _, _, py in frames])
+    # Each pixel takes the baseline of the member whose centre pixel is nearest
+    # (the first in input order on a tie); the other members' baselines are
+    # zero there.
+    centre_vectors = np.asarray(hp.pix2vec(nside, np.asarray(centers)))
+    pixel_vectors = np.asarray(hp.pix2vec(nside, union[at]))
+    closeness = np.einsum("ie,ie->e", centre_vectors[:, member], pixel_vectors)
+    best = np.full(n_union, -np.inf)
+    np.maximum.at(best, at, closeness)
+    owner = np.full(n_union, n_members)
+    np.minimum.at(owner, at, np.where(closeness == best[at], member, n_members))
+    weight = (owner[at] == member).astype(np.float64)
+
+    p0 = np.zeros((n_members, block), dtype=np.float64)
+    lower = np.full((n_members, block), -np.inf)
+    upper = np.full((n_members, block), np.inf)
+    for k, ((patch, px, py), center) in enumerate(zip(frames, centers, strict=True)):
+        own = z_per_channel[:, np.searchsorted(union, patch)]
+        medians = np.median(own, axis=1)
+        at_center = int(np.searchsorted(patch, center))
+        p0[k, :5] = [px[at_center], py[at_center], sigma_init_rad, sigma_init_rad, 0.0]
+        p0[k, layout.amp] = np.maximum(
+            own[:, at_center] - medians, np.abs(medians) * 1e-3
+        )
+        p0[k, layout.c] = medians
+        lower[k, :5] = [
+            float(px.min()),
+            float(py.min()),
+            sigma_init_rad * 0.2,
+            sigma_init_rad * 0.2,
+            -np.pi / 2.0,
+        ]
+        upper[k, :5] = [
+            float(px.max()),
+            float(py.max()),
+            sigma_init_rad * _FIT_SIGMA_MAX_FACTOR,
+            sigma_init_rad * _FIT_SIGMA_MAX_FACTOR,
+            np.pi / 2.0,
+        ]
+        lower[k, layout.amp] = 0.0
+
+    def _terms(
+        params: np.ndarray,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """Per element: shape g, rotated (xr, yr), and the member's parameters."""
+        per_member = params.reshape(n_members, block)
+        rows = per_member[member]
+        x0, y0, sigma_M, sigma_m, pa = rows[:, :5].T
+        cos_pa = np.cos(pa)
+        sin_pa = np.sin(pa)
+        dx = ex - x0
+        dy = ey - y0
+        xr = dx * cos_pa + dy * sin_pa
+        yr = -dx * sin_pa + dy * cos_pa
+        shape = np.exp(-0.5 * (xr**2 / sigma_M**2 + yr**2 / sigma_m**2))
+        return shape, xr, yr, rows, np.vstack([cos_pa, sin_pa, sigma_M, sigma_m])
+
+    def _model_elements(params: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        shape, _, _, rows, _ = _terms(params)
+        gaussian = rows[:, layout.amp].T * shape[None, :]
+        plane = (
+            rows[:, layout.bx].T * ex[None, :]
+            + rows[:, layout.by].T * ey[None, :]
+            + rows[:, layout.c].T
+        ) * weight[None, :]
+        return gaussian, plane
+
+    def _residuals(params: np.ndarray) -> np.ndarray:
+        gaussian, plane = _model_elements(params)
+        contribution = gaussian + plane
+        model = np.vstack(
+            [
+                np.bincount(at, weights=contribution[ch], minlength=n_union)
+                for ch in range(n_freq)
+            ]
+        )
+        return (model - z_per_channel).ravel()
+
+    column_base = member * block
+    channel_rows = [ch * n_union + at for ch in range(n_freq)]
+
+    def _jacobian(params: np.ndarray) -> coo_matrix:
+        shape, xr, yr, rows, extra = _terms(params)
+        cos_pa, sin_pa, sigma_M, sigma_m = extra
+        inv_M2 = 1.0 / sigma_M**2
+        inv_m2 = 1.0 / sigma_m**2
+        # d shape / d (x0, y0, sigma_M, sigma_m, pa), per unit amplitude.
+        geometry = [
+            shape * (xr * cos_pa * inv_M2 - yr * sin_pa * inv_m2),
+            shape * (xr * sin_pa * inv_M2 + yr * cos_pa * inv_m2),
+            shape * xr**2 / sigma_M**3,
+            shape * yr**2 / sigma_m**3,
+            -shape * xr * yr * (inv_M2 - inv_m2),
+        ]
+        data: list[np.ndarray] = []
+        row_index: list[np.ndarray] = []
+        col_index: list[np.ndarray] = []
+        for ch in range(n_freq):
+            amplitude = rows[:, layout.amp.start + ch]
+            for k, derivative in enumerate(geometry):
+                data.append(amplitude * derivative)
+                row_index.append(channel_rows[ch])
+                col_index.append(column_base + k)
+            for part, values in (
+                (layout.amp, shape),
+                (layout.bx, ex * weight),
+                (layout.by, ey * weight),
+                (layout.c, weight),
+            ):
+                data.append(values)
+                row_index.append(channel_rows[ch])
+                col_index.append(column_base + part.start + ch)
+        return coo_matrix(
+            (
+                np.concatenate(data),
+                (np.concatenate(row_index), np.concatenate(col_index)),
+            ),
+            shape=(n_freq * n_union, n_members * block),
+        )
+
+    seeds = [layout.to_fit_dict(p0[k]) for k in range(n_members)]
+    seed_backgrounds = [np.full((n_freq, patch.size), np.nan) for patch, _, _ in frames]
+    try:
+        result = solve(
+            _residuals,
+            p0.ravel(),
+            jac=_jacobian,
+            bounds=(lower.ravel(), upper.ravel()),
+            x_scale="jac",
+            max_nfev=_FIT_MAX_EVALUATIONS * n_members,
+        )
+    except (RuntimeError, ValueError):
+        return [(seed, False) for seed in seeds], seed_backgrounds
+    if not bool(result.success):
+        return [(seed, False) for seed in seeds], seed_backgrounds
+
+    solution = np.asarray(result.x, dtype=np.float64)
+    popt = solution.reshape(n_members, block)
+    _, plane = _model_elements(solution)
+    background_union = np.vstack(
+        [np.bincount(at, weights=plane[ch], minlength=n_union) for ch in range(n_freq)]
+    )
+    fits: list[tuple[dict[str, np.ndarray | float], bool]] = []
+    for k, seed in enumerate(seeds):
+        sigma_M_fit = float(popt[k, 2])
+        sigma_m_fit = float(popt[k, 3])
+        # The guards of _fit_multifreq_gaussian: a width collapsed below the
+        # resolution floor, or no positive amplitude in any channel.
+        if min(sigma_M_fit, sigma_m_fit) <= sigma_init_rad * 0.25 or not np.any(
+            popt[k, layout.amp] > 0
+        ):
+            fits.append((seed, False))
+            continue
+        fit = layout.to_fit_dict(popt[k])
+        if sigma_m_fit > sigma_M_fit:
+            pa_fit = float(popt[k, 4])
+            fit["sigma_major"] = sigma_m_fit
+            fit["sigma_minor"] = sigma_M_fit
+            fit["pa"] = (pa_fit + np.pi / 2.0 + np.pi / 2.0) % np.pi - np.pi / 2.0
+        fits.append((fit, True))
+    backgrounds = [
+        background_union[:, np.searchsorted(union, patch)] for patch, _, _ in frames
+    ]
+    return fits, backgrounds
 
 
 def _fitted_flux_outside_patch(
@@ -891,7 +1158,12 @@ class _SubtractedCandidate:
     of the subtracted Gaussian over the patch, and the fitted Gaussian's flux
     outside it. ``patch`` is the pixels it was subtracted from and ``core`` the
     part of them handed to inpainting, in ``channels``. ``width_at_bound`` is
-    true when the fitted width ended on its upper bound.
+    true when the fitted width ended on its upper bound. ``core_background_jy``,
+    shape ``(n_freq, core.size)``, is the fit's planar background on ``core``
+    (Jy/pixel) in the subtracted channels and NaN elsewhere.
+    ``measure_radius_rad`` is the radius about the centre pixel over which the
+    flux left is measured in automatic detection: the fitted centre's offset
+    plus ``flux_left_radius_sigma`` fitted major-axis σ (NaN with a catalogue).
     """
 
     center: int
@@ -902,6 +1174,8 @@ class _SubtractedCandidate:
     outside_jy: np.ndarray
     catalog_flux_jy: np.ndarray | None
     width_at_bound: bool
+    core_background_jy: np.ndarray
+    measure_radius_rad: float
 
 
 class _SubtractionLedger:
@@ -953,10 +1227,7 @@ class _SubtractionLedger:
 
 def _apply_multifreq_fit_to_buffers(
     center: int,
-    candidate_fit: (
-        tuple[np.ndarray, np.ndarray, np.ndarray, dict[str, np.ndarray | float], bool]
-        | None
-    ),
+    candidate_fit: _CandidateFit | None,
     *,
     flux_per_channel_jy: np.ndarray,
     nside: int,
@@ -969,6 +1240,7 @@ def _apply_multifreq_fit_to_buffers(
     catalog_flux_jy: np.ndarray | None,
     inpaint_mask: np.ndarray,
     ledger: _SubtractionLedger,
+    flux_left_radius_sigma: float | None,
 ) -> None:
     """Gate one candidate and, in the channels that pass, remove it.
 
@@ -988,7 +1260,7 @@ def _apply_multifreq_fit_to_buffers(
     n_freq = flux_per_channel_jy.shape[0]
     removed_jy = np.zeros(n_freq, dtype=np.float64)
 
-    if candidate_fit is None or not candidate_fit[-1]:
+    if candidate_fit is None or not candidate_fit.ok:
         # Nothing was subtracted. A detected candidate has no known flux, so it
         # cannot be called fainter than the threshold in any channel.
         gate = np.ones(n_freq, dtype=bool) if catalog_gate is None else catalog_gate
@@ -1002,7 +1274,12 @@ def _apply_multifreq_fit_to_buffers(
         )
         return
 
-    patch, px, py, fit, _ = candidate_fit
+    patch, px, py, fit = (
+        candidate_fit.patch,
+        candidate_fit.px,
+        candidate_fit.py,
+        candidate_fit.fit,
+    )
     sigma_M_fit = float(fit["sigma_major"])
     sigma_m_fit = float(fit["sigma_minor"])
     if catalog_gate is not None:
@@ -1030,13 +1307,15 @@ def _apply_multifreq_fit_to_buffers(
     xr = (px - x0_fit) * cos_pa + (py - y0_fit) * sin_pa
     yr = -(px - x0_fit) * sin_pa + (py - y0_fit) * cos_pa
     ellipse_r2 = (xr / sigma_M_fit) ** 2 + (yr / sigma_m_fit) ** 2
-    core = patch[ellipse_r2 <= inpaint_mask_sigma**2]
+    in_core = ellipse_r2 <= inpaint_mask_sigma**2
+    core = patch[in_core]
 
     channels = np.flatnonzero(gate).tolist()
     if not channels:
         return
     subtracted_jy = np.zeros(n_freq, dtype=np.float64)
     outside_jy = np.zeros(n_freq, dtype=np.float64)
+    core_background_jy = np.full((n_freq, core.size), np.nan)
     for ch in channels:
         params = _multifreq_fit_to_channel_params(fit, ch)
         model_vals = _evaluate_elliptical_gaussian(params, px, py)
@@ -1044,6 +1323,7 @@ def _apply_multifreq_fit_to_buffers(
         inpaint_mask[ch, core] = True
         subtracted_jy[ch] = float(np.sum(model_vals))
         outside_jy[ch] = _fitted_flux_outside_patch(center, patch, fit, ch, nside)
+        core_background_jy[ch] = candidate_fit.background_jy[ch, in_core]
     ledger.subtracted.append(
         _SubtractedCandidate(
             center=center,
@@ -1055,8 +1335,62 @@ def _apply_multifreq_fit_to_buffers(
             catalog_flux_jy=catalog_flux_jy,
             width_at_bound=sigma_M_fit
             >= sigma_init * _FIT_SIGMA_MAX_FACTOR * (1.0 - _FIT_WIDTH_AT_BOUND_RTOL),
+            core_background_jy=core_background_jy,
+            measure_radius_rad=(
+                math.nan
+                if flux_left_radius_sigma is None
+                else math.hypot(x0_fit, y0_fit) + flux_left_radius_sigma * sigma_M_fit
+            ),
         )
     )
+
+
+def _measure_flux_left(
+    final_flux_jy: np.ndarray,
+    unknown: np.ndarray,
+    *,
+    nside: int,
+    center: int,
+    patch: np.ndarray,
+    radius_rad: float,
+) -> tuple[float, np.ndarray] | None:
+    """Measure the flux left around one subtracted source in one channel.
+
+    ``final_flux_jy`` is the finished channel (Jy/pixel) and ``unknown`` marks
+    its non-finite pixels; it is modified in place during the call and
+    restored. The measuring disc is every pixel within ``radius_rad`` of the
+    centre pixel together with the fitting ``patch``. The local background is
+    the thin-plate spline through the known pixels around the disc
+    (:func:`~radiosim.core.sky.operations.inpainting.minimum_curvature_surface`,
+    the surface of the ``minimum_curvature`` fill); the flux left is the sum of
+    the finished map less that background over the disc's finite pixels.
+    Returns ``(flux_left_jy, disc)``, or ``None`` when the disc would reach
+    beyond :data:`_OUTSIDE_FLUX_MAX_RADIUS_RAD` or the known pixels around it do
+    not span a plane.
+    """
+    if radius_rad > _OUTSIDE_FLUX_MAX_RADIUS_RAD:
+        return None
+    disc = np.union1d(
+        hp.query_disc(nside, hp.pix2vec(nside, center), radius_rad, inclusive=True),
+        patch,
+    )
+    saved = unknown[disc].copy()
+    unknown[disc] = True
+    try:
+        background = minimum_curvature_surface(
+            final_flux_jy,
+            nside,
+            disc,
+            unknown,
+            context="subtract_bright_sources (measuring the flux left)",
+        )
+    except InpaintError:
+        return None
+    finally:
+        unknown[disc] = saved
+    values = final_flux_jy[disc]
+    finite = np.isfinite(values)
+    return float(np.sum(values[finite] - background[finite])), disc
 
 
 def _account_for_subtracted(
@@ -1076,44 +1410,69 @@ def _account_for_subtracted(
 
     With a catalogue, the reference is the catalogue's flux: a shortfall from it,
     or the fitted Gaussian's flux outside the patch plus what was put back, is
-    ``flux_left``; an excess over it is ``over_subtracted``. In automatic
-    detection the only reference is the fitted Gaussian: its flux outside the
-    patch plus what was put back is the flux unaccounted for, ``flux_left`` when
-    positive and ``over_subtracted`` when negative (more removed than the
-    Gaussian holds). A detected candidate whose fitted width ended on its upper
-    bound may be wider than the fit, so the fit cannot vouch for its flux outside
-    the patch; it is never counted removed (``width_at_bound``). When another
+    ``flux_left``; an excess over it is ``over_subtracted``. When another
     candidate was subtracted from some of the same pixels, the two cannot be
     told apart and the reason is ``blended``.
+
+    In automatic detection there is no reference flux, and the fit cannot vouch
+    for itself (its planar baseline can absorb part of the source), so the flux
+    left is measured on the finished map (:func:`_measure_flux_left`) over the
+    pixels within ``measure_radius_rad`` of the centre: ``flux_left`` when
+    positive and ``over_subtracted`` when negative (more removed than was
+    there). When the measuring disc holds pixels another candidate was
+    subtracted from, their residuals are in the measurement and the reason is
+    ``blended``; a candidate whose fitted width ended on its upper bound is
+    reported as ``width_at_bound``, before any other reason; a candidate whose
+    flux left cannot be measured is ``unmeasured`` and never counted removed.
     """
+    nside = ledger.nside
     times_subtracted = np.zeros(final_flux_jy.shape, dtype=np.int32)
     for item in ledger.subtracted:
         for ch in item.channels:
             times_subtracted[ch, item.patch] += 1
+    unknown_by_channel: dict[int, np.ndarray] = {}
     for item in ledger.subtracted:
         net_removed_jy = item.subtracted_jy.copy()
-        width_at_bound = item.catalog_flux_jy is None and item.width_at_bound
+        detected = item.catalog_flux_jy is None
         flux_left: list[int] = []
         over_subtracted: list[int] = []
         blended: list[int] = []
         at_bound: list[int] = []
+        unmeasured: list[int] = []
         for ch in item.channels:
             put_back = float(
                 np.sum(final_flux_jy[ch, item.core])
                 - np.sum(subtracted_flux_jy[ch, item.core])
             )
             net_removed_jy[ch] -= put_back
-            left = float(item.outside_jy[ch]) + put_back
             if item.catalog_flux_jy is not None:
+                left = float(item.outside_jy[ch]) + put_back
                 excess = float(net_removed_jy[ch] - item.catalog_flux_jy[ch])
                 left = max(left, -excess)
+                shared = bool(np.any(times_subtracted[ch, item.patch] > 1))
             else:
+                if ch not in unknown_by_channel:
+                    unknown_by_channel[ch] = ~np.isfinite(final_flux_jy[ch])
+                measured = _measure_flux_left(
+                    final_flux_jy[ch],
+                    unknown_by_channel[ch],
+                    nside=nside,
+                    center=item.center,
+                    patch=item.patch,
+                    radius_rad=item.measure_radius_rad,
+                )
+                if measured is None:
+                    unmeasured.append(ch)
+                    continue
+                left, disc = measured
                 excess = -left
-            if not width_at_bound and max(left, excess) < flux_limit_jy:
+                others = times_subtracted[ch, disc] - np.isin(disc, item.patch)
+                shared = bool(np.any(others > 0))
+            if max(left, excess) < flux_limit_jy:
                 ledger.record_removed(ch)
-            elif width_at_bound:
+            elif detected and item.width_at_bound:
                 at_bound.append(ch)
-            elif np.any(times_subtracted[ch, item.patch] > 1):
+            elif shared:
                 blended.append(ch)
             elif left >= flux_limit_jy:
                 flux_left.append(ch)
@@ -1124,6 +1483,7 @@ def _account_for_subtracted(
             ("over_subtracted", over_subtracted),
             ("blended", blended),
             ("width_at_bound", at_bound),
+            ("unmeasured", unmeasured),
         ):
             ledger.record_unremoved(
                 item.center,
@@ -1144,6 +1504,7 @@ def _fit_and_subtract_per_channel(
     flux_limit_jy: float,
     gate_mode: SubtractionGateMode,
     reference_channel: int,
+    flux_left_radius_sigma: float | None,
     parallel: bool = False,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, _SubtractionLedger]:
     """Multi-frequency joint Gaussian fit per candidate, then gated subtraction.
@@ -1191,22 +1552,33 @@ def _fit_and_subtract_per_channel(
         flux_per_channel_jy[fi] = _channel_flux_jy(sky, fi)
     flux_before_jy = flux_per_channel_jy.copy()
 
+    # Candidates whose patches share a pixel are fitted together, so that flux
+    # in the overlap is divided between them instead of being given to each.
     centers = candidates.pixels.tolist()
-    fit_call = functools.partial(
-        _fit_one_candidate_multifreq,
+    patches: list[np.ndarray | None] = []
+    for center in centers:
+        patch = _candidate_patch(center, nside=nside, patch_radius=patch_radius)
+        patches.append(patch if patch.size >= _MIN_PATCH_PIXELS else None)
+    groups = _overlapping_groups(patches)
+    group_call = functools.partial(
+        _fit_candidate_group,
+        centers=centers,
+        patches=patches,
         flux_per_channel_jy=flux_per_channel_jy,
         nside=nside,
-        patch_radius=patch_radius,
         sigma_init=sigma_init,
-        nest=False,
     )
     if parallel:
-        # Parallel fit phase: every candidate reads the same buffer.
+        # Parallel fit phase: every group reads the same buffer.
         n_threads = min(os.cpu_count() or 4, 8)
         with concurrent.futures.ThreadPoolExecutor(max_workers=n_threads) as pool:
-            fit_results = list(pool.map(fit_call, centers))
+            group_fits = list(pool.map(group_call, groups))
     else:
-        fit_results = [fit_call(center) for center in centers]
+        group_fits = [group_call(group) for group in groups]
+    fit_results: list[_CandidateFit | None] = [None] * len(centers)
+    for group, fits in zip(groups, group_fits, strict=True):
+        for member, member_fit in zip(group, fits, strict=True):
+            fit_results[member] = member_fit
 
     # Apply subtractions in deterministic candidate order. Each fit
     # touches one patch in every channel that passes the gate.
@@ -1233,6 +1605,7 @@ def _fit_and_subtract_per_channel(
             ),
             inpaint_mask=inpaint_mask,
             ledger=ledger,
+            flux_left_radius_sigma=flux_left_radius_sigma,
         )
 
     # Convert the subtracted pixels back to brightness temperature. Pixels no
@@ -1308,6 +1681,263 @@ def _record_dropped_candidates(
         )
 
 
+def _resolve_flux_left_radius(
+    flux_left_radius_sigma: float | None, *, detected: bool
+) -> float | None:
+    """Check ``flux_left_radius_sigma``: required in detection, refused otherwise."""
+    if not detected:
+        if flux_left_radius_sigma is not None:
+            raise ValueError(
+                "subtract_bright_sources: flux_left_radius_sigma applies to "
+                "automatic detection only; with a catalog the flux left is "
+                "judged against the catalogue's flux. Remove it."
+            )
+        return None
+    if flux_left_radius_sigma is None:
+        raise ValueError(
+            "subtract_bright_sources: flux_left_radius_sigma is required with "
+            "automatic detection (catalog=None); there is no default. It is the "
+            "radius, in fitted sigmas, of the disc over which the flux each "
+            "source left is measured: larger holds more of a source the fit "
+            "under-reads, smaller draws the local background from nearer."
+        )
+    radius = float(flux_left_radius_sigma)
+    if not math.isfinite(radius) or radius <= 0.0:
+        raise ValueError(
+            "subtract_bright_sources: flux_left_radius_sigma must be finite and "
+            f"positive, got {flux_left_radius_sigma!r}."
+        )
+    return radius
+
+
+def _resolve_inpaint_settings(
+    *,
+    inpaint_mask_sigma: float,
+    inpaint_method: InpaintMethod | str | None,
+    inpaint_lmax: int | None,
+    inpaint_max_iterations: int | None,
+    inpaint_rtol: float | None,
+    nside: int,
+) -> InpaintSettings | None:
+    """Check the inpainting arguments and return what will be recorded."""
+    sigma = float(inpaint_mask_sigma)
+    if not (math.isfinite(sigma) and sigma >= 0.0):
+        raise ValueError(
+            "subtract_bright_sources: inpaint_mask_sigma must be finite and >= 0, "
+            f"got {inpaint_mask_sigma!r}."
+        )
+    harmonic_args = {
+        "inpaint_lmax": inpaint_lmax,
+        "inpaint_max_iterations": inpaint_max_iterations,
+        "inpaint_rtol": inpaint_rtol,
+    }
+    if sigma == 0.0:
+        given = [name for name, value in harmonic_args.items() if value is not None]
+        if inpaint_method is not None:
+            given.insert(0, "inpaint_method")
+        if given:
+            raise ValueError(
+                "subtract_bright_sources: inpainting is off (inpaint_mask_sigma=0), "
+                f"so {', '.join(given)} has no effect; remove it."
+            )
+        return None
+    if inpaint_method is None:
+        raise ValueError(
+            "subtract_bright_sources: inpaint_method is required when inpainting "
+            "is on (inpaint_mask_sigma > 0); there is no default. Choose "
+            "'minimum_curvature', 'harmonic' (with inpaint_lmax) or "
+            "'fitted_background', or pass inpaint_mask_sigma=0 to leave the "
+            "subtracted pixels unfilled."
+        )
+    try:
+        method = InpaintMethod(inpaint_method)
+    except ValueError:
+        raise ValueError(
+            f"subtract_bright_sources: inpaint_method must be one of "
+            f"{[m.value for m in InpaintMethod]}, got {inpaint_method!r}."
+        ) from None
+    if method is not InpaintMethod.HARMONIC:
+        given = [name for name, value in harmonic_args.items() if value is not None]
+        if given:
+            raise ValueError(
+                f"subtract_bright_sources: {', '.join(given)} belong(s) to "
+                f"inpaint_method='harmonic', not {method.value!r}."
+            )
+        return InpaintSettings(method=method.value, mask_sigma=sigma)
+    if inpaint_lmax is None:
+        raise ValueError(
+            "subtract_bright_sources: inpaint_method='harmonic' needs "
+            "inpaint_lmax, the band limit of the fill; there is no default."
+        )
+    lmax_limit = 3 * nside - 1
+    if (
+        isinstance(inpaint_lmax, bool)
+        or int(inpaint_lmax) != inpaint_lmax
+        or not (0 <= int(inpaint_lmax) <= lmax_limit)
+    ):
+        raise ValueError(
+            "subtract_bright_sources: inpaint_lmax must be an integer from 0 to "
+            f"3*nside-1 = {lmax_limit}, got {inpaint_lmax!r}."
+        )
+    max_iterations = (
+        DEFAULT_HARMONIC_MAX_ITERATIONS
+        if inpaint_max_iterations is None
+        else inpaint_max_iterations
+    )
+    rtol = DEFAULT_HARMONIC_RTOL if inpaint_rtol is None else float(inpaint_rtol)
+    if (
+        isinstance(max_iterations, bool)
+        or int(max_iterations) != max_iterations
+        or (int(max_iterations) < 1)
+    ):
+        raise ValueError(
+            "subtract_bright_sources: inpaint_max_iterations must be a positive "
+            f"integer, got {inpaint_max_iterations!r}."
+        )
+    if not (math.isfinite(rtol) and rtol > 0.0):
+        raise ValueError(
+            f"subtract_bright_sources: inpaint_rtol must be positive, got {inpaint_rtol!r}."
+        )
+    return InpaintSettings(
+        method=method.value,
+        mask_sigma=sigma,
+        lmax=int(inpaint_lmax),
+        rtol=rtol,
+        max_iterations=int(max_iterations),
+        iterations=(),
+    )
+
+
+def _fitted_background_k(
+    ledger: _SubtractionLedger,
+    *,
+    nside: int,
+    frequencies: np.ndarray,
+    brightness_conversion: str,
+    shape: tuple[int, int],
+) -> np.ndarray:
+    """The fits' planar backgrounds on the masked pixels, in kelvin (NaN elsewhere).
+
+    A pixel in the masked core of several candidates takes the background of
+    the candidate whose centre pixel is nearest.
+    """
+    values_jy = np.full(shape, np.nan)
+    distance = np.full(shape, np.inf)
+    for item in ledger.subtracted:
+        centre = np.asarray(hp.pix2vec(nside, item.center))
+        vectors = np.asarray(hp.pix2vec(nside, item.core))
+        separation = np.arccos(np.clip(centre @ vectors, -1.0, 1.0))
+        for ch in item.channels:
+            closer = separation < distance[ch, item.core]
+            pixels = item.core[closer]
+            distance[ch, pixels] = separation[closer]
+            values_jy[ch, pixels] = item.core_background_jy[ch][closer]
+    values_k = np.full(shape, np.nan)
+    for ch in range(shape[0]):
+        known = np.isfinite(values_jy[ch])
+        if not np.any(known):
+            continue
+        if brightness_conversion == "planck" and np.any(values_jy[ch, known] <= 0.0):
+            raise InpaintError(
+                "subtract_bright_sources: inpaint_method='fitted_background' "
+                f"gives a non-positive intensity at {float(frequencies[ch]) / 1e6:.6g} "
+                "MHz, which has no Planck temperature."
+            )
+        values_k[ch, known] = flux_density_to_brightness_temp(
+            values_jy[ch, known],
+            frequency=float(frequencies[ch]),
+            solid_angle=pixel_solid_angle(nside),
+            method=brightness_conversion,
+        )
+    return values_k
+
+
+def _inpaint_subtracted(
+    new_maps: np.ndarray,
+    *,
+    input_maps: np.ndarray,
+    inpaint_mask: np.ndarray,
+    settings: InpaintSettings,
+    ledger: _SubtractionLedger,
+    nside: int,
+    frequencies: np.ndarray,
+    brightness_conversion: str,
+) -> InpaintSettings:
+    """Fill each channel's masked pixels in place; return the settings to record.
+
+    A channel whose finite input pixels are all positive must stay positive on
+    the filled pixels, or :class:`InpaintError` is raised. A channel with no
+    finite pixel, or with a finite pixel at or below zero, is not checked.
+    """
+    method = InpaintMethod(settings.method)
+    background_k = (
+        _fitted_background_k(
+            ledger,
+            nside=nside,
+            frequencies=frequencies,
+            brightness_conversion=brightness_conversion,
+            shape=new_maps.shape,
+        )
+        if method is InpaintMethod.FITTED_BACKGROUND
+        else None
+    )
+    iterations: list[int] = []
+    for channel in range(new_maps.shape[0]):
+        mask = inpaint_mask[channel]
+        if not np.any(mask):
+            iterations.append(0)
+            continue
+        context = (
+            f"subtract_bright_sources ({method.value} fill at "
+            f"{float(frequencies[channel]) / 1e6:.6g} MHz)"
+        )
+        if method is InpaintMethod.MINIMUM_CURVATURE:
+            new_maps[channel] = fill_minimum_curvature(
+                new_maps[channel], nside, mask, context=context
+            )
+        elif method is InpaintMethod.HARMONIC:
+            assert settings.lmax is not None
+            assert settings.rtol is not None
+            assert settings.max_iterations is not None
+            result = fill_harmonic(
+                new_maps[channel],
+                nside,
+                mask,
+                lmax=settings.lmax,
+                rtol=settings.rtol,
+                max_iterations=settings.max_iterations,
+                context=context,
+            )
+            new_maps[channel] = result.values
+            iterations.append(result.iterations)
+        else:
+            assert background_k is not None
+            new_maps[channel] = fill_from_values(
+                new_maps[channel], nside, mask, background_k[channel], context=context
+            )
+        # Positive means positive at every finite (observed) pixel: a partial
+        # map densified with NaN is judged on the pixels it holds.
+        observed = input_maps[channel][np.isfinite(input_maps[channel])]
+        if observed.size and np.all(observed > 0.0):
+            n_bad = int(np.count_nonzero(~(new_maps[channel][mask] > 0.0)))
+            if n_bad:
+                raise InpaintError(
+                    f"{context}: the fill takes {n_bad} pixel(s) of a map that is "
+                    "positive at every finite pixel to zero or below. Choose "
+                    "another inpaint_method or a smaller inpaint_mask_sigma."
+                )
+    if method is InpaintMethod.HARMONIC:
+        return InpaintSettings(
+            method=settings.method,
+            mask_sigma=settings.mask_sigma,
+            lmax=settings.lmax,
+            rtol=settings.rtol,
+            max_iterations=settings.max_iterations,
+            iterations=tuple(iterations),
+        )
+    return settings
+
+
 def subtract_bright_sources(
     sky: SkyModel,
     *,
@@ -1317,8 +1947,11 @@ def subtract_bright_sources(
     catalog: SkyModel | None = None,
     patch_radius_rad: float | None = None,
     inpaint_mask_sigma: float = 3.0,
-    inpaint_max_iterations: int = _DEFAULT_INPAINT_MAX_ITERATIONS,
-    inpaint_rtol: float = _DEFAULT_INPAINT_RTOL,
+    inpaint_method: InpaintMethod | str | None = None,
+    inpaint_lmax: int | None = None,
+    inpaint_max_iterations: int | None = None,
+    inpaint_rtol: float | None = None,
+    flux_left_radius_sigma: float | None = None,
     max_sources: int | None = None,
     detection_peak_fraction: float = _DEFAULT_DETECTION_PEAK_FRACTION,
     frequency_tolerance_hz: float = FREQUENCY_MATCH_TOLERANCE_HZ,
@@ -1336,15 +1969,17 @@ def subtract_bright_sources(
     2. **Fit.**  For each candidate, project a small tangent-plane patch
        and fit a 2-D *elliptical* Gaussian (independent major/minor σ
        and a position angle) + planar baseline, matching the morphology
-       fit by Remazeilles 2015.
+       fit by Remazeilles 2015.  Candidates whose patches share a pixel
+       (directly or in a chain) are fitted together in one solve, each with
+       its own Gaussian and baseline, so flux in the overlap is divided
+       between them instead of being subtracted by each.
     3. **Gate and subtract.**  Decide per source, or per source and channel
        (``gate_mode``), whether it reaches ``flux_limit_jy``; where it does,
        evaluate the fitted Gaussian on the patch and subtract it from the
        Stokes-I cube.
-    4. **Inpaint.**  In the channels where a source was subtracted, pixels within ``inpaint_mask_sigma × σ_fit`` of each
-       source centre are re-estimated via iterative harmonic-space
-       round-trip smoothing (healpy analogue of the minimum-curvature spline
-       used in Remazeilles 2015).
+    4. **Inpaint.**  In the channels where a source was subtracted, pixels
+       within ``inpaint_mask_sigma`` fitted sigmas of its centre are filled by
+       ``inpaint_method`` (see *Inpainting* below).
     5. **Provenance.**  Advertise ``source_subtraction=ABOVE_THRESHOLD`` when
        every candidate is accounted for, ``INCOMPLETE`` otherwise, with the
        account in ``source_subtraction_report``.
@@ -1379,10 +2014,29 @@ def subtract_bright_sources(
         Radius of the tangent-plane fitting patch in radians.  Defaults to
         ``3 × hp.nside2resol(nside)`` — three native pixels.
     inpaint_mask_sigma
-        Pixels within ``inpaint_mask_sigma × σ_fit`` of a source centre are
-        inpainted.
+        Pixels within ``inpaint_mask_sigma`` fitted sigmas (along each axis of
+        the fitted ellipse) of a source centre are filled.  ``0`` leaves the
+        subtracted pixels unfilled; then no ``inpaint_*`` argument may be given.
+    inpaint_method
+        Required when ``inpaint_mask_sigma > 0``; no default.
+        ``"minimum_curvature"``, ``"harmonic"`` or ``"fitted_background"``
+        (:class:`~radiosim.core.sky.InpaintMethod`); see *Inpainting* below.
+        Recorded in ``source_subtraction_report.inpaint``.
+    inpaint_lmax
+        Band limit of the harmonic fill, ``0 <= inpaint_lmax <= 3·nside - 1``.
+        Required with ``inpaint_method="harmonic"`` and rejected otherwise.
     inpaint_max_iterations, inpaint_rtol
-        Stop criteria for the harmonic-space inpaint loop.
+        Stop criteria of the harmonic fill (defaults 1000 and 1e-6); rejected
+        with the other methods.
+    flux_left_radius_sigma
+        Automatic detection only, and then required (no default): the radius
+        of the disc over which the flux each subtracted source left is
+        measured, in fitted major-axis sigmas past the fitted centre's offset.
+        A larger disc holds more of a source the fit under-reads but draws its
+        background from farther out, where the map's own structure differs
+        more; a smaller one cuts off the source's wings.  Rejected with a
+        ``catalog``.  Recorded in
+        ``source_subtraction_report.flux_left_radius_sigma``.
     max_sources
         Cap on the number of candidates fitted.  Those with the brightest pixel
         at ``frequency_hz`` are kept.  The others stay in the map, so the result
@@ -1416,7 +2070,12 @@ def subtract_bright_sources(
         explicit ``brightness_conversion="planck"``, if the input map has any
         pixel with ``T <= 0`` or a non-finite value, a subtracted pixel
         outside the inpaint mask is left without a positive intensity, or the
-        finished (inpainted) map has any pixel with ``T <= 0``.
+        finished (inpainted) map has any pixel with ``T <= 0``; if the
+        inpainting arguments are missing or contradict each other.
+    InpaintError
+        A ``ValueError``: a hole has no known pixel around it, the harmonic fill
+        did not converge, or a fill takes a pixel of a channel that was
+        positive at every finite pixel to zero or below.
 
     Notes
     -----
@@ -1473,23 +2132,69 @@ def subtract_bright_sources(
     candidate is listed as not removed, and ``INCOMPLETE`` otherwise.  A
     candidate is listed when it was dropped by ``max_sources``, its patch was
     too small, its fit failed, ``flux_limit_jy`` or more of it is still in the
-    map, or ``flux_limit_jy`` or more too much was taken out.  The last two use
-    the net flux removed -- the subtracted Gaussian minus what inpainting put
-    back in its core -- against the catalogue's flux in that channel, and the
-    fitted Gaussian's flux outside the patch it was subtracted from.  A catalogue
-    whose flux for a source differs from the map's by the threshold or more is
-    therefore reported too: the report cannot tell that from a source left
-    behind.  Candidates whose fitting patches overlap are fitted independently;
-    when their fluxes then do not add up they are listed as ``blended``.  The
-    report does not cover sources that were never candidates -- absent from
-    the catalogue, or with a peak pixel below ``detection_peak_fraction`` of the
-    threshold.  In automatic detection ``ABOVE_THRESHOLD`` is not proof that
-    less than ``flux_limit_jy`` is left: the fit's planar baseline absorbs part
-    of a source, which then stays in the map unreported, by a share of the
-    source's flux that grows on coarser maps (up to 52.4 Jy left of a 3000 Jy
-    source at NSIDE 16 in the changelog's sample), and the gate can count a
-    source wider than the fit below the threshold.  Give a ``catalog`` when
-    that matters.
+    map, or ``flux_limit_jy`` or more too much was taken out.  With a
+    catalogue the last two use the net flux removed -- the subtracted Gaussian
+    minus what inpainting put back in its core -- against the catalogue's flux
+    in that channel, and the fitted Gaussian's flux outside the patch it was
+    subtracted from.  A catalogue whose flux for a source differs from the
+    map's by the threshold or more is therefore reported too: the report cannot
+    tell that from a source left behind.  In automatic detection there is no
+    reference flux and the fit cannot vouch for itself (its planar baseline can
+    absorb part of the source), so the flux left is measured on the finished
+    map: the map less a local background (the thin-plate spline through the
+    known pixels around the disc, the surface of ``"minimum_curvature"``),
+    summed over the pixels within the fitted centre's offset plus
+    ``flux_left_radius_sigma`` fitted major-axis sigmas of the candidate and
+    over its patch.  A fit whose width
+    ended on its bound is judged the same way and named ``width_at_bound`` when
+    not removed; a disc that would reach beyond 60 degrees, or around which
+    the known pixels do not span a plane, is ``unmeasured``.  When the measuring
+    disc (with a catalogue, the patch) holds pixels another candidate was
+    subtracted from and the fluxes do not add up, the candidate is listed as
+    ``blended``.  The report does not cover sources that were never
+    candidates -- absent from the catalogue, or with a peak pixel below
+    ``detection_peak_fraction`` of the threshold -- and in automatic detection
+    the gate reads the fit, so it can count a source wider than the fit below
+    the threshold and leave it whole.  The measured flux left is only as good
+    as the local background: structure in the map around the disc moves it.
+
+    **Inpainting.**  A hole is one connected set of filled pixels in one
+    channel; channels are filled separately, each with its own mask.
+
+    * ``"minimum_curvature"``: the minimum-curvature (thin-plate spline)
+      surface of Remazeilles, Dickinson & Banday (2015) §3.4.2, which cites
+      Franke (1982).  For each hole the unmasked pixels within 3 neighbour
+      steps are the data; the spline, with its linear term and no smoothing,
+      is solved on the plane tangent to the sphere at the hole's centre (the
+      normalized mean of its pixel vectors).  A background that is a uniform
+      slope on that plane is returned to rounding.  The paper does not say
+      which known pixels its spline used; the 3-step ring is this
+      implementation's choice.  The paper offers the spline as an alternative
+      to Gaussian fitting; here it fills the core left after the fitted
+      Gaussian is subtracted.
+    * ``"harmonic"``: each hole starts at the mean of the known pixels
+      bordering it; then the channel is taken to spherical harmonics up to
+      ``inpaint_lmax`` and back (``healpy.map2alm`` with 3 Jacobi iterations)
+      and only the hole pixels are replaced, until converged.  With ``d_k`` the
+      largest change of a hole pixel in iteration ``k`` and ``rho = d_k /
+      d_{k-1}``, converged means ``d_k · rho / (1 - rho) <= inpaint_rtol × s``,
+      where ``s`` is the largest absolute value of the known pixels bordering
+      the holes, or ``d_k`` below 100 float64 epsilons of ``s``.  Otherwise it
+      raises after ``inpaint_max_iterations``.  The two-step estimate assumes
+      the steps shrink geometrically and can stop early.  A map band-limited at
+      ``inpaint_lmax`` is a fixed point; a hole much wider than the band limit
+      resolves converges slowly or not at all.
+    * ``"fitted_background"``: each filled pixel takes the planar background
+      ``bx·x + by·y + c`` of its source's own Gaussian fit, evaluated on the
+      fit's tangent plane; where cores overlap, the source with the nearest
+      centre pixel.  A background that is a uniform slope on that plane is
+      returned to the accuracy of the fit.
+
+    Under every method a hole with no known pixel around it raises, and so
+    does a fill that takes a pixel of a channel whose input was positive at
+    every finite pixel to zero or below (NaN pixels of a partial-sky map are
+    not judged; a channel with a finite pixel at or below zero is not
+    checked).
 
     **Cost.** This routine runs one joint multi-frequency
     ``scipy.optimize.least_squares`` call per candidate (geometry shared
@@ -1532,6 +2237,17 @@ def subtract_bright_sources(
         sky = sky.replace(healpix=healpix)
 
     nside = healpix.nside
+    flux_left_radius_sigma = _resolve_flux_left_radius(
+        flux_left_radius_sigma, detected=catalog is None
+    )
+    inpaint_settings = _resolve_inpaint_settings(
+        inpaint_mask_sigma=inpaint_mask_sigma,
+        inpaint_method=inpaint_method,
+        inpaint_lmax=inpaint_lmax,
+        inpaint_max_iterations=inpaint_max_iterations,
+        inpaint_rtol=inpaint_rtol,
+        nside=nside,
+    )
     sigma_init = hp.nside2resol(nside) / _GAUSSIAN_FWHM_TO_SIGMA
     patch_radius = (
         float(patch_radius_rad)
@@ -1577,20 +2293,22 @@ def subtract_bright_sources(
                 flux_limit_jy=flux_limit_jy,
                 gate_mode=mode,
                 reference_channel=reference_channel,
+                flux_left_radius_sigma=flux_left_radius_sigma,
                 parallel=parallel,
             )
         )
 
-        for channel in range(n_freq_total):
-            mask_pixels = np.flatnonzero(inpaint_mask[channel])
-            if mask_pixels.size:
-                new_maps[channel] = _inpaint_by_alm(
-                    new_maps[channel : channel + 1],
-                    nside=nside,
-                    mask_pixels=mask_pixels,
-                    max_iterations=inpaint_max_iterations,
-                    rtol=inpaint_rtol,
-                )[0]
+        if inpaint_settings is not None:
+            inpaint_settings = _inpaint_subtracted(
+                new_maps,
+                input_maps=np.asarray(healpix.maps),
+                inpaint_mask=inpaint_mask,
+                settings=inpaint_settings,
+                ledger=ledger,
+                nside=nside,
+                frequencies=healpix.frequencies,
+                brightness_conversion=sky.brightness_conversion.value,
+            )
 
         if sky.brightness_conversion.value == "planck":
             # Subtraction ran in intensity; the finished thermodynamic map must
@@ -1623,6 +2341,20 @@ def subtract_bright_sources(
         if new_monopole is not None:
             new_monopole = float(np.mean(new_maps[0]))
     _record_dropped_candidates(candidates, ledger)
+    if (
+        inpaint_settings is not None
+        and inpaint_settings.iterations is not None
+        and len(inpaint_settings.iterations) != n_freq_total
+    ):
+        # No candidate was subtracted, so nothing was filled in any channel.
+        inpaint_settings = InpaintSettings(
+            method=inpaint_settings.method,
+            mask_sigma=inpaint_settings.mask_sigma,
+            lmax=inpaint_settings.lmax,
+            rtol=inpaint_settings.rtol,
+            max_iterations=inpaint_settings.max_iterations,
+            iterations=(0,) * n_freq_total,
+        )
 
     report = SourceSubtractionReport(
         candidate_origin="detection" if catalog is None else "catalog",
@@ -1633,6 +2365,8 @@ def subtract_bright_sources(
         n_removed=tuple(ledger.removed.tolist()),
         n_below_threshold=tuple(ledger.below_threshold.tolist()),
         n_not_removed=tuple(ledger.not_removed.tolist()),
+        inpaint=inpaint_settings,
+        flux_left_radius_sigma=flux_left_radius_sigma,
         unremoved=tuple(ledger.unremoved),
     )
     if not report.is_complete:
@@ -1660,7 +2394,9 @@ def subtract_bright_sources(
         source_subtraction_freq_hz=float(frequency_hz),
         source_subtraction_gate_mode=mode,
         source_subtraction_report=report,
-        source_subtraction_method="gaussian_fit_inpaint",
+        source_subtraction_method=(
+            "gaussian_fit" if inpaint_settings is None else "gaussian_fit_inpaint"
+        ),
         notes=f"{old_prov.notes} + {note}" if old_prov.notes else note,
     )
     return sky.replace(healpix=healpix_out, provenance=new_prov)

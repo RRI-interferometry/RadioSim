@@ -225,18 +225,22 @@ field existed, needs no field, and keeps its ``jones_sha256``.
 What the field does not cover
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Delays in seconds (``Kd.delay_s``, ``X.delay_s``, ``Rc.cable_delay_s``) and
-every ``Rc``, ``P``, ``T``, ``Z`` and ``Q`` value are read in the internal
-convention under either setting. In particular ``value_convention: pyuvdata``
-negates an ``X`` ``phase_rad`` but not its ``delay_s``, so it is not the plain
-conjugate of an ``X`` that has a delay. Users bringing values from hera_sim
+Delays in seconds (``Kd.delay_s``, ``X.delay_s``, ``Rc.cable_delay_s``), the
+reference frequencies of ``Kd`` and ``X`` and every ``Rc``, ``P``, ``T``, ``Z``
+and ``Q`` value are read in the internal convention under either setting. In
+particular ``value_convention: pyuvdata`` negates an ``X`` ``phase_rad`` — the
+in-band phase at ``reference_frequency_hz`` — but not its ``delay_s`` or its
+reference, so it is not the plain conjugate of an ``X`` that has a delay. Users bringing values from hera_sim
 must convert the uncovered ones themselves; measured against hera_sim 4.3.1
 (``sigchain.Bandpass`` and ``sigchain.Reflections`` applied to RadioSim's own
 UVFITS read by pyuvdata 3.2.4; 4 antennas, 4 channels at 100–130 MHz, 3 times;
 largest absolute difference relative to the largest reference amplitude):
 
-* ``Kd``: a hera_sim delay is the same number as ``Kd.delay_s``
-  (:math:`9.8\times10^{-16}`; the negated delay is off by 1.92).
+* ``Kd``: hera_sim's delay is referenced to zero frequency, so it is the same
+  number as ``Kd.delay_s`` with ``reference_frequency_hz: 0``
+  (:math:`9.8\times10^{-16}`; the negated delay is off by 1.92). This was
+  measured before ``Kd`` had a reference; the zero-reference cube is
+  bit-identical to the one measured.
 * ``Rc``: hera_sim's reflection phase is ``-phase_rad`` with the same amplitude
   and delay (:math:`8.3\times10^{-16}`; the unnegated phase is off by 0.099).
 
@@ -304,21 +308,28 @@ not solved.
        :math:`e^{+i\phi_{x,p}}` on both feeds of antenna :math:`p`
      - 1.8e-7
      - ``Xf`` alone: 0.71
-   * - ``X`` with a delay (common)
+   * - ``X`` with a delay, common, ``reference_frequency_hz`` :math:`=\nu_r`
      - ``Kcross`` with delay :math:`-\tau_x` on feed 0 and 0 on feed 1, plus
-       ``Xf`` :math:`x=e^{-i(\phi_x+2\pi\tau_x\nu_r)}`
-     - 1.4e-7
-     - no :math:`\nu_r` phase: 0.27; :math:`+\tau_x`: 0.26
+       ``Xf`` :math:`x=e^{-i\phi_x}`
+     - 1.7e-7
+     - :math:`+\tau_x`: 0.090; the same tables on a run referenced to 0:
+       0.27
+   * - ``X`` with a delay, a phase and delay per antenna,
+       ``reference_frequency_hz`` :math:`=\nu_r`
+     - as above per antenna, plus the scalar
+       :math:`e^{+i(\phi_{x,p}+2\pi(\nu-\nu_r)\tau_{x,p})}` on both feeds of
+       antenna :math:`p` (a ``B`` table)
+     - 2.0e-7
+     - the same tables on a run referenced to 0: 1.19
    * - ``D`` and ``X`` together
      - ``Dfgen`` :math:`c_0=d_0e^{-i\phi_x}`, :math:`c_1=d_1e^{+i\phi_x}` with
        ``Xf`` :math:`x=e^{-i\phi_x}`
      - 1.9e-7
      - single-term mappings: 6.3e-2; opposite signs: 0.119
-   * - ``Kd``
-     - ``K Jones`` ``FPARAM`` :math:`=-\tau` (in ns) **plus** a ``G`` phase
-       :math:`e^{-2\pi i\tau\nu_K}` on that feed
-     - 1.9e-7
-     - :math:`-\tau` alone: 1.94; :math:`+\tau`: 1.81
+   * - ``Kd``, ``reference_frequency_hz`` :math:`=\nu_K`
+     - ``K Jones`` ``FPARAM`` :math:`=-\tau` (in ns)
+     - 9.8e-8
+     - :math:`+\tau`: 1.35; the same table on a run referenced to 0: 1.94
    * - ``M``
      - no CASA table; the Measurement Set's ``DATA`` carries the typed
        :math:`M_{pq}` entry by entry
@@ -340,8 +351,11 @@ Why ``X``, ``Kd`` and ``D`` with ``X`` need a conversion:
   referenced to a frequency :math:`\nu_r`, the single channel frequency of the
   table's spectral window (120 MHz for a ``createcaltable`` table of the four
   channels above, 115 MHz, the band centre, for a ``gencal`` ``sbd`` table).
-  RadioSim's ``Kd`` and ``X`` delays are referenced to zero frequency, so the
-  reference phase must be carried by another table.
+  ``Kd`` and ``X`` take the same reference as ``reference_frequency_hz``; set
+  it to the table's :math:`\nu_r` and the delay is the table's with its sign
+  reversed, with no extra phase. With any other reference the difference
+  :math:`2\pi\tau(\nu_r-\nu_\mathrm{ref})` must be carried by a phase
+  table.
 
 Through CASA's ``importuvfits`` of RadioSim's UVFITS file the same mappings give
 9.6e-8 to 3.7e-7 for ``G``, ``B``, ``D``, ``X`` and ``Kd``. AIPS and MIRIAD
@@ -622,19 +636,23 @@ direction-independent, frequency-dependent, diagonal, and unitary:
 
 .. math::
 
-   Kd_p(\nu) = \mathrm{diag}\bigl(e^{-2\pi i \nu \tau_{p0}},\,
-                                  e^{-2\pi i \nu \tau_{p1}}\bigr)
+   Kd_p(\nu) = \mathrm{diag}\bigl(e^{-2\pi i (\nu-\nu_\mathrm{ref}) \tau_{p0}},\,
+                                  e^{-2\pi i (\nu-\nu_\mathrm{ref}) \tau_{p1}}\bigr)
 
+:math:`\nu_\mathrm{ref}` is ``reference_frequency_hz``, **required** with no
+default: the frequency at which every delay adds no phase, as a CASA ``K``
+solution has one. ``0`` references the delay to zero frequency, which is what
+every release before the field did, and reproduces those results bit for bit.
 The **negative** exponent is RadioSim's one delay-sign convention, the same one
 the geometric phase :math:`e^{-2\pi i\, \vec b \cdot \vec s}` uses: a positive
 delay produces :math:`e^{-i\,\text{positive}}` everywhere.
 
-*Reference:* Thompson, Moran & Swenson (2017), 3rd ed., Chapter 7. ``Kd`` is
-**not** CASA's ``K Jones``: CASA's delay has the opposite sign and is
-referenced to a frequency :math:`\nu_K`, so a CASA ``K`` table with delay
-:math:`-\tau` reproduces ``Kd`` only together with a ``G`` phase
-:math:`e^{-2\pi i\tau\nu_K}` (measured, :ref:`jones-value-convention`).
-``delay_s`` is read the same way under either ``jones.value_convention``.
+*Reference:* Thompson, Moran & Swenson (2017), 3rd ed., Chapter 7. CASA's
+``K Jones`` has the opposite delay sign: with ``reference_frequency_hz`` equal
+to a CASA ``K`` table's reference frequency, the table's delay is ``-delay_s``
+and nothing else is needed (measured, :ref:`jones-value-convention`).
+``delay_s`` and ``reference_frequency_hz`` are read the same way under either
+``jones.value_convention``.
 
 Configuration
 ~~~~~~~~~~~~~
@@ -644,6 +662,7 @@ Configuration
    jones:
      Kd:
        delay_s: 1.0e-9          # array-wide default, per feed
+       reference_frequency_hz: 1.15e+8  # required; 0.0 = zero frequency
        per_antenna:             # same (antenna, feed) keying as G
          - antenna: 7
            feed: 0
@@ -657,9 +676,9 @@ What ``Kd`` does and does not do
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 * A delay **common to both feeds of every antenna** cancels exactly on every
-  cross-correlation: the term enters as :math:`e^{-2\pi i\nu\tau_p}` on antenna
-  :math:`p` and as its conjugate on antenna :math:`q`, leaving
-  :math:`e^{-2\pi i\nu(\tau_p - \tau_q)} = 1`. If you want a whole-array delay to
+  cross-correlation: the term enters as :math:`e^{-2\pi i(\nu-\nu_\mathrm{ref})\tau_p}`
+  on antenna :math:`p` and as its conjugate on antenna :math:`q`, leaving
+  :math:`e^{-2\pi i(\nu-\nu_\mathrm{ref})(\tau_p - \tau_q)} = 1`. If you want a whole-array delay to
   do something, it has to be *differential*.
 * A differential delay is a pure baseline phase slope: every correlation
   amplitude is unchanged and the phase is exactly linear in frequency.
@@ -678,7 +697,13 @@ frequency or linear in it. It is direction-independent, diagonal, and unitary:
 .. math::
 
    X_p(\nu) = \mathrm{diag}\bigl(1,\;
-              e^{\,i(\phi_x + 2\pi\nu\tau_x)}\bigr)
+              e^{\,i(\phi_x + 2\pi(\nu-\nu_\mathrm{ref})\tau_x)}\bigr)
+
+:math:`\nu_\mathrm{ref}` is ``reference_frequency_hz``, **required** with no
+default whenever ``X`` is configured — also when no delay is set — as a CASA
+``KCROSS`` solution has one: :math:`\phi_x` is the in-band phase at
+:math:`\nu_\mathrm{ref}`. ``0`` references the delay to zero frequency, as
+every release before the field did, and reproduces those results bit for bit.
 
 Cross-hand phase and cross-hand delay are the same matrix — one
 frequency-constant term and one frequency-linear one — so they are one term with
@@ -691,13 +716,14 @@ baseline, times a relative phase, which is this term. A second parameter here
 would be exactly degenerate with ``G``.
 
 *Reference:* Sault, Hamaker & Bregman (1996), A&AS **117**, 149; Smirnov
-(2011), §6. ``phase_rad`` follows ``jones.value_convention`` and ``delay_s`` is
-read the same way under either setting. This is **not** CASA's layout: CASA's
-``Xf`` carries its phase on feed 0 and its ``Kcross`` delay is referenced to a
-frequency, so a CASA phase :math:`\theta` common to the array is ``phase_rad
-= -theta``, a per-antenna phase needs a compensating ``G`` phase, and CASA
-applies ``D`` before ``X`` — see the measured mappings in
-:ref:`jones-value-convention`.
+(2011), §6. ``phase_rad`` follows ``jones.value_convention``; ``delay_s`` and
+``reference_frequency_hz`` are read the same way under either setting. This is
+**not** CASA's layout: CASA's ``Xf`` and ``Kcross`` act on feed 0, so with
+``reference_frequency_hz`` equal to the ``Kcross`` table's reference a CASA
+phase :math:`\theta` and delay :math:`\tau_c` common to the array are
+``phase_rad = -theta`` and ``delay_s = -tau_c``, a per-antenna phase or delay
+needs a compensating phase table, and CASA applies ``D`` before ``X`` — see the
+measured mappings in :ref:`jones-value-convention`.
 
 Configuration
 ~~~~~~~~~~~~~
@@ -709,6 +735,7 @@ Configuration
      X:
        phase_rad: 0.1
        delay_s: 0.0
+       reference_frequency_hz: 1.15e+8  # required; 0.0 = zero frequency
        per_antenna:             # keyed by antenna number ALONE
          - antenna: 3
            phase_rad: -0.4
@@ -1056,12 +1083,17 @@ Astropy ``TETE`` transform nor a full apparent-place model.
 
 The direct point and HEALPix solvers transport each catalogue tangent basis
 into this operational basis before constructing coherency matrices. A shared
-host-side implementation differentiates the public, pressure-zero Astropy
-transform along source north using central angular steps of ``2**-12`` and
-``2**-13`` radians with Richardson extrapolation. The resulting local angle
-rotates Q/U as a spin-two field. I and V are invariant. Transport is applied
-after spectral/Faraday evaluation, before any Jones terms or source summation,
-and independently for every source and time; it is not a global fitted angle.
+host-side implementation (``core/apparent_tangents.py``) differentiates the
+pressure-zero Astropy ICRS-to-AltAz transform along source north in closed
+form: light deflection by the Sun, aberration, and one rotation, with the
+parameters Astropy's ``erfa_astrom`` provider forms for the time and site. No
+finite step is taken, and a source exactly at a coordinate pole takes the
+basis its longitude names. The operational hour angle and declination are
+formed without cancellation within 30 degrees of a celestial pole. The
+resulting local angle rotates Q/U as a spin-two field. I and V are invariant.
+Transport is applied after spectral/Faraday evaluation, before any Jones terms
+or source summation, and independently for every source and time; it is not a
+global fitted angle.
 HEALPix pixels use their declared native coordinate frame, including Galactic.
 
 The optional pinned pyuvsim comparison uses a different tangent construction:
@@ -1131,6 +1163,11 @@ remove.
 Mapping functions
 ~~~~~~~~~~~~~~~~~
 
+``mapping_function`` is **required**, with no default: which atmosphere model a
+run uses is a scientific decision, and a block that omits it is rejected by
+name. Earlier releases silently used ``niell``; writing ``niell`` gives those
+results bit for bit.
+
 ``simple`` is the flat-atmosphere :math:`1/\sin(\mathrm{el})`. ``niell`` is the
 Niell (1996) three-term continued fraction
 
@@ -1169,7 +1206,15 @@ below sea level as well. Niell gives his functions for elevations down to 3°.
 At or below the horizon there is no slant path, and both ``niell`` and
 ``simple`` raise a ``ValueError`` naming the elevation, as does the opacity
 factor ``exp(-tau_0 / (2 sin el))``, which below the horizon would be a gain; the
-solvers' strict horizon mask never passes them such a direction. Both functions are exactly
+solvers' strict horizon mask never passes them such a direction. Just above the
+horizon, below about 5.6e-309 rad, ``1 / sin(el)`` and the hydrostatic height
+correction can pass the largest float64; a value that float64 can hold is
+returned, and one it cannot raises ``OverflowError`` naming the cause. There ``T``
+is returned wherever its delay phase is a finite float64. Where the phase is not,
+``T`` is exactly zero if the opacity factor rounds to zero, and raises the same
+error for its delay phase if it does not. An elevation between 90° and 180° is read as a
+direction past the zenith, ``180° - el`` above the horizon on the opposite
+azimuth, and maps through ``sin(el)`` like its reflection. Both functions are exactly
 ``1`` at zenith, which is what makes a *zenith* delay meaningful. At 5° elevation and
 45° N at sea level the hydrostatic function runs from 10.152 on day 28 to 10.106
 half a year later, against the flat-atmosphere 11.47.
@@ -1185,7 +1230,7 @@ Configuration
          kind: saastamoinen         # explicit | saastamoinen
          surface_pressure_hpa: 1013.25
          zenith_wet_delay_m: 0.05
-       mapping_function: niell      # simple | niell
+       mapping_function: niell      # simple | niell; required, no default
        minimum_elevation_deg: 5.0
        opacity:                     # optional; absent means transparent
          zenith_opacity: 0.02

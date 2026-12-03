@@ -159,7 +159,7 @@ def test_fits_loader_region_filter_returns_sparse_healpix(monkeypatch, tmp_path)
     sky = load_fits_image(
         str(fits_path),
         nside=4,
-        region=SkyRegion.cone(180.0, -30.0, 20.0),
+        region=SkyRegion.sky_circle(180.0, -30.0, 20.0),
         precision=PrecisionConfig.double(),
     )
 

@@ -73,10 +73,10 @@ def log_polynomial(stokes_i: float, coeffs, ratio: float) -> float:
     return stokes_i * math.pow(10.0, exponent)
 
 
-def _load(tmp_path: Path, text: str, name: str = "sky.skymodel"):
+def _load(tmp_path: Path, text: str, name: str = "sky.skymodel", **conventions: str):
     path = tmp_path / name
     path.write_text(text, encoding="utf-8")
-    return load_bbs(str(path), precision=PrecisionConfig.double())
+    return load_bbs(str(path), precision=PrecisionConfig.double(), **conventions)
 
 
 def _stokes_at(point, freq_hz: float):
@@ -241,14 +241,31 @@ def test_per_row_logarithmic_si_overrides_the_format_default(
         np.testing.assert_allclose(stokes_i, expected, rtol=1e-12)
 
 
-@pytest.mark.parametrize("value", ["maybe", "tru", "fals", "none", "2", "on"])
+@pytest.mark.parametrize("value", ["maybe", "2", "on", "-1", "x"])
 def test_invalid_logarithmic_si_value_is_rejected(tmp_path, value):
-    """DP3 would read any word by its first letter; only the words are accepted."""
+    """A first character neither true nor false: DP3 refuses, OSKAR reads true."""
     with pytest.raises(
         ValueError,
-        match=r"sky\.skymodel, line 2: LogarithmicSI must be 'true' or 'false'",
+        match=r"sky\.skymodel, line 2: LogarithmicSI='.*' starts with neither a "
+        r"true letter \(t, y, 1\) nor a false one \(f, n, 0\)",
     ):
         _load(tmp_path, _override_text("false", [("bad", value)]))
+
+
+@pytest.mark.parametrize("default", ["true", "false"])
+@pytest.mark.parametrize(
+    ("value", "ordinary"),
+    [(value, False) for value in ("tru", "Tr", "yep", "Yes please", "10")]
+    + [(value, True) for value in ("fals", "nope", "0.5", "N/A", "none")],
+)
+def test_logarithmic_si_is_read_by_its_first_character(
+    tmp_path, default, value, ordinary
+):
+    """DP3 strToBool and OSKAR both read only the first character."""
+    in_row = _load(tmp_path, _override_text(default, [("row", value)])).point
+    as_default = _load(tmp_path, _override_text(value, [("blank", "")])).point
+    for point in (in_row, as_default):
+        assert (point.ordinary_polynomial_mask is not None) == ordinary
 
 
 @pytest.mark.parametrize("default", ["true", "false"])
@@ -287,6 +304,28 @@ def test_one_term_and_empty_ordinary_polynomials(tmp_path):
             [ordinary_polynomial(2.0, (0.5,), ratio), 3.0],
             rtol=1e-12,
         )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Format = Name, Type, Ra, Dec, I, ReferenceFrequency, SpectralIndex, "
+        "LogarithmicSI\nflat, POINT, 10deg, -20deg, 3.0, 150e6, [], true\n",
+        "Format = Name, Type, Ra, Dec, I, ReferenceFrequency, SpectralIndex\n"
+        "flat, POINT, 10deg, -20deg, 3.0, 150e6, \n",
+        "Format = Name, Type, Ra, Dec, I, ReferenceFrequency\n"
+        "flat, POINT, 10deg, -20deg, 3.0, 150e6\n",
+        "10.0 -20.0 3.0 0 0 0 150e6\n",
+    ],
+    ids=["log-empty-list", "log-empty-field", "no-column", "numeric-layout"],
+)
+def test_an_empty_spectral_index_is_flat_on_a_logarithmic_row(tmp_path, text):
+    """No spectral terms means a flat spectrum (DP3 hasSpectralTerms), never -0.7."""
+    point = _load(tmp_path, text).point
+    assert point is not None
+    for ratio in FREQUENCY_RATIOS:
+        stokes_i = _stokes_at(point, ratio * 150e6)[0]
+        assert float(stokes_i[0]) == 3.0
 
 
 # ---------------------------------------------------------------------------
@@ -346,7 +385,13 @@ def test_simulator_visibilities_follow_the_ordinary_polynomial(tmp_path, backend
             "channel_frequencies_hz": frequencies,
             "channel_widths_hz": [0.1e6] * len(frequencies),
         },
-        sky_sources=[{"kind": "bbs", "filename": str(sky_file)}],
+        sky_sources=[
+            {
+                "kind": "bbs",
+                "filename": str(sky_file),
+                "polarization_spectrum": "follows_stokes_i",
+            }
+        ],
         execution={"backend": backend},
     )
     mapping["obs_time"] = {
@@ -439,7 +484,9 @@ def test_write_bbs_round_trip_preserves_ordinary_and_log_spectra(tmp_path):
         "logarithmic, POINT, 12.0deg, -22.0deg, 1.5, 0.1, 0.0, 0.0, "
         "[-0.8,0.3], true, , , ,\n"
     )
-    original = _load(tmp_path, text, "original.skymodel")
+    original = _load(
+        tmp_path, text, "original.skymodel", polarization_spectrum="follows_stokes_i"
+    )
     written = tmp_path / "written.skymodel"
     write_bbs(original, str(written))
     rows = [
@@ -451,7 +498,11 @@ def test_write_bbs_round_trip_preserves_ordinary_and_log_spectra(tmp_path):
     # LogarithmicSI, ...
     assert [row[10] for row in rows] == ["false", "false", "true"]
 
-    reloaded = load_bbs(str(written), precision=PrecisionConfig.double())
+    reloaded = load_bbs(
+        str(written),
+        precision=PrecisionConfig.double(),
+        polarization_spectrum="follows_stokes_i",
+    )
     assert reloaded.point is not None and original.point is not None
     np.testing.assert_array_equal(
         reloaded.point.ordinary_polynomial_mask, [True, True, False]
@@ -561,3 +612,13 @@ def test_container_invariants_for_ordinary_polynomial_rows():
         build(spectral_coeffs=np.array([[-0.7], [0.5]]))
     with pytest.raises(ValueError, match="zero reference Stokes I"):
         build(flux=np.array([1.0, 0.0]), stokes_q=np.array([0.0, 0.1]))
+
+
+@pytest.mark.parametrize("inside", [" t", " f", "  ", " 1"])
+def test_a_blank_inside_the_quotes_is_the_first_character(tmp_path, inside):
+    """DP3 unquotes without trimming inside, so the blank is refused (OSKAR: true)."""
+    message = r"LogarithmicSI='.*' starts with neither a true letter"
+    with pytest.raises(ValueError, match=rf"line 2: {message}"):
+        _load(tmp_path, _override_text("false", [("row", f"'{inside}'")]))
+    with pytest.raises(ValueError, match=rf"line 2: {message}"):
+        _load(tmp_path, _override_text(inside, [("blank", "")]))

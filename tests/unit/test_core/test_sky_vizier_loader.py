@@ -78,6 +78,7 @@ def test_vizier_loader_extracts_sources_from_fetched_catalog(monkeypatch):
         flux_limit=1.0,
         max_rows=10,
         precision=PrecisionConfig.double(),
+        vizier_host=VIZIER_HOST,
     )
 
     assert sky.n_point_sources == 1
@@ -162,7 +163,9 @@ def test_vizier_point_loader_calls_helper_with_conforming_signature(
     precision = PrecisionConfig.double()
 
     loader = loader_registry.loader(loader_name)
-    result = loader(precision=precision, max_rows=5, **extra_kwargs)
+    result = loader(
+        precision=precision, max_rows=5, vizier_host=VIZIER_HOST, **extra_kwargs
+    )
 
     assert result is _SENTINEL
     assert len(calls) == 1
@@ -171,6 +174,7 @@ def test_vizier_point_loader_calls_helper_with_conforming_signature(
     assert arguments["precision"] is precision
     assert arguments["max_rows"] == 5
     assert arguments["brightness_conversion"] == "rayleigh-jeans"
+    assert arguments["vizier_host"] == VIZIER_HOST
 
 
 def test_vizier_point_loader_forwards_every_pass_through_argument(monkeypatch):
@@ -184,6 +188,7 @@ def test_vizier_point_loader_forwards_every_pass_through_argument(monkeypatch):
         precision=precision,
         max_rows=None,
         allow_full_catalog=True,
+        vizier_host=VIZIER_HOST,
     )
 
     arguments = calls[0]
@@ -222,6 +227,7 @@ def test_load_nvss_wrapper_reaches_the_fetch_boundary(monkeypatch):
         flux_limit=1.0,
         max_rows=10,
         precision=PrecisionConfig.double(),
+        vizier_host=VIZIER_HOST,
     )
 
     assert fetched == ["nvss"]
@@ -262,6 +268,7 @@ def test_load_gleam_wrapper_reaches_the_fetch_boundary(monkeypatch):
         flux_limit=1.0,
         max_rows=10,
         precision=PrecisionConfig.double(),
+        vizier_host=VIZIER_HOST,
     )
 
     assert fetched == ["gleam_egc"]
@@ -335,6 +342,7 @@ def test_vizier_table_is_required_and_belongs_to_the_catalogue():
 # =========================================================================
 
 HOST = "vizier.example.invalid"
+VIZIER_HOST = HOST
 
 
 def _http_response(status: int, content: bytes) -> requests.Response:
@@ -367,10 +375,6 @@ def server(monkeypatch, tmp_path):
         return sent
 
     monkeypatch.setattr(vizier_core, "require_service", lambda *_a, **_k: None)
-    client = vizier_core.Vizier
-    monkeypatch.setattr(
-        vizier_core, "Vizier", lambda **kwargs: client(vizier_server=HOST, **kwargs)
-    )
     with set_temp_cache(tmp_path):
         yield install
 
@@ -391,16 +395,97 @@ def _nvss_body(rows: int = 3) -> bytes:
 NVSS_FLUXES = [
     float(Fraction(text) / 1000) for text in printed_columns(_nvss_body())["S1.4"]
 ]
-WHOLE_SKY = SkyRegion.cone(0.0, 0.0, 180.0)
+WHOLE_SKY = SkyRegion.sky_circle(0.0, 0.0, 180.0)
 OUTAGE = (NVSS_OUTAGE_STATUS, NVSS_OUTAGE_VOTABLE)
 EMPTY = (NVSS_EMPTY_STATUS, NVSS_EMPTY_VOTABLE)
 HTML_200 = (200, b"<!doctype html><html><body>down for maintenance</body></html>")
 
 
 def _load_nvss(region, **kwargs):
+    kwargs.setdefault("vizier_host", VIZIER_HOST)
     return vizier_core._load_from_vizier_catalog(
         "nvss", 0.0, precision=PrecisionConfig.double(), region=region, **kwargs
     )
+
+
+def _set_astroquery_default_host(monkeypatch: pytest.MonkeyPatch, host: str) -> None:
+    """The host a VizieR client built without one queries, as a ``[vizier]
+    server`` entry in astroquery's configuration file sets it at import."""
+    init: object = VizierClass.__init__
+    defaults: dict[str, object] | None = getattr(init, "__kwdefaults__", None)
+    assert defaults is not None
+    monkeypatch.setitem(defaults, "vizier_server", host)
+
+
+@pytest.mark.parametrize(
+    "stated", ["vizier.idia.ac.za", "vizier.cfa.harvard.edu", "vizier.cds.unistra.fr"]
+)
+def test_every_request_and_the_probe_go_to_the_stated_host(
+    server: Callable[..., list[str]], monkeypatch: pytest.MonkeyPatch, stated: str
+) -> None:
+    """astroquery's own default host is CfA here; the load states another,
+    and IDIA is not on astroquery's list of mirrors. The parent had no host
+    setting: it asked astroquery's configured host."""
+    _set_astroquery_default_host(
+        monkeypatch,
+        "vizier.cds.unistra.fr"
+        if stated == "vizier.cfa.harvard.edu"
+        else "vizier.cfa.harvard.edu",
+    )
+    urls: list[str] = []
+    _ = server(OUTAGE, (200, _nvss_body()))
+    answer = requests.Session.request
+
+    def recording(self: object, method: str, url: str, **kwargs: object) -> object:
+        urls.append(url)
+        return answer(self, method, url, **kwargs)  # pyright: ignore[reportCallIssue, reportArgumentType]
+
+    monkeypatch.setattr(requests.Session, "request", recording)
+    probed = _probe_with_reachable(monkeypatch, stated)
+    try:
+        # The first answer is an outage: its error names the stated host.
+        with pytest.raises(RuntimeError, match=rf"\({re.escape(stated)}, table"):
+            _ = _load_nvss(WHOLE_SKY, vizier_host=stated)
+        sky = _load_nvss(WHOLE_SKY, vizier_host=stated)
+    finally:
+        network.clear_cache()
+    assert sky.n_point_sources == 3
+    assert urls and {url.split("/")[2] for url in urls} == {stated}
+    assert all(url == f"https://{stated}/viz-bin/votable" for url in urls)
+    assert stated in probed and not {CDS, "vizier.cfa.harvard.edu"} - {stated} & set(
+        probed
+    )
+    assert sky.provenance.notes == f"vizier/nvss (host={stated})"
+
+
+@pytest.mark.parametrize(
+    ("host", "message"),
+    [
+        (None, "vizier_host is required to load a VizieR catalogue"),
+        ("", "vizier_host must be a host name"),
+        ("https://vizier.cfa.harvard.edu", "vizier_host must be a host name"),
+        ("vizier.cfa.harvard.edu/viz-bin", "vizier_host must be a host name"),
+        ("vizier cfa", "vizier_host must be a host name"),
+    ],
+)
+def test_a_load_without_a_usable_host_is_refused_before_any_request(
+    server: Callable[..., list[str]], host: str | None, message: str
+) -> None:
+    sent = server((200, _nvss_body()))
+    with pytest.raises(ValueError, match=message):
+        _ = _load_nvss(WHOLE_SKY, vizier_host=host)
+    assert sent == []
+
+
+@pytest.mark.parametrize("name", ["gleam", "mals", "lotss", "nvss", "vlass", "wenss"])
+def test_every_vizier_loader_requires_the_host(
+    server: Callable[..., list[str]], name: str
+) -> None:
+    """No default: a call that names no host fails, naming the setting."""
+    sent = server((200, _nvss_body()))
+    with pytest.raises(TypeError, match="vizier_host"):
+        _ = loader_registry.loader(name)(max_rows=5, precision=PrecisionConfig.double())
+    assert sent == []
 
 
 def test_rows_of_one_answer_load_from_one_request(server):
@@ -426,16 +511,18 @@ def test_an_answer_that_is_not_a_catalogue_answer_names_who_was_asked_what(
     """The captured mirror outage (HTTP 200) and the captured CDS page (404)."""
     server(answer)
     with pytest.raises(RuntimeError, match=message) as raised:
-        _load_nvss(SkyRegion.cone(150.0, 2.0, 0.5))
+        _load_nvss(SkyRegion.sky_circle(150.0, 2.0, 0.5))
     text = str(raised.value)
     assert f"({HOST}, table 'VIII/65/nvss', " in text
-    assert "SkyRegion.cone(ra=150.0000°, dec=2.0000°, radius=0.5000°)" in text
+    assert "SkyRegion.sky_circle(ra=150.0000°, dec=2.0000°, radius=0.5000°)" in text
 
 
 def test_the_error_names_the_box_or_the_missing_region(server):
     server(HTML_200)
-    with pytest.raises(RuntimeError, match=r"table 'VIII/65/nvss', SkyRegion\.box"):
-        _load_nvss(SkyRegion.box(150.0, 2.0, 2.0, 1.0))
+    with pytest.raises(
+        RuntimeError, match=r"table 'VIII/65/nvss', SkyRegion\.coordinate_range"
+    ):
+        _load_nvss(SkyRegion.coordinate_range(149.0, 151.0, 1.5, 2.5))
     with pytest.raises(RuntimeError, match=r"table 'VIII/65/nvss', no region"):
         _load_nvss(None, max_rows=5)
 
@@ -510,7 +597,12 @@ def test_get_catalog_columns_probes_the_host_it_queries(
     sent = columns_server((200, _nvss_body(1)))
     probed = _probe_with_reachable(monkeypatch, HOST)
     try:
-        assert vizier_inspect.get_catalog_columns("nvss")["columns"][0] == "RAJ2000"
+        assert (
+            vizier_inspect.get_catalog_columns("nvss", vizier_host=VIZIER_HOST)[
+                "columns"
+            ][0]
+            == "RAJ2000"
+        )
     finally:
         network.clear_cache()
     assert CDS not in probed and HOST in probed
@@ -543,8 +635,11 @@ def _fail_every_request(monkeypatch: pytest.MonkeyPatch, error: Exception) -> No
 @pytest.mark.parametrize(
     ("region", "named"),
     [
-        (SkyRegion.cone(150.0, 2.0, 0.5), "SkyRegion.cone(ra=150.0000°"),
-        (SkyRegion.box(150.0, 2.0, 2.0, 1.0), "SkyRegion.box("),
+        (SkyRegion.sky_circle(150.0, 2.0, 0.5), "SkyRegion.sky_circle(ra=150.0000°"),
+        (
+            SkyRegion.coordinate_range(149.0, 151.0, 1.5, 2.5),
+            "SkyRegion.coordinate_range(",
+        ),
     ],
     ids=["cone", "box"],
 )
@@ -579,7 +674,7 @@ def test_a_programming_error_of_the_request_is_not_relabelled(
     _ = server(HTML_200)
     _fail_every_request(monkeypatch, error)
     with pytest.raises(Exception) as raised:
-        _ = _load_nvss(SkyRegion.cone(150.0, 2.0, 0.5))
+        _ = _load_nvss(SkyRegion.sky_circle(150.0, 2.0, 0.5))
     assert raised.value is error
 
 
@@ -587,9 +682,11 @@ def test_a_failed_cone_of_a_union_raises_naming_that_cone(server):
     """The second cone's answer is the captured outage: nothing loads."""
     server((200, _nvss_body()), OUTAGE)
     region = SkyRegion.union(
-        [SkyRegion.cone(0.0, 0.0, 10.0), SkyRegion.cone(40.0, 0.0, 20.0)]
+        [SkyRegion.sky_circle(0.0, 0.0, 10.0), SkyRegion.sky_circle(40.0, 0.0, 20.0)]
     )
-    with pytest.raises(RuntimeError, match=r"SkyRegion\.cone\(ra=40\.0000°.*radius=20"):
+    with pytest.raises(
+        RuntimeError, match=r"SkyRegion\.sky_circle\(ra=40\.0000°.*radius=20"
+    ):
         _load_nvss(region)
 
 
@@ -619,7 +716,7 @@ def test_a_catalogue_answer_is_not_read_from_a_cache_either(server):
 
 def test_a_genuine_empty_answer_is_an_empty_model(server):
     sent = server(EMPTY)
-    assert _load_nvss(SkyRegion.cone(150.0, 2.0, 0.5)).n_point_sources == 0
+    assert _load_nvss(SkyRegion.sky_circle(150.0, 2.0, 0.5)).n_point_sources == 0
     # Asked again raw, since astroquery parses a failure to nothing too.
     assert len(sent) == 2 and sent[0] == sent[1]
 
@@ -778,7 +875,7 @@ def columns_server(server, monkeypatch):
 
 def test_get_catalog_columns_asks_for_the_one_table(columns_server):
     sent = columns_server((200, _nvss_body(1)))
-    found = vizier_inspect.get_catalog_columns("nvss")
+    found = vizier_inspect.get_catalog_columns("nvss", vizier_host=VIZIER_HOST)
     assert found["columns"] == [
         "RAJ2000",
         "DEJ2000",
@@ -796,11 +893,16 @@ def test_get_catalog_columns_asks_for_the_one_table(columns_server):
 def test_get_catalog_columns_reads_only_the_table_of_that_name(columns_server):
     sibling = _renamed(_nvss_body(5), "VIII/65/nvss", "VIII/65/nvss2")
     columns_server((200, _two_tables(sibling.replace(b'"PA"', b'"QA"'), _nvss_body(1))))
-    assert vizier_inspect.get_catalog_columns("nvss")["columns"][-1] == "PA"
+    assert (
+        vizier_inspect.get_catalog_columns("nvss", vizier_host=VIZIER_HOST)["columns"][
+            -1
+        ]
+        == "PA"
+    )
     vizier_inspect.get_catalog_columns.cache_clear()
     columns_server((200, sibling))
     with pytest.raises(RuntimeError, match="did not return the table 'VIII/65/nvss'"):
-        vizier_inspect.get_catalog_columns("nvss")
+        vizier_inspect.get_catalog_columns("nvss", vizier_host=VIZIER_HOST)
 
 
 def test_get_catalog_columns_uses_the_loader_client_without_a_cache(
@@ -814,9 +916,19 @@ def test_get_catalog_columns_uses_the_loader_client_without_a_cache(
     vizier_inspect.get_catalog_columns.cache_clear()
     sent = server((200, _nvss_body(1)))
     try:
-        assert vizier_inspect.get_catalog_columns("nvss")["columns"][0] == "RAJ2000"
+        assert (
+            vizier_inspect.get_catalog_columns("nvss", vizier_host=VIZIER_HOST)[
+                "columns"
+            ][0]
+            == "RAJ2000"
+        )
         vizier_inspect.get_catalog_columns.cache_clear()
-        assert vizier_inspect.get_catalog_columns("nvss")["columns"][0] == "RAJ2000"
+        assert (
+            vizier_inspect.get_catalog_columns("nvss", vizier_host=VIZIER_HOST)[
+                "columns"
+            ][0]
+            == "RAJ2000"
+        )
     finally:
         vizier_inspect.get_catalog_columns.cache_clear()
     assert len(sent) == 2
@@ -831,9 +943,14 @@ def test_get_catalog_columns_retries_after_an_outage(columns_server):
     """Neither its own cache nor astroquery's keeps the failure."""
     columns_server(OUTAGE)
     with pytest.raises(RuntimeError, match="Failed to query VizieR columns"):
-        vizier_inspect.get_catalog_columns("nvss")
+        vizier_inspect.get_catalog_columns("nvss", vizier_host=VIZIER_HOST)
     columns_server((200, _nvss_body(1)))
-    assert vizier_inspect.get_catalog_columns("nvss")["columns"][0] == "RAJ2000"
+    assert (
+        vizier_inspect.get_catalog_columns("nvss", vizier_host=VIZIER_HOST)["columns"][
+            0
+        ]
+        == "RAJ2000"
+    )
 
 
 # =========================================================================
@@ -1097,6 +1214,26 @@ def test_a_load_with_a_masked_integer_identifier_keeps_its_rows(monkeypatch):
     )
     monkeypatch.setattr(vizier_core, "_fetch_vizier_catalog", lambda **_kwargs: catalog)
     sky = vizier_core._load_from_vizier_catalog(
-        "nvss", 1.0, max_rows=10, precision=PrecisionConfig.double()
+        "nvss",
+        1.0,
+        max_rows=10,
+        precision=PrecisionConfig.double(),
+        vizier_host=VIZIER_HOST,
     )
     assert list(sky.point.metadata.source_id) == ["7", ""]
+
+
+def test_catalog_info_asks_for_the_host_only_for_a_live_vizier_query(
+    columns_server: Callable[..., list[str]],
+) -> None:
+    from radiosim.core.sky.diagnostics.discovery import get_catalog_info
+
+    sent = columns_server((200, _nvss_body(1)))
+    assert get_catalog_info("gleam_egc")["network_services"] == ["vizier"]
+    assert get_catalog_info("racs_low", live=False)["name"] == "racs_low"
+    with pytest.raises(ValueError, match="vizier_host is required"):
+        _ = get_catalog_info("gleam_egc", live=True)
+    assert sent == []
+    with pytest.raises(TypeError, match="vizier_host"):
+        _ = vizier_inspect.get_catalog_columns("nvss")  # pyright: ignore[reportCallIssue]
+    assert sent == []

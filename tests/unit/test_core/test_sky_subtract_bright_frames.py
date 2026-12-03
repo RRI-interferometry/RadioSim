@@ -294,9 +294,17 @@ class TestGalacticCandidateSelection:
 
 
 class TestGalacticMapSubtraction:
+    @pytest.mark.parametrize(
+        "inpaint",
+        [
+            {"inpaint_method": "minimum_curvature"},
+            {"inpaint_method": "harmonic", "inpaint_lmax": 32},
+            {"inpaint_method": "fitted_background"},
+        ],
+    )
     @pytest.mark.parametrize("ordering", ["ring", "nest"])
     def test_same_physical_result_as_icrs_map(
-        self, precision: PrecisionConfig, ordering: str
+        self, precision: PrecisionConfig, ordering: str, inpaint: dict[str, object]
     ) -> None:
         catalog = _one_source_catalog(precision)
         results = {}
@@ -309,6 +317,7 @@ class TestGalacticMapSubtraction:
                 frequency_hz=_FREQ_HZ,
                 catalog=catalog,
                 gate_mode="reference",
+                **inpaint,  # type: ignore[arg-type]
             )
             assert cleaned.healpix is not None
             assert cleaned.healpix.ordering == ordering
@@ -319,15 +328,17 @@ class TestGalacticMapSubtraction:
             )
             results[frame] = (sky, cleaned)
 
-        # Both grids remove the 100 Jy source to the Gaussian fit's own
-        # accuracy on that pixelisation (measured 0.018 Jy ICRS and
-        # 0.015 Jy Galactic here); the two grids sample the source at
-        # different sub-pixel offsets, so they are not compared pixel for pixel.
+        # Both grids remove the 100 Jy source to the accuracy of the fit and the
+        # fill on that pixelisation (measured, ICRS and Galactic:
+        # minimum_curvature 0.052 and 0.046 Jy, harmonic at lmax 32 0.034 and
+        # 0.028 Jy, fitted_background 0.027 and 0.023 Jy); the two grids sample
+        # the source at different sub-pixel offsets, so they are not compared
+        # pixel for pixel.
         icrs_residual = _residual_source_jy(results["icrs"][1])
         galactic_residual = _residual_source_jy(results["galactic"][1])
-        assert abs(icrs_residual) < 0.05
-        assert abs(galactic_residual) < 0.05
-        assert abs(galactic_residual - icrs_residual) < 0.05
+        assert abs(icrs_residual) < 0.06
+        assert abs(galactic_residual) < 0.06
+        assert abs(galactic_residual - icrs_residual) < 0.06
 
         # The largest change is at the pixel holding the true Galactic
         # position, and every change lies inside the fitting patch around it
@@ -346,8 +357,16 @@ class TestGalacticMapSubtraction:
             hp.nside2resol(_NSIDE)
         )
 
+    @pytest.mark.parametrize(
+        "inpaint",
+        [
+            {"inpaint_method": "minimum_curvature"},
+            {"inpaint_method": "harmonic", "inpaint_lmax": 32},
+            {"inpaint_method": "fitted_background"},
+        ],
+    )
     def test_nest_result_is_the_ring_result_reordered(
-        self, precision: PrecisionConfig
+        self, precision: PrecisionConfig, inpaint: dict[str, object]
     ) -> None:
         catalog = _one_source_catalog(precision)
         ring = subtract_bright_sources(
@@ -356,6 +375,7 @@ class TestGalacticMapSubtraction:
             frequency_hz=_FREQ_HZ,
             catalog=catalog,
             gate_mode="reference",
+            **inpaint,  # type: ignore[arg-type]
         )
         nest = subtract_bright_sources(
             _one_source_sky(precision, "galactic", "nest"),
@@ -363,6 +383,7 @@ class TestGalacticMapSubtraction:
             frequency_hz=_FREQ_HZ,
             catalog=catalog,
             gate_mode="reference",
+            **inpaint,  # type: ignore[arg-type]
         )
         assert np.array_equal(_ring_map(nest), _ring_map(ring))
 
@@ -377,6 +398,7 @@ class TestGalacticMapSubtraction:
             frequency_hz=_FREQ_HZ,
             catalog=catalog,
             gate_mode="reference",
+            inpaint_method="minimum_curvature",
         )
         monkeypatch.setattr(subtraction, "_catalog_map_angles", _frame_blind_angles)
         blind = subtract_bright_sources(
@@ -385,6 +407,7 @@ class TestGalacticMapSubtraction:
             frequency_hz=_FREQ_HZ,
             catalog=catalog,
             gate_mode="reference",
+            inpaint_method="minimum_curvature",
         )
         assert abs(_residual_source_jy(fixed)) < 0.05
         # The fit at the wrong, empty position may take out a few 1e-6 Jy.
@@ -406,6 +429,7 @@ class TestGalacticMapSubtraction:
                 frequency_hz=_FREQ_HZ,
                 catalog=_one_source_catalog(precision),
                 gate_mode="reference",
+                inpaint_method="minimum_curvature",
             )
 
 
@@ -426,6 +450,7 @@ class TestPrepareSkyModelEndToEnd:
             frequency_hz=_FREQ_HZ,
             catalog=catalog,
             gate_mode="reference",
+            inpaint_method="minimum_curvature",
         )
         # The disjointness gate trusts the provenance, so it must be true: the
         # frame-blind result says INCOMPLETE and is refused unless overridden.

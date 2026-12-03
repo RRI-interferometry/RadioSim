@@ -539,7 +539,7 @@ class TestRngSeedProvenance:
 
         sky = load_poisson_confusion(
             flux_range_jy=(0.2, 1.0),
-            region=SkyRegion.cone(ra_deg=0.0, dec_deg=0.0, radius_deg=3.0),
+            region=SkyRegion.sky_circle(ra_deg=0.0, dec_deg=0.0, radius_deg=3.0),
             reference_frequency=154e6,
             seed=12345,
             precision=PrecisionConfig.double(),
@@ -551,7 +551,7 @@ class TestRngSeedProvenance:
 
         sky = load_poisson_confusion(
             flux_range_jy=(0.2, 1.0),
-            region=SkyRegion.cone(ra_deg=0.0, dec_deg=0.0, radius_deg=3.0),
+            region=SkyRegion.sky_circle(ra_deg=0.0, dec_deg=0.0, radius_deg=3.0),
             reference_frequency=154e6,
             seed=None,
             precision=PrecisionConfig.double(),

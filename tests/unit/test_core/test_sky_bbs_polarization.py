@@ -93,10 +93,16 @@ def dp3_fraction_and_angle(stokes_i0, q, u, terms, rotation_measure, lambda_ref)
 # ---------------------------------------------------------------------------
 
 
-def _load(tmp_path: Path, columns: str, *rows: str, name: str = "pol.skymodel"):
+def _load(
+    tmp_path: Path,
+    columns: str,
+    *rows: str,
+    name: str = "pol.skymodel",
+    **conventions: str,
+):
     path = tmp_path / name
     path.write_text(f"# ({columns}) = format\n" + "\n".join(rows) + "\n")
-    return load_bbs(str(path), precision=PrecisionConfig.double())
+    return load_bbs(str(path), precision=PrecisionConfig.double(), **conventions)
 
 
 def _loaded_qu(point, nu):
@@ -418,6 +424,26 @@ def test_qu_at_reference_wavelength_reproduce_the_given_qu_there(tmp_path):
     assert math.hypot(loaded[0] - q, loaded[1] - u) <= bound
 
 
+@pytest.mark.parametrize("terms", ["[]", ""], ids=["empty-list", "empty-field"])
+def test_qu_at_reference_wavelength_without_spectral_terms_are_reproduced(
+    tmp_path, terms
+):
+    """D23 item 2: a logarithmic row with no SpectralIndex returns its own Q/U.
+
+    The fraction and Stokes I use the same flat spectrum, so at
+    ``nu = c / lambda_ref`` the stored row gives back the file's Q and U.
+    """
+    q, u, rotation_measure, lambda_ref = 0.3, 0.4, 5.0, 1.5
+    row = (
+        f"flat, POINT, 01:00:00, +10.00.00, 2.0, , {terms}, true, "
+        f"{q!r}, {u!r}, {rotation_measure!r}, {lambda_ref!r}"
+    )
+    point = _load(tmp_path, QU_WAVELENGTH_COLUMNS, row).point
+    loaded = _loaded_qu(point, C_LIGHT / lambda_ref)
+    bound = _rounding_bound(rotation_measure, lambda_ref) * math.hypot(q, u)
+    assert math.hypot(loaded[0] - q, loaded[1] - u) <= bound
+
+
 def test_reference_wavelength_on_an_ordinary_row_follows_calc_rm_param(tmp_path):
     """DP3 takes I at the reference wavelength from the logarithmic formula even
     for a ``LogarithmicSI=false`` row (calcRMParam); RadioSim follows it."""
@@ -593,7 +619,12 @@ def test_fixed_polarization_values_apply_to_every_row(tmp_path):
         + ", PolarizedFraction=fixed'0.35', PolarizationAngle=fixed'1.1', "
         "RotationMeasure"
     )
-    point = _load(tmp_path, columns, _row("f", 10.0, LOG_TERMS, True, "-4.0")).point
+    point = _load(
+        tmp_path,
+        columns,
+        _row("f", 10.0, LOG_TERMS, True, "-4.0"),
+        empty_field_convention="dp3",
+    ).point
 
     def expected(nu):
         stokes_i = dp3_stokes_i(10.0, LOG_TERMS, nu, logarithmic=True)
@@ -799,6 +830,7 @@ def test_qu_without_rotation_measure_are_stored_as_written(tmp_path):
         BASE_COLUMNS + ", Q, U, V",
         _row("a", 5.0, LOG_TERMS, True, "0.3", "-0.7", "0.1", ref_freq="150e6"),
         _row("b", 2.0, LOG_TERMS, True, "", "", "", ref_freq="150e6"),
+        polarization_spectrum="follows_stokes_i",
     )
     point = sky.point
     np.testing.assert_array_equal(point.stokes_q, [0.3, 0.0])

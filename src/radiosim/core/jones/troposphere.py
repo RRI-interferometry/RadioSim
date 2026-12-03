@@ -245,6 +245,15 @@ def _sine_above_horizon(function_name: str, alt_rad: Any) -> npt.NDArray[np.floa
     runs on through the horizon with finite positive values before it changes
     sign further down, so a wrong number would look like a real one.
 
+    The accepted range is ``0 < alt_rad < pi``: every elevation whose sine is
+    positive, read on the first turn.  An altitude computed from horizontal
+    coordinates never exceeds ``pi / 2``; a value between ``pi / 2`` and ``pi``
+    is a direction past the zenith, ``pi - alt_rad`` above the horizon on the
+    opposite azimuth, as an over-the-top mount reports it.  Every quantity here
+    depends on the elevation only through ``sin(alt_rad)``, which takes the same
+    value at both readings, so such a value maps to the right number and is
+    accepted.
+
     Both solvers mask with a strict ``alt > 0`` before they build a
     ``DirectionBatch``, so no run reaches this refusal; it is for a caller that
     does not go through a solver.
@@ -261,6 +270,45 @@ def _sine_above_horizon(function_name: str, alt_rad: Any) -> npt.NDArray[np.floa
     return np.sin(elevation)
 
 
+#: The largest finite ``float64``.  ``1 / sin(el)`` passes it once
+#: ``sin(el) < 1 / FLOAT64_MAX``, about 5.6e-309.
+FLOAT64_MAX = float(np.finfo(np.float64).max)
+
+
+def _refuse_overflow(
+    function_name: str, alt_rad: Any, values: Any, quantity: str, cause: str
+) -> None:
+    """Raise ``OverflowError`` when a mapping value is not a finite ``float64``.
+
+    Just above the horizon the flat-atmosphere term ``1 / sin(el)`` and Niell's
+    hydrostatic height correction, which grows like ``H / sin(el)``, exceed the
+    largest ``float64`` (about 1.8e308).  The value is then not representable,
+    and an ``inf`` passed on would surface downstream as a ``nan`` that reads
+    like a defect in the caller.
+    """
+    mapping = np.asarray(values, dtype=np.float64)
+    finite = np.isfinite(mapping)
+    if bool(finite.all()):
+        return
+    elevation = np.broadcast_to(np.asarray(alt_rad, dtype=np.float64), mapping.shape)
+    first = float(elevation[~finite].flat[0])
+    raise OverflowError(
+        f"{function_name} at alt_rad={first!r} ({math.degrees(first)!r} deg): "
+        f"{quantity} has no float64 value, its magnitude being above "
+        f"{FLOAT64_MAX!r}, because {cause} diverges at the horizon."
+    )
+
+
+_FLAT_CAUSE = "the flat-atmosphere mapping 1 / sin(el)"
+_HEIGHT_CAUSE = "Niell's hydrostatic height correction (1 / sin(el) - f_ht) H_km"
+
+
+def _flat_mapping(sine_elevation: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+    """Return ``1 / sin(el)``, ``inf`` where it passes the ``float64`` range."""
+    with np.errstate(over="ignore"):
+        return 1.0 / sine_elevation
+
+
 def simple_mapping_function(alt_rad: Any) -> npt.NDArray[np.float64]:
     """Return the flat-atmosphere mapping ``1 / sin(el)``.
 
@@ -272,8 +320,15 @@ def simple_mapping_function(alt_rad: Any) -> npt.NDArray[np.float64]:
     ------
     ValueError
         A direction at or below the horizon, or a ``nan``.
+    OverflowError
+        A direction so close to the horizon (``sin(el)`` below about 5.6e-309)
+        that ``1 / sin(el)`` exceeds the largest ``float64``.
     """
-    return 1.0 / _sine_above_horizon("simple_mapping_function", alt_rad)
+    mapping = _flat_mapping(_sine_above_horizon("simple_mapping_function", alt_rad))
+    _refuse_overflow(
+        "simple_mapping_function", alt_rad, mapping, "the mapping", _FLAT_CAUSE
+    )
+    return mapping
 
 
 def _continued_fraction(
@@ -397,8 +452,43 @@ def niell_mapping_function(
     ------
     ValueError
         An unknown component, a direction at or below the horizon, or a ``nan``.
+    OverflowError
+        A hydrostatic value whose height correction exceeds the largest
+        ``float64``: with a non-zero height, ``sin(el)`` below about
+        ``|H_km| / 1.8e308``.  Without a height correction, and for the wet
+        component, the continued fraction stays finite down to the horizon.
     """
     sine_elevation = _sine_above_horizon("niell_mapping_function", alt_rad)
+    mapping = _niell_from_sine(
+        sine_elevation,
+        component=component,
+        latitude_deg=latitude_deg,
+        height_m=height_m,
+        day_of_year=day_of_year,
+    )
+    _refuse_overflow(
+        "niell_mapping_function", alt_rad, mapping, "the mapping", _HEIGHT_CAUSE
+    )
+    return mapping
+
+
+def _niell_from_sine(
+    sine_elevation: npt.NDArray[np.float64],
+    *,
+    component: str,
+    latitude_deg: float,
+    height_m: float = 0.0,
+    day_of_year: float = NIELL_PHASE_DAY_OF_YEAR,
+) -> npt.NDArray[np.float64]:
+    """Return the Niell mapping at ``sin(el)``; ``+-inf`` where it overflows.
+
+    The height correction is evaluated as ``(1 / sin(el) - f_ht) H_km``.  Where
+    ``1 / sin(el)`` itself overflows, it is evaluated again as
+    ``H_km / sin(el) - f_ht H_km``, which stays finite whenever the correction
+    does: at 1 m and ``sin(el) = 1e-309`` the correction is 1e306, which the
+    first form loses to ``inf``.  The second form runs only on those
+    directions, so every other value keeps the first form's rounding.
+    """
     if component == "wet":
         coefficients = tuple(
             _interpolate_in_latitude(table, latitude_deg) for table in NIELL_WET
@@ -421,10 +511,16 @@ def niell_mapping_function(
     height_km = float(height_m) / 1000.0
     if height_km == 0.0:
         return mapping
-    correction = (
-        1.0 / sine_elevation
-        - _continued_fraction(sine_elevation, *NIELL_HEIGHT_CORRECTION)
-    ) * height_km
+    height_mapping = _continued_fraction(sine_elevation, *NIELL_HEIGHT_CORRECTION)
+    with np.errstate(over="ignore", invalid="ignore"):
+        correction = (_flat_mapping(sine_elevation) - height_mapping) * height_km
+        overflowed = ~np.isfinite(correction)
+        if bool(overflowed.any()):
+            correction = np.where(
+                overflowed,
+                height_km / sine_elevation - height_mapping * height_km,
+                correction,
+            )
     return mapping + correction
 
 
@@ -718,16 +814,102 @@ class TroposphereJones(JonesTerm):
         ``(ZHD m_h + ZWD m_w) / c``.  Frequency-free by construction: the neutral
         atmosphere's excess path is non-dispersive at radio wavelengths, and that
         is the property the three-way delay discrimination test rests on.
+
+        Raises
+        ------
+        ValueError
+            A direction at or below the horizon, or a ``nan`` elevation.
+        OverflowError
+            A delay larger than the largest ``float64`` (1.8e308 s), which needs
+            ``sin(el)`` below about 4.3e-317 for a 2.3 m zenith delay.
         """
         row = self._require_row(antenna_idx)
-        hydrostatic, wet = self.mapping_factors(
-            directions.alt_rad, antenna_idx=row, time_mjd=time_mjd
+        delay = self._delay_seconds(row, directions.alt_rad, time_mjd)
+        _refuse_overflow(
+            "TroposphereJones.delay_s",
+            directions.alt_rad,
+            delay,
+            "the slant delay",
+            self._mapping_cause,
         )
-        excess_path_m = (
-            float(self._zenith_hydrostatic_delay_m[row]) * hydrostatic
-            + float(self._zenith_wet_delay_m[row]) * wet
-        )
-        return excess_path_m / SPEED_OF_LIGHT_M_PER_S
+        return delay
+
+    @property
+    def _mapping_cause(self) -> str:
+        """Name the part of the mapping that diverges at the horizon."""
+        return _FLAT_CAUSE if self._mapping_function == "simple" else _HEIGHT_CAUSE
+
+    def _delay_seconds(
+        self, row: int, alt_rad: Any, time_mjd: float
+    ) -> npt.NDArray[np.float64]:
+        """Return ``(ZHD m_h + ZWD m_w) / c``; ``+-inf`` only where it overflows.
+
+        Below ``sin(el)`` of about 5.6e-309 a mapping factor can pass the
+        largest ``float64`` while the delay in seconds does not: ``2.3 m / (c
+        sin(el))`` is 7.7e301 s at 1e-310 rad.  The sum then comes out ``inf``,
+        or ``nan`` for a component with a zero zenith delay (``0 * inf``).  On
+        those directions only, the delay is formed again with the diverging part
+        divided out last,
+        ``(ZHD A_h + ZWD A_w) / c + ((ZHD B_h + ZWD B_w) / c) / sin(el)``, where
+        each mapping is ``A + B / sin(el)``: ``A = 0, B = 1`` for the flat
+        mapping, ``A = f_h - f_ht H_km, B = H_km`` for Niell's hydrostatic one,
+        and ``A = f_w, B = 0`` for the wet one.  A zero zenith delay then
+        contributes exactly zero.  Every other direction keeps the plain sum and
+        its rounding.
+        """
+        mapping_name = f"{self._mapping_function}_mapping_function"
+        sine_elevation = _sine_above_horizon(mapping_name, alt_rad)
+        hydrostatic_m = float(self._zenith_hydrostatic_delay_m[row])
+        wet_m = float(self._zenith_wet_delay_m[row])
+        height_km = float(self._heights_m[row]) / 1000.0
+        day_of_year = NIELL_PHASE_DAY_OF_YEAR
+        if self._mapping_function == "simple":
+            simple = _flat_mapping(sine_elevation)
+            hydrostatic = wet = simple
+        else:
+            day_of_year = day_of_year_from_mjd(time_mjd)
+            hydrostatic = _niell_from_sine(
+                sine_elevation,
+                component="hydrostatic",
+                latitude_deg=self._latitude_deg,
+                height_m=float(self._heights_m[row]),
+                day_of_year=day_of_year,
+            )
+            wet = _niell_from_sine(
+                sine_elevation,
+                component="wet",
+                latitude_deg=self._latitude_deg,
+                day_of_year=day_of_year,
+            )
+        with np.errstate(over="ignore", invalid="ignore"):
+            excess_path_m = hydrostatic_m * hydrostatic + wet_m * wet
+            delay = excess_path_m / SPEED_OF_LIGHT_M_PER_S
+            overflowed = ~np.isfinite(delay)
+            if not bool(overflowed.any()):
+                return delay
+            if self._mapping_function == "simple":
+                finite_part = np.zeros(sine_elevation.shape, dtype=np.float64)
+                inverse_sine_m = hydrostatic_m + wet_m
+            else:
+                zero_height = _niell_from_sine(
+                    sine_elevation,
+                    component="hydrostatic",
+                    latitude_deg=self._latitude_deg,
+                    day_of_year=day_of_year,
+                )
+                height_mapping = _continued_fraction(
+                    sine_elevation, *NIELL_HEIGHT_CORRECTION
+                )
+                finite_part = (
+                    hydrostatic_m * (zero_height - height_mapping * height_km)
+                    + wet_m * wet
+                )
+                inverse_sine_m = hydrostatic_m * height_km
+            near_horizon = (
+                finite_part / SPEED_OF_LIGHT_M_PER_S
+                + (inverse_sine_m / SPEED_OF_LIGHT_M_PER_S) / sine_elevation
+            )
+            return np.where(overflowed, near_horizon, delay)
 
     def opacity_attenuation(
         self,
@@ -739,11 +921,18 @@ class TroposphereJones(JonesTerm):
         a voltage Jones matrix, so a baseline of two identical antennas is scaled
         by ``exp(-tau_0 / sin el)`` in visibility amplitude.
 
-        Raises:
-            ValueError: If a direction is at or below the horizon, or its
-                elevation is ``nan``, whether or not an opacity is set.  Below
-                the horizon ``sin el`` is negative and the factor would be a
-                gain (152 at -0.57 degrees for ``tau_0 = 0.1``).
+        Just above the horizon the airmass ``1 / sin el`` passes the largest
+        ``float64``; the exponent is then evaluated as ``(tau_0 / 2) / sin el``,
+        and the factor is the exact limit ``0`` unless ``tau_0`` is small enough
+        for that quotient to stay finite.
+
+        Raises
+        ------
+        ValueError
+            A direction at or below the horizon, or a ``nan`` elevation, whether
+            or not an opacity is set.  Below the horizon ``sin el`` is negative
+            and the factor would be a gain (152 at -0.57 degrees for
+            ``tau_0 = 0.1``).
         """
         sine_elevation = _sine_above_horizon(
             "TroposphereJones.opacity_attenuation", directions.alt_rad
@@ -751,8 +940,15 @@ class TroposphereJones(JonesTerm):
         if not self._has_opacity:
             return np.ones(directions.n_dir, dtype=np.float64)
         assert self._zenith_opacity is not None
-        airmass = 1.0 / sine_elevation
-        return np.exp(-0.5 * self._zenith_opacity * airmass)
+        airmass = _flat_mapping(sine_elevation)
+        with np.errstate(over="ignore", invalid="ignore"):
+            exponent = -0.5 * self._zenith_opacity * airmass
+            overflowed = ~np.isfinite(airmass)
+            if bool(overflowed.any()):
+                exponent = np.where(
+                    overflowed, -(0.5 * self._zenith_opacity) / sine_elevation, exponent
+                )
+        return np.exp(exponent)
 
     def _require_row(self, antenna_idx: int) -> int:
         row = int(antenna_idx)
@@ -783,14 +979,52 @@ class TroposphereJones(JonesTerm):
         seasonal term and the day of year is not recoverable from a set of
         elevations.
 
-        All arithmetic runs on the host over ``float64`` arrays; no array value
-        is branched on and no device value is read back.
+        All arithmetic runs on the host over ``float64`` arrays and no device
+        value is read back.  The one branch on array values is the near-horizon
+        case below, on host values.
+
+        Just above the horizon the slant delay or its phase ``2 pi nu tau`` can
+        pass the largest ``float64``.  The matrix is returned wherever the phase
+        is a finite ``float64``.  Where it is not and the opacity factor has
+        underflowed to exactly ``0``, the matrix is ``0`` -- its correctly
+        rounded value whatever the phase.  Where it is not and the factor is not
+        ``0``, ``OverflowError`` names the cause, rather than letting ``inf``
+        become a ``nan`` that the finiteness check would report as a defect in
+        the term.
+
+        Raises
+        ------
+        ValueError
+            A ``frequency_hz`` that is ``inf`` or ``nan``, or a direction at or
+            below the horizon.
+        OverflowError
+            A delay phase with no ``float64`` value where the opacity factor
+            is not ``0``.
         """
+        frequency = float(frequency_hz)
+        if not math.isfinite(frequency):
+            raise ValueError(
+                "TroposphereJones.compute_jones_batch needs a finite "
+                f"frequency_hz; got {frequency!r}"
+            )
         self.reject_low_elevation(directions)
-        delay = self.delay_s(antenna_idx, directions, time_mjd)
-        scalar = self.opacity_attenuation(directions) * np.exp(
-            -2j * np.pi * float(frequency_hz) * delay
-        )
+        row = self._require_row(antenna_idx)
+        attenuation = self.opacity_attenuation(directions)
+        delay = self._delay_seconds(row, directions.alt_rad, time_mjd)
+        with np.errstate(over="ignore", invalid="ignore"):
+            argument = -2j * np.pi * frequency * delay
+        unrepresentable = ~np.isfinite(argument)
+        if bool(unrepresentable.any()):
+            opaque = attenuation == 0.0
+            _refuse_overflow(
+                "TroposphereJones.compute_jones_batch",
+                directions.alt_rad,
+                np.where(unrepresentable & ~opaque, np.inf, 0.0),
+                "the delay phase 2 pi nu tau",
+                self._mapping_cause,
+            )
+            argument = np.where(unrepresentable, 0.0, argument)
+        scalar = attenuation * np.exp(argument)
         block = np.zeros((scalar.size, 2, 2), dtype=np.complex128)
         block[:, 0, 0] = scalar
         block[:, 1, 1] = scalar

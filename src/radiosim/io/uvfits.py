@@ -41,14 +41,18 @@ from radiosim.io.result_errors import (
     UnsupportedPolarizationBasisError,
 )
 from radiosim.io.standard_visibility import (
+    UVFITS_MAX_ANTENNA_NUMBER,
     StandardReadLimits,
     StandardVisibilityData,
+    UvfitsAntennaNumbers,
+    UvfitsPrecision,
     enforce_standard_read_limits,
     normalize_autocorrelations,
     project_simulation_result,
     projection_record_from_history,
     require_polarization_basis,
     standard_visibility_from_uvdata,
+    uvfits_choice_failures,
     validate_projection_result,
     validate_standard_metadata,
 )
@@ -69,21 +73,14 @@ _READER_DELETED_NAME_CHARACTERS = frozenset("!\x07")
 # parameters.  Every integer up to 16777216 (2**24) is exact there; files
 # holding 16777217 could not be read back by pyuvdata 3.2.1 (ValueError).  The
 # limit is conservative: larger numbers that float32 holds exactly read back.
-_MAX_UVFITS_ANTENNA_NUMBER = 16_777_216
+_MAX_UVFITS_ANTENNA_NUMBER = UVFITS_MAX_ANTENNA_NUMBER
 # The largest number the AIPS one-byte baseline code holds; RadioSim refused
 # larger numbers before, and some readers may still expect them.
 _LARGEST_AIPS_BASELINE_NUMBER = 254
-# What CASA 6.7.6 importuvfits reported for every UVFITS file holding antenna
-# number 0 that was tried (fix 38 and its review); the same files numbered
-# from 1 imported.
-_CASA_ZERO_NUMBER_ERROR = (
-    "SSMIndex::getIndex - access to non-existing row 18446744073709551615 "
-    "in column DISH_DIAMETER"
-)
 
 
 class UvfitsAntennaNumberWarning(UserWarning):
-    """A UVFITS file will hold antenna number 0, or numbers above 254."""
+    """A UVFITS file will hold antenna numbers above 254."""
 
 
 def _pyuvdata_version() -> str:
@@ -118,8 +115,6 @@ def uvfits_instrument_failures(instrument: ResolvedInstrument) -> list[str]:
     """
     failures: list[str] = []
     antenna_numbers = [antenna.id.number for antenna in instrument.antennas]
-    if not 1 <= len(antenna_numbers) <= 255:
-        failures.append("UVFITS requires 1 through 255 antennas")
     if any(
         number < 0 or number > _MAX_UVFITS_ANTENNA_NUMBER for number in antenna_numbers
     ):
@@ -153,33 +148,28 @@ def uvfits_instrument_failures(instrument: ResolvedInstrument) -> list[str]:
     return failures
 
 
-def warn_uvfits_antenna_numbers(instrument: ResolvedInstrument) -> None:
-    """Warn about antenna numbers that a UVFITS reader may not accept.
+def warn_uvfits_antenna_numbers(
+    instrument: ResolvedInstrument,
+    *,
+    uvfits_antenna_numbers: object = None,
+) -> None:
+    """Caution that a UVFITS file will hold antenna numbers above 254.
 
-    pyuvdata writes and reads back every number this writer accepts.  Two
-    cases are warned about, each naming what avoids it:
-
-    * antenna number 0, on which CASA 6.7.6 ``importuvfits`` failed in every
-      case measured;
-    * numbers above 254, which RadioSim refused before and which CASA's
-      importer may not accept, although CASA 6.7.6 imported every such file
-      tried.
+    pyuvdata writes and reads back every number this writer accepts.  Numbers
+    above 254 were refused before, and CASA's importer may not accept them,
+    although CASA 6.7.6 imported every such file tried.  The numbers checked
+    are the ones the file will hold (plus 1 under ``add_one``).  Antenna
+    number 0 is not warned about: it needs ``uvfits_antenna_numbers`` stated.
 
     :meth:`radiosim.Simulator.save` silences the writer's call when
     :meth:`radiosim.Simulator.check_result_format` already warned for the run.
     """
-    numbers = sorted(antenna.id.number for antenna in instrument.antennas)
-    if numbers and numbers[0] == 0:
-        warnings.warn(
-            "UVFITS antenna number 0: CASA 6.7.6 importuvfits failed on every "
-            f"UVFITS file holding antenna number 0 that was tried ('{_CASA_ZERO_NUMBER_ERROR}'), "
-            "and imported the same files numbered from 1. To avoid it, save a "
-            "Measurement Set, number the antennas from 1, or number an "
-            "mwa_metafits source with antenna_numbering 'tile_rank' (1 to N).",
-            UvfitsAntennaNumberWarning,
-            stacklevel=2,
-        )
-    large = [number for number in numbers if number > _LARGEST_AIPS_BASELINE_NUMBER]
+    offset = 1 if uvfits_antenna_numbers == "add_one" else 0
+    large = sorted(
+        antenna.id.number + offset
+        for antenna in instrument.antennas
+        if antenna.id.number + offset > _LARGEST_AIPS_BASELINE_NUMBER
+    )
     if large:
         warnings.warn(
             f"UVFITS antenna numbers above {_LARGEST_AIPS_BASELINE_NUMBER} "
@@ -190,6 +180,14 @@ def warn_uvfits_antenna_numbers(instrument: ResolvedInstrument) -> None:
             "source, use antenna_numbering 'tile_rank' (1 to N).",
             UvfitsAntennaNumberWarning,
             stacklevel=2,
+        )
+
+
+def raise_uvfits_choice_failures(failures: Sequence[str]) -> None:
+    """Raise one error naming every UVFITS export choice left unsettled."""
+    if failures:
+        raise FormatRepresentationError(
+            "UVFITS export choices: " + "; ".join(dict.fromkeys(failures))
         )
 
 
@@ -228,8 +226,13 @@ def raise_uvfits_failures(failures: Sequence[str]) -> None:
         )
 
 
-def _validate_uvfits_representability(result: object) -> SimulationResult:
-    """Aggregate every pure UVFITS representation constraint."""
+def _validate_uvfits_representability(
+    result: object,
+    *,
+    uvfits_antenna_numbers: object = None,
+    uvfits_precision: object = None,
+) -> SimulationResult:
+    """Aggregate every pure UVFITS representation constraint and choice."""
     failures: list[str] = []
     try:
         typed = validate_projection_result(result, format_name="uvfits")
@@ -240,7 +243,9 @@ def _validate_uvfits_representability(result: object) -> SimulationResult:
         failures.append(str(exc))
 
     failures.extend(uvfits_instrument_failures(typed.instrument))
-    warn_uvfits_antenna_numbers(typed.instrument)
+    warn_uvfits_antenna_numbers(
+        typed.instrument, uvfits_antenna_numbers=uvfits_antenna_numbers
+    )
     failures.extend(
         uvfits_channel_failures(typed.frequencies_hz, typed.channel_widths_hz)
     )
@@ -274,6 +279,14 @@ def _validate_uvfits_representability(result: object) -> SimulationResult:
         )
 
     raise_uvfits_failures(failures)
+    raise_uvfits_choice_failures(
+        uvfits_choice_failures(
+            [antenna.id.number for antenna in typed.instrument.antennas],
+            result_dtype=typed.visibilities.dtype.name,
+            uvfits_antenna_numbers=uvfits_antenna_numbers,
+            uvfits_precision=uvfits_precision,
+        )
+    )
     return typed
 
 
@@ -593,16 +606,49 @@ def write_uvfits(
     path: str | Path,
     *,
     overwrite: bool = False,
+    uvfits_antenna_numbers: UvfitsAntennaNumbers | None = None,
+    uvfits_precision: UvfitsPrecision | None = None,
 ) -> Path:
-    """Project and atomically publish one canonical result as UVFITS."""
-    typed = _validate_uvfits_representability(result)
+    """Project and atomically publish one canonical result as UVFITS.
+
+    Parameters
+    ----------
+    result
+        The canonical result.
+    path
+        The final ``.uvfits`` path.
+    overwrite
+        Replace an existing file.
+    uvfits_antenna_numbers
+        ``"keep"`` writes the antenna numbers as they are and ``"add_one"``
+        writes every number plus 1.  Required when the numbers include 0, on
+        which CASA 6.7.6 ``importuvfits`` failed in every case measured.  The
+        file's HISTORY records the choice and the offset, and
+        :func:`read_uvfits` subtracts it again.
+    uvfits_precision
+        ``"float32"`` or ``"float64"``: the width the visibilities are stored
+        in.  Required for a ``complex128`` result (CASA 6.7.6 ``importuvfits``
+        refuses ``float64`` files; ``float32`` rounds each part once).  A
+        ``complex64`` result is stored in ``float32`` unless ``"float64"`` is
+        given.
+    """
+    typed = _validate_uvfits_representability(
+        result,
+        uvfits_antenna_numbers=uvfits_antenna_numbers,
+        uvfits_precision=uvfits_precision,
+    )
     final = validate_output_target(
         path,
         extension=".uvfits",
         overwrite=overwrite,
     )
     _ = _import_pyuvdata()
-    projected = project_simulation_result(typed, format="uvfits")
+    projected = project_simulation_result(
+        typed,
+        format="uvfits",
+        uvfits_antenna_numbers=uvfits_antenna_numbers,
+        uvfits_precision=uvfits_precision,
+    )
 
     parent_fd: int | None = None
     temporary_fd: int | None = None

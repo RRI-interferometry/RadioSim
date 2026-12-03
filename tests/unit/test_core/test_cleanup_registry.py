@@ -398,6 +398,7 @@ def test_catalog_entries_carry_registry_identity_metadata():
         "catalog": "catalog",
         "max_rows": "max_rows",
         "allow_full_catalog": "allow_full_catalog",
+        "vizier_host": "vizier_host",
     }
 
     lfsm = DIFFUSE_MODELS["lfsm"]

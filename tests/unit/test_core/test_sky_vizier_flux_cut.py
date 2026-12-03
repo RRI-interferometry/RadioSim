@@ -53,6 +53,10 @@ from tests.fixtures.flux_cut_answers import (
 )
 from tests.fixtures.vizier_answers import field_attributes
 
+# The VizieR host every load of this file states (no request leaves the
+# test process: the client is replaced).
+VIZIER_HOST = "vizier.example.invalid"
+
 PRECISION = PrecisionConfig.double()
 MAX_TOKEN = ">=1000000000000000"
 
@@ -127,7 +131,8 @@ class _Sent(Exception):
 class _RecordingVizier:
     filters: list[dict[str, str]] = []
 
-    def __init__(self, columns, row_limit):
+    def __init__(self, columns, row_limit, vizier_server=None):
+        self.vizier_server = vizier_server
         self.columns = list(columns)
         self.row_limit = row_limit
         self.column_filters: dict[str, str] = {}
@@ -162,6 +167,7 @@ def _sent_flux_constraint(key: str, limit: float) -> str | None:
             allow_full_catalog=False,
             row_rules=(),
             repeats=None,
+            vizier_host=VIZIER_HOST,
         )
     assert isinstance(raised.value.__cause__, _Sent)
     (filters,) = _RecordingVizier.filters
@@ -299,7 +305,7 @@ def test_every_token_is_a_plain_number(recording):
 def test_a_non_finite_limit_raises_before_any_request(recording, limit):
     with pytest.raises(ValueError, match="flux_limit must be a finite number"):
         vizier_core._load_from_vizier_catalog(
-            "nvss", limit, precision=PRECISION, max_rows=1
+            "nvss", limit, precision=PRECISION, max_rows=1, vizier_host=VIZIER_HOST
         )
     assert recording.filters == []
 
@@ -346,7 +352,8 @@ class _CapturedVizier:
 
     answers: dict[str, list[bytes]] = {}
 
-    def __init__(self, columns, row_limit):
+    def __init__(self, columns, row_limit, vizier_server=None):
+        self.vizier_server = vizier_server
         self.columns = list(columns)
         self.row_limit = row_limit
         self.column_filters: dict[str, str] = {}
@@ -401,19 +408,71 @@ def _load(case: str, captured):
     key, region, limit, selection = CASES[case]
     captured(case)
     return vizier_core._load_from_vizier_catalog(
-        key, limit, precision=PRECISION, region=region, row_selection=selection
+        key,
+        limit,
+        precision=PRECISION,
+        region=region,
+        row_selection=selection,
+        vizier_host=VIZIER_HOST,
     )
 
 
-def _answer_column(name: str, column: str) -> list[str]:
-    """The text of ``column`` in each row of one captured answer."""
+def _printed_deg(text: str, *, hours: bool) -> float:
+    """A printed coordinate in degrees: decimal, or ``hh mm ss.ss`` /
+    ``+dd mm ss.s`` when it has spaces."""
+    if " " not in text.strip():
+        return float(text)
+    sign = -1.0 if text.strip().startswith("-") else 1.0
+    a, b, c = (float(x) for x in text.strip().lstrip("+-").split())
+    return sign * (a + b / 60 + c / 3600) * (15.0 if hours else 1.0)
+
+
+def _in_cone(region: SkyRegion, ra_deg: float, dec_deg: float) -> bool:
+    """Great-circle separation from the cone's centre (haversine) within its
+    radius."""
+    ra0, dec0 = math.radians(region.center.ra.deg), math.radians(region.center.dec.deg)
+    ra, dec = math.radians(ra_deg), math.radians(dec_deg)
+    h = (
+        math.sin((dec - dec0) / 2) ** 2
+        + math.cos(dec0) * math.cos(dec) * math.sin((ra - ra0) / 2) ** 2
+    )
+    return 2 * math.asin(min(1.0, math.sqrt(h))) <= region.radius.rad
+
+
+def _answer_rows(name: str) -> tuple[list[str], list[list[str]]]:
+    """The field names and the cells of each row of one captured answer that
+    lies in its case's cone. The loader asks for the cone widened by its
+    one-arcminute server margin, so the answer also holds rows outside it."""
     content = answer_bytes(name).decode()
     fields = re.findall(r'<FIELD name="([^"]+)"', content)
-    rows = re.findall(r"<TR>(.*?)</TR>", content, flags=re.S)
+    region = CASES[name.split(".", 1)[0]][1]
+    cells = [
+        re.findall(r"<TD>([^<]*)</TD>", row)
+        for row in re.findall(r"<TR>(.*?)</TR>", content, flags=re.S)
+    ]
+    if not cells:
+        return fields, []
+    ra_index, dec_index = fields.index("RAJ2000"), fields.index("DEJ2000")
+    inside = [
+        row
+        for row in cells
+        if _in_cone(
+            region,
+            _printed_deg(row[ra_index], hours=True),
+            _printed_deg(row[dec_index], hours=False),
+        )
+    ]
+    return fields, inside
+
+
+def _answer_column(name: str, column: str) -> list[str]:
+    """The text of ``column`` in each row of one captured answer inside its
+    case's cone (:func:`_answer_rows`)."""
+    fields, rows = _answer_rows(name)
     if not rows:
         return []
     index = fields.index(column)
-    return [re.findall(r"<TD>([^<]*)</TD>", row)[index] for row in rows]
+    return [row[index] for row in rows]
 
 
 def _loaded_mjy(sky) -> list[int]:
@@ -488,7 +547,11 @@ def test_a_fractional_sint_constraint_raises_with_the_servers_own_words(monkeypa
     )
     with pytest.raises(RuntimeError, match=r"Unrecognisable token in: >=123\.75"):
         vizier_core._load_from_vizier_catalog(
-            "wenss", 0.12375, precision=PRECISION, region=CASES["wenss_43mjy"][1]
+            "wenss",
+            0.12375,
+            precision=PRECISION,
+            region=CASES["wenss_43mjy"][1],
+            vizier_host=VIZIER_HOST,
         )
 
 
@@ -553,7 +616,23 @@ def test_a_row_printed_at_the_typed_limit_loads(captured):
 # 3b. A server that rounds the cut, then limits the rows
 # ---------------------------------------------------------------------------
 
-NVSS_ANSWER = answer_bytes("nvss_4p1mjy.new__0")
+
+def _answer_inside(name: str) -> bytes:
+    """One captured answer without its rows outside the case's cone."""
+    content = answer_bytes(name)
+    fields, inside = _answer_rows(name)
+    keep = {tuple(row) for row in inside}
+    del fields
+
+    def kept(match: re.Match[bytes]) -> bytes:
+        cells = tuple(re.findall(r"<TD>([^<]*)</TD>", match.group(0).decode()))
+        return match.group(0) if cells in keep else b""
+
+    return re.sub(rb"<TR>.*?</TR>\n", kept, content, flags=re.S)
+
+
+# The rows of the 0.5 deg cone only: the model below sends every row it keeps.
+NVSS_ANSWER = _answer_inside("nvss_4p1mjy.new__0")
 
 
 class _ModelServer:
@@ -565,7 +644,8 @@ class _ModelServer:
     fluxes: list[str] = []
     model: str = "exact"
 
-    def __init__(self, columns, row_limit):
+    def __init__(self, columns, row_limit, vizier_server=None):
+        self.vizier_server = vizier_server
         self.row_limit = row_limit
         self.column_filters: dict[str, str] = {}
 
@@ -636,7 +716,11 @@ def test_whatever_the_server_does_with_the_cut_the_printed_rows_decide(
 ):
     model_server(model, PRINTED)
     sky = vizier_core._load_from_vizier_catalog(
-        "nvss", limit, precision=PRECISION, region=CASES["nvss_4p1mjy"][1]
+        "nvss",
+        limit,
+        precision=PRECISION,
+        region=CASES["nvss_4p1mjy"][1],
+        vizier_host=VIZIER_HOST,
     )
     expected = sorted(
         flux for t in PRINTED if (flux := _loaded_jy(Fraction(t), -3)) >= limit
@@ -651,14 +735,14 @@ def test_max_rows_counts_a_row_the_rounded_cut_lets_through(model_server, caplog
     model_server("half-even", PRINTED)
     with caplog.at_level(logging.WARNING, logger=vizier_core.logger.name):
         sky = vizier_core._load_from_vizier_catalog(
-            "nvss", 0.00405, precision=PRECISION, max_rows=3
+            "nvss", 0.00405, precision=PRECISION, max_rows=3, vizier_host=VIZIER_HOST
         )
     assert np.asarray(sky.point.flux).tolist() == [0.0041, 0.0042]
     (record,) = [r for r in caplog.records if r.levelno >= logging.WARNING]
     assert "VizieR stopped the query at max_rows=3" in record.getMessage()
     assert "not a complete sample" in record.getMessage()
     assert sky.provenance.notes == (
-        "vizier/nvss; VizieR stopped the query at max_rows=3; the rows are not a "
+        f"vizier/nvss (host={VIZIER_HOST}); VizieR stopped the query at max_rows=3; the rows are not a "
         "complete sample and an identical request may return others"
     )
 
@@ -667,12 +751,12 @@ def test_a_load_below_max_rows_says_nothing(model_server, caplog):
     model_server("half-even", PRINTED)
     with caplog.at_level(logging.WARNING, logger=vizier_core.logger.name):
         sky = vizier_core._load_from_vizier_catalog(
-            "nvss", 0.00405, precision=PRECISION, max_rows=8
+            "nvss", 0.00405, precision=PRECISION, max_rows=8, vizier_host=VIZIER_HOST
         )
     # 4.0 (let through, dropped), 4.1, 4.2, 4.3, 8.2, 16.1 and 4.1: 7 rows sent.
     assert sky.n_point_sources == 6
     assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
-    assert sky.provenance.notes == "vizier/nvss"
+    assert sky.provenance.notes == f"vizier/nvss (host={VIZIER_HOST})"
 
 
 def test_a_union_says_how_many_of_its_queries_stopped(model_server, monkeypatch):
@@ -686,10 +770,15 @@ def test_a_union_says_how_many_of_its_queries_stopped(model_server, monkeypatch)
 
     monkeypatch.setattr(_ModelServer, "query_region", query_region)
     region = SkyRegion.union(
-        [SkyRegion.cone(150.0, 2.0, 0.5), SkyRegion.cone(150.4, 2.0, 0.5)]
+        [SkyRegion.sky_circle(150.0, 2.0, 0.5), SkyRegion.sky_circle(150.4, 2.0, 0.5)]
     )
     sky = vizier_core._load_from_vizier_catalog(
-        "nvss", 0.004, precision=PRECISION, region=region, max_rows=3
+        "nvss",
+        0.004,
+        precision=PRECISION,
+        region=region,
+        max_rows=3,
+        vizier_host=VIZIER_HOST,
     )
     assert "stopped 1 of 2 queries at max_rows=3;" in sky.provenance.notes
 
@@ -700,15 +789,19 @@ def test_a_union_load_merges_its_answers_without_a_warning(model_server):
     conflict. The blank position angles stay blank (0 on the model)."""
     model_server("exact", PRINTED)
     region = SkyRegion.union(
-        [SkyRegion.cone(150.0, 2.0, 0.5), SkyRegion.cone(150.4, 2.0, 0.5)]
+        [SkyRegion.sky_circle(150.0, 2.0, 0.5), SkyRegion.sky_circle(150.4, 2.0, 0.5)]
     )
     with warnings.catch_warnings():
         warnings.simplefilter("error", MergeConflictWarning)
         sky = vizier_core._load_from_vizier_catalog(
-            "nvss", 0.0041, precision=PRECISION, region=region
+            "nvss", 0.0041, precision=PRECISION, region=region, vizier_host=VIZIER_HOST
         )
     single = vizier_core._load_from_vizier_catalog(
-        "nvss", 0.0041, precision=PRECISION, region=SkyRegion.cone(150.0, 2.0, 0.5)
+        "nvss",
+        0.0041,
+        precision=PRECISION,
+        region=SkyRegion.sky_circle(150.0, 2.0, 0.5),
+        vizier_host=VIZIER_HOST,
     )
     assert sorted(np.asarray(sky.point.flux)) == sorted(np.asarray(single.point.flux))
     np.testing.assert_array_equal(

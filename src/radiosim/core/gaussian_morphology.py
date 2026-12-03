@@ -9,6 +9,7 @@ from astropy.time import Time
 
 from radiosim.core.apparent_tangents import (
     apparent_enu_tangents,
+    single_time,
     spherical_tangent_basis,
 )
 
@@ -31,7 +32,7 @@ def icrs_tangent_axes_enu(
     extended source are not integrated.
     """
     position, east, north = spherical_tangent_basis(ra_rad, dec_rad)
-    frame = AltAz(obstime=obstime, location=location, pressure=0 * u.hPa)
+    frame = AltAz(obstime=single_time(obstime), location=location, pressure=0 * u.hPa)
     east_enu, north_enu = apparent_enu_tangents(position, (east, north), frame)
     return east_enu, north_enu
 

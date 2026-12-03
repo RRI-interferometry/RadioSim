@@ -42,6 +42,20 @@ from .constants import SpectralType
 _POINT_SOURCE_DATA_CONFIG = ConfigDict(arbitrary_types_allowed=True, extra="forbid")
 
 
+def _normalize_row_mask(value: object, *, label: str) -> np.ndarray | None:
+    """Validate a boolean per-row mask; an all-false mask is ``None``."""
+    if value is None:
+        return None
+    mask = np.asarray(value)
+    if mask.dtype != np.bool_:
+        raise ValueError(f"{label} must be a boolean array, got dtype {mask.dtype}.")
+    if mask.ndim != 1:
+        raise ValueError(f"{label} must be 1-D, got shape {mask.shape}.")
+    if not bool(np.any(mask)):
+        return None
+    return mask
+
+
 def normalize_ordinary_polynomial_mask(value: object) -> np.ndarray | None:
     """Validate an ordinary-polynomial row mask; an all-false mask is ``None``.
 
@@ -51,20 +65,17 @@ def normalize_ordinary_polynomial_mask(value: object) -> np.ndarray | None:
     and are normalized to ``None`` so equality and the log-only solver paths
     stay identical to a payload that never carried a mask.
     """
-    if value is None:
-        return None
-    mask = np.asarray(value)
-    if mask.dtype != np.bool_:
-        raise ValueError(
-            f"ordinary_polynomial_mask must be a boolean array, got dtype {mask.dtype}."
-        )
-    if mask.ndim != 1:
-        raise ValueError(
-            f"ordinary_polynomial_mask must be 1-D, got shape {mask.shape}."
-        )
-    if not bool(np.any(mask)):
-        return None
-    return mask
+    return _normalize_row_mask(value, label="ordinary_polynomial_mask")
+
+
+def normalize_fixed_polarization_mask(value: object) -> np.ndarray | None:
+    """Validate a fixed-polarization row mask; an all-false mask is ``None``.
+
+    Same rules as :func:`normalize_ordinary_polynomial_mask`. ``None`` and a
+    mask selecting no row both mean that every row's polarization follows its
+    Stokes I spectrum.
+    """
+    return _normalize_row_mask(value, label="fixed_polarization_mask")
 
 
 # =============================================================================
@@ -96,6 +107,7 @@ class SourceArrays(TypedDict):
     pa_deg: ReadOnly[np.ndarray | None]
     spectral_coeffs: ReadOnly[np.ndarray | None]
     ordinary_polynomial_mask: ReadOnly[np.ndarray | None]
+    fixed_polarization_mask: ReadOnly[np.ndarray | None]
     per_channel_flux: ReadOnly[np.ndarray | None]
     per_channel_stokes_q: ReadOnly[np.ndarray | None]
     per_channel_stokes_u: ReadOnly[np.ndarray | None]
@@ -121,6 +133,7 @@ def empty_source_arrays() -> SourceArrays:
         "pa_deg": None,
         "spectral_coeffs": None,
         "ordinary_polynomial_mask": None,
+        "fixed_polarization_mask": None,
         "per_channel_flux": None,
         "per_channel_stokes_q": None,
         "per_channel_stokes_u": None,
@@ -571,6 +584,17 @@ class PointSourceData:
     no reference frequency and keeps its rotation measure as stored. A row
     with none of these is flat and may carry ``0.0`` for "no reference
     frequency".
+
+    Fixed polarization
+    ------------------
+    By default a row's Q, U and V follow its Stokes I spectrum: they scale by
+    ``I(nu) / I(nu0)`` (OSKAR ``define_sky_scale_flux_with_frequency.h``).
+    ``fixed_polarization_mask[i]`` set means DP3's reading of a row without a
+    rotation measure instead (``base/PointSource.cc`` ``PointSource::stokes``):
+    Q, U and V keep their reference values in Jy at every frequency. A row
+    with a nonzero rotation measure cannot be fixed. A fixed row may have zero
+    reference Stokes I. The mask cannot be combined with a sampled
+    ``spectrum``. An all-false mask is normalized to ``None``.
     """
 
     ra_rad: np.ndarray
@@ -586,6 +610,10 @@ class PointSourceData:
     # Boolean (N,): True where the spectral_coeffs row is an ordinary
     # polynomial (LogarithmicSI=false). None means every row is logarithmic.
     ordinary_polynomial_mask: np.ndarray | None = None
+    # Boolean (N,): True where Q, U and V keep their reference values in Jy
+    # (DP3, on a row without a rotation measure). None means every row's
+    # polarization follows its Stokes I spectrum.
+    fixed_polarization_mask: np.ndarray | None = None
 
     morphology: PointMorphology | None = None
     polarization: PointPolarization | None = None
@@ -600,6 +628,11 @@ class PointSourceData:
     @classmethod
     def _normalize_ordinary_polynomial_mask(cls, value: object) -> np.ndarray | None:
         return normalize_ordinary_polynomial_mask(value)
+
+    @field_validator("fixed_polarization_mask", mode="before")
+    @classmethod
+    def _normalize_fixed_polarization_mask(cls, value: object) -> np.ndarray | None:
+        return normalize_fixed_polarization_mask(value)
 
     @model_validator(mode="after")
     def _validate_lengths(self) -> PointSourceData:
@@ -664,6 +697,28 @@ class PointSourceData:
                 f"sources, expected {n}."
             )
 
+        fixed = self.fixed_polarization_mask
+        if fixed is not None:
+            if fixed.shape != (n,):
+                raise ValueError(
+                    "PointSourceData: fixed_polarization_mask has shape "
+                    f"{fixed.shape}, expected ({n},)."
+                )
+            if self.spectrum is not None:
+                raise ValueError(
+                    "PointSourceData: fixed_polarization_mask cannot be combined "
+                    "with a sampled spectrum, which gives Q, U and V at every "
+                    "channel itself."
+                )
+            if self.polarization is not None and np.any(
+                fixed & (self.polarization.rotation_measure != 0)
+            ):
+                raise ValueError(
+                    "PointSourceData: a source with a nonzero rotation measure "
+                    "cannot have fixed polarization: its Q and U follow Stokes I "
+                    "through the polarized fraction."
+                )
+
         mask = self.ordinary_polynomial_mask
         if mask is not None:
             if mask.shape != (n,):
@@ -677,7 +732,10 @@ class PointSourceData:
                     "spectral_coeffs with at least two columns (pad with zero "
                     "terms), so no consumer can read them as a bare power law."
                 )
+            # Fixed polarization does not depend on Stokes I.
             zero_reference = mask & (self.flux == 0)
+            if fixed is not None:
+                zero_reference = zero_reference & ~fixed
             if np.any(zero_reference) and (
                 np.any(self.stokes_q[zero_reference] != 0)
                 or np.any(self.stokes_u[zero_reference] != 0)
@@ -696,6 +754,7 @@ class PointSourceData:
             *self._CORE_FIELDS,
             "spectral_coeffs",
             "ordinary_polynomial_mask",
+            "fixed_polarization_mask",
         ):
             _freeze(getattr(self, name))
         return self
@@ -865,6 +924,24 @@ class PointSourceData:
             "combine them with HEALPix maps."
         )
 
+    def reject_fixed_polarization(self, operation: str) -> None:
+        """Refuse an operation that cannot keep polarization fixed in Jy.
+
+        Raises
+        ------
+        ValueError
+            If any row's polarization is fixed (``fixed_polarization_mask``).
+        """
+        if self.fixed_polarization_mask is None:
+            return
+        n_fixed = int(np.sum(self.fixed_polarization_mask))
+        raise ValueError(
+            f"{operation} does not support polarization fixed in Jy "
+            f"(fixed_polarization_mask); {n_fixed} source(s) carry it. Their Q, "
+            "U or V does not follow Stokes I across frequency. Simulate the "
+            "point payload directly with execution.simulator: rime."
+        )
+
     def reject_ordinary_polynomial(self, operation: str) -> None:
         """Refuse an operation that cannot evaluate ordinary-polynomial rows.
 
@@ -927,6 +1004,11 @@ class PointSourceData:
             ordinary_polynomial_mask=(
                 self.ordinary_polynomial_mask[mask]
                 if self.ordinary_polynomial_mask is not None
+                else None
+            ),
+            fixed_polarization_mask=(
+                self.fixed_polarization_mask[mask]
+                if self.fixed_polarization_mask is not None
                 else None
             ),
             morphology=(
@@ -1001,6 +1083,11 @@ class PointSourceData:
                 if self.ordinary_polynomial_mask is not None
                 else None
             ),
+            "fixed_polarization_mask": normalize_fixed_polarization_mask(
+                self.fixed_polarization_mask[mask]
+                if self.fixed_polarization_mask is not None
+                else None
+            ),
             "per_channel_flux": (
                 self.spectrum.flux[:, mask] if self.spectrum is not None else None
             ),
@@ -1041,7 +1128,12 @@ class PointSourceData:
     def _compare(
         self, other: PointSourceData, *, close: bool, rtol: float, atol: float
     ) -> bool:
-        for name in (*self._CORE_FIELDS, "spectral_coeffs", "ordinary_polynomial_mask"):
+        for name in (
+            *self._CORE_FIELDS,
+            "spectral_coeffs",
+            "ordinary_polynomial_mask",
+            "fixed_polarization_mask",
+        ):
             if not _arrays_equal(
                 getattr(self, name),
                 getattr(other, name),

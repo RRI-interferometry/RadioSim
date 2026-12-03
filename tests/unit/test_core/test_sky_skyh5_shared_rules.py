@@ -290,12 +290,23 @@ def test_value_of_the_wrong_kind_is_refused_by_name(
 @pytest.mark.parametrize(
     ("stored", "reason"),
     [
-        (np.ones((4, NPIX)), "Data/stokes must be shaped (Nstokes, 1, Ncomponents)"),
-        (np.ones((4, 2, NPIX)), "Data/stokes must be shaped (Nstokes, 1, Ncomponents)"),
-        (np.ones((5, 1, NPIX)), "Data/stokes must be shaped (Nstokes, 1, Ncomponents)"),
-        (3.0, "Data/stokes must be shaped (Nstokes, 1, Ncomponents)"),
+        (np.ones((4, NPIX)), "Data/stokes must be shaped (4, 1, Ncomponents)"),
+        (np.ones((4, 2, NPIX)), "Data/stokes must be shaped (4, 1, Ncomponents)"),
+        (np.ones((5, 1, NPIX)), "Data/stokes must be shaped (4, 1, Ncomponents)"),
+        (np.ones((3, 1, NPIX)), "Data/stokes must be shaped (4, 1, Ncomponents)"),
+        (np.ones((2, 1, NPIX)), "Data/stokes must be shaped (4, 1, Ncomponents)"),
+        (np.ones((1, 1, NPIX)), "Data/stokes must be shaped (4, 1, Ncomponents)"),
+        (3.0, "Data/stokes must be shaped (4, 1, Ncomponents)"),
     ],
-    ids=["no-channel-axis", "two-channels", "five-stokes", "scalar"],
+    ids=[
+        "no-channel-axis",
+        "two-channels",
+        "five-stokes",
+        "three-stokes",
+        "two-stokes",
+        "one-stokes",
+        "scalar",
+    ],
 )
 def test_multifile_refuses_other_stokes_shapes_by_name(tmp_path, stored, reason):
     path = _write("healpix", tmp_path / "shape.skyh5")
@@ -550,13 +561,69 @@ def test_older_file_layout_in_another_frame_is_refused(tmp_path, loader, layout)
     assert "coordinate frame 'supergalactic'" in _refusal(loader, path)
 
 
-def test_multifile_warns_when_a_file_states_no_frame(tmp_path):
+@pytest.mark.parametrize("loader", LOADERS)
+@pytest.mark.parametrize("layout", ["group", "hpx_frame", "frame"])
+@pytest.mark.parametrize("name", ["SUPERGALACTIC", "Fk5", "GalacticLSR"])
+def test_refused_frame_is_reported_as_stored(tmp_path, loader, layout, name):
+    path = _write("healpix", tmp_path / "frame.skyh5")
+    _write_frame_name(path, layout, name)
+    message = _refusal(loader, path)
+    assert f"coordinate frame {name!r}" in message
+    assert f"coordinate frame {name.lower()!r}" not in message
+
+
+@pytest.mark.parametrize("loader", LOADERS)
+def test_file_that_states_no_frame_is_refused_by_name(tmp_path, loader):
     path = _write("healpix", tmp_path / "noframe.skyh5")
     with h5py.File(path, "r+") as handle:
         del handle["Header/hpx_frame"]
-    with pytest.warns(UserWarning, match=r"noframe\.skyh5' states no coordinate frame"):
-        sky = load_skyh5_multifile(filenames=[path], precision=PRECISE)
-    assert sky.healpix.coordinate_frame == "icrs"
+    with h5py.File(path, "r") as handle:
+        assert not {"hpx_frame", "frame"} & set(handle["Header"])
+    message = _refusal(loader, path)
+    assert "states no coordinate frame: it has no Header/hpx_frame" in message
+    assert "and no Header/frame" in message
+
+
+_FRAME_LAYOUTS = ("group", "hpx_frame", "frame")
+
+
+def _write_frame_name(path: str, layout: str, name: str) -> None:
+    with h5py.File(path, "r+") as handle:
+        del handle["Header/hpx_frame"]
+        if layout == "group":
+            handle["Header/hpx_frame/frame"] = np.bytes_(name)
+        else:
+            handle[f"Header/{layout}"] = np.bytes_(name)
+    with h5py.File(path, "r") as handle:
+        entry = "Header/hpx_frame/frame" if layout == "group" else f"Header/{layout}"
+        assert handle[entry][()] == name.encode()
+
+
+@pytest.mark.parametrize("loader", LOADERS)
+@pytest.mark.parametrize("layout", _FRAME_LAYOUTS)
+@pytest.mark.parametrize(
+    "name", ["ICRS", "Icrs", "iCRS", "GALACTIC", "Galactic", "gAlactic"]
+)
+def test_frame_name_not_in_lower_case_is_refused_by_both_loaders(
+    tmp_path, loader, layout, name
+):
+    # Each case writes its own file: this file system may ignore the case of
+    # file names, so the spelling must not be part of the name.
+    path = _write("healpix", tmp_path / "case.skyh5")
+    _write_frame_name(path, layout, name)
+    message = _refusal(loader, path)
+    assert f"names its HEALPix coordinate frame {name!r}, which is not in lower" in (
+        message
+    )
+
+
+@pytest.mark.parametrize("loader", LOADERS)
+@pytest.mark.parametrize("layout", _FRAME_LAYOUTS)
+@pytest.mark.parametrize("name", ["icrs", "galactic"])
+def test_frame_name_in_lower_case_loads_in_every_layout(tmp_path, loader, layout, name):
+    path = _write("healpix", tmp_path / "case.skyh5")
+    _write_frame_name(path, layout, name)
+    assert _load(loader, path).healpix.coordinate_frame == name
 
 
 # --------------------------------------------------------------------------- #
@@ -693,6 +760,13 @@ _TEMPERATURE_UNITS = {
     "kK": Fraction(1000),
     "MK": Fraction(10**6),
     "TK": Fraction(10**12),
+    # Beyond 10**22 no float64 holds the prefix.
+    "qK": Fraction(1, 10**30),
+    "rK_RJ": Fraction(1, 10**27),
+    "yK": Fraction(1, 10**24),
+    "YK": Fraction(10**24),
+    "RK": Fraction(10**27),
+    "QK": Fraction(10**30),
 }
 
 
@@ -703,12 +777,16 @@ def test_temperature_unit_spellings(tmp_path, loader, unit):
     with h5py.File(path, "r+") as handle:
         handle["Data/stokes"].attrs["unit"] = unit
     healpix = _load(loader, path).healpix
-    # One float64 product with the correctly rounded scale.
-    scale = float(_TEMPERATURE_UNITS[unit])
+    # The exact stored value times the exact scale, rounded once to float64.
+    scale = _TEMPERATURE_UNITS[unit]
     stokes = _healpix_stokes()
     cubes = (healpix.maps, healpix.q_maps, healpix.u_maps, healpix.v_maps)
     for component, cube in enumerate(cubes):
-        np.testing.assert_array_equal(cube, stokes[component] * scale)
+        values = stokes[component]
+        expected = np.array(
+            [float(Fraction(float(v)) * scale) for v in values.ravel()]
+        ).reshape(values.shape)
+        np.testing.assert_array_equal(cube, expected)
 
 
 @pytest.mark.parametrize("loader", LOADERS)
@@ -763,8 +841,13 @@ def test_float32_prefixed_temperature_is_scaled_in_float64(
         assert handle["Data/stokes"].dtype == np.float32
     healpix = _load(loader, path).healpix
     cubes = (healpix.maps, healpix.q_maps, healpix.u_maps, healpix.v_maps)
+    # The exact prefix times the exact stored value, rounded once to float64.
+    exact_scale = Fraction(10) ** round(np.log10(scale))
     for component, cube in enumerate(cubes):
-        expected = stored[component].astype(np.float64) * scale
+        values = stored[component]
+        expected = np.array(
+            [float(Fraction(float(v)) * exact_scale) for v in values.ravel()]
+        ).reshape(values.shape)
         np.testing.assert_array_equal(cube, expected)
 
 
@@ -856,7 +939,7 @@ def test_whole_sky_region_load_of_a_permuted_file_is_not_dense(
     with h5py.File(path, "r+") as handle:
         handle["Header/hpx_inds"][...] = permutation
 
-    healpix = _load(loader, path, region=SkyRegion.cone(0.0, 0.0, 180.0)).healpix
+    healpix = _load(loader, path, region=SkyRegion.sky_circle(0.0, 0.0, 180.0)).healpix
 
     # Every pixel is stored, none in its natural column.
     assert healpix.n_pixels == healpix.full_n_pixels

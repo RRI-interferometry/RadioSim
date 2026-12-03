@@ -323,9 +323,9 @@ declares no tangent-polarization frame is likewise rejected at config time with
 ``mmode_polarization_frame``.
 
 The public m-mode scope is point-source skies of zero size with simple
-power-law spectra, scalar beams, and no optional Jones terms. The following
-payload checks raise ``UnsupportedConfigError`` at ``run()`` rather than at
-config time:
+power-law spectra, scalar beams without aperture-physics support legs or a
+Zernike surface, and no optional Jones terms. The following payload checks
+raise ``UnsupportedConfigError`` at ``run()`` rather than at config time:
 
 .. list-table::
    :header-rows: 1
@@ -351,21 +351,26 @@ config time:
      - A point-source shape that is neither a point nor a Gaussian: a positive
        minor axis with a zero major axis, a negative axis, or a NaN or
        infinite axis.
+   * - ``mmode_aperture_physics``
+     - ``beams.aperture_physics`` with support legs or a Zernike surface. A
+       blockage with a central shadow and no legs is accepted.
 
 At ``run()`` these checks run after setup has resolved the instrument, loaded
 the beams and the sky, and allocated the backend, but before the frame
 certificate or any harmonic work. ``radiosim validate`` (through
 ``Simulator.preflight()``) applies the same rule set to what the document
 decides on its own -- a ``healpix_map`` or ``hybrid`` representation, a
-nonempty ``jones:`` inventory, ``beams.squint`` or a ``uvbeam_peak_common_v1``
-FITS beam -- and reports those before any data is read. The spectrum and
+nonempty ``jones:`` inventory, ``beams.squint``, a ``uvbeam_peak_common_v1``
+FITS beam, or aperture-physics support legs or a Zernike surface -- and
+reports those before any data is read. The spectrum and
 source-shape rules need the loaded source columns, so ``validate`` lists them
 as not checked and only a run decides them. Use ``rime`` for the unsupported
 inputs other than a malformed shape, which needs correcting.
 
 The two source-shape rules are a stopgap until the m-mode solver models
-Gaussian sources. They are checked by ``MModeSimulator.solve()`` (through
-``validate_point_morphology``), not by the solver itself, so they guard
+Gaussian sources. They are checked by ``MModeSimulator.solve()`` (with
+``point_morphology_issues``, the rule ``validate_point_morphology`` also
+applies), not by the solver itself, so they guard
 ``Simulator.run()`` only; a direct call to ``solve_mmode()`` bypasses them and
 still treats a Gaussian source as a point. A nonzero position angle on a
 source whose two axes are zero is not refused, and the position angle is never
@@ -373,6 +378,32 @@ read. The issue's hint names the offending rows of the resolved point-source
 payload (the first five, with ``source_name`` and ``source_id`` when the sky
 carries them) and counts the rest. Until Gaussian sources are modelled, a
 catalogue with source sizes runs under ``mmode`` only with the sizes removed.
+
+The aperture-physics rule is a stopgap of the same kind: no test yet checks
+the m-mode solver against a beam with support legs or a Zernike surface.
+Measured at 50 MHz on a 2.5 m uniform pupil (four 0.1 m legs; single modes
+``(2, 0)``, ``(4, 0)``, ``(2, 2)``, ``(3, 1)`` and ``(3, 3)`` of 0.3 m each),
+the legs and every mode with ``m != 0`` made the beam depend on azimuth, and
+every mode with even ``m`` (including ``m = 0``) made it complex; the odd-``m``
+modes left it real.
+So ``MModeSimulator.solve()`` refuses such a beam until the governed
+m-mode change lifts the rule with a test; a direct ``solve_mmode()`` call
+bypasses it. The hint names the affected antennas (the first five, then a
+count) and the refused legs and modes. A central blockage alone is real and
+axisymmetric, and is accepted. On the compact m-mode fixture of
+``tests/unit/test_simulator/test_mmode_aperture_stopgap.py`` (one 5.5 Jy
+source at declination -75 deg, 4 m baseline, 2.5 m dishes with a uniform
+taper, 50 to 52 MHz, ``central_diameter_ratio`` 0.2), its m-mode cube differs
+from the same run fed the closed-form annular-pupil beam
+``2 J1(x)/x - eps^2 2 J1(eps x)/(eps x)`` by at most ``4.0e-15`` Jy, which is
+``2.0e-15`` of the ``1.98`` Jy peak, against ``6.1e-16`` of the ``2.17`` Jy
+peak for the unblocked disk and its closed-form beam; the blockage itself
+changes that cube by up to ``0.193`` Jy. Only this uniform pupil was compared
+under m-mode here. For the other pupils that accept ``aperture_physics``
+(``parabolic`` and ``parabolic_squared`` tapers at 10 dB, and
+``analytical_illumination`` with a corrugated horn or a dipole), only the beam
+was checked, with ``central_diameter_ratio`` 0.2 at 50 MHz: imaginary part at
+most ``1.5e-16`` and azimuth spread at most ``4.7e-16`` over 1080 directions.
 
 ``mmode_m1_scalar_only`` keeps its exact message on ``MModeSimulator``
 (``validate_scalar_sky_payload``), but the public run path does not call it.
@@ -511,28 +542,91 @@ not look at the output directory. UVFITS needs:
 
 - channels that are evenly spaced, of equal width, with the width equal to the
   spacing (one channel is always accepted);
-- 1 to 255 antennas, numbered 0 to 16777216 (pyuvdata stores the numbers as
-  single-precision values, exact up to ``2**24``), with names of at most 8
-  ASCII characters that hold no ``!`` or BEL (pyuvdata's UVFITS reader deletes
-  both);
+- antennas numbered 0 to 16777216, any number of them (pyuvdata stores the
+  numbers as single-precision values, exact up to ``2**24``), with names of at
+  most 8 ASCII characters that hold no ``!`` or BEL (pyuvdata's UVFITS reader
+  deletes both);
 - antenna diameters that are exact in single precision (14.0 and 13.5 are, 14.6
   is not), because the antenna table stores them so;
 - an ASCII telescope name.
 
 A run that breaks one of these rules can be saved as HDF5 or a Measurement Set
-instead. Two kinds of antenna number are written to UVFITS with a warning
-(``UvfitsAntennaNumberWarning``), given once per run:
+instead.
 
-- antenna number 0. CASA 6.7.6 ``importuvfits`` failed on every UVFITS file
-  holding it that was tried (``SSMIndex::getIndex - access to non-existing row
-  18446744073709551615 in column DISH_DIAMETER``; 12- and 4-antenna layouts
-  numbered from 0, and an ``mwa_metafits`` source with the ``correlator_input``
-  numbering, which starts at 0), and imported the same files numbered from 1.
-  A Measurement Set, antennas numbered from 1, or for an ``mwa_metafits``
-  source the ``tile_rank`` numbering (1 to N) avoid it.
-- numbers above 254, which RadioSim refused before. The warning is a caution:
-  CASA 6.7.6 ``importuvfits`` imported every such file tried, numbered up to
-  1,036, 2,047, 3,000 and, in the review of this change, 16,777,216.
+A UVFITS export also states two choices where they matter. Each is refused by
+name before the run when it is required and missing, and each is refused for
+any other result format. They are ``workflow.uvfits_antenna_numbers`` and
+``workflow.uvfits_precision`` in a configuration, ``--uvfits-antenna-numbers``
+and ``--uvfits-precision`` for ``radiosim simulate`` and ``radiosim --config``
+(the command line replaces the document's value), and the
+``uvfits_antenna_numbers`` and ``uvfits_precision`` arguments of
+``Simulator.check_result_format``, ``Simulator.save`` and ``write_uvfits``:
+
+- ``uvfits_antenna_numbers``: ``keep`` writes the antenna numbers as they are;
+  ``add_one`` writes every number plus 1. Required when the numbers include
+  0: CASA 6.7.6 ``importuvfits``
+  failed on every UVFITS file holding antenna number 0 that was tried
+  (``SSMIndex::getIndex - access to non-existing row 18446744073709551615 in
+  column DISH_DIAMETER``; layouts of 12, 6 and 4 antennas numbered from 0, and
+  an ``mwa_metafits`` source with the ``correlator_input`` numbering), and
+  imported the same files numbered from 1. ``add_one`` keeps each name,
+  position and baseline with its antenna. Whenever the choice is recorded
+  (it was required, or it is ``add_one``), the file's HISTORY holds
+  ``uvfits_antenna_numbers=...`` and ``antenna_number_offset=0`` or ``1``,
+  and the projection record holds ``antenna_number_offset``. RadioSim's reader
+  subtracts the offset again; another reader sees the file's numbers. A
+  Measurement Set needs no such choice: CASA reads it directly, and CASA
+  6.7.6 read RadioSim Measurement Sets numbered from 0 (6 antennas; telescope
+  names VLA, EVLA, MeerKAT and HERA) with ``listobs``, ``msmetadata``,
+  ``flagdata``, ``split`` and ``tclean``. CASA's own conversion of such an MS
+  to UVFITS depends on the telescope name: ``exportuvfits`` wrote stations 1
+  to 6 for MeerKAT and HERA, and ``importuvfits`` read that file back, but it
+  wrote stations 0 to 5 for VLA and EVLA, and ``importuvfits`` then failed on
+  its own file with the error above.
+- ``uvfits_precision``: ``float32`` or ``float64``, the width the visibilities
+  are stored in. Required when the output precision is ``float64`` (the
+  ``double`` preset, and ``radiosim simulate``'s default), because CASA
+  6.7.6 ``importuvfits`` refuses a ``BITPIX -64`` file ("this class handles
+  only FLOAT, SHORT, LONG and BYTE data"). ``float32`` rounds each real and
+  imaginary part once to the nearest binary32 value; see
+  :doc:`configuration_support` for its size. A single-precision result is
+  stored in ``float32`` unless ``float64`` is given, which widens it without
+  loss.
+
+Readers measured with each width (``BITPIX -32`` and ``-64`` files written by
+this export):
+
+.. list-table::
+   :header-rows: 1
+
+   * - Reader
+     - ``float32``
+     - ``float64``
+   * - CASA 6.7.6 ``importuvfits``
+     - imports
+     - refuses
+   * - pyuvdata 3.2.1 and 3.2.4
+     - reads
+     - reads
+   * - Astropy 7.1.0 (``astropy.io.fits``)
+     - reads
+     - reads
+   * - eht-imaging 1.3.2 ``load_uvfits``
+     - refuses (it expects Stokes as ``CTYPE3``)
+     - refuses (same)
+
+CASA's ``importuvfits`` puts each antenna's number in the ``ANTENNA`` table's
+``NAME`` column and the file's ``ANNAME`` in ``STATION``, with
+``antnamescheme`` ``old`` or ``new``; the names are kept, in another column.
+
+A UVFITS file holding an antenna number above 254 is written with a caution,
+``UvfitsAntennaNumberWarning``, given once per run: RadioSim refused such
+numbers before, and CASA 6.7.6 ``importuvfits`` imported every such file
+tried, numbered up to 1,036, 2,047, 3,000 and, in one further measurement,
+16,777,216, and the ``float32`` files of 256 and 300 antennas numbered from 1.
+pyuvdata's writer gives its own warning for numbers above 255, that they may
+crash ``importuvfits``; none of those files did. A file of any size that keeps
+antenna number 0 failed to import, as described above.
 
 An antenna name holding NUL is refused when the instrument is resolved, before
 any run and whatever the output, because no result format can store it; the
@@ -706,7 +800,10 @@ compact aperture-plane profile: ``circular_aperture`` with a ``uniform``,
 with a ``parabolic`` or ``parabolic_squared`` taper profile. Gaussian, cosine
 and numerical illuminations, the rectangular and elliptical families, and every
 BeamFITS source are rejected with ``UnsupportedConfigError`` and a stable issue
-code under ``beam.aperture_physics.*``. :ref:`stage1-aperture-physics` gives the
+code under ``beam.aperture_physics.*``. Under ``execution.simulator: mmode``,
+support legs and a Zernike surface are refused at ``run()`` with
+``mmode_aperture_physics`` (see the m-mode section above); a central blockage
+alone runs. :ref:`stage1-aperture-physics` gives the
 physics, the conventions and the published closed forms.
 
 Three authoring rules follow the same discipline as ``pointing`` and
@@ -949,9 +1046,11 @@ its integration time come from the observation, not from the term.
        cable_delay_s: 1.5e-7
      Kd:
        delay_s: 1.0e-9
+       reference_frequency_hz: 1.15e+8  # required; 0.0 = zero frequency
      X:
        phase_rad: 0.1
        delay_s: 0.0
+       reference_frequency_hz: 1.15e+8  # required; 0.0 = zero frequency
      D:
        d_terms:
          kind: explicit          # explicit | ixr | frequency_polynomial
@@ -964,7 +1063,7 @@ its integration time come from the observation, not from the term.
          kind: saastamoinen      # explicit | saastamoinen
          surface_pressure_hpa: 1013.25
          zenith_wet_delay_m: 0.05
-       mapping_function: niell   # simple | niell
+       mapping_function: niell   # simple | niell; required, no default
        minimum_elevation_deg: 5.0
        opacity:                  # optional; absent means transparent
          zenith_opacity: 0.02
@@ -984,6 +1083,11 @@ its integration time come from the observation, not from the term.
      Q:
        bandwidth_smearing: true  # both switches required; no default
        time_smearing: true
+
+``Kd`` and ``X`` each require ``reference_frequency_hz``, with no default: the
+frequency at which their delays add no phase, as CASA's ``K`` and ``KCROSS``
+solutions have one. ``0`` references the delays to zero frequency, which is
+what releases before the field did. A block without it is rejected by name.
 
 ``value_convention`` is the one key of the section that is not a term. It says
 whether the complex ``G``, ``B``, ``X``, ``D`` and ``M`` values are written in
