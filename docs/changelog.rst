@@ -169,13 +169,26 @@ Changed
     is a rectangle on the gnomonic plane tangent at its centre, with full
     angular ``width_deg`` and ``height_deg`` measured along the east-west and
     north-south axes through the centre, each in (0, 180); its edges are great
-    circles and it may hold a pole. Every boundary is included.
+    circles and it may hold a pole. What holds at a boundary: a
+    ``coordinate_range`` compares a source's radians with ``np.radians`` of each
+    bound, so a source placed with ``np.radians(bound)`` lies on the bound and
+    is inside (every integer bound checked); a ``sky_circle`` includes a point
+    whose separation from the centre, computed in float64, is at most the
+    radius, and a ``sky_rectangle`` one whose four edge dot products, computed
+    in float64, are not negative, so a point exactly on a circle's or
+    rectangle's edge is decided by rounding and can fall on either side.
   * **Refused by name.** ``SkyRegion.box`` and a configuration ``shape: box``
     raise, naming ``coordinate_range`` and ``sky_rectangle``;
     ``SkyRegion.cone`` and ``shape: cone`` raise, naming ``sky_circle``. A
     configuration region without ``shape`` is refused: it used to default to
-    a cone. ``ConeRegion`` and ``BoxRegion`` are now ``SkyCircleRegion`` and
-    ``CoordinateRangeRegion``, with ``SkyRectangleRegion`` new.
+    a cone. A range from ``360`` to ``0`` (one right ascension, width 0) is
+    refused. The Python API refuses what the configuration refuses: a
+    ``sky_circle`` radius above 180 deg (it used to mean the whole sky) and a
+    centre declination outside [-90, 90], with RadioSim's own message; a
+    ``sky_rectangle`` centre outside right ascension [0, 360]. A refused configuration region reports its own error
+    only, no longer also "should be a valid tuple". ``ConeRegion`` and
+    ``BoxRegion`` are now ``SkyCircleRegion`` and ``CoordinateRangeRegion``,
+    with ``SkyRectangleRegion`` new.
   * **Everywhere a region goes.** Every shape has ``contains``, a HEALPix mask
     of its centre-inside pixels, a HEALPix cover, a closed-form ``area_sr``,
     and its exact share of a union's ``area_sr``; the VizieR and RACS server
@@ -193,9 +206,15 @@ Changed
     galactic, RING and NESTED, nside 32). Five unions with rectangles against
     a 30-digit quadrature whose edges come from wcslib's corners: 1.6e-16 to
     4.9e-13 relative. ``coordinate_range``: 0 disagreements with plain bound
-    comparisons in 200,000 points and the bounds themselves, in five ranges.
+    comparisons in 200,000 points and the bounds themselves, in five ranges;
+    a source placed with ``np.radians`` of an integer bound is inside for every
+    one (180 values of each declination bound, 719 of each right-ascension
+    bound with and without a wrap), where comparing in degrees lost 12, 12, 14
+    and 62 of them (``np.degrees(np.radians(60.0))`` is 59.99999999999999).
   * **Unchanged.** A coordinate range with the bounds of a former box selects
-    the same rows and pixels: the 16 seeded draw pins of
+    the same rows and pixels except at a bound itself, where its comparison in
+    radians and the box's in degrees can differ in the last bit: the 16 seeded
+    draw pins of
     ``tests/characterization/test_region_draw_pins.py`` (circle, range, union)
     are bit-identical, and the recorded VizieR requests of the WENSS and NVSS
     test fixtures are the same text.

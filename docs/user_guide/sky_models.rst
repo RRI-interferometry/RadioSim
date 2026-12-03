@@ -205,12 +205,14 @@ Sky Regions
 
 A ``region`` restricts a loader, a recipe or ``SkyModel.filter_region`` to
 part of the sky. There are three shapes, each chosen by name, and a union of
-them; no shape is a default, and every boundary is included.
+them; no shape is a default. What holds at a boundary is stated with each
+shape below.
 
 ``sky_circle``
    Every point within ``radius_deg`` of a centre by great-circle separation
-   (``separation <= radius``, computed in float64). A radius of 180 deg is the
-   whole sky.
+   (``separation <= radius``, computed in float64). A point exactly on the
+   boundary is decided by that computed separation, whose rounding can put it
+   on either side. The radius is in (0, 180]; 180 deg is the whole sky.
 
 ``coordinate_range``
    Explicit bounds ``ra_min_deg``, ``ra_max_deg``, ``dec_min_deg``,
@@ -219,7 +221,10 @@ them; no shape is a default, and every boundary is included.
    ``10`` is 20 deg wide), and ``0`` to ``360`` is every right ascension.
    Declinations lie in [-90, 90]; a bound may be a pole exactly, and the
    range then holds that pole whatever its right ascension. A range cannot
-   extend across a pole: such a region is a ``sky_rectangle``.
+   extend across a pole: such a region is a ``sky_rectangle``. A source's
+   coordinates are compared in radians with ``np.radians`` of each bound, so a
+   source placed with ``np.radians(bound)`` lies on the bound and is inside.
+   ``360`` to ``0`` (one right ascension) is refused.
 
 ``sky_rectangle``
    A rectangle on the gnomonic plane tangent at a centre: it spans
@@ -228,7 +233,10 @@ them; no shape is a default, and every boundary is included.
    ``height_deg`` are its full angular width and height measured through the
    centre. Its edges are great-circle arcs, it may hold a pole, and each side
    is below 180 deg (a gnomonic plane covers less than a hemisphere). At a
-   centre on a pole the axes follow the centre's right ascension.
+   centre on a pole the axes follow the centre's right ascension. A point is
+   inside when each of four edge dot products, computed in float64, is not
+   negative; a point exactly on an edge is decided by that computed value and
+   can fall on either side.
 
 .. code-block:: yaml
 
@@ -276,7 +284,9 @@ Gauss-Bonnet on wcslib's corners to 1e-9 relative and with a quadrature of the
 gnomonic area element to 1e-12, and its HEALPix mask with the centre-inside
 pixels of that oracle; a ``coordinate_range`` agreed with plain bound
 comparisons at every one of 200,000 points in each of five ranges (across RA
-0, ending at 360, a polar cap, touching the south pole). ``region.area_sr()``
+0, ending at 360, a polar cap, touching the south pole), and a source placed
+with ``np.radians`` of an integer bound was inside for every integer value of
+each of the four bounds. ``region.area_sr()``
 is exact for every shape and for unions: five unions holding rectangles agreed
 with a 30-digit quadrature to better than 5e-13 relative.
 
