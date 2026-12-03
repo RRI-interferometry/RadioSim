@@ -518,3 +518,19 @@ def test_frames_and_the_short_dipole_reach_the_solver(
     )
     with pytest.raises(_PipelineReached):
         simulator.run(progress=False)
+
+
+def test_the_retired_v1_harmonic_convention_is_refused_with_guidance(
+    tmp_path: Path,
+) -> None:
+    from radiosim.io.config_resolution import ConfigResolutionError
+
+    mapping = mmode_mapping(tmp_path, frame="celestial")
+    mapping["execution"]["mmode"]["harmonic_convention"] = (
+        "radiosim.shaw-polarized-harmonics.v1"
+    )
+    with pytest.raises(ConfigResolutionError) as raised:
+        Simulator.from_mapping(mapping, base_dir=tmp_path)
+    text = str(raised.value)
+    assert "is retired" in text
+    assert "'radiosim.shaw-polarized-harmonics.v2'" in text

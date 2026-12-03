@@ -163,6 +163,8 @@ def run(tmp_path_factory: pytest.TempPathFactory) -> SimpleNamespace:
     )
     simulator = Simulator.from_mapping(
         {
+            # A sky with Stokes Q and U must name the receptor frame.
+            "receptors": {"frame": "celestial"},
             "instrument": {
                 "source": {
                     "kind": "layout_file",
@@ -635,6 +637,30 @@ def test_native_hdf5_declares_the_sum_convention(
     loaded = load_result_hdf5(path)
     assert loaded.scientific_sha256 == run.simulator.result.scientific_sha256
     np.testing.assert_array_equal(stored, run.simulator.result.visibilities)
+
+
+def test_the_in_memory_result_declares_the_sum_convention(
+    run: SimpleNamespace, tmp_path: Path
+) -> None:
+    """The live and the loaded result declare what HDF5 and ``UVData`` declare."""
+    import h5py
+
+    from radiosim.io.hdf5 import load_result_hdf5
+
+    result = run.simulator.result
+    assert result.pol_convention == "sum"
+    path = _hdf5(run, tmp_path)
+    with h5py.File(path, "r") as handle:
+        stored = bytes(handle.attrs["pol_convention"]).decode()
+    loaded = load_result_hdf5(path)
+    assert loaded.pol_convention == stored == result.pol_convention
+    projected = project_simulation_result(
+        result, format="ms", export_pol_convention="avg"
+    )
+    assert projected.uvdata.pol_convention == result.pol_convention
+    # A declaration, not a field: it is in neither fingerprint.
+    assert loaded.scientific_sha256 == result.scientific_sha256
+    assert "pol_convention" not in type(result).__dataclass_fields__
 
 
 def test_the_hdf5_reader_refuses_a_file_without_the_declaration(

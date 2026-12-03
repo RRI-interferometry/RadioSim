@@ -25,6 +25,7 @@ from radiosim.core.polarization_basis import (
 )
 from radiosim.core.result import (
     MMODE_SOLVER_SNAPSHOT_KEYS,
+    RESULT_POL_CONVENTION,
     InvalidResultError,
     LoadedSimulationResult,
     ResultPerformance,
@@ -68,10 +69,9 @@ SCHEMA_NAME: Final = "radiosim.visibility"
 SCHEMA_VERSION: Final = "5.0.0"
 DIMENSION_ORDER: Final = "time,baseline,frequency,correlation"
 VISIBILITY_UNIT: Final = "Jy"
-#: pyuvdata's name for how the correlations relate to Stokes I.  A native
-#: result is always ``sum`` (``I = XX + YY``; the coherency carries the factor
-#: 1/2); only a Measurement Set or UVFITS export may store ``avg``.
-POL_CONVENTION: Final = "sum"
+#: pyuvdata's name for how the correlations relate to Stokes I: the in-memory
+#: result's own declaration (``SimulationResult.pol_convention``), always ``sum``.
+POL_CONVENTION: Final = RESULT_POL_CONVENTION
 _RECEPTOR_BASES: Final = ("linear", "circular")
 HDF5_SIGNATURE: Final = b"\x89HDF\r\n\x1a\n"
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")

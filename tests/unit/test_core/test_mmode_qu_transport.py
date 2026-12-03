@@ -1,10 +1,11 @@
-"""m-mode carries catalogue Q/U from ICRS into the frozen CIRS(t0) basis (D13).
+"""m-mode carries catalogue Q/U from ICRS into the frozen CIRS(t0) basis (D13, R2).
 
 The spin expansion is taken in the Celestial Intermediate Reference System
 frozen at the run's start, so a catalogue's ICRS Stokes Q and U are rotated by
 the position angle of ICRS North there before the expansion, the direction
 ledger, the certificate's direct oracle and the input identity read them.  The
-angle is checked against Richardson central differences of Astropy positions
+angle -- the physical rotation of the basis, the rotation part of the tangent
+map -- is checked against Richardson central differences of Astropy positions
 (:func:`tests.support.mmode_oracle.cirs_north_angle`), and its sign by the run
 itself: the opposite rotation misses an independent direct sum.
 """
@@ -52,8 +53,9 @@ def test_the_vectorised_angle_matches_astropy_differences() -> None:
 
     expected, _ = oracle.cirs_north_angle(_Frame(), oracle.icrs_vectors(ra, dec))
     assert np.max(np.abs(np.angle(np.exp(1j * (angle - expected))))) < ANGLE_LIMIT_RAD
-    # The audit's figure at (RA 30, Dec -25), 2025-01-01: 266.1 arcsec.
-    assert abs(math.degrees(angle[-3]) * 3600.0 - 266.0895) < 1e-3
+    # At (RA 30, Dec -25), 2025-01-01: 266.0910 arcsec; the image of North
+    # alone, the audit's rule, gave 266.0895 (owner decision R2).
+    assert abs(math.degrees(angle[-3]) * 3600.0 - 266.0910) < 2e-4
 
 
 def test_the_resolved_point_stokes_are_the_transported_catalogue_stokes(
@@ -161,3 +163,82 @@ def test_fixed_polarization_rows_keep_their_jy_under_mmode(tmp_path: Path) -> No
         < 1e-10
     )
     assert stokes[0, 0, 3] == 0.05
+
+
+def test_fixed_polarization_mmode_matches_the_independent_direct_sum(
+    tmp_path: Path,
+) -> None:
+    """Two channels, spectral index -0.8: Stokes I scales, Q/U/V stay in Jy."""
+    from radiosim import Simulator
+    from tests.unit.test_core.test_mmode_receptor_frames import (
+        CANONICAL_TANGENT_FRAME,
+        mmode_mapping,
+    )
+
+    sky = tmp_path / "fixed.bbs"
+    sky.write_text(
+        "# (Name, Type, Ra, Dec, I, Q, U, V, ReferenceFrequency='60000000.0', "
+        "SpectralIndex='[]') = format\n\n"
+        "F0, POINT, 60.0deg, -75.0deg, 2.0, 0.3, -0.2, 0.05, , [-0.8]\n"
+        "F1, POINT, 200.0deg, -62.0deg, 1.0, -0.1, 0.25, -0.03, , [-0.8]\n"
+    )
+    mapping = mmode_mapping(tmp_path, beams=SHORT_DIPOLE)
+    mapping["obs_frequency"] = {
+        "mode": "explicit",
+        "channel_frequencies_hz": [50e6, 70e6],
+        "channel_widths_hz": [1e6, 1e6],
+    }
+    mapping["sky_model"] = {
+        "flux_unit": "Jy",
+        "sources": [
+            {
+                "kind": "bbs",
+                "filename": str(sky),
+                "polarization_spectrum": "fixed",
+                "tangent_polarization_frame": CANONICAL_TANGENT_FRAME,
+            }
+        ],
+    }
+    simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
+    simulator.setup()
+    request = simulator.build_solve_request()
+    cube, info = oracle.mmode_horizon_free_cube(request, lmax=24, nside=16)
+    sources = []
+    for ra, dec, values in (
+        (60.0, -75.0, (2.0, 0.3, -0.2, 0.05)),
+        (200.0, -62.0, (1.0, -0.1, 0.25, -0.03)),
+    ):
+        stokes = np.array([[*values], [*values]])
+        stokes[:, 0] = values[0] * (np.array([50e6, 70e6]) / 60e6) ** -0.8
+        sources.append(
+            {
+                "ra": math.radians(ra),
+                "dec": math.radians(dec),
+                "stokes": stokes,
+                "gauss": None,
+            }
+        )
+    expected = oracle.direct_oracle_cube(
+        request,
+        info["grid"],
+        info["frame"],
+        sources=sources,
+        receptor_frame="celestial",
+        beam_kind="dipole",
+    )
+    assert oracle.relative(cube, expected) < MACHINE_LIMIT
+    # Scaling Q, U and V with Stokes I instead misses by far more.
+    scaled = [dict(source) for source in sources]
+    for source in scaled:
+        factor = (np.array([50e6, 70e6]) / 60e6) ** -0.8
+        source["stokes"] = source["stokes"].copy()
+        source["stokes"][:, 1:] *= factor[:, None]
+    wrong = oracle.direct_oracle_cube(
+        request,
+        info["grid"],
+        info["frame"],
+        sources=scaled,
+        receptor_frame="celestial",
+        beam_kind="dipole",
+    )
+    assert oracle.relative(cube, wrong) > 1e-3

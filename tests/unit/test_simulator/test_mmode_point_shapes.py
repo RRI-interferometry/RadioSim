@@ -317,7 +317,7 @@ def test_validate_lists_the_source_shape_check_as_not_checked(
 #: the parent ``1bd0ae4``.  A morphology
 #: block of zero axes gives the same cube.
 POINT_ONLY_SCIENTIFIC_SHA256 = (
-    "6989e1b2574eac60d323f369978aae120e1444740d89e0e424faf5a8085c6895"
+    "d7617fc61e28245b2f1b0fd2bde6e5fac05ae04c4873fb31e6d35962a8ee615b"
 )
 
 

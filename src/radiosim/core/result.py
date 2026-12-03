@@ -687,8 +687,9 @@ def _require_characterization_digest(
 #: These four ``scientific_sha256`` values were measured on 2026-12-03 from the
 #: live family fixtures on ``osx-arm64-py311``, after the governed m-mode change
 #: of queue row 103 (receptor frames and full 2x2 beams, the ICRS-to-CIRS
-#: transport of Q and U, Gaussian sources, the spin -2 expansion of
-#: ``Q_H + i U_H``), with the two polarized families naming
+#: transport of Q and U by the physical rotation of the basis, Gaussian
+#: sources, the spin -2 expansion of ``Q_H + i U_H``), with the two polarized
+#: families naming
 #: ``receptors.frame: celestial``, at the gate dimensions -- ``49`` sidereal
 #: samples, ``lmax = mmax = 16``, ``quadrature_nside = 8``, one 50 MHz channel,
 #: the qualified two-antenna compact geometry -- and each family passed the
@@ -700,7 +701,7 @@ def _require_characterization_digest(
 #: ===========================  ==================  ==============  ========
 #: ``mmode_single_scalar_mode``  1.281e-13/2.327e-08  0.7367>0.1959>0.1240  5.943
 #: ``mmode_point_stokes_i``      3.624e-13/6.627e-08  1.6323>0.5060>0.3165  5.157
-#: ``mmode_point_full_stokes``   3.650e-13/8.088e-08  2.6425>1.0641>0.4325  6.109
+#: ``mmode_point_full_stokes``   3.633e-13/8.088e-08  2.6425>1.0641>0.4325  6.109
 #: ``mmode_circular_receptor``   3.801e-13/7.289e-08  1.7956>0.9371>0.3482  5.157
 #: ===========================  ==================  ==============  ========
 #:
@@ -718,28 +719,28 @@ _MMODE_CHARACTERIZATION_OBSERVATIONS: Final[
         "mmode_single_scalar_mode": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "7ed6b7da5a6406575aaff94783b42b6ea143c880aca98d5b690aae1aff97813c",
+                    "31a973086a41c1a2a2aa7b1363e8d9141333292646472db8f8f7eeb85a6f7c25",
                 )
             }
         ),
         "mmode_point_stokes_i": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "10b9c778d6ec70681107363747f3c68d4740a8d3f10ce782090e5356be470c1a",
+                    "e6ac69eaf6e102370cee33fd6e0b6cc43d8aab65887aba0e146d4f42a0a0884b",
                 )
             }
         ),
         "mmode_point_full_stokes": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "3862fc181e4230e297e6f6b96bdab0a785aa63485cbc009586193839ce7fc344",
+                    "7e15be5fdde4b073e28885326875b873cca6e31568e38ac02ac497e8878c31a2",
                 )
             }
         ),
         "mmode_circular_receptor": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "755702b81e5d5ea28b194addf902e5a8aae3079f0639273e058cde76c361595f",
+                    "c9a6058aea02421b3a826329cb6d525fce6bce18f53a17ca0391e2c76ed6b479",
                 )
             }
         ),
@@ -2503,6 +2504,14 @@ def _provenance_hash(
     return digest.hexdigest()
 
 
+#: How a result's correlations relate to Stokes I, in pyuvdata's words.  A
+#: RadioSim result is always ``sum``: the coherency carries the factor 1/2, so
+#: ``I = XX + YY`` (``= RR + LL``).  Only a Measurement Set or UVFITS export may
+#: store ``avg``; the native HDF5 file and the ``UVData`` projection declare
+#: ``sum`` too.  The declaration is in neither fingerprint.
+RESULT_POL_CONVENTION: Final = "sum"
+
+
 class _ResultMethods:
     schema_version: str
     visibilities: np.ndarray
@@ -2522,6 +2531,18 @@ class _ResultMethods:
     @override
     def __hash__(self) -> int:
         raise TypeError("canonical results are unhashable")
+
+    @property
+    def pol_convention(self) -> str:
+        """Return ``"sum"``: the Stokes normalisation of :attr:`visibilities`.
+
+        In pyuvdata's words, ``I = XX + YY`` (``= RR + LL``), because the
+        coherency carries the factor 1/2.  The native HDF5 file
+        (``pol_convention`` root attribute) and the ``UVData`` projection
+        declare the same value; an ``avg`` Measurement Set or UVFITS export is
+        scaled on write and does not change it.  It enters neither fingerprint.
+        """
+        return RESULT_POL_CONVENTION
 
     def scientifically_equal(
         self,

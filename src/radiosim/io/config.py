@@ -2116,6 +2116,16 @@ class SolverExecutionConfig(StrictFrozenModel):
         return value
 
 
+#: The retired m-mode harmonic convention and the guidance its use gets.
+RETIRED_MMODE_HARMONIC_CONVENTION: Final = "radiosim.shaw-polarized-harmonics.v1"
+RETIRED_MMODE_HARMONIC_CONVENTION_MESSAGE: Final = (
+    "execution.mmode.harmonic_convention 'radiosim.shaw-polarized-harmonics.v1' "
+    "is retired: it expanded Q_H + i U_H in spin +2 harmonics, which a smooth "
+    "polarization field converges in only as 1/l. Write "
+    "'radiosim.shaw-polarized-harmonics.v2' (Q_H + i U_H in spin -2)."
+)
+
+
 class MModeExecutionConfig(StrictFrozenModel):
     """The strict ``execution.mmode`` block.
 
@@ -2134,6 +2144,18 @@ class MModeExecutionConfig(StrictFrozenModel):
     mmax: Annotated[int, Field(strict=True, ge=0)]
     quadrature_nside: Annotated[int, Field(strict=True, ge=2)]
     working_memory_bytes: Annotated[int, Field(strict=True, ge=1)]
+
+    @field_validator("harmonic_convention", mode="before")
+    @classmethod
+    def reject_retired_harmonic_convention(cls, value: Any) -> Any:
+        """Name ``v2`` when a document still writes the retired ``v1``."""
+        if value == RETIRED_MMODE_HARMONIC_CONVENTION:
+            raise PydanticCustomError(
+                "retired_harmonic_convention",
+                "{message}",
+                {"message": RETIRED_MMODE_HARMONIC_CONVENTION_MESSAGE},
+            )
+        return value
 
     @model_validator(mode="after")
     def validate_declared_truncation(self) -> MModeExecutionConfig:
