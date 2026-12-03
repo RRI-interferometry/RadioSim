@@ -826,6 +826,52 @@ Fixed
   deg, and mapping functions at 5.6e-309 to 2.3e-308 rad for heights where the
   parent was finite.
 
+- The Q/U transport angle and the Gaussian axes now reach machine precision
+  next to the Sun, and the transport angle and the operational hour angle
+  and declination (``equatorial_from_horizontal``, also read by
+  ``DirectionBatch``, the parallactic-angle term and beam squint) next to a
+  celestial pole, at any site latitude from -90 to 90 deg. The angle is
+  measured in the operational basis at Astropy's float64 alt/az; against the
+  basis at the exact apparent direction it stays limited by the rounding of
+  that direction, about 1e-16 over its distance from the observer's
+  celestial pole. Next to the Sun the deflection strength divides by ``1 +
+  p.e``, about 1e-6 there, and the code formed it as ``|p + e|**2 / 2``,
+  which assumes a unit Sun vector; ERFA's is unit only to about 1e-16. It
+  now adds ``1 - |e|**2``, formed exactly once per time. Against a 60-digit
+  reference that takes ERFA's vector as ERFA holds it, 7 directions at each
+  separation, 2 sites x 2 epochs, the largest angle error falls from 3.6e-12
+  to 5.4e-15 rad at 0.0811 deg from the Sun's centre and from 1.9e-14 to
+  3.3e-16 rad at 0.3 deg, and the largest axis-component error from 4.7e-12
+  to 2.4e-15 and from 2.5e-14 to 3.7e-16. Far from the Sun the added term
+  moves only last bits: on 20,000 random directions x 3 sites x 2 epochs,
+  beyond 5 deg from the Sun, 7 axis rows change, by at most 1.1e-16. Next to
+  a celestial pole ``cos(lat) sin(alt) - sin(lat) cos(alt) cos(az)`` cancels
+  and the arcsine of ``sin(dec)`` loses precision, both by about 1e-16 /
+  cos(dec). Where cos(dec) < 1/2 the hour angle now comes from ``sin(alt -+
+  lat) +- 2 sin(lat) cos(alt) {sin, cos}^2(az / 2)``, with the sign of
+  ``sin(dec)``, whose difference ``alt -+ lat`` is exact next to that pole
+  whatever the azimuth, and the declination from an arctangent. Where
+  cos(dec) >= 1/2 hour angle and declination keep their earlier bits (all of
+  1,732,776 random directions over 10 latitudes from -90 to 90 deg). Against
+  50-digit trigonometry on the same float64 inputs, 384 directions from 1e-8
+  to 0.5 rad of both celestial poles at each of 11 latitudes (-90, -89.99,
+  -85, -30.7, 0, 52.9, 78.2, 85, 89.9, 89.99, 90 deg), the largest
+  hour-angle error falls from up to 8.1e-9 rad (4.6e-12 at +-89.99 deg;
+  3e-16 at 0 and +-90 deg, where the earlier form did not cancel) to at most
+  5.0e-16 rad, and the largest declination error from 1.0e-8 to 1.1e-8 rad
+  at every latitude to at most 3.2e-16 rad. The transport angle of a source
+  at the ICRS or FK5 pole (8 longitudes, both poles, 2 sites x 2 epochs)
+  falls from 4.6e-14 to 4.3e-16 rad; at colatitudes 1e-3, 3e-3 and 1e-2 rad
+  it was up to 1.35e-13 rad and is now at most 4.8e-16 rad. At sites at
+  latitude 90, -90 and 89.99 deg (8 longitudes at colatitudes 0 to 0.1 rad
+  of the visible pole, 2 epochs) it is at most 5.2e-16 rad. A ``Time`` array
+  of length one is now taken as its one time by ``tangent_basis_angle`` and
+  ``icrs_tangent_axes_enu`` (one coordinate then gives a scalar angle); more
+  than one time, or more than one location, is refused.
+  ``equatorial_from_horizontal`` broadcasts altitude and azimuth against
+  each other. No characterization pin moves.
+  ``docs/user_guide/jones_terms.rst`` no longer describes the earlier finite
+  differences.
 - **Breaking:** synthetic sources, and every other point source, now have a
   stated reference frequency or a flat spectrum, and random test-source
   declinations keep their resolution at a pole. What changes:
@@ -1379,9 +1425,10 @@ Fixed
   Gaussian axes are exact instead of finite differences. The Gaussian axes
   (``icrs_tangent_axes_enu``) were differences of Astropy
   ``directional_offset_by`` points, and Astropy's ``offset_by`` ignores the
-  sign of the step for a start point with ``cos(lat) < 1e-12``; both axes of
-  such a source were ``[0, 0, 0]`` to rounding and it was solved as a point
-  source. End to end through ``rime`` (60 x 20 arcsec FWHM at PA 30 deg, RA
+  sign of the step for a start point with ``cos(lat) < 1e-12``; for such a
+  source the East axis was exactly ``[0, 0, 0]`` and the North axis nearly so
+  (exactly 0 at the pole, norm 9.3e-9 at colatitude 5e-13 rad), and it was
+  solved as a point source. End to end through ``rime`` (60 x 20 arcsec FWHM at PA 30 deg, RA
   0.6 rad, sites at latitude +-85 deg, the 10 km east-west baseline, first of
   two times), the Gaussian-to-point amplitude ratio at the pole was 1 at both
   100 and 150 MHz and is now 0.066490 and 0.002245 (north pole), 0.082293 and
@@ -1391,7 +1438,8 @@ Fixed
   The new module ``core/apparent_tangents.py`` differentiates Astropy's
   pressure-zero ICRS to AltAz map (solar light deflection, aberration, one
   rotation) analytically, with the parameters from Astropy's ``erfa_astrom``.
-  Measured against a 60-digit reference on 1,000 random directions at each of
+  Measured against a 60-digit reference (the unit tests' oracle runs at 50
+  digits) on 1,000 random directions at each of
   2 sites and 2 epochs, the largest transport-angle error (absolute, in the
   basis at Astropy's float64 alt/az) falls from 7.2e-12 to 2.2e-15 rad in
   ICRS, 9.7e-12 to 8.0e-16 in Galactic and 1.3e-11 to 1.2e-15 in FK5
@@ -1402,10 +1450,13 @@ Fixed
   envelopes change accordingly. Next to the Sun the finite differences were
   further off: on 7 directions at each separation (one site and epoch) the
   angle error was up to 1.6e-9 rad at 0.3 deg from the Sun's centre and 1.0e-2
-  rad at 0.0811 deg, and is now at most 4.1e-15 rad at both. The angle no
+  rad at 0.0811 deg. It became at most 4.1e-15 rad at both against a
+  reference that re-normalises ERFA's Sun vector, but 3.6e-12 rad against
+  that vector as ERFA holds it (corrected in a later entry). The angle no
   longer uses ``offset_by`` or a copy of its 1e-12 threshold, accepts
-  coordinates of any shape, and raises ``ValueError`` for an array of times or
-  for a frame whose map to ICRS is not a rotation (FK4 or an apparent frame;
+  coordinates of any shape, and raises ``ValueError`` for an array of times
+  (in ``icrs_tangent_axes_enu`` too, and, until a later entry, for one of
+  length one) or for a frame whose map to ICRS is not a rotation (FK4 or an apparent frame;
   the solvers pass ICRS and Galactic coordinates). One limit is unchanged and
   is now in the docstring of ``tangent_basis_angle``: the angle follows
   catalogue North alone, and light deflection shears the map, so it differs

@@ -13,7 +13,11 @@ from astropy.coordinates import (
 )
 from astropy.time import Time
 
-from radiosim.core.apparent_tangents import apparent_enu_tangents, icrs_unit_vectors
+from radiosim.core.apparent_tangents import (
+    apparent_enu_tangents,
+    icrs_unit_vectors,
+    single_time,
+)
 from radiosim.core.jones.directions import equatorial_from_horizontal
 
 
@@ -90,7 +94,7 @@ def tangent_basis_angle(
     This transports the local tangent, rather than a distant zenith position
     angle or a single rotation fitted to the whole sky. The result is host-side
     float64 with the shape of ``coordinates`` (after ``mask``), evaluated once
-    per time step before backend arithmetic. ``obstime`` is one scalar time.
+    per time step before backend arithmetic. ``obstime`` is one time, a scalar or an array of length one.
 
     Catalogue North is the direction of increasing latitude, in the frame of
     ``coordinates``, along the meridian of the supplied longitude. That
@@ -108,7 +112,7 @@ def tangent_basis_angle(
     """
     if mask is not None:
         coordinates = coordinates[mask]
-    frame = AltAz(obstime=obstime, location=location, pressure=0 * u.hPa)
+    frame = AltAz(obstime=single_time(obstime), location=location, pressure=0 * u.hPa)
     horizontal = coordinates.transform_to(frame)
     position, _, catalogue_north = icrs_unit_vectors(coordinates)
     (north,) = apparent_enu_tangents(position, (catalogue_north,), frame)
