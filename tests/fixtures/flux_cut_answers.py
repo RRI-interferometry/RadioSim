@@ -5,7 +5,10 @@ stored byte for byte. Each file is one answer to a VizieR loader's own request
 through astroquery's ``query_region_async``, recorded twice per case: from the
 loader with this flux cut (``<case>.new__<i>``) and from the parent commit's
 loader (``<case>.parent__<i>``), which sent the float quotient
-``flux_limit / factor`` as ``>=<repr>``. ``capture_log.json`` records each
+``flux_limit / factor`` as ``>=<repr>``. The ``new`` answers were captured
+again on 2026-12-03 (UTC), when the loader began to ask for each cone widened
+by a one-arcminute margin: they hold the rows of that wider cone, and the tests
+read the rows inside the case's cone from them. ``capture_log.json`` records each
 request, the HTTP status, the byte count, the SHA-256, the server's
 ``request_date`` and the number of rows (``<TR>``). An empty answer is asked
 twice (parsed, then raw).
@@ -32,7 +35,8 @@ Cases (``CASES``: catalogue, region, flux limit in Jy, row selection):
 - ``nvss_4p1mjy``: the NVSS 0.5 deg cone at (150, 2) at 4.1 mJy. ``S1.4`` is
   ``F8.1``; VizieR rounds a cut on it to one decimal, so the parent's
   ``S1.4>=4.1000000000000005`` and the new ``S1.4>=4.099998044`` both return
-  the 21 rows from 4.1 mJy up.
+  the 21 rows of the cone from 4.1 mJy up (the new answer, for the widened
+  cone, holds 24).
 """
 
 from __future__ import annotations
@@ -52,34 +56,44 @@ WENSS_383_JY = 383 * 0.001
 
 # case: (catalogue, region, flux limit in Jy, row selection)
 CASES: dict[str, tuple[str, SkyRegion, float, str | None]] = {
-    "wenss_43mjy": ("wenss", SkyRegion.cone(180.0, 50.0, 1.0), 0.043, "sources"),
-    "wenss_42p5mjy": ("wenss", SkyRegion.cone(180.0, 50.0, 1.0), 0.0425, "sources"),
-    "wenss_4001mjy": ("wenss", SkyRegion.cone(180.0, 50.0, 3.0), 4.001, "sources"),
+    "wenss_43mjy": ("wenss", SkyRegion.sky_circle(180.0, 50.0, 1.0), 0.043, "sources"),
+    "wenss_42p5mjy": (
+        "wenss",
+        SkyRegion.sky_circle(180.0, 50.0, 1.0),
+        0.0425,
+        "sources",
+    ),
+    "wenss_4001mjy": (
+        "wenss",
+        SkyRegion.sky_circle(180.0, 50.0, 3.0),
+        4.001,
+        "sources",
+    ),
     "wenss_at_383": (
         "wenss",
-        SkyRegion.cone(178.5378333, 50.1988889, 10 * ARCSEC),
+        SkyRegion.sky_circle(178.5378333, 50.1988889, 10 * ARCSEC),
         WENSS_383_JY,
         "sources",
     ),
     "wenss_above_383": (
         "wenss",
-        SkyRegion.cone(178.5378333, 50.1988889, 10 * ARCSEC),
+        SkyRegion.sky_circle(178.5378333, 50.1988889, 10 * ARCSEC),
         float(np.nextafter(WENSS_383_JY, np.inf)),
         "sources",
     ),
     "mals_dr2_at_row": (
         "mals_dr2",
-        SkyRegion.cone(169.49892297947002, -5.94292790801, 2 * ARCSEC),
+        SkyRegion.sky_circle(169.49892297947002, -5.94292790801, 2 * ARCSEC),
         MALS_ROW_JY,
         "all",
     ),
     "mals_dr2_above_row": (
         "mals_dr2",
-        SkyRegion.cone(169.49892297947002, -5.94292790801, 2 * ARCSEC),
+        SkyRegion.sky_circle(169.49892297947002, -5.94292790801, 2 * ARCSEC),
         float(np.nextafter(MALS_ROW_JY, np.inf)),
         "all",
     ),
-    "nvss_4p1mjy": ("nvss", SkyRegion.cone(150.0, 2.0, 0.5), 0.0041, None),
+    "nvss_4p1mjy": ("nvss", SkyRegion.sky_circle(150.0, 2.0, 0.5), 0.0041, None),
 }
 
 

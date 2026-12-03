@@ -149,7 +149,7 @@ def test_source_region_and_brightness_override_global_context():
             "kind": "gleam",
             "brightness_conversion": "rayleigh-jeans",
             "region": {
-                "shape": "cone",
+                "shape": "sky_circle",
                 "center_ra_deg": 180.0,
                 "center_dec_deg": 0.0,
                 "radius_deg": 5.0,

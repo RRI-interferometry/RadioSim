@@ -1,6 +1,6 @@
 {
  "mals_dr2_above_row.new__0": {
-  "bytes": 5008,
+  "bytes": 5501,
   "request": {
    "catalog": [
     "J/A+A/690/A163/all"
@@ -26,14 +26,14 @@
    },
    "method": "query_region",
    "radius": [
-    "0.0005555555555555556",
+    "0.017222222222222222",
     "deg"
    ],
    "row_limit": -1
   },
-  "request_date": "2026-11-26T02:36:38",
-  "rows": 1,
-  "sha256": "37b278323f13a7a79577824118fe70fb897cd947faebd3a2398f0bbf3f8cb4eb",
+  "request_date": "2026-12-03T00:46:10",
+  "rows": 3,
+  "sha256": "8fbad3735c31381ae4d84630805db475e21de6a57469cd5d84b91b66d29c54d9",
   "status": 200
  },
  "mals_dr2_above_row.parent__0": {
@@ -111,7 +111,7 @@
   "status": 200
  },
  "mals_dr2_at_row.new__0": {
-  "bytes": 5008,
+  "bytes": 5501,
   "request": {
    "catalog": [
     "J/A+A/690/A163/all"
@@ -137,14 +137,14 @@
    },
    "method": "query_region",
    "radius": [
-    "0.0005555555555555556",
+    "0.017222222222222222",
     "deg"
    ],
    "row_limit": -1
   },
-  "request_date": "2026-11-26T02:36:38",
-  "rows": 1,
-  "sha256": "37b278323f13a7a79577824118fe70fb897cd947faebd3a2398f0bbf3f8cb4eb",
+  "request_date": "2026-12-03T00:46:08",
+  "rows": 3,
+  "sha256": "fc5bf08eb96ae10b2b0f2689f51a79e4e47fa7368f100c002a9e81c1f0f602f2",
   "status": 200
  },
  "mals_dr2_at_row.parent__0": {
@@ -222,7 +222,7 @@
   "status": 200
  },
  "nvss_4p1mjy.new__0": {
-  "bytes": 5994,
+  "bytes": 6309,
   "request": {
    "catalog": [
     "VIII/65/nvss"
@@ -245,14 +245,14 @@
    },
    "method": "query_region",
    "radius": [
-    "0.5",
+    "0.5166666666666667",
     "deg"
    ],
    "row_limit": -1
   },
-  "request_date": "2026-11-26T02:36:39",
-  "rows": 21,
-  "sha256": "455899a3998948272a830804b710642e535ef0815059a89393df079df1567eb7",
+  "request_date": "2026-12-03T00:46:42",
+  "rows": 24,
+  "sha256": "897707b1fa6edb79ffb58c7261dfd0f47da3b0785f8d8c646afd3e835dac2cc0",
   "status": 200
  },
  "nvss_4p1mjy.parent__0": {
@@ -290,7 +290,7 @@
   "status": 200
  },
  "wenss_4001mjy.new__0": {
-  "bytes": 3641,
+  "bytes": 3655,
   "request": {
    "catalog": [
     "VIII/62/wenss"
@@ -313,14 +313,14 @@
    },
    "method": "query_region",
    "radius": [
-    "3.0",
+    "3.016666666666667",
     "deg"
    ],
    "row_limit": -1
   },
-  "request_date": "2026-11-26T02:29:55",
+  "request_date": "2026-12-03T00:45:34",
   "rows": 2,
-  "sha256": "20649472cf62bb47003089b7d7423c2e2fb1ff12f195c46036dbcf820319398d",
+  "sha256": "12608a9d699c7d923f142554c0e8a497eb4f5bccd8c9c43838d804c9b641e7a4",
   "status": 200
  },
  "wenss_4001mjy.parent__0": {
@@ -392,7 +392,7 @@
   "status": 200
  },
  "wenss_42p5mjy.new__0": {
-  "bytes": 7044,
+  "bytes": 7148,
   "request": {
    "catalog": [
     "VIII/62/wenss"
@@ -415,14 +415,14 @@
    },
    "method": "query_region",
    "radius": [
-    "1.0",
+    "1.0166666666666666",
     "deg"
    ],
    "row_limit": -1
   },
-  "request_date": "2026-11-26T02:29:54",
-  "rows": 40,
-  "sha256": "cab1c2e36067ecde3c0e1e402eff44823bd5fa355abd8c5f121865a084e319e8",
+  "request_date": "2026-12-03T00:45:31",
+  "rows": 41,
+  "sha256": "d4e231c7cda6810daffa2908f3459c89b875ad9f910c1bacaca5d32a9fc3237c",
   "status": 200
  },
  "wenss_42p5mjy.parent__0": {
@@ -494,7 +494,7 @@
   "status": 200
  },
  "wenss_43mjy.new__0": {
-  "bytes": 7044,
+  "bytes": 7148,
   "request": {
    "catalog": [
     "VIII/62/wenss"
@@ -517,14 +517,14 @@
    },
    "method": "query_region",
    "radius": [
-    "1.0",
+    "1.0166666666666666",
     "deg"
    ],
    "row_limit": -1
   },
-  "request_date": "2026-11-26T02:29:53",
-  "rows": 40,
-  "sha256": "0c87cb215db886176322dd6c559be25127b6d01bf224248ae36f5d421238550d",
+  "request_date": "2026-12-03T00:45:29",
+  "rows": 41,
+  "sha256": "bd45c09e6358817927e0349e332ddd9a27e704b04a7082a8bb1aaf646ad3db7a",
   "status": 200
  },
  "wenss_43mjy.parent__0": {
@@ -619,14 +619,14 @@
    },
    "method": "query_region",
    "radius": [
-    "0.002777777777777778",
+    "0.019444444444444445",
     "deg"
    ],
    "row_limit": -1
   },
-  "request_date": "2026-11-26T02:29:55",
+  "request_date": "2026-12-03T00:45:36",
   "rows": 0,
-  "sha256": "a627212128b3a30e67ae1c2675405eb6e14be92cdb43c7a5b90d91e531cf9845",
+  "sha256": "d2be44491c1220dee38c77d3eb650fb8711260bd701f0c496286d686f3e0de8d",
   "status": 200
  },
  "wenss_above_383.new__1": {
@@ -653,14 +653,14 @@
    },
    "method": "query_region",
    "radius": [
-    "0.002777777777777778",
+    "0.019444444444444445",
     "deg"
    ],
    "row_limit": -1
   },
-  "request_date": "2026-11-26T02:29:56",
+  "request_date": "2026-12-03T00:45:36",
   "rows": 0,
-  "sha256": "7e862f5403c5348045308c7d8d160a1918de86518b44d4a6ae5eb7090ba79cc8",
+  "sha256": "d2be44491c1220dee38c77d3eb650fb8711260bd701f0c496286d686f3e0de8d",
   "status": 200
  },
  "wenss_above_383.parent__0": {
@@ -755,14 +755,14 @@
    },
    "method": "query_region",
    "radius": [
-    "0.002777777777777778",
+    "0.019444444444444445",
     "deg"
    ],
    "row_limit": -1
   },
-  "request_date": "2026-11-26T02:29:57",
+  "request_date": "2026-12-03T00:45:35",
   "rows": 1,
-  "sha256": "7667382bc172922c9e69d7047f38c265666b276e0514db2a5ce01e2cd205654f",
+  "sha256": "48fd363302fb0bc5c241a0c80ca55c0a12427e073dd52c4d4e6aceb3cf0b9f78",
   "status": 200
  },
  "wenss_at_383.parent__0": {

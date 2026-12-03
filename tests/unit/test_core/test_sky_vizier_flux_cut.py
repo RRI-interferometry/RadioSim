@@ -417,15 +417,62 @@ def _load(case: str, captured):
     )
 
 
-def _answer_column(name: str, column: str) -> list[str]:
-    """The text of ``column`` in each row of one captured answer."""
+def _printed_deg(text: str, *, hours: bool) -> float:
+    """A printed coordinate in degrees: decimal, or ``hh mm ss.ss`` /
+    ``+dd mm ss.s`` when it has spaces."""
+    if " " not in text.strip():
+        return float(text)
+    sign = -1.0 if text.strip().startswith("-") else 1.0
+    a, b, c = (float(x) for x in text.strip().lstrip("+-").split())
+    return sign * (a + b / 60 + c / 3600) * (15.0 if hours else 1.0)
+
+
+def _in_cone(region: SkyRegion, ra_deg: float, dec_deg: float) -> bool:
+    """Great-circle separation from the cone's centre (haversine) within its
+    radius."""
+    ra0, dec0 = math.radians(region.center.ra.deg), math.radians(region.center.dec.deg)
+    ra, dec = math.radians(ra_deg), math.radians(dec_deg)
+    h = (
+        math.sin((dec - dec0) / 2) ** 2
+        + math.cos(dec0) * math.cos(dec) * math.sin((ra - ra0) / 2) ** 2
+    )
+    return 2 * math.asin(min(1.0, math.sqrt(h))) <= region.radius.rad
+
+
+def _answer_rows(name: str) -> tuple[list[str], list[list[str]]]:
+    """The field names and the cells of each row of one captured answer that
+    lies in its case's cone. The loader asks for the cone widened by its
+    one-arcminute server margin, so the answer also holds rows outside it."""
     content = answer_bytes(name).decode()
     fields = re.findall(r'<FIELD name="([^"]+)"', content)
-    rows = re.findall(r"<TR>(.*?)</TR>", content, flags=re.S)
+    region = CASES[name.split(".", 1)[0]][1]
+    cells = [
+        re.findall(r"<TD>([^<]*)</TD>", row)
+        for row in re.findall(r"<TR>(.*?)</TR>", content, flags=re.S)
+    ]
+    if not cells:
+        return fields, []
+    ra_index, dec_index = fields.index("RAJ2000"), fields.index("DEJ2000")
+    inside = [
+        row
+        for row in cells
+        if _in_cone(
+            region,
+            _printed_deg(row[ra_index], hours=True),
+            _printed_deg(row[dec_index], hours=False),
+        )
+    ]
+    return fields, inside
+
+
+def _answer_column(name: str, column: str) -> list[str]:
+    """The text of ``column`` in each row of one captured answer inside its
+    case's cone (:func:`_answer_rows`)."""
+    fields, rows = _answer_rows(name)
     if not rows:
         return []
     index = fields.index(column)
-    return [re.findall(r"<TD>([^<]*)</TD>", row)[index] for row in rows]
+    return [row[index] for row in rows]
 
 
 def _loaded_mjy(sky) -> list[int]:
@@ -569,7 +616,23 @@ def test_a_row_printed_at_the_typed_limit_loads(captured):
 # 3b. A server that rounds the cut, then limits the rows
 # ---------------------------------------------------------------------------
 
-NVSS_ANSWER = answer_bytes("nvss_4p1mjy.new__0")
+
+def _answer_inside(name: str) -> bytes:
+    """One captured answer without its rows outside the case's cone."""
+    content = answer_bytes(name)
+    fields, inside = _answer_rows(name)
+    keep = {tuple(row) for row in inside}
+    del fields
+
+    def kept(match: re.Match[bytes]) -> bytes:
+        cells = tuple(re.findall(r"<TD>([^<]*)</TD>", match.group(0).decode()))
+        return match.group(0) if cells in keep else b""
+
+    return re.sub(rb"<TR>.*?</TR>\n", kept, content, flags=re.S)
+
+
+# The rows of the 0.5 deg cone only: the model below sends every row it keeps.
+NVSS_ANSWER = _answer_inside("nvss_4p1mjy.new__0")
 
 
 class _ModelServer:
@@ -707,7 +770,7 @@ def test_a_union_says_how_many_of_its_queries_stopped(model_server, monkeypatch)
 
     monkeypatch.setattr(_ModelServer, "query_region", query_region)
     region = SkyRegion.union(
-        [SkyRegion.cone(150.0, 2.0, 0.5), SkyRegion.cone(150.4, 2.0, 0.5)]
+        [SkyRegion.sky_circle(150.0, 2.0, 0.5), SkyRegion.sky_circle(150.4, 2.0, 0.5)]
     )
     sky = vizier_core._load_from_vizier_catalog(
         "nvss",
@@ -726,7 +789,7 @@ def test_a_union_load_merges_its_answers_without_a_warning(model_server):
     conflict. The blank position angles stay blank (0 on the model)."""
     model_server("exact", PRINTED)
     region = SkyRegion.union(
-        [SkyRegion.cone(150.0, 2.0, 0.5), SkyRegion.cone(150.4, 2.0, 0.5)]
+        [SkyRegion.sky_circle(150.0, 2.0, 0.5), SkyRegion.sky_circle(150.4, 2.0, 0.5)]
     )
     with warnings.catch_warnings():
         warnings.simplefilter("error", MergeConflictWarning)
@@ -737,7 +800,7 @@ def test_a_union_load_merges_its_answers_without_a_warning(model_server):
         "nvss",
         0.0041,
         precision=PRECISION,
-        region=SkyRegion.cone(150.0, 2.0, 0.5),
+        region=SkyRegion.sky_circle(150.0, 2.0, 0.5),
         vizier_host=VIZIER_HOST,
     )
     assert sorted(np.asarray(sky.point.flux)) == sorted(np.asarray(single.point.flux))

@@ -618,7 +618,7 @@
   "url": "https://vizier.cfa.harvard.edu/viz-bin/votable"
  },
  "empty_box.all__0": {
-  "bytes": 1464,
+  "bytes": 1473,
   "n_tr": 0,
   "request": {
    "catalog": [
@@ -636,26 +636,22 @@
     "Frame"
    ],
    "filters": {
-    "Sint": ">=1000000000.0"
+    "Sint": ">=1000000000"
    },
-   "height": [
-    "2.0",
+   "method": "query_region",
+   "radius": [
+    "1.2090264425126143",
     "deg"
    ],
-   "method": "query_region",
-   "row_limit": -1,
-   "width": [
-    "2.0",
-    "deg"
-   ]
+   "row_limit": -1
   },
-  "request_date_utc": "2026-11-25T22:59:54",
-  "sha256": "646e5bd3f067e81d22ffcdd7db56e8bb1e7f9bc3915eee3c5b51b90eb4caa8d6",
+  "request_date_utc": "2026-12-03T00:43:14",
+  "sha256": "60cd4a2d12d6dfaca23fe22a3b6e13850965ab69722f7c3b1626e3da8ad8dae9",
   "status": 200,
   "url": "https://vizier.cfa.harvard.edu/viz-bin/votable"
  },
  "empty_box.all__1": {
-  "bytes": 1464,
+  "bytes": 1473,
   "n_tr": 0,
   "request": {
    "catalog": [
@@ -673,26 +669,22 @@
     "Frame"
    ],
    "filters": {
-    "Sint": ">=1000000000.0"
+    "Sint": ">=1000000000"
    },
-   "height": [
-    "2.0",
+   "method": "query_region",
+   "radius": [
+    "1.2090264425126143",
     "deg"
    ],
-   "method": "query_region",
-   "row_limit": -1,
-   "width": [
-    "2.0",
-    "deg"
-   ]
+   "row_limit": -1
   },
-  "request_date_utc": "2026-11-25T22:59:54",
-  "sha256": "646e5bd3f067e81d22ffcdd7db56e8bb1e7f9bc3915eee3c5b51b90eb4caa8d6",
+  "request_date_utc": "2026-12-03T00:43:14",
+  "sha256": "60cd4a2d12d6dfaca23fe22a3b6e13850965ab69722f7c3b1626e3da8ad8dae9",
   "status": 200,
   "url": "https://vizier.cfa.harvard.edu/viz-bin/votable"
  },
  "empty_box.components__0": {
-  "bytes": 1482,
+  "bytes": 1491,
   "n_tr": 0,
   "request": {
    "catalog": [
@@ -711,27 +703,23 @@
     "flg1"
    ],
    "filters": {
-    "Sint": ">=1000000000.0",
+    "Sint": ">=1000000000",
     "flg1": "!=M"
    },
-   "height": [
-    "2.0",
+   "method": "query_region",
+   "radius": [
+    "1.2090264425126143",
     "deg"
    ],
-   "method": "query_region",
-   "row_limit": -1,
-   "width": [
-    "2.0",
-    "deg"
-   ]
+   "row_limit": -1
   },
-  "request_date_utc": "2026-11-25T22:59:52",
-  "sha256": "87dc96dc589f78f18cd7e8b90bbb3fbad13e96a7fa1819ac25e499c6c5a734ab",
+  "request_date_utc": "2026-12-03T00:43:12",
+  "sha256": "122d4165c1ec7a5398824d7a8622193e20ca39e8d674d3bdc3e5fdeef520e583",
   "status": 200,
   "url": "https://vizier.cfa.harvard.edu/viz-bin/votable"
  },
  "empty_box.components__1": {
-  "bytes": 1482,
+  "bytes": 1491,
   "n_tr": 0,
   "request": {
    "catalog": [
@@ -750,27 +738,23 @@
     "flg1"
    ],
    "filters": {
-    "Sint": ">=1000000000.0",
+    "Sint": ">=1000000000",
     "flg1": "!=M"
    },
-   "height": [
-    "2.0",
+   "method": "query_region",
+   "radius": [
+    "1.2090264425126143",
     "deg"
    ],
-   "method": "query_region",
-   "row_limit": -1,
-   "width": [
-    "2.0",
-    "deg"
-   ]
+   "row_limit": -1
   },
-  "request_date_utc": "2026-11-25T22:59:53",
-  "sha256": "6c8ed4e8b07571adb4ebd1a9c89f46c05ae22ddf9af723205604481eb1d96898",
+  "request_date_utc": "2026-12-03T00:43:13",
+  "sha256": "2403d374cacee6176f88ba31278d777738ffd8a546a03faf4a2429111d88490b",
   "status": 200,
   "url": "https://vizier.cfa.harvard.edu/viz-bin/votable"
  },
  "empty_box.sources__0": {
-  "bytes": 1482,
+  "bytes": 1491,
   "n_tr": 0,
   "request": {
    "catalog": [
@@ -789,27 +773,23 @@
     "flg1"
    ],
    "filters": {
-    "Sint": ">=1000000000.0",
+    "Sint": ">=1000000000",
     "flg1": "!=C"
    },
-   "height": [
-    "2.0",
+   "method": "query_region",
+   "radius": [
+    "1.2090264425126143",
     "deg"
    ],
-   "method": "query_region",
-   "row_limit": -1,
-   "width": [
-    "2.0",
-    "deg"
-   ]
+   "row_limit": -1
   },
-  "request_date_utc": "2026-11-25T22:59:50",
-  "sha256": "9228b267d607ee591dd23976ce61c6debafa995f77472e98e320a34cf7012ec8",
+  "request_date_utc": "2026-12-03T00:43:11",
+  "sha256": "8b08eeac32a4e0f02791eb5ae9f6d759e09680a38de9aad12f4e924131e84d1f",
   "status": 200,
   "url": "https://vizier.cfa.harvard.edu/viz-bin/votable"
  },
  "empty_box.sources__1": {
-  "bytes": 1482,
+  "bytes": 1491,
   "n_tr": 0,
   "request": {
    "catalog": [
@@ -828,22 +808,18 @@
     "flg1"
    ],
    "filters": {
-    "Sint": ">=1000000000.0",
+    "Sint": ">=1000000000",
     "flg1": "!=C"
    },
-   "height": [
-    "2.0",
+   "method": "query_region",
+   "radius": [
+    "1.2090264425126143",
     "deg"
    ],
-   "method": "query_region",
-   "row_limit": -1,
-   "width": [
-    "2.0",
-    "deg"
-   ]
+   "row_limit": -1
   },
-  "request_date_utc": "2026-11-25T22:59:52",
-  "sha256": "7ef5d5155a4ec27429690fa696769d03b603410df4519e9ec87ac1a130aff12c",
+  "request_date_utc": "2026-12-03T00:43:12",
+  "sha256": "1b4d20db736c02389a83b9b7ad80d41beb95c48f83b3b1539eb61fb5eaae9ca0",
   "status": 200,
   "url": "https://vizier.cfa.harvard.edu/viz-bin/votable"
  },
@@ -1709,8 +1685,8 @@
   "url": "https://vizier.cfa.harvard.edu/viz-bin/votable"
  },
  "main_box.all__0": {
-  "bytes": 10608,
-  "n_tr": 92,
+  "bytes": 11573,
+  "n_tr": 104,
   "request": {
    "catalog": [
     "VIII/62/wenss"
@@ -1727,27 +1703,23 @@
     "Frame"
    ],
    "filters": {
-    "Sint": ">=0.0"
+    "Sint": ">=0"
    },
-   "height": [
-    "2.0",
+   "method": "query_region",
+   "radius": [
+    "1.2090264425126143",
     "deg"
    ],
-   "method": "query_region",
-   "row_limit": -1,
-   "width": [
-    "2.0",
-    "deg"
-   ]
+   "row_limit": -1
   },
-  "request_date_utc": "2026-11-25T22:59:10",
-  "sha256": "d44ef0790569619241c00b40519b1e83ff3a2a13d863b3330932d196a59687db",
+  "request_date_utc": "2026-12-03T00:42:59",
+  "sha256": "dbd54ca32ec64215de0bb1b3b5f1a73ebcfac07e08276719cf2231270c6f124f",
   "status": 200,
   "url": "https://vizier.cfa.harvard.edu/viz-bin/votable"
  },
  "main_box.components__0": {
-  "bytes": 10967,
-  "n_tr": 84,
+  "bytes": 12141,
+  "n_tr": 97,
   "request": {
    "catalog": [
     "VIII/62/wenss"
@@ -1765,28 +1737,24 @@
     "flg1"
    ],
    "filters": {
-    "Sint": ">=0.0",
+    "Sint": ">=0",
     "flg1": "!=M"
    },
-   "height": [
-    "2.0",
+   "method": "query_region",
+   "radius": [
+    "1.2090264425126143",
     "deg"
    ],
-   "method": "query_region",
-   "row_limit": -1,
-   "width": [
-    "2.0",
-    "deg"
-   ]
+   "row_limit": -1
   },
-  "request_date_utc": "2026-11-25T22:59:10",
-  "sha256": "db0754a3cfd1035c81c88aacee21fbd7eba917517f3a48709745043f97eb4da4",
+  "request_date_utc": "2026-12-03T00:42:58",
+  "sha256": "cc838cf291178c1309d5ecd9d5ccad6fb2aaefb26de59388f090b2b8afc92558",
   "status": 200,
   "url": "https://vizier.cfa.harvard.edu/viz-bin/votable"
  },
  "main_box.sources__0": {
-  "bytes": 10256,
-  "n_tr": 76,
+  "bytes": 11518,
+  "n_tr": 90,
   "request": {
    "catalog": [
     "VIII/62/wenss"
@@ -1804,22 +1772,18 @@
     "flg1"
    ],
    "filters": {
-    "Sint": ">=0.0",
+    "Sint": ">=0",
     "flg1": "!=C"
    },
-   "height": [
-    "2.0",
+   "method": "query_region",
+   "radius": [
+    "1.2090264425126143",
     "deg"
    ],
-   "method": "query_region",
-   "row_limit": -1,
-   "width": [
-    "2.0",
-    "deg"
-   ]
+   "row_limit": -1
   },
-  "request_date_utc": "2026-11-25T22:59:09",
-  "sha256": "a69ef29dfa53305338e12bef28adea0e3881ba3d6dbc14584f431d5935054cc1",
+  "request_date_utc": "2026-12-03T00:42:56",
+  "sha256": "4fe607fdd34b665f57418505e9efc87aad8166a8c7f52035cd894832ab535635",
   "status": 200,
   "url": "https://vizier.cfa.harvard.edu/viz-bin/votable"
  },
@@ -2753,8 +2717,8 @@
   "url": "https://vizier.cfa.harvard.edu/viz-bin/votable"
  },
  "overlap_box.all__0": {
-  "bytes": 10125,
-  "n_tr": 86,
+  "bytes": 6964,
+  "n_tr": 46,
   "request": {
    "catalog": [
     "VIII/62/wenss"
@@ -2771,27 +2735,23 @@
     "Frame"
    ],
    "filters": {
-    "Sint": ">=0.0"
+    "Sint": ">=0"
    },
-   "height": [
-    "1.0",
+   "method": "query_region",
+   "radius": [
+    "0.7374987524509459",
     "deg"
    ],
-   "method": "query_region",
-   "row_limit": -1,
-   "width": [
-    "4.0",
-    "deg"
-   ]
+   "row_limit": -1
   },
-  "request_date_utc": "2026-11-25T22:59:26",
-  "sha256": "c0218f59264745e0d920d1631fd8ea26e9dbccbcf186d9ac03e81ee91b257101",
+  "request_date_utc": "2026-12-03T00:43:05",
+  "sha256": "df61a18522d8d9d7d60cd97899dabac485f7ea167930fd243ac688dad44343b6",
   "status": 200,
   "url": "https://vizier.cfa.harvard.edu/viz-bin/votable"
  },
  "overlap_box.components__0": {
-  "bytes": 10783,
-  "n_tr": 82,
+  "bytes": 7582,
+  "n_tr": 46,
   "request": {
    "catalog": [
     "VIII/62/wenss"
@@ -2809,28 +2769,24 @@
     "flg1"
    ],
    "filters": {
-    "Sint": ">=0.0",
+    "Sint": ">=0",
     "flg1": "!=M"
    },
-   "height": [
-    "1.0",
+   "method": "query_region",
+   "radius": [
+    "0.7374987524509459",
     "deg"
    ],
-   "method": "query_region",
-   "row_limit": -1,
-   "width": [
-    "4.0",
-    "deg"
-   ]
+   "row_limit": -1
   },
-  "request_date_utc": "2026-11-25T22:59:25",
-  "sha256": "b198709408d38ea93e2c66236605474a03a5b12a8a5d9cee28590229e12273e0",
+  "request_date_utc": "2026-12-03T00:43:04",
+  "sha256": "5397a1c1f558260bdfa67e9982f346e38c7ff97f2f11266260e63cca8e049b7b",
   "status": 200,
   "url": "https://vizier.cfa.harvard.edu/viz-bin/votable"
  },
  "overlap_box.sources__0": {
-  "bytes": 10519,
-  "n_tr": 79,
+  "bytes": 7582,
+  "n_tr": 46,
   "request": {
    "catalog": [
     "VIII/62/wenss"
@@ -2848,22 +2804,18 @@
     "flg1"
    ],
    "filters": {
-    "Sint": ">=0.0",
+    "Sint": ">=0",
     "flg1": "!=C"
    },
-   "height": [
-    "1.0",
+   "method": "query_region",
+   "radius": [
+    "0.7374987524509459",
     "deg"
    ],
-   "method": "query_region",
-   "row_limit": -1,
-   "width": [
-    "4.0",
-    "deg"
-   ]
+   "row_limit": -1
   },
-  "request_date_utc": "2026-11-25T22:59:25",
-  "sha256": "05915ba97d3aae0cb114e4742418ad1d0833d16c344287d03b9f542c54614273",
+  "request_date_utc": "2026-12-03T00:43:01",
+  "sha256": "4342725fd83b4574d85d491e5f873c804a5e4f09febff67fdb69e7ccc2b49387",
   "status": 200,
   "url": "https://vizier.cfa.harvard.edu/viz-bin/votable"
  },
@@ -3486,8 +3438,8 @@
   "url": "https://vizier.cfa.harvard.edu/viz-bin/votable"
  },
  "ra0_box.all__0": {
-  "bytes": 7500,
-  "n_tr": 53,
+  "bytes": 6555,
+  "n_tr": 41,
   "request": {
    "catalog": [
     "VIII/62/wenss"
@@ -3504,27 +3456,23 @@
     "Frame"
    ],
    "filters": {
-    "Sint": ">=0.0"
+    "Sint": ">=0"
    },
-   "height": [
-    "1.0",
+   "method": "query_region",
+   "radius": [
+    "0.7264325402394207",
     "deg"
    ],
-   "method": "query_region",
-   "row_limit": -1,
-   "width": [
-    "2.0",
-    "deg"
-   ]
+   "row_limit": -1
   },
-  "request_date_utc": "2026-11-25T22:59:36",
-  "sha256": "3d4bb6bb121ba3f861c663356b22d42d67f8fc9f9934f86b646f0b165e4bddad",
+  "request_date_utc": "2026-12-03T00:43:10",
+  "sha256": "53ce2ae50209d15815fcc54e25cefc3dc9b8e1357b288cc18d85316575e80c79",
   "status": 200,
   "url": "https://vizier.cfa.harvard.edu/viz-bin/votable"
  },
  "ra0_box.components__0": {
-  "bytes": 7830,
-  "n_tr": 49,
+  "bytes": 6856,
+  "n_tr": 38,
   "request": {
    "catalog": [
     "VIII/62/wenss"
@@ -3542,28 +3490,24 @@
     "flg1"
    ],
    "filters": {
-    "Sint": ">=0.0",
+    "Sint": ">=0",
     "flg1": "!=M"
    },
-   "height": [
-    "1.0",
+   "method": "query_region",
+   "radius": [
+    "0.7264325402394207",
     "deg"
    ],
-   "method": "query_region",
-   "row_limit": -1,
-   "width": [
-    "2.0",
-    "deg"
-   ]
+   "row_limit": -1
   },
-  "request_date_utc": "2026-11-25T22:59:35",
-  "sha256": "75f5b8a39f398590a8ec7d59826e928261059daf36444d327ddd19dd9a5b9880",
+  "request_date_utc": "2026-12-03T00:43:09",
+  "sha256": "a021e01021621b8054d59a80696f41af2f04cef47496e4bd94626511fad5bad4",
   "status": 200,
   "url": "https://vizier.cfa.harvard.edu/viz-bin/votable"
  },
  "ra0_box.sources__0": {
-  "bytes": 7474,
-  "n_tr": 45,
+  "bytes": 6589,
+  "n_tr": 35,
   "request": {
    "catalog": [
     "VIII/62/wenss"
@@ -3581,22 +3525,18 @@
     "flg1"
    ],
    "filters": {
-    "Sint": ">=0.0",
+    "Sint": ">=0",
     "flg1": "!=C"
    },
-   "height": [
-    "1.0",
+   "method": "query_region",
+   "radius": [
+    "0.7264325402394207",
     "deg"
    ],
-   "method": "query_region",
-   "row_limit": -1,
-   "width": [
-    "2.0",
-    "deg"
-   ]
+   "row_limit": -1
   },
-  "request_date_utc": "2026-11-25T22:59:34",
-  "sha256": "4208f8fb020030826960fb130161a94522fe4fddaa44c967d7bf00567ea932c3",
+  "request_date_utc": "2026-12-03T00:43:06",
+  "sha256": "01619cb6dd059bd6a410518f9bc376e073b85952035eb885baa0f03db89363fd",
   "status": 200,
   "url": "https://vizier.cfa.harvard.edu/viz-bin/votable"
  },

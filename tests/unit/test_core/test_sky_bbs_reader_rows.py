@@ -150,7 +150,7 @@ def test_a_comment_ends_an_oskar_numeric_row(tmp_path):
     ],
 )
 def test_a_position_that_is_not_finite_is_refused(tmp_path, text, coordinate, value):
-    region = SkyRegion.cone(ra_deg=10.0, dec_deg=20.0, radius_deg=30.0)
+    region = SkyRegion.sky_circle(ra_deg=10.0, dec_deg=20.0, radius_deg=30.0)
     for kwargs in ({}, {"region": region}):
         with pytest.raises(
             ValueError, match=rf"line \d: .*{coordinate} is {value} deg, which is not"
@@ -168,7 +168,7 @@ def test_a_path_object_is_a_file_name(tmp_path):
 
 def test_the_line_of_a_refused_row_survives_the_flux_limit(tmp_path):
     """A row the flux limit removes still counts in the line numbers."""
-    region = SkyRegion.cone(ra_deg=10.0, dec_deg=20.0, radius_deg=30.0)
+    region = SkyRegion.sky_circle(ra_deg=10.0, dec_deg=20.0, radius_deg=30.0)
     with pytest.raises(ValueError) as excinfo:
         _load(
             tmp_path,

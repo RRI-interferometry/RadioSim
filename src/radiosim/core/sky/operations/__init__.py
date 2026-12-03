@@ -39,7 +39,13 @@ from .parallel import (
     load_models_parallel,
     recommend_executor_for_loaders,
 )
-from .region import BoxRegion, ConeRegion, SkyRegion, UnionRegion
+from .region import (
+    CoordinateRangeRegion,
+    SkyCircleRegion,
+    SkyRectangleRegion,
+    SkyRegion,
+    UnionRegion,
+)
 from .subtraction import subtract_bright_sources
 
 __all__ = [
@@ -61,8 +67,9 @@ __all__ = [
     "point_sources_to_healpix_maps",
     # regions
     "SkyRegion",
-    "ConeRegion",
-    "BoxRegion",
+    "SkyCircleRegion",
+    "CoordinateRangeRegion",
+    "SkyRectangleRegion",
     "UnionRegion",
     # subtraction
     "subtract_bright_sources",

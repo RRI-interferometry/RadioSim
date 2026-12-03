@@ -171,8 +171,9 @@ def load_test_sources(
 def _region_area_sr(region: SkyRegion | None) -> float:
     """Return the solid angle (sr) covered by ``region``.
 
-    Delegates to ``region.area_sr()``, which is the closed form for a cone or
-    a box and the exact union solid angle for a union. When ``region`` is
+    Delegates to ``region.area_sr()``, which is the closed form for a sky
+    circle, coordinate range or sky rectangle and the exact union solid angle
+    for a union. When ``region`` is
     None, returns the full-sphere ``4π`` sr.
     """
     if region is None:

@@ -1,0 +1,437 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<VOTABLE version="1.4" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns="http://www.ivoa.net/xml/VOTable/v1.3"
+  xsi:schemaLocation="http://www.ivoa.net/xml/VOTable/v1.3 http://www.ivoa.net/xml/VOTable/v1.3">
+ <DESCRIPTION>
+   VizieR Astronomical Server vizier.cfa.harvard.edu
+    Date: 2026-12-03T00:26:30 [V7.6.1]
+   Explanations and Statistics of UCDs:			See LINK below
+   In case of problem, please report to:	cds-question@unistra.fr
+ </DESCRIPTION>
+<!-- VOTable description at http://www.ivoa.net/Documents/latest/VOT.html -->
+<INFO name="service_protocol" value="ASU">  IVOID of the protocol through which the data was retrieved</INFO>
+<INFO name="request_date" value="2026-12-03T00:26:30">  Query execution date</INFO>
+<INFO name="request" value="https://vizier.cfa.harvard.edu/viz-bin/votable?-oc.form=d&amp;-source=VIII/65/nvss&amp;-out.max=unlimited&amp;-out=RAJ2000,DEJ2000,S1.4,MajAxis,MinAxis,PA&amp;S1.4=&amp;gt;=19.999990463&amp;-c=45.00002201+69.99999788&amp;-c.bd=20.0x2.0&amp;">  Full request URL (POST)</INFO>
+<INFO name="contact" value="cds-question@unistra.fr">  Email or URL to contact publisher</INFO>
+<INFO name="server_software" value="VizieR/7.6.1">  Software version</INFO>
+<INFO name="publisher" value="CDS">  Data centre that produced the VOTable</INFO>
+<INFO name="header_format" value="mini"/>
+<INFO name="header_format" value="mini"/>
+
+<RESOURCE ID="yCat_8065" name="VIII/65" type="results">
+  <DESCRIPTION>1.4GHz NRAO VLA Sky Survey (NVSS) (Condon+ 1998)</DESCRIPTION>  <INFO name="ivoid" value="ivo://cds.vizier/viii/65">    IVOID of underlying data collection  </INFO>
+  <INFO name="data_ivoid" value="ivo://cds.vizier/viii/65">    IVOID of underlying data collection  </INFO>
+  <INFO name="creator" value="Condon J.J.">    First author or institution  </INFO>
+  <INFO name="cites" value="bibcode:1998AJ....115.1693C">    Article or Data origin sources  </INFO>
+  <INFO name="journal" value="AJ">    Journal name  </INFO>
+  <INFO name="original_date" value="1998">    Year of the article publication  </INFO>
+  <INFO name="reference_url" value="https://cdsarc.cds.unistra.fr/viz-bin/cat/VIII/65">    Dataset landing page  </INFO>
+  <INFO name="publication_date" value="2007-12-13">    Date of first publication in the data centre  </INFO>
+  <INFO name="rights_uri" value="https://cds.unistra.fr/vizier-org/licences_vizier.html">    Licence URI  </INFO>
+
+  <COOSYS ID="J2000" system="eq_FK5" equinox="J2000"/>
+  <TABLE ID="VIII_65_nvss" name="VIII/65/nvss">
+    <DESCRIPTION>The NVSS Catalog</DESCRIPTION>
+    <!-- Definitions of GROUPs and FIELDs -->
+    <FIELD name="RAJ2000" ucd="POS_EQ_RA_MAIN" ref="J2000" datatype="char" arraysize="11" xtype="hms">
+      <DESCRIPTION>Right Ascension J2000 (2)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="DEJ2000" ucd="POS_EQ_DEC_MAIN" ref="J2000" datatype="char" arraysize="11" xtype="dms">
+      <DESCRIPTION>Declination J2000 (2)</DESCRIPTION>
+    </FIELD>
+    <FIELD name="S1.4" ucd="PHOT_FLUX_RADIO_1.4G" datatype="double" width="8" precision="1" unit="mJy">
+      <DESCRIPTION>Integrated 1.4GHz flux density of radio source</DESCRIPTION>
+    </FIELD>
+    <FIELD name="MajAxis" ucd="EXTENSION_FWHM_MAJ" datatype="float" width="5" precision="1" unit="arcsec">
+      <DESCRIPTION>Fitted (deconvolved) major axis of radio source</DESCRIPTION>
+    </FIELD>
+    <FIELD name="MinAxis" ucd="EXTENSION_FWHM_MIN" datatype="float" width="5" precision="1" unit="arcsec">
+      <DESCRIPTION>Fitted (deconvolved) minor axis of radio source</DESCRIPTION>
+    </FIELD>
+    <FIELD name="PA" ucd="POS_POS-ANG" datatype="float" width="5" precision="1" unit="deg">
+      <DESCRIPTION>[-90, 90]? Position angle of fitted major axis</DESCRIPTION>
+      <VALUES null="NaN" />
+    </FIELD>
+<DATA><TABLEDATA>
+<TR><TD>01 07 37.09</TD><TD>+68 28 16.7</TD><TD>47.1</TD><TD>23.9</TD><TD>19.3</TD><TD>86.0</TD></TR>
+<TR><TD>01 09 10.97</TD><TD>+68 04 05.6</TD><TD>26.7</TD><TD>25.3</TD><TD>22.4</TD><TD>-24.8</TD></TR>
+<TR><TD>01 10 12.61</TD><TD>+68 05 41.5</TD><TD>1706.3</TD><TD>14.8</TD><TD>15.7</TD><TD>-33.9</TD></TR>
+<TR><TD>01 10 13.94</TD><TD>+68 25 56.4</TD><TD>83.8</TD><TD>18.6</TD><TD>17.7</TD><TD></TD></TR>
+<TR><TD>01 11 57.71</TD><TD>+68 51 58.0</TD><TD>25.7</TD><TD>21.9</TD><TD>17.9</TD><TD></TD></TR>
+<TR><TD>01 12 41.14</TD><TD>+67 57 27.0</TD><TD>25.7</TD><TD>21.9</TD><TD>16.3</TD><TD></TD></TR>
+<TR><TD>01 13 23.81</TD><TD>+68 51 48.5</TD><TD>24.2</TD><TD>20.4</TD><TD>16.6</TD><TD></TD></TR>
+<TR><TD>01 14 56.53</TD><TD>+68 00 52.8</TD><TD>27.1</TD><TD>43.6</TD><TD>17.1</TD><TD>22.7</TD></TR>
+<TR><TD>01 15 11.38</TD><TD>+68 36 03.6</TD><TD>20.3</TD><TD>24.1</TD><TD>20.4</TD><TD></TD></TR>
+<TR><TD>01 15 30.05</TD><TD>+67 10 08.1</TD><TD>22.3</TD><TD>17.3</TD><TD>17.1</TD><TD></TD></TR>
+<TR><TD>01 15 31.33</TD><TD>+68 05 34.5</TD><TD>49.8</TD><TD>16.6</TD><TD>14.7</TD><TD></TD></TR>
+<TR><TD>01 17 48.72</TD><TD>+67 28 37.2</TD><TD>36.1</TD><TD>16.8</TD><TD>15.8</TD><TD></TD></TR>
+<TR><TD>01 18 37.44</TD><TD>+68 32 18.0</TD><TD>94.6</TD><TD>16.2</TD><TD>15.3</TD><TD>-17.0</TD></TR>
+<TR><TD>01 18 49.36</TD><TD>+67 05 39.9</TD><TD>30.7</TD><TD>20.9</TD><TD>15.8</TD><TD></TD></TR>
+<TR><TD>01 18 57.36</TD><TD>+67 02 51.0</TD><TD>29.8</TD><TD>19.1</TD><TD>16.2</TD><TD></TD></TR>
+<TR><TD>01 20 47.91</TD><TD>+67 10 53.6</TD><TD>26.4</TD><TD>18.0</TD><TD>16.2</TD><TD></TD></TR>
+<TR><TD>01 21 00.10</TD><TD>+67 25 16.0</TD><TD>25.0</TD><TD>19.6</TD><TD>16.5</TD><TD></TD></TR>
+<TR><TD>01 21 10.48</TD><TD>+67 51 57.6</TD><TD>54.4</TD><TD>19.0</TD><TD>17.3</TD><TD></TD></TR>
+<TR><TD>01 22 14.20</TD><TD>+67 40 19.8</TD><TD>27.1</TD><TD>17.5</TD><TD>16.1</TD><TD></TD></TR>
+<TR><TD>01 23 47.76</TD><TD>+68 27 24.0</TD><TD>36.0</TD><TD>17.7</TD><TD>15.4</TD><TD></TD></TR>
+<TR><TD>01 24 05.14</TD><TD>+69 01 48.7</TD><TD>21.3</TD><TD>22.8</TD><TD>17.3</TD><TD></TD></TR>
+<TR><TD>01 25 26.51</TD><TD>+68 04 20.8</TD><TD>35.6</TD><TD>19.0</TD><TD>15.3</TD><TD></TD></TR>
+<TR><TD>01 25 47.59</TD><TD>+69 10 50.1</TD><TD>22.7</TD><TD>19.9</TD><TD>23.6</TD><TD>76.3</TD></TR>
+<TR><TD>01 26 53.43</TD><TD>+69 13 21.6</TD><TD>24.6</TD><TD>18.3</TD><TD>16.4</TD><TD></TD></TR>
+<TR><TD>01 27 03.57</TD><TD>+67 47 04.7</TD><TD>41.7</TD><TD>20.0</TD><TD>15.8</TD><TD></TD></TR>
+<TR><TD>01 28 03.20</TD><TD>+68 35 39.7</TD><TD>306.9</TD><TD>17.1</TD><TD>13.9</TD><TD></TD></TR>
+<TR><TD>01 28 06.71</TD><TD>+67 24 11.1</TD><TD>38.6</TD><TD>15.4</TD><TD>15.1</TD><TD></TD></TR>
+<TR><TD>01 28 09.28</TD><TD>+68 44 48.1</TD><TD>91.6</TD><TD>20.3</TD><TD>19.1</TD><TD></TD></TR>
+<TR><TD>01 28 19.58</TD><TD>+67 45 28.3</TD><TD>37.1</TD><TD>17.0</TD><TD>15.2</TD><TD></TD></TR>
+<TR><TD>01 29 03.20</TD><TD>+67 56 13.9</TD><TD>21.0</TD><TD>22.7</TD><TD>17.3</TD><TD></TD></TR>
+<TR><TD>01 30 43.80</TD><TD>+68 59 39.2</TD><TD>55.0</TD><TD>54.3</TD><TD>15.0</TD><TD>44.6</TD></TR>
+<TR><TD>01 31 03.27</TD><TD>+69 09 00.5</TD><TD>39.4</TD><TD>42.1</TD><TD>19.9</TD><TD>-48.9</TD></TR>
+<TR><TD>01 31 19.01</TD><TD>+68 41 56.3</TD><TD>23.9</TD><TD>21.3</TD><TD>16.7</TD><TD></TD></TR>
+<TR><TD>01 31 40.91</TD><TD>+68 02 48.8</TD><TD>80.0</TD><TD>17.5</TD><TD>14.7</TD><TD></TD></TR>
+<TR><TD>01 32 03.12</TD><TD>+69 35 24.4</TD><TD>46.6</TD><TD>18.1</TD><TD>16.1</TD><TD></TD></TR>
+<TR><TD>01 32 33.52</TD><TD>+67 53 04.7</TD><TD>70.1</TD><TD>24.1</TD><TD>15.2</TD><TD>-35.2</TD></TR>
+<TR><TD>01 33 17.57</TD><TD>+69 32 50.4</TD><TD>27.8</TD><TD>67.5</TD><TD>26.7</TD><TD>17.3</TD></TR>
+<TR><TD>01 33 59.42</TD><TD>+68 57 42.4</TD><TD>21.3</TD><TD>65.9</TD><TD>29.4</TD><TD>9.4</TD></TR>
+<TR><TD>01 34 10.21</TD><TD>+68 39 23.4</TD><TD>48.5</TD><TD>16.3</TD><TD>14.7</TD><TD></TD></TR>
+<TR><TD>01 34 40.78</TD><TD>+69 25 10.1</TD><TD>201.5</TD><TD>17.0</TD><TD>14.9</TD><TD></TD></TR>
+<TR><TD>01 34 51.31</TD><TD>+69 15 37.8</TD><TD>21.8</TD><TD>23.9</TD><TD>17.0</TD><TD></TD></TR>
+<TR><TD>01 36 09.89</TD><TD>+69 22 03.4</TD><TD>25.9</TD><TD>20.8</TD><TD>20.4</TD><TD>19.4</TD></TR>
+<TR><TD>01 36 23.66</TD><TD>+69 13 10.3</TD><TD>25.7</TD><TD>18.4</TD><TD>16.3</TD><TD></TD></TR>
+<TR><TD>01 36 36.61</TD><TD>+69 07 43.8</TD><TD>81.9</TD><TD>18.5</TD><TD>16.8</TD><TD></TD></TR>
+<TR><TD>01 37 29.30</TD><TD>+68 37 14.3</TD><TD>143.2</TD><TD>17.2</TD><TD>14.7</TD><TD></TD></TR>
+<TR><TD>01 37 47.33</TD><TD>+69 16 04.9</TD><TD>36.3</TD><TD>18.2</TD><TD>15.2</TD><TD></TD></TR>
+<TR><TD>01 38 24.05</TD><TD>+67 50 08.8</TD><TD>44.7</TD><TD>70.9</TD><TD>19.7</TD><TD>34.5</TD></TR>
+<TR><TD>01 38 35.55</TD><TD>+68 21 58.3</TD><TD>28.8</TD><TD>22.0</TD><TD>21.9</TD><TD></TD></TR>
+<TR><TD>01 38 40.56</TD><TD>+69 18 18.0</TD><TD>63.5</TD><TD>19.2</TD><TD>16.5</TD><TD></TD></TR>
+<TR><TD>01 39 07.87</TD><TD>+68 00 41.2</TD><TD>30.1</TD><TD>16.9</TD><TD>20.9</TD><TD>-64.1</TD></TR>
+<TR><TD>01 39 13.40</TD><TD>+69 12 45.0</TD><TD>49.6</TD><TD>74.3</TD><TD>22.5</TD><TD>48.5</TD></TR>
+<TR><TD>01 40 08.98</TD><TD>+68 01 24.0</TD><TD>26.9</TD><TD>39.4</TD><TD>27.9</TD><TD>-65.0</TD></TR>
+<TR><TD>01 40 10.79</TD><TD>+68 04 58.2</TD><TD>170.7</TD><TD>17.5</TD><TD>15.8</TD><TD></TD></TR>
+<TR><TD>01 41 17.75</TD><TD>+68 44 02.7</TD><TD>72.5</TD><TD>19.5</TD><TD>17.1</TD><TD></TD></TR>
+<TR><TD>01 41 24.29</TD><TD>+68 35 03.1</TD><TD>111.2</TD><TD>17.2</TD><TD>15.8</TD><TD></TD></TR>
+<TR><TD>01 41 26.62</TD><TD>+68 42 58.1</TD><TD>65.8</TD><TD>20.4</TD><TD>15.7</TD><TD></TD></TR>
+<TR><TD>01 41 36.83</TD><TD>+68 47 53.8</TD><TD>37.0</TD><TD>19.0</TD><TD>16.8</TD><TD>-46.9</TD></TR>
+<TR><TD>01 41 54.57</TD><TD>+69 09 17.7</TD><TD>87.4</TD><TD>16.1</TD><TD>15.2</TD><TD></TD></TR>
+<TR><TD>01 41 59.29</TD><TD>+68 12 07.4</TD><TD>25.4</TD><TD>17.9</TD><TD>16.5</TD><TD>60.3</TD></TR>
+<TR><TD>01 43 11.45</TD><TD>+69 54 08.2</TD><TD>44.5</TD><TD>21.3</TD><TD>14.9</TD><TD></TD></TR>
+<TR><TD>01 43 36.41</TD><TD>+68 07 27.7</TD><TD>46.0</TD><TD>17.8</TD><TD>15.3</TD><TD>-43.9</TD></TR>
+<TR><TD>01 43 41.34</TD><TD>+68 32 40.8</TD><TD>32.3</TD><TD>16.5</TD><TD>15.5</TD><TD></TD></TR>
+<TR><TD>01 43 59.27</TD><TD>+67 55 10.8</TD><TD>214.3</TD><TD>17.9</TD><TD>17.5</TD><TD></TD></TR>
+<TR><TD>01 44 44.67</TD><TD>+69 49 22.0</TD><TD>22.9</TD><TD>46.2</TD><TD>20.5</TD><TD>-18.1</TD></TR>
+<TR><TD>01 44 59.17</TD><TD>+68 59 31.2</TD><TD>25.1</TD><TD>29.7</TD><TD>16.9</TD><TD>20.5</TD></TR>
+<TR><TD>01 45 10.44</TD><TD>+69 48 31.4</TD><TD>22.3</TD><TD>22.3</TD><TD>17.5</TD><TD></TD></TR>
+<TR><TD>01 46 11.16</TD><TD>+68 10 07.2</TD><TD>211.3</TD><TD>17.3</TD><TD>15.1</TD><TD></TD></TR>
+<TR><TD>01 47 22.13</TD><TD>+69 42 04.2</TD><TD>47.2</TD><TD>18.6</TD><TD>14.9</TD><TD></TD></TR>
+<TR><TD>01 47 47.66</TD><TD>+68 50 41.7</TD><TD>72.9</TD><TD>17.9</TD><TD>16.4</TD><TD>-67.8</TD></TR>
+<TR><TD>01 47 57.49</TD><TD>+69 50 49.1</TD><TD>108.6</TD><TD>15.5</TD><TD>19.1</TD><TD>42.2</TD></TR>
+<TR><TD>01 48 00.56</TD><TD>+68 32 54.9</TD><TD>28.0</TD><TD>70.1</TD><TD>19.5</TD><TD>12.0</TD></TR>
+<TR><TD>01 48 00.83</TD><TD>+69 42 01.3</TD><TD>41.6</TD><TD>17.7</TD><TD>17.0</TD><TD></TD></TR>
+<TR><TD>01 48 03.52</TD><TD>+68 26 17.8</TD><TD>27.2</TD><TD>20.1</TD><TD>18.7</TD><TD></TD></TR>
+<TR><TD>01 48 05.79</TD><TD>+69 26 38.4</TD><TD>25.0</TD><TD>19.4</TD><TD>17.2</TD><TD></TD></TR>
+<TR><TD>01 48 17.59</TD><TD>+68 36 39.4</TD><TD>35.6</TD><TD>55.3</TD><TD>23.7</TD><TD>14.0</TD></TR>
+<TR><TD>01 49 19.89</TD><TD>+69 26 20.0</TD><TD>34.4</TD><TD>21.4</TD><TD>15.8</TD><TD></TD></TR>
+<TR><TD>01 49 31.10</TD><TD>+68 32 41.2</TD><TD>20.5</TD><TD>22.0</TD><TD>19.6</TD><TD>-48.2</TD></TR>
+<TR><TD>01 51 43.36</TD><TD>+69 47 28.0</TD><TD>71.5</TD><TD>18.4</TD><TD>15.6</TD><TD></TD></TR>
+<TR><TD>01 52 38.87</TD><TD>+68 21 12.9</TD><TD>20.2</TD><TD>45.5</TD><TD>18.8</TD><TD>-9.9</TD></TR>
+<TR><TD>01 52 53.98</TD><TD>+68 21 45.1</TD><TD>24.1</TD><TD>46.6</TD><TD>18.4</TD><TD>-75.9</TD></TR>
+<TR><TD>01 53 10.13</TD><TD>+68 41 33.6</TD><TD>21.7</TD><TD>50.9</TD><TD>33.7</TD><TD>25.9</TD></TR>
+<TR><TD>01 54 23.17</TD><TD>+70 09 40.2</TD><TD>75.9</TD><TD>17.5</TD><TD>16.4</TD><TD></TD></TR>
+<TR><TD>01 54 23.36</TD><TD>+69 20 51.8</TD><TD>39.1</TD><TD>18.4</TD><TD>16.6</TD><TD></TD></TR>
+<TR><TD>01 54 31.53</TD><TD>+70 00 29.7</TD><TD>33.4</TD><TD>53.8</TD><TD>18.0</TD><TD>0.8</TD></TR>
+<TR><TD>01 54 48.02</TD><TD>+70 13 32.2</TD><TD>38.9</TD><TD>18.7</TD><TD>15.1</TD><TD></TD></TR>
+<TR><TD>01 56 25.80</TD><TD>+69 01 34.6</TD><TD>37.2</TD><TD>17.2</TD><TD>17.4</TD><TD>-58.1</TD></TR>
+<TR><TD>01 57 13.58</TD><TD>+69 53 47.3</TD><TD>66.8</TD><TD>17.7</TD><TD>14.4</TD><TD></TD></TR>
+<TR><TD>01 57 37.02</TD><TD>+70 06 54.1</TD><TD>24.5</TD><TD>20.4</TD><TD>16.4</TD><TD></TD></TR>
+<TR><TD>01 58 28.44</TD><TD>+68 25 10.9</TD><TD>20.5</TD><TD>17.8</TD><TD>17.2</TD><TD></TD></TR>
+<TR><TD>01 58 55.39</TD><TD>+69 23 19.0</TD><TD>26.8</TD><TD>18.0</TD><TD>19.0</TD><TD>-45.5</TD></TR>
+<TR><TD>01 59 06.30</TD><TD>+69 07 57.8</TD><TD>22.2</TD><TD>21.4</TD><TD>17.2</TD><TD>38.0</TD></TR>
+<TR><TD>01 59 39.44</TD><TD>+68 32 06.2</TD><TD>26.1</TD><TD>21.8</TD><TD>17.3</TD><TD></TD></TR>
+<TR><TD>02 00 47.47</TD><TD>+68 24 00.6</TD><TD>27.0</TD><TD>16.7</TD><TD>16.0</TD><TD></TD></TR>
+<TR><TD>02 01 31.88</TD><TD>+68 24 18.5</TD><TD>26.8</TD><TD>66.5</TD><TD>40.5</TD><TD>-58.7</TD></TR>
+<TR><TD>02 01 40.60</TD><TD>+69 58 21.1</TD><TD>47.2</TD><TD>18.5</TD><TD>17.1</TD><TD>35.2</TD></TR>
+<TR><TD>02 02 04.73</TD><TD>+68 52 31.7</TD><TD>24.5</TD><TD>80.3</TD><TD>23.9</TD><TD>57.8</TD></TR>
+<TR><TD>02 02 39.21</TD><TD>+69 13 26.5</TD><TD>20.8</TD><TD>20.8</TD><TD>17.3</TD><TD></TD></TR>
+<TR><TD>02 02 39.45</TD><TD>+70 25 58.3</TD><TD>34.9</TD><TD>30.6</TD><TD>17.8</TD><TD>-20.4</TD></TR>
+<TR><TD>02 02 39.60</TD><TD>+70 15 22.0</TD><TD>21.4</TD><TD>20.5</TD><TD>17.0</TD><TD></TD></TR>
+<TR><TD>02 02 40.58</TD><TD>+69 15 33.0</TD><TD>271.3</TD><TD>41.3</TD><TD>16.6</TD><TD>-13.4</TD></TR>
+<TR><TD>02 02 59.87</TD><TD>+68 51 05.3</TD><TD>21.7</TD><TD>19.1</TD><TD>17.0</TD><TD></TD></TR>
+<TR><TD>02 03 06.04</TD><TD>+69 23 14.2</TD><TD>27.9</TD><TD>22.9</TD><TD>20.6</TD><TD></TD></TR>
+<TR><TD>02 03 19.94</TD><TD>+69 04 28.0</TD><TD>38.2</TD><TD>16.9</TD><TD>15.2</TD><TD></TD></TR>
+<TR><TD>02 04 40.51</TD><TD>+68 37 53.2</TD><TD>26.6</TD><TD>24.6</TD><TD>16.6</TD><TD>-58.3</TD></TR>
+<TR><TD>02 07 10.96</TD><TD>+68 33 55.7</TD><TD>74.1</TD><TD>18.4</TD><TD>14.3</TD><TD></TD></TR>
+<TR><TD>02 07 27.39</TD><TD>+70 02 23.5</TD><TD>24.8</TD><TD>16.8</TD><TD>16.3</TD><TD></TD></TR>
+<TR><TD>02 08 53.11</TD><TD>+69 49 06.5</TD><TD>62.2</TD><TD>18.7</TD><TD>14.9</TD><TD></TD></TR>
+<TR><TD>02 10 19.48</TD><TD>+70 13 32.7</TD><TD>78.9</TD><TD>16.4</TD><TD>18.4</TD><TD>74.4</TD></TR>
+<TR><TD>02 11 41.26</TD><TD>+69 00 48.6</TD><TD>36.1</TD><TD>19.4</TD><TD>16.9</TD><TD></TD></TR>
+<TR><TD>02 12 05.89</TD><TD>+68 39 54.3</TD><TD>77.8</TD><TD>21.5</TD><TD>15.9</TD><TD>87.8</TD></TR>
+<TR><TD>02 12 21.35</TD><TD>+68 40 41.6</TD><TD>24.0</TD><TD>24.7</TD><TD>18.1</TD><TD></TD></TR>
+<TR><TD>02 12 54.23</TD><TD>+70 24 41.0</TD><TD>124.2</TD><TD>17.4</TD><TD>16.0</TD><TD>63.3</TD></TR>
+<TR><TD>02 13 19.81</TD><TD>+68 36 33.3</TD><TD>93.2</TD><TD>15.7</TD><TD>20.0</TD><TD>45.1</TD></TR>
+<TR><TD>02 14 42.96</TD><TD>+70 15 09.1</TD><TD>28.4</TD><TD>22.2</TD><TD>18.7</TD><TD></TD></TR>
+<TR><TD>02 14 49.16</TD><TD>+69 16 09.2</TD><TD>47.3</TD><TD>17.6</TD><TD>19.6</TD><TD>79.7</TD></TR>
+<TR><TD>02 14 50.30</TD><TD>+70 18 52.9</TD><TD>27.1</TD><TD>23.7</TD><TD>17.0</TD><TD>21.9</TD></TR>
+<TR><TD>02 15 00.02</TD><TD>+70 15 13.3</TD><TD>33.9</TD><TD>20.6</TD><TD>15.6</TD><TD>-62.2</TD></TR>
+<TR><TD>02 16 29.42</TD><TD>+70 38 53.3</TD><TD>22.7</TD><TD>19.7</TD><TD>16.7</TD><TD></TD></TR>
+<TR><TD>02 16 48.33</TD><TD>+69 03 00.3</TD><TD>35.3</TD><TD>17.8</TD><TD>15.8</TD><TD>-64.0</TD></TR>
+<TR><TD>02 16 53.01</TD><TD>+68 40 44.2</TD><TD>30.0</TD><TD>19.7</TD><TD>18.0</TD><TD></TD></TR>
+<TR><TD>02 16 58.31</TD><TD>+68 39 54.9</TD><TD>24.2</TD><TD>20.2</TD><TD>21.9</TD><TD>-33.4</TD></TR>
+<TR><TD>02 16 59.74</TD><TD>+69 58 43.8</TD><TD>20.5</TD><TD>19.9</TD><TD>17.4</TD><TD></TD></TR>
+<TR><TD>02 17 16.51</TD><TD>+70 26 00.4</TD><TD>44.2</TD><TD>18.0</TD><TD>14.8</TD><TD></TD></TR>
+<TR><TD>02 17 35.56</TD><TD>+69 32 01.1</TD><TD>28.5</TD><TD>17.4</TD><TD>16.1</TD><TD></TD></TR>
+<TR><TD>02 18 58.52</TD><TD>+70 22 19.7</TD><TD>33.9</TD><TD>18.1</TD><TD>18.0</TD><TD>-21.8</TD></TR>
+<TR><TD>02 20 53.26</TD><TD>+70 04 13.8</TD><TD>200.6</TD><TD>17.1</TD><TD>15.8</TD><TD></TD></TR>
+<TR><TD>02 22 25.83</TD><TD>+69 06 03.6</TD><TD>38.6</TD><TD>50.1</TD><TD>18.7</TD><TD>-56.3</TD></TR>
+<TR><TD>02 24 09.74</TD><TD>+70 31 07.7</TD><TD>161.1</TD><TD>59.7</TD><TD>31.5</TD><TD>-36.7</TD></TR>
+<TR><TD>02 24 20.98</TD><TD>+69 36 02.0</TD><TD>21.2</TD><TD>35.1</TD><TD>20.5</TD><TD>-0.8</TD></TR>
+<TR><TD>02 24 22.70</TD><TD>+70 04 35.7</TD><TD>75.1</TD><TD>20.0</TD><TD>15.8</TD><TD></TD></TR>
+<TR><TD>02 24 25.70</TD><TD>+70 29 49.1</TD><TD>142.4</TD><TD>81.3</TD><TD>34.4</TD><TD>-20.2</TD></TR>
+<TR><TD>02 25 33.76</TD><TD>+69 05 59.7</TD><TD>25.1</TD><TD>18.5</TD><TD>16.5</TD><TD></TD></TR>
+<TR><TD>02 25 45.42</TD><TD>+69 40 17.2</TD><TD>40.6</TD><TD>15.6</TD><TD>15.3</TD><TD>-46.7</TD></TR>
+<TR><TD>02 26 24.14</TD><TD>+68 50 00.3</TD><TD>71.0</TD><TD>17.7</TD><TD>15.7</TD><TD></TD></TR>
+<TR><TD>02 26 26.59</TD><TD>+70 14 54.6</TD><TD>28.5</TD><TD>18.5</TD><TD>17.1</TD><TD></TD></TR>
+<TR><TD>02 26 49.89</TD><TD>+69 28 55.6</TD><TD>41.9</TD><TD>18.4</TD><TD>15.6</TD><TD></TD></TR>
+<TR><TD>02 27 42.06</TD><TD>+69 23 12.5</TD><TD>39.8</TD><TD>20.3</TD><TD>16.9</TD><TD></TD></TR>
+<TR><TD>02 28 10.58</TD><TD>+69 06 33.3</TD><TD>35.0</TD><TD>19.8</TD><TD>16.8</TD><TD></TD></TR>
+<TR><TD>02 28 39.98</TD><TD>+69 10 50.6</TD><TD>101.6</TD><TD>20.0</TD><TD>16.3</TD><TD></TD></TR>
+<TR><TD>02 28 47.21</TD><TD>+69 10 05.1</TD><TD>102.1</TD><TD>16.4</TD><TD>15.7</TD><TD>-34.6</TD></TR>
+<TR><TD>02 30 07.44</TD><TD>+69 56 20.0</TD><TD>112.4</TD><TD>17.9</TD><TD>15.2</TD><TD></TD></TR>
+<TR><TD>02 30 42.28</TD><TD>+70 03 58.3</TD><TD>32.3</TD><TD>22.5</TD><TD>16.1</TD><TD></TD></TR>
+<TR><TD>02 30 52.39</TD><TD>+68 59 30.6</TD><TD>21.9</TD><TD>23.1</TD><TD>22.6</TD><TD></TD></TR>
+<TR><TD>02 31 36.52</TD><TD>+69 21 41.8</TD><TD>160.6</TD><TD>47.4</TD><TD>14.4</TD><TD>-61.8</TD></TR>
+<TR><TD>02 33 12.95</TD><TD>+70 34 41.3</TD><TD>76.8</TD><TD>20.4</TD><TD>15.1</TD><TD></TD></TR>
+<TR><TD>02 34 48.00</TD><TD>+70 32 11.2</TD><TD>36.3</TD><TD>16.9</TD><TD>17.1</TD><TD>-12.8</TD></TR>
+<TR><TD>02 35 50.60</TD><TD>+70 03 33.6</TD><TD>49.0</TD><TD>17.9</TD><TD>14.8</TD><TD></TD></TR>
+<TR><TD>02 36 13.21</TD><TD>+70 01 30.9</TD><TD>35.8</TD><TD>17.4</TD><TD>15.2</TD><TD></TD></TR>
+<TR><TD>02 36 41.12</TD><TD>+70 39 54.3</TD><TD>25.0</TD><TD>17.2</TD><TD>16.3</TD><TD></TD></TR>
+<TR><TD>02 36 53.84</TD><TD>+69 59 26.9</TD><TD>61.9</TD><TD>17.9</TD><TD>17.1</TD><TD></TD></TR>
+<TR><TD>02 37 16.72</TD><TD>+69 53 05.8</TD><TD>122.2</TD><TD>16.4</TD><TD>17.3</TD><TD>21.8</TD></TR>
+<TR><TD>02 38 40.41</TD><TD>+70 01 55.9</TD><TD>22.4</TD><TD>22.5</TD><TD>18.4</TD><TD>18.1</TD></TR>
+<TR><TD>02 39 31.57</TD><TD>+69 24 09.9</TD><TD>66.4</TD><TD>47.6</TD><TD>18.2</TD><TD>-33.3</TD></TR>
+<TR><TD>02 40 24.59</TD><TD>+70 15 47.0</TD><TD>48.4</TD><TD>15.6</TD><TD>15.6</TD><TD>50.3</TD></TR>
+<TR><TD>02 40 57.89</TD><TD>+70 11 51.0</TD><TD>49.5</TD><TD>17.1</TD><TD>16.2</TD><TD></TD></TR>
+<TR><TD>02 41 56.30</TD><TD>+69 07 48.0</TD><TD>24.2</TD><TD>20.8</TD><TD>16.6</TD><TD></TD></TR>
+<TR><TD>02 42 11.04</TD><TD>+68 57 20.4</TD><TD>62.3</TD><TD>20.7</TD><TD>19.8</TD><TD></TD></TR>
+<TR><TD>02 42 21.05</TD><TD>+68 57 03.2</TD><TD>88.5</TD><TD>19.0</TD><TD>17.0</TD><TD></TD></TR>
+<TR><TD>02 42 30.13</TD><TD>+70 37 12.9</TD><TD>32.0</TD><TD>18.1</TD><TD>17.3</TD><TD></TD></TR>
+<TR><TD>02 42 55.33</TD><TD>+69 46 56.1</TD><TD>201.5</TD><TD>14.4</TD><TD>18.0</TD><TD>89.4</TD></TR>
+<TR><TD>02 44 01.26</TD><TD>+70 05 29.2</TD><TD>21.2</TD><TD>28.9</TD><TD>27.3</TD><TD>15.0</TD></TR>
+<TR><TD>02 44 23.70</TD><TD>+70 29 04.8</TD><TD>87.1</TD><TD>19.2</TD><TD>16.3</TD><TD></TD></TR>
+<TR><TD>02 44 43.17</TD><TD>+70 49 46.8</TD><TD>204.1</TD><TD>17.7</TD><TD>16.7</TD><TD></TD></TR>
+<TR><TD>02 45 11.91</TD><TD>+70 56 04.6</TD><TD>180.2</TD><TD>18.8</TD><TD>14.0</TD><TD>-58.7</TD></TR>
+<TR><TD>02 45 17.88</TD><TD>+70 55 46.6</TD><TD>212.8</TD><TD>26.9</TD><TD>14.0</TD><TD>-51.9</TD></TR>
+<TR><TD>02 45 44.26</TD><TD>+69 50 50.5</TD><TD>30.3</TD><TD>16.6</TD><TD>15.8</TD><TD></TD></TR>
+<TR><TD>02 46 27.02</TD><TD>+70 36 04.8</TD><TD>27.0</TD><TD>22.1</TD><TD>20.2</TD><TD></TD></TR>
+<TR><TD>02 46 37.89</TD><TD>+70 23 23.7</TD><TD>80.6</TD><TD>19.5</TD><TD>14.6</TD><TD></TD></TR>
+<TR><TD>02 46 51.06</TD><TD>+70 39 27.1</TD><TD>22.1</TD><TD>23.9</TD><TD>19.8</TD><TD></TD></TR>
+<TR><TD>02 46 56.36</TD><TD>+69 04 33.2</TD><TD>45.1</TD><TD>19.1</TD><TD>14.9</TD><TD></TD></TR>
+<TR><TD>02 46 59.25</TD><TD>+69 47 33.2</TD><TD>23.7</TD><TD>24.1</TD><TD>17.8</TD><TD></TD></TR>
+<TR><TD>02 47 19.33</TD><TD>+69 01 29.5</TD><TD>98.8</TD><TD>20.3</TD><TD>16.9</TD><TD></TD></TR>
+<TR><TD>02 48 18.77</TD><TD>+69 15 40.2</TD><TD>47.8</TD><TD>35.6</TD><TD>18.5</TD><TD>-76.1</TD></TR>
+<TR><TD>02 48 31.69</TD><TD>+69 15 15.7</TD><TD>89.1</TD><TD>44.3</TD><TD>24.7</TD><TD>-60.4</TD></TR>
+<TR><TD>02 48 32.52</TD><TD>+69 23 46.5</TD><TD>33.1</TD><TD>18.9</TD><TD>16.1</TD><TD></TD></TR>
+<TR><TD>02 51 25.83</TD><TD>+70 10 20.2</TD><TD>32.8</TD><TD>76.4</TD><TD>21.2</TD><TD>30.6</TD></TR>
+<TR><TD>02 51 54.33</TD><TD>+70 41 14.9</TD><TD>148.2</TD><TD>17.9</TD><TD>15.9</TD><TD></TD></TR>
+<TR><TD>02 53 59.26</TD><TD>+70 53 27.2</TD><TD>34.4</TD><TD>21.1</TD><TD>15.5</TD><TD></TD></TR>
+<TR><TD>02 54 48.95</TD><TD>+69 52 11.5</TD><TD>116.8</TD><TD>18.5</TD><TD>18.8</TD><TD>-64.6</TD></TR>
+<TR><TD>02 55 50.54</TD><TD>+69 05 15.3</TD><TD>84.3</TD><TD>17.3</TD><TD>16.6</TD><TD></TD></TR>
+<TR><TD>02 55 58.16</TD><TD>+70 32 30.1</TD><TD>28.8</TD><TD>17.1</TD><TD>18.4</TD><TD>12.1</TD></TR>
+<TR><TD>02 56 50.54</TD><TD>+70 35 04.1</TD><TD>20.2</TD><TD>22.0</TD><TD>19.4</TD><TD></TD></TR>
+<TR><TD>02 56 55.33</TD><TD>+69 53 02.3</TD><TD>38.1</TD><TD>19.6</TD><TD>17.7</TD><TD>-34.4</TD></TR>
+<TR><TD>02 57 48.97</TD><TD>+70 54 36.2</TD><TD>21.0</TD><TD>18.3</TD><TD>17.4</TD><TD></TD></TR>
+<TR><TD>02 57 54.94</TD><TD>+69 56 12.7</TD><TD>63.9</TD><TD>49.9</TD><TD>16.3</TD><TD>71.6</TD></TR>
+<TR><TD>02 58 08.87</TD><TD>+69 32 53.2</TD><TD>91.2</TD><TD>55.3</TD><TD>23.6</TD><TD>11.5</TD></TR>
+<TR><TD>02 59 14.12</TD><TD>+69 58 09.2</TD><TD>77.0</TD><TD>19.0</TD><TD>17.9</TD><TD></TD></TR>
+<TR><TD>02 59 29.22</TD><TD>+70 37 37.3</TD><TD>28.6</TD><TD>67.0</TD><TD>26.5</TD><TD>29.9</TD></TR>
+<TR><TD>03 00 13.76</TD><TD>+69 08 42.7</TD><TD>57.2</TD><TD>16.8</TD><TD>15.7</TD><TD></TD></TR>
+<TR><TD>03 00 23.64</TD><TD>+69 43 46.2</TD><TD>30.3</TD><TD>21.4</TD><TD>17.6</TD><TD></TD></TR>
+<TR><TD>03 01 33.57</TD><TD>+70 12 24.6</TD><TD>143.8</TD><TD>39.1</TD><TD>16.8</TD><TD>52.9</TD></TR>
+<TR><TD>03 01 59.45</TD><TD>+70 14 30.5</TD><TD>42.6</TD><TD>19.2</TD><TD>18.6</TD><TD></TD></TR>
+<TR><TD>03 02 34.05</TD><TD>+69 09 09.7</TD><TD>28.3</TD><TD>22.9</TD><TD>18.1</TD><TD></TD></TR>
+<TR><TD>03 03 01.90</TD><TD>+69 29 54.3</TD><TD>42.6</TD><TD>17.1</TD><TD>15.0</TD><TD></TD></TR>
+<TR><TD>03 03 32.34</TD><TD>+69 50 57.7</TD><TD>24.1</TD><TD>22.1</TD><TD>16.9</TD><TD></TD></TR>
+<TR><TD>03 04 10.43</TD><TD>+69 19 54.3</TD><TD>241.7</TD><TD>15.0</TD><TD>16.4</TD><TD>1.4</TD></TR>
+<TR><TD>03 06 09.49</TD><TD>+70 35 31.9</TD><TD>39.3</TD><TD>20.1</TD><TD>19.9</TD><TD></TD></TR>
+<TR><TD>03 06 12.65</TD><TD>+70 00 40.0</TD><TD>24.0</TD><TD>54.8</TD><TD>20.3</TD><TD>57.3</TD></TR>
+<TR><TD>03 06 29.05</TD><TD>+69 38 04.5</TD><TD>81.5</TD><TD>18.0</TD><TD>16.4</TD><TD></TD></TR>
+<TR><TD>03 06 51.69</TD><TD>+69 00 09.8</TD><TD>27.8</TD><TD>30.1</TD><TD>16.7</TD><TD>24.7</TD></TR>
+<TR><TD>03 06 52.15</TD><TD>+70 10 07.1</TD><TD>39.9</TD><TD>18.6</TD><TD>18.3</TD><TD></TD></TR>
+<TR><TD>03 07 04.36</TD><TD>+70 49 09.7</TD><TD>34.1</TD><TD>56.8</TD><TD>20.0</TD><TD>64.6</TD></TR>
+<TR><TD>03 07 17.34</TD><TD>+69 40 41.1</TD><TD>23.4</TD><TD>38.0</TD><TD>26.6</TD><TD>-80.2</TD></TR>
+<TR><TD>03 08 15.88</TD><TD>+69 20 46.4</TD><TD>42.9</TD><TD>17.9</TD><TD>15.0</TD><TD></TD></TR>
+<TR><TD>03 08 24.83</TD><TD>+69 54 03.3</TD><TD>41.4</TD><TD>18.0</TD><TD>15.1</TD><TD></TD></TR>
+<TR><TD>03 08 24.88</TD><TD>+69 29 47.3</TD><TD>36.2</TD><TD>19.9</TD><TD>16.6</TD><TD></TD></TR>
+<TR><TD>03 08 27.77</TD><TD>+69 55 58.7</TD><TD>246.5</TD><TD>17.5</TD><TD>16.6</TD><TD></TD></TR>
+<TR><TD>03 08 54.99</TD><TD>+70 33 47.0</TD><TD>25.9</TD><TD>23.4</TD><TD>16.5</TD><TD></TD></TR>
+<TR><TD>03 09 38.43</TD><TD>+69 46 27.7</TD><TD>60.1</TD><TD>18.0</TD><TD>16.5</TD><TD>-51.7</TD></TR>
+<TR><TD>03 09 42.87</TD><TD>+69 38 47.2</TD><TD>27.9</TD><TD>18.3</TD><TD>16.3</TD><TD></TD></TR>
+<TR><TD>03 09 57.89</TD><TD>+69 57 00.6</TD><TD>46.0</TD><TD>20.2</TD><TD>16.8</TD><TD></TD></TR>
+<TR><TD>03 11 37.40</TD><TD>+69 42 47.4</TD><TD>56.3</TD><TD>19.1</TD><TD>15.8</TD><TD></TD></TR>
+<TR><TD>03 12 03.39</TD><TD>+69 27 34.0</TD><TD>65.1</TD><TD>18.9</TD><TD>16.6</TD><TD></TD></TR>
+<TR><TD>03 12 53.88</TD><TD>+69 23 17.6</TD><TD>22.0</TD><TD>23.7</TD><TD>17.3</TD><TD></TD></TR>
+<TR><TD>03 13 09.55</TD><TD>+69 10 50.1</TD><TD>34.2</TD><TD>19.6</TD><TD>15.6</TD><TD></TD></TR>
+<TR><TD>03 13 41.17</TD><TD>+70 32 26.7</TD><TD>55.8</TD><TD>17.2</TD><TD>14.6</TD><TD></TD></TR>
+<TR><TD>03 13 52.66</TD><TD>+70 46 00.9</TD><TD>37.6</TD><TD>18.6</TD><TD>15.3</TD><TD></TD></TR>
+<TR><TD>03 13 53.07</TD><TD>+70 38 04.7</TD><TD>66.8</TD><TD>17.4</TD><TD>16.2</TD><TD></TD></TR>
+<TR><TD>03 14 31.91</TD><TD>+70 54 55.4</TD><TD>21.1</TD><TD>22.2</TD><TD>21.0</TD><TD>-60.5</TD></TR>
+<TR><TD>03 17 03.80</TD><TD>+69 21 10.8</TD><TD>23.2</TD><TD>19.5</TD><TD>17.0</TD><TD></TD></TR>
+<TR><TD>03 17 12.13</TD><TD>+70 21 19.5</TD><TD>56.0</TD><TD>34.5</TD><TD>21.5</TD><TD>-65.3</TD></TR>
+<TR><TD>03 17 21.97</TD><TD>+69 48 52.8</TD><TD>166.3</TD><TD>17.9</TD><TD>16.8</TD><TD></TD></TR>
+<TR><TD>03 17 26.80</TD><TD>+70 20 52.2</TD><TD>53.3</TD><TD>33.2</TD><TD>20.9</TD><TD>-66.6</TD></TR>
+<TR><TD>03 17 32.47</TD><TD>+70 43 28.5</TD><TD>22.7</TD><TD>20.9</TD><TD>17.0</TD><TD></TD></TR>
+<TR><TD>03 17 35.24</TD><TD>+70 01 02.8</TD><TD>52.2</TD><TD>15.9</TD><TD>15.6</TD><TD>-9.9</TD></TR>
+<TR><TD>03 18 13.97</TD><TD>+70 52 16.5</TD><TD>49.3</TD><TD>17.4</TD><TD>14.7</TD><TD></TD></TR>
+<TR><TD>03 18 27.12</TD><TD>+70 48 19.8</TD><TD>74.6</TD><TD>16.9</TD><TD>15.7</TD><TD></TD></TR>
+<TR><TD>03 18 49.70</TD><TD>+70 14 29.2</TD><TD>42.2</TD><TD>19.3</TD><TD>18.0</TD><TD></TD></TR>
+<TR><TD>03 19 15.62</TD><TD>+70 04 52.9</TD><TD>43.2</TD><TD>19.8</TD><TD>15.0</TD><TD></TD></TR>
+<TR><TD>03 19 22.03</TD><TD>+69 49 26.3</TD><TD>99.0</TD><TD>17.2</TD><TD>16.0</TD><TD></TD></TR>
+<TR><TD>03 20 19.98</TD><TD>+69 12 53.0</TD><TD>23.0</TD><TD>24.9</TD><TD>17.6</TD><TD></TD></TR>
+<TR><TD>03 21 07.37</TD><TD>+69 41 19.4</TD><TD>21.8</TD><TD>23.0</TD><TD>24.3</TD><TD>7.8</TD></TR>
+<TR><TD>03 21 46.70</TD><TD>+69 50 11.5</TD><TD>24.1</TD><TD>22.1</TD><TD>22.8</TD><TD>-56.7</TD></TR>
+<TR><TD>03 22 26.80</TD><TD>+69 26 44.9</TD><TD>30.6</TD><TD>18.4</TD><TD>16.4</TD><TD></TD></TR>
+<TR><TD>03 22 39.20</TD><TD>+70 14 51.3</TD><TD>27.5</TD><TD>19.7</TD><TD>18.8</TD><TD>21.2</TD></TR>
+<TR><TD>03 22 51.41</TD><TD>+69 36 12.7</TD><TD>23.8</TD><TD>20.1</TD><TD>24.1</TD><TD>61.4</TD></TR>
+<TR><TD>03 23 01.78</TD><TD>+70 41 22.2</TD><TD>54.8</TD><TD>19.3</TD><TD>16.5</TD><TD></TD></TR>
+<TR><TD>03 23 30.99</TD><TD>+70 00 26.7</TD><TD>74.7</TD><TD>16.2</TD><TD>15.4</TD><TD>39.2</TD></TR>
+<TR><TD>03 23 42.61</TD><TD>+68 59 06.6</TD><TD>340.1</TD><TD>19.2</TD><TD>18.9</TD><TD></TD></TR>
+<TR><TD>03 23 47.14</TD><TD>+69 29 28.3</TD><TD>52.3</TD><TD>26.1</TD><TD>20.5</TD><TD>63.0</TD></TR>
+<TR><TD>03 25 15.26</TD><TD>+70 02 22.1</TD><TD>39.2</TD><TD>17.8</TD><TD>15.2</TD><TD></TD></TR>
+<TR><TD>03 25 48.40</TD><TD>+70 30 01.3</TD><TD>31.3</TD><TD>16.0</TD><TD>15.8</TD><TD></TD></TR>
+<TR><TD>03 26 52.86</TD><TD>+70 03 31.9</TD><TD>25.8</TD><TD>22.8</TD><TD>18.0</TD><TD></TD></TR>
+<TR><TD>03 27 02.10</TD><TD>+70 24 43.0</TD><TD>27.5</TD><TD>64.3</TD><TD>18.2</TD><TD>-27.1</TD></TR>
+<TR><TD>03 27 13.27</TD><TD>+69 17 48.5</TD><TD>36.7</TD><TD>19.3</TD><TD>15.4</TD><TD></TD></TR>
+<TR><TD>03 28 49.34</TD><TD>+68 51 34.7</TD><TD>84.6</TD><TD>17.2</TD><TD>14.8</TD><TD></TD></TR>
+<TR><TD>03 28 58.09</TD><TD>+70 18 22.6</TD><TD>75.5</TD><TD>20.0</TD><TD>18.1</TD><TD></TD></TR>
+<TR><TD>03 29 56.07</TD><TD>+70 44 02.2</TD><TD>21.6</TD><TD>21.9</TD><TD>18.6</TD><TD></TD></TR>
+<TR><TD>03 33 16.40</TD><TD>+70 13 26.8</TD><TD>418.1</TD><TD>14.5</TD><TD>17.0</TD><TD>58.5</TD></TR>
+<TR><TD>03 33 33.55</TD><TD>+68 51 19.0</TD><TD>129.8</TD><TD>67.7</TD><TD>39.9</TD><TD>-20.5</TD></TR>
+<TR><TD>03 33 47.27</TD><TD>+70 41 07.2</TD><TD>107.7</TD><TD>19.5</TD><TD>16.4</TD><TD></TD></TR>
+<TR><TD>03 34 23.30</TD><TD>+68 52 32.2</TD><TD>26.1</TD><TD>24.3</TD><TD>17.2</TD><TD></TD></TR>
+<TR><TD>03 35 02.97</TD><TD>+69 28 49.9</TD><TD>237.7</TD><TD>17.3</TD><TD>15.8</TD><TD></TD></TR>
+<TR><TD>03 36 13.23</TD><TD>+70 33 40.4</TD><TD>44.6</TD><TD>16.5</TD><TD>17.6</TD><TD>43.2</TD></TR>
+<TR><TD>03 36 33.70</TD><TD>+70 41 52.4</TD><TD>44.8</TD><TD>67.7</TD><TD>22.3</TD><TD>-5.0</TD></TR>
+<TR><TD>03 36 45.02</TD><TD>+70 14 36.2</TD><TD>90.7</TD><TD>19.5</TD><TD>16.4</TD><TD></TD></TR>
+<TR><TD>03 37 31.29</TD><TD>+69 55 40.6</TD><TD>41.6</TD><TD>19.4</TD><TD>18.4</TD><TD></TD></TR>
+<TR><TD>03 39 10.15</TD><TD>+70 38 42.7</TD><TD>36.6</TD><TD>22.5</TD><TD>19.6</TD><TD></TD></TR>
+<TR><TD>03 40 01.87</TD><TD>+69 30 51.8</TD><TD>27.7</TD><TD>22.2</TD><TD>18.2</TD><TD>38.9</TD></TR>
+<TR><TD>03 40 05.07</TD><TD>+70 38 55.2</TD><TD>26.4</TD><TD>19.3</TD><TD>18.9</TD><TD></TD></TR>
+<TR><TD>03 41 08.95</TD><TD>+68 56 24.0</TD><TD>69.2</TD><TD>18.4</TD><TD>16.0</TD><TD></TD></TR>
+<TR><TD>03 42 06.49</TD><TD>+69 05 38.6</TD><TD>39.2</TD><TD>15.7</TD><TD>15.2</TD><TD></TD></TR>
+<TR><TD>03 42 13.76</TD><TD>+69 48 23.3</TD><TD>377.1</TD><TD>26.3</TD><TD>19.0</TD><TD>-12.8</TD></TR>
+<TR><TD>03 42 39.74</TD><TD>+68 44 48.2</TD><TD>187.1</TD><TD>19.8</TD><TD>17.0</TD><TD>52.4</TD></TR>
+<TR><TD>03 42 49.11</TD><TD>+69 50 23.7</TD><TD>24.1</TD><TD>32.3</TD><TD>19.5</TD><TD>50.5</TD></TR>
+<TR><TD>03 43 24.22</TD><TD>+69 06 16.3</TD><TD>23.8</TD><TD>21.6</TD><TD>16.9</TD><TD></TD></TR>
+<TR><TD>03 43 25.63</TD><TD>+69 52 37.7</TD><TD>71.9</TD><TD>16.5</TD><TD>14.3</TD><TD></TD></TR>
+<TR><TD>03 43 53.57</TD><TD>+69 51 07.4</TD><TD>53.2</TD><TD>21.3</TD><TD>16.4</TD><TD></TD></TR>
+<TR><TD>03 44 12.54</TD><TD>+70 22 27.0</TD><TD>23.7</TD><TD>20.2</TD><TD>19.0</TD><TD></TD></TR>
+<TR><TD>03 44 19.78</TD><TD>+69 24 01.5</TD><TD>55.6</TD><TD>19.7</TD><TD>17.2</TD><TD></TD></TR>
+<TR><TD>03 44 44.02</TD><TD>+69 11 04.0</TD><TD>25.8</TD><TD>32.6</TD><TD>17.2</TD><TD>-20.5</TD></TR>
+<TR><TD>03 45 13.38</TD><TD>+70 27 55.4</TD><TD>25.6</TD><TD>23.9</TD><TD>20.7</TD><TD>-71.9</TD></TR>
+<TR><TD>03 45 32.80</TD><TD>+68 45 06.6</TD><TD>25.7</TD><TD>23.7</TD><TD>19.7</TD><TD></TD></TR>
+<TR><TD>03 45 57.77</TD><TD>+70 15 46.5</TD><TD>20.6</TD><TD>24.9</TD><TD>17.8</TD><TD></TD></TR>
+<TR><TD>03 46 16.07</TD><TD>+68 57 05.2</TD><TD>32.4</TD><TD>21.2</TD><TD>19.5</TD><TD></TD></TR>
+<TR><TD>03 46 27.96</TD><TD>+69 17 59.5</TD><TD>30.1</TD><TD>18.1</TD><TD>15.9</TD><TD></TD></TR>
+<TR><TD>03 46 54.08</TD><TD>+68 50 36.2</TD><TD>21.9</TD><TD>17.7</TD><TD>17.3</TD><TD></TD></TR>
+<TR><TD>03 47 06.78</TD><TD>+68 45 05.2</TD><TD>87.2</TD><TD>18.6</TD><TD>16.3</TD><TD></TD></TR>
+<TR><TD>03 47 26.93</TD><TD>+70 34 34.5</TD><TD>96.1</TD><TD>19.2</TD><TD>16.3</TD><TD></TD></TR>
+<TR><TD>03 48 13.74</TD><TD>+69 09 23.9</TD><TD>158.5</TD><TD>18.5</TD><TD>17.3</TD><TD></TD></TR>
+<TR><TD>03 48 18.70</TD><TD>+70 07 59.4</TD><TD>458.1</TD><TD>124.5</TD><TD>55.4</TD><TD>-68.9</TD></TR>
+<TR><TD>03 49 16.02</TD><TD>+70 09 18.4</TD><TD>20.1</TD><TD>21.2</TD><TD>17.8</TD><TD></TD></TR>
+<TR><TD>03 49 57.36</TD><TD>+69 50 07.1</TD><TD>36.8</TD><TD>15.9</TD><TD>20.5</TD><TD>84.0</TD></TR>
+<TR><TD>03 50 15.07</TD><TD>+70 05 41.1</TD><TD>207.7</TD><TD>14.3</TD><TD>19.6</TD><TD>-79.1</TD></TR>
+<TR><TD>03 50 18.35</TD><TD>+70 02 29.7</TD><TD>66.4</TD><TD>17.9</TD><TD>16.1</TD><TD></TD></TR>
+<TR><TD>03 50 25.94</TD><TD>+68 33 08.4</TD><TD>42.9</TD><TD>16.9</TD><TD>18.3</TD><TD>-54.6</TD></TR>
+<TR><TD>03 50 43.01</TD><TD>+70 23 30.1</TD><TD>34.5</TD><TD>21.5</TD><TD>15.7</TD><TD></TD></TR>
+<TR><TD>03 50 47.98</TD><TD>+69 08 12.2</TD><TD>55.7</TD><TD>31.8</TD><TD>18.0</TD><TD>49.3</TD></TR>
+<TR><TD>03 51 10.66</TD><TD>+70 09 50.1</TD><TD>25.0</TD><TD>21.2</TD><TD>16.7</TD><TD></TD></TR>
+<TR><TD>03 51 17.60</TD><TD>+70 08 50.3</TD><TD>23.6</TD><TD>31.3</TD><TD>18.5</TD><TD>-70.6</TD></TR>
+<TR><TD>03 55 02.46</TD><TD>+69 06 50.9</TD><TD>52.6</TD><TD>16.4</TD><TD>14.7</TD><TD></TD></TR>
+<TR><TD>03 55 45.74</TD><TD>+69 29 22.9</TD><TD>42.5</TD><TD>16.2</TD><TD>15.0</TD><TD></TD></TR>
+<TR><TD>03 59 11.42</TD><TD>+68 30 51.9</TD><TD>28.3</TD><TD>23.4</TD><TD>18.0</TD><TD></TD></TR>
+<TR><TD>03 59 33.89</TD><TD>+68 30 14.1</TD><TD>34.5</TD><TD>18.0</TD><TD>16.5</TD><TD></TD></TR>
+<TR><TD>04 01 42.00</TD><TD>+69 45 31.5</TD><TD>22.6</TD><TD>23.1</TD><TD>17.2</TD><TD></TD></TR>
+<TR><TD>04 02 14.00</TD><TD>+69 47 26.3</TD><TD>40.2</TD><TD>16.8</TD><TD>15.2</TD><TD></TD></TR>
+<TR><TD>04 02 19.74</TD><TD>+69 54 10.3</TD><TD>248.1</TD><TD>57.2</TD><TD>17.7</TD><TD>48.2</TD></TR>
+<TR><TD>04 02 31.14</TD><TD>+68 19 23.9</TD><TD>61.6</TD><TD>33.1</TD><TD>17.4</TD><TD>-53.5</TD></TR>
+<TR><TD>04 02 54.20</TD><TD>+69 46 40.9</TD><TD>22.6</TD><TD>19.2</TD><TD>18.1</TD><TD></TD></TR>
+<TR><TD>04 03 46.08</TD><TD>+69 15 19.7</TD><TD>186.8</TD><TD>18.0</TD><TD>15.9</TD><TD></TD></TR>
+<TR><TD>04 05 37.13</TD><TD>+70 05 49.7</TD><TD>70.2</TD><TD>19.2</TD><TD>16.9</TD><TD></TD></TR>
+<TR><TD>04 05 53.78</TD><TD>+69 44 40.1</TD><TD>50.7</TD><TD>26.2</TD><TD>21.0</TD><TD>54.7</TD></TR>
+<TR><TD>04 06 28.15</TD><TD>+68 58 48.7</TD><TD>21.4</TD><TD>19.4</TD><TD>17.6</TD><TD></TD></TR>
+<TR><TD>04 07 49.13</TD><TD>+68 21 32.6</TD><TD>330.8</TD><TD>17.4</TD><TD>14.9</TD><TD></TD></TR>
+<TR><TD>04 08 03.23</TD><TD>+69 51 39.9</TD><TD>59.8</TD><TD>40.6</TD><TD>18.5</TD><TD>-47.5</TD></TR>
+<TR><TD>04 08 17.89</TD><TD>+69 21 57.2</TD><TD>20.2</TD><TD>22.1</TD><TD>17.7</TD><TD></TD></TR>
+<TR><TD>04 08 20.58</TD><TD>+69 50 07.4</TD><TD>79.1</TD><TD>21.9</TD><TD>18.8</TD><TD>-32.2</TD></TR>
+<TR><TD>04 08 54.96</TD><TD>+68 24 59.8</TD><TD>35.7</TD><TD>20.4</TD><TD>18.4</TD><TD></TD></TR>
+<TR><TD>04 08 56.53</TD><TD>+69 20 16.6</TD><TD>31.2</TD><TD>24.2</TD><TD>21.7</TD><TD>78.9</TD></TR>
+<TR><TD>04 09 04.82</TD><TD>+69 20 44.1</TD><TD>30.4</TD><TD>23.3</TD><TD>17.7</TD><TD>59.3</TD></TR>
+<TR><TD>04 09 28.55</TD><TD>+68 43 43.6</TD><TD>57.6</TD><TD>18.5</TD><TD>17.4</TD><TD>8.1</TD></TR>
+<TR><TD>04 10 05.18</TD><TD>+69 23 51.3</TD><TD>26.4</TD><TD>20.8</TD><TD>20.0</TD><TD></TD></TR>
+<TR><TD>04 10 29.36</TD><TD>+69 00 15.6</TD><TD>27.0</TD><TD>18.9</TD><TD>17.3</TD><TD>-16.2</TD></TR>
+<TR><TD>04 11 05.77</TD><TD>+69 15 45.4</TD><TD>108.5</TD><TD>16.9</TD><TD>15.1</TD><TD></TD></TR>
+<TR><TD>04 11 27.59</TD><TD>+68 09 49.0</TD><TD>23.6</TD><TD>17.2</TD><TD>16.8</TD><TD></TD></TR>
+<TR><TD>04 11 30.19</TD><TD>+68 31 17.1</TD><TD>101.9</TD><TD>27.3</TD><TD>16.4</TD><TD>-66.7</TD></TR>
+<TR><TD>04 12 32.02</TD><TD>+68 46 38.2</TD><TD>40.7</TD><TD>22.0</TD><TD>20.4</TD><TD>-81.1</TD></TR>
+<TR><TD>04 12 34.88</TD><TD>+68 37 16.1</TD><TD>56.6</TD><TD>17.3</TD><TD>19.6</TD><TD>-53.6</TD></TR>
+<TR><TD>04 12 42.35</TD><TD>+69 00 51.9</TD><TD>25.0</TD><TD>21.3</TD><TD>16.6</TD><TD></TD></TR>
+<TR><TD>04 12 53.54</TD><TD>+68 38 37.5</TD><TD>202.7</TD><TD>17.8</TD><TD>15.5</TD><TD></TD></TR>
+<TR><TD>04 13 33.94</TD><TD>+69 47 39.6</TD><TD>22.9</TD><TD>22.5</TD><TD>20.2</TD><TD></TD></TR>
+<TR><TD>04 14 45.39</TD><TD>+69 01 08.3</TD><TD>115.7</TD><TD>20.6</TD><TD>16.5</TD><TD>-35.7</TD></TR>
+<TR><TD>04 14 49.81</TD><TD>+69 14 57.8</TD><TD>43.3</TD><TD>46.2</TD><TD>19.4</TD><TD>31.3</TD></TR>
+<TR><TD>04 14 58.25</TD><TD>+69 16 37.5</TD><TD>36.5</TD><TD>34.3</TD><TD>17.3</TD><TD>31.0</TD></TR>
+<TR><TD>04 16 01.53</TD><TD>+67 54 19.9</TD><TD>28.2</TD><TD>18.5</TD><TD>16.1</TD><TD></TD></TR>
+<TR><TD>04 16 16.65</TD><TD>+68 58 35.5</TD><TD>29.5</TD><TD>21.4</TD><TD>16.1</TD><TD></TD></TR>
+<TR><TD>04 16 58.08</TD><TD>+69 42 23.6</TD><TD>32.4</TD><TD>21.4</TD><TD>15.7</TD><TD></TD></TR>
+<TR><TD>04 18 30.82</TD><TD>+68 51 04.5</TD><TD>263.4</TD><TD>17.7</TD><TD>16.5</TD><TD></TD></TR>
+<TR><TD>04 18 33.81</TD><TD>+69 31 29.9</TD><TD>126.2</TD><TD>18.0</TD><TD>16.5</TD><TD></TD></TR>
+<TR><TD>04 20 42.81</TD><TD>+69 29 06.9</TD><TD>20.5</TD><TD>18.5</TD><TD>17.6</TD><TD></TD></TR>
+<TR><TD>04 21 39.38</TD><TD>+68 17 05.5</TD><TD>26.2</TD><TD>63.0</TD><TD>20.0</TD><TD>61.3</TD></TR>
+<TR><TD>04 21 52.97</TD><TD>+69 04 29.8</TD><TD>79.6</TD><TD>19.0</TD><TD>15.3</TD><TD></TD></TR>
+<TR><TD>04 22 27.05</TD><TD>+69 37 24.8</TD><TD>37.5</TD><TD>16.3</TD><TD>15.3</TD><TD></TD></TR>
+<TR><TD>04 22 30.67</TD><TD>+68 54 29.6</TD><TD>22.4</TD><TD>32.8</TD><TD>19.5</TD><TD>6.8</TD></TR>
+<TR><TD>04 22 49.85</TD><TD>+68 26 42.8</TD><TD>172.5</TD><TD>17.7</TD><TD>15.5</TD><TD></TD></TR>
+<TR><TD>04 23 02.55</TD><TD>+67 55 40.9</TD><TD>29.4</TD><TD>20.0</TD><TD>16.0</TD><TD></TD></TR>
+<TR><TD>04 23 41.93</TD><TD>+68 42 20.6</TD><TD>63.1</TD><TD>17.2</TD><TD>16.9</TD><TD></TD></TR>
+<TR><TD>04 25 26.37</TD><TD>+68 49 36.3</TD><TD>21.2</TD><TD>22.0</TD><TD>17.5</TD><TD></TD></TR>
+<TR><TD>04 25 26.66</TD><TD>+69 06 14.6</TD><TD>22.8</TD><TD>20.0</TD><TD>17.8</TD><TD></TD></TR>
+<TR><TD>04 25 30.90</TD><TD>+68 46 53.1</TD><TD>24.5</TD><TD>18.0</TD><TD>18.4</TD><TD>18.7</TD></TR>
+<TR><TD>04 26 15.16</TD><TD>+67 53 23.7</TD><TD>45.8</TD><TD>19.0</TD><TD>15.5</TD><TD></TD></TR>
+<TR><TD>04 26 50.03</TD><TD>+68 25 53.3</TD><TD>391.8</TD><TD>17.3</TD><TD>16.3</TD><TD></TD></TR>
+<TR><TD>04 26 54.33</TD><TD>+68 33 18.6</TD><TD>194.1</TD><TD>19.7</TD><TD>19.1</TD><TD></TD></TR>
+<TR><TD>04 29 45.70</TD><TD>+68 52 27.9</TD><TD>38.4</TD><TD>19.6</TD><TD>15.2</TD><TD></TD></TR>
+<TR><TD>04 30 31.99</TD><TD>+67 26 37.5</TD><TD>30.4</TD><TD>21.2</TD><TD>15.9</TD><TD></TD></TR>
+<TR><TD>04 31 31.30</TD><TD>+67 53 49.6</TD><TD>77.5</TD><TD>17.3</TD><TD>14.8</TD><TD></TD></TR>
+<TR><TD>04 32 46.22</TD><TD>+68 33 08.4</TD><TD>54.4</TD><TD>20.5</TD><TD>15.9</TD><TD>43.1</TD></TR>
+<TR><TD>04 33 04.35</TD><TD>+68 28 24.1</TD><TD>31.8</TD><TD>25.2</TD><TD>21.5</TD><TD>84.0</TD></TR>
+<TR><TD>04 33 08.00</TD><TD>+69 21 36.2</TD><TD>225.0</TD><TD>68.0</TD><TD>16.5</TD><TD>24.4</TD></TR>
+<TR><TD>04 33 25.24</TD><TD>+68 54 17.1</TD><TD>32.1</TD><TD>28.1</TD><TD>16.1</TD><TD>-63.5</TD></TR>
+<TR><TD>04 34 21.26</TD><TD>+69 08 39.1</TD><TD>21.9</TD><TD>21.2</TD><TD>17.3</TD><TD></TD></TR>
+<TR><TD>04 35 36.95</TD><TD>+68 12 17.4</TD><TD>61.2</TD><TD>69.9</TD><TD>30.1</TD><TD>-88.7</TD></TR>
+<TR><TD>04 36 00.04</TD><TD>+67 13 54.8</TD><TD>88.7</TD><TD>16.5</TD><TD>15.9</TD><TD></TD></TR>
+<TR><TD>04 36 35.30</TD><TD>+68 58 31.3</TD><TD>117.0</TD><TD>24.7</TD><TD>17.1</TD><TD>-4.7</TD></TR>
+<TR><TD>04 37 11.77</TD><TD>+68 55 21.4</TD><TD>30.2</TD><TD>17.8</TD><TD>15.8</TD><TD></TD></TR>
+<TR><TD>04 37 31.45</TD><TD>+67 31 38.9</TD><TD>85.6</TD><TD>19.1</TD><TD>17.5</TD><TD></TD></TR>
+<TR><TD>04 37 32.69</TD><TD>+67 57 16.0</TD><TD>89.0</TD><TD>16.3</TD><TD>15.4</TD><TD></TD></TR>
+<TR><TD>04 37 49.85</TD><TD>+67 09 14.4</TD><TD>40.3</TD><TD>18.8</TD><TD>19.2</TD><TD>-11.6</TD></TR>
+<TR><TD>04 38 15.57</TD><TD>+67 33 18.7</TD><TD>41.1</TD><TD>23.4</TD><TD>15.2</TD><TD>-16.3</TD></TR>
+<TR><TD>04 38 18.09</TD><TD>+67 21 33.1</TD><TD>23.1</TD><TD>20.5</TD><TD>19.6</TD><TD>-59.6</TD></TR>
+<TR><TD>04 39 07.56</TD><TD>+67 24 59.6</TD><TD>35.7</TD><TD>36.3</TD><TD>20.4</TD><TD>-58.4</TD></TR>
+<TR><TD>04 39 08.45</TD><TD>+68 00 13.5</TD><TD>21.7</TD><TD>24.6</TD><TD>20.3</TD><TD></TD></TR>
+<TR><TD>04 39 45.56</TD><TD>+69 00 17.5</TD><TD>24.1</TD><TD>19.4</TD><TD>16.7</TD><TD></TD></TR>
+<TR><TD>04 40 00.15</TD><TD>+67 06 50.0</TD><TD>22.9</TD><TD>23.5</TD><TD>17.3</TD><TD></TD></TR>
+<TR><TD>04 40 30.77</TD><TD>+68 51 24.2</TD><TD>45.8</TD><TD>17.3</TD><TD>14.8</TD><TD></TD></TR>
+<TR><TD>04 40 47.41</TD><TD>+67 44 08.8</TD><TD>20.5</TD><TD>17.8</TD><TD>17.5</TD><TD></TD></TR>
+<TR><TD>04 43 23.72</TD><TD>+68 45 17.1</TD><TD>29.5</TD><TD>21.3</TD><TD>15.9</TD><TD></TD></TR>
+<TR><TD>04 45 12.44</TD><TD>+67 22 55.6</TD><TD>26.9</TD><TD>19.7</TD><TD>16.3</TD><TD></TD></TR>
+<TR><TD>04 45 16.88</TD><TD>+68 22 51.1</TD><TD>44.0</TD><TD>20.3</TD><TD>18.5</TD><TD></TD></TR>
+<TR><TD>04 45 25.56</TD><TD>+67 23 34.0</TD><TD>141.6</TD><TD>16.6</TD><TD>15.0</TD><TD></TD></TR>
+<TR><TD>04 46 06.27</TD><TD>+68 10 45.5</TD><TD>29.7</TD><TD>18.2</TD><TD>17.6</TD><TD></TD></TR>
+<TR><TD>04 46 57.49</TD><TD>+68 21 36.3</TD><TD>42.0</TD><TD>18.9</TD><TD>15.0</TD><TD></TD></TR>
+<TR><TD>04 47 38.61</TD><TD>+68 33 20.2</TD><TD>36.6</TD><TD>19.5</TD><TD>15.3</TD><TD></TD></TR>
+<TR><TD>04 48 12.97</TD><TD>+67 42 28.8</TD><TD>277.8</TD><TD>19.1</TD><TD>15.7</TD><TD>42.7</TD></TR>
+<TR><TD>04 49 18.54</TD><TD>+68 15 06.6</TD><TD>52.5</TD><TD>22.4</TD><TD>15.0</TD><TD>52.6</TD></TR>
+<TR><TD>04 51 15.70</TD><TD>+68 42 17.3</TD><TD>37.1</TD><TD>16.3</TD><TD>15.3</TD><TD></TD></TR>
+<TR><TD>04 51 30.62</TD><TD>+68 26 13.9</TD><TD>22.0</TD><TD>22.4</TD><TD>19.4</TD><TD></TD></TR>
+</TABLEDATA></DATA>
+<INFO name="matches" value="377">matching records</INFO>
+  </TABLE>
+</RESOURCE>
+</VOTABLE>

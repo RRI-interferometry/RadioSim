@@ -539,7 +539,7 @@ def test_region_filter_selects_on_icrs_positions(tmp_path, loader):
     assert centre.separation(misread).deg > 0.3
     truth = SkyCoord([centre.ra, misread.ra], [centre.dec, misread.dec], frame="icrs")
     coords = truth.transform_to(frame)
-    region = SkyRegion.cone(ra_deg=150.0, dec_deg=20.0, radius_deg=0.1)
+    region = SkyRegion.sky_circle(ra_deg=150.0, dec_deg=20.0, radius_deg=0.1)
 
     q = np.array([0.1, 0.2])
     u_ = np.array([0.05, -0.1])

@@ -114,7 +114,7 @@ class TestRecipeHappyPath:
             bright_catalog_flux_min_jy=3.5,
             frequencies=np.array([150e6, 160e6]),
             nside=32,
-            region=SkyRegion.cone(180.0, -30.0, 10.0),
+            region=SkyRegion.sky_circle(180.0, -30.0, 10.0),
             seed=42,
             precision=precision,
         )
@@ -479,7 +479,7 @@ class TestRecipeDefaultsAndOptions:
             confusion_flux_range_jy=(1.0, 3.3),
             frequencies=np.array([150e6]),
             nside=16,
-            region=SkyRegion.cone(180.0, -30.0, 10.0),
+            region=SkyRegion.sky_circle(180.0, -30.0, 10.0),
             seed=1,
             precision=precision,
         )
@@ -878,7 +878,7 @@ class TestWholeSkyBrightCatalog:
         sky = realistic_foreground_sky(
             frequencies=np.array([150e6]),
             nside=16,
-            region=SkyRegion.cone(180.0, -30.0, 10.0),
+            region=SkyRegion.sky_circle(180.0, -30.0, 10.0),
             precision=precision,
             bright_catalog_kwargs={"vizier_host": VIZIER_HOST},
         )
@@ -1171,7 +1171,7 @@ def _haslam_cut_jy(freq_mhz: float) -> float:
     return 2.0 * (freq_mhz / 408.0) ** -0.7
 
 
-_CONE = SkyRegion.cone(180.0, -30.0, 10.0)
+_CONE = SkyRegion.sky_circle(180.0, -30.0, 10.0)
 
 # Survey frequencies (MHz) of each catalogue's flux limit, as published.
 _CATALOG_FREQ_MHZ: list[tuple[str, dict[str, Any], float]] = [
@@ -1611,8 +1611,8 @@ class TestRegionCoverage:
         [
             {"bright_catalog_kwargs": {"region": _CONE}},
             {"bright_catalog_kwargs": {"region": None, "allow_full_catalog": True}},
-            {"diffuse_kwargs": {"region": SkyRegion.cone(62.0, -30.0, 12.0)}},
-            {"diffuse_kwargs": {"region": SkyRegion.cone(60.0, -30.0, 15.0)}},
+            {"diffuse_kwargs": {"region": SkyRegion.sky_circle(62.0, -30.0, 12.0)}},
+            {"diffuse_kwargs": {"region": SkyRegion.sky_circle(60.0, -30.0, 15.0)}},
         ],
         ids=[
             "other-catalog-region",
@@ -1628,20 +1628,30 @@ class TestRegionCoverage:
         gleam_replay: _Replay,
         options: dict[str, Any],
     ) -> None:
-        region = SkyRegion.cone(60.0, -30.0, 12.0)
+        region = SkyRegion.sky_circle(60.0, -30.0, 12.0)
         sky = _recipe(region=region, precision=precision, **options)
         assert sky.provenance.sky_coverage is SkyCoverage.UNKNOWN
 
     @pytest.mark.parametrize(
         "options",
         [
-            {"bright_catalog_kwargs": {"region": SkyRegion.cone(180.0, -30.0, 10.0)}},
-            {"bright_catalog_kwargs": {"region": SkyRegion.cone(540.0, -30.0, 10.0)}},
-            {"diffuse_kwargs": {"region": _CONE}},
-            {"diffuse_kwargs": {"region": SkyRegion.cone(180.0, -30.0, 10.0)}},
             {
-                "bright_catalog_kwargs": {"region": SkyRegion.cone(180.0, -30.0, 10.0)},
-                "diffuse_kwargs": {"region": SkyRegion.cone(180.0, -30.0, 10.0)},
+                "bright_catalog_kwargs": {
+                    "region": SkyRegion.sky_circle(180.0, -30.0, 10.0)
+                }
+            },
+            {
+                "bright_catalog_kwargs": {
+                    "region": SkyRegion.sky_circle(540.0, -30.0, 10.0)
+                }
+            },
+            {"diffuse_kwargs": {"region": _CONE}},
+            {"diffuse_kwargs": {"region": SkyRegion.sky_circle(180.0, -30.0, 10.0)}},
+            {
+                "bright_catalog_kwargs": {
+                    "region": SkyRegion.sky_circle(180.0, -30.0, 10.0)
+                },
+                "diffuse_kwargs": {"region": SkyRegion.sky_circle(180.0, -30.0, 10.0)},
             },
         ],
         ids=[
@@ -1679,9 +1689,9 @@ class TestRegionCoverage:
     @pytest.mark.parametrize(
         "region",
         [
-            SkyRegion.cone(180.0, -30.0, math.nextafter(10.0, 11.0)),
-            SkyRegion.cone(math.nextafter(180.0, 181.0), -30.0, 10.0),
-            SkyRegion.box(180.0, -30.0, 20.0, 20.0),
+            SkyRegion.sky_circle(180.0, -30.0, math.nextafter(10.0, 11.0)),
+            SkyRegion.sky_circle(math.nextafter(180.0, 181.0), -30.0, 10.0),
+            SkyRegion.coordinate_range(170.0, 190.0, -40.0, -20.0),
         ],
         ids=["radius-one-ulp-wider", "centre-one-ulp-east", "box"],
     )
@@ -1723,7 +1733,7 @@ class TestRegionCoverage:
     ) -> None:
         """A diffuse layer that does not fill the region leaves the union with
         GLEAM unknown."""
-        inner = SkyRegion.cone(180.0, -30.0, 5.0).footprint()
+        inner = SkyRegion.sky_circle(180.0, -30.0, 5.0).footprint()
         smooth = _smooth_template_provenance().replace(
             sky_coverage=SkyCoverage.PARTIAL_SKY,
             coverage_fraction=inner.coverage_fraction,

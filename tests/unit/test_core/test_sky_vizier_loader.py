@@ -395,7 +395,7 @@ def _nvss_body(rows: int = 3) -> bytes:
 NVSS_FLUXES = [
     float(Fraction(text) / 1000) for text in printed_columns(_nvss_body())["S1.4"]
 ]
-WHOLE_SKY = SkyRegion.cone(0.0, 0.0, 180.0)
+WHOLE_SKY = SkyRegion.sky_circle(0.0, 0.0, 180.0)
 OUTAGE = (NVSS_OUTAGE_STATUS, NVSS_OUTAGE_VOTABLE)
 EMPTY = (NVSS_EMPTY_STATUS, NVSS_EMPTY_VOTABLE)
 HTML_200 = (200, b"<!doctype html><html><body>down for maintenance</body></html>")
@@ -513,16 +513,18 @@ def test_an_answer_that_is_not_a_catalogue_answer_names_who_was_asked_what(
     """The captured mirror outage (HTTP 200) and the captured CDS page (404)."""
     server(answer)
     with pytest.raises(RuntimeError, match=message) as raised:
-        _load_nvss(SkyRegion.cone(150.0, 2.0, 0.5))
+        _load_nvss(SkyRegion.sky_circle(150.0, 2.0, 0.5))
     text = str(raised.value)
     assert f"({HOST}, table 'VIII/65/nvss', " in text
-    assert "SkyRegion.cone(ra=150.0000°, dec=2.0000°, radius=0.5000°)" in text
+    assert "SkyRegion.sky_circle(ra=150.0000°, dec=2.0000°, radius=0.5000°)" in text
 
 
 def test_the_error_names_the_box_or_the_missing_region(server):
     server(HTML_200)
-    with pytest.raises(RuntimeError, match=r"table 'VIII/65/nvss', SkyRegion\.box"):
-        _load_nvss(SkyRegion.box(150.0, 2.0, 2.0, 1.0))
+    with pytest.raises(
+        RuntimeError, match=r"table 'VIII/65/nvss', SkyRegion\.coordinate_range"
+    ):
+        _load_nvss(SkyRegion.coordinate_range(149.0, 151.0, 1.5, 2.5))
     with pytest.raises(RuntimeError, match=r"table 'VIII/65/nvss', no region"):
         _load_nvss(None, max_rows=5)
 
@@ -635,8 +637,11 @@ def _fail_every_request(monkeypatch: pytest.MonkeyPatch, error: Exception) -> No
 @pytest.mark.parametrize(
     ("region", "named"),
     [
-        (SkyRegion.cone(150.0, 2.0, 0.5), "SkyRegion.cone(ra=150.0000°"),
-        (SkyRegion.box(150.0, 2.0, 2.0, 1.0), "SkyRegion.box("),
+        (SkyRegion.sky_circle(150.0, 2.0, 0.5), "SkyRegion.sky_circle(ra=150.0000°"),
+        (
+            SkyRegion.coordinate_range(149.0, 151.0, 1.5, 2.5),
+            "SkyRegion.coordinate_range(",
+        ),
     ],
     ids=["cone", "box"],
 )
@@ -671,7 +676,7 @@ def test_a_programming_error_of_the_request_is_not_relabelled(
     _ = server(HTML_200)
     _fail_every_request(monkeypatch, error)
     with pytest.raises(Exception) as raised:
-        _ = _load_nvss(SkyRegion.cone(150.0, 2.0, 0.5))
+        _ = _load_nvss(SkyRegion.sky_circle(150.0, 2.0, 0.5))
     assert raised.value is error
 
 
@@ -679,9 +684,11 @@ def test_a_failed_cone_of_a_union_raises_naming_that_cone(server):
     """The second cone's answer is the captured outage: nothing loads."""
     server((200, _nvss_body()), OUTAGE)
     region = SkyRegion.union(
-        [SkyRegion.cone(0.0, 0.0, 10.0), SkyRegion.cone(40.0, 0.0, 20.0)]
+        [SkyRegion.sky_circle(0.0, 0.0, 10.0), SkyRegion.sky_circle(40.0, 0.0, 20.0)]
     )
-    with pytest.raises(RuntimeError, match=r"SkyRegion\.cone\(ra=40\.0000°.*radius=20"):
+    with pytest.raises(
+        RuntimeError, match=r"SkyRegion\.sky_circle\(ra=40\.0000°.*radius=20"
+    ):
         _load_nvss(region)
 
 
@@ -711,7 +718,7 @@ def test_a_catalogue_answer_is_not_read_from_a_cache_either(server):
 
 def test_a_genuine_empty_answer_is_an_empty_model(server):
     sent = server(EMPTY)
-    assert _load_nvss(SkyRegion.cone(150.0, 2.0, 0.5)).n_point_sources == 0
+    assert _load_nvss(SkyRegion.sky_circle(150.0, 2.0, 0.5)).n_point_sources == 0
     # Asked again raw, since astroquery parses a failure to nothing too.
     assert len(sent) == 2 and sent[0] == sent[1]
 

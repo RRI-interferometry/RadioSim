@@ -20,6 +20,7 @@ from ...registry import (
     racs_loader_registration,
 )
 from ...support.region_filter import apply_point_region_filter
+from ...support.server_region import coordinate_bounds
 from .catalog_results import parse_tap_point_catalog_results
 from .provenance import _build_point_catalog_provenance
 
@@ -58,6 +59,34 @@ def _adql_number(value: float) -> str:
     return repr(num)
 
 
+def _racs_region_predicate(region: SkyRegion, ra_col: str, dec_col: str) -> str:
+    """ADQL predicate on the coordinate columns that contains ``region``.
+
+    Each part of the region (sky circle, coordinate range or sky rectangle)
+    becomes plain ``BETWEEN`` ranges on the
+    same columns the loader trims on (:func:`coordinate_bounds`), with the
+    right-ascension wrap at 0/360 written as two ranges, and the parts of a
+    union are joined with ``OR``. No ADQL geometry (``BOX``, ``CIRCLE``) is
+    sent, so the rows CASDA returns do not depend on how it defines one; the
+    exact client-side trim decides membership.
+    """
+    parts = []
+    for sub in region._iter_atomic():
+        bounds = coordinate_bounds(sub)
+        part = (
+            f"{dec_col} BETWEEN {_adql_number(bounds.dec_min_deg)} "
+            f"AND {_adql_number(bounds.dec_max_deg)}"
+        )
+        if bounds.ra_ranges is not None:
+            ra_part = " OR ".join(
+                f"{ra_col} BETWEEN {_adql_number(lo)} AND {_adql_number(hi)}"
+                for lo, hi in bounds.ra_ranges
+            )
+            part += f" AND ({ra_part})"
+        parts.append(f"({part})")
+    return " OR ".join(parts)
+
+
 def _build_racs_adql(
     *,
     info: Any,
@@ -70,7 +99,8 @@ def _build_racs_adql(
     All table and column names are validated against
     :data:`_ADQL_IDENTIFIER_RE`, and every numeric value is rendered through
     :func:`_adql_number`, so no raw caller- or metadata-supplied string is
-    interpolated unchecked.
+    interpolated unchecked. A region becomes the coordinate ranges of
+    :func:`_racs_region_predicate`.
     """
     ra_col = _validate_adql_identifier(info.ra_col, kind="column")
     dec_col = _validate_adql_identifier(info.dec_col, kind="column")
@@ -88,27 +118,7 @@ def _build_racs_adql(
         f"WHERE {flux_col} >= {_adql_number(flux_limit_mjy)}"
     )
     if region is not None:
-        from ...operations.region import ConeRegion
-
-        pt = f"POINT('ICRS', {ra_col}, {dec_col})"
-        spatial_parts = []
-        for sub in region._iter_atomic():
-            if isinstance(sub, ConeRegion):
-                spatial_parts.append(
-                    f"CONTAINS({pt}, CIRCLE('ICRS', "
-                    f"{_adql_number(sub.center.ra.deg)}, "
-                    f"{_adql_number(sub.center.dec.deg)}, "
-                    f"{_adql_number(sub.radius.deg)})) = 1"
-                )
-            else:  # box
-                spatial_parts.append(
-                    f"CONTAINS({pt}, BOX('ICRS', "
-                    f"{_adql_number(sub.center.ra.deg)}, "
-                    f"{_adql_number(sub.center.dec.deg)}, "
-                    f"{_adql_number(sub.width.deg)}, "
-                    f"{_adql_number(sub.height.deg)})) = 1"
-                )
-        adql += " AND (" + " OR ".join(spatial_parts) + ")"
+        adql += " AND (" + _racs_region_predicate(region, ra_col, dec_col) + ")"
     return adql
 
 
@@ -183,9 +193,13 @@ def load_racs(
     brightness_conversion : str, default="rayleigh-jeans"
         Conversion method: "planck" or "rayleigh-jeans".
     region : SkyRegion, optional
-        Spatial constraint. ADQL ``CONTAINS`` filters the TAP download,
-        then :func:`~radiosim.core.sky.support.region_filter.apply_point_region_filter`
-        trims the parsed rows to exact RadioSim region semantics.
+        Spatial constraint. The TAP query asks for declination and
+        right-ascension ranges that contain the region with a margin
+        (:func:`~radiosim.core.sky.support.server_region.coordinate_bounds`;
+        a region crossing right ascension 0 is sent as two ranges), and
+        :func:`~radiosim.core.sky.support.region_filter.apply_point_region_filter`
+        alone decides which parsed rows are inside. ``max_rows`` also counts
+        rows of those ranges outside the region.
 
     Returns
     -------

@@ -367,6 +367,70 @@ Changed
   - Still not budgeted, as before: the UVFITS reader's 262,144-byte bound on
     the whole primary header (measured boundary 3,082 one-character history
     lines on a 3-antenna result).
+- **Breaking:** sky regions are three named shapes, ``sky_circle``,
+  ``coordinate_range`` and ``sky_rectangle``, and the ambiguous ``box`` is
+  retired (D30 items 2 to 12, queue row 81).
+
+  * **Shapes.** ``sky_circle`` is the former cone (great-circle separation
+    ``<=`` the radius) under its new name. ``coordinate_range`` takes explicit
+    bounds ``ra_min_deg``, ``ra_max_deg``, ``dec_min_deg``, ``dec_max_deg``: a
+    minimum right ascension above the maximum wraps through 0, ``0`` to ``360``
+    is every right ascension, a declination bound may be a pole exactly and
+    the range then holds that pole at every right ascension, and a bound
+    outside [-90, 90] is refused naming ``sky_rectangle``. ``sky_rectangle``
+    is a rectangle on the gnomonic plane tangent at its centre, with full
+    angular ``width_deg`` and ``height_deg`` measured along the east-west and
+    north-south axes through the centre, each in (0, 180); its edges are great
+    circles and it may hold a pole. What holds at a boundary: a
+    ``coordinate_range`` compares a source's radians with ``np.radians`` of each
+    bound, so a source placed with ``np.radians(bound)`` lies on the bound and
+    is inside (every integer bound checked); a ``sky_circle`` includes a point
+    whose separation from the centre, computed in float64, is at most the
+    radius, and a ``sky_rectangle`` one whose four edge dot products, computed
+    in float64, are not negative, so a point exactly on a circle's or
+    rectangle's edge is decided by rounding and can fall on either side.
+  * **Refused by name.** ``SkyRegion.box`` and a configuration ``shape: box``
+    raise, naming ``coordinate_range`` and ``sky_rectangle``;
+    ``SkyRegion.cone`` and ``shape: cone`` raise, naming ``sky_circle``. A
+    configuration region without ``shape`` is refused: it used to default to
+    a cone. A range from ``360`` to ``0`` (one right ascension, width 0) is
+    refused. The Python API refuses what the configuration refuses: a
+    ``sky_circle`` radius above 180 deg (it used to mean the whole sky) and a
+    centre declination outside [-90, 90], with RadioSim's own message; a
+    ``sky_rectangle`` centre outside right ascension [0, 360]. A refused configuration region reports its own error
+    only, no longer also "should be a valid tuple". ``ConeRegion`` and
+    ``BoxRegion`` are now ``SkyCircleRegion`` and ``CoordinateRangeRegion``,
+    with ``SkyRectangleRegion`` new.
+  * **Everywhere a region goes.** Every shape has ``contains``, a HEALPix mask
+    of its centre-inside pixels, a HEALPix cover, a closed-form ``area_sr``,
+    and its exact share of a union's ``area_sr``; the VizieR and RACS server
+    queries of fix 50 hold every shape (a rectangle through its
+    circumscribing circle, a range touching a pole with every right
+    ascension).
+  * **Checked independently.** ``sky_rectangle`` membership against wcslib's
+    gnomonic projection: 0 disagreements in 200,000 points per rectangle, in
+    seven rectangles (mid declination, across RA 0, holding a pole, centred
+    on each pole, 170 x 100 deg, 0.2 x 0.1 deg); points 1e-9 inside its four
+    edges in, 1e-9 outside out (8,004 each way per rectangle); its area
+    against Gauss-Bonnet on wcslib's corners (within 1e-9 relative) and a
+    30-digit quadrature of the gnomonic area element (1e-12); its HEALPix mask
+    equal to the oracle's centre-inside pixels (six rectangles, ICRS and
+    galactic, RING and NESTED, nside 32). Five unions with rectangles against
+    a 30-digit quadrature whose edges come from wcslib's corners: 1.6e-16 to
+    4.9e-13 relative. ``coordinate_range``: 0 disagreements with plain bound
+    comparisons in 200,000 points and the bounds themselves, in five ranges;
+    a source placed with ``np.radians`` of an integer bound is inside for every
+    one (180 values of each declination bound, 719 of each right-ascension
+    bound with and without a wrap), where comparing in degrees lost 12, 12, 14
+    and 62 of them (``np.degrees(np.radians(60.0))`` is 59.99999999999999).
+  * **Unchanged.** A coordinate range with the bounds of a former box selects
+    the same rows and pixels except at a bound itself, where its comparison in
+    radians and the box's in degrees can differ in the last bit: the 16 seeded
+    draw pins of
+    ``tests/characterization/test_region_draw_pins.py`` (circle, range, union)
+    are bit-identical, and the recorded VizieR requests of the WENSS and NVSS
+    test fixtures are the same text.
+
 - **Breaking:** every VizieR catalogue load states the VizieR server it asks,
   with no default (queue row 131). The setting is ``vizier_host``: a keyword of
   every VizieR loader, ``get_catalog_columns`` and
@@ -534,6 +598,63 @@ Changed
 
 Fixed
 ^^^^^
+
+- A VizieR or RACS load with a ``region`` asks the server for an area that
+  contains the region, and RadioSim's exact trim alone decides which rows are
+  inside (D30 item 1, queue row 80). Before, a VizieR box load sent VizieR's
+  own box (``-c.bd``), whose shape is not RadioSim's coordinate box, and lost
+  rows the box holds; a RACS load sent ADQL ``BOX`` and ``CIRCLE`` and so
+  depended on how CASDA defines them.
+
+  * **VizieR.** Each cone or box of the region is sent as one cone
+    (``-c.rd``): a cone with its radius plus one arcminute, a box with the
+    largest great-circle distance from its centre to a point of the box plus
+    one arcminute (``radiosim.core.sky.support.server_region``).
+  * **RACS.** Each cone or box is sent as ``BETWEEN`` ranges of declination
+    and right ascension on the columns the loader trims on, plus one
+    arcminute; a region crossing right ascension 0 becomes two right-ascension
+    ranges, a cone reaching a pole has no right-ascension range, and no ADQL
+    geometry is sent.
+  * **Measured before.** NVSS at or above 3 mJy on CfA (2026-12-02 and -03),
+    rows a box holds (a cone half a degree larger trimmed to the box by an
+    independent haversine and coordinate test) against rows loaded: 20 x 4 deg
+    at (150, +30) deg, 2,918 of 3,017; 20 x 2 deg at (45, +70), 534 of 563; 16 x
+    2 deg at (0, +50), crossing right ascension 0, 763 of 793; 40 x 2 deg at (0,
+    +84), 323 of 335; 20 x 2 deg at (200, -20), 1,431 of 1,504. All 243 lost
+    rows lay nearer the box edge farther from the equator, up to 1,232 arcsec
+    from it. Five other boxes (2 to 6 deg of right ascension, and one of 20 deg
+    at declination +87) and three 1 deg cones (one crossing right ascension 0,
+    one holding the north pole) lost none. MALS DR1 row 1333597 (queue item 41)
+    was lost from a 2 x 2 deg box whose southern edge lay 2, 5 or 10 arcsec
+    south of it, the row 0.95 deg of right ascension from the centre, and loaded
+    at 20 arcsec.
+  * **Measured after.** The same thirteen NVSS regions load every row the oracle
+    finds (0 lost, 0 extra), and row 1333597 loads in all four boxes. RACS:
+    the loader's queries were run against an existing CASDA table
+    (``AS110.racs_mid_components_v01``, because none of the registry's three
+    RACS tables, such as ``casda.racs_dr1_sources_v2021_08_v01``, was known to
+    CASDA on 2026-12-02, which this change does not address), nine regions (six
+    boxes, three cones; five crossing right ascension 0, one holding the south
+    pole): 0 rows lost before and after. A tenth, a 50 x 2 deg box at (0,
+    -89.5) deg reaching the south pole, lost 4 of its 29 rows at or above 10
+    mJy before, through ADQL ``BOX``, and 0 after (2026-12-03; the review of
+    this change found 1 lost row in the same box).
+  * **Not a region effect.** The other row of item 41, MALS DR1 866851, loads
+    in neither version: it lies 10.81 arcsec from row 1009221 of a pointing
+    whose centre is nearer (SepPtg 49.94 against 56.28 arcmin), an ``M``
+    source with ``MajFWHM`` 24.38 arcsec, so the repeat-detection rule's match
+    radius of half that (12.19 arcsec) keeps 1009221 alone.
+  * **MALS at a region edge: unchanged.** The MALS loaders trim the rows to
+    the region before choosing one detection of a source, so the rows the
+    server returns outside the region reach no MALS decision, and a
+    detection inside a region's edge can still load alone where the group's
+    other detection lies outside (the user guide's whole-table counts, 169 DR1
+    and 73 DR2 rows, still hold).
+  * **Cost.** The server's area is larger than the region (about 1.57 times
+    for a small square box, up to the whole sky for a box spanning every right
+    ascension), so a box load downloads more rows than it keeps, and
+    ``max_rows``, a limit per query, counts rows of that area outside the
+    region.
 
 - **Breaking:** synthetic sources, and every other point source, now have a
   stated reference frequency or a flat spectrum, and random test-source

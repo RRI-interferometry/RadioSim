@@ -413,7 +413,7 @@ def fake_vizier(monkeypatch):
 
 def _cone(name: str):
     ra, dec, radius = CONES_DEG[name]
-    return SkyRegion.cone(ra, dec, radius)
+    return SkyRegion.sky_circle(ra, dec, radius)
 
 
 def _load_table(table: Table, fake_vizier, region, selection: str | None = None):
@@ -1362,16 +1362,20 @@ def test_a_row_without_a_reference_frequency_raises(fake_vizier):
 @pytest.mark.parametrize(
     ("region", "max_rows", "answers"),
     [
-        (SkyRegion.cone(169.7877, -6.0254, 10 / 3600), None, ["cone_10as"]),
-        (SkyRegion.cone(169.7877, -6.0254, 1.0), None, ["cone_1deg"]),
-        (SkyRegion.cone(169.7877, -6.0254, 3.0), None, ["cone_3deg"]),
-        (SkyRegion.box(169.7877, -6.0254, 2.0, 2.0), None, ["box_2deg"]),
+        (SkyRegion.sky_circle(169.7877, -6.0254, 10 / 3600), None, ["cone_10as"]),
+        (SkyRegion.sky_circle(169.7877, -6.0254, 1.0), None, ["cone_1deg"]),
+        (SkyRegion.sky_circle(169.7877, -6.0254, 3.0), None, ["cone_3deg"]),
+        (
+            SkyRegion.coordinate_range(168.7877, 170.7877, -7.0254, -5.0254),
+            None,
+            ["box_2deg"],
+        ),
         (None, 50, ["max_rows"]),
         (
             SkyRegion.union(
                 [
-                    SkyRegion.cone(169.7877, -6.0254, 10 / 3600),
-                    SkyRegion.cone(349.4047, -42.2960, 0.5),
+                    SkyRegion.sky_circle(169.7877, -6.0254, 10 / 3600),
+                    SkyRegion.sky_circle(349.4047, -42.2960, 0.5),
                 ]
             ),
             None,
@@ -1417,7 +1421,7 @@ FILTERED_WORDING = "no fetched row passed the flux limit, row rules and region"
 @pytest.mark.parametrize(
     ("kwargs", "n_fetched", "stopped"),
     [
-        ({"region": SkyRegion.cone(169.4435, -3.9414, 10.0 / 3600.0)}, 2, False),
+        ({"region": SkyRegion.sky_circle(169.4435, -3.9414, 10.0 / 3600.0)}, 2, False),
         ({"max_rows": 1, "allow_full_catalog": True}, 1, True),
     ],
     ids=["cone", "max_rows"],

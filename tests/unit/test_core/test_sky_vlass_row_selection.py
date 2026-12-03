@@ -35,7 +35,7 @@ from astropy.table import Table
 
 from radiosim.core.precision import PrecisionConfig
 from radiosim.core.sky.loaders.vizier import core as vizier_core
-from radiosim.core.sky.operations.region import ConeRegion, SkyRegion
+from radiosim.core.sky.operations.region import SkyCircleRegion, SkyRegion
 from radiosim.core.sky.registry import VIZIER_POINT_CATALOGS, loader_registry
 from tests.fixtures.vizier_responses import (
     CATALOG_NOT_FOUND_STATUS,
@@ -249,9 +249,9 @@ def fake_vizier(monkeypatch):
     return install
 
 
-def _cone_region(radius_deg: float = VLASS_CONE_RADIUS_DEG + 0.01) -> ConeRegion:
+def _cone_region(radius_deg: float = VLASS_CONE_RADIUS_DEG + 0.01) -> SkyCircleRegion:
     ra, dec = VLASS_CONE_CENTER_DEG
-    return SkyRegion.cone(ra, dec, radius_deg)
+    return SkyRegion.sky_circle(ra, dec, radius_deg)
 
 
 def _loaded_keys(sky) -> set[tuple[float, float, float]]:
@@ -622,7 +622,10 @@ def test_union_of_overlapping_cones_loads_each_selected_row_once(fake_vizier):
     fake = fake_vizier(table, honour_constraints=True)
     ra, dec = VLASS_CONE_CENTER_DEG
     region = SkyRegion.union(
-        [SkyRegion.cone(ra - 0.1, dec, 0.7), SkyRegion.cone(ra + 0.1, dec, 0.7)]
+        [
+            SkyRegion.sky_circle(ra - 0.1, dec, 0.7),
+            SkyRegion.sky_circle(ra + 0.1, dec, 0.7),
+        ]
     )
     sky = loader_registry.loader("vlass")(
         flux_limit=0.0, region=region, precision=PRECISION, vizier_host=VIZIER_HOST
@@ -671,8 +674,8 @@ def _quality_flagged_row() -> Table:
     return flagged
 
 
-def _cone_around(row: Table) -> ConeRegion:
-    return SkyRegion.cone(
+def _cone_around(row: Table) -> SkyCircleRegion:
+    return SkyRegion.sky_circle(
         float(row["RAJ2000"][0]), float(row["DEJ2000"][0]), 10.0 / 3600.0
     )
 
@@ -775,7 +778,10 @@ def test_union_of_empty_cones_checks_every_cone(fake_vizier):
     fake = fake_vizier(row, honour_constraints=True)
     ra, dec = float(row["RAJ2000"][0]), float(row["DEJ2000"][0])
     region = SkyRegion.union(
-        [SkyRegion.cone(ra, dec, 10.0 / 3600.0), SkyRegion.cone(ra + 1.0, dec, 0.01)]
+        [
+            SkyRegion.sky_circle(ra, dec, 10.0 / 3600.0),
+            SkyRegion.sky_circle(ra + 1.0, dec, 0.01),
+        ]
     )
     sky = loader_registry.loader("vlass")(
         flux_limit=0.0, region=region, precision=PRECISION, vizier_host=VIZIER_HOST
@@ -945,7 +951,7 @@ def test_all_requested_columns_unknown_raises_naming_them(fake_vizier):
             catalog_key="vlass",
             info=_renamed_vlass_entry(),
             flux_limit=0.0025,
-            region=SkyRegion.cone(150.3, 2.3, 1.0 / 3600.0),
+            region=SkyRegion.sky_circle(150.3, 2.3, 1.0 / 3600.0),
             max_rows=None,
             allow_full_catalog=False,
             row_rules=rules,
@@ -975,7 +981,7 @@ def test_unknown_constraint_column_with_an_empty_selection_raises(fake_vizier):
             catalog_key="vlass",
             info=VIZIER_POINT_CATALOGS["vlass"],
             flux_limit=0.0025,
-            region=SkyRegion.cone(150.3, 2.3, 1.0 / 3600.0),
+            region=SkyRegion.sky_circle(150.3, 2.3, 1.0 / 3600.0),
             max_rows=None,
             allow_full_catalog=False,
             row_rules=rules,
@@ -987,7 +993,10 @@ def test_unknown_constraint_column_with_an_empty_selection_raises(fake_vizier):
 def _two_cone_union(row: Table) -> SkyRegion:
     ra, dec = float(row["RAJ2000"][0]), float(row["DEJ2000"][0])
     return SkyRegion.union(
-        [SkyRegion.cone(ra, dec, 10.0 / 3600.0), SkyRegion.cone(ra + 1.0, dec, 0.01)]
+        [
+            SkyRegion.sky_circle(ra, dec, 10.0 / 3600.0),
+            SkyRegion.sky_circle(ra + 1.0, dec, 0.01),
+        ]
     )
 
 
@@ -1287,7 +1296,7 @@ def replay_vizier(monkeypatch):
         (
             "vlass",
             VLASS_1DEG_ANSWERS,
-            {"flux_limit": 1.0e3, "region": SkyRegion.cone(150.0, 2.0, 1.0)},
+            {"flux_limit": 1.0e3, "region": SkyRegion.sky_circle(150.0, 2.0, 1.0)},
         ),
         ("vlssr", VLSSR_MAX_ROWS_ANSWERS, {"flux_limit": 1.0e6, "max_rows": 5}),
         (
@@ -1295,7 +1304,7 @@ def replay_vizier(monkeypatch):
             THREE_C_3DEG_ANSWERS,
             {
                 "flux_limit": 1.0e6,
-                "region": SkyRegion.cone(187.2779154, 2.0523883, 3.0),
+                "region": SkyRegion.sky_circle(187.2779154, 2.0523883, 3.0),
             },
         ),
     ],
@@ -1344,10 +1353,14 @@ def test_check_empty_answer_needs_an_http_response():
 
 
 def test_query_vizier_region_rejects_a_non_atomic_region():
-    with pytest.raises(TypeError, match="cone or box regions"):
+    with pytest.raises(
+        TypeError, match="sky_circle, coordinate_range or sky_rectangle regions"
+    ):
         vizier_core._query_vizier_region(
             _FakeVizier(columns=[], row_limit=-1),
-            SkyRegion.union([SkyRegion.cone(1, 2, 3), SkyRegion.cone(4, 5, 6)]),
+            SkyRegion.union(
+                [SkyRegion.sky_circle(1, 2, 3), SkyRegion.sky_circle(4, 5, 6)]
+            ),
             "X/1",
             raw=False,
         )

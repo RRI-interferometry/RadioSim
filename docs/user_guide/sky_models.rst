@@ -253,6 +253,96 @@ required in ``SkyProvenance`` and in a source's ``provenance_override`` when
 Under the ``fast`` preset a catalogue stores RA and Dec as float32, an error of
 up to 2.4e-7 rad in each angle. The subtraction uses the positions as stored.
 
+Sky Regions
+-----------
+
+A ``region`` restricts a loader, a recipe or ``SkyModel.filter_region`` to
+part of the sky. There are three shapes, each chosen by name, and a union of
+them; no shape is a default. What holds at a boundary is stated with each
+shape below.
+
+``sky_circle``
+   Every point within ``radius_deg`` of a centre by great-circle separation
+   (``separation <= radius``, computed in float64). A point exactly on the
+   boundary is decided by that computed separation, whose rounding can put it
+   on either side. The radius is in (0, 180]; 180 deg is the whole sky.
+
+``coordinate_range``
+   Explicit bounds ``ra_min_deg``, ``ra_max_deg``, ``dec_min_deg``,
+   ``dec_max_deg``. Right ascension runs eastward from the minimum to the
+   maximum; a minimum greater than the maximum wraps through 0 (``350`` to
+   ``10`` is 20 deg wide), and ``0`` to ``360`` is every right ascension.
+   Declinations lie in [-90, 90]; a bound may be a pole exactly, and the
+   range then holds that pole whatever its right ascension. A range cannot
+   extend across a pole: such a region is a ``sky_rectangle``. A source's
+   coordinates are compared in radians with ``np.radians`` of each bound, so a
+   source placed with ``np.radians(bound)`` lies on the bound and is inside.
+   ``360`` to ``0`` (one right ascension) is refused.
+
+``sky_rectangle``
+   A rectangle on the gnomonic plane tangent at a centre: it spans
+   ``tan(width_deg / 2)`` on each side along the east-west axis and
+   ``tan(height_deg / 2)`` along the north-south axis, so ``width_deg`` and
+   ``height_deg`` are its full angular width and height measured through the
+   centre. Its edges are great-circle arcs, it may hold a pole, and each side
+   is below 180 deg (a gnomonic plane covers less than a hemisphere). At a
+   centre on a pole the axes follow the centre's right ascension. A point is
+   inside when each of four edge dot products, computed in float64, is not
+   negative; a point exactly on an edge is decided by that computed value and
+   can fall on either side.
+
+.. code-block:: yaml
+
+   sky_model:
+     region:
+       shape: coordinate_range
+       ra_min_deg: 350.0
+       ra_max_deg: 10.0
+       dec_min_deg: -35.0
+       dec_max_deg: -25.0
+     sources:
+       - kind: nvss
+         region:                      # a source's own region replaces the global one
+           - shape: sky_circle        # a list is a union
+             center_ra_deg: 83.6
+             center_dec_deg: 22.0
+             radius_deg: 5.0
+           - shape: sky_rectangle
+             center_ra_deg: 180.0
+             center_dec_deg: 89.0
+             width_deg: 10.0
+             height_deg: 6.0
+         options:
+           vizier_host: vizier.cfa.harvard.edu
+
+.. code-block:: python
+
+   from radiosim.core.sky.operations.region import SkyRegion
+
+   circle = SkyRegion.sky_circle(ra_deg=83.6, dec_deg=22.0, radius_deg=5.0)
+   band = SkyRegion.coordinate_range(350.0, 10.0, -35.0, -25.0)
+   patch = SkyRegion.sky_rectangle(ra_deg=180.0, dec_deg=89.0, width_deg=10.0, height_deg=6.0)
+   region = SkyRegion.union([circle, band, patch])
+
+The retired ``box`` (``width_deg``, ``height_deg``), whose width read either
+as a span of right ascension or as an angle on the sky, is refused with the
+names of both replacements, and ``cone`` is refused with the name
+``sky_circle``; a region without a ``shape`` is refused too.
+
+What was checked: ``sky_rectangle`` membership agreed with wcslib's gnomonic
+(``TAN``) projection through ``astropy.wcs`` at every one of 200,000 points in
+each of seven rectangles (at mid declination, across RA 0, holding a pole,
+centred on each pole, 170 x 100 deg, and 0.2 x 0.1 deg), its area with
+Gauss-Bonnet on wcslib's corners to 1e-9 relative and with a quadrature of the
+gnomonic area element to 1e-12, and its HEALPix mask with the centre-inside
+pixels of that oracle; a ``coordinate_range`` agreed with plain bound
+comparisons at every one of 200,000 points in each of five ranges (across RA
+0, ending at 360, a polar cap, touching the south pole), and a source placed
+with ``np.radians`` of an integer bound was inside for every integer value of
+each of the four bounds. ``region.area_sr()``
+is exact for every shape and for unions: five unions holding rectangles agreed
+with a 30-digit quadrature to better than 5e-13 relative.
+
 Available Sky Models
 --------------------
 
@@ -331,7 +421,7 @@ holds: it loads as the correctly rounded thousandth of the parsed double, which
 in 3,000 rows (2 deg cone at (298.8, -19.4) deg, CfA, 2026-12-01) was the double
 nearest the printed thousandth every time.
 
-``max_rows`` is a limit per query: a union of cones makes one query per cone.
+``max_rows`` is a limit per query: a union makes one query per member.
 A load that reached it warns and says so in ``provenance.notes`` ("VizieR
 stopped the query at max_rows=..."), because it is not a complete sample down
 to the flux limit, and because VizieR does not fix which rows it sends: six
@@ -348,6 +438,33 @@ holds 488.2 mJy) and lie 0.94 to 0.98 deg from the centre.
 A ``max_rows`` of 0 (which astroquery would read as no limit), a negative
 number or ``True`` raises before any request, also inside
 ``realistic_foreground``.
+
+**Which rows a region loads.** A load with a ``region`` asks the server for an
+area that contains the region, and RadioSim's own trim (the region's
+``contains``) alone decides which rows are inside. A VizieR load sends each
+part of the region as one cone: a sky circle with its radius plus one
+arcminute, a coordinate range with the largest great-circle distance from its
+middle to a point of the range plus one arcminute, a sky rectangle with the
+distance from its centre to a corner plus one arcminute. VizieR's own box query
+is not used, because its shape is not RadioSim's: through it, an NVSS box (now
+a coordinate range) of 20 x 4 deg
+centred at (150, +30) deg loaded 2,918 of the 3,017 rows at or above 3 mJy
+that the box holds, and the boxes 20 x 2 deg at (45, +70), 16 x 2 deg at
+(0, +50), 40 x 2 deg at (0, +84) and 20 x 2 deg at (200, -20) lost 29 of 563,
+30 of 793, 12 of 335 and 73 of 1,504; the rows lost lay near the edge farther
+from the equator, and every one of those boxes loads in full through the
+enclosing cone (CfA, 2026-12-02 and -03; the full count of each box is that of
+a cone half a degree larger trimmed to the box). No cone load lost a row in
+the same measurement. A RACS load sends each part as declination and
+right-ascension ranges on the columns RadioSim trims on (a rectangle as those
+of its circumscribing circle, a range touching a pole with every right
+ascension), a region crossing right ascension 0 as two ranges, and no ADQL
+``BOX`` or ``CIRCLE``. The server's area is larger than the region, by up to
+about the factor between a coordinate range and its enclosing cone (1.57 for
+a small square, more for a long thin range, up to the whole catalogue for a
+range spanning every right ascension), so a load
+downloads more rows than it keeps, and ``max_rows`` counts rows of that area
+outside the region.
 
 **Which VizieR server answers: the** ``vizier_host`` **setting.** Every
 VizieR load names the server it asks, and there is no default. In Python it is
@@ -467,7 +584,7 @@ excluding sidelobes.
    from radiosim.core.sky.operations.region import SkyRegion
 
    precision = PrecisionConfig.standard()
-   region = SkyRegion.cone(150.0, 2.0, 1.0)
+   region = SkyRegion.sky_circle(150.0, 2.0, 1.0)
    sky = load_vlass(
        region=region, precision=precision,
        vizier_host="vizier.cfa.harvard.edu",
@@ -509,7 +626,7 @@ and are not judged by the rules. Rows that
 fail a rule among rows that pass are dropped with a warning. An answer that is
 not a catalogue answer (an HTTP error, an outage page, an error VOTable), or
 that reports an error beside its rows, raises naming the server, the table and
-the cone or box; no answer is cached, so a retry asks the server again. Every
+the region part; no answer is cached, so a retry asks the server again. Every
 VizieR loader asks for, and reads, only the one table its registry entry names
 (``VIZIER_POINT_CATALOGS[key].vizier_table``, e.g. ``J/ApJS/255/30/comp``),
 never another table of the same catalogue. A ``max_rows`` load without a
@@ -633,7 +750,7 @@ Whole table at flux limit 0 (CfA mirror, 2026-11-25): ``sources`` loads
    from radiosim.core.sky.operations.region import SkyRegion
 
    precision = PrecisionConfig.standard()
-   region = SkyRegion.cone(0.0, 75.2, 1.0)
+   region = SkyRegion.sky_circle(0.0, 75.2, 1.0)
    sky = load_wenss(
        region=region, precision=precision,
        vizier_host="vizier.cfa.harvard.edu",
@@ -828,7 +945,7 @@ detection from a nearer pointing.
    from radiosim.core.sky.operations.region import SkyRegion
 
    precision = PrecisionConfig.standard()
-   region = SkyRegion.cone(169.7877, -6.0254, 0.5)
+   region = SkyRegion.sky_circle(169.7877, -6.0254, 0.5)
    spw2 = load_mals(
        release="dr1", flux_limit=1e-3, region=region, precision=precision,
        vizier_host="vizier.cfa.harvard.edu",
@@ -1112,7 +1229,7 @@ holds them without the group's detection from a nearer pointing.
    from radiosim.core.sky.operations.region import SkyRegion
 
    precision = PrecisionConfig.standard()
-   region = SkyRegion.cone(169.7877, -6.0254, 0.5)
+   region = SkyRegion.sky_circle(169.7877, -6.0254, 0.5)
    real = load_mals(
        flux_limit=1e-3, region=region, precision=precision,
        vizier_host="vizier.cfa.harvard.edu",
@@ -1406,7 +1523,8 @@ not the brightest). A ``region`` restricts the diffuse and catalogue layers
 alike. The combined sky's coverage is then the region (``PARTIAL_SKY`` with
 the region's footprint) when ``bright_catalog_kwargs`` and ``diffuse_kwargs``
 give no other ``region`` (one built from the same numbers counts as the same:
-a cone or box of equal centre and size, a union only as the same object) and
+a circle, range or rectangle of the same kind and numbers, a union only as the
+same object) and
 the diffuse loader declares full-sky coverage or a footprint that contains the
 region's. Otherwise, for a catalogue without a packaged survey footprint such
 as GLEAM, it is ``UNKNOWN``; that includes a ``provenance`` in
@@ -1573,7 +1691,7 @@ Expect this loader to produce the brighter, count-consistent sky; see
 ``radiosim/core/sky/loaders/extragalactic.py`` for the full deviation
 list.
 
-**Region-limited draws.** With a ``region`` (cone, box, or union), the
+**Region-limited draws.** With a ``region`` (any shape or a union), the
 expected source count is ``λ = counts_per_sr × region.area_sr()`` in every
 mode and representation, the value the loader logs and records in the
 provenance notes, and every source lies inside the region, however small the
@@ -1584,7 +1702,7 @@ every pixel that *intersects* the region
 (``SkyRegion.healpix_cover``, not the centre-inside ``healpix_mask``), place
 each source uniformly inside its pixel at 1/256 of the pixel scale, and
 reject those outside the region, so a boundary pixel contributes only its
-in-region share and a cone smaller than a pixel still receives its expected
+in-region share and a circle smaller than a pixel still receives its expected
 sources. The 1/256 child granularity biases ``λ`` by at most about
 ``perimeter × (pixel scale / 256) / area`` (below 0.15% for the sub-degree to
 few-degree regions tested at ``nside`` 32-128). A region-limited
@@ -1595,11 +1713,11 @@ the flux of in-region sources. Cropping it again with
 boundary flux.
 
 ``region.area_sr()`` is the exact solid angle for every region shape:
-closed forms for a cone and a box, and for a union the exact union solid
-angle, independent of any pixelization (disjoint members sum, two
-overlapping cones subtract their closed-form lens, and any other overlap is
-integrated exactly in ``sin(dec)`` between the declinations where member
-boundaries meet). So the logged ``λ``, the ``max_sources`` guard and the
+closed forms for a circle, a coordinate range and a rectangle, and for a union
+the exact union solid angle, independent of any pixelization (disjoint
+members sum, two overlapping circles subtract their closed-form lens, and any
+other overlap is integrated exactly in ``sin(dec)`` between the declinations
+where member boundaries meet). So the logged ``λ``, the ``max_sources`` guard and the
 isotropic draw use the same area that the clustered and HEALPix draws
 realize, for unions of sub-degree members too.
 

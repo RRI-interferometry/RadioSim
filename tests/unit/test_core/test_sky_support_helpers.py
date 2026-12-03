@@ -22,7 +22,7 @@ from radiosim.core.sky.containers import (
     SkyFootprint,
 )
 from radiosim.core.sky.containers.constants import SYNCHROTRON_SPECTRAL_INDEX
-from radiosim.core.sky.operations.region import BoxRegion
+from radiosim.core.sky.operations.region import CoordinateRangeRegion
 from radiosim.core.sky.support.backend_helpers import maybe_asarray
 from radiosim.core.sky.support.brightness import (
     healpix_flux_row_to_brightness_temp,
@@ -440,7 +440,7 @@ def test_coverage_provenance_full_sky():
 
 
 def test_coverage_provenance_partial_from_region():
-    region = BoxRegion(ra_deg=180.0, dec_deg=0.0, width_deg=20.0, height_deg=20.0)
+    region = CoordinateRangeRegion(170.0, 190.0, -10.0, 10.0)
     cov = coverage_provenance(is_full_sky=False, nside=64, region=region)
     assert cov.sky_coverage == SkyCoverage.PARTIAL_SKY
     assert isinstance(cov.coverage_footprint, SkyFootprint)
@@ -452,7 +452,7 @@ def test_coverage_provenance_partial_from_region():
 
 def test_coverage_provenance_matches_diffuse_call_site():
     # Reproduce the diffuse.py / synthetic.py inline decision.
-    region = BoxRegion(ra_deg=10.0, dec_deg=-30.0, width_deg=30.0, height_deg=15.0)
+    region = CoordinateRangeRegion(355.0, 25.0, -37.5, -22.5)
     # The diffuse/synthetic call sites use region.footprint() with the
     # default footprint nside; the helper defaults to the same.
     coverage_footprint = region.footprint()
@@ -582,7 +582,7 @@ def test_resolve_combine_precision_prefers_explicit():
 
 
 def test_apply_point_region_filter_matches_manual_mask():
-    region = BoxRegion(ra_deg=180.0, dec_deg=0.0, width_deg=20.0, height_deg=20.0)
+    region = CoordinateRangeRegion(170.0, 190.0, -10.0, 10.0)
     ra = np.deg2rad(np.array([170.0, 180.0, 190.0]))
     dec = np.deg2rad(np.array([0.0, 0.0, 0.0]))
     flux = np.array([1.0, 2.0, 3.0])
@@ -630,8 +630,8 @@ def test_vizier_region_filter_equivalent_to_shared_helper():
     )
     region = SkyRegion.union(
         [
-            SkyRegion.cone(10.0, -10.0, 5.0),
-            SkyRegion.cone(30.0, 10.0, 5.0),
+            SkyRegion.sky_circle(10.0, -10.0, 5.0),
+            SkyRegion.sky_circle(30.0, 10.0, 5.0),
         ]
     )
     via_helper = _apply_region_and_dedup(sources=sources, region=region)

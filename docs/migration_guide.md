@@ -1523,6 +1523,40 @@ platform, take the measured `raw cube sha256` from the failure message, check
 that it is byte-stable across two runs, and record it as a new observation.
 The earlier values are void. No other pin moved.
 
+## Sky regions are named shapes (2026-12-03)
+
+The `box` region is retired: its `width_deg` read either as a span of right
+ascension or as an angle on the sky. `cone` is renamed `sky_circle`, and a
+region now always names its shape. A region that uses an old name, or no
+`shape`, is refused with the names of the replacements.
+
+| Before | Now |
+| --- | --- |
+| `shape: cone` (or no `shape`), `center_ra_deg`, `center_dec_deg`, `radius_deg` | `shape: sky_circle`, same fields |
+| `shape: box`, `center_ra_deg: a`, `center_dec_deg: d`, `width_deg: w`, `height_deg: h` (a span of RA, as RadioSim used it) | `shape: coordinate_range`, `ra_min_deg: a - w/2`, `ra_max_deg: a + w/2` (each taken modulo 360; `0` and `360` for a full circle), `dec_min_deg: d - h/2`, `dec_max_deg: d + h/2` (cut at -90 and 90) |
+| a box meant as an angle on the sky | `shape: sky_rectangle`, `center_ra_deg`, `center_dec_deg`, `width_deg`, `height_deg` (each below 180) |
+| `SkyRegion.cone(ra, dec, r)` | `SkyRegion.sky_circle(ra, dec, r)` |
+| `SkyRegion.box(ra, dec, w, h)` | `SkyRegion.coordinate_range(ra - w/2, ra + w/2, dec - h/2, dec + h/2)` (wrapped and cut as above) or `SkyRegion.sky_rectangle(ra, dec, w, h)` |
+| `ConeRegion`, `BoxRegion` | `SkyCircleRegion`, `CoordinateRangeRegion`; `SkyRectangleRegion` is new |
+
+The coordinate range is the old box's meaning, and in the measured cases (the
+16 seeded region-draw pins, the WENSS and NVSS request fixtures) its draws,
+pixels and VizieR requests are identical to the box's; its area and cover are
+computed from the bounds, so they can differ from the box's in the last bits.
+One difference: a range whose declination bound is a pole now holds that pole
+at every right ascension, where the box kept only the pole points of
+its right-ascension span. A range cannot extend across a pole (the old box was
+cut there); use `sky_rectangle` for a region that does. A range has no width
+limit of 360 to clamp: give `0` and `360` for every right ascension.
+
+At a bound itself the range and the box can differ in the last bit: the range
+compares a source's radians with `np.radians` of each bound, where the box
+converted the source back to degrees. A source placed with `np.radians(60.0)`
+on a declination bound of 60 is now inside; the box lost it, since
+`np.degrees(np.radians(60.0))` is 59.99999999999999. `360` to `0` is refused,
+and `SkyRegion.sky_circle` refuses a radius above 180 deg, which used to mean
+the whole sky (give 180).
+
 ## The VizieR host is required (2026-12-02)
 
 Every VizieR catalogue load names the VizieR server it asks, and there is no
