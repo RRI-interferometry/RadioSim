@@ -627,8 +627,8 @@ the change. The reader refuses a `5.0.0` file without the attribute, or with
 any other value, by name. Schema `4.0.0` files are rejected with
 `UnsupportedSchemaVersionError` and are not upgraded in place; re-run the
 simulation to write a `5.0.0` file. A result loaded from HDF5 is not
-re-exported, so a stored `4.0.0` result has no conversion path. A declaration
-on the in-memory `SimulationResult` is still pending.
+re-exported, so a stored `4.0.0` result has no conversion path. The in-memory
+`SimulationResult` (and a loaded one) declares it as `result.pol_convention`.
 
 ### HDF5 schema `4.0.0`
 
@@ -2013,7 +2013,7 @@ the set of services a configuration will actually reach. A custom loader that
 imports a network client and declares no service is now a test failure, not a
 silent one.
 
-## m-mode: receptor frames, full-efield beams, Gaussians and Q/U transport (2026-12-03)
+## m-mode: receptor frames, full-efield beams, Gaussians and Q/U transport; physical Q/U rotation in both solvers (2026-12-03)
 
 The `mmode` solver now runs every `receptors.frame`, the analytic `short_dipole`
 and BeamFITS beams under `uvbeam_peak_common_v1`, aperture-physics legs and
@@ -2026,10 +2026,18 @@ change:
   run is rejected after the sky loads (`ReceptorFrameRequiredError`); it used to
   run as `celestial`. `frame: celestial` keeps the earlier receptor model.
 - **Write `harmonic_convention: radiosim.shaw-polarized-harmonics.v2`** in
-  `execution.mmode`; `v1` is rejected. The linear field `Q_H + i U_H` is now
+  `execution.mmode`; `v1` is rejected with a message naming `v2`. The linear field `Q_H + i U_H` is now
   expanded in spin `-2` harmonics, which a smooth polarization field is
   band-limited in. Packed polarized coefficients from `v1` are not
   interchangeable with `v2` ones.
+- **Polarized `rime` results move slightly too**: both solvers now transport Q
+  and U by the physical rotation of the catalogue basis (the rotation part of
+  the tangent map) rather than the image of North alone (owner decision R2).
+  The angle changes by 6.7e-9 rad median, 1.3e-6 rad at 10 deg from the Sun
+  and 1.3e-4 rad at 1 deg; six `rime` production characterization cubes moved
+  by 2.7e-10 to 4.9e-10 of their peak.
+- **`result.pol_convention`** is `"sum"` on every in-memory and loaded result,
+  matching the HDF5 root attribute and the `UVData` projection.
 - **Expect every m-mode `scientific_sha256` to change**, and polarized results
   to change by the Q/U transport (about `2 chi` of the linear polarization,
   `chi` the ICRS-to-CIRS North angle: 1.29e-3 rad at RA 30, Dec -25 deg and

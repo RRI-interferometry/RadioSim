@@ -10,8 +10,10 @@ Added
 ^^^^^
 
 - **Breaking:** the ``mmode`` solver gains the receptor frames, full 2x2 beams,
-  Gaussian sources and the ICRS-to-CIRS transport of Q and U (owner decisions
-  D01, D02, D13, D14, R2 and R5-1; queue row 103, stage A). Every m-mode
+  Gaussian sources and the ICRS-to-CIRS transport of Q and U, both solvers
+  transport Q and U by the physical rotation of the basis, and every result
+  declares its Stokes convention (owner decisions D01, D02, D06, D13, D14, R2
+  and R5-1; queue rows 103 stage A, 113 and 95). Every m-mode
   ``scientific_sha256`` changes: the m-mode solver modules hash their own
   source bytes into the frame certificate, and the input identity now records
   the receptor frame, mount and full-efield flag of every antenna.
@@ -49,20 +51,49 @@ Added
     ICRS-to-CIRS map (``icrs_to_cirs_tangent_angle``, sharing the derivative
     code with the ``rime`` solver's transport). The ledger, the certificate's
     direct oracle and the input identity read the transported values.
+  - **Q/U transport angle, both solvers (R2).** The angle is now the physical
+    rotation of the catalogue basis -- the rotation part of the polar
+    decomposition of the tangent map, from the images of both North and East
+    (``tangent_rotation_angle``) -- instead of the image of North alone, under
+    ``rime`` (``tangent_basis_angle``, point and HEALPix paths) and ``mmode``
+    alike, so the two solvers agree. Light deflection shears the map, so the
+    two differ: 6.7e-9 rad median over 20,000 random directions (6.8e-9 rad
+    for the ICRS-to-CIRS map), 9.9e-9 rad at 90 deg from the Sun, 1.3e-6 rad at
+    10 deg, 1.3e-4 rad at 1 deg and 5.3e-4 rad at 0.5 deg (36 directions per
+    ring, 2025-01-01 and 2025-06-01). Six ``rime`` production characterization
+    cubes move on osx-arm64 (py311 and py312, each reproduced in two fresh
+    processes), by 2.7e-10 to 4.9e-10 of their peak: ``healpix_polarized``
+    ``6a40c8c4...`` to ``5b0f8699...`` (py311) and ``fef7a21a...`` to
+    ``f28922c3...`` (py312); ``heterogeneous_receptor_bases`` ``404945a3...``
+    to ``a60a6ca9...``; ``point_gaussian_morphology`` ``f37580e2...`` to
+    ``a8bde5b8...``; ``point_polarized_2times`` ``ff856759...`` to
+    ``b6155735...``; ``point_squint_rotated_linear_receptor`` ``408f66cc...``
+    to ``69e31e62...``; the full-efield sky-frame cube ``a1f81492...`` to
+    ``c645c316...`` (the same digest in both Python cells where it was before).
+    Other platform cells still need a measurement.
+  - **Stokes convention of a result (D06).** ``SimulationResult`` and
+    ``LoadedSimulationResult`` declare ``pol_convention == "sum"``
+    (``I = XX + YY``), the value the HDF5 file and the ``UVData`` projection
+    declare; it enters neither fingerprint.
   - **Fixed polarization.** Rows marked ``fixed_polarization_mask`` (a BBS file
     read with ``polarization_spectrum: fixed``) keep Q, U and V in Jy under
     ``mmode`` too (``mmode_fixed_polarization`` is gone).
   - **Spin pairing (harmonic convention v2).** The linear field
     ``Q_H + i U_H`` is expanded in spin ``-2`` harmonics and its conjugate in
     spin ``+2``; ``execution.mmode.harmonic_convention`` is now
-    ``radiosim.shaw-polarized-harmonics.v2`` and ``v1`` is rejected. Under the
+    ``radiosim.shaw-polarized-harmonics.v2`` and ``v1`` is rejected with
+    guidance naming ``v2``. This was a defect of the earlier releases: under the
     old pairing a smooth polarization field converged as ``1/l``: the
     projection of one fixed vector onto the sky, exactly degree 2 in the
     spin ``-2`` harmonics (coefficients at most 2.3e-15 above ``l = 2``), had
     coefficients 1.3e-2 at ``l = 40`` in the spin ``+2`` ones, and the
     short-dipole kernel's spin-2 transfer fell to 6.5e-15 by ``l = 24`` with
     the new pairing against 1.9e-2 at ``l = 40`` with the old (quadrature
-    ``nside`` 32). Point-source results converge to the same limit either way.
+    ``nside`` 32). Against an independent direct sum (horizon-free,
+    ``lmax = 24``) the polarized short dipole missed by 1.3e-2 with the old
+    pairing and agrees to 2.6e-13 with the new; the unpolarized one agrees to
+    3.7e-14 either way. Point-source results converge to the same limit under
+    both pairings, the old one slowly.
   - **Horizon-free tier for** ``ludwig3``. The truncation gate's horizon-free
     shell samples a beam at ``abs(alt)``; for a ``ludwig3`` antenna it now also
     multiplies the response by ``1 - (1 - u)**8``, exactly 1 on the visible sky
@@ -80,15 +111,20 @@ Added
     visibility): 2.6e-13 for the polarized short dipole, 3.7e-14 unpolarized,
     3.8e-14 for two Gaussians (FWHM 2 x 1 and 1.5 x 0.67 deg) in Stokes I,
     4.4e-14 for them polarized on the dipole, and 3.8e-14 for an aperture with
-    two support legs, a coma and a defocus mode; the solver's own kernel along
+    two support legs, a coma and a defocus mode, and 4.3e-13 for rows with
+    ``fixed_polarization_mask`` on two channels (spectral index -0.8; scaling
+    their Q, U and V with Stokes I instead misses by 2.1e-2); the solver's own
+    kernel along
     the sources' paths matches it to 2.8e-13 to 2.9e-13 for ``celestial``,
     ``az_za`` and ``ludwig3``. Against this sum, the Gaussians as points miss
     by 1.4e-3 and 1.3e-3, the run without the transport by 1.8e-3 and with the
     transport's sign reversed by 3.6e-3.
   - **Public runs** (``lmax = mmax = 16``, quadrature ``nside`` 8; largest
     visibility 0.82 to 1.58 Jy): ``celestial``, ``ludwig3``, the short dipole,
-    the Gaussians in Stokes I, the Gaussians polarized under ``ludwig3``, and
-    the aperture pass the gate (horizon-free shell 5.5e-13, 1.22e-8, 7.8e-13,
+    the Gaussians in Stokes I, the Gaussians polarized under ``ludwig3``, the
+    aperture and the fixed-polarization rows (horizon-free shell 8.4e-11 Jy,
+    factor 4.04, rime gap equal to its 0.1474 Jy deficit to 1.4e-6 Jy) pass the
+    gate (horizon-free shell 5.5e-13, 1.22e-8, 7.8e-13,
     2.5e-13, 1.19e-8 and 3.3e-13 Jy against limits of 1.0e-8 to 1.6e-8 Jy;
     convergence factors 3.34, 3.35, 3.03, 2.88, 3.34 and 3.04). ``az_za`` is
     refused by it (horizon-free shell 4.0e-3 Jy against 1.4e-8), its frame
@@ -107,12 +143,12 @@ Added
     Gaussian run costs more: 1039 s against about 200 s for the same sources
     as points, every quadrature point being a direction of the certificate.
   - **Characterization pins moved** (``scientific_sha256``, osx-arm64-py311):
-    ``mmode_single_scalar_mode`` ``3bb674a9...`` to ``7ed6b7da...``,
-    ``mmode_point_stokes_i`` ``aa1fb642...`` to ``10b9c778...``,
-    ``mmode_point_full_stokes`` ``e10c8bb8...`` to ``3862fc18...``,
-    ``mmode_circular_receptor`` ``1e68c61d...`` to ``755702b8...``; and the
+    ``mmode_single_scalar_mode`` ``3bb674a9...`` to ``31a97308...``,
+    ``mmode_point_stokes_i`` ``aa1fb642...`` to ``e6ac69ea...``,
+    ``mmode_point_full_stokes`` ``e10c8bb8...`` to ``7e15be5f...``,
+    ``mmode_circular_receptor`` ``1e68c61d...`` to ``c9a6058a...``; and the
     point-only run of ``test_mmode_point_shapes.py`` ``ae648cc8...`` to
-    ``6989e1b2...``. The two scalar families' cubes and gate statistics are
+    ``d7617fc6...``. The two scalar families' cubes and gate statistics are
     unchanged (the Stokes-I family cube is bit-identical); the two polarized
     families' cubes move by 1.3e-2 and 1.4e-2 of their largest visibility.
 
@@ -229,7 +265,8 @@ Added
   schema ``4.0.0`` files with ``UnsupportedSchemaVersionError`` (re-run the
   simulation; there is no upgrade path). The same run gave the same
   ``scientific_sha256`` and ``provenance_sha256`` before and after the change.
-  A declaration on the in-memory ``SimulationResult`` is still pending. The
+  The in-memory ``SimulationResult`` declares it too (``pol_convention``; see
+  the m-mode entry above). The
   Measurement Set and UVFITS readers name a missing or unknown flag value
   themselves; pyuvdata's reader refused such values only with a general
   error.

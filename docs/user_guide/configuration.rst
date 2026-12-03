@@ -576,8 +576,8 @@ RadioSim computes with the coherency
 result, HDF5, summary JSON and the ``UVData`` object of
 ``project_simulation_result`` hold it. That object declares it
 (``pol_convention="sum"``), and so does a native HDF5 file, through the root
-attribute ``pol_convention = "sum"`` of schema ``5.0.0``. A declaration on the
-in-memory ``SimulationResult`` itself is still pending. CASA forms Stokes I
+attribute ``pol_convention = "sum"`` of schema ``5.0.0``, and so does the
+in-memory result (``SimulationResult.pol_convention``). CASA forms Stokes I
 as ``(XX + YY) / 2``, the ``avg`` convention, and so reads half the flux of a
 ``sum`` file:
 
