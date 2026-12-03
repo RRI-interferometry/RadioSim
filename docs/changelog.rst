@@ -599,6 +599,53 @@ Changed
 Fixed
 ^^^^^
 
+- **Breaking:** no frequency is chosen for the caller in the synthetic-source
+  and reference-frequency paths left by decision D09, and ``create_test_sources``
+  checks its arguments as config validation does (queue row 123). What changes:
+
+  - ``materialize_point_sources_model(lossy=True)`` (and
+    ``prepare_sky_model(..., allow_lossy=True)``) with no ``frequency`` and no
+    model ``reference_frequency`` refuses a map of several channels, naming
+    them; a map of 100, 150 and 200 MHz was read at 100 MHz without a word. A
+    map of one channel needs nothing. A ``frequency`` that is not positive and
+    finite is refused; ``0`` used to count as not given. The ``Simulator``
+    still states its first observation channel under
+    ``visibility.allow_lossy_point_materialization``.
+  - ``per_source_reference_frequencies`` returns each row's own reference
+    frequency and no longer takes ``model_reference_frequency``. It gave the
+    model's to every row of a model where no row had one, so in one combined
+    sample two flat 0 Hz rows of a 150 MHz model were stored at 150 MHz while
+    the flat 0 Hz row of a model with a 120 MHz source kept 0 Hz. Such rows
+    are flat (``PointSourceData`` admits no other), so no flux changes. A flat
+    sky without a model ``reference_frequency`` can now be re-anchored with
+    ``with_reference_frequency`` (it was refused), and ``write_bbs`` gives a
+    source without a reference frequency the format line's value
+    (``reference_frequency_hz``, else the model's), where it refused one beside
+    a source with a reference frequency and wrote the model's frequency over a
+    given ``reference_frequency_hz``.
+  - ``create_test_sources`` refuses a ``num_sources`` that is not an integer
+    of at least 1 and a ``flux_range`` that is not two finite, non-negative
+    bounds with ``low <= high``; ``load_test_sources`` refuses
+    ``flux_min > flux_max``. Before, in the sample of the fix note:
+    ``num_sources=0`` gave an empty sky; ``(10, 1)`` gave a ring with fluxes
+    10, 7, 4, 1 Jy and a numpy error in random mode; ``(nan, 1)`` and
+    ``(1, inf)`` gave NaN fluxes in a ring; ``(-5, 1)`` gave negative
+    fluxes; a third bound was ignored; ``-3``, ``2.5`` and ``True`` sources
+    raised numpy errors.
+  - ``distribution="random"`` measures each declination in a band that
+    crosses the equator from the band edge in its own hemisphere. In a sample
+    of 336 bands (36 chosen, 300 drawn; 400 draws each), the largest error in
+    degrees against a 60-digit inverse of the band's CDF, in units of the
+    double spacing at the band edge of larger modulus, fell from 29 to 3.3 in
+    the 214 bands that cross the equator; the draws of the other 122 bands
+    are bit-identical and their largest error stays 2.4. Right ascensions and
+    fluxes for a seed do not change; no shipped configuration draws a band
+    that crosses the equator.
+  - ``to_pyradiosky`` loses its 100 MHz fallback for a model without
+    reference frequencies. It could not be reached: every point source carries
+    its own reference frequency, 0 Hz on a flat row, and that is what is
+    written.
+
 - A VizieR or RACS load with a ``region`` asks the server for an area that
   contains the region, and RadioSim's exact trim alone decides which rows are
   inside (D30 item 1, queue row 80). Before, a VizieR box load sent VizieR's

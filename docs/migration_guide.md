@@ -1406,6 +1406,41 @@ Characterization: the eight `osx-arm64-py311` and `osx-arm64-py312` cells of
 are re-measured, each in two fresh processes. The tables hold no cell of
 another platform, and none could be measured.
 
+## Stated frequencies and test-source arguments (2026-12-03)
+
+- **`materialize_point_sources_model(lossy=True)` needs a stated channel.**
+  With no `frequency` and no model `reference_frequency`, a map of several
+  channels is refused; it read the first channel. Pass `frequency=` (Hz), to
+  `prepare_sky_model(..., allow_lossy=True)` as well. A map of one channel
+  needs nothing, and a frequency that is not positive and finite is refused
+  (`0` used to mean "not given").
+- **No model-level reference frequency stands in for a row's.**
+  `per_source_reference_frequencies(point)` returns each row's own value and
+  no longer takes `model_reference_frequency`. Under D09 such a row is flat
+  and nothing reads its reference, so no flux changes; what changes:
+  - combining models keeps 0 Hz on such rows (they took their model's
+    `reference_frequency` when no row of that model had one), so a combined
+    model's `reference_frequency` is the one its rows with a reference share;
+  - `SkyModel.with_reference_frequency` re-anchors a sky whose rows have no
+    reference frequency, leaving their fluxes unchanged (it refused one without
+    a model `reference_frequency`);
+  - `write_bbs` gives a source without a reference frequency the format line's
+    value, which is `reference_frequency_hz` or else the model's
+    `reference_frequency`. It refused such a source when another source had a
+    reference frequency, and wrote the model's frequency even where
+    `reference_frequency_hz` was given.
+- **`create_test_sources` and `load_test_sources` check their arguments as
+  config validation does.** `num_sources` must be an integer of at least 1
+  (`0` gave an empty sky); `flux_range` must be two finite, non-negative bounds
+  with `low <= high` (reversed bounds gave a ring with descending fluxes or a
+  numpy error; NaN or infinite bounds gave NaN fluxes in a ring; a third value
+  was ignored). `load_test_sources` refuses `flux_min > flux_max`.
+- **Random declinations in a band that crosses the equator move by rounding.**
+  Draws in other bands, and right ascensions and fluxes, do not change for a
+  seed.
+- `to_pyradiosky` has no 100 MHz fallback any more; it could not be reached,
+  since every point source carries its own reference frequency.
+
 ## Bright-source subtraction measures what detection leaves (2026-12-03)
 
 - Candidates whose fitting patches share a pixel are fitted together, so every
