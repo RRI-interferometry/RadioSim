@@ -278,7 +278,7 @@ holds: it loads as the correctly rounded thousandth of the parsed double, which
 in 3,000 rows (2 deg cone at (298.8, -19.4) deg, CfA, 2026-12-01) was the double
 nearest the printed thousandth every time.
 
-``max_rows`` is a limit per query: a union of cones makes one query per cone.
+``max_rows`` is a limit per query: a union makes one query per cone or box.
 A load that reached it warns and says so in ``provenance.notes`` ("VizieR
 stopped the query at max_rows=..."), because it is not a complete sample down
 to the flux limit, and because VizieR does not fix which rows it sends: six
@@ -295,6 +295,29 @@ holds 488.2 mJy) and lie 0.94 to 0.98 deg from the centre.
 A ``max_rows`` of 0 (which astroquery would read as no limit), a negative
 number or ``True`` raises before any request, also inside
 ``realistic_foreground``.
+
+**Which rows a region loads.** A load with a ``region`` asks the server for an
+area that contains the region, and RadioSim's own trim (the region's
+``contains``) alone decides which rows are inside. A VizieR load sends each
+cone or box of the region as one cone: a cone region with its radius plus one
+arcminute, a box with the largest great-circle distance from its centre to a
+point of the box plus one arcminute. VizieR's own box query is not used,
+because its shape is not RadioSim's box: through it, an NVSS box of 20 x 4 deg
+centred at (150, +30) deg loaded 2,918 of the 3,017 rows at or above 3 mJy
+that the box holds, and the boxes 20 x 2 deg at (45, +70), 16 x 2 deg at
+(0, +50), 40 x 2 deg at (0, +84) and 20 x 2 deg at (200, -20) lost 29 of 563,
+30 of 793, 12 of 335 and 73 of 1,504; the rows lost lay near the edge farther
+from the equator, and every one of those boxes loads in full through the
+enclosing cone (CfA, 2026-12-02 and -03; the full count of each box is that of
+a cone half a degree larger trimmed to the box). No cone load lost a row in
+the same measurement. A RACS load sends each cone or box as declination and
+right-ascension ranges on the columns RadioSim trims on, a region crossing
+right ascension 0 as two ranges, and no ADQL ``BOX`` or ``CIRCLE``. The
+server's area is larger than the region, by up to about the factor between a
+box and its enclosing cone (1.57 for a square, more for a long thin box, up to
+the whole catalogue for a box spanning every right ascension), so a load
+downloads more rows than it keeps, and ``max_rows`` counts rows of that area
+outside the region.
 
 **Which VizieR server answers: the** ``vizier_host`` **setting.** Every
 VizieR load names the server it asks, and there is no default. In Python it is
@@ -760,13 +783,20 @@ load is cut at the limit; only rarely does the other pointing's detection
 load (at 5 mJy in SPW2, 5 rows of 325 such groups). A region usually loads
 the rows a larger cone loads inside it (over 1,200 cones, boxes and unions
 inside 120 one-degree cones, at flux limits 0 and 10 mJy, in both windows,
-no row differed), but not exactly: when a region's edge passes between a
-source's detections, a few arcseconds apart, the detection inside it can
-load alone. On the whole table this can happen to 169 rows (7.45 Jy; 164 in
-SPW2, 5 in SPW9), 159 of them because of the noise condition (every pointing
-that would claim them is more than 3 times noisier); and 8 loaded
-rows (0.02 Jy) are dropped when the region holds them without the group's
-detection from a nearer pointing.
+no row differed), but not always exactly when a region's edge passes between a
+source's detections. While VizieR was asked for the region alone (before
+2026-12-03), the detection inside it could load alone: on the whole table this
+could happen to 169 rows (7.45 Jy; 164 in SPW2, 5 in SPW9), 159 of them
+because of the noise condition (every pointing that would claim them is more
+than 3 times noisier); and 8 loaded rows (0.02 Jy) were dropped when the
+region held them without the group's detection from a nearer pointing. A load
+now asks for the region and at least one arcminute around it ("Which rows a
+region loads", above), so a source whose detections all lie within one
+arcminute of the region arrives whole and is decided as in a larger cone. Only
+a group linked through an ``M`` row whose half ``MajFWHM`` exceeds 60 arcsec
+can still be split: 146 ``M`` rows of DR1 (both windows) have ``MajFWHM``
+above 120 arcsec, up to 365.9 arcsec (CfA, 2026-12-03). How many of the 169
+and 8 rows the margin removes was not measured.
 
 .. code-block:: python
 
@@ -1045,12 +1075,19 @@ recorded 25-row answer for ``all`` with no region (CfA, 2026-12-01; the test
 fixture ``mals_dr2.vot``) loads 12. A region usually loads the rows a larger cone loads
 inside it: over 1,920 loads of cones, boxes and unions inside 40
 one-degree cones, at flux limits 0 and 10 mJy, in all three selections, no
-row differed. It is not exact: when a region's edge passes between a
-source's detections, the detection inside it can load alone. On the whole
-``real`` table this can happen to 73 rows (3.094 Jy), 59 of them because of
-the noise condition (every pointing that would claim them is more than 5
-times noisier), and 11 loaded rows (0.084 Jy) are dropped when the region
-holds them without the group's detection from a nearer pointing.
+row differed. While VizieR was asked for the region alone (before
+2026-12-03), it was not exact: when a region's edge passed between a source's
+detections, the detection inside it could load alone. On the whole ``real``
+table this could happen to 73 rows (3.094 Jy), 59 of them because of the
+noise condition (every pointing that would claim them is more than 5 times
+noisier), and 11 loaded rows (0.084 Jy) were dropped when the region held them
+without the group's detection from a nearer pointing. A load now asks for the
+region and at least one arcminute around it, so a source whose detections all
+lie within one arcminute of the region arrives whole and is decided as in a
+larger cone. Only a group linked through an ``M`` row whose half ``MajFWHM``
+exceeds 60 arcsec can still be split: 119 ``M`` rows of DR2 have ``MajFWHM``
+above 120 arcsec, up to 344.1 arcsec (CfA, 2026-12-03). How many of the 73
+and 11 rows the margin removes was not measured.
 
 .. code-block:: python
 
