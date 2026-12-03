@@ -13,6 +13,7 @@ import math
 import re
 import sqlite3
 from fractions import Fraction
+from typing import Any
 
 import numpy as np
 import pytest
@@ -351,7 +352,31 @@ RACS_REGIONS = [
     ("box at the pole", ("box", (0.0, -89.0, 360.0, 2.0))),
     ("cone crossing RA 0", ("cone", (359.5, -50.0, 2.0))),
     ("cone holding the south pole", ("cone", (10.0, -88.5, 2.0))),
+    (
+        "union of a box and a cone apart",
+        ("union", (("box", (2.0, -55.0, 3.0, 2.0)), ("cone", (250.0, -20.0, 2.0)))),
+    ),
+    (
+        "union of a cone crossing RA 0 and a box",
+        ("union", (("cone", (359.5, -50.0, 1.5)), ("box", (2.0, -45.0, 3.0, 2.0)))),
+    ),
 ]
+
+
+def _racs_case(
+    kind: str, values: Any, ra: np.ndarray, dec: np.ndarray
+) -> tuple[SkyRegion, np.ndarray]:
+    """The region of a ``RACS_REGIONS`` entry and the oracle's mask of rows."""
+    want: np.ndarray
+    if kind == "union":
+        members = [_racs_case(str(k), v, ra, dec) for k, v in values]
+        want = np.logical_or.reduce([m for _r, m in members])
+        return SkyRegion.union([r for r, _m in members]), want
+    if kind == "box":
+        want = _in_coordinate_box(ra, dec, *values)
+        return _range(*values), want
+    want = _separation_deg(values[0], values[1], ra, dec) <= values[2]
+    return SkyRegion.sky_circle(*values), want
 
 
 @pytest.mark.parametrize(
@@ -361,20 +386,19 @@ def test_a_racs_region_load_keeps_every_row_the_region_holds(sqlite_casda, label
     """The load equals the oracle's rows, and the query holds no ADQL geometry.
 
     The parent sent ``CONTAINS(POINT(...), BOX(...))`` or ``CIRCLE(...)``, so
-    its loads followed the server's shapes. Against this server, whose BOX has
-    great-circle sides, its box loads lose 10, 3, 27 and 1,814 rows (the four
-    boxes in order); its cone loads, against an exact CIRCLE, lose none and
-    fail on the geometry check alone.
+    its loads followed the server's shapes. The counts here describe this
+    test's model server, whose ``BOX`` has great-circle sides: against it the
+    parent's box loads lose 10, 3, 27 and 1,814 rows (the four boxes in
+    order), and its cone loads, against an exact ``CIRCLE``, lose none and fail
+    on the geometry check alone. CASDA's own ``BOX`` is not that shape: it
+    matched the coordinate box in 6 of 7 live boxes (review of fix 50,
+    2026-12-03). The two unions hold parts that share no row, so joining the
+    parts' ranges with ``AND`` instead of ``OR`` loads nothing.
     """
     kind, values = spec
     table = sqlite_casda
     ra, dec = table["ra_deg_cont"], table["dec_deg_cont"]
-    if kind == "box":
-        region = _range(*values)
-        want = _in_coordinate_box(ra, dec, *values)
-    else:
-        region = SkyRegion.sky_circle(*values)
-        want = _separation_deg(values[0], values[1], ra, dec) <= values[2]
+    region, want = _racs_case(kind, values, ra, dec)
     sky = load_racs("low", 0.05, precision=PrecisionConfig.standard(), region=region)
     (adql,) = _SqliteTap.queries
     point = sky.point

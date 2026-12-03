@@ -375,22 +375,21 @@ Fixed
     RACS tables, such as ``casda.racs_dr1_sources_v2021_08_v01``, was known to
     CASDA on 2026-12-02, which this change does not address), nine regions (six
     boxes, three cones; five crossing right ascension 0, one holding the south
-    pole): 0 rows lost before and after.
+    pole): 0 rows lost before and after. A tenth, a 50 x 2 deg box at (0,
+    -89.5) deg reaching the south pole, lost 4 of its 29 rows at or above 10
+    mJy before, through ADQL ``BOX``, and 0 after (2026-12-03; the review of
+    this change found 1 lost row in the same box).
   * **Not a region effect.** The other row of item 41, MALS DR1 866851, loads
     in neither version: it lies 10.81 arcsec from row 1009221 of a pointing
     whose centre is nearer (SepPtg 49.94 against 56.28 arcmin), an ``M``
     source with ``MajFWHM`` 24.38 arcsec, so the repeat-detection rule's match
     radius of half that (12.19 arcsec) keeps 1009221 alone.
-  * **MALS at a region edge.** The MALS loaders choose one detection of a
-    source among the rows the server returns, before the trim. Those rows now
-    reach at least one arcminute past the region, so a source whose
-    detections all lie within one arcminute of it is decided as in a larger
-    cone, where before the detection inside an edge could load alone (the
-    user guide's whole-table counts of that, 169 DR1 and 73 DR2 rows, were
-    made with the old query; how many the margin removes was not measured).
-    Only a group linked through an ``M`` row whose half ``MajFWHM`` exceeds 60
-    arcsec can still be split (146 such rows in DR1, 119 in DR2, CfA,
-    2026-12-03).
+  * **MALS at a region edge: unchanged.** The MALS loaders trim the rows to
+    the region before choosing one detection of a source, so the rows the
+    server returns outside the region reach no MALS decision, and a
+    detection inside a region's edge can still load alone where the group's
+    other detection lies outside (the user guide's whole-table counts, 169 DR1
+    and 73 DR2 rows, still hold).
   * **Cost.** The server's area is larger than the region (about 1.57 times
     for a small square box, up to the whole sky for a box spanning every right
     ascension), so a box load downloads more rows than it keeps, and
