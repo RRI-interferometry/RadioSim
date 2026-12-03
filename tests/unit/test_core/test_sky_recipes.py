@@ -6,6 +6,7 @@ import importlib
 import inspect
 import math
 import re
+import warnings
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
@@ -2151,6 +2152,137 @@ class TestRefusalsBeforeAnyRequest:
         )
         assert sky.healpix is not None
         assert len(gleam_replay.requests) == 1
+
+
+class TestSentFloorAgainstTheConfusionBand:
+    """A floor sent in ``bright_catalog_kwargs`` held to the confusion band
+    (0.5, 3.5) Jy beside a fully subtracted template, recipe floor 3.5 Jy, in
+    a 10 deg cone. The combination never compares the catalogue with the
+    confusion layer. On 6e69af9 every case built with no warning. On 8766bb2
+    a network catalogue was refused under ``error`` only, a local one never,
+    and ``warn`` was silent."""
+
+    BAND = (0.5, 3.5)
+
+    @pytest.fixture
+    def loads(
+        self, requests_made: _Requests, monkeypatch: pytest.MonkeyPatch
+    ) -> Callable[[], list[str]]:
+        """Every diffuse request, catalogue fetch and catalogue load made."""
+        module = _recipe_module()
+        original = module._load_bright_catalog
+        local: list[str] = []
+
+        def spy(name: str, *args: Any, **kwargs: Any) -> Any:
+            local.append(f"load {name}")
+            return original(name, *args, **kwargs)
+
+        monkeypatch.setattr(module, "_load_bright_catalog", spy)
+        return lambda: [*requests_made.diffuse, *requests_made.catalog, *local]
+
+    def _call(self, catalog: str, sent: float, policy: str) -> SkyModel:
+        if catalog == "tgss":
+            kwargs: dict[str, Any] = {"flux_limit": sent}
+        else:
+            kwargs = _catalog_kwargs(
+                flux_min=sent, reference_frequency_hz=150e6, dec_range_deg=5.0
+            )
+        return _recipe(
+            bright_catalogs=catalog,
+            bright_catalog_flux_min_jy=3.5,
+            bright_catalog_kwargs=kwargs,
+            diffuse_kwargs={"provenance": _smooth_template_provenance()},
+            confusion_flux_range_jy=self.BAND,
+            confusion_dn_ds="intema2017_tgss_150mhz",
+            region=_CONE,
+            mixed_model_policy=policy,
+        )
+
+    @staticmethod
+    def _floor_name(catalog: str) -> str:
+        return "flux_limit" if catalog == "tgss" else "flux_min"
+
+    CASES = [
+        pytest.param(
+            5.0, "a source between 3.5 and 5 Jy would be in neither layer", id="gap"
+        ),
+        pytest.param(
+            3.0, "a source between 3 and 3.5 Jy would be in both layers", id="overlap"
+        ),
+    ]
+
+    @pytest.mark.parametrize("catalog", ["tgss", "test_sources"])
+    @pytest.mark.parametrize(("sent", "says"), CASES)
+    def test_error_refuses_before_any_load(
+        self, loads: Callable[[], list[str]], catalog: str, sent: float, says: str
+    ) -> None:
+        with pytest.raises(ValueError) as refused:
+            _ = self._call(catalog, sent, "error")
+        assert loads() == []
+        message = str(refused.value)
+        assert message.startswith("Threshold-chain violation: confusion band")
+        assert says in message
+        assert f"bright_catalog_kwargs['{self._floor_name(catalog)}']" in message
+
+    @pytest.mark.parametrize("catalog", ["tgss", "test_sources"])
+    @pytest.mark.parametrize(("sent", "says"), CASES)
+    def test_warn_builds_with_one_warning_naming_it(
+        self, loads: Callable[[], list[str]], catalog: str, sent: float, says: str
+    ) -> None:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            sky = self._call(catalog, sent, "warn")
+        band = [w for w in caught if "confusion band" in str(w.message)]
+        assert len(band) == 1
+        assert band[0].category is UserWarning
+        assert says in str(band[0].message)
+        assert f"bright_catalog_kwargs['{self._floor_name(catalog)}']" in str(
+            band[0].message
+        )
+        assert sky.healpix is not None
+        assert "pygdsm" in loads()
+
+    @pytest.mark.parametrize("catalog", ["tgss", "test_sources"])
+    @pytest.mark.parametrize(("sent", "says"), CASES)
+    def test_allow_builds_silently(
+        self, loads: Callable[[], list[str]], catalog: str, sent: float, says: str
+    ) -> None:
+        del says
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            sky = self._call(catalog, sent, "allow")
+        assert [w for w in caught if "confusion band" in str(w.message)] == []
+        assert sky.healpix is not None
+        assert "pygdsm" in loads()
+
+    @pytest.mark.parametrize("policy", ["error", "warn", "allow"])
+    def test_a_sent_floor_meeting_the_band_builds_silently(
+        self, loads: Callable[[], list[str]], policy: str
+    ) -> None:
+        """1e-13 Jy above the band's top is within the chain's 1e-12 Jy
+        tolerance, though it differs from the recipe floor."""
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            sky = self._call("tgss", 3.5 + 1e-13, policy)
+        assert [w for w in caught if "confusion band" in str(w.message)] == []
+        assert sky.healpix is not None
+        assert "tgss" in loads()
+
+    def test_the_recipe_floor_itself_raises_under_every_policy(
+        self, loads: Callable[[], list[str]]
+    ) -> None:
+        """Unchanged: only a sent floor follows the policy."""
+        with pytest.raises(ValueError, match="in neither layer"):
+            _ = _recipe(
+                bright_catalogs="tgss",
+                bright_catalog_flux_min_jy=5.0,
+                diffuse_kwargs={"provenance": _smooth_template_provenance()},
+                confusion_flux_range_jy=self.BAND,
+                confusion_dn_ds="intema2017_tgss_150mhz",
+                region=_CONE,
+                mixed_model_policy="allow",
+            )
+        assert loads() == []
 
 
 class _no_raise:

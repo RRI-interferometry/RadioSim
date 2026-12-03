@@ -10,8 +10,10 @@ Added
 ^^^^^
 
 - **Breaking:** ``realistic_foreground_sky`` refuses before any load or
-  download five inputs it refused only after one, and a layer loaded in its
-  own ``region`` reports that region's coverage (queue row 120). Measured
+  download five inputs it refused only after one. It now holds a catalogue
+  floor sent in ``bright_catalog_kwargs`` to the confusion band, a check it
+  did not make before. A layer loaded in its own ``region`` now reports that
+  region's coverage (queue row 120). Measured
   with every socket connection and name lookup of the process recorded and
   stopped, GLEAM at the stated host, the default ``haslam`` template: on the
   parent each case below, except where it says otherwise, opened a socket
@@ -23,8 +25,14 @@ Added
     ``flux_limit`` in ``bright_catalog_kwargs`` that is not a finite number.
     The VizieR loader refused these after the map; a string raised
     ``TypeError`` there. A ``flux_min`` that is not a finite number is
-    refused too; on the parent ``test_sources`` raised numpy's
-    ``OverflowError`` for NaN and ``inf``, with no socket.
+    refused too, before the catalogue is loaded. On the parent,
+    ``test_sources`` (10 sources, ``flux_max=20``, seed 11, at 200 MHz,
+    beside ``haslam``) behaved in two ways:
+
+    - With ``distribution="random"`` it raised numpy's ``OverflowError`` in
+      its own load for NaN and ``inf``, with no socket.
+    - With its default distribution it refused NaN in the disjointness check
+      after its own load, and built a sky for ``flux_min=inf``.
   * An unknown GLEAM ``catalog``, MALS or LoTSS ``release`` or RACS ``band``,
     with the loader's own message. The loaders and the recipe now share the
     check (``gleam_catalog_key`` and ``release_catalog_key`` in
@@ -37,15 +45,50 @@ Added
     were requested first; with the catalogue answered with no row (GLEAM and
     NVSS in a 10 deg cone) the combination still refused, so the early
     refusal stops no build the parent made.
-  * A ``flux_limit`` in ``bright_catalog_kwargs`` that fails the threshold
-    chain, for a catalogue that needs the network under the default
-    ``mixed_model_policy="error"``: the chain is now checked at the floor
-    sent as well as at ``bright_catalog_flux_min_jy``. On the parent GLEAM
-    at 3.0 Jy in a 10 deg cone beside ``haslam`` (2 Jy at 408 MHz, 3.294 Jy
-    scaled to 200 MHz) was downloaded and then refused by the combination.
-    Under ``warn`` or ``allow``, and for a local catalogue such as
-    ``test_sources`` (loaded first and checked by the combination's own
-    rule), nothing changes.
+  * A ``flux_limit`` in ``bright_catalog_kwargs`` below the diffuse
+    subtraction threshold, for a catalogue that needs the network, under the
+    default ``mixed_model_policy="error"``: the diffuse rules of the chain
+    are now checked at the floor sent as well as at
+    ``bright_catalog_flux_min_jy``. On the parent, GLEAM at 3.0 Jy in a
+    10 deg cone beside ``haslam`` (2 Jy at 408 MHz, 3.294 Jy scaled to
+    200 MHz) was downloaded and then refused by the combination. Under
+    ``warn`` or ``allow`` the combination warns or passes, and for a local
+    catalogue such as ``test_sources`` it applies its own rule after the
+    catalogue load. In those cases this check is not made.
+
+  New check: a floor sent in ``bright_catalog_kwargs`` (``flux_limit`` or
+  ``flux_min``) is now held to the confusion band, for any catalogue. The
+  combination never compares the catalogue with the confusion layer, and the
+  parent checked the band only against ``bright_catalog_flux_min_jy``, so it
+  built skies with a gap or a double count. Two failures are caught:
+
+  * a band that stops below the floor sent, leaving a gap;
+  * a band that reaches above the floor sent, counting the sources between
+    in both layers.
+
+  Under ``error`` the recipe now refuses before any load; under ``warn`` it
+  builds and emits one ``UserWarning`` that names the gap or the overlap;
+  under ``allow`` it builds silently. At ``bright_catalog_flux_min_jy``
+  itself the band still raises under every policy.
+
+  Sample: a fully subtracted template (``source_subtraction=all``), floor
+  3.5 Jy, band (0.5, 3.5) Jy with ``intema2017_tgss_150mhz``, a 10 deg cone,
+  NSIDE 16. The catalogues were ``tgss`` at 150 MHz (stubbed, no row) and
+  ``test_sources`` (10 sources at 150 MHz):
+
+  * ``flux_limit=5`` for ``tgss``, or ``flux_min=5`` for ``test_sources``,
+    leaves a 3.5–5 Jy gap.
+  * A floor of 3 counts 3–3.5 Jy twice.
+
+  On the parent each of these 12 calls built a sky with no warning (2
+  catalogues × 2 floors × 3 policies). Now:
+
+  * Under ``error`` all 4 are refused with no diffuse load and no catalogue
+    load.
+  * Under ``warn`` all 4 build, each with one warning.
+  * Under ``allow`` all 4 build with none.
+
+  Floor 3.5 builds unchanged under every policy.
 
   ``max_rows=0`` was already refused before any request on the parent of this
   change (``4db3426``).
@@ -59,12 +102,17 @@ Added
   sources lay in its own cone, and the result claimed coverage 0.007593 (the
   recipe cone alone); now the bright layer's footprint is its cone's 5,977
   pixels at the footprint NSIDE 256, every source inside it, and the result
-  claims 0.015193, the union of the two cones.
+  claims 0.015193, the union of the two cones. A catalogue loader that takes
+  no ``region`` now keeps the coverage its load declares (whole-sky for a
+  whole-sky load) instead of claiming the recipe's region. Every one of the
+  21 registered loaders takes ``region``, so this applies only to a loader
+  registered by the user.
 
   A region that holds every pixel of the coverage grid now gives ``FULL_SKY``
-  (fraction 1.0, no footprint, ``monopole_k`` ``None`` as for any region)
-  from ``SkyModel.filter_region``, ``coverage_provenance`` (new
-  ``footprint_coverage``) and the recipe. Before, ``SkyProvenance`` raised a
+  coverage (fraction 1.0, no footprint) from ``SkyModel.filter_region``,
+  ``coverage_provenance`` (new ``footprint_coverage``) and the recipe;
+  ``filter_region`` also sets ``monopole_k`` to ``None``, as for any region
+  (the recipe's combined sky recomputes its own). Before, ``SkyProvenance`` raised a
   ``ValidationError`` for the ``PARTIAL_SKY`` they set beside a footprint of
   every pixel; ``SkyRegion.coordinate_range(0, 360, -90, 90)`` and a circle of
   radius 180 deg reached it through ``test_sources``, ``poisson_confusion``

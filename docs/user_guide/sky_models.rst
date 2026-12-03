@@ -1711,13 +1711,23 @@ floor and a dN/dS preset of another frequency are refused before any download
 too. A lower floor fetches more rows only with a
 template subtracted deeper, declared through
 ``diffuse_kwargs={"provenance": ...}``. A ``flux_limit`` (or ``flux_min``) in
-``bright_catalog_kwargs`` overrides the floor sent to the catalogue. For a
-catalogue that needs the network, under the default ``mixed_model_policy``
-(``error``), these checks then hold at the floor sent as well, before any
-download, since the combination refuses such a catalogue after it; a local
-catalogue such as ``test_sources`` is loaded first and checked by the
-combination's own rule. A floor that is not a finite number is refused before
-any download.
+``bright_catalog_kwargs`` overrides the floor sent to the catalogue, and that
+floor is checked too, before any download, in two ways:
+
+- **Against the diffuse threshold**, for a catalogue that needs the network,
+  under the default ``mixed_model_policy`` (``error``). The combination would
+  refuse such a catalogue after the download under ``error`` only. It warns
+  under ``warn`` and passes under ``allow``. A local catalogue such as
+  ``test_sources`` is loaded first and checked by the combination's own rule.
+- **Against the confusion band**, for any catalogue. A band that stops below
+  the floor sent leaves a gap, and one that reaches above it counts the
+  sources between twice. This raises under ``error``, warns (``UserWarning``,
+  naming the gap or the overlap) under ``warn``, and passes silently under
+  ``allow``. The combination never compares the catalogue with the confusion
+  layer, so this rule is the recipe's own. At ``bright_catalog_flux_min_jy``
+  itself it raises under every policy.
+
+A floor that is not a finite number is refused before any download.
 
 Other refusals that need no data also come before any download: an unknown
 GLEAM ``catalog``, MALS or LoTSS ``release`` or RACS ``band`` in
