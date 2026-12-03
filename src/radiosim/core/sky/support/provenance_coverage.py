@@ -63,7 +63,9 @@ def coverage_provenance(
       footprint.
     * ``region is not None`` (partial): ``PARTIAL_SKY``; the footprint is
       ``region.footprint()`` and the fraction is its ``coverage_fraction``
-      (or ``observed_fraction`` if the caller supplies one explicitly).
+      (or ``observed_fraction`` if the caller supplies one explicitly). A
+      region whose footprint holds every pixel of its grid gives
+      ``FULL_SKY`` (:func:`footprint_coverage`).
 
     Parameters
     ----------
@@ -102,14 +104,35 @@ def coverage_provenance(
             coverage_footprint=None,
         )
 
-    coverage_footprint = region.footprint(nside=nside)
-    coverage_fraction = (
-        observed_fraction
-        if observed_fraction is not None
-        else coverage_footprint.coverage_fraction
+    return footprint_coverage(
+        region.footprint(nside=nside), observed_fraction=observed_fraction
     )
+
+
+def footprint_coverage(
+    footprint: SkyFootprint | None, *, observed_fraction: float | None = None
+) -> CoverageProvenance:
+    """The coverage fields of a payload that covers ``footprint``.
+
+    * A footprint that holds every pixel of its grid (a region covering the
+      whole sky): ``FULL_SKY``, fraction ``1.0``, no footprint, as the
+      combine's merge rule reports a full-sky union. ``SkyProvenance`` refuses
+      ``PARTIAL_SKY`` with such a footprint.
+    * Any other footprint: ``PARTIAL_SKY`` with it; the fraction is
+      ``observed_fraction`` if given, else the footprint's.
+    * ``None`` (where the payload lies is not known): ``PARTIAL_SKY``,
+      fraction ``observed_fraction``, no footprint.
+    """
+    if footprint is not None and footprint.is_full_sky:
+        return CoverageProvenance(
+            sky_coverage=SkyCoverage.FULL_SKY,
+            coverage_fraction=1.0,
+            coverage_footprint=None,
+        )
+    if observed_fraction is None and footprint is not None:
+        observed_fraction = footprint.coverage_fraction
     return CoverageProvenance(
         sky_coverage=SkyCoverage.PARTIAL_SKY,
-        coverage_fraction=coverage_fraction,
-        coverage_footprint=coverage_footprint,
+        coverage_fraction=observed_fraction,
+        coverage_footprint=footprint,
     )

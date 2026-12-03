@@ -10,6 +10,7 @@ from radiosim.core.sky import (
     BrightnessConversion,
     HealpixData,
     PointSourceData,
+    SkyCoverage,
     SkyRegion,
     create_from_arrays,
     create_test_sources,
@@ -352,6 +353,43 @@ class TestFilteringAndAccessors:
         assert filtered.n_point_sources <= hp_sky.n_point_sources
         assert np.count_nonzero(filtered.healpix.maps) <= np.count_nonzero(
             hp_sky.healpix.maps
+        )
+
+    @pytest.mark.parametrize(
+        "region",
+        [
+            SkyRegion.coordinate_range(0.0, 360.0, -90.0, 90.0),
+            SkyRegion.sky_circle(10.0, -20.0, 180.0),
+        ],
+        ids=["coordinate-range", "circle-180"],
+    )
+    def test_filter_region_to_the_whole_sky_stays_full_sky(
+        self,
+        test_sky: SkyModel,
+        observation_frequencies: np.ndarray,
+        region: SkyRegion,
+    ) -> None:
+        """Parent: ``SkyProvenance`` refused the PARTIAL_SKY coverage the
+        filter set beside a footprint of every pixel."""
+        hp_sky = materialize_healpix_model(
+            test_sky,
+            nside=8,
+            frequencies=observation_frequencies,
+            clear_other=False,
+        )
+        hp_sky = hp_sky.replace(
+            provenance=hp_sky.provenance.replace(sky_coverage=SkyCoverage.FULL_SKY)
+        )
+        filtered = hp_sky.filter_region(region)
+        assert filtered.provenance.sky_coverage is SkyCoverage.FULL_SKY
+        assert filtered.provenance.coverage_fraction == 1.0
+        assert filtered.provenance.coverage_footprint is None
+        assert filtered.provenance.monopole_k is None
+        assert filtered.n_point_sources == hp_sky.n_point_sources
+        assert filtered.healpix is not None and hp_sky.healpix is not None
+        np.testing.assert_array_equal(
+            np.asarray(filtered.healpix.to_dense().maps),
+            np.asarray(hp_sky.healpix.to_dense().maps),
         )
 
     def test_as_point_source_arrays_requires_point_payload(self, precision):

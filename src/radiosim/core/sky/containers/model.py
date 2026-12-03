@@ -635,6 +635,11 @@ class SkyModel:
         ``healpix.to_dense()`` afterwards if a full-grid array is required).
         When both representations are present, both are filtered.
 
+        The coverage becomes the model's footprint (its survey footprint, or
+        the whole sky) cut to the region: ``PARTIAL_SKY``, or ``FULL_SKY`` when
+        the cut keeps every pixel of the footprint's grid. ``monopole_k`` is
+        dropped either way.
+
         Network catalog loaders may pre-filter at the server; this method is
         the client-side post-build convention for models already in memory.
 
@@ -678,14 +683,22 @@ class SkyModel:
         elif self.provenance.is_full_sky:
             coverage_footprint = region.footprint()
 
-        coverage_fraction = (
-            coverage_footprint.coverage_fraction
-            if coverage_footprint is not None
-            else None
-        )
+        # A region holding every pixel of the footprint's grid leaves a
+        # full-sky model full-sky (the combine's merge rule reports such a
+        # union the same way: FULL_SKY, fraction 1.0, no footprint).
+        sky_coverage = SkyCoverage.PARTIAL_SKY
+        coverage_fraction = None
+        if coverage_footprint is not None and coverage_footprint.is_full_sky:
+            sky_coverage, coverage_fraction, coverage_footprint = (
+                SkyCoverage.FULL_SKY,
+                1.0,
+                None,
+            )
+        elif coverage_footprint is not None:
+            coverage_fraction = coverage_footprint.coverage_fraction
 
         provenance = self.provenance.replace(
-            sky_coverage=SkyCoverage.PARTIAL_SKY,
+            sky_coverage=sky_coverage,
             coverage_fraction=coverage_fraction,
             coverage_footprint=coverage_footprint,
             monopole_k=None,
