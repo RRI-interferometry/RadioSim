@@ -112,7 +112,7 @@ class DaskBackend(ArrayBackend):
             Use Dask arrays for lazy evaluation.
         precision : PrecisionConfig, str, or None
             Precision configuration. Can be:
-            - None: Use the standard precision preset
+            - None: Use the ``double`` precision preset
             - str: Preset name ("single", "mixed", "double", "extended")
             - PrecisionConfig: Full configuration object
             Note: float128 is not supported and falls back to float64.

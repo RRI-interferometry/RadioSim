@@ -283,20 +283,42 @@ Fixed
   ``sky_model.healpix_maps`` now means ``float64``. That doubles map memory:
   12.0 MiB against 6.0 MiB for a 2-channel NSIDE-256 map from the
   ``extragalactic_point_sources`` loader. The presets are ``single`` (new:
-  ``float32`` compute, accumulation, output and sky storage), ``mixed``,
+  ``float32`` compute, accumulation, output and sky storage, ``float64``
+  phase path), ``mixed``,
   ``double`` and ``extended``
   (``float128`` compute, accumulation, output, flux and spectral index,
   ``float64`` HEALPix maps; it replaces both ``precise`` and ``ultra``). The old
-  names are rejected in a document (``removed_value``), in a
-  ``SimulationOverrides`` value and by ``resolve_precision``, each naming the
-  replacement. ``execution.precision.coordinates``,
+  names are rejected in a document (``removed_value``), in
+  ``PrecisionInput(preset=...)``, in a ``SimulationOverrides`` value or dict,
+  by ``resolve_precision`` and on looking up ``PrecisionConfig.standard`` and
+  the other old factories (``AttributeError``), each with the same message
+  naming the replacement. ``execution.precision.coordinates``,
   ``execution.precision.jones`` and
   ``execution.precision.sky_model.source_positions`` are rejected as removed
-  fields with guidance; ``CoordinatePrecision``, ``JonesPrecision``,
+  fields with guidance naming what replaced them, in a document and in
+  ``PrecisionInput``, ``PrecisionConfig``, ``SkyModelPrecision`` and a
+  ``SimulationOverrides`` dict; ``CoordinatePrecision``, ``JonesPrecision``,
   ``ResolvedJonesDtypes.by_term`` and ``PRECISION_FIELD_BY_TERM`` are removed.
   Of the removed ``jones`` fields only ``beam`` was read; the beam is now
-  evaluated at the ``default`` precision, which gives every former preset the
-  beam dtype it had. Provenance records only the remaining keys, so
+  evaluated at the ``default`` precision. That keeps the beam dtype of
+  ``fast``, ``standard`` and ``ultra``; ``precise`` evaluated the beam in
+  ``float64``, while its replacement ``extended`` evaluates it at ``float128``,
+  which an analytic beam evaluates in ``complex256`` where the platform has it
+  and a BeamFITS beam refuses. The sum over sources (point solver) and pixels
+  (HEALPix solver) now runs at the ``accumulation`` precision on NumPy, JAX
+  and Dask: the phase argument and its exponential stay ``float64``, and the
+  phasor, the coherencies, Stokes I and the envelope are cast to the
+  accumulation dtype before the sum. Before, the ``complex128`` phasor
+  promoted the sum to ``complex128`` whatever ``accumulation`` said, and only
+  the finished block was rounded. This changes ``single`` only, whose sum is
+  now ``complex64``: against the ``double`` run, one 1 Jy point source
+  (unpolarized or with Stokes Q) moved by at most ``3.0e-7`` of the peak and
+  an NSIDE-16 HEALPix sky by at most ``2.5e-7``; on a 400-source point sky
+  and a 300-source NSIDE-16 HEALPix sky (two antennas, 100 and 101 MHz) the
+  largest difference from ``double`` went from ``4.1e-7`` to ``8.7e-7`` of the peak (points) and from
+  ``5.3e-7`` to ``6.0e-7`` (HEALPix). ``mixed`` and ``double`` are
+  bit-identical to before on NumPy, JAX and Dask for those skies; ``extended``
+  was not measured, because the measuring platform has no ``float128``. Provenance records only the remaining keys, so
   ``provenance_sha256`` changes for every run, while ``scientific_sha256`` is
   unchanged for point-source skies under ``double`` (measured on the default
   test run). Thirteen characterization pins built with ``standard()`` HEALPix
@@ -308,8 +330,10 @@ Fixed
   tier-6 HEALPix visibility cubes (scalar and polarized workloads under the
   section 13.4, exact-taper production and polarized-transport pins) the
   largest change is ``1.4e-7`` Jy, ``3.0e-8`` of the cube's peak. Their
-  osx-arm64 py311 and py312 cells were re-measured in two fresh processes each;
-  the linux-64 and osx-64 cells keep their former values. No pin runs the former
+  osx-arm64 py311 and py312 cells were re-measured in two fresh processes each.
+  Their linux-64 and osx-64 cells were not re-measured and keep their former
+  values, so those five pins will fail on linux-64 (the CI platform) and
+  osx-64 until someone measures them there. No pin runs the former
   ``fast`` preset, and no m-mode pin moved. The
   m-mode solver's phase-manifest literal still reads ``"standard"``
   (``core/mmode/solver.py``, governed). See ``docs/migration_guide.md``.

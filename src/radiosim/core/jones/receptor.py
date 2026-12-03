@@ -351,10 +351,9 @@ class _ReceptorTermBase(JonesTerm):
         ``dtype`` comes from the caller.  It used to be a literal
         ``np.complex128`` here, which silently overrode ``PrecisionConfig`` for
         the two terms that are always in the chain.  Under every
-        preset whose accumulation precision is ``float64`` -- which includes
-        both ``standard`` and ``fast`` -- the resolved dtype *is* ``complex128``,
-        so this is bit-identical for every shipped configuration; a preset that
-        resolves something else is where the fix becomes observable.
+        precision whose accumulation is ``float64`` -- ``mixed`` and
+        ``double`` -- the resolved dtype *is* ``complex128``; under ``single``
+        it is ``complex64`` and under ``extended`` ``complex256``.
         """
         self._antenna_id(antenna_idx)
         return backend.xp.array(self._matrices[antenna_idx][None, :, :], dtype=dtype)

@@ -1385,7 +1385,7 @@ def resolve_jones_terms(
         per-baseline error configured for a pair this run never computes would
         be a configured effect with no effect.
     precision
-        The run's precision configuration; ``None`` resolves the standard
+        The run's precision configuration; ``None`` resolves the ``double``
         preset.
     pointing_elevation_deg
         The elevation of the pointing centre, in degrees.  ``None`` reads it

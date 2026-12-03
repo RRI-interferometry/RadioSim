@@ -347,7 +347,11 @@ of them, the direction cosines, the phase argument and the phasor
        arrays in the solver, Gaussian-envelope coefficients) and the beam
        evaluation dtype.
    * - ``accumulation``
-     - The Jones chain and the visibility accumulation.
+     - The Jones chain and the sum over sources (point solver) or pixels
+       (HEALPix solver) at each time and frequency, on every backend. The
+       phase argument and its exponential are ``float64``; the phasor, the
+       coherencies, Stokes I and the envelope are cast to this dtype before
+       the sum, so ``single`` sums in ``complex64``.
    * - ``output``
      - The returned visibilities.
    * - ``sky_model.flux``, ``sky_model.spectral_index``, ``sky_model.healpix_maps``
@@ -381,8 +385,12 @@ Presets are named by content:
 The names ``fast``, ``standard``, ``precise`` and ``ultra`` were replaced by
 ``mixed``, ``double``, ``extended`` and ``extended``; a document, an override or
 ``resolve_precision`` that still uses one is rejected with the replacement
-named. The ``coordinates`` and ``jones`` groups and
-``sky_model.source_positions`` are rejected as removed fields.
+named. The same message comes from ``PrecisionInput(preset=...)`` and from
+looking up ``PrecisionConfig.standard`` or another old factory
+(``AttributeError``). The ``coordinates`` and ``jones`` groups and
+``sky_model.source_positions`` are rejected as removed fields, with guidance
+naming what replaced them, in a document and in ``PrecisionInput``,
+``PrecisionConfig``, ``SkyModelPrecision`` and an override dict.
 
 Measured on one 1 Jy source at about 58 degrees altitude, east-west baselines,
 150 MHz, one instant, against an exact phase (astropy geometry, mpmath phase):

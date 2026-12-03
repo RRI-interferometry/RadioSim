@@ -1072,7 +1072,7 @@ instantiate rather than silently do nothing: both batched methods are
 
 | Old | New | Content |
 | --- | --- | --- |
-| (none) | `single` | float32 compute, accumulation, output and sky storage |
+| (none) | `single` | float32 compute, accumulation, output and sky storage; float64 phase path |
 | `fast` | `mixed` | float64 accumulation; float32 compute, output and sky storage |
 | `standard` | `double` | float64 everywhere, HEALPix map storage included (`standard` stored maps in float32) |
 | `precise`, `ultra` | `extended` | float128 compute, accumulation, output, flux and spectral index; float64 HEALPix maps |
@@ -1085,11 +1085,14 @@ What to change:
 
 - `preset: fast` → `mixed`, `preset: standard` → `double`, `preset: precise`
   or `ultra` → `extended`, in documents, in `SimulationOverrides(precision=...)`
-  and in `resolve_precision(...)`. `PrecisionConfig.fast()` and the other old
-  factories no longer exist; an old name is rejected with its replacement named.
-- Delete `execution.precision.coordinates` and `execution.precision.jones`. If
-  you set `jones.beam`, set `default` instead: the beam is evaluated at the
-  `default` precision.
+  in `PrecisionInput(preset=...)` and in `resolve_precision(...)`.
+  `PrecisionConfig.fast()` and the other old factories no longer exist. Every
+  one of these routes rejects an old name with the same message naming its
+  replacement; looking up an old factory raises `AttributeError` with it.
+- Delete `execution.precision.coordinates` and `execution.precision.jones`, in
+  documents, in `PrecisionInput(...)`, `PrecisionConfig(...)` and override
+  dicts; each is rejected with guidance. If you set `jones.beam`, set `default`
+  instead: the beam is evaluated at the `default` precision.
 - Delete `execution.precision.sky_model.source_positions`; positions are always
   float64.
 - `extended` differs from the old `precise` in that compute and output are now
@@ -1097,6 +1100,12 @@ What to change:
   float64 compute with float128 accumulation write a custom precision:
   `{default: float64, accumulation: float128, output: float64,
   sky_model: {flux: float64, spectral_index: float64, healpix_maps: float64}}`.
+
+The sum over sources (and over HEALPix pixels) runs at the `accumulation`
+precision on every backend: the phasor is formed in float64 and cast to the
+accumulation dtype after the exponential. This changes only `single`, whose sum
+is complex64; `mixed` and `double` were bit-identical to before on the
+measured point and HEALPix skies, on NumPy, JAX and Dask.
 
 Results under `fast` (now `mixed`) change: the phase is now float64. On one
 source at 150 MHz the old phase error was 3.1e-3 rad on a 10 km baseline and

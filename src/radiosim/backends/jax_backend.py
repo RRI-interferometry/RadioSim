@@ -100,7 +100,7 @@ class JAXBackend(ArrayBackend):
             fall back to another device.
         precision : PrecisionConfig, str, or None
             Precision configuration. Can be:
-            - None: Use the standard precision preset
+            - None: Use the ``double`` precision preset
             - str: Preset name ("single", "mixed", "double", "extended")
             - PrecisionConfig: Full configuration object
             Note: float128 is not supported by JAX and falls back to float64.
@@ -126,7 +126,7 @@ class JAXBackend(ArrayBackend):
                 "wheel, installed directly."
             )
 
-        # RadioSim's standard compute/output paths use float64/complex128. JAX
+        # RadioSim's default compute/output paths use float64/complex128. JAX
         # disables x64 by default, so enable it before creating backend arrays
         # to honor the dtype contract instead of silently truncating requested
         # dtypes.
