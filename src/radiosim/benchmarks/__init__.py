@@ -287,7 +287,7 @@ def _build_sci004_inventory() -> tuple[Sci004WorkloadIdentity, ...]:
                 Sci004WorkloadIdentity(
                     fixture_id=fixture,
                     backend=backend,
-                    workload_id=f"{fixture}:{backend}:standard",
+                    workload_id=f"{fixture}:{backend}:double",
                     comparison_group_id=fixture,
                     sky_representation=SCI004_SKY_REPRESENTATIONS[fixture],
                 )
