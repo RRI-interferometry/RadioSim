@@ -23,6 +23,7 @@ from .catalogs import (
     CatalogSpectralIndex,
     DiffuseModelEntry,
     DuplicatePartnerRule,
+    FlaggedImage,
     IndexScreening,
     OuterFluxReport,
     RacsCatalogEntry,
