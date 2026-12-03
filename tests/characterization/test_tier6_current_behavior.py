@@ -2480,6 +2480,12 @@ _WORKLOAD_SHAPES: dict[str, tuple[int, ...]] = {
 # rime solvers began running under the pinned offline IERS table, and the
 # ``linux-64-py312`` / ``osx-64-py312`` cells were dropped: they depended on
 # astropy 8.0.1's ambient ``IERS_Auto`` table (see the module docstring).
+# The ``healpix_scalar`` and ``healpix_polarized`` ``osx-arm64`` cells (both
+# Python environments, each reproduced in two fresh processes) were re-measured
+# when every Rayleigh-Jeans factor became correctly rounded (exact rational
+# arithmetic, one rounding): the cubes moved by at most 4.1e-16 relative, in 12
+# to 23 of 48 cells. Their ``linux-64-py311`` and ``osx-64-py311`` cells predate
+# that change and fail closed until they are re-measured on those runners.
 _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "healpix_polarized": {
         "linux-64-py311": (
@@ -2490,10 +2496,10 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "b2d0acec456ce806dc7a4a9030b155e19b35a19926ab0e2e59edc18a664580f3",
         ),
         "osx-arm64-py311": (
-            "b899e1335379a268aef6a8bd26eae8d3b504e1a162131f4cd124f94af6ae5eaa",
+            "ee36997eb467a3b9a6574d815676d55312858c2a23e79c4c1ae52b86ba2c0305",
         ),
         "osx-arm64-py312": (
-            "86bdb70768fc411eac906593558aaaf10cfb8ba5a181a51d05a7794b3f346663",
+            "78e25fe594a4087adc4c98f64a0a50c9367ff310aa7634f44aa31bff6745de67",
         ),
     },
     "healpix_scalar": {
@@ -2504,10 +2510,10 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "faa5b00af524da277d3ba66147c48aaf725677242a61177edec2e491849d28f0",
         ),
         "osx-arm64-py311": (
-            "ed6356f91b7277ad3ad494f6b37b2d78110a7af58eef770fbf7d6729b3af3f7b",
+            "782d05da139d609fa580119278bcd4dcd399d195342fea4694a0e79749fddab7",
         ),
         "osx-arm64-py312": (
-            "2290e6dd9f1d6fd833779857b7c613bbd66a7dc4bbccf20a66cc7a11481804df",
+            "3ac538b40f5eaa6853f7aa75a1a739a013404fdd2b48c89165823b8704edcc01",
         ),
     },
     "heterogeneous_receptor_bases": {
@@ -2679,6 +2685,12 @@ _GAUSSIAN_PRE_PROJECTION_DIGESTS: dict[str, tuple[str, ...]] = {
 # rime solvers began running under the pinned offline IERS table, and the
 # ``linux-64-py312`` / ``osx-64-py312`` cells were dropped: they depended on
 # astropy 8.0.1's ambient ``IERS_Auto`` table (see the module docstring).
+# The ``healpix_scalar`` and ``healpix_polarized`` ``osx-arm64`` cells (both
+# Python environments, each reproduced in two fresh processes) were re-measured
+# when every Rayleigh-Jeans factor became correctly rounded (exact rational
+# arithmetic, one rounding): the cubes moved by at most 4.1e-16 relative, in 12
+# to 23 of 48 cells. Their ``linux-64-py311`` and ``osx-64-py311`` cells predate
+# that change and fail closed until they are re-measured on those runners.
 _POLARIZED_TRANSPORT_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "healpix_polarized": {
         "linux-64-py311": (
@@ -2688,10 +2700,10 @@ _POLARIZED_TRANSPORT_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "2709c4d948ddf2876fc4153b4a8ced70e17d127231fdb211e87ef97807845207",
         ),
         "osx-arm64-py311": (
-            "6045fa036ece8c3688c39e49402ff957cb32e6b83c7643e5b92a3fc60b7a2d04",
+            "7c1fd5b4048419fd39ee2276aa2267b03dda600318903e1a5d485d68e2c0d99f",
         ),
         "osx-arm64-py312": (
-            "d6954d7f078839bb7d9e9e2ad445ad3240ab67e597915df2f021dc5330970a26",
+            "912abb28f0128734254925d510ccde33980ca82d2c2032ccafff3d19eb31a9c8",
         ),
     },
     "heterogeneous_receptor_bases": {
@@ -2932,21 +2944,26 @@ def test_corrected_polarized_transport_pre_exact_taper_fingerprints(
 # rime solvers began running under the pinned offline IERS table.
 # The cells of the polarized and the Gaussian workloads were re-measured (two
 # fresh processes each) when the tangent derivative became exact.
+# The ``healpix_scalar`` and ``healpix_polarized`` ``osx-arm64`` cells (both
+# Python environments, each reproduced in two fresh processes) were re-measured
+# when every Rayleigh-Jeans factor became correctly rounded (exact rational
+# arithmetic, one rounding): the cubes moved by at most 4.1e-16 relative, in 12
+# to 23 of 48 cells.
 _EXACT_TAPER_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "healpix_polarized": {
         "osx-arm64-py311": (
-            "24748161b5921bb9166cdcdb829b4d0efad82e6551750d07991da184b99006db",
+            "efb8f4d3231f2c081b59ecbb4327db7029a80f98b8e6d18b1a49e1575c4ffcdb",
         ),
         "osx-arm64-py312": (
-            "0206bb083e24b4d0cef9b596f0acbe07c78306c5e68fb183dee8d095cfbe5011",
+            "8ac91829097b06a5382030f44d2f0046210739b21039022df5bf5959506a7490",
         ),
     },
     "healpix_scalar": {
         "osx-arm64-py311": (
-            "641d6daa53192c539ac891ddbce2a88878e4d70c5a7815393a86020db92ec217",
+            "1a91d5deec490141f83f05aab59396c503f231b3943f02b1cf5644ea54dcfe0f",
         ),
         "osx-arm64-py312": (
-            "75c68412fa4936bf1fd39fe5d7fda7dd4f0b1a5a0e0207b8bf09259019f27828",
+            "dbc5107fbd1185561d4a4829496611b75edeb8fef23f39bf65473fc0fc8b66a8",
         ),
     },
     "heterogeneous_receptor_bases": {
