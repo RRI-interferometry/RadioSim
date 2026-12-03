@@ -468,12 +468,15 @@ Fixed
   ``healpix_flux_row_to_brightness_temp`` takes one as ``scale``. Both factors,
   and so the Rayleigh-Jeans branches of both converters, raise ``ValueError``
   for a frequency or solid angle that is not finite and positive. Before, the
-  arithmetic returned: 0 for K to Jy at a zero frequency or solid angle;
-  ``inf`` for Jy to K there; ``inf`` or ``nan`` for a non-finite input; at a
-  negative frequency the same value as at its absolute value; and at a negative
-  solid angle the value with its sign flipped. The Planck branches of the two
-  converters do not check. ``HealpixData`` with a ``Jy/sr`` map and such a
-  frequency still reports the frequency axis, not the conversion.
+  arithmetic returned: at a zero frequency or solid angle 0 for K to Jy (and
+  for ``rayleigh_jeans_factor``) and ``inf`` for Jy to K; at an infinite
+  frequency or solid angle ``inf`` for K to Jy (and for the factor) and 0 for
+  Jy to K; ``nan`` for a NaN input; at a negative frequency, including -0 and
+  -inf, the same value as at its absolute value; and at a negative solid angle,
+  including -0 and -inf, the value with its sign flipped (so -0, -inf or a
+  negative number). The Planck branches of the two converters do not check.
+  ``HealpixData`` with a ``Jy/sr`` map and such a frequency still reports the
+  frequency axis, not the conversion.
 
   Not changed: pyuvsim does not convert a Jy/sr HEALPix sky to kelvin at all
   (it multiplies by the pixel area and stays in Jy), so no kelvin route
