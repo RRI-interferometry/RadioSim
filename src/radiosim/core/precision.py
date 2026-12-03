@@ -56,13 +56,21 @@ some platforms, and the JAX backend supports ``float32``/``float64`` only.
 from __future__ import annotations
 
 import warnings
-from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, Final, Literal, cast
+from collections.abc import Callable, Mapping
+from typing import TYPE_CHECKING, Any, Final, Literal, LiteralString, cast, get_args
 
 import numpy as np
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 from pydantic._internal._model_construction import ModelMetaclass
-from pydantic_core import PydanticCustomError
+from pydantic_core import InitErrorDetails, PydanticCustomError
+from pydantic_core.core_schema import ErrorType
 
 # =============================================================================
 # Precision Level Type
@@ -264,6 +272,77 @@ REMOVED_TOP_LEVEL_PRECISION_FIELDS: Final[tuple[str, ...]] = ("coordinates", "jo
 REMOVED_SKY_MODEL_PRECISION_FIELDS: Final[tuple[str, ...]] = ("source_positions",)
 
 
+#: Pydantic's built-in error types; any other type is a custom error.
+_BUILTIN_ERROR_TYPES: Final[frozenset[str]] = frozenset(get_args(ErrorType))
+
+
+def _removed_field_error(name: str, value: object) -> InitErrorDetails:
+    message, hint = REMOVED_PRECISION_FIELDS[name]
+    return InitErrorDetails(
+        type=PydanticCustomError(
+            "removed_precision_field",
+            "{message}. {hint}",
+            {"field": name, "message": message, "hint": hint},
+        ),
+        loc=(name,),
+        input=value,
+    )
+
+
+def _reraised(error: Any) -> InitErrorDetails:
+    """Rebuild one reported error so it can be raised again with others."""
+    kind = str(error["type"])
+    context = cast("dict[str, Any]", error.get("ctx") or {})
+    if kind in _BUILTIN_ERROR_TYPES:
+        detail = InitErrorDetails(
+            type=cast("ErrorType", kind), loc=error["loc"], input=error["input"]
+        )
+        if context:
+            detail["ctx"] = context
+        return detail
+    template = str(error["msg"])
+    return InitErrorDetails(
+        # A custom error re-raised verbatim: its type and formatted message
+        # come from pydantic, not from user text.
+        type=PydanticCustomError(
+            cast("LiteralString", kind),
+            cast("LiteralString", template),
+            context or None,
+        ),
+        loc=error["loc"],
+        input=error["input"],
+    )
+
+
+def validate_without_removed_fields(
+    title: str,
+    data: Any,
+    handler: Callable[[Any], Any],
+    removed: tuple[str, ...],
+) -> Any:
+    """Validate a precision mapping, reporting removed fields with the rest.
+
+    Each removed field becomes a ``removed_precision_field`` error at its own
+    location, naming what replaced it; the remaining keys are validated as
+    usual, and every error is raised together, so a removed field never hides
+    another error of the same block.
+    """
+    present = (
+        [name for name in removed if name in cast("Mapping[object, object]", data)]
+        if isinstance(data, Mapping)
+        else []
+    )
+    if not present:
+        return handler(data)
+    mapping = cast("Mapping[str, object]", data)
+    errors = [_removed_field_error(name, mapping[name]) for name in present]
+    try:
+        handler({key: value for key, value in mapping.items() if key not in removed})
+    except ValidationError as error:
+        errors.extend(_reraised(item) for item in error.errors())
+    raise ValidationError.from_exception_data(title, errors)
+
+
 def reject_removed_precision_fields(data: Any, removed: tuple[str, ...]) -> Any:
     """Refuse a removed precision field, naming what replaced it.
 
@@ -320,10 +399,12 @@ class SkyModelPrecision(_StrictFrozenPrecisionModel):
         default="float64", description="HEALPix brightness temperature map precision"
     )
 
-    @model_validator(mode="before")
+    @model_validator(mode="wrap")
     @classmethod
-    def reject_removed_fields(cls, data: Any) -> Any:
-        return reject_removed_precision_fields(data, REMOVED_SKY_MODEL_PRECISION_FIELDS)
+    def reject_removed_fields(cls, data: Any, handler: Any) -> Any:
+        return validate_without_removed_fields(
+            cls.__name__, data, handler, REMOVED_SKY_MODEL_PRECISION_FIELDS
+        )
 
     @field_validator("*", mode="before")
     @classmethod
@@ -440,10 +521,12 @@ class PrecisionConfig(_StrictFrozenPrecisionModel, metaclass=_PrecisionConfigMet
         description="Sky model data precision settings",
     )
 
-    @model_validator(mode="before")
+    @model_validator(mode="wrap")
     @classmethod
-    def reject_removed_fields(cls, data: Any) -> Any:
-        return reject_removed_precision_fields(data, REMOVED_TOP_LEVEL_PRECISION_FIELDS)
+    def reject_removed_fields(cls, data: Any, handler: Any) -> Any:
+        return validate_without_removed_fields(
+            cls.__name__, data, handler, REMOVED_TOP_LEVEL_PRECISION_FIELDS
+        )
 
     @field_validator("default", "accumulation", "output", mode="before")
     @classmethod
@@ -759,6 +842,7 @@ __all__ = [
     "REMOVED_SKY_MODEL_PRECISION_FIELDS",
     "REMOVED_TOP_LEVEL_PRECISION_FIELDS",
     "reject_removed_precision_fields",
+    "validate_without_removed_fields",
     # Helper functions
     "resolve_precision",
 ]

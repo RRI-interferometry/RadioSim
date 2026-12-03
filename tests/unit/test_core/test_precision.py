@@ -339,3 +339,93 @@ def test_the_analytic_beam_is_evaluated_at_the_default_precision(
 
     precision = PrecisionConfig(default=default, accumulation=accumulation)
     assert _result_dtype(precision) == np.dtype(expected)
+
+
+_P = "execution.precision"
+
+
+@pytest.mark.parametrize(
+    ("block", "expected"),
+    [
+        (
+            {"coordinates": {"uvw": "float64"}, "jones": {"beam": "float64"}},
+            {(f"{_P}.coordinates", "removed_field"), (f"{_P}.jones", "removed_field")},
+        ),
+        (
+            {
+                "coordinates": {"uvw": "float64"},
+                "sky_model": {"source_positions": "float64"},
+            },
+            {
+                (f"{_P}.coordinates", "removed_field"),
+                (f"{_P}.sky_model.source_positions", "removed_field"),
+            },
+        ),
+        (
+            {"jones": {"beam": "float64"}, "default": "float16"},
+            {(f"{_P}.jones", "removed_field"), (f"{_P}.default", "literal_error")},
+        ),
+        (
+            {"jones": {"beam": "float64"}, "acumulation": "float64"},
+            {
+                (f"{_P}.jones", "removed_field"),
+                (f"{_P}.acumulation", "extra_forbidden"),
+            },
+        ),
+        (
+            {"sky_model": {"source_positions": "float64", "flux": "float16"}},
+            {
+                (f"{_P}.sky_model.source_positions", "removed_field"),
+                (f"{_P}.sky_model.flux", "literal_error"),
+            },
+        ),
+        (
+            {"sky_model": {"source_positions": "float64", "fluxx": "float64"}},
+            {
+                (f"{_P}.sky_model.source_positions", "removed_field"),
+                (f"{_P}.sky_model.fluxx", "extra_forbidden"),
+            },
+        ),
+        (
+            {"preset": "fast", "jones": {"beam": "float64"}},
+            {(f"{_P}.preset", "removed_value"), (f"{_P}.jones", "removed_field")},
+        ),
+    ],
+)
+def test_a_removed_precision_field_does_not_hide_other_errors_of_the_block(
+    tmp_path, block, expected
+):
+    """The validator reports every error at once: a removed field is one issue
+    among the others of the precision block, not the only one."""
+    from radiosim import Simulator
+    from radiosim.io.config_resolution import ConfigSchemaError
+
+    data = valid_config_mapping(tmp_path, execution={"precision": block})
+    with pytest.raises(ConfigSchemaError) as raised:
+        Simulator.from_mapping(data, base_dir=tmp_path)
+    reported = {
+        (issue.path, issue.code)
+        for issue in raised.value.issues
+        if issue.path.startswith(_P)
+    }
+    assert reported == expected
+
+
+def test_every_removed_field_and_other_error_is_reported_by_the_models():
+    with pytest.raises(ValidationError) as raised:
+        PrecisionConfig.model_validate(
+            {
+                "coordinates": {},
+                "jones": {},
+                "output": "float16",
+                "sky_model": {"source_positions": "float64", "flux": "float16"},
+            }
+        )
+    locations = {error["loc"] for error in raised.value.errors()}
+    assert locations == {
+        ("coordinates",),
+        ("jones",),
+        ("output",),
+        ("sky_model", "source_positions"),
+        ("sky_model", "flux"),
+    }

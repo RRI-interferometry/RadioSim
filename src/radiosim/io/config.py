@@ -55,8 +55,8 @@ from radiosim.core.precision import (
     REMOVED_SKY_MODEL_PRECISION_FIELDS,
     REMOVED_TOP_LEVEL_PRECISION_FIELDS,
     PrecisionLevel,
-    reject_removed_precision_fields,
     removed_preset_message,
+    validate_without_removed_fields,
 )
 from radiosim.core.sky.containers import (
     MonopoleConvention,
@@ -1623,10 +1623,12 @@ class SkyModelPrecisionInput(StrictFrozenModel):
     spectral_index: PrecisionLevel = "float64"
     healpix_maps: PrecisionLevel = "float64"
 
-    @model_validator(mode="before")
+    @model_validator(mode="wrap")
     @classmethod
-    def reject_removed_fields(cls, data: Any) -> Any:
-        return reject_removed_precision_fields(data, REMOVED_SKY_MODEL_PRECISION_FIELDS)
+    def reject_removed_fields(cls, data: Any, handler: Any) -> Any:
+        return validate_without_removed_fields(
+            cls.__name__, data, handler, REMOVED_SKY_MODEL_PRECISION_FIELDS
+        )
 
 
 class PrecisionInput(StrictFrozenModel):
@@ -1645,10 +1647,12 @@ class PrecisionInput(StrictFrozenModel):
     accumulation: PrecisionLevel = "float64"
     output: PrecisionLevel = "float64"
 
-    @model_validator(mode="before")
+    @model_validator(mode="wrap")
     @classmethod
-    def reject_removed_fields(cls, data: Any) -> Any:
-        return reject_removed_precision_fields(data, REMOVED_TOP_LEVEL_PRECISION_FIELDS)
+    def reject_removed_fields(cls, data: Any, handler: Any) -> Any:
+        return validate_without_removed_fields(
+            cls.__name__, data, handler, REMOVED_TOP_LEVEL_PRECISION_FIELDS
+        )
 
     @field_validator("preset", mode="before")
     @classmethod
@@ -3650,10 +3654,7 @@ def schema_issues_from_validation_error(
             if receptor_guidance is not None:
                 message, hint = receptor_guidance
         if code == "removed_precision_field":
-            # A removed precision field is refused by the model itself, so the
-            # error sits on the parent; report it at the field's own path.
-            context = item.get("ctx") or {}
-            path = f"{path}.{context['field']}"
+            # Reported at the field's own path, with the document's guidance.
             message, hint = _REMOVED_FIELD_GUIDANCE[path]
             code = "removed_field"
         if code == "extra_forbidden":
