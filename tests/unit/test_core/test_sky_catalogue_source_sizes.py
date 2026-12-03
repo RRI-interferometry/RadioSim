@@ -295,6 +295,18 @@ def test_a_row_with_both_axes_limits_and_no_angle_is_a_circle_at_the_minor_limit
     assert "source sizes: 4 of 4 rows Gaussian, 0 points" in notes
 
 
+@pytest.mark.parametrize("rule", ["half", "limit"])
+def test_a_both_limits_row_with_a_zero_minor_limit_is_counted_as_a_point(served, rule):
+    """Any share of a 0 arcsec minor-axis limit is a 0 x 0 circle, which is a
+    point: the report counts it among the points and not among the circles."""
+    served(_nvss([*NVSS_ROWS, ("zero minor limit", "<", 10.0, "<", 0.0, None)]))
+    sky = _load("nvss", source_sizes="intrinsic", size_upper_limits=rule)
+    np.testing.assert_allclose(_morphology(sky)[3], [0.0, 0.0, 0.0])
+    notes = sky.provenance.notes
+    assert "source sizes: 3 of 4 rows Gaussian, 1 points" in notes
+    assert "0 rows with both axes upper limits and no position angle" in notes
+
+
 @pytest.mark.parametrize("rule", ["zero", "half", "limit"])
 def test_a_blank_angle_on_a_measured_or_one_limit_row_is_still_refused(served, rule):
     """D16 item 4: only a row whose axes are both limits becomes a circle; a

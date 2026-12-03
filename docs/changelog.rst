@@ -17,11 +17,12 @@ Added
   ``zero`` still loads such a row as a point; a row with one axis a limit
   keeps its handling, and a blank position angle on any other row with unequal
   axes still refuses the load. The load report counts the rows loaded this
-  way. Live on CfA (2026-12-03), the 2 deg cone at (150, +2): 572 of 668 rows
-  have both axes flagged, every one with a blank position angle, and minor
-  limits of 14.2 to 104.0 arcsec (median 41.1); both rules load all 668 rows,
-  the 572 as circles, each axis equal to the raw columns' within 3.1e-6
-  arcsec (float32 rounding of the served text).
+  way, and counts a circle of a 0 arcsec minor-axis limit as a point. Live on
+  CfA (2026-12-03), the 2 deg cone at (150, +2): 572 of 668 rows have both
+  axes flagged, every one with a blank position angle, and minor limits of
+  14.2 to 104.0 arcsec (median 41.0); both rules load all 668 rows, the 572
+  as circles, each axis equal to the served value under the ``double`` and
+  ``single`` presets.
 
 - **Breaking:** ``jones.T.mapping_function`` (``niell`` or ``simple``) is
   required, with no default; a ``T`` block without it is rejected at schema

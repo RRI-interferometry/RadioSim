@@ -289,7 +289,8 @@ def load_sizes(
         minor = np.where(limit_minor, factor * minor, minor)
         major = np.where(circle, minor, major)
         case = np.where(major > 0.0, _GAUSSIAN, _POINT).astype(np.int8)
-        case[circle] = _LIMIT_CIRCLE
+        # A minor-axis limit of 0 makes a 0 x 0 circle: that row is a point.
+        case[circle & (major > 0.0)] = _LIMIT_CIRCLE
         return LoadedSizes(major, minor, pa, case, limit_major, limit_minor)
 
     b = beam.beam_arcsec
