@@ -363,9 +363,9 @@ UVFITS stores the visibilities at the stated ``uvfits_precision``
 (``float32`` or ``float64``, required for a complex128 result; a complex64
 result is stored in ``float32`` unless ``float64`` is given) and writes the
 antenna numbers as they are (``uvfits_antenna_numbers="keep"``) or each plus 1
-(``"add_one"``), a choice required when the numbers include 0.  It requires
-one to 255 antennas and a regular spectral grid whose equal channel width
-matches the channel spacing.  Unsupported results
+(``"add_one"``), a choice required when the numbers include 0.  It accepts
+any number of antennas, numbered 0 to 16777216, and requires a regular
+spectral grid whose equal channel width matches the channel spacing.  Unsupported results
 are rejected before optional dependencies or filesystem mutation; use HDF5 or
 Measurement Set instead.  UVFITS is not lossless for arbitrary nonuniform
 channels, complex256, the original time-varying AltAz phase, the complete

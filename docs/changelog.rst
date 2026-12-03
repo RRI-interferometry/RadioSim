@@ -133,6 +133,36 @@ Added
   back with ``write_bbs``, the 1,598 of the 2,943 that the writer takes give
   byte-identical files, and the other 1,345 are refused with the same message.
 
+- UVFITS export accepts more than 255 antennas. It refused them before the run
+  ("UVFITS requires 1 through 255 antennas"; reproduced with ``radiosim
+  simulate`` at 256 and 300); such a run is now written. The rule's lower bound
+  needs no replacement, because an instrument holds at least one antenna. Measured on 12 files written by ``radiosim
+  simulate`` (256 and 300 antennas, 2 times, 2 channels; a layout numbered from
+  0 under ``keep`` and under ``add_one``, and one numbered from 1; each at
+  ``float32`` and ``float64``):
+
+  - pyuvdata 3.2.1 stores the numbers in the ``ANTENNA1`` and ``ANTENNA2`` group
+    parameters and, once a number reaches 255, writes no ``BASELINE``
+    parameter, so the one-byte baseline code the old limit came from is not
+    used. It read every file back with all 256 or 300 antennas and all 32,896
+    or 45,150 baselines (autocorrelations included), and RadioSim's reader
+    returned the run's own numbers (``add_one`` undone).
+  - CASA 6.7.6 ``importuvfits`` imported every ``float32`` file numbered from 1
+    (``add_one``, or the layout numbered from 1): 256 or 300 antennas, every
+    row's antenna pair found in pyuvdata's reading of the same file, and each
+    row's power summed over the four correlations equal to pyuvdata's. It
+    failed on the ``keep`` files, which hold antenna number 0, with the error it
+    gives on number 0 at 6 antennas ("access to non-existing row
+    18446744073709551615 in column DISH_DIAMETER"), and refused the
+    ``float64`` files (``BITPIX -64``), as for smaller arrays.
+  - No crash was seen. pyuvdata's writer warns that numbers above 255 may
+    crash ``importuvfits``; in these files ``importuvfits`` either imported or
+    raised ``RuntimeError`` inside a process that then exited normally.
+  - No new choice is needed. The one combination CASA failed on, a number 0
+    kept as 0, already needs ``uvfits_antenna_numbers`` stated (see the UVFITS
+    export choices entry under Changed), and ``UvfitsAntennaNumberWarning``
+    still cautions about numbers above 254.
+
 - **Breaking:** ``jones.value_convention`` (``casa_disk`` or ``pyuvdata``, no
   default) says which domain typed complex ``G``, ``B``, ``X``, ``D`` and ``M``
   values are written in. ``casa_disk`` is RadioSim's internal convention, the
@@ -428,8 +458,8 @@ Changed
   and 2,147,483,647, which single precision holds exactly. Measured with
   pyuvdata 3.2.1, numbers up to 1,036 (128 antennas), 2,047, 3,000, 65,535
   and 70,000 (4 antennas each) were written and read back with the same
-  numbers and baselines. The 1 to 255 antenna-count rule is unchanged,
-  although pyuvdata wrote and read back 256 and 300 antennas.
+  numbers and baselines. The 1 to 255 antenna-count rule is removed; see the
+  first entry under Added.
 - A UVFITS export warns (``UvfitsAntennaNumberWarning``), once per run, about
   two kinds of antenna number, measured with CASA 6.7.6 ``importuvfits`` on
   ``fast`` (single-precision) files:
@@ -1185,8 +1215,9 @@ Fixed
 
   - a run UVFITS cannot hold (c): unevenly spaced or unequal channels, a channel
     width that is not the spacing (the 100, 150, 200 MHz example of the CLI help
-    with ``--format uvfits``), more than 255 antennas, or an antenna number above
-    16777216 (above 254 at first; see the ``antenna_numbering`` entry);
+    with ``--format uvfits``), or an antenna number above 16777216 (above 254
+    at first; see the ``antenna_numbering`` entry). More than 255 antennas was
+    refused here too at first; that rule is removed (first entry under Added);
   - for UVFITS, antenna names longer than 8 characters or not ASCII, antenna
     diameters that are not exact in single precision, and a telescope name that
     is not ASCII (c). UVFITS refused each of these after the run before as well

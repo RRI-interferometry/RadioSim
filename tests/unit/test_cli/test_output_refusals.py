@@ -9,6 +9,7 @@ printable ASCII in a UVFITS HISTORY line is escaped, not refused.
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import warnings
@@ -190,7 +191,6 @@ _REFUSALS: dict[str, tuple[dict[str, Any], dict[str, str], str]] = {
         {},
         "0..16777216",
     ),
-    "antenna_count_256": ({"count": 256}, {}, "1 through 255 antennas"),
     "nine_character_name": (
         {"second_name": "ANTENNA_1"},
         {},
@@ -233,6 +233,34 @@ def test_simulate_refuses_an_unrepresentable_uvfits_run_before_it(
     assert "Output refused before the simulation" in flat
     assert message in flat
     assert not target.exists()
+
+
+def test_simulate_writes_a_uvfits_file_of_256_antennas(
+    tmp_path: Path,
+    solver_entries: list[str],
+) -> None:
+    # 1 to 255 antennas were required before; pyuvdata writes the numbers in
+    # ANTENNA1 and ANTENNA2 and reads every antenna back.
+    uvdata_class: Any = importlib.import_module("pyuvdata").UVData
+    layout = _layout(tmp_path, count=256)
+    target = tmp_path / "result.uvfits"
+
+    result = _simulate(
+        layout,
+        "--format",
+        "uvfits",
+        "--output",
+        str(target),
+        frequencies="100",
+        widths="1",
+    )
+
+    assert result.exit_code == 0, result.output
+    assert solver_entries == ["solve"]
+    uvdata: Any = uvdata_class.from_file(str(target))
+    assert uvdata.telescope.Nants == 256
+    assert sorted(uvdata.telescope.antenna_numbers.tolist()) == list(range(256))
+    assert uvdata.Nbls == 256 * 257 // 2
 
 
 @pytest.mark.parametrize(
