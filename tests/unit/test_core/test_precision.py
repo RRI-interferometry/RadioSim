@@ -271,3 +271,71 @@ def test_precision_validation_does_not_import_optional_backends(tmp_path, monkey
         issue.code == "backend_precision_incompatible"
         for issue in collect_semantic_issues(config)
     )
+
+
+@pytest.mark.parametrize("removed", ["fast", "standard", "precise", "ultra"])
+def test_every_route_names_the_replacement_of_a_removed_preset(removed):
+    """D08 item 4: the typed input and the factory lookup use the same wording
+    as ``resolve_precision`` and the override, not a generic error."""
+    from radiosim.core.precision import removed_preset_message
+
+    expected = removed_preset_message(removed)
+    with pytest.raises(ValidationError) as typed:
+        PrecisionInput(preset=removed)
+    assert expected in str(typed.value)
+    with pytest.raises(AttributeError) as factory:
+        getattr(PrecisionConfig, removed)
+    assert str(factory.value) == expected
+    with pytest.raises(ValueError) as resolved:
+        resolve_precision(removed)
+    assert str(resolved.value) == expected
+
+
+_REMOVED_FIELD_CASES = [
+    ({"coordinates": {"uvw": "float64"}}, "nothing read it"),
+    ({"jones": {"beam": "float64"}}, "evaluated at the 'default' precision"),
+    ({"sky_model": {"source_positions": "float64"}}, "always stored in float64"),
+]
+
+
+@pytest.mark.parametrize(("block", "guidance"), _REMOVED_FIELD_CASES)
+def test_a_removed_precision_field_is_rejected_with_guidance_on_every_route(
+    block, guidance
+):
+    from radiosim.io.config_resolution import SimulationOverrides
+
+    routes = (
+        lambda: PrecisionConfig.model_validate(block),
+        lambda: PrecisionInput.model_validate(block),
+        lambda: SimulationOverrides(precision=block),
+    )
+    for route in routes:
+        with pytest.raises(ValidationError) as raised:
+            route()
+        assert "removed before v1.0" in str(raised.value)
+        assert guidance in str(raised.value)
+
+
+def test_an_omitted_healpix_maps_key_means_float64():
+    """A custom precision that omits ``sky_model.healpix_maps`` stores maps in
+    float64, as ``double`` does, through the typed input and the runtime tree."""
+    custom = PrecisionInput(sky_model={"flux": "float32"}).to_precision_config()
+    assert custom.sky_model.healpix_maps == "float64"
+    assert PrecisionInput().to_precision_config() == PrecisionConfig.double()
+    assert SkyModelPrecision().healpix_maps == "float64"
+
+
+@pytest.mark.parametrize(
+    ("default", "accumulation", "expected"),
+    [
+        ("float32", "float64", np.complex64),
+        ("float64", "float32", np.complex128),
+    ],
+)
+def test_the_analytic_beam_is_evaluated_at_the_default_precision(
+    default, accumulation, expected
+):
+    from radiosim.core.beam.analytic import _result_dtype
+
+    precision = PrecisionConfig(default=default, accumulation=accumulation)
+    assert _result_dtype(precision) == np.dtype(expected)

@@ -56,10 +56,13 @@ some platforms, and the JAX backend supports ``float32``/``float64`` only.
 from __future__ import annotations
 
 import warnings
-from typing import Any, Final, Literal
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any, Final, Literal, cast
 
 import numpy as np
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic._internal._model_construction import ModelMetaclass
+from pydantic_core import PydanticCustomError
 
 # =============================================================================
 # Precision Level Type
@@ -233,6 +236,58 @@ class _StrictFrozenPrecisionModel(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+#: Each removed precision field, and the message and hint naming what replaced
+#: it.  ``coordinates`` and ``jones`` were top-level groups; ``source_positions``
+#: was a ``sky_model`` key.
+REMOVED_PRECISION_FIELDS: Final[dict[str, tuple[str, str]]] = {
+    "coordinates": (
+        "precision field 'coordinates' was removed before v1.0; nothing read it",
+        "Delete the block. The phase path (baseline vectors, source positions, "
+        "direction cosines, phase and phasor) is always float64.",
+    ),
+    "jones": (
+        "precision field 'jones' was removed before v1.0; only its 'beam' field "
+        "was read",
+        "Delete the block. The Jones chain is composed at the 'accumulation' "
+        "precision and the beam is evaluated at the 'default' precision.",
+    ),
+    "source_positions": (
+        "precision field 'sky_model.source_positions' was removed before v1.0",
+        "Delete the key. Source positions are part of the phase path and are "
+        "always stored in float64.",
+    ),
+}
+
+#: The removed fields that lived at the top of the precision tree.
+REMOVED_TOP_LEVEL_PRECISION_FIELDS: Final[tuple[str, ...]] = ("coordinates", "jones")
+#: The removed fields that lived under ``sky_model``.
+REMOVED_SKY_MODEL_PRECISION_FIELDS: Final[tuple[str, ...]] = ("source_positions",)
+
+
+def reject_removed_precision_fields(data: Any, removed: tuple[str, ...]) -> Any:
+    """Refuse a removed precision field, naming what replaced it.
+
+    Raised as a ``removed_precision_field`` error whose context carries the
+    field name, so a configuration document can report it at the field's own
+    path with the document's guidance.
+    """
+    result: Any = data
+    keys = (
+        cast("Mapping[object, object]", data).keys()
+        if isinstance(data, Mapping)
+        else ()
+    )
+    for name in removed:
+        if name in keys:
+            message, hint = REMOVED_PRECISION_FIELDS[name]
+            raise PydanticCustomError(
+                "removed_precision_field",
+                "{message}. {hint}",
+                {"field": name, "message": message, "hint": hint},
+            )
+    return result
+
+
 # =============================================================================
 # Sky Model Precision Configuration
 # =============================================================================
@@ -264,6 +319,11 @@ class SkyModelPrecision(_StrictFrozenPrecisionModel):
     healpix_maps: PrecisionLevel = Field(
         default="float64", description="HEALPix brightness temperature map precision"
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def reject_removed_fields(cls, data: Any) -> Any:
+        return reject_removed_precision_fields(data, REMOVED_SKY_MODEL_PRECISION_FIELDS)
 
     @field_validator("*", mode="before")
     @classmethod
@@ -321,7 +381,26 @@ def removed_preset_message(name: str) -> str:
     )
 
 
-class PrecisionConfig(_StrictFrozenPrecisionModel):
+if TYPE_CHECKING:
+    # Type checkers see pydantic's own metaclass, so the model's fields and
+    # constructor stay visible to them; the lookup hook only changes a message.
+    _PrecisionConfigMeta = ModelMetaclass
+else:
+
+    class _PrecisionConfigMeta(ModelMetaclass):
+        """Name the replacement when a removed preset factory is looked up.
+
+        ``getattr(PrecisionConfig, "standard")`` raises ``AttributeError`` with
+        the same message as every other route, so ``hasattr`` stays ``False``.
+        """
+
+        def __getattr__(cls, item: str) -> Any:
+            if item in REMOVED_PRESET_REPLACEMENTS:
+                raise AttributeError(removed_preset_message(item))
+            return super().__getattr__(item)
+
+
+class PrecisionConfig(_StrictFrozenPrecisionModel, metaclass=_PrecisionConfigMeta):
     """Main precision configuration for RadioSim simulations.
 
     Every key here is dispatched.  The phase path (baseline vectors, source
@@ -360,6 +439,11 @@ class PrecisionConfig(_StrictFrozenPrecisionModel):
         default_factory=SkyModelPrecision,
         description="Sky model data precision settings",
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def reject_removed_fields(cls, data: Any) -> Any:
+        return reject_removed_precision_fields(data, REMOVED_TOP_LEVEL_PRECISION_FIELDS)
 
     @field_validator("default", "accumulation", "output", mode="before")
     @classmethod
@@ -670,6 +754,11 @@ __all__ = [
     "PRESET_NAMES",
     "REMOVED_PRESET_REPLACEMENTS",
     "removed_preset_message",
+    # Removed fields
+    "REMOVED_PRECISION_FIELDS",
+    "REMOVED_SKY_MODEL_PRECISION_FIELDS",
+    "REMOVED_TOP_LEVEL_PRECISION_FIELDS",
+    "reject_removed_precision_fields",
     # Helper functions
     "resolve_precision",
 ]

@@ -47,11 +47,15 @@ from pydantic import (
 from pydantic import (
     Tag as PydanticTag,
 )
+from pydantic_core import PydanticCustomError
 from typing_extensions import override
 
 from radiosim.core.precision import (
     REMOVED_PRESET_REPLACEMENTS,
+    REMOVED_SKY_MODEL_PRECISION_FIELDS,
+    REMOVED_TOP_LEVEL_PRECISION_FIELDS,
     PrecisionLevel,
+    reject_removed_precision_fields,
     removed_preset_message,
 )
 from radiosim.core.sky.containers import (
@@ -1619,6 +1623,11 @@ class SkyModelPrecisionInput(StrictFrozenModel):
     spectral_index: PrecisionLevel = "float64"
     healpix_maps: PrecisionLevel = "float64"
 
+    @model_validator(mode="before")
+    @classmethod
+    def reject_removed_fields(cls, data: Any) -> Any:
+        return reject_removed_precision_fields(data, REMOVED_SKY_MODEL_PRECISION_FIELDS)
+
 
 class PrecisionInput(StrictFrozenModel):
     """Preset or complete custom precision input.
@@ -1635,6 +1644,23 @@ class PrecisionInput(StrictFrozenModel):
     sky_model: SkyModelPrecisionInput = Field(default_factory=SkyModelPrecisionInput)
     accumulation: PrecisionLevel = "float64"
     output: PrecisionLevel = "float64"
+
+    @model_validator(mode="before")
+    @classmethod
+    def reject_removed_fields(cls, data: Any) -> Any:
+        return reject_removed_precision_fields(data, REMOVED_TOP_LEVEL_PRECISION_FIELDS)
+
+    @field_validator("preset", mode="before")
+    @classmethod
+    def reject_removed_preset(cls, value: Any) -> Any:
+        """Name the replacement of a removed preset instead of a bare literal error."""
+        if isinstance(value, str) and value in REMOVED_PRESET_REPLACEMENTS:
+            raise PydanticCustomError(
+                "removed_preset",
+                "{message}",
+                {"message": removed_preset_message(value)},
+            )
+        return value
 
     @property
     def has_preset_custom_contradiction(self) -> bool:
@@ -3609,7 +3635,7 @@ def schema_issues_from_validation_error(
             code = "removed_value"
         if (
             path == "execution.precision.preset"
-            and code == "literal_error"
+            and code == "removed_preset"
             and item.get("input") in REMOVED_PRESET_REPLACEMENTS
         ):
             removed = str(item["input"])
@@ -3623,6 +3649,13 @@ def schema_issues_from_validation_error(
             receptor_guidance = _receptor_literal_guidance(path)
             if receptor_guidance is not None:
                 message, hint = receptor_guidance
+        if code == "removed_precision_field":
+            # A removed precision field is refused by the model itself, so the
+            # error sits on the parent; report it at the field's own path.
+            context = item.get("ctx") or {}
+            path = f"{path}.{context['field']}"
+            message, hint = _REMOVED_FIELD_GUIDANCE[path]
+            code = "removed_field"
         if code == "extra_forbidden":
             message = "unknown or removed field"
             if path in _REMOVED_FIELD_GUIDANCE:
