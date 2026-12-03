@@ -9,6 +9,69 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **Breaking: every catalogue load states its conventions** (VizieR
+  catalogues, RACS, and the ``realistic_foreground`` bright catalogue). None
+  has a default: a load that leaves one out is refused before any request,
+  naming the choices, and each value is written to ``provenance.notes`` with
+  a report of the rows it decided. Migration: ``docs/migration_guide.md``,
+  "Catalogue load conventions".
+
+  * ``flux_limit`` (Jy) is required; the registry's ``default_flux_limit`` and
+    the recipe's default ``bright_catalog_flux_min_jy`` are gone. The refusal
+    names the cut column, its frequency and, where measured on CfA, the
+    smallest positive value the catalogue lists (WENSS ``Speak`` 4 mJy/beam).
+  * ``flux_quantity: integrated | peak``. The registry lists each catalogue's
+    columns by quantity; a quantity a catalogue does not publish is refused
+    (VLSSr peak only, NVSS and 3CR integrated only). GLEAM ``integrated`` loads
+    ``Fintfit200`` (``Fintfit200-SP`` for GLEAM-X) and ``Fintwide`` where the
+    fit is blank, counted in the notes; ``Fpwide`` is labelled Jy/beam. Live
+    on CfA (2026-12-03), 8 GLEAM loads equalled an independent query.
+  * RACS reads CASDA's ``AS110.`` tables: a required ``table`` picks sources
+    or components, RACS-Low reads both parts (outside and inside
+    \|b\| = 5 deg), and the flux column follows ``flux_quantity``. Live on
+    CASDA (2026-12-03), 12 of 12 loads equalled an independent TAP query.
+  * ``row_selection`` is required where a catalogue offers more than one
+    (WENSS, VLASS, MALS); a load reports the rows and flux the selection
+    removed (VLASS ``main_sample``, 1 deg cone at (150, +2): 11 of 103 rows,
+    0.102456 Jy). VLASS ``load_duplicate_partners``, off unless written, loads
+    the other copy of a duplicated component whose preferred copy is an empty
+    island or fails the selection (same cone: 1 row, 0.012143 Jy).
+  * ``source_sizes: intrinsic | none`` on TGSS, SUMSS, NVSS and VLASS. NVSS
+    reads its ``l_MajAxis``/``l_MinAxis`` flags and states
+    ``size_upper_limits`` (``zero``, ``half``, ``limit``); TGSS states
+    ``resolved_test`` (``size_errors`` with ``resolved_error_multiple``, or
+    Intema et al. 2017 Eq. 3 ``flux_ratio``) and loads the beam-deconvolved
+    axes of resolved rows north of +19.1 deg, refusing to deconvolve south of
+    it. A Gaussian row with unequal axes and a blank position angle is
+    refused. Live, 1 deg cones: the parent loaded all 161 NVSS rows at (150,
+    +2) as Gaussians, 133 of them from two upper limits with the blank angle
+    read as 0 deg, and all 63 TGSS rows at (150, +40) at their beam-including
+    size; now 28 (``zero``) and 34 (``flux_ratio``) are Gaussians, each equal
+    to an independent computation within float32 rounding.
+  * ``spectral_index: catalogue | fixed | screened``, with
+    ``fixed_spectral_index`` or ``missing_spectral_index`` as stated numbers;
+    the built-in GLEAM -0.8, MALS 0.0, other VizieR -0.7 and RACS 0 are gone.
+    ``screened`` (MALS DR2) keeps ``SpIndex`` where every stated criterion on
+    ``e_SpIndex``, ``FluxP / Islrms`` and ``DistPtg`` holds, else
+    ``SpIndexfit`` where its fit did not fail, else the missing index. The
+    report counts rows per rule and indices outside -2.5 to +1.5 and, given
+    the simulated frequencies, gives the total at the lowest one and its
+    spread from the index errors. Live: a screened 0.5 deg MALS DR2 load at
+    (169.79, -6.03) (S/N 50, 60 arcmin, error 0.2) kept 31 of 327 ``SpIndex``
+    values and gives 6.91939 +/- 0.175 Jy at 150 MHz against 1.10466 Jy at
+    1.27 GHz.
+  * MALS DR1: ``flagged_pointings: include | exclude`` for the 14 pointings
+    Deka et al. 2024 flag (Table 5), optional ``max_pointing_noise_ujy``, and a
+    repeat winner that skips a pointing more than ``winner_noise_ratio`` (3)
+    times noisier than the group's quietest. For J223634.03-143321.7 in SPW2
+    it loads 606.585 mJy where nearest-centre loaded 44.127 mJy (NVSS 541.9
+    mJy at 1.4 GHz). MALS DR2 keeps nearest-centre unless a ratio is stated:
+    the rule's copy was nearer NVSS in 9 of 25 measured groups.
+    ``coverage_noise_ratio`` (DR1 3, DR2 5) is settable, and a DR2 load
+    reports the flux beyond 66 arcmin of its pointing centre.
+  * ``radiosim simulate --sky-model gleam`` is refused, naming these fields; a
+    YAML document states them.
+
 - **Breaking:** ``jones.value_convention`` (``casa_disk`` or ``pyuvdata``, no
   default) says which domain typed complex ``G``, ``B``, ``X``, ``D`` and ``M``
   values are written in. ``casa_disk`` is RadioSim's internal convention, the
