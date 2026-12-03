@@ -7,10 +7,16 @@ from .catalogs import (
     DIFFUSE_MODELS,
     DIFFUSE_SKY_LOADER_REGISTRY,
     FLUX_QUANTITIES,
+    GMRT_LATITUDE_DEG,
     RACS_CATALOGS,
     RACS_TABLE_KINDS,
+    RESOLVED_TESTS,
+    SIZE_UPPER_LIMIT_RULES,
+    SOURCE_SIZES,
     VIZIER_POINT_CATALOGS,
+    BeamConvolvedSizes,
     CatalogFluxColumn,
+    CatalogSizes,
     DiffuseModelEntry,
     DuplicatePartnerRule,
     OuterFluxReport,
@@ -30,6 +36,7 @@ from .catalogs import (
     load_catalog_footprint_asset,
     racs_loader_registration,
     resolve_flux_column,
+    size_config_fields,
     vizier_family_loader_registration,
     vizier_simple_loader_registration,
 )
@@ -45,6 +52,13 @@ from .facade import (
 )
 
 __all__ = [
+    "BeamConvolvedSizes",
+    "CatalogSizes",
+    "GMRT_LATITUDE_DEG",
+    "RESOLVED_TESTS",
+    "SIZE_UPPER_LIMIT_RULES",
+    "SOURCE_SIZES",
+    "size_config_fields",
     "FLUX_QUANTITIES",
     "RACS_TABLE_KINDS",
     "CatalogFluxColumn",

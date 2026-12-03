@@ -1025,14 +1025,13 @@ def _renamed_vlass_entry(suffix: str = "x"):
     """The VLASS entry with every column renamed, as after a schema change."""
     info = VIZIER_POINT_CATALOGS["vlass"]
     return info.model_copy(
-        update={
-            name: getattr(info, name) + suffix
-            for name in (
-                "ra_col",
-                "dec_col",
-                "major_col",
-                "minor_col",
-                "pa_col",
+        update={name: getattr(info, name) + suffix for name in ("ra_col", "dec_col")}
+        | {
+            "sizes": info.sizes.model_copy(
+                update={
+                    name: getattr(info.sizes, name) + suffix
+                    for name in ("major_col", "minor_col", "pa_col")
+                }
             )
         }
         | {
@@ -1072,6 +1071,7 @@ def test_all_requested_columns_unknown_raises_naming_them(fake_vizier):
             row_rules=rules,
             repeats=None,
             vizier_host=VIZIER_HOST,
+            size_columns=("DCMajx", "DCMinx", "DCPAx"),
         )
 
 
@@ -1576,7 +1576,8 @@ def test_no_other_vizier_catalog_has_row_rules():
 
 
 def test_other_catalog_requests_are_unchanged(fake_vizier):
-    """NVSS asks VizieR for the same columns and constraint as before the fix."""
+    """NVSS asks VizieR for the same constraint as before the fix, and, loading
+    points (``source_sizes`` 'none'), no size column."""
     table = Table(
         {
             "RAJ2000": [150.0, 150.2],
@@ -1597,7 +1598,7 @@ def test_other_catalog_requests_are_unchanged(fake_vizier):
         **stated("nvss"),
     )
     (request,) = fake.instances
-    assert request.columns == ["RAJ2000", "DEJ2000", "S1.4", "MajAxis", "MinAxis", "PA"]
+    assert request.columns == ["RAJ2000", "DEJ2000", "S1.4"]
     # 1 Jy is 1000 mJy (the double quotient 999.99999999999997918...), less a
     # part in 2**21 (0.000476837...), rounded down to 9 decimals.
     assert request.column_filters == {"S1.4": ">=999.999523162"}

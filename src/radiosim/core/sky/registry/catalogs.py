@@ -57,8 +57,15 @@ def _check_flux_unit(flux_unit: str, entry_type_name: str) -> None:
 __all__ = [
     "CASDA_TAP_URL",
     "FLUX_QUANTITIES",
+    "BeamConvolvedSizes",
     "CatalogFluxColumn",
+    "CatalogSizes",
     "DuplicatePartnerRule",
+    "GMRT_LATITUDE_DEG",
+    "RESOLVED_TESTS",
+    "SIZE_UPPER_LIMIT_RULES",
+    "SOURCE_SIZES",
+    "size_config_fields",
     "OuterFluxReport",
     "DIFFUSE_MODELS",
     "DIFFUSE_SKY_LOADER_REGISTRY",
@@ -347,6 +354,120 @@ class OuterFluxReport(BaseModel):
     max_value: float = Field(..., gt=0.0, allow_inf_nan=False)
     unit: str = Field(..., min_length=1)
     statement: str = Field(..., min_length=1)
+
+
+#: ``source_sizes``: load each row's intrinsic (beam-deconvolved) Gaussian
+#: size, or load every row as a point.
+SOURCE_SIZES = ("intrinsic", "none")
+#: ``size_upper_limits``: how an axis the catalogue gives only as an upper
+#: limit loads: as 0, as half the limit, or as the limit.
+SIZE_UPPER_LIMIT_RULES = ("zero", "half", "limit")
+#: ``resolved_test``: how a row of a catalogue whose sizes include the beam is
+#: judged resolved (and so deconvolved) or unresolved (and so a point).
+RESOLVED_TESTS = ("size_errors", "flux_ratio")
+
+#: Latitude of the GMRT in degrees (19 deg 05' 47.5"), the declination that
+#: divides the TGSS ADR1 circular mosaic beam from its elongated one.
+GMRT_LATITUDE_DEG = 19.0 + 5.0 / 60.0 + 47.5 / 3600.0
+
+
+class BeamConvolvedSizes(BaseModel):
+    """How a catalogue whose fitted sizes include the restoring beam is
+    deconvolved (TGSS ADR1).
+
+    North of ``min_dec_deg`` the beam is a circle of FWHM ``beam_arcsec``, so a
+    resolved row's intrinsic axes are ``sqrt(fitted**2 - beam_arcsec**2)``
+    (0 where the fitted axis is not above the beam) at the fitted position
+    angle. South of it the catalogue's mosaic beam is elongated by a factor
+    set by each mosaic centre's declination, which the table does not give,
+    so a load that would deconvolve a row there is refused.
+
+    A row is judged resolved by one of two stated tests (``resolved_test``):
+
+    - ``size_errors``: the fitted major axis exceeds the beam by more than a
+      stated multiple (``resolved_error_multiple``) of its error
+      ``major_error_col``.
+    - ``flux_ratio``: the survey paper's test, ``total / peak > ratio_centre
+      + 2 sigma`` with ``sigma**2 = ratio_floor**2 + (snr_coefficient *
+      SNR**snr_exponent)**2`` and ``SNR = peak / noise``.
+    """
+
+    model_config = {"frozen": True}
+
+    beam_arcsec: float = Field(..., gt=0.0, allow_inf_nan=False)
+    min_dec_deg: float = Field(..., ge=-90.0, le=90.0)
+    major_error_col: str = Field(..., min_length=1)
+    total_col: str = Field(..., min_length=1)
+    peak_col: str = Field(..., min_length=1)
+    noise_col: str = Field(..., min_length=1)
+    ratio_centre: float = Field(..., gt=0.0, allow_inf_nan=False)
+    ratio_floor: float = Field(..., gt=0.0, allow_inf_nan=False)
+    snr_coefficient: float = Field(..., gt=0.0, allow_inf_nan=False)
+    snr_exponent: float = Field(..., allow_inf_nan=False)
+    description: str = Field(..., min_length=1)
+
+
+class CatalogSizes(BaseModel):
+    """A catalogue's Gaussian size columns, and what they mean.
+
+    ``major_col`` / ``minor_col`` are FWHM in arcsec and ``pa_col`` the major
+    axis position angle in degrees. With ``beam_convolved`` None the columns
+    are already intrinsic (deconvolved by the catalogue). ``major_limit_col``
+    and ``minor_limit_col`` (given together) are flag columns marking an axis
+    the catalogue gives only as an upper limit (``<``).
+    """
+
+    model_config = {"frozen": True}
+
+    major_col: str = Field(..., min_length=1)
+    minor_col: str = Field(..., min_length=1)
+    pa_col: str = Field(..., min_length=1)
+    major_limit_col: str | None = None
+    minor_limit_col: str | None = None
+    beam_convolved: BeamConvolvedSizes | None = None
+    description: str = Field(..., min_length=1)
+
+    @model_validator(mode="after")
+    def _check_limits(self) -> CatalogSizes:
+        if (self.major_limit_col is None) != (self.minor_limit_col is None):
+            raise ValueError(
+                "CatalogSizes: major_limit_col and minor_limit_col are given "
+                "together or not at all"
+            )
+        if self.beam_convolved is not None and self.major_limit_col is not None:
+            raise ValueError(
+                "CatalogSizes: beam-convolved sizes with upper-limit flags are "
+                "not supported"
+            )
+        return self
+
+    @property
+    def has_upper_limits(self) -> bool:
+        """Whether the catalogue flags axes that are only upper limits."""
+        return self.major_limit_col is not None
+
+
+_SIZE_CONFIG_FIELDS = (
+    "source_sizes",
+    "size_upper_limits",
+    "resolved_test",
+    "resolved_error_multiple",
+)
+
+
+def size_config_fields(sizes: CatalogSizes | None) -> dict[str, str]:
+    """The config fields a catalogue with ``sizes`` exposes: ``source_sizes``
+    on any catalogue with size columns, ``size_upper_limits`` where axes may
+    be upper limits, and ``resolved_test`` / ``resolved_error_multiple`` where
+    the sizes include the beam."""
+    if sizes is None:
+        return {}
+    names = ["source_sizes"]
+    if sizes.has_upper_limits:
+        names.append("size_upper_limits")
+    if sizes.beam_convolved is not None:
+        names.extend(["resolved_test", "resolved_error_multiple"])
+    return {name: name for name in names}
 
 
 class VizierRowRule(BaseModel):
@@ -908,14 +1029,12 @@ class VizierCatalogEntry(_CatalogBase):
         False, description="True if coordinates are sexagesimal strings"
     )
     coord_frame: str = Field("icrs", description="Coordinate frame ('icrs' or 'fk4')")
-    major_col: str | None = Field(
-        default=None, description="Major axis column for Gaussian sources"
-    )
-    minor_col: str | None = Field(
-        default=None, description="Minor axis column for Gaussian sources"
-    )
-    pa_col: str | None = Field(
-        default=None, description="Position angle column for Gaussian sources"
+    sizes: CatalogSizes | None = Field(
+        default=None,
+        description=(
+            "The catalogue's Gaussian size columns and what they mean, or None "
+            "(every row loads as a point, and ``source_sizes`` is refused)"
+        ),
     )
     duplicate_partners: DuplicatePartnerRule | None = Field(
         default=None,
@@ -1012,6 +1131,21 @@ class VizierCatalogEntry(_CatalogBase):
             raise ValueError(
                 f"VizierCatalogEntry({self.vizier_id}): vizier_table "
                 f"{self.vizier_table!r} is not a table of that catalogue"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_size_fields(self) -> VizierCatalogEntry:
+        expected = size_config_fields(self.sizes)
+        present = {
+            name: field
+            for name, field in self.config_fields.items()
+            if name in _SIZE_CONFIG_FIELDS
+        }
+        if present != expected:
+            raise ValueError(
+                f"VizierCatalogEntry({self.vizier_id}): the size config fields "
+                f"{present} do not match its sizes, which need {expected}"
             )
         return self
 
@@ -1662,12 +1796,25 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         beam_fwhm_arcsec=75.0,
     ),
     "tgss": VizierCatalogEntry(
-        **_vizier_registry_identity("tgss"),
+        **_vizier_registry_identity(
+            "tgss",
+            config_fields={
+                "flux_limit": "flux_limit",
+                "flux_quantity": "flux_quantity",
+                "max_rows": "max_rows",
+                "allow_full_catalog": "allow_full_catalog",
+                "vizier_host": "vizier_host",
+                "source_sizes": "source_sizes",
+                "resolved_test": "resolved_test",
+                "resolved_error_multiple": "resolved_error_multiple",
+            },
+        ),
         vizier_id="J/A+A/598/A78",
         vizier_table="J/A+A/598/A78/table3",
         description=(
             "TGSS ADR1: GMRT 150 MHz Sky Survey (Intema et al. 2017). "
-            "~624k sources, 25 arcsec resolution."
+            "~624k sources, 25 arcsec resolution north of dec +19.1 deg, "
+            "elongated north-south below it."
         ),
         reference_url="https://ui.adsabs.harvard.edu/abs/2017A&A...598A..78I/abstract",
         ra_col="RAJ2000",
@@ -1688,9 +1835,38 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         },
         default_spindex=-0.7,
         freq_mhz=150.0,
-        major_col="Maj",
-        minor_col="Min",
-        pa_col="PA",
+        sizes=CatalogSizes(
+            major_col="Maj",
+            minor_col="Min",
+            pa_col="PA",
+            beam_convolved=BeamConvolvedSizes(
+                beam_arcsec=25.0,
+                min_dec_deg=GMRT_LATITUDE_DEG,
+                major_error_col="e_Maj",
+                total_col="Stotal",
+                peak_col="Speak",
+                noise_col="Noise",
+                ratio_centre=1.071,
+                ratio_floor=0.027,
+                snr_coefficient=0.784,
+                snr_exponent=-0.925,
+                description=(
+                    "Intema et al. 2017: a circular 25 arcsec mosaic beam north "
+                    "of the GMRT latitude (19 deg 05' 47.5\"), and south of it "
+                    "a north-south elongated 25 x 25/cos(DEC - 19.1 deg) arcsec "
+                    "beam, DEC being the mosaic centre's declination (Sect. "
+                    "3.3.3). The resolved test is the paper's Sect. 4.3 Eq. 3, "
+                    "fitted above DEC 19 deg."
+                ),
+            ),
+            description=(
+                "Gaussian fit axes and position angle, which include the "
+                "restoring beam (VizieR: 'Gaussian fit major axis')"
+            ),
+        ),
+        # The beam's minor axis: 25 arcsec everywhere. Its major axis is 25
+        # arcsec north of the GMRT latitude and 25/cos(DEC - 19.1 deg) arcsec
+        # south of it (see ``sizes.beam_convolved``).
         beam_fwhm_arcsec=25.0,
         footprint_asset="tgss.npz",
     ),
@@ -1843,7 +2019,17 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         },
     ),
     "sumss": VizierCatalogEntry(
-        **_vizier_registry_identity("sumss"),
+        **_vizier_registry_identity(
+            "sumss",
+            config_fields={
+                "flux_limit": "flux_limit",
+                "flux_quantity": "flux_quantity",
+                "max_rows": "max_rows",
+                "allow_full_catalog": "allow_full_catalog",
+                "vizier_host": "vizier_host",
+                "source_sizes": "source_sizes",
+            },
+        ),
         vizier_id="VIII/81B",
         vizier_table="VIII/81B/sumss212",
         description=(
@@ -1868,14 +2054,31 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         },
         default_spindex=-0.7,
         freq_mhz=843.0,
-        major_col="dMajAxis",
-        minor_col="dMinAxis",
-        pa_col="dPA",
+        sizes=CatalogSizes(
+            major_col="dMajAxis",
+            minor_col="dMinAxis",
+            pa_col="dPA",
+            description=(
+                "Fitted axes after deconvolution, 0 where unresolved "
+                "(VizieR dMajAxis, dMinAxis, dPA)"
+            ),
+        ),
         beam_fwhm_arcsec=45.0,
         footprint_asset="sumss.npz",
     ),
     "nvss": VizierCatalogEntry(
-        **_vizier_registry_identity("nvss"),
+        **_vizier_registry_identity(
+            "nvss",
+            config_fields={
+                "flux_limit": "flux_limit",
+                "flux_quantity": "flux_quantity",
+                "max_rows": "max_rows",
+                "allow_full_catalog": "allow_full_catalog",
+                "vizier_host": "vizier_host",
+                "source_sizes": "source_sizes",
+                "size_upper_limits": "size_upper_limits",
+            },
+        ),
         vizier_id="VIII/65",
         vizier_table="VIII/65/nvss",
         description=(
@@ -1898,9 +2101,17 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         },
         default_spindex=-0.7,
         freq_mhz=1400.0,
-        major_col="MajAxis",
-        minor_col="MinAxis",
-        pa_col="PA",
+        sizes=CatalogSizes(
+            major_col="MajAxis",
+            minor_col="MinAxis",
+            pa_col="PA",
+            major_limit_col="l_MajAxis",
+            minor_limit_col="l_MinAxis",
+            description=(
+                "Fitted (deconvolved) axes; an axis flagged '<' in l_MajAxis "
+                "or l_MinAxis is only an upper limit"
+            ),
+        ),
         beam_fwhm_arcsec=45.0,
         footprint_asset="nvss.npz",
     ),
@@ -1915,6 +2126,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                 "vizier_host": "vizier_host",
                 "row_selection": "row_selection",
                 "load_duplicate_partners": "load_duplicate_partners",
+                "source_sizes": "source_sizes",
             },
         ),
         vizier_id="J/ApJS/255/30",
@@ -2032,9 +2244,15 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         },
         default_spindex=-0.7,
         freq_mhz=3000.0,
-        major_col="DCMaj",
-        minor_col="DCMin",
-        pa_col="DCPA",
+        sizes=CatalogSizes(
+            major_col="DCMaj",
+            minor_col="DCMin",
+            pa_col="DCPA",
+            description=(
+                "Component axes after deconvolution from the VLASS beam, 0 "
+                "where unresolved (VizieR DCMaj, DCMin, DCPA)"
+            ),
+        ),
         beam_fwhm_arcsec=2.5,
         footprint_asset="vlass.npz",
     ),

@@ -63,6 +63,8 @@ def test_vizier_loader_extracts_sources_from_fetched_catalog(monkeypatch):
             "MajAxis": [30.0, 40.0, 50.0],
             "MinAxis": [20.0, 25.0, 30.0],
             "PA": [45.0, 50.0, 55.0],
+            "l_MajAxis": ["", "", ""],
+            "l_MinAxis": ["", "", ""],
             "source_name": ["src-a", "src-b", "src-c"],
             "source_id": ["id-a", "id-b", "id-c"],
         }
@@ -85,7 +87,7 @@ def test_vizier_loader_extracts_sources_from_fetched_catalog(monkeypatch):
         max_rows=10,
         precision=PrecisionConfig.standard(),
         vizier_host=VIZIER_HOST,
-        **stated("nvss"),
+        **stated("nvss") | {"source_sizes": "intrinsic", "size_upper_limits": "zero"},
     )
 
     assert sky.n_point_sources == 1
@@ -418,8 +420,7 @@ def _load_nvss(region, **kwargs):
         0.0,
         precision=PrecisionConfig.standard(),
         region=region,
-        **kwargs,
-        **stated("nvss"),
+        **(stated("nvss") | kwargs),
     )
 
 
@@ -763,7 +764,7 @@ def test_rows_beside_an_unknown_column_raise(server):
     )
     server((200, _nvss_body().replace(b"</VOTABLE>", warning)))
     with pytest.raises(RuntimeError, match="does not know column.*'MajAxis'"):
-        _load_nvss(WHOLE_SKY)
+        _load_nvss(WHOLE_SKY, source_sizes="intrinsic", size_upper_limits="zero")
 
 
 def test_an_answer_cut_off_without_a_row_limit_raises(server):
@@ -1002,9 +1003,15 @@ def _numeric_columns(info, names) -> list[tuple[str, int]]:
     candidates = [
         (flux.column, flux.decimal_exponent),
         (info.spindex_col, 0),
-        (info.major_col, 0),
-        (info.minor_col, 0),
-        (info.pa_col, 0),
+        *(
+            ()
+            if info.sizes is None
+            else (
+                (info.sizes.major_col, 0),
+                (info.sizes.minor_col, 0),
+                (info.sizes.pa_col, 0),
+            )
+        ),
         (info.freq_col, 6),
     ]
     return [(c, e) for c, e in candidates if c is not None and c in names]

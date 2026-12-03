@@ -647,7 +647,8 @@ def _answer_inside(name: str) -> bytes:
 
 
 # The rows of the 0.5 deg cone only: the model below sends every row it keeps.
-NVSS_ANSWER = _answer_inside("nvss_4p1mjy.new__0")
+NVSS_ANSWER = _answer_inside("nvss_4p1mjy.new__2")
+NVSS_INTRINSIC = {"source_sizes": "intrinsic", "size_upper_limits": "zero"}
 
 
 class _ModelServer:
@@ -814,7 +815,9 @@ def test_a_union_says_how_many_of_its_queries_stopped(model_server, monkeypatch)
 def test_a_union_load_merges_its_answers_without_a_warning(model_server):
     """Two answers with a blank ``PA`` each carry ``null="NaN"`` in that
     column's metadata, and NaN never equals NaN: astropy's merge warned of a
-    conflict. The blank position angles stay blank (0 on the model)."""
+    conflict. The rows with a blank position angle are those whose axes are
+    both upper limits, which load as points (angle 0) under
+    ``size_upper_limits`` 'zero'."""
     model_server("exact", PRINTED)
     region = SkyRegion.union(
         [SkyRegion.sky_circle(150.0, 2.0, 0.5), SkyRegion.sky_circle(150.4, 2.0, 0.5)]
@@ -827,7 +830,7 @@ def test_a_union_load_merges_its_answers_without_a_warning(model_server):
             precision=PRECISION,
             region=region,
             vizier_host=VIZIER_HOST,
-            **stated("nvss"),
+            **(stated("nvss") | NVSS_INTRINSIC),
         )
     single = vizier_core._load_from_vizier_catalog(
         "nvss",
@@ -835,7 +838,7 @@ def test_a_union_load_merges_its_answers_without_a_warning(model_server):
         precision=PRECISION,
         region=SkyRegion.sky_circle(150.0, 2.0, 0.5),
         vizier_host=VIZIER_HOST,
-        **stated("nvss"),
+        **(stated("nvss") | NVSS_INTRINSIC),
     )
     assert sorted(np.asarray(sky.point.flux)) == sorted(np.asarray(single.point.flux))
     np.testing.assert_array_equal(

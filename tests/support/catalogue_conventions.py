@@ -33,7 +33,20 @@ def stated(catalog_key: str) -> dict[str, Any]:
         # component tables.
         table = "sources" if band == "low" else "components"
         return {"flux_quantity": "peak", "table": table}
-    return {"flux_quantity": _FORMER_FLUX_QUANTITY.get(catalog_key, "integrated")}
+    conventions: dict[str, Any] = {
+        "flux_quantity": _FORMER_FLUX_QUANTITY.get(catalog_key, "integrated")
+    }
+    if catalog_key in _SIZE_CATALOGS:
+        conventions["source_sizes"] = "none"
+    return conventions
+
+
+# The catalogues with size columns, which state ``source_sizes``. No stated
+# value reproduces the former TGSS and NVSS sizes (the fitted, beam-including
+# TGSS axes and the NVSS upper limits, both loaded as intrinsic sizes), so
+# tests that exercise something else load points; tests of sizes state their
+# own choices.
+_SIZE_CATALOGS = ("tgss", "sumss", "nvss", "vlass")
 
 
 def former_flux(catalog_key: str) -> Any:
@@ -64,6 +77,8 @@ def expected_notes(
     details.append(
         f"flux_quantity={stated(catalog_key)['flux_quantity']} ({flux.column})"
     )
+    if catalog_key in _SIZE_CATALOGS:
+        details.append("source_sizes=none")
     repeats = VIZIER_POINT_CATALOGS[catalog_key].resolve_repeat_detections(
         row_selection
     )

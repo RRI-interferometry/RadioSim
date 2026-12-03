@@ -48,6 +48,7 @@ from ...support.region_filter import (
 from ...support.server_region import enclosing_cone
 from .conventions import flux_limit_message
 from .provenance import _build_point_catalog_provenance
+from .sizes import SizeRule, finish_sizes, load_sizes, resolve_size_rule
 
 if TYPE_CHECKING:
     from astropy.table import Table
@@ -928,6 +929,7 @@ def _fetch_vizier_catalog(
     repeats: VizierRepeatDetections | None,
     vizier_host: str,
     extra_columns: tuple[str, ...] = (),
+    size_columns: tuple[str, ...] = (),
 ) -> Table | None:
     """Fetch the rows VizieR selects from ``info.vizier_table``, or ``None``.
 
@@ -945,7 +947,9 @@ def _fetch_vizier_catalog(
 
     ``repeats`` is the selection's repeat rule
     (:meth:`VizierCatalogEntry.resolve_repeat_detections`); its columns are
-    requested too, as are ``extra_columns``.
+    requested too, as are ``size_columns`` (the load's size rule: after the
+    spectral index, where the size columns have always been asked) and
+    ``extra_columns``.
 
     Only the registry's one table is requested, so an answer never mixes in a
     sibling table of the same catalogue, and only a table of exactly that name
@@ -977,8 +981,7 @@ def _fetch_vizier_catalog(
     needed_cols = [info.ra_col, info.dec_col, *flux.columns]
     if info.spindex_col:
         needed_cols.append(info.spindex_col)
-    if info.major_col:
-        needed_cols.extend([info.major_col, info.minor_col, info.pa_col])
+    needed_cols.extend(size_columns)
     if info.freq_col:
         needed_cols.append(info.freq_col)
     if info.survey_parts is not None:
@@ -1324,6 +1327,7 @@ def _extract_vizier_sources(
     repeats: VizierRepeatDetections | None,
     outer_column: str | None = None,
     report_masks: Mapping[str, tuple[VizierRowRule, ...]] | None = None,
+    sizes: SizeRule | None = None,
 ) -> _VizierSources:
     n_rows = len(catalog)
     logger.info(f"Downloaded {n_rows:,} rows, processing...")
@@ -1445,24 +1449,29 @@ def _extract_vizier_sources(
     gauss_major = None
     gauss_minor = None
     gauss_pa = None
-    if (
-        info.major_col
-        and info.minor_col
-        and info.pa_col
-        and info.major_col in catalog.colnames
-    ):
-        raw_maj = _extract_masked_column(
-            catalog, info.major_col, catalog_key=catalog_key
-        )[valid_indices]
-        raw_min = _extract_masked_column(
-            catalog, info.minor_col, catalog_key=catalog_key
-        )[valid_indices]
-        raw_pa = _extract_masked_column(catalog, info.pa_col, catalog_key=catalog_key)[
-            valid_indices
-        ]
-        gauss_major = np.where(np.isfinite(raw_maj), raw_maj, 0.0)
-        gauss_minor = np.where(np.isfinite(raw_min), raw_min, 0.0)
-        gauss_pa = np.where(np.isfinite(raw_pa), raw_pa, 0.0)
+    size_extras: dict[str, np.ndarray] = {}
+    if sizes is not None:
+        limit_cols = {sizes.sizes.major_limit_col, sizes.sizes.minor_limit_col}
+        numeric = {
+            column: _extract_masked_column(catalog, column, catalog_key=catalog_key)[
+                valid_indices
+            ]
+            for column in sizes.columns
+            if column not in limit_cols
+        }
+        flags = {
+            column: np.char.strip(_extract_text_column(catalog, column)[valid_indices])
+            == "<"
+            for column in sizes.columns
+            if column in limit_cols
+        }
+        loaded = load_sizes(sizes, numeric, flags, catalog=f"Catalog '{catalog_key}'")
+        gauss_major, gauss_minor, gauss_pa = loaded.major, loaded.minor, loaded.pa
+        size_extras = {
+            "size_case": loaded.case,
+            "size_limit_major": loaded.limit_major,
+            "size_limit_minor": loaded.limit_minor,
+        }
 
     survey_part = None
     if info.survey_parts is not None:
@@ -1487,7 +1496,7 @@ def _extract_vizier_sources(
                 "so their flux cannot be placed in frequency."
             )
 
-    extras: dict[str, np.ndarray] = {}
+    extras: dict[str, np.ndarray] = dict(size_extras)
     for name, rules in (report_masks or {}).items():
         mask = np.ones(len(catalog), dtype=np.bool_)
         for rule in rules:
@@ -1990,6 +1999,7 @@ def _with_duplicate_partners(
     selection: str | None,
     vizier_host: str,
     sources: _VizierSources,
+    sizes: SizeRule | None = None,
 ) -> tuple[_VizierSources, str]:
     """``sources`` plus the other entries of duplicates whose preferred entry
     is an empty island or fails ``selection``, and a report of them.
@@ -2029,6 +2039,7 @@ def _with_duplicate_partners(
         rules: tuple[VizierRowRule, ...],
         limit: float,
         masks: Mapping[str, tuple[VizierRowRule, ...]] | None,
+        row_sizes: SizeRule | None,
     ) -> _VizierSources:
         table = _fetch_vizier_catalog(
             catalog_key=catalog_key,
@@ -2046,6 +2057,7 @@ def _with_duplicate_partners(
                 *(r.column for r in chosen),
                 *(r.column for r in partner_rules),
             ),
+            size_columns=() if row_sizes is None else row_sizes.columns,
         )
         if table is None:
             return _empty_vizier_sources()
@@ -2059,6 +2071,7 @@ def _with_duplicate_partners(
             row_rules=rules,
             repeats=None,
             report_masks=masks,
+            sizes=row_sizes,
         )
 
     # Every flux, even zero or negative (an empty island's is 0).
@@ -2066,8 +2079,11 @@ def _with_duplicate_partners(
         (*others_kept, preferred_rule),
         -1e300,
         {"selection_pass": chosen, "empty": (empty_rule,)},
+        None,
     )
-    partners = fetch((*others_kept, other_rule, *partner_rules), flux_limit, None)
+    partners = fetch(
+        (*others_kept, other_rule, *partner_rules), flux_limit, None, sizes
+    )
     add = np.zeros(partners.n_sources, dtype=np.bool_)
     if preferred.n_sources and partners.n_sources:
         radius = np.deg2rad(rule.radius_arcsec / 3600.0)
@@ -2172,6 +2188,10 @@ def _load_from_vizier_catalog(
     flux_quantity: str | None = None,
     coverage_noise_ratio: float | None = None,
     load_duplicate_partners: bool = False,
+    source_sizes: str | None = None,
+    size_upper_limits: str | None = None,
+    resolved_test: str | None = None,
+    resolved_error_multiple: float | None = None,
 ) -> SkyModel:
     """
     Load a point-source catalog from VizieR using unified metadata.
@@ -2257,6 +2277,23 @@ def _load_from_vizier_catalog(
         row selection and the other would pass it, so such a source is not
         lost; the sample then no longer equals a published one. Off unless
         written; recorded in the provenance ``notes`` with the rows it added.
+    source_sizes : {"intrinsic", "none"}
+        Required, with no default, on a catalogue with size columns (registry
+        ``sizes``: TGSS, SUMSS, NVSS, VLASS) and refused on any other:
+        ``intrinsic`` loads each row's beam-deconvolved Gaussian FWHM axes and
+        position angle, ``none`` every row as a point. See
+        :mod:`radiosim.core.sky.loaders.vizier.sizes`.
+    size_upper_limits : {"zero", "half", "limit"}
+        Required under ``source_sizes="intrinsic"`` on NVSS, whose axes may be
+        upper limits: such an axis loads as 0, half the limit or the limit.
+    resolved_test : {"size_errors", "flux_ratio"}
+        Required under ``source_sizes="intrinsic"`` on TGSS, whose fitted
+        axes include the 25 arcsec beam: how a row is judged resolved (and its
+        deconvolved axes loaded) or unresolved (a point).
+    resolved_error_multiple : float
+        Required under ``resolved_test="size_errors"``: a row is resolved when
+        its fitted major axis exceeds the beam by more than this many times
+        its error.
 
     Returns
     -------
@@ -2290,6 +2327,18 @@ def _load_from_vizier_catalog(
         )
     settings: list[str] = [f"flux_quantity={flux_quantity} ({flux.column})"]
     reports: list[str] = []
+    size_rule = resolve_size_rule(
+        info.sizes,
+        catalog=f"Catalog '{catalog_key}'",
+        source_sizes=source_sizes,
+        size_upper_limits=size_upper_limits,
+        resolved_test=resolved_test,
+        resolved_error_multiple=resolved_error_multiple,
+    )
+    if info.sizes is not None:
+        settings.extend(
+            ["source_sizes=none"] if size_rule is None else size_rule.settings()
+        )
     if load_duplicate_partners:
         if info.duplicate_partners is None:
             raise ValueError(
@@ -2322,6 +2371,7 @@ def _load_from_vizier_catalog(
         repeats=repeats,
         vizier_host=vizier_host,
         extra_columns=() if outer is None else (outer.column,),
+        size_columns=() if size_rule is None else size_rule.columns,
     )
     if catalog is None and not load_duplicate_partners:
         selection_report = _selection_report(
@@ -2375,6 +2425,7 @@ def _load_from_vizier_catalog(
             row_rules=row_rules,
             repeats=repeats,
             outer_column=None if outer is None else outer.column,
+            sizes=size_rule,
         )
     )
     selection_report = _selection_report(
@@ -2406,6 +2457,7 @@ def _load_from_vizier_catalog(
             selection=resolved_selection,
             vizier_host=vizier_host,
             sources=sources,
+            sizes=size_rule,
         )
         reports.append(partner_report)
     sources = _apply_region_and_dedup(sources=sources, region=region)
@@ -2486,15 +2538,35 @@ def _load_from_vizier_catalog(
         f"(flux >= {flux_limit} Jy)"
     )
 
+    major_arcsec = sources.major_arcsec
+    minor_arcsec = sources.minor_arcsec
+    pa_deg = sources.pa_deg
+    if size_rule is not None:
+        if major_arcsec is None or minor_arcsec is None or pa_deg is None:
+            raise RuntimeError(f"Catalog '{catalog_key}': the sizes were not read")
+        major_arcsec, minor_arcsec, pa_deg, size_report = finish_sizes(
+            size_rule,
+            catalog=f"Catalog '{catalog_key}'",
+            dec_deg=np.rad2deg(sources.dec_rad),
+            major=major_arcsec,
+            minor=minor_arcsec,
+            pa=pa_deg,
+            case=sources.extras["size_case"],
+            limit_major=sources.extras["size_limit_major"],
+            limit_minor=sources.extras["size_limit_minor"],
+        )
+        reports.append(size_report)
+        logger.info(f"Catalog '{catalog_key}': {size_report}.")
+
     sky = create_from_arrays(
         ra_rad=sources.ra_rad,
         dec_rad=sources.dec_rad,
         flux=sources.flux_jy,
         spectral_index=sources.spectral_index,
         ref_freq=sources.ref_freq_hz,
-        major_arcsec=sources.major_arcsec,
-        minor_arcsec=sources.minor_arcsec,
-        pa_deg=sources.pa_deg,
+        major_arcsec=major_arcsec,
+        minor_arcsec=minor_arcsec,
+        pa_deg=pa_deg,
         source_name=sources.source_name,
         source_id=sources.source_id,
         model_name=catalog_key,

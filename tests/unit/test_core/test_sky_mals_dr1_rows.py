@@ -1728,10 +1728,12 @@ def test_missing_per_row_array_is_reported():
 # float column it is lowered by a part in 2**21 and rounded down to 9
 # decimals, 1 - 1/2097152 = 0.99999952316... mJy and 0.00099999952316... Jy.
 # MALS DR2's own request is checked in tests/unit/test_core/test_sky_mals_dr2_rows.py.
+# The catalogues with size columns load points here (``source_sizes`` 'none'),
+# so they ask for no size column.
 _OTHER_REQUESTS = {
     ("vlssr", None): (("RAJ2000", "DEJ2000", "Sp"), {"Sp": ">=0.000999999"}),
     ("tgss", None): (
-        ("RAJ2000", "DEJ2000", "Stotal", "Maj", "Min", "PA"),
+        ("RAJ2000", "DEJ2000", "Stotal"),
         {"Stotal": ">=0.999999523"},
     ),
     # WENSS reads each row's survey part (Frame) and, by default, drops the
@@ -1741,11 +1743,11 @@ _OTHER_REQUESTS = {
         {"Sint": ">=1", "flg1": "!=C"},
     ),
     ("sumss", None): (
-        ("RAJ2000", "DEJ2000", "St", "dMajAxis", "dMinAxis", "dPA"),
+        ("RAJ2000", "DEJ2000", "St"),
         {"St": ">=0.999999523"},
     ),
     ("nvss", None): (
-        ("RAJ2000", "DEJ2000", "S1.4", "MajAxis", "MinAxis", "PA"),
+        ("RAJ2000", "DEJ2000", "S1.4"),
         {"S1.4": ">=0.999999523"},
     ),
     ("vlass", None): (
@@ -1753,20 +1755,17 @@ _OTHER_REQUESTS = {
             "RAJ2000",
             "DEJ2000",
             "Ftot",
-            "DCMaj",
-            "DCMin",
-            "DCPA",
             "DupFlag",
             "MainSample",
         ),
         {"Ftot": ">=0.999999523", "DupFlag": "=0,1", "MainSample": "=1"},
     ),
     ("vlass", "most_reliable"): (
-        ("RAJ2000", "DEJ2000", "Ftot", "DCMaj", "DCMin", "DCPA", "DupFlag", "QualFlag"),
+        ("RAJ2000", "DEJ2000", "Ftot", "DupFlag", "QualFlag"),
         {"Ftot": ">=0.999999523", "DupFlag": "=0,1", "QualFlag": "=0"},
     ),
     ("vlass", "all"): (
-        ("RAJ2000", "DEJ2000", "Ftot", "DCMaj", "DCMin", "DCPA", "DupFlag"),
+        ("RAJ2000", "DEJ2000", "Ftot", "DupFlag"),
         {"Ftot": ">=0.999999523", "DupFlag": "=0,1"},
     ),
     ("lotss_dr1", None): (("RAJ2000", "DEJ2000", "Sint"), {"Sint": ">=0.999999523"}),

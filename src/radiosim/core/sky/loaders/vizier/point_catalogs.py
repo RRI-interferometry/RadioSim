@@ -17,10 +17,18 @@ from ...operations.region import SkyRegion
 from ...registry import (
     VIZIER_POINT_CATALOGS,
     loader_registry,
+    size_config_fields,
     vizier_family_loader_registration,
     vizier_simple_loader_registration,
 )
-from .conventions import FluxQuantity, annotate_conventions
+from .conventions import (
+    FluxQuantity,
+    ResolvedTest,
+    SizeUpperLimits,
+    SourceSizes,
+    annotate_conventions,
+    keep_size_options,
+)
 from .core import (
     _load_from_vizier_catalog,
 )
@@ -224,6 +232,32 @@ def _row_selection_doc(catalog_key: str) -> str:
     return "".join(lines)
 
 
+def _size_doc(catalog_key: str) -> str:
+    """Docstring text for a catalog's size options (empty without sizes)."""
+    sizes = VIZIER_POINT_CATALOGS[catalog_key].sizes
+    if sizes is None:
+        return ""
+    lines = [
+        "source_sizes : {'intrinsic', 'none'}\n",
+        "    Required, with no default: beam-deconvolved Gaussian sizes, or\n",
+        f"    every row a point. The columns: {sizes.description}.\n",
+    ]
+    if sizes.has_upper_limits:
+        lines.append(
+            "size_upper_limits : {'zero', 'half', 'limit'}\n"
+            "    Required under 'intrinsic': how an upper-limit axis loads.\n"
+        )
+    if sizes.beam_convolved is not None:
+        lines.append(
+            "resolved_test : {'size_errors', 'flux_ratio'}\n"
+            "    Required under 'intrinsic': how a row is judged resolved.\n"
+            "resolved_error_multiple : float\n"
+            "    Required under 'size_errors': the multiple of the major axis\n"
+            "    error by which a resolved row's axis exceeds the beam.\n"
+        )
+    return "".join(lines)
+
+
 def _simple_loader_doc(catalog_key: str, selection_doc: str) -> str:
     """Docstring of the factory-built loader for *catalog_key*."""
     info = VIZIER_POINT_CATALOGS[catalog_key]
@@ -243,6 +277,7 @@ def _simple_loader_doc(catalog_key: str, selection_doc: str) -> str:
         f"    required, no default.\n"
         f"region : SkyRegion, optional\n"
         f"    Spatial filter.\n"
+        f"{_size_doc(catalog_key)}"
         f"{selection_doc}\n"
         f"Returns\n-------\nSkyModel\n"
     )
@@ -270,6 +305,10 @@ def _make_selecting_vizier_loader(catalog_key: str):
         flux_quantity: FluxQuantity | None = None,
         row_selection: str | None = None,
         load_duplicate_partners: bool = False,
+        source_sizes: SourceSizes | None = None,
+        size_upper_limits: SizeUpperLimits | None = None,
+        resolved_test: ResolvedTest | None = None,
+        resolved_error_multiple: float | None = None,
     ) -> SkyModel:
         return _load_from_vizier_catalog(
             catalog_key,
@@ -283,12 +322,17 @@ def _make_selecting_vizier_loader(catalog_key: str):
             flux_quantity=flux_quantity,
             row_selection=row_selection,
             load_duplicate_partners=load_duplicate_partners,
+            source_sizes=source_sizes,
+            size_upper_limits=size_upper_limits,
+            resolved_test=resolved_test,
+            resolved_error_multiple=resolved_error_multiple,
         )
 
     # A real object (not a string): config validation reads it through
     # ``inspect.signature`` to check ``options.row_selection``.
     selecting_loader.__annotations__["row_selection"] = Literal[selection_names]
     annotate_conventions(selecting_loader)
+    keep_size_options(selecting_loader, size_config_fields(info.sizes))
     selecting_loader.__name__ = f"load_{catalog_key}"
     selecting_loader.__qualname__ = f"load_{catalog_key}"
     selecting_loader.__doc__ = _simple_loader_doc(
@@ -317,6 +361,10 @@ def _make_simple_vizier_loader(catalog_key: str):
         max_rows: int | None = None,
         allow_full_catalog: bool = False,
         flux_quantity: FluxQuantity | None = None,
+        source_sizes: SourceSizes | None = None,
+        size_upper_limits: SizeUpperLimits | None = None,
+        resolved_test: ResolvedTest | None = None,
+        resolved_error_multiple: float | None = None,
     ) -> SkyModel:
         return _load_from_vizier_catalog(
             catalog_key,
@@ -328,12 +376,17 @@ def _make_simple_vizier_loader(catalog_key: str):
             max_rows=max_rows,
             allow_full_catalog=allow_full_catalog,
             flux_quantity=flux_quantity,
+            source_sizes=source_sizes,
+            size_upper_limits=size_upper_limits,
+            resolved_test=resolved_test,
+            resolved_error_multiple=resolved_error_multiple,
         )
 
     loader.__name__ = f"load_{catalog_key}"
     loader.__qualname__ = f"load_{catalog_key}"
     loader.__doc__ = _simple_loader_doc(catalog_key, "")
-    return annotate_conventions(loader)
+    annotate_conventions(loader)
+    return keep_size_options(loader, size_config_fields(info.sizes))
 
 
 for _key in _SIMPLE_VIZIER_CATALOGS:

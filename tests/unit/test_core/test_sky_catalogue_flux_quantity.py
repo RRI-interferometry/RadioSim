@@ -197,6 +197,7 @@ def test_yaml_catalogue_sources_require_flux_quantity():
                 "vizier_host": VIZIER_HOST,
                 "flux_quantity": "integrated",
                 "flux_limit": 0.01,
+                "source_sizes": "none",
             },
         }
     )
@@ -231,6 +232,7 @@ def test_peak_and_integrated_load_their_own_columns(model_server):
             vizier_host=VIZIER_HOST,
             allow_full_catalog=True,
             flux_quantity=quantity,
+            source_sizes="none",
         )
     assert np.asarray(loads["integrated"].point.flux).tolist() == [0.3]
     assert np.asarray(loads["peak"].point.flux).tolist() == [0.12]

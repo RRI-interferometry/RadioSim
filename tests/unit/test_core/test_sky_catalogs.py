@@ -232,9 +232,7 @@ class TestDefaults:
         assert entry.default_spindex == -0.7
         assert entry.coords_sexagesimal is False
         assert entry.coord_frame == "icrs"
-        assert entry.major_col is None
-        assert entry.minor_col is None
-        assert entry.pa_col is None
+        assert entry.sizes is None
         assert entry.footprint_asset is None
         assert entry.reference_url == ""
 

@@ -20,6 +20,24 @@ FluxQuantity = Literal["integrated", "peak"]
 #: component.
 RacsTableKind = Literal["sources", "components"]
 
+#: ``source_sizes``: intrinsic (beam-deconvolved) Gaussian sizes, or points.
+SourceSizes = Literal["intrinsic", "none"]
+
+#: ``size_upper_limits``: an axis given only as an upper limit loads as 0,
+#: half the limit, or the limit.
+SizeUpperLimits = Literal["zero", "half", "limit"]
+
+#: ``resolved_test``: how a beam-convolved row is judged resolved.
+ResolvedTest = Literal["size_errors", "flux_ratio"]
+
+#: The size options, in signature order.
+SIZE_OPTIONS = (
+    "source_sizes",
+    "size_upper_limits",
+    "resolved_test",
+    "resolved_error_multiple",
+)
+
 
 def annotate_conventions(loader: Any) -> Any:
     """Set the real (not string) annotations of ``loader``'s convention
@@ -31,6 +49,10 @@ def annotate_conventions(loader: Any) -> Any:
         "table": RacsTableKind | None,
         "coverage_noise_ratio": float | None,
         "load_duplicate_partners": bool,
+        "source_sizes": SourceSizes | None,
+        "size_upper_limits": SizeUpperLimits | None,
+        "resolved_test": ResolvedTest | None,
+        "resolved_error_multiple": float | None,
     }
     for name, annotation in real.items():
         if name in loader.__annotations__:
@@ -39,13 +61,35 @@ def annotate_conventions(loader: Any) -> Any:
 
 
 __all__ = [
+    "SIZE_OPTIONS",
+    "ResolvedTest",
+    "SizeUpperLimits",
+    "SourceSizes",
     "annotate_conventions",
+    "keep_size_options",
     "FluxQuantity",
     "RacsTableKind",
     "catalogue_entry_for_kind",
     "flux_limit_message",
     "missing_catalogue_options",
 ]
+
+
+def keep_size_options(loader: Any, kept: Mapping[str, str]) -> Any:
+    """Drop from ``loader``'s signature each size option not in ``kept``
+    (a catalogue's size config fields), so configuration validation offers
+    exactly the options that apply to that catalogue."""
+    import inspect
+
+    signature = inspect.signature(loader)
+    loader.__signature__ = signature.replace(
+        parameters=[
+            param
+            for name, param in signature.parameters.items()
+            if name not in SIZE_OPTIONS or name in kept
+        ]
+    )
+    return loader
 
 
 def catalogue_entry_for_kind(kind: str, options: Mapping[str, object]) -> Any:
@@ -99,7 +143,9 @@ def missing_catalogue_options(
     """Messages for each stated convention ``options`` lacks for ``entry``.
 
     Every catalogue load states ``flux_limit`` and ``flux_quantity``; a RACS
-    load also states its ``table``. ``exempt`` names options another part of
+    load also states its ``table``, and a catalogue with size columns its
+    size choices (a size option given where it does not apply is named
+    too). ``exempt`` names options another part of
     the request supplies (the ``realistic_foreground`` recipe passes its own
     ``flux_limit``).
     """
@@ -124,6 +170,12 @@ def missing_catalogue_options(
     if isinstance(entry, RacsCatalogEntry) and options.get("table") is None:
         missing.append(
             "table is required, with no default: give 'sources' or 'components'"
+        )
+    if not isinstance(entry, RacsCatalogEntry):
+        from .sizes import size_option_messages
+
+        missing.extend(
+            size_option_messages(entry.sizes, options, catalog=_catalog_label(entry))
         )
     return missing
 
