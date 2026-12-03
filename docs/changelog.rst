@@ -761,6 +761,71 @@ Fixed
   - Also in row 121, already fixed by fix 40 (``068812a``): a ``reference``
     and a ``per_channel`` map combined with one catalogue raise.
 
+- **Breaking:** just above the horizon the troposphere's mapping functions
+  and ``T`` give a finite value wherever float64 can hold it. Where it cannot,
+  they raise ``OverflowError`` naming the function, the elevation and the part
+  of the mapping that diverges, instead of returning ``inf``; the exception is
+  ``T`` with an opacity factor that rounds to ``0``, which returns ``0``. Below
+  ``sin(el)`` of 1/1.8e308, about 5.6e-309 rad, ``1 / sin(el)`` is not
+  representable. What changes (45 deg N, day 28, unless stated):
+
+  - ``niell_mapping_function`` (hydrostatic) formed its height correction as
+    ``(1 / sin(el) - f_ht) H_km`` and returned ``inf`` where only
+    ``1 / sin(el)`` overflowed. At 1 m and 1e-309 rad it now returns
+    9.999999999999981e305. Four cases (1e-309 and 1e-310 rad at 1 m, 1e-310
+    rad at -1 m, 2e-309 rad at 100 m) lie within 0.23 eps of a 40-digit
+    ``mpmath`` evaluation of Niell's printed coefficients.
+  - Where the value itself passes 1.8e308, ``simple_mapping_function`` (below
+    5.563e-309 rad) and the hydrostatic function with a height correction (at
+    1073 m, below about 5.97e-309 rad) raise ``OverflowError``. Without a
+    height correction, and for the wet component, the continued fraction
+    stays finite down to the horizon: 37.357 and 57.139 at 1e-310 rad.
+  - ``TroposphereJones.compute_jones_batch`` used to raise
+    ``JonesEvaluationError``, calling the ``nan`` from ``inf`` a defect in the
+    term, at 1e-310 rad and 150 MHz in every combination tried: ``niell`` at a
+    1073 m site and ``simple``, each with and without a zenith opacity of 0.1,
+    and with zero zenith delays. Its outcome now depends on whether the delay
+    phase ``2 pi nu tau`` is a finite float64:
+
+    - Where the phase is finite, it returns the matrix. At 1e-310 rad that
+      holds for ``niell`` with no hydrostatic delay (the wet mapping stays at
+      57.139) and for ``niell`` at a 1 m site (a phase of 7.2e307 rad). It
+      also holds for ``niell`` at a sea-level site, which returned the same
+      value before.
+    - Where the phase is not finite and the opacity factor rounds to ``0`` (a
+      zenith opacity of 0.1 at 1e-310 rad, a factor below 2**-1075), it
+      returns exactly ``0``. That is the correctly rounded matrix, whatever the
+      phase.
+    - Where the phase is not finite and the factor is not ``0``, it raises
+      ``OverflowError`` naming the delay phase. At 1e-310 rad and 150 MHz with
+      no opacity that happens for ``simple``, also with only a 0.1 m wet delay,
+      and for ``niell`` at 1073 m: the phase there is beyond 1e310.
+
+    A ``frequency_hz`` of ``inf`` or ``nan`` now raises ``ValueError`` instead
+    of being reported as an overflow at the horizon.
+  - ``TroposphereJones.delay_s`` returns the delay wherever it is
+    representable: 8.0055e301 s at 1e-310 rad for ``simple`` with 2.4 m of
+    zenith delay, against ``inf`` before. It raises ``OverflowError`` once the
+    delay itself passes 1.8e308 s, below about 4.3e-317 rad for a 2.3 m zenith
+    delay. ``opacity_attenuation`` forms its exponent as
+    ``(tau_0 / 2) / sin(el)`` where the airmass overflows, so a zenith opacity
+    of 1e-320 at 1e-310 rad gives ``exp(-5e-11)`` instead of ``0``.
+  - Elevations between 90 and 180 deg remain accepted, as a direction past the
+    zenith, ``180 deg - el`` above the horizon on the opposite azimuth (an
+    over-the-top mount). Both mapping functions and the opacity depend on the
+    elevation only through ``sin(el)``. A new test holds them to the 40-digit
+    evaluation from just past ``pi / 2`` to one double below ``pi``.
+
+  Eight ``Simulator`` runs gave cubes and ``scientific_sha256``
+  bit-identical to the parent: seven point-source runs of 3000 sources over
+  12 h (``niell`` and ``simple``, opacity-only runs, a site at -430 m) and one
+  NSIDE-16 HEALPix run. Their horizon mask keeps only altitudes above zero,
+  and the lowest altitude that reached ``T`` in them was 1.12e-5 deg, far
+  above 5.6e-309 rad. A further 4,050,194 values are bit-identical:
+  mapping functions, delays, attenuation and ``T`` from 1e-300 rad to 179.99
+  deg, and mapping functions at 5.6e-309 to 2.3e-308 rad for heights where the
+  parent was finite.
+
 - **Breaking:** synthetic sources, and every other point source, now have a
   stated reference frequency or a flat spectrum, and random test-source
   declinations keep their resolution at a pole. What changes:

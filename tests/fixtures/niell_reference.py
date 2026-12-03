@@ -72,6 +72,9 @@ and the reference is evaluated at exactly that double, so a caller passing
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from typing import Any
+
 LATITUDES_DEG: tuple[float, ...] = (
     -90.0,
     -75.0,
@@ -123,13 +126,21 @@ _TABLES = {
 _HEIGHT_CORRECTION = (("2.53", "1e-5"), ("5.49", "1e-3"), ("1.14", "1e-3"))
 
 
-def _generate() -> str:  # pragma: no cover - run by hand to regenerate the data
-    """Return the data block below, recomputed in 40-digit arithmetic."""
-    import math
+def mpmath_reference(
+    dps: int = 40,
+) -> tuple[Any, Callable[..., Any], Callable[..., Any]]:
+    """Return ``(mp, hydrostatic, wet_value)`` evaluating Niell in ``dps`` digits.
 
-    import mpmath as mp
+    Built from :data:`_TABLES` and :data:`_HEIGHT_CORRECTION` -- Niell's printed
+    digits, typed here and not imported from ``radiosim`` -- so the values are
+    an oracle independent of the code under test.  The elevation is taken as
+    the exact value of the ``float64`` it is given.  The arithmetic runs in a
+    context of its own, so the global ``mpmath`` precision is left alone.
+    """
+    import mpmath
 
-    mp.mp.dps = 40
+    mp = mpmath.MPContext()
+    mp.dps = dps
     nodes = [mp.mpf(value) for value in ("15", "30", "45", "60", "75")]
 
     def rows(name):
@@ -174,6 +185,15 @@ def _generate() -> str:  # pragma: no cover - run by hand to regenerate the data
     def wet_value(elevation_rad, latitude):
         s = mp.sin(mp.mpf(elevation_rad))
         return fraction(s, *(interpolate(row, latitude) for row in wet))
+
+    return mp, hydrostatic, wet_value
+
+
+def _generate() -> str:  # pragma: no cover - run by hand to regenerate the data
+    """Return the data block below, recomputed in 40-digit arithmetic."""
+    import math
+
+    _, hydrostatic, wet_value = mpmath_reference(40)
 
     radians = [math.radians(e) for e in ELEVATIONS_DEG]
     lines = ['_HYDROSTATIC_TEXT = """']
