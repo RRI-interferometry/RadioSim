@@ -10,7 +10,11 @@ import numpy as np
 
 from ..containers import empty_source_arrays
 from ..containers.constants import BrightnessConversion
-from ..containers.point import PointSpectrum
+from ..containers.point import (
+    PointPiecewiseSpectrum,
+    PointPolarizationTable,
+    PointSpectrum,
+)
 from ..containers.spectral import per_source_reference_frequencies
 from ..operations.operations import materialize_point_sources_model
 from ..support.precision import get_sky_storage_dtype, resolve_combine_precision
@@ -346,6 +350,12 @@ def concat_point_sources(
                 clear_other=True,
             )
         if m.point is not None and not m.point.is_empty:
+            # A table stated polarization_from_reference='fractional' is made
+            # explicit, so its rows keep their polarization next to rows of
+            # other models.
+            explicit = m.point.with_explicit_polarization()
+            if explicit is not m.point:
+                m = m.replace(point=explicit)
             populated.append(m)
 
     if not populated:
@@ -484,6 +494,9 @@ def concat_point_sources(
             ]
         )
 
+    piecewise = _concat_piecewise(populated)
+    polarization_table = _concat_polarization_tables(populated, flux_dt)
+
     # A label for the model, when every source that has a reference frequency
     # shares it: never the frequency a caller asked for, and no spectrum is read
     # from it.
@@ -514,5 +527,88 @@ def concat_point_sources(
         "source_id": _concat_object_metadata(populated, "source_id"),
         "extra_columns": _concat_extra_columns(populated),
         "spectrum": spectrum,
+        "piecewise": piecewise,
+        "polarization_table": polarization_table,
         "reference_frequency": ref_freq_val,
     }
+
+
+def _padded(table: np.ndarray, width: int) -> np.ndarray:
+    """Pad a NaN-padded row table with NaN columns up to ``width``."""
+    extra = width - table.shape[1]
+    if extra <= 0:
+        return np.asarray(table)
+    return np.concatenate(
+        [table, np.full((table.shape[0], extra), np.nan, dtype=table.dtype)], axis=1
+    )
+
+
+def _concat_piecewise(models: list[SkyModel]) -> PointPiecewiseSpectrum | None:
+    """Concatenate piecewise blocks; sources of models without one get none."""
+    blocks = [m.point.piecewise for m in models if m.point is not None]
+    present = [block for block in blocks if block is not None]
+    if not present:
+        return None
+    width = max(block.break_frequencies.shape[1] for block in present)
+    breaks: list[np.ndarray] = []
+    indices: list[np.ndarray] = []
+    lower: list[np.ndarray] = []
+    upper: list[np.ndarray] = []
+    for model in models:
+        if model.point is None:
+            continue
+        block = model.point.piecewise
+        n_m = model.point.n_sources
+        if block is None:
+            breaks.append(np.full((n_m, width), np.nan))
+            indices.append(np.full((n_m, width + 1), np.nan))
+            lower.append(np.full(n_m, np.nan))
+            upper.append(np.full(n_m, np.nan))
+            continue
+        breaks.append(_padded(block.break_frequencies, width))
+        indices.append(_padded(block.segment_indices, width + 1))
+        lower.append(block.lower_bound_hz)
+        upper.append(block.upper_bound_hz)
+    return PointPiecewiseSpectrum(
+        break_frequencies=np.concatenate(breaks, axis=0),
+        segment_indices=np.concatenate(indices, axis=0),
+        lower_bound_hz=np.concatenate(lower),
+        upper_bound_hz=np.concatenate(upper),
+    )
+
+
+def _concat_polarization_tables(
+    models: list[SkyModel], flux_dt: np.dtype
+) -> PointPolarizationTable | None:
+    """Concatenate polarization tables; sources of models without one get none."""
+    tables = [m.point.polarization_table for m in models if m.point is not None]
+    present = [table for table in tables if table is not None]
+    if not present:
+        return None
+    width = max(table.frequencies.shape[1] for table in present)
+    columns: dict[str, list[np.ndarray]] = {
+        name: [] for name in ("frequencies", "stokes_q", "stokes_u", "stokes_v")
+    }
+    declarations: list[np.ndarray] = []
+    for model in models:
+        if model.point is None:
+            continue
+        table = model.point.polarization_table
+        n_m = model.point.n_sources
+        for name, parts in columns.items():
+            if table is None:
+                parts.append(np.full((n_m, width), np.nan))
+            else:
+                parts.append(
+                    _padded(np.asarray(getattr(table, name), dtype=np.float64), width)
+                )
+        declarations.append(
+            np.full(n_m, "", dtype=str) if table is None else table.faraday_rotation
+        )
+    return PointPolarizationTable(
+        frequencies=np.concatenate(columns["frequencies"], axis=0),
+        stokes_q=np.concatenate(columns["stokes_q"], axis=0).astype(flux_dt),
+        stokes_u=np.concatenate(columns["stokes_u"], axis=0).astype(flux_dt),
+        stokes_v=np.concatenate(columns["stokes_v"], axis=0).astype(flux_dt),
+        faraday_rotation=np.concatenate(declarations).astype(str),
+    )

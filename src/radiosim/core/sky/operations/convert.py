@@ -831,28 +831,32 @@ def _compute_stokes_pol_channel(
             freq_hz,
             label="per-channel polarization",
         )
+        # A table without Q/U (or V) gives them at no frequency; the reference
+        # values may stand in only when they are zero (owner decision D24: a
+        # 'fractional' statement is made explicit before reaching here).
         if per_channel.stokes_q is not None and per_channel.stokes_u is not None:
             q_flux = xp.asarray(per_channel.stokes_q[ch_idx], dtype=np.float64)
             u_flux = xp.asarray(per_channel.stokes_u[ch_idx], dtype=np.float64)
         else:
-            q_flux = (
-                sources.stokes_q
-                if sources.stokes_q is not None
-                else xp.zeros(sources.n_sources)
-            )
-            u_flux = (
-                sources.stokes_u
-                if sources.stokes_u is not None
-                else xp.zeros(sources.n_sources)
-            )
+            for name, values in (("Q", sources.stokes_q), ("U", sources.stokes_u)):
+                if values is not None and bool(xp.any(values != 0)):
+                    raise ValueError(
+                        f"Sampled spectrum without Q/U tables but a nonzero "
+                        f"reference Stokes {name}: state PointSpectrum."
+                        "polarization_from_reference or give explicit tables."
+                    )
+            q_flux = xp.zeros(sources.n_sources)
+            u_flux = xp.zeros(sources.n_sources)
         if per_channel.stokes_v is not None:
             v_flux = xp.asarray(per_channel.stokes_v[ch_idx], dtype=np.float64)
         else:
-            v_flux = (
-                sources.stokes_v
-                if sources.stokes_v is not None
-                else xp.zeros(sources.n_sources)
-            )
+            if sources.stokes_v is not None and bool(xp.any(sources.stokes_v != 0)):
+                raise ValueError(
+                    "Sampled spectrum without a V table but a nonzero reference "
+                    "Stokes V: state PointSpectrum.polarization_from_reference or "
+                    "give an explicit table."
+                )
+            v_flux = xp.zeros(sources.n_sources)
     else:
         q_flux, u_flux = apply_faraday_rotation(
             sources.stokes_q,

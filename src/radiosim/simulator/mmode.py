@@ -53,6 +53,10 @@ __all__ = [
     "MMODE_APERTURE_PHYSICS_MESSAGE",
     "MMODE_FIXED_POLARIZATION_CODE",
     "MMODE_FIXED_POLARIZATION_MESSAGE",
+    "MMODE_PIECEWISE_SPECTRUM_CODE",
+    "MMODE_PIECEWISE_SPECTRUM_MESSAGE",
+    "MMODE_POLARIZATION_TABLE_CODE",
+    "MMODE_POLARIZATION_TABLE_MESSAGE",
     "MMODE_M1_SCALAR_ONLY_CODE",
     "MMODE_M1_SCALAR_ONLY_MESSAGE",
     "MMODE_POINT_MORPHOLOGY_CODE",
@@ -101,6 +105,20 @@ MMODE_FIXED_POLARIZATION_MESSAGE: Final = (
     "execution.simulator='mmode' scales Q, U and V with Stokes I; a point "
     "source whose polarization stays fixed in Jy (fixed_polarization_mask, as "
     "a BBS file read with polarization_spectrum='fixed') requires rime."
+)
+
+#: The exact ``mmode_piecewise_spectrum`` code and message.
+MMODE_PIECEWISE_SPECTRUM_CODE: Final = "mmode_piecewise_spectrum"
+MMODE_PIECEWISE_SPECTRUM_MESSAGE: Final = (
+    "execution.simulator='mmode' does not yet support a piecewise power-law "
+    "point-source spectrum or spectral validity bounds; use rime."
+)
+
+#: The exact ``mmode_polarization_table`` code and message.
+MMODE_POLARIZATION_TABLE_CODE: Final = "mmode_polarization_table"
+MMODE_POLARIZATION_TABLE_MESSAGE: Final = (
+    "execution.simulator='mmode' does not yet support an independent "
+    "point-source polarization table; use rime."
 )
 
 #: How many offending rows a morphology hint names before it only counts.
@@ -375,6 +393,7 @@ class MModeSimulator(VisibilitySimulator):
             *_request_morphology_issues(request),
             *aperture_physics_issues(request.beam_system.state.resolved.assignments),
             *_request_fixed_polarization_issues(request),
+            *_request_spectrum_block_issues(request),
         )
         if stopgap:
             public = solver._rejects_public_capability(  # pyright: ignore[reportPrivateUsage]
@@ -621,6 +640,48 @@ def _request_fixed_polarization_issues(
             stage="unsupported",
         ),
     )
+
+
+def _request_spectrum_block_issues(
+    request: SkySolveRequest,
+) -> tuple[ConfigIssue, ...]:
+    """Refuse a piecewise spectrum, validity bounds or a polarization table.
+
+    The m-mode kernel evaluates one power law per source from
+    ``spectral_index``; a piecewise row carries the index of its reference
+    segment there, so it would be solved as that single power law. Support
+    belongs to the combined governed m-mode change (queue row 103).
+    """
+    from radiosim.io.config import ConfigIssue
+
+    arrays = request.source_arrays
+    if arrays is None:
+        return ()
+    issues: list[ConfigIssue] = []
+    piecewise = arrays.get("piecewise")
+    if piecewise is not None:
+        issues.append(
+            ConfigIssue(
+                "sky_model",
+                MMODE_PIECEWISE_SPECTRUM_CODE,
+                MMODE_PIECEWISE_SPECTRUM_MESSAGE,
+                f"{int(np.sum(piecewise.piecewise_rows))} piecewise and "
+                f"{int(np.sum(piecewise.bounded_rows))} bounded source(s).",
+                stage="unsupported",
+            )
+        )
+    table = arrays.get("polarization_table")
+    if table is not None:
+        issues.append(
+            ConfigIssue(
+                "sky_model",
+                MMODE_POLARIZATION_TABLE_CODE,
+                MMODE_POLARIZATION_TABLE_MESSAGE,
+                f"{int(np.sum(table.table_rows))} source(s) carry one.",
+                stage="unsupported",
+            )
+        )
+    return tuple(issues)
 
 
 def static_public_capability_issues(

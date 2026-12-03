@@ -26,6 +26,12 @@ logger = logging.getLogger(__name__)
 # producing a half-decoded SkyProvenance.
 PROVENANCE_SCHEMA_VERSION = 1
 
+#: HDF5 group that ``save_skyh5`` adds for a point payload whose spectrum
+#: pyradiosky cannot hold (a piecewise power law, validity bounds, an
+#: independent polarization table), and its schema literal.
+NATIVE_POINT_SPECTRUM_GROUP = "radiosim_point_spectrum"
+NATIVE_POINT_SPECTRUM_SCHEMA = "radiosim.point-spectrum.v1"
+
 
 def _resolve_serialization_format(
     sky: SkyModel,
@@ -263,6 +269,11 @@ def to_pyradiosky(sky: SkyModel, representation: Any = None) -> Any:
 
         point.reject_ordinary_polynomial("to_pyradiosky")
         point.reject_fixed_polarization("to_pyradiosky")
+        point.reject_piecewise_spectrum("to_pyradiosky")
+        point.reject_polarization_table("to_pyradiosky")
+        # A table stated polarization_from_reference='fractional' is written
+        # with its Q, U and V made explicit, so no polarization is dropped.
+        point = point.with_explicit_polarization()
         _warn_dropped_point_fields(point)
 
         common = {
@@ -356,11 +367,39 @@ def save_skyh5(
     Gaussian morphology, higher-order log-polynomial spectral terms) are
     dropped; ``to_pyradiosky`` emits a ``UserWarning`` naming exactly what was
     lost. Use ``radiosim.core.sky.write_bbs()`` for lossless export.
+
+    A point payload with a piecewise power-law spectrum, validity bounds or
+    an independent polarization table is written in full: the pyradiosky
+    tables hold each source's reference Stokes values and the index of the
+    segment that holds its reference frequency, and the HDF5 group
+    ``radiosim_point_spectrum`` (schema ``radiosim.point-spectrum.v1``,
+    documented in the sky-model user guide) holds the breaks, segment
+    indices, bounds, the polarization table with its Faraday declaration,
+    and the rotation measure. ``load_skyh5`` restores all of it; a reader
+    that ignores the group sees only the reference-segment power law.
     """
     from ..containers.model import SkyFormat
 
     target = _resolve_serialization_format(sky, representation)
     wrote_native = False
+    native_point = None
+    if (
+        target == SkyFormat.POINT_SOURCES
+        and sky.point is not None
+        and sky.point.requires_frequency_evaluation()
+    ):
+        # pyradiosky holds the base power law (each piecewise row at its
+        # reference segment's index); the full spectrum and the rotation
+        # measure go into the native group written below, which load_skyh5
+        # restores. The file is refused rather than written without it.
+        native_point = sky.point
+        base = native_point._rebuilt(  # pyright: ignore[reportPrivateUsage]
+            piecewise=None, polarization_table=None, polarization=None
+        )
+        psky = to_pyradiosky(sky.replace(point=base), representation=representation)
+        psky.write_skyh5(filename, clobber=clobber, data_compression=compression)
+        _write_native_point_spectrum(filename, native_point)
+        wrote_native = True
     if target == SkyFormat.HEALPIX:
         if sky.healpix is None:
             raise ValueError("Cannot serialize missing HEALPix SkyModel payload.")
@@ -552,10 +591,170 @@ def load_skyh5(
             sky = sky.replace(provenance=stashed)
         return sky
 
+    native_point = _read_native_point_spectrum(filename)
+    if native_point is not None and kwargs:
+        raise ValueError(
+            f"{filename!r} carries a native point spectrum "
+            f"({NATIVE_POINT_SPECTRUM_GROUP}); load it without loader kwargs, "
+            "which could change its rows."
+        )
     sky = load_pyradiosky_file(
         filename, filetype="skyh5", precision=precision, **kwargs
     )
+    if native_point is not None:
+        sky = sky.replace(
+            point=_attach_native_point_spectrum(sky, native_point, filename)
+        )
     stashed = _read_skyh5_provenance(filename)
     if stashed is not None:
         sky = sky.replace(provenance=stashed)
     return sky
+
+
+_NATIVE_POINT_DATASETS = (
+    "break_frequencies",
+    "segment_indices",
+    "lower_bound_hz",
+    "upper_bound_hz",
+    "table_frequencies",
+    "table_stokes_q",
+    "table_stokes_u",
+    "table_stokes_v",
+    "table_faraday_rotation",
+    "rotation_measure",
+)
+
+
+def _write_native_point_spectrum(filename: str, point: Any) -> None:
+    """Write the ``radiosim_point_spectrum`` group of a point payload.
+
+    Every dataset is per source in file row order. Piecewise tables are
+    NaN-padded float64; bounds are float64 with NaN for no bound; the
+    polarization table is NaN-padded (frequencies float64, Stokes in the
+    stored dtype) with its declaration as UTF-8 strings (``""`` on rows
+    without a table); the rotation measure is float64 (zero when absent).
+    """
+    import importlib
+
+    h5py: Any = importlib.import_module("h5py")
+
+    n = point.n_sources
+    piecewise = point.piecewise
+    table = point.polarization_table
+    rotation = (
+        np.zeros(n)
+        if point.polarization is None
+        else np.asarray(point.polarization.rotation_measure, dtype=np.float64)
+    )
+    data: dict[str, np.ndarray] = {"rotation_measure": rotation}
+    if piecewise is not None:
+        data.update(
+            break_frequencies=piecewise.break_frequencies,
+            segment_indices=piecewise.segment_indices,
+            lower_bound_hz=piecewise.lower_bound_hz,
+            upper_bound_hz=piecewise.upper_bound_hz,
+        )
+    if table is not None:
+        data.update(
+            table_frequencies=table.frequencies,
+            table_stokes_q=np.asarray(table.stokes_q),
+            table_stokes_u=np.asarray(table.stokes_u),
+            table_stokes_v=np.asarray(table.stokes_v),
+        )
+    with h5py.File(filename, "a") as fh:
+        group = fh.create_group(NATIVE_POINT_SPECTRUM_GROUP)
+        group.attrs["schema"] = NATIVE_POINT_SPECTRUM_SCHEMA
+        group.attrs["n_sources"] = n
+        for name, values in data.items():
+            _ = group.create_dataset(name, data=values)
+        if table is not None:
+            _ = group.create_dataset(
+                "table_faraday_rotation",
+                data=np.asarray(table.faraday_rotation, dtype=object),
+                dtype=h5py.string_dtype("utf-8"),
+            )
+
+
+def _read_native_point_spectrum(filename: str) -> dict[str, Any] | None:
+    """Read the ``radiosim_point_spectrum`` group, or ``None`` if absent."""
+    import importlib
+
+    h5py: Any = importlib.import_module("h5py")
+
+    try:
+        handle = h5py.File(filename, "r")
+    except OSError:
+        return None
+    with handle as fh:
+        if NATIVE_POINT_SPECTRUM_GROUP not in fh:
+            return None
+        group: Any = fh[NATIVE_POINT_SPECTRUM_GROUP]
+        schema = group.attrs.get("schema")
+        if isinstance(schema, bytes):
+            schema = schema.decode("utf-8")
+        if schema != NATIVE_POINT_SPECTRUM_SCHEMA:
+            raise ValueError(
+                f"{filename!r}: {NATIVE_POINT_SPECTRUM_GROUP} has schema "
+                f"{schema!r}; this build reads {NATIVE_POINT_SPECTRUM_SCHEMA!r}."
+            )
+        names: list[str] = [str(name) for name in group]
+        unknown = set(names) - set(_NATIVE_POINT_DATASETS)
+        if unknown:
+            raise ValueError(
+                f"{filename!r}: {NATIVE_POINT_SPECTRUM_GROUP} holds unknown "
+                f"datasets {sorted(unknown)}."
+            )
+        payload: dict[str, Any] = {"n_sources": int(group.attrs["n_sources"])}
+        for name in names:
+            if name == "table_faraday_rotation":
+                payload[name] = np.asarray(group[name].asstr()[()], dtype=str)
+            else:
+                payload[name] = np.asarray(group[name][()])
+        return payload
+
+
+def _attach_native_point_spectrum(
+    sky: SkyModel, payload: dict[str, Any], filename: str
+) -> Any:
+    """Return the loaded point payload with its native spectrum restored."""
+    from ..containers.point import (
+        PointPiecewiseSpectrum,
+        PointPolarization,
+        PointPolarizationTable,
+    )
+
+    point = sky.point
+    if point is None or point.n_sources != payload["n_sources"]:
+        raise ValueError(
+            f"{filename!r}: {NATIVE_POINT_SPECTRUM_GROUP} describes "
+            f"{payload['n_sources']} sources, the pyradiosky tables "
+            f"{0 if point is None else point.n_sources}."
+        )
+    piecewise = None
+    if "break_frequencies" in payload:
+        piecewise = PointPiecewiseSpectrum(
+            break_frequencies=payload["break_frequencies"],
+            segment_indices=payload["segment_indices"],
+            lower_bound_hz=payload["lower_bound_hz"],
+            upper_bound_hz=payload["upper_bound_hz"],
+        )
+    table = None
+    if "table_frequencies" in payload:
+        flux_dtype = point.flux.dtype
+        table = PointPolarizationTable(
+            frequencies=payload["table_frequencies"],
+            stokes_q=np.asarray(payload["table_stokes_q"], dtype=flux_dtype),
+            stokes_u=np.asarray(payload["table_stokes_u"], dtype=flux_dtype),
+            stokes_v=np.asarray(payload["table_stokes_v"], dtype=flux_dtype),
+            faraday_rotation=payload["table_faraday_rotation"],
+        )
+    rotation = np.asarray(payload["rotation_measure"], dtype=point.flux.dtype)
+    return point._rebuilt(  # pyright: ignore[reportPrivateUsage]
+        piecewise=piecewise,
+        polarization_table=table,
+        polarization=(
+            PointPolarization(rotation_measure=rotation)
+            if bool(np.any(rotation != 0))
+            else None
+        ),
+    )

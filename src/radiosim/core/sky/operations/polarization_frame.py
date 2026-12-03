@@ -129,6 +129,14 @@ def _apply_point(
             spectrum,
             stokes_u=_canonical_u(spectrum.stokes_q, spectrum.stokes_u, position_angle),
         )
+    table = point.polarization_table
+    if table is not None:
+        changes["polarization_table"] = _rebuild(
+            table,
+            stokes_u=np.asarray(
+                _canonical_u(table.stokes_q, table.stokes_u, position_angle)
+            ),
+        )
     rebuilt = _rebuild(point, **changes)
     assert isinstance(rebuilt, PointSourceData)
     assert spectrum is None or isinstance(rebuilt.spectrum, PointSpectrum)

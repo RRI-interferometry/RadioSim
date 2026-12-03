@@ -368,7 +368,17 @@ class SkyModel:
                         if point.spectrum.stokes_v is None
                         else np.asarray(point.spectrum.stokes_v, dtype=flux_dt)
                     ),
+                    polarization_from_reference=(
+                        point.spectrum.polarization_from_reference
+                    ),
                 )
+            ),
+            # Break frequencies, indices and bounds stay float64.
+            piecewise=point.piecewise,
+            polarization_table=(
+                None
+                if point.polarization_table is None
+                else point.polarization_table.with_stokes_dtype(np.dtype(flux_dt))
             ),
         )
 
@@ -777,6 +787,31 @@ class SkyModel:
         scale = compute_spectral_scale(
             point.spectral_index, None, stored_new_freq, old_ref
         )
+        spectral_index = point.spectral_index
+        piecewise = point.piecewise
+        if piecewise is not None:
+            from .spectral import piecewise_power_law_scale, require_within_bounds
+
+            # The new reference must be a frequency the spectrum is valid at;
+            # a piecewise row is re-anchored along its own segments and takes
+            # the index of the segment that now holds the reference.
+            require_within_bounds(piecewise, stored_new_freq)
+            rows = piecewise.piecewise_rows
+            scale = np.where(
+                rows,
+                piecewise_power_law_scale(
+                    piecewise.break_frequencies,
+                    piecewise.segment_indices,
+                    stored_new_freq,
+                    np.where(rows, old_ref, 1.0),
+                ),
+                scale,
+            )
+            spectral_index = np.where(
+                rows,
+                piecewise.reference_segment_indices(new_ref),
+                spectral_index,
+            ).astype(point.spectral_index.dtype)
         rotation_measure = (
             point.polarization.rotation_measure
             if point.polarization is not None
@@ -800,7 +835,7 @@ class SkyModel:
             ra_rad=point.ra_rad,
             dec_rad=point.dec_rad,
             flux=point.flux * scale,
-            spectral_index=point.spectral_index,
+            spectral_index=spectral_index,
             stokes_q=new_q,
             stokes_u=new_u,
             stokes_v=point.stokes_v * polarization_scale,
@@ -811,6 +846,8 @@ class SkyModel:
             polarization=point.polarization,
             metadata=point.metadata,
             spectrum=point.spectrum,
+            piecewise=piecewise,
+            polarization_table=point.polarization_table,
         )
         return self.replace(point=new_point, reference_frequency=new_freq)
 
