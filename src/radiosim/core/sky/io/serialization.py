@@ -305,21 +305,9 @@ def to_pyradiosky(sky: SkyModel, representation: Any = None) -> Any:
         stokes_arr[2, 0, :] = point.stokes_u
         stokes_arr[3, 0, :] = point.stokes_v
 
-        ref_freq = point.ref_freq
-        if ref_freq is not None and len(ref_freq) == n:
-            ref_freq_arr = ref_freq * u.Hz
-        else:
-            scalar_ref_freq = sky.reference_frequency
-            if scalar_ref_freq is None:
-                scalar_ref_freq = 1e8
-                warnings.warn(
-                    "to_pyradiosky: no per-source ref_freq and no model "
-                    "reference_frequency; falling back to 100 MHz for the "
-                    "exported reference frequency. Set reference_frequency "
-                    "explicitly to avoid a silent assumption.",
-                    stacklevel=2,
-                )
-            ref_freq_arr = np.full(n, scalar_ref_freq) * u.Hz
+        # Each row's own reference frequency, 0 Hz on a row that needs none
+        # (PointSourceData requires one value per source).
+        ref_freq_arr = point.ref_freq * u.Hz
 
         return PyRadioSkyModel(
             stokes=stokes_arr * u.Jy,
