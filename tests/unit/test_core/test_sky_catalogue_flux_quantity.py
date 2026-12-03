@@ -91,6 +91,9 @@ def _gleam_table() -> Table:
             "alpha": MaskedColumn(
                 [-0.7, -0.8, 0.0, 0.0], mask=[False, False, True, True]
             ),
+            "e_alpha": MaskedColumn(
+                [0.05, 0.06, 0.0, 0.0], mask=[False, False, True, True]
+            ),
         }
     )
     table.meta["name"] = "VIII/100/gleamegc"
@@ -105,6 +108,8 @@ def _load_gleam(flux_quantity: str | None, flux_limit: float = 0.5):
         vizier_host=VIZIER_HOST,
         allow_full_catalog=True,
         flux_quantity=flux_quantity,
+        spectral_index="catalogue",
+        missing_spectral_index=-0.8,
     )
 
 
@@ -198,6 +203,8 @@ def test_yaml_catalogue_sources_require_flux_quantity():
                 "flux_quantity": "integrated",
                 "flux_limit": 0.01,
                 "source_sizes": "none",
+                "spectral_index": "fixed",
+                "fixed_spectral_index": -0.7,
             },
         }
     )
@@ -233,6 +240,8 @@ def test_peak_and_integrated_load_their_own_columns(model_server):
             allow_full_catalog=True,
             flux_quantity=quantity,
             source_sizes="none",
+            spectral_index="fixed",
+            fixed_spectral_index=-0.7,
         )
     assert np.asarray(loads["integrated"].point.flux).tolist() == [0.3]
     assert np.asarray(loads["peak"].point.flux).tolist() == [0.12]
@@ -316,6 +325,8 @@ def test_racs_low_reads_both_galactic_parts_of_the_stated_table(recording_tap):
         precision=PRECISION,
         table="sources",
         flux_quantity="integrated",
+        spectral_index="fixed",
+        fixed_spectral_index=0.0,
     )
     tables = [re.search(r"FROM (\S+)", q).group(1) for q in recording_tap.queries]
     assert tables == list(RACS_CATALOGS["low"].tables["sources"].tap_tables)
@@ -360,7 +371,13 @@ def test_racs_table_and_flux_column_follow_the_statement(
     recording_tap, band, table, quantity, expected_table, expected_column
 ):
     loader_registry.loader("racs")(
-        band, 0.1, precision=PRECISION, table=table, flux_quantity=quantity
+        band,
+        0.1,
+        precision=PRECISION,
+        table=table,
+        flux_quantity=quantity,
+        spectral_index="fixed",
+        fixed_spectral_index=0.0,
     )
     first = recording_tap.queries[0]
     assert f"FROM {expected_table}" in first

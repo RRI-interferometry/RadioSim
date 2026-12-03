@@ -228,8 +228,7 @@ class TestDefaults:
         )
         assert entry.vizier_table == "TEST/1/table"
         assert entry.resolve_flux("integrated").unit == "Jy"
-        assert entry.spindex_col is None
-        assert entry.default_spindex == -0.7
+        assert entry.spectral_index is None
         assert entry.coords_sexagesimal is False
         assert entry.coord_frame == "icrs"
         assert entry.sizes is None

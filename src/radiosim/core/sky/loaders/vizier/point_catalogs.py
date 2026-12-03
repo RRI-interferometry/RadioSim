@@ -11,13 +11,12 @@ logic.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from ...operations.region import SkyRegion
 from ...registry import (
     VIZIER_POINT_CATALOGS,
     loader_registry,
-    size_config_fields,
     vizier_family_loader_registration,
     vizier_simple_loader_registration,
 )
@@ -26,8 +25,9 @@ from .conventions import (
     ResolvedTest,
     SizeUpperLimits,
     SourceSizes,
+    SpectralIndexPolicy,
     annotate_conventions,
-    keep_size_options,
+    keep_options,
 )
 from .core import (
     _load_from_vizier_catalog,
@@ -58,6 +58,10 @@ def load_gleam(
     max_rows: int | None = None,
     allow_full_catalog: bool = False,
     flux_quantity: FluxQuantity | None = None,
+    spectral_index: SpectralIndexPolicy | None = None,
+    fixed_spectral_index: float | None = None,
+    missing_spectral_index: float | None = None,
+    report_frequencies_hz: Any = None,
 ) -> SkyModel:
     """
     Load GLEAM catalog from VizieR.
@@ -95,6 +99,10 @@ def load_gleam(
         max_rows=max_rows,
         allow_full_catalog=allow_full_catalog,
         flux_quantity=flux_quantity,
+        spectral_index=spectral_index,
+        fixed_spectral_index=fixed_spectral_index,
+        missing_spectral_index=missing_spectral_index,
+        report_frequencies_hz=report_frequencies_hz,
     )
 
 
@@ -116,6 +124,13 @@ def load_mals(
     max_rows: int | None = None,
     allow_full_catalog: bool = False,
     flux_quantity: FluxQuantity | None = None,
+    spectral_index: SpectralIndexPolicy | None = None,
+    fixed_spectral_index: float | None = None,
+    missing_spectral_index: float | None = None,
+    max_spectral_index_error: float | None = None,
+    min_signal_to_noise: float | None = None,
+    max_pointing_distance_arcmin: float | None = None,
+    report_frequencies_hz: Any = None,
     row_selection: str | None = None,
     coverage_noise_ratio: float | None = None,
 ) -> SkyModel:
@@ -174,6 +189,13 @@ def load_mals(
         max_rows=max_rows,
         allow_full_catalog=allow_full_catalog,
         flux_quantity=flux_quantity,
+        spectral_index=spectral_index,
+        fixed_spectral_index=fixed_spectral_index,
+        missing_spectral_index=missing_spectral_index,
+        max_spectral_index_error=max_spectral_index_error,
+        min_signal_to_noise=min_signal_to_noise,
+        max_pointing_distance_arcmin=max_pointing_distance_arcmin,
+        report_frequencies_hz=report_frequencies_hz,
         row_selection=row_selection,
         coverage_noise_ratio=coverage_noise_ratio,
     )
@@ -309,6 +331,13 @@ def _make_selecting_vizier_loader(catalog_key: str):
         size_upper_limits: SizeUpperLimits | None = None,
         resolved_test: ResolvedTest | None = None,
         resolved_error_multiple: float | None = None,
+        spectral_index: SpectralIndexPolicy | None = None,
+        fixed_spectral_index: float | None = None,
+        missing_spectral_index: float | None = None,
+        max_spectral_index_error: float | None = None,
+        min_signal_to_noise: float | None = None,
+        max_pointing_distance_arcmin: float | None = None,
+        report_frequencies_hz: Any = None,
     ) -> SkyModel:
         return _load_from_vizier_catalog(
             catalog_key,
@@ -326,13 +355,20 @@ def _make_selecting_vizier_loader(catalog_key: str):
             size_upper_limits=size_upper_limits,
             resolved_test=resolved_test,
             resolved_error_multiple=resolved_error_multiple,
+            spectral_index=spectral_index,
+            fixed_spectral_index=fixed_spectral_index,
+            missing_spectral_index=missing_spectral_index,
+            max_spectral_index_error=max_spectral_index_error,
+            min_signal_to_noise=min_signal_to_noise,
+            max_pointing_distance_arcmin=max_pointing_distance_arcmin,
+            report_frequencies_hz=report_frequencies_hz,
         )
 
     # A real object (not a string): config validation reads it through
     # ``inspect.signature`` to check ``options.row_selection``.
     selecting_loader.__annotations__["row_selection"] = Literal[selection_names]
     annotate_conventions(selecting_loader)
-    keep_size_options(selecting_loader, size_config_fields(info.sizes))
+    keep_options(selecting_loader, info.config_fields)
     selecting_loader.__name__ = f"load_{catalog_key}"
     selecting_loader.__qualname__ = f"load_{catalog_key}"
     selecting_loader.__doc__ = _simple_loader_doc(
@@ -365,6 +401,13 @@ def _make_simple_vizier_loader(catalog_key: str):
         size_upper_limits: SizeUpperLimits | None = None,
         resolved_test: ResolvedTest | None = None,
         resolved_error_multiple: float | None = None,
+        spectral_index: SpectralIndexPolicy | None = None,
+        fixed_spectral_index: float | None = None,
+        missing_spectral_index: float | None = None,
+        max_spectral_index_error: float | None = None,
+        min_signal_to_noise: float | None = None,
+        max_pointing_distance_arcmin: float | None = None,
+        report_frequencies_hz: Any = None,
     ) -> SkyModel:
         return _load_from_vizier_catalog(
             catalog_key,
@@ -380,13 +423,20 @@ def _make_simple_vizier_loader(catalog_key: str):
             size_upper_limits=size_upper_limits,
             resolved_test=resolved_test,
             resolved_error_multiple=resolved_error_multiple,
+            spectral_index=spectral_index,
+            fixed_spectral_index=fixed_spectral_index,
+            missing_spectral_index=missing_spectral_index,
+            max_spectral_index_error=max_spectral_index_error,
+            min_signal_to_noise=min_signal_to_noise,
+            max_pointing_distance_arcmin=max_pointing_distance_arcmin,
+            report_frequencies_hz=report_frequencies_hz,
         )
 
     loader.__name__ = f"load_{catalog_key}"
     loader.__qualname__ = f"load_{catalog_key}"
     loader.__doc__ = _simple_loader_doc(catalog_key, "")
     annotate_conventions(loader)
-    return keep_size_options(loader, size_config_fields(info.sizes))
+    return keep_options(loader, info.config_fields)
 
 
 for _key in _SIMPLE_VIZIER_CATALOGS:
@@ -424,6 +474,9 @@ def load_lotss(
     max_rows: int | None = None,
     allow_full_catalog: bool = False,
     flux_quantity: FluxQuantity | None = None,
+    spectral_index: SpectralIndexPolicy | None = None,
+    fixed_spectral_index: float | None = None,
+    report_frequencies_hz: Any = None,
 ) -> SkyModel:
     """
     Load the LoTSS catalog from VizieR (144 MHz, DR1: ~325k, DR2: ~4.4M sources).
@@ -468,6 +521,9 @@ def load_lotss(
         max_rows=max_rows,
         allow_full_catalog=allow_full_catalog,
         flux_quantity=flux_quantity,
+        spectral_index=spectral_index,
+        fixed_spectral_index=fixed_spectral_index,
+        report_frequencies_hz=report_frequencies_hz,
     )
 
 

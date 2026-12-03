@@ -176,6 +176,8 @@ _RACS_REQUEST = [
             "max_rows": 1,
             "table": "sources",
             "flux_quantity": "peak",
+            "spectral_index": "fixed",
+            "fixed_spectral_index": -0.7,
         },
     )
 ]

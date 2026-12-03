@@ -46,6 +46,7 @@ from tests.support.catalogue_conventions import (
     former_flux_limit,
     former_selection,
     stated,
+    without_index_report,
 )
 
 # The VizieR host every load of this file states (no request leaves the
@@ -1361,7 +1362,9 @@ def test_rows_carry_their_catalogued_frequency(fake_vizier, name, selection):
     assert not np.any(np.asarray(sky.point.ref_freq) == OLD_LABEL_HZ)
     assert sky.reference_frequency == NOMINAL_MHZ[selection] * 1e6
     assert sky.provenance.flux_completeness_freq_hz == NOMINAL_MHZ[selection] * 1e6
-    assert sky.provenance.notes == expected_notes("mals_dr1", VIZIER_HOST, selection)
+    assert without_index_report(sky.provenance.notes) == expected_notes(
+        "mals_dr1", VIZIER_HOST, selection
+    )
 
 
 def test_audit_frequencies_are_the_catalogue_values(fake_vizier):

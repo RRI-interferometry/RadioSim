@@ -63,6 +63,9 @@ def no_request(monkeypatch):
 
 def _load(key: str, **options: Any):
     options.setdefault("flux_quantity", "integrated")
+    if not options.get("spectral_index"):
+        options.setdefault("spectral_index", "fixed")
+        options.setdefault("fixed_spectral_index", -0.7)
     if key == "vlass":
         options.setdefault("row_selection", "all")
     return vizier_core._load_from_vizier_catalog(
@@ -483,6 +486,8 @@ def _yaml(kind: str, **options: Any):
                 "vizier_host": VIZIER_HOST,
                 "flux_quantity": "integrated",
                 "flux_limit": 0.01,
+                "spectral_index": "fixed",
+                "fixed_spectral_index": -0.7,
                 **options,
             },
         }

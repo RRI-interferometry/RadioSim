@@ -30,6 +30,20 @@ SizeUpperLimits = Literal["zero", "half", "limit"]
 #: ``resolved_test``: how a beam-convolved row is judged resolved.
 ResolvedTest = Literal["size_errors", "flux_ratio"]
 
+#: ``spectral_index``: the published index, one stated index, or the
+#: published index where it passes stated criteria.
+SpectralIndexPolicy = Literal["catalogue", "fixed", "screened"]
+
+#: The spectral-index options, in signature order.
+INDEX_OPTIONS = (
+    "spectral_index",
+    "fixed_spectral_index",
+    "missing_spectral_index",
+    "max_spectral_index_error",
+    "min_signal_to_noise",
+    "max_pointing_distance_arcmin",
+)
+
 #: The size options, in signature order.
 SIZE_OPTIONS = (
     "source_sizes",
@@ -53,6 +67,12 @@ def annotate_conventions(loader: Any) -> Any:
         "size_upper_limits": SizeUpperLimits | None,
         "resolved_test": ResolvedTest | None,
         "resolved_error_multiple": float | None,
+        "spectral_index": SpectralIndexPolicy | None,
+        "fixed_spectral_index": float | None,
+        "missing_spectral_index": float | None,
+        "max_spectral_index_error": float | None,
+        "min_signal_to_noise": float | None,
+        "max_pointing_distance_arcmin": float | None,
     }
     for name, annotation in real.items():
         if name in loader.__annotations__:
@@ -66,7 +86,9 @@ __all__ = [
     "SizeUpperLimits",
     "SourceSizes",
     "annotate_conventions",
-    "keep_size_options",
+    "INDEX_OPTIONS",
+    "SpectralIndexPolicy",
+    "keep_options",
     "FluxQuantity",
     "RacsTableKind",
     "catalogue_entry_for_kind",
@@ -75,10 +97,10 @@ __all__ = [
 ]
 
 
-def keep_size_options(loader: Any, kept: Mapping[str, str]) -> Any:
-    """Drop from ``loader``'s signature each size option not in ``kept``
-    (a catalogue's size config fields), so configuration validation offers
-    exactly the options that apply to that catalogue."""
+def keep_options(loader: Any, kept: Mapping[str, str]) -> Any:
+    """Drop from ``loader``'s signature each size and spectral-index option
+    not in ``kept`` (a catalogue's config fields), so configuration
+    validation offers exactly the options that apply to that catalogue."""
     import inspect
 
     signature = inspect.signature(loader)
@@ -86,7 +108,7 @@ def keep_size_options(loader: Any, kept: Mapping[str, str]) -> Any:
         parameters=[
             param
             for name, param in signature.parameters.items()
-            if name not in SIZE_OPTIONS or name in kept
+            if (name not in SIZE_OPTIONS and name not in INDEX_OPTIONS) or name in kept
         ]
     )
     return loader
@@ -143,9 +165,9 @@ def missing_catalogue_options(
     """Messages for each stated convention ``options`` lacks for ``entry``.
 
     Every catalogue load states ``flux_limit`` and ``flux_quantity``; a RACS
-    load also states its ``table``, and a catalogue with size columns its
-    size choices (a size option given where it does not apply is named
-    too). ``exempt`` names options another part of
+    load also states its ``table``, every load its spectral-index policy,
+    and a catalogue with size columns its size choices (an option given
+    where it does not apply is named too). ``exempt`` names options another part of
     the request supplies (the ``realistic_foreground`` recipe passes its own
     ``flux_limit``).
     """
@@ -171,6 +193,15 @@ def missing_catalogue_options(
         missing.append(
             "table is required, with no default: give 'sources' or 'components'"
         )
+    from .spectral import index_option_messages
+
+    missing.extend(
+        index_option_messages(
+            getattr(entry, "spectral_index", None),
+            options,
+            catalog=_catalog_label(entry),
+        )
+    )
     if not isinstance(entry, RacsCatalogEntry):
         from .sizes import size_option_messages
 

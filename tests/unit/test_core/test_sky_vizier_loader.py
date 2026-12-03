@@ -49,6 +49,7 @@ from tests.support.catalogue_conventions import (
     former_flux,
     former_selection,
     stated,
+    without_index_report,
 )
 
 FIXTURES = Path(__file__).parents[2] / "fixtures"
@@ -471,7 +472,7 @@ def test_every_request_and_the_probe_go_to_the_stated_host(
     assert stated in probed and not {CDS, "vizier.cfa.harvard.edu"} - {stated} & set(
         probed
     )
-    assert sky.provenance.notes == expected_notes("nvss", stated)
+    assert without_index_report(sky.provenance.notes) == expected_notes("nvss", stated)
 
 
 @pytest.mark.parametrize(
@@ -1002,7 +1003,7 @@ def _numeric_columns(info, names) -> list[tuple[str, int]]:
     flux = former_flux(key)
     candidates = [
         (flux.column, flux.decimal_exponent),
-        (info.spindex_col, 0),
+        *(() if info.spectral_index is None else ((info.spectral_index.column, 0),)),
         *(
             ()
             if info.sizes is None

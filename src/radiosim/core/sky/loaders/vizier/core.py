@@ -49,6 +49,7 @@ from ...support.server_region import enclosing_cone
 from .conventions import flux_limit_message
 from .provenance import _build_point_catalog_provenance
 from .sizes import SizeRule, finish_sizes, load_sizes, resolve_size_rule
+from .spectral import IndexRule, assign_indices, index_report, resolve_index_rule
 
 if TYPE_CHECKING:
     from astropy.table import Table
@@ -930,6 +931,7 @@ def _fetch_vizier_catalog(
     vizier_host: str,
     extra_columns: tuple[str, ...] = (),
     size_columns: tuple[str, ...] = (),
+    index_columns: tuple[str, ...] = (),
 ) -> Table | None:
     """Fetch the rows VizieR selects from ``info.vizier_table``, or ``None``.
 
@@ -979,8 +981,7 @@ def _fetch_vizier_catalog(
 
     logger.info(f"Fetching {info.description}")
     needed_cols = [info.ra_col, info.dec_col, *flux.columns]
-    if info.spindex_col:
-        needed_cols.append(info.spindex_col)
+    needed_cols.extend(index_columns)
     needed_cols.extend(size_columns)
     if info.freq_col:
         needed_cols.append(info.freq_col)
@@ -1328,6 +1329,7 @@ def _extract_vizier_sources(
     outer_column: str | None = None,
     report_masks: Mapping[str, tuple[VizierRowRule, ...]] | None = None,
     sizes: SizeRule | None = None,
+    index_rule: IndexRule | None = None,
 ) -> _VizierSources:
     n_rows = len(catalog)
     logger.info(f"Downloaded {n_rows:,} rows, processing...")
@@ -1422,7 +1424,6 @@ def _extract_vizier_sources(
         return _empty_vizier_sources()
 
     valid_indices = np.where(flux_valid)[0]
-    alpha_arr = np.full(n, info.default_spindex, dtype=np.float64)
     name_col = _find_name_column(catalog)
     source_name = (
         _extract_text_column(catalog, name_col)[valid_indices]
@@ -1438,13 +1439,21 @@ def _extract_vizier_sources(
     if source_id is None and source_name is not None:
         source_id = source_name.copy()
 
-    if info.spindex_col and info.spindex_col in catalog.colnames:
-        spindex_raw = _extract_masked_column(
-            catalog, info.spindex_col, catalog_key=catalog_key
+    # A query that only decides which rows load (a selection report, the
+    # preferred entries of duplicates) reads no index: NaN, never loaded.
+    alpha_arr = np.full(n, np.nan, dtype=np.float64)
+    index_extras: dict[str, np.ndarray] = {}
+    if index_rule is not None:
+        index_columns = {
+            column: _extract_masked_column(catalog, column, catalog_key=catalog_key)[
+                valid_indices
+            ]
+            for column in index_rule.columns
+        }
+        alpha_arr, index_code, index_error = assign_indices(
+            index_rule, index_columns, n
         )
-        spindex_valid = spindex_raw[valid_indices]
-        finite_mask = np.isfinite(spindex_valid)
-        alpha_arr[finite_mask] = spindex_valid[finite_mask]
+        index_extras = {"index_code": index_code, "index_error": index_error}
 
     gauss_major = None
     gauss_minor = None
@@ -1496,7 +1505,7 @@ def _extract_vizier_sources(
                 "so their flux cannot be placed in frequency."
             )
 
-    extras: dict[str, np.ndarray] = dict(size_extras)
+    extras: dict[str, np.ndarray] = {**size_extras, **index_extras}
     for name, rules in (report_masks or {}).items():
         mask = np.ones(len(catalog), dtype=np.bool_)
         for rule in rules:
@@ -2000,6 +2009,7 @@ def _with_duplicate_partners(
     vizier_host: str,
     sources: _VizierSources,
     sizes: SizeRule | None = None,
+    index_rule: IndexRule | None = None,
 ) -> tuple[_VizierSources, str]:
     """``sources`` plus the other entries of duplicates whose preferred entry
     is an empty island or fails ``selection``, and a report of them.
@@ -2040,6 +2050,7 @@ def _with_duplicate_partners(
         limit: float,
         masks: Mapping[str, tuple[VizierRowRule, ...]] | None,
         row_sizes: SizeRule | None,
+        row_index: IndexRule | None,
     ) -> _VizierSources:
         table = _fetch_vizier_catalog(
             catalog_key=catalog_key,
@@ -2058,6 +2069,7 @@ def _with_duplicate_partners(
                 *(r.column for r in partner_rules),
             ),
             size_columns=() if row_sizes is None else row_sizes.columns,
+            index_columns=() if row_index is None else row_index.columns,
         )
         if table is None:
             return _empty_vizier_sources()
@@ -2072,6 +2084,7 @@ def _with_duplicate_partners(
             repeats=None,
             report_masks=masks,
             sizes=row_sizes,
+            index_rule=row_index,
         )
 
     # Every flux, even zero or negative (an empty island's is 0).
@@ -2080,9 +2093,10 @@ def _with_duplicate_partners(
         -1e300,
         {"selection_pass": chosen, "empty": (empty_rule,)},
         None,
+        None,
     )
     partners = fetch(
-        (*others_kept, other_rule, *partner_rules), flux_limit, None, sizes
+        (*others_kept, other_rule, *partner_rules), flux_limit, None, sizes, index_rule
     )
     add = np.zeros(partners.n_sources, dtype=np.bool_)
     if preferred.n_sources and partners.n_sources:
@@ -2192,6 +2206,13 @@ def _load_from_vizier_catalog(
     size_upper_limits: str | None = None,
     resolved_test: str | None = None,
     resolved_error_multiple: float | None = None,
+    spectral_index: str | None = None,
+    fixed_spectral_index: float | None = None,
+    missing_spectral_index: float | None = None,
+    max_spectral_index_error: float | None = None,
+    min_signal_to_noise: float | None = None,
+    max_pointing_distance_arcmin: float | None = None,
+    report_frequencies_hz: Any = None,
 ) -> SkyModel:
     """
     Load a point-source catalog from VizieR using unified metadata.
@@ -2339,6 +2360,20 @@ def _load_from_vizier_catalog(
         settings.extend(
             ["source_sizes=none"] if size_rule is None else size_rule.settings()
         )
+    index_rule = resolve_index_rule(
+        info.spectral_index,
+        catalog=f"Catalog '{catalog_key}'",
+        options={
+            "spectral_index": spectral_index,
+            "fixed_spectral_index": fixed_spectral_index,
+            "missing_spectral_index": missing_spectral_index,
+            "max_spectral_index_error": max_spectral_index_error,
+            "min_signal_to_noise": min_signal_to_noise,
+            "max_pointing_distance_arcmin": max_pointing_distance_arcmin,
+        },
+        with_errors=report_frequencies_hz is not None,
+    )
+    settings.extend(index_rule.settings())
     if load_duplicate_partners:
         if info.duplicate_partners is None:
             raise ValueError(
@@ -2372,6 +2407,7 @@ def _load_from_vizier_catalog(
         vizier_host=vizier_host,
         extra_columns=() if outer is None else (outer.column,),
         size_columns=() if size_rule is None else size_rule.columns,
+        index_columns=index_rule.columns,
     )
     if catalog is None and not load_duplicate_partners:
         selection_report = _selection_report(
@@ -2426,6 +2462,7 @@ def _load_from_vizier_catalog(
             repeats=repeats,
             outer_column=None if outer is None else outer.column,
             sizes=size_rule,
+            index_rule=index_rule,
         )
     )
     selection_report = _selection_report(
@@ -2458,6 +2495,7 @@ def _load_from_vizier_catalog(
             vizier_host=vizier_host,
             sources=sources,
             sizes=size_rule,
+            index_rule=index_rule,
         )
         reports.append(partner_report)
     sources = _apply_region_and_dedup(sources=sources, region=region)
@@ -2557,6 +2595,18 @@ def _load_from_vizier_catalog(
         )
         reports.append(size_report)
         logger.info(f"Catalog '{catalog_key}': {size_report}.")
+
+    spectral_report = index_report(
+        index_rule,
+        alpha=sources.spectral_index,
+        code=sources.extras["index_code"],
+        sigma=sources.extras["index_error"],
+        flux_jy=sources.flux_jy,
+        ref_freq_hz=sources.ref_freq_hz,
+        report_frequencies_hz=report_frequencies_hz,
+    )
+    reports.append(spectral_report)
+    logger.info(f"Catalog '{catalog_key}': {spectral_report}.")
 
     sky = create_from_arrays(
         ra_rad=sources.ra_rad,

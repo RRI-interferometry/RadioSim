@@ -57,6 +57,7 @@ from tests.support.catalogue_conventions import (
     former_flux,
     former_selection,
     stated,
+    without_index_report,
 )
 
 # The VizieR host every load of this file states (no request leaves the
@@ -763,7 +764,7 @@ def test_max_rows_counts_a_row_the_rounded_cut_lets_through(model_server, caplog
     (record,) = [r for r in caplog.records if r.levelno >= logging.WARNING]
     assert "VizieR stopped the query at max_rows=3" in record.getMessage()
     assert "not a complete sample" in record.getMessage()
-    assert sky.provenance.notes == (
+    assert without_index_report(sky.provenance.notes) == (
         expected_notes("nvss", VIZIER_HOST)
         + "; VizieR stopped the query at max_rows=3; the rows are not a "
         "complete sample and an identical request may return others"
@@ -784,7 +785,9 @@ def test_a_load_below_max_rows_says_nothing(model_server, caplog):
     # 4.0 (let through, dropped), 4.1, 4.2, 4.3, 8.2, 16.1 and 4.1: 7 rows sent.
     assert sky.n_point_sources == 6
     assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
-    assert sky.provenance.notes == expected_notes("nvss", VIZIER_HOST)
+    assert without_index_report(sky.provenance.notes) == expected_notes(
+        "nvss", VIZIER_HOST
+    )
 
 
 def test_a_union_says_how_many_of_its_queries_stopped(model_server, monkeypatch):

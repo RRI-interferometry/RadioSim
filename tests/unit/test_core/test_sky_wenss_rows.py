@@ -69,6 +69,7 @@ from tests.support.catalogue_conventions import (
     former_flux_limit,
     former_selection,
     stated,
+    without_index_report,
 )
 
 # The VizieR host every load of this file states (no request leaves the
@@ -644,7 +645,7 @@ def test_each_load_gives_its_rows_at_their_part_s_frequency(captured, case, sele
             "; VizieR stopped the query at max_rows=25; the rows are not a complete "
             "sample and an identical request may return others"
         )
-        assert sky.provenance.notes == expected_notes(
+        assert without_index_report(sky.provenance.notes) == expected_notes(
             "wenss",
             VIZIER_HOST,
             selection,

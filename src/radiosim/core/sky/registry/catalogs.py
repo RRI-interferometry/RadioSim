@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 import re
-from typing import NotRequired, TypedDict
+from typing import NotRequired, TypedDict, cast
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -65,6 +65,11 @@ __all__ = [
     "RESOLVED_TESTS",
     "SIZE_UPPER_LIMIT_RULES",
     "SOURCE_SIZES",
+    "SCREENING_CRITERIA",
+    "SPECTRAL_INDEX_POLICIES",
+    "CatalogSpectralIndex",
+    "IndexScreening",
+    "index_config_fields",
     "size_config_fields",
     "OuterFluxReport",
     "DIFFUSE_MODELS",
@@ -445,6 +450,86 @@ class CatalogSizes(BaseModel):
     def has_upper_limits(self) -> bool:
         """Whether the catalogue flags axes that are only upper limits."""
         return self.major_limit_col is not None
+
+
+#: ``spectral_index``: the catalogue's published index, one stated index
+#: for every row, or the published index where it passes stated criteria.
+SPECTRAL_INDEX_POLICIES = ("catalogue", "fixed", "screened")
+
+#: The stated criteria of ``spectral_index: screened``.
+SCREENING_CRITERIA = (
+    "max_spectral_index_error",
+    "min_signal_to_noise",
+    "max_pointing_distance_arcmin",
+)
+
+
+class IndexScreening(BaseModel):
+    """The columns ``spectral_index: screened`` reads (MALS DR2).
+
+    A row's catalogue index is kept only if it passes every stated criterion:
+    its error (the index's ``error_col``) at most ``max_spectral_index_error``,
+    ``peak_col / noise_col`` (the catalogue's signal-to-noise) at least
+    ``min_signal_to_noise``, and ``distance_col`` (arcmin from the pointing
+    centre) at most ``max_pointing_distance_arcmin``. Otherwise
+    ``fallback_col`` is used where it is present, its error
+    ``fallback_error_col`` is not ``failed_fit_error`` (the catalogue's flag
+    for a failed fit) and, under an error criterion, within it.
+    """
+
+    model_config = {"frozen": True}
+
+    peak_col: str = Field(..., min_length=1)
+    noise_col: str = Field(..., min_length=1)
+    distance_col: str = Field(..., min_length=1)
+    fallback_col: str = Field(..., min_length=1)
+    fallback_error_col: str = Field(..., min_length=1)
+    failed_fit_error: float = Field(..., allow_inf_nan=False)
+    description: str = Field(..., min_length=1)
+
+
+class CatalogSpectralIndex(BaseModel):
+    """A catalogue's published spectral index column, its error column, and
+    the columns that screen it (or None)."""
+
+    model_config = {"frozen": True}
+
+    column: str = Field(..., min_length=1)
+    error_col: str | None = None
+    screening: IndexScreening | None = None
+    description: str = Field(..., min_length=1)
+
+
+def index_config_fields(index: CatalogSpectralIndex | None) -> dict[str, str]:
+    """The spectral-index config fields of a catalogue whose published index
+    is ``index``: ``spectral_index`` and ``fixed_spectral_index`` on every
+    catalogue, ``missing_spectral_index`` where it publishes an index, and
+    the screening criteria where it can be screened."""
+    names = ["spectral_index", "fixed_spectral_index"]
+    if index is not None:
+        names.append("missing_spectral_index")
+        if index.screening is not None:
+            names.extend(SCREENING_CRITERIA)
+    return {name: name for name in names}
+
+
+def _with_index_fields(data: object, index_key: str = "spectral_index") -> object:
+    """Entry data whose ``config_fields`` also name the spectral-index fields
+    its published index implies (every catalogue states a policy)."""
+    if not isinstance(data, dict):
+        return data
+    raw: dict[str, object] = dict(cast("dict[str, object]", data))
+    index = raw.get(index_key)
+    fields = raw.get("config_fields")
+    if fields is None:
+        return raw
+    assert isinstance(fields, dict)
+    merged: dict[str, str] = dict(cast("dict[str, str]", fields))
+    merged.update(
+        index_config_fields(index if isinstance(index, CatalogSpectralIndex) else None)
+    )
+    raw["config_fields"] = merged
+    return raw
 
 
 _SIZE_CONFIG_FIELDS = (
@@ -1001,11 +1086,12 @@ class VizierCatalogEntry(_CatalogBase):
             "does not publish is refused"
         ),
     )
-    spindex_col: str | None = Field(
-        default=None, description="Spectral index column (None if unavailable)"
-    )
-    default_spindex: float = Field(
-        -0.7, description="Default spectral index when column is missing or NaN"
+    spectral_index: CatalogSpectralIndex | None = Field(
+        default=None,
+        description=(
+            "The catalogue's published spectral index, or None (a load then "
+            "states ``spectral_index: fixed``); no catalogue has a built-in index"
+        ),
     )
     freq_mhz: float = Field(
         ...,
@@ -1133,6 +1219,22 @@ class VizierCatalogEntry(_CatalogBase):
                 f"{self.vizier_table!r} is not a table of that catalogue"
             )
         return self
+
+    @model_validator(mode="before")
+    @classmethod
+    def _add_index_fields(cls, data: object) -> object:
+        if isinstance(data, dict) and "config_fields" not in data:
+            data = {
+                **cast("dict[str, object]", data),
+                "config_fields": {
+                    "flux_limit": "flux_limit",
+                    "flux_quantity": "flux_quantity",
+                    "max_rows": "max_rows",
+                    "allow_full_catalog": "allow_full_catalog",
+                    "vizier_host": "vizier_host",
+                },
+            }
+        return _with_index_fields(cast(object, data))
 
     @model_validator(mode="after")
     def _validate_size_fields(self) -> VizierCatalogEntry:
@@ -1344,6 +1446,8 @@ class RacsCatalogEntry(_CatalogBase):
             "table": "table",
             "flux_quantity": "flux_quantity",
             "max_rows": "max_rows",
+            "spectral_index": "spectral_index",
+            "fixed_spectral_index": "fixed_spectral_index",
         },
         description="Config field to loader kwarg mapping",
     )
@@ -1767,6 +1871,18 @@ def _mals_dr1_repeats(
     )
 
 
+_GLEAM_ALPHA = CatalogSpectralIndex(
+    column="alpha",
+    error_col="e_alpha",
+    description="Fitted power-law spectral index (alpha) and its error",
+)
+_GLEAM_X_ALPHA = CatalogSpectralIndex(
+    column="alpha-SP",
+    error_col="e_alpha-SP",
+    description="Fitted power-law spectral index (alpha-SP) and its error",
+)
+
+
 VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
     "vlssr": VizierCatalogEntry(
         **_vizier_registry_identity("vlssr"),
@@ -1790,7 +1906,6 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                 ),
             ),
         },
-        default_spindex=-0.7,
         freq_mhz=73.8,
         coords_sexagesimal=True,
         beam_fwhm_arcsec=75.0,
@@ -1833,7 +1948,6 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                 description=("Peak flux at 150 MHz, mJy/beam"),
             ),
         },
-        default_spindex=-0.7,
         freq_mhz=150.0,
         sizes=CatalogSizes(
             major_col="Maj",
@@ -1919,7 +2033,6 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                 description=("Peak flux density, int32 mJy/beam"),
             ),
         },
-        default_spindex=-0.7,
         # The main part's frequency: the model reference frequency. The flux
         # limit applies to each row's Sint as catalogued, at its own part's
         # frequency (``survey_parts``).
@@ -2052,7 +2165,6 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                 description=("Peak brightness at 843 MHz, mJy/beam"),
             ),
         },
-        default_spindex=-0.7,
         freq_mhz=843.0,
         sizes=CatalogSizes(
             major_col="dMajAxis",
@@ -2099,7 +2211,6 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                 ),
             ),
         },
-        default_spindex=-0.7,
         freq_mhz=1400.0,
         sizes=CatalogSizes(
             major_col="MajAxis",
@@ -2242,7 +2353,6 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                 description=("Peak brightness of the component, 2-4 GHz (Peak_flux)"),
             ),
         },
-        default_spindex=-0.7,
         freq_mhz=3000.0,
         sizes=CatalogSizes(
             major_col="DCMaj",
@@ -2279,7 +2389,6 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                 description=("Peak flux at 120-168 MHz, mJy/beam"),
             ),
         },
-        default_spindex=-0.7,
         freq_mhz=144.0,
         beam_fwhm_arcsec=6.0,
         footprint_asset="lotss_dr1.npz",
@@ -2310,7 +2419,6 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                 description=("The peak Stokes I flux density per beam (Peak_flux)"),
             ),
         },
-        default_spindex=-0.7,
         freq_mhz=144.0,
         beam_fwhm_arcsec=6.0,
     ),
@@ -2335,7 +2443,6 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                 ),
             ),
         },
-        default_spindex=-0.7,
         freq_mhz=178.0,
         coords_sexagesimal=True,
         coord_frame="fk4",
@@ -2370,8 +2477,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                 description=("Peak flux in the wideband (170-231 MHz) image, Jy/beam"),
             ),
         },
-        spindex_col="alpha",
-        default_spindex=-0.8,
+        spectral_index=_GLEAM_ALPHA,
         freq_mhz=200.0,
         beam_fwhm_arcsec=120.0,
     ),
@@ -2403,8 +2509,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                 description=("Peak flux in the wideband (170-231 MHz) image, Jy/beam"),
             ),
         },
-        spindex_col="alpha-SP",
-        default_spindex=-0.8,
+        spectral_index=_GLEAM_X_ALPHA,
         freq_mhz=200.0,
         beam_fwhm_arcsec=45.0,
     ),
@@ -2436,8 +2541,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                 description=("Peak flux in the wideband (170-231 MHz) image, Jy/beam"),
             ),
         },
-        spindex_col="alpha-SP",
-        default_spindex=-0.8,
+        spectral_index=_GLEAM_X_ALPHA,
         freq_mhz=200.0,
         beam_fwhm_arcsec=45.0,
     ),
@@ -2469,8 +2573,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                 description=("Peak flux in the wideband (170-231 MHz) image, Jy/beam"),
             ),
         },
-        spindex_col="alpha",
-        default_spindex=-0.8,
+        spectral_index=_GLEAM_ALPHA,
         freq_mhz=200.0,
         beam_fwhm_arcsec=120.0,
     ),
@@ -2524,8 +2627,15 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                 description=("Peak flux density of the source (peak_flux)"),
             ),
         },
-        spindex_col="SpMALS",
-        default_spindex=0.0,
+        spectral_index=CatalogSpectralIndex(
+            column="SpMALS",
+            error_col="e_SpMALS",
+            description=(
+                "Spectral index from the MALS narrowband fluxes and literature "
+                "measurements (spectral_index_mals_lit), present for about 10% "
+                "of rows"
+            ),
+        ),
         # SPW2's; each selection (spectral window) names its own frequency.
         freq_mhz=1006.0,
         freq_col="Freq",
@@ -2626,8 +2736,31 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                 description=("Peak flux density (Peak_flux)"),
             ),
         },
-        spindex_col="SpIndex",
-        default_spindex=0.0,
+        spectral_index=CatalogSpectralIndex(
+            column="SpIndex",
+            error_col="e_SpIndex",
+            screening=IndexScreening(
+                peak_col="FluxP",
+                noise_col="Islrms",
+                distance_col="DistPtg",
+                fallback_col="SpIndexfit",
+                fallback_error_col="e_SpIndexfit",
+                failed_fit_error=-999.0,
+                description=(
+                    "Wagenveld et al. 2024: S/N is Peak_flux / Isl_rms (Sect. "
+                    "2.1.2); below S/N 50 the spectral-window fit "
+                    "(Spectral_index_spwfit) is the recommended index, flagged "
+                    "-999 in its error where the fit failed (Sect. 2.1.5); "
+                    "caution beyond about a degree from the pointing centre "
+                    "(Sect. 2.1.1). The suggested criteria: "
+                    "min_signal_to_noise 50, max_pointing_distance_arcmin 60."
+                ),
+            ),
+            description=(
+                "Spectral index from the wideband MFS image (Spectral_index), "
+                "with its error"
+            ),
+        ),
         # The paper's central frequency of the wideband images; each row's
         # ``ref_freq`` is its own ``RefFreq``.
         freq_mhz=1270.0,

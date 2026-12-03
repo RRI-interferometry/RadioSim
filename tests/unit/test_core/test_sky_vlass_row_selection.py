@@ -65,6 +65,7 @@ from tests.support.catalogue_conventions import (
     former_flux_limit,
     former_selection,
     stated,
+    without_index_report,
 )
 
 # The VizieR host every load of this file states (no request leaves the
@@ -723,7 +724,7 @@ def test_provenance_records_the_selection(fake_vizier, row_selection):
         **stated("vlass"),
     )
     report = _selection_report(vlass_cone_table(), row_selection, _cone_region(), 0.0)
-    assert sky.provenance.notes == expected_notes(
+    assert without_index_report(sky.provenance.notes) == expected_notes(
         "vlass", VIZIER_HOST, row_selection, reports=(report,)
     )
 
@@ -770,7 +771,7 @@ def test_region_with_no_selected_row_loads_an_empty_model(fake_vizier):
     assert sky.n_point_sources == 0
     report = _selection_report(row, "main_sample", _cone_around(row), 0.0)
     assert report.startswith("row_selection=main_sample removed 1 of 1 rows")
-    assert sky.provenance.notes == expected_notes(
+    assert without_index_report(sky.provenance.notes) == expected_notes(
         "vlass", VIZIER_HOST, "main_sample", reports=(report,)
     )
     request = fake.instances[0]
@@ -842,7 +843,7 @@ def test_flux_limit_above_every_source_loads_an_empty_model(fake_vizier):
         row_selection=former_selection("vlass"),
     )
     assert sky.n_point_sources == 0
-    assert sky.provenance.notes == expected_notes(
+    assert without_index_report(sky.provenance.notes) == expected_notes(
         "vlass",
         VIZIER_HOST,
         "main_sample",
@@ -916,7 +917,9 @@ def test_other_catalog_with_no_selected_row_loads_an_empty_model(fake_vizier):
         **stated("nvss"),
     )
     assert sky.n_point_sources == 0
-    assert sky.provenance.notes == expected_notes("nvss", VIZIER_HOST)
+    assert without_index_report(sky.provenance.notes) == expected_notes(
+        "nvss", VIZIER_HOST
+    )
 
 
 # --- Answer sequences: the parsed first answer and its raw repeat can differ.
@@ -965,7 +968,7 @@ def test_http_error_then_a_valid_empty_answer_loads_an_empty_model(fake_vizier, 
     )
     assert sky.n_point_sources == 0
     report = _selection_report(row, "main_sample", _cone_around(row), 0.0)
-    assert sky.provenance.notes == expected_notes(
+    assert without_index_report(sky.provenance.notes) == expected_notes(
         "vlass", VIZIER_HOST, "main_sample", reports=(report,)
     )
 
@@ -1605,7 +1608,9 @@ def test_other_catalog_requests_are_unchanged(fake_vizier):
     # From its one table now, rather than the catalogue VIII/65.
     assert [q["catalog"] for q in request.queries] == [["VIII/65/nvss"]]
     assert sky.n_point_sources == 1
-    assert sky.provenance.notes == expected_notes("nvss", VIZIER_HOST)
+    assert without_index_report(sky.provenance.notes) == expected_notes(
+        "nvss", VIZIER_HOST
+    )
 
 
 def test_row_rule_and_selection_validation():

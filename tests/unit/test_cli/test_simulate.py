@@ -78,7 +78,6 @@ def test_simulate_uses_typed_parameters_and_preserves_nonuniform_hz(
     ("sky_alias", "kind", "representation"),
     [
         ("test", "test_sources", "point_sources"),
-        ("gleam", "gleam", "point_sources"),
         ("gsm", "diffuse_sky", "healpix_map"),
     ],
 )
@@ -96,6 +95,30 @@ def test_simulate_resolves_registered_sky_alias_to_typed_inputs(
     simulator = recording_simulator.instances[0]
     assert simulator.config.sky_model.sources[0].kind == kind
     assert simulator.config.visibility["sky_representation"] == representation
+
+
+def test_simulate_refuses_a_catalogue_alias_without_its_conventions(
+    tmp_path, recording_simulator
+):
+    """A catalogue load states its flux cut, flux quantity and spectral index,
+    with no default, which the ``simulate`` flags do not carry: the alias is
+    refused, naming them, before any simulation (a YAML document states
+    them)."""
+    antenna_path = write_minimal_antenna_file(tmp_path)
+    result = CliRunner().invoke(
+        cli,
+        _simulate_args(
+            antenna_path,
+            "--sky-model",
+            "gleam",
+            "--vizier-host",
+            "vizier.example.invalid",
+        ),
+    )
+    assert result.exit_code != 0
+    for field in ("flux_limit", "flux_quantity", "spectral_index"):
+        assert field in result.output
+    assert recording_simulator.instances == []
 
 
 def test_simulate_default_sky_is_flat(tmp_path, recording_simulator):

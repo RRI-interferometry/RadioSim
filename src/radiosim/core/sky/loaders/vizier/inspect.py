@@ -91,8 +91,9 @@ def get_point_catalog_metadata(catalog_key: str) -> dict[str, Any]:
           and its ``fallback_column`` (or None)
         - ``"ra_col"`` : str -- RA column name
         - ``"dec_col"`` : str -- Dec column name
-        - ``"spindex_col"`` : str or None -- spectral index column
-        - ``"default_spindex"`` : float -- default spectral index
+        - ``"spectral_index_col"`` : str or None -- published spectral index
+          column (a load states its spectral-index policy; none is built in)
+        - ``"spectral_index_error_col"`` : str or None -- its error column
         - ``"coord_frame"`` : str -- coordinate frame (e.g. ``"icrs"``, ``"fk4"``)
 
     Raises
@@ -123,8 +124,12 @@ def get_point_catalog_metadata(catalog_key: str) -> dict[str, Any]:
         "fluxes": _flux_details(info.fluxes),
         "ra_col": info.ra_col,
         "dec_col": info.dec_col,
-        "spindex_col": info.spindex_col,
-        "default_spindex": info.default_spindex,
+        "spectral_index_col": (
+            None if info.spectral_index is None else info.spectral_index.column
+        ),
+        "spectral_index_error_col": (
+            None if info.spectral_index is None else info.spectral_index.error_col
+        ),
         "coord_frame": info.coord_frame,
     }
 
@@ -303,7 +308,9 @@ def get_catalog_columns(catalog_key: str, *, vizier_host: str) -> dict[str, Any]
             "ra": info.ra_col,
             "dec": info.dec_col,
             "flux": {q: flux.columns for q, flux in info.fluxes.items()},
-            "spectral_index": info.spindex_col,
+            "spectral_index": (
+                None if info.spectral_index is None else info.spectral_index.column
+            ),
         },
         "vizier_id": info.vizier_id,
         "freq_mhz": info.freq_mhz,

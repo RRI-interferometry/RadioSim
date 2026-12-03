@@ -32,13 +32,56 @@ def stated(catalog_key: str) -> dict[str, Any]:
         # The former RACS-Low table was a source table, RACS-Mid and -High
         # component tables.
         table = "sources" if band == "low" else "components"
-        return {"flux_quantity": "peak", "table": table}
+        # RACS loaded every index as 0 (the factory's default).
+        return {
+            "flux_quantity": "peak",
+            "table": table,
+            "spectral_index": "fixed",
+            "fixed_spectral_index": 0.0,
+        }
     conventions: dict[str, Any] = {
         "flux_quantity": _FORMER_FLUX_QUANTITY.get(catalog_key, "integrated")
     }
     if catalog_key in _SIZE_CATALOGS:
         conventions["source_sizes"] = "none"
+    conventions.update(former_index(catalog_key))
     return conventions
+
+
+# The index each catalogue loaded for a row without one (its registry
+# ``default_spindex``): GLEAM -0.8 and MALS 0.0 behind their published index,
+# every other catalogue -0.7 for every row.
+_FORMER_MISSING_INDEX = {
+    "gleam_egc": -0.8,
+    "gleam_x_dr1": -0.8,
+    "gleam_x_dr2": -0.8,
+    "gleam_gal": -0.8,
+    "mals_dr1": 0.0,
+    "mals_dr2": 0.0,
+}
+
+
+def former_index(catalog_key: str) -> dict[str, Any]:
+    """The spectral-index policy that reproduces ``catalog_key``'s former
+    indices: its published index with the former missing-row value, or the
+    former fixed -0.7."""
+    if catalog_key in _FORMER_MISSING_INDEX:
+        return {
+            "spectral_index": "catalogue",
+            "missing_spectral_index": _FORMER_MISSING_INDEX[catalog_key],
+        }
+    return {"spectral_index": "fixed", "fixed_spectral_index": -0.7}
+
+
+def index_settings(catalog_key: str) -> list[str]:
+    """The provenance settings :func:`former_index` writes."""
+    policy = former_index(catalog_key)
+    out = [f"spectral_index={policy['spectral_index']}"]
+    if "fixed_spectral_index" in policy:
+        out.append(f"fixed_spectral_index={policy['fixed_spectral_index']:g}")
+    else:
+        out.append(f"missing_spectral_index={policy['missing_spectral_index']:g}")
+    return out
 
 
 # The catalogues with size columns, which state ``source_sizes``. No stated
@@ -47,6 +90,16 @@ def stated(catalog_key: str) -> dict[str, Any]:
 # tests that exercise something else load points; tests of sizes state their
 # own choices.
 _SIZE_CATALOGS = ("tgss", "sumss", "nvss", "vlass")
+
+
+def without_index_report(notes: str | None) -> str | None:
+    """``notes`` without the spectral-index report every load ends with (the
+    tests of that report are in ``test_sky_catalogue_spectral_index.py``)."""
+    if notes is None:
+        return None
+    return "; ".join(
+        part for part in notes.split("; ") if not part.startswith("spectral index")
+    )
 
 
 def former_flux(catalog_key: str) -> Any:
@@ -79,6 +132,7 @@ def expected_notes(
     )
     if catalog_key in _SIZE_CATALOGS:
         details.append("source_sizes=none")
+    details.extend(index_settings(catalog_key))
     repeats = VIZIER_POINT_CATALOGS[catalog_key].resolve_repeat_detections(
         row_selection
     )

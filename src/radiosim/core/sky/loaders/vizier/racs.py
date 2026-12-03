@@ -26,10 +26,12 @@ from .catalog_results import parse_tap_point_catalog_results
 from .conventions import (
     FluxQuantity,
     RacsTableKind,
+    SpectralIndexPolicy,
     annotate_conventions,
     flux_limit_message,
 )
 from .provenance import _build_point_catalog_provenance
+from .spectral import assign_indices, index_report, resolve_index_rule
 
 if TYPE_CHECKING:
     from radiosim.core.precision import PrecisionConfig
@@ -182,6 +184,9 @@ def load_racs(
     region: SkyRegion | None = None,
     table: RacsTableKind | None = None,
     flux_quantity: FluxQuantity | None = None,
+    spectral_index: SpectralIndexPolicy | None = None,
+    fixed_spectral_index: float | None = None,
+    report_frequencies_hz: Any = None,
 ) -> SkyModel:  # noqa: F821
     """
     Load a RACS catalog via CASDA TAP (887.5 / 1367.5 / 1655.5 MHz).
@@ -220,6 +225,14 @@ def load_racs(
         ``total_flux_gaussian`` for RACS-Low, ``total_flux`` for Mid and
         High) or the peak flux density (``peak_flux``). Required, with no
         default.
+    spectral_index : {"fixed"}
+        Required, with no default. RACS publishes no spectral index, so every
+        row takes the stated ``fixed_spectral_index``.
+    fixed_spectral_index : float
+        The index of every row; required under ``spectral_index="fixed"``.
+    report_frequencies_hz : array_like, optional
+        The simulated frequencies; the load report gives the loaded total at
+        the lowest of them.
 
     Returns
     -------
@@ -249,7 +262,19 @@ def load_racs(
     # Convert the Jy threshold to the column's unit.
     flux_limit_native = flux_limit / flux.conversion_factor
     model_name = f"racs_{band}"
-    settings = (f"table={table}", f"flux_quantity={flux_quantity} ({flux.column})")
+    index_rule = resolve_index_rule(
+        None,
+        catalog=f"RACS-{band}",
+        options={
+            "spectral_index": spectral_index,
+            "fixed_spectral_index": fixed_spectral_index,
+        },
+    )
+    settings = (
+        f"table={table}",
+        f"flux_quantity={flux_quantity} ({flux.column})",
+        *index_rule.settings(),
+    )
 
     logger.info(f"Fetching {info.description} via CASDA TAP")
 
@@ -327,11 +352,24 @@ def load_racs(
             provenance=provenance,
         )
 
+    ref_freq = np.full(n, freq_hz, dtype=np.float64)
+    alpha, code, sigma = assign_indices(index_rule, {}, n)
+    spectral_report = index_report(
+        index_rule,
+        alpha=alpha,
+        code=code,
+        sigma=sigma,
+        flux_jy=np.asarray(flux_arr, dtype=np.float64),
+        ref_freq_hz=ref_freq,
+        report_frequencies_hz=report_frequencies_hz,
+    )
+    logger.info(f"RACS-{band}: {spectral_report}.")
     sky = create_from_arrays(
         ra_rad=SkyModel.deg_to_rad_at_precision(ra_arr, precision),
         dec_rad=SkyModel.deg_to_rad_at_precision(dec_arr, precision),
         flux=flux_arr,
-        ref_freq=np.full(n, freq_hz, dtype=np.float64),
+        spectral_index=alpha,
+        ref_freq=ref_freq,
         source_name=source_name,
         source_id=source_id,
         model_name=model_name,
@@ -346,6 +384,7 @@ def load_racs(
         catalog_key=f"racs_{band}",
         region=region,
         settings=settings,
+        reports=(spectral_report,),
     )
     return sky.replace(provenance=provenance)
 
