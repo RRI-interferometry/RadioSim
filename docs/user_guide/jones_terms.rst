@@ -1204,8 +1204,9 @@ solvers' strict horizon mask never passes them such a direction. Just above the
 horizon, below about 5.6e-309 rad, ``1 / sin(el)`` and the hydrostatic height
 correction can pass the largest float64; a value that float64 can hold is
 returned, and one it cannot raises ``OverflowError`` naming the cause. There ``T``
-is exactly zero when the opacity factor rounds to zero, and otherwise raises the
-same error for its delay phase. An elevation between 90° and 180° is read as a
+is returned wherever its delay phase is a finite float64. Where the phase is not,
+``T`` is exactly zero if the opacity factor rounds to zero, and raises the same
+error for its delay phase if it does not. An elevation between 90° and 180° is read as a
 direction past the zenith, ``180° - el`` above the horizon on the opposite
 azimuth, and maps through ``sin(el)`` like its reflection. Both functions are exactly
 ``1`` at zenith, which is what makes a *zenith* delay meaningful. At 5° elevation and
