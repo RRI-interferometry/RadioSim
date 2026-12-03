@@ -146,8 +146,9 @@ def equatorial_from_horizontal(
     harmless because every direction-dependent use of ``H`` is multiplied by
     ``cos(dec)``.
     """
-    altitude = np.asarray(alt_rad, dtype=np.float64)
-    azimuth = np.asarray(az_rad, dtype=np.float64)
+    altitude, azimuth = np.broadcast_arrays(
+        np.asarray(alt_rad, dtype=np.float64), np.asarray(az_rad, dtype=np.float64)
+    )
     latitude = float(latitude_rad)
     sin_latitude = math.sin(latitude)
     cos_latitude = math.cos(latitude)
@@ -161,23 +162,26 @@ def equatorial_from_horizontal(
     )
     east_component = -cos_altitude * np.sin(azimuth)
     meridian_component = np.asarray(
-        cos_latitude * sin_altitude - sin_latitude * (cos_altitude * cos_azimuth)
+        cos_latitude * sin_altitude - sin_latitude * cos_altitude * cos_azimuth
     )
     declination = np.asarray(np.arcsin(np.clip(sin_declination, -1.0, 1.0)))
     # The meridian component cancels next to a celestial pole, and the arcsine
     # of sin(dec) loses precision there: both err by about 1e-16 / cos(dec).
-    # Where cos(dec) < 1/2 they are formed again without cancellation. A
-    # celestial pole lies at azimuth 0 (alt = lat) or pi (alt = -lat), and
+    # Where cos(dec) < 1/2 they are formed again without cancellation; every
+    # other direction keeps the bits of the expressions above. The north
+    # celestial pole lies at (alt, az) = (lat, 0) and the south one at
+    # (-lat, pi), so next to the pole on the side of sin(dec),
     # sin(alt -+ lat) +- 2 sin(lat) cos(alt) {sin, cos}^2(az / 2) has an exact
-    # difference alt -+ lat there and no cancelling term. cos(dec) is then the
-    # length of the (meridian, east) pair.
+    # difference alt -+ lat and no term larger than cos(dec), also at a site
+    # near a geographic pole, where the azimuth of such a direction is
+    # arbitrary. cos(dec) is then the length of the (meridian, east) pair.
     near_pole = np.abs(sin_declination) > _NEAR_POLE_SIN_DECLINATION
     if np.any(near_pole):
         half_azimuth = 0.5 * azimuth[near_pole]
         altitude_near = altitude[near_pole]
         cos_altitude_near = cos_altitude[near_pole]
         well_conditioned = np.where(
-            cos_azimuth[near_pole] >= 0.0,
+            sin_declination[near_pole] >= 0.0,
             np.sin(altitude_near - latitude)
             + 2.0 * sin_latitude * cos_altitude_near * np.sin(half_azimuth) ** 2,
             np.sin(altitude_near + latitude)

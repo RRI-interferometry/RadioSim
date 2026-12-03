@@ -332,14 +332,14 @@ def _pole_neighbourhood(latitude: float) -> tuple[np.ndarray, np.ndarray]:
     """Return horizontal directions around both celestial poles and elsewhere.
 
     The poles stand at ``(alt, az) = (lat, 0)`` and ``(-lat, pi)``; points lie
-    at distances from 1e-8 to 0.5 rad from each, in eight directions.
+    at distances from 1e-8 to 0.5 rad from each, in sixteen directions.
     """
     import mpmath as mp
 
     altitudes, azimuths = [], []
     for pole_alt, pole_az in ((latitude, 0.0), (-latitude, np.pi)):
         for distance in (1e-8, 1e-6, 1e-4, 1e-3, 2.5e-3, 1e-2, 0.1, 0.5):
-            for turn in np.linspace(0.1, 6.1, 8):
+            for turn in np.linspace(0.1, 6.1, 16):
                 # A point at angular distance ``distance`` from the pole.
                 p_alt, p_az, d = mp.mpf(pole_alt), mp.mpf(pole_az), mp.mpf(distance)
                 sin_alt = mp.sin(p_alt) * mp.cos(d) + mp.cos(p_alt) * mp.sin(
@@ -358,7 +358,9 @@ def _pole_neighbourhood(latitude: float) -> tuple[np.ndarray, np.ndarray]:
     return np.array(altitudes), np.array(azimuths)
 
 
-@pytest.mark.parametrize("latitude_deg", [-30.72152, 52.9, 78.2])
+@pytest.mark.parametrize(
+    "latitude_deg", [-90.0, -89.99, -85.0, -30.72152, 0.0, 52.9, 78.2, 89.9, 90.0]
+)
 def test_equatorial_from_horizontal_has_machine_precision_near_the_poles(
     latitude_deg: float,
 ) -> None:
@@ -367,7 +369,8 @@ def test_equatorial_from_horizontal_has_machine_precision_near_the_poles(
     The inputs are float64 ``(alt, az, lat)``, taken as exact. Next to a
     celestial pole ``cos(lat) sin(alt) - sin(lat) cos(alt) cos(az)`` cancels
     and the arcsine of ``sin(dec)`` loses precision; both used to err by about
-    1e-16 / cos(dec) rad.
+    1e-16 / cos(dec) rad. At a site next to a geographic pole a direction next
+    to the celestial pole can have any azimuth.
     """
     import mpmath as mp
 
@@ -402,3 +405,69 @@ def test_equatorial_from_horizontal_has_machine_precision_near_the_poles(
             )
     np.testing.assert_array_less(hour_errors, 1e-15)
     np.testing.assert_array_less(dec_errors, 1e-15)
+
+
+def _parent_equatorial_from_horizontal(
+    altitude: np.ndarray, azimuth: np.ndarray, latitude: float
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The expressions used before the near-pole forms, operation for operation."""
+    import math
+
+    sin_latitude, cos_latitude = math.sin(latitude), math.cos(latitude)
+    sin_altitude, cos_altitude = np.sin(altitude), np.cos(altitude)
+    cos_azimuth = np.cos(azimuth)
+    sin_declination = sin_latitude * sin_altitude + cos_latitude * (
+        cos_altitude * cos_azimuth
+    )
+    hour_angle = np.arctan2(
+        -cos_altitude * np.sin(azimuth),
+        cos_latitude * sin_altitude - sin_latitude * cos_altitude * cos_azimuth,
+    )
+    declination = np.arcsin(np.clip(sin_declination, -1.0, 1.0))
+    return hour_angle, declination, sin_declination
+
+
+@pytest.mark.parametrize("latitude_deg", [-90.0, -30.72152, 0.0, 52.9, 89.9])
+def test_equatorial_from_horizontal_keeps_its_bits_away_from_the_poles(
+    latitude_deg: float,
+) -> None:
+    """Where cos(dec) >= 1/2 the near-pole forms change no bit."""
+    rng = np.random.default_rng(112)
+    altitude = np.arcsin(rng.uniform(-1, 1, 50_000))
+    azimuth = rng.uniform(0, 2 * np.pi, 50_000)
+    latitude = float(np.deg2rad(latitude_deg))
+    hour_angle, declination = equatorial_from_horizontal(
+        alt_rad=altitude, az_rad=azimuth, latitude_rad=latitude
+    )
+    expected_hour, expected_dec, sin_declination = _parent_equatorial_from_horizontal(
+        altitude, azimuth, latitude
+    )
+    away = np.abs(sin_declination) <= np.sqrt(3.0) / 2.0
+    assert 20_000 < np.count_nonzero(away) < 50_000
+    np.testing.assert_array_equal(hour_angle[away], expected_hour[away])
+    np.testing.assert_array_equal(declination[away], expected_dec[away])
+
+
+def test_equatorial_from_horizontal_broadcasts_its_inputs() -> None:
+    """Altitude ``(2, 1)`` and azimuth ``(3,)`` give ``(2, 3)``, near a pole too."""
+    import mpmath as mp
+
+    latitude = float(np.deg2rad(52.9))
+    altitude = np.array([[latitude + 1e-4], [0.4]])
+    azimuth = np.array([1e-3, 2.0, 4.0])
+    hour_angle, declination = equatorial_from_horizontal(
+        alt_rad=altitude, az_rad=azimuth, latitude_rad=latitude
+    )
+    assert hour_angle.shape == declination.shape == (2, 3)
+    with mp.workdps(50):
+        lat = mp.mpf(latitude)
+        for row, col in np.ndindex(2, 3):
+            alt, az = mp.mpf(float(altitude[row, 0])), mp.mpf(float(azimuth[col]))
+            east = -mp.cos(alt) * mp.sin(az)
+            meridian = mp.cos(lat) * mp.sin(alt) - mp.sin(lat) * mp.cos(alt) * mp.cos(
+                az
+            )
+            sin_dec = mp.sin(lat) * mp.sin(alt) + mp.cos(lat) * mp.cos(alt) * mp.cos(az)
+            assert abs(float(hour_angle[row, col] - mp.atan2(east, meridian))) < 1e-15
+            dec = mp.atan2(sin_dec, mp.hypot(east, meridian))
+            assert abs(float(declination[row, col] - dec)) < 1e-15

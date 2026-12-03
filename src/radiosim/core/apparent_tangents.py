@@ -28,7 +28,12 @@ from astropy.coordinates import (
     erfa_astrom,
 )
 
-__all__ = ["apparent_enu_tangents", "icrs_unit_vectors", "spherical_tangent_basis"]
+__all__ = [
+    "apparent_enu_tangents",
+    "icrs_unit_vectors",
+    "single_time",
+    "spherical_tangent_basis",
+]
 
 FloatArray = npt.NDArray[np.float64]
 
@@ -120,6 +125,17 @@ def _cirs_to_enu(astrom: Any) -> FloatArray:
     return horizon @ polar_motion @ earth_rotation
 
 
+def single_time(obstime: Any) -> Any:
+    """Return the one time of ``obstime`` as a scalar ``Time``.
+
+    A ``Time`` array of length one is that time; more than one time raises
+    ``ValueError``.
+    """
+    if np.size(obstime) != 1:
+        raise ValueError("The horizontal frame must have one time.")
+    return obstime.reshape(())
+
+
 def apparent_enu_tangents(
     position_icrs: FloatArray, tangents_icrs: tuple[FloatArray, ...], frame: AltAz
 ) -> tuple[FloatArray, ...]:
@@ -132,8 +148,8 @@ def apparent_enu_tangents(
     tangents_icrs : tuple of ndarray
         Tangent vectors at those directions, each of shape ``(..., 3)``.
     frame : AltAz
-        The horizontal frame, with one time (a scalar or an array of length
-        one) and zero pressure.
+        The horizontal frame, with one time and one location (each a scalar
+        or an array of length one) and zero pressure.
 
     Returns
     -------
@@ -145,6 +161,8 @@ def apparent_enu_tangents(
     frame_attributes: Any = frame
     if np.size(frame_attributes.obstime) != 1:
         raise ValueError("The horizontal frame must have one time.")
+    if np.size(frame_attributes.location) != 1:
+        raise ValueError("The horizontal frame must have one location.")
     if np.any(frame_attributes.pressure.to_value("hPa") != 0.0):
         raise ValueError("The horizontal frame must have zero pressure.")
     astrometry: Any = erfa_astrom

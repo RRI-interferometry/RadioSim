@@ -372,6 +372,48 @@ def test_inputs_without_an_exact_transport_are_refused() -> None:
         icrs_tangent_axes_enu(lon[:2], lat[:2], times, location)
 
 
+def test_an_array_of_locations_is_refused() -> None:
+    lon, lat = _sample()
+    sites = EarthLocation.from_geodetic(
+        [21.4283, 15.6] * u.deg, [-30.72152, 78.2] * u.deg, [1073, 500] * u.m
+    )
+    time = Time(EPOCHS[0])
+    with pytest.raises(ValueError, match="one location"):
+        icrs_tangent_axes_enu(lon[:2], lat[:2], time, sites)
+    with pytest.raises(ValueError, match="one location"):
+        tangent_basis_angle(_coordinates("icrs", lon[:2], lat[:2]), time, sites)
+
+
+def test_one_coordinate_and_one_time_give_a_scalar() -> None:
+    coordinate = SkyCoord(0.3 * u.rad, 0.2 * u.rad)
+    angle = tangent_basis_angle(coordinate, Time([EPOCHS[0]]), SITES["hera"])
+    assert np.shape(angle) == ()
+
+
+POLAR_SITES = {
+    "north_pole": EarthLocation.from_geodetic(0 * u.deg, 90 * u.deg, 0 * u.m),
+    "south_pole": EarthLocation.from_geodetic(0 * u.deg, -90 * u.deg, 0 * u.m),
+    "near_north_pole": EarthLocation.from_geodetic(10 * u.deg, 89.99 * u.deg, 0 * u.m),
+}
+
+
+@pytest.mark.parametrize("epoch", EPOCHS)
+@pytest.mark.parametrize("site", sorted(POLAR_SITES))
+def test_transport_angle_at_a_site_next_to_a_geographic_pole(
+    site: str, epoch: str
+) -> None:
+    """The celestial pole stands near the zenith; its neighbours take any azimuth."""
+    location, time = POLAR_SITES[site], Time(epoch)
+    pole = 1.0 if location.lat.deg > 0 else -1.0
+    colatitude = np.repeat([0.0, 1e-6, 1e-4, 2.5e-3, 1e-2, 0.1], 8)
+    lon = np.tile(np.linspace(0.1, 6.1, 8), 6)
+    lat = pole * (np.pi / 2 - colatitude)
+    coordinates = _coordinates("icrs", lon, lat)
+    angles = tangent_basis_angle(coordinates, time, location)
+    errors = _angle_errors(coordinates, angles, lon, lat, time, location)
+    np.testing.assert_array_less(errors, TOLERANCE)
+
+
 @pytest.mark.parametrize("site", sorted(SITES))
 def test_a_time_array_of_length_one_is_one_time(site: str) -> None:
     """Angle and axes accept ``Time([t])`` as the one time ``t``."""
