@@ -1082,12 +1082,17 @@ Astropy ``TETE`` transform nor a full apparent-place model.
 
 The direct point and HEALPix solvers transport each catalogue tangent basis
 into this operational basis before constructing coherency matrices. A shared
-host-side implementation differentiates the public, pressure-zero Astropy
-transform along source north using central angular steps of ``2**-12`` and
-``2**-13`` radians with Richardson extrapolation. The resulting local angle
-rotates Q/U as a spin-two field. I and V are invariant. Transport is applied
-after spectral/Faraday evaluation, before any Jones terms or source summation,
-and independently for every source and time; it is not a global fitted angle.
+host-side implementation (``core/apparent_tangents.py``) differentiates the
+pressure-zero Astropy ICRS-to-AltAz transform along source north in closed
+form: light deflection by the Sun, aberration, and one rotation, with the
+parameters Astropy's ``erfa_astrom`` provider forms for the time and site. No
+finite step is taken, and a source exactly at a coordinate pole takes the
+basis its longitude names. The operational hour angle and declination are
+formed without cancellation within 30 degrees of a celestial pole. The
+resulting local angle rotates Q/U as a spin-two field. I and V are invariant.
+Transport is applied after spectral/Faraday evaluation, before any Jones terms
+or source summation, and independently for every source and time; it is not a
+global fitted angle.
 HEALPix pixels use their declared native coordinate frame, including Galactic.
 
 The optional pinned pyuvsim comparison uses a different tangent construction:
