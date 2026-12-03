@@ -84,7 +84,7 @@ def test_fits_loader_missing_file_has_actionable_error(tmp_path):
         load_fits_image(
             str(missing),
             nside=1,
-            precision=PrecisionConfig.standard(),
+            precision=PrecisionConfig.double(),
         )
 
 
@@ -125,7 +125,7 @@ def test_fits_loader_stokes_i_only_avoids_polarization_allocations(
         str(fits_path),
         nside=1,
         brightness_conversion="planck",
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
     )
 
     assert allocations == ["i_maps"]
@@ -159,8 +159,8 @@ def test_fits_loader_region_filter_returns_sparse_healpix(monkeypatch, tmp_path)
     sky = load_fits_image(
         str(fits_path),
         nside=4,
-        region=SkyRegion.cone(180.0, -30.0, 20.0),
-        precision=PrecisionConfig.standard(),
+        region=SkyRegion.sky_circle(180.0, -30.0, 20.0),
+        precision=PrecisionConfig.double(),
     )
 
     assert sky.healpix is not None
@@ -196,7 +196,7 @@ def test_fits_loader_can_return_nested_healpix_order(monkeypatch, tmp_path):
         str(fits_path),
         nside=4,
         nested=True,
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
     )
 
     assert calls == [True]
@@ -249,7 +249,7 @@ def test_fits_loader_preserves_signed_polarized_stokes(monkeypatch, tmp_path):
         str(fits_path),
         nside=1,
         brightness_conversion="planck",
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
     )
 
     assert sky.healpix.q_maps is not None
@@ -302,7 +302,7 @@ def test_fits_jy_pixel_and_jy_sr_are_physically_consistent(tmp_path):
         _uniform_fits(tmp_path, bunit="Jy/sr", value=brightness, cdelt_deg=cdelt_deg),
         nside=16,
         brightness_conversion="rayleigh-jeans",
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
     )
     jy_pixel = load_fits_image(
         _uniform_fits(
@@ -313,7 +313,7 @@ def test_fits_jy_pixel_and_jy_sr_are_physically_consistent(tmp_path):
         ),
         nside=16,
         brightness_conversion="rayleigh-jeans",
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
     )
 
     m_sr = jy_sr.healpix.maps[0]

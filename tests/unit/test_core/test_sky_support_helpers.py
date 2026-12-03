@@ -22,7 +22,7 @@ from radiosim.core.sky.containers import (
     SkyFootprint,
 )
 from radiosim.core.sky.containers.constants import SYNCHROTRON_SPECTRAL_INDEX
-from radiosim.core.sky.operations.region import BoxRegion
+from radiosim.core.sky.operations.region import CoordinateRangeRegion
 from radiosim.core.sky.support.backend_helpers import maybe_asarray
 from radiosim.core.sky.support.brightness import (
     healpix_flux_row_to_brightness_temp,
@@ -147,7 +147,7 @@ def test_pixel_solid_angle_is_used_by_combine_and_diagnostics(monkeypatch):
         ref_nside=8,
         ref_freqs=freqs,
         brightness_conversion="rayleigh-jeans",
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
     )
     assert model["healpix_maps"].shape == (1, npix)
     assert calls == [8, 8, 8]
@@ -440,7 +440,7 @@ def test_coverage_provenance_full_sky():
 
 
 def test_coverage_provenance_partial_from_region():
-    region = BoxRegion(ra_deg=180.0, dec_deg=0.0, width_deg=20.0, height_deg=20.0)
+    region = CoordinateRangeRegion(170.0, 190.0, -10.0, 10.0)
     cov = coverage_provenance(is_full_sky=False, nside=64, region=region)
     assert cov.sky_coverage == SkyCoverage.PARTIAL_SKY
     assert isinstance(cov.coverage_footprint, SkyFootprint)
@@ -452,7 +452,7 @@ def test_coverage_provenance_partial_from_region():
 
 def test_coverage_provenance_matches_diffuse_call_site():
     # Reproduce the diffuse.py / synthetic.py inline decision.
-    region = BoxRegion(ra_deg=10.0, dec_deg=-30.0, width_deg=30.0, height_deg=15.0)
+    region = CoordinateRangeRegion(355.0, 25.0, -37.5, -22.5)
     # The diffuse/synthetic call sites use region.footprint() with the
     # default footprint nside; the helper defaults to the same.
     coverage_footprint = region.footprint()
@@ -491,17 +491,18 @@ def _basic_columns(n=3):
 
 
 def test_point_source_data_from_mapping_builds_valid_object():
-    precision = PrecisionConfig.standard()
+    precision = PrecisionConfig.double()
     psd = point_source_data_from_mapping(_basic_columns(), precision)
     assert isinstance(psd, PointSourceData)
     assert psd.n_sources == 3
 
 
 def test_point_source_data_from_mapping_applies_precision_dtypes():
-    precision = PrecisionConfig.fast()  # source_positions/flux/si all float32
+    precision = PrecisionConfig.mixed()  # flux/si float32; positions float64
     psd = point_source_data_from_mapping(_basic_columns(), precision)
-    assert psd.ra_rad.dtype == np.float32
-    assert psd.dec_rad.dtype == np.float32
+    # Source positions are part of the phase path: float64 under every preset.
+    assert psd.ra_rad.dtype == np.float64
+    assert psd.dec_rad.dtype == np.float64
     assert psd.flux.dtype == np.float32
     assert psd.spectral_index.dtype == np.float32
     assert psd.stokes_q.dtype == np.float32
@@ -509,14 +510,14 @@ def test_point_source_data_from_mapping_applies_precision_dtypes():
 
 
 def test_point_source_data_from_mapping_standard_precision_float64():
-    precision = PrecisionConfig.standard()
+    precision = PrecisionConfig.double()
     psd = point_source_data_from_mapping(_basic_columns(), precision)
     assert psd.ra_rad.dtype == np.float64
     assert psd.flux.dtype == np.float64
 
 
 def test_point_source_data_from_mapping_optional_sub_blocks():
-    precision = PrecisionConfig.standard()
+    precision = PrecisionConfig.double()
     cols = _basic_columns()
     cols["rotation_measure"] = np.full(3, 2.0)
     cols["major_arcsec"] = np.full(3, 10.0)
@@ -543,7 +544,7 @@ def test_require_precision_raises_on_none():
 def test_resolve_combine_precision_from_models():
     from radiosim.core.sky.operations.factories import create_from_arrays
 
-    precision = PrecisionConfig.standard()
+    precision = PrecisionConfig.double()
     model = create_from_arrays(
         ra_rad=[0.1],
         dec_rad=[0.2],
@@ -564,8 +565,8 @@ def test_combine_models_empty_without_precision_raises():
 def test_resolve_combine_precision_prefers_explicit():
     from radiosim.core.sky.operations.factories import create_from_arrays
 
-    precision = PrecisionConfig.standard()
-    fast = PrecisionConfig.fast()
+    precision = PrecisionConfig.double()
+    fast = PrecisionConfig.mixed()
     model = create_from_arrays(
         ra_rad=[0.1],
         dec_rad=[0.2],
@@ -582,7 +583,7 @@ def test_resolve_combine_precision_prefers_explicit():
 
 
 def test_apply_point_region_filter_matches_manual_mask():
-    region = BoxRegion(ra_deg=180.0, dec_deg=0.0, width_deg=20.0, height_deg=20.0)
+    region = CoordinateRangeRegion(170.0, 190.0, -10.0, 10.0)
     ra = np.deg2rad(np.array([170.0, 180.0, 190.0]))
     dec = np.deg2rad(np.array([0.0, 0.0, 0.0]))
     flux = np.array([1.0, 2.0, 3.0])
@@ -630,8 +631,8 @@ def test_vizier_region_filter_equivalent_to_shared_helper():
     )
     region = SkyRegion.union(
         [
-            SkyRegion.cone(10.0, -10.0, 5.0),
-            SkyRegion.cone(30.0, 10.0, 5.0),
+            SkyRegion.sky_circle(10.0, -10.0, 5.0),
+            SkyRegion.sky_circle(30.0, 10.0, 5.0),
         ]
     )
     via_helper = _apply_region_and_dedup(sources=sources, region=region)
@@ -693,7 +694,7 @@ def test_skyh5_stokes_slice_to_kelvin_converts_jy_per_sr():
 def test_point_source_data_from_mapping_matches_create_from_arrays():
     from radiosim.core.sky.operations.factories import create_from_arrays
 
-    precision = PrecisionConfig.fast()
+    precision = PrecisionConfig.mixed()
     cols = _basic_columns()
     expected = create_from_arrays(
         ra_rad=cols["ra_rad"],

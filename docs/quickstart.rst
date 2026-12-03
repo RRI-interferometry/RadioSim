@@ -159,7 +159,7 @@ Typed parameter construction
        },
        execution=ExecutionConfig(
            backend="numpy",
-           precision=PrecisionInput(preset="standard"),
+           precision=PrecisionInput(preset="double"),
            offline=True,
        ),
    )
@@ -210,7 +210,7 @@ Configuration file
    execution:
      backend: numpy
      precision:
-       preset: standard
+       preset: double
      simulator: rime
      offline: true
 

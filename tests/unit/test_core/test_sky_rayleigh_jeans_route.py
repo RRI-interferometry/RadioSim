@@ -223,7 +223,7 @@ def test_fits_scale_enters_the_factor_exactly(tmp_path: Path, unit: str) -> None
     # The same image read as kelvin gives the reprojected stored values, which
     # the Rayleigh-Jeans load must multiply by the correctly rounded factor.
     data = np.abs(np.resize(_VALUES, (16, 16)))
-    precision = PrecisionConfig.precise()
+    precision = PrecisionConfig.double()
     as_stored = load_fits_image(
         _write_fits(tmp_path / "stored.fits", "K", data),
         nside=16,
@@ -255,7 +255,7 @@ def test_combined_point_flux_uses_the_shared_factor() -> None:
     flux = np.abs(np.resize(_VALUES, pixels.size))
     stokes_q = np.resize(_VALUES, pixels.size)[::-1].copy()
     frequencies = _FREQUENCIES_HZ[:3]
-    precision = PrecisionConfig.precise()
+    precision = PrecisionConfig.double()
     points = create_from_arrays(
         ra_rad=phi,
         dec_rad=np.pi / 2 - theta,
@@ -346,7 +346,7 @@ def test_fits_planck_row_applies_the_prefix(tmp_path: Path) -> None:
     # A Planck Stokes-I row is scaled before reprojection: a kJy/sr image loads
     # exactly as the same image times 1000 stored in Jy/sr.
     data = np.abs(np.resize(_VALUES, (16, 16))) + 1.0
-    precision = PrecisionConfig.precise()
+    precision = PrecisionConfig.double()
     prefixed = load_fits_image(
         _write_fits(tmp_path / "prefixed.fits", "kJy/sr", data),
         nside=16,

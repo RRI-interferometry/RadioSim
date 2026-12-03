@@ -8,6 +8,7 @@ is accounted for once per frequency channel.
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from pydantic import ConfigDict, model_validator
@@ -23,16 +24,22 @@ UNREMOVED_REASONS: dict[str, str] = {
     "flux_left": "at least flux_limit_jy of the source is still in the map",
     "over_subtracted": (
         "at least flux_limit_jy more than the catalogue flux, or in automatic "
-        "detection than the fitted Gaussian holds, was removed"
+        "detection than was in the map above the local background, was removed"
     ),
     "blended": (
-        "its fitting patch overlaps another candidate's, and at least flux_limit_jy "
-        "is unaccounted for"
+        "with a catalogue, its fitting patch overlaps another subtracted "
+        "candidate's; in automatic detection, the disc its flux left is measured "
+        "over holds pixels another candidate was subtracted from; and at least "
+        "flux_limit_jy is unaccounted for"
     ),
     "width_at_bound": (
         "automatic detection only: the fitted width ended on its upper bound (FWHM "
-        "5 pixels), so the source may be wider and its flux outside the fitting "
-        "patch is unknown"
+        "5 pixels), and at least flux_limit_jy is unaccounted for"
+    ),
+    "unmeasured": (
+        "automatic detection only: the flux left could not be measured (the "
+        "measuring disc would reach beyond 60 degrees of the centre, or the known "
+        "pixels around it do not span a plane)"
     ),
 }
 
@@ -154,14 +161,12 @@ class SourceSubtractionReport:
     The three ``n_*`` outcome tuples hold one count per channel of the map.
     In every channel they add up to ``n_candidates``.
 
-    With ``candidate_origin="detection"`` a count in ``n_removed`` is not proof
-    that less than ``flux_limit_jy`` is left. The flux left is estimated from
-    the fitted Gaussian, whose planar baseline absorbs part of the source; the
-    shortfall is a share of the source's flux that grows on coarser maps (in
-    the changelog's sample, maps counted removed at a 10 Jy limit still held up
-    to 33.6 Jy at NSIDE 16 and 13.7 Jy at NSIDE 32, depending on the inpaint
-    method). A source wider than the
-    fit can also be counted in ``n_below_threshold`` and left whole, and a
+    With ``candidate_origin="detection"`` the flux each subtracted source left
+    is measured on the finished map against a local background (the thin-plate
+    spline through the known pixels around a disc of ``flux_left_radius_sigma``
+    fitted sigmas); the measurement is only as good as that background, and
+    structure in the map around the disc moves it either way. A source wider
+    than the fit can be counted in ``n_below_threshold`` and left whole, and a
     source whose peak pixel is below ``detection_peak_fraction`` of the
     threshold is not a candidate at all. With a catalogue the shortfall is
     measured against the catalogue's flux and reported.
@@ -189,6 +194,10 @@ class SourceSubtractionReport:
     inpaint
         How the masked pixels were filled; ``None`` when nothing was inpainted
         (``inpaint_mask_sigma=0``).
+    flux_left_radius_sigma
+        Automatic detection: the radius, in fitted major-axis sigmas past the
+        fitted centre's offset, of the disc over which the flux each source
+        left was measured. ``None`` with a catalogue.
     unremoved
         The candidates counted in ``n_not_removed``.
     """
@@ -202,6 +211,7 @@ class SourceSubtractionReport:
     n_below_threshold: tuple[int, ...]
     n_not_removed: tuple[int, ...]
     inpaint: InpaintSettings | None
+    flux_left_radius_sigma: float | None
     unremoved: tuple[UnremovedSource, ...] = ()
 
     @model_validator(mode="after")
@@ -210,6 +220,18 @@ class SourceSubtractionReport:
             raise ValueError(
                 "SourceSubtractionReport.candidate_origin must be one of "
                 f"{CANDIDATE_ORIGINS}, got {self.candidate_origin!r}."
+            )
+        detected = self.candidate_origin == "detection"
+        radius = self.flux_left_radius_sigma
+        if detected and (radius is None or not math.isfinite(radius) or radius <= 0):
+            raise ValueError(
+                "SourceSubtractionReport: automatic detection needs a finite, "
+                f"positive flux_left_radius_sigma, got {radius!r}."
+            )
+        if not detected and radius is not None:
+            raise ValueError(
+                "SourceSubtractionReport: flux_left_radius_sigma belongs to "
+                "automatic detection; a catalogue run has None."
             )
         n_freq = len(self.channel_frequencies_hz)
         listed = [0] * n_freq
@@ -305,6 +327,7 @@ class SourceSubtractionReport:
                     ),
                 }
             ),
+            "flux_left_radius_sigma": self.flux_left_radius_sigma,
             "unremoved": [
                 {
                     "lon_rad": source.lon_rad,
@@ -332,6 +355,13 @@ class SourceSubtractionReport:
                 "SourceSubtractionReport.from_dict: the saved report has no "
                 "'inpaint' record (it was written before inpaint_method existed); "
                 "subtract again to regenerate it."
+            )
+        if "flux_left_radius_sigma" not in values:
+            raise ValueError(
+                "SourceSubtractionReport.from_dict: the saved report has no "
+                "'flux_left_radius_sigma' (it was written before the flux left "
+                "by detected sources was measured); subtract again to regenerate "
+                "it."
             )
         inpaint = values["inpaint"]
         if inpaint is not None:

@@ -1267,10 +1267,10 @@ class Simulator:
         from radiosim.core.precision import PrecisionConfig
 
         _precision = (
-            self._backend.precision if self._backend else PrecisionConfig.standard()
+            self._backend.precision if self._backend else PrecisionConfig.double()
         )
         if _precision is None:
-            _precision = PrecisionConfig.standard()
+            _precision = PrecisionConfig.double()
 
         # Flux unit conversion: convert user-specified flux values to canonical Jy
         flux_unit = sky_config.flux_unit
@@ -1618,7 +1618,7 @@ class Simulator:
                 "Backend": self._backend.name,
                 "Precision": self._backend.precision.default
                 if self._backend.precision
-                else "standard",
+                else "double",
                 "Simulator": f"{self._simulator.name} ({self._simulator.complexity})",
                 "Sky Mode": sky_representation,
                 "Antennas": len(self.antennas),
@@ -1668,7 +1668,7 @@ class Simulator:
 
             computation_backend = get_backend("numpy")
 
-        actual_precision = backend.precision or PrecisionConfig.standard()
+        actual_precision = backend.precision or PrecisionConfig.double()
         result_dtype = np.dtype(backend.get_complex_dtype("output")).name
         elapsed_before_result = time.perf_counter() - t_start
         performance = ResultPerformance(

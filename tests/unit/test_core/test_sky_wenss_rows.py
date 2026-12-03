@@ -11,7 +11,9 @@ part loaded at the wrong frequency, and the sky both parts cover (+74.5 to
 
 The loads here answer the loader's own requests with VizieR's captured answers
 (``tests/fixtures/wenss``), parsed by astroquery's own parser; the fake server
-first checks that each request is the one the answer was captured for. Every
+first checks that each request is the one the answer was captured for (a cone
+captured before the loader's one-arcminute server margin answers the same cone
+with the margin, see :func:`_cone_answered_with_margin`). Every
 expected value is computed in this file from the answer's text and the
 catalogue's definitions (positions as exact sexagesimal fractions, ``Sint`` in
 mJy, the part from the ``Frame`` prefix), never from RadioSim. The rules
@@ -62,12 +64,19 @@ from tests.fixtures.wenss_answers import (
     SELECTIONS,
     answers,
 )
+from tests.support.catalogue_conventions import (
+    expected_notes,
+    former_flux_limit,
+    former_selection,
+    stated,
+    without_index_report,
+)
 
 # The VizieR host every load of this file states (no request leaves the
 # test process: the client is replaced).
 VIZIER_HOST = "vizier.example.invalid"
 
-PRECISION = PrecisionConfig.standard()
+PRECISION = PrecisionConfig.double()
 # pi to 50 decimals, so radians are exact to far below one float64 ulp.
 PI = Fraction("3.14159265358979323846264338327950288419716939937510")
 # VizieR ReadMe of VIII/62, note on Speak, Sint.
@@ -141,23 +150,23 @@ def _answer_rows(load: str) -> list[Row]:
 
 
 def _inside(region: SkyRegion | None, ra_deg: float, dec_deg: float) -> bool:
-    """Region membership written here: a cone by great-circle separation, a box
-    as the RA and Dec ranges around its centre (in coordinates, not on the
-    sky, RA wrapped), a union as any of its parts."""
+    """Region membership written here: a sky circle by great-circle
+    separation, a coordinate range by its RA bounds (wrapping through 0 when
+    the minimum exceeds the maximum) and Dec bounds, a union as any of its
+    parts."""
     if region is None:
         return True
     parts = region._iter_atomic()
     if len(parts) > 1:
         return any(_inside(part, ra_deg, dec_deg) for part in parts)
-    centre = region.center
     radius = getattr(region, "radius", None)
     if radius is not None:
         point = SkyCoord(ra_deg * u.deg, dec_deg * u.deg, frame="icrs")
-        return bool(point.separation(centre) <= radius)
-    half_w = region.width.deg / 2
-    half_h = region.height.deg / 2
-    d_ra = (ra_deg - centre.ra.deg + 180.0) % 360.0 - 180.0
-    return abs(d_ra) <= half_w and abs(dec_deg - centre.dec.deg) <= half_h
+        return bool(point.separation(region.center) <= radius)
+    lo, hi = region.ra_min_deg, region.ra_max_deg
+    ra = ra_deg % 360.0
+    in_ra = (lo <= ra <= hi) if lo < hi else (ra >= lo or ra <= hi)
+    return in_ra and region.dec_min_deg <= dec_deg <= region.dec_max_deg
 
 
 def _part(frame: str) -> str:
@@ -270,6 +279,44 @@ def _expected(case: str, selection: str) -> list[tuple[Fraction, Fraction, int, 
     return sorted(out)
 
 
+def _selection_report(case: str, selection: str) -> str:
+    """The selection report of a load, worked out from the captured answers:
+    the rows ``all`` keeps in the region at or above the limit (its answers),
+    less those the selection keeps (its own answers, of the types it keeps),
+    before the survey-part rule, with their Sint in exact arithmetic."""
+    if selection == "all":
+        return "row_selection=all removed no row"
+    region, flux_limit, max_rows = {**CASES, **EMPTY_CASES}[case]
+    limit_mjy = 1000 * (DEFAULT_LIMIT_JY if flux_limit is None else flux_limit)
+
+    def kept(load: str, dropped: str | None) -> list[int]:
+        out = []
+        for ra_text, dec_text, sint, _frame, kind in _answer_rows(load):
+            ra, dec = _exact_deg(ra_text, dec_text)
+            if sint < limit_mjy or (dropped is not None and kind == dropped):
+                continue
+            if _inside(region, float(ra), float(dec)):
+                out.append(sint)
+        return out
+
+    every = kept(f"{case}.all", None)
+    chosen = kept(f"{case}.{selection}", DROPPED_TYPE[selection])
+    total = Fraction(sum(every), 1000)
+    removed = total - Fraction(sum(chosen), 1000)
+    report = (
+        f"row_selection={selection} removed {len(every) - len(chosen):,} of "
+        f"{len(every):,} rows ({float(removed):.6g} of {float(total):.6g} Jy) that "
+        "row_selection=all keeps at this flux limit and region, before the "
+        "repeat and survey-part rules"
+    )
+    if max_rows is not None and len(_answer_rows(f"{case}.all")) >= max_rows:
+        report += (
+            f" (the comparison query stopped at max_rows={max_rows}, so the "
+            "difference is not a count of what the selection removed)"
+        )
+    return report
+
+
 def _ulps(value: float, exact: Fraction) -> float:
     return float(abs(Fraction(value) - exact) / Fraction(np.spacing(float(exact))))
 
@@ -321,14 +368,43 @@ def _sint_value(constraint: str) -> Fraction:
     return Fraction(constraint[2:])
 
 
+# The margin the loader adds around a region in its server query (fix 50,
+# ``radiosim.core.sky.support.server_region.SERVER_QUERY_PAD_DEG``).
+SERVER_MARGIN_DEG = 1.0 / 60.0
+
+
+def _cone_answered_with_margin(actual: dict, expected: dict) -> bool:
+    """Whether ``actual`` asks for the captured cone ``expected`` widened by the
+    loader's one-arcminute margin.
+
+    The cone answers were captured (2026-11-25) before the loader added the
+    margin. The captured answer then holds every row of the region but none of
+    the annulus between its radius and the widened one, and the loader drops
+    the annulus rows anyway: WENSS's rules (the ``flg1`` constraint, the
+    packaged list of main rows the polar part supplies) do not depend on rows
+    outside the region. Everything else must still match as text.
+    """
+    if "radius" not in actual or "radius" not in expected:
+        return False
+    (asked, unit), (captured, captured_unit) = actual["radius"], expected["radius"]
+    return (
+        unit == captured_unit == "deg"
+        and actual["center"] == expected["center"]
+        and abs(float(asked) - min(float(captured) + SERVER_MARGIN_DEG, 180.0)) <= 1e-12
+    )
+
+
 def _same_request(actual: dict, expected: dict) -> bool:
     """Whether VizieR answers ``actual`` as it answered ``expected``.
 
     VizieR serves ``Sint`` as ``int32`` and answers a constraint on it by its
     value, ``Sint>=43`` and ``Sint>=43.0`` with the same rows (checked on the
     IDIA and CfA mirrors, 2026-11-26), so the ``Sint`` constraints are
-    compared by value and everything else as text."""
+    compared by value and everything else as text, except the radius of a
+    cone captured before the loader's margin (:func:`_cone_answered_with_margin`)."""
     actual, expected = dict(actual), dict(expected)
+    if _cone_answered_with_margin(actual, expected):
+        actual["radius"] = expected["radius"]
     actual_filters = dict(actual.pop("filters"))
     expected_filters = dict(expected.pop("filters"))
     if ("Sint" in actual_filters) != ("Sint" in expected_filters):
@@ -394,9 +470,16 @@ class _CapturedVizier:
 @pytest.fixture
 def captured(monkeypatch):
     def install(
-        load: str, *, override: dict[int, bytes | tuple[bytes, int]] | None = None
+        load: str | list[str],
+        *,
+        override: dict[int, bytes | tuple[bytes, int]] | None = None,
     ):
-        queue = [(request, content, 200) for request, content in answers(load)]
+        loads = [load] if isinstance(load, str) else load
+        queue = [
+            (request, content, 200)
+            for name in loads
+            for request, content in answers(name)
+        ]
         for index, replacement in (override or {}).items():
             content, status = (
                 replacement if isinstance(replacement, tuple) else (replacement, 200)
@@ -411,17 +494,30 @@ def captured(monkeypatch):
 
 
 def _load(case: str, selection: str | None, captured, *, answered_by=None, **override):
-    """Load ``case`` with ``selection`` (None: the loader's default), answered by
-    the captured answers of ``answered_by`` (default ``<case>.<selection>``)."""
+    """Load ``case`` with ``selection`` (None: the former default, ``sources``),
+    answered by the captured answers of ``answered_by`` (default
+    ``<case>.<selection>``), then, for a selection other than ``all``, by those
+    of ``<case>.all``: the load's second query, for its selection report, is
+    the request an ``all`` load makes."""
     region, flux_limit, max_rows = {**CASES, **EMPTY_CASES}[case]
-    fake = captured(answered_by or f"{case}.{selection}", **override)
-    kwargs: dict = {} if flux_limit is None else {"flux_limit": flux_limit}
+    selected = selection or former_selection("wenss")
+    loads = [answered_by or f"{case}.{selected}"]
+    if selected != "all":
+        loads.append(f"{case}.all")
+    fake = captured(loads, **override)
+    # A case without a limit was captured with the loader's former default.
+    kwargs: dict = {
+        "flux_limit": former_flux_limit("wenss") if flux_limit is None else flux_limit
+    }
     if max_rows is not None:
         kwargs["max_rows"] = max_rows
-    if selection is not None:
-        kwargs["row_selection"] = selection
+    kwargs["row_selection"] = selected
     sky = loader_registry.loader("wenss")(
-        region=region, precision=PRECISION, **kwargs, vizier_host=VIZIER_HOST
+        region=region,
+        precision=PRECISION,
+        **kwargs,
+        vizier_host=VIZIER_HOST,
+        **stated("wenss"),
     )
     assert fake.queue == [], "a captured answer was not asked for"
     return sky
@@ -549,11 +645,12 @@ def test_each_load_gives_its_rows_at_their_part_s_frequency(captured, case, sele
             "; VizieR stopped the query at max_rows=25; the rows are not a complete "
             "sample and an identical request may return others"
         )
-        assert (
-            sky.provenance.notes
-            == f"vizier/wenss (host={VIZIER_HOST}, row_selection={selection})"
-            + (stopped if case == "max_rows" else "")
-        )
+        assert without_index_report(sky.provenance.notes) == expected_notes(
+            "wenss",
+            VIZIER_HOST,
+            selection,
+            reports=(_selection_report(case, selection),),
+        ) + (stopped if case == "max_rows" else "")
 
 
 def test_every_case_with_rows_loads_rows_in_every_selection_but_the_10as_ones():
@@ -565,14 +662,24 @@ def test_every_case_with_rows_loads_rows_in_every_selection_but_the_10as_ones():
     ]
 
 
-def test_the_default_selection_is_sources(captured):
-    sky = _load("main_1deg", None, captured, answered_by="main_1deg.sources")
+def test_a_load_without_a_row_selection_is_refused(captured):
+    """Row 75: the former default (``sources``) is gone; a load names its
+    selection, and the refusal names each one, before any request."""
+    fake = captured([])
+    region, flux_limit, _max_rows = CASES["main_1deg"]
+    with pytest.raises(
+        ValueError, match=r"row_selection is required.*'sources'.*'components'.*'all'"
+    ):
+        loader_registry.loader("wenss")(
+            region=region,
+            flux_limit=flux_limit,
+            precision=PRECISION,
+            vizier_host=VIZIER_HOST,
+            **stated("wenss"),
+        )
+    assert fake.queue == []
+    sky = _load("main_1deg", "sources", captured)
     assert len(_loaded(sky)) == len(_expected("main_1deg", "sources")) == 62
-    assert (
-        sky.provenance.notes
-        == f"vizier/wenss (host={VIZIER_HOST}, row_selection=sources)"
-    )
-    assert VIZIER_POINT_CATALOGS["wenss"].default_row_selection == "sources"
 
 
 @pytest.mark.parametrize("selection", ["sources", "components"])
@@ -985,8 +1092,11 @@ def test_a_source_type_outside_the_catalogue_s_set_raises(captured, new):
 
 
 def _load_unchecked(load: str, case: str, monkeypatch) -> list[tuple[int, float]]:
-    """A default load of ``case`` answered with the bytes of ``load``."""
-    contents = [content for _request, content in answers(load)]
+    """A ``sources`` load of ``case`` answered with the bytes of ``load``, then
+    of ``<case>.all`` for its selection report."""
+    contents = [
+        content for name in (load, f"{case}.all") for _request, content in answers(name)
+    ]
 
     class _Lenient(_CapturedVizier):
         def _answer(self, method, center, **kwargs):
@@ -1000,6 +1110,8 @@ def _load_unchecked(load: str, case: str, monkeypatch) -> list[tuple[int, float]
         flux_limit=flux_limit,
         precision=PRECISION,
         vizier_host=VIZIER_HOST,
+        **stated("wenss"),
+        row_selection=former_selection("wenss"),
     )
     loaded = _loaded(sky)
     return sorted((round(f * 1000), hz) for *_p, f, hz in loaded)
@@ -1067,10 +1179,11 @@ def test_the_registry_offers_three_selections_and_sends_their_rules():
 def test_an_unknown_selection_is_rejected_before_any_download(captured):
     with pytest.raises(ValueError, match="Unknown row_selection 'spw2'"):
         loader_registry.loader("wenss")(
-            region=SkyRegion.cone(180.0, 50.0, 1.0),
+            region=SkyRegion.sky_circle(180.0, 50.0, 1.0),
             precision=PRECISION,
             row_selection="spw2",
             vizier_host=VIZIER_HOST,
+            **stated("wenss"),
         )
 
 
@@ -1081,7 +1194,12 @@ def test_yaml_row_selection_reaches_the_wenss_loader(selection):
     config = parse_sky_source_config(
         {
             "kind": "wenss",
-            "options": {"row_selection": selection, "vizier_host": VIZIER_HOST},
+            "options": {
+                "row_selection": selection,
+                "vizier_host": VIZIER_HOST,
+                **stated("wenss"),
+                "flux_limit": former_flux_limit("wenss"),
+            },
         }
     )
     name, kwargs = loader_registry.resolve_request(
@@ -1100,7 +1218,12 @@ def test_yaml_rejects_a_selection_wenss_does_not_have(selection):
         parse_sky_source_config(
             {
                 "kind": "wenss",
-                "options": {"row_selection": selection, "vizier_host": VIZIER_HOST},
+                "options": {
+                    "row_selection": selection,
+                    "vizier_host": VIZIER_HOST,
+                    **stated("wenss"),
+                    "flux_limit": former_flux_limit("wenss"),
+                },
             }
         )
     assert "['all', 'components', 'sources']" in str(info.value)
@@ -1144,12 +1267,14 @@ def test_registry_models_reject_ambiguous_rules_and_parts():
     with pytest.raises(ValidationError, match="starts another"):
         VizierSurveyParts(
             column="Frame",
+            key_flux_column="Sint",
             parts=(main, VizierSurveyPart(name="x", prefix="WN", freq_mhz=352.0)),
             description="x",
         )
     with pytest.raises(ValidationError, match="starts another"):
         VizierSurveyParts(
             column="Frame",
+            key_flux_column="Sint",
             parts=(main, VizierSurveyPart(name="y", prefix="WNH", freq_mhz=352.0)),
             description="x",
         )
@@ -1316,10 +1441,12 @@ def _wenss_fluxes(column: Column) -> np.ndarray:
         names=["RAJ2000", "DEJ2000", "Sint", "Frame"],
     )
     integer = np.asarray(column).dtype.kind == "i"
+    flux = info.resolve_flux("integrated").model_copy(update={"integer": integer})
     return vizier_core._extract_vizier_sources(
         catalog_key="wenss",
-        info=info.model_copy(update={"flux_col_integer": integer}),
+        info=info,
         catalog=table,
+        flux=flux,
         flux_limit=-1e300,
         freq_mhz=325.0,
         row_rules=(),
@@ -1396,8 +1523,11 @@ def test_a_single_precision_frequency_without_a_precision_still_raises():
 class _TapEntry:
     ra_col = "ra"
     dec_col = "dec"
-    flux_col = "flux"
-    flux_unit_conversion_factor = 1e-3
+
+
+class _TapFlux:
+    column = "flux"
+    conversion_factor = 1e-3
 
 
 def test_tap_results_with_a_masked_integer_flux_parse():
@@ -1411,7 +1541,7 @@ def test_tap_results_with_a_masked_integer_flux_parse():
         ]
     )
     ra, dec, flux, _names, _ids = parse_tap_point_catalog_results(
-        result, _TapEntry(), 0.0, catalog_label="RACS-low"
+        result, _TapEntry(), 0.0, flux=_TapFlux(), catalog_label="RACS-low"
     )
     np.testing.assert_array_equal(ra, [150.0, 152.0])
     np.testing.assert_array_equal(dec, [2.0, 4.0])
@@ -1428,5 +1558,5 @@ def test_tap_results_with_a_boolean_flux_raise_instead_of_falling_back():
     )
     with pytest.raises(TypeError, match=r"Catalog 'RACS-low': column 'flux' is bool"):
         parse_tap_point_catalog_results(
-            result, _TapEntry(), 0.0, catalog_label="RACS-low"
+            result, _TapEntry(), 0.0, flux=_TapFlux(), catalog_label="RACS-low"
         )

@@ -196,7 +196,7 @@ def to_pyradiosky(sky: SkyModel, representation: Any = None) -> Any:
         n_freq = len(sorted_freqs)
 
         # Honor the model's storage precision instead of forcing float32 — a
-        # user on PrecisionConfig.precise()/ultra() would otherwise silently
+        # user on PrecisionConfig.extended() would otherwise silently
         # lose half their mantissa on every HEALPix round-trip.
         stokes_arr = np.zeros((4, n_freq, npix), dtype=healpix_maps.dtype)
         q_maps = healpix.q_maps
@@ -262,6 +262,7 @@ def to_pyradiosky(sky: SkyModel, representation: Any = None) -> Any:
             )
 
         point.reject_ordinary_polynomial("to_pyradiosky")
+        point.reject_fixed_polarization("to_pyradiosky")
         _warn_dropped_point_fields(point)
 
         common = {

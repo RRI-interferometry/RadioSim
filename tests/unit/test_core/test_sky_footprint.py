@@ -31,7 +31,7 @@ class TestSkyFootprint:
         np.testing.assert_array_equal(intersection.hpx_inds, np.array([3]))
 
     def test_region_helper_uses_canonical_grid(self):
-        footprint = SkyRegion.cone(180.0, -30.0, 10.0).footprint()
+        footprint = SkyRegion.sky_circle(180.0, -30.0, 10.0).footprint()
 
         assert footprint.nside == 256
         assert footprint.coordinate_frame == "icrs"

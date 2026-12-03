@@ -25,7 +25,7 @@ from radiosim.core.sky import HealpixData, SkyModel
 
 @pytest.fixture
 def precision() -> PrecisionConfig:
-    return PrecisionConfig.standard()
+    return PrecisionConfig.double()
 
 
 def _uniform_sky(

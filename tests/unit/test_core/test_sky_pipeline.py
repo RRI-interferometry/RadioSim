@@ -32,7 +32,7 @@ from radiosim.core.sky.operations.parallel import (
 
 @pytest.fixture
 def precision():
-    return PrecisionConfig.standard()
+    return PrecisionConfig.double()
 
 
 def make_healpix_model(
@@ -418,7 +418,7 @@ def _native_prepare_input(hybrid: bool = False) -> tuple[SkyModel, NDArray[np.fl
         if hybrid
         else None
     )
-    model = SkyModel(healpix=owner, point=point, precision=PrecisionConfig.precise())
+    model = SkyModel(healpix=owner, point=point, precision=PrecisionConfig.extended())
     bound = complete_model_native_identity(
         model,
         source_profile="radiosim_ne_iau_v1",
@@ -541,7 +541,7 @@ def test_prepare_combines_attached_input_and_carries_the_canonical_frame(
         else make_healpix_model(
             nside=1,
             freqs=np.array([100e6]),
-            precision=PrecisionConfig.precise(),
+            precision=PrecisionConfig.extended(),
         )
     )
     combined = prepare_sky_model(
@@ -574,7 +574,7 @@ def test_prepare_refuses_attached_combine_into_point_sources_before_engine(
 ) -> None:
     bound, _ = _native_prepare_input()
     second = make_healpix_model(
-        nside=1, freqs=np.array([100e6]), precision=PrecisionConfig.precise()
+        nside=1, freqs=np.array([100e6]), precision=PrecisionConfig.extended()
     )
 
     def forbidden(*args: object, **kwargs: object) -> SkyModel:
@@ -622,7 +622,7 @@ def test_prepare_bound_grid_errors_and_raw_passthrough_remain() -> None:
             frequencies=np.array([100e6]),
             nside=1,
         ),
-        precision=PrecisionConfig.precise(),
+        precision=PrecisionConfig.extended(),
     )
     assert raw.healpix is not None and raw.healpix.polarization_materialization is None
     assert raw.healpix.tangent_polarization_frame is None

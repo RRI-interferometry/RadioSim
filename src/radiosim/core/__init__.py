@@ -114,8 +114,6 @@ from radiosim.core.polarization_basis import (
 from radiosim.core.precision import (
     COMPLEX256_AVAILABLE,
     FLOAT128_AVAILABLE,
-    CoordinatePrecision,
-    JonesPrecision,
     PrecisionConfig,
     PrecisionLevel,
     get_complex_dtype,
@@ -368,8 +366,6 @@ __all__ = [
     # Precision
     "PrecisionConfig",
     "PrecisionLevel",
-    "CoordinatePrecision",
-    "JonesPrecision",
     "resolve_precision",
     "get_real_dtype",
     "get_complex_dtype",

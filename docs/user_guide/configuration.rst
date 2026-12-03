@@ -73,7 +73,7 @@ Local formats also require explicit identity and geodetic location:
    execution:
      backend: numpy
      precision:
-       preset: standard
+       preset: double
      simulator: rime
      offline: true
      sky_loading:
@@ -542,10 +542,10 @@ not look at the output directory. UVFITS needs:
 
 - channels that are evenly spaced, of equal width, with the width equal to the
   spacing (one channel is always accepted);
-- 1 to 255 antennas, numbered 0 to 16777216 (pyuvdata stores the numbers as
-  single-precision values, exact up to ``2**24``), with names of at most 8
-  ASCII characters that hold no ``!`` or BEL (pyuvdata's UVFITS reader deletes
-  both);
+- antennas numbered 0 to 16777216, any number of them (pyuvdata stores the
+  numbers as single-precision values, exact up to ``2**24``), with names of at
+  most 8 ASCII characters that hold no ``!`` or BEL (pyuvdata's UVFITS reader
+  deletes both);
 - antenna diameters that are exact in single precision (14.0 and 13.5 are, 14.6
   is not), because the antenna table stores them so;
 - an ASCII telescope name.
@@ -585,7 +585,7 @@ and ``--uvfits-precision`` for ``radiosim simulate`` and ``radiosim --config``
   its own file with the error above.
 - ``uvfits_precision``: ``float32`` or ``float64``, the width the visibilities
   are stored in. Required when the output precision is ``float64`` (the
-  ``standard`` preset, and ``radiosim simulate``'s default), because CASA
+  ``double`` preset, and ``radiosim simulate``'s default), because CASA
   6.7.6 ``importuvfits`` refuses a ``BITPIX -64`` file ("this class handles
   only FLOAT, SHORT, LONG and BYTE data"). ``float32`` rounds each real and
   imaginary part once to the nearest binary32 value; see
@@ -623,7 +623,10 @@ A UVFITS file holding an antenna number above 254 is written with a caution,
 ``UvfitsAntennaNumberWarning``, given once per run: RadioSim refused such
 numbers before, and CASA 6.7.6 ``importuvfits`` imported every such file
 tried, numbered up to 1,036, 2,047, 3,000 and, in one further measurement,
-16,777,216.
+16,777,216, and the ``float32`` files of 256 and 300 antennas numbered from 1.
+pyuvdata's writer gives its own warning for numbers above 255, that they may
+crash ``importuvfits``; none of those files did. A file of any size that keeps
+antenna number 0 failed to import, as described above.
 
 An antenna name holding NUL is refused when the instrument is resolved, before
 any run and whatever the output, because no result format can store it; the
@@ -831,7 +834,7 @@ declaration:
 zero-mean, jointly Gaussian, second-order stationary surface-error field. The
 declaration requires a positive ``rms_surface_error_m`` on the same record, is
 accepted only on the supported pupils above, and supports only
-``float32``/``float64`` beam precision. It selects an ensemble-power record; it
+``float32``/``float64`` beam precision (the ``default`` precision). It selects an ensemble-power record; it
 never creates a deterministic error-beam voltage and never changes a
 cross-baseline visibility.
 
@@ -963,7 +966,8 @@ anything else with the existing typed ``UnsupportedBeamTypeError``,
 - a two-element vector axis whose stored ``basis_vector_array`` is **exactly**
   the native identity, at either real floating width, and finite;
 - native complex data of exactly ``complex64`` or ``complex128``, finite
-  everywhere; a resolved ``float128`` beam precision keeps its existing
+  everywhere; a ``float128`` beam precision (``default: float128``, as in the
+  ``extended`` preset) keeps its existing
   ``UnsupportedBeamPrecisionError``;
 - a feed pair of exactly ``("x", "y")`` or ``("r", "l")`` whose feed angles,
   derived x-orientation and basis agree with **every** antenna the file is

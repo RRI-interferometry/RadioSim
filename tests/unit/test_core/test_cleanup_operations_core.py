@@ -7,7 +7,7 @@ Covers:
 - D5/F7: executor recommendation derived from registry loader category.
 - F3: ``operations/__init__.py`` populated.
 - F4: ``materialize_point_sources_model`` logs when it returns input unchanged.
-- F6: ``BoxRegion`` out-of-range handling symmetric (clamp both dims).
+- F6: ``CoordinateRangeRegion`` out-of-range handling symmetric (clamp both dims).
 - F8: ``create_from_freq_dict_maps`` exposes explicit params.
 - B2: ``region.py`` uses the support pixel-solid-angle helper.
 """
@@ -28,7 +28,7 @@ from radiosim.core.sky.containers.model import SkyModel
 
 @pytest.fixture
 def precision() -> PrecisionConfig:
-    return PrecisionConfig.standard()
+    return PrecisionConfig.double()
 
 
 # ---------------------------------------------------------------------------
@@ -86,7 +86,7 @@ class TestOperationsPackageSurface:
             "materialize_healpix_model",
             "materialize_point_sources_model",
             "SkyRegion",
-            "BoxRegion",
+            "CoordinateRangeRegion",
             "subtract_bright_sources",
             "load_models_parallel",
             "recommend_executor_for_loaders",
@@ -222,39 +222,27 @@ class TestMaterializeNoOpLog:
 
 
 # ---------------------------------------------------------------------------
-# F6: BoxRegion symmetric out-of-range handling
+# F6, superseded by D30 (row 81): the box's out-of-range widths and heights
+# were clamped; a coordinate range is given by its bounds, which cannot exceed
+# a full circle or the poles.
 # ---------------------------------------------------------------------------
 
 
-class TestBoxRegionSymmetricClamp:
-    def test_oversize_width_clamps_to_360(self):
+class TestCoordinateRangeExtremes:
+    def test_every_right_ascension_and_pole_to_pole(self):
         from radiosim.core.sky.operations.region import SkyRegion
 
-        box = SkyRegion.box(ra_deg=180.0, dec_deg=0.0, width_deg=720.0, height_deg=20.0)
-        assert box.width.deg == pytest.approx(360.0)
+        whole = SkyRegion.coordinate_range(0.0, 360.0, -90.0, 90.0)
+        assert whole.ra_span_deg == pytest.approx(360.0)
+        assert whole.area_sr() == pytest.approx(4.0 * np.pi, rel=1e-15)
 
-    def test_oversize_height_clamps_to_180(self):
+    def test_bounds_beyond_a_full_circle_or_a_pole_raise(self):
         from radiosim.core.sky.operations.region import SkyRegion
 
-        # Behavior change: previously raised; now clamps, symmetric with width.
-        box = SkyRegion.box(ra_deg=180.0, dec_deg=0.0, width_deg=20.0, height_deg=400.0)
-        assert box.height.deg == pytest.approx(180.0)
-
-    def test_both_dimensions_handled_the_same_way(self):
-        from radiosim.core.sky.operations.region import SkyRegion
-
-        # Neither oversize dimension raises; both saturate at their max.
-        box = SkyRegion.box(ra_deg=0.0, dec_deg=0.0, width_deg=720.0, height_deg=400.0)
-        assert box.width.deg == pytest.approx(360.0)
-        assert box.height.deg == pytest.approx(180.0)
-
-    def test_nonpositive_still_raises(self):
-        from radiosim.core.sky.operations.region import SkyRegion
-
-        with pytest.raises(ValueError):
-            SkyRegion.box(ra_deg=0.0, dec_deg=0.0, width_deg=0.0, height_deg=10.0)
-        with pytest.raises(ValueError):
-            SkyRegion.box(ra_deg=0.0, dec_deg=0.0, width_deg=10.0, height_deg=-1.0)
+        with pytest.raises(ValueError, match=r"ra_max_deg must be in \[0, 360\]"):
+            SkyRegion.coordinate_range(0.0, 720.0, -10.0, 10.0)
+        with pytest.raises(ValueError, match="sky_rectangle"):
+            SkyRegion.coordinate_range(170.0, 190.0, -100.0, 100.0)
 
 
 # ---------------------------------------------------------------------------

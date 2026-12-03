@@ -30,7 +30,7 @@ from radiosim.core.sky.containers.constants import rayleigh_jeans_factor
 
 @pytest.fixture
 def precision() -> PrecisionConfig:
-    return PrecisionConfig.standard()
+    return PrecisionConfig.double()
 
 
 def _inject_gaussian_sources(
@@ -116,6 +116,7 @@ class TestSubtractBrightSourcesDetection:
             flux_limit_jy=2.5,
             frequency_hz=150e6,
             gate_mode="reference",
+            flux_left_radius_sigma=5.0,
             inpaint_method="minimum_curvature",
         )
         # Residual peak is dominated by either inpaint artefacts or the
@@ -129,6 +130,7 @@ class TestSubtractBrightSourcesDetection:
             flux_limit_jy=2.5,
             frequency_hz=150e6,
             gate_mode="reference",
+            flux_left_radius_sigma=5.0,
             inpaint_method="minimum_curvature",
         )
         nside = sky.healpix.nside
@@ -157,6 +159,7 @@ class TestSubtractBrightSourcesDetection:
             flux_limit_jy=2.5,
             frequency_hz=150e6,
             gate_mode="reference",
+            flux_left_radius_sigma=5.0,
             inpaint_method="minimum_curvature",
         )
         assert (
@@ -183,6 +186,7 @@ class TestSubtractBrightSourcesDetection:
             flux_limit_jy=2.5,
             frequency_hz=float(sky.healpix.frequencies[0]),
             gate_mode="reference",
+            flux_left_radius_sigma=5.0,
             inpaint_method="minimum_curvature",
         )
         assert cleaned.healpix is not None
@@ -211,6 +215,7 @@ class TestSubtractBrightSourcesDetection:
             frequency_hz=150e6,
             parallel=False,
             gate_mode="reference",
+            flux_left_radius_sigma=5.0,
             inpaint_method="minimum_curvature",
         )
         parallel = subtract_bright_sources(
@@ -219,6 +224,7 @@ class TestSubtractBrightSourcesDetection:
             frequency_hz=150e6,
             parallel=True,
             gate_mode="reference",
+            flux_left_radius_sigma=5.0,
             inpaint_method="minimum_curvature",
         )
         assert serial.healpix is not None
@@ -329,6 +335,7 @@ class TestSubtractBrightSourcesGuards:
                 flux_limit_jy=1.0,
                 frequency_hz=150e6,
                 gate_mode="reference",
+                flux_left_radius_sigma=5.0,
                 inpaint_method="minimum_curvature",
             )
 
@@ -357,6 +364,7 @@ class TestSubtractBrightSourcesGuards:
                 flux_limit_jy=1.0,
                 frequency_hz=150e6,
                 gate_mode="reference",
+                flux_left_radius_sigma=5.0,
                 inpaint_method="minimum_curvature",
             )
 

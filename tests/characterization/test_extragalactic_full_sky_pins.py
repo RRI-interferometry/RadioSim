@@ -49,7 +49,13 @@ def _environment_key() -> str:
 
 _ENVIRONMENT_KEY = _environment_key()
 
-#: (source or pixel count, sha256 of the float64 payload) per draw.
+#: (source or pixel count, sha256 of the float64 payload) per draw.  The HEALPix
+#: draws were re-measured (osx-arm64 py311 and py312, identical) when
+#: ``PrecisionConfig.double()`` began storing HEALPix maps in float64 (owner
+#: decision D08); the old maps equal the new ones rounded to float32.
+#: They were re-measured again (osx-arm64 py311 and py312, identical, two runs
+#: each) when every Rayleigh-Jeans factor became correctly rounded: the float64
+#: maps moved by at most 2 ulp (3.9e-16 relative) and are unchanged in float32.
 _FULL_SKY = {
     "point_isotropic": (
         286560,
@@ -61,11 +67,11 @@ _FULL_SKY = {
     ),
     "healpix_isotropic": (
         3072,
-        "9abf4867ebf08b0304ab166b6d64f557475064b1b61cf72744f1c8d924f07613",
+        "b8b524a26bbdbf1c905b363bd9f1028c9fa11f16255c050d93d7cdaff62b01de",
     ),
     "healpix_clustered": (
         3072,
-        "d119a61413e94898f7f36f5a95e1ba2140f3f40dfdd78358571bbdc39820238b",
+        "639d72a17f05a8fdd7de3986648c3dc7c690f25e70c33a1d27e078f4b99dd591",
     ),
 }
 _PINS = {"osx-arm64-py311": _FULL_SKY, "osx-arm64-py312": _FULL_SKY}
@@ -87,7 +93,7 @@ def _measure(name: str) -> tuple[int, str]:
         "clustering_amp": 0.0 if mode == "isotropic" else 7.8e-3,
         "nside": 16,
         "seed": 12345,
-        "precision": PrecisionConfig.standard(),
+        "precision": PrecisionConfig.double(),
     }
     if representation == "point":
         sky = load_extragalactic_point_sources(**kwargs)

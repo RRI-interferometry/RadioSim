@@ -14,11 +14,14 @@ from radiosim.core.sky.registry import (
     DIFFUSE_MODELS,
     RACS_CATALOGS,
     VIZIER_POINT_CATALOGS,
+    CatalogFluxColumn,
     DiffuseModelEntry,
     RacsCatalogEntry,
+    RacsTable,
     VizierCatalogEntry,
     load_catalog_footprint_asset,
 )
+from tests.support.catalogue_conventions import stated
 
 # =========================================================================
 # Schema enforcement: missing required fields raise ValidationError
@@ -161,9 +164,16 @@ class TestFieldConstraints:
         assert entry.coord_frame in ("icrs", "fk4")
 
     @pytest.mark.parametrize("name", list(VIZIER_POINT_CATALOGS.keys()))
-    def test_vizier_flux_unit_valid(self, name):
+    def test_vizier_flux_units_valid(self, name):
         entry = VIZIER_POINT_CATALOGS[name]
-        assert entry.flux_unit in ("Jy", "mJy", "Jy/beam")
+        assert entry.fluxes
+        for quantity, flux in entry.fluxes.items():
+            assert quantity in ("integrated", "peak")
+            # A peak column is per beam, an integrated one is not.
+            assert flux.unit.endswith("/beam") == (quantity == "peak"), (
+                name,
+                quantity,
+            )
 
     @pytest.mark.parametrize("name", list(VIZIER_POINT_CATALOGS.keys()))
     def test_vizier_description_nonempty(self, name):
@@ -174,8 +184,9 @@ class TestFieldConstraints:
         assert len(VIZIER_POINT_CATALOGS[name].reference_url) > 0
 
     @pytest.mark.parametrize("name", list(RACS_CATALOGS.keys()))
-    def test_racs_tap_table_prefix(self, name):
-        assert RACS_CATALOGS[name].tap_table.startswith("casda.")
+    def test_racs_tap_tables_are_the_as110_tables(self, name):
+        for table in RACS_CATALOGS[name].tables.values():
+            assert all(t.startswith("AS110.racs_") for t in table.tap_tables)
 
     @pytest.mark.parametrize("name", list(RACS_CATALOGS.keys()))
     def test_racs_reference_url_nonempty(self, name):
@@ -208,31 +219,38 @@ class TestDefaults:
             description="test",
             ra_col="RA",
             dec_col="DEC",
-            flux_col="Flux",
+            fluxes={
+                "integrated": CatalogFluxColumn(
+                    column="Flux", unit="Jy", description="test"
+                )
+            },
             freq_mhz=100.0,
         )
         assert entry.vizier_table == "TEST/1/table"
-        assert entry.flux_unit == "Jy"
-        assert entry.spindex_col is None
-        assert entry.default_spindex == -0.7
+        assert entry.resolve_flux("integrated").unit == "Jy"
+        assert entry.spectral_index is None
         assert entry.coords_sexagesimal is False
         assert entry.coord_frame == "icrs"
-        assert entry.major_col is None
-        assert entry.minor_col is None
-        assert entry.pa_col is None
+        assert entry.sizes is None
         assert entry.footprint_asset is None
         assert entry.reference_url == ""
 
     def test_racs_defaults(self):
+        table = RacsTable(
+            tap_tables=("AS110.test",),
+            fluxes={
+                "peak": CatalogFluxColumn(
+                    column="flux", unit="mJy/beam", description="test"
+                )
+            },
+            description="test",
+        )
         entry = RacsCatalogEntry(
             description="test",
             freq_mhz=100.0,
-            tap_table="casda.test",
-            ra_col="ra",
-            dec_col="dec",
-            flux_col="flux",
+            tables={"sources": table, "components": table},
         )
-        assert entry.flux_unit == "mJy"
+        assert entry.resolve_table("sources").ra_col == "ra"
         assert entry.footprint_asset is None
         assert entry.reference_url == ""
 
@@ -282,7 +300,7 @@ def _failing_tap(error: Exception) -> type:
 @pytest.mark.parametrize(
     ("region", "named"),
     [
-        (SkyRegion.cone(150.0, -30.0, 0.5), "SkyRegion.cone(ra=150.0000°"),
+        (SkyRegion.sky_circle(150.0, -30.0, 0.5), "SkyRegion.sky_circle(ra=150.0000°"),
         (None, "no region"),
     ],
     ids=["cone", "no-region"],
@@ -328,12 +346,16 @@ def test_load_racs_names_its_table_and_region_on_a_network_error(
     error = ConnectionError("network down")
     monkeypatch.setattr(racs_mod, "require_service", lambda *_a, **_k: None)
     monkeypatch.setattr(racs_mod, "TapPlus", _failing_tap(error))
-    region = SkyRegion.cone(150.0, -30.0, 0.5)
+    region = SkyRegion.sky_circle(150.0, -30.0, 0.5)
     with pytest.raises(RuntimeError) as raised:
         _ = racs_mod.load_racs(
-            "low", flux_limit=0.1, precision=PrecisionConfig.standard(), region=region
+            "low",
+            flux_limit=0.1,
+            precision=PrecisionConfig.double(),
+            region=region,
+            **stated("racs_low"),
         )
-    table = RACS_CATALOGS["low"].tap_table
+    table = RACS_CATALOGS["low"].tables["sources"].tap_tables[0]
     assert f"({CASDA_TAP_URL}, table {table!r}, {region!r})" in str(raised.value)
     assert raised.value.__cause__ is error
 
@@ -373,28 +395,37 @@ class TestFluxUnitConversionFactor:
         "name", sorted(set(VIZIER_POINT_CATALOGS) | set(RACS_CATALOGS))
     )
     def test_factor_matches_unit(self, name):
-        entry = (
-            VIZIER_POINT_CATALOGS[name]
-            if name in VIZIER_POINT_CATALOGS
-            else RACS_CATALOGS[name]
-        )
-        if entry.flux_unit in ("Jy", "Jy/beam"):
-            assert entry.flux_unit_conversion_factor == 1.0
-        elif entry.flux_unit == "mJy":
-            assert entry.flux_unit_conversion_factor == 1e-3
-        else:  # pragma: no cover - guarded by validator
-            pytest.fail(f"Unhandled flux_unit {entry.flux_unit!r} on {name}")
+        if name in VIZIER_POINT_CATALOGS:
+            fluxes = list(VIZIER_POINT_CATALOGS[name].fluxes.values())
+        else:
+            fluxes = [
+                flux
+                for table in RACS_CATALOGS[name].tables.values()
+                for flux in table.fluxes.values()
+            ]
+        for flux in fluxes:
+            if flux.unit in ("Jy", "Jy/beam"):
+                assert flux.conversion_factor == 1.0
+            elif flux.unit in ("mJy", "mJy/beam"):
+                assert flux.conversion_factor == 1e-3
+            else:  # pragma: no cover - guarded by validator
+                pytest.fail(f"Unhandled flux unit {flux.unit!r} on {name}")
 
     def test_unknown_flux_unit_rejected(self):
-        with pytest.raises(ValidationError, match="flux_unit"):
+        with pytest.raises(ValidationError, match="unknown flux_unit"):
             VizierCatalogEntry(
                 vizier_id="VIII/0",
                 vizier_table="VIII/0/t",
                 description="bogus",
                 ra_col="RA",
                 dec_col="DEC",
-                flux_col="Flux",
-                flux_unit="kJy",  # not in _FLUX_UNIT_TO_JY
+                fluxes={
+                    "integrated": CatalogFluxColumn(
+                        column="Flux",
+                        unit="kJy",  # not in _FLUX_UNIT_DECIMAL_EXPONENT
+                        description="bogus",
+                    )
+                },
                 freq_mhz=100.0,
             )
 

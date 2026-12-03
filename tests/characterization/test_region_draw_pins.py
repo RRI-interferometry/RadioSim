@@ -66,19 +66,27 @@ _ENVIRONMENT_KEY = _environment_key()
 def _regions() -> dict[str, SkyRegion | None]:
     return {
         "sky": None,
-        "cone": SkyRegion.cone(150.0, -25.0, 3.0),
-        "box": SkyRegion.box(359.5, 40.0, 6.0, 4.0),
+        "cone": SkyRegion.sky_circle(150.0, -25.0, 3.0),
+        # The retired box (359.5, 40, 6 x 4 deg) as its coordinate range.
+        "box": SkyRegion.coordinate_range(356.5, 2.5, 38.0, 42.0),
         "union": SkyRegion.union(
             [
-                SkyRegion.cone(150.0, -25.0, 1.5),
-                SkyRegion.cone(151.5, -25.0, 1.5),
-                SkyRegion.box(152.5, -24.0, 2.0, 1.5),
+                SkyRegion.sky_circle(150.0, -25.0, 1.5),
+                SkyRegion.sky_circle(151.5, -25.0, 1.5),
+                # The retired box (152.5, -24, 2 x 1.5 deg) as its range.
+                SkyRegion.coordinate_range(151.5, 153.5, -24.75, -23.25),
             ]
         ),
     }
 
 
-#: (source or pixel count, sha256 of the float64 payload and the notes).
+#: (source or pixel count, sha256 of the float64 payload and the notes).  The
+#: HEALPix draws were re-measured (osx-arm64 py311 and py312, identical) when
+#: ``PrecisionConfig.double()`` began storing HEALPix maps in float64 (owner
+#: decision D08); the old maps equal the new ones rounded to float32.
+#: They were re-measured again (osx-arm64 py311 and py312, identical, two runs
+#: each) when every Rayleigh-Jeans factor became correctly rounded: the float64
+#: maps moved by at most 2 ulp (3.9e-16 relative) and are unchanged in float32.
 _MEASURED = {
     "sky/poisson_point": (
         71509,
@@ -98,11 +106,11 @@ _MEASURED = {
     ),
     "cone/extragalactic_healpix_isotropic": (
         22,
-        "ea0262b75159ec4d1b0cdcf627e7c0159d0124b73684fbb4a5e19da53b05c55d",
+        "a9384e9f45f44790fbef07a125468914615196c634b5c50f176341311541d201",
     ),
     "cone/extragalactic_healpix_clustered": (
         22,
-        "3f1a7f95b39a9ff604170344cb43e2e4b0b7ea1c6050e3e3d42d0b0269007bd4",
+        "95304c847da15d381d393a60cd568e30a4be8c03f0fc85f16b3a3b0f1545f828",
     ),
     "box/poisson_point": (
         6272,
@@ -118,11 +126,11 @@ _MEASURED = {
     ),
     "box/extragalactic_healpix_isotropic": (
         20,
-        "fde0b83f4d4cd836f87cdb031e25cf060c1d9c6985235af066850d59931fadca",
+        "f30b24afd316b59f020b49b7ec35542d6698fa08b9c73d63ebda07618af98cb7",
     ),
     "box/extragalactic_healpix_clustered": (
         20,
-        "c010369603c3cc94cd239936dba15ec7639fd09781c0ec010aa0adf69c51005d",
+        "d5bfe3b517aa925c613e3d42fc4d51a7b16a8cccebf46d38c393949e78dae7b1",
     ),
     "union/poisson_point": (
         4236,
@@ -138,11 +146,11 @@ _MEASURED = {
     ),
     "union/extragalactic_healpix_isotropic": (
         14,
-        "9a432385be39ffb605911170902e149290beda8e7eb84a574d04cf80e62fb909",
+        "518ff4800c7f7e6754d4745469d1eb292b2bf512b6858b8439b2dd1dbfcb9af6",
     ),
     "union/extragalactic_healpix_clustered": (
         14,
-        "1a4ebc847635aca4a43b3dff1f7b85e03bc91e164a822b0c88fdcaba4613f835",
+        "fdd2c65b56de3435982249a0aa4f9fb6c8a51e291b6815fce0c09579f1c20f0b",
     ),
 }
 _PINS = {"osx-arm64-py311": _MEASURED, "osx-arm64-py312": _MEASURED}
@@ -161,7 +169,7 @@ def _digest(notes: str, *arrays: np.ndarray) -> str:
 def _measure(name: str) -> tuple[int, str]:
     region_name, draw = name.split("/")
     region = _regions()[region_name]
-    precision = PrecisionConfig.standard()
+    precision = PrecisionConfig.double()
     if draw == "poisson_point":
         sky = load_poisson_confusion(
             # A full-sky draw over the regional band would hold ~1e7 sources.

@@ -4,14 +4,14 @@
   xsi:schemaLocation="http://www.ivoa.net/xml/VOTable/v1.3 http://www.ivoa.net/xml/VOTable/v1.3">
  <DESCRIPTION>
    VizieR Astronomical Server vizier.cfa.harvard.edu
-    Date: 2026-11-26T02:36:38 [V7.6.1]
+    Date: 2026-12-03T00:46:08 [V7.6.1]
    Explanations and Statistics of UCDs:			See LINK below
    In case of problem, please report to:	cds-question@unistra.fr
  </DESCRIPTION>
 <!-- VOTable description at http://www.ivoa.net/Documents/latest/VOT.html -->
 <INFO name="service_protocol" value="ASU">  IVOID of the protocol through which the data was retrieved</INFO>
-<INFO name="request_date" value="2026-11-26T02:36:38">  Query execution date</INFO>
-<INFO name="request" value="https://vizier.cfa.harvard.edu/viz-bin/votable?-oc.form=d&amp;-source=J/A+A/690/A163/all&amp;-out.max=unlimited&amp;-out=RAJ2000,DEJ2000,FluxTot,SpIndex,RefFreq,Pointing,DistPtg,SCode,MajFWHM&amp;FluxTot=&amp;gt;=0.264496568&amp;-c=169.49892986-5.94293140&amp;-c.rd=0.0005555555555555556&amp;">  Full request URL (POST)</INFO>
+<INFO name="request_date" value="2026-12-03T00:46:08">  Query execution date</INFO>
+<INFO name="request" value="https://vizier.cfa.harvard.edu/viz-bin/votable?-oc.form=d&amp;-source=J/A+A/690/A163/all&amp;-out.max=unlimited&amp;-out=RAJ2000,DEJ2000,FluxTot,SpIndex,RefFreq,Pointing,DistPtg,SCode,MajFWHM&amp;FluxTot=&amp;gt;=0.264496568&amp;-c=169.49892986-5.94293140&amp;-c.rd=0.017222222222222222&amp;">  Full request URL (POST)</INFO>
 <INFO name="contact" value="cds-question@unistra.fr">  Email or URL to contact publisher</INFO>
 <INFO name="server_software" value="VizieR/7.6.1">  Software version</INFO>
 <INFO name="publisher" value="CDS">  Data centre that produced the VOTable</INFO>
@@ -63,9 +63,11 @@
       <DESCRIPTION>FWHM of major axis (Maj)</DESCRIPTION>
     </FIELD>
 <DATA><TABLEDATA>
+<TR><TD>169.50311436805</TD><TD>-5.93944758679</TD><TD>9.818929804936000494e+01</TD><TD>-8.9707280000000000353e-01</TD><TD>1270.660988124</TD><TD>J111917.36-052707.9</TD><TD>3.489875751786220803e+01</TD><TD>M</TD><TD>48.5877232371240027</TD></TR>
 <TR><TD>169.49892297947</TD><TD>-5.94292790801</TD><TD>2.644966944599999592e-01</TD><TD>-3.4464446999999998056e+00</TD><TD>1270.660988124</TD><TD>J111917.36-052707.9</TD><TD>3.521044436315754211e+01</TD><TD>S</TD><TD>9.9037434664799999</TD></TR>
+<TR><TD>169.50303810071</TD><TD>-5.93929262525</TD><TD>1.023738002892699939e+02</TD><TD>-6.9673506162354392757e-01</TD><TD>1270.575377269</TD><TD>J111457.57-051721.4</TD><TD>5.998069196612784992e+01</TD><TD>M</TD><TD>48.6623642587199967</TD></TR>
 </TABLEDATA></DATA>
-<INFO name="matches" value="1">matching records</INFO>
+<INFO name="matches" value="3">matching records</INFO>
   </TABLE>
 </RESOURCE>
 </VOTABLE>

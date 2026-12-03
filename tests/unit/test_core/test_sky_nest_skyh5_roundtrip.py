@@ -32,7 +32,7 @@ FREQS = np.array([100e6, 150e6], dtype=np.float64)
 
 @pytest.fixture
 def precision() -> PrecisionConfig:
-    return PrecisionConfig.precise()
+    return PrecisionConfig.extended()
 
 
 def _nest_model(precision: PrecisionConfig, hpx_inds: np.ndarray | None) -> SkyModel:
@@ -93,7 +93,7 @@ def test_skyh5_nest_region_load_selects_nest_pixels(precision, tmp_path):
     sky = _nest_model(precision, None)
     path = tmp_path / "nest.skyh5"
     save_skyh5(sky, str(path))
-    region = SkyRegion.cone(ra_deg=45.0, dec_deg=30.0, radius_deg=20.0)
+    region = SkyRegion.sky_circle(ra_deg=45.0, dec_deg=30.0, radius_deg=20.0)
 
     loaded = load_skyh5(str(path), precision=precision, region=region)
 
@@ -116,7 +116,7 @@ CONE_RA_DEG, CONE_DEC_DEG, CONE_RADIUS_DEG = 45.0, 20.0, 40.0
 
 
 def _index_region() -> SkyRegion:
-    return SkyRegion.cone(
+    return SkyRegion.sky_circle(
         ra_deg=CONE_RA_DEG, dec_deg=CONE_DEC_DEG, radius_deg=CONE_RADIUS_DEG
     )
 

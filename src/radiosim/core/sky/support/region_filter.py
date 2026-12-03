@@ -4,13 +4,14 @@ Region filtering convention
 ---------------------------
 Loaders follow a **dual convention** depending on data source:
 
-**Server-side pre-filter (network catalogs).** VizieR and RACS loaders push
-spatial constraints into the remote query (``query_region`` / ADQL ``CONTAINS``)
-to reduce download volume. A **client-side trim** via
-:func:`apply_point_region_filter` still runs afterwards so the final arrays
-match RadioSim :class:`~radiosim.core.sky.operations.region.SkyRegion` semantics
-exactly (union logic, coordinate-frame handling, and any server approximation
-gaps).
+**Server-side pre-filter (network catalogs).** VizieR and RACS loaders ask
+the server for a region guaranteed to contain the requested one
+(:mod:`~radiosim.core.sky.support.server_region`: an enclosing cone for VizieR,
+coordinate ranges for RACS on CASDA TAP) to reduce download volume. The
+**client-side trim** via :func:`apply_point_region_filter` alone decides
+membership, so the final arrays match RadioSim
+:class:`~radiosim.core.sky.operations.region.SkyRegion` semantics exactly,
+whatever shape the server would have given a box or circle.
 
 **Client-side post-build (file and synthetic loaders).** FITS, BBS, skyh5,
 pyradiosky, and synthetic loaders read or generate full tables/maps first, then

@@ -100,7 +100,7 @@ class TestProvenanceSchemaVersion:
             save_skyh5,
         )
 
-        precision = PrecisionConfig.standard()
+        precision = PrecisionConfig.double()
         provenance = SkyProvenance(
             sky_coverage=SkyCoverage.FULL_SKY,
             coverage_fraction=1.0,
@@ -252,7 +252,7 @@ class TestPointExportSpectralType:
         from radiosim.core.sky import create_from_arrays
         from radiosim.core.sky.io.serialization import to_pyradiosky
 
-        precision = PrecisionConfig.standard()
+        precision = PrecisionConfig.double()
         n = 3
         sky = create_from_arrays(
             ra_rad=np.linspace(0.1, 0.3, n),
@@ -274,7 +274,7 @@ class TestPointExportSpectralType:
         )
         from radiosim.core.sky.io.serialization import to_pyradiosky
 
-        precision = PrecisionConfig.standard()
+        precision = PrecisionConfig.double()
         n = 3
         sky = create_from_arrays(
             ra_rad=np.linspace(0.1, 0.3, n),
@@ -372,19 +372,19 @@ class TestGetSkyStorageDtype:
         assert get_sky_storage_dtype(None, "flux", np.float64) == np.dtype(np.float64)
 
     def test_precision_drives_dtype(self):
-        precise = PrecisionConfig.precise()
+        precise = PrecisionConfig.extended()
         dt = get_sky_storage_dtype(precise, "flux")
         expected = np.dtype(precise.sky_model.get_dtype("flux"))
         assert dt == expected
 
     def test_fast_precision_gives_float32_flux(self):
-        fast = PrecisionConfig.fast()
+        fast = PrecisionConfig.mixed()
         assert get_sky_storage_dtype(fast, "flux") == np.dtype(
             fast.sky_model.get_dtype("flux")
         )
 
     def test_returns_numpy_dtype_instance(self):
-        out = get_sky_storage_dtype(PrecisionConfig.standard(), "healpix_maps")
+        out = get_sky_storage_dtype(PrecisionConfig.double(), "healpix_maps")
         assert isinstance(out, np.dtype)
 
     def test_module_still_importable_at_stable_path(self):

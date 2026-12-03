@@ -48,7 +48,7 @@ HEALPIX_WOULD_RASTERIZE_MESSAGE = (
 
 
 def _point_model(n_sources: int = 2) -> SkyModel:
-    precision = PrecisionConfig.standard()
+    precision = PrecisionConfig.double()
     return create_from_arrays(
         ra_rad=np.linspace(0.1, 0.2, n_sources),
         dec_rad=np.zeros(n_sources),
@@ -59,7 +59,7 @@ def _point_model(n_sources: int = 2) -> SkyModel:
 
 
 def _healpix_model() -> SkyModel:
-    precision = PrecisionConfig.standard()
+    precision = PrecisionConfig.double()
     frequencies = np.asarray([100e6, 150e6], dtype=np.float64)
     return SkyModel(
         healpix=HealpixData(

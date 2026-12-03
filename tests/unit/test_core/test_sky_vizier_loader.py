@@ -6,6 +6,7 @@ import inspect
 import math
 import re
 from collections.abc import Callable
+from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
 from typing import NoReturn
@@ -44,6 +45,13 @@ from tests.fixtures.vizier_responses import (
     NVSS_OUTAGE_STATUS,
     NVSS_OUTAGE_VOTABLE,
 )
+from tests.support.catalogue_conventions import (
+    expected_notes,
+    former_flux,
+    former_selection,
+    stated,
+    without_index_report,
+)
 
 FIXTURES = Path(__file__).parents[2] / "fixtures"
 
@@ -57,6 +65,8 @@ def test_vizier_loader_extracts_sources_from_fetched_catalog(monkeypatch):
             "MajAxis": [30.0, 40.0, 50.0],
             "MinAxis": [20.0, 25.0, 30.0],
             "PA": [45.0, 50.0, 55.0],
+            "l_MajAxis": ["", "", ""],
+            "l_MinAxis": ["", "", ""],
             "source_name": ["src-a", "src-b", "src-c"],
             "source_id": ["id-a", "id-b", "id-c"],
         }
@@ -77,8 +87,9 @@ def test_vizier_loader_extracts_sources_from_fetched_catalog(monkeypatch):
         "nvss",
         flux_limit=1.0,
         max_rows=10,
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
         vizier_host=VIZIER_HOST,
+        **stated("nvss") | {"source_sizes": "intrinsic", "size_upper_limits": "zero"},
     )
 
     assert sky.n_point_sources == 1
@@ -160,7 +171,7 @@ def test_vizier_point_loader_calls_helper_with_conforming_signature(
 ):
     """Every registered VizieR point loader must satisfy the helper signature."""
     calls = _install_signature_checking_spy(monkeypatch)
-    precision = PrecisionConfig.standard()
+    precision = PrecisionConfig.double()
 
     loader = loader_registry.loader(loader_name)
     result = loader(
@@ -180,7 +191,7 @@ def test_vizier_point_loader_calls_helper_with_conforming_signature(
 def test_vizier_point_loader_forwards_every_pass_through_argument(monkeypatch):
     """The wrapper must forward all optional arguments, not just ``precision``."""
     calls = _install_signature_checking_spy(monkeypatch)
-    precision = PrecisionConfig.precise()
+    precision = PrecisionConfig.extended()
 
     loader_registry.loader("nvss")(
         flux_limit=0.5,
@@ -189,6 +200,7 @@ def test_vizier_point_loader_forwards_every_pass_through_argument(monkeypatch):
         max_rows=None,
         allow_full_catalog=True,
         vizier_host=VIZIER_HOST,
+        **stated("nvss"),
     )
 
     arguments = calls[0]
@@ -226,8 +238,9 @@ def test_load_nvss_wrapper_reaches_the_fetch_boundary(monkeypatch):
     sky = loader_registry.loader("nvss")(
         flux_limit=1.0,
         max_rows=10,
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
         vizier_host=VIZIER_HOST,
+        **stated("nvss"),
     )
 
     assert fetched == ["nvss"]
@@ -267,8 +280,9 @@ def test_load_gleam_wrapper_reaches_the_fetch_boundary(monkeypatch):
     sky = vizier_point_catalogs.load_gleam(
         flux_limit=1.0,
         max_rows=10,
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
         vizier_host=VIZIER_HOST,
+        **stated("gleam_egc"),
     )
 
     assert fetched == ["gleam_egc"]
@@ -395,7 +409,7 @@ def _nvss_body(rows: int = 3) -> bytes:
 NVSS_FLUXES = [
     float(Fraction(text) / 1000) for text in printed_columns(_nvss_body())["S1.4"]
 ]
-WHOLE_SKY = SkyRegion.cone(0.0, 0.0, 180.0)
+WHOLE_SKY = SkyRegion.sky_circle(0.0, 0.0, 180.0)
 OUTAGE = (NVSS_OUTAGE_STATUS, NVSS_OUTAGE_VOTABLE)
 EMPTY = (NVSS_EMPTY_STATUS, NVSS_EMPTY_VOTABLE)
 HTML_200 = (200, b"<!doctype html><html><body>down for maintenance</body></html>")
@@ -404,7 +418,11 @@ HTML_200 = (200, b"<!doctype html><html><body>down for maintenance</body></html>
 def _load_nvss(region, **kwargs):
     kwargs.setdefault("vizier_host", VIZIER_HOST)
     return vizier_core._load_from_vizier_catalog(
-        "nvss", 0.0, precision=PrecisionConfig.standard(), region=region, **kwargs
+        "nvss",
+        0.0,
+        precision=PrecisionConfig.double(),
+        region=region,
+        **(stated("nvss") | kwargs),
     )
 
 
@@ -455,7 +473,7 @@ def test_every_request_and_the_probe_go_to_the_stated_host(
     assert stated in probed and not {CDS, "vizier.cfa.harvard.edu"} - {stated} & set(
         probed
     )
-    assert sky.provenance.notes == f"vizier/nvss (host={stated})"
+    assert without_index_report(sky.provenance.notes) == expected_notes("nvss", stated)
 
 
 @pytest.mark.parametrize(
@@ -484,9 +502,7 @@ def test_every_vizier_loader_requires_the_host(
     """No default: a call that names no host fails, naming the setting."""
     sent = server((200, _nvss_body()))
     with pytest.raises(TypeError, match="vizier_host"):
-        _ = loader_registry.loader(name)(
-            max_rows=5, precision=PrecisionConfig.standard()
-        )
+        _ = loader_registry.loader(name)(max_rows=5, precision=PrecisionConfig.double())
     assert sent == []
 
 
@@ -513,16 +529,18 @@ def test_an_answer_that_is_not_a_catalogue_answer_names_who_was_asked_what(
     """The captured mirror outage (HTTP 200) and the captured CDS page (404)."""
     server(answer)
     with pytest.raises(RuntimeError, match=message) as raised:
-        _load_nvss(SkyRegion.cone(150.0, 2.0, 0.5))
+        _load_nvss(SkyRegion.sky_circle(150.0, 2.0, 0.5))
     text = str(raised.value)
     assert f"({HOST}, table 'VIII/65/nvss', " in text
-    assert "SkyRegion.cone(ra=150.0000°, dec=2.0000°, radius=0.5000°)" in text
+    assert "SkyRegion.sky_circle(ra=150.0000°, dec=2.0000°, radius=0.5000°)" in text
 
 
 def test_the_error_names_the_box_or_the_missing_region(server):
     server(HTML_200)
-    with pytest.raises(RuntimeError, match=r"table 'VIII/65/nvss', SkyRegion\.box"):
-        _load_nvss(SkyRegion.box(150.0, 2.0, 2.0, 1.0))
+    with pytest.raises(
+        RuntimeError, match=r"table 'VIII/65/nvss', SkyRegion\.coordinate_range"
+    ):
+        _load_nvss(SkyRegion.coordinate_range(149.0, 151.0, 1.5, 2.5))
     with pytest.raises(RuntimeError, match=r"table 'VIII/65/nvss', no region"):
         _load_nvss(None, max_rows=5)
 
@@ -635,8 +653,11 @@ def _fail_every_request(monkeypatch: pytest.MonkeyPatch, error: Exception) -> No
 @pytest.mark.parametrize(
     ("region", "named"),
     [
-        (SkyRegion.cone(150.0, 2.0, 0.5), "SkyRegion.cone(ra=150.0000°"),
-        (SkyRegion.box(150.0, 2.0, 2.0, 1.0), "SkyRegion.box("),
+        (SkyRegion.sky_circle(150.0, 2.0, 0.5), "SkyRegion.sky_circle(ra=150.0000°"),
+        (
+            SkyRegion.coordinate_range(149.0, 151.0, 1.5, 2.5),
+            "SkyRegion.coordinate_range(",
+        ),
     ],
     ids=["cone", "box"],
 )
@@ -671,7 +692,7 @@ def test_a_programming_error_of_the_request_is_not_relabelled(
     _ = server(HTML_200)
     _fail_every_request(monkeypatch, error)
     with pytest.raises(Exception) as raised:
-        _ = _load_nvss(SkyRegion.cone(150.0, 2.0, 0.5))
+        _ = _load_nvss(SkyRegion.sky_circle(150.0, 2.0, 0.5))
     assert raised.value is error
 
 
@@ -679,9 +700,11 @@ def test_a_failed_cone_of_a_union_raises_naming_that_cone(server):
     """The second cone's answer is the captured outage: nothing loads."""
     server((200, _nvss_body()), OUTAGE)
     region = SkyRegion.union(
-        [SkyRegion.cone(0.0, 0.0, 10.0), SkyRegion.cone(40.0, 0.0, 20.0)]
+        [SkyRegion.sky_circle(0.0, 0.0, 10.0), SkyRegion.sky_circle(40.0, 0.0, 20.0)]
     )
-    with pytest.raises(RuntimeError, match=r"SkyRegion\.cone\(ra=40\.0000°.*radius=20"):
+    with pytest.raises(
+        RuntimeError, match=r"SkyRegion\.sky_circle\(ra=40\.0000°.*radius=20"
+    ):
         _load_nvss(region)
 
 
@@ -711,7 +734,7 @@ def test_a_catalogue_answer_is_not_read_from_a_cache_either(server):
 
 def test_a_genuine_empty_answer_is_an_empty_model(server):
     sent = server(EMPTY)
-    assert _load_nvss(SkyRegion.cone(150.0, 2.0, 0.5)).n_point_sources == 0
+    assert _load_nvss(SkyRegion.sky_circle(150.0, 2.0, 0.5)).n_point_sources == 0
     # Asked again raw, since astroquery parses a failure to nothing too.
     assert len(sent) == 2 and sent[0] == sent[1]
 
@@ -741,7 +764,7 @@ def test_rows_beside_an_unknown_column_raise(server):
     )
     server((200, _nvss_body().replace(b"</VOTABLE>", warning)))
     with pytest.raises(RuntimeError, match="does not know column.*'MajAxis'"):
-        _load_nvss(WHOLE_SKY)
+        _load_nvss(WHOLE_SKY, source_sizes="intrinsic", size_upper_limits="zero")
 
 
 def test_an_answer_cut_off_without_a_row_limit_raises(server):
@@ -975,12 +998,20 @@ def _parsed(content: bytes, table: str) -> Table:
 def _numeric_columns(info, names) -> list[tuple[str, int]]:
     """The entry's number columns an answer holds, with the power of ten each
     is loaded with (mJy to Jy, MHz to Hz)."""
+    key = next(k for k, entry in VIZIER_POINT_CATALOGS.items() if entry is info)
+    flux = former_flux(key)
     candidates = [
-        (info.flux_col, {"Jy": 0, "Jy/beam": 0, "mJy": -3}[info.flux_unit]),
-        (info.spindex_col, 0),
-        (info.major_col, 0),
-        (info.minor_col, 0),
-        (info.pa_col, 0),
+        (flux.column, flux.decimal_exponent),
+        *(() if info.spectral_index is None else ((info.spectral_index.column, 0),)),
+        *(
+            ()
+            if info.sizes is None
+            else (
+                (info.sizes.major_col, 0),
+                (info.sizes.minor_col, 0),
+                (info.sizes.pa_col, 0),
+            )
+        ),
         (info.freq_col, 6),
     ]
     return [(c, e) for c, e in candidates if c is not None and c in names]
@@ -991,11 +1022,12 @@ def _loaded_column(key: str, table: Table, column: str) -> np.ndarray:
     (at a limit every row passes, without row rules), a frequency through its
     reader, any other column through the plain reader."""
     info = VIZIER_POINT_CATALOGS[key]
-    if column == info.flux_col:
+    if column == former_flux(key).column:
         return vizier_core._extract_vizier_sources(
             catalog_key=key,
             info=info,
             catalog=table,
+            flux=former_flux(key),
             flux_limit=-1e300,
             freq_mhz=info.freq_mhz,
             row_rules=(),
@@ -1036,7 +1068,7 @@ def test_every_number_column_is_the_double_nearest_the_printed_text(key):
     texts = printed_columns(content)
     table = _parsed(content, info.vizier_table)
     columns = _numeric_columns(info, texts)
-    assert columns[0][0] == info.flux_col
+    assert columns[0][0] == former_flux(key).column
     for column, exponent in columns:
         assert _hexes(_loaded_column(key, table, column)) == _hexes(
             _expected_values(texts[column], exponent)
@@ -1065,7 +1097,7 @@ def test_every_number_column_of_the_recorded_cones_is_as_printed(folder, key):
             compared[column] = compared.get(column, 0) + sum(
                 bool(text.strip()) for text in texts[column]
             )
-    assert compared[info.flux_col] > 100
+    assert compared[former_flux(key).column] > 100
     if key == "mals_dr1":
         assert compared["SpMALS"] == 51
 
@@ -1076,16 +1108,17 @@ def test_a_row_printed_at_the_typed_limit_loads(key):
     at or above it loads, in the order served (MALS keeps one detection)."""
     info = VIZIER_POINT_CATALOGS[key]
     content = answer_bytes(key)
-    texts = printed_columns(content)[info.flux_col]
-    exponent = {"Jy": 0, "Jy/beam": 0, "mJy": -3}[info.flux_unit]
+    texts = printed_columns(content)[former_flux(key).column]
+    exponent = former_flux(key).decimal_exponent
     fluxes = _expected_values(texts, exponent)
     table = _parsed(content, info.vizier_table)
-    selection = "all" if "all" in info.row_selections else None
+    selection = "all" if "all" in info.row_selections else former_selection(key)
     for limit in sorted(set(fluxes)):
         sources = vizier_core._extract_vizier_sources(
             catalog_key=key,
             info=info,
             catalog=table,
+            flux=former_flux(key),
             flux_limit=limit,
             freq_mhz=info.resolve_freq_mhz(selection),
             row_rules=info.resolve_row_rules(selection),
@@ -1100,6 +1133,15 @@ SCALED_COLUMNS = {
     -3: ("nvss", "S1.4"),
     6: ("mals_dr2", "RefFreq"),
 }
+
+
+#: MALS DR2 ``FluxP`` (mJy/beam, ``F24.18``) as CfA serves it (2026-12-03),
+#: of 20, 19 and 22 significant digits.
+FLUXP_TEXTS = (
+    "15.378602823979997893",
+    "7.044767934739999404",
+    "1331.737761043340015021",
+)
 
 
 def _one_column(values, dtype, precision, exponent) -> tuple[str, Table, str]:
@@ -1126,6 +1168,16 @@ def _one_column(values, dtype, precision, exponent) -> tuple[str, Table, str]:
         ([4.1, 0.1 + 0.2], np.float64, None, 0, [4.1, 0.1 + 0.2]),
         ([4.1, 13.357, 1e5], np.float64, "3", -3, [0.0041, 0.013357, 100.0]),
         ([1270.567858258, 64.009], np.float64, "9", 6, [1270567858.258, 64009000.0]),
+        # A double printed with more decimals than it holds (MALS DR2 FluxP,
+        # F24.18, served on CfA 2026-12-03): the text is the double's value
+        # to 18 decimals, so the load is the double nearest text / 1000.
+        (
+            [float(t) for t in FLUXP_TEXTS],
+            np.float64,
+            "18",
+            -3,
+            [float(Decimal(t) / 1000) for t in FLUXP_TEXTS],
+        ),
         # Text is exact whatever its length.
         (["4.1", "-4.1492e-01"], "U12", None, -3, [0.0041, -0.00041492]),
     ],
@@ -1146,7 +1198,8 @@ def test_numbers_are_read_back_through_their_declared_precision(
         (200000.78, np.float32, "2", 0),
         (1234.5678, np.float32, "E4", 0),
         (4.1234, np.float64, "2", -3),
-        (1e17, np.float64, "1", -3),
+        # A double whose print to one decimal (0.3) is another double.
+        (0.1 + 0.2, np.float64, "1", -3),
     ],
 )
 def test_a_value_its_declared_precision_does_not_print_raises(
@@ -1212,8 +1265,9 @@ def test_a_load_with_a_masked_integer_identifier_keeps_its_rows(monkeypatch):
         "nvss",
         1.0,
         max_rows=10,
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
         vizier_host=VIZIER_HOST,
+        **stated("nvss"),
     )
     assert list(sky.point.metadata.source_id) == ["7", ""]
 

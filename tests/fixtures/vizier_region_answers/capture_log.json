@@ -1,0 +1,20 @@
+{
+ "nvss_box_query": {
+  "url": "https://vizier.cfa.harvard.edu/viz-bin/votable",
+  "data": "-source=VIII/65/nvss\n-out.max=unlimited\n-out=RAJ2000,DEJ2000,S1.4,MajAxis,MinAxis,PA\nS1.4=>=19.999990463\n-c=45.00002201+69.99999788\n-c.bd=20.0x2.0\n-out.meta=huUD\n-out.form=mini\n-oc.form=d",
+  "status": 200,
+  "date": "Thu, 03 Dec 2026 00:26:30 GMT"
+ },
+ "nvss_cone_query": {
+  "url": "https://vizier.cfa.harvard.edu/viz-bin/votable",
+  "data": "-source=VIII/65/nvss\n-out.max=unlimited\n-out=RAJ2000,DEJ2000,S1.4,MajAxis,MinAxis,PA\nS1.4=>=19.999990463\n-c=45.00002201+69.99999788\n-c.rd=3.6540064615515524\n-out.meta=huUD\n-out.form=mini\n-oc.form=d",
+  "status": 200,
+  "date": "Thu, 03 Dec 2026 00:26:36 GMT"
+ },
+ "nvss_cone_points_query": {
+  "url": "https://vizier.cfa.harvard.edu/viz-bin/votable",
+  "data": "-source=VIII/65/nvss\n-out.max=unlimited\n-out=RAJ2000,DEJ2000,S1.4\nS1.4=>=19.999990463\n-c=45.00002201+69.99999788\n-c.rd=3.6540064615515524\n-out.meta=huUD\n-out.form=mini\n-oc.form=d",
+  "status": 200,
+  "date": "Thu, 03 Dec 2026 07:08:06 GMT"
+ }
+}

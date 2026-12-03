@@ -192,7 +192,7 @@ def test_config_mode_and_validate_name_the_missing_choices(
 ) -> None:
     import yaml
 
-    mapping = _mapping(tmp_path, 0, "standard")
+    mapping = _mapping(tmp_path, 0, "double")
     mapping["workflow"] = {
         "save_results": True,
         "result_format": "uvfits",
@@ -260,7 +260,9 @@ def test_the_choices_are_refused_for_other_formats(tmp_path: Path) -> None:
         == "float32"
     )
 
-    simulator = Simulator.from_mapping(_mapping(tmp_path, 0, "fast"), base_dir=tmp_path)
+    simulator = Simulator.from_mapping(
+        _mapping(tmp_path, 0, "mixed"), base_dir=tmp_path
+    )
     with pytest.raises(FormatRepresentationError, match="uvfits result format only"):
         simulator.check_result_format(ResultFormat.MS, uvfits_precision="float32")
     simulator.run(progress=False)
@@ -279,7 +281,9 @@ def test_the_choices_are_refused_for_other_formats(tmp_path: Path) -> None:
 def test_add_one_moves_every_number_and_keeps_names_positions_and_baselines(
     tmp_path: Path,
 ) -> None:
-    simulator = Simulator.from_mapping(_mapping(tmp_path, 0, "fast"), base_dir=tmp_path)
+    simulator = Simulator.from_mapping(
+        _mapping(tmp_path, 0, "mixed"), base_dir=tmp_path
+    )
     result = simulator.run(progress=False)
     kept = simulator.save(
         tmp_path / "keep.uvfits",
@@ -361,7 +365,7 @@ def _binary32(value: float) -> float:
 
 def test_float32_rounds_a_double_result_once_and_records_it(tmp_path: Path) -> None:
     simulator = Simulator.from_mapping(
-        _mapping(tmp_path, 1, "standard"), base_dir=tmp_path
+        _mapping(tmp_path, 1, "double"), base_dir=tmp_path
     )
     with pytest.raises(FormatRepresentationError, match="uvfits_precision is required"):
         simulator.check_result_format(ResultFormat.UVFITS)
@@ -398,7 +402,9 @@ def test_a_single_precision_result_from_one_needs_no_choice(
 ) -> None:
     # Numbered from 1 and single precision: what exported before is unchanged,
     # and widening to float64 is allowed.
-    simulator = Simulator.from_mapping(_mapping(tmp_path, 1, "fast"), base_dir=tmp_path)
+    simulator = Simulator.from_mapping(
+        _mapping(tmp_path, 1, "mixed"), base_dir=tmp_path
+    )
     simulator.check_result_format(ResultFormat.UVFITS)
     simulator.run(progress=False)
     plain = simulator.save(tmp_path / "plain.uvfits", format=ResultFormat.UVFITS)
@@ -428,7 +434,7 @@ def test_the_caution_counts_the_numbers_the_file_will_hold(tmp_path: Path) -> No
     layout.write_text(
         "Name Number BeamID E N U Diameter\nA0 0 0 0 0 0 14.0\nA254 254 0 14 0 0 14.0\n"
     )
-    mapping = _mapping(tmp_path, 0, "fast")
+    mapping = _mapping(tmp_path, 0, "mixed")
     mapping["instrument"]["source"]["path"] = str(layout)
     simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
 
@@ -457,7 +463,7 @@ def test_a_uvfits_option_on_another_format_is_refused_by_name(
 ) -> None:
     import yaml
 
-    mapping = _mapping(tmp_path, 1, "fast")
+    mapping = _mapping(tmp_path, 1, "mixed")
     mapping["workflow"] = {
         "save_results": True,
         "result_format": "hdf5",
@@ -485,7 +491,7 @@ def test_add_one_cannot_pass_the_uvfits_number_limit(tmp_path: Path) -> None:
         "A0 0 0 0 0 0 14.0\n"
         "AMAX 16777216 0 14 0 0 14.0\n"
     )
-    mapping = _mapping(tmp_path, 0, "fast")
+    mapping = _mapping(tmp_path, 0, "mixed")
     mapping["instrument"]["source"]["path"] = str(layout)
     simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
 

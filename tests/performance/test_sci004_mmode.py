@@ -10,7 +10,7 @@ The ``v1`` record is a fixed Cartesian product -- fixtures
 ``mmode_single_scalar_mode``, ``mmode_point_stokes_i``,
 ``mmode_point_full_stokes`` crossed with backends ``numpy``, ``jax``, ``dask``
 -- so ``comparison_group_id == fixture_id``,
-``workload_id == fixture_id + ":" + backend + ":standard"``, and the array has
+``workload_id == fixture_id + ":" + backend + ":double"``, and the array has
 exactly nine rows.
 
 **This module measures nothing and gates nothing.**  Timing values never gate
@@ -154,7 +154,7 @@ def test_the_official_v1_inventory_is_the_exact_nine_row_product() -> None:
     assert len(inventory) == WORKLOAD_COUNT
 
     expected = tuple(
-        (fixture, backend, f"{fixture}:{backend}:standard")
+        (fixture, backend, f"{fixture}:{backend}:double")
         for fixture in FIXTURE_IDS
         for backend in BACKENDS
     )
@@ -165,7 +165,7 @@ def test_the_official_v1_inventory_is_the_exact_nine_row_product() -> None:
     for row in inventory:
         assert row.comparison_group_id == row.fixture_id
         assert row.device_kind == "cpu"
-        assert row.precision == "standard"
+        assert row.precision == "double"
 
     # The sky representation is ``point`` for all three fixture groups.
     for row in inventory:

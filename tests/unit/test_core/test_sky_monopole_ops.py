@@ -23,7 +23,7 @@ from radiosim.core.sky import (
 
 @pytest.fixture
 def precision() -> PrecisionConfig:
-    return PrecisionConfig.standard()
+    return PrecisionConfig.double()
 
 
 def _healpix_sky(
@@ -80,8 +80,9 @@ class TestWithMonopole:
         )
         shifted = with_monopole(sky, 5.0)
         assert shifted.healpix.maps[0].mean() == pytest.approx(6.0)
-        assert np.all(shifted.healpix.q_maps == 0.1)
-        assert np.all(shifted.healpix.u_maps == 0.2)
+        # The inputs are float32; storage widens them exactly.
+        assert np.all(shifted.healpix.q_maps == np.float32(0.1))
+        assert np.all(shifted.healpix.u_maps == np.float32(0.2))
 
     def test_convention_is_set(self, precision):
         sky = _healpix_sky(precision, convention=MonopoleConvention.ABSOLUTE_NO_CMB)
@@ -120,7 +121,7 @@ class TestWithMonopole:
 
     def test_rejects_partial_sky_models(self, precision):
         sky = _healpix_sky(precision, value_k=100.0, monopole_k=100.0)
-        partial = sky.filter_region(SkyRegion.cone(180.0, 0.0, 20.0))
+        partial = sky.filter_region(SkyRegion.sky_circle(180.0, 0.0, 20.0))
         with pytest.raises(ValueError, match="full-sky"):
             with_monopole(partial, 2.725)
 
@@ -185,6 +186,6 @@ class TestWithMonopoleSubtracted:
 
     def test_rejects_partial_sky_models(self, precision):
         sky = _healpix_sky(precision, value_k=100.0, monopole_k=100.0)
-        partial = sky.filter_region(SkyRegion.cone(180.0, 0.0, 20.0))
+        partial = sky.filter_region(SkyRegion.sky_circle(180.0, 0.0, 20.0))
         with pytest.raises(ValueError, match="full-sky"):
             with_monopole_subtracted(partial)

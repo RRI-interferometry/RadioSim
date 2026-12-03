@@ -18,7 +18,7 @@ from radiosim.core.sky.support.dnds import DNDS_MODELS, DNDSModel, resolve_dn_ds
 
 @pytest.fixture
 def precision() -> PrecisionConfig:
-    return PrecisionConfig.standard()
+    return PrecisionConfig.double()
 
 
 class TestDNDSModels:
@@ -139,7 +139,7 @@ class TestPoissonLoader:
         assert sky.n_point_sources == expected_count
 
     def test_respects_region_area_and_partial_coverage(self, precision):
-        cone = SkyRegion.cone(ra_deg=180.0, dec_deg=0.0, radius_deg=5.0)
+        cone = SkyRegion.sky_circle(ra_deg=180.0, dec_deg=0.0, radius_deg=5.0)
         sky = load_poisson_confusion(
             flux_range_jy=(0.05, 1.0),
             reference_frequency=154e6,
@@ -185,7 +185,7 @@ class TestPoissonLoader:
         assert sky.n_frequencies == 1
 
     def test_zero_draw_preserves_provenance(self, precision):
-        cone = SkyRegion.cone(ra_deg=0.0, dec_deg=-89.99, radius_deg=0.001)
+        cone = SkyRegion.sky_circle(ra_deg=0.0, dec_deg=-89.99, radius_deg=0.001)
         model = DNDS_MODELS["franzen2019_gleam_154mhz"]
         flux_range = (74.0, 75.0)
         expected_n = model.integrated_counts(*flux_range) * cone.area_sr()
@@ -212,7 +212,7 @@ class TestPoissonLoader:
                 flux_range_jy=(0.1, 1.0),
                 reference_frequency=154e6,
                 area_sr=0.0,
-                region=SkyRegion.cone(0.0, 0.0, 1.0),
+                region=SkyRegion.sky_circle(0.0, 0.0, 1.0),
                 precision=precision,
             )
 

@@ -70,7 +70,7 @@ Configuration
    execution:
      backend: numpy  # numpy | jax | dask | auto
      precision:
-       preset: standard
+       preset: double
 
 For a YAML document, a call-site override is explicit:
 
@@ -334,6 +334,74 @@ tolerance against NumPy. A record missing any of these is a
 
 Precision
 ---------
+
+The phase path is ``float64`` under every precision setting and has no key:
+the baseline vectors, the stored source positions and the solver's conversion
+of them, the direction cosines, the phase argument and the phasor
+(``complex128``). The keys that remain are all dispatched:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 75
+
+   * - Key
+     - What it sets
+   * - ``default``
+     - The compute precision outside the phase path (source flux and spectral
+       arrays in the solver, Gaussian-envelope coefficients) and the beam
+       evaluation dtype.
+   * - ``accumulation``
+     - The Jones chain and the sum over sources (point solver) or pixels
+       (HEALPix solver) at each time and frequency, on every backend. The
+       phase argument and its exponential are ``float64``; the phasor, the
+       coherencies, Stokes I and the envelope are cast to this dtype before
+       the sum, so ``single`` sums in ``complex64``.
+   * - ``output``
+     - The returned visibilities.
+   * - ``sky_model.flux``, ``sky_model.spectral_index``, ``sky_model.healpix_maps``
+     - Sky-model storage.
+
+Presets are named by content:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 15 85
+
+   * - Preset
+     - Content
+   * - ``single``
+     - ``float32`` compute, accumulation, output and sky storage; ``float64``
+       phase path.
+   * - ``mixed``
+     - ``float64`` phase path and accumulation; ``float32`` compute, output and
+       sky storage.
+   * - ``double``
+     - ``float64`` everywhere: compute, accumulation, output and sky storage,
+       HEALPix maps included. The default when ``precision`` is omitted, and
+       the default of every omitted key in a custom precision.
+   * - ``extended``
+     - ``float128`` compute, accumulation, output, flux and spectral index;
+       ``float64`` HEALPix maps and phase path. ``float128`` exists only on the
+       NumPy backend on platforms with an extended long double; a beam evaluated
+       at ``float128`` needs ``complex256`` (analytic) and BeamFITS beams refuse
+       it.
+
+The names ``fast``, ``standard``, ``precise`` and ``ultra`` were replaced by
+``mixed``, ``double``, ``extended`` and ``extended``; a document, an override or
+``resolve_precision`` that still uses one is rejected with the replacement
+named. The same message comes from ``PrecisionInput(preset=...)`` and from
+looking up ``PrecisionConfig.standard`` or another old factory
+(``AttributeError``). The ``coordinates`` and ``jones`` groups and
+``sky_model.source_positions`` are rejected as removed fields, with guidance
+naming what replaced them, in a document and in ``PrecisionInput``,
+``PrecisionConfig``, ``SkyModelPrecision`` and an override dict.
+
+Measured on one 1 Jy source at about 58 degrees altitude, east-west baselines,
+150 MHz, one instant, against an exact phase (astropy geometry, mpmath phase):
+the former ``fast`` preset was off by ``3.3e-4``, ``3.1e-3`` and ``3.3e-2`` rad
+on 1, 10 and 100 km; ``mixed`` is off by at most ``2.7e-8`` rad on the same
+baselines (its ``complex64`` output rounding), and ``double`` by at most
+``2.2e-12`` rad.
 
 A precision override replaces the complete precision tree; it is not deeply
 merged with the document. Presets and custom leaves are mutually exclusive in

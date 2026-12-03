@@ -51,4 +51,5 @@ def point_stokes_at_frequency(
         channel_frequencies=None if spectrum is None else spectrum.frequencies,
         freq=float(frequency_hz),
         ordinary_polynomial_mask=point.ordinary_polynomial_mask,
+        fixed_polarization_mask=point.fixed_polarization_mask,
     )

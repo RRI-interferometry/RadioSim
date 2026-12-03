@@ -108,7 +108,7 @@ def _complete_values(**overrides: Any) -> dict[str, Any]:
         "backend_version": "2.0.0",
         "device_kind": "cpu",
         "compilation_used": False,
-        "precision_preset": "standard",
+        "precision_preset": "double",
         "precision_default": "float64",
         "precision_accumulation": "float64",
         "precision_output": "float64",
@@ -298,8 +298,8 @@ def test_p3_the_harness_produces_a_complete_record_for_a_tiny_numpy_workload(
         ),
         timing=timing,
         deviation=deviation,
-        precision=PrecisionConfig.standard(),
-        precision_preset="standard",
+        precision=PrecisionConfig.double(),
+        precision_preset="double",
     )
 
     assert record.schema_version == BENCHMARK_SCHEMA_VERSION
@@ -689,7 +689,7 @@ def test_perf001_provenance_binds_clean_live_head_environment_and_lock(
 
 
 def test_perf001_p_a_harness_builds_matched_unbounded_and_production_rows() -> None:
-    backend = get_backend("numpy", precision="standard")
+    backend = get_backend("numpy", precision="double")
     reference, production = measure_perf001_memory_scaling_pair(
         backend,
         provenance=_perf001_provenance(),
@@ -785,7 +785,7 @@ def test_perf001_p_a_records_the_observed_leaf_schedule(
     # independently and emitted a seemingly valid but false record.
     with pytest.raises(BenchmarkRecordError, match="exact stable production"):
         measure_perf001_memory_scaling_pair(
-            get_backend("numpy", precision="standard"),
+            get_backend("numpy", precision="double"),
             provenance=_perf001_provenance(),
             n_baselines=7,
             n_sources=5,
@@ -794,7 +794,7 @@ def test_perf001_p_a_records_the_observed_leaf_schedule(
 
 
 def test_perf001_p_b_synthetic_harness_observes_all_six_leaf_operands() -> None:
-    backend = get_backend("jax", device="cpu", precision="standard")
+    backend = get_backend("jax", device="cpu", precision="double")
     logical_counts = (3, 4, 5, 8, 3, 4, 5, 8)
     reference, production = measure_perf001_synthetic_retracing_pair(
         backend,
@@ -826,7 +826,7 @@ def test_perf001_p_b_synthetic_harness_observes_all_six_leaf_operands() -> None:
 
 
 def test_perf001_p_b_zero_visible_steps_do_not_reach_the_leaf() -> None:
-    backend = get_backend("jax", device="cpu", precision="standard")
+    backend = get_backend("jax", device="cpu", precision="double")
     reference, production = measure_perf001_synthetic_retracing_pair(
         backend,
         provenance=_perf001_provenance(),
@@ -847,7 +847,7 @@ def test_perf001_p_b_direct_solver_harness_uses_private_policy_and_compile_seams
     solver: str,
 ) -> None:
     """The generic harness observes production seams without duplicating a solver."""
-    backend = get_backend("jax", device="cpu", precision="standard")
+    backend = get_backend("jax", device="cpu", precision="double")
     logical_counts = (3, 4, 5, 8, 3, 4, 5, 8)
     cached_inputs: dict[int, tuple[object, ...]] = {}
     logical_inputs: list[tuple[str, np.ndarray]] = []
@@ -955,7 +955,7 @@ def test_perf001_p_b_direct_solver_harness_uses_private_policy_and_compile_seams
 
 
 def test_perf001_p_b_solver_memory_pair_has_truthful_direct_scope() -> None:
-    backend = get_backend("jax", device="cpu", precision="standard")
+    backend = get_backend("jax", device="cpu", precision="double")
     source_counts = (3, 3)
     rng = np.random.default_rng(702)
     shape = (2, 3, 2, 2)

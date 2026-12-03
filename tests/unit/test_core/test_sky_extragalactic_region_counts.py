@@ -74,27 +74,35 @@ def _box_area(dec_deg: float, width_deg: float, height_deg: float) -> float:
 # (region, closed-form area, nside, point band)
 CASES = [
     pytest.param(
-        SkyRegion.cone(150.0, -25.0, 0.3),
+        SkyRegion.sky_circle(150.0, -25.0, 0.3),
         _cone_area(0.3),
         64,
         DEEP,
         id="cone_0p3deg_subpixel",
     ),
     pytest.param(
-        SkyRegion.cone(150.0, -25.0, 0.6), _cone_area(0.6), 64, DEEP, id="cone_0p6deg"
+        SkyRegion.sky_circle(150.0, -25.0, 0.6),
+        _cone_area(0.6),
+        64,
+        DEEP,
+        id="cone_0p6deg",
     ),
     pytest.param(
-        SkyRegion.cone(150.0, -25.0, 2.0), _cone_area(2.0), 64, MID, id="cone_2deg"
+        SkyRegion.sky_circle(150.0, -25.0, 2.0),
+        _cone_area(2.0),
+        64,
+        MID,
+        id="cone_2deg",
     ),
     pytest.param(
-        SkyRegion.box(10.0, 30.0, 2.0, 2.0),
+        SkyRegion.coordinate_range(9.0, 11.0, 29.0, 31.0),
         _box_area(30.0, 2.0, 2.0),
         64,
         MID,
         id="box_2x2_icrs",
     ),
     pytest.param(
-        SkyRegion.box(359.5, 62.0, 3.0, 1.5),
+        SkyRegion.coordinate_range(358.0, 1.0, 61.25, 62.75),
         _box_area(62.0, 3.0, 1.5),
         64,
         MID,
@@ -102,7 +110,10 @@ CASES = [
     ),
     pytest.param(
         SkyRegion.union(
-            [SkyRegion.cone(40.0, 10.0, 1.5), SkyRegion.cone(55.0, -20.0, 1.5)]
+            [
+                SkyRegion.sky_circle(40.0, 10.0, 1.5),
+                SkyRegion.sky_circle(55.0, -20.0, 1.5),
+            ]
         ),
         2.0 * _cone_area(1.5),
         64,
@@ -110,14 +121,14 @@ CASES = [
         id="union_two_disjoint_cones",
     ),
     pytest.param(
-        SkyRegion.cone(150.0, -25.0, 0.6),
+        SkyRegion.sky_circle(150.0, -25.0, 0.6),
         _cone_area(0.6),
         32,
         DEEP,
         id="cone_0p6deg_nside32",
     ),
     pytest.param(
-        SkyRegion.box(10.0, 30.0, 2.0, 2.0),
+        SkyRegion.coordinate_range(9.0, 11.0, 29.0, 31.0),
         _box_area(30.0, 2.0, 2.0),
         128,
         MID,
@@ -136,7 +147,7 @@ MODES = [
 
 @pytest.fixture
 def precision() -> PrecisionConfig:
-    return PrecisionConfig.standard()
+    return PrecisionConfig.double()
 
 
 # ---------------------------------------------------------------------------
@@ -180,12 +191,11 @@ def _dense_region_samples(region, spacing_deg: float) -> SkyCoord:
             ras.append(np.array([ra0]))
             decs.append(np.array([dec0]))
         else:
-            ra0, dec0 = part.center.ra.deg, part.center.dec.deg
-            half_w, half_h = part.width.deg / 2.0, part.height.deg / 2.0
+            span = (part.ra_max_deg - part.ra_min_deg) % 360.0 or 360.0
             eps = 1e-9
-            d_lo = max(dec0 - half_h, -90.0) + eps
-            d_hi = min(dec0 + half_h, 90.0) - eps
-            r_lo, r_hi = ra0 - half_w + eps, ra0 + half_w - eps
+            d_lo = part.dec_min_deg + eps
+            d_hi = part.dec_max_deg - eps
+            r_lo, r_hi = part.ra_min_deg + eps, part.ra_min_deg + span - eps
             # Boundary at fine spacing: two parallels and two meridians.
             n_ra = int(np.ceil((r_hi - r_lo) / spacing_deg)) + 1
             n_dec = int(np.ceil((d_hi - d_lo) / spacing_deg)) + 1
@@ -287,7 +297,7 @@ def test_clustered_point_count_matches_conditional_expectation(precision):
     0.6 deg cone.
     """
     nside, seed = 64, 77
-    region = SkyRegion.cone(150.0, -25.0, 0.6)
+    region = SkyRegion.sky_circle(150.0, -25.0, 0.6)
     density = DNDS.integrated_counts(*DEEP)
 
     rng = np.random.default_rng(seed)
@@ -316,7 +326,7 @@ def test_clustered_point_count_matches_conditional_expectation(precision):
 
 
 def test_logged_lambda_matches_drawn_expectation(precision):
-    region = SkyRegion.cone(150.0, -25.0, 0.6)
+    region = SkyRegion.sky_circle(150.0, -25.0, 0.6)
     sky = load_extragalactic_point_sources(
         flux_range_jy=DEEP,
         clustering_amp=1e-12,
@@ -381,7 +391,7 @@ def test_healpix_total_is_density_times_region_area(
 def test_healpix_subpixel_cone_keeps_its_flux(precision):
     """A cone far smaller than a pixel still carries its expected flux."""
     nside = 32  # 1.83 deg pixels
-    region = SkyRegion.cone(150.0, -25.0, 0.2)
+    region = SkyRegion.sky_circle(150.0, -25.0, 0.2)
     band = (1e-6, 1e-5)
     m1, m2 = _flux_moments(*band)
     lam = DNDS.integrated_counts(*band) * _cone_area(0.2)

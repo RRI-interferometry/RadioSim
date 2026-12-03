@@ -141,6 +141,7 @@ from radiosim.io.config import ExecutionConfig, VisibilityConfig
 from radiosim.simulator.rime import RIMESimulator
 from radiosim.utils import network as network_module
 from tests.fixtures.configs import hybrid_config_mapping, valid_config_mapping
+from tests.support.catalogue_conventions import stated
 from tests.support.repo_scan import PYTHON_SUFFIXES, iter_tracked_files
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -920,7 +921,7 @@ def _workload_healpix_model(*, polarized: bool) -> SkyModel:
         ),
         model_name="tier6a-workload",
         brightness_conversion="rayleigh-jeans",
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
     )
 
 
@@ -1240,7 +1241,7 @@ def test_point_target_combine_still_drops_a_hybrid_contributor_maps() -> None:
     (``tests/unit/test_core/test_hybrid_visibility.py``).  This test pins both
     halves of that boundary.
     """
-    precision = PrecisionConfig.standard()
+    precision = PrecisionConfig.double()
     frequencies = np.asarray([100e6, 150e6], dtype=np.float64)
     npix = 12
     point_only = create_from_arrays(
@@ -1294,7 +1295,7 @@ def test_healpix_target_combine_rasterizes_only_behind_the_new_opt_in() -> None:
     configuration can only reach it by setting
     ``visibility.allow_lossy_point_rasterization``.
     """
-    precision = PrecisionConfig.standard()
+    precision = PrecisionConfig.double()
     frequencies = np.asarray([100e6, 150e6], dtype=np.float64)
     npix = 12
     point_only = create_from_arrays(
@@ -1348,7 +1349,7 @@ def test_point_target_combine_rejects_a_healpix_only_contributor() -> None:
 
     The rejection message names ``hybrid`` as the lossless alternative.
     """
-    precision = PrecisionConfig.standard()
+    precision = PrecisionConfig.double()
     frequencies = np.asarray([100e6, 150e6], dtype=np.float64)
     point_only = create_from_arrays(
         ra_rad=np.asarray([0.1]),
@@ -1954,7 +1955,7 @@ def test_an_explicit_process_request_is_rejected_and_auto_degradation_recorded(
         load_models_parallel(
             loaders,
             2,
-            precision=PrecisionConfig.standard(),
+            precision=PrecisionConfig.double(),
             strict=True,
             executor="process",
         )
@@ -1963,7 +1964,7 @@ def test_an_explicit_process_request_is_rejected_and_auto_degradation_recorded(
         models, record = load_models_parallel(
             loaders,
             2,
-            precision=PrecisionConfig.standard(),
+            precision=PrecisionConfig.double(),
             strict=True,
             executor="auto",
         )
@@ -2410,8 +2411,9 @@ def test_shipped_realistic_foreground_config_cannot_run_at_this_gate(
     sky = load_gleam(
         flux_limit=1000.0,
         max_rows=1,
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
         vizier_host="vizier.example.invalid",
+        **stated("gleam_egc"),
     )
     assert sky.n_point_sources == 1
 
@@ -2480,12 +2482,16 @@ _WORKLOAD_SHAPES: dict[str, tuple[int, ...]] = {
 # rime solvers began running under the pinned offline IERS table, and the
 # ``linux-64-py312`` / ``osx-64-py312`` cells were dropped: they depended on
 # astropy 8.0.1's ambient ``IERS_Auto`` table (see the module docstring).
-# The ``healpix_scalar`` and ``healpix_polarized`` ``osx-arm64`` cells (both
-# Python environments, each reproduced in two fresh processes) were re-measured
-# when every Rayleigh-Jeans factor became correctly rounded (exact rational
-# arithmetic, one rounding): the cubes moved by at most 4.1e-16 relative, in 12
-# to 23 of 48 cells. Their ``linux-64-py311`` and ``osx-64-py311`` cells predate
-# that change and fail closed until they are re-measured on those runners.
+# The HEALPix cells were re-measured (two fresh processes each, osx-arm64 py311
+# and py312) when ``PrecisionConfig.double()`` began storing HEALPix maps in
+# float64 (owner decision D08); the cube changed by at most 3e-8 of its peak.
+# Their linux-64 and osx-64 cells still hold the values measured before that
+# change and will fail on those platforms until re-measured there.
+# The same HEALPix osx-arm64 cells were re-measured again (two fresh processes
+# each, py311 and py312) when every Rayleigh-Jeans factor became correctly
+# rounded (exact rational arithmetic, one rounding): the cubes moved by at most
+# 4.1e-16 relative, in 12 to 24 of 48 cells; their linux-64 and osx-64 cells
+# were not re-measured for this change either.
 _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "healpix_polarized": {
         "linux-64-py311": (
@@ -2496,10 +2502,10 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "b2d0acec456ce806dc7a4a9030b155e19b35a19926ab0e2e59edc18a664580f3",
         ),
         "osx-arm64-py311": (
-            "ee36997eb467a3b9a6574d815676d55312858c2a23e79c4c1ae52b86ba2c0305",
+            "e5244ce6af81c48977a120a5098b9b8f548873c36a00d6bce8652654535faf85",
         ),
         "osx-arm64-py312": (
-            "78e25fe594a4087adc4c98f64a0a50c9367ff310aa7634f44aa31bff6745de67",
+            "ae98fef801cc5122d25a70bd56dd3f1827706248fcada5090d7a796340aa97a4",
         ),
     },
     "healpix_scalar": {
@@ -2510,10 +2516,10 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "faa5b00af524da277d3ba66147c48aaf725677242a61177edec2e491849d28f0",
         ),
         "osx-arm64-py311": (
-            "782d05da139d609fa580119278bcd4dcd399d195342fea4694a0e79749fddab7",
+            "408d7ab12270eb8697ae0f26858190061adc079de5dfd43eca9f1f21daf256a8",
         ),
         "osx-arm64-py312": (
-            "3ac538b40f5eaa6853f7aa75a1a739a013404fdd2b48c89165823b8704edcc01",
+            "ff314251a3af1e806fe76f5ddd56fca80aaa4c18ee2d4597cca786e29c6b8953",
         ),
     },
     "heterogeneous_receptor_bases": {
@@ -2685,12 +2691,16 @@ _GAUSSIAN_PRE_PROJECTION_DIGESTS: dict[str, tuple[str, ...]] = {
 # rime solvers began running under the pinned offline IERS table, and the
 # ``linux-64-py312`` / ``osx-64-py312`` cells were dropped: they depended on
 # astropy 8.0.1's ambient ``IERS_Auto`` table (see the module docstring).
-# The ``healpix_scalar`` and ``healpix_polarized`` ``osx-arm64`` cells (both
-# Python environments, each reproduced in two fresh processes) were re-measured
-# when every Rayleigh-Jeans factor became correctly rounded (exact rational
-# arithmetic, one rounding): the cubes moved by at most 4.1e-16 relative, in 12
-# to 23 of 48 cells. Their ``linux-64-py311`` and ``osx-64-py311`` cells predate
-# that change and fail closed until they are re-measured on those runners.
+# The HEALPix cells were re-measured (two fresh processes each, osx-arm64 py311
+# and py312) when ``PrecisionConfig.double()`` began storing HEALPix maps in
+# float64 (owner decision D08); the cube changed by at most 3e-8 of its peak.
+# Their linux-64 and osx-64 cells still hold the values measured before that
+# change and will fail on those platforms until re-measured there.
+# The same HEALPix osx-arm64 cells were re-measured again (two fresh processes
+# each, py311 and py312) when every Rayleigh-Jeans factor became correctly
+# rounded (exact rational arithmetic, one rounding): the cubes moved by at most
+# 4.1e-16 relative, in 12 to 24 of 48 cells; their linux-64 and osx-64 cells
+# were not re-measured for this change either.
 _POLARIZED_TRANSPORT_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "healpix_polarized": {
         "linux-64-py311": (
@@ -2700,10 +2710,10 @@ _POLARIZED_TRANSPORT_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "2709c4d948ddf2876fc4153b4a8ced70e17d127231fdb211e87ef97807845207",
         ),
         "osx-arm64-py311": (
-            "7c1fd5b4048419fd39ee2276aa2267b03dda600318903e1a5d485d68e2c0d99f",
+            "009727420ead51b273dc4893f9daa2f7e3b056a0407515744addae0d56c82657",
         ),
         "osx-arm64-py312": (
-            "912abb28f0128734254925d510ccde33980ca82d2c2032ccafff3d19eb31a9c8",
+            "3fb0030fadb629ea99a5c28594f24d434e9936f411bd2afeaa2f209f6ee33c6d",
         ),
     },
     "heterogeneous_receptor_bases": {
@@ -2944,26 +2954,31 @@ def test_corrected_polarized_transport_pre_exact_taper_fingerprints(
 # rime solvers began running under the pinned offline IERS table.
 # The cells of the polarized and the Gaussian workloads were re-measured (two
 # fresh processes each) when the tangent derivative became exact.
-# The ``healpix_scalar`` and ``healpix_polarized`` ``osx-arm64`` cells (both
-# Python environments, each reproduced in two fresh processes) were re-measured
-# when every Rayleigh-Jeans factor became correctly rounded (exact rational
-# arithmetic, one rounding): the cubes moved by at most 4.1e-16 relative, in 12
-# to 23 of 48 cells.
+# The HEALPix cells were re-measured (two fresh processes each, osx-arm64 py311
+# and py312) when ``PrecisionConfig.double()`` began storing HEALPix maps in
+# float64 (owner decision D08); the cube changed by at most 3e-8 of its peak.
+# Their linux-64 and osx-64 cells still hold the values measured before that
+# change and will fail on those platforms until re-measured there.
+# The same HEALPix osx-arm64 cells were re-measured again (two fresh processes
+# each, py311 and py312) when every Rayleigh-Jeans factor became correctly
+# rounded (exact rational arithmetic, one rounding): the cubes moved by at most
+# 4.1e-16 relative, in 12 to 24 of 48 cells; their linux-64 and osx-64 cells
+# were not re-measured for this change either.
 _EXACT_TAPER_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "healpix_polarized": {
         "osx-arm64-py311": (
-            "efb8f4d3231f2c081b59ecbb4327db7029a80f98b8e6d18b1a49e1575c4ffcdb",
+            "6a40c8c4d3796a384235e15aacfdabaaad75d448a75a0a2a3369f2be206edfd5",
         ),
         "osx-arm64-py312": (
-            "8ac91829097b06a5382030f44d2f0046210739b21039022df5bf5959506a7490",
+            "fef7a21adecd7a299b38202f8eacb0383e88183dd166a430f689734b7c5fc9a2",
         ),
     },
     "healpix_scalar": {
         "osx-arm64-py311": (
-            "1a91d5deec490141f83f05aab59396c503f231b3943f02b1cf5644ea54dcfe0f",
+            "4bf09426b15c2db94868e5f11832cb14ce88cd42e827d3fb182ab6b0317721b1",
         ),
         "osx-arm64-py312": (
-            "dbc5107fbd1185561d4a4829496611b75edeb8fef23f39bf65473fc0fc8b66a8",
+            "77f811b3b40aa1d1e257b33ea636a27c6e0b5e071d92798c728a3cf6cff9a178",
         ),
     },
     "heterogeneous_receptor_bases": {

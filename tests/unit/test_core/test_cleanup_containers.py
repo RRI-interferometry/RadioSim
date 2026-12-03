@@ -43,12 +43,12 @@ from radiosim.core.sky.containers import (
 
 @pytest.fixture
 def precision() -> PrecisionConfig:
-    return PrecisionConfig.standard()
+    return PrecisionConfig.double()
 
 
 @pytest.fixture
 def fast_precision() -> PrecisionConfig:
-    return PrecisionConfig.fast()
+    return PrecisionConfig.mixed()
 
 
 # ---------------------------------------------------------------------------
@@ -221,7 +221,7 @@ class TestFilterRegionPreservesFields:
             brightness_conversion=BrightnessConversion.RAYLEIGH_JEANS,
             precision=precision,
         )
-        region = SkyRegion.cone(ra_deg=85.0, dec_deg=22.0, radius_deg=10.0)
+        region = SkyRegion.sky_circle(ra_deg=85.0, dec_deg=22.0, radius_deg=10.0)
         filtered = sky.filter_region(region)
 
         assert filtered.model_name == sky.model_name == "orig-name"

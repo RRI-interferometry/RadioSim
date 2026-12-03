@@ -13,10 +13,10 @@ Usage:
 With precision control:
 
 >>> from radiosim.core.precision import PrecisionConfig
->>> get_backend("numpy", precision=PrecisionConfig.standard()).name
+>>> get_backend("numpy", precision=PrecisionConfig.double()).name
 'numpy-cpu'
 
-``PrecisionConfig.precise()`` requests ``float128``, which this backend
+``PrecisionConfig.extended()`` requests ``float128``, which this backend
 rejects with ``BackendNotAvailableError`` wherever the platform does not
 provide that dtype, so it is not shown as an executed example.
 """
@@ -52,7 +52,7 @@ class NumPyBackend(ArrayBackend):
 
         # With precision control:
         >>> from radiosim.core.precision import PrecisionConfig
-        >>> backend = NumPyBackend(precision=PrecisionConfig.fast())
+        >>> backend = NumPyBackend(precision=PrecisionConfig.mixed())
     """
 
     def __init__(
@@ -65,8 +65,8 @@ class NumPyBackend(ArrayBackend):
         ----------
         precision : PrecisionConfig, str, or None
             Precision configuration. Can be:
-            - None: Use the standard precision preset
-            - str: Preset name ("standard", "fast", "precise", "ultra")
+            - None: Use the ``double`` precision preset
+            - str: Preset name ("single", "mixed", "double", "extended")
             - PrecisionConfig: Full configuration object
         """
         self._xp = np

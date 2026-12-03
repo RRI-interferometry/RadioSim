@@ -207,7 +207,7 @@ def _point_oracle(
 
 
 #: The precision the Simulator harness runs at (float64 HEALPix maps).
-FLOAT64_MAPS = PrecisionConfig.standard().with_overrides(
+FLOAT64_MAPS = PrecisionConfig.double().with_overrides(
     sky_model={"healpix_maps": "float64"}
 )
 
@@ -356,7 +356,7 @@ def test_explicit_planck_rejects_non_positive_and_matches_planck_law(
             ref_nside=NSIDE,
             ref_freqs=negative_sky.healpix.frequencies,
             brightness_conversion="planck",
-            precision=PrecisionConfig.standard(),
+            precision=PrecisionConfig.double(),
         )
 
     # A non-finite temperature is outside the Planck domain too.
@@ -460,7 +460,7 @@ def _signed_background_with_source(
             monopole_convention=MonopoleConvention.ABSOLUTE_NO_CMB,
             source_subtraction=SourceSubtractionStatus.NONE,
         ),
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
     )
     return sky, far
 
@@ -476,6 +476,7 @@ def test_subtract_bright_sources_keeps_negative_pixels_under_rayleigh_jeans() ->
         flux_limit_jy=5.0,
         frequency_hz=150e6,
         gate_mode="reference",
+        flux_left_radius_sigma=5.0,
         inpaint_method="minimum_curvature",
     )
     assert result.healpix is not None
@@ -505,6 +506,7 @@ def test_subtract_bright_sources_under_planck_rejects_non_positive_map() -> None
             flux_limit_jy=5.0,
             frequency_hz=150e6,
             gate_mode="reference",
+            flux_left_radius_sigma=5.0,
             inpaint_method="minimum_curvature",
         )
 
@@ -564,7 +566,7 @@ def test_container_and_config_defaults_are_rayleigh_jeans() -> None:
         healpix=HealpixData(
             maps=np.ones((1, 12)), nside=1, frequencies=np.array([100e6])
         ),
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
     )
     assert sky.brightness_conversion is BrightnessConversion.RAYLEIGH_JEANS
     assert sky.healpix is not None

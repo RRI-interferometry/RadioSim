@@ -350,7 +350,7 @@ def test_config_mode_and_python_api_consume_same_backend_and_precision(
         tmp_path,
         valid_config_mapping(
             tmp_path,
-            execution={"backend": "numpy", "precision": {"preset": "fast"}},
+            execution={"backend": "numpy", "precision": {"preset": "mixed"}},
         ),
     )
     api_simulator = RealSimulator.from_yaml(config_path)

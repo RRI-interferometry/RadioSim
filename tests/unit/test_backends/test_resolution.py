@@ -52,10 +52,10 @@ def test_execution_omission_resolves_standard_precision(tmp_path):
     )
 
     assert bundle.runtime.execution.backend_strategy == "numpy"
-    assert bundle.runtime.execution.precision == PrecisionConfig.standard()
+    assert bundle.runtime.execution.precision == PrecisionConfig.double()
 
 
-@pytest.mark.parametrize("preset", ["standard", "fast", "precise", "ultra"])
+@pytest.mark.parametrize("preset", ["single", "mixed", "double", "extended"])
 def test_precision_presets_resolve_deterministically(tmp_path, preset):
     data = valid_config_mapping(
         tmp_path,
@@ -77,7 +77,7 @@ def test_precision_presets_resolve_deterministically(tmp_path, preset):
 def test_complete_precision_override_replaces_document_tree(tmp_path):
     data = valid_config_mapping(
         tmp_path,
-        execution={"precision": {"preset": "fast"}},
+        execution={"precision": {"preset": "mixed"}},
     )
 
     bundle = resolve_config(
@@ -86,10 +86,10 @@ def test_complete_precision_override_replaces_document_tree(tmp_path):
             base_dir=tmp_path,
             invocation_dir=tmp_path,
         ),
-        overrides=SimulationOverrides(precision=PrecisionInput(preset="standard")),
+        overrides=SimulationOverrides(precision=PrecisionInput(preset="double")),
     )
 
-    assert bundle.runtime.execution.precision == PrecisionConfig.standard()
+    assert bundle.runtime.execution.precision == PrecisionConfig.double()
     assert bundle.provenance.override_origins["execution.precision"] == "override"
 
 
@@ -116,7 +116,7 @@ def test_incompatible_precision_override_fails_before_optional_import(
             ),
             overrides=SimulationOverrides(
                 backend=backend,
-                precision=PrecisionInput(coordinates={"uvw": "float128"}),
+                precision=PrecisionInput(sky_model={"flux": "float128"}),
             ),
         )
 
@@ -129,7 +129,7 @@ def test_incompatible_precision_override_fails_before_optional_import(
 @pytest.mark.parametrize(
     "precision",
     [
-        PrecisionConfig.precise(),
+        PrecisionConfig.extended(),
         PrecisionConfig(sky_model=SkyModelPrecision(flux="float128")),
     ],
 )
@@ -157,13 +157,13 @@ def test_auto_backend_never_silently_downgrades_float128(monkeypatch, precision)
 def test_explicit_backend_factory_rejects_float128_without_warning(backend_name):
     with warnings.catch_warnings(record=True) as caught:
         with pytest.raises(BackendNotAvailableError, match="requested precision"):
-            get_backend(backend_name, precision=PrecisionConfig.precise())
+            get_backend(backend_name, precision=PrecisionConfig.extended())
 
     assert not caught
 
 
 def test_explicit_numpy_factory_never_silently_downgrades_float128():
-    precision = PrecisionConfig.precise()
+    precision = PrecisionConfig.extended()
 
     with warnings.catch_warnings(record=True) as caught:
         try:

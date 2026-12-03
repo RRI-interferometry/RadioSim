@@ -200,6 +200,16 @@ def _exact_unit_ratio(unit: Any, target: Any) -> ExactScale:
     return ExactScale(Fraction(astropy_value))
 
 
+def _is_linear_unit(unit: object) -> bool:
+    """True for a unit that scales a quantity (``mK``), not a function unit.
+
+    ``u.Unit("dex(K)")`` returns a logarithmic unit and ``u.Unit("(K, mK)")``
+    a structured one; neither is a :class:`~astropy.units.UnitBase`, whatever
+    astropy's annotations say.
+    """
+    return isinstance(unit, u.UnitBase)
+
+
 def _classify_astropy_unit(
     unit: Any, allowed: tuple[BrightnessUnitKind, ...]
 ) -> tuple[BrightnessUnitKind, ExactScale] | None:
@@ -321,6 +331,15 @@ def parse_brightness_unit(
             return _from_table()
         raise _reject("could not be parsed by astropy.units") from None
 
+    if not _is_linear_unit(parsed):
+        # A logarithmic unit (``dex(K)``, ``mag(K)``, ``dB(K)``) stores the
+        # logarithm of a brightness, and a structured one (``(K, mK)``) several
+        # quantities: neither is a brightness times a scale factor. astropy
+        # would still hand back one number (10 for ``dex(K)``).
+        raise _reject(
+            "is a logarithmic or structured unit, not a brightness that can be "
+            "scaled onto K or Jy"
+        )
     classified = _classify_astropy_unit(parsed, candidate_kinds)
     if classified is None:
         raise _reject("is not a supported brightness unit")
@@ -370,6 +389,88 @@ def healpix_flux_row_to_brightness_temp(
 
 #: Canonical kinds a HEALPix Stokes payload (skyh5 / pyradiosky) may declare.
 HEALPIX_STOKES_UNIT_KINDS: tuple[BrightnessUnitKind, ...] = ("K", "Jy/sr")
+
+
+def _exact_unit_scale(scale: float) -> Fraction:
+    """Return ``scale`` as a rational, undoing astropy's rounding of a prefix.
+
+    A float within 2 ulp of a power of ten is that power of ten: astropy gives
+    1000.0000000000001 for ``kJy/sr``. Any other scale (``Jy/deg2``) is kept.
+    """
+    power_of_ten = Fraction(10) ** round(math.log10(scale))
+    if abs(Fraction(scale) - power_of_ten) <= 2 * Fraction(math.ulp(scale)):
+        return power_of_ten
+    return Fraction(scale)
+
+
+#: Largest ``k`` for which ``10**k`` is exactly a float64 (``5**22 < 2**53``).
+_LARGEST_EXACT_FLOAT_POWER_OF_TEN = 22
+
+
+def _power_of_ten_exponent(exact: Fraction) -> int | None:
+    """Return ``k`` when ``exact`` is ``10**k`` for an integer ``k``, else None."""
+    exponent = round(math.log10(exact))
+    return exponent if exact == Fraction(10) ** exponent else None
+
+
+def _scale_by_power_of_ten_exactly(data: np.ndarray, exponent: int) -> np.ndarray:
+    """Return the correctly rounded ``data * 10**exponent``, element by element.
+
+    Each finite value is split into the integers of
+    :meth:`float.as_integer_ratio` and divided as Python integers, which
+    CPython rounds correctly (subnormal results included); a product too large
+    for a float becomes the infinity of its sign, which is its correct
+    rounding. NaN and infinities pass through, and the sign of zero is kept.
+    This runs in Python, about a microsecond per value, so it is used only
+    where ``10**exponent`` is not a float64.
+    """
+    flat = data.ravel()
+    result = flat.copy()
+    finite = np.isfinite(flat)
+    scaled: list[float] = []
+    if exponent < 0:
+        divisor = 10**-exponent
+        for value in flat[finite].tolist():
+            numerator, denominator = float(value).as_integer_ratio()
+            scaled.append(numerator / (denominator * divisor))
+    else:
+        factor = 10**exponent
+        for value in flat[finite].tolist():
+            numerator, denominator = float(value).as_integer_ratio()
+            try:
+                scaled.append((numerator * factor) / denominator)
+            except OverflowError:
+                scaled.append(math.copysign(math.inf, numerator))
+    result[finite] = np.asarray(scaled, dtype=np.float64)
+    return np.copysign(result, flat).reshape(data.shape)
+
+
+def scale_by_unit(values: np.ndarray, scale: float) -> np.ndarray:
+    """Return ``values`` times a unit's ``scale`` in float64.
+
+    A power-of-ten scale (every SI prefix, ``qK`` to ``QK``) is applied
+    exactly: every result is the correctly rounded product of the stored
+    value and the exact ``10**k``. ``10**abs(k)`` is an exact float64 up to
+    ``abs(k) = 22`` (``10**k`` itself is not, for negative ``k``), so for
+    ``abs(k) <= 22`` the values are divided by ``10**-k`` or multiplied by
+    ``10**k`` in NumPy, which IEEE arithmetic rounds correctly. Beyond that
+    (``q``, ``r``, ``y``, ``Y``, ``R``, ``Q``) no float64 holds ``10**abs(k)``, so
+    :func:`_scale_by_power_of_ten_exactly` computes each value in exact
+    integer arithmetic, more slowly. Multiplying by the float ``0.001`` is not
+    exact: it is one ulp off for some values. Any other scale is multiplied as
+    the float it is.
+    """
+    data = np.asarray(values, dtype=np.float64)
+    exponent = _power_of_ten_exponent(_exact_unit_scale(scale))
+    if exponent is None:
+        return data * scale
+    if exponent < -_LARGEST_EXACT_FLOAT_POWER_OF_TEN:
+        return _scale_by_power_of_ten_exactly(data, exponent)
+    if exponent < 0:
+        return data / float(10**-exponent)
+    if exponent <= _LARGEST_EXACT_FLOAT_POWER_OF_TEN:
+        return data * float(10**exponent)
+    return _scale_by_power_of_ten_exactly(data, exponent)
 
 
 def surface_brightness_to_kelvin(
@@ -426,5 +527,5 @@ def skyh5_stokes_slice_to_kelvin(
             values, scale=parsed.exact_scale, freq_hz=freq_hz
         )
     if parsed.scale != 1.0:
-        values = values * parsed.scale
+        values = scale_by_unit(values, parsed.scale)
     return values

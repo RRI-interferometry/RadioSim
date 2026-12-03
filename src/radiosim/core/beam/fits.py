@@ -1582,12 +1582,13 @@ def _load_fits_handler(  # pyright: ignore[reportUnusedFunction]
         raise TypeError("precision must be an exact PrecisionConfig")
     if type(handler_ordinal) is not int or not 0 <= handler_ordinal <= 9999:
         raise ValueError("handler_ordinal must be an exact integer in [0, 9999]")
-    beam_precision = precision.jones.beam
+    beam_precision = precision.default
     if beam_precision == "float128":
         raise UnsupportedBeamPrecisionError(
             f"BeamFITS {definition.path}: beam precision 'float128' would require "
             "complex256, but accepted files and pyuvdata interpolation provide at "
-            "most complex128; select beam float32 or float64."
+            "most complex128; use a precision whose default is float32 or float64 "
+            "(the single, mixed or double preset)."
         )
     result_dtype = np.dtype(
         np.complex64 if beam_precision == "float32" else np.complex128

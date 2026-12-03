@@ -28,7 +28,7 @@ from radiosim.core.sky.support.healpy import lazy_healpy as hp
 
 @pytest.fixture
 def precision() -> PrecisionConfig:
-    return PrecisionConfig.standard()
+    return PrecisionConfig.double()
 
 
 def _flux_moments(model_name: str, s_min: float, s_max: float) -> tuple[float, float]:
@@ -47,7 +47,7 @@ class TestExtragalacticLoader:
         # The isotropic mode (clustering_amp=0) draws one top-level Poisson
         # count; replicate the RNG stream independently.
         model = DNDS_MODELS["gervasi2008_150mhz"]
-        cone = SkyRegion.cone(ra_deg=180.0, dec_deg=-30.0, radius_deg=10.0)
+        cone = SkyRegion.sky_circle(ra_deg=180.0, dec_deg=-30.0, radius_deg=10.0)
         flux_range = (1e-2, 1e-1)
         expected_n = model.integrated_counts(*flux_range) * cone.area_sr()
         seed = 7
@@ -64,7 +64,7 @@ class TestExtragalacticLoader:
         assert sky.n_point_sources == expected_count
 
     def test_default_population_statistics(self, precision):
-        cone = SkyRegion.cone(ra_deg=180.0, dec_deg=-30.0, radius_deg=10.0)
+        cone = SkyRegion.sky_circle(ra_deg=180.0, dec_deg=-30.0, radius_deg=10.0)
         sky = load_extragalactic_point_sources(
             region=cone,
             seed=11,
@@ -92,7 +92,7 @@ class TestExtragalacticLoader:
         assert np.all(ref_freq == pytest.approx(150e6))
 
     def test_spectral_indices_are_not_clipped(self, precision):
-        cone = SkyRegion.cone(ra_deg=10.0, dec_deg=-45.0, radius_deg=1.0)
+        cone = SkyRegion.sky_circle(ra_deg=10.0, dec_deg=-45.0, radius_deg=1.0)
         sky = load_extragalactic_point_sources(
             region=cone,
             seed=3,
@@ -104,7 +104,7 @@ class TestExtragalacticLoader:
         assert np.all(np.asarray(sky.point.spectral_index) == pytest.approx(5.0))
 
     def test_respects_region_and_partial_coverage(self, precision):
-        cone = SkyRegion.cone(ra_deg=180.0, dec_deg=0.0, radius_deg=5.0)
+        cone = SkyRegion.sky_circle(ra_deg=180.0, dec_deg=0.0, radius_deg=5.0)
         sky = load_extragalactic_point_sources(
             region=cone,
             seed=1,
@@ -134,7 +134,7 @@ class TestExtragalacticLoader:
         assert "Mittal" in prov.notes
 
     def test_healpix_representation(self, precision):
-        cone = SkyRegion.cone(ra_deg=180.0, dec_deg=-30.0, radius_deg=5.0)
+        cone = SkyRegion.sky_circle(ra_deg=180.0, dec_deg=-30.0, radius_deg=5.0)
         sky = load_extragalactic_point_sources(
             flux_range_jy=(5e-2, 1e-1),
             region=cone,
@@ -149,7 +149,7 @@ class TestExtragalacticLoader:
         assert sky.n_frequencies == 2
 
     def test_zero_draw_preserves_provenance(self, precision):
-        cone = SkyRegion.cone(ra_deg=0.0, dec_deg=-89.99, radius_deg=0.001)
+        cone = SkyRegion.sky_circle(ra_deg=0.0, dec_deg=-89.99, radius_deg=0.001)
         model = DNDS_MODELS["gervasi2008_150mhz"]
         flux_range = (10.0, 100.0)
         expected_n = model.integrated_counts(*flux_range) * cone.area_sr()
@@ -214,7 +214,7 @@ class TestExtragalacticLoader:
             )
 
     def test_alternative_dnds_presets_load(self, precision):
-        cone = SkyRegion.cone(ra_deg=90.0, dec_deg=20.0, radius_deg=3.0)
+        cone = SkyRegion.sky_circle(ra_deg=90.0, dec_deg=20.0, radius_deg=3.0)
         for preset in ("mandal2021_lotss_150mhz", "intema2017_tgss_150mhz"):
             sky = load_extragalactic_point_sources(
                 flux_range_jy=(1e-2, 1e-1),
@@ -291,7 +291,7 @@ class TestClusteringSupport:
 
 class TestClusteredLoader:
     def test_clustered_realization_is_seed_reproducible(self, precision):
-        cone = SkyRegion.cone(ra_deg=180.0, dec_deg=-30.0, radius_deg=5.0)
+        cone = SkyRegion.sky_circle(ra_deg=180.0, dec_deg=-30.0, radius_deg=5.0)
         kwargs = {"region": cone, "seed": 21, "precision": precision}
         sky_a = load_extragalactic_point_sources(**kwargs)
         sky_b = load_extragalactic_point_sources(**kwargs)
@@ -332,7 +332,7 @@ class TestClusteredLoader:
         assert var_clustered > 1.3 * var_isotropic
 
     def test_clustered_notes_and_provenance(self, precision):
-        cone = SkyRegion.cone(ra_deg=180.0, dec_deg=-30.0, radius_deg=5.0)
+        cone = SkyRegion.sky_circle(ra_deg=180.0, dec_deg=-30.0, radius_deg=5.0)
         sky = load_extragalactic_point_sources(region=cone, seed=8, precision=precision)
         assert "clustered 2PACF" in sky.provenance.notes
         assert "Mittal" in sky.provenance.notes
@@ -366,7 +366,7 @@ class TestStreamedHealpix:
         # Force many small chunks; the accumulated mean must stay on the
         # analytic value, exercising the chunk-boundary logic.
         monkeypatch.setattr(extragalactic_mod, "_STREAM_CHUNK_SOURCES", 1000)
-        cone = SkyRegion.cone(ra_deg=180.0, dec_deg=-30.0, radius_deg=10.0)
+        cone = SkyRegion.sky_circle(ra_deg=180.0, dec_deg=-30.0, radius_deg=10.0)
         sky = load_extragalactic_point_sources(
             clustering_amp=0.0,
             representation="healpix_map",
@@ -392,7 +392,7 @@ class TestStreamedHealpix:
         assert region_mean_k == pytest.approx(expected_mean_k, rel=0.06)
 
     def test_streamed_clustered_frequency_scaling(self, precision):
-        cone = SkyRegion.cone(ra_deg=180.0, dec_deg=-30.0, radius_deg=5.0)
+        cone = SkyRegion.sky_circle(ra_deg=180.0, dec_deg=-30.0, radius_deg=5.0)
         sky = load_extragalactic_point_sources(
             representation="healpix_map",
             nside=32,

@@ -118,7 +118,7 @@ def _random_icrs(n: int, seed: int) -> tuple[np.ndarray, np.ndarray]:
 
 @pytest.fixture
 def precision() -> PrecisionConfig:
-    return PrecisionConfig.precise()
+    return PrecisionConfig.extended()
 
 
 def _source_lonlat(frame: str) -> tuple[float, float]:

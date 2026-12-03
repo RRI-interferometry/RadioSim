@@ -89,7 +89,7 @@ def test_public_direct_solver_transports_each_source_before_summing(
             stokes_u=np.array([-0.4, 0.5, 0.1]),
             stokes_v=np.array([0.2, -0.1, 0.3]),
             reference_frequency=100e6,
-            precision=PrecisionConfig.standard(),
+            precision=PrecisionConfig.double(),
         )
         coordinates = SkyCoord(
             ra=sky.point.ra_rad * u.rad, dec=sky.point.dec_rad * u.rad
@@ -157,7 +157,7 @@ def test_public_direct_solver_transports_each_source_before_summing(
                 nside=1,
                 frequencies=np.array([100e6]),
             ),
-            precision=PrecisionConfig.standard(),
+            precision=PrecisionConfig.double(),
             brightness_conversion="rayleigh-jeans",
         )
         coordinates = sky.healpix.pixel_coords

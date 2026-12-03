@@ -22,12 +22,12 @@ from radiosim.core.sky import (
     realistic_foreground_sky,
 )
 from radiosim.core.sky.containers.constants import (
-    DEFAULT_BRIGHT_CATALOG_FLUX_MIN_JY,
     DEFAULT_CONFUSION_SPECTRAL_INDEX_DIST,
 )
 from radiosim.core.sky.containers.model import SkyFormat, SkyModel
 from radiosim.io.config import RealisticForegroundSourceConfig
 from tests.fixtures import realistic_foreground_answers as gleam_answers
+from tests.support.catalogue_conventions import former_selection, stated
 
 # The VizieR host every load of this file states (no request leaves the
 # test process: the client is replaced).
@@ -36,7 +36,7 @@ VIZIER_HOST = "vizier.example.invalid"
 
 @pytest.fixture
 def precision() -> PrecisionConfig:
-    return PrecisionConfig.standard()
+    return PrecisionConfig.double()
 
 
 @pytest.fixture
@@ -57,11 +57,16 @@ def fake_pygdsm(monkeypatch):
     monkeypatch.setattr(diffuse_mod, "_resolve_model_class", lambda _p: _FakePyGDSM)
 
 
+# The bright-catalogue floor the recipe used when none was given; it is now
+# required, and tests that do not exercise it state this value.
+FORMER_FLOOR_JY = 3.3
+
+
 def test_recipe_defaults_reference_named_constants():
     sig = inspect.signature(realistic_foreground_sky)
+    # The bright catalogue's flux floor is its flux_limit: required (row 74).
     assert (
-        sig.parameters["bright_catalog_flux_min_jy"].default
-        == DEFAULT_BRIGHT_CATALOG_FLUX_MIN_JY
+        sig.parameters["bright_catalog_flux_min_jy"].default is inspect.Parameter.empty
     )
     assert (
         sig.parameters["confusion_spectral_index_dist"].default
@@ -74,10 +79,16 @@ def test_config_and_recipe_defaults_agree():
         kind="realistic_foreground",
         diffuse="haslam",
         bright_catalogs="gleam",
-        bright_catalog_kwargs={"vizier_host": VIZIER_HOST},
+        bright_catalog_kwargs={"vizier_host": VIZIER_HOST, **stated("gleam_egc")},
+        bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
     )
-    assert config.bright_catalog_flux_min_jy == DEFAULT_BRIGHT_CATALOG_FLUX_MIN_JY
+    assert config.bright_catalog_flux_min_jy == FORMER_FLOOR_JY
     assert config.confusion_spectral_index_dist == DEFAULT_CONFUSION_SPECTRAL_INDEX_DIST
+    with pytest.raises(ValueError, match="bright_catalog_flux_min_jy"):
+        RealisticForegroundSourceConfig(
+            kind="realistic_foreground",
+            bright_catalog_kwargs={"vizier_host": VIZIER_HOST, **stated("gleam_egc")},
+        )
 
 
 def test_recipe_module_imports_without_cycle():
@@ -114,7 +125,7 @@ class TestRecipeHappyPath:
             bright_catalog_flux_min_jy=3.5,
             frequencies=np.array([150e6, 160e6]),
             nside=32,
-            region=SkyRegion.cone(180.0, -30.0, 10.0),
+            region=SkyRegion.sky_circle(180.0, -30.0, 10.0),
             seed=42,
             precision=precision,
         )
@@ -219,7 +230,10 @@ class TestRegistryIntegration:
                 "bright_catalogs": "gleam",
                 "bright_catalog_flux_min_jy": 3.5,
                 "nside": 128,
-                "bright_catalog_kwargs": {"vizier_host": VIZIER_HOST},
+                "bright_catalog_kwargs": {
+                    "vizier_host": VIZIER_HOST,
+                    **stated("gleam_egc"),
+                },
             }
         )
         assert spec.kind == "realistic_foreground"
@@ -380,7 +394,7 @@ class TestRecipeDefaultsAndOptions:
             VIZIER_POINT_CATALOGS["gleam_egc"].freq_mhz * 1e6,
         )
         assert scaled == pytest.approx(3.2944, abs=1e-4)
-        assert scaled <= DEFAULT_BRIGHT_CATALOG_FLUX_MIN_JY
+        assert scaled <= FORMER_FLOOR_JY
 
     def test_default_floor_passes_threshold_chain_at_200_mhz(
         self, precision, fake_pygdsm
@@ -391,6 +405,7 @@ class TestRecipeDefaultsAndOptions:
             frequencies=np.array([150e6]),
             nside=16,
             precision=precision,
+            bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
         )
         assert sky.healpix is not None
         assert sky.brightness_conversion.value == "rayleigh-jeans"
@@ -408,6 +423,7 @@ class TestRecipeDefaultsAndOptions:
                 frequencies=np.array([150e6]),
                 nside=16,
                 precision=precision,
+                bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
             )
 
     def test_pysm3_with_declared_provenance_builds(self, precision, fake_pysm3):
@@ -419,6 +435,7 @@ class TestRecipeDefaultsAndOptions:
             frequencies=np.array([150e6]),
             nside=16,
             precision=precision,
+            bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
         )
         assert sky.healpix is not None
 
@@ -434,6 +451,7 @@ class TestRecipeDefaultsAndOptions:
                 nside=16,
                 include_cmb=True,
                 precision=precision,
+                bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
             )
 
     def test_multiple_bright_catalogs_rejected(self, precision):
@@ -442,6 +460,7 @@ class TestRecipeDefaultsAndOptions:
                 bright_catalogs=["gleam", "nvss"],
                 frequencies=np.array([150e6]),
                 precision=precision,
+                bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
             )
 
     def test_unknown_confusion_preset_rejected_before_loading(self, precision):
@@ -452,7 +471,11 @@ class TestRecipeDefaultsAndOptions:
                 confusion_dn_ds="no_such_preset",
                 frequencies=np.array([150e6]),
                 precision=precision,
-                bright_catalog_kwargs={"vizier_host": VIZIER_HOST},
+                bright_catalog_kwargs={
+                    "vizier_host": VIZIER_HOST,
+                    **stated("gleam_egc"),
+                },
+                bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
             )
 
     def test_confusion_preset_frequency_mismatch_rejected(self, precision, fake_pygdsm):
@@ -466,6 +489,7 @@ class TestRecipeDefaultsAndOptions:
                 frequencies=np.array([150e6]),
                 nside=16,
                 precision=precision,
+                bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
             )
 
     def test_confusion_at_matching_preset_frequency_builds(
@@ -479,9 +503,10 @@ class TestRecipeDefaultsAndOptions:
             confusion_flux_range_jy=(1.0, 3.3),
             frequencies=np.array([150e6]),
             nside=16,
-            region=SkyRegion.cone(180.0, -30.0, 10.0),
+            region=SkyRegion.sky_circle(180.0, -30.0, 10.0),
             seed=1,
             precision=precision,
+            bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
         )
         assert sky.healpix is not None
 
@@ -506,26 +531,56 @@ _Rows = list[tuple[float, float, float]]
 _Replay = type[gleam_answers.ReplayGleamVizier]
 
 
+def _requests_of(name: str) -> list[str]:
+    """The catalogue requests a recipe load of ``name`` makes: its query, then,
+    for a catalogue with an ``all`` selection, its selection report's (row 75;
+    the recipe states the former selection, never ``all``)."""
+    from radiosim.core.sky.registry import VIZIER_POINT_CATALOGS
+
+    entry = VIZIER_POINT_CATALOGS.get(name)
+    reported = entry is not None and "all" in entry.row_selections
+    return [name] * (2 if reported else 1)
+
+
 def _recipe_module() -> Any:
     return importlib.import_module("radiosim.core.sky.recipes.realistic_foreground")
 
 
 def _with_vizier_host(name: str, extra: Any) -> Any:
     """``extra`` with ``vizier_host`` added when ``name`` is a VizieR loader
-    (one that maps the setting), as every VizieR load must state it."""
-    from radiosim.core.sky.registry import loader_registry
+    (one that maps the setting), as every VizieR load must state it, and with
+    the catalogue's former conventions (:func:`stated`) when ``name`` loads a
+    catalogue, as every catalogue load must state them."""
+    from radiosim.core.sky.loaders.vizier.conventions import (
+        catalogue_entry_for_kind,
+    )
+    from radiosim.core.sky.registry import (
+        RACS_CATALOGS,
+        VIZIER_POINT_CATALOGS,
+        loader_registry,
+    )
 
     try:
         fields = loader_registry.definition(name).config_fields
     except (KeyError, ValueError):
         return extra
-    if "vizier_host" not in fields.values():
+    if extra is not None and not isinstance(extra, dict):
         return extra
-    if extra is None:
-        return {"vizier_host": VIZIER_HOST}
-    if isinstance(extra, dict) and "vizier_host" not in extra:
-        return {**extra, "vizier_host": VIZIER_HOST}
-    return extra
+    added: dict[str, Any] = {}
+    if "vizier_host" in fields.values():
+        added["vizier_host"] = VIZIER_HOST
+    entry = catalogue_entry_for_kind(name, extra or {})
+    for key, candidate in [
+        *VIZIER_POINT_CATALOGS.items(),
+        *((f"racs_{band}", e) for band, e in RACS_CATALOGS.items()),
+    ]:
+        if candidate is entry:
+            added.update(stated(key))
+            if former_selection(key) is not None:
+                added["row_selection"] = former_selection(key)
+    if not added:
+        return extra
+    return {**added, **(extra or {})}
 
 
 def _load_bright_catalog(name: str, **kwargs: Any) -> Any:
@@ -678,7 +733,8 @@ class TestWholeSkyBrightCatalog:
         sky = realistic_foreground_sky(
             frequencies=np.array([150e6]),
             precision=precision,
-            bright_catalog_kwargs={"vizier_host": VIZIER_HOST},
+            bright_catalog_kwargs={"vizier_host": VIZIER_HOST, **stated("gleam_egc")},
+            bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
         )
 
         assert sky.healpix is not None and sky.healpix.nside == 128
@@ -701,12 +757,14 @@ class TestWholeSkyBrightCatalog:
     ) -> None:
         from radiosim.core.sky.registry import loader_registry
 
-        # Every default but the VizieR host, which has none.
+        # Every default but the settings that have none: the VizieR host, the
+        # catalogue's conventions and its flux floor.
         loader = loader_registry.resolve_callable("realistic_foreground")
         sky: SkyModel = loader(
             frequencies=np.array([150e6]),
             precision=precision,
-            bright_catalog_kwargs={"vizier_host": VIZIER_HOST},
+            bright_catalog_kwargs={"vizier_host": VIZIER_HOST, **stated("gleam_egc")},
+            bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
         )
 
         assert sky.healpix is not None
@@ -758,7 +816,11 @@ class TestWholeSkyBrightCatalog:
                 "sources": [
                     {
                         "kind": "realistic_foreground",
-                        "bright_catalog_kwargs": {"vizier_host": VIZIER_HOST},
+                        "bright_catalog_kwargs": {
+                            "vizier_host": VIZIER_HOST,
+                            **stated("gleam_egc"),
+                        },
+                        "bright_catalog_flux_min_jy": FORMER_FLOOR_JY,
                     }
                 ]
             },
@@ -785,7 +847,8 @@ class TestWholeSkyBrightCatalog:
             frequencies=frequencies,
             nside=16,
             precision=precision,
-            bright_catalog_kwargs={"vizier_host": VIZIER_HOST},
+            bright_catalog_kwargs={"vizier_host": VIZIER_HOST, **stated("gleam_egc")},
+            bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
         )
         explicit = realistic_foreground_sky(
             frequencies=frequencies,
@@ -793,8 +856,10 @@ class TestWholeSkyBrightCatalog:
             bright_catalog_kwargs={
                 "allow_full_catalog": True,
                 "vizier_host": VIZIER_HOST,
+                **stated("gleam_egc"),
             },
             precision=precision,
+            bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
         )
         flags = [call["allow_full_catalog"] for call in gleam_loader_calls]
         assert flags == [True, True]
@@ -816,8 +881,10 @@ class TestWholeSkyBrightCatalog:
                 bright_catalog_kwargs={
                     "allow_full_catalog": False,
                     "vizier_host": VIZIER_HOST,
+                    **stated("gleam_egc"),
                 },
                 precision=precision,
+                bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
             )
         assert gleam_replay.requests == []
 
@@ -835,8 +902,13 @@ class TestWholeSkyBrightCatalog:
             _ = realistic_foreground_sky(
                 frequencies=np.array([150e6]),
                 nside=16,
-                bright_catalog_kwargs={"max_rows": 50, "vizier_host": VIZIER_HOST},
+                bright_catalog_kwargs={
+                    "max_rows": 50,
+                    "vizier_host": VIZIER_HOST,
+                    **stated("gleam_egc"),
+                },
                 precision=precision,
+                bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
             )
         (call,) = gleam_loader_calls
         assert call["max_rows"] == 50 and call["allow_full_catalog"] is False
@@ -856,8 +928,13 @@ class TestWholeSkyBrightCatalog:
         _ = realistic_foreground_sky(
             frequencies=np.array([150e6]),
             nside=16,
-            bright_catalog_kwargs={"max_rows": 100_000, "vizier_host": VIZIER_HOST},
+            bright_catalog_kwargs={
+                "max_rows": 100_000,
+                "vizier_host": VIZIER_HOST,
+                **stated("gleam_egc"),
+            },
             precision=precision,
+            bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
         )
         (call,) = gleam_loader_calls
         assert call["max_rows"] == 100_000 and call["allow_full_catalog"] is False
@@ -878,9 +955,10 @@ class TestWholeSkyBrightCatalog:
         sky = realistic_foreground_sky(
             frequencies=np.array([150e6]),
             nside=16,
-            region=SkyRegion.cone(180.0, -30.0, 10.0),
+            region=SkyRegion.sky_circle(180.0, -30.0, 10.0),
             precision=precision,
-            bright_catalog_kwargs={"vizier_host": VIZIER_HOST},
+            bright_catalog_kwargs={"vizier_host": VIZIER_HOST, **stated("gleam_egc")},
+            bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
         )
         assert sky.healpix is not None
         (call,) = gleam_loader_calls
@@ -1155,7 +1233,8 @@ def _recipe(**kwargs: Any) -> SkyModel:
     call: dict[str, Any] = {
         "frequencies": np.array([150e6]),
         "nside": 16,
-        "precision": PrecisionConfig.standard(),
+        "precision": PrecisionConfig.double(),
+        "bright_catalog_flux_min_jy": FORMER_FLOOR_JY,
         **kwargs,
     }
     bright = call.get("bright_catalogs", "gleam")
@@ -1171,7 +1250,7 @@ def _haslam_cut_jy(freq_mhz: float) -> float:
     return 2.0 * (freq_mhz / 408.0) ** -0.7
 
 
-_CONE = SkyRegion.cone(180.0, -30.0, 10.0)
+_CONE = SkyRegion.sky_circle(180.0, -30.0, 10.0)
 
 # Survey frequencies (MHz) of each catalogue's flux limit, as published.
 _CATALOG_FREQ_MHZ: list[tuple[str, dict[str, Any], float]] = [
@@ -1228,7 +1307,7 @@ class TestChecksBeforeAnyRequest:
         assert requests_made.diffuse == [] and requests_made.catalog == []
 
         _ = _recipe(bright_catalog_flux_min_jy=cut * (1 + 1e-6), **options)
-        assert len(requests_made.catalog) == 1
+        assert requests_made.catalog == _requests_of(requests_made.catalog[0])
 
     @pytest.mark.parametrize(
         ("band", "freq_mhz"), [("low", 887.5), ("mid", 1367.5), ("high", 1655.5)]
@@ -1275,7 +1354,7 @@ class TestChecksBeforeAnyRequest:
         _ = _recipe(
             bright_catalogs="wenss", bright_catalog_flux_min_jy=(main + polar) / 2
         )
-        assert requests_made.catalog == ["wenss"]
+        assert requests_made.catalog == _requests_of("wenss")
 
     @pytest.mark.parametrize(
         ("band", "preset", "message"),
@@ -1369,7 +1448,7 @@ class TestChecksBeforeAnyRequest:
             model=model,
             nside=16,
             frequencies=np.array([150e6]),
-            precision=PrecisionConfig.standard(),
+            precision=PrecisionConfig.double(),
         )
         assert declared is not None
         assert declared.replace(monopole_k=10.0) == loaded.provenance.replace(
@@ -1474,7 +1553,7 @@ class TestChecksBeforeAnyRequest:
         assert requests_made.diffuse == [] and requests_made.catalog == []
         above = math.nextafter(loaded_jy, math.inf)
         _ = _recipe(bright_catalogs=name, bright_catalog_flux_min_jy=above)
-        assert requests_made.catalog == [name]
+        assert requests_made.catalog == _requests_of(name)
 
     def test_the_refusal_prints_floors_that_differ_differently(
         self, requests_made: _Requests
@@ -1493,7 +1572,7 @@ class TestChecksBeforeAnyRequest:
         """SUMSS still lists a 342 Jy row there, of zero width, which the
         recipe builds (checked live on 2026-12-02)."""
         _ = _recipe(bright_catalogs=name, bright_catalog_flux_min_jy=floor)
-        assert requests_made.catalog == [name]
+        assert requests_made.catalog == _requests_of(name)
 
     @pytest.mark.parametrize("name", ["nvss", "sumss", "tgss", "vlass"])
     @pytest.mark.parametrize(
@@ -1511,7 +1590,7 @@ class TestChecksBeforeAnyRequest:
         _ = _recipe(
             **{"bright_catalogs": name, "bright_catalog_flux_min_jy": 30.0, **options}
         )
-        assert requests_made.catalog == [name]
+        assert requests_made.catalog == _requests_of(name)
 
     def test_test_sources_without_flux_max_fails_before_the_diffuse_map(
         self, requests_made: _Requests
@@ -1611,8 +1690,8 @@ class TestRegionCoverage:
         [
             {"bright_catalog_kwargs": {"region": _CONE}},
             {"bright_catalog_kwargs": {"region": None, "allow_full_catalog": True}},
-            {"diffuse_kwargs": {"region": SkyRegion.cone(62.0, -30.0, 12.0)}},
-            {"diffuse_kwargs": {"region": SkyRegion.cone(60.0, -30.0, 15.0)}},
+            {"diffuse_kwargs": {"region": SkyRegion.sky_circle(62.0, -30.0, 12.0)}},
+            {"diffuse_kwargs": {"region": SkyRegion.sky_circle(60.0, -30.0, 15.0)}},
         ],
         ids=[
             "other-catalog-region",
@@ -1628,20 +1707,30 @@ class TestRegionCoverage:
         gleam_replay: _Replay,
         options: dict[str, Any],
     ) -> None:
-        region = SkyRegion.cone(60.0, -30.0, 12.0)
+        region = SkyRegion.sky_circle(60.0, -30.0, 12.0)
         sky = _recipe(region=region, precision=precision, **options)
         assert sky.provenance.sky_coverage is SkyCoverage.UNKNOWN
 
     @pytest.mark.parametrize(
         "options",
         [
-            {"bright_catalog_kwargs": {"region": SkyRegion.cone(180.0, -30.0, 10.0)}},
-            {"bright_catalog_kwargs": {"region": SkyRegion.cone(540.0, -30.0, 10.0)}},
-            {"diffuse_kwargs": {"region": _CONE}},
-            {"diffuse_kwargs": {"region": SkyRegion.cone(180.0, -30.0, 10.0)}},
             {
-                "bright_catalog_kwargs": {"region": SkyRegion.cone(180.0, -30.0, 10.0)},
-                "diffuse_kwargs": {"region": SkyRegion.cone(180.0, -30.0, 10.0)},
+                "bright_catalog_kwargs": {
+                    "region": SkyRegion.sky_circle(180.0, -30.0, 10.0)
+                }
+            },
+            {
+                "bright_catalog_kwargs": {
+                    "region": SkyRegion.sky_circle(540.0, -30.0, 10.0)
+                }
+            },
+            {"diffuse_kwargs": {"region": _CONE}},
+            {"diffuse_kwargs": {"region": SkyRegion.sky_circle(180.0, -30.0, 10.0)}},
+            {
+                "bright_catalog_kwargs": {
+                    "region": SkyRegion.sky_circle(180.0, -30.0, 10.0)
+                },
+                "diffuse_kwargs": {"region": SkyRegion.sky_circle(180.0, -30.0, 10.0)},
             },
         ],
         ids=[
@@ -1679,9 +1768,9 @@ class TestRegionCoverage:
     @pytest.mark.parametrize(
         "region",
         [
-            SkyRegion.cone(180.0, -30.0, math.nextafter(10.0, 11.0)),
-            SkyRegion.cone(math.nextafter(180.0, 181.0), -30.0, 10.0),
-            SkyRegion.box(180.0, -30.0, 20.0, 20.0),
+            SkyRegion.sky_circle(180.0, -30.0, math.nextafter(10.0, 11.0)),
+            SkyRegion.sky_circle(math.nextafter(180.0, 181.0), -30.0, 10.0),
+            SkyRegion.coordinate_range(170.0, 190.0, -40.0, -20.0),
         ],
         ids=["radius-one-ulp-wider", "centre-one-ulp-east", "box"],
     )
@@ -1723,7 +1812,7 @@ class TestRegionCoverage:
     ) -> None:
         """A diffuse layer that does not fill the region leaves the union with
         GLEAM unknown."""
-        inner = SkyRegion.cone(180.0, -30.0, 5.0).footprint()
+        inner = SkyRegion.sky_circle(180.0, -30.0, 5.0).footprint()
         smooth = _smooth_template_provenance().replace(
             sky_coverage=SkyCoverage.PARTIAL_SKY,
             coverage_fraction=inner.coverage_fraction,
@@ -1745,7 +1834,9 @@ def test_yaml_bright_catalog_kwargs_accept_the_opt_in_switches() -> None:
                 "allow_full_catalog": False,
                 "max_rows": 5,
                 "vizier_host": VIZIER_HOST,
+                **stated("gleam_egc"),
             },
+            "bright_catalog_flux_min_jy": FORMER_FLOOR_JY,
         }
     )
     _name, kwargs = spec.to_loader_request(frequencies=[150e6])
@@ -1753,6 +1844,7 @@ def test_yaml_bright_catalog_kwargs_accept_the_opt_in_switches() -> None:
         "allow_full_catalog": False,
         "max_rows": 5,
         "vizier_host": VIZIER_HOST,
+        **stated("gleam_egc"),
     }
 
 
@@ -1763,7 +1855,10 @@ def test_a_vizier_bright_catalog_without_a_host_is_refused_before_any_request(
     ``vizier_host`` nothing is requested, neither map nor catalogue."""
     with pytest.raises(ValueError, match=r"bright_catalog_kwargs\['vizier_host'\]"):
         _ = realistic_foreground_sky(
-            frequencies=np.array([150e6]), nside=16, precision=precision
+            frequencies=np.array([150e6]),
+            nside=16,
+            precision=precision,
+            bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
         )
     assert gleam_replay.requests == []
 
@@ -1778,7 +1873,11 @@ def test_the_stated_host_reaches_the_bright_catalog_load(
         frequencies=np.array([150e6]),
         nside=16,
         precision=precision,
-        bright_catalog_kwargs={"vizier_host": "vizier.idia.ac.za"},
+        bright_catalog_kwargs={
+            "vizier_host": "vizier.idia.ac.za",
+            **stated("gleam_egc"),
+        },
+        bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
     )
     (catalog,) = [sky for sky in recipe_components[0] if sky.point is not None]
     assert catalog.provenance.notes is not None

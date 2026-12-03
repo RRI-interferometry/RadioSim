@@ -91,6 +91,12 @@ class SkyProvenance:
         (e.g. ``"gaussian_fit_inpaint"``, ``"catalog_masking"``).
     notes
         Free-form provenance notes (e.g. paper reference or pipeline tag).
+    reader_conventions
+        Conventions a file reader was told for this payload because the file
+        alone does not fix them, as ``(source, name, value)`` triples: for
+        example ``("bbs:sky.txt", "plain_angle_unit", "deg")``. A reader
+        records a convention only when the file needed it. Empty for a payload
+        no reader needed one for.
     """
 
     flux_completeness_jy: tuple[float, float] | None = None
@@ -112,6 +118,32 @@ class SkyProvenance:
     """Seed of the random generator used to draw a stochastic payload
     (e.g. Poisson confusion). Recorded so a realization is reproducible from
     its own metadata. ``None`` for deterministic models."""
+    reader_conventions: tuple[tuple[str, str, str], ...] = ()
+
+    @field_validator("reader_conventions", mode="before")
+    @classmethod
+    def _coerce_reader_conventions(cls, v: object) -> tuple[tuple[str, str, str], ...]:
+        if v is None:
+            return ()
+        if isinstance(v, (str, bytes)) or not isinstance(v, (list, tuple)):
+            raise TypeError(
+                "SkyProvenance.reader_conventions must be a sequence of "
+                f"(source, name, value) triples, got {type(v).__name__}."
+            )
+        triples: list[tuple[str, str, str]] = []
+        for item in v:  # pyright: ignore[reportUnknownVariableType]
+            if (
+                not isinstance(item, (list, tuple))
+                or len(item) != 3  # pyright: ignore[reportUnknownArgumentType]
+                or not all(isinstance(part, str) for part in item)  # pyright: ignore[reportUnknownVariableType]
+            ):
+                raise TypeError(
+                    "SkyProvenance.reader_conventions entries must be "
+                    f"(source, name, value) string triples, got {item!r}."
+                )
+            source, name, value = item  # pyright: ignore[reportUnknownVariableType]
+            triples.append((str(source), str(name), str(value)))  # pyright: ignore[reportUnknownArgumentType]
+        return tuple(triples)
 
     @field_validator("monopole_convention", mode="before")
     @classmethod

@@ -93,10 +93,16 @@ def dp3_fraction_and_angle(stokes_i0, q, u, terms, rotation_measure, lambda_ref)
 # ---------------------------------------------------------------------------
 
 
-def _load(tmp_path: Path, columns: str, *rows: str, name: str = "pol.skymodel"):
+def _load(
+    tmp_path: Path,
+    columns: str,
+    *rows: str,
+    name: str = "pol.skymodel",
+    **conventions: str,
+):
     path = tmp_path / name
     path.write_text(f"# ({columns}) = format\n" + "\n".join(rows) + "\n")
-    return load_bbs(str(path), precision=PrecisionConfig.standard())
+    return load_bbs(str(path), precision=PrecisionConfig.double(), **conventions)
 
 
 def _loaded_qu(point, nu):
@@ -418,6 +424,26 @@ def test_qu_at_reference_wavelength_reproduce_the_given_qu_there(tmp_path):
     assert math.hypot(loaded[0] - q, loaded[1] - u) <= bound
 
 
+@pytest.mark.parametrize("terms", ["[]", ""], ids=["empty-list", "empty-field"])
+def test_qu_at_reference_wavelength_without_spectral_terms_are_reproduced(
+    tmp_path, terms
+):
+    """D23 item 2: a logarithmic row with no SpectralIndex returns its own Q/U.
+
+    The fraction and Stokes I use the same flat spectrum, so at
+    ``nu = c / lambda_ref`` the stored row gives back the file's Q and U.
+    """
+    q, u, rotation_measure, lambda_ref = 0.3, 0.4, 5.0, 1.5
+    row = (
+        f"flat, POINT, 01:00:00, +10.00.00, 2.0, , {terms}, true, "
+        f"{q!r}, {u!r}, {rotation_measure!r}, {lambda_ref!r}"
+    )
+    point = _load(tmp_path, QU_WAVELENGTH_COLUMNS, row).point
+    loaded = _loaded_qu(point, C_LIGHT / lambda_ref)
+    bound = _rounding_bound(rotation_measure, lambda_ref) * math.hypot(q, u)
+    assert math.hypot(loaded[0] - q, loaded[1] - u) <= bound
+
+
 def test_reference_wavelength_on_an_ordinary_row_follows_calc_rm_param(tmp_path):
     """DP3 takes I at the reference wavelength from the logarithmic formula even
     for a ``LogarithmicSI=false`` row (calcRMParam); RadioSim follows it."""
@@ -593,7 +619,12 @@ def test_fixed_polarization_values_apply_to_every_row(tmp_path):
         + ", PolarizedFraction=fixed'0.35', PolarizationAngle=fixed'1.1', "
         "RotationMeasure"
     )
-    point = _load(tmp_path, columns, _row("f", 10.0, LOG_TERMS, True, "-4.0")).point
+    point = _load(
+        tmp_path,
+        columns,
+        _row("f", 10.0, LOG_TERMS, True, "-4.0"),
+        empty_field_convention="dp3",
+    ).point
 
     def expected(nu):
         stokes_i = dp3_stokes_i(10.0, LOG_TERMS, nu, logarithmic=True)
@@ -721,7 +752,7 @@ def test_healpix_route_follows_dp3(tmp_path):
     path = tmp_path / "mixed.skymodel"
     path.write_text(f"# ({MIXED_COLUMNS}) = format\n" + "\n".join(MIXED_ROWS) + "\n")
     # The preset that keeps HEALPix maps in float64.
-    sky = load_bbs(str(path), precision=PrecisionConfig.precise())
+    sky = load_bbs(str(path), precision=PrecisionConfig.extended())
     nside = 8
     maps = materialize_healpix_model(
         sky, nside=nside, frequencies=np.array(FREQUENCIES_HZ)
@@ -750,8 +781,8 @@ def test_healpix_route_follows_dp3(tmp_path):
 
 @pytest.mark.parametrize(
     "precision",
-    [PrecisionConfig.standard(), PrecisionConfig.fast()],
-    ids=["standard", "fast"],
+    [PrecisionConfig.double(), PrecisionConfig.mixed()],
+    ids=["double", "mixed"],
 )
 def test_dp3_polarization_forms_survive_write_bbs(tmp_path, precision):
     """load -> write -> load keeps every bit, and the result is still DP3's."""
@@ -799,6 +830,7 @@ def test_qu_without_rotation_measure_are_stored_as_written(tmp_path):
         BASE_COLUMNS + ", Q, U, V",
         _row("a", 5.0, LOG_TERMS, True, "0.3", "-0.7", "0.1", ref_freq="150e6"),
         _row("b", 2.0, LOG_TERMS, True, "", "", "", ref_freq="150e6"),
+        polarization_spectrum="follows_stokes_i",
     )
     point = sky.point
     np.testing.assert_array_equal(point.stokes_q, [0.3, 0.0])
@@ -817,7 +849,7 @@ def test_legacy_fixed_columns_have_no_reference_for_a_spectrum(tmp_path, terms):
         match=r"fixed\.skymodel, line 1: BBS source '': .* needs a positive "
         r"ReferenceFrequency, and the row has 0 Hz\. In the numeric layout",
     ):
-        load_bbs(str(path), precision=PrecisionConfig.standard())
+        load_bbs(str(path), precision=PrecisionConfig.double())
 
 
 @pytest.mark.parametrize(("q", "u", "v"), [("0", "0", "0"), ("0", "0", "0.4")])
@@ -826,7 +858,7 @@ def test_legacy_fixed_columns_rotate_nothing_without_q_or_u(tmp_path, q, u, v):
     beside a Stokes V (decision D09 item 1, as the owner accepted it)."""
     path = tmp_path / "fixed.skymodel"
     path.write_text(f"10.0 20.0 5.0 {q} {u} {v} 0 0 3.0 0 0 0\n")
-    point = load_bbs(str(path), precision=PrecisionConfig.standard()).point
+    point = load_bbs(str(path), precision=PrecisionConfig.double()).point
     np.testing.assert_array_equal(point.ref_freq, [0.0])
     np.testing.assert_array_equal(point.stokes_v, [float(v)])
     np.testing.assert_array_equal(point.polarization.rotation_measure, [3.0])
@@ -836,7 +868,7 @@ def test_legacy_fixed_columns_carry_a_reference_frequency(tmp_path):
     """The seventh column of the 12-column form is the reference frequency."""
     path = tmp_path / "fixed.skymodel"
     path.write_text("10.0 20.0 5.0 0.5 -0.2 0.1 150e6 -0.7 3.0 0 0 0\n")
-    point = load_bbs(str(path), precision=PrecisionConfig.standard()).point
+    point = load_bbs(str(path), precision=PrecisionConfig.double()).point
     np.testing.assert_array_equal(point.ref_freq, [150e6])
     np.testing.assert_array_equal(point.spectral_index, [-0.7])
     np.testing.assert_array_equal(point.polarization.rotation_measure, [3.0])
@@ -846,7 +878,7 @@ def test_legacy_fixed_columns_load_flat_sources(tmp_path):
     """Files without a format line are outside DP3's rules and load as before."""
     path = tmp_path / "fixed.skymodel"
     path.write_text("10.0 20.0 5.0 0.5 -0.2 0.1 0 0 0 0 0 0\n")
-    point = load_bbs(str(path), precision=PrecisionConfig.standard()).point
+    point = load_bbs(str(path), precision=PrecisionConfig.double()).point
     np.testing.assert_array_equal(point.stokes_q, [0.5])
     np.testing.assert_array_equal(point.stokes_u, [-0.2])
     np.testing.assert_array_equal(point.ref_freq, [0.0])
@@ -1153,7 +1185,7 @@ def test_simulator_visibilities_match_explicit_reference_stokes(tmp_path, monkey
             rotation_measure=rotation_measure,
             ref_freq=np.full(3, NU0_HZ),
             model_name="explicit",
-            precision=PrecisionConfig.standard(),
+            precision=PrecisionConfig.double(),
         )
 
     explicit = explicit_sky(q0, u0)

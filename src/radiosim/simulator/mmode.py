@@ -51,6 +51,8 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 __all__ = [
     "MMODE_APERTURE_PHYSICS_CODE",
     "MMODE_APERTURE_PHYSICS_MESSAGE",
+    "MMODE_FIXED_POLARIZATION_CODE",
+    "MMODE_FIXED_POLARIZATION_MESSAGE",
     "MMODE_M1_SCALAR_ONLY_CODE",
     "MMODE_M1_SCALAR_ONLY_MESSAGE",
     "MMODE_POINT_MORPHOLOGY_CODE",
@@ -91,6 +93,14 @@ MMODE_APERTURE_PHYSICS_MESSAGE: Final = (
     "execution.simulator='mmode' does not yet support beams.aperture_physics "
     "support legs or a Zernike surface; use rime or remove them. A central "
     "blockage alone is supported."
+)
+
+#: The exact ``mmode_fixed_polarization`` code and message.
+MMODE_FIXED_POLARIZATION_CODE: Final = "mmode_fixed_polarization"
+MMODE_FIXED_POLARIZATION_MESSAGE: Final = (
+    "execution.simulator='mmode' scales Q, U and V with Stokes I; a point "
+    "source whose polarization stays fixed in Jy (fixed_polarization_mask, as "
+    "a BBS file read with polarization_spectrum='fixed') requires rime."
 )
 
 #: How many offending rows a morphology hint names before it only counts.
@@ -364,6 +374,7 @@ class MModeSimulator(VisibilitySimulator):
         stopgap = (
             *_request_morphology_issues(request),
             *aperture_physics_issues(request.beam_system.state.resolved.assignments),
+            *_request_fixed_polarization_issues(request),
         )
         if stopgap:
             public = solver._rejects_public_capability(  # pyright: ignore[reportPrivateUsage]
@@ -579,6 +590,34 @@ def aperture_physics_issues(assignments: Sequence[Any]) -> tuple[ConfigIssue, ..
             MMODE_APERTURE_PHYSICS_CODE,
             MMODE_APERTURE_PHYSICS_MESSAGE,
             hint,
+            stage="unsupported",
+        ),
+    )
+
+
+def _request_fixed_polarization_issues(
+    request: SkySolveRequest,
+) -> tuple[ConfigIssue, ...]:
+    """Refuse point sources whose polarization stays fixed in Jy.
+
+    The m-mode kernel scales every Stokes parameter of a power-law source with
+    Stokes I, so a row marked by ``fixed_polarization_mask`` would be solved
+    with a polarization spectrum it does not have.
+    """
+    from radiosim.io.config import ConfigIssue
+
+    arrays = request.source_arrays
+    if arrays is None:
+        return ()
+    mask = arrays.get("fixed_polarization_mask")
+    if mask is None or not bool(np.any(mask)):
+        return ()
+    return (
+        ConfigIssue(
+            "sky_model",
+            MMODE_FIXED_POLARIZATION_CODE,
+            MMODE_FIXED_POLARIZATION_MESSAGE,
+            f"{int(np.sum(mask))} source(s) carry it.",
             stage="unsupported",
         ),
     )

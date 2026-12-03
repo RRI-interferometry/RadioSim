@@ -119,6 +119,11 @@ def hour_angle_from_lst(
     return _wrap_to_pi(float(local_sidereal_time_rad) - np.asarray(ra_rad))
 
 
+# |sin(dec)| above which ``equatorial_from_horizontal`` uses its
+# well-conditioned forms: cos(dec) < 1/2, dec beyond 60 degrees.
+_NEAR_POLE_SIN_DECLINATION = math.sqrt(3.0) / 2.0
+
+
 def equatorial_from_horizontal(
     *,
     alt_rad: Any,
@@ -141,10 +146,12 @@ def equatorial_from_horizontal(
     harmless because every direction-dependent use of ``H`` is multiplied by
     ``cos(dec)``.
     """
-    altitude = np.asarray(alt_rad, dtype=np.float64)
-    azimuth = np.asarray(az_rad, dtype=np.float64)
-    sin_latitude = math.sin(float(latitude_rad))
-    cos_latitude = math.cos(float(latitude_rad))
+    altitude, azimuth = np.broadcast_arrays(
+        np.asarray(alt_rad, dtype=np.float64), np.asarray(az_rad, dtype=np.float64)
+    )
+    latitude = float(latitude_rad)
+    sin_latitude = math.sin(latitude)
+    cos_latitude = math.cos(latitude)
 
     sin_altitude = np.sin(altitude)
     cos_altitude = np.cos(altitude)
@@ -153,12 +160,40 @@ def equatorial_from_horizontal(
     sin_declination = sin_latitude * sin_altitude + cos_latitude * (
         cos_altitude * cos_azimuth
     )
-    declination = np.arcsin(np.clip(sin_declination, -1.0, 1.0))
-    hour_angle = np.arctan2(
-        -cos_altitude * np.sin(azimuth),
-        cos_latitude * sin_altitude - sin_latitude * cos_altitude * cos_azimuth,
+    east_component = -cos_altitude * np.sin(azimuth)
+    meridian_component = np.asarray(
+        cos_latitude * sin_altitude - sin_latitude * cos_altitude * cos_azimuth
     )
-    return hour_angle, declination
+    declination = np.asarray(np.arcsin(np.clip(sin_declination, -1.0, 1.0)))
+    # The meridian component cancels next to a celestial pole, and the arcsine
+    # of sin(dec) loses precision there: both err by about 1e-16 / cos(dec).
+    # Where cos(dec) < 1/2 they are formed again without cancellation; every
+    # other direction keeps the bits of the expressions above. The north
+    # celestial pole lies at (alt, az) = (lat, 0) and the south one at
+    # (-lat, pi), so next to the pole on the side of sin(dec),
+    # sin(alt -+ lat) +- 2 sin(lat) cos(alt) {sin, cos}^2(az / 2) has an exact
+    # difference alt -+ lat and no term larger than cos(dec), also at a site
+    # near a geographic pole, where the azimuth of such a direction is
+    # arbitrary. cos(dec) is then the length of the (meridian, east) pair.
+    near_pole = np.abs(sin_declination) > _NEAR_POLE_SIN_DECLINATION
+    if np.any(near_pole):
+        half_azimuth = 0.5 * azimuth[near_pole]
+        altitude_near = altitude[near_pole]
+        cos_altitude_near = cos_altitude[near_pole]
+        well_conditioned = np.where(
+            sin_declination[near_pole] >= 0.0,
+            np.sin(altitude_near - latitude)
+            + 2.0 * sin_latitude * cos_altitude_near * np.sin(half_azimuth) ** 2,
+            np.sin(altitude_near + latitude)
+            - 2.0 * sin_latitude * cos_altitude_near * np.cos(half_azimuth) ** 2,
+        )
+        meridian_component[near_pole] = well_conditioned
+        declination[near_pole] = np.arctan2(
+            sin_declination[near_pole],
+            np.hypot(well_conditioned, east_component[near_pole]),
+        )
+    hour_angle = np.arctan2(east_component, meridian_component)
+    return hour_angle, declination[()]
 
 
 @dataclass(frozen=True, eq=False)

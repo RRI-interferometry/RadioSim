@@ -1196,3 +1196,29 @@ MALS_DR1_SIGMA20_SPW9: tuple[float, ...] = (
     49.42,  # J235722.47-073134.3
     71.80,  # J235914.02+192420.6
 )
+
+#: The pointings the DR1 paper marks in its table of all L-band pointings
+#: (Deka et al. 2024, Table 5; VizieR ``J/ApJS/270/33/tablea1`` column
+#: ``flag``, read on the CfA mirror on 2026-12-03), with the spectral windows
+#: the mark concerns. ``*`` (the paper's star): "We excluded from this
+#: analysis 12 pointings (marked as ⋆ in Table 5) based on unusually high rms
+#: in the SPW2 images" (Sect. 5.2.1), so SPW2. ``d`` (the paper's dagger, its
+#: note not read): J0211+1707 and J1833-2103, "the pointings with extreme flux
+#: density offsets" (Sect. 5.3; ~30% median offsets, Sect. 4.2), tied to no
+#: window, so both.
+MALS_DR1_FLAGGED_POINTINGS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("J002546.66-124725.2", "*", ("spw2",)),
+    ("J010838.77+140428.4", "*", ("spw2",)),
+    ("J021148.77+170723.2", "d", ("spw2", "spw9")),
+    ("J052531.29-455755.4", "*", ("spw2",)),
+    ("J124448.99-044610.2", "*", ("spw2",)),
+    ("J131139.29-221641.2", "*", ("spw2",)),
+    ("J133739.83-125724.6", "*", ("spw2",)),
+    ("J164950.51+062653.3", "*", ("spw2",)),
+    ("J183339.98-210339.9", "d", ("spw2", "spw9")),
+    ("J195302.23-203633.0", "*", ("spw2",)),
+    ("J212923.02-430828.5", "*", ("spw2",)),
+    ("J215800.88+092546.4", "*", ("spw2",)),
+    ("J223826.48-134422.6", "*", ("spw2",)),
+    ("J231634.61+042940.2", "*", ("spw2",)),
+)

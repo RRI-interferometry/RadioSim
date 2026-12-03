@@ -326,10 +326,10 @@ def test_healpix_to_point_precision_fast_float32():
         150e6,
         "rayleigh-jeans",
         warn=False,
-        precision=PrecisionConfig.fast(),
+        precision=PrecisionConfig.mixed(),
     )
-    flux_dt = PrecisionConfig.fast().sky_model.get_dtype("flux")
-    pos_dt = PrecisionConfig.fast().sky_model.get_dtype("source_positions")
+    flux_dt = PrecisionConfig.mixed().sky_model.get_dtype("flux")
+    pos_dt = PrecisionConfig.mixed().sky_model.get_dtype("source_positions")
     assert arrays["flux"].dtype == flux_dt
     assert arrays["stokes_q"].dtype == flux_dt
     assert arrays["ra_rad"].dtype == pos_dt

@@ -104,7 +104,7 @@ def valid_config_mapping(
         "execution": {
             "backend": "numpy",
             "offline": True,
-            "precision": {"preset": "standard"},
+            "precision": {"preset": "double"},
             "simulator": "rime",
         },
         "workflow": {
@@ -268,7 +268,7 @@ def legacy_runtime_config_mapping(
             "sky_representation": "point_sources",
         },
         "compute": {"backend": "numpy", "offline": True},
-        "precision": {"preset": "standard"},
+        "precision": {"preset": "double"},
         "output": {
             "simulation_data_dir": str(tmp_path / "output"),
             "simulation_subdir": "run",

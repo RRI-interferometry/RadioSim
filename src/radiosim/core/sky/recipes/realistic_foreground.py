@@ -37,15 +37,20 @@ from ..containers import (
     SkyCoverage,
     SkyProvenance,
     SourceSubtractionStatus,
+    SubtractionGateMode,
 )
 from ..containers.constants import (
-    DEFAULT_BRIGHT_CATALOG_FLUX_MIN_JY,
     DEFAULT_CONFUSION_SPECTRAL_INDEX_DIST,
 )
 from ..containers.model import SkyFormat, SkyModel
 from ..loaders.diffuse import declared_diffuse_provenance
 from ..loaders.synthetic import load_poisson_confusion
-from ..operations.region import BoxRegion, ConeRegion, SkyRegion
+from ..operations.region import (
+    CoordinateRangeRegion,
+    SkyCircleRegion,
+    SkyRectangleRegion,
+    SkyRegion,
+)
 from ..registry import (
     RACS_CATALOGS,
     VIZIER_POINT_CATALOGS,
@@ -433,12 +438,19 @@ def _degrees(angle: object) -> float:
 
 
 def _region_parameters(region: SkyRegion) -> tuple[float, ...] | None:
-    """The numbers a cone or box region is built from, in degrees, else
-    ``None``."""
-    if isinstance(region, ConeRegion):
+    """The numbers a sky circle, coordinate range or sky rectangle is built
+    from, in degrees, else ``None``."""
+    if isinstance(region, SkyCircleRegion):
         centre = cast(Any, region.center)
         return (_degrees(centre.ra), _degrees(centre.dec), _degrees(region.radius))
-    if isinstance(region, BoxRegion):
+    if isinstance(region, CoordinateRangeRegion):
+        return (
+            region.ra_min_deg,
+            region.ra_max_deg,
+            region.dec_min_deg,
+            region.dec_max_deg,
+        )
+    if isinstance(region, SkyRectangleRegion):
         centre = cast(Any, region.center)
         return (
             _degrees(centre.ra),
@@ -450,9 +462,10 @@ def _region_parameters(region: SkyRegion) -> tuple[float, ...] | None:
 
 
 def _same_region(a: object, b: SkyRegion) -> bool:
-    """Whether ``a`` is the region ``b``: the same object, or a cone or a box
-    built from the same numbers (after the region's own normalization: right
-    ascension wrapped into [0, 360), a box clamped to 360 by 180 degrees).
+    """Whether ``a`` is the region ``b``: the same object, or a sky circle,
+    coordinate range or sky rectangle of the same kind built from the same
+    numbers (after the region's own normalization: a centre's right ascension
+    wrapped into [0, 360)).
 
     Any other region, a union among them, is the same only as the same object.
     ``SkyRegion`` defines no equality of its own, so ``==`` tests identity.
@@ -536,6 +549,7 @@ def _check_threshold_chain(
     bright_catalog_freqs_hz: tuple[float, ...],
     confusion_flux_range_jy: tuple[float, float] | None,
     diffuse_provenance: SkyProvenance | None,
+    diffuse_frequencies_hz: tuple[float, ...],
 ) -> None:
     """Validate that bright catalog / confusion / diffuse subtraction tile the
     flux axis without overlap.
@@ -546,6 +560,17 @@ def _check_threshold_chain(
     frequency raises only if it fails at every one of them, so it is skipped
     when there is none. ``diffuse_provenance`` is ``None`` while the diffuse
     subtraction is unknown.
+
+    A diffuse map subtracted with ``gate_mode="reference"`` lacks a source in
+    every channel once it reaches the threshold at the threshold frequency, so
+    the catalog must not reach below that threshold scaled to its own frequency
+    (those sources would be counted twice). A map subtracted with
+    ``gate_mode="per_channel"`` lacks a source in each channel
+    (``diffuse_frequencies_hz``) where the source reaches the threshold there;
+    the combine cuts the catalog to the same channels, so a fainter catalog
+    floor counts nothing twice, but the catalog must reach down to the lowest
+    of the per-channel thresholds scaled to its frequency, or a source removed
+    from the map in some channel may be in neither layer.
 
     Raises
     ------
@@ -599,6 +624,33 @@ def _check_threshold_chain(
     ):
         return
     threshold_jy = diffuse_provenance.source_subtraction_threshold_jy
+    if (
+        diffuse_provenance.source_subtraction_gate_mode
+        is SubtractionGateMode.PER_CHANNEL
+    ):
+        lowest, freq_hz = max(
+            (
+                min(
+                    scale_flux_power_law(threshold_jy, channel_hz, cat_hz)
+                    for channel_hz in diffuse_frequencies_hz
+                ),
+                cat_hz,
+            )
+            for cat_hz in bright_catalog_freqs_hz
+        )
+        if bright_catalog_flux_min_jy > lowest + 1e-12:
+            raise ValueError(
+                "Threshold-chain violation: bright_catalog_flux_min_jy="
+                f"{bright_catalog_flux_min_jy:g} Jy is above the diffuse map's "
+                f"per-channel subtraction threshold of {threshold_jy:g} Jy, which "
+                "scaled from its channels to the catalog's "
+                f"{freq_hz / 1e6:.1f} MHz reference reaches down to "
+                f"~{lowest:g} Jy: a source removed from the map in some channel "
+                "may be in neither layer. Lower bright_catalog_flux_min_jy to at "
+                "most the lowest scaled threshold (the combine cuts the catalog "
+                "to the map's channels, so a fainter floor counts nothing twice)."
+            )
+        return
     threshold_freq_hz = diffuse_provenance.source_subtraction_freq_hz
     thresh_at_cat, freq_hz = min(
         (
@@ -680,7 +732,7 @@ def realistic_foreground_sky(
     diffuse_kwargs: dict[str, Any] | None = None,
     bright_catalogs: str = "gleam",
     bright_catalog_kwargs: dict[str, Any] | None = None,
-    bright_catalog_flux_min_jy: float = DEFAULT_BRIGHT_CATALOG_FLUX_MIN_JY,
+    bright_catalog_flux_min_jy: float,
     confusion_flux_range_jy: tuple[float, float] | None = None,
     confusion_dn_ds: str = "franzen2019_gleam_154mhz",
     confusion_spectral_index_dist: tuple[
@@ -744,11 +796,12 @@ def realistic_foreground_sky(
         result's coverage stay whole-sky.
     bright_catalog_flux_min_jy
         Flux floor (Jy) for the bright catalog at its native reference
-        frequency. Must be at least the diffuse subtraction threshold scaled
-        to that frequency; the default (3.3 Jy) satisfies this for the default
-        ``haslam`` + ``gleam`` pair, and a lower floor raises, before any
-        request when the registry states both the diffuse subtraction and the
-        catalog's frequency. The floor also bounds the whole-sky download. A
+        frequency, sent to the catalogue as its ``flux_limit``; required, with
+        no default. Must be at least the diffuse subtraction threshold scaled
+        to that frequency (3.294 Jy for ``haslam``'s 2 Jy at 408 MHz scaled to
+        ``gleam``'s 200 MHz with ``SYNCHROTRON_SPECTRAL_INDEX``), and a lower
+        floor raises, before any request when the registry states both the
+        diffuse subtraction and the catalog's frequency. The floor also bounds the whole-sky download. A
         ``flux_limit`` in ``bright_catalog_kwargs`` replaces the floor sent to
         the loader, not the one checked.
     confusion_flux_range_jy
@@ -777,7 +830,8 @@ def realistic_foreground_sky(
         Optional sky region restricting every loader. ``None`` (the default)
         builds the whole sky. The combined sky's coverage is the region when
         ``bright_catalog_kwargs`` and ``diffuse_kwargs`` give no other
-        ``region`` (a cone or box built from the same numbers counts as the
+        ``region`` (a sky circle, coordinate range or sky rectangle built from
+        the same numbers counts as the
         same; a union only as the same object) and the diffuse loader declares
         full-sky coverage or a footprint containing the region's. Otherwise it
         is what the merge of the layers' footprints gives: ``UNKNOWN`` beside a
@@ -859,6 +913,7 @@ def realistic_foreground_sky(
             bright_catalog_freqs_hz=freqs_hz,
             confusion_flux_range_jy=confusion_flux_range_jy,
             diffuse_provenance=diffuse_provenance,
+            diffuse_frequencies_hz=tuple(float(f) for f in freqs),
         )
         if confusion_model is not None:
             _check_confusion_frequency(freqs_hz, confusion_model)

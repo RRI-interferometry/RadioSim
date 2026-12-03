@@ -37,6 +37,35 @@ else:
 
 _NATURAL_ORDER_CHUNK = 1 << 20
 
+#: A duplicate check marks each value in a boolean array spanning the values
+#: when that span is at most this many times the number of values; a wider
+#: span is checked by sorting.
+_DUPLICATE_FLAG_SPAN_FACTOR = 8
+
+
+def _has_duplicates(indices: np.ndarray) -> bool:
+    """True when two entries of the 1-D integer array ``indices`` are equal.
+
+    The answer is that of ``np.unique(indices).size != indices.size``. When the
+    values span at most :data:`_DUPLICATE_FLAG_SPAN_FACTOR` times as many
+    integers as there are values (any pixel list of an eighth of the sky or
+    more), each value sets a flag in a boolean array over that span, which
+    takes linear time instead of a sort; a wider span falls back to
+    ``np.unique``.
+    """
+    n = int(indices.size)
+    if n < 2:
+        return False
+    low = int(indices.min())
+    span = int(indices.max()) - low + 1
+    if span < n:
+        return True  # more values than distinct integers they can take
+    if span > max(_DUPLICATE_FLAG_SPAN_FACTOR * n, 1 << 16):
+        return int(np.unique(indices).size) != n
+    seen = np.zeros(span, dtype=np.bool_)
+    seen[indices - low if low else indices] = True
+    return int(np.count_nonzero(seen)) != n
+
 
 def _is_natural_order(indices: np.ndarray) -> bool:
     """True when ``indices`` is ``0, 1, ..., len(indices) - 1``.
@@ -258,7 +287,7 @@ class HealpixData:
         # ``maps``, so a duplicate would make ``to_dense()`` last-write-wins and
         # silently drop a stored pixel's flux. (Do NOT np.unique() — that would
         # desync indices from maps; an error is the correct contract.)
-        if hpx_inds.size and np.unique(hpx_inds).size != hpx_inds.size:
+        if _has_duplicates(hpx_inds):
             raise ValueError(
                 "HealpixData: hpx_inds must be unique (each stored pixel maps to "
                 "a distinct full-sky HEALPix index); got duplicates."
@@ -407,6 +436,14 @@ class HealpixData:
         # copy) does not depend on whether ``is_sparse`` has been read.
         object.__setattr__(self, "_is_sparse", self._compute_is_sparse())
         return self
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        # Pickles and copies carry the stored answer. One written before the
+        # answer was stored (fix 32's 8c09e0f and baead7b) gets it here, from
+        # the same arrays, so that every instance has it.
+        self.__dict__.update(state)
+        if "_is_sparse" not in state:
+            object.__setattr__(self, "_is_sparse", self._compute_is_sparse())
 
     def _compute_is_sparse(self) -> bool:
         if self.hpx_inds is None:

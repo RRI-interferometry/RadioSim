@@ -18,10 +18,20 @@ from ...registry import (
     RACS_CATALOGS,
     loader_registry,
     racs_loader_registration,
+    resolve_flux_column,
 )
 from ...support.region_filter import apply_point_region_filter
+from ...support.server_region import coordinate_bounds
 from .catalog_results import parse_tap_point_catalog_results
+from .conventions import (
+    FluxQuantity,
+    RacsTableKind,
+    SpectralIndexPolicy,
+    annotate_conventions,
+    flux_limit_message,
+)
 from .provenance import _build_point_catalog_provenance
+from .spectral import assign_indices, index_report, resolve_index_rule
 
 if TYPE_CHECKING:
     from radiosim.core.precision import PrecisionConfig
@@ -58,9 +68,39 @@ def _adql_number(value: float) -> str:
     return repr(num)
 
 
+def _racs_region_predicate(region: SkyRegion, ra_col: str, dec_col: str) -> str:
+    """ADQL predicate on the coordinate columns that contains ``region``.
+
+    Each part of the region (sky circle, coordinate range or sky rectangle)
+    becomes plain ``BETWEEN`` ranges on the
+    same columns the loader trims on (:func:`coordinate_bounds`), with the
+    right-ascension wrap at 0/360 written as two ranges, and the parts of a
+    union are joined with ``OR``. No ADQL geometry (``BOX``, ``CIRCLE``) is
+    sent, so the rows CASDA returns do not depend on how it defines one; the
+    exact client-side trim decides membership.
+    """
+    parts = []
+    for sub in region._iter_atomic():
+        bounds = coordinate_bounds(sub)
+        part = (
+            f"{dec_col} BETWEEN {_adql_number(bounds.dec_min_deg)} "
+            f"AND {_adql_number(bounds.dec_max_deg)}"
+        )
+        if bounds.ra_ranges is not None:
+            ra_part = " OR ".join(
+                f"{ra_col} BETWEEN {_adql_number(lo)} AND {_adql_number(hi)}"
+                for lo, hi in bounds.ra_ranges
+            )
+            part += f" AND ({ra_part})"
+        parts.append(f"({part})")
+    return " OR ".join(parts)
+
+
 def _build_racs_adql(
     *,
     info: Any,
+    tap_table: str,
+    flux_col: str,
     max_rows: int,
     flux_limit_mjy: float,
     region: SkyRegion | None,
@@ -70,12 +110,13 @@ def _build_racs_adql(
     All table and column names are validated against
     :data:`_ADQL_IDENTIFIER_RE`, and every numeric value is rendered through
     :func:`_adql_number`, so no raw caller- or metadata-supplied string is
-    interpolated unchecked.
+    interpolated unchecked. A region becomes the coordinate ranges of
+    :func:`_racs_region_predicate`.
     """
     ra_col = _validate_adql_identifier(info.ra_col, kind="column")
     dec_col = _validate_adql_identifier(info.dec_col, kind="column")
-    flux_col = _validate_adql_identifier(info.flux_col, kind="column")
-    tap_table = _validate_adql_identifier(info.tap_table, kind="table")
+    flux_col = _validate_adql_identifier(flux_col, kind="column")
+    tap_table = _validate_adql_identifier(tap_table, kind="table")
 
     top_n = int(max_rows)
     if top_n <= 0:
@@ -88,27 +129,7 @@ def _build_racs_adql(
         f"WHERE {flux_col} >= {_adql_number(flux_limit_mjy)}"
     )
     if region is not None:
-        from ...operations.region import ConeRegion
-
-        pt = f"POINT('ICRS', {ra_col}, {dec_col})"
-        spatial_parts = []
-        for sub in region._iter_atomic():
-            if isinstance(sub, ConeRegion):
-                spatial_parts.append(
-                    f"CONTAINS({pt}, CIRCLE('ICRS', "
-                    f"{_adql_number(sub.center.ra.deg)}, "
-                    f"{_adql_number(sub.center.dec.deg)}, "
-                    f"{_adql_number(sub.radius.deg)})) = 1"
-                )
-            else:  # box
-                spatial_parts.append(
-                    f"CONTAINS({pt}, BOX('ICRS', "
-                    f"{_adql_number(sub.center.ra.deg)}, "
-                    f"{_adql_number(sub.center.dec.deg)}, "
-                    f"{_adql_number(sub.width.deg)}, "
-                    f"{_adql_number(sub.height.deg)})) = 1"
-                )
-        adql += " AND (" + " OR ".join(spatial_parts) + ")"
+        adql += " AND (" + _racs_region_predicate(region, ra_col, dec_col) + ")"
     return adql
 
 
@@ -155,37 +176,63 @@ def _run_racs_tap_job(
 )
 def load_racs(
     band: str = "low",
-    flux_limit: float = 1.0,
+    flux_limit: float | None = None,
     max_rows: int = 1_000_000,
     brightness_conversion: str = "rayleigh-jeans",
     *,
     precision: PrecisionConfig,
     region: SkyRegion | None = None,
+    table: RacsTableKind | None = None,
+    flux_quantity: FluxQuantity | None = None,
+    spectral_index: SpectralIndexPolicy | None = None,
+    fixed_spectral_index: float | None = None,
+    report_frequencies_hz: Any = None,
 ) -> SkyModel:  # noqa: F821
     """
     Load a RACS catalog via CASDA TAP (887.5 / 1367.5 / 1655.5 MHz).
 
-    RACS (McConnell et al. 2020) is the Rapid ASKAP Continuum Survey.
-    Data are retrieved via CASDA TAP (astroquery). The column names used
-    here are best-effort -- verify against the live CASDA schema if errors
-    occur.
+    RACS (McConnell et al. 2020) is the Rapid ASKAP Continuum Survey. The
+    rows come from CASDA's TAP service, from the ``AS110.`` tables the
+    registry names (``RACS_CATALOGS[band].tables``).
 
     Parameters
     ----------
     band : str, default="low"
         Survey band: "low" (887.5 MHz), "mid" (1367.5 MHz), or
         "high" (1655.5 MHz).
-    flux_limit : float, default=1.0
-        Minimum flux density in Jy. Converted to mJy internally for
-        the TAP query.
+    flux_limit : float
+        Minimum flux density in Jy, on the ``flux_quantity`` column; required,
+        with no default. Converted to the column's unit for the TAP query.
     max_rows : int, default=1_000_000
-        Maximum rows to retrieve (TOP N in ADQL).
+        Maximum rows to retrieve per TAP table (TOP N in ADQL).
     brightness_conversion : str, default="rayleigh-jeans"
         Conversion method: "planck" or "rayleigh-jeans".
     region : SkyRegion, optional
-        Spatial constraint. ADQL ``CONTAINS`` filters the TAP download,
-        then :func:`~radiosim.core.sky.support.region_filter.apply_point_region_filter`
-        trims the parsed rows to exact RadioSim region semantics.
+        Spatial constraint. The TAP query asks for declination and
+        right-ascension ranges that contain the region with a margin
+        (:func:`~radiosim.core.sky.support.server_region.coordinate_bounds`;
+        a region crossing right ascension 0 is sent as two ranges), and
+        :func:`~radiosim.core.sky.support.region_filter.apply_point_region_filter`
+        alone decides which parsed rows are inside. ``max_rows`` also counts
+        rows of those ranges outside the region.
+    table : {"sources", "components"}
+        Which catalogue the rows come from: one row per source, or one row
+        per fitted Gaussian component. Required, with no default. RACS-Low
+        DR1 holds each in two tables, outside and inside |b| = 5 deg, which
+        cover disjoint sky; a load reads both.
+    flux_quantity : {"integrated", "peak"}
+        The integrated flux density (``total_flux_source`` /
+        ``total_flux_gaussian`` for RACS-Low, ``total_flux`` for Mid and
+        High) or the peak flux density (``peak_flux``). Required, with no
+        default.
+    spectral_index : {"fixed"}
+        Required, with no default. RACS publishes no spectral index, so every
+        row takes the stated ``fixed_spectral_index``.
+    fixed_spectral_index : float
+        The index of every row; required under ``spectral_index="fixed"``.
+    report_frequencies_hz : array_like, optional
+        The simulated frequencies; the load report gives the loaded total at
+        the lowest of them.
 
     Returns
     -------
@@ -194,7 +241,8 @@ def load_racs(
     Raises
     ------
     ValueError
-        If ``band`` is not "low", "mid", or "high".
+        If ``band`` is not "low", "mid", or "high", or ``table`` or
+        ``flux_quantity`` is missing or not one of its values.
     """
     from ...containers.model import SkyModel
 
@@ -205,32 +253,62 @@ def load_racs(
         )
 
     info = RACS_CATALOGS[band]
-    # Convert Jy threshold to catalog units via the table-driven factor.
-    flux_limit_native = flux_limit / info.flux_unit_conversion_factor
-    flux_limit_mjy = flux_limit_native  # named for clarity (RACS catalogs are mJy)
+    tables = info.resolve_table(table)
+    flux = resolve_flux_column(
+        tables.fluxes, flux_quantity, catalog=f"RACS-{band} {table}"
+    )
+    if flux_limit is None:
+        raise ValueError(flux_limit_message(f"RACS-{band}", flux, info.freq_mhz))
+    # Convert the Jy threshold to the column's unit.
+    flux_limit_native = flux_limit / flux.conversion_factor
     model_name = f"racs_{band}"
+    index_rule = resolve_index_rule(
+        None,
+        catalog=f"RACS-{band}",
+        options={
+            "spectral_index": spectral_index,
+            "fixed_spectral_index": fixed_spectral_index,
+        },
+    )
+    settings = (
+        f"table={table}",
+        f"flux_quantity={flux_quantity} ({flux.column})",
+        *index_rule.settings(),
+    )
 
     logger.info(f"Fetching {info.description} via CASDA TAP")
 
     require_service("casda", f"download RACS-{band} catalog from CASDA")
 
-    adql = _build_racs_adql(
-        info=info,
-        max_rows=max_rows,
-        flux_limit_mjy=flux_limit_mjy,
-        region=region,
-    )
-
-    result = _run_racs_tap_job(adql, table=info.tap_table, region=region, band=band)
+    parts: list[
+        tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray | None, np.ndarray | None]
+    ] = []
+    for tap_table in tables.tap_tables:
+        adql = _build_racs_adql(
+            info=tables,
+            tap_table=tap_table,
+            flux_col=flux.column,
+            max_rows=max_rows,
+            flux_limit_mjy=flux_limit_native,
+            region=region,
+        )
+        result = _run_racs_tap_job(adql, table=tap_table, region=region, band=band)
+        parts.append(
+            parse_tap_point_catalog_results(
+                result,
+                tables,
+                flux_limit,
+                flux=flux,
+                catalog_label=f"RACS-{band}",
+            )
+        )
+    ra_arr = np.concatenate([part[0] for part in parts])
+    dec_arr = np.concatenate([part[1] for part in parts])
+    flux_arr = np.concatenate([part[2] for part in parts])
+    source_name = _join_text([part[3] for part in parts])
+    source_id = _join_text([part[4] for part in parts])
 
     freq_hz = info.freq_mhz * 1e6
-
-    ra_arr, dec_arr, flux_arr, source_name, source_id = parse_tap_point_catalog_results(
-        result,
-        info,
-        flux_limit,
-        catalog_label=f"RACS-{band}",
-    )
 
     if region is not None and len(flux_arr) > 0:
         filtered = apply_point_region_filter(
@@ -264,6 +342,7 @@ def load_racs(
             flux_jy=None,
             catalog_key=f"racs_{band}",
             region=region,
+            settings=settings,
         )
         return create_empty(
             model_name,
@@ -273,11 +352,24 @@ def load_racs(
             provenance=provenance,
         )
 
+    ref_freq = np.full(n, freq_hz, dtype=np.float64)
+    alpha, code, sigma = assign_indices(index_rule, {}, n)
+    spectral_report = index_report(
+        index_rule,
+        alpha=alpha,
+        code=code,
+        sigma=sigma,
+        flux_jy=np.asarray(flux_arr, dtype=np.float64),
+        ref_freq_hz=ref_freq,
+        report_frequencies_hz=report_frequencies_hz,
+    )
+    logger.info(f"RACS-{band}: {spectral_report}.")
     sky = create_from_arrays(
         ra_rad=SkyModel.deg_to_rad_at_precision(ra_arr, precision),
         dec_rad=SkyModel.deg_to_rad_at_precision(dec_arr, precision),
         flux=flux_arr,
-        ref_freq=np.full(n, freq_hz, dtype=np.float64),
+        spectral_index=alpha,
+        ref_freq=ref_freq,
         source_name=source_name,
         source_id=source_id,
         model_name=model_name,
@@ -291,8 +383,21 @@ def load_racs(
         flux_jy=flux_arr,
         catalog_key=f"racs_{band}",
         region=region,
+        settings=settings,
+        reports=(spectral_report,),
     )
     return sky.replace(provenance=provenance)
+
+
+annotate_conventions(load_racs)
+
+
+def _join_text(columns: list[np.ndarray | None]) -> np.ndarray | None:
+    """One text column from the parts of several tables, or ``None`` if a part
+    has none (so a name never belongs to the wrong row)."""
+    if any(column is None for column in columns):
+        return None
+    return np.concatenate([column for column in columns if column is not None])
 
 
 # =========================================================================

@@ -114,7 +114,7 @@ def _sky(maps: np.ndarray, precision: PrecisionConfig | None = None) -> SkyModel
             monopole_convention=MonopoleConvention.ABSOLUTE_NO_CMB,
             source_subtraction=SourceSubtractionStatus.NONE,
         ),
-        precision=precision or PrecisionConfig.precise(),
+        precision=precision or PrecisionConfig.double(),
     )
 
 
@@ -152,6 +152,7 @@ def test_fitted_background_returns_the_fit_plane(colat: float, lon: float) -> No
         flux_limit_jy=10.0,
         frequency_hz=FREQ,
         gate_mode="reference",
+        flux_left_radius_sigma=5.0,
         inpaint_method="fitted_background",
     )
     assert cleaned.healpix is not None
@@ -161,12 +162,14 @@ def test_fitted_background_returns_the_fit_plane(colat: float, lon: float) -> No
 
 
 @pytest.mark.parametrize("inpaint", METHODS, ids=lambda m: m["inpaint_method"])
-@pytest.mark.parametrize("preset", ["precise", "standard"])
+@pytest.mark.parametrize("healpix_maps", ["float64", "float32"])
 def test_each_method_on_a_flat_background(
-    inpaint: dict[str, object], preset: str
+    inpaint: dict[str, object], healpix_maps: str
 ) -> None:
     """float64 and float32 maps: the dtype is kept and the hole is the background."""
-    precision = getattr(PrecisionConfig, preset)()
+    precision = PrecisionConfig.double().with_overrides(
+        sky_model={"healpix_maps": healpix_maps}
+    )
     centre = hp.ang2vec(np.radians(70.0), np.radians(50.0))
     distance = np.arccos(np.clip(centre @ VECTORS, -1.0, 1.0))
     sigma = 1.5 * RESOL / np.sqrt(8.0 * np.log(2.0))
@@ -178,6 +181,7 @@ def test_each_method_on_a_flat_background(
         flux_limit_jy=10.0,
         frequency_hz=FREQ,
         gate_mode="reference",
+        flux_left_radius_sigma=5.0,
         **inpaint,  # type: ignore[arg-type]
     )
     assert cleaned.healpix is not None
@@ -185,7 +189,7 @@ def test_each_method_on_a_flat_background(
     assert out.dtype == np.asarray(sky.healpix.maps).dtype  # type: ignore[union-attr]
     # Within 2 pixels of the source, filled or not, the map is back to 5 K to
     # the fit's accuracy (measured: at most 0.005 K, under every method and
-    # both presets; 0.0037 K at an unfilled pixel the subtraction leaves).
+    # both map dtypes; 0.0037 K at an unfilled pixel the subtraction leaves).
     core = hp.query_disc(NSIDE, centre, 2.0 * RESOL)
     assert np.max(np.abs(out[0, core] - 5.0)) < 0.01
     report = cleaned.provenance.source_subtraction_report
@@ -216,6 +220,7 @@ def test_each_method_fills_only_the_channels_it_subtracted(
         flux_limit_jy=10.0,
         frequency_hz=150e6,
         gate_mode="per_channel",
+        flux_left_radius_sigma=5.0,
         **inpaint,  # type: ignore[arg-type]
     )
     assert cleaned.healpix is not None
@@ -245,6 +250,7 @@ def _fill_with_background(input_maps: np.ndarray, background_jy: float) -> np.nd
             catalog_flux_jy=None,
             width_at_bound=False,
             core_background_jy=np.full((1, core.size), background_jy),
+            measure_radius_rad=RESOL,
         )
     )
     filled = input_maps.copy()
@@ -306,7 +312,7 @@ def test_a_negative_fill_is_caught_on_a_partial_map(partial: bool) -> None:
         spectral_index=np.array([0.0]),
         ref_freq=np.array([FREQ]),
         reference_frequency=FREQ,
-        precision=PrecisionConfig.precise(),
+        precision=PrecisionConfig.double(),
         model_name="catalog",
     )
     with pytest.raises(inpainting.InpaintError, match="zero or below"):
@@ -339,6 +345,7 @@ def test_overlapping_cores_take_the_nearest_source_background() -> None:
                 catalog_flux_jy=None,
                 width_at_bound=False,
                 core_background_jy=np.full((1, core.size), background),
+                measure_radius_rad=RESOL,
             )
         )
     values_k = subtraction._fitted_background_k(  # pyright: ignore[reportPrivateUsage]
@@ -404,6 +411,7 @@ def test_inpainting_arguments(kwargs: dict[str, object], match: str) -> None:
             flux_limit_jy=10.0,
             frequency_hz=FREQ,
             gate_mode="reference",
+            flux_left_radius_sigma=5.0,
             **kwargs,  # type: ignore[arg-type]
         )
 
@@ -414,6 +422,7 @@ def test_inpainting_off_needs_no_method_and_records_none() -> None:
         flux_limit_jy=10.0,
         frequency_hz=FREQ,
         gate_mode="reference",
+        flux_left_radius_sigma=5.0,
         inpaint_mask_sigma=0.0,
     )
     report = cleaned.provenance.source_subtraction_report
@@ -432,6 +441,7 @@ def test_the_settings_are_recorded_and_saved(tmp_path: object) -> None:
         flux_limit_jy=10.0,
         frequency_hz=FREQ,
         gate_mode="reference",
+        flux_left_radius_sigma=5.0,
         inpaint_method="harmonic",
         inpaint_lmax=24,
         inpaint_rtol=1e-7,
@@ -446,7 +456,7 @@ def test_the_settings_are_recorded_and_saved(tmp_path: object) -> None:
     assert SourceSubtractionReport.from_dict(report.to_dict()) == report
     path = Path(str(tmp_path)) / "subtracted.skyh5"
     save_skyh5(cleaned, str(path))
-    reloaded = load_skyh5(str(path), precision=PrecisionConfig.precise())
+    reloaded = load_skyh5(str(path), precision=PrecisionConfig.double())
     assert reloaded.provenance.source_subtraction_report == report
 
 
@@ -477,6 +487,7 @@ def test_a_sparse_map_is_refused_before_inpainting() -> None:
             flux_limit_jy=10.0,
             frequency_hz=FREQ,
             gate_mode="reference",
+            flux_left_radius_sigma=5.0,
             inpaint_method="minimum_curvature",
         )
 
@@ -490,7 +501,7 @@ def test_catalog_route_states_the_method_too() -> None:
         spectral_index=np.array([0.0]),
         ref_freq=np.array([FREQ]),
         reference_frequency=FREQ,
-        precision=PrecisionConfig.precise(),
+        precision=PrecisionConfig.double(),
         model_name="catalog",
     )
     with pytest.raises(ValueError, match="inpaint_method is required"):

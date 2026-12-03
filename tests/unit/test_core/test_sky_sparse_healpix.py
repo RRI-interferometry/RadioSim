@@ -36,7 +36,7 @@ from tests.fixtures.configs import valid_config_mapping
 
 @pytest.fixture
 def precision() -> PrecisionConfig:
-    return PrecisionConfig.standard()
+    return PrecisionConfig.double()
 
 
 def make_sparse_healpix_model(
@@ -416,6 +416,27 @@ class TestFullLengthPermutedIndices:
             assert getattr(healpix, name) is value
         assert pickle.loads(pickled).is_sparse is permuted
 
+    def test_pickle_without_the_stored_answer_still_answers(self) -> None:
+        # A pickle written before the answer was stored (fix 32's 8c09e0f and
+        # baead7b) has no ``_is_sparse`` in its state.
+        for hpx_inds, expected in (
+            (self._cube()[1], True),
+            (np.arange(self.NPIX), False),
+            (None, False),
+        ):
+            healpix = HealpixData(
+                maps=np.zeros((1, self.NPIX)),
+                nside=self.NSIDE,
+                frequencies=[1e8],
+                hpx_inds=hpx_inds,
+            )
+            old = object.__new__(HealpixData)
+            state = {k: v for k, v in vars(healpix).items() if k != "_is_sparse"}
+            object.__setattr__(old, "__dict__", state)
+            restored = pickle.loads(pickle.dumps(old))
+            assert restored.is_sparse is expected
+            assert pickle.dumps(restored) == pickle.dumps(healpix)
+
     def test_to_dense_places_every_column(self) -> None:
         healpix, _ = self._cube()
         dense = healpix.to_dense()
@@ -470,3 +491,54 @@ class TestFullLengthPermutedIndices:
         ratio = point.flux[kept] / pixel[kept]
         np.testing.assert_allclose(ratio, ratio[0], rtol=1e-6)
         assert kept.sum() == self.NPIX - 1  # pixel 0 holds 0 K
+
+
+class TestDuplicatePixelCheck:
+    """``hpx_inds`` duplicates are refused; the check no longer sorts."""
+
+    @staticmethod
+    def _arrays() -> list[np.ndarray]:
+        rng = np.random.default_rng(124)
+        arrays: list[np.ndarray] = []
+        for n in (0, 1, 2, 3, 17, 1000, 65535, 65536, 65537, 100_000):
+            arrays += [
+                rng.permutation(n),
+                rng.integers(0, max(n, 1), n),
+                rng.integers(-n, n + 1, n),
+                rng.integers(-(2**62), 2**62, n),
+                np.concatenate([rng.permutation(n), rng.integers(0, max(n, 1), 1)]),
+                np.array([0, 2**62, *range(1, n)]),
+            ]
+        return [np.asarray(a, dtype=np.int64) for a in arrays]
+
+    def test_same_answer_as_sorting(self) -> None:
+        for array in self._arrays():
+            expected = array.size > 0 and np.unique(array).size != array.size
+            assert healpix_module._has_duplicates(array) is bool(expected)
+
+    @pytest.mark.parametrize("duplicate_at", [(0, 1), (0, 191), (95, 96), (190, 191)])
+    def test_full_length_duplicate_is_refused(
+        self, duplicate_at: tuple[int, int]
+    ) -> None:
+        hpx_inds = np.arange(192)
+        hpx_inds[duplicate_at[1]] = hpx_inds[duplicate_at[0]]
+        with pytest.raises(ValueError, match="hpx_inds must be unique"):
+            HealpixData(
+                maps=np.zeros((1, 192)), nside=4, frequencies=[1e8], hpx_inds=hpx_inds
+            )
+
+    def test_full_sky_build_does_not_sort(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def no_sort(*args: object, **kwargs: object) -> None:
+            raise AssertionError("np.unique was called")
+
+        monkeypatch.setattr(np, "unique", no_sort)
+        npix = 12 * 64**2
+        healpix = HealpixData(
+            maps=np.zeros((1, npix)),
+            nside=64,
+            frequencies=[1e8],
+            hpx_inds=np.random.default_rng(1).permutation(npix),
+        )
+        assert healpix.is_sparse

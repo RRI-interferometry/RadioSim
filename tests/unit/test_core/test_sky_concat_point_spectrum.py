@@ -22,7 +22,7 @@ FREQS = np.array([100e6, 150e6, 200e6])
 
 @pytest.fixture
 def precision() -> PrecisionConfig:
-    return PrecisionConfig.standard()
+    return PrecisionConfig.double()
 
 
 def _sky(

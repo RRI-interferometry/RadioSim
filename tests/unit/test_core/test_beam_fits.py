@@ -34,7 +34,7 @@ from radiosim.core.beam import (
     UnsupportedBeamTypeError,
 )
 from radiosim.core.beam import models as beam_models
-from radiosim.core.precision import JonesPrecision, PrecisionConfig
+from radiosim.core.precision import PrecisionConfig
 from tests.fixtures.beamfits import (
     BeamScienceVariant,
     UnsupportedBeamVariant,
@@ -91,7 +91,7 @@ def _load_memory_variant(
     return _load_fits_handler(
         _definition(source, frequency_interpolation=interpolation),
         observation_frequencies_hz=observations,
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
         loader=loader,
         handler_ordinal=0,
     )
@@ -106,7 +106,7 @@ def test_valid_generated_beamfits_loads_through_private_standalone_seam(
     loaded = _load_fits_handler(
         _definition(written.path),
         observation_frequencies_hz=(100e6, 105e6, 130e6),
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
         handler_ordinal=0,
     )
 
@@ -124,7 +124,7 @@ def test_loaded_public_provenance_is_immutable_and_dependency_free(
     loaded = _load_fits_handler(
         _definition(written.path),
         observation_frequencies_hz=(100e6,),
-        precision=PrecisionConfig.fast(),
+        precision=PrecisionConfig.mixed(),
         handler_ordinal=3,
     )
 
@@ -142,7 +142,7 @@ def test_public_provenance_field_order_and_detached_snapshot(tmp_path: Path) -> 
     loaded = _load_fits_handler(
         _definition(written.path),
         observation_frequencies_hz=(100e6,),
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
         handler_ordinal=0,
     )
 
@@ -225,7 +225,7 @@ def test_valid_sources_record_native_dtype_and_requested_interpolation(
     loaded = _load_fits_handler(
         _definition(written.path, frequency_interpolation=interpolation),
         observation_frequencies_hz=(100e6, 105e6, 130e6),
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
         handler_ordinal=1,
     )
 
@@ -262,7 +262,7 @@ def test_snapshot_path_mode_hash_and_cleanup_are_exact(tmp_path: Path) -> None:
     loaded = _load_fits_handler(
         _definition(written.path),
         observation_frequencies_hz=(100e6,),
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
         loader=loader,
         handler_ordinal=0,
     )
@@ -289,7 +289,7 @@ def test_snapshot_is_removed_when_dependency_read_fails(tmp_path: Path) -> None:
         _load_fits_handler(
             _definition(written.path),
             observation_frequencies_hz=(100e6,),
-            precision=PrecisionConfig.standard(),
+            precision=PrecisionConfig.double(),
             loader=loader,
             handler_ordinal=0,
         )
@@ -310,7 +310,7 @@ def test_source_change_during_dependency_read_is_a_typed_race(tmp_path: Path) ->
         _load_fits_handler(
             _definition(written.path),
             observation_frequencies_hz=(100e6,),
-            precision=PrecisionConfig.standard(),
+            precision=PrecisionConfig.double(),
             loader=loader,
             handler_ordinal=0,
         )
@@ -337,7 +337,7 @@ def test_source_change_during_scientific_validation_is_a_typed_race(
         _load_fits_handler(
             _definition(written.path),
             observation_frequencies_hz=(100e6,),
-            precision=PrecisionConfig.standard(),
+            precision=PrecisionConfig.double(),
             loader=_MemoryLoader(beam),
             handler_ordinal=0,
         )
@@ -367,7 +367,7 @@ def test_source_change_while_snapshot_is_streamed_is_a_typed_race(
         fits._load_fits_handler(
             _definition(written.path),
             observation_frequencies_hz=(100e6,),
-            precision=PrecisionConfig.standard(),
+            precision=PrecisionConfig.double(),
             handler_ordinal=0,
         )
 
@@ -400,7 +400,7 @@ def test_cleanup_failure_is_reported_before_publication(
         fits._load_fits_handler(
             _definition(written.path),
             observation_frequencies_hz=(100e6,),
-            precision=PrecisionConfig.standard(),
+            precision=PrecisionConfig.double(),
             handler_ordinal=0,
         )
     assert isinstance(caught.value.__cause__, OSError)
@@ -417,7 +417,7 @@ def test_post_load_source_mutation_cannot_change_private_evaluation(
     loaded = _load_fits_handler(
         _definition(written.path),
         observation_frequencies_hz=(110e6,),
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
         handler_ordinal=0,
     )
     coordinates = (
@@ -445,7 +445,7 @@ def test_loader_returned_object_mutation_does_not_alias_evaluator(
     loaded = _load_fits_handler(
         _definition(source),
         observation_frequencies_hz=(110e6,),
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
         loader=loader,
         handler_ordinal=0,
     )
@@ -472,7 +472,7 @@ def test_complex64_source_is_privately_canonicalized_to_owned_complex128(
     loaded = _load_fits_handler(
         _definition(source),
         observation_frequencies_hz=(100e6,),
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
         loader=_MemoryLoader(beam),
         handler_ordinal=0,
     )
@@ -502,7 +502,7 @@ def test_tolerated_native_scalar_noise_is_canonicalized_to_x_diagonal(
     loaded = _load_fits_handler(
         _definition(source),
         observation_frequencies_hz=(100e6,),
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
         loader=_MemoryLoader(beam),
         handler_ordinal=0,
     )
@@ -535,7 +535,7 @@ def test_private_dependency_arrays_are_owned_non_memmap_and_read_only(
     loaded = _load_fits_handler(
         _definition(source),
         observation_frequencies_hz=(100e6,),
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
         loader=_MemoryLoader(beam),
         handler_ordinal=0,
     )
@@ -582,7 +582,7 @@ def test_dependency_deepcopy_cannot_alias_mutable_source_state(
         _load_fits_handler(
             _definition(source),
             observation_frequencies_hz=(100e6,),
-            precision=PrecisionConfig.standard(),
+            precision=PrecisionConfig.double(),
             loader=_MemoryLoader(beam),
             handler_ordinal=0,
         )
@@ -609,7 +609,7 @@ def test_missing_pyuvdata_at_production_load_is_typed_and_chained(
         _load_fits_handler(
             _definition(written.path),
             observation_frequencies_hz=(100e6,),
-            precision=PrecisionConfig.standard(),
+            precision=PrecisionConfig.double(),
             handler_ordinal=0,
         )
     assert isinstance(caught.value.__cause__, ModuleNotFoundError)
@@ -631,7 +631,7 @@ def test_non_pinned_dependency_version_fails_before_publication(
         fits._load_fits_handler(
             _definition(source),
             observation_frequencies_hz=(100e6,),
-            precision=PrecisionConfig.standard(),
+            precision=PrecisionConfig.double(),
             loader=_MemoryLoader(beam),
             handler_ordinal=0,
         )
@@ -644,9 +644,7 @@ def test_requested_complex256_fails_before_file_or_loader_work(tmp_path: Path) -
         def read(self, path: Path):
             raise AssertionError(path)
 
-    precision = PrecisionConfig(
-        jones=JonesPrecision(beam="float128"),
-    )
+    precision = PrecisionConfig(default="float128")
     from radiosim.core.beam.fits import _load_fits_handler
 
     with pytest.raises(UnsupportedBeamPrecisionError, match="complex256"):
@@ -679,7 +677,7 @@ def test_unsupported_antenna_type_and_vector_dimensions_are_typed(
             _load_fits_handler(
                 _definition(source),
                 observation_frequencies_hz=(100e6,),
-                precision=PrecisionConfig.standard(),
+                precision=PrecisionConfig.double(),
                 loader=_MemoryLoader(beam),
                 handler_ordinal=0,
             )
@@ -704,7 +702,7 @@ def test_all_zero_peak_and_nonfinite_bandpass_fail_closed(tmp_path: Path) -> Non
             _load_fits_handler(
                 _definition(source),
                 observation_frequencies_hz=(100e6,),
-                precision=PrecisionConfig.standard(),
+                precision=PrecisionConfig.double(),
                 loader=_MemoryLoader(beam),
                 handler_ordinal=0,
             )
@@ -900,14 +898,14 @@ def test_cubic_nonexact_requires_four_channels_but_exact_channel_does_not(
         _load_fits_handler(
             _definition(source, frequency_interpolation="cubic"),
             observation_frequencies_hz=(105e6,),
-            precision=PrecisionConfig.standard(),
+            precision=PrecisionConfig.double(),
             loader=_MemoryLoader(fixture.beam),
             handler_ordinal=0,
         )
     loaded = _load_fits_handler(
         _definition(source, frequency_interpolation="cubic"),
         observation_frequencies_hz=(110e6,),
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
         loader=_MemoryLoader(fixture.beam),
         handler_ordinal=0,
     )
@@ -933,7 +931,7 @@ def test_strict_frequency_tolerance_snaps_below_but_interpolates_at_boundary(
     snapped = _load_fits_handler(
         _definition(source, frequency_interpolation="cubic"),
         observation_frequencies_hz=(below,),
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
         loader=_MemoryLoader(beam),
         handler_ordinal=0,
     )
@@ -942,7 +940,7 @@ def test_strict_frequency_tolerance_snaps_below_but_interpolates_at_boundary(
         _load_fits_handler(
             _definition(source, frequency_interpolation="cubic"),
             observation_frequencies_hz=(at_or_above,),
-            precision=PrecisionConfig.standard(),
+            precision=PrecisionConfig.double(),
             loader=_MemoryLoader(beam),
             handler_ordinal=0,
         )
@@ -973,7 +971,7 @@ def test_observation_frequency_preflight_is_exact(
         _load_fits_handler(
             _definition(written.path),
             observation_frequencies_hz=observations,
-            precision=PrecisionConfig.standard(),
+            precision=PrecisionConfig.double(),
             handler_ordinal=0,
         )
 
@@ -989,13 +987,13 @@ def test_scientific_fingerprint_identity_and_transport_exclusions(
     first_loaded = _load_fits_handler(
         _definition(first.path),
         observation_frequencies_hz=(100e6, 120e6),
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
         handler_ordinal=0,
     )
     second_loaded = _load_fits_handler(
         _definition(second_path),
         observation_frequencies_hz=(100e6, 120e6),
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
         handler_ordinal=9,
     )
 
@@ -1039,7 +1037,7 @@ def test_scientific_fingerprint_changes_with_bytes_dtype_options_and_channels(
         return _load_fits_handler(
             _definition(path, frequency_interpolation=interpolation),
             observation_frequencies_hz=frequencies,
-            precision=PrecisionConfig.standard(),
+            precision=PrecisionConfig.double(),
             handler_ordinal=0,
         ).state.scientific_fingerprint
 
@@ -1057,7 +1055,7 @@ def test_mtime_only_change_does_not_change_scientific_identity(tmp_path: Path) -
     first = _load_fits_handler(
         _definition(written.path),
         observation_frequencies_hz=(100e6,),
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
         handler_ordinal=0,
     ).state.scientific_fingerprint
     current = written.path.stat()
@@ -1067,7 +1065,7 @@ def test_mtime_only_change_does_not_change_scientific_identity(tmp_path: Path) -
     second = _load_fits_handler(
         _definition(written.path),
         observation_frequencies_hz=(100e6,),
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
         handler_ordinal=0,
     ).state.scientific_fingerprint
 
@@ -1092,7 +1090,7 @@ def test_scientific_fingerprint_payload_contains_science_and_excludes_transport(
     fits._load_fits_handler(
         _definition(written.path),
         observation_frequencies_hz=(100e6, 120e6),
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
         handler_ordinal=0,
     )
 
@@ -1130,7 +1128,7 @@ def test_fixed_scientific_digest_matches_independent_canonical_json(
     loaded = _load_fits_handler(
         _definition(source),
         observation_frequencies_hz=(100e6, 120e6),
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
         loader=_MemoryLoader(build_scalar_efield_uvbeam()),
         handler_ordinal=0,
     )
@@ -1223,7 +1221,7 @@ def test_public_model_direct_construction_cannot_bypass_scientific_coherence(
     loaded = _load_fits_handler(
         _definition(written.path),
         observation_frequencies_hz=(100e6,),
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
         handler_ordinal=0,
     )
     with pytest.raises(ValueError, match="beam_type"):
@@ -1317,7 +1315,7 @@ def test_unsupported_metadata_uses_required_typed_errors(
         _load_fits_handler(
             _definition(source),
             observation_frequencies_hz=(100e6,),
-            precision=PrecisionConfig.standard(),
+            precision=PrecisionConfig.double(),
             loader=Loader(),
             handler_ordinal=0,
         )
@@ -1383,7 +1381,7 @@ def test_hostile_dependency_metadata_is_typed_and_chained(
         _load_fits_handler(
             _definition(source),
             observation_frequencies_hz=(100e6,),
-            precision=PrecisionConfig.standard(),
+            precision=PrecisionConfig.double(),
             loader=_MemoryLoader(beam),
             handler_ordinal=0,
         )
@@ -1419,7 +1417,7 @@ def test_unexpected_dependency_failures_are_typed_and_chained(
         _load_fits_handler(
             _definition(source),
             observation_frequencies_hz=(100e6,),
-            precision=PrecisionConfig.standard(),
+            precision=PrecisionConfig.double(),
             loader=Loader(),
             handler_ordinal=0,
         )
@@ -1459,7 +1457,7 @@ def test_cleanup_failure_preserves_primary_typed_error_and_dependency_cause(
         fits._load_fits_handler(
             _definition(source),
             observation_frequencies_hz=(100e6,),
-            precision=PrecisionConfig.standard(),
+            precision=PrecisionConfig.double(),
             loader=Loader(),
             handler_ordinal=0,
         )
