@@ -493,11 +493,11 @@ def test_a_mapping_beyond_the_float64_range_is_refused_by_name(alt_rad: float) -
     assert 1 / sine > _FLOAT64_MAX
     assert _REFERENCE_HYDROSTATIC(alt_rad, 45.0, 28.0, 1073.0) > _FLOAT64_MAX
 
-    with pytest.raises(OverflowError, match="exceeds the largest float64") as flat:
+    with pytest.raises(OverflowError, match="has no float64 value") as flat:
         simple_mapping_function(alt_rad)
     assert f"simple_mapping_function at alt_rad={alt_rad!r} " in str(flat.value)
     assert "1 / sin(el) diverges" in str(flat.value)
-    with pytest.raises(OverflowError, match="exceeds the largest float64") as height:
+    with pytest.raises(OverflowError, match="has no float64 value") as height:
         niell_mapping_function(
             np.array([0.5, alt_rad]),
             component="hydrostatic",
@@ -599,13 +599,19 @@ def test_t_names_a_delay_phase_beyond_the_float64_range(
     term = _term(mapping_function=mapping_function, zenith_opacity=zenith_opacity)
     directions = _directions_rad(np.array([math.pi / 6, _GRAZING_RAD]))
 
+    cause = (
+        "1 / sin(el) diverges"
+        if mapping_function == "simple"
+        else ("height correction (1 / sin(el) - f_ht) H_km diverges")
+    )
     with pytest.raises(
-        OverflowError, match="delay phase 2 pi nu tau exceeds"
+        OverflowError, match="the delay phase 2 pi nu tau has no float64 value"
     ) as caught:
         _evaluate(term, directions)
     assert f"TroposphereJones.compute_jones_batch at alt_rad={_GRAZING_RAD!r} " in str(
         caught.value
     )
+    assert cause in str(caught.value)
 
     delay = term.delay_s(0, _directions_rad(np.array([_GRAZING_RAD])), _TIME_MJD)
     if mapping_function == "simple":
@@ -630,10 +636,45 @@ def test_a_delay_beyond_the_float64_range_is_refused_by_name(
     alt_rad = 1e-318
     assert mp.mpf(2.3) / mp.mpf(C_LIGHT) / mp.sin(mp.mpf(alt_rad)) > _FLOAT64_MAX
     term = _term(mapping_function=mapping_function)
+    cause = (
+        "1 / sin(el) diverges"
+        if mapping_function == "simple"
+        else ("height correction (1 / sin(el) - f_ht) H_km diverges")
+    )
 
-    with pytest.raises(OverflowError, match="the slant delay exceeds") as caught:
+    with pytest.raises(OverflowError, match="the slant delay has no float64") as caught:
         term.delay_s(0, _directions_rad(np.array([alt_rad])), _TIME_MJD)
     assert f"TroposphereJones.delay_s at alt_rad={alt_rad!r} " in str(caught.value)
+    assert cause in str(caught.value)
+
+
+@pytest.mark.parametrize("zenith_opacity", [1e-320, 1e-310])
+def test_the_opacity_keeps_its_half_where_the_airmass_overflows(
+    zenith_opacity: float,
+) -> None:
+    """``exp(-(tau_0 / 2) / sin el)`` past the airmass overflow, not ``0``.
+
+    At 1e-310 rad the airmass ``1 / sin el`` has no float64 value, but for a
+    small enough ``tau_0`` the exponent does: ``exp(-5e-11)`` for 1e-320 and
+    ``exp(-0.5)`` for 1e-310.  The oracle is the 40-digit value at the same
+    doubles; the subnormal ``tau_0`` carries about 44 bits, so the tolerance
+    is 1e-12.
+    """
+    mp = _MP
+    expected = mp.exp(-(mp.mpf(zenith_opacity) / 2) / mp.sin(mp.mpf(_GRAZING_RAD)))
+    term = _term(zenith_opacity=zenith_opacity)
+
+    factor = term.opacity_attenuation(_directions_rad(np.array([_GRAZING_RAD])))
+
+    assert float(factor[0]) == pytest.approx(float(expected), rel=1e-12)
+
+
+@pytest.mark.parametrize("frequency_hz", [math.inf, math.nan])
+def test_t_refuses_a_frequency_that_is_not_finite(frequency_hz: float) -> None:
+    """A non-finite frequency is the caller's error, not a horizon overflow."""
+    term = _term(zenith_opacity=0.1)
+    with pytest.raises(ValueError, match="needs a finite frequency_hz"):
+        _evaluate(term, _directions(np.array([28.6])), frequency_hz=frequency_hz)
 
 
 def _past_the_zenith_rad() -> list[float]:

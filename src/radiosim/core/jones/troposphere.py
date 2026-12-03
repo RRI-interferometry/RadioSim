@@ -294,9 +294,8 @@ def _refuse_overflow(
     first = float(elevation[~finite].flat[0])
     raise OverflowError(
         f"{function_name} at alt_rad={first!r} ({math.degrees(first)!r} deg): "
-        f"{quantity} exceeds the largest float64, {FLOAT64_MAX!r}, because "
-        f"{cause} diverges at the horizon.  Raise jones.T.minimum_elevation_deg "
-        "to exclude the direction."
+        f"{quantity} has no float64 value, its magnitude being above "
+        f"{FLOAT64_MAX!r}, because {cause} diverges at the horizon."
     )
 
 
@@ -985,19 +984,35 @@ class TroposphereJones(JonesTerm):
         case below, on host values.
 
         Just above the horizon the slant delay or its phase ``2 pi nu tau`` can
-        pass the largest ``float64``.  Where the opacity factor has underflowed
-        to exactly ``0`` there, the matrix is ``0`` -- its correctly rounded
-        value whatever the phase -- and is returned.  Anywhere else the phase is
-        not representable and ``OverflowError`` names the cause, rather than
-        letting ``inf`` become a ``nan`` that the finiteness check would report
-        as a defect in the term.
+        pass the largest ``float64``.  The matrix is returned wherever the phase
+        is a finite ``float64``.  Where it is not and the opacity factor has
+        underflowed to exactly ``0``, the matrix is ``0`` -- its correctly
+        rounded value whatever the phase.  Where it is not and the factor is not
+        ``0``, ``OverflowError`` names the cause, rather than letting ``inf``
+        become a ``nan`` that the finiteness check would report as a defect in
+        the term.
+
+        Raises
+        ------
+        ValueError
+            A ``frequency_hz`` that is ``inf`` or ``nan``, or a direction at or
+            below the horizon.
+        OverflowError
+            A delay phase with no ``float64`` value where the opacity factor
+            is not ``0``.
         """
+        frequency = float(frequency_hz)
+        if not math.isfinite(frequency):
+            raise ValueError(
+                "TroposphereJones.compute_jones_batch needs a finite "
+                f"frequency_hz; got {frequency!r}"
+            )
         self.reject_low_elevation(directions)
         row = self._require_row(antenna_idx)
         attenuation = self.opacity_attenuation(directions)
         delay = self._delay_seconds(row, directions.alt_rad, time_mjd)
         with np.errstate(over="ignore", invalid="ignore"):
-            argument = -2j * np.pi * float(frequency_hz) * delay
+            argument = -2j * np.pi * frequency * delay
         unrepresentable = ~np.isfinite(argument)
         if bool(unrepresentable.any()):
             opaque = attenuation == 0.0
