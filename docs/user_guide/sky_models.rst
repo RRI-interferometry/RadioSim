@@ -1388,8 +1388,9 @@ equals the ``icrs`` load), or load in the frame you need.
 
 The Q/U rotation integrates with healpy's pixel weights. healpy reads the
 weight file for the working NSIDE from its cache or downloads it, which
-``execution.offline`` does not govern; the files for NSIDE 4096 and 8192 are
-large. healpy publishes no weight file below NSIDE 32: there, or when the
+``execution.offline`` does not govern. The file for NSIDE 4096 is 101 MB and
+the one for NSIDE 8192 is 403 MB; healpy's main data site lacks the NSIDE
+8192 file and healpy fetches it from its GitHub mirror. healpy publishes no weight file below NSIDE 32: there, or when the
 file cannot be fetched, healpy logs a warning and rotates without weights,
 and an exact l = 2 test field then comes back to 3.9e-3 of its peak (NSIDE
 16) instead of 4.1e-13. A ``working_nside`` below the output NSIDE is
