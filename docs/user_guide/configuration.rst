@@ -1007,14 +1007,17 @@ receptor, reporting-basis, and geometric factors still apply. In particular,
 omitting ``jones`` does not restore the earlier receptor convention or its
 polarized linear values.
 
-RadioSim implements eleven configurable terms today, and every letter this
-section accepts names a term that runs. Nine are per-antenna chain terms: ``G``
+RadioSim implements ten configurable terms today, and every letter this
+section accepts names a term that runs. Eight are per-antenna chain terms: ``G``
 (complex electronic gain), ``B`` (bandpass), ``Rc`` (cable reflection), ``Kd``
 (instrumental delay), ``X`` (cross-hand phase and delay), ``D`` (polarization
-leakage), ``P`` (parallactic angle), ``T`` (troposphere) and ``Z``
-(ionosphere). The first five are diagonal, and so is ``T``; ``D``, ``P`` and a
-``Z`` with Faraday rotation are not. ``Kd``, ``X``, ``P``, ``Z`` and a ``T``
-with no opacity are unitary. ``P``, ``T`` and ``Z`` are direction-dependent.
+leakage), ``T`` (troposphere) and ``Z`` (ionosphere). The first five are
+diagonal, and so is ``T``; ``D`` and a ``Z`` with Faraday rotation are not.
+``Kd``, ``X``, ``Z`` and a ``T`` with no opacity are unitary. ``T`` and ``Z``
+are direction-dependent. The ``P`` slot of the chain, the receptor-frame
+rotation, is not configured here: ``receptors.frame`` sets it (see
+:ref:`receptor-frame-config` and :doc:`jones_terms`), and a ``jones.P`` block
+is rejected with a pointer there.
 
 The other two — ``M`` (per-baseline closure error) and ``Q`` (time and bandwidth
 smearing) — are **not** chain terms. They are baseline-dependent and apply by
@@ -1108,16 +1111,12 @@ There is no ``enabled: false``. To disable a term, delete its block — and a
 block whose resolved parameters make the term exactly the identity is
 *rejected*, because a term that cannot change the visibilities is
 indistinguishable from no term at all. A ``jones:`` key present with nothing
-under it is rejected for the same reason. ``P`` is the one block with an
-``enabled`` key at all, because the parallactic angle has no other parameter,
-and writing ``false`` there reaches the same rejection.
+under it is rejected for the same reason.
 
-``jones.P`` is also the one term paired with the *instrument*: which antennas'
-feeds rotate is decided by each antenna's ``mount_type``. An antenna on a
-rotating mount (``alt-az`` or either Nasmyth variant) with no ``jones.P`` is
-rejected, an array on which nothing rotates cannot configure ``jones.P``, and a
-mount type outside the five ``P`` models is rejected either way. See
-:doc:`jones_terms` for the three messages.
+A mount type outside the five the receptor frame models (``alt-az``,
+``equatorial``, ``fixed`` and the two Nasmyth hands) is rejected whether or not
+a ``jones:`` section exists. A rotating mount needs no Jones term: the receptor
+frame decides how its feeds point.
 
 ``jones.M`` is keyed by *baseline* rather than by antenna: an ordered pair the
 resolved baseline selection does not contain is rejected, and so is a repeated
@@ -1219,9 +1218,34 @@ Circular-native receptors reported in a linear basis:
 ``overrides`` entries use the same tagged ``antenna`` references as
 ``instrument.diameter_overrides`` and ``beams.assignments``, so
 ``{kind: number, number: N}`` and ``{kind: name, name: NAME}`` are both
-accepted. Each entry must set at least one of ``basis`` or
-``feed_rotation_deg``, and no two entries may resolve to the same canonical
-antenna.
+accepted. Each entry must set at least one of ``basis``,
+``feed_rotation_deg`` or ``parked_feed_angle_deg``, and no two entries may
+resolve to the same canonical antenna.
+
+.. _receptor-frame-config:
+
+``frame`` says which way the receptors of a beam with no feed orientation of
+its own (a scalar beam, or a squinted one) point on the sky, on ``fixed``,
+unspecified, ``alt-az`` and Nasmyth mounts. One array-wide value with **no
+default**: ``celestial`` (celestial North/East at every direction, RadioSim's
+behaviour before the setting existed), ``az_za`` (each direction's own vertical
+circle: pyuvsim, matvis, WODEN and OSKAR), or ``ludwig3`` (the ground-fixed
+frame, Ludwig's third definition about the boresight). It is required exactly
+when it can change the result -- a sky with Stokes ``Q`` or ``U``, or antennas
+that would not all be rotated alike -- and such a run that omits it is rejected
+before the solver runs. ``equatorial`` antennas and full-efield beams are never
+rotated by it. ``parked_feed_angle_deg`` (default block or override) is the
+rotation of a rotating dish's feed frame about the zenith; ``ludwig3`` requires
+it for every ``alt-az`` or Nasmyth antenna whose boresight is exactly the
+zenith and rejects it everywhere else. See :doc:`jones_terms` (``P``) for the
+formulas and messages.
+
+.. code-block:: yaml
+
+   receptors:
+     frame: ludwig3
+     default:
+       parked_feed_angle_deg: 30.0
 
 Correlation labels follow the resolved output basis. ``linear_xy`` reports
 ``XX, XY, YX, YY`` and ``circular_rl`` reports ``RR, RL, LR, LL``; the
@@ -1244,11 +1268,8 @@ with a count of linear and circular antennas; name the basis instead. A
 multi-feed antenna, elliptical or non-orthogonal feed pairs, independent
 per-feed angles, and a frequency- or time-dependent basis are all rejected.
 ``feed_rotation_deg`` is the **static** part of the orientation; the
-time-dependent part is ``jones.P``, and the two compose into a rotation by
-:math:`\chi_p+\alpha_p`, where
-:math:`\alpha_p=\eta_p\psi_p+\nu_p\mathrm{el}`. Ordinary alt-az reduces to
-:math:`\chi_p+\psi_p`; Nasmyth mounts retain the signed elevation term.
-Receptor resolution does not look at ``mount_type`` at all — that is
-``jones.P``'s pairing, above. The
+direction-dependent part is the receptor frame, and the two compose into a
+rotation by :math:`\chi_p+\beta_p(s)`. Receptor resolution reads each
+antenna's ``mount_type`` only for the frame rules above. The
 removed top-level ``feeds`` key is rejected with a pointer at this section; see
 :doc:`../migration_guide`.

@@ -114,12 +114,14 @@ two-feed receptors: the receptor-configuration term ``C`` and the
 basis-transform term ``H`` are substantive, both bases run end to end, and the
 resolved basis names the correlation labels in memory, in HDF5, in the summary
 JSON, in Measurement Set and UVFITS exports, and in every renderer. Polarization
-leakage (``D``), parallactic rotation (``P``), gains (``G``) and bandpass
-(``B``) are implemented too, together with cable reflection (``Rc``),
-instrumental delay (``Kd``), cross-hand phase and delay (``X``), troposphere
-(``T``), ionosphere (``Z``), and the two baseline-dependent terms ``M`` and
-``Q``; all of them are configured under ``jones``, supported by ``rime``, and
-documented in :doc:`jones_terms`. Elliptical or non-orthogonal feed pairs,
+leakage (``D``), gains (``G``) and bandpass (``B``) are implemented too,
+together with cable reflection (``Rc``), instrumental delay (``Kd``),
+cross-hand phase and delay (``X``), troposphere (``T``), ionosphere (``Z``),
+and the two baseline-dependent terms ``M`` and ``Q``; all of them are
+configured under ``jones``, supported by ``rime``, and documented in
+:doc:`jones_terms`. The receptor frame (the ``P`` slot: ``celestial``,
+``az_za`` or ``ludwig3``) is set by ``receptors.frame``; ``rime`` supports all
+three, ``mmode`` only ``celestial``. Elliptical or non-orthogonal feed pairs,
 single-feed and multi-feed antennas, and a frequency- or time-dependent receptor
 basis are not implemented. Arbitrary BeamFITS variants and explicit Measurement
 Set phase centres are also not implemented; worker policy is configurable
@@ -165,17 +167,12 @@ Receptor support by mode
      - ``AmbiguousOutputBasisError`` naming both antenna counts
 
 A non-zero ``feed_rotation_deg`` is the **static** topocentric part of the
-receptor orientation for the whole observation. The time-dependent part is the
-separate ``jones.P`` term, and the two compose: the static feed rotation and
-the mount-dependent field rotation add. With
-:math:`\alpha_p=\eta_p\psi_p+\nu_p\mathrm{el}`, an antenna at
-``feed_rotation_deg`` is the receptor at :math:`\chi_p+\alpha_p`. Ordinary
-alt-az has :math:`\alpha_p=\psi_p`; Nasmyth mounts retain their signed elevation
-term. Which antennas rotate is a property of the instrument's per-antenna
-``mount_type``, not of the
-``receptors`` section: an array with a rotating mount and no ``jones.P`` is
-rejected, and an array with no rotating mount that configures ``jones.P`` is
-rejected as an identity.
+receptor orientation for the whole observation. The direction-dependent part is
+the receptor frame, ``receptors.frame``, and the two compose: an antenna at
+``feed_rotation_deg`` is the receptor at :math:`\chi_p+\beta_p(s)`. The frame
+has no default and is required whenever it can change the result (a sky with
+Stokes ``Q`` or ``U``, or antennas that would not all be rotated alike); see
+:doc:`jones_terms`.
 
 Beam support by stage
 ---------------------

@@ -9,6 +9,74 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **Breaking:** the receptor frame of a scalar beam is one array-wide setting,
+  ``receptors.frame``: ``celestial``, ``az_za`` or ``ludwig3``, with no default
+  (owner decisions D01 and D02; queue row 100, rime side). It is the
+  solver-owned ``P`` slot of the chain, ``P_p(s) = R(beta_p(s))``, applied to
+  every antenna whose receptors have no orientation of their own (a scalar or
+  squinted beam on a ``fixed``, unspecified, ``alt-az`` or Nasmyth mount); it
+  never rotates an ``equatorial`` antenna or a full-efield beam.
+  ``celestial`` is ``beta = 0`` (the former fixed-mount behaviour); ``az_za``
+  is the per-direction parallactic angle plus the Nasmyth term (the former
+  ``jones.P``; pyuvsim's, matvis's, WODEN's and OSKAR's frame); ``ludwig3`` is
+  ``psi_b(s) + pi - A_b(s) + gamma + nasmyth el_b``, Ludwig's third
+  definition about the antenna's beam-frame boresight, regular at the zenith.
+
+  - ``jones.P`` is removed and rejected at schema validation with a hint
+    naming ``receptors.frame``; rule R15 is gone. On the two-antenna test
+    fixture with three random polarized sources, ``az_za`` on an ``alt-az``
+    mount reproduces the parent's ``alt-az`` plus ``jones.P`` cube bit for bit,
+    and ``celestial`` on an unspecified mount the parent's fixed-mount cube.
+  - The frame is required where it can change the result: a sky with Stokes
+    Q or U, or antennas that would not all be rotated alike. Such a ``rime``
+    run that omits it is rejected after the sky loads
+    (``ReceptorFrameRequiredError``). ``mmode`` keeps its celestial receptors
+    when it is omitted and rejects ``az_za`` and ``ludwig3``
+    (``mmode_receptor_frame``) until queue row 103.
+  - ``parked_feed_angle_deg`` (default block or override) is required under
+    ``ludwig3`` for every ``alt-az`` or Nasmyth antenna whose boresight is
+    exactly the zenith, and rejected wherever it is not read
+    (``ParkedFeedAngleError``).
+  - ``az_za`` rejects a direction exactly at the zenith (altitude
+    ``pi/2`` in binary64; ``ReceptorFrameDomainError``). On the parent,
+    ``jones.P`` gave that direction ``0`` at azimuth 0 and ``-pi/2`` at
+    azimuths 37, 90 and 180 deg, from the signs of floating-point zeros.
+  - Measured on the parent (latitude -30.72152 deg): a fixed-mount receptor's
+    ``X`` axis is 5.89 deg from the Ludwig-3 axis at zenith angle 10 deg,
+    azimuth 90 deg (Q-to-U leakage -0.204), 22.79 deg at zenith angle 45 deg,
+    azimuth 90 deg, and 57.83 deg at zenith angle 60 deg, azimuth 135 deg;
+    ``alt-az`` plus ``jones.P`` is 90 deg from it at azimuth 90 deg (Q to -Q).
+  - The frame and every parked feed angle enter ``receptor_sha256`` (and so
+    ``scientific_sha256``) only when set; a run that sets neither keeps its
+    fingerprint. A former ``jones.P`` run's ``jones_sha256`` changes because
+    the ``P`` block left its Jones record.
+  - Verification: ``ludwig3`` matches a vector Ludwig-3 co-polar axis to
+    1.4e-14 rad (3,000 random directions per pointing offset, five offsets
+    including the exact zenith), the parked angle to 1.4e-15 rad (2,000 directions), and
+    ``az_za`` the vector vertical-circle axis to 1.2e-15 rad (2,000 random
+    directions per mount). The pyuvsim 1.4.0 comparisons pass unchanged with
+    ``az_za`` in place of ``jones.P``.
+
+- **Added:** ``beams.model.kind: short_dipole``, a built-in analytic
+  full-efield crossed short-dipole pair fixed to the ground (owner decision
+  D01 item 4): each dipole answers the projection of its axis onto the sky,
+  so the feeds are unequal and non-orthogonal off the principal planes. It
+  goes through the full-efield composition
+  ``E = C^dagger Rot(chi) J_native R(psi(s))`` with the dipoles turned to the
+  receptor feed rotation. Linear receptors and a ``fixed`` or unspecified
+  mount only; ``squint``, ``surface_error`` and ``aperture_physics`` are
+  refused; ``mmode`` refuses it (``mmode_short_dipole``). The name was used by
+  a removed scalar beam type (see the migration guide). Verification: the
+  native field equals pyuvdata 3.2.1's ``ShortDipoleBeam`` to within 7.5e-16
+  (500 random directions), and ``C E`` equals the dipole axes dotted into
+  celestial North and East to within 3.7e-15 (400 random directions, three
+  feed rotations, three pointing offsets). Against pyuvsim 1.4.0 running
+  ``ShortDipoleBeam`` (3 sources, 3 times, 3 channels, 3 baselines) a Stokes I
+  and V sky agrees to 2.9e-14 relative; for Q and U pyuvsim 1.4.0 with
+  pyradiosky 1.1.0 mirrors the polarization angle of a full-efield sky, and
+  RadioSim's Q and U responses reproduce pyuvsim's for a reflected input of
+  the same ``|Q + iU|`` to 7.8e-13 relative.
+
 - **Breaking:** ``jones.T.mapping_function`` (``niell`` or ``simple``) is
   required, with no default; a ``T`` block without it is rejected at schema
   validation at ``jones.T.mapping_function``. Earlier releases used ``niell``

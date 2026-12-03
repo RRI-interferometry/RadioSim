@@ -38,9 +38,10 @@ The current `Simulator` path supports:
   spectra, scalar beams, and no optional Jones terms, computed on NumPy;
 - a typed `jones:` section carrying gains (G), bandpass (B), cable reflection
   (Rc), instrumental delay (Kd), cross-hand phase and delay (X), polarization
-  leakage (D), parallactic rotation (P), troposphere (T), ionosphere (Z), and
-  the two baseline-dependent effects — closure error (M) and time/bandwidth
-  smearing (Q);
+  leakage (D), troposphere (T), ionosphere (Z), and the two
+  baseline-dependent effects — closure error (M) and time/bandwidth
+  smearing (Q), plus the receptor frame of scalar beams (`receptors.frame`:
+  celestial, az/za, or Ludwig-3 about the boresight);
 - separately configurable sky-loader and solver worker policies;
 - requested NumPy, JAX, Dask, or `auto` backend selection through one
   resolver; and
@@ -315,9 +316,10 @@ a mixed array in one basis; `auto` on a mixed array is rejected with both antenn
 counts. `feed_rotation_deg` is a finite static offset from the nominal
 orientation of the selected basis. Single-feed and multi-feed antennas,
 elliptical or non-orthogonal feed pairs, per-feed angles, and a frequency- or
-time-dependent basis are rejected. Mount orientation is handled by `jones.P`:
-`fixed` and `equatorial` are neutral, while `alt-az` and the two supported
-Nasmyth variants require the term; unknown mount types are rejected. See
+time-dependent basis are rejected. Which way a scalar beam's receptors point on
+the sky is `receptors.frame` (`celestial`, `az_za` or `ludwig3`, no default),
+required whenever it can change the result, for example for any sky with
+Stokes Q or U; unknown mount types are rejected. See
 [`configs/receptor_circular_example.yaml`](configs/receptor_circular_example.yaml)
 for a runnable circular sample and
 [the Jones guide](docs/user_guide/jones_matrices.rst) for the receptor
