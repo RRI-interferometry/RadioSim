@@ -400,35 +400,65 @@ class TestReferenceFrequencyReanchor:
     ):
         from dataclasses import replace
 
-        sky = self._polarized_power_law(precision, np.array([1.0, -0.35, 0.0]))
+        rotation_measure = np.array([1.0, -0.35, 0.0])
+        # D24: a table carrying Q/U holds them as observed, so it carries no
+        # rotation measure; an I-only table states 'fractional'.
+        sky = self._polarized_power_law(
+            precision, np.zeros(3) if sampled_polarization else rotation_measure
+        )
+        frequencies = np.array([100e6, 130e6, 180e6])  # each source's reference
         intensity = np.arange(1.0, 10.0).reshape(3, 3)
+        intensity[[0, 1, 2], [0, 1, 2]] = [10.0, 12.0, 8.0]  # flux at reference
         spectrum = PointSpectrum(
             flux=intensity,
-            frequencies=np.array([90e6, 140e6, 210e6]),
+            frequencies=frequencies,
             stokes_q=0.1 * intensity if sampled_polarization else None,
             stokes_u=-0.05 * intensity if sampled_polarization else None,
             stokes_v=0.02 * intensity if sampled_polarization else None,
+            polarization_from_reference=(
+                None if sampled_polarization else "fractional"
+            ),
         )
         sky = sky.replace(point=replace(sky.point, spectrum=spectrum))
         out = sky.with_reference_frequency(200e6)
 
+        reference = np.array([100e6, 130e6, 180e6])
         for channel, frequency in enumerate(spectrum.frequencies):
-            expected = np.stack(
-                (
-                    intensity[channel],
-                    spectrum.stokes_q[channel]
-                    if sampled_polarization
-                    else sky.point.stokes_q,
-                    spectrum.stokes_u[channel]
-                    if sampled_polarization
-                    else sky.point.stokes_u,
-                    spectrum.stokes_v[channel]
-                    if sampled_polarization
-                    else sky.point.stokes_v,
+            if sampled_polarization:
+                expected = np.stack(
+                    (
+                        intensity[channel],
+                        spectrum.stokes_q[channel],
+                        spectrum.stokes_u[channel],
+                        spectrum.stokes_v[channel],
+                    )
                 )
+            else:
+                fraction = intensity[channel] / np.array([10.0, 12.0, 8.0])
+                linear = (
+                    (sky.point.stokes_q + 1j * sky.point.stokes_u)
+                    * fraction
+                    * np.exp(
+                        2j
+                        * rotation_measure
+                        * 299792458.0**2
+                        * (frequency**-2 - reference**-2)
+                    )
+                )
+                expected = np.stack(
+                    (
+                        intensity[channel],
+                        linear.real,
+                        linear.imag,
+                        sky.point.stokes_v * fraction,
+                    )
+                )
+            np.testing.assert_allclose(
+                self._evaluate(sky, frequency), expected, rtol=4e-15, atol=4e-16
             )
-            np.testing.assert_array_equal(self._evaluate(sky, frequency), expected)
-            np.testing.assert_array_equal(self._evaluate(out, frequency), expected)
+            np.testing.assert_array_equal(
+                self._evaluate(out, frequency), self._evaluate(sky, frequency)
+            )
 
         assert out.reference_frequency == 200e6
         assert sky.reference_frequency == 100e6

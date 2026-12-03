@@ -92,6 +92,11 @@ def _point_sky(
             stokes_q=scales * q if spectral == "sampled" else None,
             stokes_u=-scales * stokes_u if spectral == "sampled" else None,
             stokes_v=scales * v,
+            # D24: reference Q/U missing from the table follow it at a constant
+            # polarized fraction; the statement is required.
+            polarization_from_reference=(
+                "fractional" if spectral == "sampled_fallback" else None
+            ),
         )
         if spectral == "sampled":
             # Reference Q/U can be exactly zero while sampled channels are not.
@@ -146,6 +151,11 @@ def _convert(
     point = sky.point
     assert point is not None
     if route == "raw":
+        # The raw conversion takes explicit tables (a 'fractional' statement
+        # is resolved by the container before any consumer reads it).
+        statement = getattr(point.spectrum, "polarization_from_reference", None)
+        if statement is not None:
+            point = point.with_explicit_polarization()
         spectrum = point.spectrum
         cubes = point_sources_to_healpix_maps(
             PointSourceHealpixInputs(
@@ -209,8 +219,16 @@ def _native_fluxes(sky: SkyModel) -> tuple[np.ndarray, ...]:
         q = spectrum.stokes_q
         stokes_u = spectrum.stokes_u
         if q is None or stokes_u is None:
-            q = np.broadcast_to(point.stokes_q, spectrum.flux.shape)
-            stokes_u = np.broadcast_to(point.stokes_u, spectrum.flux.shape)
+            # 'fractional': constant polarized fraction against the table I at
+            # the reference channel (no rotation measure in this fixture).
+            reference = np.argmin(
+                np.abs(spectrum.frequencies[:, None] - point.ref_freq), axis=0
+            )
+            fraction = (
+                spectrum.flux / spectrum.flux[reference, np.arange(point.n_sources)]
+            )
+            q = point.stokes_q * fraction
+            stokes_u = point.stokes_u * fraction
         v = spectrum.stokes_v
         if v is None:
             v = np.broadcast_to(point.stokes_v, spectrum.flux.shape)
