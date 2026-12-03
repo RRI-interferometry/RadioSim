@@ -32,6 +32,17 @@ is rejected for every other format:
 - ``tile_rank``: the tiles numbered 1 to N in increasing ``Tile`` order (WODEN's
   numbering).
 
+The tiles are read from the extension named ``TILEDATA``. A file with no
+extension of that name, such as WODEN's copies of metafits 1088285600, is
+read from HDU 1 when, and only when, HDU 1 is a binary table without an
+``EXTNAME``: the extension pyuvdata's MWA reader, WODEN and PyFHD read by
+position in every file. Each antenna's source record, which the instrument
+snapshot keeps, then reads ``HDU 1 (no EXTNAME) row N`` instead of
+``TILEDATA row N``. Any other file without ``TILEDATA`` is refused, and the
+message says what HDU 1 is. WODEN's six copies load the same 128 tiles
+(numbers, names, positions) as PyFHD's copy that names ``TILEDATA``, under
+each numbering.
+
 The antenna name is ``TileName`` whichever is chosen. Antennas, and so
 baselines, are ordered by the chosen number, which need not be the order of the
 other column. Per-antenna references by number, such as

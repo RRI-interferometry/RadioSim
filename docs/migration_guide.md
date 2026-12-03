@@ -282,6 +282,12 @@ number is above 254. Antenna number 0 needs the stated `uvfits_antenna_numbers`
 choice (see "UVFITS export choices" below); `correlator_input` numbers from 0,
 `tile_rank` from 1.
 
+An `mwa_metafits` file without a `TILEDATA` extension, such as WODEN's copies
+of metafits 1088285600, was refused ("missing TILEDATA"). It is now read from
+HDU 1 when HDU 1 is a binary table without an `EXTNAME`, the extension
+pyuvdata, WODEN and PyFHD read by position, and each antenna's source record
+says `HDU 1 (no EXTNAME)`. Any other file without `TILEDATA` is still refused.
+
 UVFITS export also accepts more than 255 antennas; it refused such a run before
 it started ("UVFITS requires 1 through 255 antennas"). Nothing needs to change
 in a document: such a run is written where it was refused. The choices below
@@ -370,6 +376,26 @@ antennas from 1) and `float32`. `add_one` writes every number plus 1 and records
 the offset; RadioSim's reader subtracts it. Both fields are refused for any
 other result format. The `UvfitsAntennaNumberWarning` for antenna number 0 is
 gone; the one for numbers above 254 stays.
+
+A file that states a precision now also records it: its HISTORY gains the line
+`uvfits_precision=float32` or `uvfits_precision=float64`, and its projection
+record the field `uvfits_precision`, so such a file's bytes differ from one
+written before. Nothing needs to change in a document or a call. RadioSim's
+reader still reads files written before, which have no such line.
+
+CASA names an imported UVFITS antenna by its number (`NAME` `1`, `2`, ... or,
+for VLA, EVLA and CARMA under `antnamescheme='new'`, `VA01`, `EA01`, `CA1`)
+and keeps the file's antenna name in `STATION`; the file cannot change that.
+Read the names from `STATION`, or export a Measurement Set, which CASA reads
+with the names in `NAME`.
+
+A UVFITS primary header is now budgeted against the reader's 262,144-byte scan
+before the file is written. A result with thousands of short history lines,
+which was refused after the file was written, now exports with its history
+record stubbed or collapsed, as for a HISTORY too long in bytes. A telescope
+name too long for any UVFITS header (106,531 characters or more in a
+3-antenna `float32` export measured) is refused before the run instead of
+after it.
 
 ## Baseline selection
 
