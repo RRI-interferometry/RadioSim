@@ -11,6 +11,7 @@ which rounds to the nearest binary32 independently of NumPy.
 
 from __future__ import annotations
 
+import json
 import struct
 import warnings
 from pathlib import Path
@@ -24,7 +25,10 @@ from pyuvdata import UVData
 
 from radiosim import Simulator
 from radiosim.cli.main import cli
-from radiosim.io.result_errors import FormatRepresentationError
+from radiosim.io.result_errors import (
+    FormatRepresentationError,
+    UnsafeResultInputError,
+)
 from radiosim.io.result_format import ResultFormat
 from radiosim.io.uvfits import UvfitsAntennaNumberWarning, read_uvfits
 from radiosim.simulator.rime import RIMESimulator
@@ -535,3 +539,87 @@ def test_add_one_cannot_pass_the_uvfits_number_limit(tmp_path: Path) -> None:
             uvfits_antenna_numbers="keep",
             export_pol_convention="sum",
         )
+
+
+def _projection_record(path: Path) -> dict[str, Any]:
+    with fits.open(path) as handle:
+        cards = [
+            str(card.value)
+            for card in handle[0].header.cards
+            if card.keyword == "HISTORY"
+        ]
+    # The record is one HISTORY line cut into 72-character cards after its
+    # prefix; joining the cards from the prefix onwards restores it.
+    prefix = "RADIOSIM_PROJECTION_JSON="
+    start = next(index for index, card in enumerate(cards) if card.startswith(prefix))
+    joined = "".join(cards[start:])
+    record, _ = json.JSONDecoder().raw_decode(joined[len(prefix) :])
+    return record
+
+
+def test_the_stated_precision_is_recorded_by_name(tmp_path: Path) -> None:
+    # Owner decision R5-4: the data-precision choice is written to provenance,
+    # as a plain HISTORY line and as a projection-record field.  A file that
+    # stated no precision (a single-precision result) records none.
+    double = Simulator.from_mapping(_mapping(tmp_path, 1, "double"), base_dir=tmp_path)
+    double.run(progress=False)
+    single = Simulator.from_mapping(_mapping(tmp_path, 1, "mixed"), base_dir=tmp_path)
+    single.run(progress=False)
+    files = {
+        ("double", "float32"): double.save(
+            tmp_path / "d32.uvfits",
+            format=ResultFormat.UVFITS,
+            export_pol_convention="sum",
+            uvfits_precision="float32",
+        ),
+        ("double", "float64"): double.save(
+            tmp_path / "d64.uvfits",
+            format=ResultFormat.UVFITS,
+            export_pol_convention="sum",
+            uvfits_precision="float64",
+        ),
+        ("single", None): single.save(
+            tmp_path / "s.uvfits",
+            format=ResultFormat.UVFITS,
+            export_pol_convention="sum",
+        ),
+        ("single", "float64"): single.save(
+            tmp_path / "s64.uvfits",
+            format=ResultFormat.UVFITS,
+            export_pol_convention="sum",
+            uvfits_precision="float64",
+        ),
+    }
+    bitpix = {"float32": -32, "float64": -64}
+    for (_, choice), path in files.items():
+        lines = [line for line in _history(path) if line.startswith("uvfits_pre")]
+        record = _projection_record(path)
+        if choice is None:
+            assert lines == []
+            assert "uvfits_precision" not in record
+        else:
+            assert lines == [f"uvfits_precision={choice}"]
+            assert record["uvfits_precision"] == choice
+            assert fits.getheader(path, 0)["BITPIX"] == bitpix[choice]
+
+
+def test_a_record_whose_precision_disagrees_with_the_data_is_refused(
+    tmp_path: Path,
+) -> None:
+    simulator = Simulator.from_mapping(
+        _mapping(tmp_path, 1, "double"), base_dir=tmp_path
+    )
+    simulator.run(progress=False)
+    path = simulator.save(
+        tmp_path / "narrow.uvfits",
+        format=ResultFormat.UVFITS,
+        export_pol_convention="sum",
+        uvfits_precision="float32",
+    )
+    assert read_uvfits(path).visibilities.dtype == np.complex64
+    stated = b'"uvfits_precision":"float32"'
+    content = path.read_bytes()
+    assert content.count(stated) == 1
+    path.write_bytes(content.replace(stated, b'"uvfits_precision":"float64"'))
+    with pytest.raises(UnsafeResultInputError, match="uvfits_precision"):
+        read_uvfits(path)

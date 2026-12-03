@@ -112,7 +112,7 @@ _PYUVDATA_HISTORY_TRAILING = re.compile(
     r"Read/written with pyuvdata version: [0-9A-Za-z][0-9A-Za-z.+-]*\.\Z"
 )
 _OPTIONAL_PROJECTION_RECORD_FIELDS = frozenset(
-    {"provenance_omitted", "antenna_number_offset"}
+    {"provenance_omitted", "antenna_number_offset", "uvfits_precision"}
 )
 _PROJECTION_RECORD_FIELDS = {
     "schema",
@@ -1084,6 +1084,7 @@ def _projection_history(
     normalized_autos: int,
     reader_version_line: str,
     antenna_number_offset: int | None = None,
+    uvfits_precision: str | None = None,
 ) -> tuple[tuple[str, ...], str]:
     input_dtype = result.visibilities.dtype.name
     lossy = input_dtype == "complex128" and stored_visibility_dtype == "complex64"
@@ -1101,6 +1102,12 @@ def _projection_history(
                 else ""
             ),
         )
+    # Present only when a UVFITS data precision was stated (always, for a
+    # double-precision result, where it is required), so a file that stated
+    # none keeps its lines and its record.
+    precision_lines: tuple[str, ...] = ()
+    if uvfits_precision is not None:
+        precision_lines = (f"uvfits_precision={uvfits_precision}",)
     # Neither format has a place for component provenance, and
     # a summed hybrid visibility is not reconstructible from the file, so the
     # component list is stated in plain HISTORY text as well as inside the
@@ -1137,6 +1144,7 @@ def _projection_history(
             f"input_visibility_dtype={input_dtype}",
             f"stored_visibility_dtype={stored_visibility_dtype}",
             f"lossy_visibility_conversion={'true' if lossy else 'false'}",
+            *precision_lines,
             *antenna_number_lines,
             f"input_weight_dtype={result.weights.dtype.name}",
             "stored_weight_dtype=float32",
@@ -1167,6 +1175,8 @@ def _projection_history(
     }
     if antenna_number_offset is not None:
         record["antenna_number_offset"] = antenna_number_offset
+    if uvfits_precision is not None:
+        record["uvfits_precision"] = uvfits_precision
     ordered_solver = solver.solver == MMODE_SOLVER_KEY
     # The readers bound the HISTORY they accept (see ``_PROJECTION_HISTORY_LIMIT``),
     # so the record is shortened, in this fixed order, until every reader's own
@@ -1813,6 +1823,7 @@ def project_simulation_result(
         normalized_autos=normalized_autos,
         reader_version_line=str(uvdata.pyuvdata_version_str),
         antenna_number_offset=antenna_number_offset,
+        uvfits_precision=uvfits_precision if format == "uvfits" else None,
     )
     uvdata.history = "\n".join(history + (projection_line,))
     # The projection is the public in-memory view: it keeps the convention
@@ -2095,6 +2106,16 @@ def _validate_projection_record(record: dict[str, object]) -> None:
     ):
         raise UnsafeResultInputError(
             "standard input projection HISTORY has invalid visibility dtypes"
+        )
+    if "uvfits_precision" in record and (
+        type(record["uvfits_precision"]) is not str
+        or record["uvfits_precision"] not in UVFITS_PRECISION_CHOICES
+        or _UVFITS_PRECISION_DTYPES[record["uvfits_precision"]].name
+        != stored_visibility_dtype
+    ):
+        raise UnsafeResultInputError(
+            "standard input projection HISTORY uvfits_precision must be "
+            "'float32' or 'float64' and name the stored visibility dtype"
         )
     if record["input_weight_dtype"] not in {"float32", "float64"} or (
         record["stored_weight_dtype"] != "float32"
