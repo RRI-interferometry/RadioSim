@@ -14,10 +14,17 @@ import numpy as np
 import pytest
 
 from radiosim.core.sky.loaders.bbs import (
+    _BbsConventions,
     _parse_bbs_dec,
     _parse_bbs_lines,
     _parse_bbs_ra,
 )
+
+
+def _follows_stokes_i() -> _BbsConventions:
+    """srcA has Q, U, V and a spectral slope, so it needs polarization_spectrum."""
+    return _BbsConventions({"polarization_spectrum": "follows_stokes_i"})
+
 
 # A representative WSClean-style header + mixed body:
 #   - decimal-degree coordinates with explicit "deg" suffix
@@ -37,7 +44,9 @@ _FIXTURE_LINES = [
 
 
 def test_parse_counts_and_shapes():
-    parsed = _parse_bbs_lines(_FIXTURE_LINES, filename="fixture.skymodel")
+    parsed = _parse_bbs_lines(
+        _FIXTURE_LINES, filename="fixture.skymodel", conventions=_follows_stokes_i()
+    )
 
     assert len(parsed.ra_deg) == 2
     assert len(parsed.dec_deg) == 2
@@ -62,7 +71,9 @@ def test_parse_counts_and_shapes():
 
 
 def test_parse_known_line_values():
-    parsed = _parse_bbs_lines(_FIXTURE_LINES, filename="fixture.skymodel")
+    parsed = _parse_bbs_lines(
+        _FIXTURE_LINES, filename="fixture.skymodel", conventions=_follows_stokes_i()
+    )
 
     # srcA (decimal-deg).
     assert parsed.ra_deg[0] == pytest.approx(123.5)
@@ -89,7 +100,9 @@ def test_parse_known_line_values():
 
 def test_bracket_array_not_split_on_inner_comma():
     """The bracket-aware tokenizer must keep ``[-0.8,-0.1]`` as one field."""
-    parsed = _parse_bbs_lines(_FIXTURE_LINES, filename="fixture.skymodel")
+    parsed = _parse_bbs_lines(
+        _FIXTURE_LINES, filename="fixture.skymodel", conventions=_follows_stokes_i()
+    )
     # If the inner comma had split the field, the row would be misaligned and
     # the spectral coeffs would not recover both terms.
     assert parsed.spectral_coeffs[0] == [-0.8, -0.1]

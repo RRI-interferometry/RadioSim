@@ -44,6 +44,95 @@ Added
   ``+delay_s``; 0.27 against a run referenced to 0); a per-antenna ``X`` with
   delays needs a ``B`` table for the per-antenna scalar and reaches 2.0e-7.
 
+- **Breaking:** the ``bbs`` loader asks which reading a file means where DP3
+  and OSKAR read it differently, and reads it as both do where they agree
+  (owner decisions D23 1-7, review item 6, R1 item 11; queue rows 82, 133,
+  114). ``load_bbs`` and ``kind: bbs`` gain three options, each with no
+  default, required only when the file has what it concerns, refused when it
+  has none, and recorded in the new ``SkyProvenance.reader_conventions`` as
+  ``(source, name, value)``:
+
+  * ``plain_angle_unit`` (``rad`` or ``deg``) for an ``Ra`` or ``Dec`` written
+    as a bare number in a file with a format line or in DP3's default layout.
+    Such a value was read as degrees. OSKAR reads it as radians; what DP3 reads
+    was not checked. The bare-number refusal in DP3's default layout is gone.
+    OSKAR's numeric layout stays in degrees.
+  * ``empty_field_convention`` (``dp3`` or ``oskar``) for an empty or missing
+    Stokes I, and a ``GAUSSIAN`` row's empty or missing axis or orientation,
+    which were refused. ``dp3``: 1 Jy, 1 arcsec, 1 deg. ``oskar``: 0, and a
+    format without a Stokes I column or a row that ends before its Stokes I
+    field is refused, as OSKAR refuses them.
+  * ``polarization_spectrum`` (``fixed`` or ``follows_stokes_i``) for Q, U and
+    V of a row with a spectral slope and no ``RotationMeasure`` field: DP3 keeps
+    them fixed in Jy, OSKAR scales them with Stokes I, as RadioSim did. Such a
+    row that loaded before needs it now. ``PointSourceData`` gains
+    ``fixed_polarization_mask`` for the DP3 reading; the ``rime`` solver
+    evaluates it on the NumPy, JAX and Dask backends, ``mmode`` refuses it
+    (``mmode_fixed_polarization``), and HEALPix materialization and
+    combination, catalog-guided bright-source subtraction and ``to_pyradiosky``
+    refuse it by name. ``write_bbs`` writes a fixed row with an empty
+    ``RotationMeasure`` where the file has that column, and refuses a model
+    whose rows need both readings in a file without one.
+
+  ``LogarithmicSI`` is read by its first character, in either case, as DP3
+  (``strToBool``) and OSKAR read it: ``t``, ``y`` or ``1`` is true and ``f``,
+  ``n`` or ``0`` false, so ``tru``, ``fals``, ``nope`` and ``10`` are read
+  where the whole-word rule refused them. Both readers trim the field, remove
+  one pair of quotes but not the blanks inside them, and read an empty field
+  as the format default, else true. They differ on a first character that is
+  neither, a blank inside quotes (``' t'``) included: DP3 refuses it and OSKAR
+  reads it as true; RadioSim refuses it, as DP3 does (``' t'`` was read as
+  true before).
+
+  An empty or missing ``SpectralIndex`` is flat on every row; a logarithmic
+  row with a reference frequency used to get the power law -0.7. This also
+  makes a logarithmic Q/U row without spectral terms give back the Q and U it
+  states at its ``ReferenceWavelength`` (0.091 Jy off before for Q = 0.3,
+  U = 0.4, RM = 5, ``ReferenceWavelength`` = 1.5 m).
+
+  The position columns DP3 and OSKAR define are read: ``RaD``/``DecD`` in
+  degrees, OSKAR's ``ra_deg``/``dec_deg``, and DP3's ``RaH``, ``RaM``,
+  ``RaS``, ``DecH``, ``DecM``, ``DecS``, combined as DP3's ``string2pos`` does.
+  A format that gives a coordinate twice or not at all is refused at its
+  format line, as OSKAR refuses it (and DP3, except ``RaD`` with ``ra_deg``, a
+  name DP3 does not read); a missing ``Ra`` column used to put
+  every source at Ra = 0.
+
+  Rows read as DP3 and OSKAR read them, or as OSKAR reads a form only OSKAR
+  reads: quoted values are read without their quotes,
+  and a separator inside quotes does not split (``'1.5'`` was refused,
+  ``'GAUSSIAN'`` with no axes escaped the empty-shape refusal and loaded as a
+  point, ``"a,b"`` split the row); an empty column
+  name takes a field (it shifted every later field); ``Name=value`` without
+  quotes is a default, as OSKAR reads it (the column was read as one named
+  ``I=1.5``); a format line separated by blanks, and its rows, are read
+  (``# (Ra Dec I)=format`` was a comment, so the file was read in degrees in
+  OSKAR's numeric layout; its bare numbers now need ``plain_angle_unit``); a
+  numeric row of 11 numbers is OSKAR's older row without a rotation measure
+  (its axes were read one column early and its position angle lost), one of
+  10 numbers is refused (OSKAR skips that line and reads the rest of the
+  file), and a numeric row ends at a field that starts with ``#``, as OSKAR
+  reads it (such a row was refused); a numeric row of more than 12 fields is
+  still read as its first 12, as OSKAR reads it, now with a warning; a
+  position that is not finite is refused, as DP3 refuses it (it loaded as
+  NaN, or a region dropped it without a message); ``load_bbs`` accepts a
+  ``pathlib.Path``.
+
+  Sample: 4,000 generated valid files (2,385 with a format line, 807 in DP3's
+  default layout, 808 in OSKAR's numeric layout; one to five rows; positions
+  in every form; Gaussian, polarized, rotation-measure, logarithmic and
+  ordinary rows), each loaded at standard and fast precision before and after,
+  with the old reading stated where the new loader asks
+  (``plain_angle_unit='deg'`` in 483 files, ``polarization_spectrum=
+  'follows_stokes_i'`` in 479). Metric: every stored array, name and model
+  field. 2,943 files load bit-identically; the other 1,057 differ only on the
+  1,368 logarithmic rows with an empty ``SpectralIndex`` and a reference
+  frequency, where -0.7 became 0: in ``spectral_index`` (all 1,057 files) and
+  in the first column of ``spectral_coeffs`` (883 of them, 1,140 rows: the
+  files that store a coefficient table); no other array changes. Written
+  back with ``write_bbs``, the 1,598 of the 2,943 that the writer takes give
+  byte-identical files, and the other 1,345 are refused with the same message.
+
 - **Breaking:** ``jones.value_convention`` (``casa_disk`` or ``pyuvdata``, no
   default) says which domain typed complex ``G``, ``B``, ``X``, ``D`` and ``M``
   values are written in. ``casa_disk`` is RadioSim's internal convention, the
@@ -1337,12 +1426,12 @@ Fixed
   rejected. An empty Stokes I field is 1 Jy in DP3 and 0 Jy in OSKAR and
   WSClean. A format without a Stokes I column gives 1 Jy in DP3 and 0 Jy in
   WSClean, and OSKAR refuses the file. RadioSim dropped such a row, or kept it
-  at 0 Jy with ``LogarithmicSI=false``; it now rejects an empty or missing
-  Stokes I. A ``GAUSSIAN`` row with an empty or missing ``MajorAxis`` or
-  ``MinorAxis``, or an empty or missing ``Orientation`` with unequal axes, is
-  rejected too: an empty field is 1 arcsec or 1 deg in DP3 and 0 in the others,
-  and RadioSim used 0. ``LogarithmicSI`` words DP3 reads by their first letter
-  only (``tru``) are still rejected.
+  at 0 Jy with ``LogarithmicSI=false``. An empty or missing ``MajorAxis`` or
+  ``MinorAxis`` of a ``GAUSSIAN`` row, or an empty or missing ``Orientation``
+  with unequal axes, is 1 arcsec or 1 deg in DP3 and 0 in the others, and
+  RadioSim used 0. These were rejected in this release first; the entry for
+  ``empty_field_convention`` above now reads them as the stated reader does.
+  ``LogarithmicSI`` is read by its first letter (see above).
 
   More rejected rows raise a ``ValueError`` naming the file and the line. A
   position field without a number, such as ``h`` or ``d``, raised a bare

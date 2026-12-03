@@ -2304,8 +2304,10 @@ only hand-written files are affected.
 `load_bbs` (YAML `kind: bbs`) now honours the `LogarithmicSI` column of
 BBS / makesourcedb / DP3 / WSClean sky models. It is read per row, then from
 the format-line default (`LogarithmicSI='false'`), then defaults to `true`,
-as in DP3. Accepted values are `true` and `false` in any letter case; any
-other value raises `ValueError`.
+as in DP3. A value is read by its first character in either case (`t`, `y`,
+`1` true; `f`, `n`, `0` false), as DP3 and OSKAR read it; any other first
+character raises `ValueError`, as in DP3, including a blank inside quotes
+(`' t'`, which was read as true).
 
 | `LogarithmicSI` | Meaning of `SpectralIndex = [c0, c1, ...]` | Before | Now |
 |-----------------|---------------------------------------------|--------|-----|
@@ -2321,12 +2323,12 @@ frequency; regenerate any visibilities simulated from one. Other changes on
   flux at a channel may be negative where the polynomial crosses zero; it is
   never clipped. A positive `flux_limit` still removes negative components,
   because it compares reference-frequency Stokes I.
-- An empty `SpectralIndex` (`[]`) is a flat spectrum, not the `-0.7` power law
-  a logarithmic row defaults to.
-- Q/U/V scale by `S(nu)/I`, keeping fractional polarization constant. (DP3
-  scales only Stokes I by the spectrum; its Q/U follow I only through a
-  rotation-measure polarized fraction.) A source with zero reference
-  Stokes I cannot carry Q/U/V and is rejected.
+- An empty `SpectralIndex` (`[]`) is a flat spectrum, on logarithmic rows too
+  (see "BBS files: stated conventions" below).
+- Q/U/V without a `RotationMeasure` field follow `polarization_spectrum`:
+  `follows_stokes_i` scales them by `S(nu)/I`, keeping fractional polarization
+  constant, and `fixed` keeps them in Jy as DP3 does. A source with zero
+  reference Stokes I cannot carry Q/U/V that follow Stokes I and is rejected.
 - `point.spectral_index` holds only the display slope `c0 / I`; the spectrum is
   `point.spectral_coeffs` on the rows `point.ordinary_polynomial_mask` selects.
 - `execution.simulator: mmode`, `materialize_healpix_model`, HEALPix
@@ -2837,10 +2839,10 @@ differently, with the file and line in the message:
 
 | Row | Before | Now |
 | --- | --- | --- |
-| Empty Stokes I field | dropped; kept at 0 Jy with `LogarithmicSI=false` | `ValueError`; write the flux (DP3 reads 1 Jy, OSKAR and WSClean 0 Jy) |
-| No Stokes I column, or a row that ends before it | dropped; kept at 0 Jy with `LogarithmicSI=false` | `ValueError`; add the column or the field (without the column DP3 reads 1 Jy, WSClean 0 Jy, and OSKAR refuses the file) |
-| `GAUSSIAN` with an empty or missing `MajorAxis` or `MinorAxis` | axis 0 | `ValueError`; write the axes (an empty axis is 1 arcsec in DP3, 0 in OSKAR and WSClean) |
-| `GAUSSIAN` with unequal axes and an empty or missing `Orientation` | 0 deg | `ValueError`; write the angle (an empty one is 1 deg in DP3, 0 in OSKAR and WSClean) |
+| Empty Stokes I field | dropped; kept at 0 Jy with `LogarithmicSI=false` | needs `empty_field_convention`: `dp3` reads 1 Jy, `oskar` 0 Jy (OSKAR and WSClean) |
+| No Stokes I column, or a row that ends before it | dropped; kept at 0 Jy with `LogarithmicSI=false` | needs `empty_field_convention`: `dp3` reads 1 Jy; `oskar` refuses it, as OSKAR does |
+| `GAUSSIAN` with an empty or missing `MajorAxis` or `MinorAxis` | axis 0 | needs `empty_field_convention`: `dp3` reads 1 arcsec, `oskar` 0 |
+| `GAUSSIAN` with unequal axes and an empty or missing `Orientation` | 0 deg | needs `empty_field_convention`: `dp3` reads 1 deg, `oskar` 0 |
 | No format line, first row neither numeric nor DP3's default layout | raw `ValueError`, or dropped where Stokes I was missing | `ValueError` naming both layouts |
 
 A format line with a fixed value, `Type=fixed'POINT'`, now takes no field of the
@@ -2869,3 +2871,37 @@ is now read in the columns it names.
 A file that the old `write_bbs` wrote from a model with a rotation measure and
 Q = U = 0 everywhere has no `Q` and `U` columns and cannot be loaded; add them
 with zeros, or write the model again.
+
+## BBS files: stated conventions, position columns and reader rows
+
+`load_bbs` (YAML `kind: bbs`) asks which reading a file means where DP3 and
+OSKAR read it differently. Each option has no default; it is required only when
+the file has what it concerns, refused when the file has none, and recorded in
+`sky.provenance.reader_conventions`.
+
+| File content | Before | Now |
+| --- | --- | --- |
+| `Ra` or `Dec` as a bare number (`10.5`), format line | degrees | needs `plain_angle_unit: rad` or `deg` (OSKAR reads radians) |
+| `Ra` or `Dec` as a bare number, DP3's default layout | `ValueError` | needs `plain_angle_unit` |
+| Empty or missing Stokes I, or Gaussian axis or orientation | `ValueError` | needs `empty_field_convention: dp3` or `oskar` (table above) |
+| Q, U or V with a spectral slope and no `RotationMeasure` field | Q, U, V scaled with Stokes I | needs `polarization_spectrum: follows_stokes_i` (the old reading, OSKAR's) or `fixed` (DP3's) |
+| Logarithmic row with an empty or missing `SpectralIndex` and a reference frequency | power law -0.7 | flat; write `SpectralIndex='[-0.7]'` for the old spectrum |
+| `RaD`/`DecD`, `ra_deg`/`dec_deg`, `RaH`/`RaM`/`RaS`, `DecH`/`DecD`/`DecM`/`DecS` columns | ignored; the position was 0 | read, in degrees or as DP3's parts |
+| A format with `Ra` and `RaD` (or any second right ascension or declination), or with none | the second column ignored; a missing one read as 0 | `ValueError` at the format line, as OSKAR refuses it (DP3 too, except `RaD` with `ra_deg`, a name DP3 does not read) |
+| A quoted value (`'1.5'`, `'GAUSSIAN'`) or a comma inside quotes | `ValueError`, a split row, or (`'GAUSSIAN'` without axes) a point that escaped the empty-shape refusal | the value without its quotes |
+| An empty column name (`Name, , Ra`) | dropped, shifting later fields | a column whose field is not read |
+| `I=1.5` in the format line, without quotes | column named `I=1.5`, default lost | default `1.5`, as OSKAR reads it |
+| A format line separated by blanks (`# (Ra Dec I)=format`) | a comment (numeric layout, degrees) | a format line; its bare numbers need `plain_angle_unit` |
+| OSKAR numeric row of 11 numbers | `RotationMeasure` and axes read one column early, angle lost | OSKAR's older row: axes and angle, no rotation measure |
+| OSKAR numeric row of 10 numbers | read as a 12-column row | `ValueError`; OSKAR skips the line and reads the rest of the file |
+| OSKAR numeric row with a field starting with `#` (`10 20 2 # note`) | `ValueError` | the row ends at that field, as OSKAR reads it |
+| OSKAR numeric row of more than 12 fields | the first 12 read, no message | the first 12 read, as OSKAR reads them, with a warning |
+| A position that is not finite (`nandeg`) | NaN, or dropped by a region | `ValueError` naming the line |
+| `LogarithmicSI` that is not a whole word (`tru`, `fals`, `nope`, `10`) | `ValueError` | read by its first character, as DP3 and OSKAR read it; a first character that is neither true (`t`, `y`, `1`) nor false (`f`, `n`, `0`) is still refused, as DP3 refuses it (OSKAR reads it as true) |
+
+A model with `fixed_polarization_mask` (from `polarization_spectrum: fixed`)
+runs under `execution.simulator: rime` only; `mmode`,
+`materialize_healpix_model`, HEALPix combination, catalog-guided
+`subtract_bright_sources` and `to_pyradiosky` refuse it. `write_bbs` writes a
+fixed row with an empty `RotationMeasure` field where the file has that
+column; load the file with `polarization_spectrum: fixed`.

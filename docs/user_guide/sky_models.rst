@@ -1787,30 +1787,80 @@ The ``bbs`` loader reads text sky models with a format line,
 ``# (Name, Type, Ra, Dec, I, ...) = format`` or ``Format = Name, Type, ...``.
 ``Column='value'`` gives the value of an empty field, and the column still has
 a field in every row; ``Column=fixed'value'`` gives the value of every row, and
-the column has no field in the rows. Single and double quotes are equivalent.
-``LogarithmicSI`` is ``true``, ``t``, ``yes``, ``y`` or ``1``, or ``false``,
-``f``, ``no``, ``n`` or ``0``, in any letter case.
+the column has no field in the rows. Single and double quotes are equivalent,
+and ``Column=value`` without quotes is a default, as OSKAR reads it (DP3
+refuses it). A column with an empty name takes a field that is not read. Column
+names may be separated by commas or by blanks; the rows use the same
+separator. In a row, a separator inside quotes or square brackets does not
+split, and the quotes around a value are removed, as both DP3 and OSKAR read
+it. ``LogarithmicSI`` is read by its first character, in either case, as DP3
+and OSKAR read it: ``t``, ``y`` or ``1`` is true and ``f``, ``n`` or ``0``
+false. Any other first character is refused, as DP3 refuses it (OSKAR reads it
+as true); that includes a blank inside quotes, so ``' t'`` is refused, because
+both readers remove the quotes but not the blanks inside them.
 
 A file without a format line is read in one of two layouts, chosen by its first
-row: a right ascension in the first column is OSKAR's 12-column numeric layout
-(angles in degrees), and a source type in the second column is DP3's default
-layout, ``Name, Type, Ra, Dec, I, Q, U, V, MajorAxis, MinorAxis, Orientation``,
-comma-separated. In DP3's default layout a position must carry its unit (a
-sexagesimal value, or a ``deg`` or ``rad`` suffix).
+row: a right ascension in the first column is OSKAR's numeric layout (angles in
+degrees; a row of 11 numbers is OSKAR's older row without a rotation measure,
+and one of 10 is refused, where OSKAR skips that line and reads the rest of the
+file; as in OSKAR, a row ends at a field that starts with ``#`` and after its
+twelfth number, and a warning counts the rows with fields after the twelfth),
+and a source type in the
+second column is DP3's default layout, ``Name, Type, Ra, Dec, I, Q, U, V,
+MajorAxis, MinorAxis, Orientation``, comma-separated.
 
-DP3, OSKAR and WSClean do not agree on every empty field. A source row with an
-empty or missing Stokes I, and a ``GAUSSIAN`` row with an empty or missing axis
-(or orientation, with unequal axes), raise ``ValueError``: an empty Stokes I is
-1 Jy in DP3 and 0 Jy in OSKAR and WSClean, and a format without a Stokes I
-column is 1 Jy in DP3, 0 Jy in WSClean and refused by OSKAR. Two rows refused
-only after every row is read are checked per row: an
+A position is read from ``Ra`` and ``Dec``, or from the columns DP3 and OSKAR
+define for it: ``RaD`` and ``DecD`` in degrees (both readers), OSKAR's
+``ra_deg`` and ``dec_deg``, and DP3's parts ``RaH``, ``RaM``, ``RaS``,
+``DecH``, ``DecM`` and ``DecS``, which DP3 adds as hours or degrees, minutes
+and seconds. A format that gives a coordinate in more than one of these, or in
+none, is refused. OSKAR refuses every such format and DP3 all but ``RaD`` with
+``ra_deg``, a name DP3 does not read. OSKAR also refuses DP3's ``RaH``,
+``RaM``, ``RaS`` as three right-ascension columns; RadioSim reads them as DP3
+does. A position that is not finite is
+refused, as DP3 refuses it. An empty ``Ra`` or ``Dec`` field reads as 0, as
+OSKAR reads it.
+
+Where DP3 and OSKAR read the same row differently, the loader asks which
+reading is meant. Each of these options has no default; it is required when
+the file has what it concerns, refused when the file has none, and recorded in
+``provenance.reader_conventions``:
+
+- ``plain_angle_unit`` (``rad`` or ``deg``): the unit of an ``Ra`` or ``Dec``
+  written as a bare number, with no unit and no sexagesimal separators, in a
+  file with a format line or in DP3's default layout. OSKAR reads such a value
+  as radians; what DP3 reads was not checked. OSKAR's numeric layout is in
+  degrees and does not use it.
+- ``empty_field_convention`` (``dp3`` or ``oskar``): an empty or missing
+  Stokes I, and a ``GAUSSIAN`` row's empty or missing axis (or orientation,
+  with unequal axes). ``dp3`` reads them as 1 Jy, 1 arcsec and 1 deg.
+  ``oskar`` reads an empty field as 0, as OSKAR and WSClean do, and refuses a
+  file without a Stokes I column and a row that ends before its Stokes I
+  field, as OSKAR refuses them. It is not all of OSKAR's reading: OSKAR
+  refuses any row with fewer fields than the format, while ``oskar`` reads a
+  missing shape field as 0, so a ``GAUSSIAN`` row with an empty major axis
+  loads as a point.
+- ``polarization_spectrum`` (``fixed`` or ``follows_stokes_i``): Q, U and V of
+  a row with a spectral slope and no ``RotationMeasure`` field. ``fixed`` keeps
+  them at their values in the file at every frequency, as DP3 does;
+  ``follows_stokes_i`` scales them by ``I(nu) / I(nu0)``, as OSKAR does.
+
+.. code-block:: yaml
+
+   sky_model:
+     sources:
+       - kind: bbs
+         filename: sky.txt
+         plain_angle_unit: deg
+         polarization_spectrum: fixed
+
+Two rows refused only after every row is read are checked per row: an
 ordinary-polynomial row with Stokes I = 0 (in the model's flux precision) that
-carries Q, U or V, and, with a ``region``, a position the region filter
-refuses. Arithmetic beyond the floating-point range while a polarized row is
-evaluated is reported with the fields involved. In 120,000 generated files
-with extreme, non-finite and malformed values (see the changelog), every
-exception was a ``ValueError`` naming the file and the line. A file that is not
-UTF-8 text raises Python's ``UnicodeDecodeError``, which names neither.
+carries Q, U or V that follow Stokes I, and, with a ``region``, a position the
+region filter refuses. Arithmetic beyond the floating-point range while a
+polarized row is evaluated is reported with the fields involved. A file that is
+not UTF-8 text raises Python's ``UnicodeDecodeError``, which names neither the
+file nor the line.
 
 :func:`~radiosim.core.sky.write_bbs` writes a point-source model so that the
 loader reads it back to the same sources, and raises ``ValueError`` for a model
@@ -1862,8 +1912,12 @@ Without a ``RotationMeasure``, ``Q`` and ``U`` are the values at the
 reference frequency, and ``PolarizedFraction``, ``PolarizationAngle`` and
 ``ReferenceWavelength`` are not allowed. A format-line default counts as a
 value on every row. The loader stores each row as Q and U at its
-``ReferenceFrequency`` with its rotation measure, so the solvers evaluate it
-exactly as DP3 does. Polarization combinations DP3 rejects raise ``ValueError`` naming the
+``ReferenceFrequency`` with its rotation measure. The solvers then evaluate
+Stokes I, and Q and U of a row with a ``RotationMeasure``, with DP3's formulas
+above. They differ from DP3 in two places: Q, U and V of a row without a
+``RotationMeasure`` follow ``polarization_spectrum`` (DP3's reading is
+``fixed``), and V of a row with one follows Stokes I, as OSKAR reads it, where
+DP3 keeps it fixed. Polarization combinations DP3 rejects raise ``ValueError`` naming the
 source and the fields; so do two that RadioSim cannot store (a nonzero
 ``RotationMeasure`` without a ``ReferenceFrequency``, and a polarized row with
 Stokes I = 0 at the reference frequency). The check is made on source rows;

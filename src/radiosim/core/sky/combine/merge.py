@@ -208,6 +208,18 @@ def _merge_notes(
     return " + ".join(note_parts) if note_parts else None
 
 
+def _merge_reader_conventions(
+    models: list[SkyModel],
+) -> tuple[tuple[str, str, str], ...]:
+    """Every contributor's reader conventions, in order, each once."""
+    merged: list[tuple[str, str, str]] = []
+    for model in models:
+        for triple in model.provenance.reader_conventions:
+            if triple not in merged:
+                merged.append(triple)
+    return tuple(merged)
+
+
 def merge_provenance(models: list[SkyModel]) -> SkyProvenance:
     """Merge provenance across combined input models.
 
@@ -249,4 +261,5 @@ def merge_provenance(models: list[SkyModel]) -> SkyProvenance:
         source_subtraction_gate_mode=combined_gate,
         source_subtraction_method=combined_method,
         notes=combined_notes,
+        reader_conventions=_merge_reader_conventions(models),
     )

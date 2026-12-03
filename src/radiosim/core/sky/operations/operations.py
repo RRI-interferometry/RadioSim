@@ -85,6 +85,7 @@ def materialize_healpix_model(
 
     sky.point.reject_gaussian_rasterization("materialize_healpix_model")
     sky.point.reject_ordinary_polynomial("materialize_healpix_model")
+    sky.point.reject_fixed_polarization("materialize_healpix_model")
     if frequencies is None:
         raise ValueError("Explicit 'frequencies' in Hz are required.")
     frequencies = validate_observation_frequencies(
