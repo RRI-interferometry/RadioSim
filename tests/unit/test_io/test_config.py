@@ -37,6 +37,11 @@ from tests.fixtures.configs import (
     valid_input_config,
     write_config_yaml,
 )
+from tests.support.catalogue_conventions import (
+    former_flux_limit,
+    former_selection,
+    stated,
+)
 
 # The VizieR host every load of this file states (no request leaves the
 # test process: the client is replaced).
@@ -60,7 +65,12 @@ def test_load_config_requires_complete_tagged_target_shape(tmp_path):
         tmp_path,
         sky_model={
             "sources": [
-                {"kind": "gleam", "flux_limit": 1.5, "vizier_host": VIZIER_HOST}
+                {
+                    "kind": "gleam",
+                    "flux_limit": 1.5,
+                    "vizier_host": VIZIER_HOST,
+                    **stated("gleam_egc"),
+                }
             ]
         },
     )
@@ -99,7 +109,12 @@ def test_registered_catalog_options_are_typed_and_frozen():
     source = parse_sky_source_config(
         {
             "kind": "nvss",
-            "options": {"max_rows": 5, "flux_limit": 0.5, "vizier_host": VIZIER_HOST},
+            "options": {
+                "max_rows": 5,
+                "flux_limit": 0.5,
+                "vizier_host": VIZIER_HOST,
+                **stated("nvss"),
+            },
         }
     )
 
@@ -115,9 +130,33 @@ def test_registered_catalog_options_are_typed_and_frozen():
 @pytest.mark.parametrize(
     "source",
     [
-        {"kind": "nvss", "max_rows": 5, "options": {"vizier_host": VIZIER_HOST}},
-        {"kind": "nvss", "options": {"unknown": True, "vizier_host": VIZIER_HOST}},
-        {"kind": "nvss", "options": {"max_rows": "many", "vizier_host": VIZIER_HOST}},
+        {
+            "kind": "nvss",
+            "max_rows": 5,
+            "options": {
+                "vizier_host": VIZIER_HOST,
+                **stated("nvss"),
+                "flux_limit": former_flux_limit("nvss"),
+            },
+        },
+        {
+            "kind": "nvss",
+            "options": {
+                "unknown": True,
+                "vizier_host": VIZIER_HOST,
+                **stated("nvss"),
+                "flux_limit": former_flux_limit("nvss"),
+            },
+        },
+        {
+            "kind": "nvss",
+            "options": {
+                "max_rows": "many",
+                "vizier_host": VIZIER_HOST,
+                **stated("nvss"),
+                "flux_limit": former_flux_limit("nvss"),
+            },
+        },
     ],
 )
 def test_registered_sources_reject_direct_unknown_or_wrong_typed_options(source):
@@ -129,7 +168,15 @@ def test_registered_unknown_option_reports_full_indexed_path(tmp_path):
     data = valid_config_mapping(
         tmp_path,
         sky_sources=[
-            {"kind": "nvss", "options": {"unknown": True, "vizier_host": VIZIER_HOST}}
+            {
+                "kind": "nvss",
+                "options": {
+                    "unknown": True,
+                    "vizier_host": VIZIER_HOST,
+                    **stated("nvss"),
+                    "flux_limit": former_flux_limit("nvss"),
+                },
+            }
         ],
     )
 
@@ -140,7 +187,14 @@ def test_registered_unknown_option_reports_full_indexed_path(tmp_path):
 
 def test_racs_does_not_expose_silent_allow_full_catalog_field():
     with pytest.raises(ValidationError, match="allow_full_catalog"):
-        parse_sky_source_config({"kind": "racs", "allow_full_catalog": True})
+        parse_sky_source_config(
+            {
+                "kind": "racs",
+                "allow_full_catalog": True,
+                **stated("racs_low"),
+                "flux_limit": former_flux_limit("racs_low"),
+            }
+        )
 
 
 def test_source_region_and_brightness_override_global_context():
@@ -155,6 +209,8 @@ def test_source_region_and_brightness_override_global_context():
                 "radius_deg": 5.0,
             },
             "vizier_host": VIZIER_HOST,
+            **stated("gleam_egc"),
+            "flux_limit": former_flux_limit("gleam_egc"),
         }
     )
 
@@ -448,7 +504,12 @@ def test_beam_input_has_no_mutable_mapping_surface(tmp_path):
 def test_caller_owned_containers_are_copied(tmp_path):
     data = valid_config_mapping(tmp_path)
     diameters = [{"antenna": {"kind": "number", "number": 0}, "diameter_m": 14.0}]
-    options = {"max_rows": 5, "vizier_host": VIZIER_HOST}
+    options = {
+        "max_rows": 5,
+        "vizier_host": VIZIER_HOST,
+        **stated("nvss"),
+        "flux_limit": former_flux_limit("nvss"),
+    }
     source_entries = [{"kind": "nvss", "options": options}]
     precision = {"sky_model": {"flux": "float32"}}
     beam_assignments = [
@@ -596,6 +657,7 @@ def test_dump_config_preserves_paths_maps_order_precision_and_workflow(tmp_path)
                     "max_rows": 5,
                     "flux_limit": 0.5,
                     "vizier_host": VIZIER_HOST,
+                    **stated("nvss"),
                 },
             },
         ],
@@ -636,6 +698,7 @@ def test_dump_config_preserves_paths_maps_order_precision_and_workflow(tmp_path)
         "max_rows": 5,
         "flux_limit": 0.5,
         "vizier_host": VIZIER_HOST,
+        **stated("nvss"),
     }
     assert document["execution"]["precision"]["sky_model"]["flux"] == "float32"
     assert document["workflow"]["collision_policy"] == "replace"
@@ -1083,14 +1146,47 @@ def test_visibility_admits_the_hybrid_solve_mode_and_its_rasterization_opt_in():
 @pytest.mark.parametrize(
     ("document", "named"),
     [
-        ({"kind": "gleam", "flux_limit": 1.0}, "vizier_host"),
-        ({"kind": "mals", "release": "dr1"}, "vizier_host"),
-        ({"kind": "lotss"}, "vizier_host"),
-        ({"kind": "nvss", "options": {"max_rows": 5}}, "options.vizier_host"),
-        ({"kind": "mals_dr2"}, "options.vizier_host"),
-        ({"kind": "realistic_foreground"}, "bright_catalog_kwargs.vizier_host"),
+        ({"kind": "gleam", "flux_limit": 1.0, **stated("gleam_egc")}, "vizier_host"),
         (
-            {"kind": "realistic_foreground", "bright_catalog_kwargs": {"max_rows": 5}},
+            {
+                "kind": "mals",
+                "release": "dr1",
+                **stated("mals_dr1"),
+                "flux_limit": former_flux_limit("mals_dr1"),
+                "row_selection": former_selection("mals_dr1"),
+            },
+            "vizier_host",
+        ),
+        (
+            {
+                "kind": "lotss",
+                **stated("lotss_dr2"),
+                "flux_limit": former_flux_limit("lotss_dr2"),
+            },
+            "vizier_host",
+        ),
+        (
+            {
+                "kind": "nvss",
+                "options": {
+                    "max_rows": 5,
+                    **stated("nvss"),
+                    "flux_limit": former_flux_limit("nvss"),
+                },
+            },
+            "options.vizier_host",
+        ),
+        ({"kind": "mals_dr2"}, "options.vizier_host"),
+        (
+            {"kind": "realistic_foreground", "bright_catalog_flux_min_jy": 3.3},
+            "bright_catalog_kwargs.vizier_host",
+        ),
+        (
+            {
+                "kind": "realistic_foreground",
+                "bright_catalog_kwargs": {"max_rows": 5},
+                "bright_catalog_flux_min_jy": 3.3,
+            },
             "bright_catalog_kwargs.vizier_host",
         ),
     ],
@@ -1113,9 +1209,18 @@ def test_a_vizier_source_without_a_host_is_refused_by_name(
 @pytest.mark.parametrize(
     "document",
     [
-        {"kind": "racs", "band": "low"},
+        {
+            "kind": "racs",
+            "band": "low",
+            **stated("racs_low"),
+            "flux_limit": former_flux_limit("racs_low"),
+        },
         {"kind": "test_sources", "num_sources": 3},
-        {"kind": "realistic_foreground", "bright_catalogs": "test_sources"},
+        {
+            "kind": "realistic_foreground",
+            "bright_catalogs": "test_sources",
+            "bright_catalog_flux_min_jy": 3.3,
+        },
     ],
     ids=["racs", "test_sources", "recipe-test_sources"],
 )
@@ -1130,11 +1235,27 @@ def test_a_source_that_loads_no_vizier_catalogue_is_not_asked_for_a_host(
 @pytest.mark.parametrize(
     "document",
     [
-        {"kind": "gleam", "vizier_host": "vizier.idia.ac.za"},
-        {"kind": "nvss", "options": {"vizier_host": "vizier.idia.ac.za"}},
+        {
+            "kind": "gleam",
+            "vizier_host": "vizier.idia.ac.za",
+            **stated("gleam_egc"),
+            "flux_limit": former_flux_limit("gleam_egc"),
+        },
+        {
+            "kind": "nvss",
+            "options": {
+                "vizier_host": "vizier.idia.ac.za",
+                **stated("nvss"),
+                "flux_limit": former_flux_limit("nvss"),
+            },
+        },
         {
             "kind": "realistic_foreground",
-            "bright_catalog_kwargs": {"vizier_host": "vizier.idia.ac.za"},
+            "bright_catalog_kwargs": {
+                "vizier_host": "vizier.idia.ac.za",
+                **stated("gleam_egc"),
+            },
+            "bright_catalog_flux_min_jy": 3.3,
         },
     ],
     ids=["gleam", "nvss", "recipe"],
@@ -1154,8 +1275,20 @@ def test_a_host_that_is_not_a_host_name_is_refused(host: str) -> None:
     from radiosim.io.config import parse_sky_source_config
 
     for document in (
-        {"kind": "gleam", "vizier_host": host},
-        {"kind": "nvss", "options": {"vizier_host": host}},
+        {
+            "kind": "gleam",
+            "vizier_host": host,
+            **stated("gleam_egc"),
+            "flux_limit": former_flux_limit("gleam_egc"),
+        },
+        {
+            "kind": "nvss",
+            "options": {
+                "vizier_host": host,
+                **stated("nvss"),
+                "flux_limit": former_flux_limit("nvss"),
+            },
+        },
     ):
         with pytest.raises(ValidationError, match="must be a host name"):
             _ = parse_sky_source_config(document)

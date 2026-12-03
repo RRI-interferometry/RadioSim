@@ -141,6 +141,7 @@ from radiosim.io.config import ExecutionConfig, VisibilityConfig
 from radiosim.simulator.rime import RIMESimulator
 from radiosim.utils import network as network_module
 from tests.fixtures.configs import hybrid_config_mapping, valid_config_mapping
+from tests.support.catalogue_conventions import stated
 from tests.support.repo_scan import PYTHON_SUFFIXES, iter_tracked_files
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -2412,6 +2413,7 @@ def test_shipped_realistic_foreground_config_cannot_run_at_this_gate(
         max_rows=1,
         precision=PrecisionConfig.double(),
         vizier_host="vizier.example.invalid",
+        **stated("gleam_egc"),
     )
     assert sky.n_point_sources == 1
 

@@ -3041,3 +3041,41 @@ runs under `execution.simulator: rime` only; `mmode`,
 `subtract_bright_sources` and `to_pyradiosky` refuse it. `write_bbs` writes a
 fixed row with an empty `RotationMeasure` field where the file has that
 column; load the file with `polarization_spectrum: fixed`.
+
+## Catalogue load conventions
+
+Every VizieR and RACS catalogue load, every catalogue source in a
+configuration, and the `realistic_foreground` bright catalogue now state the
+conventions that change what they load. None has a default; a load that leaves
+one out is refused before any request, naming the choices.
+
+| Field | Where | Former behaviour | State to keep it (where possible) |
+|---|---|---|---|
+| `flux_limit` | every catalogue | 1.0 Jy, or the registry's `default_flux_limit` | the value used before |
+| `flux_quantity` | every catalogue | peak for GLEAM (`Fpwide`), VLSSr and RACS; integrated elsewhere | `peak` or `integrated` accordingly |
+| `table` | RACS | Low read sources, Mid and High components, from tables CASDA no longer serves | `sources` or `components` |
+| `row_selection` | WENSS, VLASS, MALS | `sources`, `main_sample`, DR1 `spw2`, DR2 `real` | the selection name (VLASS also offers `main_with_sidelobes`) |
+| `source_sizes` | TGSS, SUMSS, NVSS, VLASS | fitted columns loaded as intrinsic sizes | `intrinsic` keeps SUMSS and VLASS; no value keeps TGSS (beam-including axes) or NVSS (upper limits as sizes) |
+| `size_upper_limits` | NVSS under `intrinsic` | limits loaded as sizes, blank angle as 0 deg | `zero`, `half` or `limit` |
+| `resolved_test` (+ `resolved_error_multiple`) | TGSS under `intrinsic` | none | `flux_ratio`, or `size_errors` with a multiple |
+| `spectral_index` (+ `fixed_spectral_index` or `missing_spectral_index`) | every catalogue | GLEAM index or -0.8, MALS index or 0.0, -0.7 elsewhere, RACS 0 | `catalogue` with the former missing value, or `fixed` with -0.7 (RACS 0) |
+| `flagged_pointings` | MALS DR1 | flagged pointings loaded | `include` |
+| `bright_catalog_flux_min_jy` | `realistic_foreground` | 3.3 Jy | `3.3` |
+
+Two behaviours change without a field to restore them:
+
+- MALS DR1 repeat groups skip a pointing more than `winner_noise_ratio` times
+  noisier than the group's quietest (3 unless written). A very large ratio
+  gives the nearest-centre winner back.
+- A Gaussian row with unequal axes and a blank position angle is refused, and a
+  row whose minor axis exceeds its major one loads with the axes swapped and
+  the angle turned by 90 deg.
+
+Registry and API renames: `VizierCatalogEntry.major_col`, `minor_col` and
+`pa_col` are `sizes` (`CatalogSizes`); `spindex_col` and `default_spindex` are
+`spectral_index` (`CatalogSpectralIndex`, no default); `flux_col`, `flux_unit`
+and `flux_col_integer` are `fluxes` by quantity; `default_flux_limit` and
+`default_row_selection` are removed. `get_point_catalog_metadata` returns
+`spectral_index_col` and `spectral_index_error_col` instead of `spindex_col` and
+`default_spindex`. `radiosim simulate --sky-model gleam` is refused; use a YAML
+document.

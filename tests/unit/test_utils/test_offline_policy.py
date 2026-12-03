@@ -167,7 +167,20 @@ def test_online_policy_still_probes(forbidden_socket):
 # ---------------------------------------------------------------------------
 
 
-_RACS_REQUEST = [("racs", {"band": "low", "flux_limit": 1000.0, "max_rows": 1})]
+_RACS_REQUEST = [
+    (
+        "racs",
+        {
+            "band": "low",
+            "flux_limit": 1000.0,
+            "max_rows": 1,
+            "table": "sources",
+            "flux_quantity": "peak",
+            "spectral_index": "fixed",
+            "fixed_spectral_index": -0.7,
+        },
+    )
+]
 
 
 @pytest.mark.parametrize("executor", ["thread", "process"])

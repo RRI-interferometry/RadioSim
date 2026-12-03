@@ -36,7 +36,11 @@ Cases (``CASES``: catalogue, region, flux limit in Jy, row selection):
   ``F8.1``; VizieR rounds a cut on it to one decimal, so the parent's
   ``S1.4>=4.1000000000000005`` and the new ``S1.4>=4.099998044`` both return
   the 21 rows of the cone from 4.1 mJy up (the new answer, for the widened
-  cone, holds 24).
+  cone, holds 24). ``nvss_4p1mjy.new__1`` and ``new__2`` (2026-12-03, 07:07
+  UTC) answer the same cone as a load of points (``source_sizes`` 'none', no
+  size column) and of intrinsic sizes (``source_sizes`` 'intrinsic', which
+  also asks for the upper-limit flags ``l_MajAxis`` and ``l_MinAxis``) ask
+  for it, with the same 24 rows.
 """
 
 from __future__ import annotations

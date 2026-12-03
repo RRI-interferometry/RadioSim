@@ -21,6 +21,7 @@ from typing import (
     TYPE_CHECKING,
     Annotated,
     Any,
+    ClassVar,
     Final,
     Literal,
     NoReturn,
@@ -68,7 +69,6 @@ from radiosim.core.sky.containers import (
     SubtractionGateMode,
 )
 from radiosim.core.sky.containers.constants import (
-    DEFAULT_BRIGHT_CATALOG_FLUX_MIN_JY,
     DEFAULT_CONFUSION_SPECTRAL_INDEX_DIST,
 )
 from radiosim.io.model_base import StrictFrozenModel
@@ -806,15 +806,64 @@ class Pysm3SourceConfig(SkySourceConfig):
 
 
 class PointCatalogSourceConfig(SkySourceConfig):
-    flux_limit: NonNegativeFiniteFloat | None = None
+    #: The flux cut in Jy; required, with no default.
+    flux_limit: NonNegativeFiniteFloat
     max_rows: Annotated[int, Field(ge=1)] | None = None
+    #: Which flux density the rows load; required, with no default.
+    flux_quantity: Literal["integrated", "peak"]
+    #: The spectral-index policy; required, with no default.
+    spectral_index: Literal["catalogue", "fixed", "screened"]
+    #: Every row's index under ``fixed``.
+    fixed_spectral_index: FiniteFloat | None = None
+    #: The index of a row left without one under ``catalogue``/``screened``.
+    missing_spectral_index: FiniteFloat | None = None
+
+    #: The screening criteria this source type offers (MALS only).
+    _INDEX_CRITERIA: ClassVar[tuple[str, ...]] = ()
+
+    def _index_options(self) -> dict[str, Any]:
+        options: dict[str, Any] = {
+            "spectral_index": self.spectral_index,
+            "fixed_spectral_index": self.fixed_spectral_index,
+            "missing_spectral_index": self.missing_spectral_index,
+        }
+        for name in self._INDEX_CRITERIA:
+            options[name] = getattr(self, name)
+        return options
+
+    @model_validator(mode="after")
+    def validate_spectral_index(self) -> Self:
+        from radiosim.core.sky.loaders.vizier.conventions import (
+            catalogue_entry_for_kind,
+        )
+        from radiosim.core.sky.loaders.vizier.spectral import index_option_messages
+
+        options = self._index_options()
+        entry = catalogue_entry_for_kind(self.kind, self._catalogue_identity())
+        if entry is None:
+            return self
+        messages = index_option_messages(
+            getattr(entry, "spectral_index", None), options, catalog=repr(self.kind)
+        )
+        if messages:
+            raise ValueError(f"{self.kind!r} source: " + "; ".join(messages))
+        return self
+
+    def _catalogue_identity(self) -> dict[str, Any]:
+        """The options that name which registry entry the source loads."""
+        return {}
 
     def _build_catalog_kwargs(self, context: SkyLoaderRequestContext) -> dict[str, Any]:
         kwargs = self._common_kwargs(context)
-        if self.flux_limit is not None:
-            kwargs["flux_limit"] = self._scaled_flux(self.flux_limit, context)
+        kwargs["flux_limit"] = self._scaled_flux(self.flux_limit, context)
         if self.max_rows is not None:
             kwargs["max_rows"] = self.max_rows
+        kwargs["flux_quantity"] = self.flux_quantity
+        for name, value in self._index_options().items():
+            if value is not None:
+                kwargs[name] = value
+        if context.frequencies is not None:
+            kwargs["report_frequencies_hz"] = context.frequencies
         return kwargs
 
 
@@ -1100,6 +1149,7 @@ def _validate_registered_options(
     options: Mapping[str, Any] | None,
     *,
     field_name: str = "options",
+    exempt: tuple[str, ...] = (),
 ) -> FrozenDict:
     """Validate option names and annotated values without executing a loader."""
     from radiosim.core.sky.registry import loader_registry
@@ -1134,6 +1184,7 @@ def _validate_registered_options(
         # A VizieR catalogue has no default host: the setting is asked for
         # whenever one is loaded.
         _ = validate_vizier_host(None, where=f"{field_name}.{_VIZIER_HOST_OPTION}")
+    _require_catalogue_options(kind, provided, field_name=field_name, exempt=exempt)
     for source_name, value in provided.items():
         if source_name == _VIZIER_HOST_OPTION:
             validated[source_name] = validate_vizier_host(
@@ -1177,6 +1228,31 @@ def _validate_registered_options(
                 f"option {source_name!r} has an invalid value: {exc.errors()[0]['msg']}"
             ) from exc
     return _freeze_dict(validated)
+
+
+def _require_catalogue_options(
+    kind: str,
+    provided: Mapping[str, Any],
+    *,
+    field_name: str,
+    exempt: tuple[str, ...] = (),
+) -> None:
+    """Refuse a catalogue source that leaves out a stated convention.
+
+    A catalogue load (a VizieR catalogue or RACS) names its conventions, such
+    as ``flux_quantity``, with no default; each missing one is named.
+    """
+    from radiosim.core.sky.loaders.vizier.conventions import (
+        catalogue_entry_for_kind,
+        missing_catalogue_options,
+    )
+
+    entry = catalogue_entry_for_kind(kind, provided)
+    if entry is None:
+        return
+    missing = missing_catalogue_options(entry, provided, exempt=exempt)
+    if missing:
+        raise ValueError(f"{field_name} of {kind!r}: " + "; ".join(missing))
 
 
 def _loader_takes_vizier_host(kind: str) -> bool:
@@ -1225,9 +1301,9 @@ class RealisticForegroundSourceConfig(SkySourceConfig):
     diffuse_kwargs: SerializableMapping[Any] | None = None
     bright_catalogs: str = "gleam"
     bright_catalog_kwargs: SerializableMapping[Any] | None = None
-    bright_catalog_flux_min_jy: NonNegativeFiniteFloat = (
-        DEFAULT_BRIGHT_CATALOG_FLUX_MIN_JY
-    )
+    #: The bright catalogue's flux floor in Jy, sent to it as ``flux_limit``;
+    #: required, with no default.
+    bright_catalog_flux_min_jy: NonNegativeFiniteFloat
     confusion_flux_range_jy: FinitePair | None = None
     confusion_dn_ds: str = "franzen2019_gleam_154mhz"
     confusion_spectral_index_dist: FinitePair = DEFAULT_CONFUSION_SPECTRAL_INDEX_DIST
@@ -1267,6 +1343,7 @@ class RealisticForegroundSourceConfig(SkySourceConfig):
                 bright_catalogs,
                 copied["bright_catalog_kwargs"],
                 field_name="bright_catalog_kwargs",
+                exempt=("flux_limit",),
             )
         return copied
 
@@ -1279,6 +1356,13 @@ class RealisticForegroundSourceConfig(SkySourceConfig):
         ):
             _ = validate_vizier_host(
                 None, where=f"bright_catalog_kwargs.{_VIZIER_HOST_OPTION}"
+            )
+        if self.bright_catalog_kwargs is None:
+            _require_catalogue_options(
+                self.bright_catalogs,
+                {},
+                field_name="bright_catalog_kwargs",
+                exempt=("flux_limit",),
             )
         return self
 
@@ -1330,8 +1414,11 @@ class VizierCatalogSourceConfig(FullCatalogPointSourceConfig):
 
 class GleamSourceConfig(VizierCatalogSourceConfig):
     kind: Literal["gleam"] = "gleam"
-    flux_limit: NonNegativeFiniteFloat = 1.0
     catalog: str = "gleam_egc"
+
+    @override
+    def _catalogue_identity(self) -> dict[str, Any]:
+        return {"catalog": self.catalog}
 
     @override
     def _build_loader_request(
@@ -1344,16 +1431,36 @@ class GleamSourceConfig(VizierCatalogSourceConfig):
 
 class MalsSourceConfig(VizierCatalogSourceConfig):
     kind: Literal["mals"] = "mals"
-    flux_limit: NonNegativeFiniteFloat = 1.0
     release: str = "dr2"
-    # A named row selection of the release's registry entry (DR1: the
-    # spectral window, ``spw2`` or ``spw9``); omitted, the loader default.
-    row_selection: str | None = None
+    #: A named row selection of the release's registry entry (DR1: the
+    #: spectral window, ``spw2`` or ``spw9``); required, with no default.
+    row_selection: str
+    #: The coverage rule's noise ratio; omitted, the release's starting value
+    #: (DR1 3, DR2 5), recorded in provenance either way.
+    coverage_noise_ratio: PositiveFiniteFloat | None = None
+    #: The ``screened`` criteria (DR2); a row's index must pass each one set.
+    max_spectral_index_error: NonNegativeFiniteFloat | None = None
+    min_signal_to_noise: NonNegativeFiniteFloat | None = None
+    max_pointing_distance_arcmin: NonNegativeFiniteFloat | None = None
+
+    _INDEX_CRITERIA: ClassVar[tuple[str, ...]] = (
+        "max_spectral_index_error",
+        "min_signal_to_noise",
+        "max_pointing_distance_arcmin",
+    )
+    #: DR1: load or drop the flagged pointings' rows; required for DR1.
+    flagged_pointings: Literal["include", "exclude"] | None = None
+    #: DR1: drop pointings noisier than this sigma20 (uJy/beam); off unless written.
+    max_pointing_noise_ujy: PositiveFiniteFloat | None = None
+    #: The repeat winner's noise ratio; omitted, the release's (DR1 3, DR2 none).
+    winner_noise_ratio: PositiveFiniteFloat | None = None
+
+    @override
+    def _catalogue_identity(self) -> dict[str, Any]:
+        return {"release": self.release}
 
     @model_validator(mode="after")
     def validate_row_selection(self) -> MalsSourceConfig:
-        if self.row_selection is None:
-            return self
         from radiosim.core.sky.registry import VIZIER_POINT_CATALOGS
 
         entry = VIZIER_POINT_CATALOGS.get(f"mals_{self.release.lower()}")
@@ -1363,6 +1470,21 @@ class MalsSourceConfig(VizierCatalogSourceConfig):
                 f"row_selection {self.row_selection!r} is not available for MALS "
                 f"release {self.release!r}; allowed: {allowed or 'none'}"
             )
+        from radiosim.core.sky.loaders.vizier.conventions import (
+            pointing_option_messages,
+        )
+
+        if entry is not None:
+            messages = pointing_option_messages(
+                entry,
+                {
+                    "flagged_pointings": self.flagged_pointings,
+                    "max_pointing_noise_ujy": self.max_pointing_noise_ujy,
+                    "winner_noise_ratio": self.winner_noise_ratio,
+                },
+            )
+            if messages:
+                raise ValueError("'mals' source: " + "; ".join(messages))
         return self
 
     @override
@@ -1371,15 +1493,27 @@ class MalsSourceConfig(VizierCatalogSourceConfig):
     ) -> tuple[str, dict[str, Any]]:
         kwargs = self._build_catalog_kwargs(context)
         kwargs["release"] = self.release
-        if self.row_selection is not None:
-            kwargs["row_selection"] = self.row_selection
+        kwargs["row_selection"] = self.row_selection
+        if self.coverage_noise_ratio is not None:
+            kwargs["coverage_noise_ratio"] = self.coverage_noise_ratio
+        for name in (
+            "flagged_pointings",
+            "max_pointing_noise_ujy",
+            "winner_noise_ratio",
+        ):
+            value = getattr(self, name)
+            if value is not None:
+                kwargs[name] = value
         return self.kind, kwargs
 
 
 class LotssSourceConfig(VizierCatalogSourceConfig):
     kind: Literal["lotss"] = "lotss"
-    flux_limit: NonNegativeFiniteFloat = 0.001
     release: str = "dr2"
+
+    @override
+    def _catalogue_identity(self) -> dict[str, Any]:
+        return {"release": self.release}
 
     @override
     def _build_loader_request(
@@ -1393,15 +1527,23 @@ class LotssSourceConfig(VizierCatalogSourceConfig):
 class RacsSourceConfig(PointCatalogSourceConfig):
     kind: Literal["racs"] = "racs"
     band: str = "low"
-    flux_limit: NonNegativeFiniteFloat = 1.0
+
+    @override
+    def _catalogue_identity(self) -> dict[str, Any]:
+        return {"band": self.band}
+
     max_rows: Annotated[int, Field(ge=1)] = 1_000_000
+    #: Source or component catalogue; required, with no default.
+    table: Literal["sources", "components"]
 
     @override
     def _build_loader_request(
         self, context: SkyLoaderRequestContext
     ) -> tuple[str, dict[str, Any]]:
         kwargs = self._build_catalog_kwargs(context)
-        kwargs.update({"band": self.band, "max_rows": self.max_rows})
+        kwargs.update(
+            {"band": self.band, "max_rows": self.max_rows, "table": self.table}
+        )
         return self.kind, kwargs
 
 
@@ -1446,6 +1588,12 @@ class CustomRegisteredSourceConfig(SkySourceConfig):
             if source_field in flux_fields:
                 value = self._scaled_flux(value, context)
             kwargs[loader_arg] = value
+        if (
+            context.frequencies is not None
+            and "report_frequencies_hz"
+            in inspect.signature(definition.loader).parameters
+        ):
+            kwargs["report_frequencies_hz"] = context.frequencies
         return self.kind, kwargs
 
 

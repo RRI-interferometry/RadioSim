@@ -28,6 +28,7 @@ from radiosim.core.sky.loaders.vizier.point_catalogs import load_nvss
 from radiosim.core.sky.loaders.vizier.racs import load_racs
 from radiosim.core.sky.operations.region import SkyRegion
 from tests.fixtures.vizier_region_answers import answer_bytes, capture_log
+from tests.support.catalogue_conventions import stated
 
 VIZIER_HOST = "vizier.cfa.harvard.edu"
 # One arcminute: the margin every server query adds around the region
@@ -161,6 +162,7 @@ def test_a_box_load_keeps_every_row_the_box_holds(recorded_vizier):
         precision=PrecisionConfig.double(),
         vizier_host=VIZIER_HOST,
         region=_range(*NVSS_BOX),
+        **stated("nvss"),
     )
     expected = [
         (ra, dec)
@@ -192,6 +194,7 @@ def test_a_box_is_sent_as_a_cone_that_contains_it(recorded_vizier):
         precision=PrecisionConfig.double(),
         vizier_host=VIZIER_HOST,
         region=_range(*NVSS_BOX),
+        **stated("nvss"),
     )
     (data,) = recorded_vizier
     assert "\n-c.b" not in data
@@ -314,9 +317,9 @@ def _synthetic_racs_table(rng: np.random.Generator) -> dict[str, np.ndarray]:
         ]
     )
     return {
-        "ra_deg_cont": ra,
-        "dec_deg_cont": np.degrees(np.arcsin(sin_dec)),
-        "flux_peak": np.full(ra.size, 100.0),
+        "ra": ra,
+        "dec": np.degrees(np.arcsin(sin_dec)),
+        "peak_flux": np.full(ra.size, 100.0),
     }
 
 
@@ -397,9 +400,16 @@ def test_a_racs_region_load_keeps_every_row_the_region_holds(sqlite_casda, label
     """
     kind, values = spec
     table = sqlite_casda
-    ra, dec = table["ra_deg_cont"], table["dec_deg_cont"]
+    ra, dec = table["ra"], table["dec"]
     region, want = _racs_case(kind, values, ra, dec)
-    sky = load_racs("low", 0.05, precision=PrecisionConfig.double(), region=region)
+    # RACS-Mid: one TAP table per kind, so the load makes one query.
+    sky = load_racs(
+        "mid",
+        0.05,
+        precision=PrecisionConfig.double(),
+        region=region,
+        **stated("racs_mid"),
+    )
     (adql,) = _SqliteTap.queries
     point = sky.point
     got_ra = (

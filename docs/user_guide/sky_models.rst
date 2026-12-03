@@ -343,6 +343,11 @@ shape below.
              height_deg: 6.0
          options:
            vizier_host: vizier.cfa.harvard.edu
+           flux_limit: 0.01
+           flux_quantity: integrated
+           source_sizes: none
+           spectral_index: fixed
+           fixed_spectral_index: -0.7
 
 .. code-block:: python
 
@@ -390,6 +395,8 @@ point source positions and fluxes.
    sky = load_gleam(
        flux_limit=1.0, max_rows=10000, precision=precision,
        vizier_host="vizier.cfa.harvard.edu",
+       flux_quantity="peak", spectral_index="catalogue",
+       missing_spectral_index=-0.8,
    )
 
 Configuration:
@@ -404,6 +411,55 @@ Configuration:
          max_rows: 10000
          catalog: gleam_egc
          vizier_host: vizier.cfa.harvard.edu
+         flux_quantity: peak
+         spectral_index: catalogue
+         missing_spectral_index: -0.8
+
+Catalogue Load Conventions
+^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+A catalogue load states every convention that changes what it loads. None
+has a default: a load that leaves one out is refused before any request,
+with a message naming the choices, and each value used is written to the
+model's ``provenance.notes`` with a report of the rows it decided.
+
+* ``flux_limit``: the cut in Jy on the stated flux column.
+* ``flux_quantity``: ``integrated`` or ``peak``; a catalogue that publishes
+  only one refuses the other. GLEAM ``integrated`` takes ``Fintfit200``
+  (``Fintfit200-SP`` for GLEAM-X), or ``Fintwide`` where the fit is blank,
+  and reports how many rows did.
+* ``row_selection``: on every catalogue with more than one selection (VLASS,
+  WENSS, MALS); the load reports the rows and flux the selection removed.
+* ``source_sizes``: ``intrinsic`` (beam-deconvolved Gaussian sizes) or
+  ``none`` (points), on TGSS, SUMSS, NVSS and VLASS. Under ``intrinsic``,
+  NVSS states ``size_upper_limits`` (``zero``, ``half`` or ``limit``: how an
+  axis flagged ``<`` loads) and TGSS states ``resolved_test``
+  (``size_errors`` with ``resolved_error_multiple``, or ``flux_ratio``,
+  Intema et al. 2017 Eq. 3), loading the deconvolved axes of resolved rows
+  and points for the rest. TGSS sizes are deconvolved only north of the GMRT
+  latitude (+19.1 deg), where the beam is a 25 arcsec circle. South of it the
+  mosaic beam depends on the mosaic centre's declination: the table names
+  each row's mosaic (``Mosaic``) but not where its centre lies. That beam is
+  never smaller than the circle, so a southern row judged unresolved against
+  the circle loads as a point, and a load is refused only when a southern row
+  would be deconvolved. A Gaussian row with unequal axes
+  and a blank position angle is refused.
+* ``spectral_index``: ``catalogue`` (the published index, with
+  ``missing_spectral_index`` for a row without one), ``fixed`` (every row at
+  ``fixed_spectral_index``) or ``screened`` (MALS DR2: ``SpIndex`` only where
+  every stated criterion holds, ``max_spectral_index_error``,
+  ``min_signal_to_noise`` on ``FluxP / Islrms`` and
+  ``max_pointing_distance_arcmin``; else ``SpIndexfit`` where its fit did not
+  fail and, when ``max_spectral_index_error`` is stated, its error
+  ``e_SpIndexfit`` is within it too; else the missing index). Wagenveld et al. 2024 suggest S/N 50 and
+  about a degree. Given the simulated frequencies, the report gives the total
+  at the lowest of them and its spread from the index errors.
+* RACS states its ``table`` (``sources`` or ``components``); MALS DR1 states
+  ``flagged_pointings`` (``include`` or ``exclude`` the 14 pointings Deka et
+  al. 2024 flag in their Table 5) and may state ``max_pointing_noise_ujy``.
+  A MALS repeat group skips a detection whose pointing is more than
+  ``winner_noise_ratio`` times noisier than the group's quietest (DR1 3; DR2
+  none unless written).
 
 VizieR Flux Limits
 ^^^^^^^^^^^^^^^^^^
@@ -579,7 +635,7 @@ and 12.143 mJy). Whether to load the copy instead is not yet decided.
 
 **Quality selection** is the ``row_selection`` option:
 
-``main_sample`` (default)
+``main_sample``
    The authors' main sample, ``MainSample = 1``: ``DupFlag < 2``,
    ``QualFlag`` 0 or 4, and not an empty island. VizieR note 11 calls it
    "suitable for most users", and it is the primary sample of Gordon et al.
@@ -589,6 +645,12 @@ and 12.143 mJy). Whether to load the copy instead is not yet decided.
    reliable measurements" (Sect. 2.3). It also drops components whose peak
    brightness exceeds their total flux (``QualFlag`` 4), which by the authors'
    inspection are 92% real, so it is less complete.
+``main_with_sidelobes``
+   The main sample's rules with the possible sidelobes kept: ``DupFlag < 2``,
+   no ``QualFlag`` bit 2 (``QualFlag`` 0, 1, 4 or 5) and not an empty island.
+   ``QualFlag`` is a bit sum, so 5 is a possible sidelobe whose peak exceeds
+   its total flux. In a 1 deg cone at (150, +2) at 2.5 mJy it loads 97 of the
+   103 rows ``all`` keeps (``main_sample`` 92); CfA, 2026-12-03.
 ``all``
    Every component, flagged or not, and empty islands. Duplicates are still
    dropped. Empty islands have zero total flux (``Ftot`` is 0.000 on all
@@ -603,8 +665,12 @@ times the local rms, and 4 when the peak exceeds the total flux (VizieR note
 10). The peak-to-ring test can flag the lobes of a bright extended source: in
 a 1 deg cone at (RA, Dec) = (10, +10) deg two components of 1131 and 954 mJy
 carry ``QualFlag = 1``, so ``main_sample`` and ``most_reliable`` both leave
-them out. Use ``all`` when bright extended emission matters more than
-excluding sidelobes.
+them out. Use ``main_with_sidelobes`` (or ``all``) when bright extended
+emission matters more than excluding sidelobes. On CfA (3 deg cone at (150,
++2), 2,423 rows, 2026-12-03) bit 4 equals ``Fpeak > Ftot`` on every row and bit
+2 equals ``Fpeak < 5 Islrms`` on all but 2. Bit 1 is set exactly on the 273
+rows with ``PeakToRing < 2`` and ``NNdist > 20``; 342 rows with ``PeakToRing
+< 2`` have no ``NNdist`` and do not carry it.
 
 .. code-block:: python
 
@@ -614,13 +680,16 @@ excluding sidelobes.
 
    precision = PrecisionConfig.double()
    region = SkyRegion.sky_circle(150.0, 2.0, 1.0)
-   sky = load_vlass(
-       region=region, precision=precision,
+   stated = dict(
+       flux_limit=0.0025, flux_quantity="integrated", source_sizes="intrinsic",
+       spectral_index="fixed", fixed_spectral_index=-0.7,
        vizier_host="vizier.cfa.harvard.edu",
    )
+   sky = load_vlass(
+       region=region, row_selection="main_sample", precision=precision, **stated
+   )
    every = load_vlass(
-       region=region, row_selection="all", precision=precision,
-       vizier_host="vizier.cfa.harvard.edu",
+       region=region, row_selection="all", precision=precision, **stated
    )
 
 .. code-block:: yaml
@@ -633,6 +702,10 @@ excluding sidelobes.
            max_rows: 10000
            row_selection: most_reliable
            vizier_host: vizier.cfa.harvard.edu
+           flux_quantity: integrated
+           source_sizes: intrinsic
+           spectral_index: fixed
+           fixed_spectral_index: -0.7
 
 The flag rules are sent to VizieR with the flux cut, so ``max_rows`` limits
 rows that pass them: ``max_rows: 10000`` loads up to 10000 selected
@@ -780,15 +853,15 @@ Whole table at flux limit 0 (CfA mirror, 2026-11-25): ``sources`` loads
 
    precision = PrecisionConfig.double()
    region = SkyRegion.sky_circle(0.0, 75.2, 1.0)
+   stated = dict(
+       flux_limit=0.1, flux_quantity="integrated", spectral_index="fixed",
+       fixed_spectral_index=-0.7, vizier_host="vizier.cfa.harvard.edu",
+   )
    sky = load_wenss(
-       region=region, precision=precision,
-       vizier_host="vizier.cfa.harvard.edu",
+       region=region, row_selection="sources", precision=precision, **stated
    )
    parts = load_wenss(
-       region=region,
-       row_selection="components",
-       precision=precision,
-       vizier_host="vizier.cfa.harvard.edu",
+       region=region, row_selection="components", precision=precision, **stated
    )
 
 .. code-block:: yaml
@@ -800,6 +873,9 @@ Whole table at flux limit 0 (CfA mirror, 2026-11-25): ``sources`` loads
            flux_limit: 0.1
            row_selection: components
            vizier_host: vizier.cfa.harvard.edu
+           flux_quantity: integrated
+           spectral_index: fixed
+           fixed_spectral_index: -0.7
 
 MALS DR1 Catalog
 ^^^^^^^^^^^^^^^^
@@ -842,8 +918,26 @@ between the TGSS ADR1 flux at 147 MHz and the row's own ``Flux`` at its own
 ``Freq``. Recomputed from TGSS for 12 rows of a 30 arcmin cone, it matches to
 1e-4, so
 ``S(nu) = Flux * (nu / Freq) ** SpMALS`` passes through both measurements.
-Rows without ``SpMALS`` (most rows; only TGSS-matched sources have one) get the
-registry default 0.0.
+Rows without ``SpMALS`` (most rows; only TGSS-matched sources have one) take
+the stated ``missing_spectral_index``.
+
+**Flagged and noisy pointings.** Deka et al. 2024 mark 14 pointings in their
+Table 5 (VizieR ``tablea1`` column ``flag``): 12 with a star for "unusually
+high rms in the SPW2 images" (Sect. 5.2.1), which ``flagged_pointings``
+applies in SPW2, and 2 with a dagger, J0211+1707 and J1833-2103, "the
+pointings with extreme flux density offsets" (Sect. 5.3), applied in both
+windows. ``flagged_pointings: exclude`` drops their rows and their sky
+claims; ``include`` loads them, and the report names them with their rows
+and flux. Of a source several pointings detect, the one nearest its centre
+is kept unless that pointing's ``sigma20`` is more than ``winner_noise_ratio``
+(3 unless stated) times the quietest member's: J223634.03-143321.7 and
+J223821.87-135228.1 lie nearest the starred J223826.48-134422.6 (SPW2
+``sigma20`` 2529.75 uJy/beam), whose rows read 44.1 and 41.9 mJy against 606.6
+and 620.2 mJy from the next pointings and 541.9 and 476.8 mJy in NVSS at 1.4
+GHz (CfA, 2026-12-03). DR2 keeps the nearest-centre detection unless a ratio is
+stated: in cones of 1.2 deg at its 20 noisiest pointings the ratio-3 rule chose
+another copy in 25 groups with an NVSS match of at least 10 mJy, and that copy
+was nearer NVSS (scaled with index -0.7) in 9 of them.
 
 **Overlapping pointings.** Each window's catalogue lists a source once for
 every pointing that detected it, and no DR1 column links the repeats (``ID``
@@ -975,13 +1069,16 @@ detection from a nearer pointing.
 
    precision = PrecisionConfig.double()
    region = SkyRegion.sky_circle(169.7877, -6.0254, 0.5)
+   stated = dict(
+       release="dr1", flux_limit=1e-3, flux_quantity="integrated",
+       spectral_index="catalogue", missing_spectral_index=-0.75,
+       flagged_pointings="exclude", vizier_host="vizier.cfa.harvard.edu",
+   )
    spw2 = load_mals(
-       release="dr1", flux_limit=1e-3, region=region, precision=precision,
-       vizier_host="vizier.cfa.harvard.edu",
+       region=region, row_selection="spw2", precision=precision, **stated
    )
    spw9 = load_mals(
-       release="dr1", flux_limit=1e-3, region=region, row_selection="spw9",
-       precision=precision, vizier_host="vizier.cfa.harvard.edu",
+       region=region, row_selection="spw9", precision=precision, **stated
    )
 
 .. code-block:: yaml
@@ -993,6 +1090,10 @@ detection from a nearer pointing.
            flux_limit: 0.001
            row_selection: spw9
            vizier_host: vizier.cfa.harvard.edu
+           flux_quantity: integrated
+           spectral_index: catalogue
+           missing_spectral_index: -0.75
+           flagged_pointings: exclude
 
 or, equivalently, through the typed ``mals`` entry:
 
@@ -1005,6 +1106,10 @@ or, equivalently, through the typed ``mals`` entry:
          flux_limit: 0.001
          row_selection: spw9
          vizier_host: vizier.cfa.harvard.edu
+         flux_quantity: integrated
+         spectral_index: catalogue
+         missing_spectral_index: -0.75
+         flagged_pointings: exclude
 
 ``row_selection`` takes the selections of the release it is given with: a
 DR2 selection (``real``, ``all``) with ``release: dr1`` or ``kind: mals_dr1``,
@@ -1058,12 +1163,17 @@ frequency, so ``S(nu) = FluxTot * (nu / RefFreq) ** SpIndex``. The model's
 ``reference_frequency``, the flux limit's nominal frequency and the
 provenance ``flux_completeness_freq_hz`` are the paper's central frequency,
 1270 MHz; the flux limit itself is applied to each row's ``FluxTot``. Rows
-without ``SpIndex`` (16,515 of 971,980) get the registry default 0.0. The
-paper recommends the two-window index (``Spectral_index_spwfit``) below
-S/N 50 and advises caution with ``SpIndex`` more than about a degree from the
-pointing centre; ``SpIndex`` ranges from -10.66 to +15.44 over the table, and
-28,289 rows lie outside -3 to +2, so check it before extrapolating far from
-1.27 GHz.
+without ``SpIndex`` (16,515 of 971,980) take the stated
+``missing_spectral_index``. The paper recommends the two-window index
+(``Spectral_index_spwfit``) below S/N 50 and advises caution with ``SpIndex``
+more than about a degree from the pointing centre; ``SpIndex`` ranges from
+-10.66 to +15.44 over the table, and 28,289 rows lie outside -3 to +2.
+``spectral_index: screened`` applies such criteria as stated numbers. Measured
+on CfA (2026-12-03, three cones, 6,840 rows), 29% of the 431 indices outside
+-2.5 to +1.5 have ``e_SpIndex`` below 0.2, so the error criterion alone does
+not remove them; and in a 2 deg cone 577 of 670 ``SpIndexfit`` values beyond
++/-10 are not flagged -999 but have an error of 1 or more, which an error
+criterion does remove.
 
 **Overlapping pointings.** The catalogue lists a source once for every
 pointing that detected it ("The catalogue structure matches the one defined
@@ -1259,13 +1369,16 @@ holds them without the group's detection from a nearer pointing.
 
    precision = PrecisionConfig.double()
    region = SkyRegion.sky_circle(169.7877, -6.0254, 0.5)
+   stated = dict(
+       flux_limit=1e-3, flux_quantity="integrated", spectral_index="screened",
+       missing_spectral_index=-0.75, min_signal_to_noise=50.0,
+       max_pointing_distance_arcmin=60.0, vizier_host="vizier.cfa.harvard.edu",
+   )
    real = load_mals(
-       flux_limit=1e-3, region=region, precision=precision,
-       vizier_host="vizier.cfa.harvard.edu",
+       region=region, row_selection="real", precision=precision, **stated
    )
    every_row = load_mals(
-       flux_limit=1e-3, region=region, row_selection="all", precision=precision,
-       vizier_host="vizier.cfa.harvard.edu",
+       region=region, row_selection="all", precision=precision, **stated
    )
 
 .. code-block:: yaml
@@ -1277,6 +1390,11 @@ holds them without the group's detection from a nearer pointing.
            flux_limit: 0.001
            row_selection: all
            vizier_host: vizier.cfa.harvard.edu
+           flux_quantity: integrated
+           spectral_index: screened
+           missing_spectral_index: -0.75
+           min_signal_to_noise: 50
+           max_pointing_distance_arcmin: 60
 
 The selection used is recorded in ``provenance.notes``, for example
 ``vizier/mals_dr2 (row_selection=real)``.
@@ -1456,6 +1574,8 @@ Combine diffuse and point source emission:
    gleam = load_gleam(
        flux_limit=1.0, max_rows=10000, precision=precision,
        vizier_host="vizier.cfa.harvard.edu",
+       flux_quantity="peak", spectral_index="catalogue",
+       missing_spectral_index=-0.8,
    )
    gsm = load_diffuse_sky(
        model="gsm2008",
