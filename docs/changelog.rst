@@ -492,6 +492,37 @@ Changed
   No governed m-mode
   file changed and no characterization pin uses ``aperture_physics``.
 
+- **Breaking:** two ``bbs`` loader rules, decided by the owner on 2026-12-03
+  (queue row 139).
+
+  * ``empty_field_convention: oskar`` refuses a row with fewer fields than its
+    format line, naming the file and line, as OSKAR's
+    ``oskar_sky_load_named_columns`` refuses the file. Such a row used to load
+    with the missing fields empty. A short row is refused whatever its flux.
+    A file without a format line (DP3's default layout) is read as before:
+    OSKAR reads such a file in its numeric layout. ``dp3`` still reads missing
+    fields as empty.
+  * A format line with a column that has a fixed value (``Type=fixed'POINT'``,
+    ``I=fixed'7'``) needs ``empty_field_convention``, which is recorded, since
+    DP3 and OSKAR read every row of it differently. Without it the file is
+    refused at the format line with both readings named; it used to load
+    DP3's reading without a message, or fail with ``could not convert string
+    to float`` on a row with a field for the fixed column. ``dp3`` is DP3's
+    reading: the column takes no field and every row gets the fixed value.
+    ``oskar`` is OSKAR's: OSKAR does not know ``fixed``, so the column takes a
+    field of every row, the row's field is read and the fixed value is not
+    used; a row with that field loads, one without it is refused.
+  * ``flux_limit`` removes rows before ``plain_angle_unit``,
+    ``empty_field_convention`` or ``polarization_spectrum`` is required. A
+    row whose Stokes I the limit removes is still checked, but no longer makes
+    the load fail for want of an option, and an option that only such rows
+    would need is refused as unused. An empty Stokes I counts as removed only
+    under a limit above 1 Jy, DP3's reading; a row without its Stokes I field
+    still needs ``empty_field_convention``, since OSKAR refuses it. A removed
+    row is no longer kept until the model is built, so it no longer gives the
+    kept rows a zero shape block or a spectral-coefficient table they would
+    not otherwise have: the model is the one loaded from the file without it.
+
 - **Breaking:** an ``mwa_metafits`` instrument source requires
   ``antenna_numbering``, with no default: ``tile`` (the TILEDATA ``Tile``
   column, pyuvdata's numbering), ``correlator_input`` (the ``Antenna`` column,

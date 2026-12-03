@@ -619,7 +619,12 @@ def test_fixed_polarization_values_apply_to_every_row(tmp_path):
         + ", PolarizedFraction=fixed'0.35', PolarizationAngle=fixed'1.1', "
         "RotationMeasure"
     )
-    point = _load(tmp_path, columns, _row("f", 10.0, LOG_TERMS, True, "-4.0")).point
+    point = _load(
+        tmp_path,
+        columns,
+        _row("f", 10.0, LOG_TERMS, True, "-4.0"),
+        empty_field_convention="dp3",
+    ).point
 
     def expected(nu):
         stokes_i = dp3_stokes_i(10.0, LOG_TERMS, nu, logarithmic=True)
