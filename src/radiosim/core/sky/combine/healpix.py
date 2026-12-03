@@ -393,10 +393,7 @@ def combine_healpix(
                 coordinate_frame=coordinate_frame,
                 nest=nest,
             )
-            ps_ref_freq = per_source_reference_frequencies(
-                m.point,
-                model_reference_frequency=m.reference_frequency,
-            )
+            ps_ref_freq = per_source_reference_frequencies(m.point)
             polarization_angle = None
             linear_columns: list[np.ndarray | None] = [
                 m.point.stokes_q,

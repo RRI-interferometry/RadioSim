@@ -2053,10 +2053,10 @@ def _bbs_reference_frequencies(
 ) -> tuple[float | None, list[float]]:
     """Return the format-line frequency (or None) and one frequency per source.
 
-    A source takes its own reference frequency, or the model's where no source
-    has one (:func:`per_source_reference_frequencies`, as the solvers do), or
-    ``reference_frequency_hz``. A source with none of these is refused: DP3
-    rejects a SpectralIndex without a ReferenceFrequency.
+    A source takes its own reference frequency, else the format-line value
+    (``reference_frequency_hz``, else the model's ``reference_frequency``). A
+    source with neither is refused: DP3 rejects a SpectralIndex without a
+    ReferenceFrequency.
     """
     header = reference_frequency_hz
     if header is None:
@@ -2067,15 +2067,12 @@ def _bbs_reference_frequencies(
             raise ValueError(
                 f"write_bbs: the reference frequency must be positive, got {header} Hz."
             )
-    effective = per_source_reference_frequencies(
-        point,
-        model_reference_frequency=sky_model.reference_frequency,
-    )
+    effective = per_source_reference_frequencies(point)
     frequencies: list[float] = []
     for i, (name, value) in enumerate(zip(names, effective.tolist(), strict=True)):
         _ = _number_text(point.ref_freq[i], label=f"source {name!r}: ref_freq")
-        if value == 0 and reference_frequency_hz is not None:
-            value = float(reference_frequency_hz)
+        if value == 0 and header is not None:
+            value = header
         if not (math.isfinite(value) and value > 0):
             raise ValueError(
                 f"write_bbs: source {name!r} has the reference frequency {value} Hz, "

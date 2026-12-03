@@ -37,30 +37,20 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def per_source_reference_frequencies(
-    point: PointSourceData,
-    *,
-    model_reference_frequency: float | None = None,
-) -> np.ndarray:
-    """Resolve a per-source reference-frequency array of shape ``(n_sources,)``.
+def per_source_reference_frequencies(point: PointSourceData) -> np.ndarray:
+    """Return each source's own reference frequency (Hz), shape ``(n_sources,)``.
 
-    Resolution order, first match wins:
-
-    1. ``point.ref_freq`` cast to float64 — when it is not None and contains
-       at least one positive value.
-    2. ``model_reference_frequency`` if truthy (broadcast to every source).
-    3. ``0.0`` — downstream spectral code (``compute_spectral_scale``,
-       ``apply_faraday_rotation``) treats values <= 0 as "no extrapolation".
-       :class:`~.point.PointSourceData` admits such a row only when its
-       spectrum is flat and its rotation measure is zero.
+    ``point.ref_freq`` as float64. A row without a positive reference
+    frequency keeps its stored value: :class:`~.point.PointSourceData` admits
+    such a row only when nothing about it depends on a reference (a flat
+    spectrum and no rotation of a nonzero Q or U), and downstream spectral
+    code (``compute_spectral_scale``, ``apply_faraday_rotation``) treats values
+    <= 0 as "no extrapolation". No model-level frequency stands in for it.
 
     Numpy-only by design — runs once per simulation start, never in the
     visibility hot loop.
     """
-    if point.ref_freq is not None and np.any(point.ref_freq > 0):
-        return point.ref_freq.astype(np.float64, copy=False)
-    fill = model_reference_frequency or 0.0
-    return np.full(point.n_sources, float(fill), dtype=np.float64)
+    return point.ref_freq.astype(np.float64, copy=False)
 
 
 def compute_spectral_scale(

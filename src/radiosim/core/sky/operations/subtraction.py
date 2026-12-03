@@ -648,9 +648,7 @@ def _select_catalog_candidates(
     assert healpix is not None  # checked by subtract_bright_sources
     point.reject_ordinary_polynomial("catalog-guided bright-source subtraction")
     point.reject_fixed_polarization("catalog-guided bright-source subtraction")
-    ref_freq = per_source_reference_frequencies(
-        point, model_reference_frequency=catalog.reference_frequency
-    )
+    ref_freq = per_source_reference_frequencies(point)
     flux = np.empty((point.n_sources, healpix.n_frequencies), dtype=np.float64)
     for channel, channel_hz in enumerate(healpix.frequencies):
         flux[:, channel] = point_stokes_at_frequency(
