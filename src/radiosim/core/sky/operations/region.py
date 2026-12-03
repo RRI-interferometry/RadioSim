@@ -98,17 +98,19 @@ class SkyRegion(ABC):
         """Every point within ``radius_deg`` of a centre, by great-circle distance.
 
         A point is inside when its great-circle separation from the centre,
-        computed in float64, is at most the radius (``<=``): points on the
-        boundary are included. A radius of 180 deg or more is the whole sky.
+        computed in float64, is at most the radius (``<=``). A point exactly on
+        the boundary is decided by that computed separation, whose rounding can
+        put it on either side. A radius of 180 deg is the whole sky.
 
         Parameters
         ----------
         ra_deg : float
-            Right ascension of the centre (ICRS, degrees).
+            Right ascension of the centre (ICRS, degrees; wrapped into
+            [0, 360)).
         dec_deg : float
             Declination of the centre (ICRS, degrees, in [-90, 90]).
         radius_deg : float
-            Angular radius (degrees, > 0).
+            Angular radius (degrees, in (0, 180]).
         """
         return SkyCircleRegion(ra_deg, dec_deg, radius_deg)
 
@@ -127,12 +129,16 @@ class SkyRegion(ABC):
         (``350`` to ``10`` is 20 deg wide), and ``0`` to ``360`` is every right
         ascension. Declination runs from ``dec_min_deg`` to ``dec_max_deg``,
         which may reach either pole exactly; a range that touches a pole holds
-        that pole whatever its right ascension. All bounds are included.
+        that pole whatever its right ascension. A source's coordinates are
+        compared in radians with ``np.radians`` of each bound (``<=`` and
+        ``>=``), so a source placed with ``np.radians(bound)`` lies on the
+        bound and is inside.
 
         Parameters
         ----------
         ra_min_deg, ra_max_deg : float
-            Right-ascension bounds (ICRS, degrees, in [0, 360], not equal).
+            Right-ascension bounds (ICRS, degrees, in [0, 360], not equal, and
+            not ``360`` and ``0``, which name one right ascension).
         dec_min_deg, dec_max_deg : float
             Declination bounds (ICRS, degrees, ``-90 <= min < max <= 90``). A
             region that extends across a pole is a :meth:`sky_rectangle`.
@@ -153,8 +159,11 @@ class SkyRegion(ABC):
         ``tan(width / 2)`` on either side along the east-west axis and
         ``tan(height / 2)`` along the north-south axis, so its full angular
         width and height, measured along those axes through the centre, are
-        ``width_deg`` and ``height_deg``. Its edges are great-circle arcs, it
-        may hold a celestial pole, and its boundary is included. At a centre on
+        ``width_deg`` and ``height_deg``. Its edges are great-circle arcs and
+        it may hold a celestial pole. A point is inside when each of four edge
+        dot products, computed in float64, is not negative; a point exactly on
+        an edge is decided by that computed value and can fall on either side.
+        At a centre on
         a pole the axes follow the centre's right ascension: the width runs
         along the meridians ``ra_deg - 90`` and ``ra_deg + 90``, the height
         along ``ra_deg`` and ``ra_deg + 180`` (the limit of the axes at nearby
@@ -163,7 +172,8 @@ class SkyRegion(ABC):
         Parameters
         ----------
         ra_deg, dec_deg : float
-            The centre (ICRS, degrees).
+            The centre (ICRS, degrees, right ascension in [0, 360], declination
+            in [-90, 90]).
         width_deg, height_deg : float
             Full angular width (east-west) and height (north-south), degrees,
             each in (0, 180): a gnomonic plane covers less than a hemisphere.
@@ -201,7 +211,7 @@ class SkyRegion(ABC):
         """Retired: raises, naming the shape that replaces it."""
         raise ValueError(
             "SkyRegion.cone is retired: use SkyRegion.sky_circle(ra_deg, dec_deg, "
-            "radius_deg), the same great-circle circle with its boundary included."
+            "radius_deg), the same great-circle circle."
         )
 
     # ------------------------------------------------------------------
@@ -323,12 +333,17 @@ class SkyRegion(ABC):
 
 
 class SkyCircleRegion(SkyRegion):
-    """Every point within a great-circle radius of a centre, boundary included."""
+    """Every point whose computed great-circle separation from a centre is at
+    most a radius."""
 
     def __init__(self, ra_deg: float, dec_deg: float, radius_deg: float) -> None:
         _require_finite(ra_deg=ra_deg, dec_deg=dec_deg, radius_deg=radius_deg)
-        if radius_deg <= 0:
-            raise ValueError(f"radius_deg must be positive, got {radius_deg}")
+        _require_dec(dec_deg)
+        if not 0.0 < radius_deg <= 180.0:
+            raise ValueError(
+                f"radius_deg must be in (0, 180] degrees, got {radius_deg}: a "
+                "radius of 180 is the whole sky"
+            )
         self.center = SkyCoord(ra=ra_deg, dec=dec_deg, unit="deg", frame="icrs")
         self.radius = Angle(radius_deg, unit="deg")
 
@@ -393,13 +408,26 @@ def _require_finite(**values: float) -> None:
             raise ValueError(f"{name} must be a finite number, got {value!r}")
 
 
+def _require_dec(dec_deg: float) -> None:
+    """Refuse a centre declination outside [-90, 90]."""
+    if not -90.0 <= dec_deg <= 90.0:
+        raise ValueError(f"dec_deg must be in [-90, 90], got {dec_deg}")
+
+
+def _require_ra_and_dec(ra_deg: float, dec_deg: float) -> None:
+    """Refuse a centre outside right ascension [0, 360] or declination [-90, 90]."""
+    if not 0.0 <= ra_deg <= 360.0:
+        raise ValueError(f"ra_deg must be in [0, 360], got {ra_deg}")
+    _require_dec(dec_deg)
+
+
 class CoordinateRangeRegion(SkyRegion):
     """Every point with right ascension and declination within explicit bounds.
 
     See :meth:`SkyRegion.coordinate_range`. Right ascension runs eastward from
-    ``ra_min`` to ``ra_max`` (wrapping through 0 when ``ra_min > ra_max``);
-    every bound is included, and a declination bound at a pole holds that pole
-    whatever its right ascension.
+    ``ra_min`` to ``ra_max`` (wrapping through 0 when ``ra_min > ra_max``); a
+    source whose radians equal ``np.radians`` of a bound is inside, and a
+    declination bound at a pole holds that pole whatever its right ascension.
     """
 
     def __init__(
@@ -422,6 +450,12 @@ class CoordinateRangeRegion(SkyRegion):
             raise ValueError(
                 f"ra_min_deg and ra_max_deg are equal ({ra_min_deg}): give 0 and "
                 "360 for every right ascension, or two different bounds"
+            )
+        if ra_min_deg == 360.0 and ra_max_deg == 0.0:
+            raise ValueError(
+                "ra_min_deg 360 and ra_max_deg 0 are the same right ascension, a "
+                "range of width 0: give 0 and 360 for every right ascension, or "
+                "two different bounds"
             )
         for name, value in (("dec_min_deg", dec_min_deg), ("dec_max_deg", dec_max_deg)):
             if not -90.0 <= value <= 90.0:
@@ -453,22 +487,30 @@ class CoordinateRangeRegion(SkyRegion):
         return self.ra_min_deg > self.ra_max_deg
 
     def contains(self, ra_rad: np.ndarray, dec_rad: np.ndarray) -> np.ndarray:
-        ra_deg = np.degrees(np.mod(np.asarray(ra_rad, dtype=np.float64), 2 * np.pi))
-        dec_deg = np.degrees(np.asarray(dec_rad, dtype=np.float64))
-        dec_ok = (dec_deg >= self.dec_min_deg) & (dec_deg <= self.dec_max_deg)
+        # The source's own radians are compared with ``np.radians`` of each
+        # bound, never converted back to degrees: a source placed with
+        # ``np.radians(bound)`` ties the bound exactly and is inside, where
+        # ``np.degrees(np.radians(60.0))`` is 59.99999999999999.
+        ra = np.mod(np.asarray(ra_rad, dtype=np.float64), 2 * np.pi)
+        dec = np.asarray(dec_rad, dtype=np.float64)
+        ra_lo, ra_hi = self._ra_bounds_rad()
+        dec_lo, dec_hi = self._dec_bounds_rad()
+        dec_ok = (dec >= dec_lo) & (dec <= dec_hi)
         if self.ra_span_deg >= 360.0:
-            ra_ok = np.ones(ra_deg.shape, dtype=bool)
+            ra_ok = np.ones(ra.shape, dtype=bool)
         elif self.wraps:
-            ra_ok = (ra_deg >= self.ra_min_deg) | (ra_deg <= self.ra_max_deg)
+            ra_ok = (ra >= ra_lo) | (ra <= ra_hi)
         else:
-            # A range ending at 360 holds right ascension 0 (= 360).
-            ra_ok = ((ra_deg >= self.ra_min_deg) & (ra_deg <= self.ra_max_deg)) | (
-                ra_deg + 360.0 <= self.ra_max_deg
-            )
-        at_pole = ((self.dec_max_deg == 90.0) & (dec_deg == 90.0)) | (
-            (self.dec_min_deg == -90.0) & (dec_deg == -90.0)
+            # A range ending at 360 holds right ascension 0 (= 360);
+            # ``np.radians(360.0)`` is ``2 * np.pi`` exactly.
+            ra_ok = ((ra >= ra_lo) & (ra <= ra_hi)) | (ra + 2 * np.pi <= ra_hi)
+        at_pole = ((self.dec_max_deg == 90.0) & (dec == dec_hi)) | (
+            (self.dec_min_deg == -90.0) & (dec == dec_lo)
         )
         return dec_ok & (ra_ok | at_pole)
+
+    def _ra_bounds_rad(self) -> tuple[float, float]:
+        return float(np.radians(self.ra_min_deg)), float(np.radians(self.ra_max_deg))
 
     def _dec_bounds_rad(self) -> tuple[float, float]:
         return float(np.radians(self.dec_min_deg)), float(np.radians(self.dec_max_deg))
@@ -635,8 +677,7 @@ class SkyRectangleRegion(SkyRegion):
         _require_finite(
             ra_deg=ra_deg, dec_deg=dec_deg, width_deg=width_deg, height_deg=height_deg
         )
-        if not -90.0 <= dec_deg <= 90.0:
-            raise ValueError(f"dec_deg must be in [-90, 90], got {dec_deg}")
+        _require_ra_and_dec(ra_deg, dec_deg)
         for name, value in (("width_deg", width_deg), ("height_deg", height_deg)):
             if not 0.0 < value < 180.0:
                 raise ValueError(

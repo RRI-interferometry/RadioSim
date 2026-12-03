@@ -285,8 +285,8 @@ _REGION_SHAPES = "'sky_circle', 'coordinate_range' or 'sky_rectangle'"
 
 
 class SkyCircleRegionConfig(StrictFrozenModel):
-    """Every point within ``radius_deg`` of a centre (great-circle distance,
-    boundary included)."""
+    """Every point within ``radius_deg`` of a centre: great-circle separation,
+    computed in float64, at most the radius."""
 
     shape: Literal["sky_circle"]
     center_ra_deg: _RA_DEG
@@ -295,7 +295,8 @@ class SkyCircleRegionConfig(StrictFrozenModel):
 
 
 class CoordinateRangeRegionConfig(StrictFrozenModel):
-    """Explicit right-ascension and declination bounds, every bound included.
+    """Explicit right-ascension and declination bounds; a source on a bound (its
+    radians equal to ``np.radians`` of the bound) is inside.
 
     ``ra_min_deg`` greater than ``ra_max_deg`` wraps through right ascension
     0; ``0`` to ``360`` is every right ascension. A declination bound may be a
@@ -326,6 +327,12 @@ class CoordinateRangeRegionConfig(StrictFrozenModel):
                 f"ra_min_deg and ra_max_deg are equal ({self.ra_min_deg}): give 0 "
                 "and 360 for every right ascension, or two different bounds"
             )
+        if self.ra_min_deg == 360.0 and self.ra_max_deg == 0.0:
+            raise ValueError(
+                "ra_min_deg 360 and ra_max_deg 0 are the same right ascension, a "
+                "range of width 0: give 0 and 360 for every right ascension, or "
+                "two different bounds"
+            )
         if not self.dec_min_deg < self.dec_max_deg:
             raise ValueError(
                 "dec_min_deg must be less than dec_max_deg, got "
@@ -355,7 +362,22 @@ _SkyRegionEntry = (
     SkyCircleRegionConfig | CoordinateRangeRegionConfig | SkyRectangleRegionConfig
 )
 
-SkyRegionInput = SkyRegionEntryConfig | tuple[SkyRegionEntryConfig, ...] | None
+
+def _region_input_kind(value: Any) -> str:
+    """``many`` for a list of region entries (a union), ``one`` otherwise."""
+    return "many" if isinstance(value, (list, tuple)) else "one"
+
+
+# A single entry or a list of them, told apart before validation, so a refused
+# entry reports its own error and not also "should be a valid tuple".
+SkyRegionInput = (
+    Annotated[
+        Annotated[SkyRegionEntryConfig, PydanticTag("one")]
+        | Annotated[tuple[SkyRegionEntryConfig, ...], PydanticTag("many")],
+        PydanticDiscriminator(_region_input_kind),
+    ]
+    | None
+)
 
 _RETIRED_REGION_SHAPES = {
     "box": (
@@ -367,8 +389,7 @@ _RETIRED_REGION_SHAPES = {
     ),
     "cone": (
         "region shape 'cone' is retired: use shape 'sky_circle' (center_ra_deg, "
-        "center_dec_deg, radius_deg), the same great-circle circle with its "
-        "boundary included"
+        "center_dec_deg, radius_deg), the same great-circle circle"
     ),
 }
 

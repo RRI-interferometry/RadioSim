@@ -26,11 +26,10 @@ class TestCone:
         assert mask[2] is np.True_  # near center
 
     def test_cone_validation(self):
-        """Cone with non-positive radius raises ValueError."""
-        with pytest.raises(ValueError, match="radius_deg must be positive"):
-            SkyRegion.sky_circle(ra_deg=0.0, dec_deg=0.0, radius_deg=0.0)
-        with pytest.raises(ValueError, match="radius_deg must be positive"):
-            SkyRegion.sky_circle(ra_deg=0.0, dec_deg=0.0, radius_deg=-5.0)
+        """A radius outside (0, 180] deg raises ValueError, as in the config."""
+        for radius in (0.0, -5.0, 180.5, 270.0):
+            with pytest.raises(ValueError, match=r"radius_deg must be in \(0, 180\]"):
+                SkyRegion.sky_circle(ra_deg=0.0, dec_deg=0.0, radius_deg=radius)
 
 
 # ---------------------------------------------------------------------------

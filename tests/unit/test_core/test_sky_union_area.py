@@ -699,7 +699,7 @@ def test_nested_union_via_create_matches_the_flat_union():
 def test_union_with_a_whole_sphere_cone_is_the_sphere():
     union = SkyRegion.union(
         [
-            SkyRegion.sky_circle(0.0, 0.0, 200.0),
+            SkyRegion.sky_circle(0.0, 0.0, 180.0),
             SkyRegion.coordinate_range(355.0, 5.0, -5.0, 5.0),
         ]
     )
@@ -766,8 +766,6 @@ def test_whole_sphere_box_and_cone():
         0.0, 360.0, -90.0, 90.0
     ).area_sr() == pytest.approx(4.0 * np.pi)
     assert SkyRegion.sky_circle(0.0, 0.0, 180.0).area_sr() == pytest.approx(4.0 * np.pi)
-    # A radius beyond 180 deg still contains every direction.
-    assert SkyRegion.sky_circle(0.0, 0.0, 270.0).area_sr() == pytest.approx(4.0 * np.pi)
 
 
 # ---------------------------------------------------------------------------

@@ -17,6 +17,7 @@ included, a point 1e-9 inside is included and a point 1e-9 outside is not.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable, Iterator
 
 import astropy.units as u
 import mpmath as mp
@@ -343,6 +344,62 @@ def test_coordinate_range_healpix_mask_is_its_centre_inside_pixels(bounds):
     np.testing.assert_array_equal(region.healpix_mask(nside), expected)
 
 
+def _integer_bound_cases(
+    bound: str,
+) -> Iterator[tuple[tuple[float, float, float, float], float, float]]:
+    """(range, ra_deg, dec_deg) for every integer value of one bound, the
+    point placed on that bound."""
+    if bound == "dec_min":
+        for b in range(-90, 90):
+            yield (0.0, 360.0, float(b), float(b + 1)), 123.0, float(b)
+    elif bound == "dec_max":
+        for b in range(-89, 91):
+            yield (0.0, 360.0, float(b - 1), float(b)), 123.0, float(b)
+    elif bound == "ra_min":
+        for a in range(0, 360):
+            yield (float(a), float(a + 1), -1.0, 1.0), float(a), 0.0
+        for a in range(1, 360):  # wrapping through 0
+            yield (float(a), float(a - 1), -1.0, 1.0), float(a), 0.0
+    else:
+        for a in range(1, 361):
+            yield (float(a - 1), float(a), -1.0, 1.0), float(a), 0.0
+        for a in range(0, 359):  # wrapping through 0
+            yield (float(a + 1), float(a), -1.0, 1.0), float(a), 0.0
+
+
+@pytest.mark.parametrize("bound", ["dec_min", "dec_max", "ra_min", "ra_max"])
+def test_a_source_placed_on_an_integer_bound_is_inside(bound: str) -> None:
+    """A source built with ``np.radians(bound)`` ties the bound and is inside,
+    for every integer bound. Comparing in degrees lost some: at 9af6658,
+    ``np.degrees(np.radians(60.0))`` is 59.99999999999999, and 12, 12, 14 and
+    62 of these cases were lost (dec_min, dec_max, ra_min, ra_max)."""
+    lost: list[tuple[float, float, float, float]] = []
+    for bounds, ra, dec in _integer_bound_cases(bound):
+        region = SkyRegion.coordinate_range(*bounds)
+        inside = region.contains(
+            np.array([np.radians(ra)]), np.array([np.radians(dec)])
+        )
+        if not inside.all():
+            lost.append(bounds)
+    assert lost == []
+
+
+def test_a_range_of_width_zero_is_refused():
+    """``360`` to ``0`` names one right ascension twice (span 0)."""
+    with pytest.raises(ValueError, match="same right ascension"):
+        _ = SkyRegion.coordinate_range(360.0, 0.0, -1.0, 1.0)
+    with pytest.raises(ValidationError, match="same right ascension"):
+        _ = _validate(
+            {
+                "shape": "coordinate_range",
+                "ra_min_deg": 360.0,
+                "ra_max_deg": 0.0,
+                "dec_min_deg": -1.0,
+                "dec_max_deg": 1.0,
+            }
+        )
+
+
 # ---------------------------------------------------------------------------
 # sky_circle
 # ---------------------------------------------------------------------------
@@ -403,6 +460,23 @@ def test_a_point_whose_separation_equals_the_radius_is_included():
         )
         included += 1
     assert included == 200
+
+
+def test_a_circle_boundary_from_an_independent_radius():
+    """A circle centred on the north pole with radius ``90 - d`` (integer
+    ``d``): a point at declination ``d`` lies on the boundary exactly, without
+    any computed separation. Points 1e-9 deg inside are all in and 1e-9 deg
+    outside all out. Points on the boundary itself are decided by the float64
+    separation and fall on either side (measured: 11,940 of 17,184 included),
+    so no inclusion is asserted for them."""
+    ra = np.radians(np.arange(0.0, 360.0, 15.0))
+    for ra0 in (0.0, 37.0, 180.0, 300.0):
+        for d in range(-89, 90):
+            region = SkyRegion.sky_circle(ra0, 90.0, 90.0 - d)
+            inside = np.full(ra.size, np.radians(d + 1e-9))
+            outside = np.full(ra.size, np.radians(d - 1e-9))
+            assert region.contains(ra, inside).all()
+            assert not region.contains(ra, outside).any()
 
 
 # ---------------------------------------------------------------------------
@@ -555,6 +629,41 @@ def test_each_shape_builds_from_its_config():
 def test_a_region_config_is_refused_by_name(entry, match):
     with pytest.raises(ValidationError, match=match):
         _validate(entry)
+
+
+@pytest.mark.parametrize(
+    ("call", "match"),
+    [
+        (
+            lambda: SkyRegion.sky_circle(1.0, 95.0, 1.0),
+            r"dec_deg must be in \[-90, 90\]",
+        ),
+        (lambda: SkyRegion.sky_circle(1.0, 0.0, 180.5), r"radius_deg must be in"),
+        (lambda: SkyRegion.sky_rectangle(-1.0, 0.0, 2.0, 2.0), r"ra_deg must be in"),
+        (lambda: SkyRegion.sky_rectangle(400.0, 0.0, 2.0, 2.0), r"ra_deg must be in"),
+    ],
+    ids=["circle_dec", "circle_radius", "rect_ra_low", "rect_ra_high"],
+)
+def test_the_python_api_refuses_what_the_config_refuses(
+    call: Callable[[], object], match: str
+) -> None:
+    with pytest.raises(ValueError, match=match):
+        _ = call()
+
+
+def test_a_refused_region_entry_reports_its_own_error_only():
+    """A single entry is not also tried as a list of entries, so the error has
+    one line and no 'valid tuple' complaint."""
+    entry = {
+        "shape": "sky_circle",
+        "center_ra_deg": 1.0,
+        "center_dec_deg": 0.0,
+        "radius_deg": 200.0,
+    }
+    with pytest.raises(ValidationError) as info:
+        _ = _validate(entry)
+    assert "valid tuple" not in str(info.value)
+    assert info.value.error_count() == 1
 
 
 def test_each_shape_builds_from_the_runtime_config_s_frozen_form():
