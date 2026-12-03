@@ -144,6 +144,8 @@ def _subtract(sky: SkyModel, mode: str = "reference", **kwargs: object) -> SkyMo
     kwargs.setdefault("frequency_hz", 150e6)
     if kwargs.get("inpaint_mask_sigma", 3.0) != 0:
         kwargs.setdefault("inpaint_method", "minimum_curvature")
+    if kwargs.get("catalog") is None:
+        kwargs.setdefault("flux_left_radius_sigma", 5.0)
     return subtract_bright_sources(sky, gate_mode=mode, **kwargs)  # type: ignore[arg-type]
 
 
@@ -600,6 +602,8 @@ def test_width_at_bound_takes_precedence_over_blended() -> None:
     """Two detected candidates share pixels; the one on the bound says so."""
     ledger = subtraction._SubtractionLedger(1, NSIDE)  # pyright: ignore[reportPrivateUsage]
     flux = np.zeros((1, NPIX))
+    # Twice the limit left in the pixels both patches hold, on a zero background.
+    flux[0, 12:16] = 2.0 * LIMIT_JY / 4.0
     for center, at_bound in ((0, True), (10, False)):
         ledger.subtracted.append(
             subtraction._SubtractedCandidate(  # pyright: ignore[reportPrivateUsage]
@@ -612,6 +616,7 @@ def test_width_at_bound_takes_precedence_over_blended() -> None:
                 catalog_flux_jy=None,
                 width_at_bound=at_bound,
                 core_background_jy=np.full((1, 4), np.nan),
+                measure_radius_rad=RESOL,
             )
         )
     subtraction._account_for_subtracted(  # pyright: ignore[reportPrivateUsage]
@@ -656,6 +661,7 @@ def test_detection_balance_counts_what_inpainting_put_back(
             catalog_flux_jy=None,
             width_at_bound=False,
             core_background_jy=np.full((1, core.size), np.nan),
+            measure_radius_rad=RESOL,
         )
     )
     subtraction._account_for_subtracted(  # pyright: ignore[reportPrivateUsage]
@@ -696,14 +702,16 @@ def test_removing_more_than_the_catalog_flux_is_reported() -> None:
     assert entry.removed_jy[0] == pytest.approx(100.0 - _flux_jy(cleaned), abs=1e-9)
 
 
-def test_blended_pair_that_does_not_add_up_is_reported() -> None:
+def test_pair_with_overlapping_patches_is_fitted_together() -> None:
+    """Fitted apart, each fit held part of the other and 40 Jy or more stayed."""
     dec = np.array([DEC[0], DEC[0] + 3.0 * RESOL])
     ra = np.array([RA[0], RA[0]])
     flux = np.array([100.0, 60.0])
     sky = _sky(list(zip(ra, dec, flux, strict=True)), (150e6,))
     cleaned = _subtract(sky, catalog=_catalog(ra, dec, flux))
-    assert _flux_jy(cleaned) > 4.0 * LIMIT_JY
-    assert [u.reason for u in _report(cleaned).unremoved] == ["blended", "blended"]
+    assert abs(_flux_jy(cleaned)) < 0.1
+    assert _report(cleaned).n_removed == (2,)
+    assert _report(cleaned).unremoved == ()
 
 
 def test_sources_sharing_a_pixel_are_one_candidate() -> None:
@@ -771,6 +779,7 @@ def test_report_counts_must_add_up() -> None:
         "n_below_threshold": (0,),
         "n_not_removed": (0,),
         "inpaint": None,
+        "flux_left_radius_sigma": None,
     }
     assert SourceSubtractionReport(**base).is_complete  # type: ignore[arg-type]
     entry = UnremovedSource(0.0, 0.0, "fit_failed", (0,), None, (0.0,))

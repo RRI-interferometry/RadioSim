@@ -144,43 +144,66 @@ the disjointness check. The reasons are:
 
 * ``max_sources``: dropped by the cap, so still in the map;
 * ``patch_too_small``, ``fit_failed``: could not be fitted;
-* ``flux_left``: ``flux_limit_jy`` or more is still in the map. The net flux
-  removed (the subtracted Gaussian minus what inpainting put back) falls that far
-  short of the catalogue flux, or of the fitted Gaussian's total flux. A wrong
-  catalogue position shows up here;
+* ``flux_left``: ``flux_limit_jy`` or more is still in the map. With a
+  catalogue, the net flux removed (the subtracted Gaussian minus what inpainting
+  put back) falls that far short of the catalogue flux; a wrong catalogue
+  position shows up here. In automatic detection, the flux left is measured on
+  the finished map (see below);
 * ``over_subtracted``: ``flux_limit_jy`` or more above the catalogue flux, or in
-  automatic detection above the fitted Gaussian's total flux, was removed;
-* ``blended``: the same mismatch, on a patch shared with another candidate;
+  automatic detection above what was in the map over the local background, was
+  removed;
+* ``blended``: the same mismatch, where the pixels it was judged on (with a
+  catalogue the fitting patch, in automatic detection the measuring disc) hold
+  pixels another candidate was subtracted from;
 * ``width_at_bound``: automatic detection only. The fitted width ended on its
-  upper bound (FWHM 5 pixels), so the source may be wider than the fit and its
-  flux outside the patch is unknown. Such a candidate is never counted removed,
-  even when less than ``flux_limit_jy`` is left: in the changelog's sample,
-  sources of 15 to 30 Jy at FWHM 5.5 pixels (and 20 Jy at 6) left 4.3 to 9.96 Jy
-  at a 10 Jy limit (NSIDE 16 and 32), and such a map, ``INCOMPLETE``, is refused
-  beside a catalogue under the default policy.
+  upper bound (FWHM 5 pixels) and ``flux_limit_jy`` or more is left. A candidate
+  on the bound with less left is counted removed;
+* ``unmeasured``: automatic detection only. The flux left could not be measured,
+  because the measuring disc would reach beyond 60 degrees of the source or the
+  known pixels around it do not span a plane (at NSIDE 4, five sigmas of a fit
+  on the width bound are about 156 degrees).
 
-In automatic detection ``ABOVE_THRESHOLD`` is not proof that less than
-``flux_limit_jy`` is left. The fitted Gaussian is the only reference, and its
-planar baseline absorbs part of the source, which stays in the map uncounted, so
-the report's estimate of the flux left reads low. The shortfall is a share of
-the source's flux, so it grows with the flux, and it grows on coarser maps; its
-size also depends on ``inpaint_method``. In the changelog's sample (one source
-of 15 to 3000 Jy, FWHM 1.5 to 5 pixels, six positions, 10 Jy limit) maps counted
-removed still held up to 32.2 Jy (``minimum_curvature``) or 33.6 Jy
-(``fitted_background``) at NSIDE 16, 13.5 or 13.7 Jy at NSIDE 32 and 10.0 or
-10.3 Jy at NSIDE 64. Two more cases leave a whole source in an
-``ABOVE_THRESHOLD`` map: the detection gate reads the capped fit, so a source
-wider than the cap can be counted below the threshold (in the changelog's
-samples from FWHM 6 pixels for 15 Jy, 7.5 for 30 Jy and 10 to 10.5 for 100 Jy at
-NSIDE 16 and 32), and a source whose peak pixel is below
-``detection_peak_fraction`` of the threshold is never a candidate (at NSIDE 64,
-15 Jy from FWHM 3.5 pixels, 50 Jy from 6.5 and 100 Jy from 9).
+Candidates whose fitting patches share a pixel, directly or through a chain of
+others, are fitted together in one least-squares solve: each keeps its own
+Gaussian and its own planar baseline, and a pixel's background is the baseline
+of the candidate whose centre is nearest. Fitted one at a time, each fit held
+part of its neighbour, and the overlap was subtracted by both or by neither.
+On maps where candidates chain across a large area (automatic detection along
+the Galactic plane) this solve is the slow part of the subtraction; see the
+changelog for timings.
+
+In automatic detection there is no reference flux, and the fit cannot vouch for
+itself: its planar baseline absorbs part of a source the patch is too small for.
+So the flux left is measured on the finished map: the map less a local
+background, summed over the pixels within the fitted centre's offset plus
+``flux_left_radius_sigma`` fitted major-axis sigmas of the candidate and over
+its patch. ``flux_left_radius_sigma`` is required in automatic detection, with
+no default, and rejected with a ``catalog``. A larger disc holds more of a
+source whose wings the fit under-reads; a smaller one draws its background from
+nearer, where the map differs less from it. The background is
+the thin-plate spline through the known pixels within 3 neighbour steps of that
+disc (the surface of ``"minimum_curvature"``), so a background that is uniform
+or a uniform slope on the disc's tangent plane is removed to rounding; structure
+in the map around the disc moves the measurement, either way. On the 408 MHz
+Haslam map, with no source at all, the measurement read a median of 3 to 8 Jy
+at NSIDE 128 above 30 degrees of Galactic latitude (radius 5, fits of FWHM 1.5
+to 3 pixels) and hundreds to thousands of Jy near the Galactic plane at NSIDE 32
+and 64 (see the changelog); on such a map most detected sources are listed as
+not removed, which is what the report can show. A source next to
+another one, subtracted or not, has the other's residual or flux in its disc or
+in the pixels the background is drawn from.
+
+Two cases still leave a whole source in an ``ABOVE_THRESHOLD`` map: the
+detection gate reads the fit, whose width is capped, so a source wider than the
+cap can be counted below the threshold (in the changelog's samples from FWHM 6
+pixels for 15 Jy, 8 for 30 Jy and 10 to 12 for 100 Jy at NSIDE 16 and 32), and a
+source whose peak pixel is below ``detection_peak_fraction`` of the threshold is
+never a candidate (at NSIDE 64, 15 Jy from FWHM 3.5 pixels, 50 Jy from 6.5 and
+100 Jy from 9).
 
 When this matters, give a ``catalog``: then the decision and the shortfall are
 measured against the catalogue's flux, and a source left behind is reported as
-``flux_left``. Do not combine a map subtracted by automatic detection with a
-catalogue of the same sources without first checking the residual map at the
-catalogue positions.
+``flux_left``.
 
 Inpainting
 ^^^^^^^^^^
@@ -244,7 +267,13 @@ in it. If you have established the status by other means, declare it with
 source enters a channel only where its own flux is at or above the threshold
 there, as a ``PointSpectrum`` sampled on the map's channels; sources below it in
 every channel are dropped. The cut applies under every ``mixed_model_policy``
-and is recorded in the catalogue's ``provenance.notes``.
+and is recorded in the catalogue's ``provenance.notes``. Because of the cut a
+catalogue that reaches below the threshold counts nothing twice, but it must be
+complete from the threshold up in every channel: the disjointness check refuses
+a catalogue whose ``flux_completeness_jy`` starts above the lowest of the
+per-channel thresholds scaled to its frequency (sources between the two are
+removed from the map in some channel and may be missing from the catalogue), or
+ends below the highest.
 
 Declared provenance states the mode too: ``source_subtraction_gate_mode`` is
 required in ``SkyProvenance`` and in a source's ``provenance_override`` when
@@ -1534,10 +1563,17 @@ still covers the whole sky, without bright sources outside the region, and the
 result says ``FULL_SKY``. RACS, which is fetched through CASDA TAP with its own
 ``max_rows`` default, has no such guard and is called as before.
 
-``bright_catalog_flux_min_jy`` cannot be lowered freely. It must be at least the
-diffuse template's subtraction threshold scaled (alpha = -0.7) to the
-catalogue's frequency, or the sources between the two would be counted twice:
-for ``haslam`` (2 Jy at 408 MHz) that is 3.294 Jy for ``gleam`` at 200 MHz and
+``bright_catalog_flux_min_jy`` cannot be lowered freely. For a template
+subtracted with ``gate_mode="reference"`` it must be at least the diffuse
+template's subtraction threshold scaled (alpha = -0.7) to the
+catalogue's frequency, or the sources between the two would be counted twice.
+For a template subtracted with ``gate_mode="per_channel"`` it is the other way
+round: the combine cuts the catalogue to the map's channels, so a lower floor
+counts nothing twice, and the floor must be at most the lowest of the
+per-channel thresholds scaled from the recipe's channels to the catalogue's
+frequency, or a source removed from the map in some channel may be in neither
+layer. For ``haslam`` (2 Jy at 408 MHz, ``reference``) the floor is at least
+3.294 Jy for ``gleam`` at 200 MHz and
 4.029 Jy at 150 MHz (``tgss``). A lower floor raises ``ValueError``. With a
 VizieR or RACS catalogue and a pygdsm template it does so before anything is
 downloaded when the floor fails at every frequency the catalogue's flux limit

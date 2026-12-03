@@ -152,6 +152,7 @@ def test_fitted_background_returns_the_fit_plane(colat: float, lon: float) -> No
         flux_limit_jy=10.0,
         frequency_hz=FREQ,
         gate_mode="reference",
+        flux_left_radius_sigma=5.0,
         inpaint_method="fitted_background",
     )
     assert cleaned.healpix is not None
@@ -178,6 +179,7 @@ def test_each_method_on_a_flat_background(
         flux_limit_jy=10.0,
         frequency_hz=FREQ,
         gate_mode="reference",
+        flux_left_radius_sigma=5.0,
         **inpaint,  # type: ignore[arg-type]
     )
     assert cleaned.healpix is not None
@@ -216,6 +218,7 @@ def test_each_method_fills_only_the_channels_it_subtracted(
         flux_limit_jy=10.0,
         frequency_hz=150e6,
         gate_mode="per_channel",
+        flux_left_radius_sigma=5.0,
         **inpaint,  # type: ignore[arg-type]
     )
     assert cleaned.healpix is not None
@@ -245,6 +248,7 @@ def _fill_with_background(input_maps: np.ndarray, background_jy: float) -> np.nd
             catalog_flux_jy=None,
             width_at_bound=False,
             core_background_jy=np.full((1, core.size), background_jy),
+            measure_radius_rad=RESOL,
         )
     )
     filled = input_maps.copy()
@@ -339,6 +343,7 @@ def test_overlapping_cores_take_the_nearest_source_background() -> None:
                 catalog_flux_jy=None,
                 width_at_bound=False,
                 core_background_jy=np.full((1, core.size), background),
+                measure_radius_rad=RESOL,
             )
         )
     values_k = subtraction._fitted_background_k(  # pyright: ignore[reportPrivateUsage]
@@ -404,6 +409,7 @@ def test_inpainting_arguments(kwargs: dict[str, object], match: str) -> None:
             flux_limit_jy=10.0,
             frequency_hz=FREQ,
             gate_mode="reference",
+            flux_left_radius_sigma=5.0,
             **kwargs,  # type: ignore[arg-type]
         )
 
@@ -414,6 +420,7 @@ def test_inpainting_off_needs_no_method_and_records_none() -> None:
         flux_limit_jy=10.0,
         frequency_hz=FREQ,
         gate_mode="reference",
+        flux_left_radius_sigma=5.0,
         inpaint_mask_sigma=0.0,
     )
     report = cleaned.provenance.source_subtraction_report
@@ -432,6 +439,7 @@ def test_the_settings_are_recorded_and_saved(tmp_path: object) -> None:
         flux_limit_jy=10.0,
         frequency_hz=FREQ,
         gate_mode="reference",
+        flux_left_radius_sigma=5.0,
         inpaint_method="harmonic",
         inpaint_lmax=24,
         inpaint_rtol=1e-7,
@@ -477,6 +485,7 @@ def test_a_sparse_map_is_refused_before_inpainting() -> None:
             flux_limit_jy=10.0,
             frequency_hz=FREQ,
             gate_mode="reference",
+            flux_left_radius_sigma=5.0,
             inpaint_method="minimum_curvature",
         )
 

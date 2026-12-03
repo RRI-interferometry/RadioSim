@@ -1406,6 +1406,40 @@ Characterization: the eight `osx-arm64-py311` and `osx-arm64-py312` cells of
 are re-measured, each in two fresh processes. The tables hold no cell of
 another platform, and none could be measured.
 
+## Bright-source subtraction measures what detection leaves (2026-12-03)
+
+- Candidates whose fitting patches share a pixel are fitted together, so every
+  map with such candidates changes, and the gate can decide differently for
+  them. A candidate alone is fitted as before: in 576 maps of isolated
+  sources the output maps were bit-identical to the previous release.
+- In automatic detection the report measures the flux left on the finished
+  map instead of inferring it from the fit, so statuses change: a source the
+  fit's baseline had absorbed is now `INCOMPLETE` (`flux_left`), and a fit
+  that ended on its width bound with less than `flux_limit_jy` left is now
+  counted removed. `prepare_sky_model` refuses the first beside a catalogue
+  and accepts the second.
+- Automatic detection (`catalog=None`) needs `flux_left_radius_sigma`, the
+  radius in fitted sigmas of the disc the flux left is measured over; there is
+  no default, and a run with a catalogue rejects it. The tests and the
+  changelog's samples use 5. `SourceSubtractionReport` has a required
+  `flux_left_radius_sigma` field (`None` for a catalogue run); code that builds
+  a report by hand must pass it, and a report saved without it does not load.
+- `UnremovedSource.reason` has a new value, `"unmeasured"`, for a detected
+  candidate whose flux left cannot be measured (the measuring disc would reach
+  beyond 60 degrees, as at NSIDE 4 for a fit on the width bound). Code that
+  switches on `UNREMOVED_REASONS` must handle it.
+- `check_physical_disjointness` (and so `prepare_sky_model`) refuses a
+  catalogue beside a `per_channel`-subtracted map when its
+  `flux_completeness_jy` starts above the lowest per-channel threshold scaled
+  to its frequency. Lower the catalogue's floor; the combine cuts it per
+  channel, so nothing is counted twice.
+- `realistic_foreground_sky` with a template subtracted under
+  `gate_mode="per_channel"` now requires `bright_catalog_flux_min_jy` to be at
+  most the lowest per-channel threshold scaled to the catalogue's frequency,
+  where it used to require it to be at least the threshold scaled from the
+  threshold frequency. Templates subtracted under `"reference"` (every
+  registered one) are checked as before.
+
 ## Bright-source subtraction states its inpainting method (2026-12-02)
 
 - `subtract_bright_sources(...)` needs `inpaint_method` whenever
