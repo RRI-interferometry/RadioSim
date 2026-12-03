@@ -44,8 +44,9 @@ Added
     ``size_upper_limits`` (``zero``, ``half``, ``limit``); TGSS states
     ``resolved_test`` (``size_errors`` with ``resolved_error_multiple``, or
     Intema et al. 2017 Eq. 3 ``flux_ratio``) and loads the beam-deconvolved
-    axes of resolved rows north of +19.1 deg, refusing to deconvolve south of
-    it. A Gaussian row with unequal axes and a blank position angle is
+    axes of resolved rows north of +19.1 deg. South of it, where the beam is
+    larger and unknown, an unresolved row loads as a point and a load with a
+    row that would be deconvolved is refused. A Gaussian row with unequal axes and a blank position angle is
     refused. Live, 1 deg cones: the parent loaded all 161 NVSS rows at (150,
     +2) as Gaussians, 133 of them from two upper limits with the blank angle
     read as 0 deg, and all 63 TGSS rows at (150, +40) at their beam-including

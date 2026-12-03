@@ -390,8 +390,11 @@ class BeamConvolvedSizes(BaseModel):
     resolved row's intrinsic axes are ``sqrt(fitted**2 - beam_arcsec**2)``
     (0 where the fitted axis is not above the beam) at the fitted position
     angle. South of it the catalogue's mosaic beam is elongated by a factor
-    set by each mosaic centre's declination, which the table does not give,
-    so a load that would deconvolve a row there is refused.
+    set by each mosaic centre's declination; the table names each row's
+    mosaic (``Mosaic``) but not where its centre lies. That beam is never
+    smaller than the circle, so a row judged unresolved against the circle
+    is a point there too; a load that would deconvolve a row there is
+    refused.
 
     A row is judged resolved by one of two stated tests (``resolved_test``):
 

@@ -440,12 +440,41 @@ def test_tgss_size_errors_compares_the_excess_over_the_beam_with_the_error(serve
 @pytest.mark.parametrize("dec", [GMRT_LAT - 1e-4, 2.0, -50.0])
 def test_tgss_deconvolution_south_of_the_gmrt_latitude_is_refused(served, dec):
     """South of it the mosaic beam is 25 x 25/cos(DEC - 19.1 deg) arcsec with
-    DEC the mosaic centre's declination, which the table does not give."""
+    DEC the mosaic centre's declination, which the table does not give: a
+    row that would be deconvolved there is refused."""
     served(_tgss([_row(dec=dec, Stotal=150.0, Maj=40.0)]))
-    with pytest.raises(ValueError, match=r"1 loaded row\(s\) lie south of"):
+    with pytest.raises(
+        ValueError, match=r"1 loaded row\(s\) south of .* would be deconvolved"
+    ):
         _load("tgss", source_sizes="intrinsic", resolved_test="flux_ratio")
     served(_tgss([_row(dec=dec, Stotal=150.0, Maj=40.0)]))
     assert _load("tgss", source_sizes="none").point.morphology is None
+
+
+@pytest.mark.parametrize(
+    ("test", "row"),
+    [
+        # Unresolved by Eq. 3 (ratio 1.1 at SNR 100).
+        ("flux_ratio", _row(dec=-50.0, Stotal=110.0, Maj=40.0)),
+        # Resolved by Eq. 3 but its fitted major axis is not above 25 arcsec.
+        ("flux_ratio", _row(dec=-50.0, Stotal=150.0, Maj=24.0, Min=24.0)),
+        # 27 - 25 = 2 is not above 3 x 1: unresolved against the circle.
+        ("size_errors", _row(dec=-50.0, Maj=27.0, e_Maj=1.0)),
+    ],
+)
+def test_a_southern_row_that_would_not_be_deconvolved_loads_as_a_point(
+    served, test, row
+):
+    """The southern beam is never smaller than the 25 arcsec circle, so a row
+    the circle leaves unresolved is unresolved under it too (the parent
+    refused every southern row)."""
+    served(_tgss([row, _row(dec=40.0, Stotal=150.0, Maj=30.0, Min=27.0)]))
+    options: dict[str, Any] = {"resolved_test": test}
+    if test == "size_errors":
+        options["resolved_error_multiple"] = 3.0
+    sky = _load("tgss", source_sizes="intrinsic", **options)
+    order = np.argsort(np.asarray(sky.point.dec_rad))
+    np.testing.assert_allclose(_morphology(sky)[order][0, :2], [0.0, 0.0])
 
 
 def test_tgss_north_of_the_gmrt_latitude_deconvolves(served):

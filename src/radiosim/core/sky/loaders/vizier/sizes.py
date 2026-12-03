@@ -13,8 +13,11 @@ Two catalogues need a further stated choice under ``intrinsic``:
   resolved or not (``size_errors`` with a stated ``resolved_error_multiple``,
   or the survey paper's ``flux_ratio`` test); a resolved row loads its
   deconvolved axes and an unresolved row loads as a point. The beam is a 25
-  arcsec circle only north of the GMRT latitude, so a load that would
-  deconvolve a row south of it is refused.
+  arcsec circle only north of the GMRT latitude. South of it the beam is
+  larger and set by the mosaic centre's declination, which the table does
+  not give (it names each row's ``Mosaic`` only): a row judged unresolved
+  against the circle is a point there too, and a load is refused only when a
+  row south of it would be deconvolved.
 
 A Gaussian row whose axes differ needs a position angle: one the catalogue
 leaves blank is refused, never read as 0 degrees. A row whose loaded minor
@@ -337,8 +340,8 @@ def finish_sizes(
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, str]:
     """The loaded rows' final axes and position angles, and the load report.
 
-    Raises for a row whose deconvolution needs a beam south of the beam's
-    declination bound, and for a Gaussian row whose axes differ and whose
+    Raises for a row south of the beam's declination bound that would be
+    deconvolved (judged resolved, fitted major axis above the circle), and for a Gaussian row whose axes differ and whose
     position angle is blank.
     """
     major = np.asarray(major, dtype=np.float64)
@@ -346,15 +349,23 @@ def finish_sizes(
     pa = np.asarray(pa, dtype=np.float64)
     beam = rule.sizes.beam_convolved
     if beam is not None:
-        south = np.asarray(dec_deg, dtype=np.float64) < beam.min_dec_deg
+        # South of the bound the beam is never smaller than the circle, so a
+        # row judged unresolved against the circle, or whose fitted major axis
+        # is not above it, is a point under the true beam too. Only a row that
+        # would be deconvolved needs the true beam.
+        south = (np.asarray(dec_deg, dtype=np.float64) < beam.min_dec_deg) & (
+            np.asarray(case) == _GAUSSIAN
+        )
         if np.any(south):
             raise ValueError(
-                f"{catalog}: {int(south.sum()):,} loaded row(s) lie south of "
-                f"declination {beam.min_dec_deg:.4f} deg, where the catalogue's "
-                "restoring beam is elongated by a factor set by its mosaic "
-                "centre's declination, which the table does not give, so their "
-                "sizes cannot be deconvolved. Load them with source_sizes "
-                "'none', or choose a region north of that declination."
+                f"{catalog}: {int(south.sum()):,} loaded row(s) south of "
+                f"declination {beam.min_dec_deg:.4f} deg are judged resolved "
+                "against the 25 arcsec circle and would be deconvolved, but "
+                "there the restoring beam is elongated by a factor set by the "
+                "mosaic centre's declination: the table names each row's mosaic "
+                "(Mosaic) but not where its centre lies, so the beam is unknown. "
+                "Load them with source_sizes 'none', or choose a region north "
+                "of that declination."
             )
     swap = minor > major
     major, minor = np.where(swap, minor, major), np.where(swap, major, minor)

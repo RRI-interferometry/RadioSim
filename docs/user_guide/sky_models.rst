@@ -355,9 +355,12 @@ model's ``provenance.notes`` with a report of the rows it decided.
   (``size_errors`` with ``resolved_error_multiple``, or ``flux_ratio``,
   Intema et al. 2017 Eq. 3), loading the deconvolved axes of resolved rows
   and points for the rest. TGSS sizes are deconvolved only north of the GMRT
-  latitude (+19.1 deg), where the beam is a 25 arcsec circle; south of it the
-  mosaic beam depends on the mosaic centre's declination, which the table
-  does not give, and the load is refused. A Gaussian row with unequal axes
+  latitude (+19.1 deg), where the beam is a 25 arcsec circle. South of it the
+  mosaic beam depends on the mosaic centre's declination: the table names
+  each row's mosaic (``Mosaic``) but not where its centre lies. That beam is
+  never smaller than the circle, so a southern row judged unresolved against
+  the circle loads as a point, and a load is refused only when a southern row
+  would be deconvolved. A Gaussian row with unequal axes
   and a blank position angle is refused.
 * ``spectral_index``: ``catalogue`` (the published index, with
   ``missing_spectral_index`` for a row without one), ``fixed`` (every row at
