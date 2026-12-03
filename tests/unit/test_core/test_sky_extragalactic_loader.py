@@ -28,7 +28,7 @@ from radiosim.core.sky.support.healpy import lazy_healpy as hp
 
 @pytest.fixture
 def precision() -> PrecisionConfig:
-    return PrecisionConfig.standard()
+    return PrecisionConfig.double()
 
 
 def _flux_moments(model_name: str, s_min: float, s_max: float) -> tuple[float, float]:

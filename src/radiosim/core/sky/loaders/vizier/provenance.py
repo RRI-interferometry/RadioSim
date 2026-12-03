@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 import numpy as np
 
 from ...containers import (
@@ -29,6 +31,8 @@ def _build_point_catalog_provenance(
     freq_mhz: float | None = None,
     row_limit_note: str | None = None,
     host: str | None = None,
+    settings: Sequence[str] = (),
+    reports: Sequence[str] = (),
 ) -> SkyProvenance:
     """Build a ``SkyProvenance`` for a point-source catalog from its metadata.
 
@@ -53,6 +57,12 @@ def _build_point_catalog_provenance(
     (:meth:`VizierCatalogEntry.resolve_freq_mhz`), or, for a catalog of
     separately observed parts (``info.survey_parts``), the highest frequency
     of the parts the loaded rows come from. ``None`` uses ``info.freq_mhz``.
+
+    ``settings`` are the load's stated conventions as ``name=value`` items
+    (``flux_quantity=integrated``, ...), recorded with the host and the row
+    selection; ``reports`` are the load-time reports (what a rule removed, how
+    many rows used a fallback column, ...), each appended to ``notes`` after a
+    ``; ``.
 
     ``row_limit_note`` says that the server stopped at the row limit (a load
     with ``max_rows``); it is appended to ``notes``, and no completeness band
@@ -109,15 +119,16 @@ def _build_point_catalog_provenance(
     # contribution of discrete sources to the sky mean (in Jy/sr), which is a
     # separate bookkeeping axis from the diffuse-map monopole. ``monopole_k``
     # stays None here and is filled by the combiner once a frequency is known.
-    if isinstance(info, VizierCatalogEntry):
-        details = [] if host is None else [f"host={host}"]
-        if row_selection is not None:
-            details.append(f"row_selection={row_selection}")
-        notes = f"vizier/{catalog_key}"
-        if details:
-            notes += f" ({', '.join(details)})"
-    else:
-        notes = f"racs/{catalog_key}"
+    details = [] if host is None else [f"host={host}"]
+    if row_selection is not None:
+        details.append(f"row_selection={row_selection}")
+    details.extend(settings)
+    prefix = "vizier" if isinstance(info, VizierCatalogEntry) else "racs"
+    notes = f"{prefix}/{catalog_key}"
+    if details:
+        notes += f" ({', '.join(details)})"
+    for report in reports:
+        notes += f"; {report}"
     if row_limit_note is not None:
         notes += f"; {row_limit_note}"
     return SkyProvenance(

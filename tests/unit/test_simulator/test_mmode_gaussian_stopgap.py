@@ -105,7 +105,7 @@ def _sky(
             metadata=metadata,
         ),
         reference_frequency=100e6,
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
     )
 
 

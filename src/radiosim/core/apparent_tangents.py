@@ -12,6 +12,7 @@ provider, ``astropy.coordinates.erfa_astrom``, for the same frame object, so
 the derivative belongs to the transform that gives the source positions.
 """
 
+from fractions import Fraction
 from typing import Any, cast
 
 import erfa
@@ -24,10 +25,15 @@ from astropy.coordinates import (
     CartesianRepresentation,
     SkyCoord,
     UnitSphericalRepresentation,
+    erfa_astrom,
 )
-from astropy.coordinates.erfa_astrom import erfa_astrom
 
-__all__ = ["apparent_enu_tangents", "icrs_unit_vectors", "spherical_tangent_basis"]
+__all__ = [
+    "apparent_enu_tangents",
+    "icrs_unit_vectors",
+    "single_time",
+    "spherical_tangent_basis",
+]
 
 FloatArray = npt.NDArray[np.float64]
 
@@ -75,7 +81,7 @@ def icrs_unit_vectors(
     axes = SkyCoord(
         frame.replicate_without_data().realize_frame(CartesianRepresentation(np.eye(3)))
     )
-    icrs_axes: Any = cast(Any, axes.transform_to(ICRS())).cartesian
+    icrs_axes: Any = cast(Any, axes).transform_to(ICRS()).cartesian
     # Column k is the image of the catalogue frame's axis k.
     rotation = np.asarray(icrs_axes.xyz.to_value(u.one), dtype=np.float64)
     if np.max(np.abs(rotation.T @ rotation - np.eye(3))) > _ROTATION_TOLERANCE:
@@ -119,6 +125,17 @@ def _cirs_to_enu(astrom: Any) -> FloatArray:
     return horizon @ polar_motion @ earth_rotation
 
 
+def single_time(obstime: Any) -> Any:
+    """Return the one time of ``obstime`` as a scalar ``Time``.
+
+    A ``Time`` array of length one is that time; more than one time raises
+    ``ValueError``.
+    """
+    if np.size(obstime) != 1:
+        raise ValueError("The horizontal frame must have one time.")
+    return obstime.reshape(())
+
+
 def apparent_enu_tangents(
     position_icrs: FloatArray, tangents_icrs: tuple[FloatArray, ...], frame: AltAz
 ) -> tuple[FloatArray, ...]:
@@ -131,7 +148,8 @@ def apparent_enu_tangents(
     tangents_icrs : tuple of ndarray
         Tangent vectors at those directions, each of shape ``(..., 3)``.
     frame : AltAz
-        The horizontal frame, with a scalar time and zero pressure.
+        The horizontal frame, with one time and one location (each a scalar
+        or an array of length one) and zero pressure.
 
     Returns
     -------
@@ -140,23 +158,33 @@ def apparent_enu_tangents(
         They are derivatives of the apparent unit vector and are not
         normalized, so they keep the local angular scale.
     """
-    if not cast(Any, frame).isscalar:
-        raise ValueError("The horizontal frame must have one scalar time.")
-    if cast(Any, frame).pressure.to_value(u.hPa) != 0.0:
+    frame_attributes: Any = frame
+    if np.size(frame_attributes.obstime) != 1:
+        raise ValueError("The horizontal frame must have one time.")
+    if np.size(frame_attributes.location) != 1:
+        raise ValueError("The horizontal frame must have one location.")
+    if np.any(frame_attributes.pressure.to_value("hPa") != 0.0):
         raise ValueError("The horizontal frame must have zero pressure.")
-    astrom: Any = cast(Any, erfa_astrom.get()).apco(frame)
+    astrometry: Any = erfa_astrom
+    astrom: Any = np.asarray(astrometry.erfa_astrom.get().apco(frame)).reshape(-1)[0]
     to_sun_distance = float(astrom["em"])
     sun_to_observer = np.asarray(astrom["eh"], dtype=np.float64)
     velocity = np.asarray(astrom["v"], dtype=np.float64)
     inverse_gamma = float(astrom["bm1"])
     solar_potential = float(erfa.SRS) / to_sun_distance
     rotation = _cirs_to_enu(astrom) @ np.asarray(astrom["bpn"], dtype=np.float64)
+    # ERFA's unit vector e is unit only to rounding. 1 - |e|^2, exact in
+    # rational arithmetic and rounded once, carries that into 1 + p.e below.
+    unit_defect = float(
+        1 - sum(Fraction(float(component)) ** 2 for component in sun_to_observer)
+    )
 
     # Light deflection by the Sun, ``erfa.ld`` for a source at infinity:
     # p + w (e - p (p.e)) with w = solar_potential / max(1 + p.e, limiter).
-    # 1 + p.e is formed from the sum vector because it cancels near the Sun.
+    # 1 + p.e cancels near the Sun. For a unit p it equals
+    # (|p + e|^2 + 1 - |e|^2) / 2, where p + e is exact next to the Sun.
     sum_vector = position_icrs + sun_to_observer
-    separation = 0.5 * _dot(sum_vector, sum_vector)
+    separation = 0.5 * (_dot(sum_vector, sum_vector) + unit_defect)
     along_sun = _dot(position_icrs, sun_to_observer)
     strength = solar_potential / np.maximum(separation, _DEFLECTION_LIMITER)
     strength_slope = np.where(

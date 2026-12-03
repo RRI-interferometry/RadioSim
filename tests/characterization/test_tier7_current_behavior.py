@@ -45,7 +45,7 @@ from radiosim.core.jones import chain as jones_chain
 from radiosim.core.jones.base import JonesTerm
 from radiosim.core.jones.baseline_errors import JonesBaselineTerm
 from radiosim.core.jones.chain import JonesChain
-from radiosim.core.precision import JonesPrecision, PrecisionConfig
+from radiosim.core.precision import PrecisionConfig
 from radiosim.core.visibility import calculate_visibility
 from radiosim.core.visibility_healpix import calculate_visibility_healpix
 from radiosim.io.config import (
@@ -665,8 +665,9 @@ def test_jones_chain_seed_dtype_comes_from_the_caller() -> None:
     text = _source("src/radiosim/core/jones/chain.py")
     assert "dtype=np.complex128" not in text
 
-    # The precision model really does offer other dtypes.
-    assert PrecisionConfig.fast().jones.get_dtype("gain") == np.complex64
+    # The precision model really does offer other dtypes: the chain is composed
+    # at the accumulation precision, which ``single`` sets to float32.
+    assert PrecisionConfig.single().get_complex_dtype("accumulation") == np.complex64
 
 
 def test_receptor_config_jones_returns_the_dtype_it_is_given(tmp_path) -> None:
@@ -1243,46 +1244,30 @@ def test_no_shipped_config_sets_calculation_type(
     assert RadioSimConfig.model_validate(data).execution.simulator == "rime"
 
 
-def test_jones_precision_declares_every_term() -> None:
-    """``JonesPrecision`` declares a precision field for every term.
+def test_jones_precision_has_no_per_term_fields() -> None:
+    """The per-term ``jones.*`` precision fields are removed (owner decision D08).
 
-    ``C`` and ``H`` are in every chain, so each term letter has exactly one
-    field of its own rather than inheriting whatever the caller passed.
+    Of the fifteen former fields only ``beam`` was read.  The chain is composed
+    at the accumulation precision, the beam is evaluated at the ``default``
+    precision, and ``K`` is applied outside the chain in ``complex128``.
     """
-    from radiosim.core.jones_terms import PRECISION_FIELD_BY_TERM
-    from radiosim.io.config import JonesPrecisionInput
+    import radiosim.core.jones_terms as jones_terms
+    import radiosim.core.precision as precision_module
+    from radiosim.io import config as config_module
 
-    expected = {
-        "geometric_phase",
-        "beam",
-        "ionosphere",
-        "troposphere",
-        "parallactic",
-        "gain",
-        "bandpass",
-        "polarization_leakage",
-        "receptor_config",
-        "basis_transform",
-        "crosshand",
-        "delay",
-        "cable_reflection",
-        "baseline_multiplicative",
-        "smearing",
+    assert set(PrecisionConfig.model_fields) == {
+        "default",
+        "accumulation",
+        "output",
+        "sky_model",
     }
-    assert set(JonesPrecision.model_fields) == expected
-    assert set(JonesPrecisionInput.model_fields) == expected
-    # Every declared field belongs to exactly one term letter, and every term
-    # letter has one: the mapping is what makes "no term without a precision" a
-    # checkable claim rather than a count.
-    assert set(PRECISION_FIELD_BY_TERM.values()) == expected
-
-    precision = PrecisionConfig.standard()
-    assert precision.jones.get_dtype("gain") == np.complex128
-    assert precision.jones.get_dtype("receptor_config") == np.complex128
-    # ``get_dtype`` is a bare ``getattr``, so a name that is not a term is an
-    # ``AttributeError`` rather than a typed rejection.
-    with pytest.raises(AttributeError):
-        precision.jones.get_dtype("receptor")
+    assert not hasattr(precision_module, "JonesPrecision")
+    assert not hasattr(precision_module, "CoordinatePrecision")
+    assert not hasattr(config_module, "JonesPrecisionInput")
+    assert not hasattr(jones_terms, "PRECISION_FIELD_BY_TERM")
+    assert set(jones_terms.ResolvedJonesDtypes.__dataclass_fields__) == {
+        "accumulation_complex"
+    }
 
 
 def test_mount_types_other_than_fixed_are_no_longer_rejected_by_receptors() -> None:

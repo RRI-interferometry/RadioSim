@@ -163,6 +163,75 @@ Added
     export choices entry under Changed), and ``UvfitsAntennaNumberWarning``
     still cautions about numbers above 254.
 
+- **Breaking: every catalogue load states its conventions** (VizieR
+  catalogues, RACS, and the ``realistic_foreground`` bright catalogue). None
+  has a default: a load that leaves one out is refused before any request,
+  naming the choices, and each value is written to ``provenance.notes`` with
+  a report of the rows it decided. Migration: ``docs/migration_guide.md``,
+  "Catalogue load conventions".
+
+  * ``flux_limit`` (Jy) is required; the registry's ``default_flux_limit`` and
+    the recipe's default ``bright_catalog_flux_min_jy`` are gone. The refusal
+    names the cut column, its frequency and, where measured on CfA, the
+    smallest positive value the catalogue lists (WENSS ``Speak`` 4 mJy/beam).
+  * ``flux_quantity: integrated | peak``. The registry lists each catalogue's
+    columns by quantity; a quantity a catalogue does not publish is refused
+    (VLSSr peak only, NVSS and 3CR integrated only). GLEAM ``integrated`` loads
+    ``Fintfit200`` (``Fintfit200-SP`` for GLEAM-X) and ``Fintwide`` where the
+    fit is blank, counted in the notes; ``Fpwide`` is labelled Jy/beam. Live
+    on CfA (2026-12-03), 8 GLEAM loads equalled an independent query.
+  * RACS reads CASDA's ``AS110.`` tables: a required ``table`` picks sources
+    or components, RACS-Low reads both parts (outside and inside
+    \|b\| = 5 deg), and the flux column follows ``flux_quantity``. Live on
+    CASDA (2026-12-03), 12 of 12 loads equalled an independent TAP query.
+  * ``row_selection`` is required where a catalogue offers more than one
+    (WENSS, VLASS, MALS); a load reports the rows and flux the selection
+    removed (VLASS ``main_sample``, 1 deg cone at (150, +2): 11 of 103 rows,
+    0.102456 Jy). VLASS ``load_duplicate_partners``, off unless written, loads
+    the other copy of a duplicated component whose preferred copy is an empty
+    island or fails the selection (same cone: 1 row, 0.012143 Jy). A fourth
+    VLASS selection, ``main_with_sidelobes``, keeps every component without
+    the sub-5-sigma ``QualFlag`` bit (2), so possible sidelobes stay, and
+    drops empty islands (same cone: 97 rows against 92 for ``main_sample``).
+  * ``source_sizes: intrinsic | none`` on TGSS, SUMSS, NVSS and VLASS. NVSS
+    reads its ``l_MajAxis``/``l_MinAxis`` flags and states
+    ``size_upper_limits`` (``zero``, ``half``, ``limit``); TGSS states
+    ``resolved_test`` (``size_errors`` with ``resolved_error_multiple``, or
+    Intema et al. 2017 Eq. 3 ``flux_ratio``) and loads the beam-deconvolved
+    axes of resolved rows north of +19.1 deg. South of it, where the beam is
+    larger and unknown, an unresolved row loads as a point and a load with a
+    row that would be deconvolved is refused. A Gaussian row with unequal axes and a blank position angle is
+    refused. Live, 1 deg cones: the parent loaded all 161 NVSS rows at (150,
+    +2) as Gaussians, 133 of them from two upper limits with the blank angle
+    read as 0 deg, and all 63 TGSS rows at (150, +40) at their beam-including
+    size; now 28 (``zero``) and 34 (``flux_ratio``) are Gaussians, each equal
+    to an independent computation within float32 rounding.
+  * ``spectral_index: catalogue | fixed | screened``, with
+    ``fixed_spectral_index`` or ``missing_spectral_index`` as stated numbers;
+    the built-in GLEAM -0.8, MALS 0.0, other VizieR -0.7 and RACS 0 are gone.
+    ``screened`` (MALS DR2) keeps ``SpIndex`` where every stated criterion on
+    ``e_SpIndex``, ``FluxP / Islrms`` and ``DistPtg`` holds, else
+    ``SpIndexfit`` where its fit did not fail and, when
+    ``max_spectral_index_error`` is stated, its error ``e_SpIndexfit`` is
+    within it too, else the missing index. The report counts rows per rule and
+    indices outside -2.5 to +1.5 and, given the simulated frequencies, gives
+    the total at the lowest one and its spread from the index errors. Live: a
+    screened MALS DR2 load of the 0.5 deg cone at (169.79, -6.03), ``all``,
+    ``integrated``, flux limit 0, S/N 50, 60 arcmin and error 0.2, kept 31 of
+    327 ``SpIndex`` values, took none from ``SpIndexfit``, and gives 6.92402
+    +/- 0.175 Jy at 150 MHz against 1.10559 Jy at 1.27 GHz.
+  * MALS DR1: ``flagged_pointings: include | exclude`` for the 14 pointings
+    Deka et al. 2024 flag (Table 5), optional ``max_pointing_noise_ujy``, and a
+    repeat winner that skips a pointing more than ``winner_noise_ratio`` (3)
+    times noisier than the group's quietest. For J223634.03-143321.7 in SPW2
+    it loads 606.585 mJy where nearest-centre loaded 44.127 mJy (NVSS 541.9
+    mJy at 1.4 GHz). MALS DR2 keeps nearest-centre unless a ratio is stated:
+    the rule's copy was nearer NVSS in 9 of 25 measured groups.
+    ``coverage_noise_ratio`` (DR1 3, DR2 5) is settable, and a DR2 load
+    reports the flux beyond 66 arcmin of its pointing centre.
+  * ``radiosim simulate --sky-model gleam`` is refused, naming these fields; a
+    YAML document states them.
+
 - **Breaking:** ``jones.value_convention`` (``casa_disk`` or ``pyuvdata``, no
   default) says which domain typed complex ``G``, ``B``, ``X``, ``D`` and ``M``
   values are written in. ``casa_disk`` is RadioSim's internal convention, the
@@ -492,6 +561,37 @@ Changed
   No governed m-mode
   file changed and no characterization pin uses ``aperture_physics``.
 
+- **Breaking:** two ``bbs`` loader rules, decided by the owner on 2026-12-03
+  (queue row 139).
+
+  * ``empty_field_convention: oskar`` refuses a row with fewer fields than its
+    format line, naming the file and line, as OSKAR's
+    ``oskar_sky_load_named_columns`` refuses the file. Such a row used to load
+    with the missing fields empty. A short row is refused whatever its flux.
+    A file without a format line (DP3's default layout) is read as before:
+    OSKAR reads such a file in its numeric layout. ``dp3`` still reads missing
+    fields as empty.
+  * A format line with a column that has a fixed value (``Type=fixed'POINT'``,
+    ``I=fixed'7'``) needs ``empty_field_convention``, which is recorded, since
+    DP3 and OSKAR read every row of it differently. Without it the file is
+    refused at the format line with both readings named; it used to load
+    DP3's reading without a message, or fail with ``could not convert string
+    to float`` on a row with a field for the fixed column. ``dp3`` is DP3's
+    reading: the column takes no field and every row gets the fixed value.
+    ``oskar`` is OSKAR's: OSKAR does not know ``fixed``, so the column takes a
+    field of every row, the row's field is read and the fixed value is not
+    used; a row with that field loads, one without it is refused.
+  * ``flux_limit`` removes rows before ``plain_angle_unit``,
+    ``empty_field_convention`` or ``polarization_spectrum`` is required. A
+    row whose Stokes I the limit removes is still checked, but no longer makes
+    the load fail for want of an option, and an option that only such rows
+    would need is refused as unused. An empty Stokes I counts as removed only
+    under a limit above 1 Jy, DP3's reading; a row without its Stokes I field
+    still needs ``empty_field_convention``, since OSKAR refuses it. A removed
+    row is no longer kept until the model is built, so it no longer gives the
+    kept rows a zero shape block or a spectral-coefficient table they would
+    not otherwise have: the model is the one loaded from the file without it.
+
 - **Breaking:** an ``mwa_metafits`` instrument source requires
   ``antenna_numbering``, with no default: ``tile`` (the TILEDATA ``Tile``
   column, pyuvdata's numbering), ``correlator_input`` (the ``Antenna`` column,
@@ -645,6 +745,90 @@ Fixed
     reference frequencies. It could not be reached: every point source carries
     its own reference frequency, 0 Hz on a flat row, and that is what is
     written.
+
+- **Breaking:** the phase path is ``float64`` under every precision setting, and
+  the precision presets are renamed by content. Before, the ``fast`` preset
+  stored source positions in ``float32`` and formed the direction cosines,
+  baseline vectors and phase argument in ``float32``. Measured on one 1 Jy source
+  at about 58 degrees altitude, east-west baselines from one antenna, 150 MHz,
+  one instant, XX phase against an exact phase (astropy geometry in RadioSim's
+  pinned Earth-orientation context, phase in mpmath at 60 digits): ``fast`` was
+  off by ``3.3e-4``, ``3.1e-3`` and ``3.3e-2`` rad on 1, 10 and 100 km;
+  ``float32`` source-position storage alone gave ``2.9e-4``, ``2.9e-3`` and
+  ``2.9e-2`` rad, and a ``float32`` compute precision alone ``9.0e-5``,
+  ``1.7e-4`` and ``9.5e-3`` rad. Now the baseline vectors, the stored source
+  positions and the solver's conversion of them, the direction cosines, the
+  phase argument and the phasor (``complex128``) are ``float64`` in code, with
+  no key; on the same baselines ``mixed`` (the former ``fast``) is off by at
+  most ``2.7e-8`` rad, its ``complex64`` output rounding, and ``double`` (the
+  former ``standard``) by at most ``2.2e-12`` rad, the same values as
+  ``standard`` before. ``double`` is ``float64`` everywhere: it stores HEALPix
+  maps in ``float64`` where ``standard`` stored ``float32``, and an omitted
+  ``sky_model.healpix_maps`` now means ``float64``. That doubles map memory:
+  12.0 MiB against 6.0 MiB for a 2-channel NSIDE-256 map from the
+  ``extragalactic_point_sources`` loader. The presets are ``single`` (new:
+  ``float32`` compute, accumulation, output and sky storage, ``float64``
+  phase path), ``mixed``,
+  ``double`` and ``extended``
+  (``float128`` compute, accumulation, output, flux and spectral index,
+  ``float64`` HEALPix maps; it replaces both ``precise`` and ``ultra``). The old
+  names are rejected in a document (``removed_value``), in
+  ``PrecisionInput(preset=...)``, in a ``SimulationOverrides`` value or dict,
+  by ``resolve_precision`` and on looking up ``PrecisionConfig.standard`` and
+  the other old factories (``AttributeError``), each with the same message
+  naming the replacement. ``execution.precision.coordinates``,
+  ``execution.precision.jones`` and
+  ``execution.precision.sky_model.source_positions`` are rejected as removed
+  fields with guidance naming what replaced them, in a document (each at its
+  own path, reported together with every other error of the block) and in
+  ``PrecisionInput``, ``PrecisionConfig``, ``SkyModelPrecision`` and a
+  ``SimulationOverrides`` dict; ``CoordinatePrecision``, ``JonesPrecision``,
+  ``ResolvedJonesDtypes.by_term`` and ``PRECISION_FIELD_BY_TERM`` are removed.
+  Of the removed ``jones`` fields only ``beam`` was read; the beam is now
+  evaluated at the ``default`` precision. That keeps the beam dtype of
+  ``fast``, ``standard`` and ``ultra``; ``precise`` evaluated the beam in
+  ``float64``, while its replacement ``extended`` evaluates it at ``float128``,
+  which an analytic beam evaluates in ``complex256`` where the platform has it
+  and a BeamFITS beam refuses. The sum over sources (point solver) and pixels
+  (HEALPix solver) now runs at the ``accumulation`` precision on NumPy, JAX
+  and Dask: the phase argument and its exponential stay ``float64``, and the
+  phasor, the coherencies, Stokes I and the envelope are cast to the
+  accumulation dtype before the sum. Before, the ``complex128`` phasor
+  promoted the sum to ``complex128`` whatever ``accumulation`` said, and only
+  the finished block was rounded. Of the presets this changes only
+  ``single``, whose sum is now ``complex64``; it also changes, as intended,
+  every custom precision with ``accumulation: float32``. With ``default:
+  float64, accumulation: float32, output: float64`` none of 9 cubes (the three
+  skies below, on NumPy, JAX and Dask) was identical to before, and the
+  largest difference from ``double`` went from ``6.2e-8``..``9.1e-8`` to
+  ``8.9e-8``..``1.7e-7`` of the peak. Under ``single``, against the ``double`` run, one 1 Jy point source
+  (unpolarized or with Stokes Q) moved by at most ``3.0e-7`` of the peak and
+  an NSIDE-16 HEALPix sky by at most ``2.5e-7``; on a 400-source point sky
+  and a 300-source NSIDE-16 HEALPix sky (two antennas, 100 and 101 MHz) the
+  largest difference from ``double`` went from ``4.1e-7`` to ``8.7e-7`` of the peak (points) and from
+  ``5.3e-7`` to ``6.0e-7`` (HEALPix). The ``float32`` sum's error grows with
+  the number of terms: on a 20,000-source point sky the review measured
+  ``9.4e-7`` of the peak before and ``5.3e-6`` after. ``mixed`` and ``double`` are
+  bit-identical to before on NumPy, JAX and Dask for those skies; ``extended``
+  was not measured, because the measuring platform has no ``float128``. Provenance records only the remaining keys, so
+  ``provenance_sha256`` changes for every run, while ``scientific_sha256`` is
+  unchanged for point-source skies under ``double`` (measured on the default
+  test run). Thirteen characterization pins built with ``standard()`` HEALPix
+  storage moved, each only by the ``float32`` rounding of the maps: in the eight
+  map pins (``test_extragalactic_full_sky_pins`` ``healpix_clustered`` and
+  ``healpix_isotropic``; ``test_region_draw_pins`` cone, box and union draws of
+  both) the old map equals the new ``float64`` map rounded to ``float32``,
+  largest relative change ``5.9e-8``, pixel indices unchanged; in the five
+  tier-6 HEALPix visibility cubes (scalar and polarized workloads under the
+  section 13.4, exact-taper production and polarized-transport pins) the
+  largest change is ``1.4e-7`` Jy, ``3.0e-8`` of the cube's peak. Their
+  osx-arm64 py311 and py312 cells were re-measured in two fresh processes each.
+  Their linux-64 and osx-64 cells were not re-measured and keep their former
+  values, so those five pins will fail on linux-64 (the CI platform) and
+  osx-64 until someone measures them there. No pin runs the former
+  ``fast`` preset, and no m-mode pin moved. The
+  m-mode solver's phase-manifest literal still reads ``"standard"``
+  (``core/mmode/solver.py``, governed). See ``docs/migration_guide.md``.
 
 - A VizieR or RACS load with a ``region`` asks the server for an area that
   contains the region, and RadioSim's exact trim alone decides which rows are
@@ -808,6 +992,117 @@ Fixed
   - Also in row 121, already fixed by fix 40 (``068812a``): a ``reference``
     and a ``per_channel`` map combined with one catalogue raise.
 
+- **Breaking:** just above the horizon the troposphere's mapping functions
+  and ``T`` give a finite value wherever float64 can hold it. Where it cannot,
+  they raise ``OverflowError`` naming the function, the elevation and the part
+  of the mapping that diverges, instead of returning ``inf``; the exception is
+  ``T`` with an opacity factor that rounds to ``0``, which returns ``0``. Below
+  ``sin(el)`` of 1/1.8e308, about 5.6e-309 rad, ``1 / sin(el)`` is not
+  representable. What changes (45 deg N, day 28, unless stated):
+
+  - ``niell_mapping_function`` (hydrostatic) formed its height correction as
+    ``(1 / sin(el) - f_ht) H_km`` and returned ``inf`` where only
+    ``1 / sin(el)`` overflowed. At 1 m and 1e-309 rad it now returns
+    9.999999999999981e305. Four cases (1e-309 and 1e-310 rad at 1 m, 1e-310
+    rad at -1 m, 2e-309 rad at 100 m) lie within 0.23 eps of a 40-digit
+    ``mpmath`` evaluation of Niell's printed coefficients.
+  - Where the value itself passes 1.8e308, ``simple_mapping_function`` (below
+    5.563e-309 rad) and the hydrostatic function with a height correction (at
+    1073 m, below about 5.97e-309 rad) raise ``OverflowError``. Without a
+    height correction, and for the wet component, the continued fraction
+    stays finite down to the horizon: 37.357 and 57.139 at 1e-310 rad.
+  - ``TroposphereJones.compute_jones_batch`` used to raise
+    ``JonesEvaluationError``, calling the ``nan`` from ``inf`` a defect in the
+    term, at 1e-310 rad and 150 MHz in every combination tried: ``niell`` at a
+    1073 m site and ``simple``, each with and without a zenith opacity of 0.1,
+    and with zero zenith delays. Its outcome now depends on whether the delay
+    phase ``2 pi nu tau`` is a finite float64:
+
+    - Where the phase is finite, it returns the matrix. At 1e-310 rad that
+      holds for ``niell`` with no hydrostatic delay (the wet mapping stays at
+      57.139) and for ``niell`` at a 1 m site (a phase of 7.2e307 rad). It
+      also holds for ``niell`` at a sea-level site, which returned the same
+      value before.
+    - Where the phase is not finite and the opacity factor rounds to ``0`` (a
+      zenith opacity of 0.1 at 1e-310 rad, a factor below 2**-1075), it
+      returns exactly ``0``. That is the correctly rounded matrix, whatever the
+      phase.
+    - Where the phase is not finite and the factor is not ``0``, it raises
+      ``OverflowError`` naming the delay phase. At 1e-310 rad and 150 MHz with
+      no opacity that happens for ``simple``, also with only a 0.1 m wet delay,
+      and for ``niell`` at 1073 m: the phase there is beyond 1e310.
+
+    A ``frequency_hz`` of ``inf`` or ``nan`` now raises ``ValueError`` instead
+    of being reported as an overflow at the horizon.
+  - ``TroposphereJones.delay_s`` returns the delay wherever it is
+    representable: 8.0055e301 s at 1e-310 rad for ``simple`` with 2.4 m of
+    zenith delay, against ``inf`` before. It raises ``OverflowError`` once the
+    delay itself passes 1.8e308 s, below about 4.3e-317 rad for a 2.3 m zenith
+    delay. ``opacity_attenuation`` forms its exponent as
+    ``(tau_0 / 2) / sin(el)`` where the airmass overflows, so a zenith opacity
+    of 1e-320 at 1e-310 rad gives ``exp(-5e-11)`` instead of ``0``.
+  - Elevations between 90 and 180 deg remain accepted, as a direction past the
+    zenith, ``180 deg - el`` above the horizon on the opposite azimuth (an
+    over-the-top mount). Both mapping functions and the opacity depend on the
+    elevation only through ``sin(el)``. A new test holds them to the 40-digit
+    evaluation from just past ``pi / 2`` to one double below ``pi``.
+
+  Eight ``Simulator`` runs gave cubes and ``scientific_sha256``
+  bit-identical to the parent: seven point-source runs of 3000 sources over
+  12 h (``niell`` and ``simple``, opacity-only runs, a site at -430 m) and one
+  NSIDE-16 HEALPix run. Their horizon mask keeps only altitudes above zero,
+  and the lowest altitude that reached ``T`` in them was 1.12e-5 deg, far
+  above 5.6e-309 rad. A further 4,050,194 values are bit-identical:
+  mapping functions, delays, attenuation and ``T`` from 1e-300 rad to 179.99
+  deg, and mapping functions at 5.6e-309 to 2.3e-308 rad for heights where the
+  parent was finite.
+
+- The Q/U transport angle and the Gaussian axes now reach machine precision
+  next to the Sun, and the transport angle and the operational hour angle
+  and declination (``equatorial_from_horizontal``, also read by
+  ``DirectionBatch``, the parallactic-angle term and beam squint) next to a
+  celestial pole, at any site latitude from -90 to 90 deg. The angle is
+  measured in the operational basis at Astropy's float64 alt/az; against the
+  basis at the exact apparent direction it stays limited by the rounding of
+  that direction, about 1e-16 over its distance from the observer's
+  celestial pole. Next to the Sun the deflection strength divides by ``1 +
+  p.e``, about 1e-6 there, and the code formed it as ``|p + e|**2 / 2``,
+  which assumes a unit Sun vector; ERFA's is unit only to about 1e-16. It
+  now adds ``1 - |e|**2``, formed exactly once per time. Against a 60-digit
+  reference that takes ERFA's vector as ERFA holds it, 7 directions at each
+  separation, 2 sites x 2 epochs, the largest angle error falls from 3.6e-12
+  to 5.4e-15 rad at 0.0811 deg from the Sun's centre and from 1.9e-14 to
+  3.3e-16 rad at 0.3 deg, and the largest axis-component error from 4.7e-12
+  to 2.4e-15 and from 2.5e-14 to 3.7e-16. Far from the Sun the added term
+  moves only last bits: on 20,000 random directions x 3 sites x 2 epochs,
+  beyond 5 deg from the Sun, 7 axis rows change, by at most 1.1e-16. Next to
+  a celestial pole ``cos(lat) sin(alt) - sin(lat) cos(alt) cos(az)`` cancels
+  and the arcsine of ``sin(dec)`` loses precision, both by about 1e-16 /
+  cos(dec). Where cos(dec) < 1/2 the hour angle now comes from ``sin(alt -+
+  lat) +- 2 sin(lat) cos(alt) {sin, cos}^2(az / 2)``, with the sign of
+  ``sin(dec)``, whose difference ``alt -+ lat`` is exact next to that pole
+  whatever the azimuth, and the declination from an arctangent. Where
+  cos(dec) >= 1/2 hour angle and declination keep their earlier bits (all of
+  1,732,776 random directions over 10 latitudes from -90 to 90 deg). Against
+  50-digit trigonometry on the same float64 inputs, 384 directions from 1e-8
+  to 0.5 rad of both celestial poles at each of 11 latitudes (-90, -89.99,
+  -85, -30.7, 0, 52.9, 78.2, 85, 89.9, 89.99, 90 deg), the largest
+  hour-angle error falls from up to 8.1e-9 rad (4.6e-12 at +-89.99 deg;
+  3e-16 at 0 and +-90 deg, where the earlier form did not cancel) to at most
+  5.0e-16 rad, and the largest declination error from 1.0e-8 to 1.1e-8 rad
+  at every latitude to at most 3.2e-16 rad. The transport angle of a source
+  at the ICRS or FK5 pole (8 longitudes, both poles, 2 sites x 2 epochs)
+  falls from 4.6e-14 to 4.3e-16 rad; at colatitudes 1e-3, 3e-3 and 1e-2 rad
+  it was up to 1.35e-13 rad and is now at most 4.8e-16 rad. At sites at
+  latitude 90, -90 and 89.99 deg (8 longitudes at colatitudes 0 to 0.1 rad
+  of the visible pole, 2 epochs) it is at most 5.2e-16 rad. A ``Time`` array
+  of length one is now taken as its one time by ``tangent_basis_angle`` and
+  ``icrs_tangent_axes_enu`` (one coordinate then gives a scalar angle); more
+  than one time, or more than one location, is refused.
+  ``equatorial_from_horizontal`` broadcasts altitude and azimuth against
+  each other. No characterization pin moves.
+  ``docs/user_guide/jones_terms.rst`` no longer describes the earlier finite
+  differences.
 - **Breaking:** synthetic sources, and every other point source, now have a
   stated reference frequency or a flat spectrum, and random test-source
   declinations keep their resolution at a pole. What changes:
@@ -1361,9 +1656,10 @@ Fixed
   Gaussian axes are exact instead of finite differences. The Gaussian axes
   (``icrs_tangent_axes_enu``) were differences of Astropy
   ``directional_offset_by`` points, and Astropy's ``offset_by`` ignores the
-  sign of the step for a start point with ``cos(lat) < 1e-12``; both axes of
-  such a source were ``[0, 0, 0]`` to rounding and it was solved as a point
-  source. End to end through ``rime`` (60 x 20 arcsec FWHM at PA 30 deg, RA
+  sign of the step for a start point with ``cos(lat) < 1e-12``; for such a
+  source the East axis was exactly ``[0, 0, 0]`` and the North axis nearly so
+  (exactly 0 at the pole, norm 9.3e-9 at colatitude 5e-13 rad), and it was
+  solved as a point source. End to end through ``rime`` (60 x 20 arcsec FWHM at PA 30 deg, RA
   0.6 rad, sites at latitude +-85 deg, the 10 km east-west baseline, first of
   two times), the Gaussian-to-point amplitude ratio at the pole was 1 at both
   100 and 150 MHz and is now 0.066490 and 0.002245 (north pole), 0.082293 and
@@ -1373,7 +1669,8 @@ Fixed
   The new module ``core/apparent_tangents.py`` differentiates Astropy's
   pressure-zero ICRS to AltAz map (solar light deflection, aberration, one
   rotation) analytically, with the parameters from Astropy's ``erfa_astrom``.
-  Measured against a 60-digit reference on 1,000 random directions at each of
+  Measured against a 60-digit reference (the unit tests' oracle runs at 50
+  digits) on 1,000 random directions at each of
   2 sites and 2 epochs, the largest transport-angle error (absolute, in the
   basis at Astropy's float64 alt/az) falls from 7.2e-12 to 2.2e-15 rad in
   ICRS, 9.7e-12 to 8.0e-16 in Galactic and 1.3e-11 to 1.2e-15 in FK5
@@ -1384,10 +1681,13 @@ Fixed
   envelopes change accordingly. Next to the Sun the finite differences were
   further off: on 7 directions at each separation (one site and epoch) the
   angle error was up to 1.6e-9 rad at 0.3 deg from the Sun's centre and 1.0e-2
-  rad at 0.0811 deg, and is now at most 4.1e-15 rad at both. The angle no
+  rad at 0.0811 deg. It became at most 4.1e-15 rad at both against a
+  reference that re-normalises ERFA's Sun vector, but 3.6e-12 rad against
+  that vector as ERFA holds it (corrected in a later entry). The angle no
   longer uses ``offset_by`` or a copy of its 1e-12 threshold, accepts
-  coordinates of any shape, and raises ``ValueError`` for an array of times or
-  for a frame whose map to ICRS is not a rotation (FK4 or an apparent frame;
+  coordinates of any shape, and raises ``ValueError`` for an array of times
+  (in ``icrs_tangent_axes_enu`` too, and, until a later entry, for one of
+  length one) or for a frame whose map to ICRS is not a rotation (FK4 or an apparent frame;
   the solvers pass ICRS and Galactic coordinates). One limit is unchanged and
   is now in the docstring of ``tangent_basis_angle``: the angle follows
   catalogue North alone, and light deflection shears the map, so it differs

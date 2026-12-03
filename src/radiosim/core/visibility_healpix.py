@@ -61,6 +61,7 @@ from radiosim.core.polarization_transport import (
     tangent_basis_angle,
     transport_linear_stokes,
 )
+from radiosim.core.precision import PHASE_PATH_REAL_DTYPE
 from radiosim.core.receptor import ResolvedReceptorSet
 from radiosim.core.runtime_config import ResolvedSolverExecutionConfig
 from radiosim.core.sky import (
@@ -417,8 +418,10 @@ def _calculate_visibility_healpix(
     output_complex_dtype = backend.get_complex_dtype("output")
 
     # One resolved complex dtype for the whole Jones chain, from the precision
-    # model rather than from a literal, exactly as the point solver resolves it
+    # model rather than from a literal, exactly as the point solver resolves it;
+    # the sum over pixels runs in this dtype as well
     jones_complex_dtype = backend.get_complex_dtype("accumulation")
+    accumulation_real_dtype = backend.get_real_dtype("accumulation")
 
     # Determine if we should use the polarized path
     use_polarization = include_polarization and sky_model.has_polarized_healpix_maps
@@ -445,10 +448,11 @@ def _calculate_visibility_healpix(
     n_baselines = len(selected_pairs)
     n_freqs = len(frequencies)
 
-    # Pre-compute baseline vectors in local ENU
+    # Pre-compute baseline vectors in local ENU.  The phase path is float64
+    # under every precision configuration.
     baseline_vectors = backend.asarray(
         instrument.baseline_vectors_enu_m,
-        dtype=backend.default_real_dtype,
+        dtype=PHASE_PATH_REAL_DTYPE,
     )
 
     logger.info(
@@ -547,9 +551,9 @@ def _calculate_visibility_healpix(
         dir_l = _pad_host_repeated(dir_l, source_bucket)
         dir_m = _pad_host_repeated(dir_m, source_bucket)
         dir_n = _pad_host_repeated(dir_n, source_bucket)
-        dir_l_xp = backend.asarray(dir_l, dtype=backend.default_real_dtype)
-        dir_m_xp = backend.asarray(dir_m, dtype=backend.default_real_dtype)
-        dir_n_xp = backend.asarray(dir_n, dtype=backend.default_real_dtype)
+        dir_l_xp = backend.asarray(dir_l, dtype=PHASE_PATH_REAL_DTYPE)
+        dir_m_xp = backend.asarray(dir_m, dtype=PHASE_PATH_REAL_DTYPE)
+        dir_n_xp = backend.asarray(dir_n, dtype=PHASE_PATH_REAL_DTYPE)
         kernel_n_visible = source_bucket.kernel_count
         logger.debug(
             "HEALPix source bucket at time step %d/%d: logical=%d, kernel=%d",
@@ -766,6 +770,10 @@ def _calculate_visibility_healpix(
                 dir_n=dir_n_xp,
                 backend=backend,
             )
+            # The phase argument and its exponential are float64; the phasor
+            # then enters the sum over pixels at the accumulation precision,
+            # exactly as on the point path.
+            phase = backend.asarray(phase, dtype=jones_complex_dtype)
 
             # Per-baseline antenna Jones batches: (B, n_visible, 2, 2). Routed
             # through the backend's array namespace rather than through
@@ -814,7 +822,16 @@ def _calculate_visibility_healpix(
             # carries an explicit coherency -- the I-only branch builds
             # ``C = (I/2) I_2`` above -- so it never takes the unpolarized
             # specialization.
-            block = contraction(J_p, J_q, coherency, phase, envelope, None)
+            if not isinstance(envelope, float):
+                envelope = backend.asarray(envelope, dtype=accumulation_real_dtype)
+            block = contraction(
+                J_p,
+                J_q,
+                backend.asarray(coherency, dtype=jones_complex_dtype),
+                phase,
+                envelope,
+                None,
+            )
             if baseline_factors.correlation is not None:
                 # ``M``, before the output cast, exactly as on the point path.
                 block = block * baseline_factors.correlation

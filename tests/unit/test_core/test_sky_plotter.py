@@ -26,7 +26,7 @@ from radiosim.visualization import (
 
 @pytest.fixture
 def precision():
-    return PrecisionConfig.standard()
+    return PrecisionConfig.double()
 
 
 @pytest.fixture

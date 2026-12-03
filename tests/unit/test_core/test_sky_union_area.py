@@ -823,7 +823,7 @@ def _logged_lambda(notes: str) -> float:
 
 @pytest.fixture
 def precision() -> PrecisionConfig:
-    return PrecisionConfig.standard()
+    return PrecisionConfig.double()
 
 
 def test_poisson_confusion_lambda_uses_the_true_union_area(precision):

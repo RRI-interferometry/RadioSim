@@ -8,7 +8,7 @@ loaders, converters, and the combine path cannot drift apart.
 
 Categories currently in use across the sky package::
 
-    "source_positions"   ra/dec radians
+    "source_positions"   ra/dec radians (always float64: the phase path)
     "flux"               Stokes I/Q/U/V and HEALPix brightness maps
     "spectral_index"     power-law / log-polynomial spectral coefficients
     "healpix_maps"       HEALPix cube storage

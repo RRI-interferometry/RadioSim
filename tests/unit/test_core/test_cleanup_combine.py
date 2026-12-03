@@ -39,7 +39,7 @@ from radiosim.core.sky.containers.constants import (
 
 
 def _precision() -> PrecisionConfig:
-    return PrecisionConfig.standard()
+    return PrecisionConfig.double()
 
 
 def _healpix_sky(
@@ -361,7 +361,7 @@ def test_combine_healpix_planck_low_freq_matches_rj():
 def test_combine_healpix_output_dtype_follows_precision(conversion):
     nside = 8
     freqs = np.array([150e6])
-    fast = PrecisionConfig.fast()
+    fast = PrecisionConfig.mixed()
     a = _healpix_sky(
         nside=nside,
         frequencies=freqs,
@@ -396,7 +396,7 @@ def test_combine_healpix_output_dtype_follows_precision(conversion):
 
 def test_concat_honors_precision_fast_yields_float32():
     """C2: concat under fast() returns float32 core arrays."""
-    fast = PrecisionConfig.fast()
+    fast = PrecisionConfig.mixed()
     a = _point_sky(ra=0.1, dec=0.2, flux=1.0, ref_freq=150e6, name="a", precision=fast)
     b = _point_sky(ra=0.3, dec=0.4, flux=2.0, ref_freq=150e6, name="b", precision=fast)
     data = concat_point_sources([a, b], precision=fast)

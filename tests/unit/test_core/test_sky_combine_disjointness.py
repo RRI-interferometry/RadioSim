@@ -32,7 +32,7 @@ from radiosim.core.sky.combine.engine import _combine_models
 
 @pytest.fixture
 def precision() -> PrecisionConfig:
-    return PrecisionConfig.standard()
+    return PrecisionConfig.double()
 
 
 def _point(

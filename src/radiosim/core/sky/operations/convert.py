@@ -239,7 +239,7 @@ def healpix_map_to_point_arrays(
     precision : PrecisionConfig or None
         Storage precision for the returned point arrays. When ``None`` the
         arrays are float64 (positions, flux, Stokes, ref_freq). When given,
-        positions use ``precision.sky_model.source_positions`` and
+        positions are float64 (the phase path) and
         flux/Stokes/ref_freq use ``precision.sky_model.flux`` so a
         point→HEALPix→point round-trip preserves the caller's dtype policy.
 
@@ -254,7 +254,7 @@ def healpix_map_to_point_arrays(
     if precision is None:
         from radiosim.core.precision import PrecisionConfig
 
-        precision = PrecisionConfig.standard()
+        precision = PrecisionConfig.double()
     pol_method = str(polarization_brightness_conversion).lower()
     if pol_method not in {"rayleigh-jeans", "planck"}:
         raise ValueError(

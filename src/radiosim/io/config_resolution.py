@@ -78,7 +78,7 @@ from radiosim.io.result_format import ResultFormat
 
 SourceKind = Literal["yaml", "mapping", "model", "parameters"]
 BackendStrategy = Literal["auto", "numpy", "jax", "dask"]
-PrecisionPreset = Literal["standard", "fast", "precise", "ultra"]
+PrecisionPreset = Literal["single", "mixed", "double", "extended"]
 
 _STAGE_ORDER = {
     "source": 0,
@@ -410,6 +410,36 @@ class SimulationOverrides(StrictFrozenModel):
     location: InstrumentLocationConfig | None = None
     start_time: str | None = None
     simulator: Literal["rime"] | None = None
+
+    @field_validator("precision", mode="before")
+    @classmethod
+    def reject_removed_preset(cls, value: Any) -> Any:
+        """Name the replacement of a removed preset or precision field.
+
+        The precision override is a union, so without this a removed name
+        would surface as one generic error per union member.
+        """
+        from radiosim.core.precision import (
+            REMOVED_PRESET_REPLACEMENTS,
+            REMOVED_SKY_MODEL_PRECISION_FIELDS,
+            REMOVED_TOP_LEVEL_PRECISION_FIELDS,
+            reject_removed_precision_fields,
+            removed_preset_message,
+        )
+
+        if isinstance(value, str) and value in REMOVED_PRESET_REPLACEMENTS:
+            raise ValueError(removed_preset_message(value))
+        result: Any = value
+        if isinstance(value, Mapping):
+            tree = cast("Mapping[str, object]", value)
+            reject_removed_precision_fields(tree, REMOVED_TOP_LEVEL_PRECISION_FIELDS)
+            reject_removed_precision_fields(
+                tree.get("sky_model"), REMOVED_SKY_MODEL_PRECISION_FIELDS
+            )
+            preset = tree.get("preset")
+            if isinstance(preset, str) and preset in REMOVED_PRESET_REPLACEMENTS:
+                raise ValueError(removed_preset_message(preset))
+        return result
 
     @field_validator("start_time")
     @classmethod

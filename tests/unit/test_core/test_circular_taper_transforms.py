@@ -398,7 +398,7 @@ def _single_channel_mapping(
     tmp_path: Path,
     beams: dict[str, Any],
     *,
-    preset: str = "standard",
+    preset: str = "double",
 ) -> dict[str, Any]:
     return valid_config_mapping(
         tmp_path,
@@ -503,7 +503,7 @@ def test_default_beam_run_attenuates_an_off_axis_source_by_the_exact_transform(
         flux=np.array([flux]),
         spectral_index=np.zeros(1),
         reference_frequency=150e6,
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
     )
     monkeypatch.setattr(parallel, "_run_one_loader", lambda *args: sky)
     with iers.conf.set_temp("auto_download", False):
@@ -610,7 +610,7 @@ def test_float32_beam_precision_returns_float32_within_its_tolerance(
         "model": {"kind": "circular_aperture", "taper": taper},
     }
     simulator = Simulator.from_mapping(
-        _single_channel_mapping(tmp_path, beams, preset="fast"),
+        _single_channel_mapping(tmp_path, beams, preset="mixed"),
         base_dir=tmp_path,
     )
     simulator.setup()

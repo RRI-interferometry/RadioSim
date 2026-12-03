@@ -36,7 +36,7 @@ def _sampled_sky(
 ) -> SkyModel:
     zeros = np.zeros(3)
     reference = reference_quv or (zeros, zeros, zeros)
-    precision = PrecisionConfig.standard()
+    precision = PrecisionConfig.double()
     precision = precision.model_copy(
         update={
             "sky_model": precision.sky_model.model_copy(

@@ -157,7 +157,8 @@ SEPARATION_BOUND = max(1e-3, 1024.0 * ATOL)
 FLOAT128_MESSAGE_TEMPLATE = (
     "BeamFITS {path}: beam precision 'float128' would require complex256, but "
     "accepted files and pyuvdata interpolation provide at most complex128; "
-    "select beam float32 or float64."
+    "use a precision whose default is float32 or float64 (the single, mixed or "
+    "double preset)."
 )
 
 #: The frozen ``exception_type`` per rejected ``probe_kind``. The
@@ -580,7 +581,7 @@ def resolve_document(
         overrides["receptors"] = receptors
     data = valid_config_mapping(tmp_path, **overrides)
     if beam_precision is not None:
-        data["execution"]["precision"] = {"jones": {"beam": beam_precision}}
+        data["execution"]["precision"] = {"default": beam_precision}
     return resolve_config(
         data,
         source=ConfigurationSource.for_mapping(

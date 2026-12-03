@@ -29,7 +29,7 @@ from radiosim.core.sky.operations.operations import (
 )
 from tests.fixtures.configs import valid_config_mapping
 
-PRECISION = PrecisionConfig.standard()
+PRECISION = PrecisionConfig.double()
 CHANNELS = np.array([100e6, 150e6, 200e6])
 
 

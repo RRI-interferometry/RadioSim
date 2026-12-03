@@ -3,8 +3,8 @@
 Consolidates the ``PointSourceData(...)``-from-column-dict construction
 that appears in ``operations/factories.py::create_from_arrays`` and three
 times in ``combine/engine.py`` (spec item B9). The shared builder applies
-the same precision dtypes as ``create_from_arrays`` (RA/Dec at
-``source_positions`` precision, flux/Stokes/ref_freq at ``flux`` precision,
+the same precision dtypes as ``create_from_arrays`` (RA/Dec in float64,
+the fixed phase-path dtype, flux/Stokes/ref_freq at ``flux`` precision,
 spectral index at ``spectral_index`` precision) and forwards the optional
 morphology / polarization / metadata / spectral / per-channel sub-blocks
 untouched.
@@ -139,7 +139,7 @@ def point_source_data_from_mapping(
     Core columns are cast to the precision dtypes used by
     ``create_from_arrays``:
 
-    * ``ra_rad`` / ``dec_rad`` → ``sky_model.source_positions``
+    * ``ra_rad`` / ``dec_rad`` → float64 (the phase path; no precision key)
     * ``flux`` / ``stokes_q`` / ``stokes_u`` / ``stokes_v`` / ``ref_freq``
       → ``sky_model.flux``
     * ``spectral_index`` → ``sky_model.spectral_index``

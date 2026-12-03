@@ -265,7 +265,8 @@ values depends on how CASA parameterizes each term, and for ``X`` and ``Kd`` it
 does not do so unchanged. Measured with CASA 6.7.6 (``applycal`` and
 ``calibrater.corrupt``) on RadioSim's own Measurement Sets: 4 alt-az antennas
 with ``P``, 4 polarized point sources, 3 times 300 s apart, 4 channels at
-100–130 MHz, cross-correlations, the ``standard`` preset. The metric is the
+100–130 MHz, cross-correlations, the ``double`` preset (then named
+``standard``). The metric is the
 largest absolute difference between CASA's corrected data and the uncorrupted
 run, relative to the largest uncorrupted amplitude; the ``DATA`` column is
 ``complex64``, so a few times :math:`10^{-7}` is the floor. Calibration tables
@@ -1082,12 +1083,17 @@ Astropy ``TETE`` transform nor a full apparent-place model.
 
 The direct point and HEALPix solvers transport each catalogue tangent basis
 into this operational basis before constructing coherency matrices. A shared
-host-side implementation differentiates the public, pressure-zero Astropy
-transform along source north using central angular steps of ``2**-12`` and
-``2**-13`` radians with Richardson extrapolation. The resulting local angle
-rotates Q/U as a spin-two field. I and V are invariant. Transport is applied
-after spectral/Faraday evaluation, before any Jones terms or source summation,
-and independently for every source and time; it is not a global fitted angle.
+host-side implementation (``core/apparent_tangents.py``) differentiates the
+pressure-zero Astropy ICRS-to-AltAz transform along source north in closed
+form: light deflection by the Sun, aberration, and one rotation, with the
+parameters Astropy's ``erfa_astrom`` provider forms for the time and site. No
+finite step is taken, and a source exactly at a coordinate pole takes the
+basis its longitude names. The operational hour angle and declination are
+formed without cancellation within 30 degrees of a celestial pole. The
+resulting local angle rotates Q/U as a spin-two field. I and V are invariant.
+Transport is applied after spectral/Faraday evaluation, before any Jones terms
+or source summation, and independently for every source and time; it is not a
+global fitted angle.
 HEALPix pixels use their declared native coordinate frame, including Galactic.
 
 The optional pinned pyuvsim comparison uses a different tangent construction:
@@ -1200,7 +1206,15 @@ below sea level as well. Niell gives his functions for elevations down to 3°.
 At or below the horizon there is no slant path, and both ``niell`` and
 ``simple`` raise a ``ValueError`` naming the elevation, as does the opacity
 factor ``exp(-tau_0 / (2 sin el))``, which below the horizon would be a gain; the
-solvers' strict horizon mask never passes them such a direction. Both functions are exactly
+solvers' strict horizon mask never passes them such a direction. Just above the
+horizon, below about 5.6e-309 rad, ``1 / sin(el)`` and the hydrostatic height
+correction can pass the largest float64; a value that float64 can hold is
+returned, and one it cannot raises ``OverflowError`` naming the cause. There ``T``
+is returned wherever its delay phase is a finite float64. Where the phase is not,
+``T`` is exactly zero if the opacity factor rounds to zero, and raises the same
+error for its delay phase if it does not. An elevation between 90° and 180° is read as a
+direction past the zenith, ``180° - el`` above the horizon on the opposite
+azimuth, and maps through ``sin(el)`` like its reflection. Both functions are exactly
 ``1`` at zenith, which is what makes a *zenith* delay meaningful. At 5° elevation and
 45° N at sea level the hydrostatic function runs from 10.152 on day 28 to 10.106
 half a year later, against the flat-atmosphere 11.47.

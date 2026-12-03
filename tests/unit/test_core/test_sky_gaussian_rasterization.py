@@ -27,7 +27,7 @@ from tests.fixtures.configs import valid_config_mapping
 
 FREQUENCIES_HZ = np.array([150e6])
 NSIDE = 8
-PRECISION = PrecisionConfig.standard().with_overrides(
+PRECISION = PrecisionConfig.double().with_overrides(
     sky_model={"healpix_maps": "float64"}
 )
 

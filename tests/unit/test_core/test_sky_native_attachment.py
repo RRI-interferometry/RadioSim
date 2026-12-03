@@ -26,7 +26,7 @@ def test_attachment_uses_final_owner_and_preserves_noop(precise: bool) -> None:
     model = SkyModel(
         healpix=raw,
         brightness_conversion=BC.PLANCK,
-        precision=PrecisionConfig.precise() if precise else PrecisionConfig.fast(),
+        precision=PrecisionConfig.extended() if precise else PrecisionConfig.mixed(),
     )
     assert raw.i_brightness_conversion is None
     assert model.healpix is not None

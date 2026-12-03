@@ -141,7 +141,7 @@ def _healpix_model(*, polarized: bool) -> SkyModel:
         ),
         model_name="tier6h-parity",
         brightness_conversion="rayleigh-jeans",
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
     )
 
 

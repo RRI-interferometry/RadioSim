@@ -31,7 +31,7 @@ from radiosim.core.sky.operations.convert import (
 
 @pytest.fixture
 def precision() -> PrecisionConfig:
-    return PrecisionConfig.standard()
+    return PrecisionConfig.double()
 
 
 # -----------------------------------------------------------------------------

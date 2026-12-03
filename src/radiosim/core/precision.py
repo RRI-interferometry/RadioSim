@@ -1,39 +1,34 @@
 # radiosim/core/precision.py
 """Precision configuration for RadioSim simulations.
 
-This module provides granular control over numerical precision at different
-stages of the visibility simulation pipeline. Different components have
-different precision sensitivity:
-
-- Geometric phase (K): CRITICAL - small errors accumulate at high frequencies
-- Direction cosines: HIGH - feed directly into phase calculations
-- Beam interpolation: LOW - already approximate from grid sampling
-- Accumulation: MEDIUM - sum of many terms can accumulate rounding errors
+The phase path -- baseline vectors, source-position storage and conversion,
+direction cosines, the phase argument and the phasor -- is ``float64`` /
+``complex128`` under every configuration and has no precision key.  The keys
+here set what is dispatched: compute (``default``), Jones-chain and visibility
+accumulation, output, and sky-model storage of flux, spectral index and HEALPix
+maps.
 
 Supported precision levels:
 - float32/complex64: Single precision (~7 decimal digits)
 - float64/complex128: Double precision (~15 decimal digits) - DEFAULT
 - float128/complex256: Extended precision (~34 digits) - NumPy only, slow
 
+Presets are named by content:
+
+- ``single``: float32 everywhere except the float64 phase path
+- ``mixed``: float64 phase path and accumulation, float32 elsewhere
+- ``double``: float64 everywhere, HEALPix map storage included
+- ``extended``: float128 where available
+
+The removed names ``fast``, ``standard``, ``precise`` and ``ultra`` are rejected
+with the replacement named.
+
 Examples
 --------
-Using presets:
-
 >>> from radiosim.core.precision import PrecisionConfig
->>> precision = PrecisionConfig.standard()  # Float64 except HEALPix map storage
->>> precision = PrecisionConfig.fast()  # float32 where safe
->>> precision = PrecisionConfig.precise()  # float128 for critical paths
-
-Granular control:
-
->>> from radiosim.core.precision import JonesPrecision
->>> precision = PrecisionConfig(
-...     default="float64",
-...     jones=JonesPrecision(
-...         geometric_phase="float128",  # Critical for phase
-...         beam="float32",  # Less sensitive
-...     ),
-... )
+>>> precision = PrecisionConfig.double()
+>>> precision = PrecisionConfig.mixed()
+>>> precision = PrecisionConfig(default="float64", output="float32")
 
 In Simulator (illustrative; each call needs a configuration document on
 disk):
@@ -45,12 +40,12 @@ disk):
 
     sim = Simulator.from_yaml(
         "config.yaml",
-        overrides=SimulationOverrides(backend="jax", precision="fast"),
+        overrides=SimulationOverrides(backend="jax", precision="mixed"),
     )
     sim = Simulator.from_yaml(
         "config.yaml",
         overrides=SimulationOverrides(
-            backend="numpy", precision=PrecisionConfig.precise()
+            backend="numpy", precision=PrecisionConfig.extended()
         ),
     )
 
@@ -61,10 +56,21 @@ some platforms, and the JAX backend supports ``float32``/``float64`` only.
 from __future__ import annotations
 
 import warnings
-from typing import Any, Literal
+from collections.abc import Callable, Mapping
+from typing import TYPE_CHECKING, Any, Final, Literal, LiteralString, cast, get_args
 
 import numpy as np
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
+from pydantic._internal._model_construction import ModelMetaclass
+from pydantic_core import InitErrorDetails, PydanticCustomError
+from pydantic_core.core_schema import ErrorType
 
 # =============================================================================
 # Precision Level Type
@@ -221,8 +227,15 @@ def get_dtype_size(precision: PrecisionLevel, complex_type: bool = False) -> int
 
 
 # =============================================================================
-# Coordinate Precision Configuration
+# Fixed phase-path precision
 # =============================================================================
+
+#: The phase path is ``float64`` under every preset, fixed in code: baseline
+#: vectors, source-position storage and the solver's conversion of it,
+#: direction cosines, the phase argument and the phasor (``complex128``).
+#: There is no precision key for it.
+PHASE_PATH_REAL_DTYPE: Final = np.float64
+PHASE_PATH_COMPLEX_DTYPE: Final = np.complex128
 
 
 class _StrictFrozenPrecisionModel(BaseModel):
@@ -231,170 +244,127 @@ class _StrictFrozenPrecisionModel(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
-class CoordinatePrecision(_StrictFrozenPrecisionModel):
-    """Precision settings for coordinate calculations.
+#: Each removed precision field, and the message and hint naming what replaced
+#: it.  ``coordinates`` and ``jones`` were top-level groups; ``source_positions``
+#: was a ``sky_model`` key.
+REMOVED_PRECISION_FIELDS: Final[dict[str, tuple[str, str]]] = {
+    "coordinates": (
+        "precision field 'coordinates' was removed before v1.0; nothing read it",
+        "Delete the block. The phase path (baseline vectors, source positions, "
+        "direction cosines, phase and phasor) is always float64.",
+    ),
+    "jones": (
+        "precision field 'jones' was removed before v1.0; only its 'beam' field "
+        "was read",
+        "Delete the block. The Jones chain is composed at the 'accumulation' "
+        "precision and the beam is evaluated at the 'default' precision.",
+    ),
+    "source_positions": (
+        "precision field 'sky_model.source_positions' was removed before v1.0",
+        "Delete the key. Source positions are part of the phase path and are "
+        "always stored in float64.",
+    ),
+}
 
-    Attributes
-    ----------
-    antenna_positions : str
-        Precision for antenna ENU/ECEF positions
-    source_positions : str
-        Precision for source RA/Dec coordinates
-    direction_cosines : str
-        Precision for l, m, n direction cosines (HIGH sensitivity)
-    uvw : str
-        Precision for baseline UVW coordinates
+#: The removed fields that lived at the top of the precision tree.
+REMOVED_TOP_LEVEL_PRECISION_FIELDS: Final[tuple[str, ...]] = ("coordinates", "jones")
+#: The removed fields that lived under ``sky_model``.
+REMOVED_SKY_MODEL_PRECISION_FIELDS: Final[tuple[str, ...]] = ("source_positions",)
+
+
+#: Pydantic's built-in error types; any other type is a custom error.
+_BUILTIN_ERROR_TYPES: Final[frozenset[str]] = frozenset(get_args(ErrorType))
+
+
+def _removed_field_error(name: str, value: object) -> InitErrorDetails:
+    message, hint = REMOVED_PRECISION_FIELDS[name]
+    return InitErrorDetails(
+        type=PydanticCustomError(
+            "removed_precision_field",
+            "{message}. {hint}",
+            {"field": name, "message": message, "hint": hint},
+        ),
+        loc=(name,),
+        input=value,
+    )
+
+
+def _reraised(error: Any) -> InitErrorDetails:
+    """Rebuild one reported error so it can be raised again with others."""
+    kind = str(error["type"])
+    context = cast("dict[str, Any]", error.get("ctx") or {})
+    if kind in _BUILTIN_ERROR_TYPES:
+        detail = InitErrorDetails(
+            type=cast("ErrorType", kind), loc=error["loc"], input=error["input"]
+        )
+        if context:
+            detail["ctx"] = context
+        return detail
+    template = str(error["msg"])
+    return InitErrorDetails(
+        # A custom error re-raised verbatim: its type and formatted message
+        # come from pydantic, not from user text.
+        type=PydanticCustomError(
+            cast("LiteralString", kind),
+            cast("LiteralString", template),
+            context or None,
+        ),
+        loc=error["loc"],
+        input=error["input"],
+    )
+
+
+def validate_without_removed_fields(
+    title: str,
+    data: Any,
+    handler: Callable[[Any], Any],
+    removed: tuple[str, ...],
+) -> Any:
+    """Validate a precision mapping, reporting removed fields with the rest.
+
+    Each removed field becomes a ``removed_precision_field`` error at its own
+    location, naming what replaced it; the remaining keys are validated as
+    usual, and every error is raised together, so a removed field never hides
+    another error of the same block.
     """
-
-    antenna_positions: PrecisionLevel = Field(
-        default="float64", description="Antenna position precision"
+    present = (
+        [name for name in removed if name in cast("Mapping[object, object]", data)]
+        if isinstance(data, Mapping)
+        else []
     )
-    source_positions: PrecisionLevel = Field(
-        default="float64", description="Source coordinate precision"
-    )
-    direction_cosines: PrecisionLevel = Field(
-        default="float64",
-        description="Direction cosine (l,m,n) precision - feeds into phase",
-    )
-    uvw: PrecisionLevel = Field(
-        default="float64", description="Baseline UVW coordinate precision"
-    )
-
-    @field_validator("*", mode="before")
-    @classmethod
-    def validate_precision(cls, v: Any) -> str:
-        if isinstance(v, str) and v in VALID_PRECISIONS:
-            return v
-        raise ValueError(f"Invalid precision: {v}. Must be one of {VALID_PRECISIONS}")
-
-    def get_dtype(self, component: str, backend: str = "numpy") -> Any:
-        """Get dtype for a specific coordinate component."""
-        precision = getattr(self, component)
-        return get_real_dtype(precision, backend)
+    if not present:
+        return handler(data)
+    mapping = cast("Mapping[str, object]", data)
+    errors = [_removed_field_error(name, mapping[name]) for name in present]
+    try:
+        handler({key: value for key, value in mapping.items() if key not in removed})
+    except ValidationError as error:
+        errors.extend(_reraised(item) for item in error.errors())
+    raise ValidationError.from_exception_data(title, errors)
 
 
-# =============================================================================
-# Jones Matrix Precision Configuration
-# =============================================================================
+def reject_removed_precision_fields(data: Any, removed: tuple[str, ...]) -> Any:
+    """Refuse a removed precision field, naming what replaced it.
 
-
-class JonesPrecision(_StrictFrozenPrecisionModel):
-    """Precision settings for Jones matrix calculations.
-
-    Different Jones terms have different precision requirements:
-    - K (geometric_phase): CRITICAL - phase errors accumulate
-    - E (beam): LOW - already interpolated from grid
-    - Z (ionosphere): MEDIUM - TEC to phase conversion
-    - G (gain): LOW - typically ~1% accuracy anyway
-
-    Attributes
-    ----------
-    geometric_phase : str
-        K term - geometric delay/phase (CRITICAL)
-    beam : str
-        E term - primary beam response
-    ionosphere : str
-        Z term - ionospheric effects
-    troposphere : str
-        T term - tropospheric effects
-    parallactic : str
-        P term - parallactic angle rotation
-    gain : str
-        G term - antenna gains
-    bandpass : str
-        B term - bandpass response
-    polarization_leakage : str
-        D term - polarization leakage
-    receptor_config : str
-        C term - receptor basis and static feed rotation
-    basis_transform : str
-        H term - reporting-basis change
-    crosshand : str
-        X term - cross-hand phase and delay
-    delay : str
-        Kd term - instrumental delay offset
-    cable_reflection : str
-        Rc term - RF cable reflection ripple
-    baseline_multiplicative : str
-        M term - per-baseline closure error (a JonesBaselineTerm)
-    smearing : str
-        Q term - time and bandwidth smearing (a JonesBaselineTerm)
-
-    Notes
-    -----
-    Every term, including ``C`` and ``H`` -- which are in *every* chain -- declares
-    its own precision, so none silently inherits whatever the caller happened to
-    pass.  A term with no declared precision is a term whose dtype is decided
-    somewhere else, which is how hard-coded ``np.complex128`` stays invisible.
-
-    Declaring a precision is not the same as dispatching on it.  The
-    contract composes the whole chain in the *accumulation* dtype,
-    because a product of factors carrying different precisions has to choose one
-    at every matrix multiply anyway.  These fields are resolved into
-    :class:`~radiosim.core.jones_terms.ResolvedJonesDtypes` and recorded, so that
-    a later decision to dispatch per term is a visible change rather than a
-    silent one.
+    Raised as a ``removed_precision_field`` error whose context carries the
+    field name, so a configuration document can report it at the field's own
+    path with the document's guidance.
     """
-
-    geometric_phase: PrecisionLevel = Field(
-        default="float64",
-        description="K term (geometric delay) - CRITICAL for phase accuracy",
+    result: Any = data
+    keys = (
+        cast("Mapping[object, object]", data).keys()
+        if isinstance(data, Mapping)
+        else ()
     )
-    beam: PrecisionLevel = Field(default="float64", description="E term (primary beam)")
-    ionosphere: PrecisionLevel = Field(
-        default="float64", description="Z term (ionosphere)"
-    )
-    troposphere: PrecisionLevel = Field(
-        default="float64", description="T term (troposphere)"
-    )
-    parallactic: PrecisionLevel = Field(
-        default="float64", description="P term (parallactic angle)"
-    )
-    gain: PrecisionLevel = Field(
-        default="float64", description="G term (antenna gains)"
-    )
-    bandpass: PrecisionLevel = Field(default="float64", description="B term (bandpass)")
-    polarization_leakage: PrecisionLevel = Field(
-        default="float64", description="D term (polarization leakage)"
-    )
-    receptor_config: PrecisionLevel = Field(
-        default="float64", description="C term (receptor configuration)"
-    )
-    basis_transform: PrecisionLevel = Field(
-        default="float64", description="H term (reporting-basis transform)"
-    )
-    crosshand: PrecisionLevel = Field(
-        default="float64", description="X term (cross-hand phase and delay)"
-    )
-    delay: PrecisionLevel = Field(
-        default="float64", description="Kd term (instrumental delay)"
-    )
-    cable_reflection: PrecisionLevel = Field(
-        default="float64", description="Rc term (cable reflection)"
-    )
-    baseline_multiplicative: PrecisionLevel = Field(
-        default="float64", description="M term (baseline closure error)"
-    )
-    smearing: PrecisionLevel = Field(
-        default="float64", description="Q term (time and bandwidth smearing)"
-    )
-
-    @field_validator("*", mode="before")
-    @classmethod
-    def validate_precision(cls, v: Any) -> str:
-        if isinstance(v, str) and v in VALID_PRECISIONS:
-            return v
-        raise ValueError(f"Invalid precision: {v}. Must be one of {VALID_PRECISIONS}")
-
-    def get_dtype(self, jones_term: str, backend: str = "numpy") -> Any:
-        """Get complex dtype for a specific Jones term."""
-        precision = getattr(self, jones_term)
-        return get_complex_dtype(precision, backend)
-
-    def get_real_dtype(self, jones_term: str, backend: str = "numpy") -> Any:
-        """Get real dtype for a specific Jones term."""
-        precision = getattr(self, jones_term)
-        return get_real_dtype(precision, backend)
+    for name in removed:
+        if name in keys:
+            message, hint = REMOVED_PRECISION_FIELDS[name]
+            raise PydanticCustomError(
+                "removed_precision_field",
+                "{message}. {hint}",
+                {"field": name, "message": message, "hint": hint},
+            )
+    return result
 
 
 # =============================================================================
@@ -405,15 +375,12 @@ class JonesPrecision(_StrictFrozenPrecisionModel):
 class SkyModelPrecision(_StrictFrozenPrecisionModel):
     """Precision settings for sky model data storage.
 
-    Controls the numerical precision of arrays stored inside ``SkyModel``.
-    Source positions (RA/Dec) are phase-critical and default to float64.
-    HEALPix brightness temperature maps default to float32 (adequate for
-    ~4-digit sky temperatures).
+    Controls the numerical precision of the non-positional arrays stored
+    inside ``SkyModel``.  Source positions (RA/Dec) are part of the phase path
+    and are always stored in ``float64``; they have no key here.
 
     Attributes
     ----------
-    source_positions : str
-        Precision for RA/Dec arrays — feeds into phase calculations.
     flux : str
         Precision for flux density and Stokes parameters.
     spectral_index : str
@@ -422,9 +389,6 @@ class SkyModelPrecision(_StrictFrozenPrecisionModel):
         Precision for HEALPix brightness temperature maps.
     """
 
-    source_positions: PrecisionLevel = Field(
-        default="float64", description="RA/Dec precision — phase-critical"
-    )
     flux: PrecisionLevel = Field(
         default="float64", description="Flux density and Stokes parameter precision"
     )
@@ -432,8 +396,15 @@ class SkyModelPrecision(_StrictFrozenPrecisionModel):
         default="float64", description="Power-law spectral index precision"
     )
     healpix_maps: PrecisionLevel = Field(
-        default="float32", description="HEALPix brightness temperature map precision"
+        default="float64", description="HEALPix brightness temperature map precision"
     )
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def reject_removed_fields(cls, data: Any, handler: Any) -> Any:
+        return validate_without_removed_fields(
+            cls.__name__, data, handler, REMOVED_SKY_MODEL_PRECISION_FIELDS
+        )
 
     @field_validator("*", mode="before")
     @classmethod
@@ -448,8 +419,8 @@ class SkyModelPrecision(_StrictFrozenPrecisionModel):
         Parameters
         ----------
         component : str
-            Component name: "source_positions", "flux", "spectral_index",
-            or "healpix_maps".
+            ``"flux"``, ``"spectral_index"`` or ``"healpix_maps"``; or
+            ``"source_positions"``, which is always ``float64`` (phase path).
         backend : str
             Backend name for compatibility checking.
 
@@ -458,6 +429,8 @@ class SkyModelPrecision(_StrictFrozenPrecisionModel):
         dtype
             NumPy dtype.
         """
+        if component == "source_positions":
+            return PHASE_PATH_REAL_DTYPE
         precision = getattr(self, component)
         return get_real_dtype(precision, backend)
 
@@ -466,44 +439,76 @@ class SkyModelPrecision(_StrictFrozenPrecisionModel):
 # Main Precision Configuration
 # =============================================================================
 
+#: Each removed preset name and the preset that replaces it.
+REMOVED_PRESET_REPLACEMENTS: Final[dict[str, str]] = {
+    "fast": "mixed",
+    "standard": "double",
+    "precise": "extended",
+    "ultra": "extended",
+}
 
-class PrecisionConfig(_StrictFrozenPrecisionModel):
+#: The preset names, in order of increasing width.
+PRESET_NAMES: Final[tuple[str, ...]] = ("single", "mixed", "double", "extended")
+
+
+def removed_preset_message(name: str) -> str:
+    """Return the guidance for a removed preset name."""
+    return (
+        f"precision preset {name!r} was renamed; use "
+        f"{REMOVED_PRESET_REPLACEMENTS[name]!r}. Presets are named by content: "
+        "'single' (float32 except the float64 phase path), 'mixed' (float64 "
+        "phase path and accumulation, float32 elsewhere), 'double' (float64), "
+        "'extended' (float128 where available)."
+    )
+
+
+if TYPE_CHECKING:
+    # Type checkers see pydantic's own metaclass, so the model's fields and
+    # constructor stay visible to them; the lookup hook only changes a message.
+    _PrecisionConfigMeta = ModelMetaclass
+else:
+
+    class _PrecisionConfigMeta(ModelMetaclass):
+        """Name the replacement when a removed preset factory is looked up.
+
+        ``getattr(PrecisionConfig, "standard")`` raises ``AttributeError`` with
+        the same message as every other route, so ``hasattr`` stays ``False``.
+        """
+
+        def __getattr__(cls, item: str) -> Any:
+            if item in REMOVED_PRESET_REPLACEMENTS:
+                raise AttributeError(removed_preset_message(item))
+            return super().__getattr__(item)
+
+
+class PrecisionConfig(_StrictFrozenPrecisionModel, metaclass=_PrecisionConfigMeta):
     """Main precision configuration for RadioSim simulations.
 
-    Provides hierarchical control over numerical precision at different
-    stages of the visibility simulation.
+    Every key here is dispatched.  The phase path (baseline vectors, source
+    positions, direction cosines, the phase argument and the phasor) is
+    ``float64``/``complex128`` under every configuration and has no key.
 
     Attributes
     ----------
     default : str
-        Default precision level (fallback for unspecified components)
-    coordinates : CoordinatePrecision
-        Precision for coordinate calculations
-    jones : JonesPrecision
-        Precision for Jones matrix calculations
+        Compute precision: direction-dependent and source arrays outside the
+        phase path, and the beam evaluation dtype.
     accumulation : str
-        Precision for visibility accumulation (summing sources)
+        Precision of the Jones chain and of visibility accumulation.
     output : str
-        Precision for output visibility data
+        Precision of the output visibilities.
+    sky_model : SkyModelPrecision
+        Storage precision of sky-model flux, spectral index and HEALPix maps.
 
     Examples
     --------
-    >>> config = PrecisionConfig.standard()  # Float64 except HEALPix map storage
-    >>> config = PrecisionConfig.fast()  # Optimized for speed
-    >>> config = PrecisionConfig(
-    ...     default="float64",
-    ...     jones=JonesPrecision(geometric_phase="float128"),
-    ... )
+    >>> config = PrecisionConfig.double()
+    >>> config = PrecisionConfig.mixed()
+    >>> config = PrecisionConfig(default="float64", output="float32")
     """
 
     default: PrecisionLevel = Field(
-        default="float64", description="Default precision (fallback)"
-    )
-    coordinates: CoordinatePrecision = Field(
-        default_factory=CoordinatePrecision, description="Coordinate precision settings"
-    )
-    jones: JonesPrecision = Field(
-        default_factory=JonesPrecision, description="Jones matrix precision settings"
+        default="float64", description="Compute precision outside the phase path"
     )
     accumulation: PrecisionLevel = Field(
         default="float64", description="Visibility accumulation precision"
@@ -516,6 +521,13 @@ class PrecisionConfig(_StrictFrozenPrecisionModel):
         description="Sky model data precision settings",
     )
 
+    @model_validator(mode="wrap")
+    @classmethod
+    def reject_removed_fields(cls, data: Any, handler: Any) -> Any:
+        return validate_without_removed_fields(
+            cls.__name__, data, handler, REMOVED_TOP_LEVEL_PRECISION_FIELDS
+        )
+
     @field_validator("default", "accumulation", "output", mode="before")
     @classmethod
     def validate_precision(cls, v: Any) -> str:
@@ -523,180 +535,81 @@ class PrecisionConfig(_StrictFrozenPrecisionModel):
             return v
         raise ValueError(f"Invalid precision: {v}. Must be one of {VALID_PRECISIONS}")
 
-    @model_validator(mode="after")
-    def apply_defaults(self) -> PrecisionConfig:
-        """Apply default precision to sub-configs where not explicitly set."""
-        # This validator runs after initial construction
-        # We could use it to propagate defaults, but for now we keep
-        # sub-configs with their own defaults
-        return self
-
     # =========================================================================
     # Preset Factory Methods
     # =========================================================================
 
     @classmethod
-    def standard(cls) -> PrecisionConfig:
-        """Standard precision for general simulations.
+    def single(cls) -> PrecisionConfig:
+        """``float32`` everywhere except the fixed ``float64`` phase path.
 
-        Coordinate, Jones, point-source, accumulation, and output settings use
-        float64. HEALPix map storage uses float32.
+        Compute, accumulation, output, sky flux, spectral index and HEALPix
+        maps are ``float32``.  The like-for-like setting for single-precision
+        modes of other simulators, except that RadioSim's phase path stays
+        ``float64``.
+        """
+        return cls(
+            default="float32",
+            accumulation="float32",
+            output="float32",
+            sky_model=SkyModelPrecision(
+                flux="float32", spectral_index="float32", healpix_maps="float32"
+            ),
+        )
 
-        Use for: General simulations, 21cm cosmology, precision-critical work.
+    @classmethod
+    def mixed(cls) -> PrecisionConfig:
+        """``float64`` phase path and accumulation, ``float32`` elsewhere.
 
-        Returns
-        -------
-        PrecisionConfig
-            Configuration with float64 component settings except for float32
-            HEALPix map storage
+        Compute, output, sky flux, spectral index and HEALPix maps are
+        ``float32``; the Jones chain and accumulation are ``float64``.
+        """
+        return cls(
+            default="float32",
+            accumulation="float64",
+            output="float32",
+            sky_model=SkyModelPrecision(
+                flux="float32", spectral_index="float32", healpix_maps="float32"
+            ),
+        )
+
+    @classmethod
+    def double(cls) -> PrecisionConfig:
+        """``float64`` everywhere: compute, accumulation, output and sky storage,
+        HEALPix maps included.
         """
         return cls(default="float64")
 
     @classmethod
-    def fast(cls) -> PrecisionConfig:
-        """Fast precision: float32 where safe, float64 for critical paths.
+    def extended(cls) -> PrecisionConfig:
+        """``float128`` where available, ``float64`` phase path.
 
-        Use for: Large SKA simulations, quick previews, GPU optimization.
-
-        Keeps float64 for:
-        - Geometric phase (K term) - phase errors are critical
-        - Direction cosines - feed into phase
-        - Accumulation - prevent rounding in sums
-
-        Returns
-        -------
-        PrecisionConfig
-            Speed-optimized configuration
-        """
-        return cls(
-            default="float32",
-            coordinates=CoordinatePrecision(
-                antenna_positions="float32",
-                source_positions="float32",
-                direction_cosines="float64",  # Keep precise
-                uvw="float32",
-            ),
-            jones=JonesPrecision(
-                geometric_phase="float64",  # CRITICAL - keep precise
-                beam="float32",
-                ionosphere="float32",
-                troposphere="float32",
-                parallactic="float32",
-                gain="float32",
-                bandpass="float32",
-                polarization_leakage="float32",
-            ),
-            sky_model=SkyModelPrecision(
-                source_positions="float32",
-                flux="float32",
-                spectral_index="float32",
-                healpix_maps="float32",
-            ),
-            accumulation="float64",  # Prevent rounding errors in sums
-            output="float32",
-        )
-
-    @classmethod
-    def precise(cls) -> PrecisionConfig:
-        """High precision: float128 for critical paths, float64 elsewhere.
-
-        Use for: Validation, debugging numerical issues, cross-validation
-                 with other simulators.
-
-        Note: float128 only works with NumPy backend and may be slow.
-
-        Returns
-        -------
-        PrecisionConfig
-            Precision-optimized configuration
-        """
-        return cls(
-            default="float64",
-            coordinates=CoordinatePrecision(
-                antenna_positions="float64",
-                source_positions="float64",
-                direction_cosines="float128",  # Maximum precision
-                uvw="float64",
-            ),
-            jones=JonesPrecision(
-                geometric_phase="float128",  # Maximum precision
-                beam="float64",
-                ionosphere="float64",
-                troposphere="float64",
-                parallactic="float64",
-                gain="float64",
-                bandpass="float64",
-                polarization_leakage="float64",
-            ),
-            sky_model=SkyModelPrecision(
-                source_positions="float64",
-                flux="float64",
-                spectral_index="float64",
-                healpix_maps="float64",
-            ),
-            accumulation="float128",  # Maximum precision for sums
-            output="float64",
-        )
-
-    @classmethod
-    def ultra(cls) -> PrecisionConfig:
-        """Ultra precision on paths that support an extended dtype.
-
-        Coordinates, selected Jones terms, point-source data, accumulation, and
-        output use float128. HEALPix map storage remains float64, and extended
-        Jones terms retain their declared float64 defaults.
-
-        Use for: Debugging only - very slow, NumPy only.
-
-        Warning: This can be substantially slower than standard and only works
-                 with the NumPy backend on supported platforms. Benchmark the
-                 actual workload before relying on its performance.
-
-        Returns
-        -------
-        PrecisionConfig
-            Maximum precision configuration
+        Compute, accumulation, output, sky flux and spectral index are
+        ``float128``; HEALPix maps are ``float64``.  ``float128`` exists only on
+        the NumPy backend on platforms with an extended long double; a beam
+        evaluated at ``float128`` needs ``complex256`` (analytic beams) and
+        BeamFITS beams refuse it.
         """
         return cls(
             default="float128",
-            coordinates=CoordinatePrecision(
-                antenna_positions="float128",
-                source_positions="float128",
-                direction_cosines="float128",
-                uvw="float128",
-            ),
-            jones=JonesPrecision(
-                geometric_phase="float128",
-                beam="float128",
-                ionosphere="float128",
-                troposphere="float128",
-                parallactic="float128",
-                gain="float128",
-                bandpass="float128",
-                polarization_leakage="float128",
-            ),
-            sky_model=SkyModelPrecision(
-                source_positions="float128",
-                flux="float128",
-                spectral_index="float128",
-                healpix_maps="float64",
-            ),
             accumulation="float128",
             output="float128",
+            sky_model=SkyModelPrecision(
+                flux="float128", spectral_index="float128", healpix_maps="float64"
+            ),
         )
 
     # =========================================================================
     # Helper Methods
     # =========================================================================
 
-    def with_overrides(self, **kwargs) -> PrecisionConfig:
+    def with_overrides(self, **kwargs: Any) -> PrecisionConfig:
         """Create a new config with specified overrides.
 
         Parameters
         ----------
         **kwargs
-            Fields to override. Can include nested dicts for
-            coordinates and jones.
+            Fields to override; ``sky_model`` may be a partial dict.
 
         Returns
         -------
@@ -705,16 +618,12 @@ class PrecisionConfig(_StrictFrozenPrecisionModel):
 
         Examples
         --------
-        >>> config = PrecisionConfig.fast().with_overrides(
-        ...     output="float64",
-        ...     jones={"beam": "float64"},
-        ... )
+        >>> config = PrecisionConfig.mixed().with_overrides(output="float64")
         """
         data = self.model_dump()
 
         for key, value in kwargs.items():
-            if key in ("coordinates", "jones", "sky_model") and isinstance(value, dict):
-                # Merge nested dicts
+            if key == "sky_model" and isinstance(value, dict):
                 data[key].update(value)
             else:
                 data[key] = value
@@ -729,9 +638,10 @@ class PrecisionConfig(_StrictFrozenPrecisionModel):
         Parameters
         ----------
         component : str
-            Top-level component: "coordinates", "jones", "accumulation", "output"
+            ``"default"``, ``"accumulation"``, ``"output"``, ``"sky_model"``
+            (with ``sub_component``) or ``"phase"`` (always ``float64``).
         sub_component : str, optional
-            Sub-component for coordinates or jones
+            Sky-model component.
         backend : str
             Backend name for compatibility
 
@@ -740,17 +650,14 @@ class PrecisionConfig(_StrictFrozenPrecisionModel):
         dtype
             NumPy dtype
         """
-        if component == "coordinates" and sub_component:
-            return self.coordinates.get_dtype(sub_component, backend)
-        elif component == "jones" and sub_component:
-            return self.jones.get_real_dtype(sub_component, backend)
-        elif component == "sky_model" and sub_component:
+        if component == "phase":
+            return PHASE_PATH_REAL_DTYPE
+        if component == "sky_model" and sub_component:
             return self.sky_model.get_dtype(sub_component, backend)
-        elif component in ("accumulation", "output", "default"):
+        if component in ("accumulation", "output", "default"):
             precision = getattr(self, component)
             return get_real_dtype(precision, backend)
-        else:
-            return get_real_dtype(self.default, backend)
+        return get_real_dtype(self.default, backend)
 
     def get_complex_dtype(
         self, component: str, sub_component: str | None = None, backend: str = "numpy"
@@ -760,9 +667,10 @@ class PrecisionConfig(_StrictFrozenPrecisionModel):
         Parameters
         ----------
         component : str
-            Top-level component: "coordinates", "jones", "accumulation", "output"
+            ``"default"``, ``"accumulation"``, ``"output"`` or ``"phase"``
+            (always ``complex128``).
         sub_component : str, optional
-            Sub-component for jones
+            Unused; accepted for call-signature symmetry.
         backend : str
             Backend name for compatibility
 
@@ -771,13 +679,13 @@ class PrecisionConfig(_StrictFrozenPrecisionModel):
         dtype
             NumPy complex dtype
         """
-        if component == "jones" and sub_component:
-            return self.jones.get_dtype(sub_component, backend)
-        elif component in ("accumulation", "output", "default"):
+        del sub_component
+        if component == "phase":
+            return PHASE_PATH_COMPLEX_DTYPE
+        if component in ("accumulation", "output", "default"):
             precision = getattr(self, component)
             return get_complex_dtype(precision, backend)
-        else:
-            return get_complex_dtype(self.default, backend)
+        return get_complex_dtype(self.default, backend)
 
     def estimate_memory_factor(self) -> float:
         """Estimate memory usage factor relative to float64 baseline.
@@ -787,38 +695,12 @@ class PrecisionConfig(_StrictFrozenPrecisionModel):
         float
             Approximate memory multiplier (1.0 = float64 baseline)
         """
-        # Weight different components by typical memory usage
-        weights = {
-            "jones": 0.3,  # Jones matrices
-            "accumulation": 0.5,  # Visibility arrays
-            "output": 0.2,  # Output storage
-        }
-
-        size_factors = {
-            "float32": 0.5,
-            "float64": 1.0,
-            "float128": 2.0,
-        }
-
-        factor = 0.0
-
-        # Jones average
-        jones_precisions = [
-            self.jones.geometric_phase,
-            self.jones.beam,
-            self.jones.ionosphere,
-            self.jones.gain,
-        ]
-        jones_avg = sum(size_factors[p] for p in jones_precisions) / len(
-            jones_precisions
+        weights = {"default": 0.3, "accumulation": 0.5, "output": 0.2}
+        size_factors = {"float32": 0.5, "float64": 1.0, "float128": 2.0}
+        return sum(
+            weight * size_factors[getattr(self, field)]
+            for field, weight in weights.items()
         )
-        factor += weights["jones"] * jones_avg
-
-        # Accumulation and output
-        factor += weights["accumulation"] * size_factors[self.accumulation]
-        factor += weights["output"] * size_factors[self.output]
-
-        return factor
 
     def validate_for_backend(self, backend_name: str) -> list[str]:
         """Check compatibility with a backend and return warnings.
@@ -839,14 +721,6 @@ class PrecisionConfig(_StrictFrozenPrecisionModel):
         for field in ("default", "accumulation", "output"):
             if getattr(self, field) == "float128":
                 float128_fields.append(field)
-
-        for field in type(self.coordinates).model_fields:
-            if getattr(self.coordinates, field) == "float128":
-                float128_fields.append(f"coordinates.{field}")
-
-        for field in type(self.jones).model_fields:
-            if getattr(self.jones, field) == "float128":
-                float128_fields.append(f"jones.{field}")
 
         for field in type(self.sky_model).model_fields:
             if getattr(self.sky_model, field) == "float128":
@@ -870,7 +744,6 @@ class PrecisionConfig(_StrictFrozenPrecisionModel):
                     field
                     for field in float128_fields
                     if field in {"default", "accumulation", "output"}
-                    or field.startswith("jones.")
                 ]
                 if complex256_fields:
                     warnings_list.append(
@@ -894,42 +767,44 @@ def resolve_precision(precision: str | PrecisionConfig | None) -> PrecisionConfi
     precision : str, PrecisionConfig, or None
         Precision specification:
 
-        - None: Use the standard preset
-        - str: Preset name ("standard", "fast", "precise", "ultra")
-          or precision level ("float32", "float64", "float128")
+        - None: Use the ``double`` preset
+        - str: Preset name (``single``, ``mixed``, ``double``, ``extended``)
+          or precision level (``float32``, ``float64``, ``float128``)
         - PrecisionConfig: Use directly
 
     Returns
     -------
     PrecisionConfig
         Resolved configuration
+
+    Raises
+    ------
+    ValueError
+        For a removed preset name (``fast``, ``standard``, ``precise``,
+        ``ultra``), naming its replacement, or an unknown name.
     """
     if precision is None:
-        return PrecisionConfig.standard()
+        return PrecisionConfig.double()
 
     if isinstance(precision, PrecisionConfig):
         return precision
 
     if isinstance(precision, str):
-        # Check if it's a preset name
-        presets = {
-            "standard": PrecisionConfig.standard,
-            "fast": PrecisionConfig.fast,
-            "precise": PrecisionConfig.precise,
-            "ultra": PrecisionConfig.ultra,
-        }
+        if precision in REMOVED_PRESET_REPLACEMENTS:
+            raise ValueError(removed_preset_message(precision))
+        presets = {name: getattr(PrecisionConfig, name) for name in PRESET_NAMES}
         if precision in presets:
             return presets[precision]()
 
-        # Check if it is a fallback precision level. Nested groups retain their
-        # declared component defaults.
+        # A bare precision level sets the compute precision; accumulation,
+        # output and sky storage keep their declared defaults.
         if precision in VALID_PRECISIONS:
             return PrecisionConfig(default=precision)
 
         raise ValueError(
             f"Unknown precision: {precision}. "
             f"Use preset name ({list(presets.keys())}) or "
-            f"precision level ({list(VALID_PRECISIONS)})"
+            f"precision level ({sorted(VALID_PRECISIONS)})"
         )
 
     raise TypeError(
@@ -948,15 +823,26 @@ __all__ = [
     # Platform info
     "FLOAT128_AVAILABLE",
     "COMPLEX256_AVAILABLE",
+    # Phase path
+    "PHASE_PATH_REAL_DTYPE",
+    "PHASE_PATH_COMPLEX_DTYPE",
     # Dtype helpers
     "get_real_dtype",
     "get_complex_dtype",
     "get_dtype_size",
     # Config classes
-    "CoordinatePrecision",
-    "JonesPrecision",
     "SkyModelPrecision",
     "PrecisionConfig",
+    # Presets
+    "PRESET_NAMES",
+    "REMOVED_PRESET_REPLACEMENTS",
+    "removed_preset_message",
+    # Removed fields
+    "REMOVED_PRECISION_FIELDS",
+    "REMOVED_SKY_MODEL_PRECISION_FIELDS",
+    "REMOVED_TOP_LEVEL_PRECISION_FIELDS",
+    "reject_removed_precision_fields",
+    "validate_without_removed_fields",
     # Helper functions
     "resolve_precision",
 ]

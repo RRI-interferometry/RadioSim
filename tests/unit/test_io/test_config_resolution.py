@@ -133,7 +133,7 @@ def test_equivalent_yaml_mapping_and_model_resolve_identically(tmp_path):
     overrides = SimulationOverrides(
         backend="auto",
         offline=False,
-        precision=PrecisionInput(preset="fast"),
+        precision=PrecisionInput(preset="mixed"),
     )
     workflow_overrides = WorkflowOverrides(output_dir=tmp_path / "override-output")
 
@@ -170,7 +170,7 @@ def test_equivalent_yaml_mapping_and_model_resolve_identically(tmp_path):
     )
     assert yaml_bundle.runtime.execution.backend_strategy == "auto"
     assert yaml_bundle.runtime.execution.offline is False
-    assert yaml_bundle.runtime.execution.precision == PrecisionConfig.fast()
+    assert yaml_bundle.runtime.execution.precision == PrecisionConfig.mixed()
     assert yaml_bundle.workflow.output_dir == tmp_path / "override-output"
     assert {
         bundle.provenance.source.kind
@@ -582,7 +582,7 @@ def test_complete_override_matrix_replaces_only_named_logical_values(tmp_path):
     original = RadioSimConfig.model_validate(data)
     overrides = SimulationOverrides(
         backend="auto",
-        precision=PrecisionInput(preset="fast"),
+        precision=PrecisionInput(preset="mixed"),
         offline=False,
         obs_frequency=ExplicitFrequencyConfig(
             channel_frequencies_hz=[120e6, 123.5e6],
@@ -608,7 +608,7 @@ def test_complete_override_matrix_replaces_only_named_logical_values(tmp_path):
 
     assert bundle.runtime.execution.backend_strategy == "auto"
     assert bundle.runtime.execution.offline is False
-    assert bundle.runtime.execution.precision == PrecisionConfig.fast()
+    assert bundle.runtime.execution.precision == PrecisionConfig.mixed()
     assert bundle.runtime.frequency.channel_frequencies_hz == (120e6, 123.5e6)
     assert bundle.runtime.instrument.location.latitude_deg == 1.0
     assert bundle.runtime.instrument.location.longitude_deg == 2.0
@@ -634,12 +634,12 @@ def test_none_means_no_override_and_runtime_precision_is_accepted(tmp_path):
         ),
         overrides=SimulationOverrides(
             backend=None,
-            precision=PrecisionConfig.fast(),
+            precision=PrecisionConfig.mixed(),
         ),
     )
 
     assert bundle.runtime.execution.backend_strategy == "jax"
-    assert bundle.runtime.execution.precision == PrecisionConfig.fast()
+    assert bundle.runtime.execution.precision == PrecisionConfig.mixed()
 
 
 def test_schema_semantic_unsupported_and_path_errors_are_distinct(tmp_path):

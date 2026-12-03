@@ -55,7 +55,7 @@ def _model(
     sky = SkyModel(
         healpix=raw,
         point=point,
-        precision=PrecisionConfig.precise(),
+        precision=PrecisionConfig.extended(),
         brightness_conversion=BC.RAYLEIGH_JEANS,
     )
     if attached:
@@ -96,7 +96,7 @@ def _literal_model() -> SkyModel:
     )
     sky = SkyModel(
         healpix=owner,
-        precision=PrecisionConfig.precise(),
+        precision=PrecisionConfig.extended(),
         brightness_conversion=BC.RAYLEIGH_JEANS,
     )
     return complete_model_native_identity(
@@ -217,7 +217,7 @@ def test_bound_save_and_load_roundtrip(tmp_path: Path) -> None:
     destination = tmp_path / "native.skyh5"
     save_skyh5(sky, str(destination), clobber=True)
     assert _snapshot(sky) == before
-    loaded = load_skyh5(str(destination), precision=PrecisionConfig.precise())
+    loaded = load_skyh5(str(destination), precision=PrecisionConfig.extended())
     owner = sky.healpix
     restored = loaded.healpix
     assert owner is not None and restored is not None
@@ -243,7 +243,7 @@ def test_literal_public_roundtrip_restores_identity_u(tmp_path: Path) -> None:
     parent_u = owner.u_maps.tobytes()
     destination = tmp_path / "literal.skyh5"
     save_skyh5(sky, str(destination))
-    loaded = load_skyh5(str(destination), precision=PrecisionConfig.precise())
+    loaded = load_skyh5(str(destination), precision=PrecisionConfig.extended())
     restored = loaded.healpix
     assert restored is not None and restored.u_maps is not None
     assert restored.u_maps[0, 0] == 3.0
@@ -262,7 +262,7 @@ def test_bound_load_refuses_tampered_stokes(tmp_path: Path) -> None:
         dataset = handle["Data/stokes"]
         dataset[2, 0, 0] = 3.0
     with pytest.raises(ValueError):
-        _ = load_skyh5(str(destination), precision=PrecisionConfig.precise())
+        _ = load_skyh5(str(destination), precision=PrecisionConfig.extended())
 
 
 @pytest.mark.parametrize("mutation", ["kwargs", "float32"])
@@ -277,12 +277,17 @@ def test_bound_load_refuses_invalid_actual_input(
         with pytest.raises(ValueError, match="does not accept loader kwargs"):
             _ = load_skyh5(
                 str(destination),
-                precision=PrecisionConfig.precise(),
+                precision=PrecisionConfig.extended(),
                 brightness_conversion="planck",
             )
         return
     with pytest.raises(ValueError, match="float64 HEALPix storage"):
-        _ = load_skyh5(str(destination), precision=PrecisionConfig.standard())
+        _ = load_skyh5(
+            str(destination),
+            precision=PrecisionConfig.double().with_overrides(
+                sky_model={"healpix_maps": "float32"}
+            ),
+        )
 
 
 def test_raw_sparse_unsorted_export_retains_literal_compatibility() -> None:

@@ -331,9 +331,10 @@ value, and a part much smaller than ``|V|`` can be stored more than one
 binary32 spacing from it.  Measured on polarized Measurement Set exports,
 counting parts stored more than half a spacing from the exact value: none of
 39,936 parts of a 12-antenna run with baselines up to 814 m (8 times, 8
-channels, 101 to 197 MHz), and 7 (``fast``) and 10 (``standard``) of 24,640 of
+channels, 101 to 197 MHz), and 7 (the former ``fast`` preset, before its
+phase path became ``float64``) and 10 (``standard``, now ``double``) of 24,640 of
 a 10-antenna run with baselines up to 39 km (7 times, 8 channels, 1.1 to
-2.85 GHz).  The worst of those 17 is 1.65 spacings off, in the ``standard``
+2.85 GHz).  The worst of those 17 is 1.65 spacings off, in the ``double``
 run: a part of ``9.7e-6`` of the largest ``|V|`` at a phase of ``1.0e5`` rad.
 The review of this export measured a part of ``1.1e-5`` of ``|V|`` at
 ``2.9e4`` rad stored 2.75 spacings off.  The phase uses the ``w`` that pyuvdata and Astropy compute, which
@@ -341,10 +342,10 @@ differs slightly between versions: an environment with pyuvdata 3.2.1, Astropy
 7.1.0 and NumPy 2.3.2 and one with 3.2.4, 8.0.3 and 2.4.6, given the same
 Earth-orientation table, differ in ``w`` by at most ``4.3e-14`` m and
 ``1.8e-12`` m on those two arrays, which changes 0 of 39,936 and 24 of 24,640
-parts of the ``standard`` runs after rounding.
+parts of the ``double`` runs after rounding.
 
 A ``complex128`` result exported to UVFITS at ``uvfits_precision: float32``
-is rounded the same way.  Measured on a polarized 12-antenna ``standard`` run
+is rounded the same way.  Measured on a polarized 12-antenna ``double`` run
 (78 baselines with the autos, 8 times, 8 channels from 101.3 to 197.2 MHz;
 39,936 real and imaginary parts): the ``float32`` file equals the ``float64``
 file of the same result rounded to the nearest binary32 value in every part.

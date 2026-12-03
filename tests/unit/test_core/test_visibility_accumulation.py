@@ -174,7 +174,7 @@ def _healpix_model(*, polarized: bool) -> SkyModel:
         ),
         model_name="tier6d-accumulation",
         brightness_conversion="rayleigh-jeans",
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
     )
 
 
@@ -333,7 +333,7 @@ def test_assembled_cube_is_contiguous_in_canonical_axis_order(tmp_path) -> None:
     assert cube.dtype == np.dtype(np.complex128)
 
 
-@pytest.mark.parametrize("preset", ["standard", "fast"])
+@pytest.mark.parametrize("preset", ["double", "mixed"])
 def test_block_assembly_preserves_the_output_dtype_for_every_precision(
     tmp_path,
     preset: str,

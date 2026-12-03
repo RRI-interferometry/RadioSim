@@ -85,7 +85,7 @@ def _point_model():
         stokes_v=kwargs["stokes_v"],
         reference_frequency=100e6,
         model_name="backend-point",
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
     )
 
 

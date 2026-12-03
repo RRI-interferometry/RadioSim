@@ -14,6 +14,9 @@ in ``capture_log.json``:
 - ``nvss_cone_query.vot`` answers the request that sends the box as its
   enclosing cone (``-c.rd=3.6540064615515524``). The load keeps 134 rows from
   it.
+- ``nvss_cone_points_query.vot`` answers the same cone request as a load of
+  points (``source_sizes`` 'none') sends it, without the size columns,
+  recorded on 2026-12-03 at 07:08 UTC (405 rows, as in the cone answer).
 """
 
 from __future__ import annotations

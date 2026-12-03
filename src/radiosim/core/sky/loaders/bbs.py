@@ -76,7 +76,10 @@ Format line and rejected rows
 ``Name='value'`` in the format line is a default: the column still takes a
 field of every row, and the default fills an empty one. ``Name=fixed'value'``
 is a fixed value: the column takes no field, and the value applies to every row
-(DP3 ``SkymodelToSourceDB.cc`` ``getFormat`` and ``process``). Single and
+(DP3 ``SkymodelToSourceDB.cc`` ``getFormat`` and ``process``). OSKAR does not
+know ``fixed`` and reads such a column as an ordinary one whose field is read,
+so a format line with a fixed column needs ``empty_field_convention``: ``dp3``
+for DP3's reading, ``oskar`` for OSKAR's. Single and
 double quotes are equivalent, and ``Name=value`` without quotes is a default,
 as OSKAR reads it. An empty column name takes a field that is not read. A
 format line whose names are separated by blanks has rows separated by blanks.
@@ -101,12 +104,16 @@ Conventions the file does not fix
 Where DP3 and OSKAR read the same row differently, the caller states which
 reading is meant, and the file is refused without the statement. Each
 statement is required only when the file needs it, refused when it does not,
-and recorded in ``SkyProvenance.reader_conventions``:
+and recorded in ``SkyProvenance.reader_conventions``. A row whose Stokes I
+``flux_limit`` removes (in every reading) needs none: it is still checked, but
+it is not kept, so it does not shape the model.
 
 * ``plain_angle_unit`` (``rad`` or ``deg``): an ``Ra`` or ``Dec`` written as a
   bare number in a file read with DP3's rules (OSKAR reads radians);
 * ``empty_field_convention`` (``dp3`` or ``oskar``): an empty or missing
-  Stokes I (1 Jy in DP3, 0 Jy in OSKAR and WSClean) or Gaussian shape field;
+  Stokes I (1 Jy in DP3, 0 Jy in OSKAR and WSClean) or Gaussian shape field,
+  and a format column with a fixed value; ``oskar`` also refuses a row with
+  fewer fields than its format line, as OSKAR does;
 * ``polarization_spectrum`` (``fixed`` or ``follows_stokes_i``): Q, U and V on
   a row with a spectral slope and no ``RotationMeasure`` field, fixed in Jy in
   DP3 and scaled with Stokes I in OSKAR.
@@ -496,6 +503,68 @@ def _check_dp3_default_row(fields: list[str]) -> None:
             raise ValueError(f"BBS source {name!r}: {column} is empty.")
 
 
+def _oskar_format(layout: _BbsFormat) -> _BbsFormat:
+    """A format line as OSKAR reads it: a fixed column is an ordinary column.
+
+    Applied under ``empty_field_convention='oskar'``. OSKAR does not know
+    DP3's ``fixed``: ``parse_header_columns`` reads ``Type=fixed'POINT'`` as a
+    column ``type`` whose default is the text ``fixed'point'``, so every row
+    has a field for it, the field is read like any other, and the fixed value
+    is never used (``set_value``; the text reads as 0 for a number). So the
+    column takes a field and has no default.
+    """
+    if not layout.fixed:
+        return layout
+    return _BbsFormat(
+        columns=layout.columns,
+        defaults=layout.defaults,
+        fixed={},
+        separator=layout.separator,
+    )
+
+
+def _read_fixed_columns(layout: _BbsFormat, conventions: _BbsConventions) -> _BbsFormat:
+    """Return a format line read as the stated reader reads its fixed columns.
+
+    DP3 gives a ``Name=fixed'value'`` column no field and every row the value;
+    OSKAR gives it a field of every row and never uses the value
+    (``_oskar_format``). The two readings differ for every row, so a format
+    line with a fixed column needs ``empty_field_convention``, which is then
+    recorded.
+    """
+    if not layout.fixed:
+        return layout
+    names = [column for column in layout.columns if column.lower() in layout.fixed]
+    convention = conventions.require(
+        "empty_field_convention",
+        f"the format line gives {', '.join(names)} a fixed value. DP3 gives such "
+        "a column no field of the rows and every row the fixed value; OSKAR "
+        "does not know 'fixed', so the column takes a field of every row and "
+        "the fixed value is not used.",
+    )
+    return _oskar_format(layout) if convention == "oskar" else layout
+
+
+def _check_oskar_row_length(fields: list[str], layout: _BbsFormat) -> None:
+    """Refuse a row shorter than its format line, as OSKAR refuses it.
+
+    Applied under ``empty_field_convention='oskar'`` to a file with a format
+    line, read by ``_oskar_format``. OSKAR's ``oskar_sky_load_named_columns``
+    refuses the whole file when a row's field count is not its format line's
+    column count (a file without a format line it reads in its numeric layout).
+    Fields are counted as RadioSim splits the row. The caller adds the file and
+    line.
+    """
+    if len(fields) >= len(layout.columns):
+        return
+    raise ValueError(
+        f"the row has {len(fields)} fields and its format line has "
+        f"{len(layout.columns)} columns. Under empty_field_convention='oskar' a "
+        "row with fewer fields than its format line is refused, as OSKAR refuses "
+        "it (oskar_sky_load_named_columns)."
+    )
+
+
 # The conventions a file can need that it does not fix itself, with the values
 # each may take. Each is stated by the caller, required only when the file needs
 # it, refused when the file does not, and recorded in the model's provenance.
@@ -508,7 +577,8 @@ _CONVENTION_CHOICES: dict[str, tuple[str, ...]] = {
 _CONVENTION_NEED: dict[str, str] = {
     "plain_angle_unit": "Ra or Dec given as a bare number",
     "empty_field_convention": (
-        "empty or missing Stokes I and no Gaussian with an empty or missing shape field"
+        "empty or missing Stokes I, no Gaussian with an empty or missing shape "
+        "field and no format column with a fixed value"
     ),
     "polarization_spectrum": (
         "row with a spectral slope and a Q, U or V that no rotation measure sets"
@@ -529,10 +599,25 @@ class _BbsConventions:
                 )
         self._stated = dict(stated)
         self._used: set[str] = set()
+        # Conventions that only rows the flux limit removes would need.
+        self._needed_by_removed_rows: set[str] = set()
 
-    def require(self, name: str, why: str) -> str:
-        """Return the stated value of ``name``, or refuse the row without it."""
+    def stated(self, name: str) -> str | None:
+        """Return the stated value of ``name`` without counting it as needed."""
+        return self._stated.get(name)
+
+    def require(self, name: str, why: str, *, row_removed: bool = False) -> str:
+        """Return the stated value of ``name``, or refuse the row without it.
+
+        A row the flux limit removes needs no convention: with
+        ``row_removed=True`` nothing is refused, the stated value (else the
+        first choice) is returned so the rest of the row is still checked, and
+        the convention does not count as needed.
+        """
         value = self._stated.get(name)
+        if row_removed:
+            self._needed_by_removed_rows.add(name)
+            return value if value is not None else _CONVENTION_CHOICES[name][0]
         if value is None:
             choices = " or ".join(repr(c) for c in _CONVENTION_CHOICES[name])
             raise ValueError(
@@ -546,10 +631,14 @@ class _BbsConventions:
         """Refuse a stated convention the file never needed."""
         for name, value in self._stated.items():
             if value is not None and name not in self._used:
+                where = (
+                    "only rows that flux_limit removes need it"
+                    if name in self._needed_by_removed_rows
+                    else f"the file has no {_CONVENTION_NEED[name]}"
+                )
                 raise ValueError(
-                    f"{filename}: {name}={value!r} was given, but the file has no "
-                    f"{_CONVENTION_NEED[name]}, so it has no meaning here. "
-                    "Remove it."
+                    f"{filename}: {name}={value!r} was given, but {where}, so it "
+                    "has no meaning here. Remove it."
                 )
 
     def recorded(self, source: str) -> tuple[tuple[str, str, str], ...]:
@@ -640,12 +729,14 @@ def _parse_position(
     *,
     conventions: _BbsConventions,
     dp3_rules: bool,
+    row_removed: bool,
 ) -> float:
     """Return a row's right ascension or declination in degrees.
 
     ``label`` is ``"ra"`` or ``"dec"``. A bare number in ``Ra``/``Dec`` is read
     in the stated ``plain_angle_unit`` in a file read with DP3's rules, and in
-    degrees in OSKAR's numeric layout.
+    degrees in OSKAR's numeric layout. ``row_removed`` marks a row the flux
+    limit removes, which needs no ``plain_angle_unit``.
     """
     main, parts, oskar = _POSITION_COLUMNS[label]
     present = set(col_lower) | set(fixed)
@@ -660,6 +751,7 @@ def _parse_position(
                 "plain_angle_unit",
                 f"{title}={text} is a bare number, which readers take in different "
                 "units (OSKAR reads radians).",
+                row_removed=row_removed,
             )
             value = float(text)
             return float(np.degrees(value)) if unit == "rad" else value
@@ -804,6 +896,7 @@ _SKIP_PATCH = "patch"
 _SKIP_SHAPELET = "shapelet"
 _SKIP_NONPOSITIVE = "nonpositive"
 _SKIP_NONFINITE = "nonfinite"
+_SKIP_BELOW_FLUX_LIMIT = "below_flux_limit"
 
 
 def _parse_logarithmic_si(value: str) -> bool:
@@ -1110,6 +1203,7 @@ def _empty_stokes_i_value(
     *,
     conventions: _BbsConventions,
     dp3_default_layout: bool,
+    row_removed: bool,
 ) -> str:
     """Return the Stokes I text a stated convention gives a row without one.
 
@@ -1117,6 +1211,8 @@ def _empty_stokes_i_value(
     OSKAR reads an empty one as 0 Jy, and refuses a file without a Stokes I
     column and a row with fewer fields than the format
     (``oskar_sky_load_named_columns``); WSClean reads an empty one as 0 Jy.
+    ``row_removed`` marks a row the flux limit removes in every reading, which
+    needs no ``empty_field_convention``.
     """
     label = f"BBS source {source_name!r}: {_STOKES_I_GAP_TEXT[gap]}"
     readers = (
@@ -1126,14 +1222,21 @@ def _empty_stokes_i_value(
         else "DP3 reads it as 1 Jy; OSKAR and WSClean read an empty field as 0 Jy, "
         "and OSKAR refuses a file without the column or a row without the field."
     )
-    convention = conventions.require("empty_field_convention", f"{label} {readers}")
+    convention = conventions.require(
+        "empty_field_convention", f"{label} {readers}", row_removed=row_removed
+    )
     if convention == "dp3":
         return "1"
     if gap != "empty":
+        why = (
+            "OSKAR reads a file without a format line in its numeric layout, so "
+            "it has no reading of this row."
+            if dp3_default_layout
+            else "as OSKAR refuses a file without a Stokes I column and a row "
+            "with fewer fields than its format."
+        )
         raise ValueError(
-            f"{label} Under empty_field_convention='oskar' this is refused, as "
-            "OSKAR refuses a file without a Stokes I column and a row with fewer "
-            "fields than its format."
+            f"{label} Under empty_field_convention='oskar' this is refused; {why}"
         )
     return "0"
 
@@ -1183,6 +1286,7 @@ def _polarization_is_fixed(
     spectral_terms: list[float],
     stokes: tuple[float, float, float],
     conventions: _BbsConventions,
+    row_removed: bool,
 ) -> bool:
     """Return whether a row without a rotation measure keeps Q, U and V fixed.
 
@@ -1191,7 +1295,8 @@ def _polarization_is_fixed(
     OSKAR scales them by ``I(nu) / I(nu0)``
     (``define_sky_scale_flux_with_frequency.h``). The two readings differ only
     on a row with a spectral slope and a nonzero Q, U or V, so only that row
-    needs ``polarization_spectrum``.
+    needs ``polarization_spectrum``, unless the flux limit removes it
+    (``row_removed``).
     """
     if not any(term != 0 for term in spectral_terms):
         return False
@@ -1202,8 +1307,18 @@ def _polarization_is_fixed(
         f"BBS source {source_name!r}: a spectral slope with Q, U or V and no "
         "RotationMeasure. DP3 keeps Q, U and V fixed in Jy "
         "(PointSource::stokes); OSKAR scales them with Stokes I.",
+        row_removed=row_removed,
     )
     return convention == "fixed"
+
+
+def _below_flux_limit(flux: float, flux_limit: float) -> bool:
+    """True for a Stokes I the flux limit removes.
+
+    The same test as the mask in ``_build_bbs_sky``, on the same float64
+    values: a positive ``flux_limit`` keeps ``flux >= flux_limit``.
+    """
+    return flux_limit > 0 and not flux >= flux_limit
 
 
 def _parse_bbs_row(
@@ -1216,6 +1331,7 @@ def _parse_bbs_row(
     dp3_default_layout: bool,
     fixed: Mapping[str, str],
     conventions: _BbsConventions,
+    flux_limit: float,
 ) -> tuple[_BbsRow | None, str | None]:
     """Parse one tokenized BBS data row.
 
@@ -1226,10 +1342,13 @@ def _parse_bbs_row(
 
     Returns ``(row, None)`` for a kept component, or ``(None, reason)`` for a
     skipped one, where *reason* is one of ``_SKIP_PATCH`` (patch definition
-    with empty Name and Type), ``_SKIP_SHAPELET`` (unsupported SHAPELET), or
+    with empty Name and Type), ``_SKIP_SHAPELET`` (unsupported SHAPELET),
     ``_SKIP_NONPOSITIVE`` (non-positive / non-finite Stokes I on a
-    logarithmic row) or ``_SKIP_NONFINITE`` (non-finite Stokes I on an
-    ordinary-polynomial row, whose negative or zero reference flux is kept).
+    logarithmic row), ``_SKIP_NONFINITE`` (non-finite Stokes I on an
+    ordinary-polynomial row, whose negative or zero reference flux is kept) or
+    ``_SKIP_BELOW_FLUX_LIMIT`` (a Stokes I that ``flux_limit`` removes). A row
+    the flux limit removes is checked like any other, but needs no stated
+    convention.
     """
     get = _make_field_getter(columns, fields, defaults)
     col_lower = [c.lower() for c in columns]
@@ -1289,11 +1408,18 @@ def _parse_bbs_row(
                 "the row has no Stokes I value, the third column of OSKAR's "
                 "numeric layout."
             )
+        gap = _stokes_i_gap(col_lower, fields)
+        # An empty field is 1 Jy in DP3 and 0 Jy in OSKAR; a limit above both
+        # removes the row in either reading. OSKAR refuses the other gaps, so
+        # they still need the convention.
         stokes_i_text = _empty_stokes_i_value(
-            _stokes_i_gap(col_lower, fields),
+            gap,
             source_name,
             conventions=conventions,
             dp3_default_layout=dp3_default_layout,
+            row_removed=gap == "empty"
+            and _below_flux_limit(1.0, flux_limit)
+            and _below_flux_limit(0.0, flux_limit),
         )
     stokes_i = float(stokes_i_text)
     if logarithmic_si:
@@ -1307,12 +1433,27 @@ def _parse_bbs_row(
         # flux (a CLEAN component) is a valid model and is kept. Only a
         # non-finite value is dropped.
         return None, _SKIP_NONFINITE
+    # The flux limit removes the row before any convention is required; the
+    # rest of the row is still checked.
+    row_removed = _below_flux_limit(stokes_i, flux_limit)
 
     ra_deg = _parse_position(
-        get, col_lower, fixed, "ra", conventions=conventions, dp3_rules=has_format_line
+        get,
+        col_lower,
+        fixed,
+        "ra",
+        conventions=conventions,
+        dp3_rules=has_format_line,
+        row_removed=row_removed,
     )
     dec_deg = _parse_position(
-        get, col_lower, fixed, "dec", conventions=conventions, dp3_rules=has_format_line
+        get,
+        col_lower,
+        fixed,
+        "dec",
+        conventions=conventions,
+        dp3_rules=has_format_line,
+        row_removed=row_removed,
     )
     for coordinate, value in (("Ra", ra_deg), ("Dec", dec_deg)):
         if not math.isfinite(value):
@@ -1358,6 +1499,7 @@ def _parse_bbs_row(
             spectral_terms=si_coeffs,
             stokes=(stokes_q, stokes_u, stokes_v),
             conventions=conventions,
+            row_removed=row_removed,
         )
     )
 
@@ -1391,12 +1533,15 @@ def _parse_bbs_row(
                 f"{', '.join(missing)}. DP3 reads an empty or missing axis as "
                 "1 arcsec and orientation as 1 deg (SkymodelToSourceDB.cc:887-889); "
                 "OSKAR and WSClean read an empty one as 0.",
+                row_removed=row_removed,
             )
             if convention == "dp3":
                 major = 1.0 if "MajorAxis" in missing else major
                 minor = 1.0 if "MinorAxis" in missing else minor
                 orientation = 1.0 if "Orientation" in missing else orientation
 
+    if row_removed:
+        return None, _SKIP_BELOW_FLUX_LIMIT
     row = _BbsRow(
         ra_deg=ra_deg,
         dec_deg=dec_deg,
@@ -1531,6 +1676,8 @@ def _parse_bbs_lines(
     has_spectral_coeffs = False
     n_dropped_nonpositive = 0
     n_dropped_nonfinite = 0
+    # Rows the flux limit removes; they are not kept, so they shape nothing.
+    n_below_flux_limit = 0
     # OSKAR numeric rows with fields after the twelfth, which OSKAR does not read.
     n_rows_past_twelve = 0
 
@@ -1545,6 +1692,7 @@ def _parse_bbs_lines(
                 if _is_format_line(line):
                     layout = _parse_format_header(line)
                     _check_position_columns(layout.columns, layout.fixed)
+                    layout = _read_fixed_columns(layout, conventions)
                     ref_freq_from_header = _header_reference_frequency(layout)
                     has_format_line = True
                     format_line_read = True
@@ -1565,6 +1713,11 @@ def _parse_bbs_lines(
             )
             if layout is _DP3_DEFAULT_LAYOUT:
                 _check_dp3_default_row(fields)
+            if (
+                format_line_read
+                and conventions.stated("empty_field_convention") == "oskar"
+            ):
+                _check_oskar_row_length(fields, layout)
             columns = layout.columns
             if layout is _OSKAR_FIXED_LAYOUT:
                 columns, fields, n_unread = _oskar_numeric_row(fields)
@@ -1579,6 +1732,7 @@ def _parse_bbs_lines(
                 dp3_default_layout=layout is _DP3_DEFAULT_LAYOUT,
                 fixed=layout.fixed,
                 conventions=conventions,
+                flux_limit=flux_limit,
             )
             if row is not None:
                 _check_zero_reference_polarization(
@@ -1591,6 +1745,8 @@ def _parse_bbs_lines(
                 n_dropped_nonpositive += 1
             elif skip_reason == _SKIP_NONFINITE:
                 n_dropped_nonfinite += 1
+            elif skip_reason == _SKIP_BELOW_FLUX_LIMIT:
+                n_below_flux_limit += 1
             continue
 
         ra_deg_list.append(row.ra_deg)
@@ -1643,7 +1799,7 @@ def _parse_bbs_lines(
             filename,
             n_rows_past_twelve,
         )
-    if not flux_list:
+    if not flux_list and not n_below_flux_limit:
         logger.warning(f"No sources found in {filename}")
     conventions.check_all_used(filename)
 
@@ -1884,7 +2040,8 @@ def load_bbs(
         Path to the sky model file.
     flux_limit : float, default 0.0
         Minimum reference-frequency Stokes I in Jy. Any positive limit also
-        removes negative ordinary-polynomial (CLEAN) components.
+        removes negative ordinary-polynomial (CLEAN) components. A row it
+        removes is still checked, but needs none of the options below.
     region : SkyRegion, optional
         Spatial filter.
     precision : PrecisionConfig
@@ -1903,9 +2060,11 @@ def load_bbs(
         Gaussian axis or orientation, in a file read with DP3's rules.
         ``"dp3"``: 1 Jy, 1 arcsec and 1 deg (DP3 ``SkymodelToSourceDB.cc``).
         ``"oskar"``: 0 (OSKAR and WSClean), and a format without a Stokes I
-        column or a row without its Stokes I field is refused, as OSKAR
-        refuses them. Required when the file has such a field, refused when it
-        has none, and recorded in ``provenance.reader_conventions``.
+        column or a row with fewer fields than its format line is refused, as
+        OSKAR refuses them, and a column with a fixed value takes a field of
+        every row and has no default, as OSKAR reads it. Required when the
+        file has such a field or a format column with a fixed value, refused
+        when it has none, and recorded in ``provenance.reader_conventions``.
     polarization_spectrum : {"fixed", "follows_stokes_i"}, optional
         How Q, U and V follow frequency on a row with a spectral slope and no
         ``RotationMeasure`` field, in a file read with DP3's rules.

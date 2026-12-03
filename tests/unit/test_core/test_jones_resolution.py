@@ -1193,18 +1193,15 @@ def test_every_7e_rejection_precedes_the_first_side_effect(tmp_path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_every_term_letter_resolves_a_precision(tmp_path) -> None:
-    """D15: no term is left inheriting someone else's dtype.
+def test_the_chain_resolves_one_accumulation_precision(tmp_path) -> None:
+    """The whole chain is composed at the accumulation precision.
 
-    Includes ``C`` and ``H``, which are in every chain and had no precision
-    field of their own, and both baseline terms.
+    The per-term ``jones.*`` precision fields are removed (owner decision D08):
+    only ``beam`` was ever read, and the chain composes in one dtype.
     """
     resolved = resolve_for(tmp_path, {"G": NONTRIVIAL_GAIN})
 
-    for letter in (*CANONICAL_CHAIN_ORDER, "K", "M", "Q"):
-        complex_dtype, real_dtype = resolved.dtypes.by_term[letter]
-        assert complex_dtype is np.complex128
-        assert real_dtype is np.float64
+    assert not hasattr(resolved.dtypes, "by_term")
     assert resolved.dtypes.accumulation_complex is np.complex128
 
 

@@ -32,7 +32,7 @@ from radiosim.core.sky.support.allocation import (
 
 @pytest.fixture
 def precision():
-    return PrecisionConfig.standard()
+    return PrecisionConfig.double()
 
 
 def make_point_model(n: int, precision: PrecisionConfig, seed: int = 0) -> SkyModel:
