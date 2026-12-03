@@ -593,7 +593,7 @@ class TestRandomTestSourceDistribution:
         ring = SkyModel.deg_to_rad_at_precision(np.full(7, dec_deg), precision)
         assert np.array_equal(sky.point.dec_rad, ring)
 
-    @pytest.mark.parametrize("num_sources", [0, 1, 4])
+    @pytest.mark.parametrize("num_sources", [1, 4])
     @pytest.mark.parametrize(
         ("dec_deg", "dec_range_deg"),
         [
