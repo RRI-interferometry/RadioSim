@@ -20,6 +20,7 @@ import numpy as np
 import numpy.typing as npt
 from astropy import units as u
 from astropy.coordinates import (
+    CIRS,
     ICRS,
     AltAz,
     CartesianRepresentation,
@@ -30,6 +31,7 @@ from astropy.coordinates import (
 
 __all__ = [
     "apparent_enu_tangents",
+    "cirs_tangent_images",
     "icrs_unit_vectors",
     "single_time",
     "spherical_tangent_basis",
@@ -167,12 +169,64 @@ def apparent_enu_tangents(
         raise ValueError("The horizontal frame must have zero pressure.")
     astrometry: Any = erfa_astrom
     astrom: Any = np.asarray(astrometry.erfa_astrom.get().apco(frame)).reshape(-1)[0]
+    rotation = _cirs_to_enu(astrom) @ np.asarray(astrom["bpn"], dtype=np.float64)
+    return _push_tangents(position_icrs, tangents_icrs, astrom, rotation)
+
+
+def cirs_tangent_images(
+    position_icrs: FloatArray, tangents_icrs: tuple[FloatArray, ...], frame: CIRS
+) -> tuple[FloatArray, ...]:
+    """Push ICRS tangent vectors through Astropy's ICRS to CIRS map.
+
+    The map is the one ``SkyCoord.transform_to(CIRS(...))`` applies to a
+    direction without distance (``erfa.atciqz``): light deflection by the Sun,
+    aberration, then the bias-precession-nutation rotation ``bpn`` into the
+    Celestial Intermediate Reference System of the frame's time.  The steps
+    and their numerical parameters are those of :func:`apparent_enu_tangents`,
+    whose final rotation also carries the Earth rotation, polar motion and the
+    site; here it stops at ``bpn``.
+
+    Parameters
+    ----------
+    position_icrs : ndarray
+        Unit ICRS directions, shape ``(..., 3)``.
+    tangents_icrs : tuple of ndarray
+        Tangent vectors at those directions, each of shape ``(..., 3)``.
+    frame : CIRS
+        The target frame, with one time.  Its location (the geocentre when
+        unset) is the observer whose velocity enters the aberration.
+
+    Returns
+    -------
+    tuple of ndarray
+        The images in CIRS Cartesian axes, each of shape ``(..., 3)``,
+        unnormalized derivatives of the CIRS unit vector.
+    """
+    frame_attributes: Any = frame
+    if np.size(frame_attributes.obstime) != 1:
+        raise ValueError("The CIRS frame must have one time.")
+    astrometry: Any = erfa_astrom
+    astrom: Any = np.asarray(astrometry.erfa_astrom.get().apco(frame)).reshape(-1)[0]
+    rotation = np.asarray(astrom["bpn"], dtype=np.float64)
+    return _push_tangents(position_icrs, tangents_icrs, astrom, rotation)
+
+
+def _push_tangents(
+    position_icrs: FloatArray,
+    tangents_icrs: tuple[FloatArray, ...],
+    astrom: Any,
+    rotation: FloatArray,
+) -> tuple[FloatArray, ...]:
+    """Differentiate light deflection and aberration, then apply ``rotation``.
+
+    ``astrom`` is one ERFA astrometry record from ``apco`` and ``rotation`` the
+    rigid rotation the transform applies after aberration.
+    """
     to_sun_distance = float(astrom["em"])
     sun_to_observer = np.asarray(astrom["eh"], dtype=np.float64)
     velocity = np.asarray(astrom["v"], dtype=np.float64)
     inverse_gamma = float(astrom["bm1"])
     solar_potential = float(erfa.SRS) / to_sun_distance
-    rotation = _cirs_to_enu(astrom) @ np.asarray(astrom["bpn"], dtype=np.float64)
     # ERFA's unit vector e is unit only to rounding. 1 - |e|^2, exact in
     # rational arithmetic and rounded once, carries that into 1 + p.e below.
     unit_defect = float(

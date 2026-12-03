@@ -15,8 +15,10 @@ from astropy.time import Time
 
 from radiosim.core.apparent_tangents import (
     apparent_enu_tangents,
+    cirs_tangent_images,
     icrs_unit_vectors,
     single_time,
+    spherical_tangent_basis,
 )
 from radiosim.core.jones.directions import equatorial_from_horizontal
 
@@ -161,4 +163,69 @@ def icrs_tangent_basis_angle(
         SkyCoord(ra=ra_rad * u.rad, dec=dec_rad * u.rad, frame="icrs"),
         obstime,
         location,
+    )
+
+
+def icrs_to_cirs_tangent_angle(
+    ra_rad: npt.ArrayLike, dec_rad: npt.ArrayLike, cirs_frame: Any
+) -> npt.NDArray[np.float64]:
+    """Return ICRS North's position angle in each source's CIRS basis.
+
+    The m-mode solver expands the sky once in the Celestial Intermediate
+    Reference System frozen at the run's start, so a catalogue's ICRS Stokes
+    Q and U are carried into that basis before the spin expansion.  Catalogue
+    North is pushed through the exact derivative of Astropy's ICRS to CIRS map
+    at each source (:func:`~radiosim.core.apparent_tangents.cirs_tangent_images`),
+    the same derivative, and the same image-of-North rule, that
+    :func:`tangent_basis_angle` applies for the direct solver's apparent
+    basis.  The angle is measured North through East in the CIRS basis, whose
+    North points toward the CIRS pole, so ``Q + i U`` gains ``exp(2j*angle)``
+    (:func:`transport_linear_stokes`).
+
+    Parameters
+    ----------
+    ra_rad, dec_rad : array_like
+        ICRS source coordinates in radians, each of shape ``(N,)``.  The right
+        ascension names the tangent basis of a source exactly at an ICRS pole.
+    cirs_frame : astropy.coordinates.CIRS
+        The target frame, with one time.
+
+    Returns
+    -------
+    ndarray
+        Basis angles in radians, host ``float64`` of shape ``(N,)``.  A source
+        exactly at the CIRS pole, where that basis has no North, gives ``0``.
+
+    Notes
+    -----
+    Like :func:`tangent_basis_angle`, this is the angle of the image of North
+    alone; light deflection shears the map, so the image of East can differ
+    from perpendicular by up to 2e-8 rad at 90 degrees from the Sun.
+    """
+    ra = np.atleast_1d(np.asarray(ra_rad, dtype=np.float64))
+    dec = np.atleast_1d(np.asarray(dec_rad, dtype=np.float64))
+    position, _east, north = spherical_tangent_basis(ra, dec)
+    (image,) = cirs_tangent_images(position, (north,), cirs_frame)
+    target = cast(
+        Any,
+        SkyCoord(
+            CartesianRepresentation(
+                position[:, 0], position[:, 1], position[:, 2], copy=True
+            ),
+            frame="icrs",
+        ),
+    ).transform_to(cirs_frame)
+    cartesian = cast(CartesianRepresentation, target.cartesian)
+    centre = np.asarray(cartesian.xyz.value, dtype=np.float64).T
+    centre = centre / np.linalg.norm(centre, axis=-1, keepdims=True)
+    # CIRS North is ``z - (z.c) c`` and East ``z x c``, both scaled by the same
+    # positive ``sin(colatitude)``.
+    pole = np.array([0.0, 0.0, 1.0])
+    north_cirs = pole - centre[:, 2:3] * centre
+    east_cirs = np.cross(pole, centre)
+    return np.asarray(
+        np.arctan2(
+            np.sum(east_cirs * image, axis=-1), np.sum(north_cirs * image, axis=-1)
+        ),
+        dtype=np.float64,
     )
