@@ -361,7 +361,7 @@ def load_skyh5_multifile(
         frequency. The channel frequency is read in its stored unit and
         converted to Hz.
         Also raised when a HEALPix file's frame is not ICRS or Galactic, or
-        when its ``Data/stokes`` is not shaped ``(Nstokes, 1, Ncomponents)``.
+        when its ``Data/stokes`` is not shaped ``(4, 1, Ncomponents)``.
         Also raised when a HEALPix file's ``Header/hpx_inds`` is not a 1-D,
         non-empty integer array of distinct pixels in ``[0, npix)`` (so a
         full-length array must be a permutation), or when its length differs
@@ -476,10 +476,11 @@ def _load_healpix_branch(
     for h in sorted_headers:
         source = _source(h["filename"])
         shape = h["stokes_shape"]
-        if len(shape) != 3 or not 1 <= shape[0] <= 4 or shape[1] != 1:
+        if len(shape) != 3 or shape[0] != 4 or shape[1] != 1:
             raise ValueError(
-                f"{source} Data/stokes must be shaped (Nstokes, 1, Ncomponents) "
-                f"with at most 4 Stokes parameters; got {shape}."
+                f"{source} Data/stokes must be shaped (4, 1, Ncomponents): a skyh5 "
+                "file stores all four Stokes parameters (I, Q, U, V), and "
+                f"pyradiosky cannot read one with fewer; got {shape}."
             )
         require_one_row_per_hpx_ind(shape[-1], hpx_inds_ref.size, source=source)
         if h["Ncomponents"] != hpx_inds_ref.size:
@@ -651,6 +652,31 @@ def _read_point_geometry(
     return icrs_frame, source_name
 
 
+#: Largest angle, in radians (about 0.2 milliarcsecond), by which a source may
+#: move between the files of a point set and still be the same source. It is
+#: an angle on the sky, so it is the same at every longitude and latitude.
+_POSITION_MATCH_TOLERANCE_RAD = 1e-9
+
+
+def _largest_separation_rad(
+    lon_a: np.ndarray, lat_a: np.ndarray, lon_b: np.ndarray, lat_b: np.ndarray
+) -> float:
+    """Largest great-circle angle between paired positions (radians).
+
+    The haversine form, which keeps its precision for small angles and does
+    not see a jump in longitude across 0 or 2 pi. ``nan`` positions give
+    ``nan``, which no tolerance accepts.
+    """
+    if lon_a.size == 0:
+        return 0.0
+    half = (
+        np.sin((lat_b - lat_a) / 2.0) ** 2
+        + np.cos(lat_a) * np.cos(lat_b) * np.sin((lon_b - lon_a) / 2.0) ** 2
+    )
+    angles = 2.0 * np.arcsin(np.sqrt(np.clip(half, 0.0, 1.0)))
+    return float(np.max(angles)) if not np.isnan(angles).any() else float("nan")
+
+
 def _file_frame_lon_lat(psky: Any) -> tuple[np.ndarray, np.ndarray]:
     """Return a point file's longitude and latitude in its own frame (rad)."""
     from astropy.coordinates import UnitSphericalRepresentation
@@ -724,13 +750,14 @@ def _read_point_channel_cubes(
                 "must share the same source list."
             )
         lon_f, lat_f = _file_frame_lon_lat(psky)
-        if not np.allclose(lon_f, ref_lon, atol=1e-9) or not np.allclose(
-            lat_f, ref_lat, atol=1e-9
-        ):
+        separation = _largest_separation_rad(ref_lon, ref_lat, lon_f, lat_f)
+        if not separation <= _POSITION_MATCH_TOLERANCE_RAD:
             raise ValueError(
-                "load_skyh5_multifile: source RA/Dec differ between "
-                f"{sorted_paths[0]} and {path}. All point-source files must "
-                "share the same source list."
+                "load_skyh5_multifile: source positions differ between "
+                f"{sorted_paths[0]} and {path} by up to "
+                f"{np.rad2deg(separation) * 3600.0:.3g} arcsec (at most "
+                f"{_POSITION_MATCH_TOLERANCE_RAD:g} rad is allowed). All "
+                "point-source files must share the same source list."
             )
         # (n_stokes, 1, N)
         stokes_arr = point_stokes_to_jansky(psky.stokes, source=_source(path))

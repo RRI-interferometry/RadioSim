@@ -1627,6 +1627,47 @@ and `VizierCatalogEntry` gained `survey_parts` (`VizierSurveyParts` of
 `VizierSurveyPart`, each with its `superseded_rows`), with `keep_part_overlap`
 on `VizierRowSelection`.
 
+## skyh5 frames, Stokes rows, point sets and logarithmic units (2026-12-02)
+
+These files loaded before and are now refused with a `ValueError` that names
+the file:
+
+| Input | Before | Now |
+|---|---|---|
+| HEALPix skyh5 file with no `Header/hpx_frame` and no `Header/frame` | ICRS, with a warning (both loaders) | refused by both loaders, naming the missing entries |
+| HEALPix frame name not in lower case (`ICRS`, `Galactic`, in any of the three places a file can state it) | loaded by `skyh5_multifile`; refused by `pyradiosky_file` | refused by both, naming the frame |
+| HEALPix `Data/stokes` with 1, 2 or 3 Stokes rows | loaded by `skyh5_multifile`; refused by `pyradiosky_file` | refused by both |
+| `skyh5_multifile` point set whose files place a source up to about 13 arcsec apart | one source list | refused when any source moves by more than 1e-9 rad on the sky |
+| FITS `BUNIT` `dex(K)`, `mag(K)`, `dB(K)`, `dex(Jy/sr)` | `dex(K)` read as 10 K per stored unit, `mag(K)` as 0.398 K, `dB(K)` as 1.26 K | refused as logarithmic or structured |
+
+To keep using such a file, rewrite it:
+
+```python
+import h5py
+import numpy as np
+
+with h5py.File("map.skyh5", "r+") as handle:
+    # A file that states no frame: write the frame the map is in.
+    # A fixed-length string, as pyradiosky writes it.
+    handle["Header/hpx_frame/frame"] = np.bytes_("icrs")  # or "galactic"
+```
+
+A frame written as `ICRS` or `Galactic` is replaced the same way, after
+`del handle["Header/hpx_frame/frame"]` (or the text `Header/hpx_frame` or
+`Header/frame` entry that holds it). A HEALPix file with fewer than four Stokes
+rows needs the missing rows written as zeros, with the same `unit` attribute.
+Point files of one set must be written from the same positions. A logarithmic
+unit has no linear brightness to convert: convert the values to K or Jy first.
+The skyh5 loaders already refused these units, and a structured unit such as
+`(K, mK)` was already refused everywhere; it is now refused with the same
+message.
+
+Kelvin values of HEALPix files in `mK`, `uK`, `nK` or any other SI prefix of
+kelvin, from `qK` to `QK`, change by at most one unit in the last place in both
+skyh5 loaders: they are now the exact stored value times the exact prefix,
+rounded once. The prefixes beyond 10^±22 (`q`, `r`, `y`, `Y`, `R`, `Q`) are
+computed in integer arithmetic and load more slowly, about 0.7 µs per value.
+
 ## Sky-loader network declarations (2026-08-02)
 
 ### `LoaderDefinition.network_service` became `network_services`

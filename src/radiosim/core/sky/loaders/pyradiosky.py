@@ -23,6 +23,7 @@ from ..registry import loader_registry
 from ..support.brightness import (
     HEALPIX_STOKES_UNIT_KINDS,
     parse_brightness_unit,
+    scale_by_unit,
     surface_brightness_to_kelvin,
 )
 from ..support.frequencies import (
@@ -49,6 +50,7 @@ from ._skyh5 import (
     parse_skyh5_healpix_unit,
     point_stokes_to_jansky,
     read_frequency_hz,
+    read_healpix_frame,
     read_hpx_order,
     read_integer,
     read_nside,
@@ -511,6 +513,10 @@ def _check_skyh5_header(filename: str) -> None:
             return
 
         source = f"pyradiosky HEALPix file {filename!r}"
+        # Before pyradiosky reads it: pyradiosky reads a file without a frame
+        # as ICRS, and refuses a frame name not in lower case without naming
+        # the file.
+        _ = read_healpix_frame(handle, source=source)
         nside = read_nside(handle, source=source)
         hpx_order = read_hpx_order(handle, source=source)
         hpx_inds = np.asarray(required("Header/hpx_inds", "a HEALPix skyh5 file")[()])
@@ -708,7 +714,7 @@ def _load_pyradiosky_healpix(
     else:
         stokes_data = np.asarray(psky_eval.stokes.value)
         if stokes_unit.scale != 1.0:
-            stokes_data = stokes_data.astype(np.float64) * stokes_unit.scale
+            stokes_data = scale_by_unit(stokes_data, stokes_unit.scale)
 
     # --- Determine coordinate frame and pixel handling ---
     coordinate_frame = "icrs"
