@@ -65,9 +65,13 @@ from radiosim.io.result_errors import (
 )
 
 SCHEMA_NAME: Final = "radiosim.visibility"
-SCHEMA_VERSION: Final = "4.0.0"
+SCHEMA_VERSION: Final = "5.0.0"
 DIMENSION_ORDER: Final = "time,baseline,frequency,correlation"
 VISIBILITY_UNIT: Final = "Jy"
+#: pyuvdata's name for how the correlations relate to Stokes I.  A native
+#: result is always ``sum`` (``I = XX + YY``; the coherency carries the factor
+#: 1/2); only a Measurement Set or UVFITS export may store ``avg``.
+POL_CONVENTION: Final = "sum"
 _RECEPTOR_BASES: Final = ("linear", "circular")
 HDF5_SIGNATURE: Final = b"\x89HDF\r\n\x1a\n"
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
@@ -79,6 +83,7 @@ _ROOT_ATTRIBUTES: Final = {
     "provenance_sha256",
     "dimension_order",
     "visibility_unit",
+    "pol_convention",
 }
 _ROOT_ATTRIBUTE_READ_ORDER: Final = (
     "schema_name",
@@ -88,6 +93,7 @@ _ROOT_ATTRIBUTE_READ_ORDER: Final = (
     "provenance_sha256",
     "dimension_order",
     "visibility_unit",
+    "pol_convention",
 )
 _GROUPS: Final = {
     "coordinates",
@@ -176,7 +182,7 @@ _JSON_PATHS: Final = {
     "provenance/history_json": "history",
 }
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
-#: A schema-``4.0.0`` result solves at most two components, so a longer
+#: A schema-``5.0.0`` result solves at most two components, so a longer
 #: component list is forged.  The bound is checked before the sequence is walked, so a hostile
 #: file cannot make the reader iterate an attacker-sized list.
 _MAX_SOLVED_COMPONENTS: Final = 2
@@ -482,11 +488,11 @@ def _prepare_result(result: object) -> _PreparedResult:
     dtype = typed.visibilities.dtype
     if dtype.kind == "c" and dtype.itemsize == 32:
         raise FormatRepresentationError(
-            "complex256 is not representable in radiosim.visibility HDF5 4.0.0"
+            "complex256 is not representable in radiosim.visibility HDF5 5.0.0"
         )
     if dtype not in {np.dtype("complex64"), np.dtype("complex128")}:
         raise FormatRepresentationError(
-            "HDF5 4.0.0 requires complex64 or complex128 visibilities"
+            "HDF5 5.0.0 requires complex64 or complex128 visibilities"
         )
     instrument = _mapping_tree(
         typed.instrument.to_snapshot(),
@@ -770,6 +776,7 @@ def _write_hdf5_content(
         ("provenance_sha256", result.provenance_sha256),
         ("dimension_order", DIMENSION_ORDER),
         ("visibility_unit", VISIBILITY_UNIT),
+        ("pol_convention", POL_CONVENTION),
     ):
         _set_root_text_attribute(handle, h5py, key, value)
 
@@ -1064,7 +1071,7 @@ def write_result_hdf5(
     *,
     overwrite: bool = False,
 ) -> Path:
-    """Write a complete ``radiosim.visibility`` 4.0.0 result atomically.
+    """Write a complete ``radiosim.visibility`` 5.0.0 result atomically.
 
     Parameters
     ----------
@@ -1233,6 +1240,12 @@ def _read_root_attributes(
     )
     if values["schema_version"] != SCHEMA_VERSION:
         raise UnsupportedSchemaVersionError(values["schema_version"])
+    if not _root_attribute_exists(handle, h5py, "pol_convention"):
+        raise UnsafeResultInputError(
+            "HDF5 pol_convention root attribute is missing: a radiosim.visibility "
+            f"{SCHEMA_VERSION} file declares how its correlations relate to "
+            "Stokes I, and a native result is always 'sum' (I = XX + YY)"
+        )
     if int(h5py.h5a.get_num_attrs(handle.id)) != len(_ROOT_ATTRIBUTES) or any(
         not _root_attribute_exists(handle, h5py, name) for name in _ROOT_ATTRIBUTES
     ):
@@ -1248,6 +1261,11 @@ def _read_root_attributes(
         raise UnsafeResultInputError("HDF5 dimension_order is invalid")
     if values["visibility_unit"] != VISIBILITY_UNIT:
         raise UnsafeResultInputError("HDF5 visibility_unit is invalid")
+    if values["pol_convention"] != POL_CONVENTION:
+        raise UnsafeResultInputError(
+            "HDF5 pol_convention must be 'sum' (I = XX + YY), not "
+            f"{values['pol_convention']!r}"
+        )
     for name in ("scientific_sha256", "provenance_sha256"):
         if _SHA256.fullmatch(values[name]) is None:
             raise UnsafeResultInputError(f"HDF5 {name} is not a lower-case SHA-256")
@@ -2240,7 +2258,7 @@ def _validate_component_provenance(snapshots: Mapping[str, object]) -> None:
 
     The solved components,
     their element counts, and the two per-component timings part of schema
-    ``4.0.0``.  The canonical model validates them again when the result is
+    ``5.0.0``.  The canonical model validates them again when the result is
     built, but that happens after the visibility cube has been allocated, so
     the checks are also made here, from the parsed and already byte-bounded
     JSON, while the reader has allocated nothing but metadata.
@@ -2704,14 +2722,14 @@ def load_result_hdf5(
     *,
     limits: HDF5ReadLimits = HDF5ReadLimits(),
 ) -> LoadedSimulationResult:
-    """Load and fully validate a ``radiosim.visibility`` 4.0.0 result.
+    """Load and fully validate a ``radiosim.visibility`` 5.0.0 result.
 
     No partial result is returned. Structural metadata and all allocation
     limits are validated before science payloads are read.
 
     Compatibility is keyed on the file's *format* (``schema_version``), never on
-    the RadioSim release that wrote it: a ``4.0.0`` file written by any release
-    loads under any release that reads ``4.0.0``, and an unknown format is
+    the RadioSim release that wrote it: a ``5.0.0`` file written by any release
+    loads under any release that reads ``5.0.0``, and an unknown format is
     refused with :class:`UnsupportedSchemaVersionError`.  The producer release
     (``radiosim_version``) is metadata: it is verified as part of
     ``provenance_sha256``, reported as ``LoadedSimulationResult.radiosim_version``,

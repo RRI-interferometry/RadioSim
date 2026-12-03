@@ -49,7 +49,19 @@ Added
     ``pyuvdata_polconv`` set to ``sum``), and ``importuvfits`` did not carry
     ``POLCONV`` into its Measurement Set.
 
-  See :ref:`export-pol-convention` and the migration guide.
+  Native HDF5 declares the ``sum`` convention too. Schema ``5.0.0`` adds the
+  required root attribute ``pol_convention = "sum"``. The reader refuses a
+  ``5.0.0`` file without it, or with another value, by name, and rejects
+  schema ``4.0.0`` files with ``UnsupportedSchemaVersionError`` (re-run the
+  simulation; there is no upgrade path). The same run gave the same
+  ``scientific_sha256`` and ``provenance_sha256`` before and after the change.
+  A declaration on the in-memory ``SimulationResult`` is still pending. The
+  Measurement Set and UVFITS readers name a missing or unknown flag value
+  themselves; pyuvdata's reader refused such values only with a general
+  error.
+
+  See :ref:`the export convention <export-pol-convention>` and the migration
+  guide.
 - **Breaking:** ``jones.T.mapping_function`` (``niell`` or ``simple``) is
   required, with no default; a ``T`` block without it is rejected at schema
   validation at ``jones.T.mapping_function``. Earlier releases used ``niell``

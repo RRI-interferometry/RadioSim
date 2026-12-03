@@ -569,14 +569,24 @@ RadioSim computes with the coherency
 ``B = (1/2) [[I+Q, U+iV], [U-iV, I-Q]]``, so its visibilities satisfy
 ``XX + YY = I``. pyuvdata calls this the ``sum`` convention. The in-memory
 result, HDF5, summary JSON and the ``UVData`` object of
-``project_simulation_result`` hold it, and that object declares it
-(``pol_convention="sum"``). CASA forms Stokes I as ``(XX + YY) / 2``, the
-``avg`` convention, and so reads half the flux of a ``sum`` file:
+``project_simulation_result`` hold it. That object declares it
+(``pol_convention="sum"``), and so does a native HDF5 file, through the root
+attribute ``pol_convention = "sum"`` of schema ``5.0.0``. A declaration on the
+in-memory ``SimulationResult`` itself is still pending. CASA forms Stokes I
+as ``(XX + YY) / 2``, the ``avg`` convention, and so reads half the flux of a
+``sum`` file:
 
 - ``sum`` stores the visibilities as computed: ``I = XX + YY``.
 - ``avg`` stores every correlation multiplied by exactly 2:
   ``I = (XX + YY) / 2``, and the same factor for Q, U and V. Multiplying by 2
-  adds no rounding.
+  adds no rounding. An ``avg`` export is refused if a doubled value would
+  overflow the stored type, which needs a magnitude above half its largest
+  value (about 1.7e38 for ``float32``).
+
+Only the visibilities are scaled. The weights (``nsample``; the Measurement Set
+``WEIGHT`` and ``SIGMA`` columns) are written the same way under both choices.
+In the run below every one was 1. The simulation adds no noise, so they carry
+no flux units.
 
 The file declares the choice through pyuvdata's ``pol_convention``. In UVFITS
 it is the primary-header keyword ``POLCONV``; in a Measurement Set it is the

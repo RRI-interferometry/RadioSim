@@ -366,20 +366,45 @@ def test_the_uvfits_reader_refuses_a_flag_its_record_contradicts(
         _ = read_uvfits(_uvfits_copy_with_polconv(run, tmp_path, "sum"))
 
 
-def test_the_ms_reader_refuses_a_main_table_without_the_keyword(
-    run: SimpleNamespace, tmp_path: Path
-) -> None:
+def _ms_copy_with_keyword(
+    run: SimpleNamespace, tmp_path: Path, value: str | None
+) -> Path:
     import shutil
 
     target = tmp_path / "edited.ms"
     shutil.copytree(_written(run, "ms", "avg"), target)
     table = casacore_tables.table(str(target), readonly=False, ack=False)
     try:
-        table.removekeyword("pyuvdata_polconv")
+        if value is None:
+            table.removekeyword("pyuvdata_polconv")
+        else:
+            table.putkeyword("pyuvdata_polconv", value)
     finally:
         table.close()
+    return target
+
+
+def test_the_ms_reader_refuses_a_main_table_without_the_keyword(
+    run: SimpleNamespace, tmp_path: Path
+) -> None:
     with pytest.raises(FormatRepresentationError, match="declares no pol_convention"):
-        _ = read_measurement_set(target)
+        _ = read_measurement_set(_ms_copy_with_keyword(run, tmp_path, None))
+
+
+@pytest.mark.parametrize("value", ["foo", "", "AVG"])
+def test_an_unknown_flag_is_refused_by_name_in_either_format(
+    run: SimpleNamespace, tmp_path: Path, value: str
+) -> None:
+    # pyuvdata refuses most such values itself, but only with a general error;
+    # RadioSim's header check names the keyword and the accepted values.
+    with pytest.raises(
+        FormatRepresentationError, match="POLCONV must be 'sum' or 'avg'"
+    ):
+        _ = read_uvfits(_uvfits_copy_with_polconv(run, tmp_path, value))
+    with pytest.raises(
+        FormatRepresentationError, match="pyuvdata_polconv must be 'sum' or 'avg'"
+    ):
+        _ = read_measurement_set(_ms_copy_with_keyword(run, tmp_path, value))
 
 
 def test_a_record_written_before_the_convention_was_required_is_refused(
@@ -581,3 +606,96 @@ def test_avg_refuses_a_cube_it_would_overflow() -> None:
     with pytest.raises(FormatRepresentationError, match="overflows"):
         apply_export_pol_convention(uvdata, "avg")
     assert uvdata.pol_convention == "sum"
+
+
+# ---------------------------------------------------------------------------
+# 7. Native HDF5 declares the sum convention
+# ---------------------------------------------------------------------------
+
+
+def _hdf5(run: SimpleNamespace, tmp_path: Path) -> Path:
+    from radiosim.io.hdf5 import write_result_hdf5
+
+    return write_result_hdf5(run.simulator.result, tmp_path / "native.h5")
+
+
+def test_native_hdf5_declares_the_sum_convention(
+    run: SimpleNamespace, tmp_path: Path
+) -> None:
+    import h5py
+
+    from radiosim.io.hdf5 import load_result_hdf5
+
+    path = _hdf5(run, tmp_path)
+    with h5py.File(path, "r") as handle:
+        assert bytes(handle.attrs["pol_convention"]).decode() == "sum"
+        assert bytes(handle.attrs["schema_version"]).decode() == "5.0.0"
+        stored = np.asarray(handle["data/visibilities"])
+    # The stored cube is the result as computed, unscaled.
+    loaded = load_result_hdf5(path)
+    assert loaded.scientific_sha256 == run.simulator.result.scientific_sha256
+    np.testing.assert_array_equal(stored, run.simulator.result.visibilities)
+
+
+def test_the_hdf5_reader_refuses_a_file_without_the_declaration(
+    run: SimpleNamespace, tmp_path: Path
+) -> None:
+    import h5py
+
+    from radiosim.io.hdf5 import load_result_hdf5
+
+    path = _hdf5(run, tmp_path)
+    with h5py.File(path, "r+") as handle:
+        assert bytes(handle.attrs["pol_convention"]).decode() == "sum"
+        del handle.attrs["pol_convention"]
+    with pytest.raises(
+        UnsafeResultInputError, match="pol_convention root attribute is missing"
+    ):
+        _ = load_result_hdf5(path)
+
+
+def test_the_hdf5_reader_refuses_a_convention_other_than_sum(
+    run: SimpleNamespace, tmp_path: Path
+) -> None:
+    import h5py
+
+    from radiosim.io.hdf5 import load_result_hdf5
+
+    path = _hdf5(run, tmp_path)
+    with h5py.File(path, "r+") as handle:
+        assert bytes(handle.attrs["pol_convention"]).decode() == "sum"
+        del handle.attrs["pol_convention"]
+        handle.attrs.create(
+            "pol_convention",
+            np.bytes_(b"avg"),
+            shape=(),
+            dtype=h5py.string_dtype(encoding="utf-8", length=3),
+        )
+    with pytest.raises(UnsafeResultInputError, match="must be 'sum'"):
+        _ = load_result_hdf5(path)
+
+
+def test_a_4_0_0_file_without_the_declaration_is_refused_as_superseded(
+    run: SimpleNamespace, tmp_path: Path
+) -> None:
+    import h5py
+
+    from radiosim.io.hdf5 import load_result_hdf5
+    from radiosim.io.result_errors import UnsupportedSchemaVersionError
+
+    path = _hdf5(run, tmp_path)
+    with h5py.File(path, "r+") as handle:
+        if "pol_convention" in handle.attrs:
+            del handle.attrs["pol_convention"]
+        del handle.attrs["schema_version"]
+        handle.attrs.create(
+            "schema_version",
+            np.bytes_(b"4.0.0"),
+            shape=(),
+            dtype=h5py.string_dtype(encoding="utf-8", length=5),
+        )
+    with pytest.raises(UnsupportedSchemaVersionError) as caught:
+        _ = load_result_hdf5(path)
+    message = str(caught.value)
+    assert "pol_convention" in message
+    assert "re-run the simulation" in message

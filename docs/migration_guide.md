@@ -330,7 +330,9 @@ The file declares the choice:
 
 `read_measurement_set` and `read_uvfits` divide an `avg` file by 2 again. Both
 also refuse a file that declares no convention, including every MS and UVFITS
-file written before this change. Write such a file again from its HDF5 result.
+file written before this change. To replace such a file, run the simulation
+again and export it with the choice stated. A result loaded from HDF5 cannot be
+exported: the writers accept only a live `SimulationResult`.
 `StandardVisibilityData` gains the field `export_pol_convention`, which names
 what the file declared, and `build_standard_visibility_data` requires it.
 `project_simulation_result` takes `export_pol_convention` as well. Its `UVData`
@@ -614,6 +616,19 @@ visibility.allow_lossy_point_rasterization=true to opt in.
 `false`. A configuration that relied on the old silent rasterization must either
 move to `hybrid` (which sums both components with no loss) or set the flag and
 accept the quantization. None of the shipped configurations relied on it.
+
+### HDF5 schema `5.0.0`
+
+HDF5 results moved to schema `5.0.0`. It adds one required root attribute,
+`pol_convention`, which is always `"sum"`: the stored visibilities satisfy
+`XX + YY = I`. The scientific and provenance fingerprints are unchanged: the
+same run gave the same `scientific_sha256` and `provenance_sha256` as before
+the change. The reader refuses a `5.0.0` file without the attribute, or with
+any other value, by name. Schema `4.0.0` files are rejected with
+`UnsupportedSchemaVersionError` and are not upgraded in place; re-run the
+simulation to write a `5.0.0` file. A result loaded from HDF5 is not
+re-exported, so a stored `4.0.0` result has no conversion path. A declaration
+on the in-memory `SimulationResult` is still pending.
 
 ### HDF5 schema `4.0.0`
 

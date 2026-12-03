@@ -2261,6 +2261,36 @@ def _snapshot_from_uvdata(uvdata: Any) -> dict[str, object]:
     }
 
 
+def require_file_pol_convention(
+    value: object, record: Mapping[str, object], *, keyword: str
+) -> ExportPolConvention:
+    """Check a file's raw convention keyword before pyuvdata reads the file.
+
+    ``keyword`` names where the value was read (UVFITS ``POLCONV`` or the
+    Measurement Set main-table keyword ``pyuvdata_polconv``).  A missing
+    value, one other than ``sum`` or ``avg``, or one that differs from the
+    projection record is refused here with its own message; pyuvdata's reader
+    would refuse an unknown value only with a general one.
+    """
+    if value is None:
+        raise FormatRepresentationError(
+            f"standard input declares no pol_convention ({keyword} is missing), "
+            "so its relation to Stokes I is unknown"
+        )
+    if type(value) is not str or value not in EXPORT_POL_CONVENTION_CHOICES:
+        shown = repr(value)[:64]
+        raise FormatRepresentationError(
+            f"standard input {keyword} must be 'sum' or 'avg', not {shown}"
+        )
+    if record.get("export_pol_convention") != value:
+        raise UnsafeResultInputError(
+            f"standard input declares {keyword}={value!r} but its projection "
+            "HISTORY records export_pol_convention="
+            f"{record.get('export_pol_convention')!r}"
+        )
+    return value
+
+
 def require_declared_pol_convention(
     uvdata: Any, record: Mapping[str, object]
 ) -> ExportPolConvention:

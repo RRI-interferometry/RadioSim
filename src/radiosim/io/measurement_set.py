@@ -55,6 +55,7 @@ from radiosim.io.standard_visibility import (
     project_simulation_result,
     projected_phase_from_uvdata,
     projection_record_from_history,
+    require_file_pol_convention,
     standard_visibility_from_uvdata,
     validate_projection_result,
     validate_standard_metadata,
@@ -395,6 +396,7 @@ def _read_ms_metadata(
             raise UnsafeResultInputError(
                 f"Measurement Set lacks requested column {data_column}"
             )
+        main_keywords = cast(dict[str, object], main.getkeywords())
         main_rows = int(main.nrows())
         if main_rows <= 0:
             raise UnsafeResultInputError("Measurement Set MAIN has no rows")
@@ -922,6 +924,11 @@ def _read_ms_metadata(
             ),
             history="\n".join(history_messages),
             projection_record=projection_record,
+        )
+        _ = require_file_pol_convention(
+            main_keywords.get("pyuvdata_polconv"),
+            projection_record,
+            keyword="pyuvdata_polconv",
         )
         _ = projected_phase_from_uvdata(metadata, projection_record)
         return metadata

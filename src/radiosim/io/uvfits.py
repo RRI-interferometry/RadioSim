@@ -53,6 +53,7 @@ from radiosim.io.standard_visibility import (
     normalize_autocorrelations,
     project_simulation_result,
     projection_record_from_history,
+    require_file_pol_convention,
     require_polarization_basis,
     standard_visibility_from_uvdata,
     uvfits_choice_failures,
@@ -448,6 +449,9 @@ def _inspect_uvfits_headers(
                 raise FormatRepresentationError(
                     "UVFITS input must contain exactly four polarizations"
                 )
+            _ = require_file_pol_convention(
+                primary.get("POLCONV"), projection_record, keyword="POLCONV"
+            )
             if frequency_count > limits.max_frequencies:
                 raise UnsafeResultInputError("standard input exceeds max_frequencies")
             elements = group_count * frequency_count * polarization_count
