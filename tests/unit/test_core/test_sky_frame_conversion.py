@@ -805,6 +805,7 @@ def test_the_recipe_bins_its_catalog_into_a_galactic_map() -> None:
             "dec_range_deg": 0.0,
             "reference_frequency_hz": 200e6,
         },
+        "bright_catalog_flux_min_jy": 3.3,
         "frequencies": FREQ,
         "nside": OUT_NSIDE,
         "precision": EXTENDED,
