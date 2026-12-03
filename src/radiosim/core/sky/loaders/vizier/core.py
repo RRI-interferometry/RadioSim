@@ -13,6 +13,7 @@ import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from decimal import Decimal
 from fractions import Fraction
 from io import BytesIO
 from typing import TYPE_CHECKING, Any, Protocol, cast
@@ -130,9 +131,24 @@ def _printed_fixed(
     integers = np.rint(values * 10.0**decimals)
     back = (integers / 10.0**decimals).astype(data.dtype)
     spacing = np.spacing(np.abs(data)).astype(np.float64)
-    if not np.all((back == data) & (spacing < 10.0**-decimals)):
+    identified = (back == data) & (spacing < 10.0**-decimals)
+    if np.all(identified):
+        return _scaled(integers, exponent - decimals)
+    if data.dtype.itemsize < 8:
         return None
-    return _scaled(integers, exponent - decimals)
+    # A double printed with more digits than it holds (MALS DR2 ``FluxP``,
+    # ``F24.18``: ``15.378602823979997893``) is no number of ``decimals``
+    # decimals the spacing test can name, yet the text is the double's own
+    # value rounded to ``decimals`` places, so it is rebuilt exactly from the
+    # double, which the text identifies: printing the double again gives the
+    # text, and the text parses back to the double (checked, else None).
+    out = _scaled(integers, exponent - decimals)
+    for k in np.flatnonzero(~identified):
+        text = f"{float(values[k]):.{decimals}f}"
+        if float(text) != float(values[k]):
+            return None
+        out[k] = float(Decimal(text).scaleb(exponent))
+    return out
 
 
 def _printed_scientific(
@@ -163,10 +179,12 @@ def _printed_floats(
     A single-precision value is the nearest one to the printed number, which
     its declared precision gives back; without one it is widened as it stands.
     A double-precision value already is the double nearest the printed number,
-    so only a scaled one is read back, and only from a fixed-point print: a
-    scientific one (``E18``, more digits than a double holds) or an undeclared
-    one is scaled as it stands, rounded once. Values that are not what their
-    declared precision prints raise.
+    so only a scaled one is read back, and only from a fixed-point print (one
+    printed with more decimals than the double holds, MALS DR2 ``FluxP``
+    ``F24.18``, is that double's own value rounded to them, and is rebuilt
+    from it): a scientific one (``E18``, more digits than a double holds) or
+    an undeclared one is scaled as it stands, rounded once. Values that are not
+    what their declared precision prints raise.
     """
     single = data.dtype.itemsize < 8
     if declared is None or not (single or exponent):
@@ -198,8 +216,12 @@ def _extract_masked_column(
     Each value is the double nearest the number the catalogue prints, times
     ``10**decimal_exponent`` (-3 turns mJy into Jy), rounded once. An integer
     column and text are exact; a floating column is read back through the
-    decimal precision VizieR declares for it (:func:`_printed_floats`). The one
-    number that is not recovered is a scaled double printed with more digits
+    decimal precision VizieR declares for it (:func:`_printed_floats`). A
+    fixed-point double printed with more decimals than it holds (MALS DR2
+    ``FluxP``, ``F24.18``: every one of 3,960 served values in a 2 deg cone is
+    its double's own value rounded to 18 decimals, CfA 2026-12-03) is rebuilt
+    from the double and scaled from that text. The one number that is not
+    recovered is a scaled double printed in scientific form with more digits
     than a double holds (MALS DR2 ``FluxTot``, ``E18``): it is the correctly
     rounded multiple of the parsed double.
 

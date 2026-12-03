@@ -2037,3 +2037,31 @@ def test_the_flux_beyond_66_arcmin_is_reported(fake_vizier, caplog):
     # After the settings, the selection report (row 75), then this one.
     assert sky.provenance.notes.split("; ")[2] == report
     assert any(report in r.getMessage() for r in caplog.records)
+
+
+def test_peak_loads_fluxp_printed_with_more_digits_than_a_double_holds(fake_vizier):
+    """VizieR declares ``FluxP`` ``F24.18`` and prints each value to 18
+    decimals (20 significant digits from 10 mJy/beam up). The parent refused
+    every such answer; each row now loads the double nearest the printed
+    value in Jy."""
+    from decimal import Decimal
+
+    texts = ["15.378602823979997893", "7.044767934739999404", "0.092874542340000005"]
+    table = _dr2_rows([LONE] * 3, [10.0] * 3, [0.0, 300.0, 600.0])
+    table["FluxP"] = np.array([float(t) for t in texts])
+    table["FluxP"].meta["precision"] = "18"
+    fake_vizier(table)
+    sky = loader_registry.loader("mals")(
+        flux_limit=0.0,
+        release="dr2",
+        allow_full_catalog=True,
+        precision=PRECISION,
+        row_selection=former_selection("mals_dr2"),
+        vizier_host=VIZIER_HOST,
+        **(stated("mals_dr2") | {"flux_quantity": "peak"}),
+    )
+    order = np.argsort(np.asarray(sky.point.dec_rad))
+    assert np.asarray(sky.point.flux)[order].tolist() == [
+        float(Decimal(t) / 1000) for t in texts
+    ]
+    assert "flux_quantity=peak (FluxP)" in sky.provenance.notes

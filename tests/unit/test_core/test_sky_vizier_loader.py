@@ -6,6 +6,7 @@ import inspect
 import math
 import re
 from collections.abc import Callable
+from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
 from typing import NoReturn
@@ -1136,6 +1137,15 @@ SCALED_COLUMNS = {
 }
 
 
+#: MALS DR2 ``FluxP`` (mJy/beam, ``F24.18``) as CfA serves it (2026-12-03),
+#: of 20, 19 and 22 significant digits.
+FLUXP_TEXTS = (
+    "15.378602823979997893",
+    "7.044767934739999404",
+    "1331.737761043340015021",
+)
+
+
 def _one_column(values, dtype, precision, exponent) -> tuple[str, Table, str]:
     """A table whose ``SCALED_COLUMNS`` column holds ``values``."""
     key, name = SCALED_COLUMNS[exponent]
@@ -1160,6 +1170,16 @@ def _one_column(values, dtype, precision, exponent) -> tuple[str, Table, str]:
         ([4.1, 0.1 + 0.2], np.float64, None, 0, [4.1, 0.1 + 0.2]),
         ([4.1, 13.357, 1e5], np.float64, "3", -3, [0.0041, 0.013357, 100.0]),
         ([1270.567858258, 64.009], np.float64, "9", 6, [1270567858.258, 64009000.0]),
+        # A double printed with more decimals than it holds (MALS DR2 FluxP,
+        # F24.18, served on CfA 2026-12-03): the text is the double's value
+        # to 18 decimals, so the load is the double nearest text / 1000.
+        (
+            [float(t) for t in FLUXP_TEXTS],
+            np.float64,
+            "18",
+            -3,
+            [float(Decimal(t) / 1000) for t in FLUXP_TEXTS],
+        ),
         # Text is exact whatever its length.
         (["4.1", "-4.1492e-01"], "U12", None, -3, [0.0041, -0.00041492]),
     ],
@@ -1180,7 +1200,8 @@ def test_numbers_are_read_back_through_their_declared_precision(
         (200000.78, np.float32, "2", 0),
         (1234.5678, np.float32, "E4", 0),
         (4.1234, np.float64, "2", -3),
-        (1e17, np.float64, "1", -3),
+        # A double whose print to one decimal (0.3) is another double.
+        (0.1 + 0.2, np.float64, "1", -3),
     ],
 )
 def test_a_value_its_declared_precision_does_not_print_raises(
