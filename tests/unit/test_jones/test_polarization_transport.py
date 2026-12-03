@@ -26,6 +26,45 @@ def _operational(coords, frame, latitude):
     return SkyCoord(ra=-hour * u.rad, dec=dec * u.rad, frame="icrs")
 
 
+def _unit(coords):
+    ra, dec = coords.ra.rad, coords.dec.rad
+    return np.stack(
+        (np.cos(dec) * np.cos(ra), np.cos(dec) * np.sin(ra), np.sin(dec)), -1
+    )
+
+
+def _rotation_oracle(coords, frame, latitude, step=1e-5):
+    """The rotation part of the catalogue-to-operational tangent map.
+
+    Central differences of the operational positions of offsets along
+    catalogue North (position angle 0) and East (pi/2) give the images of both
+    basis vectors; the angle is ``atan2(c - b, a + d)`` of that 2x2 map in the
+    operational North/East pair (owner decision R2: the physical rotation of
+    the basis, not the image of North alone).
+    """
+    center = _operational(coords, frame, latitude)
+    ra, dec = center.ra.rad, center.dec.rad
+    north = np.stack(
+        (-np.sin(dec) * np.cos(ra), -np.sin(dec) * np.sin(ra), np.cos(dec)), -1
+    )
+    east = np.stack((-np.sin(ra), np.cos(ra), np.zeros_like(ra)), -1)
+    images = []
+    for angle in (0.0, np.pi / 2):
+        plus = _operational(
+            coords.directional_offset_by(angle * u.rad, step * u.rad), frame, latitude
+        )
+        minus = _operational(
+            coords.directional_offset_by(angle * u.rad, -step * u.rad), frame, latitude
+        )
+        images.append((_unit(plus) - _unit(minus)) / (2 * step))
+    north_image, east_image = images
+    a = np.sum(north_image * north, -1)
+    c = np.sum(north_image * east, -1)
+    b = np.sum(east_image * north, -1)
+    d = np.sum(east_image * east, -1)
+    return np.arctan2(c - b, a + d)
+
+
 @pytest.mark.parametrize("latitude", [-30.72152, 42.0])
 @pytest.mark.parametrize(
     "time", ["2025-01-01T00:00:00", "2025-01-01T04:00:00", "2025-07-01T12:00:00"]
@@ -39,21 +78,7 @@ def test_transport_matches_independent_spherical_oracle(latitude, time):
     )
     frame = AltAz(obstime=Time(time), location=location, pressure=0 * u.hPa)
     with iers.conf.set_temp("auto_download", False):
-        center = _operational(coordinates, frame, location.lat.rad)
-        plus = _operational(
-            coordinates.directional_offset_by(0 * u.rad, 1e-5 * u.rad),
-            frame,
-            location.lat.rad,
-        )
-        minus = _operational(
-            coordinates.directional_offset_by(0 * u.rad, -1e-5 * u.rad),
-            frame,
-            location.lat.rad,
-        )
-        expected = np.angle(
-            np.exp(1j * center.position_angle(plus).rad)
-            - np.exp(1j * center.position_angle(minus).rad)
-        )
+        expected = _rotation_oracle(coordinates, frame, location.lat.rad)
         actual = tangent_basis_angle(coordinates, Time(time), location)
     np.testing.assert_allclose(actual, expected, atol=3e-10, rtol=0)
     q, uu = np.array([1, 0.2, -0.3, 0.5, 0.7]), np.array([0.4, -0.1, 0.2, -0.2, 0.3])
@@ -220,21 +245,7 @@ def test_public_direct_solver_transports_each_source_before_summing(
             )
             visible = coordinates.transform_to(frame).alt.rad > 0
             current = coordinates[visible]
-            center = _operational(current, frame, simulator._location.lat.rad)
-            plus = _operational(
-                current.directional_offset_by(0 * u.rad, 1e-5 * u.rad),
-                frame,
-                simulator._location.lat.rad,
-            )
-            minus = _operational(
-                current.directional_offset_by(0 * u.rad, -1e-5 * u.rad),
-                frame,
-                simulator._location.lat.rad,
-            )
-            angle = np.angle(
-                np.exp(1j * center.position_angle(plus).rad)
-                - np.exp(1j * center.position_angle(minus).rad)
-            )
+            angle = _rotation_oracle(current, frame, simulator._location.lat.rad)
             intensity, qv, uv, vv = values[:, visible]
             linear = (qv + 1j * uv) * np.exp(2j * angle)
             ii, qq, uu, vv = map(np.sum, (intensity, linear.real, linear.imag, vv))

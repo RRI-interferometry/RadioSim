@@ -142,28 +142,40 @@ def astropy_cirs(frame: Any, vectors: np.ndarray) -> np.ndarray:
 def cirs_north_angle(
     frame: Any, vectors: np.ndarray, step: float = 1e-4
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Return ICRS North's position angle in the CIRS basis, and the CIRS vectors.
+    """Return the rotation of each ICRS basis into its CIRS basis, and the CIRS vectors.
 
     Richardson-extrapolated central differences of Astropy positions along the
-    great circle through ICRS North; the angle is measured North through East
-    in the CIRS basis.
+    great circles through ICRS North and East give the images of both basis
+    vectors; the angle is the rotation part of that 2x2 map in the CIRS
+    North/East basis, ``atan2(c - b, a + d)``, written out here from the
+    images rather than taken from the code under test.
     """
-    north, _ = north_east(vectors)
+    north, east = north_east(vectors)
 
-    def difference(size: float) -> np.ndarray:
-        plus = astropy_cirs(frame, vectors * math.cos(size) + north * math.sin(size))
-        minus = astropy_cirs(frame, vectors * math.cos(size) - north * math.sin(size))
+    def difference(direction: np.ndarray, size: float) -> np.ndarray:
+        plus = astropy_cirs(
+            frame, vectors * math.cos(size) + direction * math.sin(size)
+        )
+        minus = astropy_cirs(
+            frame, vectors * math.cos(size) - direction * math.sin(size)
+        )
         return (plus - minus) / (2.0 * math.sin(size))
 
-    image = (4.0 * difference(step / 2.0) - difference(step)) / 3.0
+    def image(direction: np.ndarray) -> np.ndarray:
+        return (
+            4.0 * difference(direction, step / 2.0) - difference(direction, step)
+        ) / 3.0
+
+    north_image, east_image = image(north), image(east)
     centre = astropy_cirs(frame, vectors)
     pole = np.array([0.0, 0.0, 1.0])
-    cirs_north = pole - centre[:, 2:3] * centre
-    cirs_east = np.cross(pole, centre)
-    angle = np.arctan2(
-        np.sum(cirs_east * image, axis=-1), np.sum(cirs_north * image, axis=-1)
-    )
-    return angle, centre
+    cirs_north = unit(pole - centre[:, 2:3] * centre)
+    cirs_east = np.cross(cirs_north, centre)
+    a = np.sum(north_image * cirs_north, axis=-1)
+    c = np.sum(north_image * cirs_east, axis=-1)
+    b = np.sum(east_image * cirs_north, axis=-1)
+    d = np.sum(east_image * cirs_east, axis=-1)
+    return np.arctan2(c - b, a + d), centre
 
 
 def rodrigues(vector: np.ndarray, start: np.ndarray, end: np.ndarray) -> np.ndarray:

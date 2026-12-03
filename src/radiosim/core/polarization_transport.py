@@ -89,9 +89,9 @@ def tangent_basis_angle(
     *,
     mask: np.ndarray | None = None,
 ) -> np.ndarray:
-    """Return source-north position angles in the operational North/East basis.
+    """Return the rotation of each source's catalogue basis into the operational one.
 
-    Catalogue North is pushed through the exact derivative of the pressure-zero
+    Catalogue North and East are pushed through the exact derivative of the pressure-zero
     Astropy transform at each source (:mod:`radiosim.core.apparent_tangents`).
     This transports the local tangent, rather than a distant zenith position
     angle or a single rotation fitted to the whole sky. The result is host-side
@@ -106,18 +106,20 @@ def tangent_basis_angle(
 
     Notes
     -----
-    The angle is that of the image of catalogue North alone. Light deflection
-    by the Sun shears the map, so the images of North and East are not exactly
-    perpendicular. The rotation read from East would differ by that skew: up to
-    2e-8 rad at 90 degrees from the Sun and 2.6e-6 rad at 10 degrees, growing
-    towards it as the inverse square of the angle.
+    The angle is the physical rotation of the catalogue basis: the rotation
+    part of the map's polar decomposition (:func:`tangent_rotation_angle`),
+    from the images of both catalogue North and East.  Light deflection by the
+    Sun shears the map, so the two images are not exactly perpendicular; the
+    image of North alone would differ from the rotation by half that skew.
     """
     if mask is not None:
         coordinates = coordinates[mask]
     frame = AltAz(obstime=single_time(obstime), location=location, pressure=0 * u.hPa)
     horizontal = coordinates.transform_to(frame)
-    position, _, catalogue_north = icrs_unit_vectors(coordinates)
-    (north,) = apparent_enu_tangents(position, (catalogue_north,), frame)
+    position, catalogue_east, catalogue_north = icrs_unit_vectors(coordinates)
+    north, east = apparent_enu_tangents(
+        position, (catalogue_north, catalogue_east), frame
+    )
     hour, dec = equatorial_from_horizontal(
         alt_rad=horizontal.alt.rad,
         az_rad=horizontal.az.rad,
@@ -136,10 +138,31 @@ def tangent_basis_angle(
     operational_east = np.stack(
         (np.cos(hour), -np.sin(lat) * np.sin(hour), np.cos(lat) * np.sin(hour)), axis=-1
     )
-    return np.arctan2(
-        np.sum(north * operational_east, axis=-1),
-        np.sum(north * operational_north, axis=-1),
-    )
+    return tangent_rotation_angle(north, east, operational_north, operational_east)
+
+
+def tangent_rotation_angle(
+    north_image: npt.NDArray[np.float64],
+    east_image: npt.NDArray[np.float64],
+    target_north: npt.NDArray[np.float64],
+    target_east: npt.NDArray[np.float64],
+) -> npt.NDArray[np.float64]:
+    """Return the rotation part of a tangent map, as a position angle.
+
+    The images of the source North and East, written in the target pair, are
+    the columns of a 2x2 map ``A = [[a, b], [c, d]]``.  Its polar
+    decomposition ``A = R(angle) S`` (``S`` symmetric positive definite, since
+    the map preserves orientation) has the rotation angle
+    ``atan2(c - b, a + d)``: the physical rotation of the basis, with the
+    scale and the shear of aberration and light deflection removed.  For a
+    pure rotation by ``x`` it is ``x``.  The target pair may share one positive
+    scale per row; the images may carry any common scale.
+    """
+    a = np.sum(north_image * target_north, axis=-1)
+    c = np.sum(north_image * target_east, axis=-1)
+    b = np.sum(east_image * target_north, axis=-1)
+    d = np.sum(east_image * target_east, axis=-1)
+    return np.asarray(np.arctan2(c - b, a + d), dtype=np.float64)
 
 
 def transport_linear_stokes(
@@ -169,14 +192,14 @@ def icrs_tangent_basis_angle(
 def icrs_to_cirs_tangent_angle(
     ra_rad: npt.ArrayLike, dec_rad: npt.ArrayLike, cirs_frame: Any
 ) -> npt.NDArray[np.float64]:
-    """Return ICRS North's position angle in each source's CIRS basis.
+    """Return the rotation of each source's ICRS basis into its CIRS basis.
 
     The m-mode solver expands the sky once in the Celestial Intermediate
     Reference System frozen at the run's start, so a catalogue's ICRS Stokes
     Q and U are carried into that basis before the spin expansion.  Catalogue
     North is pushed through the exact derivative of Astropy's ICRS to CIRS map
     at each source (:func:`~radiosim.core.apparent_tangents.cirs_tangent_images`),
-    the same derivative, and the same image-of-North rule, that
+    the same derivative, and the same rotation rule, that
     :func:`tangent_basis_angle` applies for the direct solver's apparent
     basis.  The angle is measured North through East in the CIRS basis, whose
     North points toward the CIRS pole, so ``Q + i U`` gains ``exp(2j*angle)``
@@ -198,14 +221,14 @@ def icrs_to_cirs_tangent_angle(
 
     Notes
     -----
-    Like :func:`tangent_basis_angle`, this is the angle of the image of North
-    alone; light deflection shears the map, so the image of East can differ
-    from perpendicular by up to 2e-8 rad at 90 degrees from the Sun.
+    Like :func:`tangent_basis_angle`, this is the physical rotation of the
+    basis, the rotation part of the map from the images of both North and East
+    (:func:`tangent_rotation_angle`).
     """
     ra = np.atleast_1d(np.asarray(ra_rad, dtype=np.float64))
     dec = np.atleast_1d(np.asarray(dec_rad, dtype=np.float64))
-    position, _east, north = spherical_tangent_basis(ra, dec)
-    (image,) = cirs_tangent_images(position, (north,), cirs_frame)
+    position, east, north = spherical_tangent_basis(ra, dec)
+    north_image, east_image = cirs_tangent_images(position, (north, east), cirs_frame)
     target = cast(
         Any,
         SkyCoord(
@@ -223,9 +246,4 @@ def icrs_to_cirs_tangent_angle(
     pole = np.array([0.0, 0.0, 1.0])
     north_cirs = pole - centre[:, 2:3] * centre
     east_cirs = np.cross(pole, centre)
-    return np.asarray(
-        np.arctan2(
-            np.sum(east_cirs * image, axis=-1), np.sum(north_cirs * image, axis=-1)
-        ),
-        dtype=np.float64,
-    )
+    return tangent_rotation_angle(north_image, east_image, north_cirs, east_cirs)
