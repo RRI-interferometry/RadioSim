@@ -40,7 +40,6 @@ from ..containers import (
     SubtractionGateMode,
 )
 from ..containers.constants import (
-    DEFAULT_BRIGHT_CATALOG_FLUX_MIN_JY,
     DEFAULT_CONFUSION_SPECTRAL_INDEX_DIST,
 )
 from ..containers.model import SkyFormat, SkyModel
@@ -750,7 +749,7 @@ def realistic_foreground_sky(
     diffuse_kwargs: dict[str, Any] | None = None,
     bright_catalogs: str = "gleam",
     bright_catalog_kwargs: dict[str, Any] | None = None,
-    bright_catalog_flux_min_jy: float = DEFAULT_BRIGHT_CATALOG_FLUX_MIN_JY,
+    bright_catalog_flux_min_jy: float,
     confusion_flux_range_jy: tuple[float, float] | None = None,
     confusion_dn_ds: str = "franzen2019_gleam_154mhz",
     confusion_spectral_index_dist: tuple[
@@ -819,11 +818,12 @@ def realistic_foreground_sky(
         result's coverage stay whole-sky.
     bright_catalog_flux_min_jy
         Flux floor (Jy) for the bright catalog at its native reference
-        frequency. Must be at least the diffuse subtraction threshold scaled
-        to that frequency; the default (3.3 Jy) satisfies this for the default
-        ``haslam`` + ``gleam`` pair, and a lower floor raises, before any
-        request when the registry states both the diffuse subtraction and the
-        catalog's frequency. The floor also bounds the whole-sky download. A
+        frequency, sent to the catalogue as its ``flux_limit``; required, with
+        no default. Must be at least the diffuse subtraction threshold scaled
+        to that frequency (3.294 Jy for ``haslam``'s 2 Jy at 408 MHz scaled to
+        ``gleam``'s 200 MHz with ``SYNCHROTRON_SPECTRAL_INDEX``), and a lower
+        floor raises, before any request when the registry states both the
+        diffuse subtraction and the catalog's frequency. The floor also bounds the whole-sky download. A
         ``flux_limit`` in ``bright_catalog_kwargs`` replaces the floor sent to
         the loader, not the one checked.
     confusion_flux_range_jy

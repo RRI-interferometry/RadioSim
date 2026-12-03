@@ -67,7 +67,7 @@ visibility:
 execution:
   backend: numpy
   precision:
-    preset: standard
+    preset: double
   simulator: rime
   offline: false
 

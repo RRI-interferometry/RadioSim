@@ -43,7 +43,7 @@ def _bound() -> tuple[SkyModel, HealpixData, NDArray[np.float64]]:
     model = SkyModel(
         healpix=raw,
         brightness_conversion=BC.PLANCK,
-        precision=PrecisionConfig.precise(),
+        precision=PrecisionConfig.extended(),
     )
     bound = complete_model_native_identity(
         model, source_profile="radiosim_ne_iau_v1", tangent_frame=_frame()

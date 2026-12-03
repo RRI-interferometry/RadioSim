@@ -43,7 +43,7 @@ loader_registry.names()
 
 @pytest.fixture
 def precision() -> PrecisionConfig:
-    return PrecisionConfig.standard()
+    return PrecisionConfig.double()
 
 
 def _write_healpix_skyh5(
@@ -291,9 +291,15 @@ class TestHealpixBranch:
         _write_healpix_skyh5(tmp_path / "a.skyh5", 100e6)
         _write_healpix_skyh5(tmp_path / "b.skyh5", 200e6)
         loader = loader_registry.loader("skyh5_multifile")
+        files = [str(tmp_path / "a.skyh5"), str(tmp_path / "b.skyh5")]
+        sky = loader(filenames=files, precision=PrecisionConfig.double())
+        assert sky.healpix is not None
+        assert sky.healpix.maps.dtype == np.float64
         sky = loader(
-            filenames=[str(tmp_path / "a.skyh5"), str(tmp_path / "b.skyh5")],
-            precision=PrecisionConfig.standard(),
+            filenames=files,
+            precision=PrecisionConfig.double().with_overrides(
+                sky_model={"healpix_maps": "float32"}
+            ),
         )
         assert sky.healpix is not None
         assert sky.healpix.maps.dtype == np.float32
@@ -616,7 +622,7 @@ def _rayleigh_jeans_kelvin(intensity_jy_sr: float, freq_hz: float) -> float:
 
 @pytest.fixture
 def float64_precision() -> PrecisionConfig:
-    return PrecisionConfig.precise()
+    return PrecisionConfig.extended()
 
 
 def _pyradiosky_file_frequency(path: str, precision: PrecisionConfig) -> float:
@@ -1871,7 +1877,8 @@ def test_float32_maps_round_the_float64_conversion_once(
     offsets = np.arange(-4, 5) * np.spacing(centres)[:, np.newaxis]
     candidates = (centres[:, np.newaxis] + offsets).ravel()
     expected = (candidates * factor).astype(np.float32)
-    closed_form = flux_density_to_brightness_temp(candidates, freq_hz, 1.0)
+    # The floating-point closed form RadioSim used before, written out here.
+    closed_form = candidates * 299792458**2 / (2 * 1.380649e-23 * freq_hz**2) * 1e-26
     sensitive = np.flatnonzero(closed_form.astype(np.float32) != expected)
     chosen = sensitive[:_JY_SR_NPIX]
     assert chosen.size == _JY_SR_NPIX
@@ -1895,7 +1902,10 @@ def test_float32_maps_round_the_float64_conversion_once(
         else {"filenames": [str(path)]}
     )
     healpix = loader_registry.loader(loader_name)(
-        precision=PrecisionConfig.standard(), **keyword
+        precision=PrecisionConfig.double().with_overrides(
+            sky_model={"healpix_maps": "float32"}
+        ),
+        **keyword,
     ).healpix
 
     for cube in (healpix.maps, healpix.q_maps):

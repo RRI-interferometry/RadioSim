@@ -1105,6 +1105,86 @@ frequency)` step. A subclass that implemented the old methods will fail to
 instantiate rather than silently do nothing: both batched methods are
 `@abstractmethod`.
 
+## Rayleigh-Jeans conversions round once and check their inputs (2026-12-03)
+
+Every Rayleigh-Jeans conversion between jansky and kelvin multiplies by one
+factor computed exactly and rounded once, so converted values change in their
+last bits (see the changelog for the measured sizes). Callers see three API
+changes:
+
+- A frequency or solid angle that is not finite and positive raises
+  `ValueError` in `rayleigh_jeans_factor`, the new
+  `rayleigh_jeans_kelvin_per_jansky`, `flux_density_to_brightness_temp` and
+  `brightness_temp_to_flux_density` (the converters check in their
+  Rayleigh-Jeans branch; their Planck branch is unchanged). In particular,
+  K to Jy at a zero frequency or a zero solid angle used to return 0 Jy and
+  now raises; Jy to K there used to return `inf`. Pass a channel frequency and
+  a pixel area, or skip the conversion for an empty selection.
+- `ParsedBrightnessUnit` is built with `exact_scale=ExactScale(...)` instead of
+  `scale=`; `scale` is now a read-only property, the exact scale rounded once.
+- `surface_brightness_to_kelvin(..., scale=)` takes an `ExactScale` (pass
+  `parsed.exact_scale`), and `healpix_flux_row_to_brightness_temp` gained a
+  `scale=` argument of that type for the stored unit.
+
+## Precision presets renamed by content; the phase path is always float64 (2026-12-02)
+
+| Old | New | Content |
+| --- | --- | --- |
+| (none) | `single` | float32 compute, accumulation, output and sky storage; float64 phase path |
+| `fast` | `mixed` | float64 accumulation; float32 compute, output and sky storage |
+| `standard` | `double` | float64 everywhere, HEALPix map storage included (`standard` stored maps in float32) |
+| `precise`, `ultra` | `extended` | float128 compute, accumulation, output, flux and spectral index; float64 HEALPix maps |
+
+Under every preset and every custom precision the phase path is float64 and has
+no key: baseline vectors, stored source positions and their conversion,
+direction cosines, the phase argument and the phasor (complex128).
+
+What to change:
+
+- `preset: fast` → `mixed`, `preset: standard` → `double`, `preset: precise`
+  or `ultra` → `extended`, in documents, in `SimulationOverrides(precision=...)`
+  in `PrecisionInput(preset=...)` and in `resolve_precision(...)`.
+  `PrecisionConfig.fast()` and the other old factories no longer exist. Every
+  one of these routes rejects an old name with the same message naming its
+  replacement; looking up an old factory raises `AttributeError` with it.
+- Delete `execution.precision.coordinates` and `execution.precision.jones`, in
+  documents, in `PrecisionInput(...)`, `PrecisionConfig(...)` and override
+  dicts; each is rejected with guidance. If you set `jones.beam`, set `default`
+  instead: the beam is evaluated at the `default` precision.
+- Delete `execution.precision.sky_model.source_positions`; positions are always
+  float64.
+- `extended` differs from the old `precise` in that compute and output are now
+  float128 too (as in the old `ultra`), so a BeamFITS beam refuses it; for
+  float64 compute with float128 accumulation write a custom precision:
+  `{default: float64, accumulation: float128, output: float64,
+  sky_model: {flux: float64, spectral_index: float64, healpix_maps: float64}}`.
+
+The sum over sources (and over HEALPix pixels) runs at the `accumulation`
+precision on every backend: the phasor is formed in float64 and cast to the
+accumulation dtype after the exponential. Of the presets this changes only
+`single`, whose sum is complex64; it also changes, as intended, every custom
+precision with `accumulation: float32`, whose sum was complex128 before. The
+error of a float32 sum grows with the number of sources (from 9.4e-7 to 5.3e-6
+of the peak on a 20,000-source sky under `single`). `mixed` and `double` were
+bit-identical to before on the measured point and HEALPix skies, on NumPy, JAX
+and Dask.
+
+Results under `fast` (now `mixed`) change: the phase is now float64. On one
+source at 150 MHz the old phase error was 3.1e-3 rad on a 10 km baseline and
+3.3e-2 rad on 100 km; it is now at most 2.7e-8 rad.
+
+`double` stores HEALPix maps in float64 where `standard` stored them in float32,
+and an omitted `sky_model.healpix_maps` in a custom precision now means float64
+too. A HEALPix map therefore takes twice the memory: measured on a 2-channel
+NSIDE-256 map from the `extragalactic_point_sources` loader, 12.0 MiB against
+6.0 MiB. HEALPix results change by the float32 rounding of the maps (the old
+map is the new one rounded to float32; visibility cubes of the characterization
+workloads changed by at most 3e-8 of their peak). To keep float32 maps write a
+custom precision with `sky_model: {healpix_maps: float32}`. For point-source
+skies under `double` the visibilities and `scientific_sha256` are unchanged.
+`provenance_sha256` changes for every run, because the recorded precision tree
+no longer has the removed keys and names the new preset.
+
 ## `jones.T.mapping_function` is required (2026-12-02)
 
 A `jones.T` block without `mapping_function` is now rejected at schema
@@ -2921,7 +3001,9 @@ differently, with the file and line in the message:
 | No format line, first row neither numeric nor DP3's default layout | raw `ValueError`, or dropped where Stokes I was missing | `ValueError` naming both layouts |
 
 A format line with a fixed value, `Type=fixed'POINT'`, now takes no field of the
-rows (DP3's rule). A file that carries a field for such a column anyway, because
+rows (DP3's rule) under `empty_field_convention: dp3`, which such a file needs;
+under `oskar` the column takes a field and the fixed value is not used, as OSKAR
+reads it. A file that carries a field for such a column anyway, because
 the old reader needed one, must drop that field. `# (...)=format` without a
 space is a format line; it used to be a comment, and a numeric file that has one
 is now read in the columns it names.
@@ -3005,3 +3087,40 @@ source in one frame: a document that mixes frames is rejected. The PySM3
 polarized load's Stokes I now equals the unpolarized load's. The provenance
 note of a diffuse load ends with its frame and working NSIDE.
 
+## Catalogue load conventions
+
+Every VizieR and RACS catalogue load, every catalogue source in a
+configuration, and the `realistic_foreground` bright catalogue now state the
+conventions that change what they load. None has a default; a load that leaves
+one out is refused before any request, naming the choices.
+
+| Field | Where | Former behaviour | State to keep it (where possible) |
+|---|---|---|---|
+| `flux_limit` | every catalogue | 1.0 Jy, or the registry's `default_flux_limit` | the value used before |
+| `flux_quantity` | every catalogue | peak for GLEAM (`Fpwide`), VLSSr and RACS; integrated elsewhere | `peak` or `integrated` accordingly |
+| `table` | RACS | Low read sources, Mid and High components, from tables CASDA no longer serves | `sources` or `components` |
+| `row_selection` | WENSS, VLASS, MALS | `sources`, `main_sample`, DR1 `spw2`, DR2 `real` | the selection name (VLASS also offers `main_with_sidelobes`) |
+| `source_sizes` | TGSS, SUMSS, NVSS, VLASS | fitted columns loaded as intrinsic sizes | `intrinsic` keeps SUMSS and VLASS; no value keeps TGSS (beam-including axes) or NVSS (upper limits as sizes) |
+| `size_upper_limits` | NVSS under `intrinsic` | limits loaded as sizes, blank angle as 0 deg | `zero`, `half` or `limit` |
+| `resolved_test` (+ `resolved_error_multiple`) | TGSS under `intrinsic` | none | `flux_ratio`, or `size_errors` with a multiple |
+| `spectral_index` (+ `fixed_spectral_index` or `missing_spectral_index`) | every catalogue | GLEAM index or -0.8, MALS index or 0.0, -0.7 elsewhere, RACS 0 | `catalogue` with the former missing value, or `fixed` with -0.7 (RACS 0) |
+| `flagged_pointings` | MALS DR1 | flagged pointings loaded | `include` |
+| `bright_catalog_flux_min_jy` | `realistic_foreground` | 3.3 Jy | `3.3` |
+
+Two behaviours change without a field to restore them:
+
+- MALS DR1 repeat groups skip a pointing more than `winner_noise_ratio` times
+  noisier than the group's quietest (3 unless written). A very large ratio
+  gives the nearest-centre winner back.
+- A Gaussian row with unequal axes and a blank position angle is refused, and a
+  row whose minor axis exceeds its major one loads with the axes swapped and
+  the angle turned by 90 deg.
+
+Registry and API renames: `VizierCatalogEntry.major_col`, `minor_col` and
+`pa_col` are `sizes` (`CatalogSizes`); `spindex_col` and `default_spindex` are
+`spectral_index` (`CatalogSpectralIndex`, no default); `flux_col`, `flux_unit`
+and `flux_col_integer` are `fluxes` by quantity; `default_flux_limit` and
+`default_row_selection` are removed. `get_point_catalog_metadata` returns
+`spectral_index_col` and `spectral_index_error_col` instead of `spindex_col` and
+`default_spindex`. `radiosim simulate --sky-model gleam` is refused; use a YAML
+document.

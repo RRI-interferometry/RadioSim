@@ -522,7 +522,7 @@ def test_fast_healpix_preserves_pre_p_b_cast_before_scale_bytes(
         {"mode": "analytic"},
     )
     backend_kwargs = {"mode": "cpu"} if backend_name == "dask" else {}
-    backend = get_backend(backend_name, precision="fast", **backend_kwargs)
+    backend = get_backend(backend_name, precision="mixed", **backend_kwargs)
     scale = 1.0000000596046448
     healpix = _ThreePixelHealpix()
     healpix.pixel_solid_angle = scale
@@ -609,7 +609,13 @@ def test_fast_healpix_preserves_pre_p_b_cast_before_scale_bytes(
             dtype=backend.default_complex_dtype,
         )
         expected = expected * (legacy_stokes[0] / 2.0)[:, None, None]
-    expected_array = np.asarray(backend.to_numpy(expected))
+    # The solver widens the coherency to the accumulation dtype at the
+    # contraction boundary (owner ruling R3: the sum runs at ``accumulation``).
+    # The widening is exact, so a different cast/scale order still shows up
+    # as different bytes.
+    expected_array = np.asarray(backend.to_numpy(expected)).astype(
+        backend.get_complex_dtype("accumulation")
+    )
 
     assert captured_coherency[0].dtype == expected_array.dtype
     assert captured_coherency[0].tobytes() == expected_array.tobytes()

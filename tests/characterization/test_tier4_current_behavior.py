@@ -76,7 +76,7 @@ def _tiny_healpix_model() -> SkyModel:
         ),
         model_name="tier4c-time-characterization",
         brightness_conversion="rayleigh-jeans",
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
     )
 
 

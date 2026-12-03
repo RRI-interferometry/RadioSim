@@ -181,65 +181,30 @@ BASELINE_TERM_ORDER: tuple[str, ...] = ("M", "Q")
 #: ``jones.value_convention`` its complex values were written in.
 VALUE_CONVENTION_SNAPSHOT_KEY = "value_convention"
 
-#: Term letter -> the ``JonesPrecision`` field that declares its precision.
-#: Every term in ``CANONICAL_CHAIN_ORDER`` and both baseline terms has one.
-PRECISION_FIELD_BY_TERM: Mapping[str, str] = MappingProxyType(
-    {
-        "K": "geometric_phase",
-        "E": "beam",
-        "Z": "ionosphere",
-        "T": "troposphere",
-        "P": "parallactic",
-        "G": "gain",
-        "B": "bandpass",
-        "D": "polarization_leakage",
-        "C": "receptor_config",
-        "H": "basis_transform",
-        "X": "crosshand",
-        "Kd": "delay",
-        "Rc": "cable_reflection",
-        "M": "baseline_multiplicative",
-        "Q": "smearing",
-    }
-)
-
-
 # --------------------------------------------------------------- resolved model
 
 
 @dataclass(frozen=True, slots=True)
 class ResolvedJonesDtypes:
-    """The resolved per-term and accumulation precisions for one run.
+    """The resolved Jones-chain precision for one run.
 
     Parameters
     ----------
-    by_term
-        Term letter to ``(complex dtype, real dtype)``, resolved from
-        ``PrecisionConfig.jones``.  Every letter in
-        :data:`CANONICAL_CHAIN_ORDER` plus ``K``, ``M`` and ``Q`` has an entry:
-        every term declares its own precision, so none silently inherits
-        another's.
     accumulation_complex
-        The dtype the chain product is actually composed in, and the one handed
-        to every term's ``compute_jones_batch``.
+        The dtype the chain product is composed in, and the one handed to
+        every term's ``compute_jones_batch``: the ``accumulation`` precision.
 
     Notes
     -----
-    ``by_term`` is a *record*, not yet a dispatch table.  The
-    contract composes the whole chain in one dtype -- the accumulation dtype --
-    because a chain whose factors carried different precisions would have to
-    pick one at every matrix product anyway, and picking it once is the honest
-    version.  Recording the per-term resolution is what makes a later change to
-    that decision a visible one rather than a silent one.
+    The whole chain is composed in one dtype, because a chain whose factors
+    carried different precisions would have to pick one at every matrix product
+    anyway.  There are no per-term precision keys: of the removed ``jones.*``
+    precision fields only ``beam`` was read, and the beam is now evaluated at
+    the ``default`` precision.  The geometric phase ``K`` is applied outside the
+    chain and is always ``complex128``.
     """
 
-    by_term: Mapping[str, tuple[Any, Any]]
     accumulation_complex: Any
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.by_term, Mapping):
-            raise TypeError("by_term must be a mapping")
-        object.__setattr__(self, "by_term", MappingProxyType(dict(self.by_term)))
 
 
 def _recorded_value_conventions(term_snapshots: Mapping[str, Any]) -> set[str]:
@@ -363,9 +328,7 @@ class ResolvedJonesTerms:
     chain_terms: tuple[JonesTerm, ...] = ()
     baseline_terms: tuple[JonesBaselineTerm, ...] = ()
     dtypes: ResolvedJonesDtypes = field(
-        default_factory=lambda: ResolvedJonesDtypes(
-            by_term={}, accumulation_complex=np.complex128
-        )
+        default_factory=lambda: ResolvedJonesDtypes(accumulation_complex=np.complex128)
     )
     provenance: JonesProvenance = field(
         default_factory=lambda: _empty_jones_provenance()
@@ -1355,17 +1318,12 @@ def _resolve_smearing_term(
 
 
 def _resolved_dtypes(precision: PrecisionConfig | None) -> ResolvedJonesDtypes:
-    """Return the per-term and accumulation dtypes for one run."""
+    """Return the Jones-chain accumulation dtype for one run."""
     from radiosim.core.precision import PrecisionConfig as _PrecisionConfig
-    from radiosim.core.precision import get_complex_dtype, get_real_dtype
+    from radiosim.core.precision import get_complex_dtype
 
-    resolved = precision if precision is not None else _PrecisionConfig.standard()
-    by_term: dict[str, tuple[Any, Any]] = {}
-    for letter, field_name in PRECISION_FIELD_BY_TERM.items():
-        level = getattr(resolved.jones, field_name)
-        by_term[letter] = (get_complex_dtype(level), get_real_dtype(level))
+    resolved = precision if precision is not None else _PrecisionConfig.double()
     return ResolvedJonesDtypes(
-        by_term=by_term,
         accumulation_complex=get_complex_dtype(resolved.accumulation),
     )
 
@@ -1434,7 +1392,7 @@ def resolve_jones_terms(
         per-baseline error configured for a pair this run never computes would
         be a configured effect with no effect.
     precision
-        The run's precision configuration; ``None`` resolves the standard
+        The run's precision configuration; ``None`` resolves the ``double``
         preset.
     pointing_elevation_deg
         The elevation of the pointing centre, in degrees.  ``None`` reads it

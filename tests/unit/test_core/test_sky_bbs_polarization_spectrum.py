@@ -48,7 +48,7 @@ def ordinary_polynomial(stokes_i, coeffs, ratio):
 def _load(tmp_path: Path, text: str, **kwargs):
     path = tmp_path / "sky.skymodel"
     path.write_text(text, encoding="utf-8")
-    return load_bbs(str(path), precision=PrecisionConfig.standard(), **kwargs)
+    return load_bbs(str(path), precision=PrecisionConfig.double(), **kwargs)
 
 
 def _stokes(point, nu):
@@ -190,7 +190,7 @@ def _fixed_sky(**fields):
         "stokes_v": np.array([0.1, 0.2]),
         "ref_freq": np.array([NU0_HZ, NU0_HZ]),
         "fixed_polarization_mask": np.array([True, False]),
-        "precision": PrecisionConfig.standard(),
+        "precision": PrecisionConfig.double(),
     }
     values.update(fields)
     return create_from_arrays(**values)
@@ -238,7 +238,7 @@ def test_write_bbs_round_trip_of_fixed_polarization(tmp_path):
     path = tmp_path / "written.skymodel"
     write_bbs(sky, str(path))
     again = load_bbs(
-        str(path), precision=PrecisionConfig.standard(), polarization_spectrum="fixed"
+        str(path), precision=PrecisionConfig.double(), polarization_spectrum="fixed"
     )
     np.testing.assert_array_equal(again.point.fixed_polarization_mask, [True, False])
     np.testing.assert_array_equal(again.point.stokes_q, sky.point.stokes_q)
@@ -265,7 +265,7 @@ def test_write_bbs_keeps_both_readings_beside_a_rotation_measure(tmp_path):
         stokes_v=np.array([0.0]),
         rotation_measure=np.array([4.0]),
         ref_freq=np.array([NU0_HZ]),
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
     )
     from radiosim.core.sky.combine import concat_point_sources
     from radiosim.core.sky.support.point_builder import point_source_data_from_mapping
@@ -281,7 +281,7 @@ def test_write_bbs_keeps_both_readings_beside_a_rotation_measure(tmp_path):
     path = tmp_path / "written.skymodel"
     write_bbs(both, str(path))
     again = load_bbs(
-        str(path), precision=PrecisionConfig.standard(), polarization_spectrum="fixed"
+        str(path), precision=PrecisionConfig.double(), polarization_spectrum="fixed"
     )
     np.testing.assert_array_equal(
         again.point.fixed_polarization_mask, [True, False, False]

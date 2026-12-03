@@ -186,7 +186,7 @@ def _resolve(
     if beam_precision is not None:
         # Replace rather than merge: an authored preset beside explicit leaves is
         # itself a semantic contradiction and would mask the case under test.
-        data["execution"]["precision"] = {"jones": {"beam": beam_precision}}
+        data["execution"]["precision"] = {"default": beam_precision}
     return resolve_config(
         data,
         source=ConfigurationSource.for_mapping(
@@ -1259,7 +1259,7 @@ def test_the_same_beam_without_the_nested_diagnostic_keeps_extended_precision(
         beam_precision="float128",
     )
 
-    assert bundle.runtime.execution.precision.jones.beam == "float128"
+    assert bundle.runtime.execution.precision.default == "float128"
     assert bundle.runtime.beams.surface_error.default.error_beam_diagnostic is None
 
 

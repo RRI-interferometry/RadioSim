@@ -128,7 +128,7 @@ def test_full_channels_carry_their_own_frequency(
     requested = REQUESTS[request_name]
 
     sky = load_pyradiosky_file(
-        str(path), precision=PrecisionConfig.precise(), frequencies=requested
+        str(path), precision=PrecisionConfig.extended(), frequencies=requested
     )
 
     expected_freqs = FREQS_HZ if requested is None else requested
@@ -151,7 +151,7 @@ def test_full_channels_carry_their_own_frequency(
 def test_unsorted_file_loads_bit_identically_to_its_ascending_twin(
     tmp_path, order_name, request_name
 ):
-    precision = PrecisionConfig.precise()
+    precision = PrecisionConfig.extended()
     requested = REQUESTS[request_name]
     loaded = {}
     for name in ("ascending", order_name):
@@ -204,7 +204,7 @@ def test_unsorted_channels_in_other_units(
     requested = REQUESTS[request_name]
 
     sky = load_pyradiosky_file(
-        str(path), precision=PrecisionConfig.precise(), frequencies=requested
+        str(path), precision=PrecisionConfig.extended(), frequencies=requested
     )
 
     expected_freqs = FREQS_HZ if requested is None else requested
@@ -238,7 +238,7 @@ def test_subband_channels_match_the_ascending_file(tmp_path, order_name, request
     )
     requested = REQUESTS[request_name]
     sky = load_pyradiosky_file(
-        str(path), precision=PrecisionConfig.precise(), frequencies=requested
+        str(path), precision=PrecisionConfig.extended(), frequencies=requested
     )
     expected_freqs = FREQS_HZ if requested is None else requested
     np.testing.assert_array_equal(sky.healpix.frequencies, expected_freqs)
@@ -276,7 +276,7 @@ def test_file_with_duplicate_frequencies_is_rejected(tmp_path, request_name):
         match=r"duplicate\.skyh5' stores duplicate channels, at most 1 Hz apart",
     ):
         load_pyradiosky_file(
-            str(path), precision=PrecisionConfig.precise(), frequencies=requested
+            str(path), precision=PrecisionConfig.extended(), frequencies=requested
         )
 
 
@@ -313,7 +313,7 @@ def test_subband_file_with_duplicate_frequencies_is_rejected(
         r"apart \(150000000\.0 and 150000000\.0 Hz\)",
     ):
         load_pyradiosky_file(
-            str(path), precision=PrecisionConfig.precise(), frequencies=requested
+            str(path), precision=PrecisionConfig.extended(), frequencies=requested
         )
 
 
@@ -344,7 +344,7 @@ def test_near_duplicate_full_channels_are_kept_apart(tmp_path, gap_hz, request_n
     requested = {"file_axis": None, "near_pair": ascending[:2]}[request_name]
 
     sky = load_pyradiosky_file(
-        str(path), precision=PrecisionConfig.precise(), frequencies=requested
+        str(path), precision=PrecisionConfig.extended(), frequencies=requested
     )
 
     expected_freqs = ascending if requested is None else requested
@@ -372,7 +372,7 @@ def test_one_of_two_near_duplicate_full_channels_cannot_be_requested(
     ):
         load_pyradiosky_file(
             str(path),
-            precision=PrecisionConfig.precise(),
+            precision=PrecisionConfig.extended(),
             frequencies=ascending[[channel, 2]],
         )
 
@@ -385,7 +385,7 @@ def test_channels_beyond_the_match_tolerance_are_requested_one_at_a_time(
     written, ascending = _write_near_duplicate_file(path, "full", 1500.0)
     requested = ascending[[channel, 2]]
     sky = load_pyradiosky_file(
-        str(path), precision=PrecisionConfig.precise(), frequencies=requested
+        str(path), precision=PrecisionConfig.extended(), frequencies=requested
     )
     np.testing.assert_array_equal(sky.healpix.frequencies, requested)
     loaded = _loaded_on_written_pixels(sky, written)
@@ -411,7 +411,7 @@ def test_near_duplicate_subband_channels_load(tmp_path, gap_hz, request_name):
     }[request_name]
 
     sky = load_pyradiosky_file(
-        str(path), precision=PrecisionConfig.precise(), frequencies=requested
+        str(path), precision=PrecisionConfig.extended(), frequencies=requested
     )
 
     expected_freqs = ascending if requested is None else requested
@@ -532,7 +532,7 @@ def test_point_branch_spectrum_control(tmp_path, order_name):
         frame="icrs",
     ).write_skyh5(str(path))
 
-    sky = load_pyradiosky_file(str(path), precision=PrecisionConfig.precise())
+    sky = load_pyradiosky_file(str(path), precision=PrecisionConfig.extended())
 
     spectrum = sky.point.spectrum
     order = np.argsort(file_freqs)

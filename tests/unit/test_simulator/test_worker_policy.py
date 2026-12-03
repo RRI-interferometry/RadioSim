@@ -582,7 +582,7 @@ def _healpix_model(*, polarized: bool):
         ),
         model_name="tier6e-worker-invariance",
         brightness_conversion="rayleigh-jeans",
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
     )
 
 

@@ -42,7 +42,7 @@ NSIDE = 16
 
 @pytest.fixture
 def precision() -> PrecisionConfig:
-    return PrecisionConfig.precise()
+    return PrecisionConfig.extended()
 
 
 def _rj_kelvin_from_surface_brightness(

@@ -41,9 +41,8 @@ FREQUENCIES_HZ = np.array([100e6, 150e6, 220e6])
 
 
 def _precision(dtype: str = "float64") -> PrecisionConfig:
-    return PrecisionConfig.standard().with_overrides(
+    return PrecisionConfig.double().with_overrides(
         sky_model={
-            "source_positions": "float64",
             "flux": "float64",
             "spectral_index": "float64",
             "healpix_maps": dtype,

@@ -65,7 +65,7 @@ def test_stack_honours_an_interior_axis() -> None:
 
 def test_stack_preserves_the_element_dtype_exactly() -> None:
     """The solvers cast every cell to the output dtype *before* assembly."""
-    backend = get_backend("numpy", precision=PrecisionConfig.fast())
+    backend = get_backend("numpy", precision=PrecisionConfig.mixed())
     blocks = [np.zeros((2, 2, 2), dtype=np.complex64) for _ in range(3)]
 
     assert np.asarray(backend.stack(blocks)).dtype == np.dtype(np.complex64)

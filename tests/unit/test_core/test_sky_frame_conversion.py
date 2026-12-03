@@ -46,7 +46,7 @@ from radiosim.core.precision import PrecisionConfig
 from radiosim.core.sky.loaders import diffuse as diffuse_module
 from radiosim.core.sky.loaders.diffuse import load_diffuse_sky, load_pysm3
 
-PRECISE = PrecisionConfig.precise()  # float64 maps
+EXTENDED = PrecisionConfig.extended()  # float64 maps
 NATIVE_NSIDE = 128
 OUT_NSIDE = 16
 FREQ = np.array([150e6])
@@ -250,7 +250,7 @@ def _frame_kwargs(loader: Callable[..., Any], frame: str) -> dict[str, str]:
 
 def _load_haslam(nside: int = OUT_NSIDE, **kwargs: Any):
     return load_diffuse_sky(
-        model="haslam", nside=nside, frequencies=FREQ, precision=PRECISE, **kwargs
+        model="haslam", nside=nside, frequencies=FREQ, precision=EXTENDED, **kwargs
     )
 
 
@@ -394,7 +394,7 @@ def test_pysm3_polarized_and_unpolarized_paths_give_the_same_stokes_i(
         "components": "s1",
         "nside": 32,
         "frequencies": FREQ,
-        "precision": PRECISE,
+        "precision": EXTENDED,
         **_frame_kwargs(load_pysm3, "icrs"),
     }
     polarized = load_pysm3(include_polarization=True, **common)
@@ -414,7 +414,7 @@ def test_pysm3_icrs_polarization_is_the_rotated_tensor_field(
         nside=32,
         frequencies=FREQ,
         include_polarization=True,
-        precision=PRECISE,
+        precision=EXTENDED,
         **_frame_kwargs(load_pysm3, "icrs"),
     )
     rotated_tensor = _astropy_galactic_to_icrs() @ _tensor()
@@ -476,7 +476,7 @@ def test_pysm3_galactic_route_keeps_galactic_pixels_and_basis(
         frequencies=FREQ,
         include_polarization=True,
         output_frame="galactic",
-        precision=PRECISE,
+        precision=EXTENDED,
     )
     assert built == [64]  # the preset's native NSIDE
     assert sky.healpix.coordinate_frame == "galactic"
@@ -498,7 +498,7 @@ def test_pysm3_works_at_the_presets_native_nside_unless_told(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     built = _install_fake_pysm3(monkeypatch, _pysm_emission, max_nside=64)
-    common: dict[str, Any] = {"nside": 16, "frequencies": FREQ, "precision": PRECISE}
+    common: dict[str, Any] = {"nside": 16, "frequencies": FREQ, "precision": EXTENDED}
     _ = load_pysm3(components="s1", output_frame="icrs", **common)
     _ = load_pysm3(components=["s1", "d1"], output_frame="icrs", **common)
     _ = load_pysm3(components="s1", output_frame="icrs", working_nside=32, **common)
@@ -546,7 +546,7 @@ def _model(
     model = SkyModel(
         healpix=healpix,
         brightness_conversion=brightness_conversion,
-        precision=PRECISE,
+        precision=EXTENDED,
     )
     if q_map is None:
         return model
@@ -664,7 +664,7 @@ def test_conversion_refuses_a_cropped_map_and_keeps_a_same_frame_map() -> None:
         frequencies=FREQ,
         coordinate_frame="galactic",
         region=SkyRegion.sky_circle(180.0, -30.0, 20.0),
-        precision=PRECISE,
+        precision=EXTENDED,
     )
     with pytest.raises(ValueError, match="dense full-sky map"):
         _ = convert_healpix_frame(model.replace(healpix=cropped), "icrs")
@@ -807,7 +807,7 @@ def test_the_recipe_bins_its_catalog_into_a_galactic_map() -> None:
         },
         "frequencies": FREQ,
         "nside": OUT_NSIDE,
-        "precision": PRECISE,
+        "precision": EXTENDED,
     }
     with pytest.raises(ValueError, match="needs an output frame"):
         _ = realistic_foreground_sky(**common)
@@ -826,7 +826,7 @@ def test_the_recipe_bins_its_catalog_into_a_galactic_map() -> None:
         dec_deg=-30.0,
         dec_range_deg=0.0,
         reference_frequency_hz=200e6,
-        precision=PRECISE,
+        precision=EXTENDED,
     ).point
     galactic = _skycoord()(
         ra=source.ra_rad, dec=source.dec_rad, unit="rad", frame="icrs"

@@ -50,7 +50,7 @@ from radiosim.core.sky.operations.region import SkyRegion
 pyradiosky = pytest.importorskip("pyradiosky")
 h5py = pytest.importorskip("h5py")
 
-PRECISE = PrecisionConfig.precise()
+PRECISE = PrecisionConfig.extended()
 FREQS_HZ = np.array([100e6, 150e6])
 
 #: ICRS truth: ordinary directions, both sides of RA 0, and both poles.

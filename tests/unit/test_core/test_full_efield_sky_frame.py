@@ -320,7 +320,7 @@ def run_point_sky(
         stokes_u=np.asarray(stokes[:, 2], dtype=np.float64),
         stokes_v=np.asarray(stokes[:, 3], dtype=np.float64),
         reference_frequency=100e6,
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
     )
     monkeypatch.setattr(parallel, "_run_one_loader", lambda *args: sky)
     with iers.conf.set_temp("auto_download", False):

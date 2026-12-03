@@ -17,6 +17,7 @@ from ..containers.constants import (
     brightness_temp_to_flux_density,
     flux_density_to_brightness_temp,
     rayleigh_jeans_factor,
+    rayleigh_jeans_kelvin_per_jansky,
 )
 from ..containers.footprint import _normalize_coordinate_frame, _normalize_ordering
 from ..containers.spectral import (
@@ -239,7 +240,7 @@ def healpix_map_to_point_arrays(
     precision : PrecisionConfig or None
         Storage precision for the returned point arrays. When ``None`` the
         arrays are float64 (positions, flux, Stokes, ref_freq). When given,
-        positions use ``precision.sky_model.source_positions`` and
+        positions are float64 (the phase path) and
         flux/Stokes/ref_freq use ``precision.sky_model.flux`` so a
         point→HEALPix→point round-trip preserves the caller's dtype policy.
 
@@ -254,7 +255,7 @@ def healpix_map_to_point_arrays(
     if precision is None:
         from radiosim.core.precision import PrecisionConfig
 
-        precision = PrecisionConfig.standard()
+        precision = PrecisionConfig.double()
     pol_method = str(polarization_brightness_conversion).lower()
     if pol_method not in {"rayleigh-jeans", "planck"}:
         raise ValueError(
@@ -822,7 +823,7 @@ def _compute_stokes_pol_channel(
     """
     xp = np if backend is None else backend.xp
     freq_hz = float(freq)
-    rj_inv = 1.0 / rayleigh_jeans_factor(freq_hz, cfg.omega_pixel)
+    rj_inv = rayleigh_jeans_kelvin_per_jansky(freq_hz, cfg.omega_pixel)
 
     if per_channel.active:
         ch_idx = nearest_channel_index_with_warning(

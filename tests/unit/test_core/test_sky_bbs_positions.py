@@ -30,7 +30,7 @@ from radiosim.io.config import BbsSourceConfig
 def _load(tmp_path: Path, text: str, **kwargs):
     path = tmp_path / "sky.skymodel"
     path.write_text(text, encoding="utf-8")
-    return load_bbs(str(path), precision=PrecisionConfig.standard(), **kwargs)
+    return load_bbs(str(path), precision=PrecisionConfig.double(), **kwargs)
 
 
 def _degrees(sky) -> tuple[list[float], list[float]]:

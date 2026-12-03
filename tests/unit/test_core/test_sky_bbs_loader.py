@@ -29,7 +29,7 @@ def _load(
     path = tmp_path / "sky.skymodel"
     path.write_text(text, encoding="utf-8")
     return load_bbs(
-        str(path), precision=precision or PrecisionConfig.standard(), **conventions
+        str(path), precision=precision or PrecisionConfig.double(), **conventions
     )
 
 
@@ -57,7 +57,7 @@ def test_bbs_loader_parses_wsclean_format_with_metadata(tmp_path):
     sky = load_bbs(
         str(model_file),
         flux_limit=1.0,
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
     )
 
     assert sky.n_point_sources == 1
@@ -84,7 +84,7 @@ def test_bbs_loader_missing_file_has_actionable_error(tmp_path):
     missing = tmp_path / "missing.skymodel"
 
     with pytest.raises(OSError, match="Could not open BBS sky model file"):
-        load_bbs(str(missing), precision=PrecisionConfig.standard())
+        load_bbs(str(missing), precision=PrecisionConfig.double())
 
 
 # ---------------------------------------------------------------------------
@@ -131,14 +131,19 @@ def test_ra_sign_is_read_from_the_text(tmp_path, text, hours):
     ],
 )
 def test_fixed_format_value_takes_no_field(tmp_path, item):
-    """DP3 SkymodelToSourceDB.cc:760-761: a fixed column is not in the rows."""
-    point = _point(
+    """DP3 SkymodelToSourceDB.cc:760-761: a fixed column is not in the rows.
+
+    DP3 and OSKAR read a fixed column differently, so the file needs
+    empty_field_convention; dp3 is DP3's reading.
+    """
+    point = _load(
         tmp_path,
         f"# (Name, {item}, Ra, Dec, I, ReferenceFrequency='150e6', SpectralIndex) "
         "= format\n"
         "a, 10deg, 20deg, 2.0, , [-0.8]\n"
         "b, 11deg, 21deg, 3.0, 140e6, [-0.5]\n",
-    )
+        empty_field_convention="dp3",
+    ).point
     np.testing.assert_array_equal(point.ra_rad, np.deg2rad([10.0, 11.0]))
     np.testing.assert_array_equal(point.dec_rad, np.deg2rad([20.0, 21.0]))
     np.testing.assert_array_equal(point.flux, [2.0, 3.0])
@@ -154,6 +159,7 @@ def test_fixed_values_apply_to_every_row_and_set_the_header_frequency(tmp_path):
         'Orientation=fixed"12.5"\n'
         "a, 10deg, 20deg, 2.0, 30, 15\n"
         "b, 11deg, 21deg, 3.0, 40, 25\n",
+        empty_field_convention="dp3",
     )
     point = sky.point
     assert sky.reference_frequency == 74e6
@@ -167,11 +173,12 @@ def test_fixed_values_apply_to_every_row_and_set_the_header_frequency(tmp_path):
 
 
 def test_short_row_with_a_fixed_value_takes_the_defaults(tmp_path):
-    point = _point(
+    point = _load(
         tmp_path,
         "# (Name, Type=fixed'POINT', Ra, Dec, I, ReferenceFrequency='150e6') = format\n"
         "a, 10deg, 20deg, 2.0\n",
-    )
+        empty_field_convention="dp3",
+    ).point
     np.testing.assert_array_equal(point.flux, [2.0])
     np.testing.assert_array_equal(point.ref_freq, [150e6])
 
@@ -208,13 +215,16 @@ def test_double_quoted_default_is_read(tmp_path):
 def test_row_without_a_name_is_a_patch_when_type_is_fixed(tmp_path):
     """DP3 SkymodelToSourceDB.cc:895-898: no Name and a Patch defines a patch."""
     header = "# (Name, Type=fixed'POINT', Patch, Ra, Dec, I) = format\n"
-    point = _point(
+    point = _load(
         tmp_path,
         header + ", centre, 10deg, 20deg,\na, centre, 11deg, 21deg, 2.0\n",
-    )
+        empty_field_convention="dp3",
+    ).point
     np.testing.assert_array_equal(point.flux, [2.0])
     with pytest.raises(ValueError, match=r"line 2: .*neither a Name nor a Patch"):
-        _load(tmp_path, header + ", , 10deg, 20deg, 2.0\n")
+        _load(
+            tmp_path, header + ", , 10deg, 20deg, 2.0\n", empty_field_convention="dp3"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -309,7 +319,7 @@ ORDINARY_HEADER = (
     [
         (
             "a, POINT, 10deg, 20deg, 0, 0.5, 0.3, 0, 150e6, [-0.7, 0.1], false\n",
-            PrecisionConfig.standard(),
+            PrecisionConfig.double(),
             r"line 2: BBS source 'a': an ordinary-polynomial row "
             r"\(LogarithmicSI=false\) with Stokes I = 0 cannot carry Q, U or V "
             r"\(Q = 0\.5, U = 0\.3, V = 0\)",
@@ -317,13 +327,13 @@ ORDINARY_HEADER = (
         (
             "b, POINT, 10deg, 20deg, 1, 0, 0, 0, 150e6, [-0.7, 0.1], false\n"
             "z, POINT, 11deg, 21deg, 0, 0, 0, -0.25, 150e6, [-0.7, 0.1], false\n",
-            PrecisionConfig.standard(),
+            PrecisionConfig.double(),
             r"line 3: BBS source 'z': an ordinary-polynomial row "
             r"\(LogarithmicSI=false\) with Stokes I = 0 cannot carry",
         ),
         (
             "a, POINT, 10deg, 20deg, 1e-50, 0.5, 0.3, 0, 150e6, [-0.7, 0.1], false\n",
-            PrecisionConfig.fast(),
+            PrecisionConfig.mixed(),
             r"line 2: BBS source 'a': an ordinary-polynomial row "
             r"\(LogarithmicSI=false\) with Stokes I = 1e-50, which is 0 in the "
             r"float32 flux precision, cannot carry",
@@ -354,12 +364,9 @@ def test_zero_reference_ordinary_row_removed_by_the_flux_limit_loads(tmp_path):
         + "z, POINT, 11deg, 21deg, 0, 0.5, 0.3, 0, 150e6, [-0.7, 0.1], false\n",
         encoding="utf-8",
     )
-    sky = load_bbs(
-        str(path),
-        flux_limit=0.5,
-        precision=PrecisionConfig.standard(),
-        polarization_spectrum="follows_stokes_i",
-    )
+    # Only the removed row has Q and U on a spectral slope, so it is not asked
+    # for polarization_spectrum.
+    sky = load_bbs(str(path), flux_limit=0.5, precision=PrecisionConfig.double())
     assert sky.point is not None
     np.testing.assert_array_equal(sky.point.flux, [1.0])
 
@@ -378,7 +385,7 @@ def test_region_filter_refusing_a_position_names_the_line(tmp_path, dec):
     )
     region = SkyRegion.sky_circle(ra_deg=10.0, dec_deg=20.0, radius_deg=30.0)
     with pytest.raises(ValueError) as excinfo:
-        load_bbs(str(path), region=region, precision=PrecisionConfig.standard())
+        load_bbs(str(path), region=region, precision=PrecisionConfig.double())
     assert re.match(
         r".*sky\.skymodel, line 3: BBS source 'far': the region filter refuses "
         r"the position Ra = 11 deg, Dec = ",
@@ -560,8 +567,8 @@ def test_unreadable_values_name_the_file_and_the_line(tmp_path, text):
 # ---------------------------------------------------------------------------
 
 PRECISIONS = [
-    pytest.param(PrecisionConfig.standard, id="standard"),
-    pytest.param(PrecisionConfig.fast, id="fast"),
+    pytest.param(PrecisionConfig.double, id="double"),
+    pytest.param(PrecisionConfig.mixed, id="mixed"),
 ]
 
 
@@ -572,7 +579,7 @@ def _sky(n=3, *, precision=None, **fields):
         "flux": np.linspace(0.1, 3.3, n),
         "spectral_index": np.linspace(-1.1, 0.3, n),
         "reference_frequency": 125584411.621094,
-        "precision": precision or PrecisionConfig.standard(),
+        "precision": precision or PrecisionConfig.double(),
     }
     values.update(fields)
     return create_from_arrays(**values)

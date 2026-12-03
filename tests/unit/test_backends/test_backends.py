@@ -81,7 +81,7 @@ def test_the_jax_backend_name_keeps_its_pre_existing_doubled_suffix() -> None:
 
 def test_b6_precision_rejection_is_uniform_across_explicit_backends() -> None:
     """B6: explicit backends reject float128; ``auto`` diverts to NumPy."""
-    precise = PrecisionConfig.precise()
+    precise = PrecisionConfig.extended()
 
     for name in ("dask", "jax"):
         with warnings.catch_warnings(record=True) as caught:

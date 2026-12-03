@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 import re
-from typing import NotRequired, TypedDict
+from typing import NotRequired, TypedDict, cast
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -18,6 +18,7 @@ from ..containers import MonopoleConvention
 # itself lives in ``registry.footprint_assets`` (no IO in this metadata module).
 from .footprint_assets import load_catalog_footprint_asset
 from .mals_dr1_pointings import (
+    MALS_DR1_FLAGGED_POINTINGS,
     MALS_DR1_POINTINGS,
     MALS_DR1_SIGMA20_SPW2,
     MALS_DR1_SIGMA20_SPW9,
@@ -32,7 +33,13 @@ _FLUX_UNIT_DECIMAL_EXPONENT: dict[str, int] = {
     "Jy": 0,
     "Jy/beam": 0,
     "mJy": -3,
+    "mJy/beam": -3,
 }
+
+#: The two flux-density quantities a catalogue can publish, one of which every
+#: catalogue load names (``flux_quantity``): the integrated (total) flux
+#: density of a source, or its peak brightness per beam.
+FLUX_QUANTITIES: tuple[str, ...] = ("integrated", "peak")
 
 
 def _check_flux_unit(flux_unit: str, entry_type_name: str) -> None:
@@ -50,9 +57,32 @@ def _check_flux_unit(flux_unit: str, entry_type_name: str) -> None:
 
 __all__ = [
     "CASDA_TAP_URL",
+    "FLUX_QUANTITIES",
+    "BeamConvolvedSizes",
+    "CatalogFluxColumn",
+    "CatalogSizes",
+    "DuplicatePartnerRule",
+    "GMRT_LATITUDE_DEG",
+    "RESOLVED_TESTS",
+    "SIZE_UPPER_LIMIT_RULES",
+    "SOURCE_SIZES",
+    "VLASS_QUALITY_BITS",
+    "VLASS_QUALITY_MAX",
+    "flag_values_without_bits",
+    "FLAGGED_POINTING_RULES",
+    "FlaggedImage",
+    "SCREENING_CRITERIA",
+    "SPECTRAL_INDEX_POLICIES",
+    "CatalogSpectralIndex",
+    "IndexScreening",
+    "index_config_fields",
+    "size_config_fields",
+    "OuterFluxReport",
     "DIFFUSE_MODELS",
     "DIFFUSE_SKY_LOADER_REGISTRY",
     "RACS_CATALOGS",
+    "RACS_TABLE_KINDS",
+    "RacsTable",
     "VIZIER_POINT_CATALOGS",
     "DiffuseModelEntry",
     "RacsCatalogEntry",
@@ -69,6 +99,7 @@ __all__ = [
     "j2000_name_position_deg",
     "load_catalog_footprint_asset",
     "racs_loader_registration",
+    "resolve_flux_column",
     "vizier_family_loader_registration",
     "vizier_simple_loader_registration",
 ]
@@ -109,34 +140,6 @@ class _CatalogBase(BaseModel):
     config_fields: dict[str, str] = Field(
         default_factory=dict, description="Config field to loader kwarg mapping"
     )
-
-    @property
-    def flux_unit_decimal_exponent(self) -> int:
-        """Power of ten that converts the catalog's native flux unit to Jy.
-
-        Looked up from :data:`_FLUX_UNIT_DECIMAL_EXPONENT` using the entry's
-        declared ``flux_unit``.  Subclasses without a ``flux_unit`` field raise
-        ``AttributeError``.
-        """
-        unit = getattr(self, "flux_unit", None)
-        if unit is None:
-            raise AttributeError(
-                f"{type(self).__name__} has no flux_unit; "
-                "flux_unit_decimal_exponent only applies to catalog entries."
-            )
-        try:
-            return _FLUX_UNIT_DECIMAL_EXPONENT[unit]
-        except KeyError as exc:
-            raise ValueError(
-                f"Unknown flux_unit {unit!r} on {type(self).__name__}; "
-                f"supported units: {sorted(_FLUX_UNIT_DECIMAL_EXPONENT)}"
-            ) from exc
-
-    @property
-    def flux_unit_conversion_factor(self) -> float:
-        """Nearest double to the factor that converts the native flux unit to
-        Jy (RACS; the VizieR loader uses :attr:`flux_unit_decimal_exponent`)."""
-        return float(f"1e{self.flux_unit_decimal_exponent}")
 
 
 class DiffuseModelEntry(_CatalogBase):
@@ -199,6 +202,385 @@ class DiffuseModelEntry(_CatalogBase):
             "Reference frequency (Hz) at which ``source_subtracted_above_jy`` was evaluated."
         ),
     )
+
+
+class CatalogFluxColumn(BaseModel):
+    """One flux-density column of a catalogue, for one ``flux_quantity``.
+
+    ``column`` is read in ``unit``. An integrated column may name a
+    ``fallback_column`` (same unit) that a row's integrated flux is taken from
+    where ``column`` is blank: GLEAM's fitted 200 MHz flux ``Fintfit200`` is
+    missing where the spectral fit failed, and those rows have the wideband
+    image's ``Fintwide``. The two are different normalisations in one sky, so
+    a load reports how many rows used the fallback. ``faintest`` is the
+    smallest positive value the catalogue lists in ``column`` (in ``unit``,
+    measured on the CfA mirror, 2026-12-03; None where not measured), the
+    survey's depth as a flux-limit error message names it; some catalogues
+    also list zero or negative fluxes.
+    """
+
+    model_config = {"frozen": True}
+
+    column: str = Field(..., min_length=1, description="Flux column name")
+    unit: str = Field(..., description="Unit of the column ('Jy', 'mJy', ...)")
+    integer: bool = Field(
+        default=False,
+        description=(
+            "True when the server serves the column as integers (WENSS, int32 "
+            "mJy). VizieR rejects a constraint with a fraction on such a column "
+            "(``Unrecognisable token``), so the loader sends the flux cut as an "
+            "integer; a load raises if the served type is not the declared one."
+        ),
+    )
+    fallback_column: str | None = Field(
+        default=None,
+        min_length=1,
+        description=(
+            "Column (same unit) a row's flux is read from where ``column`` is "
+            "blank; integrated columns only"
+        ),
+    )
+    faintest: float | None = Field(
+        default=None,
+        allow_inf_nan=False,
+        description=(
+            "Smallest positive value the catalogue lists in ``column``, in ``unit``"
+        ),
+    )
+    description: str = Field(
+        ..., min_length=1, description="What the column holds, with its source"
+    )
+
+    @model_validator(mode="after")
+    def _validate_unit(self) -> CatalogFluxColumn:
+        _check_flux_unit(self.unit, f"CatalogFluxColumn({self.column!r})")
+        if self.fallback_column == self.column:
+            raise ValueError(
+                f"CatalogFluxColumn({self.column!r}): fallback_column repeats column"
+            )
+        return self
+
+    @property
+    def decimal_exponent(self) -> int:
+        """Power of ten that converts the column's unit to Jy (or Jy/beam)."""
+        return _FLUX_UNIT_DECIMAL_EXPONENT[self.unit]
+
+    @property
+    def conversion_factor(self) -> float:
+        """Nearest double to the factor that converts the column's unit to Jy."""
+        return float(f"1e{self.decimal_exponent}")
+
+    @property
+    def columns(self) -> tuple[str, ...]:
+        """The column and, when set, its fallback column."""
+        if self.fallback_column is None:
+            return (self.column,)
+        return (self.column, self.fallback_column)
+
+
+def _first_sentence(text: str) -> str:
+    """The first sentence of a description, for a short error message."""
+    head, _, _ = text.partition(". ")
+    return head.rstrip(".")
+
+
+def _check_fluxes(fluxes: dict[str, CatalogFluxColumn], where: str) -> None:
+    """Refuse a flux map without a column or with a key other than a quantity."""
+    if not fluxes:
+        raise ValueError(f"{where}: fluxes needs at least one flux quantity")
+    unknown = sorted(set(fluxes) - set(FLUX_QUANTITIES))
+    if unknown:
+        raise ValueError(
+            f"{where}: fluxes keys must be among {FLUX_QUANTITIES}, got {unknown}"
+        )
+    peak = fluxes.get("peak")
+    if peak is not None and peak.fallback_column is not None:
+        raise ValueError(f"{where}: a peak column takes no fallback_column")
+
+
+def resolve_flux_column(
+    fluxes: dict[str, CatalogFluxColumn], flux_quantity: object, *, catalog: str
+) -> CatalogFluxColumn:
+    """The column of ``flux_quantity`` in ``fluxes``; raises naming what exists.
+
+    ``flux_quantity`` is required, with no default: ``None`` raises, naming the
+    quantities the catalogue offers.
+    """
+    offered = [q for q in FLUX_QUANTITIES if q in fluxes]
+    if flux_quantity is None:
+        raise ValueError(
+            f"{catalog}: flux_quantity is required, with no default: give "
+            f"{' or '.join(repr(q) for q in offered)} ("
+            + "; ".join(f"{q}: {fluxes[q].column}" for q in offered)
+            + ")"
+        )
+    if flux_quantity not in FLUX_QUANTITIES:
+        raise ValueError(
+            f"{catalog}: flux_quantity must be 'integrated' or 'peak', got "
+            f"{flux_quantity!r}"
+        )
+    column = fluxes.get(str(flux_quantity))
+    if column is None:
+        raise ValueError(
+            f"{catalog}: the catalogue has no {flux_quantity} flux column; it "
+            f"publishes {' and '.join(offered)} flux only ("
+            + ", ".join(fluxes[q].column for q in offered)
+            + ")"
+        )
+    return column
+
+
+class DuplicatePartnerRule(BaseModel):
+    """How a catalogue marks the two entries of a component it lists twice,
+    for the stated option of loading the non-preferred entry instead.
+
+    A row whose ``flag_column`` is ``preferred_value`` is the authors'
+    preferred entry of a duplicated component, one with ``other_value`` the
+    other entry; the two lie within ``radius_arcsec`` of each other. With the
+    option on, a load takes the other entry where the preferred one is an
+    empty island (``empty_column`` = ``empty_value``) or fails the row
+    selection and the other entry would pass it.
+    """
+
+    model_config = {"frozen": True}
+
+    flag_column: str = Field(..., min_length=1)
+    preferred_value: int
+    other_value: int
+    radius_arcsec: float = Field(..., gt=0.0, allow_inf_nan=False)
+    empty_column: str = Field(..., min_length=1)
+    empty_value: str = Field(..., min_length=1)
+    description: str = Field(..., min_length=1)
+
+
+class OuterFluxReport(BaseModel):
+    """What a load reports about rows far from their pointing centre.
+
+    A load of the catalogue reports how many loaded rows, and how much of
+    their flux, have ``column`` above ``max_value`` (in ``unit``), and states
+    ``statement``; the report is logged and recorded in provenance ``notes``.
+    """
+
+    model_config = {"frozen": True}
+
+    column: str = Field(..., min_length=1)
+    max_value: float = Field(..., gt=0.0, allow_inf_nan=False)
+    unit: str = Field(..., min_length=1)
+    statement: str = Field(..., min_length=1)
+
+
+#: ``source_sizes``: load each row's intrinsic (beam-deconvolved) Gaussian
+#: size, or load every row as a point.
+SOURCE_SIZES = ("intrinsic", "none")
+#: ``size_upper_limits``: how an axis the catalogue gives only as an upper
+#: limit loads: as 0, as half the limit, or as the limit.
+SIZE_UPPER_LIMIT_RULES = ("zero", "half", "limit")
+#: ``resolved_test``: how a row of a catalogue whose sizes include the beam is
+#: judged resolved (and so deconvolved) or unresolved (and so a point).
+RESOLVED_TESTS = ("size_errors", "flux_ratio")
+
+#: Latitude of the GMRT in degrees (19 deg 05' 47.5"), the declination that
+#: divides the TGSS ADR1 circular mosaic beam from its elongated one.
+GMRT_LATITUDE_DEG = 19.0 + 5.0 / 60.0 + 47.5 / 3600.0
+
+
+class BeamConvolvedSizes(BaseModel):
+    """How a catalogue whose fitted sizes include the restoring beam is
+    deconvolved (TGSS ADR1).
+
+    North of ``min_dec_deg`` the beam is a circle of FWHM ``beam_arcsec``, so a
+    resolved row's intrinsic axes are ``sqrt(fitted**2 - beam_arcsec**2)``
+    (0 where the fitted axis is not above the beam) at the fitted position
+    angle. South of it the catalogue's mosaic beam is elongated by a factor
+    set by each mosaic centre's declination; the table names each row's
+    mosaic (``Mosaic``) but not where its centre lies. That beam is never
+    smaller than the circle, so a row judged unresolved against the circle
+    is a point there too; a load that would deconvolve a row there is
+    refused.
+
+    A row is judged resolved by one of two stated tests (``resolved_test``):
+
+    - ``size_errors``: the fitted major axis exceeds the beam by more than a
+      stated multiple (``resolved_error_multiple``) of its error
+      ``major_error_col``.
+    - ``flux_ratio``: the survey paper's test, ``total / peak > ratio_centre
+      + 2 sigma`` with ``sigma**2 = ratio_floor**2 + (snr_coefficient *
+      SNR**snr_exponent)**2`` and ``SNR = peak / noise``.
+    """
+
+    model_config = {"frozen": True}
+
+    beam_arcsec: float = Field(..., gt=0.0, allow_inf_nan=False)
+    min_dec_deg: float = Field(..., ge=-90.0, le=90.0)
+    major_error_col: str = Field(..., min_length=1)
+    total_col: str = Field(..., min_length=1)
+    peak_col: str = Field(..., min_length=1)
+    noise_col: str = Field(..., min_length=1)
+    ratio_centre: float = Field(..., gt=0.0, allow_inf_nan=False)
+    ratio_floor: float = Field(..., gt=0.0, allow_inf_nan=False)
+    snr_coefficient: float = Field(..., gt=0.0, allow_inf_nan=False)
+    snr_exponent: float = Field(..., allow_inf_nan=False)
+    description: str = Field(..., min_length=1)
+
+
+class CatalogSizes(BaseModel):
+    """A catalogue's Gaussian size columns, and what they mean.
+
+    ``major_col`` / ``minor_col`` are FWHM in arcsec and ``pa_col`` the major
+    axis position angle in degrees. With ``beam_convolved`` None the columns
+    are already intrinsic (deconvolved by the catalogue). ``major_limit_col``
+    and ``minor_limit_col`` (given together) are flag columns marking an axis
+    the catalogue gives only as an upper limit (``<``).
+    """
+
+    model_config = {"frozen": True}
+
+    major_col: str = Field(..., min_length=1)
+    minor_col: str = Field(..., min_length=1)
+    pa_col: str = Field(..., min_length=1)
+    major_limit_col: str | None = None
+    minor_limit_col: str | None = None
+    beam_convolved: BeamConvolvedSizes | None = None
+    description: str = Field(..., min_length=1)
+
+    @model_validator(mode="after")
+    def _check_limits(self) -> CatalogSizes:
+        if (self.major_limit_col is None) != (self.minor_limit_col is None):
+            raise ValueError(
+                "CatalogSizes: major_limit_col and minor_limit_col are given "
+                "together or not at all"
+            )
+        if self.beam_convolved is not None and self.major_limit_col is not None:
+            raise ValueError(
+                "CatalogSizes: beam-convolved sizes with upper-limit flags are "
+                "not supported"
+            )
+        return self
+
+    @property
+    def has_upper_limits(self) -> bool:
+        """Whether the catalogue flags axes that are only upper limits."""
+        return self.major_limit_col is not None
+
+
+#: ``spectral_index``: the catalogue's published index, one stated index
+#: for every row, or the published index where it passes stated criteria.
+SPECTRAL_INDEX_POLICIES = ("catalogue", "fixed", "screened")
+
+#: The stated criteria of ``spectral_index: screened``.
+SCREENING_CRITERIA = (
+    "max_spectral_index_error",
+    "min_signal_to_noise",
+    "max_pointing_distance_arcmin",
+)
+
+
+class IndexScreening(BaseModel):
+    """The columns ``spectral_index: screened`` reads (MALS DR2).
+
+    A row's catalogue index is kept only if it passes every stated criterion:
+    its error (the index's ``error_col``) at most ``max_spectral_index_error``,
+    ``peak_col / noise_col`` (the catalogue's signal-to-noise) at least
+    ``min_signal_to_noise``, and ``distance_col`` (arcmin from the pointing
+    centre) at most ``max_pointing_distance_arcmin``. Otherwise
+    ``fallback_col`` is used where it is present, its error
+    ``fallback_error_col`` is not ``failed_fit_error`` (the catalogue's flag
+    for a failed fit) and, under an error criterion, within it.
+    """
+
+    model_config = {"frozen": True}
+
+    peak_col: str = Field(..., min_length=1)
+    noise_col: str = Field(..., min_length=1)
+    distance_col: str = Field(..., min_length=1)
+    fallback_col: str = Field(..., min_length=1)
+    fallback_error_col: str = Field(..., min_length=1)
+    failed_fit_error: float = Field(..., allow_inf_nan=False)
+    description: str = Field(..., min_length=1)
+
+
+class CatalogSpectralIndex(BaseModel):
+    """A catalogue's published spectral index column, its error column, and
+    the columns that screen it (or None)."""
+
+    model_config = {"frozen": True}
+
+    column: str = Field(..., min_length=1)
+    error_col: str | None = None
+    screening: IndexScreening | None = None
+    description: str = Field(..., min_length=1)
+
+
+def index_config_fields(index: CatalogSpectralIndex | None) -> dict[str, str]:
+    """The spectral-index config fields of a catalogue whose published index
+    is ``index``: ``spectral_index`` and ``fixed_spectral_index`` on every
+    catalogue, ``missing_spectral_index`` where it publishes an index, and
+    the screening criteria where it can be screened."""
+    names = ["spectral_index", "fixed_spectral_index"]
+    if index is not None:
+        names.append("missing_spectral_index")
+        if index.screening is not None:
+            names.extend(SCREENING_CRITERIA)
+    return {name: name for name in names}
+
+
+def _with_index_fields(data: object, index_key: str = "spectral_index") -> object:
+    """Entry data whose ``config_fields`` also name the spectral-index fields
+    its published index implies (every catalogue states a policy)."""
+    if not isinstance(data, dict):
+        return data
+    raw: dict[str, object] = dict(cast("dict[str, object]", data))
+    index = raw.get(index_key)
+    fields = raw.get("config_fields")
+    if fields is None:
+        return raw
+    assert isinstance(fields, dict)
+    merged: dict[str, str] = dict(cast("dict[str, str]", fields))
+    merged.update(
+        index_config_fields(index if isinstance(index, CatalogSpectralIndex) else None)
+    )
+    raw["config_fields"] = merged
+    return raw
+
+
+_SIZE_CONFIG_FIELDS = (
+    "source_sizes",
+    "size_upper_limits",
+    "resolved_test",
+    "resolved_error_multiple",
+)
+
+
+def size_config_fields(sizes: CatalogSizes | None) -> dict[str, str]:
+    """The config fields a catalogue with ``sizes`` exposes: ``source_sizes``
+    on any catalogue with size columns, ``size_upper_limits`` where axes may
+    be upper limits, and ``resolved_test`` / ``resolved_error_multiple`` where
+    the sizes include the beam."""
+    if sizes is None:
+        return {}
+    names = ["source_sizes"]
+    if sizes.has_upper_limits:
+        names.append("size_upper_limits")
+    if sizes.beam_convolved is not None:
+        names.extend(["resolved_test", "resolved_error_multiple"])
+    return {name: name for name in names}
+
+
+#: ``flagged_pointings``: load the rows of the pointings the catalogue's
+#: authors flag, or drop them.
+FLAGGED_POINTING_RULES = ("include", "exclude")
+
+
+class FlaggedImage(BaseModel):
+    """An image (pointing) the catalogue's authors flag, the row selections
+    (spectral windows) the flag concerns, and why."""
+
+    model_config = {"frozen": True}
+
+    name: str = Field(..., min_length=1)
+    flag: str = Field(..., min_length=1)
+    selections: tuple[str, ...] = Field(..., min_length=1)
+    reason: str = Field(..., min_length=1)
 
 
 class VizierRowRule(BaseModel):
@@ -460,6 +842,17 @@ class VizierRepeatDetections(BaseModel):
             "Largest ratio of a claiming image's noise to the row's own image's noise"
         ),
     )
+    winner_noise_ratio: float | None = Field(
+        default=None,
+        gt=0.0,
+        allow_inf_nan=False,
+        description=(
+            "With ``image_noise``: before a repeat group keeps the image of its "
+            "nearest-centre detection, an image whose noise exceeds this ratio "
+            "times the quietest member image's noise is dropped from the "
+            "choice. None: the nearest-centre detection alone decides"
+        ),
+    )
     description: str = Field(
         ...,
         min_length=1,
@@ -468,6 +861,10 @@ class VizierRepeatDetections(BaseModel):
 
     @model_validator(mode="after")
     def _validate_coverage_rule(self) -> VizierRepeatDetections:
+        if self.winner_noise_ratio is not None and not self.image_noise:
+            raise ValueError(
+                "VizierRepeatDetections: winner_noise_ratio needs image_noise"
+            )
         footprints = [
             footprint
             for footprint in (self.image_half_side_arcsec, self.image_semi_axes_arcsec)
@@ -541,8 +938,8 @@ class VizierSurveyPart(BaseModel):
     (:attr:`VizierRowSelection.keep_part_overlap`). Each is ``(RA, Dec,
     flux)``: the row's right ascension in units of 0.01 s of time and
     declination in units of 0.1 arcsec, as VizieR prints them (``hh mm
-    ss.ss``, ``+dd mm ss.s``), and its flux as an integer in the catalog's
-    flux unit. The list is packaged rather than worked out from the rows a
+    ss.ss``, ``+dd mm ss.s``), and its flux as an integer in the unit of the
+    parts' ``key_flux_column``. The list is packaged rather than worked out from the rows a
     load fetches, so the rows a region loads do not depend on what lies
     just outside it.
     """
@@ -563,7 +960,7 @@ class VizierSurveyPart(BaseModel):
         default=(),
         description=(
             "Rows of this part whose sources another part lists too, as (RA in "
-            "0.01 s of time, Dec in 0.1 arcsec, flux in catalog units)"
+            "0.01 s of time, Dec in 0.1 arcsec, flux in key_flux_column units)"
         ),
     )
 
@@ -593,6 +990,15 @@ class VizierSurveyParts(BaseModel):
 
     column: str = Field(
         ..., min_length=1, description="Column whose value names a row's part"
+    )
+    key_flux_column: str = Field(
+        ...,
+        min_length=1,
+        description=(
+            "Integer flux column whose value, with the row's printed position, "
+            "names a row in ``superseded_rows`` (whatever flux_quantity a load "
+            "uses)"
+        ),
     )
     parts: tuple[VizierSurveyPart, ...] = Field(
         ..., min_length=2, description="The survey parts the catalogue joins"
@@ -652,6 +1058,15 @@ class VizierRowSelection(BaseModel):
             "footprints and noise)."
         ),
     )
+    partner_rules: tuple[VizierRowRule, ...] | None = Field(
+        default=None,
+        description=(
+            "The rules a non-preferred duplicate entry must pass to stand in "
+            "for its preferred entry under ``load_duplicate_partners``, where "
+            "the selection's own rules cannot apply to it (VLASS MainSample "
+            "requires DupFlag < 2); None: the selection's own rules"
+        ),
+    )
     keep_part_overlap: bool = Field(
         default=False,
         description=(
@@ -697,6 +1112,7 @@ class VizierCatalogEntry(_CatalogBase):
     config_fields: dict[str, str] = Field(
         default_factory=lambda: {
             "flux_limit": "flux_limit",
+            "flux_quantity": "flux_quantity",
             "max_rows": "max_rows",
             "allow_full_catalog": "allow_full_catalog",
             "vizier_host": "vizier_host",
@@ -705,25 +1121,20 @@ class VizierCatalogEntry(_CatalogBase):
     )
     ra_col: str = Field(..., description="RA column name in the catalog")
     dec_col: str = Field(..., description="Declination column name")
-    flux_col: str = Field(..., description="Flux density column name")
-    flux_unit: str = Field(
-        "Jy", description="Unit of flux column ('Jy', 'mJy', 'Jy/beam')"
-    )
-    flux_col_integer: bool = Field(
-        False,
+    fluxes: dict[str, CatalogFluxColumn] = Field(
+        ...,
         description=(
-            "True when VizieR serves ``flux_col`` as an integer column (WENSS "
-            "``Sint``, int32 mJy). VizieR rejects a constraint with a fraction "
-            "on such a column (``Unrecognisable token``), so the loader sends "
-            "the flux cut as an integer; a load raises if the served column's "
-            "type is not the declared one."
+            "The catalogue's flux columns by ``flux_quantity`` ('integrated', "
+            "'peak'); a load names the quantity, and a quantity the catalogue "
+            "does not publish is refused"
         ),
     )
-    spindex_col: str | None = Field(
-        default=None, description="Spectral index column (None if unavailable)"
-    )
-    default_spindex: float = Field(
-        -0.7, description="Default spectral index when column is missing or NaN"
+    spectral_index: CatalogSpectralIndex | None = Field(
+        default=None,
+        description=(
+            "The catalogue's published spectral index, or None (a load then "
+            "states ``spectral_index: fixed``); no catalogue has a built-in index"
+        ),
     )
     freq_mhz: float = Field(
         ...,
@@ -747,17 +1158,33 @@ class VizierCatalogEntry(_CatalogBase):
         False, description="True if coordinates are sexagesimal strings"
     )
     coord_frame: str = Field("icrs", description="Coordinate frame ('icrs' or 'fk4')")
-    major_col: str | None = Field(
-        default=None, description="Major axis column for Gaussian sources"
+    sizes: CatalogSizes | None = Field(
+        default=None,
+        description=(
+            "The catalogue's Gaussian size columns and what they mean, or None "
+            "(every row loads as a point, and ``source_sizes`` is refused)"
+        ),
     )
-    minor_col: str | None = Field(
-        default=None, description="Minor axis column for Gaussian sources"
+    duplicate_partners: DuplicatePartnerRule | None = Field(
+        default=None,
+        description=(
+            "How duplicated entries pair up, for the stated option "
+            "``load_duplicate_partners`` (VLASS), or None"
+        ),
     )
-    pa_col: str | None = Field(
-        default=None, description="Position angle column for Gaussian sources"
+    flagged_images: tuple[FlaggedImage, ...] = Field(
+        default=(),
+        description=(
+            "Images the authors flag (MALS DR1), for the required "
+            "``flagged_pointings`` statement; empty: the statement is refused"
+        ),
     )
-    default_flux_limit: float = Field(
-        1.0, description="Default minimum flux density in Jy for the loader"
+    outer_flux_report: OuterFluxReport | None = Field(
+        default=None,
+        description=(
+            "A load-time report of how much of the loaded flux lies beyond a "
+            "distance from the row's pointing centre (MALS DR2), or None"
+        ),
     )
     beam_fwhm_arcsec: float | None = Field(
         default=None,
@@ -798,10 +1225,6 @@ class VizierCatalogEntry(_CatalogBase):
             "``row_selection`` argument; empty when the catalog offers none."
         ),
     )
-    default_row_selection: str | None = Field(
-        default=None,
-        description="Selection applied when the user names none",
-    )
     repeat_detections: VizierRepeatDetections | None = Field(
         default=None,
         description=(
@@ -819,9 +1242,22 @@ class VizierCatalogEntry(_CatalogBase):
     )
 
     @model_validator(mode="after")
-    def _validate_flux_unit(self) -> VizierCatalogEntry:
-        _check_flux_unit(self.flux_unit, "VizierCatalogEntry")
+    def _validate_fluxes(self) -> VizierCatalogEntry:
+        _check_fluxes(self.fluxes, f"VizierCatalogEntry({self.vizier_id})")
         return self
+
+    def resolve_flux(self, flux_quantity: object) -> CatalogFluxColumn:
+        """The flux column of ``flux_quantity`` (:func:`resolve_flux_column`)."""
+        return resolve_flux_column(
+            self.fluxes, flux_quantity, catalog=f"Catalog {self.vizier_id}"
+        )
+
+    @property
+    def flux_columns(self) -> tuple[str, ...]:
+        """Every flux column the entry names, fallbacks included."""
+        return tuple(
+            dict.fromkeys(c for flux in self.fluxes.values() for c in flux.columns)
+        )
 
     @model_validator(mode="after")
     def _validate_vizier_table(self) -> VizierCatalogEntry:
@@ -831,6 +1267,37 @@ class VizierCatalogEntry(_CatalogBase):
             raise ValueError(
                 f"VizierCatalogEntry({self.vizier_id}): vizier_table "
                 f"{self.vizier_table!r} is not a table of that catalogue"
+            )
+        return self
+
+    @model_validator(mode="before")
+    @classmethod
+    def _add_index_fields(cls, data: object) -> object:
+        if isinstance(data, dict) and "config_fields" not in data:
+            data = {
+                **cast("dict[str, object]", data),
+                "config_fields": {
+                    "flux_limit": "flux_limit",
+                    "flux_quantity": "flux_quantity",
+                    "max_rows": "max_rows",
+                    "allow_full_catalog": "allow_full_catalog",
+                    "vizier_host": "vizier_host",
+                },
+            }
+        return _with_index_fields(cast(object, data))
+
+    @model_validator(mode="after")
+    def _validate_size_fields(self) -> VizierCatalogEntry:
+        expected = size_config_fields(self.sizes)
+        present = {
+            name: field
+            for name, field in self.config_fields.items()
+            if name in _SIZE_CONFIG_FIELDS
+        }
+        if present != expected:
+            raise ValueError(
+                f"VizierCatalogEntry({self.vizier_id}): the size config fields "
+                f"{present} do not match its sizes, which need {expected}"
             )
         return self
 
@@ -862,23 +1329,12 @@ class VizierCatalogEntry(_CatalogBase):
     @model_validator(mode="after")
     def _validate_row_selections(self) -> VizierCatalogEntry:
         if self.row_selections:
-            if self.default_row_selection not in self.row_selections:
-                raise ValueError(
-                    f"VizierCatalogEntry({self.vizier_id}): default_row_selection "
-                    f"{self.default_row_selection!r} is not one of "
-                    f"{sorted(self.row_selections)}"
-                )
             if self.config_fields.get("row_selection") != "row_selection":
                 raise ValueError(
                     f"VizierCatalogEntry({self.vizier_id}): a catalog with "
                     "row_selections must expose config field 'row_selection'"
                 )
         else:
-            if self.default_row_selection is not None:
-                raise ValueError(
-                    f"VizierCatalogEntry({self.vizier_id}): default_row_selection "
-                    "is set but row_selections is empty"
-                )
             if "row_selection" in self.config_fields:
                 raise ValueError(
                     f"VizierCatalogEntry({self.vizier_id}): config field "
@@ -889,19 +1345,23 @@ class VizierCatalogEntry(_CatalogBase):
         candidate_sets = [()] + [s.rules for s in self.row_selections.values()]
         for extra in candidate_sets:
             columns = [rule.column for rule in (*self.required_row_rules, *extra)]
-            if self.flux_col in columns or len(columns) != len(set(columns)):
+            if set(self.flux_columns) & set(columns) or len(columns) != len(
+                set(columns)
+            ):
                 raise ValueError(
                     f"VizierCatalogEntry({self.vizier_id}): row rule columns "
-                    f"{columns} repeat a column or the flux column "
-                    f"{self.flux_col!r}"
+                    f"{columns} repeat a column or a flux column "
+                    f"{list(self.flux_columns)}"
                 )
         return self
 
-    def resolve_row_rules(self, row_selection: str | None) -> tuple[VizierRowRule, ...]:
-        """Return the required rules plus the rules of ``row_selection``.
+    def resolve_selection_name(self, row_selection: str | None) -> str | None:
+        """The name of the row selection a load uses.
 
-        ``None`` selects :attr:`default_row_selection`. A catalog without
-        named selections accepts only ``None`` and returns its required rules.
+        A catalogue offering more than one selection requires it, with no
+        default: ``None`` raises, naming each selection and what it keeps. A
+        catalogue with one selection uses it; one with none accepts only
+        ``None`` and gives ``None``. An unknown name raises.
         """
         if not self.row_selections:
             if row_selection is not None:
@@ -909,13 +1369,31 @@ class VizierCatalogEntry(_CatalogBase):
                     f"Catalog {self.vizier_id} has no row selections; "
                     f"got row_selection={row_selection!r}"
                 )
-            return self.required_row_rules
-        name = self.default_row_selection if row_selection is None else row_selection
-        if name not in self.row_selections:
+            return None
+        if row_selection is None:
+            if len(self.row_selections) == 1:
+                return next(iter(self.row_selections))
+            raise ValueError(
+                f"Catalog {self.vizier_id}: row_selection is required, with no "
+                "default; give one of: "
+                + "; ".join(
+                    f"{name!r} ({_first_sentence(selection.description)})"
+                    for name, selection in self.row_selections.items()
+                )
+            )
+        if row_selection not in self.row_selections:
             raise ValueError(
                 f"Unknown row_selection {row_selection!r} for catalog "
                 f"{self.vizier_id}. Available: {sorted(self.row_selections)}"
             )
+        return row_selection
+
+    def resolve_row_rules(self, row_selection: str | None) -> tuple[VizierRowRule, ...]:
+        """Return the required rules plus the rules of ``row_selection``,
+        resolved by :meth:`resolve_selection_name`."""
+        name = self.resolve_selection_name(row_selection)
+        if name is None:
+            return self.required_row_rules
         return (*self.required_row_rules, *self.row_selections[name].rules)
 
     def resolve_freq_mhz(self, row_selection: str | None) -> float:
@@ -923,10 +1401,9 @@ class VizierCatalogEntry(_CatalogBase):
 
         The selection's own ``freq_mhz`` when it names one, else the catalog's
         ``freq_mhz``. ``row_selection`` is resolved as in
-        :meth:`resolve_row_rules`, which validates it.
+        :meth:`resolve_selection_name`, which validates it.
         """
-        _ = self.resolve_row_rules(row_selection)
-        name = self.default_row_selection if row_selection is None else row_selection
+        name = self.resolve_selection_name(row_selection)
         for key, selection in self.row_selections.items():
             if key == name and selection.freq_mhz is not None:
                 return selection.freq_mhz
@@ -939,10 +1416,9 @@ class VizierCatalogEntry(_CatalogBase):
 
         The selection's own ``repeat_detections`` when it names one, else the
         catalog's. ``row_selection`` is resolved as in
-        :meth:`resolve_row_rules`, which validates it.
+        :meth:`resolve_selection_name`, which validates it.
         """
-        _ = self.resolve_row_rules(row_selection)
-        name = self.default_row_selection if row_selection is None else row_selection
+        name = self.resolve_selection_name(row_selection)
         selection = self.row_selections.get(name) if name is not None else None
         if selection is not None and selection.repeat_detections is not None:
             return selection.repeat_detections
@@ -955,12 +1431,48 @@ class VizierCatalogEntry(_CatalogBase):
         ``row_selection`` is resolved as in :meth:`resolve_row_rules`, which
         validates it.
         """
-        _ = self.resolve_row_rules(row_selection)
+        name = self.resolve_selection_name(row_selection)
         if self.survey_parts is None:
             return False
-        name = self.default_row_selection if row_selection is None else row_selection
         selection = self.row_selections.get(name) if name is not None else None
         return selection is None or not selection.keep_part_overlap
+
+
+#: The two kinds of RACS catalogue table a load chooses between (``table``):
+#: one row per source, or one row per fitted Gaussian component.
+RACS_TABLE_KINDS: tuple[str, ...] = ("sources", "components")
+
+_ADQL_TABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?")
+
+
+class RacsTable(BaseModel):
+    """One kind of RACS catalogue table (sources or components) of one band.
+
+    ``tap_tables`` are the CASDA TAP tables that together hold the rows: one,
+    or (RACS-Low DR1) the catalogue outside the Galactic plane and the one
+    inside it, which cover disjoint sky (|b| >= 5.000002 deg and |b| <=
+    4.999959 deg in the v02 tables, CASDA, 2026-12-03), so a load reads both.
+    """
+
+    model_config = {"frozen": True}
+
+    tap_tables: tuple[str, ...] = Field(..., min_length=1)
+    ra_col: str = Field(default="ra", description="RA column (deg)")
+    dec_col: str = Field(default="dec", description="Declination column (deg)")
+    fluxes: dict[str, CatalogFluxColumn] = Field(
+        ..., description="Flux columns by flux quantity"
+    )
+    description: str = Field(..., min_length=1)
+
+    @model_validator(mode="after")
+    def _validate(self) -> RacsTable:
+        _check_fluxes(self.fluxes, f"RacsTable({self.tap_tables[0]})")
+        for table in self.tap_tables:
+            if not _ADQL_TABLE.fullmatch(table):
+                raise ValueError(f"RacsTable: {table!r} is not a TAP table name")
+        if any(flux.fallback_column for flux in self.fluxes.values()):
+            raise ValueError("RacsTable: a RACS flux column takes no fallback")
+        return self
 
 
 class RacsCatalogEntry(_CatalogBase):
@@ -981,16 +1493,19 @@ class RacsCatalogEntry(_CatalogBase):
         default_factory=lambda: {
             "flux_limit": "flux_limit",
             "band": "band",
+            "table": "table",
+            "flux_quantity": "flux_quantity",
             "max_rows": "max_rows",
+            "spectral_index": "spectral_index",
+            "fixed_spectral_index": "fixed_spectral_index",
         },
         description="Config field to loader kwarg mapping",
     )
     freq_mhz: float = Field(..., description="Survey frequency in MHz")
-    tap_table: str = Field(..., description="CASDA TAP table name")
-    ra_col: str = Field(..., description="RA column name")
-    dec_col: str = Field(..., description="Declination column name")
-    flux_col: str = Field(..., description="Flux density column name")
-    flux_unit: str = Field("mJy", description="Unit of flux column")
+    tables: dict[str, RacsTable] = Field(
+        ...,
+        description="The band's source and component tables (``table``)",
+    )
     beam_fwhm_arcsec: float | None = Field(
         default=None,
         description=(
@@ -1018,9 +1533,27 @@ class RacsCatalogEntry(_CatalogBase):
     )
 
     @model_validator(mode="after")
-    def _validate_flux_unit(self) -> RacsCatalogEntry:
-        _check_flux_unit(self.flux_unit, "RacsCatalogEntry")
+    def _validate_tables(self) -> RacsCatalogEntry:
+        if set(self.tables) != set(RACS_TABLE_KINDS):
+            raise ValueError(
+                f"RacsCatalogEntry: tables must be exactly {RACS_TABLE_KINDS}, "
+                f"got {sorted(self.tables)}"
+            )
         return self
+
+    def resolve_table(self, table: object) -> RacsTable:
+        """The ``table`` kind's tables; required, with no default."""
+        if table is None:
+            raise ValueError(
+                "RACS: table is required, with no default: give 'sources' (one "
+                "row per source) or 'components' (one row per fitted Gaussian "
+                "component)"
+            )
+        if table not in self.tables:
+            raise ValueError(
+                f"RACS: table must be 'sources' or 'components', got {table!r}"
+            )
+        return self.tables[str(table)]
 
 
 def _effective_config_section(entry: _CatalogBase) -> str:
@@ -1062,6 +1595,7 @@ def _vizier_registry_identity(
             "alias_defaults": {"catalog": catalog_key},
             "config_fields": {
                 "flux_limit": "flux_limit",
+                "flux_quantity": "flux_quantity",
                 "catalog": "catalog",
                 "max_rows": "max_rows",
                 "allow_full_catalog": "allow_full_catalog",
@@ -1079,6 +1613,7 @@ def _vizier_registry_identity(
             "config_fields": config_fields
             or {
                 "flux_limit": "flux_limit",
+                "flux_quantity": "flux_quantity",
                 "release": "release",
                 "max_rows": "max_rows",
                 "allow_full_catalog": "allow_full_catalog",
@@ -1095,6 +1630,7 @@ def _vizier_registry_identity(
             "alias_defaults": {"release": release},
             "config_fields": {
                 "flux_limit": "flux_limit",
+                "flux_quantity": "flux_quantity",
                 "release": "release",
                 "max_rows": "max_rows",
                 "allow_full_catalog": "allow_full_catalog",
@@ -1330,6 +1866,26 @@ _MALS_DR2_REAL = VizierRowRule(
 )
 
 
+#: The VLASS Quick Look Quality_flag bits (Gordon et al. 2021, Sect. II.3:
+#: "three different parameters which are combined into a single integer flag
+#: value", "an integer value between 0 and 7"): each adds its value.
+VLASS_QUALITY_BITS: dict[int, str] = {
+    1: "possible sidelobe (Peak_to_ring < 2 and more than 20 arcsec from "
+    "another component)",
+    2: "peak brightness below 5 times the local rms",
+    4: "peak brightness above the total flux density",
+}
+#: The largest Quality_flag (all three bits).
+VLASS_QUALITY_MAX = 7
+
+
+def flag_values_without_bits(bits: int, largest: int) -> tuple[int, ...]:
+    """The values 0..``largest`` of a bit-sum flag that carry none of ``bits``
+    (VizieR is sent these values; a bitwise test is not one of its
+    constraints)."""
+    return tuple(value for value in range(largest + 1) if not value & bits)
+
+
 def _mals_dr1_repeats(
     *,
     window: str,
@@ -1354,6 +1910,7 @@ def _mals_dr1_repeats(
         image_semi_axes_arcsec=semi_axes_arcsec,
         image_noise=sigma20,
         claim_noise_ratio=3.0,
+        winner_noise_ratio=3.0,
         description=(
             "Each spectral-window catalogue lists a source once per "
             "pointing that detected it, and no DR1 column links the "
@@ -1385,6 +1942,18 @@ def _mals_dr1_repeats(
     )
 
 
+_GLEAM_ALPHA = CatalogSpectralIndex(
+    column="alpha",
+    error_col="e_alpha",
+    description="Fitted power-law spectral index (alpha) and its error",
+)
+_GLEAM_X_ALPHA = CatalogSpectralIndex(
+    column="alpha-SP",
+    error_col="e_alpha-SP",
+    description="Fitted power-law spectral index (alpha-SP) and its error",
+)
+
+
 VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
     "vlssr": VizierCatalogEntry(
         **_vizier_registry_identity("vlssr"),
@@ -1397,31 +1966,92 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         reference_url="https://ui.adsabs.harvard.edu/abs/2014MNRAS.440..327L/abstract",
         ra_col="RAJ2000",
         dec_col="DEJ2000",
-        flux_col="Sp",
-        flux_unit="Jy/beam",
-        default_spindex=-0.7,
+        fluxes={
+            "peak": CatalogFluxColumn(
+                column="Sp",
+                unit="Jy/beam",
+                faintest=0.26,
+                description=(
+                    "Peak intensity at 74 MHz, in Jy/beam (PEAK_INT); the "
+                    "catalogue publishes no integrated flux density"
+                ),
+            ),
+        },
         freq_mhz=73.8,
         coords_sexagesimal=True,
         beam_fwhm_arcsec=75.0,
     ),
     "tgss": VizierCatalogEntry(
-        **_vizier_registry_identity("tgss"),
+        **_vizier_registry_identity(
+            "tgss",
+            config_fields={
+                "flux_limit": "flux_limit",
+                "flux_quantity": "flux_quantity",
+                "max_rows": "max_rows",
+                "allow_full_catalog": "allow_full_catalog",
+                "vizier_host": "vizier_host",
+                "source_sizes": "source_sizes",
+                "resolved_test": "resolved_test",
+                "resolved_error_multiple": "resolved_error_multiple",
+            },
+        ),
         vizier_id="J/A+A/598/A78",
         vizier_table="J/A+A/598/A78/table3",
         description=(
             "TGSS ADR1: GMRT 150 MHz Sky Survey (Intema et al. 2017). "
-            "~624k sources, 25 arcsec resolution."
+            "~624k sources, 25 arcsec resolution north of dec +19.1 deg, "
+            "elongated north-south below it."
         ),
         reference_url="https://ui.adsabs.harvard.edu/abs/2017A&A...598A..78I/abstract",
         ra_col="RAJ2000",
         dec_col="DEJ2000",
-        flux_col="Stotal",
-        flux_unit="mJy",
-        default_spindex=-0.7,
+        fluxes={
+            "integrated": CatalogFluxColumn(
+                column="Stotal",
+                unit="mJy",
+                faintest=11.0,
+                description=("Total (integrated) flux density at 150 MHz"),
+            ),
+            "peak": CatalogFluxColumn(
+                column="Speak",
+                unit="mJy/beam",
+                faintest=10.1,
+                description=("Peak flux at 150 MHz, mJy/beam"),
+            ),
+        },
         freq_mhz=150.0,
-        major_col="Maj",
-        minor_col="Min",
-        pa_col="PA",
+        sizes=CatalogSizes(
+            major_col="Maj",
+            minor_col="Min",
+            pa_col="PA",
+            beam_convolved=BeamConvolvedSizes(
+                beam_arcsec=25.0,
+                min_dec_deg=GMRT_LATITUDE_DEG,
+                major_error_col="e_Maj",
+                total_col="Stotal",
+                peak_col="Speak",
+                noise_col="Noise",
+                ratio_centre=1.071,
+                ratio_floor=0.027,
+                snr_coefficient=0.784,
+                snr_exponent=-0.925,
+                description=(
+                    "Intema et al. 2017: a circular 25 arcsec mosaic beam north "
+                    "of the GMRT latitude (19 deg 05' 47.5\"), and south of it "
+                    "a north-south elongated 25 x 25/cos(DEC - 19.1 deg) arcsec "
+                    "beam, DEC being the mosaic centre's declination (Sect. "
+                    "3.3.3). The resolved test is the paper's Sect. 4.3 Eq. 3, "
+                    "fitted above DEC 19 deg."
+                ),
+            ),
+            description=(
+                "Gaussian fit axes and position angle, which include the "
+                "restoring beam (VizieR: 'Gaussian fit major axis')"
+            ),
+        ),
+        # The beam's minor axis: 25 arcsec everywhere. Its major axis is 25
+        # arcsec north of the GMRT latitude and 25/cos(DEC - 19.1 deg) arcsec
+        # south of it (see ``sizes.beam_convolved``).
         beam_fwhm_arcsec=25.0,
         footprint_asset="tgss.npz",
     ),
@@ -1436,6 +2066,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
             "wenss",
             config_fields={
                 "flux_limit": "flux_limit",
+                "flux_quantity": "flux_quantity",
                 "max_rows": "max_rows",
                 "allow_full_catalog": "allow_full_catalog",
                 "vizier_host": "vizier_host",
@@ -1449,26 +2080,40 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
             "229,420 rows north of dec +28.6 deg: the main part at 325 MHz and "
             "the polar part (Frame WNP...) at 352 MHz (VizieR ReadMe), each row "
             "loaded at its own part's frequency. Each source loads once (as a "
-            "whole by default, or as its components), and a source both parts "
-            "list loads from the polar part."
+            "whole or as its components, the stated row selection), and a "
+            "source both parts list loads from the polar part."
         ),
         reference_url="https://ui.adsabs.harvard.edu/abs/1997A&AS..124..259R/abstract",
         ra_col="RAJ2000",
         dec_col="DEJ2000",
-        flux_col="Sint",
-        flux_unit="mJy",
-        flux_col_integer=True,
-        default_spindex=-0.7,
+        fluxes={
+            "integrated": CatalogFluxColumn(
+                column="Sint",
+                unit="mJy",
+                integer=True,
+                description=(
+                    "Integrated flux density, int32 mJy (an M source's is "
+                    "the sum of its components')"
+                ),
+            ),
+            "peak": CatalogFluxColumn(
+                column="Speak",
+                unit="mJy/beam",
+                faintest=4.0,
+                integer=True,
+                description=("Peak flux density, int32 mJy/beam"),
+            ),
+        },
         # The main part's frequency: the model reference frequency. The flux
         # limit applies to each row's Sint as catalogued, at its own part's
         # frequency (``survey_parts``).
         freq_mhz=325.0,
         coords_sexagesimal=True,
-        default_flux_limit=0.1,
         beam_fwhm_arcsec=54.0,
         footprint_asset="wenss.npz",
         survey_parts=VizierSurveyParts(
             column="Frame",
+            key_flux_column="Sint",
             parts=(
                 VizierSurveyPart(
                     name="main",
@@ -1556,11 +2201,19 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                 keep_part_overlap=True,
             ),
         },
-        # Owner decision: the selection loaded when none is named.
-        default_row_selection="sources",
     ),
     "sumss": VizierCatalogEntry(
-        **_vizier_registry_identity("sumss"),
+        **_vizier_registry_identity(
+            "sumss",
+            config_fields={
+                "flux_limit": "flux_limit",
+                "flux_quantity": "flux_quantity",
+                "max_rows": "max_rows",
+                "allow_full_catalog": "allow_full_catalog",
+                "vizier_host": "vizier_host",
+                "source_sizes": "source_sizes",
+            },
+        ),
         vizier_id="VIII/81B",
         vizier_table="VIII/81B/sumss212",
         description=(
@@ -1570,19 +2223,45 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         reference_url="https://ui.adsabs.harvard.edu/abs/2003MNRAS.342.1117M/abstract",
         ra_col="RAJ2000",
         dec_col="DEJ2000",
-        flux_col="St",
-        flux_unit="mJy",
-        default_spindex=-0.7,
+        fluxes={
+            "integrated": CatalogFluxColumn(
+                column="St",
+                unit="mJy",
+                faintest=6.0,
+                description=("Total flux density at 843 MHz"),
+            ),
+            "peak": CatalogFluxColumn(
+                column="Sp",
+                unit="mJy/beam",
+                description=("Peak brightness at 843 MHz, mJy/beam"),
+            ),
+        },
         freq_mhz=843.0,
-        major_col="dMajAxis",
-        minor_col="dMinAxis",
-        pa_col="dPA",
-        default_flux_limit=0.008,
+        sizes=CatalogSizes(
+            major_col="dMajAxis",
+            minor_col="dMinAxis",
+            pa_col="dPA",
+            description=(
+                "Fitted axes after deconvolution, 0 where unresolved "
+                "(VizieR dMajAxis, dMinAxis, dPA)"
+            ),
+        ),
         beam_fwhm_arcsec=45.0,
         footprint_asset="sumss.npz",
     ),
     "nvss": VizierCatalogEntry(
-        **_vizier_registry_identity("nvss"),
+        **_vizier_registry_identity(
+            "nvss",
+            config_fields={
+                "flux_limit": "flux_limit",
+                "flux_quantity": "flux_quantity",
+                "max_rows": "max_rows",
+                "allow_full_catalog": "allow_full_catalog",
+                "vizier_host": "vizier_host",
+                "source_sizes": "source_sizes",
+                "size_upper_limits": "size_upper_limits",
+            },
+        ),
         vizier_id="VIII/65",
         vizier_table="VIII/65/nvss",
         description=(
@@ -1592,14 +2271,29 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         reference_url="https://ui.adsabs.harvard.edu/abs/1998AJ....115.1693C/abstract",
         ra_col="RAJ2000",
         dec_col="DEJ2000",
-        flux_col="S1.4",
-        flux_unit="mJy",
-        default_spindex=-0.7,
+        fluxes={
+            "integrated": CatalogFluxColumn(
+                column="S1.4",
+                unit="mJy",
+                faintest=2.0,
+                description=(
+                    "Integrated 1.4 GHz flux density; the catalogue "
+                    "publishes no peak brightness column"
+                ),
+            ),
+        },
         freq_mhz=1400.0,
-        major_col="MajAxis",
-        minor_col="MinAxis",
-        pa_col="PA",
-        default_flux_limit=0.0025,
+        sizes=CatalogSizes(
+            major_col="MajAxis",
+            minor_col="MinAxis",
+            pa_col="PA",
+            major_limit_col="l_MajAxis",
+            minor_limit_col="l_MinAxis",
+            description=(
+                "Fitted (deconvolved) axes; an axis flagged '<' in l_MajAxis "
+                "or l_MinAxis is only an upper limit"
+            ),
+        ),
         beam_fwhm_arcsec=45.0,
         footprint_asset="nvss.npz",
     ),
@@ -1608,18 +2302,21 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
             "vlass",
             config_fields={
                 "flux_limit": "flux_limit",
+                "flux_quantity": "flux_quantity",
                 "max_rows": "max_rows",
                 "allow_full_catalog": "allow_full_catalog",
                 "vizier_host": "vizier_host",
                 "row_selection": "row_selection",
+                "load_duplicate_partners": "load_duplicate_partners",
+                "source_sizes": "source_sizes",
             },
         ),
         vizier_id="J/ApJS/255/30",
         vizier_table="J/ApJS/255/30/comp",
         description=(
             "VLASS QL Ep.1: VLA Sky Survey Quick Look (Gordon et al. 2021). "
-            "3 GHz, ~1.9M components in the authors' main sample (the default "
-            "row selection), 2.5 arcsec resolution."
+            "3 GHz, ~1.9M components in the authors' main sample (row "
+            "selection main_sample), 2.5 arcsec resolution."
         ),
         # Gordon et al. 2021, Sect. 2.2, and VizieR note (9): tile overlaps put
         # some components in the table twice; DupFlag 1 marks the preferred
@@ -1634,6 +2331,21 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                     "detected in two overlapping images (Gordon et al. 2021, "
                     "Sect. 2.2)."
                 ),
+            ),
+        ),
+        duplicate_partners=DuplicatePartnerRule(
+            flag_column="DupFlag",
+            preferred_value=1,
+            other_value=2,
+            radius_arcsec=2.0,
+            empty_column="SCode",
+            empty_value="E",
+            description=(
+                "Neighbouring Quick Look images overlap by about 2 arcmin, and "
+                "'we use a 2'' search radius around each component to identify "
+                "duplicates'; the preferred entry (DupFlag 1) is the one with "
+                "the higher ratio of peak brightness to local rms (Gordon et al. "
+                "2021, Sect. II.2)."
             ),
         ),
         row_selections={
@@ -1651,6 +2363,22 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                         column="MainSample",
                         keep_values=(1,),
                         description="Keep rows with MainSample = 1.",
+                    ),
+                ),
+                # MainSample is QualFlag 0 or 4 and not an empty island among
+                # the DupFlag < 2 rows (VizieR note 11), the test a
+                # non-preferred entry is held to.
+                partner_rules=(
+                    VizierRowRule(
+                        column="QualFlag",
+                        keep_values=(0, 4),
+                        description="QualFlag 0 or 4 (VizieR note 11)",
+                    ),
+                    VizierRowRule(
+                        column="SCode",
+                        exclude_value="E",
+                        allowed_values=("S", "C", "M", "E"),
+                        description="Not an empty island, SCode != E (VizieR note 11)",
                     ),
                 ),
             ),
@@ -1671,6 +2399,34 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                     ),
                 ),
             ),
+            # Owner D26 item 3: the main sample's rules with the possible
+            # sidelobes (bit 1) kept: only the sub-5-sigma bit (2) and empty
+            # islands are dropped. Quality_flag is a bit sum (VLASS_QUALITY_BITS).
+            "main_with_sidelobes": VizierRowSelection(
+                description=(
+                    "Components without the sub-5-sigma quality bit (QualFlag "
+                    "0, 1, 4 or 5: unflagged, possible sidelobe, peak > total, "
+                    "or both) and not empty islands: the authors' main sample "
+                    "plus the possible sidelobes (Gordon et al. 2021, Sects. "
+                    "II.3, III.4)."
+                ),
+                rules=(
+                    VizierRowRule(
+                        column="QualFlag",
+                        keep_values=flag_values_without_bits(2, VLASS_QUALITY_MAX),
+                        description=(
+                            "QualFlag without bit 2 (peak below 5 times the "
+                            "local rms): 0, 1, 4 or 5"
+                        ),
+                    ),
+                    VizierRowRule(
+                        column="SCode",
+                        exclude_value="E",
+                        allowed_values=("S", "C", "M", "E"),
+                        description="Not an empty island, SCode != E",
+                    ),
+                ),
+            ),
             "all": VizierRowSelection(
                 description=(
                     "Every component, including quality-flagged components "
@@ -1679,18 +2435,33 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                 ),
             ),
         },
-        default_row_selection="main_sample",
         reference_url="https://ui.adsabs.harvard.edu/abs/2021ApJS..255...30G/abstract",
         ra_col="RAJ2000",
         dec_col="DEJ2000",
-        flux_col="Ftot",
-        flux_unit="mJy",
-        default_spindex=-0.7,
+        fluxes={
+            "integrated": CatalogFluxColumn(
+                column="Ftot",
+                unit="mJy",
+                description=(
+                    "Integrated flux density of the component, 2-4 GHz (Total_flux)"
+                ),
+            ),
+            "peak": CatalogFluxColumn(
+                column="Fpeak",
+                unit="mJy/beam",
+                description=("Peak brightness of the component, 2-4 GHz (Peak_flux)"),
+            ),
+        },
         freq_mhz=3000.0,
-        major_col="DCMaj",
-        minor_col="DCMin",
-        pa_col="DCPA",
-        default_flux_limit=0.0025,
+        sizes=CatalogSizes(
+            major_col="DCMaj",
+            minor_col="DCMin",
+            pa_col="DCPA",
+            description=(
+                "Component axes after deconvolution from the VLASS beam, 0 "
+                "where unresolved (VizieR DCMaj, DCMin, DCPA)"
+            ),
+        ),
         beam_fwhm_arcsec=2.5,
         footprint_asset="vlass.npz",
     ),
@@ -1705,9 +2476,18 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         reference_url="https://ui.adsabs.harvard.edu/abs/2019A&A...622A...1S/abstract",
         ra_col="RAJ2000",
         dec_col="DEJ2000",
-        flux_col="Sint",
-        flux_unit="mJy",
-        default_spindex=-0.7,
+        fluxes={
+            "integrated": CatalogFluxColumn(
+                column="Sint",
+                unit="mJy",
+                description=("Total flux at 120-168 MHz"),
+            ),
+            "peak": CatalogFluxColumn(
+                column="Speak",
+                unit="mJy/beam",
+                description=("Peak flux at 120-168 MHz, mJy/beam"),
+            ),
+        },
         freq_mhz=144.0,
         beam_fwhm_arcsec=6.0,
         footprint_asset="lotss_dr1.npz",
@@ -1723,9 +2503,21 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         reference_url="https://ui.adsabs.harvard.edu/abs/2022A&A...659A...1S/abstract",
         ra_col="RAJ2000",
         dec_col="DEJ2000",
-        flux_col="SpeakTot",
-        flux_unit="mJy",
-        default_spindex=-0.7,
+        fluxes={
+            "integrated": CatalogFluxColumn(
+                column="SpeakTot",
+                unit="mJy",
+                description=(
+                    "The total, integrated Stokes I flux density of the "
+                    "source at the reference frequency (Total_flux)"
+                ),
+            ),
+            "peak": CatalogFluxColumn(
+                column="Speak",
+                unit="mJy/beam",
+                description=("The peak Stokes I flux density per beam (Peak_flux)"),
+            ),
+        },
         freq_mhz=144.0,
         beam_fwhm_arcsec=6.0,
     ),
@@ -1740,9 +2532,16 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         reference_url="https://ui.adsabs.harvard.edu/abs/1962MmRAS..68..163B/abstract",
         ra_col="RA1950",
         dec_col="DE1950",
-        flux_col="S178MHz",
-        flux_unit="Jy",
-        default_spindex=-0.7,
+        fluxes={
+            "integrated": CatalogFluxColumn(
+                column="S178MHz",
+                unit="Jy",
+                description=(
+                    "Flux density at 178 MHz (whole-source flux; the "
+                    "catalogue publishes no peak brightness)"
+                ),
+            ),
+        },
         freq_mhz=178.0,
         coords_sexagesimal=True,
         coord_frame="fk4",
@@ -1760,10 +2559,24 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         reference_url="https://ui.adsabs.harvard.edu/abs/2017MNRAS.464.1146H/abstract",
         ra_col="RAJ2000",
         dec_col="DEJ2000",
-        flux_col="Fpwide",
-        flux_unit="Jy",
-        spindex_col="alpha",
-        default_spindex=-0.8,
+        fluxes={
+            "integrated": CatalogFluxColumn(
+                column="Fintfit200",
+                unit="Jy",
+                fallback_column="Fintwide",
+                description=(
+                    "Fitted 200 MHz integrated flux density (Fintfit200); where "
+                    "the spectral fit is missing, the wideband image's "
+                    "integrated flux Fintwide"
+                ),
+            ),
+            "peak": CatalogFluxColumn(
+                column="Fpwide",
+                unit="Jy/beam",
+                description=("Peak flux in the wideband (170-231 MHz) image, Jy/beam"),
+            ),
+        },
+        spectral_index=_GLEAM_ALPHA,
         freq_mhz=200.0,
         beam_fwhm_arcsec=120.0,
     ),
@@ -1778,10 +2591,24 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         reference_url="https://ui.adsabs.harvard.edu/abs/2022PASA...39...35H/abstract",
         ra_col="RAJ2000",
         dec_col="DEJ2000",
-        flux_col="Fpwide",
-        flux_unit="Jy",
-        spindex_col="alpha-SP",
-        default_spindex=-0.8,
+        fluxes={
+            "integrated": CatalogFluxColumn(
+                column="Fintfit200-SP",
+                unit="Jy",
+                fallback_column="Fintwide",
+                description=(
+                    "Fitted 200 MHz integrated flux density (Fintfit200-SP); where "
+                    "the spectral fit is missing, the wideband image's "
+                    "integrated flux Fintwide"
+                ),
+            ),
+            "peak": CatalogFluxColumn(
+                column="Fpwide",
+                unit="Jy/beam",
+                description=("Peak flux in the wideband (170-231 MHz) image, Jy/beam"),
+            ),
+        },
+        spectral_index=_GLEAM_X_ALPHA,
         freq_mhz=200.0,
         beam_fwhm_arcsec=45.0,
     ),
@@ -1796,10 +2623,24 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         reference_url="https://ui.adsabs.harvard.edu/abs/2024PASA...41...54R/abstract",
         ra_col="RAJ2000",
         dec_col="DEJ2000",
-        flux_col="Fpwide",
-        flux_unit="Jy",
-        spindex_col="alpha-SP",
-        default_spindex=-0.8,
+        fluxes={
+            "integrated": CatalogFluxColumn(
+                column="Fintfit200-SP",
+                unit="Jy",
+                fallback_column="Fintwide",
+                description=(
+                    "Fitted 200 MHz integrated flux density (Fintfit200-SP); where "
+                    "the spectral fit is missing, the wideband image's "
+                    "integrated flux Fintwide"
+                ),
+            ),
+            "peak": CatalogFluxColumn(
+                column="Fpwide",
+                unit="Jy/beam",
+                description=("Peak flux in the wideband (170-231 MHz) image, Jy/beam"),
+            ),
+        },
+        spectral_index=_GLEAM_X_ALPHA,
         freq_mhz=200.0,
         beam_fwhm_arcsec=45.0,
     ),
@@ -1814,10 +2655,24 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         reference_url="https://ui.adsabs.harvard.edu/abs/2019PASA...36...47H/abstract",
         ra_col="RAJ2000",
         dec_col="DEJ2000",
-        flux_col="Fpwide",
-        flux_unit="Jy",
-        spindex_col="alpha",
-        default_spindex=-0.8,
+        fluxes={
+            "integrated": CatalogFluxColumn(
+                column="Fintfit200",
+                unit="Jy",
+                fallback_column="Fintwide",
+                description=(
+                    "Fitted 200 MHz integrated flux density (Fintfit200); where "
+                    "the spectral fit is missing, the wideband image's "
+                    "integrated flux Fintwide"
+                ),
+            ),
+            "peak": CatalogFluxColumn(
+                column="Fpwide",
+                unit="Jy/beam",
+                description=("Peak flux in the wideband (170-231 MHz) image, Jy/beam"),
+            ),
+        },
+        spectral_index=_GLEAM_ALPHA,
         freq_mhz=200.0,
         beam_fwhm_arcsec=120.0,
     ),
@@ -1834,15 +2689,35 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
             "mals_dr1",
             config_fields={
                 "flux_limit": "flux_limit",
+                "flux_quantity": "flux_quantity",
                 "release": "release",
                 "max_rows": "max_rows",
                 "allow_full_catalog": "allow_full_catalog",
                 "vizier_host": "vizier_host",
                 "row_selection": "row_selection",
+                "coverage_noise_ratio": "coverage_noise_ratio",
+                "winner_noise_ratio": "winner_noise_ratio",
+                "flagged_pointings": "flagged_pointings",
+                "max_pointing_noise_ujy": "max_pointing_noise_ujy",
             },
         ),
         vizier_id="J/ApJS/270/33",
         vizier_table="J/ApJS/270/33/catalog",
+        flagged_images=tuple(
+            FlaggedImage(
+                name=name,
+                flag=flag,
+                selections=windows,
+                reason=(
+                    "unusually high rms in the SPW2 images (Deka et al. 2024, "
+                    "Sect. 5.2.1, Table 5)"
+                    if flag == "*"
+                    else "extreme flux density offsets, ~30% median (Deka et "
+                    "al. 2024, Sects. 4.2, 5.3, Table 5)"
+                ),
+            )
+            for name, flag, windows in MALS_DR1_FLAGGED_POINTINGS
+        ),
         description=(
             "MALS DR1: MeerKAT Absorption Line Survey (Deka et al. 2024), "
             "391 L-band pointings imaged in two spectral windows: SPW2 at "
@@ -1854,11 +2729,31 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         reference_url="https://ui.adsabs.harvard.edu/abs/2024ApJS..270...33D/abstract",
         ra_col="RAJ2000",
         dec_col="DEJ2000",
-        flux_col="Flux",
-        flux_unit="mJy",
-        spindex_col="SpMALS",
-        default_spindex=0.0,
-        # SPW2, the default selection; spw9 names its own frequency.
+        fluxes={
+            "integrated": CatalogFluxColumn(
+                column="Flux",
+                unit="mJy",
+                description=(
+                    "Total integrated flux density of the source from its "
+                    "Gaussian components (total_flux)"
+                ),
+            ),
+            "peak": CatalogFluxColumn(
+                column="FluxPk",
+                unit="mJy/beam",
+                description=("Peak flux density of the source (peak_flux)"),
+            ),
+        },
+        spectral_index=CatalogSpectralIndex(
+            column="SpMALS",
+            error_col="e_SpMALS",
+            description=(
+                "Spectral index from the MALS narrowband fluxes and literature "
+                "measurements (spectral_index_mals_lit), present for about 10% "
+                "of rows"
+            ),
+        ),
+        # SPW2's; each selection (spectral window) names its own frequency.
         freq_mhz=1006.0,
         freq_col="Freq",
         beam_fwhm_arcsec=8.0,
@@ -1909,7 +2804,6 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                 ),
             ),
         },
-        default_row_selection="spw2",
     ),
     # The DR2 table (971,980 rows) is the wideband catalogue of Wagenveld et
     # al. 2024: one PyBDSF source per row and per pointing that detected it,
@@ -1922,32 +2816,69 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
             "mals_dr2",
             config_fields={
                 "flux_limit": "flux_limit",
+                "flux_quantity": "flux_quantity",
                 "release": "release",
                 "max_rows": "max_rows",
                 "allow_full_catalog": "allow_full_catalog",
                 "vizier_host": "vizier_host",
                 "row_selection": "row_selection",
+                "coverage_noise_ratio": "coverage_noise_ratio",
+                "winner_noise_ratio": "winner_noise_ratio",
             },
         ),
         vizier_id="J/A+A/690/A163",
         vizier_table="J/A+A/690/A163/all",
-        default_flux_limit=0.001,
         description=(
             "MALS DR2: MeerKAT Absorption Line Survey wideband continuum "
             "catalogue (Wagenveld et al. 2024), 391 L-band pointings imaged "
             "at a central frequency of 1.27 GHz, 971,980 rows over 4344 deg2, "
-            "depth 10 uJy/beam. Rows flagged as false detections are not "
-            "loaded by default, each row loads at its image's own reference "
+            "depth 10 uJy/beam. The row selection states whether rows flagged "
+            "as false detections load, each row loads at its image's own reference "
             "frequency, and each source and each piece of sky is loaded from "
             "one pointing."
         ),
         reference_url="https://ui.adsabs.harvard.edu/abs/2024A&A...690A.163W/abstract",
         ra_col="RAJ2000",
         dec_col="DEJ2000",
-        flux_col="FluxTot",
-        flux_unit="mJy",
-        spindex_col="SpIndex",
-        default_spindex=0.0,
+        fluxes={
+            "integrated": CatalogFluxColumn(
+                column="FluxTot",
+                unit="mJy",
+                description=(
+                    "Total flux density of the Gaussian components (Total_flux)"
+                ),
+            ),
+            "peak": CatalogFluxColumn(
+                column="FluxP",
+                unit="mJy/beam",
+                description=("Peak flux density (Peak_flux)"),
+            ),
+        },
+        spectral_index=CatalogSpectralIndex(
+            column="SpIndex",
+            error_col="e_SpIndex",
+            screening=IndexScreening(
+                peak_col="FluxP",
+                noise_col="Islrms",
+                distance_col="DistPtg",
+                fallback_col="SpIndexfit",
+                fallback_error_col="e_SpIndexfit",
+                failed_fit_error=-999.0,
+                description=(
+                    "Wagenveld et al. 2024: S/N is Peak_flux / Isl_rms (Sect. "
+                    "2.1.2); below S/N 50 the spectral-window fit "
+                    "(Spectral_index_spwfit) is the recommended index, flagged "
+                    "-999 in its error where the fit failed (Sect. 2.1.5); "
+                    "caution beyond about a degree from the pointing centre "
+                    "(Sect. 2.1.1). The suggested criteria: "
+                    "min_signal_to_noise 50, max_pointing_distance_arcmin 60."
+                ),
+            ),
+            description=(
+                "Spectral index from the wideband MFS image (Spectral_index), "
+                "with its error"
+            ),
+        ),
         # The paper's central frequency of the wideband images; each row's
         # ``ref_freq`` is its own ``RefFreq``.
         freq_mhz=1270.0,
@@ -2000,7 +2931,15 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                 ),
             ),
         },
-        default_row_selection="real",
+        outer_flux_report=OuterFluxReport(
+            column="DistPtg",
+            max_value=66.0,
+            unit="arcmin",
+            statement=(
+                "where fluxes read high, outside the 1.1 deg the paper's own "
+                "sample keeps (Wagenveld et al. 2024, Sect. 4.1)"
+            ),
+        ),
         repeat_detections=VizierRepeatDetections(
             image_col="Pointing",
             radius_arcsec=8.0,
@@ -2050,15 +2989,57 @@ RACS_CATALOGS: dict[str, RacsCatalogEntry] = {
         alias="racs_low",
         alias_defaults={"band": "low"},
         freq_mhz=887.5,
-        tap_table="casda.racs_dr1_sources_v2021_08_v01",
+        tables={
+            "sources": RacsTable(
+                tap_tables=(
+                    "AS110.racs_dr1_sources_galacticcut_v2021_08_v02",
+                    "AS110.racs_dr1_sources_galacticregion_v2021_08_v02",
+                ),
+                fluxes={
+                    "integrated": CatalogFluxColumn(
+                        column="total_flux_source",
+                        unit="mJy",
+                        description="Total flux density (total_flux_source, mJy)",
+                    ),
+                    "peak": CatalogFluxColumn(
+                        column="peak_flux",
+                        unit="mJy/beam",
+                        description="Peak flux density (peak_flux, mJy/beam)",
+                    ),
+                },
+                description=(
+                    "Source catalogue (Hale et al. 2021), outside and inside "
+                    "|b| = 5 deg, version v02 of 2021-08"
+                ),
+            ),
+            "components": RacsTable(
+                tap_tables=(
+                    "AS110.racs_dr1_gaussians_galacticcut_v2021_08_v02",
+                    "AS110.racs_dr1_gaussians_galacticregion_v2021_08_v02",
+                ),
+                fluxes={
+                    "integrated": CatalogFluxColumn(
+                        column="total_flux_gaussian",
+                        unit="mJy",
+                        description="Total flux density (total_flux_gaussian, mJy)",
+                    ),
+                    "peak": CatalogFluxColumn(
+                        column="peak_flux",
+                        unit="mJy/beam",
+                        description="Peak flux density (peak_flux, mJy/beam)",
+                    ),
+                },
+                description=(
+                    "Gaussian-component catalogue (Hale et al. 2021), outside "
+                    "and inside |b| = 5 deg, version v02 of 2021-08"
+                ),
+            ),
+        },
         description=(
             "RACS-Low DR1: ASKAP 887.5 MHz first all-sky survey "
             "(McConnell et al. 2020). ~2.1M sources, dec -80 to +30 deg."
         ),
         reference_url="https://ui.adsabs.harvard.edu/abs/2020PASA...37...48M/abstract",
-        ra_col="ra_deg_cont",
-        dec_col="dec_deg_cont",
-        flux_col="flux_peak",
         beam_fwhm_arcsec=25.0,
         footprint_asset="racs_low.npz",
     ),
@@ -2066,15 +3047,45 @@ RACS_CATALOGS: dict[str, RacsCatalogEntry] = {
         alias="racs_mid",
         alias_defaults={"band": "mid"},
         freq_mhz=1367.5,
-        tap_table="casda.racs_mid_dr1_components_v01",
+        tables={
+            "sources": RacsTable(
+                tap_tables=("AS110.racs_mid_sources_v01",),
+                fluxes={
+                    "integrated": CatalogFluxColumn(
+                        column="total_flux",
+                        unit="mJy",
+                        description="Total flux density (total_flux, mJy)",
+                    ),
+                    "peak": CatalogFluxColumn(
+                        column="peak_flux",
+                        unit="mJy/beam",
+                        description="Peak flux density (peak_flux, mJy.beam-1)",
+                    ),
+                },
+                description="Source catalogue at native resolution, v01",
+            ),
+            "components": RacsTable(
+                tap_tables=("AS110.racs_mid_components_v01",),
+                fluxes={
+                    "integrated": CatalogFluxColumn(
+                        column="total_flux",
+                        unit="mJy",
+                        description="Total flux density (total_flux, mJy)",
+                    ),
+                    "peak": CatalogFluxColumn(
+                        column="peak_flux",
+                        unit="mJy/beam",
+                        description="Peak flux density (peak_flux, mJy.beam-1)",
+                    ),
+                },
+                description="Gaussian-component catalogue at native resolution, v01",
+            ),
+        },
         description=(
             "RACS-Mid DR1: ASKAP 1367.5 MHz survey "
             "(Duchesne et al. 2024). Dec south of +49 deg."
         ),
         reference_url="https://ui.adsabs.harvard.edu/abs/2024PASA...41....3D/abstract",
-        ra_col="ra_deg_cont",
-        dec_col="dec_deg_cont",
-        flux_col="flux_peak",
         beam_fwhm_arcsec=10.0,
         footprint_asset="racs_mid.npz",
     ),
@@ -2082,15 +3093,45 @@ RACS_CATALOGS: dict[str, RacsCatalogEntry] = {
         alias="racs_high",
         alias_defaults={"band": "high"},
         freq_mhz=1655.5,
-        tap_table="casda.racs_high_dr1_components_v01",
+        tables={
+            "sources": RacsTable(
+                tap_tables=("AS110.racs_high_sources_v01",),
+                fluxes={
+                    "integrated": CatalogFluxColumn(
+                        column="total_flux",
+                        unit="mJy",
+                        description="Total flux density (total_flux, mJy)",
+                    ),
+                    "peak": CatalogFluxColumn(
+                        column="peak_flux",
+                        unit="mJy/beam",
+                        description="Peak flux density (peak_flux, mJy.beam-1)",
+                    ),
+                },
+                description="Source catalogue at native resolution, v01",
+            ),
+            "components": RacsTable(
+                tap_tables=("AS110.racs_high_components_v01",),
+                fluxes={
+                    "integrated": CatalogFluxColumn(
+                        column="total_flux",
+                        unit="mJy",
+                        description="Total flux density (total_flux, mJy)",
+                    ),
+                    "peak": CatalogFluxColumn(
+                        column="peak_flux",
+                        unit="mJy/beam",
+                        description="Peak flux density (peak_flux, mJy.beam-1)",
+                    ),
+                },
+                description="Gaussian-component catalogue at native resolution, v01",
+            ),
+        },
         description=(
             "RACS-High DR1: ASKAP 1655.5 MHz survey "
             "(Duchesne et al. 2025). ~2.7M sources, 99.2% reliability."
         ),
         reference_url="https://ui.adsabs.harvard.edu/abs/2025PASA...42...38D/abstract",
-        ra_col="ra_deg_cont",
-        dec_col="dec_deg_cont",
-        flux_col="flux_peak",
         beam_fwhm_arcsec=8.0,
         footprint_asset="racs_high.npz",
     ),

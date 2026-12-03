@@ -114,7 +114,7 @@ def _sky(maps: np.ndarray, precision: PrecisionConfig | None = None) -> SkyModel
             monopole_convention=MonopoleConvention.ABSOLUTE_NO_CMB,
             source_subtraction=SourceSubtractionStatus.NONE,
         ),
-        precision=precision or PrecisionConfig.precise(),
+        precision=precision or PrecisionConfig.double(),
     )
 
 
@@ -162,12 +162,14 @@ def test_fitted_background_returns_the_fit_plane(colat: float, lon: float) -> No
 
 
 @pytest.mark.parametrize("inpaint", METHODS, ids=lambda m: m["inpaint_method"])
-@pytest.mark.parametrize("preset", ["precise", "standard"])
+@pytest.mark.parametrize("healpix_maps", ["float64", "float32"])
 def test_each_method_on_a_flat_background(
-    inpaint: dict[str, object], preset: str
+    inpaint: dict[str, object], healpix_maps: str
 ) -> None:
     """float64 and float32 maps: the dtype is kept and the hole is the background."""
-    precision = getattr(PrecisionConfig, preset)()
+    precision = PrecisionConfig.double().with_overrides(
+        sky_model={"healpix_maps": healpix_maps}
+    )
     centre = hp.ang2vec(np.radians(70.0), np.radians(50.0))
     distance = np.arccos(np.clip(centre @ VECTORS, -1.0, 1.0))
     sigma = 1.5 * RESOL / np.sqrt(8.0 * np.log(2.0))
@@ -187,7 +189,7 @@ def test_each_method_on_a_flat_background(
     assert out.dtype == np.asarray(sky.healpix.maps).dtype  # type: ignore[union-attr]
     # Within 2 pixels of the source, filled or not, the map is back to 5 K to
     # the fit's accuracy (measured: at most 0.005 K, under every method and
-    # both presets; 0.0037 K at an unfilled pixel the subtraction leaves).
+    # both map dtypes; 0.0037 K at an unfilled pixel the subtraction leaves).
     core = hp.query_disc(NSIDE, centre, 2.0 * RESOL)
     assert np.max(np.abs(out[0, core] - 5.0)) < 0.01
     report = cleaned.provenance.source_subtraction_report
@@ -310,7 +312,7 @@ def test_a_negative_fill_is_caught_on_a_partial_map(partial: bool) -> None:
         spectral_index=np.array([0.0]),
         ref_freq=np.array([FREQ]),
         reference_frequency=FREQ,
-        precision=PrecisionConfig.precise(),
+        precision=PrecisionConfig.double(),
         model_name="catalog",
     )
     with pytest.raises(inpainting.InpaintError, match="zero or below"):
@@ -454,7 +456,7 @@ def test_the_settings_are_recorded_and_saved(tmp_path: object) -> None:
     assert SourceSubtractionReport.from_dict(report.to_dict()) == report
     path = Path(str(tmp_path)) / "subtracted.skyh5"
     save_skyh5(cleaned, str(path))
-    reloaded = load_skyh5(str(path), precision=PrecisionConfig.precise())
+    reloaded = load_skyh5(str(path), precision=PrecisionConfig.double())
     assert reloaded.provenance.source_subtraction_report == report
 
 
@@ -499,7 +501,7 @@ def test_catalog_route_states_the_method_too() -> None:
         spectral_index=np.array([0.0]),
         ref_freq=np.array([FREQ]),
         reference_frequency=FREQ,
-        precision=PrecisionConfig.precise(),
+        precision=PrecisionConfig.double(),
         model_name="catalog",
     )
     with pytest.raises(ValueError, match="inpaint_method is required"):

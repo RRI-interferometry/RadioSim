@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
+import math
+from collections.abc import Callable
+from dataclasses import dataclass
 from enum import Enum
+from fractions import Fraction
+from functools import lru_cache
+from typing import Any
 
 import numpy as np
 
@@ -65,20 +71,131 @@ K_BOLTZMANN = 1.380649e-23  # Boltzmann constant (J/K)
 C_LIGHT = 299792458  # Speed of light (m/s)
 H_PLANCK = 6.62607015e-34  # Planck constant (J·s)
 
+#: The jansky in SI units (W m^-2 Hz^-1), exact.
+_JANSKY_SI = Fraction(1, 10**26)
+
+#: pi to 80 significant digits. A float64 result built from it is the correctly
+#: rounded value of the expression with the true pi unless that value lies within
+#: about 1e-79 (relative) of a rounding midpoint.
+_PI = Fraction(
+    "3.1415926535897932384626433832795028841971693993751058209749445923078164062862090"
+)
+
+
+@dataclass(frozen=True)
+class ExactScale:
+    """A unit scale kept exact as ``rational * pi**pi_power``.
+
+    Astropy hands a unit's scale over as a rounded float: ``kJy/sr`` as
+    1000.0000000000001 and ``Jy/deg2`` as ``(180/pi)**2`` rounded. Rebuilt in this
+    form (``Fraction(1000)``; ``Fraction(32400)`` with ``pi_power=-2``) the scale
+    enters the Rayleigh-Jeans factor before that factor is rounded.
+    """
+
+    rational: Fraction
+    pi_power: int = 0
+
+    def exact_value(self) -> Fraction:
+        """The scale as a fraction (pi to 80 digits when ``pi_power`` is not 0)."""
+        return self.rational * _PI**self.pi_power
+
+    @property
+    def value(self) -> float:
+        """The scale rounded once to float64."""
+        return float(self.exact_value())
+
+
+#: The scale of a unit that is already the canonical one.
+UNIT_SCALE = ExactScale(Fraction(1))
+
+
+def _exact_positive(value: float, name: str) -> Fraction:
+    if not (math.isfinite(value) and value > 0):
+        raise ValueError(
+            f"Rayleigh-Jeans conversion: {name} must be finite and positive, "
+            f"got {value!r}."
+        )
+    return Fraction(value)
+
+
+@lru_cache(maxsize=65536)
+def _kelvin_per_jansky(
+    frequency: float, solid_angle: float, scale: ExactScale
+) -> float:
+    numerator = scale.exact_value() * _JANSKY_SI * Fraction(C_LIGHT) ** 2
+    denominator = (
+        2
+        * Fraction(str(K_BOLTZMANN))
+        * _exact_positive(frequency, "frequency") ** 2
+        * _exact_positive(solid_angle, "solid angle")
+    )
+    return float(numerator / denominator)
+
+
+@lru_cache(maxsize=65536)
+def _jansky_per_kelvin(frequency: float, solid_angle: float) -> float:
+    numerator = (
+        2
+        * Fraction(str(K_BOLTZMANN))
+        * _exact_positive(frequency, "frequency") ** 2
+        * _exact_positive(solid_angle, "solid angle")
+    )
+    return float(numerator / (Fraction(C_LIGHT) ** 2 * _JANSKY_SI))
+
+
+def _per_frequency(factor: Callable[[float], float], frequency: Any) -> Any:
+    frequencies = np.asarray(frequency, dtype=np.float64)
+    if frequencies.ndim == 0:
+        return factor(float(frequencies))
+    return np.array(
+        [factor(float(value)) for value in frequencies.ravel()], dtype=np.float64
+    ).reshape(frequencies.shape)
+
+
+def rayleigh_jeans_kelvin_per_jansky(
+    frequency: Any,
+    solid_angle: float,
+    *,
+    scale: ExactScale = UNIT_SCALE,
+) -> Any:
+    """Kelvin per jansky in the Rayleigh-Jeans law, ``c^2 / (2 k_B nu^2 Omega)``.
+
+    This is the one flux-to-temperature factor of RadioSim: every Rayleigh-Jeans
+    conversion from Jy (or Jy/sr, with ``solid_angle=1``) to kelvin multiplies its
+    values by it, so the same value gives the same bits at every site.
+
+    The factor is evaluated in exact rational arithmetic from the exact SI
+    (CODATA 2018) values of c and k_B, the float64 ``frequency`` and
+    ``solid_angle`` taken as exact, and ``scale`` (the stored unit in Jy or
+    Jy/sr), and rounded once. A conversion ``value * factor`` is therefore within
+    1.5 ulp of the exact result.
+
+    Parameters
+    ----------
+    frequency : float or array_like
+        Frequency in Hz, finite and positive.
+    solid_angle : float
+        Solid angle in sr, finite and positive (1 for a surface brightness).
+    scale : ExactScale
+        Jy (or Jy/sr) per stored unit.
+
+    Returns
+    -------
+    float or np.ndarray
+        Float64 factor, a float for a scalar ``frequency``.
+    """
+
+    def factor(value: float) -> float:
+        return _kelvin_per_jansky(value, float(solid_angle), scale)
+
+    return _per_frequency(factor, frequency)
+
+
 #: Canonical synchrotron spectral index used as the default scaling exponent
 #: for flux-completeness/threshold extrapolation across frequency. A single
 #: source of truth so the sharp accept/reject boundaries in the disjointness
 #: checks and the realistic-foreground recipe cannot drift apart.
 SYNCHROTRON_SPECTRAL_INDEX = -0.7
-
-#: Default flux floor (Jy) for the bright point-source catalog layer of
-#: ``realistic_foreground_sky``. It is chosen so the recipe's own defaults
-#: satisfy its threshold chain: the default ``haslam`` template has sources
-#: above 2 Jy at 408 MHz removed, which scales with
-#: ``SYNCHROTRON_SPECTRAL_INDEX`` to 3.294 Jy at the default ``gleam``
-#: catalog's 200 MHz, so the floor must be at least that. Override it per
-#: array, band, template and catalog as needed.
-DEFAULT_BRIGHT_CATALOG_FLUX_MIN_JY = 3.3
 
 #: Default ``(mean, sigma)`` for per-source spectral-index draws in the Poisson
 #: sub-threshold confusion layer. The steeper mean reflects the conventional
@@ -199,12 +316,9 @@ def brightness_temp_to_flux_density(
     method = _resolve_brightness_method(method)
     temperature = np.asarray(temperature, dtype=dtype)
     if method == "rayleigh-jeans":
-        # S = (2 k_B T ν²/c²) × Ω / 1e-26
-        return (
-            (2 * K_BOLTZMANN * temperature * frequency**2 / C_LIGHT**2)
-            * solid_angle
-            / 1e-26
-        )
+        # S = T x (2 k_B nu^2 Omega / c^2) / 1e-26, the factor rounded once.
+        factor = np.asarray(rayleigh_jeans_factor(frequency, solid_angle))
+        return (temperature * factor).astype(dtype, copy=False)
 
     # Planck-exact: S = (2hν³/c²) / expm1(hν/kT) × Ω / 1e-26
     require_planck_temperatures(temperature, context="brightness_temp_to_flux_density")
@@ -256,13 +370,9 @@ def flux_density_to_brightness_temp(
     method = _resolve_brightness_method(method)
     flux_jy = np.asarray(flux_jy, dtype=dtype)
     if method == "rayleigh-jeans":
-        # T = S c² / (2 k_B ν² Ω) × 1e-26
-        return (
-            flux_jy
-            * C_LIGHT**2
-            / (2 * K_BOLTZMANN * frequency**2 * solid_angle)
-            * 1e-26
-        )
+        # T = S x c^2 / (2 k_B nu^2 Omega) x 1e-26, the factor rounded once.
+        factor = np.asarray(rayleigh_jeans_kelvin_per_jansky(frequency, solid_angle))
+        return (flux_jy * factor).astype(dtype, copy=False)
 
     # Planck-exact: T = hν / (k ln(1 + 2hν³/(c² I_ν)))
     # where I_ν = S × 1e-26 / Ω
@@ -296,24 +406,33 @@ def flux_density_to_brightness_temp(
     return out
 
 
-def rayleigh_jeans_factor(frequency: float, solid_angle: float) -> float:
-    """Rayleigh-Jeans conversion factor between brightness temperature and flux density.
+def rayleigh_jeans_factor(frequency: Any, solid_angle: float) -> Any:
+    """Jansky per kelvin in the Rayleigh-Jeans law, ``2 k_B nu^2 Omega / c^2``.
 
-    Returns ``(2 * k_B * freq^2 / c^2) * omega / 1e-26``.
+    The one temperature-to-flux factor of RadioSim: multiply brightness
+    temperature (K) by it to get flux density (Jy). For the other direction
+    multiply by :func:`rayleigh_jeans_kelvin_per_jansky`, not by the reciprocal
+    of this factor, which would round twice.
 
-    Multiply brightness temperature (K) by this factor to get flux density (Jy).
-    Divide flux density (Jy) by this factor to get brightness temperature (K).
+    The factor is evaluated in exact rational arithmetic from the exact SI
+    (CODATA 2018) values of c and k_B and the float64 ``frequency`` and
+    ``solid_angle`` taken as exact, and rounded once.
 
     Parameters
     ----------
-    frequency : float
-        Frequency in Hz.
+    frequency : float or array_like
+        Frequency in Hz, finite and positive.
     solid_angle : float
-        Solid angle in steradians (e.g. per-pixel solid angle).
+        Solid angle in steradians (e.g. per-pixel solid angle), finite and
+        positive.
 
     Returns
     -------
-    float
-        Conversion factor in Jy/K.
+    float or np.ndarray
+        Conversion factor in Jy/K, a float for a scalar ``frequency``.
     """
-    return (2 * K_BOLTZMANN * frequency**2 / C_LIGHT**2) * solid_angle / 1e-26
+
+    def factor(value: float) -> float:
+        return _jansky_per_kelvin(value, float(solid_angle))
+
+    return _per_frequency(factor, frequency)

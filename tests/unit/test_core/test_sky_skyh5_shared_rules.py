@@ -33,7 +33,7 @@ from radiosim.core.sky.operations.region import SkyRegion
 pyradiosky = pytest.importorskip("pyradiosky")
 h5py = pytest.importorskip("h5py")
 
-PRECISE = PrecisionConfig.precise()
+PRECISE = PrecisionConfig.extended()
 NSIDE = 4
 NPIX = hp.nside2npix(NSIDE)
 FREQ_HZ = 100e6

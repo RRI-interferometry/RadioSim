@@ -239,7 +239,7 @@ def test_tier4g_shipped_configs_declare_only_active_workflow_fields(path):
 def test_public_docstrings_do_not_overstate_gpu_or_performance_support():
     assert "full polarization support" not in (radiosim.__doc__ or "")
     assert "GPU acceleration" not in (radiosim.__doc__ or "")
-    assert "10-20x" not in (PrecisionConfig.ultra.__doc__ or "")
+    assert "10-20x" not in (PrecisionConfig.extended.__doc__ or "")
 
 
 def test_active_instrument_integration_docstrings_match_public_contract():

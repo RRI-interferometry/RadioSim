@@ -92,14 +92,14 @@ def test_only_a_compiling_backend_gets_a_compiled_kernel() -> None:
 @pytest.mark.parametrize("polarized", [True, False])
 @pytest.mark.parametrize(
     ("preset", "complex_dtype"),
-    [("standard", np.complex128), ("fast", np.complex64)],
+    [("double", np.complex128), ("mixed", np.complex64)],
 )
 def test_b3_compiled_kernel_matches_the_uncompiled_reference(
     polarized: bool, preset: str, complex_dtype
 ) -> None:
     """Same values within tolerance, and the identical dtype."""
     precision = (
-        PrecisionConfig.fast() if preset == "fast" else PrecisionConfig.standard()
+        PrecisionConfig.mixed() if preset == "mixed" else PrecisionConfig.double()
     )
     backend = get_backend("jax", device="cpu", precision=precision)
     rng = np.random.default_rng(6_08)

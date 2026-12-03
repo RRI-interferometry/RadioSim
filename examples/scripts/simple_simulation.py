@@ -51,7 +51,7 @@ def _built_in_simulator(backend: str | None):
     antenna_file = repository_root / "antenna_layout_examples" / "hera_5.txt"
     execution = ExecutionConfig(
         backend=backend or "numpy",
-        precision=PrecisionInput(preset="standard"),
+        precision=PrecisionInput(preset="double"),
         offline=True,
     )
     instrument = InstrumentConfig(

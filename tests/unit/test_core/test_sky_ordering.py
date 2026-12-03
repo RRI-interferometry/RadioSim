@@ -33,7 +33,7 @@ def _basic_kwargs(nside: int = 8) -> dict:
 
 @pytest.fixture
 def precision() -> PrecisionConfig:
-    return PrecisionConfig.fast()
+    return PrecisionConfig.mixed()
 
 
 class TestHealpixDataOrdering:
@@ -54,7 +54,7 @@ class TestHealpixDataOrdering:
         assert data.ordering == "nest"
 
     def test_ordering_differs_breaks_equality(self) -> None:
-        precision = PrecisionConfig.standard()
+        precision = PrecisionConfig.double()
         a = SkyModel(
             healpix=HealpixData(ordering="ring", **_basic_kwargs()),
             precision=precision,

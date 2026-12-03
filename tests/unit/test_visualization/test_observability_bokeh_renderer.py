@@ -26,7 +26,7 @@ def _point_sky():
         stokes_v=zeros,
         model_name="test_points",
         brightness_conversion="planck",
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
     )
 
 

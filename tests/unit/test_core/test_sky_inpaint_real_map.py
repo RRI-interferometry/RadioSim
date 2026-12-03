@@ -113,7 +113,7 @@ def sample() -> dict[str, object]:
         unit="deg",
         frame="galactic",
     ).icrs
-    precision = PrecisionConfig.precise()
+    precision = PrecisionConfig.double()
     n = len(sites)
     catalog = create_from_arrays(
         ra_rad=np.asarray(icrs.ra.rad),

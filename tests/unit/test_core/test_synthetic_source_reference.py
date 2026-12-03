@@ -44,7 +44,7 @@ from radiosim.io.config import (
 )
 from tests.fixtures.configs import valid_config_mapping
 
-PRECISION = PrecisionConfig.standard()
+PRECISION = PrecisionConfig.double()
 NU0 = 150e6
 
 
@@ -202,7 +202,7 @@ class TestContainerRequiresAReferenceFrequency:
                 precision=PRECISION,
             )
 
-    @pytest.mark.parametrize("preset", ["standard", "fast"])
+    @pytest.mark.parametrize("preset", ["double", "mixed"])
     def test_create_from_arrays_is_flat_by_default(self, preset):
         precision = getattr(PrecisionConfig, preset)()
         sky = create_from_arrays(
@@ -457,6 +457,7 @@ class TestNoChannelIsUsedAsAReference:
                 frequencies=np.array([150e6]),
                 nside=8,
                 precision=PRECISION,
+                bright_catalog_flux_min_jy=3.3,
             )
 
     # Every source has the same spectrum, so each channel of every baseline is

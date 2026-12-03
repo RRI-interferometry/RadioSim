@@ -38,9 +38,7 @@ from tests.fixtures.configs import valid_config_mapping
 
 RJ = "rayleigh-jeans"
 PLANCK = "planck"
-FLOAT64 = PrecisionConfig.standard().with_overrides(
-    sky_model={"healpix_maps": "float64"}
-)
+FLOAT64 = PrecisionConfig.double().with_overrides(sky_model={"healpix_maps": "float64"})
 
 
 def _rj_intensity(temperature_k: Any, freq_hz: float) -> np.ndarray:

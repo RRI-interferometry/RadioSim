@@ -22,6 +22,7 @@ def parse_tap_point_catalog_results(
     info: Any,
     flux_limit: float,
     *,
+    flux: Any,
     catalog_label: str,
 ) -> tuple[
     np.ndarray,
@@ -35,13 +36,15 @@ def parse_tap_point_catalog_results(
     Tries vectorized extraction first. On failure (unexpected null patterns or
     a column the masked-array path cannot handle), falls back to a row-by-row
     parser that skips bad rows individually. A column that does not hold
-    numbers raises ``TypeError`` rather than falling back. Both paths apply
-    ``info.flux_unit_conversion_factor`` to convert catalog-native flux to Jy.
+    numbers raises ``TypeError`` rather than falling back. ``info`` names the
+    position columns (``ra_col``, ``dec_col``) and ``flux`` the flux column
+    (:class:`~radiosim.core.sky.registry.CatalogFluxColumn`); both paths apply
+    its ``conversion_factor`` to convert catalog-native flux to Jy.
     """
-    factor = info.flux_unit_conversion_factor
+    factor = flux.conversion_factor
     try:
         flux_raw = (
-            _extract_masked_column(result, info.flux_col, catalog_key=catalog_label)
+            _extract_masked_column(result, flux.column, catalog_key=catalog_label)
             * factor
         )
         ra_raw = _extract_masked_column(result, info.ra_col, catalog_key=catalog_label)
@@ -86,7 +89,7 @@ def parse_tap_point_catalog_results(
     n_rows_skipped = 0
     for row in result:
         try:
-            flux_native = row[info.flux_col]
+            flux_native = row[flux.column]
             if np.ma.is_masked(flux_native) or not np.isfinite(float(flux_native)):
                 continue
             flux_jy = float(flux_native) * factor

@@ -63,7 +63,7 @@ def _load(
     return _load_fits_handler(
         _definition(written.path, interpolation=interpolation),
         observation_frequencies_hz=(100e6, 110e6, 120e6, 130e6),
-        precision=precision or PrecisionConfig.standard(),
+        precision=precision or PrecisionConfig.double(),
         handler_ordinal=0,
     )
 
@@ -77,7 +77,7 @@ def test_private_scalar_evaluator_preserves_phase_and_returns_jones(
     loaded = _load_fits_handler(
         _definition(written.path),
         observation_frequencies_hz=(110e6,),
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
         handler_ordinal=0,
     )
     result = loaded.evaluator.evaluate_numpy(
@@ -102,7 +102,7 @@ def test_native_grid_voltage_feature_scale_is_available(
     loaded = _load_fits_handler(
         _definition(written.path),
         observation_frequencies_hz=(100e6, 120e6),
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
         handler_ordinal=0,
     )
     first = loaded.evaluator.voltage_feature_scale_rad(100e6)
@@ -323,7 +323,7 @@ def test_frequency_and_time_input_contract_rejects_invalid_values(
 def test_results_are_read_only_independently_owned_and_precision_cast_once(
     tmp_path: Path,
 ) -> None:
-    loaded = _load(tmp_path, precision=PrecisionConfig.fast())
+    loaded = _load(tmp_path, precision=PrecisionConfig.mixed())
     args = (np.array([0.2]), np.array([0.3]), 110e6, 60_000.0)
     first = loaded.evaluator.evaluate_numpy(*args)
     second = loaded.evaluator.evaluate_numpy(*args)
@@ -1373,7 +1373,7 @@ def test_analytic_beam_precision_is_preserved_without_fallback(
 ) -> None:
     from radiosim.core.beam import UnsupportedBeamPrecisionError
     from radiosim.core.instrument import AntennaId
-    from radiosim.core.precision import COMPLEX256_AVAILABLE, JonesPrecision
+    from radiosim.core.precision import COMPLEX256_AVAILABLE
 
     state, frequencies, _precision = _resolved_runtime_state(
         tmp_path,
@@ -1388,14 +1388,14 @@ def test_analytic_beam_precision_is_preserved_without_fallback(
     fast = _load_system(
         state,
         frequencies,
-        PrecisionConfig.fast(),
+        PrecisionConfig.mixed(),
         loader=_CountingLoader(),
     )
     assert fast.evaluate_jones(AntennaId(0, "ANT0"), **arguments).dtype == np.dtype(
         np.complex64
     )
 
-    extended = PrecisionConfig(jones=JonesPrecision(beam="float128"))
+    extended = PrecisionConfig(default="float128")
     if COMPLEX256_AVAILABLE:
         precise = _load_system(
             state,

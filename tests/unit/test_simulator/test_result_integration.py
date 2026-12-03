@@ -258,7 +258,7 @@ def test_memory_estimate_uses_power_of_two_kernel_count_only_for_compilation(
     assert captured["kernel_n_sources"] == 128
 
 
-@pytest.mark.parametrize("preset_name", ["fast", "precise"])
+@pytest.mark.parametrize("preset_name", ["mixed", "extended"])
 def test_memory_precision_scaling_preserves_all_byte_invariants(
     tmp_path,
     monkeypatch,

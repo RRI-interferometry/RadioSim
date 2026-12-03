@@ -18,12 +18,10 @@ import pytest
 
 
 def _fake_racs_info():
-    return types.SimpleNamespace(
-        ra_col="ra_deg_cont",
-        dec_col="dec_deg_cont",
-        flux_col="flux_peak",
-        tap_table="casda.racs_dr1_sources_v2021_08_v01",
-    )
+    return types.SimpleNamespace(ra_col="ra", dec_col="dec")
+
+
+_TABLE = "AS110.racs_dr1_sources_galacticcut_v2021_08_v02"
 
 
 def test_validate_adql_identifier_accepts_dotted_name():
@@ -71,12 +69,8 @@ def test_parse_tap_point_catalog_results_vectorized_path():
         parse_tap_point_catalog_results,
     )
 
-    info = types.SimpleNamespace(
-        ra_col="ra",
-        dec_col="dec",
-        flux_col="flux",
-        flux_unit_conversion_factor=1e-3,
-    )
+    info = types.SimpleNamespace(ra_col="ra", dec_col="dec")
+    flux = types.SimpleNamespace(column="flux", conversion_factor=1e-3)
     table = Table(
         {
             "ra": [10.0, 20.0],
@@ -89,6 +83,7 @@ def test_parse_tap_point_catalog_results_vectorized_path():
         table,
         info,
         flux_limit=1.0,
+        flux=flux,
         catalog_label="TEST",
     )
     assert ra.tolist() == [10.0]
@@ -103,13 +98,15 @@ def test_build_racs_adql_no_region():
 
     adql = _build_racs_adql(
         info=_fake_racs_info(),
+        tap_table=_TABLE,
+        flux_col="peak_flux",
         max_rows=500,
         flux_limit_mjy=10.0,
         region=None,
     )
     assert "SELECT TOP 500" in adql
-    assert "FROM casda.racs_dr1_sources_v2021_08_v01" in adql
-    assert "WHERE flux_peak >=" in adql
+    assert f"FROM {_TABLE}" in adql
+    assert "WHERE peak_flux >=" in adql
     # Numeric literal rendered safely (no raw caller string), value preserved.
     assert "10.0" in adql
     # No spatial clause when region is None.
@@ -122,6 +119,8 @@ def test_build_racs_adql_rejects_nonpositive_max_rows():
     with pytest.raises(ValueError):
         _build_racs_adql(
             info=_fake_racs_info(),
+            tap_table=_TABLE,
+            flux_col="peak_flux",
             max_rows=0,
             flux_limit_mjy=1.0,
             region=None,
@@ -131,11 +130,11 @@ def test_build_racs_adql_rejects_nonpositive_max_rows():
 def test_build_racs_adql_unsafe_table_raises():
     from radiosim.core.sky.loaders.vizier.racs import _build_racs_adql
 
-    info = _fake_racs_info()
-    info.tap_table = "casda.racs); DROP TABLE x; --"
     with pytest.raises(ValueError):
         _build_racs_adql(
-            info=info,
+            info=_fake_racs_info(),
+            tap_table="casda.racs); DROP TABLE x; --",
+            flux_col="peak_flux",
             max_rows=10,
             flux_limit_mjy=1.0,
             region=None,

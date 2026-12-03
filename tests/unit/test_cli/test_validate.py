@@ -67,7 +67,7 @@ def test_validate_prints_useful_resolved_summary(tmp_path, recording_simulator):
     assert f"Resolved config path: {config_path}" in result.output
     assert f"Document base: {tmp_path}" in result.output
     assert "Backend strategy: numpy" in result.output
-    assert "Precision: standard" in result.output
+    assert "Precision: double" in result.output
     assert "Frequency channels: 3" in result.output
     assert "Frequency minimum (Hz): 100000000" in result.output
     assert "Frequency maximum (Hz): 102000000" in result.output
