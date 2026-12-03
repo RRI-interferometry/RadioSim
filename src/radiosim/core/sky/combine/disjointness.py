@@ -63,8 +63,9 @@ def _disjoint_pair_failures(
 
     # Rule 2.2b — diffuse is source-subtracted channel by channel. The combine
     # engine cuts the catalogue to the same channels (``threshold_cut``), so no
-    # source is counted twice; only a catalogue that ends below the threshold
-    # leaves a gap.
+    # source is counted twice; a catalogue leaves a gap when its completeness
+    # starts above the lowest scaled threshold (a source removed from the map in
+    # some channel may be missing from the catalogue) or ends below the highest.
     if (
         d_prov.source_subtraction == SourceSubtractionStatus.ABOVE_THRESHOLD
         and d_prov.source_subtraction_gate_mode == SubtractionGateMode.PER_CHANNEL
@@ -78,21 +79,35 @@ def _disjoint_pair_failures(
             and completeness is not None
             and nu_p is not None
         ):
-            highest = max(
+            scaled = [
                 scale_flux_power_law(t_d, float(nu), nu_p, alpha=alpha)
                 for nu in diffuse.healpix.frequencies
-            )
+            ]
+            lowest = min(scaled)
+            highest = max(scaled)
+            completeness_min = float(completeness[0])
             completeness_max = float(completeness[1])
-            if completeness_max >= highest:
+            if completeness_min <= lowest and completeness_max >= highest:
                 return []
-            reasons.append(
-                f"diffuse '{diffuse.model_name}' is source-subtracted per channel "
-                f"at {t_d:g} Jy (up to {highest:g} Jy scaled with α={alpha:+.2f} to "
-                f"{nu_p / 1e6:.1f} MHz), but catalog '{point.model_name}' "
-                f"completeness ends at {completeness_max:g} Jy — sources in "
-                f"({completeness_max:g}, {highest:g}] Jy are present in neither "
-                "layer (coverage gap)."
-            )
+            if completeness_min > lowest:
+                reasons.append(
+                    f"diffuse '{diffuse.model_name}' is source-subtracted per "
+                    f"channel at {t_d:g} Jy (down to {lowest:g} Jy scaled with "
+                    f"α={alpha:+.2f} to {nu_p / 1e6:.1f} MHz), but catalog "
+                    f"'{point.model_name}' completeness starts at "
+                    f"{completeness_min:g} Jy — sources in [{lowest:g}, "
+                    f"{completeness_min:g}) Jy are removed from the map in some "
+                    "channel and may be missing from the catalog (coverage gap)."
+                )
+            if completeness_max < highest:
+                reasons.append(
+                    f"diffuse '{diffuse.model_name}' is source-subtracted per "
+                    f"channel at {t_d:g} Jy (up to {highest:g} Jy scaled with "
+                    f"α={alpha:+.2f} to {nu_p / 1e6:.1f} MHz), but catalog "
+                    f"'{point.model_name}' completeness ends at "
+                    f"{completeness_max:g} Jy — sources in ({completeness_max:g}, "
+                    f"{highest:g}] Jy are present in neither layer (coverage gap)."
+                )
         else:
             reasons.append(
                 f"diffuse '{diffuse.model_name}' declares a per_channel "
