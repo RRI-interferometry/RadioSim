@@ -38,6 +38,7 @@ from radiosim.io.measurement_set import write_measurement_set
 from radiosim.io.result_errors import FormatRepresentationError
 from radiosim.io.standard_visibility import project_simulation_result
 from radiosim.io.uvfits import write_uvfits
+from tests.fixtures.configs import with_receptor_frame
 from tests.support.uvfits_choices import uvfits_choices_for
 
 _SPEED_OF_LIGHT_M_PER_S = 299792458
@@ -77,57 +78,59 @@ def _simulate(
         encoding="utf-8",
     )
     simulator = Simulator.from_mapping(
-        {
-            "instrument": {
-                "source": {
-                    "kind": "layout_file",
-                    "path": str(layout_path),
-                    "format": "radiosim",
-                    "telescope_name": "Single Rounding Array",
+        with_receptor_frame(
+            {
+                "instrument": {
+                    "source": {
+                        "kind": "layout_file",
+                        "path": str(layout_path),
+                        "format": "radiosim",
+                        "telescope_name": "Single Rounding Array",
+                    },
+                    "location": {
+                        "longitude_deg": 21.4,
+                        "latitude_deg": -30.7,
+                        "height_m": 1000.0,
+                    },
                 },
-                "location": {
-                    "longitude_deg": 21.4,
-                    "latitude_deg": -30.7,
-                    "height_m": 1000.0,
+                "receptors": {"default": {"basis": basis}},
+                "baseline_selection": {"correlations": "all"},
+                "beams": {
+                    "mode": "analytic",
+                    "model": {
+                        "kind": "circular_aperture",
+                        "taper": {"kind": "gaussian", "edge_taper_db": 10.0},
+                    },
                 },
-            },
-            "receptors": {"default": {"basis": basis}},
-            "baseline_selection": {"correlations": "all"},
-            "beams": {
-                "mode": "analytic",
-                "model": {
-                    "kind": "circular_aperture",
-                    "taper": {"kind": "gaussian", "edge_taper_db": 10.0},
+                "obs_time": {
+                    "start_time": "2025-01-01T00:00:00",
+                    "duration_seconds": 900.0,
+                    "time_step_seconds": 300.0,
                 },
-            },
-            "obs_time": {
-                "start_time": "2025-01-01T00:00:00",
-                "duration_seconds": 900.0,
-                "time_step_seconds": 300.0,
-            },
-            "obs_frequency": {
-                "mode": "explicit",
-                "channel_frequencies_hz": list(frequencies_hz),
-                "channel_widths_hz": [channel_width_hz] * len(frequencies_hz),
-            },
-            "sky_model": {
-                "sources": [
-                    {
-                        "kind": "test_sources",
-                        "num_sources": num_sources,
-                        "seed": 11,
-                        "polarization_fraction": 0.3,
-                        "polarization_angle_deg": 25.0,
-                        "stokes_v_fraction": 0.05,
-                    }
-                ]
-            },
-            "execution": {
-                "backend": "numpy",
-                "offline": True,
-                "precision": {"preset": "mixed"},
-            },
-        },
+                "obs_frequency": {
+                    "mode": "explicit",
+                    "channel_frequencies_hz": list(frequencies_hz),
+                    "channel_widths_hz": [channel_width_hz] * len(frequencies_hz),
+                },
+                "sky_model": {
+                    "sources": [
+                        {
+                            "kind": "test_sources",
+                            "num_sources": num_sources,
+                            "seed": 11,
+                            "polarization_fraction": 0.3,
+                            "polarization_angle_deg": 25.0,
+                            "stokes_v_fraction": 0.05,
+                        }
+                    ]
+                },
+                "execution": {
+                    "backend": "numpy",
+                    "offline": True,
+                    "precision": {"preset": "mixed"},
+                },
+            }
+        ),
         base_dir=work,
     )
     _ = simulator.setup()

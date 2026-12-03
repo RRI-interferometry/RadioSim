@@ -576,7 +576,7 @@ def _write_end_to_end_file(path: Path, order: list[int], freqs: np.ndarray) -> N
 
 def test_unsorted_file_gives_bit_identical_visibilities_end_to_end(tmp_path):
     from radiosim.api import Simulator
-    from tests.fixtures.configs import valid_config_mapping
+    from tests.fixtures.configs import valid_config_mapping, with_receptor_frame
 
     freqs = np.array([100e6, 120e6, 140e6])
     results = {}
@@ -602,7 +602,9 @@ def test_unsorted_file_gives_bit_identical_visibilities_end_to_end(tmp_path):
             sky_model={"sources": [{"kind": "pyradiosky_file", "filename": str(path)}]},
             visibility={"sky_representation": "healpix_map"},
         )
-        simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
+        simulator = Simulator.from_mapping(
+            with_receptor_frame(mapping), base_dir=tmp_path
+        )
         results[name] = simulator.run(progress=False)
 
     reference = np.asarray(results["ascending"].visibilities)

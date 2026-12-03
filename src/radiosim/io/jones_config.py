@@ -116,7 +116,6 @@ __all__ = [
     "LeakageOverrideConfig",
     "LeakageTermConfig",
     "LinearDriftTimeModel",
-    "ParallacticTermConfig",
     "SaastamoinenZenithDelay",
     "SinusoidalTimeModel",
     "SmearingTermConfig",
@@ -147,9 +146,10 @@ ComplexMatrix2x2: TypeAlias = tuple[
     tuple[ComplexInput, ComplexInput],
 ]
 
-#: The term letters this schema accepts: the nine chain letters in canonical
-#: chain order, then the two baseline-dependent ones.  Every letter here names a term whose physics
-#: exists.
+#: The term letters this schema accepts: the eight configurable chain letters
+#: in canonical chain order, then the two baseline-dependent ones.  Every letter
+#: here names a term whose physics exists.  ``P`` is not one of them: the
+#: receptor-frame rotation is set by ``receptors.frame`` and built by the solver.
 JONES_TERM_LETTERS: tuple[str, ...] = (
     "G",
     "B",
@@ -157,7 +157,6 @@ JONES_TERM_LETTERS: tuple[str, ...] = (
     "Kd",
     "X",
     "D",
-    "P",
     "T",
     "Z",
     "M",
@@ -807,42 +806,6 @@ class LeakageTermConfig(StrictFrozenModel):
     per_antenna: tuple[LeakageOverrideConfig, ...] = ()
 
 
-# --------------------------------------------------------------------------- P
-
-
-class ParallacticTermConfig(StrictFrozenModel):
-    """The ``P`` term: parallactic angle and field rotation.
-
-    ``P_p(s, t) = R(eta_p psi_p(s, t) + nasmyth_p el)``.
-
-    Parameters
-    ----------
-    enabled
-        The whole configuration.  ``P`` is the only block that is a bare flag,
-        because the parallactic angle has no free parameter: it is fully
-        determined by the resolved instrument's latitude and mount types, the
-        time grid, and the directions.  The field is required
-        rather than defaulted, because ``jones.P: {}`` would be a block that
-        says nothing while looking like a decision.
-
-        ``enabled: false`` parses and is then rejected at resolution as an
-        identity, with a message telling the reader to remove the block.
-        Refusing it here instead would replace that sentence with a type error,
-        and "there is no ``enabled: false``" is a rule about runs
-        rather than about parsing.
-
-    Notes
-    -----
-    An earlier accepted YAML also carried ``minimum_elevation_deg`` here, whose
-    own comment said the directions it named were "already masked".  It was
-    removed: a field documented as having no effect is a configuration surface
-    that cannot be honoured.  ``minimum_elevation_deg`` survives on
-    ``T`` and ``Z``, where the mapping function genuinely diverges.
-    """
-
-    enabled: bool
-
-
 # --------------------------------------------------------------------------- T
 
 
@@ -1461,7 +1424,6 @@ class JonesConfig(StrictFrozenModel):
     Kd: DelayTermConfig | None = None
     X: CrosshandTermConfig | None = None
     D: LeakageTermConfig | None = None
-    P: ParallacticTermConfig | None = None
     T: TroposphereTermConfig | None = None
     Z: IonosphereTermConfig | None = None
     M: BaselineErrorTermConfig | None = None

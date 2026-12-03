@@ -579,45 +579,56 @@ def test_healpix_path_parity_with_a_configured_term(
 
 
 # ---------------------------------------------------------------------------
-# The ``P`` case, on an array whose feeds actually rotate
+# The ``P`` case: the receptor frame, built by the solver
 # ---------------------------------------------------------------------------
 #
-# ``P`` is the first parity case that needs something from the *instrument*
-# rather than from the document: on the shipped fixture every mount is
-# unspecified, ``P`` is exactly the identity, and configuration validation
-# refuses it.  The mount types are restamped onto the resolved instrument by
-# the shared helper, so the parity case runs on an alt-az array -- which is also
-# the only array on which the term has anything to be parity-tested about.
+# ``P`` is set by ``receptors.frame`` rather than by ``jones:``.  ``az_za`` is
+# the former parallactic rotation and applies on every non-equatorial mount;
+# ``ludwig3`` on an alt-az array needs a parked feed angle at the zenith.
 
-_PARITY_PARALLACTIC: dict[str, Any] = {"P": {"enabled": True}}
-
-_PARITY_ALL_TERMS_WITH_P = {**_PARITY_ALL_TERMS, **_PARITY_PARALLACTIC}
+_FRAME_CASES: tuple[tuple[str, dict[str, Any] | None, dict[str, Any], Any], ...] = (
+    ("az_za", None, {"frame": "az_za"}, "alt-az"),
+    (
+        "az_za-nasmyth",
+        None,
+        {"frame": "az_za"},
+        ("alt-az+nasmyth-l", "alt-az+nasmyth-r"),
+    ),
+    ("az_za-mixed", None, {"frame": "az_za"}, ("alt-az", "equatorial")),
+    ("ludwig3", None, {"frame": "ludwig3"}, "fixed"),
+    (
+        "ludwig3-parked",
+        None,
+        {"frame": "ludwig3", "default": {"parked_feed_angle_deg": 23.0}},
+        ("alt-az", "alt-az+nasmyth-r"),
+    ),
+    ("all+az_za", _PARITY_ALL_TERMS, {"frame": "az_za"}, "alt-az"),
+)
 
 
 @pytest.mark.parametrize("backend_name", ["dask", "jax"])
 @pytest.mark.parametrize(
-    ("label", "jones", "mount_types"),
-    [
-        ("P", _PARITY_PARALLACTIC, "alt-az"),
-        ("P-nasmyth", _PARITY_PARALLACTIC, ("alt-az+nasmyth-l", "alt-az+nasmyth-r")),
-        ("P-mixed", _PARITY_PARALLACTIC, ("alt-az", "fixed")),
-        ("all+P", _PARITY_ALL_TERMS_WITH_P, "alt-az"),
-    ],
+    ("label", "jones", "receptors", "mount_types"),
+    _FRAME_CASES,
+    ids=[case[0] for case in _FRAME_CASES],
 )
-def test_point_path_parity_with_the_parallactic_term(
+def test_point_path_parity_with_the_receptor_frame(
     tmp_path,
     backend_name: str,
     label: str,
-    jones: dict[str, Any],
+    jones: dict[str, Any] | None,
+    receptors: dict[str, Any],
     mount_types: Any,
 ) -> None:
-    """``P`` alone, both Nasmyth signs, a heterogeneous array, and everything."""
+    """Each frame alone, both Nasmyth signs, a heterogeneous array, everything."""
     from tests.unit.test_core.test_jones_resolution import (
         solver_components_with_jones,
     )
 
-    instrument, beam_system, receptors, jones_terms, frequencies = (
-        solver_components_with_jones(tmp_path, jones, mount_types=mount_types)
+    instrument, beam_system, resolved_receptors, jones_terms, frequencies = (
+        solver_components_with_jones(
+            tmp_path, jones, mount_types=mount_types, receptors=receptors
+        )
     )
     sources = _workload_point_sources(polarized=True, gaussian=False)
 
@@ -630,7 +641,7 @@ def test_point_path_parity_with_the_parallactic_term(
             time_grid=WORKLOAD_TIME_GRID,
             frequencies=frequencies,
             backend=backend,
-            receptors=receptors,
+            receptors=resolved_receptors,
             jones_terms=jones_terms,
         )
 
@@ -639,31 +650,27 @@ def test_point_path_parity_with_the_parallactic_term(
 
 @pytest.mark.parametrize("backend_name", ["dask", "jax"])
 @pytest.mark.parametrize(
-    ("label", "jones", "mount_types"),
-    [
-        ("P", _PARITY_PARALLACTIC, "alt-az"),
-        ("all+P", _PARITY_ALL_TERMS_WITH_P, "alt-az"),
-    ],
+    ("label", "jones", "receptors", "mount_types"),
+    [_FRAME_CASES[0], _FRAME_CASES[3], _FRAME_CASES[5]],
+    ids=[_FRAME_CASES[index][0] for index in (0, 3, 5)],
 )
-def test_healpix_path_parity_with_the_parallactic_term(
+def test_healpix_path_parity_with_the_receptor_frame(
     tmp_path,
     backend_name: str,
     label: str,
-    jones: dict[str, Any],
+    jones: dict[str, Any] | None,
+    receptors: dict[str, Any],
     mount_types: Any,
 ) -> None:
-    """The same term on the diffuse path, where the batch is every pixel.
-
-    ``P`` is the first *direction-dependent* configured term, so this is the
-    first parity case in which the diffuse path's per-pixel factor comes from
-    ``jones:`` rather than from the beam.
-    """
+    """The same term on the diffuse path, where the batch is every pixel."""
     from tests.unit.test_core.test_jones_resolution import (
         solver_components_with_jones,
     )
 
-    instrument, beam_system, receptors, jones_terms, frequencies = (
-        solver_components_with_jones(tmp_path, jones, mount_types=mount_types)
+    instrument, beam_system, resolved_receptors, jones_terms, frequencies = (
+        solver_components_with_jones(
+            tmp_path, jones, mount_types=mount_types, receptors=receptors
+        )
     )
     sky = _workload_healpix_model(polarized=True)
 
@@ -676,9 +683,8 @@ def test_healpix_path_parity_with_the_parallactic_term(
             time_grid=WORKLOAD_TIME_GRID,
             frequencies=frequencies,
             backend=backend,
-            receptors=receptors,
+            receptors=resolved_receptors,
             jones_terms=jones_terms,
-            include_polarization=True,
         )
 
     assert_backend_parity(build, backend_name=backend_name)
@@ -776,7 +782,6 @@ _PARITY_SMEARING: dict[str, Any] = {
 
 _PARITY_EVERY_TERM = {
     **_PARITY_ALL_TERMS,
-    **_PARITY_PARALLACTIC,
     **_PARITY_TROPOSPHERE,
     **_PARITY_IONOSPHERE,
     **_PARITY_CLOSURE_ERROR,
@@ -877,7 +882,7 @@ def test_point_path_parity_with_every_implemented_term(
     tmp_path,
     backend_name: str,
 ) -> None:
-    """Every configurable term at once -- the whole nine-term chain.
+    """Every configurable term at once, plus the ``az_za`` receptor frame.
 
     A parity failure that only appears when the whole chain composes would
     otherwise go unnoticed until every term is exercised together, so the
@@ -888,7 +893,12 @@ def test_point_path_parity_with_every_implemented_term(
     )
 
     instrument, beam_system, receptors, jones_terms, frequencies = (
-        solver_components_with_jones(tmp_path, _PARITY_EVERY_TERM, mount_types="alt-az")
+        solver_components_with_jones(
+            tmp_path,
+            _PARITY_EVERY_TERM,
+            mount_types="alt-az",
+            receptors={"frame": "az_za"},
+        )
     )
     sources = _workload_point_sources(polarized=True, gaussian=False)
     assert jones_terms.baseline_letters == ("M", "Q")
@@ -899,7 +909,6 @@ def test_point_path_parity_with_every_implemented_term(
         "Kd",
         "X",
         "D",
-        "P",
         "T",
         "Z",
     )

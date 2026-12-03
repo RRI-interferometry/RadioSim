@@ -97,6 +97,7 @@ from radiosim.core.visibility import (  # noqa: E402
     _host_local_sidereal_time_rad,
     _require_jones_terms,
     _resolved_receptor_terms,
+    build_receptor_frame_term,
 )
 
 logger = logging.getLogger(__name__)
@@ -487,6 +488,12 @@ def _calculate_visibility_healpix(
         instrument=instrument,
         receptors=receptors,
     )
+    frame_term = build_receptor_frame_term(
+        instrument=instrument,
+        receptors=receptors,
+        beam_system=beam_system,
+        location=location,
+    )
     selected_row_pairs = tuple(
         (instrument.row_for_number(ant1), instrument.row_for_number(ant2))
         for ant1, ant2 in selected_pairs
@@ -744,6 +751,7 @@ def _calculate_visibility_healpix(
                 receptors=receptors,
                 receptor_terms=receptor_terms,
                 jones_terms=jones_terms,
+                frame_term=frame_term,
             )
             jones_by_row = evaluate_antenna_jones(
                 chain=chain,

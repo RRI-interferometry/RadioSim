@@ -652,9 +652,11 @@ def test_both_sky_paths_carry_the_direction_dependent_term(tmp_path) -> None:
 
     backend = get_backend("numpy")
 
-    def cubes(configuration, mount_types, *, polarized):
+    def cubes(frame, mount_types, *, polarized):
+        # ``P`` is the solver-owned receptor frame; ``None`` leaves it out.
+        receptors_section = {} if frame is None else {"receptors": {"frame": frame}}
         instrument, beams, receptors, terms, frequencies = solver_components_with_jones(
-            tmp_path, configuration, mount_types=mount_types
+            tmp_path, None, mount_types=mount_types, **receptors_section
         )
         point = np.asarray(
             calculate_visibility(
@@ -687,13 +689,13 @@ def test_both_sky_paths_carry_the_direction_dependent_term(tmp_path) -> None:
         )
         return point, diffuse
 
-    enabled = {"P": {"enabled": True}}
+    enabled = "az_za"
 
     polarized_absent = cubes(None, "fixed", polarized=True)
     polarized_present = cubes(enabled, "alt-az", polarized=True)
     plain_absent = cubes(None, "fixed", polarized=False)
     plain_present = cubes(enabled, "alt-az", polarized=False)
-    mixed_present = cubes(enabled, ("alt-az", "fixed"), polarized=False)
+    mixed_present = cubes(enabled, ("alt-az", "equatorial"), polarized=False)
 
     for index, label in ((0, "point"), (1, "healpix")):
         scale = float(np.max(np.abs(polarized_absent[index])))

@@ -436,12 +436,31 @@ class ResolvedNumericalIlluminationBeamModel(_ResolvedValue):
             raise ValueError("n_radial must be exactly 256")
 
 
+@dataclass(frozen=True, slots=True)
+class ResolvedShortDipoleBeamModel(_ResolvedValue):
+    """The analytic full-efield crossed short (Hertzian) dipole pair.
+
+    Two ideal short dipoles fixed to the ground along the receptor's ``X`` and
+    ``Y`` directions; each responds to the projection of its axis onto the
+    tangent plane of the incoming direction, which is non-orthogonal and of
+    unequal norm off the principal planes.  No parameter: the pattern is
+    achromatic and independent of the antenna diameter, and is ``1`` at the
+    zenith for both feeds.
+    """
+
+    kind: Literal["short_dipole"]
+
+    def __post_init__(self) -> None:
+        _require_literal(self.kind, "short_dipole", "kind")
+
+
 ResolvedAnalyticBeamModel = (
     ResolvedCircularApertureBeamModel
     | ResolvedRectangularApertureBeamModel
     | ResolvedEllipticalApertureBeamModel
     | ResolvedAnalyticalIlluminationBeamModel
     | ResolvedNumericalIlluminationBeamModel
+    | ResolvedShortDipoleBeamModel
 )
 _ANALYTIC_MODEL_TYPES = (
     ResolvedCircularApertureBeamModel,
@@ -449,6 +468,7 @@ _ANALYTIC_MODEL_TYPES = (
     ResolvedEllipticalApertureBeamModel,
     ResolvedAnalyticalIlluminationBeamModel,
     ResolvedNumericalIlluminationBeamModel,
+    ResolvedShortDipoleBeamModel,
 )
 
 
@@ -1640,6 +1660,10 @@ def _effective_assignment_dimensions(
         ResolvedNumericalIlluminationBeamModel,
     }:
         return {"kind": "circular", "diameter_m": antenna_diameter_m}
+    if type(model) is ResolvedShortDipoleBeamModel:
+        # The dipole pattern does not depend on the antenna diameter, so two
+        # dipoles of different diameters share one handler.
+        return {"kind": "short_dipole"}
     raise TypeError("definition contains an unsupported analytic beam model")
 
 
@@ -2300,6 +2324,7 @@ __all__ = [
     "ResolvedMixedBeamAssignmentInput",
     "ResolvedMixedBeamsInput",
     "ResolvedNumericalIlluminationBeamModel",
+    "ResolvedShortDipoleBeamModel",
     "LoadedBeamState",
     "ResolvedOpenWaveguideIllumination",
     "ResolvedParabolicSquaredTaper",

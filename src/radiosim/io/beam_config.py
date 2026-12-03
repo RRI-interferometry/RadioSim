@@ -244,12 +244,28 @@ class NumericalIlluminationBeamModelConfig(_BeamInputModel):
     reflector: ReflectorConfig = Field(default_factory=PrimeFocusReflectorConfig)
 
 
+class ShortDipoleBeamModelConfig(_BeamInputModel):
+    """The analytic full-efield crossed short (Hertzian) dipole pair.
+
+    Two ideal short dipoles fixed to the ground along each antenna's receptor
+    ``X`` and ``Y`` directions (``receptors.*.feed_rotation_deg`` turns them),
+    each responding to the projection of its axis onto the sky, so the two
+    feeds are unequal and non-orthogonal off the principal planes.  A
+    full-efield beam: it carries its own feed frame, so ``receptors.frame``
+    does not rotate it.  Requires linear receptors and a ``fixed`` or
+    unspecified mount; takes no parameter.
+    """
+
+    kind: Literal["short_dipole"] = "short_dipole"
+
+
 AnalyticBeamModelConfig = Annotated[
     CircularApertureBeamModelConfig
     | RectangularApertureBeamModelConfig
     | EllipticalApertureBeamModelConfig
     | AnalyticalIlluminationBeamModelConfig
-    | NumericalIlluminationBeamModelConfig,
+    | NumericalIlluminationBeamModelConfig
+    | ShortDipoleBeamModelConfig,
     Field(discriminator="kind"),
 ]
 
@@ -675,5 +691,6 @@ __all__ = [
     "RectangularApertureBeamModelConfig",
     "ReflectorConfig",
     "SharedFITSBeamsConfig",
+    "ShortDipoleBeamModelConfig",
     "UniformTaperConfig",
 ]

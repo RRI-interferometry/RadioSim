@@ -2321,6 +2321,7 @@ from radiosim.io.beam_config import (  # noqa: E402, I001
     PointingOffsetConfig,
     RectangularApertureBeamModelConfig,
     SharedFITSBeamsConfig,
+    ShortDipoleBeamModelConfig,
     SquintRecordConfig,
     SurfaceErrorConfig,
 )
@@ -2341,7 +2342,6 @@ from radiosim.io.jones_config import (  # noqa: E402
     IonosphereTermConfig,
     JonesConfig,
     LeakageTermConfig,
-    ParallacticTermConfig,
     SmearingTermConfig,
     TroposphereTermConfig,
 )
@@ -2726,6 +2726,8 @@ def _stage1_pupil(beams: _BeamsConfig) -> _Stage1Pupil:
         return _Stage1Pupil("rectangular_aperture", None, False, False)
     if isinstance(model, EllipticalApertureBeamModelConfig):
         return _Stage1Pupil("elliptical_aperture", None, False, False)
+    if isinstance(model, ShortDipoleBeamModelConfig):
+        return _Stage1Pupil("short_dipole", None, False, False)
     raise TypeError(f"unsupported analytic beam model {type(model).__name__}")
 
 
@@ -3008,6 +3010,49 @@ def _stage2_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
     return issues
 
 
+def _uses_short_dipole(beams: _BeamsConfig) -> bool:
+    """Whether any antenna can resolve to the analytic ``short_dipole`` model."""
+    if isinstance(beams, AnalyticBeamsConfig):
+        return isinstance(beams.model, ShortDipoleBeamModelConfig)
+    if isinstance(beams, MixedBeamsConfig):
+        return isinstance(beams.analytic_model, ShortDipoleBeamModelConfig) and any(
+            isinstance(assignment.beam, AnalyticBeamChoiceConfig)
+            for assignment in beams.assignments
+        )
+    return False
+
+
+def _short_dipole_unsupported_issues(config: RadioSimConfig) -> list[ConfigIssue]:
+    """Reject the reflector features a short dipole cannot carry.
+
+    Squint displaces a dish's beam by an off-axis feed, and a surface error
+    is a reflector's; neither exists for a bare dipole.  ``aperture_physics``
+    and the Ruze diagnostic are refused by the pupil-family rule.
+    """
+    beams = config.beams
+    if not _uses_short_dipole(beams):
+        return []
+    issues: list[ConfigIssue] = []
+    for path, present in (
+        # Squint outside the analytic mode is already refused by family.
+        (
+            _SQUINT_PATH,
+            beams.squint is not None and isinstance(beams, AnalyticBeamsConfig),
+        ),
+        ("beams.surface_error", beams.surface_error is not None),
+    ):
+        if present:
+            issues.append(
+                _unsupported_issue(
+                    path,
+                    "beam.short_dipole.unsupported_feature",
+                    f"{path} is a reflector feature; the analytic 'short_dipole' "
+                    "beam is a bare crossed dipole pair and does not support it.",
+                )
+            )
+    return issues
+
+
 def _stage2_unsupported_issues(config: RadioSimConfig) -> list[ConfigIssue]:
     """Collect the one unsupported beams-family row.
 
@@ -3019,14 +3064,16 @@ def _stage2_unsupported_issues(config: RadioSimConfig) -> list[ConfigIssue]:
     to be analytic, and it runs with no antenna-reference matching.
     """
     beams = config.beams
+    dipole = _short_dipole_unsupported_issues(config)
     if beams.squint is None or isinstance(beams, AnalyticBeamsConfig):
-        return []
+        return dipole
     return [
         _unsupported_issue(
             _SQUINT_PATH,
             "beam.squint.unsupported_beam_family",
             _squint_unsupported_family_message(beams.mode),
-        )
+        ),
+        *dipole,
     ]
 
 
@@ -3691,6 +3738,14 @@ _REMOVED_FIELD_GUIDANCE: dict[str, tuple[str, str]] = {
         "top-level 'output' was removed",
         "Move CLI-only output policy to 'workflow'.",
     ),
+    "jones.P": (
+        "jones.P was removed: the receptor-frame rotation is set by "
+        "'receptors.frame' and applied by the solver",
+        "Delete the block and set 'receptors.frame'. 'az_za' reproduces what "
+        "jones.P applied (the per-direction parallactic rotation); 'ludwig3' is "
+        "the ground-fixed frame of a parked dish; 'celestial' applies no "
+        "rotation.",
+    ),
     "visibility.calculation_type": (
         "visibility.calculation_type was removed before v1.0; the solver "
         "strategy is selected by 'execution.simulator' ('rime' or 'mmode').",
@@ -3802,7 +3857,6 @@ _KNOWN_FIELDS_BY_PARENT: dict[str, tuple[str, ...]] = {
     "jones.Kd": tuple(DelayTermConfig.model_fields),
     "jones.X": tuple(CrosshandTermConfig.model_fields),
     "jones.D": tuple(LeakageTermConfig.model_fields),
-    "jones.P": tuple(ParallacticTermConfig.model_fields),
     "jones.T": tuple(TroposphereTermConfig.model_fields),
     "jones.Z": tuple(IonosphereTermConfig.model_fields),
     "jones.M": tuple(BaselineErrorTermConfig.model_fields),
@@ -3844,6 +3898,7 @@ _BEAM_UNION_BRANCH_TAGS = frozenset(
         "elliptical_aperture",
         "analytical_illumination",
         "numerical_illumination",
+        "short_dipole",
     }
 )
 

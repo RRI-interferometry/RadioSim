@@ -594,9 +594,9 @@ def test_a_q_source_at_the_tilted_boresight_lands_in_the_north_dipole(
 @pytest.mark.parametrize(
     ("mount_type", "jones"),
     [
-        ("alt-az", {"P": {"enabled": True}}),
-        ("alt-az+nasmyth-r", {"P": {"enabled": True}}),
-        ("alt-az+nasmyth-l", {"P": {"enabled": True}}),
+        ("alt-az", None),
+        ("alt-az+nasmyth-r", None),
+        ("alt-az+nasmyth-l", None),
         ("equatorial", None),
     ],
 )

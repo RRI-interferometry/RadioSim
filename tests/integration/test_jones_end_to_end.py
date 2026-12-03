@@ -74,7 +74,6 @@ _TERM_CONFIGURATIONS: dict[str, dict[str, Any]] = {
         }
     },
     "Rc": {"Rc": {"amplitude": 0.06, "cable_delay_s": 1.5e-7, "phase_rad": 0.2}},
-    "P": {"P": {"enabled": True}},
     # ``T`` carries both of its halves and ``Z`` both of its own, so a
     # run that silently dropped one would not survive the digest comparison
     # below.  ``minimum_elevation_deg`` is 1 degree rather than 5: the shipped workload is a point sky near zenith, so nothing is
@@ -143,7 +142,6 @@ _TERM_CONFIGURATIONS: dict[str, dict[str, Any]] = {
         "Kd": {"reference_frequency_hz": 0.0, "delay_s": 2.0e-9},
         "X": {"reference_frequency_hz": 0.0, "phase_rad": 0.3},
         "D": {"d_terms": {"kind": "ixr", "ixr_db": 30.0}},
-        "P": {"enabled": True},
         "T": {
             "mapping_function": "niell",
             "zenith_delay": {"kind": "explicit", "zenith_hydrostatic_delay_m": 2.3},
@@ -160,18 +158,15 @@ _TERM_CONFIGURATIONS: dict[str, dict[str, Any]] = {
     },
 }
 
-#: The mount types each configuration needs on the resolved instrument.  Only
-#: ``P`` needs anything: every other term's physics is in the document, while
-#: ``P``'s is in the instrument, and on the shipped fixture -- whose layout file
-#: carries no mount column -- every mount is unspecified and therefore
-#: non-rotating, which makes ``jones.P`` exactly the identity and rejection R7
-#: refuse it.
-_MOUNT_TYPES: dict[str, str | None] = {"P": "alt-az", "all": "alt-az"}
+#: The mount types a configuration runs on.  ``all`` keeps an alt-az array: a
+#: rotating mount needs no Jones term now (the receptor frame owns the ``P``
+#: slot), so this checks the full inventory runs on one.
+_MOUNT_TYPES: dict[str, str | None] = {"all": "alt-az"}
 
 #: The configurable term letters, in canonical chain order -- the order the
 #: resolved inventory must report regardless of how the document was written.
-#: ``P`` sits after ``D`` because it is applied sky-side of ``C``.
-#: This is every configurable *chain* term; ``M`` and ``Q`` are
+#: This is every configurable *chain* term (the ``P`` slot is the
+#: solver-owned receptor frame); ``M`` and ``Q`` are
 #: baseline-dependent and are reported separately, by ``baseline_letters``.
 _CANONICAL_LETTERS: tuple[str, ...] = (
     "G",
@@ -180,7 +175,6 @@ _CANONICAL_LETTERS: tuple[str, ...] = (
     "Kd",
     "X",
     "D",
-    "P",
     "T",
     "Z",
 )

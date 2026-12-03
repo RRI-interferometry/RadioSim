@@ -31,7 +31,7 @@ from radiosim.core.sky.loaders.skyh5_multifile import load_skyh5_multifile
 from radiosim.core.sky.operations.region import SkyCircleRegion
 from radiosim.core.sky.registry import loader_registry
 from radiosim.core.sky.support.brightness import skyh5_stokes_slice_to_kelvin
-from tests.fixtures.configs import valid_config_mapping
+from tests.fixtures.configs import valid_config_mapping, with_receptor_frame
 
 # Trigger lazy registration of built-in loaders (including skyh5_multifile).
 loader_registry.names()
@@ -1320,22 +1320,24 @@ def _simulate_pixel_tagged_set(
         directory, hpx_order=hpx_order, hpx_inds=hpx_inds, include_pol=True
     )
     simulator = Simulator.from_mapping(
-        valid_config_mapping(
-            directory,
-            frequency={
-                "mode": "explicit",
-                "channel_frequencies_hz": list(_INDEX_CHANNELS_HZ),
-                "channel_widths_hz": [1e6] * len(_INDEX_CHANNELS_HZ),
-            },
-            sky_model={
-                "sources": [
-                    {
-                        "kind": "skyh5_multifile",
-                        "filenames": [path for path, _ in written],
-                    }
-                ]
-            },
-            visibility={"sky_representation": "healpix_map"},
+        with_receptor_frame(
+            valid_config_mapping(
+                directory,
+                frequency={
+                    "mode": "explicit",
+                    "channel_frequencies_hz": list(_INDEX_CHANNELS_HZ),
+                    "channel_widths_hz": [1e6] * len(_INDEX_CHANNELS_HZ),
+                },
+                sky_model={
+                    "sources": [
+                        {
+                            "kind": "skyh5_multifile",
+                            "filenames": [path for path, _ in written],
+                        }
+                    ]
+                },
+                visibility={"sky_representation": "healpix_map"},
+            )
         ),
         base_dir=directory,
     )

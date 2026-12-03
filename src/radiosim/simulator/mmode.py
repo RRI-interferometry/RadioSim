@@ -103,6 +103,21 @@ MMODE_FIXED_POLARIZATION_MESSAGE: Final = (
     "a BBS file read with polarization_spectrum='fixed') requires rime."
 )
 
+#: The exact ``mmode_receptor_frame`` code and message.
+MMODE_RECEPTOR_FRAME_CODE: Final = "mmode_receptor_frame"
+MMODE_RECEPTOR_FRAME_MESSAGE: Final = (
+    "execution.simulator='mmode' models its receptors in the celestial frame "
+    "only in this release; receptors.frame 'az_za' and 'ludwig3' require rime. "
+    "Use rime, or set receptors.frame to 'celestial'."
+)
+
+#: The exact ``mmode_short_dipole`` code and message.
+MMODE_SHORT_DIPOLE_CODE: Final = "mmode_short_dipole"
+MMODE_SHORT_DIPOLE_MESSAGE: Final = (
+    "execution.simulator='mmode' supports the scalar beam response only; the "
+    "analytic full-efield 'short_dipole' beam requires rime."
+)
+
 #: How many offending rows a morphology hint names before it only counts.
 _NAMED_ROWS: Final = 5
 
@@ -375,6 +390,8 @@ class MModeSimulator(VisibilitySimulator):
             *_request_morphology_issues(request),
             *aperture_physics_issues(request.beam_system.state.resolved.assignments),
             *_request_fixed_polarization_issues(request),
+            *receptor_frame_issues(request.receptors),
+            *short_dipole_issues(request.beam_system.state.resolved.assignments),
         )
         if stopgap:
             public = solver._rejects_public_capability(  # pyright: ignore[reportPrivateUsage]
@@ -523,6 +540,62 @@ def _request_morphology_issues(request: SkySolveRequest) -> tuple[ConfigIssue, .
     )
 
 
+def receptor_frame_issues(receptors: Any) -> tuple[ConfigIssue, ...]:
+    """Return the receptor-frame stopgap issue for a resolved receptor set.
+
+    The m-mode kernel's receptor matrix is constant in each direction's
+    celestial basis, which is the ``celestial`` frame.  ``az_za`` and
+    ``ludwig3`` need a per-direction rotation in the governed kernel (queue
+    row 103), so they are refused here until it lands.  An omitted frame keeps
+    the m-mode solver's celestial receptors, as before the setting existed.
+    """
+    from radiosim.io.config import ConfigIssue
+
+    frame = getattr(receptors, "frame", None)
+    if frame is None or frame == "celestial":
+        return ()
+    return (
+        ConfigIssue(
+            "receptors.frame",
+            MMODE_RECEPTOR_FRAME_CODE,
+            MMODE_RECEPTOR_FRAME_MESSAGE,
+            stage="unsupported",
+            hint=f"receptors.frame is {frame!r}.",
+        ),
+    )
+
+
+def short_dipole_issues(assignments: Sequence[Any]) -> tuple[ConfigIssue, ...]:
+    """Return the stopgap issue for antennas assigned the analytic short dipole.
+
+    The governed public-beam rule names the full-efield FITS subset and squint;
+    the analytic ``short_dipole`` is a full-efield beam the same way, so it is
+    refused here until the governed m-mode change gives m-mode 2x2 beams.
+    """
+    from radiosim.io.config import ConfigIssue
+
+    affected = [
+        assignment.antenna_id
+        for assignment in assignments
+        if getattr(getattr(assignment.definition, "model", None), "kind", None)
+        == "short_dipole"
+    ]
+    if not affected:
+        return ()
+    shown = ", ".join(repr(antenna.name) for antenna in affected[:_NAMED_ROWS])
+    if len(affected) > _NAMED_ROWS:
+        shown += f" and {len(affected) - _NAMED_ROWS} more"
+    return (
+        ConfigIssue(
+            "beams",
+            MMODE_SHORT_DIPOLE_CODE,
+            MMODE_SHORT_DIPOLE_MESSAGE,
+            stage="unsupported",
+            hint=f"Antennas assigned the short dipole: {shown}.",
+        ),
+    )
+
+
 def aperture_physics_issues(assignments: Sequence[Any]) -> tuple[ConfigIssue, ...]:
     """Return the aperture-physics stopgap issue for resolved beam assignments.
 
@@ -628,6 +701,7 @@ def static_public_capability_issues(
     sky_representation: str,
     jones: ResolvedJonesTerms | None,
     beam_assignments: ResolvedBeamState | None,
+    receptors: Any = None,
 ) -> tuple[ConfigIssue, ...]:
     """Return the m-mode public-scope rejections the document alone decides.
 
@@ -656,12 +730,16 @@ def static_public_capability_issues(
     beam_assignments : ResolvedBeamState or None
         The resolved per-antenna beam assignments (no beam file opened), or
         ``None`` when they did not resolve; the beam rule is then not applied.
+    receptors : ResolvedReceptorSet or None
+        The resolved receptor set, or ``None`` when it did not resolve; the
+        receptor-frame rule is then not applied.
 
     Returns
     -------
     tuple of ConfigIssue
-        The ``mmode_public_*`` issues and any ``mmode_aperture_physics``
-        issue, empty when none applies.
+        The ``mmode_public_*`` issues and any ``mmode_aperture_physics``,
+        ``mmode_short_dipole`` or ``mmode_receptor_frame`` issue, empty when
+        none applies.
     """
     from types import SimpleNamespace
 
@@ -685,6 +763,13 @@ def static_public_capability_issues(
     aperture = (
         ()
         if beam_assignments is None
-        else aperture_physics_issues(beam_assignments.assignments)
+        else (
+            *aperture_physics_issues(beam_assignments.assignments),
+            *short_dipole_issues(beam_assignments.assignments),
+        )
     )
-    return (*cast("list[ConfigIssue]", issues), *aperture)
+    return (
+        *cast("list[ConfigIssue]", issues),
+        *aperture,
+        *receptor_frame_issues(receptors),
+    )

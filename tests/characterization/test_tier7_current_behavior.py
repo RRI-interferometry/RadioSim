@@ -1299,13 +1299,14 @@ def test_mount_types_other_than_fixed_are_no_longer_rejected_by_receptors() -> N
     }
     # Both messages are written across adjacent string literals in the source,
     # so they are pinned in halves rather than as one line-wrapped substring.
+    # Receptor-frame change (queue row 100): R15 and its message are gone, and
+    # R12 names the receptor frame rather than the retired jones.P term.
     jones_source = " ".join(_source("src/radiosim/core/jones_terms.py").split())
-    assert "whose feeds rotate " in jones_source
-    assert "with the sky; enable 'jones.P' or the simulation would " in jones_source
-    assert "which the " in jones_source
-    assert "parallactic-angle term does not model; supported mounts are " in (
+    assert "with the sky; enable 'jones.P' or the simulation would " not in (
         jones_source
     )
+    assert "which the receptor " in jones_source
+    assert "frame does not model; supported mounts are " in jones_source
 
 
 def test_documentation_no_longer_records_a_stub_surface() -> None:

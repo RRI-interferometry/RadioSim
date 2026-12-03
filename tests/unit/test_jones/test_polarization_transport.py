@@ -206,6 +206,9 @@ def test_public_direct_solver_transports_each_source_before_summing(
     )
     if not representation.startswith("point"):
         mapping["sky_model"]["sources"][0]["nside"] = 1
+    # A rime run whose result the receptor frame can change names it; ``celestial``
+    # is the frame these values were pinned under.
+    mapping.setdefault("receptors", {})["frame"] = "celestial"
     simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
     with iers.conf.set_temp("auto_download", False):
         result = simulator.run(progress=False)

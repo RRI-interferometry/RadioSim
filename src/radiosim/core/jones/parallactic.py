@@ -1,86 +1,88 @@
-"""The parallactic-angle term (P).
+"""The receptor-frame rotation (P).
 
-``P_p(s, t)`` is the rotation of an antenna's feeds relative to the sky frame.
-For a direction with hour angle ``H`` and declination ``dec`` observed from
-geodetic latitude ``lat``, the parallactic angle is
+``P_p(s, t)`` is the rotation that carries the celestial ``(North, East)``
+tangent pair the coherency is stated in onto the pair antenna ``p``'s receptors
+point along, for a beam that carries no feed orientation of its own (a scalar
+beam ``E = e I2``, or a squinted beam built from one).  It is one real rotation
+per antenna and direction::
 
-.. code-block:: text
-
-    psi(H, dec, lat) = atan2( sin H cos lat,
-                              sin lat cos dec - cos lat sin dec cos H )
-
-and the Jones factor is the real rotation
-
-.. code-block:: text
-
-    P_p(s, t) = R( eta_p psi_p(s, t) + nasmyth_p el(s) )
+    P_p(s, t) = R(beta_p(s, t))
 
     R(a) = [[ cos a,  sin a ],
             [-sin a,  cos a ]]
 
-Define ``alpha_p = eta_p psi_p + nasmyth_p el``.  This is the same ``R`` the
-accepted receptor mathematics uses (``docs/user_guide/jones_matrices.rst``), so
-``C_p P_p`` composes into ``M(basis) R(chi_p + alpha_p)`` exactly.  Ordinary
-alt-az has ``alpha_p=psi_p``; Nasmyth mounts retain the signed elevation term.
+the same ``R`` the receptor mathematics uses (``docs/user_guide/jones_matrices.rst``),
+so ``C_p P_p = M(basis) R(chi_p + beta_p)`` exactly.  ``beta`` comes from the
+one array-wide ``receptors.frame`` setting (owner decisions D01 and D02):
 
-Why the two-argument arctangent
--------------------------------
-The quadrant must survive over the whole sky.  An ``arcsin`` form folds the
-second and third quadrants onto the first and fourth and is wrong for a source
-below the pole, while passing every narrow-field test.
+``celestial``
+    ``beta = 0``.  The receptors follow celestial North and East at every
+    direction; ``P`` is not in the chain.
+``az_za``
+    ``beta = psi(s) + nasmyth_p el(s)``, with the parallactic angle::
 
-Why ``P`` is direction-dependent
---------------------------------
-``psi`` is evaluated **per direction**, not once per field.  For a narrow field
-it reduces to a constant rotation; for a wide one it varies measurably across
-the primary beam.  That is the effect the two deleted wide-field rotation
-classes gestured at, and a per-direction ``P`` subsumes it exactly rather than
-approximately -- see ``docs/migration_guide.md`` for both names.
+        psi(H, dec, lat) = atan2( sin H cos lat,
+                                  sin lat cos dec - cos lat sin dec cos H )
+
+    Each direction's receptors follow that direction's own vertical circle:
+    the per-direction rotation of pyuvsim, matvis, WODEN and OSKAR, and what
+    ``jones.P`` applied to alt-az mounts before this setting existed.
+    Undefined at the zenith, so a direction exactly there is rejected
+    (:class:`~radiosim.core.receptor.ReceptorFrameDomainError`).
+``ludwig3``
+    ``beta = psi_b(s) + pi - A_b(s) + gamma_p + nasmyth_p el_b``: Ludwig's
+    third definition of co-polarization (A. C. Ludwig, IEEE Trans. Antennas
+    Propag. 21, 116, 1973) about the antenna's boresight.  ``psi_b`` is the
+    position angle of the boresight seen from ``s`` (North through East),
+    ``A_b`` the azimuth of ``s`` about the boresight (North through East in
+    the antenna's beam frame), ``gamma_p`` the parked feed angle of a rotating
+    dish parked at the zenith and ``el_b`` the boresight elevation.  The
+    co-polar pair of a ground-fixed feed is orthonormal at every direction and
+    equals the feeds' own ground orientation at the boresight; the
+    combination ``psi_b - A_b`` is regular there.  It is a rotation, not the
+    projected dipole: the non-orthogonal, unequal-norm response of a real
+    short dipole is the full-efield ``short_dipole`` beam's.
+
+Antennas the frame does not rotate
+----------------------------------
+``equatorial`` mounts (feeds that track the sky) and full-efield beams (whose
+``E`` already maps the celestial pair into the beam's own feed frame) get
+``beta = 0`` under every frame.
 
 Mounts
 ------
-``eta_p`` is the mount factor, resolved from each antenna's ``mount_type``
-(``core/instrument.py``), and it is what makes a heterogeneous array correct:
+``nasmyth_p`` is the signed elevation coefficient of each antenna's
+``mount_type`` (``core/instrument.py``):
 
-====================  ======  =============================================
-``mount_type``        eta     Meaning
-====================  ======  =============================================
-``alt-az``            ``+1``  full parallactic rotation
-``equatorial``        ``0``   the feeds track the sky; no relative rotation
-``fixed``             ``0``   the feeds are fixed to the ground
-``alt-az+nasmyth-r``  ``+1``  Nasmyth right: ``psi + el``
-``alt-az+nasmyth-l``  ``+1``  Nasmyth left: ``psi - el``
-====================  ======  =============================================
+====================  ==========  ======================================
+``mount_type``        nasmyth     Meaning
+====================  ==========  ======================================
+``alt-az``            ``0``       dish turns in azimuth and elevation
+``equatorial``        ``0``       feeds track the sky; never rotated
+``fixed``             ``0``       feeds fixed to the ground
+``alt-az+nasmyth-r``  ``+1``      Nasmyth right: ``+ el``
+``alt-az+nasmyth-l``  ``-1``      Nasmyth left: ``- el``
+====================  ==========  ======================================
 
-An **unspecified** mount (``None``) is the ``fixed`` case.  Every instrument
-source RadioSim reads except a pyuvdata dataset produces ``None`` -- a layout
-file has no mount column and the known-telescope registry supplies none -- so
-the optional ``P`` contribution is
-exactly the identity for those current sources.  Any value outside the five
-listed mount types is rejected at resolution (R12) rather than silently treated
-as ``alt-az``.
+An **unspecified** mount (``None``) is the ``fixed`` case.  Any value outside
+the five listed mount types is rejected at resolution (R12).
 
 Chain position
 --------------
 ``P`` sits **sky-side** of ``C`` and ``E``.  For a circular receptor a
 correlator-side placement would produce ``P C`` and apply a real 2x2 rotation
 to the ``(R, L)`` output pair.  The sky-side placement produces ``C P``; since
-``S R(alpha_p) = diag(e^{-i alpha_p}, e^{+i alpha_p}) S``, its circular effect
-is a pair of opposite phases.  The native linear matrix is ``P`` rather than
-``I2``; a ``P C`` placement is therefore wrong for both native bases.
+``S R(beta_p) = diag(e^{-i beta_p}, e^{+i beta_p}) S``, its circular effect is
+a pair of opposite phases.
 
 One latitude, not one per antenna
 ---------------------------------
-``psi`` is evaluated at the array's own geodetic latitude, which is the same
-latitude ``DirectionBatch`` inverted the horizontal transform with.  Using a
-per-antenna latitude derived from an ENU offset would pair a per-antenna
-latitude with a batch-wide ``(H, dec)``, and ``directions.py`` states why the
-two halves of the batch cannot be allowed to disagree.  What *is* per antenna is
-the mount, which is where a heterogeneous array's physics actually lives.
+Angles are evaluated at the array's own geodetic latitude, which is the same
+latitude ``DirectionBatch`` inverted the horizontal transform with.
 
 Statelessness
 -------------
-``psi`` is recomputed on every call rather than memoized against the last
+Angles are recomputed on every call rather than memoized against the last
 direction batch.  ``execute_time_blocks`` may evaluate two time steps
 concurrently, so a cache keyed on the batch would be a data race with a wrong
 answer rather than a slow one.
@@ -90,7 +92,7 @@ References
 Thompson, Moran & Swenson (2017), *Interferometry and Synthesis in Radio
 Astronomy*, 3rd ed., Section 4.5 and Appendix 4.1.
 Hamaker, Bregman & Sault (1996), A&AS 117, 137, Section 5.
-Perley & Butler (2013), ApJS 206, 16 (polarization angle calibration).
+Ludwig (1973), IEEE Trans. Antennas Propag. 21, 116.
 Smirnov (2011), A&A 527, A106 (Paper I), Section 6.4.
 The pyuvdata/CASA ``parangle`` convention.
 """
@@ -99,6 +101,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final
 
@@ -142,16 +145,21 @@ SUPPORTED_MOUNT_TYPES: Final[tuple[str, ...]] = (
     "alt-az+nasmyth-r",
 )
 
-#: The mounts whose feeds actually rotate relative to the sky.  R15 requires
-#: ``jones.P`` for exactly these, and for no others: ``equatorial`` feeds track
-#: the sky, so ``P`` is exactly ``I2`` for them and demanding the term would
-#: collide with the R7 identity rejection.
+#: The mounts whose dish turns in azimuth.  A dish of one of these parked with
+#: its boresight exactly at the zenith has no azimuth, which is why the
+#: ``ludwig3`` frame needs a parked feed angle for it.
 ROTATING_MOUNT_TYPES: Final[frozenset[str]] = frozenset(
     {"alt-az", "alt-az+nasmyth-l", "alt-az+nasmyth-r"}
 )
 
 #: An unspecified mount is the ``fixed`` case; see the module docstring.
 _UNSPECIFIED_MOUNT: Final[str] = "fixed"
+
+#: The receptor frames, in the order ``receptors.frame`` documents them.
+_FRAMES: Final[tuple[str, ...]] = ("celestial", "az_za", "ludwig3")
+
+#: The binary64 altitude of the zenith; ``az_za`` rejects a direction there.
+_ZENITH_ALTITUDE_RAD: Final[float] = math.pi / 2.0
 
 
 def mount_factors(mount_type: str | None) -> tuple[float, float]:
@@ -226,53 +234,96 @@ def parallactic_angle(
     )
 
 
-class ParallacticAngleJones(JonesTerm):
-    """Parallactic-angle rotation ``P``.
+@dataclass(frozen=True, slots=True)
+class _FrameRow:
+    """One antenna row's resolved frame rule, frozen at construction."""
 
-    Constructed only by
-    :func:`~radiosim.core.jones_terms.resolve_jones_terms`, from a validated
-    ``jones.P`` block plus the resolved instrument's latitude and mount types.
-    The block carries no parameter beyond ``enabled``, because the parallactic
-    angle is fully determined by the instrument, the time grid and the
-    directions; inventing one to make ``P`` look like the other terms would be
-    dishonest.
+    rule: str  # "identity", "az_za" or "ludwig3"
+    nasmyth: float
+    pointing: Any
+    parked_feed_angle_rad: float
+    boresight_altitude_rad: float
+
+
+def _boresight_altitude_rad(pointing: Any) -> float:
+    """The true altitude of a beam frame's boresight, as the squint path forms it."""
+    if pointing is None:
+        return math.pi / 2.0
+    tilt = float(pointing.elevation_offset_rad)
+    return math.atan2(math.cos(tilt), abs(math.sin(tilt)))
+
+
+class ParallacticAngleJones(JonesTerm):
+    """The receptor-frame rotation ``P``, built from ``receptors.frame``.
+
+    Constructed by the solver, never from a document: ``P`` is solver-owned,
+    built once per solve from the resolved receptor set, the beam assignments
+    and the site latitude.  It is in the chain only when the frame is
+    ``az_za`` or ``ludwig3`` and rotates at least one antenna.
 
     Parameters
     ----------
     latitude_rad : float
         The array's geodetic latitude in radians.
-    mount_types : sequence of str or None
-        One resolved ``mount_type`` per solver antenna row, in row order.
-        ``None`` is the unspecified case and behaves as ``fixed``.
+    frame : str
+        ``"celestial"``, ``"az_za"`` or ``"ludwig3"``.
+    antennas : sequence of ReceptorFrameAntenna
+        One entry per solver antenna row, in row order
+        (:func:`radiosim.core.receptor.receptor_frame_plan`).
 
     Raises
     ------
     ValueError
-        ``mount_types`` is empty, the latitude is not finite, or some entry is
-        outside the five modelled mounts (rejection R12 one level up).
+        The latitude is not finite, the frame is unknown, ``antennas`` is
+        empty, an entry's mount is outside the five modelled mounts, or a
+        ``ludwig3`` row parked at the zenith carries no parked feed angle.
     """
 
     def __init__(
         self,
         *,
         latitude_rad: float,
-        mount_types: Sequence[str | None],
+        frame: str,
+        antennas: Sequence[Any],
     ) -> None:
         latitude = float(latitude_rad)
         if not math.isfinite(latitude):
             raise ValueError("ParallacticAngleJones latitude_rad must be finite")
-        resolved = tuple(mount_types)
-        if not resolved:
+        if frame not in _FRAMES:
+            raise ValueError(f"frame={frame!r} is not one of {', '.join(_FRAMES)}")
+        entries = tuple(antennas)
+        if not entries:
             raise ValueError(
-                "ParallacticAngleJones mount_types must have one entry per antenna row"
+                "ParallacticAngleJones antennas must have one entry per antenna row"
             )
-        factors = [mount_factors(mount) for mount in resolved]
+        rows: list[_FrameRow] = []
+        for entry in entries:
+            _eta, nasmyth = mount_factors(entry.mount_type)
+            if not entry.rotated or frame == "celestial":
+                rule = "identity"
+            else:
+                rule = frame
+            parked = 0.0
+            if rule == "ludwig3" and entry.parked_at_zenith:
+                if entry.parked_feed_angle_rad is None:
+                    raise ValueError(
+                        f"antenna {entry.antenna_id.name!r} is a rotating dish "
+                        "parked at the zenith and has no parked feed angle"
+                    )
+                parked = float(entry.parked_feed_angle_rad)
+            rows.append(
+                _FrameRow(
+                    rule=rule,
+                    nasmyth=nasmyth,
+                    pointing=entry.pointing,
+                    parked_feed_angle_rad=parked,
+                    boresight_altitude_rad=_boresight_altitude_rad(entry.pointing),
+                )
+            )
         self._latitude_rad = latitude
-        self._mount_types = resolved
-        self._eta = np.array([eta for eta, _ in factors], dtype=np.float64)
-        self._nasmyth = np.array([nasmyth for _, nasmyth in factors], dtype=np.float64)
-        self._eta.setflags(write=False)
-        self._nasmyth.setflags(write=False)
+        self._frame = frame
+        self._rows = tuple(rows)
+        self._mount_types = tuple(entry.mount_type for entry in entries)
 
     @property
     def name(self) -> str:
@@ -285,8 +336,13 @@ class ParallacticAngleJones(JonesTerm):
 
     @property
     def latitude_rad(self) -> float:
-        """The geodetic latitude ``psi`` is evaluated at."""
+        """The geodetic latitude the angles are evaluated at."""
         return self._latitude_rad
+
+    @property
+    def frame(self) -> str:
+        """The receptor frame this term applies."""
+        return self._frame
 
     @property
     def mount_types(self) -> tuple[str | None, ...]:
@@ -295,12 +351,12 @@ class ParallacticAngleJones(JonesTerm):
 
     @property
     def is_direction_dependent(self) -> bool:
-        """``True``: ``psi`` varies across the field."""
+        """``True``: the frame angle varies across the field."""
         return True
 
     @property
     def is_time_dependent(self) -> bool:
-        """``True``: the hour angle is what makes the field rotate at all."""
+        """``True``: a fixed direction's celestial basis turns with the sky."""
         return True
 
     @property
@@ -309,13 +365,7 @@ class ParallacticAngleJones(JonesTerm):
         return False
 
     def is_diagonal(self) -> bool:
-        """``True`` only when the resolved array makes ``P`` exactly ``I2``.
-
-        A real rotation is diagonal only at angle zero.  Computed from the
-        resolved mounts rather than hard-coded, because a hard-coded flag is a
-        claim nothing checks -- the vacuous-flag failure mode.  R7 makes the ``True`` case unreachable from a
-        document.
-        """
+        """``True`` only when the term is exactly ``I2`` for every row."""
         return self.is_identity()
 
     def is_scalar(self) -> bool:
@@ -323,54 +373,92 @@ class ParallacticAngleJones(JonesTerm):
         return self.is_identity()
 
     def is_unitary(self) -> bool:
-        """``True`` always: a real rotation is orthogonal, so ``P P^H = I2``.
-
-        This is a per-antenna norm-preservation statement.  When the same ``P``
-        acts on both sides, an unpolarized coherency is unchanged; heterogeneous
-        ``P_p`` and ``P_q`` need not leave an individual baseline matrix or its
-        trace unchanged.
-        """
+        """``True`` always: a real rotation is orthogonal, so ``P P^H = I2``."""
         return True
 
     def is_identity(self) -> bool:
-        """``True`` when no antenna's feeds rotate relative to the sky.
-
-        That is the whole of an all-``fixed``, all-``equatorial``, or
-        mount-unspecified array, and it is exactly R7's condition: the term
-        cannot change the visibilities for any direction, time or frequency, so
-        configuring it is a mistake rather than a no-op.
-        """
-        return bool(np.all(self._eta == 0.0) and np.all(self._nasmyth == 0.0))
+        """``True`` when no row is rotated: ``celestial``, or nothing to rotate."""
+        return all(row.rule == "identity" for row in self._rows)
 
     def field_angles(
         self,
         antenna_idx: int,
         directions: DirectionBatch,
     ) -> npt.NDArray[np.float64]:
-        """Return one antenna's rotation angle for every direction, in radians.
+        """Return one antenna's frame angle ``beta`` for every direction, radians.
 
-        ``eta_p psi + nasmyth_p el``.  Public because it is the quantity the
-        invariant tests compare against the transcribed closed form, and because
-        it is what a diagnostic plot of a field rotation needs.
+        ``az_za``: ``psi(s) + nasmyth el(s)``.  ``ludwig3``:
+        ``psi_b(s) + pi - A_b(s) + gamma + nasmyth el_b``.  Identity rows give
+        exact zeros.
+
+        Raises
+        ------
+        ReceptorFrameDomainError
+            An ``az_za`` row meets a direction exactly at the zenith.
         """
-        row = int(antenna_idx)
-        if row < 0 or row >= self._eta.size:
+        row_index = int(antenna_idx)
+        if row_index < 0 or row_index >= len(self._rows):
             raise IndexError(
-                f"ParallacticAngleJones has mounts for {self._eta.size} antenna "
-                f"rows; row {row} is out of range."
+                f"ParallacticAngleJones has frame rows for {len(self._rows)} "
+                f"antenna rows; row {row_index} is out of range."
             )
-        eta = float(self._eta[row])
-        nasmyth = float(self._nasmyth[row])
-        angles = np.zeros(directions.n_dir, dtype=np.float64)
-        if eta != 0.0:
-            angles = angles + eta * parallactic_angle(
+        row = self._rows[row_index]
+        altitude = np.asarray(directions.alt_rad, dtype=np.float64)
+        if row.rule == "identity":
+            return np.zeros(directions.n_dir, dtype=np.float64)
+        if row.rule == "az_za":
+            if bool(np.any(altitude >= _ZENITH_ALTITUDE_RAD)):
+                from radiosim.core.receptor import ReceptorFrameDomainError
+
+                raise ReceptorFrameDomainError(
+                    "receptors.frame 'az_za' is undefined for a source exactly at "
+                    "the zenith: each direction's vertical circle is the frame, "
+                    "and at the zenith there is none, so round-off would decide "
+                    "the feed orientation. Use 'ludwig3' or 'celestial', or move "
+                    "the source."
+                )
+            angles = parallactic_angle(
                 hour_angle_rad=directions.hour_angle_rad,
                 dec_rad=directions.dec_rad,
                 latitude_rad=self._latitude_rad,
             )
-        if nasmyth != 0.0:
-            angles = angles + nasmyth * np.asarray(directions.alt_rad, dtype=np.float64)
-        return angles
+            if row.nasmyth != 0.0:
+                angles = angles + row.nasmyth * altitude
+            return angles
+        return self._ludwig3_angles(row, directions)
+
+    def _ludwig3_angles(
+        self,
+        row: _FrameRow,
+        directions: DirectionBatch,
+    ) -> npt.NDArray[np.float64]:
+        """``psi_b + pi - A_b + gamma + nasmyth el_b`` in the antenna's beam frame.
+
+        The beam frame is the one the beam runtime evaluates in (the pointing
+        offset's azimuth shift, then its tilt), so the Ludwig-3 pole is the
+        boresight the beam itself is centred on.  ``psi_b`` is the position
+        angle of that boresight seen from each direction, measured North
+        through East, and ``A_b`` the direction's azimuth about it; their
+        combination is regular at the boresight itself, where each alone is
+        not.
+        """
+        from radiosim.core.beam.runtime import (
+            _celestial_pole_in_beam_frame,  # pyright: ignore[reportPrivateUsage]
+            _celestial_to_beam_tangent_angle,  # pyright: ignore[reportPrivateUsage]
+            _rotate_into_beam_frame,  # pyright: ignore[reportPrivateUsage]
+        )
+
+        altitude = np.asarray(directions.alt_rad, dtype=np.float64)
+        azimuth = np.asarray(directions.az_rad, dtype=np.float64)
+        if row.pointing is not None:
+            altitude, azimuth = _rotate_into_beam_frame(altitude, azimuth, row.pointing)
+        pole = _celestial_pole_in_beam_frame(self._latitude_rad, row.pointing)
+        psi_b = _celestial_to_beam_tangent_angle(altitude, azimuth, pole)
+        angles = psi_b + (math.pi - azimuth)
+        constant = row.parked_feed_angle_rad + row.nasmyth * row.boresight_altitude_rad
+        if constant != 0.0:
+            angles = angles + constant
+        return np.asarray(angles, dtype=np.float64)
 
     def compute_jones_batch(
         self,
@@ -386,16 +474,8 @@ class ParallacticAngleJones(JonesTerm):
     ) -> Any:
         """Return this antenna's ``(n_dir, 2, 2)`` rotations on the device.
 
-        Direction-dependent, so the return is one matrix per direction and never
-        a single broadcast one.  Frequency-independent, so
-        ``frequency_hz`` and ``freq_idx`` are accepted and ignored; the time
-        enters through the direction batch's hour angles rather than through
-        ``time_mjd``, because the batch is what the solver already resolved at
-        this step and re-deriving the geometry from the clock would be a second,
-        silently divergent copy of it.
-
-        The trigonometry runs on the host over the batch's own ``float64``
-        arrays -- no array value is branched on and no device value is read back.
+        ``R(beta) = [[cos beta, sin beta], [-sin beta, cos beta]]``.  The
+        trigonometry runs on the host over the batch's own ``float64`` arrays.
         """
         angles = self.field_angles(antenna_idx, directions)
         cosine = np.cos(angles)
@@ -409,8 +489,9 @@ class ParallacticAngleJones(JonesTerm):
         return backend.xp.array(block, dtype=dtype)
 
     def get_config(self) -> dict[str, Any]:
-        """Include the resolved latitude and mounts in the term's record."""
+        """Include the frame, latitude and mounts in the term's record."""
         config = super().get_config()
+        config["frame"] = self._frame
         config["latitude_rad"] = self._latitude_rad
         config["mount_types"] = list(self._mount_types)
         return config

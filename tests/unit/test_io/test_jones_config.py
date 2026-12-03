@@ -38,7 +38,6 @@ from radiosim.io.jones_config import (
     JonesConfig,
     LeakageTermConfig,
     LinearDriftTimeModel,
-    ParallacticTermConfig,
     SaastamoinenZenithDelay,
     SinusoidalTimeModel,
     SmearingTermConfig,
@@ -231,7 +230,6 @@ def test_no_term_letter_is_accepted_ahead_of_its_physics(tmp_path) -> None:
         "Kd": jones_package.DelayJones,
         "X": jones_package.CrosshandJones,
         "D": jones_package.PolarizationLeakageJones,
-        "P": jones_package.ParallacticAngleJones,
         "T": jones_package.TroposphereJones,
         "Z": jones_package.IonosphereJones,
         "M": jones_package.BaselineMultiplicativeJones,
@@ -267,14 +265,13 @@ def test_the_known_field_table_covers_the_new_section(tmp_path) -> None:
         "Kd",
         "X",
         "D",
-        "P",
         "T",
         "Z",
         "M",
         "Q",
         "value_convention",
     }
-    assert set(_KNOWN_FIELDS_BY_PARENT["jones.P"]) == {"enabled"}
+    assert "jones.P" not in _KNOWN_FIELDS_BY_PARENT
     assert set(_KNOWN_FIELDS_BY_PARENT["jones.Q"]) == {
         "bandwidth_smearing",
         "time_smearing",
@@ -460,8 +457,6 @@ def test_every_unit_bearing_field_carries_its_unit_in_its_name() -> None:
         "Kd",
         "X",
         "D",
-        "P",
-        "enabled",
         # ``mapping_function`` names a model rather than carrying a
         # value; ``tec``, ``faraday``, ``opacity`` and ``zenith_delay`` are
         # sub-blocks; ``zenith_opacity`` is dimensionless by definition (it is
@@ -512,7 +507,6 @@ def test_every_unit_bearing_field_carries_its_unit_in_its_name() -> None:
         ExplicitLeakageModel,
         IXRLeakageModel,
         FrequencyPolynomialLeakageModel,
-        ParallacticTermConfig,
         TroposphereTermConfig,
         ExplicitZenithDelay,
         SaastamoinenZenithDelay,
@@ -634,70 +628,11 @@ jones:
 """
 
 
-def test_the_parallactic_block_is_a_bare_enabled_flag(tmp_path) -> None:
-    """``P`` has no free parameter, so it declares none.
-
-    The parallactic angle is fully determined by the instrument, the time grid
-    and the directions.  Inventing a parameter to make ``P`` look like the other
-    terms would be dishonest; the schema is where that shows.
-    """
-    config = RadioSimConfig.model_validate(_document(tmp_path, _PARALLACTIC))
-
-    assert config.jones is not None
-    assert config.jones.P == ParallacticTermConfig(enabled=True)
-    assert config.jones.configured_terms == ("P",)
-    assert set(ParallacticTermConfig.model_fields) == {"enabled"}
-
-
-def test_the_parallactic_block_requires_the_flag_and_forbids_anything_else(
-    tmp_path,
-) -> None:
-    """Strictness, both ways: no default, and no extra key.
-
-    ``enabled`` has no default because ``jones.P: {}`` would be a block that
-    says nothing while looking like a decision.  ``minimum_elevation_deg`` is
-    rejected because the accepted YAML's own comment said the directions it
-    named were already masked -- a field documented as having no effect is the
-    surface the schema exists to avoid.
-    """
+def test_the_removed_parallactic_block_is_refused_with_guidance(tmp_path) -> None:
+    """``jones.P`` is gone: ``receptors.frame`` sets the receptor rotation."""
     with pytest.raises(ValidationError):
-        RadioSimConfig.model_validate(_document(tmp_path, "jones:\n  P: {}\n"))
-
-    with pytest.raises(ValidationError):
-        RadioSimConfig.model_validate(
-            _document(
-                tmp_path,
-                "jones:\n  P:\n    enabled: true\n    minimum_elevation_deg: 5.0\n",
-            )
-        )
-
-
-def test_the_parallactic_block_is_frozen_and_strict() -> None:
-    """The same ``StrictFrozenModel`` contract every other term block has."""
-    assert ParallacticTermConfig.model_config["extra"] == "forbid"
-    assert ParallacticTermConfig.model_config["frozen"] is True
-
-    config = ParallacticTermConfig(enabled=True)
-    with pytest.raises(ValidationError):
-        config.enabled = False  # type: ignore[misc]
-
-
-def test_enabled_false_parses_and_is_rejected_at_resolution(tmp_path) -> None:
-    """The schema accepts the word; the resolver rejects the meaning.
-
-    "There is no ``enabled: false``" is a rule about runs, not about parsing,
-    and resolution is the rejection that states it -- with a message that tells
-    the user to remove the block.  Putting the refusal here instead would
-    replace that sentence with a type error.
-    """
-    config = RadioSimConfig.model_validate(
-        _document(tmp_path, "jones:\n  P:\n    enabled: false\n")
-    )
-
-    assert config.jones is not None
-    assert config.jones.P is not None
-    assert config.jones.P.enabled is False
-    assert config.jones.configured_terms == ("P",)
+        RadioSimConfig.model_validate(_document(tmp_path, _PARALLACTIC))
+    assert "P" not in JonesConfig.model_fields
 
 
 # ---------------------------------------------------------------------------

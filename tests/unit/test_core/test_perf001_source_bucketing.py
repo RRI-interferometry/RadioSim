@@ -380,11 +380,9 @@ def test_padded_solver_with_direction_and_baseline_terms_matches_identity_contro
     instrument, beam_system, receptors, jones_terms, frequencies = (
         solver_components_with_jones(
             tmp_path,
-            {
-                "P": {"enabled": True},
-                "Q": {"bandwidth_smearing": True, "time_smearing": True},
-            },
+            {"Q": {"bandwidth_smearing": True, "time_smearing": True}},
             mount_types="alt-az",
+            receptors={"frame": "az_za"},
         )
     )
     backend = get_backend("jax", device="cpu")

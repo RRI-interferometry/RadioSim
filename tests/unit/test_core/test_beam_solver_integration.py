@@ -32,7 +32,7 @@ from tests.fixtures.beamfits import (
     BeamScienceVariant,
     write_scalar_efield_beamfits,
 )
-from tests.fixtures.configs import valid_config_mapping
+from tests.fixtures.configs import valid_config_mapping, with_receptor_frame
 
 FREQUENCY_HZ = 100_000_000.0
 FREQUENCIES = np.array([FREQUENCY_HZ], dtype=np.float64)
@@ -157,6 +157,9 @@ def _beam_mapping(
             "sky_representation": "healpix_map" if healpix else "point_sources"
         },
     )
+    # A rime run whose result the receptor frame can change names it; ``celestial``
+    # is the frame these values were pinned under.
+    data.setdefault("receptors", {})["frame"] = "celestial"
     if heterogeneous_diameters:
         Path(data["instrument"]["source"]["path"]).write_text(
             "Name Number BeamID E N U Diameter\n"
@@ -174,10 +177,12 @@ def _solver_components(
     heterogeneous_diameters: bool = False,
 ) -> tuple[Simulator, SolverInstrumentView, BeamSystem]:
     simulator = Simulator.from_mapping(
-        _beam_mapping(
-            tmp_path,
-            beams,
-            heterogeneous_diameters=heterogeneous_diameters,
+        with_receptor_frame(
+            _beam_mapping(
+                tmp_path,
+                beams,
+                heterogeneous_diameters=heterogeneous_diameters,
+            )
         ),
         base_dir=tmp_path,
     )
@@ -802,7 +807,7 @@ def test_high_level_point_run_activates_every_accepted_beam_family(
             ],
         }
     simulator = Simulator.from_mapping(
-        _beam_mapping(tmp_path, beams),
+        with_receptor_frame(_beam_mapping(tmp_path, beams)),
         base_dir=tmp_path,
     )
 
@@ -818,7 +823,9 @@ def test_high_level_i_only_healpix_parallel_hands_use_half_power(
     tmp_path,
 ):
     simulator = Simulator.from_mapping(
-        _beam_mapping(tmp_path, {"mode": "analytic"}, healpix=True),
+        with_receptor_frame(
+            _beam_mapping(tmp_path, {"mode": "analytic"}, healpix=True)
+        ),
         base_dir=tmp_path,
     )
 
@@ -862,7 +869,7 @@ def test_high_level_healpix_run_activates_every_accepted_beam_family(
                 ],
             }
     simulator = Simulator.from_mapping(
-        _beam_mapping(tmp_path, beams, healpix=True),
+        with_receptor_frame(_beam_mapping(tmp_path, beams, healpix=True)),
         base_dir=tmp_path,
     )
 
@@ -923,7 +930,7 @@ def test_observability_modes_use_canonical_beam_without_renderer_work(
             ],
         }
     simulator = Simulator.from_mapping(
-        _beam_mapping(tmp_path, beams),
+        with_receptor_frame(_beam_mapping(tmp_path, beams)),
         base_dir=tmp_path,
     )
 
@@ -1070,7 +1077,7 @@ def test_a_pointing_offset_is_not_served_from_the_other_antennas_cache(tmp_path)
     consequence it exists to protect.
     """
     simulator = Simulator.from_mapping(
-        _tier7i_mapping(tmp_path, _TIER7I_POINTING),
+        with_receptor_frame(_tier7i_mapping(tmp_path, _TIER7I_POINTING)),
         base_dir=tmp_path,
     )
     simulator._ensure_instrument_state()
@@ -1131,13 +1138,14 @@ def test_a_pointing_offset_changes_the_visibility_cube(tmp_path):
         "surface_error": {"default": {"rms_surface_error_m": 0.35}},
     }
     bare_result = Simulator.from_mapping(
-        _tier7i_mapping(tmp_path, plain), base_dir=tmp_path
+        with_receptor_frame(_tier7i_mapping(tmp_path, plain)), base_dir=tmp_path
     ).run(progress=False)
     offset_result = Simulator.from_mapping(
-        _tier7i_mapping(tmp_path, _TIER7I_POINTING), base_dir=tmp_path
+        with_receptor_frame(_tier7i_mapping(tmp_path, _TIER7I_POINTING)),
+        base_dir=tmp_path,
     ).run(progress=False)
     rough_result = Simulator.from_mapping(
-        _tier7i_mapping(tmp_path, rough), base_dir=tmp_path
+        with_receptor_frame(_tier7i_mapping(tmp_path, rough)), base_dir=tmp_path
     ).run(progress=False)
 
     bare_cube = np.asarray(bare_result.visibilities)
@@ -1170,7 +1178,9 @@ def test_pointing_and_ruze_are_backend_parity_clean(tmp_path, backend_name):
         execution = dict(mapping["execution"])
         execution["backend"] = backend
         mapping["execution"] = execution
-        simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
+        simulator = Simulator.from_mapping(
+            with_receptor_frame(mapping), base_dir=tmp_path
+        )
         return np.asarray(simulator.run(progress=False).visibilities)
 
     reference_cube = _cube("numpy")

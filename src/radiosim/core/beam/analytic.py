@@ -42,6 +42,7 @@ from radiosim.core.beam.models import (
     ResolvedParabolicSquaredTaper,
     ResolvedParabolicTaper,
     ResolvedRectangularApertureBeamModel,
+    ResolvedShortDipoleBeamModel,
     ResolvedUniformTaper,
     _aperture_physics_payload,  # pyright: ignore[reportPrivateUsage]
     _canonical_digest,  # pyright: ignore[reportPrivateUsage]
@@ -60,6 +61,17 @@ _ANALYTIC_CONTRACT = "tier3-scalar-v1"
 #: circular apertures and illumination-derived tapers), so the identity of every
 #: uniform, rectangular, elliptical and numerical handler is unchanged.
 _TAPER_TRANSFORM = "radiosim.circular_taper_exact_hankel.v1"
+
+#: The short dipole's response contract: the crossed-dipole field components of
+#: ``pyuvdata.analytic_beam.ShortDipoleBeam`` in the UVBeam ``az_za`` basis,
+#: converted to the full-efield chain tangent pair.
+_SHORT_DIPOLE_CONTRACT = "radiosim.short_dipole_full_efield.v1"
+
+#: The angular scale on which a short dipole's voltage pattern varies.  Its
+#: components are ``cos(za)``, ``sin(az)`` and ``cos(az)`` -- unit-frequency
+#: trigonometric functions -- so one radian is their feature scale at every
+#: frequency.
+_SHORT_DIPOLE_FEATURE_SCALE_RAD = 1.0
 
 
 def _extended_math_module() -> Any:
@@ -726,6 +738,8 @@ def _science(
     antenna_diameter_m: float,
 ) -> _AnalyticScience:
     model = definition.model
+    if type(model) is ResolvedShortDipoleBeamModel:
+        raise TypeError("the short dipole has no aperture science")
     if type(model) is ResolvedCircularApertureBeamModel:
         return _AnalyticScience(antenna_diameter_m, None, None)
     if type(model) is ResolvedRectangularApertureBeamModel:
@@ -1214,10 +1228,134 @@ class _AnalyticScalarEvaluator:
         return result
 
 
+class _ShortDipoleEfieldEvaluator:
+    """The analytic crossed short dipole, published as ``J_native``.
+
+    For a direction at zenith angle ``za`` and UVBeam azimuth
+    ``az_uv = pi/2 - az`` (East through North), the ``az_za`` field components
+    of the east (``x``) and north (``y``) dipoles are those of
+    ``pyuvdata.analytic_beam.ShortDipoleBeam``::
+
+        az  component:  x: -sin(az_uv)            y:  cos(az_uv)
+        za  component:  x:  cos(za) cos(az_uv)    y:  cos(za) sin(az_uv)
+
+    -- the projection of each dipole axis onto the direction's ``(phi, theta)``
+    unit vectors.  The constant chain conversion ``M`` carries them into the
+    full-efield tangent pair ``(-e_theta, +e_az_uv)``, so
+    ``J_native[f] = (-za_component[f], +az_component[f])``, written out here
+    in the beam's own real width rather than through a ``complex128``
+    intermediate.  The beam runtime composes ``E = C^dagger Rot(chi) J_native
+    R(psi(s))``, ``Rot(chi)`` turning the dipole pair to the receptor's feed
+    rotation.  Below the horizon the response is exactly zero.  The pattern is
+    achromatic.
+    """
+
+    __slots__ = ("_identity", "_real_dtype", "_result_dtype")
+
+    def __init__(
+        self,
+        *,
+        identity: str,
+        real_dtype: np.dtype[Any],
+        result_dtype: np.dtype[Any],
+    ) -> None:
+        self._identity = identity
+        self._real_dtype = real_dtype
+        self._result_dtype = result_dtype
+
+    def voltage_feature_scale_rad(self, frequency_hz: float) -> float:
+        if type(frequency_hz) is not float or not math.isfinite(frequency_hz):
+            raise NonFiniteBeamResponseError(
+                "frequency_hz must be an exact finite Python float."
+            )
+        if frequency_hz <= 0.0:
+            raise BeamFrequencyDomainError(
+                f"{self._identity}: frequency_hz must be positive."
+            )
+        return _SHORT_DIPOLE_FEATURE_SCALE_RAD
+
+    def evaluate_numpy(
+        self,
+        altitude_rad: np.ndarray,
+        azimuth_rad: np.ndarray,
+        frequency_hz: float,
+        time_mjd: float,
+    ) -> np.ndarray:
+        if type(altitude_rad) is not np.ndarray or altitude_rad.ndim != 1:
+            raise BeamAngularDomainError(
+                "altitude_rad must be a one-dimensional array."
+            )
+        if type(azimuth_rad) is not np.ndarray or azimuth_rad.ndim != 1:
+            raise BeamAngularDomainError("azimuth_rad must be a one-dimensional array.")
+        if altitude_rad.shape != azimuth_rad.shape:
+            raise BeamAngularDomainError(
+                "altitude_rad and azimuth_rad must have identical shapes."
+            )
+        if altitude_rad.dtype.kind not in "fiu" or azimuth_rad.dtype.kind not in "fiu":
+            raise BeamAngularDomainError(
+                "altitude_rad and azimuth_rad must contain real numeric values."
+            )
+        altitude = np.asarray(altitude_rad, dtype=self._real_dtype)
+        azimuth = np.asarray(azimuth_rad, dtype=self._real_dtype)
+        if not np.all(np.isfinite(altitude)) or not np.all(np.isfinite(azimuth)):
+            raise NonFiniteBeamResponseError(
+                "altitude_rad and azimuth_rad must contain finite values."
+            )
+        half_pi = _pi(self._real_dtype) / self._real_dtype.type(2.0)
+        if np.any(altitude < -half_pi) or np.any(altitude > half_pi):
+            raise BeamAngularDomainError(
+                "altitude_rad values must lie in [-pi/2, pi/2]."
+            )
+        if type(frequency_hz) is not float or not math.isfinite(frequency_hz):
+            raise NonFiniteBeamResponseError(
+                "frequency_hz must be an exact finite Python float."
+            )
+        if frequency_hz <= 0.0:
+            raise BeamFrequencyDomainError(
+                f"{self._identity}: frequency_hz must be positive."
+            )
+        if type(time_mjd) is not float or not math.isfinite(time_mjd):
+            raise NonFiniteBeamResponseError(
+                "time_mjd must be an exact finite Python float."
+            )
+
+        output = np.zeros(altitude.shape + (2, 2), dtype=self._result_dtype)
+        visible = altitude >= self._real_dtype.type(0.0)
+        if np.any(visible):
+            # ``cos(za) = sin(alt)``; ``az_uv = pi/2 - az`` gives
+            # ``sin(az_uv) = cos(az)`` and ``cos(az_uv) = sin(az)`` exactly.
+            cos_za = np.sin(altitude[visible])
+            sin_az_uv = np.cos(azimuth[visible])
+            cos_az_uv = np.sin(azimuth[visible])
+            output[visible, 0, 0] = -cos_za * cos_az_uv
+            output[visible, 0, 1] = -sin_az_uv
+            output[visible, 1, 0] = -cos_za * sin_az_uv
+            output[visible, 1, 1] = cos_az_uv
+        output.setflags(write=False)
+        return output
+
+
+def _short_dipole_fingerprint(
+    definition: ResolvedAnalyticBeamDefinition,
+    frequencies: tuple[float, ...],
+    feature_scales: tuple[tuple[float, float], ...],
+) -> str:
+    return _canonical_digest(
+        {
+            "schema_version": "tier3-beam-v1",
+            "kind": "analytic_handler",
+            "contract": _SHORT_DIPOLE_CONTRACT,
+            "model": definition.model,
+            "observation_frequencies_hz": frequencies,
+            "voltage_feature_scale_by_frequency": feature_scales,
+        }
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class _LoadedAnalyticHandler:
     state: LoadedBeamHandlerState
-    evaluator: _AnalyticScalarEvaluator
+    evaluator: _AnalyticScalarEvaluator | _ShortDipoleEfieldEvaluator
 
 
 _STAGE1_DIRECT_PROFILES: dict[type, str] = {
@@ -1317,6 +1455,34 @@ def _load_analytic_handler(  # pyright: ignore[reportUnusedFunction]
     frequencies = _observation_frequencies(observation_frequencies_hz)
     result_dtype = _result_dtype(precision)
     real_dtype = _real_dtype(result_dtype)
+    if type(definition.model) is ResolvedShortDipoleBeamModel:
+        if aperture_physics is not None:
+            raise TypeError(
+                "the short dipole carries no aperture physics; configuration "
+                "validation should already have rejected it"
+            )
+        dipole_scales = tuple(
+            (frequency, _SHORT_DIPOLE_FEATURE_SCALE_RAD) for frequency in frequencies
+        )
+        dipole_fingerprint = _short_dipole_fingerprint(
+            definition, frequencies, dipole_scales
+        )
+        dipole_id = f"beam-{handler_ordinal:04d}-{dipole_fingerprint[:12]}"
+        return _LoadedAnalyticHandler(
+            state=LoadedBeamHandlerState(
+                handler_id=dipole_id,
+                kind="analytic",
+                definition_fingerprint=definition.definition_fingerprint,
+                scientific_fingerprint=dipole_fingerprint,
+                file=None,
+                voltage_feature_scale_by_frequency=dipole_scales,
+            ),
+            evaluator=_ShortDipoleEfieldEvaluator(
+                identity=dipole_id,
+                real_dtype=real_dtype,
+                result_dtype=result_dtype,
+            ),
+        )
     science = _science(definition, antenna_diameter_m)
     taper = _resolve_taper_transform(definition, science, real_dtype=real_dtype)
     feature_scales = tuple(

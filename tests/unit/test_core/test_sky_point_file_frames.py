@@ -765,7 +765,7 @@ def test_multifile_tells_two_equinoxes_of_one_frame_apart(tmp_path):
 @pytest.mark.parametrize("kind", LOADERS)
 def test_b1950_and_icrs_files_give_the_same_visibilities(tmp_path, kind):
     from radiosim.api import Simulator
-    from tests.fixtures.configs import valid_config_mapping
+    from tests.fixtures.configs import valid_config_mapping, with_receptor_frame
 
     freqs = np.array([100e6, 101e6])
     # A few polarized sources near the zenith of the test array at the run
@@ -834,9 +834,9 @@ def test_b1950_and_icrs_files_give_the_same_visibilities(tmp_path, kind):
             },
             sky_model={"sources": [source]},
         )
-        results[name] = Simulator.from_mapping(mapping, base_dir=tmp_path).run(
-            progress=False
-        )
+        results[name] = Simulator.from_mapping(
+            with_receptor_frame(mapping), base_dir=tmp_path
+        ).run(progress=False)
 
     reference = np.asarray(results["icrs"].visibilities)
     candidate = np.asarray(results["b1950"].visibilities)

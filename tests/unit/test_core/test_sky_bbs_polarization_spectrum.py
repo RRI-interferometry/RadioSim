@@ -26,7 +26,7 @@ from radiosim.core.sky.containers.spectral import evaluate_point_flux_at_freq
 from radiosim.core.sky.loaders.bbs import load_bbs, write_bbs
 from radiosim.core.sky.operations.factories import create_from_arrays
 from radiosim.io.config import BbsSourceConfig
-from tests.fixtures.configs import valid_config_mapping
+from tests.fixtures.configs import valid_config_mapping, with_receptor_frame
 
 NU0_HZ = 150e6
 RATIOS = (0.5, 0.8, 1.0, 1.3, 2.0)
@@ -364,7 +364,9 @@ def test_rime_keeps_fixed_polarization_fixed(tmp_path, backend):
         "duration_seconds": 1.0,
         "time_step_seconds": 1.0,
     }
-    result = Simulator.from_mapping(mapping, base_dir=tmp_path).run(progress=False)
+    result = Simulator.from_mapping(
+        with_receptor_frame(mapping), base_dir=tmp_path
+    ).run(progress=False)
     cube = np.asarray(result.visibilities)[0]
     cube = cube.reshape(cube.shape[:2] + (2, 2))
     reference = cube[:, ratios.index(1.0)]
@@ -404,7 +406,9 @@ def test_mmode_refuses_fixed_polarization(tmp_path, monkeypatch):
 
     monkeypatch.setattr(solver, "_mmode_pipeline", sentinel)
     monkeypatch.setattr(parallel, "_run_one_loader", lambda *_args: sky)
-    simulator = Simulator.from_mapping(_mapping(tmp_path), base_dir=tmp_path)
+    simulator = Simulator.from_mapping(
+        with_receptor_frame(_mapping(tmp_path)), base_dir=tmp_path
+    )
     with pytest.raises(UnsupportedConfigError) as raised:
         simulator.run(progress=False)
     assert any(

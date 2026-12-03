@@ -127,6 +127,10 @@ POLARIZED_IQUV_BY_SOURCE = (
 POLARIZED_RA_DEG = (20.0, 25.0, 15.0)
 POLARIZED_DEC_DEG = (-30.72, -26.0, -35.0)
 
+#: pyuvsim rotates every source's coherency into its local az/za basis
+#: whatever the mount; RadioSim's receptor frame that does the same.
+AZ_ZA_RECEPTORS = {"frame": "az_za"}
+
 
 @dataclass(frozen=True)
 class Sci007Comparison:
@@ -277,7 +281,7 @@ def _write_uvfits_array(
 
     ``mount_type`` reaches a RadioSim ``instrument:`` section only through a
     pyuvdata dataset source -- a layout file has no column for it -- so the
-    ``alt-az`` case that ``jones.P`` requires is expressed as a UVFITS file.
+    ``alt-az`` case is expressed as a UVFITS file.
     """
     from pyuvdata import UVData
     from pyuvdata.telescopes import Telescope
@@ -333,6 +337,8 @@ def _run_radiosim(
     jones,
     output: Path,
     channel_width_hz: float = CHANNEL_WIDTH_HZ,
+    receptors=None,
+    beams=None,
 ):
     from radiosim import Simulator
 
@@ -359,10 +365,11 @@ def _run_radiosim(
             **instrument,
             "default_diameter_m": ANTENNA_DIAMETER_M,
         },
-        "beams": {
-            "mode": "shared_fits",
-            "beam": {"kind": "fits", "path": str(beamfits)},
-        },
+        "beams": (
+            {"mode": "shared_fits", "beam": {"kind": "fits", "path": str(beamfits)}}
+            if beams is None
+            else beams
+        ),
         "baseline_selection": {"correlations": "cross"},
         "sky_model": {
             "flux_unit": "Jy",
@@ -384,12 +391,24 @@ def _run_radiosim(
     }
     if jones is not None:
         mapping["jones"] = jones
+    if receptors is not None:
+        mapping["receptors"] = receptors
     simulator = Simulator.from_mapping(mapping)
     simulator.setup()
     return simulator.run(progress=False)
 
 
-def _pyuvsim_cube(result, beamfits: Path, sky) -> np.ndarray:
+def _pyuvsim_beam(beamfits: Path | None, beam=None):
+    """The beam ``pyuvsim`` evaluates: a file, or an analytic pyuvdata beam."""
+    from pyuvdata import UVBeam
+
+    if beam is not None:
+        return beam
+    assert beamfits is not None
+    return UVBeam.from_file(str(beamfits))
+
+
+def _pyuvsim_cube(result, beamfits: Path | None, sky, beam=None) -> np.ndarray:
     """Evaluate the same cube with ``pyuvsim``'s own engine.
 
     The antenna positions, the two-part UTC instants, the frequencies and the
@@ -398,11 +417,10 @@ def _pyuvsim_cube(result, beamfits: Path, sky) -> np.ndarray:
     rounded version of the other's geometry or time.
     """
     from astropy.time import Time
-    from pyuvdata import UVBeam
     from pyuvsim import Antenna, Baseline, BeamList, SkyModelData, Telescope, UVEngine
     from pyuvsim.uvsim import UVTask
 
-    beam_list = BeamList([UVBeam.from_file(str(beamfits))])
+    beam_list = BeamList([_pyuvsim_beam(beamfits, beam)])
     telescope = Telescope(TELESCOPE_NAME, _earth_location(), beam_list)
     antennas = {
         antenna.id.number: Antenna(
@@ -454,7 +472,7 @@ def _pyuvsim_cube(result, beamfits: Path, sky) -> np.ndarray:
 
 
 def _pyuvsim_source_cubes_and_rotations(
-    result, beamfits: Path, sky
+    result, beamfits: Path | None, sky, beam=None
 ) -> tuple[np.ndarray, np.ndarray]:
     """Return source-resolved cubes and pyradiosky's exact frame rotations.
 
@@ -469,7 +487,6 @@ def _pyuvsim_source_cubes_and_rotations(
     """
     import pyradiosky
     from astropy.time import Time
-    from pyuvdata import UVBeam
     from pyuvsim import Antenna, Baseline, BeamList, SkyModelData, Telescope, UVEngine
     from pyuvsim.uvsim import UVTask
 
@@ -478,7 +495,7 @@ def _pyuvsim_source_cubes_and_rotations(
     assert callable(getattr(type(sky), "_calc_rotation_matrix", None))
     assert callable(getattr(type(sky), "_calc_coherency_rotation", None))
 
-    beam_list = BeamList([UVBeam.from_file(str(beamfits))])
+    beam_list = BeamList([_pyuvsim_beam(beamfits, beam)])
     telescope = Telescope(TELESCOPE_NAME, _earth_location(), beam_list)
     antennas = {
         antenna.id.number: Antenna(
@@ -568,7 +585,8 @@ def _radiosim_source_cubes(
             array=uvfits,
             beamfits=beamfits,
             skyh5=skyh5,
-            jones={"P": {"enabled": True}},
+            jones=None,
+            receptors=AZ_ZA_RECEPTORS,
             output=tmp_path / f"source-{source_index}-out",
         )
         cubes.append(np.asarray(source_result.visibilities))
@@ -641,6 +659,44 @@ def _sci007_frame_angles(
     return public, exact
 
 
+def _remaining_frame_angles(result, sky, exact_angles: np.ndarray) -> np.ndarray:
+    """Return the per-(time, source) frame angle left after local transport.
+
+    Production transports the local Astropy tangent. The pinned reference
+    instead orthogonalizes a whole-sky rotation and perturbs each direction;
+    this is the remaining difference between those frame models.
+    """
+    from astropy import units as u
+    from astropy.coordinates import AltAz
+    from astropy.time import Time
+
+    from tests.unit.test_jones.test_polarization_transport import _operational
+
+    transport = np.empty_like(exact_angles)
+    for index, time in enumerate(
+        Time(
+            result.time_grid.utc_jd1, result.time_grid.utc_jd2, format="jd", scale="utc"
+        )
+    ):
+        frame = AltAz(obstime=time, location=_earth_location(), pressure=0 * u.hPa)
+        center = _operational(sky.skycoord, frame, _earth_location().lat.rad)
+        plus = _operational(
+            sky.skycoord.directional_offset_by(0 * u.rad, 1e-5 * u.rad),
+            frame,
+            _earth_location().lat.rad,
+        )
+        minus = _operational(
+            sky.skycoord.directional_offset_by(0 * u.rad, -1e-5 * u.rad),
+            frame,
+            _earth_location().lat.rad,
+        )
+        transport[index] = np.angle(
+            np.exp(1j * center.position_angle(plus).rad)
+            - np.exp(1j * center.position_angle(minus).rad)
+        )
+    return exact_angles - transport
+
+
 def _apply_fringe_hermitian_mapping(cube: np.ndarray) -> np.ndarray:
     """Apply convention mapping 1: the per-baseline Hermitian conjugate."""
     return np.conj(cube[..., [0, 2, 1, 3]])
@@ -679,7 +735,8 @@ def _run_sci007_comparison(tmp_path: Path, unit_beamfits: Path) -> Sci007Compari
             array=uvfits,
             beamfits=unit_beamfits,
             skyh5=skyh5,
-            jones={"P": {"enabled": True}},
+            jones=None,
+            receptors=AZ_ZA_RECEPTORS,
             output=tmp_path / "out",
         )
         ours = np.asarray(result.visibilities)
@@ -726,38 +783,7 @@ def _run_sci007_comparison(tmp_path: Path, unit_beamfits: Path) -> Sci007Compari
     theirs_source_linear = (
         theirs_source_stokes[..., 1] + 1j * theirs_source_stokes[..., 2]
     )
-    # Production transports the local Astropy tangent. The pinned reference
-    # instead orthogonalizes a whole-sky rotation and perturbs each direction;
-    # reconcile only the remaining difference between those frame models.
-    from astropy import units as u
-    from astropy.coordinates import AltAz
-    from astropy.time import Time
-
-    from tests.unit.test_jones.test_polarization_transport import _operational
-
-    transport = np.empty_like(exact_angles)
-    for index, time in enumerate(
-        Time(
-            result.time_grid.utc_jd1, result.time_grid.utc_jd2, format="jd", scale="utc"
-        )
-    ):
-        frame = AltAz(obstime=time, location=_earth_location(), pressure=0 * u.hPa)
-        center = _operational(sky.skycoord, frame, _earth_location().lat.rad)
-        plus = _operational(
-            sky.skycoord.directional_offset_by(0 * u.rad, 1e-5 * u.rad),
-            frame,
-            _earth_location().lat.rad,
-        )
-        minus = _operational(
-            sky.skycoord.directional_offset_by(0 * u.rad, -1e-5 * u.rad),
-            frame,
-            _earth_location().lat.rad,
-        )
-        transport[index] = np.angle(
-            np.exp(1j * center.position_angle(plus).rad)
-            - np.exp(1j * center.position_angle(minus).rad)
-        )
-    remaining_angles = exact_angles - transport
+    remaining_angles = _remaining_frame_angles(result, sky, exact_angles)
     exact_corrected = np.sum(
         ours_source_linear * np.exp(-2j * remaining_angles[:, :, None, None]),
         axis=1,
@@ -987,7 +1013,8 @@ def test_polarized_sources_with_jones_p_match_pyuvsim_in_common_east_x_frame(
 ):
     """Bound and explain ``P``'s residual in the common east-X frame.
 
-    A full-Stokes sky on an ``alt-az`` array with ``jones.P`` enabled.  Total
+    A full-Stokes sky on an ``alt-az`` array with ``receptors.frame: az_za``,
+    the per-direction rotation ``jones.P`` applied before the frame setting.  Total
     intensity and raw ``Q + iU`` are compared after the named fringe Hermitian
     mapping.  Stokes V uses the one explicit sign conversion derived from the
     two coherency definitions.  The exact correction moves each RadioSim
@@ -1068,6 +1095,230 @@ def test_polarized_sources_with_jones_p_match_pyuvsim_in_common_east_x_frame(
     _emit_metrics("polarized", metrics)
 
 
+#: The analytic short dipole, as RadioSim's ``beams`` section names it.
+SHORT_DIPOLE_BEAMS = {"mode": "analytic", "model": {"kind": "short_dipole"}}
+
+#: The Stokes basis the polarized short-dipole run is decomposed into.  Every
+#: row keeps ``I >= |polarization|``; the pure responses are differences.
+_STOKES_BASIS = (
+    (1.0, 0.0, 0.0, 0.0),
+    (1.0, 1.0, 0.0, 0.0),
+    (1.0, 0.0, 1.0, 0.0),
+    (1.0, 0.0, 0.0, 1.0),
+)
+
+
+def _short_dipole_stokes_responses(tmp_path: Path, layout: Path) -> np.ndarray:
+    """RadioSim's per-source responses to unit I, Q, U and V.
+
+    Axes ``[stokes, time, source, baseline, frequency, pol]``.  The visibility
+    is linear in the source's Stokes vector, so these four responses rebuild
+    any source exactly, including one whose ``(Q, U)`` the frame correction
+    below has rotated.
+    """
+    basis_cubes = np.zeros(
+        (4, TIME_SAMPLES, len(POLARIZED_RA_DEG), 3, len(FREQUENCIES_HZ), 4),
+        dtype=np.complex128,
+    )
+    for source_index in range(len(POLARIZED_RA_DEG)):
+        for basis_index, iquv in enumerate(_STOKES_BASIS):
+            skyh5 = tmp_path / f"dipole-{source_index}-{basis_index}.skyh5"
+            _write_sky(
+                skyh5,
+                iquv_by_source=(iquv,),
+                ra_deg=(POLARIZED_RA_DEG[source_index],),
+                dec_deg=(POLARIZED_DEC_DEG[source_index],),
+            )
+            run = _run_radiosim(
+                array=layout,
+                beamfits=None,
+                skyh5=skyh5,
+                jones=None,
+                beams=SHORT_DIPOLE_BEAMS,
+                output=tmp_path / f"dipole-{source_index}-{basis_index}-out",
+            )
+            basis_cubes[basis_index, :, source_index] = np.asarray(run.visibilities)
+    responses = basis_cubes.copy()
+    responses[1:] -= basis_cubes[0]
+    return responses
+
+
+def test_short_dipole_matches_pyuvsim_short_dipole_beam(tmp_path):
+    """The analytic ``short_dipole`` against pyuvsim with pyuvdata's own dipole.
+
+    RadioSim runs ``beams.model.kind: short_dipole`` on a fixed-mount layout;
+    pyuvsim runs :class:`pyuvdata.analytic_beam.ShortDipoleBeam` (``x`` east,
+    ``y`` north).  The dipole is non-scalar, so even an unpolarized sky has
+    nonzero cross hands off the principal planes, and the receptor frame does
+    not enter (a full-efield beam carries its own feed frame).
+
+    * Stokes I and V: a sky with no ``Q`` or ``U`` is compared directly after
+      the fringe Hermitian mapping, with no frame correction.  A common real
+      rotation of the coherency basis leaves ``I`` and ``V`` unchanged.
+    * Stokes Q and U: pyuvsim 1.4.0 with pyradiosky 1.1.0 is not a reference
+      for a polarized full-efield sky.  Its frame coherency's U sign and its
+      passive rotation combine into a direction-dependent mirror of the
+      polarization angle (recorded when the full-efield FITS subset was
+      accepted).  What is checked instead is that pyuvsim's linear-polarization
+      response is RadioSim's applied to an orthogonal *reflection* of each
+      source's ``(Q, U)``: RadioSim's per-source Q and U responses reproduce
+      pyuvsim's exactly for some reflected input of the same ``|Q + iU|``.  The
+      angle itself is checked against first principles in
+      ``tests/unit/test_core/test_short_dipole_beam.py``.
+    """
+    import astropy
+    import pyradiosky
+    from astropy.utils import iers
+    from pyuvdata.analytic_beam import ShortDipoleBeam
+
+    assert astropy.__version__ == REFERENCE_ASTROPY_VERSION
+    assert pyradiosky.__version__ == REFERENCE_PYRADIOSKY_VERSION
+    assert pyuvsim.__version__ == REFERENCE_PYUVSIM_VERSION
+
+    dipole = ShortDipoleBeam()
+    assert list(dipole.feed_array) == ["x", "y"]
+    np.testing.assert_allclose(dipole.feed_angle, [np.pi / 2.0, 0.0], atol=0.0)
+
+    circular_iquv = tuple(
+        (value[0], 0.0, 0.0, value[3]) for value in POLARIZED_IQUV_BY_SOURCE
+    )
+    iers_table = iers.IERS_A.open(iers.IERS_A_FILE)
+    with (
+        iers.conf.set_temp("auto_download", False),
+        iers.earth_orientation_table.set(iers_table),
+    ):
+        layout = _write_layout(tmp_path / "array.txt")
+        circular_sky = _write_sky(
+            tmp_path / "dipole-iv.skyh5",
+            iquv_by_source=circular_iquv,
+            ra_deg=POLARIZED_RA_DEG,
+            dec_deg=POLARIZED_DEC_DEG,
+        )
+        circular = _run_radiosim(
+            array=layout,
+            beamfits=None,
+            skyh5=tmp_path / "dipole-iv.skyh5",
+            jones=None,
+            beams=SHORT_DIPOLE_BEAMS,
+            output=tmp_path / "dipole-iv-out",
+        )
+        theirs_circular = _apply_fringe_hermitian_mapping(
+            _pyuvsim_cube(circular, None, circular_sky, beam=dipole)
+        )
+
+        polarized_sky = _write_sky(
+            tmp_path / "dipole-polarized.skyh5",
+            iquv_by_source=POLARIZED_IQUV_BY_SOURCE,
+            ra_deg=POLARIZED_RA_DEG,
+            dec_deg=POLARIZED_DEC_DEG,
+        )
+        polarized = _run_radiosim(
+            array=layout,
+            beamfits=None,
+            skyh5=tmp_path / "dipole-polarized.skyh5",
+            jones=None,
+            beams=SHORT_DIPOLE_BEAMS,
+            output=tmp_path / "dipole-polarized-out",
+        )
+        theirs_by_source, _ = _pyuvsim_source_cubes_and_rotations(
+            polarized, None, polarized_sky, beam=dipole
+        )
+        theirs_by_source = _apply_fringe_hermitian_mapping(theirs_by_source)
+        responses = _short_dipole_stokes_responses(tmp_path, layout)
+
+    ours_circular = np.asarray(circular.visibilities)
+    scale = float(np.max(np.abs(theirs_circular)))
+    circular_relative = float(np.max(np.abs(ours_circular - theirs_circular))) / scale
+    # The dipole's own cross-hand response to an unpolarized sky is real
+    # physics the comparison must cover, not a zero both codes agree on.
+    cross_hand_fraction = float(np.max(np.abs(theirs_circular[..., 1]))) / scale
+
+    stokes = np.asarray(POLARIZED_IQUV_BY_SOURCE, dtype=np.float64)
+    rebuilt = np.sum(
+        sum(
+            response * stokes[None, :, index, None, None, None]
+            for index, response in enumerate(responses)
+        ),
+        axis=1,
+    )
+    recombination = float(np.max(np.abs(rebuilt - np.asarray(polarized.visibilities))))
+
+    def effective_linear(
+        time_index: int, source_index: int
+    ) -> tuple[np.ndarray, float]:
+        """pyuvsim's linear part, refit on RadioSim's Q and U responses."""
+        i_jy, _, _, v_jy = stokes[source_index]
+        linear_part = (
+            theirs_by_source[time_index, source_index]
+            - i_jy * responses[0, time_index, source_index]
+            - v_jy * responses[3, time_index, source_index]
+        ).ravel()
+        design = np.stack(
+            [
+                responses[1, time_index, source_index].ravel(),
+                responses[2, time_index, source_index].ravel(),
+            ],
+            axis=1,
+        )
+        solution = np.linalg.lstsq(design, linear_part, rcond=None)[0]
+        residual = float(np.max(np.abs(design @ solution - linear_part))) / float(
+            np.max(np.abs(linear_part))
+        )
+        return solution.real, residual
+
+    linear_sources = [
+        index for index, row in enumerate(stokes) if row[1] != 0.0 or row[2] != 0.0
+    ]
+    assert linear_sources == [0, 1]
+    fit_residual = 0.0
+    norm_error = 0.0
+    for source_index in linear_sources:
+        q_jy, u_jy = stokes[source_index, 1:3]
+        for time_index in range(TIME_SAMPLES):
+            effective, residual = effective_linear(time_index, source_index)
+            fit_residual = max(fit_residual, residual)
+            norm_error = max(
+                norm_error,
+                abs(float(np.hypot(*effective)) / float(np.hypot(q_jy, u_jy)) - 1.0),
+            )
+
+    def wrapped_deg(angle: float) -> float:
+        return float(abs(np.remainder(angle + 180.0, 360.0) - 180.0))
+
+    # Read as a rotation the two nearby sources' angles differ by tens of
+    # degrees; read as a mirror they share one line to within their sky
+    # separation.
+    sums = []
+    differences = []
+    for source_index in linear_sources:
+        q_jy, u_jy = stokes[source_index, 1:3]
+        (q_out, u_out), _ = effective_linear(0, source_index)
+        out_angle = float(np.degrees(np.arctan2(u_out, q_out)))
+        in_angle = float(np.degrees(np.arctan2(u_jy, q_jy)))
+        differences.append(out_angle - in_angle)
+        sums.append(out_angle + in_angle)
+    rotation_spread = wrapped_deg(differences[0] - differences[1])
+    reflection_spread = wrapped_deg(sums[0] - sums[1])
+    metrics = {
+        "iv_sky_relative": circular_relative,
+        "iv_sky_cross_hand_fraction": cross_hand_fraction,
+        "recombination_identity_absolute": recombination,
+        "linear_response_fit_relative": fit_residual,
+        "linear_response_norm_error": norm_error,
+        "pyuvsim_mirror_as_rotation_spread_deg": float(rotation_spread),
+        "pyuvsim_mirror_as_reflection_spread_deg": float(reflection_spread),
+    }
+    _emit_metrics("short_dipole", metrics)
+    assert cross_hand_fraction > 1e-3, metrics
+    assert circular_relative < 1e-12, metrics
+    assert recombination < 1e-14, metrics
+    assert fit_residual < 1e-12, metrics
+    assert norm_error < 1e-12, metrics
+    # The two nearby sources' mirror lines agree to within their separation
+    # on the sky; read as a rotation, their angles are far apart.
+    assert reflection_spread < 10.0 < rotation_spread, metrics
+
+
 # Antennas at different heights: unlike the in-memory comparisons above, the
 # file-level comparison needs no coplanarity, because a standard file must
 # already be in pyuvdata's convention, full ``w*n`` term included.
@@ -1120,7 +1371,7 @@ def test_written_standard_files_match_pyuvsim_without_any_mapping(
 
     A non-coplanar array and a unit beam; the unpolarized case uses a ``fixed``
     mount and no optional ``jones:`` terms, the polarized case the alt-az mount
-    and ``jones.P`` of the in-memory polarized comparison.  RadioSim's result is written through the public writers,
+    and the ``az_za`` receptor frame of the in-memory polarized comparison.  RadioSim's result is written through the public writers,
     read back with pyuvdata, and unprojected with pyuvdata's own
     ``unproject_phase``; it must then equal ``pyuvsim``'s unprojected cube
     directly -- no conjugation, no correlation swap, no Stokes-V sign flip.
@@ -1155,7 +1406,7 @@ def test_written_standard_files_match_pyuvsim_without_any_mapping(
             dec_deg=POLARIZED_DEC_DEG,
         )
         # The polarized case reuses the in-memory polarized comparison's
-        # common east-X frame (an alt-az mount with ``jones.P``), on the
+        # common east-X frame (an alt-az mount, ``receptors.frame: az_za``), on the
         # non-coplanar array.
         array = (
             _write_uvfits_array(
@@ -1170,7 +1421,8 @@ def test_written_standard_files_match_pyuvsim_without_any_mapping(
             array=array,
             beamfits=unit_beamfits,
             skyh5=tmp_path / "file-level.skyh5",
-            jones={"P": {"enabled": True}} if polarized else None,
+            jones=None,
+            receptors=AZ_ZA_RECEPTORS if polarized else None,
             output=tmp_path / "out",
             # UVFITS needs channel widths equal to the channel spacing; the
             # width enters neither simulator's point-source RIME.

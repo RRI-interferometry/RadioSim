@@ -198,8 +198,11 @@ def _export(work: Path, *, source: SkyCoord, basis: str) -> ExportedRun:
         "sky_model": {"sources": [{"kind": "bbs", "filename": str(sky)}]},
         "execution": {"backend": "numpy", "simulator": "rime", "offline": True},
     }
+    # A rime run whose result the receptor frame can change names it; ``celestial``
+    # is the frame these values were pinned under.
+    mapping.setdefault("receptors", {})["frame"] = "celestial"
     if basis == "circular":
-        mapping["receptors"] = {"default": {"basis": "circular"}}
+        mapping["receptors"]["default"] = {"basis": "circular"}
     simulator = Simulator.from_mapping(mapping, base_dir=work)
     simulator.run(progress=False)
     files: dict[str, UVData] = {}
