@@ -3,9 +3,9 @@
 Loader integration follows a dual convention (see
 :mod:`radiosim.core.sky.support.region_filter`):
 
-- **Network catalogs** (VizieR, RACS) push spatial constraints into the
-  remote query, then apply a client-side trim so results match RadioSim
-  region semantics exactly.
+- **Network catalogs** (VizieR, RACS) ask the server for a region that
+  contains the requested one, then apply a client-side trim that alone
+  decides membership, so results match RadioSim region semantics exactly.
 - **File and synthetic loaders** apply client-side filtering after the
   table or map is built (point paths via
   :func:`~radiosim.core.sky.support.region_filter.apply_point_region_filter`,

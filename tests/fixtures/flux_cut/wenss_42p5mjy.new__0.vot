@@ -4,14 +4,14 @@
   xsi:schemaLocation="http://www.ivoa.net/xml/VOTable/v1.3 http://www.ivoa.net/xml/VOTable/v1.3">
  <DESCRIPTION>
    VizieR Astronomical Server vizier.cfa.harvard.edu
-    Date: 2026-11-26T02:29:54 [V7.6.1]
+    Date: 2026-12-03T00:45:31 [V7.6.1]
    Explanations and Statistics of UCDs:			See LINK below
    In case of problem, please report to:	cds-question@unistra.fr
  </DESCRIPTION>
 <!-- VOTable description at http://www.ivoa.net/Documents/latest/VOT.html -->
 <INFO name="service_protocol" value="ASU">  IVOID of the protocol through which the data was retrieved</INFO>
-<INFO name="request_date" value="2026-11-26T02:29:54">  Query execution date</INFO>
-<INFO name="request" value="https://vizier.cfa.harvard.edu/viz-bin/votable?-oc.form=d&amp;-source=VIII/62/wenss&amp;-out.max=unlimited&amp;-out=RAJ2000,DEJ2000,Sint,Frame,flg1&amp;Sint=&amp;gt;=43&amp;flg1=!=C&amp;-c=179.99999977+49.99999747&amp;-c.rd=1.0&amp;">  Full request URL (POST)</INFO>
+<INFO name="request_date" value="2026-12-03T00:45:31">  Query execution date</INFO>
+<INFO name="request" value="https://vizier.cfa.harvard.edu/viz-bin/votable?-oc.form=d&amp;-source=VIII/62/wenss&amp;-out.max=unlimited&amp;-out=RAJ2000,DEJ2000,Sint,Frame,flg1&amp;Sint=&amp;gt;=43&amp;flg1=!=C&amp;-c=179.99999977+49.99999747&amp;-c.rd=1.0166666666666666&amp;">  Full request URL (POST)</INFO>
 <INFO name="contact" value="cds-question@unistra.fr">  Email or URL to contact publisher</INFO>
 <INFO name="server_software" value="VizieR/7.6.1">  Software version</INFO>
 <INFO name="publisher" value="CDS">  Data centre that produced the VOTable</INFO>
@@ -82,6 +82,7 @@
 <TR><TD>12 04 31.19</TD><TD>+50 14 51.2</TD><TD>94</TD><TD>WNH50_180</TD><TD>S</TD></TR>
 <TR><TD>12 04 31.34</TD><TD>+49 27 54.5</TD><TD>111</TD><TD>WNH50_180</TD><TD>M</TD></TR>
 <TR><TD>12 04 41.74</TD><TD>+49 41 18.6</TD><TD>520</TD><TD>WNH50_180</TD><TD>S</TD></TR>
+<TR><TD>12 04 42.93</TD><TD>+50 40 42.0</TD><TD>76</TD><TD>WNH50_180</TD><TD>M</TD></TR>
 <TR><TD>12 04 58.77</TD><TD>+49 40 28.5</TD><TD>990</TD><TD>WNH50_180</TD><TD>S</TD></TR>
 <TR><TD>12 05 21.40</TD><TD>+49 54 09.3</TD><TD>413</TD><TD>WNH50_180</TD><TD>S</TD></TR>
 <TR><TD>12 05 22.63</TD><TD>+50 21 12.9</TD><TD>106</TD><TD>WNH50_180</TD><TD>S</TD></TR>
@@ -89,7 +90,7 @@
 <TR><TD>12 05 44.49</TD><TD>+49 40 44.4</TD><TD>627</TD><TD>WNH50_180</TD><TD>S</TD></TR>
 <TR><TD>12 06 02.86</TD><TD>+49 54 02.1</TD><TD>75</TD><TD>WNH50_180</TD><TD>S</TD></TR>
 </TABLEDATA></DATA>
-<INFO name="matches" value="40">matching records</INFO>
+<INFO name="matches" value="41">matching records</INFO>
   </TABLE>
 </RESOURCE>
 </VOTABLE>

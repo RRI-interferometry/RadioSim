@@ -4,14 +4,14 @@
   xsi:schemaLocation="http://www.ivoa.net/xml/VOTable/v1.3 http://www.ivoa.net/xml/VOTable/v1.3">
  <DESCRIPTION>
    VizieR Astronomical Server vizier.cfa.harvard.edu
-    Date: 2026-11-25T22:59:54 [V7.6.1]
+    Date: 2026-12-03T00:43:14 [V7.6.1]
    Explanations and Statistics of UCDs:			See LINK below
    In case of problem, please report to:	cds-question@unistra.fr
  </DESCRIPTION>
 <!-- VOTable description at http://www.ivoa.net/Documents/latest/VOT.html -->
 <INFO name="service_protocol" value="ASU">  IVOID of the protocol through which the data was retrieved</INFO>
-<INFO name="request_date" value="2026-11-25T22:59:54">  Query execution date</INFO>
-<INFO name="request" value="https://vizier.cfa.harvard.edu/viz-bin/votable?-oc.form=d&amp;-source=VIII/62/wenss&amp;-out.max=unlimited&amp;-out=RAJ2000,DEJ2000,Sint,Frame&amp;Sint=&amp;gt;=1000000000.0&amp;-c=179.99999977+49.99999747&amp;-c.bd=2.0x2.0&amp;">  Full request URL (POST)</INFO>
+<INFO name="request_date" value="2026-12-03T00:43:14">  Query execution date</INFO>
+<INFO name="request" value="https://vizier.cfa.harvard.edu/viz-bin/votable?-oc.form=d&amp;-source=VIII/62/wenss&amp;-out.max=unlimited&amp;-out=RAJ2000,DEJ2000,Sint,Frame&amp;Sint=&amp;gt;=1000000000&amp;-c=179.99999977+49.99999747&amp;-c.rd=1.2090264425126143&amp;">  Full request URL (POST)</INFO>
 <INFO name="contact" value="cds-question@unistra.fr">  Email or URL to contact publisher</INFO>
 <INFO name="server_software" value="VizieR/7.6.1">  Software version</INFO>
 <INFO name="publisher" value="CDS">  Data centre that produced the VOTable</INFO>

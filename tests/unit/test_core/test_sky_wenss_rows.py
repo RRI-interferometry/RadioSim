@@ -11,7 +11,9 @@ part loaded at the wrong frequency, and the sky both parts cover (+74.5 to
 
 The loads here answer the loader's own requests with VizieR's captured answers
 (``tests/fixtures/wenss``), parsed by astroquery's own parser; the fake server
-first checks that each request is the one the answer was captured for. Every
+first checks that each request is the one the answer was captured for (a cone
+captured before the loader's one-arcminute server margin answers the same cone
+with the margin, see :func:`_cone_answered_with_margin`). Every
 expected value is computed in this file from the answer's text and the
 catalogue's definitions (positions as exact sexagesimal fractions, ``Sint`` in
 mJy, the part from the ``Frame`` prefix), never from RadioSim. The rules
@@ -321,14 +323,43 @@ def _sint_value(constraint: str) -> Fraction:
     return Fraction(constraint[2:])
 
 
+# The margin the loader adds around a region in its server query (fix 50,
+# ``radiosim.core.sky.support.server_region.SERVER_QUERY_PAD_DEG``).
+SERVER_MARGIN_DEG = 1.0 / 60.0
+
+
+def _cone_answered_with_margin(actual: dict, expected: dict) -> bool:
+    """Whether ``actual`` asks for the captured cone ``expected`` widened by the
+    loader's one-arcminute margin.
+
+    The cone answers were captured (2026-11-25) before the loader added the
+    margin. The captured answer then holds every row of the region but none of
+    the annulus between its radius and the widened one, and the loader drops
+    the annulus rows anyway: WENSS's rules (the ``flg1`` constraint, the
+    packaged list of main rows the polar part supplies) do not depend on rows
+    outside the region. Everything else must still match as text.
+    """
+    if "radius" not in actual or "radius" not in expected:
+        return False
+    (asked, unit), (captured, captured_unit) = actual["radius"], expected["radius"]
+    return (
+        unit == captured_unit == "deg"
+        and actual["center"] == expected["center"]
+        and abs(float(asked) - min(float(captured) + SERVER_MARGIN_DEG, 180.0)) <= 1e-12
+    )
+
+
 def _same_request(actual: dict, expected: dict) -> bool:
     """Whether VizieR answers ``actual`` as it answered ``expected``.
 
     VizieR serves ``Sint`` as ``int32`` and answers a constraint on it by its
     value, ``Sint>=43`` and ``Sint>=43.0`` with the same rows (checked on the
     IDIA and CfA mirrors, 2026-11-26), so the ``Sint`` constraints are
-    compared by value and everything else as text."""
+    compared by value and everything else as text, except the radius of a
+    cone captured before the loader's margin (:func:`_cone_answered_with_margin`)."""
     actual, expected = dict(actual), dict(expected)
+    if _cone_answered_with_margin(actual, expected):
+        actual["radius"] = expected["radius"]
     actual_filters = dict(actual.pop("filters"))
     expected_filters = dict(expected.pop("filters"))
     if ("Sint" in actual_filters) != ("Sint" in expected_filters):

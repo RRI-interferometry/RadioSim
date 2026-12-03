@@ -5,7 +5,10 @@ stored byte for byte. Each file is one answer to a VizieR loader's own request
 through astroquery's ``query_region_async``, recorded twice per case: from the
 loader with this flux cut (``<case>.new__<i>``) and from the parent commit's
 loader (``<case>.parent__<i>``), which sent the float quotient
-``flux_limit / factor`` as ``>=<repr>``. ``capture_log.json`` records each
+``flux_limit / factor`` as ``>=<repr>``. The ``new`` answers were captured
+again on 2026-12-03 (UTC), when the loader began to ask for each cone widened
+by a one-arcminute margin: they hold the rows of that wider cone, and the tests
+read the rows inside the case's cone from them. ``capture_log.json`` records each
 request, the HTTP status, the byte count, the SHA-256, the server's
 ``request_date`` and the number of rows (``<TR>``). An empty answer is asked
 twice (parsed, then raw).
@@ -32,7 +35,8 @@ Cases (``CASES``: catalogue, region, flux limit in Jy, row selection):
 - ``nvss_4p1mjy``: the NVSS 0.5 deg cone at (150, 2) at 4.1 mJy. ``S1.4`` is
   ``F8.1``; VizieR rounds a cut on it to one decimal, so the parent's
   ``S1.4>=4.1000000000000005`` and the new ``S1.4>=4.099998044`` both return
-  the 21 rows from 4.1 mJy up.
+  the 21 rows of the cone from 4.1 mJy up (the new answer, for the widened
+  cone, holds 24).
 """
 
 from __future__ import annotations

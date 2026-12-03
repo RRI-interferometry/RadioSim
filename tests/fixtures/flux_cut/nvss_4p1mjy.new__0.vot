@@ -4,14 +4,14 @@
   xsi:schemaLocation="http://www.ivoa.net/xml/VOTable/v1.3 http://www.ivoa.net/xml/VOTable/v1.3">
  <DESCRIPTION>
    VizieR Astronomical Server vizier.cfa.harvard.edu
-    Date: 2026-11-26T02:36:39 [V7.6.1]
+    Date: 2026-12-03T00:46:42 [V7.6.1]
    Explanations and Statistics of UCDs:			See LINK below
    In case of problem, please report to:	cds-question@unistra.fr
  </DESCRIPTION>
 <!-- VOTable description at http://www.ivoa.net/Documents/latest/VOT.html -->
 <INFO name="service_protocol" value="ASU">  IVOID of the protocol through which the data was retrieved</INFO>
-<INFO name="request_date" value="2026-11-26T02:36:39">  Query execution date</INFO>
-<INFO name="request" value="https://vizier.cfa.harvard.edu/viz-bin/votable?-oc.form=d&amp;-source=VIII/65/nvss&amp;-out.max=unlimited&amp;-out=RAJ2000,DEJ2000,S1.4,MajAxis,MinAxis,PA&amp;S1.4=&amp;gt;=4.099998044&amp;-c=150.00000624+1.99999505&amp;-c.rd=0.5&amp;">  Full request URL (POST)</INFO>
+<INFO name="request_date" value="2026-12-03T00:46:42">  Query execution date</INFO>
+<INFO name="request" value="https://vizier.cfa.harvard.edu/viz-bin/votable?-oc.form=d&amp;-source=VIII/65/nvss&amp;-out.max=unlimited&amp;-out=RAJ2000,DEJ2000,S1.4,MajAxis,MinAxis,PA&amp;S1.4=&amp;gt;=4.099998044&amp;-c=150.00000624+1.99999505&amp;-c.rd=0.5166666666666667&amp;">  Full request URL (POST)</INFO>
 <INFO name="contact" value="cds-question@unistra.fr">  Email or URL to contact publisher</INFO>
 <INFO name="server_software" value="VizieR/7.6.1">  Software version</INFO>
 <INFO name="publisher" value="CDS">  Data centre that produced the VOTable</INFO>
@@ -53,6 +53,7 @@
       <VALUES null="NaN" />
     </FIELD>
 <DATA><TABLEDATA>
+<TR><TD>09 57 58.71</TD><TD>+01 58 32.5</TD><TD>52.2</TD><TD>87.5</TD><TD>17.2</TD><TD>54.7</TD></TR>
 <TR><TD>09 58 23.61</TD><TD>+02 08 56.0</TD><TD>4.2</TD><TD>43.7</TD><TD>39.6</TD><TD></TD></TR>
 <TR><TD>09 58 28.88</TD><TD>+01 54 56.1</TD><TD>4.1</TD><TD>42.6</TD><TD>40.2</TD><TD></TD></TR>
 <TR><TD>09 58 35.58</TD><TD>+02 05 45.2</TD><TD>13.1</TD><TD>31.9</TD><TD>25.0</TD><TD></TD></TR>
@@ -62,6 +63,7 @@
 <TR><TD>09 59 57.99</TD><TD>+02 18 10.4</TD><TD>7.5</TD><TD>33.6</TD><TD>27.9</TD><TD></TD></TR>
 <TR><TD>09 59 59.08</TD><TD>+01 48 37.9</TD><TD>8.4</TD><TD>27.9</TD><TD>26.5</TD><TD></TD></TR>
 <TR><TD>10 00 00.44</TD><TD>+02 15 30.7</TD><TD>5.2</TD><TD>43.6</TD><TD>34.2</TD><TD></TD></TR>
+<TR><TD>10 00 05.39</TD><TD>+02 30 27.8</TD><TD>4.1</TD><TD>59.6</TD><TD>40.6</TD><TD></TD></TR>
 <TR><TD>10 00 16.97</TD><TD>+02 26 32.5</TD><TD>5.1</TD><TD>76.1</TD><TD>37.1</TD><TD></TD></TR>
 <TR><TD>10 00 27.41</TD><TD>+02 21 04.5</TD><TD>10.4</TD><TD>60.3</TD><TD>52.9</TD><TD>-44.9</TD></TR>
 <TR><TD>10 00 28.54</TD><TD>+01 35 08.4</TD><TD>26.6</TD><TD>51.2</TD><TD>23.0</TD><TD>-50.2</TD></TR>
@@ -72,10 +74,11 @@
 <TR><TD>10 01 14.23</TD><TD>+01 54 41.7</TD><TD>6.2</TD><TD>47.5</TD><TD>31.4</TD><TD></TD></TR>
 <TR><TD>10 01 14.75</TD><TD>+02 02 12.0</TD><TD>6.2</TD><TD>54.2</TD><TD>31.8</TD><TD></TD></TR>
 <TR><TD>10 01 22.42</TD><TD>+02 01 11.1</TD><TD>13.7</TD><TD>23.3</TD><TD>20.6</TD><TD></TD></TR>
+<TR><TD>10 01 31.18</TD><TD>+01 40 25.5</TD><TD>7.2</TD><TD>64.2</TD><TD>64.3</TD><TD>71.6</TD></TR>
 <TR><TD>10 01 39.57</TD><TD>+01 51 36.5</TD><TD>11.1</TD><TD>35.8</TD><TD>24.7</TD><TD>-47.8</TD></TR>
 <TR><TD>10 01 47.47</TD><TD>+02 03 12.4</TD><TD>9.1</TD><TD>43.6</TD><TD>40.1</TD><TD>-17.2</TD></TR>
 </TABLEDATA></DATA>
-<INFO name="matches" value="21">matching records</INFO>
+<INFO name="matches" value="24">matching records</INFO>
   </TABLE>
 </RESOURCE>
 </VOTABLE>

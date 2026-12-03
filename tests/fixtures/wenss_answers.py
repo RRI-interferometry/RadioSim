@@ -2,7 +2,11 @@
 
 Source: VizieR ``VIII/62/wenss`` (WENSS collaboration 1998; Rengelink et al.
 1997, A&AS 124, 259), served by the CfA mirror ``vizier.cfa.harvard.edu`` on
-2026-11-25 (UTC) and stored byte for byte under ``tests/fixtures/wenss/``.
+2026-11-25 (UTC) and stored byte for byte under ``tests/fixtures/wenss/``. The
+answers of the four box cases (``main_box``, ``overlap_box``, ``ra0_box``,
+``empty_box``) were captured again on 2026-12-03 (UTC), when the loader began
+to send a box as the cone that contains it with a one-arcminute margin; the
+cone answers are those of 2026-11-25, captured without the margin.
 Each file is one answer to the WENSS loader's own request, recorded as the
 loader made it through astroquery's ``query_region_async`` /
 ``get_catalogs_async``: the columns ``RAJ2000``, ``DEJ2000``, ``Sint``,

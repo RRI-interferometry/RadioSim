@@ -294,6 +294,64 @@ Changed
 Fixed
 ^^^^^
 
+- A VizieR or RACS load with a ``region`` asks the server for an area that
+  contains the region, and RadioSim's exact trim alone decides which rows are
+  inside (D30 item 1, queue row 80). Before, a VizieR box load sent VizieR's
+  own box (``-c.bd``), whose shape is not RadioSim's coordinate box, and lost
+  rows the box holds; a RACS load sent ADQL ``BOX`` and ``CIRCLE`` and so
+  depended on how CASDA defines them.
+
+  * **VizieR.** Each cone or box of the region is sent as one cone
+    (``-c.rd``): a cone with its radius plus one arcminute, a box with the
+    largest great-circle distance from its centre to a point of the box plus
+    one arcminute (``radiosim.core.sky.support.server_region``).
+  * **RACS.** Each cone or box is sent as ``BETWEEN`` ranges of declination
+    and right ascension on the columns the loader trims on, plus one
+    arcminute; a region crossing right ascension 0 becomes two right-ascension
+    ranges, a cone reaching a pole has no right-ascension range, and no ADQL
+    geometry is sent.
+  * **Measured before.** NVSS at or above 3 mJy on CfA (2026-12-02 and -03),
+    rows a box holds (a cone half a degree larger trimmed to the box by an
+    independent haversine and coordinate test) against rows loaded: 20 x 4 deg
+    at (150, +30) deg, 2,918 of 3,017; 20 x 2 deg at (45, +70), 534 of 563; 16 x
+    2 deg at (0, +50), crossing right ascension 0, 763 of 793; 40 x 2 deg at (0,
+    +84), 323 of 335; 20 x 2 deg at (200, -20), 1,431 of 1,504. All 243 lost
+    rows lay nearer the box edge farther from the equator, up to 1,232 arcsec
+    from it. Five other boxes (2 to 6 deg of right ascension, and one of 20 deg
+    at declination +87) and three 1 deg cones (one crossing right ascension 0,
+    one holding the north pole) lost none. MALS DR1 row 1333597 (queue item 41)
+    was lost from a 2 x 2 deg box whose southern edge lay 2, 5 or 10 arcsec
+    south of it, the row 0.95 deg of right ascension from the centre, and loaded
+    at 20 arcsec.
+  * **Measured after.** The same thirteen NVSS regions load every row the oracle
+    finds (0 lost, 0 extra), and row 1333597 loads in all four boxes. RACS:
+    the loader's queries were run against an existing CASDA table
+    (``AS110.racs_mid_components_v01``, because none of the registry's three
+    RACS tables, such as ``casda.racs_dr1_sources_v2021_08_v01``, was known to
+    CASDA on 2026-12-02, which this change does not address), nine regions (six
+    boxes, three cones; five crossing right ascension 0, one holding the south
+    pole): 0 rows lost before and after.
+  * **Not a region effect.** The other row of item 41, MALS DR1 866851, loads
+    in neither version: it lies 10.81 arcsec from row 1009221 of a pointing
+    whose centre is nearer (SepPtg 49.94 against 56.28 arcmin), an ``M``
+    source with ``MajFWHM`` 24.38 arcsec, so the repeat-detection rule's match
+    radius of half that (12.19 arcsec) keeps 1009221 alone.
+  * **MALS at a region edge.** The MALS loaders choose one detection of a
+    source among the rows the server returns, before the trim. Those rows now
+    reach at least one arcminute past the region, so a source whose
+    detections all lie within one arcminute of it is decided as in a larger
+    cone, where before the detection inside an edge could load alone (the
+    user guide's whole-table counts of that, 169 DR1 and 73 DR2 rows, were
+    made with the old query; how many the margin removes was not measured).
+    Only a group linked through an ``M`` row whose half ``MajFWHM`` exceeds 60
+    arcsec can still be split (146 such rows in DR1, 119 in DR2, CfA,
+    2026-12-03).
+  * **Cost.** The server's area is larger than the region (about 1.57 times
+    for a small square box, up to the whole sky for a box spanning every right
+    ascension), so a box load downloads more rows than it keeps, and
+    ``max_rows``, a limit per query, counts rows of that area outside the
+    region.
+
 - **Breaking:** synthetic sources, and every other point source, now have a
   stated reference frequency or a flat spectrum, and random test-source
   declinations keep their resolution at a pole. What changes:

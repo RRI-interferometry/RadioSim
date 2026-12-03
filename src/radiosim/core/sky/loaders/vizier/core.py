@@ -21,7 +21,7 @@ from xml.etree import ElementTree
 import astropy.units as u
 import numpy as np
 import numpy.typing as npt
-from astropy.coordinates import SkyCoord
+from astropy.coordinates import Angle, SkyCoord
 from astroquery.vizier import VizierClass
 from typing_extensions import override
 
@@ -29,7 +29,7 @@ from radiosim.utils.network import require_service
 from radiosim.utils.vizier_host import validate_vizier_host
 
 from ...operations.factories import create_empty, create_from_arrays
-from ...operations.region import BoxRegion, ConeRegion, SkyRegion
+from ...operations.region import SkyRegion
 from ...registry import (
     VIZIER_POINT_CATALOGS,
     VizierCatalogEntry,
@@ -42,6 +42,7 @@ from ...support.region_filter import (
     apply_point_region_filter,
     deduplicate_union_point_sources,
 )
+from ...support.server_region import enclosing_cone
 from .provenance import _build_point_catalog_provenance
 
 if TYPE_CHECKING:
@@ -736,18 +737,19 @@ class _VizierQueries(Protocol):
 def _query_vizier_region(
     v: _VizierQueries, sub: SkyRegion, vizier_table: str, *, raw: bool
 ) -> object:
-    """One cone or box query; ``raw`` returns the HTTP response instead."""
+    """One cone query that contains ``sub``; ``raw`` returns the HTTP response.
+
+    A cone or box region is sent as the cone of :func:`enclosing_cone`, never
+    as VizieR's own box, whose shape is not RadioSim's coordinate box; the
+    loader's exact trim then decides which rows are in ``sub``.
+    """
     query = v.query_region_async if raw else v.query_region
-    if isinstance(sub, ConeRegion):
-        return query(sub.center, radius=sub.radius, catalog=[vizier_table])
-    if isinstance(sub, BoxRegion):
-        return query(
-            sub.center,
-            width=sub.width,
-            height=sub.height,
-            catalog=[vizier_table],
-        )
-    raise TypeError(f"VizieR queries take cone or box regions, not {sub!r}")
+    cone = enclosing_cone(sub)
+    return query(
+        SkyCoord(ra=cone.ra_deg, dec=cone.dec_deg, unit="deg", frame="icrs"),
+        radius=Angle(cone.radius_deg, unit="deg"),
+        catalog=[vizier_table],
+    )
 
 
 # The float flux constraint is lowered by this fraction of its magnitude. It
@@ -1816,11 +1818,13 @@ def _load_from_vizier_catalog(
     brightness_conversion : str, default="rayleigh-jeans"
         Conversion method: "planck" or "rayleigh-jeans".
     region : SkyRegion, optional
-        If given, only sources inside this sky region are loaded.
-        Uses VizieR ``query_region()`` for server-side spatial
-        filtering, then applies a client-side trim via
+        If given, only sources inside this sky region are loaded. Each cone
+        or box of the region is sent to VizieR as one cone that contains it
+        with a margin (:func:`~radiosim.core.sky.support.server_region.enclosing_cone`),
+        never as VizieR's own box; the client-side trim
         :func:`~radiosim.core.sky.support.region_filter.apply_point_region_filter`
-        (and union deduplication when the region is a multi-cone union).
+        alone decides which rows are inside (with union deduplication when
+        the region is a union).
     max_rows : int, optional
         Maximum number of rows VizieR returns per query, a positive integer
         (0 and negative values raise). The server's flux
@@ -1834,7 +1838,8 @@ def _load_from_vizier_catalog(
         say so: such a load is not a complete sample, and an identical request
         may return other rows, or the same in another order.
         Rows the loader drops after the query are counted but not replaced,
-        so a load can hold fewer rows: such rows below the limit, repeat
+        so a load can hold fewer rows: rows of the server's cone outside the
+        region, such rows below the limit, repeat
         detections of another image (``repeat_detections``, MALS) and the rows
         of a survey part whose source another part supplies (``survey_parts``,
         WENSS).
