@@ -6,10 +6,14 @@ from .catalogs import (
     CASDA_TAP_URL,
     DIFFUSE_MODELS,
     DIFFUSE_SKY_LOADER_REGISTRY,
+    FLUX_QUANTITIES,
     RACS_CATALOGS,
+    RACS_TABLE_KINDS,
     VIZIER_POINT_CATALOGS,
+    CatalogFluxColumn,
     DiffuseModelEntry,
     RacsCatalogEntry,
+    RacsTable,
     VizierCatalogEntry,
     VizierRepeatDetections,
     VizierRowRule,
@@ -23,6 +27,7 @@ from .catalogs import (
     j2000_name_position_deg,
     load_catalog_footprint_asset,
     racs_loader_registration,
+    resolve_flux_column,
     vizier_family_loader_registration,
     vizier_simple_loader_registration,
 )
@@ -38,6 +43,11 @@ from .facade import (
 )
 
 __all__ = [
+    "FLUX_QUANTITIES",
+    "RACS_TABLE_KINDS",
+    "CatalogFluxColumn",
+    "RacsTable",
+    "resolve_flux_column",
     "CASDA_TAP_URL",
     "DIFFUSE_MODELS",
     "DIFFUSE_SKY_LOADER_REGISTRY",

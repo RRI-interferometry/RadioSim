@@ -797,6 +797,8 @@ class Pysm3SourceConfig(SkySourceConfig):
 class PointCatalogSourceConfig(SkySourceConfig):
     flux_limit: NonNegativeFiniteFloat | None = None
     max_rows: Annotated[int, Field(ge=1)] | None = None
+    #: Which flux density the rows load; required, with no default.
+    flux_quantity: Literal["integrated", "peak"]
 
     def _build_catalog_kwargs(self, context: SkyLoaderRequestContext) -> dict[str, Any]:
         kwargs = self._common_kwargs(context)
@@ -804,6 +806,7 @@ class PointCatalogSourceConfig(SkySourceConfig):
             kwargs["flux_limit"] = self._scaled_flux(self.flux_limit, context)
         if self.max_rows is not None:
             kwargs["max_rows"] = self.max_rows
+        kwargs["flux_quantity"] = self.flux_quantity
         return kwargs
 
 
@@ -1103,6 +1106,7 @@ def _validate_registered_options(
         # A VizieR catalogue has no default host: the setting is asked for
         # whenever one is loaded.
         _ = validate_vizier_host(None, where=f"{field_name}.{_VIZIER_HOST_OPTION}")
+    _require_catalogue_options(kind, provided, field_name=field_name)
     for source_name, value in provided.items():
         if source_name == _VIZIER_HOST_OPTION:
             validated[source_name] = validate_vizier_host(
@@ -1146,6 +1150,27 @@ def _validate_registered_options(
                 f"option {source_name!r} has an invalid value: {exc.errors()[0]['msg']}"
             ) from exc
     return _freeze_dict(validated)
+
+
+def _require_catalogue_options(
+    kind: str, provided: Mapping[str, Any], *, field_name: str
+) -> None:
+    """Refuse a catalogue source that leaves out a stated convention.
+
+    A catalogue load (a VizieR catalogue or RACS) names its conventions, such
+    as ``flux_quantity``, with no default; each missing one is named.
+    """
+    from radiosim.core.sky.loaders.vizier.conventions import (
+        catalogue_entry_for_kind,
+        missing_catalogue_options,
+    )
+
+    entry = catalogue_entry_for_kind(kind, provided)
+    if entry is None:
+        return
+    missing = missing_catalogue_options(entry, provided)
+    if missing:
+        raise ValueError(f"{field_name} of {kind!r}: " + "; ".join(missing))
 
 
 def _loader_takes_vizier_host(kind: str) -> bool:
@@ -1248,6 +1273,10 @@ class RealisticForegroundSourceConfig(SkySourceConfig):
         ):
             _ = validate_vizier_host(
                 None, where=f"bright_catalog_kwargs.{_VIZIER_HOST_OPTION}"
+            )
+        if self.bright_catalog_kwargs is None:
+            _require_catalogue_options(
+                self.bright_catalogs, {}, field_name="bright_catalog_kwargs"
             )
         return self
 
@@ -1364,13 +1393,17 @@ class RacsSourceConfig(PointCatalogSourceConfig):
     band: str = "low"
     flux_limit: NonNegativeFiniteFloat = 1.0
     max_rows: Annotated[int, Field(ge=1)] = 1_000_000
+    #: Source or component catalogue; required, with no default.
+    table: Literal["sources", "components"]
 
     @override
     def _build_loader_request(
         self, context: SkyLoaderRequestContext
     ) -> tuple[str, dict[str, Any]]:
         kwargs = self._build_catalog_kwargs(context)
-        kwargs.update({"band": self.band, "max_rows": self.max_rows})
+        kwargs.update(
+            {"band": self.band, "max_rows": self.max_rows, "table": self.table}
+        )
         return self.kind, kwargs
 
 

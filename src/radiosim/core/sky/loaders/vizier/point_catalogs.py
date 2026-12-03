@@ -20,6 +20,7 @@ from ...registry import (
     vizier_family_loader_registration,
     vizier_simple_loader_registration,
 )
+from .conventions import FluxQuantity, annotate_conventions
 from .core import (
     _load_from_vizier_catalog,
 )
@@ -48,6 +49,7 @@ def load_gleam(
     region: SkyRegion | None = None,
     max_rows: int | None = None,
     allow_full_catalog: bool = False,
+    flux_quantity: FluxQuantity | None = None,
 ) -> SkyModel:
     """
     Load GLEAM catalog from VizieR.
@@ -83,6 +85,7 @@ def load_gleam(
         region=region,
         max_rows=max_rows,
         allow_full_catalog=allow_full_catalog,
+        flux_quantity=flux_quantity,
     )
 
 
@@ -103,6 +106,7 @@ def load_mals(
     region: SkyRegion | None = None,
     max_rows: int | None = None,
     allow_full_catalog: bool = False,
+    flux_quantity: FluxQuantity | None = None,
     row_selection: str | None = None,
 ) -> SkyModel:
     """
@@ -153,6 +157,7 @@ def load_mals(
         region=region,
         max_rows=max_rows,
         allow_full_catalog=allow_full_catalog,
+        flux_quantity=flux_quantity,
         row_selection=row_selection,
     )
 
@@ -164,6 +169,8 @@ def load_mals(
 # ``radiosim.io.config`` then rejects a name of the other release, and so
 # does the loader. ``kind: mals`` validates its ``row_selection`` field
 # against its own release in ``MalsSourceConfig``.
+annotate_conventions(load_gleam)
+annotate_conventions(load_mals)
 load_mals.__annotations__["row_selection"] = Literal[
     (
         *dict.fromkeys(
@@ -249,6 +256,7 @@ def _make_selecting_vizier_loader(catalog_key: str):
         region: SkyRegion | None = None,
         max_rows: int | None = None,
         allow_full_catalog: bool = False,
+        flux_quantity: FluxQuantity | None = None,
         row_selection: str = info.default_row_selection or "",
     ) -> SkyModel:
         return _load_from_vizier_catalog(
@@ -260,12 +268,14 @@ def _make_selecting_vizier_loader(catalog_key: str):
             region=region,
             max_rows=max_rows,
             allow_full_catalog=allow_full_catalog,
+            flux_quantity=flux_quantity,
             row_selection=row_selection,
         )
 
     # A real object (not a string): config validation reads it through
     # ``inspect.signature`` to check ``options.row_selection``.
     selecting_loader.__annotations__["row_selection"] = Literal[selection_names]
+    annotate_conventions(selecting_loader)
     selecting_loader.__name__ = f"load_{catalog_key}"
     selecting_loader.__qualname__ = f"load_{catalog_key}"
     selecting_loader.__doc__ = _simple_loader_doc(
@@ -293,6 +303,7 @@ def _make_simple_vizier_loader(catalog_key: str):
         region: SkyRegion | None = None,
         max_rows: int | None = None,
         allow_full_catalog: bool = False,
+        flux_quantity: FluxQuantity | None = None,
     ) -> SkyModel:
         return _load_from_vizier_catalog(
             catalog_key,
@@ -303,12 +314,13 @@ def _make_simple_vizier_loader(catalog_key: str):
             region=region,
             max_rows=max_rows,
             allow_full_catalog=allow_full_catalog,
+            flux_quantity=flux_quantity,
         )
 
     loader.__name__ = f"load_{catalog_key}"
     loader.__qualname__ = f"load_{catalog_key}"
     loader.__doc__ = _simple_loader_doc(catalog_key, "")
-    return loader
+    return annotate_conventions(loader)
 
 
 for _key in _SIMPLE_VIZIER_CATALOGS:
@@ -345,6 +357,7 @@ def load_lotss(
     region: SkyRegion | None = None,
     max_rows: int | None = None,
     allow_full_catalog: bool = False,
+    flux_quantity: FluxQuantity | None = None,
 ) -> SkyModel:
     """
     Load the LoTSS catalog from VizieR (144 MHz, DR1: ~325k, DR2: ~4.4M sources).
@@ -387,4 +400,8 @@ def load_lotss(
         region=region,
         max_rows=max_rows,
         allow_full_catalog=allow_full_catalog,
+        flux_quantity=flux_quantity,
     )
+
+
+annotate_conventions(load_lotss)

@@ -12,10 +12,10 @@ import logging
 import math
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from fractions import Fraction
 from io import BytesIO
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol, cast
 from xml.etree import ElementTree
 
 import astropy.units as u
@@ -32,6 +32,7 @@ from ...operations.factories import create_empty, create_from_arrays
 from ...operations.region import SkyRegion
 from ...registry import (
     VIZIER_POINT_CATALOGS,
+    CatalogFluxColumn,
     VizierCatalogEntry,
     VizierRepeatDetections,
     VizierRowRule,
@@ -380,6 +381,11 @@ def _extract_text_column(catalog: Table, col_name: str) -> np.ndarray:
     return text
 
 
+def _no_extras() -> dict[str, np.ndarray]:
+    """An empty :attr:`_VizierSources.extras`."""
+    return {}
+
+
 @dataclass(frozen=True)
 class _VizierSources:
     ra_rad: np.ndarray
@@ -401,6 +407,10 @@ class _VizierSources:
     # Index into the catalog's ``survey_parts.parts`` of each row's part, for
     # catalogs that join separately observed parts; None otherwise.
     survey_part: np.ndarray | None = None
+    # Further per-row arrays the load reports on or decides with (e.g. whether
+    # a row's flux came from the fallback column), carried through every
+    # filter in step with the rows.
+    extras: Mapping[str, np.ndarray] = field(default_factory=lambda: _no_extras())
 
     @property
     def n_sources(self) -> int:
@@ -423,7 +433,12 @@ class _VizierSources:
             "preference": self.preference,
             "match_radius_arcsec": self.match_radius_arcsec,
             "survey_part": self.survey_part,
+            **{f"{_EXTRA}{name}": values for name, values in self.extras.items()},
         }
+
+
+# Key prefix of :attr:`_VizierSources.extras` in :meth:`_VizierSources.arrays`.
+_EXTRA = "extra:"
 
 
 def _sources_from_arrays(arrays: Mapping[str, np.ndarray | None]) -> _VizierSources:
@@ -450,6 +465,11 @@ def _sources_from_arrays(arrays: Mapping[str, np.ndarray | None]) -> _VizierSour
         preference=arrays["preference"],
         match_radius_arcsec=arrays["match_radius_arcsec"],
         survey_part=arrays["survey_part"],
+        extras={
+            name.removeprefix(_EXTRA): values
+            for name, values in arrays.items()
+            if name.startswith(_EXTRA) and values is not None
+        },
     )
 
 
@@ -481,6 +501,8 @@ def _empty_vizier_sky(
     row_selection: str | None,
     row_limit_note: str | None = None,
     vizier_host: str,
+    settings: tuple[str, ...] = (),
+    reports: tuple[str, ...] = (),
 ):
     provenance = _build_point_catalog_provenance(
         info=info,
@@ -492,6 +514,8 @@ def _empty_vizier_sky(
         freq_mhz=_completeness_freq_mhz(info, _empty_vizier_sources(), freq_mhz),
         row_limit_note=row_limit_note,
         host=vizier_host,
+        settings=settings,
+        reports=reports,
     )
     return create_empty(
         catalog_key,
@@ -768,8 +792,8 @@ _FLUX_CONSTRAINT_DECIMALS = 9
 _FLUX_CONSTRAINT_MAX = 10**15
 
 
-def _vizier_flux_constraint(flux_limit: float, info: VizierCatalogEntry) -> str | None:
-    """The VizieR constraint on ``info.flux_col`` for ``flux_limit`` (Jy), or
+def _vizier_flux_constraint(flux_limit: float, flux: CatalogFluxColumn) -> str | None:
+    """The VizieR constraint on a flux column for ``flux_limit`` (Jy), or
     ``None`` to send none.
 
     A row is loaded exactly when its loaded flux, the double nearest the
@@ -778,7 +802,7 @@ def _vizier_flux_constraint(flux_limit: float, info: VizierCatalogEntry) -> str 
     and is a plain decimal number without exponent, which VizieR accepts on
     every number column:
 
-    - an integer column (``info.flux_col_integer``) gets the least integer
+    - an integer column (``flux.integer``) gets the least integer
       ``n`` whose loaded flux reaches ``flux_limit``, so the server selects
       exactly the rows the local cut keeps (VizieR rejects a fraction there);
     - a float column gets the limit in the catalog's unit (exactly), lowered by
@@ -789,13 +813,13 @@ def _vizier_flux_constraint(flux_limit: float, info: VizierCatalogEntry) -> str 
     A cut above :data:`_FLUX_CONSTRAINT_MAX` (in the catalog's unit) is sent as
     that bound; a cut below its negative is not sent.
     """
-    exponent = info.flux_unit_decimal_exponent
+    exponent = flux.decimal_exponent
     quotient = Fraction(flux_limit) / Fraction(10) ** exponent
     if quotient > _FLUX_CONSTRAINT_MAX:
         return f">={_FLUX_CONSTRAINT_MAX}"
     if quotient < -_FLUX_CONSTRAINT_MAX:
         return None
-    if info.flux_col_integer:
+    if flux.integer:
         # The double nearest n * 10**exponent never decreases as n grows, so the
         # least passing integer is at or below ceil(quotient), and it is
         # floor(quotient) or that: one integer lower falls short by at least
@@ -892,6 +916,7 @@ def _fetch_vizier_catalog(
     *,
     catalog_key: str,
     info: VizierCatalogEntry,
+    flux: CatalogFluxColumn,
     flux_limit: float,
     region: SkyRegion | None,
     max_rows: int | None,
@@ -899,15 +924,25 @@ def _fetch_vizier_catalog(
     row_rules: tuple[VizierRowRule, ...],
     repeats: VizierRepeatDetections | None,
     vizier_host: str,
+    extra_columns: tuple[str, ...] = (),
 ) -> Table | None:
     """Fetch the rows VizieR selects from ``info.vizier_table``, or ``None``.
 
     Every request goes to ``vizier_host``, and the availability check probes
     that host.
 
+    ``flux`` is the flux column of the load's ``flux_quantity``; the server
+    cut is sent on it. A column with a ``fallback_column`` (GLEAM's fitted
+    integrated flux, ``Fintwide`` where the fit is missing) is fetched with a
+    second set of queries cut on the fallback column, of which only the rows
+    whose ``flux.column`` is blank are kept: a row loads from ``flux.column``
+    when it has a value there and from the fallback otherwise, so neither
+    server cut drops a row the local cut keeps. ``max_rows`` applies to each
+    query.
+
     ``repeats`` is the selection's repeat rule
     (:meth:`VizierCatalogEntry.resolve_repeat_detections`); its columns are
-    requested too.
+    requested too, as are ``extra_columns``.
 
     Only the registry's one table is requested, so an answer never mixes in a
     sibling table of the same catalogue, and only a table of exactly that name
@@ -936,7 +971,7 @@ def _fetch_vizier_catalog(
         )
 
     logger.info(f"Fetching {info.description}")
-    needed_cols = [info.ra_col, info.dec_col, info.flux_col]
+    needed_cols = [info.ra_col, info.dec_col, *flux.columns]
     if info.spindex_col:
         needed_cols.append(info.spindex_col)
     if info.major_col:
@@ -944,15 +979,18 @@ def _fetch_vizier_catalog(
     if info.freq_col:
         needed_cols.append(info.freq_col)
     if info.survey_parts is not None:
-        needed_cols.append(info.survey_parts.column)
+        needed_cols.extend(
+            [info.survey_parts.column, info.survey_parts.key_flux_column]
+        )
     if repeats is not None:
         needed_cols.extend([repeats.image_col, repeats.preferred_min_col])
         if repeats.extended_col is not None and repeats.size_col is not None:
             needed_cols.extend([repeats.extended_col, repeats.size_col])
     needed_cols.extend(rule.column for rule in row_rules)
+    needed_cols.extend(extra_columns)
     # A rule may constrain a column read for another purpose (MALS DR2's
     # DistPtg is the repeat preference and the 1.1 deg cut): ask once.
-    needed_cols = list(dict.fromkeys(needed_cols))
+    needed_cols = [str(c) for c in dict.fromkeys(needed_cols) if c]
     # The stated host, not astroquery's configured one: the client is built
     # for it, so every request of this load goes there.
     v: _VizierQueries = Vizier(
@@ -966,17 +1004,22 @@ def _fetch_vizier_catalog(
     # What was being asked of whom, for an error message.
     table = f"{vizier_host}, table {info.vizier_table!r}"
     asked = table
-    try:
+    rule_filters = {rule.column: rule.vizier_constraint for rule in row_rules}
+
+    def ask(flux_column: str) -> tuple[Table | None, int, int]:
+        """The rows of one set of queries cut on ``flux_column``, the number
+        of queries that stopped at ``max_rows`` and the number of queries."""
+        nonlocal asked
         # The row rules go to the server with the flux cut, so ``row_limit``
         # (``max_rows``) counts rows that pass every rule and the server's
         # flux cut, which may keep a few rows just below the limit (see
         # :func:`_vizier_flux_constraint`). It also counts rows the loader
         # drops afterwards (such a row, a repeat detection, or a survey part's
         # row whose source another part supplies), which are not replaced.
-        flux_constraint = _vizier_flux_constraint(flux_limit, info)
+        flux_constraint = _vizier_flux_constraint(flux_limit, flux)
         v.column_filters = {
-            **({} if flux_constraint is None else {info.flux_col: flux_constraint}),
-            **{rule.column: rule.vizier_constraint for rule in row_rules},
+            **({} if flux_constraint is None else {flux_column: flux_constraint}),
+            **rule_filters,
         }
         checked_columns = tuple(dict.fromkeys([*needed_cols, *v.column_filters]))
         v.judged_table, v.judged_columns = info.vizier_table, checked_columns
@@ -1001,10 +1044,8 @@ def _fetch_vizier_catalog(
                     )
             asked = table
             if not all_tables:
-                return None
-            return _with_row_limit_note(
-                _stack_tables(all_tables), max_rows, n_stopped, len(atomic_regions)
-            )
+                return None, n_stopped, len(atomic_regions)
+            return _stack_tables(all_tables), n_stopped, len(atomic_regions)
 
         asked = f"{table}, no region"
         tables = v.get_catalogs(info.vizier_table)
@@ -1014,10 +1055,28 @@ def _fetch_vizier_catalog(
                 vizier_table=info.vizier_table,
                 columns=checked_columns,
             )
-            return None
+            return None, 0, 1
         rows = _require_table(tables, info)
-        stopped = _stopped_at_row_limit(v, rows, max_rows)
-        return _with_row_limit_note(rows, max_rows, int(stopped), 1)
+        return rows, int(_stopped_at_row_limit(v, rows, max_rows)), 1
+
+    try:
+        rows, n_stopped, n_queries = ask(flux.column)
+        if flux.fallback_column is not None:
+            fallback, fb_stopped, fb_queries = ask(flux.fallback_column)
+            n_stopped += fb_stopped
+            n_queries += fb_queries
+            if fallback is not None:
+                blank = ~np.isfinite(
+                    _extract_masked_column(
+                        fallback, flux.column, catalog_key=catalog_key
+                    )
+                )
+                if np.any(blank):
+                    kept = cast("Table", fallback[blank])
+                    rows = kept if rows is None else _stack_tables([rows, kept])
+        if rows is None:
+            return None
+        return _with_row_limit_note(rows, max_rows, n_stopped, n_queries)
     except (TypeError, AttributeError, NameError):
         # Programming errors are NOT relabeled as "schema may have changed":
         # they surface as the real bug they are. A network error (the builtin
@@ -1237,6 +1296,7 @@ def _extract_vizier_sources(
     catalog_key: str,
     info: VizierCatalogEntry,
     catalog: Table,
+    flux: CatalogFluxColumn,
     flux_limit: float,
     freq_mhz: float,
     row_rules: tuple[VizierRowRule, ...],
@@ -1264,25 +1324,37 @@ def _extract_vizier_sources(
                 is_sexagesimal = True
                 logger.debug(f"{catalog_key}: auto-detected sexagesimal coordinates")
 
-    served_kind = np.asarray(catalog[info.flux_col]).dtype.kind
-    if (served_kind in "iu") != info.flux_col_integer:
-        declared = "an integer" if info.flux_col_integer else "a float"
-        raise RuntimeError(
-            f"Catalog '{catalog_key}': VizieR served {info.flux_col!r} as "
-            f"{np.asarray(catalog[info.flux_col]).dtype}, but the registry "
-            f"declares {declared} column, whose flux constraint was sent. The "
-            "VizieR schema may have changed."
-        )
+    for column in flux.columns:
+        served = np.asarray(catalog[column]).dtype
+        if (served.kind in "iu") != flux.integer:
+            declared = "an integer" if flux.integer else "a float"
+            raise RuntimeError(
+                f"Catalog '{catalog_key}': VizieR served {column!r} as {served}, "
+                f"but the registry declares {declared} column, whose flux "
+                "constraint was sent. The VizieR schema may have changed."
+            )
     # The double nearest the printed value in Jy. The cut: a row loads exactly
     # when it is at or above the limit, so a row printed at the limit typed
     # loads. The server's cut is never stricter (:func:`_vizier_flux_constraint`)
     # and may return rows just below it, which are dropped here.
     flux_jy_raw = _extract_masked_column(
         catalog,
-        info.flux_col,
+        flux.column,
         catalog_key=catalog_key,
-        decimal_exponent=info.flux_unit_decimal_exponent,
+        decimal_exponent=flux.decimal_exponent,
     )
+    # Where the column is blank, the fallback column (GLEAM: Fintwide where
+    # the fitted Fintfit200 is missing); such rows are marked.
+    from_fallback = np.zeros(len(flux_jy_raw), dtype=np.bool_)
+    if flux.fallback_column is not None:
+        fallback = _extract_masked_column(
+            catalog,
+            flux.fallback_column,
+            catalog_key=catalog_key,
+            decimal_exponent=flux.decimal_exponent,
+        )
+        from_fallback = ~np.isfinite(flux_jy_raw) & np.isfinite(fallback)
+        flux_jy_raw = np.where(from_fallback, fallback, flux_jy_raw)
     flux_valid = np.isfinite(flux_jy_raw) & (flux_jy_raw >= flux_limit)
     if row_rules:
         flux_valid &= _row_rule_mask(
@@ -1392,6 +1464,16 @@ def _extract_vizier_sources(
                 "so their flux cannot be placed in frequency."
             )
 
+    extras: dict[str, np.ndarray] = {}
+    if flux.fallback_column is not None:
+        extras["flux_fallback"] = from_fallback[valid_indices]
+    if info.survey_parts is not None:
+        extras["part_key_flux"] = np.rint(
+            _extract_masked_column(
+                catalog, info.survey_parts.key_flux_column, catalog_key=catalog_key
+            )[valid_indices]
+        )
+
     image = None
     preference = None
     match_radius = None
@@ -1442,6 +1524,7 @@ def _extract_vizier_sources(
         preference=preference,
         match_radius_arcsec=match_radius,
         survey_part=survey_part,
+        extras=extras,
     )
 
 
@@ -1466,10 +1549,11 @@ def _superseded_row_keys(
     """``(RA, Dec, flux)`` key of each row, in the units of
     :attr:`VizierSurveyPart.superseded_rows`: RA in 0.01 s of time and Dec in
     0.1 arcsec (the precision VizieR prints them with, recovered from the
-    parsed positions) and the flux as an integer in the catalog's flux unit."""
+    parsed positions) and the row's ``key_flux_column`` value (an integer in
+    that column's unit), whatever flux quantity the load uses."""
     ra_cs = np.rint(np.rad2deg(sources.ra_rad) * (360_000.0 / 15.0))
     dec_ds = np.rint(np.rad2deg(sources.dec_rad) * 36_000.0)
-    flux = np.rint(sources.flux_jy * 10.0**-info.flux_unit_decimal_exponent)
+    flux = sources.extras["part_key_flux"]
     return np.stack([ra_cs, dec_ds, flux], axis=1).astype(np.int64)
 
 
@@ -1795,6 +1879,7 @@ def _load_from_vizier_catalog(
     allow_full_catalog: bool = False,
     row_selection: str | None = None,
     vizier_host: str,
+    flux_quantity: str | None = None,
 ) -> SkyModel:
     """
     Load a point-source catalog from VizieR using unified metadata.
@@ -1855,6 +1940,14 @@ def _load_from_vizier_catalog(
         ``None`` uses its ``default_row_selection``. A catalog's
         ``required_row_rules`` (e.g. VLASS's duplicate rule) always apply.
         Catalogs without named selections accept only ``None``.
+    flux_quantity : {"integrated", "peak"}
+        Which flux density the rows load: the catalogue's integrated (total)
+        flux density or its peak brightness (registry ``fluxes``). Required,
+        with no default; a quantity the catalogue does not publish raises. The
+        flux cut applies to the selected quantity. GLEAM's integrated flux is
+        the fitted 200 MHz flux where the fit exists and the wideband
+        ``Fintwide`` elsewhere; how many rows used ``Fintwide`` is reported
+        and recorded in the provenance ``notes``.
 
     Returns
     -------
@@ -1879,6 +1972,9 @@ def _load_from_vizier_catalog(
         )
     vizier_host = validate_vizier_host(vizier_host)
     info = VIZIER_POINT_CATALOGS[catalog_key]
+    flux = info.resolve_flux(flux_quantity)
+    settings: list[str] = [f"flux_quantity={flux_quantity} ({flux.column})"]
+    reports: list[str] = []
     row_rules = info.resolve_row_rules(row_selection)
     resolved_selection = (
         (row_selection or info.default_row_selection) if info.row_selections else None
@@ -1891,6 +1987,7 @@ def _load_from_vizier_catalog(
     catalog = _fetch_vizier_catalog(
         catalog_key=catalog_key,
         info=info,
+        flux=flux,
         flux_limit=flux_limit,
         region=region,
         max_rows=max_rows,
@@ -1917,6 +2014,7 @@ def _load_from_vizier_catalog(
             region=region,
             row_selection=resolved_selection,
             vizier_host=vizier_host,
+            settings=tuple(settings),
         )
     row_limit_note = _row_limit_note(catalog)
     if row_limit_note is not None:
@@ -1925,6 +2023,7 @@ def _load_from_vizier_catalog(
         catalog_key=catalog_key,
         info=info,
         catalog=catalog,
+        flux=flux,
         flux_limit=flux_limit,
         freq_mhz=freq_mhz,
         row_rules=row_rules,
@@ -1982,7 +2081,22 @@ def _load_from_vizier_catalog(
             row_selection=resolved_selection,
             row_limit_note=row_limit_note,
             vizier_host=vizier_host,
+            settings=tuple(settings),
         )
+
+    fallback_rows = sources.extras.get("flux_fallback")
+    if fallback_rows is not None and flux.fallback_column is not None:
+        n_fallback = int(np.count_nonzero(fallback_rows))
+        report = (
+            f"{n_fallback:,} of {sources.n_sources:,} rows' integrated flux from "
+            f"{flux.fallback_column} ({flux.column} blank)"
+        )
+        reports.append(report)
+        if n_fallback:
+            logger.warning(
+                f"Catalog '{catalog_key}': {report}; the two columns are "
+                "different normalisations of the integrated flux."
+            )
 
     logger.info(
         f"{catalog_key.upper()} loaded: {sources.n_sources:,} sources "
@@ -2015,6 +2129,8 @@ def _load_from_vizier_catalog(
         freq_mhz=_completeness_freq_mhz(info, sources, freq_mhz),
         row_limit_note=row_limit_note,
         host=vizier_host,
+        settings=tuple(settings),
+        reports=tuple(reports),
     )
     return sky.replace(provenance=provenance)
 

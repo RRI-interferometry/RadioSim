@@ -64,6 +64,7 @@ from tests.fixtures.wenss_answers import (
     SELECTIONS,
     answers,
 )
+from tests.support.catalogue_conventions import expected_notes, stated
 
 # The VizieR host every load of this file states (no request leaves the
 # test process: the client is replaced).
@@ -452,7 +453,11 @@ def _load(case: str, selection: str | None, captured, *, answered_by=None, **ove
     if selection is not None:
         kwargs["row_selection"] = selection
     sky = loader_registry.loader("wenss")(
-        region=region, precision=PRECISION, **kwargs, vizier_host=VIZIER_HOST
+        region=region,
+        precision=PRECISION,
+        **kwargs,
+        vizier_host=VIZIER_HOST,
+        **stated("wenss"),
     )
     assert fake.queue == [], "a captured answer was not asked for"
     return sky
@@ -580,11 +585,9 @@ def test_each_load_gives_its_rows_at_their_part_s_frequency(captured, case, sele
             "; VizieR stopped the query at max_rows=25; the rows are not a complete "
             "sample and an identical request may return others"
         )
-        assert (
-            sky.provenance.notes
-            == f"vizier/wenss (host={VIZIER_HOST}, row_selection={selection})"
-            + (stopped if case == "max_rows" else "")
-        )
+        assert sky.provenance.notes == expected_notes(
+            "wenss", VIZIER_HOST, selection
+        ) + (stopped if case == "max_rows" else "")
 
 
 def test_every_case_with_rows_loads_rows_in_every_selection_but_the_10as_ones():
@@ -599,10 +602,7 @@ def test_every_case_with_rows_loads_rows_in_every_selection_but_the_10as_ones():
 def test_the_default_selection_is_sources(captured):
     sky = _load("main_1deg", None, captured, answered_by="main_1deg.sources")
     assert len(_loaded(sky)) == len(_expected("main_1deg", "sources")) == 62
-    assert (
-        sky.provenance.notes
-        == f"vizier/wenss (host={VIZIER_HOST}, row_selection=sources)"
-    )
+    assert sky.provenance.notes == expected_notes("wenss", VIZIER_HOST, "sources")
     assert VIZIER_POINT_CATALOGS["wenss"].default_row_selection == "sources"
 
 
@@ -1031,6 +1031,7 @@ def _load_unchecked(load: str, case: str, monkeypatch) -> list[tuple[int, float]
         flux_limit=flux_limit,
         precision=PRECISION,
         vizier_host=VIZIER_HOST,
+        **stated("wenss"),
     )
     loaded = _loaded(sky)
     return sorted((round(f * 1000), hz) for *_p, f, hz in loaded)
@@ -1102,6 +1103,7 @@ def test_an_unknown_selection_is_rejected_before_any_download(captured):
             precision=PRECISION,
             row_selection="spw2",
             vizier_host=VIZIER_HOST,
+            **stated("wenss"),
         )
 
 
@@ -1112,7 +1114,11 @@ def test_yaml_row_selection_reaches_the_wenss_loader(selection):
     config = parse_sky_source_config(
         {
             "kind": "wenss",
-            "options": {"row_selection": selection, "vizier_host": VIZIER_HOST},
+            "options": {
+                "row_selection": selection,
+                "vizier_host": VIZIER_HOST,
+                **stated("wenss"),
+            },
         }
     )
     name, kwargs = loader_registry.resolve_request(
@@ -1131,7 +1137,11 @@ def test_yaml_rejects_a_selection_wenss_does_not_have(selection):
         parse_sky_source_config(
             {
                 "kind": "wenss",
-                "options": {"row_selection": selection, "vizier_host": VIZIER_HOST},
+                "options": {
+                    "row_selection": selection,
+                    "vizier_host": VIZIER_HOST,
+                    **stated("wenss"),
+                },
             }
         )
     assert "['all', 'components', 'sources']" in str(info.value)
@@ -1175,12 +1185,14 @@ def test_registry_models_reject_ambiguous_rules_and_parts():
     with pytest.raises(ValidationError, match="starts another"):
         VizierSurveyParts(
             column="Frame",
+            key_flux_column="Sint",
             parts=(main, VizierSurveyPart(name="x", prefix="WN", freq_mhz=352.0)),
             description="x",
         )
     with pytest.raises(ValidationError, match="starts another"):
         VizierSurveyParts(
             column="Frame",
+            key_flux_column="Sint",
             parts=(main, VizierSurveyPart(name="y", prefix="WNH", freq_mhz=352.0)),
             description="x",
         )
@@ -1347,10 +1359,12 @@ def _wenss_fluxes(column: Column) -> np.ndarray:
         names=["RAJ2000", "DEJ2000", "Sint", "Frame"],
     )
     integer = np.asarray(column).dtype.kind == "i"
+    flux = info.resolve_flux("integrated").model_copy(update={"integer": integer})
     return vizier_core._extract_vizier_sources(
         catalog_key="wenss",
-        info=info.model_copy(update={"flux_col_integer": integer}),
+        info=info,
         catalog=table,
+        flux=flux,
         flux_limit=-1e300,
         freq_mhz=325.0,
         row_rules=(),
@@ -1427,8 +1441,11 @@ def test_a_single_precision_frequency_without_a_precision_still_raises():
 class _TapEntry:
     ra_col = "ra"
     dec_col = "dec"
-    flux_col = "flux"
-    flux_unit_conversion_factor = 1e-3
+
+
+class _TapFlux:
+    column = "flux"
+    conversion_factor = 1e-3
 
 
 def test_tap_results_with_a_masked_integer_flux_parse():
@@ -1442,7 +1459,7 @@ def test_tap_results_with_a_masked_integer_flux_parse():
         ]
     )
     ra, dec, flux, _names, _ids = parse_tap_point_catalog_results(
-        result, _TapEntry(), 0.0, catalog_label="RACS-low"
+        result, _TapEntry(), 0.0, flux=_TapFlux(), catalog_label="RACS-low"
     )
     np.testing.assert_array_equal(ra, [150.0, 152.0])
     np.testing.assert_array_equal(dec, [2.0, 4.0])
@@ -1459,5 +1476,5 @@ def test_tap_results_with_a_boolean_flux_raise_instead_of_falling_back():
     )
     with pytest.raises(TypeError, match=r"Catalog 'RACS-low': column 'flux' is bool"):
         parse_tap_point_catalog_results(
-            result, _TapEntry(), 0.0, catalog_label="RACS-low"
+            result, _TapEntry(), 0.0, flux=_TapFlux(), catalog_label="RACS-low"
         )

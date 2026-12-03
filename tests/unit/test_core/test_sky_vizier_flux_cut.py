@@ -52,6 +52,7 @@ from tests.fixtures.flux_cut_answers import (
     unrecognisable_token_answer,
 )
 from tests.fixtures.vizier_answers import field_attributes
+from tests.support.catalogue_conventions import expected_notes, former_flux, stated
 
 # The VizieR host every load of this file states (no request leaves the
 # test process: the client is replaced).
@@ -161,6 +162,7 @@ def _sent_flux_constraint(key: str, limit: float) -> str | None:
         vizier_core._fetch_vizier_catalog(
             catalog_key=key,
             info=info,
+            flux=former_flux(key),
             flux_limit=limit,
             region=None,
             max_rows=1,
@@ -171,7 +173,7 @@ def _sent_flux_constraint(key: str, limit: float) -> str | None:
         )
     assert isinstance(raised.value.__cause__, _Sent)
     (filters,) = _RecordingVizier.filters
-    return filters.get(info.flux_col)
+    return filters.get(former_flux(key).column)
 
 
 # ---------------------------------------------------------------------------
@@ -305,7 +307,12 @@ def test_every_token_is_a_plain_number(recording):
 def test_a_non_finite_limit_raises_before_any_request(recording, limit):
     with pytest.raises(ValueError, match="flux_limit must be a finite number"):
         vizier_core._load_from_vizier_catalog(
-            "nvss", limit, precision=PRECISION, max_rows=1, vizier_host=VIZIER_HOST
+            "nvss",
+            limit,
+            precision=PRECISION,
+            max_rows=1,
+            vizier_host=VIZIER_HOST,
+            **stated("nvss"),
         )
     assert recording.filters == []
 
@@ -414,6 +421,7 @@ def _load(case: str, captured):
         region=region,
         row_selection=selection,
         vizier_host=VIZIER_HOST,
+        **stated(key),
     )
 
 
@@ -552,6 +560,7 @@ def test_a_fractional_sint_constraint_raises_with_the_servers_own_words(monkeypa
             precision=PRECISION,
             region=CASES["wenss_43mjy"][1],
             vizier_host=VIZIER_HOST,
+            **stated("wenss"),
         )
 
 
@@ -721,6 +730,7 @@ def test_whatever_the_server_does_with_the_cut_the_printed_rows_decide(
         precision=PRECISION,
         region=CASES["nvss_4p1mjy"][1],
         vizier_host=VIZIER_HOST,
+        **stated("nvss"),
     )
     expected = sorted(
         flux for t in PRINTED if (flux := _loaded_jy(Fraction(t), -3)) >= limit
@@ -735,14 +745,20 @@ def test_max_rows_counts_a_row_the_rounded_cut_lets_through(model_server, caplog
     model_server("half-even", PRINTED)
     with caplog.at_level(logging.WARNING, logger=vizier_core.logger.name):
         sky = vizier_core._load_from_vizier_catalog(
-            "nvss", 0.00405, precision=PRECISION, max_rows=3, vizier_host=VIZIER_HOST
+            "nvss",
+            0.00405,
+            precision=PRECISION,
+            max_rows=3,
+            vizier_host=VIZIER_HOST,
+            **stated("nvss"),
         )
     assert np.asarray(sky.point.flux).tolist() == [0.0041, 0.0042]
     (record,) = [r for r in caplog.records if r.levelno >= logging.WARNING]
     assert "VizieR stopped the query at max_rows=3" in record.getMessage()
     assert "not a complete sample" in record.getMessage()
     assert sky.provenance.notes == (
-        f"vizier/nvss (host={VIZIER_HOST}); VizieR stopped the query at max_rows=3; the rows are not a "
+        expected_notes("nvss", VIZIER_HOST)
+        + "; VizieR stopped the query at max_rows=3; the rows are not a "
         "complete sample and an identical request may return others"
     )
 
@@ -751,12 +767,17 @@ def test_a_load_below_max_rows_says_nothing(model_server, caplog):
     model_server("half-even", PRINTED)
     with caplog.at_level(logging.WARNING, logger=vizier_core.logger.name):
         sky = vizier_core._load_from_vizier_catalog(
-            "nvss", 0.00405, precision=PRECISION, max_rows=8, vizier_host=VIZIER_HOST
+            "nvss",
+            0.00405,
+            precision=PRECISION,
+            max_rows=8,
+            vizier_host=VIZIER_HOST,
+            **stated("nvss"),
         )
     # 4.0 (let through, dropped), 4.1, 4.2, 4.3, 8.2, 16.1 and 4.1: 7 rows sent.
     assert sky.n_point_sources == 6
     assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
-    assert sky.provenance.notes == f"vizier/nvss (host={VIZIER_HOST})"
+    assert sky.provenance.notes == expected_notes("nvss", VIZIER_HOST)
 
 
 def test_a_union_says_how_many_of_its_queries_stopped(model_server, monkeypatch):
@@ -779,6 +800,7 @@ def test_a_union_says_how_many_of_its_queries_stopped(model_server, monkeypatch)
         region=region,
         max_rows=3,
         vizier_host=VIZIER_HOST,
+        **stated("nvss"),
     )
     assert "stopped 1 of 2 queries at max_rows=3;" in sky.provenance.notes
 
@@ -794,7 +816,12 @@ def test_a_union_load_merges_its_answers_without_a_warning(model_server):
     with warnings.catch_warnings():
         warnings.simplefilter("error", MergeConflictWarning)
         sky = vizier_core._load_from_vizier_catalog(
-            "nvss", 0.0041, precision=PRECISION, region=region, vizier_host=VIZIER_HOST
+            "nvss",
+            0.0041,
+            precision=PRECISION,
+            region=region,
+            vizier_host=VIZIER_HOST,
+            **stated("nvss"),
         )
     single = vizier_core._load_from_vizier_catalog(
         "nvss",
@@ -802,6 +829,7 @@ def test_a_union_load_merges_its_answers_without_a_warning(model_server):
         precision=PRECISION,
         region=SkyRegion.sky_circle(150.0, 2.0, 0.5),
         vizier_host=VIZIER_HOST,
+        **stated("nvss"),
     )
     assert sorted(np.asarray(sky.point.flux)) == sorted(np.asarray(single.point.flux))
     np.testing.assert_array_equal(
@@ -836,6 +864,7 @@ def _extract(table: Table, key: str, limit: float, selection: str | None):
         catalog_key=key,
         info=info,
         catalog=table,
+        flux=former_flux(key),
         flux_limit=limit,
         freq_mhz=info.resolve_freq_mhz(selection),
         row_rules=info.resolve_row_rules(selection),
@@ -922,8 +951,9 @@ def test_an_integer_nvss_flux_raises():
 def test_the_registry_declares_the_flux_column_type_the_server_does():
     """``datatype`` of every entry's flux column in its own captured answer:
     an integer one is declared (WENSS) and no other."""
-    for key, info in VIZIER_POINT_CATALOGS.items():
-        served = field_attributes(key)[info.flux_col]["datatype"]
+    for key in VIZIER_POINT_CATALOGS:
+        flux = former_flux(key)
+        served = field_attributes(key)[flux.column]["datatype"]
         assert served in ("int", "short", "long", "float", "double"), key
-        assert info.flux_col_integer == (served in ("int", "short", "long")), key
-    assert VIZIER_POINT_CATALOGS["wenss"].flux_col_integer
+        assert flux.integer == (served in ("int", "short", "long")), key
+    assert former_flux("wenss").integer

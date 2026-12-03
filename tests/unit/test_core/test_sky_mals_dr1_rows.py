@@ -41,6 +41,7 @@ from tests.fixtures.mals_dr1_answers import (
     parse_answer,
     pointing_names,
 )
+from tests.support.catalogue_conventions import expected_notes, stated
 
 # The VizieR host every load of this file states (no request leaves the
 # test process: the client is replaced).
@@ -457,6 +458,7 @@ def _load(name: str, fake_vizier, selection: str | None = None):
         precision=PRECISION,
         **kwargs,
         vizier_host=VIZIER_HOST,
+        **stated("mals_dr1"),
     )
 
 
@@ -687,6 +689,7 @@ def test_a_tie_in_sepptg_is_broken_by_pointing_name(fake_vizier):
             region=_cone("j0636_tie_10as"),
             precision=PRECISION,
             vizier_host=VIZIER_HOST,
+            **stated("mals_dr1"),
         )
         assert np.round(sky.point.flux * 1e3, 3).tolist() == [0.942]
 
@@ -715,6 +718,7 @@ def test_shuffled_rows_give_the_same_sky(fake_vizier):
             region=_cone("j1955_chain_3am"),
             precision=PRECISION,
             vizier_host=VIZIER_HOST,
+            **stated("mals_dr1"),
         )
         loaded.append(_loaded_keys(sky))
     assert all(keys == loaded[0] for keys in loaded)
@@ -776,6 +780,7 @@ def test_a_group_keeps_the_rows_of_one_image(
         allow_full_catalog=True,
         precision=PRECISION,
         vizier_host=VIZIER_HOST,
+        **stated("mals_dr1"),
     )
     np.testing.assert_array_equal(np.sort(sky.point.flux * 1e3), expected_flux)
 
@@ -806,6 +811,7 @@ def test_repeats_are_found_across_ra_zero_and_near_the_pole(
         allow_full_catalog=True,
         precision=PRECISION,
         vizier_host=VIZIER_HOST,
+        **stated("mals_dr1"),
     )
     np.testing.assert_array_equal(np.sort(sky.point.flux * 1e3), [10.0, 30.0])
 
@@ -827,6 +833,7 @@ def test_rows_of_one_image_are_not_linked_to_each_other(
         allow_full_catalog=True,
         precision=PRECISION,
         vizier_host=VIZIER_HOST,
+        **stated("mals_dr1"),
     )
     np.testing.assert_array_equal(np.sort(sky.point.flux * 1e3), [10.0, 30.0])
 
@@ -861,6 +868,7 @@ def test_only_an_m_row_matches_within_half_its_major_axis(
         allow_full_catalog=True,
         precision=PRECISION,
         vizier_host=VIZIER_HOST,
+        **stated("mals_dr1"),
     )
     np.testing.assert_array_equal(np.sort(sky.point.flux * 1e3), expected_flux)
 
@@ -874,6 +882,7 @@ def test_rows_of_one_image_are_never_merged(fake_vizier):
         allow_full_catalog=True,
         precision=PRECISION,
         vizier_host=VIZIER_HOST,
+        **stated("mals_dr1"),
     )
     assert sky.n_point_sources == 3
 
@@ -1121,6 +1130,7 @@ def test_the_claim_noise_ratio_is_3(fake_vizier, ratio_low, ratio_high, claimed)
         allow_full_catalog=True,
         precision=PRECISION,
         vizier_host=VIZIER_HOST,
+        **stated("mals_dr1"),
     )
     assert sky.n_point_sources == (0 if claimed else 3)
 
@@ -1177,6 +1187,7 @@ def test_the_ellipse_edge_in_each_window(
         precision=PRECISION,
         row_selection=selection,
         vizier_host=VIZIER_HOST,
+        **stated("mals_dr1"),
     )
     assert sky.n_point_sources == (0 if covered else 1)
 
@@ -1191,6 +1202,7 @@ def test_a_row_of_an_unknown_pointing_raises(fake_vizier):
             allow_full_catalog=True,
             precision=PRECISION,
             vizier_host=VIZIER_HOST,
+            **stated("mals_dr1"),
         )
 
 
@@ -1288,6 +1300,7 @@ def test_a_region_inside_a_cone_loads_that_cones_rows_there(
             precision=PRECISION,
             **kwargs,
             vizier_host=VIZIER_HOST,
+            **stated("mals_dr1"),
         )
 
     whole = load(_cone("j1955_15am")).point
@@ -1334,10 +1347,7 @@ def test_rows_carry_their_catalogued_frequency(fake_vizier, name, selection):
     assert not np.any(np.asarray(sky.point.ref_freq) == OLD_LABEL_HZ)
     assert sky.reference_frequency == NOMINAL_MHZ[selection] * 1e6
     assert sky.provenance.flux_completeness_freq_hz == NOMINAL_MHZ[selection] * 1e6
-    assert (
-        sky.provenance.notes
-        == f"vizier/mals_dr1 (host={VIZIER_HOST}, row_selection={selection})"
-    )
+    assert sky.provenance.notes == expected_notes("mals_dr1", VIZIER_HOST, selection)
 
 
 def test_audit_frequencies_are_the_catalogue_values(fake_vizier):
@@ -1362,6 +1372,7 @@ def _load_table(table, fake_vizier):
         region=_cone("audit_10as"),
         precision=PRECISION,
         vizier_host=VIZIER_HOST,
+        **stated("mals_dr1"),
     )
 
 
@@ -1434,6 +1445,7 @@ def test_request_names_one_window(fake_vizier, selection):
         precision=PRECISION,
         **kwargs,
         vizier_host=VIZIER_HOST,
+        **stated("mals_dr1"),
     )
     (instance,) = _FakeVizier.instances
     spw = SPW_OF[selection or "spw2"]
@@ -1464,6 +1476,7 @@ def test_a_server_ignoring_the_window_constraint_cannot_mix_windows(
             region=_cone("j2319_6am"),
             precision=PRECISION,
             vizier_host=VIZIER_HOST,
+            **stated("mals_dr1"),
         )
     assert _loaded_keys(sky) == _table_keys(_expected_rows(table, "LSPW_2"))
     assert any("fail the catalog's row rules" in r.getMessage() for r in caplog.records)
@@ -1481,6 +1494,7 @@ def test_an_answer_of_only_the_other_window_raises(fake_vizier):
             region=_cone("j2319_6am"),
             precision=PRECISION,
             vizier_host=VIZIER_HOST,
+            **stated("mals_dr1"),
         )
 
 
@@ -1501,6 +1515,7 @@ def test_a_bytes_window_column_selects_as_text(fake_vizier, server_filters):
         region=_cone("j2319_6am"),
         precision=PRECISION,
         vizier_host=VIZIER_HOST,
+        **stated("mals_dr1"),
     )
     assert _loaded_keys(sky) == _table_keys(_expected_rows(table, "LSPW_2"))
 
@@ -1514,6 +1529,7 @@ def test_unknown_window_is_rejected_before_any_download(fake_vizier):
             precision=PRECISION,
             row_selection="spw5",
             vizier_host=VIZIER_HOST,
+            **stated("mals_dr1"),
         )
     assert _FakeVizier.instances == []
 
@@ -1527,6 +1543,7 @@ def test_dr2_rejects_a_dr1_window(fake_vizier):
             precision=PRECISION,
             row_selection="spw2",
             vizier_host=VIZIER_HOST,
+            **stated("mals_dr2"),
         )
 
 
@@ -1575,6 +1592,7 @@ def test_empty_selection_gives_an_empty_model_and_one_warning(
             precision=PRECISION,
             row_selection=selection,
             vizier_host=VIZIER_HOST,
+            **stated("mals_dr1"),
         )
     assert sky.n_point_sources == 0
     warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
@@ -1772,6 +1790,7 @@ def test_other_catalogues_send_the_same_request(fake_vizier, key, selection):
             region=SkyRegion.sky_circle(150.0, 2.0, 0.5),
             row_selection=selection,
             vizier_host=VIZIER_HOST,
+            **stated(key),
         )
     (instance,) = _FakeVizier.instances
     assert tuple(instance.columns) == columns
@@ -1792,7 +1811,11 @@ def test_yaml_row_selection_is_validated_and_reaches_the_loader():
     config = parse_sky_source_config(
         {
             "kind": "mals_dr1",
-            "options": {"row_selection": "spw9", "vizier_host": VIZIER_HOST},
+            "options": {
+                "row_selection": "spw9",
+                "vizier_host": VIZIER_HOST,
+                **stated("mals_dr1"),
+            },
         }
     )
     kind, kwargs = config._build_loader_request(SkyLoaderRequestContext())
@@ -1805,7 +1828,11 @@ def test_yaml_row_selection_is_validated_and_reaches_the_loader():
         parse_sky_source_config(
             {
                 "kind": "mals_dr1",
-                "options": {"row_selection": "all", "vizier_host": VIZIER_HOST},
+                "options": {
+                    "row_selection": "all",
+                    "vizier_host": VIZIER_HOST,
+                    **stated("mals_dr1"),
+                },
             }
         )
 
@@ -1820,6 +1847,7 @@ def test_yaml_kind_mals_with_release_dr1_selects_a_window(release):
             "release": release,
             "row_selection": "spw9",
             "vizier_host": VIZIER_HOST,
+            **stated("mals_dr2"),
         }
     )
     name, kwargs = loader_registry.resolve_request(
@@ -1829,7 +1857,12 @@ def test_yaml_kind_mals_with_release_dr1_selects_a_window(release):
     assert kwargs["release"] == release and kwargs["row_selection"] == "spw9"
     # Omitted, nothing is sent and the loader default (spw2) applies.
     _, default = parse_sky_source_config(
-        {"kind": "mals", "release": release, "vizier_host": VIZIER_HOST}
+        {
+            "kind": "mals",
+            "release": release,
+            "vizier_host": VIZIER_HOST,
+            **stated("mals_dr2"),
+        }
     )._build_loader_request(SkyLoaderRequestContext())
     assert "row_selection" not in default
 
@@ -1850,6 +1883,7 @@ def test_yaml_kind_mals_rejects_a_window_the_release_lacks(release, row_selectio
                 "release": release,
                 "row_selection": row_selection,
                 "vizier_host": VIZIER_HOST,
+                **stated("mals_dr2"),
             }
         )
 
@@ -1921,6 +1955,7 @@ def test_simulator_visibilities_use_one_detection_at_its_frequency(
                     "flux_limit": 0.001,
                     "allow_full_catalog": True,
                     "vizier_host": VIZIER_HOST,
+                    **stated("mals_dr1"),
                 },
             }
         ],

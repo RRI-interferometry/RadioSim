@@ -60,6 +60,10 @@ sky_model:
         # The VizieR server to ask (required, no default): any VizieR host,
         # for example vizier.cds.unistra.fr (CDS) or vizier.idia.ac.za (IDIA).
         vizier_host: vizier.cfa.harvard.edu
+        # Which GLEAM flux density loads (required, no default): peak, the
+        # wideband image's Fpwide in Jy/beam, or integrated, the fitted
+        # 200 MHz flux (Fintwide where the fit is missing).
+        flux_quantity: peak
       bright_catalog_flux_min_jy: 3.5
       nside: 128
       include_cmb: false

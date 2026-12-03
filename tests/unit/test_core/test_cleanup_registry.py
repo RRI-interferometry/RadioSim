@@ -395,6 +395,7 @@ def test_catalog_entries_carry_registry_identity_metadata():
     assert gleam.network_services == ("vizier",)
     assert gleam.config_fields == {
         "flux_limit": "flux_limit",
+        "flux_quantity": "flux_quantity",
         "catalog": "catalog",
         "max_rows": "max_rows",
         "allow_full_catalog": "allow_full_catalog",
@@ -566,29 +567,9 @@ def test_shared_flux_unit_validator_used_by_all_entries():
 def test_catalog_entries_still_reject_bad_flux_unit():
     from pydantic import ValidationError
 
-    from radiosim.core.sky.registry.catalogs import (
-        RacsCatalogEntry,
-        VizierCatalogEntry,
-    )
+    from radiosim.core.sky.registry.catalogs import CatalogFluxColumn
 
-    with pytest.raises(ValidationError, match="flux_unit"):
-        VizierCatalogEntry(
-            vizier_id="X/1",
-            vizier_table="X/1/t",
-            description="bad",
-            ra_col="RA",
-            dec_col="DEC",
-            flux_col="F",
-            flux_unit="kJy",
-            freq_mhz=100.0,
-        )
-    with pytest.raises(ValidationError, match="flux_unit"):
-        RacsCatalogEntry(
-            description="bad",
-            freq_mhz=100.0,
-            tap_table="casda.x",
-            ra_col="ra",
-            dec_col="dec",
-            flux_col="flux",
-            flux_unit="kJy",
-        )
+    # Every catalogue's flux columns (VizieR entries and RACS tables alike)
+    # are CatalogFluxColumn values, which refuse an unknown unit.
+    with pytest.raises(ValidationError, match="unknown flux_unit"):
+        CatalogFluxColumn(column="F", unit="kJy", description="bad")

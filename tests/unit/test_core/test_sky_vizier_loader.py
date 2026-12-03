@@ -44,6 +44,7 @@ from tests.fixtures.vizier_responses import (
     NVSS_OUTAGE_STATUS,
     NVSS_OUTAGE_VOTABLE,
 )
+from tests.support.catalogue_conventions import expected_notes, former_flux, stated
 
 FIXTURES = Path(__file__).parents[2] / "fixtures"
 
@@ -79,6 +80,7 @@ def test_vizier_loader_extracts_sources_from_fetched_catalog(monkeypatch):
         max_rows=10,
         precision=PrecisionConfig.standard(),
         vizier_host=VIZIER_HOST,
+        **stated("nvss"),
     )
 
     assert sky.n_point_sources == 1
@@ -189,6 +191,7 @@ def test_vizier_point_loader_forwards_every_pass_through_argument(monkeypatch):
         max_rows=None,
         allow_full_catalog=True,
         vizier_host=VIZIER_HOST,
+        **stated("nvss"),
     )
 
     arguments = calls[0]
@@ -228,6 +231,7 @@ def test_load_nvss_wrapper_reaches_the_fetch_boundary(monkeypatch):
         max_rows=10,
         precision=PrecisionConfig.standard(),
         vizier_host=VIZIER_HOST,
+        **stated("nvss"),
     )
 
     assert fetched == ["nvss"]
@@ -269,6 +273,7 @@ def test_load_gleam_wrapper_reaches_the_fetch_boundary(monkeypatch):
         max_rows=10,
         precision=PrecisionConfig.standard(),
         vizier_host=VIZIER_HOST,
+        **stated("gleam_egc"),
     )
 
     assert fetched == ["gleam_egc"]
@@ -404,7 +409,12 @@ HTML_200 = (200, b"<!doctype html><html><body>down for maintenance</body></html>
 def _load_nvss(region, **kwargs):
     kwargs.setdefault("vizier_host", VIZIER_HOST)
     return vizier_core._load_from_vizier_catalog(
-        "nvss", 0.0, precision=PrecisionConfig.standard(), region=region, **kwargs
+        "nvss",
+        0.0,
+        precision=PrecisionConfig.standard(),
+        region=region,
+        **kwargs,
+        **stated("nvss"),
     )
 
 
@@ -455,7 +465,7 @@ def test_every_request_and_the_probe_go_to_the_stated_host(
     assert stated in probed and not {CDS, "vizier.cfa.harvard.edu"} - {stated} & set(
         probed
     )
-    assert sky.provenance.notes == f"vizier/nvss (host={stated})"
+    assert sky.provenance.notes == expected_notes("nvss", stated)
 
 
 @pytest.mark.parametrize(
@@ -982,8 +992,10 @@ def _parsed(content: bytes, table: str) -> Table:
 def _numeric_columns(info, names) -> list[tuple[str, int]]:
     """The entry's number columns an answer holds, with the power of ten each
     is loaded with (mJy to Jy, MHz to Hz)."""
+    key = next(k for k, entry in VIZIER_POINT_CATALOGS.items() if entry is info)
+    flux = former_flux(key)
     candidates = [
-        (info.flux_col, {"Jy": 0, "Jy/beam": 0, "mJy": -3}[info.flux_unit]),
+        (flux.column, flux.decimal_exponent),
         (info.spindex_col, 0),
         (info.major_col, 0),
         (info.minor_col, 0),
@@ -998,11 +1010,12 @@ def _loaded_column(key: str, table: Table, column: str) -> np.ndarray:
     (at a limit every row passes, without row rules), a frequency through its
     reader, any other column through the plain reader."""
     info = VIZIER_POINT_CATALOGS[key]
-    if column == info.flux_col:
+    if column == former_flux(key).column:
         return vizier_core._extract_vizier_sources(
             catalog_key=key,
             info=info,
             catalog=table,
+            flux=former_flux(key),
             flux_limit=-1e300,
             freq_mhz=info.freq_mhz,
             row_rules=(),
@@ -1043,7 +1056,7 @@ def test_every_number_column_is_the_double_nearest_the_printed_text(key):
     texts = printed_columns(content)
     table = _parsed(content, info.vizier_table)
     columns = _numeric_columns(info, texts)
-    assert columns[0][0] == info.flux_col
+    assert columns[0][0] == former_flux(key).column
     for column, exponent in columns:
         assert _hexes(_loaded_column(key, table, column)) == _hexes(
             _expected_values(texts[column], exponent)
@@ -1072,7 +1085,7 @@ def test_every_number_column_of_the_recorded_cones_is_as_printed(folder, key):
             compared[column] = compared.get(column, 0) + sum(
                 bool(text.strip()) for text in texts[column]
             )
-    assert compared[info.flux_col] > 100
+    assert compared[former_flux(key).column] > 100
     if key == "mals_dr1":
         assert compared["SpMALS"] == 51
 
@@ -1083,8 +1096,8 @@ def test_a_row_printed_at_the_typed_limit_loads(key):
     at or above it loads, in the order served (MALS keeps one detection)."""
     info = VIZIER_POINT_CATALOGS[key]
     content = answer_bytes(key)
-    texts = printed_columns(content)[info.flux_col]
-    exponent = {"Jy": 0, "Jy/beam": 0, "mJy": -3}[info.flux_unit]
+    texts = printed_columns(content)[former_flux(key).column]
+    exponent = former_flux(key).decimal_exponent
     fluxes = _expected_values(texts, exponent)
     table = _parsed(content, info.vizier_table)
     selection = "all" if "all" in info.row_selections else None
@@ -1093,6 +1106,7 @@ def test_a_row_printed_at_the_typed_limit_loads(key):
             catalog_key=key,
             info=info,
             catalog=table,
+            flux=former_flux(key),
             flux_limit=limit,
             freq_mhz=info.resolve_freq_mhz(selection),
             row_rules=info.resolve_row_rules(selection),
@@ -1221,6 +1235,7 @@ def test_a_load_with_a_masked_integer_identifier_keeps_its_rows(monkeypatch):
         max_rows=10,
         precision=PrecisionConfig.standard(),
         vizier_host=VIZIER_HOST,
+        **stated("nvss"),
     )
     assert list(sky.point.metadata.source_id) == ["7", ""]
 

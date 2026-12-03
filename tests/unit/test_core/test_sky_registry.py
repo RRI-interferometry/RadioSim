@@ -24,6 +24,7 @@ from radiosim.io.config import (
     VisibilityConfig,
     parse_sky_source_config,
 )
+from tests.support.catalogue_conventions import stated
 
 # The VizieR host every load of this file states (no request leaves the
 # test process: the client is replaced).
@@ -295,6 +296,7 @@ class TestSourceSpecs:
                     "flux_limit": 2.0,
                     "max_rows": 1000,
                     "vizier_host": VIZIER_HOST,
+                    **stated("vlssr"),
                 },
             }
         )
@@ -314,7 +316,14 @@ class TestSourceSpecs:
 
     def test_simple_catalog_request_uses_loader_signature_default(self):
         spec = parse_sky_source_config(
-            {"kind": "nvss", "options": {"max_rows": 10, "vizier_host": VIZIER_HOST}}
+            {
+                "kind": "nvss",
+                "options": {
+                    "max_rows": 10,
+                    "vizier_host": VIZIER_HOST,
+                    **stated("nvss"),
+                },
+            }
         )
         assert isinstance(spec, CustomRegisteredSourceConfig)
 
@@ -331,6 +340,7 @@ class TestSourceSpecs:
                 "nvss",
                 precision=PrecisionConfig.standard(),
                 vizier_host=VIZIER_HOST,
+                **stated("nvss"),
             )
 
     def test_diffuse_request_uses_explicit_frequencies(self):
@@ -440,7 +450,12 @@ class TestSourceSpecs:
 
     def test_giant_source_model_replaced_by_discriminated_union(self):
         spec = parse_sky_source_config(
-            {"kind": "gleam", "flux_limit": 1.0, "vizier_host": VIZIER_HOST}
+            {
+                "kind": "gleam",
+                "flux_limit": 1.0,
+                "vizier_host": VIZIER_HOST,
+                **stated("gleam_egc"),
+            }
         )
         assert isinstance(spec, GleamSourceConfig)
         assert spec.kind == "gleam"
@@ -449,7 +464,12 @@ class TestSourceSpecs:
     def test_unexpected_fields_are_rejected_by_loader_model(self):
         with pytest.raises(ValidationError):
             parse_sky_source_config(
-                {"kind": "gleam", "nside": 64, "vizier_host": VIZIER_HOST}
+                {
+                    "kind": "gleam",
+                    "nside": 64,
+                    "vizier_host": VIZIER_HOST,
+                    **stated("gleam_egc"),
+                }
             )
 
 

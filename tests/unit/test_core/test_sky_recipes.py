@@ -28,6 +28,7 @@ from radiosim.core.sky.containers.constants import (
 from radiosim.core.sky.containers.model import SkyFormat, SkyModel
 from radiosim.io.config import RealisticForegroundSourceConfig
 from tests.fixtures import realistic_foreground_answers as gleam_answers
+from tests.support.catalogue_conventions import stated
 
 # The VizieR host every load of this file states (no request leaves the
 # test process: the client is replaced).
@@ -74,7 +75,7 @@ def test_config_and_recipe_defaults_agree():
         kind="realistic_foreground",
         diffuse="haslam",
         bright_catalogs="gleam",
-        bright_catalog_kwargs={"vizier_host": VIZIER_HOST},
+        bright_catalog_kwargs={"vizier_host": VIZIER_HOST, **stated("gleam_egc")},
     )
     assert config.bright_catalog_flux_min_jy == DEFAULT_BRIGHT_CATALOG_FLUX_MIN_JY
     assert config.confusion_spectral_index_dist == DEFAULT_CONFUSION_SPECTRAL_INDEX_DIST
@@ -219,7 +220,10 @@ class TestRegistryIntegration:
                 "bright_catalogs": "gleam",
                 "bright_catalog_flux_min_jy": 3.5,
                 "nside": 128,
-                "bright_catalog_kwargs": {"vizier_host": VIZIER_HOST},
+                "bright_catalog_kwargs": {
+                    "vizier_host": VIZIER_HOST,
+                    **stated("gleam_egc"),
+                },
             }
         )
         assert spec.kind == "realistic_foreground"
@@ -452,7 +456,10 @@ class TestRecipeDefaultsAndOptions:
                 confusion_dn_ds="no_such_preset",
                 frequencies=np.array([150e6]),
                 precision=precision,
-                bright_catalog_kwargs={"vizier_host": VIZIER_HOST},
+                bright_catalog_kwargs={
+                    "vizier_host": VIZIER_HOST,
+                    **stated("gleam_egc"),
+                },
             )
 
     def test_confusion_preset_frequency_mismatch_rejected(self, precision, fake_pygdsm):
@@ -512,20 +519,37 @@ def _recipe_module() -> Any:
 
 def _with_vizier_host(name: str, extra: Any) -> Any:
     """``extra`` with ``vizier_host`` added when ``name`` is a VizieR loader
-    (one that maps the setting), as every VizieR load must state it."""
-    from radiosim.core.sky.registry import loader_registry
+    (one that maps the setting), as every VizieR load must state it, and with
+    the catalogue's former conventions (:func:`stated`) when ``name`` loads a
+    catalogue, as every catalogue load must state them."""
+    from radiosim.core.sky.loaders.vizier.conventions import (
+        catalogue_entry_for_kind,
+    )
+    from radiosim.core.sky.registry import (
+        RACS_CATALOGS,
+        VIZIER_POINT_CATALOGS,
+        loader_registry,
+    )
 
     try:
         fields = loader_registry.definition(name).config_fields
     except (KeyError, ValueError):
         return extra
-    if "vizier_host" not in fields.values():
+    if extra is not None and not isinstance(extra, dict):
         return extra
-    if extra is None:
-        return {"vizier_host": VIZIER_HOST}
-    if isinstance(extra, dict) and "vizier_host" not in extra:
-        return {**extra, "vizier_host": VIZIER_HOST}
-    return extra
+    added: dict[str, Any] = {}
+    if "vizier_host" in fields.values():
+        added["vizier_host"] = VIZIER_HOST
+    entry = catalogue_entry_for_kind(name, extra or {})
+    for key, candidate in [
+        *VIZIER_POINT_CATALOGS.items(),
+        *((f"racs_{band}", e) for band, e in RACS_CATALOGS.items()),
+    ]:
+        if candidate is entry:
+            added.update(stated(key))
+    if not added:
+        return extra
+    return {**added, **(extra or {})}
 
 
 def _load_bright_catalog(name: str, **kwargs: Any) -> Any:
@@ -678,7 +702,7 @@ class TestWholeSkyBrightCatalog:
         sky = realistic_foreground_sky(
             frequencies=np.array([150e6]),
             precision=precision,
-            bright_catalog_kwargs={"vizier_host": VIZIER_HOST},
+            bright_catalog_kwargs={"vizier_host": VIZIER_HOST, **stated("gleam_egc")},
         )
 
         assert sky.healpix is not None and sky.healpix.nside == 128
@@ -706,7 +730,7 @@ class TestWholeSkyBrightCatalog:
         sky: SkyModel = loader(
             frequencies=np.array([150e6]),
             precision=precision,
-            bright_catalog_kwargs={"vizier_host": VIZIER_HOST},
+            bright_catalog_kwargs={"vizier_host": VIZIER_HOST, **stated("gleam_egc")},
         )
 
         assert sky.healpix is not None
@@ -758,7 +782,10 @@ class TestWholeSkyBrightCatalog:
                 "sources": [
                     {
                         "kind": "realistic_foreground",
-                        "bright_catalog_kwargs": {"vizier_host": VIZIER_HOST},
+                        "bright_catalog_kwargs": {
+                            "vizier_host": VIZIER_HOST,
+                            **stated("gleam_egc"),
+                        },
                     }
                 ]
             },
@@ -785,7 +812,7 @@ class TestWholeSkyBrightCatalog:
             frequencies=frequencies,
             nside=16,
             precision=precision,
-            bright_catalog_kwargs={"vizier_host": VIZIER_HOST},
+            bright_catalog_kwargs={"vizier_host": VIZIER_HOST, **stated("gleam_egc")},
         )
         explicit = realistic_foreground_sky(
             frequencies=frequencies,
@@ -793,6 +820,7 @@ class TestWholeSkyBrightCatalog:
             bright_catalog_kwargs={
                 "allow_full_catalog": True,
                 "vizier_host": VIZIER_HOST,
+                **stated("gleam_egc"),
             },
             precision=precision,
         )
@@ -816,6 +844,7 @@ class TestWholeSkyBrightCatalog:
                 bright_catalog_kwargs={
                     "allow_full_catalog": False,
                     "vizier_host": VIZIER_HOST,
+                    **stated("gleam_egc"),
                 },
                 precision=precision,
             )
@@ -835,7 +864,11 @@ class TestWholeSkyBrightCatalog:
             _ = realistic_foreground_sky(
                 frequencies=np.array([150e6]),
                 nside=16,
-                bright_catalog_kwargs={"max_rows": 50, "vizier_host": VIZIER_HOST},
+                bright_catalog_kwargs={
+                    "max_rows": 50,
+                    "vizier_host": VIZIER_HOST,
+                    **stated("gleam_egc"),
+                },
                 precision=precision,
             )
         (call,) = gleam_loader_calls
@@ -856,7 +889,11 @@ class TestWholeSkyBrightCatalog:
         _ = realistic_foreground_sky(
             frequencies=np.array([150e6]),
             nside=16,
-            bright_catalog_kwargs={"max_rows": 100_000, "vizier_host": VIZIER_HOST},
+            bright_catalog_kwargs={
+                "max_rows": 100_000,
+                "vizier_host": VIZIER_HOST,
+                **stated("gleam_egc"),
+            },
             precision=precision,
         )
         (call,) = gleam_loader_calls
@@ -880,7 +917,7 @@ class TestWholeSkyBrightCatalog:
             nside=16,
             region=SkyRegion.sky_circle(180.0, -30.0, 10.0),
             precision=precision,
-            bright_catalog_kwargs={"vizier_host": VIZIER_HOST},
+            bright_catalog_kwargs={"vizier_host": VIZIER_HOST, **stated("gleam_egc")},
         )
         assert sky.healpix is not None
         (call,) = gleam_loader_calls
@@ -1755,6 +1792,7 @@ def test_yaml_bright_catalog_kwargs_accept_the_opt_in_switches() -> None:
                 "allow_full_catalog": False,
                 "max_rows": 5,
                 "vizier_host": VIZIER_HOST,
+                **stated("gleam_egc"),
             },
         }
     )
@@ -1763,6 +1801,7 @@ def test_yaml_bright_catalog_kwargs_accept_the_opt_in_switches() -> None:
         "allow_full_catalog": False,
         "max_rows": 5,
         "vizier_host": VIZIER_HOST,
+        **stated("gleam_egc"),
     }
 
 
@@ -1788,7 +1827,10 @@ def test_the_stated_host_reaches_the_bright_catalog_load(
         frequencies=np.array([150e6]),
         nside=16,
         precision=precision,
-        bright_catalog_kwargs={"vizier_host": "vizier.idia.ac.za"},
+        bright_catalog_kwargs={
+            "vizier_host": "vizier.idia.ac.za",
+            **stated("gleam_egc"),
+        },
     )
     (catalog,) = [sky for sky in recipe_components[0] if sky.point is not None]
     assert catalog.provenance.notes is not None

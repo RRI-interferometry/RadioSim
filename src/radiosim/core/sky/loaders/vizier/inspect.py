@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import logging
+from collections.abc import Mapping
 from typing import Any
 
 from astroquery.utils.tap.core import TapPlus
@@ -11,7 +12,12 @@ from astroquery.utils.tap.core import TapPlus
 from radiosim.utils.network import require_service
 from radiosim.utils.vizier_host import validate_vizier_host
 
-from ...registry import CASDA_TAP_URL, RACS_CATALOGS, VIZIER_POINT_CATALOGS
+from ...registry import (
+    CASDA_TAP_URL,
+    RACS_CATALOGS,
+    VIZIER_POINT_CATALOGS,
+    CatalogFluxColumn,
+)
 from .core import Vizier, _VizierQueries
 
 logger = logging.getLogger(__name__)
@@ -80,8 +86,9 @@ def get_point_catalog_metadata(catalog_key: str) -> dict[str, Any]:
         - ``"vizier_id"`` : str -- VizieR catalog identifier
         - ``"description"`` : str -- catalog description
         - ``"freq_mhz"`` : float -- survey reference frequency
-        - ``"flux_col"`` : str -- flux column name
-        - ``"flux_unit"`` : str -- unit of the flux column
+        - ``"fluxes"`` : dict[str, dict] -- per ``flux_quantity``
+          (``"integrated"``, ``"peak"``), the flux ``column``, its ``unit``
+          and its ``fallback_column`` (or None)
         - ``"ra_col"`` : str -- RA column name
         - ``"dec_col"`` : str -- Dec column name
         - ``"spindex_col"`` : str or None -- spectral index column
@@ -98,7 +105,9 @@ def get_point_catalog_metadata(catalog_key: str) -> dict[str, Any]:
     >>> info = get_point_catalog_metadata("nvss")
     >>> print(info["freq_mhz"])
     1400.0
-    >>> print(info["flux_col"], info["flux_unit"])
+    >>> print(
+    ...     info["fluxes"]["integrated"]["column"], info["fluxes"]["integrated"]["unit"]
+    ... )
     S1.4 mJy
     """
     if catalog_key not in VIZIER_POINT_CATALOGS:
@@ -111,8 +120,7 @@ def get_point_catalog_metadata(catalog_key: str) -> dict[str, Any]:
         "vizier_id": info.vizier_id,
         "description": info.description,
         "freq_mhz": info.freq_mhz,
-        "flux_col": info.flux_col,
-        "flux_unit": info.flux_unit,
+        "fluxes": _flux_details(info.fluxes),
         "ra_col": info.ra_col,
         "dec_col": info.dec_col,
         "spindex_col": info.spindex_col,
@@ -140,11 +148,9 @@ def get_racs_metadata(band: str) -> dict[str, Any]:
 
         - ``"description"`` : str -- band description
         - ``"freq_mhz"`` : float -- survey frequency
-        - ``"tap_table"`` : str -- CASDA TAP table name
-        - ``"ra_col"`` : str -- RA column name
-        - ``"dec_col"`` : str -- Dec column name
-        - ``"flux_col"`` : str -- flux column name
-        - ``"flux_unit"`` : str -- unit of the flux column
+        - ``"tables"`` : dict[str, dict] -- per ``table`` (``"sources"``,
+          ``"components"``), its CASDA ``tap_tables``, ``ra_col``,
+          ``dec_col`` and ``fluxes`` (as in :func:`get_point_catalog_metadata`)
 
     Raises
     ------
@@ -166,11 +172,27 @@ def get_racs_metadata(band: str) -> dict[str, Any]:
     return {
         "description": info.description,
         "freq_mhz": info.freq_mhz,
-        "tap_table": info.tap_table,
-        "ra_col": info.ra_col,
-        "dec_col": info.dec_col,
-        "flux_col": info.flux_col,
-        "flux_unit": info.flux_unit,
+        "tables": {
+            kind: {
+                "tap_tables": table.tap_tables,
+                "ra_col": table.ra_col,
+                "dec_col": table.dec_col,
+                "fluxes": _flux_details(table.fluxes),
+            }
+            for kind, table in info.tables.items()
+        },
+    }
+
+
+def _flux_details(fluxes: Mapping[str, CatalogFluxColumn]) -> dict[str, Any]:
+    """The flux columns of a catalogue by flux quantity, as plain values."""
+    return {
+        quantity: {
+            "column": flux.column,
+            "unit": flux.unit,
+            "fallback_column": flux.fallback_column,
+        }
+        for quantity, flux in fluxes.items()
     }
 
 
@@ -280,12 +302,12 @@ def get_catalog_columns(catalog_key: str, *, vizier_host: str) -> dict[str, Any]
         "used_by_radiosim": {
             "ra": info.ra_col,
             "dec": info.dec_col,
-            "flux": info.flux_col,
+            "flux": {q: flux.columns for q, flux in info.fluxes.items()},
             "spectral_index": info.spindex_col,
         },
         "vizier_id": info.vizier_id,
         "freq_mhz": info.freq_mhz,
-        "flux_unit": info.flux_unit,
+        "fluxes": _flux_details(info.fluxes),
         "description": info.description,
     }
 
@@ -304,9 +326,12 @@ def get_racs_columns(band: str) -> dict[str, Any]:
     dict
         Keys:
 
-        - ``"columns"`` : list[str] -- all column names in the TAP table
-        - ``"used_by_radiosim"`` : dict[str, str] -- columns used by RadioSim
-        - ``"tap_table"`` : str -- CASDA TAP table name
+        - ``"columns"`` : dict[str, list[str]] -- per CASDA TAP table of the
+          band (both ``table`` kinds), every column name
+        - ``"column_details"`` : dict[str, dict] -- per TAP table, each
+          column's description and unit
+        - ``"used_by_radiosim"`` : dict[str, dict] -- per ``table`` kind, the
+          position and flux columns RadioSim reads
         - ``"freq_mhz"`` : float -- survey frequency
         - ``"description"`` : str -- band description
 
@@ -337,23 +362,28 @@ def get_racs_columns(band: str) -> dict[str, Any]:
 
     require_service("casda", f"query live columns for RACS-{band} from CASDA")
 
+    columns: dict[str, list[str]] = {}
+    column_details: dict[str, dict[str, dict[str, Any]]] = {}
     try:
         tap = TapPlus(url=CASDA_TAP_URL)
-        job = tap.launch_job(
-            f"SELECT column_name, description, unit "
-            f"FROM tap_schema.columns "
-            f"WHERE table_name='{info.tap_table}'"
-        )
-        result = job.get_results()
-        columns = list(result["column_name"])
-
-        column_details = {}
-        for row in result:
-            col_name = row["column_name"]
-            column_details[col_name] = {
-                "description": str(row["description"]) if row["description"] else "",
-                "unit": str(row["unit"]) if row["unit"] else None,
-            }
+        for kind in info.tables.values():
+            for tap_table in kind.tap_tables:
+                job = tap.launch_job(
+                    f"SELECT column_name, description, unit "
+                    f"FROM tap_schema.columns "
+                    f"WHERE table_name='{tap_table}'"
+                )
+                result = job.get_results()
+                columns[tap_table] = list(result["column_name"])
+                column_details[tap_table] = {
+                    str(row["column_name"]): {
+                        "description": str(row["description"])
+                        if row["description"]
+                        else "",
+                        "unit": str(row["unit"]) if row["unit"] else None,
+                    }
+                    for row in result
+                }
     except Exception as e:
         # Raise rather than return a cached error dict (see get_catalog_columns).
         raise RuntimeError(
@@ -364,11 +394,13 @@ def get_racs_columns(band: str) -> dict[str, Any]:
         "columns": columns,
         "column_details": column_details,
         "used_by_radiosim": {
-            "ra": info.ra_col,
-            "dec": info.dec_col,
-            "flux": info.flux_col,
+            kind: {
+                "ra": table.ra_col,
+                "dec": table.dec_col,
+                "flux": {q: flux.column for q, flux in table.fluxes.items()},
+            }
+            for kind, table in info.tables.items()
         },
-        "tap_table": info.tap_table,
         "freq_mhz": info.freq_mhz,
         "description": info.description,
     }
