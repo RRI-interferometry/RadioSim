@@ -22,7 +22,6 @@ from radiosim.core.sky import (
     realistic_foreground_sky,
 )
 from radiosim.core.sky.containers.constants import (
-    DEFAULT_BRIGHT_CATALOG_FLUX_MIN_JY,
     DEFAULT_CONFUSION_SPECTRAL_INDEX_DIST,
 )
 from radiosim.core.sky.containers.model import SkyFormat, SkyModel
@@ -58,11 +57,16 @@ def fake_pygdsm(monkeypatch):
     monkeypatch.setattr(diffuse_mod, "_resolve_model_class", lambda _p: _FakePyGDSM)
 
 
+# The bright-catalogue floor the recipe used when none was given; it is now
+# required, and tests that do not exercise it state this value.
+FORMER_FLOOR_JY = 3.3
+
+
 def test_recipe_defaults_reference_named_constants():
     sig = inspect.signature(realistic_foreground_sky)
+    # The bright catalogue's flux floor is its flux_limit: required (row 74).
     assert (
-        sig.parameters["bright_catalog_flux_min_jy"].default
-        == DEFAULT_BRIGHT_CATALOG_FLUX_MIN_JY
+        sig.parameters["bright_catalog_flux_min_jy"].default is inspect.Parameter.empty
     )
     assert (
         sig.parameters["confusion_spectral_index_dist"].default
@@ -76,9 +80,15 @@ def test_config_and_recipe_defaults_agree():
         diffuse="haslam",
         bright_catalogs="gleam",
         bright_catalog_kwargs={"vizier_host": VIZIER_HOST, **stated("gleam_egc")},
+        bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
     )
-    assert config.bright_catalog_flux_min_jy == DEFAULT_BRIGHT_CATALOG_FLUX_MIN_JY
+    assert config.bright_catalog_flux_min_jy == FORMER_FLOOR_JY
     assert config.confusion_spectral_index_dist == DEFAULT_CONFUSION_SPECTRAL_INDEX_DIST
+    with pytest.raises(ValueError, match="bright_catalog_flux_min_jy"):
+        RealisticForegroundSourceConfig(
+            kind="realistic_foreground",
+            bright_catalog_kwargs={"vizier_host": VIZIER_HOST, **stated("gleam_egc")},
+        )
 
 
 def test_recipe_module_imports_without_cycle():
@@ -384,7 +394,7 @@ class TestRecipeDefaultsAndOptions:
             VIZIER_POINT_CATALOGS["gleam_egc"].freq_mhz * 1e6,
         )
         assert scaled == pytest.approx(3.2944, abs=1e-4)
-        assert scaled <= DEFAULT_BRIGHT_CATALOG_FLUX_MIN_JY
+        assert scaled <= FORMER_FLOOR_JY
 
     def test_default_floor_passes_threshold_chain_at_200_mhz(
         self, precision, fake_pygdsm
@@ -395,6 +405,7 @@ class TestRecipeDefaultsAndOptions:
             frequencies=np.array([150e6]),
             nside=16,
             precision=precision,
+            bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
         )
         assert sky.healpix is not None
         assert sky.brightness_conversion.value == "rayleigh-jeans"
@@ -412,6 +423,7 @@ class TestRecipeDefaultsAndOptions:
                 frequencies=np.array([150e6]),
                 nside=16,
                 precision=precision,
+                bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
             )
 
     def test_pysm3_with_declared_provenance_builds(self, precision, fake_pysm3):
@@ -423,6 +435,7 @@ class TestRecipeDefaultsAndOptions:
             frequencies=np.array([150e6]),
             nside=16,
             precision=precision,
+            bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
         )
         assert sky.healpix is not None
 
@@ -438,6 +451,7 @@ class TestRecipeDefaultsAndOptions:
                 nside=16,
                 include_cmb=True,
                 precision=precision,
+                bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
             )
 
     def test_multiple_bright_catalogs_rejected(self, precision):
@@ -446,6 +460,7 @@ class TestRecipeDefaultsAndOptions:
                 bright_catalogs=["gleam", "nvss"],
                 frequencies=np.array([150e6]),
                 precision=precision,
+                bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
             )
 
     def test_unknown_confusion_preset_rejected_before_loading(self, precision):
@@ -460,6 +475,7 @@ class TestRecipeDefaultsAndOptions:
                     "vizier_host": VIZIER_HOST,
                     **stated("gleam_egc"),
                 },
+                bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
             )
 
     def test_confusion_preset_frequency_mismatch_rejected(self, precision, fake_pygdsm):
@@ -473,6 +489,7 @@ class TestRecipeDefaultsAndOptions:
                 frequencies=np.array([150e6]),
                 nside=16,
                 precision=precision,
+                bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
             )
 
     def test_confusion_at_matching_preset_frequency_builds(
@@ -489,6 +506,7 @@ class TestRecipeDefaultsAndOptions:
             region=SkyRegion.sky_circle(180.0, -30.0, 10.0),
             seed=1,
             precision=precision,
+            bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
         )
         assert sky.healpix is not None
 
@@ -703,6 +721,7 @@ class TestWholeSkyBrightCatalog:
             frequencies=np.array([150e6]),
             precision=precision,
             bright_catalog_kwargs={"vizier_host": VIZIER_HOST, **stated("gleam_egc")},
+            bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
         )
 
         assert sky.healpix is not None and sky.healpix.nside == 128
@@ -725,12 +744,14 @@ class TestWholeSkyBrightCatalog:
     ) -> None:
         from radiosim.core.sky.registry import loader_registry
 
-        # Every default but the VizieR host, which has none.
+        # Every default but the settings that have none: the VizieR host, the
+        # catalogue's conventions and its flux floor.
         loader = loader_registry.resolve_callable("realistic_foreground")
         sky: SkyModel = loader(
             frequencies=np.array([150e6]),
             precision=precision,
             bright_catalog_kwargs={"vizier_host": VIZIER_HOST, **stated("gleam_egc")},
+            bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
         )
 
         assert sky.healpix is not None
@@ -786,6 +807,7 @@ class TestWholeSkyBrightCatalog:
                             "vizier_host": VIZIER_HOST,
                             **stated("gleam_egc"),
                         },
+                        "bright_catalog_flux_min_jy": FORMER_FLOOR_JY,
                     }
                 ]
             },
@@ -813,6 +835,7 @@ class TestWholeSkyBrightCatalog:
             nside=16,
             precision=precision,
             bright_catalog_kwargs={"vizier_host": VIZIER_HOST, **stated("gleam_egc")},
+            bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
         )
         explicit = realistic_foreground_sky(
             frequencies=frequencies,
@@ -823,6 +846,7 @@ class TestWholeSkyBrightCatalog:
                 **stated("gleam_egc"),
             },
             precision=precision,
+            bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
         )
         flags = [call["allow_full_catalog"] for call in gleam_loader_calls]
         assert flags == [True, True]
@@ -847,6 +871,7 @@ class TestWholeSkyBrightCatalog:
                     **stated("gleam_egc"),
                 },
                 precision=precision,
+                bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
             )
         assert gleam_replay.requests == []
 
@@ -870,6 +895,7 @@ class TestWholeSkyBrightCatalog:
                     **stated("gleam_egc"),
                 },
                 precision=precision,
+                bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
             )
         (call,) = gleam_loader_calls
         assert call["max_rows"] == 50 and call["allow_full_catalog"] is False
@@ -895,6 +921,7 @@ class TestWholeSkyBrightCatalog:
                 **stated("gleam_egc"),
             },
             precision=precision,
+            bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
         )
         (call,) = gleam_loader_calls
         assert call["max_rows"] == 100_000 and call["allow_full_catalog"] is False
@@ -918,6 +945,7 @@ class TestWholeSkyBrightCatalog:
             region=SkyRegion.sky_circle(180.0, -30.0, 10.0),
             precision=precision,
             bright_catalog_kwargs={"vizier_host": VIZIER_HOST, **stated("gleam_egc")},
+            bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
         )
         assert sky.healpix is not None
         (call,) = gleam_loader_calls
@@ -1193,6 +1221,7 @@ def _recipe(**kwargs: Any) -> SkyModel:
         "frequencies": np.array([150e6]),
         "nside": 16,
         "precision": PrecisionConfig.standard(),
+        "bright_catalog_flux_min_jy": FORMER_FLOOR_JY,
         **kwargs,
     }
     bright = call.get("bright_catalogs", "gleam")
@@ -1794,6 +1823,7 @@ def test_yaml_bright_catalog_kwargs_accept_the_opt_in_switches() -> None:
                 "vizier_host": VIZIER_HOST,
                 **stated("gleam_egc"),
             },
+            "bright_catalog_flux_min_jy": FORMER_FLOOR_JY,
         }
     )
     _name, kwargs = spec.to_loader_request(frequencies=[150e6])
@@ -1812,7 +1842,10 @@ def test_a_vizier_bright_catalog_without_a_host_is_refused_before_any_request(
     ``vizier_host`` nothing is requested, neither map nor catalogue."""
     with pytest.raises(ValueError, match=r"bright_catalog_kwargs\['vizier_host'\]"):
         _ = realistic_foreground_sky(
-            frequencies=np.array([150e6]), nside=16, precision=precision
+            frequencies=np.array([150e6]),
+            nside=16,
+            precision=precision,
+            bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
         )
     assert gleam_replay.requests == []
 
@@ -1831,6 +1864,7 @@ def test_the_stated_host_reaches_the_bright_catalog_load(
             "vizier_host": "vizier.idia.ac.za",
             **stated("gleam_egc"),
         },
+        bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
     )
     (catalog,) = [sky for sky in recipe_components[0] if sky.point is not None]
     assert catalog.provenance.notes is not None

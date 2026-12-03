@@ -23,7 +23,12 @@ from ...registry import (
 from ...support.region_filter import apply_point_region_filter
 from ...support.server_region import coordinate_bounds
 from .catalog_results import parse_tap_point_catalog_results
-from .conventions import FluxQuantity, RacsTableKind, annotate_conventions
+from .conventions import (
+    FluxQuantity,
+    RacsTableKind,
+    annotate_conventions,
+    flux_limit_message,
+)
 from .provenance import _build_point_catalog_provenance
 
 if TYPE_CHECKING:
@@ -169,7 +174,7 @@ def _run_racs_tap_job(
 )
 def load_racs(
     band: str = "low",
-    flux_limit: float = 1.0,
+    flux_limit: float | None = None,
     max_rows: int = 1_000_000,
     brightness_conversion: str = "rayleigh-jeans",
     *,
@@ -190,9 +195,9 @@ def load_racs(
     band : str, default="low"
         Survey band: "low" (887.5 MHz), "mid" (1367.5 MHz), or
         "high" (1655.5 MHz).
-    flux_limit : float, default=1.0
-        Minimum flux density in Jy, on the ``flux_quantity`` column.
-        Converted to mJy for the TAP query.
+    flux_limit : float
+        Minimum flux density in Jy, on the ``flux_quantity`` column; required,
+        with no default. Converted to the column's unit for the TAP query.
     max_rows : int, default=1_000_000
         Maximum rows to retrieve per TAP table (TOP N in ADQL).
     brightness_conversion : str, default="rayleigh-jeans"
@@ -239,6 +244,8 @@ def load_racs(
     flux = resolve_flux_column(
         tables.fluxes, flux_quantity, catalog=f"RACS-{band} {table}"
     )
+    if flux_limit is None:
+        raise ValueError(flux_limit_message(f"RACS-{band}", flux, info.freq_mhz))
     # Convert the Jy threshold to the column's unit.
     flux_limit_native = flux_limit / flux.conversion_factor
     model_name = f"racs_{band}"

@@ -64,7 +64,11 @@ from tests.fixtures.wenss_answers import (
     SELECTIONS,
     answers,
 )
-from tests.support.catalogue_conventions import expected_notes, stated
+from tests.support.catalogue_conventions import (
+    expected_notes,
+    former_flux_limit,
+    stated,
+)
 
 # The VizieR host every load of this file states (no request leaves the
 # test process: the client is replaced).
@@ -447,7 +451,10 @@ def _load(case: str, selection: str | None, captured, *, answered_by=None, **ove
     the captured answers of ``answered_by`` (default ``<case>.<selection>``)."""
     region, flux_limit, max_rows = {**CASES, **EMPTY_CASES}[case]
     fake = captured(answered_by or f"{case}.{selection}", **override)
-    kwargs: dict = {} if flux_limit is None else {"flux_limit": flux_limit}
+    # A case without a limit was captured with the loader's former default.
+    kwargs: dict = {
+        "flux_limit": former_flux_limit("wenss") if flux_limit is None else flux_limit
+    }
     if max_rows is not None:
         kwargs["max_rows"] = max_rows
     if selection is not None:
@@ -1118,6 +1125,7 @@ def test_yaml_row_selection_reaches_the_wenss_loader(selection):
                 "row_selection": selection,
                 "vizier_host": VIZIER_HOST,
                 **stated("wenss"),
+                "flux_limit": former_flux_limit("wenss"),
             },
         }
     )
@@ -1141,6 +1149,7 @@ def test_yaml_rejects_a_selection_wenss_does_not_have(selection):
                     "row_selection": selection,
                     "vizier_host": VIZIER_HOST,
                     **stated("wenss"),
+                    "flux_limit": former_flux_limit("wenss"),
                 },
             }
         )

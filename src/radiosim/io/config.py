@@ -57,7 +57,6 @@ from radiosim.core.sky.containers import (
     SubtractionGateMode,
 )
 from radiosim.core.sky.containers.constants import (
-    DEFAULT_BRIGHT_CATALOG_FLUX_MIN_JY,
     DEFAULT_CONFUSION_SPECTRAL_INDEX_DIST,
 )
 from radiosim.io.model_base import StrictFrozenModel
@@ -795,15 +794,15 @@ class Pysm3SourceConfig(SkySourceConfig):
 
 
 class PointCatalogSourceConfig(SkySourceConfig):
-    flux_limit: NonNegativeFiniteFloat | None = None
+    #: The flux cut in Jy; required, with no default.
+    flux_limit: NonNegativeFiniteFloat
     max_rows: Annotated[int, Field(ge=1)] | None = None
     #: Which flux density the rows load; required, with no default.
     flux_quantity: Literal["integrated", "peak"]
 
     def _build_catalog_kwargs(self, context: SkyLoaderRequestContext) -> dict[str, Any]:
         kwargs = self._common_kwargs(context)
-        if self.flux_limit is not None:
-            kwargs["flux_limit"] = self._scaled_flux(self.flux_limit, context)
+        kwargs["flux_limit"] = self._scaled_flux(self.flux_limit, context)
         if self.max_rows is not None:
             kwargs["max_rows"] = self.max_rows
         kwargs["flux_quantity"] = self.flux_quantity
@@ -1072,6 +1071,7 @@ def _validate_registered_options(
     options: Mapping[str, Any] | None,
     *,
     field_name: str = "options",
+    exempt: tuple[str, ...] = (),
 ) -> FrozenDict:
     """Validate option names and annotated values without executing a loader."""
     from radiosim.core.sky.registry import loader_registry
@@ -1106,7 +1106,7 @@ def _validate_registered_options(
         # A VizieR catalogue has no default host: the setting is asked for
         # whenever one is loaded.
         _ = validate_vizier_host(None, where=f"{field_name}.{_VIZIER_HOST_OPTION}")
-    _require_catalogue_options(kind, provided, field_name=field_name)
+    _require_catalogue_options(kind, provided, field_name=field_name, exempt=exempt)
     for source_name, value in provided.items():
         if source_name == _VIZIER_HOST_OPTION:
             validated[source_name] = validate_vizier_host(
@@ -1153,7 +1153,11 @@ def _validate_registered_options(
 
 
 def _require_catalogue_options(
-    kind: str, provided: Mapping[str, Any], *, field_name: str
+    kind: str,
+    provided: Mapping[str, Any],
+    *,
+    field_name: str,
+    exempt: tuple[str, ...] = (),
 ) -> None:
     """Refuse a catalogue source that leaves out a stated convention.
 
@@ -1168,7 +1172,7 @@ def _require_catalogue_options(
     entry = catalogue_entry_for_kind(kind, provided)
     if entry is None:
         return
-    missing = missing_catalogue_options(entry, provided)
+    missing = missing_catalogue_options(entry, provided, exempt=exempt)
     if missing:
         raise ValueError(f"{field_name} of {kind!r}: " + "; ".join(missing))
 
@@ -1219,9 +1223,9 @@ class RealisticForegroundSourceConfig(SkySourceConfig):
     diffuse_kwargs: SerializableMapping[Any] | None = None
     bright_catalogs: str = "gleam"
     bright_catalog_kwargs: SerializableMapping[Any] | None = None
-    bright_catalog_flux_min_jy: NonNegativeFiniteFloat = (
-        DEFAULT_BRIGHT_CATALOG_FLUX_MIN_JY
-    )
+    #: The bright catalogue's flux floor in Jy, sent to it as ``flux_limit``;
+    #: required, with no default.
+    bright_catalog_flux_min_jy: NonNegativeFiniteFloat
     confusion_flux_range_jy: FinitePair | None = None
     confusion_dn_ds: str = "franzen2019_gleam_154mhz"
     confusion_spectral_index_dist: FinitePair = DEFAULT_CONFUSION_SPECTRAL_INDEX_DIST
@@ -1261,6 +1265,7 @@ class RealisticForegroundSourceConfig(SkySourceConfig):
                 bright_catalogs,
                 copied["bright_catalog_kwargs"],
                 field_name="bright_catalog_kwargs",
+                exempt=("flux_limit",),
             )
         return copied
 
@@ -1276,7 +1281,10 @@ class RealisticForegroundSourceConfig(SkySourceConfig):
             )
         if self.bright_catalog_kwargs is None:
             _require_catalogue_options(
-                self.bright_catalogs, {}, field_name="bright_catalog_kwargs"
+                self.bright_catalogs,
+                {},
+                field_name="bright_catalog_kwargs",
+                exempt=("flux_limit",),
             )
         return self
 
@@ -1328,7 +1336,6 @@ class VizierCatalogSourceConfig(FullCatalogPointSourceConfig):
 
 class GleamSourceConfig(VizierCatalogSourceConfig):
     kind: Literal["gleam"] = "gleam"
-    flux_limit: NonNegativeFiniteFloat = 1.0
     catalog: str = "gleam_egc"
 
     @override
@@ -1342,11 +1349,13 @@ class GleamSourceConfig(VizierCatalogSourceConfig):
 
 class MalsSourceConfig(VizierCatalogSourceConfig):
     kind: Literal["mals"] = "mals"
-    flux_limit: NonNegativeFiniteFloat = 1.0
     release: str = "dr2"
     # A named row selection of the release's registry entry (DR1: the
     # spectral window, ``spw2`` or ``spw9``); omitted, the loader default.
     row_selection: str | None = None
+    #: The coverage rule's noise ratio; omitted, the release's starting value
+    #: (DR1 3, DR2 5), recorded in provenance either way.
+    coverage_noise_ratio: PositiveFiniteFloat | None = None
 
     @model_validator(mode="after")
     def validate_row_selection(self) -> MalsSourceConfig:
@@ -1371,12 +1380,13 @@ class MalsSourceConfig(VizierCatalogSourceConfig):
         kwargs["release"] = self.release
         if self.row_selection is not None:
             kwargs["row_selection"] = self.row_selection
+        if self.coverage_noise_ratio is not None:
+            kwargs["coverage_noise_ratio"] = self.coverage_noise_ratio
         return self.kind, kwargs
 
 
 class LotssSourceConfig(VizierCatalogSourceConfig):
     kind: Literal["lotss"] = "lotss"
-    flux_limit: NonNegativeFiniteFloat = 0.001
     release: str = "dr2"
 
     @override
@@ -1391,7 +1401,6 @@ class LotssSourceConfig(VizierCatalogSourceConfig):
 class RacsSourceConfig(PointCatalogSourceConfig):
     kind: Literal["racs"] = "racs"
     band: str = "low"
-    flux_limit: NonNegativeFiniteFloat = 1.0
     max_rows: Annotated[int, Field(ge=1)] = 1_000_000
     #: Source or component catalogue; required, with no default.
     table: Literal["sources", "components"]

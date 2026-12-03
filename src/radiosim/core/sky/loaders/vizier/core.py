@@ -33,6 +33,7 @@ from ...operations.region import SkyRegion
 from ...registry import (
     VIZIER_POINT_CATALOGS,
     CatalogFluxColumn,
+    OuterFluxReport,
     VizierCatalogEntry,
     VizierRepeatDetections,
     VizierRowRule,
@@ -44,6 +45,7 @@ from ...support.region_filter import (
     deduplicate_union_point_sources,
 )
 from ...support.server_region import enclosing_cone
+from .conventions import flux_limit_message
 from .provenance import _build_point_catalog_provenance
 
 if TYPE_CHECKING:
@@ -1301,6 +1303,7 @@ def _extract_vizier_sources(
     freq_mhz: float,
     row_rules: tuple[VizierRowRule, ...],
     repeats: VizierRepeatDetections | None,
+    outer_column: str | None = None,
 ) -> _VizierSources:
     n_rows = len(catalog)
     logger.info(f"Downloaded {n_rows:,} rows, processing...")
@@ -1465,6 +1468,10 @@ def _extract_vizier_sources(
             )
 
     extras: dict[str, np.ndarray] = {}
+    if outer_column is not None:
+        extras["outer_distance"] = _extract_masked_column(
+            catalog, outer_column, catalog_key=catalog_key
+        )[valid_indices]
     if flux.fallback_column is not None:
         extras["flux_fallback"] = from_fallback[valid_indices]
     if info.survey_parts is not None:
@@ -1851,6 +1858,53 @@ def _keep_one_detection(
 # =========================================================================
 
 
+def _with_coverage_noise_ratio(
+    catalog_key: str,
+    repeats: VizierRepeatDetections | None,
+    ratio: float | None,
+) -> VizierRepeatDetections | None:
+    """``repeats`` with its coverage rule's noise ratio set to ``ratio``.
+
+    ``None`` keeps the registry's starting value. A ratio for a catalogue
+    without a noise-aware coverage rule is refused, as is a ratio that is not
+    a finite positive number.
+    """
+    if ratio is None:
+        return repeats
+    if repeats is None or repeats.claim_noise_ratio is None:
+        raise ValueError(
+            f"Catalog '{catalog_key}': coverage_noise_ratio applies only to a "
+            "catalogue whose repeat rule takes each piece of sky from one "
+            "image by noise (MALS)"
+        )
+    if isinstance(ratio, bool) or not math.isfinite(ratio) or ratio <= 0.0:
+        raise ValueError(
+            f"coverage_noise_ratio must be a finite positive number, got {ratio!r}"
+        )
+    return repeats.model_copy(update={"claim_noise_ratio": float(ratio)})
+
+
+def _outer_flux_report(
+    catalog_key: str, outer: OuterFluxReport, sources: _VizierSources
+) -> str:
+    """How many loaded rows, and how much flux, lie beyond ``outer.max_value``
+    of their pointing centre; logged when any do."""
+    distance = sources.extras.get("outer_distance")
+    beyond = np.zeros(sources.n_sources, dtype=np.bool_)
+    if distance is not None:
+        beyond = distance > outer.max_value
+    flux_beyond = float(np.sum(sources.flux_jy[beyond]))
+    flux_total = float(np.sum(sources.flux_jy))
+    report = (
+        f"{flux_beyond:.6g} Jy of {flux_total:.6g} Jy ({int(np.count_nonzero(beyond)):,} "
+        f"of {sources.n_sources:,} rows) loaded beyond {outer.max_value:g} "
+        f"{outer.unit} of the pointing centre ({outer.column}), {outer.statement}"
+    )
+    if np.any(beyond):
+        logger.warning(f"Catalog '{catalog_key}': {report}.")
+    return report
+
+
 def _warn_empty_load(
     *,
     catalog_key: str,
@@ -1870,7 +1924,7 @@ def _warn_empty_load(
 
 def _load_from_vizier_catalog(
     catalog_key: str,
-    flux_limit: float = 1.0,
+    flux_limit: float | None = None,
     brightness_conversion: str = "rayleigh-jeans",
     *,
     precision: PrecisionConfig,
@@ -1880,6 +1934,7 @@ def _load_from_vizier_catalog(
     row_selection: str | None = None,
     vizier_host: str,
     flux_quantity: str | None = None,
+    coverage_noise_ratio: float | None = None,
 ) -> SkyModel:
     """
     Load a point-source catalog from VizieR using unified metadata.
@@ -1892,7 +1947,9 @@ def _load_from_vizier_catalog(
     ----------
     catalog_key : str
         Key into ``VIZIER_POINT_CATALOGS`` (e.g. "vlssr", "nvss").
-    flux_limit : float, default=1.0
+    flux_limit : float
+        Required, with no default (``None`` raises, naming the column the cut
+        applies to, its frequency and the faintest value the catalogue lists).
         Flux cut in Jy: a row loads exactly when its loaded flux (the double
         nearest the catalogue's printed value in Jy) is at or above it, so a
         row printed at the limit loads. Any finite number: 0 keeps every
@@ -1948,6 +2005,13 @@ def _load_from_vizier_catalog(
         the fitted 200 MHz flux where the fit exists and the wideband
         ``Fintwide`` elsewhere; how many rows used ``Fintwide`` is reported
         and recorded in the provenance ``notes``.
+    coverage_noise_ratio : float, optional
+        For a catalogue whose repeat rule takes each piece of sky from one
+        image (MALS): an image claims a row only if its noise is at most this
+        many times the noise of the row's own image. ``None`` uses the
+        release's starting value (MALS DR1 3, MALS DR2 5); the value used is
+        recorded in the provenance ``notes``. Refused for any other
+        catalogue.
 
     Returns
     -------
@@ -1966,13 +2030,19 @@ def _load_from_vizier_catalog(
             f"Available: {sorted(VIZIER_POINT_CATALOGS.keys())}"
         )
 
-    if not math.isfinite(flux_limit):
+    if flux_limit is not None and not math.isfinite(flux_limit):
         raise ValueError(
             f"flux_limit must be a finite number of Jy, got {flux_limit!r}."
         )
     vizier_host = validate_vizier_host(vizier_host)
     info = VIZIER_POINT_CATALOGS[catalog_key]
     flux = info.resolve_flux(flux_quantity)
+    if flux_limit is None:
+        raise ValueError(
+            flux_limit_message(
+                f"Catalog {info.vizier_id}", flux, info.resolve_freq_mhz(row_selection)
+            )
+        )
     settings: list[str] = [f"flux_quantity={flux_quantity} ({flux.column})"]
     reports: list[str] = []
     row_rules = info.resolve_row_rules(row_selection)
@@ -1983,7 +2053,12 @@ def _load_from_vizier_catalog(
     # are at the selected rows' nominal frequency; each row's ``ref_freq``
     # comes from ``info.freq_col`` when the catalog has one.
     freq_mhz = info.resolve_freq_mhz(row_selection)
-    repeats = info.resolve_repeat_detections(row_selection)
+    repeats = _with_coverage_noise_ratio(
+        catalog_key, info.resolve_repeat_detections(row_selection), coverage_noise_ratio
+    )
+    if repeats is not None and repeats.claim_noise_ratio is not None:
+        settings.append(f"coverage_noise_ratio={repeats.claim_noise_ratio:g}")
+    outer = info.outer_flux_report
     catalog = _fetch_vizier_catalog(
         catalog_key=catalog_key,
         info=info,
@@ -1995,6 +2070,7 @@ def _load_from_vizier_catalog(
         row_rules=row_rules,
         repeats=repeats,
         vizier_host=vizier_host,
+        extra_columns=() if outer is None else (outer.column,),
     )
     if catalog is None:
         _warn_empty_load(
@@ -2028,6 +2104,7 @@ def _load_from_vizier_catalog(
         freq_mhz=freq_mhz,
         row_rules=row_rules,
         repeats=repeats,
+        outer_column=None if outer is None else outer.column,
     )
     sources = _apply_region_and_dedup(sources=sources, region=region)
     n_in_region = sources.n_sources
@@ -2083,6 +2160,9 @@ def _load_from_vizier_catalog(
             vizier_host=vizier_host,
             settings=tuple(settings),
         )
+
+    if outer is not None:
+        reports.append(_outer_flux_report(catalog_key, outer, sources))
 
     fallback_rows = sources.extras.get("flux_fallback")
     if fallback_rows is not None and flux.fallback_column is not None:

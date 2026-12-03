@@ -41,7 +41,11 @@ from tests.fixtures.mals_dr1_answers import (
     parse_answer,
     pointing_names,
 )
-from tests.support.catalogue_conventions import expected_notes, stated
+from tests.support.catalogue_conventions import (
+    expected_notes,
+    former_flux_limit,
+    stated,
+)
 
 # The VizieR host every load of this file states (no request leaves the
 # test process: the client is replaced).
@@ -1815,6 +1819,7 @@ def test_yaml_row_selection_is_validated_and_reaches_the_loader():
                 "row_selection": "spw9",
                 "vizier_host": VIZIER_HOST,
                 **stated("mals_dr1"),
+                "flux_limit": former_flux_limit("mals_dr1"),
             },
         }
     )
@@ -1832,6 +1837,7 @@ def test_yaml_row_selection_is_validated_and_reaches_the_loader():
                     "row_selection": "all",
                     "vizier_host": VIZIER_HOST,
                     **stated("mals_dr1"),
+                    "flux_limit": former_flux_limit("mals_dr1"),
                 },
             }
         )
@@ -1848,6 +1854,7 @@ def test_yaml_kind_mals_with_release_dr1_selects_a_window(release):
             "row_selection": "spw9",
             "vizier_host": VIZIER_HOST,
             **stated("mals_dr2"),
+            "flux_limit": former_flux_limit("mals_dr2"),
         }
     )
     name, kwargs = loader_registry.resolve_request(
@@ -1862,6 +1869,7 @@ def test_yaml_kind_mals_with_release_dr1_selects_a_window(release):
             "release": release,
             "vizier_host": VIZIER_HOST,
             **stated("mals_dr2"),
+            "flux_limit": former_flux_limit("mals_dr2"),
         }
     )._build_loader_request(SkyLoaderRequestContext())
     assert "row_selection" not in default
@@ -1884,6 +1892,7 @@ def test_yaml_kind_mals_rejects_a_window_the_release_lacks(release, row_selectio
                 "row_selection": row_selection,
                 "vizier_host": VIZIER_HOST,
                 **stated("mals_dr2"),
+                "flux_limit": former_flux_limit("mals_dr2"),
             }
         )
 

@@ -40,7 +40,7 @@ logger = logging.getLogger(__name__)
     ),
 )
 def load_gleam(
-    flux_limit: float = 1.0,
+    flux_limit: float | None = None,
     catalog: str = "gleam_egc",
     brightness_conversion: str = "rayleigh-jeans",
     *,
@@ -56,8 +56,9 @@ def load_gleam(
 
     Parameters
     ----------
-    flux_limit : float, default=1.0
-        Minimum flux density in Jy.
+    flux_limit : float
+        Minimum flux density in Jy, on the ``flux_quantity`` column; required,
+        with no default.
     catalog : str, default="gleam_egc"
         Catalog key in ``VIZIER_POINT_CATALOGS``. Available GLEAM
         catalogs: ``"gleam_egc"``, ``"gleam_x_dr1"``, ``"gleam_x_dr2"``,
@@ -97,7 +98,7 @@ def load_gleam(
     ),
 )
 def load_mals(
-    flux_limit: float = 1.0,
+    flux_limit: float | None = None,
     release: str = "dr2",
     brightness_conversion: str = "rayleigh-jeans",
     *,
@@ -108,14 +109,16 @@ def load_mals(
     allow_full_catalog: bool = False,
     flux_quantity: FluxQuantity | None = None,
     row_selection: str | None = None,
+    coverage_noise_ratio: float | None = None,
 ) -> SkyModel:
     """
     Load MALS catalog from VizieR.
 
     Parameters
     ----------
-    flux_limit : float, default=1.0
-        Minimum flux density in Jy, at the frequency of the loaded rows
+    flux_limit : float
+        Required, with no default. Minimum flux density in Jy, at the
+        frequency of the loaded rows
         (DR1: the selected spectral window). The catalog stores flux in mJy;
         unit conversion is handled internally by the generic loader.
     release : str, default="dr2"
@@ -130,6 +133,11 @@ def load_mals(
         ``"real_within_1.1deg"`` (those rows within 66 arcmin of their
         pointing centre, the paper's own sample) or ``"all"``. A name of the
         other release raises ``ValueError``.
+    coverage_noise_ratio : float, optional
+        The coverage rule's noise ratio: an image claims a row only if its
+        noise (``sigma20``) is at most this many times that of the row's own
+        image. ``None`` uses the release's starting value (DR1 3, DR2 5);
+        the value used is recorded in the provenance ``notes``.
     precision : PrecisionConfig
         Precision configuration for array dtypes.
     vizier_host : str
@@ -159,6 +167,7 @@ def load_mals(
         allow_full_catalog=allow_full_catalog,
         flux_quantity=flux_quantity,
         row_selection=row_selection,
+        coverage_noise_ratio=coverage_noise_ratio,
     )
 
 
@@ -221,8 +230,9 @@ def _simple_loader_doc(catalog_key: str, selection_doc: str) -> str:
         f"Load the {catalog_key.upper()} catalog from VizieR.\n\n"
         f"{info.description}\n\n"
         f"Parameters\n----------\n"
-        f"flux_limit : float, default={info.default_flux_limit}\n"
-        f"    Minimum flux density in Jy.\n"
+        f"flux_limit : float\n"
+        f"    Minimum flux density in Jy, on the flux_quantity column; required,\n"
+        f"    with no default.\n"
         f"brightness_conversion : str, default='rayleigh-jeans'\n"
         f"    Conversion method: 'planck' or 'rayleigh-jeans'.\n"
         f"precision : PrecisionConfig\n"
@@ -248,7 +258,7 @@ def _make_selecting_vizier_loader(catalog_key: str):
     selection_names: tuple[str, ...] = tuple(info.row_selections)
 
     def selecting_loader(
-        flux_limit: float = info.default_flux_limit,
+        flux_limit: float | None = None,
         brightness_conversion: str = "rayleigh-jeans",
         *,
         precision: PrecisionConfig,
@@ -295,7 +305,7 @@ def _make_simple_vizier_loader(catalog_key: str):
         return _make_selecting_vizier_loader(catalog_key)
 
     def loader(
-        flux_limit: float = info.default_flux_limit,
+        flux_limit: float | None = None,
         brightness_conversion: str = "rayleigh-jeans",
         *,
         precision: PrecisionConfig,
@@ -348,7 +358,7 @@ load_vlass = loader_registry.loader("vlass")
     ),
 )
 def load_lotss(
-    flux_limit: float = 0.001,
+    flux_limit: float | None = None,
     release: str = "dr2",
     brightness_conversion: str = "rayleigh-jeans",
     *,
@@ -369,8 +379,9 @@ def load_lotss(
     ----------
     release : str, default="dr2"
         Data release: "dr1" or "dr2".
-    flux_limit : float, default=0.001
-        Minimum flux density in Jy.
+    flux_limit : float
+        Minimum flux density in Jy, on the ``flux_quantity`` column; required,
+        with no default.
     brightness_conversion : str, default="rayleigh-jeans"
         Conversion method: "planck" or "rayleigh-jeans".
     precision : PrecisionConfig

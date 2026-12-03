@@ -58,6 +58,7 @@ __all__ = [
     "CASDA_TAP_URL",
     "FLUX_QUANTITIES",
     "CatalogFluxColumn",
+    "OuterFluxReport",
     "DIFFUSE_MODELS",
     "DIFFUSE_SKY_LOADER_REGISTRY",
     "RACS_CATALOGS",
@@ -191,8 +192,10 @@ class CatalogFluxColumn(BaseModel):
     missing where the spectral fit failed, and those rows have the wideband
     image's ``Fintwide``. The two are different normalisations in one sky, so
     a load reports how many rows used the fallback. ``faintest`` is the
-    smallest value the catalogue lists in ``column`` (in ``unit``), the
-    survey's depth as a flux-limit error message names it.
+    smallest positive value the catalogue lists in ``column`` (in ``unit``,
+    measured on the CfA mirror, 2026-12-03; None where not measured), the
+    survey's depth as a flux-limit error message names it; some catalogues
+    also list zero or negative fluxes.
     """
 
     model_config = {"frozen": True}
@@ -219,7 +222,9 @@ class CatalogFluxColumn(BaseModel):
     faintest: float | None = Field(
         default=None,
         allow_inf_nan=False,
-        description="Smallest value the catalogue lists in ``column``, in ``unit``",
+        description=(
+            "Smallest positive value the catalogue lists in ``column``, in ``unit``"
+        ),
     )
     description: str = Field(
         ..., min_length=1, description="What the column holds, with its source"
@@ -296,6 +301,22 @@ def resolve_flux_column(
             + ")"
         )
     return column
+
+
+class OuterFluxReport(BaseModel):
+    """What a load reports about rows far from their pointing centre.
+
+    A load of the catalogue reports how many loaded rows, and how much of
+    their flux, have ``column`` above ``max_value`` (in ``unit``), and states
+    ``statement``; the report is logged and recorded in provenance ``notes``.
+    """
+
+    model_config = {"frozen": True}
+
+    column: str = Field(..., min_length=1)
+    max_value: float = Field(..., gt=0.0, allow_inf_nan=False)
+    unit: str = Field(..., min_length=1)
+    statement: str = Field(..., min_length=1)
 
 
 class VizierRowRule(BaseModel):
@@ -857,8 +878,12 @@ class VizierCatalogEntry(_CatalogBase):
     pa_col: str | None = Field(
         default=None, description="Position angle column for Gaussian sources"
     )
-    default_flux_limit: float = Field(
-        1.0, description="Default minimum flux density in Jy for the loader"
+    outer_flux_report: OuterFluxReport | None = Field(
+        default=None,
+        description=(
+            "A load-time report of how much of the loaded flux lies beyond a "
+            "distance from the row's pointing centre (MALS DR2), or None"
+        ),
     )
     beam_fwhm_arcsec: float | None = Field(
         default=None,
@@ -1576,6 +1601,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
             "peak": CatalogFluxColumn(
                 column="Sp",
                 unit="Jy/beam",
+                faintest=0.26,
                 description=(
                     "Peak intensity at 74 MHz, in Jy/beam (PEAK_INT); the "
                     "catalogue publishes no integrated flux density"
@@ -1602,11 +1628,13 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
             "integrated": CatalogFluxColumn(
                 column="Stotal",
                 unit="mJy",
+                faintest=11.0,
                 description=("Total (integrated) flux density at 150 MHz"),
             ),
             "peak": CatalogFluxColumn(
                 column="Speak",
                 unit="mJy/beam",
+                faintest=10.1,
                 description=("Peak flux at 150 MHz, mJy/beam"),
             ),
         },
@@ -1662,6 +1690,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
             "peak": CatalogFluxColumn(
                 column="Speak",
                 unit="mJy/beam",
+                faintest=4.0,
                 integer=True,
                 description=("Peak flux density, int32 mJy/beam"),
             ),
@@ -1672,7 +1701,6 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         # frequency (``survey_parts``).
         freq_mhz=325.0,
         coords_sexagesimal=True,
-        default_flux_limit=0.1,
         beam_fwhm_arcsec=54.0,
         footprint_asset="wenss.npz",
         survey_parts=VizierSurveyParts(
@@ -1783,6 +1811,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
             "integrated": CatalogFluxColumn(
                 column="St",
                 unit="mJy",
+                faintest=6.0,
                 description=("Total flux density at 843 MHz"),
             ),
             "peak": CatalogFluxColumn(
@@ -1796,7 +1825,6 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         major_col="dMajAxis",
         minor_col="dMinAxis",
         pa_col="dPA",
-        default_flux_limit=0.008,
         beam_fwhm_arcsec=45.0,
         footprint_asset="sumss.npz",
     ),
@@ -1815,6 +1843,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
             "integrated": CatalogFluxColumn(
                 column="S1.4",
                 unit="mJy",
+                faintest=2.0,
                 description=(
                     "Integrated 1.4 GHz flux density; the catalogue "
                     "publishes no peak brightness column"
@@ -1826,7 +1855,6 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         major_col="MajAxis",
         minor_col="MinAxis",
         pa_col="PA",
-        default_flux_limit=0.0025,
         beam_fwhm_arcsec=45.0,
         footprint_asset="nvss.npz",
     ),
@@ -1930,7 +1958,6 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         major_col="DCMaj",
         minor_col="DCMin",
         pa_col="DCPA",
-        default_flux_limit=0.0025,
         beam_fwhm_arcsec=2.5,
         footprint_asset="vlass.npz",
     ),
@@ -2171,6 +2198,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                 "allow_full_catalog": "allow_full_catalog",
                 "vizier_host": "vizier_host",
                 "row_selection": "row_selection",
+                "coverage_noise_ratio": "coverage_noise_ratio",
             },
         ),
         vizier_id="J/ApJS/270/33",
@@ -2273,11 +2301,11 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                 "allow_full_catalog": "allow_full_catalog",
                 "vizier_host": "vizier_host",
                 "row_selection": "row_selection",
+                "coverage_noise_ratio": "coverage_noise_ratio",
             },
         ),
         vizier_id="J/A+A/690/A163",
         vizier_table="J/A+A/690/A163/all",
-        default_flux_limit=0.001,
         description=(
             "MALS DR2: MeerKAT Absorption Line Survey wideband continuum "
             "catalogue (Wagenveld et al. 2024), 391 L-band pointings imaged "
@@ -2359,6 +2387,15 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
             ),
         },
         default_row_selection="real",
+        outer_flux_report=OuterFluxReport(
+            column="DistPtg",
+            max_value=66.0,
+            unit="arcmin",
+            statement=(
+                "where fluxes read high, outside the 1.1 deg the paper's own "
+                "sample keeps (Wagenveld et al. 2024, Sect. 4.1)"
+            ),
+        ),
         repeat_detections=VizierRepeatDetections(
             image_col="Pointing",
             radius_arcsec=8.0,

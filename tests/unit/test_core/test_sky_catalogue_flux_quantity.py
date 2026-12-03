@@ -193,7 +193,11 @@ def test_yaml_catalogue_sources_require_flux_quantity():
     config = parse_sky_source_config(
         {
             "kind": "nvss",
-            "options": {"vizier_host": VIZIER_HOST, "flux_quantity": "integrated"},
+            "options": {
+                "vizier_host": VIZIER_HOST,
+                "flux_quantity": "integrated",
+                "flux_limit": 0.01,
+            },
         }
     )
     _name, kwargs = config.to_loader_request()

@@ -59,7 +59,12 @@ from tests.fixtures.vlass_cone import (
     VLASS_CONE_RADIUS_DEG,
     vlass_cone_table,
 )
-from tests.support.catalogue_conventions import expected_notes, former_flux, stated
+from tests.support.catalogue_conventions import (
+    expected_notes,
+    former_flux,
+    former_flux_limit,
+    stated,
+)
 
 # The VizieR host every load of this file states (no request leaves the
 # test process: the client is replaced).
@@ -467,6 +472,7 @@ def test_rules_are_sent_to_vizier_with_the_flux_cut(
     fake = fake_vizier(vlass_cone_table(), honour_constraints=True)
     kwargs = {} if row_selection is None else {"row_selection": row_selection}
     loader_registry.loader("vlass")(
+        former_flux_limit("vlass"),
         region=_cone_region(),
         max_rows=7,
         precision=PRECISION,
@@ -1611,6 +1617,7 @@ def test_yaml_options_row_selection_is_validated():
                 "max_rows": 5,
                 "vizier_host": VIZIER_HOST,
                 **stated("vlass"),
+                "flux_limit": former_flux_limit("vlass"),
             },
         }
     )
@@ -1623,6 +1630,7 @@ def test_yaml_options_row_selection_is_validated():
                     "row_selection": "bogus",
                     "vizier_host": VIZIER_HOST,
                     **stated("vlass"),
+                    "flux_limit": former_flux_limit("vlass"),
                 },
             }
         )
@@ -1634,6 +1642,7 @@ def test_yaml_options_row_selection_is_validated():
                     "row_selection": "all",
                     "vizier_host": VIZIER_HOST,
                     **stated("nvss"),
+                    "flux_limit": former_flux_limit("nvss"),
                 },
             }
         )
@@ -1650,6 +1659,7 @@ def test_yaml_row_selection_reaches_the_loader(row_selection):
                 "row_selection": row_selection,
                 "vizier_host": VIZIER_HOST,
                 **stated("vlass"),
+                "flux_limit": former_flux_limit("vlass"),
             },
         }
     )
@@ -1658,7 +1668,14 @@ def test_yaml_row_selection_reaches_the_loader(row_selection):
     assert kwargs["row_selection"] == row_selection
     # Omitted, the option is not sent and the loader default applies.
     _, default_kwargs = parse_sky_source_config(
-        {"kind": "vlass", "options": {"vizier_host": VIZIER_HOST, **stated("vlass")}}
+        {
+            "kind": "vlass",
+            "options": {
+                "vizier_host": VIZIER_HOST,
+                **stated("vlass"),
+                "flux_limit": former_flux_limit("vlass"),
+            },
+        }
     )._build_loader_request(SkyLoaderRequestContext())
     assert "row_selection" not in default_kwargs
 

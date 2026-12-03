@@ -24,7 +24,7 @@ from radiosim.io.config import (
     VisibilityConfig,
     parse_sky_source_config,
 )
-from tests.support.catalogue_conventions import stated
+from tests.support.catalogue_conventions import former_flux_limit, stated
 
 # The VizieR host every load of this file states (no request leaves the
 # test process: the client is replaced).
@@ -314,30 +314,28 @@ class TestSourceSpecs:
         assert kwargs["region"] == "mock_region"
         assert kwargs["brightness_conversion"] == "rayleigh-jeans"
 
-    def test_simple_catalog_request_uses_loader_signature_default(self):
-        spec = parse_sky_source_config(
-            {
-                "kind": "nvss",
-                "options": {
-                    "max_rows": 10,
-                    "vizier_host": VIZIER_HOST,
-                    **stated("nvss"),
-                },
-            }
-        )
-        assert isinstance(spec, CustomRegisteredSourceConfig)
-
-        kind, kwargs = spec.to_loader_request()
-
-        assert kind == "nvss"
-        assert kwargs["max_rows"] == 10
-        assert "flux_limit" not in kwargs
-        assert VIZIER_POINT_CATALOGS["nvss"].default_flux_limit == pytest.approx(0.0025)
+    def test_simple_catalog_request_without_a_flux_limit_is_refused(self):
+        """The registry's ``default_flux_limit`` is gone and the loader has no
+        default: a source without ``flux_limit`` is refused, naming the
+        column the cut applies to and its frequency (row 74)."""
+        with pytest.raises(ValueError, match=r"flux_limit is required.*S1\.4.*1400"):
+            parse_sky_source_config(
+                {
+                    "kind": "nvss",
+                    "options": {
+                        "max_rows": 10,
+                        "vizier_host": VIZIER_HOST,
+                        **stated("nvss"),
+                    },
+                }
+            )
+        assert "default_flux_limit" not in VIZIER_POINT_CATALOGS["nvss"].model_fields
 
     def test_simple_catalog_loader_requires_download_bound(self):
         with pytest.raises(ValueError, match="region=.*max_rows=.*allow_full_catalog"):
             _load_from_vizier_catalog(
                 "nvss",
+                0.01,
                 precision=PrecisionConfig.standard(),
                 vizier_host=VIZIER_HOST,
                 **stated("nvss"),
@@ -469,6 +467,7 @@ class TestSourceSpecs:
                     "nside": 64,
                     "vizier_host": VIZIER_HOST,
                     **stated("gleam_egc"),
+                    "flux_limit": former_flux_limit("gleam_egc"),
                 }
             )
 

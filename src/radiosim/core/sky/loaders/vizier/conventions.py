@@ -25,7 +25,12 @@ def annotate_conventions(loader: Any) -> Any:
     """Set the real (not string) annotations of ``loader``'s convention
     keywords, which configuration validation reads through
     ``inspect.signature`` to check a YAML option before any download."""
-    real = {"flux_quantity": FluxQuantity | None, "table": RacsTableKind | None}
+    real = {
+        "flux_limit": float | None,
+        "flux_quantity": FluxQuantity | None,
+        "table": RacsTableKind | None,
+        "coverage_noise_ratio": float | None,
+    }
     for name, annotation in real.items():
         if name in loader.__annotations__:
             loader.__annotations__[name] = annotation
@@ -37,6 +42,7 @@ __all__ = [
     "FluxQuantity",
     "RacsTableKind",
     "catalogue_entry_for_kind",
+    "flux_limit_message",
     "missing_catalogue_options",
 ]
 
@@ -71,15 +77,40 @@ def catalogue_entry_for_kind(kind: str, options: Mapping[str, object]) -> Any:
     return None
 
 
-def missing_catalogue_options(entry: Any, options: Mapping[str, object]) -> list[str]:
+def flux_limit_message(catalog: str, flux: Any, freq_mhz: float) -> str:
+    """Why a load without ``flux_limit`` is refused: the column it would cut,
+    at which frequency, how deep the catalogue goes, and an example."""
+    depth = ""
+    if flux is not None and flux.faintest is not None:
+        depth = (
+            f"; its smallest positive {flux.column} is {flux.faintest:g} {flux.unit}"
+        )
+    column = "" if flux is None else f" on {flux.column}"
+    return (
+        f"{catalog}: flux_limit is required, with no default: the flux cut in "
+        f"Jy{column} at {freq_mhz:g} MHz{depth} (for example flux_limit=0.01)"
+    )
+
+
+def missing_catalogue_options(
+    entry: Any, options: Mapping[str, object], *, exempt: tuple[str, ...] = ()
+) -> list[str]:
     """Messages for each stated convention ``options`` lacks for ``entry``.
 
-    Every catalogue load states ``flux_quantity``; a RACS load also states
-    its ``table``.
+    Every catalogue load states ``flux_limit`` and ``flux_quantity``; a RACS
+    load also states its ``table``. ``exempt`` names options another part of
+    the request supplies (the ``realistic_foreground`` recipe passes its own
+    ``flux_limit``).
     """
     from ...registry import RacsCatalogEntry
 
     missing: list[str] = []
+    if "flux_limit" not in exempt and options.get("flux_limit") is None:
+        quantity = options.get("flux_quantity")
+        flux = None
+        if not isinstance(entry, RacsCatalogEntry) and quantity in entry.fluxes:
+            flux = entry.fluxes[str(quantity)]
+        missing.append(flux_limit_message(_catalog_label(entry), flux, entry.freq_mhz))
     if options.get("flux_quantity") is None:
         offered = " or ".join(repr(q) for q in _offered_quantities(entry))
         missing.append(f"flux_quantity is required, with no default: give {offered}")
@@ -88,6 +119,15 @@ def missing_catalogue_options(entry: Any, options: Mapping[str, object]) -> list
             "table is required, with no default: give 'sources' or 'components'"
         )
     return missing
+
+
+def _catalog_label(entry: Any) -> str:
+    """How an error message names ``entry``."""
+    from ...registry import RacsCatalogEntry
+
+    if isinstance(entry, RacsCatalogEntry):
+        return f"RACS ({entry.freq_mhz:g} MHz)"
+    return f"Catalog {entry.vizier_id}"
 
 
 def _offered_quantities(entry: Any) -> list[str]:

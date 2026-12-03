@@ -53,7 +53,10 @@ def expected_notes(
 ) -> str:
     """The ``provenance.notes`` a load with :func:`stated` conventions writes:
     ``vizier/<key> (host=..., row_selection=..., <settings>)`` and then each
-    load-time report."""
+    of ``reports``. A catalogue with an outer-flux report (MALS DR2) appends
+    it after the settings; compare the part before the first ``"; "``."""
+    from radiosim.core.sky.registry import VIZIER_POINT_CATALOGS
+
     flux = former_flux(catalog_key)
     details = [f"host={host}"]
     if row_selection is not None:
@@ -61,7 +64,30 @@ def expected_notes(
     details.append(
         f"flux_quantity={stated(catalog_key)['flux_quantity']} ({flux.column})"
     )
+    repeats = VIZIER_POINT_CATALOGS[catalog_key].resolve_repeat_detections(
+        row_selection
+    )
+    if repeats is not None and repeats.claim_noise_ratio is not None:
+        details.append(f"coverage_noise_ratio={repeats.claim_noise_ratio:g}")
     notes = f"vizier/{catalog_key} ({', '.join(details)})"
     for report in reports:
         notes += f"; {report}"
     return notes
+
+
+# The flux limit (Jy) each catalogue loaded with when none was given: the
+# registry's ``default_flux_limit`` for the factory-built loaders (1.0 where
+# it was unset), the family loaders' signature defaults, and RACS's 1.0.
+_FORMER_FLUX_LIMIT = {
+    "wenss": 0.1,
+    "sumss": 0.008,
+    "nvss": 0.0025,
+    "vlass": 0.0025,
+    "lotss_dr1": 0.001,
+    "lotss_dr2": 0.001,
+}
+
+
+def former_flux_limit(catalog_key: str) -> float:
+    """The flux limit (Jy) ``catalog_key`` used when none was given."""
+    return _FORMER_FLUX_LIMIT.get(catalog_key, 1.0)

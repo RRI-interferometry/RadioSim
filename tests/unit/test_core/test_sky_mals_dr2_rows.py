@@ -48,7 +48,11 @@ from tests.fixtures.mals_dr2_answers import (
     full_cone,
     parse_answer,
 )
-from tests.support.catalogue_conventions import expected_notes, stated
+from tests.support.catalogue_conventions import (
+    expected_notes,
+    former_flux_limit,
+    stated,
+)
 
 # The VizieR host every load of this file states (no request leaves the
 # test process: the client is replaced).
@@ -1309,7 +1313,9 @@ def test_rows_carry_their_image_reference_frequency(fake_vizier, name, selection
     expected = _expected_rows(table, selection)
     sky = _load(name, fake_vizier, selection)
     assert sky.reference_frequency == NOMINAL_HZ
-    assert sky.provenance.notes == expected_notes("mals_dr2", VIZIER_HOST, selection)
+    assert sky.provenance.notes.split("; ")[0] == expected_notes(
+        "mals_dr2", VIZIER_HOST, selection
+    )
     if not len(expected):
         assert sky.n_point_sources == 0
         return
@@ -1331,7 +1337,9 @@ def test_rows_carry_their_image_reference_frequency(fake_vizier, name, selection
     assert not np.any(np.asarray(point.ref_freq) == OLD_LABEL_HZ)
     assert sky.reference_frequency == NOMINAL_HZ
     assert sky.provenance.flux_completeness_freq_hz == NOMINAL_HZ
-    assert sky.provenance.notes == expected_notes("mals_dr2", VIZIER_HOST, selection)
+    assert sky.provenance.notes.split("; ")[0] == expected_notes(
+        "mals_dr2", VIZIER_HOST, selection
+    )
 
 
 def test_the_audit_frequency_is_the_catalogue_value(fake_vizier):
@@ -1578,22 +1586,33 @@ def test_a_pointing_without_a_noise_value_is_rejected():
 @pytest.mark.parametrize(
     "document",
     [
-        {"kind": "mals", "vizier_host": VIZIER_HOST, **stated("mals_dr2")},
+        {
+            "kind": "mals",
+            "vizier_host": VIZIER_HOST,
+            **stated("mals_dr2"),
+            "flux_limit": former_flux_limit("mals_dr2"),
+        },
         {
             "kind": "mals",
             "release": "dr2",
             "vizier_host": VIZIER_HOST,
             **stated("mals_dr2"),
+            "flux_limit": former_flux_limit("mals_dr2"),
         },
         {
             "kind": "mals",
             "release": "DR2",
             "vizier_host": VIZIER_HOST,
             **stated("mals_dr2"),
+            "flux_limit": former_flux_limit("mals_dr2"),
         },
         {
             "kind": "mals_dr2",
-            "options": {"vizier_host": VIZIER_HOST, **stated("mals_dr2")},
+            "options": {
+                "vizier_host": VIZIER_HOST,
+                **stated("mals_dr2"),
+                "flux_limit": former_flux_limit("mals_dr2"),
+            },
         },
         {
             "kind": "mals_dr2",
@@ -1621,16 +1640,26 @@ def test_yaml_spellings_reaching_dr2_validate_and_use_the_default(document):
 @pytest.mark.parametrize(
     "document",
     [
-        {"kind": "mals", "vizier_host": VIZIER_HOST, **stated("mals_dr2")},
+        {
+            "kind": "mals",
+            "vizier_host": VIZIER_HOST,
+            **stated("mals_dr2"),
+            "flux_limit": former_flux_limit("mals_dr2"),
+        },
         {
             "kind": "mals",
             "release": "dr2",
             "vizier_host": VIZIER_HOST,
             **stated("mals_dr2"),
+            "flux_limit": former_flux_limit("mals_dr2"),
         },
         {
             "kind": "mals_dr2",
-            "options": {"vizier_host": VIZIER_HOST, **stated("mals_dr2")},
+            "options": {
+                "vizier_host": VIZIER_HOST,
+                **stated("mals_dr2"),
+                "flux_limit": former_flux_limit("mals_dr2"),
+            },
         },
     ],
 )
@@ -1644,6 +1673,7 @@ def test_yaml_row_selection_reaches_the_dr2_loader(document, selection):
                 "row_selection": selection,
                 "vizier_host": VIZIER_HOST,
                 **stated("mals_dr2"),
+                "flux_limit": former_flux_limit("mals_dr2"),
             },
         }
     else:
@@ -1665,6 +1695,7 @@ def test_yaml_row_selection_reaches_the_dr2_loader(document, selection):
                 "row_selection": "spw2",
                 "vizier_host": VIZIER_HOST,
                 **stated("mals_dr2"),
+                "flux_limit": former_flux_limit("mals_dr2"),
             },
         },
         {
@@ -1673,6 +1704,7 @@ def test_yaml_row_selection_reaches_the_dr2_loader(document, selection):
                 "row_selection": "real",
                 "vizier_host": VIZIER_HOST,
                 **stated("mals_dr1"),
+                "flux_limit": former_flux_limit("mals_dr1"),
             },
         },
         {
@@ -1681,6 +1713,7 @@ def test_yaml_row_selection_reaches_the_dr2_loader(document, selection):
                 "row_selection": "all",
                 "vizier_host": VIZIER_HOST,
                 **stated("mals_dr1"),
+                "flux_limit": former_flux_limit("mals_dr1"),
             },
         },
         {
@@ -1689,6 +1722,7 @@ def test_yaml_row_selection_reaches_the_dr2_loader(document, selection):
             "row_selection": "spw9",
             "vizier_host": VIZIER_HOST,
             **stated("mals_dr2"),
+            "flux_limit": former_flux_limit("mals_dr2"),
         },
         {
             "kind": "mals",
@@ -1696,6 +1730,7 @@ def test_yaml_row_selection_reaches_the_dr2_loader(document, selection):
             "row_selection": "real",
             "vizier_host": VIZIER_HOST,
             **stated("mals_dr1"),
+            "flux_limit": former_flux_limit("mals_dr1"),
         },
     ],
 )
@@ -1718,6 +1753,7 @@ def test_yaml_rejects_a_selection_of_the_other_release(document):
                     "row_selection": "bogus",
                     "vizier_host": VIZIER_HOST,
                     **stated("mals_dr2"),
+                    "flux_limit": former_flux_limit("mals_dr2"),
                 },
             },
             "['all', 'real', 'real_within_1.1deg']",
@@ -1729,6 +1765,7 @@ def test_yaml_rejects_a_selection_of_the_other_release(document):
                     "row_selection": "bogus",
                     "vizier_host": VIZIER_HOST,
                     **stated("mals_dr1"),
+                    "flux_limit": former_flux_limit("mals_dr1"),
                 },
             },
             "['spw2', 'spw9']",
@@ -1740,6 +1777,7 @@ def test_yaml_rejects_a_selection_of_the_other_release(document):
                     "row_selection": "bogus",
                     "vizier_host": VIZIER_HOST,
                     **stated("vlass"),
+                    "flux_limit": former_flux_limit("vlass"),
                 },
             },
             "['all', 'main_sample', 'most_reliable']",
@@ -1902,3 +1940,77 @@ def test_simulator_visibilities_use_real_rows_once_at_their_frequency(
     # The 1284 MHz label alone, on the right rows, moves the visibilities.
     mislabelled = run(explicit([0, 2], [OLD_LABEL_HZ] * 2))
     assert np.max(np.abs(mislabelled - loaded)) > 1e-3 * scale
+
+
+# ---------------------------------------------------------------------------
+# Row 74: the coverage noise ratio is settable, and flux far from the
+# pointing centre is reported
+# ---------------------------------------------------------------------------
+
+
+def test_a_stated_coverage_noise_ratio_decides_the_claim(fake_vizier):
+    """The pair of ``test_the_claim_noise_ratio_is_5`` whose noise ratio lies
+    between 5 and 6: NOISY_LONE does not claim at the starting value, and does
+    at a stated ratio of 6; the ratio used is in the notes. The parent had no
+    ``coverage_noise_ratio`` and raised on it."""
+    own, ratio = _pointing_with_ratio(5.0, 6.0)
+    assert 5.0 < ratio < 6.0
+    ra0, dec0 = _name_centre_deg(NOISY_LONE)
+    table = _dr2_rows([own, own, own], [80.0, 80.0, 80.0], [0.0, 100.0, 200.0])
+    table["RAJ2000"] = np.full(3, ra0)
+    table["DEJ2000"] = dec0 + (1800.0 + np.array([0.0, 100.0, 200.0])) / 3600.0
+    unclaimed = _load_synthetic(table, fake_vizier)
+    claimed = _load_synthetic(table, fake_vizier, coverage_noise_ratio=6.0)
+    assert unclaimed.n_point_sources == 3
+    assert claimed.n_point_sources == 0
+    assert "coverage_noise_ratio=5" in unclaimed.provenance.notes
+    assert "coverage_noise_ratio=6" in claimed.provenance.notes
+
+
+@pytest.mark.parametrize("bad", [0.0, -1.0, float("nan"), float("inf"), True])
+def test_a_coverage_noise_ratio_that_is_not_a_positive_number_is_refused(
+    fake_vizier, bad
+):
+    table = _dr2_rows([LONE], [10.0], [0.0])
+    with pytest.raises(ValueError, match="coverage_noise_ratio must be"):
+        _load_synthetic(table, fake_vizier, coverage_noise_ratio=bad)
+
+
+def test_a_coverage_noise_ratio_for_another_catalogue_is_refused():
+    with pytest.raises(ValueError, match="coverage_noise_ratio applies only"):
+        vizier_core._load_from_vizier_catalog(
+            "nvss",
+            0.01,
+            precision=PRECISION,
+            vizier_host=VIZIER_HOST,
+            allow_full_catalog=True,
+            coverage_noise_ratio=3.0,
+            **stated("nvss"),
+        )
+
+
+def test_the_flux_beyond_66_arcmin_is_reported(fake_vizier, caplog):
+    """Four rows of one pointing at DistPtg 10, 70, 80 and exactly 66 arcmin
+    (10, 20, 30, 40 mJy): the two beyond 66 arcmin hold 0.05 of 0.1 Jy, which
+    the notes and a warning report (Wagenveld et al. 2024, Sect. 4.1: fluxes
+    read high there). The parent reported nothing."""
+    from fractions import Fraction
+
+    table = _dr2_rows([LONE] * 4, [10.0, 70.0, 80.0, 66.0], [0.0, 100.0, 200.0, 300.0])
+    flux_mjy = [Fraction(10), Fraction(20), Fraction(30), Fraction(40)]
+    beyond = [d > 66 for d in (10, 70, 80, 66)]
+    flux_beyond = float(
+        sum(f for f, b in zip(flux_mjy, beyond, strict=True) if b) / 1000
+    )
+    flux_total = float(sum(flux_mjy) / 1000)
+    sky = _load_synthetic(table, fake_vizier)
+    assert sky.n_point_sources == 4
+    report = (
+        f"{flux_beyond:.6g} Jy of {flux_total:.6g} Jy (2 of 4 rows) loaded beyond "
+        "66 arcmin of the pointing centre (DistPtg), where fluxes read high, "
+        "outside the 1.1 deg the paper's own sample keeps (Wagenveld et al. "
+        "2024, Sect. 4.1)"
+    )
+    assert report.startswith("0.05 Jy of 0.1 Jy")
+    assert sky.provenance.notes.split("; ")[1] == report
+    assert any(report in r.getMessage() for r in caplog.records)
