@@ -476,6 +476,7 @@ def test_subtract_bright_sources_keeps_negative_pixels_under_rayleigh_jeans() ->
         flux_limit_jy=5.0,
         frequency_hz=150e6,
         gate_mode="reference",
+        flux_left_radius_sigma=5.0,
         inpaint_method="minimum_curvature",
     )
     assert result.healpix is not None
@@ -505,6 +506,7 @@ def test_subtract_bright_sources_under_planck_rejects_non_positive_map() -> None
             flux_limit_jy=5.0,
             frequency_hz=150e6,
             gate_mode="reference",
+            flux_left_radius_sigma=5.0,
             inpaint_method="minimum_curvature",
         )
 

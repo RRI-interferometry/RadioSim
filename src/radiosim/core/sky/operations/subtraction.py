@@ -42,6 +42,7 @@ from .inpainting import (
     fill_from_values,
     fill_harmonic,
     fill_minimum_curvature,
+    minimum_curvature_surface,
 )
 
 if TYPE_CHECKING:
@@ -78,8 +79,8 @@ _GAUSSIAN_FWHM_TO_SIGMA: float = 2.0 * math.sqrt(2.0 * math.log(2.0))
 _FIT_SIGMA_MAX_FACTOR: float = 5.0
 
 # A fitted σ within this relative distance of its upper bound is "on the bound":
-# the source may be wider than the fit, so the fit cannot vouch for its flux
-# outside the patch. Measured on one circular Gaussian on a 5 K background at six
+# the source may be wider than the fit; a detected candidate on the bound that is
+# not counted removed is reported as ``width_at_bound``. Measured on one circular Gaussian on a 5 K background at six
 # positions: fits of FWHM 5.5 to 12 pixels that ended on the bound sat within
 # 8.5e-10 of it (578 fits, NSIDE 16, 32 and 64, ``precise``); free fits of FWHM
 # exactly 5 pixels ended 7.3e-3 to 9.5e-3 below it at NSIDE 16, 1.9e-3 to 2.5e-3
@@ -1159,6 +1160,9 @@ class _SubtractedCandidate:
     true when the fitted width ended on its upper bound. ``core_background_jy``,
     shape ``(n_freq, core.size)``, is the fit's planar background on ``core``
     (Jy/pixel) in the subtracted channels and NaN elsewhere.
+    ``measure_radius_rad`` is the radius about the centre pixel over which the
+    flux left is measured in automatic detection: the fitted centre's offset
+    plus ``flux_left_radius_sigma`` fitted major-axis σ (NaN with a catalogue).
     """
 
     center: int
@@ -1170,6 +1174,7 @@ class _SubtractedCandidate:
     catalog_flux_jy: np.ndarray | None
     width_at_bound: bool
     core_background_jy: np.ndarray
+    measure_radius_rad: float
 
 
 class _SubtractionLedger:
@@ -1234,6 +1239,7 @@ def _apply_multifreq_fit_to_buffers(
     catalog_flux_jy: np.ndarray | None,
     inpaint_mask: np.ndarray,
     ledger: _SubtractionLedger,
+    flux_left_radius_sigma: float | None,
 ) -> None:
     """Gate one candidate and, in the channels that pass, remove it.
 
@@ -1329,8 +1335,61 @@ def _apply_multifreq_fit_to_buffers(
             width_at_bound=sigma_M_fit
             >= sigma_init * _FIT_SIGMA_MAX_FACTOR * (1.0 - _FIT_WIDTH_AT_BOUND_RTOL),
             core_background_jy=core_background_jy,
+            measure_radius_rad=(
+                math.nan
+                if flux_left_radius_sigma is None
+                else math.hypot(x0_fit, y0_fit) + flux_left_radius_sigma * sigma_M_fit
+            ),
         )
     )
+
+
+def _measure_flux_left(
+    final_flux_jy: np.ndarray,
+    unknown: np.ndarray,
+    *,
+    nside: int,
+    center: int,
+    patch: np.ndarray,
+    radius_rad: float,
+) -> tuple[float, np.ndarray] | None:
+    """Measure the flux left around one subtracted source in one channel.
+
+    ``final_flux_jy`` is the finished channel (Jy/pixel) and ``unknown`` marks
+    its non-finite pixels; it is modified in place during the call and
+    restored. The measuring disc is every pixel within ``radius_rad`` of the
+    centre pixel together with the fitting ``patch``. The local background is
+    the thin-plate spline through the known pixels around the disc
+    (:func:`~radiosim.core.sky.operations.inpainting.minimum_curvature_surface`,
+    the surface of the ``minimum_curvature`` fill); the flux left is the sum of
+    the finished map less that background over the disc's finite pixels.
+    Returns ``(flux_left_jy, disc)``, or ``None`` when the disc would reach
+    beyond :data:`_OUTSIDE_FLUX_MAX_RADIUS_RAD` or the known pixels around it do
+    not span a plane.
+    """
+    if radius_rad > _OUTSIDE_FLUX_MAX_RADIUS_RAD:
+        return None
+    disc = np.union1d(
+        hp.query_disc(nside, hp.pix2vec(nside, center), radius_rad, inclusive=True),
+        patch,
+    )
+    saved = unknown[disc].copy()
+    unknown[disc] = True
+    try:
+        background = minimum_curvature_surface(
+            final_flux_jy,
+            nside,
+            disc,
+            unknown,
+            context="subtract_bright_sources (measuring the flux left)",
+        )
+    except InpaintError:
+        return None
+    finally:
+        unknown[disc] = saved
+    values = final_flux_jy[disc]
+    finite = np.isfinite(values)
+    return float(np.sum(values[finite] - background[finite])), disc
 
 
 def _account_for_subtracted(
@@ -1350,44 +1409,69 @@ def _account_for_subtracted(
 
     With a catalogue, the reference is the catalogue's flux: a shortfall from it,
     or the fitted Gaussian's flux outside the patch plus what was put back, is
-    ``flux_left``; an excess over it is ``over_subtracted``. In automatic
-    detection the only reference is the fitted Gaussian: its flux outside the
-    patch plus what was put back is the flux unaccounted for, ``flux_left`` when
-    positive and ``over_subtracted`` when negative (more removed than the
-    Gaussian holds). A detected candidate whose fitted width ended on its upper
-    bound may be wider than the fit, so the fit cannot vouch for its flux outside
-    the patch; it is never counted removed (``width_at_bound``). When another
+    ``flux_left``; an excess over it is ``over_subtracted``. When another
     candidate was subtracted from some of the same pixels, the two cannot be
     told apart and the reason is ``blended``.
+
+    In automatic detection there is no reference flux, and the fit cannot vouch
+    for itself (its planar baseline can absorb part of the source), so the flux
+    left is measured on the finished map (:func:`_measure_flux_left`) over the
+    pixels within ``measure_radius_rad`` of the centre: ``flux_left`` when
+    positive and ``over_subtracted`` when negative (more removed than was
+    there). When the measuring disc holds pixels another candidate was
+    subtracted from, their residuals are in the measurement and the reason is
+    ``blended``; a candidate whose fitted width ended on its upper bound is
+    reported as ``width_at_bound``, before any other reason; a candidate whose
+    flux left cannot be measured is ``unmeasured`` and never counted removed.
     """
+    nside = ledger.nside
     times_subtracted = np.zeros(final_flux_jy.shape, dtype=np.int32)
     for item in ledger.subtracted:
         for ch in item.channels:
             times_subtracted[ch, item.patch] += 1
+    unknown_by_channel: dict[int, np.ndarray] = {}
     for item in ledger.subtracted:
         net_removed_jy = item.subtracted_jy.copy()
-        width_at_bound = item.catalog_flux_jy is None and item.width_at_bound
+        detected = item.catalog_flux_jy is None
         flux_left: list[int] = []
         over_subtracted: list[int] = []
         blended: list[int] = []
         at_bound: list[int] = []
+        unmeasured: list[int] = []
         for ch in item.channels:
             put_back = float(
                 np.sum(final_flux_jy[ch, item.core])
                 - np.sum(subtracted_flux_jy[ch, item.core])
             )
             net_removed_jy[ch] -= put_back
-            left = float(item.outside_jy[ch]) + put_back
             if item.catalog_flux_jy is not None:
+                left = float(item.outside_jy[ch]) + put_back
                 excess = float(net_removed_jy[ch] - item.catalog_flux_jy[ch])
                 left = max(left, -excess)
+                shared = bool(np.any(times_subtracted[ch, item.patch] > 1))
             else:
+                if ch not in unknown_by_channel:
+                    unknown_by_channel[ch] = ~np.isfinite(final_flux_jy[ch])
+                measured = _measure_flux_left(
+                    final_flux_jy[ch],
+                    unknown_by_channel[ch],
+                    nside=nside,
+                    center=item.center,
+                    patch=item.patch,
+                    radius_rad=item.measure_radius_rad,
+                )
+                if measured is None:
+                    unmeasured.append(ch)
+                    continue
+                left, disc = measured
                 excess = -left
-            if not width_at_bound and max(left, excess) < flux_limit_jy:
+                others = times_subtracted[ch, disc] - np.isin(disc, item.patch)
+                shared = bool(np.any(others > 0))
+            if max(left, excess) < flux_limit_jy:
                 ledger.record_removed(ch)
-            elif width_at_bound:
+            elif detected and item.width_at_bound:
                 at_bound.append(ch)
-            elif np.any(times_subtracted[ch, item.patch] > 1):
+            elif shared:
                 blended.append(ch)
             elif left >= flux_limit_jy:
                 flux_left.append(ch)
@@ -1398,6 +1482,7 @@ def _account_for_subtracted(
             ("over_subtracted", over_subtracted),
             ("blended", blended),
             ("width_at_bound", at_bound),
+            ("unmeasured", unmeasured),
         ):
             ledger.record_unremoved(
                 item.center,
@@ -1418,6 +1503,7 @@ def _fit_and_subtract_per_channel(
     flux_limit_jy: float,
     gate_mode: SubtractionGateMode,
     reference_channel: int,
+    flux_left_radius_sigma: float | None,
     parallel: bool = False,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, _SubtractionLedger]:
     """Multi-frequency joint Gaussian fit per candidate, then gated subtraction.
@@ -1518,6 +1604,7 @@ def _fit_and_subtract_per_channel(
             ),
             inpaint_mask=inpaint_mask,
             ledger=ledger,
+            flux_left_radius_sigma=flux_left_radius_sigma,
         )
 
     # Convert the subtracted pixels back to brightness temperature. Pixels no
@@ -1591,6 +1678,35 @@ def _record_dropped_candidates(
             ),
             removed_jy=np.zeros(n_freq),
         )
+
+
+def _resolve_flux_left_radius(
+    flux_left_radius_sigma: float | None, *, detected: bool
+) -> float | None:
+    """Check ``flux_left_radius_sigma``: required in detection, refused otherwise."""
+    if not detected:
+        if flux_left_radius_sigma is not None:
+            raise ValueError(
+                "subtract_bright_sources: flux_left_radius_sigma applies to "
+                "automatic detection only; with a catalog the flux left is "
+                "judged against the catalogue's flux. Remove it."
+            )
+        return None
+    if flux_left_radius_sigma is None:
+        raise ValueError(
+            "subtract_bright_sources: flux_left_radius_sigma is required with "
+            "automatic detection (catalog=None); there is no default. It is the "
+            "radius, in fitted sigmas, of the disc over which the flux each "
+            "source left is measured: larger holds more of a source the fit "
+            "under-reads, smaller draws the local background from nearer."
+        )
+    radius = float(flux_left_radius_sigma)
+    if not math.isfinite(radius) or radius <= 0.0:
+        raise ValueError(
+            "subtract_bright_sources: flux_left_radius_sigma must be finite and "
+            f"positive, got {flux_left_radius_sigma!r}."
+        )
+    return radius
 
 
 def _resolve_inpaint_settings(
@@ -1834,6 +1950,7 @@ def subtract_bright_sources(
     inpaint_lmax: int | None = None,
     inpaint_max_iterations: int | None = None,
     inpaint_rtol: float | None = None,
+    flux_left_radius_sigma: float | None = None,
     max_sources: int | None = None,
     detection_peak_fraction: float = _DEFAULT_DETECTION_PEAK_FRACTION,
     frequency_tolerance_hz: float = FREQUENCY_MATCH_TOLERANCE_HZ,
@@ -1910,6 +2027,15 @@ def subtract_bright_sources(
     inpaint_max_iterations, inpaint_rtol
         Stop criteria of the harmonic fill (defaults 1000 and 1e-6); rejected
         with the other methods.
+    flux_left_radius_sigma
+        Automatic detection only, and then required (no default): the radius
+        of the disc over which the flux each subtracted source left is
+        measured, in fitted major-axis sigmas past the fitted centre's offset.
+        A larger disc holds more of a source the fit under-reads but draws its
+        background from farther out, where the map's own structure differs
+        more; a smaller one cuts off the source's wings.  Rejected with a
+        ``catalog``.  Recorded in
+        ``source_subtraction_report.flux_left_radius_sigma``.
     max_sources
         Cap on the number of candidates fitted.  Those with the brightest pixel
         at ``frequency_hz`` are kept.  The others stay in the map, so the result
@@ -2005,24 +2131,31 @@ def subtract_bright_sources(
     candidate is listed as not removed, and ``INCOMPLETE`` otherwise.  A
     candidate is listed when it was dropped by ``max_sources``, its patch was
     too small, its fit failed, ``flux_limit_jy`` or more of it is still in the
-    map, or ``flux_limit_jy`` or more too much was taken out.  The last two use
-    the net flux removed -- the subtracted Gaussian minus what inpainting put
-    back in its core -- against the catalogue's flux in that channel, and the
-    fitted Gaussian's flux outside the patch it was subtracted from.  A catalogue
-    whose flux for a source differs from the map's by the threshold or more is
-    therefore reported too: the report cannot tell that from a source left
-    behind.  Candidates whose fitting patches overlap are fitted together; when
-    their fluxes then do not add up they are listed as ``blended``.  The
-    report does not cover sources that were never candidates -- absent from
-    the catalogue, or with a peak pixel below ``detection_peak_fraction`` of the
-    threshold.  In automatic detection ``ABOVE_THRESHOLD`` is not proof that
-    less than ``flux_limit_jy`` is left: the fit's planar baseline absorbs part
-    of a source, which then stays in the map unreported, by a share of the
-    source's flux that grows on coarser maps (up to 33.6 Jy left of a 3000 Jy
-    source at NSIDE 16 in the changelog's sample, depending on
-    ``inpaint_method``), and the gate can count a
-    source wider than the fit below the threshold.  Give a ``catalog`` when
-    that matters.
+    map, or ``flux_limit_jy`` or more too much was taken out.  With a
+    catalogue the last two use the net flux removed -- the subtracted Gaussian
+    minus what inpainting put back in its core -- against the catalogue's flux
+    in that channel, and the fitted Gaussian's flux outside the patch it was
+    subtracted from.  A catalogue whose flux for a source differs from the
+    map's by the threshold or more is therefore reported too: the report cannot
+    tell that from a source left behind.  In automatic detection there is no
+    reference flux and the fit cannot vouch for itself (its planar baseline can
+    absorb part of the source), so the flux left is measured on the finished
+    map: the map less a local background (the thin-plate spline through the
+    known pixels around the disc, the surface of ``"minimum_curvature"``),
+    summed over the pixels within the fitted centre's offset plus
+    ``flux_left_radius_sigma`` fitted major-axis sigmas of the candidate and
+    over its patch.  A fit whose width
+    ended on its bound is judged the same way and named ``width_at_bound`` when
+    not removed; a disc that would reach beyond 60 degrees, or around which
+    the known pixels do not span a plane, is ``unmeasured``.  When the measuring
+    disc (with a catalogue, the patch) holds pixels another candidate was
+    subtracted from and the fluxes do not add up, the candidate is listed as
+    ``blended``.  The report does not cover sources that were never
+    candidates -- absent from the catalogue, or with a peak pixel below
+    ``detection_peak_fraction`` of the threshold -- and in automatic detection
+    the gate reads the fit, so it can count a source wider than the fit below
+    the threshold and leave it whole.  The measured flux left is only as good
+    as the local background: structure in the map around the disc moves it.
 
     **Inpainting.**  A hole is one connected set of filled pixels in one
     channel; channels are filled separately, each with its own mask.
@@ -2103,6 +2236,9 @@ def subtract_bright_sources(
         sky = sky.replace(healpix=healpix)
 
     nside = healpix.nside
+    flux_left_radius_sigma = _resolve_flux_left_radius(
+        flux_left_radius_sigma, detected=catalog is None
+    )
     inpaint_settings = _resolve_inpaint_settings(
         inpaint_mask_sigma=inpaint_mask_sigma,
         inpaint_method=inpaint_method,
@@ -2156,6 +2292,7 @@ def subtract_bright_sources(
                 flux_limit_jy=flux_limit_jy,
                 gate_mode=mode,
                 reference_channel=reference_channel,
+                flux_left_radius_sigma=flux_left_radius_sigma,
                 parallel=parallel,
             )
         )
@@ -2228,6 +2365,7 @@ def subtract_bright_sources(
         n_below_threshold=tuple(ledger.below_threshold.tolist()),
         n_not_removed=tuple(ledger.not_removed.tolist()),
         inpaint=inpaint_settings,
+        flux_left_radius_sigma=flux_left_radius_sigma,
         unremoved=tuple(ledger.unremoved),
     )
     if not report.is_complete:

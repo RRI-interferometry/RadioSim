@@ -144,6 +144,8 @@ def _subtract(sky: SkyModel, mode: str = "reference", **kwargs: object) -> SkyMo
     kwargs.setdefault("frequency_hz", 150e6)
     if kwargs.get("inpaint_mask_sigma", 3.0) != 0:
         kwargs.setdefault("inpaint_method", "minimum_curvature")
+    if kwargs.get("catalog") is None:
+        kwargs.setdefault("flux_left_radius_sigma", 5.0)
     return subtract_bright_sources(sky, gate_mode=mode, **kwargs)  # type: ignore[arg-type]
 
 
@@ -600,6 +602,8 @@ def test_width_at_bound_takes_precedence_over_blended() -> None:
     """Two detected candidates share pixels; the one on the bound says so."""
     ledger = subtraction._SubtractionLedger(1, NSIDE)  # pyright: ignore[reportPrivateUsage]
     flux = np.zeros((1, NPIX))
+    # Twice the limit left in the pixels both patches hold, on a zero background.
+    flux[0, 12:16] = 2.0 * LIMIT_JY / 4.0
     for center, at_bound in ((0, True), (10, False)):
         ledger.subtracted.append(
             subtraction._SubtractedCandidate(  # pyright: ignore[reportPrivateUsage]
@@ -612,6 +616,7 @@ def test_width_at_bound_takes_precedence_over_blended() -> None:
                 catalog_flux_jy=None,
                 width_at_bound=at_bound,
                 core_background_jy=np.full((1, 4), np.nan),
+                measure_radius_rad=RESOL,
             )
         )
     subtraction._account_for_subtracted(  # pyright: ignore[reportPrivateUsage]
@@ -656,6 +661,7 @@ def test_detection_balance_counts_what_inpainting_put_back(
             catalog_flux_jy=None,
             width_at_bound=False,
             core_background_jy=np.full((1, core.size), np.nan),
+            measure_radius_rad=RESOL,
         )
     )
     subtraction._account_for_subtracted(  # pyright: ignore[reportPrivateUsage]
@@ -773,6 +779,7 @@ def test_report_counts_must_add_up() -> None:
         "n_below_threshold": (0,),
         "n_not_removed": (0,),
         "inpaint": None,
+        "flux_left_radius_sigma": None,
     }
     assert SourceSubtractionReport(**base).is_complete  # type: ignore[arg-type]
     entry = UnremovedSource(0.0, 0.0, "fit_failed", (0,), None, (0.0,))
