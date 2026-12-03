@@ -5,7 +5,11 @@
   when a row's field count is not the format line's column count
   ("Number of fields for source %d does not match the expected number of
   columns"), and ``oskar_sky_load`` returns that error without trying its
-  numeric layout.
+  numeric layout (which it tries only for a file without a format line, so a
+  short row of DP3's default layout is not refused). OSKAR does not know DP3's
+  ``fixed``: ``Type=fixed'POINT'`` is to it a column whose default is the text
+  ``fixed'point'``, so under ``oskar`` such a column takes a field of every row
+  and its fixed value is not used.
 * ``flux_limit`` removes rows before any convention is required: a row whose
   Stokes I the limit removes is still checked, but needs no
   ``plain_angle_unit``, ``empty_field_convention`` or ``polarization_spectrum``,
@@ -42,7 +46,7 @@ def test_oskar_refuses_a_row_shorter_than_its_format_line(tmp_path):
         ValueError,
         match=r"sky\.skymodel, line 3: the row has 5 fields and its format line "
         r"has 8 columns\. Under empty_field_convention='oskar' a row with fewer "
-        r"fields than its format is refused, as OSKAR refuses it",
+        r"fields than its format line is refused, as OSKAR refuses it",
     ):
         _load(tmp_path, text, empty_field_convention="oskar")
     # DP3 reads the missing fields as empty, so the same file loads under dp3.
@@ -50,17 +54,15 @@ def test_oskar_refuses_a_row_shorter_than_its_format_line(tmp_path):
     np.testing.assert_array_equal(sky.point.flux, [2.0, 3.0])
 
 
-def test_oskar_refuses_a_short_row_of_dp3_default_layout(tmp_path):
+def test_a_short_row_of_dp3_default_layout_loads_under_oskar(tmp_path):
+    """OSKAR reads a file without a format line in its numeric layout
+    (``oskar_sky_load.c``), so it does not refuse this row; it loads as before."""
     text = (
         "g, GAUSSIAN, 01:00:00, +20.00.00, 2, 0, 0, 0, , 1, 0\n"
         "p, POINT, 02:00:00, +30.00.00, 3\n"
     )
-    with pytest.raises(
-        ValueError,
-        match=r"line 2: the row has 5 fields and DP3's default layout has 11 "
-        r"columns\.",
-    ):
-        _load(tmp_path, text, empty_field_convention="oskar")
+    sky = _load(tmp_path, text, empty_field_convention="oskar")
+    np.testing.assert_array_equal(sky.point.flux, [2.0, 3.0])
 
 
 def test_a_short_row_is_refused_even_when_the_flux_limit_removes_it(tmp_path):
@@ -70,17 +72,40 @@ def test_a_short_row_is_refused_even_when_the_flux_limit_removes_it(tmp_path):
         _load(tmp_path, text, empty_field_convention="oskar", flux_limit=1.0)
 
 
-def test_a_fixed_column_takes_no_field_in_the_count(tmp_path):
+FIXED_TYPE = (
+    "Format = Name, Type=fixed'GAUSSIAN', Ra, Dec, I, MajorAxis, MinorAxis, "
+    "Orientation\n"
+)
+
+
+def test_under_oskar_a_fixed_column_takes_a_field(tmp_path):
+    """Eight fields for eight columns load, the Type field read as in OSKAR."""
+    text = FIXED_TYPE + "g, GAUSSIAN, 01:00:00, +20.00.00, 2, 30, , 0\n"
+    morphology = _load(tmp_path, text, empty_field_convention="oskar").point.morphology
+    np.testing.assert_array_equal(morphology.major_arcsec, [30.0])
+    np.testing.assert_array_equal(morphology.minor_arcsec, [0.0])
+
+
+def test_under_oskar_a_row_without_the_fixed_columns_field_is_refused(tmp_path):
+    text = FIXED_TYPE + "g, 01:00:00, +20.00.00, 2, 30, , 0\n"
+    with pytest.raises(
+        ValueError, match=r"line 2: the row has 7 fields and its format line has 8"
+    ):
+        _load(tmp_path, text, empty_field_convention="oskar")
+    # DP3 gives the fixed column no field, so dp3 reads the 7 fields as before.
+    morphology = _load(tmp_path, text, empty_field_convention="dp3").point.morphology
+    np.testing.assert_array_equal(morphology.minor_arcsec, [1.0])
+
+
+def test_under_oskar_a_fixed_value_is_not_used(tmp_path):
+    """OSKAR reads the row's field; the fixed value is only unread default text."""
     text = (
-        "Format = Name, Type=fixed'GAUSSIAN', Ra, Dec, I, MajorAxis, MinorAxis, "
-        "Orientation\n"
-        "g, 01:00:00, +20.00.00, 2, 30, , 0\n"
+        "Format = Name, Type, Ra, Dec, I, SpectralIndex, "
+        "ReferenceFrequency=fixed'150e6', MajorAxis, MinorAxis, Orientation\n"
+        "g, GAUSSIAN, 01:00:00, +20.00.00, 2, [-0.7], 100e6, 30, , 0\n"
     )
-    # Seven fields for the seven columns that are not fixed: read, MinorAxis 0.
     sky = _load(tmp_path, text, empty_field_convention="oskar")
-    np.testing.assert_array_equal(sky.point.morphology.minor_arcsec, [0.0])
-    with pytest.raises(ValueError, match=r"line 2: the row has 6 fields and its"):
-        _load(tmp_path, text.replace(", , 0", ", "), empty_field_convention="oskar")
+    np.testing.assert_array_equal(sky.point.ref_freq, [100e6])
 
 
 # --- (b) flux_limit removes rows before conventions are required ------------

@@ -248,11 +248,16 @@ Changed
   (queue row 139).
 
   * ``empty_field_convention: oskar`` refuses a row with fewer fields than its
-    format line (or than DP3's default layout), naming the file and line, as
-    OSKAR's ``oskar_sky_load_named_columns`` refuses the file. Such a row used
-    to load with the missing fields empty. A column with a fixed value takes
-    no field, and a short row is refused whatever its flux. ``dp3`` still
-    reads the missing fields as empty.
+    format line, naming the file and line, as OSKAR's
+    ``oskar_sky_load_named_columns`` refuses the file. Such a row used to load
+    with the missing fields empty. A short row is refused whatever its flux.
+    Under ``oskar`` a column with a fixed value (``Type=fixed'POINT'``) takes a
+    field of every row and has no default, as OSKAR reads it, so a row with a
+    field for it loads (it used to fail with a shifted field) and a row
+    without one is refused. A file without a format line (DP3's default
+    layout) is read as before: OSKAR reads such a file in its numeric layout.
+    ``dp3`` still reads missing fields as empty and gives a fixed column no
+    field.
   * ``flux_limit`` removes rows before ``plain_angle_unit``,
     ``empty_field_convention`` or ``polarization_spectrum`` is required. A
     row whose Stokes I the limit removes is still checked, but no longer makes

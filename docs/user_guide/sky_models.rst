@@ -1725,11 +1725,15 @@ OSKAR refuses it:
   Stokes I, and a ``GAUSSIAN`` row's empty or missing axis (or orientation,
   with unequal axes). ``dp3`` reads them as 1 Jy, 1 arcsec and 1 deg.
   ``oskar`` reads an empty field as 0, as OSKAR and WSClean do, and refuses a
-  file without a Stokes I column and a row with fewer fields than its format,
-  whatever its flux, as OSKAR refuses them; a column with a fixed value takes
-  no field. It is not all of OSKAR's reading: OSKAR also refuses a row with
-  more fields than its format, which ``oskar`` reads without the extra fields,
-  and a ``GAUSSIAN`` row with an empty major axis loads as a point.
+  file without a Stokes I column and a row with fewer fields than its format
+  line, whatever its flux, as OSKAR refuses them. Under ``oskar`` a column with
+  a fixed value (``Type=fixed'POINT'``) takes a field of every row and has no
+  default, as OSKAR reads it; under ``dp3`` it takes no field, as DP3 reads it.
+  A file without a format line is not checked for short rows: OSKAR reads such
+  a file in its numeric layout. It is not all of OSKAR's reading: OSKAR also
+  refuses a row with more fields than its format line, which ``oskar`` reads
+  without the extra fields, and a ``GAUSSIAN`` row with an empty major axis
+  loads as a point.
 - ``polarization_spectrum`` (``fixed`` or ``follows_stokes_i``): Q, U and V of
   a row with a spectral slope and no ``RotationMeasure`` field. ``fixed`` keeps
   them at their values in the file at every frequency, as DP3 does;

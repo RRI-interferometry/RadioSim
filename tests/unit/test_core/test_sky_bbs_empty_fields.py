@@ -9,7 +9,7 @@ Expected values are the readers' own, from their source:
 * OSKAR ``oskar_sky_load_named_columns``: an empty field is 0; a format
   without a Stokes I column ("need a Stokes I column") and a row whose field
   count differs from the format are refused, so under ``oskar`` a row with
-  fewer fields than its format is refused.
+  fewer fields than its format line is refused.
 """
 
 from __future__ import annotations
@@ -77,7 +77,7 @@ def test_a_missing_stokes_i_is_1_jy_under_dp3(tmp_path, text):
             "Format = Name, Type, Ra, Dec, I\na, POINT, 10deg, 20deg\n",
             r"line 2: the row has 4 fields and its format line has 5 columns\. "
             r"Under empty_field_convention='oskar' a row with fewer fields than "
-            r"its format is refused",
+            r"its format line is refused",
         ),
     ],
     ids=["no-column", "short-row"],

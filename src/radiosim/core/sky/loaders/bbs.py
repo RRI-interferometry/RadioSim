@@ -76,7 +76,9 @@ Format line and rejected rows
 ``Name='value'`` in the format line is a default: the column still takes a
 field of every row, and the default fills an empty one. ``Name=fixed'value'``
 is a fixed value: the column takes no field, and the value applies to every row
-(DP3 ``SkymodelToSourceDB.cc`` ``getFormat`` and ``process``). Single and
+(DP3 ``SkymodelToSourceDB.cc`` ``getFormat`` and ``process``). Under
+``empty_field_convention='oskar'`` it is an ordinary column with no default, as
+OSKAR reads it: every row has a field for it. Single and
 double quotes are equivalent, and ``Name=value`` without quotes is a default,
 as OSKAR reads it. An empty column name takes a field that is not read. A
 format line whose names are separated by blanks has rows separated by blanks.
@@ -109,8 +111,8 @@ it is not kept, so it does not shape the model.
   bare number in a file read with DP3's rules (OSKAR reads radians);
 * ``empty_field_convention`` (``dp3`` or ``oskar``): an empty or missing
   Stokes I (1 Jy in DP3, 0 Jy in OSKAR and WSClean) or Gaussian shape field;
-  ``oskar`` also refuses a row with fewer fields than its format, as OSKAR
-  does;
+  ``oskar`` also refuses a row with fewer fields than its format line, as
+  OSKAR does;
 * ``polarization_spectrum`` (``fixed`` or ``follows_stokes_i``): Q, U and V on
   a row with a spectral slope and no ``RotationMeasure`` field, fixed in Jy in
   DP3 and scaled with Stokes I in OSKAR.
@@ -500,27 +502,43 @@ def _check_dp3_default_row(fields: list[str]) -> None:
             raise ValueError(f"BBS source {name!r}: {column} is empty.")
 
 
-def _check_oskar_row_length(
-    fields: list[str], layout: _BbsFormat, format_line_read: bool
-) -> None:
-    """Refuse a row shorter than its format, as OSKAR refuses it.
+def _oskar_format(layout: _BbsFormat) -> _BbsFormat:
+    """A format line as OSKAR reads it: a fixed column is an ordinary column.
 
-    Applied under ``empty_field_convention='oskar'``. OSKAR's
-    ``oskar_sky_load_named_columns`` refuses the whole file when a row's field
-    count is not its format line's column count. Fields are counted as RadioSim
-    splits the row, and a fixed column takes no field. The caller adds the file
-    and line.
+    Applied under ``empty_field_convention='oskar'``. OSKAR does not know
+    DP3's ``fixed``: ``parse_header_columns`` reads ``Type=fixed'POINT'`` as a
+    column ``type`` whose default is the text ``fixed'point'``, so every row
+    has a field for it, the field is read like any other, and the fixed value
+    is never used (``set_value``; the text reads as 0 for a number). So the
+    column takes a field and has no default.
     """
-    n_columns = sum(
-        1 for column in layout.columns if column.lower() not in layout.fixed
+    if not layout.fixed:
+        return layout
+    return _BbsFormat(
+        columns=layout.columns,
+        defaults=layout.defaults,
+        fixed={},
+        separator=layout.separator,
     )
-    if len(fields) >= n_columns:
+
+
+def _check_oskar_row_length(fields: list[str], layout: _BbsFormat) -> None:
+    """Refuse a row shorter than its format line, as OSKAR refuses it.
+
+    Applied under ``empty_field_convention='oskar'`` to a file with a format
+    line, read by ``_oskar_format``. OSKAR's ``oskar_sky_load_named_columns``
+    refuses the whole file when a row's field count is not its format line's
+    column count (a file without a format line it reads in its numeric layout).
+    Fields are counted as RadioSim splits the row. The caller adds the file and
+    line.
+    """
+    if len(fields) >= len(layout.columns):
         return
-    what = "its format line" if format_line_read else "DP3's default layout"
     raise ValueError(
-        f"the row has {len(fields)} fields and {what} has {n_columns} columns. "
-        "Under empty_field_convention='oskar' a row with fewer fields than its "
-        "format is refused, as OSKAR refuses it (oskar_sky_load_named_columns)."
+        f"the row has {len(fields)} fields and its format line has "
+        f"{len(layout.columns)} columns. Under empty_field_convention='oskar' a "
+        "row with fewer fields than its format line is refused, as OSKAR refuses "
+        "it (oskar_sky_load_named_columns)."
     )
 
 
@@ -1186,10 +1204,15 @@ def _empty_stokes_i_value(
     if convention == "dp3":
         return "1"
     if gap != "empty":
+        why = (
+            "OSKAR reads a file without a format line in its numeric layout, so "
+            "it has no reading of this row."
+            if dp3_default_layout
+            else "as OSKAR refuses a file without a Stokes I column and a row "
+            "with fewer fields than its format."
+        )
         raise ValueError(
-            f"{label} Under empty_field_convention='oskar' this is refused, as "
-            "OSKAR refuses a file without a Stokes I column and a row with fewer "
-            "fields than its format."
+            f"{label} Under empty_field_convention='oskar' this is refused; {why}"
         )
     return "0"
 
@@ -1645,6 +1668,8 @@ def _parse_bbs_lines(
                 if _is_format_line(line):
                     layout = _parse_format_header(line)
                     _check_position_columns(layout.columns, layout.fixed)
+                    if conventions.stated("empty_field_convention") == "oskar":
+                        layout = _oskar_format(layout)
                     ref_freq_from_header = _header_reference_frequency(layout)
                     has_format_line = True
                     format_line_read = True
@@ -1666,10 +1691,10 @@ def _parse_bbs_lines(
             if layout is _DP3_DEFAULT_LAYOUT:
                 _check_dp3_default_row(fields)
             if (
-                has_format_line
+                format_line_read
                 and conventions.stated("empty_field_convention") == "oskar"
             ):
-                _check_oskar_row_length(fields, layout, format_line_read)
+                _check_oskar_row_length(fields, layout)
             columns = layout.columns
             if layout is _OSKAR_FIXED_LAYOUT:
                 columns, fields, n_unread = _oskar_numeric_row(fields)
@@ -2012,8 +2037,9 @@ def load_bbs(
         Gaussian axis or orientation, in a file read with DP3's rules.
         ``"dp3"``: 1 Jy, 1 arcsec and 1 deg (DP3 ``SkymodelToSourceDB.cc``).
         ``"oskar"``: 0 (OSKAR and WSClean), and a format without a Stokes I
-        column or a row with fewer fields than its format is refused, as
-        OSKAR refuses them. Required when the file has such a field, refused
+        column or a row with fewer fields than its format line is refused, as
+        OSKAR refuses them, and a column with a fixed value takes a field of
+        every row and has no default, as OSKAR reads it. Required when the file has such a field, refused
         when it has none, and recorded in ``provenance.reader_conventions``.
     polarization_spectrum : {"fixed", "follows_stokes_i"}, optional
         How Q, U and V follow frequency on a row with a spectral slope and no
