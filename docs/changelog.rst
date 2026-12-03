@@ -9,6 +9,69 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **Breaking:** ``realistic_foreground_sky`` refuses before any load or
+  download five inputs it refused only after one, and a layer loaded in its
+  own ``region`` reports that region's coverage (queue row 120). Measured
+  with every socket connection and name lookup of the process recorded and
+  stopped, GLEAM at the stated host, the default ``haslam`` template: on the
+  parent each case below, except where it says otherwise, opened a socket
+  (the network probe ahead of the diffuse map) before it was refused; now
+  each is refused with no socket and no diffuse load (20 cases).
+
+  * A ``bright_catalog_flux_min_jy`` that is not a finite number (NaN,
+    ``inf``, and ``-inf`` beside a fully subtracted template), and a
+    ``flux_limit`` in ``bright_catalog_kwargs`` that is not a finite number.
+    The VizieR loader refused these after the map; a string raised
+    ``TypeError`` there. A ``flux_min`` that is not a finite number is
+    refused too; on the parent ``test_sources`` raised numpy's
+    ``OverflowError`` for NaN and ``inf``, with no socket.
+  * An unknown GLEAM ``catalog``, MALS or LoTSS ``release`` or RACS ``band``,
+    with the loader's own message. The loaders and the recipe now share the
+    check (``gleam_catalog_key`` and ``release_catalog_key`` in
+    ``loaders/vizier/point_catalogs.py``, ``racs_band`` in
+    ``loaders/vizier/racs.py``).
+  * A ``provenance`` in ``diffuse_kwargs`` whose ``monopole_convention`` the
+    combination's monopole rule refuses: ``mean_subtracted`` beside the
+    catalogue's ``absolute_no_cmb`` (under every ``mixed_model_policy``) and
+    ``unknown`` (under ``error``). On the parent the map and the catalogue
+    were requested first; with the catalogue answered with no row (GLEAM and
+    NVSS in a 10 deg cone) the combination still refused, so the early
+    refusal stops no build the parent made.
+  * A ``flux_limit`` in ``bright_catalog_kwargs`` that fails the threshold
+    chain, for a catalogue that needs the network under the default
+    ``mixed_model_policy="error"``: the chain is now checked at the floor
+    sent as well as at ``bright_catalog_flux_min_jy``. On the parent GLEAM
+    at 3.0 Jy in a 10 deg cone beside ``haslam`` (2 Jy at 408 MHz, 3.294 Jy
+    scaled to 200 MHz) was downloaded and then refused by the combination.
+    Under ``warn`` or ``allow``, and for a local catalogue such as
+    ``test_sources`` (loaded first and checked by the combination's own
+    rule), nothing changes.
+
+  ``max_rows=0`` was already refused before any request on the parent of this
+  change (``4db3426``).
+
+  A ``region`` in ``bright_catalog_kwargs`` or ``diffuse_kwargs`` replaces the
+  recipe's ``region`` for that layer, and that layer's coverage is now cut to
+  the region it was loaded in, not to the recipe's. ``test_sources`` (400
+  sources requested, 4 loaded) in the cone of radius 10 deg at (180, -30)
+  under a recipe ``region`` cone of radius 10 deg at (60, -30), NSIDE 32: on
+  the parent the bright layer claimed a footprint of 0 pixels while its 4
+  sources lay in its own cone, and the result claimed coverage 0.007593 (the
+  recipe cone alone); now the bright layer's footprint is its cone's 5,977
+  pixels at the footprint NSIDE 256, every source inside it, and the result
+  claims 0.015193, the union of the two cones.
+
+  A region that holds every pixel of the coverage grid now gives ``FULL_SKY``
+  (fraction 1.0, no footprint, ``monopole_k`` ``None`` as for any region)
+  from ``SkyModel.filter_region``, ``coverage_provenance`` (new
+  ``footprint_coverage``) and the recipe. Before, ``SkyProvenance`` raised a
+  ``ValidationError`` for the ``PARTIAL_SKY`` they set beside a footprint of
+  every pixel; ``SkyRegion.coordinate_range(0, 360, -90, 90)`` and a circle of
+  radius 180 deg reached it through ``test_sources``, ``poisson_confusion``
+  and ``filter_region``. The recipe with ``test_sources`` and ``haslam`` at
+  NSIDE 16 over either region now gives maps equal, element for element, to
+  the build without a region.
+
 - **Breaking:** ``jones.T.mapping_function`` (``niell`` or ``simple``) is
   required, with no default; a ``T`` block without it is rejected at schema
   validation at ``jones.T.mapping_function``. Earlier releases used ``niell``
