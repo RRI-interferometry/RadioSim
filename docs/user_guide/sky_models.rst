@@ -1708,7 +1708,13 @@ OSKAR reads it.
 Where DP3 and OSKAR read the same row differently, the loader asks which
 reading is meant. Each of these options has no default; it is required when
 the file has what it concerns, refused when the file has none, and recorded in
-``provenance.reader_conventions``:
+``provenance.reader_conventions``. A row whose Stokes I ``flux_limit``
+removes needs none of them: it is still checked, but it is not asked, and it
+does not shape the model. An option that only such rows would need is refused.
+An empty Stokes I field is removed this way only by a limit above 1 Jy (DP3
+reads it as 1 Jy, OSKAR as 0 Jy); a row without its Stokes I field, or a
+format without the column, still needs ``empty_field_convention``, since
+OSKAR refuses it:
 
 - ``plain_angle_unit`` (``rad`` or ``deg``): the unit of an ``Ra`` or ``Dec``
   written as a bare number, with no unit and no sexagesimal separators, in a
@@ -1719,11 +1725,11 @@ the file has what it concerns, refused when the file has none, and recorded in
   Stokes I, and a ``GAUSSIAN`` row's empty or missing axis (or orientation,
   with unequal axes). ``dp3`` reads them as 1 Jy, 1 arcsec and 1 deg.
   ``oskar`` reads an empty field as 0, as OSKAR and WSClean do, and refuses a
-  file without a Stokes I column and a row that ends before its Stokes I
-  field, as OSKAR refuses them. It is not all of OSKAR's reading: OSKAR
-  refuses any row with fewer fields than the format, while ``oskar`` reads a
-  missing shape field as 0, so a ``GAUSSIAN`` row with an empty major axis
-  loads as a point.
+  file without a Stokes I column and a row with fewer fields than its format,
+  whatever its flux, as OSKAR refuses them; a column with a fixed value takes
+  no field. It is not all of OSKAR's reading: OSKAR also refuses a row with
+  more fields than its format, which ``oskar`` reads without the extra fields,
+  and a ``GAUSSIAN`` row with an empty major axis loads as a point.
 - ``polarization_spectrum`` (``fixed`` or ``follows_stokes_i``): Q, U and V of
   a row with a spectral slope and no ``RotationMeasure`` field. ``fixed`` keeps
   them at their values in the file at every frequency, as DP3 does;

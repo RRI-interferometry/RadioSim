@@ -244,6 +244,26 @@ Added
 Changed
 ^^^^^^^
 
+- **Breaking:** two ``bbs`` loader rules, decided by the owner on 2026-12-03
+  (queue row 139).
+
+  * ``empty_field_convention: oskar`` refuses a row with fewer fields than its
+    format line (or than DP3's default layout), naming the file and line, as
+    OSKAR's ``oskar_sky_load_named_columns`` refuses the file. Such a row used
+    to load with the missing fields empty. A column with a fixed value takes
+    no field, and a short row is refused whatever its flux. ``dp3`` still
+    reads the missing fields as empty.
+  * ``flux_limit`` removes rows before ``plain_angle_unit``,
+    ``empty_field_convention`` or ``polarization_spectrum`` is required. A
+    row whose Stokes I the limit removes is still checked, but no longer makes
+    the load fail for want of an option, and an option that only such rows
+    would need is refused as unused. An empty Stokes I counts as removed only
+    under a limit above 1 Jy, DP3's reading; a row without its Stokes I field
+    still needs ``empty_field_convention``, since OSKAR refuses it. A removed
+    row is no longer kept until the model is built, so it no longer gives the
+    kept rows a zero shape block or a spectral-coefficient table they would
+    not otherwise have: the model is the one loaded from the file without it.
+
 - **Breaking:** an ``mwa_metafits`` instrument source requires
   ``antenna_numbering``, with no default: ``tile`` (the TILEDATA ``Tile``
   column, pyuvdata's numbering), ``correlator_input`` (the ``Antenna`` column,

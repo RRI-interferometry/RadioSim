@@ -354,12 +354,9 @@ def test_zero_reference_ordinary_row_removed_by_the_flux_limit_loads(tmp_path):
         + "z, POINT, 11deg, 21deg, 0, 0.5, 0.3, 0, 150e6, [-0.7, 0.1], false\n",
         encoding="utf-8",
     )
-    sky = load_bbs(
-        str(path),
-        flux_limit=0.5,
-        precision=PrecisionConfig.standard(),
-        polarization_spectrum="follows_stokes_i",
-    )
+    # Only the removed row has Q and U on a spectral slope, so it is not asked
+    # for polarization_spectrum.
+    sky = load_bbs(str(path), flux_limit=0.5, precision=PrecisionConfig.standard())
     assert sky.point is not None
     np.testing.assert_array_equal(sky.point.flux, [1.0])
 
