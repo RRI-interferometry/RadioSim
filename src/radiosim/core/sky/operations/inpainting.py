@@ -155,6 +155,45 @@ def _tangent_coordinates(
     return x / scale, y / scale
 
 
+def minimum_curvature_surface(
+    channel: np.ndarray,
+    nside: int,
+    hole: np.ndarray,
+    unknown: np.ndarray,
+    *,
+    context: str,
+) -> np.ndarray:
+    """The thin-plate spline through the known pixels around one hole.
+
+    The data are the known pixels (``~unknown``) within
+    :data:`MINIMUM_CURVATURE_RING_LAYERS` neighbour steps of ``hole``; the
+    spline (with its linear term, no smoothing) is solved on the plane tangent
+    at the hole's centre and evaluated at the hole's pixels, in float64.
+    """
+    from scipy.interpolate import (  # pyright: ignore[reportMissingTypeStubs]
+        RBFInterpolator,
+    )
+
+    ring = known_neighbours(nside, hole, unknown, layers=MINIMUM_CURVATURE_RING_LAYERS)
+    xr, yr = _tangent_coordinates(nside, hole, ring)
+    design = np.column_stack([np.ones(ring.size), xr, yr])
+    if ring.size < 3 or np.linalg.matrix_rank(design) < 3:
+        raise InpaintError(
+            f"{context}: the known pixels around a hole of {hole.size} "
+            f"pixel(s) ({ring.size}) do not span a plane, so the "
+            "minimum-curvature surface is undefined."
+        )
+    xh, yh = _tangent_coordinates(nside, hole, hole)
+    spline = RBFInterpolator(
+        np.column_stack([xr, yr]),
+        np.asarray(channel[ring], dtype=np.float64),
+        kernel="thin_plate_spline",
+        degree=1,
+        smoothing=0.0,
+    )
+    return np.asarray(spline(np.column_stack([xh, yh])), dtype=np.float64)
+
+
 def fill_minimum_curvature(
     channel: np.ndarray, nside: int, mask: np.ndarray, *, context: str
 ) -> np.ndarray:
@@ -163,37 +202,17 @@ def fill_minimum_curvature(
     For each hole the known pixels within :data:`MINIMUM_CURVATURE_RING_LAYERS`
     neighbour steps are the data; the spline (with its linear term, no
     smoothing) is solved on the plane tangent at the hole's centre and evaluated
-    at the hole's pixels. Returns a float64 copy.
+    at the hole's pixels (:func:`minimum_curvature_surface`). Returns a float64
+    copy.
     """
-    from scipy.interpolate import (  # pyright: ignore[reportMissingTypeStubs]
-        RBFInterpolator,
-    )
-
     out = np.array(channel, dtype=np.float64, copy=True)
     unknown = mask | ~np.isfinite(out)
     holes = hole_components(nside, mask)
     _ = require_known_neighbours(nside, holes, unknown, context=context)
     for hole in holes:
-        ring = known_neighbours(
-            nside, hole, unknown, layers=MINIMUM_CURVATURE_RING_LAYERS
+        out[hole] = minimum_curvature_surface(
+            out, nside, hole, unknown, context=context
         )
-        xr, yr = _tangent_coordinates(nside, hole, ring)
-        design = np.column_stack([np.ones(ring.size), xr, yr])
-        if ring.size < 3 or np.linalg.matrix_rank(design) < 3:
-            raise InpaintError(
-                f"{context}: the known pixels around a hole of {hole.size} "
-                f"pixel(s) ({ring.size}) do not span a plane, so the "
-                "minimum-curvature surface is undefined."
-            )
-        xh, yh = _tangent_coordinates(nside, hole, hole)
-        spline = RBFInterpolator(
-            np.column_stack([xr, yr]),
-            out[ring],
-            kernel="thin_plate_spline",
-            degree=1,
-            smoothing=0.0,
-        )
-        out[hole] = spline(np.column_stack([xh, yh]))
     return out
 
 
