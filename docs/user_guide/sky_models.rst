@@ -433,7 +433,10 @@ model's ``provenance.notes`` with a report of the rows it decided.
 * ``source_sizes``: ``intrinsic`` (beam-deconvolved Gaussian sizes) or
   ``none`` (points), on TGSS, SUMSS, NVSS and VLASS. Under ``intrinsic``,
   NVSS states ``size_upper_limits`` (``zero``, ``half`` or ``limit``: how an
-  axis flagged ``<`` loads) and TGSS states ``resolved_test``
+  axis flagged ``<`` loads: as 0, half the limit, or the limit; a row whose
+  axes are both limits, which NVSS lists without a position angle, is a point
+  under ``zero`` and under ``half`` or ``limit`` a circle whose diameter is
+  half, or all, of its minor-axis limit) and TGSS states ``resolved_test``
   (``size_errors`` with ``resolved_error_multiple``, or ``flux_ratio``,
   Intema et al. 2017 Eq. 3), loading the deconvolved axes of resolved rows
   and points for the rest. TGSS sizes are deconvolved only north of the GMRT
