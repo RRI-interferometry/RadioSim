@@ -505,9 +505,13 @@ def test_unknown_row_selection_is_rejected_before_any_download(fake_vizier):
         (None, {"DupFlag": "=0,1", "MainSample": "=1"}),
         ("main_sample", {"DupFlag": "=0,1", "MainSample": "=1"}),
         ("most_reliable", {"DupFlag": "=0,1", "QualFlag": "=0"}),
+        (
+            "main_with_sidelobes",
+            {"DupFlag": "=0,1", "QualFlag": "=0,1,4,5", "SCode": "!=E"},
+        ),
         ("all", {"DupFlag": "=0,1"}),
     ],
-    ids=["default", "main_sample", "most_reliable", "all"],
+    ids=["default", "main_sample", "most_reliable", "main_with_sidelobes", "all"],
 )
 def test_rules_are_sent_to_vizier_with_the_flux_cut(
     fake_vizier, row_selection, expected_rule_filters
@@ -534,6 +538,46 @@ def test_rules_are_sent_to_vizier_with_the_flux_cut(
     assert request.row_limit == 7
     for column in expected_rule_filters:
         assert column in request.columns
+
+
+def test_quality_flag_is_a_bit_sum_and_the_fourth_selection_drops_bit_2():
+    """Gordon et al. 2021, Sect. II.3: +4 peak > total, +2 peak < 5 x local
+    rms, +1 possible sidelobe, "combined into a single integer flag value"
+    from 0 to 7. Served on CfA (3 deg cone at (150, +2), 2,423 rows,
+    2026-12-03): values 0, 1, 2, 3, 4, 5, 6; bit 4 equals Fpeak > Ftot on
+    every row and bit 2 equals Fpeak < 5 Islrms on 2,421."""
+    from radiosim.core.sky.registry import VLASS_QUALITY_BITS, VLASS_QUALITY_MAX
+
+    assert sorted(VLASS_QUALITY_BITS) == [1, 2, 4] and VLASS_QUALITY_MAX == 7
+    rule = VIZIER_POINT_CATALOGS["vlass"].row_selections["main_with_sidelobes"].rules
+    quality = next(r for r in rule if r.column == "QualFlag")
+    assert quality.keep_values == tuple(v for v in range(8) if not v & 2)
+    assert quality.vizier_constraint == "=0,1,4,5"
+
+
+def test_main_with_sidelobes_keeps_every_row_without_bit_2_or_an_empty_island(
+    fake_vizier,
+):
+    table = vlass_cone_table()
+    fake_vizier(table, honour_constraints=True)
+    sky = loader_registry.loader("vlass")(
+        flux_limit=0.0,
+        region=_cone_region(),
+        precision=PRECISION,
+        vizier_host=VIZIER_HOST,
+        **stated("vlass"),
+        row_selection="main_with_sidelobes",
+    )
+    quality = np.asarray(table["QualFlag"]).astype(int)
+    keep = (
+        ((quality & 2) == 0)
+        & (np.asarray(table["SCode"]).astype(str) != "E")
+        & (np.asarray(table["DupFlag"]) < 2)
+    )
+    expected = table[keep]
+    assert len(expected) > 0 and np.any(quality[keep] & 1)
+    assert _loaded_keys(sky) == _table_keys(expected)
+    assert "row_selection=main_with_sidelobes removed" in sky.provenance.notes
 
 
 def test_max_rows_counts_rows_that_pass_the_selection(fake_vizier):
@@ -1519,7 +1563,12 @@ def test_vlass_registry_entry_states_the_rules():
             description=info.required_row_rules[0].description,
         ),
     )
-    assert list(info.row_selections) == ["main_sample", "most_reliable", "all"]
+    assert list(info.row_selections) == [
+        "main_sample",
+        "most_reliable",
+        "main_with_sidelobes",
+        "all",
+    ]
     assert "default_row_selection" not in type(info).model_fields
     assert [r.column for r in info.row_selections["main_sample"].rules] == [
         "MainSample"

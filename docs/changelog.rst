@@ -35,7 +35,10 @@ Added
     removed (VLASS ``main_sample``, 1 deg cone at (150, +2): 11 of 103 rows,
     0.102456 Jy). VLASS ``load_duplicate_partners``, off unless written, loads
     the other copy of a duplicated component whose preferred copy is an empty
-    island or fails the selection (same cone: 1 row, 0.012143 Jy).
+    island or fails the selection (same cone: 1 row, 0.012143 Jy). A fourth
+    VLASS selection, ``main_with_sidelobes``, keeps every component without
+    the sub-5-sigma ``QualFlag`` bit (2), so possible sidelobes stay, and
+    drops empty islands (same cone: 97 rows against 92 for ``main_sample``).
   * ``source_sizes: intrinsic | none`` on TGSS, SUMSS, NVSS and VLASS. NVSS
     reads its ``l_MajAxis``/``l_MinAxis`` flags and states
     ``size_upper_limits`` (``zero``, ``half``, ``limit``); TGSS states

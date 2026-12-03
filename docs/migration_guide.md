@@ -2714,7 +2714,7 @@ one out is refused before any request, naming the choices.
 | `flux_limit` | every catalogue | 1.0 Jy, or the registry's `default_flux_limit` | the value used before |
 | `flux_quantity` | every catalogue | peak for GLEAM (`Fpwide`), VLSSr and RACS; integrated elsewhere | `peak` or `integrated` accordingly |
 | `table` | RACS | Low read sources, Mid and High components, from tables CASDA no longer serves | `sources` or `components` |
-| `row_selection` | WENSS, VLASS, MALS | `sources`, `main_sample`, DR1 `spw2`, DR2 `real` | the selection name |
+| `row_selection` | WENSS, VLASS, MALS | `sources`, `main_sample`, DR1 `spw2`, DR2 `real` | the selection name (VLASS also offers `main_with_sidelobes`) |
 | `source_sizes` | TGSS, SUMSS, NVSS, VLASS | fitted columns loaded as intrinsic sizes | `intrinsic` keeps SUMSS and VLASS; no value keeps TGSS (beam-including axes) or NVSS (upper limits as sizes) |
 | `size_upper_limits` | NVSS under `intrinsic` | limits loaded as sizes, blank angle as 0 deg | `zero`, `half` or `limit` |
 | `resolved_test` (+ `resolved_error_multiple`) | TGSS under `intrinsic` | none | `flux_ratio`, or `size_errors` with a multiple |

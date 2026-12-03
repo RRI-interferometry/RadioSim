@@ -17,6 +17,8 @@ from .catalogs import (
     SOURCE_SIZES,
     SPECTRAL_INDEX_POLICIES,
     VIZIER_POINT_CATALOGS,
+    VLASS_QUALITY_BITS,
+    VLASS_QUALITY_MAX,
     BeamConvolvedSizes,
     CatalogFluxColumn,
     CatalogSizes,
@@ -38,6 +40,7 @@ from .catalogs import (
     build_racs_aliases,
     build_vizier_family_aliases,
     diffuse_sky_loader_registration,
+    flag_values_without_bits,
     index_config_fields,
     j2000_name_position_deg,
     load_catalog_footprint_asset,
@@ -59,6 +62,9 @@ from .facade import (
 )
 
 __all__ = [
+    "VLASS_QUALITY_BITS",
+    "VLASS_QUALITY_MAX",
+    "flag_values_without_bits",
     "FLAGGED_POINTING_RULES",
     "FlaggedImage",
     "CatalogSpectralIndex",

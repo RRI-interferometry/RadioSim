@@ -549,7 +549,7 @@ and 12.143 mJy). Whether to load the copy instead is not yet decided.
 
 **Quality selection** is the ``row_selection`` option:
 
-``main_sample`` (default)
+``main_sample``
    The authors' main sample, ``MainSample = 1``: ``DupFlag < 2``,
    ``QualFlag`` 0 or 4, and not an empty island. VizieR note 11 calls it
    "suitable for most users", and it is the primary sample of Gordon et al.
@@ -559,6 +559,12 @@ and 12.143 mJy). Whether to load the copy instead is not yet decided.
    reliable measurements" (Sect. 2.3). It also drops components whose peak
    brightness exceeds their total flux (``QualFlag`` 4), which by the authors'
    inspection are 92% real, so it is less complete.
+``main_with_sidelobes``
+   The main sample's rules with the possible sidelobes kept: ``DupFlag < 2``,
+   no ``QualFlag`` bit 2 (``QualFlag`` 0, 1, 4 or 5) and not an empty island.
+   ``QualFlag`` is a bit sum, so 5 is a possible sidelobe whose peak exceeds
+   its total flux. In a 1 deg cone at (150, +2) at 2.5 mJy it loads 97 of the
+   103 rows ``all`` keeps (``main_sample`` 92); CfA, 2026-12-03.
 ``all``
    Every component, flagged or not, and empty islands. Duplicates are still
    dropped. Empty islands have zero total flux (``Ftot`` is 0.000 on all
@@ -573,8 +579,12 @@ times the local rms, and 4 when the peak exceeds the total flux (VizieR note
 10). The peak-to-ring test can flag the lobes of a bright extended source: in
 a 1 deg cone at (RA, Dec) = (10, +10) deg two components of 1131 and 954 mJy
 carry ``QualFlag = 1``, so ``main_sample`` and ``most_reliable`` both leave
-them out. Use ``all`` when bright extended emission matters more than
-excluding sidelobes.
+them out. Use ``main_with_sidelobes`` (or ``all``) when bright extended
+emission matters more than excluding sidelobes. On CfA (3 deg cone at (150,
++2), 2,423 rows, 2026-12-03) bit 4 equals ``Fpeak > Ftot`` on every row and bit
+2 equals ``Fpeak < 5 Islrms`` on all but 2; every row with bit 1 has
+``PeakToRing < 2`` and ``NNdist > 20``, though 342 rows meeting both do not
+carry it.
 
 .. code-block:: python
 

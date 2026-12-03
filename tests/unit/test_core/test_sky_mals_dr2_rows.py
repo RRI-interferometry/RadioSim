@@ -1801,7 +1801,7 @@ def test_yaml_rejects_a_selection_of_the_other_release(document):
                     "flux_limit": former_flux_limit("vlass"),
                 },
             },
-            "['all', 'main_sample', 'most_reliable']",
+            "['all', 'main_sample', 'main_with_sidelobes', 'most_reliable']",
         ),
     ],
 )

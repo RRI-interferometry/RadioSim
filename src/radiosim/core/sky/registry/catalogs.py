@@ -66,6 +66,9 @@ __all__ = [
     "RESOLVED_TESTS",
     "SIZE_UPPER_LIMIT_RULES",
     "SOURCE_SIZES",
+    "VLASS_QUALITY_BITS",
+    "VLASS_QUALITY_MAX",
+    "flag_values_without_bits",
     "FLAGGED_POINTING_RULES",
     "FlaggedImage",
     "SCREENING_CRITERIA",
@@ -1858,6 +1861,26 @@ _MALS_DR2_REAL = VizierRowRule(
 )
 
 
+#: The VLASS Quick Look Quality_flag bits (Gordon et al. 2021, Sect. II.3:
+#: "three different parameters which are combined into a single integer flag
+#: value", "an integer value between 0 and 7"): each adds its value.
+VLASS_QUALITY_BITS: dict[int, str] = {
+    1: "possible sidelobe (Peak_to_ring < 2 and more than 20 arcsec from "
+    "another component)",
+    2: "peak brightness below 5 times the local rms",
+    4: "peak brightness above the total flux density",
+}
+#: The largest Quality_flag (all three bits).
+VLASS_QUALITY_MAX = 7
+
+
+def flag_values_without_bits(bits: int, largest: int) -> tuple[int, ...]:
+    """The values 0..``largest`` of a bit-sum flag that carry none of ``bits``
+    (VizieR is sent these values; a bitwise test is not one of its
+    constraints)."""
+    return tuple(value for value in range(largest + 1) if not value & bits)
+
+
 def _mals_dr1_repeats(
     *,
     window: str,
@@ -2368,6 +2391,34 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                         column="QualFlag",
                         keep_values=(0,),
                         description="Keep rows with QualFlag = 0.",
+                    ),
+                ),
+            ),
+            # Owner D26 item 3: the main sample's rules with the possible
+            # sidelobes (bit 1) kept: only the sub-5-sigma bit (2) and empty
+            # islands are dropped. Quality_flag is a bit sum (VLASS_QUALITY_BITS).
+            "main_with_sidelobes": VizierRowSelection(
+                description=(
+                    "Components without the sub-5-sigma quality bit (QualFlag "
+                    "0, 1, 4 or 5: unflagged, possible sidelobe, peak > total, "
+                    "or both) and not empty islands: the authors' main sample "
+                    "plus the possible sidelobes (Gordon et al. 2021, Sects. "
+                    "II.3, III.4)."
+                ),
+                rules=(
+                    VizierRowRule(
+                        column="QualFlag",
+                        keep_values=flag_values_without_bits(2, VLASS_QUALITY_MAX),
+                        description=(
+                            "QualFlag without bit 2 (peak below 5 times the "
+                            "local rms): 0, 1, 4 or 5"
+                        ),
+                    ),
+                    VizierRowRule(
+                        column="SCode",
+                        exclude_value="E",
+                        allowed_values=("S", "C", "M", "E"),
+                        description="Not an empty island, SCode != E",
                     ),
                 ),
             ),
