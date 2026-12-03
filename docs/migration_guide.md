@@ -2997,7 +2997,7 @@ source now chooses the frame of the map it loads; there is no default.
 `output_frame: icrs` is the closest to the old behaviour, but its values
 change: the map is rotated at `working_nside` (the model's native NSIDE by
 default) before it is averaged down, where earlier releases averaged down
-first, and the rotation is astropy's true ICRS instead of healpy's FK5-like
+first, and the rotation is astropy's true ICRS instead of healpy's FK5 (J2000)
 frame. `output_frame: galactic` keeps the Galactic pixels and only averages;
 it is the route with no interpolation error. Combine a Galactic map with ICRS
 maps through `radiosim.core.sky.convert_healpix_frame`, or load every diffuse

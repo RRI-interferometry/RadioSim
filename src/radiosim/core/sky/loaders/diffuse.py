@@ -28,6 +28,7 @@ from ..operations.frame_conversion import (
     require_healpix_frame,
     require_working_nside,
     resample_stokes_to_frame,
+    warn_if_working_below_output,
 )
 from ..registry import DIFFUSE_MODELS, diffuse_sky_loader_registration, loader_registry
 from ..support.frequencies import validate_observation_frequencies
@@ -335,6 +336,8 @@ def load_diffuse_sky(
             native = np.asarray(pygdsm_instance.generate(freq), dtype=np.float64)
             work = int(hp.get_nside(native)) if working is None else working
             used_working_nside = work
+            if fi == 0:
+                warn_if_working_below_output(work, nside, label="load_diffuse_sky")
             temp_map, _, _, _ = resample_stokes_to_frame(
                 (native, None, None, None),
                 source_frame="galactic",
@@ -744,6 +747,7 @@ def load_pysm3(
 
     if working is None:
         working = pysm3_native_nside(components_list)
+    warn_if_working_below_output(working, nside, label="load_pysm3")
 
     try:
         pysm_sky = pysm3.Sky(nside=working, preset_strings=components_list)

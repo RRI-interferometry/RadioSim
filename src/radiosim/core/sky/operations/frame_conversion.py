@@ -2,8 +2,8 @@
 
 The rotation between the two frames is astropy's Galactic-to-ICRS matrix
 (true ICRS, including the FK5-to-ICRS frame bias), not healpy's built-in
-``coord=["G", "C"]`` matrix, whose equatorial frame is FK5-like and differs
-from ICRS by 1.58e-7 rad.
+``coord=["G", "C"]`` matrix, whose equatorial frame is FK5 (J2000) and
+differs from ICRS by that bias, 1.5356e-7 rad (31.67 mas).
 
 A map is rotated at a *working resolution* and then brought to its output
 NSIDE with ``healpy.ud_grade``, which averages child pixels on a downgrade:
@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import functools
 import importlib
+import logging
 from typing import Any, Literal
 
 import numpy as np
@@ -43,6 +44,8 @@ from ..containers.constants import (
 from ..containers.model import SkyModel
 from ..support.healpix_geometry import pixel_solid_angle
 from ..support.healpy import lazy_healpy as hp
+
+logger = logging.getLogger(__name__)
 
 HealpixFrame = Literal["icrs", "galactic"]
 HEALPIX_FRAMES: tuple[HealpixFrame, ...] = ("icrs", "galactic")
@@ -83,6 +86,19 @@ def require_working_nside(value: object, *, label: str) -> int | None:
     if nside < 1 or nside & (nside - 1):
         raise ValueError(f"{label} must be a power-of-two integer NSIDE, got {nside}")
     return nside
+
+
+def warn_if_working_below_output(working_nside: int, nside: int, *, label: str) -> None:
+    """Log a warning when a map is worked on coarser than its output NSIDE."""
+    if working_nside < nside:
+        logger.warning(
+            "%s: working_nside %d is below the output NSIDE %d; the map is "
+            "rotated at %d and then upgraded by pixel duplication.",
+            label,
+            working_nside,
+            nside,
+            working_nside,
+        )
 
 
 @functools.cache
@@ -158,8 +174,18 @@ def rotate_linear_polarization(
     weights: on an exact l = 2 spin-2 field (a constant tensor projected on
     the local North/East basis) the transform round trip then holds to
     1.4e-11 of the field's peak at NSIDE 256, against 2.5e-3 at NSIDE 64 and
-    256 with healpy's default of three Jacobi iterations. healpy reads or
-    downloads the weight file for the NSIDE; without it the call raises.
+    256 with healpy's default of three Jacobi iterations. The l = 2 field
+    rotates to 4.1e-13 of its peak at NSIDE 32 to 128. A field with more
+    structure does less well at this band limit: over 20 random fields of the
+    form tensor field times ``(a.n)**3`` (l up to 5), the largest error is a
+    median 1.2e-3 of the peak at NSIDE 32 (2.4e-3 at worst), 5.4e-4 at 64
+    (2.2e-3) and 2.3e-4 at 128 (6.9e-4), largest near the poles.
+
+    healpy reads the weight file for the NSIDE from its cache or downloads
+    it, outside RadioSim's offline policy. healpy publishes no weight file
+    below NSIDE 32, and when the file is missing or cannot be fetched healpy
+    logs a warning and proceeds without weights: the l = 2 field then rotates
+    only to 3.9e-3 of its peak at NSIDE 16 (4.3e-3 at NSIDE 8).
     """
     i_row = np.asarray(stokes_i, dtype=np.float64)
     nside = int(hp.get_nside(i_row))
@@ -255,6 +281,14 @@ def convert_healpix_frame(
     full-sky monopole is re-measured on the first channel, and the note
     records the conversion.
 
+    Converting a map that was already averaged down rotates it after the
+    average, the order the diffuse loaders' ``icrs`` route avoids: a Haslam
+    150 MHz map loaded with ``output_frame="galactic"`` at NSIDE 64 and
+    converted here differs from the ``icrs`` load by 1.7e-2 rms relative
+    (1.5e-2 with ``working_nside=512``), while the native NSIDE-512 Galactic
+    map converted and then averaged to 64 equals it. Convert at the native
+    NSIDE, or load in the frame you need.
+
     Raises
     ------
     ValueError
@@ -294,6 +328,7 @@ def convert_healpix_frame(
         raise ValueError("convert_healpix_frame requires a model with a precision.")
     nside = healpix.nside
     working = nside if working is None else working
+    warn_if_working_below_output(working, nside, label="convert_healpix_frame")
     nested = healpix.is_nested
     planck = model.brightness_conversion == BrightnessConversion.PLANCK
     frequencies = np.asarray(healpix.frequencies, dtype=np.float64)

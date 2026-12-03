@@ -1337,8 +1337,8 @@ default:
   polarized and unpolarized PySM3 loads give the same Stokes I.
 
 The rotation is astropy's Galactic-to-ICRS transform (true ICRS), not
-healpy's ``coord=["G", "C"]``, whose equatorial frame is FK5-like and 1.58e-7
-rad (32.5 mas) from ICRS. healvis uses healpy's frame, so its diffuse
+healpy's ``coord=["G", "C"]``, whose equatorial frame is FK5 (J2000), 1.5356e-7
+rad (31.67 mas, the FK5-to-ICRS frame bias) from ICRS. healvis uses healpy's frame, so its diffuse
 visibilities no longer agree with RadioSim's to the last digits.
 
 ``working_nside`` defaults to the model's native NSIDE (GSM2008 and Haslam
@@ -1379,6 +1379,22 @@ working_nside=None)`` performs the same rotation on a loaded full-sky map
 (pixel rotation for I and V, spin-2 harmonic rotation for Q/U, Planck
 Stokes I in intensity), so a Galactic map can be combined with ICRS
 components in Python. Its ``working_nside`` defaults to the map's own NSIDE.
+Converting a map that was already averaged down rotates after the average:
+a Haslam 150 MHz map loaded with ``output_frame: galactic`` at NSIDE 64 and
+then converted differs from the ``icrs`` load by 1.7e-2 rms relative (1.5e-2
+with ``working_nside=512``), the error the ``icrs`` route removes. Convert
+the native-NSIDE map (512 for Haslam; converted and then averaged to 64 it
+equals the ``icrs`` load), or load in the frame you need.
+
+The Q/U rotation integrates with healpy's pixel weights. healpy reads the
+weight file for the working NSIDE from its cache or downloads it, which
+``execution.offline`` does not govern; the files for NSIDE 4096 and 8192 are
+large. healpy publishes no weight file below NSIDE 32: there, or when the
+file cannot be fetched, healpy logs a warning and rotates without weights,
+and an exact l = 2 test field then comes back to 3.9e-3 of its peak (NSIDE
+16) instead of 4.1e-13. A ``working_nside`` below the output NSIDE is
+accepted, with a warning: the map is rotated at that NSIDE and then upgraded
+by pixel duplication.
 
 HEALPix maps in different frames cannot be combined, so a document whose
 sources fix two frames (a Galactic diffuse source with an ICRS one, a

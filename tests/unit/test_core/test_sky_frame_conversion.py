@@ -22,7 +22,7 @@ Oracles, independent of the code under test:
 * the Planck law written out here.
 
 The parent commit had no ``output_frame``: it averaged the native map down
-to the target NSIDE first and then rotated it with healpy's FK5-like G->C
+to the target NSIDE first and then rotated it with healpy's FK5 (J2000) G->C
 matrix, and its polarized PySM3 path rotated Stokes I by harmonics while the
 unpolarized one used pixels. Tests that state a parent behaviour fail on it
 for that reason; the rest fail on it because the option or function is
@@ -124,19 +124,25 @@ def _tensor_qu(
     return q, u
 
 
-def _astropy_galactic_to_icrs() -> np.ndarray:
-    """R with v_icrs = R v_gal, from SkyCoord transforms of three directions."""
+def _astropy_rotation(source: Any, target: Any) -> np.ndarray:
+    """R with v_target = R v_source, from SkyCoord transforms of three axes."""
     axes = np.eye(3)
     lon = np.arctan2(axes[1], axes[0])
     lat = np.arcsin(axes[2])
-    icrs = _skycoord()(l=lon, b=lat, unit="rad", frame="galactic").icrs
+    moved = _skycoord()(lon, lat, unit="rad", frame=source).transform_to(target)
+    lon_out, lat_out = moved.data.lon.rad, moved.data.lat.rad
     return np.array(
         [
-            np.cos(icrs.dec.rad) * np.cos(icrs.ra.rad),
-            np.cos(icrs.dec.rad) * np.sin(icrs.ra.rad),
-            np.sin(icrs.dec.rad),
+            np.cos(lat_out) * np.cos(lon_out),
+            np.cos(lat_out) * np.sin(lon_out),
+            np.sin(lat_out),
         ]
     )
+
+
+def _astropy_galactic_to_icrs() -> np.ndarray:
+    """R with v_icrs = R v_gal (astropy)."""
+    return _astropy_rotation("galactic", "icrs")
 
 
 def _tensor() -> np.ndarray:
@@ -316,6 +322,22 @@ def test_a_working_nside_sets_where_the_rotation_is_done(
 
 
 @pytest.mark.usefixtures("fake_pygdsm")
+def test_a_working_nside_below_the_output_is_warned_about(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import logging
+
+    with caplog.at_level(logging.WARNING):
+        _ = _load_haslam(output_frame="icrs", working_nside=8)
+    (record,) = [r for r in caplog.records if "working_nside 8" in r.getMessage()]
+    assert "below the output NSIDE 16" in record.getMessage()
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        _ = _load_haslam(output_frame="icrs", working_nside=32)
+    assert not [r for r in caplog.records if "working_nside" in r.getMessage()]
+
+
+@pytest.mark.usefixtures("fake_pygdsm")
 def test_the_output_frame_is_required_and_checked() -> None:
     with pytest.raises(TypeError, match="output_frame"):
         _ = _load_haslam()
@@ -325,16 +347,30 @@ def test_the_output_frame_is_required_and_checked() -> None:
         _ = _load_haslam(output_frame="icrs", working_nside=48)
 
 
+def _rotation_angle(rotation: np.ndarray) -> float:
+    """Angle of a 3x3 rotation from its antisymmetric part, well conditioned
+    for a small angle (``arccos`` of the trace is not: near 1 its argument
+    carries ~100 ulp of rounding)."""
+    return float(np.arcsin(np.linalg.norm(rotation - rotation.T) / (2 * np.sqrt(2))))
+
+
 def test_the_rotation_matrix_is_astropys_icrs_not_healpys_fk5_frame() -> None:
+    """healpy's G->C is astropy's Galactic -> FK5 (J2000); the code's matrix is
+    Galactic -> ICRS. They differ by astropy's FK5 -> ICRS frame bias,
+    1.5356e-7 rad (31.67 mas)."""
+    from astropy.coordinates import FK5, ICRS
+
     from radiosim.core.sky import galactic_to_icrs_matrix
 
     matrix = galactic_to_icrs_matrix()
-    expected = _astropy_galactic_to_icrs()
-    assert np.abs(matrix - expected).max() < 1e-15
+    assert np.abs(matrix - _astropy_galactic_to_icrs()).max() < 1e-15
     healpy_matrix = hp.Rotator(coord=["G", "C"]).mat
-    turn = matrix @ healpy_matrix.T
-    angle = np.arccos(np.clip((np.trace(turn) - 1.0) / 2.0, -1.0, 1.0))
-    assert 1.5e-7 < angle < 1.65e-7  # 32.5 mas: FK5-like frame vs ICRS
+    to_fk5 = _astropy_rotation("galactic", FK5(equinox="J2000"))
+    assert np.abs(healpy_matrix - to_fk5).max() < 1e-15
+    bias = _rotation_angle(_astropy_rotation(FK5(equinox="J2000"), ICRS()))
+    angle = _rotation_angle(matrix @ healpy_matrix.T)
+    assert angle == pytest.approx(bias, rel=1e-6)
+    assert angle == pytest.approx(1.5356e-7, rel=1e-4)
 
 
 # --------------------------------------------------------------------------- #
@@ -370,8 +406,8 @@ def test_pysm3_icrs_polarization_is_the_rotated_tensor_field(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The spin-2 rotation reproduces the exact l = 2 field in ICRS to 1e-10
-    of its peak. Parent: 1.5e-7 of the peak, from healpy's FK5-like matrix
-    (1.58e-7 rad from ICRS)."""
+    of its peak. Parent: 1.5e-7 of the peak, from healpy's FK5 (J2000)
+    matrix (1.5356e-7 rad from ICRS)."""
     _ = _install_fake_pysm3(monkeypatch, _pysm_emission, max_nside=32)
     sky = load_pysm3(
         components="s1",
@@ -392,6 +428,42 @@ def test_pysm3_icrs_polarization_is_the_rotated_tensor_field(
     assert sky.healpix.tangent_polarization_frame == TangentPolarizationFrame.canonical(
         "icrs"
     )
+
+
+def test_the_q_u_rotation_runs_at_the_documented_band_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``lmax = 3 * nside - 1`` with healpy's pixel weights, as documented; and
+    the documented accuracy for structure up to l = 5: this tensor field times
+    ``(a.n)**3``, analytic in both frames, comes back to 7.1e-4 of its peak at
+    NSIDE 64 (the documented range over 20 such fields is 5.4e-4 median,
+    2.2e-3 at worst)."""
+    from radiosim.core.sky import rotate_linear_polarization
+
+    calls: list[dict[str, Any]] = []
+    real_map2alm = hp.map2alm
+
+    def recording(maps: Any, **kwargs: Any) -> Any:
+        calls.append(kwargs)
+        return real_map2alm(maps, **kwargs)
+
+    monkeypatch.setattr(hp, "map2alm", recording)
+    vectors = _pixel_vectors(64)
+    direction = np.array([0.3, -0.5, 0.81])
+    direction /= np.linalg.norm(direction)
+    q_in, u_in = _tensor_qu(_tensor(), vectors)
+    weight = (direction @ vectors) ** 3
+    to_icrs = _astropy_galactic_to_icrs()
+    q_out, u_out = rotate_linear_polarization(
+        np.zeros_like(q_in), q_in * weight, u_in * weight, to_icrs
+    )
+    (call,) = calls
+    assert call["lmax"] == 3 * 64 - 1 and call["use_pixel_weights"] is True
+    q_true, u_true = _tensor_qu(to_icrs @ _tensor() @ to_icrs.T, vectors)
+    weight_true = ((to_icrs @ direction) @ vectors) ** 3
+    q_true, u_true = q_true * weight_true, u_true * weight_true
+    error = np.hypot(q_out - q_true, u_out - u_true).max()
+    assert error < 1e-3 * np.hypot(q_true, u_true).max()
 
 
 def test_pysm3_galactic_route_keeps_galactic_pixels_and_basis(

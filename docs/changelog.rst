@@ -33,8 +33,8 @@ Added
   visibility computed from one changes; no characterization pin loads a
   diffuse model.
 - The Galactic-to-ICRS rotation is astropy's (true ICRS), replacing healpy's
-  ``coord=["G", "C"]`` matrix, whose FK5-like equatorial frame is 1.58e-7 rad
-  from ICRS.
+  ``coord=["G", "C"]`` matrix, whose equatorial frame is FK5 (J2000), 1.5356e-7
+  rad (31.67 mas, astropy's FK5-to-ICRS frame bias) from ICRS.
 - PySM3's polarized and unpolarized loads give the same Stokes I. The
   polarized path rotated I by spherical harmonics and the unpolarized one by
   pixels; on PySM3 ``s1`` at 150 MHz and NSIDE 64 the two differed by
@@ -42,7 +42,14 @@ Added
   rotated by spin-2 harmonics with healpy's pixel weights (``map2alm``,
   ``rotate_alm``, ``alm2map`` at ``lmax = 3 * NSIDE - 1``): on the exact
   l = 2 spin-2 field of a constant tensor the rotated Q/U match the field in
-  ICRS to 4.1e-13 of its peak at NSIDE 32 to 128.
+  ICRS to 4.1e-13 of its peak at NSIDE 32 to 128. Fields with structure up
+  to l = 5 (20 random tensor fields times ``(a.n)**3``) come back with a
+  largest error of, in median, 1.2e-3 of the peak at NSIDE 32 (2.4e-3 at
+  worst), 5.4e-4 at 64 (2.2e-3) and 2.3e-4 at 128 (6.9e-4), largest near the
+  poles. healpy
+  publishes no pixel-weight file below NSIDE 32 and there proceeds without
+  weights (with a logged warning): the l = 2 field then rotates to 3.9e-3 of
+  its peak at NSIDE 16.
 - ``convert_healpix_frame(model, "icrs" | "galactic", working_nside=None)``
   converts a loaded full-sky HEALPix map between the two frames (pixel
   rotation for I and V, spin-2 harmonic rotation for Q/U, Planck Stokes I in
