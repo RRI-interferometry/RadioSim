@@ -1013,13 +1013,8 @@ What breaks, and the edit for each:
   that names neither keeps its fingerprint. A former `jones.P` run's
   `jones_sha256` changes, because the `P` block is no longer in its Jones
   record.
-- **`mmode` still reads an omitted frame as `celestial`**, also for a sky with
-  Stokes Q or U. This differs from `rime`, which rejects that run. The `mmode`
-  refusal arrives with queue row 103, because the governed m-mode
-  characterization pins run polarized skies without a frame. Name
-  `frame: celestial` now to keep such a document valid after that change.
-  `mmode` accepts `celestial` and rejects `az_za` and `ludwig3`
-  (`mmode_receptor_frame`).
+- **`mmode` applies the same rule and the same three frames**; see
+  "m-mode: receptor frames, full-efield beams, Gaussians and Q/U transport".
 - **`ParallacticAngleJones`** is now built by the solver from the frame, not
   from a `jones:` block: its constructor takes `latitude_rad`, `frame` and one
   `ReceptorFrameAntenna` per antenna row (`radiosim.core.receptor.receptor_frame_plan`).
@@ -1897,7 +1892,46 @@ the set of services a configuration will actually reach. A custom loader that
 imports a network client and declares no service is now a test failure, not a
 silent one.
 
+## m-mode: receptor frames, full-efield beams, Gaussians and Q/U transport (2026-12-03)
+
+The `mmode` solver now runs every `receptors.frame`, the analytic `short_dipole`
+and BeamFITS beams under `uvbeam_peak_common_v1`, aperture-physics legs and
+Zernike surfaces, Gaussian sources and rows with `fixed_polarization_mask`, and
+it rotates catalogue Q and U from ICRS into its frozen `CIRS(t0)` basis. What to
+change:
+
+- **Name `receptors.frame` in a polarized `mmode` document** (and in one whose
+  antennas the frame would not rotate alike), as under `rime`. Without it the
+  run is rejected after the sky loads (`ReceptorFrameRequiredError`); it used to
+  run as `celestial`. `frame: celestial` keeps the earlier receptor model.
+- **Write `harmonic_convention: radiosim.shaw-polarized-harmonics.v2`** in
+  `execution.mmode`; `v1` is rejected. The linear field `Q_H + i U_H` is now
+  expanded in spin `-2` harmonics, which a smooth polarization field is
+  band-limited in. Packed polarized coefficients from `v1` are not
+  interchangeable with `v2` ones.
+- **Expect every m-mode `scientific_sha256` to change**, and polarized results
+  to change by the Q/U transport (about `2 chi` of the linear polarization,
+  `chi` the ICRS-to-CIRS North angle: 1.29e-3 rad at RA 30, Dec -25 deg and
+  7.7e-3 rad at RA 60, Dec -75 deg for 2025-01-01) as well as by the frame.
+- **Issue codes removed**: `mmode_receptor_frame`, `mmode_short_dipole`,
+  `mmode_aperture_physics`, `mmode_point_morphology` and
+  `mmode_fixed_polarization` are no longer raised. `mmode_public_beam` now
+  means `beams.squint` only. New: `mmode_gaussian_extent`, a Gaussian too
+  extended for its orthographic tangent plane.
+- **`az_za` under `mmode`** is accepted, but its frame is singular at the
+  zenith, where the beam peaks, and the truncation gate refused it on the test
+  fixture (horizon-free shell 4.0e-3 Jy against a 1.4e-8 Jy limit). Use `rime`
+  or `ludwig3` for it.
+- **Gaussian sources** are integrated on the sphere; `rime` applies the flat
+  Fourier envelope at the source centre, so the two solvers differ for an
+  extended source by the beam's and the `w` term's variation across it.
+- **`MModeSimulator` API**: `receptor_frame_issues`, `short_dipole_issues`,
+  `aperture_physics_issues` and their codes are removed;
+  `static_public_capability_issues` lost its `receptors` keyword.
+
 ## m-mode refuses aperture-physics legs and surfaces (2026-12-02)
+
+Lifted on 2026-12-03: see the m-mode entry above.
 
 Under `execution.simulator: mmode`, `Simulator.run()` now raises
 `UnsupportedConfigError` (`mmode_aperture_physics`, path
@@ -1918,6 +1952,8 @@ lifts it with a test; it is applied by `MModeSimulator.solve()` and by
 `scientific_sha256` changes for documents that still run.
 
 ## m-mode refuses Gaussian point sources (2026-12-02)
+
+Lifted on 2026-12-03: see the m-mode entry above.
 
 Under `execution.simulator: mmode`, `Simulator.run()` now raises
 `UnsupportedConfigError` for a point source whose major axis is greater than

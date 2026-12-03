@@ -1082,14 +1082,12 @@ azimuth, and the parked angle adds to it.
 There is no ``jones.P`` block any more; a document that still writes one is
 rejected with guidance naming ``receptors.frame``.
 
-Under ``execution.simulator: mmode`` an omitted frame is still read as
-``celestial``, also for a sky with Stokes Q or U. This differs from ``rime``,
-which rejects such a run (``ReceptorFrameRequiredError``). The ``mmode``
-refusal arrives with the governed m-mode change (queue row 103), because the
-governed m-mode characterization pins run polarized skies without a frame;
-name ``frame: celestial`` now to keep a polarized ``mmode`` document valid
-after it. ``celestial`` is accepted, and ``az_za`` and ``ludwig3`` are rejected
-(``mmode_receptor_frame``) until that change adds them.
+The ``mmode`` solver applies the same rule (an omitted frame where it matters
+is rejected with ``ReceptorFrameRequiredError``) and the same three frames,
+through the ``rime`` solver's own frame term, re-expressed in its frozen
+``CIRS(t0)`` basis. ``az_za`` is singular at the zenith, the beam's peak, and
+the m-mode truncation gate refused it on the test fixture; see
+:doc:`configuration`.
 
 Rejections
 ~~~~~~~~~~

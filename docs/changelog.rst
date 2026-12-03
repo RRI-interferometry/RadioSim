@@ -9,6 +9,113 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **Breaking:** the ``mmode`` solver gains the receptor frames, full 2x2 beams,
+  Gaussian sources and the ICRS-to-CIRS transport of Q and U (owner decisions
+  D01, D02, D13, D14, R2 and R5-1; queue row 103, stage A). Every m-mode
+  ``scientific_sha256`` changes: the m-mode solver modules hash their own
+  source bytes into the frame certificate, and the input identity now records
+  the receptor frame, mount and full-efield flag of every antenna.
+
+  - **Receptor frames.** ``receptors.frame`` (``celestial``, ``az_za``,
+    ``ludwig3``) acts under ``mmode`` as under ``rime``, through the ``rime``
+    solver's own frame term. The m-mode kernel states the coherency in the
+    frozen ``CIRS(t0)`` North/East pair of each direction; a receptor fixed to
+    the ground is carried into it by the angle between the frozen CIRS pole
+    and the site's geodetic pole. ``mmode_receptor_frame`` is gone.
+  - **The frame is required under** ``mmode`` **too** where it can change the
+    result (a sky with Stokes Q or U, or antennas the frame would not rotate
+    alike): an omitted frame is rejected after the sky loads with
+    ``ReceptorFrameRequiredError``, where ``mmode`` used to read it as
+    ``celestial``. The characterization families ``mmode_point_full_stokes``
+    and ``mmode_circular_receptor`` now name ``frame: celestial``.
+  - **Full-efield beams.** The analytic ``short_dipole`` and BeamFITS beams
+    under ``uvbeam_peak_common_v1`` run under ``mmode``
+    (``mmode_short_dipole`` is gone; ``mmode_public_beam`` now refuses
+    ``beams.squint`` only). The certificate bounds such a beam by its largest
+    operator norm on the native grid (the short dipole by 1).
+  - **Aperture physics.** Support legs and Zernike surfaces run under ``mmode``
+    (``mmode_aperture_physics`` is gone).
+  - **Gaussian sources.** A source with a major axis above zero is the
+    ``rime`` solver's elliptical Gaussian written on the sphere through the
+    orthographic coordinates of its ICRS tangent plane (flux element
+    ``S G(l, m) dl dm``, polarization parallel-transported from the centre),
+    integrated as a Gauss-Hermite cloud whose order per axis bounds the
+    relative error of ``exp(i k x)`` by ``2**-60``. ``mmode_point_morphology``
+    is gone; a malformed shape is still refused, and a Gaussian too extended
+    for its tangent plane is refused by name (``mmode_gaussian_extent``).
+  - **Q/U transport (D13).** Catalogue Q and U are rotated from each source's
+    ICRS basis into the frozen ``CIRS(t0)`` basis before the spin expansion,
+    with the image of ICRS North under the exact derivative of Astropy's
+    ICRS-to-CIRS map (``icrs_to_cirs_tangent_angle``, sharing the derivative
+    code with the ``rime`` solver's transport). The ledger, the certificate's
+    direct oracle and the input identity read the transported values.
+  - **Fixed polarization.** Rows marked ``fixed_polarization_mask`` (a BBS file
+    read with ``polarization_spectrum: fixed``) keep Q, U and V in Jy under
+    ``mmode`` too (``mmode_fixed_polarization`` is gone).
+  - **Spin pairing (harmonic convention v2).** The linear field
+    ``Q_H + i U_H`` is expanded in spin ``-2`` harmonics and its conjugate in
+    spin ``+2``; ``execution.mmode.harmonic_convention`` is now
+    ``radiosim.shaw-polarized-harmonics.v2`` and ``v1`` is rejected. Under the
+    old pairing a smooth polarization field converged as ``1/l``: the
+    projection of one fixed vector onto the sky, exactly degree 2 in the
+    spin ``-2`` harmonics (coefficients at most 2.3e-15 above ``l = 2``), had
+    coefficients 1.3e-2 at ``l = 40`` in the spin ``+2`` ones, and the
+    short-dipole kernel's spin-2 transfer fell to 6.5e-15 by ``l = 24`` with
+    the new pairing against 1.9e-2 at ``l = 40`` with the old (quadrature
+    ``nside`` 32). Point-source results converge to the same limit either way.
+  - **Horizon-free tier for** ``ludwig3``. The truncation gate's horizon-free
+    shell samples a beam at ``abs(alt)``; for a ``ludwig3`` antenna it now also
+    multiplies the response by ``1 - (1 - u)**8``, exactly 1 on the visible sky
+    and zero at the antipode of the boresight, where Ludwig's frame is
+    singular.
+
+  Measured on a three-antenna fixture (baselines 4.0, 3.4 and 3.9 m, 2.5 m
+  dishes, 50 MHz, latitude -30.7 deg, two circumpolar sources at declinations
+  -75 and -62 deg, 49 sidereal samples):
+
+  - **Against an independent direct sum, horizon-free** (``lmax = 24``,
+    quadrature ``nside`` 16; frames from 3D vectors, the transport angle from
+    Astropy central differences, Gaussians from a polar quadrature with
+    Rodrigues transport; largest difference relative to the largest
+    visibility): 2.6e-13 for the polarized short dipole, 3.7e-14 unpolarized,
+    3.8e-14 for two Gaussians (FWHM 2 x 1 and 1.5 x 0.67 deg) in Stokes I,
+    4.4e-14 for them polarized on the dipole, and 3.8e-14 for an aperture with
+    two support legs, a coma and a defocus mode; the solver's own kernel along
+    the sources' paths matches it to 2.8e-13 to 2.9e-13 for ``celestial``,
+    ``az_za`` and ``ludwig3``. Against this sum, the Gaussians as points miss
+    by 1.4e-3 and 1.3e-3, the run without the transport by 1.8e-3 and with the
+    transport's sign reversed by 3.6e-3.
+  - **Public runs** (``lmax = mmax = 16``, quadrature ``nside`` 8; largest
+    visibility 0.82 to 1.58 Jy): ``celestial``, ``ludwig3``, the short dipole,
+    the Gaussians in Stokes I, the Gaussians polarized under ``ludwig3``, and
+    the aperture pass the gate (horizon-free shell 5.5e-13, 1.22e-8, 7.8e-13,
+    2.5e-13, 1.19e-8 and 3.3e-13 Jy against limits of 1.0e-8 to 1.6e-8 Jy;
+    convergence factors 3.34, 3.35, 3.03, 2.88, 3.34 and 3.04). ``az_za`` is
+    refused by it (horizon-free shell 4.0e-3 Jy against 1.4e-8), its frame
+    being singular at the zenith, the beam's peak. Against ``rime`` at the same
+    exposure-averaged UTC grid the m-mode cubes differ by 0.08 to 0.17 Jy,
+    which equal the gate's own truncation deficits at this ``lmax``; an
+    independent direct sum with the horizon, through the frozen frame, differs
+    from each m-mode cube by that deficit (to 4e-13 Jy for the ``celestial``,
+    ``ludwig3`` and dipole point skies; to 9e-8 Jy for the Gaussians, whose
+    outer quadrature points set during some exposures, which that sum's fixed
+    16-node time rule does not split) and from ``rime`` by 9.5e-6 Jy for those
+    point skies (6.0e-6 to 7.4e-6 relative, the frozen-frame floor) and by
+    4.8e-4 and 5.5e-4 Jy for the
+    Gaussians (4.1e-4 and 3.9e-4 relative), ``rime``'s flat envelope ignoring
+    the beam's and the ``w`` term's variation across 2-degree sources. A
+    Gaussian run costs more: 1039 s against about 200 s for the same sources
+    as points, every quadrature point being a direction of the certificate.
+  - **Characterization pins moved** (``scientific_sha256``, osx-arm64-py311):
+    ``mmode_single_scalar_mode`` ``3bb674a9...`` to ``7ed6b7da...``,
+    ``mmode_point_stokes_i`` ``aa1fb642...`` to ``10b9c778...``,
+    ``mmode_point_full_stokes`` ``e10c8bb8...`` to ``3862fc18...``,
+    ``mmode_circular_receptor`` ``1e68c61d...`` to ``755702b8...``; and the
+    point-only run of ``test_mmode_point_shapes.py`` ``ae648cc8...`` to
+    ``6989e1b2...``. The two scalar families' cubes and gate statistics are
+    unchanged (the Stokes-I family cube is bit-identical); the two polarized
+    families' cubes move by 1.3e-2 and 1.4e-2 of their largest visibility.
+
 - **Breaking:** the receptor frame of a scalar beam is one array-wide setting,
   ``receptors.frame``: ``celestial``, ``az_za`` or ``ludwig3``, with no default
   (owner decisions D01 and D02; queue row 100, rime side). It is the
@@ -30,13 +137,8 @@ Added
   - The frame is required where it can change the result: a sky with Stokes
     Q or U, or antennas that would not all be rotated alike. Such a ``rime``
     run that omits it is rejected after the sky loads
-    (``ReceptorFrameRequiredError``). ``mmode`` differs: it still reads an
-    omitted frame as ``celestial``, also for a sky with Stokes Q or U, so a
-    polarized ``mmode`` run without the frame is accepted where the same
-    ``rime`` run is rejected. The ``mmode`` refusal arrives with queue row 103,
-    because the governed m-mode characterization pins run polarized skies
-    without a frame. ``mmode`` accepts ``celestial`` and rejects ``az_za`` and
-    ``ludwig3`` (``mmode_receptor_frame``).
+    (``ReceptorFrameRequiredError``); the ``mmode`` side is in the entry
+    above.
   - ``parked_feed_angle_deg`` (default block or override) is required under
     ``ludwig3`` for every ``alt-az`` or Nasmyth antenna whose boresight is
     exactly the zenith, and rejected wherever it is not read
@@ -69,7 +171,7 @@ Added
   ``E = C^dagger Rot(chi) J_native R(psi(s))`` with the dipoles turned to the
   receptor feed rotation. Linear receptors and a ``fixed`` or unspecified
   mount only; ``squint``, ``surface_error`` and ``aperture_physics`` are
-  refused; ``mmode`` refuses it (``mmode_short_dipole``). The name was used by
+  refused; ``mmode`` runs it too (entry above). The name was used by
   a removed scalar beam type (see the migration guide). Verification: the
   native field equals pyuvdata 3.2.1's ``ShortDipoleBeam`` to within 7.5e-16
   (500 random directions), and ``C E`` equals the dipole axes dotted into
@@ -139,8 +241,8 @@ Added
     them fixed in Jy, OSKAR scales them with Stokes I, as RadioSim did. Such a
     row that loaded before needs it now. ``PointSourceData`` gains
     ``fixed_polarization_mask`` for the DP3 reading; the ``rime`` solver
-    evaluates it on the NumPy, JAX and Dask backends, ``mmode`` refuses it
-    (``mmode_fixed_polarization``), and HEALPix materialization and
+    evaluates it on the NumPy, JAX and Dask backends, ``mmode`` evaluates it
+    too (entry above), and HEALPix materialization and
     combination, catalog-guided bright-source subtraction and ``to_pyradiosky``
     refuse it by name. ``write_bbs`` writes a fixed row with an empty
     ``RotationMeasure`` where the file has that column, and refuses a model

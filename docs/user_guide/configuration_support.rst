@@ -120,27 +120,26 @@ cross-hand phase and delay (``X``), troposphere (``T``), ionosphere (``Z``),
 and the two baseline-dependent terms ``M`` and ``Q``; all of them are
 configured under ``jones``, supported by ``rime``, and documented in
 :doc:`jones_terms`. The receptor frame (the ``P`` slot: ``celestial``,
-``az_za`` or ``ludwig3``) is set by ``receptors.frame``; ``rime`` supports all
-three, ``mmode`` only ``celestial``. ``mmode`` still reads an omitted frame as
-``celestial`` even for a sky with Stokes Q or U, where ``rime`` rejects the run;
-the ``mmode`` refusal arrives with queue row 103. Elliptical or non-orthogonal feed pairs,
+``az_za`` or ``ludwig3``) is set by ``receptors.frame``; both solvers support
+all three and reject an omitted frame where it changes the result (the
+m-mode truncation gate refused ``az_za`` on the test fixture, see
+:doc:`configuration`). Elliptical or non-orthogonal feed pairs,
 single-feed and multi-feed antennas, and a frequency- or time-dependent receptor
 basis are not implemented. Arbitrary BeamFITS variants and explicit Measurement
 Set phase centres are also not implemented; worker policy is configurable
 through ``execution.sky_loading`` and ``execution.solver``.
 
-The registered ``mmode`` forward model supports point-source skies with simple
-power-law spectra, scalar beams, and no optional Jones terms. At ``run()``,
-after setup but before solver computation, ``UnsupportedConfigError`` rejects
+The registered ``mmode`` forward model supports point and Gaussian sources with
+simple power-law spectra, scalar beams (aperture physics included), full-efield
+beams (``short_dipole`` and BeamFITS under ``uvbeam_peak_common_v1``), the
+three receptor frames, and no optional Jones terms. At ``run()``, after setup
+but before solver computation, ``UnsupportedConfigError`` rejects
 HEALPix-bearing skies, optional Jones inventories, sampled per-channel Stokes
 spectra, log-polynomial and ordinary-polynomial (BBS ``LogarithmicSI=false``)
-spectra, nonzero intrinsic RM, non-scalar beams
-(``beams.squint`` or full-efield FITS normalization
-``uvbeam_peak_common_v1``), Gaussian point sources (major axis greater than
-zero), malformed source shapes, and ``beams.aperture_physics`` with support
-legs or a Zernike surface. See :doc:`configuration` for the exact issue codes.
-Use ``rime`` for these inputs, except a malformed source shape, which needs
-correcting.
+spectra, nonzero intrinsic RM, ``beams.squint``, malformed source shapes, and
+Gaussian sources too extended for their tangent plane. See
+:doc:`configuration` for the exact issue codes. Use ``rime`` for these inputs,
+except a malformed source shape, which needs correcting.
 
 Receptor support by mode
 ------------------------
