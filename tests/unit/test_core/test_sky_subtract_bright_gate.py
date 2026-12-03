@@ -696,14 +696,16 @@ def test_removing_more_than_the_catalog_flux_is_reported() -> None:
     assert entry.removed_jy[0] == pytest.approx(100.0 - _flux_jy(cleaned), abs=1e-9)
 
 
-def test_blended_pair_that_does_not_add_up_is_reported() -> None:
+def test_pair_with_overlapping_patches_is_fitted_together() -> None:
+    """Fitted apart, each fit held part of the other and 40 Jy or more stayed."""
     dec = np.array([DEC[0], DEC[0] + 3.0 * RESOL])
     ra = np.array([RA[0], RA[0]])
     flux = np.array([100.0, 60.0])
     sky = _sky(list(zip(ra, dec, flux, strict=True)), (150e6,))
     cleaned = _subtract(sky, catalog=_catalog(ra, dec, flux))
-    assert _flux_jy(cleaned) > 4.0 * LIMIT_JY
-    assert [u.reason for u in _report(cleaned).unremoved] == ["blended", "blended"]
+    assert abs(_flux_jy(cleaned)) < 0.1
+    assert _report(cleaned).n_removed == (2,)
+    assert _report(cleaned).unremoved == ()
 
 
 def test_sources_sharing_a_pixel_are_one_candidate() -> None:

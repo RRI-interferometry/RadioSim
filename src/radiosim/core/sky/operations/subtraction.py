@@ -13,7 +13,7 @@ import logging
 import math
 import os
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 
@@ -45,7 +45,7 @@ from .inpainting import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
     from ..containers.model import SkyModel
 
@@ -96,6 +96,11 @@ _OUTSIDE_FLUX_MAX_RADIUS_RAD: float = math.pi / 3.0
 
 # A patch with fewer pixels than this is not fitted.
 _MIN_PATCH_PIXELS: int = 8
+
+# Function evaluations allowed to a fit, per candidate fitted. Candidates whose
+# patches overlap are fitted together; their parameters differ in scale by many
+# orders (radians against Jy), so that solve scales them by the Jacobian.
+_FIT_MAX_EVALUATIONS: int = 2000
 
 
 def _detect_local_maxima_above(
@@ -472,7 +477,7 @@ def _fit_multifreq_gaussian(
             _residuals,
             p0,
             bounds=(lower, upper),
-            max_nfev=2000,
+            max_nfev=_FIT_MAX_EVALUATIONS,
         )
     except (RuntimeError, ValueError):
         return seed_dict, False
@@ -788,37 +793,334 @@ def _select_subtraction_candidates(
     )
 
 
-def _fit_one_candidate_multifreq(
-    center: int,
+@dataclass(frozen=True)
+class _CandidateFit:
+    """One candidate's Gaussian fit.
+
+    ``patch`` is the candidate's own patch, fitted and later subtracted from;
+    ``px`` and ``py`` are its tangent-plane coordinates about the candidate's
+    centre pixel and ``fit`` the fitted geometry, amplitudes and baseline in
+    that frame. ``background_jy``, shape ``(n_freq, patch.size)``, is the
+    fitted planar background on ``patch`` (Jy/pixel). ``joint`` is true when the
+    patch shares a pixel with another candidate's, so the candidate was fitted
+    together with its group (:func:`_fit_candidate_group`).
+    """
+
+    patch: np.ndarray
+    px: np.ndarray
+    py: np.ndarray
+    fit: dict[str, np.ndarray | float]
+    background_jy: np.ndarray
+    ok: bool
+    joint: bool
+
+
+def _candidate_patch(center: int, *, nside: int, patch_radius: float) -> np.ndarray:
+    """The pixels within ``patch_radius`` of a candidate's centre pixel."""
+    return hp.query_disc(nside, hp.pix2vec(nside, center), patch_radius, inclusive=True)
+
+
+def _overlapping_groups(patches: Sequence[np.ndarray | None]) -> list[list[int]]:
+    """Group the candidates whose patches share a pixel, directly or in a chain.
+
+    ``None`` marks a candidate with no patch to fit; it is in no group. Groups
+    are ordered by their first member and list their members in input order.
+    """
+    parent = list(range(len(patches)))
+
+    def root(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    owner: dict[int, int] = {}
+    for i, patch in enumerate(patches):
+        if patch is None:
+            continue
+        for pixel in patch.tolist():
+            j = owner.setdefault(int(pixel), i)
+            if j != i:
+                ri, rj = root(i), root(j)
+                if ri != rj:
+                    parent[max(ri, rj)] = min(ri, rj)
+    groups: dict[int, list[int]] = {}
+    for i, patch in enumerate(patches):
+        if patch is not None:
+            groups.setdefault(root(i), []).append(i)
+    return list(groups.values())
+
+
+def _planar_background(
+    baselines: np.ndarray, x: np.ndarray, y: np.ndarray
+) -> np.ndarray:
+    """``bx*x + by*y + c`` for every channel row ``[bx, by, c]``."""
+    baselines = np.asarray(baselines)
+    return (
+        baselines[:, 0, None] * x[None, :]
+        + baselines[:, 1, None] * y[None, :]
+        + baselines[:, 2, None]
+    )
+
+
+def _fit_candidate_group(
+    members: Sequence[int],
+    *,
+    centers: Sequence[int],
+    patches: Sequence[np.ndarray | None],
+    flux_per_channel_jy: np.ndarray,
+    nside: int,
+    sigma_init: float,
+) -> list[_CandidateFit]:
+    """Fit one group of candidates from :func:`_overlapping_groups`.
+
+    A candidate alone is fitted on its own patch with one Gaussian and one
+    planar baseline (:func:`_fit_multifreq_gaussian`). The candidates of a group
+    of several are fitted at once, by one least-squares solve on the union of
+    their patches: each has its own Gaussian and its own planar baseline, both
+    in the tangent frame of its own centre pixel and both defined on its own
+    patch only (where its Gaussian will be subtracted). A pixel's model is the
+    sum of the Gaussians whose patch holds it plus the mean of their baselines.
+    Each Gaussian starts at its own centre pixel and its centre is bounded by
+    its own patch. Pure read of ``flux_per_channel_jy``, so groups can be
+    fitted in parallel safely.
+    """
+    frames: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []
+    for m in members:
+        patch = patches[m]
+        assert patch is not None
+        px, py = _gnomonic_patch_coords(centers[m], patch, nside)
+        frames.append((patch, px, py))
+    if len(members) == 1:
+        patch, px, py = frames[0]
+        fit, ok = _fit_multifreq_gaussian(
+            px, py, flux_per_channel_jy[:, patch], sigma_init_rad=sigma_init
+        )
+        background = _planar_background(np.asarray(fit["baselines"]), px, py)
+        return [_CandidateFit(patch, px, py, fit, background, ok, joint=False)]
+
+    fits, backgrounds = _fit_overlapping_gaussians(
+        frames,
+        [centers[m] for m in members],
+        flux_per_channel_jy,
+        nside=nside,
+        sigma_init_rad=sigma_init,
+    )
+    return [
+        _CandidateFit(patch, px, py, fit, background, ok, joint=True)
+        for (patch, px, py), (fit, ok), background in zip(
+            frames, fits, backgrounds, strict=True
+        )
+    ]
+
+
+def _fit_overlapping_gaussians(
+    frames: Sequence[tuple[np.ndarray, np.ndarray, np.ndarray]],
+    centers: Sequence[int],
     flux_per_channel_jy: np.ndarray,
     *,
     nside: int,
-    patch_radius: float,
-    sigma_init: float,
-    nest: bool = False,
-) -> (
-    tuple[np.ndarray, np.ndarray, np.ndarray, dict[str, np.ndarray | float], bool]
-    | None
-):
-    """One candidate's patch + multi-frequency joint Gaussian fit.
+    sigma_init_rad: float,
+) -> tuple[list[tuple[dict[str, np.ndarray | float], bool]], list[np.ndarray]]:
+    """The joint fit of :func:`_fit_candidate_group` for a group of several.
 
-    Returns ``(patch_indices, px, py, fit_dict, ok)`` or ``None`` when the
-    patch is too small to fit. Pure read of ``flux_per_channel_jy``, so
-    multiple candidates can be fit in parallel safely.
+    ``frames`` holds each member's ``(patch, px, py)``. Each member's parameters
+    are laid out as one :class:`_MultifreqParamLayout` block, the blocks one
+    after another; the Jacobian is analytic and sparse (a pixel depends only on
+    the members whose patch holds it). Returns one ``(fit, ok)`` per member, as
+    :func:`_fit_multifreq_gaussian` returns it (``"baselines"`` the member's own
+    plane), and each member's background on its own patch, shape
+    ``(n_freq, patch.size)``: the mean of the baselines of the members whose
+    patch holds the pixel. When the solve fails every member is
+    ``(seed, False)``; otherwise a member whose width collapsed below a quarter
+    of ``sigma_init_rad`` or whose amplitude is zero in every channel is
+    ``(seed, False)`` and the others stand.
     """
-    patch = hp.query_disc(
-        nside,
-        hp.pix2vec(nside, center, nest=nest),
-        patch_radius,
-        inclusive=True,
-        nest=nest,
+    from scipy.optimize import (  # pyright: ignore[reportMissingTypeStubs]
+        least_squares,  # pyright: ignore[reportUnknownVariableType]
     )
-    if patch.size < _MIN_PATCH_PIXELS:
-        return None
-    px, py = _gnomonic_patch_coords(int(center), patch, nside, nest=nest)
-    pz_per_channel = flux_per_channel_jy[:, patch]
-    fit, ok = _fit_multifreq_gaussian(px, py, pz_per_channel, sigma_init_rad=sigma_init)
-    return patch, px, py, fit, ok
+    from scipy.sparse import coo_matrix  # pyright: ignore[reportMissingTypeStubs]
+
+    # scipy ships no type stubs; the solver's result is read as plain values.
+    solve = cast("Callable[..., Any]", least_squares)
+
+    n_freq = flux_per_channel_jy.shape[0]
+    n_members = len(frames)
+    layout = _MultifreqParamLayout(n_freq=n_freq)
+    block = layout.n_params
+    union = np.unique(np.concatenate([patch for patch, _, _ in frames]))
+    n_union = union.size
+    z_per_channel = flux_per_channel_jy[:, union]
+    # One element per (member, pixel of its patch).
+    member = np.concatenate(
+        [np.full(patch.size, k) for k, (patch, _, _) in enumerate(frames)]
+    )
+    at = np.concatenate([np.searchsorted(union, patch) for patch, _, _ in frames])
+    ex = np.concatenate([px for _, px, _ in frames])
+    ey = np.concatenate([py for _, _, py in frames])
+    # Each pixel takes the baseline of the member whose centre pixel is nearest
+    # (the first in input order on a tie); the other members' baselines are
+    # zero there.
+    centre_vectors = np.asarray(hp.pix2vec(nside, np.asarray(centers)))
+    pixel_vectors = np.asarray(hp.pix2vec(nside, union[at]))
+    closeness = np.einsum("ie,ie->e", centre_vectors[:, member], pixel_vectors)
+    best = np.full(n_union, -np.inf)
+    np.maximum.at(best, at, closeness)
+    owner = np.full(n_union, n_members)
+    np.minimum.at(owner, at, np.where(closeness == best[at], member, n_members))
+    weight = (owner[at] == member).astype(np.float64)
+
+    p0 = np.zeros((n_members, block), dtype=np.float64)
+    lower = np.full((n_members, block), -np.inf)
+    upper = np.full((n_members, block), np.inf)
+    for k, ((patch, px, py), center) in enumerate(zip(frames, centers, strict=True)):
+        own = z_per_channel[:, np.searchsorted(union, patch)]
+        medians = np.median(own, axis=1)
+        at_center = int(np.searchsorted(patch, center))
+        p0[k, :5] = [px[at_center], py[at_center], sigma_init_rad, sigma_init_rad, 0.0]
+        p0[k, layout.amp] = np.maximum(
+            own[:, at_center] - medians, np.abs(medians) * 1e-3
+        )
+        p0[k, layout.c] = medians
+        lower[k, :5] = [
+            float(px.min()),
+            float(py.min()),
+            sigma_init_rad * 0.2,
+            sigma_init_rad * 0.2,
+            -np.pi / 2.0,
+        ]
+        upper[k, :5] = [
+            float(px.max()),
+            float(py.max()),
+            sigma_init_rad * _FIT_SIGMA_MAX_FACTOR,
+            sigma_init_rad * _FIT_SIGMA_MAX_FACTOR,
+            np.pi / 2.0,
+        ]
+        lower[k, layout.amp] = 0.0
+
+    def _terms(
+        params: np.ndarray,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """Per element: shape g, rotated (xr, yr), and the member's parameters."""
+        per_member = params.reshape(n_members, block)
+        rows = per_member[member]
+        x0, y0, sigma_M, sigma_m, pa = rows[:, :5].T
+        cos_pa = np.cos(pa)
+        sin_pa = np.sin(pa)
+        dx = ex - x0
+        dy = ey - y0
+        xr = dx * cos_pa + dy * sin_pa
+        yr = -dx * sin_pa + dy * cos_pa
+        shape = np.exp(-0.5 * (xr**2 / sigma_M**2 + yr**2 / sigma_m**2))
+        return shape, xr, yr, rows, np.vstack([cos_pa, sin_pa, sigma_M, sigma_m])
+
+    def _model_elements(params: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        shape, _, _, rows, _ = _terms(params)
+        gaussian = rows[:, layout.amp].T * shape[None, :]
+        plane = (
+            rows[:, layout.bx].T * ex[None, :]
+            + rows[:, layout.by].T * ey[None, :]
+            + rows[:, layout.c].T
+        ) * weight[None, :]
+        return gaussian, plane
+
+    def _residuals(params: np.ndarray) -> np.ndarray:
+        gaussian, plane = _model_elements(params)
+        contribution = gaussian + plane
+        model = np.vstack(
+            [
+                np.bincount(at, weights=contribution[ch], minlength=n_union)
+                for ch in range(n_freq)
+            ]
+        )
+        return (model - z_per_channel).ravel()
+
+    column_base = member * block
+    channel_rows = [ch * n_union + at for ch in range(n_freq)]
+
+    def _jacobian(params: np.ndarray) -> coo_matrix:
+        shape, xr, yr, rows, extra = _terms(params)
+        cos_pa, sin_pa, sigma_M, sigma_m = extra
+        inv_M2 = 1.0 / sigma_M**2
+        inv_m2 = 1.0 / sigma_m**2
+        # d shape / d (x0, y0, sigma_M, sigma_m, pa), per unit amplitude.
+        geometry = [
+            shape * (xr * cos_pa * inv_M2 - yr * sin_pa * inv_m2),
+            shape * (xr * sin_pa * inv_M2 + yr * cos_pa * inv_m2),
+            shape * xr**2 / sigma_M**3,
+            shape * yr**2 / sigma_m**3,
+            -shape * xr * yr * (inv_M2 - inv_m2),
+        ]
+        data: list[np.ndarray] = []
+        row_index: list[np.ndarray] = []
+        col_index: list[np.ndarray] = []
+        for ch in range(n_freq):
+            amplitude = rows[:, layout.amp.start + ch]
+            for k, derivative in enumerate(geometry):
+                data.append(amplitude * derivative)
+                row_index.append(channel_rows[ch])
+                col_index.append(column_base + k)
+            for part, values in (
+                (layout.amp, shape),
+                (layout.bx, ex * weight),
+                (layout.by, ey * weight),
+                (layout.c, weight),
+            ):
+                data.append(values)
+                row_index.append(channel_rows[ch])
+                col_index.append(column_base + part.start + ch)
+        return coo_matrix(
+            (
+                np.concatenate(data),
+                (np.concatenate(row_index), np.concatenate(col_index)),
+            ),
+            shape=(n_freq * n_union, n_members * block),
+        )
+
+    seeds = [layout.to_fit_dict(p0[k]) for k in range(n_members)]
+    seed_backgrounds = [np.full((n_freq, patch.size), np.nan) for patch, _, _ in frames]
+    try:
+        result = solve(
+            _residuals,
+            p0.ravel(),
+            jac=_jacobian,
+            bounds=(lower.ravel(), upper.ravel()),
+            x_scale="jac",
+            max_nfev=_FIT_MAX_EVALUATIONS * n_members,
+        )
+    except (RuntimeError, ValueError):
+        return [(seed, False) for seed in seeds], seed_backgrounds
+    if not bool(result.success):
+        return [(seed, False) for seed in seeds], seed_backgrounds
+
+    solution = np.asarray(result.x, dtype=np.float64)
+    popt = solution.reshape(n_members, block)
+    _, plane = _model_elements(solution)
+    background_union = np.vstack(
+        [np.bincount(at, weights=plane[ch], minlength=n_union) for ch in range(n_freq)]
+    )
+    fits: list[tuple[dict[str, np.ndarray | float], bool]] = []
+    for k, seed in enumerate(seeds):
+        sigma_M_fit = float(popt[k, 2])
+        sigma_m_fit = float(popt[k, 3])
+        # The guards of _fit_multifreq_gaussian: a width collapsed below the
+        # resolution floor, or no positive amplitude in any channel.
+        if min(sigma_M_fit, sigma_m_fit) <= sigma_init_rad * 0.25 or not np.any(
+            popt[k, layout.amp] > 0
+        ):
+            fits.append((seed, False))
+            continue
+        fit = layout.to_fit_dict(popt[k])
+        if sigma_m_fit > sigma_M_fit:
+            pa_fit = float(popt[k, 4])
+            fit["sigma_major"] = sigma_m_fit
+            fit["sigma_minor"] = sigma_M_fit
+            fit["pa"] = (pa_fit + np.pi / 2.0 + np.pi / 2.0) % np.pi - np.pi / 2.0
+        fits.append((fit, True))
+    backgrounds = [
+        background_union[:, np.searchsorted(union, patch)] for patch, _, _ in frames
+    ]
+    return fits, backgrounds
 
 
 def _fitted_flux_outside_patch(
@@ -919,10 +1221,7 @@ class _SubtractionLedger:
 
 def _apply_multifreq_fit_to_buffers(
     center: int,
-    candidate_fit: (
-        tuple[np.ndarray, np.ndarray, np.ndarray, dict[str, np.ndarray | float], bool]
-        | None
-    ),
+    candidate_fit: _CandidateFit | None,
     *,
     flux_per_channel_jy: np.ndarray,
     nside: int,
@@ -954,7 +1253,7 @@ def _apply_multifreq_fit_to_buffers(
     n_freq = flux_per_channel_jy.shape[0]
     removed_jy = np.zeros(n_freq, dtype=np.float64)
 
-    if candidate_fit is None or not candidate_fit[-1]:
+    if candidate_fit is None or not candidate_fit.ok:
         # Nothing was subtracted. A detected candidate has no known flux, so it
         # cannot be called fainter than the threshold in any channel.
         gate = np.ones(n_freq, dtype=bool) if catalog_gate is None else catalog_gate
@@ -968,7 +1267,12 @@ def _apply_multifreq_fit_to_buffers(
         )
         return
 
-    patch, px, py, fit, _ = candidate_fit
+    patch, px, py, fit = (
+        candidate_fit.patch,
+        candidate_fit.px,
+        candidate_fit.py,
+        candidate_fit.fit,
+    )
     sigma_M_fit = float(fit["sigma_major"])
     sigma_m_fit = float(fit["sigma_minor"])
     if catalog_gate is not None:
@@ -1005,7 +1309,6 @@ def _apply_multifreq_fit_to_buffers(
     subtracted_jy = np.zeros(n_freq, dtype=np.float64)
     outside_jy = np.zeros(n_freq, dtype=np.float64)
     core_background_jy = np.full((n_freq, core.size), np.nan)
-    baselines = np.asarray(fit["baselines"])
     for ch in channels:
         params = _multifreq_fit_to_channel_params(fit, ch)
         model_vals = _evaluate_elliptical_gaussian(params, px, py)
@@ -1013,8 +1316,7 @@ def _apply_multifreq_fit_to_buffers(
         inpaint_mask[ch, core] = True
         subtracted_jy[ch] = float(np.sum(model_vals))
         outside_jy[ch] = _fitted_flux_outside_patch(center, patch, fit, ch, nside)
-        bx, by, c0 = baselines[ch]
-        core_background_jy[ch] = bx * px[in_core] + by * py[in_core] + c0
+        core_background_jy[ch] = candidate_fit.background_jy[ch, in_core]
     ledger.subtracted.append(
         _SubtractedCandidate(
             center=center,
@@ -1163,22 +1465,33 @@ def _fit_and_subtract_per_channel(
         flux_per_channel_jy[fi] = _channel_flux_jy(sky, fi)
     flux_before_jy = flux_per_channel_jy.copy()
 
+    # Candidates whose patches share a pixel are fitted together, so that flux
+    # in the overlap is divided between them instead of being given to each.
     centers = candidates.pixels.tolist()
-    fit_call = functools.partial(
-        _fit_one_candidate_multifreq,
+    patches: list[np.ndarray | None] = []
+    for center in centers:
+        patch = _candidate_patch(center, nside=nside, patch_radius=patch_radius)
+        patches.append(patch if patch.size >= _MIN_PATCH_PIXELS else None)
+    groups = _overlapping_groups(patches)
+    group_call = functools.partial(
+        _fit_candidate_group,
+        centers=centers,
+        patches=patches,
         flux_per_channel_jy=flux_per_channel_jy,
         nside=nside,
-        patch_radius=patch_radius,
         sigma_init=sigma_init,
-        nest=False,
     )
     if parallel:
-        # Parallel fit phase: every candidate reads the same buffer.
+        # Parallel fit phase: every group reads the same buffer.
         n_threads = min(os.cpu_count() or 4, 8)
         with concurrent.futures.ThreadPoolExecutor(max_workers=n_threads) as pool:
-            fit_results = list(pool.map(fit_call, centers))
+            group_fits = list(pool.map(group_call, groups))
     else:
-        fit_results = [fit_call(center) for center in centers]
+        group_fits = [group_call(group) for group in groups]
+    fit_results: list[_CandidateFit | None] = [None] * len(centers)
+    for group, fits in zip(groups, group_fits, strict=True):
+        for member, member_fit in zip(group, fits, strict=True):
+            fit_results[member] = member_fit
 
     # Apply subtractions in deterministic candidate order. Each fit
     # touches one patch in every channel that passes the gate.
@@ -1538,7 +1851,10 @@ def subtract_bright_sources(
     2. **Fit.**  For each candidate, project a small tangent-plane patch
        and fit a 2-D *elliptical* Gaussian (independent major/minor σ
        and a position angle) + planar baseline, matching the morphology
-       fit by Remazeilles 2015.
+       fit by Remazeilles 2015.  Candidates whose patches share a pixel
+       (directly or in a chain) are fitted together in one solve, each with
+       its own Gaussian and baseline, so flux in the overlap is divided
+       between them instead of being subtracted by each.
     3. **Gate and subtract.**  Decide per source, or per source and channel
        (``gate_mode``), whether it reaches ``flux_limit_jy``; where it does,
        evaluate the fitted Gaussian on the patch and subtract it from the
@@ -1695,8 +2011,8 @@ def subtract_bright_sources(
     fitted Gaussian's flux outside the patch it was subtracted from.  A catalogue
     whose flux for a source differs from the map's by the threshold or more is
     therefore reported too: the report cannot tell that from a source left
-    behind.  Candidates whose fitting patches overlap are fitted independently;
-    when their fluxes then do not add up they are listed as ``blended``.  The
+    behind.  Candidates whose fitting patches overlap are fitted together; when
+    their fluxes then do not add up they are listed as ``blended``.  The
     report does not cover sources that were never candidates -- absent from
     the catalogue, or with a peak pixel below ``detection_peak_fraction`` of the
     threshold.  In automatic detection ``ABOVE_THRESHOLD`` is not proof that
