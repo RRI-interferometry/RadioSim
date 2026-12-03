@@ -558,6 +558,66 @@ not look at the output directory. UVFITS needs:
 A run that breaks one of these rules can be saved as HDF5 or a Measurement Set
 instead.
 
+.. _export-pol-convention:
+
+A Measurement Set or UVFITS export always states one choice,
+``export_pol_convention``: ``sum`` or ``avg``. It is
+``workflow.export_pol_convention`` in a configuration,
+``--export-pol-convention`` for ``radiosim simulate`` and ``radiosim --config``
+(the command line replaces the document's value), and the
+``export_pol_convention`` argument of ``Simulator.check_result_format``,
+``Simulator.save``, ``write_measurement_set`` and ``write_uvfits``. It has no
+default: a missing choice is refused by name before the run, and the choice is
+refused for HDF5 and summary JSON.
+
+RadioSim computes with the coherency
+``B = (1/2) [[I+Q, U+iV], [U-iV, I-Q]]``, so its visibilities satisfy
+``XX + YY = I``. pyuvdata calls this the ``sum`` convention. The in-memory
+result, HDF5, summary JSON and the ``UVData`` object of
+``project_simulation_result`` hold it. That object declares it
+(``pol_convention="sum"``), and so does a native HDF5 file, through the root
+attribute ``pol_convention = "sum"`` of schema ``5.0.0``. A declaration on the
+in-memory ``SimulationResult`` itself is still pending. CASA forms Stokes I
+as ``(XX + YY) / 2``, the ``avg`` convention, and so reads half the flux of a
+``sum`` file:
+
+- ``sum`` stores the visibilities as computed: ``I = XX + YY``.
+- ``avg`` stores every correlation multiplied by exactly 2:
+  ``I = (XX + YY) / 2``, and the same factor for Q, U and V. Multiplying by 2
+  adds no rounding. An ``avg`` export is refused if a doubled value would
+  overflow the stored type, which needs a magnitude above half its largest
+  value (about 1.7e38 for ``float32``).
+
+Only the visibilities are scaled. The weights (``nsample``; the Measurement Set
+``WEIGHT`` and ``SIGMA`` columns) are written the same way under both choices.
+In the run below every one was 1. The simulation adds no noise, so they carry
+no flux units.
+
+The file declares the choice through pyuvdata's ``pol_convention``. In UVFITS
+it is the primary-header keyword ``POLCONV``; in a Measurement Set it is the
+main-table keyword ``pyuvdata_polconv``. The HISTORY holds a line starting
+``export_pol_convention=``, and the projection record holds the field
+``export_pol_convention``. RadioSim's readers refuse a file whose flag is
+missing, is not ``sum`` or ``avg``, or differs from its record. They divide an
+``avg`` file by 2 again, so a file read back holds the ``sum`` convention
+whichever choice wrote it. For the run below, the ``sum`` and ``avg`` files of
+each format read back byte-identical.
+
+Measured with one 2 Jy source (Q = 0.6, U = 0.4, V = -0.2 Jy) on the phase
+centre and three antennas, at the first time sample:
+
+- CASA 6.7.6's own Stokes I (the ``ms`` tool with polarization selection
+  ``I``) was 0.5 of the source's I from a ``sum`` file and 1.0 from an
+  ``avg`` file. This held for the Measurement Set and for the ``float32``
+  UVFITS file after ``importuvfits``.
+- The Measurement Set result did not follow its ``pyuvdata_polconv`` keyword:
+  it was 0.5 with the keyword set to ``sum``.
+- ``importuvfits`` did not carry ``POLCONV`` into the Measurement Set it made.
+
+So a file meant for CASA needs ``avg``. pyuvdata reads the flag back as
+``pol_convention``. pyuvsim, matvis and fftvis compute in the ``sum``
+convention, so comparing with them needs ``sum``.
+
 A UVFITS export also states two choices where they matter. Each is refused by
 name before the run when it is required and missing, and each is refused for
 any other result format. They are ``workflow.uvfits_antenna_numbers`` and

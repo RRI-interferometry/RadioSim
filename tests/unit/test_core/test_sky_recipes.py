@@ -1622,7 +1622,8 @@ class TestChecksBeforeAnyRequest:
         ("overrides", "options"),
         [
             ({"flux_min": 1.0}, {"mixed_model_policy": "allow"}),
-            ({"flux_min": 1.0, "num_sources": 0}, {}),
+            # Every source lies outside the catalogue's own region.
+            ({"flux_min": 1.0, "region": SkyRegion.sky_circle(0.0, 80.0, 1.0)}, {}),
         ],
         ids=["policy-allow", "no-source"],
     )

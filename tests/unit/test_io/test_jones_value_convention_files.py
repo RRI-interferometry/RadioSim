@@ -142,7 +142,11 @@ def test_pyuvdata_values_appear_unchanged_in_the_uvdata_object(tmp_path) -> None
     # numbers 0 and 1. pyuvdata does not undo ``add_one``, so that choice would
     # hand the oracle 1 and 2. ``float64``: the comparison is at 1e-12, and a
     # ``float32`` file of this run departs from the oracle by 5.4e-8.
-    choices = {"uvfits_antenna_numbers": "keep", "uvfits_precision": "float64"}
+    choices = {
+        "export_pol_convention": "sum",
+        "uvfits_antenna_numbers": "keep",
+        "uvfits_precision": "float64",
+    }
     clean_sim = _simulator(tmp_path, None)
     clean_sim.run(progress=False)
     clean_path = clean_sim.save(
@@ -168,10 +172,14 @@ def test_casa_disk_values_appear_unchanged_in_the_measurement_set(tmp_path) -> N
 
     clean_sim = _simulator(tmp_path, None)
     clean_sim.run(progress=False)
-    clean_path = clean_sim.save(tmp_path / "clean.ms", format=ResultFormat.MS)
+    clean_path = clean_sim.save(
+        tmp_path / "clean.ms", format=ResultFormat.MS, export_pol_convention="sum"
+    )
     sim = _simulator(tmp_path, _jones("casa_disk"))
     sim.run(progress=False)
-    path = sim.save(tmp_path / "typed.ms", format=ResultFormat.MS)
+    path = sim.save(
+        tmp_path / "typed.ms", format=ResultFormat.MS, export_pol_convention="sum"
+    )
 
     clean, first, second = _ms_cube(clean_path)
     corrupted, first_c, second_c = _ms_cube(path)

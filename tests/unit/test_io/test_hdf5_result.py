@@ -45,6 +45,7 @@ ROOT_ATTRIBUTES = {
     "provenance_sha256",
     "dimension_order",
     "visibility_unit",
+    "pol_convention",
 }
 DATASETS = {
     "coordinates/baseline/antenna1_number",
@@ -608,9 +609,10 @@ def test_independent_h5py_inspection_matches_exact_schema(
             assert type(value) is np.bytes_
             root_values[name] = bytes(value).decode("utf-8", errors="strict")
         assert root_values["schema_name"] == "radiosim.visibility"
-        assert root_values["schema_version"] == "4.0.0"
+        assert root_values["schema_version"] == "5.0.0"
         assert root_values["dimension_order"] == "time,baseline,frequency,correlation"
         assert root_values["visibility_unit"] == "Jy"
+        assert root_values["pol_convention"] == "sum"
         assert root_values["scientific_sha256"] == result.scientific_sha256
         assert root_values["provenance_sha256"] == result.provenance_sha256
         assert "creation_time" not in handle.attrs
@@ -2138,9 +2140,9 @@ def test_frequency_snapshot_mismatch_is_rejected_before_science_read(
 CIRCULAR = {"default": {"basis": "circular"}}
 
 
-def test_schema_version_is_four_zero_zero() -> None:
-    """The component-provenance schema bump."""
-    assert hdf5_module.SCHEMA_VERSION == "4.0.0"
+def test_schema_version_is_five_zero_zero() -> None:
+    """The declared-Stokes-convention schema bump."""
+    assert hdf5_module.SCHEMA_VERSION == "5.0.0"
     assert not hasattr(hdf5_module, "CORRELATIONS")
     assert not hasattr(hdf5_module, "AIPS_CODES")
 
@@ -2259,14 +2261,14 @@ def _restamp_schema_version(output: Path, version: bytes) -> None:
         )
 
 
-@pytest.mark.parametrize("version", [b"1.0.0", b"2.0.0", b"3.0.0"])
+@pytest.mark.parametrize("version", [b"1.0.0", b"2.0.0", b"3.0.0", b"4.0.0"])
 def test_every_superseded_schema_version_is_rejected_naming_the_tier(
     tmp_path,
     version,
 ):
     """No upgrade path, and the message says so.
 
-    ``3.0.0`` is in the rejected set and the guidance names the current schema,
+    ``4.0.0`` is in the rejected set and the guidance names the current schema,
     because the guidance's job is to tell a user *what changed most
     recently*, not to accumulate a changelog.
     """
@@ -2280,8 +2282,8 @@ def test_every_superseded_schema_version_is_rejected_naming_the_tier(
     message = str(caught.value)
     decoded = version.decode("ascii")
     assert decoded in message
-    assert "Schema 4.0.0" in message
-    assert "4.0.0" in message
+    assert "Schema 5.0.0" in message
+    assert "pol_convention" in message
     assert "re-run the simulation" in message
     assert caught.value.version == decoded
 
@@ -2516,7 +2518,7 @@ def test_every_representation_round_trips_component_provenance_and_timings(
     point_seconds,
     healpix_seconds,
 ):
-    """Point-only, healpix-only, and hybrid all survive 4.0.0 exactly."""
+    """Point-only, healpix-only, and hybrid all survive 5.0.0 exactly."""
     result = _component_result(
         tmp_path,
         representation=representation,
@@ -2531,7 +2533,7 @@ def test_every_representation_round_trips_component_provenance_and_timings(
         groups, datasets = _object_paths(handle)
         assert groups == GROUPS
         assert datasets == DATASETS
-        assert bytes(handle.attrs["schema_version"]).decode() == "4.0.0"
+        assert bytes(handle.attrs["schema_version"]).decode() == "5.0.0"
         solver_json = json.loads(
             bytes(handle["provenance/solver_json"][()]).rstrip(b"\x00").decode("utf-8")
         )
@@ -2865,7 +2867,7 @@ def test_hdf5_round_trips_a_full_efield_run_with_exact_scientific_equality(
     assert provenance["stored_grid_peak_by_frequency"]
 
     with h5py.File(output, "r") as handle:
-        assert handle.attrs["schema_version"] == np.bytes_(b"4.0.0")
+        assert handle.attrs["schema_version"] == np.bytes_(b"5.0.0")
         names: list[str] = []
         handle.visit(names.append)
     assert set(names) == DATASETS | GROUPS

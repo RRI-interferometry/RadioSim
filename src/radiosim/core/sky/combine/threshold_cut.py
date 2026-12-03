@@ -143,10 +143,7 @@ def _cut_one(
     point = model.point
     if point is None or point.is_empty:
         return model
-    ref_freq = per_source_reference_frequencies(
-        point,
-        model_reference_frequency=model.reference_frequency,
-    )
+    ref_freq = per_source_reference_frequencies(point)
     label = f"per-channel cut of catalogue {model.model_name or 'unnamed'!r}"
 
     def stokes(

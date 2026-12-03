@@ -53,6 +53,9 @@ _ENVIRONMENT_KEY = _environment_key()
 #: draws were re-measured (osx-arm64 py311 and py312, identical) when
 #: ``PrecisionConfig.double()`` began storing HEALPix maps in float64 (owner
 #: decision D08); the old maps equal the new ones rounded to float32.
+#: They were re-measured again (osx-arm64 py311 and py312, identical, two runs
+#: each) when every Rayleigh-Jeans factor became correctly rounded: the float64
+#: maps moved by at most 2 ulp (3.9e-16 relative) and are unchanged in float32.
 _FULL_SKY = {
     "point_isotropic": (
         286560,
@@ -64,11 +67,11 @@ _FULL_SKY = {
     ),
     "healpix_isotropic": (
         3072,
-        "ba8cb98dfd47c46b79cb8381b5d301d8932e157a0fbaf396ecdc8f651096dea4",
+        "b8b524a26bbdbf1c905b363bd9f1028c9fa11f16255c050d93d7cdaff62b01de",
     ),
     "healpix_clustered": (
         3072,
-        "8f93d458b5de938ceca5a58718f42e7fc60b2e817cb13819c9d8f6b41190914f",
+        "639d72a17f05a8fdd7de3986648c3dc7c690f25e70c33a1d27e078f4b99dd591",
     ),
 }
 _PINS = {"osx-arm64-py311": _FULL_SKY, "osx-arm64-py312": _FULL_SKY}

@@ -27,7 +27,10 @@ from radiosim.io.result_format import ResultFormat, preflight_result_target
 from radiosim.io.uvfits import UvfitsAntennaNumberWarning
 from radiosim.simulator.rime import RIMESimulator
 from tests.fixtures.configs import valid_config_mapping, write_config_yaml
-from tests.support.uvfits_choices import UVFITS_KEEP_FLOAT64_OPTIONS
+from tests.support.uvfits_choices import (
+    SUM_CONVENTION_OPTIONS,
+    UVFITS_KEEP_FLOAT64_OPTIONS,
+)
 
 
 @pytest.fixture
@@ -73,9 +76,16 @@ def _simulate(
     telescope: str = "CLI Array",
     uvfits_choices: bool = True,
 ) -> Any:
-    # A UVFITS run states the choices that reproduce the file written before
-    # they were required (the layouts here number from 0, and simulate's
-    # default output precision is float64), unless the test states its own.
+    # An MS or UVFITS run states the choices that reproduce the file written
+    # before they were required (the convention ``sum``; for UVFITS, the
+    # layouts here number from 0, and simulate's default output precision is
+    # float64), unless the test states its own.
+    if (
+        uvfits_choices
+        and ("uvfits" in extra or "ms" in extra)
+        and "--export-pol-convention" not in extra
+    ):
+        extra = (*extra, *SUM_CONVENTION_OPTIONS)
     if (
         uvfits_choices
         and "uvfits" in extra
@@ -504,6 +514,7 @@ def test_config_mode_and_validate_refuse_an_unrepresentable_uvfits_result(
             "save_results": True,
             "result_format": "uvfits",
             "uvfits_antenna_numbers": "keep",
+            "export_pol_convention": "sum",
             "uvfits_precision": "float64",
         },
     )
@@ -539,6 +550,7 @@ def test_validate_reports_channel_and_antenna_rules_together(tmp_path: Path) -> 
             "save_results": True,
             "result_format": "uvfits",
             "uvfits_antenna_numbers": "keep",
+            "export_pol_convention": "sum",
             "uvfits_precision": "float64",
         },
     )
@@ -565,6 +577,7 @@ def test_validate_names_the_uvfits_antenna_limits_it_could_not_check(
             "save_results": True,
             "result_format": "uvfits",
             "uvfits_antenna_numbers": "keep",
+            "export_pol_convention": "sum",
             "uvfits_precision": "float64",
         },
     )
@@ -600,8 +613,9 @@ def test_check_result_format_decides_without_running(
     mapping["obs_frequency"]["channel_width"] = 0.5
     simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
 
-    for accepted in (ResultFormat.HDF5, ResultFormat.SUMMARY_JSON, ResultFormat.MS):
+    for accepted in (ResultFormat.HDF5, ResultFormat.SUMMARY_JSON):
         simulator.check_result_format(accepted)
+    simulator.check_result_format(ResultFormat.MS, export_pol_convention="sum")
     with pytest.raises(FormatRepresentationError, match="spacing must equal"):
         simulator.check_result_format(ResultFormat.UVFITS)
     with pytest.raises(TypeError):

@@ -36,6 +36,7 @@ from radiosim.io.atomic_paths import (
 )
 from radiosim.io.result_errors import (
     AtomicWriteError,
+    FormatRepresentationError,
     OptionalResultDependencyError,
     OutputCollisionError,
     PartialCleanupError,
@@ -44,13 +45,17 @@ from radiosim.io.result_errors import (
 )
 from radiosim.io.standard_visibility import (
     MS_HISTORY_ROWS_LIMIT,
+    ExportPolConvention,
     StandardReadLimits,
     StandardVisibilityData,
+    apply_export_pol_convention,
     enforce_standard_read_limits,
+    export_pol_convention_failures,
     normalize_autocorrelations,
     project_simulation_result,
     projected_phase_from_uvdata,
     projection_record_from_history,
+    require_file_pol_convention,
     standard_visibility_from_uvdata,
     validate_projection_result,
     validate_standard_metadata,
@@ -391,6 +396,7 @@ def _read_ms_metadata(
             raise UnsafeResultInputError(
                 f"Measurement Set lacks requested column {data_column}"
             )
+        main_keywords = cast(dict[str, object], main.getkeywords())
         main_rows = int(main.nrows())
         if main_rows <= 0:
             raise UnsafeResultInputError("Measurement Set MAIN has no rows")
@@ -919,6 +925,11 @@ def _read_ms_metadata(
             history="\n".join(history_messages),
             projection_record=projection_record,
         )
+        _ = require_file_pol_convention(
+            main_keywords.get("pyuvdata_polconv"),
+            projection_record,
+            keyword="pyuvdata_polconv",
+        )
         _ = projected_phase_from_uvdata(metadata, projection_record)
         return metadata
     finally:
@@ -938,6 +949,7 @@ def _assert_round_trip(
     if observed.format != "ms":
         raise AtomicWriteError("temporary MS readback has the wrong format")
     for field_name in (
+        "export_pol_convention",
         "correlations",
         "source_scientific_sha256",
         "source_provenance_sha256",
@@ -1079,9 +1091,23 @@ def write_measurement_set(
     path: str | Path,
     *,
     overwrite: bool = False,
+    export_pol_convention: ExportPolConvention | None = None,
 ) -> Path:
-    """Project and atomically publish one canonical result as Measurement Set."""
+    """Project and atomically publish one canonical result as Measurement Set.
+
+    ``export_pol_convention`` is required, with no default: ``"sum"`` stores
+    the visibilities as computed (Stokes I = XX + YY) and ``"avg"`` stores
+    every correlation multiplied by exactly 2 (Stokes I = (XX + YY) / 2).  The
+    main table declares the choice as the ``pyuvdata_polconv`` keyword, and
+    :func:`read_measurement_set` divides by 2 again for ``"avg"``.
+    """
     typed = validate_projection_result(result, format_name="ms")
+    convention_failures = export_pol_convention_failures(export_pol_convention)
+    if convention_failures:
+        raise FormatRepresentationError(
+            "Measurement Set export choices: " + "; ".join(convention_failures)
+        )
+    file_convention = cast(ExportPolConvention, export_pol_convention)
     _ = normalize_autocorrelations(typed)
     require_atomic_directory_support()
     final = validate_output_directory_target(
@@ -1090,7 +1116,9 @@ def write_measurement_set(
         overwrite=overwrite,
     )
     _ = _import_standard_dependencies()
-    projected = project_simulation_result(typed, format="ms")
+    projected = project_simulation_result(
+        typed, format="ms", export_pol_convention=file_convention
+    )
 
     parent_fd: int | None = None
     temporary: Path | None = None
@@ -1101,6 +1129,7 @@ def write_measurement_set(
         parent_fd = open_parent_directory(final.parent, create=True)
         temporary = create_sibling_temporary_directory(final, parent_fd)
         payload = temporary / "payload.ms"
+        apply_export_pol_convention(projected.uvdata, file_convention)
         _write_ms(
             projected.uvdata,
             payload,
@@ -1205,7 +1234,12 @@ def read_measurement_set(
     data_column: str = "DATA",
     limits: StandardReadLimits = StandardReadLimits(),
 ) -> StandardVisibilityData:
-    """Read and validate one bounded canonical Measurement Set view."""
+    """Read and validate one bounded canonical Measurement Set view.
+
+    The main table must declare ``pyuvdata_polconv`` ``sum`` or ``avg``,
+    matching its RadioSim projection record; the returned visibilities hold
+    the ``sum`` convention (an ``avg`` file's correlations are divided by 2).
+    """
     column = _validate_data_column(data_column)
     if type(limits) is not StandardReadLimits:
         raise TypeError("limits must be an exact StandardReadLimits")

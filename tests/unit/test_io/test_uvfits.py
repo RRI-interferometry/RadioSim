@@ -40,6 +40,7 @@ def test_uvfits_public_signatures() -> None:
     assert str(inspect.signature(write_uvfits)) == (
         "(result: 'SimulationResult', path: 'str | Path', *, "
         "overwrite: 'bool' = False, "
+        "export_pol_convention: 'ExportPolConvention | None' = None, "
         "uvfits_antenna_numbers: 'UvfitsAntennaNumbers | None' = None, "
         "uvfits_precision: 'UvfitsPrecision | None' = None) -> 'Path'"
     )

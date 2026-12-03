@@ -193,7 +193,7 @@ def test_shipped_hybrid_example_runs_and_reports_both_components(tmp_path) -> No
 # ---------------------------------------------------------------------------
 
 
-def test_hybrid_result_round_trips_through_hdf5_four_zero_zero(tmp_path) -> None:
+def test_hybrid_result_round_trips_through_hdf5_five_zero_zero(tmp_path) -> None:
     """H9 end to end: a real hybrid run survives write and load exactly."""
     import h5py
 
@@ -203,8 +203,8 @@ def test_hybrid_result_round_trips_through_hdf5_four_zero_zero(tmp_path) -> None
     output = write_result_hdf5(result, tmp_path / "hybrid.h5")
 
     with h5py.File(output, "r") as handle:
-        assert bytes(handle.attrs["schema_version"]).decode() == "4.0.0"
-    assert SCHEMA_VERSION == "4.0.0"
+        assert bytes(handle.attrs["schema_version"]).decode() == "5.0.0"
+    assert SCHEMA_VERSION == "5.0.0"
 
     loaded = load_result_hdf5(output)
 

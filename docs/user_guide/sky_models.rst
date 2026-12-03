@@ -2372,6 +2372,14 @@ Convert a HEALPix-only model back to a point-source view explicitly:
        lossy=True,
    )
 
+``frequency`` is the channel whose map becomes the point fluxes and their
+reference frequency. Without it the model's ``reference_frequency`` is used,
+and without that the map's only channel; a map of several channels with
+neither is refused, so no channel is chosen for you. Under
+``visibility.allow_lossy_point_materialization`` the ``Simulator`` states its
+first observation channel (configured channels are strictly ascending, so it
+is the lowest).
+
 Lossy HEALPix-to-point conversion is never implicit. Simulator configs
 must opt in with ``visibility.allow_lossy_point_materialization: true``
 before requesting ``visibility.sky_representation: point_sources`` for a

@@ -16,7 +16,7 @@ PRECISION = PrecisionConfig.double()
 
 
 class TestDeclinationArguments:
-    @pytest.mark.parametrize("num_sources", [0, 1, 4])
+    @pytest.mark.parametrize("num_sources", [1, 4])
     @pytest.mark.parametrize("dec_deg", [100.0, -90.0000001, 90.0000001, -1e300])
     def test_a_ring_off_the_sphere_is_refused(self, num_sources, dec_deg):
         with pytest.raises(ValueError, match=r"must lie in \[-90, 90\] degrees"):

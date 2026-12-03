@@ -462,31 +462,19 @@ def _make_point(ref_freq_values: np.ndarray | None) -> PointSourceData:
 class TestPerSourceReferenceFrequencies:
     """Tests for per_source_reference_frequencies()."""
 
-    def test_per_source_values_when_any_positive(self):
-        """When point.ref_freq has at least one positive value, it wins."""
-        point = _make_point(np.array([100e6, 0.0, 200e6]))
-        out = per_source_reference_frequencies(
-            point,
-            model_reference_frequency=999e6,
-        )
-        np.testing.assert_array_equal(out, [100e6, 0.0, 200e6])
+    @pytest.mark.parametrize(
+        "values", [[100e6, 0.0, 200e6], [0.0, 0.0, 0.0], [150e6, 150e6, 150e6]]
+    )
+    def test_each_row_keeps_its_own_frequency(self, values):
+        out = per_source_reference_frequencies(_make_point(np.array(values)))
+        np.testing.assert_array_equal(out, values)
         assert out.dtype == np.float64
 
-    def test_falls_back_to_model_when_all_zero(self):
-        point = _make_point(np.zeros(3))
-        out = per_source_reference_frequencies(
-            point,
-            model_reference_frequency=150e6,
-        )
-        np.testing.assert_array_equal(out, [150e6, 150e6, 150e6])
-
-    def test_zero_array_when_nothing_provided(self):
-        point = _make_point(np.zeros(3))
-        out = per_source_reference_frequencies(
-            point,
-            model_reference_frequency=None,
-        )
-        np.testing.assert_array_equal(out, np.zeros(3))
+    def test_no_model_level_frequency_stands_in(self):
+        with pytest.raises(TypeError, match="unexpected keyword argument"):
+            per_source_reference_frequencies(  # type: ignore[call-arg]
+                _make_point(np.zeros(3)), model_reference_frequency=150e6
+            )
 
 
 # =============================================================================

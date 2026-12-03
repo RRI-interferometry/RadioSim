@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from ..containers import SkyProvenance
+from ..containers.constants import UNIT_SCALE
 from ..registry import loader_registry
 from ..support.brightness import (
     ParsedBrightnessUnit,
@@ -327,10 +328,20 @@ def _reproject_fits_stokes(
                 # resampling conserves total flux regardless of the input-vs-
                 # HEALPix pixel-area ratio.
                 # The BUNIT prefix scale (mK -> K, mJy/beam -> Jy/beam, MJy/sr
-                # -> Jy/sr) is applied first, on the native pixel values.
+                # -> Jy/sr) is applied first, on the native pixel values, for a
+                # temperature unit and for a Planck Stokes-I row. A
+                # Rayleigh-Jeans row keeps its stored values and the exact scale
+                # enters the Rayleigh-Jeans factor instead, rounded once with it.
+                is_stokes_i = stokes_code == 1 or spec.n_stokes == 1
+                exact_scale = spec.brightness_unit.exact_scale
+                prescale = not spec.is_flux_unit or (
+                    is_stokes_i and brightness_conversion != "rayleigh-jeans"
+                )
                 scaled_2d = image_2d
-                if spec.brightness_unit.scale != 1.0:
-                    scaled_2d = image_2d * spec.brightness_unit.scale
+                if prescale:
+                    if spec.brightness_unit.scale != 1.0:
+                        scaled_2d = image_2d * spec.brightness_unit.scale
+                    exact_scale = UNIT_SCALE
                 sb_2d = scaled_2d
                 if spec.is_jy_beam:
                     assert spec.beam_area_sr is not None
@@ -341,7 +352,6 @@ def _reproject_fits_stokes(
 
                 hp_map = _reproject_slice(sb_2d)
 
-                is_stokes_i = stokes_code == 1 or spec.n_stokes == 1
                 hp_map = healpix_flux_row_to_brightness_temp(
                     hp_map,
                     freq_hz=freq_hz,
@@ -349,6 +359,7 @@ def _reproject_fits_stokes(
                     is_stokes_i=is_stokes_i,
                     is_flux_unit=spec.is_flux_unit,
                     brightness_conversion=brightness_conversion,
+                    scale=exact_scale,
                 )
 
                 if is_stokes_i:

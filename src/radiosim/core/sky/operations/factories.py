@@ -6,7 +6,7 @@ Extracted from model.py to keep SkyModel focused on data access and conversion.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import numpy as np
 
@@ -243,6 +243,26 @@ def create_from_freq_dict_maps(
     )
 
 
+def _dec_from_edge_deg(
+    fraction: np.ndarray, edge_deg: float, width_deg: float
+) -> np.ndarray:
+    """Angle (deg) from a band edge into the band enclosing ``fraction`` of it.
+
+    ``edge_deg`` is the edge's declination measured toward its own pole
+    (``dec_hi`` for the upper edge, ``-dec_lo`` for the lower one) and
+    ``fraction`` the share of the band's solid angle between that edge and
+    the source. See :func:`_uniform_on_sphere_dec_deg`.
+    """
+    polar_distance = np.deg2rad(90.0 - edge_deg)
+    half_width = 0.5 * np.deg2rad(width_deg)
+    sin_c = np.sin(polar_distance)
+    t = 2.0 * fraction * np.sin(polar_distance + half_width) * np.sin(half_width)
+    sin_squared = sin_c * sin_c + t * (2.0 * np.cos(polar_distance) - t)
+    return np.rad2deg(
+        2.0 * np.arctan2(t, sin_c + np.sqrt(np.maximum(sin_squared, 0.0)))
+    )
+
+
 def _uniform_on_sphere_dec_deg(
     rng: np.random.Generator, dec_lo_deg: float, dec_hi_deg: float, n: int
 ) -> np.ndarray:
@@ -262,25 +282,60 @@ def _uniform_on_sphere_dec_deg(
         sin(c + delta)**2 = sin(c)**2 + t (2 cos c - t)
 
     which keeps the relative precision of ``delta`` for every band, including
-    one that touches a pole. The draw takes one ``size=n`` uniform draw from
+    one that touches a pole. In a band that crosses the equator each source is
+    measured from the edge in its own hemisphere (the one on the side of the
+    equator where the source's solid-angle fraction places it), so ``delta``
+    never spans the equator. The draw takes one ``size=n`` uniform draw from
     ``rng`` and the result is clipped to the closed band.
     """
     u = rng.random(size=n)
-    # Measured from the upper edge of a band whose upper edge is nearer a
-    # pole; the mirror band is measured from its lower edge.
-    north = abs(dec_hi_deg) >= abs(dec_lo_deg)
-    polar_distance = np.deg2rad(90.0 - (dec_hi_deg if north else -dec_lo_deg))
-    half_width = 0.5 * np.deg2rad(dec_hi_deg - dec_lo_deg)
-    fraction = 1.0 - u if north else u
-
-    sin_c = np.sin(polar_distance)
-    t = 2.0 * fraction * np.sin(polar_distance + half_width) * np.sin(half_width)
-    sin_squared = sin_c * sin_c + t * (2.0 * np.cos(polar_distance) - t)
-    delta_deg = np.rad2deg(
-        2.0 * np.arctan2(t, sin_c + np.sqrt(np.maximum(sin_squared, 0.0)))
+    sin_lo = np.sin(np.deg2rad(dec_lo_deg))
+    sin_hi = np.sin(np.deg2rad(dec_hi_deg))
+    if sin_lo < 0.0 < sin_hi:
+        # Fraction of the band's solid angle south of the equator.
+        north = u >= -sin_lo / (sin_hi - sin_lo)
+    else:
+        # Measured from the upper edge of a band whose upper edge is nearer
+        # a pole; the mirror band is measured from its lower edge.
+        north = np.full(n, abs(dec_hi_deg) >= abs(dec_lo_deg))
+    width_deg = dec_hi_deg - dec_lo_deg
+    dec_deg = np.empty(n, dtype=np.float64)
+    south = ~north
+    dec_deg[north] = dec_hi_deg - _dec_from_edge_deg(
+        1.0 - u[north], dec_hi_deg, width_deg
     )
-    dec_deg = dec_hi_deg - delta_deg if north else dec_lo_deg + delta_deg
+    dec_deg[south] = dec_lo_deg + _dec_from_edge_deg(u[south], -dec_lo_deg, width_deg)
     return np.clip(dec_deg, dec_lo_deg, dec_hi_deg)
+
+
+def _checked_source_count(num_sources: object) -> int:
+    """Return ``num_sources`` as an ``int``, refusing what config validation
+    refuses: anything but an integer of at least 1 (``bool`` included)."""
+    message = f"num_sources must be an integer of at least 1, got {num_sources!r}."
+    if isinstance(num_sources, bool) or not isinstance(num_sources, int | np.integer):
+        raise ValueError(message)
+    count = int(cast(int, num_sources))
+    if count < 1:
+        raise ValueError(message)
+    return count
+
+
+def _checked_flux_range(flux_range: object) -> tuple[float, float]:
+    """Return ``flux_range`` as ``(low, high)`` Jy, refusing what config
+    validation refuses: anything but two finite, non-negative bounds with
+    ``low <= high``."""
+    try:
+        low, high = (float(bound) for bound in flux_range)  # type: ignore[union-attr]
+    except (TypeError, ValueError):
+        raise ValueError(
+            f"flux_range must be two numbers (low, high) in Jy, got {flux_range!r}."
+        ) from None
+    if not (np.isfinite(low) and np.isfinite(high) and 0.0 <= low <= high):
+        raise ValueError(
+            "flux_range must be two finite, non-negative bounds with low <= high "
+            f"(Jy), got {flux_range!r}."
+        )
+    return low, high
 
 
 def create_test_sources(
@@ -306,9 +361,10 @@ def create_test_sources(
     Parameters
     ----------
     num_sources : int, default 100
-        Number of sources.
+        Number of sources, at least 1.
     flux_range : tuple of float, default (1.0, 10.0)
-        Stokes I flux bounds (Jy).
+        Stokes I flux bounds ``(low, high)`` (Jy): finite, non-negative,
+        ``low <= high``.
     dec_deg : float, default -30.0
         Declination of the ring (``"uniform"``, within ``[-90, 90]``) or
         centre of the band (``"random"``), in degrees. A band centre beyond a
@@ -354,7 +410,9 @@ def create_test_sources(
     Raises
     ------
     ValueError
-        If ``distribution`` is unknown; if ``reference_frequency`` is given
+        If ``distribution`` is unknown; if ``num_sources`` is not an integer
+        of at least 1, or ``flux_range`` is not two finite, non-negative bounds
+        in order; if ``reference_frequency`` is given
         and not positive and finite, or is missing with a nonzero
         ``spectral_index``; if ``dec_deg`` is not finite, or lies
         outside ``[-90, 90]`` with ``"uniform"``; or, with ``"random"``, if
@@ -368,6 +426,9 @@ def create_test_sources(
         raise ValueError(
             f"distribution must be 'uniform' or 'random', got '{distribution}'"
         )
+
+    n = _checked_source_count(num_sources)
+    flux_range = _checked_flux_range(flux_range)
 
     if not np.isfinite(dec_deg):
         raise ValueError(f"dec_deg must be a finite declination, got {dec_deg!r}.")
@@ -386,8 +447,6 @@ def create_test_sources(
             "reference_frequency (reference_frequency_hz in a test_sources "
             "config), or spectral_index=0 for a flat spectrum."
         )
-
-    n = num_sources
 
     resolved_seed: int | None = None
     if distribution == "random":

@@ -413,7 +413,11 @@ def test_validate_reports_every_independent_setup_rejection_at_once(
             "only the bokeh result renderer is implemented",
         ),
         (
-            {"save_results": True, "result_format": "uvfits"},
+            {
+                "save_results": True,
+                "result_format": "uvfits",
+                "export_pol_convention": "sum",
+            },
             {"output": "float128"},
             "uvfits cannot represent the configured output precision",
         ),
@@ -453,6 +457,7 @@ def test_check_workflow_document_reports_plot_and_format_rejections_together(
             "plotting_backend": "matplotlib",
             "save_results": True,
             "result_format": "uvfits",
+            "export_pol_convention": "sum",
         },
     )
     mapping["execution"]["precision"] = {"output": "float128"}

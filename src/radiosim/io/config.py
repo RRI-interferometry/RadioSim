@@ -2209,6 +2209,12 @@ class CliWorkflowConfig(StrictFrozenModel):
     plotting_backend: Literal["bokeh", "matplotlib"] = "bokeh"
     save_log: bool = False
     visibility_phase_unit: Literal["radians", "degrees"] = "radians"
+    #: Measurement Set and UVFITS export convention: ``sum`` stores the
+    #: visibilities as computed (Stokes I = XX + YY) and ``avg`` stores every
+    #: correlation multiplied by exactly 2 (Stokes I = (XX + YY) / 2).
+    #: Required when ``result_format`` is ``ms`` or ``uvfits`` and results are
+    #: saved; refused for any other result format.
+    export_pol_convention: Literal["sum", "avg"] | None = None
     #: UVFITS export choice: ``keep`` the antenna numbers or ``add_one`` to
     #: each.  Required when ``result_format`` is ``uvfits`` and the numbers
     #: include 0; refused for any other result format.
@@ -2220,6 +2226,14 @@ class CliWorkflowConfig(StrictFrozenModel):
 
     @model_validator(mode="after")
     def refuse_uvfits_choices_for_other_formats(self) -> Self:
+        if self.export_pol_convention is not None and self.result_format not in (
+            ResultFormat.MS,
+            ResultFormat.UVFITS,
+        ):
+            raise ValueError(
+                "workflow.export_pol_convention applies to result_format ms or "
+                f"uvfits only, not {self.result_format.value}"
+            )
         if self.result_format is not ResultFormat.UVFITS:
             for name in ("uvfits_antenna_numbers", "uvfits_precision"):
                 if getattr(self, name) is not None:
@@ -2235,7 +2249,11 @@ class CliWorkflowConfig(StrictFrozenModel):
     ) -> dict[str, Any]:
         # A document that states neither keeps its configuration snapshot.
         dumped = cast(dict[str, Any], handler(self))
-        for name in ("uvfits_antenna_numbers", "uvfits_precision"):
+        for name in (
+            "export_pol_convention",
+            "uvfits_antenna_numbers",
+            "uvfits_precision",
+        ):
             if getattr(self, name) is None:
                 dumped.pop(name, None)
         return dumped

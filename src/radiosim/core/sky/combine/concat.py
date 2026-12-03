@@ -386,10 +386,7 @@ def concat_point_sources(
 
     ref_freq_arr = np.concatenate(
         [
-            per_source_reference_frequencies(
-                m.point,
-                model_reference_frequency=m.reference_frequency,
-            )
+            per_source_reference_frequencies(m.point)
             for m in populated
             if m.point is not None
         ]
