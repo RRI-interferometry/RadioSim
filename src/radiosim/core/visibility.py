@@ -574,14 +574,14 @@ def _calculate_visibility(
     xp = backend.xp
     output_complex_dtype = backend.get_complex_dtype("output")
 
-    # One resolved complex dtype for the whole Jones chain, from the precision
-    # model rather than from a literal.  The accumulation
-    # precision is the right source: the chain product *is* an accumulation of
-    # matrix factors, and it is what the identity seed and every term must agree
-    # on.  Both shipped presets whose accumulation is ``float64`` -- ``standard``
-    # and ``fast`` -- resolve ``complex128`` here, which is exactly what the
-    # removed literals said.
+    # One resolved complex dtype for the whole Jones chain and for the sum over
+    # sources, from the precision model rather than from a literal.  The
+    # accumulation precision is the right source: the chain product *is* an
+    # accumulation of matrix factors, and it is what the identity seed and
+    # every term must agree on.  ``mixed``, ``double`` and ``extended`` resolve
+    # ``complex128`` or wider here; ``single`` resolves ``complex64``.
     jones_complex_dtype = backend.get_complex_dtype("accumulation")
+    accumulation_real_dtype = backend.get_real_dtype("accumulation")
 
     # Extract arrays from source_arrays dict
     _ra_rad = source_arrays["ra_rad"]
@@ -1055,6 +1055,10 @@ def _calculate_visibility(
                 dir_n=n_dir,
                 backend=backend,
             )
+            # The phase argument and its exponential are float64; the phasor
+            # then enters the sum over sources at the accumulation precision,
+            # so a complex128 phasor cannot promote a ``single`` sum.
+            phase = backend.asarray(phase, dtype=jones_complex_dtype)
 
             # Gaussian envelope: scalar attenuation per (baseline, source)
             if has_gaussians:
@@ -1099,15 +1103,24 @@ def _calculate_visibility(
                         else baseline_factors.envelope
                     )
 
+            # Every operand of the sum over sources at the accumulation
+            # precision, so the sum runs in the dtype ``accumulation`` names.
+            if not isinstance(envelope, float):
+                envelope = backend.asarray(envelope, dtype=accumulation_real_dtype)
+
             # The one compiled kernel: one (B, 2, 2) block for
             # all baselines at this (time, frequency).
             block = contraction(
                 J_p,
                 J_q,
-                None if is_unpolarized else coherency_matrices,
+                None
+                if is_unpolarized
+                else backend.asarray(coherency_matrices, dtype=jones_complex_dtype),
                 phase,
                 envelope,
-                I_scaled if is_unpolarized else None,
+                backend.asarray(I_scaled, dtype=accumulation_real_dtype)
+                if is_unpolarized
+                else None,
             )
             if baseline_factors.correlation is not None:
                 # ``M``, elementwise on the kernel's own output shape and
