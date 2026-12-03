@@ -331,8 +331,8 @@ def simulate(
     """Run a simulation from CLI arguments and save one result artifact.
 
     --output and --format must agree, and the format must be able to hold the
-    run. UVFITS needs evenly spaced channels as wide as their spacing, 1 to
-    255 antennas numbered 0 to 16777216 (numbers above 254 bring a caution),
+    run. UVFITS needs evenly spaced channels as wide as their spacing, antennas
+    numbered 0 to 16777216 (numbers above 254 bring a caution),
     antenna names of at most 8 ASCII characters, diameters exact in single
     precision and an ASCII telescope name, and it needs
     --uvfits-antenna-numbers when the numbers include 0 and --uvfits-precision

@@ -115,8 +115,6 @@ def uvfits_instrument_failures(instrument: ResolvedInstrument) -> list[str]:
     """
     failures: list[str] = []
     antenna_numbers = [antenna.id.number for antenna in instrument.antennas]
-    if not 1 <= len(antenna_numbers) <= 255:
-        failures.append("UVFITS requires 1 through 255 antennas")
     if any(
         number < 0 or number > _MAX_UVFITS_ANTENNA_NUMBER for number in antenna_numbers
     ):

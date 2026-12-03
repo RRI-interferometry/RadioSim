@@ -511,10 +511,10 @@ not look at the output directory. UVFITS needs:
 
 - channels that are evenly spaced, of equal width, with the width equal to the
   spacing (one channel is always accepted);
-- 1 to 255 antennas, numbered 0 to 16777216 (pyuvdata stores the numbers as
-  single-precision values, exact up to ``2**24``), with names of at most 8
-  ASCII characters that hold no ``!`` or BEL (pyuvdata's UVFITS reader deletes
-  both);
+- antennas numbered 0 to 16777216, any number of them (pyuvdata stores the
+  numbers as single-precision values, exact up to ``2**24``), with names of at
+  most 8 ASCII characters that hold no ``!`` or BEL (pyuvdata's UVFITS reader
+  deletes both);
 - antenna diameters that are exact in single precision (14.0 and 13.5 are, 14.6
   is not), because the antenna table stores them so;
 - an ASCII telescope name.
@@ -592,7 +592,10 @@ A UVFITS file holding an antenna number above 254 is written with a caution,
 ``UvfitsAntennaNumberWarning``, given once per run: RadioSim refused such
 numbers before, and CASA 6.7.6 ``importuvfits`` imported every such file
 tried, numbered up to 1,036, 2,047, 3,000 and, in one further measurement,
-16,777,216.
+16,777,216, and the ``float32`` files of 256 and 300 antennas numbered from 1.
+pyuvdata's writer gives its own warning for numbers above 255, that they may
+crash ``importuvfits``; none of those files did. A file of any size that keeps
+antenna number 0 failed to import, as described above.
 
 An antenna name holding NUL is refused when the instrument is resolved, before
 any run and whatever the output, because no result format can store it; the

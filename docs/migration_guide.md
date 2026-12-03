@@ -282,6 +282,13 @@ number is above 254. Antenna number 0 needs the stated `uvfits_antenna_numbers`
 choice (see "UVFITS export choices" below); `correlator_input` numbers from 0,
 `tile_rank` from 1.
 
+UVFITS export also accepts more than 255 antennas; it refused such a run before
+it started ("UVFITS requires 1 through 255 antennas"). Nothing needs to change
+in a document: such a run is written where it was refused. The choices below
+apply as for any array. CASA 6.7.6 `importuvfits` imported 256- and 300-antenna
+files written with `add_one` (or numbered from 1) at `float32`, and failed on
+the same arrays kept numbered from 0.
+
 ## UVFITS export choices
 
 A UVFITS export states `uvfits_antenna_numbers` (`keep` or `add_one`) when the

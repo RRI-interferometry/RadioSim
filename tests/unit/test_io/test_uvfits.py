@@ -594,7 +594,6 @@ def test_uvfits_one_channel_round_trip(tmp_path: Path) -> None:
     ("mutation", "expected"),
     [
         ("unsupported_dtype", "float64"),
-        ("antenna_count", "1 through 255"),
         ("antenna_number", "0..16777216"),
         ("nonfinite_weight", "finite"),
     ],
@@ -612,12 +611,6 @@ def test_uvfits_each_nonspectral_constraint_fails_before_import(
             result,
             "visibilities",
             np.ndarray(values.shape, dtype=values.dtype, buffer=values.tobytes()),
-        )
-    elif mutation == "antenna_count":
-        object.__setattr__(
-            result.instrument,
-            "antennas",
-            tuple(result.instrument.antennas[0] for _ in range(256)),
         )
     elif mutation == "antenna_number":
         object.__setattr__(result.instrument.antennas[0].id, "number", 16_777_217)
