@@ -123,12 +123,12 @@ def load_mals(
         unit conversion is handled internally by the generic loader.
     release : str, default="dr2"
         Data release: "dr1" or "dr2".
-    row_selection : str, optional
-        A named row selection of the release's registry entry; ``None`` uses
-        its default. DR1 (``VIZIER_POINT_CATALOGS["mals_dr1"]``): the
-        spectral window, ``"spw2"`` (default, SPW2 at 1006.0 MHz) or
+    row_selection : str
+        A named row selection of the release's registry entry; required, with
+        no default. DR1 (``VIZIER_POINT_CATALOGS["mals_dr1"]``): the
+        spectral window, ``"spw2"`` (SPW2 at 1006.0 MHz) or
         ``"spw9"`` (SPW9 at 1380.9 MHz). DR2
-        (``VIZIER_POINT_CATALOGS["mals_dr2"]``): ``"real"`` (default, the
+        (``VIZIER_POINT_CATALOGS["mals_dr2"]``): ``"real"`` (the
         rows not flagged as false detections, ``Real = true``),
         ``"real_within_1.1deg"`` (those rows within 66 arcmin of their
         pointing centre, the paper's own sample) or ``"all"``. A name of the
@@ -213,7 +213,8 @@ def _row_selection_doc(catalog_key: str) -> str:
     """Docstring text for a catalog's row rules and named row selections."""
     info = VIZIER_POINT_CATALOGS[catalog_key]
     lines = [
-        f"row_selection : str, default={info.default_row_selection!r}\n",
+        "row_selection : str\n",
+        "    Required, with no default.\n",
         "    Which catalog rows to load (registry ``row_selections``):\n",
     ]
     for name, selection in info.row_selections.items():
@@ -267,7 +268,8 @@ def _make_selecting_vizier_loader(catalog_key: str):
         max_rows: int | None = None,
         allow_full_catalog: bool = False,
         flux_quantity: FluxQuantity | None = None,
-        row_selection: str = info.default_row_selection or "",
+        row_selection: str | None = None,
+        load_duplicate_partners: bool = False,
     ) -> SkyModel:
         return _load_from_vizier_catalog(
             catalog_key,
@@ -280,6 +282,7 @@ def _make_selecting_vizier_loader(catalog_key: str):
             allow_full_catalog=allow_full_catalog,
             flux_quantity=flux_quantity,
             row_selection=row_selection,
+            load_duplicate_partners=load_duplicate_partners,
         )
 
     # A real object (not a string): config validation reads it through

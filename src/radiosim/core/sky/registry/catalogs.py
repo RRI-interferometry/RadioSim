@@ -58,6 +58,7 @@ __all__ = [
     "CASDA_TAP_URL",
     "FLUX_QUANTITIES",
     "CatalogFluxColumn",
+    "DuplicatePartnerRule",
     "OuterFluxReport",
     "DIFFUSE_MODELS",
     "DIFFUSE_SKY_LOADER_REGISTRY",
@@ -257,6 +258,12 @@ class CatalogFluxColumn(BaseModel):
         return (self.column, self.fallback_column)
 
 
+def _first_sentence(text: str) -> str:
+    """The first sentence of a description, for a short error message."""
+    head, _, _ = text.partition(". ")
+    return head.rstrip(".")
+
+
 def _check_fluxes(fluxes: dict[str, CatalogFluxColumn], where: str) -> None:
     """Refuse a flux map without a column or with a key other than a quantity."""
     if not fluxes:
@@ -301,6 +308,29 @@ def resolve_flux_column(
             + ")"
         )
     return column
+
+
+class DuplicatePartnerRule(BaseModel):
+    """How a catalogue marks the two entries of a component it lists twice,
+    for the stated option of loading the non-preferred entry instead.
+
+    A row whose ``flag_column`` is ``preferred_value`` is the authors'
+    preferred entry of a duplicated component, one with ``other_value`` the
+    other entry; the two lie within ``radius_arcsec`` of each other. With the
+    option on, a load takes the other entry where the preferred one is an
+    empty island (``empty_column`` = ``empty_value``) or fails the row
+    selection and the other entry would pass it.
+    """
+
+    model_config = {"frozen": True}
+
+    flag_column: str = Field(..., min_length=1)
+    preferred_value: int
+    other_value: int
+    radius_arcsec: float = Field(..., gt=0.0, allow_inf_nan=False)
+    empty_column: str = Field(..., min_length=1)
+    empty_value: str = Field(..., min_length=1)
+    description: str = Field(..., min_length=1)
 
 
 class OuterFluxReport(BaseModel):
@@ -779,6 +809,15 @@ class VizierRowSelection(BaseModel):
             "footprints and noise)."
         ),
     )
+    partner_rules: tuple[VizierRowRule, ...] | None = Field(
+        default=None,
+        description=(
+            "The rules a non-preferred duplicate entry must pass to stand in "
+            "for its preferred entry under ``load_duplicate_partners``, where "
+            "the selection's own rules cannot apply to it (VLASS MainSample "
+            "requires DupFlag < 2); None: the selection's own rules"
+        ),
+    )
     keep_part_overlap: bool = Field(
         default=False,
         description=(
@@ -878,6 +917,13 @@ class VizierCatalogEntry(_CatalogBase):
     pa_col: str | None = Field(
         default=None, description="Position angle column for Gaussian sources"
     )
+    duplicate_partners: DuplicatePartnerRule | None = Field(
+        default=None,
+        description=(
+            "How duplicated entries pair up, for the stated option "
+            "``load_duplicate_partners`` (VLASS), or None"
+        ),
+    )
     outer_flux_report: OuterFluxReport | None = Field(
         default=None,
         description=(
@@ -923,10 +969,6 @@ class VizierCatalogEntry(_CatalogBase):
             "Named row selections the user chooses between with the loader's "
             "``row_selection`` argument; empty when the catalog offers none."
         ),
-    )
-    default_row_selection: str | None = Field(
-        default=None,
-        description="Selection applied when the user names none",
     )
     repeat_detections: VizierRepeatDetections | None = Field(
         default=None,
@@ -1001,23 +1043,12 @@ class VizierCatalogEntry(_CatalogBase):
     @model_validator(mode="after")
     def _validate_row_selections(self) -> VizierCatalogEntry:
         if self.row_selections:
-            if self.default_row_selection not in self.row_selections:
-                raise ValueError(
-                    f"VizierCatalogEntry({self.vizier_id}): default_row_selection "
-                    f"{self.default_row_selection!r} is not one of "
-                    f"{sorted(self.row_selections)}"
-                )
             if self.config_fields.get("row_selection") != "row_selection":
                 raise ValueError(
                     f"VizierCatalogEntry({self.vizier_id}): a catalog with "
                     "row_selections must expose config field 'row_selection'"
                 )
         else:
-            if self.default_row_selection is not None:
-                raise ValueError(
-                    f"VizierCatalogEntry({self.vizier_id}): default_row_selection "
-                    "is set but row_selections is empty"
-                )
             if "row_selection" in self.config_fields:
                 raise ValueError(
                     f"VizierCatalogEntry({self.vizier_id}): config field "
@@ -1038,11 +1069,13 @@ class VizierCatalogEntry(_CatalogBase):
                 )
         return self
 
-    def resolve_row_rules(self, row_selection: str | None) -> tuple[VizierRowRule, ...]:
-        """Return the required rules plus the rules of ``row_selection``.
+    def resolve_selection_name(self, row_selection: str | None) -> str | None:
+        """The name of the row selection a load uses.
 
-        ``None`` selects :attr:`default_row_selection`. A catalog without
-        named selections accepts only ``None`` and returns its required rules.
+        A catalogue offering more than one selection requires it, with no
+        default: ``None`` raises, naming each selection and what it keeps. A
+        catalogue with one selection uses it; one with none accepts only
+        ``None`` and gives ``None``. An unknown name raises.
         """
         if not self.row_selections:
             if row_selection is not None:
@@ -1050,13 +1083,31 @@ class VizierCatalogEntry(_CatalogBase):
                     f"Catalog {self.vizier_id} has no row selections; "
                     f"got row_selection={row_selection!r}"
                 )
-            return self.required_row_rules
-        name = self.default_row_selection if row_selection is None else row_selection
-        if name not in self.row_selections:
+            return None
+        if row_selection is None:
+            if len(self.row_selections) == 1:
+                return next(iter(self.row_selections))
+            raise ValueError(
+                f"Catalog {self.vizier_id}: row_selection is required, with no "
+                "default; give one of: "
+                + "; ".join(
+                    f"{name!r} ({_first_sentence(selection.description)})"
+                    for name, selection in self.row_selections.items()
+                )
+            )
+        if row_selection not in self.row_selections:
             raise ValueError(
                 f"Unknown row_selection {row_selection!r} for catalog "
                 f"{self.vizier_id}. Available: {sorted(self.row_selections)}"
             )
+        return row_selection
+
+    def resolve_row_rules(self, row_selection: str | None) -> tuple[VizierRowRule, ...]:
+        """Return the required rules plus the rules of ``row_selection``,
+        resolved by :meth:`resolve_selection_name`."""
+        name = self.resolve_selection_name(row_selection)
+        if name is None:
+            return self.required_row_rules
         return (*self.required_row_rules, *self.row_selections[name].rules)
 
     def resolve_freq_mhz(self, row_selection: str | None) -> float:
@@ -1064,10 +1115,9 @@ class VizierCatalogEntry(_CatalogBase):
 
         The selection's own ``freq_mhz`` when it names one, else the catalog's
         ``freq_mhz``. ``row_selection`` is resolved as in
-        :meth:`resolve_row_rules`, which validates it.
+        :meth:`resolve_selection_name`, which validates it.
         """
-        _ = self.resolve_row_rules(row_selection)
-        name = self.default_row_selection if row_selection is None else row_selection
+        name = self.resolve_selection_name(row_selection)
         for key, selection in self.row_selections.items():
             if key == name and selection.freq_mhz is not None:
                 return selection.freq_mhz
@@ -1080,10 +1130,9 @@ class VizierCatalogEntry(_CatalogBase):
 
         The selection's own ``repeat_detections`` when it names one, else the
         catalog's. ``row_selection`` is resolved as in
-        :meth:`resolve_row_rules`, which validates it.
+        :meth:`resolve_selection_name`, which validates it.
         """
-        _ = self.resolve_row_rules(row_selection)
-        name = self.default_row_selection if row_selection is None else row_selection
+        name = self.resolve_selection_name(row_selection)
         selection = self.row_selections.get(name) if name is not None else None
         if selection is not None and selection.repeat_detections is not None:
             return selection.repeat_detections
@@ -1096,10 +1145,9 @@ class VizierCatalogEntry(_CatalogBase):
         ``row_selection`` is resolved as in :meth:`resolve_row_rules`, which
         validates it.
         """
-        _ = self.resolve_row_rules(row_selection)
+        name = self.resolve_selection_name(row_selection)
         if self.survey_parts is None:
             return False
-        name = self.default_row_selection if row_selection is None else row_selection
         selection = self.row_selections.get(name) if name is not None else None
         return selection is None or not selection.keep_part_overlap
 
@@ -1671,8 +1719,8 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
             "229,420 rows north of dec +28.6 deg: the main part at 325 MHz and "
             "the polar part (Frame WNP...) at 352 MHz (VizieR ReadMe), each row "
             "loaded at its own part's frequency. Each source loads once (as a "
-            "whole by default, or as its components), and a source both parts "
-            "list loads from the polar part."
+            "whole or as its components, the stated row selection), and a "
+            "source both parts list loads from the polar part."
         ),
         reference_url="https://ui.adsabs.harvard.edu/abs/1997A&AS..124..259R/abstract",
         ra_col="RAJ2000",
@@ -1793,8 +1841,6 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                 keep_part_overlap=True,
             ),
         },
-        # Owner decision: the selection loaded when none is named.
-        default_row_selection="sources",
     ),
     "sumss": VizierCatalogEntry(
         **_vizier_registry_identity("sumss"),
@@ -1868,14 +1914,15 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                 "allow_full_catalog": "allow_full_catalog",
                 "vizier_host": "vizier_host",
                 "row_selection": "row_selection",
+                "load_duplicate_partners": "load_duplicate_partners",
             },
         ),
         vizier_id="J/ApJS/255/30",
         vizier_table="J/ApJS/255/30/comp",
         description=(
             "VLASS QL Ep.1: VLA Sky Survey Quick Look (Gordon et al. 2021). "
-            "3 GHz, ~1.9M components in the authors' main sample (the default "
-            "row selection), 2.5 arcsec resolution."
+            "3 GHz, ~1.9M components in the authors' main sample (row "
+            "selection main_sample), 2.5 arcsec resolution."
         ),
         # Gordon et al. 2021, Sect. 2.2, and VizieR note (9): tile overlaps put
         # some components in the table twice; DupFlag 1 marks the preferred
@@ -1890,6 +1937,21 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                     "detected in two overlapping images (Gordon et al. 2021, "
                     "Sect. 2.2)."
                 ),
+            ),
+        ),
+        duplicate_partners=DuplicatePartnerRule(
+            flag_column="DupFlag",
+            preferred_value=1,
+            other_value=2,
+            radius_arcsec=2.0,
+            empty_column="SCode",
+            empty_value="E",
+            description=(
+                "Neighbouring Quick Look images overlap by about 2 arcmin, and "
+                "'we use a 2'' search radius around each component to identify "
+                "duplicates'; the preferred entry (DupFlag 1) is the one with "
+                "the higher ratio of peak brightness to local rms (Gordon et al. "
+                "2021, Sect. II.2)."
             ),
         ),
         row_selections={
@@ -1907,6 +1969,22 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                         column="MainSample",
                         keep_values=(1,),
                         description="Keep rows with MainSample = 1.",
+                    ),
+                ),
+                # MainSample is QualFlag 0 or 4 and not an empty island among
+                # the DupFlag < 2 rows (VizieR note 11), the test a
+                # non-preferred entry is held to.
+                partner_rules=(
+                    VizierRowRule(
+                        column="QualFlag",
+                        keep_values=(0, 4),
+                        description="QualFlag 0 or 4 (VizieR note 11)",
+                    ),
+                    VizierRowRule(
+                        column="SCode",
+                        exclude_value="E",
+                        allowed_values=("S", "C", "M", "E"),
+                        description="Not an empty island, SCode != E (VizieR note 11)",
                     ),
                 ),
             ),
@@ -1935,7 +2013,6 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                 ),
             ),
         },
-        default_row_selection="main_sample",
         reference_url="https://ui.adsabs.harvard.edu/abs/2021ApJS..255...30G/abstract",
         ra_col="RAJ2000",
         dec_col="DEJ2000",
@@ -2231,7 +2308,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         },
         spindex_col="SpMALS",
         default_spindex=0.0,
-        # SPW2, the default selection; spw9 names its own frequency.
+        # SPW2's; each selection (spectral window) names its own frequency.
         freq_mhz=1006.0,
         freq_col="Freq",
         beam_fwhm_arcsec=8.0,
@@ -2282,7 +2359,6 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                 ),
             ),
         },
-        default_row_selection="spw2",
     ),
     # The DR2 table (971,980 rows) is the wideband catalogue of Wagenveld et
     # al. 2024: one PyBDSF source per row and per pointing that detected it,
@@ -2310,8 +2386,8 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
             "MALS DR2: MeerKAT Absorption Line Survey wideband continuum "
             "catalogue (Wagenveld et al. 2024), 391 L-band pointings imaged "
             "at a central frequency of 1.27 GHz, 971,980 rows over 4344 deg2, "
-            "depth 10 uJy/beam. Rows flagged as false detections are not "
-            "loaded by default, each row loads at its image's own reference "
+            "depth 10 uJy/beam. The row selection states whether rows flagged "
+            "as false detections load, each row loads at its image's own reference "
             "frequency, and each source and each piece of sky is loaded from "
             "one pointing."
         ),
@@ -2386,7 +2462,6 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                 ),
             ),
         },
-        default_row_selection="real",
         outer_flux_report=OuterFluxReport(
             column="DistPtg",
             max_value=66.0,

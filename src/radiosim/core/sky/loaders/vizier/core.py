@@ -33,6 +33,7 @@ from ...operations.region import SkyRegion
 from ...registry import (
     VIZIER_POINT_CATALOGS,
     CatalogFluxColumn,
+    DuplicatePartnerRule,
     OuterFluxReport,
     VizierCatalogEntry,
     VizierRepeatDetections,
@@ -1102,6 +1103,77 @@ class _NamedColumns(Protocol):
     def __getitem__(self, name: str, /) -> object: ...
 
 
+def _rule_passes(
+    *,
+    catalog_key: str,
+    catalog: _NamedColumns,
+    rule: VizierRowRule,
+    rows: npt.NDArray[np.bool_],
+) -> npt.NDArray[np.bool_]:
+    """Which of *catalog*'s rows satisfy ``rule`` (masked values fail).
+
+    ``rows`` are the rows judged for blank or undocumented values of an
+    exclusion rule's column (such a row raises); the returned mask covers
+    every row.
+    """
+    try:
+        column = catalog[rule.column]
+    except KeyError as exc:
+        raise RuntimeError(
+            f"Catalog '{catalog_key}': VizieR returned no {rule.column!r} "
+            f"column, which the row rule '{rule.description}' needs. "
+            "The VizieR schema may have changed."
+        ) from exc
+    # A masked value cannot show that its row passes. Integer flags and
+    # text cannot take the NaN fill other columns use, so the mask of an
+    # astropy MaskedColumn (a numpy MaskedArray) is read here.
+    values = np.asarray(column)
+    if values.dtype.kind == "S":
+        values = values.astype(str)
+    if rule.max_value is not None:
+        if values.dtype.kind not in "iuf":
+            raise RuntimeError(
+                f"Catalog '{catalog_key}': VizieR returned {rule.column!r} as "
+                f"{values.dtype}, not a number, which the row rule "
+                f"'{rule.description}' needs. The VizieR schema may have changed."
+            )
+        numbers = values.astype(np.float64)
+        passes = np.isfinite(numbers) & (numbers <= rule.max_value)
+    elif rule.exclude_value is not None:
+        if values.dtype.kind != "U":
+            raise RuntimeError(
+                f"Catalog '{catalog_key}': VizieR returned {rule.column!r} as "
+                f"{values.dtype}, not text, which the row rule "
+                f"'{rule.description}' needs. The VizieR schema may have changed."
+            )
+        # An exclusion rule keeps every value but one, so a blank, masked
+        # or undocumented value would pass unseen: it raises instead.
+        unknown = ~np.isin(values, rule.allowed_values)
+        if isinstance(column, np.ma.MaskedArray):
+            unknown |= np.broadcast_to(
+                np.asarray(column.mask, dtype=np.bool_), unknown.shape
+            )
+        unknown &= rows
+        if np.any(unknown):
+            examples = sorted({repr(str(v)) for v in values[unknown]})[:5]
+            raise RuntimeError(
+                f"Catalog '{catalog_key}': VizieR returned "
+                f"{int(np.count_nonzero(unknown)):,} row(s) whose "
+                f"{rule.column!r} is blank, masked or not one of the "
+                f"catalogue's values {list(rule.allowed_values)} (e.g. "
+                f"{', '.join(examples)}), so the row rule "
+                f"'{rule.description}' cannot tell what they are. The "
+                "catalogue may have changed."
+            )
+        passes = values != rule.exclude_value
+    else:
+        passes = np.isin(values, rule.keep_values)
+    if isinstance(column, np.ma.MaskedArray):
+        masked = np.asarray(column.mask, dtype=np.bool_)
+        passes &= ~np.broadcast_to(masked, passes.shape)
+    return passes
+
+
 def _row_rule_mask(
     *,
     catalog_key: str,
@@ -1126,62 +1198,9 @@ def _row_rule_mask(
     """
     keep = rows.copy()
     for rule in row_rules:
-        try:
-            column = catalog[rule.column]
-        except KeyError as exc:
-            raise RuntimeError(
-                f"Catalog '{catalog_key}': VizieR returned no {rule.column!r} "
-                f"column, which the row rule '{rule.description}' needs. "
-                "The VizieR schema may have changed."
-            ) from exc
-        # A masked value cannot show that its row passes. Integer flags and
-        # text cannot take the NaN fill other columns use, so the mask of an
-        # astropy MaskedColumn (a numpy MaskedArray) is read here.
-        values = np.asarray(column)
-        if values.dtype.kind == "S":
-            values = values.astype(str)
-        if rule.max_value is not None:
-            if values.dtype.kind not in "iuf":
-                raise RuntimeError(
-                    f"Catalog '{catalog_key}': VizieR returned {rule.column!r} as "
-                    f"{values.dtype}, not a number, which the row rule "
-                    f"'{rule.description}' needs. The VizieR schema may have changed."
-                )
-            numbers = values.astype(np.float64)
-            passes = np.isfinite(numbers) & (numbers <= rule.max_value)
-        elif rule.exclude_value is not None:
-            if values.dtype.kind != "U":
-                raise RuntimeError(
-                    f"Catalog '{catalog_key}': VizieR returned {rule.column!r} as "
-                    f"{values.dtype}, not text, which the row rule "
-                    f"'{rule.description}' needs. The VizieR schema may have changed."
-                )
-            # An exclusion rule keeps every value but one, so a blank, masked
-            # or undocumented value would pass unseen: it raises instead.
-            unknown = ~np.isin(values, rule.allowed_values)
-            if isinstance(column, np.ma.MaskedArray):
-                unknown |= np.broadcast_to(
-                    np.asarray(column.mask, dtype=np.bool_), unknown.shape
-                )
-            unknown &= rows
-            if np.any(unknown):
-                examples = sorted({repr(str(v)) for v in values[unknown]})[:5]
-                raise RuntimeError(
-                    f"Catalog '{catalog_key}': VizieR returned "
-                    f"{int(np.count_nonzero(unknown)):,} row(s) whose "
-                    f"{rule.column!r} is blank, masked or not one of the "
-                    f"catalogue's values {list(rule.allowed_values)} (e.g. "
-                    f"{', '.join(examples)}), so the row rule "
-                    f"'{rule.description}' cannot tell what they are. The "
-                    "catalogue may have changed."
-                )
-            passes = values != rule.exclude_value
-        else:
-            passes = np.isin(values, rule.keep_values)
-        if isinstance(column, np.ma.MaskedArray):
-            masked = np.asarray(column.mask, dtype=np.bool_)
-            passes &= ~np.broadcast_to(masked, passes.shape)
-        keep &= passes
+        keep &= _rule_passes(
+            catalog_key=catalog_key, catalog=catalog, rule=rule, rows=rows
+        )
     n_judged = int(np.count_nonzero(rows))
     n_rejected = n_judged - int(np.count_nonzero(keep))
     if n_rejected and n_rejected == n_judged:
@@ -1304,6 +1323,7 @@ def _extract_vizier_sources(
     row_rules: tuple[VizierRowRule, ...],
     repeats: VizierRepeatDetections | None,
     outer_column: str | None = None,
+    report_masks: Mapping[str, tuple[VizierRowRule, ...]] | None = None,
 ) -> _VizierSources:
     n_rows = len(catalog)
     logger.info(f"Downloaded {n_rows:,} rows, processing...")
@@ -1468,6 +1488,13 @@ def _extract_vizier_sources(
             )
 
     extras: dict[str, np.ndarray] = {}
+    for name, rules in (report_masks or {}).items():
+        mask = np.ones(len(catalog), dtype=np.bool_)
+        for rule in rules:
+            mask &= _rule_passes(
+                catalog_key=catalog_key, catalog=catalog, rule=rule, rows=flux_valid
+            )
+        extras[name] = mask[valid_indices]
     if outer_column is not None:
         extras["outer_distance"] = _extract_masked_column(
             catalog, outer_column, catalog_key=catalog_key
@@ -1858,6 +1885,215 @@ def _keep_one_detection(
 # =========================================================================
 
 
+def _selection_report(
+    *,
+    catalog_key: str,
+    info: VizierCatalogEntry,
+    flux: CatalogFluxColumn,
+    flux_limit: float,
+    region: SkyRegion | None,
+    max_rows: int | None,
+    allow_full_catalog: bool,
+    selection: str | None,
+    vizier_host: str,
+    freq_mhz: float,
+    selected: _VizierSources,
+) -> str | None:
+    """What ``selection`` removed against the catalogue's ``all`` selection.
+
+    For a catalogue with an ``all`` selection, a second query asks for the
+    rows ``all`` keeps at the same flux limit and region (the request an
+    ``all`` load makes). Every row the stated selection keeps is one of them,
+    so the rows and flux it removed are the difference between the two
+    loads' rows in the region (``selected``) before the repeat and
+    survey-part rules, in the load's ``flux_quantity``. A catalogue without
+    ``all`` (MALS DR1, whose selections are its spectral windows) gives
+    ``None``.
+    """
+    if selection is None or "all" not in info.row_selections:
+        return None
+    if selection == "all":
+        return "row_selection=all removed no row"
+    all_rules = info.resolve_row_rules("all")
+    all_repeats = info.resolve_repeat_detections("all")
+    outer = info.outer_flux_report
+    table = _fetch_vizier_catalog(
+        catalog_key=catalog_key,
+        info=info,
+        flux=flux,
+        flux_limit=flux_limit,
+        region=region,
+        max_rows=max_rows,
+        allow_full_catalog=allow_full_catalog,
+        row_rules=all_rules,
+        repeats=all_repeats,
+        vizier_host=vizier_host,
+        extra_columns=() if outer is None else (outer.column,),
+    )
+    every = _empty_vizier_sources()
+    if table is not None:
+        every = _extract_vizier_sources(
+            catalog_key=catalog_key,
+            info=info,
+            catalog=table,
+            flux=flux,
+            flux_limit=flux_limit,
+            freq_mhz=freq_mhz,
+            row_rules=all_rules,
+            # The rows only are counted; the repeat rule is not applied.
+            repeats=None,
+        )
+        every = _apply_region_and_dedup(sources=every, region=region)
+    n_removed = every.n_sources - selected.n_sources
+    flux_all = float(np.sum(every.flux_jy))
+    flux_removed = flux_all - float(np.sum(selected.flux_jy))
+    report = (
+        f"row_selection={selection} removed {n_removed:,} of {every.n_sources:,} "
+        f"rows ({flux_removed:.6g} of {flux_all:.6g} Jy) that row_selection=all "
+        "keeps at this flux limit and region, before the repeat and survey-part "
+        "rules"
+    )
+    if table is not None and _row_limit_note(table) is not None:
+        report += (
+            f" (the comparison query stopped at max_rows={max_rows}, so the "
+            "difference is not a count of what the selection removed)"
+        )
+    logger.info(f"Catalog '{catalog_key}': {report}.")
+    return report
+
+
+def _concat_sources(first: _VizierSources, second: _VizierSources) -> _VizierSources:
+    """The rows of two :class:`_VizierSources` of one catalogue, in order."""
+    if second.n_sources == 0:
+        return first
+    if first.n_sources == 0:
+        return second
+    a, b = first.arrays(), second.arrays()
+    joined: dict[str, np.ndarray | None] = {}
+    for name in dict.fromkeys([*a, *b]):
+        x, y = a.get(name), b.get(name)
+        joined[name] = None if x is None or y is None else np.concatenate([x, y])
+    return _sources_from_arrays(joined)
+
+
+def _with_duplicate_partners(
+    *,
+    catalog_key: str,
+    info: VizierCatalogEntry,
+    rule: DuplicatePartnerRule,
+    flux: CatalogFluxColumn,
+    flux_limit: float,
+    freq_mhz: float,
+    region: SkyRegion | None,
+    max_rows: int | None,
+    allow_full_catalog: bool,
+    selection: str | None,
+    vizier_host: str,
+    sources: _VizierSources,
+) -> tuple[_VizierSources, str]:
+    """``sources`` plus the other entries of duplicates whose preferred entry
+    is an empty island or fails ``selection``, and a report of them.
+
+    Two further queries: the preferred entries in the area, whatever their
+    flux (an empty island has zero flux) and selection; and the other
+    entries that pass the selection's ``partner_rules`` (its own rules when
+    it has none) and the flux limit. An other entry is
+    added when a preferred entry lies within ``rule.radius_arcsec`` and the
+    nearest such one is an empty island or fails the selection.
+    """
+    chosen_selection = info.row_selections[selection] if selection is not None else None
+    chosen = chosen_selection.rules if chosen_selection is not None else ()
+    partner_rules = (
+        chosen_selection.partner_rules
+        if chosen_selection is not None and chosen_selection.partner_rules is not None
+        else chosen
+    )
+    preferred_rule = VizierRowRule(
+        column=rule.flag_column,
+        keep_values=(rule.preferred_value,),
+        description="preferred entry of a duplicated component",
+    )
+    other_rule = VizierRowRule(
+        column=rule.flag_column,
+        keep_values=(rule.other_value,),
+        description="other entry of a duplicated component",
+    )
+    empty_rule = VizierRowRule(
+        column=rule.empty_column,
+        keep_values=(rule.empty_value,),
+        description="empty island",
+    )
+    others_kept = [r for r in info.required_row_rules if r.column != rule.flag_column]
+
+    def fetch(
+        rules: tuple[VizierRowRule, ...],
+        limit: float,
+        masks: Mapping[str, tuple[VizierRowRule, ...]] | None,
+    ) -> _VizierSources:
+        table = _fetch_vizier_catalog(
+            catalog_key=catalog_key,
+            info=info,
+            flux=flux,
+            flux_limit=limit,
+            region=region,
+            max_rows=max_rows,
+            allow_full_catalog=allow_full_catalog,
+            row_rules=rules,
+            repeats=None,
+            vizier_host=vizier_host,
+            extra_columns=(
+                rule.empty_column,
+                *(r.column for r in chosen),
+                *(r.column for r in partner_rules),
+            ),
+        )
+        if table is None:
+            return _empty_vizier_sources()
+        return _extract_vizier_sources(
+            catalog_key=catalog_key,
+            info=info,
+            catalog=table,
+            flux=flux,
+            flux_limit=limit,
+            freq_mhz=freq_mhz,
+            row_rules=rules,
+            repeats=None,
+            report_masks=masks,
+        )
+
+    # Every flux, even zero or negative (an empty island's is 0).
+    preferred = fetch(
+        (*others_kept, preferred_rule),
+        -1e300,
+        {"selection_pass": chosen, "empty": (empty_rule,)},
+    )
+    partners = fetch((*others_kept, other_rule, *partner_rules), flux_limit, None)
+    add = np.zeros(partners.n_sources, dtype=np.bool_)
+    if preferred.n_sources and partners.n_sources:
+        radius = np.deg2rad(rule.radius_arcsec / 3600.0)
+        pref_xyz = _unit_vectors(preferred.ra_rad, preferred.dec_rad)
+        part_xyz = _unit_vectors(partners.ra_rad, partners.dec_rad)
+        cosines = part_xyz @ pref_xyz.T
+        nearest = np.argmax(cosines, axis=1)
+        within = cosines[np.arange(partners.n_sources), nearest] >= np.cos(radius)
+        unusable = preferred.extras["empty"] | ~preferred.extras["selection_pass"]
+        add = within & unusable[nearest]
+    added = _sources_from_arrays(
+        {
+            name: None if values is None else values[add]
+            for name, values in partners.arrays().items()
+        }
+    )
+    report = (
+        f"load_duplicate_partners added {int(np.count_nonzero(add)):,} other "
+        f"entries ({float(np.sum(added.flux_jy)):.6g} Jy) whose preferred entry "
+        f"is an empty island or fails row_selection={selection}; the sample "
+        "no longer equals the authors' published one"
+    )
+    logger.warning(f"Catalog '{catalog_key}': {report}.")
+    return _concat_sources(sources, added), report
+
+
 def _with_coverage_noise_ratio(
     catalog_key: str,
     repeats: VizierRepeatDetections | None,
@@ -1935,6 +2171,7 @@ def _load_from_vizier_catalog(
     vizier_host: str,
     flux_quantity: str | None = None,
     coverage_noise_ratio: float | None = None,
+    load_duplicate_partners: bool = False,
 ) -> SkyModel:
     """
     Load a point-source catalog from VizieR using unified metadata.
@@ -1992,9 +2229,10 @@ def _load_from_vizier_catalog(
         of the load goes to ``https://<vizier_host>/viz-bin/...``, whatever
         astroquery's own configuration names; the availability check probes
         it and the model's ``provenance.notes`` record it.
-    row_selection : str, optional
-        Name of one of the catalog's ``row_selections`` (registry metadata);
-        ``None`` uses its ``default_row_selection``. A catalog's
+    row_selection : str
+        Name of one of the catalog's ``row_selections`` (registry metadata).
+        Required, with no default, for a catalogue that offers more than one
+        (``None`` raises, naming each). A catalog's
         ``required_row_rules`` (e.g. VLASS's duplicate rule) always apply.
         Catalogs without named selections accept only ``None``.
     flux_quantity : {"integrated", "peak"}
@@ -2012,6 +2250,13 @@ def _load_from_vizier_catalog(
         release's starting value (MALS DR1 3, MALS DR2 5); the value used is
         recorded in the provenance ``notes``. Refused for any other
         catalogue.
+    load_duplicate_partners : bool, default=False
+        For a catalogue that lists a component twice and marks the authors'
+        preferred entry (``duplicate_partners``, VLASS): True also loads the
+        other entry where the preferred one is an empty island or fails the
+        row selection and the other would pass it, so such a source is not
+        lost; the sample then no longer equals a published one. Off unless
+        written; recorded in the provenance ``notes`` with the rows it added.
 
     Returns
     -------
@@ -2045,10 +2290,16 @@ def _load_from_vizier_catalog(
         )
     settings: list[str] = [f"flux_quantity={flux_quantity} ({flux.column})"]
     reports: list[str] = []
+    if load_duplicate_partners:
+        if info.duplicate_partners is None:
+            raise ValueError(
+                f"Catalog '{catalog_key}': load_duplicate_partners applies only "
+                "to a catalogue that marks the preferred entry of a duplicated "
+                "component (VLASS)"
+            )
+        settings.append("load_duplicate_partners=true")
     row_rules = info.resolve_row_rules(row_selection)
-    resolved_selection = (
-        (row_selection or info.default_row_selection) if info.row_selections else None
-    )
+    resolved_selection = info.resolve_selection_name(row_selection)
     # The flux limit, the model reference frequency and the provenance band
     # are at the selected rows' nominal frequency; each row's ``ref_freq``
     # comes from ``info.freq_col`` when the catalog has one.
@@ -2072,7 +2323,22 @@ def _load_from_vizier_catalog(
         vizier_host=vizier_host,
         extra_columns=() if outer is None else (outer.column,),
     )
-    if catalog is None:
+    if catalog is None and not load_duplicate_partners:
+        selection_report = _selection_report(
+            catalog_key=catalog_key,
+            info=info,
+            flux=flux,
+            flux_limit=flux_limit,
+            region=region,
+            max_rows=max_rows,
+            allow_full_catalog=allow_full_catalog,
+            selection=resolved_selection,
+            vizier_host=vizier_host,
+            freq_mhz=freq_mhz,
+            selected=_empty_vizier_sources(),
+        )
+        if selection_report is not None:
+            reports.append(selection_report)
         _warn_empty_load(
             catalog_key=catalog_key,
             region=region,
@@ -2091,21 +2357,57 @@ def _load_from_vizier_catalog(
             row_selection=resolved_selection,
             vizier_host=vizier_host,
             settings=tuple(settings),
+            reports=tuple(reports),
         )
-    row_limit_note = _row_limit_note(catalog)
+    row_limit_note = None if catalog is None else _row_limit_note(catalog)
     if row_limit_note is not None:
         logger.warning(f"Catalog '{catalog_key}': {row_limit_note}.")
-    sources = _extract_vizier_sources(
+    sources = (
+        _empty_vizier_sources()
+        if catalog is None
+        else _extract_vizier_sources(
+            catalog_key=catalog_key,
+            info=info,
+            catalog=catalog,
+            flux=flux,
+            flux_limit=flux_limit,
+            freq_mhz=freq_mhz,
+            row_rules=row_rules,
+            repeats=repeats,
+            outer_column=None if outer is None else outer.column,
+        )
+    )
+    selection_report = _selection_report(
         catalog_key=catalog_key,
         info=info,
-        catalog=catalog,
         flux=flux,
         flux_limit=flux_limit,
+        region=region,
+        max_rows=max_rows,
+        allow_full_catalog=allow_full_catalog,
+        selection=resolved_selection,
+        vizier_host=vizier_host,
         freq_mhz=freq_mhz,
-        row_rules=row_rules,
-        repeats=repeats,
-        outer_column=None if outer is None else outer.column,
+        selected=_apply_region_and_dedup(sources=sources, region=region),
     )
+    if selection_report is not None:
+        reports.append(selection_report)
+    if load_duplicate_partners and info.duplicate_partners is not None:
+        sources, partner_report = _with_duplicate_partners(
+            catalog_key=catalog_key,
+            info=info,
+            rule=info.duplicate_partners,
+            flux=flux,
+            flux_limit=flux_limit,
+            freq_mhz=freq_mhz,
+            region=region,
+            max_rows=max_rows,
+            allow_full_catalog=allow_full_catalog,
+            selection=resolved_selection,
+            vizier_host=vizier_host,
+            sources=sources,
+        )
+        reports.append(partner_report)
     sources = _apply_region_and_dedup(sources=sources, region=region)
     n_in_region = sources.n_sources
     if info.survey_parts is not None and info.resolve_splits_part_overlap(
@@ -2159,6 +2461,7 @@ def _load_from_vizier_catalog(
             row_limit_note=row_limit_note,
             vizier_host=vizier_host,
             settings=tuple(settings),
+            reports=tuple(reports),
         )
 
     if outer is not None:

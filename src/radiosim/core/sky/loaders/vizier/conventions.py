@@ -30,6 +30,7 @@ def annotate_conventions(loader: Any) -> Any:
         "flux_quantity": FluxQuantity | None,
         "table": RacsTableKind | None,
         "coverage_noise_ratio": float | None,
+        "load_duplicate_partners": bool,
     }
     for name, annotation in real.items():
         if name in loader.__annotations__:
@@ -114,6 +115,12 @@ def missing_catalogue_options(
     if options.get("flux_quantity") is None:
         offered = " or ".join(repr(q) for q in _offered_quantities(entry))
         missing.append(f"flux_quantity is required, with no default: give {offered}")
+    selections = getattr(entry, "row_selections", {})
+    if len(selections) > 1 and options.get("row_selection") is None:
+        missing.append(
+            "row_selection is required, with no default: give one of "
+            + ", ".join(repr(name) for name in selections)
+        )
     if isinstance(entry, RacsCatalogEntry) and options.get("table") is None:
         missing.append(
             "table is required, with no default: give 'sources' or 'components'"

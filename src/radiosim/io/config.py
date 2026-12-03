@@ -1350,17 +1350,15 @@ class GleamSourceConfig(VizierCatalogSourceConfig):
 class MalsSourceConfig(VizierCatalogSourceConfig):
     kind: Literal["mals"] = "mals"
     release: str = "dr2"
-    # A named row selection of the release's registry entry (DR1: the
-    # spectral window, ``spw2`` or ``spw9``); omitted, the loader default.
-    row_selection: str | None = None
+    #: A named row selection of the release's registry entry (DR1: the
+    #: spectral window, ``spw2`` or ``spw9``); required, with no default.
+    row_selection: str
     #: The coverage rule's noise ratio; omitted, the release's starting value
     #: (DR1 3, DR2 5), recorded in provenance either way.
     coverage_noise_ratio: PositiveFiniteFloat | None = None
 
     @model_validator(mode="after")
     def validate_row_selection(self) -> MalsSourceConfig:
-        if self.row_selection is None:
-            return self
         from radiosim.core.sky.registry import VIZIER_POINT_CATALOGS
 
         entry = VIZIER_POINT_CATALOGS.get(f"mals_{self.release.lower()}")
@@ -1378,8 +1376,7 @@ class MalsSourceConfig(VizierCatalogSourceConfig):
     ) -> tuple[str, dict[str, Any]]:
         kwargs = self._build_catalog_kwargs(context)
         kwargs["release"] = self.release
-        if self.row_selection is not None:
-            kwargs["row_selection"] = self.row_selection
+        kwargs["row_selection"] = self.row_selection
         if self.coverage_noise_ratio is not None:
             kwargs["coverage_noise_ratio"] = self.coverage_noise_ratio
         return self.kind, kwargs

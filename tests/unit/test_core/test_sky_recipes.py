@@ -27,7 +27,7 @@ from radiosim.core.sky.containers.constants import (
 from radiosim.core.sky.containers.model import SkyFormat, SkyModel
 from radiosim.io.config import RealisticForegroundSourceConfig
 from tests.fixtures import realistic_foreground_answers as gleam_answers
-from tests.support.catalogue_conventions import stated
+from tests.support.catalogue_conventions import former_selection, stated
 
 # The VizieR host every load of this file states (no request leaves the
 # test process: the client is replaced).
@@ -531,6 +531,17 @@ _Rows = list[tuple[float, float, float]]
 _Replay = type[gleam_answers.ReplayGleamVizier]
 
 
+def _requests_of(name: str) -> list[str]:
+    """The catalogue requests a recipe load of ``name`` makes: its query, then,
+    for a catalogue with an ``all`` selection, its selection report's (row 75;
+    the recipe states the former selection, never ``all``)."""
+    from radiosim.core.sky.registry import VIZIER_POINT_CATALOGS
+
+    entry = VIZIER_POINT_CATALOGS.get(name)
+    reported = entry is not None and "all" in entry.row_selections
+    return [name] * (2 if reported else 1)
+
+
 def _recipe_module() -> Any:
     return importlib.import_module("radiosim.core.sky.recipes.realistic_foreground")
 
@@ -565,6 +576,8 @@ def _with_vizier_host(name: str, extra: Any) -> Any:
     ]:
         if candidate is entry:
             added.update(stated(key))
+            if former_selection(key) is not None:
+                added["row_selection"] = former_selection(key)
     if not added:
         return extra
     return {**added, **(extra or {})}
@@ -1294,7 +1307,7 @@ class TestChecksBeforeAnyRequest:
         assert requests_made.diffuse == [] and requests_made.catalog == []
 
         _ = _recipe(bright_catalog_flux_min_jy=cut * (1 + 1e-6), **options)
-        assert len(requests_made.catalog) == 1
+        assert requests_made.catalog == _requests_of(requests_made.catalog[0])
 
     @pytest.mark.parametrize(
         ("band", "freq_mhz"), [("low", 887.5), ("mid", 1367.5), ("high", 1655.5)]
@@ -1341,7 +1354,7 @@ class TestChecksBeforeAnyRequest:
         _ = _recipe(
             bright_catalogs="wenss", bright_catalog_flux_min_jy=(main + polar) / 2
         )
-        assert requests_made.catalog == ["wenss"]
+        assert requests_made.catalog == _requests_of("wenss")
 
     @pytest.mark.parametrize(
         ("band", "preset", "message"),
@@ -1540,7 +1553,7 @@ class TestChecksBeforeAnyRequest:
         assert requests_made.diffuse == [] and requests_made.catalog == []
         above = math.nextafter(loaded_jy, math.inf)
         _ = _recipe(bright_catalogs=name, bright_catalog_flux_min_jy=above)
-        assert requests_made.catalog == [name]
+        assert requests_made.catalog == _requests_of(name)
 
     def test_the_refusal_prints_floors_that_differ_differently(
         self, requests_made: _Requests
@@ -1559,7 +1572,7 @@ class TestChecksBeforeAnyRequest:
         """SUMSS still lists a 342 Jy row there, of zero width, which the
         recipe builds (checked live on 2026-12-02)."""
         _ = _recipe(bright_catalogs=name, bright_catalog_flux_min_jy=floor)
-        assert requests_made.catalog == [name]
+        assert requests_made.catalog == _requests_of(name)
 
     @pytest.mark.parametrize("name", ["nvss", "sumss", "tgss", "vlass"])
     @pytest.mark.parametrize(
@@ -1577,7 +1590,7 @@ class TestChecksBeforeAnyRequest:
         _ = _recipe(
             **{"bright_catalogs": name, "bright_catalog_flux_min_jy": 30.0, **options}
         )
-        assert requests_made.catalog == [name]
+        assert requests_made.catalog == _requests_of(name)
 
     def test_test_sources_without_flux_max_fails_before_the_diffuse_map(
         self, requests_made: _Requests

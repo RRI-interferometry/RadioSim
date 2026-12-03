@@ -44,7 +44,12 @@ from tests.fixtures.vizier_responses import (
     NVSS_OUTAGE_STATUS,
     NVSS_OUTAGE_VOTABLE,
 )
-from tests.support.catalogue_conventions import expected_notes, former_flux, stated
+from tests.support.catalogue_conventions import (
+    expected_notes,
+    former_flux,
+    former_selection,
+    stated,
+)
 
 FIXTURES = Path(__file__).parents[2] / "fixtures"
 
@@ -1100,7 +1105,7 @@ def test_a_row_printed_at_the_typed_limit_loads(key):
     exponent = former_flux(key).decimal_exponent
     fluxes = _expected_values(texts, exponent)
     table = _parsed(content, info.vizier_table)
-    selection = "all" if "all" in info.row_selections else None
+    selection = "all" if "all" in info.row_selections else former_selection(key)
     for limit in sorted(set(fluxes)):
         sources = vizier_core._extract_vizier_sources(
             catalog_key=key,

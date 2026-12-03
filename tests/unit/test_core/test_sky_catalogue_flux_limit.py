@@ -22,7 +22,7 @@ from radiosim.core.sky.registry import (
     VizierCatalogEntry,
     loader_registry,
 )
-from tests.support.catalogue_conventions import former_flux, stated
+from tests.support.catalogue_conventions import former_flux, former_selection, stated
 
 VIZIER_HOST = "vizier.example.invalid"
 PRECISION = PrecisionConfig.standard()
@@ -44,7 +44,7 @@ def test_a_vizier_load_without_flux_limit_is_refused_before_any_request(
     """The parent loaded with 1.0 Jy, or the registry's default_flux_limit."""
     info = VIZIER_POINT_CATALOGS[key]
     column = former_flux(key).column
-    freq = info.resolve_freq_mhz(None)
+    freq = info.resolve_freq_mhz(former_selection(key))
     with pytest.raises(
         ValueError, match="flux_limit is required, with no default"
     ) as raised:
@@ -54,6 +54,7 @@ def test_a_vizier_load_without_flux_limit_is_refused_before_any_request(
             vizier_host=VIZIER_HOST,
             allow_full_catalog=True,
             **stated(key),
+            row_selection=former_selection(key),
         )
     message = str(raised.value)
     assert f"on {column} at {freq:g} MHz" in message
@@ -63,7 +64,9 @@ def test_a_vizier_load_without_flux_limit_is_refused_before_any_request(
 def test_a_racs_load_without_flux_limit_is_refused_before_any_request(band, no_request):
     with pytest.raises(ValueError, match="flux_limit is required, with no default"):
         loader_registry.loader("racs")(
-            band, precision=PRECISION, **stated(f"racs_{band}")
+            band,
+            precision=PRECISION,
+            **stated(f"racs_{band}"),
         )
 
 
@@ -94,6 +97,7 @@ def test_the_message_names_the_catalogue_depth_where_it_was_measured(no_request)
             "wenss",
             precision=PRECISION,
             vizier_host=VIZIER_HOST,
+            row_selection="sources",
             allow_full_catalog=True,
             flux_quantity="peak",
         )

@@ -67,6 +67,7 @@ from tests.fixtures.wenss_answers import (
 from tests.support.catalogue_conventions import (
     expected_notes,
     former_flux_limit,
+    former_selection,
     stated,
 )
 
@@ -277,6 +278,44 @@ def _expected(case: str, selection: str) -> list[tuple[Fraction, Fraction, int, 
     return sorted(out)
 
 
+def _selection_report(case: str, selection: str) -> str:
+    """The selection report of a load, worked out from the captured answers:
+    the rows ``all`` keeps in the region at or above the limit (its answers),
+    less those the selection keeps (its own answers, of the types it keeps),
+    before the survey-part rule, with their Sint in exact arithmetic."""
+    if selection == "all":
+        return "row_selection=all removed no row"
+    region, flux_limit, max_rows = {**CASES, **EMPTY_CASES}[case]
+    limit_mjy = 1000 * (DEFAULT_LIMIT_JY if flux_limit is None else flux_limit)
+
+    def kept(load: str, dropped: str | None) -> list[int]:
+        out = []
+        for ra_text, dec_text, sint, _frame, kind in _answer_rows(load):
+            ra, dec = _exact_deg(ra_text, dec_text)
+            if sint < limit_mjy or (dropped is not None and kind == dropped):
+                continue
+            if _inside(region, float(ra), float(dec)):
+                out.append(sint)
+        return out
+
+    every = kept(f"{case}.all", None)
+    chosen = kept(f"{case}.{selection}", DROPPED_TYPE[selection])
+    total = Fraction(sum(every), 1000)
+    removed = total - Fraction(sum(chosen), 1000)
+    report = (
+        f"row_selection={selection} removed {len(every) - len(chosen):,} of "
+        f"{len(every):,} rows ({float(removed):.6g} of {float(total):.6g} Jy) that "
+        "row_selection=all keeps at this flux limit and region, before the "
+        "repeat and survey-part rules"
+    )
+    if max_rows is not None and len(_answer_rows(f"{case}.all")) >= max_rows:
+        report += (
+            f" (the comparison query stopped at max_rows={max_rows}, so the "
+            "difference is not a count of what the selection removed)"
+        )
+    return report
+
+
 def _ulps(value: float, exact: Fraction) -> float:
     return float(abs(Fraction(value) - exact) / Fraction(np.spacing(float(exact))))
 
@@ -430,9 +469,16 @@ class _CapturedVizier:
 @pytest.fixture
 def captured(monkeypatch):
     def install(
-        load: str, *, override: dict[int, bytes | tuple[bytes, int]] | None = None
+        load: str | list[str],
+        *,
+        override: dict[int, bytes | tuple[bytes, int]] | None = None,
     ):
-        queue = [(request, content, 200) for request, content in answers(load)]
+        loads = [load] if isinstance(load, str) else load
+        queue = [
+            (request, content, 200)
+            for name in loads
+            for request, content in answers(name)
+        ]
         for index, replacement in (override or {}).items():
             content, status = (
                 replacement if isinstance(replacement, tuple) else (replacement, 200)
@@ -447,18 +493,24 @@ def captured(monkeypatch):
 
 
 def _load(case: str, selection: str | None, captured, *, answered_by=None, **override):
-    """Load ``case`` with ``selection`` (None: the loader's default), answered by
-    the captured answers of ``answered_by`` (default ``<case>.<selection>``)."""
+    """Load ``case`` with ``selection`` (None: the former default, ``sources``),
+    answered by the captured answers of ``answered_by`` (default
+    ``<case>.<selection>``), then, for a selection other than ``all``, by those
+    of ``<case>.all``: the load's second query, for its selection report, is
+    the request an ``all`` load makes."""
     region, flux_limit, max_rows = {**CASES, **EMPTY_CASES}[case]
-    fake = captured(answered_by or f"{case}.{selection}", **override)
+    selected = selection or former_selection("wenss")
+    loads = [answered_by or f"{case}.{selected}"]
+    if selected != "all":
+        loads.append(f"{case}.all")
+    fake = captured(loads, **override)
     # A case without a limit was captured with the loader's former default.
     kwargs: dict = {
         "flux_limit": former_flux_limit("wenss") if flux_limit is None else flux_limit
     }
     if max_rows is not None:
         kwargs["max_rows"] = max_rows
-    if selection is not None:
-        kwargs["row_selection"] = selection
+    kwargs["row_selection"] = selected
     sky = loader_registry.loader("wenss")(
         region=region,
         precision=PRECISION,
@@ -593,7 +645,10 @@ def test_each_load_gives_its_rows_at_their_part_s_frequency(captured, case, sele
             "sample and an identical request may return others"
         )
         assert sky.provenance.notes == expected_notes(
-            "wenss", VIZIER_HOST, selection
+            "wenss",
+            VIZIER_HOST,
+            selection,
+            reports=(_selection_report(case, selection),),
         ) + (stopped if case == "max_rows" else "")
 
 
@@ -606,11 +661,24 @@ def test_every_case_with_rows_loads_rows_in_every_selection_but_the_10as_ones():
     ]
 
 
-def test_the_default_selection_is_sources(captured):
-    sky = _load("main_1deg", None, captured, answered_by="main_1deg.sources")
+def test_a_load_without_a_row_selection_is_refused(captured):
+    """Row 75: the former default (``sources``) is gone; a load names its
+    selection, and the refusal names each one, before any request."""
+    fake = captured([])
+    region, flux_limit, _max_rows = CASES["main_1deg"]
+    with pytest.raises(
+        ValueError, match=r"row_selection is required.*'sources'.*'components'.*'all'"
+    ):
+        loader_registry.loader("wenss")(
+            region=region,
+            flux_limit=flux_limit,
+            precision=PRECISION,
+            vizier_host=VIZIER_HOST,
+            **stated("wenss"),
+        )
+    assert fake.queue == []
+    sky = _load("main_1deg", "sources", captured)
     assert len(_loaded(sky)) == len(_expected("main_1deg", "sources")) == 62
-    assert sky.provenance.notes == expected_notes("wenss", VIZIER_HOST, "sources")
-    assert VIZIER_POINT_CATALOGS["wenss"].default_row_selection == "sources"
 
 
 @pytest.mark.parametrize("selection", ["sources", "components"])
@@ -1023,8 +1091,11 @@ def test_a_source_type_outside_the_catalogue_s_set_raises(captured, new):
 
 
 def _load_unchecked(load: str, case: str, monkeypatch) -> list[tuple[int, float]]:
-    """A default load of ``case`` answered with the bytes of ``load``."""
-    contents = [content for _request, content in answers(load)]
+    """A ``sources`` load of ``case`` answered with the bytes of ``load``, then
+    of ``<case>.all`` for its selection report."""
+    contents = [
+        content for name in (load, f"{case}.all") for _request, content in answers(name)
+    ]
 
     class _Lenient(_CapturedVizier):
         def _answer(self, method, center, **kwargs):
@@ -1039,6 +1110,7 @@ def _load_unchecked(load: str, case: str, monkeypatch) -> list[tuple[int, float]
         precision=PRECISION,
         vizier_host=VIZIER_HOST,
         **stated("wenss"),
+        row_selection=former_selection("wenss"),
     )
     loaded = _loaded(sky)
     return sorted((round(f * 1000), hz) for *_p, f, hz in loaded)

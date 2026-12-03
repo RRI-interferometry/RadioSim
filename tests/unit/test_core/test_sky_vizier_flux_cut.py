@@ -52,7 +52,12 @@ from tests.fixtures.flux_cut_answers import (
     unrecognisable_token_answer,
 )
 from tests.fixtures.vizier_answers import field_attributes
-from tests.support.catalogue_conventions import expected_notes, former_flux, stated
+from tests.support.catalogue_conventions import (
+    expected_notes,
+    former_flux,
+    former_selection,
+    stated,
+)
 
 # The VizieR host every load of this file states (no request leaves the
 # test process: the client is replaced).
@@ -561,6 +566,7 @@ def test_a_fractional_sint_constraint_raises_with_the_servers_own_words(monkeypa
             region=CASES["wenss_43mjy"][1],
             vizier_host=VIZIER_HOST,
             **stated("wenss"),
+            row_selection=former_selection("wenss"),
         )
 
 

@@ -51,6 +51,7 @@ from tests.fixtures.mals_dr2_answers import (
 from tests.support.catalogue_conventions import (
     expected_notes,
     former_flux_limit,
+    former_selection,
     stated,
 )
 
@@ -425,7 +426,7 @@ def _load_table(table: Table, fake_vizier, region, selection: str | None = None)
     """Load ``table``; ``"real"`` (the default) is not passed, so this also runs
     on the unfixed loader, which has no DR2 ``row_selection``. A selection
     that leaves no row is answered with a captured empty VOTable."""
-    kwargs = {} if selection in (None, "real") else {"row_selection": selection}
+    kwargs = {"row_selection": selection or former_selection("mals_dr2")}
     fake_vizier(table, raw_answers=[answer_bytes("empty_real_cone_10as")])
     return loader_registry.loader("mals")(
         flux_limit=0.0,
@@ -577,7 +578,7 @@ def test_the_real_rule_applies_before_repeats_are_merged(fake_vizier):
 
 @pytest.mark.parametrize("selection", [None, *SELECTIONS])
 def test_request_carries_the_selection(fake_vizier, selection):
-    kwargs = {} if selection is None else {"row_selection": selection}
+    kwargs = {"row_selection": selection or former_selection("mals_dr2")}
     fake_vizier(full_cone("audit_9am"))
     loader_registry.loader("mals")(
         flux_limit=0.0,
@@ -588,7 +589,9 @@ def test_request_carries_the_selection(fake_vizier, selection):
         vizier_host=VIZIER_HOST,
         **stated("mals_dr2"),
     )
-    (instance,) = _FakeVizier.instances
+    # The load's query, then (but for ``all``) its selection report's.
+    instance = _FakeVizier.instances[0]
+    assert len(_FakeVizier.instances) == (1 if selection == "all" else 2)
     if selection == "all":
         assert instance.column_filters == {"FluxTot": ">=0"}
         assert instance.columns == LOADER_COLUMNS
@@ -618,6 +621,7 @@ def test_a_server_ignoring_the_real_constraint_cannot_load_flagged_rows(
             precision=PRECISION,
             vizier_host=VIZIER_HOST,
             **stated("mals_dr2"),
+            row_selection=former_selection("mals_dr2"),
         )
     assert _loaded_keys(sky) == _table_keys(_expected_rows(table, "real"))
     assert any("fail the catalog's row rules" in r.getMessage() for r in caplog.records)
@@ -636,6 +640,7 @@ def test_an_answer_of_only_flagged_rows_raises(fake_vizier):
             precision=PRECISION,
             vizier_host=VIZIER_HOST,
             **stated("mals_dr2"),
+            row_selection=former_selection("mals_dr2"),
         )
 
 
@@ -655,6 +660,7 @@ def test_a_bytes_real_column_selects_as_text(fake_vizier, server_filters):
         precision=PRECISION,
         vizier_host=VIZIER_HOST,
         **stated("mals_dr2"),
+        row_selection=former_selection("mals_dr2"),
     )
     assert _loaded_keys(sky) == _table_keys(_expected_rows(table, "real"))
 
@@ -803,6 +809,7 @@ def _dr2_rows(pointings, dist_ptg, offsets_arcsec, *, scode=None):
 
 def _load_synthetic(table, fake_vizier, **kwargs):
     fake_vizier(table)
+    kwargs.setdefault("row_selection", former_selection("mals_dr2"))
     return loader_registry.loader("mals")(
         flux_limit=0.0,
         release="dr2",
@@ -1401,9 +1408,12 @@ def test_empty_selection_gives_an_empty_model_and_one_warning(
     fake_vizier, caplog, region, max_rows, answers, selection
 ):
     assert set(answers) <= set(EMPTY_ANSWERS)
+    # The load's raw repeats, then (but for ``all``) those of its selection
+    # report's query, which asks for the rows ``all`` keeps.
+    asked = [selection] if selection == "all" else [selection, "all"]
     fake_vizier(
         full_cone("audit_9am"),
-        raw_answers=[answer_bytes(f"empty_{selection}_{a}") for a in answers],
+        raw_answers=[answer_bytes(f"empty_{s}_{a}") for s in asked for a in answers],
     )
     with caplog.at_level(logging.WARNING):
         sky = loader_registry.loader("mals")(
@@ -1455,6 +1465,7 @@ def test_an_empty_load_says_rows_were_claimed(
             precision=PRECISION,
             **kwargs,
             vizier_host=VIZIER_HOST,
+            row_selection=former_selection("mals_dr2"),
             **stated("mals_dr2"),
         )
     assert sky.n_point_sources == 0
@@ -1481,6 +1492,7 @@ def test_an_empty_load_of_trimmed_rows_says_so(fake_vizier, caplog):
             precision=PRECISION,
             vizier_host=VIZIER_HOST,
             **stated("mals_dr2"),
+            row_selection=former_selection("mals_dr2"),
         )
     assert sky.n_point_sources == 0
     warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
@@ -1501,9 +1513,9 @@ def test_registry_declares_the_selection_frequency_and_repeat_rule():
     assert info.vizier_table == MALS_DR2_TABLE
     assert info.freq_col == "RefFreq"
     assert info.freq_mhz * 1e6 == NOMINAL_HZ
-    assert info.default_row_selection == "real"
+    assert "default_row_selection" not in type(info).model_fields
     assert info.required_row_rules == ()
-    assert info.resolve_row_rules(None) == (
+    assert info.resolve_row_rules("real") == (
         VizierRowRule(
             column="Real",
             keep_values=("true",),
@@ -1591,6 +1603,7 @@ def test_a_pointing_without_a_noise_value_is_rejected():
             "vizier_host": VIZIER_HOST,
             **stated("mals_dr2"),
             "flux_limit": former_flux_limit("mals_dr2"),
+            "row_selection": former_selection("mals_dr2"),
         },
         {
             "kind": "mals",
@@ -1598,6 +1611,7 @@ def test_a_pointing_without_a_noise_value_is_rejected():
             "vizier_host": VIZIER_HOST,
             **stated("mals_dr2"),
             "flux_limit": former_flux_limit("mals_dr2"),
+            "row_selection": former_selection("mals_dr2"),
         },
         {
             "kind": "mals",
@@ -1605,6 +1619,7 @@ def test_a_pointing_without_a_noise_value_is_rejected():
             "vizier_host": VIZIER_HOST,
             **stated("mals_dr2"),
             "flux_limit": former_flux_limit("mals_dr2"),
+            "row_selection": former_selection("mals_dr2"),
         },
         {
             "kind": "mals_dr2",
@@ -1612,6 +1627,7 @@ def test_a_pointing_without_a_noise_value_is_rejected():
                 "vizier_host": VIZIER_HOST,
                 **stated("mals_dr2"),
                 "flux_limit": former_flux_limit("mals_dr2"),
+                "row_selection": former_selection("mals_dr2"),
             },
         },
         {
@@ -1620,6 +1636,7 @@ def test_a_pointing_without_a_noise_value_is_rejected():
                 "flux_limit": 0.001,
                 "vizier_host": VIZIER_HOST,
                 **stated("mals_dr2"),
+                "row_selection": former_selection("mals_dr2"),
             },
         },
     ],
@@ -1633,7 +1650,8 @@ def test_yaml_spellings_reaching_dr2_validate_and_use_the_default(document):
     )
     assert name == "mals"
     assert kwargs.get("release", "dr2").lower() == "dr2"
-    assert "row_selection" not in kwargs
+    # Each document names its selection: there is no default (row 75).
+    assert kwargs["row_selection"] == "real"
 
 
 @pytest.mark.parametrize("selection", SELECTIONS)
@@ -1645,6 +1663,7 @@ def test_yaml_spellings_reaching_dr2_validate_and_use_the_default(document):
             "vizier_host": VIZIER_HOST,
             **stated("mals_dr2"),
             "flux_limit": former_flux_limit("mals_dr2"),
+            "row_selection": former_selection("mals_dr2"),
         },
         {
             "kind": "mals",
@@ -1652,6 +1671,7 @@ def test_yaml_spellings_reaching_dr2_validate_and_use_the_default(document):
             "vizier_host": VIZIER_HOST,
             **stated("mals_dr2"),
             "flux_limit": former_flux_limit("mals_dr2"),
+            "row_selection": former_selection("mals_dr2"),
         },
         {
             "kind": "mals_dr2",
@@ -1659,6 +1679,7 @@ def test_yaml_spellings_reaching_dr2_validate_and_use_the_default(document):
                 "vizier_host": VIZIER_HOST,
                 **stated("mals_dr2"),
                 "flux_limit": former_flux_limit("mals_dr2"),
+                "row_selection": former_selection("mals_dr2"),
             },
         },
     ],
@@ -1890,6 +1911,7 @@ def test_simulator_visibilities_use_real_rows_once_at_their_frequency(
                     "allow_full_catalog": True,
                     "vizier_host": VIZIER_HOST,
                     **stated("mals_dr2"),
+                    "row_selection": former_selection("mals_dr2"),
                 },
             }
         ],
@@ -2012,5 +2034,6 @@ def test_the_flux_beyond_66_arcmin_is_reported(fake_vizier, caplog):
         "2024, Sect. 4.1)"
     )
     assert report.startswith("0.05 Jy of 0.1 Jy")
-    assert sky.provenance.notes.split("; ")[1] == report
+    # After the settings, the selection report (row 75), then this one.
+    assert sky.provenance.notes.split("; ")[2] == report
     assert any(report in r.getMessage() for r in caplog.records)

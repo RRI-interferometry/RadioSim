@@ -37,7 +37,11 @@ from tests.fixtures.configs import (
     valid_input_config,
     write_config_yaml,
 )
-from tests.support.catalogue_conventions import former_flux_limit, stated
+from tests.support.catalogue_conventions import (
+    former_flux_limit,
+    former_selection,
+    stated,
+)
 
 # The VizieR host every load of this file states (no request leaves the
 # test process: the client is replaced).
@@ -1149,6 +1153,7 @@ def test_visibility_admits_the_hybrid_solve_mode_and_its_rasterization_opt_in():
                 "release": "dr1",
                 **stated("mals_dr1"),
                 "flux_limit": former_flux_limit("mals_dr1"),
+                "row_selection": former_selection("mals_dr1"),
             },
             "vizier_host",
         ),

@@ -91,3 +91,18 @@ _FORMER_FLUX_LIMIT = {
 def former_flux_limit(catalog_key: str) -> float:
     """The flux limit (Jy) ``catalog_key`` used when none was given."""
     return _FORMER_FLUX_LIMIT.get(catalog_key, 1.0)
+
+
+# The row selection each catalogue offering several used when none was named.
+_FORMER_SELECTION = {
+    "wenss": "sources",
+    "vlass": "main_sample",
+    "mals_dr1": "spw2",
+    "mals_dr2": "real",
+}
+
+
+def former_selection(catalog_key: str) -> str | None:
+    """The row selection ``catalog_key`` used when none was named (None for a
+    catalogue without selections)."""
+    return _FORMER_SELECTION.get(catalog_key)

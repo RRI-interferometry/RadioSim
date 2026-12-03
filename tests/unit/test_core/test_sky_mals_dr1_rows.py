@@ -44,6 +44,7 @@ from tests.fixtures.mals_dr1_answers import (
 from tests.support.catalogue_conventions import (
     expected_notes,
     former_flux_limit,
+    former_selection,
     stated,
 )
 
@@ -452,7 +453,7 @@ def _cone(name: str):
 def _load(name: str, fake_vizier, selection: str | None = None):
     """Load a captured cone; ``"spw2"`` (the default) is not passed, so this
     also runs on the unfixed loader, which has no ``row_selection``."""
-    kwargs = {} if selection in (None, "spw2") else {"row_selection": selection}
+    kwargs = {"row_selection": selection or former_selection("mals_dr1")}
     # A window with no row in the cone is answered with a captured empty VOTable.
     fake_vizier(full_cone(name), raw_answers=[answer_bytes("empty_cone_10as")])
     return loader_registry.loader("mals")(
@@ -694,6 +695,7 @@ def test_a_tie_in_sepptg_is_broken_by_pointing_name(fake_vizier):
             precision=PRECISION,
             vizier_host=VIZIER_HOST,
             **stated("mals_dr1"),
+            row_selection=former_selection("mals_dr1"),
         )
         assert np.round(sky.point.flux * 1e3, 3).tolist() == [0.942]
 
@@ -723,6 +725,7 @@ def test_shuffled_rows_give_the_same_sky(fake_vizier):
             precision=PRECISION,
             vizier_host=VIZIER_HOST,
             **stated("mals_dr1"),
+            row_selection=former_selection("mals_dr1"),
         )
         loaded.append(_loaded_keys(sky))
     assert all(keys == loaded[0] for keys in loaded)
@@ -785,6 +788,7 @@ def test_a_group_keeps_the_rows_of_one_image(
         precision=PRECISION,
         vizier_host=VIZIER_HOST,
         **stated("mals_dr1"),
+        row_selection=former_selection("mals_dr1"),
     )
     np.testing.assert_array_equal(np.sort(sky.point.flux * 1e3), expected_flux)
 
@@ -816,6 +820,7 @@ def test_repeats_are_found_across_ra_zero_and_near_the_pole(
         precision=PRECISION,
         vizier_host=VIZIER_HOST,
         **stated("mals_dr1"),
+        row_selection=former_selection("mals_dr1"),
     )
     np.testing.assert_array_equal(np.sort(sky.point.flux * 1e3), [10.0, 30.0])
 
@@ -838,6 +843,7 @@ def test_rows_of_one_image_are_not_linked_to_each_other(
         precision=PRECISION,
         vizier_host=VIZIER_HOST,
         **stated("mals_dr1"),
+        row_selection=former_selection("mals_dr1"),
     )
     np.testing.assert_array_equal(np.sort(sky.point.flux * 1e3), [10.0, 30.0])
 
@@ -873,6 +879,7 @@ def test_only_an_m_row_matches_within_half_its_major_axis(
         precision=PRECISION,
         vizier_host=VIZIER_HOST,
         **stated("mals_dr1"),
+        row_selection=former_selection("mals_dr1"),
     )
     np.testing.assert_array_equal(np.sort(sky.point.flux * 1e3), expected_flux)
 
@@ -887,6 +894,7 @@ def test_rows_of_one_image_are_never_merged(fake_vizier):
         precision=PRECISION,
         vizier_host=VIZIER_HOST,
         **stated("mals_dr1"),
+        row_selection=former_selection("mals_dr1"),
     )
     assert sky.n_point_sources == 3
 
@@ -1135,6 +1143,7 @@ def test_the_claim_noise_ratio_is_3(fake_vizier, ratio_low, ratio_high, claimed)
         precision=PRECISION,
         vizier_host=VIZIER_HOST,
         **stated("mals_dr1"),
+        row_selection=former_selection("mals_dr1"),
     )
     assert sky.n_point_sources == (0 if claimed else 3)
 
@@ -1207,6 +1216,7 @@ def test_a_row_of_an_unknown_pointing_raises(fake_vizier):
             precision=PRECISION,
             vizier_host=VIZIER_HOST,
             **stated("mals_dr1"),
+            row_selection=former_selection("mals_dr1"),
         )
 
 
@@ -1292,7 +1302,7 @@ def test_a_region_inside_a_cone_loads_that_cones_rows_there(
     coverage rule judges each row by the packaged pointings, not by the rows
     the region happens to hold."""
     table = full_cone("j1955_15am")
-    kwargs = {} if selection == "spw2" else {"row_selection": selection}
+    kwargs = {"row_selection": selection}
     raw = [answer_bytes("empty_cone_10as")] * 4
 
     def load(where):
@@ -1377,6 +1387,7 @@ def _load_table(table, fake_vizier):
         precision=PRECISION,
         vizier_host=VIZIER_HOST,
         **stated("mals_dr1"),
+        row_selection=former_selection("mals_dr1"),
     )
 
 
@@ -1440,7 +1451,7 @@ def test_a_row_without_a_pointing_raises(fake_vizier):
 
 @pytest.mark.parametrize("selection", [None, "spw2", "spw9"])
 def test_request_names_one_window(fake_vizier, selection):
-    kwargs = {} if selection is None else {"row_selection": selection}
+    kwargs = {"row_selection": selection or former_selection("mals_dr1")}
     fake_vizier(full_cone("j2319_6am"))
     loader_registry.loader("mals")(
         flux_limit=0.0,
@@ -1481,6 +1492,7 @@ def test_a_server_ignoring_the_window_constraint_cannot_mix_windows(
             precision=PRECISION,
             vizier_host=VIZIER_HOST,
             **stated("mals_dr1"),
+            row_selection=former_selection("mals_dr1"),
         )
     assert _loaded_keys(sky) == _table_keys(_expected_rows(table, "LSPW_2"))
     assert any("fail the catalog's row rules" in r.getMessage() for r in caplog.records)
@@ -1499,6 +1511,7 @@ def test_an_answer_of_only_the_other_window_raises(fake_vizier):
             precision=PRECISION,
             vizier_host=VIZIER_HOST,
             **stated("mals_dr1"),
+            row_selection=former_selection("mals_dr1"),
         )
 
 
@@ -1520,6 +1533,7 @@ def test_a_bytes_window_column_selects_as_text(fake_vizier, server_filters):
         precision=PRECISION,
         vizier_host=VIZIER_HOST,
         **stated("mals_dr1"),
+        row_selection=former_selection("mals_dr1"),
     )
     assert _loaded_keys(sky) == _table_keys(_expected_rows(table, "LSPW_2"))
 
@@ -1620,7 +1634,7 @@ def test_registry_declares_the_window_frequency_and_repeat_rule():
         # MALS DR2 declares its own (tests/unit/test_core/test_sky_mals_dr2_rows.py).
         if key not in ("mals_dr1", "mals_dr2"):
             assert other.freq_col is None and other.repeat_detections is None
-    assert info.default_row_selection == "spw2"
+    assert "default_row_selection" not in type(info).model_fields
     assert {name: s.freq_mhz for name, s in info.row_selections.items()} == NOMINAL_MHZ
     # Each window carries its own rule: its images' footprint and noise.
     assert info.repeat_detections is None
@@ -1642,13 +1656,13 @@ def test_registry_declares_the_window_frequency_and_repeat_rule():
             claim_noise_ratio=CLAIM_NOISE_RATIO,
             description=rule.description,
         )
-    assert info.resolve_repeat_detections(None) is info.resolve_repeat_detections(
-        "spw2"
-    )
+    # No default window (row 75): a load names one.
+    with pytest.raises(ValueError, match="row_selection is required"):
+        info.resolve_repeat_detections(None)
     # A selection without its own rule uses the catalog's.
     dr2 = VIZIER_POINT_CATALOGS["mals_dr2"]
     assert dr2.resolve_repeat_detections("all") is dr2.repeat_detections
-    assert info.resolve_freq_mhz(None) == 1006.0
+    assert info.resolve_freq_mhz("spw2") == 1006.0
     assert info.resolve_freq_mhz("spw9") == 1380.9
     # A selection without its own frequency, and a catalog without selections.
     assert VIZIER_POINT_CATALOGS["vlass"].resolve_freq_mhz("all") == 3000.0
@@ -1792,7 +1806,7 @@ def test_other_catalogues_send_the_same_request(fake_vizier, key, selection):
             0.001,
             precision=PRECISION,
             region=SkyRegion.sky_circle(150.0, 2.0, 0.5),
-            row_selection=selection,
+            row_selection=selection or former_selection(key),
             vizier_host=VIZIER_HOST,
             **stated(key),
         )
@@ -1862,17 +1876,17 @@ def test_yaml_kind_mals_with_release_dr1_selects_a_window(release):
     )
     assert name == "mals"
     assert kwargs["release"] == release and kwargs["row_selection"] == "spw9"
-    # Omitted, nothing is sent and the loader default (spw2) applies.
-    _, default = parse_sky_source_config(
-        {
-            "kind": "mals",
-            "release": release,
-            "vizier_host": VIZIER_HOST,
-            **stated("mals_dr2"),
-            "flux_limit": former_flux_limit("mals_dr2"),
-        }
-    )._build_loader_request(SkyLoaderRequestContext())
-    assert "row_selection" not in default
+    # Omitted, the source is refused: there is no default window (row 75).
+    with pytest.raises(ValueError, match="row_selection"):
+        parse_sky_source_config(
+            {
+                "kind": "mals",
+                "release": release,
+                "vizier_host": VIZIER_HOST,
+                **stated("mals_dr2"),
+                "flux_limit": former_flux_limit("mals_dr2"),
+            }
+        )
 
 
 @pytest.mark.parametrize(
@@ -1965,6 +1979,7 @@ def test_simulator_visibilities_use_one_detection_at_its_frequency(
                     "allow_full_catalog": True,
                     "vizier_host": VIZIER_HOST,
                     **stated("mals_dr1"),
+                    "row_selection": former_selection("mals_dr1"),
                 },
             }
         ],
