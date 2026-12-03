@@ -96,8 +96,13 @@ class _TableData(Protocol):
     def __getitem__(self, key: str) -> Sequence[object]: ...
 
 
+class _Header(Protocol):
+    def get(self, key: str, default: object = None) -> object: ...
+
+
 class _TableHdu(Protocol):
     data: _TableData | None
+    header: _Header
 
 
 class _HduList(Protocol):
@@ -112,7 +117,9 @@ class _HduList(Protocol):
 
     def __contains__(self, name: object) -> bool: ...
 
-    def __getitem__(self, name: str) -> _TableHdu: ...
+    def __len__(self) -> int: ...
+
+    def __getitem__(self, name: str | int) -> _TableHdu: ...
 
 
 class _FitsModule(Protocol):
@@ -487,6 +494,45 @@ def _optional_dependency_error(
 
 
 MwaAntennaNumbering = Literal["tile", "correlator_input", "tile_rank"]
+# How the source record names the tile table read from an unnamed HDU 1.
+_MWA_UNNAMED_TABLE_LABEL = "HDU 1 (no EXTNAME)"
+
+
+def _mwa_tile_table(hdus: _HduList, path: Path) -> tuple[_TableHdu, str]:
+    """Return the tile table of a metafits file and the name records use.
+
+    The table is the extension named ``TILEDATA``.  A file with no extension
+    of that name (WODEN's copies of metafits 1088285600, for example) is read
+    from HDU 1 when, and only when, HDU 1 is a binary table without an
+    ``EXTNAME`` (absent or blank): the extension pyuvdata's MWA reader
+    (``meta[1].data`` in ``pyuvdata/uvdata/mwa_corr_fits.py``), WODEN
+    (``f[1].data`` in ``wodenpy/wodenpy_setup/run_setup.py``) and PyFHD read by
+    position in every file.  Its antennas' source records then name
+    ``HDU 1 (no EXTNAME)`` rather than ``TILEDATA``.  Any other file without
+    ``TILEDATA`` is refused, naming what HDU 1 is.
+    """
+    if "TILEDATA" in hdus:
+        return hdus["TILEDATA"], "TILEDATA"
+    if len(hdus) < 2:
+        raise InstrumentFormatError(
+            f"{path}: mwa_metafits source is missing TILEDATA and has no "
+            "extension after the primary HDU"
+        )
+    candidate = hdus[1]
+    xtension = candidate.header.get("XTENSION")
+    extname = candidate.header.get("EXTNAME")
+    if xtension != "BINTABLE" or not (
+        extname is None or (isinstance(extname, str) and not extname.strip())
+    ):
+        shown = f"named {extname!r}" if extname else "unnamed"
+        raise InstrumentFormatError(
+            f"{path}: mwa_metafits source is missing TILEDATA; HDU 1 is read in "
+            "its place only when it is a binary table without an EXTNAME, and "
+            f"HDU 1 here is a {xtension or 'primary-type'} extension, {shown}"
+        )
+    return candidate, _MWA_UNNAMED_TABLE_LABEL
+
+
 # The TILEDATA column each numbering reads.
 _MWA_NUMBER_COLUMNS: Mapping[str, str] = MappingProxyType(
     {"tile": "Tile", "correlator_input": "Antenna", "tile_rank": "Tile"}
@@ -516,21 +562,18 @@ def _load_mwa(
         ) from error
     try:
         with fits_module.open(path, memmap=False) as hdus:
-            if "TILEDATA" not in hdus:
-                raise InstrumentFormatError(
-                    f"{path}: mwa_metafits source is missing TILEDATA"
-                )
-            table = hdus["TILEDATA"].data
+            table_hdu, table_label = _mwa_tile_table(hdus, path)
+            table = table_hdu.data
             if table is None:
                 raise EmptyInstrumentError(
-                    f"{path}: TILEDATA contains zero antenna records"
+                    f"{path}: {table_label} contains zero antenna records"
                 )
             required = ("TileName", number_column, "East", "North", "Height")
             names = tuple(table.names or ())
             missing = tuple(column for column in required if column not in names)
             if missing:
                 raise InstrumentFormatError(
-                    f"{path}: TILEDATA is missing required column(s): "
+                    f"{path}: {table_label} is missing required column(s): "
                     + ", ".join(missing)
                     + f" (antenna_numbering {antenna_numbering!r} reads "
                     + f"{number_column})"
@@ -538,7 +581,7 @@ def _load_mwa(
             row_count = len(table)
             if row_count == 0:
                 raise EmptyInstrumentError(
-                    f"{path}: TILEDATA contains zero antenna records"
+                    f"{path}: {table_label} contains zero antenna records"
                 )
             column_values = {
                 column: tuple(table[column][index] for index in range(row_count))
@@ -554,7 +597,7 @@ def _load_mwa(
     by_identity: dict[tuple[int, str], SourceAntenna] = {}
     row_indices: dict[tuple[int, str], list[int]] = {}
     for index in range(row_count):
-        reference = f"TILEDATA row {index}"
+        reference = f"{table_label} row {index}"
         diagnostic_reference = f"{path} {reference}"
         raw_name = column_values["TileName"][index]
         if isinstance(raw_name, bytes):
@@ -605,9 +648,9 @@ def _load_mwa(
         replace(
             antenna,
             source_record=(
-                "TILEDATA row " + str(row_indices[key][0])
+                f"{table_label} row {row_indices[key][0]}"
                 if len(row_indices[key]) == 1
-                else "TILEDATA rows " + ",".join(map(str, row_indices[key]))
+                else f"{table_label} rows " + ",".join(map(str, row_indices[key]))
             ),
         )
         for key, antenna in by_identity.items()
