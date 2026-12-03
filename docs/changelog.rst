@@ -56,13 +56,15 @@ Added
     the built-in GLEAM -0.8, MALS 0.0, other VizieR -0.7 and RACS 0 are gone.
     ``screened`` (MALS DR2) keeps ``SpIndex`` where every stated criterion on
     ``e_SpIndex``, ``FluxP / Islrms`` and ``DistPtg`` holds, else
-    ``SpIndexfit`` where its fit did not fail, else the missing index. The
-    report counts rows per rule and indices outside -2.5 to +1.5 and, given
-    the simulated frequencies, gives the total at the lowest one and its
-    spread from the index errors. Live: a screened 0.5 deg MALS DR2 load at
-    (169.79, -6.03) (S/N 50, 60 arcmin, error 0.2) kept 31 of 327 ``SpIndex``
-    values and gives 6.91939 +/- 0.175 Jy at 150 MHz against 1.10466 Jy at
-    1.27 GHz.
+    ``SpIndexfit`` where its fit did not fail and, when
+    ``max_spectral_index_error`` is stated, its error ``e_SpIndexfit`` is
+    within it too, else the missing index. The report counts rows per rule and
+    indices outside -2.5 to +1.5 and, given the simulated frequencies, gives
+    the total at the lowest one and its spread from the index errors. Live: a
+    screened MALS DR2 load of the 0.5 deg cone at (169.79, -6.03), ``all``,
+    ``integrated``, flux limit 0, S/N 50, 60 arcmin and error 0.2, kept 31 of
+    327 ``SpIndex`` values, took none from ``SpIndexfit``, and gives 6.92402
+    +/- 0.175 Jy at 150 MHz against 1.10559 Jy at 1.27 GHz.
   * MALS DR1: ``flagged_pointings: include | exclude`` for the 14 pointings
     Deka et al. 2024 flag (Table 5), optional ``max_pointing_noise_ujy``, and a
     repeat winner that skips a pointing more than ``winner_noise_ratio`` (3)

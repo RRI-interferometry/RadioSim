@@ -365,7 +365,8 @@ model's ``provenance.notes`` with a report of the rows it decided.
   every stated criterion holds, ``max_spectral_index_error``,
   ``min_signal_to_noise`` on ``FluxP / Islrms`` and
   ``max_pointing_distance_arcmin``; else ``SpIndexfit`` where its fit did not
-  fail; else the missing index). Wagenveld et al. 2024 suggest S/N 50 and
+  fail and, when ``max_spectral_index_error`` is stated, its error
+  ``e_SpIndexfit`` is within it too; else the missing index). Wagenveld et al. 2024 suggest S/N 50 and
   about a degree. Given the simulated frequencies, the report gives the total
   at the lowest of them and its spread from the index errors.
 * RACS states its ``table`` (``sources`` or ``components``); MALS DR1 states
@@ -582,9 +583,9 @@ carry ``QualFlag = 1``, so ``main_sample`` and ``most_reliable`` both leave
 them out. Use ``main_with_sidelobes`` (or ``all``) when bright extended
 emission matters more than excluding sidelobes. On CfA (3 deg cone at (150,
 +2), 2,423 rows, 2026-12-03) bit 4 equals ``Fpeak > Ftot`` on every row and bit
-2 equals ``Fpeak < 5 Islrms`` on all but 2; every row with bit 1 has
-``PeakToRing < 2`` and ``NNdist > 20``, though 342 rows meeting both do not
-carry it.
+2 equals ``Fpeak < 5 Islrms`` on all but 2. Bit 1 is set exactly on the 273
+rows with ``PeakToRing < 2`` and ``NNdist > 20``; 342 rows with ``PeakToRing
+< 2`` have no ``NNdist`` and do not carry it.
 
 .. code-block:: python
 
