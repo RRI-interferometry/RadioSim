@@ -18,7 +18,7 @@ from radiosim.core.sky.support.dnds import DNDS_MODELS, DNDSModel, resolve_dn_ds
 
 @pytest.fixture
 def precision() -> PrecisionConfig:
-    return PrecisionConfig.standard()
+    return PrecisionConfig.double()
 
 
 class TestDNDSModels:

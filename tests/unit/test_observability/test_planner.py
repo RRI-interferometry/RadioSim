@@ -24,7 +24,7 @@ from radiosim.io.instrument_config import (
 
 @pytest.fixture
 def precision():
-    return PrecisionConfig.standard()
+    return PrecisionConfig.double()
 
 
 def _point_sky(precision):

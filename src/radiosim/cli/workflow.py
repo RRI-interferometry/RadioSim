@@ -159,7 +159,7 @@ def render_configuration_error(
 
 
 def _precision_summary(config: PrecisionConfig) -> str:
-    for name in ("standard", "fast", "precise", "ultra"):
+    for name in ("single", "mixed", "double", "extended"):
         if config == getattr(PrecisionConfig, name)():
             return name
     return (

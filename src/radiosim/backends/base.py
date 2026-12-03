@@ -50,7 +50,7 @@ class ArrayBackend(ABC):
 
         # With precision control:
         >>> from radiosim.core.precision import PrecisionConfig
-        >>> backend = get_backend("numpy", precision=PrecisionConfig.fast())
+        >>> backend = get_backend("numpy", precision=PrecisionConfig.mixed())
     """
 
     _precision: Optional["PrecisionConfig"] = None
@@ -123,9 +123,10 @@ class ArrayBackend(ABC):
         Parameters
         ----------
         component : str, optional
-            Component name (coordinates, jones, accumulation, output)
+            ``default``, ``accumulation``, ``output``, ``sky_model`` (with
+            ``sub_component``) or ``phase`` (always float64)
         sub_component : str, optional
-            Sub-component for coordinates or jones
+            Sky-model component, with ``component="sky_model"``
 
         Returns
         -------
@@ -149,9 +150,10 @@ class ArrayBackend(ABC):
         Parameters
         ----------
         component : str, optional
-            Component name (jones, accumulation, output)
+            ``default``, ``accumulation``, ``output`` or ``phase`` (always
+            complex128)
         sub_component : str, optional
-            Sub-component for jones
+            Unused; accepted for call-signature symmetry
 
         Returns
         -------

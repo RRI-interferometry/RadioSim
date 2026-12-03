@@ -34,7 +34,7 @@ from radiosim.core.sky.operations.region import SkyRegion
 def _load(tmp_path: Path, text: str, **kwargs):
     path = tmp_path / "sky.skymodel"
     path.write_text(text, encoding="utf-8")
-    return load_bbs(str(path), precision=PrecisionConfig.standard(), **kwargs)
+    return load_bbs(str(path), precision=PrecisionConfig.double(), **kwargs)
 
 
 FORMAT = "Format = Name, Type, Ra, Dec, I\n"
@@ -161,7 +161,7 @@ def test_a_position_that_is_not_finite_is_refused(tmp_path, text, coordinate, va
 def test_a_path_object_is_a_file_name(tmp_path):
     path = tmp_path / "sky.skymodel"
     path.write_text(FORMAT + "a, POINT, 10deg, 20deg, 1\n", encoding="utf-8")
-    sky = load_bbs(path, precision=PrecisionConfig.standard())
+    sky = load_bbs(path, precision=PrecisionConfig.double())
     assert sky.model_name == "bbs:sky.skymodel"
     np.testing.assert_array_equal(sky.point.flux, [1.0])
 

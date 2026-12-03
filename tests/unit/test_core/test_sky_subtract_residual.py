@@ -34,7 +34,7 @@ from radiosim.core.sky.combine.disjointness import check_physical_disjointness
 from radiosim.core.sky.operations import subtraction
 from radiosim.core.sky.recipes import realistic_foreground
 
-PRECISION = PrecisionConfig.precise()
+PRECISION = PrecisionConfig.double()
 FREQ_HZ = 150e6
 BACKGROUND_K = 5.0
 LIMIT_JY = 10.0

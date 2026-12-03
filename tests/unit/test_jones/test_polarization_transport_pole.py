@@ -170,7 +170,7 @@ def test_rime_pole_source_matches_its_meridian_limit(
             stokes_u=np.array([u_stokes]),
             stokes_v=np.array([stokes_v]),
             reference_frequency=100e6,
-            precision=PrecisionConfig.standard(),
+            precision=PrecisionConfig.double(),
         )
         monkeypatch.setattr(parallel, "_run_one_loader", lambda *args: sky)
         directory = tmp_path / f"run{len(list(tmp_path.iterdir()))}"

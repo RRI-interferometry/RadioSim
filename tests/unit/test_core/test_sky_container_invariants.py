@@ -26,7 +26,7 @@ from radiosim.core.sky.containers.point import (
 
 @pytest.fixture
 def precision():
-    return PrecisionConfig.standard()
+    return PrecisionConfig.double()
 
 
 def _point(n=4, precision=None):
@@ -171,7 +171,7 @@ class TestHealpixValidators:
         ring_maps = np.zeros((1, npix), dtype=np.float64)
         hot = rng.choice(npix, size=12, replace=False)
         ring_maps[0, hot] = 50.0  # Kelvin
-        prec = PrecisionConfig.standard()
+        prec = PrecisionConfig.double()
 
         def _materialize(hpx):
             sky = SkyModel(healpix=hpx, reference_frequency=100e6, precision=prec)
@@ -341,7 +341,7 @@ class TestReferenceFrequencyReanchor:
 
     def test_reanchor_uses_the_stored_float32_reference_wavelength(self):
         sky = self._polarized_power_law(
-            PrecisionConfig.fast(), np.array([50.0, -35.0, 0.0])
+            PrecisionConfig.mixed(), np.array([50.0, -35.0, 0.0])
         )
         requested = 123456789.0
         stored = float(np.float32(requested))
@@ -368,7 +368,7 @@ class TestReferenceFrequencyReanchor:
         )
         # Evaluate the same stored values in float64 to isolate reanchoring
         # from the float32 evaluator's separate phase-arithmetic error.
-        promoted = out.replace(precision=PrecisionConfig.standard())
+        promoted = out.replace(precision=PrecisionConfig.double())
         np.testing.assert_allclose(
             self._evaluate(promoted, stored), expected, rtol=5e-7, atol=5e-7
         )
@@ -542,7 +542,7 @@ class TestRngSeedProvenance:
             region=SkyRegion.sky_circle(ra_deg=0.0, dec_deg=0.0, radius_deg=3.0),
             reference_frequency=154e6,
             seed=12345,
-            precision=PrecisionConfig.standard(),
+            precision=PrecisionConfig.double(),
         )
         assert sky.provenance.rng_seed == 12345
 
@@ -554,7 +554,7 @@ class TestRngSeedProvenance:
             region=SkyRegion.sky_circle(ra_deg=0.0, dec_deg=0.0, radius_deg=3.0),
             reference_frequency=154e6,
             seed=None,
-            precision=PrecisionConfig.standard(),
+            precision=PrecisionConfig.double(),
         )
         assert isinstance(sky.provenance.rng_seed, int)
 

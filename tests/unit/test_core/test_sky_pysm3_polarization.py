@@ -86,7 +86,7 @@ def _load(include_polarization: bool = True):
         nside=NSIDE,
         frequencies=np.array([150e6]),
         include_polarization=include_polarization,
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
     )
 
 

@@ -8,7 +8,8 @@ Expected values are the readers' own, from their source:
   degrees; lines 887-889).
 * OSKAR ``oskar_sky_load_named_columns``: an empty field is 0; a format
   without a Stokes I column ("need a Stokes I column") and a row whose field
-  count differs from the format are refused.
+  count differs from the format are refused, so under ``oskar`` a row with
+  fewer fields than its format line is refused.
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ from radiosim.io.config import BbsSourceConfig
 def _load(tmp_path: Path, text: str, **kwargs):
     path = tmp_path / "sky.skymodel"
     path.write_text(text, encoding="utf-8")
-    return load_bbs(str(path), precision=PrecisionConfig.standard(), **kwargs)
+    return load_bbs(str(path), precision=PrecisionConfig.double(), **kwargs)
 
 
 ORDINARY = "Format = Name, Type, Ra, Dec, I, LogarithmicSI='false'\n"
@@ -38,9 +39,10 @@ def test_empty_stokes_i_is_read_as_the_stated_reader_does(
     tmp_path, convention, stokes_i
 ):
     # LogarithmicSI=false keeps a 0 Jy component (a logarithmic one is dropped).
+    # Each row has a field for every column, as OSKAR needs.
     sky = _load(
         tmp_path,
-        ORDINARY + "a, POINT, 10deg, 20deg, 2.5\nb, POINT, 11deg, 21deg, \n",
+        ORDINARY + "a, POINT, 10deg, 20deg, 2.5, \nb, POINT, 11deg, 21deg, , \n",
         empty_field_convention=convention,
     )
     np.testing.assert_array_equal(sky.point.flux, [2.5, stokes_i])
@@ -73,8 +75,9 @@ def test_a_missing_stokes_i_is_1_jy_under_dp3(tmp_path, text):
         ),
         (
             "Format = Name, Type, Ra, Dec, I\na, POINT, 10deg, 20deg\n",
-            r"line 2: BBS source 'a': the row ends before its Stokes I field.*"
-            r"Under empty_field_convention='oskar' this is refused",
+            r"line 2: the row has 4 fields and its format line has 5 columns\. "
+            r"Under empty_field_convention='oskar' a row with fewer fields than "
+            r"its format line is refused",
         ),
     ],
     ids=["no-column", "short-row"],
@@ -91,7 +94,8 @@ def test_a_missing_stokes_i_is_refused_under_oskar(tmp_path, text, message):
         ("30, , 10", (30.0, 1.0, 10.0), (30.0, 0.0, 10.0)),
         (", 20, 10", (1.0, 20.0, 10.0), (0.0, 20.0, 10.0)),
         ("30, 20, ", (30.0, 20.0, 1.0), (30.0, 20.0, 0.0)),
-        ("30, 20", (30.0, 20.0, 1.0), (30.0, 20.0, 0.0)),
+        # OSKAR refuses a row with fewer fields than its format.
+        ("30, 20", (30.0, 20.0, 1.0), None),
     ],
     ids=["all-empty", "minor", "major", "orientation", "orientation-missing"],
 )
@@ -99,13 +103,16 @@ def test_a_missing_stokes_i_is_refused_under_oskar(tmp_path, text, message):
 def test_empty_gaussian_shape_is_read_as_the_stated_reader_does(
     tmp_path, axes, dp3, oskar, convention
 ):
-    sky = _load(
-        tmp_path,
+    text = (
         GAUSSIAN + "a, GAUSSIAN, 10deg, 20deg, 1, 40, 30, 5\n"
-        f"b, GAUSSIAN, 11deg, 21deg, 1, {axes}\n",
-        empty_field_convention=convention,
+        f"b, GAUSSIAN, 11deg, 21deg, 1, {axes}\n"
     )
     expected = dp3 if convention == "dp3" else oskar
+    if expected is None:
+        with pytest.raises(ValueError, match=r"line 3: the row has 7 fields"):
+            _load(tmp_path, text, empty_field_convention=convention)
+        return
+    sky = _load(tmp_path, text, empty_field_convention=convention)
     morphology = sky.point.morphology
     np.testing.assert_array_equal(morphology.major_arcsec, [40.0, expected[0]])
     np.testing.assert_array_equal(morphology.minor_arcsec, [30.0, expected[1]])
@@ -126,7 +133,7 @@ def test_missing_shape_columns_are_read_as_the_stated_reader_does(tmp_path):
 @pytest.mark.parametrize(
     "text",
     [
-        ORDINARY + "a, POINT, 10deg, 20deg, 2.5\n",
+        ORDINARY + "a, POINT, 10deg, 20deg, 2.5, \n",
         GAUSSIAN + "a, GAUSSIAN, 10deg, 20deg, 1, 30, 20, 0\n",
         GAUSSIAN + "a, GAUSSIAN, 10deg, 20deg, 1, 30, 30, \n",
         GAUSSIAN + "a, POINT, 10deg, 20deg, 1, , , \n",

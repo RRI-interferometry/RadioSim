@@ -11,7 +11,7 @@ logic.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from ...operations.region import SkyRegion
 from ...registry import (
@@ -19,6 +19,16 @@ from ...registry import (
     loader_registry,
     vizier_family_loader_registration,
     vizier_simple_loader_registration,
+)
+from .conventions import (
+    FlaggedPointings,
+    FluxQuantity,
+    ResolvedTest,
+    SizeUpperLimits,
+    SourceSizes,
+    SpectralIndexPolicy,
+    annotate_conventions,
+    keep_options,
 )
 from .core import (
     _load_from_vizier_catalog,
@@ -39,7 +49,7 @@ logger = logging.getLogger(__name__)
     ),
 )
 def load_gleam(
-    flux_limit: float = 1.0,
+    flux_limit: float | None = None,
     catalog: str = "gleam_egc",
     brightness_conversion: str = "rayleigh-jeans",
     *,
@@ -48,14 +58,20 @@ def load_gleam(
     region: SkyRegion | None = None,
     max_rows: int | None = None,
     allow_full_catalog: bool = False,
+    flux_quantity: FluxQuantity | None = None,
+    spectral_index: SpectralIndexPolicy | None = None,
+    fixed_spectral_index: float | None = None,
+    missing_spectral_index: float | None = None,
+    report_frequencies_hz: Any = None,
 ) -> SkyModel:
     """
     Load GLEAM catalog from VizieR.
 
     Parameters
     ----------
-    flux_limit : float, default=1.0
-        Minimum flux density in Jy.
+    flux_limit : float
+        Minimum flux density in Jy, on the ``flux_quantity`` column; required,
+        with no default.
     catalog : str, default="gleam_egc"
         Catalog key in ``VIZIER_POINT_CATALOGS``. Available GLEAM
         catalogs: ``"gleam_egc"``, ``"gleam_x_dr1"``, ``"gleam_x_dr2"``,
@@ -83,6 +99,11 @@ def load_gleam(
         region=region,
         max_rows=max_rows,
         allow_full_catalog=allow_full_catalog,
+        flux_quantity=flux_quantity,
+        spectral_index=spectral_index,
+        fixed_spectral_index=fixed_spectral_index,
+        missing_spectral_index=missing_spectral_index,
+        report_frequencies_hz=report_frequencies_hz,
     )
 
 
@@ -94,7 +115,7 @@ def load_gleam(
     ),
 )
 def load_mals(
-    flux_limit: float = 1.0,
+    flux_limit: float | None = None,
     release: str = "dr2",
     brightness_conversion: str = "rayleigh-jeans",
     *,
@@ -103,29 +124,59 @@ def load_mals(
     region: SkyRegion | None = None,
     max_rows: int | None = None,
     allow_full_catalog: bool = False,
+    flux_quantity: FluxQuantity | None = None,
+    spectral_index: SpectralIndexPolicy | None = None,
+    fixed_spectral_index: float | None = None,
+    missing_spectral_index: float | None = None,
+    max_spectral_index_error: float | None = None,
+    min_signal_to_noise: float | None = None,
+    max_pointing_distance_arcmin: float | None = None,
+    report_frequencies_hz: Any = None,
     row_selection: str | None = None,
+    coverage_noise_ratio: float | None = None,
+    winner_noise_ratio: float | None = None,
+    flagged_pointings: FlaggedPointings | None = None,
+    max_pointing_noise_ujy: float | None = None,
 ) -> SkyModel:
     """
     Load MALS catalog from VizieR.
 
     Parameters
     ----------
-    flux_limit : float, default=1.0
-        Minimum flux density in Jy, at the frequency of the loaded rows
+    flux_limit : float
+        Required, with no default. Minimum flux density in Jy, at the
+        frequency of the loaded rows
         (DR1: the selected spectral window). The catalog stores flux in mJy;
         unit conversion is handled internally by the generic loader.
     release : str, default="dr2"
         Data release: "dr1" or "dr2".
-    row_selection : str, optional
-        A named row selection of the release's registry entry; ``None`` uses
-        its default. DR1 (``VIZIER_POINT_CATALOGS["mals_dr1"]``): the
-        spectral window, ``"spw2"`` (default, SPW2 at 1006.0 MHz) or
+    row_selection : str
+        A named row selection of the release's registry entry; required, with
+        no default. DR1 (``VIZIER_POINT_CATALOGS["mals_dr1"]``): the
+        spectral window, ``"spw2"`` (SPW2 at 1006.0 MHz) or
         ``"spw9"`` (SPW9 at 1380.9 MHz). DR2
-        (``VIZIER_POINT_CATALOGS["mals_dr2"]``): ``"real"`` (default, the
+        (``VIZIER_POINT_CATALOGS["mals_dr2"]``): ``"real"`` (the
         rows not flagged as false detections, ``Real = true``),
         ``"real_within_1.1deg"`` (those rows within 66 arcmin of their
         pointing centre, the paper's own sample) or ``"all"``. A name of the
         other release raises ``ValueError``.
+    winner_noise_ratio : float, optional
+        Before a repeat group keeps its nearest-centre detection, a pointing
+        noisier than this ratio times the group's quietest pointing is not a
+        candidate. Omitted: 3 for DR1; for DR2 none (nearest centre alone).
+        Recorded in provenance.
+    flagged_pointings : {"include", "exclude"}
+        DR1: required, with no default. Load or drop the rows of the
+        pointings Deka et al. 2024 flag for the loaded window (Table 5; the
+        star for high SPW2 rms, the dagger for flux offsets). Refused for DR2.
+    max_pointing_noise_ujy : float, optional
+        DR1: drop the rows of every pointing whose window ``sigma20``
+        (uJy/beam) exceeds this; off unless written.
+    coverage_noise_ratio : float, optional
+        The coverage rule's noise ratio: an image claims a row only if its
+        noise (``sigma20``) is at most this many times that of the row's own
+        image. ``None`` uses the release's starting value (DR1 3, DR2 5);
+        the value used is recorded in the provenance ``notes``.
     precision : PrecisionConfig
         Precision configuration for array dtypes.
     vizier_host : str
@@ -153,7 +204,19 @@ def load_mals(
         region=region,
         max_rows=max_rows,
         allow_full_catalog=allow_full_catalog,
+        flux_quantity=flux_quantity,
+        spectral_index=spectral_index,
+        fixed_spectral_index=fixed_spectral_index,
+        missing_spectral_index=missing_spectral_index,
+        max_spectral_index_error=max_spectral_index_error,
+        min_signal_to_noise=min_signal_to_noise,
+        max_pointing_distance_arcmin=max_pointing_distance_arcmin,
+        report_frequencies_hz=report_frequencies_hz,
         row_selection=row_selection,
+        coverage_noise_ratio=coverage_noise_ratio,
+        winner_noise_ratio=winner_noise_ratio,
+        flagged_pointings=flagged_pointings,
+        max_pointing_noise_ujy=max_pointing_noise_ujy,
     )
 
 
@@ -164,6 +227,8 @@ def load_mals(
 # ``radiosim.io.config`` then rejects a name of the other release, and so
 # does the loader. ``kind: mals`` validates its ``row_selection`` field
 # against its own release in ``MalsSourceConfig``.
+annotate_conventions(load_gleam)
+annotate_conventions(load_mals)
 load_mals.__annotations__["row_selection"] = Literal[
     (
         *dict.fromkeys(
@@ -197,13 +262,40 @@ def _row_selection_doc(catalog_key: str) -> str:
     """Docstring text for a catalog's row rules and named row selections."""
     info = VIZIER_POINT_CATALOGS[catalog_key]
     lines = [
-        f"row_selection : str, default={info.default_row_selection!r}\n",
+        "row_selection : str\n",
+        "    Required, with no default.\n",
         "    Which catalog rows to load (registry ``row_selections``):\n",
     ]
     for name, selection in info.row_selections.items():
         lines.append(f"    ``{name!r}``: {selection.description}\n")
     for rule in info.required_row_rules:
         lines.append(f"    Every selection: {rule.description}\n")
+    return "".join(lines)
+
+
+def _size_doc(catalog_key: str) -> str:
+    """Docstring text for a catalog's size options (empty without sizes)."""
+    sizes = VIZIER_POINT_CATALOGS[catalog_key].sizes
+    if sizes is None:
+        return ""
+    lines = [
+        "source_sizes : {'intrinsic', 'none'}\n",
+        "    Required, with no default: beam-deconvolved Gaussian sizes, or\n",
+        f"    every row a point. The columns: {sizes.description}.\n",
+    ]
+    if sizes.has_upper_limits:
+        lines.append(
+            "size_upper_limits : {'zero', 'half', 'limit'}\n"
+            "    Required under 'intrinsic': how an upper-limit axis loads.\n"
+        )
+    if sizes.beam_convolved is not None:
+        lines.append(
+            "resolved_test : {'size_errors', 'flux_ratio'}\n"
+            "    Required under 'intrinsic': how a row is judged resolved.\n"
+            "resolved_error_multiple : float\n"
+            "    Required under 'size_errors': the multiple of the major axis\n"
+            "    error by which a resolved row's axis exceeds the beam.\n"
+        )
     return "".join(lines)
 
 
@@ -214,8 +306,9 @@ def _simple_loader_doc(catalog_key: str, selection_doc: str) -> str:
         f"Load the {catalog_key.upper()} catalog from VizieR.\n\n"
         f"{info.description}\n\n"
         f"Parameters\n----------\n"
-        f"flux_limit : float, default={info.default_flux_limit}\n"
-        f"    Minimum flux density in Jy.\n"
+        f"flux_limit : float\n"
+        f"    Minimum flux density in Jy, on the flux_quantity column; required,\n"
+        f"    with no default.\n"
         f"brightness_conversion : str, default='rayleigh-jeans'\n"
         f"    Conversion method: 'planck' or 'rayleigh-jeans'.\n"
         f"precision : PrecisionConfig\n"
@@ -225,6 +318,7 @@ def _simple_loader_doc(catalog_key: str, selection_doc: str) -> str:
         f"    required, no default.\n"
         f"region : SkyRegion, optional\n"
         f"    Spatial filter.\n"
+        f"{_size_doc(catalog_key)}"
         f"{selection_doc}\n"
         f"Returns\n-------\nSkyModel\n"
     )
@@ -241,7 +335,7 @@ def _make_selecting_vizier_loader(catalog_key: str):
     selection_names: tuple[str, ...] = tuple(info.row_selections)
 
     def selecting_loader(
-        flux_limit: float = info.default_flux_limit,
+        flux_limit: float | None = None,
         brightness_conversion: str = "rayleigh-jeans",
         *,
         precision: PrecisionConfig,
@@ -249,7 +343,20 @@ def _make_selecting_vizier_loader(catalog_key: str):
         region: SkyRegion | None = None,
         max_rows: int | None = None,
         allow_full_catalog: bool = False,
-        row_selection: str = info.default_row_selection or "",
+        flux_quantity: FluxQuantity | None = None,
+        row_selection: str | None = None,
+        load_duplicate_partners: bool = False,
+        source_sizes: SourceSizes | None = None,
+        size_upper_limits: SizeUpperLimits | None = None,
+        resolved_test: ResolvedTest | None = None,
+        resolved_error_multiple: float | None = None,
+        spectral_index: SpectralIndexPolicy | None = None,
+        fixed_spectral_index: float | None = None,
+        missing_spectral_index: float | None = None,
+        max_spectral_index_error: float | None = None,
+        min_signal_to_noise: float | None = None,
+        max_pointing_distance_arcmin: float | None = None,
+        report_frequencies_hz: Any = None,
     ) -> SkyModel:
         return _load_from_vizier_catalog(
             catalog_key,
@@ -260,12 +367,27 @@ def _make_selecting_vizier_loader(catalog_key: str):
             region=region,
             max_rows=max_rows,
             allow_full_catalog=allow_full_catalog,
+            flux_quantity=flux_quantity,
             row_selection=row_selection,
+            load_duplicate_partners=load_duplicate_partners,
+            source_sizes=source_sizes,
+            size_upper_limits=size_upper_limits,
+            resolved_test=resolved_test,
+            resolved_error_multiple=resolved_error_multiple,
+            spectral_index=spectral_index,
+            fixed_spectral_index=fixed_spectral_index,
+            missing_spectral_index=missing_spectral_index,
+            max_spectral_index_error=max_spectral_index_error,
+            min_signal_to_noise=min_signal_to_noise,
+            max_pointing_distance_arcmin=max_pointing_distance_arcmin,
+            report_frequencies_hz=report_frequencies_hz,
         )
 
     # A real object (not a string): config validation reads it through
     # ``inspect.signature`` to check ``options.row_selection``.
     selecting_loader.__annotations__["row_selection"] = Literal[selection_names]
+    annotate_conventions(selecting_loader)
+    keep_options(selecting_loader, info.config_fields)
     selecting_loader.__name__ = f"load_{catalog_key}"
     selecting_loader.__qualname__ = f"load_{catalog_key}"
     selecting_loader.__doc__ = _simple_loader_doc(
@@ -285,7 +407,7 @@ def _make_simple_vizier_loader(catalog_key: str):
         return _make_selecting_vizier_loader(catalog_key)
 
     def loader(
-        flux_limit: float = info.default_flux_limit,
+        flux_limit: float | None = None,
         brightness_conversion: str = "rayleigh-jeans",
         *,
         precision: PrecisionConfig,
@@ -293,6 +415,18 @@ def _make_simple_vizier_loader(catalog_key: str):
         region: SkyRegion | None = None,
         max_rows: int | None = None,
         allow_full_catalog: bool = False,
+        flux_quantity: FluxQuantity | None = None,
+        source_sizes: SourceSizes | None = None,
+        size_upper_limits: SizeUpperLimits | None = None,
+        resolved_test: ResolvedTest | None = None,
+        resolved_error_multiple: float | None = None,
+        spectral_index: SpectralIndexPolicy | None = None,
+        fixed_spectral_index: float | None = None,
+        missing_spectral_index: float | None = None,
+        max_spectral_index_error: float | None = None,
+        min_signal_to_noise: float | None = None,
+        max_pointing_distance_arcmin: float | None = None,
+        report_frequencies_hz: Any = None,
     ) -> SkyModel:
         return _load_from_vizier_catalog(
             catalog_key,
@@ -303,12 +437,25 @@ def _make_simple_vizier_loader(catalog_key: str):
             region=region,
             max_rows=max_rows,
             allow_full_catalog=allow_full_catalog,
+            flux_quantity=flux_quantity,
+            source_sizes=source_sizes,
+            size_upper_limits=size_upper_limits,
+            resolved_test=resolved_test,
+            resolved_error_multiple=resolved_error_multiple,
+            spectral_index=spectral_index,
+            fixed_spectral_index=fixed_spectral_index,
+            missing_spectral_index=missing_spectral_index,
+            max_spectral_index_error=max_spectral_index_error,
+            min_signal_to_noise=min_signal_to_noise,
+            max_pointing_distance_arcmin=max_pointing_distance_arcmin,
+            report_frequencies_hz=report_frequencies_hz,
         )
 
     loader.__name__ = f"load_{catalog_key}"
     loader.__qualname__ = f"load_{catalog_key}"
     loader.__doc__ = _simple_loader_doc(catalog_key, "")
-    return loader
+    annotate_conventions(loader)
+    return keep_options(loader, info.config_fields)
 
 
 for _key in _SIMPLE_VIZIER_CATALOGS:
@@ -336,7 +483,7 @@ load_vlass = loader_registry.loader("vlass")
     ),
 )
 def load_lotss(
-    flux_limit: float = 0.001,
+    flux_limit: float | None = None,
     release: str = "dr2",
     brightness_conversion: str = "rayleigh-jeans",
     *,
@@ -345,6 +492,10 @@ def load_lotss(
     region: SkyRegion | None = None,
     max_rows: int | None = None,
     allow_full_catalog: bool = False,
+    flux_quantity: FluxQuantity | None = None,
+    spectral_index: SpectralIndexPolicy | None = None,
+    fixed_spectral_index: float | None = None,
+    report_frequencies_hz: Any = None,
 ) -> SkyModel:
     """
     Load the LoTSS catalog from VizieR (144 MHz, DR1: ~325k, DR2: ~4.4M sources).
@@ -356,8 +507,9 @@ def load_lotss(
     ----------
     release : str, default="dr2"
         Data release: "dr1" or "dr2".
-    flux_limit : float, default=0.001
-        Minimum flux density in Jy.
+    flux_limit : float
+        Minimum flux density in Jy, on the ``flux_quantity`` column; required,
+        with no default.
     brightness_conversion : str, default="rayleigh-jeans"
         Conversion method: "planck" or "rayleigh-jeans".
     precision : PrecisionConfig
@@ -387,4 +539,11 @@ def load_lotss(
         region=region,
         max_rows=max_rows,
         allow_full_catalog=allow_full_catalog,
+        flux_quantity=flux_quantity,
+        spectral_index=spectral_index,
+        fixed_spectral_index=fixed_spectral_index,
+        report_frequencies_hz=report_frequencies_hz,
     )
+
+
+annotate_conventions(load_lotss)

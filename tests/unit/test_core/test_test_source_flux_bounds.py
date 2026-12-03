@@ -10,7 +10,7 @@ from radiosim.core.sky import load_test_sources
 from radiosim.io.config import RadioSimConfig, collect_semantic_issues
 from tests.fixtures.configs import valid_config_mapping
 
-PRECISION = PrecisionConfig.standard()
+PRECISION = PrecisionConfig.double()
 
 
 class TestFluxBounds:

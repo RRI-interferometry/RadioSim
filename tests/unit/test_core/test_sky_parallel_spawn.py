@@ -25,7 +25,7 @@ from radiosim.core.sky.operations.parallel import load_models_parallel
 models, record = load_models_parallel(
     [("test_sources", {"num_sources": 2, "distribution": "uniform", "seed": 3})],
     1,
-    precision=PrecisionConfig.standard(),
+    precision=PrecisionConfig.double(),
     strict=True,
     executor=EXECUTOR,
 )

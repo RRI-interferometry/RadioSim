@@ -12,7 +12,7 @@ from radiosim.core.precision import PrecisionConfig
 from radiosim.core.sky import create_test_sources
 from radiosim.core.sky.operations.factories import _uniform_on_sphere_dec_deg
 
-PRECISION = PrecisionConfig.standard()
+PRECISION = PrecisionConfig.double()
 
 
 class TestDeclinationArguments:

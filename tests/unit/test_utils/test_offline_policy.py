@@ -167,7 +167,20 @@ def test_online_policy_still_probes(forbidden_socket):
 # ---------------------------------------------------------------------------
 
 
-_RACS_REQUEST = [("racs", {"band": "low", "flux_limit": 1000.0, "max_rows": 1})]
+_RACS_REQUEST = [
+    (
+        "racs",
+        {
+            "band": "low",
+            "flux_limit": 1000.0,
+            "max_rows": 1,
+            "table": "sources",
+            "flux_quantity": "peak",
+            "spectral_index": "fixed",
+            "fixed_spectral_index": -0.7,
+        },
+    )
+]
 
 
 @pytest.mark.parametrize("executor", ["thread", "process"])
@@ -186,7 +199,7 @@ def test_offline_network_loader_fails_under_both_executors(executor, monkeypatch
         load_models_parallel(
             _RACS_REQUEST,
             1,
-            precision=PrecisionConfig.standard(),
+            precision=PrecisionConfig.double(),
             strict=True,
             executor=executor,
         )
@@ -208,7 +221,7 @@ def test_online_policy_is_also_propagated_into_a_process_worker():
     models, record = load_models_parallel(
         [("test_sources", {"num_sources": 2, "distribution": "uniform", "seed": 3})],
         1,
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
         strict=True,
         executor="process",
     )

@@ -82,7 +82,7 @@ _FIT_SIGMA_MAX_FACTOR: float = 5.0
 # the source may be wider than the fit; a detected candidate on the bound that is
 # not counted removed is reported as ``width_at_bound``. Measured on one circular Gaussian on a 5 K background at six
 # positions: fits of FWHM 5.5 to 12 pixels that ended on the bound sat within
-# 8.5e-10 of it (578 fits, NSIDE 16, 32 and 64, ``precise``); free fits of FWHM
+# 8.5e-10 of it (578 fits, NSIDE 16, 32 and 64, the former ``precise`` preset); free fits of FWHM
 # exactly 5 pixels ended 7.3e-3 to 9.5e-3 below it at NSIDE 16, 1.9e-3 to 2.5e-3
 # at NSIDE 32 and 4.8e-4 to 6.3e-4 at NSIDE 64 (480 fits, 15 to 3000 Jy, both
 # presets).
@@ -2008,8 +2008,8 @@ def subtract_bright_sources(
         hold every channel of the map.  Catalogue positions are ICRS; they are
         transformed into the map's ``coordinate_frame`` before they are
         projected onto pixels (see *Coordinate frames* below).  They are used
-        in the precision the catalogue stores: under the ``fast`` preset that
-        is float32, an error of up to 2.4e-7 rad in a stored angle.
+        in float64, the precision source positions are stored in under every
+        precision configuration.
     patch_radius_rad
         Radius of the tangent-plane fitting patch in radians.  Defaults to
         ``3 × hp.nside2resol(nside)`` — three native pixels.

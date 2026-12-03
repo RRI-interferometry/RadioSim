@@ -512,7 +512,7 @@ def test_geometric_phase_matches_an_astropy_oracle_under_the_packaged_table(
         flux=np.array([1.0]),
         spectral_index=np.array([0.0]),
         ref_freq=np.array([frequency]),
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
     )
     request = dataclasses.replace(
         base, sky_model=sky, source_arrays=sky.as_point_source_arrays()

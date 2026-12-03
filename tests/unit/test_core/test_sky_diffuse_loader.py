@@ -58,7 +58,7 @@ def _install_fake_pysm3(monkeypatch, *, map_value: float = 42.0) -> None:
 
 def test_pysm3_region_returns_sparse_partial_sky(monkeypatch):
     _install_fake_pysm3(monkeypatch)
-    precision = PrecisionConfig.standard()
+    precision = PrecisionConfig.double()
 
     sky = load_pysm3(
         components="s1",
@@ -77,7 +77,7 @@ def test_pysm3_region_returns_sparse_partial_sky(monkeypatch):
 
 def test_pysm3_full_sky_monopole_uses_full_map(monkeypatch):
     _install_fake_pysm3(monkeypatch, map_value=37.0)
-    precision = PrecisionConfig.standard()
+    precision = PrecisionConfig.double()
 
     sky = load_pysm3(
         components="s1",
@@ -94,7 +94,7 @@ def test_pysm3_full_sky_monopole_uses_full_map(monkeypatch):
 
 def test_pysm3_accepts_provenance_override(monkeypatch):
     _install_fake_pysm3(monkeypatch, map_value=37.0)
-    precision = PrecisionConfig.standard()
+    precision = PrecisionConfig.double()
     override = SkyProvenance(
         sky_coverage=SkyCoverage.FULL_SKY,
         monopole_convention=MonopoleConvention.ABSOLUTE_NO_CMB,
@@ -125,7 +125,7 @@ def test_pysm3_defaults_to_rayleigh_jeans(monkeypatch):
         components="s1",
         nside=8,
         frequencies=np.array([150e6]),
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
     )
 
     assert sky.brightness_conversion is BrightnessConversion.RAYLEIGH_JEANS

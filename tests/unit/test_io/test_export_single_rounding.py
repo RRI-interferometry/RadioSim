@@ -125,7 +125,7 @@ def _simulate(
             "execution": {
                 "backend": "numpy",
                 "offline": True,
-                "precision": {"preset": "fast"},
+                "precision": {"preset": "mixed"},
             },
         },
         base_dir=work,

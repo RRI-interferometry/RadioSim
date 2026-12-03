@@ -64,7 +64,7 @@ def test_load_diffuse_sky_emits_ring_ordering(patched_diffuse):
         model="gsm2008",
         nside=patched_diffuse,
         frequencies=np.array([100e6]),
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
     )
     assert sky.healpix is not None
     assert sky.healpix.ordering == "ring"
@@ -99,7 +99,7 @@ def test_load_diffuse_sky_ud_grade_uses_ring_order_in_out(monkeypatch, patched_d
         model="gsm2008",
         nside=target_nside,
         frequencies=np.array([100e6]),
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
     )
     assert sky.healpix is not None
     assert sky.healpix.ordering == "ring"
@@ -114,7 +114,7 @@ def test_load_diffuse_sky_full_sky_invariants(patched_diffuse):
 
     nside = patched_diffuse
     freqs = np.array([100e6, 120e6, 150e6])
-    precision = PrecisionConfig.standard()
+    precision = PrecisionConfig.double()
 
     sky = load_diffuse_sky(
         model="gsm2008",
@@ -148,7 +148,7 @@ def test_load_diffuse_sky_haslam_source_subtraction_provenance(patched_diffuse):
         model="haslam",
         nside=patched_diffuse,
         frequencies=np.array([100e6, 200e6]),
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
     )
     prov = sky.provenance
     # Haslam carries source-subtraction metadata above 2 Jy at 408 MHz.
@@ -164,7 +164,7 @@ def test_load_diffuse_sky_requires_exactly_one_freq_source(patched_diffuse):
         load_diffuse_sky(
             model="gsm2008",
             nside=patched_diffuse,
-            precision=PrecisionConfig.standard(),
+            precision=PrecisionConfig.double(),
         )
 
 
@@ -177,7 +177,7 @@ def test_load_diffuse_sky_rejects_descending_explicit_frequencies(patched_diffus
             model="gsm2008",
             nside=patched_diffuse,
             frequencies=np.array([120e6, 100e6]),
-            precision=PrecisionConfig.standard(),
+            precision=PrecisionConfig.double(),
         )
 
 
@@ -198,7 +198,7 @@ def test_load_diffuse_sky_provenance_override(patched_diffuse):
         model="gsm2008",
         nside=patched_diffuse,
         frequencies=np.array([100e6]),
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
         provenance=override,
     )
     assert sky.provenance.notes == "explicit-override"
@@ -303,7 +303,7 @@ def test_load_point_branch_invariants(monkeypatch):
     factory, paths = _make_point_psky_factory()
     monkeypatch.setattr(mf, "_pyradiosky_cls", lambda: factory)
 
-    precision = PrecisionConfig.standard()
+    precision = PrecisionConfig.double()
     sorted_freqs = np.array([100e6, 150e6, 200e6])
 
     sky = mf._load_point_branch(
@@ -342,7 +342,7 @@ def test_load_point_branch_reference_channel_selection(monkeypatch):
         sorted_freqs=np.array([100e6, 150e6, 200e6]),
         n_stokes_avail=1,
         reference_frequency_hz=200e6,
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
         region=None,
         memmap_path=None,
         provenance=None,
@@ -360,7 +360,7 @@ def test_load_point_branch_precision_dtype(monkeypatch):
     factory, paths = _make_point_psky_factory()
     monkeypatch.setattr(mf, "_pyradiosky_cls", lambda: factory)
 
-    precision = PrecisionConfig.fast()
+    precision = PrecisionConfig.mixed()
     sky = mf._load_point_branch(
         sorted_paths=paths,
         sorted_freqs=np.array([100e6, 150e6, 200e6]),
@@ -442,7 +442,7 @@ def test_fits_provenance_inferred(tmp_path):
     sky = load_fits_image(
         path,
         nside=16,
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
     )
     prov = sky.provenance
     # Inferred from reprojection: a FITS image becomes a full-sky ICRS grid.
@@ -471,7 +471,7 @@ def test_fits_provenance_caller_override(tmp_path):
     sky = load_fits_image(
         path,
         nside=16,
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
         provenance=override,
     )
     assert sky.provenance.notes == "caller-supplied"
@@ -557,7 +557,7 @@ def test_skyh5_multifile_explicit_frequency_cross_check(monkeypatch, tmp_path):
     sky = mf.load_skyh5_multifile(
         filenames=paths,
         frequencies=frequencies,
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
     )
     assert sky.point is not None
 
@@ -567,7 +567,7 @@ def test_skyh5_multifile_explicit_frequency_cross_check(monkeypatch, tmp_path):
         mf.load_skyh5_multifile(
             filenames=paths,
             frequencies=bad,
-            precision=PrecisionConfig.standard(),
+            precision=PrecisionConfig.double(),
         )
 
 
@@ -581,7 +581,7 @@ def test_load_diffuse_sky_defaults_to_rayleigh_jeans(patched_diffuse, model):
         model=model,
         nside=patched_diffuse,
         frequencies=np.array([100e6]),
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
     )
     assert sky.brightness_conversion is BrightnessConversion.RAYLEIGH_JEANS
 

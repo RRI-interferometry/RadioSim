@@ -59,12 +59,20 @@ from tests.fixtures.vlass_cone import (
     VLASS_CONE_RADIUS_DEG,
     vlass_cone_table,
 )
+from tests.support.catalogue_conventions import (
+    expected_notes,
+    former_flux,
+    former_flux_limit,
+    former_selection,
+    stated,
+    without_index_report,
+)
 
 # The VizieR host every load of this file states (no request leaves the
 # test process: the client is replaced).
 VIZIER_HOST = "vizier.example.invalid"
 
-PRECISION = PrecisionConfig.standard()
+PRECISION = PrecisionConfig.double()
 
 # ---------------------------------------------------------------------------
 # Independent masks from the catalogue's definitions (VizieR notes 9-11)
@@ -99,6 +107,8 @@ def _passes_constraint(values: np.ndarray, constraint: str) -> np.ndarray:
     """VizieR column-constraint semantics for the two forms the loader sends."""
     if constraint.startswith(">="):
         return values >= float(constraint[2:])
+    if constraint.startswith("!="):
+        return values.astype(str) != constraint[2:]
     if constraint.startswith("="):
         allowed = [float(item) for item in constraint[1:].split(",")]
         return np.isin(values.astype(np.float64), allowed)
@@ -249,6 +259,44 @@ def fake_vizier(monkeypatch):
     return install
 
 
+def _selection_report(table: Table, selection: str, region, limit_jy: float) -> str:
+    """The selection report of a load of ``table``, worked out here: the rows
+    ``all`` keeps (no non-preferred duplicate, at or above the limit, inside
+    the region by great-circle separation) less those the selection's own
+    definition keeps, with their Ftot summed exactly."""
+    from fractions import Fraction
+
+    if selection == "all":
+        return "row_selection=all removed no row"
+    definition = {
+        "main_sample": _main_sample_definition,
+        "most_reliable": _most_reliable_definition,
+    }[selection]
+    ftot = [Fraction(repr(float(v))) for v in table["Ftot"]]
+    centre = SkyCoord(region.center.ra, region.center.dec)
+    inside = (
+        SkyCoord(
+            np.asarray(table["RAJ2000"], float) * u.deg,
+            np.asarray(table["DEJ2000"], float) * u.deg,
+        ).separation(centre)
+        <= region.radius
+    )
+    every = (
+        (np.asarray(table["DupFlag"]) < 2)
+        & np.array([f / 1000 >= Fraction(limit_jy) for f in ftot])
+        & np.asarray(inside)
+    )
+    chosen = every & definition(table)
+    total = sum((f for f, e in zip(ftot, every, strict=True) if e), Fraction(0)) / 1000
+    kept = sum((f for f, c in zip(ftot, chosen, strict=True) if c), Fraction(0)) / 1000
+    return (
+        f"row_selection={selection} removed {int(every.sum() - chosen.sum()):,} of "
+        f"{int(every.sum()):,} rows ({float(total - kept):.6g} of {float(total):.6g} "
+        "Jy) that row_selection=all keeps at this flux limit and region, before "
+        "the repeat and survey-part rules"
+    )
+
+
 def _cone_region(radius_deg: float = VLASS_CONE_RADIUS_DEG + 0.01) -> SkyCircleRegion:
     ra, dec = VLASS_CONE_CENTER_DEG
     return SkyRegion.sky_circle(ra, dec, radius_deg)
@@ -318,6 +366,8 @@ def test_default_load_never_contains_a_redundant_copy(fake_vizier, honour_constr
         region=_cone_region(),
         precision=PRECISION,
         vizier_host=VIZIER_HOST,
+        **stated("vlass"),
+        row_selection=former_selection("vlass"),
     )
     copies = _table_keys(table[np.asarray(table["DupFlag"]) == 2])
     assert len(copies) == 7
@@ -335,6 +385,7 @@ def test_no_selection_loads_a_redundant_copy(fake_vizier, row_selection):
         precision=PRECISION,
         row_selection=row_selection,
         vizier_host=VIZIER_HOST,
+        **stated("vlass"),
     )
     copies = _table_keys(table[np.asarray(table["DupFlag"]) == 2])
     assert not (_loaded_keys(sky) & copies)
@@ -349,6 +400,7 @@ def test_all_selection_removes_exactly_the_redundant_copies(fake_vizier):
         precision=PRECISION,
         row_selection="all",
         vizier_host=VIZIER_HOST,
+        **stated("vlass"),
     )
     expected = table[_not_redundant_copy(table)]
     assert sky.n_point_sources == len(expected) == 50
@@ -388,13 +440,14 @@ def test_selection_loads_exactly_its_defined_rows(
     # VizieR declares Ftot with three decimals (tests/fixtures/vizier_answers).
     table["Ftot"].meta["precision"] = "3"
     fake_vizier(table)
-    kwargs = {} if row_selection is None else {"row_selection": row_selection}
+    kwargs = {"row_selection": row_selection or former_selection("vlass")}
     sky = loader_registry.loader("vlass")(
         flux_limit=0.0,
         region=_cone_region(),
         precision=PRECISION,
         **kwargs,
         vizier_host=VIZIER_HOST,
+        **stated("vlass"),
     )
     expected = table[definition(table)]
     assert len(expected) == n_expected
@@ -420,6 +473,7 @@ def test_selections_are_distinct_on_the_frozen_cone(fake_vizier):
                 precision=PRECISION,
                 row_selection=name,
                 vizier_host=VIZIER_HOST,
+                **stated("vlass"),
             )
         )
         for name in ("main_sample", "most_reliable", "all")
@@ -435,6 +489,7 @@ def test_unknown_row_selection_is_rejected_before_any_download(fake_vizier):
             precision=PRECISION,
             row_selection="bogus",
             vizier_host=VIZIER_HOST,
+            **stated("vlass"),
         )
     assert fake.instances == []
 
@@ -450,23 +505,31 @@ def test_unknown_row_selection_is_rejected_before_any_download(fake_vizier):
         (None, {"DupFlag": "=0,1", "MainSample": "=1"}),
         ("main_sample", {"DupFlag": "=0,1", "MainSample": "=1"}),
         ("most_reliable", {"DupFlag": "=0,1", "QualFlag": "=0"}),
+        (
+            "main_with_sidelobes",
+            {"DupFlag": "=0,1", "QualFlag": "=0,1,4,5", "SCode": "!=E"},
+        ),
         ("all", {"DupFlag": "=0,1"}),
     ],
-    ids=["default", "main_sample", "most_reliable", "all"],
+    ids=["default", "main_sample", "most_reliable", "main_with_sidelobes", "all"],
 )
 def test_rules_are_sent_to_vizier_with_the_flux_cut(
     fake_vizier, row_selection, expected_rule_filters
 ):
     fake = fake_vizier(vlass_cone_table(), honour_constraints=True)
-    kwargs = {} if row_selection is None else {"row_selection": row_selection}
+    kwargs = {"row_selection": row_selection or former_selection("vlass")}
     loader_registry.loader("vlass")(
+        former_flux_limit("vlass"),
         region=_cone_region(),
         max_rows=7,
         precision=PRECISION,
         **kwargs,
         vizier_host=VIZIER_HOST,
+        **stated("vlass"),
     )
-    (request,) = fake.instances
+    # The load's query, then (but for ``all``) its selection report's query.
+    request = fake.instances[0]
+    assert len(fake.instances) == (1 if row_selection == "all" else 2)
     filters = dict(request.column_filters)
     # The default 2.5 mJy, lowered by a part in 2**21 and rounded down to 9
     # decimals: 2.5 - 2.5 / 2097152 = 2.4999988079...
@@ -475,6 +538,46 @@ def test_rules_are_sent_to_vizier_with_the_flux_cut(
     assert request.row_limit == 7
     for column in expected_rule_filters:
         assert column in request.columns
+
+
+def test_quality_flag_is_a_bit_sum_and_the_fourth_selection_drops_bit_2():
+    """Gordon et al. 2021, Sect. II.3: +4 peak > total, +2 peak < 5 x local
+    rms, +1 possible sidelobe, "combined into a single integer flag value"
+    from 0 to 7. Served on CfA (3 deg cone at (150, +2), 2,423 rows,
+    2026-12-03): values 0, 1, 2, 3, 4, 5, 6; bit 4 equals Fpeak > Ftot on
+    every row and bit 2 equals Fpeak < 5 Islrms on 2,421."""
+    from radiosim.core.sky.registry import VLASS_QUALITY_BITS, VLASS_QUALITY_MAX
+
+    assert sorted(VLASS_QUALITY_BITS) == [1, 2, 4] and VLASS_QUALITY_MAX == 7
+    rule = VIZIER_POINT_CATALOGS["vlass"].row_selections["main_with_sidelobes"].rules
+    quality = next(r for r in rule if r.column == "QualFlag")
+    assert quality.keep_values == tuple(v for v in range(8) if not v & 2)
+    assert quality.vizier_constraint == "=0,1,4,5"
+
+
+def test_main_with_sidelobes_keeps_every_row_without_bit_2_or_an_empty_island(
+    fake_vizier,
+):
+    table = vlass_cone_table()
+    fake_vizier(table, honour_constraints=True)
+    sky = loader_registry.loader("vlass")(
+        flux_limit=0.0,
+        region=_cone_region(),
+        precision=PRECISION,
+        vizier_host=VIZIER_HOST,
+        **stated("vlass"),
+        row_selection="main_with_sidelobes",
+    )
+    quality = np.asarray(table["QualFlag"]).astype(int)
+    keep = (
+        ((quality & 2) == 0)
+        & (np.asarray(table["SCode"]).astype(str) != "E")
+        & (np.asarray(table["DupFlag"]) < 2)
+    )
+    expected = table[keep]
+    assert len(expected) > 0 and np.any(quality[keep] & 1)
+    assert _loaded_keys(sky) == _table_keys(expected)
+    assert "row_selection=main_with_sidelobes removed" in sky.provenance.notes
 
 
 def test_max_rows_counts_rows_that_pass_the_selection(fake_vizier):
@@ -488,6 +591,8 @@ def test_max_rows_counts_rows_that_pass_the_selection(fake_vizier):
         region=_cone_region(),
         precision=PRECISION,
         vizier_host=VIZIER_HOST,
+        **stated("vlass"),
+        row_selection=former_selection("vlass"),
     )
     expected = table[_main_sample_definition(table)][:30]
     assert sky.n_point_sources == 30
@@ -515,6 +620,7 @@ def test_flux_limit_applies_to_the_preferred_entry():
     sources = vizier_core._extract_vizier_sources(
         catalog_key="vlass",
         info=VIZIER_POINT_CATALOGS["vlass"],
+        flux=former_flux("vlass"),
         catalog=table,
         flux_limit=2.5e-3,
         freq_mhz=VIZIER_POINT_CATALOGS["vlass"].freq_mhz,
@@ -537,6 +643,8 @@ def test_rows_a_server_lets_through_are_dropped_with_a_warning(fake_vizier, capl
             region=_cone_region(),
             precision=PRECISION,
             vizier_host=VIZIER_HOST,
+            **stated("vlass"),
+            row_selection=former_selection("vlass"),
         )
     assert "16 row(s) that fail the catalog's row rules" in caplog.text
 
@@ -549,6 +657,8 @@ def test_no_warning_when_the_server_applied_the_rules(fake_vizier, caplog):
             region=_cone_region(),
             precision=PRECISION,
             vizier_host=VIZIER_HOST,
+            **stated("vlass"),
+            row_selection=former_selection("vlass"),
         )
     assert sky.n_point_sources == 41
     assert "fail the catalog's row rules" not in caplog.text
@@ -561,6 +671,7 @@ def test_missing_flag_column_raises():
         vizier_core._extract_vizier_sources(
             catalog_key="vlass",
             info=VIZIER_POINT_CATALOGS["vlass"],
+            flux=former_flux("vlass"),
             catalog=table,
             flux_limit=0.0,
             freq_mhz=VIZIER_POINT_CATALOGS["vlass"].freq_mhz,
@@ -586,6 +697,7 @@ def test_a_flag_column_served_as_text_raises(
             precision=PRECISION,
             row_selection="all",
             vizier_host=VIZIER_HOST,
+            **stated("vlass"),
         )
 
 
@@ -601,6 +713,7 @@ def test_masked_flag_fails_its_rule():
     sources = vizier_core._extract_vizier_sources(
         catalog_key="vlass",
         info=VIZIER_POINT_CATALOGS["vlass"],
+        flux=former_flux("vlass"),
         catalog=table,
         flux_limit=0.0,
         freq_mhz=VIZIER_POINT_CATALOGS["vlass"].freq_mhz,
@@ -628,9 +741,14 @@ def test_union_of_overlapping_cones_loads_each_selected_row_once(fake_vizier):
         ]
     )
     sky = loader_registry.loader("vlass")(
-        flux_limit=0.0, region=region, precision=PRECISION, vizier_host=VIZIER_HOST
+        flux_limit=0.0,
+        region=region,
+        precision=PRECISION,
+        vizier_host=VIZIER_HOST,
+        **stated("vlass"),
+        row_selection=former_selection("vlass"),
     )
-    (request,) = fake.instances
+    request = fake.instances[0]
     assert len(request.queries) == 2
     assert _loaded_keys(sky) == _table_keys(table[_main_sample_definition(table)])
     assert sky.n_point_sources == 41
@@ -638,6 +756,8 @@ def test_union_of_overlapping_cones_loads_each_selected_row_once(fake_vizier):
 
 @pytest.mark.parametrize("row_selection", ["main_sample", "most_reliable", "all"])
 def test_provenance_records_the_selection(fake_vizier, row_selection):
+    """The selection and what it removed against ``all`` (row 75; the parent
+    recorded the selection only)."""
     fake_vizier(vlass_cone_table(), honour_constraints=True)
     sky = loader_registry.loader("vlass")(
         flux_limit=0.0,
@@ -645,10 +765,11 @@ def test_provenance_records_the_selection(fake_vizier, row_selection):
         precision=PRECISION,
         row_selection=row_selection,
         vizier_host=VIZIER_HOST,
+        **stated("vlass"),
     )
-    assert (
-        sky.provenance.notes
-        == f"vizier/vlass (host={VIZIER_HOST}, row_selection={row_selection})"
+    report = _selection_report(vlass_cone_table(), row_selection, _cone_region(), 0.0)
+    assert without_index_report(sky.provenance.notes) == expected_notes(
+        "vlass", VIZIER_HOST, row_selection, reports=(report,)
     )
 
 
@@ -688,13 +809,16 @@ def test_region_with_no_selected_row_loads_an_empty_model(fake_vizier):
         region=_cone_around(row),
         precision=PRECISION,
         vizier_host=VIZIER_HOST,
+        **stated("vlass"),
+        row_selection=former_selection("vlass"),
     )
     assert sky.n_point_sources == 0
-    assert (
-        sky.provenance.notes
-        == f"vizier/vlass (host={VIZIER_HOST}, row_selection=main_sample)"
+    report = _selection_report(row, "main_sample", _cone_around(row), 0.0)
+    assert report.startswith("row_selection=main_sample removed 1 of 1 rows")
+    assert without_index_report(sky.provenance.notes) == expected_notes(
+        "vlass", VIZIER_HOST, "main_sample", reports=(report,)
     )
-    (request,) = fake.instances
+    request = fake.instances[0]
     assert request.queries and len(request.raw_queries) == 1
     # The same cone with every quality flag allowed loads the component.
     every = loader_registry.loader("vlass")(
@@ -703,6 +827,7 @@ def test_region_with_no_selected_row_loads_an_empty_model(fake_vizier):
         precision=PRECISION,
         row_selection="all",
         vizier_host=VIZIER_HOST,
+        **stated("vlass"),
     )
     assert every.n_point_sources == 1
     assert fake.instances[-1].raw_queries == []
@@ -721,6 +846,8 @@ def test_failed_fetch_with_an_empty_answer_still_raises(fake_vizier):
             region=_cone_around(row),
             precision=PRECISION,
             vizier_host=VIZIER_HOST,
+            **stated("vlass"),
+            row_selection=former_selection("vlass"),
         )
 
 
@@ -744,6 +871,8 @@ def test_empty_answer_that_is_not_a_valid_votable_raises(
             region=_cone_around(row),
             precision=PRECISION,
             vizier_host=VIZIER_HOST,
+            **stated("vlass"),
+            row_selection=former_selection("vlass"),
         )
 
 
@@ -754,11 +883,17 @@ def test_flux_limit_above_every_source_loads_an_empty_model(fake_vizier):
         region=_cone_region(),
         precision=PRECISION,
         vizier_host=VIZIER_HOST,
+        **stated("vlass"),
+        row_selection=former_selection("vlass"),
     )
     assert sky.n_point_sources == 0
-    assert (
-        sky.provenance.notes
-        == f"vizier/vlass (host={VIZIER_HOST}, row_selection=main_sample)"
+    assert without_index_report(sky.provenance.notes) == expected_notes(
+        "vlass",
+        VIZIER_HOST,
+        "main_sample",
+        reports=(
+            _selection_report(vlass_cone_table(), "main_sample", _cone_region(), 1.0e3),
+        ),
     )
     assert len(fake.instances[0].raw_queries) == 1
 
@@ -767,7 +902,12 @@ def test_whole_catalog_query_with_no_selected_row_loads_an_empty_model(fake_vizi
     """The ``max_rows`` path uses ``get_catalogs`` and its raw twin."""
     fake = fake_vizier(_quality_flagged_row(), honour_constraints=True)
     sky = loader_registry.loader("vlass")(
-        flux_limit=0.0, max_rows=5, precision=PRECISION, vizier_host=VIZIER_HOST
+        flux_limit=0.0,
+        max_rows=5,
+        precision=PRECISION,
+        vizier_host=VIZIER_HOST,
+        **stated("vlass"),
+        row_selection=former_selection("vlass"),
     )
     assert sky.n_point_sources == 0
     assert fake.instances[0].raw_queries == [{"vizier_id": "J/ApJS/255/30/comp"}]
@@ -784,7 +924,12 @@ def test_union_of_empty_cones_checks_every_cone(fake_vizier):
         ]
     )
     sky = loader_registry.loader("vlass")(
-        flux_limit=0.0, region=region, precision=PRECISION, vizier_host=VIZIER_HOST
+        flux_limit=0.0,
+        region=region,
+        precision=PRECISION,
+        vizier_host=VIZIER_HOST,
+        **stated("vlass"),
+        row_selection=former_selection("vlass"),
     )
     assert sky.n_point_sources == 0
     assert len(fake.instances[0].raw_queries) == 2
@@ -813,9 +958,12 @@ def test_other_catalog_with_no_selected_row_loads_an_empty_model(fake_vizier):
         region=_cone_region(),
         precision=PRECISION,
         vizier_host=VIZIER_HOST,
+        **stated("nvss"),
     )
     assert sky.n_point_sources == 0
-    assert sky.provenance.notes == f"vizier/nvss (host={VIZIER_HOST})"
+    assert without_index_report(sky.provenance.notes) == expected_notes(
+        "nvss", VIZIER_HOST
+    )
 
 
 # --- Answer sequences: the parsed first answer and its raw repeat can differ.
@@ -843,6 +991,7 @@ def test_http_error_then_an_answer_with_rows_raises(fake_vizier, first):
             precision=PRECISION,
             row_selection="all",
             vizier_host=VIZIER_HOST,
+            **stated("vlass"),
         )
 
 
@@ -858,11 +1007,13 @@ def test_http_error_then_a_valid_empty_answer_loads_an_empty_model(fake_vizier, 
         region=_cone_around(row),
         precision=PRECISION,
         vizier_host=VIZIER_HOST,
+        **stated("vlass"),
+        row_selection=former_selection("vlass"),
     )
     assert sky.n_point_sources == 0
-    assert (
-        sky.provenance.notes
-        == f"vizier/vlass (host={VIZIER_HOST}, row_selection=main_sample)"
+    report = _selection_report(row, "main_sample", _cone_around(row), 0.0)
+    assert without_index_report(sky.provenance.notes) == expected_notes(
+        "vlass", VIZIER_HOST, "main_sample", reports=(report,)
     )
 
 
@@ -875,6 +1026,8 @@ def test_http_error_twice_raises_with_the_status(fake_vizier):
             region=_cone_around(row),
             precision=PRECISION,
             vizier_host=VIZIER_HOST,
+            **stated("vlass"),
+            row_selection=former_selection("vlass"),
         )
 
 
@@ -896,6 +1049,7 @@ def test_outage_body_then_rows_raises(fake_vizier):
             precision=PRECISION,
             row_selection="all",
             vizier_host=VIZIER_HOST,
+            **stated("vlass"),
         )
 
 
@@ -909,6 +1063,8 @@ def test_outage_body_twice_raises_with_the_server_message(fake_vizier):
             region=_cone_around(row),
             precision=PRECISION,
             vizier_host=VIZIER_HOST,
+            **stated("vlass"),
+            row_selection=former_selection("vlass"),
         )
 
 
@@ -916,16 +1072,20 @@ def _renamed_vlass_entry(suffix: str = "x"):
     """The VLASS entry with every column renamed, as after a schema change."""
     info = VIZIER_POINT_CATALOGS["vlass"]
     return info.model_copy(
-        update={
-            name: getattr(info, name) + suffix
-            for name in (
-                "ra_col",
-                "dec_col",
-                "flux_col",
-                "major_col",
-                "minor_col",
-                "pa_col",
+        update={name: getattr(info, name) + suffix for name in ("ra_col", "dec_col")}
+        | {
+            "sizes": info.sizes.model_copy(
+                update={
+                    name: getattr(info.sizes, name) + suffix
+                    for name in ("major_col", "minor_col", "pa_col")
+                }
             )
+        }
+        | {
+            "fluxes": {
+                quantity: flux.model_copy(update={"column": flux.column + suffix})
+                for quantity, flux in info.fluxes.items()
+            }
         }
     )
 
@@ -950,6 +1110,7 @@ def test_all_requested_columns_unknown_raises_naming_them(fake_vizier):
         vizier_core._fetch_vizier_catalog(
             catalog_key="vlass",
             info=_renamed_vlass_entry(),
+            flux=_renamed_vlass_entry().resolve_flux("integrated"),
             flux_limit=0.0025,
             region=SkyRegion.sky_circle(150.3, 2.3, 1.0 / 3600.0),
             max_rows=None,
@@ -957,6 +1118,7 @@ def test_all_requested_columns_unknown_raises_naming_them(fake_vizier):
             row_rules=rules,
             repeats=None,
             vizier_host=VIZIER_HOST,
+            size_columns=("DCMajx", "DCMinx", "DCPAx"),
         )
 
 
@@ -980,6 +1142,7 @@ def test_unknown_constraint_column_with_an_empty_selection_raises(fake_vizier):
         vizier_core._fetch_vizier_catalog(
             catalog_key="vlass",
             info=VIZIER_POINT_CATALOGS["vlass"],
+            flux=former_flux("vlass"),
             flux_limit=0.0025,
             region=SkyRegion.sky_circle(150.3, 2.3, 1.0 / 3600.0),
             max_rows=None,
@@ -1016,6 +1179,7 @@ def test_errored_sub_cone_beside_a_non_empty_one_raises(fake_vizier, errored):
             precision=PRECISION,
             row_selection="all",
             vizier_host=VIZIER_HOST,
+            **stated("vlass"),
         )
 
 
@@ -1029,6 +1193,7 @@ def test_empty_sub_cone_beside_a_non_empty_one_is_skipped(fake_vizier):
         precision=PRECISION,
         row_selection="all",
         vizier_host=VIZIER_HOST,
+        **stated("vlass"),
     )
     assert sky.n_point_sources == 1
     (request,) = fake.instances
@@ -1044,6 +1209,7 @@ def test_first_answer_with_rows_makes_no_raw_request(fake_vizier):
         precision=PRECISION,
         row_selection="all",
         vizier_host=VIZIER_HOST,
+        **stated("vlass"),
     )
     assert sky.n_point_sources == 1
     assert fake.instances[0].raw_queries == []
@@ -1056,7 +1222,12 @@ def test_empty_result_logs_a_warning(fake_vizier, caplog):
     region = _cone_around(row)
     with caplog.at_level(logging.WARNING, logger=vizier_core.logger.name):
         loader_registry.loader("vlass")(
-            flux_limit=0.0, region=region, precision=PRECISION, vizier_host=VIZIER_HOST
+            flux_limit=0.0,
+            region=region,
+            precision=PRECISION,
+            vizier_host=VIZIER_HOST,
+            **stated("vlass"),
+            row_selection=former_selection("vlass"),
         )
     warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
     assert len(warnings) == 1
@@ -1082,6 +1253,8 @@ def test_rows_fetched_but_none_kept_raises(fake_vizier):
             region=_cone_region(),
             precision=PRECISION,
             vizier_host=VIZIER_HOST,
+            **stated("vlass"),
+            row_selection=former_selection("vlass"),
         )
 
 
@@ -1231,6 +1404,7 @@ def test_parsed_answer_with_only_a_sibling_table_raises(fake_vizier):
             precision=PRECISION,
             row_selection="all",
             vizier_host=VIZIER_HOST,
+            **stated("vlass"),
         )
 
 
@@ -1317,12 +1491,19 @@ def test_empty_selection_beside_sibling_tables_loads_an_empty_model(
     (vlssr), and a raw KeyError from reading the 3c sibling table."""
     replay = replay_vizier(answers)
     with caplog.at_level(logging.WARNING, logger=vizier_core.logger.name):
+        kwargs = {"row_selection": former_selection(key), **kwargs}
+        if kwargs["row_selection"] is None:
+            del kwargs["row_selection"]
         sky = loader_registry.loader(key)(
-            precision=PRECISION, vizier_host=VIZIER_HOST, **kwargs
+            precision=PRECISION, vizier_host=VIZIER_HOST, **kwargs, **stated(key)
         )
     assert sky.n_point_sources == 0
-    table = VIZIER_POINT_CATALOGS[key].vizier_table
-    assert replay.requested == [table, table]
+    info = VIZIER_POINT_CATALOGS[key]
+    table = info.vizier_table
+    # The load's two requests, then its selection report's two (a catalogue
+    # with an ``all`` selection, loaded with another).
+    reported = "all" in info.row_selections and kwargs.get("row_selection") != "all"
+    assert replay.requested == [table, table] * (2 if reported else 1)
     warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
     assert len(warnings) == 1
     assert f"Catalog '{key}' loaded 0 sources" in warnings[0].getMessage()
@@ -1382,8 +1563,13 @@ def test_vlass_registry_entry_states_the_rules():
             description=info.required_row_rules[0].description,
         ),
     )
-    assert list(info.row_selections) == ["main_sample", "most_reliable", "all"]
-    assert info.default_row_selection == "main_sample"
+    assert list(info.row_selections) == [
+        "main_sample",
+        "most_reliable",
+        "main_with_sidelobes",
+        "all",
+    ]
+    assert "default_row_selection" not in type(info).model_fields
     assert [r.column for r in info.row_selections["main_sample"].rules] == [
         "MainSample"
     ]
@@ -1402,16 +1588,21 @@ def test_resolve_row_rules_branches():
     vlass = VIZIER_POINT_CATALOGS["vlass"]
     columns = {
         name: [rule.column for rule in vlass.resolve_row_rules(name)]
-        for name in (None, "main_sample", "most_reliable", "all")
+        for name in ("main_sample", "most_reliable", "all")
     }
     assert columns == {
-        None: ["DupFlag", "MainSample"],
         "main_sample": ["DupFlag", "MainSample"],
         "most_reliable": ["DupFlag", "QualFlag"],
         "all": ["DupFlag"],
     }
     with pytest.raises(ValueError, match="Unknown row_selection"):
         vlass.resolve_row_rules("bogus")
+    # Row 75: no default; the refusal names each selection.
+    with pytest.raises(
+        ValueError,
+        match=r"row_selection is required, with no default.*'main_sample'.*'most_reliable'.*'all'",
+    ):
+        vlass.resolve_row_rules(None)
     nvss = VIZIER_POINT_CATALOGS["nvss"]
     assert nvss.resolve_row_rules(None) == ()
     with pytest.raises(ValueError, match="has no row selections"):
@@ -1430,7 +1621,6 @@ def test_no_other_vizier_catalog_has_row_rules():
             continue
         assert info.required_row_rules == (), key
         assert info.row_selections == {}, key
-        assert info.default_row_selection is None, key
         assert "row_selection" not in info.config_fields, key
     for name in ("vlssr", "tgss", "sumss", "nvss", "3c", "gleam"):
         params = inspect.signature(loader_registry.loader(name)).parameters
@@ -1438,7 +1628,8 @@ def test_no_other_vizier_catalog_has_row_rules():
 
 
 def test_other_catalog_requests_are_unchanged(fake_vizier):
-    """NVSS asks VizieR for the same columns and constraint as before the fix."""
+    """NVSS asks VizieR for the same constraint as before the fix, and, loading
+    points (``source_sizes`` 'none'), no size column."""
     table = Table(
         {
             "RAJ2000": [150.0, 150.2],
@@ -1456,16 +1647,19 @@ def test_other_catalog_requests_are_unchanged(fake_vizier):
         region=_cone_region(),
         precision=PRECISION,
         vizier_host=VIZIER_HOST,
+        **stated("nvss"),
     )
     (request,) = fake.instances
-    assert request.columns == ["RAJ2000", "DEJ2000", "S1.4", "MajAxis", "MinAxis", "PA"]
+    assert request.columns == ["RAJ2000", "DEJ2000", "S1.4"]
     # 1 Jy is 1000 mJy (the double quotient 999.99999999999997918...), less a
     # part in 2**21 (0.000476837...), rounded down to 9 decimals.
     assert request.column_filters == {"S1.4": ">=999.999523162"}
     # From its one table now, rather than the catalogue VIII/65.
     assert [q["catalog"] for q in request.queries] == [["VIII/65/nvss"]]
     assert sky.n_point_sources == 1
-    assert sky.provenance.notes == f"vizier/nvss (host={VIZIER_HOST})"
+    assert without_index_report(sky.provenance.notes) == expected_notes(
+        "nvss", VIZIER_HOST
+    )
 
 
 def test_row_rule_and_selection_validation():
@@ -1488,7 +1682,7 @@ def test_row_rule_and_selection_validation():
 
 
 def _entry(**overrides):
-    from radiosim.core.sky.registry import VizierCatalogEntry
+    from radiosim.core.sky.registry import CatalogFluxColumn, VizierCatalogEntry
 
     fields = {
         "vizier_id": "X/1",
@@ -1497,7 +1691,9 @@ def _entry(**overrides):
         "loader_name": "x",
         "ra_col": "RA",
         "dec_col": "DE",
-        "flux_col": "S",
+        "fluxes": {
+            "integrated": CatalogFluxColumn(column="S", unit="Jy", description="t")
+        },
         "freq_mhz": 1000.0,
     }
     fields.update(overrides)
@@ -1511,37 +1707,32 @@ def test_catalog_entry_rejects_inconsistent_row_metadata():
 
     flag = VizierRowRule(column="Flag", keep_values=(0,), description="d")
     selections = {"a": VizierRowSelection(description="a", rules=(flag,))}
+    two = {**selections, "b": VizierRowSelection(description="b")}
     fields = {
         "flux_limit": "flux_limit",
         "max_rows": "max_rows",
         "allow_full_catalog": "allow_full_catalog",
         "row_selection": "row_selection",
     }
-    good = _entry(
-        row_selections=selections, default_row_selection="a", config_fields=fields
-    )
+    # One selection is used when none is named; of two, one must be named.
+    good = _entry(row_selections=selections, config_fields=fields)
     assert good.resolve_row_rules(None) == (flag,)
-    with pytest.raises(ValidationError, match="is not one of"):
-        _entry(
-            row_selections=selections, default_row_selection="b", config_fields=fields
-        )
+    with pytest.raises(ValueError, match="row_selection is required"):
+        _entry(row_selections=two, config_fields=fields).resolve_row_rules(None)
     with pytest.raises(ValidationError, match="must expose config field"):
-        _entry(row_selections=selections, default_row_selection="a")
-    with pytest.raises(ValidationError, match="row_selections is empty"):
-        _entry(default_row_selection="a")
+        _entry(row_selections=selections)
     with pytest.raises(ValidationError, match="needs row_selections"):
         _entry(config_fields=fields)
-    with pytest.raises(ValidationError, match="repeat a column or the flux column"):
+    with pytest.raises(ValidationError, match="repeat a column or a flux column"):
         _entry(
             required_row_rules=(
                 VizierRowRule(column="S", keep_values=(0,), description="d"),
             )
         )
-    with pytest.raises(ValidationError, match="repeat a column or the flux column"):
+    with pytest.raises(ValidationError, match="repeat a column or a flux column"):
         _entry(
             required_row_rules=(flag,),
             row_selections=selections,
-            default_row_selection="a",
             config_fields=fields,
         )
     assert _entry(required_row_rules=(flag,)).resolve_row_rules(None) == (flag,)
@@ -1564,6 +1755,8 @@ def test_yaml_options_row_selection_is_validated():
                 "row_selection": "most_reliable",
                 "max_rows": 5,
                 "vizier_host": VIZIER_HOST,
+                **stated("vlass"),
+                "flux_limit": former_flux_limit("vlass"),
             },
         }
     )
@@ -1572,14 +1765,24 @@ def test_yaml_options_row_selection_is_validated():
         parse_sky_source_config(
             {
                 "kind": "vlass",
-                "options": {"row_selection": "bogus", "vizier_host": VIZIER_HOST},
+                "options": {
+                    "row_selection": "bogus",
+                    "vizier_host": VIZIER_HOST,
+                    **stated("vlass"),
+                    "flux_limit": former_flux_limit("vlass"),
+                },
             }
         )
     with pytest.raises(ValidationError, match="row_selection"):
         parse_sky_source_config(
             {
                 "kind": "nvss",
-                "options": {"row_selection": "all", "vizier_host": VIZIER_HOST},
+                "options": {
+                    "row_selection": "all",
+                    "vizier_host": VIZIER_HOST,
+                    **stated("nvss"),
+                    "flux_limit": former_flux_limit("nvss"),
+                },
             }
         )
 
@@ -1591,17 +1794,29 @@ def test_yaml_row_selection_reaches_the_loader(row_selection):
     config = parse_sky_source_config(
         {
             "kind": "vlass",
-            "options": {"row_selection": row_selection, "vizier_host": VIZIER_HOST},
+            "options": {
+                "row_selection": row_selection,
+                "vizier_host": VIZIER_HOST,
+                **stated("vlass"),
+                "flux_limit": former_flux_limit("vlass"),
+            },
         }
     )
     kind, kwargs = config._build_loader_request(SkyLoaderRequestContext())
     assert kind == "vlass"
     assert kwargs["row_selection"] == row_selection
-    # Omitted, the option is not sent and the loader default applies.
-    _, default_kwargs = parse_sky_source_config(
-        {"kind": "vlass", "options": {"vizier_host": VIZIER_HOST}}
-    )._build_loader_request(SkyLoaderRequestContext())
-    assert "row_selection" not in default_kwargs
+    # Omitted, the source is refused: there is no default (row 75).
+    with pytest.raises(ValueError, match="row_selection is required"):
+        parse_sky_source_config(
+            {
+                "kind": "vlass",
+                "options": {
+                    "vizier_host": VIZIER_HOST,
+                    **stated("vlass"),
+                    "flux_limit": former_flux_limit("vlass"),
+                },
+            }
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -1666,12 +1881,9 @@ def test_simulator_visibilities_count_a_duplicated_component_once(
                 "options": {
                     "flux_limit": 0.0025,
                     "allow_full_catalog": True,
-                    **(
-                        {}
-                        if row_selection is None
-                        else {"row_selection": row_selection}
-                    ),
+                    "row_selection": row_selection or former_selection("vlass"),
                     "vizier_host": VIZIER_HOST,
+                    **stated("vlass"),
                 },
             }
         ],
@@ -1721,3 +1933,119 @@ def test_simulator_visibilities_count_a_duplicated_component_once(
     # The copy's own visibility is what loading it would add.
     np.testing.assert_allclose(twice - once, copy_only, rtol=0, atol=1e-12 * scale)
     assert np.max(np.abs(twice - loaded)) > 0.3 * scale
+
+
+# ---------------------------------------------------------------------------
+# Row 75: the duplicate-partner rule, a stated option off unless written
+# ---------------------------------------------------------------------------
+
+_ARCSEC = 1.0 / 3600.0
+
+
+def _partner_table() -> Table:
+    """Pairs of a preferred (DupFlag 1) and an other (DupFlag 2) entry 1 arcsec
+    apart, as Gordon et al. 2021, Sect. II.2 pairs them (within 2 arcsec):
+
+    - P1 an empty island, O1 a good component: O1 stands in.
+    - P2 flagged as a possible sidelobe (QualFlag 1), O2 clean: O2 stands in.
+    - P3 in the main sample, O3 clean: P3 loads, O3 does not.
+    - P4 an empty island, O4 below 5 sigma (QualFlag 2): nothing loads.
+    - O5 an other entry with no preferred entry within 2 arcsec: not loaded.
+    - U a component that is not duplicated.
+    """
+    rows = [
+        # name, ra, dec, Ftot mJy, DupFlag, QualFlag, MainSample, SCode
+        ("P1", 150.00, 2.0, 0.0, 1, 0, 0, "E"),
+        ("O1", 150.00 + _ARCSEC, 2.0, 5.0, 2, 0, 0, "S"),
+        ("P2", 150.01, 2.0, 3.0, 1, 1, 0, "S"),
+        ("O2", 150.01 + _ARCSEC, 2.0, 4.0, 2, 0, 0, "S"),
+        ("P3", 150.02, 2.0, 6.0, 1, 0, 1, "S"),
+        ("O3", 150.02 + _ARCSEC, 2.0, 7.0, 2, 0, 0, "S"),
+        ("P4", 150.03, 2.0, 0.0, 1, 0, 0, "E"),
+        ("O4", 150.03 + _ARCSEC, 2.0, 8.0, 2, 2, 0, "S"),
+        ("O5", 150.04, 2.0, 9.0, 2, 0, 0, "S"),
+        ("U", 150.05, 2.0, 2.0, 0, 0, 1, "S"),
+    ]
+    table = Table(
+        rows=[r[1:] for r in rows],
+        names=[
+            "RAJ2000",
+            "DEJ2000",
+            "Ftot",
+            "DupFlag",
+            "QualFlag",
+            "MainSample",
+            "SCode",
+        ],
+    )
+    for column in ("DCMaj", "DCMin", "DCPA"):
+        table[column] = np.zeros(len(table))
+    table.meta["name"] = "J/ApJS/255/30/comp"
+    return table
+
+
+@pytest.mark.parametrize("partners", [False, True])
+def test_a_stated_duplicate_partner_option_loads_the_other_entry(fake_vizier, partners):
+    """With the option, O1 and O2 load beside P3 and U; without it (the
+    parent's only behaviour), P3 and U alone. The option is recorded with
+    what it added."""
+    fake_vizier(_partner_table(), honour_constraints=True)
+    sky = loader_registry.loader("vlass")(
+        0.001,
+        region=SkyRegion.sky_circle(150.025, 2.0, 0.05),
+        precision=PRECISION,
+        vizier_host=VIZIER_HOST,
+        row_selection="main_sample",
+        load_duplicate_partners=partners,
+        **stated("vlass"),
+    )
+    flux_mjy = sorted(np.round(np.asarray(sky.point.flux) * 1e3, 6).tolist())
+    notes = sky.provenance.notes
+    if partners:
+        assert flux_mjy == [2.0, 4.0, 5.0, 6.0]
+        assert "load_duplicate_partners=true" in notes
+        assert (
+            "load_duplicate_partners added 2 other entries (0.009 Jy) whose "
+            "preferred entry is an empty island or fails row_selection=main_sample"
+        ) in notes
+    else:
+        assert flux_mjy == [2.0, 6.0]
+        assert "load_duplicate_partners" not in notes
+
+
+def test_the_partner_report_says_when_nothing_was_added(fake_vizier):
+    """The parent said the sample "no longer equals the authors' published
+    one" after adding no entry. The region holds P3 to U: P4's other entry
+    O4 is below 5 sigma, so nothing stands in."""
+    fake_vizier(_partner_table(), honour_constraints=True)
+    sky = loader_registry.loader("vlass")(
+        0.001,
+        region=SkyRegion.sky_circle(150.035, 2.0, 0.0175),
+        precision=PRECISION,
+        vizier_host=VIZIER_HOST,
+        row_selection="main_sample",
+        load_duplicate_partners=True,
+        **stated("vlass"),
+    )
+    notes = sky.provenance.notes.split("; ")
+    (report,) = [part for part in notes if part.startswith("load_duplicate_partners")]
+    assert report == (
+        "load_duplicate_partners added no other entry: no preferred entry here "
+        "is an empty island or fails row_selection=main_sample with another entry "
+        "that "
+        "passes it, so the sample is the selection's own"
+    )
+
+
+def test_the_duplicate_partner_option_is_refused_for_another_catalogue():
+    with pytest.raises(ValueError, match="load_duplicate_partners applies only"):
+        vizier_core._load_from_vizier_catalog(
+            "wenss",
+            0.1,
+            precision=PRECISION,
+            vizier_host=VIZIER_HOST,
+            allow_full_catalog=True,
+            row_selection="sources",
+            load_duplicate_partners=True,
+            **stated("wenss"),
+        )

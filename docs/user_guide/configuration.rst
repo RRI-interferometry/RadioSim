@@ -73,7 +73,7 @@ Local formats also require explicit identity and geodetic location:
    execution:
      backend: numpy
      precision:
-       preset: standard
+       preset: double
      simulator: rime
      offline: true
      sky_loading:
@@ -645,7 +645,7 @@ and ``--uvfits-precision`` for ``radiosim simulate`` and ``radiosim --config``
   its own file with the error above.
 - ``uvfits_precision``: ``float32`` or ``float64``, the width the visibilities
   are stored in. Required when the output precision is ``float64`` (the
-  ``standard`` preset, and ``radiosim simulate``'s default), because CASA
+  ``double`` preset, and ``radiosim simulate``'s default), because CASA
   6.7.6 ``importuvfits`` refuses a ``BITPIX -64`` file ("this class handles
   only FLOAT, SHORT, LONG and BYTE data"). ``float32`` rounds each real and
   imaginary part once to the nearest binary32 value; see
@@ -894,7 +894,7 @@ declaration:
 zero-mean, jointly Gaussian, second-order stationary surface-error field. The
 declaration requires a positive ``rms_surface_error_m`` on the same record, is
 accepted only on the supported pupils above, and supports only
-``float32``/``float64`` beam precision. It selects an ensemble-power record; it
+``float32``/``float64`` beam precision (the ``default`` precision). It selects an ensemble-power record; it
 never creates a deterministic error-beam voltage and never changes a
 cross-baseline visibility.
 
@@ -1026,7 +1026,8 @@ anything else with the existing typed ``UnsupportedBeamTypeError``,
 - a two-element vector axis whose stored ``basis_vector_array`` is **exactly**
   the native identity, at either real floating width, and finite;
 - native complex data of exactly ``complex64`` or ``complex128``, finite
-  everywhere; a resolved ``float128`` beam precision keeps its existing
+  everywhere; a ``float128`` beam precision (``default: float128``, as in the
+  ``extended`` preset) keeps its existing
   ``UnsupportedBeamPrecisionError``;
 - a feed pair of exactly ``("x", "y")`` or ``("r", "l")`` whose feed angles,
   derived x-orientation and basis agree with **every** antenna the file is

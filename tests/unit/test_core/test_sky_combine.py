@@ -19,7 +19,7 @@ from radiosim.core.sky.containers.model import SkyFormat, SkyModel
 
 @pytest.fixture
 def precision():
-    return PrecisionConfig.standard()
+    return PrecisionConfig.double()
 
 
 def make_point_model(

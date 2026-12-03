@@ -212,7 +212,7 @@ def _direct_diffuse(nside: int):
         model="gsm2008",
         nside=nside,
         frequencies=np.asarray(FREQUENCIES_HZ),
-        precision=PrecisionConfig.standard(),
+        precision=PrecisionConfig.double(),
     )
 
 

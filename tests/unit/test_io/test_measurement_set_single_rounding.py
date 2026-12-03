@@ -173,7 +173,7 @@ def _check_geometry(result: SimulationResult, phased_w_m: np.ndarray) -> None:
     assert np.all(w_by_time[:, autos] == 0.0)
 
 
-@pytest.mark.parametrize("preset", ["standard", "fast"])
+@pytest.mark.parametrize("preset", ["double", "mixed"])
 @pytest.mark.parametrize("polarized", [False, True], ids=["unpolarized", "polarized"])
 def test_ms_projection_rounds_the_phased_cube_once(
     tmp_path: Path,
@@ -181,7 +181,7 @@ def test_ms_projection_rounds_the_phased_cube_once(
     preset: str,
 ) -> None:
     result = _simulate(tmp_path / "work", polarized=polarized, preset=preset)
-    expected_dtype = "complex128" if preset == "standard" else "complex64"
+    expected_dtype = "complex128" if preset == "double" else "complex64"
     assert result.visibilities.dtype == np.dtype(expected_dtype)
 
     projected = project_simulation_result(
@@ -200,11 +200,11 @@ def test_ms_projection_rounds_the_phased_cube_once(
     history = "\n".join(projected.data.history)
     assert "stored_visibility_dtype=complex64" in history
     assert f"input_visibility_dtype={expected_dtype}" in history
-    lossy = "true" if preset == "standard" else "false"
+    lossy = "true" if preset == "double" else "false"
     assert f"lossy_visibility_conversion={lossy}" in history
 
 
-@pytest.mark.parametrize("preset", ["standard", "fast"])
+@pytest.mark.parametrize("preset", ["double", "mixed"])
 @pytest.mark.parametrize("polarized", [False, True], ids=["unpolarized", "polarized"])
 def test_measurement_set_data_column_is_the_once_rounded_phased_cube(
     tmp_path: Path,

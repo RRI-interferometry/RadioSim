@@ -1133,7 +1133,7 @@ class TestCoherentBrightnessConversion:
             materialize_point_sources_model,
         )
 
-        precision = PrecisionConfig.standard()
+        precision = PrecisionConfig.double()
         # Three sources at ~80 MHz where the Planck/RJ mismatch is large.
         ra = np.deg2rad([10.0, 30.0, 60.0])
         dec = np.deg2rad([-5.0, 0.0, 5.0])
@@ -1176,7 +1176,7 @@ class TestCoherentBrightnessConversion:
         from radiosim.core.precision import PrecisionConfig
         from radiosim.core.sky import create_from_arrays
 
-        precision = PrecisionConfig.standard()
+        precision = PrecisionConfig.double()
         sky = create_from_arrays(
             ra_rad=np.zeros(1),
             dec_rad=np.zeros(1),

@@ -630,7 +630,7 @@ def test_pointing_and_ruze_honor_the_resolved_beam_precision(tmp_path: Path) -> 
     system = load_beam_system(
         state,
         observation_frequencies_hz=runtime.frequency.channel_frequencies_hz,
-        precision=PrecisionConfig.fast(),
+        precision=PrecisionConfig.mixed(),
     )
     values = _evaluate(
         system,

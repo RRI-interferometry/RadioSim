@@ -28,7 +28,7 @@ from radiosim.core.sky.containers.model import SkyModel
 
 @pytest.fixture
 def precision() -> PrecisionConfig:
-    return PrecisionConfig.standard()
+    return PrecisionConfig.double()
 
 
 # ---------------------------------------------------------------------------
