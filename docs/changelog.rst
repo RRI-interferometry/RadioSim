@@ -71,9 +71,11 @@ Added
   - **Every native loader result can be saved again.** A native file read by
     ``pyradiosky_file`` with an option (``frequencies``, ``single`` precision,
     ``planck``) or by ``skyh5_multifile`` now carries the native identity, and
-    ``save_skyh5`` of it raised ``sorted child requires explicit pixel IDs``
-    (the parent loaded these without an identity and saved them through the
-    plain route). The identity is now bound to explicit pixel IDs
+    ``save_skyh5`` of it raised: ``sorted child requires explicit pixel IDs``
+    for ``frequencies``, ``single`` and ``skyh5_multifile``, and ``sorted child
+    requires rayleigh-jeans`` whenever ``planck`` was requested (alone or with
+    the others). The parent loaded these without an identity and saved them
+    through the plain route. The identity is now bound to explicit pixel IDs
     (``0 .. npix-1`` for a full-sky map, as ``load_skyh5`` returns), and the
     native writer widens a float32 map to float64 (exact) and binds the identity
     afresh; in the three cases measured, ``load_skyh5`` of the saved file
