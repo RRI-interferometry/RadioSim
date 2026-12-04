@@ -490,7 +490,9 @@ def _polarized_mapping(tmp_path: Path, *, declare_frame: bool) -> dict[str, Any]
         }
     mapping["sky_model"] = {**mapping["sky_model"], "sources": [source]}
     # A sky with Stokes Q and U must name the receptor frame (owner decision D01).
-    mapping["receptors"] = {"frame": "celestial"}
+    # ``celestial`` is singular at the celestial pole, which is inside this
+    # beam, and the gate's tier 1c refuses it (owner decision R6-1).
+    mapping["receptors"] = {"frame": "ludwig3"}
     return mapping
 
 

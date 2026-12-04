@@ -319,8 +319,15 @@ def test_the_polarized_direct_oracle_sums_all_four_stokes_components() -> None:
     assert cross_hand > NON_VACUITY_FACTOR * ANALYTIC_RESIDUAL_LIMIT
 
 
-def _assert_two_tier_convergence(record: Any) -> None:
-    """Assert the tier-1a limits and tier-2 convergence predicates."""
+def _assert_tier_two_converges_and_tier_one_c_refuses(record: Any) -> None:
+    """Assert the tier-1a limits and tier-2 convergence predicates, and tier 1c.
+
+    The fixture states its constant receptor matrices in the celestial
+    North/East basis, which is singular at the celestial pole, and the pole is
+    inside its beam at the shipped site. Its horizon-free sum therefore
+    converges about as ``l**-2``, and tier 1c (owner decision R6-1) refuses it
+    even though tiers 1a and 2 hold.
+    """
     mapping = record.as_mapping()
 
     assert mapping["predicate_id"] == TWO_TIER_PREDICATE_ID
@@ -335,13 +342,15 @@ def _assert_two_tier_convergence(record: Any) -> None:
         > mapping["deficit_max_jy"]
     )
     assert mapping["convergence_factor"] >= CONVERGENCE_FACTOR_FLOOR
-    assert (
-        mapping["horizon_free_truncation_jy"]
-        <= mapping["horizon_free_truncation_limit_jy"]
-        or mapping["horizon_free_tail_factor"]
-        >= mapping["horizon_free_tail_factor_floor"]
+    # Tier 1c: the residual is far above the limit and falls slowly.
+    assert mapping["horizon_free_truncation_jy"] > (
+        1e4 * mapping["horizon_free_truncation_limit_jy"]
     )
-    assert mapping["pass"] is True
+    assert (
+        mapping["horizon_free_tail_factor"]
+        < mapping["horizon_free_tail_factor_floor"] / 2.0
+    )
+    assert mapping["pass"] is False
     # The deficit is disclosed, never bounded by a universal limit here.
     assert math.isfinite(mapping["deficit_max_jy"])
     assert math.isfinite(mapping["quadrature_shell_max_jy"])
@@ -360,7 +369,7 @@ def test_a_polarized_point_sky_converges_to_the_common_direct_oracle() -> None:
         quadrature_nside=QUADRATURE_NSIDE,
         sidereal_samples=SIDEREAL_SAMPLES,
     )
-    _assert_two_tier_convergence(outcome.direct_gate)
+    _assert_tier_two_converges_and_tier_one_c_refuses(outcome.direct_gate)
     assert outcome.sky_representation == "point"
 
 
@@ -383,7 +392,7 @@ def test_a_polarized_healpix_sky_converges_to_the_common_direct_oracle() -> None
         quadrature_nside=QUADRATURE_NSIDE,
         sidereal_samples=SIDEREAL_SAMPLES,
     )
-    _assert_two_tier_convergence(outcome.direct_gate)
+    _assert_tier_two_converges_and_tier_one_c_refuses(outcome.direct_gate)
     assert outcome.sky_representation == "healpix"
     assert outcome.native_direct_grid_id != outcome.transfer_grid_id
 
@@ -402,7 +411,7 @@ def test_a_polarized_hybrid_sky_converges_to_the_common_direct_oracle() -> None:
         quadrature_nside=QUADRATURE_NSIDE,
         sidereal_samples=SIDEREAL_SAMPLES,
     )
-    _assert_two_tier_convergence(outcome.direct_gate)
+    _assert_tier_two_converges_and_tier_one_c_refuses(outcome.direct_gate)
     assert outcome.sky_representation == "hybrid"
     assert outcome.component_order == ("point", "healpix")
 
