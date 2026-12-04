@@ -227,12 +227,18 @@ def test_fits_scale_enters_the_factor_exactly(tmp_path: Path, unit: str) -> None
     as_stored = load_fits_image(
         _write_fits(tmp_path / "stored.fits", "K", data),
         nside=16,
+        representation="healpix_map",
+        resampling="interpolate",
+        resolution_limit=1e-3,
         brightness_conversion="rayleigh-jeans",
         precision=precision,
     ).healpix
     converted = load_fits_image(
         _write_fits(tmp_path / "converted.fits", unit, data),
         nside=16,
+        representation="healpix_map",
+        resampling="interpolate",
+        resolution_limit=1e-3,
         brightness_conversion="rayleigh-jeans",
         precision=precision,
     ).healpix
@@ -350,12 +356,18 @@ def test_fits_planck_row_applies_the_prefix(tmp_path: Path) -> None:
     prefixed = load_fits_image(
         _write_fits(tmp_path / "prefixed.fits", "kJy/sr", data),
         nside=16,
+        representation="healpix_map",
+        resampling="interpolate",
+        resolution_limit=1e-3,
         brightness_conversion="planck",
         precision=precision,
     ).healpix
     unprefixed = load_fits_image(
         _write_fits(tmp_path / "unprefixed.fits", "Jy/sr", data * 1000.0),
         nside=16,
+        representation="healpix_map",
+        resampling="interpolate",
+        resolution_limit=1e-3,
         brightness_conversion="planck",
         precision=precision,
     ).healpix

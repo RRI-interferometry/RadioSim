@@ -1051,6 +1051,7 @@ def _resolve_sky_source(
         }
     options = dict(alias_defaults)
     options.update(explicit)
+    options.update(source.loader_tangent_options())
     options = _resolve_path_options(
         options,
         definition=definition,
@@ -1085,8 +1086,8 @@ def _resolve_sky_source(
         # exact six-key object rather than being dropped with the loader-keyword
         # exclusion above; a source that declares none stays ``None``.
         tangent_polarization_frame=(
-            source.tangent_polarization_frame.as_mapping()
-            if source.tangent_polarization_frame is not None
+            post_load.as_mapping()
+            if (post_load := source.post_load_tangent_polarization_frame()) is not None
             else None
         ),
         requested_nside=nside_facts.requested_nside,

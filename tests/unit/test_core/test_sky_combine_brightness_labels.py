@@ -455,7 +455,10 @@ def _sources(tmp_path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
     healpix_source = {
         "kind": "fits_image",
         "filename": str(fits_path),
+        "representation": "healpix_map",
         "nside": NSIDE,
+        "resampling": "interpolate",
+        "resolution_limit": 1e-3,
         # The map's own label; the document's global label is Planck.
         "brightness_conversion": RJ,
     }

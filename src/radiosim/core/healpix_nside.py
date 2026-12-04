@@ -18,7 +18,8 @@ NSIDE.  It is chosen as follows, and nothing else picks or regrids one:
    ``skyh5_multifile``, which have no ``nside`` option) or the loader's
    default for a source whose ``nside`` was not written (``kind: gsm2008`` and
    the other diffuse aliases load at 32; ``diffuse_sky`` and ``pysm3`` at 64;
-   ``fits_image`` and ``realistic_foreground`` at 128).  When every HEALPix
+   ``realistic_foreground`` at 128; ``fits_image`` has no default, its
+   HEALPix route requires ``nside``).  When every HEALPix
    input shares one NSIDE it is used unchanged, with no regrid.
 3. **Inputs at different NSIDEs are a conflict**, never resolved by picking one.
    This is the convention :func:`~radiosim.core.sky.combine.pipeline.prepare_sky_model`

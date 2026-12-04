@@ -628,6 +628,25 @@ class SkySourceConfig(StrictFrozenModel):
         frame only the loaded data can tell."""
         return None
 
+    def loader_tangent_options(self) -> dict[str, Any]:
+        """Loader keywords derived from ``tangent_polarization_frame``.
+
+        Empty for every kind whose loader does not read the declared
+        convention; the declaration is then applied after loading as
+        :meth:`post_load_tangent_polarization_frame` returns it.
+        """
+        return {}
+
+    def post_load_tangent_polarization_frame(
+        self,
+    ) -> TangentPolarizationFrameConfig | None:
+        """The declaration to apply to this entry's loader output.
+
+        The declared one, unless the loader already consumed part of it
+        (see :meth:`loader_tangent_options`).
+        """
+        return self.tangent_polarization_frame
+
     def declares_linear_polarization(self) -> bool:
         """Return whether this document entry declares non-zero ``Q`` or ``U``.
 
@@ -1032,9 +1051,33 @@ class Skyh5MultifileSourceConfig(SkySourceConfig):
 
 
 class FitsImageSourceConfig(SkySourceConfig):
+    """A WCS FITS image, loaded as a HEALPix map or one source per pixel.
+
+    ``representation`` is required. ``nside`` and ``resampling`` are
+    required on the ``healpix_map`` route, and they, ``resolution_limit``
+    (omitted: the method's measured starting value) and ``output_frame``
+    are refused on the ``point_sources`` route. ``output_frame`` is required
+    for an image that is not ICRS, ``polarization_reference`` for a linearly
+    polarized image and ``beam_convolved: true`` for a Jy/beam image; the
+    loader decides these from the file, since only the file tells its frame,
+    polarization and unit.
+
+    The sense of the image's Q/U angle comes from the source's
+    ``tangent_polarization_frame.position_angle`` (IAU North through East
+    when none is declared): the loader applies it before it turns Q/U into
+    the output basis, so the declaration it hands on after loading is the
+    canonical one.
+    """
+
     kind: Literal["fits_image"] = "fits_image"
     filename: Path
-    nside: int = 128
+    representation: Literal["healpix_map", "point_sources"]
+    nside: int | None = None
+    resampling: Literal["flux_conserving", "interpolate"] | None = None
+    resolution_limit: PositiveFiniteFloat | None = None
+    output_frame: Literal["icrs", "galactic", "native"] | None = None
+    polarization_reference: Literal["frame_north", "image_vertical"] | None = None
+    beam_convolved: bool | None = None
 
     @field_validator("filename", mode="before")
     @classmethod
@@ -1043,22 +1086,88 @@ class FitsImageSourceConfig(SkySourceConfig):
 
     @field_validator("nside")
     @classmethod
-    def validate_nside(cls, value: int) -> int:
-        return _validate_nside(value)
+    def validate_nside(cls, value: int | None) -> int | None:
+        return None if value is None else _validate_nside(value)
+
+    @model_validator(mode="after")
+    def check_route_fields(self) -> FitsImageSourceConfig:
+        if self.representation == "healpix_map":
+            missing = [
+                name for name in ("nside", "resampling") if getattr(self, name) is None
+            ]
+            if missing:
+                raise ValueError(
+                    "fits_image with representation healpix_map requires "
+                    f"{' and '.join(missing)} (no default): nside is the HEALPix "
+                    "resolution; resampling is flux_conserving (each HEALPix "
+                    "pixel holds the image flux it contains) or interpolate (each "
+                    "HEALPix pixel takes the image brightness at its centre)."
+                )
+            return self
+        refused = [
+            name
+            for name in ("nside", "resampling", "resolution_limit", "output_frame")
+            if getattr(self, name) is not None
+        ]
+        if refused:
+            raise ValueError(
+                "fits_image with representation point_sources does not take "
+                f"{', '.join(refused)}: those belong to the healpix_map route, "
+                "and point sources are always ICRS."
+            )
+        return self
+
+    @override
+    def loader_tangent_options(self) -> dict[str, Any]:
+        declaration = self.tangent_polarization_frame
+        if declaration is None:
+            return {}
+        return {"polarization_position_angle": declaration.position_angle}
+
+    @override
+    def post_load_tangent_polarization_frame(
+        self,
+    ) -> TangentPolarizationFrameConfig | None:
+        declaration = self.tangent_polarization_frame
+        if declaration is None:
+            return None
+        return declaration.model_copy(update={"position_angle": "north_through_east"})
 
     @override
     def _build_loader_request(
         self, context: SkyLoaderRequestContext
     ) -> tuple[str, dict[str, Any]]:
+        healpix = self.representation == "healpix_map"
         kwargs = self._common_kwargs(
-            context, include_frequency_context=True, include_memmap=True
+            context, include_frequency_context=True, include_memmap=healpix
         )
-        kwargs.update({"filename": str(self.filename), "nside": self.nside})
+        kwargs.update(
+            {"filename": str(self.filename), "representation": self.representation}
+        )
+        for name in (
+            "nside",
+            "resampling",
+            "resolution_limit",
+            "output_frame",
+            "polarization_reference",
+            "beam_convolved",
+        ):
+            value = getattr(self, name)
+            if value is not None:
+                kwargs[name] = value
+        kwargs.update(self.loader_tangent_options())
         return self.kind, kwargs
 
     @override
     def declared_healpix_frame(self) -> str | None:
-        return "icrs"
+        if self.representation != "healpix_map":
+            return None
+        if self.output_frame is None:
+            # Without output_frame only an ICRS image loads.
+            return "icrs"
+        if self.output_frame == "native":
+            return None
+        return self.output_frame
 
 
 class TestSourcesConfig(SkySourceConfig):
@@ -1841,7 +1950,8 @@ class SkyModelConfig(StrictFrozenModel):
                 "sky_model.sources build HEALPix maps in different coordinate "
                 f"frames ({listing}), and maps in different frames cannot be "
                 "combined. Give every diffuse source the same output_frame (an "
-                "ICRS map such as fits_image or a healpix_map test source needs "
+                "ICRS map such as fits_image without output_frame or a healpix_map "
+                "test source needs "
                 "output_frame: icrs), or combine in Python after "
                 "radiosim.core.sky.convert_healpix_frame."
             )

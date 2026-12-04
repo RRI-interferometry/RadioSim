@@ -1519,9 +1519,10 @@ accepted, with a warning: the map is rotated at that NSIDE and then upgraded
 by pixel duplication.
 
 HEALPix maps in different frames cannot be combined, so a document whose
-sources fix two frames (a Galactic diffuse source with an ICRS one, a
+sources fix two frames (a Galactic diffuse source with an ICRS one, an ICRS
 ``fits_image``, or a ``healpix_map`` test source) is rejected when it is
-validated. Point sources are binned into a Galactic map. Under
+validated (a ``fits_image`` on the HEALPix route is ICRS unless its
+``output_frame`` names another). Point sources are binned into a Galactic map. Under
 ``visibility.sky_representation: healpix_map``, polarized point sources
 cannot be binned into a polarized Galactic PySM3 map; ``radiosim validate``
 reports that as ``healpix_frame_polarized_binning``, and ``hybrid`` or
@@ -1626,8 +1627,9 @@ picks between different NSIDEs or regrids a loaded map on its own.
    keeps its file's NSIDE. A source whose ``nside`` is not written loads at
    that option's default: 32 for ``kind: gsm2008`` and the other diffuse
    aliases (the ``load_diffuse_sky`` default), 64 for ``diffuse_sky`` and
-   ``pysm3``, 128 for ``fits_image`` and ``realistic_foreground``. A default is
-   not a request.
+   ``pysm3``, 128 for ``realistic_foreground``. ``fits_image`` on the HEALPix
+   route has no default: its ``nside`` is required. A default is not a
+   request.
 3. **HEALPix inputs at different NSIDEs are a conflict.** This is the same
    convention ``prepare_sky_model`` applies to its inputs (the first HEALPix
    input fixes the grid; a different NSIDE is refused). The run raises
@@ -2604,6 +2606,188 @@ combined or either solver (``rime`` or ``mmode``) reads the sky:
 A source without a ``tangent_polarization_frame`` block is read as canonical
 IAU ``icrs`` (point) or canonical in the map's own frame (HEALPix), exactly as
 before; only the polarized ``mmode`` gate requires the block.
+
+FITS Images
+-----------
+
+``kind: fits_image`` loads a WCS FITS image (a 2-D image, a frequency cube,
+or a Stokes and frequency cube) for both purposes it is used for: smooth
+diffuse maps (single-dish surveys, foreground cutouts) and interferometric
+images with compact sources (CLEAN or model images). It has two routes, and
+``representation`` (required, no default) chooses one.
+
+.. code-block:: yaml
+
+   sky_model:
+     sources:
+       - kind: fits_image            # a diffuse map on HEALPix
+         filename: haslam_cutout.fits
+         representation: healpix_map
+         nside: 256
+         resampling: interpolate
+         output_frame: icrs          # required for a non-ICRS image
+       - kind: fits_image            # a model image, one source per pixel
+         filename: field-model.fits
+         representation: point_sources
+
+``healpix_map``
+   The image is resampled onto a full-sky HEALPix grid. ``nside`` and
+   ``resampling`` are required, with no default:
+
+   * ``interpolate``: each HEALPix pixel takes the image's surface brightness
+     at its centre, by bilinear interpolation in the image grid
+     (``reproject.reproject_to_healpix``, ``order="bilinear"``), the
+     convention of reproject-based pipelines.
+   * ``flux_conserving``: each image pixel's flux (its brightness times its
+     own projected solid angle) is split equally over ``k x k`` sub-pixels
+     (``k`` makes a sub-pixel at most a quarter of a HEALPix pixel wide) and
+     summed into the HEALPix pixel holding each sub-pixel's centre. The total
+     flux is conserved to rounding (1e-11 relative on a 2 arcmin beam, where
+     ``interpolate`` at NSIDE 128 recovered 157.67 Jy of 1 Jy on a pixel
+     centre and 2e-53 Jy half a pixel away).
+
+   The HEALPix solver puts each pixel's flux at the pixel centre, so both
+   methods misplace structure finer than a few HEALPix pixels, and that error
+   lands in the long-baseline visibilities, not in the total flux. The route
+   therefore refuses an image whose resolution is below ``resolution_limit``
+   HEALPix pixel widths (the square root of the pixel solid angle). The
+   resolution is the restoring beam's minor axis ``BMIN`` when the header
+   records ``BMAJ``/``BMIN``, else the smaller image pixel side at the
+   reference pixel. The error names the NSIDE that would pass, the memory its
+   maps take, and the point-source route. ``resolution_limit`` may be set on
+   the source; it is written to provenance with the resolution it was
+   checked against.
+
+``point_sources``
+   Every image pixel with a nonzero value becomes a point source at the exact
+   sky position of its centre (in ICRS), with a per-channel flux table: the
+   pixel's brightness times its own projected solid angle (a ``Jy/pixel``
+   value is the flux itself). Nothing is resampled. This is the route for
+   compact emission. ``nside``, ``resampling``, ``resolution_limit`` and
+   ``output_frame`` belong to the HEALPix route and are refused here. An
+   image loaded this way carries no source sizes. Its cost grows with the
+   number of nonzero pixels.
+
+Resolution limit
+^^^^^^^^^^^^^^^^
+
+The starting values were measured against visibility error. A circular
+Gaussian of FWHM ``theta`` (a beam-limited image of one point source, 48
+image pixels per FWHM, SIN projection) was loaded on the HEALPix route at
+NSIDE 256 and compared with the same image loaded as point sources (its
+samples as delta functions, exact for a band-limited sky inside the image's
+Nyquist band), by a direct sum over 3-D baselines up to ``1 / theta``, the
+longest baseline an image of that resolution measures. The table gives the
+largest ``|V_healpix - V_points|`` over baselines and 8 random sky positions
+as a fraction of the source flux, against
+``r = theta / (HEALPix pixel width)``:
+
+.. list-table::
+   :header-rows: 1
+
+   * - r
+     - ``interpolate``
+     - ``flux_conserving``
+   * - 2
+     - 2.0e-1
+     - 1.6e-1
+   * - 2.5
+     - 1.4e-2
+     - 3.9e-2
+   * - 2.75
+     - 2.3e-3
+     - 4.7e-2
+   * - 3
+     - 2.0e-4
+     - 3.7e-2
+   * - 4
+     - 1.8e-4
+     - 2.2e-2
+   * - 8
+     - 1.9e-4
+     - 5.4e-3
+   * - 16
+     - 1.8e-4
+     - 1.2e-3
+   * - 18
+     - 1.7e-4
+     - 9.0e-4
+   * - 20
+     - 1.7e-4
+     - 6.7e-4
+
+``interpolate`` reaches its floor at ``r = 3``; ``flux_conserving`` falls as
+about ``0.3 / r**2``, because area-averaged pixels placed at their centres
+act as a top-hat smoothing of the sky. The starting values are the smallest
+measured ratio at which the error stays below 1e-3 of the flux: **3** for
+``interpolate`` and **20** for ``flux_conserving`` (18 measured 9.0e-4; 20
+keeps a margin). A ``resolution_limit`` the document sets replaces the
+method's starting value.
+
+The floor of about 2e-4 (1.5e-4 to 2.2e-4 at the ratios measured from 3 to 20) is the
+image's own sampling, not the HEALPix grid:
+bilinear interpolation and sub-pixel binning both reconstruct the sky between
+image pixels, and that error depends on the number of image pixels per beam
+and not on NSIDE. Measured the same way at ``r = 20``: 2.1e-2
+(``interpolate``) and 1.2e-2 (``flux_conserving``) with 4 image pixels per
+beam, 5.4e-3 and 3.4e-3 with 8, against 1.7e-4 and 6.7e-4 with 48 (worst of 4
+positions for 4 and 8). An image sampled at a few pixels per beam therefore
+does not reach 1e-3 on the HEALPix route at any NSIDE; the point-source
+route, the reference of this measurement, has no such term.
+
+Frames and linear polarization
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The image frame is read from its WCS (``RADESYS``, ``EQUINOX`` and the axis
+types: ICRS, FK5, FK4, FK4-NO-E, Galactic, and the other frames astropy maps
+from a WCS). A HEALPix map is ICRS or Galactic. ``output_frame`` is required,
+with no default, for any image that is not ICRS:
+
+* ``icrs``: ICRS HEALPix pixels, Q/U in the ICRS basis;
+* ``galactic``: Galactic HEALPix pixels, Q/U in the Galactic basis (a
+  GLON/GLAT image is then not rotated at all);
+* ``native``: the image's own frame, accepted for an ICRS or Galactic image
+  and refused for any other (FK5, FK4, ecliptic, ...), since no HEALPix map
+  is in those frames.
+
+A linearly polarized image (any nonzero Stokes Q or U) must state, in
+``polarization_reference``, what its Q/U angle is measured from:
+``frame_north`` (the local North of its WCS frame) or ``image_vertical`` (the
+image's ``+y`` pixel axis). Both are read in the sky's North-through-East
+sense; a source declaring ``tangent_polarization_frame.position_angle:
+north_through_west`` has its U negated before the rotation below (and the
+declaration is then applied as the canonical one). The statement is refused
+for an image without linear polarization.
+
+Q and U are resampled in the image's own basis and then turned, at each
+output pixel (each HEALPix pixel centre, or each point source), into the
+output frame's North-through-East basis by ``exp(2i psi)``: ``psi`` is the
+position angle of the image's reference direction there, from the exact
+pushforward of frame North through astropy's transform
+(``radiosim.core.sky.support.point_frames.frame_north_position_angle``, the
+rule point files follow), plus, under ``image_vertical``, the angle of the
+image axis from frame North. Before this, a Galactic image's Q/U were stored
+unrotated as ICRS-basis values: 76.35 degrees off at ``(l, b) = (60, 30)``. A
+polarized image in a frame whose transform has no exact basis rotation (one
+whose path to ICRS is neither a chain of rotation matrices nor FK4's, such as
+ITRS) is refused; the same image without Q/U loads. The provenance note records the WCS frame and every
+statement.
+
+A polarized Galactic map cannot be combined with a polarized ICRS map or have
+polarized point sources binned into it; ``prepare_sky_model`` refuses both,
+and a ``hybrid`` run keeps them apart.
+
+Units
+^^^^^
+
+``BUNIT`` is required. ``Jy/pixel`` is divided by each pixel's own projected
+solid angle (computed from the WCS; on a SIN image the parent's single
+reference-pixel area was 6.4% off at 20 degrees from the centre and 15% at
+30). A ``Jy/beam`` image is the sky convolved with its restoring beam; it is
+converted with the beam area ``pi BMAJ BMIN / (4 ln 2)`` and loads, on either
+route, only with ``beam_convolved: true``, the statement that its pixels
+carry that blur (written to provenance). The statement is refused for any
+other unit. A model image of the unblurred sky is written in ``Jy/pixel``.
 
 HEALPix Sky Maps
 ----------------

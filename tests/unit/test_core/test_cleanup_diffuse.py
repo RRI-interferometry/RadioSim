@@ -448,7 +448,11 @@ def test_fits_provenance_inferred(tmp_path):
     _write_fits_image(path, with_beam=True)
     sky = load_fits_image(
         path,
+        representation="healpix_map",
         nside=16,
+        resampling="interpolate",
+        resolution_limit=1e-3,
+        beam_convolved=True,
         precision=PrecisionConfig.double(),
     )
     prov = sky.provenance
@@ -477,7 +481,10 @@ def test_fits_provenance_caller_override(tmp_path):
     )
     sky = load_fits_image(
         path,
+        representation="healpix_map",
         nside=16,
+        resampling="interpolate",
+        resolution_limit=1e-3,
         precision=PrecisionConfig.double(),
         provenance=override,
     )

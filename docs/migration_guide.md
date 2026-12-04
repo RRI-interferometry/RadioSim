@@ -3409,3 +3409,39 @@ and `flux_col_integer` are `fluxes` by quantity; `default_flux_limit` and
 `spectral_index_col` and `spectral_index_error_col` instead of `spindex_col` and
 `default_spindex`. `radiosim simulate --sky-model gleam` is refused; use a YAML
 document.
+
+## `fits_image` takes a stated route, frame and polarization reference
+
+A `fits_image` source now states how it is loaded; nothing is assumed.
+
+- `representation:` is required: `healpix_map` (the old behaviour) or
+  `point_sources` (one source per nonzero image pixel at its exact ICRS
+  position, nothing resampled). Python: `load_fits_image(path,
+  representation=..., ...)`.
+- On `healpix_map`, `nside:` (the old default was 128) and `resampling:` are
+  required. `resampling: interpolate` is the old bilinear sample at each
+  HEALPix pixel centre; `flux_conserving` bins each image pixel's flux.
+  `nside`, `resampling`, `resolution_limit` and `output_frame` are refused on
+  `point_sources`.
+- The HEALPix route refuses an image whose resolution (`BMIN`, or the pixel
+  scale without a beam) is below `resolution_limit` HEALPix pixel widths: 3 for
+  `interpolate` and 20 for `flux_conserving` unless the source sets another
+  value. A file that loaded before may now be refused; the error names the
+  NSIDE that passes, the memory it takes, and the point-source route. Lower
+  `resolution_limit` only knowing the visibility error that buys (user guide,
+  "FITS images").
+- `output_frame:` (`icrs`, `galactic`, `native`) is required for an image that
+  is not ICRS. `output_frame: icrs` is the old pixel grid; a polarized
+  non-ICRS image's Q/U are now rotated into the ICRS basis (they were stored
+  unrotated).
+- `polarization_reference:` (`frame_north` or `image_vertical`) is required for
+  an image with nonzero Stokes Q or U, and refused otherwise. `frame_north` is
+  the old reading.
+- A `Jy/beam` image needs `beam_convolved: true`, and the statement is refused
+  for any other unit.
+- `Jy/pixel` images are divided by each pixel's own solid angle instead of the
+  reference pixel's: wide-field values change by `1/cos(theta) - 1` on SIN
+  (6.4% at 20 degrees from the centre, 15% at 30).
+- A `north_through_west` `tangent_polarization_frame` on a `fits_image` source
+  is applied by the loader before the Q/U rotation; the result carries the
+  canonical frame.
