@@ -381,12 +381,23 @@ the antenna table; the stubs' older text says "available in HDF5 or summary
 metadata").  Every reader's count is the one checked: UVFITS cuts a line into
 72-character cards and its header screen adds a newline per card, and
 pyuvdata's readers add their own framing and version line.  A Measurement Set
-also keeps to its reader's 1,024 HISTORY rows.  One reader bound is not
-budgeted: the UVFITS header screen refuses a primary header over 262,144
-bytes, and a result built through the Python API with many short history
-lines can still be refused there after the run (measured on a 3-antenna
-result: 3,082 one-character lines export, 3,083 are refused).
-The two history lines ``Simulator.run()`` writes do not come near it.
+also keeps to its reader's 1,024 HISTORY rows.  A UVFITS file also keeps to
+its header screen's 262,144 bytes, the primary header's first 91 blocks of
+2,880 bytes, 3,276 card images of 80 bytes, END included.  At each stage the
+writer counts every card image pyuvdata 3.2 writes: the HISTORY cards (a line
+takes one card per 72 characters, at least one) and the others (80 to 96 in
+the files measured, more for a telescope name over 68 characters, which ``TELESCOP`` and
+``INSTRUME`` continue on ``CONTINUE`` cards).  So many short history lines
+are stubbed or collapsed rather than refused: on a 3-antenna result,
+3,081 one-character lines exported before and 3,082 were refused after the
+file was written, while now the full record is kept to 3,079 lines, the stubs
+from 3,080, the collapsed history from 3,149, and 20,000 lines export.  The
+telescope name is the one run input in the primary header outside HISTORY.
+A name for which even one HISTORY card does not fit is refused before the run;
+a ``float32`` export of 3 antennas measured: names up to 104,855 characters
+export, 104,856 to 106,530 are refused after the run (the HISTORY, whose
+record holds snapshots of the run, is known only then) but before any file is
+written, and from 106,531 they are refused before the run.
 
 Direct Python and ``simulate`` calls never prompt or suffix. ``simulate`` and config
 mode refuse a result format that cannot hold the run before the run; see

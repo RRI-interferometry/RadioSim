@@ -227,6 +227,7 @@ def require_result_representation(
         raise_uvfits_failures,
         uvfits_channel_failures,
         uvfits_choice_failures,
+        uvfits_header_failures,
         uvfits_instrument_failures,
         warn_uvfits_antenna_numbers,
     )
@@ -234,6 +235,15 @@ def require_result_representation(
     failures: list[str] = []
     if instrument is not None:
         failures.extend(uvfits_instrument_failures(instrument))
+        if uvfits_precision in (None, "float32", "float64"):
+            failures.extend(
+                uvfits_header_failures(
+                    instrument,
+                    single_precision=uvfits_precision == "float32"
+                    or (uvfits_precision is None and result_dtype == "complex64"),
+                    uvfits_antenna_numbers=uvfits_antenna_numbers,
+                )
+            )
         warn_uvfits_antenna_numbers(
             instrument, uvfits_antenna_numbers=uvfits_antenna_numbers
         )

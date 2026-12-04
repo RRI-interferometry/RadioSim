@@ -84,6 +84,57 @@ Added
   RadioSim's Q and U responses reproduce pyuvsim's for a reflected input of
   the same ``|Q + iU|`` to 7.8e-13 relative.
 
+- **UVFITS exports for CASA, MWA metafits without TILEDATA, and the UVFITS
+  primary-header budget (queue row 126, owner decision R5-4).**
+
+  - A UVFITS export that states ``uvfits_precision`` (required for a
+    ``complex128`` result since the export choices were added) now records the
+    choice by name: the HISTORY line ``uvfits_precision=float32`` or
+    ``uvfits_precision=float64`` and the projection-record field
+    ``uvfits_precision``. RadioSim's reader refuses a record whose stated
+    precision is not the stored visibility dtype. A file that states no
+    precision (a single-precision result) records none and keeps its bytes.
+    Measured with CASA 6.7.6 ``importuvfits`` on 8 RadioSim files (6
+    antennas, telescope names MeerKAT and VLA, numbered from 1 or written
+    with ``add_one``): the 4 ``float32`` files imported (42 rows each, with
+    ``antnamescheme`` ``old`` and ``new``) and the 4 ``float64`` files were
+    refused ("handles only FLOAT, SHORT, LONG and BYTE data").
+  - CASA names imported UVFITS antennas by number, and the file cannot change
+    that, so it is documented rather than changed. casacore's
+    ``MSFitsInput::fillAntennaTable`` writes ``NAME`` from ``NOSTA`` (the
+    number, or ``VA01``/``EA01``/``CA1`` for VLA, EVLA and CARMA under
+    ``antnamescheme='new'``) and ``ANNAME`` to ``STATION``. In the 8 imports
+    measured, ``NAME`` held ``1`` to ``6`` (``VA01`` to ``VA06`` for VLA under
+    ``new``) and ``STATION`` the file's names.
+  - ``mwa_metafits``: a file with no ``TILEDATA`` extension is read from HDU 1
+    when, and only when, HDU 1 is a binary table without an ``EXTNAME``, the
+    extension pyuvdata's MWA reader, WODEN and PyFHD read by position. Each
+    antenna's source record then names ``HDU 1 (no EXTNAME)``. Any other file
+    without ``TILEDATA`` is refused, and the message says what HDU 1 is. In
+    the 6 WODEN copies of metafits 1088285600 measured (all refused before),
+    each of the three numberings gives the same 128 tiles (number, name and
+    position) as PyFHD's copy, which names ``TILEDATA``.
+  - The UVFITS reader scans at most 262,144 bytes of the primary header (3,276
+    card images). The writer now counts every card image pyuvdata 3.2 writes,
+    HISTORY and the rest, with Astropy's own card splitting, at each stage of
+    the existing HISTORY shortening, before the file is written. The count
+    equalled the written files' raw card count in all 10 files measured (two
+    precisions; antenna numbers below and above 255; telescope names of 1,
+    12, 69 and 300 characters). On a 3-antenna result, 3,081 one-character
+    history lines exported before and 3,082 were refused after the file was
+    written; now the full record is kept to 3,079 lines, the stubs from 3,080,
+    the collapsed history from 3,149, and 20,000 lines export. A telescope
+    name too long for any header is refused before the run; for a 3-antenna
+    ``float32`` export, names up to 104,855 characters export, 104,856 to
+    106,530 are refused after the run but before any file is written (the
+    HISTORY record holds snapshots of the run), and from 106,531 before the
+    run.
+  - ``antenna_layout_examples/example_casa_loc.cfg``, which the README names,
+    loads (10 antennas). The loader, not the example, was wrong, and it was
+    corrected with the UVFITS export choices: CASA's own reader
+    (``casatasks/private/simutil.py``, ``readantenna``) strips ``#`` and blanks
+    around ``key=value`` and reads the frame as ``coordsys.upper()[0:3]``.
+
 - **Breaking:** Measurement Set and UVFITS exports require
   ``export_pol_convention``, ``sum`` or ``avg``, with no default
   (``workflow.export_pol_convention``, ``--export-pol-convention``, and the

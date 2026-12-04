@@ -373,6 +373,102 @@ def test_mwa_metafits_rejects_empty_or_missing_tiledata(tmp_path: Path) -> None:
         load_instrument_source(_layout(missing, "mwa_metafits"))
 
 
+def _metafits_columns() -> list[fits.Column]:
+    return [
+        fits.Column(
+            name="TileName",
+            format="16A",
+            array=np.asarray(["Tile001", "Tile001", "Tile000"]),
+        ),
+        fits.Column(name="Antenna", format="J", array=np.asarray([1, 1, 0])),
+        fits.Column(name="East", format="D", array=np.asarray([10.0, 10.0, 0.0])),
+        fits.Column(name="North", format="D", array=np.asarray([20.0, 20.0, 0.0])),
+        fits.Column(name="Height", format="D", array=np.asarray([3.0, 3.0, 1.0])),
+    ]
+
+
+def test_mwa_metafits_reads_an_unnamed_first_table_by_the_stated_rule(
+    tmp_path: Path,
+) -> None:
+    # WODEN's copies of metafits 1088285600 hold the tile table as HDU 1 with no
+    # EXTNAME; pyuvdata, WODEN and PyFHD read it by position.  It is read only
+    # under that rule, and every source record names it.
+    named = tmp_path / "named.metafits"
+    _write_metafits(named)
+    unnamed = tmp_path / "unnamed.metafits"
+    fits.HDUList(
+        [fits.PrimaryHDU(), fits.BinTableHDU.from_columns(_metafits_columns())]
+    ).writeto(unnamed)
+    assert "EXTNAME" not in fits.getheader(unnamed, 1)
+
+    reference = load_instrument_source(_layout(named, "mwa_metafits"))
+    loaded = load_instrument_source(_layout(unnamed, "mwa_metafits"))
+
+    assert [(item.number, item.name, item.position_m) for item in loaded.antennas] == [
+        (0, "Tile000", (0.0, 0.0, 1.0)),
+        (1, "Tile001", (10.0, 20.0, 3.0)),
+    ]
+    assert [(a.number, a.name, a.position_m) for a in loaded.antennas] == [
+        (a.number, a.name, a.position_m) for a in reference.antennas
+    ]
+    assert [item.source_record for item in loaded.antennas] == [
+        "HDU 1 (no EXTNAME) row 2",
+        "HDU 1 (no EXTNAME) rows 0,1",
+    ]
+    assert loaded.source_sha256 == _sha256(unnamed)
+
+
+def test_mwa_metafits_prefers_tiledata_to_an_unnamed_first_table(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "both.metafits"
+    decoy = [
+        fits.Column(name="TileName", format="16A", array=np.asarray(["Decoy"])),
+        fits.Column(name="Antenna", format="J", array=np.asarray([7])),
+        fits.Column(name="East", format="D", array=np.asarray([5.0])),
+        fits.Column(name="North", format="D", array=np.asarray([5.0])),
+        fits.Column(name="Height", format="D", array=np.asarray([5.0])),
+    ]
+    fits.HDUList(
+        [
+            fits.PrimaryHDU(),
+            fits.BinTableHDU.from_columns(decoy),
+            fits.BinTableHDU.from_columns(_metafits_columns(), name="TILEDATA"),
+        ]
+    ).writeto(path)
+
+    loaded = load_instrument_source(_layout(path, "mwa_metafits"))
+
+    assert [item.name for item in loaded.antennas] == ["Tile000", "Tile001"]
+    assert loaded.antennas[1].source_record == "TILEDATA rows 0,1"
+
+
+@pytest.mark.parametrize(
+    ("extension", "shown"),
+    [
+        (
+            lambda: fits.BinTableHDU.from_columns(_metafits_columns(), name="TILES"),
+            "BINTABLE extension, named 'TILES'",
+        ),
+        (lambda: fits.ImageHDU(np.zeros((2, 2))), "IMAGE extension, unnamed"),
+        (
+            lambda: fits.TableHDU.from_columns(
+                [fits.Column(name="TileName", format="A8", array=np.asarray(["T"]))]
+            ),
+            "TABLE extension, unnamed",
+        ),
+    ],
+)
+def test_mwa_metafits_refuses_any_other_first_extension_without_tiledata(
+    tmp_path: Path, extension: Any, shown: str
+) -> None:
+    path = tmp_path / "other.metafits"
+    fits.HDUList([fits.PrimaryHDU(), extension()]).writeto(path)
+    with pytest.raises(InstrumentFormatError, match="missing TILEDATA") as caught:
+        load_instrument_source(_layout(path, "mwa_metafits"))
+    assert shown in str(caught.value)
+
+
 @pytest.mark.parametrize("source_format", ["measurement_set", "uvfits"])
 def test_dataset_dispatch_is_metadata_only_and_never_uses_known_loader(
     tmp_path: Path, source_format: str
