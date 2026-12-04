@@ -187,7 +187,7 @@ with ``simulator: rime``. An absent block never changes a direct run.
      mmode:
        convention: radiosim.mmode-forward.v1
        frame_model: radiosim.frozen-cirs-rigid-era.v1
-       harmonic_convention: radiosim.shaw-polarized-harmonics.v1
+       harmonic_convention: radiosim.shaw-polarized-harmonics.v2
        lmax: 64
        mmax: 64
        quadrature_nside: 64
@@ -196,6 +196,10 @@ with ``simulator: rime``. An absent block never changes a direct run.
 The three convention fields are required exact literals, so a document cannot
 select an unreviewed forward model, frame or harmonic convention by spelling a
 different string. Integers are strict and booleans are not integers.
+``radiosim.shaw-polarized-harmonics.v2`` expands ``Q_H + i U_H`` in the
+harmonics the package labels spin ``-2``; the package's ``spin_ylm(s)`` is the
+Goldberg et al. (1967) harmonic of spin ``-s``, so in the usual CMB labelling
+this is the spin ``+2`` expansion, where ``Q + i U`` has spin ``+2``.
 ``working_memory_bytes`` is a strict positive integer used only for
 deterministic scheduling; it does not enter the scientific fingerprint, while
 the resolved chunk schedule and the measured peak do enter provenance.
@@ -322,9 +326,14 @@ allocation, output-path creation, or any harmonic work. A polarized source that
 declares no tangent-polarization frame is likewise rejected at config time with
 ``mmode_polarization_frame``.
 
-The public m-mode scope is point-source skies of zero size with simple
-power-law spectra, scalar beams without aperture-physics support legs or a
-Zernike surface, and no optional Jones terms. The following payload checks
+The public m-mode scope is point and Gaussian sources with power-law or
+piecewise power-law spectra, with optional validity bounds and a rotation
+measure (Q, U and V scaled with Stokes I, held fixed in Jy on rows marked
+``fixed_polarization_mask``, or read from an independent polarization table;
+every form is evaluated by the evaluator the ``rime`` solver uses), scalar beams (aperture-physics blockages, support
+legs and Zernike surfaces included) and full-efield beams (the analytic
+``short_dipole`` and BeamFITS under ``uvbeam_peak_common_v1``), every
+``receptors.frame``, and no optional Jones terms. The following payload checks
 raise ``UnsupportedConfigError`` at ``run()`` rather than at config time:
 
 .. list-table::
@@ -338,72 +347,93 @@ raise ``UnsupportedConfigError`` at ``run()`` rather than at config time:
    * - ``mmode_public_jones``
      - Any nonempty optional Jones chain or baseline-term inventory.
    * - ``mmode_public_spectrum``
-     - Sampled per-channel Stokes spectra, log-polynomial spectra,
-       ordinary-polynomial (BBS ``LogarithmicSI=false``) spectra, or nonzero
-       intrinsic rotation measure. Simple power laws and zero RM remain supported.
+     - Sampled per-channel Stokes spectra, log-polynomial spectra, or
+       ordinary-polynomial (BBS ``LogarithmicSI=false``) spectra. Power laws,
+       piecewise power laws, validity bounds, polarization tables and a
+       rotation measure are supported.
    * - ``mmode_public_beam``
-     - A non-scalar resolved beam: ``beams.squint`` or full-efield FITS
-       ``normalization: uvbeam_peak_common_v1``.
-   * - ``mmode_point_morphology``
-     - A Gaussian point source: major axis greater than zero, the same rule
-       ``rime`` uses to select its Gaussian envelope.
+     - ``beams.squint``.
    * - ``mmode_point_morphology_malformed``
      - A point-source shape that is neither a point nor a Gaussian: a positive
        minor axis with a zero major axis, a negative axis, or a NaN or
        infinite axis.
-   * - ``mmode_aperture_physics``
-     - ``beams.aperture_physics`` with support legs or a Zernike surface. A
-       blockage with a central shadow and no legs is accepted.
+   * - ``mmode_gaussian_extent``
+     - A Gaussian source too extended for its orthographic tangent plane: its
+       quadrature cloud would reach beyond the plane's hemisphere, or would
+       need more than 64 nodes per axis.
 
 At ``run()`` these checks run after setup has resolved the instrument, loaded
 the beams and the sky, and allocated the backend, but before the frame
 certificate or any harmonic work. ``radiosim validate`` (through
 ``Simulator.preflight()``) applies the same rule set to what the document
 decides on its own -- a ``healpix_map`` or ``hybrid`` representation, a
-nonempty ``jones:`` inventory, ``beams.squint``, a ``uvbeam_peak_common_v1``
-FITS beam, or aperture-physics support legs or a Zernike surface -- and
-reports those before any data is read. The spectrum and
-source-shape rules need the loaded source columns, so ``validate`` lists them
-as not checked and only a run decides them. Use ``rime`` for the unsupported
-inputs other than a malformed shape, which needs correcting.
+nonempty ``jones:`` inventory, or ``beams.squint`` -- and reports those before
+any data is read. The spectrum and source-shape rules need the loaded source
+columns, so ``validate`` lists them as not checked and only a run decides
+them. Use ``rime`` for the unsupported inputs other than a malformed shape,
+which needs correcting. The two source-shape rules are checked by
+``MModeSimulator.solve()``, not by the solver itself, so they guard
+``Simulator.run()`` only.
 
-The two source-shape rules are a stopgap until the m-mode solver models
-Gaussian sources. They are checked by ``MModeSimulator.solve()`` (with
-``point_morphology_issues``, the rule ``validate_point_morphology`` also
-applies), not by the solver itself, so they guard
-``Simulator.run()`` only; a direct call to ``solve_mmode()`` bypasses them and
-still treats a Gaussian source as a point. A nonzero position angle on a
-source whose two axes are zero is not refused, and the position angle is never
-read. The issue's hint names the offending rows of the resolved point-source
-payload (the first five, with ``source_name`` and ``source_id`` when the sky
-carries them) and counts the rest. Until Gaussian sources are modelled, a
-catalogue with source sizes runs under ``mmode`` only with the sizes removed.
+**Receptor frames and full-efield beams.** As under ``rime``, a polarized run
+(or one whose antennas the frame would not rotate alike) must name
+``receptors.frame``; an omitted frame is rejected after the sky loads
+(``ReceptorFrameRequiredError``). The m-mode kernel states the coherency in the
+frozen ``CIRS(t0)`` North/East pair of each direction. Receptors that follow the
+sky (``celestial``, ``equatorial`` mounts) are constant there; receptors fixed to
+the ground -- a scalar beam under ``az_za`` or ``ludwig3`` (the ``rime`` solver's
+own frame term), or a full-efield beam -- are carried into it by the angle
+between the frozen CIRS pole and the site's geodetic pole at each direction.
+On the frame floor that leaves, see the measurements below.
 
-The aperture-physics rule is a stopgap of the same kind: no test yet checks
-the m-mode solver against a beam with support legs or a Zernike surface.
-Measured at 50 MHz on a 2.5 m uniform pupil (four 0.1 m legs; single modes
-``(2, 0)``, ``(4, 0)``, ``(2, 2)``, ``(3, 1)`` and ``(3, 3)`` of 0.3 m each),
-the legs and every mode with ``m != 0`` made the beam depend on azimuth, and
-every mode with even ``m`` (including ``m = 0``) made it complex; the odd-``m``
-modes left it real.
-So ``MModeSimulator.solve()`` refuses such a beam until the governed
-m-mode change lifts the rule with a test; a direct ``solve_mmode()`` call
-bypasses it. The hint names the affected antennas (the first five, then a
-count) and the refused legs and modes. A central blockage alone is real and
-axisymmetric, and is accepted. On the compact m-mode fixture of
-``tests/unit/test_simulator/test_mmode_aperture_stopgap.py`` (one 5.5 Jy
-source at declination -75 deg, 4 m baseline, 2.5 m dishes with a uniform
-taper, 50 to 52 MHz, ``central_diameter_ratio`` 0.2), its m-mode cube differs
-from the same run fed the closed-form annular-pupil beam
-``2 J1(x)/x - eps^2 2 J1(eps x)/(eps x)`` by at most ``4.0e-15`` Jy, which is
-``2.0e-15`` of the ``1.98`` Jy peak, against ``6.1e-16`` of the ``2.17`` Jy
-peak for the unblocked disk and its closed-form beam; the blockage itself
-changes that cube by up to ``0.193`` Jy. Only this uniform pupil was compared
-under m-mode here. For the other pupils that accept ``aperture_physics``
-(``parabolic`` and ``parabolic_squared`` tapers at 10 dB, and
-``analytical_illumination`` with a corrugated horn or a dipole), only the beam
-was checked, with ``central_diameter_ratio`` 0.2 at 50 MHz: imaginary part at
-most ``1.5e-16`` and azimuth spread at most ``4.7e-16`` over 1080 directions.
+**What converges.** No unit receptor frame is regular on the whole sphere, and
+the harmonic sum converges only as fast as the kernel is smooth. ``celestial`` is
+singular at the celestial poles and ``az_za`` at the zenith, the beam's peak;
+``ludwig3`` about the zenith is regular over the visible sky, and so are the
+short dipole and a smooth full-efield beam. The horizon-free tier of the
+truncation gate samples a beam at ``abs(alt)``; for a ``ludwig3`` antenna it
+also multiplies the response by a window that is exactly 1 on the visible sky
+and vanishes at the antipode of the boresight, where Ludwig's frame is
+singular; it joins 1 at the horizon with seven continuous derivatives. On the three-antenna test fixture
+(baselines 4.0, 3.4 and 3.9 m, 2.5 m dishes, 50 MHz, two circumpolar polarized
+sources, ``lmax = 16``, ``quadrature_nside = 8``, 49 samples) the gate passed
+for ``celestial``, ``ludwig3`` and the short dipole; its horizon-free shell was
+``5.5e-13``, ``1.22e-8`` (limit ``1.40e-8``) and ``7.8e-13`` Jy. ``az_za`` failed
+it: ``4.0e-3`` Jy, from the vortex at the zenith. A run the gate refuses
+publishes nothing.
+
+**A polarized** ``celestial`` **run with a scalar beam converges slowly, and the
+gate does not see it.** The kernel has constant components in a basis that is
+singular at the celestial pole, and at this site the pole is 30.7 deg above
+the horizon, inside the beam. The gate's horizon-free tier compares two
+quadratures of the same harmonic sum, so a slowly converging sum passes it.
+Measured on the fixture above (horizon-free harmonic cube against an
+independent direct sum, largest difference over the largest visibility,
+quadrature ``nside`` 16; ``nside`` 32 gives the same figures to 1e-14): 1.8e-2
+at ``lmax = 16``, 4.6e-3 at 24, 5.7e-3 at 32, 1.1e-3 at 48 and 1.4e-3 at 64,
+against 3.7e-14 at ``lmax = 24`` for the same sky unpolarized and 2.6e-13 for
+it polarized on the short dipole. The independent review measured 5.7e-2,
+1.7e-2, 1.2e-2 and 5.5e-3 at ``lmax`` 16, 24, 32 and 48 on its own fixture (a
+source at Dec -65 deg and higher polarization). The two re-pinned polarized
+characterization families are of this kind. Whether such a run should be
+refused, warned about or caught by a stronger gate is an open owner question;
+until it is answered nothing refuses it, so prefer ``ludwig3`` or a
+full-efield beam for polarized m-mode work.
+
+**Gaussian sources.** A Gaussian is the ``rime`` solver's elliptical Gaussian
+written on the sphere through the orthographic coordinates ``(l, m)`` of its
+ICRS tangent plane, with flux element ``S G(l, m) dl dm`` and its linear
+polarization carried to every point by parallel transport from the centre. The
+solver integrates it as a product Gauss-Hermite cloud whose order per axis
+bounds the relative error of ``exp(i k x)`` by ``2**-60``, with ``k`` the larger
+of ``lmax + 1`` and ``2 pi (max |b| + max D) / lambda_min``. Beam, fringe,
+``w`` term and receptor frame are evaluated at every cloud point, so this is
+the sphere-exact integral of the model, where ``rime`` applies the flat
+Fourier envelope of the same model at the source centre.
+
+``rime`` and ``mmode`` therefore differ for an extended source by the
+variation of the beam and the ``w`` term across it; see the measurements in
+the changelog.
 
 ``mmode_m1_scalar_only`` keeps its exact message on ``MModeSimulator``
 (``validate_scalar_sky_payload``), but the public run path does not call it.
@@ -571,8 +601,8 @@ RadioSim computes with the coherency
 result, HDF5, summary JSON and the ``UVData`` object of
 ``project_simulation_result`` hold it. That object declares it
 (``pol_convention="sum"``), and so does a native HDF5 file, through the root
-attribute ``pol_convention = "sum"`` of schema ``5.0.0``. A declaration on the
-in-memory ``SimulationResult`` itself is still pending. CASA forms Stokes I
+attribute ``pol_convention = "sum"`` of schema ``5.0.0``, and so does the
+in-memory result (``SimulationResult.pol_convention``). CASA forms Stokes I
 as ``(XX + YY) / 2``, the ``avg`` convention, and so reads half the flux of a
 ``sum`` file:
 
@@ -873,10 +903,9 @@ compact aperture-plane profile: ``circular_aperture`` with a ``uniform``,
 with a ``parabolic`` or ``parabolic_squared`` taper profile. Gaussian, cosine
 and numerical illuminations, the rectangular and elliptical families, and every
 BeamFITS source are rejected with ``UnsupportedConfigError`` and a stable issue
-code under ``beam.aperture_physics.*``. Under ``execution.simulator: mmode``,
-support legs and a Zernike surface are refused at ``run()`` with
-``mmode_aperture_physics`` (see the m-mode section above); a central blockage
-alone runs. :ref:`stage1-aperture-physics` gives the
+code under ``beam.aperture_physics.*``. The ``mmode`` solver takes blockages,
+support legs and Zernike surfaces alike (see the m-mode section above).
+:ref:`stage1-aperture-physics` gives the
 physics, the conventions and the published closed forms.
 
 Three authoring rules follow the same discipline as ``pointing`` and

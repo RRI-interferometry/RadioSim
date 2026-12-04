@@ -380,6 +380,34 @@ class ParallacticAngleJones(JonesTerm):
         """``True`` when no row is rotated: ``celestial``, or nothing to rotate."""
         return all(row.rule == "identity" for row in self._rows)
 
+    def rotates_row(self, antenna_idx: int) -> bool:
+        """Return whether antenna row ``antenna_idx`` is rotated by the frame."""
+        return self._rows[int(antenna_idx)].rule != "identity"
+
+    def row_rule(self, antenna_idx: int) -> str:
+        """Return row ``antenna_idx``'s rule: ``identity``, ``az_za`` or ``ludwig3``."""
+        return self._rows[int(antenna_idx)].rule
+
+    def boresight_enu(self, antenna_idx: int) -> npt.NDArray[np.float64]:
+        """Return the unit ``(E, N, U)`` boresight of row ``antenna_idx``'s beam frame.
+
+        The beam frame is the pointing offset's azimuth shift ``s`` then its
+        tilt ``t``, so the boresight is ``(sin t sin s, sin t cos s, cos t)``;
+        without an offset it is the zenith.
+        """
+        pointing = self._rows[int(antenna_idx)].pointing
+        if pointing is None:
+            return np.array([0.0, 0.0, 1.0])
+        shift = float(pointing.azimuth_offset_rad)
+        tilt = float(pointing.elevation_offset_rad)
+        return np.array(
+            [
+                math.sin(tilt) * math.sin(shift),
+                math.sin(tilt) * math.cos(shift),
+                math.cos(tilt),
+            ]
+        )
+
     def field_angles(
         self,
         antenna_idx: int,

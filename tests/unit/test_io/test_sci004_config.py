@@ -75,10 +75,6 @@ MMODE_MESSAGES: dict[str, str] = {
         "execution.simulator='mmode' requires the canonical fixed zenith-drift "
         "phase centre."
     ),
-    "mmode_point_morphology": (
-        "execution.simulator='mmode' does not yet support Gaussian point-source "
-        "morphology; use rime or remove the morphology."
-    ),
     "mmode_polarization_frame": (
         "polarized m-mode input requires an explicit canonical "
         "tangent-polarization frame."
@@ -103,7 +99,7 @@ MMODE_MESSAGES: dict[str, str] = {
 #: The three required exact convention literals.
 MMODE_CONVENTION = "radiosim.mmode-forward.v1"
 MMODE_FRAME_MODEL = "radiosim.frozen-cirs-rigid-era.v1"
-MMODE_HARMONIC_CONVENTION = "radiosim.shaw-polarized-harmonics.v1"
+MMODE_HARMONIC_CONVENTION = "radiosim.shaw-polarized-harmonics.v2"
 
 
 # --- fixture override documents ----------------------------------------------

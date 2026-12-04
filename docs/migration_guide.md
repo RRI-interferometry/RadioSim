@@ -653,8 +653,8 @@ the change. The reader refuses a `5.0.0` file without the attribute, or with
 any other value, by name. Schema `4.0.0` files are rejected with
 `UnsupportedSchemaVersionError` and are not upgraded in place; re-run the
 simulation to write a `5.0.0` file. A result loaded from HDF5 is not
-re-exported, so a stored `4.0.0` result has no conversion path. A declaration
-on the in-memory `SimulationResult` is still pending.
+re-exported, so a stored `4.0.0` result has no conversion path. The in-memory
+`SimulationResult` (and a loaded one) declares it as `result.pol_convention`.
 
 ### HDF5 schema `4.0.0`
 
@@ -1104,13 +1104,8 @@ What breaks, and the edit for each:
   that names neither keeps its fingerprint. A former `jones.P` run's
   `jones_sha256` changes, because the `P` block is no longer in its Jones
   record.
-- **`mmode` still reads an omitted frame as `celestial`**, also for a sky with
-  Stokes Q or U. This differs from `rime`, which rejects that run. The `mmode`
-  refusal arrives with queue row 103, because the governed m-mode
-  characterization pins run polarized skies without a frame. Name
-  `frame: celestial` now to keep such a document valid after that change.
-  `mmode` accepts `celestial` and rejects `az_za` and `ludwig3`
-  (`mmode_receptor_frame`).
+- **`mmode` applies the same rule and the same three frames**; see
+  "m-mode: receptor frames, full-efield beams, Gaussians and Q/U transport".
 - **`ParallacticAngleJones`** is now built by the solver from the frame, not
   from a `jones:` block: its constructor takes `latitude_rad`, `frame` and one
   `ReceptorFrameAntenna` per antenna row (`radiosim.core.receptor.receptor_frame_plan`).
@@ -1290,8 +1285,8 @@ instantiate rather than silently do nothing: both batched methods are
   `PointSourceData.sampled_at(frequencies)`, and
   `SpectralType.PIECEWISE_POWER_LAW`. A piecewise source's `spectral_index`
   must equal its reference segment's index. `to_pyradiosky` and `write_bbs`
-  refuse these forms; `save_skyh5`/`load_skyh5` keep them. `mmode` refuses
-  them by name.
+  refuse these forms; `save_skyh5`/`load_skyh5` keep them. `mmode` evaluates
+  them with the same evaluator (see the m-mode section of 2026-12-03).
 
 ## Rayleigh-Jeans conversions round once and check their inputs (2026-12-03)
 
@@ -2075,7 +2070,72 @@ the set of services a configuration will actually reach. A custom loader that
 imports a network client and declares no service is now a test failure, not a
 silent one.
 
+## m-mode: receptor frames, full-efield beams, Gaussians, Q/U transport and point spectra; physical Q/U rotation in both solvers (2026-12-03)
+
+The `mmode` solver now runs every `receptors.frame`, the analytic `short_dipole`
+and BeamFITS beams under `uvbeam_peak_common_v1`, aperture-physics legs and
+Zernike surfaces, Gaussian sources and rows with `fixed_polarization_mask`, and
+it rotates catalogue Q and U from ICRS into its frozen `CIRS(t0)` basis. What to
+change:
+
+- **Name `receptors.frame` in a polarized `mmode` document** (and in one whose
+  antennas the frame would not rotate alike), as under `rime`. Without it the
+  run is rejected after the sky loads (`ReceptorFrameRequiredError`); it used to
+  run as `celestial`. `frame: celestial` keeps the earlier receptor model.
+- **Write `harmonic_convention: radiosim.shaw-polarized-harmonics.v2`** in
+  `execution.mmode`; `v1` is rejected with a message naming `v2`. The linear field `Q_H + i U_H` is now
+  expanded in spin `-2` harmonics, which a smooth polarization field is
+  band-limited in. The label is the package's: its `spin_ylm(s)` is the
+  Goldberg et al. (1967) harmonic of spin `-s`, so this is spin `+2` in the
+  usual CMB labelling. Packed polarized coefficients from `v1` are not
+  interchangeable with `v2` ones.
+- **Polarized `rime` results move slightly too**: both solvers now transport Q
+  and U by the physical rotation of the catalogue basis (the rotation part of
+  the tangent map) rather than the image of North alone (owner decision R2).
+  The angle changes by 6.7e-9 rad median, 1.3e-6 rad at 10 deg from the Sun
+  and 1.3e-4 rad at 1 deg; six `rime` production characterization cubes moved
+  by 2.7e-10 to 4.9e-10 of their peak.
+- **`result.pol_convention`** is `"sum"` on every in-memory and loaded result,
+  matching the HDF5 root attribute and the `UVData` projection.
+- **Expect every m-mode `scientific_sha256` to change**, and polarized results
+  to change by the Q/U transport (about `2 chi` of the linear polarization,
+  `chi` the ICRS-to-CIRS North angle: 1.29e-3 rad at RA 30, Dec -25 deg and
+  7.7e-3 rad at RA 60, Dec -75 deg for 2025-01-01) as well as by the frame.
+- **Issue codes removed**: `mmode_receptor_frame`, `mmode_short_dipole`,
+  `mmode_aperture_physics`, `mmode_point_morphology` and
+  `mmode_fixed_polarization` are no longer raised. `mmode_public_beam` now
+  means `beams.squint` only. New: `mmode_gaussian_extent`, a Gaussian too
+  extended for its orthographic tangent plane.
+- **`az_za` under `mmode`** is accepted, but its frame is singular at the
+  zenith, where the beam peaks, and the truncation gate refused it on the test
+  fixture (horizon-free shell 4.0e-3 Jy against a 1.4e-8 Jy limit). Use `rime`
+  or `ludwig3` for it.
+- **Gaussian sources** are integrated on the sphere; `rime` applies the flat
+  Fourier envelope at the source centre, so the two solvers differ for an
+  extended source by the beam's and the `w` term's variation across it.
+- **`MModeSimulator` API**: `receptor_frame_issues`, `short_dipole_issues`,
+  `aperture_physics_issues` and their codes are removed;
+  `static_public_capability_issues` lost its `receptors` keyword.
+- **Piecewise power-law spectra, validity bounds, polarization tables and a
+  nonzero rotation measure run under `mmode`** (queue row 103, stage B). The
+  m-mode solver evaluates every point spectrum with the evaluator the `rime`
+  solver uses, at each channel, so the two see the same Stokes values; a
+  channel past a validity bound or outside a table raises `ValueError`, as
+  under `rime`. `mmode_piecewise_spectrum` and `mmode_polarization_table` are
+  no longer raised, and `mmode_public_spectrum` now refuses only sampled,
+  log-polynomial and ordinary-polynomial spectra. Power-law results are
+  unchanged bit for bit apart from the fingerprint.
+- **Polarized `celestial` with a scalar beam converges slowly under `mmode`**
+  when the celestial pole is inside the beam, and the truncation gate does not
+  detect it: 1.8e-2 of the largest visibility at `lmax = 16`, 4.6e-3 at 24,
+  5.7e-3 at 32, 1.1e-3 at 48 and 1.4e-3 at 64 on the test fixture (against an
+  independent direct sum, horizon-free). Prefer `ludwig3` or a full-efield beam
+  for polarized m-mode work until the owner decides how such runs are
+  treated.
+
 ## m-mode refuses aperture-physics legs and surfaces (2026-12-02)
+
+Lifted on 2026-12-03: see the m-mode entry above.
 
 Under `execution.simulator: mmode`, `Simulator.run()` now raises
 `UnsupportedConfigError` (`mmode_aperture_physics`, path
@@ -2096,6 +2156,8 @@ lifts it with a test; it is applied by `MModeSimulator.solve()` and by
 `scientific_sha256` changes for documents that still run.
 
 ## m-mode refuses Gaussian point sources (2026-12-02)
+
+Lifted on 2026-12-03: see the m-mode entry above.
 
 Under `execution.simulator: mmode`, `Simulator.run()` now raises
 `UnsupportedConfigError` for a point source whose major axis is greater than

@@ -25,7 +25,7 @@ override is declared rather than inherited.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Final, cast
 
 import numpy as np
@@ -49,22 +49,13 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
     from radiosim.io.config import ConfigIssue
 
 __all__ = [
-    "MMODE_APERTURE_PHYSICS_CODE",
-    "MMODE_APERTURE_PHYSICS_MESSAGE",
-    "MMODE_FIXED_POLARIZATION_CODE",
-    "MMODE_FIXED_POLARIZATION_MESSAGE",
-    "MMODE_PIECEWISE_SPECTRUM_CODE",
-    "MMODE_PIECEWISE_SPECTRUM_MESSAGE",
-    "MMODE_POLARIZATION_TABLE_CODE",
-    "MMODE_POLARIZATION_TABLE_MESSAGE",
+    "MMODE_GAUSSIAN_EXTENT_CODE",
+    "MMODE_GAUSSIAN_EXTENT_MESSAGE",
     "MMODE_M1_SCALAR_ONLY_CODE",
     "MMODE_M1_SCALAR_ONLY_MESSAGE",
-    "MMODE_POINT_MORPHOLOGY_CODE",
     "MMODE_POINT_MORPHOLOGY_MALFORMED_CODE",
     "MMODE_POINT_MORPHOLOGY_MALFORMED_MESSAGE",
-    "MMODE_POINT_MORPHOLOGY_MESSAGE",
     "MModeSimulator",
-    "aperture_physics_issues",
     "point_morphology_issues",
     "static_public_capability_issues",
 ]
@@ -76,13 +67,6 @@ MMODE_M1_SCALAR_ONLY_MESSAGE: Final = (
     "requires full-Stokes support."
 )
 
-#: The exact ``mmode_point_morphology`` code and message.
-MMODE_POINT_MORPHOLOGY_CODE: Final = "mmode_point_morphology"
-MMODE_POINT_MORPHOLOGY_MESSAGE: Final = (
-    "execution.simulator='mmode' does not yet support Gaussian point-source "
-    "morphology; use rime or remove the morphology."
-)
-
 #: The exact ``mmode_point_morphology_malformed`` code and message.
 MMODE_POINT_MORPHOLOGY_MALFORMED_CODE: Final = "mmode_point_morphology_malformed"
 MMODE_POINT_MORPHOLOGY_MALFORMED_MESSAGE: Final = (
@@ -91,49 +75,13 @@ MMODE_POINT_MORPHOLOGY_MALFORMED_MESSAGE: Final = (
     "non-finite axis is neither a point nor a Gaussian; correct the shape."
 )
 
-#: The exact ``mmode_aperture_physics`` code and message.
-MMODE_APERTURE_PHYSICS_CODE: Final = "mmode_aperture_physics"
-MMODE_APERTURE_PHYSICS_MESSAGE: Final = (
-    "execution.simulator='mmode' does not yet support beams.aperture_physics "
-    "support legs or a Zernike surface; use rime or remove them. A central "
-    "blockage alone is supported."
-)
-
-#: The exact ``mmode_fixed_polarization`` code and message.
-MMODE_FIXED_POLARIZATION_CODE: Final = "mmode_fixed_polarization"
-MMODE_FIXED_POLARIZATION_MESSAGE: Final = (
-    "execution.simulator='mmode' scales Q, U and V with Stokes I; a point "
-    "source whose polarization stays fixed in Jy (fixed_polarization_mask, as "
-    "a BBS file read with polarization_spectrum='fixed') requires rime."
-)
-
-#: The exact ``mmode_receptor_frame`` code and message.
-MMODE_RECEPTOR_FRAME_CODE: Final = "mmode_receptor_frame"
-MMODE_RECEPTOR_FRAME_MESSAGE: Final = (
-    "execution.simulator='mmode' models its receptors in the celestial frame "
-    "only in this release; receptors.frame 'az_za' and 'ludwig3' require rime. "
-    "Use rime, or set receptors.frame to 'celestial'."
-)
-
-#: The exact ``mmode_short_dipole`` code and message.
-MMODE_SHORT_DIPOLE_CODE: Final = "mmode_short_dipole"
-MMODE_SHORT_DIPOLE_MESSAGE: Final = (
-    "execution.simulator='mmode' supports the scalar beam response only; the "
-    "analytic full-efield 'short_dipole' beam requires rime."
-)
-
-#: The exact ``mmode_piecewise_spectrum`` code and message.
-MMODE_PIECEWISE_SPECTRUM_CODE: Final = "mmode_piecewise_spectrum"
-MMODE_PIECEWISE_SPECTRUM_MESSAGE: Final = (
-    "execution.simulator='mmode' does not yet support a piecewise power-law "
-    "point-source spectrum or spectral validity bounds; use rime."
-)
-
-#: The exact ``mmode_polarization_table`` code and message.
-MMODE_POLARIZATION_TABLE_CODE: Final = "mmode_polarization_table"
-MMODE_POLARIZATION_TABLE_MESSAGE: Final = (
-    "execution.simulator='mmode' does not yet support an independent "
-    "point-source polarization table; use rime."
+#: The exact ``mmode_gaussian_extent`` code and message.
+MMODE_GAUSSIAN_EXTENT_CODE: Final = "mmode_gaussian_extent"
+MMODE_GAUSSIAN_EXTENT_MESSAGE: Final = (
+    "execution.simulator='mmode' integrates a Gaussian source on its "
+    "orthographic tangent plane, and this source is too extended for it: its "
+    "quadrature reaches beyond the plane's hemisphere or needs more nodes than "
+    "the solver allows; use rime or a smaller source."
 )
 
 #: How many offending rows a morphology hint names before it only counts.
@@ -243,15 +191,12 @@ class MModeSimulator(VisibilitySimulator):
         source_names: Any = None,
         source_ids: Any = None,
     ) -> None:
-        """Reject Gaussian and malformed point-source shapes.
+        """Reject malformed point-source shapes.
 
-        The m-mode solver has no Gaussian envelope: a baseline-dependent
-        envelope is not one common sky field, so adding analytic
-        extended-source harmonics requires a design successor rather than a
-        runtime approximation.  Until then this is the stopgap that keeps a
-        Gaussian source from running as a point (owner decision D14).
-
-        Each row is classified from its two axes alone:
+        Gaussian sources are integrated by the solver as the quadrature cloud
+        of :func:`radiosim.core.mmode.solver.gaussian_cloud`.  A shape that is
+        neither a point nor a Gaussian is refused.  Each row is classified from
+        its two axes alone:
 
         * **malformed** -- an axis is not finite, an axis is negative, or the
           minor axis is positive while the major axis is zero;
@@ -259,9 +204,9 @@ class MModeSimulator(VisibilitySimulator):
           own rule for a Gaussian (``major_arcsec > 0``);
         * **point** -- both axes zero (either sign of zero).
 
-        The position angle is never read: on a zero-size source it changes
-        nothing, so a nonzero ``pa_deg`` alone is not a trigger.  The
-        parameter is accepted so callers can pass a whole morphology block.
+        The position angle is never read here: on a zero-size source it changes
+        nothing.  The parameter is accepted so callers can pass a whole
+        morphology block.
 
         Parameters
         ----------
@@ -275,8 +220,7 @@ class MModeSimulator(VisibilitySimulator):
         Raises
         ------
         radiosim.io.config_resolution.UnsupportedConfigError
-            With issue ``mmode_point_morphology`` for Gaussian rows and
-            ``mmode_point_morphology_malformed`` for malformed rows, each
+            With issue ``mmode_point_morphology_malformed`` for malformed rows,
             with its exact message and a hint naming the rows.
         """
         from radiosim.io.config_resolution import UnsupportedConfigError
@@ -377,22 +321,21 @@ class MModeSimulator(VisibilitySimulator):
         direction ledger; the authoritative complete frozen-direct
         gate then runs before any result exists.
 
-        Before ``solve_mmode`` is called, two stopgaps are checked here: the
-        point-source shapes (the D14 stopgap, :func:`point_morphology_issues`)
-        and the aperture-physics beams (:func:`aperture_physics_issues`).  A
-        refused input raises ``UnsupportedConfigError`` together with every
+        Before ``solve_mmode`` is called, malformed point-source shapes
+        (:func:`point_morphology_issues`) and Gaussian sources too extended for
+        the solver's quadrature cloud (``mmode_gaussian_extent``) are refused,
+        together with every
         public-scope issue ``solve_mmode`` would itself raise, so all refusals
-        are reported at once.  The checks live in this strategy, not in the
-        governed solver, so they guard ``Simulator.run()`` only: a direct call
-        to ``solve_mmode`` bypasses them.
+        are reported at once.  The check lives in this strategy, not in the
+        governed solver, so it guards ``Simulator.run()`` only: a direct call
+        to ``solve_mmode`` bypasses it.
 
         Raises
         ------
         radiosim.io.config_resolution.UnsupportedConfigError
-            If a point source is Gaussian or malformed
-            (``mmode_point_morphology``, ``mmode_point_morphology_malformed``),
-            if a beam carries aperture-physics support legs or a Zernike
-            surface (``mmode_aperture_physics``), or for any
+            If a point source has a malformed shape
+            (``mmode_point_morphology_malformed``), a Gaussian is too extended
+            (``mmode_gaussian_extent``), or for any
             ``mmode_public_*`` issue.
         radiosim.core.mmode.frame.MModeHorizonUnresolved
             If either horizon census cannot be certified.
@@ -404,19 +347,14 @@ class MModeSimulator(VisibilitySimulator):
         from radiosim.core.mmode import solver
         from radiosim.io.config_resolution import UnsupportedConfigError
 
-        stopgap = (
-            *_request_morphology_issues(request),
-            *aperture_physics_issues(request.beam_system.state.resolved.assignments),
-            *_request_fixed_polarization_issues(request),
-            *receptor_frame_issues(request.receptors),
-            *short_dipole_issues(request.beam_system.state.resolved.assignments),
-            *_request_spectrum_block_issues(request),
-        )
-        if stopgap:
+        shapes = _request_morphology_issues(request)
+        if not shapes:
+            shapes = _request_gaussian_extent_issues(request)
+        if shapes:
             public = solver._rejects_public_capability(  # pyright: ignore[reportPrivateUsage]
                 request
             )
-            raise UnsupportedConfigError([*cast("list[ConfigIssue]", public), *stopgap])
+            raise UnsupportedConfigError([*cast("list[ConfigIssue]", public), *shapes])
         return solver.solve_mmode(request)
 
 
@@ -477,7 +415,7 @@ def point_morphology_issues(
     source_names: Any = None,
     source_ids: Any = None,
 ) -> tuple[ConfigIssue, ...]:
-    """Return the D14 stopgap issues for one set of point-source shapes.
+    """Return the malformed-shape issue for one set of point-source shapes.
 
     See :meth:`MModeSimulator.validate_point_morphology` for the row rules.
     Row numbers are positions in the resolved point-source payload the solver
@@ -486,9 +424,8 @@ def point_morphology_issues(
     Returns
     -------
     tuple of ConfigIssue
-        At most one ``mmode_point_morphology`` and one
-        ``mmode_point_morphology_malformed`` issue, empty when every row is a
-        point.
+        At most one ``mmode_point_morphology_malformed`` issue, empty when
+        every row is a point or a Gaussian.
     """
     from radiosim.io.config import ConfigIssue
 
@@ -507,36 +444,89 @@ def point_morphology_issues(
         malformed = (
             ~finite | (major < 0.0) | (minor < 0.0) | ((major == 0.0) & (minor > 0.0))
         )
-        gaussian = ~malformed & (major > 0.0)
-    names = _labels(source_names, major.size)
-    ids = _labels(source_ids, major.size)
-    issues: list[ConfigIssue] = []
-    for mask, code, message, what in (
-        (
-            gaussian,
-            MMODE_POINT_MORPHOLOGY_CODE,
-            MMODE_POINT_MORPHOLOGY_MESSAGE,
-            "major axis > 0",
-        ),
-        (
-            malformed,
+    rows = np.flatnonzero(malformed)
+    if not rows.size:
+        return ()
+    return (
+        ConfigIssue(
+            "sky_model",
             MMODE_POINT_MORPHOLOGY_MALFORMED_CODE,
             MMODE_POINT_MORPHOLOGY_MALFORMED_MESSAGE,
-            "a malformed shape",
+            _row_hint(
+                rows,
+                "a malformed shape",
+                _labels(source_names, major.size),
+                _labels(source_ids, major.size),
+            ),
+            stage="unsupported",
         ),
-    ):
-        rows = np.flatnonzero(mask)
-        if rows.size:
-            issues.append(
-                ConfigIssue(
-                    "sky_model",
-                    code,
-                    message,
-                    _row_hint(rows, what, names, ids),
-                    stage="unsupported",
-                )
+    )
+
+
+def _request_gaussian_extent_issues(
+    request: SkySolveRequest,
+) -> tuple[ConfigIssue, ...]:
+    """Refuse Gaussian sources the solver's quadrature cloud cannot integrate.
+
+    Each Gaussian is built exactly as the solver builds it
+    (:func:`radiosim.core.mmode.solver.gaussian_cloud`, at the run's
+    wavenumber); a source whose cloud cannot be built is named.
+    """
+    from radiosim.core.mmode import solver
+    from radiosim.io.config import ConfigIssue
+
+    arrays = request.source_arrays
+    if arrays is None or arrays.get("major_arcsec") is None or request.mmode is None:
+        return ()
+    major = np.deg2rad(np.asarray(arrays["major_arcsec"], dtype=np.float64) / 3600.0)
+    rows = np.flatnonzero(major > 0.0)
+    if not rows.size:
+        return ()
+    minor_values = arrays.get("minor_arcsec")
+    minor = (
+        np.zeros_like(major)
+        if minor_values is None
+        else np.deg2rad(np.asarray(minor_values, dtype=np.float64) / 3600.0)
+    )
+    wavenumber = solver.gaussian_cloud_wavenumber(
+        lmax=int(request.mmode.lmax),
+        baseline_vectors_enu_m=np.asarray(request.instrument.baseline_vectors_enu_m),
+        diameters_m=np.asarray(request.instrument.diameters_m),
+        frequencies_hz=np.asarray(request.frequencies, dtype=np.float64),
+    )
+    ra = np.asarray(arrays["ra_rad"], dtype=np.float64)
+    dec = np.asarray(arrays["dec_rad"], dtype=np.float64)
+    failed: list[int] = []
+    for row in rows.tolist():
+        try:
+            _ = solver.gaussian_cloud(
+                ra_rad=float(ra[row]),
+                dec_rad=float(dec[row]),
+                major_fwhm_rad=float(major[row]),
+                minor_fwhm_rad=float(minor[row]),
+                position_angle_rad=0.0,
+                wavenumber_rad=wavenumber,
             )
-    return tuple(issues)
+        except ValueError:
+            failed.append(int(row))
+    if not failed:
+        return ()
+    point = getattr(request.sky_model, "point", None)
+    metadata = getattr(point, "metadata", None)
+    return (
+        ConfigIssue(
+            "sky_model",
+            MMODE_GAUSSIAN_EXTENT_CODE,
+            MMODE_GAUSSIAN_EXTENT_MESSAGE,
+            _row_hint(
+                np.asarray(failed),
+                "a Gaussian too extended for m-mode",
+                _labels(getattr(metadata, "source_name", None), ra.size),
+                _labels(getattr(metadata, "source_id", None), ra.size),
+            ),
+            stage="unsupported",
+        ),
+    )
 
 
 def _request_morphology_issues(request: SkySolveRequest) -> tuple[ConfigIssue, ...]:
@@ -559,210 +549,11 @@ def _request_morphology_issues(request: SkySolveRequest) -> tuple[ConfigIssue, .
     )
 
 
-def receptor_frame_issues(receptors: Any) -> tuple[ConfigIssue, ...]:
-    """Return the receptor-frame stopgap issue for a resolved receptor set.
-
-    The m-mode kernel's receptor matrix is constant in each direction's
-    celestial basis, which is the ``celestial`` frame.  ``az_za`` and
-    ``ludwig3`` need a per-direction rotation in the governed kernel (queue
-    row 103), so they are refused here until it lands.  An omitted frame keeps
-    the m-mode solver's celestial receptors, as before the setting existed.
-    """
-    from radiosim.io.config import ConfigIssue
-
-    frame = getattr(receptors, "frame", None)
-    if frame is None or frame == "celestial":
-        return ()
-    return (
-        ConfigIssue(
-            "receptors.frame",
-            MMODE_RECEPTOR_FRAME_CODE,
-            MMODE_RECEPTOR_FRAME_MESSAGE,
-            stage="unsupported",
-            hint=f"receptors.frame is {frame!r}.",
-        ),
-    )
-
-
-def short_dipole_issues(assignments: Sequence[Any]) -> tuple[ConfigIssue, ...]:
-    """Return the stopgap issue for antennas assigned the analytic short dipole.
-
-    The governed public-beam rule names the full-efield FITS subset and squint;
-    the analytic ``short_dipole`` is a full-efield beam the same way, so it is
-    refused here until the governed m-mode change gives m-mode 2x2 beams.
-    """
-    from radiosim.io.config import ConfigIssue
-
-    affected = [
-        assignment.antenna_id
-        for assignment in assignments
-        if getattr(getattr(assignment.definition, "model", None), "kind", None)
-        == "short_dipole"
-    ]
-    if not affected:
-        return ()
-    shown = ", ".join(repr(antenna.name) for antenna in affected[:_NAMED_ROWS])
-    if len(affected) > _NAMED_ROWS:
-        shown += f" and {len(affected) - _NAMED_ROWS} more"
-    return (
-        ConfigIssue(
-            "beams",
-            MMODE_SHORT_DIPOLE_CODE,
-            MMODE_SHORT_DIPOLE_MESSAGE,
-            stage="unsupported",
-            hint=f"Antennas assigned the short dipole: {shown}.",
-        ),
-    )
-
-
-def aperture_physics_issues(assignments: Sequence[Any]) -> tuple[ConfigIssue, ...]:
-    """Return the aperture-physics stopgap issue for resolved beam assignments.
-
-    No test checks the m-mode solver against an aperture-physics beam with
-    support legs or a Zernike surface, which make the beam depend on azimuth
-    (legs, modes with ``m != 0``) or complex (modes with even ``m``, including
-    ``m = 0``), so such a beam is refused under m-mode until the governed
-    m-mode change lifts it with a test.  A blockage with a central shadow and no
-    support legs is accepted: it is real and axisymmetric, and its m-mode
-    result was measured against the closed-form annular-pupil beam.
-
-    Parameters
-    ----------
-    assignments : sequence of ResolvedBeamAssignment
-        The resolved per-antenna beam assignments.
-
-    Returns
-    -------
-    tuple of ConfigIssue
-        One ``mmode_aperture_physics`` issue on ``beams.aperture_physics``
-        whose hint names the affected antennas (the first five, then a count)
-        and the refused children, or an empty tuple.
-    """
-    from radiosim.io.config import ConfigIssue
-
-    affected: list[Any] = []
-    legs: set[float] = set()
-    modes: set[tuple[int, int]] = set()
-    for assignment in assignments:
-        aperture = getattr(assignment, "aperture_physics", None)
-        if aperture is None:
-            continue
-        blockage = aperture.blockage
-        assignment_legs = () if blockage is None else blockage.support_legs
-        surface = aperture.zernike_surface
-        if not assignment_legs and surface is None:
-            continue
-        affected.append(assignment.antenna_id)
-        legs.update(leg.position_angle_deg for leg in assignment_legs)
-        if surface is not None:
-            modes.update((mode.n, mode.m) for mode in surface.modes)
-    if not affected:
-        return ()
-    named = [
-        f"number {antenna.number} ({antenna.name!r})"
-        for antenna in affected[:_NAMED_ROWS]
-    ]
-    rest = len(affected) - len(named)
-    listing = ", ".join(named) + (f", and {rest} more" if rest else "")
-    noun = "antenna" if len(affected) == 1 else "antennas"
-    children: list[str] = []
-    if legs:
-        angles = ", ".join(format(angle, "g") for angle in sorted(legs))
-        children.append(f"support legs at {angles} deg")
-    if modes:
-        pairs = ", ".join(f"({n}, {m})" for n, m in sorted(modes))
-        children.append(f"Zernike modes (n, m) {pairs}")
-    hint = (
-        f"{len(affected)} {noun} carry it: {listing}; refused: "
-        f"{' and '.join(children)}."
-    )
-    return (
-        ConfigIssue(
-            "beams.aperture_physics",
-            MMODE_APERTURE_PHYSICS_CODE,
-            MMODE_APERTURE_PHYSICS_MESSAGE,
-            hint,
-            stage="unsupported",
-        ),
-    )
-
-
-def _request_fixed_polarization_issues(
-    request: SkySolveRequest,
-) -> tuple[ConfigIssue, ...]:
-    """Refuse point sources whose polarization stays fixed in Jy.
-
-    The m-mode kernel scales every Stokes parameter of a power-law source with
-    Stokes I, so a row marked by ``fixed_polarization_mask`` would be solved
-    with a polarization spectrum it does not have.
-    """
-    from radiosim.io.config import ConfigIssue
-
-    arrays = request.source_arrays
-    if arrays is None:
-        return ()
-    mask = arrays.get("fixed_polarization_mask")
-    if mask is None or not bool(np.any(mask)):
-        return ()
-    return (
-        ConfigIssue(
-            "sky_model",
-            MMODE_FIXED_POLARIZATION_CODE,
-            MMODE_FIXED_POLARIZATION_MESSAGE,
-            f"{int(np.sum(mask))} source(s) carry it.",
-            stage="unsupported",
-        ),
-    )
-
-
-def _request_spectrum_block_issues(
-    request: SkySolveRequest,
-) -> tuple[ConfigIssue, ...]:
-    """Refuse a piecewise spectrum, validity bounds or a polarization table.
-
-    The m-mode kernel evaluates one power law per source from
-    ``spectral_index``; a piecewise row carries the index of its reference
-    segment there, so it would be solved as that single power law. Support
-    belongs to the combined governed m-mode change (queue row 103).
-    """
-    from radiosim.io.config import ConfigIssue
-
-    arrays = request.source_arrays
-    if arrays is None:
-        return ()
-    issues: list[ConfigIssue] = []
-    piecewise = arrays.get("piecewise")
-    if piecewise is not None:
-        issues.append(
-            ConfigIssue(
-                "sky_model",
-                MMODE_PIECEWISE_SPECTRUM_CODE,
-                MMODE_PIECEWISE_SPECTRUM_MESSAGE,
-                f"{int(np.sum(piecewise.piecewise_rows))} piecewise and "
-                f"{int(np.sum(piecewise.bounded_rows))} bounded source(s).",
-                stage="unsupported",
-            )
-        )
-    table = arrays.get("polarization_table")
-    if table is not None:
-        issues.append(
-            ConfigIssue(
-                "sky_model",
-                MMODE_POLARIZATION_TABLE_CODE,
-                MMODE_POLARIZATION_TABLE_MESSAGE,
-                f"{int(np.sum(table.table_rows))} source(s) carry one.",
-                stage="unsupported",
-            )
-        )
-    return tuple(issues)
-
-
 def static_public_capability_issues(
     *,
     sky_representation: str,
     jones: ResolvedJonesTerms | None,
     beam_assignments: ResolvedBeamState | None,
-    receptors: Any = None,
 ) -> tuple[ConfigIssue, ...]:
     """Return the m-mode public-scope rejections the document alone decides.
 
@@ -776,9 +567,7 @@ def static_public_capability_issues(
     therefore decides on the requested representation alone, which is
     complete: under ``point_sources`` setup refuses any sky that would still
     carry a HEALPix payload.  The spectrum rule reads the loaded point-source
-    columns, so it cannot fire here and is applied at ``run()``.  The
-    aperture-physics stopgap (:func:`aperture_physics_issues`) needs only the
-    resolved beam assignments, so it is applied here as well.
+    columns, so it cannot fire here and is applied at ``run()``.
 
     Parameters
     ----------
@@ -791,16 +580,11 @@ def static_public_capability_issues(
     beam_assignments : ResolvedBeamState or None
         The resolved per-antenna beam assignments (no beam file opened), or
         ``None`` when they did not resolve; the beam rule is then not applied.
-    receptors : ResolvedReceptorSet or None
-        The resolved receptor set, or ``None`` when it did not resolve; the
-        receptor-frame rule is then not applied.
 
     Returns
     -------
     tuple of ConfigIssue
-        The ``mmode_public_*`` issues and any ``mmode_aperture_physics``,
-        ``mmode_short_dipole`` or ``mmode_receptor_frame`` issue, empty when
-        none applies.
+        The ``mmode_public_*`` issues, empty when none applies.
     """
     from types import SimpleNamespace
 
@@ -821,16 +605,4 @@ def static_public_capability_issues(
     issues = solver._rejects_public_capability(  # pyright: ignore[reportPrivateUsage]
         cast("SkySolveRequest", view)
     )
-    aperture = (
-        ()
-        if beam_assignments is None
-        else (
-            *aperture_physics_issues(beam_assignments.assignments),
-            *short_dipole_issues(beam_assignments.assignments),
-        )
-    )
-    return (
-        *cast("list[ConfigIssue]", issues),
-        *aperture,
-        *receptor_frame_issues(receptors),
-    )
+    return tuple(cast("list[ConfigIssue]", issues))

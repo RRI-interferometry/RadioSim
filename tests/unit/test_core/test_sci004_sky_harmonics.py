@@ -52,12 +52,12 @@ import math
 
 import numpy as np
 
-HARMONIC_CONVENTION = "radiosim.shaw-polarized-harmonics.v1"
+HARMONIC_CONVENTION = "radiosim.shaw-polarized-harmonics.v2"
 TANGENT_FRAME_SCHEMA = "radiosim.sky-tangent-polarization.v1"
 
 #: Science field order and its spin labels.
 FIELD_ORDER: tuple[str, ...] = ("I", "+2", "-2", "V")
-SPIN_ORDER: tuple[int, ...] = (0, 2, -2, 0)
+SPIN_ORDER: tuple[int, ...] = (0, -2, 2, 0)  # Q_H + i U_H is spin -2 (v2)
 
 #: Analytic complex128 residual limit.
 ANALYTIC_RESIDUAL_LIMIT = 5e-12
@@ -235,13 +235,14 @@ def test_a_full_stokes_point_delta_has_the_closed_form_coefficients() -> None:
         expected = {
             "I": intensity * scalar,
             "V": v * scalar,
+            # v2 pairing: Q_H + i U_H in spin -2, its conjugate in spin +2.
             "+2": plus
             * np.conjugate(
-                _spin_two_closed_form(2, degree, order, colatitude, longitude)
+                _spin_two_closed_form(-2, degree, order, colatitude, longitude)
             ),
             "-2": minus
             * np.conjugate(
-                _spin_two_closed_form(-2, degree, order, colatitude, longitude)
+                _spin_two_closed_form(2, degree, order, colatitude, longitude)
             ),
         }
         for field in FIELD_ORDER:
@@ -329,7 +330,7 @@ def test_a_polarized_healpix_map_uses_the_exact_pixel_measure() -> None:
     for order in range(-min(degree, MMAX), min(degree, MMAX) + 1):
         plus_basis = np.asarray(
             [
-                _spin_two_closed_form(2, degree, order, float(t), float(p))
+                _spin_two_closed_form(-2, degree, order, float(t), float(p))
                 for t, p in zip(theta, phi, strict=True)
             ],
             dtype=np.complex128,
@@ -341,7 +342,7 @@ def test_a_polarized_healpix_map_uses_the_exact_pixel_measure() -> None:
 
         minus_basis = np.asarray(
             [
-                _spin_two_closed_form(-2, degree, order, float(t), float(p))
+                _spin_two_closed_form(2, degree, order, float(t), float(p))
                 for t, p in zip(theta, phi, strict=True)
             ],
             dtype=np.complex128,

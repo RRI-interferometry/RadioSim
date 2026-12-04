@@ -1,14 +1,13 @@
-"""m-mode refuses aperture-physics legs and surfaces until a test covers them.
+"""m-mode with aperture-physics beams: legs, surfaces and blockages run.
 
 ``beams.aperture_physics`` support legs make the beam non-axisymmetric, and a
-Zernike surface makes it non-axisymmetric (``m != 0``) or complex (``m = 0``);
-no test checks the m-mode solver against such a beam.  Under
-``execution.simulator: mmode`` the public ``Simulator.run()`` path refuses
-them with ``mmode_aperture_physics`` before any solver computation, and
-``radiosim validate`` reports it from the document.  A blockage with a central
-shadow and no legs is real and axisymmetric; it still runs, and its m-mode
-cube is checked here against the same run fed the closed-form annular-pupil
-beam.
+Zernike surface makes it non-axisymmetric (``m != 0``) or complex (``m = 0``).
+The m-mode kernel takes any scalar response ``e I2`` from the beam system, so
+such beams reach the solver; here the horizon-free harmonic path is held to an
+independent direct sum at machine precision for legs and a surface together
+(the far field of a planar aperture depends on the direction cosines alone, so
+the ablation's ``abs(alt)`` continuation of it is exact).  A blockage with a
+central shadow is also checked against the closed-form annular-pupil beam.
 
 The expensive pipeline is replaced by a sentinel wherever only the gate is
 under test.
@@ -16,6 +15,7 @@ under test.
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import Any
 
@@ -25,19 +25,16 @@ from click.testing import CliRunner
 
 from radiosim import Simulator
 from radiosim.cli.main import cli
-from radiosim.io.config_resolution import UnsupportedConfigError
 from tests.fixtures.configs import valid_config_mapping, write_config_yaml
+from tests.support import mmode_oracle as oracle
+from tests.unit.test_core.test_mmode_receptor_frames import (
+    MACHINE_LIMIT,
+    mmode_mapping,
+    oracle_sources,
+)
 from tests.unit.test_simulator.test_mmode_public_capabilities import (
     PipelineReached,
     _mapping,  # pyright: ignore[reportPrivateUsage]
-)
-
-#: Written out here, not imported, so a reworded production message fails.
-APERTURE_CODE = "mmode_aperture_physics"
-APERTURE_MESSAGE = (
-    "execution.simulator='mmode' does not yet support beams.aperture_physics "
-    "support legs or a Zernike surface; use rime or remove them. A central "
-    "blockage alone is supported."
 )
 
 _LEGS = [
@@ -92,119 +89,70 @@ def _mmode_mapping(tmp_path: Path, beams: dict[str, Any]) -> dict[str, Any]:
     return mapping
 
 
-def _refused(
-    tmp_path: Path, calls: list[Any], mapping: dict[str, Any]
-) -> UnsupportedConfigError:
-    simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
-    with pytest.raises(UnsupportedConfigError) as raised:
-        simulator.run(progress=False)
-    assert calls == []
-    assert simulator.result is None
-    return raised.value
-
-
-def _only(error: UnsupportedConfigError) -> Any:
-    matching = [issue for issue in error.issues if issue.code == APERTURE_CODE]
-    assert len(matching) == 1, [issue.code for issue in error.issues]
-    issue = matching[0]
-    assert issue.path == "beams.aperture_physics"
-    assert issue.stage == "unsupported"
-    assert issue.message == APERTURE_MESSAGE
-    return issue
-
-
 @pytest.mark.parametrize(
-    ("beams", "refused"),
+    "beams",
     [
-        (_beams(legs=_LEGS), "support legs at 0, 180 deg"),
-        (_beams(legs=_LEGS[:1]), "support legs at 0 deg"),
-        (_beams(central=None, modes=[_COMA]), "Zernike modes (n, m) (3, 1)"),
-        (_beams(central=None, modes=[_DEFOCUS]), "Zernike modes (n, m) (2, 0)"),
-        (
-            _beams(legs=_LEGS, modes=[_COMA, _DEFOCUS]),
-            "support legs at 0, 180 deg and Zernike modes (n, m) (2, 0), (3, 1)",
-        ),
+        _beams(legs=_LEGS),
+        _beams(legs=_LEGS[:1]),
+        _beams(central=None, modes=[_COMA]),
+        _beams(central=None, modes=[_DEFOCUS]),
+        _beams(legs=_LEGS, modes=[_COMA, _DEFOCUS]),
     ],
     ids=["two_legs", "one_leg", "coma", "defocus", "legs_and_surface"],
 )
-def test_aperture_legs_and_surfaces_are_refused_by_antenna_before_computation(
-    tmp_path: Path,
-    pipeline_sentinel: list[Any],
-    beams: dict[str, Any],
-    refused: str,
-) -> None:
-    error = _refused(tmp_path, pipeline_sentinel, _mmode_mapping(tmp_path, beams))
-    issue = _only(error)
-    assert issue.hint == (
-        "2 antennas carry it: number 0 ('ANT0'), number 1 ('ANT1'); "
-        f"refused: {refused}."
-    )
-    assert [i.code for i in error.issues] == [APERTURE_CODE]
-
-
-def test_a_large_array_names_five_antennas_and_counts_the_rest(
-    tmp_path: Path, pipeline_sentinel: list[Any]
-) -> None:
-    mapping = _mmode_mapping(tmp_path, _beams(modes=[_COMA]))
-    rows = "".join(f"ANT{i} {i} 0 {14.0 * i} 0.0 0.0 14.0\n" for i in range(7))
-    Path(mapping["instrument"]["source"]["path"]).write_text(
-        "Name Number BeamID E N U Diameter\n" + rows
-    )
-    issue = _only(_refused(tmp_path, pipeline_sentinel, mapping))
-    assert issue.hint == (
-        "7 antennas carry it: number 0 ('ANT0'), number 1 ('ANT1'), "
-        "number 2 ('ANT2'), number 3 ('ANT3'), number 4 ('ANT4'), and 2 more; "
-        "refused: Zernike modes (n, m) (3, 1)."
-    )
-
-
-def test_the_aperture_refusal_joins_the_other_public_refusals(
-    tmp_path: Path, pipeline_sentinel: list[Any]
-) -> None:
-    mapping = _mmode_mapping(tmp_path, _beams(legs=_LEGS))
-    mapping["jones"] = {"G": {"amplitude_error": 0.02}}
-    error = _refused(tmp_path, pipeline_sentinel, mapping)
-    assert [i.code for i in error.issues] == [APERTURE_CODE, "mmode_public_jones"]
-
-
-def test_a_central_blockage_alone_still_reaches_the_solver(
-    tmp_path: Path, pipeline_sentinel: list[Any]
+def test_aperture_legs_and_surfaces_reach_the_solver(
+    tmp_path: Path, pipeline_sentinel: list[Any], beams: dict[str, Any]
 ) -> None:
     simulator = Simulator.from_mapping(
-        _mmode_mapping(tmp_path, _beams()), base_dir=tmp_path
+        _mmode_mapping(tmp_path, beams), base_dir=tmp_path
     )
     with pytest.raises(PipelineReached):
         simulator.run(progress=False)
     assert len(pipeline_sentinel) == 1
 
 
-def test_validate_refuses_aperture_legs_from_the_document(tmp_path: Path) -> None:
+def test_validate_accepts_aperture_legs_under_mmode(tmp_path: Path) -> None:
     config_path = write_config_yaml(
         tmp_path, _mmode_mapping(tmp_path, _beams(legs=_LEGS)), name="legs.yaml"
     )
     result = CliRunner().invoke(cli, ["validate", str(config_path)])
-    assert result.exit_code == 1, result.output
-    flattened = " ".join(result.output.split())
-    assert APERTURE_MESSAGE in flattened
-    assert "number 0 ('ANT0'), number 1 ('ANT1')" in flattened
+    assert result.exit_code == 0, result.output
+    assert "mmode_aperture_physics" not in result.output
 
 
-def test_the_frozen_message_table_holds_the_stopgap_codes() -> None:
-    from radiosim.io.config import MMODE_ISSUE_MESSAGES
-    from radiosim.simulator import mmode
-
-    assert MMODE_ISSUE_MESSAGES[APERTURE_CODE] == APERTURE_MESSAGE
-    assert (
-        MMODE_ISSUE_MESSAGES["mmode_point_morphology_malformed"]
-        == mmode.MMODE_POINT_MORPHOLOGY_MALFORMED_MESSAGE
+def test_legs_and_a_surface_on_mmode_match_the_independent_direct_sum(
+    tmp_path: Path,
+) -> None:
+    mapping = mmode_mapping(tmp_path, polarized=False)
+    mapping["beams"] = _beams(legs=_LEGS, modes=[_COMA, _DEFOCUS])
+    simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
+    simulator.setup()
+    request = simulator.build_solve_request()
+    cube, info = oracle.mmode_horizon_free_cube(request, lmax=24, nside=16)
+    expected = oracle.direct_oracle_cube(
+        request,
+        info["grid"],
+        info["frame"],
+        sources=oracle_sources(polarized=False),
+        receptor_frame="celestial",
     )
-    assert (
-        MMODE_ISSUE_MESSAGES["mmode_point_morphology"]
-        == mmode.MMODE_POINT_MORPHOLOGY_MESSAGE
+    assert oracle.relative(cube, expected) < MACHINE_LIMIT
+    # The legs and surface matter: without them the cube moves by over 1e-3.
+    plain = mmode_mapping(tmp_path / "plain", polarized=False)
+    plain["beams"] = {
+        "mode": "analytic",
+        "model": {"kind": "circular_aperture", "taper": {"kind": "uniform"}},
+    }
+    simulator = Simulator.from_mapping(plain, base_dir=tmp_path / "plain")
+    simulator.setup()
+    unblocked, _ = oracle.mmode_horizon_free_cube(
+        simulator.build_solve_request(), lmax=24, nside=16
     )
+    assert oracle.relative(unblocked, cube) > 1e-3
+    assert math.isfinite(float(np.max(np.abs(cube))))
 
 
-# --- the real solver: the exempted central blockage ---------------------------
+# --- the real solver: a central blockage ---------------------------
 
 _C = 299792458.0
 _D = 2.5
@@ -279,7 +227,7 @@ def _compact_mapping(tmp_path: Path) -> dict[str, Any]:
         "mmode": {
             "convention": "radiosim.mmode-forward.v1",
             "frame_model": "radiosim.frozen-cirs-rigid-era.v1",
-            "harmonic_convention": "radiosim.shaw-polarized-harmonics.v1",
+            "harmonic_convention": "radiosim.shaw-polarized-harmonics.v2",
             "lmax": 16,
             "mmax": 16,
             "quadrature_nside": 8,

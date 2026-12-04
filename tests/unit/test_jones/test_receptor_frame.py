@@ -503,18 +503,3 @@ def test_celestial_builds_no_frame_term_and_az_za_on_fixed_equals_alt_az(
         sky_sources=_POLARIZED_SKY,
     ).run(progress=False)
     assert np.array_equal(fixed.visibilities, altaz.visibilities)
-
-
-def test_mmode_refuses_frames_other_than_celestial() -> None:
-    from types import SimpleNamespace
-
-    from radiosim.simulator.mmode import (
-        MMODE_RECEPTOR_FRAME_CODE,
-        receptor_frame_issues,
-    )
-
-    for frame in ("az_za", "ludwig3"):
-        issues = receptor_frame_issues(SimpleNamespace(frame=frame))
-        assert [issue.code for issue in issues] == [MMODE_RECEPTOR_FRAME_CODE]
-    for frame in (None, "celestial"):
-        assert receptor_frame_issues(SimpleNamespace(frame=frame)) == ()

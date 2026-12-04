@@ -34,8 +34,9 @@ The current `Simulator` path supports:
 - point-source, HEALPix, or `hybrid` (summed point + HEALPix) direct-sum
   simulation;
 - the `execution.simulator: mmode` full-sidereal m-mode forward model
-  (scalar and full Stokes) for point-source skies with simple power-law
-  spectra, scalar beams, and no optional Jones terms, computed on NumPy;
+  (scalar and full Stokes) for point and Gaussian skies with power-law or
+  piecewise power-law spectra, scalar and full-efield beams, every receptor
+  frame, and no optional Jones terms, computed on NumPy;
 - a typed `jones:` section carrying gains (G), bandpass (B), cable reflection
   (Rc), instrumental delay (Kd), cross-hand phase and delay (X), polarization
   leakage (D), troposphere (T), ionosphere (Z), and the two
@@ -53,8 +54,7 @@ frequency- or time-dependent receptor basis, and arbitrary polarized BeamFITS
 variants. At `run()`, before solver computation, m-mode raises
 `UnsupportedConfigError` for a HEALPix-bearing sky, optional Jones terms,
 sampled per-channel Stokes spectra, log-polynomial spectra, nonzero intrinsic
-rotation measure, or a non-scalar beam (`beams.squint` or
-`normalization: uvbeam_peak_common_v1`). These payload checks run after setup;
+rotation measure, or `beams.squint`. These payload checks run after setup;
 config validation alone does not establish m-mode support. Use `rime` for those
 inputs. Heterogeneous beams are active in both direct-sum visibility paths;
 observability requires an explicit canonical reference antenna unless all

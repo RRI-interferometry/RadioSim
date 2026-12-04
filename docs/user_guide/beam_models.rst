@@ -234,8 +234,8 @@ tilts the pair with the beam frame.
 Rules: linear receptors only; a ``fixed`` or unspecified mount only
 (``FullEfieldMountError`` otherwise); ``receptors.frame`` does not rotate it,
 so a polarized sky needs no frame for it; ``squint``, ``surface_error`` and
-``aperture_physics`` are refused (a bare dipole has no reflector); the
-``mmode`` solver refuses it (``mmode_short_dipole``). The name was used before
+``aperture_physics`` are refused (a bare dipole has no reflector); both
+solvers run it. The name was used before
 by a removed *scalar* beam type; see :doc:`../migration_guide`.
 
 Verification: the native field equals pyuvdata's ``ShortDipoleBeam`` to
@@ -636,10 +636,10 @@ DOI 10.1109/PROC.1966.4784).
 An absent ``aperture_physics`` block changes nothing at all — the same resolved
 configuration, fingerprints, result bytes and logs as before.
 
-Under ``execution.simulator: mmode``, ``Simulator.run()`` refuses support legs
-and a Zernike surface (``mmode_aperture_physics``) until a test checks the
-m-mode solver against such beams; a central blockage alone runs. See
-:doc:`configuration`.
+The ``mmode`` solver runs blockages, support legs and Zernike surfaces; its
+horizon-free harmonic path matches an independent direct sum for two legs with
+a coma and a defocus mode to 3.8e-14 of the largest visibility (``lmax = 24``;
+see :doc:`configuration`).
 
 .. _stage2-beam-squint:
 

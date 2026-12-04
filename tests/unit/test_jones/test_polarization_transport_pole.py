@@ -59,29 +59,39 @@ def _oracle_angle(
         (-np.sin(lat) * np.cos(lon), -np.sin(lat) * np.sin(lon), np.cos(lat)), axis=1
     )
 
-    def image(step: float) -> np.ndarray:
-        vector = np.cos(step) * position + np.sin(step) * north
+    east = np.stack((-np.sin(lon), np.cos(lon), np.zeros_like(lon)), axis=1)
+
+    def image(step: float, tangent: np.ndarray) -> np.ndarray:
+        vector = np.cos(step) * position + np.sin(step) * tangent
         spherical = CartesianRepresentation(vector.T).represent_as(
             UnitSphericalRepresentation
         )
         coordinates = SkyCoord(spherical, frame=frame)
         return coordinates.transform_to(horizontal).cartesian.xyz.value.T
 
-    steps = (2.0**-9, 2.0**-10, 2.0**-11)
-    central = [(image(h) - image(-h)) / (2 * np.sin(h)) for h in steps]
-    fourth = [(4 * central[1] - central[0]) / 3, (4 * central[2] - central[1]) / 3]
-    derivative = (16 * fourth[1] - fourth[0]) / 15
-    centre = image(0.0)
+    def derivative_along(tangent: np.ndarray) -> np.ndarray:
+        steps = (2.0**-9, 2.0**-10, 2.0**-11)
+        central = [
+            (image(h, tangent) - image(-h, tangent)) / (2 * np.sin(h)) for h in steps
+        ]
+        fourth = [(4 * central[1] - central[0]) / 3, (4 * central[2] - central[1]) / 3]
+        return (16 * fourth[1] - fourth[0]) / 15
+
+    derivative = derivative_along(north)
+    east_derivative = derivative_along(east)
+    centre = image(0.0, north)
     latitude = location.lat.rad
     pole = np.array([np.cos(latitude), 0.0, np.sin(latitude)])
     operational_north = pole - (centre @ pole)[:, None] * centre
     operational_north /= np.linalg.norm(operational_north, axis=1)[:, None]
     # AltAz Cartesian axes are (North, East, Up), so East = centre x North.
     operational_east = np.cross(centre, operational_north)
-    return np.arctan2(
-        np.sum(derivative * operational_east, axis=1),
-        np.sum(derivative * operational_north, axis=1),
-    )
+    # The rotation part of the tangent map (owner decision R2).
+    a = np.sum(derivative * operational_north, axis=1)
+    c = np.sum(derivative * operational_east, axis=1)
+    b = np.sum(east_derivative * operational_north, axis=1)
+    d = np.sum(east_derivative * operational_east, axis=1)
+    return np.arctan2(c - b, a + d)
 
 
 def _wrapped(angle: np.ndarray) -> np.ndarray:

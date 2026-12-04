@@ -2492,6 +2492,10 @@ _WORKLOAD_SHAPES: dict[str, tuple[int, ...]] = {
 # rounded (exact rational arithmetic, one rounding): the cubes moved by at most
 # 4.1e-16 relative, in 12 to 24 of 48 cells; their linux-64 and osx-64 cells
 # were not re-measured for this change either.
+# None of these cells moved when the Q/U transport angle became the physical
+# rotation of the catalogue basis (the rotation part of the tangent map; owner
+# decision R2, queue rows 103 and 113): the polarized workloads here run under
+# the zero-angle transport ablation, so the angle is replaced, not computed.
 _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "healpix_polarized": {
         "linux-64-py311": (
@@ -2701,6 +2705,11 @@ _GAUSSIAN_PRE_PROJECTION_DIGESTS: dict[str, tuple[str, ...]] = {
 # rounded (exact rational arithmetic, one rounding): the cubes moved by at most
 # 4.1e-16 relative, in 12 to 24 of 48 cells; their linux-64 and osx-64 cells
 # were not re-measured for this change either.
+# None of these cells moved when the Q/U transport angle became the physical
+# rotation of the catalogue basis (the rotation part of the tangent map; owner
+# decision R2, queue rows 103 and 113): their test replaces the exact tangent
+# derivative with the earlier finite differences, whose angle is the image of
+# North alone, so the angle these cells pin is unchanged.
 _POLARIZED_TRANSPORT_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "healpix_polarized": {
         "linux-64-py311": (
@@ -2813,13 +2822,15 @@ _EFIELD_ZERO_SKY_FRAME_DIGESTS: dict[str, tuple[str, ...]] = {
 # The ``osx-arm64-py312`` cells were re-measured (two fresh processes) when the
 # rime solvers began running under the pinned offline IERS table.
 # Every cell was re-measured (two fresh processes each) when the tangent
-# derivative became exact.
+# derivative became exact, and again on 2026-12-03 when the Q/U transport angle
+# became the rotation part of the tangent map (the cube moved by 2.7e-10 of its
+# peak).
 _EFIELD_SKY_FRAME_PRODUCTION_DIGESTS: dict[str, tuple[str, ...]] = {
     "osx-arm64-py311": (
-        "a1f8149272b379a98d1d014530fcd6e2e72430944c259b8a0ce98484990aa1f5",
+        "c645c31640c8c3428020263ba9e655cdce0b0ec27db53ded04eaf8acdcde8be2",
     ),
     "osx-arm64-py312": (
-        "a1f8149272b379a98d1d014530fcd6e2e72430944c259b8a0ce98484990aa1f5",
+        "c645c31640c8c3428020263ba9e655cdce0b0ec27db53ded04eaf8acdcde8be2",
     ),
 }
 
@@ -2964,13 +2975,19 @@ def test_corrected_polarized_transport_pre_exact_taper_fingerprints(
 # rounded (exact rational arithmetic, one rounding): the cubes moved by at most
 # 4.1e-16 relative, in 12 to 24 of 48 cells; their linux-64 and osx-64 cells
 # were not re-measured for this change either.
+# Every polarized cell (and the Gaussian one, whose source is polarized) was
+# re-measured on 2026-12-03 (two fresh processes, osx-arm64 py311 and py312)
+# when the Q/U transport angle became the physical rotation of the catalogue
+# basis (the rotation part of the tangent map) instead of the image of North
+# alone (owner decision R2, queue rows 103 and 113): the cubes moved by 2.7e-10
+# to 4.9e-10 of their peak.  Other platform cells still need a measurement.
 _EXACT_TAPER_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "healpix_polarized": {
         "osx-arm64-py311": (
-            "6a40c8c4d3796a384235e15aacfdabaaad75d448a75a0a2a3369f2be206edfd5",
+            "5b0f8699ba10720b8649d09929955890fa7394b7dae08484b045a7740455d0df",
         ),
         "osx-arm64-py312": (
-            "fef7a21adecd7a299b38202f8eacb0383e88183dd166a430f689734b7c5fc9a2",
+            "f28922c360932041f86fe4a2e9ac0b700fc71c49d879987355f49867c8da1750",
         ),
     },
     "healpix_scalar": {
@@ -2983,34 +3000,34 @@ _EXACT_TAPER_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     },
     "heterogeneous_receptor_bases": {
         "osx-arm64-py311": (
-            "404945a3b262d4eb4396cff93da8248056d575ced57e001ba5e75d2fd15bc7db",
+            "a60a6ca9f350d9b4359c163d20cf07b96291cb7216487f64d138dcae1ea87499",
         ),
         "osx-arm64-py312": (
-            "404945a3b262d4eb4396cff93da8248056d575ced57e001ba5e75d2fd15bc7db",
+            "a60a6ca9f350d9b4359c163d20cf07b96291cb7216487f64d138dcae1ea87499",
         ),
     },
     "point_gaussian_morphology": {
         "osx-arm64-py311": (
-            "f37580e2d78688819dbdcdf77c256901ec3a1f397b558641758bf6c5bb9036e3",
+            "a8bde5b8e0a816558bbacc679d9b8e618498048f48c13c1c5d15af2fad745fb6",
         ),
         "osx-arm64-py312": (
-            "f37580e2d78688819dbdcdf77c256901ec3a1f397b558641758bf6c5bb9036e3",
+            "a8bde5b8e0a816558bbacc679d9b8e618498048f48c13c1c5d15af2fad745fb6",
         ),
     },
     "point_polarized_2times": {
         "osx-arm64-py311": (
-            "ff8567596ef7ce221b6908e3a1c1924839b479c55786f113af51e4b68672a286",
+            "b6155735aa6a24080fca3b44527d80f9b972aa79b7971dc5bca102c185b46408",
         ),
         "osx-arm64-py312": (
-            "ff8567596ef7ce221b6908e3a1c1924839b479c55786f113af51e4b68672a286",
+            "b6155735aa6a24080fca3b44527d80f9b972aa79b7971dc5bca102c185b46408",
         ),
     },
     "point_squint_rotated_linear_receptor": {
         "osx-arm64-py311": (
-            "408f66cc91937b5123675e9a9e3b2932a4e94ccdfa61ab941a824f53fbaa6450",
+            "69e31e6235e6acd0a4446a8b97fcdb1ddd96d0734cf1f88bc67cd6b4bf84f638",
         ),
         "osx-arm64-py312": (
-            "408f66cc91937b5123675e9a9e3b2932a4e94ccdfa61ab941a824f53fbaa6450",
+            "69e31e6235e6acd0a4446a8b97fcdb1ddd96d0734cf1f88bc67cd6b4bf84f638",
         ),
     },
     "point_unpolarized_1time_2freq": {

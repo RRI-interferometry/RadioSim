@@ -31,7 +31,7 @@ def _mapping(
             "mmode": {
                 "convention": "radiosim.mmode-forward.v1",
                 "frame_model": "radiosim.frozen-cirs-rigid-era.v1",
-                "harmonic_convention": "radiosim.shaw-polarized-harmonics.v1",
+                "harmonic_convention": "radiosim.shaw-polarized-harmonics.v2",
                 "lmax": lmax,
                 "mmax": mmax,
                 "quadrature_nside": nside,

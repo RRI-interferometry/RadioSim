@@ -47,6 +47,7 @@ import hashlib
 import math
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from fractions import Fraction
 from pathlib import Path
 from types import MappingProxyType
@@ -789,12 +790,27 @@ class KernelContext:
     baseline_vectors_enu_m: np.ndarray
     frequencies_hz: np.ndarray
     time_mjd: float
-    #: The constant per-antenna ``M_p = H_p C_p``, in solver row order.
-    #: The chain's ``P`` term is exactly the identity for the shipped mounts, so
-    #: this is the whole direction-independent factor of ``J_{p,NE}``.
+    #: The constant per-antenna ``M_p = H_p C_p``, in solver row order: the
+    #: whole direction-independent factor of ``J_{p,NE}``.  A ground-fixed
+    #: antenna's direction-dependent frame map is :func:`_frozen_basis_maps`'s.
     receptor_matrices: tuple[Any, ...] = ()
     #: The run's four resolved row-major correlation labels.
     correlation_labels: tuple[str, ...] = ()
+    #: The dish diameters in metres, in solver row order.
+    diameters_m: np.ndarray = dataclass_field(default_factory=lambda: np.zeros(0))
+    #: The receptor-frame term ``P`` of ``receptors.frame`` (``az_za`` or
+    #: ``ludwig3``), the one the direct solver builds, or ``None`` when it
+    #: rotates no antenna.
+    frame_term: Any = None
+    #: Per antenna row: whether its beam carries its own feed frame (a
+    #: full-efield FITS beam or the analytic short dipole).
+    full_efield: tuple[bool, ...] = ()
+    #: The site's geodetic latitude, the operational pole's.
+    latitude_rad: float = 0.0
+    #: The frozen ``CIRS(t0)`` pole in topocentric ``(E, N, U)``.
+    frozen_pole_enu: np.ndarray = dataclass_field(
+        default_factory=lambda: np.array([0.0, 0.0, 1.0])
+    )
 
     @property
     def n_baselines(self) -> int:
@@ -854,14 +870,15 @@ def section6_kernel(
     With the bridge ``J_{\theta\phi}=J_{NE}D`` the bracket is exactly
     ``[J_{p,NE}(D P^X D)J^H_{q,NE}]_c``, and ``J_{NE}`` is anchored to the
     direct RIME: the chain's direction-independent terms -- the
-    resolved receptor factors ``M_p = H_p C_p`` among them -- right-multiply the
-    celestial ``(North, East)`` coherency as **constant** matrices in that same
-    basis, while every mount-dependent tangent rotation belongs to the ``P``
-    term, which is exactly the identity for the shipped ``fixed`` and
-    unspecified mounts.  So ``J_{p,NE}(\hat n) = M_p E_p(\hat n)`` and no
-    transport angle enters the kernel: constant cells are constant coefficients
-    on spin-weighted fields, which preserves the integrand's spin weight and
-    keeps the spin-``+-2`` quadrature spectrally exact.
+    resolved receptor factors ``M_p = H_p C_p`` among them -- act as
+    **constant** matrices on the frozen ``CIRS(t0)`` ``(North, East)`` pair of
+    each direction, and a receptor fixed to the ground adds the
+    direction-dependent map ``B_p`` of :func:`_frozen_basis_maps`:
+    ``J_{p,NE}(\hat n) = M_p E_p(\hat n) B_p(\hat n)``.  The cells are
+    components in the frozen pair, so each field integrand keeps its spin
+    weight whatever ``B_p`` does; how fast the harmonic sum converges depends
+    on where the receptor frame is singular (the celestial poles for
+    ``celestial``, the zenith for ``az_za``).
 
     Omitting ``M_p`` is harmless only for Stokes ``I`` under a unitary receptor
     -- ``M P^I M^H = (1/2) M M^H = (1/2) I_2`` -- and is wrong for every
@@ -923,6 +940,7 @@ def section6_kernel(
         raise ValueError(f"unsupported Stokes kernel components {sorted(unknown)}")
     bridged = bridged_stokes_matrices()
     receptors = tuple(context.receptor_matrices)
+    bases = _frozen_basis_maps(context, directions, horizon=horizon)
     kernels = {
         name: np.zeros((count, n_baselines, n_frequencies, 4), dtype=np.complex128)
         for name in requested
@@ -942,11 +960,17 @@ def section6_kernel(
             )
             for antenna_id in context.antenna_ids
         ]
-        # ``J_{p,NE} = M_p E_p`` -- the constant resolved receptor matrix times
-        # the sampled beam response, both in the celestial North/East basis.
+        # ``J_{p,NE} = M_p E_p B_p`` -- the constant resolved receptor matrix,
+        # the sampled beam response, and, for an antenna whose receptors are
+        # fixed to the ground, the map ``B_p`` from the frozen celestial basis
+        # into the basis its response is stated in (``_frozen_basis_maps``).
         antenna_jones = [
             response if index >= len(receptors) else receptors[index] @ response
             for index, response in enumerate(responses)
+        ]
+        antenna_jones = [
+            jones if basis is None else jones @ basis
+            for jones, basis in zip(antenna_jones, bases, strict=True)
         ]
         wavelength = _SPEED_OF_LIGHT_M_PER_S / frequency
         uvw = np.asarray(context.baseline_vectors_enu_m, dtype=np.float64) / wavelength
@@ -973,6 +997,172 @@ def section6_kernel(
     return kernels
 
 
+def _position_angle(
+    vector: np.ndarray, north: np.ndarray, east: np.ndarray
+) -> np.ndarray:
+    """Return the position angle of ``vector`` in an unnormalized pair.
+
+    ``north`` and ``east`` share one positive scale per row, so the angle is
+    exact without normalizing either, and finite at a pole (``0``).
+    """
+    return np.arctan2(np.sum(vector * east, axis=-1), np.sum(vector * north, axis=-1))
+
+
+def _tangent_pair(
+    pole: np.ndarray, directions: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return the unnormalized ``(North, East)`` pair of a pole at each direction.
+
+    ``North = p - (p.n) n`` and ``East = North x n``, both of length
+    ``|p x n|``: the pair the coherency is stated in for that pole.
+    """
+    north = pole[None, :] - (directions @ pole)[:, None] * directions
+    return north, np.cross(north, directions)
+
+
+def _frozen_basis_maps(
+    context: KernelContext, directions: np.ndarray, *, horizon: bool
+) -> list[np.ndarray | None]:
+    r"""Return each antenna's map from the frozen basis into its response basis.
+
+    The kernel states the coherency in the frozen ``CIRS(t0)`` North/East pair of
+    each direction ``n`` (the spin expansions' basis).  Receptors that follow the
+    sky (the ``celestial`` frame, ``equatorial`` mounts) are constant in that
+    pair and need no map (``None``).  Receptors fixed to the ground are stated by
+    the direct solver's code objects against the site's operational pole
+    ``p_o = (0, cos lat, sin lat)``: a frame-rotated scalar beam as
+    ``e R(beta)`` and a full-efield beam as ``C^dagger J_native R(psi)``, each
+    acting on components in the operational pair.  For them the map is
+
+    .. math:: B_p(n) = R(\beta_p(n))\,T(n)\quad\text{or}\quad T(n),
+
+    where ``T(n)`` takes components in the frozen pair at ``n`` to components
+    in the operational pair at the direction the beam is sampled at.  With the
+    horizon (production), that is ``n`` itself and ``T = R(-\delta)``, ``\delta``
+    the position angle of frozen North in the operational pair.  In the
+    horizon-free ablation a full-efield beam is sampled at the mirror image
+    ``n'`` of ``n`` in the horizontal plane (the same ``abs(alt)`` continuation
+    a scalar beam takes), and ``T`` carries the mirrored field there, so the
+    response to a field at ``n`` is that of its mirror image at ``n'``; for a
+    horizontal dipole that is exactly its own field everywhere.  ``beta`` is
+    geometry and is taken at ``n`` in both.
+    """
+    from radiosim.core.jones.directions import DirectionBatch
+
+    count = directions.shape[0]
+    rotated = context.frame_term
+    rows = len(context.antenna_ids)
+    flags = tuple(context.full_efield) or (False,) * rows
+    needs = [
+        bool(flags[index]) or (rotated is not None and rotated.rotates_row(index))
+        for index in range(rows)
+    ]
+    if not any(needs):
+        return [None] * rows
+    latitude = float(context.latitude_rad)
+    operational_pole = np.array([0.0, math.cos(latitude), math.sin(latitude)])
+    frozen_pole = np.asarray(context.frozen_pole_enu, dtype=np.float64)
+    frozen_north, _frozen_east = _tangent_pair(frozen_pole, directions)
+
+    def transfer(sampled: np.ndarray, mirror: np.ndarray) -> np.ndarray:
+        # Frozen North (reflected where mirrored) lies at position angle
+        # ``alpha`` in the operational pair at the sampled direction; frozen
+        # East then lies at ``alpha + pi/2``, or at ``alpha - pi/2`` after the
+        # reflection, which reverses handedness.  Building the second column
+        # from the first keeps ``T`` exactly orthogonal, also at a pole.
+        sign = np.where(mirror, -1.0, 1.0)
+        reflected_north = frozen_north.copy()
+        reflected_north[:, 2] *= sign
+        north, east = _tangent_pair(operational_pole, sampled)
+        alpha = _position_angle(reflected_north, north, east)
+        cosine, sine = np.cos(alpha), np.sin(alpha)
+        matrix = np.empty((count, 2, 2), dtype=np.float64)
+        matrix[:, 0, 0] = cosine
+        matrix[:, 1, 0] = sine
+        matrix[:, 0, 1] = -sign * sine
+        matrix[:, 1, 1] = sign * cosine
+        return matrix
+
+    no_mirror = np.zeros(count, dtype=bool)
+    at_direction = transfer(directions, no_mirror)
+    if horizon:
+        sampled_map = at_direction
+    else:
+        mirror = directions[:, 2] < 0.0
+        sampled = directions.copy()
+        sampled[:, 2] = np.abs(sampled[:, 2])
+        sampled_map = transfer(sampled, mirror)
+
+    batch = None
+    maps: list[np.ndarray | None] = []
+    for index in range(rows):
+        if flags[index]:
+            maps.append(sampled_map.astype(np.complex128))
+            continue
+        if not needs[index]:
+            maps.append(None)
+            continue
+        if batch is None:
+            altitude = np.arcsin(np.clip(directions[:, 2], -1.0, 1.0))
+            batch = DirectionBatch.from_horizontal(
+                alt_rad=altitude,
+                az_rad=np.arctan2(directions[:, 0], directions[:, 1]),
+                dir_l=directions[:, 0],
+                dir_m=directions[:, 1],
+                dir_n=directions[:, 2],
+                latitude_rad=latitude,
+                local_sidereal_time_rad=0.0,
+            )
+        beta = rotated.field_angles(index, batch)
+        rotation = np.empty((count, 2, 2), dtype=np.float64)
+        rotation[:, 0, 0] = np.cos(beta)
+        rotation[:, 0, 1] = np.sin(beta)
+        rotation[:, 1, 0] = -np.sin(beta)
+        rotation[:, 1, 1] = np.cos(beta)
+        mapped = rotation @ at_direction
+        if not horizon and rotated.row_rule(index) == "ludwig3":
+            mapped = (
+                mapped
+                * _antipode_window(
+                    directions,
+                    np.asarray(rotated.boresight_enu(index), dtype=np.float64),
+                )[:, None, None]
+            )
+        maps.append(mapped.astype(np.complex128))
+    return maps
+
+
+#: The order of the horizon-free ``ludwig3`` window; see :func:`_antipode_window`.
+LUDWIG3_WINDOW_ORDER: Final[int] = 8
+
+
+def _antipode_window(directions: np.ndarray, boresight: np.ndarray) -> np.ndarray:
+    r"""Return the horizon-free window of a ``ludwig3`` antenna.
+
+    Ludwig's third definition about a boresight ``b`` is regular everywhere
+    but at its antipode ``-b``, which lies below the horizon, where the
+    horizon-free ablation's mirrored beam is not zero.  No unit receptor frame
+    is regular on the whole sphere, so the ablation multiplies this antenna's
+    response by
+
+    .. math:: w(n) = 1 - (1 - u)^k,\qquad u = \frac{1 + b\cdot n}{1 - \cos r},
+
+    for ``u < 1`` and ``1`` elsewhere, with ``r = alt_b`` the boresight
+    altitude and ``k`` :data:`LUDWIG3_WINDOW_ORDER`.  The ball of radius ``r``
+    about ``-b`` lies below the horizon, so ``w`` is exactly ``1`` on the
+    visible sky; it joins ``1`` with ``k - 1`` continuous derivatives and
+    vanishes at ``-b`` like ``u``, the squared distance, which makes the
+    window times the frame's winding smooth there.
+    """
+    antipode = -np.asarray(boresight, dtype=np.float64)
+    radius = math.asin(min(1.0, max(-1.0, float(boresight[2]))))
+    if radius <= 0.0:
+        return np.ones(len(directions), dtype=np.float64)
+    scaled = (1.0 - directions @ antipode) / (1.0 - math.cos(radius))
+    inside = np.asarray(np.clip(1.0 - scaled, 0.0, 1.0), dtype=np.float64)
+    return np.asarray(1.0 - inside**LUDWIG3_WINDOW_ORDER, dtype=np.float64)
+
+
 _SPEED_OF_LIGHT_M_PER_S: Final[float] = 299792458.0
 
 
@@ -981,8 +1171,8 @@ def field_integrands(kernels: Mapping[str, Any]) -> dict[str, Any]:
 
     .. math::
 
-        B^{(+2)}=\int(K^Q-iK^U)\,{}_{+2}Y_{lm}\,d\Omega,\qquad
-        B^{(-2)}=\int(K^Q+iK^U)\,{}_{-2}Y_{lm}\,d\Omega,
+        B^{(+2)}=\int(K^Q-iK^U)\,{}_{-2}Y_{lm}\,d\Omega,\qquad
+        B^{(-2)}=\int(K^Q+iK^U)\,{}_{+2}Y_{lm}\,d\Omega,
 
     so the ``+2`` integrand is ``K^Q - i K^U`` and the ``-2`` integrand its
     conjugate combination; ``I`` and ``V`` integrate their own kernels.  One
@@ -1113,8 +1303,20 @@ def build_input_identity(
         for identifier, resolved in receptors.receptor_by_antenna.items()
     }
     receptor_rows = []
+    full_efield = tuple(context.full_efield) or (False,) * len(
+        instrument.antenna_numbers
+    )
+    from radiosim.core.receptor import receptor_frame_plan
+
+    mounts = {
+        entry.antenna_id.number: entry.mount_type
+        for entry in receptor_frame_plan(
+            receptors, request.beam_system.state.resolved.assignments
+        )
+    }
     for index, number in enumerate(instrument.antenna_numbers):
         resolved = by_number[int(number)]
+        parked = getattr(resolved, "parked_feed_angle_rad", None)
         receptor_rows.append(
             {
                 "antenna_index": index,
@@ -1124,6 +1326,18 @@ def build_input_identity(
                 "feed_angle_rad_f64be": [
                     f64be(float(value)) for value in resolved.feed_angle_rad
                 ],
+                # The frame as written (``omitted`` only where it cannot change
+                # the result), the mount it acts on, and whether the antenna's
+                # beam carries its own feed frame; with the parked angle these
+                # decide the frame rotation the kernel applies.
+                "receptor_frame": (
+                    "omitted" if receptors.frame is None else str(receptors.frame)
+                ),
+                "mount_type": str(mounts.get(int(number)) or "unspecified"),
+                "full_efield": bool(full_efield[index]),
+                "parked_feed_angle_rad_f64be": (
+                    None if parked is None else f64be(float(parked))
+                ),
             }
         )
     labels = CORRELATION_LABELS[receptors.output_basis]
@@ -3448,8 +3662,8 @@ def build_production_transfer(
 
     .. math::
 
-        B^{(+2)}=\int(K^Q-iK^U)\,{}_{+2}Y_{lm},\qquad
-        B^{(-2)}=\int(K^Q+iK^U)\,{}_{-2}Y_{lm},
+        B^{(+2)}=\int(K^Q-iK^U)\,{}_{-2}Y_{lm},\qquad
+        B^{(-2)}=\int(K^Q+iK^U)\,{}_{+2}Y_{lm},
 
     each field written into exactly its own packed columns.  The kernel is
     evaluated on the terrestrial directions -- the horizon predicate, the fringe
@@ -3785,8 +3999,14 @@ def _kernel_context(
     from radiosim.core.beam.runtime import AntennaId
     from radiosim.core.mmode.transfer import resolved_receptor_matrices
     from radiosim.core.polarization_basis import CORRELATION_LABELS
+    from radiosim.core.receptor import is_full_efield_definition
+    from radiosim.core.visibility import build_receptor_frame_term
 
     instrument = request.instrument
+    assignments = {
+        assignment.antenna_id: assignment
+        for assignment in request.beam_system.state.resolved.assignments
+    }
     antenna_ids = tuple(
         AntennaId(number, name)
         for number, name in zip(
@@ -3823,13 +4043,355 @@ def _kernel_context(
         correlation_labels=tuple(
             str(label) for label in CORRELATION_LABELS[request.receptors.output_basis]
         ),
+        diameters_m=np.asarray(instrument.diameters_m, dtype=np.float64),
+        # The direct solver's own receptor-frame term, so ``beta`` means the
+        # same thing to both solvers.
+        frame_term=build_receptor_frame_term(
+            instrument=instrument,
+            receptors=request.receptors,
+            beam_system=request.beam_system,
+            location=request.location,
+        ),
+        full_efield=tuple(
+            bool(
+                is_full_efield_definition(
+                    assignments[AntennaId(number, name)].definition
+                )
+            )
+            for number, name in zip(
+                instrument.antenna_numbers, instrument.antenna_names, strict=True
+            )
+        ),
+        latitude_rad=float(request.location.lat.rad),
+        # ``T(alpha) = T(0) R3(alpha)`` fixes the CIRS pole, so its terrestrial
+        # direction is one vector for the whole turn.
+        frozen_pole_enu=_enu_components(
+            frame,
+            np.asarray(frame.cirs_to_itrs_anchor, dtype=np.float64)
+            @ np.array([0.0, 0.0, 1.0]),
+        ),
     )
 
 
+#: The relative error the Gauss-Hermite cloud of a Gaussian source may leave in
+#: the integral of any band-limited factor, per axis: ``2**-60``.
+GAUSSIAN_CLOUD_TOLERANCE: Final[float] = 2.0**-60
+
+#: The largest Gauss-Hermite order per axis a Gaussian cloud may use.
+GAUSSIAN_CLOUD_MAX_ORDER: Final[int] = 64
+
+#: FWHM to standard deviation: ``sigma = FWHM / (2 sqrt(2 ln 2))``.
+_FWHM_TO_SIGMA: Final[float] = 1.0 / (2.0 * math.sqrt(2.0 * math.log(2.0)))
+
+
+def gaussian_cloud_order(scale: float) -> int:
+    r"""Return the Gauss-Hermite order per axis for one ``k sigma`` product.
+
+    The ``n``-point Gauss-Hermite rule integrates ``exp(i k x)`` against a
+    Gaussian of standard deviation ``sigma`` with a relative error of at most
+
+    .. math:: \frac{n!\,(k\sigma)^{2n}}{(2n)!},
+
+    from the remainder ``n! sqrt(pi) f^{(2n)}(xi) / (2^n (2n)!)`` of the rule for
+    ``exp(-t^2)`` with ``f(t) = exp(i sqrt(2) k sigma t)``.  The order is the
+    least ``n`` whose bound is at most :data:`GAUSSIAN_CLOUD_TOLERANCE`.
+
+    Raises
+    ------
+    ValueError
+        No order up to :data:`GAUSSIAN_CLOUD_MAX_ORDER` meets the tolerance.
+    """
+    product = float(scale)
+    if not math.isfinite(product) or product < 0.0:
+        raise ValueError("a Gaussian cloud scale must be finite and nonnegative")
+    log_tolerance = math.log(GAUSSIAN_CLOUD_TOLERANCE)
+    for order in range(1, GAUSSIAN_CLOUD_MAX_ORDER + 1):
+        if product == 0.0:
+            return order
+        bound = (
+            math.lgamma(order + 1.0)
+            + 2.0 * order * math.log(product)
+            - math.lgamma(2.0 * order + 1.0)
+        )
+        if bound <= log_tolerance:
+            return order
+    raise ValueError(
+        f"a Gaussian source with k*sigma = {product:.6g} needs more than "
+        f"{GAUSSIAN_CLOUD_MAX_ORDER} Gauss-Hermite nodes per axis"
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class GaussianCloud:
+    """The quadrature cloud of one Gaussian source, in ICRS.
+
+    ``directions`` are unit ICRS vectors, ``weights`` sum to one, and
+    ``polarization_angles`` give, at each node, the position angle of the
+    source centre's ICRS North after parallel transport to the node, measured
+    North through East in the node's own ICRS basis.
+    """
+
+    directions: np.ndarray
+    weights: np.ndarray
+    polarization_angles: np.ndarray
+    orders: tuple[int, int]
+
+
+def gaussian_cloud(
+    *,
+    ra_rad: float,
+    dec_rad: float,
+    major_fwhm_rad: float,
+    minor_fwhm_rad: float,
+    position_angle_rad: float,
+    wavenumber_rad: float,
+) -> GaussianCloud:
+    r"""Return the Gauss-Hermite cloud that integrates one Gaussian source.
+
+    The source is the elliptical Gaussian of the direct solver, written on the
+    sphere through the orthographic coordinates ``(l, m)`` of the source's ICRS
+    tangent plane (``l`` East, ``m`` North):
+
+    .. math::
+
+        \hat n(l, m) = \sqrt{1 - l^2 - m^2}\,\hat s_0 + l\,\hat E_0 + m\,\hat N_0,
+        \qquad dS = S\,G(l, m)\,dl\,dm,
+
+    with ``G`` the unit-integral Gaussian whose major axis lies at the position
+    angle ``pa`` (North through East) and whose axes have the given FWHM.  In
+    these coordinates the fringe is exactly ``exp(-2 pi i (u l + v m))`` times
+    the ``w(n - 1)`` term, so the direct solver's envelope
+    ``exp(-2 pi^2 k^T Sigma k)`` is this model with that term and the
+    variation of the beam across the source dropped.  The m-mode solver
+    integrates the model itself: each node is a point of flux ``S w_ij`` and
+    the sphere-exact direction, so beam, fringe, ``w`` term and harmonics are
+    all evaluated where the emission is.
+
+    Each axis of the product Gauss-Hermite rule has the order
+    :func:`gaussian_cloud_order` gives for ``wavenumber * sigma`` on that axis.  ``wavenumber`` must bound the angular
+    wavenumber of every factor the cloud is integrated against: the retained
+    harmonics (``lmax + 1``) and the fringe and beams
+    (``2 pi (|b| + D) / lambda``).
+
+    Linear polarization is uniform across the source in the sense of parallel
+    transport: the centre's Stokes Q and U, carried along the great circle to
+    each node, so each node's angle is the position angle of the transported
+    centre North in the node's own basis.
+
+    Raises
+    ------
+    ValueError
+        The cloud would place a node outside the orthographic hemisphere
+        (``l**2 + m**2 >= 1``), or needs more than
+        :data:`GAUSSIAN_CLOUD_MAX_ORDER` nodes per axis.
+    """
+    from radiosim.core.apparent_tangents import spherical_tangent_basis
+
+    sigma_major = float(major_fwhm_rad) * _FWHM_TO_SIGMA
+    sigma_minor = float(minor_fwhm_rad) * _FWHM_TO_SIGMA
+    major_order = gaussian_cloud_order(float(wavenumber_rad) * sigma_major)
+    minor_order = gaussian_cloud_order(float(wavenumber_rad) * sigma_minor)
+    major_nodes, major_weights = np.polynomial.hermite.hermgauss(major_order)
+    minor_nodes, minor_weights = np.polynomial.hermite.hermgauss(minor_order)
+    along_major = math.sqrt(2.0) * sigma_major * major_nodes
+    along_minor = math.sqrt(2.0) * sigma_minor * minor_nodes
+    major_grid, minor_grid = np.meshgrid(along_major, along_minor, indexing="ij")
+    weight_grid = np.outer(major_weights, minor_weights).ravel() / math.pi
+    cosine = math.cos(float(position_angle_rad))
+    sine = math.sin(float(position_angle_rad))
+    # The major axis is ``cos(pa) N + sin(pa) E``, the minor ``-sin(pa) N +
+    # cos(pa) E``.
+    east_offset = (major_grid * sine + minor_grid * cosine).ravel()
+    north_offset = (major_grid * cosine - minor_grid * sine).ravel()
+    radial = east_offset**2 + north_offset**2
+    if bool(np.any(radial >= 1.0)):
+        raise ValueError(
+            "a Gaussian source this extended reaches beyond the hemisphere of its "
+            "orthographic tangent plane"
+        )
+    centre, east, north = spherical_tangent_basis(
+        np.array([float(ra_rad)]), np.array([float(dec_rad)])
+    )
+    directions = (
+        np.sqrt(1.0 - radial)[:, None] * centre
+        + east_offset[:, None] * east
+        + north_offset[:, None] * north
+    )
+    directions = directions / np.linalg.norm(directions, axis=-1, keepdims=True)
+    # Parallel transport of the centre's North along each great circle:
+    # ``v' = v - (n.v)/(1 + c.n) (c + n)`` for ``v`` tangent at ``c``.
+    alignment = directions @ centre[0]
+    transported = north[0][None, :] - ((directions @ north[0]) / (1.0 + alignment))[
+        :, None
+    ] * (centre[0][None, :] + directions)
+    node_ra = np.arctan2(directions[:, 1], directions[:, 0])
+    node_dec = np.arcsin(np.clip(directions[:, 2], -1.0, 1.0))
+    _, node_east, node_north = spherical_tangent_basis(node_ra, node_dec)
+    angles = np.arctan2(
+        np.sum(transported * node_east, axis=-1),
+        np.sum(transported * node_north, axis=-1),
+    )
+    return GaussianCloud(
+        directions=directions,
+        weights=weight_grid,
+        polarization_angles=np.asarray(angles, dtype=np.float64),
+        orders=(major_order, minor_order),
+    )
+
+
+def gaussian_cloud_wavenumber(
+    *,
+    lmax: int,
+    baseline_vectors_enu_m: np.ndarray,
+    diameters_m: np.ndarray,
+    frequencies_hz: np.ndarray,
+) -> float:
+    """Return the angular wavenumber a Gaussian cloud must resolve.
+
+    The larger of the retained harmonic band (``lmax + 1``) and the fringe and
+    beam band ``2 pi (max |b| + max D) / lambda_min`` of the run.
+    """
+    baselines = np.asarray(baseline_vectors_enu_m, dtype=np.float64)
+    longest = (
+        float(np.max(np.linalg.norm(baselines, axis=-1))) if baselines.size else 0.0
+    )
+    diameters = np.asarray(diameters_m, dtype=np.float64)
+    diameter = float(np.max(diameters)) if diameters.size else 0.0
+    shortest = _SPEED_OF_LIGHT_M_PER_S / float(np.max(frequencies_hz))
+    return max(float(lmax) + 1.0, 2.0 * math.pi * (longest + diameter) / shortest)
+
+
+def _cloud_wavenumber(context: KernelContext, lmax: int) -> float:
+    """Return :func:`gaussian_cloud_wavenumber` for one kernel context."""
+    return gaussian_cloud_wavenumber(
+        lmax=lmax,
+        baseline_vectors_enu_m=context.baseline_vectors_enu_m,
+        diameters_m=context.diameters_m,
+        frequencies_hz=context.frequencies_hz,
+    )
+
+
+def _beam_operator_ceiling(context: KernelContext) -> float:
+    """Return the certified bound on every antenna's ``||M E B||_2``.
+
+    ``M`` is unitary and the frame maps ``B`` are orthogonal, so the bound is
+    the largest :meth:`BeamSystem.voltage_operator_ceiling` over the run's
+    antennas and channels: ``1`` for scalar beams and the short dipole, and
+    the native-grid bound of a full-efield BeamFITS response.
+    """
+    return max(
+        float(
+            context.beam_system.voltage_operator_ceiling(
+                antenna_id, frequency_hz=float(frequency)
+            )
+        )
+        for antenna_id in context.antenna_ids
+        for frequency in context.frequencies_hz
+    )
+
+
+def _point_stokes_per_channel(arrays: Any, frequencies_hz: np.ndarray) -> np.ndarray:
+    """Return each catalogue source's Stokes ``(I, Q, U, V)`` at every channel.
+
+    Every spectral form the m-mode solver accepts is evaluated by the one
+    evaluator the direct solver uses,
+    :func:`~radiosim.core.sky.containers.spectral.evaluate_point_flux_at_freq`,
+    at each simulated frequency: a power law or a piecewise power law for
+    Stokes ``I``, the same shape applied to ``Q``, ``U`` and ``V`` (except on
+    rows marked by ``fixed_polarization_mask``, whose polarization keeps its
+    reference value in Jy), the rotation measure turning ``Q``/``U`` from the
+    reference wavelength, and an independent polarization table, linearly
+    interpolated and turned by the rotation measure only when declared
+    intrinsic.  A frequency outside a stated validity bound or a table's range
+    raises there.  Sampled and log-polynomial spectra never reach here
+    (:func:`_rejects_public_capability`).
+
+    The ledger row carries ``resolved_stokes_iau`` and derives its
+    ``active_frequency_mask`` from it, so all four components are resolved;
+    a missing column is genuinely zero, not merely unread.
+
+    Returns
+    -------
+    numpy.ndarray
+        Shape ``(N, n_frequencies, 4)``, host ``float64``, in the catalogue's
+        own ICRS North/East basis.
+    """
+    from radiosim.core.sky.containers.spectral import evaluate_point_flux_at_freq
+
+    flux = np.asarray(arrays["flux"], dtype=np.float64)
+    count = int(flux.shape[0])
+    frequencies = np.asarray(frequencies_hz, dtype=np.float64)
+
+    def column(name: str) -> np.ndarray:
+        value = arrays.get(name)
+        if value is None or np.asarray(value).size == 0:
+            return np.zeros(count, dtype=np.float64)
+        return np.asarray(value, dtype=np.float64)
+
+    reference = arrays.get("ref_freq")
+    # A synthetic source may carry no reference frequency; the container then
+    # allows no spectrum on it, and the evaluator scales it by exactly 1.
+    reference = (
+        np.full(count, float(frequencies[0]))
+        if reference is None
+        else np.asarray(reference, dtype=np.float64)
+    )
+    stokes = np.zeros((count, frequencies.size, 4), dtype=np.float64)
+    for channel, frequency in enumerate(frequencies):
+        values = evaluate_point_flux_at_freq(
+            flux,
+            column("stokes_q"),
+            column("stokes_u"),
+            column("stokes_v"),
+            column("spectral_index"),
+            arrays.get("spectral_coeffs"),
+            reference,
+            arrays.get("rotation_measure"),
+            None,
+            None,
+            None,
+            None,
+            None,
+            float(frequency),
+            ordinary_polynomial_mask=arrays.get("ordinary_polynomial_mask"),
+            fixed_polarization_mask=arrays.get("fixed_polarization_mask"),
+            piecewise=arrays.get("piecewise"),
+            polarization_table=arrays.get("polarization_table"),
+        )
+        for index, value in enumerate(values):
+            stokes[:, channel, index] = np.asarray(value, dtype=np.float64)
+    return stokes
+
+
 def _resolve_point_component(
-    request: SkySolveRequest, frame: FrozenFrame, context: KernelContext
+    request: SkySolveRequest,
+    frame: FrozenFrame,
+    context: KernelContext,
+    *,
+    lmax: int,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Resolve the point payload into CIRS directions and per-frequency Stokes."""
+    """Resolve the point payload into CIRS directions and per-frequency Stokes.
+
+    Each returned row is one delta-function direction of the integrated sky.
+    A point source is one row.  A Gaussian source (``major_arcsec > 0``) is
+    the rows of its :func:`gaussian_cloud`, each carrying the source's Stokes
+    times its node weight.
+
+    The Stokes values at each channel come from :func:`_point_stokes_per_channel`,
+    the direct solver's evaluator (power-law and piecewise power-law spectra,
+    the rotation measure, fixed-in-Jy polarization and polarization tables).
+    Catalogue ``Q``/``U`` are stated in each direction's ICRS North/East basis; they are
+    carried into the frozen ``CIRS(t0)`` basis the spin expansion uses with the
+    angle of :func:`~radiosim.core.polarization_transport.icrs_to_cirs_tangent_angle`
+    at each integrated direction, before the direction ledger, the
+    certificate's direct oracle and the input identity read them.
+    """
+    from radiosim.core.mmode.time import installed_iers_context
+    from radiosim.core.polarization_transport import (
+        icrs_to_cirs_tangent_angle,
+        transport_linear_stokes,
+    )
+
     arrays = request.source_arrays
     if arrays is None:
         return (
@@ -3839,46 +4401,90 @@ def _resolve_point_component(
         )
     ra = np.asarray(arrays["ra_rad"], dtype=np.float64)
     dec = np.asarray(arrays["dec_rad"], dtype=np.float64)
-    flux = np.asarray(arrays["flux"], dtype=np.float64)
-    spectral_index = np.asarray(
-        arrays.get("spectral_index", np.zeros_like(flux)), dtype=np.float64
+    count = int(ra.shape[0])
+    stokes = _point_stokes_per_channel(arrays, context.frequencies_hz)
+
+    # Expand every Gaussian into its cloud; a point stays one row.
+    major = arrays.get("major_arcsec")
+    minor = arrays.get("minor_arcsec")
+    position_angle = arrays.get("pa_deg")
+    major_rad = (
+        np.zeros(count)
+        if major is None
+        else np.deg2rad(np.asarray(major, dtype=np.float64) / 3600.0)
     )
-    reference = np.asarray(
-        arrays.get("ref_freq", np.full_like(flux, context.frequencies_hz[0])),
-        dtype=np.float64,
+    minor_rad = (
+        np.zeros(count)
+        if minor is None
+        else np.deg2rad(np.asarray(minor, dtype=np.float64) / 3600.0)
     )
-    # A synthetic source may carry no reference frequency; the run's first
-    # channel is then the reference, which makes a flat spectrum exact.
-    reference = np.where(
-        np.isfinite(reference) & (reference > 0.0),
-        reference,
-        float(context.frequencies_hz[0]),
+    pa_rad = (
+        np.zeros(count)
+        if position_angle is None
+        else np.deg2rad(np.asarray(position_angle, dtype=np.float64))
     )
-    ratio = context.frequencies_hz[None, :] / reference[:, None]
-    spectrum = ratio ** spectral_index[:, None]
-    stokes = np.zeros((ra.shape[0], context.n_frequencies, 4), dtype=np.float64)
-    stokes[:, :, 0] = flux[:, None] * spectrum
-    # The ledger row carries ``resolved_stokes_iau`` and derives its
-    # ``active_frequency_mask`` from it, so all four components are resolved
-    # here.  Zeroing ``Q``/``U``/``V`` would make a polarized payload describe
-    # itself to the ledger, the certificate and the direct machinery as an
-    # unpolarized one -- the ledger would then be a record of a run that never
-    # happened.  A missing column is genuinely zero, not merely unread.
-    for index, name in enumerate(("stokes_q", "stokes_u", "stokes_v"), start=1):
-        column = arrays.get(name)
-        if column is None:
-            continue
-        values = np.asarray(column, dtype=np.float64)
-        if values.size == 0:
-            continue
-        stokes[:, :, index] = (
-            np.broadcast_to(values.reshape(-1, 1), (ra.shape[0], context.n_frequencies))
-            * spectrum
+    wavenumber = _cloud_wavenumber(context, lmax) if np.any(major_rad > 0.0) else 0.0
+    directions: list[np.ndarray] = []
+    row_stokes: list[np.ndarray] = []
+    for source in range(count):
+        position = np.array(
+            [
+                [
+                    math.cos(dec[source]) * math.cos(ra[source]),
+                    math.cos(dec[source]) * math.sin(ra[source]),
+                    math.sin(dec[source]),
+                ]
+            ]
         )
+        if not major_rad[source] > 0.0:
+            directions.append(position)
+            row_stokes.append(stokes[source][None, :, :])
+            continue
+        cloud = gaussian_cloud(
+            ra_rad=float(ra[source]),
+            dec_rad=float(dec[source]),
+            major_fwhm_rad=float(major_rad[source]),
+            minor_fwhm_rad=float(minor_rad[source]),
+            position_angle_rad=float(pa_rad[source]),
+            wavenumber_rad=wavenumber,
+        )
+        weighted = cloud.weights[:, None, None] * stokes[source][None, :, :]
+        rotated_q, rotated_u = transport_linear_stokes(
+            weighted[:, :, 1],
+            weighted[:, :, 2],
+            cloud.polarization_angles[:, None],
+            xp=np,
+        )
+        weighted[:, :, 1] = rotated_q
+        weighted[:, :, 2] = rotated_u
+        directions.append(cloud.directions)
+        row_stokes.append(weighted)
+    vectors = np.concatenate(directions, axis=0) if directions else np.zeros((0, 3))
+    resolved = (
+        np.concatenate(row_stokes, axis=0)
+        if row_stokes
+        else np.zeros((0, context.n_frequencies, 4))
+    )
+    row_ra = np.mod(np.arctan2(vectors[:, 1], vectors[:, 0]), 2.0 * math.pi)
+    row_dec = np.arcsin(np.clip(vectors[:, 2], -1.0, 1.0))
+    point_rows = major_rad <= 0.0
+    if bool(np.all(point_rows)):
+        # Points keep the catalogue's own angles, bit for bit.
+        row_ra, row_dec = ra, dec
+    if bool(np.any(resolved[:, :, 1:3] != 0.0)):
+        with installed_iers_context():
+            angle = icrs_to_cirs_tangent_angle(
+                row_ra, row_dec, frame.cirs_frame.astropy_frame
+            )
+        transported_q, transported_u = transport_linear_stokes(
+            resolved[:, :, 1], resolved[:, :, 2], angle[:, None], xp=np
+        )
+        resolved[:, :, 1] = transported_q
+        resolved[:, :, 2] = transported_u
     return (
-        frame.cirs_directions(ra, dec),
-        stokes,
-        np.stack((ra, dec), axis=-1),
+        frame.cirs_directions(row_ra, row_dec),
+        resolved,
+        np.stack((row_ra, row_dec), axis=-1),
     )
 
 
@@ -4389,7 +4995,7 @@ def _mmode_pipeline(request: SkySolveRequest) -> dict[str, Any]:
     )
     context = _kernel_context(request, frame, grid)
     point_cirs, point_stokes, point_icrs = _resolve_point_component(
-        request, frame, context
+        request, frame, context, lmax=dimensions.lmax
     )
     ledger = build_direction_ledger(
         frame=frame,
@@ -4418,7 +5024,7 @@ def _mmode_pipeline(request: SkySolveRequest) -> dict[str, Any]:
         frame=frame,
         context=context,
         directions=ledger,
-        beam_peak_ceiling=1.0,
+        beam_peak_ceiling=_beam_operator_ceiling(context),
         input_identity_sha256=input_identity_sha256,
     )
     if not certificate.passed:
@@ -4585,13 +5191,14 @@ def _resolved_tangent_frame(request: SkySolveRequest, point_stokes: np.ndarray) 
     than from the document: a source may declare a frame it does not need, and a
     run's snapshot should describe the sky it actually integrated.
 
-    ``coordinate_frame`` is ``icrs`` because the harmonic expansion itself is
-    performed in the frozen celestial frame -- a Galactic-declared
-    payload is transported into it, with its tangent basis, before any spin
-    expansion, which must never be skipped.  The remaining
-    five keys are the fixed canonical literals; a document may declare
-    the HEALPix/CMB ``north_through_west`` *source* convention, but what is
-    stored, integrated and recorded here is always the IAU one.
+    ``coordinate_frame`` is ``icrs``: it records the basis the catalogue states
+    Q and U in.  The harmonic expansion itself is performed in the frozen
+    ``CIRS(t0)`` frame, a different basis: :func:`_resolve_point_component`
+    rotates every direction's Q and U from ICRS into it before any spin
+    expansion.  The remaining five keys are the fixed canonical literals; a
+    document may declare the HEALPix/CMB ``north_through_west`` *source*
+    convention, but what is stored, integrated and recorded here is always the
+    IAU one.
     """
     del request  # the resolved payload, not the declaration, is authoritative
     from radiosim.core.sky.containers import TangentPolarizationFrame
@@ -4614,8 +5221,9 @@ MMODE_PUBLIC_COMPONENTS_MESSAGE: Final = (
 #: The exact ``mmode_public_beam`` code and message.
 MMODE_PUBLIC_BEAM_CODE: Final = "mmode_public_beam"
 MMODE_PUBLIC_BEAM_MESSAGE: Final = (
-    "execution.simulator='mmode' supports the scalar beam response only in this "
-    "phase; a non-scalar resolved beam system requires a future accepted phase."
+    "execution.simulator='mmode' does not support beams.squint; use rime or "
+    "remove the squint. Scalar beams, full-efield FITS beams and the analytic "
+    "short_dipole are supported."
 )
 
 #: The exact ``mmode_public_jones`` code and message.
@@ -4628,23 +5236,24 @@ MMODE_PUBLIC_JONES_MESSAGE: Final = (
 #: The exact ``mmode_public_spectrum`` code and message.
 MMODE_PUBLIC_SPECTRUM_CODE: Final = "mmode_public_spectrum"
 MMODE_PUBLIC_SPECTRUM_MESSAGE: Final = (
-    "execution.simulator='mmode' supports simple power-law point-source spectra "
-    "only; sampled spectra, log-polynomial spectra, and non-zero intrinsic "
-    "rotation measure require rime."
+    "execution.simulator='mmode' supports power-law and piecewise power-law "
+    "point-source spectra, with a rotation measure and polarization tables; "
+    "sampled and log-polynomial spectra require rime."
 )
 
 
 def _rejects_public_capability(request: SkySolveRequest) -> list[Any]:
     """Return the issues this request must be refused with, if any.
 
-    The public kernel consumes point-source power laws, scalar beams, and the
+    The public kernel consumes point and Gaussian sources with power-law or
+    piecewise power-law spectra (a rotation measure, validity bounds and
+    polarization tables included), scalar and full-efield beams, the three receptor frames, and the
     solver-owned receptor transforms. Reject every unsupported component,
-    optional Jones inventory, spectral representation, and beam subset before
-    building the frame or entering any numerical work. The internal direct
-    oracle shares the kernel and resolved point spectra, so its agreement
-    cannot detect inputs omitted by both paths.
+    optional Jones inventory, spectral representation, and beam subset
+    (squint) before building the frame or entering any numerical work. The
+    internal direct oracle shares the kernel and resolved point spectra, so
+    its agreement cannot detect inputs omitted by both paths.
     """
-    from radiosim.core.beam.models import ResolvedFITSBeamDefinition
     from radiosim.io.config import ConfigIssue
 
     issues: list[Any] = []
@@ -4684,11 +5293,7 @@ def _rejects_public_capability(request: SkySolveRequest) -> list[Any]:
         )
         coefficients = arrays.get("spectral_coeffs")
         log_polynomial = coefficients is not None and coefficients.shape[1] > 1
-        rotation_measure = arrays.get("rotation_measure")
-        intrinsic_rotation = rotation_measure is not None and bool(
-            np.any(rotation_measure != 0.0)
-        )
-        if sampled or log_polynomial or intrinsic_rotation:
+        if sampled or log_polynomial:
             issues.append(
                 ConfigIssue(
                     "sky_model",
@@ -4699,15 +5304,8 @@ def _rejects_public_capability(request: SkySolveRequest) -> list[Any]:
             )
 
     assignments = request.beam_system.state.resolved.assignments
-    non_scalar = any(
-        assignment.squint is not None
-        or (
-            isinstance(assignment.definition, ResolvedFITSBeamDefinition)
-            and assignment.definition.normalization == "uvbeam_peak_common_v1"
-        )
-        for assignment in assignments
-    )
-    if non_scalar:
+    squinted = any(assignment.squint is not None for assignment in assignments)
+    if squinted:
         issues.append(
             ConfigIssue(
                 "beams",
@@ -4744,7 +5342,10 @@ def solve_mmode(request: SkySolveRequest) -> SkySolveOutcome:
     dimensions = solved["dimensions"]
     certificate = solved["certificate"]
     cube = solved["cube"]
-    point_cirs = solved["point_cirs"]
+    # One element per catalogue source: a Gaussian is one source however many
+    # quadrature directions integrate it.
+    arrays = request.source_arrays
+    source_count = 0 if arrays is None else int(np.asarray(arrays["ra_rad"]).shape[0])
     execution_path = str(solved["execution_path"])
     snapshot = MModeSolverSnapshot(
         input_identity_sha256=solved["input_identity_sha256"],
@@ -4752,7 +5353,7 @@ def solve_mmode(request: SkySolveRequest) -> SkySolveOutcome:
         sky_representation=str(request.sky_representation),
         execution_path=execution_path,
         components=("point",),
-        component_element_counts=(int(point_cirs.shape[0]),),
+        component_element_counts=(source_count,),
         sidereal_samples=grid.sidereal_samples,
         lmax=dimensions.lmax,
         mmax=dimensions.mmax,
@@ -4769,7 +5370,7 @@ def solve_mmode(request: SkySolveRequest) -> SkySolveOutcome:
     return Outcome(
         receptor_visibilities=request.backend.asarray(receptor),
         components=("point",),
-        component_element_counts=(int(point_cirs.shape[0]),),
+        component_element_counts=(source_count,),
         execution_path="scalar",
         component_seconds=(0.0,),
         solver_record=snapshot,

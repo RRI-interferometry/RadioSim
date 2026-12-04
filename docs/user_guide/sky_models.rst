@@ -22,11 +22,11 @@ the envelope amplitude with converged resolved-brightness quadrature for narrow
 circular and elliptical sources. Zero-size components follow the point-source
 path, and zero baselines retain the component's integrated flux.
 
-This morphology is supported by ``rime``. Under ``mmode``, ``Simulator.run()``
-refuses a component with a major axis greater than zero
-(``mmode_point_morphology``) and a shape that is neither a point nor a
-Gaussian (``mmode_point_morphology_malformed``) until the m-mode solver models
-Gaussian sources; see :doc:`configuration`.
+Both solvers support this morphology. ``mmode`` integrates the same Gaussian on
+the sphere (beam, fringe and ``w`` term at every point of a quadrature cloud)
+where ``rime`` applies its flat Fourier envelope at the centre, and it refuses a
+shape that is neither a point nor a Gaussian
+(``mmode_point_morphology_malformed``); see :doc:`configuration`.
 
 Point-to-HEALPix materialization and HEALPix-targeted combination reject
 components with either Gaussian width nonzero. They currently bin delta
@@ -2163,9 +2163,9 @@ change little between neighbours.
 
 The piecewise spectrum, bounds and polarization table are evaluated by the one
 evaluator that the rime solver and every host consumer use (the solver
-evaluates them once per run on the simulated channels). ``execution.simulator:
-mmode`` refuses them by name (``mmode_piecewise_spectrum``,
-``mmode_polarization_table``) until the combined m-mode change supports them.
+evaluates them once per run on the simulated channels), and
+``execution.simulator: mmode`` evaluates them with it at every channel too, so
+the two solvers see the same Stokes values.
 
 Native storage of the full point spectrum
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

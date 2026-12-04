@@ -142,18 +142,33 @@ def horizontal_unit_vectors(coordinates: SkyCoord, frame: AltAz) -> np.ndarray:
 def celestial_pairs(
     coordinates: SkyCoord, frame: AltAz
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Return ``(s, North, East)`` for each source, from astropy alone."""
+    """Return ``(s, North, East)`` for each source, from astropy alone.
+
+    The pair is the physical rotation of the catalogue basis (owner decision
+    R2): the rotation part of the map whose columns are the images of
+    catalogue North and East, taken by central differences.
+    """
     step = 1e-5
     centre = horizontal_unit_vectors(coordinates, frame)
-    ahead = horizontal_unit_vectors(
-        coordinates.directional_offset_by(0.0 * u.rad, step * u.rad), frame
+
+    def image(angle: float) -> np.ndarray:
+        ahead = horizontal_unit_vectors(
+            coordinates.directional_offset_by(angle * u.rad, step * u.rad), frame
+        )
+        behind = horizontal_unit_vectors(
+            coordinates.directional_offset_by(angle * u.rad, -step * u.rad), frame
+        )
+        vector = (ahead - behind) / (2.0 * math.sin(step))
+        return vector - np.sum(vector * centre, axis=-1, keepdims=True) * centre
+
+    north_image, east_image = image(0.0), image(math.pi / 2.0)
+    first = north_image / np.linalg.norm(north_image, axis=-1, keepdims=True)
+    second = np.cross(first, centre)
+    angle = np.arctan2(
+        np.sum(north_image * second, -1) - np.sum(east_image * first, -1),
+        np.sum(north_image * first, -1) + np.sum(east_image * second, -1),
     )
-    behind = horizontal_unit_vectors(
-        coordinates.directional_offset_by(0.0 * u.rad, -step * u.rad), frame
-    )
-    north = (ahead - behind) / (2.0 * math.sin(step))
-    north -= np.sum(north * centre, axis=-1, keepdims=True) * centre
-    north /= np.linalg.norm(north, axis=-1, keepdims=True)
+    north = np.cos(angle)[:, None] * first + np.sin(angle)[:, None] * second
     east = np.cross(north, centre)
     return centre, north, east
 

@@ -168,13 +168,16 @@ def _coordinates(frame: str, lon: np.ndarray, lat: np.ndarray) -> SkyCoord:
 def _reference_angle(
     apparent: _ApparentMap, rows: Any, lon: float, lat: float, alt: float, az: float
 ) -> Any:
-    """Return North's angle in the operational basis at Astropy's ``(alt, az)``.
+    """Return the catalogue basis's rotation into the operational basis.
 
     The basis is the exact tangent basis there of the site's celestial pole
-    ``(0, cos lat, sin lat)`` in East, North, Up: East along ``pole x r``.
+    ``(0, cos lat, sin lat)`` in East, North, Up: East along ``pole x r``.  The
+    rotation is that of the map's polar decomposition, from the images of
+    catalogue North and East (owner decision R2).
     """
-    position, _, north = (_matrix(rows, vector) for vector in _basis(lon, lat))
+    position, east, north = (_matrix(rows, vector) for vector in _basis(lon, lat))
     image = apparent.derivative(position, north)
+    east_image = apparent.derivative(position, east)
     alt_mp, az_mp = mp.mpf(float(alt)), mp.mpf(float(az))
     centre = [
         mp.cos(alt_mp) * mp.sin(az_mp),
@@ -184,7 +187,11 @@ def _reference_angle(
     pole = [mp.mpf(0), mp.cos(apparent.latitude), mp.sin(apparent.latitude)]
     operational_east = _unit(_cross(pole, centre))
     operational_north = _cross(centre, operational_east)
-    return mp.atan2(_dot(image, operational_east), _dot(image, operational_north))
+    a = _dot(image, operational_north)
+    c = _dot(image, operational_east)
+    b = _dot(east_image, operational_north)
+    d = _dot(east_image, operational_east)
+    return mp.atan2(c - b, a + d)
 
 
 def _angle_errors(

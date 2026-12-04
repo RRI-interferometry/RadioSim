@@ -1,20 +1,17 @@
-"""m-mode refuses Gaussian point sources until it models them (D14 stopgap).
+"""m-mode point-source shapes: points and Gaussians run, malformed shapes do not.
 
-The m-mode solver has no Gaussian envelope: before this stopgap a source with a
-positive major axis ran as a delta function without any message.  The public
-``Simulator.run()`` path now refuses it with ``mmode_point_morphology``, and a
-shape that is neither a point nor a Gaussian with
-``mmode_point_morphology_malformed``, before any solver computation.
-
-The trigger follows rime's own rule for a Gaussian (major axis > 0); a nonzero
-position angle on a zero-size source is not a trigger, and an all-zero
-morphology block still runs.  The expensive pipeline is replaced by a sentinel
-wherever only the gate is under test; the all-zero case runs the real solver.
+The m-mode solver integrates a Gaussian source (major axis > 0, rime's own
+rule) as a quadrature cloud (owner decision D14;
+``tests/unit/test_core/test_mmode_gaussian_sources.py`` holds its accuracy).
+A shape that is neither a point nor a Gaussian is refused with
+``mmode_point_morphology_malformed`` before any solver computation.  A nonzero
+position angle on a zero-size source is a point.  The expensive pipeline is
+replaced by a sentinel wherever only the gate is under test; the all-zero case
+runs the real solver.
 """
 
 from __future__ import annotations
 
-import logging
 from pathlib import Path
 from typing import Any
 
@@ -39,11 +36,6 @@ from tests.unit.test_simulator.test_mmode_public_capabilities import (
 )
 
 #: Written out here, not imported, so a reworded production message fails.
-GAUSSIAN_CODE = "mmode_point_morphology"
-GAUSSIAN_MESSAGE = (
-    "execution.simulator='mmode' does not yet support Gaussian point-source "
-    "morphology; use rime or remove the morphology."
-)
 MALFORMED_CODE = "mmode_point_morphology_malformed"
 MALFORMED_MESSAGE = (
     "execution.simulator='mmode' refuses a malformed point-source shape: a "
@@ -147,37 +139,17 @@ def _only(error: UnsupportedConfigError, code: str) -> Any:
     return issue
 
 
-def test_a_gaussian_source_is_refused_by_name_before_computation(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pipeline_sentinel: list[Any]
-) -> None:
-    sky = _sky(
-        [0.0, 120.0, 0.0],
-        [0.0, 60.0, 0.0],
-        [0.0, 30.0, 0.0],
-        names=["A", "B", "C"],
-        ids=["a1", "b2", "c3"],
-    )
-    error = _refused(tmp_path, monkeypatch, pipeline_sentinel, sky)
-    issue = _only(error, GAUSSIAN_CODE)
-    assert issue.message == GAUSSIAN_MESSAGE
-    assert issue.hint == (
-        "1 point source with major axis > 0: row 1 (name 'B', id 'b2')."
-    )
-    assert [i.code for i in error.issues] == [GAUSSIAN_CODE]
-    assert "rime" in str(error)
-
-
 @pytest.mark.parametrize(
     ("major", "minor", "pa"),
     [
+        (120.0, 60.0, 30.0),
         (120.0, 0.0, 0.0),  # a needle: minor axis zero
         (120.0, 120.0, 0.0),
-        (120.0, 60.0, 95.0),
         (60.0, 120.0, 0.0),  # minor larger than major is still a Gaussian
         (5e-324, 0.0, 0.0),  # the smallest positive binary64 major axis
     ],
 )
-def test_the_gaussian_trigger_is_a_positive_major_axis(
+def test_a_gaussian_source_reaches_the_solver(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     pipeline_sentinel: list[Any],
@@ -185,10 +157,11 @@ def test_the_gaussian_trigger_is_a_positive_major_axis(
     minor: float,
     pa: float,
 ) -> None:
-    sky = _sky([0.0, major], [0.0, minor], [0.0, pa])
-    error = _refused(tmp_path, monkeypatch, pipeline_sentinel, sky)
-    issue = _only(error, GAUSSIAN_CODE)
-    assert issue.hint == "1 point source with major axis > 0: row 1."
+    _load_sky(monkeypatch, _sky([0.0, major], [0.0, minor], [0.0, pa]))
+    simulator = Simulator.from_mapping(_mapping(tmp_path), base_dir=tmp_path)
+    with pytest.raises(PipelineReached):
+        simulator.run(progress=False)
+    assert len(pipeline_sentinel) == 1
 
 
 def test_a_minor_axis_without_a_major_axis_is_refused_as_malformed(
@@ -228,42 +201,40 @@ def test_non_finite_and_negative_axes_are_refused_as_malformed(
     assert [i.code for i in error.issues] == [MALFORMED_CODE]
 
 
-def test_gaussian_and_malformed_rows_are_reported_together(
+def test_only_the_malformed_rows_are_reported(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pipeline_sentinel: list[Any]
 ) -> None:
     sky = _sky([120.0, 0.0, 0.0], [60.0, 30.0, 0.0], ids=["g", "m", "p"])
     error = _refused(tmp_path, monkeypatch, pipeline_sentinel, sky)
-    assert [i.code for i in error.issues] == [GAUSSIAN_CODE, MALFORMED_CODE]
-    assert _only(error, GAUSSIAN_CODE).hint == (
-        "1 point source with major axis > 0: row 0 (id 'g')."
-    )
+    assert [i.code for i in error.issues] == [MALFORMED_CODE]
     assert _only(error, MALFORMED_CODE).hint == (
         "1 point source with a malformed shape: row 1 (id 'm')."
     )
 
 
-def test_a_large_gaussian_catalogue_names_five_rows_and_counts_the_rest(
+def test_a_large_malformed_catalogue_names_five_rows_and_counts_the_rest(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pipeline_sentinel: list[Any]
 ) -> None:
-    major = [0.0] + [25.0] * 11
-    sky = _sky(major, [0.0] * 12, names=[f"S{i}" for i in range(12)])
+    sky = _sky(
+        [120.0] + [0.0] * 11, [0.0] + [25.0] * 11, names=[f"S{i}" for i in range(12)]
+    )
     error = _refused(tmp_path, monkeypatch, pipeline_sentinel, sky)
-    assert _only(error, GAUSSIAN_CODE).hint == (
-        "11 point sources with major axis > 0: row 1 (name 'S1'), "
+    assert _only(error, MALFORMED_CODE).hint == (
+        "11 point sources with a malformed shape: row 1 (name 'S1'), "
         "row 2 (name 'S2'), row 3 (name 'S3'), row 4 (name 'S4'), "
         "row 5 (name 'S5'), and 6 more."
     )
 
 
-def test_the_gaussian_refusal_joins_the_other_public_refusals(
+def test_the_malformed_refusal_joins_the_other_public_refusals(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pipeline_sentinel: list[Any]
 ) -> None:
     mapping = _mapping(tmp_path)
     mapping["jones"] = {"G": {"amplitude_error": 0.02}}
     error = _refused(
-        tmp_path, monkeypatch, pipeline_sentinel, _sky([120.0]), mapping=mapping
+        tmp_path, monkeypatch, pipeline_sentinel, _sky([0.0], [30.0]), mapping=mapping
     )
-    assert [i.code for i in error.issues] == ["mmode_public_jones", GAUSSIAN_CODE]
+    assert [i.code for i in error.issues] == ["mmode_public_jones", MALFORMED_CODE]
 
 
 @pytest.mark.parametrize(
@@ -327,38 +298,26 @@ def _bbs_mmode_config(tmp_path: Path) -> Path:
     return write_config_yaml(tmp_path, mapping, name="gauss.yaml")
 
 
-def test_the_cli_run_refuses_a_gaussian_bbs_source_by_name(
-    tmp_path: Path,
-    pipeline_sentinel: list[Any],
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    config_path = _bbs_mmode_config(tmp_path)
-    with caplog.at_level(logging.ERROR, logger="radiosim.cli"):
-        result = CliRunner().invoke(cli, ["--config", str(config_path)])
-    assert result.exit_code == 1
-    assert pipeline_sentinel == []
-    logged = "\n".join(record.getMessage() for record in caplog.records)
-    assert GAUSSIAN_MESSAGE in logged
-    assert "row 1 (name 'blobB', id 'blobB')" in logged
-
-
 def test_validate_lists_the_source_shape_check_as_not_checked(
     tmp_path: Path,
 ) -> None:
     result = CliRunner().invoke(cli, ["validate", str(_bbs_mmode_config(tmp_path))])
     assert result.exit_code == 0, result.output
-    assert "the m-mode source-shape check (Gaussian or malformed axes)" in (
-        result.output
+    assert "the m-mode source-shape check (malformed axes, Gaussian extent)" in (
+        " ".join(result.output.split())
     )
 
 
 # --- the real solver: point shapes are unchanged ----------------------------------
 
-#: ``scientific_sha256`` of the point-only run below, measured on the parent
-#: commit ``abc1517`` (before the stopgap).  A morphology block of zero axes
-#: gives the same cube; the stopgap must change neither.
+#: ``scientific_sha256`` of the point-only run below.  Re-measured on
+#: 2026-12-04 after the governed m-mode change of queue row 103, which moved
+#: it through the m-mode modules' own source bytes (the Stokes-I family cube of
+#: ``tests/characterization`` stayed bit-identical); it was ``ae648cc8...`` on
+#: the parent ``1bd0ae4`` and ``d7617fc6...`` after the change's stage A.  A
+#: morphology block of zero axes gives the same cube.
 POINT_ONLY_SCIENTIFIC_SHA256 = (
-    "ae648cc823d9a428f32c39e13feaa2b4fc6bcf2ead4b52732382664639286032"
+    "8b44830944a971bebeffb79b8f33e97211a308cd18d835fd62f9ef77b94d37b3"
 )
 
 
@@ -392,7 +351,7 @@ def _compact_mmode_mapping(tmp_path: Path) -> dict[str, Any]:
         "mmode": {
             "convention": "radiosim.mmode-forward.v1",
             "frame_model": "radiosim.frozen-cirs-rigid-era.v1",
-            "harmonic_convention": "radiosim.shaw-polarized-harmonics.v1",
+            "harmonic_convention": "radiosim.shaw-polarized-harmonics.v2",
             "lmax": 16,
             "mmax": 16,
             "quadrature_nside": 8,

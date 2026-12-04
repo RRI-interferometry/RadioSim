@@ -1193,6 +1193,31 @@ class _UVBeamEfieldEvaluator:  # pyright: ignore[reportUnusedClass]
         result.setflags(write=False)
         return result
 
+    def native_operator_ceiling(self, frequency_hz: float) -> float:
+        """Return the largest ``J_native`` operator norm over the native grid.
+
+        The response at ``frequency_hz`` is bilinear in azimuth and zenith
+        angle between native nodes, and the frequency interpolation is linear
+        in the stored values too, so the two commute and every interpolated
+        ``J_native`` is a convex combination of the node matrices at that
+        frequency.  The operator norm is convex, so its value at the nodes
+        bounds it everywhere in the visible hemisphere.
+        """
+        target = _require_exact_finite_float(frequency_hz, "frequency_hz")
+        azimuth = np.asarray(self._beam.axis1_array, dtype=np.float64)
+        zenith = np.asarray(self._beam.axis2_array, dtype=np.float64)
+        zenith = zenith[zenith <= np.pi / 2.0]
+        grid_azimuth, grid_zenith = np.meshgrid(azimuth, zenith, indexing="xy")
+        data_array, basis_array = self._interpolate(
+            azimuth_uv=grid_azimuth.ravel(),
+            zenith_angle=grid_zenith.ravel(),
+            target_hz=target,
+            point_count=int(grid_azimuth.size),
+        )
+        self._require_returned_identity(basis_array)
+        converted = _converted_native_jones(data_array[:, :, 0, :])
+        return float(np.max(np.linalg.norm(converted, ord=2, axis=(-2, -1))))
+
     def _interpolate(
         self,
         *,
@@ -1706,6 +1731,34 @@ class BeamSystem:
         if backend is None:
             return host_result
         return _convert_backend_result(backend, host_result)
+
+    def voltage_operator_ceiling(
+        self, antenna_id: AntennaId, *, frequency_hz: float
+    ) -> float:
+        """Return an upper bound on ``||E(s)||_2`` over the visible sky.
+
+        A scalar response ``e I2`` is normalized to at most ``1``, and so is
+        the analytic short dipole: its two ground dipoles are an orthonormal
+        pair, so ``J_native^T J_native`` is the tangent-plane restriction of a
+        projector.  A full-efield BeamFITS response is bounded by its native
+        grid (``native_operator_ceiling``).  ``C``, ``R(psi)`` and pointing
+        offsets are unitary or only move directions, and a Ruze factor is at
+        most ``1``, so none of them raises the bound.
+        """
+        antenna_id = _require_lookup_antenna_id(antenna_id)
+        canonical = AntennaId(antenna_id.number, antenna_id.name)
+        efield_plan = self.__runtime.efield_by_antenna.get(canonical)
+        if (
+            efield_plan is None
+            or efield_plan.normalization == _SHORT_DIPOLE_NORMALIZATION
+        ):
+            return 1.0
+        runtime = self.__runtime
+        evaluator = cast(
+            Any,
+            runtime.evaluator_by_handler_id[runtime.handler_id_by_antenna[canonical]],
+        )
+        return max(1.0, float(evaluator.native_operator_ceiling(frequency_hz)))
 
     def evaluate_ruze_power_diagnostic(
         self,

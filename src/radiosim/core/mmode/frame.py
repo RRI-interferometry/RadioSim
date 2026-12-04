@@ -390,9 +390,10 @@ class FrozenFrame:
             d_q=\\frac{4d_q(h/2)-d_q(h)}{3},
 
         built from **public** Astropy coordinate objects and transforms only.
-        The result is projected with ``I - c c^T``, North is normalized, East is
-        Gram-Schmidt'ed against North, and the declared North/East handedness
-        ``dot(cross(N, E), c) < 0`` is required.
+        The result is projected with ``I - c c^T`` and reduced to the orthogonal
+        polar factor of the tangent map (the physical rotation of the basis,
+        with aberration's scale and light deflection's shear removed), and the
+        declared North/East handedness ``dot(cross(N, E), c) < 0`` is required.
         """
         return _transport_tangent_frame(
             self, ra_deg=ra_deg, dec_deg=dec_deg, step_rad=float(step_rad)
@@ -624,11 +625,23 @@ def _transport_tangent_frame(
         cursor += 4
 
     projector = np.eye(3, dtype=np.float64) - np.outer(center, center)
-    north_cirs = projector @ derivatives[0]
-    north_cirs = north_cirs / float(np.linalg.norm(north_cirs))
-    east_cirs = projector @ derivatives[1]
-    east_cirs = east_cirs - float(np.dot(east_cirs, north_cirs)) * north_cirs
-    east_cirs = east_cirs / float(np.linalg.norm(east_cirs))
+    north_image = projector @ derivatives[0]
+    east_image = projector @ derivatives[1]
+    # The physical rotation of the basis: the orthogonal polar factor of the
+    # tangent map, written in an orthonormal pair ``(u, v)`` of the tangent
+    # plane with the declared handedness (``v = u x c``).  Aberration and
+    # light deflection scale and shear the map; the polar factor removes both.
+    first = north_image / float(np.linalg.norm(north_image))
+    second = np.asarray(np.cross(first, center), dtype=np.float64)
+    mapped = np.array(
+        [
+            [float(np.dot(north_image, first)), float(np.dot(east_image, first))],
+            [float(np.dot(north_image, second)), float(np.dot(east_image, second))],
+        ]
+    )
+    angle = math.atan2(mapped[1, 0] - mapped[0, 1], mapped[0, 0] + mapped[1, 1])
+    north_cirs = math.cos(angle) * first + math.sin(angle) * second
+    east_cirs = -math.sin(angle) * first + math.cos(angle) * second
 
     if float(np.dot(np.cross(north_cirs, east_cirs), center)) >= 0.0:
         raise ValueError(

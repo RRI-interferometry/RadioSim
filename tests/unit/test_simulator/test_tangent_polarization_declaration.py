@@ -228,7 +228,7 @@ def test_mmode_consumes_the_converted_point_payload(
                 "mmode": {
                     "convention": "radiosim.mmode-forward.v1",
                     "frame_model": "radiosim.frozen-cirs-rigid-era.v1",
-                    "harmonic_convention": "radiosim.shaw-polarized-harmonics.v1",
+                    "harmonic_convention": "radiosim.shaw-polarized-harmonics.v2",
                     "lmax": 4,
                     "mmax": 4,
                     "quadrature_nside": 8,
@@ -237,6 +237,10 @@ def test_mmode_consumes_the_converted_point_payload(
             },
             sky_model={"sources": [_point_source(POL_ANGLE_DEG, frame)]},
         )
+        mapping["receptors"] = {
+            **(mapping.get("receptors") or {}),
+            "frame": "celestial",
+        }
         mapping["obs_time"] = {
             "mode": "full_sidereal",
             "start_time": "2025-01-01T00:00:00",

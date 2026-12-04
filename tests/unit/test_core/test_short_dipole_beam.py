@@ -321,22 +321,3 @@ def test_rotating_mount_is_rejected(tmp_path: Path) -> None:
     restamp_mount_types(simulator, "alt-az")
     with pytest.raises(FullEfieldMountError, match="short_dipole"):
         simulator.setup()
-
-
-def test_mmode_refuses_the_short_dipole() -> None:
-    from types import SimpleNamespace
-
-    from radiosim.simulator.mmode import MMODE_SHORT_DIPOLE_CODE, short_dipole_issues
-
-    dipole = SimpleNamespace(
-        antenna_id=AntennaId(0, "ANT0"),
-        definition=SimpleNamespace(model=SimpleNamespace(kind="short_dipole")),
-    )
-    aperture = SimpleNamespace(
-        antenna_id=AntennaId(1, "ANT1"),
-        definition=SimpleNamespace(model=SimpleNamespace(kind="circular_aperture")),
-    )
-    issues = short_dipole_issues([dipole, aperture])
-    assert [issue.code for issue in issues] == [MMODE_SHORT_DIPOLE_CODE]
-    assert "'ANT0'" in (issues[0].hint or "")
-    assert short_dipole_issues([aperture]) == ()

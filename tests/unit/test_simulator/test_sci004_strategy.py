@@ -47,12 +47,13 @@ MMODE_M1_SCALAR_ONLY_MESSAGE = (
 )
 MMODE_M1_SCALAR_ONLY_CODE = "mmode_m1_scalar_only"
 
-#: Exact ``mmode_point_morphology`` message.
-MMODE_POINT_MORPHOLOGY_MESSAGE = (
-    "execution.simulator='mmode' does not yet support Gaussian point-source "
-    "morphology; use rime or remove the morphology."
+#: Exact ``mmode_point_morphology_malformed`` message.
+MMODE_POINT_MORPHOLOGY_MALFORMED_MESSAGE = (
+    "execution.simulator='mmode' refuses a malformed point-source shape: a "
+    "positive minor axis with a zero major axis, a negative axis, or a "
+    "non-finite axis is neither a point nor a Gaussian; correct the shape."
 )
-MMODE_POINT_MORPHOLOGY_CODE = "mmode_point_morphology"
+MMODE_POINT_MORPHOLOGY_MALFORMED_CODE = "mmode_point_morphology_malformed"
 
 
 # --- registry control ------------------------------------------------------------
@@ -185,22 +186,25 @@ def test_mmode_m1_rejects_nonzero_stokes(stokes_field: str) -> None:
     assert issues[0].message == MMODE_M1_SCALAR_ONLY_MESSAGE
 
 
-def test_mmode_m1_rejects_gaussian_point_morphology() -> None:
-    """Gaussian morphology is not one common sky field for the m-mode solver."""
+def test_mmode_accepts_gaussian_and_rejects_malformed_point_morphology() -> None:
+    """A Gaussian is integrated as a cloud; a malformed shape is refused."""
     from radiosim.io.config_resolution import UnsupportedConfigError
     from radiosim.simulator import MModeSimulator
 
     simulator = MModeSimulator()
+    simulator.validate_point_morphology(
+        major_arcsec=120.0, minor_arcsec=60.0, pa_deg=30.0
+    )
 
     with pytest.raises(UnsupportedConfigError) as excinfo:
         simulator.validate_point_morphology(
-            major_arcsec=120.0, minor_arcsec=60.0, pa_deg=30.0
+            major_arcsec=0.0, minor_arcsec=60.0, pa_deg=30.0
         )
 
     issues = [
         issue
         for issue in excinfo.value.issues
-        if issue.code == MMODE_POINT_MORPHOLOGY_CODE
+        if issue.code == MMODE_POINT_MORPHOLOGY_MALFORMED_CODE
     ]
     assert issues
-    assert issues[0].message == MMODE_POINT_MORPHOLOGY_MESSAGE
+    assert issues[0].message == MMODE_POINT_MORPHOLOGY_MALFORMED_MESSAGE

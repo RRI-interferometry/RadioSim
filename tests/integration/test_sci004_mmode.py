@@ -72,7 +72,7 @@ pytestmark = pytest.mark.integration
 
 MMODE_CONVENTION = "radiosim.mmode-forward.v1"
 MMODE_FRAME_MODEL = "radiosim.frozen-cirs-rigid-era.v1"
-MMODE_HARMONIC_CONVENTION = "radiosim.shaw-polarized-harmonics.v1"
+MMODE_HARMONIC_CONVENTION = "radiosim.shaw-polarized-harmonics.v2"
 MMODE_TIME_GRID_CONVENTION = "radiosim.mmode-era-turn-grid.v1"
 MMODE_TANGENT_FRAME_M1 = "not_applicable_scalar_m1"
 MMODE_STOKES_BRIDGE = "radiosim.stokes-ne-theta-phi.v1"
@@ -461,6 +461,8 @@ def _polarized_mapping(tmp_path: Path, *, declare_frame: bool) -> dict[str, Any]
             "stokes_v": "iau_incoming_r_minus_l",
         }
     mapping["sky_model"] = {**mapping["sky_model"], "sources": [source]}
+    # A sky with Stokes Q and U must name the receptor frame (owner decision D01).
+    mapping["receptors"] = {"frame": "celestial"}
     return mapping
 
 

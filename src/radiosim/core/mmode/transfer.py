@@ -424,10 +424,10 @@ def bridged_stokes_matrices() -> dict[str, np.ndarray]:
 def resolved_receptor_matrices(*, receptors: Any, instrument: Any) -> tuple[Any, ...]:
     r"""Return each solver antenna row's constant sky-basis receptor matrix.
 
-    The canonical chain is ``J_p = H_p ... C_p E_p P_p ...`` with ``P_p`` exactly
-    the identity for the shipped ``fixed`` and unspecified mounts, so for the
-    supported scope an antenna's ``(North, East)`` Jones matrix is
-    ``J_{p,NE} = M_p E_p(\hat n)`` with the **constant**
+    The canonical chain is ``J_p = H_p ... C_p E_p P_p ...``; an antenna's
+    ``(North, East)`` Jones matrix is ``J_{p,NE} = M_p E_p(\hat n) B_p(\hat n)``,
+    with ``B_p`` the solver's per-direction frame map for a receptor fixed to
+    the ground (identity for one that follows the sky) and the **constant**
 
     .. math:: M_p = H_p C_p .
 
@@ -439,9 +439,7 @@ def resolved_receptor_matrices(*, receptors: Any, instrument: Any) -> tuple[Any,
 
     These cells are anchored to the direct RIME's own basis: they are
     constant coefficients acting in the celestial tangent basis of each
-    direction, which preserves the integrand's spin weight and keeps the
-    spin-``+-2`` quadrature spectrally exact.  No tangent transport
-    enters for this scope.
+    direction.
 
     Parameters
     ----------
@@ -479,13 +477,10 @@ def receptor_component_matrices(
     These are **constant** matrices in the celestial tangent basis, which is the
     basis the spin expansions use, and this is anchored to the
     direct RIME: the coherency is built in the celestial North/East
-    tangent basis, the direction-independent chain terms right-multiply it as
-    constants there, and every mount-dependent tangent rotation belongs to the
-    ``P`` term -- exactly the identity for the shipped ``fixed`` and unspecified
-    mounts.  Constant coefficients on spin-weighted fields preserve the
-    integrand's spin weight, which is what keeps the spin-``+-2``
-    quadrature spectrally exact.  Transporting a constant matrix into the
-    rotating local basis instead is the inadmissible object.
+    tangent basis and the direction-independent chain terms right-multiply it
+    as constants there.  These matrices describe receptors that follow the
+    sky; a receptor fixed to the ground adds the solver's per-direction frame
+    map.
 
     For the east-X linear pair this reproduces the convention that positive IAU
     ``Q`` produces negative ``XX-YY`` for east X, and it is
@@ -613,8 +608,8 @@ def build_polarized_baseline_transfer(
 
     .. math::
 
-        B^{(+2)}_{pqfc,lm}=\int(K^Q-iK^U)\,{}_{+2}Y_{lm}\,d\Omega,\qquad
-        B^{(-2)}_{pqfc,lm}=\int(K^Q+iK^U)\,{}_{-2}Y_{lm}\,d\Omega.
+        B^{(+2)}_{pqfc,lm}=\int(K^Q-iK^U)\,{}_{-2}Y_{lm}\,d\Omega,\qquad
+        B^{(-2)}_{pqfc,lm}=\int(K^Q+iK^U)\,{}_{+2}Y_{lm}\,d\Omega.
 
     The horizon factor ``H = 1[alt > 0]`` is part of the transfer function, and
     it is applied through :func:`radiosim.core.mmode.frame.strict_horizon_visible`

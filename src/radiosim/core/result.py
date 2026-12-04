@@ -684,12 +684,16 @@ def _require_characterization_digest(
 #: other cell and every newly observed NumPy/OpenBLAS dispatch class is admitted
 #: afterwards.
 #:
-#: These four ``scientific_sha256`` values were measured on 2026-11-05 from the
-#: live family fixtures on ``osx-arm64-py311``, after every tapered circular
-#: aperture (the families use the 10 dB Gaussian) became the exact transform of
-#: its illumination, at the gate dimensions -- ``49`` sidereal samples,
-#: ``lmax = mmax = 16``, ``quadrature_nside = 8``, one 50 MHz channel, the
-#: qualified two-antenna compact geometry -- and each family passed the
+#: These four ``scientific_sha256`` values were measured on 2026-12-04 from the
+#: live family fixtures on ``osx-arm64-py311``, after the governed m-mode change
+#: of queue row 103 (receptor frames and full 2x2 beams, the ICRS-to-CIRS
+#: transport of Q and U by the physical rotation of the basis, Gaussian
+#: sources, the expansion of ``Q_H + i U_H`` in the package's spin -2
+#: harmonics, and the direct solver's point-spectrum evaluator), with the two polarized
+#: families naming
+#: ``receptors.frame: celestial``, at the gate dimensions -- ``49`` sidereal
+#: samples, ``lmax = mmax = 16``, ``quadrature_nside = 8``, one 50 MHz channel,
+#: the qualified two-antenna compact geometry -- and each family passed the
 #: every-run two-tier gate on real numbers rather than through its exact-zero
 #: corner:
 #:
@@ -698,15 +702,18 @@ def _require_characterization_digest(
 #: ===========================  ==================  ==============  ========
 #: ``mmode_single_scalar_mode``  1.281e-13/2.327e-08  0.7367>0.1959>0.1240  5.943
 #: ``mmode_point_stokes_i``      3.624e-13/6.627e-08  1.6323>0.5060>0.3165  5.157
-#: ``mmode_point_full_stokes``   3.633e-13/8.088e-08  2.6409>1.0654>0.4336  6.090
-#: ``mmode_circular_receptor``   3.801e-13/7.289e-08  1.7956>0.9388>0.3482  5.157
+#: ``mmode_point_full_stokes``   3.633e-13/8.088e-08  2.6425>1.0641>0.4325  6.109
+#: ``mmode_circular_receptor``   3.801e-13/7.289e-08  1.7956>0.9371>0.3482  5.157
 #: ===========================  ==================  ==============  ========
 #:
-#: The 2026-08-24 harvest these replace was no longer reproduced by the parent
-#: commit of the taper fix either (its ``mmode_single_scalar_mode`` digest was
-#: ``95245fe5...``, which the fix's explicit pre-exact-taper ablation
-#: reproduces bit for bit); the gate statistics of that parent matched the old
-#: table to every printed digit.
+#: The 2026-11-05 values they replace (``3bb674a9...``, ``aa1fb642...``,
+#: ``e10c8bb8...``, ``1e68c61d...``) were reproduced on the parent commit
+#: ``1bd0ae4`` before the change; the two scalar families' gate statistics are
+#: unchanged to every printed digit, and only their source-byte identity moved.
+#: Stage B of the change (the point-spectrum evaluator) moved all four again
+#: through the solver's source bytes alone: from ``31a97308...``,
+#: ``e6ac69ea...``, ``7e15be5f...`` and ``c9a6058a...``, with every cube
+#: bit-identical and the statistics above unchanged.
 #:
 #: No other environment cell is claimed.  A further cell is admitted only after
 #: review, never by appending a digest a CI run printed.
@@ -717,28 +724,28 @@ _MMODE_CHARACTERIZATION_OBSERVATIONS: Final[
         "mmode_single_scalar_mode": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "3bb674a95d5c44372d99880669fc6006004994ca89e0e9c330f43634a244560c",
+                    "15f0fa9decbe57e7e7d2bcf4c139fcb037b08f4ec28ca69c7ab28f21b6dd41fb",
                 )
             }
         ),
         "mmode_point_stokes_i": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "aa1fb642cff1114b4b73a2f066b36de609b63132ab91d70c99993ceebac9731a",
+                    "0b91f414069383175603f37eb13ece106ef607256192ec1c3ecf77937e5e38bc",
                 )
             }
         ),
         "mmode_point_full_stokes": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "e10c8bb8794c8eb730c65ffc568788d799340a3fb1e522e4f5b3a7f304620e33",
+                    "b2413b0aa02b7e14aafdc1befdc590b196ebf2cfdeffe0998f7cfc2767f7cea3",
                 )
             }
         ),
         "mmode_circular_receptor": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "1e68c61dcdd3be7e9f8754e474fb1a7307791fd403bb3416bc7e59b8920b58ea",
+                    "d5cb1c3787fcd8dec6c5fdabf48f4c788c1b2cbb1c114d8546054ebed9e1f952",
                 )
             }
         ),
@@ -1158,12 +1165,24 @@ def _characterization_geometry(
             "labels",
             "feed_rotation_rad_f64be",
             "feed_angle_rad_f64be",
+            "receptor_frame",
+            "mount_type",
+            "full_efield",
+            "parked_feed_angle_rad_f64be",
         ),
         field_name="receptors",
     )
+    from radiosim.core.receptor import is_full_efield_definition
+
+    definitions = {
+        assignment.antenna_id.number: assignment.definition
+        for assignment in result.beam_state.resolved.assignments
+    }
+    frame = result.receptors.frame
     expected_receptors: list[dict[str, object]] = []
     for index, antenna in enumerate(result.instrument.antennas):
         resolved = result.receptors.receptor_by_antenna[antenna.id]
+        parked = resolved.parked_feed_angle_rad
         expected_receptors.append(
             {
                 "antenna_index": index,
@@ -1173,6 +1192,14 @@ def _characterization_geometry(
                 "feed_angle_rad_f64be": [
                     f64be(value) for value in resolved.feed_angle_rad
                 ],
+                "receptor_frame": "omitted" if frame is None else frame,
+                "mount_type": antenna.mount_type or "unspecified",
+                "full_efield": bool(
+                    is_full_efield_definition(definitions[antenna.id.number])
+                ),
+                "parked_feed_angle_rad_f64be": (
+                    None if parked is None else f64be(parked)
+                ),
             }
         )
     _characterization_equal(receptors, expected_receptors, "result receptors")
@@ -2482,6 +2509,14 @@ def _provenance_hash(
     return digest.hexdigest()
 
 
+#: How a result's correlations relate to Stokes I, in pyuvdata's words.  A
+#: RadioSim result is always ``sum``: the coherency carries the factor 1/2, so
+#: ``I = XX + YY`` (``= RR + LL``).  Only a Measurement Set or UVFITS export may
+#: store ``avg``; the native HDF5 file and the ``UVData`` projection declare
+#: ``sum`` too.  The declaration is in neither fingerprint.
+RESULT_POL_CONVENTION: Final = "sum"
+
+
 class _ResultMethods:
     schema_version: str
     visibilities: np.ndarray
@@ -2501,6 +2536,18 @@ class _ResultMethods:
     @override
     def __hash__(self) -> int:
         raise TypeError("canonical results are unhashable")
+
+    @property
+    def pol_convention(self) -> str:
+        """Return ``"sum"``: the Stokes normalisation of :attr:`visibilities`.
+
+        In pyuvdata's words, ``I = XX + YY`` (``= RR + LL``), because the
+        coherency carries the factor 1/2.  The native HDF5 file
+        (``pol_convention`` root attribute) and the ``UVData`` projection
+        declare the same value; an ``avg`` Measurement Set or UVFITS export is
+        scaled on write and does not change it.  It enters neither fingerprint.
+        """
+        return RESULT_POL_CONVENTION
 
     def scientifically_equal(
         self,

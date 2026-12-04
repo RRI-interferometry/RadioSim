@@ -1,6 +1,6 @@
 r"""Orthonormal Condon-Shortley scalar harmonics and the packed block table.
 
-The convention literal is ``radiosim.shaw-polarized-harmonics.v1``: right-handed spherical coordinates
+The convention literal is ``radiosim.shaw-polarized-harmonics.v2``: right-handed spherical coordinates
 ``(theta, phi)`` with colatitude ``theta in [0, pi]`` and ``phi`` increasing
 eastward in ``[0, 2*pi)``, **orthonormal complex Condon-Shortley** harmonics
 satisfying
@@ -10,8 +10,14 @@ satisfying
     \int {}_sY_{lm}\,\overline{{}_sY_{l'm'}}\,d\Omega
     = \delta_{ll'}\delta_{mm'},
 
-scalar expansions for ``I`` and ``V``, and the scalar reality relation
-``a[l,-m] = (-1)**m conj(a[l,m])``.
+scalar expansions for ``I`` and ``V``, the spin ``-2`` expansion for the
+linear field ``Q_H + i U_H`` and the spin ``+2`` one for its conjugate (each
+field paired with the harmonics of its own spin, :data:`SPIN_ORDER`), and the
+scalar reality relation ``a[l,-m] = (-1)**m conj(a[l,m])``.  The spin labels
+are this package's: :func:`spin_ylm` with spin ``s`` is Goldberg et al.
+(1967)'s harmonic of spin ``-s``, so the package's spin ``-2`` expansion of
+``Q_H + i U_H`` is the spin ``+2`` one of Goldberg's and the usual CMB
+labelling.
 
 This module binds that whole contract -- the spin-zero harmonics for ``I`` and
 ``V``, the spin-weighted ``+-2`` harmonics for the linear pair, and both packed
@@ -375,8 +381,10 @@ def spin_ylm(
     .. math:: {}_{s}Y_{lm}(\theta,\phi)
         =\sqrt{\frac{2l+1}{4\pi}}\,d^{l}_{-m,-s}(\theta)\,e^{im\phi},
 
-    which reduces to the ordinary ``Y_lm`` at ``s = 0`` and reproduces the
-    published Goldberg et al. (1967) ``l = 2`` table for ``s = +-2``.
+    which reduces to the ordinary ``Y_lm`` at ``s = 0``.  For ``s != 0`` it is
+    the Goldberg et al. (1967) harmonic of spin ``-s``: their explicit sum at
+    ``-s`` agrees to 7.3e-16 for ``l = 2..6``, every ``m`` and ``s = +-2``, so
+    this function's spin ``-2`` is their spin ``+2``.
 
     Parameters
     ----------
@@ -588,14 +596,10 @@ class SpinHarmonicCoefficients:
 
 
 def _spin_field_name(spin: int) -> str:
-    """Return the field name carrying one spin weight."""
-    if int(spin) == 2:
-        return "+2"
-    if int(spin) == -2:
-        return "-2"
-    if int(spin) == 0:
-        return "I"
-    raise ValueError(f"spin {spin} is not one of the spin labels")
+    """Return the field name whose harmonics carry one spin weight."""
+    if int(spin) not in SPIN_ORDER:
+        raise ValueError(f"spin {spin} is not one of the spin labels")
+    return FIELD_ORDER[SPIN_ORDER.index(int(spin))]
 
 
 def spin_transform_reference(
