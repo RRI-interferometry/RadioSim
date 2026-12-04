@@ -45,11 +45,14 @@ from radiosim.io.result_errors import (
 )
 from radiosim.io.standard_visibility import (
     MS_HISTORY_ROWS_LIMIT,
+    ExportFeedLabelOrder,
     ExportPolConvention,
     StandardReadLimits,
     StandardVisibilityData,
+    apply_export_feed_label_order,
     apply_export_pol_convention,
     enforce_standard_read_limits,
+    export_feed_label_order_failures,
     export_pol_convention_failures,
     normalize_autocorrelations,
     project_simulation_result,
@@ -950,6 +953,7 @@ def _assert_round_trip(
         raise AtomicWriteError("temporary MS readback has the wrong format")
     for field_name in (
         "export_pol_convention",
+        "export_feed_label_order",
         "correlations",
         "source_scientific_sha256",
         "source_provenance_sha256",
@@ -1092,6 +1096,7 @@ def write_measurement_set(
     *,
     overwrite: bool = False,
     export_pol_convention: ExportPolConvention | None = None,
+    export_feed_label_order: ExportFeedLabelOrder | None = None,
 ) -> Path:
     """Project and atomically publish one canonical result as Measurement Set.
 
@@ -1100,9 +1105,22 @@ def write_measurement_set(
     every correlation multiplied by exactly 2 (Stokes I = (XX + YY) / 2).  The
     main table declares the choice as the ``pyuvdata_polconv`` keyword, and
     :func:`read_measurement_set` divides by 2 again for ``"avg"``.
+
+    ``export_feed_label_order`` is required for linear feeds, with no
+    default, and refused for circular ones: ``"x_east"`` writes the feed
+    RadioSim calls X as the file's X, ``"x_north"`` writes its Y as the file's
+    X (``XX``/``YY`` and ``XY``/``YX`` swapped, the IAU order CASA uses).
+    :func:`read_measurement_set` undoes it.  The ``ANTENNA`` table's ``MOUNT``
+    and the ``FEED`` table's ``RECEPTOR_ANGLE`` hold each antenna's mount
+    convention and feed angles for the simulated receptor frame
+    (:func:`~radiosim.io.standard_visibility.exported_feeds`).
     """
     typed = validate_projection_result(result, format_name="ms")
-    convention_failures = export_pol_convention_failures(export_pol_convention)
+    convention_failures = export_pol_convention_failures(
+        export_pol_convention
+    ) + export_feed_label_order_failures(
+        export_feed_label_order, polarization_basis=typed.polarization_basis
+    )
     if convention_failures:
         raise FormatRepresentationError(
             "Measurement Set export choices: " + "; ".join(convention_failures)
@@ -1117,7 +1135,10 @@ def write_measurement_set(
     )
     _ = _import_standard_dependencies()
     projected = project_simulation_result(
-        typed, format="ms", export_pol_convention=file_convention
+        typed,
+        format="ms",
+        export_pol_convention=file_convention,
+        export_feed_label_order=export_feed_label_order,
     )
 
     parent_fd: int | None = None
@@ -1130,6 +1151,7 @@ def write_measurement_set(
         temporary = create_sibling_temporary_directory(final, parent_fd)
         payload = temporary / "payload.ms"
         apply_export_pol_convention(projected.uvdata, file_convention)
+        apply_export_feed_label_order(projected.uvdata, export_feed_label_order)
         _write_ms(
             projected.uvdata,
             payload,

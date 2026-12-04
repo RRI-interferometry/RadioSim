@@ -2541,6 +2541,13 @@ class CliWorkflowConfig(StrictFrozenModel):
     #: Required when ``result_format`` is ``ms`` or ``uvfits`` and results are
     #: saved; refused for any other result format.
     export_pol_convention: Literal["sum", "avg"] | None = None
+    #: Measurement Set and UVFITS label order of linear feeds: ``x_east``
+    #: writes the feed RadioSim calls X as the file's x, ``x_north`` its Y
+    #: (XX/YY and XY/YX swapped, the IAU order).  Required when
+    #: ``result_format`` is ``ms`` or ``uvfits``, results are saved and the
+    #: output feeds are linear; refused for circular feeds and any other
+    #: result format.
+    export_feed_label_order: Literal["x_east", "x_north"] | None = None
     #: UVFITS export choice: ``keep`` the antenna numbers or ``add_one`` to
     #: each.  Required when ``result_format`` is ``uvfits`` and the numbers
     #: include 0; refused for any other result format.
@@ -2552,14 +2559,15 @@ class CliWorkflowConfig(StrictFrozenModel):
 
     @model_validator(mode="after")
     def refuse_uvfits_choices_for_other_formats(self) -> Self:
-        if self.export_pol_convention is not None and self.result_format not in (
-            ResultFormat.MS,
-            ResultFormat.UVFITS,
-        ):
-            raise ValueError(
-                "workflow.export_pol_convention applies to result_format ms or "
-                f"uvfits only, not {self.result_format.value}"
-            )
+        for name in ("export_pol_convention", "export_feed_label_order"):
+            if getattr(self, name) is not None and self.result_format not in (
+                ResultFormat.MS,
+                ResultFormat.UVFITS,
+            ):
+                raise ValueError(
+                    f"workflow.{name} applies to result_format ms or "
+                    f"uvfits only, not {self.result_format.value}"
+                )
         if self.result_format is not ResultFormat.UVFITS:
             for name in ("uvfits_antenna_numbers", "uvfits_precision"):
                 if getattr(self, name) is not None:
@@ -2577,6 +2585,7 @@ class CliWorkflowConfig(StrictFrozenModel):
         dumped = cast(dict[str, Any], handler(self))
         for name in (
             "export_pol_convention",
+            "export_feed_label_order",
             "uvfits_antenna_numbers",
             "uvfits_precision",
         ):

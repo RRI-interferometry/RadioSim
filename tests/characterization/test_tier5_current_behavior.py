@@ -553,17 +553,23 @@ def test_all_four_correlation_constant_sites_now_share_the_table() -> None:
 def test_pyuvdata_construction_is_basis_driven() -> None:
     """Pins the fourth correlation site, inside the standard-format writer.
 
-    The writer passes an explicit per-basis ``feed_array``/``feed_angle`` pair
-    and a ``polarization_array`` read from ``PYUVDATA_POLARIZATIONS``.  The
-    deprecated ``x_orientation`` shorthand is not used: pyuvdata 3.2.1 ignores it
-    whenever ``feed_array`` and ``feed_angle`` are both supplied.
+    The writer passes an explicit per-basis ``feed_array``, a per-antenna
+    ``feed_angle`` and ``mount_type`` from ``exported_feeds`` (owner decision
+    D07; before it, one nominal ``feed_angle`` pair was tiled over every
+    antenna and every mount was ``"fixed"``), and a ``polarization_array``
+    read from ``PYUVDATA_POLARIZATIONS``.  The deprecated ``x_orientation``
+    shorthand is not used: pyuvdata 3.2.1 ignores it whenever ``feed_array``
+    and ``feed_angle`` are both supplied.
     """
     source = inspect.getsource(standard_visibility_module)
     assert 'feeds=["x", "y"]' not in source
     assert "x_orientation" not in source
     assert 'polarization_array=["xx", "xy", "yx", "yy"]' not in source
     assert "feed_array=np.tile(" in source
-    assert "feed_angle=np.tile(" in source
+    assert "feed_angle=np.tile(" not in source
+    assert 'mount_type="fixed"' not in source
+    assert "[feed.feed_angle_rad for feed in feeds]" in source
+    assert "mount_type=[feed.mount_type for feed in feeds]" in source
     assert "polarization_array=list(PYUVDATA_POLARIZATIONS[basis])" in source
 
 

@@ -77,20 +77,23 @@ _EXPORT_POL_CONVENTION_LINES: Final[Mapping[str, str]] = MappingProxyType(
     }
 )
 
-# The nominal pyuvdata feed orientation for each output basis, written uniformly
-# for every antenna.  These reproduce
-# ``radiosim.core.receptor``'s zero-rotation ``feed_angle_rad``: an unrotated
-# linear pair is ``(pi/2, 0)`` -- identical to what pyuvdata derives from the
-# retired east x-orientation shorthand -- and an unrotated circular pair is
-# ``(0, 0)``.  The per-antenna native basis and feed rotation are RadioSim
-# provenance, never inferred by a reader from ``feed_array``.
-_NOMINAL_FEED_ANGLES_RAD: Final[Mapping[PolarizationBasis, tuple[float, float]]] = (
-    MappingProxyType(
-        {
-            "linear_xy": (math.pi / 2.0, 0.0),
-            "circular_rl": (0.0, 0.0),
-        }
-    )
+#: The label order a Measurement Set or UVFITS export gives linear feeds (owner
+#: decision D07).  ``x_east`` writes the feed RadioSim calls ``X`` (at feed
+#: angle ``pi/2 + r``, east when unrotated) as the file's ``x``: the order of
+#: RadioSim's results, pyuvdata and pyuvsim.  ``x_north`` writes the feed
+#: RadioSim calls ``Y`` (at ``r``, north when unrotated) as the file's ``x``,
+#: swapping ``XX`` with ``YY`` and ``XY`` with ``YX``: the IAU order CASA uses.
+#: Required for linear feeds, refused for circular ones.
+ExportFeedLabelOrder = Literal["x_east", "x_north"]
+EXPORT_FEED_LABEL_ORDER_CHOICES: Final = ("x_east", "x_north")
+_EXPORT_FEED_LABEL_ORDER_LINES: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "x_east": "export_feed_label_order=x_east;file_x=radiosim_x;stored=as_computed",
+        "x_north": (
+            "export_feed_label_order=x_north;file_x=radiosim_y;"
+            "stored=XX<->YY,XY<->YX,feed_angles_swapped"
+        ),
+    }
 )
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 # RadioSim's own readers refuse a HISTORY longer than this (a bound on what an
@@ -135,7 +138,12 @@ _PYUVDATA_HISTORY_TRAILING = re.compile(
     r"Read/written with pyuvdata version: [0-9A-Za-z][0-9A-Za-z.+-]*\.\Z"
 )
 _OPTIONAL_PROJECTION_RECORD_FIELDS = frozenset(
-    {"provenance_omitted", "antenna_number_offset", "uvfits_precision"}
+    {
+        "provenance_omitted",
+        "antenna_number_offset",
+        "uvfits_precision",
+        "export_feed_label_order",
+    }
 )
 _PROJECTION_RECORD_FIELDS = {
     "schema",
@@ -698,11 +706,15 @@ class StandardVisibilityData:
     ``visibilities`` are always in the ``sum`` convention (``I = XX + YY``),
     the convention RadioSim computes in; ``export_pol_convention`` names the
     convention the file declares and stores, which a reader has undone.
+    Linear ``visibilities`` are always in RadioSim's ``x_east`` label order;
+    ``export_feed_label_order`` names the order the file stores (``x_east`` or
+    ``x_north``), which a reader has undone, and is ``None`` for circular feeds.
     """
 
     schema_version: str
     format: str
     export_pol_convention: str
+    export_feed_label_order: str | None
     visibilities: np.ndarray
     flags: np.ndarray
     weights: np.ndarray
@@ -738,6 +750,7 @@ class StandardVisibilityData:
             self.schema_version == typed.schema_version
             and self.format == typed.format
             and self.export_pol_convention == typed.export_pol_convention
+            and self.export_feed_label_order == typed.export_feed_label_order
             and self.correlations == typed.correlations
             and self.telescope_snapshot == typed.telescope_snapshot
             and self.phase_center == typed.phase_center
@@ -788,8 +801,13 @@ def build_standard_visibility_data(
     history: object,
     source_scientific_sha256: object = None,
     source_provenance_sha256: object = None,
+    export_feed_label_order: object = None,
 ) -> StandardVisibilityData:
-    """Validate and copy-harden one projected standard-format view."""
+    """Validate and copy-harden one projected standard-format view.
+
+    ``export_feed_label_order`` is required (``x_east`` or ``x_north``) when
+    ``correlations`` are linear and must be ``None`` when they are circular.
+    """
     if type(format) is not str or format not in {"ms", "uvfits"}:
         raise ValueError("format must be exactly 'ms' or 'uvfits'")
     format_value = cast(Literal["ms", "uvfits"], format)
@@ -801,7 +819,13 @@ def build_standard_visibility_data(
     if type(phase_center) is not ProjectedPhaseCenter:
         raise TypeError("phase_center must be an exact ProjectedPhaseCenter")
     phase_value = phase_center
-    correlation_labels = CORRELATION_LABELS[require_polarization_basis(correlations)]
+    correlation_basis = require_polarization_basis(correlations)
+    correlation_labels = CORRELATION_LABELS[correlation_basis]
+    label_order_failures = export_feed_label_order_failures(
+        export_feed_label_order, polarization_basis=correlation_basis
+    )
+    if label_order_failures:
+        raise ValueError("; ".join(label_order_failures))
 
     visibility_array = _immutable_visibility(visibilities)
     flag_array = _immutable_array(
@@ -940,6 +964,7 @@ def build_standard_visibility_data(
         "schema_version": STANDARD_SCHEMA,
         "format": format_value,
         "export_pol_convention": export_pol_convention,
+        "export_feed_label_order": export_feed_label_order,
         "visibilities": visibility_array,
         "flags": flag_array,
         "weights": weight_array,
@@ -1153,6 +1178,7 @@ def _projection_history(
     format_name: str,
     export_pol_convention: str,
     stored_visibility_dtype: str,
+    export_feed_label_order: str | None = None,
     normalized_autos: int,
     reader_version_line: str,
     antenna_number_offset: int | None = None,
@@ -1186,6 +1212,10 @@ def _projection_history(
     # component list is stated in plain HISTORY text as well as inside the
     # projection record.  Both sequences are bounded by the two-component
     # limit and by the validated ``SolverResultProvenance``.
+    # Present only for linear feeds, where the label order is a stated choice.
+    feed_label_lines: tuple[str, ...] = ()
+    if export_feed_label_order is not None:
+        feed_label_lines = (_EXPORT_FEED_LABEL_ORDER_LINES[export_feed_label_order],)
     solver = result.solver
     components = ",".join(solver.components)
     element_counts = ",".join(str(count) for count in solver.component_element_counts)
@@ -1227,6 +1257,9 @@ def _projection_history(
             "original_phase_model=zenith_drift-altaz-time_dependent",
             f"visibility_convention={EXPORT_VISIBILITY_CONVENTION}",
             _EXPORT_POL_CONVENTION_LINES[export_pol_convention],
+            *feed_label_lines,
+            f"receptor_frame={result.receptors.frame or 'not_named'}",
+            _FEED_METADATA_LINE,
             "full_provenance=available-in-hdf5-or-summary-metadata",
         )
     )
@@ -1248,6 +1281,8 @@ def _projection_history(
     }
     if antenna_number_offset is not None:
         record["antenna_number_offset"] = antenna_number_offset
+    if export_feed_label_order is not None:
+        record["export_feed_label_order"] = export_feed_label_order
     if uvfits_precision is not None:
         record["uvfits_precision"] = uvfits_precision
     ordered_solver = solver.solver == MMODE_SOLVER_KEY
@@ -1601,6 +1636,237 @@ def scale_by_power_of_two(data: np.ndarray, factor: float) -> np.ndarray:
     return scaled.view(complex_dtype).reshape(data.shape)
 
 
+#: The plain HISTORY line stating how the per-antenna feed metadata were chosen.
+_FEED_METADATA_LINE: Final = (
+    "feed_metadata=per_antenna;feed_angle=output_basis_feeds_north_through_east;"
+    "mount_type=pyuvdata_convention_of_the_simulated_receptor_frame;"
+    "celestial=equatorial;az_za=alt-az_or_nasmyth;ludwig3=fixed;"
+    "unspecified_mount=other"
+)
+
+_EXPORT_FEED_LABEL_ORDER_REQUIRED: Final = (
+    "export_feed_label_order is required for a Measurement Set or UVFITS "
+    "result with linear feeds: state 'x_east' to write the feed RadioSim calls "
+    "X (east at zero feed rotation) as the file's x feed, the order of "
+    "RadioSim's own results, pyuvdata and pyuvsim, or 'x_north' to write the "
+    "feed RadioSim calls Y (north) as the file's x feed, swapping XX with YY "
+    "and XY with YX, the IAU order CASA uses (CLI --export-feed-label-order)"
+)
+
+
+def export_feed_label_order_failures(
+    export_feed_label_order: object, *, polarization_basis: object
+) -> list[str]:
+    """Return what the linear-feed label order choice leaves open.
+
+    The choice is required, with no default, when ``polarization_basis`` is
+    ``linear_xy`` and refused for ``circular_rl``, whose ``R``/``L`` labels
+    it cannot change.  A ``polarization_basis`` of ``None`` (not yet known)
+    checks only a stated value.
+    """
+    if polarization_basis == "circular_rl":
+        if export_feed_label_order is not None:
+            return [
+                "export_feed_label_order applies to linear feeds only; this "
+                "result reports circular_rl, whose R and L labels it cannot change"
+            ]
+        return []
+    if export_feed_label_order is None:
+        return [] if polarization_basis is None else [_EXPORT_FEED_LABEL_ORDER_REQUIRED]
+    if (
+        type(export_feed_label_order) is not str
+        or export_feed_label_order not in EXPORT_FEED_LABEL_ORDER_CHOICES
+    ):
+        return [
+            "export_feed_label_order must be 'x_east' or 'x_north', not "
+            f"{export_feed_label_order!r}"
+        ]
+    return []
+
+
+@dataclass(frozen=True, slots=True)
+class ExportedFeed:
+    """One antenna's feed metadata as an export writes it.
+
+    ``mount_type`` is a pyuvdata ``Telescope.mount_type`` value and
+    ``feed_angle_rad`` the angles of the output-basis feeds in RadioSim's own
+    order (``x``, ``y`` or ``r``, ``l``), both chosen so that a reader that
+    applies pyuvdata's documented convention for ``mount_type`` recovers the
+    receptor orientation the solver simulated.  ``resolved_mount_type`` is the
+    instrument's own mount (``None`` when unspecified).
+    """
+
+    antenna_number: int
+    antenna_name: str
+    resolved_mount_type: str | None
+    mount_type: str
+    feed_angle_rad: tuple[float, float]
+
+
+#: The pyuvdata mount label for an antenna whose mount is unspecified:
+#: pyuvdata's own value for unknown optics (UVFITS ``MNTSTA`` 8, which CASA
+#: 6.7.6 ``importuvfits`` reads as ``BIZARRE``).  pyuvdata stores feed angles
+#: only together with a mount type, so the field cannot be left empty while the
+#: feed angles are written.
+UNSPECIFIED_MOUNT_LABEL: Final = "other"
+
+
+def exported_feeds(result: SimulationResult) -> tuple[ExportedFeed, ...]:
+    """Return each antenna's exported mount label and feed angles.
+
+    The label follows the receptor frame the solver simulated, not only the
+    instrument's mount, because ``receptors.frame`` decides how each antenna's
+    feeds sit on the sky (owner decisions D01 and D07):
+
+    * an unspecified mount: ``other`` (no claim about the optics);
+    * an ``equatorial`` mount, never rotated by the frame: ``equatorial``;
+    * a full-efield beam (fixed mount), never rotated by the frame: ``fixed``;
+    * no frame named (the result cannot depend on it): the instrument's mount;
+    * ``celestial``: ``equatorial``, feeds fixed to apparent celestial north;
+    * ``az_za``: ``alt-az`` (``fixed`` and ``alt-az`` mounts) or the Nasmyth
+      mount itself, feeds on each direction's vertical circle, plus or minus
+      its elevation;
+    * ``ludwig3``: ``fixed``, Ludwig-3 about the zenith.  An ``alt-az`` or
+      Nasmyth dish parked at the zenith is fixed for the run; its ground feed
+      angle adds the parked feed angle and ``+/- pi/2`` (the Nasmyth term at
+      elevation ``pi/2``).  A boresight moved by a pointing offset has no
+      pyuvdata label and is refused.
+
+    The feed angles are those of the output-basis feeds (``H C = M_out
+    R(chi)``, so the native basis does not change them): ``(pi/2 + r, r)`` for
+    ``linear_xy`` and ``(r, r)`` for ``circular_rl``, with ``r`` the feed
+    rotation plus the offset above.
+
+    Raises
+    ------
+    FormatRepresentationError
+        A ``ludwig3`` antenna whose boresight a pointing offset moves.
+    """
+    from radiosim.core.receptor import AntennaId as ReceptorAntennaId
+    from radiosim.core.receptor import receptor_frame_plan
+
+    receptors = result.receptors
+    frame = receptors.frame
+    plan = {
+        entry.antenna_id: entry
+        for entry in receptor_frame_plan(receptors, result.beam_state.resolved)
+    }
+    rows: list[ExportedFeed] = []
+    refused: list[str] = []
+    for antenna in result.instrument.antennas:
+        antenna_id = ReceptorAntennaId(antenna.id.number, antenna.id.name)
+        receptor = receptors.receptor_by_antenna[antenna_id]
+        entry = plan[antenna_id]
+        mount = receptor.mount_type
+        offset = 0.0
+        if mount is None:
+            label = UNSPECIFIED_MOUNT_LABEL
+        elif mount == "equatorial":
+            label = "equatorial"
+        elif not entry.rotated:
+            # A full-efield beam: fixed or unspecified mount only (setup
+            # refuses any other), never rotated by the frame.
+            label = "fixed"
+        elif frame is None:
+            label = mount
+        elif frame == "celestial":
+            label = "equatorial"
+        elif frame == "az_za":
+            label = "alt-az" if mount in ("fixed", "alt-az") else mount
+        else:
+            if entry.pointing is not None and (
+                float(entry.pointing.elevation_offset_rad) != 0.0
+                or float(entry.pointing.azimuth_offset_rad) != 0.0
+            ):
+                refused.append(repr(antenna.id.name))
+                continue
+            label = "fixed"
+            if mount != "fixed":
+                parked = receptor.parked_feed_angle_rad
+                if parked is None:
+                    raise FormatRepresentationError(
+                        f"antenna {antenna.id.name!r} is parked at the zenith "
+                        "under receptors.frame 'ludwig3' and has no parked feed "
+                        "angle"
+                    )
+                nasmyth = {"alt-az": 0.0, "alt-az+nasmyth-r": 1.0}.get(mount, -1.0)
+                offset = parked + nasmyth * (math.pi / 2.0)
+        rotation = receptor.feed_rotation_rad + offset
+        angles = (
+            (math.pi / 2.0 + rotation, rotation)
+            if result.polarization_basis == "linear_xy"
+            else (rotation, rotation)
+        )
+        rows.append(
+            ExportedFeed(
+                antenna_number=antenna.id.number,
+                antenna_name=antenna.id.name,
+                resolved_mount_type=mount,
+                mount_type=label,
+                feed_angle_rad=angles,
+            )
+        )
+    if refused:
+        raise FormatRepresentationError(
+            "receptors.frame 'ludwig3' with a pointing offset has no pyuvdata "
+            f"mount label: antenna(s) {', '.join(refused)} have feeds "
+            "co-polar about a boresight other than the zenith, which neither "
+            "'fixed' (about the zenith) nor 'alt-az' (each direction's vertical "
+            "circle) describes, so the export is refused rather than written "
+            "with feed metadata a reader would apply wrongly"
+        )
+    return tuple(rows)
+
+
+#: The polarization-axis permutation of the ``x_north`` relabel in pyuvdata's
+#: canonical order ``XX, XY, YX, YY``: the file's ``XX`` is RadioSim's ``YY``,
+#: its ``XY`` RadioSim's ``YX``, and so on.  It is its own inverse.
+_X_NORTH_PERMUTATION: Final = (3, 2, 1, 0)
+
+
+def apply_export_feed_label_order(
+    uvdata: Any, export_feed_label_order: ExportFeedLabelOrder | None
+) -> None:
+    """Relabel a projected linear ``UVData`` for the file, in place.
+
+    The projection holds RadioSim's ``x_east`` order; this is the one step that
+    applies the chosen file order, run by each writer just before pyuvdata
+    writes the file.  ``x_north`` swaps the ``XX``/``YY`` and ``XY``/``YX``
+    data, flags and sample counts and the two feed angles of every antenna,
+    so the file's ``x`` feed is the one RadioSim calls ``Y``; ``x_east``
+    changes nothing.  A circular projection takes ``None``.
+    """
+    basis = basis_for_file_codes(uvdata.polarization_array)
+    failures = export_feed_label_order_failures(
+        export_feed_label_order, polarization_basis=basis
+    )
+    if failures:
+        raise FormatRepresentationError("; ".join(failures))
+    if export_feed_label_order != "x_north":
+        return
+    codes = [int(code) for code in np.asarray(uvdata.polarization_array)]
+    if codes != list(AIPS_CODES_CANONICAL["linear_xy"]):
+        raise FormatRepresentationError(
+            "the projected UVData must hold the canonical linear correlation order"
+        )
+    order = list(_X_NORTH_PERMUTATION)
+    uvdata.data_array = np.ascontiguousarray(np.asarray(uvdata.data_array)[..., order])
+    uvdata.flag_array = np.ascontiguousarray(np.asarray(uvdata.flag_array)[..., order])
+    uvdata.nsample_array = np.ascontiguousarray(
+        np.asarray(uvdata.nsample_array)[..., order]
+    )
+    telescope = uvdata.telescope
+    if [list(row) for row in np.asarray(telescope.feed_array)] != [["x", "y"]] * int(
+        telescope.Nants
+    ):
+        raise FormatRepresentationError(
+            "the projected UVData must hold the feeds ('x', 'y') for every antenna"
+        )
+    telescope.feed_angle = np.ascontiguousarray(
+        np.asarray(telescope.feed_angle, dtype=np.float64)[:, ::-1]
+    )
+
+
 def uvfits_choice_failures(
     antenna_numbers: Sequence[int] | None,
     *,
@@ -1652,6 +1918,7 @@ def project_simulation_result(
     *,
     format: Literal["ms", "uvfits"],
     export_pol_convention: ExportPolConvention | None = None,
+    export_feed_label_order: ExportFeedLabelOrder | None = None,
     uvfits_antenna_numbers: UvfitsAntennaNumbers | None = None,
     uvfits_precision: UvfitsPrecision | None = None,
 ) -> _ProjectedVisibility:
@@ -1692,10 +1959,28 @@ def project_simulation_result(
     (:func:`radiosim.core.iers.pinned_earth_orientation`) and never downloads.
     """
     typed = validate_projection_result(result, format_name=format)
-    convention_failures = export_pol_convention_failures(export_pol_convention)
+    convention_failures = export_pol_convention_failures(
+        export_pol_convention
+    ) + export_feed_label_order_failures(
+        export_feed_label_order, polarization_basis=typed.polarization_basis
+    )
     if convention_failures:
         raise FormatRepresentationError("; ".join(convention_failures))
     file_convention = cast(ExportPolConvention, export_pol_convention)
+    feeds = exported_feeds(typed)
+    if format == "uvfits":
+        fixed = [feed.antenna_name for feed in feeds if feed.mount_type == "fixed"]
+        if fixed:
+            raise FormatRepresentationError(
+                "UVFITS cannot record a fixed mount: pyuvdata writes MNTSTA 7, "
+                "which CASA 6.7.6 importuvfits reads as ALT-AZ+BWG-L (a "
+                "beam-waveguide alt-az dish) and AIPS does not define, so the "
+                "feed angles would be read against the wrong frame; antenna(s) "
+                + ", ".join(repr(name) for name in fixed)
+                + " have feeds fixed to the ground (receptors.frame 'ludwig3', "
+                "a full-efield beam, or a fixed mount with no frame named). "
+                "Write a Measurement Set instead"
+            )
     resolved_numbers = [antenna.id.number for antenna in typed.instrument.antennas]
     if format == "ms":
         if uvfits_antenna_numbers is not None or uvfits_precision is not None:
@@ -1782,11 +2067,10 @@ def project_simulation_result(
             np.asarray(PYUVDATA_FEEDS[basis], dtype="<U1"),
             (len(antenna_numbers), 1),
         ),
-        feed_angle=np.tile(
-            np.asarray(_NOMINAL_FEED_ANGLES_RAD[basis], dtype=np.float64),
-            (len(antenna_numbers), 1),
+        feed_angle=np.asarray(
+            [feed.feed_angle_rad for feed in feeds], dtype=np.float64
         ),
-        mount_type="fixed",
+        mount_type=[feed.mount_type for feed in feeds],
         update_from_known=False,
     )
     pairs = [
@@ -1925,6 +2209,7 @@ def project_simulation_result(
         projected_phase,
         format_name=format,
         export_pol_convention=file_convention,
+        export_feed_label_order=export_feed_label_order,
         stored_visibility_dtype=stored_dtype.name,
         normalized_autos=normalized_autos,
         reader_version_line=str(uvdata.pyuvdata_version_str),
@@ -2011,6 +2296,7 @@ def project_simulation_result(
         history=history + (projection_line,),
         source_scientific_sha256=typed.scientific_sha256,
         source_provenance_sha256=typed.provenance_sha256,
+        export_feed_label_order=export_feed_label_order,
     )
     return _ProjectedVisibility(uvdata=uvdata, data=standard)
 
@@ -2222,6 +2508,21 @@ def _validate_projection_record(record: dict[str, object]) -> None:
             "standard input projection HISTORY polarization_basis is not one of "
             f"{POLARIZATION_BASES!r}"
         )
+    label_order = record.get("export_feed_label_order")
+    if record["polarization_basis"] == "linear_xy" and label_order is None:
+        raise FormatRepresentationError(
+            "standard input projection HISTORY records no export_feed_label_order, "
+            "so which feed its x is (RadioSim's X or its Y) is unknown (a file "
+            "written before the label order was required); write it again with "
+            "export_feed_label_order 'x_east' or 'x_north'"
+        )
+    if "export_feed_label_order" in record and export_feed_label_order_failures(
+        label_order, polarization_basis=record["polarization_basis"]
+    ):
+        raise UnsafeResultInputError(
+            "standard input projection HISTORY export_feed_label_order must be "
+            "'x_east' or 'x_north', and present for linear feeds only"
+        )
     input_visibility_dtype = record["input_visibility_dtype"]
     stored_visibility_dtype = record["stored_visibility_dtype"]
     if input_visibility_dtype not in {"complex64", "complex128"} or (
@@ -2405,6 +2706,44 @@ def _snapshot_from_uvdata(uvdata: Any) -> dict[str, object]:
     }
 
 
+#: The tolerance on a file's feed angles: UVFITS stores them as single-precision
+#: degrees (``POLAA``/``POLAB``), about 4e-6 degrees of rounding at 360.
+_FEED_ANGLE_TOLERANCE_RAD: Final = 1e-6
+
+
+def require_feed_label_order_geometry(uvdata: Any, label_order: str) -> None:
+    """Require every antenna's linear feeds to sit in the recorded label order.
+
+    RadioSim writes the ``x`` feed ``pi/2`` east of the ``y`` feed under
+    ``x_east`` and ``pi/2`` west of it under ``x_north``; a file whose feed
+    angles say otherwise contradicts its own record and is refused, since the
+    reader would relabel its correlations wrongly.
+    """
+    telescope = uvdata.telescope
+    feed_array = getattr(telescope, "feed_array", None)
+    feed_angle = getattr(telescope, "feed_angle", None)
+    if feed_array is None or feed_angle is None:
+        raise UnsafeResultInputError(
+            "standard input records export_feed_label_order but carries no feed angles"
+        )
+    feeds = [[str(item).lower() for item in row] for row in np.asarray(feed_array)]
+    angles = np.asarray(feed_angle, dtype=np.float64)
+    expected = math.pi / 2.0 if label_order == "x_east" else -math.pi / 2.0
+    for row, (names, pair) in enumerate(zip(feeds, angles, strict=True)):
+        if sorted(names) != ["x", "y"]:
+            raise UnsafeResultInputError(
+                f"standard input antenna row {row} has feeds {names!r}, not x and y"
+            )
+        separation = float(pair[names.index("x")] - pair[names.index("y")])
+        wrapped = math.remainder(separation - expected, 2.0 * math.pi)
+        if not abs(wrapped) <= _FEED_ANGLE_TOLERANCE_RAD:
+            raise UnsafeResultInputError(
+                f"standard input antenna row {row} has its x feed "
+                f"{math.degrees(separation):.6f} deg from its y feed, which "
+                f"contradicts the recorded export_feed_label_order {label_order!r}"
+            )
+
+
 def require_file_pol_convention(
     value: object, record: Mapping[str, object], *, keyword: str
 ) -> ExportPolConvention:
@@ -2546,6 +2885,12 @@ def standard_visibility_from_uvdata(
     canonical_indices = [
         int(np.flatnonzero(codes == code)[0]) for code in AIPS_CODES_CANONICAL[basis]
     ]
+    label_order = cast(str | None, record.get("export_feed_label_order"))
+    if label_order is not None:
+        require_feed_label_order_geometry(uvdata, label_order)
+    if label_order == "x_north":
+        # Undo the file order: the view holds RadioSim's x_east labels.
+        canonical_indices = [canonical_indices[index] for index in _X_NORTH_PERMUTATION]
     data = np.asarray(uvdata.data_array)[row_order][:, :, canonical_indices]
     scale = _EXPORT_POL_CONVENTION_SCALE[file_convention]
     if scale != 1.0:
@@ -2609,6 +2954,7 @@ def standard_visibility_from_uvdata(
         history=history,
         source_scientific_sha256=scientific,
         source_provenance_sha256=provenance,
+        export_feed_label_order=label_order,
     )
 
 

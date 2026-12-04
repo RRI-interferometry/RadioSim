@@ -41,6 +41,7 @@ def test_uvfits_public_signatures() -> None:
         "(result: 'SimulationResult', path: 'str | Path', *, "
         "overwrite: 'bool' = False, "
         "export_pol_convention: 'ExportPolConvention | None' = None, "
+        "export_feed_label_order: 'ExportFeedLabelOrder | None' = None, "
         "uvfits_antenna_numbers: 'UvfitsAntennaNumbers | None' = None, "
         "uvfits_precision: 'UvfitsPrecision | None' = None) -> 'Path'"
     )
@@ -131,7 +132,8 @@ def test_uvfits_polarization_metadata_round_trips_both_bases(
     antenna_count = int(raw.telescope.Nants)
     assert np.asarray(raw.polarization_array).tolist() == file_codes
     assert raw.telescope.feed_array.tolist() == [feed_letters] * antenna_count
-    assert list(raw.telescope.mount_type) == ["fixed"] * antenna_count
+    # A layout file carries no mount: pyuvdata's unknown-optics value.
+    assert list(raw.telescope.mount_type) == ["other"] * antenna_count
 
     with fits.open(target, mode="readonly", memmap=True) as handle:
         primary = handle[0].header

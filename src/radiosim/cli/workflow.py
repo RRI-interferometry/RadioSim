@@ -500,6 +500,13 @@ def check_workflow_document(
         rejections.append(error)
     if workflow.save_results:
         try:
+            output_basis: str | None = None
+            if instrument is not None:
+                from radiosim.core.receptor import resolve_receptors
+
+                output_basis = resolve_receptors(
+                    runtime.receptors, instrument
+                ).output_basis
             require_result_representation(
                 workflow.result_format,
                 frequencies_hz=runtime.frequency.channel_frequencies_hz,
@@ -509,6 +516,8 @@ def check_workflow_document(
                 export_pol_convention=workflow.export_pol_convention,
                 uvfits_antenna_numbers=workflow.uvfits_antenna_numbers,
                 uvfits_precision=workflow.uvfits_precision,
+                export_feed_label_order=workflow.export_feed_label_order,
+                output_basis=output_basis,
             )
         except Exception as error:
             rejections.append(error)
@@ -731,6 +740,7 @@ def run_cli_workflow(
                     workflow.export_pol_convention,
                     workflow.uvfits_antenna_numbers,
                     workflow.uvfits_precision,
+                    workflow.export_feed_label_order,
                 ),
             )
             artifact_names.append(result_path.name)

@@ -144,6 +144,8 @@ def _simulate(layout: Path, target: Path, *options: str) -> Any:
             str(target),
             "--export-pol-convention",
             "sum",
+            "--export-feed-label-order",
+            "x_east",
             *options,
         ],
     )
@@ -203,6 +205,7 @@ def test_config_mode_and_validate_name_the_missing_choices(
         "save_results": True,
         "result_format": "uvfits",
         "export_pol_convention": "sum",
+        "export_feed_label_order": "x_east",
         "output_dir": str(tmp_path / "out"),
     }
     config = tmp_path / "choices.yaml"
@@ -264,6 +267,7 @@ def test_the_choices_are_refused_for_other_formats(tmp_path: Path) -> None:
         CliWorkflowConfig(
             result_format=ResultFormat.UVFITS,
             export_pol_convention="sum",
+            export_feed_label_order="x_east",
             uvfits_precision="float32",
         ).model_dump()["uvfits_precision"]
         == "float32"
@@ -274,7 +278,10 @@ def test_the_choices_are_refused_for_other_formats(tmp_path: Path) -> None:
     )
     with pytest.raises(FormatRepresentationError, match="uvfits result format only"):
         simulator.check_result_format(
-            ResultFormat.MS, export_pol_convention="sum", uvfits_precision="float32"
+            ResultFormat.MS,
+            export_pol_convention="sum",
+            export_feed_label_order="x_east",
+            uvfits_precision="float32",
         )
     simulator.run(progress=False)
     with pytest.raises(ValueError, match="uvfits result format only"):
@@ -283,13 +290,17 @@ def test_the_choices_are_refused_for_other_formats(tmp_path: Path) -> None:
         )
     # A Measurement Set numbered from 0 needs no choice: CASA 6.7.6 reads it.
     assert simulator.save(
-        tmp_path / "r.ms", format=ResultFormat.MS, export_pol_convention="sum"
+        tmp_path / "r.ms",
+        format=ResultFormat.MS,
+        export_pol_convention="sum",
+        export_feed_label_order="x_east",
     ).is_dir()
     with pytest.raises(FormatRepresentationError, match="'keep' or 'add_one'"):
         simulator.check_result_format(
             ResultFormat.UVFITS,
             uvfits_antenna_numbers="plus_one",
             export_pol_convention="sum",
+            export_feed_label_order="x_east",
         )
 
 
@@ -305,12 +316,14 @@ def test_add_one_moves_every_number_and_keeps_names_positions_and_baselines(
         format=ResultFormat.UVFITS,
         uvfits_antenna_numbers="keep",
         export_pol_convention="sum",
+        export_feed_label_order="x_east",
     )
     shifted = simulator.save(
         tmp_path / "add_one.uvfits",
         format=ResultFormat.UVFITS,
         uvfits_antenna_numbers="add_one",
         export_pol_convention="sum",
+        export_feed_label_order="x_east",
     )
 
     plain, plus = _read(kept), _read(shifted)
@@ -385,25 +398,32 @@ def test_float32_rounds_a_double_result_once_and_records_it(tmp_path: Path) -> N
         _mapping(tmp_path, 1, "double"), base_dir=tmp_path
     )
     with pytest.raises(FormatRepresentationError, match="uvfits_precision is required"):
-        simulator.check_result_format(ResultFormat.UVFITS, export_pol_convention="sum")
+        simulator.check_result_format(
+            ResultFormat.UVFITS,
+            export_pol_convention="sum",
+            export_feed_label_order="x_east",
+        )
     simulator.run(progress=False)
     with pytest.raises(FormatRepresentationError, match="uvfits_precision is required"):
         simulator.save(
             tmp_path / "missing.uvfits",
             format=ResultFormat.UVFITS,
             export_pol_convention="sum",
+            export_feed_label_order="x_east",
         )
 
     single = simulator.save(
         tmp_path / "single.uvfits",
         format=ResultFormat.UVFITS,
         export_pol_convention="sum",
+        export_feed_label_order="x_east",
         uvfits_precision="float32",
     )
     double = simulator.save(
         tmp_path / "double.uvfits",
         format=ResultFormat.UVFITS,
         export_pol_convention="sum",
+        export_feed_label_order="x_east",
         uvfits_precision="float64",
     )
 
@@ -428,17 +448,23 @@ def test_a_single_precision_result_from_one_needs_no_choice(
     simulator = Simulator.from_mapping(
         _mapping(tmp_path, 1, "mixed"), base_dir=tmp_path
     )
-    simulator.check_result_format(ResultFormat.UVFITS, export_pol_convention="sum")
+    simulator.check_result_format(
+        ResultFormat.UVFITS,
+        export_pol_convention="sum",
+        export_feed_label_order="x_east",
+    )
     simulator.run(progress=False)
     plain = simulator.save(
         tmp_path / "plain.uvfits",
         format=ResultFormat.UVFITS,
         export_pol_convention="sum",
+        export_feed_label_order="x_east",
     )
     wide = simulator.save(
         tmp_path / "wide.uvfits",
         format=ResultFormat.UVFITS,
         export_pol_convention="sum",
+        export_feed_label_order="x_east",
         uvfits_precision="float64",
     )
 
@@ -447,6 +473,7 @@ def test_a_single_precision_result_from_one_needs_no_choice(
         format=ResultFormat.UVFITS,
         uvfits_antenna_numbers="keep",
         export_pol_convention="sum",
+        export_feed_label_order="x_east",
     )
 
     assert fits.getheader(plain, 0)["BITPIX"] == -32
@@ -474,6 +501,7 @@ def test_the_caution_counts_the_numbers_the_file_will_hold(tmp_path: Path) -> No
                 ResultFormat.UVFITS,
                 uvfits_antenna_numbers=choice,
                 export_pol_convention="sum",
+                export_feed_label_order="x_east",
             )
         return [
             str(item.message)
@@ -531,6 +559,7 @@ def test_add_one_cannot_pass_the_uvfits_number_limit(tmp_path: Path) -> None:
             ResultFormat.UVFITS,
             uvfits_antenna_numbers="add_one",
             export_pol_convention="sum",
+            export_feed_label_order="x_east",
         )
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -538,6 +567,7 @@ def test_add_one_cannot_pass_the_uvfits_number_limit(tmp_path: Path) -> None:
             ResultFormat.UVFITS,
             uvfits_antenna_numbers="keep",
             export_pol_convention="sum",
+            export_feed_label_order="x_east",
         )
 
 
@@ -570,23 +600,27 @@ def test_the_stated_precision_is_recorded_by_name(tmp_path: Path) -> None:
             tmp_path / "d32.uvfits",
             format=ResultFormat.UVFITS,
             export_pol_convention="sum",
+            export_feed_label_order="x_east",
             uvfits_precision="float32",
         ),
         ("double", "float64"): double.save(
             tmp_path / "d64.uvfits",
             format=ResultFormat.UVFITS,
             export_pol_convention="sum",
+            export_feed_label_order="x_east",
             uvfits_precision="float64",
         ),
         ("single", None): single.save(
             tmp_path / "s.uvfits",
             format=ResultFormat.UVFITS,
             export_pol_convention="sum",
+            export_feed_label_order="x_east",
         ),
         ("single", "float64"): single.save(
             tmp_path / "s64.uvfits",
             format=ResultFormat.UVFITS,
             export_pol_convention="sum",
+            export_feed_label_order="x_east",
             uvfits_precision="float64",
         ),
     }
@@ -614,6 +648,7 @@ def test_a_record_whose_precision_disagrees_with_the_data_is_refused(
         tmp_path / "narrow.uvfits",
         format=ResultFormat.UVFITS,
         export_pol_convention="sum",
+        export_feed_label_order="x_east",
         uvfits_precision="float32",
     )
     assert read_uvfits(path).visibilities.dtype == np.complex64

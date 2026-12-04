@@ -41,6 +41,7 @@ from astropy.constants import c as speed_of_light
 from radiosim.__about__ import __version__
 from radiosim.io.result_format import ResultFormat
 from radiosim.io.standard_visibility import (
+    ExportFeedLabelOrder,
     ExportPolConvention,
     UvfitsAntennaNumbers,
     UvfitsPrecision,
@@ -2185,6 +2186,7 @@ class Simulator:
         export_pol_convention: ExportPolConvention | None = None,
         uvfits_antenna_numbers: UvfitsAntennaNumbers | None = None,
         uvfits_precision: UvfitsPrecision | None = None,
+        export_feed_label_order: ExportFeedLabelOrder | None = None,
     ) -> Path:
         """Save the last successful result to one exact final artifact path.
 
@@ -2194,6 +2196,13 @@ class Simulator:
         every correlation multiplied by exactly 2 (Stokes I = (XX + YY) / 2).
         The result itself, and HDF5 and summary JSON files, always hold the
         ``sum`` convention.
+
+        ``export_feed_label_order`` is required for ``ResultFormat.MS`` and
+        ``ResultFormat.UVFITS`` when the result's feeds are linear, refused for
+        circular feeds and for any other format: ``"x_east"`` writes the feed
+        RadioSim calls X as the file's x, ``"x_north"`` its Y (``XX``/``YY``
+        and ``XY``/``YX`` swapped, the IAU order).  The result itself, and HDF5
+        and summary JSON files, always hold ``x_east``.
 
         ``uvfits_antenna_numbers`` (``"keep"`` or ``"add_one"``) and
         ``uvfits_precision`` (``"float32"`` or ``"float64"``) are UVFITS export
@@ -2211,14 +2220,16 @@ class Simulator:
                 "no successfully published SimulationResult is available to save"
             )
         typed_format = require_result_format(format)
-        if (
-            typed_format not in (ResultFormat.MS, ResultFormat.UVFITS)
-            and export_pol_convention is not None
-        ):
-            raise ValueError(
-                "export_pol_convention applies to the ms and uvfits result "
-                f"formats only, not {typed_format.value}"
-            )
+        if typed_format not in (ResultFormat.MS, ResultFormat.UVFITS):
+            for name, value in (
+                ("export_pol_convention", export_pol_convention),
+                ("export_feed_label_order", export_feed_label_order),
+            ):
+                if value is not None:
+                    raise ValueError(
+                        f"{name} applies to the ms and uvfits result "
+                        f"formats only, not {typed_format.value}"
+                    )
         if typed_format is not ResultFormat.UVFITS and (
             uvfits_antenna_numbers is not None or uvfits_precision is not None
         ):
@@ -2243,6 +2254,7 @@ class Simulator:
                 final,
                 overwrite=overwrite,
                 export_pol_convention=export_pol_convention,
+                export_feed_label_order=export_feed_label_order,
             )
         if typed_format is ResultFormat.UVFITS:
             from radiosim.io.uvfits import UvfitsAntennaNumberWarning, write_uvfits
@@ -2250,6 +2262,7 @@ class Simulator:
             choices: dict[str, Any] = {
                 "overwrite": overwrite,
                 "export_pol_convention": export_pol_convention,
+                "export_feed_label_order": export_feed_label_order,
                 "uvfits_antenna_numbers": uvfits_antenna_numbers,
                 "uvfits_precision": uvfits_precision,
             }
@@ -2271,6 +2284,7 @@ class Simulator:
         export_pol_convention: ExportPolConvention | None = None,
         uvfits_antenna_numbers: UvfitsAntennaNumbers | None = None,
         uvfits_precision: UvfitsPrecision | None = None,
+        export_feed_label_order: ExportFeedLabelOrder | None = None,
     ) -> None:
         """Refuse a result format this run's result could not be saved in.
 
@@ -2288,6 +2302,10 @@ class Simulator:
         export_pol_convention
             The Measurement Set or UVFITS convention a later :meth:`save` will
             state; refused here, by name, when missing for either format.
+        export_feed_label_order
+            The linear-feed label order a later :meth:`save` will state;
+            refused here, by name, when missing for either format and linear
+            output feeds, or when stated for circular ones.
         uvfits_antenna_numbers, uvfits_precision
             The UVFITS export choices a later :meth:`save` will state.  A
             missing required choice is refused here, by name: the antenna
@@ -2312,6 +2330,8 @@ class Simulator:
         typed_format = require_result_format(format)
         require_result_dependencies(typed_format)
         self._ensure_instrument_state()
+        self._ensure_receptor_set()
+        assert self._receptor_set is not None
         require_result_representation(
             typed_format,
             frequencies_hz=self._resolved.frequency.channel_frequencies_hz,
@@ -2321,6 +2341,8 @@ class Simulator:
             export_pol_convention=export_pol_convention,
             uvfits_antenna_numbers=uvfits_antenna_numbers,
             uvfits_precision=uvfits_precision,
+            export_feed_label_order=export_feed_label_order,
+            output_basis=self._receptor_set.output_basis,
         )
         # Rebound, never mutated: the class default is shared.
         self._checked_result_formats = self._checked_result_formats | {typed_format}

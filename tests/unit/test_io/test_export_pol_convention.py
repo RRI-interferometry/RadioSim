@@ -212,6 +212,7 @@ def _written(run: SimpleNamespace, name: str, convention: str) -> Path:
             run.work / f"{convention}.{name}",
             format=result_format,
             export_pol_convention=convention,
+            export_feed_label_order="x_east",
             **choices,
         )
     return run.written[key]
@@ -318,7 +319,10 @@ def test_the_public_projection_stays_sum_and_declares_it(run: SimpleNamespace) -
     result = run.simulator.result
     projections = {
         convention: project_simulation_result(
-            result, format="ms", export_pol_convention=convention
+            result,
+            format="ms",
+            export_pol_convention=convention,
+            export_feed_label_order="x_east",
         )
         for convention in ("sum", "avg")
     }
@@ -457,12 +461,15 @@ def test_the_choice_is_refused_for_formats_that_hold_the_result_as_computed(
     run: SimpleNamespace, tmp_path: Path, result_format: ResultFormat
 ) -> None:
     with pytest.raises(FormatRepresentationError, match="ms and uvfits result formats"):
-        run.simulator.check_result_format(result_format, export_pol_convention="sum")
+        run.simulator.check_result_format(
+            result_format, export_pol_convention="sum", export_feed_label_order="x_east"
+        )
     with pytest.raises(ValueError, match="ms and uvfits result formats"):
         run.simulator.save(
             tmp_path / "result",
             format=result_format,
             export_pol_convention="avg",
+            export_feed_label_order="x_east",
         )
 
 
@@ -491,7 +498,11 @@ def test_the_workflow_requires_the_choice_for_ms_and_refuses_it_elsewhere(
     assert not (tmp_path / "out").exists()
 
     with pytest.raises(ValidationError, match="ms or uvfits only, not hdf5"):
-        CliWorkflowConfig(result_format=ResultFormat.HDF5, export_pol_convention="sum")
+        CliWorkflowConfig(
+            result_format=ResultFormat.HDF5,
+            export_pol_convention="sum",
+            export_feed_label_order="x_east",
+        )
     assert "export_pol_convention" not in CliWorkflowConfig().model_dump()
 
 
@@ -532,7 +543,16 @@ def test_simulate_refuses_the_missing_choice_before_the_run(tmp_path: Path) -> N
     assert "--export-pol-convention" in flat
     assert not target.exists()
 
-    stated = CliRunner().invoke(cli, [*options, "--export-pol-convention", "avg"])
+    stated = CliRunner().invoke(
+        cli,
+        [
+            *options,
+            "--export-pol-convention",
+            "avg",
+            "--export-feed-label-order",
+            "x_east",
+        ],
+    )
     assert stated.exit_code == 0, stated.output
     assert read_measurement_set(target).export_pol_convention == "avg"
 
@@ -548,8 +568,22 @@ def test_the_choice_leaves_the_scientific_fingerprint_unchanged(tmp_path: Path) 
     recorded: dict[str, str] = {}
     for label, workflow in (
         ("hdf5", {"result_format": "hdf5"}),
-        ("sum", {"result_format": "ms", "export_pol_convention": "sum"}),
-        ("avg", {"result_format": "ms", "export_pol_convention": "avg"}),
+        (
+            "sum",
+            {
+                "result_format": "ms",
+                "export_pol_convention": "sum",
+                "export_feed_label_order": "x_east",
+            },
+        ),
+        (
+            "avg",
+            {
+                "result_format": "ms",
+                "export_pol_convention": "avg",
+                "export_feed_label_order": "x_east",
+            },
+        ),
     ):
         work = tmp_path / label
         work.mkdir()
@@ -655,7 +689,10 @@ def test_the_in_memory_result_declares_the_sum_convention(
     loaded = load_result_hdf5(path)
     assert loaded.pol_convention == stored == result.pol_convention
     projected = project_simulation_result(
-        result, format="ms", export_pol_convention="avg"
+        result,
+        format="ms",
+        export_pol_convention="avg",
+        export_feed_label_order="x_east",
     )
     assert projected.uvdata.pol_convention == result.pol_convention
     # A declaration, not a field: it is in neither fingerprint.

@@ -119,6 +119,17 @@ _RESULT_FORMAT_CHOICES = _ResultFormatChoice(["hdf5", "summary_json", "ms", "uvf
     ),
 )
 @click.option(
+    "--export-feed-label-order",
+    type=click.Choice(["x_east", "x_north"]),
+    default=None,
+    help=(
+        "Measurement Set and UVFITS export of linear feeds only, required for "
+        "both: write the feed RadioSim calls X as the file's x (x_east, "
+        "RadioSim's and pyuvdata's order) or its Y (x_north: XX/YY and XY/YX "
+        "swapped, the IAU order CASA uses). The file records the choice"
+    ),
+)
+@click.option(
     "--uvfits-antenna-numbers",
     type=click.Choice(["keep", "add_one"]),
     default=None,
@@ -155,6 +166,7 @@ def cli(
     verbose: int,
     quiet: bool,
     export_pol_convention: Literal["sum", "avg"] | None,
+    export_feed_label_order: Literal["x_east", "x_north"] | None,
     uvfits_antenna_numbers: Literal["keep", "add_one"] | None,
     uvfits_precision: Literal["float32", "float64"] | None,
     offline: bool | None,
@@ -180,6 +192,7 @@ def cli(
                     quiet=quiet,
                     offline=offline,
                     export_pol_convention=export_pol_convention,
+                    export_feed_label_order=export_feed_label_order,
                     uvfits_antenna_numbers=uvfits_antenna_numbers,
                     uvfits_precision=uvfits_precision,
                 )
@@ -330,6 +343,17 @@ def cli(
     ),
 )
 @click.option(
+    "--export-feed-label-order",
+    type=click.Choice(["x_east", "x_north"]),
+    default=None,
+    help=(
+        "Measurement Set and UVFITS export of linear feeds only, required for "
+        "both: write the feed RadioSim calls X as the file's x (x_east, "
+        "RadioSim's and pyuvdata's order) or its Y (x_north: XX/YY and XY/YX "
+        "swapped, the IAU order CASA uses). The file records the choice"
+    ),
+)
+@click.option(
     "--uvfits-antenna-numbers",
     type=click.Choice(["keep", "add_one"]),
     default=None,
@@ -371,6 +395,7 @@ def simulate(
     duration_seconds: float,
     time_step_seconds: float,
     export_pol_convention: Literal["sum", "avg"] | None,
+    export_feed_label_order: Literal["x_east", "x_north"] | None,
     uvfits_antenna_numbers: Literal["keep", "add_one"] | None,
     uvfits_precision: Literal["float32", "float64"] | None,
 ) -> None:
@@ -383,8 +408,8 @@ def simulate(
     precision and an ASCII telescope name, and it needs
     --uvfits-antenna-numbers when the numbers include 0 and --uvfits-precision
     for this command's default double-precision result. Measurement Set and
-    UVFITS both need --export-pol-convention. A refusal exits 1 before the
-    simulation starts.
+    UVFITS both need --export-pol-convention, and --export-feed-label-order
+    when the feeds are linear. A refusal exits 1 before the simulation starts.
     """
     sys.exit(
         run_simulate_mode(
@@ -407,6 +432,7 @@ def simulate(
             duration_seconds=duration_seconds,
             time_step_seconds=time_step_seconds,
             export_pol_convention=export_pol_convention,
+            export_feed_label_order=export_feed_label_order,
             uvfits_antenna_numbers=uvfits_antenna_numbers,
             uvfits_precision=uvfits_precision,
         )
@@ -475,6 +501,7 @@ def run_config_mode(
     quiet: bool,
     offline: bool | None = None,
     export_pol_convention: Literal["sum", "avg"] | None = None,
+    export_feed_label_order: Literal["x_east", "x_north"] | None = None,
     uvfits_antenna_numbers: Literal["keep", "add_one"] | None = None,
     uvfits_precision: Literal["float32", "float64"] | None = None,
 ) -> int:
@@ -526,6 +553,7 @@ def run_config_mode(
             workflow_overrides=WorkflowOverrides(
                 output_dir=None if sim_data_dir is None else Path(sim_data_dir),
                 export_pol_convention=export_pol_convention,
+                export_feed_label_order=export_feed_label_order,
                 uvfits_antenna_numbers=uvfits_antenna_numbers,
                 uvfits_precision=uvfits_precision,
             ),
@@ -581,6 +609,7 @@ def run_config_mode(
                         workflow.export_pol_convention,
                         workflow.uvfits_antenna_numbers,
                         workflow.uvfits_precision,
+                        workflow.export_feed_label_order,
                     ),
                 )
             except ResultIOError as error:
@@ -638,6 +667,7 @@ def run_simulate_mode(
     duration_seconds: float = 1.0,
     time_step_seconds: float = 1.0,
     export_pol_convention: Literal["sum", "avg"] | None = None,
+    export_feed_label_order: Literal["x_east", "x_north"] | None = None,
     uvfits_antenna_numbers: Literal["keep", "add_one"] | None = None,
     uvfits_precision: Literal["float32", "float64"] | None = None,
     vizier_host: str | None = None,
@@ -818,7 +848,10 @@ def run_simulate_mode(
         from radiosim.io.result_format import export_choice_arguments
 
         choices = export_choice_arguments(
-            export_pol_convention, uvfits_antenna_numbers, uvfits_precision
+            export_pol_convention,
+            uvfits_antenna_numbers,
+            uvfits_precision,
+            export_feed_label_order,
         )
         try:
             simulator.check_result_format(result_format, **choices)

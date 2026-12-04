@@ -43,6 +43,7 @@ from radiosim.io.standard_visibility import (
     project_simulation_result,
     projection_record_from_history,
 )
+from tests.support.uvfits_choices import label_order_for
 from tests.unit.test_io.test_standard_visibility import build_standard_result
 
 _PY312_MS_WARNING = (
@@ -54,6 +55,8 @@ _PY312_MS_WARNING = (
 def _write_checked(*args: object, **kwargs: object) -> Path:
     # The convention every file held before it was required.
     kwargs.setdefault("export_pol_convention", "sum")
+    for name, value in label_order_for(args[0]).items():
+        kwargs.setdefault(name, value)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         try:
@@ -73,7 +76,8 @@ def test_measurement_set_public_signatures_and_removed_surface() -> None:
     assert str(inspect.signature(write_measurement_set)) == (
         "(result: 'SimulationResult', path: 'str | Path', *, "
         "overwrite: 'bool' = False, "
-        "export_pol_convention: 'ExportPolConvention | None' = None) -> 'Path'"
+        "export_pol_convention: 'ExportPolConvention | None' = None, "
+        "export_feed_label_order: 'ExportFeedLabelOrder | None' = None) -> 'Path'"
     )
     assert str(inspect.signature(read_measurement_set)) == (
         "(path: 'str | Path', *, data_column: 'str' = 'DATA', "
@@ -111,7 +115,10 @@ def test_measurement_set_round_trip_and_raw_storage(
     returned = _write_checked(result, target)
     loaded = read_measurement_set(target)
     expected = project_simulation_result(
-        result, format="ms", export_pol_convention="sum"
+        result,
+        format="ms",
+        export_pol_convention="sum",
+        **label_order_for(result),
     ).data
 
     assert returned == target.absolute()
@@ -244,10 +251,14 @@ def test_measurement_set_polarization_metadata_round_trips_both_bases(
         rtol=0.0,
         atol=1e-9,
     )
-    assert list(raw.telescope.mount_type) == ["fixed"] * antenna_count
+    # A layout file carries no mount: pyuvdata's unknown-optics value.
+    assert list(raw.telescope.mount_type) == ["other"] * antenna_count
 
     expected = project_simulation_result(
-        result, format="ms", export_pol_convention="sum"
+        result,
+        format="ms",
+        export_pol_convention="sum",
+        **label_order_for(result),
     ).data
     np.testing.assert_allclose(
         loaded.visibilities,
@@ -1016,7 +1027,10 @@ def test_measurement_set_serializes_a_full_efield_run_in_the_declared_basis(
     _write_checked(result, target)
     loaded = read_measurement_set(target)
     expected = project_simulation_result(
-        result, format="ms", export_pol_convention="sum"
+        result,
+        format="ms",
+        export_pol_convention="sum",
+        **label_order_for(result),
     ).data
 
     assert loaded.correlations == labels

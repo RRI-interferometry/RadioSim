@@ -194,7 +194,10 @@ def test_standard_exports_reads_and_dataset_instruments_never_download(
         **uvfits_choices_for(simulator.result),
     )
     ms_path = simulator.save(
-        tmp_path / "result.ms", format=ResultFormat.MS, export_pol_convention="sum"
+        tmp_path / "result.ms",
+        format=ResultFormat.MS,
+        export_pol_convention="sum",
+        export_feed_label_order="x_east",
     )
     assert network_blocked == []
 

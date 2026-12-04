@@ -51,7 +51,8 @@ Entry points
      - A constructed Simulator and a ``ResultFormat``
      - Nothing, or the refusal ``save()`` would raise for this instrument,
        frequency axis and the export choices given (``export_pol_convention``
-       for MS and UVFITS); resolves the instrument and runs nothing
+       for MS and UVFITS, and ``export_feed_label_order`` for their linear
+       feeds); resolves the instrument and receptors and runs nothing
 
 Scientific ownership
 --------------------

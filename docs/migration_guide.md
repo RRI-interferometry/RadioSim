@@ -316,15 +316,18 @@ workflow:
   save_results: true
   result_format: ms
   export_pol_convention: sum      # the values written before; avg for CASA
+  export_feed_label_order: x_east # linear feeds; see the label-order section
 ```
 
 ```bash
-radiosim simulate ... --format ms --export-pol-convention sum
+radiosim simulate ... --format ms --export-pol-convention sum --export-feed-label-order x_east
 ```
 
 ```python
-simulator.save(path, format=ResultFormat.MS, export_pol_convention="sum")
-write_measurement_set(result, path, export_pol_convention="sum")
+simulator.save(path, format=ResultFormat.MS, export_pol_convention="sum",
+               export_feed_label_order="x_east")
+write_measurement_set(result, path, export_pol_convention="sum",
+                      export_feed_label_order="x_east")
 ```
 
 The file declares the choice:
@@ -345,6 +348,64 @@ what the file declared, and `build_standard_visibility_data` requires it.
 object stays unscaled and declares `pol_convention="sum"`; the writers apply
 the file's convention only when they write.
 
+## Feed angles, mounts and the linear label order in exports
+
+A Measurement Set or UVFITS export of linear feeds now states
+`export_feed_label_order`: `x_east` or `x_north`. It has no default; it is
+refused by name before the run when missing, from the same places as
+`export_pol_convention`, and refused for circular feeds, HDF5 and summary JSON.
+
+- `x_east` writes the order every file held before: RadioSim's X feed (east at
+  zero feed rotation) is the file's `x`.
+- `x_north` writes RadioSim's Y feed as the file's `x`: `XX` and `YY`, and `XY`
+  and `YX`, swap, and so do the two feed angles. This is the IAU order CASA
+  uses.
+
+```yaml
+workflow:
+  save_results: true
+  result_format: ms
+  export_pol_convention: sum
+  export_feed_label_order: x_east    # the order written before; x_north for CASA
+```
+
+```bash
+radiosim simulate ... --format ms --export-pol-convention sum --export-feed-label-order x_east
+```
+
+```python
+simulator.save(path, format=ResultFormat.MS, export_pol_convention="sum",
+               export_feed_label_order="x_east")
+```
+
+`read_measurement_set` and `read_uvfits` undo `x_north` and refuse a linear
+file whose record names no order, which includes every linear MS and UVFITS
+file written before this change: run the simulation again and export it.
+`StandardVisibilityData` gains `export_feed_label_order` (`None` for circular
+feeds), which `build_standard_visibility_data` requires for linear
+correlations; `project_simulation_result` takes the argument too, and its
+`UVData` keeps the `x_east` order.
+
+The feed angles and mount type of every antenna change:
+
+- The feed angles are each antenna's own, with its `feed_rotation_deg`; before,
+  every antenna was written `(pi/2, 0)` (linear) or `(0, 0)` (circular)
+  whatever its rotation.
+- The mount type is the pyuvdata convention of the receptor frame that was
+  simulated, not always `fixed`: `celestial` writes `equatorial`, `az_za`
+  writes `alt-az` (or the Nasmyth mount), `ludwig3` writes `fixed`, and an
+  equatorial mount stays `equatorial`. An unspecified mount, which every layout
+  file gives, is written `other` (pyuvdata's value for unknown optics; MS
+  `MOUNT` `other`, UVFITS `MNTSTA` 8, which CASA 6.7.6 reads as `BIZARRE`).
+  See the table in the configuration guide.
+- A UVFITS export of an antenna written `fixed` (`ludwig3`, a full-efield beam,
+  or a fixed mount with no frame) is refused: CASA 6.7.6 `importuvfits` reads
+  pyuvdata's `MNTSTA` 7 as `ALT-AZ+BWG-L`. Write a Measurement Set instead.
+- `ludwig3` with a pointing offset that tilts or turns the boresight cannot be
+  exported to MS or UVFITS.
+- An instrument loaded from a pyuvdata file reads mount `other` as an
+  unspecified mount (it was refused by the receptor frame before).
+
 ## UVFITS export choices
 
 A UVFITS export states `uvfits_antenna_numbers` (`keep` or `add_one`) when the
@@ -358,16 +419,18 @@ workflow:
   save_results: true
   result_format: uvfits
   export_pol_convention: sum
+  export_feed_label_order: x_east # linear feeds
   uvfits_antenna_numbers: keep    # only needed when a number is 0
   uvfits_precision: float64       # only needed for a complex128 result
 ```
 
 ```bash
-radiosim simulate ... --format uvfits --export-pol-convention sum --uvfits-antenna-numbers keep --uvfits-precision float64
+radiosim simulate ... --format uvfits --export-pol-convention sum --export-feed-label-order x_east --uvfits-antenna-numbers keep --uvfits-precision float64
 ```
 
 ```python
 simulator.save(path, format=ResultFormat.UVFITS, export_pol_convention="sum",
+               export_feed_label_order="x_east",
                uvfits_antenna_numbers="keep", uvfits_precision="float64")
 ```
 

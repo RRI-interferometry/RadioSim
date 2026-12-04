@@ -44,13 +44,16 @@ from radiosim.io.standard_visibility import (
     UVFITS_MAX_ANTENNA_NUMBER,
     UVFITS_MAX_PRIMARY_HEADER_BYTES,
     UVFITS_MAX_PRIMARY_HEADER_CARDS,
+    ExportFeedLabelOrder,
     ExportPolConvention,
     StandardReadLimits,
     StandardVisibilityData,
     UvfitsAntennaNumbers,
     UvfitsPrecision,
+    apply_export_feed_label_order,
     apply_export_pol_convention,
     enforce_standard_read_limits,
+    export_feed_label_order_failures,
     export_pol_convention_failures,
     normalize_autocorrelations,
     project_simulation_result,
@@ -286,6 +289,7 @@ def _validate_uvfits_representability(
     result: object,
     *,
     export_pol_convention: object = None,
+    export_feed_label_order: object = None,
     uvfits_antenna_numbers: object = None,
     uvfits_precision: object = None,
 ) -> SimulationResult:
@@ -350,6 +354,9 @@ def _validate_uvfits_representability(
     raise_uvfits_failures(failures)
     raise_uvfits_choice_failures(
         export_pol_convention_failures(export_pol_convention)
+        + export_feed_label_order_failures(
+            export_feed_label_order, polarization_basis=typed.polarization_basis
+        )
         + uvfits_choice_failures(
             [antenna.id.number for antenna in typed.instrument.antennas],
             result_dtype=typed.visibilities.dtype.name,
@@ -552,6 +559,7 @@ def _assert_round_trip(
         raise AtomicWriteError("temporary UVFITS readback has the wrong format")
     for field_name in (
         "export_pol_convention",
+        "export_feed_label_order",
         "correlations",
         "source_scientific_sha256",
         "source_provenance_sha256",
@@ -681,6 +689,7 @@ def write_uvfits(
     *,
     overwrite: bool = False,
     export_pol_convention: ExportPolConvention | None = None,
+    export_feed_label_order: ExportFeedLabelOrder | None = None,
     uvfits_antenna_numbers: UvfitsAntennaNumbers | None = None,
     uvfits_precision: UvfitsPrecision | None = None,
 ) -> Path:
@@ -700,6 +709,15 @@ def write_uvfits(
         I = (XX + YY) / 2).  Required, with no default.  The file declares the
         choice as ``POLCONV``, and :func:`read_uvfits` divides by 2 again for
         ``"avg"``.
+    export_feed_label_order
+        Linear feeds only, required with no default: ``"x_east"`` writes the
+        feed RadioSim calls X as the file's x, ``"x_north"`` writes its Y as
+        the file's x (``XX``/``YY`` and ``XY``/``YX`` swapped, the IAU order).
+        The HISTORY records the choice and :func:`read_uvfits` undoes it.
+        Each antenna's ``POLAA``/``POLAB`` and ``MNTSTA`` are the feed angles
+        and mount convention of the simulated receptor frame
+        (:func:`~radiosim.io.standard_visibility.exported_feeds`); a fixed
+        mount, which UVFITS cannot record for CASA, is refused.
     uvfits_antenna_numbers
         ``"keep"`` writes the antenna numbers as they are and ``"add_one"``
         writes every number plus 1.  Required when the numbers include 0, on
@@ -716,6 +734,7 @@ def write_uvfits(
     typed = _validate_uvfits_representability(
         result,
         export_pol_convention=export_pol_convention,
+        export_feed_label_order=export_feed_label_order,
         uvfits_antenna_numbers=uvfits_antenna_numbers,
         uvfits_precision=uvfits_precision,
     )
@@ -730,6 +749,7 @@ def write_uvfits(
         typed,
         format="uvfits",
         export_pol_convention=file_convention,
+        export_feed_label_order=export_feed_label_order,
         uvfits_antenna_numbers=uvfits_antenna_numbers,
         uvfits_precision=uvfits_precision,
     )
@@ -744,6 +764,7 @@ def write_uvfits(
         os.close(temporary_fd)
         temporary_fd = None
         apply_export_pol_convention(projected.uvdata, file_convention)
+        apply_export_feed_label_order(projected.uvdata, export_feed_label_order)
         _write_uvfits(projected.uvdata, temporary, force_phase=False)
         temporary_fd = os.open(
             temporary.name,

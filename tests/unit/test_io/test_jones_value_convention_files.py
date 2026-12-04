@@ -144,6 +144,7 @@ def test_pyuvdata_values_appear_unchanged_in_the_uvdata_object(tmp_path) -> None
     # ``float32`` file of this run departs from the oracle by 5.4e-8.
     choices = {
         "export_pol_convention": "sum",
+        "export_feed_label_order": "x_east",
         "uvfits_antenna_numbers": "keep",
         "uvfits_precision": "float64",
     }
@@ -173,12 +174,18 @@ def test_casa_disk_values_appear_unchanged_in_the_measurement_set(tmp_path) -> N
     clean_sim = _simulator(tmp_path, None)
     clean_sim.run(progress=False)
     clean_path = clean_sim.save(
-        tmp_path / "clean.ms", format=ResultFormat.MS, export_pol_convention="sum"
+        tmp_path / "clean.ms",
+        format=ResultFormat.MS,
+        export_pol_convention="sum",
+        export_feed_label_order="x_east",
     )
     sim = _simulator(tmp_path, _jones("casa_disk"))
     sim.run(progress=False)
     path = sim.save(
-        tmp_path / "typed.ms", format=ResultFormat.MS, export_pol_convention="sum"
+        tmp_path / "typed.ms",
+        format=ResultFormat.MS,
+        export_pol_convention="sum",
+        export_feed_label_order="x_east",
     )
 
     clean, first, second = _ms_cube(clean_path)

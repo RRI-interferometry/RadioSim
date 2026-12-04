@@ -643,6 +643,118 @@ So a file meant for CASA needs ``avg``. pyuvdata reads the flag back as
 ``pol_convention``. pyuvsim, matvis and fftvis compute in the ``sum``
 convention, so comparing with them needs ``sum``.
 
+.. _export-feed-metadata:
+
+Feed angles, mounts and the linear label order
+""""""""""""""""""""""""""""""""""""""""""""""
+
+A Measurement Set or UVFITS export of **linear** feeds also states
+``export_feed_label_order``: ``x_east`` or ``x_north``. It is
+``workflow.export_feed_label_order`` in a configuration,
+``--export-feed-label-order`` for ``radiosim simulate`` and ``radiosim
+--config``, and the ``export_feed_label_order`` argument of
+``Simulator.check_result_format``, ``Simulator.save``,
+``write_measurement_set``, ``write_uvfits`` and ``project_simulation_result``.
+It has no default: it is refused by name before the run when missing for
+linear feeds, and refused for circular feeds (whose ``R`` and ``L`` it cannot
+relabel) and for HDF5 and summary JSON.
+
+- ``x_east`` writes the feed RadioSim calls X (feed angle ``pi/2 + r``, east
+  when the feed rotation ``r`` is 0) as the file's ``x``: the order of
+  RadioSim's results, pyuvdata and pyuvsim, and of every file written before
+  the choice existed.
+- ``x_north`` writes the feed RadioSim calls Y (feed angle ``r``, north when
+  unrotated) as the file's ``x``: the stored ``XX`` is RadioSim's ``YY``, ``XY``
+  its ``YX``, and the two feed angles of every antenna swap. This is the IAU
+  order CASA uses. With ``avg`` (above) a CASA user gets I, Q, U and V
+  directly.
+
+The HISTORY holds a line ``export_feed_label_order=...`` and the projection
+record the field ``export_feed_label_order``. RadioSim's readers refuse a
+linear file whose record has no order (every linear file written before this
+change), or whose feed angles do not put ``x`` a quarter turn east (``x_east``)
+or west (``x_north``) of ``y``; they undo ``x_north``, so
+``StandardVisibilityData.visibilities`` always hold RadioSim's ``x_east``
+labels and ``StandardVisibilityData.export_feed_label_order`` names the file's
+order. The scientific fingerprint does not depend on the order.
+
+Every antenna's feed angles and mount type are written as pyuvdata
+``Telescope.feed_angle`` and ``Telescope.mount_type``: the Measurement Set
+``FEED`` table's ``RECEPTOR_ANGLE`` and ``ANTENNA`` table's ``MOUNT``, and the
+UVFITS antenna table's ``POLAA``/``POLAB`` and ``MNTSTA``. The angles are those
+of the output-basis feeds, ``(pi/2 + r, r)`` for linear and ``(r, r)`` for
+circular, with ``r`` the antenna's ``feed_rotation_deg`` (a native circular
+receptor reported in ``linear_xy`` keeps its rotation). The mount type is the
+pyuvdata convention under which those angles describe the receptors the solver
+simulated, so it follows ``receptors.frame`` as well as the antenna's mount:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Antenna
+     - Written ``mount_type``
+     - pyuvdata's reading of the feed angle
+   * - unspecified mount (every layout file)
+     - ``other``
+     - none: pyuvdata's value for unknown optics; it holds feed angles, which
+       an empty mount field cannot (pyuvdata keeps both or neither)
+   * - ``equatorial`` mount, any frame
+     - ``equatorial``
+     - from apparent celestial north
+   * - full-efield beam (fixed mount)
+     - ``fixed``
+     - from north on the ground
+   * - no frame named (the result cannot depend on it)
+     - the antenna's mount
+     - the mount's own convention
+   * - ``celestial``
+     - ``equatorial``
+     - from apparent celestial north
+   * - ``az_za``, ``fixed`` or ``alt-az`` mount
+     - ``alt-az``
+     - from each direction's vertical circle (parallactic angle)
+   * - ``az_za``, Nasmyth mount
+     - ``alt-az+nasmyth-r`` / ``-l``
+     - parallactic angle plus / minus elevation
+   * - ``ludwig3``, ``fixed`` mount
+     - ``fixed``
+     - from north on the ground, Ludwig-3 about the zenith
+   * - ``ludwig3``, ``alt-az`` or Nasmyth dish parked at the zenith
+     - ``fixed``
+     - as above, with ``r`` plus ``parked_feed_angle_deg`` and, for Nasmyth
+       right / left, plus / minus 90 degrees (the elevation of the zenith)
+
+Measured for one Stokes-Q point source 20 degrees from the zenith (azimuth 60
+degrees) with feed rotation 10 degrees: the X-feed position angle read from an
+autocorrelation agrees with the angle pyuvdata's convention gives the written
+feed angle (Astropy geometry, no RadioSim code) within 2.97e-9 rad in all
+twelve cases measured (``celestial`` on fixed, alt-az and equatorial mounts;
+``az_za`` on equatorial, fixed, alt-az and both Nasmyth mounts; ``ludwig3`` on
+a fixed mount and on alt-az and both Nasmyth dishes parked at the zenith), and
+is at least 0.137 rad off under every other convention. Apparent north is taken
+as Astropy's ``HADec``; its ``CIRS`` north differs from it by 1.7e-6 rad at
+that source (polar motion). The writers before this change wrote ``fixed`` and
+``(pi/2, 0)`` for every antenna, which, read as ``fixed``, missed the simulated
+X feed by up to 1.22 rad in the same cases and ignored the feed rotation.
+
+Two cases are refused rather than written wrongly:
+
+- UVFITS cannot hold ``fixed``: pyuvdata writes ``MNTSTA`` 7, which CASA 6.7.6
+  ``importuvfits`` reads as ``ALT-AZ+BWG-L`` (a beam-waveguide alt-az dish;
+  it read 6, pyuvdata's ``phased``, as ``ALT-AZ+BWG-R``), and AIPS defines no
+  such code. A UVFITS export of an antenna written ``fixed`` is refused; write
+  a Measurement Set. CASA read codes 0, 1, 4, 5 and 8 as ``ALT-AZ``,
+  ``EQUATORIAL``, ``ALT-AZ+NASMYTH-R``, ``ALT-AZ+NASMYTH-L`` and ``BIZARRE``.
+- ``ludwig3`` with a pointing offset that moves the boresight off the zenith:
+  feeds co-polar about another boresight match neither ``fixed`` nor
+  ``alt-az``, so every format refuses it.
+
+An instrument loaded from a pyuvdata file reads ``other`` as an unspecified
+mount, so a RadioSim file read back as an instrument keeps its antennas'
+unspecified mounts. HDF5 needs no new field: it already holds every antenna's
+mount (instrument snapshot), feed rotation and native feed angles
+(``receptors/``), and the frame and parked angles (resolved configuration).
+
 A UVFITS export also states two choices where they matter. Each is refused by
 name before the run when it is required and missing, and each is refused for
 any other result format. They are ``workflow.uvfits_antenna_numbers`` and

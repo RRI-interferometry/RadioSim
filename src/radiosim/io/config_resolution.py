@@ -457,6 +457,7 @@ class WorkflowOverrides(StrictFrozenModel):
 
     output_dir: Path | None = None
     export_pol_convention: Literal["sum", "avg"] | None = None
+    export_feed_label_order: Literal["x_east", "x_north"] | None = None
     uvfits_antenna_numbers: Literal["keep", "add_one"] | None = None
     uvfits_precision: Literal["float32", "float64"] | None = None
 
@@ -847,14 +848,18 @@ def _apply_overrides(
             update={"output_dir": workflow.output_dir}
         )
         origins["workflow.output_dir"] = "override"
-    if workflow.export_pol_convention is not None:
+    for name in ("export_pol_convention", "export_feed_label_order"):
+        value = getattr(workflow, name)
+        if value is None:
+            continue
         if workflow_config.result_format not in (ResultFormat.MS, ResultFormat.UVFITS):
+            option = "--" + name.replace("_", "-")
             raise ConfigOverrideError(
                 [
                     ConfigIssue(
-                        "overrides.workflow.export_pol_convention",
-                        "export_pol_convention_requires_ms_or_uvfits",
-                        "--export-pol-convention applies to result_format ms or "
+                        f"overrides.workflow.{name}",
+                        f"{name}_requires_ms_or_uvfits",
+                        f"{option} applies to result_format ms or "
                         f"uvfits only, not {workflow_config.result_format.value}",
                         "Drop the option, or set workflow.result_format: ms or uvfits.",
                         stage="override",
@@ -862,10 +867,8 @@ def _apply_overrides(
                     )
                 ]
             )
-        workflow_config = workflow_config.model_copy(
-            update={"export_pol_convention": workflow.export_pol_convention}
-        )
-        origins["workflow.export_pol_convention"] = "override"
+        workflow_config = workflow_config.model_copy(update={name: value})
+        origins[f"workflow.{name}"] = "override"
     for name in ("uvfits_antenna_numbers", "uvfits_precision"):
         value = getattr(workflow, name)
         if value is None:
