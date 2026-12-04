@@ -5238,7 +5238,7 @@ MMODE_PUBLIC_SPECTRUM_CODE: Final = "mmode_public_spectrum"
 MMODE_PUBLIC_SPECTRUM_MESSAGE: Final = (
     "execution.simulator='mmode' supports power-law and piecewise power-law "
     "point-source spectra, with a rotation measure and polarization tables; "
-    "sampled and log-polynomial spectra require rime."
+    "sampled, log-polynomial and ordinary-polynomial spectra require rime."
 )
 
 
