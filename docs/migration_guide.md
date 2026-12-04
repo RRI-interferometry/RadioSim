@@ -289,27 +289,79 @@ apply as for any array. CASA 6.7.6 `importuvfits` imported 256- and 300-antenna
 files written with `add_one` (or numbered from 1) at `float32`, and failed on
 the same arrays kept numbered from 0.
 
+## Measurement Set and UVFITS export convention
+
+Every Measurement Set and UVFITS export now states `export_pol_convention`:
+`sum` or `avg`. It has no default. Without it, the export is refused before the
+run, by name, from `radiosim simulate`, `radiosim --config`, `radiosim
+validate`, `Simulator.check_result_format`, `Simulator.save`,
+`write_measurement_set` and `write_uvfits`. It is refused for HDF5 and summary
+JSON, which hold the result as computed.
+
+- `sum` writes the values every file held before: the visibilities as computed,
+  with `XX + YY = I`.
+- `avg` writes every correlation multiplied by exactly 2, with
+  `I = (XX + YY) / 2`. This is the convention CASA forms Stokes I with. CASA
+  6.7.6 read half the source's Stokes I from a `sum` file and all of it from an
+  `avg` file.
+
+```yaml
+workflow:
+  save_results: true
+  result_format: ms
+  export_pol_convention: sum      # the values written before; avg for CASA
+```
+
+```bash
+radiosim simulate ... --format ms --export-pol-convention sum
+```
+
+```python
+simulator.save(path, format=ResultFormat.MS, export_pol_convention="sum")
+write_measurement_set(result, path, export_pol_convention="sum")
+```
+
+The file declares the choice:
+- through pyuvdata's `pol_convention`, which UVFITS stores as the `POLCONV`
+  header keyword and a Measurement Set as the main-table keyword
+  `pyuvdata_polconv`;
+- in a HISTORY line;
+- in the projection record.
+
+`read_measurement_set` and `read_uvfits` divide an `avg` file by 2 again. Both
+also refuse a file that declares no convention, including every MS and UVFITS
+file written before this change. To replace such a file, run the simulation
+again and export it with the choice stated. A result loaded from HDF5 cannot be
+exported: the writers accept only a live `SimulationResult`.
+`StandardVisibilityData` gains the field `export_pol_convention`, which names
+what the file declared, and `build_standard_visibility_data` requires it.
+`project_simulation_result` takes `export_pol_convention` as well. Its `UVData`
+object stays unscaled and declares `pol_convention="sum"`; the writers apply
+the file's convention only when they write.
+
 ## UVFITS export choices
 
 A UVFITS export states `uvfits_antenna_numbers` (`keep` or `add_one`) when the
 antenna numbers include 0, and `uvfits_precision` (`float32` or `float64`) when
 the result is `complex128`. Without them such an export is refused before the
-run. To write the file the export wrote before, state `keep` and `float64`:
+run. To write the file the export wrote before, state `keep` and `float64`,
+with `export_pol_convention: sum` (see above):
 
 ```yaml
 workflow:
   save_results: true
   result_format: uvfits
+  export_pol_convention: sum
   uvfits_antenna_numbers: keep    # only needed when a number is 0
   uvfits_precision: float64       # only needed for a complex128 result
 ```
 
 ```bash
-radiosim simulate ... --format uvfits --uvfits-antenna-numbers keep --uvfits-precision float64
+radiosim simulate ... --format uvfits --export-pol-convention sum --uvfits-antenna-numbers keep --uvfits-precision float64
 ```
 
 ```python
-simulator.save(path, format=ResultFormat.UVFITS,
+simulator.save(path, format=ResultFormat.UVFITS, export_pol_convention="sum",
                uvfits_antenna_numbers="keep", uvfits_precision="float64")
 ```
 
@@ -564,6 +616,19 @@ visibility.allow_lossy_point_rasterization=true to opt in.
 `false`. A configuration that relied on the old silent rasterization must either
 move to `hybrid` (which sums both components with no loss) or set the flag and
 accept the quantization. None of the shipped configurations relied on it.
+
+### HDF5 schema `5.0.0`
+
+HDF5 results moved to schema `5.0.0`. It adds one required root attribute,
+`pol_convention`, which is always `"sum"`: the stored visibilities satisfy
+`XX + YY = I`. The scientific and provenance fingerprints are unchanged: the
+same run gave the same `scientific_sha256` and `provenance_sha256` as before
+the change. The reader refuses a `5.0.0` file without the attribute, or with
+any other value, by name. Schema `4.0.0` files are rejected with
+`UnsupportedSchemaVersionError` and are not upgraded in place; re-run the
+simulation to write a `5.0.0` file. A result loaded from HDF5 is not
+re-exported, so a stored `4.0.0` result has no conversion path. A declaration
+on the in-memory `SimulationResult` is still pending.
 
 ### HDF5 schema `4.0.0`
 
@@ -1171,6 +1236,27 @@ frequency)` step. A subclass that implemented the old methods will fail to
 instantiate rather than silently do nothing: both batched methods are
 `@abstractmethod`.
 
+## Rayleigh-Jeans conversions round once and check their inputs (2026-12-03)
+
+Every Rayleigh-Jeans conversion between jansky and kelvin multiplies by one
+factor computed exactly and rounded once, so converted values change in their
+last bits (see the changelog for the measured sizes). Callers see three API
+changes:
+
+- A frequency or solid angle that is not finite and positive raises
+  `ValueError` in `rayleigh_jeans_factor`, the new
+  `rayleigh_jeans_kelvin_per_jansky`, `flux_density_to_brightness_temp` and
+  `brightness_temp_to_flux_density` (the converters check in their
+  Rayleigh-Jeans branch; their Planck branch is unchanged). In particular,
+  K to Jy at a zero frequency or a zero solid angle used to return 0 Jy and
+  now raises; Jy to K there used to return `inf`. Pass a channel frequency and
+  a pixel area, or skip the conversion for an empty selection.
+- `ParsedBrightnessUnit` is built with `exact_scale=ExactScale(...)` instead of
+  `scale=`; `scale` is now a read-only property, the exact scale rounded once.
+- `surface_brightness_to_kelvin(..., scale=)` takes an `ExactScale` (pass
+  `parsed.exact_scale`), and `healpix_flux_row_to_brightness_temp` gained a
+  `scale=` argument of that type for the stored unit.
+
 ## Precision presets renamed by content; the phase path is always float64 (2026-12-02)
 
 | Old | New | Content |
@@ -1530,6 +1616,41 @@ Characterization: the eight `osx-arm64-py311` and `osx-arm64-py312` cells of
 `configs/config.yaml` in `tests/characterization/test_tier6_current_behavior.py`
 are re-measured, each in two fresh processes. The tables hold no cell of
 another platform, and none could be measured.
+
+## Stated frequencies and test-source arguments (2026-12-03)
+
+- **`materialize_point_sources_model(lossy=True)` needs a stated channel.**
+  With no `frequency` and no model `reference_frequency`, a map of several
+  channels is refused; it read the first channel. Pass `frequency=` (Hz), to
+  `prepare_sky_model(..., allow_lossy=True)` as well. A map of one channel
+  needs nothing, and a frequency that is not positive and finite is refused
+  (`0` used to mean "not given").
+- **No model-level reference frequency stands in for a row's.**
+  `per_source_reference_frequencies(point)` returns each row's own value and
+  no longer takes `model_reference_frequency`. Under D09 such a row is flat
+  and nothing reads its reference, so no flux changes; what changes:
+  - combining models keeps 0 Hz on such rows (they took their model's
+    `reference_frequency` when no row of that model had one), so a combined
+    model's `reference_frequency` is the one its rows with a reference share;
+  - `SkyModel.with_reference_frequency` re-anchors a sky whose rows have no
+    reference frequency, leaving their fluxes unchanged (it refused one without
+    a model `reference_frequency`);
+  - `write_bbs` gives a source without a reference frequency the format line's
+    value, which is `reference_frequency_hz` or else the model's
+    `reference_frequency`. It refused such a source when another source had a
+    reference frequency, and wrote the model's frequency even where
+    `reference_frequency_hz` was given.
+- **`create_test_sources` and `load_test_sources` check their arguments as
+  config validation does.** `num_sources` must be an integer of at least 1
+  (`0` gave an empty sky); `flux_range` must be two finite, non-negative bounds
+  with `low <= high` (reversed bounds gave a ring with descending fluxes or a
+  numpy error; NaN or infinite bounds gave NaN fluxes in a ring; a third value
+  was ignored). `load_test_sources` refuses `flux_min > flux_max`.
+- **Random declinations in a band that crosses the equator move by rounding.**
+  Draws in other bands, and right ascensions and fluxes, do not change for a
+  seed.
+- `to_pyradiosky` has no 100 MHz fallback any more; it could not be reached,
+  since every point source carries its own reference frequency.
 
 ## Bright-source subtraction measures what detection leaves (2026-12-03)
 

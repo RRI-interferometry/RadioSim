@@ -339,7 +339,7 @@ def test_the_error_names_the_format_the_hdf5_reader_implements():
     assert UnsupportedSchemaVersionError.SUPPORTED_VERSION == SCHEMA_VERSION
 
 
-@pytest.mark.parametrize("future", ["4.0.1", "4.1.0", "5.0.0", "999.0.0"])
+@pytest.mark.parametrize("future", ["5.0.1", "5.1.0", "6.0.0", "999.0.0"])
 def test_an_unknown_future_format_is_rejected_with_an_upgrade_message(
     saved,
     tmp_path,

@@ -18,7 +18,7 @@ import pytest
 from radiosim.api.simulator import Simulator
 from radiosim.io.result_format import ResultFormat
 from tests.fixtures.configs import valid_config_mapping
-from tests.support.uvfits_choices import uvfits_choices_for
+from tests.support.uvfits_choices import uvfits_choices_if
 
 _TERM_CONFIGURATIONS: dict[str, dict[str, Any]] = {
     "G": {
@@ -268,11 +268,7 @@ def test_the_standard_visibility_formats_carry_the_corrupted_cube(
     result = simulator.run(progress=False)
 
     suffix = ".ms" if result_format is ResultFormat.MS else ".uvfits"
-    choices = (
-        uvfits_choices_for(simulator.result)
-        if result_format is ResultFormat.UVFITS
-        else {}
-    )
+    choices = uvfits_choices_if(simulator.result, result_format)
     written = simulator.save(
         tmp_path / f"{label}{suffix}", format=result_format, **choices
     )

@@ -284,6 +284,7 @@ def test_simulator_save_signature_is_final_path_and_typed_format():
         "path",
         "format",
         "overwrite",
+        "export_pol_convention",
         "uvfits_antenna_numbers",
         "uvfits_precision",
     ]

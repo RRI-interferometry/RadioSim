@@ -27,9 +27,10 @@ class TestFluxBounds:
         with pytest.raises(ValueError, match=f"{given}={value!r} without {missing}"):
             load_test_sources(num_sources=3, **bounds, precision=PRECISION)
 
-        # Both bounds, or neither, are kept.
+        # Both bounds, in order, or neither, are kept.
+        low, high = sorted([4.0, value])
         both = load_test_sources(
-            num_sources=3, **{missing: 4.0, given: value}, precision=PRECISION
+            num_sources=3, flux_min=low, flux_max=high, precision=PRECISION
         )
         assert sorted(both.point.flux[[0, 2]]) == sorted([4.0, value])
         neither = load_test_sources(num_sources=3, precision=PRECISION)

@@ -17,6 +17,7 @@ from ..containers.constants import (
     brightness_temp_to_flux_density,
     flux_density_to_brightness_temp,
     rayleigh_jeans_factor,
+    rayleigh_jeans_kelvin_per_jansky,
 )
 from ..containers.footprint import _normalize_coordinate_frame, _normalize_ordering
 from ..containers.spectral import (
@@ -822,7 +823,7 @@ def _compute_stokes_pol_channel(
     """
     xp = np if backend is None else backend.xp
     freq_hz = float(freq)
-    rj_inv = 1.0 / rayleigh_jeans_factor(freq_hz, cfg.omega_pixel)
+    rj_inv = rayleigh_jeans_kelvin_per_jansky(freq_hz, cfg.omega_pixel)
 
     if per_channel.active:
         ch_idx = nearest_channel_index_with_warning(

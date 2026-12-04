@@ -81,6 +81,59 @@ Added
   RadioSim's Q and U responses reproduce pyuvsim's for a reflected input of
   the same ``|Q + iU|`` to 7.8e-13 relative.
 
+- **Breaking:** Measurement Set and UVFITS exports require
+  ``export_pol_convention``, ``sum`` or ``avg``, with no default
+  (``workflow.export_pol_convention``, ``--export-pol-convention``, and the
+  ``export_pol_convention`` argument of ``Simulator.check_result_format``,
+  ``Simulator.save``, ``write_measurement_set`` and ``write_uvfits``). A missing
+  choice is refused by name before the run; the choice is refused for HDF5 and
+  summary JSON.
+
+  - ``sum`` stores the visibilities as computed (``I = XX + YY``, the values
+    every file held before).
+  - ``avg`` stores every correlation multiplied by exactly 2
+    (``I = (XX + YY) / 2``).
+
+  The file declares the choice through pyuvdata's ``pol_convention`` (UVFITS
+  ``POLCONV``, Measurement Set ``pyuvdata_polconv``), a HISTORY line and the
+  projection record; before, no file declared a convention. RadioSim's readers
+  require the flag, refuse a file whose flag is missing, unrecognised or
+  different from its record (every MS and UVFITS file written before this
+  change has none), and divide an ``avg`` file by 2. The in-memory result, HDF5,
+  summary JSON and the ``UVData`` object of ``project_simulation_result`` stay
+  ``sum``; that object declares ``pol_convention="sum"``, and the writers scale
+  only the file. The choice is not part of ``scientific_sha256``.
+
+  Measured on one 2 Jy source (Q = 0.6, U = 0.4, V = -0.2 Jy) on the phase
+  centre, three antennas, two times and two channels:
+
+  - **Stored values.** In every cell, the ``avg`` file held exactly twice the
+    ``sum`` file (pyuvdata read-back of the Measurement Set and of the
+    ``float32`` and ``float64`` UVFITS files). At the first time, both files
+    matched the closed-form Stokes products within 1e-8 Jy. The ``sum`` files'
+    data were byte-identical to the parent commit's files of the same run.
+  - **Read-back.** RadioSim's readers returned byte-identical arrays for the two
+    choices.
+  - **CASA 6.7.6.** CASA's own Stokes I (the ``ms`` tool, polarization ``I``)
+    was 0.5 of the source's I from ``sum`` and 1.0 from ``avg``. This held for
+    the Measurement Set and for the ``float32`` UVFITS file after
+    ``importuvfits``. CASA did not follow the keyword (0.5 with
+    ``pyuvdata_polconv`` set to ``sum``), and ``importuvfits`` did not carry
+    ``POLCONV`` into its Measurement Set.
+
+  Native HDF5 declares the ``sum`` convention too. Schema ``5.0.0`` adds the
+  required root attribute ``pol_convention = "sum"``. The reader refuses a
+  ``5.0.0`` file without it, or with another value, by name, and rejects
+  schema ``4.0.0`` files with ``UnsupportedSchemaVersionError`` (re-run the
+  simulation; there is no upgrade path). The same run gave the same
+  ``scientific_sha256`` and ``provenance_sha256`` before and after the change.
+  A declaration on the in-memory ``SimulationResult`` is still pending. The
+  Measurement Set and UVFITS readers name a missing or unknown flag value
+  themselves; pyuvdata's reader refused such values only with a general
+  error.
+
+  See :ref:`the export convention <export-pol-convention>` and the migration
+  guide.
 - **Breaking:** ``jones.T.mapping_function`` (``niell`` or ``simple``) is
   required, with no default; a ``T`` block without it is rejected at schema
   validation at ``jones.T.mapping_function``. Earlier releases used ``niell``
@@ -770,6 +823,153 @@ Changed
 
 Fixed
 ^^^^^
+
+- **Breaking:** every Rayleigh-Jeans conversion between jansky and kelvin now
+  multiplies by one factor rounded once, so the same value converts to the same
+  bits at every site. ``rayleigh_jeans_factor`` (Jy per K) and the new
+  ``rayleigh_jeans_kelvin_per_jansky`` (K per Jy, with an exact unit scale)
+  evaluate ``2 k_B nu^2 Omega / c^2`` and its inverse in exact rational
+  arithmetic from the exact SI c and k_B, the float64 frequency and solid angle
+  taken as exact, and round once. The sites that use them:
+  ``flux_density_to_brightness_temp`` and ``brightness_temp_to_flux_density``
+  (and through them ``HealpixData(i_unit="Jy/sr")``, point-source binning,
+  bright-source subtraction and the extragalactic loader), the FITS loader, the
+  skyh5 loaders (``pyradiosky_file``, ``skyh5_multifile``), HEALPix combination
+  and the HEALPix visibility solver. Jy to K is never computed as ``1 /
+  rayleigh_jeans_factor`` any more (point binning and HEALPix combination did).
+  The Planck formulas are unchanged.
+
+  Sample for all numbers here, unless stated: 1000 frequencies ``10**uniform(7,
+  11)`` Hz (``default_rng(105)``), each with its own 192 values, 192000 in all,
+  drawn as ``lognormal(0, 4, (1000, 192))`` times ``choice([-1, 1], (1000,
+  192))`` from one ``default_rng(1050)``, float64; errors are in ulp of the
+  correctly rounded result, against mpmath at 200 bits. Before, Jy/sr to K
+  differed between sites, all at 1 sr: ``flux_density_to_brightness_temp``
+  differed from the skyh5 conversion in 109734 of 192000 values (at most 4
+  ulp), the FITS Q/U/V row in 109307. Against the exact value, Jy to K at 1 sr
+  was up to 3.70 ulp off (mean 0.68), Jy to K at an NSIDE-64 pixel up to 4.13
+  and K to Jy there up to 3.75 (``brightness_temp_to_flux_density``) and 3.95
+  (times ``rayleigh_jeans_factor``). Now 0 of 192000 differ between the sites,
+  and the same four are at most 1.44, 1.46, 1.43 and 1.43 ulp off (means 0.34
+  to 0.35), within the 1.5 ulp that two roundings allow.
+
+  A unit's scale now enters that factor exactly. Astropy hands a scale over as
+  a rounded float (``kJy/sr`` as 1000.0000000000001, ``Jy/deg2`` as
+  ``(180/pi)**2`` rounded); the parser rebuilds it from astropy's own unit
+  definitions as a rational times a power of pi and falls back to astropy's
+  float only when it cannot. Before, the skyh5 conversion took a scale that is
+  not a power of ten as exact; worst error over every fifth frequency of the
+  sample and its first 50 values, before and after: ``Jy/deg2`` 1.63 and 1.41
+  ulp, ``MJy/deg2`` 1.84 and 1.44, ``mJy/arcsec2`` 2.26 and 1.25,
+  ``Jy/arcmin2`` 2.70 and 1.45, ``kJy/arcmin2`` 4.51 and 1.32 (mean 2.44 and
+  0.36, none of its values correctly rounded before), ``Jy/mas2`` 2.95 and
+  1.36, ``0.3 Jy/sr`` 1.66 and 1.33. The FITS loader applies the scale through
+  the factor too, for Rayleigh-Jeans rows, so for those rows the scale now acts
+  after reprojection instead of before; temperature units and a Planck Stokes-I
+  row are still scaled before reprojection. For a prefixed unit this moves a
+  pixel where the bilinear interpolation nearly cancels by more than the
+  rounding of the factor: one signed 32 x 32 image (``normal(0, 1)``,
+  ``default_rng(54)``, NSIDE 32, float64) moved by up to 84 ulp (1.1e-14
+  relative) in ``mJy/beam``, 28 to 62 ulp in ``kJy/sr``, ``mJy/sr``,
+  ``Jy/deg2`` and ``kJy/arcmin2``, and 2 ulp in ``Jy/sr``; at most 5.3e-16 of
+  the map's largest value in every case. A unit whose rebuilt scale disagrees
+  with astropy's by more than 4 ulp keeps astropy's value and warns (none of
+  the units tried does).
+
+  Converted values change in the last bits: over the sample, Jy/sr to K
+  (``flux_density_to_brightness_temp`` at 1 sr) in 109734 of 192000 values by
+  at most 4 ulp (5.8e-16 relative), K to Jy at an NSIDE-64 pixel in 114207 by
+  at most 4 ulp, the FITS Q/U/V row function at that pixel in 115991 by at most
+  5 ulp, a ``kJy/arcmin2`` skyh5 map in 191978 by at most 5 ulp (7.0e-16). A
+  map stored in float32 can move by one float32 ulp in a pixel whose kelvin
+  value lies that close to a float32 rounding midpoint. The HEALPix visibility
+  solver multiplies by the new factor, so its visibilities change in the last
+  bits too: five characterization pins of the ``healpix_scalar`` and
+  ``healpix_polarized`` workloads moved by at most 4.1e-16 relative, in 12 to
+  23 of 48 cube cells with the HEALPix maps of the earlier ``standard`` preset
+  and in 12 to 24 with the float64 maps of ``double``, on osx-arm64 under
+  Python 3.11 and 3.12, and were re-recorded there; their ``linux-64-py311``
+  and ``osx-64-py311`` cells are not re-measured yet. With the float64 maps of
+  ``double``, the eight extragalactic HEALPix draw pins (full sky and cone,
+  box and union regions, isotropic and clustered) moved too, by at most 2 ulp
+  (3.9e-16 relative), and were re-recorded on osx-arm64 under both Pythons;
+  rounded to float32 their maps are unchanged. Round trips K to Jy to K are not exact, as before.
+  ``flux_density_to_brightness_temp`` and ``brightness_temp_to_flux_density``
+  with ``dtype=np.float32`` now multiply the float32 values by the float64
+  factor in float64 and round the product once to float32; before, they
+  computed in float32. Over 38400 values ``lognormal(0, 4)``
+  (``default_rng(3)``) at 150 MHz and 1e-4 sr, Jy to K moved in 18356 values by
+  at most 2 float32 ulp and K to Jy in 25003 by at most 4. No caller in
+  RadioSim passes ``dtype=np.float32``.
+
+  API changes: ``ParsedBrightnessUnit`` takes ``exact_scale`` (an
+  ``ExactScale``, ``rational * pi**pi_power``) and ``scale`` is that value
+  rounded once (1000.0 for ``kJy/sr``, ``kJy/beam``, ``PJy/sr`` 1e15 and
+  ``W/(m2 Hz sr)`` 1e26, which were one ulp off).
+  ``surface_brightness_to_kelvin`` takes an ``ExactScale``, and
+  ``healpix_flux_row_to_brightness_temp`` takes one as ``scale``. Both factors,
+  and so the Rayleigh-Jeans branches of both converters, raise ``ValueError``
+  for a frequency or solid angle that is not finite and positive. Before, the
+  arithmetic returned: at a zero frequency or solid angle 0 for K to Jy (and
+  for ``rayleigh_jeans_factor``) and ``inf`` for Jy to K; at an infinite
+  frequency or solid angle ``inf`` for K to Jy (and for the factor) and 0 for
+  Jy to K; ``nan`` for a NaN input; at a negative frequency, including -0 and
+  -inf, the same value as at its absolute value; and at a negative solid angle,
+  including -0 and -inf, the value with its sign flipped (so -0, -inf or a
+  negative number). The Planck branches of the two converters do not check.
+  ``HealpixData`` with a ``Jy/sr`` map and such a frequency still reports the
+  frequency axis, not the conversion.
+
+  Not changed: pyuvsim does not convert a Jy/sr HEALPix sky to kelvin at all
+  (it multiplies by the pixel area and stays in Jy), so no kelvin route
+  reproduces its jansky per pixel bit for bit.
+
+- **Breaking:** no frequency is chosen for the caller in the synthetic-source
+  and reference-frequency paths left by decision D09, and ``create_test_sources``
+  checks its arguments as config validation does (queue row 123). What changes:
+
+  - ``materialize_point_sources_model(lossy=True)`` (and
+    ``prepare_sky_model(..., allow_lossy=True)``) with no ``frequency`` and no
+    model ``reference_frequency`` refuses a map of several channels, naming
+    them; a map of 100, 150 and 200 MHz was read at 100 MHz without a word. A
+    map of one channel needs nothing. A ``frequency`` that is not positive and
+    finite is refused; ``0`` used to count as not given. The ``Simulator``
+    still states its first observation channel under
+    ``visibility.allow_lossy_point_materialization``.
+  - ``per_source_reference_frequencies`` returns each row's own reference
+    frequency and no longer takes ``model_reference_frequency``. It gave the
+    model's to every row of a model where no row had one, so in one combined
+    sample two flat 0 Hz rows of a 150 MHz model were stored at 150 MHz while
+    the flat 0 Hz row of a model with a 120 MHz source kept 0 Hz. Such rows
+    are flat (``PointSourceData`` admits no other), so no flux changes. A flat
+    sky without a model ``reference_frequency`` can now be re-anchored with
+    ``with_reference_frequency`` (it was refused), and ``write_bbs`` gives a
+    source without a reference frequency the format line's value
+    (``reference_frequency_hz``, else the model's), where it refused one beside
+    a source with a reference frequency and wrote the model's frequency over a
+    given ``reference_frequency_hz``.
+  - ``create_test_sources`` refuses a ``num_sources`` that is not an integer
+    of at least 1 and a ``flux_range`` that is not two finite, non-negative
+    bounds with ``low <= high``; ``load_test_sources`` refuses
+    ``flux_min > flux_max``. Before, in the sample of the fix note:
+    ``num_sources=0`` gave an empty sky; ``(10, 1)`` gave a ring with fluxes
+    10, 7, 4, 1 Jy and a numpy error in random mode; ``(nan, 1)`` and
+    ``(1, inf)`` gave NaN fluxes in a ring; ``(-5, 1)`` gave negative
+    fluxes; a third bound was ignored; ``-3``, ``2.5`` and ``True`` sources
+    raised numpy errors.
+  - ``distribution="random"`` measures each declination in a band that
+    crosses the equator from the band edge in its own hemisphere. In a sample
+    of 336 bands (36 chosen, 300 drawn; 400 draws each), the largest error in
+    degrees against a 60-digit inverse of the band's CDF, in units of the
+    double spacing at the band edge of larger modulus, fell from 29 to 3.3 in
+    the 214 bands that cross the equator; the draws of the other 122 bands
+    are bit-identical and their largest error stays 2.4. Right ascensions and
+    fluxes for a seed do not change; no shipped configuration draws a band
+    that crosses the equator.
+  - ``to_pyradiosky`` loses its 100 MHz fallback for a model without
+    reference frequencies. It could not be reached: every point source carries
+    its own reference frequency, 0 Hz on a flat row, and that is what is
+    written.
 
 - **Breaking:** the phase path is ``float64`` under every precision setting, and
   the precision presets are renamed by content. Before, the ``fast`` preset

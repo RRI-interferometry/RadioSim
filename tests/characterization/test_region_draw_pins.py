@@ -84,6 +84,9 @@ def _regions() -> dict[str, SkyRegion | None]:
 #: HEALPix draws were re-measured (osx-arm64 py311 and py312, identical) when
 #: ``PrecisionConfig.double()`` began storing HEALPix maps in float64 (owner
 #: decision D08); the old maps equal the new ones rounded to float32.
+#: They were re-measured again (osx-arm64 py311 and py312, identical, two runs
+#: each) when every Rayleigh-Jeans factor became correctly rounded: the float64
+#: maps moved by at most 2 ulp (3.9e-16 relative) and are unchanged in float32.
 _MEASURED = {
     "sky/poisson_point": (
         71509,
@@ -103,11 +106,11 @@ _MEASURED = {
     ),
     "cone/extragalactic_healpix_isotropic": (
         22,
-        "22ff141e06a5f9ce7102bfb3eaadec5fc7a4a3be14b3b6e574fdfa60011c4fe0",
+        "a9384e9f45f44790fbef07a125468914615196c634b5c50f176341311541d201",
     ),
     "cone/extragalactic_healpix_clustered": (
         22,
-        "064d22ab69fb06aa619bf49b25b15704bce744477b6405f8c8a09020f678c31e",
+        "95304c847da15d381d393a60cd568e30a4be8c03f0fc85f16b3a3b0f1545f828",
     ),
     "box/poisson_point": (
         6272,
@@ -123,11 +126,11 @@ _MEASURED = {
     ),
     "box/extragalactic_healpix_isotropic": (
         20,
-        "b0e386fab9d231d1304bdd5ad995c48d9217a12d59a4b0e2243b34ed40b61470",
+        "f30b24afd316b59f020b49b7ec35542d6698fa08b9c73d63ebda07618af98cb7",
     ),
     "box/extragalactic_healpix_clustered": (
         20,
-        "cd3874c7c5e5c2c2b133e48a953052136cb0dd839d8379370edd80b579576bcf",
+        "d5bfe3b517aa925c613e3d42fc4d51a7b16a8cccebf46d38c393949e78dae7b1",
     ),
     "union/poisson_point": (
         4236,
@@ -143,11 +146,11 @@ _MEASURED = {
     ),
     "union/extragalactic_healpix_isotropic": (
         14,
-        "236bf664b8fdf988c66a34108abbaf2fe324054515e9adb25b43b8f312670ac8",
+        "518ff4800c7f7e6754d4745469d1eb292b2bf512b6858b8439b2dd1dbfcb9af6",
     ),
     "union/extragalactic_healpix_clustered": (
         14,
-        "21f5d2553f45726efd1426992e9c75deb78c63f120ebc2f6f5af3ed6fa2a734d",
+        "fdd2c65b56de3435982249a0aa4f9fb6c8a51e291b6815fce0c09579f1c20f0b",
     ),
 }
 _PINS = {"osx-arm64-py311": _MEASURED, "osx-arm64-py312": _MEASURED}

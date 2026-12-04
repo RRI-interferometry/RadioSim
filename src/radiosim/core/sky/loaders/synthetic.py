@@ -98,7 +98,8 @@ def load_test_sources(
     Raises
     ------
     ValueError
-        If only one of ``flux_min`` and ``flux_max`` is given, if HEALPix
+        If only one of ``flux_min`` and ``flux_max`` is given or
+        ``flux_min`` exceeds ``flux_max``, if HEALPix
         output is requested without ``frequencies``, or for any argument
         :func:`create_test_sources` refuses.
     """
@@ -108,6 +109,11 @@ def load_test_sources(
 
     brightness = BrightnessConversion(brightness_conversion)
     if flux_min is not None and flux_max is not None:
+        if flux_min > flux_max:
+            raise ValueError(
+                f"test_sources got flux_min={flux_min!r} above "
+                f"flux_max={flux_max!r}. Give the lower bound as flux_min."
+            )
         flux_range = (flux_min, flux_max)
     elif flux_min is None and flux_max is None:
         flux_range = (1.0, 10.0)

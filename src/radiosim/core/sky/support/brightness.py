@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import math
 import re
+import warnings
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any, Literal
@@ -25,10 +26,10 @@ import astropy.units as u
 import numpy as np
 
 from ..containers.constants import (
-    C_LIGHT,
-    K_BOLTZMANN,
+    UNIT_SCALE,
+    ExactScale,
     flux_density_to_brightness_temp,
-    rayleigh_jeans_factor,
+    rayleigh_jeans_kelvin_per_jansky,
 )
 
 BrightnessUnitKind = Literal["K", "Jy/sr", "Jy/beam", "Jy/pixel"]
@@ -73,12 +74,19 @@ _RJ_SUFFIX = re.compile(r"^(?P<base>.*?)\s*(?:_RJ|\(\s*RJ\s*\))$", re.IGNORECASE
 class ParsedBrightnessUnit:
     """A brightness unit reduced to a canonical kind and an exact scale.
 
-    ``value_in_canonical = scale * value_in_original_unit``.
+    ``value_in_canonical = scale * value_in_original_unit``. ``exact_scale`` is
+    that scale rebuilt exactly from astropy's unit definitions (powers of ten,
+    sixtieths and pi); ``scale`` is it rounded once to float64.
     """
 
     original: str
     kind: BrightnessUnitKind
-    scale: float
+    exact_scale: ExactScale
+
+    @property
+    def scale(self) -> float:
+        """The scale rounded once to float64."""
+        return self.exact_scale.value
 
     @property
     def is_flux_unit(self) -> bool:
@@ -106,6 +114,92 @@ def _canonical_unit(kind: BrightnessUnitKind) -> Any:
     }[kind]
 
 
+def _rational_and_pi_power(value: float) -> tuple[Fraction, int] | None:
+    """Recover the exact number behind a scale astropy stores as a float.
+
+    Astropy defines its units with decimal literals (``1e-26``, ``0.001``),
+    sixtieths (``1/60``) and ``pi`` (``pi/180``) and keeps each as a float. The
+    number is recovered as the short decimal the float prints as, else the
+    fraction, alone or times ``pi`` or divided by ``pi``, with the smallest
+    denominator (at most 10**6) that rounds to it. A float that is none of these
+    is left to the caller.
+    """
+    if not (math.isfinite(value) and value > 0):
+        return None
+    text = repr(value)
+    if len(re.sub(r"e.*$|^0\.0*|\.", "", text).lstrip("0")) <= 12:
+        return Fraction(text), 0
+    found: list[tuple[int, Fraction, int]] = []
+    for pi_power in (0, 1, -1):
+        quotient = Fraction(value) / ExactScale(Fraction(1), pi_power).exact_value()
+        candidate = quotient.limit_denominator(10**6)
+        if ExactScale(candidate, pi_power).value == value:
+            found.append((candidate.denominator, candidate, pi_power))
+    if not found:
+        return None
+    _, rational, pi_power = min(found, key=lambda item: item[0])
+    return rational, pi_power
+
+
+def _expand_unit(unit: Any) -> tuple[Fraction, int, dict[str, Fraction]] | None:
+    """A unit as ``rational * pi**k`` times powers of astropy's irreducible units."""
+    if isinstance(unit, u.IrreducibleUnit):
+        return Fraction(1), 0, {unit.name: Fraction(1)}
+    if isinstance(unit, u.CompositeUnit):
+        unit_scale: Any = unit.scale
+        recovered = _rational_and_pi_power(float(unit_scale))
+        if recovered is None:
+            return None
+        rational, pi_power = recovered
+        bases: dict[str, Fraction] = {}
+        for base, power in zip(unit.bases, unit.powers, strict=True):
+            exponent = Fraction(power)
+            if exponent.denominator != 1:
+                return None
+            expanded = _expand_unit(base)
+            if expanded is None:
+                return None
+            base_rational, base_pi_power, base_bases = expanded
+            rational *= base_rational ** int(exponent)
+            pi_power += base_pi_power * int(exponent)
+            for name, base_exponent in base_bases.items():
+                bases[name] = bases.get(name, Fraction(0)) + base_exponent * exponent
+        return rational, pi_power, {n: e for n, e in bases.items() if e != 0}
+    represents = getattr(unit, "represents", None)
+    if represents is None or represents is unit:
+        return None
+    return _expand_unit(represents)
+
+
+def _exact_unit_ratio(unit: Any, target: Any) -> ExactScale:
+    """``unit`` in ``target``, exact where astropy's definitions allow it.
+
+    Falls back to astropy's own float when a unit cannot be expanded (a
+    fractional power, a scale that is no short decimal, sixtieth or multiple of
+    pi) or when the expansion disagrees with astropy by more than 4 ulp. The
+    second case warns: the unit then loses the 1.5 ulp bound of the
+    Rayleigh-Jeans conversion.
+    """
+    astropy_value = float(unit.to(target))
+    expanded, expanded_target = _expand_unit(unit), _expand_unit(target)
+    if expanded is not None and expanded_target is not None:
+        rational, pi_power, bases = expanded
+        target_rational, target_pi_power, target_bases = expanded_target
+        if bases == target_bases:
+            exact = ExactScale(rational / target_rational, pi_power - target_pi_power)
+            if abs(exact.value - astropy_value) <= 4 * math.ulp(astropy_value):
+                return exact
+            warnings.warn(
+                f"The scale of {unit} in {target} rebuilt from astropy's unit "
+                f"definitions ({exact.value!r}) disagrees with astropy's own "
+                f"value ({astropy_value!r}) by more than 4 ulp; astropy's value "
+                "is used, so conversions in this unit are not held to 1.5 ulp.",
+                UserWarning,
+                stacklevel=2,
+            )
+    return ExactScale(Fraction(astropy_value))
+
+
 def _is_linear_unit(unit: object) -> bool:
     """True for a unit that scales a quantity (``mK``), not a function unit.
 
@@ -118,11 +212,11 @@ def _is_linear_unit(unit: object) -> bool:
 
 def _classify_astropy_unit(
     unit: Any, allowed: tuple[BrightnessUnitKind, ...]
-) -> tuple[BrightnessUnitKind, float] | None:
+) -> tuple[BrightnessUnitKind, ExactScale] | None:
     for kind in allowed:
         target = _canonical_unit(kind)
         if unit.is_equivalent(target):
-            return kind, float(unit.to(target))
+            return kind, _exact_unit_ratio(unit, target)
     return None
 
 
@@ -166,7 +260,7 @@ def parse_brightness_unit(
                 f"unit. Accepted units: {accepted}."
             )
         kind, scale = classified
-        return ParsedBrightnessUnit(original=original, kind=kind, scale=scale)
+        return ParsedBrightnessUnit(original=original, kind=kind, exact_scale=scale)
 
     if unit is None:
         raise ValueError(
@@ -212,7 +306,9 @@ def parse_brightness_unit(
         assert table_kind is not None
         if table_kind not in candidate_kinds:
             raise _reject("is not a supported brightness unit here")
-        return ParsedBrightnessUnit(original=original, kind=table_kind, scale=1.0)
+        return ParsedBrightnessUnit(
+            original=original, kind=table_kind, exact_scale=UNIT_SCALE
+        )
 
     if text == text.upper():
         # All-uppercase spellings (``JY/BEAM``, ``K``) are matched only
@@ -248,7 +344,7 @@ def parse_brightness_unit(
     if classified is None:
         raise _reject("is not a supported brightness unit")
     kind, scale = classified
-    return ParsedBrightnessUnit(original=original, kind=kind, scale=scale)
+    return ParsedBrightnessUnit(original=original, kind=kind, exact_scale=scale)
 
 
 def healpix_flux_row_to_brightness_temp(
@@ -259,14 +355,17 @@ def healpix_flux_row_to_brightness_temp(
     is_stokes_i: bool,
     is_flux_unit: bool,
     brightness_conversion: str,
+    scale: ExactScale = UNIT_SCALE,
 ) -> np.ndarray:
     """Convert one HEALPix-projected FITS Stokes row to brightness temperature.
 
-    A kelvin row passes through unchanged. A surface-brightness row (Jy/sr)
-    is converted per pixel: Stokes I with ``brightness_conversion`` and
-    Stokes Q/U/V always with the linear Rayleigh-Jeans law. Under
-    ``"rayleigh-jeans"`` the Stokes-I conversion is linear and sign-
-    preserving, so negative pixels (interferometric or mean-subtracted
+    A kelvin row passes through unchanged. A surface-brightness row, in
+    ``scale`` Jy/sr per stored value, is converted per pixel: Stokes I with
+    ``brightness_conversion`` and Stokes Q/U/V always with the linear
+    Rayleigh-Jeans law. Rayleigh-Jeans multiplies by
+    :func:`rayleigh_jeans_kelvin_per_jansky` at a solid angle of 1 sr, the
+    factor shared with every other Rayleigh-Jeans conversion; it is linear and
+    sign-preserving, so negative pixels (interferometric or mean-subtracted
     images) keep their sign. Under ``"planck"`` an exactly-zero pixel maps to
     0 K and a negative or non-finite pixel raises ``ValueError``; nothing is
     zeroed silently.
@@ -274,8 +373,8 @@ def healpix_flux_row_to_brightness_temp(
     if not is_flux_unit:
         return hp_map
 
-    flux_map = hp_map * omega_pixel
-    if is_stokes_i:
+    if is_stokes_i and brightness_conversion != "rayleigh-jeans":
+        flux_map = hp_map * scale.value * omega_pixel
         return flux_density_to_brightness_temp(
             flux_map,
             freq_hz,
@@ -284,7 +383,8 @@ def healpix_flux_row_to_brightness_temp(
             zero_flux_is_empty=True,
         ).astype(hp_map.dtype, copy=False)
 
-    return flux_map / rayleigh_jeans_factor(freq_hz, omega_pixel)
+    factor = rayleigh_jeans_kelvin_per_jansky(freq_hz, 1.0, scale=scale)
+    return (hp_map * factor).astype(hp_map.dtype, copy=False)
 
 
 #: Canonical kinds a HEALPix Stokes payload (skyh5 / pyradiosky) may declare.
@@ -376,21 +476,22 @@ def scale_by_unit(values: np.ndarray, scale: float) -> np.ndarray:
 def surface_brightness_to_kelvin(
     values: np.ndarray,
     *,
-    scale: float,
+    scale: ExactScale,
     freq_hz: float | np.ndarray,
 ) -> np.ndarray:
     """Convert skyh5 HEALPix surface brightness to Rayleigh-Jeans Kelvin.
 
     This is the only ``Jy/sr`` conversion of the skyh5 loaders
-    (``pyradiosky_file`` and ``skyh5_multifile``), so both return the same
-    bits for the same file.
+    (``pyradiosky_file`` and ``skyh5_multifile``): it multiplies by
+    :func:`rayleigh_jeans_kelvin_per_jansky` at a solid angle of 1 sr, the factor
+    shared with every other Rayleigh-Jeans conversion.
 
     Parameters
     ----------
     values : np.ndarray
         Stokes values in the stored unit.
-    scale : float
-        Jy/sr per stored unit (:attr:`ParsedBrightnessUnit.scale`).
+    scale : ExactScale
+        Jy/sr per stored unit (:attr:`ParsedBrightnessUnit.exact_scale`).
     freq_hz : float or np.ndarray
         Frequency in Hz, finite and positive, broadcastable against ``values``.
 
@@ -399,29 +500,7 @@ def surface_brightness_to_kelvin(
     np.ndarray
         Rayleigh-Jeans brightness temperature in K, float64.
     """
-    # T = I c^2 / (2 k_B nu^2). The factor of each channel, unit prefix
-    # included, is evaluated in exact rational arithmetic from the exact SI
-    # (CODATA 2018) c and k_B and rounded once, and the product with the stored
-    # value is rounded once, so a unit whose scale is a power of ten is within
-    # 1.5 ulp of the exact result. Evaluating it in floating point rounds more
-    # often: against the same exact result, for 100000 Jy/sr values, the largest
-    # error is 1.44 ulp here, 3.78 ulp for ``flux_density_to_brightness_temp`` and
-    # 5.61 ulp for pyradiosky's ``jansky_to_kelvin`` (means 0.35, 0.66 and 1.03).
-    # Sample: 2000 frequencies from ``default_rng(2223)``, in order 1000
-    # ``uniform(10e6, 50e9)``, 500 ``10**uniform(7, 11)`` and 500
-    # ``round(uniform(10, 1500), 3) * 1e6`` Hz; for each, 50 values
-    # ``lognormal(0, 6)`` times ``choice([-1, 1])`` from one ``default_rng(9)``.
-    jansky = Fraction(1, 10**26)
-    numerator = _exact_unit_scale(scale) * jansky * Fraction(C_LIGHT) ** 2
-    two_boltzmann = 2 * Fraction(str(K_BOLTZMANN))
-    frequencies = np.asarray(freq_hz, dtype=np.float64)
-    factors = np.array(
-        [
-            float(numerator / (two_boltzmann * Fraction(float(frequency)) ** 2))
-            for frequency in frequencies.ravel()
-        ],
-        dtype=np.float64,
-    ).reshape(frequencies.shape)
+    factors = rayleigh_jeans_kelvin_per_jansky(freq_hz, 1.0, scale=scale)
     return np.asarray(values, dtype=np.float64) * factors
 
 
@@ -444,7 +523,9 @@ def skyh5_stokes_slice_to_kelvin(
     )
     values = np.asarray(stokes_slice)
     if parsed.kind == "Jy/sr":
-        return surface_brightness_to_kelvin(values, scale=parsed.scale, freq_hz=freq_hz)
+        return surface_brightness_to_kelvin(
+            values, scale=parsed.exact_scale, freq_hz=freq_hz
+        )
     if parsed.scale != 1.0:
         values = scale_by_unit(values, parsed.scale)
     return values

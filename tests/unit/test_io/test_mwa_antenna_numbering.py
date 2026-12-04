@@ -248,7 +248,9 @@ def test_tile_numbering_exports_to_uvfits_with_one_caution(tmp_path: Path) -> No
 
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        simulator.check_result_format(ResultFormat.UVFITS, uvfits_precision="float32")
+        simulator.check_result_format(
+            ResultFormat.UVFITS, export_pol_convention="sum", uvfits_precision="float32"
+        )
     messages = _antenna_number_warnings(caught)
     assert len(messages) == 1
     for text in (
@@ -268,6 +270,7 @@ def test_tile_numbering_exports_to_uvfits_with_one_caution(tmp_path: Path) -> No
         target = simulator.save(
             tmp_path / "mwa.uvfits",
             format=ResultFormat.UVFITS,
+            export_pol_convention="sum",
             uvfits_precision="float32",
         )
     # The pre-run check gave the caution for this run; the writer does not repeat it.
@@ -292,7 +295,9 @@ def test_correlator_input_needs_the_uvfits_numbering_stated(tmp_path: Path) -> N
     )
 
     with pytest.raises(FormatRepresentationError) as refused:
-        simulator.check_result_format(ResultFormat.UVFITS, uvfits_precision="float32")
+        simulator.check_result_format(
+            ResultFormat.UVFITS, export_pol_convention="sum", uvfits_precision="float32"
+        )
     for text in ("uvfits_antenna_numbers is required", "CASA 6.7.6", "add_one"):
         assert text in str(refused.value)
 
@@ -301,6 +306,7 @@ def test_correlator_input_needs_the_uvfits_numbering_stated(tmp_path: Path) -> N
         simulator.check_result_format(
             ResultFormat.UVFITS,
             uvfits_antenna_numbers="add_one",
+            export_pol_convention="sum",
             uvfits_precision="float32",
         )
         simulator.run()
@@ -308,6 +314,7 @@ def test_correlator_input_needs_the_uvfits_numbering_stated(tmp_path: Path) -> N
             tmp_path / "corr.uvfits",
             format=ResultFormat.UVFITS,
             uvfits_antenna_numbers="add_one",
+            export_pol_convention="sum",
             uvfits_precision="float32",
         )
     assert _antenna_number_warnings(caught) == []
@@ -333,11 +340,14 @@ def test_tile_rank_exports_to_uvfits_without_a_warning(tmp_path: Path) -> None:
 
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        simulator.check_result_format(ResultFormat.UVFITS, uvfits_precision="float32")
+        simulator.check_result_format(
+            ResultFormat.UVFITS, export_pol_convention="sum", uvfits_precision="float32"
+        )
         simulator.run()
         _ = simulator.save(
             tmp_path / "rank.uvfits",
             format=ResultFormat.UVFITS,
+            export_pol_convention="sum",
             uvfits_precision="float32",
         )
 
@@ -352,7 +362,10 @@ def test_a_direct_write_uvfits_call_warns(tmp_path: Path) -> None:
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         _ = uvfits_module.write_uvfits(
-            result, tmp_path / "direct.uvfits", uvfits_precision="float32"
+            result,
+            tmp_path / "direct.uvfits",
+            export_pol_convention="sum",
+            uvfits_precision="float32",
         )
 
     messages = _antenna_number_warnings(caught)

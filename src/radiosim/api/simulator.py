@@ -40,7 +40,11 @@ from astropy.constants import c as speed_of_light
 
 from radiosim.__about__ import __version__
 from radiosim.io.result_format import ResultFormat
-from radiosim.io.standard_visibility import UvfitsAntennaNumbers, UvfitsPrecision
+from radiosim.io.standard_visibility import (
+    ExportPolConvention,
+    UvfitsAntennaNumbers,
+    UvfitsPrecision,
+)
 from radiosim.utils.logging import (
     console,
     print_header,
@@ -2183,10 +2187,18 @@ class Simulator:
         *,
         format: ResultFormat = ResultFormat.HDF5,
         overwrite: bool = False,
+        export_pol_convention: ExportPolConvention | None = None,
         uvfits_antenna_numbers: UvfitsAntennaNumbers | None = None,
         uvfits_precision: UvfitsPrecision | None = None,
     ) -> Path:
         """Save the last successful result to one exact final artifact path.
+
+        ``export_pol_convention`` is required for ``ResultFormat.MS`` and
+        ``ResultFormat.UVFITS`` and refused for any other format: ``"sum"``
+        stores the visibilities as computed (Stokes I = XX + YY) and ``"avg"``
+        every correlation multiplied by exactly 2 (Stokes I = (XX + YY) / 2).
+        The result itself, and HDF5 and summary JSON files, always hold the
+        ``sum`` convention.
 
         ``uvfits_antenna_numbers`` (``"keep"`` or ``"add_one"``) and
         ``uvfits_precision`` (``"float32"`` or ``"float64"``) are UVFITS export
@@ -2204,6 +2216,14 @@ class Simulator:
                 "no successfully published SimulationResult is available to save"
             )
         typed_format = require_result_format(format)
+        if (
+            typed_format not in (ResultFormat.MS, ResultFormat.UVFITS)
+            and export_pol_convention is not None
+        ):
+            raise ValueError(
+                "export_pol_convention applies to the ms and uvfits result "
+                f"formats only, not {typed_format.value}"
+            )
         if typed_format is not ResultFormat.UVFITS and (
             uvfits_antenna_numbers is not None or uvfits_precision is not None
         ):
@@ -2223,12 +2243,18 @@ class Simulator:
         if typed_format is ResultFormat.MS:
             from radiosim.io.measurement_set import write_measurement_set
 
-            return write_measurement_set(self._result, final, overwrite=overwrite)
+            return write_measurement_set(
+                self._result,
+                final,
+                overwrite=overwrite,
+                export_pol_convention=export_pol_convention,
+            )
         if typed_format is ResultFormat.UVFITS:
             from radiosim.io.uvfits import UvfitsAntennaNumberWarning, write_uvfits
 
             choices: dict[str, Any] = {
                 "overwrite": overwrite,
+                "export_pol_convention": export_pol_convention,
                 "uvfits_antenna_numbers": uvfits_antenna_numbers,
                 "uvfits_precision": uvfits_precision,
             }
@@ -2247,6 +2273,7 @@ class Simulator:
         self,
         format: ResultFormat,
         *,
+        export_pol_convention: ExportPolConvention | None = None,
         uvfits_antenna_numbers: UvfitsAntennaNumbers | None = None,
         uvfits_precision: UvfitsPrecision | None = None,
     ) -> None:
@@ -2263,6 +2290,9 @@ class Simulator:
         ----------
         format : ResultFormat
             The format a later :meth:`save` will use.
+        export_pol_convention
+            The Measurement Set or UVFITS convention a later :meth:`save` will
+            state; refused here, by name, when missing for either format.
         uvfits_antenna_numbers, uvfits_precision
             The UVFITS export choices a later :meth:`save` will state.  A
             missing required choice is refused here, by name: the antenna
@@ -2293,6 +2323,7 @@ class Simulator:
             channel_widths_hz=self._resolved.frequency.channel_widths_hz,
             instrument=self.instrument,
             result_dtype=planned_result_dtype(self._resolved.execution.precision),
+            export_pol_convention=export_pol_convention,
             uvfits_antenna_numbers=uvfits_antenna_numbers,
             uvfits_precision=uvfits_precision,
         )
