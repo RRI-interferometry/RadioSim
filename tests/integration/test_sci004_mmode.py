@@ -133,6 +133,7 @@ TWO_TIER_GATE_KEYS: tuple[str, ...] = (
     "horizon_free_truncation_limit_jy",
     "horizon_free_tail_factor",
     "horizon_free_tail_factor_floor",
+    "horizon_free_tail_residual_limit_jy",
     "reference_scale_jy",
     "deficit_max_jy",
     "deficit_l2",
@@ -355,7 +356,8 @@ def test_every_production_run_executes_the_two_tier_gate(tmp_path) -> None:
     )
 
     # Horizon-free truncation: against the exact horizon-free direct sum, within
-    # the tier-1a limit or falling to lcheck by max((lcheck/lmax)**6, 5).
+    # the tier-1a limit, or within 1e-3 of the largest visibility and falling to
+    # lcheck by max((lcheck/lmax)**6, 5).
     assert record["truncation_lmax"] == LMAX
     assert record["truncation_lcheck"] == LMAX + max(8, LMAX // 8)
     assert (
@@ -365,11 +367,12 @@ def test_every_production_run_executes_the_two_tier_gate(tmp_path) -> None:
     assert record["horizon_free_tail_factor_floor"] == max(
         (record["truncation_lcheck"] / record["truncation_lmax"]) ** 6, 5.0
     )
-    assert (
-        record["horizon_free_truncation_jy"]
-        <= record["horizon_free_truncation_limit_jy"]
-        or record["horizon_free_tail_factor"]
-        >= record["horizon_free_tail_factor_floor"]
+    assert record["horizon_free_truncation_jy"] <= record[
+        "horizon_free_truncation_limit_jy"
+    ] or (
+        record["horizon_free_tail_factor"] >= record["horizon_free_tail_factor_floor"]
+        and record["horizon_free_truncation_jy"]
+        <= record["horizon_free_tail_residual_limit_jy"]
     )
     assert 0.0 <= record["horizon_free_direct_quadrature_jy"] < 1e-12
 

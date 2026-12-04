@@ -242,6 +242,56 @@ def test_tier_one_c_passes_the_runs_that_converge(
     assert record.pass_ is True
 
 
+#: Review finding R3-1's geometry: two antennas 19.8 m apart along (14, 14, 0),
+#: three circumpolar polarized sources.
+LONG_BASELINE_LAYOUT = (
+    "Name Number BeamID E N U Diameter\n"
+    "ANT0 0 0 0.0 0.0 0.0 2.5\n"
+    "ANT1 1 0 14.0 14.0 0.0 2.5\n"
+)
+LONG_BASELINE_POINTS = (
+    ("S0", 30.0, -65.0, 2.0, 0.30, -0.20, 0.05),
+    ("S1", 150.0, -75.0, 1.0, -0.10, 0.25, -0.03),
+    ("S2", 270.0, -82.0, 1.5, 0.2, 0.1, 0.0),
+)
+
+
+@pytest.mark.parametrize(
+    ("frame", "polarized"),
+    [("celestial", True), ("celestial", False), ("ludwig3", True)],
+)
+def test_a_fast_tail_does_not_pass_an_unconverged_sum(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    frame: str,
+    polarized: bool,
+) -> None:
+    """R3-1: the smooth part is unresolved at ``lmax = 20`` and falls fast.
+
+    Measured (quadrature ``nside`` 16, 65 samples): see the assertions; on 49
+    samples the residuals are 0.35, 0.32 and 0.30 of the largest visibility,
+    with tail factors 15.4, 248 and 128 against a floor of 7.53. The round-3
+    tier passed all three; the residual bound refuses them.
+    """
+    from radiosim import Simulator
+    from tests.unit.test_core import test_mmode_receptor_frames as frames
+
+    monkeypatch.setattr(frames, "LAYOUT", LONG_BASELINE_LAYOUT)
+    monkeypatch.setattr(frames, "POINTS", LONG_BASELINE_POINTS)
+    mapping = frames.mmode_mapping(
+        tmp_path, frame=frame, polarized=polarized, samples=65
+    )
+    mapping["execution"]["mmode"].update(lmax=20, mmax=20, quadrature_nside=16)
+    simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
+    simulator.setup()
+    record = _tier_one_c(simulator.build_solve_request(), lmax=20)
+    assert record.horizon_free_tail_factor >= record.horizon_free_tail_factor_floor
+    assert record.horizon_free_truncation_jy > (
+        100.0 * record.horizon_free_tail_residual_limit_jy
+    )
+    assert record.pass_ is False
+
+
 def test_a_polarized_celestial_run_is_refused_before_a_result_exists(
     tmp_path: Path,
 ) -> None:
@@ -257,6 +307,7 @@ def test_a_polarized_celestial_run_is_refused_before_a_result_exists(
         _ = simulator.run(progress=False)
     message = str(raised.value)
     assert "the horizon-free harmonic sum has not converged at lmax=16" in message
-    assert "raise execution.mmode.lmax or use execution.simulator='rime'" in message
+    assert "it falls slowly" in message
+    assert "receptors.frame 'ludwig3'" in message
     assert 1e-2 < raised.value.gate.horizon_free_truncation_jy < 5e-2
     assert simulator.result is None

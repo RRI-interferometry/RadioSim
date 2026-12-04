@@ -60,6 +60,7 @@ HORIZON_FREE_ABSOLUTE_FLOOR_JY = 1e-10
 HORIZON_FREE_L2_LIMIT = 1e-8
 HORIZON_FREE_TAIL_ORDER = 6.0
 HORIZON_FREE_TAIL_FACTOR_MINIMUM = 5.0
+HORIZON_FREE_TAIL_RESIDUAL_FRACTION = 1e-3
 CONVERGENCE_FACTOR_FLOOR = 2.0
 
 #: Predicate literal for the two-tier gate record.
@@ -210,6 +211,63 @@ def test_tier_one_c_passes_a_tail_that_falls_at_the_order_floor() -> None:
     assert record.pass_ is True
 
 
+def test_tier_one_c_refuses_a_fast_tail_that_carries_a_large_residual() -> None:
+    """A tail pass carries at most ``1e-3`` of the largest direct visibility.
+
+    Where the smooth part of the kernel is not resolved at ``lmax`` the
+    residual falls fast whatever its size; review finding R3-1 measured a
+    polarized ``celestial`` run passing on the factor alone with 43% of its
+    largest visibility unconverged.
+    """
+    from radiosim.core.mmode.solver import (
+        MModeTruncationGateFailed,
+        evaluate_two_tier_gate,
+    )
+
+    operands = _synthetic_cubes(truncation=0.5, truncation_check=0.5 / 100.0)
+    record = evaluate_two_tier_gate(
+        **operands, deficit_max_quarter_jy=0.4, deficit_max_half_jy=0.2
+    )
+    scale = max(1.0, float(np.max(np.abs(operands["horizon_free_direct"]))))
+    assert record.horizon_free_tail_residual_limit_jy == (
+        HORIZON_FREE_TAIL_RESIDUAL_FRACTION * scale
+    )
+    assert record.horizon_free_tail_factor >= record.horizon_free_tail_factor_floor
+    assert record.pass_ is False
+    message = str(MModeTruncationGateFailed(record))
+    assert "has not converged at lmax=16" in message
+    assert "it falls fast, so raise execution.mmode.lmax" in message
+    assert "tier_1c=failed" in message
+
+    small = _synthetic_cubes(truncation=0.5e-3, truncation_check=0.5e-3 / 100.0)
+    passing = evaluate_two_tier_gate(
+        **small, deficit_max_quarter_jy=0.4, deficit_max_half_jy=0.2
+    )
+    assert passing.horizon_free_truncation_jy <= (
+        passing.horizon_free_tail_residual_limit_jy
+    )
+    assert passing.pass_ is True
+
+
+def test_a_slow_tail_message_names_the_frames_and_rime() -> None:
+    """A slowly falling residual is not advised to raise ``lmax`` (R3-3)."""
+    from radiosim.core.mmode.solver import (
+        MModeTruncationGateFailed,
+        evaluate_two_tier_gate,
+    )
+
+    record = evaluate_two_tier_gate(
+        **_synthetic_cubes(truncation=2e-2, truncation_check=1e-2),
+        deficit_max_quarter_jy=0.4,
+        deficit_max_half_jy=0.2,
+    )
+    message = str(MModeTruncationGateFailed(record))
+    assert "it falls slowly" in message
+    assert "raise execution.mmode.lmax" not in message
+    assert "receptors.frame 'ludwig3'" in message
+    assert "execution.simulator='rime'" in message
+
+
 def test_tier_one_c_floor_never_falls_below_its_minimum() -> None:
     """At a large ``lmax`` the order floor tends to ``1.125**6``; the minimum holds."""
     from radiosim.core.mmode.solver import evaluate_two_tier_gate
@@ -257,7 +315,7 @@ def test_tier_one_c_refuses_a_slow_tail_and_names_lmax_residual_and_limit() -> N
     assert f"{record.horizon_free_truncation_jy:.6e} Jy" in message
     assert f"limit={record.horizon_free_truncation_limit_jy:.6e} Jy" in message
     assert "lcheck=24" in message
-    assert "raise execution.mmode.lmax" in message
+    assert "it falls slowly" in message
     assert "execution.simulator='rime'" in message
 
 

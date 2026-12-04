@@ -100,6 +100,7 @@ __all__ = [
     "HORIZON_FREE_L2_LIMIT",
     "HORIZON_FREE_RELATIVE_LIMIT",
     "HORIZON_FREE_TAIL_FACTOR_MINIMUM",
+    "HORIZON_FREE_TAIL_RESIDUAL_FRACTION",
     "HORIZON_FREE_TAIL_ORDER",
     "TWO_TIER_PREDICATE_ID",
     "DirectGateRecord",
@@ -155,8 +156,22 @@ CONVERGENCE_FACTOR_FLOOR: Final[float] = 2.0
 #: ``lcheck / lmax`` tends to ``1.125``.  Measured on 16 refused and 20 passing
 #: cases: refused tail factors at most 3.85, passing ones (with the residual
 #: above the limit) at least 11.9.
+#:
+#: A tail factor alone bounds no residual: where the fringe and the beam are not
+#: yet resolved at ``lmax`` the smooth part of the kernel falls fast and carries
+#: the factor over the floor whatever the residual, and hides a singular basis
+#: underneath.  So a tail pass must also carry a residual of at most
+#: ``HORIZON_FREE_TAIL_RESIDUAL_FRACTION`` of the largest horizon-free direct
+#: visibility (floored at 1 Jy, as the tier-1a scale is).  In 880 cells scanned
+#: (two antennas, baselines 6 to 24 m, ``lmax`` 8 to 32, quadrature ``nside`` 8
+#: and 16, three frames, scalar beam and short dipole, polarized and not) every
+#: singular-basis cell then fails, the smallest singular residual being 2.2e-3
+#: of the largest visibility, while the ``ludwig3`` window artefact of the
+#: three-antenna fixture at ``lmax = 16`` (2.9e-4) and the pinned families
+#: (7e-6) pass.
 HORIZON_FREE_TAIL_ORDER: Final[float] = 6.0
 HORIZON_FREE_TAIL_FACTOR_MINIMUM: Final[float] = 5.0
+HORIZON_FREE_TAIL_RESIDUAL_FRACTION: Final[float] = 1e-3
 
 #: The fixed frame budgets.
 FRAME_PHASE_LIMIT_RAD: Final[float] = 5e-3
@@ -208,9 +223,11 @@ class DirectGateRecord:
     compares the ``qcheck`` horizon-free cube at ``lmax`` and at the reserved
     ``lcheck`` with an exact horizon-free direct sum over the same directions
     and exposures.  It passes when the residual at ``lmax`` is within the
-    tier-1a limit, or when it falls from ``lmax`` to ``lcheck`` by at least
-    ``max((lcheck / lmax) ** 6, 5)``; a receptor frame singular inside the
-    beam converges about as ``l**-2`` and fails both.
+    tier-1a limit, or when it is at most ``1e-3`` of the largest direct
+    visibility *and* falls from ``lmax`` to ``lcheck`` by at least
+    ``max((lcheck / lmax) ** 6, 5)``.  A receptor frame singular inside the
+    beam converges about as ``l**-2``; in every case measured it failed the
+    tier, either on the tail factor or on the residual.
 
     Tier 2 is the attributed comparison.  The deficit is never called agreement
     -- its obligations are convergence and disclosure -- and the reference is
@@ -244,6 +261,7 @@ class DirectGateRecord:
     horizon_free_truncation_limit_jy: float
     horizon_free_tail_factor: float
     horizon_free_tail_factor_floor: float
+    horizon_free_tail_residual_limit_jy: float
     reference_scale_jy: float
     deficit_max_jy: float
     deficit_l2: float
@@ -283,6 +301,9 @@ class DirectGateRecord:
             "horizon_free_truncation_limit_jy": self.horizon_free_truncation_limit_jy,
             "horizon_free_tail_factor": self.horizon_free_tail_factor,
             "horizon_free_tail_factor_floor": self.horizon_free_tail_factor_floor,
+            "horizon_free_tail_residual_limit_jy": (
+                self.horizon_free_tail_residual_limit_jy
+            ),
             "reference_scale_jy": self.reference_scale_jy,
             "deficit_max_jy": self.deficit_max_jy,
             "deficit_l2": self.deficit_l2,
@@ -560,7 +581,12 @@ def evaluate_two_tier_gate(
         (lcheck_level / lmax_level) ** HORIZON_FREE_TAIL_ORDER,
         HORIZON_FREE_TAIL_FACTOR_MINIMUM,
     )
-    tier_one_c = truncation <= horizon_free_max_limit or tail_factor >= tail_floor
+    tail_residual_limit = HORIZON_FREE_TAIL_RESIDUAL_FRACTION * max(
+        1.0, float(np.max(np.abs(horizon_free_exact)))
+    )
+    tier_one_c = truncation <= horizon_free_max_limit or (
+        tail_factor >= tail_floor and truncation <= tail_residual_limit
+    )
 
     # -- Tier 1b: the with-horizon shell, recorded and fixture-budgeted -----
     shell_delta = candidate - shell
@@ -621,6 +647,7 @@ def evaluate_two_tier_gate(
         horizon_free_truncation_limit_jy=horizon_free_max_limit,
         horizon_free_tail_factor=tail_factor,
         horizon_free_tail_factor_floor=tail_floor,
+        horizon_free_tail_residual_limit_jy=tail_residual_limit,
         reference_scale_jy=reference_scale,
         deficit_max_jy=deficit_max,
         deficit_l2=deficit_l2,
@@ -4155,11 +4182,12 @@ class MModeTruncationGateFailed(RuntimeError):
     """The every-run two-tier gate rejected the run.
 
     The gate is authoritative and runs before any result or output path is
-    created.  Tier 1a's ``1e-8`` limits, tier 1c's residual limit and order
+    created.  Tier 1a's ``1e-8`` limits, tier 1c's residual limits and order
     floor, and tier 2's monotone-decrease and quarter-to-full predicates are
     fixed bounds and may not be widened, so a run whose pipeline or truncation
     cannot meet them has no result.  A tier-1c failure leads the message: it
-    names ``lmax``, the measured residual and the limit, and the two remedies.
+    names ``lmax``, the measured residual and the limits, and the remedy that
+    fits how fast the residual falls.
     """
 
     def __init__(self, gate: DirectGateRecord) -> None:
@@ -4169,25 +4197,50 @@ class MModeTruncationGateFailed(RuntimeError):
 
 def tier_one_c_passed(gate: DirectGateRecord) -> bool:
     """Return whether the record's horizon-free truncation tier passed."""
-    return (
-        gate.horizon_free_truncation_jy <= gate.horizon_free_truncation_limit_jy
-        or gate.horizon_free_tail_factor >= gate.horizon_free_tail_factor_floor
+    return gate.horizon_free_truncation_jy <= gate.horizon_free_truncation_limit_jy or (
+        gate.horizon_free_tail_factor >= gate.horizon_free_tail_factor_floor
+        and gate.horizon_free_truncation_jy <= gate.horizon_free_tail_residual_limit_jy
     )
 
 
+def _tier_one_c_outcome(gate: DirectGateRecord) -> str:
+    """Return how tier 1c decided: ``limit``, ``tail`` or ``failed``."""
+    if gate.horizon_free_truncation_jy <= gate.horizon_free_truncation_limit_jy:
+        return "limit"
+    return "tail" if tier_one_c_passed(gate) else "failed"
+
+
 def render_truncation_gate_failure(gate: DirectGateRecord) -> str:
-    """Return the one-line rejection of a failed gate record."""
+    """Return the one-line rejection of a failed gate record.
+
+    A tier-1c failure leads.  A residual that falls fast but is still above
+    the residual bound can be cured by a larger ``lmax``; one that falls
+    slowly is what a receptor basis singular inside the beam produces, and no
+    ``lmax`` measured cured that, so the advice names the frames and ``rime``.
+    """
     lead = ""
     if not tier_one_c_passed(gate):
+        falling = gate.horizon_free_tail_factor >= gate.horizon_free_tail_factor_floor
+        advice = (
+            "it falls fast, so raise execution.mmode.lmax, or use "
+            "execution.simulator='rime'. "
+            if falling
+            else "it falls slowly, as it does for a receptor basis singular "
+            "inside the beam (polarized celestial with the celestial pole "
+            "above the horizon, polarized az_za), which no lmax measured "
+            "cured: use receptors.frame 'ludwig3' or a full-efield beam, or "
+            "execution.simulator='rime'. "
+        )
         lead = (
             "the horizon-free harmonic sum has not converged at "
             f"lmax={gate.truncation_lmax}: it differs from the exact horizon-free "
             f"direct sum by {gate.horizon_free_truncation_jy:.6e} Jy "
-            f"(limit={gate.horizon_free_truncation_limit_jy:.6e} Jy) and falls "
-            f"by a factor of {gate.horizon_free_tail_factor:.6f} to "
-            f"lcheck={gate.truncation_lcheck} (floor="
-            f"{gate.horizon_free_tail_factor_floor:.6f}); raise "
-            "execution.mmode.lmax or use execution.simulator='rime'. "
+            f"(limit={gate.horizon_free_truncation_limit_jy:.6e} Jy; "
+            f"{gate.horizon_free_tail_residual_limit_jy:.6e} Jy with a "
+            f"fast tail) and falls by a factor of "
+            f"{gate.horizon_free_tail_factor:.6f} to lcheck="
+            f"{gate.truncation_lcheck} (floor="
+            f"{gate.horizon_free_tail_factor_floor:.6f}); " + advice
         )
     return (
         "execution.simulator='mmode' two-tier gate failed: "
@@ -4197,7 +4250,9 @@ def render_truncation_gate_failure(gate: DirectGateRecord) -> str:
         f"horizon_free_l2={gate.horizon_free_shell_l2:.6e} "
         f"(limit={gate.horizon_free_shell_l2_limit:.6e}); "
         f"horizon_free_truncation={gate.horizon_free_truncation_jy:.6e} Jy "
-        f"(limit={gate.horizon_free_truncation_limit_jy:.6e} Jy, "
+        f"(tier_1c={_tier_one_c_outcome(gate)}, "
+        f"limit={gate.horizon_free_truncation_limit_jy:.6e} Jy, "
+        f"tail_residual_limit={gate.horizon_free_tail_residual_limit_jy:.6e} Jy, "
         f"tail_factor={gate.horizon_free_tail_factor:.6f}, "
         f"floor={gate.horizon_free_tail_factor_floor:.6f}); "
         f"deficit_max={gate.deficit_max_jy:.6e} Jy "
