@@ -28,6 +28,7 @@ from radiosim.core.beam.models import (
     ResolvedPerAntennaFITSBeamsInput,
     ResolvedPointingOffset,
     ResolvedSharedFITSBeamsInput,
+    ResolvedShortDipoleBeamModel,
     ResolvedSquint,
     ResolvedSquintRecord,
     ResolvedSurfaceError,
@@ -393,7 +394,10 @@ def _require_fixed_mount_for_full_efield(
     }
     for assignment in assignments:
         definition = assignment.definition
-        if (
+        dipole = type(definition) is ResolvedAnalyticBeamDefinition and (
+            type(definition.model) is ResolvedShortDipoleBeamModel
+        )
+        if not dipole and (
             type(definition) is not ResolvedFITSBeamDefinition
             or definition.normalization != _FULL_EFIELD_NORMALIZATION
         ):
@@ -402,6 +406,17 @@ def _require_fixed_mount_for_full_efield(
         if mount is None or mount == "fixed":
             continue
         antenna_id = assignment.antenna_id
+        if dipole:
+            raise FullEfieldMountError(
+                "beams: canonical antenna "
+                f"number={antenna_id.number}, name={antenna_id.name!r} is "
+                "assigned the analytic 'short_dipole' beam but its resolved "
+                f"mount_type is {mount!r}. The short dipole is a crossed pair "
+                "fixed to the ground whose E term already applies the complete "
+                "per-direction rotation from the sky's (North, East) basis into "
+                "its own polarization frame; it is accepted only on a fixed or "
+                "unspecified mount."
+            )
         raise FullEfieldMountError(
             "beams: canonical antenna "
             f"number={antenna_id.number}, name={antenna_id.name!r} is assigned a "

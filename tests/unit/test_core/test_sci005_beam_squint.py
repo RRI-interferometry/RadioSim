@@ -808,9 +808,9 @@ def test_a_rotating_mount_at_an_exactly_zenith_boresight_is_rejected(
     altitude is exactly ``pi/2`` in binary64, and the parallactic angle there
     is undefined. The adapter must raise rather than adopt ``arctan2(0, 0)``.
 
-    ``jones.P`` is enabled because a rotating mount already requires it,
-    so a document without it would be
-    rejected for the wrong reason.
+    (Before the receptor frame, ``jones.P`` had to be enabled here because a
+    rotating mount required it; a document without it would have been
+    rejected for the wrong reason.)
     """
     from radiosim.core.beam.errors import BeamAngularDomainError
     from tests.unit.test_core.test_jones_resolution import simulator_for
@@ -818,7 +818,7 @@ def test_a_rotating_mount_at_an_exactly_zenith_boresight_is_rejected(
     tmp_path.mkdir(parents=True, exist_ok=True)
     simulator = simulator_for(
         tmp_path,
-        {"P": {"enabled": True}},
+        None,
         mount_types="alt-az",
         beams=_default_squint_beams(),
         frequency=dict(EXPLICIT_BAND),

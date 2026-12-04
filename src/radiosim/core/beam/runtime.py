@@ -43,6 +43,7 @@ from radiosim.core.beam.models import (
     ResolvedBeamState,
     ResolvedFITSBeamDefinition,
     ResolvedPointingOffset,
+    ResolvedShortDipoleBeamModel,
     ResolvedSquint,
     ResolvedSurfaceError,
     _canonical_digest,  # pyright: ignore[reportPrivateUsage]
@@ -335,6 +336,28 @@ def _native_receptor_matrix(
 #: The activation literal and its accepted-subset version literal.
 _FULL_EFIELD_NORMALIZATION = "uvbeam_peak_common_v1"
 _FULL_EFIELD_SUBSET_VERSION = "sci005-stage3-full-efield-v1"
+
+#: The analytic short dipole's literals in the same two plan fields: its
+#: pattern is unit at the zenith for both dipoles and generated, not loaded.
+_SHORT_DIPOLE_NORMALIZATION = "short_dipole_unit_zenith_v1"
+_SHORT_DIPOLE_SUBSET_VERSION = "radiosim.short_dipole_full_efield.v1"
+
+
+def _dipole_pair_rotation(chi_rad: float, dtype: np.dtype[Any]) -> np.ndarray:
+    """Return ``Rot(chi)``, which turns the east/north dipole pair to ``chi``.
+
+    A receptor at feed rotation ``chi`` has its ``X`` dipole along the ground
+    unit vector ``(E, N) = (cos chi, -sin chi)`` and its ``Y`` dipole along
+    ``(sin chi, cos chi)`` (``receptor.py``'s feed angles ``pi/2 + chi`` and
+    ``chi``, North through East).  Each voltage is linear in its dipole axis,
+    so the turned pair's ``J_native`` is ``Rot(chi) J_native(0)`` with
+    ``Rot(chi) = [[cos chi, -sin chi], [sin chi, cos chi]]`` acting on the feed
+    index.
+    """
+    chi = np.finfo(dtype).dtype.type(chi_rad)
+    cosine = np.cos(chi)
+    sine = np.sin(chi)
+    return np.array([[cosine, -sine], [sine, cosine]], dtype=dtype)
 
 
 #: The frozen conversion: the **constant** real
@@ -1649,8 +1672,16 @@ class BeamSystem:
                     efield_plan.celestial_pole_beam_frame,
                 )
             ).astype(host_result.dtype)
+            native = host_result
+            if efield_plan.normalization == _SHORT_DIPOLE_NORMALIZATION:
+                native = (
+                    _dipole_pair_rotation(
+                        efield_plan.feed_rotation_rad, np.dtype(host_result.dtype)
+                    )
+                    @ host_result
+                )
             composed = np.array(
-                receptor.conj().T @ host_result @ sky_to_beam,
+                receptor.conj().T @ native @ sky_to_beam,
                 dtype=host_result.dtype,
                 copy=True,
                 order="C",
@@ -1840,10 +1871,20 @@ def _squint_plans(
 
 
 def _is_full_efield_definition(definition: object) -> bool:
-    """Return whether one resolved definition selects the full-efield subset."""
-    return (
-        type(definition) is ResolvedFITSBeamDefinition
-        and definition.normalization == _FULL_EFIELD_NORMALIZATION
+    """Return whether one resolved definition publishes a full-efield ``J_native``.
+
+    A BeamFITS definition under ``uvbeam_peak_common_v1``, or the analytic
+    ``short_dipole``.
+    """
+    if type(definition) is ResolvedFITSBeamDefinition:
+        return definition.normalization == _FULL_EFIELD_NORMALIZATION
+    return _is_short_dipole_definition(definition)
+
+
+def _is_short_dipole_definition(definition: object) -> bool:
+    """Return whether one resolved definition is the analytic short dipole."""
+    return type(definition) is ResolvedAnalyticBeamDefinition and (
+        type(definition.model) is ResolvedShortDipoleBeamModel
     )
 
 
@@ -1886,6 +1927,16 @@ def _efield_receptor_expectations(
                 "receptor and beam resolution disagree."
             )
         canonical = AntennaId(antenna_id.number, antenna_id.name)
+        if _is_short_dipole_definition(assignment.definition) and (
+            receptor.basis != "linear"
+        ):
+            raise UnsupportedBeamBasisError(
+                "beams: canonical antenna "
+                f"number={antenna_id.number}, name={antenna_id.name!r} is assigned "
+                "the analytic 'short_dipole' beam but its resolved receptor basis "
+                f"is {receptor.basis!r}. A short dipole pair is linearly polarized; set "
+                "the antenna's receptors basis to 'linear'."
+            )
         expectations[canonical] = _EfieldReceptorExpectation(
             antenna_id=canonical,
             basis=receptor.basis,
@@ -2103,9 +2154,18 @@ def _load_beam_system(
         # that share one handler and one file but not one receptor.
         expectation = efield_expectations.get(antenna_id)
         if expectation is not None:
+            dipole = _is_short_dipole_definition(definition)
             efield_by_antenna[antenna_id] = _EfieldPlan(
-                normalization=_FULL_EFIELD_NORMALIZATION,
-                accepted_subset_version=_FULL_EFIELD_SUBSET_VERSION,
+                normalization=(
+                    _SHORT_DIPOLE_NORMALIZATION
+                    if dipole
+                    else _FULL_EFIELD_NORMALIZATION
+                ),
+                accepted_subset_version=(
+                    _SHORT_DIPOLE_SUBSET_VERSION
+                    if dipole
+                    else _FULL_EFIELD_SUBSET_VERSION
+                ),
                 receptor_basis=expectation.basis,
                 feed_rotation_rad=expectation.feed_rotation_rad,
                 celestial_pole_beam_frame=_celestial_pole_in_beam_frame(

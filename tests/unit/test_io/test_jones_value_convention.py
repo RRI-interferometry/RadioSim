@@ -180,7 +180,6 @@ _REAL_BLOCKS: list[dict[str, Any]] = [
     # Outside the convention altogether, even where a phase is written.
     {"Kd": {"reference_frequency_hz": 0.0, "delay_s": 2.0e-9}},
     {"Rc": {"amplitude": 0.05, "cable_delay_s": 1.5e-7, "phase_rad": 0.7}},
-    {"P": {"enabled": True}},
     {"Q": {"bandwidth_smearing": True, "time_smearing": False}},
 ]
 

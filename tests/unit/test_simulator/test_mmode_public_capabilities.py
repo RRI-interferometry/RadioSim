@@ -164,7 +164,6 @@ _JONES_CASES = {
     "Kd": {"reference_frequency_hz": 0.0, "delay_s": 2.0e-9},
     "X": {"reference_frequency_hz": 0.0, "phase_rad": 0.35},
     "D": {"d_terms": {"kind": "explicit", "d0": [0.02, 0.0], "d1": [0.0, 0.02]}},
-    "P": {"enabled": True},
     "T": {
         "zenith_delay": {
             "kind": "saastamoinen",
@@ -197,11 +196,6 @@ def test_mmode_rejects_each_resolved_optional_jones_term_before_computation(
     if term in _COMPLEX_JONES_CASES:
         mapping["jones"]["value_convention"] = "casa_disk"
     simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
-    if term == "P":
-        from tests.unit.test_core.test_jones_resolution import restamp_mount_types
-
-        simulator._ensure_instrument_state()
-        restamp_mount_types(simulator, "alt-az")
     _assert_rejected(
         simulator, pipeline_sentinel, code="mmode_public_jones", path="jones"
     )
@@ -380,6 +374,7 @@ def test_rime_still_consumes_richer_spectra(
         tmp_path,
         execution={"sky_loading": {"executor": "thread", "max_workers": 1}},
     )
+    mapping.setdefault("receptors", {})["frame"] = "celestial"
     simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
     result = simulator.run(progress=False)
     assert result is simulator.result

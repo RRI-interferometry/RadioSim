@@ -27,7 +27,7 @@ from radiosim import Simulator
 from radiosim.core.precision import PrecisionConfig
 from radiosim.core.sky import SkyModel
 from radiosim.core.sky.containers import PointSourceData
-from tests.fixtures.configs import valid_config_mapping
+from tests.fixtures.configs import valid_config_mapping, with_receptor_frame
 
 _EAST_M = (0.0, 10_000.0, 100_000.0)
 _FREQ_HZ = 150e6
@@ -167,7 +167,7 @@ def test_the_phase_of_a_float32_compute_precision_matches_the_exact_oracle(
         parallel, "_run_one_loader", lambda *_args: _sky(precision, ra_deg)
     )
     result = Simulator.from_mapping(
-        _mapping(tmp_path, _CONTENTS[content]), base_dir=tmp_path
+        with_receptor_frame(_mapping(tmp_path, _CONTENTS[content])), base_dir=tmp_path
     ).run(progress=False)
     visibilities = np.asarray(result.visibilities)
     sample_time = result.time_grid.as_astropy()[0]
@@ -276,7 +276,8 @@ def _healpix_visibilities(
 ) -> np.ndarray:
     tmp_path.mkdir(parents=True, exist_ok=True)
     result = Simulator.from_mapping(
-        _healpix_mapping(tmp_path, precision, **kwargs), base_dir=tmp_path
+        with_receptor_frame(_healpix_mapping(tmp_path, precision, **kwargs)),
+        base_dir=tmp_path,
     ).run(progress=False)
     return np.asarray(result.visibilities).astype(np.complex128)
 
@@ -347,7 +348,9 @@ def _run_sky(
         monkeypatch.setattr(parallel, "_run_one_loader", lambda *_args: model)
         mapping = _mapping(tmp_path, precision)
     mapping["execution"] = {**mapping["execution"], "backend": backend}
-    result = Simulator.from_mapping(mapping, base_dir=tmp_path).run(progress=False)
+    result = Simulator.from_mapping(
+        with_receptor_frame(mapping), base_dir=tmp_path
+    ).run(progress=False)
     return np.asarray(result.visibilities).astype(np.complex128)
 
 

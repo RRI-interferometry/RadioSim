@@ -66,8 +66,8 @@ What is implemented today
      - ``jones.D``
      - implemented
    * - ``P``
-     - Parallactic angle / field rotation
-     - ``jones.P``
+     - Receptor frame (celestial, az/za, Ludwig-3)
+     - ``receptors.frame`` (solver-owned; no ``jones:`` block)
      - implemented
    * - ``T``
      - Tropospheric delay and opacity
@@ -929,147 +929,206 @@ What ``D`` does and does not do
   here would create a second beam pathway.
 
 
-P — parallactic angle and field rotation
-----------------------------------------
+P — receptor frame
+------------------
 
-An alt-azimuth antenna's feeds rotate relative to the sky as a source is
-tracked. The rotation angle is the **parallactic angle**: the position angle of
-the zenith seen from the direction, measured North through East. For a direction
-with hour angle :math:`H` and declination :math:`\delta`, observed from geodetic
-latitude :math:`\phi`,
-
-.. math::
-
-   \psi(H, \delta, \phi) = \operatorname{atan2}\bigl(
-       \sin H \cos\phi,\;
-       \sin\phi \cos\delta - \cos\phi \sin\delta \cos H \bigr),
-
-and the Jones factor is the real rotation
+A scalar beam :math:`E = e\,I_2` says how strongly an antenna responds in each
+direction but not which way its two receptors point there. ``P`` supplies that,
+as one real rotation per antenna and direction from the celestial
+:math:`(\hat N, \hat E)` pair the coherency is stated in:
 
 .. math::
 
-   P_p(s, t) = R\bigl(\eta_p\, \psi_p(s, t) + \nu_p\, \mathrm{el}(s)\bigr),
+   P_p(s, t) = R\bigl(\beta_p(s, t)\bigr),
    \qquad
    R(a) = \begin{bmatrix} \cos a & \sin a \\ -\sin a & \cos a \end{bmatrix},
 
-Define :math:`\alpha_p=\eta_p\psi_p+\nu_p\mathrm{el}`. This is the same
-:math:`R` the receptor term uses, so the general composition is
-:math:`C_p P_p=M(\mathrm{basis})R(\chi_p+\alpha_p)`. For an ordinary alt-az
-mount :math:`\alpha_p=\psi_p`; Nasmyth right/left retain the required
-:math:`+\mathrm{el}` or :math:`-\mathrm{el}` term.
+the same :math:`R` the receptor term uses, so
+:math:`C_p P_p = M(\mathrm{basis})\,R(\chi_p + \beta_p)`. The angle comes from
+the one array-wide setting ``receptors.frame`` (owner decisions D01 and D02).
+It has **no default**:
 
-The two-argument arctangent is not decoration. An :math:`\arcsin` form folds two
-quadrants onto two others and is wrong for a source below the pole while passing
-every narrow-field test.
+``celestial``
+   :math:`\beta = 0`: the receptors follow celestial North and East at every
+   direction (``X`` is celestial East). RadioSim's behaviour for fixed and
+   unspecified mounts before the setting existed. On an ``alt-az`` mount it
+   describes an equatorial mount, not a parked dish. Singular at the celestial
+   pole. ``P`` is not built.
+``az_za``
+   :math:`\beta = \psi(s) + \nu_p\,\mathrm{el}(s)`, with the parallactic angle
 
-``P`` is evaluated **per direction**, not once per field. Over a degree-scale
-field :math:`\psi` varies measurably across the primary beam; in the
-narrow-field limit it converges on the single-direction value at first order in
-the field width. That is what makes ``P`` a direction-dependent effect rather
-than a per-antenna scalar rotation.
+   .. math::
 
-References: Thompson, Moran & Swenson (2017) §4.5 and Appendix 4.1; Hamaker,
-Bregman & Sault (1996) §5; Perley & Butler (2013), ApJS **206**, 16.
+      \psi(H, \delta, \phi) = \operatorname{atan2}\bigl(
+          \sin H \cos\phi,\;
+          \sin\phi \cos\delta - \cos\phi \sin\delta \cos H \bigr),
+
+   the position angle of the zenith seen from the direction, North through
+   East. Each direction's receptors follow its own vertical circle: the
+   per-direction rotation of pyuvsim, matvis, WODEN and OSKAR (up to OSKAR's
+   sense), and exactly what ``jones.P`` applied to an ``alt-az`` mount before.
+   Undefined at the zenith: a source **exactly** there (altitude
+   :math:`\pi/2` in binary64) is rejected with ``ReceptorFrameDomainError``,
+   so round-off never decides the feed orientation.
+``ludwig3``
+   The ground-fixed frame:
+
+   .. math::
+
+      \beta = \psi_b(s) + \pi - A_b(s) + \gamma_p + \nu_p\,\mathrm{el}_b,
+
+   Ludwig's third definition of co-polarization (A. C. Ludwig, IEEE Trans.
+   Antennas Propag. 21, 116, 1973) about the antenna's boresight.
+   :math:`\psi_b` is the position angle of the boresight seen from :math:`s`
+   and :math:`A_b` the azimuth of :math:`s` about the boresight, both North
+   through East in the antenna's beam frame (the frame its pointing offset
+   defines); :math:`\gamma_p` is the parked feed angle and
+   :math:`\mathrm{el}_b` the boresight elevation. The pair is orthonormal at
+   every direction, equals the feeds' own ground orientation at the boresight
+   (``X`` is ground East at a zenith boresight with :math:`\chi = 0`), and is
+   regular over the whole visible hemisphere: :math:`\psi_b - A_b` is smooth
+   through the boresight where each alone is not. It is a rotation, not a
+   projected dipole; the non-orthogonal, unequal response of a real crossed
+   dipole is the full-efield ``short_dipole`` beam's
+   (:doc:`beam_models`).
+
+The frame acts on every antenna whose receptors have no orientation of their
+own: a scalar beam, or a squinted one built from it, on a ``fixed``,
+unspecified, ``alt-az`` or Nasmyth mount. It never rotates an ``equatorial``
+antenna (its feeds track the sky, so the celestial frame is its physics) nor a
+full-efield beam (a ``uvbeam_peak_common_v1`` BeamFITS file or the analytic
+``short_dipole``), whose ``E`` already carries the rotation into its own feed
+frame.
+
+Verification: ``ludwig3`` matches the vector Ludwig-3 co-polar axis to
+:math:`1.4\times10^{-14}` rad and ``az_za`` the vector vertical-circle axis to
+:math:`1.2\times10^{-15}` rad, over 2,000 to 3,000 random directions each, with
+and without pointing offsets (``tests/unit/test_jones/test_receptor_frame.py``);
+``az_za`` reproduces the former ``jones.P`` cubes bit for bit and pyuvsim's
+polarized cube as before (``tests/crossvalidation``).
 
 Mounts
 ~~~~~~
 
-:math:`\eta_p` and :math:`\nu_p` come from each antenna's ``mount_type`` in the
-resolved instrument, which is what makes a heterogeneous array correct:
+:math:`\nu_p` is the signed elevation coefficient of each antenna's
+``mount_type``:
 
 .. list-table::
    :header-rows: 1
    :widths: 30 15 55
 
    * - ``mount_type``
-     - :math:`(\eta, \nu)`
+     - :math:`\nu`
      - Meaning
    * - ``alt-az``
-     - ``(1, 0)``
-     - full parallactic rotation
+     - ``0``
+     - dish turns in azimuth and elevation
    * - ``equatorial``
-     - ``(0, 0)``
-     - the feeds track the sky; no relative rotation
+     - ``0``
+     - the feeds track the sky; never rotated by the frame
    * - ``fixed``
-     - ``(0, 0)``
-     - the feeds are fixed to the ground; the static ``chi`` is the whole of it
+     - ``0``
+     - the feeds are fixed to the ground
    * - ``alt-az+nasmyth-r``
-     - ``(1, +1)``
-     - Nasmyth right: :math:`\psi + \mathrm{el}`
+     - ``+1``
+     - Nasmyth right: ``+ el``
    * - ``alt-az+nasmyth-l``
-     - ``(1, -1)``
-     - Nasmyth left: :math:`\psi - \mathrm{el}`
+     - ``-1``
+     - Nasmyth left: ``- el``
 
-An **unspecified** mount is the ``fixed`` case. Only a pyuvdata dataset source
-carries mount metadata at all — a layout file has no column for one — so this is
-what makes the optional ``P`` contribution exactly the identity for current
-layout-file and known-telescope sources with no mount metadata. Other
-always-present factors, including the canonical receptor convention, remain in
-the chain.
+An **unspecified** mount is the ``fixed`` case. Under ``az_za`` the elevation
+is the direction's own, as ``jones.P`` applied it; under ``ludwig3`` it is the
+boresight's, a constant turn of the feeds relative to the dish. The sign of the
+Nasmyth term is the one the receptor rotation has always used; its
+verification from first principles is queue row 99 (owner decision D18).
 
 Configuration
 ~~~~~~~~~~~~~
 
 .. code-block:: yaml
 
-   jones:
-     P:
-       enabled: true
+   receptors:
+     frame: ludwig3            # celestial | az_za | ludwig3; no default
+     default:
+       basis: linear
+       parked_feed_angle_deg: 30.0   # only for a rotating dish parked at the zenith
 
-That is the whole block. The parallactic angle has no free parameter: it is
-fully determined by the resolved instrument's latitude and mount types, the time
-grid, and the directions. Inventing a parameter to make ``P`` look like the
-other terms would be dishonest.
+``frame`` is **required** exactly when it can change the result: when the sky
+carries Stokes ``Q`` or ``U`` (point-source reference or per-channel values, or
+HEALPix ``q_maps``/``u_maps``), or when the antennas it acts on would not all be
+rotated alike (mixed mount types, different pointing offsets, or a mix with
+equatorial or full-efield antennas). A run that needs it and omits it is
+rejected after the sky is loaded and before the solver runs, with
+``ReceptorFrameRequiredError`` naming the three values. A homogeneous array
+under a Stokes ``I`` (and ``V``) sky needs no setting: a common real rotation on
+both sides of a baseline commutes with an unpolarized (and a circularly
+polarized) coherency.
+
+``parked_feed_angle_deg`` is the rotation of a parked dish's feed frame about
+the zenith, measured North through East like ``feed_rotation_deg`` and added to
+it. Under ``ludwig3`` it is **required** for every ``alt-az`` or Nasmyth
+antenna whose boresight is exactly the zenith (no pointing offset, or one with
+a zero tilt): such a dish has no azimuth, so nothing else fixes which way its
+feeds point. It is rejected wherever it would not be read: under any other
+frame, on a ``fixed``, unspecified or ``equatorial`` antenna, and on a dish
+whose pointing offset tilts its boresight off the zenith
+(``ParkedFeedAngleError``). For an ``alt-az`` dish whose boresight a
+``beams.pointing`` offset tilts off the zenith, ``ludwig3`` takes the feed
+azimuth from the offset's ``azimuth_offset_deg`` (the beam frame's own
+orientation), so a parked feed angle is then rejected. With a pure-azimuth
+pointing offset (zero tilt) the dish's beam frame is already turned by that
+azimuth, and the parked angle adds to it.
+
+There is no ``jones.P`` block any more; a document that still writes one is
+rejected with guidance naming ``receptors.frame``.
+
+Under ``execution.simulator: mmode`` an omitted frame is still read as
+``celestial``, also for a sky with Stokes Q or U. This differs from ``rime``,
+which rejects such a run (``ReceptorFrameRequiredError``). The ``mmode``
+refusal arrives with the governed m-mode change (queue row 103), because the
+governed m-mode characterization pins run polarized skies without a frame;
+name ``frame: celestial`` now to keep a polarized ``mmode`` document valid
+after it. ``celestial`` is accepted, and ``az_za`` and ``ludwig3`` are rejected
+(``mmode_receptor_frame``) until that change adds them.
 
 Rejections
 ~~~~~~~~~~
 
-The mount types and ``jones.P`` are a partition, not two independent switches:
-
-* An antenna whose ``mount_type`` is outside the five above is rejected, with or
-  without ``jones.P``: *"antenna 3 has mount_type=phased, which the
-  parallactic-angle term does not model; supported mounts are alt-az,
-  equatorial, fixed, alt-az+nasmyth-l, alt-az+nasmyth-r."*
-* An antenna whose feeds rotate — ``alt-az`` or either Nasmyth — with no
-  ``jones.P`` is rejected: *"antenna 3 has mount_type=alt-az, whose feeds rotate
-  with the sky; enable 'jones.P' or the simulation would silently treat it as a
-  fixed mount."* Treating a rotating mount as fixed is a silent scientific
-  error, not a default.
-* ``jones.P`` on an array where **no** antenna's feeds rotate is rejected as an
-  identity, like every other term that cannot change the visibilities.
-* An antenna assigned a full-efield BeamFITS beam
-  (``normalization: uvbeam_peak_common_v1``) must be ``fixed`` or carry no
-  mount: its ``E`` already applies the complete per-direction rotation from the
-  celestial ``(North, East)`` basis into the ground-fixed beam frame
-  (:ref:`stage3-full-efield`), so a rotating mount, whose required ``P`` would
-  rotate a second time, and an ``equatorial`` one are rejected during setup
-  with ``FullEfieldMountError``.
+* An antenna whose ``mount_type`` is outside the five above is rejected (R12):
+  *"antenna 3 has mount_type=phased, which the receptor frame does not model;
+  supported mounts are alt-az, equatorial, fixed, alt-az+nasmyth-l,
+  alt-az+nasmyth-r."*
+* A rotating mount no longer needs a Jones term (rule R15 is gone): the frame
+  decides how its feeds point.
+* An antenna assigned a full-efield beam (``normalization:
+  uvbeam_peak_common_v1`` or the analytic ``short_dipole``) must be ``fixed`` or
+  carry no mount: its ``E`` already applies the complete per-direction rotation
+  from the celestial ``(North, East)`` basis into the ground-fixed beam frame
+  (:ref:`stage3-full-efield`), so a rotating or ``equatorial`` mount is rejected
+  during setup with ``FullEfieldMountError``.
 
 What ``P`` does and does not change
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 * ``P`` is real and orthogonal, so :math:`P P^{T} = I_2` exactly. It moves no
   power.
-* On a homogeneous array whose antennas share the same effective mount angle
-  :math:`\alpha`, an **unpolarized** sky is untouched:
-  :math:`R(\alpha)\,I_2\,R(\alpha)^T=I_2`. For a polarized sky that common
-  two-sided rotation leaves Stokes ``I`` and ``V`` invariant and rotates
-  :math:`(Q,U)` by :math:`2\alpha`. In matching circular coordinates it
-  multiplies :math:`V_{RL}` by :math:`e^{-2i\alpha}` and :math:`V_{LR}` by
-  :math:`e^{+2i\alpha}`, leaving :math:`RR` and :math:`LL` alone.
-* On a **heterogeneous** array — two mounts, or a Nasmyth pair of opposite hand
-  — even an unpolarized sky is affected, because the two antennas no longer
-  receive the same rotation. In matching circular coordinates, a baseline
-  :math:`pq` acquires factors
-  :math:`(e^{-i(\alpha_p-\alpha_q)},e^{-i(\alpha_p+\alpha_q)},
-  e^{+i(\alpha_p+\alpha_q)},e^{+i(\alpha_p-\alpha_q)})` on
-  :math:`(RR,RL,LR,LL)` respectively; there is no single :math:`2\alpha`
-  Stokes rotation when :math:`\alpha_p\ne\alpha_q`.
+* On an array whose antennas share the same angle :math:`\beta`, an
+  **unpolarized** sky is untouched: :math:`R(\beta)\,I_2\,R(\beta)^T=I_2`. For a
+  polarized sky that common two-sided rotation leaves Stokes ``I`` and ``V``
+  invariant and rotates :math:`(Q,U)` by :math:`2\beta`. In matching circular
+  coordinates it multiplies :math:`V_{RL}` by :math:`e^{-2i\beta}` and
+  :math:`V_{LR}` by :math:`e^{+2i\beta}`, leaving :math:`RR` and :math:`LL`
+  alone.
+* On a **heterogeneous** array even an unpolarized sky is affected, because the
+  two antennas no longer receive the same rotation. In matching circular
+  coordinates, a baseline :math:`pq` acquires factors
+  :math:`(e^{-i(\beta_p-\beta_q)},e^{-i(\beta_p+\beta_q)},
+  e^{+i(\beta_p+\beta_q)},e^{+i(\beta_p-\beta_q)})` on
+  :math:`(RR,RL,LR,LL)` respectively.
 * ``P`` is achromatic. The rotation is geometric; nothing in it depends on
   frequency.
-* The parallactic component ``psi`` is evaluated at the array's own geodetic
-  latitude, the same one the direction batch inverted the horizontal transform
-  with, so the two halves of the geometry cannot disagree.
+* The angles are evaluated at the array's own geodetic latitude, the same one
+  the direction batch inverted the horizontal transform with.
 
 Polarization-frame accuracy boundary
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1659,8 +1718,7 @@ decided until a solver has resolved one.
    * - ``B``
      - Tabulated nodes that do not span every observed channel.
    * - ``P``
-     - A mount type ``P`` does not model; a rotating mount with no ``jones.P``;
-       a ``jones.P`` on an array where nothing rotates.
+     - A mount type the receptor frame does not model.
    * - ``T``, ``Z``
      - A negative opacity or a negative electron column; a direction below
        ``minimum_elevation_deg``.

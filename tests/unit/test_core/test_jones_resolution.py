@@ -1206,88 +1206,30 @@ def test_the_chain_resolves_one_accumulation_precision(tmp_path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# P, and the mount-type rejections R12 and R15
+# The mount-type rejection R12 (R15 and ``jones.P`` are gone)
 # ---------------------------------------------------------------------------
 #
-# ``P``'s whole configuration is ``enabled``, so its resolution contract is not
-# about parameter precedence -- there is no parameter -- but about the pairing
-# between the term and the resolved instrument's mount types.  That pairing is
-# a partition: a rotating mount requires
-# ``P``, a non-rotating array must not configure it, and an unmodelled mount is
-# rejected either way.
-
-NONTRIVIAL_PARALLACTIC: dict[str, Any] = {"enabled": True}
-
-
-def test_p_resolves_into_the_chain_sky_side_of_c(tmp_path) -> None:
-    """The canonical order, read off a resolved inventory.
-
-    ``P`` sits sky-side of ``C``: placing it correlator-side of
-    ``C`` is wrong for a circular receptor.  The
-    recorded ``chain_order`` is where a reader of a result finds out which
-    order was applied, so it is asserted here rather than only in the chain.
-    """
-    resolved = resolve_for(
-        tmp_path, {"P": NONTRIVIAL_PARALLACTIC}, mount_types="alt-az"
-    )
-
-    assert resolved.configured_letters == ("P",)
-    assert resolved.provenance.chain_order == ("H", "C", "E", "P")
-    assert CANONICAL_CHAIN_ORDER.index("P") > CANONICAL_CHAIN_ORDER.index("C")
-    assert CANONICAL_CHAIN_ORDER.index("P") > CANONICAL_CHAIN_ORDER.index("E")
-    assert CANONICAL_CHAIN_ORDER.index("P") < CANONICAL_CHAIN_ORDER.index("T")
-
-
-def test_the_resolved_mount_types_reach_the_provenance(tmp_path) -> None:
-    """A record that explains a field rotation says what rotated."""
-    resolved = resolve_for(
-        tmp_path,
-        {"P": NONTRIVIAL_PARALLACTIC},
-        mount_types=("alt-az", "alt-az+nasmyth-l"),
-    )
-
-    assert dict(resolved.provenance.mount_types) == {0: "alt-az", 1: "alt-az+nasmyth-l"}
-    assert resolved.provenance.term_snapshots["P"] == {"enabled": True}
+# The receptor-frame rotation is no longer a ``jones:`` term: ``receptors.frame``
+# sets it and the solver builds it.  What stays here is R12, which applies to
+# every document, and the absence of the old rotating-mount rule.
 
 
 @pytest.mark.parametrize(
     "mount_types",
     ["alt-az", "alt-az+nasmyth-l", "alt-az+nasmyth-r", ("alt-az", "fixed")],
 )
-def test_a_rotating_mount_without_p_is_rejected_with_the_r15_message(
-    tmp_path,
-    mount_types,
-) -> None:
-    """R15, verbatim, and it fires with no ``jones:`` section at all.
-
-    That is the load-bearing half: the rule must apply to every document,
-    not only to documents which happen to configure something.
-    """
-    with pytest.raises(UnsupportedMountTypeError) as caught:
-        resolve_for(tmp_path, None, mount_types=mount_types)
-
-    mount = mount_types if isinstance(mount_types, str) else mount_types[0]
-    assert str(caught.value) == (
-        f"antenna 0 has mount_type={mount}, whose feeds rotate with the sky; "
-        "enable 'jones.P' or the simulation would silently treat it as a fixed "
-        "mount."
-    )
+def test_a_rotating_mount_needs_no_jones_term(tmp_path, mount_types) -> None:
+    """R15 is gone: the receptor frame, not a Jones term, rotates the feeds."""
+    assert resolve_for(tmp_path, None, mount_types=mount_types).is_empty
+    resolved = resolve_for(tmp_path, {"G": NONTRIVIAL_GAIN}, mount_types=mount_types)
+    assert resolved.configured_letters == ("G",)
 
 
-def test_r15_also_fires_for_a_document_that_configures_other_terms(
-    tmp_path,
-) -> None:
-    """The same rejection, reached through a populated ``jones:`` section."""
-    with pytest.raises(UnsupportedMountTypeError):
-        resolve_for(tmp_path, {"G": NONTRIVIAL_GAIN}, mount_types="alt-az")
+def test_a_jones_p_block_is_rejected_with_guidance(tmp_path) -> None:
+    from radiosim.io.config_resolution import ConfigSchemaError
 
-
-def test_p_disabled_is_not_p_enabled_for_the_mount_rule(tmp_path) -> None:
-    """``enabled: false`` does not satisfy R15; it is still an absent rotation."""
-    with pytest.raises(UnsupportedMountTypeError) as caught:
-        resolve_for(tmp_path, {"P": {"enabled": False}}, mount_types="alt-az")
-
-    assert "enable 'jones.P'" in str(caught.value)
+    with pytest.raises(ConfigSchemaError, match=r"receptors\.frame"):
+        resolve_for(tmp_path, {"P": {"enabled": True}}, mount_types="alt-az")
 
 
 @pytest.mark.parametrize("mount_type", ["phased", "space", "bizarre"])
@@ -1295,74 +1237,16 @@ def test_an_unmodelled_mount_is_rejected_with_the_r12_message(
     tmp_path,
     mount_type: str,
 ) -> None:
-    """R12, verbatim.
-
-    This trigger is detached from ``jones.P``: gating it
-    on the term would mean a ``phased`` mount -- rejected outright --
-    became a silent ``fixed`` in every run that did not configure ``P``.
-    """
-    for jones in (None, {"P": NONTRIVIAL_PARALLACTIC}):
+    """R12, verbatim, with or without a ``jones:`` section."""
+    for jones in (None, {"G": NONTRIVIAL_GAIN}):
         with pytest.raises(UnsupportedMountTypeError) as caught:
             resolve_for(tmp_path, jones, mount_types=mount_type)
 
         assert str(caught.value) == (
-            f"antenna 0 has mount_type={mount_type}, which the parallactic-angle "
-            "term does not model; supported mounts are alt-az, equatorial, "
+            f"antenna 0 has mount_type={mount_type}, which the receptor frame "
+            "does not model; supported mounts are alt-az, equatorial, "
             "fixed, alt-az+nasmyth-l, alt-az+nasmyth-r."
         )
-
-
-@pytest.mark.parametrize("mount_types", [None, "fixed", "equatorial"])
-def test_a_non_rotating_array_needs_no_p_and_may_not_configure_one(
-    tmp_path,
-    mount_types,
-) -> None:
-    """The other half of the partition: R15 silent, R7 loud.
-
-    ``equatorial`` is the case that makes the correction necessary.  Under the
-    literal R15 an equatorial array would be told to enable ``jones.P``, and
-    ``equatorial`` has the mount factor ``eta = 0``, so the term
-    it was told to enable is exactly ``I2`` and R7 would reject it -- leaving
-    the array with no accepted configuration at all.
-    """
-    assert resolve_for(tmp_path, None, mount_types=mount_types).is_empty
-
-    with pytest.raises(IdentityJonesTermError) as caught:
-        resolve_for(tmp_path, {"P": NONTRIVIAL_PARALLACTIC}, mount_types=mount_types)
-
-    assert str(caught.value) == (
-        "jones.P is configured with parameters that make it exactly the "
-        "identity; a term that cannot change the visibilities must be removed "
-        "rather than configured."
-    )
-
-
-def test_p_enabled_false_is_rejected_as_an_identity(tmp_path) -> None:
-    """There is no ``enabled: false``, for the one term with a flag.
-
-    ``P`` is the only block that carries an ``enabled`` key, because the
-    parallactic angle has no other parameter.  Writing ``false`` there is a
-    disabled term, and a disabled term must be removed rather than configured --
-    which is exactly what R7 says, so R7 is what says it.
-    """
-    with pytest.raises(IdentityJonesTermError) as caught:
-        resolve_for(tmp_path, {"P": {"enabled": False}}, mount_types="fixed")
-
-    assert "jones.P is configured with parameters" in str(caught.value)
-
-
-def test_a_mixed_array_needs_p_when_any_antenna_rotates(tmp_path) -> None:
-    """One rotating antenna is enough to make the term non-identity."""
-    resolved = resolve_for(
-        tmp_path,
-        {"P": NONTRIVIAL_PARALLACTIC},
-        mount_types=("alt-az", "fixed"),
-    )
-
-    term = resolved.term("P")
-    assert term is not None
-    assert term.is_identity() is False
-    assert term.mount_types == ("alt-az", "fixed")
 
 
 def test_the_mount_rejections_precede_every_other_jones_failure(tmp_path) -> None:
@@ -1387,41 +1271,25 @@ def test_the_mount_rejections_precede_every_other_jones_failure(tmp_path) -> Non
         )
 
     # ... and with the structural mistake fixed, the mount rejection is what
-    # remains, still ahead of the identity check at stage 6.
+    # remains.
     with pytest.raises(UnsupportedMountTypeError):
-        resolve_for(
-            tmp_path,
-            {"G": NONTRIVIAL_GAIN, "P": {"enabled": False}},
-            mount_types="phased",
-        )
+        resolve_for(tmp_path, {"G": NONTRIVIAL_GAIN}, mount_types="phased")
 
 
 def test_a_mount_rejection_stops_setup_before_the_first_side_effect(
     tmp_path,
 ) -> None:
-    """R15 through the public entry point, with nothing loaded behind it."""
+    """R12 through the public entry point, with nothing loaded behind it."""
     data = valid_config_mapping(tmp_path)
     simulator = Simulator.from_mapping(data, base_dir=tmp_path)
     simulator._ensure_instrument_state()
-    restamp_mount_types(simulator, "alt-az")
+    restamp_mount_types(simulator, "phased")
 
     with pytest.raises(UnsupportedMountTypeError):
         simulator.setup()
 
     assert simulator._beam_system is None
     assert simulator._sky_model is None
-
-
-def test_p_is_the_only_term_whose_snapshot_is_a_bare_flag(tmp_path) -> None:
-    """Checked on the resolved snapshot rather than on the schema."""
-    resolved = resolve_for(
-        tmp_path,
-        {"P": NONTRIVIAL_PARALLACTIC, "G": NONTRIVIAL_GAIN},
-        mount_types="alt-az",
-    )
-
-    assert set(resolved.provenance.term_snapshots["P"]) == {"enabled"}
-    assert resolved.configured_letters == ("G", "P")
 
 
 # ---------------------------------------------------------------------------
@@ -1468,11 +1336,12 @@ def test_the_two_propagation_terms_resolve_sky_side_of_everything(tmp_path) -> N
     assert CANONICAL_CHAIN_ORDER.index("T") == CANONICAL_CHAIN_ORDER.index("Z") - 1
 
 
-def test_all_nine_configurable_terms_resolve_in_canonical_order(tmp_path) -> None:
-    """Every per-antenna term in the chain, together, in one document.
+def test_all_eight_configurable_terms_resolve_in_canonical_order(tmp_path) -> None:
+    """Every configurable per-antenna term in the chain, together, in one document.
 
     Only the two baseline-dependent terms are left out, and they are not chain
-    terms at all.
+    terms at all.  The ``P`` slot is the solver-owned receptor frame, recorded by
+    the receptor provenance, so it is in neither tuple.
     """
     resolved = resolve_for(
         tmp_path,
@@ -1483,7 +1352,6 @@ def test_all_nine_configurable_terms_resolve_in_canonical_order(tmp_path) -> Non
             "G": NONTRIVIAL_GAIN,
             "T": NONTRIVIAL_TROPOSPHERE,
             "Rc": NONTRIVIAL_REFLECTION,
-            "P": NONTRIVIAL_PARALLACTIC,
             "B": NONTRIVIAL_BANDPASS,
             "X": NONTRIVIAL_CROSSHAND,
             "Kd": NONTRIVIAL_DELAY,
@@ -1498,7 +1366,6 @@ def test_all_nine_configurable_terms_resolve_in_canonical_order(tmp_path) -> Non
         "Kd",
         "X",
         "D",
-        "P",
         "T",
         "Z",
     )
@@ -1512,11 +1379,12 @@ def test_all_nine_configurable_terms_resolve_in_canonical_order(tmp_path) -> Non
         "D",
         "C",
         "E",
-        "P",
         "T",
         "Z",
     )
-    assert resolved.provenance.chain_order == CANONICAL_CHAIN_ORDER
+    assert resolved.provenance.chain_order == tuple(
+        letter for letter in CANONICAL_CHAIN_ORDER if letter != "P"
+    )
 
 
 def test_the_saastamoinen_delay_is_resolved_per_antenna_from_the_instrument(

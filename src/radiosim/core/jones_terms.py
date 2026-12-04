@@ -29,7 +29,7 @@ each stage before moving to the next:
    not share one ``ixr`` specification, which could not realize the configured
    intrinsic cross-polarization ratio);
 5. cross-object consistency -- bandpass frequency coverage (R11) and mount types
-   (R12, R15);
+   (R12);
 6. the identity check (R7), **last**, because it needs fully resolved values.
 
 R13, the low-elevation guard on ``T`` and ``Z``, is deliberately *not* here.
@@ -84,11 +84,7 @@ from radiosim.core.jones.crosshand import CrosshandJones
 from radiosim.core.jones.delay import CableReflectionJones, DelayJones
 from radiosim.core.jones.gain import GainJones, ResolvedGainTimeModel
 from radiosim.core.jones.ionosphere import IonosphereJones, ResolvedTecModel
-from radiosim.core.jones.parallactic import (
-    ROTATING_MOUNT_TYPES,
-    SUPPORTED_MOUNT_TYPES,
-    ParallacticAngleJones,
-)
+from radiosim.core.jones.parallactic import SUPPORTED_MOUNT_TYPES
 from radiosim.core.jones.polarization_leakage import (
     LeakageCoefficient,
     PolarizationLeakageJones,
@@ -146,8 +142,8 @@ JONES_SCHEMA_VERSION = "1.0.0"
 #: one place so configuration key order cannot change the matrix product.
 #:
 #: ``P`` sits **sky-side** of ``C``.  Placing it correlator-side would be wrong
-#: for a circular receptor: the physical composite is ``M(circular) R(chi_p + alpha_p) = C R(alpha_p)``,
-#: where ``alpha_p=eta_p psi_p+nasmyth_p el``, so the field rotation must be the
+#: for a circular receptor: the physical composite is ``M(circular) R(chi_p + beta_p) = C R(beta_p)``,
+#: where ``beta_p`` is the receptor-frame angle, so the field rotation must be the
 #: right-hand factor.  The native linear matrix is ``P`` rather than ``I2``; neither ``P`` nor the circular ``S`` may be commuted across a general
 #: field rotation.
 CANONICAL_CHAIN_ORDER: tuple[str, ...] = (
@@ -167,7 +163,11 @@ CANONICAL_CHAIN_ORDER: tuple[str, ...] = (
 
 #: The three terms the solver always builds itself and this module never
 #: constructs: the reporting-basis transform, the receptor configuration, and
-#: the beam adapter.
+#: the beam adapter.  The receptor-frame rotation ``P`` is also built by the
+#: solver, but only under ``receptors.frame: az_za`` or ``ludwig3``, and it is
+#: recorded by the receptor provenance (``receptors.frame``,
+#: ``receptor_sha256``) rather than here, so it is not in this tuple and not in
+#: a Jones record's ``chain_order``.
 SOLVER_OWNED_TERMS: tuple[str, ...] = ("H", "C", "E")
 
 #: The two baseline-dependent Hadamard terms, in the order they are applied and
@@ -580,31 +580,17 @@ def _validate_antenna_overrides(
     return resolved
 
 
-def _reject_unsupported_mounts(
-    mount_types: Mapping[int, str | None],
-    *,
-    parallactic_enabled: bool,
-) -> None:
-    """Raise R12 and R15 in that order.
+def _reject_unsupported_mounts(mount_types: Mapping[int, str | None]) -> None:
+    """Raise R12: an antenna's ``mount_type`` is outside the five modelled mounts.
 
-    Two rules, one pass, in canonical antenna order so the first mistake a
-    reader sees is the first one in the instrument:
+    In canonical antenna order, so the first mistake a reader sees is the first
+    one in the instrument, and whether or not a ``jones:`` section exists,
+    because a ``phased`` mount must never become a silent ``fixed``.  An
+    unspecified mount (``None``) is the ``fixed`` case and is never rejected.
 
-    * **R12** -- an antenna's ``mount_type`` is outside the five ``P`` models.
-      Rejected whether or not ``jones.P`` is configured, because gating it on
-      the term would mean a ``phased`` mount, which is outside the supported set,
-      became a silent ``fixed`` in every run that did not enable ``P``.  An
-      unspecified mount (``None``) is the ``fixed`` case and is never rejected;
-      its optional ``P`` contribution is exactly the identity (I1).
-    * **R15** -- an antenna's feeds rotate relative to the sky
-      (:data:`~radiosim.core.jones.parallactic.ROTATING_MOUNT_TYPES`) and
-      ``jones.P`` is not enabled.  ``equatorial`` is deliberately outside that
-      set: its feeds track the sky, ``P`` is exactly ``I2`` for it, and
-      demanding the term would collide with R7's identity rejection and leave
-      such an array with no accepted configuration at all.
-
-    This replaces a blanket rejection of non-fixed mounts with a contract that
-    names the fix.
+    There is no longer an R15: a rotating mount needs no Jones term, because
+    the receptor frame (``receptors.frame``, applied by the solver-owned ``P``)
+    now decides how every scalar-beam antenna's feeds point on the sky.
     """
     for number in sorted(mount_types):
         mount = mount_types[number]
@@ -612,19 +598,9 @@ def _reject_unsupported_mounts(
             continue
         if mount not in SUPPORTED_MOUNT_TYPES:
             raise UnsupportedMountTypeError(
-                f"antenna {number} has mount_type={mount}, which the "
-                "parallactic-angle term does not model; supported mounts are "
+                f"antenna {number} has mount_type={mount}, which the receptor "
+                "frame does not model; supported mounts are "
                 f"{', '.join(SUPPORTED_MOUNT_TYPES)}."
-            )
-    if parallactic_enabled:
-        return
-    for number in sorted(mount_types):
-        mount = mount_types[number]
-        if mount in ROTATING_MOUNT_TYPES:
-            raise UnsupportedMountTypeError(
-                f"antenna {number} has mount_type={mount}, whose feeds rotate "
-                "with the sky; enable 'jones.P' or the simulation would "
-                "silently treat it as a fixed mount."
             )
 
 
@@ -1415,8 +1391,7 @@ def resolve_jones_terms(
         have; R14: a ``per_baseline`` entry names a baseline the selection does
         not contain.
     UnsupportedMountTypeError
-        R12 or R15: an antenna's mount type and the ``P`` configuration
-        disagree.
+        R12: an antenna's mount type is outside the five modelled mounts.
     IdentityJonesTermError
         R7: a configured term resolves to exactly the identity.
     """
@@ -1437,15 +1412,12 @@ def resolve_jones_terms(
     mount_types = {
         antenna.id.number: antenna.mount_type for antenna in instrument.antennas
     }
-    parallactic_enabled = (
-        config is not None and config.P is not None and config.P.enabled
-    )
 
     if config is None:
-        # R12 and R15 run even here: the mount rejection applies to *every*
-        # document, not only to documents which happen to configure something.
-        # With a section present the same check runs at stage 5.
-        _reject_unsupported_mounts(mount_types, parallactic_enabled=False)
+        # R12 runs even here: the mount rejection applies to *every* document,
+        # not only to documents which happen to configure something.  With a
+        # section present the same check runs at stage 5.
+        _reject_unsupported_mounts(mount_types)
         return EMPTY_JONES_TERMS
     if type(time_grid) is not _ObservationTimeGrid:
         raise TypeError("time_grid must be an ObservationTimeGrid")
@@ -1499,11 +1471,10 @@ def resolve_jones_terms(
         )
     for letter in chain_letters:
         block = getattr(config, letter)
-        if letter in ("P", "T"):
-            # Neither has a per-antenna block.  ``P``'s only per-antenna
-            # quantity is the mount type and ``T``'s is the antenna height, and
-            # both come from the resolved instrument rather than from the
-            # document -- which is why neither can be overridden here.
+        if letter == "T":
+            # ``T`` has no per-antenna block: its only per-antenna quantity is
+            # the antenna height, which comes from the resolved instrument
+            # rather than from the document.
             continue
         if letter == "X":
             crosshand_overrides = _validate_antenna_overrides(
@@ -1572,7 +1543,7 @@ def resolve_jones_terms(
         _reject_uncovered_bandpass(bandpass_config.model, frequencies)
         for entry in bandpass_config.per_antenna:
             _reject_uncovered_bandpass(entry.model, frequencies)
-    _reject_unsupported_mounts(mount_types, parallactic_enabled=parallactic_enabled)
+    _reject_unsupported_mounts(mount_types)
 
     if pointing_elevation_deg is None:
         from radiosim.core.phase_center import PhaseCenter
@@ -1633,14 +1604,6 @@ def resolve_jones_terms(
             overrides=overrides_by_term["D"],
             frequencies_hz=frequencies,
         )
-    if "P" in configured:
-        # ``P``'s parameters are the instrument's, not the document's: the site
-        # latitude the direction batch was built with, and one mount type per
-        # antenna row in canonical instrument order.
-        built["P"] = ParallacticAngleJones(
-            latitude_rad=math.radians(instrument.location.latitude_deg),
-            mount_types=tuple(mount_types[number] for number in antenna_numbers),
-        )
     if "T" in configured:
         troposphere_config = config.T
         assert troposphere_config is not None
@@ -1678,12 +1641,6 @@ def resolve_jones_terms(
         )
 
     # Stage 6 -- the identity check, last, because it needs resolved values.
-    if "P" in configured and not parallactic_enabled:
-        # ``enabled: false`` is a disabled term, and the schema has no such
-        # thing: the fix is to remove the block, which is exactly what R7 says.
-        # Raised here rather than at the schema so the reader gets that sentence
-        # instead of a type error.
-        _reject_identity("P")
     for letter in configured:
         # ``Q`` has no ``is_identity``: an enabled envelope is never exactly one
         # everywhere, and R16 -- raised at stage 4 -- is what covers the block

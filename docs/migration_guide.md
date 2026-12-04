@@ -1036,9 +1036,75 @@ that equality is asserted by a standing test so a second, unread selector cannot
 reappear. The m-mode solver arrived as exactly such a registration
 (`execution.simulator: mmode`), not as a value on the removed field.
 
-### Parallactic angle and mount types
+### Receptor frame: `jones.P` replaced by `receptors.frame`
 
-`jones.P` is implemented. Two earlier rejections are gone, and two new ones
+Owner decisions D01 and D02 (queue row 100). A scalar beam carries no feed
+orientation, so which way its receptors point on the sky is now one array-wide
+choice, `receptors.frame`, with three values and **no default**:
+
+| Value | Receptors at each direction | Earlier equivalent |
+| --- | --- | --- |
+| `celestial` | celestial North/East (`X` = celestial East) | a `fixed` or unspecified mount with no `jones.P` |
+| `az_za` | the direction's own vertical circle (pyuvsim, matvis, WODEN, OSKAR) | an `alt-az` or Nasmyth mount with `jones.P` |
+| `ludwig3` | Ludwig-3 about the antenna's boresight: the ground-fixed frame | none |
+
+What breaks, and the edit for each:
+
+- **`jones.P` is removed.** A document that writes it is rejected at schema
+  validation with a hint naming `receptors.frame`. Delete the block and set
+  `receptors.frame: az_za` to keep the former per-direction rotation; the
+  cubes are bit-identical (one run of the two-antenna test fixture with three
+  random polarized sources on an `alt-az` mount, compared element by element).
+  Rule R15 (a rotating mount without `jones.P` was rejected) is gone with it.
+- **A polarized run must name the frame.** A run whose sky carries Stokes Q or
+  U, with a scalar or squinted beam on a `fixed`, unspecified, `alt-az` or
+  Nasmyth mount, is rejected with `ReceptorFrameRequiredError` after the sky
+  loads. So is an unpolarized run whose antennas would not all be rotated
+  alike (mixed mounts, different pointing offsets, or a mix with `equatorial`
+  or full-efield antennas). Add `receptors.frame: celestial` to keep a
+  fixed-mount run's former values exactly (bit-identical on the same fixture
+  with an unspecified mount). A homogeneous array under a Stokes I (and V) sky
+  needs nothing.
+- **`ludwig3` on a rotating dish parked at the zenith** needs
+  `receptors.default.parked_feed_angle_deg` (or a per-antenna override): the
+  rotation of the parked dish's feed frame about the zenith, North through
+  East. Missing, it is rejected with `ParkedFeedAngleError`; set where it is
+  not read (another frame, a non-rotating mount, a boresight tilted off the
+  zenith), it is rejected too.
+- **`az_za` rejects a source exactly at the zenith** (`ReceptorFrameDomainError`),
+  which `jones.P` resolved by the signs of floating-point zeros.
+- **`receptor_sha256` and `scientific_sha256`** change for a run that names a
+  frame or a parked feed angle, since both enter the receptor fingerprint. A run
+  that names neither keeps its fingerprint. A former `jones.P` run's
+  `jones_sha256` changes, because the `P` block is no longer in its Jones
+  record.
+- **`mmode` still reads an omitted frame as `celestial`**, also for a sky with
+  Stokes Q or U. This differs from `rime`, which rejects that run. The `mmode`
+  refusal arrives with queue row 103, because the governed m-mode
+  characterization pins run polarized skies without a frame. Name
+  `frame: celestial` now to keep such a document valid after that change.
+  `mmode` accepts `celestial` and rejects `az_za` and `ludwig3`
+  (`mmode_receptor_frame`).
+- **`ParallacticAngleJones`** is now built by the solver from the frame, not
+  from a `jones:` block: its constructor takes `latitude_rad`, `frame` and one
+  `ReceptorFrameAntenna` per antenna row (`radiosim.core.receptor.receptor_frame_plan`).
+
+### Analytic `short_dipole` beam (full-efield); the name returns
+
+`beams.model.kind: short_dipole` is a built-in analytic **full-efield** crossed
+dipole pair fixed to the ground (owner decision D01 item 4): unequal and
+non-orthogonal feeds off the principal planes, no external FITS file. The name
+was used before by a removed *scalar* beam type (removed with `AntennaType`;
+see the changelog entry listing `airy`, `cosine`, `exponential` and
+`short_dipole`);
+the new one is a different model. It needs linear receptors and a `fixed` or
+unspecified mount, is never rotated by `receptors.frame`, refuses `squint`,
+`surface_error` and `aperture_physics`, and is refused by `mmode`. See
+`docs/user_guide/beam_models.rst`.
+
+### Parallactic angle and mount types (superseded by the receptor frame above)
+
+`jones.P` was implemented. Two earlier rejections are gone, and two new ones
 replace them.
 
 Gone: receptor resolution rejected **every** antenna whose `mount_type` was not
@@ -1115,7 +1181,7 @@ the owning term.
 | `IXRLeakageJones` | `PolarizationLeakageJones` with `d_terms.kind: ixr` |
 | `MuellerLeakageJones` | `PolarizationLeakageJones`; a Mueller matrix is a derived 4x4 view of the same 2x2 Jones |
 | `BeamSquintLeakageJones` | the beam subsystem; squint is a beam property, not a D-term |
-| `FieldRotationJones` | `ParallacticAngleJones`, which is direction-dependent and subsumes it exactly; enable it with `jones.P` |
+| `FieldRotationJones` | `ParallacticAngleJones`, which is direction-dependent and subsumes it exactly; select it with `receptors.frame: az_za` (formerly `jones.P`) |
 | `VLBIFeedRotationJones` | the per-antenna `mount_type` carried by the resolved instrument, which `ParallacticAngleJones` reads (`alt-az+nasmyth-l` and `alt-az+nasmyth-r` included) |
 | `TurbulentIonosphereJones` | no replacement; stochastic screens are out of scope |
 | `GPSIonosphereJones` | no replacement; RadioSim has no IONEX reader |

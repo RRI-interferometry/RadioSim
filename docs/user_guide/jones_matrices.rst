@@ -237,25 +237,16 @@ The two compose, and this is the composition the ordering below exists for:
 
 .. math::
 
-   \begin{aligned}
-   \alpha_p &= \eta_p\psi_p(s,t)+\nu_p\mathrm{el}(s,t), \\
-   C_p\,P_p &= M(\mathrm{basis}_p)R(\chi_p)R(\alpha_p) \\
-             &= M(\mathrm{basis}_p)R(\chi_p+\alpha_p).
-   \end{aligned}
+   C_p\,P_p = M(\mathrm{basis}_p)R(\chi_p)R(\beta_p)
+             = M(\mathrm{basis}_p)R(\chi_p+\beta_p),
 
-so the static feed rotation and the field rotation **add**. There is no
-double-rotation and no dropped one: enabling ``jones.P`` on an array with a
-non-zero ``feed_rotation_deg`` is legal, and the composite is the receptor at
-:math:`\chi_p+\alpha_p`. Ordinary alt-az has :math:`\alpha_p=\psi_p`; Nasmyth
-right/left retain the signed elevation term. Earlier releases rejected that
-combination outright; see :doc:`../migration_guide`.
-
-Which antennas rotate is a property of the **instrument**, not of the
-``receptors`` section: each antenna's ``mount_type`` decides it. ``alt-az`` and
-the two Nasmyth variants rotate; ``equatorial``, ``fixed`` and an unspecified
-mount do not. An array with a rotating mount and no ``jones.P`` is rejected, and
-an array with no rotating mount that configures ``jones.P`` is rejected as well,
-because the term would be exactly :math:`I_2`. See :doc:`jones_terms` for both
+with :math:`\beta_p(s,t)` the receptor-frame angle of ``receptors.frame``
+(:math:`0` for ``celestial``, the per-direction parallactic angle for
+``az_za``, the Ludwig-3 angle about the boresight for ``ludwig3``), so the
+static feed rotation and the frame rotation **add**. There is no
+double-rotation and no dropped one. The frame has no default; it is required
+whenever it can change the result, and it never rotates an ``equatorial``
+antenna or a full-efield beam. See :doc:`jones_terms` for the formulas and
 messages.
 
 How the m-mode solver reads the same terms
@@ -295,9 +286,9 @@ configurable :math:`V` flip exists.
 
 Second, the constant chain terms act in the **celestial** tangent basis of each
 direction -- the same basis the spin expansions use -- because that is where the
-direct RIME builds its coherency, and every mount-dependent tangent rotation
-belongs to ``P``, which is exactly :math:`I_2` for the shipped ``fixed`` and
-unspecified mounts. Constant coefficients on spin-weighted fields preserve the
+direct RIME builds its coherency, and every direction-dependent receptor
+rotation belongs to ``P``, which the m-mode solver supports only as the
+``celestial`` frame (exactly :math:`I_2`) in this release. Constant coefficients on spin-weighted fields preserve the
 integrand's spin weight, which is what keeps the spin-:math:`\pm2` quadrature
 spectrally exact. A genuinely ground-anchored, direction-dependent response --
 an alt-az mount rotating through a non-identity ``P``, or a future non-scalar

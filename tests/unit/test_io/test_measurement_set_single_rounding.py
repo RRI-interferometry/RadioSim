@@ -21,6 +21,7 @@ from radiosim.api.simulator import Simulator
 from radiosim.core.result import SimulationResult
 from radiosim.io.measurement_set import write_measurement_set
 from radiosim.io.standard_visibility import project_simulation_result
+from tests.fixtures.configs import with_receptor_frame
 
 _SPEED_OF_LIGHT_M_PER_S = 299792458.0
 _FREQUENCIES_HZ = (150e6, 160e6, 170e6)
@@ -92,7 +93,7 @@ def _mapping(work: Path, *, polarized: bool, preset: str) -> dict[str, object]:
 
 def _simulate(work: Path, *, polarized: bool, preset: str) -> SimulationResult:
     simulator = Simulator.from_mapping(
-        _mapping(work, polarized=polarized, preset=preset),
+        with_receptor_frame(_mapping(work, polarized=polarized, preset=preset)),
         base_dir=work,
     )
     _ = simulator.setup()

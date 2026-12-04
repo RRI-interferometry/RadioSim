@@ -1109,7 +1109,7 @@ def test_simulator_visibilities_match_explicit_reference_stokes(tmp_path, monkey
     from radiosim import Simulator
     from radiosim.core.sky.operations import parallel
     from radiosim.core.sky.operations.factories import create_from_arrays
-    from tests.fixtures.configs import valid_config_mapping
+    from tests.fixtures.configs import valid_config_mapping, with_receptor_frame
 
     monkeypatch.setattr(iers.conf, "auto_download", False)
     start = "2025-01-01T00:00:00"
@@ -1167,7 +1167,7 @@ def test_simulator_visibilities_match_explicit_reference_stokes(tmp_path, monkey
         "time_step_seconds": 1.0,
     }
     from_file = np.asarray(
-        Simulator.from_mapping(mapping, base_dir=tmp_path)
+        Simulator.from_mapping(with_receptor_frame(mapping), base_dir=tmp_path)
         .run(progress=False)
         .visibilities
     )
@@ -1191,7 +1191,7 @@ def test_simulator_visibilities_match_explicit_reference_stokes(tmp_path, monkey
     explicit = explicit_sky(q0, u0)
     monkeypatch.setattr(parallel, "_run_one_loader", lambda *_args: explicit)
     from_arrays = np.asarray(
-        Simulator.from_mapping(mapping, base_dir=tmp_path)
+        Simulator.from_mapping(with_receptor_frame(mapping), base_dir=tmp_path)
         .run(progress=False)
         .visibilities
     )
@@ -1210,7 +1210,7 @@ def test_simulator_visibilities_match_explicit_reference_stokes(tmp_path, monkey
     )
     monkeypatch.setattr(parallel, "_run_one_loader", lambda *_args: old)
     from_old = np.asarray(
-        Simulator.from_mapping(mapping, base_dir=tmp_path)
+        Simulator.from_mapping(with_receptor_frame(mapping), base_dir=tmp_path)
         .run(progress=False)
         .visibilities
     )

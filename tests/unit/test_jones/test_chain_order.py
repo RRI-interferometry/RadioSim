@@ -472,7 +472,7 @@ def _chain_with_parallactic(
     n_sources: int = 2,
     mount_types: Any = "alt-az",
 ):
-    """Return the solver's chain with a resolved ``P`` spliced into it."""
+    """Return the solver's chain with the ``az_za`` receptor frame ``P`` in it."""
     from tests.unit.test_core.test_jones_resolution import solver_components_with_jones
 
     overrides: dict[str, Any] = {
@@ -482,12 +482,11 @@ def _chain_with_parallactic(
             "channel_widths_hz": [1e6],
         }
     }
-    if receptors is not None:
-        overrides["receptors"] = receptors
+    overrides["receptors"] = {**(receptors or {}), "frame": "az_za"}
     instrument, beam_system, receptor_set, jones_terms, _frequencies = (
         solver_components_with_jones(
             tmp_path,
-            {"P": {"enabled": True}},
+            None,
             mount_types=mount_types,
             **overrides,
         )

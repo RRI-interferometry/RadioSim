@@ -7,8 +7,9 @@ analytic-beam path. Backend selection is explicit, but this module does not
 claim complete accelerator coverage for the full simulation workflow.
 """
 
+import enum
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 if TYPE_CHECKING:
     from radiosim.core.instrument_adapters import SolverInstrumentView
@@ -47,7 +48,11 @@ from radiosim.core.jones.directions import (
 )
 from radiosim.core.jones.evaluate import evaluate_antenna_jones
 from radiosim.core.jones.geometric import geometric_phase, uvw_in_wavelengths
-from radiosim.core.jones.parallactic import mount_factors, parallactic_angle
+from radiosim.core.jones.parallactic import (
+    ParallacticAngleJones,
+    mount_factors,
+    parallactic_angle,
+)
 from radiosim.core.jones.receptor import BasisTransformJones, ReceptorConfigJones
 from radiosim.core.jones_terms import (
     CANONICAL_CHAIN_ORDER,
@@ -64,7 +69,11 @@ from radiosim.core.polarization_transport import (
     transport_linear_stokes,
 )
 from radiosim.core.precision import PHASE_PATH_REAL_DTYPE
-from radiosim.core.receptor import ResolvedReceptorSet
+from radiosim.core.receptor import (
+    ReceptorFrameAntenna,
+    ResolvedReceptorSet,
+    receptor_frame_plan,
+)
 from radiosim.core.runtime_config import ResolvedSolverExecutionConfig
 from radiosim.core.sky.containers.constants import C_LIGHT
 from radiosim.core.solver_partition import (
@@ -193,6 +202,19 @@ def _host_direction_cosines(
         np.cos(altitude_rad) * np.cos(azimuth_rad),
         np.sin(altitude_rad),
     )
+
+
+class _BuildFrameTerm(enum.Enum):
+    """``_build_jones_chain``'s "build the frame term here" default.
+
+    Distinct from ``None`` (no frame rotation), so a caller that already built
+    the term once per solve never rebuilds it per step.
+    """
+
+    BUILD = "build"
+
+
+_BUILD_FRAME_TERM: Final = _BuildFrameTerm.BUILD
 
 
 class _ResolvedBeamJones(JonesTerm):
@@ -426,6 +448,49 @@ class _ResolvedBeamJones(JonesTerm):
         return backend.asarray(self._handler_cache[response_key], dtype=dtype)
 
 
+def build_receptor_frame_term(
+    *,
+    instrument: "SolverInstrumentView",
+    receptors: ResolvedReceptorSet,
+    beam_system: BeamSystem,
+    location: Any,
+) -> ParallacticAngleJones | None:
+    """Build the solver-owned receptor-frame term ``P`` once per call, or ``None``.
+
+    ``P`` exists only when ``receptors.frame`` is ``az_za`` or ``ludwig3`` and
+    rotates at least one antenna; ``celestial`` and an omitted frame (accepted
+    only where it cannot change the result) leave the chain exactly
+    ``H @ C @ E``.  Rows follow the solver instrument view, so the term indexes
+    antennas exactly as ``C`` and ``E`` do.
+    """
+    frame = receptors.frame
+    if frame is None or frame == "celestial":
+        return None
+    plan = {
+        entry.antenna_id: entry
+        for entry in receptor_frame_plan(
+            receptors, beam_system.state.resolved.assignments
+        )
+    }
+    rows: list[ReceptorFrameAntenna] = []
+    for number, name in zip(
+        instrument.antenna_numbers, instrument.antenna_names, strict=True
+    ):
+        entry = plan.get(AntennaId(number, name))
+        if entry is None:
+            raise InstrumentAdapterInvariantError(
+                f"antenna number={number}, name={name!r} has no beam assignment "
+                "to resolve its receptor frame against"
+            )
+        rows.append(entry)
+    term = ParallacticAngleJones(
+        latitude_rad=float(location.lat.rad),
+        frame=frame,
+        antennas=rows,
+    )
+    return None if term.is_identity() else term
+
+
 def _resolved_receptor_terms(
     *,
     instrument: "SolverInstrumentView",
@@ -608,6 +673,12 @@ def _calculate_visibility(
     receptor_terms = _resolved_receptor_terms(
         instrument=instrument,
         receptors=receptors,
+    )
+    frame_term = build_receptor_frame_term(
+        instrument=instrument,
+        receptors=receptors,
+        beam_system=beam_system,
+        location=location,
     )
     selected_row_pairs = tuple(
         (instrument.row_for_number(ant1), instrument.row_for_number(ant2))
@@ -1023,6 +1094,7 @@ def _calculate_visibility(
                 receptors=receptors,
                 receptor_terms=receptor_terms,
                 jones_terms=jones_terms,
+                frame_term=frame_term,
             )
 
             # One chain evaluation per selected antenna, through the one
@@ -1215,6 +1287,7 @@ def _build_jones_chain(
     receptors: ResolvedReceptorSet,
     receptor_terms: tuple[BasisTransformJones, ReceptorConfigJones] | None = None,
     jones_terms: ResolvedJonesTerms = EMPTY_JONES_TERMS,
+    frame_term: ParallacticAngleJones | _BuildFrameTerm | None = _BUILD_FRAME_TERM,
 ) -> JonesChain:
     """Build a JonesChain in the canonical order (K excluded).
 
@@ -1224,15 +1297,18 @@ def _build_jones_chain(
         J = H @ G @ B @ Rc @ Kd @ X @ D @ C @ E @ P @ T @ Z
 
     ``P`` sits sky-side of ``C`` and ``E``, because a field rotation acts on the
-    incoming field in the linear topocentric frame.  With
-    ``alpha_p=eta_p psi_p+nasmyth_p el``, ``C_p P_p`` is the receptor at
-    ``chi_p+alpha_p`` rather than a rotation of the receptor's own output pair.
+    incoming field.  ``C_p P_p = M(basis) R(chi_p + beta_p(s))`` is the
+    receptor at ``chi_p + beta_p`` rather than a rotation of the receptor's own
+    output pair.
 
-    ``H``, ``C`` and ``E`` are the three terms the solver always owns: ``H`` and
+    ``H``, ``C``, ``E`` and ``P`` are the terms the solver owns: ``H`` and
     ``C`` because they come from the resolved receptor set rather than from
-    ``jones:``, and ``E`` because the beam adapter closes over the direction,
+    ``jones:``, ``E`` because the beam adapter closes over the direction,
     frequency and time of the step it is evaluated at and therefore cannot be
-    built once at setup.  Every other letter comes from ``jones_terms``, and the
+    built once at setup, and ``P`` because it is the receptor frame
+    (``receptors.frame``) resolved against the beams, present only for the
+    ``az_za`` and ``ludwig3`` frames.  Every other letter comes from
+    ``jones_terms``, and the
     chain is assembled by walking
     :data:`~radiosim.core.jones_terms.CANONICAL_CHAIN_ORDER` once, so the chain's
     shape is a function of *which* terms are enabled and never of the order the
@@ -1271,6 +1347,10 @@ def _build_jones_chain(
     jones_terms : ResolvedJonesTerms, optional
         The resolved inventory whose terms are spliced into their canonical
         positions.  The default is empty, giving exactly ``H @ C @ E``.
+    frame_term : ParallacticAngleJones or None, optional
+        The receptor-frame term already built by :func:`build_receptor_frame_term`
+        for this call, or ``None`` for no frame rotation.  Omitted, it is built
+        here.
 
     Returns
     -------
@@ -1306,11 +1386,20 @@ def _build_jones_chain(
     # are defined in the receptor's own basis; E is sky-side of C, and P is
     # sky-side of E.  Configured terms take their canonical slots around those
     # three.
+    if frame_term is _BUILD_FRAME_TERM:
+        frame_term = build_receptor_frame_term(
+            instrument=instrument,
+            receptors=receptors,
+            beam_system=beam_system,
+            location=location,
+        )
     solver_owned: dict[str, JonesTerm] = {
         "H": basis_transform_term,
         "C": receptor_config_term,
         "E": e_jones,
     }
+    if frame_term is not None:
+        solver_owned["P"] = frame_term
     configured = {term.name: term for term in jones_terms.chain_terms}
 
     chain = JonesChain(backend)

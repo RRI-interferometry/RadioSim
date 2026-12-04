@@ -63,8 +63,8 @@ Current high-level support
   resolved array-wide output polarization basis;
 - a typed ``jones:`` section carrying gains, bandpass, cable reflection,
   instrumental delay, cross-hand phase and delay, polarization leakage,
-  parallactic rotation, troposphere, ionosphere, baseline closure error, and
-  time and bandwidth smearing;
+  troposphere, ionosphere, baseline closure error, and time and bandwidth
+  smearing, and a selectable receptor frame for scalar beams;
 - exact grid or explicit-Hz frequency input;
 - backend and precision selection through resolved configuration; and
 - observability plotting as a ``Simulator`` helper.

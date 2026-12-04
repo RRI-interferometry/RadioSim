@@ -69,7 +69,6 @@ from tests.characterization.test_tier6_current_behavior import (
     _workload_point_sources,
 )
 from tests.unit.test_core.test_jones_resolution import (
-    resolve_for,
     solver_components_with_jones,
 )
 
@@ -192,8 +191,31 @@ def _term(
     mount_types: tuple[str | None, ...] = ("alt-az", "alt-az"),
     *,
     latitude_rad: float = _SITE_LATITUDE_RAD,
+    frame: str = "az_za",
 ) -> ParallacticAngleJones:
-    return ParallacticAngleJones(latitude_rad=latitude_rad, mount_types=mount_types)
+    """The receptor-frame term under ``az_za``, the former ``jones.P`` rotation.
+
+    ``equatorial`` rows are never rotated (their feeds track the sky); every
+    other mount is, because the frame belongs to the receptors, not the mount.
+    """
+    from radiosim.core.instrument import AntennaId
+    from radiosim.core.receptor import ReceptorFrameAntenna
+
+    return ParallacticAngleJones(
+        latitude_rad=latitude_rad,
+        frame=frame,
+        antennas=[
+            ReceptorFrameAntenna(
+                antenna_id=AntennaId(index, f"A{index}"),
+                rotated=mount != "equatorial",
+                mount_type=mount,
+                pointing=None,
+                parked_feed_angle_rad=None,
+                zenith_boresight=True,
+            )
+            for index, mount in enumerate(mount_types)
+        ],
+    )
 
 
 def _evaluate(
@@ -389,31 +411,29 @@ def test_the_mount_table_is_exactly_the_five_designed_rows() -> None:
     }
 
 
-@pytest.mark.parametrize("mount_type", ["fixed", "equatorial", None])
-def test_a_non_rotating_mount_contributes_exactly_the_identity(
+def test_an_equatorial_mount_contributes_exactly_the_identity() -> None:
+    """Feeds that track the sky are never rotated by the receptor frame."""
+    directions = _sample_directions()
+    for frame in ("az_za", "ludwig3", "celestial"):
+        block = _evaluate(_term(("equatorial", "equatorial"), frame=frame), directions)
+        np.testing.assert_array_equal(
+            block, np.broadcast_to(np.eye(2, dtype=np.complex128), block.shape)
+        )
+
+
+@pytest.mark.parametrize("mount_type", ["alt-az", "fixed", None])
+def test_az_za_applies_exactly_the_parallactic_rotation(
     mount_type: str | None,
 ) -> None:
-    """``eta = 0``: the feeds do not rotate relative to the sky.
+    """``P = R(psi)``, element by element, against the transcribed forms.
 
-    ``None`` -- which is what every layout-file source resolves to, because no
-    layout format carries a mount column -- is the ``fixed`` case.  That is the
-    choice that makes the optional ``P`` contribution exactly the identity
-    for those sources.
+    Under ``az_za`` a ``fixed`` or unspecified mount gets the same rotation as
+    ``alt-az``: the frame belongs to the receptors of a scalar beam.
     """
-    directions = _sample_directions()
-    block = _evaluate(_term((mount_type, mount_type)), directions)
-
-    np.testing.assert_array_equal(
-        block, np.broadcast_to(np.eye(2, dtype=np.complex128), block.shape)
-    )
-
-
-def test_an_alt_az_mount_applies_exactly_the_parallactic_rotation() -> None:
-    """``P = R(psi)``, element by element, against the transcribed forms."""
     directions = _sample_directions()
     angles = plan_psi(directions.hour_angle_rad, directions.dec_rad, _SITE_LATITUDE_RAD)
 
-    block = _evaluate(_term(("alt-az", "alt-az")), directions)
+    block = _evaluate(_term((mount_type, mount_type)), directions)
 
     expected = np.stack([plan_rotation(float(angle)) for angle in angles])
     np.testing.assert_allclose(block, expected, rtol=0.0, atol=1e-15)
@@ -444,7 +464,7 @@ def test_a_nasmyth_mount_adds_the_signed_elevation(
 def test_each_antenna_row_carries_its_own_mount() -> None:
     """A heterogeneous array is per-antenna, not per-array."""
     directions = _sample_directions()
-    term = _term(("alt-az", "fixed"))
+    term = _term(("alt-az", "equatorial"))
 
     rotating = _evaluate(term, directions, antenna_idx=0)
     static = _evaluate(term, directions, antenna_idx=1)
@@ -536,7 +556,7 @@ def test_a_non_rotating_array_declares_the_identity_it_is() -> None:
     are still computed rather than asserted, because a hard-coded ``False`` is
     a claim nothing checks -- the vacuous-flag failure mode.
     """
-    term = _term(("fixed", "equatorial"))
+    term = _term(("equatorial", "equatorial"))
     assert term.is_identity() is True
     assert term.is_diagonal() is True
     assert term.is_scalar() is True
@@ -729,12 +749,17 @@ def test_an_unpolarized_coherency_is_invariant_under_a_field_rotation() -> None:
 
 def _cube(
     tmp_path,
-    jones: dict[str, Any] | None,
+    frame: str | None,
     *,
     mount_types: Any = "alt-az",
     polarized: bool = True,
     **section_overrides: Any,
 ) -> np.ndarray:
+    jones = None
+    if frame is not None:
+        receptors = dict(section_overrides.pop("receptors", {}))
+        receptors["frame"] = frame
+        section_overrides["receptors"] = receptors
     instrument, beam_system, receptors, jones_terms, frequencies = (
         solver_components_with_jones(
             tmp_path, jones, mount_types=mount_types, **section_overrides
@@ -757,8 +782,8 @@ def _cube(
 
 def test_a_configured_parallactic_angle_changes_the_visibilities(tmp_path) -> None:
     """A polarized sky on an alt-az array is not the same run."""
-    clean = _cube(tmp_path, None, mount_types="fixed")
-    rotated = _cube(tmp_path, {"P": {"enabled": True}})
+    clean = _cube(tmp_path, "celestial", mount_types="fixed")
+    rotated = _cube(tmp_path, "az_za")
 
     difference = np.max(np.abs(rotated - clean)) / np.max(np.abs(clean))
     assert float(difference) > 1e-10
@@ -773,8 +798,8 @@ def test_an_unpolarized_sky_on_a_homogeneous_array_is_untouched(tmp_path) -> Non
     at all.  This is the statement that makes the *polarized* difference above
     a polarization effect rather than a bug.
     """
-    clean = _cube(tmp_path, None, mount_types="fixed", polarized=False)
-    rotated = _cube(tmp_path, {"P": {"enabled": True}}, polarized=False)
+    clean = _cube(tmp_path, "celestial", mount_types="fixed", polarized=False)
+    rotated = _cube(tmp_path, "az_za", polarized=False)
 
     # The cross hands of an unpolarized sky are exactly zero, so the comparison
     # is absolute against the cube's own scale rather than relative: R R^T is
@@ -791,11 +816,11 @@ def test_a_heterogeneous_array_breaks_that_invariance(tmp_path) -> None:
     antennas rotate by different angles, which is precisely the effect a
     per-antenna ``mount_type`` exists to model.
     """
-    clean = _cube(tmp_path, None, mount_types="fixed", polarized=False)
+    clean = _cube(tmp_path, "celestial", mount_types="fixed", polarized=False)
     mixed = _cube(
         tmp_path,
-        {"P": {"enabled": True}},
-        mount_types=("alt-az", "fixed"),
+        "az_za",
+        mount_types=("alt-az", "equatorial"),
         polarized=False,
     )
 
@@ -810,8 +835,8 @@ def test_a_rotated_receptor_composes_with_the_field_rotation(tmp_path) -> None:
     """
     receptors = {"receptors": {"default": {"feed_rotation_deg": 31.0}}}
 
-    rotated_feeds_only = _cube(tmp_path, None, mount_types="fixed", **receptors)
-    both = _cube(tmp_path, {"P": {"enabled": True}}, **receptors)
+    rotated_feeds_only = _cube(tmp_path, "celestial", mount_types="fixed", **receptors)
+    both = _cube(tmp_path, "az_za", **receptors)
 
     assert np.all(np.isfinite(both))
     assert float(np.max(np.abs(both - rotated_feeds_only))) > 0.0
@@ -846,10 +871,19 @@ def test_the_term_is_stateless_across_direction_batches() -> None:
     )
 
 
-def test_the_resolved_term_uses_the_instruments_own_latitude(tmp_path) -> None:
+def test_the_solver_term_uses_the_instruments_own_latitude(tmp_path) -> None:
     """``psi`` is evaluated at the site, not at a default."""
-    resolved = resolve_for(tmp_path, {"P": {"enabled": True}}, mount_types="alt-az")
-    term = resolved.term("P")
+    from radiosim.core.visibility import build_receptor_frame_term
+
+    instrument, beam_system, receptors, _, _ = solver_components_with_jones(
+        tmp_path, None, mount_types="alt-az", receptors={"frame": "az_za"}
+    )
+    term = build_receptor_frame_term(
+        instrument=instrument,
+        receptors=receptors,
+        beam_system=beam_system,
+        location=WORKLOAD_LOCATION,
+    )
 
     assert term is not None
     assert term.latitude_rad == pytest.approx(_SITE_LATITUDE_RAD, abs=1e-12)

@@ -192,6 +192,65 @@ This is not the ellipse's own polar radius
 :math:`1/\sqrt{\cos^{2}\phi/D_N^{2} + \sin^{2}\phi/D_E^{2}}`; the two agree
 only on the principal axes.
 
+.. _short-dipole-beam:
+
+Analytic short dipole (full-efield)
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+.. code-block:: yaml
+
+   beams:
+     mode: analytic
+     model:
+       kind: short_dipole
+
+Every other analytic model is a scalar beam :math:`E = e\,I_2`, whose receptor
+orientation comes from ``receptors.frame``. ``short_dipole`` is instead a
+**full-efield** beam: two ideal short (Hertzian) dipoles fixed to the ground
+along each antenna's receptor ``X`` and ``Y`` directions (``X`` at
+``90 + feed_rotation_deg`` and ``Y`` at ``feed_rotation_deg`` degrees, North
+through East). Each dipole answers the projection of its axis onto the tangent
+plane of the incoming direction, so at a direction :math:`s` with celestial
+unit tangents :math:`(\hat N, \hat E)` the receptor-side response is
+
+.. math::
+
+   C\,E(s) = \begin{bmatrix}
+       \hat x\cdot\hat N & \hat x\cdot\hat E \\
+       \hat y\cdot\hat N & \hat y\cdot\hat E
+   \end{bmatrix},
+
+unit at the zenith for both feeds and exactly zero below the horizon. Off the
+principal planes the two feeds are unequal and not orthogonal (at zenith angle
+45 deg and azimuth 45 deg their responses overlap by 0.25), which no scalar beam
+and no receptor frame can express. The pattern is achromatic and does not
+depend on the antenna diameter. The field components are those of
+``pyuvdata.analytic_beam.ShortDipoleBeam``; RadioSim publishes them through the
+same chain-tangent conversion and ``E = C^\dagger J_{\rm native} R(\psi(s))``
+composition as a full-efield BeamFITS file (:ref:`stage3-full-efield`), with the
+dipole pair turned to the receptor's ``feed_rotation_deg``. A pointing offset
+tilts the pair with the beam frame.
+
+Rules: linear receptors only; a ``fixed`` or unspecified mount only
+(``FullEfieldMountError`` otherwise); ``receptors.frame`` does not rotate it,
+so a polarized sky needs no frame for it; ``squint``, ``surface_error`` and
+``aperture_physics`` are refused (a bare dipole has no reflector); the
+``mmode`` solver refuses it (``mmode_short_dipole``). The name was used before
+by a removed *scalar* beam type; see :doc:`../migration_guide`.
+
+Verification: the native field equals pyuvdata's ``ShortDipoleBeam`` to
+:math:`7.5\times10^{-16}` (500 random directions; pyuvdata rounds
+:math:`\sin(\pi/2 - az)` where RadioSim takes :math:`\cos az`) and :math:`C E`
+equals the vector dot products above to :math:`3.7\times10^{-15}` over 400
+random directions, three feed rotations and three pointing offsets (``tests/unit/test_core/test_short_dipole_beam.py``).
+Against pyuvsim 1.4.0 running ``ShortDipoleBeam``, a Stokes I and V sky agrees
+to :math:`2.9\times10^{-14}` relative (3 sources, 3 times, 3 channels,
+3 baselines). pyuvsim 1.4.0 with pyradiosky 1.1.0 mirrors the polarization
+angle of a polarized full-efield sky, so its Q and U are not a reference;
+RadioSim's Q and U responses reproduce pyuvsim's for a reflected input of the
+same :math:`|Q + iU|` to :math:`8\times10^{-13}` relative
+(``tests/crossvalidation``).
+
 FITS and assignment modes
 -------------------------
 
@@ -920,9 +979,11 @@ definition must therefore resolve to the ``fixed`` mount or carry no mount
 metadata (every layout-file and known-telescope source); any other resolved
 ``mount_type`` is rejected during setup with ``FullEfieldMountError`` naming
 the antenna and its mount. A rotating mount (``alt-az`` or either Nasmyth
-hand) requires ``jones.P``, which would apply the field rotation a second time
-on top of ``E``'s own; an ``equatorial`` mount claims feeds that track the sky,
-which a ground-fixed beam file contradicts. Rejection rather than silently
+hand) turns the dish against the ground-fixed pattern, which ``E`` cannot
+express; an ``equatorial`` mount claims feeds that track the sky, which a
+ground-fixed beam file contradicts. The receptor frame (``receptors.frame``)
+never rotates a full-efield antenna: its ``E`` already maps the celestial pair
+into its own feed frame. Rejection rather than silently
 dropping one rotation is deliberate: neither ``P`` nor ``E`` alone can
 represent both a tracking mount and a ground-fixed efield pattern.
 

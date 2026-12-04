@@ -41,6 +41,23 @@ def _deep_merge(
     return merged
 
 
+def with_receptor_frame(
+    mapping: Mapping[str, Any], frame: str = "celestial"
+) -> dict[str, Any]:
+    """Return a copy of ``mapping`` that names ``receptors.frame``.
+
+    A ``rime`` run whose result the receptor frame can change -- a sky with
+    Stokes Q or U, or antennas that would not be rotated alike -- must name
+    the frame.  ``celestial`` is the frame every result pinned before the
+    setting existed was computed in, for fixed and unspecified mounts.
+    """
+    copied = deepcopy(dict(mapping))
+    receptors = dict(copied.get("receptors") or {})
+    receptors["frame"] = frame
+    copied["receptors"] = receptors
+    return copied
+
+
 def valid_config_mapping(
     tmp_path: Path,
     *,

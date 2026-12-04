@@ -650,6 +650,7 @@ class Simulator:
             self._ensure_beam_assignments()
             resolved_beams = self._beam_assignments
             assert resolved_beams is not None
+            self._check_receptor_frame_beams()
             loaded = load_beam_system(
                 resolved_beams,
                 observation_frequencies_hz=(
@@ -998,12 +999,46 @@ class Simulator:
             instrument=self.instrument if instrument_ready else None,
         )
 
+    def _check_receptor_frame_beams(self) -> None:
+        """Require a parked feed angle exactly where ``ludwig3`` reads one.
+
+        Needs the receptor set and the beam assignments (for each antenna's
+        pointing offset and whether its beam carries its own feed frame), and
+        reads no beam file, so ``preflight()`` runs it too.
+        """
+        from radiosim.core.receptor import check_parked_feed_angles
+
+        assert self._beam_assignments is not None
+        if self._receptor_set is None:
+            self._ensure_receptor_set()
+        assert self._receptor_set is not None
+        check_parked_feed_angles(self._receptor_set, self._beam_assignments)
+
+    def _check_receptor_frame_named(self) -> None:
+        """Reject an omitted ``receptors.frame`` where the frame changes the result.
+
+        Runs once the sky is loaded, because whether the sky carries Stokes Q
+        or U is part of the rule.  Under ``mmode`` an omitted frame keeps that
+        solver's celestial receptors (queue row 103 owns its frames), so the
+        rule applies to the ``rime`` solver.
+        """
+        from radiosim.core.receptor import check_receptor_frame_named
+
+        if self._resolved.execution.simulator != "rime":
+            return
+        assert self._receptor_set is not None
+        assert self._beam_assignments is not None
+        check_receptor_frame_named(
+            self._receptor_set, self._beam_assignments, self._sky_model
+        )
+
     def _check_beam_plans(self) -> None:
         """Run the beam-loading rules that precede any handler load."""
         from radiosim.core.beam.runtime import check_beam_plans
 
         assert self._beam_assignments is not None
         assert self._receptor_set is not None
+        self._check_receptor_frame_beams()
         check_beam_plans(
             self._beam_assignments,
             observation_frequencies_hz=(
@@ -1035,6 +1070,7 @@ class Simulator:
             sky_representation=str(self._resolved.visibility["sky_representation"]),
             jones=self._jones_terms,
             beam_assignments=self._beam_assignments,
+            receptors=self._receptor_set,
         )
         rules = ["components"]
         for rule, value, needs in (
@@ -1426,6 +1462,10 @@ class Simulator:
             resolved_model=self._sky_model,
             allow_lossy_point_rasterization=allow_lossy_point_rasterization,
         )
+
+        # The receptor frame is required wherever it can change the result,
+        # which for a scalar beam depends on whether the sky carries Q or U.
+        self._check_receptor_frame_named()
 
         # Get point source arrays for RIME calculator (not in healpix_map mode)
         if self._sky_model.healpix is not None:

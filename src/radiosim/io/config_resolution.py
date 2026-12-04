@@ -1163,6 +1163,8 @@ def _resolve_reflector(
 def _resolve_analytic_model(
     model: beam_input.AnalyticBeamModelConfig,
 ) -> resolved_beams.ResolvedAnalyticBeamModel:
+    if isinstance(model, beam_input.ShortDipoleBeamModelConfig):
+        return resolved_beams.ResolvedShortDipoleBeamModel("short_dipole")
     if isinstance(model, beam_input.CircularApertureBeamModelConfig):
         return resolved_beams.ResolvedCircularApertureBeamModel(
             "circular_aperture", _resolve_direct_taper(model.taper)

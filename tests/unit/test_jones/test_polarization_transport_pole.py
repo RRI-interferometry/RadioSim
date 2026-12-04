@@ -197,6 +197,9 @@ def test_rime_pole_source_matches_its_meridian_limit(
                 "output_basis": "auto",
             },
         )
+        # A rime run whose result the receptor frame can change names it; ``celestial``
+        # is the frame these values were pinned under.
+        mapping.setdefault("receptors", {})["frame"] = "celestial"
         # The pole stands 85 degrees high, close to the analytic beam's axis.
         mapping["instrument"]["location"]["latitude_deg"] = 85.0 * pole
         simulator = Simulator.from_mapping(mapping, base_dir=directory)

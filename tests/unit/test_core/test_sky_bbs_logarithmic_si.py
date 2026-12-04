@@ -399,6 +399,9 @@ def test_simulator_visibilities_follow_the_ordinary_polynomial(tmp_path, backend
         "duration_seconds": 1.0,
         "time_step_seconds": 1.0,
     }
+    # A rime run whose result the receptor frame can change names it; ``celestial``
+    # is the frame these values were pinned under.
+    mapping.setdefault("receptors", {})["frame"] = "celestial"
     simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
     result = simulator.run(progress=False)
 

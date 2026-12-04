@@ -60,6 +60,9 @@ def _run(root: Path, sky, backend, monkeypatch):
             "time_step_seconds": 1200,
         },
     )
+    # A rime run whose result the receptor frame can change names it; ``celestial``
+    # is the frame these values were pinned under.
+    mapping.setdefault("receptors", {})["frame"] = "celestial"
     Path(mapping["instrument"]["source"]["path"]).write_text(
         "Name Number BeamID E N U Diameter\n"
         "ANT0 0 0 0 0 0 14\n"

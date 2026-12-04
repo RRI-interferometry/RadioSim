@@ -85,6 +85,9 @@ def _run(
         sky_model={"sources": [source]},
         visibility={"sky_representation": sky_representation},
     )
+    # A rime run whose result the receptor frame can change names it; ``celestial``
+    # is the frame these values were pinned under.
+    mapping.setdefault("receptors", {})["frame"] = "celestial"
     simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
     return simulator, simulator.run(progress=False)
 
