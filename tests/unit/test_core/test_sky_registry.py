@@ -534,9 +534,22 @@ class TestConfigFieldsListShorthand:
     def test_builtin_fits_loader_uses_list_shorthand(self):
         definition = loader_registry.definition("fits_image")
         assert definition.config_fields == {
-            "filename": "filename",
-            "nside": "nside",
+            name: name
+            for name in (
+                "filename",
+                "representation",
+                "nside",
+                "resampling",
+                "resolution_limit",
+                "output_frame",
+                "polarization_reference",
+                "beam_convolved",
+            )
         }
+
+    def test_fits_loader_has_both_representations(self):
+        definition = loader_registry.definition("fits_image")
+        assert set(definition.representations) == {"healpix_map", "point_sources"}
 
 
 class TestPathOptionMetadata:

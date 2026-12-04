@@ -171,7 +171,14 @@ def _run(
 
 
 def _fits_source(path: Path) -> dict[str, Any]:
-    return {"kind": "fits_image", "filename": str(path), "nside": NSIDE}
+    return {
+        "kind": "fits_image",
+        "filename": str(path),
+        "representation": "healpix_map",
+        "nside": NSIDE,
+        "resampling": "interpolate",
+        "resolution_limit": 1e-3,
+    }
 
 
 def _point_oracle(
@@ -216,7 +223,10 @@ def _loaded_map(path: Path, freq_hz: float, **kwargs: Any) -> SkyModel:
     """Load ``path`` exactly as the Simulator harness's ``fits_image`` does."""
     return load_fits_image(
         str(path),
+        representation="healpix_map",
         nside=NSIDE,
+        resampling="interpolate",
+        resolution_limit=1e-3,
         frequencies=np.array([freq_hz]),
         precision=FLOAT64_MAPS,
         **kwargs,

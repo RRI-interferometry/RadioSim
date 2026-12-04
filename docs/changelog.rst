@@ -95,6 +95,76 @@ Added
     from the 50-digit product, and the factor agrees with astropy's
     ``thermodynamic_temperature`` equivalency to a relative 1e-15.
 
+- **Breaking:** ``fits_image`` loads by a stated route, frame and
+  polarization reference, and its HEALPix route refuses images too fine for
+  the grid (owner decisions D12 and D21, review item 3; queue rows 87 and 88,
+  major findings 16 and 17, medium finding 47).
+
+  - **Two routes.** ``representation`` is required: ``healpix_map`` or
+    ``point_sources``, one point source per nonzero image pixel at the exact
+    ICRS position of its centre, with a per-channel flux table (brightness
+    times the pixel's own solid angle). The loader registers both
+    representations.
+  - **Resampling.** ``healpix_map`` requires ``nside`` (no longer 128 by
+    default) and ``resampling``: ``interpolate`` (reproject's bilinear sample
+    at each HEALPix pixel centre, the old behaviour) or ``flux_conserving``
+    (each image pixel's flux split over sub-pixels and deposited on the four
+    HEALPix pixels around each with healpy's bilinear weights, the transpose
+    of interpolation; giving each sub-pixel whole to the pixel containing it
+    was measured at up to 4.6e-3 of the flux in long-baseline visibilities
+    along HEALPix seams, not falling as the resolution grows). On a 1 Jy source in a 2 arcmin beam at NSIDE 128,
+    ``interpolate`` gave 157.67 Jy on a pixel centre and 2e-53 Jy half a pixel
+    away; ``flux_conserving`` and the point route give the image's flux to
+    1e-11 relative at offsets 0, 1/4 and 1/2 pixel. The comment that claimed
+    bilinear resampling conserved flux is gone.
+  - **Resolution limit.** The HEALPix route refuses an image whose ``BMIN``
+    (or pixel scale, without a beam) is below ``resolution_limit`` HEALPix
+    pixel widths, under both methods; the error names the NSIDE that passes,
+    its memory and the point route, and the limit is written to provenance.
+    The starting values, 24 (``interpolate``) and 36 (``flux_conserving``),
+    are the smallest measured ratios at which the largest visibility error,
+    over baselines up to ``1 / BMIN``, of a Gaussian beam image with 48
+    pixels per beam against the same image as point sources is at most
+    6.7e-4 of the flux, a third below 1e-3, in every case measured: 198 cases
+    for ``interpolate`` (6.66e-4, at a HEALPix pole) and 240 for
+    ``flux_conserving`` (6.74e-4, at an equatorial base-pixel vertex), at
+    both poles and near them, Galactic poles under ``output_frame:
+    galactic``, polar-cap seams and vertices, the equator and random
+    positions, NSIDE 128 to 2048. ``interpolate`` is set by the poles: an
+    image covering one carries 4.8e-2 at ratio 3 and 8.5e-4 at 20, while
+    images centred in the equatorial zone stayed within 2.1e-4 from ratio 3
+    on. With 4 image pixels per beam the same error at the starting values is
+    2.1e-2 and 1.1e-2, with 8 5.9e-3 and 3.2e-3 (a pole, an equatorial vertex
+    and 8 random positions at NSIDE 256); the user guide has the table.
+  - **Frames.** The WCS frame is read; ``output_frame`` (``icrs``,
+    ``galactic``, ``native``) is required for any image that is not ICRS,
+    and ``native`` is refused for frames other than ICRS and Galactic. Q/U are
+    resampled in the image's basis and turned at each output pixel into the
+    output frame's basis by the exact pushforward of frame North
+    (``frame_north_position_angle``, now public in
+    ``support/point_frames.py``). A Galactic image's angle was 76.35 degrees
+    off at ``(l, b) = (60, 30)`` and now agrees with spherical trigonometry to
+    1e-10 rad at every HEALPix pixel and source; an FK4 B1950 image was 3.1e-3
+    rad off and agrees with a fourth-order finite difference of astropy's
+    transform to 1e-10 rad. A polarized image in a frame without an exact
+    basis rotation (tested with ITRS) is refused. The provenance note names
+    the WCS frame (a Galactic image without ``RADESYS`` was noted as ICRS) and every
+    statement.
+  - **Polarization reference.** ``polarization_reference`` (``frame_north``
+    or ``image_vertical``, the ``+y`` pixel axis) is required for an image
+    with nonzero Q or U and refused otherwise. A declared
+    ``north_through_west`` sense is applied by the loader before the
+    rotation, and the declaration applied after loading is the canonical one
+    (new hooks ``loader_tangent_options`` and
+    ``post_load_tangent_polarization_frame`` on ``SkySourceConfig``).
+  - **Units.** A ``Jy/beam`` image loads only with ``beam_convolved: true``,
+    on both routes; the statement is refused for other units. ``Jy/pixel`` is
+    divided by each pixel's own projected solid angle (a Simpson integral of
+    the WCS area element, within 1.3e-11 relative of the closed forms on SIN
+    and CAR test images); on a SIN image of a uniform 1 Jy/sr sky the old
+    reference-pixel area gave 1.0638 Jy/sr at 20 degrees from the centre and
+    1.1527 at 30.
+
 - **Breaking:** the ``mmode`` solver gains the receptor frames, full 2x2 beams,
   Gaussian sources and the ICRS-to-CIRS transport of Q and U, both solvers
   transport Q and U by the physical rotation of the basis, and every result

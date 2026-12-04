@@ -1,33 +1,104 @@
 """FITS image sky model reader.
 
 Reads WCS-projected FITS images (2D, 3D frequency cubes, or 4D Stokes+freq)
-and reprojects them onto HEALPix maps using the ``reproject`` package.
+and loads them by one of two routes, chosen with ``representation`` (required,
+no default):
+
+``healpix_map``
+    The image is resampled onto a full-sky HEALPix grid at ``nside`` in the
+    frame ``output_frame`` names, by the method ``resampling`` names (both
+    required on this route, no default):
+
+    * ``interpolate``: each HEALPix pixel takes the image's surface
+      brightness at its centre, by bilinear interpolation in the image's
+      pixel grid (``reproject.reproject_to_healpix`` with
+      ``order="bilinear"``). Total flux is not conserved for structure the
+      HEALPix pixel does not resolve.
+    * ``flux_conserving``: each image pixel's flux (brightness times its own
+      projected solid angle) is split equally over ``k x k`` sub-pixels, and
+      each sub-pixel's flux is shared among the four HEALPix pixels around
+      its centre with healpy's bilinear interpolation weights (the transpose
+      of bilinear interpolation), then divided by the HEALPix pixel solid
+      angle. The total flux is conserved up to rounding; the flux still sits
+      at HEALPix pixel centres.
+
+    The HEALPix solver places each pixel's flux at the pixel centre, so both
+    methods misplace structure finer than a few HEALPix pixels. The route
+    therefore refuses an image whose resolution (the restoring beam's minor
+    axis ``BMIN`` when the header records a beam, else the smaller image
+    pixel side at the reference pixel) is less than ``resolution_limit``
+    HEALPix pixel widths (``sqrt`` of the HEALPix pixel solid angle). The
+    starting values, :data:`RESOLUTION_LIMIT_STARTING_VALUES`, are measured
+    against visibility error over the whole sphere, the HEALPix poles
+    included (see the user guide).
+
+``point_sources``
+    Every image pixel that carries a nonzero value becomes one point source
+    at the exact sky position of its centre, converted to ICRS, with a
+    per-channel flux table: the pixel's brightness times its own projected
+    solid angle (a ``Jy/pixel`` value is the flux itself). No resampling and
+    no HEALPix grid.
+
+Frames and linear polarization
+    The image frame is read from its WCS (``RADESYS``/``EQUINOX`` and the
+    axis types: ICRS, FK5, FK4, FK4-NO-E, Galactic, ...). A HEALPix map is
+    ICRS or Galactic; ``output_frame`` (``icrs``, ``galactic`` or ``native``,
+    the image's own frame when that is ICRS or Galactic) is required for any
+    image that is not ICRS. A linearly polarized image (any nonzero Stokes Q
+    or U) must state, in ``polarization_reference``, what its Q/U angle is
+    measured from: ``frame_north`` (the local North of the WCS frame) or
+    ``image_vertical`` (the image's ``+y`` pixel axis), both in the sky's
+    North-through-East sense. Q and U are resampled in the image's own basis
+    and then turned, at each output pixel (each HEALPix pixel centre, or each
+    point source), into the output frame's North-through-East basis: the
+    rotation is the position angle of the image's reference direction there
+    (:func:`~radiosim.core.sky.support.point_frames.frame_north_position_angle`
+    for the frame, plus the image axis's angle under ``image_vertical``). A
+    polarized image in a frame whose transform has no exact rotation of the
+    tangent basis (one whose path to ICRS is neither a chain of rotation
+    matrices nor FK4's, such as ITRS) is refused, the rule point files
+    follow.
 
 Spatial ``region`` filtering follows the file-loader convention documented in
-:mod:`radiosim.core.sky.support.region_filter`: the image is reprojected
-first, then HEALPix pixels outside the region are dropped.
+:mod:`radiosim.core.sky.support.region_filter`: the image is loaded first,
+then HEALPix pixels or sources outside the region are dropped.
 """
 
 from __future__ import annotations
 
+import importlib
 import logging
 import math
+import os
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
+import numpy.typing as npt
 
-from ..containers import SkyProvenance
-from ..containers.constants import UNIT_SCALE
+from ..containers import SkyProvenance, TangentPolarizationFrame
+from ..containers.constants import (
+    UNIT_SCALE,
+    BrightnessConversion,
+    brightness_temp_to_flux_density,
+    flux_density_to_brightness_temp,
+)
 from ..registry import loader_registry
 from ..support.brightness import (
     ParsedBrightnessUnit,
     healpix_flux_row_to_brightness_temp,
     parse_brightness_unit,
+    scale_by_unit,
 )
 from ..support.healpix_geometry import pixel_solid_angle
 from ..support.healpy import lazy_healpy as hp
 from ..support.provenance_coverage import coverage_provenance
+from ._fits_geometry import (
+    flux_deposit_operator,
+    image_vertical_position_angle,
+    pixel_solid_angles,
+    subpixels_per_axis,
+)
 from ._healpix_builder import build_healpix_from_stokes_cube
 
 if TYPE_CHECKING:
@@ -37,6 +108,44 @@ if TYPE_CHECKING:
     from ..operations.region import SkyRegion
 
 logger = logging.getLogger(__name__)
+
+
+def _astropy(name: str) -> Any:
+    """Import an astropy (or reproject) module; they ship no type information."""
+    return importlib.import_module(name)
+
+
+FitsRepresentation = Literal["healpix_map", "point_sources"]
+FitsResampling = Literal["flux_conserving", "interpolate"]
+FitsOutputFrame = Literal["icrs", "galactic", "native"]
+FitsPolarizationReference = Literal["frame_north", "image_vertical"]
+
+FITS_REPRESENTATIONS: tuple[FitsRepresentation, ...] = ("healpix_map", "point_sources")
+FITS_RESAMPLINGS: tuple[FitsResampling, ...] = ("flux_conserving", "interpolate")
+FITS_OUTPUT_FRAMES: tuple[FitsOutputFrame, ...] = ("icrs", "galactic", "native")
+FITS_POLARIZATION_REFERENCES: tuple[FitsPolarizationReference, ...] = (
+    "frame_north",
+    "image_vertical",
+)
+
+#: Starting value of ``resolution_limit`` per resampling method, in HEALPix
+#: pixel widths. Each is the smallest measured ratio at which the largest
+#: visibility error of the HEALPix route, over baselines up to the inverse
+#: resolution and every measured position (both HEALPix poles, Galactic-pole
+#: images under ``output_frame: galactic``, polar-cap seams and vertices, the
+#: equator, random positions; NSIDE 128 to 2048), is at most 6.7e-4 of the
+#: source's flux: a third below 1e-3 (user guide, "FITS images"). The
+#: ``interpolate`` value is set by the HEALPix poles, the ``flux_conserving``
+#: value by the bilinear deposit's smoothing.
+RESOLUTION_LIMIT_STARTING_VALUES: dict[FitsResampling, float] = {
+    "interpolate": 24.0,
+    "flux_conserving": 36.0,
+}
+
+#: The largest NSIDE healpy supports.
+_MAX_NSIDE = 1 << 29
+
+_POSITION_ANGLES = ("north_through_east", "north_through_west")
 
 
 def _find_axis(header: Any, prefix: str) -> int | None:
@@ -66,9 +175,14 @@ class _FitsAxesAndUnits:
     n_stokes: int
     wcs_2d: Any
     brightness_unit: ParsedBrightnessUnit
+    #: Restoring beam FWHM ``(BMAJ, BMIN)`` in radians, when recorded.
+    beam_fwhm_rad: tuple[float, float] | None
     beam_area_sr: float | None
-    pixel_area_sr: float | None
-    omega_pixel: float
+    #: Solid angle of the reference pixel (provenance only).
+    reference_pixel_area_sr: float
+    #: The image frame (astropy frame instance, no data) and its label.
+    frame: Any
+    frame_label: str
 
     @property
     def is_jy_beam(self) -> bool:
@@ -81,6 +195,15 @@ class _FitsAxesAndUnits:
     @property
     def is_flux_unit(self) -> bool:
         return self.brightness_unit.is_flux_unit
+
+    @property
+    def frame_name(self) -> str:
+        return str(self.frame.name)
+
+    @property
+    def image_shape(self) -> tuple[int, int]:
+        ny, nx = self.wcs_2d.array_shape
+        return int(ny), int(nx)
 
 
 def _fits_to_python_axis(ndim: int, fits_ax: int) -> int:
@@ -115,17 +238,48 @@ def _frequency_axis_scale_to_hz(cunit: Any, *, axis: int, filename: str) -> floa
     return float(unit.to(u.Hz))
 
 
+def _image_frame(wcs_2d: Any, *, filename: str) -> tuple[Any, str]:
+    """The astropy frame of an image's celestial WCS, and its label.
+
+    Raises ``ValueError`` when astropy cannot name the frame, or when the frame
+    is time-dependent and the header stores no observation epoch.
+    """
+    coordinates = _astropy("astropy.coordinates")
+    wcs_utils = _astropy("astropy.wcs.utils")
+
+    from ..support.point_frames import frame_label
+
+    try:
+        frame: Any = wcs_utils.wcs_to_celestial_frame(wcs_2d)
+    except ValueError as exc:
+        raise ValueError(
+            f"FITS image {filename!r}: astropy cannot determine the celestial "
+            f"frame of its WCS (CTYPE {list(wcs_2d.wcs.ctype)}, RADESYS "
+            f"{wcs_2d.wcs.radesys!r}): {exc}"
+        ) from exc
+    label = frame_label(frame)
+    if (
+        "obstime" in frame.frame_attributes
+        and frame.is_frame_attr_default("obstime")
+        and not isinstance(frame, coordinates.FK4 | coordinates.FK4NoETerms)
+    ):
+        raise ValueError(
+            f"FITS image {filename!r} is in the time-dependent frame {label} "
+            "but its header stores no observation epoch (DATE-OBS or MJD-OBS), "
+            "so its sky positions are undefined."
+        )
+    return frame, label
+
+
 def _parse_fits_axes_and_units(
     *,
     header: Any,
     data: np.ndarray,
     frequencies: np.ndarray | None,
-    nside: int,
     filename: str = "<FITS header>",
 ) -> _FitsAxesAndUnits:
-    from astropy.wcs import WCS
-
-    full_wcs = WCS(header)
+    wcs_utils = _astropy("astropy.wcs.utils")
+    full_wcs: Any = _astropy("astropy.wcs").WCS(header)
     ndim = data.ndim
     freq_ax = _find_axis(header, "FREQ")
     stokes_ax = _find_axis(header, "STOKES")
@@ -165,28 +319,46 @@ def _parse_fits_axes_and_units(
     )
     bunit = brightness_unit.original
 
-    # Input FITS pixel solid angle (steradians), computed unconditionally so
-    # Jy/pixel and Jy/beam can be normalized to surface brightness (Jy/sr)
-    # before reprojection — bilinear resampling conserves surface brightness
-    # but NOT flux-per-pixel when the input and output pixel areas differ.
-    from astropy.wcs.utils import proj_plane_pixel_area
-
-    pixel_area_sr = float(
-        proj_plane_pixel_area(full_wcs.celestial) * (np.pi / 180.0) ** 2
+    celestial: Any = full_wcs.celestial
+    if celestial.naxis != 2:
+        raise ValueError(
+            f"FITS image {filename!r} has no pair of celestial axes in its WCS."
+        )
+    # The celestial WCS keeps the file's axis order, so its first pixel axis
+    # is the lower-numbered celestial FITS axis: the image plane's columns.
+    low, high = sorted((int(full_wcs.wcs.lng), int(full_wcs.wcs.lat)))
+    celestial.array_shape = (
+        int(header[f"NAXIS{high + 1}"]),
+        int(header[f"NAXIS{low + 1}"]),
     )
+    frame, label = _image_frame(celestial, filename=filename)
+
+    beam_fwhm_rad: tuple[float, float] | None = None
+    bmaj = header.get("BMAJ")
+    bmin = header.get("BMIN")
+    if bmaj is not None and bmin is not None:
+        bmaj_rad = float(np.deg2rad(float(bmaj)))
+        bmin_rad = float(np.deg2rad(float(bmin)))
+        if not (
+            math.isfinite(bmaj_rad)
+            and math.isfinite(bmin_rad)
+            and bmaj_rad > 0
+            and bmin_rad > 0
+        ):
+            raise ValueError(
+                f"FITS image {filename!r}: BMAJ={bmaj!r} and BMIN={bmin!r} must "
+                "be positive and finite (degrees)."
+            )
+        beam_fwhm_rad = (bmaj_rad, bmin_rad)
 
     beam_area_sr = None
     if brightness_unit.kind == "Jy/beam":
-        bmaj = header.get("BMAJ")
-        bmin = header.get("BMIN")
-        if bmaj is None or bmin is None:
+        if beam_fwhm_rad is None:
             raise ValueError(
                 f"BUNIT='{bunit}' but BMAJ/BMIN not found in header. "
                 "Cannot convert Jy/beam to Jy/pixel."
             )
-        bmaj_rad = np.deg2rad(bmaj)
-        bmin_rad = np.deg2rad(bmin)
-        beam_area_sr = math.pi * bmaj_rad * bmin_rad / (4 * math.log(2))
+        beam_area_sr = math.pi * beam_fwhm_rad[0] * beam_fwhm_rad[1] / (4 * math.log(2))
 
     return _FitsAxesAndUnits(
         ndim=ndim,
@@ -195,11 +367,15 @@ def _parse_fits_axes_and_units(
         freq_vals=np.asarray(freq_vals, dtype=np.float64),
         stokes_vals=stokes_vals,
         n_stokes=n_stokes,
-        wcs_2d=full_wcs.celestial,
+        wcs_2d=celestial,
         brightness_unit=brightness_unit,
+        beam_fwhm_rad=beam_fwhm_rad,
         beam_area_sr=beam_area_sr,
-        pixel_area_sr=pixel_area_sr,
-        omega_pixel=pixel_solid_angle(nside),
+        reference_pixel_area_sr=float(
+            wcs_utils.proj_plane_pixel_area(celestial) * (np.pi / 180.0) ** 2
+        ),
+        frame=frame,
+        frame_label=label,
     )
 
 
@@ -258,181 +434,697 @@ def _resolve_fits_output_frequencies(
     return final_freqs, src_row_for_out, single_freq_replicate
 
 
-def _reproject_fits_stokes(
+def _stokes_planes(spec: _FitsAxesAndUnits) -> list[tuple[int, str]]:
+    """``(stokes axis index, 'I'|'Q'|'U'|'V')`` for the planes the loader reads."""
+    planes: list[tuple[int, str]] = []
+    for si, stokes_code in enumerate(spec.stokes_vals):
+        if si >= spec.n_stokes:
+            break
+        if stokes_code == 1 or spec.n_stokes == 1:
+            planes.append((si, "I"))
+        elif stokes_code == 2:
+            planes.append((si, "Q"))
+        elif stokes_code == 3:
+            planes.append((si, "U"))
+        elif stokes_code == 4:
+            planes.append((si, "V"))
+    return planes
+
+
+def _plane(
+    data: np.ndarray, spec: _FitsAxesAndUnits, si: int, src_fi: int
+) -> np.ndarray:
+    return _extract_fits_spatial_slice(
+        data,
+        spec,
+        stokes_idx=si if spec.stokes_ax is not None else None,
+        freq_idx=src_fi if spec.freq_ax is not None else None,
+    )
+
+
+def _has_linear_polarization(
+    data: np.ndarray, spec: _FitsAxesAndUnits, planes: list[tuple[int, str]]
+) -> bool:
+    """Whether any Stokes Q or U plane holds a finite nonzero value."""
+    n_src = len(spec.freq_vals) if spec.freq_ax is not None else 1
+    for si, name in planes:
+        if name not in ("Q", "U"):
+            continue
+        for src_fi in range(n_src):
+            values = np.asarray(_plane(data, spec, si, src_fi), dtype=np.float64)
+            if bool(np.any(values[np.isfinite(values)] != 0.0)):
+                return True
+    return False
+
+
+def _require_choice(value: object, choices: tuple[str, ...], *, label: str) -> None:
+    if value not in choices:
+        raise ValueError(f"{label} must be one of {list(choices)}, got {value!r}.")
+
+
+def _resolve_output_frame(
+    output_frame: object, spec: _FitsAxesAndUnits, *, filename: str
+) -> Literal["icrs", "galactic"]:
+    """The HEALPix frame of the HEALPix route."""
+    name = spec.frame_name
+    if output_frame is None:
+        if name == "icrs":
+            return "icrs"
+        raise ValueError(
+            f"FITS image {filename!r} is in the {spec.frame_label} frame, not "
+            "ICRS, so output_frame is required: 'icrs' (resample onto ICRS "
+            "HEALPix pixels and rotate Q/U into the ICRS basis), 'galactic' "
+            "(Galactic HEALPix pixels, Galactic basis) or 'native' (the image's "
+            "own frame, for an ICRS or Galactic image)."
+        )
+    _require_choice(output_frame, FITS_OUTPUT_FRAMES, label="output_frame")
+    if output_frame != "native":
+        return "icrs" if output_frame == "icrs" else "galactic"
+    if name in ("icrs", "galactic"):
+        return "icrs" if name == "icrs" else "galactic"
+    raise ValueError(
+        f"output_frame 'native' keeps the image's own frame, but a HEALPix map "
+        f"is ICRS or Galactic and FITS image {filename!r} is in the "
+        f"{spec.frame_label} frame. Choose output_frame 'icrs' or 'galactic'."
+    )
+
+
+def _require_polarization_reference(
+    reference: object, *, linear: bool, filename: str
+) -> FitsPolarizationReference | None:
+    if not linear:
+        if reference is not None:
+            raise ValueError(
+                f"polarization_reference is set, but FITS image {filename!r} "
+                "carries no linear polarization (no nonzero Stokes Q or U); "
+                "remove it."
+            )
+        return None
+    if reference is None:
+        raise ValueError(
+            f"FITS image {filename!r} is linearly polarized (nonzero Stokes Q or "
+            "U), so polarization_reference is required: 'frame_north' (the "
+            "image's Q/U angle is measured from the local North of its WCS "
+            "frame) or 'image_vertical' (from the image's +y pixel axis), both "
+            "North through East."
+        )
+    _require_choice(
+        reference, FITS_POLARIZATION_REFERENCES, label="polarization_reference"
+    )
+    return "frame_north" if reference == "frame_north" else "image_vertical"
+
+
+def _require_beam_statement(
+    beam_convolved: object, spec: _FitsAxesAndUnits, *, filename: str
+) -> None:
+    unit = spec.brightness_unit.original
+    if spec.is_jy_beam:
+        if beam_convolved is None:
+            raise ValueError(
+                f"FITS image {filename!r} is in {unit}: it is the sky convolved "
+                "with its restoring beam, and RadioSim loads it as it is (blurred, "
+                "converted with the beam area). State this with beam_convolved: "
+                "true; a model image of the unblurred sky is written in Jy/pixel."
+            )
+        if beam_convolved is not True:
+            raise ValueError(
+                f"beam_convolved must be true for the {unit} image {filename!r}: "
+                "a Jy/beam image is convolved with its restoring beam, and "
+                "RadioSim does not deconvolve it."
+            )
+        return
+    if beam_convolved is not None:
+        raise ValueError(
+            f"beam_convolved applies only to a Jy/beam image; FITS image "
+            f"{filename!r} is in {unit}. Remove it."
+        )
+
+
+def _resolution_rad(spec: _FitsAxesAndUnits) -> tuple[float, str]:
+    """The image resolution the HEALPix route checks, and what it is."""
+    if spec.beam_fwhm_rad is not None:
+        return min(spec.beam_fwhm_rad), "the restoring beam's minor axis BMIN"
+    scales = _astropy("astropy.wcs.utils").proj_plane_pixel_scales(spec.wcs_2d)
+    scale_deg = float(np.min(np.abs(np.asarray(scales, dtype=np.float64))))
+    return float(np.deg2rad(scale_deg)), "the image pixel scale (no beam recorded)"
+
+
+def _positive_finite(value: object) -> bool:
+    """Whether ``value`` is a real number (not a bool), finite and positive."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return False
+    return math.isfinite(value) and value > 0
+
+
+def _healpix_width_rad(nside: int) -> float:
+    return math.sqrt(pixel_solid_angle(nside))
+
+
+def _check_resolution(
+    *,
+    spec: _FitsAxesAndUnits,
+    nside: int,
+    limit: float,
+    n_channels: int,
+    n_planes: int,
+    itemsize: int,
+    filename: str,
+) -> None:
+    resolution, what = _resolution_rad(spec)
+    width = _healpix_width_rad(nside)
+    ratio = resolution / width
+    if ratio >= limit:
+        return
+    needed = math.ceil(limit * _healpix_width_rad(1) / resolution)
+    passing = 1
+    while passing < needed and passing < _MAX_NSIDE:
+        passing *= 2
+    npix = 12 * passing * passing
+    memory = npix * n_channels * n_planes * itemsize
+    arcmin = 60.0 * 180.0 / math.pi
+    raise ValueError(
+        f"FITS image {filename!r} is too fine for the HEALPix route at nside "
+        f"{nside}: its resolution, {what}, is {resolution * arcmin:.4g} arcmin, "
+        f"{ratio:.4g} HEALPix pixel widths ({width * arcmin:.4g} arcmin), and "
+        f"resolution_limit is {limit:g}. nside {passing} would pass; its maps "
+        f"take {memory / 2**30:.4g} GiB ({npix} pixels x {n_channels} "
+        f"channel(s) x {n_planes} Stokes plane(s) x {itemsize} bytes). "
+        "Alternatively load the image with representation: point_sources (one "
+        "source per image pixel, at its exact position), or set a smaller "
+        "resolution_limit (written to provenance)."
+    )
+
+
+def _to_target_lonlat(frame: Any, target: Literal["icrs", "galactic"]) -> Any:
+    """``(lon_deg, lat_deg) in frame -> (lon_deg, lat_deg) in target``."""
+
+    def convert(
+        lon_deg: npt.NDArray[np.float64], lat_deg: npt.NDArray[np.float64]
+    ) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+        if frame.name == target:
+            return lon_deg, lat_deg
+        coordinates = _astropy("astropy.coordinates")
+        coord: Any = coordinates.SkyCoord(
+            lon_deg, lat_deg, unit="deg", frame=frame
+        ).transform_to(target)
+        spherical: Any = coord.spherical
+        return (
+            np.asarray(spherical.lon.deg, dtype=np.float64),
+            np.asarray(spherical.lat.deg, dtype=np.float64),
+        )
+
+    return convert
+
+
+def _basis_angle(
+    *,
+    spec: _FitsAxesAndUnits,
+    reference: FitsPolarizationReference,
+    target: Literal["icrs", "galactic"],
+    lon_deg: npt.NDArray[np.float64],
+    lat_deg: npt.NDArray[np.float64],
+    filename: str,
+) -> npt.NDArray[np.float64]:
+    """Rotation from the image's Q/U basis into ``target``'s at directions
+    given in the ``target`` frame.
+
+    ``Q + iU`` in the image basis gains ``exp(2i angle)`` in the target basis:
+    ``angle`` is the position angle of the image's reference direction (frame
+    North, or the ``+y`` image axis), North through East in the target basis.
+    """
+    from ..support.point_frames import frame_north_position_angle
+
+    coordinates = _astropy("astropy.coordinates")
+    n = np.asarray(lon_deg).size
+    angle = np.zeros(n, dtype=np.float64)
+    if n == 0:
+        return angle
+    coord_target: Any = coordinates.SkyCoord(lon_deg, lat_deg, unit="deg", frame=target)
+    image_frame: Any = spec.frame
+    if image_frame.name != target:
+        icrs: Any = coord_target.transform_to(coordinates.ICRS())
+        ra = np.asarray(icrs.ra.rad, dtype=np.float64)
+        dec = np.asarray(icrs.dec.rad, dtype=np.float64)
+        in_image: Any = coord_target.transform_to(image_frame)
+        if image_frame.name == "icrs":
+            image_north = np.zeros(n, dtype=np.float64)
+        else:
+            image_north, reason = frame_north_position_angle(in_image.frame, ra, dec)
+            if image_north is None:
+                raise ValueError(
+                    f"FITS image {filename!r} is linearly polarized (nonzero "
+                    f"Stokes Q/U) and its frame is {spec.frame_label}: {reason}. "
+                    "Convert the image (positions and Q/U) to ICRS, FK5 or "
+                    "Galactic before loading it."
+                )
+        if target == "icrs":
+            target_north = np.zeros(n, dtype=np.float64)
+        else:
+            target_north, _ = frame_north_position_angle(coord_target.frame, ra, dec)
+            assert target_north is not None
+        # Both bases are North-through-East bases of the same tangent plane:
+        # the image North's angle in the target basis is the difference of
+        # their ICRS position angles.
+        angle = angle + image_north - target_north
+        image_lonlat: Any = in_image.spherical
+        image_lon = np.asarray(image_lonlat.lon.deg, dtype=np.float64)
+        image_lat = np.asarray(image_lonlat.lat.deg, dtype=np.float64)
+    else:
+        image_lon = np.asarray(lon_deg, dtype=np.float64)
+        image_lat = np.asarray(lat_deg, dtype=np.float64)
+    if reference == "image_vertical":
+        x, y = spec.wcs_2d.wcs_world2pix(image_lon, image_lat, 0)
+        angle = angle + image_vertical_position_angle(spec.wcs_2d, x, y)
+    return angle
+
+
+def _rotate(
+    q: np.ndarray, u: np.ndarray, angle: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    from radiosim.core.polarization_transport import transport_linear_stokes
+
+    q_out, u_out = transport_linear_stokes(q, u, angle, xp=np)
+    return np.asarray(q_out, dtype=np.float64), np.asarray(u_out, dtype=np.float64)
+
+
+def _surface_brightness(
+    image_2d: np.ndarray,
+    *,
+    spec: _FitsAxesAndUnits,
+    is_stokes_i: bool,
+    brightness_conversion: str,
+    pixel_area: Any,
+) -> tuple[np.ndarray, Any]:
+    """Native-grid surface brightness (Jy/sr, or K) and the exact scale left.
+
+    The BUNIT prefix scale (mK -> K, mJy/beam -> Jy/beam, MJy/sr -> Jy/sr) is
+    applied first, on the native pixel values, for a temperature unit and for
+    a Planck Stokes-I row. A Rayleigh-Jeans row keeps its stored values and
+    the exact scale enters the Rayleigh-Jeans factor instead, rounded once
+    with it. ``pixel_area()`` returns the per-pixel solid angles (Jy/pixel).
+    """
+    exact_scale = spec.brightness_unit.exact_scale
+    prescale = not spec.is_flux_unit or (
+        is_stokes_i and brightness_conversion != "rayleigh-jeans"
+    )
+    scaled_2d = image_2d
+    if prescale:
+        if spec.brightness_unit.scale != 1.0:
+            scaled_2d = image_2d * spec.brightness_unit.scale
+        exact_scale = UNIT_SCALE
+    sb_2d = scaled_2d
+    if spec.is_jy_beam:
+        assert spec.beam_area_sr is not None
+        sb_2d = scaled_2d / spec.beam_area_sr  # Jy/beam -> Jy/sr
+    elif spec.is_jy_pixel:
+        sb_2d = scaled_2d / pixel_area()  # Jy/pixel -> Jy/sr, per pixel
+    return np.asarray(sb_2d, dtype=np.float64), exact_scale
+
+
+def _healpix_stokes_rows(
     *,
     data: np.ndarray,
     spec: _FitsAxesAndUnits,
+    planes: list[tuple[int, str]],
     nside: int,
+    target: Literal["icrs", "galactic"],
+    resampling: FitsResampling,
     frequencies: np.ndarray | None,
     brightness_conversion: str,
+    reference: FitsPolarizationReference | None,
+    negate_u: bool,
     filename: str,
     reproject_to_healpix: Any,
     nested: bool,
 ):
+    """RING (or NEST) HEALPix Stokes rows of the image, one tuple per channel."""
     final_freqs, src_row_for_out, single_freq_replicate = (
         _resolve_fits_output_frequencies(spec, frequencies)
     )
+    omega_hpx = pixel_solid_angle(nside)
+    shape = spec.image_shape
+    areas: list[np.ndarray] = []
 
-    def _reproject_slice(image_2d: np.ndarray) -> np.ndarray:
-        hp_array, _footprint = reproject_to_healpix(
-            (image_2d.astype(np.float64), spec.wcs_2d),
-            "icrs",
-            nside=nside,
-            order="bilinear",
-            nested=nested,
-        )
-        hp_array = np.asarray(hp_array, dtype=np.float64)
-        hp_array[~np.isfinite(hp_array)] = 0.0
-        return hp_array
+    def pixel_area() -> np.ndarray:
+        if not areas:
+            areas.append(pixel_solid_angles(spec.wcs_2d, shape))
+        return areas[0]
 
-    cached_stokes_row: (
-        tuple[
-            np.ndarray,
-            np.ndarray | None,
-            np.ndarray | None,
-            np.ndarray | None,
-        ]
-        | None
-    ) = None
+    operator: list[Any] = []
 
-    def _iter_stokes_rows():
-        nonlocal cached_stokes_row
+    def deposit() -> Any:
+        if not operator:
+            area = pixel_area()
+            scales = _astropy("astropy.wcs.utils").proj_plane_pixel_scales(spec.wcs_2d)
+            image_pixel = float(
+                np.deg2rad(np.max(np.abs(np.asarray(scales, dtype=np.float64))))
+            )
+            operator.append(
+                flux_deposit_operator(
+                    spec.wcs_2d,
+                    shape,
+                    to_target=_to_target_lonlat(spec.frame, target),
+                    nside=nside,
+                    subpixels=subpixels_per_axis(
+                        image_pixel, _healpix_width_rad(nside)
+                    ),
+                    valid=np.isfinite(area),
+                )
+            )
+        return operator[0]
+
+    def resample(
+        sb_2d: np.ndarray, *, freq_hz: float, planck_kelvin: bool
+    ) -> np.ndarray:
+        if resampling == "interpolate":
+            row, _footprint = reproject_to_healpix(
+                (sb_2d, spec.wcs_2d), target, nside=nside, order="bilinear"
+            )
+            row = np.asarray(row, dtype=np.float64)
+            row[~np.isfinite(row)] = 0.0
+            return row
+        area = pixel_area()
+        values = sb_2d
+        if planck_kelvin:
+            # A Planck temperature is not linear in intensity: bin intensity.
+            nonzero = np.isfinite(values) & (values != 0.0)
+            values = np.zeros_like(sb_2d)
+            values[nonzero] = brightness_temp_to_flux_density(
+                sb_2d[nonzero], freq_hz, 1.0, method="planck"
+            )
+        flux = np.where(np.isfinite(values) & np.isfinite(area), values * area, 0.0)
+        row = np.asarray(deposit() @ flux.ravel(), dtype=np.float64) / omega_hpx
+        if planck_kelvin:
+            row = flux_density_to_brightness_temp(
+                row * omega_hpx,
+                freq_hz,
+                omega_hpx,
+                method="planck",
+                zero_flux_is_empty=True,
+            )
+        return row
+
+    cached: list[tuple[Any, Any, Any, Any]] = []
+
+    def rows():
         for out_fi, src_fi in enumerate(src_row_for_out):
             freq_hz = float(final_freqs[out_fi])
-
-            if single_freq_replicate and cached_stokes_row is not None:
-                yield cached_stokes_row
+            if single_freq_replicate and cached:
+                yield cached[0]
                 continue
-
-            i_row: np.ndarray | None = None
-            q_row: np.ndarray | None = None
-            u_row: np.ndarray | None = None
-            v_row: np.ndarray | None = None
-
-            for si, stokes_code in enumerate(spec.stokes_vals):
-                if si >= spec.n_stokes:
-                    break
-
-                fits_fi = src_fi if spec.freq_ax is not None else None
-                fits_si = si if spec.stokes_ax is not None else None
-
-                image_2d = _extract_fits_spatial_slice(
-                    data,
-                    spec,
-                    stokes_idx=fits_si,
-                    freq_idx=fits_fi,
+            values: dict[str, np.ndarray] = {}
+            for si, name in planes:
+                image_2d = np.asarray(_plane(data, spec, si, src_fi), dtype=np.float64)
+                is_stokes_i = name == "I"
+                sb_2d, exact_scale = _surface_brightness(
+                    image_2d,
+                    spec=spec,
+                    is_stokes_i=is_stokes_i,
+                    brightness_conversion=brightness_conversion,
+                    pixel_area=pixel_area,
                 )
-
-                # Convert the input image to surface brightness (Jy/sr) on its
-                # native FITS pixel grid *before* reprojecting, so bilinear
-                # resampling conserves total flux regardless of the input-vs-
-                # HEALPix pixel-area ratio.
-                # The BUNIT prefix scale (mK -> K, mJy/beam -> Jy/beam, MJy/sr
-                # -> Jy/sr) is applied first, on the native pixel values, for a
-                # temperature unit and for a Planck Stokes-I row. A
-                # Rayleigh-Jeans row keeps its stored values and the exact scale
-                # enters the Rayleigh-Jeans factor instead, rounded once with it.
-                is_stokes_i = stokes_code == 1 or spec.n_stokes == 1
-                exact_scale = spec.brightness_unit.exact_scale
-                prescale = not spec.is_flux_unit or (
-                    is_stokes_i and brightness_conversion != "rayleigh-jeans"
+                planck_kelvin = (
+                    resampling == "flux_conserving"
+                    and is_stokes_i
+                    and not spec.is_flux_unit
+                    and brightness_conversion == "planck"
                 )
-                scaled_2d = image_2d
-                if prescale:
-                    if spec.brightness_unit.scale != 1.0:
-                        scaled_2d = image_2d * spec.brightness_unit.scale
-                    exact_scale = UNIT_SCALE
-                sb_2d = scaled_2d
-                if spec.is_jy_beam:
-                    assert spec.beam_area_sr is not None
-                    sb_2d = scaled_2d / spec.beam_area_sr  # Jy/beam -> Jy/sr
-                elif spec.is_jy_pixel:
-                    assert spec.pixel_area_sr is not None
-                    sb_2d = scaled_2d / spec.pixel_area_sr  # Jy/pixel -> Jy/sr
-
-                hp_map = _reproject_slice(sb_2d)
-
-                hp_map = healpix_flux_row_to_brightness_temp(
-                    hp_map,
+                hp_row = resample(sb_2d, freq_hz=freq_hz, planck_kelvin=planck_kelvin)
+                values[name] = healpix_flux_row_to_brightness_temp(
+                    hp_row,
                     freq_hz=freq_hz,
-                    omega_pixel=spec.omega_pixel,
+                    omega_pixel=omega_hpx,
                     is_stokes_i=is_stokes_i,
                     is_flux_unit=spec.is_flux_unit,
                     brightness_conversion=brightness_conversion,
                     scale=exact_scale,
                 )
-
-                if is_stokes_i:
-                    i_row = hp_map
-                elif stokes_code == 2:
-                    q_row = hp_map
-                elif stokes_code == 3:
-                    u_row = hp_map
-                elif stokes_code == 4:
-                    v_row = hp_map
-
-            if i_row is None:
+            if "I" not in values:
                 raise ValueError(f"No Stokes I data found in {filename}")
-            stokes_row = (i_row, q_row, u_row, v_row)
+            q_row = values.get("Q")
+            u_row = values.get("U")
+            if reference is not None and (q_row is not None or u_row is not None):
+                q_row = np.zeros_like(values["I"]) if q_row is None else q_row
+                u_row = np.zeros_like(values["I"]) if u_row is None else u_row
+                if negate_u:
+                    u_row = -u_row
+                q_row, u_row = _rotate_healpix_rows(
+                    q_row,
+                    u_row,
+                    spec=spec,
+                    reference=reference,
+                    target=target,
+                    nside=nside,
+                    filename=filename,
+                )
+            i_out = _ordered(values["I"], nested)
+            row = (
+                i_out,
+                _ordered(q_row, nested),
+                _ordered(u_row, nested),
+                _ordered(values.get("V"), nested),
+            )
             if single_freq_replicate:
-                cached_stokes_row = stokes_row
-            yield stokes_row
+                cached.append(row)
+            yield row
 
-    return final_freqs, _iter_stokes_rows()
+    return final_freqs, rows()
+
+
+def _ordered(row: np.ndarray | None, nested: bool) -> np.ndarray | None:
+    if row is None or not nested:
+        return row
+    return np.asarray(hp.reorder(row, r2n=True), dtype=np.float64)
+
+
+def _rotate_healpix_rows(
+    q_row: np.ndarray,
+    u_row: np.ndarray,
+    *,
+    spec: _FitsAxesAndUnits,
+    reference: FitsPolarizationReference,
+    target: Literal["icrs", "galactic"],
+    nside: int,
+    filename: str,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Turn RING Q/U rows from the image basis into ``target``'s, per pixel."""
+    pixels = np.flatnonzero((q_row != 0.0) | (u_row != 0.0))
+    if pixels.size == 0:
+        return q_row, u_row
+    if reference == "frame_north" and spec.frame_name == target:
+        return q_row, u_row
+    lon, lat = hp.pix2ang(nside, pixels, lonlat=True)
+    angle = _basis_angle(
+        spec=spec,
+        reference=reference,
+        target=target,
+        lon_deg=np.asarray(lon, dtype=np.float64),
+        lat_deg=np.asarray(lat, dtype=np.float64),
+        filename=filename,
+    )
+    q_out = q_row.copy()
+    u_out = u_row.copy()
+    q_out[pixels], u_out[pixels] = _rotate(q_row[pixels], u_row[pixels], angle)
+    return q_out, u_out
+
+
+def _point_flux(
+    values: np.ndarray,
+    *,
+    spec: _FitsAxesAndUnits,
+    is_stokes_i: bool,
+    brightness_conversion: str,
+    freq_hz: float,
+    area: np.ndarray,
+) -> np.ndarray:
+    """Flux density (Jy) of image pixels from their stored values."""
+    scaled = scale_by_unit(values, spec.brightness_unit.scale)
+    if spec.is_jy_pixel:
+        return scaled
+    if spec.is_jy_beam:
+        assert spec.beam_area_sr is not None
+        return scaled / spec.beam_area_sr * area
+    if spec.is_flux_unit:  # Jy/sr
+        return scaled * area
+    method = brightness_conversion if is_stokes_i else "rayleigh-jeans"
+    if method == "planck":
+        nonzero = scaled != 0.0
+        jy_per_sr = np.zeros_like(scaled)
+        jy_per_sr[nonzero] = brightness_temp_to_flux_density(
+            scaled[nonzero], freq_hz, 1.0, method="planck"
+        )
+        return jy_per_sr * area
+    return brightness_temp_to_flux_density(scaled, freq_hz, 1.0, method=method) * area
+
+
+def _load_point_sources(
+    *,
+    data: np.ndarray,
+    spec: _FitsAxesAndUnits,
+    planes: list[tuple[int, str]],
+    frequencies: np.ndarray | None,
+    brightness_conversion: str,
+    reference: FitsPolarizationReference | None,
+    negate_u: bool,
+    filename: str,
+    precision: PrecisionConfig,
+) -> tuple[SkyModel, int]:
+    from ..containers.model import SkyModel
+    from ..containers.point import PointSpectrum
+    from ..support.point_builder import point_source_data_from_mapping
+    from ..support.point_frames import frame_north_position_angle
+
+    final_freqs, src_row_for_out, _ = _resolve_fits_output_frequencies(
+        spec, frequencies
+    )
+    ny, nx = spec.image_shape
+    yy, xx = np.mgrid[0:ny, 0:nx]
+    x = xx.ravel().astype(np.float64)
+    y = yy.ravel().astype(np.float64)
+    lon, lat = spec.wcs_2d.wcs_pix2world(x, y, 0)
+    lon = np.asarray(lon, dtype=np.float64)
+    lat = np.asarray(lat, dtype=np.float64)
+    valid = np.isfinite(lon) & np.isfinite(lat)
+    area = np.ones(x.size, dtype=np.float64)
+    if not spec.is_jy_pixel:
+        area = pixel_solid_angles(spec.wcs_2d, (ny, nx)).ravel()
+        valid &= np.isfinite(area)
+
+    n_freq = len(final_freqs)
+    tables: dict[str, np.ndarray] = {
+        name: np.zeros((n_freq, x.size), dtype=np.float64) for _, name in planes
+    }
+    for out_fi, src_fi in enumerate(src_row_for_out):
+        freq_hz = float(final_freqs[out_fi])
+        for si, name in planes:
+            values = np.asarray(_plane(data, spec, si, src_fi), dtype=np.float64)
+            values = values.ravel()
+            finite = np.isfinite(values) & valid
+            flux = np.zeros(x.size, dtype=np.float64)
+            flux[finite] = _point_flux(
+                values[finite],
+                spec=spec,
+                is_stokes_i=name == "I",
+                brightness_conversion=brightness_conversion,
+                freq_hz=freq_hz,
+                area=area[finite],
+            )
+            tables[name][out_fi] = flux
+    if "I" not in tables:
+        raise ValueError(f"No Stokes I data found in {filename}")
+
+    keep = valid & np.any(
+        np.stack([np.any(t != 0.0, axis=0) for t in tables.values()]), axis=0
+    )
+    idx = np.flatnonzero(keep)
+    coordinates = _astropy("astropy.coordinates")
+    image_coord: Any = coordinates.SkyCoord(
+        lon[idx], lat[idx], unit="deg", frame=spec.frame
+    )
+    if spec.frame_name == "icrs":
+        ra = np.deg2rad(lon[idx])
+        dec = np.deg2rad(lat[idx])
+    else:
+        icrs: Any = image_coord.transform_to(coordinates.ICRS())
+        ra = np.asarray(icrs.ra.rad, dtype=np.float64)
+        dec = np.asarray(icrs.dec.rad, dtype=np.float64)
+
+    stokes_i = tables["I"][:, idx]
+    stokes_q = tables["Q"][:, idx] if "Q" in tables else None
+    stokes_u = tables["U"][:, idx] if "U" in tables else None
+    stokes_v = tables["V"][:, idx] if "V" in tables else None
+    if reference is not None and (stokes_q is not None or stokes_u is not None):
+        stokes_q = np.zeros_like(stokes_i) if stokes_q is None else stokes_q
+        stokes_u = np.zeros_like(stokes_i) if stokes_u is None else stokes_u
+        if negate_u:
+            stokes_u = -stokes_u
+        angle = np.zeros(idx.size, dtype=np.float64)
+        if spec.frame_name != "icrs":
+            north, reason = frame_north_position_angle(image_coord.frame, ra, dec)
+            if north is None:
+                raise ValueError(
+                    f"FITS image {filename!r} is linearly polarized (nonzero "
+                    f"Stokes Q/U) and its frame is {spec.frame_label}: {reason}. "
+                    "Convert the image (positions and Q/U) to ICRS, FK5 or "
+                    "Galactic before loading it."
+                )
+            angle = angle + north
+        if reference == "image_vertical":
+            angle = angle + image_vertical_position_angle(spec.wcs_2d, x[idx], y[idx])
+        stokes_q, stokes_u = _rotate(stokes_q, stokes_u, angle)
+    elif stokes_q is not None or stokes_u is not None:
+        # All-zero Q/U: keep them out of the payload as the HEALPix route does
+        # for a basis it does not need to state.
+        stokes_q = stokes_u = None
+
+    spectrum = PointSpectrum(
+        flux=stokes_i,
+        frequencies=final_freqs,
+        stokes_q=stokes_q,
+        stokes_u=stokes_u,
+        stokes_v=stokes_v,
+    )
+    zeros = np.zeros(idx.size, dtype=np.float64)
+    point = point_source_data_from_mapping(
+        {
+            "ra_rad": ra,
+            "dec_rad": dec,
+            "flux": stokes_i[0],
+            "spectral_index": zeros,
+            "stokes_q": zeros if stokes_q is None else stokes_q[0],
+            "stokes_u": zeros if stokes_u is None else stokes_u[0],
+            "stokes_v": zeros if stokes_v is None else stokes_v[0],
+            "ref_freq": np.full(idx.size, final_freqs[0], dtype=np.float64),
+            "spectrum": spectrum,
+        },
+        precision=precision,
+    )
+    sky = SkyModel(
+        point=point,
+        model_name=f"fits:{os.path.basename(filename)}",
+        reference_frequency=float(final_freqs[0]),
+        brightness_conversion=BrightnessConversion(brightness_conversion),
+        precision=precision,
+    )
+    return sky, int(idx.size)
 
 
 def _infer_fits_provenance(
     *,
-    header: Any,
     spec: _FitsAxesAndUnits,
     filename: str,
+    full_sky: bool,
+    region: SkyRegion | None,
+    statement: str,
 ) -> SkyProvenance:
     """Infer basic provenance from the FITS WCS / beam metadata.
 
-    A FITS image is reprojected onto a full ICRS HEALPix grid, so coverage
-    is recorded as full-sky. The angular resolution is taken from the
-    restoring beam (``BMAJ``/``BMIN``) when present, otherwise from the
-    native pixel scale; ``theta_max`` is ``pi`` (full sky). The source
-    coordinate frame and file origin are recorded in ``notes``.
-
-    Parameters
-    ----------
-    header : astropy FITS header
-        The image HDU header.
-    spec : _FitsAxesAndUnits
-        Parsed axis/unit metadata (carries beam and pixel solid angles).
-    filename : str
-        Source file path (recorded in ``notes``).
-
-    Returns
-    -------
-    SkyProvenance
-        Inferred provenance for the reprojected HEALPix model.
+    The angular resolution is taken from the restoring beam (``BMAJ``/``BMIN``)
+    when present, otherwise from the reference pixel; ``theta_max`` is ``pi``.
+    ``notes`` records the file, the image's WCS frame and the route's
+    statements (representation, frame, resampling and resolution limit,
+    polarization reference, beam statement).
     """
-    import os
-
-    # Angular resolution: prefer the restoring-beam geometric mean, else the
-    # native pixel scale. Both are stored as solid angles; convert to a linear
-    # angular scale via sqrt(Omega).
     if spec.beam_area_sr is not None:
         theta_min = float(np.sqrt(spec.beam_area_sr))
-    elif spec.pixel_area_sr is not None:
-        theta_min = float(np.sqrt(spec.pixel_area_sr))
+    elif spec.beam_fwhm_rad is not None:
+        bmaj, bmin = spec.beam_fwhm_rad
+        theta_min = float(np.sqrt(math.pi * bmaj * bmin / (4 * math.log(2))))
     else:
-        theta_min = None
-    angular_resolution_rad = (
-        (theta_min, float(np.pi)) if theta_min is not None else None
-    )
-
-    # Source coordinate frame (informational; the payload itself is ICRS).
-    radesys = header.get("RADESYS") or header.get("RADECSYS") or "ICRS"
-    frame = str(radesys).strip().upper() or "ICRS"
-
+        theta_min = float(np.sqrt(spec.reference_pixel_area_sr))
+    if region is not None:
+        coverage = coverage_provenance(is_full_sky=False, region=region)
+    else:
+        coverage = coverage_provenance(is_full_sky=full_sky, region=None)
     return SkyProvenance(
-        angular_resolution_rad=angular_resolution_rad,
-        sky_coverage=coverage_provenance(is_full_sky=True, region=None).sky_coverage,
-        coverage_fraction=1.0,
-        notes=f"fits:{os.path.basename(filename)} (source frame {frame})",
+        angular_resolution_rad=(theta_min, float(np.pi)),
+        sky_coverage=coverage.sky_coverage,
+        coverage_fraction=coverage.coverage_fraction,
+        coverage_footprint=coverage.coverage_footprint,
+        notes=(
+            f"fits:{os.path.basename(filename)} (source frame {spec.frame_label}; "
+            f"{statement})"
+        ),
     )
 
 
@@ -440,16 +1132,32 @@ def _infer_fits_provenance(
     "fits_image",
     config_section="fits_image",
     use_flag="use_fits_image",
-    representations=("healpix_map",),
+    representations=("healpix_map", "point_sources"),
     category="file",
     requires_file=True,
     network_services=(),
-    config_fields=["filename", "nside"],
+    config_fields=[
+        "filename",
+        "representation",
+        "nside",
+        "resampling",
+        "resolution_limit",
+        "output_frame",
+        "polarization_reference",
+        "beam_convolved",
+    ],
 )
 def load_fits_image(
     filename: str,
     *,
-    nside: int = 128,
+    representation: FitsRepresentation,
+    nside: int | None = None,
+    resampling: FitsResampling | None = None,
+    resolution_limit: float | None = None,
+    output_frame: FitsOutputFrame | None = None,
+    polarization_reference: FitsPolarizationReference | None = None,
+    polarization_position_angle: str = "north_through_east",
+    beam_convolved: bool | None = None,
     frequencies: np.ndarray | None = None,
     region: SkyRegion | None = None,
     brightness_conversion: str = "rayleigh-jeans",
@@ -458,10 +1166,11 @@ def load_fits_image(
     provenance: SkyProvenance | None = None,
     nested: bool = False,
 ) -> SkyModel:
-    """Load a FITS image and reproject to HEALPix multi-frequency maps.
+    """Load a FITS image as a HEALPix map or as one point source per pixel.
 
     Supports 2D images (single frequency, Stokes I), 3D cubes
-    (frequency axis), and 4D cubes (Stokes + frequency).
+    (frequency axis), and 4D cubes (Stokes + frequency). See the module
+    docstring for the two routes, the frame and polarization rules.
 
     The header ``BUNIT`` is required and is parsed with
     :mod:`astropy.units` (see
@@ -470,39 +1179,114 @@ def load_fits_image(
     (``Jy/sr``, ``MJy/sr``, ``Jy/beam``, ``mJy/beam``, ``uJy/beam``,
     ``Jy/pixel``) is scaled exactly onto its canonical unit. A missing, empty
     or unrecognised ``BUNIT`` raises ``ValueError``; it is never assumed to be
-    Kelvin.
+    Kelvin. ``Jy/pixel`` is converted with each pixel's own projected solid
+    angle; ``Jy/beam`` with the beam area ``pi BMAJ BMIN / (4 ln 2)``.
 
     Parameters
     ----------
     filename : str
         Path to the FITS file.
-    nside : int, default 128
-        HEALPix NSIDE parameter.
+    representation : {"healpix_map", "point_sources"}
+        The route; required, no default.
+    nside : int, optional
+        HEALPix NSIDE; required on the HEALPix route, refused on the other.
+    resampling : {"flux_conserving", "interpolate"}, optional
+        The HEALPix route's method; required there, refused on the other.
+    resolution_limit : float, optional
+        Smallest accepted image resolution, in HEALPix pixel widths, on the
+        HEALPix route (refused on the other). Omitted, it is the method's
+        starting value in :data:`RESOLUTION_LIMIT_STARTING_VALUES`.
+    output_frame : {"icrs", "galactic", "native"}, optional
+        HEALPix frame; required for an image that is not ICRS, refused on the
+        point-source route (point sources are ICRS).
+    polarization_reference : {"frame_north", "image_vertical"}, optional
+        What the image's Q/U angle is measured from; required for a linearly
+        polarized image, refused for an image without linear polarization.
+    polarization_position_angle : {"north_through_east", "north_through_west"}
+        The sense of the image's Q/U angle, as a source's
+        ``tangent_polarization_frame.position_angle`` declares it; a
+        ``north_through_west`` image has its U negated before the basis
+        rotation. The configuration passes the declared value.
+    beam_convolved : bool, optional
+        Must be ``True`` for a ``Jy/beam`` image (the statement that the
+        pixels carry the restoring-beam blur); refused for any other unit.
     frequencies : np.ndarray, optional
         Observation frequencies in Hz. Required if the FITS file has no
         frequency axis.
     region : SkyRegion, optional
-        Spatial filter applied after reprojection.
+        Spatial filter applied after loading.
     brightness_conversion : str, default "rayleigh-jeans"
         Conversion method: "planck" or "rayleigh-jeans".
     precision : PrecisionConfig
         Precision configuration.
+    memmap_path : str, optional
+        Scratch directory for the HEALPix cube; HEALPix route only.
+    provenance : SkyProvenance, optional
+        Replaces the inferred provenance.
     nested : bool, default False
-        Return the output HEALPix payload in NEST order. The default remains
-        RING order.
+        Return the HEALPix payload in NEST order; HEALPix route only.
 
     Returns
     -------
     SkyModel
-        In ``healpix_map`` mode.
+        In ``healpix_map`` or ``point_sources`` mode.
 
     Raises
     ------
     ValueError
-        If ``BUNIT`` is missing, empty, unparseable or not a brightness unit,
-        or a Jy/beam image lacks ``BMAJ``/``BMIN``.
+        On a missing or refused statement (see above), a resolution finer
+        than ``resolution_limit`` on the HEALPix route, a missing, empty,
+        unparseable or non-brightness ``BUNIT``, a Jy/beam image without
+        ``BMAJ``/``BMIN``, a frame astropy cannot name, or a polarized image
+        in a frame without an exact basis rotation.
     """
     from ..containers.model import SkyModel
+
+    _require_choice(representation, FITS_REPRESENTATIONS, label="representation")
+    _require_choice(
+        polarization_position_angle,
+        _POSITION_ANGLES,
+        label="polarization_position_angle",
+    )
+    healpix_route = representation == "healpix_map"
+    if healpix_route:
+        if nside is None:
+            raise ValueError(
+                "fits_image with representation 'healpix_map' requires nside."
+            )
+        if resampling is None:
+            raise ValueError(
+                "fits_image with representation 'healpix_map' requires resampling: "
+                "'flux_conserving' (each HEALPix pixel holds the image flux it "
+                "contains, total flux conserved) or 'interpolate' (each HEALPix "
+                "pixel takes the image brightness at its centre)."
+            )
+        _require_choice(resampling, FITS_RESAMPLINGS, label="resampling")
+        if resolution_limit is not None and not _positive_finite(resolution_limit):
+            raise ValueError(
+                f"resolution_limit must be a positive finite number, got "
+                f"{resolution_limit!r}."
+            )
+    else:
+        refused = [
+            name
+            for name, value in (
+                ("nside", nside),
+                ("resampling", resampling),
+                ("resolution_limit", resolution_limit),
+                ("output_frame", output_frame),
+                ("memmap_path", memmap_path),
+            )
+            if value is not None
+        ]
+        if nested:
+            refused.append("nested")
+        if refused:
+            raise ValueError(
+                "fits_image with representation 'point_sources' does not take "
+                f"{', '.join(refused)}: those belong to the HEALPix route, and "
+                "point sources are always ICRS."
+            )
 
     try:
         from reproject import reproject_to_healpix
@@ -537,63 +1321,131 @@ def load_fits_image(
         header=header,
         data=data,
         frequencies=frequencies,
-        nside=nside,
         filename=filename,
     )
-    obs_freqs, stokes_rows = _reproject_fits_stokes(
-        data=data,
-        spec=spec,
-        nside=nside,
-        frequencies=frequencies,
-        brightness_conversion=brightness_conversion,
-        filename=filename,
-        reproject_to_healpix=reproject_to_healpix,
-        nested=nested,
+    _require_beam_statement(beam_convolved, spec, filename=filename)
+    planes = _stokes_planes(spec)
+    linear = _has_linear_polarization(data, spec, planes)
+    reference = _require_polarization_reference(
+        polarization_reference, linear=linear, filename=filename
     )
+    negate_u = linear and polarization_position_angle == "north_through_west"
+    statements = [f"representation={representation}"]
 
-    hpx_inds = np.arange(hp.nside2npix(nside), dtype=np.int64) if nested else None
-    healpix = build_healpix_from_stokes_cube(
-        stokes_rows=stokes_rows,
-        nside=nside,
-        frequencies=obs_freqs,
-        coordinate_frame="icrs",
-        hpx_inds=hpx_inds,
-        region=None,
-        precision=precision,
-        memmap_path=memmap_path,
-        ordering="nest" if nested else "ring",
-    )
+    if healpix_route:
+        assert nside is not None and resampling is not None
+        target = _resolve_output_frame(output_frame, spec, filename=filename)
+        limit = (
+            float(resolution_limit)
+            if resolution_limit is not None
+            else RESOLUTION_LIMIT_STARTING_VALUES[resampling]
+        )
+        from ..support.precision import get_sky_storage_dtype
 
-    sky = SkyModel(
-        healpix=healpix,
-        model_name=f"fits:{filename.split('/')[-1]}",
-        brightness_conversion=brightness_conversion,
-        precision=precision,
-    )
+        n_channels = len(_resolve_fits_output_frequencies(spec, frequencies)[0])
+        n_planes = (
+            1 + (2 if linear else 0) + (1 if any(n == "V" for _, n in planes) else 0)
+        )
+        _check_resolution(
+            spec=spec,
+            nside=nside,
+            limit=limit,
+            n_channels=n_channels,
+            n_planes=n_planes,
+            itemsize=get_sky_storage_dtype(precision, "healpix_maps").itemsize,
+            filename=filename,
+        )
+        resolution, _ = _resolution_rad(spec)
+        statements += [
+            f"nside={nside}",
+            f"output_frame={output_frame if output_frame is not None else 'icrs'}"
+            f" ({target})",
+            f"resampling={resampling}",
+            f"resolution_limit={limit:g} (resolution {resolution:.6g} rad from "
+            f"{'BMIN' if spec.beam_fwhm_rad is not None else 'pixel scale'}, "
+            f"{resolution / _healpix_width_rad(nside):.6g} HEALPix pixel widths)",
+        ]
+        obs_freqs, stokes_rows = _healpix_stokes_rows(
+            data=data,
+            spec=spec,
+            planes=[(si, n) for si, n in planes if linear or n not in ("Q", "U")],
+            nside=nside,
+            target=target,
+            resampling=resampling,
+            frequencies=frequencies,
+            brightness_conversion=brightness_conversion,
+            reference=reference,
+            negate_u=negate_u,
+            filename=filename,
+            reproject_to_healpix=reproject_to_healpix,
+            nested=nested,
+        )
+        hpx_inds = np.arange(hp.nside2npix(nside), dtype=np.int64) if nested else None
+        healpix = build_healpix_from_stokes_cube(
+            stokes_rows=stokes_rows,
+            nside=nside,
+            frequencies=obs_freqs,
+            coordinate_frame=target,
+            hpx_inds=hpx_inds,
+            region=None,
+            precision=precision,
+            memmap_path=memmap_path,
+            ordering="nest" if nested else "ring",
+        )
+        sky = SkyModel(
+            healpix=healpix,
+            model_name=f"fits:{os.path.basename(filename)}",
+            brightness_conversion=BrightnessConversion(brightness_conversion),
+            precision=precision,
+        )
+        summary = f"HEALPix nside={nside} ({target}), {len(obs_freqs)} freq channels"
+    else:
+        sky, n_sources = _load_point_sources(
+            data=data,
+            spec=spec,
+            planes=planes,
+            frequencies=frequencies,
+            brightness_conversion=brightness_conversion,
+            reference=reference,
+            negate_u=negate_u,
+            filename=filename,
+            precision=precision,
+        )
+        summary = f"{n_sources} point sources (one per nonzero pixel)"
+
+    if reference is not None:
+        statements.append(f"polarization_reference={reference}")
+        if negate_u:
+            statements.append("polarization_position_angle=north_through_west")
+    if spec.is_jy_beam:
+        statements.append("beam_convolved=true")
 
     if region is not None:
-        # FITS reprojection always builds the full ICRS HEALPix grid first;
-        # keep the single existing model-level crop here to avoid double-cropping.
         sky = sky.filter_region(region)
+    if healpix_route and reference is not None:
+        # Q/U are IAU North-through-East in the basis of the output frame now;
+        # the identity is attached after any crop, which rebuilds the payload.
+        from ..containers._polarization_materialization import (
+            complete_model_native_identity,
+        )
 
-    logger.info(
-        f"Loaded FITS image {filename} -> HEALPix nside={nside}, "
-        f"{len(obs_freqs)} freq channels"
-    )
+        assert sky.healpix is not None
+        sky = complete_model_native_identity(
+            sky,
+            source_profile="radiosim_ne_iau_v1",
+            tangent_frame=TangentPolarizationFrame.canonical(
+                sky.healpix.coordinate_frame
+            ),
+        )
+
+    logger.info(f"Loaded FITS image {filename} -> {summary}")
 
     if provenance is None:
-        inferred = _infer_fits_provenance(header=header, spec=spec, filename=filename)
-        if region is not None:
-            # The crop above made this partial-sky; align the coverage fields.
-            coverage = coverage_provenance(is_full_sky=False, region=region)
-            inferred = SkyProvenance(
-                angular_resolution_rad=inferred.angular_resolution_rad,
-                sky_coverage=coverage.sky_coverage,
-                coverage_fraction=coverage.coverage_fraction,
-                coverage_footprint=coverage.coverage_footprint,
-                notes=inferred.notes,
-            )
-        provenance = inferred
-
-    sky = sky.replace(provenance=provenance)
-    return sky
+        provenance = _infer_fits_provenance(
+            spec=spec,
+            filename=filename,
+            full_sky=healpix_route,
+            region=region,
+            statement=", ".join(statements),
+        )
+    return sky.replace(provenance=provenance)

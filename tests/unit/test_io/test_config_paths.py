@@ -252,9 +252,10 @@ def test_parameter_paths_use_captured_invocation_directory(tmp_path, monkeypatch
 def test_builtin_scalar_file_sources_use_registry_path_metadata(tmp_path, kind):
     input_file = tmp_path / f"{kind}.dat"
     input_file.touch()
+    extra = {"representation": "point_sources"} if kind == "fits_image" else {}
     data = valid_config_mapping(
         tmp_path,
-        sky_sources=[{"kind": kind, "filename": input_file.name}],
+        sky_sources=[{"kind": kind, "filename": input_file.name, **extra}],
     )
 
     bundle = resolve_config(

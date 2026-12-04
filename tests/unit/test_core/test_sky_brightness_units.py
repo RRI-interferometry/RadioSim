@@ -65,6 +65,28 @@ def _tan_pixel_sr() -> float:
     return math.radians(CDELT_DEG) ** 2
 
 
+def _tan_pixel_areas(n: int = 16, crpix: float = 8.0) -> np.ndarray:
+    """Exact solid angles of the TAN image's pixels (independent oracle).
+
+    The gnomonic area element is ``dx dy / (1 + x^2 + y^2)^(3/2)``; its
+    x-integral is closed form, the y-integral 40-point Gauss-Legendre.
+    """
+    c = math.radians(CDELT_DEG)
+    nodes, weights = np.polynomial.legendre.leggauss(40)
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float64)
+    x1 = c * (xx + 1 - crpix - 0.5)
+    x2 = x1 + c
+    y1 = c * (yy + 1 - crpix - 0.5)
+    y2 = y1 + c
+    total = np.zeros((n, n))
+    for node, weight in zip(nodes, weights, strict=True):
+        y = 0.5 * (y1 + y2) + 0.5 * (y2 - y1) * node
+        a2 = 1.0 + y * y
+        inner = x2 / (a2 * np.sqrt(a2 + x2 * x2)) - x1 / (a2 * np.sqrt(a2 + x1 * x1))
+        total += 0.5 * (y2 - y1) * weight * inner
+    return total
+
+
 def _expected_kelvin(value: float, oracle_unit: str, freq_hz: float) -> float:
     """Independent oracle for one uniform FITS pixel value in ``oracle_unit``.
 
@@ -103,9 +125,17 @@ def _celestial_header(header: fits.Header) -> None:
 
 
 def _write_uniform_image(
-    tmp_path: Path, *, bunit: str | None, value: float, stem: str
+    tmp_path: Path,
+    *,
+    bunit: str | None,
+    value: float,
+    stem: str,
+    pixel_weights: np.ndarray | None = None,
 ) -> str:
-    hdu = fits.PrimaryHDU(np.full((16, 16), value, dtype=np.float64))
+    data = np.full((16, 16), value, dtype=np.float64)
+    if pixel_weights is not None:
+        data = data * pixel_weights
+    hdu = fits.PrimaryHDU(data)
     header = hdu.header
     _celestial_header(header)
     header["RESTFRQ"] = FREQ_HZ
@@ -124,10 +154,23 @@ def _covered_values(row: np.ndarray) -> np.ndarray:
     return covered
 
 
+def _is_jy_beam(path: str) -> bool:
+    """Whether the file's BUNIT parses as Jy/beam (needs beam_convolved)."""
+    try:
+        unit = parse_brightness_unit(fits.getheader(path).get("BUNIT"), source=path)
+    except ValueError:
+        return False
+    return unit.kind == "Jy/beam"
+
+
 def _load(path: str, precision: PrecisionConfig):
     return load_fits_image(
         path,
+        representation="healpix_map",
         nside=NSIDE,
+        resampling="interpolate",
+        resolution_limit=1e-3,
+        beam_convolved=True if _is_jy_beam(path) else None,
         brightness_conversion="rayleigh-jeans",
         precision=precision,
     )
@@ -137,11 +180,23 @@ def _assert_family(
     tmp_path: Path,
     precision: PrecisionConfig,
     cases: list[tuple[str, float, str]],
+    *,
+    per_pixel_flux: bool = False,
 ) -> None:
-    """Each case is ``(BUNIT written to the file, pixel value, oracle unit)``."""
+    """Each case is ``(BUNIT written to the file, pixel value, oracle unit)``.
+
+    ``per_pixel_flux`` writes a flux per pixel (Jy/pixel) as ``value`` times
+    the pixel's exact solid angle over ``_tan_pixel_sr()``, so the sky's
+    surface brightness is the same everywhere: ``value / _tan_pixel_sr()``.
+    """
+    weights = _tan_pixel_areas() / _tan_pixel_sr() if per_pixel_flux else None
     for index, (bunit, value, oracle_unit) in enumerate(cases):
         path = _write_uniform_image(
-            tmp_path, bunit=bunit, value=value, stem=f"image_{index}"
+            tmp_path,
+            bunit=bunit,
+            value=value,
+            stem=f"image_{index}",
+            pixel_weights=weights,
         )
         sky = _load(path, precision)
         assert sky.healpix is not None
@@ -207,6 +262,7 @@ def test_fits_jy_per_pixel_bunits_scale_si_prefixes(tmp_path, precision):
             ("JY/PIXEL", 2.5, "Jy/pixel"),
             ("mJy/pixel", 2.5, "mJy/pixel"),
         ],
+        per_pixel_flux=True,
     )
 
 

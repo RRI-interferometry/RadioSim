@@ -52,6 +52,7 @@ __all__ = [
     "IcrsPointFrame",
     "UnsupportedPointFrameError",
     "frame_label",
+    "frame_north_position_angle",
     "point_frame_to_icrs",
 ]
 
@@ -221,12 +222,30 @@ def _pushed_position_angle(
     )
 
 
-def _file_north_position_angle(
+def frame_north_position_angle(
     frame: Any,
     ra_rad: npt.NDArray[np.float64],
     dec_rad: npt.NDArray[np.float64],
 ) -> tuple[npt.NDArray[np.float64] | None, str | None]:
-    """Return file North's ICRS position angle, or ``None`` and the reason."""
+    """Return the ICRS position angle of a frame's local North.
+
+    Parameters
+    ----------
+    frame : astropy coordinate frame with data
+        The directions, stored in their own frame (FK5, FK4, Galactic, ...).
+    ra_rad, dec_rad : ndarray
+        The same directions in ICRS, radians, one per entry of ``frame``.
+
+    Returns
+    -------
+    tuple
+        ``(angle, None)``, where ``angle`` is the position angle of the
+        frame's local North at each direction, measured North through East
+        in the ICRS tangent basis (``Q + iU`` in the frame's basis gains
+        ``exp(2i angle)`` in the ICRS basis); or ``(None, reason)`` when the
+        frame's transform to ICRS has no exact pushforward (see the module
+        docstring).
+    """
     from astropy.coordinates import (
         FK4,
         ICRS,
@@ -400,7 +419,7 @@ def point_frame_to_icrs(skycoord: Any, *, filename: str) -> IcrsPointFrame:
             f"{label}, which astropy cannot transform to ICRS: {exc}"
         ) from exc
 
-    angle, reason = _file_north_position_angle(
+    angle, reason = frame_north_position_angle(
         frame, np.atleast_1d(ra_rad), np.atleast_1d(dec_rad)
     )
     return IcrsPointFrame(
