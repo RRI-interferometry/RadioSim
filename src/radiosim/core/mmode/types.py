@@ -109,7 +109,11 @@ SCALAR_BLOCK_TABLE_DOMAIN: Final = "radiosim.mmode-packed-block-table.v1"
 #: ``-2`` harmonics and converges only as ``1/l`` in the spin ``+2`` ones, and
 #: so does the transfer's ``K^Q - i K^U`` with the opposite pairing.  Each
 #: field is therefore paired with the harmonics of its own spin
-#: (``radiosim.shaw-polarized-harmonics.v2``).
+#: (``radiosim.shaw-polarized-harmonics.v2``).  The spin labels are this
+#: package's: ``spin_ylm(s)`` equals the Goldberg et al. (1967) harmonic of
+#: spin ``-s`` (to 7.3e-16 for ``l = 2..6``), so the package's spin ``-2`` is
+#: spin ``+2`` in Goldberg's and the usual CMB labelling, where ``Q + i U`` has
+#: spin ``+2``.  The physics is the same; only the label's sign differs.
 FIELD_ORDER: Final[tuple[str, ...]] = ("I", "+2", "-2", "V")
 SPIN_ORDER: Final[tuple[int, ...]] = (0, -2, 2, 0)
 

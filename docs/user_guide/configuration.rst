@@ -196,6 +196,10 @@ with ``simulator: rime``. An absent block never changes a direct run.
 The three convention fields are required exact literals, so a document cannot
 select an unreviewed forward model, frame or harmonic convention by spelling a
 different string. Integers are strict and booleans are not integers.
+``radiosim.shaw-polarized-harmonics.v2`` expands ``Q_H + i U_H`` in the
+harmonics the package labels spin ``-2``; the package's ``spin_ylm(s)`` is the
+Goldberg et al. (1967) harmonic of spin ``-s``, so in the usual CMB labelling
+this is the spin ``+2`` expansion, where ``Q + i U`` has spin ``+2``.
 ``working_memory_bytes`` is a strict positive integer used only for
 deterministic scheduling; it does not enter the scientific fingerprint, while
 the resolved chunk schedule and the measured peak do enter provenance.

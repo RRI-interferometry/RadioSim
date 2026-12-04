@@ -93,7 +93,11 @@ Added
     ``lmax = 24``) the polarized short dipole missed by 1.3e-2 with the old
     pairing and agrees to 2.6e-13 with the new; the unpolarized one agrees to
     3.7e-14 either way. Point-source results converge to the same limit under
-    both pairings, the old one slowly.
+    both pairings, the old one slowly. The spin labels are the package's own:
+    its ``spin_ylm(s)`` is the Goldberg et al. (1967) harmonic of spin ``-s``
+    (agreement 7.3e-16 for ``l = 2`` to 6), so the package's spin ``-2`` is
+    spin ``+2`` in Goldberg's and the usual CMB labelling, where ``Q + i U``
+    has spin ``+2``; the physics is the same.
   - **Horizon-free tier for** ``ludwig3``. The truncation gate's horizon-free
     shell samples a beam at ``abs(alt)``; for a ``ludwig3`` antenna it now also
     multiplies the response by ``1 - (1 - u)**8``, exactly 1 on the visible sky

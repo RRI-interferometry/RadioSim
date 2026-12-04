@@ -2120,9 +2120,10 @@ class SolverExecutionConfig(StrictFrozenModel):
 RETIRED_MMODE_HARMONIC_CONVENTION: Final = "radiosim.shaw-polarized-harmonics.v1"
 RETIRED_MMODE_HARMONIC_CONVENTION_MESSAGE: Final = (
     "execution.mmode.harmonic_convention 'radiosim.shaw-polarized-harmonics.v1' "
-    "is retired: it expanded Q_H + i U_H in spin +2 harmonics, which a smooth "
-    "polarization field converges in only as 1/l. Write "
-    "'radiosim.shaw-polarized-harmonics.v2' (Q_H + i U_H in spin -2)."
+    "is retired: it expanded Q_H + i U_H in the harmonics this package labels "
+    "spin +2, which a smooth polarization field converges in only as 1/l. Write "
+    "'radiosim.shaw-polarized-harmonics.v2' (Q_H + i U_H in the package's spin "
+    "-2 harmonics, which are Goldberg's and the usual CMB labelling's spin +2)."
 )
 
 

@@ -2059,7 +2059,9 @@ change:
 - **Write `harmonic_convention: radiosim.shaw-polarized-harmonics.v2`** in
   `execution.mmode`; `v1` is rejected with a message naming `v2`. The linear field `Q_H + i U_H` is now
   expanded in spin `-2` harmonics, which a smooth polarization field is
-  band-limited in. Packed polarized coefficients from `v1` are not
+  band-limited in. The label is the package's: its `spin_ylm(s)` is the
+  Goldberg et al. (1967) harmonic of spin `-s`, so this is spin `+2` in the
+  usual CMB labelling. Packed polarized coefficients from `v1` are not
   interchangeable with `v2` ones.
 - **Polarized `rime` results move slightly too**: both solvers now transport Q
   and U by the physical rotation of the catalogue basis (the rotation part of
