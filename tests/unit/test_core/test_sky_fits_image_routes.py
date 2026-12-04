@@ -1017,3 +1017,47 @@ def test_config_hands_the_declared_sense_to_the_loader(tmp_path: Path) -> None:
     assert request.options["polarization_reference"] == "frame_north"
     assert request.tangent_polarization_frame is not None
     assert request.tangent_polarization_frame["position_angle"] == "north_through_east"
+
+
+@pytest.mark.parametrize("output_frame", ["icrs", "galactic"])
+def test_region_crop_of_a_polarized_map_keeps_its_frame(
+    galactic_iqu: str, output_frame: str
+) -> None:
+    """The canonical frame is attached after the crop (attaching it first
+    made the crop fail with a native-identity mismatch)."""
+    from radiosim.core.sky import SkyRegion
+
+    region = SkyRegion.sky_circle(264.0, 35.0, 3.0)
+    sky = load_fits_image(
+        galactic_iqu,
+        representation="healpix_map",
+        nside=64,
+        resampling="flux_conserving",
+        resolution_limit=0.2,
+        output_frame=output_frame,
+        polarization_reference="frame_north",
+        region=region,
+        frequencies=FREQ,
+        precision=P,
+    )
+    hpx = sky.healpix
+    assert hpx is not None and hpx.is_sparse
+    assert hpx.tangent_polarization_frame is not None
+    assert hpx.tangent_polarization_frame.coordinate_frame == output_frame
+    points = load_fits_image(
+        galactic_iqu,
+        representation="point_sources",
+        polarization_reference="frame_north",
+        frequencies=FREQ,
+        precision=P,
+    ).point
+    cropped = load_fits_image(
+        galactic_iqu,
+        representation="point_sources",
+        polarization_reference="frame_north",
+        region=region,
+        frequencies=FREQ,
+        precision=P,
+    ).point
+    inside = region.contains(points.ra_rad, points.dec_rad)
+    assert cropped.ra_rad.size == int(np.count_nonzero(inside)) > 100

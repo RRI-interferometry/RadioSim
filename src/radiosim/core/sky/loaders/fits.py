@@ -1390,17 +1390,6 @@ def load_fits_image(
             brightness_conversion=BrightnessConversion(brightness_conversion),
             precision=precision,
         )
-        if reference is not None:
-            # Q/U are IAU North-through-East in the basis of ``target`` now.
-            from ..containers._polarization_materialization import (
-                complete_model_native_identity,
-            )
-
-            sky = complete_model_native_identity(
-                sky,
-                source_profile="radiosim_ne_iau_v1",
-                tangent_frame=TangentPolarizationFrame.canonical(target),
-            )
         summary = f"HEALPix nside={nside} ({target}), {len(obs_freqs)} freq channels"
     else:
         sky, n_sources = _load_point_sources(
@@ -1425,6 +1414,21 @@ def load_fits_image(
 
     if region is not None:
         sky = sky.filter_region(region)
+    if healpix_route and reference is not None:
+        # Q/U are IAU North-through-East in the basis of the output frame now;
+        # the identity is attached after any crop, which rebuilds the payload.
+        from ..containers._polarization_materialization import (
+            complete_model_native_identity,
+        )
+
+        assert sky.healpix is not None
+        sky = complete_model_native_identity(
+            sky,
+            source_profile="radiosim_ne_iau_v1",
+            tangent_frame=TangentPolarizationFrame.canonical(
+                sky.healpix.coordinate_frame
+            ),
+        )
 
     logger.info(f"Loaded FITS image {filename} -> {summary}")
 
