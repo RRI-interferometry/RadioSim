@@ -2029,9 +2029,9 @@ change little between neighbours.
 
 The piecewise spectrum, bounds and polarization table are evaluated by the one
 evaluator that the rime solver and every host consumer use (the solver
-evaluates them once per run on the simulated channels). ``execution.simulator:
-mmode`` refuses them by name (``mmode_piecewise_spectrum``,
-``mmode_polarization_table``) until the combined m-mode change supports them.
+evaluates them once per run on the simulated channels), and
+``execution.simulator: mmode`` evaluates them with it at every channel too, so
+the two solvers see the same Stokes values.
 
 Native storage of the full point spectrum
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

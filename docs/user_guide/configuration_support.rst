@@ -131,13 +131,14 @@ Set phase centres are also not implemented; worker policy is configurable
 through ``execution.sky_loading`` and ``execution.solver``.
 
 The registered ``mmode`` forward model supports point and Gaussian sources with
-simple power-law spectra, scalar beams (aperture physics included), full-efield
+power-law or piecewise power-law spectra (validity bounds, polarization tables
+and a rotation measure included), scalar beams (aperture physics included), full-efield
 beams (``short_dipole`` and BeamFITS under ``uvbeam_peak_common_v1``), the
 three receptor frames, and no optional Jones terms. At ``run()``, after setup
 but before solver computation, ``UnsupportedConfigError`` rejects
 HEALPix-bearing skies, optional Jones inventories, sampled per-channel Stokes
 spectra, log-polynomial and ordinary-polynomial (BBS ``LogarithmicSI=false``)
-spectra, nonzero intrinsic RM, ``beams.squint``, malformed source shapes, and
+spectra, ``beams.squint``, malformed source shapes, and
 Gaussian sources too extended for their tangent plane. See
 :doc:`configuration` for the exact issue codes. Use ``rime`` for these inputs,
 except a malformed source shape, which needs correcting.

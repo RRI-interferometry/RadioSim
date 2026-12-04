@@ -326,9 +326,11 @@ allocation, output-path creation, or any harmonic work. A polarized source that
 declares no tangent-polarization frame is likewise rejected at config time with
 ``mmode_polarization_frame``.
 
-The public m-mode scope is point and Gaussian sources with simple power-law
-spectra (Q, U and V scaled with Stokes I, or held fixed in Jy on rows marked
-``fixed_polarization_mask``), scalar beams (aperture-physics blockages, support
+The public m-mode scope is point and Gaussian sources with power-law or
+piecewise power-law spectra, with optional validity bounds and a rotation
+measure (Q, U and V scaled with Stokes I, held fixed in Jy on rows marked
+``fixed_polarization_mask``, or read from an independent polarization table;
+every form is evaluated by the evaluator the ``rime`` solver uses), scalar beams (aperture-physics blockages, support
 legs and Zernike surfaces included) and full-efield beams (the analytic
 ``short_dipole`` and BeamFITS under ``uvbeam_peak_common_v1``), every
 ``receptors.frame``, and no optional Jones terms. The following payload checks
@@ -345,9 +347,10 @@ raise ``UnsupportedConfigError`` at ``run()`` rather than at config time:
    * - ``mmode_public_jones``
      - Any nonempty optional Jones chain or baseline-term inventory.
    * - ``mmode_public_spectrum``
-     - Sampled per-channel Stokes spectra, log-polynomial spectra,
-       ordinary-polynomial (BBS ``LogarithmicSI=false``) spectra, or nonzero
-       intrinsic rotation measure. Simple power laws and zero RM remain supported.
+     - Sampled per-channel Stokes spectra, log-polynomial spectra, or
+       ordinary-polynomial (BBS ``LogarithmicSI=false``) spectra. Power laws,
+       piecewise power laws, validity bounds, polarization tables and a
+       rotation measure are supported.
    * - ``mmode_public_beam``
      - ``beams.squint``.
    * - ``mmode_point_morphology_malformed``
@@ -398,6 +401,24 @@ for ``celestial``, ``ludwig3`` and the short dipole; its horizon-free shell was
 ``5.5e-13``, ``1.22e-8`` (limit ``1.40e-8``) and ``7.8e-13`` Jy. ``az_za`` failed
 it: ``4.0e-3`` Jy, from the vortex at the zenith. A run the gate refuses
 publishes nothing.
+
+**A polarized** ``celestial`` **run with a scalar beam converges slowly, and the
+gate does not see it.** The kernel has constant components in a basis that is
+singular at the celestial pole, and at this site the pole is 30.7 deg above
+the horizon, inside the beam. The gate's horizon-free tier compares two
+quadratures of the same harmonic sum, so a slowly converging sum passes it.
+Measured on the fixture above (horizon-free harmonic cube against an
+independent direct sum, largest difference over the largest visibility,
+quadrature ``nside`` 16; ``nside`` 32 gives the same figures to 1e-14): 1.8e-2
+at ``lmax = 16``, 4.6e-3 at 24, 5.7e-3 at 32, 1.1e-3 at 48 and 1.4e-3 at 64,
+against 3.7e-14 at ``lmax = 24`` for the same sky unpolarized and 2.6e-13 for
+it polarized on the short dipole. The independent review measured 5.7e-2,
+1.7e-2, 1.2e-2 and 5.5e-3 at ``lmax`` 16, 24, 32 and 48 on its own fixture (a
+source at Dec -65 deg and higher polarization). The two re-pinned polarized
+characterization families are of this kind. Whether such a run should be
+refused, warned about or caught by a stronger gate is an open owner question;
+until it is answered nothing refuses it, so prefer ``ludwig3`` or a
+full-efield beam for polarized m-mode work.
 
 **Gaussian sources.** A Gaussian is the ``rime`` solver's elliptical Gaussian
 written on the sphere through the orthographic coordinates ``(l, m)`` of its

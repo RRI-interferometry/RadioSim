@@ -1259,8 +1259,8 @@ instantiate rather than silently do nothing: both batched methods are
   `PointSourceData.sampled_at(frequencies)`, and
   `SpectralType.PIECEWISE_POWER_LAW`. A piecewise source's `spectral_index`
   must equal its reference segment's index. `to_pyradiosky` and `write_bbs`
-  refuse these forms; `save_skyh5`/`load_skyh5` keep them. `mmode` refuses
-  them by name.
+  refuse these forms; `save_skyh5`/`load_skyh5` keep them. `mmode` evaluates
+  them with the same evaluator (see the m-mode section of 2026-12-03).
 
 ## Rayleigh-Jeans conversions round once and check their inputs (2026-12-03)
 
@@ -2044,7 +2044,7 @@ the set of services a configuration will actually reach. A custom loader that
 imports a network client and declares no service is now a test failure, not a
 silent one.
 
-## m-mode: receptor frames, full-efield beams, Gaussians and Q/U transport; physical Q/U rotation in both solvers (2026-12-03)
+## m-mode: receptor frames, full-efield beams, Gaussians, Q/U transport and point spectra; physical Q/U rotation in both solvers (2026-12-03)
 
 The `mmode` solver now runs every `receptors.frame`, the analytic `short_dipole`
 and BeamFITS beams under `uvbeam_peak_common_v1`, aperture-physics legs and
@@ -2090,6 +2090,22 @@ change:
 - **`MModeSimulator` API**: `receptor_frame_issues`, `short_dipole_issues`,
   `aperture_physics_issues` and their codes are removed;
   `static_public_capability_issues` lost its `receptors` keyword.
+- **Piecewise power-law spectra, validity bounds, polarization tables and a
+  nonzero rotation measure run under `mmode`** (queue row 103, stage B). The
+  m-mode solver evaluates every point spectrum with the evaluator the `rime`
+  solver uses, at each channel, so the two see the same Stokes values; a
+  channel past a validity bound or outside a table raises `ValueError`, as
+  under `rime`. `mmode_piecewise_spectrum` and `mmode_polarization_table` are
+  no longer raised, and `mmode_public_spectrum` now refuses only sampled,
+  log-polynomial and ordinary-polynomial spectra. Power-law results are
+  unchanged bit for bit apart from the fingerprint.
+- **Polarized `celestial` with a scalar beam converges slowly under `mmode`**
+  when the celestial pole is inside the beam, and the truncation gate does not
+  detect it: 1.8e-2 of the largest visibility at `lmax = 16`, 4.6e-3 at 24,
+  5.7e-3 at 32, 1.1e-3 at 48 and 1.4e-3 at 64 on the test fixture (against an
+  independent direct sum, horizon-free). Prefer `ludwig3` or a full-efield beam
+  for polarized m-mode work until the owner decides how such runs are
+  treated.
 
 ## m-mode refuses aperture-physics legs and surfaces (2026-12-02)
 

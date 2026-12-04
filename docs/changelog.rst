@@ -78,6 +78,29 @@ Added
   - **Fixed polarization.** Rows marked ``fixed_polarization_mask`` (a BBS file
     read with ``polarization_spectrum: fixed``) keep Q, U and V in Jy under
     ``mmode`` too (``mmode_fixed_polarization`` is gone).
+  - **Point spectra (stage B, D29 addenda 3 to 5).** The m-mode solver
+    evaluates every point spectrum with the evaluator the ``rime`` solver uses
+    (``evaluate_point_flux_at_freq``) at each channel: piecewise power laws,
+    validity bounds, polarization tables declared ``intrinsic`` or
+    ``rotated``, and a rotation measure, which is no longer refused.
+    ``mmode_piecewise_spectrum`` and ``mmode_polarization_table`` are gone;
+    ``mmode_public_spectrum`` refuses only sampled, log-polynomial and
+    ordinary-polynomial spectra. A channel past a validity bound or outside a
+    table raises ``ValueError``, as under ``rime``. Measured on three sources
+    (one piecewise with two breaks, bounds and RM 2 rad/m², its 60 MHz
+    reference on a break; one with an intrinsic table and RM 1.5; one with a
+    rotated table and RM 4), four channels (50, 60, 75 and 90 MHz) and the
+    short dipole: the m-mode per-channel Stokes equal ``rime``'s per-channel
+    tables bit for bit; power-law rows keep the earlier m-mode arithmetic bit
+    for bit (64 random rows with fixed-in-Jy rows and a zero RM); the
+    horizon-free cube against an independent direct sum from the closed-form
+    Stokes agrees to 1.1e-13 to 1.5e-13 per channel at ``lmax = 32`` (at 24
+    the 75 and 90 MHz channels miss by 2.0e-12 and 9.4e-11 for every source
+    alike, harmonic truncation of the longer baselines in wavelengths). The
+    public run (``lmax = 16``, quadrature ``nside`` 8) passes the gate
+    (horizon-free shell 1.2e-9 Jy against a 2.1e-8 Jy limit, factor 6.82, 222
+    s) and differs from ``rime`` by 0.190343 Jy, its truncation deficit
+    0.190343 Jy plus 4.0e-7 Jy (largest visibility 2.08 Jy).
   - **Spin pairing (harmonic convention v2).** The linear field
     ``Q_H + i U_H`` is expanded in spin ``-2`` harmonics and its conjugate in
     spin ``+2``; ``execution.mmode.harmonic_convention`` is now
@@ -103,6 +126,20 @@ Added
     multiplies the response by ``1 - (1 - u)**8``, exactly 1 on the visible sky
     and zero at the antipode of the boresight, where Ludwig's frame is
     singular.
+  - **A polarized** ``celestial`` **run with a scalar beam converges slowly**,
+    whichever pairing, and the gate does not see it: the kernel has constant
+    components in a basis singular at the celestial pole, which at this
+    fixture's site is 30.7 deg above the horizon, inside the beam, and the
+    gate's horizon-free tier compares two quadratures of the same sum. Its
+    horizon-free harmonic cube against an independent direct sum (quadrature
+    ``nside`` 16; ``nside`` 32 gives the same to 1e-14) misses by 1.8e-2 of
+    the largest visibility at ``lmax = 16``, 4.6e-3 at 24, 5.7e-3 at 32,
+    1.1e-3 at 48 and 1.4e-3 at 64, against 3.7e-14 unpolarized and 2.6e-13
+    for the polarized short dipole at 24; the independent review measured
+    5.7e-2, 1.7e-2, 1.2e-2 and 5.5e-3 at 16, 24, 32 and 48 on its own fixture.
+    The two re-pinned polarized characterization families are of this kind.
+    Nothing refuses or flags such a run yet: whether to refuse, warn or
+    strengthen the gate is an open owner question (review finding N1).
 
   Measured on a three-antenna fixture (baselines 4.0, 3.4 and 3.9 m, 2.5 m
   dishes, 50 MHz, latitude -30.7 deg, two circumpolar sources at declinations
@@ -147,14 +184,16 @@ Added
     Gaussian run costs more: 1039 s against about 200 s for the same sources
     as points, every quadrature point being a direction of the certificate.
   - **Characterization pins moved** (``scientific_sha256``, osx-arm64-py311):
-    ``mmode_single_scalar_mode`` ``3bb674a9...`` to ``31a97308...``,
-    ``mmode_point_stokes_i`` ``aa1fb642...`` to ``e6ac69ea...``,
-    ``mmode_point_full_stokes`` ``e10c8bb8...`` to ``7e15be5f...``,
-    ``mmode_circular_receptor`` ``1e68c61d...`` to ``c9a6058a...``; and the
+    ``mmode_single_scalar_mode`` ``3bb674a9...`` to ``15f0fa9d...``,
+    ``mmode_point_stokes_i`` ``aa1fb642...`` to ``0b91f414...``,
+    ``mmode_point_full_stokes`` ``e10c8bb8...`` to ``b2413b0a...``,
+    ``mmode_circular_receptor`` ``1e68c61d...`` to ``d5cb1c37...``; and the
     point-only run of ``test_mmode_point_shapes.py`` ``ae648cc8...`` to
-    ``d7617fc6...``. The two scalar families' cubes and gate statistics are
+    ``8b448309...``. The two scalar families' cubes and gate statistics are
     unchanged (the Stokes-I family cube is bit-identical); the two polarized
     families' cubes move by 1.3e-2 and 1.4e-2 of their largest visibility.
+    Stage B moved none of these cubes (each is bit-identical to stage A's);
+    the digests moved through the solver's source bytes alone.
 
 - **Breaking:** the receptor frame of a scalar beam is one array-wide setting,
   ``receptors.frame``: ``celestial``, ``az_za`` or ``ludwig3``, with no default
@@ -281,9 +320,10 @@ Added
   indices, bounds, the table with its declaration and the rotation measure
   bit for bit; ``to_pyradiosky`` and ``write_bbs`` refuse it.
   The observability planner evaluates the piecewise form too.
-  ``execution.simulator: mmode`` refuses it by name
-  (``mmode_piecewise_spectrum``, ``mmode_polarization_table``); m-mode
-  support comes with queue row 103. ``SpectralType`` gains
+  ``execution.simulator: mmode`` evaluates both forms with the same
+  evaluator (see the m-mode entry). ``SkySolveRequest`` and
+  ``Simulator.source_arrays`` carry the two blocks as copies whose arrays are
+  read-only snapshots, like every other column. ``SpectralType`` gains
   ``PIECEWISE_POWER_LAW``, and ``SourceArrays`` gains the keys ``piecewise``
   and ``polarization_table``.
 

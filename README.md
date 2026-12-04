@@ -34,8 +34,9 @@ The current `Simulator` path supports:
 - point-source, HEALPix, or `hybrid` (summed point + HEALPix) direct-sum
   simulation;
 - the `execution.simulator: mmode` full-sidereal m-mode forward model
-  (scalar and full Stokes) for point-source skies with simple power-law
-  spectra, scalar beams, and no optional Jones terms, computed on NumPy;
+  (scalar and full Stokes) for point and Gaussian skies with power-law or
+  piecewise power-law spectra, scalar and full-efield beams, every receptor
+  frame, and no optional Jones terms, computed on NumPy;
 - a typed `jones:` section carrying gains (G), bandpass (B), cable reflection
   (Rc), instrumental delay (Kd), cross-hand phase and delay (X), polarization
   leakage (D), troposphere (T), ionosphere (Z), and the two
