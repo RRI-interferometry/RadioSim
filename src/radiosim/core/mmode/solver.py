@@ -144,7 +144,8 @@ HORIZON_FREE_L2_LIMIT: Final[float] = 1e-8
 CONVERGENCE_FACTOR_FLOOR: Final[float] = 2.0
 
 #: Tier 1c's tail floor.  Unless the horizon-free truncation residual at
-#: ``lmax`` is already within the tier-1a limit, it must fall from ``lmax`` to
+#: ``lmax`` is already at most ``HORIZON_FREE_RELATIVE_LIMIT`` of the largest
+#: horizon-free direct visibility, it must fall from ``lmax`` to
 #: ``lcheck`` by at least ``max((lcheck / lmax) ** HORIZON_FREE_TAIL_ORDER,
 #: HORIZON_FREE_TAIL_FACTOR_MINIMUM)``.  A kernel that is smooth on the sphere
 #: converges faster than any power of ``l``; the ``ludwig3`` window of the
