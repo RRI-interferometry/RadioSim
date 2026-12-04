@@ -23,9 +23,15 @@ from ..containers import (
     TangentPolarizationFrame,
 )
 from ..containers.point import POSITION_ANGLE_NORTH_THROUGH_WEST
+from ..operations.frame_conversion import (
+    HealpixFrame,
+    require_healpix_frame,
+    require_working_nside,
+    resample_stokes_to_frame,
+    warn_if_working_below_output,
+)
 from ..registry import DIFFUSE_MODELS, diffuse_sky_loader_registration, loader_registry
 from ..support.frequencies import validate_observation_frequencies
-from ..support.healpy import healpy_rotator
 from ..support.healpy import lazy_healpy as hp
 from ..support.provenance_coverage import coverage_provenance
 from ._healpix_builder import build_healpix_from_stokes_cube
@@ -188,7 +194,9 @@ def load_diffuse_sky(
     basemap: str | None = None,
     interpolation: str | None = None,
     *,
+    output_frame: HealpixFrame,
     precision: PrecisionConfig,
+    working_nside: int | None = None,
     region: SkyRegion | None = None,
     memmap_path: str | None = None,
     brightness_conversion: str = "rayleigh-jeans",
@@ -209,6 +217,19 @@ def load_diffuse_sky(
         HEALPix NSIDE resolution.
     frequencies : np.ndarray, optional
         Explicit ordered observation frequencies in Hz.
+    output_frame : {"icrs", "galactic"}
+        Required; no default. pygdsm writes every model on Galactic HEALPix
+        pixels. ``"galactic"`` keeps them: the native map is averaged down to
+        ``nside`` (``healpy.ud_grade``) with no rotation and no interpolation,
+        and the map is labelled Galactic. ``"icrs"`` rotates the map into ICRS
+        at ``working_nside`` with astropy's Galactic-to-ICRS matrix (bilinear
+        pixel rotation, :func:`radiosim.core.sky.rotate_scalar_map`), then
+        averages it down to ``nside``. See :func:`convert_healpix_frame` for
+        moving a Galactic map to ICRS later.
+    working_nside : int or None, default=None
+        NSIDE the native map is set to before rotation (``"icrs"``) or before
+        the final average (both routes). ``None`` uses the model's native
+        NSIDE (GSM2008 and Haslam 512, GSM2016 1024, LFSM 256).
     include_cmb : bool or None, default=None
         Include CMB contribution in the sky model. If None, uses the
         default from the model's ``init_kwargs`` (False for all models).
@@ -255,10 +276,11 @@ def load_diffuse_sky(
     ...     model="gsm2008",
     ...     nside=32,
     ...     frequencies=freqs,
+    ...     output_frame="galactic",
     ...     precision=precision,
     ... )
-    >>> sky.healpix is not None
-    True
+    >>> sky.healpix.coordinate_frame
+    'galactic'
 
     >>> sky = load_diffuse_sky(
     ...     model="gsm2008",
@@ -266,6 +288,7 @@ def load_diffuse_sky(
     ...     frequencies=freqs,
     ...     basemap="wmap",
     ...     interpolation="cubic",
+    ...     output_frame="icrs",
     ...     precision=precision,
     ... )
 
@@ -274,6 +297,8 @@ def load_diffuse_sky(
 
     model = model.lower()
     info = _validate_diffuse_model_args(model, basemap, interpolation)
+    frame = require_healpix_frame(output_frame, label="load_diffuse_sky output_frame")
+    working = require_working_nside(working_nside, label="working_nside")
     if frequencies is None:
         raise ValueError("load_diffuse_sky requires explicit 'frequencies' in Hz.")
     frequencies = validate_observation_frequencies(
@@ -302,21 +327,24 @@ def load_diffuse_sky(
     pygdsm_instance = _instantiate_pygdsm(model, model_class, init_kwargs)
 
     npix = hp.nside2npix(nside)
-    rot = healpy_rotator(coord=["G", "C"])
     first_full_sky_mean: float | None = None
+    used_working_nside: int | None = working
 
     def _iter_stokes_rows():
-        nonlocal first_full_sky_mean
+        nonlocal first_full_sky_mean, used_working_nside
         for fi, freq in enumerate(frequencies):
-            temp_map = pygdsm_instance.generate(freq)
-            if hp.get_nside(temp_map) != nside:
-                temp_map = hp.ud_grade(
-                    temp_map,
-                    nside_out=nside,
-                    order_in="RING",
-                    order_out="RING",
-                )
-            temp_map = rot.rotate_map_pixel(temp_map)
+            native = np.asarray(pygdsm_instance.generate(freq), dtype=np.float64)
+            work = int(hp.get_nside(native)) if working is None else working
+            used_working_nside = work
+            if fi == 0:
+                warn_if_working_below_output(work, nside, label="load_diffuse_sky")
+            temp_map, _, _, _ = resample_stokes_to_frame(
+                (native, None, None, None),
+                source_frame="galactic",
+                target_frame=frame,
+                working_nside=work,
+                nside_out=nside,
+            )
             if fi == 0:
                 first_full_sky_mean = float(np.mean(temp_map))
             yield (temp_map,)
@@ -325,7 +353,7 @@ def load_diffuse_sky(
         stokes_rows=_iter_stokes_rows(),
         nside=nside,
         frequencies=frequencies,
-        coordinate_frame="icrs",
+        coordinate_frame=frame,
         region=region,
         precision=precision,
         memmap_path=memmap_path,
@@ -344,6 +372,9 @@ def load_diffuse_sky(
             init_kwargs=init_kwargs,
             region=region,
             first_full_sky_mean=first_full_sky_mean,
+        )
+        provenance = provenance.replace(
+            notes=f"{provenance.notes}; " + _frame_note(frame, used_working_nside)
         )
 
     return SkyModel(
@@ -376,6 +407,16 @@ def _validate_diffuse_model_args(
             f"Remove the interpolation parameter or use model='gsm2008'."
         )
     return DIFFUSE_MODELS[model]
+
+
+def _frame_note(frame: HealpixFrame, working_nside: int | None) -> str:
+    """The provenance note recording a diffuse load's frame choice."""
+    route = (
+        "rotated Galactic->ICRS (astropy matrix) at"
+        if frame == "icrs"
+        else "kept Galactic, averaged from"
+    )
+    return f"output_frame={frame}, {route} working_nside={working_nside}"
 
 
 def _instantiate_pygdsm(model: str, model_class: type, init_kwargs: dict) -> Any:
@@ -559,6 +600,26 @@ def create_gsm_observer(
     return observer
 
 
+def pysm3_native_nside(components: Sequence[str]) -> int:
+    """The largest native NSIDE PySM3 declares for ``components``.
+
+    PySM3 3.x gives each preset a ``max_nside`` in its ``presets.cfg``, the
+    resolution of its templates, and uses 512 for a preset that names none.
+    """
+    import importlib
+
+    # PySM3 ships no type information.
+    presets: dict[str, dict[str, Any]] = importlib.import_module(
+        "pysm3.sky"
+    ).PRESET_MODELS
+    native: list[int] = []
+    for name in components:
+        if name not in presets:
+            raise ValueError(f"Unknown PySM3 preset {name!r}; known: {sorted(presets)}")
+        native.append(int(presets[name].get("max_nside", 512)))
+    return max(native)
+
+
 @loader_registry.register_loader(
     "pysm3",
     config_section="pysm3",
@@ -566,7 +627,13 @@ def create_gsm_observer(
     representations=("healpix_map",),
     category="diffuse",
     network_services=("pysm3_data",),
-    config_fields=["components", "nside", "include_polarization"],
+    config_fields=[
+        "components",
+        "nside",
+        "include_polarization",
+        "output_frame",
+        "working_nside",
+    ],
 )
 def load_pysm3(
     components: str | list[str] = "s1",
@@ -574,7 +641,9 @@ def load_pysm3(
     frequencies: Sequence[float] | np.ndarray | None = None,
     include_polarization: bool = False,
     *,
+    output_frame: HealpixFrame,
     precision: PrecisionConfig,
+    working_nside: int | None = None,
     region: SkyRegion | None = None,
     memmap_path: str | None = None,
     brightness_conversion: str = "rayleigh-jeans",
@@ -584,9 +653,8 @@ def load_pysm3(
     Load a PySM3 diffuse sky model as multi-frequency HEALPix maps.
 
     Generates one brightness temperature map per observation frequency
-    using PySM3's native per-channel computation. Maps are rotated from
-    Galactic to Equatorial (ICRS) coordinates and stored using the
-    configured HEALPix precision.
+    using PySM3's native per-channel computation, on PySM's Galactic pixels,
+    and stores it in ``output_frame`` using the configured HEALPix precision.
 
     Parameters
     ----------
@@ -597,17 +665,30 @@ def load_pysm3(
         HEALPix NSIDE resolution.
     frequencies : np.ndarray, optional
         Explicit ordered observation frequencies in Hz.
+    output_frame : {"icrs", "galactic"}
+        Required; no default. PySM3 computes on Galactic HEALPix pixels.
+        ``"galactic"`` keeps them: the map is averaged down to ``nside`` with
+        ``healpy.ud_grade``, with no rotation and no interpolation.
+        ``"icrs"`` rotates it into ICRS at ``working_nside`` with astropy's
+        Galactic-to-ICRS matrix and then averages it down: Stokes I by pixel
+        rotation on both the polarized and unpolarized paths (so they give
+        the same I), Q/U by spin-2 harmonic rotation
+        (:func:`radiosim.core.sky.rotate_linear_polarization`).
+    working_nside : int or None, default=None
+        NSIDE PySM3 computes the emission at, before any rotation and the
+        final average. ``None`` uses the components' native NSIDE: the
+        largest ``max_nside`` PySM3's ``presets.cfg`` gives them (512 for a
+        preset that names none, up to 8192), which can be large and slow.
     include_polarization : bool, default=False
         If True, extract Stokes Q and U maps from PySM3 in addition to
         Stokes I. The data is in K_RJ units; ``brightness_conversion``
         is forced to ``"rayleigh-jeans"`` when polarization is included.
-        Coordinate rotation uses ``rotate_map_alms()`` for correct
-        spin-2 handling of Q/U.  PySM3 writes Q/U in the HEALPix/COSMO
-        convention (position angle North through West); after the rotation
-        ``U`` is negated to RadioSim's IAU North-through-East sense, and the
-        payload carries the canonical ICRS tangent frame.  A
-        ``tangent_polarization_frame`` declared on this source describes this
-        IAU output, so only the canonical ICRS declaration is accepted.
+        PySM3 writes Q/U in the HEALPix/COSMO convention (position angle
+        North through West); ``U`` is negated to RadioSim's IAU
+        North-through-East sense, and the payload carries the canonical
+        tangent frame of ``output_frame``.  A ``tangent_polarization_frame``
+        declared on this source describes this IAU output, so only that
+        canonical declaration is accepted.
     brightness_conversion : str, default="rayleigh-jeans"
         Temperature definition the maps carry, used for T -> Jy. PySM3
         emission is converted to ``K_RJ`` here, so the default matches the
@@ -632,6 +713,8 @@ def load_pysm3(
 
     from ..containers.model import SkyModel
 
+    frame = require_healpix_frame(output_frame, label="load_pysm3 output_frame")
+    working = require_working_nside(working_nside, label="working_nside")
     if frequencies is None:
         raise ValueError("load_pysm3 requires explicit 'frequencies' in Hz.")
     frequencies = validate_observation_frequencies(
@@ -662,8 +745,12 @@ def load_pysm3(
 
     require_service("pysm3_data", f"load PySM3 {components_list}", strict=False)
 
+    if working is None:
+        working = pysm3_native_nside(components_list)
+    warn_if_working_below_output(working, nside, label="load_pysm3")
+
     try:
-        pysm_sky = pysm3.Sky(nside=nside, preset_strings=components_list)
+        pysm_sky = pysm3.Sky(nside=working, preset_strings=components_list)
     except Exception as e:
         raise ConnectionError(
             f"Failed to initialize PySM3 with components {components_list}: {e}\n"
@@ -672,7 +759,6 @@ def load_pysm3(
             "NERSC portal (portal.nersc.gov) is reachable."
         ) from e
     npix = hp.nside2npix(nside)
-    rot = healpy_rotator(coord=["G", "C"])
     first_full_sky_mean: float | None = None
 
     def _iter_stokes_rows():
@@ -683,63 +769,30 @@ def load_pysm3(
                 pysm3_u.K_RJ,
                 equivalencies=pysm3_u.cmb_equivalencies(freq * pysm3_u.Hz),
             )
-
+            i_gal = np.asarray(emission_krj[0], dtype=np.float64)
+            q_gal: np.ndarray | None = None
+            u_gal: np.ndarray | None = None
             if include_polarization and emission_krj.shape[0] >= 3:
-                i_map = np.array(emission_krj[0])
-                q_map = np.array(emission_krj[1])
-                u_map = np.array(emission_krj[2])
-                current_nside = hp.get_nside(i_map)
-                if current_nside != nside:
-                    i_map = hp.ud_grade(
-                        i_map,
-                        nside_out=nside,
-                        order_in="RING",
-                        order_out="RING",
-                    )
-                    q_map = hp.ud_grade(
-                        q_map,
-                        nside_out=nside,
-                        order_in="RING",
-                        order_out="RING",
-                    )
-                    u_map = hp.ud_grade(
-                        u_map,
-                        nside_out=nside,
-                        order_in="RING",
-                        order_out="RING",
-                    )
-                # PySM3 writes Q/U in the HEALPix/COSMO convention: the angle
-                # is measured from e_theta towards e_phi, i.e. North through
-                # *West*, so U_COSMO = -U_IAU.  ``rotate_map_alms`` is a spin-2
-                # rotation of a field in that convention, so it is applied
-                # first and the conversion to IAU follows.  The two do not
-                # commute: the Galactic->ICRS rotation turns Q + iU_COSMO by a
-                # local angle alpha, while the conjugated (IAU) field must turn
-                # by -alpha; rotating an already-flipped field would turn every
-                # IAU angle by the transport angle in the wrong sense.
-                iqu_rot = rot.rotate_map_alms(np.array([i_map, q_map, u_map]))
-                i_row = iqu_rot[0]
-                q_row, u_row = TangentPolarizationFrame.to_canonical(
-                    stokes_q=iqu_rot[1],
-                    stokes_u=iqu_rot[2],
+                # PySM3 writes Q/U in the HEALPix/COSMO convention (angle North
+                # through West, U_COSMO = -U_IAU); converted to IAU here, in
+                # the Galactic basis, before any rotation of the basis.
+                q_iau, u_iau = TangentPolarizationFrame.to_canonical(
+                    stokes_q=np.asarray(emission_krj[1], dtype=np.float64),
+                    stokes_u=np.asarray(emission_krj[2], dtype=np.float64),
                     position_angle=POSITION_ANGLE_NORTH_THROUGH_WEST,
                 )
-            else:
-                i_row = np.array(emission_krj[0])
-                if hp.get_nside(i_row) != nside:
-                    i_row = hp.ud_grade(
-                        i_row,
-                        nside_out=nside,
-                        order_in="RING",
-                        order_out="RING",
-                    )
-                i_row = rot.rotate_map_pixel(i_row)
-                if include_polarization:
-                    q_row = np.zeros_like(i_row)
-                    u_row = np.zeros_like(i_row)
-                else:
-                    q_row = None
-                    u_row = None
+                q_gal = np.asarray(q_iau, dtype=np.float64)
+                u_gal = np.asarray(u_iau, dtype=np.float64)
+            i_row, q_row, u_row, _ = resample_stokes_to_frame(
+                (i_gal, q_gal, u_gal, None),
+                source_frame="galactic",
+                target_frame=frame,
+                working_nside=working,
+                nside_out=nside,
+            )
+            if include_polarization and q_row is None:
+                q_row = np.zeros_like(i_row)
+                u_row = np.zeros_like(i_row)
 
             if fi == 0:
                 first_full_sky_mean = float(np.mean(i_row))
@@ -749,7 +802,7 @@ def load_pysm3(
         stokes_rows=_iter_stokes_rows(),
         nside=nside,
         frequencies=frequencies,
-        coordinate_frame="icrs",
+        coordinate_frame=frame,
         region=region,
         precision=precision,
         memmap_path=memmap_path,
@@ -789,7 +842,7 @@ def load_pysm3(
         monopole_convention=monopole_convention,
         monopole_k=monopole_k,
         source_subtraction=SourceSubtractionStatus.NONE,
-        notes=f"pysm3:{'+'.join(components_list)}",
+        notes=f"pysm3:{'+'.join(components_list)}; {_frame_note(frame, working)}",
     )
     model_provenance = generated_provenance if provenance is None else provenance
 
@@ -802,9 +855,10 @@ def load_pysm3(
     )
     if not include_polarization:
         return model
-    # Q/U were converted to IAU north-through-east above, in the ICRS tangent
-    # basis the spin-2 rotation produced, so the payload carries that canonical
-    # frame through the container's own attachment API.
+    # Q/U were converted to IAU north-through-east above, in the tangent basis
+    # of ``frame`` (rotated by the spin-2 harmonic rotation for ICRS), so the
+    # payload carries that canonical frame through the container's own
+    # attachment API.
     from ..containers._polarization_materialization import (
         complete_model_native_identity,
     )
@@ -812,5 +866,5 @@ def load_pysm3(
     return complete_model_native_identity(
         model,
         source_profile="radiosim_ne_iau_v1",
-        tangent_frame=TangentPolarizationFrame.canonical("icrs"),
+        tangent_frame=TangentPolarizationFrame.canonical(frame),
     )

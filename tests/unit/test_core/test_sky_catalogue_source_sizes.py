@@ -268,15 +268,59 @@ def test_a_row_with_both_axes_limits_is_a_point_under_zero(served):
     assert "source sizes: 3 of 4 rows Gaussian, 1 points" in sky.provenance.notes
 
 
-@pytest.mark.parametrize("rule", ["half", "limit"])
-def test_a_row_with_both_axes_limits_and_no_angle_is_refused_otherwise(served, rule):
-    """Half or all of its two different limits make an ellipse whose
-    orientation the catalogue does not give."""
+@pytest.mark.parametrize(("rule", "share"), [("half", 0.5), ("limit", 1.0)])
+def test_a_row_with_both_axes_limits_and_no_angle_is_a_circle_at_the_minor_limit(
+    served, rule, share
+):
+    """The owner's answer to R4-1 (2026-12-03): under ``half`` or ``limit`` a
+    row with both axes upper limits and a blank position angle is a circle
+    whose diameter is that share of its minor-axis limit (the parent refused
+    the load). The other rows keep their handling."""
     served(_nvss([*NVSS_ROWS, NVSS_BOTH_LIMITS]))
+    sky = _load("nvss", source_sizes="intrinsic", size_upper_limits=rule)
+    _label, _lM, _major_limit, _lm, minor_limit, _pa = NVSS_BOTH_LIMITS
+    diameter = share * minor_limit
+    np.testing.assert_allclose(_morphology(sky)[3], [diameter, diameter, 0.0])
+    one_axis = {
+        "half": [(40, 17.5, 10), (20, 15, 15)],
+        "limit": [(40, 35, 10), (30, 20, 105)],
+    }
+    np.testing.assert_allclose(_morphology(sky)[1:3], one_axis[rule], rtol=1e-6)
+    notes = sky.provenance.notes
+    words = "half the" if rule == "half" else "the"
+    assert (
+        "1 rows with both axes upper limits and no position angle loaded as "
+        f"circles of {words} minor-axis limit"
+    ) in notes
+    assert "source sizes: 4 of 4 rows Gaussian, 0 points" in notes
+
+
+@pytest.mark.parametrize("rule", ["half", "limit"])
+def test_a_both_limits_row_with_a_zero_minor_limit_is_counted_as_a_point(served, rule):
+    """Any share of a 0 arcsec minor-axis limit is a 0 x 0 circle, which is a
+    point: the report counts it among the points and not among the circles."""
+    served(_nvss([*NVSS_ROWS, ("zero minor limit", "<", 10.0, "<", 0.0, None)]))
+    sky = _load("nvss", source_sizes="intrinsic", size_upper_limits=rule)
+    np.testing.assert_allclose(_morphology(sky)[3], [0.0, 0.0, 0.0])
+    notes = sky.provenance.notes
+    assert "source sizes: 3 of 4 rows Gaussian, 1 points" in notes
+    assert "0 rows with both axes upper limits and no position angle" in notes
+
+
+@pytest.mark.parametrize("rule", ["zero", "half", "limit"])
+def test_a_blank_angle_on_a_measured_or_one_limit_row_is_still_refused(served, rule):
+    """D16 item 4: only a row whose axes are both limits becomes a circle; a
+    blank angle on any other row with unequal axes refuses the load."""
+    served(
+        _nvss(
+            [
+                ("measured, no angle", "", 30.0, "", 20.0, None),
+                ("major only a limit, no angle", "<", 50.0, "", 20.0, None),
+            ]
+        )
+    )
     with pytest.raises(
-        ValueError,
-        match=r"1 Gaussian row\(s\) with unequal axes have a blank PA.*'zero' "
-        "loads them as points",
+        ValueError, match=r"2 Gaussian row\(s\) with unequal axes have a blank PA"
     ):
         _load("nvss", source_sizes="intrinsic", size_upper_limits=rule)
 

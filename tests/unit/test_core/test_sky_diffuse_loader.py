@@ -48,12 +48,18 @@ def _install_fake_pysm3(monkeypatch, *, map_value: float = 42.0) -> None:
             data = np.full((1, npix), map_value, dtype=np.float64)
             return FakeEmission(data)
 
+    # The presets table the loader reads the native NSIDE from.
+    fake_sky_module = types.ModuleType("pysm3.sky")
+    fake_sky_module.PRESET_MODELS = {"s1": {"max_nside": 16}}
+
     fake_pysm3 = types.ModuleType("pysm3")
     fake_pysm3.Sky = FakeSky
     fake_pysm3.units = fake_units
+    fake_pysm3.sky = fake_sky_module
 
     monkeypatch.setitem(sys.modules, "pysm3", fake_pysm3)
     monkeypatch.setitem(sys.modules, "pysm3.units", fake_units)
+    monkeypatch.setitem(sys.modules, "pysm3.sky", fake_sky_module)
 
 
 def test_pysm3_region_returns_sparse_partial_sky(monkeypatch):
@@ -61,6 +67,7 @@ def test_pysm3_region_returns_sparse_partial_sky(monkeypatch):
     precision = PrecisionConfig.double()
 
     sky = load_pysm3(
+        output_frame="icrs",
         components="s1",
         nside=8,
         frequencies=np.array([150e6]),
@@ -80,6 +87,7 @@ def test_pysm3_full_sky_monopole_uses_full_map(monkeypatch):
     precision = PrecisionConfig.double()
 
     sky = load_pysm3(
+        output_frame="icrs",
         components="s1",
         nside=4,
         frequencies=np.array([150e6]),
@@ -103,6 +111,7 @@ def test_pysm3_accepts_provenance_override(monkeypatch):
     )
 
     sky = load_pysm3(
+        output_frame="icrs",
         components="s1",
         nside=4,
         frequencies=np.array([150e6]),
@@ -122,6 +131,7 @@ def test_pysm3_defaults_to_rayleigh_jeans(monkeypatch):
     _install_fake_pysm3(monkeypatch)
 
     sky = load_pysm3(
+        output_frame="icrs",
         components="s1",
         nside=8,
         frequencies=np.array([150e6]),

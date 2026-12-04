@@ -9,6 +9,10 @@ Two catalogues need a further stated choice under ``intrinsic``:
 
 - NVSS gives many axes only as upper limits (flag ``<``);
   ``size_upper_limits`` loads such an axis as 0, half the limit, or the limit.
+  A row whose axes are both limits has no position angle (on CfA, every one
+  of the 572 such rows of 668 in a 2 deg cone at (150, +2), 2026-12-03):
+  under ``zero`` it is a point, and under ``half`` or ``limit`` a circle
+  whose diameter is that share of its minor-axis limit (the owner's choice).
 - TGSS sizes include the restoring beam. ``resolved_test`` judges each row
   resolved or not (``size_errors`` with a stated ``resolved_error_multiple``,
   or the survey paper's ``flux_ratio`` test); a resolved row loads its
@@ -55,6 +59,10 @@ _POINT = 0
 _GAUSSIAN = 1
 _UNRESOLVED = 2  # judged unresolved by the resolved test: a point
 _RESOLVED_NOT_ABOVE_BEAM = 3  # judged resolved, fitted major axis not above beam
+#: Both axes only upper limits and no position angle, under ``half`` or
+#: ``limit``: a circle whose diameter is that share of the minor-axis limit
+#: (owner's answer to R4-1, 2026-12-03).
+_LIMIT_CIRCLE = 4
 
 #: How ``size_upper_limits`` scales an axis that is only an upper limit.
 _LIMIT_FACTOR = {"zero": 0.0, "half": 0.5, "limit": 1.0}
@@ -273,9 +281,16 @@ def load_sizes(
     beam = sizes.beam_convolved
     if beam is None:
         factor = _LIMIT_FACTOR[rule.upper_limits] if rule.upper_limits else 1.0
+        # Both axes upper limits and no orientation: under ``half`` or
+        # ``limit`` the row is a circle at that share of the minor-axis limit,
+        # since two different limits with no angle make no ellipse.
+        circle = limit_major & limit_minor & ~np.isfinite(pa) & (factor > 0.0)
         major = np.where(limit_major, factor * major, major)
         minor = np.where(limit_minor, factor * minor, minor)
+        major = np.where(circle, minor, major)
         case = np.where(major > 0.0, _GAUSSIAN, _POINT).astype(np.int8)
+        # A minor-axis limit of 0 makes a 0 x 0 circle: that row is a point.
+        case[circle & (major > 0.0)] = _LIMIT_CIRCLE
         return LoadedSizes(major, minor, pa, case, limit_major, limit_minor)
 
     b = beam.beam_arcsec
@@ -377,13 +392,6 @@ def finish_sizes(
             f"{catalog}: {int(no_pa.sum()):,} Gaussian row(s) with unequal axes "
             f"have a blank {rule.sizes.pa_col}, so their orientation is unknown "
             "(a blank position angle is not read as 0 deg)"
-            + (
-                ". These are rows whose axes are both upper limits; "
-                "size_upper_limits 'zero' loads them as points"
-                if rule.upper_limits in ("half", "limit")
-                and bool(np.all(limit_major[no_pa] & limit_minor[no_pa]))
-                else ""
-            )
         )
     # A point or a circle has no orientation: its blank angle loads as 0.
     pa = np.where(np.isfinite(pa), pa, 0.0)
@@ -400,7 +408,8 @@ def _report(
     """How many loaded rows each size choice decided (no '; ' inside: the
     provenance notes are joined with it)."""
     n = int(case.size)
-    gaussian = int(np.count_nonzero(case == _GAUSSIAN))
+    circles = int(np.count_nonzero(case == _LIMIT_CIRCLE))
+    gaussian = int(np.count_nonzero(case == _GAUSSIAN)) + circles
     parts = [
         f"source sizes: {gaussian:,} of {n:,} rows Gaussian, {n - gaussian:,} points"
     ]
@@ -413,6 +422,12 @@ def _report(
             f"{both:,} rows, the major only on {only_major:,}, the minor only "
             f"on {only_minor:,}"
         )
+        if rule.upper_limits in ("half", "limit"):
+            share = "half the" if rule.upper_limits == "half" else "the"
+            parts.append(
+                f"{circles:,} rows with both axes upper limits and no position "
+                f"angle loaded as circles of {share} minor-axis limit"
+            )
     if rule.sizes.beam_convolved is not None:
         resolved = int(
             np.count_nonzero((case == _GAUSSIAN) | (case == _RESOLVED_NOT_ABOVE_BEAM))

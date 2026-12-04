@@ -41,6 +41,32 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def gleam_catalog_key(catalog: str) -> str:
+    """The ``VIZIER_POINT_CATALOGS`` key the GLEAM loader reads for
+    ``catalog``; an unknown name raises ``ValueError``.
+
+    Needs no request, so a caller that loads later (the ``realistic_foreground``
+    recipe) refuses the name before any download.
+    """
+    if catalog not in VIZIER_POINT_CATALOGS:
+        gleam_keys = sorted(k for k in VIZIER_POINT_CATALOGS if k.startswith("gleam"))
+        raise ValueError(f"Unknown GLEAM catalog '{catalog}'. Available: {gleam_keys}")
+    return catalog
+
+
+def release_catalog_key(survey: Literal["mals", "lotss"], release: str) -> str:
+    """The ``VIZIER_POINT_CATALOGS`` key of a MALS or LoTSS ``release``; an
+    unknown release raises ``ValueError``. Needs no request
+    (:func:`gleam_catalog_key`)."""
+    key = f"{survey}_{release.lower()}"
+    if key not in VIZIER_POINT_CATALOGS:
+        name = {"mals": "MALS", "lotss": "LoTSS"}[survey]
+        raise ValueError(
+            f"Unknown {name} release '{release}'. Available: 'dr1', 'dr2'."
+        )
+    return key
+
+
 @loader_registry.register_loader(
     "gleam",
     **vizier_family_loader_registration(
@@ -87,11 +113,8 @@ def load_gleam(
     SkyModel
         Sky model with GLEAM sources.
     """
-    _gleam_keys = sorted(k for k in VIZIER_POINT_CATALOGS if k.startswith("gleam"))
-    if catalog not in VIZIER_POINT_CATALOGS:
-        raise ValueError(f"Unknown GLEAM catalog '{catalog}'. Available: {_gleam_keys}")
     return _load_from_vizier_catalog(
-        catalog,
+        gleam_catalog_key(catalog),
         flux_limit,
         brightness_conversion,
         precision=precision,
@@ -192,9 +215,7 @@ def load_mals(
         selection's repeat rule,
         ``VIZIER_POINT_CATALOGS[key].resolve_repeat_detections(row_selection)``).
     """
-    key = f"mals_{release.lower()}"
-    if key not in VIZIER_POINT_CATALOGS:
-        raise ValueError(f"Unknown MALS release '{release}'. Available: 'dr1', 'dr2'.")
+    key = release_catalog_key("mals", release)
     return _load_from_vizier_catalog(
         key,
         flux_limit,
@@ -527,9 +548,7 @@ def load_lotss(
     ValueError
         If ``release`` is not "dr1" or "dr2".
     """
-    key = f"lotss_{release.lower()}"
-    if key not in VIZIER_POINT_CATALOGS:
-        raise ValueError(f"Unknown LoTSS release '{release}'. Available: 'dr1', 'dr2'.")
+    key = release_catalog_key("lotss", release)
     return _load_from_vizier_catalog(
         key,
         flux_limit,

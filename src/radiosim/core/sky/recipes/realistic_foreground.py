@@ -22,7 +22,10 @@ from __future__ import annotations
 
 import inspect
 import logging
+import math
+import warnings
 from collections.abc import Sequence
+from numbers import Real
 from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
@@ -34,6 +37,7 @@ from ..combine.engine import MixedModelPolicy
 from ..combine.pipeline import prepare_sky_model
 from ..containers import (
     HealpixData,
+    MonopoleConvention,
     SkyCoverage,
     SkyProvenance,
     SourceSubtractionStatus,
@@ -45,6 +49,9 @@ from ..containers.constants import (
 from ..containers.model import SkyFormat, SkyModel
 from ..loaders.diffuse import declared_diffuse_provenance
 from ..loaders.synthetic import load_poisson_confusion
+from ..loaders.vizier.point_catalogs import gleam_catalog_key, release_catalog_key
+from ..loaders.vizier.racs import racs_band
+from ..operations.factories import create_empty
 from ..operations.region import (
     CoordinateRangeRegion,
     SkyCircleRegion,
@@ -60,6 +67,7 @@ from ..registry import (
 )
 from ..support.dnds import DNDSModel, resolve_dn_ds
 from ..support.healpix_geometry import scale_flux_power_law
+from ..support.provenance_coverage import footprint_coverage
 
 if TYPE_CHECKING:
     from radiosim.core.precision import PrecisionConfig
@@ -220,13 +228,20 @@ def _loader_options(resolved: ResolvedLoader, kwargs: dict[str, Any]) -> dict[st
 
 def _vizier_catalog_key(resolved: ResolvedLoader, kwargs: dict[str, Any]) -> str | None:
     """Key of the VizieR table a loader call reads, or ``None`` for another
-    loader (and for a catalog or release the loader itself will refuse)."""
+    loader.
+
+    A GLEAM ``catalog`` or a MALS or LoTSS ``release`` the loader would refuse
+    raises ``ValueError`` here, with the loader's own message, so the recipe
+    refuses it before any request.
+    """
     options = _loader_options(resolved, kwargs)
     name = resolved.canonical_name
     if name == "gleam":
-        key = str(options["catalog"])
-    elif name in ("mals", "lotss"):
-        key = f"{name}_{str(options['release']).lower()}"
+        key = gleam_catalog_key(str(options["catalog"]))
+    elif name == "mals":
+        key = release_catalog_key("mals", str(options["release"]))
+    elif name == "lotss":
+        key = release_catalog_key("lotss", str(options["release"]))
     else:
         key = name
     return key if key in VIZIER_POINT_CATALOGS else None
@@ -242,8 +257,9 @@ def _declared_catalog_freqs_hz(
     (WENSS), each part's: which one applies depends on the loaded rows.
     """
     if resolved.canonical_name == "racs":
-        racs = RACS_CATALOGS.get(str(_loader_options(resolved, kwargs)["band"]).lower())
-        return () if racs is None else (float(racs.freq_mhz) * 1e6,)
+        # An unknown band raises, with the loader's message.
+        band = racs_band(str(_loader_options(resolved, kwargs)["band"]))
+        return (float(RACS_CATALOGS[band].freq_mhz) * 1e6,)
     key = _vizier_catalog_key(resolved, kwargs)
     if key is None:
         return ()
@@ -275,6 +291,38 @@ def _declared_diffuse_provenance(
     if resolved.canonical_name != "diffuse_sky":
         return None
     return declared_diffuse_provenance(str(options["model"]))
+
+
+def _is_finite_number(value: object) -> bool:
+    """Whether ``value`` is a real number (not a ``bool``) that is finite."""
+    if isinstance(value, bool):
+        return False
+    return isinstance(value, Real) and math.isfinite(float(value))
+
+
+def _sent_catalog_floor(
+    flux_min_jy: float, kwargs: dict[str, Any]
+) -> tuple[str, float] | None:
+    """The floor ``bright_catalog_kwargs`` sends the loader in place of
+    ``bright_catalog_flux_min_jy`` (its ``flux_limit`` or ``flux_min``), by
+    name, or ``None`` when it sends none or the same value.
+
+    A sent floor that is not a finite number raises here, before any load, as
+    the VizieR and RACS loaders would after the diffuse load.
+    """
+    for key in ("flux_limit", "flux_min"):
+        if key not in kwargs:
+            continue
+        sent: object = kwargs[key]
+        if not _is_finite_number(sent):
+            raise ValueError(
+                f"bright_catalog_kwargs[{key!r}] must be a finite number of Jy, "
+                f"got {sent!r}."
+            )
+        if float(cast(float, sent)) != float(flux_min_jy):
+            return f"bright_catalog_kwargs[{key!r}]", float(cast(float, sent))
+        return None
+    return None
 
 
 def _reject_invalid_row_limit(resolved: ResolvedLoader, kwargs: dict[str, Any]) -> None:
@@ -325,6 +373,64 @@ def _reject_whole_sky_gaussian_catalog(
     )
 
 
+def _diffuse_stand_in(
+    diffuse_name: str,
+    diffuse_provenance: SkyProvenance,
+    frequencies: np.ndarray,
+    precision: PrecisionConfig,
+) -> SkyModel:
+    """An NSIDE 1 map that carries the diffuse layer's provenance, for the
+    combination's own checks before the map is loaded."""
+    return SkyModel(
+        healpix=HealpixData(
+            maps=np.ones((frequencies.size, 12)),
+            nside=1,
+            frequencies=frequencies,
+            coordinate_frame="icrs",
+        ),
+        model_name=diffuse_name,
+        provenance=diffuse_provenance,
+        precision=precision,
+    )
+
+
+def _check_layer_monopoles(
+    diffuse_provenance: SkyProvenance,
+    catalog_monopole: MonopoleConvention | None,
+    *,
+    diffuse_name: str,
+    catalog_name: str,
+    mixed_model_policy: MixedModelPolicy,
+    frequencies: np.ndarray,
+    precision: PrecisionConfig,
+) -> None:
+    """Run the combination's monopole rule on the layers' declared conventions.
+
+    ``check_physical_disjointness`` (inside :func:`prepare_sky_model`) checks
+    the monopole conventions of every layer, an empty one included, before
+    anything else: a mean-subtracted layer beside an absolute one raises under
+    every policy, and a layer of ``UNKNOWN`` convention raises under
+    ``mixed_model_policy="error"``. Both depend only on the declared
+    conventions, so they are run here on stand-ins. ``catalog_monopole`` is
+    ``None`` when only the catalogue's load can tell; the diffuse layer is
+    then checked alone.
+    """
+    diffuse = _diffuse_stand_in(
+        diffuse_name, diffuse_provenance, frequencies, precision
+    )
+    if catalog_monopole is not None:
+        catalog = create_empty(
+            catalog_name,
+            precision=precision,
+            provenance=SkyProvenance(monopole_convention=catalog_monopole),
+        )
+        # "allow" stops after the monopole rule; an incompatible pair still
+        # raises there.
+        check_physical_disjointness([diffuse, catalog], "allow")
+    if mixed_model_policy == "error":
+        check_physical_disjointness([diffuse], "error")
+
+
 def _check_local_catalog_disjoint(
     cat_sky: SkyModel,
     *,
@@ -337,16 +443,8 @@ def _check_local_catalog_disjoint(
 ) -> None:
     """Run the combination's own disjointness check before the diffuse map is
     loaded, on an NSIDE 1 stand-in that carries the declared subtraction."""
-    stand_in = SkyModel(
-        healpix=HealpixData(
-            maps=np.ones((frequencies.size, 12)),
-            nside=1,
-            frequencies=frequencies,
-            coordinate_frame="icrs",
-        ),
-        model_name=diffuse_name,
-        provenance=diffuse_provenance,
-        precision=precision,
+    stand_in = _diffuse_stand_in(
+        diffuse_name, diffuse_provenance, frequencies, precision
     )
     try:
         check_physical_disjointness([stand_in, cat_sky], "error")
@@ -363,6 +461,23 @@ def _check_local_catalog_disjoint(
             f"Bright catalog '{catalog_name}'{unmet} cannot be combined with "
             f"diffuse '{diffuse_name}'. {exc}"
         ) from exc
+
+
+def _require_diffuse_output_frame(
+    name: str, extra_kwargs: dict[str, Any] | None
+) -> None:
+    """Refuse, before any load, a registered diffuse loader given no frame."""
+    resolved = loader_registry.resolve_callable(name)
+    if resolved.canonical_name not in ("diffuse_sky", "pysm3"):
+        return
+    if "output_frame" in (extra_kwargs or {}):
+        return
+    raise ValueError(
+        f"realistic_foreground_sky: diffuse '{name}' needs an output frame. Pass "
+        "diffuse_kwargs={'output_frame': 'icrs'} to rotate the Galactic map into "
+        "ICRS at the model's native resolution, or {'output_frame': 'galactic'} "
+        "to keep its Galactic pixels with no interpolation. Nothing was loaded."
+    )
 
 
 def _load_diffuse(
@@ -405,7 +520,13 @@ def _apply_recipe_coverage(
     sky: SkyModel,
     region: SkyRegion | None,
 ) -> SkyModel:
-    """Normalize recipe components to explicit full/partial sky coverage."""
+    """Coverage of a layer its loader was asked to load inside ``region``.
+
+    ``region`` is the region the loader was called with (``None``: the whole
+    sky, and the layer keeps its own coverage). The layer's footprint (its
+    survey footprint, or the whole sky) is cut to the region: ``PARTIAL_SKY``,
+    or ``FULL_SKY`` when the region holds every pixel of the footprint's grid.
+    """
     if region is None:
         return sky
 
@@ -420,13 +541,11 @@ def _apply_recipe_coverage(
     elif sky.provenance.is_full_sky:
         coverage_footprint = region.footprint()
 
-    coverage_fraction = (
-        coverage_footprint.coverage_fraction if coverage_footprint is not None else None
-    )
+    coverage = footprint_coverage(coverage_footprint)
     provenance = sky.provenance.replace(
-        sky_coverage=SkyCoverage.PARTIAL_SKY,
-        coverage_fraction=coverage_fraction,
-        coverage_footprint=coverage_footprint,
+        sky_coverage=coverage.sky_coverage,
+        coverage_fraction=coverage.coverage_fraction,
+        coverage_footprint=coverage.coverage_footprint,
         monopole_k=None,
     )
     return sky.replace(provenance=provenance)
@@ -543,9 +662,84 @@ def _require_scientific_diffuse_ready(
         )
 
 
+def _at_catalog_freq(bright_catalog_freqs_hz: tuple[float, ...]) -> str:
+    """Where a threshold-chain message says the catalog's fluxes are."""
+    if len(bright_catalog_freqs_hz) == 1:
+        return f" at {bright_catalog_freqs_hz[0] / 1e6:.1f} MHz"
+    if bright_catalog_freqs_hz:
+        listed = " or ".join(f"{f / 1e6:.1f}" for f in bright_catalog_freqs_hz)
+        return f" at the catalog's reference frequency ({listed} MHz)"
+    return (
+        " at the catalog's reference frequency (not known before the catalog is loaded)"
+    )
+
+
+def _confusion_band_violation(
+    floor_jy: float,
+    *,
+    floor_name: str,
+    confusion_flux_range_jy: tuple[float, float],
+    bright_catalog_freqs_hz: tuple[float, ...],
+) -> str | None:
+    """The message for a confusion band whose top does not meet the bright
+    catalog's floor ``floor_jy`` (a double count above it, a gap below it), or
+    ``None`` when the two meet. The band must already be sane."""
+    at_freq = _at_catalog_freq(bright_catalog_freqs_hz)
+    s_conf_max = confusion_flux_range_jy[1]
+    if s_conf_max > floor_jy + 1e-12:
+        return (
+            f"Threshold-chain violation: confusion band reaches "
+            f"{s_conf_max:g} Jy{at_freq} but the bright catalog only covers "
+            f"down to {floor_jy:g} Jy, so a source between {floor_jy:g} and "
+            f"{s_conf_max:g} Jy would be in both layers. Raise {floor_name} or "
+            "lower confusion_flux_range_jy[1]."
+        )
+    if s_conf_max < floor_jy - 1e-12:
+        return (
+            "Threshold-chain violation: confusion band only reaches "
+            f"{s_conf_max:g} Jy{at_freq}, leaving a gap below the bright catalog "
+            f"floor {floor_name}={floor_jy:g} Jy: a source between "
+            f"{s_conf_max:g} and {floor_jy:g} Jy would be in neither layer."
+        )
+    return None
+
+
+def _check_sent_floor_confusion_band(
+    sent_floor: tuple[str, float],
+    *,
+    confusion_flux_range_jy: tuple[float, float],
+    bright_catalog_freqs_hz: tuple[float, ...],
+    mixed_model_policy: MixedModelPolicy,
+) -> None:
+    """Hold the confusion band against the floor ``bright_catalog_kwargs``
+    sends the loader in place of ``bright_catalog_flux_min_jy``.
+
+    The combination never compares one point layer with another, so a gap or
+    a double count between the bright catalog and the confusion layer is the
+    recipe's own rule. At the recipe's floor it raises under every policy
+    (:func:`_check_threshold_chain`); at a sent floor it follows
+    ``mixed_model_policy``: raises under ``"error"``, warns under ``"warn"``
+    and passes silently under ``"allow"``. It needs no data, so it runs before
+    any load.
+    """
+    floor_name, floor_jy = sent_floor
+    violation = _confusion_band_violation(
+        floor_jy,
+        floor_name=floor_name,
+        confusion_flux_range_jy=confusion_flux_range_jy,
+        bright_catalog_freqs_hz=bright_catalog_freqs_hz,
+    )
+    if violation is None or mixed_model_policy == "allow":
+        return
+    if mixed_model_policy == "error":
+        raise ValueError(violation)
+    warnings.warn(violation, UserWarning, stacklevel=3)
+
+
 def _check_threshold_chain(
     *,
     bright_catalog_flux_min_jy: float,
+    floor_name: str = "bright_catalog_flux_min_jy",
     bright_catalog_freqs_hz: tuple[float, ...],
     confusion_flux_range_jy: tuple[float, float] | None,
     diffuse_provenance: SkyProvenance | None,
@@ -553,6 +747,10 @@ def _check_threshold_chain(
 ) -> None:
     """Validate that bright catalog / confusion / diffuse subtraction tile the
     flux axis without overlap.
+
+    ``floor_name`` names the floor in the messages: the recipe's
+    ``bright_catalog_flux_min_jy``, or the floor ``bright_catalog_kwargs``
+    sends the loader instead.
 
     ``bright_catalog_freqs_hz`` holds every frequency the catalog's flux limit
     can be at. After the load it is the one frequency; before it, what the
@@ -578,16 +776,6 @@ def _check_threshold_chain(
         If any adjacent layers overlap in flux at the catalog's reference
         frequency.
     """
-    if len(bright_catalog_freqs_hz) == 1:
-        at_freq = f" at {bright_catalog_freqs_hz[0] / 1e6:.1f} MHz"
-    elif bright_catalog_freqs_hz:
-        listed = " or ".join(f"{f / 1e6:.1f}" for f in bright_catalog_freqs_hz)
-        at_freq = f" at the catalog's reference frequency ({listed} MHz)"
-    else:
-        at_freq = (
-            " at the catalog's reference frequency (not known before the "
-            "catalog is loaded)"
-        )
     # First, the confusion band itself must be sane.
     if confusion_flux_range_jy is not None:
         s_conf_min, s_conf_max = confusion_flux_range_jy
@@ -596,24 +784,14 @@ def _check_threshold_chain(
                 f"confusion_flux_range_jy must satisfy 0 < s_min < s_max; "
                 f"got {confusion_flux_range_jy!r}."
             )
-        if s_conf_max > bright_catalog_flux_min_jy + 1e-12:
-            raise ValueError(
-                f"Threshold-chain violation: confusion band reaches "
-                f"{s_conf_max:g} Jy{at_freq} "
-                f"but the bright catalog only covers down to "
-                f"{bright_catalog_flux_min_jy:g} Jy. Raise "
-                "bright_catalog_flux_min_jy or lower confusion_flux_range_jy[1]."
-            )
-
-    if (
-        confusion_flux_range_jy is not None
-        and confusion_flux_range_jy[1] < bright_catalog_flux_min_jy - 1e-12
-    ):
-        raise ValueError(
-            "Threshold-chain violation: confusion band only reaches "
-            f"{confusion_flux_range_jy[1]:g} Jy{at_freq}, leaving a gap below the "
-            f"bright catalog floor of {bright_catalog_flux_min_jy:g} Jy."
+        violation = _confusion_band_violation(
+            bright_catalog_flux_min_jy,
+            floor_name=floor_name,
+            confusion_flux_range_jy=confusion_flux_range_jy,
+            bright_catalog_freqs_hz=bright_catalog_freqs_hz,
         )
+        if violation is not None:
+            raise ValueError(violation)
 
     if (
         diffuse_provenance is None
@@ -640,13 +818,13 @@ def _check_threshold_chain(
         )
         if bright_catalog_flux_min_jy > lowest + 1e-12:
             raise ValueError(
-                "Threshold-chain violation: bright_catalog_flux_min_jy="
+                f"Threshold-chain violation: {floor_name}="
                 f"{bright_catalog_flux_min_jy:g} Jy is above the diffuse map's "
                 f"per-channel subtraction threshold of {threshold_jy:g} Jy, which "
                 "scaled from its channels to the catalog's "
                 f"{freq_hz / 1e6:.1f} MHz reference reaches down to "
                 f"~{lowest:g} Jy: a source removed from the map in some channel "
-                "may be in neither layer. Lower bright_catalog_flux_min_jy to at "
+                f"may be in neither layer. Lower {floor_name} to at "
                 "most the lowest scaled threshold (the combine cuts the catalog "
                 "to the map's channels, so a fainter floor counts nothing twice)."
             )
@@ -665,11 +843,11 @@ def _check_threshold_chain(
     )
     if bright_catalog_flux_min_jy < thresh_at_cat - 1e-12:
         raise ValueError(
-            "Threshold-chain violation: bright_catalog_flux_min_jy="
+            f"Threshold-chain violation: {floor_name}="
             f"{bright_catalog_flux_min_jy:g} Jy is below the diffuse "
             f"subtraction threshold scaled to the catalog's "
             f"{freq_hz / 1e6:.1f} MHz reference "
-            f"(~{thresh_at_cat:g} Jy).  Raise bright_catalog_flux_min_jy "
+            f"(~{thresh_at_cat:g} Jy).  Raise {floor_name} "
             "to at least the scaled threshold, or lower "
             "diffuse_subtraction_threshold_jy."
         )
@@ -767,7 +945,12 @@ def realistic_foreground_sky(
         ``"lfsm"`` and ``"pysm3"`` are rejected unless ``diffuse_kwargs``
         carries an explicit ``provenance`` that declares their subtraction.
     diffuse_kwargs
-        Extra keyword arguments forwarded to the diffuse loader.
+        Extra keyword arguments forwarded to the diffuse loader. For the
+        registered diffuse loaders (``diffuse_sky`` and its aliases,
+        ``pysm3``) it must name ``output_frame`` (``"icrs"`` or
+        ``"galactic"``): the recipe does not choose the map's frame. The
+        bright catalog and the confusion layer are rasterized into the
+        diffuse map's frame. ``working_nside`` may be given too.
     bright_catalogs
         One registered point-catalog loader name (despite the plural, exactly
         one catalog is loaded; several overlapping catalogs would need
@@ -778,22 +961,25 @@ def realistic_foreground_sky(
         VizieR catalog (the default ``gleam`` among them) needs
         ``{"vizier_host": ...}``, the VizieR server to ask, such as
         ``"vizier.cfa.harvard.edu"``; there is no default, and its absence is
-        refused before any request. The other keyword arguments
-        override what the recipe passes. Without ``region`` the recipe passes
-        ``allow_full_catalog=True`` to a loader that has that guard (the
-        VizieR catalogs), so the whole sky is loaded down to the flux floor
-        (1,745 GLEAM EGC rows at the default 3.3 Jy). An explicit
+        refused before any request. The other keyword arguments override what
+        the recipe passes. Without ``region`` the recipe passes
+        ``allow_full_catalog=True`` to a loader that has that guard (the VizieR
+        catalogs), so the whole sky is loaded down to the flux floor (1,745
+        GLEAM EGC rows at the default 3.3 Jy). An explicit
         ``allow_full_catalog``, ``max_rows`` or ``region`` here replaces that
         opt-in: ``{"allow_full_catalog": False}`` restores the loader's
-        refusal, and ``{"max_rows": n}`` loads the first ``n`` rows the
-        server returns (table order, not the brightest). A load that reaches
-        ``n`` declares no flux-completeness band, so the combination's
-        disjointness check then fails: it raises under the default
-        ``mixed_model_policy="error"``, warns under ``"warn"`` and passes
-        under ``"allow"``. A VizieR ``max_rows`` of 0, a negative number or
-        ``True`` raises before any request. A ``region`` given
-        only here restricts the catalog alone; the diffuse layer and the
-        result's coverage stay whole-sky.
+        refusal, and ``{"max_rows": n}`` loads the first ``n`` rows the server
+        returns (table order, not the brightest). A load that reaches ``n``
+        declares no flux-completeness band, so the combination's disjointness
+        check then fails: it raises under the default
+        ``mixed_model_policy="error"``, warns under ``"warn"`` and passes under
+        ``"allow"``. A VizieR ``max_rows`` of 0, a negative number or ``True``
+        raises before any request, as do an unknown GLEAM ``catalog``, MALS or
+        LoTSS ``release`` or RACS ``band``. A ``region`` here replaces
+        ``region`` for the catalog alone, and the catalog layer's coverage is
+        cut to the region it was loaded in; given only here, it leaves the
+        diffuse layer whole-sky, and the result's coverage is the union the
+        combination reports (whole-sky beside a whole-sky diffuse map).
     bright_catalog_flux_min_jy
         Flux floor (Jy) for the bright catalog at its native reference
         frequency, sent to the catalogue as its ``flux_limit``; required, with
@@ -801,9 +987,24 @@ def realistic_foreground_sky(
         to that frequency (3.294 Jy for ``haslam``'s 2 Jy at 408 MHz scaled to
         ``gleam``'s 200 MHz with ``SYNCHROTRON_SPECTRAL_INDEX``), and a lower
         floor raises, before any request when the registry states both the
-        diffuse subtraction and the catalog's frequency. The floor also bounds the whole-sky download. A
-        ``flux_limit`` in ``bright_catalog_kwargs`` replaces the floor sent to
-        the loader, not the one checked.
+        diffuse subtraction and the catalog's frequency. The floor also bounds
+        the whole-sky download. A ``flux_limit`` (or ``flux_min``) in
+        ``bright_catalog_kwargs`` replaces the floor sent to the loader, and
+        that floor is held to the threshold chain too, before any request:
+
+        - against the diffuse subtraction threshold, for a catalog that needs
+          the network, under ``mixed_model_policy="error"``. The combination
+          would refuse that catalogue after the download, under ``"error"``
+          only (it warns under ``"warn"`` and passes under ``"allow"``).
+        - against the confusion band, for any catalog: a band that does not
+          reach the sent floor (a gap) or reaches above it (a double count)
+          raises under ``"error"``, warns under ``"warn"`` and passes
+          silently under ``"allow"``. The combination never compares the
+          catalog with the confusion layer, so this rule is the recipe's own;
+          at ``bright_catalog_flux_min_jy`` itself it raises under every
+          policy.
+
+        A floor that is not a finite number raises before any request.
     confusion_flux_range_jy
         Flux band (Jy) over which :func:`load_poisson_confusion` fills the
         sub-threshold population at the catalog's reference frequency.
@@ -828,15 +1029,19 @@ def realistic_foreground_sky(
         Output HEALPix nside.
     region
         Optional sky region restricting every loader. ``None`` (the default)
-        builds the whole sky. The combined sky's coverage is the region when
-        ``bright_catalog_kwargs`` and ``diffuse_kwargs`` give no other
-        ``region`` (a sky circle, coordinate range or sky rectangle built from
-        the same numbers counts as the
-        same; a union only as the same object) and the diffuse loader declares
-        full-sky coverage or a footprint containing the region's. Otherwise it
-        is what the merge of the layers' footprints gives: ``UNKNOWN`` beside a
-        catalog without a packaged survey footprint (GLEAM), including when a
-        ``provenance`` in ``diffuse_kwargs`` declares no coverage.
+        builds the whole sky. Each layer's coverage is cut to the region its
+        loader was called with (a ``region`` in ``bright_catalog_kwargs`` or
+        ``diffuse_kwargs`` replaces this one for that layer); a region that
+        holds every pixel of the coverage grid gives full-sky coverage. The
+        combined sky's coverage is the region when ``bright_catalog_kwargs``
+        and ``diffuse_kwargs`` give no other ``region`` (a sky circle,
+        coordinate range or sky rectangle built from the same numbers counts as
+        the same; a union only as the same object) and the diffuse loader
+        declares full-sky coverage or a footprint containing the region's.
+        Otherwise it is what the merge of the layers' footprints gives:
+        ``UNKNOWN`` beside a catalog without a packaged survey footprint
+        (GLEAM), including when a ``provenance`` in ``diffuse_kwargs`` declares
+        no coverage.
     include_cmb
         If True, the diffuse loader is asked to include the CMB directly.
         Only the pygdsm models accept it; for ``"pysm3"`` add a ``"c1"``
@@ -860,7 +1065,12 @@ def realistic_foreground_sky(
     Raises
     ------
     ValueError
-        If the threshold chain is physically inconsistent, if the bright
+        Before any load or download: if a floor is not a finite number; if
+        the bright catalogue's table, release or band is unknown; if the
+        declared diffuse monopole convention fails the combination's monopole
+        rule (``MEAN_SUBTRACTED`` beside the catalogue's absolute convention
+        under every policy, ``UNKNOWN`` under ``mixed_model_policy="error"``).
+        Also if the threshold chain is physically inconsistent, if the bright
         catalog states no frequency for its fluxes, if the diffuse template is
         not already scientifically prepared, or if confusion is requested with
         a non-smooth diffuse layer; also if the catalog would bring extended
@@ -880,12 +1090,18 @@ def realistic_foreground_sky(
             f"bright_catalogs must be a single loader name, got {names!r}. "
             "Overlapping catalogs would double-count shared sources."
         )
+    if not _is_finite_number(bright_catalog_flux_min_jy):
+        raise ValueError(
+            "bright_catalog_flux_min_jy must be a finite number of Jy, got "
+            f"{bright_catalog_flux_min_jy!r}."
+        )
     # Validate the preset before any (possibly network) loading.
     confusion_model = (
         resolve_dn_ds(confusion_dn_ds) if confusion_flux_range_jy is not None else None
     )
 
     # --- 1) Every check that needs no data, before any request ---
+    _require_diffuse_output_frame(diffuse, diffuse_kwargs)
     resolved_catalog, catalog_kwargs, _ = _bright_catalog_request(
         bright_catalogs,
         bright_catalog_flux_min_jy,
@@ -894,19 +1110,51 @@ def realistic_foreground_sky(
         brightness_conversion=brightness_conversion,
         extra_kwargs=bright_catalog_kwargs,
     )
+    # An unknown GLEAM catalog, MALS or LoTSS release or RACS band raises in
+    # the first of these (``_vizier_catalog_key``, ``_declared_catalog_freqs_hz``).
     _reject_invalid_row_limit(resolved_catalog, catalog_kwargs)
     catalog_needs_network = bool(resolved_catalog.definition.network_services)
     declared_freqs = _declared_catalog_freqs_hz(resolved_catalog, catalog_kwargs)
     declared_diffuse = _declared_diffuse_provenance(diffuse, diffuse_kwargs)
+    sent_floor = _sent_catalog_floor(bright_catalog_flux_min_jy, catalog_kwargs)
+    # The diffuse rules of the chain at a sent floor: the combination refuses
+    # such a network catalogue after the download only under "error", so it
+    # is refused here before it. A local catalogue is loaded first and checked
+    # by the combination's own rule (``_check_local_catalog_disjoint``).
+    sent_diffuse_floor = (
+        sent_floor if catalog_needs_network and mixed_model_policy == "error" else None
+    )
+    # Every VizieR and RACS load declares ABSOLUTE_NO_CMB (a point catalogue
+    # carries no isotropic background); for another loader only its load tells.
+    declared_catalog_monopole = (
+        MonopoleConvention.ABSOLUTE_NO_CMB
+        if _vizier_catalog_key(resolved_catalog, catalog_kwargs) is not None
+        or resolved_catalog.canonical_name == "racs"
+        else None
+    )
+    # The region each loader is called with (``*_kwargs`` replace the recipe's).
+    catalog_region = catalog_kwargs.get("region")
+    diffuse_region = (diffuse_kwargs or {}).get("region", region)
 
     def check_layers(
-        freqs_hz: tuple[float, ...], diffuse_provenance: SkyProvenance | None
+        freqs_hz: tuple[float, ...],
+        diffuse_provenance: SkyProvenance | None,
+        catalog_monopole: MonopoleConvention | None,
     ) -> None:
         if diffuse_provenance is not None:
             _require_scientific_diffuse_ready(
                 diffuse_provenance,
                 diffuse_name=diffuse,
                 confusion_enabled=confusion_flux_range_jy is not None,
+            )
+            _check_layer_monopoles(
+                diffuse_provenance,
+                catalog_monopole,
+                diffuse_name=diffuse,
+                catalog_name=bright_catalogs,
+                mixed_model_policy=mixed_model_policy,
+                frequencies=freqs,
+                precision=precision,
             )
         _check_threshold_chain(
             bright_catalog_flux_min_jy=bright_catalog_flux_min_jy,
@@ -915,10 +1163,28 @@ def realistic_foreground_sky(
             diffuse_provenance=diffuse_provenance,
             diffuse_frequencies_hz=tuple(float(f) for f in freqs),
         )
+        if sent_diffuse_floor is not None:
+            # The confusion rules at a sent floor follow the policy instead
+            # (``_check_sent_floor_confusion_band``), so they are left out here.
+            _check_threshold_chain(
+                bright_catalog_flux_min_jy=sent_diffuse_floor[1],
+                floor_name=sent_diffuse_floor[0],
+                bright_catalog_freqs_hz=freqs_hz,
+                confusion_flux_range_jy=None,
+                diffuse_provenance=diffuse_provenance,
+                diffuse_frequencies_hz=tuple(float(f) for f in freqs),
+            )
         if confusion_model is not None:
             _check_confusion_frequency(freqs_hz, confusion_model)
 
-    check_layers(declared_freqs, declared_diffuse)
+    check_layers(declared_freqs, declared_diffuse, declared_catalog_monopole)
+    if sent_floor is not None and confusion_flux_range_jy is not None:
+        _check_sent_floor_confusion_band(
+            sent_floor,
+            confusion_flux_range_jy=confusion_flux_range_jy,
+            bright_catalog_freqs_hz=declared_freqs,
+            mixed_model_policy=mixed_model_policy,
+        )
     _reject_whole_sky_gaussian_catalog(
         bright_catalogs, resolved_catalog, catalog_kwargs
     )
@@ -934,7 +1200,7 @@ def realistic_foreground_sky(
             brightness_conversion=brightness_conversion,
             extra_kwargs=bright_catalog_kwargs,
         )
-        cat_sky = _apply_recipe_coverage(cat_sky, region)
+        cat_sky = _apply_recipe_coverage(cat_sky, catalog_region)
         nu = cat_sky.provenance.flux_completeness_freq_hz or cat_sky.reference_frequency
         if nu is None or nu <= 0:
             raise ValueError(
@@ -949,7 +1215,11 @@ def realistic_foreground_sky(
     catalog: tuple[SkyModel, float] | None = None
     if not catalog_needs_network:
         catalog = load_catalog()
-        check_layers((catalog[1],), declared_diffuse)
+        check_layers(
+            (catalog[1],),
+            declared_diffuse,
+            catalog[0].provenance.monopole_convention,
+        )
         if declared_diffuse is not None and mixed_model_policy == "error":
             _check_local_catalog_disjoint(
                 catalog[0],
@@ -972,13 +1242,17 @@ def realistic_foreground_sky(
         precision=precision,
         extra_kwargs=diffuse_kwargs,
     )
-    diffuse_sky = _apply_recipe_coverage(diffuse_sky, region)
+    diffuse_sky = _apply_recipe_coverage(diffuse_sky, diffuse_region)
     if catalog is None:
         # What the diffuse load alone can tell, still before the download.
-        check_layers(declared_freqs, diffuse_sky.provenance)
+        check_layers(declared_freqs, diffuse_sky.provenance, declared_catalog_monopole)
         catalog = load_catalog()
     cat_sky, catalog_freq_hz = catalog
-    check_layers((catalog_freq_hz,), diffuse_sky.provenance)
+    check_layers(
+        (catalog_freq_hz,),
+        diffuse_sky.provenance,
+        cat_sky.provenance.monopole_convention,
+    )
 
     # --- 4) Poisson confusion layer ---
     confusion_skies: list[SkyModel] = []
@@ -1018,8 +1292,8 @@ def realistic_foreground_sky(
 
     layers_share_region = (
         region is not None
-        and _same_region(catalog_kwargs.get("region"), region)
-        and _same_region((diffuse_kwargs or {}).get("region", region), region)
+        and _same_region(catalog_region, region)
+        and _same_region(diffuse_region, region)
     )
     if region is not None and layers_share_region:
         combined = _apply_combined_region_coverage(combined, diffuse_sky, region)

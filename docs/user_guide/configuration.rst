@@ -681,7 +681,12 @@ and ``--uvfits-precision`` for ``radiosim simulate`` and ``radiosim --config``
   imaginary part once to the nearest binary32 value; see
   :doc:`configuration_support` for its size. A single-precision result is
   stored in ``float32`` unless ``float64`` is given, which widens it without
-  loss.
+  loss. Whenever the precision is stated (always, for a ``float64`` result),
+  the file's HISTORY holds ``uvfits_precision=float32`` or
+  ``uvfits_precision=float64`` and the projection record holds
+  ``uvfits_precision``; RadioSim's reader refuses a record whose stated
+  precision is not the stored one. A file that stated none (a
+  single-precision result) records none.
 
 Readers measured with each width (``BITPIX -32`` and ``-64`` files written by
 this export):
@@ -705,9 +710,17 @@ this export):
      - refuses (it expects Stokes as ``CTYPE3``)
      - refuses (same)
 
-CASA's ``importuvfits`` puts each antenna's number in the ``ANTENNA`` table's
-``NAME`` column and the file's ``ANNAME`` in ``STATION``, with
-``antnamescheme`` ``old`` or ``new``; the names are kept, in another column.
+CASA's ``importuvfits`` names each antenna by its number, and no UVFITS
+content changes that. casacore's ``MSFitsInput::fillAntennaTable``
+(``msfits/MSFits/MSFitsInput.cc``) writes the ``ANTENNA`` table's ``NAME``
+from the AN table's ``NOSTA``, as the number itself (``"1"``) or, with
+``antnamescheme='new'`` and ``TELESCOP`` ``VLA``, ``EVLA`` or ``CARMA``, as
+``VA01``, ``EA01`` or ``CA1``; it writes ``ANNAME`` to ``STATION``. CASA 6.7.6
+did exactly that with RadioSim's ``float32`` files (6 antennas named
+``Ant1`` to ``Ant6``, telescope names MeerKAT and VLA, both schemes): ``NAME``
+``1`` to ``6`` (``VA01`` to ``VA06`` for VLA under ``new``), ``STATION``
+``Ant1`` to ``Ant6``. So the names are kept, in ``STATION``. A Measurement Set
+export keeps them in ``NAME``, since CASA reads it directly.
 
 A UVFITS file holding an antenna number above 254 is written with a caution,
 ``UvfitsAntennaNumberWarning``, given once per run: RadioSim refused such

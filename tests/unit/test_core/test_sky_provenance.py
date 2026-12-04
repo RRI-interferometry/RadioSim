@@ -291,6 +291,7 @@ class TestLoaderPopulation:
         )
 
         sky = load_diffuse_sky(
+            output_frame="icrs",
             model="gsm2008",
             nside=nside,
             frequencies=np.array([100e6, 150e6]),
@@ -305,10 +306,14 @@ class TestLoaderPopulation:
         assert prov.monopole_k == pytest.approx(250.0)
         assert prov.sky_coverage is SkyCoverage.FULL_SKY
         assert prov.coverage_fraction == pytest.approx(1.0)
-        assert prov.notes == "pygdsm/gsm2008"
+        assert prov.notes == (
+            "pygdsm/gsm2008; output_frame=icrs, rotated Galactic->ICRS (astropy "
+            "matrix) at working_nside=4"
+        )
 
         # include_cmb=True must flip the convention to ABSOLUTE_WITH_CMB.
         sky_cmb = load_diffuse_sky(
+            output_frame="icrs",
             model="gsm2008",
             nside=nside,
             frequencies=np.array([100e6]),
@@ -339,6 +344,7 @@ class TestLoaderPopulation:
         )
 
         sky = load_diffuse_sky(
+            output_frame="icrs",
             model="gsm2008",
             nside=nside,
             frequencies=np.array([150e6]),
@@ -383,6 +389,7 @@ class TestLoaderPopulation:
         )
 
         sky = load_diffuse_sky(
+            output_frame="icrs",
             model="gsm2008",
             nside=nside,
             frequencies=np.array([150e6]),
@@ -417,6 +424,7 @@ class TestLoaderPopulation:
         )
 
         sky = load_diffuse_sky(
+            output_frame="icrs",
             model="haslam",
             nside=nside,
             frequencies=np.array([408e6]),

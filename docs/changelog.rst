@@ -265,6 +265,57 @@ Added
   RadioSim's Q and U responses reproduce pyuvsim's for a reflected input of
   the same ``|Q + iU|`` to 7.8e-13 relative.
 
+- **UVFITS exports for CASA, MWA metafits without TILEDATA, and the UVFITS
+  primary-header budget (queue row 126, owner decision R5-4).**
+
+  - A UVFITS export that states ``uvfits_precision`` (required for a
+    ``complex128`` result since the export choices were added) now records the
+    choice by name: the HISTORY line ``uvfits_precision=float32`` or
+    ``uvfits_precision=float64`` and the projection-record field
+    ``uvfits_precision``. RadioSim's reader refuses a record whose stated
+    precision is not the stored visibility dtype. A file that states no
+    precision (a single-precision result) records none and keeps its bytes.
+    Measured with CASA 6.7.6 ``importuvfits`` on 8 RadioSim files (6
+    antennas, telescope names MeerKAT and VLA, numbered from 1 or written
+    with ``add_one``): the 4 ``float32`` files imported (42 rows each, with
+    ``antnamescheme`` ``old`` and ``new``) and the 4 ``float64`` files were
+    refused ("handles only FLOAT, SHORT, LONG and BYTE data").
+  - CASA names imported UVFITS antennas by number, and the file cannot change
+    that, so it is documented rather than changed. casacore's
+    ``MSFitsInput::fillAntennaTable`` writes ``NAME`` from ``NOSTA`` (the
+    number, or ``VA01``/``EA01``/``CA1`` for VLA, EVLA and CARMA under
+    ``antnamescheme='new'``) and ``ANNAME`` to ``STATION``. In the 8 imports
+    measured, ``NAME`` held ``1`` to ``6`` (``VA01`` to ``VA06`` for VLA under
+    ``new``) and ``STATION`` the file's names.
+  - ``mwa_metafits``: a file with no ``TILEDATA`` extension is read from HDU 1
+    when, and only when, HDU 1 is a binary table without an ``EXTNAME``, the
+    extension pyuvdata's MWA reader, WODEN and PyFHD read by position. Each
+    antenna's source record then names ``HDU 1 (no EXTNAME)``. Any other file
+    without ``TILEDATA`` is refused, and the message says what HDU 1 is. In
+    the 6 WODEN copies of metafits 1088285600 measured (all refused before),
+    each of the three numberings gives the same 128 tiles (number, name and
+    position) as PyFHD's copy, which names ``TILEDATA``.
+  - The UVFITS reader scans at most 262,144 bytes of the primary header (3,276
+    card images). The writer now counts every card image pyuvdata 3.2 writes,
+    HISTORY and the rest, with Astropy's own card splitting, at each stage of
+    the existing HISTORY shortening, before the file is written. The count
+    equalled the written files' raw card count in all 10 files measured (two
+    precisions; antenna numbers below and above 255; telescope names of 1,
+    12, 69 and 300 characters). On a 3-antenna result, 3,081 one-character
+    history lines exported before and 3,082 were refused after the file was
+    written; now the full record is kept to 3,079 lines, the stubs from 3,080,
+    the collapsed history from 3,149, and 20,000 lines export. A telescope
+    name too long for any header is refused before the run; for a 3-antenna
+    ``float32`` export, names up to 104,855 characters export, 104,856 to
+    106,530 are refused after the run but before any file is written (the
+    HISTORY record holds snapshots of the run), and from 106,531 before the
+    run.
+  - ``antenna_layout_examples/example_casa_loc.cfg``, which the README names,
+    loads (10 antennas). The loader, not the example, was wrong, and it was
+    corrected with the UVFITS export choices: CASA's own reader
+    (``casatasks/private/simutil.py``, ``readantenna``) strips ``#`` and blanks
+    around ``key=value`` and reads the frame as ``coordsys.upper()[0:3]``.
+
 - **Breaking:** point-source spectra (owner decisions D24 and D29 addenda 3
   to 5; queue rows 83 and 101).
 
@@ -381,6 +432,188 @@ Added
 
   See :ref:`the export convention <export-pol-convention>` and the migration
   guide.
+- NVSS ``size_upper_limits: half`` and ``limit`` load a row whose axes are
+  both upper limits as a circle, instead of refusing the load: its diameter is
+  half (``half``) or all (``limit``) of the row's minor-axis limit (``MinAxis``)
+  and its position angle, which NVSS leaves blank on such rows, is not needed.
+  This is the owner's answer to the open question of fix 57 (2026-12-03).
+  ``zero`` still loads such a row as a point; a row with one axis a limit
+  keeps its handling, and a blank position angle on any other row with unequal
+  axes still refuses the load. The load report counts the rows loaded this
+  way, and counts a circle of a 0 arcsec minor-axis limit as a point. Live on
+  CfA (2026-12-03), the 2 deg cone at (150, +2): 572 of 668 rows have both
+  axes flagged, every one with a blank position angle, and minor limits of
+  14.2 to 104.0 arcsec (median 41.0); both rules load all 668 rows, the 572
+  as circles, each axis equal to the served value under the ``double`` and
+  ``single`` presets.
+
+- **Breaking:** ``realistic_foreground_sky`` refuses before any load or
+  download five inputs it refused only after one. It now holds a catalogue
+  floor sent in ``bright_catalog_kwargs`` to the confusion band, a check it
+  did not make before. A layer loaded in its own ``region`` now reports that
+  region's coverage (queue row 120). Measured
+  with every socket connection and name lookup of the process recorded and
+  stopped, GLEAM at the stated host, the default ``haslam`` template: on the
+  parent each case below, except where it says otherwise, opened a socket
+  (the network probe ahead of the diffuse map) before it was refused; now
+  each is refused with no socket and no diffuse load (20 cases). Every
+  "now" in this entry passes ``diffuse_kwargs={"output_frame": "icrs"}``,
+  which the diffuse loaders now require (next entry); the parent took no
+  frame.
+
+  * A ``bright_catalog_flux_min_jy`` that is not a finite number (NaN,
+    ``inf``, and ``-inf`` beside a fully subtracted template), and a
+    ``flux_limit`` in ``bright_catalog_kwargs`` that is not a finite number.
+    The VizieR loader refused these after the map; a string raised
+    ``TypeError`` there. A ``flux_min`` that is not a finite number is
+    refused too, before the catalogue is loaded. On the parent,
+    ``test_sources`` (10 sources, ``flux_max=20``, seed 11, at 200 MHz,
+    beside ``haslam``) behaved in two ways:
+
+    - With ``distribution="random"`` it raised numpy's ``OverflowError`` in
+      its own load for NaN and ``inf``, with no socket.
+    - With its default distribution it refused NaN in the disjointness check
+      after its own load, and built a sky for ``flux_min=inf``.
+  * An unknown GLEAM ``catalog``, MALS or LoTSS ``release`` or RACS ``band``,
+    with the loader's own message. The loaders and the recipe now share the
+    check (``gleam_catalog_key`` and ``release_catalog_key`` in
+    ``loaders/vizier/point_catalogs.py``, ``racs_band`` in
+    ``loaders/vizier/racs.py``).
+  * A ``provenance`` in ``diffuse_kwargs`` whose ``monopole_convention`` the
+    combination's monopole rule refuses: ``mean_subtracted`` beside the
+    catalogue's ``absolute_no_cmb`` (under every ``mixed_model_policy``) and
+    ``unknown`` (under ``error``). On the parent the map and the catalogue
+    were requested first; with the catalogue answered with no row (GLEAM and
+    NVSS in a 10 deg cone) the combination still refused, so the early
+    refusal stops no build the parent made.
+  * A ``flux_limit`` in ``bright_catalog_kwargs`` below the diffuse
+    subtraction threshold, for a catalogue that needs the network, under the
+    default ``mixed_model_policy="error"``: the diffuse rules of the chain
+    are now checked at the floor sent as well as at
+    ``bright_catalog_flux_min_jy``. On the parent, GLEAM at 3.0 Jy in a
+    10 deg cone beside ``haslam`` (2 Jy at 408 MHz, 3.294 Jy scaled to
+    200 MHz) was downloaded and then refused by the combination. Under
+    ``warn`` or ``allow`` the combination warns or passes, and for a local
+    catalogue such as ``test_sources`` it applies its own rule after the
+    catalogue load. In those cases this check is not made.
+
+  New check: a floor sent in ``bright_catalog_kwargs`` (``flux_limit`` or
+  ``flux_min``) is now held to the confusion band, for any catalogue. The
+  combination never compares the catalogue with the confusion layer, and the
+  parent checked the band only against ``bright_catalog_flux_min_jy``, so it
+  built skies with a gap or a double count. Two failures are caught:
+
+  * a band that stops below the floor sent, leaving a gap;
+  * a band that reaches above the floor sent, counting the sources between
+    in both layers.
+
+  Under ``error`` the recipe now refuses before any load; under ``warn`` it
+  builds and emits one ``UserWarning`` that names the gap or the overlap;
+  under ``allow`` it builds silently. At ``bright_catalog_flux_min_jy``
+  itself the band still raises under every policy.
+
+  Sample: a fully subtracted template (``source_subtraction=all``), floor
+  3.5 Jy, band (0.5, 3.5) Jy with ``intema2017_tgss_150mhz``, a 10 deg cone,
+  NSIDE 16. The catalogues were ``tgss`` at 150 MHz (stubbed, no row) and
+  ``test_sources`` (10 sources at 150 MHz):
+
+  * ``flux_limit=5`` for ``tgss``, or ``flux_min=5`` for ``test_sources``,
+    leaves a 3.5–5 Jy gap.
+  * A floor of 3 counts 3–3.5 Jy twice.
+
+  On the parent each of these 12 calls built a sky with no warning (2
+  catalogues × 2 floors × 3 policies). Now:
+
+  * Under ``error`` all 4 are refused with no diffuse load and no catalogue
+    load.
+  * Under ``warn`` all 4 build, each with one warning.
+  * Under ``allow`` all 4 build with none.
+
+  Floor 3.5 builds unchanged under every policy.
+
+  ``max_rows=0`` was already refused before any request on the parent of this
+  change (``4db3426``).
+
+  A ``region`` in ``bright_catalog_kwargs`` or ``diffuse_kwargs`` replaces the
+  recipe's ``region`` for that layer, and that layer's coverage is now cut to
+  the region it was loaded in, not to the recipe's. ``test_sources`` (400
+  sources requested, 4 loaded) in the cone of radius 10 deg at (180, -30)
+  under a recipe ``region`` cone of radius 10 deg at (60, -30), NSIDE 32: on
+  the parent the bright layer claimed a footprint of 0 pixels while its 4
+  sources lay in its own cone, and the result claimed coverage 0.007593 (the
+  recipe cone alone); now the bright layer's footprint is its cone's 5,977
+  pixels at the footprint NSIDE 256, every source inside it, and the result
+  claims 0.015193, the union of the two cones. A catalogue loader that takes
+  no ``region`` now keeps the coverage its load declares (whole-sky for a
+  whole-sky load) instead of claiming the recipe's region. Every one of the
+  21 registered loaders takes ``region``, so this applies only to a loader
+  registered by the user.
+
+  A region that holds every pixel of the coverage grid now gives ``FULL_SKY``
+  coverage (fraction 1.0, no footprint) from ``SkyModel.filter_region``,
+  ``coverage_provenance`` (new ``footprint_coverage``) and the recipe;
+  ``filter_region`` also sets ``monopole_k`` to ``None``, as for any region
+  (the recipe's combined sky recomputes its own). Before, ``SkyProvenance`` raised a
+  ``ValidationError`` for the ``PARTIAL_SKY`` they set beside a footprint of
+  every pixel; ``SkyRegion.coordinate_range(0, 360, -90, 90)`` and a circle of
+  radius 180 deg reached it through ``test_sources``, ``poisson_confusion``
+  and ``filter_region``. The recipe with ``test_sources`` and ``haslam`` at
+  NSIDE 16 over either region now gives maps equal, element for element, to
+  the build without a region.
+- **Breaking:** the diffuse loaders take a required ``output_frame``
+  (``icrs`` or ``galactic``, no default): ``load_diffuse_sky`` and
+  ``load_pysm3``, ``kind: diffuse_sky`` and ``kind: pysm3``, the diffuse
+  aliases' ``options`` (``gsm2008``, ``haslam``, ...), the
+  ``realistic_foreground`` recipe's ``diffuse_kwargs``, and ``radiosim
+  simulate --sky-model gsm`` (``--output-frame``). A source without it is
+  rejected when the document is validated; the Python loaders raise
+  ``TypeError``. ``galactic`` keeps pygdsm's and PySM3's Galactic pixels and
+  only averages them down (``healpy.ud_grade``). ``icrs`` rotates the map at
+  ``working_nside`` and then averages it down; earlier releases averaged the
+  native map down to the target NSIDE first and rotated it there.
+  ``working_nside`` (new, optional) defaults to the model's native NSIDE
+  (pygdsm's map; for PySM3 the largest ``max_nside`` of the components in
+  PySM3's ``presets.cfg``). On pygdsm's 150 MHz maps, the rms of
+  ``(map - reference) / reference``, with the reference the native map's
+  area average over each ICRS output pixel (64 x 64 samples per pixel), went
+  from 1.7e-2 to 1.8e-4 (Haslam, NSIDE 64), 2.2e-2 to 2.1e-4 (GSM2008, 64),
+  5.0e-3 to 2.7e-4 (LFSM, 64) and 1.7e-1 to 6.3e-4 (GSM2016, 64); the
+  reference's own sampling error at those NSIDEs is 4.5e-5 to 2.9e-4 rms
+  (64 against 32 samples per side). ``docs/user_guide/sky_models.rst``
+  ("Output frame") lists NSIDE 32 to 512. Every diffuse map and every
+  visibility computed from one changes; no characterization pin loads a
+  diffuse model.
+- The Galactic-to-ICRS rotation is astropy's (true ICRS), replacing healpy's
+  ``coord=["G", "C"]`` matrix, whose equatorial frame is FK5 (J2000), 1.5356e-7
+  rad (31.67 mas, astropy's FK5-to-ICRS frame bias) from ICRS.
+- PySM3's polarized and unpolarized loads give the same Stokes I. The
+  polarized path rotated I by spherical harmonics and the unpolarized one by
+  pixels; on PySM3 ``s1`` at 150 MHz and NSIDE 64 the two differed by
+  3.6e-2 rms relative (0.69 at most). Both now rotate I by pixel. Q/U are
+  rotated by spin-2 harmonics with healpy's pixel weights (``map2alm``,
+  ``rotate_alm``, ``alm2map`` at ``lmax = 3 * NSIDE - 1``): on the exact
+  l = 2 spin-2 field of a constant tensor the rotated Q/U match the field in
+  ICRS to 4.1e-13 of its peak at NSIDE 32 to 128. Fields with structure up
+  to l = 5 (20 random tensor fields times ``(a.n)**3``) come back with a
+  largest error of, in median, 1.2e-3 of the peak at NSIDE 32 (2.4e-3 at
+  worst), 5.4e-4 at 64 (2.2e-3) and 2.3e-4 at 128 (6.9e-4), largest near the
+  poles. healpy
+  publishes no pixel-weight file below NSIDE 32 and there proceeds without
+  weights (with a logged warning): the l = 2 field then rotates to 3.9e-3 of
+  its peak at NSIDE 16.
+- ``convert_healpix_frame(model, "icrs" | "galactic", working_nside=None)``
+  converts a loaded full-sky HEALPix map between the two frames (pixel
+  rotation for I and V, spin-2 harmonic rotation for Q/U, Planck Stokes I in
+  intensity), so a Galactic map can be combined with ICRS components. The
+  rotation primitives ``rotate_scalar_map``, ``rotate_linear_polarization``,
+  ``galactic_to_icrs_matrix`` and ``frame_rotation_matrix`` are exported from
+  ``radiosim.core.sky``.
+- A document whose sources fix HEALPix maps in two frames (a Galactic diffuse
+  source with an ICRS one, a ``fits_image`` or a ``healpix_map`` test
+  source) is rejected at validation instead of failing in
+  ``prepare_sky_model`` after loading; ``radiosim validate`` reports
+  polarized point sources binned into a polarized Galactic PySM3 map under
+  ``healpix_map`` as ``healpix_frame_polarized_binning``.
 
 - **Breaking:** ``jones.T.mapping_function`` (``niell`` or ``simple``) is
   required, with no default; a ``T`` block without it is rejected at schema
