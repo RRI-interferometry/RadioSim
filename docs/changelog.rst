@@ -9,6 +9,92 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **Breaking:** skyh5 files have one Stokes U convention and Rayleigh-Jeans
+  kelvin on every route, every file records its conventions, and two new
+  inputs read thermodynamic and K_CMB files (owner decisions D04 and D11;
+  queue rows 85 and 86). See :doc:`migration_guide`.
+
+  - **U is IAU North through East** in the file frame's (North, East) basis on
+    every export route. The native polarization route wrote ``-U``: on a
+    two-channel NSIDE-2 map with ``U = 0.5 I``, the native file stored
+    ``U/I = -0.500`` and the plain HEALPix file ``+0.500``; both now store
+    ``+0.500``. The native profile ``pyradiosky_1_1_0_theta_phi_v1`` (signs
+    ``[1, 1, -1, 1]``) is renamed ``pyradiosky_1_1_0_file_ne_iau_v2`` (signs
+    ``[1, 1, 1, 1]``) and the file schema becomes ``radiosim-native-skyh5-v2``;
+    native materialization and transfer IDs change. A file written with the
+    retired profile is refused by ``load_skyh5``, ``pyradiosky_file`` and
+    ``skyh5_multifile`` with ``RetiredNativeProfileError``.
+  - **A physical oracle test** reads a native file through pyradiosky's own
+    ``coherency_calc``: at one NSIDE-8 pixel seen from HERA at azimuth 0.72
+    deg and altitude 64.1 deg it equals the coherency of a pyradiosky model
+    built directly from the IAU Stokes literal (to 1e-15 K), and its
+    off-diagonal real part is 0.2473 K against ``U/2 = 0.25`` K; the retired
+    file gave about ``-U/2``. pyradiosky rotates the ICRS basis there by
+    0.503 deg, measured: the 0.622 deg parallactic angle at the 0.32 deg
+    hour angle the test's transit search leaves (it compares apparent
+    sidereal time with the ICRS right ascension) less the 0.123 deg position
+    angle of the pole of date (0.500 deg summed).
+  - **All three readers honour the native record.** ``pyradiosky_file`` and
+    ``skyh5_multifile`` read a native file's U negated, without its tangent
+    frame and with the channels re-sorted. They now verify the record, attach
+    the canonical tangent frame and identity, and (``pyradiosky_file`` without
+    ``frequencies``) keep the saved channel order; without loader options the
+    result equals ``load_skyh5``'s, identity included.
+  - **Every skyh5 file records its conventions** in the root attribute
+    ``radiosim_skyh5_conventions`` (schema ``radiosim.skyh5-conventions.v1``):
+    the U convention, the pyradiosky version the reading was validated against
+    (``1.1.0``) and the writer's, that stored kelvin are Rayleigh-Jeans, and the
+    model's Stokes-I label. The three readers refuse a record they do not read
+    exactly.
+  - **A skyh5 file's kelvin are always read as Rayleigh-Jeans.**
+    ``brightness_conversion: planck`` on ``pyradiosky_file`` and
+    ``skyh5_multifile`` was replaced by ``rayleigh-jeans`` for every map with
+    only an INFO log (a skyh5 file always stores four Stokes rows); it now holds
+    Stokes I as the Planck temperature of the same intensity and requires
+    ``T > 0``. Q, U and V stay Rayleigh-Jeans. Measured on 144 Stokes-I values
+    from 0.020 K to 492 K at 50 MHz, 150 MHz and 1.4 GHz, against the Planck
+    law inverted in 50-digit arithmetic: at most 2 ulp apart.
+  - **Planck maps are saved as Rayleigh-Jeans kelvin.** ``save_skyh5`` wrote a
+    ``planck`` map's numbers unchanged: at 20 mK and 150 MHz the file held 0.02
+    K where the Rayleigh-Jeans temperature of that intensity is 0.0166160 K, so
+    pyradiosky read 1.2037 times the intensity. It now writes the
+    Rayleigh-Jeans temperature of the same intensity (1 ulp from that value)
+    and records the label; ``load_skyh5`` converts back and restores
+    ``planck`` (96 values from 0.020 K to 59.4 K at 100 and 150 MHz came back
+    within 1 ulp). A ``load_skyh5`` keyword that contradicts the recorded label is
+    refused. A Planck-held map with the native identity (``pyradiosky_file``
+    on a native file under ``planck``) is saved the same way through the native
+    route, with the identity bound afresh to the Rayleigh-Jeans words, and
+    ``load_skyh5`` returns it as ``planck`` with an identity of the Planck
+    words: measured on 96 values, Stokes I came back within 2 ulp and Q, U and
+    V bit for bit. The identity therefore changes on a Planck round trip.
+  - **Every native loader result can be saved again.** A native file read by
+    ``pyradiosky_file`` with an option (``frequencies``, ``single`` precision,
+    ``planck``) or by ``skyh5_multifile`` now carries the native identity, and
+    ``save_skyh5`` of it raised: ``sorted child requires explicit pixel IDs``
+    for ``frequencies``, ``single`` and ``skyh5_multifile``, and ``sorted child
+    requires rayleigh-jeans`` whenever ``planck`` was requested (alone or with
+    the others). The parent loaded these without an identity and saved them
+    through the plain route. The identity is now bound to explicit pixel IDs
+    (``0 .. npix-1`` for a full-sky map, as ``load_skyh5`` returns), and the
+    native writer widens a float32 map to float64 (exact) and binds the identity
+    afresh; in the three cases measured, ``load_skyh5`` of the saved file
+    returns the loaded values bit for bit. A native map wider than float64 is
+    refused on save rather than narrowed (not reachable on osx-arm64, where
+    ``longdouble`` is float64).
+  - **Exactly-zero Q/U/V rows are dropped on load**, Q and U together and V on
+    its own, so an I-only map no longer carries three zero cubes (4x memory).
+  - **New** ``file_temperature_law`` (``rayleigh_jeans`` when not written,
+    ``thermodynamic``, ``k_cmb``) **and** ``cmb_temperature_k`` on both
+    loaders and their YAML sources. ``thermodynamic`` reads Stokes I as Planck
+    temperatures; ``k_cmb`` multiplies all four Stokes parameters by
+    ``x^2 e^x / (e^x - 1)^2``, ``x = h nu / (k T_0)``, with ``T_0`` required
+    and never assumed. Both are refused on a file RadioSim wrote, a ``Jy/sr``
+    file and a point file. On 192 values (48 pixels, four Stokes parameters)
+    at 150 MHz with ``T_0 = 2.7255`` K the ``k_cmb`` result is at most 1 ulp
+    from the 50-digit product, and the factor agrees with astropy's
+    ``thermodynamic_temperature`` equivalency to a relative 1e-15.
+
 - **Breaking:** the ``mmode`` solver gains the receptor frames, full 2x2 beams,
   Gaussian sources and the ICRS-to-CIRS transport of Q and U, both solvers
   transport Q and U by the physical rotation of the basis, and every result

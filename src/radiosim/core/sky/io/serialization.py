@@ -16,6 +16,8 @@ from astropy.coordinates import SkyCoord
 if TYPE_CHECKING:
     from radiosim.core.precision import PrecisionConfig
 
+    from ..containers.constants import BrightnessConversion
+    from ..containers.healpix import HealpixData
     from ..containers.model import SkyModel
 
 logger = logging.getLogger(__name__)
@@ -176,7 +178,9 @@ def to_pyradiosky(sky: SkyModel, representation: Any = None) -> Any:
     """
     from pyradiosky import SkyModel as PyRadioSkyModel
 
+    from ..containers.constants import BrightnessConversion
     from ..containers.model import SkyFormat
+    from ..support.temperature_laws import planck_to_rayleigh_jeans_temperature
 
     target = _resolve_serialization_format(sky, representation)
 
@@ -192,7 +196,9 @@ def to_pyradiosky(sky: SkyModel, representation: Any = None) -> Any:
                 to_pyradiosky_with_materialization,
             )
 
-            return to_pyradiosky_with_materialization(healpix).model
+            return to_pyradiosky_with_materialization(
+                _native_owner_for_export(sky)
+            ).model
         healpix_maps = healpix.maps
         nside = healpix.nside
         observation_frequencies = healpix.frequencies
@@ -208,8 +214,22 @@ def to_pyradiosky(sky: SkyModel, representation: Any = None) -> Any:
         q_maps = healpix.q_maps
         u_maps = healpix.u_maps
         v_maps = healpix.v_maps
+        # A skyh5 file's kelvin are Rayleigh-Jeans, as pyradiosky defines
+        # them. A Planck Stokes I is written as the Rayleigh-Jeans temperature
+        # of the same intensity (Q/U/V are Rayleigh-Jeans already); the label
+        # goes into the conventions record save_skyh5 writes.
+        i_rows: np.ndarray = healpix_maps
+        if sky.brightness_conversion == BrightnessConversion.PLANCK:
+            i_rows = planck_to_rayleigh_jeans_temperature(
+                healpix_maps,
+                observation_frequencies,
+                context=(
+                    f"to_pyradiosky, model {sky.model_name or 'unnamed'!r} "
+                    "(brightness_conversion='planck'), Stokes I"
+                ),
+            )
         for out_i, src_i in enumerate(sorted_indices):
-            stokes_arr[0, out_i, :] = healpix_maps[src_i]
+            stokes_arr[0, out_i, :] = i_rows[src_i]
             if q_maps is not None:
                 stokes_arr[1, out_i, :] = q_maps[src_i]
             if u_maps is not None:
@@ -235,7 +255,8 @@ def to_pyradiosky(sky: SkyModel, representation: Any = None) -> Any:
             component_type="healpix",
             frame=frame,
             history=f"RadioSim SkyModel: {sky.model_name or 'unknown'}, "
-            f"brightness_conversion={sky.brightness_conversion}",
+            f"brightness_conversion={sky.brightness_conversion.value}; stored "
+            "kelvin are Rayleigh-Jeans",
         )
 
     if sky.point is not None and not sky.point.is_empty:
@@ -413,7 +434,7 @@ def save_skyh5(
                 to_pyradiosky_with_materialization,
             )
 
-            export = to_pyradiosky_with_materialization(healpix)
+            export = to_pyradiosky_with_materialization(_native_owner_for_export(sky))
             save_native_pyradiosky_export(export, filename)
             wrote_native = True
     if not wrote_native:
@@ -436,7 +457,142 @@ def save_skyh5(
     with h5py.File(filename, "a") as fh:
         fh.attrs["radiosim_provenance"] = json.dumps(payload)
 
+    # Every route records the Stokes U convention, the pyradiosky version it
+    # was validated against, the law of the stored kelvin and the model's
+    # Stokes-I label; every reader checks it.
+    from ..loaders._skyh5_conventions import write_skyh5_conventions
+
+    write_skyh5_conventions(filename, brightness_conversion=sky.brightness_conversion)
+
     logger.info(f"SkyModel saved to {filename}")
+
+
+def _rebound_native_model(
+    sky: SkyModel,
+    *,
+    maps: np.ndarray,
+    brightness_conversion: BrightnessConversion,
+    widen: bool = False,
+) -> SkyModel:
+    """``sky`` with new Stokes-I words and the native identity bound afresh.
+
+    The native identity is a digest of the payload words, so a payload whose
+    words change cannot keep it: the copy is built without the attachment or
+    its frame (a native frame needs the evidence) and given a new canonical
+    identity under the same tangent frame and source profile. ``widen`` holds
+    every Stokes map as float64 under double precision (the native file's
+    words); a float32 map widens exactly.
+    """
+    from radiosim.core.precision import PrecisionConfig
+
+    from ..containers._polarization_materialization import (
+        complete_model_native_identity,
+    )
+    from ..containers.healpix import HealpixData
+
+    healpix = sky.healpix
+    assert healpix is not None
+    fields = {
+        name: getattr(healpix, name)
+        for name in HealpixData._REPLACE_FIELDS  # pyright: ignore[reportPrivateUsage]
+        if name not in ("polarization_materialization", "tangent_polarization_frame")
+    }
+    fields["maps"] = maps
+    fields["i_brightness_conversion"] = brightness_conversion.value
+    # SkyModel.replace guards the attachment too, so the copy is built from
+    # the model's own replace fields.
+    model_fields: dict[str, Any] = {
+        name: getattr(sky, name)
+        for name in sky._REPLACE_FIELDS  # pyright: ignore[reportPrivateUsage]
+    }
+    if widen:
+        for name in ("maps", "q_maps", "u_maps", "v_maps"):
+            if fields[name] is not None:
+                fields[name] = np.asarray(fields[name], dtype=np.float64)
+        model_fields["precision"] = PrecisionConfig.double()
+    model_fields["healpix"] = HealpixData(**fields)
+    model_fields["brightness_conversion"] = brightness_conversion
+    plain = type(sky)(**model_fields)
+    return complete_model_native_identity(
+        plain,
+        source_profile="radiosim_ne_iau_v1",
+        tangent_frame=healpix.tangent_polarization_frame,
+    )
+
+
+def _native_owner_for_export(sky: SkyModel) -> HealpixData:
+    """The native HEALPix owner to write: float64 Rayleigh-Jeans kelvin.
+
+    A skyh5 file holds Rayleigh-Jeans kelvin, and the native writer stores
+    float64 words. A Planck-held native map is exported as the Rayleigh-Jeans
+    temperature of the same intensity (Q, U and V are Rayleigh-Jeans already
+    and pass unchanged); ``load_skyh5`` reads the ``planck`` label from the
+    conventions record and converts back. A float32 map is widened to float64,
+    which is exact. Either way the native identity is bound afresh to the
+    written words. A map wider than float64 is refused: narrowing it would
+    lose bits the native identity is meant to pin.
+    """
+    from ..containers.constants import BrightnessConversion
+    from ..support.temperature_laws import planck_to_rayleigh_jeans_temperature
+
+    healpix = sky.healpix
+    assert healpix is not None
+    planck = sky.brightness_conversion == BrightnessConversion.PLANCK
+    dtypes = {
+        np.dtype(array.dtype)
+        for array in (healpix.maps, healpix.q_maps, healpix.u_maps, healpix.v_maps)
+        if array is not None
+    }
+    if any(dtype.itemsize > 8 for dtype in dtypes):
+        raise ValueError(
+            f"save_skyh5: model {sky.model_name or 'unnamed'!r} carries the native "
+            f"polarization identity on {sorted(str(d) for d in dtypes)} maps; the "
+            "native skyh5 writer stores float64 and narrowing would lose bits. "
+            "Load the source at double precision to save it."
+        )
+    widen = dtypes != {np.dtype(np.float64)}
+    if not planck and not widen:
+        return healpix
+    maps = np.asarray(healpix.maps, dtype=np.float64)
+    if planck:
+        maps = planck_to_rayleigh_jeans_temperature(
+            maps,
+            healpix.frequencies,
+            context=(
+                f"native skyh5 export, model {sky.model_name or 'unnamed'!r} "
+                "(brightness_conversion='planck'), Stokes I"
+            ),
+        )
+    exported = _rebound_native_model(
+        sky,
+        maps=maps,
+        brightness_conversion=BrightnessConversion.RAYLEIGH_JEANS,
+        widen=widen,
+    ).healpix
+    assert exported is not None
+    return exported
+
+
+def _native_model_held_as_planck(sky: SkyModel, *, source: str) -> SkyModel:
+    """A loaded native model whose file records ``planck``, held as Planck.
+
+    The file's Stokes I is the Rayleigh-Jeans temperature of the saved
+    Planck map; it is converted back at the same intensity and the native
+    identity is bound afresh to the Planck words.
+    """
+    from ..containers.constants import BrightnessConversion
+    from ..support.temperature_laws import rayleigh_jeans_to_planck_temperature
+
+    healpix = sky.healpix
+    assert healpix is not None
+    maps = rayleigh_jeans_to_planck_temperature(
+        healpix.maps,
+        healpix.frequencies,
+        context=f"{source} (recorded brightness_conversion='planck'), Stokes I",
+    )
+    return _rebound_native_model(
+        sky, maps=maps, brightness_conversion=BrightnessConversion.PLANCK
+    )
 
 
 def _named(owner: object, name: str) -> object:
@@ -563,14 +719,44 @@ def load_skyh5(
     Files carrying ``radiosim_polarization_materialization`` are restored
     through the identity-preserving native import. That path requires float64
     HEALPix storage and does not accept loader kwargs.
+
+    A file written by ``save_skyh5`` carries the ``radiosim_skyh5_conventions``
+    record (see :mod:`radiosim.core.sky.loaders._skyh5_conventions`), which is
+    checked. Its ``brightness_conversion`` restores the saved Stokes-I label:
+    a ``planck`` map, stored as the Rayleigh-Jeans temperature of the same
+    intensity, comes back as the Planck temperature of that intensity. A
+    ``brightness_conversion`` keyword that differs from the recorded label is
+    refused.
     """
     from ..containers.constants import BrightnessConversion
     from ..containers.model import SkyModel
+    from ..loaders._skyh5_conventions import read_skyh5_conventions_from_file
     from ..loaders.pyradiosky import load_pyradiosky_file
 
-    if _has_native_skyh5_attribute(filename):
-        if kwargs:
-            raise ValueError("native skyh5 load does not accept loader kwargs")
+    conventions = read_skyh5_conventions_from_file(
+        filename, source=f"load_skyh5 {filename!r}"
+    )
+    native = _has_native_skyh5_attribute(filename)
+    if native and kwargs:
+        raise ValueError("native skyh5 load does not accept loader kwargs")
+    if conventions is not None:
+        recorded = conventions.brightness_conversion
+        requested = kwargs.get("brightness_conversion")
+        if (
+            requested is not None
+            and str(getattr(requested, "value", requested)) != recorded
+        ):
+            raise ValueError(
+                f"load_skyh5 {filename!r}: the file records the Stokes-I label "
+                f"{recorded!r} of the model it was saved from, and "
+                f"brightness_conversion={requested!r} was requested. load_skyh5 "
+                "restores the recorded label; use load_pyradiosky_file to hold "
+                "the map under another label."
+            )
+        if recorded != "rayleigh-jeans" and not native:
+            kwargs = {**kwargs, "brightness_conversion": recorded}
+
+    if native:
         healpix_dtype = np.dtype(precision.sky_model.get_dtype("healpix_maps"))
         if healpix_dtype != np.dtype(np.float64):
             raise ValueError("native skyh5 requires float64 HEALPix storage")
@@ -586,6 +772,8 @@ def load_skyh5(
             precision=precision,
             brightness_conversion=BrightnessConversion.RAYLEIGH_JEANS,
         )
+        if conventions is not None and conventions.brightness_conversion == "planck":
+            sky = _native_model_held_as_planck(sky, source=f"load_skyh5 {filename!r}")
         stashed = _read_skyh5_provenance(filename)
         if stashed is not None:
             sky = sky.replace(provenance=stashed)

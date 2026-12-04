@@ -11,12 +11,14 @@ import logging
 import os
 import warnings
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 import astropy.units as u
 import numpy as np
 
 from ..containers._shared import validate_frequency_axis
+from ..containers.constants import BrightnessConversion
 from ..containers.model import SkyModel
 from ..containers.point import PointSpectrum
 from ..registry import loader_registry
@@ -58,6 +60,18 @@ from ._skyh5 import (
     read_with_pyradiosky,
     require_dataset,
     require_stated_frame,
+)
+from ._skyh5_conventions import (
+    NATIVE_MATERIALIZATION_ATTRIBUTE,
+    Skyh5Conventions,
+    read_skyh5_conventions,
+)
+from ._skyh5_laws import (
+    FileTemperatureLaw,
+    apply_file_laws,
+    nonzero_polarization,
+    refuse_law_on_rayleigh_jeans_file,
+    resolve_file_law,
 )
 
 if TYPE_CHECKING:
@@ -116,6 +130,8 @@ class LossyConversionWarning(UserWarning):
         "flux_limit",
         "reference_frequency_hz",
         "spectral_loss_policy",
+        "file_temperature_law",
+        "cmb_temperature_k",
     ],
 )
 def load_pyradiosky_file(
@@ -125,6 +141,8 @@ def load_pyradiosky_file(
     reference_frequency_hz: float | None = None,
     spectral_loss_policy: Literal["warn", "error"] = "warn",
     brightness_conversion: str = "rayleigh-jeans",
+    file_temperature_law: FileTemperatureLaw = "rayleigh_jeans",
+    cmb_temperature_k: float | None = None,
     *,
     precision: PrecisionConfig,
     frequencies: Sequence[float] | np.ndarray | None = None,
@@ -176,9 +194,37 @@ def load_pyradiosky_file(
         does.
         Only used for point-source files.
     brightness_conversion : str, default="rayleigh-jeans"
-        Conversion method: "planck" or "rayleigh-jeans".
+        The Stokes-I label a HEALPix map is held under. The file's kelvin
+        are always read by ``file_temperature_law`` first; ``"planck"`` then
+        holds Stokes I as the Planck temperature of the same intensity
+        (every value must be a finite ``T > 0``). It never reinterprets the
+        stored numbers.
+    file_temperature_law : {"rayleigh_jeans", "thermodynamic", "k_cmb"}
+        How a HEALPix file's stored kelvin are read. When not written they
+        are Rayleigh-Jeans, as pyradiosky defines them. ``"thermodynamic"``
+        reads Stokes I as Planck temperatures (``T > 0``; Q/U/V stay
+        Rayleigh-Jeans). ``"k_cmb"`` reads all four Stokes parameters as
+        linearised CMB-anisotropy kelvin about ``cmb_temperature_k`` and
+        multiplies them by ``x^2 e^x / (e^x - 1)^2``, ``x = h nu / (k T_0)``.
+        Refused on a file RadioSim wrote (it already holds Rayleigh-Jeans
+        kelvin), on a ``Jy/sr`` file and on a point-source file.
+    cmb_temperature_k : float, optional
+        The CMB temperature ``T_0`` in K; required with ``k_cmb`` and refused
+        otherwise.
     frequencies : np.ndarray, optional
         Explicit ordered observation frequencies in Hz for HEALPix files.
+
+    Stokes U in a skyh5 file is read as the IAU position-angle convention,
+    North through East, in the file frame's (North, East) basis. A file
+    written by RadioSim records that convention, the pyradiosky version it
+    was validated against and its kelvin law in ``radiosim_skyh5_conventions``,
+    which is checked. A HEALPix file written through RadioSim's native
+    polarization route carries ``radiosim_polarization_materialization``: its
+    record is verified, its tangent polarization frame is attached and, when
+    no ``frequencies`` are given, its channels come back in the order they
+    were saved in. A file written with the retired ``-U`` native profile is
+    refused. Q/U and V rows that are exactly zero in every channel and pixel
+    are dropped, so an I-only map stays I-only.
 
     Returns
     -------
@@ -209,9 +255,16 @@ def load_pyradiosky_file(
     if not os.path.exists(filename):
         raise FileNotFoundError(f"Sky model file not found: {filename}")
 
+    law, cmb_t0, brightness_conversion = resolve_file_law(
+        file_temperature_law,
+        cmb_temperature_k,
+        brightness_conversion,
+        source=f"pyradiosky file {filename!r}",
+    )
     sky = _pyradiosky_cls()()
+    header = _Skyh5Header(conventions=None, native=False)
     if filetype is None or filetype == "skyh5":
-        _check_skyh5_header(filename)
+        header = _check_skyh5_header(filename)
     read_with_pyradiosky(
         sky, filename, source=f"pyradiosky file {filename!r}", filetype=filetype
     )
@@ -225,6 +278,9 @@ def load_pyradiosky_file(
             precision,
             region=region,
             memmap_path=memmap_path,
+            file_temperature_law=law,
+            cmb_temperature_k=cmb_t0,
+            header=header,
         )
         if provenance is not None:
             sky_out = sky_out.replace(provenance=provenance)
@@ -236,6 +292,12 @@ def load_pyradiosky_file(
         )
 
     source = f"pyradiosky point file {filename!r}"
+    if law != "rayleigh_jeans":
+        raise ValueError(
+            f"{source} stores flux densities, which have no temperature law; "
+            f"file_temperature_law={law!r} applies only to a HEALPix file that "
+            "stores kelvin."
+        )
     freq_vals: np.ndarray | None = None
     if sky.freq_array is not None and len(sky.freq_array) > 0:
         freq_vals = np.asarray(to_value(sky.freq_array, _HERTZ), dtype=np.float64)
@@ -456,7 +518,15 @@ def load_pyradiosky_file(
     return sky_model
 
 
-def _check_skyh5_header(filename: str) -> None:
+@dataclass(frozen=True, slots=True)
+class _Skyh5Header:
+    """What the header check learned that the HEALPix branch needs."""
+
+    conventions: Skyh5Conventions | None
+    native: bool
+
+
+def _check_skyh5_header(filename: str) -> _Skyh5Header:
     """Refuse a skyh5 file by name before pyradiosky's reader meets it.
 
     The checks are the ones :func:`load_skyh5_multifile` applies, made on the
@@ -468,19 +538,26 @@ def _check_skyh5_header(filename: str) -> None:
 
     A file that is not HDF5 is left to pyradiosky's reader.
 
+    It also reads (and checks) the ``radiosim_skyh5_conventions`` record and
+    notes whether the file carries the native polarization record.
+
     Raises
     ------
     ValueError
         If a required entry is missing, is a group, or holds a value of the
         wrong kind, if a unit cannot be read, if a frame group states no
-        frame, or if a HEALPix file's ``Header/hpx_inds`` is not a 1-D,
+        frame, if a HEALPix file's ``Header/hpx_inds`` is not a 1-D,
         non-empty integer array of distinct pixels inside ``[0, npix)`` with
-        one entry per component of ``Data/stokes``.
+        one entry per component of ``Data/stokes``, or if the conventions
+        record is not one this build reads.
     """
     if not os.path.isfile(filename) or not h5py_module().is_hdf5(filename):
-        return
+        return _Skyh5Header(conventions=None, native=False)
     source = f"pyradiosky file {filename!r}"
     with open_skyh5(filename, source=source) as handle:
+        conventions = read_skyh5_conventions(handle, source=source)
+        native = NATIVE_MATERIALIZATION_ATTRIBUTE in handle.attrs
+        header = _Skyh5Header(conventions=conventions, native=native)
 
         def required(name: str, needed_by: str = "a skyh5 file") -> Any:
             return require_dataset(handle, name, source=source, needed_by=needed_by)
@@ -510,7 +587,7 @@ def _check_skyh5_header(filename: str) -> None:
         if component_type == "point":
             _ = required("Header/name", "a point-source skyh5 file")
         if component_type != "healpix":
-            return
+            return header
 
         source = f"pyradiosky HEALPix file {filename!r}"
         # Before pyradiosky reads it: pyradiosky reads a file without a frame
@@ -531,6 +608,7 @@ def _check_skyh5_header(filename: str) -> None:
     # pyradiosky also reads a one-pixel sky stored without that axis.
     if len(stokes_shape) == 3:
         require_one_row_per_hpx_ind(stokes_shape[-1], hpx_inds.size, source=source)
+    return header
 
 
 def _frequency_sorted_healpix(psky: Any, filename: str) -> Any:
@@ -622,6 +700,10 @@ def _load_pyradiosky_healpix(
     precision: PrecisionConfig,
     region: SkyRegion | None = None,
     memmap_path: str | None = None,
+    *,
+    file_temperature_law: FileTemperatureLaw = "rayleigh_jeans",
+    cmb_temperature_k: float | None = None,
+    header: _Skyh5Header | None = None,
 ) -> SkyModel:
     """
     Load a pyradiosky HEALPix sky model as multi-frequency HEALPix maps.
@@ -652,6 +734,38 @@ def _load_pyradiosky_healpix(
     ValueError
         If frequencies cannot be determined.
     """
+    source = f"pyradiosky HEALPix file {filename!r}"
+    header = header if header is not None else _Skyh5Header(None, False)
+
+    # --- A file written through RadioSim's native polarization route ---
+    # Its record is verified (a retired -U profile is refused) and restored
+    # exactly as load_skyh5 restores it; with loader options the record's
+    # tangent frame and channel order are carried onto the loaded payload.
+    native_owner = None
+    if header.native:
+        native_owner = restore_native_healpix(filename)
+        healpix_dtype = np.dtype(precision.sky_model.get_dtype("healpix_maps"))
+        frequencies_kept = frequencies is None or (
+            np.shape(frequencies) == native_owner.frequencies.shape
+            and np.array_equal(
+                np.asarray(frequencies, dtype=np.float64), native_owner.frequencies
+            )
+        )
+        if (
+            frequencies_kept
+            and region is None
+            and memmap_path is None
+            and file_temperature_law == "rayleigh_jeans"
+            and brightness_conversion == "rayleigh-jeans"
+            and healpix_dtype == np.dtype(np.float64)
+        ):
+            return SkyModel(
+                healpix=native_owner,
+                model_name=f"pyradiosky:{os.path.basename(filename)}",
+                brightness_conversion=BrightnessConversion.RAYLEIGH_JEANS,
+                precision=precision,
+            )
+
     # --- Put the file's channels in ascending frequency order ---
     # Done before any channel is selected or labelled, so both the explicit
     # and the file-axis paths below see the same ordered axis.
@@ -704,6 +818,12 @@ def _load_pyradiosky_healpix(
         allowed=HEALPIX_STOKES_UNIT_KINDS,
         source=f"pyradiosky HEALPix file {filename!r} stokes unit",
     )
+    refuse_law_on_rayleigh_jeans_file(
+        file_temperature_law,
+        radiosim_record=header.conventions is not None or header.native,
+        surface_brightness=stokes_unit.kind == "Jy/sr",
+        source=source,
+    )
     # shape: (n_stokes, Nfreqs, Ncomponents)
     if stokes_unit.kind == "Jy/sr":
         stokes_data = surface_brightness_to_kelvin(
@@ -715,6 +835,17 @@ def _load_pyradiosky_healpix(
         stokes_data = np.asarray(psky_eval.stokes.value)
         if stokes_unit.scale != 1.0:
             stokes_data = scale_by_unit(stokes_data, stokes_unit.scale)
+
+    # --- The file's temperature law, then the held Stokes-I label ---
+    if file_temperature_law != "rayleigh_jeans" or brightness_conversion == "planck":
+        stokes_data = apply_file_laws(
+            stokes_data,
+            obs_freqs,
+            file_temperature_law=file_temperature_law,
+            cmb_temperature_k=cmb_temperature_k,
+            brightness_conversion=brightness_conversion,
+            source=source,
+        )
 
     # --- Determine coordinate frame and pixel handling ---
     coordinate_frame = "icrs"
@@ -733,15 +864,12 @@ def _load_pyradiosky_healpix(
         hpx_inds = np.asarray(psky_eval.hpx_inds)
 
     # --- Extract Stokes and build full-sky maps ---
+    # pyradiosky always stores four Stokes rows; a Q/U pair, or V, that is
+    # exactly zero everywhere is dropped so an I-only map stays I-only.
     n_stokes_avail = stokes_data.shape[0]
-    has_pol = n_stokes_avail >= 3
-
-    if has_pol:
-        if brightness_conversion != "rayleigh-jeans":
-            logger.info(
-                "Using Rayleigh-Jeans conversion (required: polarized K_RJ data)"
-            )
-        brightness_conversion = "rayleigh-jeans"
+    has_pol, has_v = (
+        nonzero_polarization(stokes_data) if n_stokes_avail == 4 else (False, False)
+    )
 
     pix = None
     if hpx_inds is not None:
@@ -782,7 +910,11 @@ def _load_pyradiosky_healpix(
                 if has_pol
                 else None
             )
-            v_row = extract_stokes_component(stokes_data[:, fi, :], "V", n_stokes_avail)
+            v_row = (
+                extract_stokes_component(stokes_data[:, fi, :], "V", n_stokes_avail)
+                if has_v
+                else None
+            )
             v_map = _ring_ordered_row(v_row) if v_row is not None else None
             yield (i_map, q_map, u_map, v_map)
 
@@ -799,17 +931,118 @@ def _load_pyradiosky_healpix(
     )
 
     model_name = f"pyradiosky:{os.path.basename(filename)}"
-    stokes_label = "I"
-    if has_pol:
-        stokes_label = "IQU" + ("V" if n_stokes_avail >= 4 else "")
+    stokes_label = "I" + ("QU" if has_pol else "") + ("V" if has_v else "")
     logger.info(
         f"pyradiosky HEALPix loaded: {healpix.n_pixels} pixels \u00d7 {n_freq} frequencies, "
         f"stokes={stokes_label}"
     )
 
-    return SkyModel(
+    sky_model = SkyModel(
         healpix=healpix,
         model_name=model_name,
         brightness_conversion=brightness_conversion,
         precision=precision,
     )
+    if native_owner is not None:
+        sky_model = _carry_native_record(
+            sky_model,
+            native_owner,
+            restore_order=frequencies is None,
+            source=source,
+        )
+    return sky_model
+
+
+def restore_native_healpix(filename: str) -> Any:
+    """Verify a native skyh5 file's record and return its restored payload.
+
+    The record and the file's Stokes words are checked against each other
+    exactly as ``load_skyh5`` checks them; a file written with the retired
+    ``-U`` profile is refused. The payload comes back with its identity, its
+    canonical tangent polarization frame and its saved channel order.
+    """
+    from ..containers._native_interchange import (
+        from_pyradiosky_with_materialization,
+        load_native_pyradiosky_export,
+    )
+
+    return from_pyradiosky_with_materialization(load_native_pyradiosky_export(filename))
+
+
+def _carry_native_record(
+    sky_model: SkyModel, native_owner: Any, *, restore_order: bool, source: str
+) -> SkyModel:
+    """Give a loaded payload the native record's frame and channel order.
+
+    ``restore_order`` puts the channels back in the order they were saved in
+    (the native record's), as ``load_skyh5`` does. A payload that keeps
+    linear polarization gets the record's canonical tangent frame and a fresh
+    canonical identity of its own words.
+    """
+    healpix = sky_model.healpix
+    assert healpix is not None
+    if restore_order:
+        healpix = reorder_healpix_channels(
+            healpix, native_owner.frequencies, source=source
+        )
+        sky_model = sky_model.replace(healpix=healpix)
+    frame = native_owner.tangent_polarization_frame
+    if frame is None or healpix.q_maps is None:
+        return sky_model
+    from ..containers._polarization_materialization import (
+        complete_model_native_identity,
+    )
+
+    return complete_model_native_identity(
+        with_explicit_pixel_ids(sky_model),
+        source_profile="radiosim_ne_iau_v1",
+        tangent_frame=frame,
+    )
+
+
+def with_explicit_pixel_ids(sky_model: SkyModel) -> SkyModel:
+    """Return ``sky_model`` with its HEALPix pixel IDs written out.
+
+    The native skyh5 writer stores explicit pixel IDs, so a payload that will
+    carry the native identity gets them before it is bound: a full-sky map
+    whose IDs are implicit gets ``0 .. npix-1`` (the IDs ``load_skyh5``
+    returns for the same file). Explicit IDs are kept as they are.
+    """
+    healpix = sky_model.healpix
+    assert healpix is not None
+    if healpix.hpx_inds is not None:
+        return sky_model
+    return sky_model.replace(
+        healpix=healpix.replace(hpx_inds=np.arange(healpix.maps.shape[-1], dtype="<i8"))
+    )
+
+
+def reorder_healpix_channels(
+    healpix: Any, frequencies: np.ndarray, *, source: str
+) -> Any:
+    """Return ``healpix`` with its channels in the order of ``frequencies``.
+
+    ``frequencies`` must be a permutation of the payload's own channel
+    frequencies (exactly equal values); the maps of every Stokes parameter
+    move with their channel.
+    """
+    current = np.asarray(healpix.frequencies, dtype=np.float64)
+    target = np.asarray(frequencies, dtype=np.float64)
+    if np.array_equal(current, target):
+        return healpix
+    order = np.argsort(current, kind="stable")
+    position = order[np.searchsorted(current[order], target)]
+    if target.shape != current.shape or not np.array_equal(current[position], target):
+        raise ValueError(
+            f"{source}: the native record's channels {target.tolist()} Hz are "
+            f"not the loaded channels {current.tolist()} Hz."
+        )
+    changes: dict[str, Any] = {
+        "maps": healpix.maps[position],
+        "frequencies": healpix.frequencies[position],
+    }
+    for name in ("q_maps", "u_maps", "v_maps"):
+        maps = getattr(healpix, name)
+        if maps is not None:
+            changes[name] = maps[position]
+    return healpix.replace(**changes)

@@ -1569,6 +1569,39 @@ model's ``polarization_brightness_conversion`` (default ``rayleigh-jeans``);
 its ``"planck"`` setting requires every Q/U/V value to be strictly positive
 and raises otherwise.
 
+**skyh5 files.** pyradiosky defines a skyh5 file's kelvin as Rayleigh-Jeans,
+and ``pyradiosky_file``, ``skyh5_multifile`` and ``load_skyh5`` always read
+them that way. ``brightness_conversion`` sets only the label a map is *held*
+under: ``planck`` holds Stokes I as the Planck temperature of the same
+intensity, ``T_P = (h nu / k) / ln(1 + h nu / (k T_RJ))`` (every value a
+finite ``T > 0``, else ``ValueError``), and never reinterprets the stored
+numbers, so a global ``sky_model.brightness_conversion: planck`` does nothing
+wrong to a skyh5 source. ``save_skyh5`` writes a ``planck`` map as the
+Rayleigh-Jeans temperature of the same intensity,
+``T_RJ = (h nu / k) / (e^{h nu / k T_P} - 1)``, and records the label in the
+``radiosim_skyh5_conventions`` attribute; ``load_skyh5`` restores it.
+
+A file whose stored kelvin follow another law says so with
+``file_temperature_law`` (a separate input, ``rayleigh_jeans`` when not
+written):
+
+- ``thermodynamic``: Stokes I is a Planck temperature (``T > 0``) and is
+  converted to the Rayleigh-Jeans temperature of the same intensity, unless
+  the map is held as ``planck``, when the stored values are kept. Q, U and V
+  stay Rayleigh-Jeans.
+- ``k_cmb``: all four Stokes parameters are linearised CMB-anisotropy kelvin
+  about ``cmb_temperature_k`` (required; RadioSim assumes no CMB temperature)
+  and are multiplied by ``x^2 e^x / (e^x - 1)^2`` with
+  ``x = h nu / (k T_0)``. The map is a fluctuation about ``T_0``; the CMB
+  monopole is not added. The factor is the one astropy's
+  ``thermodynamic_temperature`` equivalency gives (to a relative 1e-15 at
+  150 MHz). The ``pysm3`` loader has no such option: it converts PySM3's
+  emission to ``K_RJ`` itself before RadioSim reads it.
+
+A law other than ``rayleigh_jeans`` is refused on a file RadioSim wrote (its
+kelvin are already Rayleigh-Jeans, so it would convert twice), on a ``Jy/sr``
+file and on a point-source file.
+
 When ``regrid_healpix_model`` changes NSIDE, Planck-labelled Stokes I is
 regridded in physical intensity space at each channel frequency, then
 converted back to Planck temperature. The old and new pixel areas are
@@ -1702,8 +1735,8 @@ rather than pick a convention silently.
 The target names the label of the **combined output**; it never relabels an
 input. Each HEALPix input's Stokes-I map is read in its own
 ``brightness_conversion`` (the label its loader or ``sky_model.sources[]``
-entry gave it -- ``pyradiosky_file`` / ``skyh5_multifile`` polarized maps and
-polarized ``pysm3`` maps are always ``rayleigh-jeans``) and converted to
+entry gave it -- polarized ``pysm3`` maps are always ``rayleigh-jeans``) and
+converted to
 intensity, point sources add their flux density, and the summed intensity is
 converted once into the target label. So a Rayleigh-Jeans map combined under
 ``brightness_conversion: planck`` keeps its intensity and is stored as the
@@ -2270,7 +2303,36 @@ loaders still differ is listed at the end of this section.
   file that states no frame at all is refused, naming the missing entries;
   RadioSim does not assume ICRS for it.
 - **Stokes rows.** A HEALPix ``Data/stokes`` stores all four Stokes parameters,
-  ``(4, Nfreqs, Ncomponents)``; a file with fewer rows is refused.
+  ``(4, Nfreqs, Ncomponents)``; a file with fewer rows is refused. Q and U, or
+  V, that are exactly zero in every channel and pixel (of every file of a
+  set) are not loaded, so an I-only map stays I-only.
+- **Stokes U** is the IAU convention, position angle North through East, in
+  the (North, East) basis of the file's own frame, on every route RadioSim
+  writes and reads; pyradiosky's ``coherency_calc`` reads it the same way. A
+  file from another tool whose U runs North through West needs
+  ``tangent_polarization_frame.position_angle: north_through_west`` on its
+  source.
+- **Conventions record.** Every file ``save_skyh5`` writes carries the root
+  attribute ``radiosim_skyh5_conventions``, a JSON object with exactly the keys
+  ``schema_version`` (``radiosim.skyh5-conventions.v1``), ``stokes_u``
+  (``iau_north_through_east``), ``tangent_basis`` (``file_frame_north_east``),
+  ``validated_pyradiosky_version`` (``1.1.0``, the release the U reading was
+  checked against), ``writer_pyradiosky_version``, ``stored_kelvin``
+  (``rayleigh_jeans``) and ``brightness_conversion`` (the saved model's
+  Stokes-I label). Every reader refuses a record whose values it does not read
+  exactly; a file without one is read as described here.
+- **Native polarization record.** A HEALPix file written through the native
+  route carries ``radiosim_polarization_materialization``. Every reader
+  verifies it against the stored words; ``pyradiosky_file`` and
+  ``skyh5_multifile`` then attach its canonical tangent frame and identity,
+  and ``pyradiosky_file`` without ``frequencies`` keeps the saved channel
+  order, as ``load_skyh5`` does. A file written with the retired ``-U``
+  profile ``pyradiosky_1_1_0_theta_phi_v1`` is refused with
+  ``RetiredNativeProfileError``. A ``skyh5_multifile`` set may not mix native
+  and other files.
+- **Temperature laws.** Stored kelvin are Rayleigh-Jeans unless
+  ``file_temperature_law`` says otherwise; see the brightness convention
+  section above.
 - **Point sets.** The files of a ``skyh5_multifile`` point set must hold the same
   sources at the same positions: no source may move by more than 1e-9 rad (about
   0.2 milliarcsecond) on the sky between files, at any position.
@@ -2599,7 +2661,9 @@ combined or either solver (``rime`` or ``mmode``) reads the sky:
   loader: PySM3 writes the HEALPix/COSMO convention, and the loader converts it
   to IAU and attaches the canonical ICRS frame itself, so declaring
   ``north_through_west`` on it -- which would flip ``U`` a second time -- is
-  rejected.
+  rejected. ``pyradiosky_file`` and ``skyh5_multifile`` are such loaders for a
+  file written through RadioSim's native polarization route, which records its
+  canonical frame.
 
 A source without a ``tangent_polarization_frame`` block is read as canonical
 IAU ``icrs`` (point) or canonical in the map's own frame (HEALPix), exactly as

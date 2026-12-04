@@ -158,17 +158,18 @@ def _forbidden(*args: object, **kwargs: object) -> None:
     raise AssertionError("upstream constructor or writer reached")
 
 
-def test_bound_export_returns_theta_phi_and_preserves_owner() -> None:
+def test_bound_export_returns_iau_u_and_preserves_owner() -> None:
     sky, _ = _model()
     before = _snapshot(sky)
     exported = to_pyradiosky(sky)
     np.testing.assert_array_equal(exported.hpx_inds, [4, 9])
     np.testing.assert_array_equal(exported.freq_array.to_value("Hz"), [100e6, 200e6])
+    # IAU North-through-East U is stored unchanged, as on the raw route.
     expected: NDArray[np.float64] = np.array(
         [
             [[4, 5], [2, 3]],
             [[1, 1], [1, 1]],
-            [[-1, -1.25], [-0.5, -0.75]],
+            [[1, 1.25], [0.5, 0.75]],
             [[-0.25, -0.25], [-0.25, -0.25]],
         ],
         dtype=np.float64,
@@ -296,7 +297,7 @@ def test_raw_sparse_unsorted_export_retains_literal_compatibility() -> None:
     exported = to_pyradiosky(sky)
     np.testing.assert_array_equal(exported.hpx_inds, [4, 9])
     np.testing.assert_array_equal(exported.freq_array.to_value("Hz"), [100e6, 200e6])
-    # This intentionally asserts existing raw U/V behavior, not profile repair.
+    # The raw route stores the same IAU U as the native route.
     expected: NDArray[np.float64] = np.array(
         [
             [[4, 5], [2, 3]],
@@ -318,7 +319,7 @@ def test_hybrid_selection_remains_component_local() -> None:
     exported_healpix = to_pyradiosky(sky, representation="healpix_map")
     np.testing.assert_array_equal(
         exported_healpix.stokes.to_value("K")[2],
-        [[-1, -1.25], [-0.5, -0.75]],
+        [[1, 1.25], [0.5, 0.75]],
     )
     exported = to_pyradiosky(sky, representation="point_sources")
     assert exported.component_type == "point"

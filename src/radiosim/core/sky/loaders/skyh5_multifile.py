@@ -67,6 +67,14 @@ from ._skyh5 import (
     require_stated_frame,
     skyh5_healpix_unit,
 )
+from ._skyh5_conventions import NATIVE_MATERIALIZATION_ATTRIBUTE, read_skyh5_conventions
+from ._skyh5_laws import (
+    FileTemperatureLaw,
+    apply_file_laws,
+    nonzero_polarization,
+    refuse_law_on_rayleigh_jeans_file,
+    resolve_file_law,
+)
 
 if TYPE_CHECKING:
     from radiosim.core.precision import PrecisionConfig
@@ -104,6 +112,8 @@ def _read_header(filename: str) -> dict[str, Any]:
     source = _source(filename)
     info: dict[str, Any] = {"filename": filename}
     with open_skyh5(filename, source=source) as handle:
+        info["conventions"] = read_skyh5_conventions(handle, source=source)
+        info["native"] = NATIVE_MATERIALIZATION_ATTRIBUTE in handle.attrs
 
         def required(name: str, needed_by: str = "a skyh5 file") -> Any:
             return require_dataset(handle, name, source=source, needed_by=needed_by)
@@ -294,6 +304,8 @@ def _maybe_cross_check_frequencies(
         "filenames",
         "brightness_conversion",
         "reference_frequency_hz",
+        "file_temperature_law",
+        "cmb_temperature_k",
     ],
 )
 def load_skyh5_multifile(
@@ -301,6 +313,8 @@ def load_skyh5_multifile(
     filenames: list[str] | None = None,
     brightness_conversion: str = "rayleigh-jeans",
     reference_frequency_hz: float | None = None,
+    file_temperature_law: FileTemperatureLaw = "rayleigh_jeans",
+    cmb_temperature_k: float | None = None,
     *,
     precision: PrecisionConfig,
     frequencies: Sequence[float] | np.ndarray | None = None,
@@ -326,9 +340,15 @@ def load_skyh5_multifile(
         Explicit list of file paths (mutually exclusive with
         ``file_glob``).
     brightness_conversion : str, default ``"rayleigh-jeans"``
-        Brightness conversion for HEALPix data (matching the sibling
-        loaders). Forced to ``"rayleigh-jeans"`` when polarization is
-        present.
+        The Stokes-I label a HEALPix cube is held under, as in
+        :func:`load_pyradiosky_file`: ``"planck"`` holds Stokes I as the
+        Planck temperature of the same intensity (every value a finite
+        ``T > 0``) and never reinterprets the stored numbers.
+    file_temperature_law : {"rayleigh_jeans", "thermodynamic", "k_cmb"}
+        How the files' stored kelvin are read, as in
+        :func:`load_pyradiosky_file`; Rayleigh-Jeans when not written.
+    cmb_temperature_k : float, optional
+        The CMB temperature in K; required with ``k_cmb``, refused otherwise.
     reference_frequency_hz : float, optional
         Observation frequency to use as the reference channel for
         ``PointSourceData.flux`` / ``ref_freq``.  Defaults to the lowest
@@ -337,6 +357,13 @@ def load_skyh5_multifile(
         Explicit observation-frequency grid (Hz). When given, it is
         cross-checked against the file-derived channel grid (must match
         within 1 Hz); it does not resample the data.
+
+    Stokes U is read as IAU North through East in each file frame's (North,
+    East) basis. Every file's ``radiosim_skyh5_conventions`` record is
+    checked, and every native polarization record is verified (a retired
+    ``-U`` profile is refused); a cube of native files carries their common
+    tangent polarization frame. Q/U and V rows that are exactly zero in every
+    file are dropped.
 
     Point-source files may store their coordinates in any astropy frame
     (all files the same). Positions are converted to ICRS and Q/U rotated
@@ -375,6 +402,12 @@ def load_skyh5_multifile(
     FileNotFoundError
         If any explicit filename does not exist.
     """
+    law, cmb_t0, brightness_conversion = resolve_file_law(
+        file_temperature_law,
+        cmb_temperature_k,
+        brightness_conversion,
+        source="load_skyh5_multifile",
+    )
     paths = _resolve_file_list(file_glob, filenames)
     headers = [_read_header(p) for p in paths]
     shared = _validate_shared_metadata(headers)
@@ -400,8 +433,16 @@ def load_skyh5_multifile(
             region=region,
             memmap_path=memmap_path,
             provenance=provenance,
+            file_temperature_law=law,
+            cmb_temperature_k=cmb_t0,
         )
     if component_type == "point":
+        if law != "rayleigh_jeans":
+            raise ValueError(
+                f"{_source(shared['filename'])} stores point-source flux "
+                "densities, which have no temperature law; file_temperature_law="
+                f"{law!r} applies only to HEALPix files that store kelvin."
+            )
         return _load_point_branch(
             sorted_paths=sorted_paths,
             sorted_freqs=sorted_freqs,
@@ -430,6 +471,8 @@ def _load_healpix_branch(
     region: SkyRegion | None,
     memmap_path: str | None,
     provenance: SkyProvenance | None,
+    file_temperature_law: FileTemperatureLaw = "rayleigh_jeans",
+    cmb_temperature_k: float | None = None,
 ) -> SkyModel:
     ref = sorted_headers[0]
     nside = int(ref["nside"])
@@ -488,23 +531,35 @@ def _load_healpix_branch(
                 f"{source} Header/Ncomponents is {h['Ncomponents']} but "
                 f"Header/hpx_inds has {hpx_inds_ref.size} entries."
             )
-        _ = parse_brightness_unit(
+        unit = parse_brightness_unit(
             h["stokes_unit"],
             allowed=HEALPIX_STOKES_UNIT_KINDS,
             source=f"skyh5_multifile: {h['filename']!r} Data/stokes unit",
         )
+        refuse_law_on_rayleigh_jeans_file(
+            file_temperature_law,
+            radiosim_record=h["conventions"] is not None or h["native"],
+            surface_brightness=unit.kind == "Jy/sr",
+            source=source,
+        )
+
+    # Native files: every record is verified (a retired -U profile is
+    # refused) and the cube carries their one tangent polarization frame.
+    native_frame = _native_frame(sorted_headers)
 
     is_sparse = hpx_inds_ref.size < npix
     is_nested = hpx_order == "nested"
-    has_pol = n_stokes_avail >= 3
-    has_v = n_stokes_avail >= 4
-
-    if has_pol and brightness_conversion != "rayleigh-jeans":
-        logger.info(
-            "load_skyh5_multifile: forcing rayleigh-jeans conversion for "
-            "polarized HEALPix data."
-        )
-        brightness_conversion = "rayleigh-jeans"
+    # pyradiosky always stores four Stokes rows (checked above); a Q/U pair,
+    # or V, exactly zero in every file is dropped so I-only stays I-only.
+    has_pol = False
+    has_v = False
+    for path in sorted_paths:
+        with open_skyh5(path, source=_source(path)) as handle:
+            keep_qu, keep_v = nonzero_polarization(handle["Data/stokes"][:, 0, :])
+        has_pol = has_pol or keep_qu
+        has_v = has_v or keep_v
+        if has_pol and has_v:
+            break
 
     # Stored Stokes rows are in file order: row j belongs at pixel
     # ``hpx_inds_ref[j]`` (in the file's ``hpx_order``). ``ring_pix[j]`` is the
@@ -549,6 +604,18 @@ def _load_healpix_branch(
                 freq_hz=float(sorted_freqs[fi]),
                 source=f"skyh5_multifile: {path!r} Data/stokes unit",
             )
+            if (
+                file_temperature_law != "rayleigh_jeans"
+                or brightness_conversion == "planck"
+            ):
+                stokes_slice = apply_file_laws(
+                    stokes_slice[:, np.newaxis, :],
+                    sorted_freqs[fi : fi + 1],
+                    file_temperature_law=file_temperature_law,
+                    cmb_temperature_k=cmb_temperature_k,
+                    brightness_conversion=brightness_conversion,
+                    source=_source(path),
+                )[:, 0, :]
 
             i_row = extract_stokes_component(stokes_slice, "I", n_stokes_avail)
             if i_row is None:
@@ -605,9 +672,54 @@ def _load_healpix_branch(
         brightness_conversion=brightness_conversion,
         precision=precision,
     )
+    if native_frame is not None and has_pol:
+        from ..containers._polarization_materialization import (
+            complete_model_native_identity,
+        )
+        from .pyradiosky import with_explicit_pixel_ids
+
+        sky = complete_model_native_identity(
+            with_explicit_pixel_ids(sky),
+            source_profile="radiosim_ne_iau_v1",
+            tangent_frame=native_frame,
+        )
     if provenance is not None:
         sky = sky.replace(provenance=provenance)
     return sky
+
+
+def _native_frame(headers: list[dict[str, Any]]) -> Any:
+    """Verify every native record of the set; return their tangent frame.
+
+    Returns ``None`` when no file carries a native record. A set that mixes
+    native and other files, or native files with different tangent frames,
+    is refused.
+    """
+    native = [h for h in headers if h["native"]]
+    if not native:
+        return None
+    if len(native) != len(headers):
+        names = [h["filename"] for h in headers if not h["native"]]
+        raise ValueError(
+            "load_skyh5_multifile: some files carry RadioSim's native "
+            f"polarization record and others ({names}) do not; the cube's "
+            "tangent polarization frame would be ambiguous. Load files of one "
+            "kind together."
+        )
+    from .pyradiosky import restore_native_healpix
+
+    frames = [
+        restore_native_healpix(h["filename"]).tangent_polarization_frame for h in native
+    ]
+    first = frames[0]
+    for h, frame in zip(native, frames, strict=True):
+        if frame != first:
+            raise ValueError(
+                "load_skyh5_multifile: the native files state different "
+                f"tangent polarization frames ({native[0]['filename']}: {first}, "
+                f"{h['filename']}: {frame})."
+            )
+    return first
 
 
 @dataclass
