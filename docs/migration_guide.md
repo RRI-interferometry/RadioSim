@@ -1855,6 +1855,75 @@ platform, take the measured `raw cube sha256` from the failure message, check
 that it is byte-stable across two runs, and record it as a new observation.
 The earlier values are void. No other pin moved.
 
+## skyh5 Stokes U, temperature laws and the conventions record (2026-12-04)
+
+Owner decisions D04 and D11 fix what a skyh5 file means. Every change below is
+breaking.
+
+**Stokes U is IAU North through East in the file frame's (North, East) basis
+on every route.** The native polarization route (`save_skyh5` / `to_pyradiosky`
+on a HEALPix map carrying `polarization_materialization`, for example a
+polarized `pysm3` map or any source with a `tangent_polarization_frame` block)
+wrote `-U`; it now writes `U` unchanged, as the point and plain HEALPix routes
+always did. pyradiosky's `coherency_calc` reads stored U as IAU, so the same sky
+now reaches pyradiosky and pyuvsim with the same linear polarization from every
+route.
+
+| | Before | Now |
+|---|---|---|
+| Native profile name | `pyradiosky_1_1_0_theta_phi_v1` | `pyradiosky_1_1_0_file_ne_iau_v2` |
+| Native file schema | `radiosim-native-skyh5-v1` | `radiosim-native-skyh5-v2` |
+| Native profile signs (I, Q, U, V) | `[1, 1, -1, 1]` | `[1, 1, 1, 1]` |
+| Native U written to the file | `-U` | `U` |
+| `pyradiosky_file` / `skyh5_multifile` on a native file | U negated, frame dropped, channels sorted | U as stored, canonical tangent frame attached, saved channel order kept when no `frequencies` are given |
+| A native file written before this change | read | refused with `RetiredNativeProfileError` (a `ValueError`) by all three readers |
+
+Native materialization IDs, transfer IDs and payload digests change with the
+profile name. A native file written before this change cannot be repaired in
+place, because the old record binds the old words: load the source data again
+and write the file with this version of `save_skyh5`. A file from another tool
+whose U runs North through West is still read with
+`tangent_polarization_frame.position_angle: north_through_west`.
+
+**Every skyh5 file RadioSim writes carries `radiosim_skyh5_conventions`**, a
+JSON root attribute stating the U convention, the pyradiosky version that
+reading was validated against (`1.1.0`), the writer's pyradiosky version, that
+stored kelvin are Rayleigh-Jeans, and the model's Stokes-I label. All three
+readers check it and refuse a record they do not read exactly. A file without
+the record (another tool, or RadioSim before this change) is read as before.
+
+**A skyh5 file's kelvin are Rayleigh-Jeans.** `brightness_conversion` on
+`pyradiosky_file` and `skyh5_multifile` is no longer overridden to
+`rayleigh-jeans` for polarized maps (that override reached every map, since a
+skyh5 file always stores four Stokes rows):
+
+| | Before | Now |
+|---|---|---|
+| `brightness_conversion: planck` (per source or global) | ignored, INFO log | Stokes I held as the Planck temperature of the same intensity; `T > 0` required |
+| `save_skyh5` of a `planck` map | Planck kelvin written as if Rayleigh-Jeans (1.204x too bright at 20 mK, 150 MHz) | the Rayleigh-Jeans temperature of the same intensity is written; the label goes into the record |
+| `load_skyh5` of that file | `rayleigh-jeans`, Planck numbers | `planck`, the Planck temperature restored |
+| All-zero Q/U/V rows | attached as zero cubes (4x memory) | dropped: Q and U together when both are zero, V on its own |
+
+A `load_skyh5` call whose `brightness_conversion` differs from the recorded
+label is refused; use `load_pyradiosky_file` to hold the map under another
+label.
+
+**New inputs** on `pyradiosky_file` and `skyh5_multifile`:
+`file_temperature_law` (`rayleigh_jeans` when not written, `thermodynamic`,
+`k_cmb`) and `cmb_temperature_k` (required with `k_cmb`, refused otherwise).
+`thermodynamic` reads a file's Stokes I as Planck temperatures; `k_cmb` reads
+all four Stokes parameters as linearised CMB-anisotropy kelvin. Both are
+refused on a file RadioSim wrote, on a `Jy/sr` file and on point-source files.
+
+```yaml
+sky_model:
+  sources:
+    - kind: pyradiosky_file
+      filename: cmb_anisotropy.skyh5
+      file_temperature_law: k_cmb
+      cmb_temperature_k: 2.7255
+```
+
 ## Sky regions are named shapes (2026-12-03)
 
 The `box` region is retired: its `width_deg` read either as a span of right
