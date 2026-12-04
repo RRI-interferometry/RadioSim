@@ -2640,11 +2640,17 @@ images with compact sources (CLEAN or model images). It has two routes, and
      convention of reproject-based pipelines.
    * ``flux_conserving``: each image pixel's flux (its brightness times its
      own projected solid angle) is split equally over ``k x k`` sub-pixels
-     (``k`` makes a sub-pixel at most a quarter of a HEALPix pixel wide) and
-     summed into the HEALPix pixel holding each sub-pixel's centre. The total
-     flux is conserved to rounding (1e-11 relative on a 2 arcmin beam, where
-     ``interpolate`` at NSIDE 128 recovered 157.67 Jy of 1 Jy on a pixel
-     centre and 2e-53 Jy half a pixel away).
+     (``k`` makes a sub-pixel at most half a HEALPix pixel wide), and each
+     sub-pixel's flux is shared among the four HEALPix pixels around its
+     centre with healpy's bilinear interpolation weights, which sum to 1: the
+     transpose of bilinear interpolation. The total flux is conserved to
+     rounding (1e-11 relative on a 2 arcmin beam, where ``interpolate`` at
+     NSIDE 128 recovered 157.67 Jy of 1 Jy on a pixel centre and 2e-53 Jy
+     half a pixel away). Giving each sub-pixel whole to the HEALPix pixel
+     that contains it instead quantizes each pixel's share to whole
+     sub-pixels; along HEALPix base-pixel seams that error is coherent, and it
+     was measured at up to 4.6e-3 of the flux in long-baseline visibilities,
+     not falling as the resolution grows.
 
    The HEALPix solver puts each pixel's flux at the pixel centre, so both
    methods misplace structure finer than a few HEALPix pixels, and that error
@@ -2673,14 +2679,22 @@ Resolution limit
 
 The starting values were measured against visibility error. A circular
 Gaussian of FWHM ``theta`` (a beam-limited image of one point source, 48
-image pixels per FWHM, SIN projection) was loaded on the HEALPix route at
-NSIDE 256 and compared with the same image loaded as point sources (its
-samples as delta functions, exact for a band-limited sky inside the image's
-Nyquist band), by a direct sum over 3-D baselines up to ``1 / theta``, the
-longest baseline an image of that resolution measures. The table gives the
-largest ``|V_healpix - V_points|`` over baselines and 8 random sky positions
-as a fraction of the source flux, against
-``r = theta / (HEALPix pixel width)``:
+image pixels per FWHM, SIN projection, 6 FWHM across) was loaded on the
+HEALPix route and compared with its own pixels as point sources (exact WCS
+centres, flux the brightness times each pixel's exact solid angle: the
+image's samples as delta functions), by a direct sum over 720 3-D baselines
+up to ``1 / theta``, the longest baseline an image of that resolution
+measures. Each case is the largest ``|V_healpix - V_points|`` over those
+baselines, as a fraction of the source flux, against
+``r = theta / (HEALPix pixel width)``. The positions were both HEALPix poles
+and points 0.1, 0.5, 1 and 2 degrees from them; Galactic images at
+``b = 90`` and ``b = -89.5`` under ``output_frame: native`` and an ICRS image
+at the North Galactic Pole under ``output_frame: galactic``; the polar-cap vertices at
+latitude ``+-41.81``; points along the polar-cap seams (longitude 0 and 90)
+and across the polar-cap boundary; equatorial base-pixel vertices; and
+uniformly random positions. The table gives the largest error over all
+positions measured at each ratio, and the number of cases (position and
+NSIDE) behind it:
 
 .. list-table::
    :header-rows: 1
@@ -2688,52 +2702,85 @@ as a fraction of the source flux, against
    * - r
      - ``interpolate``
      - ``flux_conserving``
-   * - 2
-     - 2.0e-1
-     - 1.6e-1
-   * - 2.5
-     - 1.4e-2
-     - 3.9e-2
-   * - 2.75
-     - 2.3e-3
-     - 4.7e-2
    * - 3
-     - 2.0e-4
-     - 3.7e-2
-   * - 4
-     - 1.8e-4
-     - 2.2e-2
+     - 4.8e-2 (129)
+     -
    * - 8
-     - 1.9e-4
-     - 5.4e-3
+     - 4.8e-3 (129)
+     -
+   * - 12
+     - 2.2e-3 (129)
+     -
    * - 16
-     - 1.8e-4
-     - 1.2e-3
-   * - 18
-     - 1.7e-4
-     - 9.0e-4
+     - 1.3e-3 (129)
+     -
    * - 20
-     - 1.7e-4
-     - 6.7e-4
+     - 8.9e-4 (129)
+     -
+   * - 24
+     - **6.7e-4** (198)
+     - 1.4e-3 (240)
+   * - 28
+     - 5.5e-4 (129)
+     - 1.1e-3 (190)
+   * - 32
+     - 4.4e-4 (94)
+     - 8.4e-4 (240)
+   * - 36
+     -
+     - **6.7e-4** (240)
+   * - 40
+     -
+     - 5.6e-4 (240)
+   * - 48
+     -
+     - 4.1e-4 (186)
+   * - 64
+     -
+     - 2.6e-4 (104)
 
-``interpolate`` reaches its floor at ``r = 3``; ``flux_conserving`` falls as
-about ``0.3 / r**2``, because area-averaged pixels placed at their centres
-act as a top-hat smoothing of the sky. The starting values are the smallest
-measured ratio at which the error stays below 1e-3 of the flux: **3** for
-``interpolate`` and **20** for ``flux_conserving`` (18 measured 9.0e-4; 20
-keeps a margin). A ``resolution_limit`` the document sets replaces the
-method's starting value.
+The ``interpolate`` cases were measured at NSIDE 128, 256 and 1024 (and at
+2048 for the seam positions at ``r = 24``), the ``flux_conserving`` cases at
+NSIDE 128, 256, 1024 and 2048; at each ratio the NSIDEs agree to two digits
+(NSIDE 128 was not measured above ``r = 28`` for ``interpolate``: its image
+would cross the SIN horizon).
 
-The floor of about 2e-4 (1.5e-4 to 2.2e-4 at the ratios measured from 3 to 20) is the
-image's own sampling, not the HEALPix grid:
-bilinear interpolation and sub-pixel binning both reconstruct the sky between
-image pixels, and that error depends on the number of image pixels per beam
-and not on NSIDE. Measured the same way at ``r = 20``: 2.1e-2
-(``interpolate``) and 1.2e-2 (``flux_conserving``) with 4 image pixels per
-beam, 5.4e-3 and 3.4e-3 with 8, against 1.7e-4 and 6.7e-4 with 48 (worst of 4
-positions for 4 and 8). An image sampled at a few pixels per beam therefore
-does not reach 1e-3 on the HEALPix route at any NSIDE; the point-source
-route, the reference of this measurement, has no such term.
+``interpolate`` is limited by the HEALPix polar caps (latitude beyond
+``+-41.81`` degrees in the output frame), where the pixel centres are not a
+locally regular lattice near the poles and along the seams between base
+pixels. Centred in the equatorial zone, the error was at most 2.1e-4 from
+``r = 3`` on (48 random positions and the equatorial and polar-cap vertices,
+NSIDE 128 to 1024). In the polar caps at ``r = 3`` a random position near a
+seam reached 1.0e-3 (latitude -81.3 at NSIDE 128) and an image covering a
+pole 4.8e-2. The pole error falls roughly as ``1 / r**2`` (``r**2`` times it
+stays between 0.31 and 0.45 from ``r = 3`` to 32): 8.5e-4 at 20 and 6.6e-4 at
+24, the same at either pole, at each NSIDE measured, and for a Galactic pole
+under ``output_frame: galactic``. ``flux_conserving`` also falls roughly as
+``1 / r**2`` (``r**2`` times the largest error between 0.83 and 1.07 from
+``r = 24`` to 64); its worst positions are the equatorial base-pixel
+vertices, and its size is consistent with the smoothing of the deposit,
+which spreads each sub-pixel's flux over about two HEALPix pixels.
+
+The starting values are the smallest measured ratio at which the largest
+error over every case measured is at most 6.7e-4, a third below 1e-3:
+**24** for ``interpolate`` (6.66e-4, at a pole) and **36** for
+``flux_conserving`` (6.74e-4, at an equatorial vertex). Both errors fall
+steadily with ``r`` at the ratios measured above those values. These are
+measurements over the cases listed, not a bound proven for every position. A
+``resolution_limit`` the document sets replaces the method's starting value;
+for example, an image whose emission lies in the equatorial zone of the
+output frame was within 2.1e-4 with ``interpolate`` at ``r = 3`` in the cases
+measured.
+
+The image's own sampling adds an error that the NSIDE does not change:
+bilinear interpolation and the sub-pixel deposit both reconstruct the sky
+between image pixels. Measured at the starting values on NSIDE 256 (a pole,
+an equatorial vertex and 8 random positions): 2.1e-2 (``interpolate``) and
+1.1e-2 (``flux_conserving``) with 4 image pixels per beam, 5.9e-3 and 3.2e-3
+with 8, against 6.7e-4 at most with 48. An image sampled at a few pixels per
+beam therefore does not reach 1e-3 on the HEALPix route at the starting
+values; the point-source route, the reference of this measurement, has no
+such term.
 
 Frames and linear polarization
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

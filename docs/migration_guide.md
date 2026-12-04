@@ -3420,16 +3420,20 @@ A `fits_image` source now states how it is loaded; nothing is assumed.
   representation=..., ...)`.
 - On `healpix_map`, `nside:` (the old default was 128) and `resampling:` are
   required. `resampling: interpolate` is the old bilinear sample at each
-  HEALPix pixel centre; `flux_conserving` bins each image pixel's flux.
-  `nside`, `resampling`, `resolution_limit` and `output_frame` are refused on
+  HEALPix pixel centre; `flux_conserving` deposits each image pixel's flux on
+  the HEALPix pixels with bilinear weights, conserving the total. `nside`,
+  `resampling`, `resolution_limit` and `output_frame` are refused on
   `point_sources`.
 - The HEALPix route refuses an image whose resolution (`BMIN`, or the pixel
-  scale without a beam) is below `resolution_limit` HEALPix pixel widths: 3 for
-  `interpolate` and 20 for `flux_conserving` unless the source sets another
-  value. A file that loaded before may now be refused; the error names the
-  NSIDE that passes, the memory it takes, and the point-source route. Lower
-  `resolution_limit` only knowing the visibility error that buys (user guide,
-  "FITS images").
+  scale without a beam) is below `resolution_limit` HEALPix pixel widths: 24
+  for `interpolate` and 36 for `flux_conserving` unless the source sets
+  another value. Both were measured over the whole sphere, the HEALPix poles
+  included; the poles set the `interpolate` value. A file that loaded before
+  may now be refused; the error names the NSIDE that passes, the memory it
+  takes, and the point-source route. Lower `resolution_limit` only knowing the
+  visibility error that buys: the user guide ("FITS images") tables it by
+  ratio, and an image away from the polar caps of the output frame measured
+  far smaller errors with `interpolate`.
 - `output_frame:` (`icrs`, `galactic`, `native`) is required for an image that
   is not ICRS. `output_frame: icrs` is the old pixel grid; a polarized
   non-ICRS image's Q/U are now rotated into the ICRS basis (they were stored

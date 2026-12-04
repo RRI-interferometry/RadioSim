@@ -704,7 +704,8 @@ def test_the_named_nside_passes(tmp_path: Path) -> None:
     passing = int(str(error.value).split("nside ")[2].split(" ")[0])
     sky = load_fits_image(path, nside=passing, **common)
     assert sky.healpix is not None and sky.healpix.nside == passing
-    assert "resolution_limit=3" in sky.provenance.notes
+    limit = RESOLUTION_LIMIT_STARTING_VALUES["interpolate"]
+    assert f"resolution_limit={limit:g}" in sky.provenance.notes
     with pytest.raises(ValueError, match="would pass"):
         load_fits_image(path, nside=passing // 2, **common)
 
@@ -712,7 +713,7 @@ def test_the_named_nside_passes(tmp_path: Path) -> None:
 @pytest.mark.parametrize("offset", [0.0, 0.25, 0.5])
 def test_flux_conserving_conserves_compact_flux(tmp_path: Path, offset: float) -> None:
     """The parent recovered 157.67 Jy on a pixel centre and 2e-53 Jy half a
-    pixel away (interpolation at nside 128); binning keeps the image's flux,
+    pixel away (interpolation at nside 128); the deposit keeps the image's flux,
     the brightness times each pixel's exact SIN solid angle."""
     path, true_flux = _compact_image(tmp_path, offset_pixels=offset)
     sky = load_fits_image(
@@ -840,21 +841,24 @@ def test_pixel_solid_angles_match_closed_forms() -> None:
 
 
 def _visibility_error(
-    tmp_path: Path, *, resampling: str, ratio: float, seed: int
+    tmp_path: Path,
+    *,
+    resampling: str,
+    ratio: float,
+    position: tuple[float, float],
+    nside: int = 256,
 ) -> float:
     """Largest |V_hpx - V_points| / S over baselines |b| <= 1 / BMIN.
 
-    A Gaussian beam image (48 pixels per FWHM) is loaded on the HEALPix route
-    at nside 1024 and compared with its own pixels as point sources, by a
-    direct sum written here.
+    A Gaussian beam image (48 pixels per FWHM, 6 FWHM across) centred at
+    ``position`` (ICRS degrees) is loaded on the HEALPix route and compared
+    with its own pixels as point sources, by a direct sum written here.
     """
-    rng = np.random.default_rng(seed)
-    nside = 1024
     beam = ratio * math.sqrt(hp.nside2pixarea(nside))
     beam_deg = math.degrees(beam)
     oversample = 48
-    n = 10 * oversample
-    ra0, dec0 = float(rng.uniform(0, 360)), float(rng.uniform(-60, 30))
+    n = 6 * oversample
+    ra0, dec0 = position
     header = _header(
         ("RA---SIN", "DEC--SIN"),
         (ra0, dec0),
@@ -884,7 +888,7 @@ def _visibility_error(
     sigma = beam / math.sqrt(8 * math.log(2))
     image = np.exp(-0.5 * (np.arccos(np.clip(s_img @ src, -1, 1)) / sigma) ** 2)
     image = image.reshape(n, n)
-    path = _write(tmp_path, f"g_{resampling}_{ratio}_{seed}.fits", image, header)
+    path = _write(tmp_path, f"g_{resampling}_{ratio}_{ra0}_{dec0}.fits", image, header)
     sky = load_fits_image(
         path,
         representation="healpix_map",
@@ -901,13 +905,15 @@ def _visibility_error(
     flux_ref = image.ravel() * areas
     total = flux_ref.sum()
     east = np.cross([0.0, 0.0, 1.0], src)
+    if np.linalg.norm(east) < 1e-12:  # at a pole any tangent pair will do
+        east = np.array([0.0, 1.0, 0.0])
     east /= np.linalg.norm(east)
     north = np.cross(src, east)
     baselines = np.array(
         [
             m * (math.cos(t) * north + math.sin(t) * east)
             for m in np.linspace(0, 1 / beam, 21)[1:]
-            for t in np.radians(np.arange(0, 180, 15))
+            for t in np.radians(np.arange(0, 180, 7.5))
         ]
     )
 
@@ -917,23 +923,58 @@ def _visibility_error(
     return float(np.max(np.abs(vis(s_hpx, jy[nz]) - vis(s_img, flux_ref))) / total)
 
 
+#: The positions where the measured error is largest: the HEALPix poles for
+#: ``interpolate``, an equatorial base-pixel vertex for ``flux_conserving``;
+#: polar-cap seams and an ordinary position complete the sample.
+_LIMIT_POSITIONS = {
+    "north pole": (0.0, 90.0),
+    "south pole": (0.0, -90.0),
+    "dec -89.9": (200.0, -89.9),
+    "equator vertex": (0.0, 0.0),
+    "polar-cap vertex": (0.0, 41.8103),
+    "polar seam": (0.0, 80.0),
+    "dec -20": (123.0, -20.0),
+}
+
+
 @pytest.mark.slow
 @pytest.mark.parametrize("resampling", ["interpolate", "flux_conserving"])
+@pytest.mark.parametrize("position", list(_LIMIT_POSITIONS))
 def test_starting_limit_keeps_visibility_error_below_1e3(
-    tmp_path: Path, resampling: str
+    tmp_path: Path, resampling: str, position: str
 ) -> None:
     ratio = RESOLUTION_LIMIT_STARTING_VALUES[resampling]
-    for seed in (1, 2):
-        assert (
-            _visibility_error(tmp_path, resampling=resampling, ratio=ratio, seed=seed)
-            < 1e-3
-        )
+    error = _visibility_error(
+        tmp_path,
+        resampling=resampling,
+        ratio=ratio,
+        position=_LIMIT_POSITIONS[position],
+    )
+    assert error < 1e-3
 
 
 @pytest.mark.slow
-def test_interpolate_error_rises_below_its_starting_limit(tmp_path: Path) -> None:
-    error = _visibility_error(tmp_path, resampling="interpolate", ratio=2.0, seed=1)
-    assert error > 1e-3
+def test_flux_conserving_deposit_has_no_seam_moire(tmp_path: Path) -> None:
+    """Assigning each sub-pixel whole to one HEALPix pixel gave 2.0e-3 here
+    (and up to 4.6e-3 at ratio 24), not falling with the ratio; the bilinear
+    deposit gives 2.9e-4."""
+    error = _visibility_error(
+        tmp_path,
+        resampling="flux_conserving",
+        ratio=48.0,
+        position=(0.0, 80.0),
+        nside=1024,
+    )
+    assert error < 6e-4
+
+
+@pytest.mark.slow
+def test_interpolate_at_ratio_3_fails_only_at_the_pole(tmp_path: Path) -> None:
+    """Ratio 3 is below 1e-3 away from the poles but 4.8e-2 at a pole: the
+    HEALPix pole, not the image, sets the ``interpolate`` starting value."""
+    common = {"resampling": "interpolate", "ratio": 3.0}
+    assert _visibility_error(tmp_path, position=(123.0, -20.0), **common) < 1e-3
+    assert _visibility_error(tmp_path, position=(0.0, 90.0), **common) > 1e-2
 
 
 # --------------------------------------------------------------------------- #

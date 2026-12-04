@@ -15,10 +15,12 @@ no default):
       ``order="bilinear"``). Total flux is not conserved for structure the
       HEALPix pixel does not resolve.
     * ``flux_conserving``: each image pixel's flux (brightness times its own
-      projected solid angle) is split equally over ``k x k`` sub-pixels and
-      summed into the HEALPix pixel that holds each sub-pixel's centre, then
-      divided by the HEALPix pixel solid angle. The total flux is conserved up
-      to rounding; the flux still sits at HEALPix pixel centres.
+      projected solid angle) is split equally over ``k x k`` sub-pixels, and
+      each sub-pixel's flux is shared among the four HEALPix pixels around
+      its centre with healpy's bilinear interpolation weights (the transpose
+      of bilinear interpolation), then divided by the HEALPix pixel solid
+      angle. The total flux is conserved up to rounding; the flux still sits
+      at HEALPix pixel centres.
 
     The HEALPix solver places each pixel's flux at the pixel centre, so both
     methods misplace structure finer than a few HEALPix pixels. The route
@@ -27,7 +29,8 @@ no default):
     pixel side at the reference pixel) is less than ``resolution_limit``
     HEALPix pixel widths (``sqrt`` of the HEALPix pixel solid angle). The
     starting values, :data:`RESOLUTION_LIMIT_STARTING_VALUES`, are measured
-    against visibility error (see the user guide).
+    against visibility error over the whole sphere, the HEALPix poles
+    included (see the user guide).
 
 ``point_sources``
     Every image pixel that carries a nonzero value becomes one point source
@@ -91,7 +94,7 @@ from ..support.healpix_geometry import pixel_solid_angle
 from ..support.healpy import lazy_healpy as hp
 from ..support.provenance_coverage import coverage_provenance
 from ._fits_geometry import (
-    flux_binning_operator,
+    flux_deposit_operator,
     image_vertical_position_angle,
     pixel_solid_angles,
     subpixels_per_axis,
@@ -125,13 +128,18 @@ FITS_POLARIZATION_REFERENCES: tuple[FitsPolarizationReference, ...] = (
     "image_vertical",
 )
 
-#: Starting value of ``resolution_limit`` per resampling method: the smallest
-#: image resolution, in HEALPix pixel widths, at which the measured visibility
-#: error of the HEALPix route stays below 1e-3 of the source's flux on every
-#: baseline up to the inverse resolution (user guide, "FITS images").
+#: Starting value of ``resolution_limit`` per resampling method, in HEALPix
+#: pixel widths. Each is the smallest measured ratio at which the largest
+#: visibility error of the HEALPix route, over baselines up to the inverse
+#: resolution and every measured position (both HEALPix poles, Galactic-pole
+#: images under ``output_frame: galactic``, polar-cap seams and vertices, the
+#: equator, random positions; NSIDE 128 to 2048), is at most 6.7e-4 of the
+#: source's flux: a third below 1e-3 (user guide, "FITS images"). The
+#: ``interpolate`` value is set by the HEALPix poles, the ``flux_conserving``
+#: value by the bilinear deposit's smoothing.
 RESOLUTION_LIMIT_STARTING_VALUES: dict[FitsResampling, float] = {
-    "interpolate": 3.0,
-    "flux_conserving": 20.0,
+    "interpolate": 24.0,
+    "flux_conserving": 36.0,
 }
 
 #: The largest NSIDE healpy supports.
@@ -764,7 +772,7 @@ def _healpix_stokes_rows(
 
     operator: list[Any] = []
 
-    def binning() -> Any:
+    def deposit() -> Any:
         if not operator:
             area = pixel_area()
             scales = _astropy("astropy.wcs.utils").proj_plane_pixel_scales(spec.wcs_2d)
@@ -772,7 +780,7 @@ def _healpix_stokes_rows(
                 np.deg2rad(np.max(np.abs(np.asarray(scales, dtype=np.float64))))
             )
             operator.append(
-                flux_binning_operator(
+                flux_deposit_operator(
                     spec.wcs_2d,
                     shape,
                     to_target=_to_target_lonlat(spec.frame, target),
@@ -805,7 +813,7 @@ def _healpix_stokes_rows(
                 sb_2d[nonzero], freq_hz, 1.0, method="planck"
             )
         flux = np.where(np.isfinite(values) & np.isfinite(area), values * area, 0.0)
-        row = np.asarray(binning() @ flux.ravel(), dtype=np.float64) / omega_hpx
+        row = np.asarray(deposit() @ flux.ravel(), dtype=np.float64) / omega_hpx
         if planck_kelvin:
             row = flux_density_to_brightness_temp(
                 row * omega_hpx,

@@ -22,8 +22,11 @@ Added
   - **Resampling.** ``healpix_map`` requires ``nside`` (no longer 128 by
     default) and ``resampling``: ``interpolate`` (reproject's bilinear sample
     at each HEALPix pixel centre, the old behaviour) or ``flux_conserving``
-    (each image pixel's flux binned into the HEALPix pixels its sub-pixels
-    fall in). On a 1 Jy source in a 2 arcmin beam at NSIDE 128,
+    (each image pixel's flux split over sub-pixels and deposited on the four
+    HEALPix pixels around each with healpy's bilinear weights, the transpose
+    of interpolation; giving each sub-pixel whole to the pixel containing it
+    was measured at up to 4.6e-3 of the flux in long-baseline visibilities
+    along HEALPix seams, not falling as the resolution grows). On a 1 Jy source in a 2 arcmin beam at NSIDE 128,
     ``interpolate`` gave 157.67 Jy on a pixel centre and 2e-53 Jy half a pixel
     away; ``flux_conserving`` and the point route give the image's flux to
     1e-11 relative at offsets 0, 1/4 and 1/2 pixel. The comment that claimed
@@ -32,14 +35,21 @@ Added
     (or pixel scale, without a beam) is below ``resolution_limit`` HEALPix
     pixel widths, under both methods; the error names the NSIDE that passes,
     its memory and the point route, and the limit is written to provenance.
-    The starting values, 3 (``interpolate``) and 20 (``flux_conserving``), are
-    the smallest measured ratios at which the largest visibility error, over
-    baselines up to ``1 / BMIN`` and 8 sky positions of a Gaussian beam image
-    with 48 pixels per beam at NSIDE 256, stays below 1e-3 of the flux
-    against the same image as point sources (2.3e-3 at 2.75 and 2.0e-4 at 3;
-    1.2e-3 at 16, 9.0e-4 at 18, 6.7e-4 at 20). With 4 image pixels per beam
-    the same error at ratio 20 is 2.1e-2 and 1.2e-2 (worst of 4 positions),
-    whatever the NSIDE; the user guide has the table.
+    The starting values, 24 (``interpolate``) and 36 (``flux_conserving``),
+    are the smallest measured ratios at which the largest visibility error,
+    over baselines up to ``1 / BMIN``, of a Gaussian beam image with 48
+    pixels per beam against the same image as point sources is at most
+    6.7e-4 of the flux, a third below 1e-3, in every case measured: 198 cases
+    for ``interpolate`` (6.66e-4, at a HEALPix pole) and 240 for
+    ``flux_conserving`` (6.74e-4, at an equatorial base-pixel vertex), at
+    both poles and near them, Galactic poles under ``output_frame:
+    galactic``, polar-cap seams and vertices, the equator and random
+    positions, NSIDE 128 to 2048. ``interpolate`` is set by the poles: an
+    image covering one carries 4.8e-2 at ratio 3 and 8.5e-4 at 20, while
+    images centred in the equatorial zone stayed within 2.1e-4 from ratio 3
+    on. With 4 image pixels per beam the same error at the starting values is
+    2.1e-2 and 1.1e-2, with 8 5.9e-3 and 3.2e-3 (a pole, an equatorial vertex
+    and 8 random positions at NSIDE 256); the user guide has the table.
   - **Frames.** The WCS frame is read; ``output_frame`` (``icrs``,
     ``galactic``, ``native``) is required for any image that is not ICRS,
     and ``native`` is refused for frames other than ICRS and Galactic. Q/U are
