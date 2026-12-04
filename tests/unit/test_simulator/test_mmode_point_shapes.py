@@ -314,10 +314,13 @@ def test_validate_lists_the_source_shape_check_as_not_checked(
 #: 2026-12-04 after the governed m-mode change of queue row 103, which moved
 #: it through the m-mode modules' own source bytes (the Stokes-I family cube of
 #: ``tests/characterization`` stayed bit-identical); it was ``ae648cc8...`` on
-#: the parent ``1bd0ae4`` and ``d7617fc6...`` after the change's stage A.  A
-#: morphology block of zero axes gives the same cube.
+#: the parent ``1bd0ae4``, ``d7617fc6...`` after the change's stage A and
+#: ``8b448309...`` after stage B and ``87801519...`` after the truncation
+#: gate's tier 1c, before its residual bound, and ``d96dda52...`` before both
+#: tier-1c limits became relative.  A morphology block of zero axes gives the
+#: same cube.
 POINT_ONLY_SCIENTIFIC_SHA256 = (
-    "8b44830944a971bebeffb79b8f33e97211a308cd18d835fd62f9ef77b94d37b3"
+    "f15675a7594883d4f73ff66fb56c870f7f9ba3138cd0db0bbcd020922587a6cc"
 )
 
 

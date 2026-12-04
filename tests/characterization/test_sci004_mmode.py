@@ -189,13 +189,19 @@ _FAMILY_SKY: dict[str, dict[str, Any]] = {
 #: ``mmode_circular_receptor`` is the full-Stokes point fixture under the
 #: circular receptor basis: the sky is the full-Stokes one, and the receptor
 #: declaration is what distinguishes the family. The two families whose sky
-#: carries Stokes Q and U name ``receptors.frame: celestial``, which a polarized
-#: run must name (owner decision D01). The scalar families take the shipped
-#: default, which is already east-X, and need no frame.
+#: carries Stokes Q and U name ``receptors.frame: ludwig3``, which a polarized
+#: run must name (owner decision D01). They named ``celestial`` until the
+#: truncation gate's tier 1c (owner decision R6-1): their sources lie 15 deg
+#: from the celestial pole, which is inside the beam, and under ``celestial``
+#: the horizon-free sum misses its direct sum by 0.167 and 0.181 Jy at
+#: ``lmax = 16``, falling only 3.56 and 2.78 times to ``lcheck``, so the gate
+#: refuses them; under ``ludwig3`` the residual is 5.1e-5 Jy and falls 493 and
+#: 455 times. The scalar families take the shipped default, which is already
+#: east-X, and need no frame.
 _FAMILY_RECEPTORS: dict[str, dict[str, Any]] = {
-    "mmode_point_full_stokes": {"frame": "celestial"},
+    "mmode_point_full_stokes": {"frame": "ludwig3"},
     "mmode_circular_receptor": {
-        "frame": "celestial",
+        "frame": "ludwig3",
         "default": {"basis": "circular"},
     },
 }

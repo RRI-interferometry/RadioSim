@@ -102,6 +102,9 @@ def _sky(spectrum_kind: str) -> SkyModel:
         kwargs["spectral_coeffs"] = np.array([[-0.7, 0.2]])
     elif spectrum_kind == "zero_polynomial":
         kwargs["spectral_coeffs"] = np.zeros((1, 2))
+    elif spectrum_kind == "ordinary_polynomial":
+        kwargs["spectral_coeffs"] = np.array([[1.0, -0.2]])
+        kwargs["ordinary_polynomial_mask"] = np.array([True])
     elif spectrum_kind == "one_coefficient_power_law":
         kwargs["spectral_coeffs"] = np.array([[-0.7]])
     elif spectrum_kind in {"rotation_measure", "zero_rotation_measure"}:
@@ -235,6 +238,7 @@ def test_mmode_rejects_each_resolved_optional_jones_term_before_computation(
         "sampled_zero",
         "polynomial",
         "zero_polynomial",
+        "ordinary_polynomial",
     ],
 )
 def test_mmode_rejects_unsupported_resolved_spectra_before_computation(
@@ -248,6 +252,15 @@ def test_mmode_rejects_unsupported_resolved_spectra_before_computation(
     _assert_rejected(
         simulator, pipeline_sentinel, code="mmode_public_spectrum", path="sky_model"
     )
+
+
+def test_the_spectrum_refusal_names_every_refused_form() -> None:
+    """The message names the three refused forms, ordinary polynomials included."""
+    from radiosim.core.mmode.solver import MMODE_PUBLIC_SPECTRUM_MESSAGE
+
+    for form in ("sampled", "log-polynomial", "ordinary-polynomial"):
+        assert form in MMODE_PUBLIC_SPECTRUM_MESSAGE
+    assert "rime" in MMODE_PUBLIC_SPECTRUM_MESSAGE
 
 
 @pytest.mark.parametrize(

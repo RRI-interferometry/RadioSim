@@ -142,7 +142,14 @@ spectra, log-polynomial and ordinary-polynomial (BBS ``LogarithmicSI=false``)
 spectra, ``beams.squint``, malformed source shapes, and
 Gaussian sources too extended for their tangent plane. See
 :doc:`configuration` for the exact issue codes. Use ``rime`` for these inputs,
-except a malformed source shape, which needs correcting.
+except a malformed source shape, which needs correcting. The truncation gate
+then refuses, with ``MModeTruncationGateFailed``, a run whose horizon-free
+harmonic sum has not converged in ``l``: a polarized ``celestial`` run with the
+celestial pole in the beam, or a polarized ``az_za`` run; use ``ludwig3``, a
+full-efield beam or ``rime`` for those.
+A source that crosses the horizon is refused by the frame certificate, and one
+that comes within about a degree of it by the gate's tier 2, under full-efield
+and scalar beams alike; see :doc:`configuration`.
 
 Receptor support by mode
 ------------------------

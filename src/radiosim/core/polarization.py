@@ -72,6 +72,8 @@ References:
 - Price 2015: "Bayesian optimal mapping" (basis rotations)
 """
 
+from typing import Any
+
 import numpy as np
 
 
@@ -456,7 +458,9 @@ def shaw_basis_bridge(*, xp=np):
     return xp.asarray([[-1.0, 0.0], [0.0, 1.0]], dtype=xp.float64)
 
 
-def stokes_to_shaw_fields(stokes_I, stokes_Q, stokes_U, stokes_V):
+def stokes_to_shaw_fields(
+    stokes_I: Any, stokes_Q: Any, stokes_U: Any, stokes_V: Any
+) -> tuple[Any, Any, Any, Any]:
     r"""Return ``(I_H, Q_H, U_H, V_H)`` for the Shaw-form equations.
 
     Transporting RadioSim's ``(North, East)`` brightness matrix with

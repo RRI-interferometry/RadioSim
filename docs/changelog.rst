@@ -208,6 +208,127 @@ Added
   See :ref:`feed angles and mounts <export-feed-metadata>` and the migration
   guide.
 
+- **Breaking:** the m-mode truncation gate refuses a run whose horizon-free
+  harmonic sum has not converged in ``l``, in every case measured (owner
+  decision R6-1, review findings N1 and R3-1; queue row 103, rounds 3 and 4). The gate predicate is now
+  ``sci004_two_tier_direct.v4``. Its new tier 1c compares the horizon-free
+  cube on the ``qcheck`` quadrature, at ``lmax`` and at the reserved
+  ``lcheck``, with the exact horizon-free direct sum over the same directions
+  and exposures (128-node Gauss-Legendre per exposure, the 64-node difference
+  added as its own bound). The run passes when the residual at ``lmax`` is
+  at most ``1e-8`` of the largest horizon-free direct visibility ``V``, or
+  when it is at most ``1e-3 * V`` and falls from ``lmax`` to ``lcheck`` by at
+  least ``max((lcheck / lmax)**6, 5)``; otherwise it raises
+  ``MModeTruncationGateFailed``, whose message names ``lmax``, the residual,
+  both limits, the tail factor and how tier 1c decided, and advises a larger
+  ``lmax`` or ``rime`` when the residual falls fast and ``ludwig3``, a
+  full-efield beam or ``rime`` when it falls slowly. The gate record
+  (``result.solver.direct_gate``) gains
+  ``horizon_free_direct_cube_sha256``, ``truncation_lmax``,
+  ``truncation_lcheck``, ``horizon_free_direct_quadrature_jy``,
+  ``horizon_free_truncation_jy``, ``horizon_free_truncation_check_jy``,
+  ``horizon_free_truncation_limit_jy``, ``horizon_free_tail_factor`` and
+  ``horizon_free_tail_factor_floor``, ``horizon_free_tail_residual_limit_jy``
+  and ``horizon_free_direct_max_jy``.
+  Every m-mode ``scientific_sha256`` changes, through the solver's source
+  bytes.
+
+  - **What is refused.** A receptor basis singular inside the beam converges
+    about as ``l**-2``: polarized ``celestial`` with the celestial pole above
+    the horizon, and polarized ``az_za`` (the zenith). Measured in 36 cases on
+    two fixtures (``lmax`` 16 to 48), the 16 refused cases had residuals of
+    1.46e-3 to 0.181 Jy (1.1e-3 to 2.5e-2 of the largest visibility) and tail
+    factors of at most 3.85; the first of them, polarized ``celestial`` at
+    ``lmax = 16``, misses an independent direct sum by 1.77e-2 of the largest
+    visibility, its residual 2.27e-2 Jy over 1.29 Jy. In the 236 such
+    cases measured (16 on two fixtures with baselines of 3.4 to 4.0 m, and
+    220 in a scan of baselines of 6 to 24 m, ``lmax`` 8 to 32, quadrature
+    ``nside`` 8 and 16), none passed.
+  - **The residual bound** (round 4, review finding R3-1). A tail factor
+    alone bounds no residual: where the fringe and the beam are not resolved
+    at ``lmax`` the smooth part falls fast whatever its size. With the
+    factor alone a polarized ``celestial`` run (two antennas 19.8 m apart,
+    ``lmax = 20``, quadrature ``nside`` 16) passed the whole gate with 43% of
+    its largest visibility unconverged. In the 880-cell scan, the factor alone
+    passed 36 singular-basis cells (residuals 4.1e-2 to 0.80 of the largest
+    visibility) and smooth cells with residuals up to 0.96; with the bound all
+    220 singular-basis cells are refused, the 173 passing cells carry at most
+    9.9e-4, and 487 smooth cells not yet resolved at their ``lmax`` (residual
+    1.2e-3 or more) are refused.
+  - **Both limits are relative** (round 5, review finding R4-1). The residual
+    bound was first floored at a largest visibility of 1 Jy, so the run above
+    with every flux times 1e-3 (largest visibility 1.2 mJy) still passed with
+    43% unconverged. Both tier-1c limits are now fractions of ``V`` with no
+    absolute floor: the forward model is linear in flux and its rounding noise
+    is relative (converged residuals 1.9e-14 to 1.6e-13 of ``V``), and a sky
+    with no contribution has an exactly zero residual. A test checks that a
+    sky scaled by 1e-3, 1 and 1e3 gets the same tier-1c decision in four
+    cases, one for each way the tier decides. The scan was rerun with both skies' fluxes times 1e-3
+    (largest visibilities 1.16 to 2.13 mJy) and with one source at Dec -88 deg
+    (largest visibilities 0.39 to 0.6 Jy), 1320 cells: every faint cell gets the
+    same decision, by the same clause, as its bright twin (880 compared), all
+    330 singular-basis cells are refused (the floored bound had passed 23 of
+    them, up to 0.79 unconverged), and no passing cell carries more than 9.9e-4
+    of its largest visibility (the floored bound had passed 2.2e-3 on the Dec
+    -88 deg sky).
+  - **What passes.** ``ludwig3``, the short dipole, every unpolarized sky and
+    the scalar characterization families: of the 20 passing cases, those whose
+    residual was above the limit carried at most 2.9e-4 of the largest
+    visibility and fell to ``lcheck`` by at least 11.9 (the
+    ``ludwig3`` residual at ``lmax = 16``, 3e-4 to 4e-4 Jy, is the ablation's
+    own window below the horizon and falls about 7000 times by 24). Against
+    ``rime`` (public runs, ``lmax = 16``) the passing ``ludwig3``, short-dipole
+    and unpolarized ``celestial`` runs differ by their disclosed deficits
+    (0.12021, 0.16710 and 0.11579 Jy) to 4.1e-9, 1.4e-8 and 4.1e-8 Jy; the
+    refused polarized ``celestial`` run would have differed by 0.12924 Jy, of
+    which tier 1c attributes 0.0227 Jy to the unconverged horizon-free part.
+    See :doc:`user_guide/configuration` for the full table.
+  - **Characterization families.** ``mmode_point_full_stokes`` and
+    ``mmode_circular_receptor`` now name ``receptors.frame: ludwig3``. Under
+    ``celestial`` (their sources lie 15 deg from the pole) tier 1c refuses
+    them: residual 0.167 and 0.181 Jy, tail factors 3.56 and 2.78 against
+    11.4. Under ``ludwig3`` both pass: residual 5.09e-5 Jy, tail factors 493
+    and 455, tier-1a shell 6.6e-9 and 7.1e-9 Jy against limits of 7.2e-8 and
+    7.3e-8, convergence factors 5.41 and 5.16.
+  - **Characterization pins moved** (``scientific_sha256``, osx-arm64-py311):
+    ``mmode_single_scalar_mode`` ``15f0fa9d...`` to ``307c24d4...``,
+    ``mmode_point_stokes_i`` ``0b91f414...`` to ``ce7a1339...``,
+    ``mmode_point_full_stokes`` ``b2413b0a...`` to ``93899bad...``,
+    ``mmode_circular_receptor`` ``d5cb1c37...`` to ``211373de...``, and the
+    point-only run of ``test_mmode_point_shapes.py`` ``8b448309...`` to
+    ``f15675a7...`` (round 3 recorded ``cac928d1...``, ``acc25eb8...``,
+    ``5a286324...``, ``33134c4d...`` and ``87801519...``, and round 4
+    ``e6bca812...``, ``8e8ea8ed...``, ``807bf5a5...``, ``37745784...`` and
+    ``d96dda52...``; rounds 4 and 5 moved all five through the solver's source
+    bytes alone: the four family cubes are bit-identical to round 3's, and both
+    changes alter only the gate's decision, not the cube computation). The scalar families' cubes are bit-identical to before and
+    their tier-1a and tier-2 statistics unchanged; their tier-1c residuals are
+    1.03e-8 and 2.12e-8 Jy (tail factors 1.4e5 and 8.1e4). The digests moved
+    through the solver's source bytes, and the polarized families' through
+    their receptor frame as well.
+  - **The spectrum refusal names every refused form.** The
+    ``mmode_public_spectrum`` message now reads "sampled, log-polynomial and
+    ordinary-polynomial spectra require rime"; the rule itself is unchanged,
+    and ``radiosim validate`` lists the check the same way.
+  - **Sources near or across the horizon are refused**, under full-efield
+    and scalar beams alike (review finding O1). On the
+    three-antenna fixture (``lmax = 16``, quadrature ``nside`` 8, one
+    unpolarized 1.1 Jy source at RA 120 deg, latitude -30.7 deg), the short
+    dipole: a source that crosses the horizon (Dec -30 and +20 deg) is refused
+    by the **frame certificate**, on its cube term (``cube_max`` 0.626 and
+    0.697 Jy against a 5.0e-5 Jy limit; every horizon count and the root and
+    mismatch measures pass). That term adds, for each exposure piece that
+    contains a horizon crossing, an error disk scaled by the beam's certified
+    peak, not by its value at the horizon. A source that comes within a degree
+    of the horizon without crossing (Dec -60 deg, lowest altitude 0.7 deg)
+    passes the certificate and is refused by the **truncation gate's tier 2**
+    (convergence factor 1.37 against 2.0; the horizon Gibbs error does not
+    converge). Dec -64 deg passes both (factor 5.30). This is not particular
+    to full-efield beams: the same sources under the scalar aperture beam fail
+    the same checks (``cube_max`` 0.630 Jy at Dec -30; factor 1.19 at -60).
+    Use circumpolar sources or ``rime``. The BeamFITS full-efield beam was not
+    measured.
+
 - **Breaking:** the ``mmode`` solver gains the receptor frames, full 2x2 beams,
   Gaussian sources and the ICRS-to-CIRS transport of Q and U, both solvers
   transport Q and U by the physical rotation of the basis, and every result
@@ -336,9 +457,9 @@ Added
     1.1e-3 at 48 and 1.4e-3 at 64, against 3.7e-14 unpolarized and 2.6e-13
     for the polarized short dipole at 24; the independent review measured
     5.7e-2, 1.7e-2, 1.2e-2 and 5.5e-3 at 16, 24, 32 and 48 on its own fixture.
-    The two re-pinned polarized characterization families are of this kind.
-    Nothing refuses or flags such a run yet: whether to refuse, warn or
-    strengthen the gate is an open owner question (review finding N1).
+    The two re-pinned polarized characterization families were of this kind.
+    The truncation gate now refuses such a run (tier 1c, the entry above), and
+    the two families name ``ludwig3``.
 
   Measured on a three-antenna fixture (baselines 4.0, 3.4 and 3.9 m, 2.5 m
   dishes, 50 MHz, latitude -30.7 deg, two circumpolar sources at declinations

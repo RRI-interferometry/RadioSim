@@ -99,6 +99,9 @@ __all__ = [
     "HORIZON_FREE_ABSOLUTE_FLOOR_JY",
     "HORIZON_FREE_L2_LIMIT",
     "HORIZON_FREE_RELATIVE_LIMIT",
+    "HORIZON_FREE_TAIL_FACTOR_MINIMUM",
+    "HORIZON_FREE_TAIL_RESIDUAL_FRACTION",
+    "HORIZON_FREE_TAIL_ORDER",
     "TWO_TIER_PREDICATE_ID",
     "DirectGateRecord",
     "FrameCertificate",
@@ -111,6 +114,7 @@ __all__ = [
     "build_m1_evidence",
     "transfer_sample_rows",
     "evaluate_two_tier_gate",
+    "horizon_free_direct_cube",
     "magnitude_ceiling",
     "solve_mmode",
     "PolarizedFixtureOutcome",
@@ -130,7 +134,7 @@ __all__ = [
 ]
 
 #: The two-tier predicate identifier.
-TWO_TIER_PREDICATE_ID: Final = "sci004_two_tier_direct.v3"
+TWO_TIER_PREDICATE_ID: Final = "sci004_two_tier_direct.v4"
 
 #: The fixed tier-1a limits and tier-2 convergence floor.  New
 #: New bounds; no existing tolerance is changed and none may be widened.
@@ -138,6 +142,42 @@ HORIZON_FREE_RELATIVE_LIMIT: Final[float] = 1e-8
 HORIZON_FREE_ABSOLUTE_FLOOR_JY: Final[float] = 1e-10
 HORIZON_FREE_L2_LIMIT: Final[float] = 1e-8
 CONVERGENCE_FACTOR_FLOOR: Final[float] = 2.0
+
+#: Tier 1c's tail floor.  Unless the horizon-free truncation residual at
+#: ``lmax`` is already at most ``HORIZON_FREE_RELATIVE_LIMIT`` of the largest
+#: horizon-free direct visibility, it must fall from ``lmax`` to
+#: ``lcheck`` by at least ``max((lcheck / lmax) ** HORIZON_FREE_TAIL_ORDER,
+#: HORIZON_FREE_TAIL_FACTOR_MINIMUM)``.  A kernel that is smooth on the sphere
+#: converges faster than any power of ``l``; the ``ludwig3`` window of the
+#: ablation joins ``1`` with seven continuous derivatives, and a receptor frame
+#: singular inside the beam (``celestial`` at a visible celestial pole,
+#: ``az_za`` at the zenith) converges roughly as ``l**-2`` with a residual that
+#: rises and falls by factors of two to four between neighbouring degrees.  The
+#: minimum keeps that fluctuation from passing at a large ``lmax``, where
+#: ``lcheck / lmax`` tends to ``1.125``.  Measured on 16 refused and 20 passing
+#: cases: refused tail factors at most 3.85, passing ones (with the residual
+#: above the limit) at least 11.9.
+#:
+#: A tail factor alone bounds no residual: where the fringe and the beam are not
+#: yet resolved at ``lmax`` the smooth part of the kernel falls fast and carries
+#: the factor over the floor whatever the residual, and hides a singular basis
+#: underneath.  So a tail pass must also carry a residual of at most
+#: ``HORIZON_FREE_TAIL_RESIDUAL_FRACTION`` of the largest horizon-free direct
+#: visibility ``V``.  Both tier-1c limits are relative to ``V`` with no absolute
+#: floor (the first is ``HORIZON_FREE_RELATIVE_LIMIT * V``), so a sky scaled by
+#: any factor gets the same decision: the forward model is linear in flux and
+#: its rounding noise is relative too (converged residuals measured 1.9e-14 to
+#: 1.6e-13 of ``V``, five orders below the first limit), and a sky with no
+#: contribution has an exactly zero residual.  In 880 cells scanned
+#: (two antennas, baselines 6 to 24 m, ``lmax`` 8 to 32, quadrature ``nside`` 8
+#: and 16, three frames, scalar beam and short dipole, polarized and not) every
+#: singular-basis cell then fails, the smallest singular residual being 2.2e-3
+#: of the largest visibility, while the ``ludwig3`` window artefact of the
+#: three-antenna fixture at ``lmax = 16`` (2.9e-4) and the pinned families
+#: (7e-6) pass.
+HORIZON_FREE_TAIL_ORDER: Final[float] = 6.0
+HORIZON_FREE_TAIL_FACTOR_MINIMUM: Final[float] = 5.0
+HORIZON_FREE_TAIL_RESIDUAL_FRACTION: Final[float] = 1e-3
 
 #: The fixed frame budgets.
 FRAME_PHASE_LIMIT_RAD: Final[float] = 5e-3
@@ -171,7 +211,7 @@ FRAME_CERTIFICATE_FAILURE_TEMPLATE: Final = (
 
 @dataclass(frozen=True, slots=True)
 class DirectGateRecord:
-    """The ``sci004_two_tier_direct.v3`` every-run gate record.
+    """The ``sci004_two_tier_direct.v4`` every-run gate record.
 
     Tier 1a is the sharp half: the same pipeline evaluated with the horizon
     factor replaced by ``H === 1`` on the production and ``qcheck`` quadratures
@@ -182,6 +222,18 @@ class DirectGateRecord:
     Tier 1b records the with-horizon shell.  It carries **no universal limit**:
     the strict horizon step makes no finite quadrature exact, so its bound is a
     reviewed per-fixture ``quadrature_budget_jy``.
+
+    Tier 1c measures what tier 1a cannot: whether the horizon-free harmonic
+    sum has converged in ``l``.  Tier 1a compares two quadratures of the same
+    truncated sum, so a kernel that converges slowly passes it.  Tier 1c
+    compares the ``qcheck`` horizon-free cube at ``lmax`` and at the reserved
+    ``lcheck`` with an exact horizon-free direct sum over the same directions
+    and exposures.  It passes when the residual at ``lmax`` is at most
+    ``1e-8`` of the largest direct visibility ``V``, or when it is at most
+    ``1e-3 * V`` *and* falls from ``lmax`` to ``lcheck`` by at least
+    ``max((lcheck / lmax) ** 6, 5)``.  A receptor frame singular inside the
+    beam converges about as ``l**-2``; in every case measured it failed the
+    tier, either on the tail factor or on the residual.
 
     Tier 2 is the attributed comparison.  The deficit is never called agreement
     -- its obligations are convergence and disclosure -- and the reference is
@@ -206,6 +258,17 @@ class DirectGateRecord:
     horizon_free_shell_l2_limit: float
     quadrature_shell_max_jy: float
     quadrature_shell_l2: float
+    horizon_free_direct_cube_sha256: str
+    truncation_lmax: int
+    truncation_lcheck: int
+    horizon_free_direct_quadrature_jy: float
+    horizon_free_truncation_jy: float
+    horizon_free_truncation_check_jy: float
+    horizon_free_truncation_limit_jy: float
+    horizon_free_tail_factor: float
+    horizon_free_tail_factor_floor: float
+    horizon_free_tail_residual_limit_jy: float
+    horizon_free_direct_max_jy: float
     reference_scale_jy: float
     deficit_max_jy: float
     deficit_l2: float
@@ -234,6 +297,21 @@ class DirectGateRecord:
             "horizon_free_shell_l2_limit": self.horizon_free_shell_l2_limit,
             "quadrature_shell_max_jy": self.quadrature_shell_max_jy,
             "quadrature_shell_l2": self.quadrature_shell_l2,
+            "horizon_free_direct_cube_sha256": self.horizon_free_direct_cube_sha256,
+            "truncation_lmax": self.truncation_lmax,
+            "truncation_lcheck": self.truncation_lcheck,
+            "horizon_free_direct_quadrature_jy": (
+                self.horizon_free_direct_quadrature_jy
+            ),
+            "horizon_free_truncation_jy": self.horizon_free_truncation_jy,
+            "horizon_free_truncation_check_jy": self.horizon_free_truncation_check_jy,
+            "horizon_free_truncation_limit_jy": self.horizon_free_truncation_limit_jy,
+            "horizon_free_tail_factor": self.horizon_free_tail_factor,
+            "horizon_free_tail_factor_floor": self.horizon_free_tail_factor_floor,
+            "horizon_free_tail_residual_limit_jy": (
+                self.horizon_free_tail_residual_limit_jy
+            ),
+            "horizon_free_direct_max_jy": self.horizon_free_direct_max_jy,
             "reference_scale_jy": self.reference_scale_jy,
             "deficit_max_jy": self.deficit_max_jy,
             "deficit_l2": self.deficit_l2,
@@ -421,13 +499,25 @@ def evaluate_two_tier_gate(
     frozen_enclosure_error: np.ndarray,
     deficit_max_quarter_jy: float,
     deficit_max_half_jy: float,
+    horizon_free_check_cube: np.ndarray,
+    horizon_free_direct: np.ndarray,
+    horizon_free_direct_quadrature_jy: float,
+    truncation_lmax: int,
+    truncation_lcheck: int,
 ) -> DirectGateRecord:
     """Evaluate the every-run two-tier gate.
 
     It runs before any result or output path is created.  Tier 1a gates the
     horizon-free shell at ``1e-8``; tier 1b records the with-horizon shell,
-    which carries no universal limit; tier 2 gates the truncation deficit on
-    strict monotone decrease with ``deficit_max(L1) >= 2 * deficit_max(lmax)``.
+    which carries no universal limit; tier 1c gates the horizon-free
+    truncation against the exact horizon-free direct sum (see
+    :class:`DirectGateRecord`); tier 2 gates the truncation deficit on strict
+    monotone decrease with ``deficit_max(L1) >= 2 * deficit_max(lmax)``.
+
+    ``horizon_free_qcheck_cube`` is the ``lmax`` cube tier 1c reads,
+    ``horizon_free_check_cube`` the same pipeline at ``(lcheck, mcheck)``, and
+    ``horizon_free_direct_quadrature_jy`` the caller's bound on the direct
+    sum's own time quadrature, added to both residuals.
     """
     candidate = np.asarray(mmode_cube, dtype=np.complex128)
     reference = np.asarray(frozen_gauss128, dtype=np.complex128)
@@ -435,14 +525,38 @@ def evaluate_two_tier_gate(
     horizon_free = np.asarray(horizon_free_cube, dtype=np.complex128)
     horizon_free_qcheck = np.asarray(horizon_free_qcheck_cube, dtype=np.complex128)
     shell = np.asarray(quadrature_shell_cube, dtype=np.complex128)
-    for cube in (reference, error, horizon_free, horizon_free_qcheck, shell):
+    horizon_free_check = np.asarray(horizon_free_check_cube, dtype=np.complex128)
+    horizon_free_exact = np.asarray(horizon_free_direct, dtype=np.complex128)
+    for cube in (
+        reference,
+        error,
+        horizon_free,
+        horizon_free_qcheck,
+        shell,
+        horizon_free_check,
+        horizon_free_exact,
+    ):
         if cube.shape != candidate.shape:
             raise ValueError("the two-tier gate requires one common [N,B,F,4] shape")
     if candidate.ndim != 4 or candidate.shape[3] != 4:
         raise ValueError("every m-mode cube has exactly four correlations")
-    for cube in (candidate, reference, horizon_free, horizon_free_qcheck, shell):
+    for cube in (
+        candidate,
+        reference,
+        horizon_free,
+        horizon_free_qcheck,
+        shell,
+        horizon_free_check,
+        horizon_free_exact,
+    ):
         if not np.all(np.isfinite(cube)):
             raise ValueError("the two-tier gate requires finite cubes")
+    direct_quadrature = float(horizon_free_direct_quadrature_jy)
+    if not math.isfinite(direct_quadrature) or direct_quadrature < 0.0:
+        raise ValueError("the direct quadrature bound must be finite and non-negative")
+    lmax_level, lcheck_level = int(truncation_lmax), int(truncation_lcheck)
+    if not 0 < lmax_level < lcheck_level:
+        raise ValueError("tier 1c requires 0 < lmax < lcheck")
     if not np.all(np.isfinite(error)) or np.any(error < 0.0):
         raise ValueError("the enclosure-error cube must be finite and non-negative")
 
@@ -459,6 +573,28 @@ def evaluate_two_tier_gate(
     )
     horizon_free_max_limit = (
         HORIZON_FREE_RELATIVE_LIMIT * numerical_scale + HORIZON_FREE_ABSOLUTE_FLOOR_JY
+    )
+
+    # -- Tier 1c: the horizon-free truncation against the exact direct sum --
+    truncation = (
+        float(np.max(np.abs(horizon_free_qcheck - horizon_free_exact)))
+        + direct_quadrature
+    )
+    truncation_check = (
+        float(np.max(np.abs(horizon_free_check - horizon_free_exact)))
+        + direct_quadrature
+    )
+    tail_factor = truncation / truncation_check if truncation_check > 0.0 else math.inf
+    tail_floor = max(
+        (lcheck_level / lmax_level) ** HORIZON_FREE_TAIL_ORDER,
+        HORIZON_FREE_TAIL_FACTOR_MINIMUM,
+    )
+    # Both limits scale with the sky: no absolute floor (see the constants).
+    direct_max = float(np.max(np.abs(horizon_free_exact)))
+    truncation_limit = HORIZON_FREE_RELATIVE_LIMIT * direct_max
+    tail_residual_limit = HORIZON_FREE_TAIL_RESIDUAL_FRACTION * direct_max
+    tier_one_c = truncation <= truncation_limit or (
+        tail_factor >= tail_floor and truncation <= tail_residual_limit
     )
 
     # -- Tier 1b: the with-horizon shell, recorded and fixture-budgeted -----
@@ -509,13 +645,26 @@ def evaluate_two_tier_gate(
         horizon_free_shell_l2_limit=HORIZON_FREE_L2_LIMIT,
         quadrature_shell_max_jy=shell_max,
         quadrature_shell_l2=shell_l2,
+        horizon_free_direct_cube_sha256=_shell_identity(
+            horizon_free_exact, "horizon_free_direct"
+        ),
+        truncation_lmax=lmax_level,
+        truncation_lcheck=lcheck_level,
+        horizon_free_direct_quadrature_jy=direct_quadrature,
+        horizon_free_truncation_jy=truncation,
+        horizon_free_truncation_check_jy=truncation_check,
+        horizon_free_truncation_limit_jy=truncation_limit,
+        horizon_free_tail_factor=tail_factor,
+        horizon_free_tail_factor_floor=tail_floor,
+        horizon_free_tail_residual_limit_jy=tail_residual_limit,
+        horizon_free_direct_max_jy=direct_max,
         reference_scale_jy=reference_scale,
         deficit_max_jy=deficit_max,
         deficit_l2=deficit_l2,
         deficit_max_quarter_jy=quarter,
         deficit_max_half_jy=half,
         convergence_factor=factor,
-        pass_=bool(tier_one_a and converged),
+        pass_=bool(tier_one_a and tier_one_c and converged),
     )
 
 
@@ -3352,6 +3501,96 @@ def _direct_cubes(
     }
 
 
+#: Kernel rows evaluated per call of the horizon-free direct sum.
+_HORIZON_FREE_DIRECT_CHUNK_ROWS: Final[int] = 16384
+
+
+def horizon_free_direct_cube(
+    *,
+    grid: CanonicalEraGrid,
+    frame: FrozenFrame,
+    context: KernelContext,
+    directions: Sequence[LedgerDirection],
+    order: int,
+) -> np.ndarray:
+    """Return the exposure-averaged horizon-free direct cube, ``[N,B,F,4]``.
+
+    Tier 1c's reference: the complete sum ``sum_X K^X s_X`` over every direct
+    contributor of the ledger, with the kernel of the tier-1a ablation
+    (:func:`section6_kernel` with ``horizon=False``), integrated over each
+    exposure by ``order``-node Gauss-Legendre in the frozen frame.  The
+    integrand has no horizon step, so the rule is spectrally accurate, and no
+    harmonic truncation enters: the difference from the horizon-free harmonic
+    cube is that cube's truncation error plus its transfer quadrature error.
+    The Shaw bridge and the integration weight are applied as in the
+    certificate's direct cubes.
+    """
+    from radiosim.core.polarization import stokes_to_shaw_fields
+
+    nodes, weights = _gauss_legendre(int(order))
+    samples = grid.sidereal_samples
+    cube = np.zeros(
+        (samples, context.n_baselines, context.n_frequencies, 4), dtype=np.complex128
+    )
+    rows = [row for row in directions if row.is_direct_contributor]
+    if not rows:
+        return cube
+    cirs = np.stack([np.asarray(row.cirs_direction, dtype=np.float64) for row in rows])
+    stokes = np.stack(
+        [
+            np.asarray(row.resolved_stokes_iau, dtype=np.float64)
+            * row.integration_weight
+            for row in rows
+        ]
+    )
+    shaw = np.stack(
+        stokes_to_shaw_fields(
+            stokes[..., 0], stokes[..., 1], stokes[..., 2], stokes[..., 3]
+        ),
+        axis=-1,
+    )
+    components = (
+        "I",
+        *(
+            name
+            for position, name in enumerate(STOKES_COMPONENT_ORDER)
+            if position and bool(np.any(shaw[..., position] != 0.0))
+        ),
+    )
+    chunk = max(1, _HORIZON_FREE_DIRECT_CHUNK_ROWS // len(nodes))
+    for sample_index in range(samples):
+        lower, upper = grid.exposure_turns(sample_index)
+        width = upper - lower
+        half = width / 2
+        middle = (upper + lower) / 2
+        applied = weights * (float(half) / float(width))
+        turns = [float(middle) + float(half) * float(node) for node in nodes]
+        for start in range(0, len(rows), chunk):
+            stop = min(len(rows), start + chunk)
+            enu = np.concatenate(
+                [
+                    frozen_enu_at_phase(frame, cirs[start:stop], turn * TAU)
+                    for turn in turns
+                ]
+            )
+            kernels = section6_kernel(
+                context, enu, horizon=False, stokes_fields=components
+            )
+            count = stop - start
+            integrand = np.zeros(
+                (len(turns), count, context.n_baselines, context.n_frequencies, 4),
+                dtype=np.complex128,
+            )
+            for name in components:
+                position = STOKES_COMPONENT_ORDER.index(name)
+                integrand += (
+                    kernels[name].reshape(len(turns), count, *kernels[name].shape[1:])
+                    * shaw[start:stop, :, position][None, :, None, :, None]
+                )
+            cube[sample_index] += np.einsum("n,ndbfc->bfc", applied, integrand)
+    return cube
+
+
 def _inside_enclosure(
     roots: Sequence[HorizonRootEnclosure], lower: Fraction, upper: Fraction
 ) -> bool:
@@ -3953,25 +4192,85 @@ class MModeTruncationGateFailed(RuntimeError):
     """The every-run two-tier gate rejected the run.
 
     The gate is authoritative and runs before any result or output path is
-    created.  Tier 1a's ``1e-8`` limits and tier 2's monotone-decrease and
-    quarter-to-full predicates are fixed bounds and may not be widened,
-    so a run whose pipeline or truncation cannot meet them has no result.
+    created.  Tier 1a's ``1e-8`` limits, tier 1c's residual limits and order
+    floor, and tier 2's monotone-decrease and quarter-to-full predicates are
+    fixed bounds and may not be widened, so a run whose pipeline or truncation
+    cannot meet them has no result.  A tier-1c failure leads the message: it
+    names ``lmax``, the measured residual and the limits, and the remedy that
+    fits how fast the residual falls.
     """
 
     def __init__(self, gate: DirectGateRecord) -> None:
         self.gate = gate
-        super().__init__(
-            "execution.simulator='mmode' two-tier gate failed: "
-            f"horizon_free_max={gate.horizon_free_shell_max_jy:.6e} Jy "
-            f"(limit={gate.horizon_free_shell_max_limit_jy:.6e} Jy); "
-            f"horizon_free_l2={gate.horizon_free_shell_l2:.6e} "
-            f"(limit={gate.horizon_free_shell_l2_limit:.6e}); "
-            f"deficit_max={gate.deficit_max_jy:.6e} Jy "
-            f"(quarter={gate.deficit_max_quarter_jy:.6e}, "
-            f"half={gate.deficit_max_half_jy:.6e}, "
-            f"factor={gate.convergence_factor:.6f}, "
-            f"floor={CONVERGENCE_FACTOR_FLOOR:.6f})."
+        super().__init__(render_truncation_gate_failure(gate))
+
+
+def tier_one_c_passed(gate: DirectGateRecord) -> bool:
+    """Return whether the record's horizon-free truncation tier passed."""
+    return gate.horizon_free_truncation_jy <= gate.horizon_free_truncation_limit_jy or (
+        gate.horizon_free_tail_factor >= gate.horizon_free_tail_factor_floor
+        and gate.horizon_free_truncation_jy <= gate.horizon_free_tail_residual_limit_jy
+    )
+
+
+def _tier_one_c_outcome(gate: DirectGateRecord) -> str:
+    """Return how tier 1c decided: ``limit``, ``tail`` or ``failed``."""
+    if gate.horizon_free_truncation_jy <= gate.horizon_free_truncation_limit_jy:
+        return "limit"
+    return "tail" if tier_one_c_passed(gate) else "failed"
+
+
+def render_truncation_gate_failure(gate: DirectGateRecord) -> str:
+    """Return the one-line rejection of a failed gate record.
+
+    A tier-1c failure leads.  A residual that falls fast but is still above
+    the residual bound can be cured by a larger ``lmax``; one that falls
+    slowly is what a receptor basis singular inside the beam produces, and no
+    ``lmax`` measured cured that, so the advice names the frames and ``rime``.
+    """
+    lead = ""
+    if not tier_one_c_passed(gate):
+        falling = gate.horizon_free_tail_factor >= gate.horizon_free_tail_factor_floor
+        advice = (
+            "it falls fast, so raise execution.mmode.lmax, or use "
+            "execution.simulator='rime'. "
+            if falling
+            else "it falls slowly, as it does for a receptor basis singular "
+            "inside the beam (polarized celestial with the celestial pole "
+            "above the horizon, polarized az_za), which no lmax measured "
+            "cured: use receptors.frame 'ludwig3' or a full-efield beam, or "
+            "execution.simulator='rime'. "
         )
+        lead = (
+            "the horizon-free harmonic sum has not converged at "
+            f"lmax={gate.truncation_lmax}: it differs from the exact horizon-free "
+            f"direct sum by {gate.horizon_free_truncation_jy:.6e} Jy "
+            f"(limit={gate.horizon_free_truncation_limit_jy:.6e} Jy; "
+            f"{gate.horizon_free_tail_residual_limit_jy:.6e} Jy with a "
+            f"fast tail) and falls by a factor of "
+            f"{gate.horizon_free_tail_factor:.6f} to lcheck="
+            f"{gate.truncation_lcheck} (floor="
+            f"{gate.horizon_free_tail_factor_floor:.6f}); " + advice
+        )
+    return (
+        "execution.simulator='mmode' two-tier gate failed: "
+        + lead
+        + f"horizon_free_max={gate.horizon_free_shell_max_jy:.6e} Jy "
+        f"(limit={gate.horizon_free_shell_max_limit_jy:.6e} Jy); "
+        f"horizon_free_l2={gate.horizon_free_shell_l2:.6e} "
+        f"(limit={gate.horizon_free_shell_l2_limit:.6e}); "
+        f"horizon_free_truncation={gate.horizon_free_truncation_jy:.6e} Jy "
+        f"(tier_1c={_tier_one_c_outcome(gate)}, "
+        f"limit={gate.horizon_free_truncation_limit_jy:.6e} Jy, "
+        f"tail_residual_limit={gate.horizon_free_tail_residual_limit_jy:.6e} Jy, "
+        f"tail_factor={gate.horizon_free_tail_factor:.6f}, "
+        f"floor={gate.horizon_free_tail_factor_floor:.6f}); "
+        f"deficit_max={gate.deficit_max_jy:.6e} Jy "
+        f"(quarter={gate.deficit_max_quarter_jy:.6e}, "
+        f"half={gate.deficit_max_half_jy:.6e}, "
+        f"factor={gate.convergence_factor:.6f}, "
+        f"floor={CONVERGENCE_FACTOR_FLOOR:.6f})."
+    )
 
 
 def _site_geodetic(location: Any) -> tuple[float, float, float]:
@@ -5099,6 +5398,38 @@ def _mmode_pipeline(request: SkySolveRequest) -> dict[str, Any]:
         mmax=dimensions.mmax,
     )
 
+    # Tier 1c: the same ablation at the reserved ``(lcheck, mcheck)`` on the
+    # ``qcheck`` quadrature, and the exact horizon-free direct sum it and the
+    # ``lmax`` cube above are measured against.  The 64-node sum bounds the
+    # 128-node sum's own time quadrature.
+    check_table = block_table(dimensions.lcheck, dimensions.mcheck)
+    horizon_free_check = contract_and_synthesize(
+        grid=grid,
+        table=check_table,
+        transfer=build_production_transfer(
+            context=context,
+            frame=frame,
+            nside=dimensions.qcheck,
+            table=check_table,
+            horizon=False,
+        ),
+        sky=sky_coefficients(check_table),
+        mmax=dimensions.mcheck,
+    )
+    horizon_free_exact = horizon_free_direct_cube(
+        grid=grid, frame=frame, context=context, directions=ledger, order=128
+    )
+    horizon_free_direct_quadrature = float(
+        np.max(
+            np.abs(
+                horizon_free_exact
+                - horizon_free_direct_cube(
+                    grid=grid, frame=frame, context=context, directions=ledger, order=64
+                )
+            )
+        )
+    )
+
     # Tier 2: the convergence levels are exact block-table projections of the
     # retained vectors -- each level is paired with ``min(mmax, level)``
     # and the production quadrature -- never re-transforms.
@@ -5132,6 +5463,11 @@ def _mmode_pipeline(request: SkySolveRequest) -> dict[str, Any]:
         frozen_enclosure_error=certificate.frozen_enclosure_error,
         deficit_max_quarter_jy=level_deficits[0],
         deficit_max_half_jy=level_deficits[1],
+        horizon_free_check_cube=horizon_free_check,
+        horizon_free_direct=horizon_free_exact,
+        horizon_free_direct_quadrature_jy=horizon_free_direct_quadrature,
+        truncation_lmax=dimensions.lmax,
+        truncation_lcheck=dimensions.lcheck,
     )
     return {
         "grid": grid,
@@ -5146,6 +5482,8 @@ def _mmode_pipeline(request: SkySolveRequest) -> dict[str, Any]:
         "shell_cube": shell_cube,
         "horizon_free": horizon_free,
         "horizon_free_qcheck": horizon_free_qcheck,
+        "horizon_free_check": horizon_free_check,
+        "horizon_free_direct": horizon_free_exact,
         "certificate": certificate,
         "gate": gate,
         "input_identity_manifest": input_manifest,
@@ -5238,7 +5576,7 @@ MMODE_PUBLIC_SPECTRUM_CODE: Final = "mmode_public_spectrum"
 MMODE_PUBLIC_SPECTRUM_MESSAGE: Final = (
     "execution.simulator='mmode' supports power-law and piecewise power-law "
     "point-source spectra, with a rotation measure and polarization tables; "
-    "sampled and log-polynomial spectra require rime."
+    "sampled, log-polynomial and ordinary-polynomial spectra require rime."
 )
 
 
@@ -6629,6 +6967,9 @@ def solve_polarized_fixture(
     quadrature_shell = build(int(lmax), int(mmax), dimensions.qcheck, False)
     horizon_free = build(int(lmax), int(mmax), int(quadrature_nside), True)
     horizon_free_qcheck = build(int(lmax), int(mmax), dimensions.qcheck, True)
+    horizon_free_check = build(
+        dimensions.lcheck, dimensions.mcheck, dimensions.qcheck, True
+    )
 
     direct = polarized_direct_cube(
         dec_deg=dec_deg,
@@ -6638,6 +6979,18 @@ def solve_polarized_fixture(
         representation=representation,
         healpix_nside=healpix_nside,
         correlation_labels=labels,
+    )
+    # Tier 1c's reference: the same direct sum with ``H === 1``.  The fixture
+    # samples instants rather than exposures, so it has no time quadrature.
+    horizon_free_direct = polarized_direct_cube(
+        dec_deg=dec_deg,
+        stokes=stokes,
+        sidereal_samples=int(sidereal_samples),
+        quadrature_nside=int(quadrature_nside),
+        representation=representation,
+        healpix_nside=healpix_nside,
+        correlation_labels=labels,
+        horizon_free=True,
     )
     # The qualified fixture is circumpolar with zero frozen horizon
     # roots, so its enclosure-error cube is exactly zero.
@@ -6659,6 +7012,11 @@ def solve_polarized_fixture(
         frozen_enclosure_error=enclosure_error,
         deficit_max_quarter_jy=deficits[0],
         deficit_max_half_jy=deficits[1],
+        horizon_free_check_cube=horizon_free_check,
+        horizon_free_direct=horizon_free_direct,
+        horizon_free_direct_quadrature_jy=0.0,
+        truncation_lmax=dimensions.lmax,
+        truncation_lcheck=dimensions.lcheck,
     )
     component_order = (
         ("point", "healpix") if representation == "hybrid" else (representation,)
