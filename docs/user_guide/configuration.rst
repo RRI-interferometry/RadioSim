@@ -396,29 +396,96 @@ also multiplies the response by a window that is exactly 1 on the visible sky
 and vanishes at the antipode of the boresight, where Ludwig's frame is
 singular; it joins 1 at the horizon with seven continuous derivatives. On the three-antenna test fixture
 (baselines 4.0, 3.4 and 3.9 m, 2.5 m dishes, 50 MHz, two circumpolar polarized
-sources, ``lmax = 16``, ``quadrature_nside = 8``, 49 samples) the gate passed
-for ``celestial``, ``ludwig3`` and the short dipole; its horizon-free shell was
-``5.5e-13``, ``1.22e-8`` (limit ``1.40e-8``) and ``7.8e-13`` Jy. ``az_za`` failed
-it: ``4.0e-3`` Jy, from the vortex at the zenith. A run the gate refuses
+sources, ``lmax = 16``, ``quadrature_nside = 8``, 49 samples) the gate passes
+``ludwig3`` and the short dipole; its horizon-free shell was ``1.22e-8`` (limit
+``1.40e-8``) and ``7.8e-13`` Jy. It refuses ``az_za`` and a polarized
+``celestial`` run, as the next paragraph describes. A run the gate refuses
 publishes nothing.
 
-**A polarized** ``celestial`` **run with a scalar beam converges slowly, and the
-gate does not see it.** The kernel has constant components in a basis that is
-singular at the celestial pole, and at this site the pole is 30.7 deg above
-the horizon, inside the beam. The gate's horizon-free tier compares two
-quadratures of the same harmonic sum, so a slowly converging sum passes it.
-Measured on the fixture above (horizon-free harmonic cube against an
-independent direct sum, largest difference over the largest visibility,
-quadrature ``nside`` 16; ``nside`` 32 gives the same figures to 1e-14): 1.8e-2
-at ``lmax = 16``, 4.6e-3 at 24, 5.7e-3 at 32, 1.1e-3 at 48 and 1.4e-3 at 64,
-against 3.7e-14 at ``lmax = 24`` for the same sky unpolarized and 2.6e-13 for
-it polarized on the short dipole. The independent review measured 5.7e-2,
-1.7e-2, 1.2e-2 and 5.5e-3 at ``lmax`` 16, 24, 32 and 48 on its own fixture (a
-source at Dec -65 deg and higher polarization). The two re-pinned polarized
-characterization families are of this kind. Whether such a run should be
-refused, warned about or caught by a stronger gate is an open owner question;
-until it is answered nothing refuses it, so prefer ``ludwig3`` or a
-full-efield beam for polarized m-mode work.
+**The gate refuses a horizon-free sum that has not converged in** ``l``. The
+horizon-free shell (tier 1a) compares two quadratures of the same truncated
+harmonic sum, so a kernel that converges slowly passes it. Tier 1c measures
+the convergence itself: the horizon-free cube on the ``qcheck`` quadrature, at
+``lmax`` and at the reserved ``lcheck``, against the exact horizon-free direct
+sum over the same directions and exposures (Gauss-Legendre in time, 128 nodes
+per exposure, with the 64-node difference added as its own bound). A run
+passes it when the residual at ``lmax`` is within the tier-1a limit
+(``1e-8`` of the largest visibility plus ``1e-10`` Jy), or when the residual
+falls from ``lmax`` to ``lcheck`` by at least ``max((lcheck / lmax)**6, 5)``.
+A kernel that is smooth on the sphere converges faster than any power of
+``l``. The ``ludwig3`` window above joins 1 with seven continuous derivatives,
+which costs a residual of a few ``1e-4`` Jy at ``lmax = 16`` that falls about
+7000 times by ``lmax = 24``; it is an artefact of the ablation below the
+horizon, and the production cube does not contain it. A receptor basis
+singular inside the beam converges about as ``l**-2`` and passes neither
+test: ``celestial`` when the celestial pole is above the horizon (at this
+site it is 30.7 deg up, inside the beam), and ``az_za`` at the zenith.
+The refusal is ``MModeTruncationGateFailed``; its message names ``lmax``,
+the residual, the limit and the tail factor, and points to a larger
+``lmax`` or to ``rime``. Measured in 36 cases (the fixture above and the
+two-antenna characterization fixture, ``lmax`` 16 to 48):
+
+* refused, 16 cases: polarized ``celestial`` on the fixture above,
+  residual 2.27e-2, 5.91e-3, 7.36e-3 and 1.46e-3 Jy at ``lmax`` 16, 24, 32
+  and 48 (largest visibility 1.29 Jy), tail factors 3.85, 0.80, 1.76 and
+  0.52 against floors 11.4, 5.62, 5.0 and 5.0; polarized ``az_za`` 8.45e-3,
+  5.00e-3 and 3.16e-3 Jy at 16, 24 and 32, factors 1.63, 1.58 and 1.49; on
+  the characterization fixture (sources 15 deg from the pole, largest
+  visibility 7.3 to 7.9 Jy) ``celestial`` 0.167, 0.047 and 0.081 Jy with the
+  linear basis and 0.181, 0.065 and 0.085 Jy with the circular one, and
+  ``az_za`` 0.033, 0.021 and 0.016 Jy, at ``lmax`` 16, 24 and 32, factors at
+  most 3.56. The residual is real: an independent direct sum, built from 3D
+  vectors, gives 1.77e-2 of the largest visibility for the first case, the
+  same as 2.27e-2 Jy over 1.29 Jy.
+* passed, 20 cases: ``ludwig3`` polarized and unpolarized (residual 3.97e-4
+  and 3.21e-4 Jy at ``lmax = 16``, factors 7240 and 7320; within the limit
+  from ``lmax = 32``), the unpolarized ``celestial`` sky (1.17e-8 Jy, limit
+  1.20e-8), the polarized short dipole (2.52e-8 Jy, factor 3.8e5), the two
+  scalar characterization families (1.03e-8 and 2.12e-8 Jy at 16, factors
+  above 8e4) and the two polarized ones under ``ludwig3`` (5.09e-5 Jy at 16,
+  factors 493 and 455; 1.03e-7 and 1.12e-7 Jy at 24, factors 11.9 and 12.9).
+  The smallest factor of a passing case whose residual was above the limit
+  was 11.9, the largest of a refused case 3.85.
+
+Against ``rime`` at the same exposure-averaged times (public runs, ``lmax =
+16``): the passing ``ludwig3``, short-dipole and unpolarized ``celestial`` runs
+differ from it by 0.12021, 0.16710 and 0.11579 Jy, which equal their disclosed
+tier-2 deficits to 4.1e-9, 1.4e-8 and 4.1e-8 Jy (largest visibilities 1.39,
+1.58 and 1.19 Jy). The refused polarized ``celestial`` run would have differed
+by 0.12924 Jy, its deficit to 1.4e-6 Jy; tier 1c attributes 0.0227 Jy of that
+to the horizon-free part, which unlike the horizon's own truncation is not
+converging.
+
+The minimum floor of 5 matters at a large ``lmax``, where ``lcheck / lmax``
+tends to 1.125 and the order-6 floor to 2.03, while the residual of a singular
+basis rises and falls by factors of two to four between neighbouring degrees.
+The residual compares the harmonic sum with an exact sum of the same kernel, so
+a refused run is off by that much in its horizon-free part; a run the gate
+passes agrees with ``rime`` to its disclosed truncation deficit plus the
+frozen-frame floor, as before. Use ``ludwig3`` or a full-efield beam for
+polarized m-mode work; a polarized ``celestial`` run with the pole in the beam
+did not pass at any ``lmax`` measured, and needs ``rime``.
+
+**Sources near or across the horizon are refused, full-efield or scalar
+beam.** Every passing check of the full-efield beams so far used circumpolar
+sources. On the fixture above (``lmax = 16``, one unpolarized 1.1 Jy source at
+RA 120 deg) under the short dipole, a source that crosses the horizon (Dec -30
+and +20 deg) is refused by the **frame certificate** on its cube term:
+``cube_max`` 0.626 and 0.697 Jy against a 5.0e-5 Jy limit, with every horizon
+count, the root error (7.3e-6 rad) and the mismatch measure (4.6e-3 against
+0.102 rad) passing. That term is the difference of the frozen and operational
+direct cubes plus, for each exposure piece that contains a horizon crossing, an
+error disk scaled by the beam's certified peak response rather than its value at
+the horizon, so a crossing source fails it whatever the beam does there. A
+source that comes within a degree of the horizon without crossing (Dec -60 deg,
+lowest altitude 0.7 deg) passes the certificate and is refused by the
+**truncation gate's tier 2**: its deficit falls only 1.37 times from ``lmax/4``
+to ``lmax`` against the floor of 2, because the horizon's Gibbs error does not
+converge. Dec -64 deg passes both (factor 5.30). The scalar aperture beam fails
+the same checks for the same sources (``cube_max`` 0.630 Jy at Dec -30 deg,
+factor 1.19 at -60 deg), so the limit is the horizon, not the beam type. The
+BeamFITS full-efield beam was not measured. Keep m-mode sources circumpolar, or
+use ``rime``.
 
 **Gaussian sources.** A Gaussian is the ``rime`` solver's elliptical Gaussian
 written on the sphere through the orthographic coordinates ``(l, m)`` of its

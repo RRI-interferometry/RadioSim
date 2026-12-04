@@ -119,7 +119,8 @@ contribute exactly zero.
 Truncation is gated, not assumed
 --------------------------------
 
-Every m-mode production run executes a **two-tier gate** before any result or
+Every m-mode production run executes a **two-tier gate** (predicate
+``sci004_two_tier_direct.v4``) before any result or
 output path is created. A run that fails it has no result: the limits are fixed
 and are never widened to admit a run.
 
@@ -134,6 +135,17 @@ normalization, weight, packing or dropped-mode defect fails sharply.
 limit, because the strict ``alt > 0`` factor makes no finite quadrature exact:
 that residual converges only as ``nside**-2``. Its bound is a reviewed
 per-fixture budget.
+
+*Tier 1c* gates convergence in ``l``, which tier 1a cannot see: tier 1a compares
+two quadratures of one truncated sum, so a kernel that converges slowly passes
+it. The horizon-free cube on the ``qcheck`` quadrature, at ``lmax`` and at the
+reserved ``lcheck``, is compared with the exact horizon-free direct sum over
+the same directions and exposures. The residual at ``lmax`` must be within the
+tier-1a limit, or fall to ``lcheck`` by at least ``max((lcheck / lmax)**6, 5)``.
+A kernel smooth on the sphere converges faster than any power of ``l``; a
+receptor basis singular inside the beam (polarized ``celestial`` with the
+celestial pole above the horizon, polarized ``az_za``) converges about as
+``l**-2`` and is refused (owner decision R6-1).
 
 *Tier 2* compares against the complete frozen-frame direct oracle and reports a
 **truncation deficit**, never an agreement. The forward product reconstructs the

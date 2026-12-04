@@ -9,6 +9,88 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **Breaking:** the m-mode truncation gate refuses a run whose horizon-free
+  harmonic sum has not converged in ``l`` (owner decision R6-1, review finding
+  N1; queue row 103, round 3). The gate predicate is now
+  ``sci004_two_tier_direct.v4``. Its new tier 1c compares the horizon-free
+  cube on the ``qcheck`` quadrature, at ``lmax`` and at the reserved
+  ``lcheck``, with the exact horizon-free direct sum over the same directions
+  and exposures (128-node Gauss-Legendre per exposure, the 64-node difference
+  added as its own bound). The run passes when the residual at ``lmax`` is
+  within the tier-1a limit, or when it falls from ``lmax`` to ``lcheck`` by at
+  least ``max((lcheck / lmax)**6, 5)``; otherwise it raises
+  ``MModeTruncationGateFailed``, whose message names ``lmax``, the residual,
+  the limit and the tail factor and points to a larger ``lmax`` or to
+  ``rime``. The gate record (``result.solver.direct_gate``) gains
+  ``horizon_free_direct_cube_sha256``, ``truncation_lmax``,
+  ``truncation_lcheck``, ``horizon_free_direct_quadrature_jy``,
+  ``horizon_free_truncation_jy``, ``horizon_free_truncation_check_jy``,
+  ``horizon_free_truncation_limit_jy``, ``horizon_free_tail_factor`` and
+  ``horizon_free_tail_factor_floor``. Every m-mode ``scientific_sha256``
+  changes, through the solver's source bytes.
+
+  - **What is refused.** A receptor basis singular inside the beam converges
+    about as ``l**-2``: polarized ``celestial`` with the celestial pole above
+    the horizon, and polarized ``az_za`` (the zenith). Measured in 36 cases on
+    two fixtures (``lmax`` 16 to 48), the 16 refused cases had residuals of
+    1.46e-3 to 0.181 Jy (1.1e-3 to 2.5e-2 of the largest visibility) and tail
+    factors of at most 3.85; the first of them, polarized ``celestial`` at
+    ``lmax = 16``, misses an independent direct sum by 1.77e-2 of the largest
+    visibility, its residual 2.27e-2 Jy over 1.29 Jy. No polarized
+    ``celestial`` run with the pole in the beam passed at any ``lmax``
+    measured.
+  - **What passes.** ``ludwig3``, the short dipole, every unpolarized sky and
+    the scalar characterization families: of the 20 passing cases, those whose
+    residual was above the limit fell to ``lcheck`` by at least 11.9 (the
+    ``ludwig3`` residual at ``lmax = 16``, 3e-4 to 4e-4 Jy, is the ablation's
+    own window below the horizon and falls about 7000 times by 24). Against
+    ``rime`` (public runs, ``lmax = 16``) the passing ``ludwig3``, short-dipole
+    and unpolarized ``celestial`` runs differ by their disclosed deficits
+    (0.12021, 0.16710 and 0.11579 Jy) to 4.1e-9, 1.4e-8 and 4.1e-8 Jy; the
+    refused polarized ``celestial`` run would have differed by 0.12924 Jy, of
+    which tier 1c attributes 0.0227 Jy to the unconverged horizon-free part.
+    See :doc:`user_guide/configuration` for the full table.
+  - **Characterization families.** ``mmode_point_full_stokes`` and
+    ``mmode_circular_receptor`` now name ``receptors.frame: ludwig3``. Under
+    ``celestial`` (their sources lie 15 deg from the pole) tier 1c refuses
+    them: residual 0.167 and 0.181 Jy, tail factors 3.56 and 2.78 against
+    11.4. Under ``ludwig3`` both pass: residual 5.09e-5 Jy, tail factors 493
+    and 455, tier-1a shell 6.6e-9 and 7.1e-9 Jy against limits of 7.2e-8 and
+    7.3e-8, convergence factors 5.41 and 5.16.
+  - **Characterization pins moved** (``scientific_sha256``, osx-arm64-py311):
+    ``mmode_single_scalar_mode`` ``15f0fa9d...`` to ``cac928d1...``,
+    ``mmode_point_stokes_i`` ``0b91f414...`` to ``acc25eb8...``,
+    ``mmode_point_full_stokes`` ``b2413b0a...`` to ``5a286324...``,
+    ``mmode_circular_receptor`` ``d5cb1c37...`` to ``33134c4d...``, and the
+    point-only run of ``test_mmode_point_shapes.py`` ``8b448309...`` to
+    ``87801519...``. The scalar families' cubes are bit-identical to before and
+    their tier-1a and tier-2 statistics unchanged; their tier-1c residuals are
+    1.03e-8 and 2.12e-8 Jy (tail factors 1.4e5 and 8.1e4). The digests moved
+    through the solver's source bytes, and the polarized families' through
+    their receptor frame as well.
+  - **The spectrum refusal names every refused form.** The
+    ``mmode_public_spectrum`` message now reads "sampled, log-polynomial and
+    ordinary-polynomial spectra require rime"; the rule itself is unchanged,
+    and ``radiosim validate`` lists the check the same way.
+  - **Sources near or across the horizon are refused**, under full-efield
+    and scalar beams alike (review finding O1). On the
+    three-antenna fixture (``lmax = 16``, quadrature ``nside`` 8, one
+    unpolarized 1.1 Jy source at RA 120 deg, latitude -30.7 deg), the short
+    dipole: a source that crosses the horizon (Dec -30 and +20 deg) is refused
+    by the **frame certificate**, on its cube term (``cube_max`` 0.626 and
+    0.697 Jy against a 5.0e-5 Jy limit; every horizon count and the root and
+    mismatch measures pass). That term adds, for each exposure piece that
+    contains a horizon crossing, an error disk scaled by the beam's certified
+    peak, not by its value at the horizon. A source that comes within a degree
+    of the horizon without crossing (Dec -60 deg, lowest altitude 0.7 deg)
+    passes the certificate and is refused by the **truncation gate's tier 2**
+    (convergence factor 1.37 against 2.0; the horizon Gibbs error does not
+    converge). Dec -64 deg passes both (factor 5.30). This is not particular
+    to full-efield beams: the same sources under the scalar aperture beam fail
+    the same checks (``cube_max`` 0.630 Jy at Dec -30; factor 1.19 at -60).
+    Use circumpolar sources or ``rime``. The BeamFITS full-efield beam was not
+    measured.
+
 - **Breaking:** the ``mmode`` solver gains the receptor frames, full 2x2 beams,
   Gaussian sources and the ICRS-to-CIRS transport of Q and U, both solvers
   transport Q and U by the physical rotation of the basis, and every result
@@ -137,9 +219,9 @@ Added
     1.1e-3 at 48 and 1.4e-3 at 64, against 3.7e-14 unpolarized and 2.6e-13
     for the polarized short dipole at 24; the independent review measured
     5.7e-2, 1.7e-2, 1.2e-2 and 5.5e-3 at 16, 24, 32 and 48 on its own fixture.
-    The two re-pinned polarized characterization families are of this kind.
-    Nothing refuses or flags such a run yet: whether to refuse, warn or
-    strengthen the gate is an open owner question (review finding N1).
+    The two re-pinned polarized characterization families were of this kind.
+    The truncation gate now refuses such a run (tier 1c, the entry above), and
+    the two families name ``ludwig3``.
 
   Measured on a three-antenna fixture (baselines 4.0, 3.4 and 3.9 m, 2.5 m
   dishes, 50 MHz, latitude -30.7 deg, two circumpolar sources at declinations
