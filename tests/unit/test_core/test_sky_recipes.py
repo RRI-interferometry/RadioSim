@@ -2382,6 +2382,7 @@ class TestLayerCoverageIsItsOwnRegion:
         precision: PrecisionConfig,
         **options: Any,
     ) -> SkyModel:
+        options.setdefault("diffuse_kwargs", {"output_frame": "icrs"})
         return realistic_foreground_sky(
             diffuse="haslam",
             bright_catalogs="test_sources",
@@ -2441,7 +2442,10 @@ class TestLayerCoverageIsItsOwnRegion:
         _ = self._build(
             precision,
             bright_catalog_kwargs=_catalog_kwargs(flux_min=3.5),
-            diffuse_kwargs={"region": SkyRegion.sky_circle(*self.B)},
+            diffuse_kwargs={
+                "output_frame": "icrs",
+                "region": SkyRegion.sky_circle(*self.B),
+            },
         )
         ((diffuse, _bright),) = recipe_components
         footprint = diffuse.provenance.coverage_footprint
@@ -2468,6 +2472,7 @@ class TestWholeSkyRegion:
         every pixel (raised in ``filter_region`` of the bright layer)."""
         options: dict[str, Any] = {
             "diffuse": "haslam",
+            "diffuse_kwargs": {"output_frame": "icrs"},
             "bright_catalogs": "test_sources",
             "bright_catalog_kwargs": _catalog_kwargs(flux_min=3.5),
             "bright_catalog_flux_min_jy": 3.5,

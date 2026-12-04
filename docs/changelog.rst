@@ -18,7 +18,10 @@ Added
   stopped, GLEAM at the stated host, the default ``haslam`` template: on the
   parent each case below, except where it says otherwise, opened a socket
   (the network probe ahead of the diffuse map) before it was refused; now
-  each is refused with no socket and no diffuse load (20 cases).
+  each is refused with no socket and no diffuse load (20 cases). Every
+  "now" in this entry passes ``diffuse_kwargs={"output_frame": "icrs"}``,
+  which the diffuse loaders now require (next entry); the parent took no
+  frame.
 
   * A ``bright_catalog_flux_min_jy`` that is not a finite number (NaN,
     ``inf``, and ``-inf`` beside a fully subtracted template), and a
