@@ -1902,6 +1902,8 @@ skyh5 file always stores four Stokes rows):
 | `brightness_conversion: planck` (per source or global) | ignored, INFO log | Stokes I held as the Planck temperature of the same intensity; `T > 0` required |
 | `save_skyh5` of a `planck` map | Planck kelvin written as if Rayleigh-Jeans (1.204x too bright at 20 mK, 150 MHz) | the Rayleigh-Jeans temperature of the same intensity is written; the label goes into the record |
 | `load_skyh5` of that file | `rayleigh-jeans`, Planck numbers | `planck`, the Planck temperature restored |
+| `pyradiosky_file` of a native file under `planck`, then `save_skyh5` | loaded `rayleigh-jeans` without the native identity; saved through the plain route | loaded `planck` with the native identity; saved through the native route as Rayleigh-Jeans kelvin with the identity bound afresh; `load_skyh5` returns `planck` with an identity of the Planck words, so the identity changes on the round trip |
+| `save_skyh5` of a native loader result taken with an option, at `single` precision, or from `skyh5_multifile` | saved through the plain route, without the identity | saved through the native route (float32 widened exactly to float64); `load_skyh5` returns the identity |
 | All-zero Q/U/V rows | attached as zero cubes (4x memory) | dropped: Q and U together when both are zero, V on its own |
 
 A `load_skyh5` call whose `brightness_conversion` differs from the recorded

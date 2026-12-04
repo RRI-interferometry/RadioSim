@@ -25,11 +25,15 @@ Added
     retired profile is refused by ``load_skyh5``, ``pyradiosky_file`` and
     ``skyh5_multifile`` with ``RetiredNativeProfileError``.
   - **A physical oracle test** reads a native file through pyradiosky's own
-    ``coherency_calc``: at one NSIDE-8 pixel on the HERA meridian it equals the
-    coherency of a pyradiosky model built directly from the IAU Stokes literal
-    (to 1e-15 K), and its off-diagonal real part is 0.2473 K against
-    ``U/2 = 0.25`` K (the pole's precession since J2000 rotates the basis by
-    about 0.35 deg); the retired file gave about ``-U/2``.
+    ``coherency_calc``: at one NSIDE-8 pixel seen from HERA at azimuth 0.72
+    deg and altitude 64.1 deg it equals the coherency of a pyradiosky model
+    built directly from the IAU Stokes literal (to 1e-15 K), and its
+    off-diagonal real part is 0.2473 K against ``U/2 = 0.25`` K; the retired
+    file gave about ``-U/2``. pyradiosky rotates the ICRS basis there by
+    0.503 deg, measured: the 0.622 deg parallactic angle at the 0.32 deg
+    hour angle the test's transit search leaves (it compares apparent
+    sidereal time with the ICRS right ascension) less the 0.123 deg position
+    angle of the pole of date (0.500 deg summed).
   - **All three readers honour the native record.** ``pyradiosky_file`` and
     ``skyh5_multifile`` read a native file's U negated, without its tangent
     frame and with the channels re-sorted. They now verify the record, attach
@@ -58,7 +62,24 @@ Added
     and records the label; ``load_skyh5`` converts back and restores
     ``planck`` (96 values from 0.020 K to 59.4 K at 100 and 150 MHz came back
     within 1 ulp). A ``load_skyh5`` keyword that contradicts the recorded label is
-    refused.
+    refused. A Planck-held map with the native identity (``pyradiosky_file``
+    on a native file under ``planck``) is saved the same way through the native
+    route, with the identity bound afresh to the Rayleigh-Jeans words, and
+    ``load_skyh5`` returns it as ``planck`` with an identity of the Planck
+    words: measured on 96 values, Stokes I came back within 2 ulp and Q, U and
+    V bit for bit. The identity therefore changes on a Planck round trip.
+  - **Every native loader result can be saved again.** A native file read by
+    ``pyradiosky_file`` with an option (``frequencies``, ``single`` precision,
+    ``planck``) or by ``skyh5_multifile`` now carries the native identity, and
+    ``save_skyh5`` of it raised ``sorted child requires explicit pixel IDs``
+    (the parent loaded these without an identity and saved them through the
+    plain route). The identity is now bound to explicit pixel IDs
+    (``0 .. npix-1`` for a full-sky map, as ``load_skyh5`` returns), and the
+    native writer widens a float32 map to float64 (exact) and binds the identity
+    afresh; in the three cases measured, ``load_skyh5`` of the saved file
+    returns the loaded values bit for bit. A native map wider than float64 is
+    refused on save rather than narrowed (not reachable on osx-arm64, where
+    ``longdouble`` is float64).
   - **Exactly-zero Q/U/V rows are dropped on load**, Q and U together and V on
     its own, so an I-only map no longer carries three zero cubes (4x memory).
   - **New** ``file_temperature_law`` (``rayleigh_jeans`` when not written,
