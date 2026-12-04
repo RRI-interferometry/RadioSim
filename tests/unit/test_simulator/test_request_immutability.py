@@ -282,3 +282,38 @@ def test_request_rejects_object_buffers(simulator: Simulator, field: str) -> Non
             sources = dict(template.source_arrays)
             sources["flux"] = objects
             replace(template, source_arrays=sources)
+
+
+def test_spectrum_blocks_reach_the_request_as_detached_read_only_copies(
+    simulator: Simulator,
+) -> None:
+    """A piecewise spectrum and a polarization table are frozen dataclass
+    columns: the request rebuilds each from read-only copies of its arrays,
+    as it copies every array column, instead of refusing the column."""
+    from dataclasses import fields
+
+    from tests.unit.test_core.test_point_spectrum_forms import (
+        _full_point,  # pyright: ignore[reportPrivateUsage]
+    )
+
+    arrays = _full_point().as_source_arrays()
+    request = replace(simulator.build_solve_request(), source_arrays=arrays)
+    assert request.source_arrays is not None
+    for key in ("piecewise", "polarization_table"):
+        original = arrays[key]
+        copied = request.source_arrays[key]
+        assert type(copied) is type(original)
+        assert copied is not original
+        checked = 0
+        for field in fields(copied):
+            value = getattr(copied, field.name)
+            if not isinstance(value, np.ndarray):
+                continue
+            source = getattr(original, field.name)
+            assert not np.shares_memory(value, source)
+            assert not value.flags.writeable
+            with pytest.raises(ValueError):
+                value.setflags(write=True)
+            np.testing.assert_array_equal(value, source)
+            checked += 1
+        assert checked >= 4
