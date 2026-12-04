@@ -283,7 +283,7 @@ def test_a_fast_tail_does_not_pass_an_unconverged_sum(
     )
     mapping["execution"]["mmode"].update(lmax=20, mmax=20, quadrature_nside=16)
     simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
-    simulator.setup()
+    _ = simulator.setup()
     record = _tier_one_c(simulator.build_solve_request(), lmax=20)
     assert record.horizon_free_tail_factor >= record.horizon_free_tail_factor_floor
     assert record.horizon_free_truncation_jy > (
