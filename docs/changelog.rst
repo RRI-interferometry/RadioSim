@@ -178,7 +178,10 @@ Added
   - ``parked_feed_angle_deg`` (default block or override) is required under
     ``ludwig3`` for every ``alt-az`` or Nasmyth antenna whose boresight is
     exactly the zenith, and rejected wherever it is not read
-    (``ParkedFeedAngleError``).
+    (``ParkedFeedAngleError``). An override that sets only
+    ``parked_feed_angle_deg`` counts as content, so the empty-override message
+    now reads "must set at least one of 'basis', 'feed_rotation_deg' or
+    'parked_feed_angle_deg'" (it named only the first two).
   - ``az_za`` rejects a direction exactly at the zenith (altitude
     ``pi/2`` in binary64; ``ReceptorFrameDomainError``). On the parent,
     ``jones.P`` gave that direction ``0`` at azimuth 0 and ``-pi/2`` at

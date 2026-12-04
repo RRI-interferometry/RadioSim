@@ -414,7 +414,7 @@ def _require_fixed_mount_for_full_efield(
                 f"mount_type is {mount!r}. The short dipole is a crossed pair "
                 "fixed to the ground whose E term already applies the complete "
                 "per-direction rotation from the sky's (North, East) basis into "
-                "its own feed frame; it is accepted only on a fixed or "
+                "its own polarization frame; it is accepted only on a fixed or "
                 "unspecified mount."
             )
         raise FullEfieldMountError(
