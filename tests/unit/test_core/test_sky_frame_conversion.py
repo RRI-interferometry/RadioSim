@@ -439,15 +439,22 @@ def test_the_q_u_rotation_runs_at_the_documented_band_limit(
     NSIDE 64 (the documented range over 20 such fields is 5.4e-4 median,
     2.2e-3 at worst)."""
     from radiosim.core.sky import rotate_linear_polarization
+    from radiosim.core.sky.operations import frame_conversion
+    from radiosim.core.sky.support.healpy import _healpy
 
     calls: list[dict[str, Any]] = []
-    real_map2alm = hp.map2alm
+    # Patch the module the code's lazy proxy forwards to, not this file's
+    # ``healpy`` import: a test that pops ``sys.modules["healpy"]`` and resets
+    # the proxy's cache leaves the two as different module objects in a worker.
+    healpy_in_use = _healpy()
+    real_map2alm = healpy_in_use.map2alm
 
     def recording(maps: Any, **kwargs: Any) -> Any:
         calls.append(kwargs)
         return real_map2alm(maps, **kwargs)
 
-    monkeypatch.setattr(hp, "map2alm", recording)
+    monkeypatch.setattr(healpy_in_use, "map2alm", recording)
+    assert frame_conversion.hp.map2alm is recording
     vectors = _pixel_vectors(64)
     direction = np.array([0.3, -0.5, 0.81])
     direction /= np.linalg.norm(direction)
