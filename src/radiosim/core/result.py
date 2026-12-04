@@ -722,9 +722,13 @@ def _require_characterization_digest(
 #: stage B and their tier-1a and tier-2 statistics unchanged) and the two
 #: polarized families through their receptor frame as well, to
 #: ``cac928d1...``, ``acc25eb8...``, ``5a286324...`` and ``33134c4d...``.  Its
-#: residual bound (round 4) moved all four through the source bytes alone:
-#: every cube is bit-identical to round 3's, and each family's residual is far
-#: inside the new tail-residual limit of ``1e-3`` of its largest visibility.
+#: residual bound (round 4) moved all four through the source bytes alone, to
+#: ``e6bca812...``, ``8e8ea8ed...``, ``807bf5a5...`` and ``37745784...``: every
+#: cube is bit-identical to round 3's, and each family's residual is far inside
+#: the tail-residual limit of ``1e-3`` of its largest visibility.  Making both
+#: tier-1c limits relative (round 5) moved them through the source bytes
+#: alone again: every cube is bit-identical to round 4's, and every family's
+#: largest visibility is above 1 Jy, so no limit it is judged by changed.
 #:
 #: No other environment cell is claimed.  A further cell is admitted only after
 #: review, never by appending a digest a CI run printed.
@@ -735,28 +739,28 @@ _MMODE_CHARACTERIZATION_OBSERVATIONS: Final[
         "mmode_single_scalar_mode": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "e6bca8128a43d6db8a17a154343fbc639f0b1fb65c08cf3f68141de52cc0dc59",
+                    "307c24d4ca1bca029f897f6c60b5eb0bacd6d5f9185c18d502ebcbe83f312eb6",
                 )
             }
         ),
         "mmode_point_stokes_i": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "8e8ea8ed4d22027ca0803d588a590db2d83037efd5ebdd8d5a6c90fef845b47e",
+                    "ce7a1339233c1a47df7462134b709e3ec6c07a459730e7d86603b3a0b513d084",
                 )
             }
         ),
         "mmode_point_full_stokes": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "807bf5a5c5f5d4456ba010cdf481160f201241ffe32e5192e7bac0c7e9730c8c",
+                    "93899bad8ae84b0ab4e8050b37ee7b211fb8f216d5e204f4c8636b3a196077ea",
                 )
             }
         ),
         "mmode_circular_receptor": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "37745784063e8c07e348ab9f4e5b5aa973250e0998204b3bb43b8e7cb37835bf",
+                    "211373de410def7d9f48d8b3151fcf4894a33a0eef834321e880cc61ee58ad8b",
                 )
             }
         ),
