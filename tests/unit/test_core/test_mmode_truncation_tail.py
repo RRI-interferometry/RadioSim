@@ -330,7 +330,7 @@ def test_tier_one_c_decides_the_same_for_a_sky_scaled_by_any_factor(
     polarized = "_polarized_" in case
     base_points = LONG_BASELINE_POINTS if long_baseline else frames.POINTS
     lmax = 20 if long_baseline else 16
-    records = []
+    records: list[solver.DirectGateRecord] = []
     for factor in (1e-3, 1.0, 1e3):
         monkeypatch.setattr(frames, "POINTS", _scaled(base_points, factor))
         if long_baseline:
