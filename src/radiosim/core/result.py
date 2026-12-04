@@ -684,11 +684,12 @@ def _require_characterization_digest(
 #: other cell and every newly observed NumPy/OpenBLAS dispatch class is admitted
 #: afterwards.
 #:
-#: These four ``scientific_sha256`` values were measured on 2026-12-03 from the
+#: These four ``scientific_sha256`` values were measured on 2026-12-04 from the
 #: live family fixtures on ``osx-arm64-py311``, after the governed m-mode change
 #: of queue row 103 (receptor frames and full 2x2 beams, the ICRS-to-CIRS
 #: transport of Q and U by the physical rotation of the basis, Gaussian
-#: sources, the spin -2 expansion of ``Q_H + i U_H``), with the two polarized
+#: sources, the expansion of ``Q_H + i U_H`` in the package's spin -2
+#: harmonics, and the direct solver's point-spectrum evaluator), with the two polarized
 #: families naming
 #: ``receptors.frame: celestial``, at the gate dimensions -- ``49`` sidereal
 #: samples, ``lmax = mmax = 16``, ``quadrature_nside = 8``, one 50 MHz channel,
@@ -709,6 +710,10 @@ def _require_characterization_digest(
 #: ``e10c8bb8...``, ``1e68c61d...``) were reproduced on the parent commit
 #: ``1bd0ae4`` before the change; the two scalar families' gate statistics are
 #: unchanged to every printed digit, and only their source-byte identity moved.
+#: Stage B of the change (the point-spectrum evaluator) moved all four again
+#: through the solver's source bytes alone: from ``31a97308...``,
+#: ``e6ac69ea...``, ``7e15be5f...`` and ``c9a6058a...``, with every cube
+#: bit-identical and the statistics above unchanged.
 #:
 #: No other environment cell is claimed.  A further cell is admitted only after
 #: review, never by appending a digest a CI run printed.
@@ -719,28 +724,28 @@ _MMODE_CHARACTERIZATION_OBSERVATIONS: Final[
         "mmode_single_scalar_mode": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "31a973086a41c1a2a2aa7b1363e8d9141333292646472db8f8f7eeb85a6f7c25",
+                    "15f0fa9decbe57e7e7d2bcf4c139fcb037b08f4ec28ca69c7ab28f21b6dd41fb",
                 )
             }
         ),
         "mmode_point_stokes_i": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "e6ac69eaf6e102370cee33fd6e0b6cc43d8aab65887aba0e146d4f42a0a0884b",
+                    "0b91f414069383175603f37eb13ece106ef607256192ec1c3ecf77937e5e38bc",
                 )
             }
         ),
         "mmode_point_full_stokes": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "7e15be5fdde4b073e28885326875b873cca6e31568e38ac02ac497e8878c31a2",
+                    "b2413b0aa02b7e14aafdc1befdc590b196ebf2cfdeffe0998f7cfc2767f7cea3",
                 )
             }
         ),
         "mmode_circular_receptor": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "c9a6058aea02421b3a826329cb6d525fce6bce18f53a17ca0391e2c76ed6b479",
+                    "d5cb1c3787fcd8dec6c5fdabf48f4c788c1b2cbb1c114d8546054ebed9e1f952",
                 )
             }
         ),
