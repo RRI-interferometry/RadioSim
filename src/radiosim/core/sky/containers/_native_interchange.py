@@ -1,7 +1,7 @@
 """Native polarization-materialization interchange for HEALPix payloads.
 
 Finite transport primitives, sorted-child consumer, frequency-sorted copy,
-U-sign adaptation, theta/phi pack, pyradiosky wrap, transfer wrapper, export
+sorted pyradiosky copy, Stokes pack, pyradiosky wrap, transfer wrapper, export
 factory, identity-attached materialization export, staged native skyh5
 save/load, and identity-restoring materialization import; no attached-refusal
 replacement.
@@ -39,12 +39,16 @@ from .polarization_materialization import (
     PolarizationOperation,
 )
 
-_PROFILE = "pyradiosky_1_1_0_theta_phi_v1"
+_PROFILE = "pyradiosky_1_1_0_file_ne_iau_v2"
+#: The profile written before 2026-12-04, which stored ``-U``. A file that
+#: carries it is refused on import (:func:`require_current_native_attribute`).
+_RETIRED_PROFILE = "pyradiosky_1_1_0_theta_phi_v1"
 _CANONICAL = "radiosim_ne_iau_v1"
 _DOMAIN = b"RADIOSIM_PYRADIOSKY_HEALPIX_PAYLOAD_V1\n"
 _TRANSFER_DOMAIN = b"RADIOSIM_NATIVE_PYRADIOSKY_TRANSFER_V1\n"
 _MATERIALIZATION_DOMAIN = b"RADIOSIM_POLARIZATION_MATERIALIZATION_V1\n"
-_FILE_SCHEMA = "radiosim-native-skyh5-v1"
+_FILE_SCHEMA = "radiosim-native-skyh5-v2"
+_RETIRED_FILE_SCHEMA = "radiosim-native-skyh5-v1"
 _FILE_ATTRIBUTE = "radiosim_polarization_materialization"
 
 
@@ -128,7 +132,7 @@ def _is_rayleigh_jeans(value: object) -> TypeGuard[BrightnessConversion]:
 
 
 def bind_serialized_native(value: SerializedNativePayload) -> SerializedPayloadBinding:
-    """Hash finite actual sorted theta/phi arrays without a tensor-sized copy.
+    """Hash finite actual sorted pyradiosky arrays without a tensor-sized copy.
 
     This is identity only. No parent, profile truth or transform is authenticated.
     Exact ndarray owners are readonly and C-contiguous; caller excludes mutation
@@ -279,7 +283,7 @@ def import_declaration_bytes(
             "producer": {
                 "library": "pyradiosky",
                 "version": "1.1.0",
-                "writer_contract": "radiosim-native-skyh5-v1",
+                "writer_contract": _FILE_SCHEMA,
             },
             "transfer_id": transfer_id,
             "parent_materialization_id": parent_materialization_id,
@@ -415,20 +419,20 @@ def basis_profile_conversion_bytes(*, direction: object) -> bytes:
         raise ValueError("expected exact direction")
     _require(direction in ("export", "import"), "unsupported conversion direction")
     canonical = "radiosim_ne_iau_v1"
-    theta_phi = _PROFILE
+    stored = _PROFILE
     if direction == "export":
-        incoming, outgoing = canonical, theta_phi
+        incoming, outgoing = canonical, stored
     else:
-        incoming, outgoing = theta_phi, canonical
+        incoming, outgoing = stored, canonical
     return _json(
         {
             "schema_version": "radiosim.native-basis-profile-conversion.v1",
-            "algorithm": "pyradiosky_1_1_0_ne_theta_phi_v1",
+            "algorithm": "pyradiosky_1_1_0_ne_iau_identity_v2",
             "direction": direction,
             "input_profile": incoming,
             "output_profile": outgoing,
             "coordinate_frame": "icrs",
-            "signs": [1, 1, -1, 1],
+            "signs": [1, 1, 1, 1],
             "stokes_axis_order": ["I", "Q", "U", "V"],
             "frequency_action": "preserve",
             "pixel_action": "preserve",
@@ -636,7 +640,7 @@ def copy_frequency_sorted_healpix(owner: object) -> HealpixData:
     """Copy Stokes and frequency axes into stable frequency order.
 
     Parent arrays are not mutated. The copy is unbound: no tangent or
-    materialization is attached. This does not pack a theta/phi tensor,
+    materialization is attached. This does not pack a pyradiosky tensor,
     wrap pyradiosky, or publish export.
     """
     if not _is_healpix(owner):
@@ -765,8 +769,14 @@ def _lock(array: np.ndarray) -> np.ndarray:
     return locked
 
 
-def adapt_sorted_healpix_u_sign(owner: object) -> HealpixData:
-    """Negate U on an already frequency-sorted copy for theta/phi export.
+def copy_sorted_healpix_for_pyradiosky(owner: object) -> HealpixData:
+    """Copy an already frequency-sorted owner for the pyradiosky file.
+
+    The file stores IAU North-through-East Stokes in the file frame's
+    (North, East) tangent basis, the convention RadioSim holds them in, so
+    every Stokes word, U included, is copied unchanged (the profile's signs
+    are ``[1, 1, 1, 1]``). The profile written before 2026-12-04 negated U
+    here; files that carry it are refused on import.
 
     I, Q, V, frequencies and physical IDs stay byte-identical. Parent arrays
     are not mutated. The result is unbound. This does not pack a tensor,
@@ -842,7 +852,7 @@ def adapt_sorted_healpix_u_sign(owner: object) -> HealpixData:
     adapted = HealpixData(
         maps=_copy_f64le(maps),
         q_maps=_copy_f64le(q_maps),
-        u_maps=np.ascontiguousarray(-_copy_f64le(u_maps)),
+        u_maps=_copy_f64le(u_maps),
         v_maps=_copy_f64le(v_maps),
         frequencies=_copy_f64le(frequencies),
         nside=owner.nside,
@@ -884,8 +894,7 @@ def adapt_sorted_healpix_u_sign(owner: object) -> HealpixData:
         adapted.frequencies.tobytes() == frequencies.tobytes(),
         "frequency words must be preserved",
     )
-    expected_u = np.ascontiguousarray(-_copy_f64le(u_maps))
-    _require(adapted_u.tobytes() == expected_u.tobytes(), "U words must reverse sign")
+    _require(adapted_u.tobytes() == u_maps.tobytes(), "U words must be preserved")
     _require(
         not np.shares_memory(adapted.maps, maps)
         and not np.shares_memory(adapted_q, q_maps)
@@ -897,8 +906,8 @@ def adapt_sorted_healpix_u_sign(owner: object) -> HealpixData:
     return adapted
 
 
-def pack_sorted_theta_phi_stokes(owner: object) -> SerializedNativePayload:
-    """Pack already sign-adapted sorted Stokes into a [4, F, N] theta/phi tensor.
+def pack_sorted_pyradiosky_stokes(owner: object) -> SerializedNativePayload:
+    """Pack sorted IAU Stokes into the [4, F, N] pyradiosky file tensor.
 
     Parent arrays are not mutated. This does not wrap pyradiosky, write HDF5,
     or publish export.
@@ -1034,7 +1043,7 @@ def _named(owner: object, name: str) -> Any:
     return getattr(owner, name)
 
 
-def _observed_theta_phi_payload(owner: object) -> SerializedNativePayload:
+def _observed_pyradiosky_payload(owner: object) -> SerializedNativePayload:
     if type(owner) is not _load_attr("pyradiosky.skymodel", "SkyModel"):
         raise ValueError("expected pyradiosky SkyModel")
     kelvin = _load_attr("astropy.units", "K")
@@ -1083,7 +1092,7 @@ def _observed_theta_phi_payload(owner: object) -> SerializedNativePayload:
     )
 
 
-def require_bound_theta_phi_endpoint(owner: object, payload: object) -> None:
+def require_bound_pyradiosky_endpoint(owner: object, payload: object) -> None:
     """Re-read an actual pyradiosky owner and require exact packed E words.
 
     This does not wrap a new model, write HDF5, or publish export.
@@ -1091,7 +1100,7 @@ def require_bound_theta_phi_endpoint(owner: object, payload: object) -> None:
     if type(payload) is not SerializedNativePayload:
         raise ValueError("expected exact endpoint type")
     binding = bind_serialized_native(payload)
-    observed = _observed_theta_phi_payload(owner)
+    observed = _observed_pyradiosky_payload(owner)
     _require(observed.nside == payload.nside, "constructor changed nside")
     _require(
         observed.stokes.tobytes() == payload.stokes.tobytes(),
@@ -1110,7 +1119,7 @@ def require_bound_theta_phi_endpoint(owner: object, payload: object) -> None:
     _require(rebound.metadata_json == binding.metadata_json, "bound metadata differs")
 
 
-def wrap_packed_theta_phi_stokes(payload: object) -> object:
+def wrap_packed_pyradiosky_stokes(payload: object) -> object:
     """Construct actual pyradiosky 1.1.0 owner and bind its E endpoint.
 
     Packed payload arrays are not mutated. This does not create a transfer
@@ -1137,9 +1146,9 @@ def wrap_packed_theta_phi_stokes(payload: object) -> object:
         freq_array=frequencies * _load_attr("astropy.units", "Hz"),
         component_type="healpix",
         frame=_load_attr("astropy.coordinates", "ICRS")(),
-        history="RadioSim native theta/phi endpoint",
+        history="RadioSim native pyradiosky endpoint",
     )
-    require_bound_theta_phi_endpoint(owner, payload)
+    require_bound_pyradiosky_endpoint(owner, payload)
     _require(
         (
             payload.frequencies.tobytes(),
@@ -1253,7 +1262,7 @@ def require_native_export(export: object) -> None:
         raise ValueError("expected output payload metadata bytes")
     parameters = basis_profile_conversion_bytes(direction="export")
     _require(evidence.parameters_json == parameters, "conversion parameters differ")
-    observed = _observed_theta_phi_payload(export.model)
+    observed = _observed_pyradiosky_payload(export.model)
     binding = bind_serialized_native(observed)
     record = evidence.record
     _require(
@@ -1338,7 +1347,7 @@ def bind_native_pyradiosky_export(
         "unsupported transfer record",
     )
     _require(parent_evidence.record.output_frame == "icrs", "expected icrs owner")
-    require_bound_theta_phi_endpoint(owner, payload)
+    require_bound_pyradiosky_endpoint(owner, payload)
     binding = bind_serialized_native(payload)
     parameters = basis_profile_conversion_bytes(direction="export")
     encoded = transfer_record_bytes(
@@ -1370,7 +1379,7 @@ def build_native_export(
     tangent_frame: object,
     parent_evidence: object,
 ) -> NativePyradioskyExport:
-    """Compose P1 copy, U-sign, pack, wrap, and P1-to-E transfer from identity.
+    """Compose P1 copy, pack, wrap, and P1-to-E transfer from identity.
 
     Parent arrays are not mutated. This does not write HDF5 or replace the
     attached export refusal.
@@ -1421,9 +1430,9 @@ def build_native_export(
         output_payload_sha256=payload.payload_sha256,
         output_payload_metadata_json=payload.metadata_json,
     )
-    packed = pack_sorted_theta_phi_stokes(adapt_sorted_healpix_u_sign(copied))
+    packed = pack_sorted_pyradiosky_stokes(copy_sorted_healpix_for_pyradiosky(copied))
     export = bind_native_pyradiosky_export(
-        wrap_packed_theta_phi_stokes(packed), packed, child
+        wrap_packed_pyradiosky_stokes(packed), packed, child
     )
     _require(
         (
@@ -1500,7 +1509,7 @@ def to_pyradiosky_with_materialization(owner: object) -> NativePyradioskyExport:
     return export
 
 
-def _unpack_sorted_theta_phi_stokes(payload: object) -> HealpixData:
+def _unpack_sorted_pyradiosky_stokes(payload: object) -> HealpixData:
     if type(payload) is not SerializedNativePayload:
         raise ValueError("expected exact endpoint type")
     _ = bind_serialized_native(payload)
@@ -1565,7 +1574,7 @@ def from_pyradiosky_with_materialization(export: object) -> HealpixData:
     permutation = parameters[0]
     if type(permutation) is not bytes:
         raise ValueError("sorted child requires one frequency permutation")
-    observed = _observed_theta_phi_payload(export.model)
+    observed = _observed_pyradiosky_payload(export.model)
     parent_words = (
         observed.frequencies.tobytes(),
         observed.pixel_ids.tobytes(),
@@ -1578,8 +1587,8 @@ def from_pyradiosky_with_materialization(export: object) -> HealpixData:
         serialized_payload_sha256=evidence.record.output_payload_sha256,
     )
     _ = basis_profile_conversion_bytes(direction="import")
-    theta_phi = _unpack_sorted_theta_phi_stokes(observed)
-    p1 = adapt_sorted_healpix_u_sign(theta_phi)
+    stored = _unpack_sorted_pyradiosky_stokes(observed)
+    p1 = copy_sorted_healpix_for_pyradiosky(stored)
     child_owner = HealpixData(
         maps=p1.maps,
         q_maps=p1.q_maps,
@@ -1635,7 +1644,7 @@ def from_pyradiosky_with_materialization(export: object) -> HealpixData:
         tangent_frame=frame,
         expected=identity,
     )
-    after = _observed_theta_phi_payload(export.model)
+    after = _observed_pyradiosky_payload(export.model)
     _require(
         (
             after.frequencies.tobytes(),
@@ -1878,10 +1887,47 @@ def _require_skyh5_destination(destination: object) -> str:
     return destination
 
 
+class RetiredNativeProfileError(ValueError):
+    """A native skyh5 file written with the retired ``-U`` profile."""
+
+
+def require_current_native_attribute(raw: object, *, source: str) -> bytes:
+    """Return the native attribute's bytes, refusing a retired profile by name.
+
+    Files written before 2026-12-04 carry the schema
+    ``radiosim-native-skyh5-v1`` and the profile
+    ``pyradiosky_1_1_0_theta_phi_v1``, which stored ``-U`` (the opposite of
+    the IAU North-through-East U every other skyh5 route writes). Such a file
+    is refused with :class:`RetiredNativeProfileError` rather than read with
+    either sign.
+    """
+    if type(raw) is str:
+        encoded = raw.encode("utf-8")
+    elif type(raw) is bytes:
+        encoded = raw
+    else:
+        raise ValueError(f"{source}: unreadable {_FILE_ATTRIBUTE} attribute")
+    text = encoded.decode("utf-8", errors="replace")
+    if _RETIRED_PROFILE in text or f'"{_RETIRED_FILE_SCHEMA}"' in text:
+        raise RetiredNativeProfileError(
+            f"{source} was written by RadioSim's native skyh5 route with the "
+            f"retired profile {_RETIRED_PROFILE!r} (schema "
+            f"{_RETIRED_FILE_SCHEMA!r}), which stored Stokes U negated. The "
+            "profile was renamed to "
+            f"{_PROFILE!r}, which stores IAU North-through-East U in the file "
+            "frame's (North, East) basis like every other skyh5 route. The old "
+            "file is not read with either sign; write it again from its source "
+            "data with this version of save_skyh5 (see the migration guide)."
+        )
+    return encoded
+
+
 def load_native_pyradiosky_export(destination: object) -> NativePyradioskyExport:
     """Read a staged native skyh5 file and rebind the P1-to-E transfer.
 
-    This does not replace the attached export refusal.
+    A file written with the retired ``-U`` profile is refused by
+    :func:`require_current_native_attribute`. This does not replace the
+    attached export refusal.
     """
     path = _require_skyh5_destination(destination)
     if not os.path.isfile(path):
@@ -1893,12 +1939,7 @@ def load_native_pyradiosky_export(destination: object) -> NativePyradioskyExport
         raw = handle.attrs[_FILE_ATTRIBUTE]
     finally:
         handle.close()
-    if type(raw) is str:
-        encoded = raw.encode("utf-8")
-    elif type(raw) is bytes:
-        encoded = raw
-    else:
-        raise ValueError("missing native skyh5 attribute")
+    encoded = require_current_native_attribute(raw, source=f"native skyh5 {path!r}")
     evidence = _native_skyh5_evidence_from_bytes(encoded)
     owner = _named(_load_attr("pyradiosky.skymodel", "SkyModel"), "from_skyh5")(path)
     export = NativePyradioskyExport(owner, evidence)
@@ -1916,7 +1957,7 @@ def save_native_pyradiosky_export(export: object, destination: object) -> None:
         raise ValueError("expected NativePyradioskyExport")
     path = _require_skyh5_destination(destination)
     require_native_export(export)
-    observed = _observed_theta_phi_payload(export.model)
+    observed = _observed_pyradiosky_payload(export.model)
     parent_words = (
         observed.frequencies.tobytes(),
         observed.pixel_ids.tobytes(),
@@ -1939,7 +1980,7 @@ def save_native_pyradiosky_export(export: object, destination: object) -> None:
         raise ValueError("destination exists")
     published = False
     try:
-        writer = wrap_packed_theta_phi_stokes(observed)
+        writer = wrap_packed_pyradiosky_stokes(observed)
         _named(writer, "write_skyh5")(temporary, clobber=False, data_compression=None)
         file_cls = _load_attr("h5py", "File")
         handle = file_cls(temporary, "a")
@@ -1972,7 +2013,7 @@ def save_native_pyradiosky_export(export: object, destination: object) -> None:
         if not published and os.path.lexists(temporary):
             os.unlink(temporary)
     _require(os.path.isfile(path), "publish failed")
-    after = _observed_theta_phi_payload(export.model)
+    after = _observed_pyradiosky_payload(export.model)
     _require(
         (
             after.frequencies.tobytes(),

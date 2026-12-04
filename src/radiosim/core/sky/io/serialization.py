@@ -176,7 +176,9 @@ def to_pyradiosky(sky: SkyModel, representation: Any = None) -> Any:
     """
     from pyradiosky import SkyModel as PyRadioSkyModel
 
+    from ..containers.constants import BrightnessConversion
     from ..containers.model import SkyFormat
+    from ..support.temperature_laws import planck_to_rayleigh_jeans_temperature
 
     target = _resolve_serialization_format(sky, representation)
 
@@ -208,8 +210,22 @@ def to_pyradiosky(sky: SkyModel, representation: Any = None) -> Any:
         q_maps = healpix.q_maps
         u_maps = healpix.u_maps
         v_maps = healpix.v_maps
+        # A skyh5 file's kelvin are Rayleigh-Jeans, as pyradiosky defines
+        # them. A Planck Stokes I is written as the Rayleigh-Jeans temperature
+        # of the same intensity (Q/U/V are Rayleigh-Jeans already); the label
+        # goes into the conventions record save_skyh5 writes.
+        i_rows: np.ndarray = healpix_maps
+        if sky.brightness_conversion == BrightnessConversion.PLANCK:
+            i_rows = planck_to_rayleigh_jeans_temperature(
+                healpix_maps,
+                observation_frequencies,
+                context=(
+                    f"to_pyradiosky, model {sky.model_name or 'unnamed'!r} "
+                    "(brightness_conversion='planck'), Stokes I"
+                ),
+            )
         for out_i, src_i in enumerate(sorted_indices):
-            stokes_arr[0, out_i, :] = healpix_maps[src_i]
+            stokes_arr[0, out_i, :] = i_rows[src_i]
             if q_maps is not None:
                 stokes_arr[1, out_i, :] = q_maps[src_i]
             if u_maps is not None:
@@ -235,7 +251,8 @@ def to_pyradiosky(sky: SkyModel, representation: Any = None) -> Any:
             component_type="healpix",
             frame=frame,
             history=f"RadioSim SkyModel: {sky.model_name or 'unknown'}, "
-            f"brightness_conversion={sky.brightness_conversion}",
+            f"brightness_conversion={sky.brightness_conversion.value}; stored "
+            "kelvin are Rayleigh-Jeans",
         )
 
     if sky.point is not None and not sky.point.is_empty:
@@ -436,6 +453,13 @@ def save_skyh5(
     with h5py.File(filename, "a") as fh:
         fh.attrs["radiosim_provenance"] = json.dumps(payload)
 
+    # Every route records the Stokes U convention, the pyradiosky version it
+    # was validated against, the law of the stored kelvin and the model's
+    # Stokes-I label; every reader checks it.
+    from ..loaders._skyh5_conventions import write_skyh5_conventions
+
+    write_skyh5_conventions(filename, brightness_conversion=sky.brightness_conversion)
+
     logger.info(f"SkyModel saved to {filename}")
 
 
@@ -563,10 +587,41 @@ def load_skyh5(
     Files carrying ``radiosim_polarization_materialization`` are restored
     through the identity-preserving native import. That path requires float64
     HEALPix storage and does not accept loader kwargs.
+
+    A file written by ``save_skyh5`` carries the ``radiosim_skyh5_conventions``
+    record (see :mod:`radiosim.core.sky.loaders._skyh5_conventions`), which is
+    checked. Its ``brightness_conversion`` restores the saved Stokes-I label:
+    a ``planck`` map, stored as the Rayleigh-Jeans temperature of the same
+    intensity, comes back as the Planck temperature of that intensity. A
+    ``brightness_conversion`` keyword that differs from the recorded label is
+    refused.
     """
     from ..containers.constants import BrightnessConversion
     from ..containers.model import SkyModel
+    from ..loaders._skyh5_conventions import read_skyh5_conventions_from_file
     from ..loaders.pyradiosky import load_pyradiosky_file
+
+    conventions = read_skyh5_conventions_from_file(
+        filename, source=f"load_skyh5 {filename!r}"
+    )
+    if _has_native_skyh5_attribute(filename) and kwargs:
+        raise ValueError("native skyh5 load does not accept loader kwargs")
+    if conventions is not None:
+        recorded = conventions.brightness_conversion
+        requested = kwargs.get("brightness_conversion")
+        if (
+            requested is not None
+            and str(getattr(requested, "value", requested)) != recorded
+        ):
+            raise ValueError(
+                f"load_skyh5 {filename!r}: the file records the Stokes-I label "
+                f"{recorded!r} of the model it was saved from, and "
+                f"brightness_conversion={requested!r} was requested. load_skyh5 "
+                "restores the recorded label; use load_pyradiosky_file to hold "
+                "the map under another label."
+            )
+        if recorded != "rayleigh-jeans":
+            kwargs = {**kwargs, "brightness_conversion": recorded}
 
     if _has_native_skyh5_attribute(filename):
         if kwargs:

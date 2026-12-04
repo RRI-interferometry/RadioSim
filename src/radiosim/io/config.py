@@ -920,7 +920,46 @@ class FullCatalogPointSourceConfig(PointCatalogSourceConfig):
         return kwargs
 
 
-class PyradioskyFileSourceConfig(SkySourceConfig):
+class _Skyh5FileLawMixin(StrictFrozenModel):
+    """How a skyh5 HEALPix file's stored kelvin are read.
+
+    ``file_temperature_law`` is ``rayleigh_jeans`` when not written: a skyh5
+    file's kelvin are Rayleigh-Jeans, as pyradiosky defines them.
+    ``thermodynamic`` reads Stokes I as Planck temperatures; ``k_cmb`` reads
+    all four Stokes parameters as linearised CMB-anisotropy kelvin about
+    ``cmb_temperature_k``, which it requires (the CMB temperature is never
+    assumed). It is separate from ``brightness_conversion``, which only sets
+    the label the map is held under and never reinterprets stored numbers.
+    """
+
+    file_temperature_law: Literal["rayleigh_jeans", "thermodynamic", "k_cmb"] = (
+        "rayleigh_jeans"
+    )
+    cmb_temperature_k: PositiveFiniteFloat | None = None
+
+    @model_validator(mode="after")
+    def validate_cmb_temperature(self) -> Self:
+        if self.file_temperature_law == "k_cmb" and self.cmb_temperature_k is None:
+            raise ValueError(
+                "file_temperature_law: k_cmb requires cmb_temperature_k, the CMB "
+                "temperature in K the file's anisotropy kelvin are linearised "
+                "about (for example 2.7255, Fixsen 2009); it is never assumed."
+            )
+        if self.file_temperature_law != "k_cmb" and self.cmb_temperature_k is not None:
+            raise ValueError(
+                "cmb_temperature_k is used only with file_temperature_law: k_cmb; "
+                f"this source states {self.file_temperature_law!r}."
+            )
+        return self
+
+    def _file_law_kwargs(self) -> dict[str, Any]:
+        kwargs: dict[str, Any] = {"file_temperature_law": self.file_temperature_law}
+        if self.cmb_temperature_k is not None:
+            kwargs["cmb_temperature_k"] = self.cmb_temperature_k
+        return kwargs
+
+
+class PyradioskyFileSourceConfig(SkySourceConfig, _Skyh5FileLawMixin):
     kind: Literal["pyradiosky_file"] = "pyradiosky_file"
     filename: Path
     filetype: str | None = None
@@ -948,6 +987,7 @@ class PyradioskyFileSourceConfig(SkySourceConfig):
         if self.reference_frequency_hz is not None:
             kwargs["reference_frequency_hz"] = self.reference_frequency_hz
         kwargs["spectral_loss_policy"] = self.spectral_loss_policy
+        kwargs.update(self._file_law_kwargs())
         return self.kind, kwargs
 
 
@@ -992,7 +1032,7 @@ class BbsSourceConfig(SkySourceConfig):
         return self.kind, kwargs
 
 
-class Skyh5MultifileSourceConfig(SkySourceConfig):
+class Skyh5MultifileSourceConfig(SkySourceConfig, _Skyh5FileLawMixin):
     kind: Literal["skyh5_multifile"] = "skyh5_multifile"
     file_glob: str | None = None
     filenames: tuple[Path, ...] | None = None
@@ -1028,6 +1068,7 @@ class Skyh5MultifileSourceConfig(SkySourceConfig):
             kwargs["filenames"] = [str(path) for path in self.filenames]
         if self.reference_frequency_hz is not None:
             kwargs["reference_frequency_hz"] = self.reference_frequency_hz
+        kwargs.update(self._file_law_kwargs())
         return self.kind, kwargs
 
 

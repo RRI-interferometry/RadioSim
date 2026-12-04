@@ -504,22 +504,27 @@ class TestBrightnessConversionDefault:
             assert cube is None or not np.any(cube)
         assert sky.brightness_conversion == BrightnessConversion.RAYLEIGH_JEANS
 
-    def test_polarized_forces_rayleigh_jeans(
+    def test_polarized_planck_request_is_honoured(
         self, tmp_path: Path, precision: PrecisionConfig
     ) -> None:
-        # Polarized (>=3 Stokes) HEALPix input must still be forced to
-        # rayleigh-jeans even when planck is requested explicitly.
+        # A planck request on polarized input is no longer overridden: Stokes
+        # I is held as Planck temperature, Q/U/V stay as stored.
         _write_healpix_skyh5(tmp_path / "a.skyh5", 100e6, include_pol=True)
         _write_healpix_skyh5(tmp_path / "b.skyh5", 200e6, include_pol=True)
         loader = loader_registry.loader("skyh5_multifile")
+        files = [str(tmp_path / "a.skyh5"), str(tmp_path / "b.skyh5")]
         sky = loader(
-            filenames=[str(tmp_path / "a.skyh5"), str(tmp_path / "b.skyh5")],
-            brightness_conversion="planck",
-            precision=precision,
+            filenames=files, brightness_conversion="planck", precision=precision
         )
-        assert sky.healpix is not None
+        rj = loader(filenames=files, precision=precision)
+        assert sky.healpix is not None and rj.healpix is not None
         assert sky.healpix.has_polarization
-        assert sky.brightness_conversion == BrightnessConversion.RAYLEIGH_JEANS
+        assert sky.brightness_conversion == BrightnessConversion.PLANCK
+        assert np.all(sky.healpix.maps > rj.healpix.maps)
+        for name in ("q_maps", "u_maps", "v_maps"):
+            np.testing.assert_array_equal(
+                getattr(sky.healpix, name), getattr(rj.healpix, name)
+            )
 
 
 # --------------------------------------------------------------------------- #
@@ -1124,10 +1129,17 @@ def _write_pixel_tagged_set(
 def _numpy_scattered_ring_maps(
     stokes: np.ndarray, hpx_inds: np.ndarray, hpx_order: str
 ) -> list[np.ndarray]:
-    """Independent reference: scatter each stored row by its own ``hpx_inds``."""
+    """Independent reference: scatter each stored row by its own ``hpx_inds``.
+
+    A Q/U pair, or V, that is exactly zero is not loaded (every file of these
+    sets agrees on which rows are zero), so it has no reference map.
+    """
     ring_index = _ring_index_of(hpx_inds, hpx_order)
+    keep_qu = bool(np.any(stokes[1:3] != 0))
+    keep_v = bool(np.any(stokes[3] != 0))
+    components = [0] + ([1, 2] if keep_qu else []) + ([3] if keep_v else [])
     maps = []
-    for component in range(stokes.shape[0]):
+    for component in components:
         dense = np.full(_INDEX_NPIX, np.nan)
         dense[ring_index] = stokes[component, 0]
         maps.append(dense)
