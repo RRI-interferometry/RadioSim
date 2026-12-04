@@ -4290,6 +4290,79 @@ def _beam_operator_ceiling(context: KernelContext) -> float:
     )
 
 
+def _point_stokes_per_channel(arrays: Any, frequencies_hz: np.ndarray) -> np.ndarray:
+    """Return each catalogue source's Stokes ``(I, Q, U, V)`` at every channel.
+
+    Every spectral form the m-mode solver accepts is evaluated by the one
+    evaluator the direct solver uses,
+    :func:`~radiosim.core.sky.containers.spectral.evaluate_point_flux_at_freq`,
+    at each simulated frequency: a power law or a piecewise power law for
+    Stokes ``I``, the same shape applied to ``Q``, ``U`` and ``V`` (except on
+    rows marked by ``fixed_polarization_mask``, whose polarization keeps its
+    reference value in Jy), the rotation measure turning ``Q``/``U`` from the
+    reference wavelength, and an independent polarization table, linearly
+    interpolated and turned by the rotation measure only when declared
+    intrinsic.  A frequency outside a stated validity bound or a table's range
+    raises there.  Sampled and log-polynomial spectra never reach here
+    (:func:`_rejects_public_capability`).
+
+    The ledger row carries ``resolved_stokes_iau`` and derives its
+    ``active_frequency_mask`` from it, so all four components are resolved;
+    a missing column is genuinely zero, not merely unread.
+
+    Returns
+    -------
+    numpy.ndarray
+        Shape ``(N, n_frequencies, 4)``, host ``float64``, in the catalogue's
+        own ICRS North/East basis.
+    """
+    from radiosim.core.sky.containers.spectral import evaluate_point_flux_at_freq
+
+    flux = np.asarray(arrays["flux"], dtype=np.float64)
+    count = int(flux.shape[0])
+    frequencies = np.asarray(frequencies_hz, dtype=np.float64)
+
+    def column(name: str) -> np.ndarray:
+        value = arrays.get(name)
+        if value is None or np.asarray(value).size == 0:
+            return np.zeros(count, dtype=np.float64)
+        return np.asarray(value, dtype=np.float64)
+
+    reference = arrays.get("ref_freq")
+    # A synthetic source may carry no reference frequency; the container then
+    # allows no spectrum on it, and the evaluator scales it by exactly 1.
+    reference = (
+        np.full(count, float(frequencies[0]))
+        if reference is None
+        else np.asarray(reference, dtype=np.float64)
+    )
+    stokes = np.zeros((count, frequencies.size, 4), dtype=np.float64)
+    for channel, frequency in enumerate(frequencies):
+        values = evaluate_point_flux_at_freq(
+            flux,
+            column("stokes_q"),
+            column("stokes_u"),
+            column("stokes_v"),
+            column("spectral_index"),
+            arrays.get("spectral_coeffs"),
+            reference,
+            arrays.get("rotation_measure"),
+            None,
+            None,
+            None,
+            None,
+            None,
+            float(frequency),
+            ordinary_polynomial_mask=arrays.get("ordinary_polynomial_mask"),
+            fixed_polarization_mask=arrays.get("fixed_polarization_mask"),
+            piecewise=arrays.get("piecewise"),
+            polarization_table=arrays.get("polarization_table"),
+        )
+        for index, value in enumerate(values):
+            stokes[:, channel, index] = np.asarray(value, dtype=np.float64)
+    return stokes
+
+
 def _resolve_point_component(
     request: SkySolveRequest,
     frame: FrozenFrame,
@@ -4304,10 +4377,10 @@ def _resolve_point_component(
     the rows of its :func:`gaussian_cloud`, each carrying the source's Stokes
     times its node weight.
 
-    Stokes ``I`` follows the power law; ``Q``, ``U`` and ``V`` follow it too,
-    except on rows marked by ``fixed_polarization_mask``, whose polarization
-    keeps its reference value in Jy (the direct solver's rule).  Catalogue
-    ``Q``/``U`` are stated in each direction's ICRS North/East basis; they are
+    The Stokes values at each channel come from :func:`_point_stokes_per_channel`,
+    the direct solver's evaluator (power-law and piecewise power-law spectra,
+    the rotation measure, fixed-in-Jy polarization and polarization tables).
+    Catalogue ``Q``/``U`` are stated in each direction's ICRS North/East basis; they are
     carried into the frozen ``CIRS(t0)`` basis the spin expansion uses with the
     angle of :func:`~radiosim.core.polarization_transport.icrs_to_cirs_tangent_angle`
     at each integrated direction, before the direction ledger, the
@@ -4328,49 +4401,8 @@ def _resolve_point_component(
         )
     ra = np.asarray(arrays["ra_rad"], dtype=np.float64)
     dec = np.asarray(arrays["dec_rad"], dtype=np.float64)
-    flux = np.asarray(arrays["flux"], dtype=np.float64)
     count = int(ra.shape[0])
-    spectral_index = np.asarray(
-        arrays.get("spectral_index", np.zeros_like(flux)), dtype=np.float64
-    )
-    reference = np.asarray(
-        arrays.get("ref_freq", np.full_like(flux, context.frequencies_hz[0])),
-        dtype=np.float64,
-    )
-    # A synthetic source may carry no reference frequency; the run's first
-    # channel is then the reference, which makes a flat spectrum exact.
-    reference = np.where(
-        np.isfinite(reference) & (reference > 0.0),
-        reference,
-        float(context.frequencies_hz[0]),
-    )
-    ratio = context.frequencies_hz[None, :] / reference[:, None]
-    spectrum = ratio ** spectral_index[:, None]
-    fixed = arrays.get("fixed_polarization_mask")
-    polarization_scale = spectrum
-    if fixed is not None:
-        polarization_scale = np.where(
-            np.asarray(fixed, dtype=bool)[:, None], 1.0, spectrum
-        )
-    stokes = np.zeros((count, context.n_frequencies, 4), dtype=np.float64)
-    stokes[:, :, 0] = flux[:, None] * spectrum
-    # The ledger row carries ``resolved_stokes_iau`` and derives its
-    # ``active_frequency_mask`` from it, so all four components are resolved
-    # here.  Zeroing ``Q``/``U``/``V`` would make a polarized payload describe
-    # itself to the ledger, the certificate and the direct machinery as an
-    # unpolarized one -- the ledger would then be a record of a run that never
-    # happened.  A missing column is genuinely zero, not merely unread.
-    for index, name in enumerate(("stokes_q", "stokes_u", "stokes_v"), start=1):
-        column = arrays.get(name)
-        if column is None:
-            continue
-        values = np.asarray(column, dtype=np.float64)
-        if values.size == 0:
-            continue
-        stokes[:, :, index] = (
-            np.broadcast_to(values.reshape(-1, 1), (count, context.n_frequencies))
-            * polarization_scale
-        )
+    stokes = _point_stokes_per_channel(arrays, context.frequencies_hz)
 
     # Expand every Gaussian into its cloud; a point stays one row.
     major = arrays.get("major_arcsec")
@@ -5204,17 +5236,18 @@ MMODE_PUBLIC_JONES_MESSAGE: Final = (
 #: The exact ``mmode_public_spectrum`` code and message.
 MMODE_PUBLIC_SPECTRUM_CODE: Final = "mmode_public_spectrum"
 MMODE_PUBLIC_SPECTRUM_MESSAGE: Final = (
-    "execution.simulator='mmode' supports simple power-law point-source spectra "
-    "only; sampled spectra, log-polynomial spectra, and non-zero intrinsic "
-    "rotation measure require rime."
+    "execution.simulator='mmode' supports power-law and piecewise power-law "
+    "point-source spectra, with a rotation measure and polarization tables; "
+    "sampled and log-polynomial spectra require rime."
 )
 
 
 def _rejects_public_capability(request: SkySolveRequest) -> list[Any]:
     """Return the issues this request must be refused with, if any.
 
-    The public kernel consumes point and Gaussian sources with power-law
-    spectra, scalar and full-efield beams, the three receptor frames, and the
+    The public kernel consumes point and Gaussian sources with power-law or
+    piecewise power-law spectra (a rotation measure, validity bounds and
+    polarization tables included), scalar and full-efield beams, the three receptor frames, and the
     solver-owned receptor transforms. Reject every unsupported component,
     optional Jones inventory, spectral representation, and beam subset
     (squint) before building the frame or entering any numerical work. The
@@ -5260,11 +5293,7 @@ def _rejects_public_capability(request: SkySolveRequest) -> list[Any]:
         )
         coefficients = arrays.get("spectral_coeffs")
         log_polynomial = coefficients is not None and coefficients.shape[1] > 1
-        rotation_measure = arrays.get("rotation_measure")
-        intrinsic_rotation = rotation_measure is not None and bool(
-            np.any(rotation_measure != 0.0)
-        )
-        if sampled or log_polynomial or intrinsic_rotation:
+        if sampled or log_polynomial:
             issues.append(
                 ConfigIssue(
                     "sky_model",

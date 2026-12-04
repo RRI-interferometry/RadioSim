@@ -11,7 +11,8 @@ segment, continuous at breaks, reference allowed on a break, optional validity
 bounds), shared scaling of I, Q, U, V with the rotation measure applied after,
 and an opt-in polarization table (linear interpolation) with a required
 intrinsic-or-rotated declaration. The native skyh5 schema round-trips all of
-it; exports that cannot hold it refuse; m-mode refuses it by name.
+it; exports that cannot hold it refuse; m-mode accepts it (its evaluation there
+is checked in ``test_mmode_point_spectra.py``).
 
 Every oracle below is a closed form evaluated with ``mpmath`` at 50 digits or
 written out in the test, never a second call of the evaluator.
@@ -653,18 +654,22 @@ class TestStorageAndExports:
         with pytest.raises(ValueError, match="polarization table"):
             to_pyradiosky(SkyModel(point=table_only, precision=PRECISION))
 
-    def test_mmode_refuses_the_new_forms_by_name(self):
-        from radiosim.simulator.mmode import (
-            MMODE_PIECEWISE_SPECTRUM_CODE,
-            MMODE_POLARIZATION_TABLE_CODE,
-            _request_spectrum_block_issues,  # pyright: ignore[reportPrivateUsage]
-        )
+    def test_mmode_accepts_the_new_forms(self):
+        """m-mode's public rule set no longer refuses them (queue row 103,
+        stage B); it evaluates them with the same evaluator, checked in
+        ``test_mmode_point_spectra.py``."""
+        from radiosim.core.mmode import solver
 
-        request = SimpleNamespace(source_arrays=_full_point().as_source_arrays())
-        codes = [issue.code for issue in _request_spectrum_block_issues(request)]  # type: ignore[arg-type]
-        assert codes == [MMODE_PIECEWISE_SPECTRUM_CODE, MMODE_POLARIZATION_TABLE_CODE]
-        plain = SimpleNamespace(source_arrays=_point().as_source_arrays())
-        assert _request_spectrum_block_issues(plain) == ()  # type: ignore[arg-type]
+        request = SimpleNamespace(
+            sky_model=None,
+            sky_representation="point_sources",
+            source_arrays=_full_point().as_source_arrays(),
+            jones=SimpleNamespace(is_empty=True),
+            beam_system=SimpleNamespace(
+                state=SimpleNamespace(resolved=SimpleNamespace(assignments=()))
+            ),
+        )
+        assert solver._rejects_public_capability(request) == []  # type: ignore[arg-type]  # pyright: ignore[reportPrivateUsage]
 
 
 class TestDirectSumSolver:

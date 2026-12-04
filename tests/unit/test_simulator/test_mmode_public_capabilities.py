@@ -22,6 +22,10 @@ from radiosim.core.sky.containers import (
     PointSourceData,
     PointSpectrum,
 )
+from radiosim.core.sky.containers.point import (
+    PointPiecewiseSpectrum,
+    PointPolarizationTable,
+)
 from radiosim.io.config_resolution import UnsupportedConfigError
 from tests.fixtures.configs import valid_config_mapping
 
@@ -109,6 +113,21 @@ def _sky(spectrum_kind: str) -> SkyModel:
         q = np.array([0.1])
     elif spectrum_kind == "constant_stokes":
         q, u, v = np.array([0.1]), np.array([0.2]), np.array([0.3])
+    elif spectrum_kind == "piecewise":
+        # The reference 100 MHz lies in the middle segment, index -0.7.
+        kwargs["piecewise"] = PointPiecewiseSpectrum.from_rows(
+            [[80e6, 120e6]], [[-0.3, -0.7, -1.1]]
+        )
+        q = np.array([0.1])
+    elif spectrum_kind == "validity_bounds":
+        kwargs["piecewise"] = PointPiecewiseSpectrum.from_rows(
+            [[]], [[]], lower_bound_hz=[50e6], upper_bound_hz=[300e6]
+        )
+    elif spectrum_kind == "polarization_table":
+        kwargs["polarization_table"] = PointPolarizationTable.from_rows(
+            [[50e6, 300e6]], [[0.1, 0.2]], [[0.0, 0.1]], [[0.0, 0.0]], ["intrinsic"]
+        )
+        kwargs["polarization"] = PointPolarization(rotation_measure=np.array([2.0]))
     else:
         assert spectrum_kind == "power_law"
     return SkyModel(
@@ -216,7 +235,6 @@ def test_mmode_rejects_each_resolved_optional_jones_term_before_computation(
         "sampled_zero",
         "polynomial",
         "zero_polynomial",
-        "rotation_measure",
     ],
 )
 def test_mmode_rejects_unsupported_resolved_spectra_before_computation(
@@ -238,7 +256,11 @@ def test_mmode_rejects_unsupported_resolved_spectra_before_computation(
         "power_law",
         "one_coefficient_power_law",
         "zero_rotation_measure",
+        "rotation_measure",
         "constant_stokes",
+        "piecewise",
+        "validity_bounds",
+        "polarization_table",
     ],
 )
 def test_mmode_keeps_supported_point_spectra_and_stokes_on_the_public_path(
