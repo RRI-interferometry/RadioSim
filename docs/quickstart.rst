@@ -99,7 +99,10 @@ Call ``simulator.check_result_format(ResultFormat.UVFITS)`` before ``run()`` to
 learn whether the format can hold the run; it resolves the instrument and
 computes nothing.  A Measurement Set or UVFITS export always states
 ``export_pol_convention``: ``sum`` keeps ``XX + YY = I``, and ``avg`` stores
-every correlation times 2 so that ``I = (XX + YY) / 2``, as CASA forms it.  A
+every correlation times 2 so that ``I = (XX + YY) / 2``, as CASA forms it.
+Linear feeds also state ``export_feed_label_order``: ``x_east`` keeps
+RadioSim's X as the file's ``x``, and ``x_north`` writes its Y there (the IAU
+order CASA uses).  A
 UVFITS export also states ``uvfits_antenna_numbers`` when the antenna numbers
 include 0 and ``uvfits_precision`` for a double-precision result.  Pass them to
 both ``check_result_format`` and ``save``. ``radiosim simulate`` and

@@ -9,6 +9,49 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **Breaking:** Measurement Set and UVFITS exports write each antenna's
+  simulated feed angles and a mount type that matches the simulated receptor
+  frame, and linear exports state their label order (owner decision D07, queue
+  row 96).
+
+  - **Feed angles.** Each antenna's output-basis feed angles carry its
+    ``feed_rotation_deg``: ``(pi/2 + r, r)`` for linear and ``(r, r)`` for
+    circular feeds (MS ``RECEPTOR_ANGLE``, UVFITS ``POLAA``/``POLAB``). Before,
+    every antenna was written ``(pi/2, 0)`` or ``(0, 0)`` whatever its rotation.
+  - **Mount type.** The pyuvdata ``mount_type`` under whose convention the
+    written angles describe the simulated receptors: ``celestial`` writes
+    ``equatorial``, ``az_za`` ``alt-az`` (Nasmyth mounts their own label),
+    ``ludwig3`` ``fixed`` (a dish parked at the zenith adds its parked feed
+    angle and, for Nasmyth, plus or minus 90 degrees), an ``equatorial`` mount
+    and a full-efield beam keep ``equatorial`` and ``fixed``, a run with no
+    frame named keeps the instrument's mount, and an unspecified mount is
+    written ``other`` (unknown optics; pyuvdata stores feed angles only with a
+    mount). Before, every antenna was written ``fixed``. For one Stokes-Q point
+    source 20 degrees from the zenith with feed rotation 10 degrees, the
+    simulated X-feed position angle agrees with the written angle under the
+    written convention (Astropy geometry) within 2.97e-9 rad in twelve
+    frame-and-mount cases, and is at least 0.137 rad off under every other
+    convention; the old ``fixed`` ``(pi/2, 0)`` missed by up to 1.22 rad.
+  - **Refused.** UVFITS refuses an antenna written ``fixed``: CASA 6.7.6
+    ``importuvfits`` reads pyuvdata's ``MNTSTA`` 7 as ``ALT-AZ+BWG-L``. Both
+    formats refuse ``ludwig3`` with a pointing offset that moves the boresight.
+  - **Label order.** ``export_feed_label_order`` (``x_east`` or ``x_north``)
+    is required with no default for MS and UVFITS exports of linear feeds and
+    refused otherwise (``workflow.export_feed_label_order``,
+    ``--export-feed-label-order``, and the argument of
+    ``Simulator.check_result_format``, ``Simulator.save``,
+    ``write_measurement_set``, ``write_uvfits`` and
+    ``project_simulation_result``). ``x_north`` stores RadioSim's ``YY`` as the
+    file's ``XX`` and ``YX`` as ``XY`` and swaps the feed angles; HISTORY and
+    the projection record name the order, and both readers require it for
+    linear files and undo ``x_north``. ``StandardVisibilityData`` gains
+    ``export_feed_label_order``.
+  - An instrument read from a pyuvdata file takes mount ``other`` as
+    unspecified. The scientific fingerprint does not change.
+
+  See :ref:`feed angles and mounts <export-feed-metadata>` and the migration
+  guide.
+
 - **Breaking:** the ``mmode`` solver gains the receptor frames, full 2x2 beams,
   Gaussian sources and the ICRS-to-CIRS transport of Q and U, both solvers
   transport Q and U by the physical rotation of the basis, and every result

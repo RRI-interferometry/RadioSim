@@ -323,11 +323,13 @@ stores its polarization axis in descending code order instead, and pyuvdata's
 Measurement Set reader canonicalizes ``polarization_array`` into that same
 descending order on read-back.  The two orders must not be confused.
 
-``feed_array`` records the nominal receptor orientation for the resolved output
-basis, written uniformly for every antenna: an unrotated linear pair has
-``feed_angle_rad`` ``(pi/2, 0)`` and an unrotated circular pair ``(0, 0)``.  The
-per-antenna native basis and feed rotation are RadioSim provenance and are never
-inferred by a reader from ``feed_array``.  Because pyuvdata does not
+``feed_array`` names the output-basis feeds of every antenna, and
+``feed_angle`` and ``mount_type`` hold each antenna's feed angles and the
+pyuvdata mount convention of the receptors the solver simulated
+(:func:`radiosim.io.standard_visibility.exported_feeds`; see
+:ref:`feed angles and mounts <export-feed-metadata>`).  An unrotated linear pair
+has feed angles ``(pi/2, 0)`` and an unrotated circular pair ``(0, 0)``; a
+linear ``x_north`` file swaps them.  Because pyuvdata does not
 cross-validate ``feed_array`` against ``polarization_array``, RadioSim enforces
 that coupling itself and rejects an input whose declared feeds disagree with its
 polarization axis.  Readers accept exactly the two label tuples above, in
@@ -360,6 +362,15 @@ require it, refuse a file without it, and divide an ``"avg"`` file by 2, so
 ``StandardVisibilityData.visibilities`` always hold the ``sum`` convention, and
 ``StandardVisibilityData.export_pol_convention`` names what the file declared.
 See :ref:`the export convention <export-pol-convention>`.
+
+Both writers also require ``export_feed_label_order`` for linear feeds,
+``"x_east"`` or ``"x_north"``, and refuse it for circular feeds.  Both readers
+require it in a linear file's record and undo ``"x_north"``, so
+``StandardVisibilityData.visibilities`` hold RadioSim's ``x_east`` labels and
+``StandardVisibilityData.export_feed_label_order`` names the file's order.
+See :ref:`feed angles and mounts <export-feed-metadata>`.
+
+.. autofunction:: radiosim.io.standard_visibility.exported_feeds
 
 Measurement Set support is loaded only for a requested operation.  Its
 optional dependencies are installed with ``radiosim[ms]``.  DATA storage is
