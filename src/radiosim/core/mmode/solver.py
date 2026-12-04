@@ -152,7 +152,7 @@ CONVERGENCE_FACTOR_FLOOR: Final[float] = 2.0
 #: ``az_za`` at the zenith) converges roughly as ``l**-2`` with a residual that
 #: rises and falls by factors of two to four between neighbouring degrees.  The
 #: minimum keeps that fluctuation from passing at a large ``lmax``, where
-#: ``lcheck / lmax`` tends to ``1.125``.  Measured on 22 refused and 15 passing
+#: ``lcheck / lmax`` tends to ``1.125``.  Measured on 16 refused and 20 passing
 #: cases: refused tail factors at most 3.85, passing ones (with the residual
 #: above the limit) at least 11.9.
 HORIZON_FREE_TAIL_ORDER: Final[float] = 6.0
