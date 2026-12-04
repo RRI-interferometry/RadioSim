@@ -95,11 +95,17 @@ def test_corrected_east_x_products_and_metadata_survive_every_output(
     )
 
     ms_path = write_measurement_set(
-        result, tmp_path / "sci006.ms", export_pol_convention="sum"
+        result,
+        tmp_path / "sci006.ms",
+        export_pol_convention="sum",
+        export_feed_label_order="x_east",
     )
     loaded_ms = read_measurement_set(ms_path)
     expected_ms = project_simulation_result(
-        result, format="ms", export_pol_convention="sum"
+        result,
+        format="ms",
+        export_pol_convention="sum",
+        export_feed_label_order="x_east",
     ).data
     _assert_corrected_linear_products(loaded_ms.visibilities, expected_ms.visibilities)
     assert loaded_ms.correlations == result.correlations

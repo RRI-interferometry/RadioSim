@@ -132,6 +132,7 @@ class ExportChoiceArguments(TypedDict, total=False):
     """The stated Measurement Set and UVFITS export choices, as keyword arguments."""
 
     export_pol_convention: Literal["sum", "avg"]
+    export_feed_label_order: Literal["x_east", "x_north"]
     uvfits_antenna_numbers: Literal["keep", "add_one"]
     uvfits_precision: Literal["float32", "float64"]
 
@@ -140,6 +141,7 @@ def export_choice_arguments(
     export_pol_convention: Literal["sum", "avg"] | None,
     uvfits_antenna_numbers: Literal["keep", "add_one"] | None,
     uvfits_precision: Literal["float32", "float64"] | None,
+    export_feed_label_order: Literal["x_east", "x_north"] | None = None,
 ) -> ExportChoiceArguments:
     """Return the stated export choices as keyword arguments.
 
@@ -149,6 +151,8 @@ def export_choice_arguments(
     choices: ExportChoiceArguments = {}
     if export_pol_convention is not None:
         choices["export_pol_convention"] = export_pol_convention
+    if export_feed_label_order is not None:
+        choices["export_feed_label_order"] = export_feed_label_order
     if uvfits_antenna_numbers is not None:
         choices["uvfits_antenna_numbers"] = uvfits_antenna_numbers
     if uvfits_precision is not None:
@@ -177,6 +181,8 @@ def require_result_representation(
     export_pol_convention: object = None,
     uvfits_antenna_numbers: object = None,
     uvfits_precision: object = None,
+    export_feed_label_order: object = None,
+    output_basis: str | None = None,
 ) -> None:
     """Refuse a run whose result one format cannot hold, before it is computed.
 
@@ -187,7 +193,11 @@ def require_result_representation(
     other format.  UVFITS is the format with rules of its own and with two
     more stated choices: ``uvfits_antenna_numbers`` is required when the
     antenna numbers include 0 and ``uvfits_precision`` when the result is
-    ``complex128``.  Both are refused for any other format.  What depends on
+    ``complex128``.  Both are refused for any other format.  Measurement Set
+    and UVFITS also require ``export_feed_label_order`` (``x_east`` or
+    ``x_north``) when ``output_basis`` is ``linear_xy`` and refuse it for
+    ``circular_rl``; with ``output_basis`` ``None`` only a stated value is
+    checked.  It is refused for any other format.  What depends on
     the computed cube (non-finite samples, autocorrelations that are not
     real) is still decided by the writer.
 
@@ -204,6 +214,11 @@ def require_result_representation(
                 "export_pol_convention applies to the ms and uvfits result "
                 f"formats only, not {typed_format.value}"
             )
+        if export_feed_label_order is not None:
+            raise FormatRepresentationError(
+                "export_feed_label_order applies to the ms and uvfits result "
+                f"formats only, not {typed_format.value}"
+            )
     if typed_format is not ResultFormat.UVFITS:
         if uvfits_antenna_numbers is not None or uvfits_precision is not None:
             raise FormatRepresentationError(
@@ -212,16 +227,24 @@ def require_result_representation(
             )
         if typed_format is ResultFormat.MS:
             from radiosim.io.standard_visibility import (
+                export_feed_label_order_failures,
                 export_pol_convention_failures,
             )
 
-            failures = export_pol_convention_failures(export_pol_convention)
+            failures = export_pol_convention_failures(
+                export_pol_convention
+            ) + export_feed_label_order_failures(
+                export_feed_label_order, polarization_basis=output_basis
+            )
             if failures:
                 raise FormatRepresentationError(
                     "Measurement Set export choices: " + "; ".join(failures)
                 )
         return
-    from radiosim.io.standard_visibility import export_pol_convention_failures
+    from radiosim.io.standard_visibility import (
+        export_feed_label_order_failures,
+        export_pol_convention_failures,
+    )
     from radiosim.io.uvfits import (
         raise_uvfits_choice_failures,
         raise_uvfits_failures,
@@ -251,6 +274,9 @@ def require_result_representation(
     raise_uvfits_failures(failures)
     raise_uvfits_choice_failures(
         export_pol_convention_failures(export_pol_convention)
+        + export_feed_label_order_failures(
+            export_feed_label_order, polarization_basis=output_basis
+        )
         + uvfits_choice_failures(
             None
             if instrument is None

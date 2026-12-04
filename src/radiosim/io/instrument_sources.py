@@ -821,8 +821,13 @@ def _normalized_telescope(
                 source_diameter_m=normalize_source_diameter(
                     diameters[index], reference=diagnostic_reference
                 ),
+                # pyuvdata's ``other`` is its value for unknown optics (what its
+                # readers fill in when a file records no mount, and what
+                # RadioSim writes for an unspecified mount): an unspecified
+                # mount, not a mount type.
                 mount_type=normalize_mount(
-                    mounts[index], reference=diagnostic_reference
+                    None if mounts[index] == "other" else mounts[index],
+                    reference=diagnostic_reference,
                 ),
                 beam_id=None,
                 number_generated=False,

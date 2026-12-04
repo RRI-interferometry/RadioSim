@@ -186,7 +186,10 @@ def test_ms_projection_rounds_the_phased_cube_once(
     assert result.visibilities.dtype == np.dtype(expected_dtype)
 
     projected = project_simulation_result(
-        result, format="ms", export_pol_convention="sum"
+        result,
+        format="ms",
+        export_pol_convention="sum",
+        export_feed_label_order="x_east",
     )
     uvdata = projected.uvdata
     stored = np.asarray(uvdata.data_array)
@@ -215,7 +218,9 @@ def test_measurement_set_data_column_is_the_once_rounded_phased_cube(
     tables = pytest.importorskip("casacore.tables")
     result = _simulate(tmp_path / "work", polarized=polarized, preset=preset)
     target = tmp_path / "rounding.ms"
-    _ = write_measurement_set(result, target, export_pol_convention="sum")
+    _ = write_measurement_set(
+        result, target, export_pol_convention="sum", export_feed_label_order="x_east"
+    )
 
     main = tables.table(str(target), ack=False)
     try:

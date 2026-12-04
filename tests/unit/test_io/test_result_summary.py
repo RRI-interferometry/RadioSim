@@ -287,6 +287,7 @@ def test_simulator_save_signature_is_final_path_and_typed_format():
         "export_pol_convention",
         "uvfits_antenna_numbers",
         "uvfits_precision",
+        "export_feed_label_order",
     ]
     assert parameters["path"].kind is inspect.Parameter.POSITIONAL_ONLY
     assert parameters["format"].default is ResultFormat.HDF5

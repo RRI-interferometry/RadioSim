@@ -377,7 +377,10 @@ def test_uvfits_history_lines_read_back_exactly(tmp_path: Path, seed: int) -> No
     import casacore.tables as tables
 
     stored = write_measurement_set(
-        result, tmp_path / "history.ms", export_pol_convention="sum"
+        result,
+        tmp_path / "history.ms",
+        export_pol_convention="sum",
+        export_feed_label_order="x_east",
     )
     with tables.table(str(stored / "HISTORY"), ack=False) as table:
         messages = [str(message) for message in table.getcol("MESSAGE")]
@@ -415,7 +418,10 @@ def test_a_measurement_set_holds_at_most_1024_history_rows(tmp_path: Path) -> No
     result = build_standard_result(tmp_path / "inputs", history=history)
 
     target = write_measurement_set(
-        result, tmp_path / "rows.ms", export_pol_convention="sum"
+        result,
+        tmp_path / "rows.ms",
+        export_pol_convention="sum",
+        export_feed_label_order="x_east",
     )
 
     import casacore.tables as tables
@@ -508,6 +514,7 @@ def test_the_other_primary_header_cards_are_counted_exactly(
             tmp_path / "cards.uvfits",
             format=ResultFormat.UVFITS,
             export_pol_convention=convention,
+            export_feed_label_order="x_east",
             uvfits_precision=precision,
         )
 
@@ -536,7 +543,11 @@ def _long_name_simulator(tmp_path: Path, length: int) -> Any:
     return Simulator.from_mapping(mapping, base_dir=tmp_path)
 
 
-_UVFITS_FLOAT32 = {"export_pol_convention": "sum", "uvfits_precision": "float32"}
+_UVFITS_FLOAT32 = {
+    "export_pol_convention": "sum",
+    "export_feed_label_order": "x_east",
+    "uvfits_precision": "float32",
+}
 
 
 def test_a_telescope_name_too_long_for_any_header_is_refused_before_the_run(

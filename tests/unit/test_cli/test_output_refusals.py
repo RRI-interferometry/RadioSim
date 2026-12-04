@@ -515,6 +515,7 @@ def test_config_mode_and_validate_refuse_an_unrepresentable_uvfits_result(
             "result_format": "uvfits",
             "uvfits_antenna_numbers": "keep",
             "export_pol_convention": "sum",
+            "export_feed_label_order": "x_east",
             "uvfits_precision": "float64",
         },
     )
@@ -551,6 +552,7 @@ def test_validate_reports_channel_and_antenna_rules_together(tmp_path: Path) -> 
             "result_format": "uvfits",
             "uvfits_antenna_numbers": "keep",
             "export_pol_convention": "sum",
+            "export_feed_label_order": "x_east",
             "uvfits_precision": "float64",
         },
     )
@@ -578,6 +580,7 @@ def test_validate_names_the_uvfits_antenna_limits_it_could_not_check(
             "result_format": "uvfits",
             "uvfits_antenna_numbers": "keep",
             "export_pol_convention": "sum",
+            "export_feed_label_order": "x_east",
             "uvfits_precision": "float64",
         },
     )
@@ -615,7 +618,9 @@ def test_check_result_format_decides_without_running(
 
     for accepted in (ResultFormat.HDF5, ResultFormat.SUMMARY_JSON):
         simulator.check_result_format(accepted)
-    simulator.check_result_format(ResultFormat.MS, export_pol_convention="sum")
+    simulator.check_result_format(
+        ResultFormat.MS, export_pol_convention="sum", export_feed_label_order="x_east"
+    )
     with pytest.raises(FormatRepresentationError, match="spacing must equal"):
         simulator.check_result_format(ResultFormat.UVFITS)
     with pytest.raises(TypeError):

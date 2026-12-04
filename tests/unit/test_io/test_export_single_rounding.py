@@ -39,7 +39,7 @@ from radiosim.io.result_errors import FormatRepresentationError
 from radiosim.io.standard_visibility import project_simulation_result
 from radiosim.io.uvfits import write_uvfits
 from tests.fixtures.configs import with_receptor_frame
-from tests.support.uvfits_choices import uvfits_choices_for
+from tests.support.uvfits_choices import label_order_for, uvfits_choices_for
 
 _SPEED_OF_LIGHT_M_PER_S = 299792458
 _REFERENCE_BITS = 200
@@ -326,7 +326,10 @@ def _check_both_exports(
 
     # The Measurement Set projection of the same result.
     measurement_set = project_simulation_result(
-        result, format="ms", export_pol_convention="sum"
+        result,
+        format="ms",
+        export_pol_convention="sum",
+        **label_order_for(result),
     )
     assert np.array_equal(
         np.asarray(measurement_set.uvdata.uvw_array)[:, 2], phased_w_m
@@ -340,7 +343,12 @@ def _check_both_exports(
     flags = np.asarray(result.flags).reshape(shape)
     if find_spec("casacore") is not None:
         ms_path = target.with_suffix(".ms")
-        _ = write_measurement_set(result, ms_path, export_pol_convention="sum")
+        _ = write_measurement_set(
+            result,
+            ms_path,
+            export_pol_convention="sum",
+            **label_order_for(result),
+        )
         stored, stored_flags = _measurement_set_components(ms_path)
         _assert_rounded_once(
             stored,
@@ -431,5 +439,8 @@ def test_projection_refuses_a_phasing_that_rounds_inside_pyuvdata(
             match="phasing changed the visibility dtype",
         ):
             _ = project_simulation_result(
-                result, format=export_format, export_pol_convention="sum"
+                result,
+                format=export_format,
+                export_pol_convention="sum",
+                **label_order_for(result),
             )

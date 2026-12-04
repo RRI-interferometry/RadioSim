@@ -230,6 +230,7 @@ def _standard_data(**overrides: object) -> StandardVisibilityData:
     values: dict[str, object] = {
         "format": "ms",
         "export_pol_convention": "sum",
+        "export_feed_label_order": "x_east",
         "visibilities": visibilities,
         "flags": np.zeros(shape, dtype=np.bool_),
         "weights": np.full(shape, 2.5, dtype=np.float32),
@@ -273,6 +274,9 @@ def _standard_data(**overrides: object) -> StandardVisibilityData:
         "source_provenance_sha256": "b" * 64,
     }
     values.update(overrides)
+    if str(values["correlations"]).startswith("('RR'"):
+        # Circular feeds have no label order to state.
+        values.pop("export_feed_label_order", None)
     return build_standard_visibility_data(**values)
 
 
@@ -434,11 +438,13 @@ def test_standard_public_factory_and_projection_signatures_are_stable() -> None:
         "history",
         "source_scientific_sha256",
         "source_provenance_sha256",
+        "export_feed_label_order",
     )
     assert tuple(inspect.signature(project_simulation_result).parameters) == (
         "result",
         "format",
         "export_pol_convention",
+        "export_feed_label_order",
         "uvfits_antenna_numbers",
         "uvfits_precision",
     )
@@ -603,7 +609,12 @@ def test_shared_projection_rejects_large_parallel_auto_imaginary_part(
     )
 
     with pytest.raises(FormatRepresentationError, match="autocorrelation"):
-        project_simulation_result(result, format="ms", export_pol_convention="sum")
+        project_simulation_result(
+            result,
+            format="ms",
+            export_pol_convention="sum",
+            export_feed_label_order="x_east",
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -666,7 +677,12 @@ def test_standard_visibility_rejects_reordered_and_mixed_correlations(
 def test_nominal_feed_angles_match_the_resolved_receptor_convention(
     tmp_path: Path,
 ) -> None:
-    """The written feed angles are the zero-rotation nominal pair."""
+    """An unrotated receptor's angles are the closed-form nominal pair.
+
+    ``(pi/2, 0)`` (X east, Y north) for linear feeds and ``(0, 0)`` for
+    circular ones, as pyuvdata derives from the east x-orientation shorthand.
+    """
+    nominal = {"linear_xy": (math.pi / 2.0, 0.0), "circular_rl": (0.0, 0.0)}
     for receptors, basis in (
         (None, "linear_xy"),
         (CIRCULAR_RECEPTORS, "circular_rl"),
@@ -686,10 +702,7 @@ def test_nominal_feed_angles_match_the_resolved_receptor_convention(
         assert resolved.output_basis == basis
         for receptor in resolved.receptor_by_antenna.values():
             assert receptor.feed_rotation_rad == 0.0
-            assert (
-                receptor.feed_angle_rad
-                == standard_visibility_module._NOMINAL_FEED_ANGLES_RAD[basis]
-            )
+            assert receptor.feed_angle_rad == nominal[basis]
 
 
 @pytest.mark.parametrize("format_name", ["ms", "uvfits"])
@@ -744,7 +757,9 @@ def test_projection_writes_the_resolved_basis_into_pyuvdata(
         atol=0.0,
     )
     assert telescope.Nfeeds == 2
-    assert list(telescope.mount_type) == ["fixed"] * antenna_count
+    # A layout file carries no mount, so every antenna's mount is unspecified
+    # and written as pyuvdata's unknown-optics value (owner decision D07).
+    assert list(telescope.mount_type) == ["other"] * antenna_count
     assert np.asarray(projected.uvdata.polarization_array).tolist() == codes
     assert projected.data.correlations == labels
     assert projected.uvdata.check() is True
@@ -900,6 +915,7 @@ def _projection_json_record() -> dict[str, object]:
     return {
         "schema": PROJECTED_PHASE_SCHEMA,
         "export_pol_convention": "sum",
+        "export_feed_label_order": "x_east",
         "projected_phase": {
             "schema_version": PROJECTED_PHASE_SCHEMA,
             "kind": "sidereal",

@@ -1434,7 +1434,10 @@ def test_written_standard_files_match_pyuvsim_without_any_mapping(
                 result, tmp_path / "file-level.uvfits", **uvfits_choices_for(result)
             ),
             "ms": write_measurement_set(
-                result, tmp_path / "file-level.ms", export_pol_convention="sum"
+                result,
+                tmp_path / "file-level.ms",
+                export_pol_convention="sum",
+                export_feed_label_order="x_east",
             ),
         }
         cubes = {
