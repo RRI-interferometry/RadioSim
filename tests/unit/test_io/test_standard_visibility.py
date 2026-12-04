@@ -1284,6 +1284,7 @@ def _mmode_direct_gate(cell_count: int) -> DirectGateRecord:
         horizon_free_tail_factor=(24 / 16) ** 6,
         horizon_free_tail_factor_floor=(24 / 16) ** 6,
         horizon_free_tail_residual_limit_jy=1e-3,
+        horizon_free_direct_max_jy=1.0,
         reference_scale_jy=1.0,
         deficit_max_jy=0.0,
         deficit_l2=0.0,

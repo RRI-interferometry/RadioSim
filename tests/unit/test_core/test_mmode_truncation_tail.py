@@ -6,8 +6,9 @@ that converges slowly in ``l`` passes it. That is review finding N1: a polarized
 celestial pole inside the beam, converges about as ``l**-2``, and the owner's
 answer (R6-1) is that the gate refuses it. Tier 1c measures the horizon-free
 ``qcheck`` cube at ``lmax`` and at ``lcheck`` against the exact horizon-free
-direct sum, and passes when the residual at ``lmax`` is within the tier-1a limit
-or falls to ``lcheck`` by at least ``max((lcheck / lmax) ** 6, 5)``.
+direct sum, and passes when the residual at ``lmax`` is at most ``1e-8`` of the
+largest direct visibility ``V``, or is at most ``1e-3 * V`` and falls to ``lcheck``
+by at least ``max((lcheck / lmax) ** 6, 5)``. Both limits scale with the sky.
 
 The fixture is the three-antenna one of ``test_mmode_receptor_frames``
 (baselines 4.0, 3.4 and 3.9 m, 2.5 m dishes, 50 MHz, latitude -30.7 deg, two
@@ -290,6 +291,77 @@ def test_a_fast_tail_does_not_pass_an_unconverged_sum(
         100.0 * record.horizon_free_tail_residual_limit_jy
     )
     assert record.pass_ is False
+
+
+def _scaled(points: tuple[tuple[Any, ...], ...], factor: float) -> tuple[Any, ...]:
+    return tuple(
+        (name, ra, dec, *(factor * value for value in stokes))
+        for name, ra, dec, *stokes in points
+    )
+
+
+@pytest.mark.parametrize(
+    ("case", "outcome"),
+    [
+        # Refused on the slow tail.
+        ("celestial_polarized_fixture", "failed"),
+        # Refused on the residual bound with a fast tail: review finding R3-1,
+        # which passed with every flux times 1e-3 before (R4-1).
+        ("celestial_polarized_long_baseline", "failed"),
+        # Passed on the tail, with the ludwig3 window residual.
+        ("ludwig3_polarized_fixture", "tail"),
+        # Passed within the first limit.
+        ("celestial_unpolarized_fixture", "limit"),
+    ],
+)
+def test_tier_one_c_decides_the_same_for_a_sky_scaled_by_any_factor(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+    outcome: str,
+) -> None:
+    """The forward model is linear in flux, and so is every tier-1c limit."""
+    from radiosim import Simulator
+    from radiosim.core.mmode import solver
+    from tests.unit.test_core import test_mmode_receptor_frames as frames
+
+    long_baseline = case.endswith("long_baseline")
+    frame = case.split("_")[0]
+    polarized = "_polarized_" in case
+    base_points = LONG_BASELINE_POINTS if long_baseline else frames.POINTS
+    lmax = 20 if long_baseline else 16
+    records = []
+    for factor in (1e-3, 1.0, 1e3):
+        monkeypatch.setattr(frames, "POINTS", _scaled(base_points, factor))
+        if long_baseline:
+            monkeypatch.setattr(frames, "LAYOUT", LONG_BASELINE_LAYOUT)
+        root = tmp_path / f"x{factor:g}"
+        mapping = frames.mmode_mapping(
+            root,
+            frame=frame,
+            polarized=polarized,
+            samples=65 if long_baseline else 49,
+        )
+        mapping["execution"]["mmode"].update(
+            lmax=lmax, mmax=lmax, quadrature_nside=16 if long_baseline else 8
+        )
+        simulator = Simulator.from_mapping(mapping, base_dir=root)
+        _ = simulator.setup()
+        records.append(_tier_one_c(simulator.build_solve_request(), lmax=lmax))
+    outcomes = [solver._tier_one_c_outcome(record) for record in records]  # pyright: ignore[reportPrivateUsage]
+    assert outcomes == [outcome] * 3
+    relative = [
+        record.horizon_free_truncation_jy / record.horizon_free_direct_max_jy
+        for record in records
+    ]
+    # A residual of 1e-8 of the largest visibility is a difference of order-one
+    # numbers, so rounding moves it by about 1e-8 of itself.
+    assert max(relative) / min(relative) < 1.0 + 1e-6
+    if outcome != "limit":
+        # Within the first limit the residual at lcheck is at rounding noise,
+        # so the tail factor is not a measured quantity there.
+        tails = [record.horizon_free_tail_factor for record in records]
+        assert max(tails) / min(tails) < 1.0 + 1e-6
 
 
 def test_a_polarized_celestial_run_is_refused_before_a_result_exists(

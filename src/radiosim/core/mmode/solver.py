@@ -162,7 +162,12 @@ CONVERGENCE_FACTOR_FLOOR: Final[float] = 2.0
 #: the factor over the floor whatever the residual, and hides a singular basis
 #: underneath.  So a tail pass must also carry a residual of at most
 #: ``HORIZON_FREE_TAIL_RESIDUAL_FRACTION`` of the largest horizon-free direct
-#: visibility (floored at 1 Jy, as the tier-1a scale is).  In 880 cells scanned
+#: visibility ``V``.  Both tier-1c limits are relative to ``V`` with no absolute
+#: floor (the first is ``HORIZON_FREE_RELATIVE_LIMIT * V``), so a sky scaled by
+#: any factor gets the same decision: the forward model is linear in flux and
+#: its rounding noise is relative too (converged residuals measured 1.9e-14 to
+#: 1.6e-13 of ``V``, five orders below the first limit), and a sky with no
+#: contribution has an exactly zero residual.  In 880 cells scanned
 #: (two antennas, baselines 6 to 24 m, ``lmax`` 8 to 32, quadrature ``nside`` 8
 #: and 16, three frames, scalar beam and short dipole, polarized and not) every
 #: singular-basis cell then fails, the smallest singular residual being 2.2e-3
@@ -222,9 +227,9 @@ class DirectGateRecord:
     truncated sum, so a kernel that converges slowly passes it.  Tier 1c
     compares the ``qcheck`` horizon-free cube at ``lmax`` and at the reserved
     ``lcheck`` with an exact horizon-free direct sum over the same directions
-    and exposures.  It passes when the residual at ``lmax`` is within the
-    tier-1a limit, or when it is at most ``1e-3`` of the largest direct
-    visibility *and* falls from ``lmax`` to ``lcheck`` by at least
+    and exposures.  It passes when the residual at ``lmax`` is at most
+    ``1e-8`` of the largest direct visibility ``V``, or when it is at most
+    ``1e-3 * V`` *and* falls from ``lmax`` to ``lcheck`` by at least
     ``max((lcheck / lmax) ** 6, 5)``.  A receptor frame singular inside the
     beam converges about as ``l**-2``; in every case measured it failed the
     tier, either on the tail factor or on the residual.
@@ -262,6 +267,7 @@ class DirectGateRecord:
     horizon_free_tail_factor: float
     horizon_free_tail_factor_floor: float
     horizon_free_tail_residual_limit_jy: float
+    horizon_free_direct_max_jy: float
     reference_scale_jy: float
     deficit_max_jy: float
     deficit_l2: float
@@ -304,6 +310,7 @@ class DirectGateRecord:
             "horizon_free_tail_residual_limit_jy": (
                 self.horizon_free_tail_residual_limit_jy
             ),
+            "horizon_free_direct_max_jy": self.horizon_free_direct_max_jy,
             "reference_scale_jy": self.reference_scale_jy,
             "deficit_max_jy": self.deficit_max_jy,
             "deficit_l2": self.deficit_l2,
@@ -581,10 +588,11 @@ def evaluate_two_tier_gate(
         (lcheck_level / lmax_level) ** HORIZON_FREE_TAIL_ORDER,
         HORIZON_FREE_TAIL_FACTOR_MINIMUM,
     )
-    tail_residual_limit = HORIZON_FREE_TAIL_RESIDUAL_FRACTION * max(
-        1.0, float(np.max(np.abs(horizon_free_exact)))
-    )
-    tier_one_c = truncation <= horizon_free_max_limit or (
+    # Both limits scale with the sky: no absolute floor (see the constants).
+    direct_max = float(np.max(np.abs(horizon_free_exact)))
+    truncation_limit = HORIZON_FREE_RELATIVE_LIMIT * direct_max
+    tail_residual_limit = HORIZON_FREE_TAIL_RESIDUAL_FRACTION * direct_max
+    tier_one_c = truncation <= truncation_limit or (
         tail_factor >= tail_floor and truncation <= tail_residual_limit
     )
 
@@ -644,10 +652,11 @@ def evaluate_two_tier_gate(
         horizon_free_direct_quadrature_jy=direct_quadrature,
         horizon_free_truncation_jy=truncation,
         horizon_free_truncation_check_jy=truncation_check,
-        horizon_free_truncation_limit_jy=horizon_free_max_limit,
+        horizon_free_truncation_limit_jy=truncation_limit,
         horizon_free_tail_factor=tail_factor,
         horizon_free_tail_factor_floor=tail_floor,
         horizon_free_tail_residual_limit_jy=tail_residual_limit,
+        horizon_free_direct_max_jy=direct_max,
         reference_scale_jy=reference_scale,
         deficit_max_jy=deficit_max,
         deficit_l2=deficit_l2,

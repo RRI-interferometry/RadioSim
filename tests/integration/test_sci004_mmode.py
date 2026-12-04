@@ -134,6 +134,7 @@ TWO_TIER_GATE_KEYS: tuple[str, ...] = (
     "horizon_free_tail_factor",
     "horizon_free_tail_factor_floor",
     "horizon_free_tail_residual_limit_jy",
+    "horizon_free_direct_max_jy",
     "reference_scale_jy",
     "deficit_max_jy",
     "deficit_l2",
@@ -360,9 +361,11 @@ def test_every_production_run_executes_the_two_tier_gate(tmp_path) -> None:
     # lcheck by max((lcheck/lmax)**6, 5).
     assert record["truncation_lmax"] == LMAX
     assert record["truncation_lcheck"] == LMAX + max(8, LMAX // 8)
-    assert (
-        record["horizon_free_truncation_limit_jy"]
-        == (record["horizon_free_shell_max_limit_jy"])
+    assert record["horizon_free_truncation_limit_jy"] == (
+        HORIZON_FREE_RELATIVE_LIMIT * record["horizon_free_direct_max_jy"]
+    )
+    assert record["horizon_free_tail_residual_limit_jy"] == (
+        1e-3 * record["horizon_free_direct_max_jy"]
     )
     assert record["horizon_free_tail_factor_floor"] == max(
         (record["truncation_lcheck"] / record["truncation_lmax"]) ** 6, 5.0

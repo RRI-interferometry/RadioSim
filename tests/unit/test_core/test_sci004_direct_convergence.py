@@ -185,9 +185,14 @@ def test_tier_one_c_passes_a_residual_within_the_tier_one_a_limit() -> None:
     )
     mapping = record.as_mapping()
     assert math.isclose(mapping["horizon_free_truncation_jy"], 5e-9, rel_tol=1e-6)
-    assert (
-        mapping["horizon_free_truncation_limit_jy"]
-        == (mapping["horizon_free_shell_max_limit_jy"])
+    # Both tier-1c limits are relative to the largest direct visibility, with
+    # no absolute floor (review finding R4-1).
+    direct_max = mapping["horizon_free_direct_max_jy"]
+    assert mapping["horizon_free_truncation_limit_jy"] == (
+        HORIZON_FREE_RELATIVE_LIMIT * direct_max
+    )
+    assert mapping["horizon_free_tail_residual_limit_jy"] == (
+        HORIZON_FREE_TAIL_RESIDUAL_FRACTION * direct_max
     )
     assert math.isclose(mapping["horizon_free_tail_factor"], 1.0, rel_tol=1e-6)
     assert mapping["horizon_free_tail_factor_floor"] == (24 / 16) ** (
@@ -228,7 +233,7 @@ def test_tier_one_c_refuses_a_fast_tail_that_carries_a_large_residual() -> None:
     record = evaluate_two_tier_gate(
         **operands, deficit_max_quarter_jy=0.4, deficit_max_half_jy=0.2
     )
-    scale = max(1.0, float(np.max(np.abs(operands["horizon_free_direct"]))))
+    scale = float(np.max(np.abs(operands["horizon_free_direct"])))
     assert record.horizon_free_tail_residual_limit_jy == (
         HORIZON_FREE_TAIL_RESIDUAL_FRACTION * scale
     )
