@@ -410,10 +410,19 @@ the convergence itself: the horizon-free cube on the ``qcheck`` quadrature, at
 ``lmax`` and at the reserved ``lcheck``, against the exact horizon-free direct
 sum over the same directions and exposures (Gauss-Legendre in time, 128 nodes
 per exposure, with the 64-node difference added as its own bound). A run
-passes it when the residual at ``lmax`` is within the tier-1a limit
-(``1e-8`` of the largest visibility plus ``1e-10`` Jy), or when the residual
-is at most ``1e-3`` of the largest direct visibility (floored at 1 Jy) *and*
+passes it when the residual at ``lmax`` is at most ``1e-8`` of the largest
+horizon-free direct visibility ``V``, or when it is at most ``1e-3 * V`` *and*
 falls from ``lmax`` to ``lcheck`` by at least ``max((lcheck / lmax)**6, 5)``.
+Both limits are fractions of ``V`` with no absolute floor, so a sky scaled by
+any factor gets the same decision: the forward model is linear in flux and its
+rounding noise is relative too (converged residuals of 1.9e-14 to 1.6e-13 of
+``V`` were measured, five orders below the first limit). An earlier form
+floored ``V`` at 1 Jy, which let the R3-1 run below pass with every flux
+times 1e-3 (review finding R4-1). Rerun with both skies of the scan below
+scaled by 1e-3 and with a one-source sky at Dec -88 deg (largest visibilities
+1.2 mJy to 0.6 Jy, 1320 cells), every faint cell got the same decision as its
+bright twin, and no passing cell carried more than 9.9e-4 of its largest
+visibility.
 The residual bound matters where the fringe and the beam are not yet resolved
 at ``lmax``: there the smooth part of the kernel falls fast whatever its size
 and would carry the factor over the floor on its own, hiding a singular basis
@@ -492,7 +501,7 @@ The residual compares the harmonic sum with an exact sum of the same kernel, so
 a refused run is off by that much in its horizon-free part; a run the gate
 passes agrees with ``rime`` to its disclosed truncation deficit plus the
 frozen-frame floor, as before, and its horizon-free part is within ``1e-3``
-of the largest visibility. Use ``ludwig3`` or a full-efield beam for polarized
+of the largest visibility, at any sky brightness. Use ``ludwig3`` or a full-efield beam for polarized
 m-mode work; in the 236 polarized ``celestial`` and ``az_za`` cases measured
 with the singular point in the beam (16 above and 220 in the scan), none
 passed, at any ``lmax`` measured, so such a run needs ``rime``.

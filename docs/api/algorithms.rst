@@ -140,9 +140,11 @@ per-fixture budget.
 two quadratures of one truncated sum, so a kernel that converges slowly passes
 it. The horizon-free cube on the ``qcheck`` quadrature, at ``lmax`` and at the
 reserved ``lcheck``, is compared with the exact horizon-free direct sum over
-the same directions and exposures. The residual at ``lmax`` must be within the
-tier-1a limit, or be at most ``1e-3`` of the largest direct visibility and fall
-to ``lcheck`` by at least ``max((lcheck / lmax)**6, 5)``. A kernel smooth on the
+the same directions and exposures. The residual at ``lmax`` must be at most
+``1e-8`` of the largest direct visibility, or at most ``1e-3`` of it and fall
+to ``lcheck`` by at least ``max((lcheck / lmax)**6, 5)``. Both limits are
+relative, with no absolute floor, so the decision does not depend on the sky's
+brightness. A kernel smooth on the
 sphere converges faster than any power of ``l``; a receptor basis singular
 inside the beam (polarized ``celestial`` with the celestial pole above the
 horizon, polarized ``az_za``) converges about as ``l**-2``, and in every case

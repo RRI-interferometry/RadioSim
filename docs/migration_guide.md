@@ -2075,8 +2075,8 @@ silent one.
 The m-mode truncation gate (predicate `sci004_two_tier_direct.v4`) gains a
 tier that measures convergence in `l`: the horizon-free harmonic cube at `lmax`
 and at `lcheck` against the exact horizon-free direct sum. A run passes when the
-residual at `lmax` is within the tier-1a limit, or is at most `1e-3` of the
-largest direct visibility and falls to `lcheck` by at least
+residual at `lmax` is at most `1e-8` of the largest horizon-free direct
+visibility, or is at most `1e-3` of it and falls to `lcheck` by at least
 `max((lcheck / lmax)**6, 5)`; otherwise `Simulator.run()` raises
 `MModeTruncationGateFailed` and publishes nothing.
 
@@ -2088,7 +2088,8 @@ largest direct visibility and falls to `lcheck` by at least
   `ludwig3` or a full-efield beam for polarized m-mode work, or `rime`.
 - **Unresolved smooth kernels are refused too**: a run whose horizon-free residual
   at `lmax` exceeds `1e-3` of the largest visibility no longer passes on a fast
-  tail. Raise `lmax` until the fringe and the beam are resolved.
+  tail, however bright or faint the sky (both limits are relative, with no
+  absolute floor). Raise `lmax` until the fringe and the beam are resolved.
 - **What keeps passing**: `ludwig3`, the short dipole, unpolarized skies and
   scalar beams, in 20 cases measured.
 - **The message** names `lmax`, the residual, both limits and the tail factor,
@@ -2101,7 +2102,8 @@ largest direct visibility and falls to `lcheck` by at least
   `truncation_lmax`, `truncation_lcheck`, `horizon_free_direct_quadrature_jy`,
   `horizon_free_truncation_jy`, `horizon_free_truncation_check_jy`,
   `horizon_free_truncation_limit_jy`, `horizon_free_tail_factor`,
-  `horizon_free_tail_factor_floor` and `horizon_free_tail_residual_limit_jy`;
+  `horizon_free_tail_factor_floor`, `horizon_free_tail_residual_limit_jy` and
+  `horizon_free_direct_max_jy`;
   `evaluate_two_tier_gate` takes the matching inputs.
 - **Expect every m-mode `scientific_sha256` to change.** The two polarized
   characterization families now name `receptors.frame: ludwig3`.

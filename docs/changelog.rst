@@ -17,9 +17,9 @@ Added
   ``lcheck``, with the exact horizon-free direct sum over the same directions
   and exposures (128-node Gauss-Legendre per exposure, the 64-node difference
   added as its own bound). The run passes when the residual at ``lmax`` is
-  within the tier-1a limit, or when it is at most ``1e-3`` of the largest
-  direct visibility (floored at 1 Jy) and falls from ``lmax`` to ``lcheck`` by
-  at least ``max((lcheck / lmax)**6, 5)``; otherwise it raises
+  at most ``1e-8`` of the largest horizon-free direct visibility ``V``, or
+  when it is at most ``1e-3 * V`` and falls from ``lmax`` to ``lcheck`` by at
+  least ``max((lcheck / lmax)**6, 5)``; otherwise it raises
   ``MModeTruncationGateFailed``, whose message names ``lmax``, the residual,
   both limits, the tail factor and how tier 1c decided, and advises a larger
   ``lmax`` or ``rime`` when the residual falls fast and ``ludwig3``, a
@@ -29,7 +29,8 @@ Added
   ``truncation_lcheck``, ``horizon_free_direct_quadrature_jy``,
   ``horizon_free_truncation_jy``, ``horizon_free_truncation_check_jy``,
   ``horizon_free_truncation_limit_jy``, ``horizon_free_tail_factor`` and
-  ``horizon_free_tail_factor_floor`` and ``horizon_free_tail_residual_limit_jy``.
+  ``horizon_free_tail_factor_floor``, ``horizon_free_tail_residual_limit_jy``
+  and ``horizon_free_direct_max_jy``.
   Every m-mode ``scientific_sha256`` changes, through the solver's source
   bytes.
 
@@ -55,6 +56,22 @@ Added
     220 singular-basis cells are refused, the 173 passing cells carry at most
     9.9e-4, and 487 smooth cells not yet resolved at their ``lmax`` (residual
     1.2e-3 or more) are refused.
+  - **Both limits are relative** (round 5, review finding R4-1). The residual
+    bound was first floored at a largest visibility of 1 Jy, so the run above
+    with every flux times 1e-3 (largest visibility 1.2 mJy) still passed with
+    43% unconverged. Both tier-1c limits are now fractions of ``V`` with no
+    absolute floor: the forward model is linear in flux and its rounding noise
+    is relative (converged residuals 1.9e-14 to 1.6e-13 of ``V``), and a sky
+    with no contribution has an exactly zero residual. A test checks that a
+    sky scaled by 1e-3, 1 and 1e3 gets the same tier-1c decision in four
+    cases, one for each way the tier decides. The scan was rerun with both skies' fluxes times 1e-3
+    (largest visibilities 1.2 to 1.9 mJy) and with one source at Dec -88 deg
+    (largest visibilities 0.39 to 0.6 Jy), 1320 cells: every faint cell gets the
+    same decision, by the same clause, as its bright twin (880 compared), all
+    330 singular-basis cells are refused (the floored bound had passed 23 of
+    them, up to 0.79 unconverged), and no passing cell carries more than 9.9e-4
+    of its largest visibility (the floored bound had passed 2.2e-3 on the Dec
+    -88 deg sky).
   - **What passes.** ``ludwig3``, the short dipole, every unpolarized sky and
     the scalar characterization families: of the 20 passing cases, those whose
     residual was above the limit carried at most 2.9e-4 of the largest
@@ -75,16 +92,17 @@ Added
     and 455, tier-1a shell 6.6e-9 and 7.1e-9 Jy against limits of 7.2e-8 and
     7.3e-8, convergence factors 5.41 and 5.16.
   - **Characterization pins moved** (``scientific_sha256``, osx-arm64-py311):
-    ``mmode_single_scalar_mode`` ``15f0fa9d...`` to ``e6bca812...``,
-    ``mmode_point_stokes_i`` ``0b91f414...`` to ``8e8ea8ed...``,
-    ``mmode_point_full_stokes`` ``b2413b0a...`` to ``807bf5a5...``,
-    ``mmode_circular_receptor`` ``d5cb1c37...`` to ``37745784...``, and the
+    ``mmode_single_scalar_mode`` ``15f0fa9d...`` to ``307c24d4...``,
+    ``mmode_point_stokes_i`` ``0b91f414...`` to ``ce7a1339...``,
+    ``mmode_point_full_stokes`` ``b2413b0a...`` to ``93899bad...``,
+    ``mmode_circular_receptor`` ``d5cb1c37...`` to ``211373de...``, and the
     point-only run of ``test_mmode_point_shapes.py`` ``8b448309...`` to
-    ``d96dda52...`` (round 3 recorded ``cac928d1...``, ``acc25eb8...``,
-    ``5a286324...``, ``33134c4d...`` and ``87801519...``; the residual bound of
-    round 4 moved all five through the solver's source bytes alone: the four
-    family cubes are bit-identical to round 3's, and the bound changes only the
-    gate's decision, not the cube computation). The scalar families' cubes are bit-identical to before and
+    ``f15675a7...`` (round 3 recorded ``cac928d1...``, ``acc25eb8...``,
+    ``5a286324...``, ``33134c4d...`` and ``87801519...``, and round 4
+    ``e6bca812...``, ``8e8ea8ed...``, ``807bf5a5...``, ``37745784...`` and
+    ``d96dda52...``; rounds 4 and 5 moved all five through the solver's source
+    bytes alone: the four family cubes are bit-identical to round 3's, and both
+    changes alter only the gate's decision, not the cube computation). The scalar families' cubes are bit-identical to before and
     their tier-1a and tier-2 statistics unchanged; their tier-1c residuals are
     1.03e-8 and 2.12e-8 Jy (tail factors 1.4e5 and 8.1e4). The digests moved
     through the solver's source bytes, and the polarized families' through
