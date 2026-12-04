@@ -199,6 +199,8 @@ def _has_linear_point_polarization(model: SkyModel) -> bool:
     arrays = [point.stokes_q, point.stokes_u]
     if point.spectrum is not None:
         arrays += [point.spectrum.stokes_q, point.spectrum.stokes_u]
+    if point.polarization_table is not None:
+        arrays += [point.polarization_table.stokes_q, point.polarization_table.stokes_u]
     return any(array is not None and bool(np.any(array != 0)) for array in arrays)
 
 

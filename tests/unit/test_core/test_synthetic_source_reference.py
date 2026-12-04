@@ -179,10 +179,13 @@ class TestContainerRequiresAReferenceFrequency:
             match=r"1 of 3 source\(s\) \(row 1\) have a nonzero rotation_measure",
         ):
             _point(spectrum=spectrum, polarization=rm)
-        kept = _point(
-            spectrum=spectrum, polarization=rm, ref_freq=np.array([0.0, NU0, 0.0])
-        )
-        assert np.array_equal(kept.ref_freq, [0.0, NU0, 0.0])
+        # With a reference the row is still refused (owner decision D24): its
+        # table already carries Q/U as observed, so a rotation measure would
+        # rotate them a second time.
+        with pytest.raises(ValueError, match="would rotate them twice"):
+            _point(
+                spectrum=spectrum, polarization=rm, ref_freq=np.array([0.0, NU0, 0.0])
+            )
 
     def test_a_sampled_spectrum_does_not_exempt_a_slope(self):
         spectrum = PointSpectrum(flux=np.ones((1, 3)), frequencies=np.array([NU0]))

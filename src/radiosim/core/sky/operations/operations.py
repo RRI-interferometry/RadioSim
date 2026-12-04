@@ -63,7 +63,10 @@ def materialize_healpix_model(
 
     Active per-channel Stokes tables participate in polarization detection even
     when reference Q/U/V are all zero. Sampled Q/U are a pair; sampled V is
-    independently optional. Missing tables retain the reference-Stokes fallback.
+    independently optional. A table without Q/U or V and a nonzero reference
+    value carries a ``polarization_from_reference`` statement and is made
+    explicit first; a piecewise spectrum, validity bounds or a polarization
+    table is evaluated on ``frequencies`` (out of bounds raises).
 
     Stokes I uses ``sky.brightness_conversion``.  Stokes Q/U/V use
     ``sky.polarization_brightness_conversion`` (defaults to Rayleigh-Jeans
@@ -100,9 +103,12 @@ def materialize_healpix_model(
             "and row selection it was loaded with."
         )
 
-    effective_ref_freq = per_source_reference_frequencies(sky.point)
+    # A piecewise spectrum, bounds, a polarization table or a 'fractional'
+    # table is evaluated exactly on the requested channels.
+    point = sky.point.sampled_at(frequencies)
+    effective_ref_freq = per_source_reference_frequencies(point)
 
-    spectrum = sky.point.spectrum
+    spectrum = point.spectrum
     if sky.coherent_brightness_conversion:
         # Force Rayleigh-Jeans for both I and Q/U/V — the only convention
         # that handles the negative values polarised brightness can take
@@ -114,17 +120,17 @@ def materialize_healpix_model(
         i_method = sky.brightness_conversion.value
         pol_method = sky.polarization_brightness_conversion.value
     conversion_sources = PointSourceHealpixInputs(
-        ra_rad=sky.point.ra_rad,
-        dec_rad=sky.point.dec_rad,
-        flux=sky.point.flux,
-        spectral_index=sky.point.spectral_index,
-        spectral_coeffs=sky.point.spectral_coeffs,
-        stokes_q=sky.point.stokes_q,
-        stokes_u=sky.point.stokes_u,
-        stokes_v=sky.point.stokes_v,
+        ra_rad=point.ra_rad,
+        dec_rad=point.dec_rad,
+        flux=point.flux,
+        spectral_index=point.spectral_index,
+        spectral_coeffs=point.spectral_coeffs,
+        stokes_q=point.stokes_q,
+        stokes_u=point.stokes_u,
+        stokes_v=point.stokes_v,
         rotation_measure=(
-            sky.point.polarization.rotation_measure
-            if sky.point.polarization is not None
+            point.polarization.rotation_measure
+            if point.polarization is not None
             else None
         ),
         ref_frequency=effective_ref_freq,

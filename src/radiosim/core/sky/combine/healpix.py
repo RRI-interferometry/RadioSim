@@ -384,22 +384,25 @@ def combine_healpix(
         if m.has_point_sources and m.point is not None:
             m.point.reject_ordinary_polynomial("HEALPix combination")
             m.point.reject_fixed_polarization("HEALPix combination")
+            # A piecewise spectrum, bounds, a polarization table or a
+            # 'fractional' table is evaluated exactly on the output channels.
+            point = m.point.sampled_at(ref_freqs)
             ipix_m = _point_source_healpix_indices(
-                m.point,
+                point,
                 ref_nside,
                 coordinate_frame=coordinate_frame,
                 nest=nest,
             )
-            ps_ref_freq = per_source_reference_frequencies(m.point)
+            ps_ref_freq = per_source_reference_frequencies(point)
             polarization_angle = None
             linear_columns: list[np.ndarray | None] = [
-                m.point.stokes_q,
-                m.point.stokes_u,
+                point.stokes_q,
+                point.stokes_u,
             ]
-            if m.point.spectrum is not None:
+            if point.spectrum is not None:
                 linear_columns += [
-                    m.point.spectrum.stokes_q,
-                    m.point.spectrum.stokes_u,
+                    point.spectrum.stokes_q,
+                    point.spectrum.stokes_u,
                 ]
             if coordinate_frame == "galactic" and any(
                 column is not None and bool(np.any(column != 0))
@@ -411,11 +414,11 @@ def combine_healpix(
 
                 polarization_angle = maybe_asarray(
                     backend,
-                    icrs_to_galactic_tangent_angle(m.point.ra_rad, m.point.dec_rad),
+                    icrs_to_galactic_tangent_angle(point.ra_rad, point.dec_rad),
                     dtype=np.float64,
                 )
             ps_models_data.append(
-                (ipix_m, m.point, m.point.spectrum, ps_ref_freq, polarization_angle)
+                (ipix_m, point, point.spectrum, ps_ref_freq, polarization_angle)
             )
 
     # Check if any model has polarized maps. A populated PointSpectrum.stokes_*
@@ -427,6 +430,7 @@ def combine_healpix(
             np.any(m.point.stokes_q != 0)
             or np.any(m.point.stokes_u != 0)
             or np.any(m.point.stokes_v != 0)
+            or m.point.polarization_table is not None
             or (
                 m.point.spectrum is not None
                 and (

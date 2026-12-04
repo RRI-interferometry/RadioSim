@@ -713,6 +713,12 @@ def _calculate_visibility(
         dec=np.rad2deg(_dec_rad) * u.deg,
         frame="icrs",
     )
+    # A piecewise spectrum, validity bounds or a polarization table is
+    # evaluated once on the host at every simulated channel and read below as
+    # an exact per-channel table (an out-of-bounds channel raises here).
+    from radiosim.core.sky.containers.spectral import tabulate_source_arrays
+
+    source_arrays = tabulate_source_arrays(source_arrays, np.asarray(frequencies))
     if isinstance(_ref_freq, np.ndarray):
         source_ref_freq_orig = _ref_freq.astype(np.float64, copy=False)
     else:

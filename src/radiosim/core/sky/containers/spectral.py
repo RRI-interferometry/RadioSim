@@ -25,14 +25,19 @@ from __future__ import annotations
 
 import logging
 from types import ModuleType
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import numpy as np
 
 from .constants import C_LIGHT
 
 if TYPE_CHECKING:
-    from .point import PointSourceData
+    from .point import (
+        PointPiecewiseSpectrum,
+        PointPolarizationTable,
+        PointSourceData,
+        SourceArrays,
+    )
 
 logger = logging.getLogger(__name__)
 
@@ -273,6 +278,152 @@ def apply_faraday_rotation(
     return q_out, u_out
 
 
+def piecewise_power_law_scale(
+    break_frequencies: np.ndarray,
+    segment_indices: np.ndarray,
+    freq: float,
+    ref_freq: float | np.ndarray,
+) -> np.ndarray:
+    r"""Return ``S(nu) / S_ref`` of piecewise power-law rows, shape ``(N,)``.
+
+    .. math::
+
+       \frac{S(\nu)}{S_{\rm ref}} = \prod_k \left(
+       \frac{{\rm clip}(\nu, b_k, b_{k+1})}{{\rm clip}(\nu_{\rm ref}, b_k, b_{k+1})}
+       \right)^{\alpha_k}, \quad b_0 = 0,\ b_{K+1} = \infty.
+
+    A segment that lies wholly on one side of both frequencies contributes
+    exactly ``1``; the segment holding both contributes
+    ``(nu / nu_ref) ** alpha_k``, the same expression as a single power law;
+    a segment between them contributes its own power law over its width. The
+    value at a break is the same arithmetic from either side, so the result is
+    continuous there. A row with no break (all ``NaN``) returns ``1``.
+
+    Host-side numpy only.
+
+    Parameters
+    ----------
+    break_frequencies : np.ndarray
+        ``(N, K)`` Hz, NaN-padded rows.
+    segment_indices : np.ndarray
+        ``(N, K + 1)``, NaN-padded rows.
+    freq : float
+        Evaluation frequency in Hz.
+    ref_freq : float or np.ndarray
+        Reference frequency in Hz, positive on every piecewise row.
+    """
+    breaks = np.asarray(break_frequencies, dtype=np.float64)
+    indices = np.asarray(segment_indices, dtype=np.float64)
+    n = breaks.shape[0]
+    filled = np.where(np.isnan(breaks), np.inf, breaks)
+    lower = np.concatenate([np.zeros((n, 1)), filled], axis=1)
+    upper = np.concatenate([filled, np.full((n, 1), np.inf)], axis=1)
+    valid = np.isfinite(indices)
+    reference = np.broadcast_to(np.asarray(ref_freq, dtype=np.float64), (n,))
+    with np.errstate(invalid="ignore", divide="ignore"):
+        x = np.clip(np.float64(freq), lower, upper)
+        r = np.clip(reference[:, None], lower, upper)
+        ratio = np.where(valid, x / r, 1.0)
+    alpha = np.where(valid, indices, 0.0)
+    return np.prod(ratio**alpha, axis=1)
+
+
+def require_within_bounds(piecewise: PointPiecewiseSpectrum, freq: float) -> None:
+    """Refuse a frequency outside any row's validity bounds.
+
+    Raises
+    ------
+    ValueError
+        If ``freq`` is below a row's ``lower_bound_hz`` or above its
+        ``upper_bound_hz``. Nothing is extrapolated past a bound.
+    """
+    lower = piecewise.lower_bound_hz
+    upper = piecewise.upper_bound_hz
+    below = ~np.isnan(lower) & (freq < lower)
+    above = ~np.isnan(upper) & (freq > upper)
+    outside = below | above
+    if not np.any(outside):
+        return
+    rows = np.flatnonzero(outside)
+    shown = ", ".join(str(int(row)) for row in rows[:5])
+    raise ValueError(
+        f"Point-source spectrum requested at {freq!r} Hz, outside the validity "
+        f"bounds of {rows.size} source(s) (row {shown}"
+        f"{', ...' if rows.size > 5 else ''}). Nothing is extrapolated past a "
+        "stated bound: simulate inside the bounds or widen them."
+    )
+
+
+def interpolate_polarization_table(
+    table: PointPolarizationTable,
+    freq: float,
+    rotation_measure: np.ndarray | None,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Return Q, U, V of the table rows at ``freq``; zero on other rows.
+
+    Each Stokes value is ``(1 - t) X_k + t X_{k+1}`` between the table rows
+    ``k`` and ``k + 1`` that hold ``freq`` (``t = 0`` and ``t = 1`` return the
+    stored values exactly). Q and U of an ``"intrinsic"`` row are then turned
+    by ``chi = RM * (c / nu)**2``; a ``"rotated"`` row is returned as stored.
+
+    Raises
+    ------
+    ValueError
+        If ``freq`` is outside a table row's frequency range.
+    """
+    freqs = table.frequencies
+    rows = table.table_rows
+    counts = np.sum(np.isfinite(freqs), axis=1)
+    n, width = freqs.shape
+    zeros = np.zeros(n, dtype=np.float64)
+    if not np.any(rows):
+        return zeros, zeros.copy(), zeros.copy()
+    filled = np.where(np.isnan(freqs), np.inf, freqs)
+    last_index = np.maximum(counts - 1, 0)
+    first = filled[:, 0]
+    last = np.take_along_axis(filled, last_index[:, None], axis=1)[:, 0]
+    outside = rows & ((freq < first) | (freq > last))
+    if np.any(outside):
+        row = int(np.flatnonzero(outside)[0])
+        raise ValueError(
+            f"Polarization table of source {row} covers {float(first[row])!r} to "
+            f"{float(last[row])!r} Hz; {freq!r} Hz is outside it. A polarization "
+            "table is not extrapolated."
+        )
+    k = np.sum(filled <= freq, axis=1) - 1
+    k = np.clip(k, 0, np.maximum(counts - 2, 0))
+    k = np.minimum(k, max(width - 2, 0))
+    k1 = np.minimum(k + 1, width - 1)
+    f_k = np.take_along_axis(filled, k[:, None], axis=1)[:, 0]
+    f_k1 = np.take_along_axis(filled, k1[:, None], axis=1)[:, 0]
+    with np.errstate(invalid="ignore", divide="ignore"):
+        t = np.where(rows, (freq - f_k) / (f_k1 - f_k), 0.0)
+
+    def _at(values: np.ndarray) -> np.ndarray:
+        table64 = np.asarray(values, dtype=np.float64)
+        x_k = np.take_along_axis(table64, k[:, None], axis=1)[:, 0]
+        x_k1 = np.take_along_axis(table64, k1[:, None], axis=1)[:, 0]
+        return np.where(rows, (1.0 - t) * x_k + t * x_k1, 0.0)
+
+    q = _at(table.stokes_q)
+    u = _at(table.stokes_u)
+    v = _at(table.stokes_v)
+    if rotation_measure is not None:
+        intrinsic = rows & ~table.rotated_rows
+        chi = np.where(
+            intrinsic,
+            np.asarray(rotation_measure, dtype=np.float64) * (C_LIGHT / freq) ** 2,
+            0.0,
+        )
+        cos2 = np.cos(2.0 * chi)
+        sin2 = np.sin(2.0 * chi)
+        q, u = (
+            np.where(intrinsic, q * cos2 - u * sin2, q),
+            np.where(intrinsic, q * sin2 + u * cos2, u),
+        )
+    return q, u, v
+
+
 def nearest_channel_index(channel_frequencies: np.ndarray, freq: float) -> int:
     """Return the index of the channel nearest to ``freq`` (ties broken low-side).
 
@@ -336,6 +487,8 @@ def evaluate_point_flux_at_freq(
     *,
     ordinary_polynomial_mask: np.ndarray | None = None,
     fixed_polarization_mask: np.ndarray | None = None,
+    piecewise: PointPiecewiseSpectrum | None = None,
+    polarization_table: PointPolarizationTable | None = None,
     xp: ModuleType = np,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Evaluate Stokes I/Q/U/V at a single observation frequency.
@@ -375,12 +528,27 @@ def evaluate_point_flux_at_freq(
         Boolean ``(N,)`` mask of the rows whose Q, U and V keep their
         reference values in Jy (DP3, on rows without a rotation measure).
         ``None`` means every row's polarization follows Stokes I.
+    piecewise : PointPiecewiseSpectrum or None
+        Piecewise power-law rows and validity bounds (host numpy only). Its
+        rows' Stokes I and the Q/U/V shape follow
+        :func:`piecewise_power_law_scale`; a frequency outside a bound raises.
+    polarization_table : PointPolarizationTable or None
+        Independent Q/U/V tables (host numpy only); their rows take Q, U and V
+        from :func:`interpolate_polarization_table`.
     xp : module
         Array namespace forwarded to the math primitives.
 
     Returns
     -------
     (I, Q, U, V) : tuple of arrays in the ``xp`` namespace.
+
+    Raises
+    ------
+    ValueError
+        On the sampled path, if the table has no Q/U (or no V) while the
+        reference Q/U (or V) is nonzero: such values are defined at no other
+        frequency (owner decision D24; the container resolves a stated
+        ``polarization_from_reference`` into explicit tables first).
     """
     if per_channel_flux is not None and channel_frequencies is not None:
         idx = nearest_channel_index_with_warning(
@@ -391,13 +559,48 @@ def evaluate_point_flux_at_freq(
             q_out = per_channel_stokes_q[idx]
             u_out = per_channel_stokes_u[idx]
         else:
-            q_out = stokes_q
-            u_out = stokes_u
+            if bool(xp.any(stokes_q != 0)) or bool(xp.any(stokes_u != 0)):
+                raise ValueError(
+                    "Sampled spectrum without Q/U tables but with a nonzero "
+                    "reference Q or U: state PointSpectrum."
+                    "polarization_from_reference or give explicit tables."
+                )
+            q_out = xp.zeros_like(i_out)
+            u_out = xp.zeros_like(i_out)
         if per_channel_stokes_v is not None:
             v_out = per_channel_stokes_v[idx]
         else:
-            v_out = stokes_v
+            if bool(xp.any(stokes_v != 0)):
+                raise ValueError(
+                    "Sampled spectrum without a V table but with a nonzero "
+                    "reference V: state PointSpectrum.polarization_from_reference "
+                    "or give an explicit table."
+                )
+            v_out = xp.zeros_like(i_out)
         return i_out, q_out, u_out, v_out
+
+    if piecewise is not None or polarization_table is not None:
+        if xp is not np:
+            raise ValueError(
+                "piecewise spectra and polarization tables are evaluated on the "
+                "host with numpy; tabulate them with PointSourceData.sampled_at "
+                "first."
+            )
+        return _evaluate_with_blocks(
+            stokes_i,
+            stokes_q,
+            stokes_u,
+            stokes_v,
+            spectral_index,
+            spectral_coeffs,
+            ref_freq,
+            rotation_measure,
+            freq,
+            ordinary_polynomial_mask=ordinary_polynomial_mask,
+            fixed_polarization_mask=fixed_polarization_mask,
+            piecewise=piecewise,
+            polarization_table=polarization_table,
+        )
 
     i_out, scale = evaluate_stokes_i_and_shape(
         stokes_i,
@@ -425,3 +628,137 @@ def evaluate_point_flux_at_freq(
     )
     v_out = stokes_v * polarization_scale
     return i_out, q_out, u_out, v_out
+
+
+def _evaluate_with_blocks(
+    stokes_i: np.ndarray,
+    stokes_q: np.ndarray,
+    stokes_u: np.ndarray,
+    stokes_v: np.ndarray,
+    spectral_index: np.ndarray,
+    spectral_coeffs: np.ndarray | None,
+    ref_freq: float | np.ndarray,
+    rotation_measure: np.ndarray | None,
+    freq: float,
+    *,
+    ordinary_polynomial_mask: np.ndarray | None,
+    fixed_polarization_mask: np.ndarray | None,
+    piecewise: PointPiecewiseSpectrum | None,
+    polarization_table: PointPolarizationTable | None,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """The analytic path with piecewise rows, bounds and polarization tables.
+
+    Order: Stokes I and the shared shape (piecewise rows replace theirs), the
+    shape applied to the reference Q/U/V, the rotation measure turning Q/U
+    from the reference wavelength, then table rows take Q/U/V from their
+    table (an intrinsic table turned by the rotation measure from zero
+    wavelength).
+    """
+    if piecewise is not None:
+        require_within_bounds(piecewise, float(freq))
+    i_out, scale = evaluate_stokes_i_and_shape(
+        stokes_i,
+        spectral_index,
+        spectral_coeffs,
+        ordinary_polynomial_mask,
+        freq,
+        ref_freq,
+    )
+    if piecewise is not None and bool(np.any(piecewise.piecewise_rows)):
+        rows = piecewise.piecewise_rows
+        piecewise_scale = piecewise_power_law_scale(
+            piecewise.break_frequencies,
+            piecewise.segment_indices,
+            float(freq),
+            np.where(rows, np.asarray(ref_freq, dtype=np.float64), 1.0),
+        )
+        scale = np.where(rows, piecewise_scale, scale)
+        i_out = np.where(rows, stokes_i * piecewise_scale, i_out)
+    polarization_scale = scale
+    if fixed_polarization_mask is not None:
+        polarization_scale = np.where(
+            fixed_polarization_mask, np.ones_like(scale), scale
+        )
+    q_out, u_out = apply_faraday_rotation(
+        stokes_q,
+        stokes_u,
+        rotation_measure,
+        freq,
+        ref_freq,
+        polarization_scale,
+    )
+    v_out = stokes_v * polarization_scale
+    if polarization_table is not None:
+        rows = polarization_table.table_rows
+        q_t, u_t, v_t = interpolate_polarization_table(
+            polarization_table, float(freq), rotation_measure
+        )
+        q_out = np.where(rows, q_t, q_out)
+        u_out = np.where(rows, u_t, u_out)
+        v_out = np.where(rows, v_t, v_out)
+    return i_out, q_out, u_out, v_out
+
+
+def tabulate_source_arrays(
+    source_arrays: SourceArrays, frequencies: np.ndarray
+) -> SourceArrays:
+    """Evaluate piecewise spectra and polarization tables on a channel grid.
+
+    A ``SourceArrays`` carrying a ``piecewise`` or ``polarization_table``
+    block is evaluated with :func:`evaluate_point_flux_at_freq` at each
+    distinct frequency of ``frequencies`` (host numpy, float64), and the
+    values are returned as per-channel tables on that sorted grid, the
+    rotation measure and the blocks removed because they are inside the
+    tables. Any other ``SourceArrays`` is returned unchanged.
+
+    The direct-sum solver calls this once per run before its time loop, so a
+    run evaluates the same spectrum the host consumers evaluate; the per-time
+    loop then reads the table at the exact channel.
+    """
+    piecewise = source_arrays.get("piecewise")
+    table = source_arrays.get("polarization_table")
+    if piecewise is None and table is None:
+        return source_arrays
+    grid = np.unique(np.asarray(frequencies, dtype=np.float64))
+    planes = [
+        evaluate_point_flux_at_freq(
+            source_arrays["flux"],
+            source_arrays["stokes_q"],
+            source_arrays["stokes_u"],
+            source_arrays["stokes_v"],
+            source_arrays["spectral_index"],
+            source_arrays["spectral_coeffs"],
+            source_arrays["ref_freq"],
+            source_arrays["rotation_measure"],
+            None,
+            None,
+            None,
+            None,
+            None,
+            float(frequency),
+            ordinary_polynomial_mask=source_arrays.get("ordinary_polynomial_mask"),
+            fixed_polarization_mask=source_arrays.get("fixed_polarization_mask"),
+            piecewise=piecewise,
+            polarization_table=table,
+        )
+        for frequency in grid
+    ]
+    stacked = [
+        np.stack([np.asarray(plane[k], dtype=np.float64) for plane in planes])
+        for k in range(4)
+    ]
+    tabulated = dict(source_arrays)
+    tabulated.update(
+        rotation_measure=None,
+        spectral_coeffs=None,
+        ordinary_polynomial_mask=None,
+        fixed_polarization_mask=None,
+        per_channel_flux=stacked[0],
+        per_channel_stokes_q=stacked[1],
+        per_channel_stokes_u=stacked[2],
+        per_channel_stokes_v=stacked[3],
+        channel_frequencies=grid,
+        piecewise=None,
+        polarization_table=None,
+    )
+    return cast("SourceArrays", tabulated)

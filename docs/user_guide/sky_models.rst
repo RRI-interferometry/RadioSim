@@ -2070,6 +2070,134 @@ rotation measure along the line of sight belongs to the ``jones.Z`` term
 (:doc:`jones_terms`), is configured separately, and composes with this one
 rather than duplicating it.
 
+Sampled spectra without Q/U or V
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+A ``PointSpectrum`` (per-channel table) gives each Stokes parameter it carries
+at every channel. When it has no Q and U (or no V) and the source's reference
+Q, U (or V) is nonzero, those values are defined at no other frequency, so the
+source must state how they follow the table (decision D24):
+
+- ``PointSpectrum(..., polarization_from_reference="fractional")``: Q, U and V
+  keep the reference polarized fraction, ``X(nu) = X_ref * I(nu) / I_ref``,
+  where ``I_ref`` is the table's Stokes I at the channel within 1 Hz of the
+  source's reference frequency, and the rotation measure turns Q and U by
+  ``RM (lambda^2 - lambda_ref^2)``. The source is refused when no channel
+  matches its reference frequency, when its scalar ``flux`` disagrees with the
+  table there, or when the reference frequency or ``I_ref`` is not positive.
+- ``PointSpectrum.from_polarization_fractions(flux, frequencies, fraction_q=,
+  fraction_u=, fraction_v=, rotation_measure=, reference_wavelength_m=)``
+  builds explicit Q/U/V tables instead (fractions at the stated reference
+  wavelength, rotated by the rotation measure), which are then read as an
+  ordinary table.
+
+There is no default and no value that keeps Q, U and V fixed in Jy. The
+statement is refused where nothing depends on it (the table carries the
+missing columns, or every reference value they would follow is zero). A table
+that carries Q and U holds them as observed, so a nonzero rotation measure on
+a source whose table Q or U is nonzero is refused. Every consumer (the rime
+solver, HEALPix materialization and combination, the catalogue cut, the
+pyradiosky export) applies the same rule; the export writes the explicit
+tables.
+
+Piecewise power-law spectra
+^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Any point source can carry a piecewise power-law Stokes I spectrum
+(decision D29, addenda 3 to 5) in ``PointSourceData.piecewise``, a
+``PointPiecewiseSpectrum``: ordered break frequencies ``b_1 < ... < b_K`` and
+one spectral index per segment. With the reference flux ``S_ref`` at the
+reference frequency ``nu_ref``:
+
+.. math::
+
+   S(\nu) = S_{\rm ref} \prod_{k=0}^{K} \left(
+   \frac{\mathrm{clip}(\nu, b_k, b_{k+1})}{\mathrm{clip}(\nu_{\rm ref}, b_k, b_{k+1})}
+   \right)^{\alpha_k}, \qquad b_0 = 0,\ b_{K+1} = \infty.
+
+The flux is continuous at every break, a reference frequency may lie on a
+break (its flux is the shared value of both segments), and inside the
+reference segment the form is the single power law. The source's
+``spectral_index`` must equal the index of the segment that holds its
+reference frequency (on a break, the segment above). By default Q, U and V
+follow the same scaling, so the polarized fraction and angle are constant, and
+the rotation measure then turns Q and U from the reference wavelength, as for a
+single power law.
+
+.. code-block:: python
+
+   from radiosim.core.sky import PointPiecewiseSpectrum
+
+   piecewise = PointPiecewiseSpectrum.from_rows(
+       [[100e6, 300e6]],            # breaks (Hz), per source
+       [[-0.5, -0.8, -1.2]],        # one index per segment
+       lower_bound_hz=[50e6],       # optional; NaN = no bound
+       upper_bound_hz=[1e9],
+   )
+
+Optional validity bounds (allowed on any source) make a frequency below the
+lower or above the upper bound an error; nothing is extrapolated past a bound.
+Breaks lie strictly inside the bounds, so the outer segments extend to them.
+
+Independent polarization tables
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+``PointSourceData.polarization_table`` (a ``PointPolarizationTable``) gives a
+source Q, U and V that do not follow Stokes I: a table of frequency, Q, U, V
+(at least two rows, strictly increasing frequencies), interpolated linearly in
+frequency between rows, ``X = (1 - t) X_k + t X_{k+1}``. A frequency outside
+the table is an error. The table needs a declaration with no default:
+``"intrinsic"`` (the rotation measure turns Q and U by ``RM * lambda^2``, the
+full rotation from zero wavelength) or ``"rotated"`` (already as observed:
+passed through, whatever rotation measure the source carries). Its reference
+Q, U and V must be zero; Stokes I keeps its own spectrum.
+
+Two interpolation rules apply to different objects and are deliberately
+different: a sampled ``PointSpectrum`` is read at the channel that matches the
+requested frequency and is never interpolated inside the evaluator (resampling
+is a separate operation), while a polarization table attached to an analytic
+Stokes I is interpolated linearly. Linear interpolation of Q and U between rows
+does not follow Faraday rotation between them: an already-rotated table of a
+source with a large rotation measure needs rows dense enough for the angle to
+change little between neighbours.
+
+The piecewise spectrum, bounds and polarization table are evaluated by the one
+evaluator that the rime solver and every host consumer use (the solver
+evaluates them once per run on the simulated channels). ``execution.simulator:
+mmode`` refuses them by name (``mmode_piecewise_spectrum``,
+``mmode_polarization_table``) until the combined m-mode change supports them.
+
+Native storage of the full point spectrum
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+``save_skyh5`` writes a point payload that carries a piecewise spectrum,
+validity bounds or a polarization table in full, and ``load_skyh5`` restores
+it. The pyradiosky tables hold each source's reference Stokes values and the
+index of its reference segment; the HDF5 group ``radiosim_point_spectrum``
+holds the rest:
+
+========================== ====================== ===================================
+Dataset                    Shape, type            Meaning
+========================== ====================== ===================================
+(attribute) ``schema``     string                 ``radiosim.point-spectrum.v1``
+(attribute) ``n_sources``  integer                rows, in the file's source order
+``rotation_measure``       ``(N,)`` float64       rad/m², 0 where absent
+``break_frequencies``      ``(N, K)`` float64     Hz, NaN padding after each row
+``segment_indices``        ``(N, K+1)`` float64   NaN padding after each row
+``lower_bound_hz``         ``(N,)`` float64       NaN = no bound
+``upper_bound_hz``         ``(N,)`` float64       NaN = no bound
+``table_frequencies``      ``(N, M)`` float64     Hz, NaN padding after each row
+``table_stokes_q/u/v``     ``(N, M)`` stored type Jy, NaN padding after each row
+``table_faraday_rotation`` ``(N,)`` UTF-8         ``intrinsic``, ``rotated`` or empty
+========================== ====================== ===================================
+
+The piecewise datasets are present only when the payload has the block, and
+likewise the table datasets. A reader that ignores the group sees only the
+reference-segment power law. Exports that cannot hold the full spectrum
+(``to_pyradiosky``, ``write_bbs``) refuse it instead of approximating it;
+``PointSourceData.sampled_at(frequencies)`` turns it into explicit tables on
+stated channels when that is wanted.
+
 .. _point-file-frames:
 
 Coordinate frames of point-source files
