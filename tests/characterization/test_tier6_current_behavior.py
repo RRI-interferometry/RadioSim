@@ -2492,12 +2492,10 @@ _WORKLOAD_SHAPES: dict[str, tuple[int, ...]] = {
 # rounded (exact rational arithmetic, one rounding): the cubes moved by at most
 # 4.1e-16 relative, in 12 to 24 of 48 cells; their linux-64 and osx-64 cells
 # were not re-measured for this change either.
-# Every polarized cell (and the Gaussian one, whose source is polarized) was
-# re-measured on 2026-12-03 (two fresh processes, osx-arm64 py311 and py312)
-# when the Q/U transport angle became the physical rotation of the catalogue
-# basis (the rotation part of the tangent map) instead of the image of North
-# alone (owner decision R2, queue rows 103 and 113): the cubes moved by 2.7e-10
-# to 4.9e-10 of their peak.  Other platform cells still need a measurement.
+# None of these cells moved when the Q/U transport angle became the physical
+# rotation of the catalogue basis (the rotation part of the tangent map; owner
+# decision R2, queue rows 103 and 113): the polarized workloads here run under
+# the zero-angle transport ablation, so the angle is replaced, not computed.
 _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "healpix_polarized": {
         "linux-64-py311": (
@@ -2707,12 +2705,11 @@ _GAUSSIAN_PRE_PROJECTION_DIGESTS: dict[str, tuple[str, ...]] = {
 # rounded (exact rational arithmetic, one rounding): the cubes moved by at most
 # 4.1e-16 relative, in 12 to 24 of 48 cells; their linux-64 and osx-64 cells
 # were not re-measured for this change either.
-# Every polarized cell (and the Gaussian one, whose source is polarized) was
-# re-measured on 2026-12-03 (two fresh processes, osx-arm64 py311 and py312)
-# when the Q/U transport angle became the physical rotation of the catalogue
-# basis (the rotation part of the tangent map) instead of the image of North
-# alone (owner decision R2, queue rows 103 and 113): the cubes moved by 2.7e-10
-# to 4.9e-10 of their peak.  Other platform cells still need a measurement.
+# None of these cells moved when the Q/U transport angle became the physical
+# rotation of the catalogue basis (the rotation part of the tangent map; owner
+# decision R2, queue rows 103 and 113): their test replaces the exact tangent
+# derivative with the earlier finite differences, whose angle is the image of
+# North alone, so the angle these cells pin is unchanged.
 _POLARIZED_TRANSPORT_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "healpix_polarized": {
         "linux-64-py311": (
