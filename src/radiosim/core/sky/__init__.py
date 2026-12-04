@@ -82,6 +82,13 @@ from .loaders import (
 )
 from .loaders.bbs import write_bbs
 from .operations.factories import create_empty, create_from_arrays, create_test_sources
+from .operations.frame_conversion import (
+    convert_healpix_frame,
+    frame_rotation_matrix,
+    galactic_to_icrs_matrix,
+    rotate_linear_polarization,
+    rotate_scalar_map,
+)
 from .operations.operations import (
     materialize_healpix_model,
     materialize_point_sources_model,
@@ -101,6 +108,11 @@ from .recipes import realistic_foreground_sky
 
 __all__ = [
     "SkyModel",
+    "convert_healpix_frame",
+    "frame_rotation_matrix",
+    "galactic_to_icrs_matrix",
+    "rotate_linear_polarization",
+    "rotate_scalar_map",
     "SkyRegion",
     "create_empty",
     "create_from_arrays",

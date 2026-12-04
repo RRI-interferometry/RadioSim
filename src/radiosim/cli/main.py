@@ -236,6 +236,17 @@ def cli(
     ),
 )
 @click.option(
+    "--output-frame",
+    type=click.Choice(["icrs", "galactic"]),
+    default=None,
+    help=(
+        "Frame of a diffuse sky model's map (gsm): icrs rotates the Galactic "
+        "map into ICRS at the model's native NSIDE and then averages it down; "
+        "galactic keeps the Galactic pixels and only averages. Required with "
+        "--sky-model gsm; no default."
+    ),
+)
+@click.option(
     "--output",
     default=None,
     help=(
@@ -349,6 +360,7 @@ def simulate(
     channel_widths_mhz: str,
     sky_model: str,
     vizier_host: str | None,
+    output_frame: Literal["icrs", "galactic"] | None,
     output: str | None,
     output_format: str,
     backend: BackendStrategy,
@@ -384,6 +396,7 @@ def simulate(
             channel_widths_mhz=channel_widths_mhz,
             sky_model=sky_model,
             vizier_host=vizier_host,
+            output_frame=output_frame,
             output=output,
             output_format=output_format,
             backend=backend,
@@ -628,11 +641,14 @@ def run_simulate_mode(
     uvfits_antenna_numbers: Literal["keep", "add_one"] | None = None,
     uvfits_precision: Literal["float32", "float64"] | None = None,
     vizier_host: str | None = None,
+    output_frame: Literal["icrs", "galactic"] | None = None,
 ) -> int:
     """Resolve typed scientific parameters, run, and save explicitly.
 
     ``vizier_host`` is the VizieR server of a VizieR sky model; it is
     required for one (there is no default) and refused for any other.
+    ``output_frame`` is the map frame of a diffuse sky model, required for one
+    (there is no default) and refused for any other.
     """
     from radiosim.utils.logging import get_logger, setup_logging
 
@@ -727,6 +743,24 @@ def run_simulate_mode(
         elif vizier_host is not None:
             logger.error(
                 f"--vizier-host applies only to a VizieR sky model, not {sky_model!r}"
+            )
+            return 1
+        takes_frame = "output_frame" in (
+            loader_registry.definition(loader_name).config_fields.values()
+        )
+        if takes_frame:
+            if output_frame is None:
+                logger.error(
+                    f"--output-frame is required with --sky-model {sky_model}: "
+                    "icrs (rotate the Galactic map into ICRS at the model's native "
+                    "NSIDE, then average it down) or galactic (keep the Galactic "
+                    "pixels, average only). There is no default."
+                )
+                return 1
+            source["output_frame"] = output_frame
+        elif output_frame is not None:
+            logger.error(
+                f"--output-frame applies only to a diffuse sky model, not {sky_model!r}"
             )
             return 1
         try:
