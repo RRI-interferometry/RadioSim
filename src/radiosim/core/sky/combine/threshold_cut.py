@@ -52,6 +52,12 @@ def _has_polarization(model: SkyModel) -> bool:
             point.spectrum.stokes_u,
             point.spectrum.stokes_v,
         ]
+    if point.polarization_table is not None:
+        columns += [
+            point.polarization_table.stokes_q,
+            point.polarization_table.stokes_u,
+            point.polarization_table.stokes_v,
+        ]
     return any(column is not None and bool(np.any(column != 0)) for column in columns)
 
 
@@ -182,9 +188,12 @@ def _cut_one(
         ordinary_polynomial_mask=kept.ordinary_polynomial_mask,
         fixed_polarization_mask=kept.fixed_polarization_mask,
         morphology=kept.morphology,
-        polarization=kept.polarization,
+        # A table with Q/U holds them as evaluated, rotation included; the
+        # rotation measure would turn them a second time.
+        polarization=None if with_polarization else kept.polarization,
         metadata=kept.metadata,
-        # The cut table replaces any spectrum the catalogue carried.
+        # The cut table replaces any spectrum the catalogue carried, and the
+        # piecewise spectrum and polarization table it was evaluated from.
         spectrum=PointSpectrum(
             flux=tables[0],
             frequencies=channels,

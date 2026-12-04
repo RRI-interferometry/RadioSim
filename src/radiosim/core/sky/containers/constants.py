@@ -61,6 +61,7 @@ class SpectralType(str, Enum):
     LOG_POLYNOMIAL = "log_polynomial"
     ORDINARY_POLYNOMIAL = "ordinary_polynomial"
     PER_CHANNEL = "per_channel"
+    PIECEWISE_POWER_LAW = "piecewise_power_law"
 
 
 # =============================================================================

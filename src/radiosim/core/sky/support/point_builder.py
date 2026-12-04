@@ -47,6 +47,8 @@ _OPTIONAL_KEYS = (
     "polarization",
     "metadata",
     "spectrum",
+    "piecewise",
+    "polarization_table",
 )
 
 

@@ -2332,7 +2332,9 @@ def write_bbs(
     north at the phase centre.
 
     A model the format cannot hold raises :class:`ValueError` before the file is
-    opened: a HEALPix payload, a per-channel spectrum, extra metadata columns,
+    opened: a HEALPix payload, a per-channel spectrum, a piecewise power-law
+    spectrum or validity bounds, an independent polarization table, extra
+    metadata columns,
     a name that is not the source id, a name with a separator in it, a source
     without a reference frequency, a logarithmic source with non-positive
     Stokes I (the loader drops it), a spectral index that is not the first
@@ -2377,6 +2379,8 @@ def write_bbs(
         raise ValueError(
             "write_bbs: the model has a per-channel spectrum, which BBS cannot hold."
         )
+    point.reject_piecewise_spectrum("write_bbs (BBS has one power law per row)")
+    point.reject_polarization_table("write_bbs")
 
     _bbs_single_polarization_spectrum(point)
     n = point.n_sources

@@ -25,9 +25,13 @@ def point_stokes_at_frequency(
 
     A sampled :class:`PointSpectrum` must hold ``frequency_hz`` within
     ``tolerance_hz``; otherwise this raises instead of reading the nearest
-    sample. The power-law, log-polynomial and ordinary-polynomial forms are
-    evaluated at ``frequency_hz`` directly, with Faraday rotation of Q/U.
+    sample. A table stated ``polarization_from_reference='fractional'`` is
+    made explicit first. The power-law, log-polynomial, ordinary-polynomial
+    and piecewise forms are evaluated at ``frequency_hz`` directly, with
+    Faraday rotation of Q/U, and polarization tables are interpolated; a
+    frequency outside a validity bound raises.
     """
+    point = point.with_explicit_polarization()
     spectrum = point.spectrum
     if spectrum is not None:
         _ = match_channel_index(
@@ -52,4 +56,6 @@ def point_stokes_at_frequency(
         freq=float(frequency_hz),
         ordinary_polynomial_mask=point.ordinary_polynomial_mask,
         fixed_polarization_mask=point.fixed_polarization_mask,
+        piecewise=point.piecewise,
+        polarization_table=point.polarization_table,
     )

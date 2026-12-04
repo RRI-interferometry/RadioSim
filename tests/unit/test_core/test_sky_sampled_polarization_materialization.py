@@ -33,6 +33,7 @@ def _sampled_sky(
     u: np.ndarray | None = None,
     v: np.ndarray | None = None,
     reference_quv: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None,
+    polarization_from_reference: str | None = None,
 ) -> SkyModel:
     zeros = np.zeros(3)
     reference = reference_quv or (zeros, zeros, zeros)
@@ -60,6 +61,7 @@ def _sampled_sky(
                 stokes_q=q,
                 stokes_u=u,
                 stokes_v=v,
+                polarization_from_reference=polarization_from_reference,
             ),
         ),
         reference_frequency=FREQUENCIES_HZ[0],
@@ -150,9 +152,10 @@ def test_all_negative_sampled_v_is_detected_by_magnitude() -> None:
 
 
 @pytest.mark.parametrize("sampled", ["qu", "v"])
-def test_sampled_polarization_retains_reference_fallback_for_missing_columns(
+def test_missing_sampled_columns_follow_the_table_at_the_reference_fraction(
     sampled: str,
 ) -> None:
+    """Owner decision D24: no fixed-in-Jy fallback; ``fractional`` scales with I."""
     reference_q = np.array([0.1, -0.2, 0.3])
     reference_u = np.array([-0.15, 0.05, -0.25])
     reference_v = np.array([0.2, -0.1, 0.4])
@@ -161,11 +164,14 @@ def test_sampled_polarization_retains_reference_fallback_for_missing_columns(
         u=-SAMPLED_POL.copy() if sampled == "qu" else None,
         v=SAMPLED_POL.copy() if sampled == "v" else None,
         reference_quv=(reference_q, reference_u, reference_v),
+        polarization_from_reference="fractional",
     )
     converted = materialize_healpix_model(sky, nside=NSIDE, frequencies=FREQUENCIES_HZ)
-    expected_q = SAMPLED_POL if sampled == "qu" else np.tile(reference_q, (3, 1))
-    expected_u = -SAMPLED_POL if sampled == "qu" else np.tile(reference_u, (3, 1))
-    expected_v = SAMPLED_POL if sampled == "v" else np.tile(reference_v, (3, 1))
+    # The reference frequency is channel 0, where the table I is SAMPLED_I[0].
+    fraction = SAMPLED_I / SAMPLED_I[0]
+    expected_q = SAMPLED_POL if sampled == "qu" else reference_q * fraction
+    expected_u = -SAMPLED_POL if sampled == "qu" else reference_u * fraction
+    expected_v = SAMPLED_POL if sampled == "v" else reference_v * fraction
     _assert_maps(converted, (expected_q, expected_u, expected_v))
 
 
