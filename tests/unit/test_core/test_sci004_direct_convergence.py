@@ -54,14 +54,16 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
-#: Fixed tier-1a limits and tier-2 convergence floor.
+#: Fixed tier-1a limits, tier-1c order floor and tier-2 convergence floor.
 HORIZON_FREE_RELATIVE_LIMIT = 1e-8
 HORIZON_FREE_ABSOLUTE_FLOOR_JY = 1e-10
 HORIZON_FREE_L2_LIMIT = 1e-8
+HORIZON_FREE_TAIL_ORDER = 6.0
+HORIZON_FREE_TAIL_FACTOR_MINIMUM = 5.0
 CONVERGENCE_FACTOR_FLOOR = 2.0
 
 #: Predicate literal for the two-tier gate record.
-TWO_TIER_PREDICATE_ID = "sci004_two_tier_direct.v3"
+TWO_TIER_PREDICATE_ID = "sci004_two_tier_direct.v4"
 
 #: Analytic complex128 residual limit and non-vacuity margin.
 ANALYTIC_RESIDUAL_LIMIT = 5e-12
@@ -88,13 +90,20 @@ SOURCE_STOKES: tuple[float, float, float, float] = (5.5, 0.8, -0.6, 0.4)
 
 
 def _synthetic_cubes(
-    samples: int = 3, baselines: int = 2, frequencies: int = 2
-) -> dict[str, np.ndarray]:
+    samples: int = 3,
+    baselines: int = 2,
+    frequencies: int = 2,
+    *,
+    truncation: float = 0.0,
+    truncation_check: float = 0.0,
+) -> dict[str, Any]:
     """A deterministic, self-consistent set of ``[N,B,F,4]`` gate operands.
 
     The two horizon-free cubes differ by a deliberately tiny, spectrally exact
     amount so tier 1a passes; the with-horizon shell differs macroscopically, as
-    the strict horizon step really does make it.
+    the strict horizon step really does make it.  The horizon-free direct sum is
+    the ``qcheck`` cube moved by ``truncation`` and the ``lcheck`` cube by
+    ``truncation_check``, at ``lmax = 16`` and ``lcheck = 24``.
     """
     shape = (samples, baselines, frequencies, 4)
     rng = np.random.default_rng(20260823)
@@ -109,14 +118,19 @@ def _synthetic_cubes(
         "quadrature_shell_cube": reference + 0.06,
         "frozen_gauss128": reference,
         "frozen_enclosure_error": np.zeros(shape, dtype=np.float64),
+        "horizon_free_check_cube": reference + truncation - truncation_check,
+        "horizon_free_direct": reference + truncation,
+        "horizon_free_direct_quadrature_jy": 0.0,
+        "truncation_lmax": 16,
+        "truncation_lcheck": 24,
     }
 
 
 # --- gate control ------------------------------------------------------------
 
 
-def test_the_two_tier_gate_evaluator_and_its_v3_surface_hold_today() -> None:
-    """The ``sci004_two_tier_direct.v3`` gate is sound.
+def test_the_two_tier_gate_evaluator_and_its_v4_surface_hold_today() -> None:
+    """The ``sci004_two_tier_direct.v4`` gate is sound.
 
     Every polarized node below reuses this evaluator on full-Stokes cubes; that
     it recomputes the tier-1a limits from their formulas, and refuses a cube
@@ -157,6 +171,105 @@ def test_the_two_tier_gate_evaluator_and_its_v3_surface_hold_today() -> None:
     except ValueError as error:
         raised = error
     assert raised is not None, "the gate requires one common [N,B,F,4] shape"
+
+
+def test_tier_one_c_passes_a_residual_within_the_tier_one_a_limit() -> None:
+    """A horizon-free sum already at the tier-1a limit needs no tail factor."""
+    from radiosim.core.mmode.solver import evaluate_two_tier_gate
+
+    record = evaluate_two_tier_gate(
+        **_synthetic_cubes(truncation=5e-9, truncation_check=5e-9),
+        deficit_max_quarter_jy=0.4,
+        deficit_max_half_jy=0.2,
+    )
+    mapping = record.as_mapping()
+    assert mapping["horizon_free_truncation_jy"] == pytest.approx(5e-9, rel=1e-6)
+    assert (
+        mapping["horizon_free_truncation_limit_jy"]
+        == (mapping["horizon_free_shell_max_limit_jy"])
+    )
+    assert mapping["horizon_free_tail_factor"] == pytest.approx(1.0, rel=1e-6)
+    assert mapping["horizon_free_tail_factor_floor"] == (24 / 16) ** (
+        HORIZON_FREE_TAIL_ORDER
+    )
+    assert mapping["pass"] is True
+
+
+def test_tier_one_c_passes_a_tail_that_falls_at_the_order_floor() -> None:
+    """A residual above the limit passes when it falls fast enough to ``lcheck``."""
+    from radiosim.core.mmode.solver import evaluate_two_tier_gate
+
+    floor = (24 / 16) ** HORIZON_FREE_TAIL_ORDER
+    record = evaluate_two_tier_gate(
+        **_synthetic_cubes(truncation=4e-4, truncation_check=4e-4 / (1.01 * floor)),
+        deficit_max_quarter_jy=0.4,
+        deficit_max_half_jy=0.2,
+    )
+    assert record.horizon_free_truncation_jy > record.horizon_free_truncation_limit_jy
+    assert record.horizon_free_tail_factor >= record.horizon_free_tail_factor_floor
+    assert record.pass_ is True
+
+
+def test_tier_one_c_floor_never_falls_below_its_minimum() -> None:
+    """At a large ``lmax`` the order floor tends to ``1.125**6``; the minimum holds."""
+    from radiosim.core.mmode.solver import evaluate_two_tier_gate
+
+    operands = {**_synthetic_cubes(), "truncation_lmax": 64, "truncation_lcheck": 72}
+    record = evaluate_two_tier_gate(
+        **operands, deficit_max_quarter_jy=0.4, deficit_max_half_jy=0.2
+    )
+    assert (72 / 64) ** HORIZON_FREE_TAIL_ORDER < HORIZON_FREE_TAIL_FACTOR_MINIMUM
+    assert record.horizon_free_tail_factor_floor == HORIZON_FREE_TAIL_FACTOR_MINIMUM
+    slow = evaluate_two_tier_gate(
+        **{
+            **_synthetic_cubes(truncation=1e-3, truncation_check=1e-3 / 4.0),
+            "truncation_lmax": 64,
+            "truncation_lcheck": 72,
+        },
+        deficit_max_quarter_jy=0.4,
+        deficit_max_half_jy=0.2,
+    )
+    assert slow.horizon_free_tail_factor == pytest.approx(4.0, rel=1e-6)
+    assert slow.pass_ is False
+
+
+def test_tier_one_c_refuses_a_slow_tail_and_names_lmax_residual_and_limit() -> None:
+    """A slowly converging horizon-free sum is refused with both remedies named."""
+    from radiosim.core.mmode.solver import (
+        MModeTruncationGateFailed,
+        evaluate_two_tier_gate,
+    )
+
+    floor = (24 / 16) ** HORIZON_FREE_TAIL_ORDER
+    record = evaluate_two_tier_gate(
+        **_synthetic_cubes(truncation=2e-2, truncation_check=2e-2 / (0.99 * floor)),
+        deficit_max_quarter_jy=0.4,
+        deficit_max_half_jy=0.2,
+    )
+    assert record.pass_ is False
+    message = str(MModeTruncationGateFailed(record))
+    assert "has not converged at lmax=16" in message
+    assert f"{record.horizon_free_truncation_jy:.6e} Jy" in message
+    assert f"limit={record.horizon_free_truncation_limit_jy:.6e} Jy" in message
+    assert "lcheck=24" in message
+    assert "raise execution.mmode.lmax" in message
+    assert "execution.simulator='rime'" in message
+
+
+def test_a_tier_two_failure_message_does_not_blame_tier_one_c() -> None:
+    """Only a tier-1c failure leads with the convergence sentence."""
+    from radiosim.core.mmode.solver import (
+        MModeTruncationGateFailed,
+        evaluate_two_tier_gate,
+    )
+
+    record = evaluate_two_tier_gate(
+        **_synthetic_cubes(),
+        deficit_max_quarter_jy=0.01,
+        deficit_max_half_jy=0.2,
+    )
+    assert record.pass_ is False
+    assert "has not converged" not in str(MModeTruncationGateFailed(record))
 
 
 # --- direct-oracle agreement tests ----------------------------------
@@ -217,6 +330,12 @@ def _assert_two_tier_convergence(record: Any) -> None:
         > mapping["deficit_max_jy"]
     )
     assert mapping["convergence_factor"] >= CONVERGENCE_FACTOR_FLOOR
+    assert (
+        mapping["horizon_free_truncation_jy"]
+        <= mapping["horizon_free_truncation_limit_jy"]
+        or mapping["horizon_free_tail_factor"]
+        >= mapping["horizon_free_tail_factor_floor"]
+    )
     assert mapping["pass"] is True
     # The deficit is disclosed, never bounded by a universal limit here.
     assert math.isfinite(mapping["deficit_max_jy"])

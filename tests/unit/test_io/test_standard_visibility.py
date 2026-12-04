@@ -1257,7 +1257,7 @@ def _mmode_direct_gate(cell_count: int) -> DirectGateRecord:
     """
     zero = "0" * 64
     return DirectGateRecord(
-        predicate_id="sci004_two_tier_direct.v3",
+        predicate_id="sci004_two_tier_direct.v4",
         reference_cube_sha256=zero,
         candidate_cube_sha256=zero,
         reference_error_cube_sha256=zero,
@@ -1274,6 +1274,15 @@ def _mmode_direct_gate(cell_count: int) -> DirectGateRecord:
         horizon_free_shell_l2_limit=1e-8,
         quadrature_shell_max_jy=0.0,
         quadrature_shell_l2=0.0,
+        horizon_free_direct_cube_sha256=zero,
+        truncation_lmax=16,
+        truncation_lcheck=24,
+        horizon_free_direct_quadrature_jy=0.0,
+        horizon_free_truncation_jy=0.0,
+        horizon_free_truncation_check_jy=0.0,
+        horizon_free_truncation_limit_jy=1e-8,
+        horizon_free_tail_factor=(24 / 16) ** 6,
+        horizon_free_tail_factor_floor=(24 / 16) ** 6,
         reference_scale_jy=1.0,
         deficit_max_jy=0.0,
         deficit_l2=0.0,

@@ -105,7 +105,7 @@ MMODE_SNAPSHOT_KEYS: tuple[str, ...] = (
     "transform_execution_policy",
 )
 
-#: The exact ``sci004_two_tier_direct.v3`` field surface, in order.
+#: The exact ``sci004_two_tier_direct.v4`` field surface, in order.
 TWO_TIER_GATE_KEYS: tuple[str, ...] = (
     "predicate_id",
     "reference_cube_sha256",
@@ -124,6 +124,15 @@ TWO_TIER_GATE_KEYS: tuple[str, ...] = (
     "horizon_free_shell_l2_limit",
     "quadrature_shell_max_jy",
     "quadrature_shell_l2",
+    "horizon_free_direct_cube_sha256",
+    "truncation_lmax",
+    "truncation_lcheck",
+    "horizon_free_direct_quadrature_jy",
+    "horizon_free_truncation_jy",
+    "horizon_free_truncation_check_jy",
+    "horizon_free_truncation_limit_jy",
+    "horizon_free_tail_factor",
+    "horizon_free_tail_factor_floor",
     "reference_scale_jy",
     "deficit_max_jy",
     "deficit_l2",
@@ -133,7 +142,7 @@ TWO_TIER_GATE_KEYS: tuple[str, ...] = (
     "pass",
 )
 
-TWO_TIER_PREDICATE_ID = "sci004_two_tier_direct.v3"
+TWO_TIER_PREDICATE_ID = "sci004_two_tier_direct.v4"
 
 #: The fixed horizon-free limits and the convergence floor.
 HORIZON_FREE_RELATIVE_LIMIT = 1e-8
@@ -344,6 +353,25 @@ def test_every_production_run_executes_the_two_tier_gate(tmp_path) -> None:
     assert (
         record["horizon_free_cube_sha256"] != record["horizon_free_qcheck_cube_sha256"]
     )
+
+    # Horizon-free truncation: against the exact horizon-free direct sum, within
+    # the tier-1a limit or falling to lcheck by max((lcheck/lmax)**6, 5).
+    assert record["truncation_lmax"] == LMAX
+    assert record["truncation_lcheck"] == LMAX + max(8, LMAX // 8)
+    assert (
+        record["horizon_free_truncation_limit_jy"]
+        == (record["horizon_free_shell_max_limit_jy"])
+    )
+    assert record["horizon_free_tail_factor_floor"] == max(
+        (record["truncation_lcheck"] / record["truncation_lmax"]) ** 6, 5.0
+    )
+    assert (
+        record["horizon_free_truncation_jy"]
+        <= record["horizon_free_truncation_limit_jy"]
+        or record["horizon_free_tail_factor"]
+        >= record["horizon_free_tail_factor_floor"]
+    )
+    assert 0.0 <= record["horizon_free_direct_quadrature_jy"] < 1e-12
 
     # The with-horizon shell is recorded, and deliberately unbounded here: the
     # strict horizon step makes no finite quadrature exact.

@@ -240,7 +240,7 @@ SCI004_WORKLOAD_KEYS: Final[tuple[str, ...]] = (
 )
 
 #: The two comparison predicate literals.
-SCI004_DIRECT_PREDICATE_ID: Final = "sci004_two_tier_direct.v3"
+SCI004_DIRECT_PREDICATE_ID: Final = "sci004_two_tier_direct.v4"
 SCI004_BACKEND_PREDICATE_ID: Final = "sci004_backend_complex128.v1"
 
 #: The exact lexicographically sorted per-row array of claims a record does not

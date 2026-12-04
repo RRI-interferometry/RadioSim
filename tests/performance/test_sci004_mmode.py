@@ -102,7 +102,7 @@ CLAIMS_NOT_LICENSED: tuple[str, ...] = (
 )
 
 #: The two comparison predicate literals.
-DIRECT_PREDICATE_ID = "sci004_two_tier_direct.v3"
+DIRECT_PREDICATE_ID = "sci004_two_tier_direct.v4"
 BACKEND_PREDICATE_ID = "sci004_backend_complex128.v1"
 
 # --- surface checks -----------------------------------------------------------
@@ -186,7 +186,7 @@ def test_every_workload_row_carries_its_exact_fields_and_claim_array() -> None:
 
 
 def test_the_two_comparison_predicates_are_the_section_11_literals() -> None:
-    """``sci004_two_tier_direct.v3`` and ``sci004_backend_complex128.v1``."""
+    """``sci004_two_tier_direct.v4`` and ``sci004_backend_complex128.v1``."""
     from radiosim.benchmarks import (
         SCI004_BACKEND_PREDICATE_ID,
         SCI004_DIRECT_PREDICATE_ID,
