@@ -689,31 +689,37 @@ def _require_characterization_digest(
 #: of queue row 103 (receptor frames and full 2x2 beams, the ICRS-to-CIRS
 #: transport of Q and U by the physical rotation of the basis, Gaussian
 #: sources, the expansion of ``Q_H + i U_H`` in the package's spin -2
-#: harmonics, and the direct solver's point-spectrum evaluator), with the two polarized
-#: families naming
-#: ``receptors.frame: celestial``, at the gate dimensions -- ``49`` sidereal
-#: samples, ``lmax = mmax = 16``, ``quadrature_nside = 8``, one 50 MHz channel,
-#: the qualified two-antenna compact geometry -- and each family passed the
-#: every-run two-tier gate on real numbers rather than through its exact-zero
-#: corner:
+#: harmonics, the direct solver's point-spectrum evaluator, and the truncation
+#: gate's tier 1c, predicate ``sci004_two_tier_direct.v4``), with the two
+#: polarized families naming ``receptors.frame: ludwig3``, at the gate
+#: dimensions -- ``49`` sidereal samples, ``lmax = mmax = 16``,
+#: ``quadrature_nside = 8``, one 50 MHz channel, the qualified two-antenna
+#: compact geometry -- and each family passed the every-run gate on real
+#: numbers rather than through its exact-zero corner:
 #:
-#: ===========================  ==================  ==============  ========
-#: family                       tier-1a max / limit  deficit q>h>f   factor
-#: ===========================  ==================  ==============  ========
-#: ``mmode_single_scalar_mode``  1.281e-13/2.327e-08  0.7367>0.1959>0.1240  5.943
-#: ``mmode_point_stokes_i``      3.624e-13/6.627e-08  1.6323>0.5060>0.3165  5.157
-#: ``mmode_point_full_stokes``   3.633e-13/8.088e-08  2.6425>1.0641>0.4325  6.109
-#: ``mmode_circular_receptor``   3.801e-13/7.289e-08  1.7956>0.9371>0.3482  5.157
-#: ===========================  ==================  ==============  ========
+#: ===========================  ===================  ===================  ====================  ======
+#: family                       tier-1a max / limit  tier-1c resid / tail  deficit q>h>f         factor
+#: ===========================  ===================  ===================  ====================  ======
+#: ``mmode_single_scalar_mode``  1.281e-13/2.327e-08  1.028e-08 / 1.39e5    0.7367>0.1959>0.1240  5.943
+#: ``mmode_point_stokes_i``      3.624e-13/6.627e-08  2.121e-08 / 8.07e4    1.6323>0.5060>0.3165  5.157
+#: ``mmode_point_full_stokes``   6.614e-09/7.175e-08  5.090e-05 / 492.9     1.9582>0.6022>0.3623  5.405
+#: ``mmode_circular_receptor``   7.136e-09/7.289e-08  5.089e-05 / 455.3     1.7956>0.5566>0.3482  5.157
+#: ===========================  ===================  ===================  ====================  ======
 #:
-#: The 2026-11-05 values they replace (``3bb674a9...``, ``aa1fb642...``,
+#: The tier-1c floor at these dimensions is ``(24/16)**6 = 11.39``.  The two
+#: polarized families named ``celestial`` until tier 1c, which refuses them
+#: there (residual 0.167 and 0.181 Jy, tail factors 3.56 and 2.78): their
+#: sources lie 15 deg from the celestial pole, inside the beam.
+#:
+#: History: the 2026-11-05 values (``3bb674a9...``, ``aa1fb642...``,
 #: ``e10c8bb8...``, ``1e68c61d...``) were reproduced on the parent commit
-#: ``1bd0ae4`` before the change; the two scalar families' gate statistics are
-#: unchanged to every printed digit, and only their source-byte identity moved.
-#: Stage B of the change (the point-spectrum evaluator) moved all four again
-#: through the solver's source bytes alone: from ``31a97308...``,
-#: ``e6ac69ea...``, ``7e15be5f...`` and ``c9a6058a...``, with every cube
-#: bit-identical and the statistics above unchanged.
+#: ``1bd0ae4`` before the change; stage A moved them to ``31a97308...``,
+#: ``e6ac69ea...``, ``7e15be5f...`` and ``c9a6058a...``; stage B to
+#: ``15f0fa9d...``, ``0b91f414...``, ``b2413b0a...`` and ``d5cb1c37...``
+#: through the solver's source bytes alone.  Tier 1c moved the two scalar
+#: families through the source bytes alone (their cubes are bit-identical to
+#: stage B and their tier-1a and tier-2 statistics unchanged) and the two
+#: polarized families through their receptor frame as well.
 #:
 #: No other environment cell is claimed.  A further cell is admitted only after
 #: review, never by appending a digest a CI run printed.
@@ -724,28 +730,28 @@ _MMODE_CHARACTERIZATION_OBSERVATIONS: Final[
         "mmode_single_scalar_mode": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "15f0fa9decbe57e7e7d2bcf4c139fcb037b08f4ec28ca69c7ab28f21b6dd41fb",
+                    "cac928d1a9bdb7f238de701dc214d97bf4900ce34097031dbffb132a0346b8f5",
                 )
             }
         ),
         "mmode_point_stokes_i": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "0b91f414069383175603f37eb13ece106ef607256192ec1c3ecf77937e5e38bc",
+                    "acc25eb8822e684b46676177934d7ecb03902f66462e0e4eb2a978c8c077cad3",
                 )
             }
         ),
         "mmode_point_full_stokes": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "b2413b0aa02b7e14aafdc1befdc590b196ebf2cfdeffe0998f7cfc2767f7cea3",
+                    "5a286324f1768e66739d22909d2878471d231f0a2780158bf103ad4b96efec21",
                 )
             }
         ),
         "mmode_circular_receptor": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "d5cb1c3787fcd8dec6c5fdabf48f4c788c1b2cbb1c114d8546054ebed9e1f952",
+                    "33134c4daebf8a4d1e8e6b7a4ef3d26dd060a5cadc527496e94bed3eba5953ba",
                 )
             }
         ),
