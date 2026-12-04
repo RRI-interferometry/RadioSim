@@ -420,7 +420,7 @@ rounding noise is relative too (converged residuals of 1.9e-14 to 1.6e-13 of
 floored ``V`` at 1 Jy, which let the R3-1 run below pass with every flux
 times 1e-3 (review finding R4-1). Rerun with both skies of the scan below
 scaled by 1e-3 and with a one-source sky at Dec -88 deg (largest visibilities
-1.2 mJy to 0.6 Jy, 1320 cells), every faint cell got the same decision as its
+1.16 mJy to 0.61 Jy, 1320 cells), every faint cell got the same decision as its
 bright twin, and no passing cell carried more than 9.9e-4 of its largest
 visibility.
 The residual bound matters where the fringe and the beam are not yet resolved

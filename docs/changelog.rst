@@ -65,7 +65,7 @@ Added
     with no contribution has an exactly zero residual. A test checks that a
     sky scaled by 1e-3, 1 and 1e3 gets the same tier-1c decision in four
     cases, one for each way the tier decides. The scan was rerun with both skies' fluxes times 1e-3
-    (largest visibilities 1.2 to 1.9 mJy) and with one source at Dec -88 deg
+    (largest visibilities 1.16 to 2.13 mJy) and with one source at Dec -88 deg
     (largest visibilities 0.39 to 0.6 Jy), 1320 cells: every faint cell gets the
     same decision, by the same clause, as its bright twin (880 compared), all
     330 singular-basis cells are refused (the floored bound had passed 23 of
