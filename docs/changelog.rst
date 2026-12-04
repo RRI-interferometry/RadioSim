@@ -10,24 +10,28 @@ Added
 ^^^^^
 
 - **Breaking:** the m-mode truncation gate refuses a run whose horizon-free
-  harmonic sum has not converged in ``l`` (owner decision R6-1, review finding
-  N1; queue row 103, round 3). The gate predicate is now
+  harmonic sum has not converged in ``l``, in every case measured (owner
+  decision R6-1, review findings N1 and R3-1; queue row 103, rounds 3 and 4). The gate predicate is now
   ``sci004_two_tier_direct.v4``. Its new tier 1c compares the horizon-free
   cube on the ``qcheck`` quadrature, at ``lmax`` and at the reserved
   ``lcheck``, with the exact horizon-free direct sum over the same directions
   and exposures (128-node Gauss-Legendre per exposure, the 64-node difference
   added as its own bound). The run passes when the residual at ``lmax`` is
-  within the tier-1a limit, or when it falls from ``lmax`` to ``lcheck`` by at
-  least ``max((lcheck / lmax)**6, 5)``; otherwise it raises
+  within the tier-1a limit, or when it is at most ``1e-3`` of the largest
+  direct visibility (floored at 1 Jy) and falls from ``lmax`` to ``lcheck`` by
+  at least ``max((lcheck / lmax)**6, 5)``; otherwise it raises
   ``MModeTruncationGateFailed``, whose message names ``lmax``, the residual,
-  the limit and the tail factor and points to a larger ``lmax`` or to
-  ``rime``. The gate record (``result.solver.direct_gate``) gains
+  both limits, the tail factor and how tier 1c decided, and advises a larger
+  ``lmax`` or ``rime`` when the residual falls fast and ``ludwig3``, a
+  full-efield beam or ``rime`` when it falls slowly. The gate record
+  (``result.solver.direct_gate``) gains
   ``horizon_free_direct_cube_sha256``, ``truncation_lmax``,
   ``truncation_lcheck``, ``horizon_free_direct_quadrature_jy``,
   ``horizon_free_truncation_jy``, ``horizon_free_truncation_check_jy``,
   ``horizon_free_truncation_limit_jy``, ``horizon_free_tail_factor`` and
-  ``horizon_free_tail_factor_floor``. Every m-mode ``scientific_sha256``
-  changes, through the solver's source bytes.
+  ``horizon_free_tail_factor_floor`` and ``horizon_free_tail_residual_limit_jy``.
+  Every m-mode ``scientific_sha256`` changes, through the solver's source
+  bytes.
 
   - **What is refused.** A receptor basis singular inside the beam converges
     about as ``l**-2``: polarized ``celestial`` with the celestial pole above
@@ -36,12 +40,25 @@ Added
     1.46e-3 to 0.181 Jy (1.1e-3 to 2.5e-2 of the largest visibility) and tail
     factors of at most 3.85; the first of them, polarized ``celestial`` at
     ``lmax = 16``, misses an independent direct sum by 1.77e-2 of the largest
-    visibility, its residual 2.27e-2 Jy over 1.29 Jy. No polarized
-    ``celestial`` run with the pole in the beam passed at any ``lmax``
-    measured.
+    visibility, its residual 2.27e-2 Jy over 1.29 Jy. In the 236 such
+    cases measured (16 on two fixtures with baselines of 3.4 to 4.0 m, and
+    220 in a scan of baselines of 6 to 24 m, ``lmax`` 8 to 32, quadrature
+    ``nside`` 8 and 16), none passed.
+  - **The residual bound** (round 4, review finding R3-1). A tail factor
+    alone bounds no residual: where the fringe and the beam are not resolved
+    at ``lmax`` the smooth part falls fast whatever its size. With the
+    factor alone a polarized ``celestial`` run (two antennas 19.8 m apart,
+    ``lmax = 20``, quadrature ``nside`` 16) passed the whole gate with 43% of
+    its largest visibility unconverged. In the 880-cell scan, the factor alone
+    passed 36 singular-basis cells (residuals 4.1e-2 to 0.80 of the largest
+    visibility) and smooth cells with residuals up to 0.96; with the bound all
+    220 singular-basis cells are refused, the 173 passing cells carry at most
+    9.9e-4, and 487 smooth cells not yet resolved at their ``lmax`` (residual
+    1.2e-3 or more) are refused.
   - **What passes.** ``ludwig3``, the short dipole, every unpolarized sky and
     the scalar characterization families: of the 20 passing cases, those whose
-    residual was above the limit fell to ``lcheck`` by at least 11.9 (the
+    residual was above the limit carried at most 2.9e-4 of the largest
+    visibility and fell to ``lcheck`` by at least 11.9 (the
     ``ludwig3`` residual at ``lmax = 16``, 3e-4 to 4e-4 Jy, is the ablation's
     own window below the horizon and falls about 7000 times by 24). Against
     ``rime`` (public runs, ``lmax = 16``) the passing ``ludwig3``, short-dipole
@@ -58,12 +75,16 @@ Added
     and 455, tier-1a shell 6.6e-9 and 7.1e-9 Jy against limits of 7.2e-8 and
     7.3e-8, convergence factors 5.41 and 5.16.
   - **Characterization pins moved** (``scientific_sha256``, osx-arm64-py311):
-    ``mmode_single_scalar_mode`` ``15f0fa9d...`` to ``cac928d1...``,
-    ``mmode_point_stokes_i`` ``0b91f414...`` to ``acc25eb8...``,
-    ``mmode_point_full_stokes`` ``b2413b0a...`` to ``5a286324...``,
-    ``mmode_circular_receptor`` ``d5cb1c37...`` to ``33134c4d...``, and the
+    ``mmode_single_scalar_mode`` ``15f0fa9d...`` to ``e6bca812...``,
+    ``mmode_point_stokes_i`` ``0b91f414...`` to ``8e8ea8ed...``,
+    ``mmode_point_full_stokes`` ``b2413b0a...`` to ``807bf5a5...``,
+    ``mmode_circular_receptor`` ``d5cb1c37...`` to ``37745784...``, and the
     point-only run of ``test_mmode_point_shapes.py`` ``8b448309...`` to
-    ``87801519...``. The scalar families' cubes are bit-identical to before and
+    ``d96dda52...`` (round 3 recorded ``cac928d1...``, ``acc25eb8...``,
+    ``5a286324...``, ``33134c4d...`` and ``87801519...``; the residual bound of
+    round 4 moved all five through the solver's source bytes alone: the four
+    family cubes are bit-identical to round 3's, and the bound changes only the
+    gate's decision, not the cube computation). The scalar families' cubes are bit-identical to before and
     their tier-1a and tier-2 statistics unchanged; their tier-1c residuals are
     1.03e-8 and 2.12e-8 Jy (tail factors 1.4e5 and 8.1e4). The digests moved
     through the solver's source bytes, and the polarized families' through

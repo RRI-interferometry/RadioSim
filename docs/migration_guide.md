@@ -2075,7 +2075,8 @@ silent one.
 The m-mode truncation gate (predicate `sci004_two_tier_direct.v4`) gains a
 tier that measures convergence in `l`: the horizon-free harmonic cube at `lmax`
 and at `lcheck` against the exact horizon-free direct sum. A run passes when the
-residual at `lmax` is within the tier-1a limit or falls to `lcheck` by at least
+residual at `lmax` is within the tier-1a limit, or is at most `1e-3` of the
+largest direct visibility and falls to `lcheck` by at least
 `max((lcheck / lmax)**6, 5)`; otherwise `Simulator.run()` raises
 `MModeTruncationGateFailed` and publishes nothing.
 
@@ -2083,20 +2084,25 @@ residual at `lmax` is within the tier-1a limit or falls to `lcheck` by at least
   so is polarized `az_za`: both receptor bases are singular inside the beam and
   converge about as `l**-2`. On the test fixture the polarized `celestial` run
   misses the direct sum by 2.27e-2 Jy at `lmax = 16` (largest visibility 1.29
-  Jy) and by 1.46e-3 Jy at 48, and no `lmax` measured passed. Use `ludwig3` or a
-  full-efield beam for polarized m-mode work, or `rime`.
+  Jy) and by 1.46e-3 Jy at 48; none of the 236 such cases measured passed. Use
+  `ludwig3` or a full-efield beam for polarized m-mode work, or `rime`.
+- **Unresolved smooth kernels are refused too**: a run whose horizon-free residual
+  at `lmax` exceeds `1e-3` of the largest visibility no longer passes on a fast
+  tail. Raise `lmax` until the fringe and the beam are resolved.
 - **What keeps passing**: `ludwig3`, the short dipole, unpolarized skies and
   scalar beams, in 20 cases measured.
-- **The message** names `lmax`, the residual, the limit and the tail factor, for
-  example "the horizon-free harmonic sum has not converged at lmax=16: it
-  differs from the exact horizon-free direct sum by ... Jy (limit=... Jy) ...;
-  raise execution.mmode.lmax or use execution.simulator='rime'".
+- **The message** names `lmax`, the residual, both limits and the tail factor,
+  for example "the horizon-free harmonic sum has not converged at lmax=16: it
+  differs from the exact horizon-free direct sum by ... Jy ...; it falls
+  slowly, ...: use receptors.frame 'ludwig3' or a full-efield beam, or
+  execution.simulator='rime'". A residual that falls fast is advised to raise
+  `execution.mmode.lmax` instead.
 - **`result.solver.direct_gate`** gains `horizon_free_direct_cube_sha256`,
   `truncation_lmax`, `truncation_lcheck`, `horizon_free_direct_quadrature_jy`,
   `horizon_free_truncation_jy`, `horizon_free_truncation_check_jy`,
-  `horizon_free_truncation_limit_jy`, `horizon_free_tail_factor` and
-  `horizon_free_tail_factor_floor`; `evaluate_two_tier_gate` takes the matching
-  inputs.
+  `horizon_free_truncation_limit_jy`, `horizon_free_tail_factor`,
+  `horizon_free_tail_factor_floor` and `horizon_free_tail_residual_limit_jy`;
+  `evaluate_two_tier_gate` takes the matching inputs.
 - **Expect every m-mode `scientific_sha256` to change.** The two polarized
   characterization families now name `receptors.frame: ludwig3`.
 - **The `mmode_public_spectrum` message** names ordinary-polynomial spectra

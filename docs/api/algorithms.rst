@@ -141,11 +141,14 @@ two quadratures of one truncated sum, so a kernel that converges slowly passes
 it. The horizon-free cube on the ``qcheck`` quadrature, at ``lmax`` and at the
 reserved ``lcheck``, is compared with the exact horizon-free direct sum over
 the same directions and exposures. The residual at ``lmax`` must be within the
-tier-1a limit, or fall to ``lcheck`` by at least ``max((lcheck / lmax)**6, 5)``.
-A kernel smooth on the sphere converges faster than any power of ``l``; a
-receptor basis singular inside the beam (polarized ``celestial`` with the
-celestial pole above the horizon, polarized ``az_za``) converges about as
-``l**-2`` and is refused (owner decision R6-1).
+tier-1a limit, or be at most ``1e-3`` of the largest direct visibility and fall
+to ``lcheck`` by at least ``max((lcheck / lmax)**6, 5)``. A kernel smooth on the
+sphere converges faster than any power of ``l``; a receptor basis singular
+inside the beam (polarized ``celestial`` with the celestial pole above the
+horizon, polarized ``az_za``) converges about as ``l**-2``, and in every case
+measured (236) it was refused (owner decision R6-1). The residual bound is what
+refuses it where the fringe and the beam are not yet resolved at ``lmax``: the
+smooth part then falls fast enough to carry the tail factor alone.
 
 *Tier 2* compares against the complete frozen-frame direct oracle and reports a
 **truncation deficit**, never an agreement. The forward product reconstructs the

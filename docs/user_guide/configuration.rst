@@ -402,7 +402,8 @@ sources, ``lmax = 16``, ``quadrature_nside = 8``, 49 samples) the gate passes
 ``celestial`` run, as the next paragraph describes. A run the gate refuses
 publishes nothing.
 
-**The gate refuses a horizon-free sum that has not converged in** ``l``. The
+**The gate refuses a horizon-free sum that has not converged in** ``l``
+**(in every case measured; see the scope below).** The
 horizon-free shell (tier 1a) compares two quadratures of the same truncated
 harmonic sum, so a kernel that converges slowly passes it. Tier 1c measures
 the convergence itself: the horizon-free cube on the ``qcheck`` quadrature, at
@@ -411,25 +412,38 @@ sum over the same directions and exposures (Gauss-Legendre in time, 128 nodes
 per exposure, with the 64-node difference added as its own bound). A run
 passes it when the residual at ``lmax`` is within the tier-1a limit
 (``1e-8`` of the largest visibility plus ``1e-10`` Jy), or when the residual
+is at most ``1e-3`` of the largest direct visibility (floored at 1 Jy) *and*
 falls from ``lmax`` to ``lcheck`` by at least ``max((lcheck / lmax)**6, 5)``.
+The residual bound matters where the fringe and the beam are not yet resolved
+at ``lmax``: there the smooth part of the kernel falls fast whatever its size
+and would carry the factor over the floor on its own, hiding a singular basis
+underneath (review finding R3-1 measured such a run passing with 43% of its
+largest visibility unconverged before the bound).
 A kernel that is smooth on the sphere converges faster than any power of
 ``l``. The ``ludwig3`` window above joins 1 with seven continuous derivatives,
 which costs a residual of a few ``1e-4`` Jy at ``lmax = 16`` that falls about
 7000 times by ``lmax = 24``; it is an artefact of the ablation below the
 horizon, and the production cube does not contain it. A receptor basis
-singular inside the beam converges about as ``l**-2`` and passes neither
-test: ``celestial`` when the celestial pole is above the horizon (at this
-site it is 30.7 deg up, inside the beam), and ``az_za`` at the zenith.
-The refusal is ``MModeTruncationGateFailed``; its message names ``lmax``,
-the residual, the limit and the tail factor, and points to a larger
-``lmax`` or to ``rime``. Measured in 36 cases (the fixture above and the
-two-antenna characterization fixture, ``lmax`` 16 to 48):
+singular inside the beam converges about as ``l**-2``: ``celestial`` when the
+celestial pole is above the horizon (at this site it is 30.7 deg up, inside the
+beam), and ``az_za`` at the zenith. In every case measured such a run failed
+the tier, on the tail factor or, where the smooth part was still unresolved, on
+the residual bound. The refusal is ``MModeTruncationGateFailed``; its message
+names ``lmax``, the residual, both limits and the tail factor, and how tier 1c
+decided. Where the residual falls fast it advises a larger ``lmax`` or
+``rime``; where it falls slowly it names ``ludwig3``, a full-efield beam or
+``rime``, since no ``lmax`` measured cured a singular basis. Measured in 36
+cases on the fixture above and the two-antenna characterization fixture
+(``lmax`` 16 to 48; at ``lmax`` 24 and 32 with quadrature ``nside`` 16 and at
+48 with ``nside`` 32, so that ``lmax <= 2 nside``):
 
 * refused, 16 cases: polarized ``celestial`` on the fixture above,
   residual 2.27e-2, 5.91e-3, 7.36e-3 and 1.46e-3 Jy at ``lmax`` 16, 24, 32
   and 48 (largest visibility 1.29 Jy), tail factors 3.85, 0.80, 1.76 and
   0.52 against floors 11.4, 5.62, 5.0 and 5.0; polarized ``az_za`` 8.45e-3,
-  5.00e-3 and 3.16e-3 Jy at 16, 24 and 32, factors 1.63, 1.58 and 1.49; on
+  5.00e-3 and 3.16e-3 Jy at 16, 24 and 32, factors 1.63, 1.58 and 1.49 (at
+  ``lmax = 24`` with quadrature ``nside`` 8, an invalid document since
+  ``lmax > 2 nside``, the review measured 5.17e-3 Jy and 1.36); on
   the characterization fixture (sources 15 deg from the pole, largest
   visibility 7.3 to 7.9 Jy) ``celestial`` 0.167, 0.047 and 0.081 Jy with the
   linear basis and 0.181, 0.065 and 0.085 Jy with the circular one, and
@@ -445,7 +459,22 @@ two-antenna characterization fixture, ``lmax`` 16 to 48):
   above 8e4) and the two polarized ones under ``ludwig3`` (5.09e-5 Jy at 16,
   factors 493 and 455; 1.03e-7 and 1.12e-7 Jy at 24, factors 11.9 and 12.9).
   The smallest factor of a passing case whose residual was above the limit
-  was 11.9, the largest of a refused case 3.85.
+  was 11.9, the largest of a refused case 3.85. All 20 also meet the residual
+  bound: the largest residual at ``lmax`` among them is 2.9e-4 of the largest
+  visibility (``ludwig3`` at ``lmax = 16``).
+
+A second scan, made for the residual bound, covers 880 cells: two antennas
+6 to 24 m apart at 45 deg, 2.5 m dishes, 50 MHz, two circumpolar skies (Dec -65,
+-75 and -82 deg; Dec -75 and -62 deg), 49 samples, ``lmax`` 8 to 16 with
+quadrature ``nside`` 8 and 8 to 32 with ``nside`` 16, ``celestial``, ``az_za`` and
+``ludwig3`` with the scalar beam and the short dipole, polarized and not. All
+220 singular-basis cells (polarized ``celestial`` and ``az_za``, scalar beam)
+are refused; their residuals were 2.2e-3 to 1.1 of the largest visibility.
+Without the residual bound 36 of them passed, with residuals of 4.1e-2 to 0.80.
+Of the 660 other cells 173 pass, with residuals up to 9.9e-4 of the largest
+visibility, and 487 are refused, with residuals of 1.2e-3 or more: smooth
+kernels not yet resolved at that ``lmax``, which the tail factor alone had
+passed at up to 0.96.
 
 Against ``rime`` at the same exposure-averaged times (public runs, ``lmax =
 16``): the passing ``ludwig3``, short-dipole and unpolarized ``celestial`` runs
@@ -462,9 +491,11 @@ basis rises and falls by factors of two to four between neighbouring degrees.
 The residual compares the harmonic sum with an exact sum of the same kernel, so
 a refused run is off by that much in its horizon-free part; a run the gate
 passes agrees with ``rime`` to its disclosed truncation deficit plus the
-frozen-frame floor, as before. Use ``ludwig3`` or a full-efield beam for
-polarized m-mode work; a polarized ``celestial`` run with the pole in the beam
-did not pass at any ``lmax`` measured, and needs ``rime``.
+frozen-frame floor, as before, and its horizon-free part is within ``1e-3``
+of the largest visibility. Use ``ludwig3`` or a full-efield beam for polarized
+m-mode work; in the 236 polarized ``celestial`` and ``az_za`` cases measured
+with the singular point in the beam (16 above and 220 in the scan), none
+passed, at any ``lmax`` measured, so such a run needs ``rime``.
 
 **Sources near or across the horizon are refused, full-efield or scalar
 beam.** Every passing check of the full-efield beams so far used circumpolar
