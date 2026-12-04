@@ -20,9 +20,10 @@ from radiosim.core.sky.containers import (
     PointSourceData,
     SkyCoverage,
     SkyFootprint,
+    SkyProvenance,
 )
 from radiosim.core.sky.containers.constants import SYNCHROTRON_SPECTRAL_INDEX
-from radiosim.core.sky.operations.region import CoordinateRangeRegion
+from radiosim.core.sky.operations.region import CoordinateRangeRegion, SkyCircleRegion
 from radiosim.core.sky.support.backend_helpers import maybe_asarray
 from radiosim.core.sky.support.brightness import (
     healpix_flux_row_to_brightness_temp,
@@ -709,3 +710,48 @@ def test_point_source_data_from_mapping_matches_create_from_arrays():
     ).point
     psd = point_source_data_from_mapping(cols, precision)
     assert psd == expected
+
+
+@pytest.mark.parametrize(
+    "region",
+    [
+        CoordinateRangeRegion(0.0, 360.0, -90.0, 90.0),
+        SkyCircleRegion(0.0, 0.0, 180.0),
+    ],
+    ids=["coordinate-range", "circle-180"],
+)
+def test_coverage_provenance_of_a_region_covering_the_whole_sky(
+    region: CoordinateRangeRegion | SkyCircleRegion,
+) -> None:
+    """Parent: PARTIAL_SKY with a footprint of every pixel, which
+    ``SkyProvenance`` refuses."""
+    footprint: SkyFootprint = region.footprint(nside=16)
+    assert footprint.hpx_inds.size == 12 * 16**2
+    for is_full_sky in (True, False):
+        cov = coverage_provenance(is_full_sky=is_full_sky, nside=16, region=region)
+        assert cov.sky_coverage == SkyCoverage.FULL_SKY
+        assert cov.coverage_fraction == 1.0
+        assert cov.coverage_footprint is None
+        provenance = SkyProvenance(
+            sky_coverage=cov.sky_coverage,
+            coverage_fraction=cov.coverage_fraction,
+            coverage_footprint=cov.coverage_footprint,
+        )
+        assert provenance.is_full_sky
+
+
+def test_poisson_confusion_over_a_region_covering_the_whole_sky() -> None:
+    """Parent: ``SkyProvenance`` ValidationError from the loader."""
+    from radiosim.core.sky.loaders.synthetic import load_poisson_confusion
+
+    sky = load_poisson_confusion(
+        flux_range_jy=(1.0, 3.0),
+        reference_frequency=150e6,
+        dn_ds="intema2017_tgss_150mhz",
+        region=CoordinateRangeRegion(0.0, 360.0, -90.0, 90.0),
+        representation="point_sources",
+        seed=3,
+        precision=PrecisionConfig.double(),
+    )
+    assert sky.provenance.sky_coverage == SkyCoverage.FULL_SKY
+    assert sky.n_point_sources > 0

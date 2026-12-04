@@ -1785,10 +1785,15 @@ same object) and
 the diffuse loader declares full-sky coverage or a footprint that contains the
 region's. Otherwise, for a catalogue without a packaged survey footprint such
 as GLEAM, it is ``UNKNOWN``; that includes a ``provenance`` in
-``diffuse_kwargs`` that declares no coverage. A ``region`` given only in
-``bright_catalog_kwargs`` restricts the catalogue alone: the diffuse layer
+``diffuse_kwargs`` that declares no coverage. A ``region`` in
+``bright_catalog_kwargs`` or ``diffuse_kwargs`` replaces the recipe's
+``region`` for that layer, and that layer's coverage is cut to the region it
+was loaded in, not to the recipe's. Given only in
+``bright_catalog_kwargs``, it restricts the catalogue alone: the diffuse layer
 still covers the whole sky, without bright sources outside the region, and the
-result says ``FULL_SKY``. RACS, which is fetched through CASDA TAP with its own
+result says ``FULL_SKY``. A ``region`` that holds every pixel of the coverage
+grid (``SkyRegion.coordinate_range(0, 360, -90, 90)``, a circle of radius 180
+deg) gives ``FULL_SKY`` coverage. RACS, which is fetched through CASDA TAP with its own
 ``max_rows`` default, has no such guard and is called as before.
 
 ``bright_catalog_flux_min_jy`` cannot be lowered freely. For a template
@@ -1813,10 +1818,31 @@ if the loaded rows are at 325 MHz. A confusion band that does not end at the
 floor and a dN/dS preset of another frequency are refused before any download
 too. A lower floor fetches more rows only with a
 template subtracted deeper, declared through
-``diffuse_kwargs={"provenance": ...}``. A ``flux_limit`` in
-``bright_catalog_kwargs`` overrides the floor sent to the catalogue but not the
-one checked here; a value below the scaled threshold fails after the download,
-when the layers are combined (under the default ``mixed_model_policy``).
+``diffuse_kwargs={"provenance": ...}``. A ``flux_limit`` (or ``flux_min``) in
+``bright_catalog_kwargs`` overrides the floor sent to the catalogue, and that
+floor is checked too, before any download, in two ways:
+
+- **Against the diffuse threshold**, for a catalogue that needs the network,
+  under the default ``mixed_model_policy`` (``error``). The combination would
+  refuse such a catalogue after the download under ``error`` only. It warns
+  under ``warn`` and passes under ``allow``. A local catalogue such as
+  ``test_sources`` is loaded first and checked by the combination's own rule.
+- **Against the confusion band**, for any catalogue. A band that stops below
+  the floor sent leaves a gap, and one that reaches above it counts the
+  sources between twice. This raises under ``error``, warns (``UserWarning``,
+  naming the gap or the overlap) under ``warn``, and passes silently under
+  ``allow``. The combination never compares the catalogue with the confusion
+  layer, so this rule is the recipe's own. At ``bright_catalog_flux_min_jy``
+  itself it raises under every policy.
+
+A floor that is not a finite number is refused before any download.
+
+Other refusals that need no data also come before any download: an unknown
+GLEAM ``catalog``, MALS or LoTSS ``release`` or RACS ``band`` in
+``bright_catalog_kwargs``, and a ``provenance`` in ``diffuse_kwargs`` whose
+``monopole_convention`` the combination refuses (``mean_subtracted``, beside
+the catalogue's ``absolute_no_cmb``, under every ``mixed_model_policy``;
+``unknown`` under the default ``error``).
 
 ``nvss``, ``sumss``, ``tgss`` and ``vlass`` list Gaussian shapes, which the
 recipe's HEALPix output cannot hold. A whole-sky load with a floor at or below

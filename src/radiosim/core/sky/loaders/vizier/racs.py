@@ -168,6 +168,21 @@ def _run_racs_tap_job(
         ) from e
 
 
+def racs_band(band: str) -> str:
+    """The ``RACS_CATALOGS`` key of ``band`` (case ignored); an unknown band
+    raises ``ValueError``.
+
+    Needs no request, so a caller that loads later (the ``realistic_foreground``
+    recipe) refuses the band before any download.
+    """
+    key = band.lower()
+    if key not in RACS_CATALOGS:
+        raise ValueError(
+            f"Unknown RACS band '{key}'. Available: {sorted(RACS_CATALOGS.keys())}"
+        )
+    return key
+
+
 @loader_registry.register_loader(
     "racs",
     **racs_loader_registration(
@@ -246,12 +261,7 @@ def load_racs(
     """
     from ...containers.model import SkyModel
 
-    band = band.lower()
-    if band not in RACS_CATALOGS:
-        raise ValueError(
-            f"Unknown RACS band '{band}'. Available: {sorted(RACS_CATALOGS.keys())}"
-        )
-
+    band = racs_band(band)
     info = RACS_CATALOGS[band]
     tables = info.resolve_table(table)
     flux = resolve_flux_column(
