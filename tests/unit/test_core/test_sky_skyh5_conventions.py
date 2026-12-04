@@ -226,10 +226,14 @@ def test_pyradiosky_coherency_reads_native_u_as_iau(tmp_path: Path) -> None:
     """Physical oracle: pyradiosky's own alt/az coherency of a native file.
 
     The file must give the coherency of a pyradiosky model built directly
-    from the IAU Stokes literal, and on the local meridian (where the only
-    rotation between the ICRS and local bases is the pole's precession since
-    J2000, 0.35 deg in 2025) the off-diagonal term must be ``(U - iV) / 2``
-    with IAU ``U``: an order-one sign error would move it by ``U``.
+    from the IAU Stokes literal, and near the local meridian the off-diagonal
+    term must be ``(U - iV) / 2`` with IAU ``U``: an order-one sign error
+    would move it by ``U``. The pixel is at azimuth 0.72 deg, altitude
+    64.1 deg (the transit search compares apparent sidereal time with the
+    ICRS right ascension, which precession and nutation since J2000 shift by
+    0.32 deg). Measured there, pyradiosky rotates the ICRS (North, East) basis
+    by 0.503 deg: the 0.622 deg parallactic angle at that hour angle less the
+    0.123 deg position angle of the pole of date (0.500 deg summed).
     """
     nside, i, q, uu, v = 8, 1.0, 0.3, 0.5, 0.1
     npix = 12 * nside * nside
@@ -288,7 +292,8 @@ def test_pyradiosky_coherency_reads_native_u_as_iau(tmp_path: Path) -> None:
     from_literal = _local_coherency(direct, time, location, pix)
     np.testing.assert_allclose(from_file, from_literal, rtol=0, atol=1e-15)
     closed = 0.5 * np.array([[i + q, uu - 1j * v], [uu + 1j * v, i - q]])
-    # |P| = 0.583; a basis rotation of at most 1 deg moves U by at most 0.021.
+    # |P| = 0.583; a basis rotation of at most 1 deg moves U by at most 0.021
+    # (0.503 deg here gives Re C01 = 0.2473).
     assert abs(from_file[0, 1] - closed[0, 1]) < 0.021
     assert abs(from_file[0, 1].imag - closed[0, 1].imag) < 1e-15
 
@@ -521,6 +526,85 @@ def test_planck_map_is_saved_as_rayleigh_jeans_of_the_same_intensity(
     assert back.brightness_conversion == BrightnessConversion.PLANCK
     assert back.healpix is not None
     _assert_ulps(back.healpix.maps, t_planck[::-1], 8)
+
+
+def test_native_planck_hold_saves_and_round_trips(tmp_path: Path) -> None:
+    """A Planck-held native map saves as Rayleigh-Jeans and comes back Planck.
+
+    The native file stores the Rayleigh-Jeans temperature of the same
+    intensity under a fresh native identity; ``load_skyh5`` restores the
+    label, converts back and binds the identity to the Planck words. Q, U and
+    V are Rayleigh-Jeans throughout and round-trip bit for bit.
+    """
+    source = str(tmp_path / "native.skyh5")
+    save_skyh5(_native_model([150e6, 100e6]), source)
+    rj = load_skyh5(source, precision=DOUBLE).healpix
+    assert rj is not None
+    held = load_pyradiosky_file(
+        source, precision=DOUBLE, brightness_conversion="planck"
+    )
+    h = held.healpix
+    assert h is not None and h.polarization_materialization is not None
+    expected = np.array(
+        [
+            [_planck_from_rj(t, nu) for t in rj.maps[k]]
+            for k, nu in enumerate(rj.frequencies)
+        ]
+    )
+    _assert_ulps(h.maps, expected, 4)
+
+    path = str(tmp_path / "again.skyh5")
+    save_skyh5(held, path)
+    with h5py.File(path, "r") as handle:
+        assert NATIVE in handle.attrs
+    assert _record(path)["brightness_conversion"] == "planck"
+    _assert_ulps(_stored_stokes(path), _stored_stokes(source), 2)
+
+    back = load_skyh5(path, precision=DOUBLE)
+    b = back.healpix
+    assert back.brightness_conversion == BrightnessConversion.PLANCK
+    assert b is not None and b.polarization_materialization is not None
+    assert b.tangent_polarization_frame == TangentPolarizationFrame.canonical("icrs")
+    np.testing.assert_array_equal(b.frequencies, h.frequencies)
+    _assert_ulps(b.maps, h.maps, 4)
+    for name in ("q_maps", "u_maps", "v_maps"):
+        np.testing.assert_array_equal(getattr(b, name), getattr(h, name))
+
+
+@pytest.mark.parametrize("option", ["frequencies", "single", "skyh5_multifile"])
+def test_native_loader_results_save_and_reload_exactly(
+    tmp_path: Path, option: str
+) -> None:
+    """Every native result a YAML loader returns can be saved again.
+
+    The identity-bearing payload gets explicit pixel IDs before it is bound,
+    and a float32 payload is widened (exactly) to the native file's float64.
+    """
+    source = str(tmp_path / "native.skyh5")
+    save_skyh5(_native_model([150e6, 100e6]), source)
+    if option == "frequencies":
+        loaded = load_pyradiosky_file(
+            source, precision=DOUBLE, frequencies=np.array([100e6, 150e6])
+        )
+    elif option == "single":
+        loaded = load_pyradiosky_file(source, precision=PrecisionConfig.single())
+    else:
+        paths = []
+        for index, freq in enumerate((150e6, 100e6)):
+            paths.append(str(tmp_path / f"chan{index}.skyh5"))
+            save_skyh5(_native_model([freq]), paths[-1])
+        loaded = load_skyh5_multifile(filenames=paths, precision=DOUBLE)
+    got = loaded.healpix
+    assert got is not None and got.polarization_materialization is not None
+    path = str(tmp_path / "again.skyh5")
+    save_skyh5(loaded, path)
+    back = load_skyh5(path, precision=DOUBLE).healpix
+    assert back is not None and back.polarization_materialization is not None
+    np.testing.assert_array_equal(back.frequencies, got.frequencies)
+    for name in ("maps", "q_maps", "u_maps", "v_maps"):
+        np.testing.assert_array_equal(
+            getattr(back, name), np.asarray(getattr(got, name), dtype=np.float64)
+        )
 
 
 def test_load_skyh5_refuses_a_label_other_than_the_recorded_one(

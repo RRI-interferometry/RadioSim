@@ -676,9 +676,12 @@ def _load_healpix_branch(
         from ..containers._polarization_materialization import (
             complete_model_native_identity,
         )
+        from .pyradiosky import with_explicit_pixel_ids
 
         sky = complete_model_native_identity(
-            sky, source_profile="radiosim_ne_iau_v1", tangent_frame=native_frame
+            with_explicit_pixel_ids(sky),
+            source_profile="radiosim_ne_iau_v1",
+            tangent_frame=native_frame,
         )
     if provenance is not None:
         sky = sky.replace(provenance=provenance)

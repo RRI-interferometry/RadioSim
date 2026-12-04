@@ -994,7 +994,26 @@ def _carry_native_record(
     )
 
     return complete_model_native_identity(
-        sky_model, source_profile="radiosim_ne_iau_v1", tangent_frame=frame
+        with_explicit_pixel_ids(sky_model),
+        source_profile="radiosim_ne_iau_v1",
+        tangent_frame=frame,
+    )
+
+
+def with_explicit_pixel_ids(sky_model: SkyModel) -> SkyModel:
+    """Return ``sky_model`` with its HEALPix pixel IDs written out.
+
+    The native skyh5 writer stores explicit pixel IDs, so a payload that will
+    carry the native identity gets them before it is bound: a full-sky map
+    whose IDs are implicit gets ``0 .. npix-1`` (the IDs ``load_skyh5``
+    returns for the same file). Explicit IDs are kept as they are.
+    """
+    healpix = sky_model.healpix
+    assert healpix is not None
+    if healpix.hpx_inds is not None:
+        return sky_model
+    return sky_model.replace(
+        healpix=healpix.replace(hpx_inds=np.arange(healpix.maps.shape[-1], dtype="<i8"))
     )
 
 
