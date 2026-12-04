@@ -73,15 +73,21 @@ def fake_pysm3_polarized(monkeypatch: pytest.MonkeyPatch) -> None:
     units.Hz = 1.0
     units.K_RJ = object()
     units.cmb_equivalencies = lambda _freq: []
+    # The presets table the loader reads the native NSIDE from.
+    sky_module = types.ModuleType("pysm3.sky")
+    sky_module.PRESET_MODELS = {"s1": {"max_nside": NSIDE}}
     module = types.ModuleType("pysm3")
     module.Sky = FakeSky
     module.units = units
+    module.sky = sky_module
     monkeypatch.setitem(sys.modules, "pysm3", module)
     monkeypatch.setitem(sys.modules, "pysm3.units", units)
+    monkeypatch.setitem(sys.modules, "pysm3.sky", sky_module)
 
 
 def _load(include_polarization: bool = True):
     return load_pysm3(
+        output_frame="icrs",
         components="s1",
         nside=NSIDE,
         frequencies=np.array([150e6]),

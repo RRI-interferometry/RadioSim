@@ -1105,6 +1105,27 @@ frequency)` step. A subclass that implemented the old methods will fail to
 instantiate rather than silently do nothing: both batched methods are
 `@abstractmethod`.
 
+## Rayleigh-Jeans conversions round once and check their inputs (2026-12-03)
+
+Every Rayleigh-Jeans conversion between jansky and kelvin multiplies by one
+factor computed exactly and rounded once, so converted values change in their
+last bits (see the changelog for the measured sizes). Callers see three API
+changes:
+
+- A frequency or solid angle that is not finite and positive raises
+  `ValueError` in `rayleigh_jeans_factor`, the new
+  `rayleigh_jeans_kelvin_per_jansky`, `flux_density_to_brightness_temp` and
+  `brightness_temp_to_flux_density` (the converters check in their
+  Rayleigh-Jeans branch; their Planck branch is unchanged). In particular,
+  K to Jy at a zero frequency or a zero solid angle used to return 0 Jy and
+  now raises; Jy to K there used to return `inf`. Pass a channel frequency and
+  a pixel area, or skip the conversion for an empty selection.
+- `ParsedBrightnessUnit` is built with `exact_scale=ExactScale(...)` instead of
+  `scale=`; `scale` is now a read-only property, the exact scale rounded once.
+- `surface_brightness_to_kelvin(..., scale=)` takes an `ExactScale` (pass
+  `parsed.exact_scale`), and `healpix_flux_row_to_brightness_temp` gained a
+  `scale=` argument of that type for the stored unit.
+
 ## Precision presets renamed by content; the phase path is always float64 (2026-12-02)
 
 | Old | New | Content |
@@ -3041,6 +3062,30 @@ runs under `execution.simulator: rime` only; `mmode`,
 `subtract_bright_sources` and `to_pyradiosky` refuse it. `write_bbs` writes a
 fixed row with an empty `RotationMeasure` field where the file has that
 column; load the file with `polarization_spectrum: fixed`.
+
+## Diffuse loaders take a required `output_frame`
+
+pygdsm and PySM3 maps are written on Galactic HEALPix pixels. Every diffuse
+source now chooses the frame of the map it loads; there is no default.
+
+- Python: `load_diffuse_sky(..., output_frame="icrs")`,
+  `load_pysm3(..., output_frame="galactic")`. Without it the loaders raise
+  `TypeError`.
+- Configuration: `output_frame:` on `kind: diffuse_sky` and `kind: pysm3`,
+  in `options:` of a diffuse alias (`gsm2008`, `gsm2016`, `lfsm`, `haslam`),
+  and in `diffuse_kwargs:` of `kind: realistic_foreground`.
+- CLI: `radiosim simulate --sky-model gsm --output-frame icrs`.
+
+`output_frame: icrs` is the closest to the old behaviour, but its values
+change: the map is rotated at `working_nside` (the model's native NSIDE by
+default) before it is averaged down, where earlier releases averaged down
+first, and the rotation is astropy's true ICRS instead of healpy's FK5 (J2000)
+frame. `output_frame: galactic` keeps the Galactic pixels and only averages;
+it is the route with no interpolation error. Combine a Galactic map with ICRS
+maps through `radiosim.core.sky.convert_healpix_frame`, or load every diffuse
+source in one frame: a document that mixes frames is rejected. The PySM3
+polarized load's Stokes I now equals the unpolarized load's. The provenance
+note of a diffuse load ends with its frame and working NSIDE.
 
 ## Catalogue load conventions
 

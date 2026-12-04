@@ -622,6 +622,12 @@ class SkySourceConfig(StrictFrozenModel):
     #: rejects a programmatic one whose polarization is only known after load.
     tangent_polarization_frame: TangentPolarizationFrameConfig | None = None
 
+    def declared_healpix_frame(self) -> str | None:
+        """The coordinate frame of the HEALPix map this entry will load, when
+        the document fixes it; ``None`` for a point-only entry or one whose
+        frame only the loaded data can tell."""
+        return None
+
     def declares_linear_polarization(self) -> bool:
         """Return whether this document entry declares non-zero ``Q`` or ``U``.
 
@@ -735,6 +741,12 @@ class DiffuseSkySourceConfig(SkySourceConfig):
     kind: Literal["diffuse_sky"] = "diffuse_sky"
     model: str = "gsm2008"
     nside: int = 64
+    #: Required, no default: ``icrs`` (rotate at ``working_nside``, then
+    #: average down) or ``galactic`` (keep the Galactic pixels, average only).
+    output_frame: Literal["icrs", "galactic"]
+    #: NSIDE of the rotation and of the average's input; omitted is the
+    #: model's native NSIDE.
+    working_nside: int | None = None
     include_cmb: bool | None = None
     basemap: str | None = None
     interpolation: str | None = None
@@ -744,6 +756,15 @@ class DiffuseSkySourceConfig(SkySourceConfig):
     def validate_nside(cls, value: int) -> int:
         return _validate_nside(value)
 
+    @field_validator("working_nside")
+    @classmethod
+    def validate_working_nside(cls, value: int | None) -> int | None:
+        return None if value is None else _validate_nside(value)
+
+    @override
+    def declared_healpix_frame(self) -> str | None:
+        return self.output_frame
+
     @override
     def _build_loader_request(
         self, context: SkyLoaderRequestContext
@@ -751,8 +772,14 @@ class DiffuseSkySourceConfig(SkySourceConfig):
         kwargs = self._common_kwargs(
             context, include_frequency_context=True, include_memmap=True
         )
-        kwargs.update({"model": self.model, "nside": self.nside})
-        for name in ("include_cmb", "basemap", "interpolation"):
+        kwargs.update(
+            {
+                "model": self.model,
+                "nside": self.nside,
+                "output_frame": self.output_frame,
+            }
+        )
+        for name in ("working_nside", "include_cmb", "basemap", "interpolation"):
             value = getattr(self, name)
             if value is not None:
                 kwargs[name] = value
@@ -763,7 +790,20 @@ class Pysm3SourceConfig(SkySourceConfig):
     kind: Literal["pysm3"] = "pysm3"
     components: str | tuple[str, ...] = "s1"
     nside: int = 64
+    #: Required, no default; as for ``diffuse_sky``.
+    output_frame: Literal["icrs", "galactic"]
+    #: NSIDE PySM3 computes at; omitted is the components' native NSIDE.
+    working_nside: int | None = None
     include_polarization: bool = False
+
+    @field_validator("working_nside")
+    @classmethod
+    def validate_working_nside(cls, value: int | None) -> int | None:
+        return None if value is None else _validate_nside(value)
+
+    @override
+    def declared_healpix_frame(self) -> str | None:
+        return self.output_frame
 
     @field_validator("components", mode="before")
     @classmethod
@@ -800,8 +840,11 @@ class Pysm3SourceConfig(SkySourceConfig):
                 "components": self.components,
                 "nside": self.nside,
                 "include_polarization": self.include_polarization,
+                "output_frame": self.output_frame,
             }
         )
+        if self.working_nside is not None:
+            kwargs["working_nside"] = self.working_nside
         return self.kind, kwargs
 
 
@@ -1013,6 +1056,10 @@ class FitsImageSourceConfig(SkySourceConfig):
         kwargs.update({"filename": str(self.filename), "nside": self.nside})
         return self.kind, kwargs
 
+    @override
+    def declared_healpix_frame(self) -> str | None:
+        return "icrs"
+
 
 class TestSourcesConfig(SkySourceConfig):
     kind: Literal["test_sources"] = "test_sources"
@@ -1053,6 +1100,10 @@ class TestSourcesConfig(SkySourceConfig):
     @classmethod
     def validate_nside(cls, value: int | None) -> int | None:
         return None if value is None else _validate_nside(value)
+
+    @override
+    def declared_healpix_frame(self) -> str | None:
+        return "icrs" if self.representation == "healpix_map" else None
 
     @override
     def _build_loader_request(
@@ -1144,6 +1195,33 @@ def _validate_poisson_option(name: str, value: Any) -> Any:
     raise AssertionError(name)
 
 
+#: Canonical loader names whose output frame a document must choose.
+_DIFFUSE_LOADERS = frozenset({"diffuse_sky", "pysm3"})
+#: Canonical loaders that build ICRS HEALPix maps when asked for
+#: ``representation: healpix_map``.
+_ICRS_HEALPIX_WHEN_REQUESTED = frozenset(
+    {"poisson_confusion", "test_sources", "extragalactic_point_sources"}
+)
+
+
+def _require_diffuse_output_frame(
+    kind: str, options: Mapping[str, Any] | None, *, field_name: str
+) -> None:
+    """Reject a diffuse loader's options that do not choose its output frame."""
+    from radiosim.core.sky.registry import loader_registry
+
+    if loader_registry.resolve_name(kind) not in _DIFFUSE_LOADERS:
+        return
+    if options is not None and "output_frame" in options:
+        return
+    raise ValueError(
+        f"{field_name} for {kind!r} must set output_frame: 'icrs' (rotate the "
+        "Galactic map into ICRS at working_nside, the model's native NSIDE by "
+        "default, then average it down) or 'galactic' (keep the Galactic "
+        "pixels; average only, no interpolation). There is no default."
+    )
+
+
 def _validate_registered_options(
     kind: str,
     options: Mapping[str, Any] | None,
@@ -1196,6 +1274,20 @@ def _validate_registered_options(
             continue
         if source_name == "nside":
             validated[source_name] = _validate_nside(value)
+            continue
+        if source_name == "output_frame":
+            if value not in ("icrs", "galactic"):
+                raise ValueError(
+                    f"output_frame must be 'icrs' or 'galactic', got {value!r}"
+                )
+            validated[source_name] = value
+            continue
+        if source_name == "working_nside":
+            if value is not None and (
+                isinstance(value, bool) or not isinstance(value, int)
+            ):
+                raise ValueError("working_nside must be a power-of-two integer or null")
+            validated[source_name] = None if value is None else _validate_nside(value)
             continue
         if source_name in {"include_cmb", "include_polarization"}:
             if not isinstance(value, bool):
@@ -1365,6 +1457,19 @@ class RealisticForegroundSourceConfig(SkySourceConfig):
                 exempt=("flux_limit",),
             )
         return self
+
+    @model_validator(mode="after")
+    def require_diffuse_output_frame(self) -> RealisticForegroundSourceConfig:
+        """A registered diffuse loader needs its output frame chosen."""
+        _require_diffuse_output_frame(
+            self.diffuse, self.diffuse_kwargs, field_name="diffuse_kwargs"
+        )
+        return self
+
+    @override
+    def declared_healpix_frame(self) -> str | None:
+        frame = (self.diffuse_kwargs or {}).get("output_frame")
+        return None if frame is None else str(frame)
 
     @override
     def _build_loader_request(
@@ -1570,6 +1675,25 @@ class CustomRegisteredSourceConfig(SkySourceConfig):
     def freeze_options(cls, value: Mapping[str, Any]) -> FrozenDict:
         return _freeze_dict(value)
 
+    @model_validator(mode="after")
+    def require_diffuse_output_frame(self) -> CustomRegisteredSourceConfig:
+        """A diffuse alias (``gsm2008``, ``haslam``, ...) needs its frame."""
+        _require_diffuse_output_frame(self.kind, self.options, field_name="options")
+        return self
+
+    @override
+    def declared_healpix_frame(self) -> str | None:
+        from radiosim.core.sky.registry import loader_registry
+
+        canonical = loader_registry.resolve_name(self.kind)
+        if canonical in _DIFFUSE_LOADERS:
+            frame = self.options.get("output_frame")
+            return None if frame is None else str(frame)
+        if canonical in _ICRS_HEALPIX_WHEN_REQUESTED:
+            representation = self.options.get("representation")
+            return "icrs" if representation == "healpix_map" else None
+        return None
+
     @override
     def _build_loader_request(
         self, context: SkyLoaderRequestContext
@@ -1694,6 +1818,34 @@ class SkyModelConfig(StrictFrozenModel):
                 "Rewrite each enabled section as an entry under sky_model.sources."
             )
         return mapping
+
+    @model_validator(mode="after")
+    def require_one_healpix_frame(self) -> SkyModelConfig:
+        """Reject HEALPix sources the combination would refuse to sum.
+
+        ``prepare_sky_model`` sums HEALPix maps only in one coordinate frame,
+        so two sources whose documents fix different frames would fail after
+        loading; they are rejected here instead.
+        """
+        frames: dict[str, list[str]] = {}
+        for index, source in enumerate(self.sources):
+            frame = source.declared_healpix_frame()
+            if frame is not None:
+                frames.setdefault(frame, []).append(f"sources[{index}] ({source.kind})")
+        if len(frames) > 1:
+            listing = "; ".join(
+                f"{frame}: {', '.join(names)}"
+                for frame, names in sorted(frames.items())
+            )
+            raise ValueError(
+                "sky_model.sources build HEALPix maps in different coordinate "
+                f"frames ({listing}), and maps in different frames cannot be "
+                "combined. Give every diffuse source the same output_frame (an "
+                "ICRS map such as fits_image or a healpix_map test source needs "
+                "output_frame: icrs), or combine in Python after "
+                "radiosim.core.sky.convert_healpix_frame."
+            )
+        return self
 
     @field_validator("sources", mode="before")
     @classmethod
@@ -3488,6 +3640,7 @@ def collect_semantic_issues(config: RadioSimConfig) -> tuple[ConfigIssue, ...]:
                     )
                 )
     issues.extend(_healpix_nside_semantic_issues(config))
+    issues.extend(_healpix_frame_semantic_issues(config))
     return _ordered_issues(issues)
 
 
@@ -3554,6 +3707,44 @@ def sky_source_nside_facts(source: SkySourceConfig, index: int) -> SkySourceNsid
         requested,
         static_nside if determinable else None,
     )
+
+
+def _healpix_frame_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
+    """Reject polarized points binned into a polarized non-ICRS PySM3 map.
+
+    Under ``visibility.sky_representation: healpix_map`` the combination bins
+    point sources into the HEALPix map, and ``prepare_sky_model`` refuses to
+    bin linearly polarized point sources into a polarized map in another
+    frame than ICRS. Only a document that fixes both sides is checked here.
+    """
+    if config.visibility.sky_representation != "healpix_map":
+        return []
+    polarized_galactic = [
+        index
+        for index, source in enumerate(config.sky_model.sources)
+        if isinstance(source, Pysm3SourceConfig)
+        and source.include_polarization
+        and source.output_frame != "icrs"
+    ]
+    polarized_points = [
+        index
+        for index, source in enumerate(config.sky_model.sources)
+        if source.declares_linear_polarization()
+        and source.declared_healpix_frame() is None
+    ]
+    if not polarized_galactic or not polarized_points:
+        return []
+    return [
+        ConfigIssue(
+            "sky_model.sources",
+            "healpix_frame_polarized_binning",
+            f"sources {polarized_points} are linearly polarized point sources and "
+            f"sources {polarized_galactic} a polarized PySM3 map with "
+            "output_frame: galactic; binning ICRS point Q/U into a Galactic "
+            "polarized map is refused under sky_representation: healpix_map. Use "
+            "output_frame: icrs, or sky_representation: hybrid.",
+        )
+    ]
 
 
 def _healpix_nside_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:

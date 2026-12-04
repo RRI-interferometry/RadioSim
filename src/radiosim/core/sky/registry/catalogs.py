@@ -163,6 +163,8 @@ class DiffuseModelEntry(_CatalogBase):
             "include_cmb": "include_cmb",
             "basemap": "basemap",
             "interpolation": "interpolation",
+            "output_frame": "output_frame",
+            "working_nside": "working_nside",
         },
         description="Config field to loader kwarg mapping",
     )

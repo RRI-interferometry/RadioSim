@@ -96,13 +96,16 @@ def test_parse_sky_source_config_does_not_mutate_test_source_defaults():
 
 
 def test_registered_alias_uses_explicit_strict_options_envelope():
-    source = parse_sky_source_config({"kind": "gsm2016", "options": {"nside": 128}})
+    source = parse_sky_source_config(
+        {"kind": "gsm2016", "options": {"nside": 128, "output_frame": "galactic"}}
+    )
 
     assert isinstance(source, CustomRegisteredSourceConfig)
     kind, kwargs = source.to_loader_request()
     assert kind == "diffuse_sky"
     assert kwargs["model"] == "gsm2016"
     assert kwargs["nside"] == 128
+    assert kwargs["output_frame"] == "galactic"
 
 
 def test_registered_catalog_options_are_typed_and_frozen():
@@ -1178,12 +1181,17 @@ def test_visibility_admits_the_hybrid_solve_mode_and_its_rasterization_opt_in():
         ),
         ({"kind": "mals_dr2"}, "options.vizier_host"),
         (
-            {"kind": "realistic_foreground", "bright_catalog_flux_min_jy": 3.3},
+            {
+                "kind": "realistic_foreground",
+                "diffuse_kwargs": {"output_frame": "icrs"},
+                "bright_catalog_flux_min_jy": 3.3,
+            },
             "bright_catalog_kwargs.vizier_host",
         ),
         (
             {
                 "kind": "realistic_foreground",
+                "diffuse_kwargs": {"output_frame": "icrs"},
                 "bright_catalog_kwargs": {"max_rows": 5},
                 "bright_catalog_flux_min_jy": 3.3,
             },
@@ -1219,6 +1227,7 @@ def test_a_vizier_source_without_a_host_is_refused_by_name(
         {
             "kind": "realistic_foreground",
             "bright_catalogs": "test_sources",
+            "diffuse_kwargs": {"output_frame": "icrs"},
             "bright_catalog_flux_min_jy": 3.3,
         },
     ],
@@ -1251,6 +1260,7 @@ def test_a_source_that_loads_no_vizier_catalogue_is_not_asked_for_a_host(
         },
         {
             "kind": "realistic_foreground",
+            "diffuse_kwargs": {"output_frame": "icrs"},
             "bright_catalog_kwargs": {
                 "vizier_host": "vizier.idia.ac.za",
                 **stated("gleam_egc"),

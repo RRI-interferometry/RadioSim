@@ -23,6 +23,13 @@ from .factories import (
     create_from_freq_dict_maps,
     create_test_sources,
 )
+from .frame_conversion import (
+    convert_healpix_frame,
+    frame_rotation_matrix,
+    galactic_to_icrs_matrix,
+    rotate_linear_polarization,
+    rotate_scalar_map,
+)
 from .operations import (
     materialize_healpix_model,
     materialize_point_sources_model,
@@ -73,6 +80,12 @@ __all__ = [
     "UnionRegion",
     # subtraction
     "subtract_bright_sources",
+    # frame conversion
+    "convert_healpix_frame",
+    "frame_rotation_matrix",
+    "galactic_to_icrs_matrix",
+    "rotate_linear_polarization",
+    "rotate_scalar_map",
     # parallel loading
     "SkyLoadError",
     "SkyLoadAggregateError",

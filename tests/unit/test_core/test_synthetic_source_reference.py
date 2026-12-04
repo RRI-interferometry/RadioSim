@@ -451,6 +451,7 @@ class TestNoChannelIsUsedAsAReference:
         monkeypatch.setattr(recipe, "_load_diffuse", no_diffuse)
         with pytest.raises(ValueError, match="states no frequency for its fluxes"):
             realistic_foreground_sky(
+                diffuse_kwargs={"output_frame": "icrs"},
                 bright_catalogs="test_sources",
                 bright_catalog_kwargs={"flux_max": 20.0},
                 frequencies=np.array([150e6]),

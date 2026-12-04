@@ -119,6 +119,60 @@ Added
   and ``filter_region``. The recipe with ``test_sources`` and ``haslam`` at
   NSIDE 16 over either region now gives maps equal, element for element, to
   the build without a region.
+- **Breaking:** the diffuse loaders take a required ``output_frame``
+  (``icrs`` or ``galactic``, no default): ``load_diffuse_sky`` and
+  ``load_pysm3``, ``kind: diffuse_sky`` and ``kind: pysm3``, the diffuse
+  aliases' ``options`` (``gsm2008``, ``haslam``, ...), the
+  ``realistic_foreground`` recipe's ``diffuse_kwargs``, and ``radiosim
+  simulate --sky-model gsm`` (``--output-frame``). A source without it is
+  rejected when the document is validated; the Python loaders raise
+  ``TypeError``. ``galactic`` keeps pygdsm's and PySM3's Galactic pixels and
+  only averages them down (``healpy.ud_grade``). ``icrs`` rotates the map at
+  ``working_nside`` and then averages it down; earlier releases averaged the
+  native map down to the target NSIDE first and rotated it there.
+  ``working_nside`` (new, optional) defaults to the model's native NSIDE
+  (pygdsm's map; for PySM3 the largest ``max_nside`` of the components in
+  PySM3's ``presets.cfg``). On pygdsm's 150 MHz maps, the rms of
+  ``(map - reference) / reference``, with the reference the native map's
+  area average over each ICRS output pixel (64 x 64 samples per pixel), went
+  from 1.7e-2 to 1.8e-4 (Haslam, NSIDE 64), 2.2e-2 to 2.1e-4 (GSM2008, 64),
+  5.0e-3 to 2.7e-4 (LFSM, 64) and 1.7e-1 to 6.3e-4 (GSM2016, 64); the
+  reference's own sampling error at those NSIDEs is 4.5e-5 to 2.9e-4 rms
+  (64 against 32 samples per side). ``docs/user_guide/sky_models.rst``
+  ("Output frame") lists NSIDE 32 to 512. Every diffuse map and every
+  visibility computed from one changes; no characterization pin loads a
+  diffuse model.
+- The Galactic-to-ICRS rotation is astropy's (true ICRS), replacing healpy's
+  ``coord=["G", "C"]`` matrix, whose equatorial frame is FK5 (J2000), 1.5356e-7
+  rad (31.67 mas, astropy's FK5-to-ICRS frame bias) from ICRS.
+- PySM3's polarized and unpolarized loads give the same Stokes I. The
+  polarized path rotated I by spherical harmonics and the unpolarized one by
+  pixels; on PySM3 ``s1`` at 150 MHz and NSIDE 64 the two differed by
+  3.6e-2 rms relative (0.69 at most). Both now rotate I by pixel. Q/U are
+  rotated by spin-2 harmonics with healpy's pixel weights (``map2alm``,
+  ``rotate_alm``, ``alm2map`` at ``lmax = 3 * NSIDE - 1``): on the exact
+  l = 2 spin-2 field of a constant tensor the rotated Q/U match the field in
+  ICRS to 4.1e-13 of its peak at NSIDE 32 to 128. Fields with structure up
+  to l = 5 (20 random tensor fields times ``(a.n)**3``) come back with a
+  largest error of, in median, 1.2e-3 of the peak at NSIDE 32 (2.4e-3 at
+  worst), 5.4e-4 at 64 (2.2e-3) and 2.3e-4 at 128 (6.9e-4), largest near the
+  poles. healpy
+  publishes no pixel-weight file below NSIDE 32 and there proceeds without
+  weights (with a logged warning): the l = 2 field then rotates to 3.9e-3 of
+  its peak at NSIDE 16.
+- ``convert_healpix_frame(model, "icrs" | "galactic", working_nside=None)``
+  converts a loaded full-sky HEALPix map between the two frames (pixel
+  rotation for I and V, spin-2 harmonic rotation for Q/U, Planck Stokes I in
+  intensity), so a Galactic map can be combined with ICRS components. The
+  rotation primitives ``rotate_scalar_map``, ``rotate_linear_polarization``,
+  ``galactic_to_icrs_matrix`` and ``frame_rotation_matrix`` are exported from
+  ``radiosim.core.sky``.
+- A document whose sources fix HEALPix maps in two frames (a Galactic diffuse
+  source with an ICRS one, a ``fits_image`` or a ``healpix_map`` test
+  source) is rejected at validation instead of failing in
+  ``prepare_sky_model`` after loading; ``radiosim validate`` reports
+  polarized point sources binned into a polarized Galactic PySM3 map under
+  ``healpix_map`` as ``healpix_frame_polarized_binning``.
 
 - **Breaking:** ``jones.T.mapping_function`` (``niell`` or ``simple``) is
   required, with no default; a ``T`` block without it is rejected at schema
@@ -809,6 +863,106 @@ Changed
 
 Fixed
 ^^^^^
+
+- **Breaking:** every Rayleigh-Jeans conversion between jansky and kelvin now
+  multiplies by one factor rounded once, so the same value converts to the same
+  bits at every site. ``rayleigh_jeans_factor`` (Jy per K) and the new
+  ``rayleigh_jeans_kelvin_per_jansky`` (K per Jy, with an exact unit scale)
+  evaluate ``2 k_B nu^2 Omega / c^2`` and its inverse in exact rational
+  arithmetic from the exact SI c and k_B, the float64 frequency and solid angle
+  taken as exact, and round once. The sites that use them:
+  ``flux_density_to_brightness_temp`` and ``brightness_temp_to_flux_density``
+  (and through them ``HealpixData(i_unit="Jy/sr")``, point-source binning,
+  bright-source subtraction and the extragalactic loader), the FITS loader, the
+  skyh5 loaders (``pyradiosky_file``, ``skyh5_multifile``), HEALPix combination
+  and the HEALPix visibility solver. Jy to K is never computed as ``1 /
+  rayleigh_jeans_factor`` any more (point binning and HEALPix combination did).
+  The Planck formulas are unchanged.
+
+  Sample for all numbers here, unless stated: 1000 frequencies ``10**uniform(7,
+  11)`` Hz (``default_rng(105)``), each with its own 192 values, 192000 in all,
+  drawn as ``lognormal(0, 4, (1000, 192))`` times ``choice([-1, 1], (1000,
+  192))`` from one ``default_rng(1050)``, float64; errors are in ulp of the
+  correctly rounded result, against mpmath at 200 bits. Before, Jy/sr to K
+  differed between sites, all at 1 sr: ``flux_density_to_brightness_temp``
+  differed from the skyh5 conversion in 109734 of 192000 values (at most 4
+  ulp), the FITS Q/U/V row in 109307. Against the exact value, Jy to K at 1 sr
+  was up to 3.70 ulp off (mean 0.68), Jy to K at an NSIDE-64 pixel up to 4.13
+  and K to Jy there up to 3.75 (``brightness_temp_to_flux_density``) and 3.95
+  (times ``rayleigh_jeans_factor``). Now 0 of 192000 differ between the sites,
+  and the same four are at most 1.44, 1.46, 1.43 and 1.43 ulp off (means 0.34
+  to 0.35), within the 1.5 ulp that two roundings allow.
+
+  A unit's scale now enters that factor exactly. Astropy hands a scale over as
+  a rounded float (``kJy/sr`` as 1000.0000000000001, ``Jy/deg2`` as
+  ``(180/pi)**2`` rounded); the parser rebuilds it from astropy's own unit
+  definitions as a rational times a power of pi and falls back to astropy's
+  float only when it cannot. Before, the skyh5 conversion took a scale that is
+  not a power of ten as exact; worst error over every fifth frequency of the
+  sample and its first 50 values, before and after: ``Jy/deg2`` 1.63 and 1.41
+  ulp, ``MJy/deg2`` 1.84 and 1.44, ``mJy/arcsec2`` 2.26 and 1.25,
+  ``Jy/arcmin2`` 2.70 and 1.45, ``kJy/arcmin2`` 4.51 and 1.32 (mean 2.44 and
+  0.36, none of its values correctly rounded before), ``Jy/mas2`` 2.95 and
+  1.36, ``0.3 Jy/sr`` 1.66 and 1.33. The FITS loader applies the scale through
+  the factor too, for Rayleigh-Jeans rows, so for those rows the scale now acts
+  after reprojection instead of before; temperature units and a Planck Stokes-I
+  row are still scaled before reprojection. For a prefixed unit this moves a
+  pixel where the bilinear interpolation nearly cancels by more than the
+  rounding of the factor: one signed 32 x 32 image (``normal(0, 1)``,
+  ``default_rng(54)``, NSIDE 32, float64) moved by up to 84 ulp (1.1e-14
+  relative) in ``mJy/beam``, 28 to 62 ulp in ``kJy/sr``, ``mJy/sr``,
+  ``Jy/deg2`` and ``kJy/arcmin2``, and 2 ulp in ``Jy/sr``; at most 5.3e-16 of
+  the map's largest value in every case. A unit whose rebuilt scale disagrees
+  with astropy's by more than 4 ulp keeps astropy's value and warns (none of
+  the units tried does).
+
+  Converted values change in the last bits: over the sample, Jy/sr to K
+  (``flux_density_to_brightness_temp`` at 1 sr) in 109734 of 192000 values by
+  at most 4 ulp (5.8e-16 relative), K to Jy at an NSIDE-64 pixel in 114207 by
+  at most 4 ulp, the FITS Q/U/V row function at that pixel in 115991 by at most
+  5 ulp, a ``kJy/arcmin2`` skyh5 map in 191978 by at most 5 ulp (7.0e-16). A
+  map stored in float32 can move by one float32 ulp in a pixel whose kelvin
+  value lies that close to a float32 rounding midpoint. The HEALPix visibility
+  solver multiplies by the new factor, so its visibilities change in the last
+  bits too: five characterization pins of the ``healpix_scalar`` and
+  ``healpix_polarized`` workloads moved by at most 4.1e-16 relative, in 12 to
+  23 of 48 cube cells with the HEALPix maps of the earlier ``standard`` preset
+  and in 12 to 24 with the float64 maps of ``double``, on osx-arm64 under
+  Python 3.11 and 3.12, and were re-recorded there; their ``linux-64-py311``
+  and ``osx-64-py311`` cells are not re-measured yet. With the float64 maps of
+  ``double``, the eight extragalactic HEALPix draw pins (full sky and cone,
+  box and union regions, isotropic and clustered) moved too, by at most 2 ulp
+  (3.9e-16 relative), and were re-recorded on osx-arm64 under both Pythons;
+  rounded to float32 their maps are unchanged. Round trips K to Jy to K are not exact, as before.
+  ``flux_density_to_brightness_temp`` and ``brightness_temp_to_flux_density``
+  with ``dtype=np.float32`` now multiply the float32 values by the float64
+  factor in float64 and round the product once to float32; before, they
+  computed in float32. Over 38400 values ``lognormal(0, 4)``
+  (``default_rng(3)``) at 150 MHz and 1e-4 sr, Jy to K moved in 18356 values by
+  at most 2 float32 ulp and K to Jy in 25003 by at most 4. No caller in
+  RadioSim passes ``dtype=np.float32``.
+
+  API changes: ``ParsedBrightnessUnit`` takes ``exact_scale`` (an
+  ``ExactScale``, ``rational * pi**pi_power``) and ``scale`` is that value
+  rounded once (1000.0 for ``kJy/sr``, ``kJy/beam``, ``PJy/sr`` 1e15 and
+  ``W/(m2 Hz sr)`` 1e26, which were one ulp off).
+  ``surface_brightness_to_kelvin`` takes an ``ExactScale``, and
+  ``healpix_flux_row_to_brightness_temp`` takes one as ``scale``. Both factors,
+  and so the Rayleigh-Jeans branches of both converters, raise ``ValueError``
+  for a frequency or solid angle that is not finite and positive. Before, the
+  arithmetic returned: at a zero frequency or solid angle 0 for K to Jy (and
+  for ``rayleigh_jeans_factor``) and ``inf`` for Jy to K; at an infinite
+  frequency or solid angle ``inf`` for K to Jy (and for the factor) and 0 for
+  Jy to K; ``nan`` for a NaN input; at a negative frequency, including -0 and
+  -inf, the same value as at its absolute value; and at a negative solid angle,
+  including -0 and -inf, the value with its sign flipped (so -0, -inf or a
+  negative number). The Planck branches of the two converters do not check.
+  ``HealpixData`` with a ``Jy/sr`` map and such a frequency still reports the
+  frequency axis, not the conversion.
+
+  Not changed: pyuvsim does not convert a Jy/sr HEALPix sky to kelvin at all
+  (it multiplies by the pixel area and stays in Jy), so no kelvin route
+  reproduces its jansky per pixel bit for bit.
 
 - **Breaking:** the phase path is ``float64`` under every precision setting, and
   the precision presets are renamed by content. Before, the ``fast`` preset

@@ -2487,6 +2487,11 @@ _WORKLOAD_SHAPES: dict[str, tuple[int, ...]] = {
 # float64 (owner decision D08); the cube changed by at most 3e-8 of its peak.
 # Their linux-64 and osx-64 cells still hold the values measured before that
 # change and will fail on those platforms until re-measured there.
+# The same HEALPix osx-arm64 cells were re-measured again (two fresh processes
+# each, py311 and py312) when every Rayleigh-Jeans factor became correctly
+# rounded (exact rational arithmetic, one rounding): the cubes moved by at most
+# 4.1e-16 relative, in 12 to 24 of 48 cells; their linux-64 and osx-64 cells
+# were not re-measured for this change either.
 _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "healpix_polarized": {
         "linux-64-py311": (
@@ -2497,10 +2502,10 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "b2d0acec456ce806dc7a4a9030b155e19b35a19926ab0e2e59edc18a664580f3",
         ),
         "osx-arm64-py311": (
-            "24a1c0a847226da6f40de5f8ce15faea40a7ec35d9bea1723530e52209c7b352",
+            "e5244ce6af81c48977a120a5098b9b8f548873c36a00d6bce8652654535faf85",
         ),
         "osx-arm64-py312": (
-            "faa26c259124e50dc1a712ca393b3dd923d6ea3dd0369fb69aaae6c1f7e6ff17",
+            "ae98fef801cc5122d25a70bd56dd3f1827706248fcada5090d7a796340aa97a4",
         ),
     },
     "healpix_scalar": {
@@ -2511,10 +2516,10 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "faa5b00af524da277d3ba66147c48aaf725677242a61177edec2e491849d28f0",
         ),
         "osx-arm64-py311": (
-            "0b256bd1317a8a71e1ba5c4e339d5f79afbef7414e44467319b38cb70cc53b46",
+            "408d7ab12270eb8697ae0f26858190061adc079de5dfd43eca9f1f21daf256a8",
         ),
         "osx-arm64-py312": (
-            "a23c911393d46acb61be0f778392b6c2a21c2615b41f86310fc8639556e6537a",
+            "ff314251a3af1e806fe76f5ddd56fca80aaa4c18ee2d4597cca786e29c6b8953",
         ),
     },
     "heterogeneous_receptor_bases": {
@@ -2691,6 +2696,11 @@ _GAUSSIAN_PRE_PROJECTION_DIGESTS: dict[str, tuple[str, ...]] = {
 # float64 (owner decision D08); the cube changed by at most 3e-8 of its peak.
 # Their linux-64 and osx-64 cells still hold the values measured before that
 # change and will fail on those platforms until re-measured there.
+# The same HEALPix osx-arm64 cells were re-measured again (two fresh processes
+# each, py311 and py312) when every Rayleigh-Jeans factor became correctly
+# rounded (exact rational arithmetic, one rounding): the cubes moved by at most
+# 4.1e-16 relative, in 12 to 24 of 48 cells; their linux-64 and osx-64 cells
+# were not re-measured for this change either.
 _POLARIZED_TRANSPORT_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "healpix_polarized": {
         "linux-64-py311": (
@@ -2700,10 +2710,10 @@ _POLARIZED_TRANSPORT_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "2709c4d948ddf2876fc4153b4a8ced70e17d127231fdb211e87ef97807845207",
         ),
         "osx-arm64-py311": (
-            "67c09536f5b2bb2a11b17ea663141b670088781fc87e22849387b16f35fa8f48",
+            "009727420ead51b273dc4893f9daa2f7e3b056a0407515744addae0d56c82657",
         ),
         "osx-arm64-py312": (
-            "48bd5be0daf693720053f6e4b419192ea288927f8743737836ac3bc6a9e29cba",
+            "3fb0030fadb629ea99a5c28594f24d434e9936f411bd2afeaa2f209f6ee33c6d",
         ),
     },
     "heterogeneous_receptor_bases": {
@@ -2949,21 +2959,26 @@ def test_corrected_polarized_transport_pre_exact_taper_fingerprints(
 # float64 (owner decision D08); the cube changed by at most 3e-8 of its peak.
 # Their linux-64 and osx-64 cells still hold the values measured before that
 # change and will fail on those platforms until re-measured there.
+# The same HEALPix osx-arm64 cells were re-measured again (two fresh processes
+# each, py311 and py312) when every Rayleigh-Jeans factor became correctly
+# rounded (exact rational arithmetic, one rounding): the cubes moved by at most
+# 4.1e-16 relative, in 12 to 24 of 48 cells; their linux-64 and osx-64 cells
+# were not re-measured for this change either.
 _EXACT_TAPER_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "healpix_polarized": {
         "osx-arm64-py311": (
-            "4b0f9c6fdaa61e2474fe222f64250dcccfd4737421d2094d59f0997dc98bf8a0",
+            "6a40c8c4d3796a384235e15aacfdabaaad75d448a75a0a2a3369f2be206edfd5",
         ),
         "osx-arm64-py312": (
-            "f7279ffd844ffa5ecef48a905bc1d4169af54dcb53068dee832c2b35ce8afac1",
+            "fef7a21adecd7a299b38202f8eacb0383e88183dd166a430f689734b7c5fc9a2",
         ),
     },
     "healpix_scalar": {
         "osx-arm64-py311": (
-            "40edefefe2b32c81a3f840a6e1c9abf1edd03608004b45b15a8cf0c0ae413ff1",
+            "4bf09426b15c2db94868e5f11832cb14ce88cd42e827d3fb182ab6b0317721b1",
         ),
         "osx-arm64-py312": (
-            "cb0c99de942f1ea7d94bf39246c297444656cf0bf75a3b102d97ab3fb71d60ee",
+            "77f811b3b40aa1d1e257b33ea636a27c6e0b5e071d92798c728a3cf6cff9a178",
         ),
     },
     "heterogeneous_receptor_bases": {
