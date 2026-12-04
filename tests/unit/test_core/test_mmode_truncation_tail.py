@@ -201,8 +201,8 @@ def test_tier_one_c_refuses_a_frame_singular_inside_the_beam(
     assert low < record.horizon_free_truncation_jy < high
     assert record.horizon_free_truncation_jy > record.horizon_free_truncation_limit_jy
     assert record.horizon_free_tail_factor < record.horizon_free_tail_factor_floor
-    assert record.horizon_free_tail_factor_floor == pytest.approx(
-        max((record.truncation_lcheck / lmax) ** TAIL_ORDER, TAIL_FACTOR_MINIMUM)
+    assert record.horizon_free_tail_factor_floor == max(
+        (record.truncation_lcheck / lmax) ** TAIL_ORDER, TAIL_FACTOR_MINIMUM
     )
     assert record.pass_ is False
     message = str(MModeTruncationGateFailed(record))
@@ -254,7 +254,7 @@ def test_a_polarized_celestial_run_is_refused_before_a_result_exists(
         mmode_mapping(tmp_path, frame="celestial"), base_dir=tmp_path
     )
     with pytest.raises(MModeTruncationGateFailed) as raised:
-        simulator.run(progress=False)
+        _ = simulator.run(progress=False)
     message = str(raised.value)
     assert "the horizon-free harmonic sum has not converged at lmax=16" in message
     assert "raise execution.mmode.lmax or use execution.simulator='rime'" in message

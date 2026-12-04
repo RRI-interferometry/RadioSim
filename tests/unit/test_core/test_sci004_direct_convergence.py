@@ -163,7 +163,7 @@ def test_the_two_tier_gate_evaluator_and_its_v4_surface_hold_today() -> None:
     # A ragged operand set is a rejection, not a silently broadcast comparison.
     raised = None
     try:
-        evaluate_two_tier_gate(
+        _ = evaluate_two_tier_gate(
             **{**operands, "quadrature_shell_cube": operands["mmode_cube"][:1]},
             deficit_max_quarter_jy=0.4,
             deficit_max_half_jy=0.2,
@@ -183,12 +183,12 @@ def test_tier_one_c_passes_a_residual_within_the_tier_one_a_limit() -> None:
         deficit_max_half_jy=0.2,
     )
     mapping = record.as_mapping()
-    assert mapping["horizon_free_truncation_jy"] == pytest.approx(5e-9, rel=1e-6)
+    assert math.isclose(mapping["horizon_free_truncation_jy"], 5e-9, rel_tol=1e-6)
     assert (
         mapping["horizon_free_truncation_limit_jy"]
         == (mapping["horizon_free_shell_max_limit_jy"])
     )
-    assert mapping["horizon_free_tail_factor"] == pytest.approx(1.0, rel=1e-6)
+    assert math.isclose(mapping["horizon_free_tail_factor"], 1.0, rel_tol=1e-6)
     assert mapping["horizon_free_tail_factor_floor"] == (24 / 16) ** (
         HORIZON_FREE_TAIL_ORDER
     )
@@ -214,22 +214,27 @@ def test_tier_one_c_floor_never_falls_below_its_minimum() -> None:
     """At a large ``lmax`` the order floor tends to ``1.125**6``; the minimum holds."""
     from radiosim.core.mmode.solver import evaluate_two_tier_gate
 
-    operands = {**_synthetic_cubes(), "truncation_lmax": 64, "truncation_lcheck": 72}
+    operands: dict[str, Any] = {
+        **_synthetic_cubes(),
+        "truncation_lmax": 64,
+        "truncation_lcheck": 72,
+    }
     record = evaluate_two_tier_gate(
         **operands, deficit_max_quarter_jy=0.4, deficit_max_half_jy=0.2
     )
     assert (72 / 64) ** HORIZON_FREE_TAIL_ORDER < HORIZON_FREE_TAIL_FACTOR_MINIMUM
     assert record.horizon_free_tail_factor_floor == HORIZON_FREE_TAIL_FACTOR_MINIMUM
+    slow_operands: dict[str, Any] = {
+        **_synthetic_cubes(truncation=1e-3, truncation_check=1e-3 / 4.0),
+        "truncation_lmax": 64,
+        "truncation_lcheck": 72,
+    }
     slow = evaluate_two_tier_gate(
-        **{
-            **_synthetic_cubes(truncation=1e-3, truncation_check=1e-3 / 4.0),
-            "truncation_lmax": 64,
-            "truncation_lcheck": 72,
-        },
+        **slow_operands,
         deficit_max_quarter_jy=0.4,
         deficit_max_half_jy=0.2,
     )
-    assert slow.horizon_free_tail_factor == pytest.approx(4.0, rel=1e-6)
+    assert math.isclose(slow.horizon_free_tail_factor, 4.0, rel_tol=1e-6)
     assert slow.pass_ is False
 
 
