@@ -1245,8 +1245,8 @@ class _ShortDipoleEfieldEvaluator:
     ``J_native[f] = (-za_component[f], +az_component[f])``, written out here
     in the beam's own real width rather than through a ``complex128``
     intermediate.  The beam runtime composes ``E = C^dagger Rot(chi) J_native
-    R(psi(s))``, ``Rot(chi)`` turning the dipole pair to the receptor's feed
-    rotation.  Below the horizon the response is exactly zero.  The pattern is
+    R(psi(s))``, ``Rot(chi)`` turning the dipole pair by the antenna's
+    orientation angle ``chi``.  Below the horizon the response is exactly zero.  The pattern is
     achromatic.
     """
 

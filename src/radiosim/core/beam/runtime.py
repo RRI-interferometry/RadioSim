@@ -338,12 +338,12 @@ _FULL_EFIELD_NORMALIZATION = "uvbeam_peak_common_v1"
 _FULL_EFIELD_SUBSET_VERSION = "sci005-stage3-full-efield-v1"
 
 #: The analytic short dipole's literals in the same two plan fields: its
-#: pattern is unit at the zenith for both feeds and generated, not loaded.
+#: pattern is unit at the zenith for both dipoles and generated, not loaded.
 _SHORT_DIPOLE_NORMALIZATION = "short_dipole_unit_zenith_v1"
 _SHORT_DIPOLE_SUBSET_VERSION = "radiosim.short_dipole_full_efield.v1"
 
 
-def _dipole_feed_rotation(chi_rad: float, dtype: np.dtype[Any]) -> np.ndarray:
+def _dipole_pair_rotation(chi_rad: float, dtype: np.dtype[Any]) -> np.ndarray:
     """Return ``Rot(chi)``, which turns the east/north dipole pair to ``chi``.
 
     A receptor at feed rotation ``chi`` has its ``X`` dipole along the ground
@@ -1675,7 +1675,7 @@ class BeamSystem:
             native = host_result
             if efield_plan.normalization == _SHORT_DIPOLE_NORMALIZATION:
                 native = (
-                    _dipole_feed_rotation(
+                    _dipole_pair_rotation(
                         efield_plan.feed_rotation_rad, np.dtype(host_result.dtype)
                     )
                     @ host_result
@@ -1934,7 +1934,7 @@ def _efield_receptor_expectations(
                 "beams: canonical antenna "
                 f"number={antenna_id.number}, name={antenna_id.name!r} is assigned "
                 "the analytic 'short_dipole' beam but its resolved receptor basis "
-                f"is {receptor.basis!r}. A short dipole pair is a linear feed; set "
+                f"is {receptor.basis!r}. A short dipole pair is linearly polarized; set "
                 "the antenna's receptors basis to 'linear'."
             )
         expectations[canonical] = _EfieldReceptorExpectation(

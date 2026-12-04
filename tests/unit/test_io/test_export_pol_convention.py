@@ -163,6 +163,8 @@ def run(tmp_path_factory: pytest.TempPathFactory) -> SimpleNamespace:
     )
     simulator = Simulator.from_mapping(
         {
+            # A sky with Stokes Q and U must name the receptor frame.
+            "receptors": {"frame": "celestial"},
             "instrument": {
                 "source": {
                     "kind": "layout_file",

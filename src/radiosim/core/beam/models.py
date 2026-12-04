@@ -445,7 +445,7 @@ class ResolvedShortDipoleBeamModel(_ResolvedValue):
     tangent plane of the incoming direction, which is non-orthogonal and of
     unequal norm off the principal planes.  No parameter: the pattern is
     achromatic and independent of the antenna diameter, and is ``1`` at the
-    zenith for both feeds.
+    zenith for both dipoles.
     """
 
     kind: Literal["short_dipole"]

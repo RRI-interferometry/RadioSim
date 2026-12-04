@@ -274,9 +274,25 @@ def test_empty_override_is_rejected():
         )
 
     assert (
-        "receptors.overrides[0] must set at least one of 'basis' or "
-        "'feed_rotation_deg'" in str(error.value)
+        "receptors.overrides[0] must set at least one of 'basis', "
+        "'feed_rotation_deg' or 'parked_feed_angle_deg'" in str(error.value)
     )
+
+
+def test_override_with_only_a_parked_feed_angle_is_accepted():
+    config = ReceptorsConfig.model_validate(
+        {
+            "frame": "ludwig3",
+            "overrides": [
+                {
+                    "antenna": {"kind": "number", "number": 3},
+                    "parked_feed_angle_deg": 12.5,
+                }
+            ],
+        }
+    )
+
+    assert config.overrides[0].parked_feed_angle_deg == 12.5
 
 
 @pytest.mark.parametrize(
