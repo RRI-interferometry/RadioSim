@@ -990,11 +990,11 @@ def test_late_load_failure_publishes_nothing_and_retry_reloads_every_handler(
         },
         {
             "kind": "analytical_illumination",
-            "illumination": {"kind": "corrugated_horn"},
+            "illumination": {"kind": "corrugated_horn", "pattern": "feed"},
         },
         {
             "kind": "numerical_illumination",
-            "illumination": {"kind": "open_waveguide"},
+            "illumination": {"kind": "open_waveguide", "pattern": "aperture"},
         },
     ],
 )

@@ -1136,18 +1136,21 @@ def _resolve_illumination(
             "corrugated_horn",
             illumination.focal_ratio,
             illumination.q,
+            illumination.pattern,
         )
     if isinstance(illumination, beam_input.OpenWaveguideIlluminationConfig):
         return resolved_beams.ResolvedOpenWaveguideIllumination(
             "open_waveguide",
             illumination.focal_ratio,
             illumination.b_over_lambda,
+            illumination.pattern,
         )
     if isinstance(illumination, beam_input.DipoleGroundPlaneIlluminationConfig):
         return resolved_beams.ResolvedDipoleGroundPlaneIllumination(
             "dipole_ground_plane",
             illumination.focal_ratio,
             illumination.height_wavelengths,
+            illumination.pattern,
         )
     raise TypeError(f"unsupported illumination type {type(illumination).__name__}")
 
@@ -1159,7 +1162,7 @@ def _resolve_reflector(
         return resolved_beams.ResolvedPrimeFocusReflector("prime_focus")
     if isinstance(reflector, beam_input.CassegrainReflectorConfig):
         return resolved_beams.ResolvedCassegrainReflector(
-            "cassegrain", reflector.magnification
+            "cassegrain", reflector.magnification, reflector.secondary_diameter_m
         )
     raise TypeError(f"unsupported reflector type {type(reflector).__name__}")
 
