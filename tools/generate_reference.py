@@ -8,8 +8,13 @@ rather than restated:
 ``loaders``
     The sky-loader registry: canonical names, aliases and the options each
     alias binds, representations, category, network services, every config
-    option with the loader's own default, and the named VizieR row
-    selections with the one a load uses when none is stated.
+    option with whether a load needs it (``true``, ``false``, ``"depends on
+    kind"`` or ``"unknown"``, see :func:`_loader_options`), the loader's
+    default and, for a kind with a typed config model, the config default,
+    each where it is not ``None``, and the named VizieR row
+    selections with the one a load uses when none is stated. A ``None``
+    signature default is not emitted: many loaders use it to mean "must be
+    stated".
 ``solvers``
     The simulator registry (``rime``, ``mmode``) with each strategy's declared
     capabilities, the cross-field config rules that tie a document to one
@@ -39,6 +44,7 @@ import ast
 import importlib
 import inspect
 import json
+import re
 import sys
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
@@ -132,18 +138,117 @@ def _first_sentence(text: str) -> str:
     return flat
 
 
+def _stated_conventions(definition: Any) -> dict[str, list[str]]:
+    """Option -> the kinds whose catalogue load refuses to run without it.
+
+    Read from ``missing_catalogue_options``, the check config resolution and
+    the catalogue loaders apply: each kind (the loader name and every alias)
+    is asked what a load stating nothing lacks, and an option counts when
+    one of its messages says ``<option> is required``. Conventions required
+    only under another option's value (``missing_spectral_index`` under
+    ``spectral_index: catalogue``, say) are not asked for by an empty load and
+    so do not appear here.
+    """
+    from radiosim.core.sky.loaders.vizier.conventions import (
+        catalogue_entry_for_kind,
+        missing_catalogue_options,
+    )
+
+    required: dict[str, list[str]] = {}
+    for kind in (definition.name, *definition.aliases):
+        entry = catalogue_entry_for_kind(kind, {})
+        if entry is None:
+            continue
+        messages = missing_catalogue_options(entry, {})
+        for config_key in definition.config_fields.values():
+            pattern = re.compile(rf"(?:^|[\s:]){re.escape(config_key)} is required")
+            if any(pattern.search(message) for message in messages):
+                required.setdefault(config_key, []).append(kind)
+    return required
+
+
+def _typed_source_models() -> dict[str, Any]:
+    """Loader kind -> the typed ``sky_model.sources`` model that parses it.
+
+    Read from ``radiosim.io.config``: every ``SkySourceConfig`` subclass whose
+    ``kind`` field has a literal default. Other kinds are parsed by
+    ``CustomRegisteredSourceConfig`` from the loader's own signature.
+    """
+    from radiosim.io import config as config_module
+
+    models: dict[str, Any] = {}
+    for value in vars(config_module).values():
+        if not (
+            inspect.isclass(value)
+            and issubclass(value, config_module.SkySourceConfig)
+            and "kind" in value.model_fields
+        ):
+            continue
+        kind = value.model_fields["kind"].default
+        if isinstance(kind, str):
+            models[kind] = value
+    return models
+
+
 def _loader_options(definition: Any) -> list[dict[str, Any]]:
-    """Every config option of one loader with the loader's own default."""
+    """Every config option of one loader: whether a load needs it, and its default.
+
+    ``required`` is what the code enforces, never inferred from a ``None``
+    default alone (many loaders use ``None`` to mean "must be stated"):
+
+    - ``true`` when the loader signature has no default
+      (``required_by: "loader signature"``), or when the catalogue
+      conventions check refuses a load stating nothing, under every kind of
+      this loader, without it (``required_by: "catalogue conventions"``);
+    - ``"depends on kind"`` when the conventions check asks for it under only
+      some of the loader's kinds stating nothing, listed in ``required_for``
+      (another option, such as ``release``, can select the same catalogue);
+    - ``true`` also when the typed ``sky_model.sources`` model of this kind
+      requires the field (``required_by: "config model"``);
+    - ``false`` when the signature gives a default other than ``None``;
+    - ``"unknown"`` otherwise: the signature default is ``None``, which a
+      loader may treat as "not given, optional" or refuse in its body, for
+      example only under another option's value.
+
+    ``loader_default`` is the loader function's own default and
+    ``config_default`` the typed config model's (a document of that ``kind``
+    gets the latter); each is emitted only when it is not ``None``.
+    """
     signature = inspect.signature(definition.loader)
+    model = _typed_source_models().get(definition.name)
+    model_fields: dict[str, Any] = {} if model is None else dict(model.model_fields)
+    conventions = _stated_conventions(definition)
+    kinds = [definition.name, *definition.aliases]
     options: list[dict[str, Any]] = []
     for argument, config_key in definition.config_fields.items():
         parameter = signature.parameters.get(argument)
         entry: dict[str, Any] = {"config_key": config_key, "argument": argument}
-        if parameter is None or parameter.default is inspect.Parameter.empty:
+        default = inspect.Parameter.empty if parameter is None else parameter.default
+        required_for = conventions.get(config_key, [])
+        if default is inspect.Parameter.empty:
             entry["required"] = True
-        else:
+            entry["required_by"] = "loader signature"
+        elif required_for and len(required_for) == len(kinds):
+            entry["required"] = True
+            entry["required_by"] = "catalogue conventions"
+        elif required_for:
+            entry["required"] = "depends on kind"
+            entry["required_by"] = "catalogue conventions"
+            entry["required_for"] = required_for
+        elif config_key in model_fields and model_fields[config_key].is_required():
+            entry["required"] = True
+            entry["required_by"] = "config model"
+        elif default is not None:
             entry["required"] = False
-            entry["default"] = _json_value(parameter.default)
+        else:
+            entry["required"] = "unknown"
+        if default is not inspect.Parameter.empty and default is not None:
+            entry["loader_default"] = _json_value(default)
+        field = model_fields.get(config_key)
+        if field is not None and not field.is_required():
+            config_default = field.get_default(call_default_factory=True)
+            if config_default is not None:
+                entry["config_default"] = _json_value(config_default)
         path_kind = definition.path_options.get(argument)
         if path_kind is not None:
             entry["path_kind"] = path_kind

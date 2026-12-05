@@ -5012,43 +5012,42 @@
         {
           "argument": "flux_limit",
           "config_key": "flux_limit",
-          "default": null,
-          "required": false
+          "required": true,
+          "required_by": "catalogue conventions"
         },
         {
           "argument": "flux_quantity",
           "config_key": "flux_quantity",
-          "default": null,
-          "required": false
+          "required": true,
+          "required_by": "catalogue conventions"
         },
         {
           "argument": "max_rows",
           "config_key": "max_rows",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "allow_full_catalog",
           "config_key": "allow_full_catalog",
-          "default": false,
+          "loader_default": false,
           "required": false
         },
         {
           "argument": "vizier_host",
           "config_key": "vizier_host",
-          "required": true
+          "required": true,
+          "required_by": "loader signature"
         },
         {
           "argument": "spectral_index",
           "config_key": "spectral_index",
-          "default": null,
-          "required": false
+          "required": true,
+          "required_by": "catalogue conventions"
         },
         {
           "argument": "fixed_spectral_index",
           "config_key": "fixed_spectral_index",
-          "default": null,
-          "required": false
+          "required": "unknown"
         }
       ],
       "output_mode": "point_only",
@@ -5069,31 +5068,29 @@
           "argument": "filename",
           "config_key": "filename",
           "path_kind": "file",
-          "required": true
+          "required": true,
+          "required_by": "loader signature"
         },
         {
           "argument": "flux_limit",
           "config_key": "flux_limit",
-          "default": 0.0,
+          "loader_default": 0.0,
           "required": false
         },
         {
           "argument": "plain_angle_unit",
           "config_key": "plain_angle_unit",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "empty_field_convention",
           "config_key": "empty_field_convention",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "polarization_spectrum",
           "config_key": "polarization_spectrum",
-          "default": null,
-          "required": false
+          "required": "unknown"
         }
       ],
       "output_mode": "point_only",
@@ -5145,44 +5142,43 @@
       "options": [
         {
           "argument": "model",
+          "config_default": "gsm2008",
           "config_key": "model",
-          "default": "gsm2008",
+          "loader_default": "gsm2008",
           "required": false
         },
         {
           "argument": "nside",
+          "config_default": 64,
           "config_key": "nside",
-          "default": 32,
+          "loader_default": 32,
           "required": false
         },
         {
           "argument": "include_cmb",
           "config_key": "include_cmb",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "basemap",
           "config_key": "basemap",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "interpolation",
           "config_key": "interpolation",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "output_frame",
           "config_key": "output_frame",
-          "required": true
+          "required": true,
+          "required_by": "loader signature"
         },
         {
           "argument": "working_nside",
           "config_key": "working_nside",
-          "default": null,
-          "required": false
+          "required": "unknown"
         }
       ],
       "output_mode": "healpix_only",
@@ -5211,7 +5207,7 @@
         {
           "argument": "flux_range_jy",
           "config_key": "flux_range_jy",
-          "default": [
+          "loader_default": [
             0.01,
             0.1
           ],
@@ -5220,19 +5216,19 @@
         {
           "argument": "reference_frequency",
           "config_key": "reference_frequency",
-          "default": 150000000.0,
+          "loader_default": 150000000.0,
           "required": false
         },
         {
           "argument": "dn_ds",
           "config_key": "dn_ds",
-          "default": "gervasi2008_150mhz",
+          "loader_default": "gervasi2008_150mhz",
           "required": false
         },
         {
           "argument": "spectral_index_dist",
           "config_key": "spectral_index_dist",
-          "default": [
+          "loader_default": [
             -0.681,
             0.5
           ],
@@ -5241,43 +5237,41 @@
         {
           "argument": "clustering_amp",
           "config_key": "clustering_amp",
-          "default": 0.0078,
+          "loader_default": 0.0078,
           "required": false
         },
         {
           "argument": "clustering_gamma",
           "config_key": "clustering_gamma",
-          "default": 0.821,
+          "loader_default": 0.821,
           "required": false
         },
         {
           "argument": "clustering_lmax",
           "config_key": "clustering_lmax",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "representation",
           "config_key": "representation",
-          "default": "point_sources",
+          "loader_default": "point_sources",
           "required": false
         },
         {
           "argument": "nside",
           "config_key": "nside",
-          "default": 64,
+          "loader_default": 64,
           "required": false
         },
         {
           "argument": "seed",
           "config_key": "seed",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "max_sources",
           "config_key": "max_sources",
-          "default": 20000000,
+          "loader_default": 20000000,
           "required": false
         }
       ],
@@ -5300,48 +5294,44 @@
           "argument": "filename",
           "config_key": "filename",
           "path_kind": "file",
-          "required": true
+          "required": true,
+          "required_by": "loader signature"
         },
         {
           "argument": "representation",
           "config_key": "representation",
-          "required": true
+          "required": true,
+          "required_by": "loader signature"
         },
         {
           "argument": "nside",
           "config_key": "nside",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "resampling",
           "config_key": "resampling",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "resolution_limit",
           "config_key": "resolution_limit",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "output_frame",
           "config_key": "output_frame",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "polarization_reference",
           "config_key": "polarization_reference",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "beam_convolved",
           "config_key": "beam_convolved",
-          "default": null,
-          "required": false
+          "required": "unknown"
         }
       ],
       "output_mode": "polymorphic",
@@ -5389,55 +5379,55 @@
         {
           "argument": "flux_limit",
           "config_key": "flux_limit",
-          "default": null,
-          "required": false
+          "required": true,
+          "required_by": "catalogue conventions"
         },
         {
           "argument": "flux_quantity",
           "config_key": "flux_quantity",
-          "default": null,
-          "required": false
+          "required": true,
+          "required_by": "catalogue conventions"
         },
         {
           "argument": "catalog",
+          "config_default": "gleam_egc",
           "config_key": "catalog",
-          "default": "gleam_egc",
+          "loader_default": "gleam_egc",
           "required": false
         },
         {
           "argument": "max_rows",
           "config_key": "max_rows",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "allow_full_catalog",
+          "config_default": false,
           "config_key": "allow_full_catalog",
-          "default": false,
+          "loader_default": false,
           "required": false
         },
         {
           "argument": "vizier_host",
           "config_key": "vizier_host",
-          "required": true
+          "required": true,
+          "required_by": "loader signature"
         },
         {
           "argument": "spectral_index",
           "config_key": "spectral_index",
-          "default": null,
-          "required": false
+          "required": true,
+          "required_by": "catalogue conventions"
         },
         {
           "argument": "fixed_spectral_index",
           "config_key": "fixed_spectral_index",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "missing_spectral_index",
           "config_key": "missing_spectral_index",
-          "default": null,
-          "required": false
+          "required": "unknown"
         }
       ],
       "output_mode": "point_only",
@@ -5472,49 +5462,50 @@
         {
           "argument": "flux_limit",
           "config_key": "flux_limit",
-          "default": null,
-          "required": false
+          "required": true,
+          "required_by": "catalogue conventions"
         },
         {
           "argument": "flux_quantity",
           "config_key": "flux_quantity",
-          "default": null,
-          "required": false
+          "required": true,
+          "required_by": "catalogue conventions"
         },
         {
           "argument": "release",
+          "config_default": "dr2",
           "config_key": "release",
-          "default": "dr2",
+          "loader_default": "dr2",
           "required": false
         },
         {
           "argument": "max_rows",
           "config_key": "max_rows",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "allow_full_catalog",
+          "config_default": false,
           "config_key": "allow_full_catalog",
-          "default": false,
+          "loader_default": false,
           "required": false
         },
         {
           "argument": "vizier_host",
           "config_key": "vizier_host",
-          "required": true
+          "required": true,
+          "required_by": "loader signature"
         },
         {
           "argument": "spectral_index",
           "config_key": "spectral_index",
-          "default": null,
-          "required": false
+          "required": true,
+          "required_by": "catalogue conventions"
         },
         {
           "argument": "fixed_spectral_index",
           "config_key": "fixed_spectral_index",
-          "default": null,
-          "required": false
+          "required": "unknown"
         }
       ],
       "output_mode": "point_only",
@@ -5549,85 +5540,85 @@
         {
           "argument": "flux_limit",
           "config_key": "flux_limit",
-          "default": null,
-          "required": false
+          "required": true,
+          "required_by": "catalogue conventions"
         },
         {
           "argument": "flux_quantity",
           "config_key": "flux_quantity",
-          "default": null,
-          "required": false
+          "required": true,
+          "required_by": "catalogue conventions"
         },
         {
           "argument": "release",
+          "config_default": "dr2",
           "config_key": "release",
-          "default": "dr2",
+          "loader_default": "dr2",
           "required": false
         },
         {
           "argument": "max_rows",
           "config_key": "max_rows",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "allow_full_catalog",
+          "config_default": false,
           "config_key": "allow_full_catalog",
-          "default": false,
+          "loader_default": false,
           "required": false
         },
         {
           "argument": "vizier_host",
           "config_key": "vizier_host",
-          "required": true
+          "required": true,
+          "required_by": "loader signature"
         },
         {
           "argument": "row_selection",
           "config_key": "row_selection",
-          "default": null,
-          "required": false
+          "required": true,
+          "required_by": "catalogue conventions"
         },
         {
           "argument": "coverage_noise_ratio",
           "config_key": "coverage_noise_ratio",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "winner_noise_ratio",
           "config_key": "winner_noise_ratio",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "flagged_pointings",
           "config_key": "flagged_pointings",
-          "default": null,
-          "required": false
+          "required": "depends on kind",
+          "required_by": "catalogue conventions",
+          "required_for": [
+            "mals_dr1"
+          ]
         },
         {
           "argument": "max_pointing_noise_ujy",
           "config_key": "max_pointing_noise_ujy",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "spectral_index",
           "config_key": "spectral_index",
-          "default": null,
-          "required": false
+          "required": true,
+          "required_by": "catalogue conventions"
         },
         {
           "argument": "fixed_spectral_index",
           "config_key": "fixed_spectral_index",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "missing_spectral_index",
           "config_key": "missing_spectral_index",
-          "default": null,
-          "required": false
+          "required": "unknown"
         }
       ],
       "output_mode": "point_only",
@@ -5649,55 +5640,53 @@
         {
           "argument": "flux_limit",
           "config_key": "flux_limit",
-          "default": null,
-          "required": false
+          "required": true,
+          "required_by": "catalogue conventions"
         },
         {
           "argument": "flux_quantity",
           "config_key": "flux_quantity",
-          "default": null,
-          "required": false
+          "required": true,
+          "required_by": "catalogue conventions"
         },
         {
           "argument": "max_rows",
           "config_key": "max_rows",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "allow_full_catalog",
           "config_key": "allow_full_catalog",
-          "default": false,
+          "loader_default": false,
           "required": false
         },
         {
           "argument": "vizier_host",
           "config_key": "vizier_host",
-          "required": true
+          "required": true,
+          "required_by": "loader signature"
         },
         {
           "argument": "source_sizes",
           "config_key": "source_sizes",
-          "default": null,
-          "required": false
+          "required": true,
+          "required_by": "catalogue conventions"
         },
         {
           "argument": "size_upper_limits",
           "config_key": "size_upper_limits",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "spectral_index",
           "config_key": "spectral_index",
-          "default": null,
-          "required": false
+          "required": true,
+          "required_by": "catalogue conventions"
         },
         {
           "argument": "fixed_spectral_index",
           "config_key": "fixed_spectral_index",
-          "default": null,
-          "required": false
+          "required": "unknown"
         }
       ],
       "output_mode": "point_only",
@@ -5722,47 +5711,47 @@
         {
           "argument": "flux_range_jy",
           "config_key": "flux_range_jy",
-          "required": true
+          "required": true,
+          "required_by": "loader signature"
         },
         {
           "argument": "reference_frequency",
           "config_key": "reference_frequency",
-          "required": true
+          "required": true,
+          "required_by": "loader signature"
         },
         {
           "argument": "dn_ds",
           "config_key": "dn_ds",
-          "default": "franzen2019_gleam_154mhz",
+          "loader_default": "franzen2019_gleam_154mhz",
           "required": false
         },
         {
           "argument": "area_sr",
           "config_key": "area_sr",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "representation",
           "config_key": "representation",
-          "default": "point_sources",
+          "loader_default": "point_sources",
           "required": false
         },
         {
           "argument": "nside",
           "config_key": "nside",
-          "default": 64,
+          "loader_default": 64,
           "required": false
         },
         {
           "argument": "seed",
           "config_key": "seed",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "spectral_index_dist",
           "config_key": "spectral_index_dist",
-          "default": [
+          "loader_default": [
             -0.8,
             0.2
           ],
@@ -5793,43 +5782,43 @@
           "argument": "filename",
           "config_key": "filename",
           "path_kind": "file",
-          "required": true
+          "required": true,
+          "required_by": "loader signature"
         },
         {
           "argument": "filetype",
           "config_key": "filetype",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "flux_limit",
           "config_key": "flux_limit",
-          "default": 0.0,
+          "loader_default": 0.0,
           "required": false
         },
         {
           "argument": "reference_frequency_hz",
           "config_key": "reference_frequency_hz",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "spectral_loss_policy",
+          "config_default": "warn",
           "config_key": "spectral_loss_policy",
-          "default": "warn",
+          "loader_default": "warn",
           "required": false
         },
         {
           "argument": "file_temperature_law",
+          "config_default": "rayleigh_jeans",
           "config_key": "file_temperature_law",
-          "default": "rayleigh_jeans",
+          "loader_default": "rayleigh_jeans",
           "required": false
         },
         {
           "argument": "cmb_temperature_k",
           "config_key": "cmb_temperature_k",
-          "default": null,
-          "required": false
+          "required": "unknown"
         }
       ],
       "output_mode": "polymorphic",
@@ -5851,32 +5840,35 @@
       "options": [
         {
           "argument": "components",
+          "config_default": "s1",
           "config_key": "components",
-          "default": "s1",
+          "loader_default": "s1",
           "required": false
         },
         {
           "argument": "nside",
+          "config_default": 64,
           "config_key": "nside",
-          "default": 64,
+          "loader_default": 64,
           "required": false
         },
         {
           "argument": "include_polarization",
+          "config_default": false,
           "config_key": "include_polarization",
-          "default": false,
+          "loader_default": false,
           "required": false
         },
         {
           "argument": "output_frame",
           "config_key": "output_frame",
-          "required": true
+          "required": true,
+          "required_by": "loader signature"
         },
         {
           "argument": "working_nside",
           "config_key": "working_nside",
-          "default": null,
-          "required": false
+          "required": "unknown"
         }
       ],
       "output_mode": "healpix_only",
@@ -5917,44 +5909,45 @@
         {
           "argument": "flux_limit",
           "config_key": "flux_limit",
-          "default": null,
-          "required": false
+          "required": true,
+          "required_by": "catalogue conventions"
         },
         {
           "argument": "band",
+          "config_default": "low",
           "config_key": "band",
-          "default": "low",
+          "loader_default": "low",
           "required": false
         },
         {
           "argument": "table",
           "config_key": "table",
-          "default": null,
-          "required": false
+          "required": true,
+          "required_by": "catalogue conventions"
         },
         {
           "argument": "flux_quantity",
           "config_key": "flux_quantity",
-          "default": null,
-          "required": false
+          "required": true,
+          "required_by": "catalogue conventions"
         },
         {
           "argument": "max_rows",
+          "config_default": 1000000,
           "config_key": "max_rows",
-          "default": 1000000,
+          "loader_default": 1000000,
           "required": false
         },
         {
           "argument": "spectral_index",
           "config_key": "spectral_index",
-          "default": null,
-          "required": false
+          "required": true,
+          "required_by": "catalogue conventions"
         },
         {
           "argument": "fixed_spectral_index",
           "config_key": "fixed_spectral_index",
-          "default": null,
-          "required": false
+          "required": "unknown"
         }
       ],
       "output_mode": "point_only",
@@ -5976,49 +5969,54 @@
       "options": [
         {
           "argument": "diffuse",
+          "config_default": "haslam",
           "config_key": "diffuse",
-          "default": "haslam",
+          "loader_default": "haslam",
           "required": false
         },
         {
           "argument": "diffuse_kwargs",
           "config_key": "diffuse_kwargs",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "bright_catalogs",
+          "config_default": "gleam",
           "config_key": "bright_catalogs",
-          "default": "gleam",
+          "loader_default": "gleam",
           "required": false
         },
         {
           "argument": "bright_catalog_kwargs",
           "config_key": "bright_catalog_kwargs",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "bright_catalog_flux_min_jy",
           "config_key": "bright_catalog_flux_min_jy",
-          "required": true
+          "required": true,
+          "required_by": "loader signature"
         },
         {
           "argument": "confusion_flux_range_jy",
           "config_key": "confusion_flux_range_jy",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "confusion_dn_ds",
+          "config_default": "franzen2019_gleam_154mhz",
           "config_key": "confusion_dn_ds",
-          "default": "franzen2019_gleam_154mhz",
+          "loader_default": "franzen2019_gleam_154mhz",
           "required": false
         },
         {
           "argument": "confusion_spectral_index_dist",
+          "config_default": [
+            -0.8,
+            0.2
+          ],
           "config_key": "confusion_spectral_index_dist",
-          "default": [
+          "loader_default": [
             -0.8,
             0.2
           ],
@@ -6026,26 +6024,28 @@
         },
         {
           "argument": "nside",
+          "config_default": 128,
           "config_key": "nside",
-          "default": 128,
+          "loader_default": 128,
           "required": false
         },
         {
           "argument": "include_cmb",
+          "config_default": false,
           "config_key": "include_cmb",
-          "default": false,
+          "loader_default": false,
           "required": false
         },
         {
           "argument": "seed",
           "config_key": "seed",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "mixed_model_policy",
+          "config_default": "error",
           "config_key": "mixed_model_policy",
-          "default": "error",
+          "loader_default": "error",
           "required": false
         }
       ],
@@ -6071,40 +6071,37 @@
         {
           "argument": "file_glob",
           "config_key": "file_glob",
-          "default": null,
           "path_kind": "glob",
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "filenames",
           "config_key": "filenames",
-          "default": null,
           "path_kind": "file_list",
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "brightness_conversion",
           "config_key": "brightness_conversion",
-          "default": "rayleigh-jeans",
+          "loader_default": "rayleigh-jeans",
           "required": false
         },
         {
           "argument": "reference_frequency_hz",
           "config_key": "reference_frequency_hz",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "file_temperature_law",
+          "config_default": "rayleigh_jeans",
           "config_key": "file_temperature_law",
-          "default": "rayleigh_jeans",
+          "loader_default": "rayleigh_jeans",
           "required": false
         },
         {
           "argument": "cmb_temperature_k",
           "config_key": "cmb_temperature_k",
-          "default": null,
-          "required": false
+          "required": "unknown"
         }
       ],
       "output_mode": "polymorphic",
@@ -6127,49 +6124,48 @@
         {
           "argument": "flux_limit",
           "config_key": "flux_limit",
-          "default": null,
-          "required": false
+          "required": true,
+          "required_by": "catalogue conventions"
         },
         {
           "argument": "flux_quantity",
           "config_key": "flux_quantity",
-          "default": null,
-          "required": false
+          "required": true,
+          "required_by": "catalogue conventions"
         },
         {
           "argument": "max_rows",
           "config_key": "max_rows",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "allow_full_catalog",
           "config_key": "allow_full_catalog",
-          "default": false,
+          "loader_default": false,
           "required": false
         },
         {
           "argument": "vizier_host",
           "config_key": "vizier_host",
-          "required": true
+          "required": true,
+          "required_by": "loader signature"
         },
         {
           "argument": "source_sizes",
           "config_key": "source_sizes",
-          "default": null,
-          "required": false
+          "required": true,
+          "required_by": "catalogue conventions"
         },
         {
           "argument": "spectral_index",
           "config_key": "spectral_index",
-          "default": null,
-          "required": false
+          "required": true,
+          "required_by": "catalogue conventions"
         },
         {
           "argument": "fixed_spectral_index",
           "config_key": "fixed_spectral_index",
-          "default": null,
-          "required": false
+          "required": "unknown"
         }
       ],
       "output_mode": "point_only",
@@ -6199,86 +6195,87 @@
       "options": [
         {
           "argument": "num_sources",
+          "config_default": 100,
           "config_key": "num_sources",
-          "default": 100,
+          "loader_default": 100,
           "required": false
         },
         {
           "argument": "distribution",
+          "config_default": "uniform",
           "config_key": "distribution",
-          "default": "uniform",
+          "loader_default": "uniform",
           "required": false
         },
         {
           "argument": "seed",
           "config_key": "seed",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "flux_min",
           "config_key": "flux_min",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "flux_max",
           "config_key": "flux_max",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "dec_deg",
           "config_key": "dec_deg",
-          "default": -30.0,
+          "loader_default": -30.0,
           "required": false
         },
         {
           "argument": "dec_range_deg",
           "config_key": "dec_range_deg",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "spectral_index",
           "config_key": "spectral_index",
-          "default": 0.0,
+          "loader_default": 0.0,
           "required": false
         },
         {
           "argument": "reference_frequency_hz",
           "config_key": "reference_frequency_hz",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "representation",
+          "config_default": "point_sources",
           "config_key": "representation",
-          "default": "point_sources",
+          "loader_default": "point_sources",
           "required": false
         },
         {
           "argument": "nside",
           "config_key": "nside",
-          "default": 64,
+          "loader_default": 64,
           "required": false
         },
         {
           "argument": "polarization_fraction",
+          "config_default": 0.0,
           "config_key": "polarization_fraction",
-          "default": 0.0,
+          "loader_default": 0.0,
           "required": false
         },
         {
           "argument": "polarization_angle_deg",
+          "config_default": 0.0,
           "config_key": "polarization_angle_deg",
-          "default": 0.0,
+          "loader_default": 0.0,
           "required": false
         },
         {
           "argument": "stokes_v_fraction",
+          "config_default": 0.0,
           "config_key": "stokes_v_fraction",
-          "default": 0.0,
+          "loader_default": 0.0,
           "required": false
         }
       ],
@@ -6302,61 +6299,58 @@
         {
           "argument": "flux_limit",
           "config_key": "flux_limit",
-          "default": null,
-          "required": false
+          "required": true,
+          "required_by": "catalogue conventions"
         },
         {
           "argument": "flux_quantity",
           "config_key": "flux_quantity",
-          "default": null,
-          "required": false
+          "required": true,
+          "required_by": "catalogue conventions"
         },
         {
           "argument": "max_rows",
           "config_key": "max_rows",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "allow_full_catalog",
           "config_key": "allow_full_catalog",
-          "default": false,
+          "loader_default": false,
           "required": false
         },
         {
           "argument": "vizier_host",
           "config_key": "vizier_host",
-          "required": true
+          "required": true,
+          "required_by": "loader signature"
         },
         {
           "argument": "source_sizes",
           "config_key": "source_sizes",
-          "default": null,
-          "required": false
+          "required": true,
+          "required_by": "catalogue conventions"
         },
         {
           "argument": "resolved_test",
           "config_key": "resolved_test",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "resolved_error_multiple",
           "config_key": "resolved_error_multiple",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "spectral_index",
           "config_key": "spectral_index",
-          "default": null,
-          "required": false
+          "required": true,
+          "required_by": "catalogue conventions"
         },
         {
           "argument": "fixed_spectral_index",
           "config_key": "fixed_spectral_index",
-          "default": null,
-          "required": false
+          "required": "unknown"
         }
       ],
       "output_mode": "point_only",
@@ -6378,61 +6372,60 @@
         {
           "argument": "flux_limit",
           "config_key": "flux_limit",
-          "default": null,
-          "required": false
+          "required": true,
+          "required_by": "catalogue conventions"
         },
         {
           "argument": "flux_quantity",
           "config_key": "flux_quantity",
-          "default": null,
-          "required": false
+          "required": true,
+          "required_by": "catalogue conventions"
         },
         {
           "argument": "max_rows",
           "config_key": "max_rows",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "allow_full_catalog",
           "config_key": "allow_full_catalog",
-          "default": false,
+          "loader_default": false,
           "required": false
         },
         {
           "argument": "vizier_host",
           "config_key": "vizier_host",
-          "required": true
+          "required": true,
+          "required_by": "loader signature"
         },
         {
           "argument": "row_selection",
           "config_key": "row_selection",
-          "default": null,
-          "required": false
+          "required": true,
+          "required_by": "catalogue conventions"
         },
         {
           "argument": "load_duplicate_partners",
           "config_key": "load_duplicate_partners",
-          "default": false,
+          "loader_default": false,
           "required": false
         },
         {
           "argument": "source_sizes",
           "config_key": "source_sizes",
-          "default": null,
-          "required": false
+          "required": true,
+          "required_by": "catalogue conventions"
         },
         {
           "argument": "spectral_index",
           "config_key": "spectral_index",
-          "default": null,
-          "required": false
+          "required": true,
+          "required_by": "catalogue conventions"
         },
         {
           "argument": "fixed_spectral_index",
           "config_key": "fixed_spectral_index",
-          "default": null,
-          "required": false
+          "required": "unknown"
         }
       ],
       "output_mode": "point_only",
@@ -6454,43 +6447,42 @@
         {
           "argument": "flux_limit",
           "config_key": "flux_limit",
-          "default": null,
-          "required": false
+          "required": true,
+          "required_by": "catalogue conventions"
         },
         {
           "argument": "flux_quantity",
           "config_key": "flux_quantity",
-          "default": null,
-          "required": false
+          "required": true,
+          "required_by": "catalogue conventions"
         },
         {
           "argument": "max_rows",
           "config_key": "max_rows",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "allow_full_catalog",
           "config_key": "allow_full_catalog",
-          "default": false,
+          "loader_default": false,
           "required": false
         },
         {
           "argument": "vizier_host",
           "config_key": "vizier_host",
-          "required": true
+          "required": true,
+          "required_by": "loader signature"
         },
         {
           "argument": "spectral_index",
           "config_key": "spectral_index",
-          "default": null,
-          "required": false
+          "required": true,
+          "required_by": "catalogue conventions"
         },
         {
           "argument": "fixed_spectral_index",
           "config_key": "fixed_spectral_index",
-          "default": null,
-          "required": false
+          "required": "unknown"
         }
       ],
       "output_mode": "point_only",
@@ -6512,49 +6504,48 @@
         {
           "argument": "flux_limit",
           "config_key": "flux_limit",
-          "default": null,
-          "required": false
+          "required": true,
+          "required_by": "catalogue conventions"
         },
         {
           "argument": "flux_quantity",
           "config_key": "flux_quantity",
-          "default": null,
-          "required": false
+          "required": true,
+          "required_by": "catalogue conventions"
         },
         {
           "argument": "max_rows",
           "config_key": "max_rows",
-          "default": null,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "allow_full_catalog",
           "config_key": "allow_full_catalog",
-          "default": false,
+          "loader_default": false,
           "required": false
         },
         {
           "argument": "vizier_host",
           "config_key": "vizier_host",
-          "required": true
+          "required": true,
+          "required_by": "loader signature"
         },
         {
           "argument": "row_selection",
           "config_key": "row_selection",
-          "default": null,
-          "required": false
+          "required": true,
+          "required_by": "catalogue conventions"
         },
         {
           "argument": "spectral_index",
           "config_key": "spectral_index",
-          "default": null,
-          "required": false
+          "required": true,
+          "required_by": "catalogue conventions"
         },
         {
           "argument": "fixed_spectral_index",
           "config_key": "fixed_spectral_index",
-          "default": null,
-          "required": false
+          "required": "unknown"
         }
       ],
       "output_mode": "point_only",
