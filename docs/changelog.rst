@@ -9,6 +9,44 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **Breaking: UVFITS writes an antenna written ``fixed``, with a warning**
+  (queue row 143, owner answer R7-2: "allow it with warning"). This reverses
+  the UVFITS refusal added by queue row 96 and moved before the run by queue
+  row 142 (both below). An antenna is written ``fixed`` under
+  ``receptors.frame`` ``ludwig3`` (a fixed mount, or an alt-az or Nasmyth dish
+  parked at the zenith), with a full-efield beam (a fixed mount), and with a
+  fixed mount when no frame is named. ``Simulator.check_result_format``,
+  ``radiosim validate`` (for an instrument it resolves) and the UVFITS writer
+  now give ``radiosim.io.standard_visibility.UvfitsFixedMountWarning``
+  instead of raising ``FormatRepresentationError``. It says that pyuvdata
+  writes ``MNTSTA`` 7 and reads it back as ``fixed``, while CASA 6.7.6
+  ``importuvfits`` reads ``MNTSTA`` 7 as ``ALT-AZ+BWG-L``, so a file meant for
+  CASA should be a Measurement Set (which records ``fixed``). One export gives
+  one warning: ``check_result_format`` gives it when it was called for the
+  run, and ``save`` then silences the writer's copy, as for
+  ``UvfitsAntennaNumberWarning``; otherwise the writer gives it. Measured on
+  three antennas, one 120 MHz channel, a 200 s sample, feed rotation 10
+  degrees and parked angle 25 degrees, in five runs (``ludwig3`` on a fixed
+  mount, on a parked alt-az dish and on a parked Nasmyth-right dish; a fixed
+  mount with no frame and an unpolarized sky; ``short_dipole`` on a fixed
+  mount): before, ``check_result_format`` and ``save`` refused all five; now
+  each passes the check with one warning, saves with none more, and the
+  file's ``AIPS AN`` table, read with Astropy, holds ``MNTSTA`` 7 for every
+  antenna and ``POLAA``/``POLAB`` of 100/10, 125/35 and 215/125 degrees, the
+  written angles exactly. pyuvdata 3.2.1 reads every antenna back as
+  ``fixed`` with feed angles at most 4.1e-8 rad from the written ones, which
+  is the float32 rounding of the radian values pyuvdata stores. In config
+  mode, a ``ludwig3`` run on a ``uvfits`` dataset layout whose antennas are
+  ``fixed`` gave one warning and wrote its file. Unchanged: the refusal of
+  ``ludwig3`` with a pointing offset that moves the boresight (both formats)
+  and the Measurement Set path. ``export_feed_failures`` loses its first
+  argument (the format) and returns that one rule for both formats; new
+  helpers ``uvfits_fixed_mount_antennas`` and ``warn_uvfits_fixed_mounts`` in
+  the same module. For a dataset layout, the "Not checked" list of
+  ``radiosim validate`` now reads "export feed metadata (a ludwig3 boresight
+  moved by a pointing offset)" and, for UVFITS, also names "the UVFITS
+  fixed-mount warning".
+
 - **Guide for AI agents using RadioSim** (queue item 52, owner request):
   :doc:`agent_guide`, linked from the documentation index and the README, for
   an agent that writes, validates and runs configurations rather than
@@ -284,7 +322,8 @@ Added
 
   - **Feed metadata before the run.** ``Simulator.check_result_format`` (which
     ``simulate`` and config mode call) now applies the two feed-metadata
-    refusals of the Measurement Set and UVFITS writers: a
+    refusals of the Measurement Set and UVFITS writers (the first is now a
+    warning; queue row 143, above): a
     UVFITS export of an antenna written ``fixed`` (``receptors.frame``
     ``ludwig3``, a full-efield beam, or a fixed mount with no frame named), and
     a ``ludwig3`` boresight moved by ``beams.pointing`` (Measurement Set and
@@ -535,7 +574,8 @@ Added
     written convention (Astropy geometry) within 2.97e-9 rad in twelve
     frame-and-mount cases, and is at least 0.137 rad off under every other
     convention; the old ``fixed`` ``(pi/2, 0)`` missed by up to 1.22 rad.
-  - **Refused.** UVFITS refuses an antenna written ``fixed``: CASA 6.7.6
+  - **Refused.** (The UVFITS half is now a warning; queue row 143, above.)
+    UVFITS refuses an antenna written ``fixed``: CASA 6.7.6
     ``importuvfits`` reads pyuvdata's ``MNTSTA`` 7 as ``ALT-AZ+BWG-L``. Both
     formats refuse ``ludwig3`` with a pointing offset that moves the boresight.
   - **Label order.** ``export_feed_label_order`` (``x_east`` or ``x_north``)
