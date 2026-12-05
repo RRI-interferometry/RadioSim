@@ -109,7 +109,7 @@
       },
       "AnalyticalIlluminationBeamModelConfig": {
         "additionalProperties": false,
-        "description": "Analytically derived circular-aperture illumination.",
+        "description": "Analytically derived circular-aperture illumination.\n\nAn approximation: it takes one number from the illumination formula (the\ndish field at the rim) and assumes ``taper_profile`` in between.  The\nloaded handler reports the gap to the true dish field; see\n``numerical_illumination`` for the model faithful to the formula.",
         "properties": {
           "illumination": {
             "discriminator": {
@@ -267,7 +267,7 @@
       },
       "AntennaPointingOffsetConfig": {
         "additionalProperties": false,
-        "description": "One authored per-antenna pointing override.\n\nAn entry whose two angles are both zero is the explicit way to say that this\nantenna is perfectly pointed while the array-wide default is not.",
+        "description": "One authored per-antenna pointing override, in a named form.\n\nThe form and its fields are those of :class:`PointingOffsetConfig`.  An\nentry whose two angles are both zero is the explicit way to say that this\nantenna is perfectly pointed while the array-wide default is not.",
         "properties": {
           "antenna": {
             "discriminator": {
@@ -288,22 +288,73 @@
             "title": "Antenna"
           },
           "azimuth_offset_deg": {
-            "default": 0.0,
-            "maximum": 180.0,
-            "minimum": -180.0,
-            "title": "Azimuth Offset Deg",
-            "type": "number"
+            "anyOf": [
+              {
+                "maximum": 180.0,
+                "minimum": -180.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Azimuth Offset Deg"
+          },
+          "declination_offset_deg": {
+            "anyOf": [
+              {
+                "maximum": 180.0,
+                "minimum": -180.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Declination Offset Deg"
           },
           "elevation_offset_deg": {
-            "default": 0.0,
-            "maximum": 90.0,
-            "minimum": -90.0,
-            "title": "Elevation Offset Deg",
-            "type": "number"
+            "anyOf": [
+              {
+                "maximum": 90.0,
+                "minimum": -90.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Elevation Offset Deg"
+          },
+          "form": {
+            "enum": [
+              "azimuth_tilt",
+              "hour_angle_declination"
+            ],
+            "title": "Form",
+            "type": "string"
+          },
+          "hour_angle_offset_deg": {
+            "anyOf": [
+              {
+                "maximum": 180.0,
+                "minimum": -180.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Hour Angle Offset Deg"
           }
         },
         "required": [
-          "antenna"
+          "antenna",
+          "form"
         ],
         "title": "AntennaPointingOffsetConfig",
         "type": "object"
@@ -331,7 +382,10 @@
             "title": "Antenna"
           },
           "convention": {
-            "const": "cotton_uson_exact_v1",
+            "enum": [
+              "cotton_uson_exact_v1",
+              "differential_pointing_exact_v1"
+            ],
             "title": "Convention",
             "type": "string"
           },
@@ -1173,7 +1227,7 @@
       },
       "CassegrainReflectorConfig": {
         "additionalProperties": false,
-        "description": "Cassegrain reflector parameters.",
+        "description": "Cassegrain reflector parameters.\n\n``magnification`` maps the pair to its equivalent paraboloid of focal\nlength ``magnification * F``.  ``secondary_diameter_m`` is the diameter of\nthe second mirror; it is required, and its central shadow turns the lit\nprimary into a ring.  It must be smaller than every assigned antenna's\ndiameter, which beam-assignment resolution checks.",
         "properties": {
           "kind": {
             "const": "cassegrain",
@@ -1185,10 +1239,16 @@
             "exclusiveMinimum": 1.0,
             "title": "Magnification",
             "type": "number"
+          },
+          "secondary_diameter_m": {
+            "exclusiveMinimum": 0.0,
+            "title": "Secondary Diameter M",
+            "type": "number"
           }
         },
         "required": [
-          "magnification"
+          "magnification",
+          "secondary_diameter_m"
         ],
         "title": "CassegrainReflectorConfig",
         "type": "object"
@@ -1462,6 +1522,14 @@
             "title": "Kind",
             "type": "string"
           },
+          "pattern": {
+            "enum": [
+              "feed",
+              "aperture"
+            ],
+            "title": "Pattern",
+            "type": "string"
+          },
           "q": {
             "default": 1.15,
             "exclusiveMinimum": 0.0,
@@ -1469,6 +1537,9 @@
             "type": "number"
           }
         },
+        "required": [
+          "pattern"
+        ],
         "title": "CorrugatedHornIlluminationConfig",
         "type": "object"
       },
@@ -1657,7 +1728,7 @@
       },
       "DipoleGroundPlaneIlluminationConfig": {
         "additionalProperties": false,
-        "description": "Dipole-over-ground-plane illumination parameters.",
+        "description": "Dipole-over-ground-plane illumination parameters.\n\n``height_wavelengths`` lies in ``(0, 0.5)``: at half a wavelength the\npattern has a null on axis, so it has no on-axis normalization.",
         "properties": {
           "focal_ratio": {
             "default": 0.4,
@@ -1667,6 +1738,7 @@
           },
           "height_wavelengths": {
             "default": 0.25,
+            "exclusiveMaximum": 0.5,
             "exclusiveMinimum": 0.0,
             "title": "Height Wavelengths",
             "type": "number"
@@ -1676,8 +1748,19 @@
             "default": "dipole_ground_plane",
             "title": "Kind",
             "type": "string"
+          },
+          "pattern": {
+            "enum": [
+              "feed",
+              "aperture"
+            ],
+            "title": "Pattern",
+            "type": "string"
           }
         },
+        "required": [
+          "pattern"
+        ],
         "title": "DipoleGroundPlaneIlluminationConfig",
         "type": "object"
       },
@@ -3363,8 +3446,19 @@
             "default": "open_waveguide",
             "title": "Kind",
             "type": "string"
+          },
+          "pattern": {
+            "enum": [
+              "feed",
+              "aperture"
+            ],
+            "title": "Pattern",
+            "type": "string"
           }
         },
+        "required": [
+          "pattern"
+        ],
         "title": "OpenWaveguideIlluminationConfig",
         "type": "object"
       },
@@ -3479,23 +3573,76 @@
       },
       "PointingOffsetConfig": {
         "additionalProperties": false,
-        "description": "The array-wide default deterministic pointing offset.\n\n``azimuth_offset_deg`` rotates the beam frame about the local vertical,\nNorth through East; ``elevation_offset_deg`` then tilts the boresight away\nfrom the zenith. For RadioSim's zenith-pointed beams the boresight lands at\ntopocentric azimuth ``azimuth_offset_deg`` and zenith angle\n``elevation_offset_deg``, so the peak moves by exactly that great-circle\nangle and a pure azimuth offset moves it not at all.",
+        "description": "The array-wide default deterministic pointing offset, in a named form.\n\n``form`` is required: it states how the two angles are meant, so nothing\nis guessed.\n\n``azimuth_tilt`` (every mount)\n    ``azimuth_offset_deg`` turns the dish about the local vertical, North\n    through East; ``elevation_offset_deg`` then tilts the boresight that\n    far away from the zenith.  The boresight lands at topocentric azimuth\n    ``azimuth_offset_deg`` and zenith angle ``elevation_offset_deg``, so the\n    peak moves by exactly that great-circle angle and a pure azimuth offset\n    moves it not at all.  On an equatorial mount the boresight is converted\n    to hour angle and declination and the dish is turned by its own axes.\n``hour_angle_declination`` (equatorial mounts only)\n    ``hour_angle_offset_deg`` turns the dish about its polar axis, west\n    positive; ``declination_offset_deg`` tilts it about its declination\n    axis, toward the celestial pole positive.  The boresight lands at hour\n    angle ``hour_angle_offset_deg`` and declination\n    ``latitude + declination_offset_deg``.\n\nA field of the other form is rejected.  An omitted angle of the stated form\nis zero.",
         "properties": {
           "azimuth_offset_deg": {
-            "default": 0.0,
-            "maximum": 180.0,
-            "minimum": -180.0,
-            "title": "Azimuth Offset Deg",
-            "type": "number"
+            "anyOf": [
+              {
+                "maximum": 180.0,
+                "minimum": -180.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Azimuth Offset Deg"
+          },
+          "declination_offset_deg": {
+            "anyOf": [
+              {
+                "maximum": 180.0,
+                "minimum": -180.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Declination Offset Deg"
           },
           "elevation_offset_deg": {
-            "default": 0.0,
-            "maximum": 90.0,
-            "minimum": -90.0,
-            "title": "Elevation Offset Deg",
-            "type": "number"
+            "anyOf": [
+              {
+                "maximum": 90.0,
+                "minimum": -90.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Elevation Offset Deg"
+          },
+          "form": {
+            "enum": [
+              "azimuth_tilt",
+              "hour_angle_declination"
+            ],
+            "title": "Form",
+            "type": "string"
+          },
+          "hour_angle_offset_deg": {
+            "anyOf": [
+              {
+                "maximum": 180.0,
+                "minimum": -180.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Hour Angle Offset Deg"
           }
         },
+        "required": [
+          "form"
+        ],
         "title": "PointingOffsetConfig",
         "type": "object"
       },
@@ -4055,6 +4202,12 @@
             "title": "Flux Unit",
             "type": "string"
           },
+          "frequency_match_tolerance_hz": {
+            "default": 1.0,
+            "minimum": 0.0,
+            "title": "Frequency Match Tolerance Hz",
+            "type": "number"
+          },
           "mixed_model_policy": {
             "default": "error",
             "enum": [
@@ -4571,10 +4724,13 @@
       },
       "SquintRecordConfig": {
         "additionalProperties": false,
-        "description": "One complete authored native-feed squint record.\n\nThe nominal pointing is the midpoint of the two native feeds, so\n``per_feed_offset_deg_at_reference`` is the displacement of **one** hand and\nthe total feed-to-feed separation is twice it.  The mechanical position\nangle describes the physical off-axis feed location, measured North through\nEast in the antenna beam frame; it is not the electrical\n``receptors.*.feed_rotation_deg`` used to build ``C``.\n\nThe Cotton/Uson frequency law is exact\n(``delta(nu) = asin[(nu_ref / nu) sin delta_ref]``); the small-angle\n``1/nu`` limit is documentation, not the production law.",
+        "description": "One complete authored native-feed squint record.\n\nThe nominal pointing is the midpoint of the two native feeds, so\n``per_feed_offset_deg_at_reference`` is the displacement of **one** hand and\nthe total feed-to-feed separation is twice it.  The mechanical position\nangle describes the physical off-axis feed location, measured North through\nEast in the dish body frame (for a Nasmyth mount, at zero elevation); it is\nnot the electrical ``receptors.*.feed_rotation_deg`` used to build ``C``.\n\n``convention`` names the effect and must match the feed pair:\n``cotton_uson_exact_v1`` for circular feeds (``r``/``l``; the Uson-Cotton\nbeam squint, Stokes I into V) and ``differential_pointing_exact_v1`` for\nlinear feeds (``x``/``y``; the X and Y beams pointed apart, Stokes I into\nQ and no V -- this project's model, not a published law).  Both use the\nexact frequency law ``delta(nu) = asin[(nu_ref / nu) sin delta_ref]``; the\nsmall-angle ``1/nu`` limit is documentation, not the production law.",
         "properties": {
           "convention": {
-            "const": "cotton_uson_exact_v1",
+            "enum": [
+              "cotton_uson_exact_v1",
+              "differential_pointing_exact_v1"
+            ],
             "title": "Convention",
             "type": "string"
           },
@@ -5332,6 +5488,33 @@
           "argument": "beam_convolved",
           "config_key": "beam_convolved",
           "required": "unknown"
+        },
+        {
+          "argument": "image_spectrum",
+          "config_key": "image_spectrum",
+          "required": "unknown"
+        },
+        {
+          "argument": "image_frequency_hz",
+          "config_key": "image_frequency_hz",
+          "required": "unknown"
+        },
+        {
+          "argument": "image_spectral_index",
+          "config_key": "image_spectral_index",
+          "required": "unknown"
+        },
+        {
+          "argument": "frequency_resampling",
+          "config_key": "frequency_resampling",
+          "required": "unknown"
+        },
+        {
+          "argument": "frequency_extrapolation",
+          "config_default": false,
+          "config_key": "frequency_extrapolation",
+          "loader_default": false,
+          "required": false
         }
       ],
       "output_mode": "polymorphic",
@@ -5819,6 +6002,18 @@
           "argument": "cmb_temperature_k",
           "config_key": "cmb_temperature_k",
           "required": "unknown"
+        },
+        {
+          "argument": "frequency_resampling",
+          "config_key": "frequency_resampling",
+          "required": "unknown"
+        },
+        {
+          "argument": "frequency_extrapolation",
+          "config_default": false,
+          "config_key": "frequency_extrapolation",
+          "loader_default": false,
+          "required": false
         }
       ],
       "output_mode": "polymorphic",
@@ -6102,6 +6297,18 @@
           "argument": "cmb_temperature_k",
           "config_key": "cmb_temperature_k",
           "required": "unknown"
+        },
+        {
+          "argument": "frequency_resampling",
+          "config_key": "frequency_resampling",
+          "required": "unknown"
+        },
+        {
+          "argument": "frequency_extrapolation",
+          "config_default": false,
+          "config_key": "frequency_extrapolation",
+          "loader_default": false,
+          "required": false
         }
       ],
       "output_mode": "polymorphic",
