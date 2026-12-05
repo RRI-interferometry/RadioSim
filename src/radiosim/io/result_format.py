@@ -25,6 +25,7 @@ from radiosim.io.result_errors import (
 
 if TYPE_CHECKING:
     from radiosim.core.instrument import ResolvedInstrument
+    from radiosim.core.receptor import ResolvedReceptorSet
 
 
 class ResultFormat(str, Enum):
@@ -188,6 +189,8 @@ def require_result_representation(
     uvfits_precision: object = None,
     export_feed_label_order: object = None,
     output_basis: str | None = None,
+    receptors: ResolvedReceptorSet | None = None,
+    beam_assignments: object = None,
 ) -> None:
     """Refuse a run whose result one format cannot hold, before it is computed.
 
@@ -202,8 +205,12 @@ def require_result_representation(
     and UVFITS also require ``export_feed_label_order`` (``x_east`` or
     ``x_north``) when ``output_basis`` is ``linear_xy`` and refuse it for
     ``circular_rl``; with ``output_basis`` ``None`` only a stated value is
-    checked.  It is refused for any other format.  What depends on
-    the computed cube (non-finite samples, autocorrelations that are not
+    checked.  It is refused for any other format.  With ``instrument``,
+    ``receptors`` and ``beam_assignments`` all given, the feed-metadata rules
+    of :func:`radiosim.io.standard_visibility.export_feed_failures` apply to
+    Measurement Set and UVFITS too: a ``ludwig3`` boresight moved by a
+    pointing offset, and (UVFITS) an antenna written ``fixed``.  What depends
+    on the computed cube (non-finite samples, autocorrelations that are not
     real) is still decided by the writer.
 
     Raises
@@ -236,6 +243,13 @@ def require_result_representation(
                 export_pol_convention_failures,
             )
 
+            feed_failures = _feed_failures(
+                typed_format, instrument, receptors, beam_assignments
+            )
+            if feed_failures:
+                raise FormatRepresentationError(
+                    "Measurement Set feed metadata: " + "; ".join(feed_failures)
+                )
             failures = export_pol_convention_failures(
                 export_pol_convention
             ) + export_feed_label_order_failures(
@@ -276,6 +290,9 @@ def require_result_representation(
             instrument, uvfits_antenna_numbers=uvfits_antenna_numbers
         )
     failures.extend(uvfits_channel_failures(frequencies_hz, channel_widths_hz))
+    failures.extend(
+        _feed_failures(typed_format, instrument, receptors, beam_assignments)
+    )
     raise_uvfits_failures(failures)
     raise_uvfits_choice_failures(
         export_pol_convention_failures(export_pol_convention)
@@ -290,6 +307,25 @@ def require_result_representation(
             uvfits_antenna_numbers=uvfits_antenna_numbers,
             uvfits_precision=uvfits_precision,
         )
+    )
+
+
+def _feed_failures(
+    format: ResultFormat,
+    instrument: ResolvedInstrument | None,
+    receptors: ResolvedReceptorSet | None,
+    beam_assignments: object,
+) -> list[str]:
+    """Return the export feed-metadata failures, when their inputs are known."""
+    if instrument is None or receptors is None or beam_assignments is None:
+        return []
+    from radiosim.io.standard_visibility import export_feed_failures
+
+    return export_feed_failures(
+        format.value,
+        instrument=instrument,
+        receptors=receptors,
+        beam_assignments=beam_assignments,
     )
 
 

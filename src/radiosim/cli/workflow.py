@@ -496,12 +496,16 @@ def check_workflow_document(
     if workflow.save_results:
         try:
             output_basis: str | None = None
+            receptors = None
+            beam_assignments: object = None
             if instrument is not None:
                 from radiosim.core.receptor import resolve_receptors
 
-                output_basis = resolve_receptors(
-                    runtime.receptors, instrument
-                ).output_basis
+                receptors = resolve_receptors(runtime.receptors, instrument)
+                output_basis = receptors.output_basis
+                beam_assignments = _feed_beam_assignments(
+                    workflow.result_format, runtime, instrument
+                )
             require_result_representation(
                 workflow.result_format,
                 frequencies_hz=runtime.frequency.channel_frequencies_hz,
@@ -513,10 +517,34 @@ def check_workflow_document(
                 uvfits_precision=workflow.uvfits_precision,
                 export_feed_label_order=workflow.export_feed_label_order,
                 output_basis=output_basis,
+                receptors=receptors,
+                beam_assignments=beam_assignments,
             )
         except Exception as error:
             rejections.append(error)
     return rejections
+
+
+def _feed_beam_assignments(
+    result_format: ResultFormat,
+    runtime: ResolvedSimulationConfig,
+    instrument: ResolvedInstrument,
+) -> object:
+    """Return the beam assignments the export feed rules need, if resolvable.
+
+    Only Measurement Set and UVFITS write feed metadata.  A beam section that
+    does not resolve gives ``None`` and the feed rules are skipped here: setup
+    resolves the same assignments and refuses the run before the solver, so
+    no run that could reach ``save`` skips them.
+    """
+    if result_format not in (ResultFormat.MS, ResultFormat.UVFITS):
+        return None
+    from radiosim.core.beam import resolve_beam_assignments
+
+    try:
+        return resolve_beam_assignments(runtime.beams, instrument)
+    except Exception:
+        return None
 
 
 def unresolved_instrument_checks(

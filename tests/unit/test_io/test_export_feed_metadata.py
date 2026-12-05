@@ -473,6 +473,88 @@ def test_ludwig3_about_a_moved_boresight_is_refused(
         _ = exported_feeds(result)
 
 
+_POINTING = {
+    "mode": "analytic",
+    "pointing": {"default": {"elevation_offset_deg": 5.0}},
+}
+
+
+@pytest.mark.parametrize(
+    ("frame", "stokes", "beams", "name", "message"),
+    [
+        ("ludwig3", (1.0, 1.0, 0.0, 0.0), None, "uvfits", "cannot record a fixed"),
+        (None, (1.0, 0.0, 0.0, 0.0), None, "uvfits", "cannot record a fixed"),
+        ("ludwig3", (1.0, 1.0, 0.0, 0.0), _POINTING, "ms", "pointing offset"),
+        ("ludwig3", (1.0, 1.0, 0.0, 0.0), _POINTING, "uvfits", "pointing offset"),
+    ],
+    ids=["ludwig3-uvfits", "no-frame-uvfits", "pointing-ms", "pointing-uvfits"],
+)
+def test_the_feed_refusals_come_before_the_run(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    frame: str | None,
+    stokes: tuple[float, float, float, float],
+    beams: dict[str, Any] | None,
+    name: str,
+    message: str,
+) -> None:
+    """``check_result_format`` and ``validate`` decide what ``save`` would refuse."""
+    from radiosim.cli.workflow import check_workflow_document
+    from radiosim.io.config import CliWorkflowConfig
+    from radiosim.simulator.rime import RIMESimulator
+
+    entries: list[str] = []
+    solve = RIMESimulator.solve
+
+    def watched(self: RIMESimulator, request: Any) -> Any:
+        entries.append("solve")
+        return solve(self, request)
+
+    monkeypatch.setattr(RIMESimulator, "solve", watched)
+    mapping = _mapping(tmp_path, frame=frame, stokes=stokes)
+    if beams is not None:
+        mapping["beams"] = beams
+    simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
+    simulator._ensure_instrument_state()
+    restamp_mount_types(simulator, "fixed")
+    choices: dict[str, Any] = {
+        "export_pol_convention": "sum",
+        "export_feed_label_order": "x_east",
+        **(_UVFITS if name == "uvfits" else {}),
+    }
+    result_format = ResultFormat(name)
+
+    with pytest.raises(FormatRepresentationError, match=message):
+        simulator.check_result_format(result_format, **choices)
+    workflow = CliWorkflowConfig.model_validate(
+        {"save_results": True, "result_format": name, **choices}
+    )
+    rejections = check_workflow_document(
+        workflow, runtime=simulator._resolved, instrument=simulator.instrument
+    )
+    assert any(message in str(error) for error in rejections)
+    assert entries == []
+
+    # The writer refuses the same run with the same rule after it.
+    simulator.run(progress=False)
+    with pytest.raises(FormatRepresentationError, match=message):
+        simulator.save(tmp_path / f"out.{name}", format=result_format, **choices)
+    assert entries == ["solve"]
+
+
+def test_a_run_the_feed_rules_accept_passes_the_check(tmp_path: Path) -> None:
+    simulator = _simulator(tmp_path, frame="az_za", mount="alt-az")
+    simulator.check_result_format(
+        ResultFormat.UVFITS,
+        export_pol_convention="sum",
+        export_feed_label_order="x_east",
+        **_UVFITS,
+    )
+    simulator.check_result_format(
+        ResultFormat.MS, export_pol_convention="sum", export_feed_label_order="x_east"
+    )
+
+
 # ---------------------------------------------------------------------------
 # 3. The linear label order
 # ---------------------------------------------------------------------------
