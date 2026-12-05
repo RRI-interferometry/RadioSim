@@ -9,6 +9,20 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **Catalogue health check** (queue row 53, owner request):
+  ``tools/check_catalogue_health.py --vizier-host <host>`` asks VizieR and
+  CASDA TAP, for every table a registered catalogue entry reads, whether the
+  table and each column the loader reads still exist and are served with the
+  type the loader code needs, and reports ``TABLE MISSING``, ``COLUMN
+  MISSING`` and ``TYPE CHANGED`` lines with exit status 1 (2 when no drift
+  was found but something could not be checked). It is driven by the loader
+  registry metadata, also reports a network service no checker covers, and
+  runs outside every test gate. On 2026-12-05 against the CfA VizieR mirror
+  and CASDA it found all 23 tables (15 VizieR, 8 CASDA) as recorded; the
+  RACS-Low table name read before ``5378712``
+  (``casda.racs_dr1_sources_v2021_08_v01``) is reported ``TABLE MISSING``.
+  How to run it is in :doc:`contributing`, "Catalogue Health Check".
+
 - **Breaking:** skyh5 files have one Stokes U convention and Rayleigh-Jeans
   kelvin on every route, every file records its conventions, and two new
   inputs read thermodynamic and K_CMB files (owner decisions D04 and D11;

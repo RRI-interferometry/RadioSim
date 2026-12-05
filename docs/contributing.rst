@@ -123,6 +123,45 @@ Test markers:
 - ``@pytest.mark.gpu`` - GPU-required tests
 - ``@pytest.mark.integration`` - Integration tests
 
+Catalogue Health Check
+----------------------
+
+The network catalogue loaders read tables that other people serve: the
+VizieR point catalogues and RACS through CASDA TAP. A served table can be
+renamed or dropped, and a column can disappear or change type (CASDA replaced
+the RACS tables RadioSim first read). The test suite never touches the
+network, so it cannot see this. ``tools/check_catalogue_health.py`` does, and
+is run by hand, outside every test gate:
+
+.. code-block:: bash
+
+   pixi run -- python tools/check_catalogue_health.py --vizier-host vizier.cfa.harvard.edu
+
+``--vizier-host`` is required, as for every VizieR load; ``--timeout`` sets
+the CASDA request timeout in seconds (default 120). The script reads the
+loader registry metadata, so a new catalogue entry or a new column field is
+checked without any change to it. For every table an entry reads, it asks the
+service for the table's columns and reports, one line per table:
+
+- ``TABLE MISSING``: no table of the recorded name, with the service's own
+  message;
+- ``COLUMN MISSING``: a column the loader reads is not served;
+- ``TYPE CHANGED``: a column is served with a type the loader does not read.
+  The recorded types are the ones the loader code needs: an integer flux
+  column (``CatalogFluxColumn.integer``) as integers and other flux columns
+  as floating point, text for positions declared sexagesimal and for text
+  rules, flags and image names, integers for integer rules, and numbers
+  elsewhere.
+
+A ``GAP`` line names a network service that a registered loader declares and
+the script has no checker for; services that only download data files
+(``pygdsm_data``, ``pysm3_data``) are listed in the script as having no
+table to check. The exit status is 0 when everything is as recorded, 1 when
+any drift was found, and 2 when there is no drift but something could not be
+checked (a service error or a gap). The comparison and the answer readers are
+tested offline, with recorded answers, in
+``tests/unit/test_catalogue_health_tool.py``.
+
 Documentation
 -------------
 
