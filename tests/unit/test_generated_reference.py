@@ -94,6 +94,93 @@ def test_every_loader_name_and_alias_resolves_as_emitted(
             assert bound == alias["binds"]
 
 
+def _options(reference: dict[str, Any]) -> dict[tuple[str, str], dict[str, Any]]:
+    return {
+        (loader["name"], option["config_key"]): option
+        for loader in reference["loaders"]
+        for option in loader["options"]
+    }
+
+
+def test_no_loader_option_is_called_optional_on_a_none_default(
+    reference: dict[str, Any],
+) -> None:
+    """A ``None`` default can mean "must be stated", so it never makes ``false``."""
+    for key, option in _options(reference).items():
+        assert option["required"] in (True, False, "depends on kind", "unknown"), key
+        for name in ("loader_default", "config_default"):
+            assert option.get(name, "absent") is not None, key
+        if option["required"] is False:
+            assert "loader_default" in option, key
+
+
+def test_options_a_typed_source_model_requires_are_emitted_required(
+    reference: dict[str, Any],
+) -> None:
+    """The Pydantic source models are an oracle independent of the emitter."""
+    import inspect
+
+    from radiosim.io import config as config_module
+
+    options = _options(reference)
+    checked = 0
+    for model in vars(config_module).values():
+        if not (
+            inspect.isclass(model)
+            and issubclass(model, config_module.SkySourceConfig)
+            and "kind" in model.model_fields
+            and isinstance(model.model_fields["kind"].default, str)
+        ):
+            continue
+        kind = model.model_fields["kind"].default
+        for field_name, field in model.model_fields.items():
+            option = options.get((kind, field_name))
+            if option is None:
+                continue
+            if field.is_required():
+                assert option["required"] is True, (kind, field_name)
+                checked += 1
+            elif field.default is not None:
+                assert option["config_default"] == json.loads(
+                    json.dumps(field.default)
+                ), (kind, field_name)
+    # flux_limit, flux_quantity, spectral_index and vizier_host of the
+    # catalogue models, row_selection, table, and the file and frame fields.
+    assert checked >= 20
+
+
+def test_catalogue_conventions_the_loaders_refuse_without_are_required(
+    reference: dict[str, Any],
+) -> None:
+    """The options the catalogue loaders' own text calls required, with no default."""
+    options = _options(reference)
+    for loader in (
+        "3c",
+        "gleam",
+        "lotss",
+        "mals",
+        "nvss",
+        "racs",
+        "sumss",
+        "tgss",
+        "vlass",
+        "vlssr",
+        "wenss",
+    ):
+        for key in ("flux_limit", "flux_quantity", "spectral_index"):
+            assert options[(loader, key)]["required"] is True, (loader, key)
+    for loader in ("mals", "vlass", "wenss"):
+        assert options[(loader, "row_selection")]["required"] is True
+        catalogue = loader if loader != "mals" else "mals_dr2"
+        assert reference["vizier_row_selections"][catalogue]["default"] is None
+    assert options[("racs", "table")]["required"] is True
+    for loader in ("nvss", "sumss", "tgss", "vlass"):
+        assert options[(loader, "source_sizes")]["required"] is True
+    assert options[("mals", "flagged_pointings")]["required"] == "depends on kind"
+    assert options[("diffuse_sky", "nside")]["loader_default"] == 32
+    assert options[("diffuse_sky", "nside")]["config_default"] == 64
+
+
 def _config_codes(tmp_path: Path, **overrides: Any) -> set[str]:
     """Issue codes config validation raises for the fixture plus ``overrides``."""
     from radiosim.io.config import RadioSimConfig, collect_semantic_issues
