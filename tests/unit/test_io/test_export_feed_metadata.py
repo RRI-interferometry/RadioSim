@@ -475,7 +475,7 @@ def test_ludwig3_about_a_moved_boresight_is_refused(
 
 _POINTING = {
     "mode": "analytic",
-    "pointing": {"default": {"elevation_offset_deg": 5.0}},
+    "pointing": {"default": {"form": "azimuth_tilt", "elevation_offset_deg": 5.0}},
 }
 
 

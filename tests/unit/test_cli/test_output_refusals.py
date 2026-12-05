@@ -909,7 +909,7 @@ def _ludwig3_pointing_mapping(
     mapping["receptors"] = {"frame": "ludwig3", "default": {"basis": "linear"}}
     mapping["beams"] = {
         "mode": "analytic",
-        "pointing": {"default": {"elevation_offset_deg": 5.0}},
+        "pointing": {"default": {"form": "azimuth_tilt", "elevation_offset_deg": 5.0}},
     }
     return mapping
 
