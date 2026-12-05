@@ -358,23 +358,23 @@ def test_near_duplicate_full_channels_are_kept_apart(tmp_path, gap_hz, request_n
 
 @pytest.mark.parametrize("gap_hz", [1.5, 500.0])
 @pytest.mark.parametrize("channel", [0, 1], ids=["lower", "upper"])
-def test_one_of_two_near_duplicate_full_channels_cannot_be_requested(
+def test_one_of_two_near_duplicate_full_channels_can_be_requested(
     tmp_path, gap_hz, channel
 ):
-    # Current behaviour, not a wanted one: pyradiosky matches frequencies to
-    # about 1 kHz at 100 MHz and finds both channels for the one requested. The
-    # loader adds the file name to its error.
+    # pyradiosky's own match (about 1 kHz at 100 MHz) found both channels for
+    # the one requested and refused it. RadioSim's rule is absolute (1 Hz), so
+    # each channel more than 1 Hz from its neighbour is requested on its own
+    # and keeps its own map (owner decision D10).
     path = tmp_path / "near.skyh5"
-    _, ascending = _write_near_duplicate_file(path, "full", gap_hz)
-    with pytest.raises(
-        ValueError,
-        match=r"near\.skyh5' .*Some requested frequencies are not present in the cur",
-    ):
-        load_pyradiosky_file(
-            str(path),
-            precision=PrecisionConfig.extended(),
-            frequencies=ascending[[channel, 2]],
-        )
+    written, ascending = _write_near_duplicate_file(path, "full", gap_hz)
+    requested = ascending[[channel, 2]]
+    sky = load_pyradiosky_file(
+        str(path), precision=PrecisionConfig.extended(), frequencies=requested
+    )
+    np.testing.assert_array_equal(sky.healpix.frequencies, requested)
+    loaded = _loaded_on_written_pixels(sky, written)
+    for s in range(4):
+        np.testing.assert_array_equal(loaded[s], _expected_maps(written, requested, s))
 
 
 @pytest.mark.parametrize("channel", [0, 1], ids=["lower", "upper"])

@@ -978,7 +978,43 @@ class _Skyh5FileLawMixin(StrictFrozenModel):
         return kwargs
 
 
-class PyradioskyFileSourceConfig(SkySourceConfig, _Skyh5FileLawMixin):
+class _FrequencyResamplingMixin(StrictFrozenModel):
+    """An explicit frequency-resampling declaration on a sampled source.
+
+    Off-grid and out-of-band observation frequencies are rejected by default
+    (owner decision D10). ``frequency_resampling`` resamples the source's
+    sampled spectra or cubes onto the observation channels at load time with
+    the stated rule -- ``cubic`` (pyradiosky's ``subband`` rule), ``loglog``
+    (WODEN's list-spectrum rule) or ``nearest`` -- and records it in the
+    model's provenance. There is no default rule. ``frequency_extrapolation:
+    true`` lets the rule extend past the sampled band; it needs a rule.
+    """
+
+    frequency_resampling: Literal["cubic", "loglog", "nearest"] | None = None
+    frequency_extrapolation: bool = False
+
+    @model_validator(mode="after")
+    def validate_frequency_extrapolation(self) -> Self:
+        if self.frequency_extrapolation and self.frequency_resampling is None:
+            raise ValueError(
+                "frequency_extrapolation: true needs frequency_resampling (cubic, "
+                "loglog or nearest): extrapolation is part of an explicit "
+                "resampling, never of the plain frequency match."
+            )
+        return self
+
+    def _frequency_resampling_kwargs(self) -> dict[str, Any]:
+        if self.frequency_resampling is None:
+            return {}
+        return {
+            "frequency_resampling": self.frequency_resampling,
+            "frequency_extrapolation": self.frequency_extrapolation,
+        }
+
+
+class PyradioskyFileSourceConfig(
+    SkySourceConfig, _Skyh5FileLawMixin, _FrequencyResamplingMixin
+):
     kind: Literal["pyradiosky_file"] = "pyradiosky_file"
     filename: Path
     filetype: str | None = None
@@ -1007,6 +1043,7 @@ class PyradioskyFileSourceConfig(SkySourceConfig, _Skyh5FileLawMixin):
             kwargs["reference_frequency_hz"] = self.reference_frequency_hz
         kwargs["spectral_loss_policy"] = self.spectral_loss_policy
         kwargs.update(self._file_law_kwargs())
+        kwargs.update(self._frequency_resampling_kwargs())
         return self.kind, kwargs
 
 
@@ -1051,7 +1088,9 @@ class BbsSourceConfig(SkySourceConfig):
         return self.kind, kwargs
 
 
-class Skyh5MultifileSourceConfig(SkySourceConfig, _Skyh5FileLawMixin):
+class Skyh5MultifileSourceConfig(
+    SkySourceConfig, _Skyh5FileLawMixin, _FrequencyResamplingMixin
+):
     kind: Literal["skyh5_multifile"] = "skyh5_multifile"
     file_glob: str | None = None
     filenames: tuple[Path, ...] | None = None
@@ -1088,10 +1127,11 @@ class Skyh5MultifileSourceConfig(SkySourceConfig, _Skyh5FileLawMixin):
         if self.reference_frequency_hz is not None:
             kwargs["reference_frequency_hz"] = self.reference_frequency_hz
         kwargs.update(self._file_law_kwargs())
+        kwargs.update(self._frequency_resampling_kwargs())
         return self.kind, kwargs
 
 
-class FitsImageSourceConfig(SkySourceConfig):
+class FitsImageSourceConfig(SkySourceConfig, _FrequencyResamplingMixin):
     """A WCS FITS image, loaded as a HEALPix map or one source per pixel.
 
     ``representation`` is required. ``nside`` and ``resampling`` are
@@ -1119,6 +1159,9 @@ class FitsImageSourceConfig(SkySourceConfig):
     output_frame: Literal["icrs", "galactic", "native"] | None = None
     polarization_reference: Literal["frame_north", "image_vertical"] | None = None
     beam_convolved: bool | None = None
+    image_spectrum: Literal["flat", "power_law"] | None = None
+    image_frequency_hz: PositiveFiniteFloat | None = None
+    image_spectral_index: FiniteFloat | None = None
 
     @field_validator("filename", mode="before")
     @classmethod
@@ -1129,6 +1172,33 @@ class FitsImageSourceConfig(SkySourceConfig):
     @classmethod
     def validate_nside(cls, value: int | None) -> int | None:
         return None if value is None else _validate_nside(value)
+
+    @model_validator(mode="after")
+    def check_image_spectrum(self) -> FitsImageSourceConfig:
+        stated = [
+            name
+            for name in ("image_frequency_hz", "image_spectral_index")
+            if getattr(self, name) is not None
+        ]
+        if self.image_spectrum == "power_law":
+            missing = [
+                name
+                for name in ("image_frequency_hz", "image_spectral_index")
+                if name not in stated
+            ]
+            if missing:
+                raise ValueError(
+                    "fits_image image_spectrum: power_law needs "
+                    f"{' and '.join(missing)}: the frequency the 2-D image is at "
+                    "and the spectral index of its BUNIT quantity."
+                )
+        elif stated:
+            raise ValueError(
+                f"fits_image {' and '.join(stated)} belong(s) to image_spectrum: "
+                "power_law; this source states "
+                f"{self.image_spectrum or 'no image_spectrum'}."
+            )
+        return self
 
     @model_validator(mode="after")
     def check_route_fields(self) -> FitsImageSourceConfig:
@@ -1192,10 +1262,14 @@ class FitsImageSourceConfig(SkySourceConfig):
             "output_frame",
             "polarization_reference",
             "beam_convolved",
+            "image_spectrum",
+            "image_frequency_hz",
+            "image_spectral_index",
         ):
             value = getattr(self, name)
             if value is not None:
                 kwargs[name] = value
+        kwargs.update(self._frequency_resampling_kwargs())
         kwargs.update(self.loader_tangent_options())
         return self.kind, kwargs
 
@@ -1952,6 +2026,11 @@ class SkyModelConfig(StrictFrozenModel):
     mixed_model_policy: Literal["error", "warn", "allow"] = "error"
     assume_disjoint: bool = False
     region: SkyRegionInput = None
+    #: The D10 frequency-match rule's absolute tolerance in Hz: an observation
+    #: channel is a sample of a sampled spectrum or cube when they are at most
+    #: this far apart. 1 Hz unless set; ``0`` asks for exact equality. Recorded
+    #: in the run's resolved configuration.
+    frequency_match_tolerance_hz: NonNegativeFiniteFloat = 1.0
 
     @model_validator(mode="before")
     @classmethod

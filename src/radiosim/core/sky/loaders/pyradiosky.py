@@ -21,6 +21,10 @@ from ..containers._shared import validate_frequency_axis
 from ..containers.constants import BrightnessConversion
 from ..containers.model import SkyModel
 from ..containers.point import PointSpectrum
+from ..operations.frequency_grid import (
+    place_on_observation_grid,
+    resample_sky_frequencies,
+)
 from ..registry import loader_registry
 from ..support.brightness import (
     HEALPIX_STOKES_UNIT_KINDS,
@@ -29,6 +33,8 @@ from ..support.brightness import (
     surface_brightness_to_kelvin,
 )
 from ..support.frequencies import (
+    FREQUENCY_MATCH_TOLERANCE_HZ,
+    match_channel_indices,
     require_distinct_channels,
     validate_observation_frequencies,
 )
@@ -132,6 +138,8 @@ class LossyConversionWarning(UserWarning):
         "spectral_loss_policy",
         "file_temperature_law",
         "cmb_temperature_k",
+        "frequency_resampling",
+        "frequency_extrapolation",
     ],
 )
 def load_pyradiosky_file(
@@ -149,6 +157,9 @@ def load_pyradiosky_file(
     region: SkyRegion | None = None,
     memmap_path: str | None = None,
     provenance: SkyProvenance | None = None,
+    frequency_resampling: str | None = None,
+    frequency_extrapolation: bool = False,
+    frequency_match_tolerance_hz: float = FREQUENCY_MATCH_TOLERANCE_HZ,
 ) -> SkyModel:
     """
     Load a local sky model file via pyradiosky.
@@ -212,7 +223,33 @@ def load_pyradiosky_file(
         The CMB temperature ``T_0`` in K; required with ``k_cmb`` and refused
         otherwise.
     frequencies : np.ndarray, optional
-        Explicit ordered observation frequencies in Hz for HEALPix files.
+        Explicit ordered observation frequencies in Hz. The D10 frequency
+        policy applies to a file's sampled spectrum (``spectral_type`` ``full``
+        or ``subband``), point or HEALPix:
+
+        * ``full``: each frequency must be one of the file's channels within
+          ``frequency_match_tolerance_hz`` (absolute, 1 Hz by default). The
+          matching channels are returned, labelled with the requested
+          frequencies; the others are dropped. A frequency off the grid or out
+          of band raises
+          :class:`~radiosim.core.sky.support.frequencies.OffGridFrequencyError`.
+        * ``subband``: interpolated at load with pyradiosky's own rule (a cubic
+          spline in frequency, ``scipy.interpolate.interp1d``), as pyuvsim does;
+          out of band raises. The rule is recorded in the provenance.
+        * ``spectral_index`` / ``flat``: evaluated at the frequencies (HEALPix;
+          a point file keeps its analytic spectrum).
+
+        Without ``frequencies`` a sampled file keeps its own grid.
+    frequency_resampling : {"cubic", "loglog", "nearest"}, optional
+        Resample a ``full`` or ``subband`` file's spectrum or cube onto
+        ``frequencies`` with this rule instead, in the loaded units (Jy for
+        points, the held kelvin for HEALPix), recorded in the provenance (see
+        :func:`~radiosim.core.sky.operations.frequency_grid.resample_sky_frequencies`).
+        Refused for a file with no sampled spectrum. No default.
+    frequency_extrapolation : bool, default False
+        Let the rule extend past the file's band; needs a rule.
+    frequency_match_tolerance_hz : float, default 1.0
+        The match tolerance in Hz (``sky_model.frequency_match_tolerance_hz``).
 
     Stokes U in a skyh5 file is read as the IAU position-angle convention,
     North through East, in the file frame's (North, East) basis. A file
@@ -269,8 +306,13 @@ def load_pyradiosky_file(
         sky, filename, source=f"pyradiosky file {filename!r}", filetype=filetype
     )
 
+    if frequency_extrapolation and frequency_resampling is None:
+        raise ValueError(
+            f"pyradiosky file {filename!r}: frequency_extrapolation needs "
+            "frequency_resampling (cubic, loglog or nearest)."
+        )
     if sky.component_type == "healpix":
-        sky_out = _load_pyradiosky_healpix(
+        return _load_pyradiosky_healpix(
             sky,
             filename,
             frequencies,
@@ -281,10 +323,11 @@ def load_pyradiosky_file(
             file_temperature_law=law,
             cmb_temperature_k=cmb_t0,
             header=header,
+            provenance=provenance,
+            frequency_resampling=frequency_resampling,
+            frequency_extrapolation=frequency_extrapolation,
+            frequency_match_tolerance_hz=frequency_match_tolerance_hz,
         )
-        if provenance is not None:
-            sky_out = sky_out.replace(provenance=provenance)
-        return sky_out
     elif sky.component_type != "point":
         raise ValueError(
             f"pyradiosky file {filename!r} has unsupported component_type "
@@ -298,6 +341,10 @@ def load_pyradiosky_file(
             f"file_temperature_law={law!r} applies only to a HEALPix file that "
             "stores kelvin."
         )
+    # A file RadioSim wrote with a piecewise spectrum, validity bounds, a
+    # polarization table or a rotation measure carries them in its native
+    # group; they are restored below, never silently dropped (queue row 141).
+    native_spectrum = _native_point_spectrum(filename)
     freq_vals: np.ndarray | None = None
     if sky.freq_array is not None and len(sky.freq_array) > 0:
         freq_vals = np.asarray(to_value(sky.freq_array, _HERTZ), dtype=np.float64)
@@ -332,6 +379,8 @@ def load_pyradiosky_file(
     # (flux cut, region filter, spectrum) reads them. An ICRS file is read as
     # stored; another frame is transformed or rejected (see point_frames).
     icrs_frame = point_frame_to_icrs(sky.skycoord, filename=filename)
+    if native_spectrum is not None:
+        _check_native_point_spectrum(native_spectrum, sky, icrs_frame, source)
     if stokes.shape[0] >= 3:
         file_q, file_u = stokes[1], stokes[2]
         stokes_q_icrs, stokes_u_icrs = icrs_frame.linear_polarization_to_icrs(
@@ -367,7 +416,7 @@ def load_pyradiosky_file(
         spectral_indices = np.zeros(sky.Ncomponents, dtype=np.float64)
     else:
         # "full" / "subband": preserve the per-channel spectrum losslessly in a
-        # PointSpectrum (downstream materialization uses nearest-channel lookup)
+        # PointSpectrum (put on the observation grid below, by the D10 rule)
         # rather than collapsing it to a single fitted index. A fitted index is
         # still stored as a fallback for code paths that ignore the spectrum.
         if freq_vals is not None and freq_vals.size >= 2:
@@ -472,12 +521,18 @@ def load_pyradiosky_file(
     if n == 0:
         from ..operations.factories import create_empty
 
-        return create_empty(
+        empty = create_empty(
             model_name,
             brightness_conversion,
             precision=precision,
             reference_frequency=ref_freq_hz,
         )
+        if frequency_resampling is not None:
+            raise ValueError(
+                f"{source}: frequency_resampling={frequency_resampling!r} has no "
+                "rows to resample (the flux limit and region kept none)."
+            )
+        return _with_provenance(empty, provenance)
 
     spectrum = None
     if point_spectrum is not None:
@@ -513,9 +568,160 @@ def load_pyradiosky_file(
         brightness_conversion=brightness_conversion,
         precision=precision,
     )
-    if provenance is not None:
-        sky_model = sky_model.replace(provenance=provenance)
-    return sky_model
+    if native_spectrum is not None:
+        kept = np.flatnonzero(flux_valid)
+        if region is not None:
+            kept = kept[
+                np.asarray(
+                    region.contains(ra_arr[flux_valid], dec_arr[flux_valid]),
+                    dtype=bool,
+                )
+            ]
+        sky_model = sky_model.replace(
+            point=_restore_native_point_spectrum(
+                sky_model, native_spectrum, kept, filename
+            )
+        )
+    sky_model = _with_provenance(sky_model, provenance)
+    return _point_model_on_grid(
+        sky_model,
+        spectral_type=str(sky.spectral_type),
+        sampled=point_spectrum is not None,
+        frequencies=frequencies,
+        frequency_resampling=frequency_resampling,
+        frequency_extrapolation=frequency_extrapolation,
+        frequency_match_tolerance_hz=frequency_match_tolerance_hz,
+        filename=filename,
+    )
+
+
+def _with_provenance(sky_model: SkyModel, provenance: SkyProvenance | None) -> SkyModel:
+    """Apply a provenance override, keeping the loader's reader conventions."""
+    if provenance is None:
+        return sky_model
+    merged = list(provenance.reader_conventions)
+    for triple in sky_model.provenance.reader_conventions:
+        if triple not in merged:
+            merged.append(triple)
+    return sky_model.replace(
+        provenance=provenance.replace(reader_conventions=tuple(merged))
+    )
+
+
+def _subband_label(filename: str) -> str:
+    return f"pyradiosky_file:{os.path.basename(filename)}"
+
+
+def _record_pyradiosky_subband(sky_model: SkyModel, filename: str) -> SkyModel:
+    """Record that a ``subband`` file was interpolated with pyradiosky's rule."""
+    label = _subband_label(filename)
+    record = (
+        (label, "frequency_resampling", "cubic"),
+        (label, "frequency_extrapolation", "false"),
+        (
+            label,
+            "frequency_resampling_rule_source",
+            "pyradiosky subband default (scipy interp1d kind='cubic')",
+        ),
+    )
+    merged = list(sky_model.provenance.reader_conventions)
+    for triple in record:
+        if triple not in merged:
+            merged.append(triple)
+    return sky_model.replace(
+        provenance=sky_model.provenance.replace(reader_conventions=tuple(merged))
+    )
+
+
+def _point_model_on_grid(
+    sky_model: SkyModel,
+    *,
+    spectral_type: str,
+    sampled: bool,
+    frequencies: Sequence[float] | np.ndarray | None,
+    frequency_resampling: str | None,
+    frequency_extrapolation: bool,
+    frequency_match_tolerance_hz: float,
+    filename: str,
+) -> SkyModel:
+    """Put a pyradiosky point file's sampled spectrum on the frequencies (D10)."""
+    source = f"pyradiosky point file {filename!r}"
+    if not sampled:
+        if frequency_resampling is not None:
+            raise ValueError(
+                f"{source} has spectral_type {spectral_type!r} and no sampled "
+                "spectrum: frequency_resampling applies only to a 'full' or "
+                "'subband' file with at least two channels."
+            )
+        return sky_model
+    if (
+        frequency_resampling is None
+        and frequencies is not None
+        and spectral_type == "subband"
+    ):
+        # pyradiosky's own rule for a subband file, as pyuvsim applies it.
+        resampled = resample_sky_frequencies(
+            sky_model, frequencies, rule="cubic", label=_subband_label(filename)
+        )
+        return _record_pyradiosky_subband(resampled, filename)
+    return place_on_observation_grid(
+        sky_model,
+        frequencies,
+        frequency_resampling=frequency_resampling,
+        frequency_extrapolation=frequency_extrapolation,
+        tolerance_hz=frequency_match_tolerance_hz,
+        label=_subband_label(filename),
+    )
+
+
+def _native_point_spectrum(filename: str) -> dict[str, Any] | None:
+    """The ``radiosim_point_spectrum`` group of a skyh5 file, or ``None``."""
+    if not os.path.isfile(filename) or not h5py_module().is_hdf5(filename):
+        return None
+    from ..io.serialization import (
+        _read_native_point_spectrum,  # pyright: ignore[reportPrivateUsage]
+    )
+
+    return _read_native_point_spectrum(filename)
+
+
+def _check_native_point_spectrum(
+    payload: dict[str, Any], psky: Any, icrs_frame: Any, source: str
+) -> None:
+    """Refuse a native group that cannot be restored exactly."""
+    if payload["n_sources"] != int(psky.Ncomponents):
+        raise ValueError(
+            f"{source}: its radiosim_point_spectrum group describes "
+            f"{payload['n_sources']} sources, the pyradiosky tables "
+            f"{int(psky.Ncomponents)}."
+        )
+    if psky.spectral_type != "spectral_index":
+        raise ValueError(
+            f"{source}: its radiosim_point_spectrum group belongs to a "
+            "spectral_index table (RadioSim writes one), but the file has "
+            f"spectral_type {psky.spectral_type!r}."
+        )
+    if "table_frequencies" in payload and not icrs_frame.is_icrs:
+        raise ValueError(
+            f"{source}: its polarization table is in the file's "
+            f"{icrs_frame.frame_label} basis and RadioSim restores one only from "
+            "an ICRS file (the table is not rotated)."
+        )
+
+
+def _restore_native_point_spectrum(
+    sky_model: SkyModel, payload: dict[str, Any], kept: np.ndarray, filename: str
+) -> Any:
+    """The point payload with its native spectrum restored on the kept rows."""
+    from ..io.serialization import (
+        _attach_native_point_spectrum,  # pyright: ignore[reportPrivateUsage]
+    )
+
+    subset: dict[str, Any] = {"n_sources": int(kept.size)}
+    for name, values in payload.items():
+        if name != "n_sources":
+            subset[name] = np.asarray(values)[kept]
+    return _attach_native_point_spectrum(sky_model, subset, filename)
 
 
 @dataclass(frozen=True, slots=True)
@@ -650,18 +856,7 @@ def _frequency_sorted_healpix(psky: Any, filename: str) -> Any:
     if np.array_equal(order, np.arange(order.size)):
         return psky
 
-    sorted_psky = psky.copy()
-    for attr in sorted_psky:
-        param = getattr(sorted_psky, attr)
-        form = getattr(param, "form", None)
-        if not isinstance(form, tuple) or "Nfreqs" not in form:
-            continue
-        if param.value is None:
-            continue
-        axis = form.index("Nfreqs")
-        selector = (slice(None),) * axis + (order,)
-        param.value = param.value[selector]
-    sorted_psky.check()
+    sorted_psky = _take_channels(psky, order)
     logger.info(
         "pyradiosky HEALPix file %s stores its %d channels out of frequency "
         "order; sorted them into ascending order before evaluation.",
@@ -669,6 +864,28 @@ def _frequency_sorted_healpix(psky: Any, filename: str) -> Any:
         order.size,
     )
     return sorted_psky
+
+
+def _take_channels(psky: Any, index: np.ndarray) -> Any:
+    """A copy of ``psky`` holding the channels ``index``, in that order.
+
+    Every pyradiosky parameter declared with an ``Nfreqs`` axis is indexed
+    together, and ``Nfreqs`` follows.
+    """
+    taken = psky.copy()
+    for attr in taken:
+        param = getattr(taken, attr)
+        form = getattr(param, "form", None)
+        if not isinstance(form, tuple) or "Nfreqs" not in form:
+            continue
+        if param.value is None:
+            continue
+        axis = form.index("Nfreqs")
+        selector = (slice(None),) * axis + (np.asarray(index),)
+        param.value = param.value[selector]
+    taken.Nfreqs = int(np.size(index))
+    taken.check()
+    return taken
 
 
 def _evaluated_at_frequencies(psky: Any, obs_freqs: np.ndarray, filename: str) -> Any:
@@ -704,6 +921,10 @@ def _load_pyradiosky_healpix(
     file_temperature_law: FileTemperatureLaw = "rayleigh_jeans",
     cmb_temperature_k: float | None = None,
     header: _Skyh5Header | None = None,
+    provenance: SkyProvenance | None = None,
+    frequency_resampling: str | None = None,
+    frequency_extrapolation: bool = False,
+    frequency_match_tolerance_hz: float = FREQUENCY_MATCH_TOLERANCE_HZ,
 ) -> SkyModel:
     """
     Load a pyradiosky HEALPix sky model as multi-frequency HEALPix maps.
@@ -753,17 +974,21 @@ def _load_pyradiosky_healpix(
         )
         if (
             frequencies_kept
+            and frequency_resampling is None
             and region is None
             and memmap_path is None
             and file_temperature_law == "rayleigh_jeans"
             and brightness_conversion == "rayleigh-jeans"
             and healpix_dtype == np.dtype(np.float64)
         ):
-            return SkyModel(
-                healpix=native_owner,
-                model_name=f"pyradiosky:{os.path.basename(filename)}",
-                brightness_conversion=BrightnessConversion.RAYLEIGH_JEANS,
-                precision=precision,
+            return _with_provenance(
+                SkyModel(
+                    healpix=native_owner,
+                    model_name=f"pyradiosky:{os.path.basename(filename)}",
+                    brightness_conversion=BrightnessConversion.RAYLEIGH_JEANS,
+                    precision=precision,
+                ),
+                provenance,
             )
 
     # --- Put the file's channels in ascending frequency order ---
@@ -771,23 +996,60 @@ def _load_pyradiosky_healpix(
     # and the file-axis paths below see the same ordered axis.
     psky = _frequency_sorted_healpix(psky, filename)
 
-    # --- Determine observation frequencies ---
+    # --- Determine the frequencies to evaluate at (owner decision D10) ---
     # The file's own (sorted) frequency array remains authoritative when the
-    # caller does not provide an explicit materialization axis.
-    if frequencies is not None:
-        obs_freqs = validate_observation_frequencies(
+    # caller does not provide an explicit materialization axis. A 'full' file
+    # is matched by RadioSim's rule (absolute tolerance, no relative slack),
+    # never by pyradiosky's own isclose; a 'subband' file is interpolated with
+    # pyradiosky's cubic rule; a declared resampling evaluates the file grid
+    # and resamples afterwards.
+    requested = (
+        None
+        if frequencies is None
+        else validate_observation_frequencies(
             frequencies,
             label="load_pyradiosky_file frequencies",
         )
-    elif (
+    )
+    sampled = (
         psky.spectral_type in ("full", "subband")
         and psky.freq_array is not None
         and len(psky.freq_array) > 0
-    ):
-        obs_freqs = validate_observation_frequencies(
+    )
+    file_grid = (
+        validate_observation_frequencies(
             to_value(psky.freq_array, _HERTZ),
             label=f"pyradiosky HEALPix file {filename!r} frequencies",
         )
+        if sampled
+        else None
+    )
+    evaluate = True
+    if frequency_resampling is not None:
+        if file_grid is None:
+            raise ValueError(
+                f"{source} has spectral_type {psky.spectral_type!r} and no sampled "
+                "grid: frequency_resampling applies only to a 'full' or "
+                "'subband' file."
+            )
+        obs_freqs = file_grid
+        evaluate = False
+    elif requested is not None and psky.spectral_type == "full":
+        assert file_grid is not None
+        index = match_channel_indices(
+            file_grid,
+            requested,
+            tolerance_hz=frequency_match_tolerance_hz,
+            label=source,
+        )
+        psky = _take_channels(psky, index)
+        obs_freqs = file_grid[index]
+        evaluate = False
+    elif requested is not None:
+        obs_freqs = requested
+    elif file_grid is not None:
+        obs_freqs = file_grid
+        evaluate = False
     else:
         raise ValueError(
             f"Cannot determine observation frequencies for pyradiosky HEALPix file "
@@ -805,7 +1067,9 @@ def _load_pyradiosky_healpix(
     )
 
     # --- Evaluate stokes at observation frequencies ---
-    psky_eval = _evaluated_at_frequencies(psky, obs_freqs, filename)
+    psky_eval = (
+        _evaluated_at_frequencies(psky, obs_freqs, filename) if evaluate else psky
+    )
 
     # --- Convert units to Kelvin ---
     # The declared stokes unit is parsed with astropy.units: any temperature
@@ -950,6 +1214,20 @@ def _load_pyradiosky_healpix(
             restore_order=frequencies is None,
             source=source,
         )
+    sky_model = _with_provenance(sky_model, provenance)
+    if frequency_resampling is not None or (
+        requested is not None and psky.spectral_type == "full"
+    ):
+        return place_on_observation_grid(
+            sky_model,
+            requested,
+            frequency_resampling=frequency_resampling,
+            frequency_extrapolation=frequency_extrapolation,
+            tolerance_hz=frequency_match_tolerance_hz,
+            label=_subband_label(filename),
+        )
+    if requested is not None and psky.spectral_type == "subband":
+        return _record_pyradiosky_subband(sky_model, filename)
     return sky_model
 
 

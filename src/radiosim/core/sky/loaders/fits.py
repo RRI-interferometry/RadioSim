@@ -83,6 +83,7 @@ from ..containers.constants import (
     brightness_temp_to_flux_density,
     flux_density_to_brightness_temp,
 )
+from ..operations.frequency_grid import place_on_observation_grid
 from ..registry import loader_registry
 from ..support.brightness import (
     ParsedBrightnessUnit,
@@ -90,6 +91,7 @@ from ..support.brightness import (
     parse_brightness_unit,
     scale_by_unit,
 )
+from ..support.frequencies import FREQUENCY_MATCH_TOLERANCE_HZ, match_channel_indices
 from ..support.healpix_geometry import pixel_solid_angle
 from ..support.healpy import lazy_healpy as hp
 from ..support.provenance_coverage import coverage_provenance
@@ -414,24 +416,145 @@ def _extract_fits_spatial_slice(
     return spatial_slice
 
 
+@dataclass(frozen=True, slots=True)
+class _ImageSpectrum:
+    """The stated spectrum of a 2-D image (owner decision D10, point 9)."""
+
+    kind: Literal["flat", "power_law"] | None = None
+    frequency_hz: float | None = None
+    spectral_index: float | None = None
+
+    def statement(self) -> str | None:
+        if self.kind is None:
+            return None
+        if self.kind == "flat":
+            return "image_spectrum=flat"
+        return (
+            f"image_spectrum=power_law (image_frequency_hz={self.frequency_hz!r}, "
+            f"image_spectral_index={self.spectral_index!r})"
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class _ChannelPlan:
+    """Which image plane makes each output channel, and its scale."""
+
+    frequencies: np.ndarray
+    source_rows: list[int]
+    #: The one plane is reused unchanged at every channel (a flat 2-D image).
+    replicate: bool
+    #: Per-channel factor on the plane's BUNIT values (a power-law 2-D image).
+    scales: np.ndarray | None = None
+
+
+def _validate_image_spectrum(image: _ImageSpectrum) -> None:
+    if image.kind not in (None, "flat", "power_law"):
+        raise ValueError(
+            f"image_spectrum must be 'flat' or 'power_law', got {image.kind!r}."
+        )
+    stated = [
+        name
+        for name, value in (
+            ("image_frequency_hz", image.frequency_hz),
+            ("image_spectral_index", image.spectral_index),
+        )
+        if value is not None
+    ]
+    if image.kind == "power_law":
+        if len(stated) != 2:
+            raise ValueError(
+                "image_spectrum 'power_law' needs image_frequency_hz and "
+                "image_spectral_index."
+            )
+        if not _positive_finite(image.frequency_hz):
+            raise ValueError(
+                "image_frequency_hz must be a positive finite number, got "
+                f"{image.frequency_hz!r}."
+            )
+        if not np.isfinite(float(image.spectral_index)):  # type: ignore[arg-type]
+            raise ValueError(
+                f"image_spectral_index must be finite, got {image.spectral_index!r}."
+            )
+    elif stated:
+        raise ValueError(
+            f"{' and '.join(stated)} belong(s) to image_spectrum 'power_law'; "
+            f"got image_spectrum={image.kind!r}."
+        )
+
+
 def _resolve_fits_output_frequencies(
     spec: _FitsAxesAndUnits,
     frequencies: np.ndarray | None,
-) -> tuple[np.ndarray, list[int], bool]:
-    freq_vals_raw = np.asarray(spec.freq_vals, dtype=np.float64)
-    single_freq_replicate = (
-        spec.freq_ax is None and frequencies is not None and len(freq_vals_raw) == 1
-    )
-    if single_freq_replicate:
-        final_freqs = np.asarray(frequencies, dtype=np.float64)
-        sort_idx = np.argsort(final_freqs)
-        final_freqs = final_freqs[sort_idx]
-        src_row_for_out = [0] * len(final_freqs)
-    else:
-        sort_idx = np.argsort(freq_vals_raw)
-        final_freqs = freq_vals_raw[sort_idx]
-        src_row_for_out = sort_idx.tolist()
-    return final_freqs, src_row_for_out, single_freq_replicate
+    *,
+    image: _ImageSpectrum = _ImageSpectrum(),
+    tolerance_hz: float = FREQUENCY_MATCH_TOLERANCE_HZ,
+    resampling_declared: bool = False,
+    filename: str = "<FITS image>",
+) -> _ChannelPlan:
+    """The output channels of the image (owner decision D10).
+
+    A cube (FREQ axis) keeps its own planes, sorted by frequency, when no
+    ``frequencies`` are given or a resampling is declared (the loader resamples
+    afterwards). Otherwise each requested frequency must be one of its planes
+    within ``tolerance_hz``; only those planes are read, and extra planes are
+    allowed. A 2-D image has one plane at no stated frequency: it serves one
+    requested channel as it is, and several only under a stated spectrum,
+    ``flat`` (the same BUNIT value at every channel) or ``power_law``
+    (``value * (nu / image_frequency_hz) ** image_spectral_index``).
+    """
+    _validate_image_spectrum(image)
+    source = f"FITS image {filename!r}"
+    if spec.freq_ax is not None:
+        if image.kind is not None:
+            raise ValueError(
+                f"{source} has a FREQ axis of {len(spec.freq_vals)} plane(s); "
+                "image_spectrum and its fields apply only to a 2-D image."
+            )
+        raw = np.asarray(spec.freq_vals, dtype=np.float64)
+        order = np.argsort(raw, kind="stable")
+        grid = raw[order]
+        if frequencies is None or resampling_declared:
+            return _ChannelPlan(grid, order.tolist(), replicate=False)
+        index = match_channel_indices(
+            grid,
+            np.asarray(frequencies, dtype=np.float64),
+            tolerance_hz=tolerance_hz,
+            label=f"{source} FREQ axis",
+        )
+        return _ChannelPlan(grid[index], order[index].tolist(), replicate=False)
+    if resampling_declared:
+        raise ValueError(
+            f"{source} is a 2-D image (no FREQ axis): it has one plane, so "
+            "frequency_resampling does not apply. State its spectrum with "
+            "image_spectrum (flat, or power_law with image_frequency_hz and "
+            "image_spectral_index) instead."
+        )
+    if frequencies is None:
+        if image.kind == "power_law":
+            assert image.frequency_hz is not None
+            return _ChannelPlan(
+                np.array([float(image.frequency_hz)]), [0], replicate=False
+            )
+        return _ChannelPlan(
+            np.asarray(spec.freq_vals, dtype=np.float64)[:1], [0], replicate=False
+        )
+    requested = np.sort(np.asarray(frequencies, dtype=np.float64))
+    n = requested.size
+    if image.kind is None:
+        if n != 1:
+            raise ValueError(
+                f"{source} is a 2-D image (no FREQ axis) and the observation has "
+                f"{n} channels: state its spectrum with image_spectrum -- flat "
+                "(the same BUNIT value at every channel) or power_law with "
+                "image_frequency_hz and image_spectral_index (the spectral index "
+                "of the image's BUNIT quantity). There is no default."
+            )
+        return _ChannelPlan(requested, [0], replicate=False)
+    if image.kind == "flat":
+        return _ChannelPlan(requested, [0] * n, replicate=True)
+    assert image.frequency_hz is not None and image.spectral_index is not None
+    scales = (requested / float(image.frequency_hz)) ** float(image.spectral_index)
+    return _ChannelPlan(requested, [0] * n, replicate=False, scales=scales)
 
 
 def _stokes_planes(spec: _FitsAxesAndUnits) -> list[tuple[int, str]]:
@@ -749,7 +872,7 @@ def _healpix_stokes_rows(
     nside: int,
     target: Literal["icrs", "galactic"],
     resampling: FitsResampling,
-    frequencies: np.ndarray | None,
+    plan: _ChannelPlan,
     brightness_conversion: str,
     reference: FitsPolarizationReference | None,
     negate_u: bool,
@@ -758,9 +881,9 @@ def _healpix_stokes_rows(
     nested: bool,
 ):
     """RING (or NEST) HEALPix Stokes rows of the image, one tuple per channel."""
-    final_freqs, src_row_for_out, single_freq_replicate = (
-        _resolve_fits_output_frequencies(spec, frequencies)
-    )
+    final_freqs = plan.frequencies
+    src_row_for_out = plan.source_rows
+    single_freq_replicate = plan.replicate
     omega_hpx = pixel_solid_angle(nside)
     shape = spec.image_shape
     areas: list[np.ndarray] = []
@@ -835,6 +958,8 @@ def _healpix_stokes_rows(
             values: dict[str, np.ndarray] = {}
             for si, name in planes:
                 image_2d = np.asarray(_plane(data, spec, si, src_fi), dtype=np.float64)
+                if plan.scales is not None:
+                    image_2d = image_2d * plan.scales[out_fi]
                 is_stokes_i = name == "I"
                 sb_2d, exact_scale = _surface_brightness(
                     image_2d,
@@ -962,7 +1087,7 @@ def _load_point_sources(
     data: np.ndarray,
     spec: _FitsAxesAndUnits,
     planes: list[tuple[int, str]],
-    frequencies: np.ndarray | None,
+    plan: _ChannelPlan,
     brightness_conversion: str,
     reference: FitsPolarizationReference | None,
     negate_u: bool,
@@ -974,9 +1099,8 @@ def _load_point_sources(
     from ..support.point_builder import point_source_data_from_mapping
     from ..support.point_frames import frame_north_position_angle
 
-    final_freqs, src_row_for_out, _ = _resolve_fits_output_frequencies(
-        spec, frequencies
-    )
+    final_freqs = plan.frequencies
+    src_row_for_out = plan.source_rows
     ny, nx = spec.image_shape
     yy, xx = np.mgrid[0:ny, 0:nx]
     x = xx.ravel().astype(np.float64)
@@ -998,6 +1122,8 @@ def _load_point_sources(
         freq_hz = float(final_freqs[out_fi])
         for si, name in planes:
             values = np.asarray(_plane(data, spec, si, src_fi), dtype=np.float64)
+            if plan.scales is not None:
+                values = values * plan.scales[out_fi]
             values = values.ravel()
             finite = np.isfinite(values) & valid
             flux = np.zeros(x.size, dtype=np.float64)
@@ -1145,6 +1271,11 @@ def _infer_fits_provenance(
         "output_frame",
         "polarization_reference",
         "beam_convolved",
+        "image_spectrum",
+        "image_frequency_hz",
+        "image_spectral_index",
+        "frequency_resampling",
+        "frequency_extrapolation",
     ],
 )
 def load_fits_image(
@@ -1165,6 +1296,12 @@ def load_fits_image(
     memmap_path: str | None = None,
     provenance: SkyProvenance | None = None,
     nested: bool = False,
+    image_spectrum: Literal["flat", "power_law"] | None = None,
+    image_frequency_hz: float | None = None,
+    image_spectral_index: float | None = None,
+    frequency_resampling: str | None = None,
+    frequency_extrapolation: bool = False,
+    frequency_match_tolerance_hz: float = FREQUENCY_MATCH_TOLERANCE_HZ,
 ) -> SkyModel:
     """Load a FITS image as a HEALPix map or as one point source per pixel.
 
@@ -1211,8 +1348,34 @@ def load_fits_image(
         Must be ``True`` for a ``Jy/beam`` image (the statement that the
         pixels carry the restoring-beam blur); refused for any other unit.
     frequencies : np.ndarray, optional
-        Observation frequencies in Hz. Required if the FITS file has no
-        frequency axis.
+        Observation frequencies in Hz (owner decision D10). For a cube (FREQ
+        axis) each must be one of its planes within
+        ``frequency_match_tolerance_hz`` (absolute, 1 Hz by default); only
+        those planes are read, labelled with the requested frequencies, and
+        extra planes are allowed. A frequency off the cube's grid raises
+        :class:`~radiosim.core.sky.support.frequencies.OffGridFrequencyError`
+        unless ``frequency_resampling`` is given. Without ``frequencies`` a
+        cube keeps all its planes. A 2-D image with no FREQ axis serves one
+        requested frequency as it is; several need ``image_spectrum``.
+    image_spectrum : {"flat", "power_law"}, optional
+        The spectrum of a 2-D image across several requested frequencies:
+        ``flat`` repeats its BUNIT values at every channel; ``power_law``
+        scales them by ``(nu / image_frequency_hz) ** image_spectral_index``
+        (the index of the image's BUNIT quantity: a temperature index for a
+        kelvin image, a flux index for a Jy image). No default; refused for a
+        cube.
+    image_frequency_hz, image_spectral_index : float, optional
+        The frequency the 2-D image is at and its spectral index; both
+        required with ``power_law``, refused otherwise.
+    frequency_resampling : {"cubic", "loglog", "nearest"}, optional
+        Resample a cube onto ``frequencies`` with this rule after loading (in
+        the loaded units: the held kelvin on the HEALPix route, Jy on the
+        point route), recorded in the provenance. Refused for a 2-D image. No
+        default.
+    frequency_extrapolation : bool, default False
+        Let the rule extend past the cube's band; needs a rule.
+    frequency_match_tolerance_hz : float, default 1.0
+        The match tolerance in Hz (``sky_model.frequency_match_tolerance_hz``).
     region : SkyRegion, optional
         Spatial filter applied after loading.
     brightness_conversion : str, default "rayleigh-jeans"
@@ -1317,10 +1480,29 @@ def load_fits_image(
         data = np.array(hdu.data, dtype=np.float64)
         header = hdu.header
 
+    image = _ImageSpectrum(image_spectrum, image_frequency_hz, image_spectral_index)
+    _validate_image_spectrum(image)
+    if frequency_extrapolation and frequency_resampling is None:
+        raise ValueError(
+            f"FITS image {filename!r}: frequency_extrapolation needs "
+            "frequency_resampling (cubic, loglog or nearest)."
+        )
     spec = _parse_fits_axes_and_units(
         header=header,
         data=data,
-        frequencies=frequencies,
+        frequencies=(
+            frequencies
+            if frequencies is not None or image_frequency_hz is None
+            else np.array([float(image_frequency_hz)])
+        ),
+        filename=filename,
+    )
+    plan = _resolve_fits_output_frequencies(
+        spec,
+        frequencies,
+        image=image,
+        tolerance_hz=frequency_match_tolerance_hz,
+        resampling_declared=frequency_resampling is not None,
         filename=filename,
     )
     _require_beam_statement(beam_convolved, spec, filename=filename)
@@ -1331,6 +1513,8 @@ def load_fits_image(
     )
     negate_u = linear and polarization_position_angle == "north_through_west"
     statements = [f"representation={representation}"]
+    if image.statement() is not None:
+        statements.append(str(image.statement()))
 
     if healpix_route:
         assert nside is not None and resampling is not None
@@ -1342,7 +1526,7 @@ def load_fits_image(
         )
         from ..support.precision import get_sky_storage_dtype
 
-        n_channels = len(_resolve_fits_output_frequencies(spec, frequencies)[0])
+        n_channels = len(plan.frequencies)
         n_planes = (
             1 + (2 if linear else 0) + (1 if any(n == "V" for _, n in planes) else 0)
         )
@@ -1372,7 +1556,7 @@ def load_fits_image(
             nside=nside,
             target=target,
             resampling=resampling,
-            frequencies=frequencies,
+            plan=plan,
             brightness_conversion=brightness_conversion,
             reference=reference,
             negate_u=negate_u,
@@ -1404,7 +1588,7 @@ def load_fits_image(
             data=data,
             spec=spec,
             planes=planes,
-            frequencies=frequencies,
+            plan=plan,
             brightness_conversion=brightness_conversion,
             reference=reference,
             negate_u=negate_u,
@@ -1448,4 +1632,11 @@ def load_fits_image(
             region=region,
             statement=", ".join(statements),
         )
-    return sky.replace(provenance=provenance)
+    return place_on_observation_grid(
+        sky.replace(provenance=provenance),
+        frequencies,
+        frequency_resampling=frequency_resampling,
+        frequency_extrapolation=frequency_extrapolation,
+        tolerance_hz=frequency_match_tolerance_hz,
+        label=f"fits_image:{os.path.basename(filename)}",
+    )

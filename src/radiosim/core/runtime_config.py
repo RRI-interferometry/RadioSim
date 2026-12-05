@@ -292,6 +292,8 @@ class ResolvedSkyModelConfig:
     mixed_model_policy: str
     assume_disjoint: bool
     region: Any = None
+    #: The D10 frequency-match rule's absolute tolerance in Hz.
+    frequency_match_tolerance_hz: float = 1.0
 
     def __post_init__(self) -> None:
         sources = tuple(self.sources)

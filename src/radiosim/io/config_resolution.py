@@ -1866,6 +1866,9 @@ def resolve_config(
                 mixed_model_policy=candidate.sky_model.mixed_model_policy,
                 assume_disjoint=candidate.sky_model.assume_disjoint,
                 region=_source_common_value(candidate.sky_model.region),
+                frequency_match_tolerance_hz=(
+                    candidate.sky_model.frequency_match_tolerance_hz
+                ),
             ),
             observation=ResolvedObservationConfig(time_grid=time_grid),
             frequency=frequency,
