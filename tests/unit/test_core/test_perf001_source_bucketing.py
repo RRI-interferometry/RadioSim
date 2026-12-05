@@ -417,7 +417,7 @@ def test_padded_solver_with_direction_and_baseline_terms_matches_identity_contro
             _source_bucket_policy=PRODUCTION_SOURCE_BUCKET_POLICY,
         )
     else:
-        sky_model = _workload_healpix_model(polarized=True)
+        sky_model = _workload_healpix_model(polarized=True, frequencies=frequencies)
         identity = _calculate_visibility_healpix(
             sky_model=sky_model,
             include_polarization=True,

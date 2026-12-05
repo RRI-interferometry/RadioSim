@@ -905,15 +905,24 @@ def _workload_point_sources(*, polarized: bool, gaussian: bool) -> dict[str, Any
     }
 
 
-def _workload_healpix_model(*, polarized: bool) -> SkyModel:
+def _workload_healpix_model(
+    *, polarized: bool, frequencies: np.ndarray = _WORKLOAD_FREQS
+) -> SkyModel:
+    """The workload cube, one plane per channel of ``frequencies``.
+
+    Plane ``k`` is ``base * 1.1**k``, so the default two-channel cube is the
+    one the pins were taken on. A run on another grid passes its own channels:
+    a HEALPix cube is read only at its own channels (owner decision D10).
+    """
     npix = 12
-    maps = np.linspace(1.0, 2.0, npix, dtype=np.float64)
-    maps = np.vstack([maps, maps * 1.1])
+    base = np.linspace(1.0, 2.0, npix, dtype=np.float64)
+    channels = np.asarray(frequencies, dtype=np.float64)
+    maps = np.vstack([base] + [base * 1.1**k for k in range(1, channels.size)])
     return SkyModel(
         healpix=HealpixData(
             maps=maps,
             nside=1,
-            frequencies=_WORKLOAD_FREQS,
+            frequencies=channels,
             coordinate_frame="icrs",
             q_maps=np.full_like(maps, 0.1) if polarized else None,
             u_maps=np.full_like(maps, 0.05) if polarized else None,
