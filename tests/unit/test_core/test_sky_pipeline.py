@@ -28,6 +28,7 @@ from radiosim.core.sky.operations.parallel import (
     load_models_parallel,
     recommend_executor_for_loaders,
 )
+from radiosim.core.sky.support.frequencies import OffGridFrequencyError
 
 
 @pytest.fixture
@@ -62,7 +63,11 @@ class TestPrepareSkyModel:
             freqs=np.array([100e6, 101e6], dtype=np.float64),
             precision=precision,
         )
-        with pytest.raises(ValueError, match="frequency grid does not match"):
+        # D10: a requested channel the cube does not hold is refused.
+        with pytest.raises(
+            OffGridFrequencyError,
+            match=r"matches no channel within 1 Hz: \[102000000\]",
+        ):
             prepare_sky_model(
                 [sky],
                 representation=SkyFormat.HEALPIX,
@@ -610,7 +615,9 @@ def test_prepare_bound_grid_errors_and_raw_passthrough_remain() -> None:
     bound, _ = _native_prepare_input()
     with pytest.raises(ValueError, match="nside does not match"):
         _ = prepare_sky_model([bound], nside=2)
-    with pytest.raises(ValueError, match="frequency grid does not match"):
+    with pytest.raises(
+        OffGridFrequencyError, match=r"matches no channel within 1 Hz: \[101000000\]"
+    ):
         _ = prepare_sky_model([bound], frequencies=np.array([101e6]))
     raw = SkyModel(
         healpix=HealpixData(

@@ -548,7 +548,7 @@ def test_the_two_sky_paths_agree_with_six_direction_independent_terms_enabled(
         )
         diffuse = np.asarray(
             calculate_visibility_healpix(
-                _workload_healpix_model(polarized=True),
+                _workload_healpix_model(polarized=True, frequencies=frequencies),
                 instrument=instrument,
                 beam_system=beams,
                 location=WORKLOAD_LOCATION,
@@ -675,7 +675,7 @@ def test_both_sky_paths_carry_the_direction_dependent_term(tmp_path) -> None:
         )
         diffuse = np.asarray(
             calculate_visibility_healpix(
-                _workload_healpix_model(polarized=polarized),
+                _workload_healpix_model(polarized=polarized, frequencies=frequencies),
                 instrument=instrument,
                 beam_system=beams,
                 location=WORKLOAD_LOCATION,
@@ -786,7 +786,7 @@ def test_both_sky_paths_carry_the_two_propagation_terms(tmp_path) -> None:
         )
         diffuse = np.asarray(
             calculate_visibility_healpix(
-                _workload_healpix_model(polarized=polarized),
+                _workload_healpix_model(polarized=polarized, frequencies=frequencies),
                 instrument=instrument,
                 beam_system=beams,
                 location=WORKLOAD_LOCATION,
@@ -996,7 +996,7 @@ def _baseline_path_cubes(tmp_path, configuration):
     )
     diffuse = np.asarray(
         calculate_visibility_healpix(
-            _workload_healpix_model(polarized=True),
+            _workload_healpix_model(polarized=True, frequencies=frequencies),
             instrument=instrument,
             beam_system=beams,
             location=WORKLOAD_LOCATION,

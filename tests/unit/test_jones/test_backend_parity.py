@@ -559,7 +559,7 @@ def test_healpix_path_parity_with_a_configured_term(
     instrument, beam_system, receptors, jones_terms, frequencies = (
         solver_components_with_jones(tmp_path, jones)
     )
-    sky = _workload_healpix_model(polarized=True)
+    sky = _workload_healpix_model(polarized=True, frequencies=frequencies)
 
     def build(backend):
         return calculate_visibility_healpix(
@@ -672,7 +672,7 @@ def test_healpix_path_parity_with_the_receptor_frame(
             tmp_path, jones, mount_types=mount_types, receptors=receptors
         )
     )
-    sky = _workload_healpix_model(polarized=True)
+    sky = _workload_healpix_model(polarized=True, frequencies=frequencies)
 
     def build(backend):
         return calculate_visibility_healpix(
@@ -858,7 +858,7 @@ def test_healpix_path_parity_with_a_propagation_term(
     instrument, beam_system, receptors, jones_terms, frequencies = (
         solver_components_with_jones(tmp_path, jones)
     )
-    sky = _workload_healpix_model(polarized=True)
+    sky = _workload_healpix_model(polarized=True, frequencies=frequencies)
 
     def build(backend):
         return calculate_visibility_healpix(
@@ -998,7 +998,7 @@ def test_healpix_path_parity_with_a_baseline_term(
     instrument, beam_system, receptors, jones_terms, frequencies = (
         solver_components_with_jones(tmp_path, jones)
     )
-    sky = _workload_healpix_model(polarized=True)
+    sky = _workload_healpix_model(polarized=True, frequencies=frequencies)
 
     def build(backend):
         return calculate_visibility_healpix(

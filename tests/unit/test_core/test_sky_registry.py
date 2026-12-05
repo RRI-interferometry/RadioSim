@@ -544,6 +544,11 @@ class TestConfigFieldsListShorthand:
                 "output_frame",
                 "polarization_reference",
                 "beam_convolved",
+                "image_spectrum",
+                "image_frequency_hz",
+                "image_spectral_index",
+                "frequency_resampling",
+                "frequency_extrapolation",
             )
         }
 

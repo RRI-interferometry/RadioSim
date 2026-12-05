@@ -38,7 +38,10 @@ from radiosim.core.sky.combine.merge import merge_provenance
 from radiosim.core.sky.combine.threshold_cut import cut_catalogs_per_channel
 from radiosim.core.sky.operations import subtraction
 from radiosim.core.sky.operations.subtraction import _detect_local_maxima_above
-from radiosim.core.sky.support.frequencies import match_channel_index
+from radiosim.core.sky.support.frequencies import (
+    OffGridFrequencyError,
+    match_channel_index,
+)
 
 PRECISION = PrecisionConfig.extended()
 NSIDE = 32
@@ -352,7 +355,11 @@ def test_threshold_frequency_must_be_a_channel(
 def test_match_channel_index_names_the_request_and_the_nearest_channel() -> None:
     axis = np.array([200e6, 100e6, 150e6])
     assert match_channel_index(axis, 100e6 + 0.5, label="x") == 1
-    with pytest.raises(ValueError, match=r"x: 120000000 Hz .* 100000000 Hz, 2e\+07"):
+    with pytest.raises(
+        OffGridFrequencyError,
+        match=r"x: .*\[120000000\] Hz \(120000000 Hz: nearest channel 100000000 Hz, "
+        r"2e\+07 Hz away\)",
+    ):
         match_channel_index(axis, 120e6, label="x")
     with pytest.raises(ValueError, match="no channels"):
         match_channel_index(np.zeros(0), 120e6, label="x")
@@ -384,7 +391,9 @@ def test_sampled_catalog_must_hold_every_channel(mode: str) -> None:
             ),
         )
     )
-    with pytest.raises(ValueError, match="200000000 Hz matches no channel"):
+    with pytest.raises(
+        OffGridFrequencyError, match=r"matches no channel within 1 Hz: \[200000000\]"
+    ):
         _subtract(_sky([(RA[0], DEC[0], 50.0)]), mode, catalog=catalog)
 
 
