@@ -164,10 +164,14 @@ comparisons. Points to keep:
   version among it. Compare runs by the first. See :doc:`api/result`.
 * The in-memory result carries ``resolved_config``,
   ``configuration_provenance``, ``solver``, ``backend``, ``instrument``,
-  ``receptors``, ``jones``, ``performance`` and ``history``. A file read back
-  with ``load_result_hdf5`` carries the same records as ``*_snapshot``
-  mappings (``resolved_config_snapshot``, ``solver_snapshot``, ...), and its
-  ``solver`` property rebuilds the typed record.
+  ``selection``, ``beam_state``, ``receptors``, ``jones``, ``performance``
+  and ``history``. A file read back with ``load_result_hdf5`` renames seven
+  of them to mappings: ``resolved_config_snapshot``,
+  ``configuration_provenance_snapshot``, ``solver_snapshot``,
+  ``backend_snapshot``, ``instrument_snapshot``, ``selection_snapshot`` and
+  ``beam_snapshot`` (for ``beam_state``); its ``solver`` property also
+  rebuilds the typed record. ``receptors``, ``jones``, ``performance`` and
+  ``history`` keep their names, and there is no ``*_snapshot`` form of them.
 * Measurement Set and UVFITS exports need choices with no default
   (``export_pol_convention`` and others): see
   :ref:`output-and-result-formats`.
