@@ -64,7 +64,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Final, Literal
+from typing import TYPE_CHECKING, Final, Literal, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -104,7 +104,7 @@ def body_frame_kind(mount_type: str | None) -> BodyFrameKind:
     """Return the body-frame construction of one resolved mount type."""
     key = "fixed" if mount_type is None else mount_type
     try:
-        return BODY_FRAME_BY_MOUNT[key]  # type: ignore[return-value]
+        return cast(BodyFrameKind, BODY_FRAME_BY_MOUNT[key])
     except KeyError:
         raise ValueError(
             f"mount_type={mount_type!r} has no body-frame definition; expected "
@@ -265,6 +265,14 @@ class ResolvedBodyFrame:
         return math.atan2(up, math.hypot(east, north))
 
 
+#: ``cos dec`` at or below which an ``azimuth_tilt`` boresight counts as the
+#: celestial pole.  The two hour-angle components are formed from rounded
+#: products of order one, so at the pole they are rounding residues of order
+#: ``eps`` and their angle is noise; ``64 eps`` (about 1.4e-14, a boresight
+#: within 1.4e-14 rad of the pole) is the bound beyond which ``atan2`` of them
+#: still names a hour angle.
+_POLE_COS_DECLINATION: Final = 64.0 * float(np.finfo(np.float64).eps)
+
 #: The home orientation every mount shares when no offset is configured.
 _ZENITH_ALTITUDE_RAD: Final = math.pi / 2.0
 
@@ -290,9 +298,9 @@ def resolve_body_frame(
     BeamAngularDomainError
         An ``hour_angle_declination`` offset names a declination outside
         ``[-90, 90]`` deg or a boresight below the horizon, or an
-        ``azimuth_tilt`` offset on an equatorial mount aims the boresight
-        exactly at the celestial pole, where the hour angle (and so the frame's
-        turn about the boresight) is undefined.
+        ``azimuth_tilt`` offset on an equatorial mount aims the boresight at
+        the celestial pole (``cos dec <= 64 eps``), where the hour angle (and
+        so the frame's turn about the boresight) is set by rounding.
     ValueError
         An ``hour_angle_declination`` offset on a mount other than
         ``equatorial``, or an equatorial offset without a latitude.
@@ -308,8 +316,9 @@ def resolve_body_frame(
                 f"a {form!r} pointing offset applies only to an equatorial "
                 f"mount; this antenna's mount_type is {mount!r}."
             )
-        shift = float(pointing.azimuth_offset_rad)  # type: ignore[union-attr]
-        tilt = float(pointing.elevation_offset_rad)  # type: ignore[union-attr]
+        azimuth_tilt = cast("ResolvedPointingOffset", pointing)
+        shift = float(azimuth_tilt.azimuth_offset_rad)
+        tilt = float(azimuth_tilt.elevation_offset_rad)
         return ResolvedBodyFrame(
             kind="azimuth_tilt",
             mount_type=mount,
@@ -324,10 +333,9 @@ def resolve_body_frame(
         )
     latitude = float(latitude_rad)
     if form == "hour_angle_declination":
-        hour_angle = float(pointing.hour_angle_offset_rad)  # type: ignore[union-attr]
-        declination = latitude + float(
-            pointing.declination_offset_rad  # type: ignore[union-attr]
-        )
+        hour_declination = cast("ResolvedHourAngleDeclinationOffset", pointing)
+        hour_angle = float(hour_declination.hour_angle_offset_rad)
+        declination = latitude + float(hour_declination.declination_offset_rad)
         if not -math.pi / 2.0 <= declination <= math.pi / 2.0:
             raise BeamAngularDomainError(
                 "an hour_angle_declination pointing offset puts the boresight "
@@ -335,20 +343,22 @@ def resolve_body_frame(
                 "[-90, 90]."
             )
     else:
-        shift = float(pointing.azimuth_offset_rad)  # type: ignore[union-attr]
-        tilt = float(pointing.elevation_offset_rad)  # type: ignore[union-attr]
+        azimuth_tilt = cast("ResolvedPointingOffset", pointing)
+        shift = float(azimuth_tilt.azimuth_offset_rad)
+        tilt = float(azimuth_tilt.elevation_offset_rad)
         east = math.sin(tilt) * math.sin(shift)
         north = math.sin(tilt) * math.cos(shift)
         up = math.cos(tilt)
         sin_lat, cos_lat = math.sin(latitude), math.cos(latitude)
         hour_sine = -east
         hour_cosine = up * cos_lat - north * sin_lat
-        if hour_sine == 0.0 and hour_cosine == 0.0:
+        if math.hypot(hour_sine, hour_cosine) <= _POLE_COS_DECLINATION:
             raise BeamAngularDomainError(
                 "an azimuth_tilt pointing offset aims this equatorial antenna "
-                "exactly at the celestial pole, where its hour angle and so "
-                "its turn about the boresight are undefined; write the offset "
-                "in the hour_angle_declination form instead."
+                "at the celestial pole (cos dec "
+                f"{math.hypot(hour_sine, hour_cosine)!r}), where its hour angle, "
+                "and so its turn about the boresight, is set by rounding; write "
+                "the offset in the hour_angle_declination form instead."
             )
         hour_angle = math.atan2(hour_sine, hour_cosine)
         declination = math.atan2(
