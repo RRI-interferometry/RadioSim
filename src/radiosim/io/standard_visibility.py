@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 import re
+import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, fields
 from importlib import import_module
@@ -1771,21 +1772,52 @@ def _moved_boresight_failure(refused: Sequence[str]) -> str:
     )
 
 
-def _uvfits_fixed_mount_failure(fixed: Sequence[str]) -> str:
-    return (
-        "UVFITS cannot record a fixed mount: pyuvdata writes MNTSTA 7, "
-        "which CASA 6.7.6 importuvfits reads as ALT-AZ+BWG-L (a "
-        "beam-waveguide alt-az dish) and AIPS does not define, so the "
-        "feed angles would be read against the wrong frame; antenna(s) "
-        + ", ".join(repr(name) for name in fixed)
-        + " have feeds fixed to the ground (receptors.frame 'ludwig3', "
-        "a full-efield beam, or a fixed mount with no frame named). "
-        "Write a Measurement Set instead"
+class UvfitsFixedMountWarning(UserWarning):
+    """A UVFITS file records an antenna's mount as ``fixed`` (``MNTSTA`` 7).
+
+    pyuvdata reads ``MNTSTA`` 7 back as ``fixed`` with the written feed
+    angles; CASA 6.7.6 ``importuvfits`` reads it as ``ALT-AZ+BWG-L`` (a
+    beam-waveguide alt-az dish), and AIPS defines no such code.
+    """
+
+
+#: How many antenna names the fixed-mount warning lists before it counts.
+_FIXED_MOUNT_NAMES_SHOWN: Final = 5
+
+
+def warn_uvfits_fixed_mounts(antenna_names: Sequence[str]) -> None:
+    """Caution that a UVFITS file will record mount ``fixed``.
+
+    An antenna is written ``fixed`` under ``receptors.frame`` ``ludwig3``
+    (an alt-az, Nasmyth or fixed mount), with a full-efield beam (a fixed
+    mount), or with a fixed mount and no frame named.  pyuvdata
+    writes such a mount as ``MNTSTA`` 7 and reads it back as ``fixed``; CASA's
+    importer reads that code as another mount and would apply the feed angles
+    against the wrong frame.  Nothing is warned about when ``antenna_names``
+    is empty.
+
+    :meth:`radiosim.Simulator.save` silences the writer's call when
+    :meth:`radiosim.Simulator.check_result_format` already warned for the run.
+    """
+    if not antenna_names:
+        return
+    shown = ", ".join(repr(name) for name in antenna_names[:_FIXED_MOUNT_NAMES_SHOWN])
+    more = len(antenna_names) - _FIXED_MOUNT_NAMES_SHOWN
+    if more > 0:
+        shown += f" and {more} more"
+    warnings.warn(
+        f"UVFITS records {len(antenna_names)} antenna(s) ({shown}) with mount "
+        "'fixed', which pyuvdata writes as MNTSTA 7 and reads back as 'fixed' "
+        "with the written feed angles. CASA 6.7.6 importuvfits reads MNTSTA 7 "
+        "as ALT-AZ+BWG-L (a beam-waveguide alt-az dish) and AIPS defines no "
+        "such code, so CASA would apply the feed angles against the wrong "
+        "frame. For CASA, save a Measurement Set, which records 'fixed'.",
+        UvfitsFixedMountWarning,
+        stacklevel=2,
     )
 
 
 def export_feed_failures(
-    format_name: str,
     *,
     instrument: ResolvedInstrument,
     receptors: ResolvedReceptorSet,
@@ -1793,26 +1825,40 @@ def export_feed_failures(
 ) -> list[str]:
     """Return the feed-metadata rules a Measurement Set or UVFITS export breaks.
 
-    Both are decided by the instrument, the resolved receptors and the beam
-    assignments alone, so :meth:`radiosim.Simulator.check_result_format`
-    applies them before a run and the writer again after it: a
+    The rule is decided by the instrument, the resolved receptors and the
+    beam assignments alone, so :meth:`radiosim.Simulator.check_result_format`
+    applies it before a run and the writer again after it: a
     ``receptors.frame`` ``ludwig3`` antenna whose boresight a pointing offset
-    moves (either format), and an antenna written ``fixed`` (UVFITS).
+    moves.  Both formats apply the same rule.
     """
-    rows, refused = _exported_feed_rows(
+    _, refused = _exported_feed_rows(
         instrument=instrument,
         receptors=receptors,
         beam_assignments=beam_assignments,
         polarization_basis=receptors.output_basis,
     )
-    failures: list[str] = []
-    if refused:
-        failures.append(_moved_boresight_failure(refused))
-    if format_name == "uvfits":
-        fixed = [feed.antenna_name for feed in rows if feed.mount_type == "fixed"]
-        if fixed:
-            failures.append(_uvfits_fixed_mount_failure(fixed))
-    return failures
+    return [_moved_boresight_failure(refused)] if refused else []
+
+
+def uvfits_fixed_mount_antennas(
+    *,
+    instrument: ResolvedInstrument,
+    receptors: ResolvedReceptorSet,
+    beam_assignments: object,
+) -> list[str]:
+    """Return the antennas an export will write with mount ``fixed``.
+
+    The input of :func:`warn_uvfits_fixed_mounts` before a run, decided from
+    the same instrument, receptors and beam assignments as
+    :func:`export_feed_failures`.  An antenna that rule refuses is not listed.
+    """
+    rows, _ = _exported_feed_rows(
+        instrument=instrument,
+        receptors=receptors,
+        beam_assignments=beam_assignments,
+        polarization_basis=receptors.output_basis,
+    )
+    return [feed.antenna_name for feed in rows if feed.mount_type == "fixed"]
 
 
 def _exported_feed_rows(
@@ -2043,9 +2089,9 @@ def project_simulation_result(
     file_convention = cast(ExportPolConvention, export_pol_convention)
     feeds = exported_feeds(typed)
     if format == "uvfits":
-        fixed = [feed.antenna_name for feed in feeds if feed.mount_type == "fixed"]
-        if fixed:
-            raise FormatRepresentationError(_uvfits_fixed_mount_failure(fixed))
+        warn_uvfits_fixed_mounts(
+            [feed.antenna_name for feed in feeds if feed.mount_type == "fixed"]
+        )
     resolved_numbers = [antenna.id.number for antenna in typed.instrument.antennas]
     if format == "ms":
         if uvfits_antenna_numbers is not None or uvfits_precision is not None:

@@ -558,21 +558,22 @@ def unresolved_instrument_checks(
     These rules did not run: they are listed as deferred (the instrument source
     is a dataset or a network registry, read at setup) or withheld (instrument
     resolution failed), never as checked.  A Measurement Set or UVFITS result
-    adds the export feed-metadata rules, which need each antenna's mount (only
+    adds the export feed-metadata rule, which needs each antenna's mount (only
     a dataset source carries one); UVFITS adds its antenna and telescope-name
-    limits.
+    limits and the fixed-mount warning, which needs the mounts too.
     """
     if not (
         workflow.save_results
         and workflow.result_format in (ResultFormat.MS, ResultFormat.UVFITS)
     ):
         return report
-    rules = [
-        "export feed metadata (a UVFITS antenna written 'fixed', a ludwig3 "
-        "boresight moved by a pointing offset): "
-    ]
+    rules = ["export feed metadata (a ludwig3 boresight moved by a pointing offset): "]
     if workflow.result_format is ResultFormat.UVFITS:
         rules.insert(0, "UVFITS antenna and telescope-name limits: ")
+        rules.append(
+            "the UVFITS fixed-mount warning (an antenna written 'fixed', "
+            "which CASA's importer misreads): "
+        )
     if report.deferred:
         return replace(
             report,

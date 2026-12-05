@@ -418,30 +418,163 @@ def test_circular_feeds_carry_their_rotation_and_take_no_label_order(
 
 
 # ---------------------------------------------------------------------------
-# 2. What a format cannot hold is refused
+# 2. What a format cannot hold is refused; what CASA misreads is warned about
 # ---------------------------------------------------------------------------
 
 
-def test_uvfits_refuses_a_fixed_mount_and_the_measurement_set_holds_it(
+_DIPOLE = {"mode": "analytic", "model": {"kind": "short_dipole"}}
+
+#: Every kind of run whose antennas are written ``fixed``: frame, mount,
+#: parked, Stokes, beams, and the offset of the written feed rotation from
+#: ``feed_rotation_deg`` (degrees).  UVFITS refused each of them before queue
+#: row 143; it now writes them with one warning.
+FIXED_CASES = [
+    pytest.param(
+        "ludwig3", "fixed", False, (1.0, 1.0, 0.0, 0.0), None, 0.0, id="ludwig3-fixed"
+    ),
+    pytest.param(
+        "ludwig3",
+        "alt-az+nasmyth-r",
+        True,
+        (1.0, 1.0, 0.0, 0.0),
+        None,
+        PARKED_DEG + 90.0,
+        id="ludwig3-parked-nasmyth",
+    ),
+    pytest.param(
+        None,
+        "fixed",
+        False,
+        (1.0, 0.0, 0.0, 0.0),
+        None,
+        0.0,
+        id="no-frame-unpolarized",
+    ),
+    pytest.param(
+        None, "fixed", False, (1.0, 1.0, 0.0, 0.0), _DIPOLE, 0.0, id="full-efield"
+    ),
+]
+
+
+def _fixed_mount_warnings(caught: list[warnings.WarningMessage]) -> list[str]:
+    from radiosim.io.standard_visibility import UvfitsFixedMountWarning
+
+    return [
+        str(entry.message)
+        for entry in caught
+        if issubclass(entry.category, UvfitsFixedMountWarning)
+    ]
+
+
+def _degrees_apart(first: np.ndarray, second: float) -> float:
+    """The largest difference of two angles in degrees, modulo 360."""
+    return float(np.max(np.abs(np.remainder(first - second + 180.0, 360.0) - 180.0)))
+
+
+@pytest.mark.parametrize(
+    ("frame", "mount", "parked", "stokes", "beams", "offset"), FIXED_CASES
+)
+def test_uvfits_writes_a_fixed_mount_with_one_warning_and_reads_it_back(
+    tmp_path: Path,
+    frame: str | None,
+    mount: str,
+    parked: bool,
+    stokes: tuple[float, float, float, float],
+    beams: dict[str, Any] | None,
+    offset: float,
+) -> None:
+    """Owner answer R7-2: allow UVFITS ``fixed`` and warn that CASA misreads it."""
+    from astropy.io import fits
+
+    from radiosim.cli.workflow import check_workflow_document
+    from radiosim.io.config import CliWorkflowConfig
+
+    mapping = _mapping(tmp_path, frame=frame, parked=parked, stokes=stokes)
+    if beams is not None:
+        mapping["beams"] = beams
+    simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
+    simulator._ensure_instrument_state()
+    restamp_mount_types(simulator, mount)
+    choices: dict[str, Any] = {
+        "export_pol_convention": "sum",
+        "export_feed_label_order": "x_east",
+        **_UVFITS,
+    }
+
+    # Before the run: accepted, with the warning given once by each check.
+    with warnings.catch_warnings(record=True) as checked:
+        warnings.simplefilter("always")
+        simulator.check_result_format(ResultFormat.UVFITS, **choices)
+    (message,) = _fixed_mount_warnings(checked)
+    assert "'A0', 'A1', 'A2'" in message
+    assert "CASA 6.7.6 importuvfits reads MNTSTA 7 as ALT-AZ+BWG-L" in message
+    workflow = CliWorkflowConfig.model_validate(
+        {"save_results": True, "result_format": "uvfits", **choices}
+    )
+    with warnings.catch_warnings(record=True) as validated:
+        warnings.simplefilter("always")
+        rejections = check_workflow_document(
+            workflow, runtime=simulator._resolved, instrument=simulator.instrument
+        )
+    assert rejections == []
+    assert len(_fixed_mount_warnings(validated)) == 1
+
+    # The save after a checked run writes the file and does not warn again.
+    simulator.run(progress=False)
+    with warnings.catch_warnings(record=True) as saved:
+        warnings.simplefilter("always")
+        written = simulator.save(
+            tmp_path / "fixed.uvfits", format=ResultFormat.UVFITS, **choices
+        )
+    assert _fixed_mount_warnings(saved) == []
+
+    # The file itself, read with Astropy: MNTSTA 7 and the angles in degrees.
+    rotation = ROTATION_DEG + offset
+    with fits.open(written) as hdul:
+        table = hdul["AIPS AN"].data
+        assert table["MNTSTA"].tolist() == [7, 7, 7]
+        assert _degrees_apart(np.asarray(table["POLAA"]), 90.0 + rotation) < 1e-5
+        assert _degrees_apart(np.asarray(table["POLAB"]), rotation) < 1e-5
+    # pyuvdata reads its own code back as fixed, with the feed angles (it
+    # holds them in float32 radians: 4.1e-8 rad measured for 215 degrees).
+    telescope = _raw(written).telescope
+    assert list(telescope.mount_type) == ["fixed"] * 3
+    assert telescope.feed_array.tolist() == [["x", "y"]] * 3
+    expected = np.tile(
+        [math.pi / 2.0 + math.radians(rotation), math.radians(rotation)], (3, 1)
+    )
+    difference = (
+        np.remainder(
+            np.asarray(telescope.feed_angle, dtype=np.float64) - expected + math.pi,
+            2.0 * math.pi,
+        )
+        - math.pi
+    )
+    assert float(np.max(np.abs(difference))) < 1e-7
+
+
+def test_the_writer_warns_once_per_uvfits_export_and_never_for_a_measurement_set(
     tmp_path: Path,
 ) -> None:
     simulator = _simulator(tmp_path, frame="ludwig3", mount="fixed")
     simulator.run(progress=False)
-    with pytest.raises(FormatRepresentationError, match="UVFITS cannot record a fixed"):
-        simulator.save(
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        _ = simulator.save(
             tmp_path / "fixed.uvfits",
             format=ResultFormat.UVFITS,
             export_pol_convention="sum",
             export_feed_label_order="x_east",
             **_UVFITS,
         )
-    assert not (tmp_path / "fixed.uvfits").exists()
-    written = simulator.save(
-        tmp_path / "fixed.ms",
-        format=ResultFormat.MS,
-        export_pol_convention="sum",
-        export_feed_label_order="x_east",
-    )
+        written = simulator.save(
+            tmp_path / "fixed.ms",
+            format=ResultFormat.MS,
+            export_pol_convention="sum",
+            export_feed_label_order="x_east",
+        )
+    # No check_result_format before: the writer gives the one warning.
+    assert len(_fixed_mount_warnings(caught)) == 1
     with casacore_tables.table(str(written / "ANTENNA"), ack=False) as antenna:
         assert list(antenna.getcol("MOUNT")) == ["fixed"] * 3
 
@@ -482,12 +615,10 @@ _POINTING = {
 @pytest.mark.parametrize(
     ("frame", "stokes", "beams", "name", "message"),
     [
-        ("ludwig3", (1.0, 1.0, 0.0, 0.0), None, "uvfits", "cannot record a fixed"),
-        (None, (1.0, 0.0, 0.0, 0.0), None, "uvfits", "cannot record a fixed"),
         ("ludwig3", (1.0, 1.0, 0.0, 0.0), _POINTING, "ms", "pointing offset"),
         ("ludwig3", (1.0, 1.0, 0.0, 0.0), _POINTING, "uvfits", "pointing offset"),
     ],
-    ids=["ludwig3-uvfits", "no-frame-uvfits", "pointing-ms", "pointing-uvfits"],
+    ids=["pointing-ms", "pointing-uvfits"],
 )
 def test_the_feed_refusals_come_before_the_run(
     tmp_path: Path,
@@ -563,12 +694,16 @@ def test_a_missing_parked_angle_is_refused_with_its_remedy_before_the_run(
 
 def test_a_run_the_feed_rules_accept_passes_the_check(tmp_path: Path) -> None:
     simulator = _simulator(tmp_path, frame="az_za", mount="alt-az")
-    simulator.check_result_format(
-        ResultFormat.UVFITS,
-        export_pol_convention="sum",
-        export_feed_label_order="x_east",
-        **_UVFITS,
-    )
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        simulator.check_result_format(
+            ResultFormat.UVFITS,
+            export_pol_convention="sum",
+            export_feed_label_order="x_east",
+            **_UVFITS,
+        )
+    # Written alt-az, not fixed: no fixed-mount warning.
+    assert _fixed_mount_warnings(caught) == []
     simulator.check_result_format(
         ResultFormat.MS, export_pol_convention="sum", export_feed_label_order="x_east"
     )

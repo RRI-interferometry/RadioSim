@@ -2266,6 +2266,7 @@ class Simulator:
                 export_feed_label_order=export_feed_label_order,
             )
         if typed_format is ResultFormat.UVFITS:
+            from radiosim.io.standard_visibility import UvfitsFixedMountWarning
             from radiosim.io.uvfits import UvfitsAntennaNumberWarning, write_uvfits
 
             choices: dict[str, Any] = {
@@ -2277,12 +2278,14 @@ class Simulator:
             }
             if ResultFormat.UVFITS not in self._checked_result_formats:
                 return write_uvfits(self._result, final, **choices)
-            # check_result_format already gave the antenna-number warnings for
-            # this run.  Python's own once-per-location rule cannot be relied
-            # on: pyuvdata and Astropy enter warnings.catch_warnings, which
-            # resets it, and the writer's copy was printed a second time.
+            # check_result_format already gave the antenna-number and
+            # fixed-mount warnings for this run.  Python's own
+            # once-per-location rule cannot be relied on: pyuvdata and Astropy
+            # enter warnings.catch_warnings, which resets it, and the writer's
+            # copy was printed a second time.
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore", UvfitsAntennaNumberWarning)
+                warnings.simplefilter("ignore", UvfitsFixedMountWarning)
                 return write_uvfits(self._result, final, **choices)
         raise AssertionError("unreachable ResultFormat dispatch")
 
@@ -2302,9 +2305,11 @@ class Simulator:
         (retained for the run), checks the format's dependencies, and applies
         the writer's own rules to the instrument and the frequency axis.  For
         Measurement Set and UVFITS it also resolves the beam assignments
-        (without opening a beam file) and applies the feed-metadata rules: a
-        ``receptors.frame`` ``ludwig3`` boresight moved by a pointing offset,
-        and (UVFITS) an antenna written ``fixed``.  Refusals that depend on
+        (without opening a beam file) and applies the feed-metadata rule (a
+        ``receptors.frame`` ``ludwig3`` boresight moved by a pointing offset is
+        refused); a UVFITS run that writes an antenna ``fixed`` gives its
+        :class:`~radiosim.io.standard_visibility.UvfitsFixedMountWarning`
+        here, and :meth:`save` does not repeat it.  Refusals that depend on
         the computed visibilities still come from :meth:`save`.
 
         Parameters
