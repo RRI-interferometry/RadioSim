@@ -341,7 +341,11 @@ def _explicit_assignments(
                 surface_error=surface_by_antenna.get(antenna.id),
                 aperture_physics=aperture_physics,
                 squint=squint_by_antenna.get(antenna.id),
-                mount_type=_assignment_mount(antenna),
+                mount_type=(
+                    None
+                    if pointing_by_antenna.get(antenna.id) is None
+                    else _assignment_mount(antenna)
+                ),
             )
         )
     return tuple(assignments)
@@ -377,7 +381,11 @@ def _uniform_assignments(
                 surface_error=surface_by_antenna.get(antenna.id),
                 aperture_physics=aperture_physics,
                 squint=squint_by_antenna.get(antenna.id),
-                mount_type=_assignment_mount(antenna),
+                mount_type=(
+                    None
+                    if pointing_by_antenna.get(antenna.id) is None
+                    else _assignment_mount(antenna)
+                ),
             )
         )
     return tuple(assignments)

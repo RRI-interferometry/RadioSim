@@ -1868,7 +1868,7 @@ def _assignment_fingerprint(
     surface_error: ResolvedSurfaceError | None = None,
     aperture_physics: ResolvedAperturePhysics | None = None,
     squint: ResolvedSquint | None = None,
-    mount_type: SquintMountType = "fixed",
+    mount_type: SquintMountType | None = None,
 ) -> str:
     payload: dict[str, Any] = {
         "schema_version": _SCHEMA_VERSION,
@@ -1886,6 +1886,8 @@ def _assignment_fingerprint(
     # present, so an assignment with neither reproduces its digest exactly.  An inert
     # value cannot reach here: it resolves to ``None``.
     if pointing is not None:
+        if mount_type is None:
+            raise ValueError("a pointing offset's assignment must record its mount")
         payload["pointing"] = _pointing_payload(pointing, mount_type)
     if surface_error is not None:
         payload["surface_error"] = _surface_error_payload(surface_error)
@@ -1912,11 +1914,20 @@ class ResolvedBeamAssignment(_ResolvedValue):
     surface_error: ResolvedSurfaceError | None = None
     aperture_physics: ResolvedAperturePhysics | None = None
     squint: ResolvedSquint | None = None
-    mount_type: SquintMountType = "fixed"
+    #: The antenna's mount, recorded exactly when a pointing offset is: the
+    #: body frame the offset turns the dish by depends on it, and nothing else
+    #: in an assignment does (a squint record carries its own mount).  Absent,
+    #: it is omitted from the snapshot, so a run without pointing keeps its
+    #: assignment snapshot and ``scientific_sha256``.
+    mount_type: SquintMountType | None = None
 
     def __post_init__(self) -> None:
         antenna_id = _copy_antenna_id(self.antenna_id, "antenna_id")
-        _require_member(self.mount_type, _SQUINT_MOUNT_TYPES, "mount_type")
+        if self.pointing is None:
+            if self.mount_type is not None:
+                raise ValueError("mount_type is recorded only with a pointing offset")
+        else:
+            _require_member(self.mount_type, _SQUINT_MOUNT_TYPES, "mount_type")
         _require_float(
             self.antenna_diameter_m,
             "antenna_diameter_m",
@@ -1944,7 +1955,10 @@ class ResolvedBeamAssignment(_ResolvedValue):
         if self.squint is not None:
             _require_exact(self.squint, (ResolvedSquint,), "squint")
             self.squint.__post_init__()
-            if self.squint.mount_type != self.mount_type:
+            if (
+                self.mount_type is not None
+                and self.squint.mount_type != self.mount_type
+            ):
                 raise ValueError(
                     "squint.mount_type must equal the assignment's mount_type"
                 )
@@ -1978,7 +1992,7 @@ def _create_resolved_beam_assignment(  # pyright: ignore[reportUnusedFunction]
     surface_error: ResolvedSurfaceError | None = None,
     aperture_physics: ResolvedAperturePhysics | None = None,
     squint: ResolvedSquint | None = None,
-    mount_type: SquintMountType = "fixed",
+    mount_type: SquintMountType | None = None,
 ) -> ResolvedBeamAssignment:
     fingerprint = _assignment_fingerprint(
         antenna_id,
