@@ -2210,6 +2210,7 @@ class Simulator:
         :func:`radiosim.io.uvfits.write_uvfits` for when each is required.
         """
         from radiosim.core.result import ResultUnavailableError
+        from radiosim.io.atomic_paths import require_nameable_target
         from radiosim.io.result_format import (
             normalize_result_path,
             require_result_format,
@@ -2238,6 +2239,7 @@ class Simulator:
                 f"uvfits result format only, not {typed_format.value}"
             )
         final = normalize_result_path(path, typed_format)
+        require_nameable_target(final, directory=typed_format is ResultFormat.MS)
         if typed_format is ResultFormat.HDF5:
             from radiosim.io.hdf5 import write_result_hdf5
 

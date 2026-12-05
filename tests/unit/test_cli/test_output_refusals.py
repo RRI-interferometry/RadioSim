@@ -469,9 +469,10 @@ def test_output_directory_without_search_permission_is_refused_before_the_run(
     finally:
         unsearchable.chmod(0o755)
 
+    flat = _flat(configured.output)
     assert configured.exit_code == 1
     assert solver_entries == []
-    assert "output directory is not writable" in _flat(configured.output)
+    assert "cannot be searched (it has no execute permission)" in flat
     assert list(unsearchable.iterdir()) == []
 
 
@@ -526,10 +527,11 @@ def test_simulate_names_a_component_longer_than_the_file_system_allows(
     assert result.exit_code == 1
     assert solver_entries == []
     assert "Errno" not in flat
-    assert f"holds a name of {size} bytes" in flat
-    assert f"at most {_name_max(tmp_path)} bytes" in flat
+    assert "holds a name this file system refuses as too long" in flat
+    assert f"({size} characters, {size} bytes in UTF-8)" in flat
 
 
+@pytest.mark.parametrize("character", ["n", "\u00e9", "\u6e2c", "\U0001f600"])
 @pytest.mark.parametrize(
     ("result_format", "extension"),
     [(ResultFormat.HDF5, ".h5"), (ResultFormat.MS, ".ms")],
@@ -538,31 +540,57 @@ def test_the_longest_name_the_writer_can_publish_is_the_limit(
     tmp_path: Path,
     result_format: ResultFormat,
     extension: str,
+    character: str,
 ) -> None:
     # The oracle is the file system: the longest final name for which the
     # writer's temporary sibling can be created.  Find it by creating siblings
     # of the writer's naming, then require preflight to accept exactly that.
+    # The characters take 1, 2, 3 and 4 bytes in UTF-8 (1, 1, 1 and 2 UTF-16
+    # units), so a limit counted in the wrong unit is caught.
     probe = tmp_path / "probe"
     probe.mkdir()
     sibling_extra = ".tmp.ms" if result_format is ResultFormat.MS else ".tmp"
     longest = 0
-    for length in range(1, _name_max(tmp_path) + 1):
-        final = "n" * (length - len(extension)) + extension
+    for count in range(1, _name_max(tmp_path) + 1):
+        final = character * count + extension
         try:
             (probe / f".{final}.{'0' * 32}{sibling_extra}").touch()
         except OSError:
             break
-        longest = length
+        longest = count
     assert 0 < longest < _name_max(tmp_path)
 
-    accepted = tmp_path / ("n" * (longest - len(extension)) + extension)
-    refused = tmp_path / ("n" * (longest + 1 - len(extension)) + extension)
+    accepted = tmp_path / (character * longest + extension)
+    refused = tmp_path / (character * (longest + 1) + extension)
     assert preflight_result_target(accepted, result_format, overwrite=False) == (
         accepted
     )
     with pytest.raises(OutputPathError, match="temporary sibling") as caught:
         preflight_result_target(refused, result_format, overwrite=False)
-    assert f"use a name of at most {longest} bytes" in str(caught.value)
+    expected = longest + len(extension)
+    assert f"use a name of at most {expected} characters" in str(caught.value)
+
+
+def test_simulate_writes_a_non_ascii_name_that_fits(
+    tmp_path: Path,
+    solver_entries: list[str],
+) -> None:
+    # 214 CJK characters plus ".h5" are 645 bytes in UTF-8 but 217 UTF-16
+    # units, which APFS holds; a limit counted in bytes refused it.
+    layout = _layout(tmp_path)
+    target = tmp_path / ("\u6e2c" * 214 + ".h5")
+    probe = tmp_path / "probe"
+    probe.mkdir()
+    try:
+        (probe / f".{target.name}.{'0' * 32}.tmp").touch()
+    except OSError:
+        pytest.skip("this file system cannot hold the writer's sibling name")
+
+    result = _simulate(layout, "--output", str(target))
+
+    assert result.exit_code == 0, _flat(result.output)
+    assert solver_entries == ["solve"]
+    assert target.is_file()
 
 
 def test_simulate_refuses_a_name_without_room_for_the_temporary_before_the_run(
@@ -579,7 +607,7 @@ def test_simulate_refuses_a_name_without_room_for_the_temporary_before_the_run(
     flat = _flat(result.output)
     assert result.exit_code == 1
     assert solver_entries == []
-    assert "temporary sibling whose name is 38 bytes longer" in flat
+    assert "temporary sibling the writer creates first, whose name is 38" in flat
     assert not target.exists()
 
 
@@ -613,7 +641,7 @@ def test_config_mode_names_an_output_dir_it_cannot_use(
     expected = (
         "cannot be searched (it has no execute permission)"
         if case == "unsearchable"
-        else "holds a name of 300 bytes"
+        else "refuses as too long: 'LLL"
     )
     assert expected in flat
 
@@ -649,10 +677,48 @@ def test_config_mode_refuses_a_run_directory_without_room_for_its_staging(
         result = CliRunner().invoke(cli, ["--config", str(config_path)])
         outcomes[length] = (result.exit_code, len(solver_entries))
         if length > longest:
-            assert f"use a name of at most {longest} bytes" in _flat(result.output)
+            flat = _flat(result.output)
+            assert f"use a name of at most {longest} characters" in flat
 
     assert outcomes == {longest: (0, 1), longest + 1: (1, 0)}
     assert (tmp_path / "out" / ("R" * longest)).is_dir()
+
+
+def test_config_mode_refuses_a_result_name_without_room_before_the_run(
+    tmp_path: Path,
+    solver_entries: list[str],
+) -> None:
+    # The result file is written inside the staged run directory through a
+    # temporary sibling of its own; its longest stem is found by creating that
+    # sibling's name, as above.  The name used to fail after the solver.
+    probe = tmp_path / "probe"
+    probe.mkdir()
+    longest = 0
+    for length in range(1, _name_max(tmp_path) + 1):
+        try:
+            (probe / f".{'F' * length}.h5.{'0' * 32}.tmp").touch()
+        except OSError:
+            break
+        longest = length
+
+    outcomes: dict[int, tuple[int, int]] = {}
+    for length in (longest, longest + 1):
+        mapping = valid_config_mapping(
+            tmp_path,
+            workflow={
+                "save_results": True,
+                "output_dir": str(tmp_path / f"out{length}"),
+                "result_filename": "F" * length,
+            },
+        )
+        config_path = write_config_yaml(tmp_path, mapping, name=f"f{length}.yaml")
+        solver_entries.clear()
+        result = CliRunner().invoke(cli, ["--config", str(config_path)])
+        outcomes[length] = (result.exit_code, len(solver_entries))
+        if length > longest:
+            assert "temporary sibling" in _flat(result.output)
+
+    assert outcomes == {longest: (0, 1), longest + 1: (1, 0)}
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")

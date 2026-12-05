@@ -24,6 +24,7 @@ from radiosim.io.atomic_paths import (
     remove_directory_by_identity,
     require_nameable_target,
     require_writable_location,
+    temporary_sibling_shape,
 )
 from radiosim.io.config_resolution import ConfigResolutionError
 from radiosim.io.result_errors import (
@@ -37,6 +38,7 @@ from radiosim.io.result_errors import (
 from radiosim.io.result_format import (
     ResultFormat,
     export_choice_arguments,
+    normalize_result_path,
     planned_result_dtype,
     require_result_dependencies,
     require_result_representation,
@@ -568,6 +570,24 @@ def unresolved_instrument_checks(
     )
 
 
+def _require_nameable_run(target: Path, workflow: CliWorkflowConfig) -> None:
+    """Refuse a run directory or result name the file system cannot hold.
+
+    The run directory is staged beside ``target`` under a longer name, and the
+    result is written inside that staging directory through a temporary
+    sibling of its own, so each of those names must fit as well.
+    """
+    require_nameable_target(target, directory=True)
+    if workflow.save_results:
+        staging = temporary_sibling_shape(target, directory=True)
+        require_nameable_target(
+            normalize_result_path(
+                staging / workflow.result_filename, workflow.result_format
+            ),
+            directory=workflow.result_format is ResultFormat.MS,
+        )
+
+
 def preflight_cli_workflow(
     workflow: CliWorkflowConfig,
     *,
@@ -583,7 +603,7 @@ def preflight_cli_workflow(
     run_subdir = workflow.run_subdir or deterministic_run_subdir(runtime)
     target = Path(os.path.abspath(os.path.normpath(workflow.output_dir / run_subdir)))
     _validate_target_ancestors(target)
-    require_nameable_target(target, directory=True)
+    _require_nameable_run(target, workflow)
     require_writable_location(target)
     status = _path_status(target)
     if status is None:
@@ -607,10 +627,12 @@ def preflight_cli_workflow(
             identity,
         )
     if workflow.collision_policy == "suffix":
+        suffixed = _suffix_target(target)
+        _require_nameable_run(suffixed, workflow)
         return WorkflowExecutionPlan(
             True,
             False,
-            _suffix_target(target),
+            suffixed,
             "no_clobber",
         )
     if stat.S_ISLNK(status.st_mode) or not stat.S_ISDIR(status.st_mode):
