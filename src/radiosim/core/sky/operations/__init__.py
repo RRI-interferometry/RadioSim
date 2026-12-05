@@ -30,6 +30,11 @@ from .frame_conversion import (
     rotate_linear_polarization,
     rotate_scalar_map,
 )
+from .frequency_grid import (
+    conform_sky_frequencies,
+    resample_frequency_planes,
+    resample_sky_frequencies,
+)
 from .operations import (
     materialize_healpix_model,
     materialize_point_sources_model,
@@ -67,6 +72,10 @@ __all__ = [
     "with_memmap_backing",
     "with_monopole",
     "with_monopole_subtracted",
+    # frequency grids (D10)
+    "conform_sky_frequencies",
+    "resample_frequency_planes",
+    "resample_sky_frequencies",
     # conversion
     "bin_per_channel_flux",
     "bin_scaled_flux",

@@ -64,8 +64,8 @@ def _point_contributions_at_freq(
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Bin a point-source model's I/Q/U/V into HEALPix flux-density (Jy) maps.
 
-    Uses the per-channel ``PointSpectrum`` table when populated (lossless
-    nearest-channel lookup); otherwise falls back to power-law extrapolation
+    Uses the per-channel ``PointSpectrum`` table when populated (the channel
+    that is each frequency, by the D10 match rule); otherwise falls back to power-law extrapolation
     plus Faraday rotation on the reference Stokes arrays.  Mirrors the
     behaviour of :func:`evaluate_point_flux_at_freq`, then accumulates by
     pixel via :func:`np.bincount`.

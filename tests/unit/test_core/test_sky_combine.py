@@ -323,7 +323,7 @@ class TestCombineModels:
             np.array([100e6, 101e6], dtype=np.float64),
         )
         np.testing.assert_allclose(regridded.healpix.maps, 100.0)
-        with pytest.raises(ValueError, match="Exact frequency regridding"):
+        with pytest.raises(ValueError, match="matches no channel within 1 Hz"):
             regrid_healpix_model(
                 sky,
                 nside=4,

@@ -9,9 +9,9 @@ from radiosim.core.sky.containers.spectral import (
     apply_faraday_rotation,
     compute_spectral_scale,
     evaluate_point_flux_at_freq,
-    nearest_channel_index_with_warning,
     per_source_reference_frequencies,
 )
+from radiosim.core.sky.support.frequencies import OffGridFrequencyError
 
 # ---------------------------------------------------------------------------
 # TestComputeSpectralScale
@@ -349,91 +349,47 @@ class TestApplyFaradayRotation:
         )
 
 
-class TestNearestChannelIndexWithWarning:
-    """The user-facing nearest-channel helper warns on off-grid lookups."""
-
-    def test_silent_when_aligned(self, caplog):
-        freqs = np.array([100e6, 110e6, 120e6])
-        with caplog.at_level("WARNING", logger="radiosim.core.sky.containers.spectral"):
-            idx = nearest_channel_index_with_warning(freqs, 110e6)
-        assert idx == 1
-        assert caplog.records == []
-
-    def test_warns_when_offgrid(self, caplog):
-        freqs = np.array([100e6, 110e6, 120e6])
-        # 5 MHz off-grid is well above the 0.1 * spacing = 1 MHz threshold.
-        with caplog.at_level("WARNING", logger="radiosim.core.sky.containers.spectral"):
-            idx = nearest_channel_index_with_warning(
-                freqs, 105e6, label="per-channel flux"
-            )
-        assert idx == 0 or idx == 1  # tie-broken low side; either acceptable
-        assert any(
-            "off-grid" in r.getMessage() and "per-channel flux" in r.getMessage()
-            for r in caplog.records
-        )
-
-    def test_silent_within_tolerance(self, caplog):
-        freqs = np.array([100e6, 110e6, 120e6])
-        # 100 Hz difference is below the 1 kHz floor.
-        with caplog.at_level("WARNING", logger="radiosim.core.sky.containers.spectral"):
-            nearest_channel_index_with_warning(freqs, 110e6 + 100.0)
-        assert caplog.records == []
-
-
 class TestEvaluatePointFluxOffGrid:
-    """The per-channel flux path warns when the requested frequency is off-grid."""
+    """The per-channel flux path takes the matching channel or raises (D10)."""
 
-    def test_per_channel_flux_silent_when_aligned(self, caplog):
+    @staticmethod
+    def _evaluate(freq: float) -> np.ndarray:
         n_src = 2
-        n_chan = 3
         channel_freqs = np.array([100e6, 110e6, 120e6])
-        per_channel_flux = np.ones((n_chan, n_src))
+        per_channel_flux = np.array([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]])
         zeros = np.zeros(n_src)
+        i_out, _, _, _ = evaluate_point_flux_at_freq(
+            stokes_i=zeros,
+            stokes_q=zeros,
+            stokes_u=zeros,
+            stokes_v=zeros,
+            spectral_index=zeros,
+            spectral_coeffs=None,
+            ref_freq=100e6,
+            rotation_measure=None,
+            per_channel_flux=per_channel_flux,
+            per_channel_stokes_q=None,
+            per_channel_stokes_u=None,
+            per_channel_stokes_v=None,
+            channel_frequencies=channel_freqs,
+            freq=freq,
+        )
+        return np.asarray(i_out)
 
-        with caplog.at_level("WARNING", logger="radiosim.core.sky.containers.spectral"):
-            evaluate_point_flux_at_freq(
-                stokes_i=zeros,
-                stokes_q=zeros,
-                stokes_u=zeros,
-                stokes_v=zeros,
-                spectral_index=zeros,
-                spectral_coeffs=None,
-                ref_freq=100e6,
-                rotation_measure=None,
-                per_channel_flux=per_channel_flux,
-                per_channel_stokes_q=None,
-                per_channel_stokes_u=None,
-                per_channel_stokes_v=None,
-                channel_frequencies=channel_freqs,
-                freq=110e6,
-            )
+    def test_aligned_channel_is_read_without_a_warning(self, caplog):
+        with caplog.at_level("WARNING"):
+            np.testing.assert_array_equal(self._evaluate(110e6), [3.0, 4.0])
         assert caplog.records == []
 
-    def test_per_channel_flux_warns_when_offgrid(self, caplog):
-        n_src = 2
-        n_chan = 3
-        channel_freqs = np.array([100e6, 110e6, 120e6])
-        per_channel_flux = np.ones((n_chan, n_src))
-        zeros = np.zeros(n_src)
+    def test_one_hertz_absolute_tolerance(self):
+        np.testing.assert_array_equal(self._evaluate(110e6 + 1.0), [3.0, 4.0])
+        with pytest.raises(OffGridFrequencyError, match="within 1 Hz"):
+            self._evaluate(110e6 + 1.5)
 
-        with caplog.at_level("WARNING", logger="radiosim.core.sky.containers.spectral"):
-            evaluate_point_flux_at_freq(
-                stokes_i=zeros,
-                stokes_q=zeros,
-                stokes_u=zeros,
-                stokes_v=zeros,
-                spectral_index=zeros,
-                spectral_coeffs=None,
-                ref_freq=100e6,
-                rotation_measure=None,
-                per_channel_flux=per_channel_flux,
-                per_channel_stokes_q=None,
-                per_channel_stokes_u=None,
-                per_channel_stokes_v=None,
-                channel_frequencies=channel_freqs,
-                freq=104e6,  # 4 MHz off-grid
-            )
-        assert any("per-channel flux" in r.getMessage() for r in caplog.records)
+    @pytest.mark.parametrize("freq", [104e6, 99e6, 121e6])
+    def test_off_grid_and_out_of_band_raise(self, freq):
+        with pytest.raises(OffGridFrequencyError, match="frequency_resampling"):
+            self._evaluate(freq)
 
 
 # ---------------------------------------------------------------------------

@@ -201,7 +201,9 @@ class PointSpectrum:
     neither); V is independently optional. ``frequencies`` is 1-D, strictly
     ascending, finite, and positive. When attached to a
     :class:`PointSourceData`, ``N`` matches the source count and consumers
-    use nearest-channel lookup at observation frequencies.
+    read the channel that is each observation frequency (the D10
+    frequency-match rule, 1 Hz absolute); an off-grid frequency raises
+    instead of taking a nearest channel.
 
     Polarization of a table without Q/U or V
     ----------------------------------------
@@ -1264,8 +1266,8 @@ class PointSourceData:
     metadata: PointMetadata | None = None
 
     # Optional lossless multi-frequency Stokes-flux table. When populated,
-    # consumers evaluate flux at an observation frequency via nearest-channel
-    # lookup rather than spectral-index extrapolation.
+    # consumers read the channel that is the observation frequency (D10 match
+    # rule; off-grid raises) rather than spectral-index extrapolation.
     spectrum: PointSpectrum | None = None
 
     # Optional piecewise power-law Stokes I spectra and validity bounds.

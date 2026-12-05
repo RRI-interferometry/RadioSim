@@ -24,6 +24,7 @@ from radiosim.core.sky.containers.point import PointMetadata, PointMorphology
 from radiosim.core.sky.diagnostics.discovery import estimate_healpix_memory
 from radiosim.core.sky.loaders import load_test_sources
 from radiosim.core.sky.operations.factories import create_empty
+from radiosim.core.sky.support.frequencies import OffGridFrequencyError
 
 
 @pytest.fixture
@@ -400,8 +401,10 @@ class TestFilteringAndAccessors:
     def test_frequency_accessors(self, precision):
         freqs = np.array([100e6, 102e6], dtype=np.float64)
         sky = make_healpix_model(freqs=freqs, precision=precision)
-        idx = sky.healpix.resolve_frequency_index(101.9e6)
-        assert idx == 1
+        # D10: a channel within 1 Hz matches; anything further is refused.
+        assert sky.healpix.resolve_frequency_index(102e6 - 0.5) == 1
+        with pytest.raises(OffGridFrequencyError, match="101900000"):
+            sky.healpix.resolve_frequency_index(101.9e6)
         np.testing.assert_array_equal(
             sky.healpix.get_map_at_frequency(100e6), sky.healpix.maps[0]
         )

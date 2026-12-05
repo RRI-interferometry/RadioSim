@@ -91,6 +91,10 @@ from .operations.frame_conversion import (
     rotate_linear_polarization,
     rotate_scalar_map,
 )
+from .operations.frequency_grid import (
+    conform_sky_frequencies,
+    resample_sky_frequencies,
+)
 from .operations.operations import (
     materialize_healpix_model,
     materialize_point_sources_model,
@@ -190,4 +194,6 @@ __all__ = [
     "PrepareSkyOptions",
     "prepare_sky_model",
     "regrid_healpix_model",
+    "conform_sky_frequencies",
+    "resample_sky_frequencies",
 ]

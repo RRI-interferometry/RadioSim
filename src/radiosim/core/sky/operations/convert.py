@@ -23,11 +23,11 @@ from ..containers.footprint import _normalize_coordinate_frame, _normalize_order
 from ..containers.spectral import (
     apply_faraday_rotation,
     compute_spectral_scale,
-    nearest_channel_index_with_warning,
 )
 from ..diagnostics.discovery import estimate_healpix_memory
 from ..support.allocation import allocate_cube, ensure_scratch_dir, finalize_cube
 from ..support.backend_helpers import maybe_asarray
+from ..support.frequencies import match_channel_index
 from ..support.healpix_geometry import pixel_solid_angle
 from ..support.healpy import lazy_healpy as hp
 from ..support.precision import get_sky_storage_dtype
@@ -473,8 +473,9 @@ def bin_per_channel_flux(
 ) -> np.ndarray:
     """Bin per-channel flux tables into a HEALPix flux density map.
 
-    Selects the nearest tabulated channel for ``freq`` and accumulates the
-    resulting per-source flux into HEALPix pixels via ``bincount``.
+    Selects the tabulated channel that is ``freq`` (the D10 frequency-match
+    rule; an off-grid ``freq`` raises) and accumulates the resulting
+    per-source flux into HEALPix pixels via ``bincount``.
 
     Parameters
     ----------
@@ -498,7 +499,7 @@ def bin_per_channel_flux(
     if channel_frequencies is None:
         raise ValueError("per-channel flux binning requires channel_frequencies.")
     xp = np if backend is None else backend.xp
-    idx = nearest_channel_index_with_warning(
+    idx = match_channel_index(
         channel_frequencies, freq, label="per-channel flux binning"
     )
     flux_f = xp.asarray(per_channel_flux[idx], dtype=np.float64)
@@ -628,8 +629,8 @@ class _PerChannelInputs:
     """Per-channel (spectrum table) per-source arrays cast to the backend.
 
     All entries are ``None`` unless the caller supplied a per-channel
-    spectrum. ``channel_frequencies`` stays numpy (used only for nearest-
-    channel lookups, not arithmetic on the backend).
+    spectrum. ``channel_frequencies`` stays numpy (used only for the
+    channel-match lookups, not arithmetic on the backend).
     """
 
     flux: np.ndarray | None
@@ -826,7 +827,7 @@ def _compute_stokes_pol_channel(
     rj_inv = rayleigh_jeans_kelvin_per_jansky(freq_hz, cfg.omega_pixel)
 
     if per_channel.active:
-        ch_idx = nearest_channel_index_with_warning(
+        ch_idx = match_channel_index(
             per_channel.channel_frequencies,
             freq_hz,
             label="per-channel polarization",
