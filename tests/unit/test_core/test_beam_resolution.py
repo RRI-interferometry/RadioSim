@@ -211,6 +211,10 @@ def test_complete_public_error_hierarchy_and_exports_are_exact():
         # A full-efield definition on an antenna whose resolved mount is not
         # fixed is likewise owned by resolution, which alone sees the mount.
         "FullEfieldMountError": errors.BeamAssignmentError,
+        # D18: the hour-angle pointing form on a non-equatorial mount, and a
+        # mount with no body-frame definition, are seen only at resolution.
+        "PointingFormMountError": errors.BeamAssignmentError,
+        "UnsupportedBeamMountError": errors.BeamAssignmentError,
         "BeamLoadError": errors.BeamError,
         "BeamDependencyError": errors.BeamLoadError,
         "BeamFileReadError": errors.BeamLoadError,
@@ -243,6 +247,8 @@ def test_complete_public_error_hierarchy_and_exports_are_exact():
     beam_only = {
         "InvalidBeamGeometryError",
         "FullEfieldMountError",
+        "PointingFormMountError",
+        "UnsupportedBeamMountError",
         "SquintFrequencyDomainError",
         "SquintReceptorBasisError",
     }

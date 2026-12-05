@@ -1055,6 +1055,7 @@ _TIER7I_POINTING = {
         "per_antenna": [
             {
                 "antenna": {"kind": "number", "number": 1},
+                "form": "azimuth_tilt",
                 "azimuth_offset_deg": 0.0,
                 "elevation_offset_deg": 25.0,
             }

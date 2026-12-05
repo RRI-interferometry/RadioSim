@@ -1250,18 +1250,26 @@ def _resolve_fits_definition(
 
 def _resolve_pointing_offset(
     offset: beam_input.PointingOffsetConfig | beam_input.AntennaPointingOffsetConfig,
-) -> resolved_beams.ResolvedPointingOffset | None:
-    """Convert one authored offset to radians, or to ``None`` if it is inert.
+) -> resolved_beams.ResolvedPointing | None:
+    """Convert one authored offset, in its named form, to radians.
 
     An exactly-zero offset resolves to absence rather than to a stored zero, so
     that a configuration authoring one is bit-identical -- cube, assignment
     fingerprint and ``scientific_sha256`` alike -- to one authoring nothing.
+    Whether the form applies to the antenna's mount is decided at beam
+    assignment, where the mount is known.
     """
-    if offset.azimuth_offset_deg == 0.0 and offset.elevation_offset_deg == 0.0:
+    first_deg, second_deg = offset.angles_deg
+    if first_deg == 0.0 and second_deg == 0.0:
         return None
+    if offset.form == "hour_angle_declination":
+        return resolved_beams.ResolvedHourAngleDeclinationOffset(
+            math.radians(first_deg),
+            math.radians(second_deg),
+        )
     return resolved_beams.ResolvedPointingOffset(
-        math.radians(offset.azimuth_offset_deg),
-        math.radians(offset.elevation_offset_deg),
+        math.radians(first_deg),
+        math.radians(second_deg),
     )
 
 

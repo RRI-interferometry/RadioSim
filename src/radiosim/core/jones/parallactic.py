@@ -64,6 +64,13 @@ Mounts
 ``alt-az+nasmyth-l``  ``-1``      Nasmyth left: ``- el``
 ====================  ==========  ======================================
 
+The Nasmyth sign was verified from first principles by ray-tracing a
+cabin-fixed dipole back through the tertiary and the dish mirrors
+(``tests/unit/test_core/test_body_frame.py``): a tertiary sending the beam to
+the right of an observer behind the dish looking out along the boresight gives
+``+ el``.  The squint feed ray reads the same coefficient
+(:mod:`radiosim.core.beam.body_frame`).
+
 An **unspecified** mount (``None``) is the ``fixed`` case.  Any value outside
 the five listed mount types is rejected at resolution (R12).
 
@@ -240,17 +247,9 @@ class _FrameRow:
 
     rule: str  # "identity", "az_za" or "ludwig3"
     nasmyth: float
-    pointing: Any
+    body_frame: Any  # ResolvedBodyFrame | None
     parked_feed_angle_rad: float
     boresight_altitude_rad: float
-
-
-def _boresight_altitude_rad(pointing: Any) -> float:
-    """The true altitude of a beam frame's boresight, as the squint path forms it."""
-    if pointing is None:
-        return math.pi / 2.0
-    tilt = float(pointing.elevation_offset_rad)
-    return math.atan2(math.cos(tilt), abs(math.sin(tilt)))
 
 
 class ParallacticAngleJones(JonesTerm):
@@ -296,9 +295,15 @@ class ParallacticAngleJones(JonesTerm):
             raise ValueError(
                 "ParallacticAngleJones antennas must have one entry per antenna row"
             )
+        from radiosim.core.beam.body_frame import (
+            boresight_altitude_rad,
+            resolve_body_frame,
+        )
+
         rows: list[_FrameRow] = []
         for entry in entries:
             _eta, nasmyth = mount_factors(entry.mount_type)
+            body_frame = resolve_body_frame(entry.mount_type, entry.pointing, latitude)
             if not entry.rotated or frame == "celestial":
                 rule = "identity"
             else:
@@ -315,9 +320,9 @@ class ParallacticAngleJones(JonesTerm):
                 _FrameRow(
                     rule=rule,
                     nasmyth=nasmyth,
-                    pointing=entry.pointing,
+                    body_frame=body_frame,
                     parked_feed_angle_rad=parked,
-                    boresight_altitude_rad=_boresight_altitude_rad(entry.pointing),
+                    boresight_altitude_rad=boresight_altitude_rad(body_frame),
                 )
             )
         self._latitude_rad = latitude
@@ -389,24 +394,16 @@ class ParallacticAngleJones(JonesTerm):
         return self._rows[int(antenna_idx)].rule
 
     def boresight_enu(self, antenna_idx: int) -> npt.NDArray[np.float64]:
-        """Return the unit ``(E, N, U)`` boresight of row ``antenna_idx``'s beam frame.
+        """Return the unit ``(E, N, U)`` boresight of row ``antenna_idx``'s body frame.
 
-        The beam frame is the pointing offset's azimuth shift ``s`` then its
-        tilt ``t``, so the boresight is ``(sin t sin s, sin t cos s, cos t)``;
-        without an offset it is the zenith.
+        The body frame is the antenna's mount's own construction
+        (:mod:`radiosim.core.beam.body_frame`); without an offset the
+        boresight is the zenith.
         """
-        pointing = self._rows[int(antenna_idx)].pointing
-        if pointing is None:
+        body_frame = self._rows[int(antenna_idx)].body_frame
+        if body_frame is None:
             return np.array([0.0, 0.0, 1.0])
-        shift = float(pointing.azimuth_offset_rad)
-        tilt = float(pointing.elevation_offset_rad)
-        return np.array(
-            [
-                math.sin(tilt) * math.sin(shift),
-                math.sin(tilt) * math.cos(shift),
-                math.cos(tilt),
-            ]
-        )
+        return np.asarray(body_frame.boresight_enu, dtype=np.float64)
 
     def field_angles(
         self,
@@ -462,9 +459,9 @@ class ParallacticAngleJones(JonesTerm):
     ) -> npt.NDArray[np.float64]:
         """``psi_b + pi - A_b + gamma + nasmyth el_b`` in the antenna's beam frame.
 
-        The beam frame is the one the beam runtime evaluates in (the pointing
-        offset's azimuth shift, then its tilt), so the Ludwig-3 pole is the
-        boresight the beam itself is centred on.  ``psi_b`` is the position
+        The beam frame is the antenna's body frame, the one the beam runtime
+        evaluates in (:mod:`radiosim.core.beam.body_frame`), so the Ludwig-3
+        pole is the boresight the beam itself is centred on.  ``psi_b`` is the position
         angle of that boresight seen from each direction, measured North
         through East, and ``A_b`` the direction's azimuth about it; their
         combination is regular at the boresight itself, where each alone is
@@ -478,9 +475,11 @@ class ParallacticAngleJones(JonesTerm):
 
         altitude = np.asarray(directions.alt_rad, dtype=np.float64)
         azimuth = np.asarray(directions.az_rad, dtype=np.float64)
-        if row.pointing is not None:
-            altitude, azimuth = _rotate_into_beam_frame(altitude, azimuth, row.pointing)
-        pole = _celestial_pole_in_beam_frame(self._latitude_rad, row.pointing)
+        if row.body_frame is not None:
+            altitude, azimuth = _rotate_into_beam_frame(
+                altitude, azimuth, row.body_frame
+            )
+        pole = _celestial_pole_in_beam_frame(self._latitude_rad, row.body_frame)
         psi_b = _celestial_to_beam_tangent_angle(altitude, azimuth, pole)
         angles = psi_b + (math.pi - azimuth)
         constant = row.parked_feed_angle_rad + row.nasmyth * row.boresight_altitude_rad

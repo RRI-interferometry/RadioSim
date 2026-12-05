@@ -70,23 +70,33 @@ _SPEED_OF_LIGHT_M_PER_S = 299792458.0
 
 # --- frozen literals ----------------------------------------------------------
 
-#: The one accepted ``convention`` literal.
-SQUINT_CONVENTION = "cotton_uson_exact_v1"
+#: The convention literal each native feed squints under (owner decision D18):
+#: circular hands under the Uson-Cotton law, linear X/Y feeds under the
+#: differential-pointing model.
+SQUINT_CONVENTION_BY_FEED: dict[str, str] = {
+    "r": "cotton_uson_exact_v1",
+    "l": "cotton_uson_exact_v1",
+    "x": "differential_pointing_exact_v1",
+    "y": "differential_pointing_exact_v1",
+}
 
 #: The three convention literals, which enter the squint payload
 #: beside the six resolved field values.
-DIRECTION_CONVENTION = "feed_ray_plus_half_pi_north_through_east_v1"
+DIRECTION_CONVENTION = "body_feed_ray_plus_half_pi_north_through_east_v2"
 FRAME_CONVENTION = "pointing_then_squint_great_circle_v1"
 FACTORIZATION_CONVENTION = "receptor_conjugated_native_diagonal_v1"
 
-#: The five accepted mount literals and their ``(eta_p, nu_p)``
-#: field-rotation factors.  ``None`` retains its accepted ``fixed`` reading.
-MOUNT_FACTORS: dict[str, tuple[float, float]] = {
-    "alt-az": (1.0, 0.0),
-    "equatorial": (0.0, 0.0),
-    "fixed": (0.0, 0.0),
-    "alt-az+nasmyth-r": (1.0, 1.0),
-    "alt-az+nasmyth-l": (1.0, -1.0),
+#: The five accepted mount literals and their Nasmyth elevation coefficient
+#: ``nu_p``: the feed ray is a dish body-frame angle, so no parallactic term
+#: enters, and only a cabin (Nasmyth) feed turns against the dish, by the
+#: elevation.  The sign is the first-principles ray-trace result recorded in
+#: ``test_body_frame.py``.  ``None`` retains its accepted ``fixed`` reading.
+NASMYTH_COEFFICIENT: dict[str, float] = {
+    "alt-az": 0.0,
+    "equatorial": 0.0,
+    "fixed": 0.0,
+    "alt-az+nasmyth-r": 1.0,
+    "alt-az+nasmyth-l": -1.0,
 }
 
 #: The two accepted native feed pairs.  The other native feed of a squint
@@ -142,13 +152,6 @@ REFERENCE_FREQUENCY_HZ = 1.5e8
 PER_FEED_OFFSET_DEG = 2.0
 MECHANICAL_ANGLE_DEG = 35.0
 
-#: A boresight pair for a non-rotating mount: the adapter
-#: supplies exactly ``0.0`` for ``eta_p == 0``, and the unpointed boresight is
-#: the topocentric zenith.
-FIXED_BORESIGHT: dict[str, float] = {
-    "boresight_parallactic_rad": 0.0,
-    "boresight_altitude_rad": math.pi / 2.0,
-}
 
 #: Probe directions inside the main lobe at every channel.  The first entry is
 #: the resolved boresight itself, which is where the midpoint invariant lives.
@@ -170,7 +173,7 @@ def _squint_record(
 ) -> dict[str, Any]:
     """One complete squint record, all five fields authored."""
     return {
-        "convention": SQUINT_CONVENTION,
+        "convention": SQUINT_CONVENTION_BY_FEED[positive_native_feed],
         "reference_frequency_hz": reference_frequency_hz,
         "per_feed_offset_deg_at_reference": per_feed_offset_deg_at_reference,
         "mechanical_feed_position_angle_deg": mechanical_feed_position_angle_deg,
@@ -351,11 +354,9 @@ def _evaluate(
     frequency_hz: float,
     altitude_rad: np.ndarray = PROBE_ALTITUDE_RAD,
     azimuth_rad: np.ndarray = PROBE_AZIMUTH_RAD,
-    boresight: dict[str, float] | None = None,
     time_mjd: float = 60000.0,
 ) -> np.ndarray:
-    """Evaluate the composed ``E`` batch, with the boresight pair."""
-    kwargs = dict(FIXED_BORESIGHT if boresight is None else boresight)
+    """Evaluate the composed ``E`` batch."""
     return np.asarray(
         system.evaluate_jones(
             antenna_id,
@@ -363,7 +364,6 @@ def _evaluate(
             azimuth_rad=azimuth_rad,
             frequency_hz=frequency_hz,
             time_mjd=time_mjd,
-            **kwargs,
         )
     )
 
@@ -430,14 +430,11 @@ def _feed_position_angle(
     *,
     mechanical_deg: float,
     mount_type: str | None,
-    parallactic_rad: float,
     altitude_rad: float,
 ) -> float:
-    """``wrap(beta_mech + eta psi + nu alt)``."""
-    eta, nu = MOUNT_FACTORS["fixed" if mount_type is None else mount_type]
-    return _wrap_to_pi(
-        math.radians(mechanical_deg) + eta * parallactic_rad + nu * altitude_rad
-    )
+    """``wrap(beta_mech + nu alt_b)``, a dish body-frame angle."""
+    nu = NASMYTH_COEFFICIENT["fixed" if mount_type is None else mount_type]
+    return _wrap_to_pi(math.radians(mechanical_deg) + nu * altitude_rad)
 
 
 def _exact_offset_rad(
@@ -561,7 +558,6 @@ def _expected_composed_e(
     positive_native_feed: str = "x",
     mechanical_deg: float = MECHANICAL_ANGLE_DEG,
     mount_type: str | None = None,
-    parallactic_rad: float = 0.0,
     boresight_altitude_rad: float = math.pi / 2.0,
     offset_rad: float | None = None,
     altitude_rad: np.ndarray = PROBE_ALTITUDE_RAD,
@@ -573,7 +569,6 @@ def _expected_composed_e(
     beta_feed = _feed_position_angle(
         mechanical_deg=mechanical_deg,
         mount_type=mount_type,
-        parallactic_rad=parallactic_rad,
         altitude_rad=boresight_altitude_rad,
     )
     beta_squint = _wrap_to_pi(beta_feed + math.pi / 2.0)
@@ -792,156 +787,49 @@ def test_a_repeated_squint_antenna_reference_is_rejected_at_assignment_resolutio
     assert "beams.squint.per_antenna" in str(error.value)
 
 
-#: The exact degeneracy message.
-ZENITH_BORESIGHT_MESSAGE = (
-    "Beam squint on a rotating mount is undefined at an exactly zenith boresight."
-)
-
-
-def test_a_rotating_mount_at_an_exactly_zenith_boresight_is_rejected(
+def test_a_rotating_mount_at_an_exactly_zenith_boresight_squints_like_a_fixed_one(
     tmp_path: Path,
 ) -> None:
-    """The one named limitation, with its exact message.
+    """D18: the feed angle is fixed to the dish, so the zenith is not special.
 
-    "An alt-az antenna with no pointing offset is exactly this case": with no
-    ``beams.pointing`` the resolved boresight *is* the topocentric zenith, its
-    altitude is exactly ``pi/2`` in binary64, and the parallactic angle there
-    is undefined. The adapter must raise rather than adopt ``arctan2(0, 0)``.
-
-    (Before the receptor frame, ``jones.P`` had to be enabled here because a
-    rotating mount required it; a document without it would have been
-    rejected for the wrong reason.)
+    Before the fix an alt-az antenna with no pointing offset was refused
+    (``BeamAngularDomainError``): its squint law added the boresight
+    parallactic angle, which is undefined at the zenith.  The angle is now a
+    body-frame angle and an unpointed alt-az dish is in the same home
+    orientation as a fixed one, so the two composed responses agree to
+    rounding.
     """
-    from radiosim.core.beam.errors import BeamAngularDomainError
-    from tests.unit.test_core.test_jones_resolution import simulator_for
-
-    tmp_path.mkdir(parents=True, exist_ok=True)
-    simulator = simulator_for(
-        tmp_path,
-        None,
-        mount_types="alt-az",
-        beams=_default_squint_beams(),
-        frequency=dict(EXPLICIT_BAND),
+    altaz, *_ = _beam_system(
+        tmp_path / "altaz", _default_squint_beams(), mount_types="alt-az"
     )
-
-    with pytest.raises(BeamAngularDomainError) as error:
-        simulator.run(progress=False)
-
-    assert str(error.value) == ZENITH_BORESIGHT_MESSAGE
+    fixed, *_ = _beam_system(
+        tmp_path / "fixed", _default_squint_beams(), mount_types="fixed"
+    )
+    observed = _evaluate(altaz, ANT0, frequency_hz=REFERENCE_FREQUENCY_HZ)
+    control = _evaluate(fixed, ANT0, frequency_hz=REFERENCE_FREQUENCY_HZ)
+    assert _max_abs_difference(observed, control) == 0.0
+    expected = _expected_composed_e(frequency_hz=REFERENCE_FREQUENCY_HZ)
+    assert _max_abs_difference(observed, expected) <= ATOL
 
 
 # ==============================================================================
-# The widened ``evaluate_jones`` call surface
+# The ``evaluate_jones`` call surface
 # ==============================================================================
 
 
-def test_evaluate_jones_gains_exactly_two_keyword_only_boresight_parameters() -> None:
-    """Both names, both kinds, and both defaults are pinned."""
+def test_evaluate_jones_takes_no_boresight_keywords() -> None:
+    """The beam system owns each antenna's body frame, so the solver no longer
+    supplies a boresight parallactic angle or altitude."""
     from radiosim.core.beam import BeamSystem
 
     parameters = inspect.signature(BeamSystem.evaluate_jones).parameters
     for name in ("boresight_parallactic_rad", "boresight_altitude_rad"):
-        assert name in parameters, name
-        parameter = parameters[name]
-        assert parameter.kind is inspect.Parameter.KEYWORD_ONLY
-        assert parameter.default is None
-
-    # Nothing else about the surface moved: the accepted parameters keep their
-    # names, their kinds, and ``backend``'s default.
+        assert name not in parameters, name
     assert list(parameters)[:2] == ["self", "antenna_id"]
     for accepted in ("altitude_rad", "azimuth_rad", "frequency_hz", "time_mjd"):
         assert parameters[accepted].kind is inspect.Parameter.KEYWORD_ONLY
         assert parameters[accepted].default is inspect.Parameter.empty
     assert parameters["backend"].default is None
-
-
-@pytest.mark.parametrize(
-    "boresight",
-    [
-        pytest.param({}, id="both_absent"),
-        pytest.param({"boresight_parallactic_rad": 0.0}, id="altitude_absent"),
-        pytest.param({"boresight_altitude_rad": 1.1}, id="parallactic_absent"),
-        pytest.param(
-            {"boresight_parallactic_rad": None, "boresight_altitude_rad": 1.1},
-            id="parallactic_none",
-        ),
-        pytest.param(
-            {
-                "boresight_parallactic_rad": float("nan"),
-                "boresight_altitude_rad": 1.1,
-            },
-            id="parallactic_nan",
-        ),
-        pytest.param(
-            {
-                "boresight_parallactic_rad": 0.0,
-                "boresight_altitude_rad": float("inf"),
-            },
-            id="altitude_infinite",
-        ),
-        pytest.param(
-            {"boresight_parallactic_rad": 0, "boresight_altitude_rad": 1.1},
-            id="parallactic_int",
-        ),
-        pytest.param(
-            {"boresight_parallactic_rad": 0.0, "boresight_altitude_rad": True},
-            id="altitude_bool",
-        ),
-    ],
-)
-def test_a_squint_antenna_requires_both_finite_boresight_floats(
-    tmp_path: Path,
-    boresight: dict[str, Any],
-) -> None:
-    """When the resolved antenna carries squint, both must be
-    exact finite Python floats ... and a violation of either rule raises
-    ``BeamEvaluationError``."""
-    from radiosim.core.beam.errors import BeamEvaluationError
-
-    system, _instrument, _receptors, _state = _beam_system(
-        tmp_path, _default_squint_beams()
-    )
-
-    with pytest.raises(BeamEvaluationError):
-        system.evaluate_jones(
-            ANT0,
-            altitude_rad=PROBE_ALTITUDE_RAD,
-            azimuth_rad=PROBE_AZIMUTH_RAD,
-            frequency_hz=REFERENCE_FREQUENCY_HZ,
-            time_mjd=60000.0,
-            **boresight,
-        )
-
-
-@pytest.mark.parametrize(
-    "boresight",
-    [
-        pytest.param(
-            {"boresight_parallactic_rad": 0.0, "boresight_altitude_rad": 1.1},
-            id="both_supplied",
-        ),
-        pytest.param({"boresight_parallactic_rad": 0.0}, id="parallactic_only"),
-        pytest.param({"boresight_altitude_rad": 1.1}, id="altitude_only"),
-    ],
-)
-def test_a_squint_free_antenna_requires_both_boresight_values_to_be_none(
-    tmp_path: Path,
-    boresight: dict[str, Any],
-) -> None:
-    """When it does not, both must be ``None``."""
-    from radiosim.core.beam.errors import BeamEvaluationError
-
-    system, _instrument, _receptors, _state = _beam_system(tmp_path, _analytic_beams())
-
-    with pytest.raises(BeamEvaluationError):
-        system.evaluate_jones(
-            ANT0,
-            altitude_rad=PROBE_ALTITUDE_RAD,
-            azimuth_rad=PROBE_AZIMUTH_RAD,
-            frequency_hz=REFERENCE_FREQUENCY_HZ,
-            time_mjd=60000.0,
-            **boresight,
-        )
 
 
 def test_the_no_squint_call_surface_and_result_are_unchanged(
@@ -1153,7 +1041,6 @@ def test_the_total_feed_to_feed_separation_is_twice_the_resolved_offset(
     beta_feed = _feed_position_angle(
         mechanical_deg=MECHANICAL_ANGLE_DEG,
         mount_type=None,
-        parallactic_rad=0.0,
         altitude_rad=math.pi / 2.0,
     )
     beta_squint = _wrap_to_pi(beta_feed + math.pi / 2.0)
@@ -1218,7 +1105,6 @@ def test_the_squint_direction_is_orthogonal_to_the_feed_ray_with_plus_half_pi(
     beta_feed = _feed_position_angle(
         mechanical_deg=MECHANICAL_ANGLE_DEG,
         mount_type=None,
-        parallactic_rad=0.0,
         altitude_rad=math.pi / 2.0,
     )
     beta_squint = _wrap_to_pi(beta_feed + math.pi / 2.0)
@@ -1257,108 +1143,149 @@ def test_the_squint_direction_is_orthogonal_to_the_feed_ray_with_plus_half_pi(
     assert abs(b_y[2] - peak) <= ATOL
 
 
-@pytest.mark.parametrize("mount_type", sorted(MOUNT_FACTORS))
-def test_the_mount_field_rotation_law_holds_for_every_accepted_mount_literal(
-    tmp_path: Path,
-    mount_type: str,
-) -> None:
-    """``beta_feed = wrap(beta_mech + eta psi + nu alt)``.
+#: A pointing offset that tilts the boresight off the zenith, so the Nasmyth
+#: elevation term is non-trivial and the azimuth-tilt and polar-axis frames
+#: differ.
+POINTING_SHIFT_DEG = 17.0
+POINTING_TILT_DEG = 27.0
 
-    The boresight parallactic angle and altitude are supplied through
-    keywords, so this pins the runtime's own use of the
-    formula; the adapter's derivation of those two numbers is covered by the
-    exactly-zenith rejection above and by the integration cases. A non-zenith
-    boresight altitude is used throughout because the
-    exact-``pi/2`` case is undefined for a rotating mount.
+
+def _oracle_body_axes(mount_type: str, latitude_rad: float) -> np.ndarray:
+    """Body axes (columns East, North, Up) in topocentric ENU, built here.
+
+    Azimuth-tilt mounts: turn by ``s`` about Up, then tilt by ``t`` toward
+    azimuth ``s``; body North points away from the zenith.  Equatorial: tilt by
+    ``dec - lat`` toward the pole about East, then turn by ``-H`` about the
+    polar axis, with ``(H, dec)`` read from the boresight by the spherical
+    closed form.
     """
-    parallactic_rad = 0.7
-    boresight_altitude_rad = 1.1
-    system, _instrument, _receptors, state = _beam_system(
-        tmp_path,
-        _default_squint_beams(),
-        mount_types=mount_type,
+    shift = math.radians(POINTING_SHIFT_DEG)
+    tilt = math.radians(POINTING_TILT_DEG)
+    up = np.array(
+        [
+            math.sin(tilt) * math.sin(shift),
+            math.sin(tilt) * math.cos(shift),
+            math.cos(tilt),
+        ]
+    )
+    if mount_type != "equatorial":
+        horizontal = np.array([math.sin(shift), math.cos(shift), 0.0])
+        north = math.cos(tilt) * horizontal - math.sin(tilt) * np.array([0, 0, 1.0])
+        east = np.cross(north, up)
+        return np.column_stack([east, north, up])
+
+    def rotation(axis: np.ndarray, angle: float) -> np.ndarray:
+        axis = axis / np.linalg.norm(axis)
+        cross = np.array(
+            [[0, -axis[2], axis[1]], [axis[2], 0, -axis[0]], [-axis[1], axis[0], 0]]
+        )
+        return (
+            np.eye(3)
+            + math.sin(angle) * cross
+            + (1 - math.cos(angle)) * (cross @ cross)
+        )
+
+    sin_lat, cos_lat = math.sin(latitude_rad), math.cos(latitude_rad)
+    declination = math.asin(up[1] * cos_lat + up[2] * sin_lat)
+    hour_angle = math.atan2(-up[0], up[2] * cos_lat - up[1] * sin_lat)
+    pole = np.array([0.0, cos_lat, sin_lat])
+    return rotation(pole, -hour_angle) @ rotation(
+        np.array([1.0, 0.0, 0.0]), -(declination - latitude_rad)
     )
 
-    record = _resolved_squint_record(state, ANT0)
-    assert record.mount_type == mount_type
 
-    observed = _evaluate(
+def _pointed_squint_beams() -> dict[str, Any]:
+    beams = _default_squint_beams()
+    beams["pointing"] = {
+        "default": {
+            "form": "azimuth_tilt",
+            "azimuth_offset_deg": POINTING_SHIFT_DEG,
+            "elevation_offset_deg": POINTING_TILT_DEG,
+        }
+    }
+    return beams
+
+
+def _pointed_system(tmp_path: Path, mount_type: str) -> tuple[Any, float]:
+    """A squinting, pointed beam system for one mount, and the site latitude."""
+    from radiosim.core.beam.resolution import resolve_beam_assignments
+    from radiosim.core.beam.runtime import load_beam_system
+    from radiosim.core.instrument_resolution import resolve_instrument
+    from radiosim.core.receptor import resolve_receptors
+
+    bundle = _resolve(tmp_path, _pointed_squint_beams())
+    runtime = bundle.runtime
+    instrument = _with_mount_types(resolve_instrument(runtime.instrument), mount_type)
+    latitude_rad = math.radians(instrument.location.latitude_deg)
+    system = load_beam_system(
+        resolve_beam_assignments(runtime.beams, instrument),
+        observation_frequencies_hz=runtime.frequency.channel_frequencies_hz,
+        precision=runtime.execution.precision,
+        receptors=resolve_receptors(runtime.receptors, instrument),
+        site_latitude_rad=latitude_rad,
+    )
+    return system, latitude_rad
+
+
+def _evaluate_body_probes(
+    system: Any, mount_type: str, latitude_rad: float
+) -> np.ndarray:
+    """Evaluate at the probe directions, written in the oracle's body frame."""
+    axes = _oracle_body_axes(mount_type, latitude_rad)
+    body = _unit_vector(PROBE_ALTITUDE_RAD, PROBE_AZIMUTH_RAD)
+    topocentric = body @ axes.T
+    altitude = np.arctan2(
+        topocentric[:, 2], np.hypot(topocentric[:, 0], topocentric[:, 1])
+    )
+    azimuth = np.arctan2(topocentric[:, 0], topocentric[:, 1])
+    return _evaluate(
         system,
         ANT0,
         frequency_hz=REFERENCE_FREQUENCY_HZ,
-        boresight={
-            "boresight_parallactic_rad": parallactic_rad,
-            "boresight_altitude_rad": boresight_altitude_rad,
-        },
+        altitude_rad=altitude,
+        azimuth_rad=azimuth,
     )
+
+
+@pytest.mark.parametrize("mount_type", sorted(NASMYTH_COEFFICIENT))
+def test_the_body_frame_feed_law_holds_for_every_accepted_mount_literal(
+    tmp_path: Path,
+    mount_type: str,
+) -> None:
+    """``beta_feed = wrap(beta_mech + nu alt_b)`` in the dish body frame (D18).
+
+    A real pointing offset puts the boresight at altitude
+    ``90 - 27 = 63`` deg, and the probes are written in an independently built
+    body frame, so this pins both the frame (azimuth-tilt for alt-az, Nasmyth
+    and fixed; polar-axis for equatorial) and the feed law.  No parallactic
+    term enters: alt-az, fixed and equatorial all match ``nu = 0``.
+    """
+    system, latitude_rad = _pointed_system(tmp_path, mount_type)
+    observed = _evaluate_body_probes(system, mount_type, latitude_rad)
     expected = _expected_composed_e(
         mount_type=mount_type,
-        parallactic_rad=parallactic_rad,
-        boresight_altitude_rad=boresight_altitude_rad,
+        boresight_altitude_rad=math.pi / 2.0 - math.radians(POINTING_TILT_DEG),
         frequency_hz=REFERENCE_FREQUENCY_HZ,
     )
     assert _max_abs_difference(observed, expected) <= ATOL
 
-    # ``fixed`` and ``equatorial`` have ``(eta, nu) == (0, 0)``, so their
-    # feed ray is exactly the mechanical angle and nothing the boresight does
-    # can move it.
-    static = _expected_composed_e(
-        mount_type="fixed",
-        parallactic_rad=0.0,
-        boresight_altitude_rad=math.pi / 2.0,
-        frequency_hz=REFERENCE_FREQUENCY_HZ,
-    )
-    if MOUNT_FACTORS[mount_type] == (0.0, 0.0):
+    static = _expected_composed_e(frequency_hz=REFERENCE_FREQUENCY_HZ)
+    if NASMYTH_COEFFICIENT[mount_type] == 0.0:
         assert _max_abs_difference(observed, static) <= ATOL
     else:
         assert _max_abs_difference(observed, static) >= SEPARATION_BOUND
 
 
-@pytest.mark.parametrize(
-    "mount_type", ["alt-az", "alt-az+nasmyth-r", "alt-az+nasmyth-l"]
-)
-def test_the_opposite_mount_field_rotation_sign_is_a_measurably_different_beam(
+@pytest.mark.parametrize("mount_type", ["alt-az+nasmyth-r", "alt-az+nasmyth-l"])
+def test_the_opposite_nasmyth_sign_is_a_measurably_different_beam(
     tmp_path: Path,
     mount_type: str,
 ) -> None:
-    """The sign is the same accepted field-rotation sign used by
-    ``P``; red tests include the opposite-sign control.
-
-    Flipping ``(eta_p, nu_p)`` moves the feed ray by ``2 (eta psi + nu alt)``,
-    which rotates both displaced centres about the boresight and changes the
-    composed ``E`` by far more than the comparison tolerance. A production
-    implementation that had inherited the opposite convention would match the
-    flipped oracle instead.
-    """
-    parallactic_rad = 0.7
-    boresight_altitude_rad = 1.1
-    eta, nu = MOUNT_FACTORS[mount_type]
-    system, _instrument, _receptors, _state = _beam_system(
-        tmp_path,
-        _default_squint_beams(),
-        mount_types=mount_type,
-    )
-
-    observed = _evaluate(
-        system,
-        ANT0,
-        frequency_hz=REFERENCE_FREQUENCY_HZ,
-        boresight={
-            "boresight_parallactic_rad": parallactic_rad,
-            "boresight_altitude_rad": boresight_altitude_rad,
-        },
-    )
-    accepted_beta = _wrap_to_pi(
-        math.radians(MECHANICAL_ANGLE_DEG)
-        + eta * parallactic_rad
-        + nu * boresight_altitude_rad
-    )
-    flipped_beta = _wrap_to_pi(
-        math.radians(MECHANICAL_ANGLE_DEG)
-        - eta * parallactic_rad
-        - nu * boresight_altitude_rad
-    )
-    assert abs(_wrap_to_pi(accepted_beta - flipped_beta)) > 0.0
+    """The Nasmyth sign is the ray-traced one; the flipped sign is excluded."""
+    nu = NASMYTH_COEFFICIENT[mount_type]
+    altitude = math.pi / 2.0 - math.radians(POINTING_TILT_DEG)
+    system, latitude_rad = _pointed_system(tmp_path, mount_type)
+    observed = _evaluate_body_probes(system, mount_type, latitude_rad)
 
     def _oracle(beta_feed_rad: float) -> np.ndarray:
         diagonal = _expected_native_diagonal(
@@ -1373,8 +1300,10 @@ def test_the_opposite_mount_field_rotation_sign_is_a_measurably_different_beam(
         receptor = _plan_receptor_matrix("linear", 0.0, np.complex128)
         return receptor.conj().T @ diagonal @ receptor
 
-    assert _max_abs_difference(observed, _oracle(accepted_beta)) <= ATOL
-    assert _max_abs_difference(observed, _oracle(flipped_beta)) >= SEPARATION_BOUND
+    accepted = _wrap_to_pi(math.radians(MECHANICAL_ANGLE_DEG) + nu * altitude)
+    flipped = _wrap_to_pi(math.radians(MECHANICAL_ANGLE_DEG) - nu * altitude)
+    assert _max_abs_difference(observed, _oracle(accepted)) <= ATOL
+    assert _max_abs_difference(observed, _oracle(flipped)) >= SEPARATION_BOUND
 
 
 def test_shifting_the_mechanical_angle_rotates_the_pattern_by_exactly_that_angle(
@@ -1547,7 +1476,6 @@ def test_c_times_e_times_p_equals_the_physical_d_b_c_p_and_order_matters(
     beta_feed = _feed_position_angle(
         mechanical_deg=MECHANICAL_ANGLE_DEG,
         mount_type=None,
-        parallactic_rad=0.0,
         altitude_rad=math.pi / 2.0,
     )
     beta_squint = _wrap_to_pi(beta_feed + math.pi / 2.0)
@@ -1705,7 +1633,6 @@ def test_the_first_order_stokes_v_leakage_sign_follows_the_positive_native_feed(
     beta_feed = _feed_position_angle(
         mechanical_deg=MECHANICAL_ANGLE_DEG,
         mount_type=None,
-        parallactic_rad=0.0,
         altitude_rad=math.pi / 2.0,
     )
     beta_squint = _wrap_to_pi(beta_feed + math.pi / 2.0)
@@ -1849,7 +1776,7 @@ def test_the_resolved_squint_record_carries_the_frozen_six_fields(
     )
     record = _resolved_squint_record(state, ANT0)
 
-    assert record.convention == SQUINT_CONVENTION
+    assert record.convention == "differential_pointing_exact_v1"
     assert record.reference_frequency_hz == REFERENCE_FREQUENCY_HZ
     assert record.per_feed_offset_deg_at_reference == PER_FEED_OFFSET_DEG
     assert record.mechanical_feed_position_angle_deg == MECHANICAL_ANGLE_DEG

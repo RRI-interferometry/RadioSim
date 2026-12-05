@@ -297,7 +297,7 @@ def test_mmode_rejects_a_squinted_beam_before_computation(
     mapping = _mapping(tmp_path)
     mapping["beams"]["squint"] = {
         "default": {
-            "convention": "cotton_uson_exact_v1",
+            "convention": "differential_pointing_exact_v1",
             "reference_frequency_hz": 100e6,
             "per_feed_offset_deg_at_reference": 0.5,
             "mechanical_feed_position_angle_deg": 90.0,
@@ -385,7 +385,7 @@ def test_mmode_aggregates_unsupported_inputs_before_computation(
     mapping["jones"] = {"G": _JONES_CASES["G"]}
     mapping["beams"]["squint"] = {
         "default": {
-            "convention": "cotton_uson_exact_v1",
+            "convention": "differential_pointing_exact_v1",
             "reference_frequency_hz": 100e6,
             "per_feed_offset_deg_at_reference": 0.5,
             "mechanical_feed_position_angle_deg": 90.0,

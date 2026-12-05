@@ -725,8 +725,8 @@ class ReceptorFrameAntenna:
     parked_feed_angle_rad
         The resolved parked feed angle, or ``None``.
     zenith_boresight
-        Whether the boresight is exactly the zenith: no pointing offset, or one
-        whose tilt is exactly zero.
+        Whether the boresight is exactly the zenith: no pointing offset, or an
+        ``azimuth_tilt`` one whose tilt is exactly zero.
     """
 
     antenna_id: AntennaId
@@ -794,7 +794,11 @@ def receptor_frame_plan(
                 pointing=pointing,
                 parked_feed_angle_rad=receptor.parked_feed_angle_rad,
                 zenith_boresight=(
-                    pointing is None or float(pointing.elevation_offset_rad) == 0.0
+                    pointing is None
+                    or (
+                        pointing.form == "azimuth_tilt"
+                        and float(pointing.elevation_offset_rad) == 0.0
+                    )
                 ),
             )
         )

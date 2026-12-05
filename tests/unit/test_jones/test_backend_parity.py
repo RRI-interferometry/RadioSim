@@ -237,7 +237,7 @@ _PARITY_SQUINT_BEAMS: dict[str, Any] = {
     },
     "squint": {
         "default": {
-            "convention": "cotton_uson_exact_v1",
+            "convention": "differential_pointing_exact_v1",
             "reference_frequency_hz": 1.0e8,
             "per_feed_offset_deg_at_reference": 15.0,
             "mechanical_feed_position_angle_deg": 40.0,

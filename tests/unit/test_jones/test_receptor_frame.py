@@ -372,7 +372,13 @@ def test_ludwig3_requires_a_parked_angle_for_a_rotating_dish_at_the_zenith(
 
 
 def test_ludwig3_reads_no_parked_angle_off_the_zenith(tmp_path: Path) -> None:
-    pointing = {"default": {"azimuth_offset_deg": 20.0, "elevation_offset_deg": 15.0}}
+    pointing = {
+        "default": {
+            "form": "azimuth_tilt",
+            "azimuth_offset_deg": 20.0,
+            "elevation_offset_deg": 15.0,
+        }
+    }
     beams = {
         "mode": "analytic",
         "model": {"kind": "circular_aperture"},

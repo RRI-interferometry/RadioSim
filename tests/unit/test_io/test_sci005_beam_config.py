@@ -1458,7 +1458,7 @@ def test_a_leg_exactly_as_wide_as_the_aperture_is_not_wider_and_resolves(
 SQUINT_PATH = "beams.squint"
 SQUINT_DEFAULT_PATH = "beams.squint.default"
 
-SQUINT_CONVENTION = "cotton_uson_exact_v1"
+SQUINT_CONVENTION = "differential_pointing_exact_v1"
 
 #: The four frozen ``ConfigSemanticError`` codes.
 SQUINT_IDENTITY = "beam.squint.identity_block"
@@ -1962,6 +1962,72 @@ def test_squint_value_domain_failures_carry_the_frozen_code_path_and_message(
 
     assert _rows(error.value) == [(path, code)]
     assert error.value.issues[0].message == message_for(value)
+
+
+@pytest.mark.parametrize(
+    ("convention", "feed", "expected"),
+    [
+        pytest.param(
+            "cotton_uson_exact_v1",
+            "x",
+            "differential_pointing_exact_v1",
+            id="uson_cotton_on_linear_x",
+        ),
+        pytest.param(
+            "cotton_uson_exact_v1",
+            "y",
+            "differential_pointing_exact_v1",
+            id="uson_cotton_on_linear_y",
+        ),
+        pytest.param(
+            "differential_pointing_exact_v1",
+            "r",
+            "cotton_uson_exact_v1",
+            id="differential_pointing_on_circular_r",
+        ),
+        pytest.param(
+            "differential_pointing_exact_v1",
+            "l",
+            "cotton_uson_exact_v1",
+            id="differential_pointing_on_circular_l",
+        ),
+    ],
+)
+def test_the_squint_convention_must_name_the_feed_pairs_effect(
+    tmp_path: Path, convention: str, feed: str, expected: str
+) -> None:
+    """D18: ``cotton_uson_exact_v1`` is accepted only with circular feeds.
+
+    Linear X/Y feeds squint under ``differential_pointing_exact_v1`` (the X
+    and Y beams pointed apart: Stokes I into Q, no V), so a record's label
+    states which effect it models.
+    """
+    beams = _default_squint_beams(convention=convention, positive_native_feed=feed)
+    with pytest.raises(ConfigSemanticError) as error:
+        _resolve(tmp_path, beams)
+    assert _rows(error.value) == [
+        ("beams.squint.default.convention", "beam.squint.convention_feed")
+    ]
+    assert expected in error.value.issues[0].message
+
+
+@pytest.mark.parametrize(
+    ("convention", "feed"),
+    [
+        ("cotton_uson_exact_v1", "r"),
+        ("cotton_uson_exact_v1", "l"),
+        ("differential_pointing_exact_v1", "x"),
+        ("differential_pointing_exact_v1", "y"),
+    ],
+)
+def test_each_feed_pair_resolves_under_its_own_convention(
+    tmp_path: Path, convention: str, feed: str
+) -> None:
+    bundle = _resolve(
+        tmp_path,
+        _default_squint_beams(convention=convention, positive_native_feed=feed),
+    )
+    assert bundle.runtime.beams.squint.default.convention == convention
 
 
 @pytest.mark.parametrize(

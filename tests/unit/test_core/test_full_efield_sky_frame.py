@@ -254,6 +254,7 @@ def efield_beams(
     if azimuth_offset_deg or tilt_deg:
         beams["pointing"] = {
             "default": {
+                "form": "azimuth_tilt",
                 "azimuth_offset_deg": azimuth_offset_deg,
                 "elevation_offset_deg": tilt_deg,
             }

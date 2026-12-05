@@ -190,6 +190,72 @@ Added
     equivalent-paraboloid angle ``2 atan(rho / (2 M F))`` to 1e-12 rad and the
     space attenuation to 1e-7, in three geometries.
 
+- **Breaking:** one dish body frame per mount type, a body-frame squint feed
+  angle, named pointing-offset forms, and a separate squint convention for
+  linear feeds (owner decision D18 and review item 5; queue row 99). See
+  :doc:`migration_guide`.
+
+  - **Squint no longer adds the boresight parallactic angle.**
+    ``mechanical_feed_position_angle_deg`` is an angle in the dish body frame,
+    where the displacement was always applied, so the old
+    ``eta * psi_boresight`` term counted the dish's turn twice. On the
+    two-antenna fixture (``delta_ref = 2`` deg at 150 MHz, max ``|dV|`` over
+    max ``|V|``): an alt-az and a fixed dish at azimuth 90 deg, tilt 10 deg
+    differed by 1.29 and now agree exactly (0.0); an alt-az dish at azimuth 0
+    tilted ``+2e-4`` and ``-2e-4`` deg across the zenith differed by 0.714 and
+    now by 1.9e-5, exactly what a fixed dish gives for the same pair. An unpointed alt-az or Nasmyth dish
+    with squint is no longer refused at the zenith
+    (``BeamAngularDomainError`` is gone from this path). A fixed-mount squint is
+    unchanged; the tier-6 squint characterization pins did not move.
+  - **The Nasmyth elevation term is kept, its sign verified.** A cabin dipole
+    ray-traced back through a flat tertiary on the elevation axis and the two
+    dish mirrors has body angle ``const + el`` when the tertiary sends the beam
+    to the right of an observer behind the dish (``alt-az+nasmyth-r``) and
+    ``const - el`` to the left (spread 8.9e-16 rad over 1600 random cases per
+    side; 1.76 rad with the opposite sign), the sign the receptor frame
+    already uses. Squint and the receptor frame read it from one table.
+  - **Equatorial mounts get a polar-axis body frame**: tilt in declination,
+    then turn about the polar axis. It was the alt-az frame before. Body North
+    is celestial North at the boresight (to 3.9e-15 in 600 random cases), so
+    the receptor rule that never rotates an equatorial antenna is consistent
+    with it, and the alt-az and polar-axis frames at one boresight differ by
+    ``psi + pi`` (to 1.8e-15 rad in 600 random cases). The new module
+    ``radiosim.core.beam.body_frame`` is the one definition the beam, pointing
+    offsets, squint, the ``ludwig3`` receptor frame and the full-efield tangent
+    rotation all use. On the fixture an equatorial and an alt-az squinting dish
+    at azimuth 90 deg, tilt 10 deg differ by 1.24 (it was 0.75).
+  - **Pointing offsets state their form**: ``form: azimuth_tilt`` (every
+    mount; on an equatorial mount the boresight is converted) or
+    ``form: hour_angle_declination`` (``hour_angle_offset_deg``,
+    ``declination_offset_deg``; equatorial mounts only, otherwise
+    ``PointingFormMountError``). The form is required, and the form and body
+    frame enter ``assignment_fingerprint``.
+  - **Linear-feed squint has its own convention literal.**
+    ``cotton_uson_exact_v1`` is accepted only with ``r``/``l``; ``x``/``y``
+    take ``differential_pointing_exact_v1`` (the X and Y beams pointed apart:
+    Stokes I into Q in the feeds' own frame, so into Q and U on the sky for
+    rotated feeds, and no V), a project modelling choice that no checked
+    reference simulator models. A mismatch is ``beam.squint.convention_feed``.
+  - ``BeamSystem.evaluate_jones`` loses ``boresight_parallactic_rad`` and
+    ``boresight_altitude_rad``; ``ResolvedBeamAssignment`` gains
+    ``mount_type``, recorded only for an antenna with a pointing offset (the
+    one case where the body frame depends on it; a squint record carries its
+    own mount); an antenna with a pointing offset or squint whose mount has no
+    body frame is ``UnsupportedBeamMountError`` at beam assignment.
+  - **Which fingerprints move.** A run with neither a pointing offset nor
+    squint keeps its beam-state snapshot and ``scientific_sha256``: the
+    snapshot's sha256 equals the parent's for the default two-antenna fixture
+    and for the m-mode families ``mmode_point_stokes_i`` and
+    ``mmode_point_full_stokes``, and the five shipped-config tier-6
+    fingerprint pins pass unchanged.  A run with a pointing offset changes
+    ``assignment_fingerprint`` and ``scientific_sha256`` (the payload now names
+    the ``form`` and ``body_frame``), and so does a run with squint (its
+    ``direction_convention`` literal becomes
+    ``body_feed_ray_plus_half_pi_north_through_east_v2``, and a linear record's
+    ``convention`` becomes ``differential_pointing_exact_v1``); no
+    characterization pin records either fingerprint (the tier-6 squint pins
+    record the cube, which is unchanged).
+
 - **Breaking:** skyh5 files have one Stokes U convention and Rayleigh-Jeans
   kelvin on every route, every file records its conventions, and two new
   inputs read thermodynamic and K_CMB files (owner decisions D04 and D11;

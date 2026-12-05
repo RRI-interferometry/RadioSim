@@ -23,6 +23,11 @@ from radiosim.core.beam.aperture import (
 from radiosim.core.beam.aperture import (
     evaluate_ruze_power_diagnostic as _evaluate_ruze_power_diagnostic,
 )
+from radiosim.core.beam.body_frame import (
+    ResolvedBodyFrame,
+    nasmyth_coefficient,
+    resolve_body_frame,
+)
 from radiosim.core.beam.errors import (
     BeamAngularDomainError,
     BeamDependencyError,
@@ -40,9 +45,9 @@ from radiosim.core.beam.models import (
     LoadedBeamHandlerState,
     LoadedBeamState,
     ResolvedAnalyticBeamDefinition,
+    ResolvedBeamAssignment,
     ResolvedBeamState,
     ResolvedFITSBeamDefinition,
-    ResolvedPointingOffset,
     ResolvedShortDipoleBeamModel,
     ResolvedSquint,
     ResolvedSurfaceError,
@@ -132,42 +137,24 @@ def ruze_voltage_factor(
 def _rotate_into_beam_frame(
     altitude_rad: np.ndarray,
     azimuth_rad: np.ndarray,
-    offset: ResolvedPointingOffset,
+    frame: ResolvedBodyFrame,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Express topocentric directions in one mispointed antenna's beam frame.
+    """Express topocentric directions in one antenna's body (beam) frame.
 
-    The offset is the rigid rotation ``R`` of the beam frame described by
-    :class:`~radiosim.core.beam.models.ResolvedPointingOffset`; this returns the
-    directions as ``R^T n``, in the ``(alt, az)`` parameterization every
-    evaluator consumes. Composed, the antenna's boresight sits at topocentric
-    azimuth ``azimuth_offset_rad`` and zenith angle ``elevation_offset_rad``,
-    so the beam's peak has moved by exactly ``elevation_offset_rad`` of
-    great-circle angle and a pure azimuth offset moves it not at all -- the
-    alt-az keyhole degeneracy, which is real at a zenith-pointed mount.
+    The frame is the one :func:`~radiosim.core.beam.body_frame.resolve_body_frame`
+    built from the antenna's mount and pointing offset; this returns the
+    directions as ``axes^T n``, in the ``(alt, az)`` parameterization every
+    evaluator consumes.  For the ``azimuth_tilt`` construction the boresight
+    sits at topocentric azimuth ``s`` and zenith angle ``t``, so the beam's
+    peak has moved by exactly ``t`` of great-circle angle and a pure azimuth
+    offset moves it not at all -- the alt-az keyhole degeneracy, which is real
+    at a zenith-pointed mount.
 
     The horizon gate is *not* applied here. A rotation of the beam frame does
     not move the ground, so the caller keeps the below-horizon directions at
     their true altitude and lets the evaluator zero them.
     """
-    shifted_azimuth = azimuth_rad - offset.azimuth_offset_rad
-    cos_altitude = np.cos(altitude_rad)
-    east = cos_altitude * np.sin(shifted_azimuth)
-    north = cos_altitude * np.cos(shifted_azimuth)
-    up = np.sin(altitude_rad)
-
-    cos_tilt = math.cos(offset.elevation_offset_rad)
-    sin_tilt = math.sin(offset.elevation_offset_rad)
-    beam_north = north * cos_tilt - up * sin_tilt
-    beam_up = north * sin_tilt + up * cos_tilt
-
-    # ``arctan2(up, hypot(east, north))`` rather than ``arcsin(up)``: the beam's
-    # own boresight lands at the pole of this frame, where ``arcsin`` is
-    # ill-conditioned (an input error of eps becomes an angle error of order
-    # sqrt(eps), about 1e-8 rad in float64).  The two-argument form is accurate
-    # to rounding there, which is what makes "the peak moves by exactly delta"
-    # exact rather than exact-to-1e-8.
-    beam_altitude = np.arctan2(beam_up, np.hypot(east, beam_north))
-    beam_azimuth = np.arctan2(east, beam_north)
+    beam_altitude, beam_azimuth = frame.to_body(altitude_rad, azimuth_rad)
     return beam_altitude, beam_azimuth
 
 
@@ -222,27 +209,26 @@ def _wrap_to_pi(angle_rad: float) -> float:
 def _squint_position_angle_rad(
     squint: ResolvedSquint,
     *,
-    boresight_parallactic_rad: float,
     boresight_altitude_rad: float,
 ) -> float:
-    """Return ``beta_squint`` for one antenna at one time step.
+    """Return ``beta_squint`` for one antenna, in its body frame.
 
-    ``beta_feed = wrap(beta_mechanical + eta_p psi_p + nu_p alt_p)`` is the
-    physical feed-location ray in the beam frame, evaluated at the antenna's
-    resolved boresight; the squint direction is orthogonal to the
-    optical-axis/feed plane, which the v1 handedness fixes as
-    ``beta_feed + pi/2``.  The mount factors are the same accepted
-    field-rotation factors ``P`` uses.
+    ``beta_feed = wrap(beta_mechanical + nu_p alt_b)`` is the physical
+    feed-location ray in the dish body frame, North through East: a feed bolted
+    to the dish keeps its body angle wherever the dish points, so no
+    parallactic term enters (the body frame already carries the dish's turn on
+    the sky), and a Nasmyth feed in the cabin turns against the dish by the
+    boresight elevation ``alt_b`` with the mount's Nasmyth coefficient
+    ``nu_p`` -- the one coefficient the receptor frame uses too
+    (:func:`~radiosim.core.beam.body_frame.nasmyth_coefficient`).  The squint
+    direction is orthogonal to the optical-axis/feed plane, which the v1
+    handedness fixes as ``beta_feed + pi/2``.
     """
-    from radiosim.core.jones.parallactic import mount_factors
-
-    parallactic_factor, nasmyth_factor = mount_factors(squint.mount_type)
-    feed_angle = _wrap_to_pi(
-        math.radians(squint.mechanical_feed_position_angle_deg)
-        + parallactic_factor * boresight_parallactic_rad
-        + nasmyth_factor * boresight_altitude_rad
-    )
-    return _wrap_to_pi(feed_angle + math.pi / 2.0)
+    nasmyth = nasmyth_coefficient(squint.mount_type)
+    feed_angle = math.radians(squint.mechanical_feed_position_angle_deg)
+    if nasmyth != 0.0:
+        feed_angle = feed_angle + nasmyth * boresight_altitude_rad
+    return _wrap_to_pi(_wrap_to_pi(feed_angle) + math.pi / 2.0)
 
 
 def _displaced_beam_directions(
@@ -425,35 +411,23 @@ def _zenith_spin_rotation(angle_rad: np.ndarray) -> np.ndarray:
 
 def _celestial_pole_in_beam_frame(
     latitude_rad: float,
-    offset: ResolvedPointingOffset | None,
+    frame: ResolvedBodyFrame | None,
 ) -> tuple[float, float, float]:
-    """Return the site's apparent celestial pole in one antenna's beam frame.
+    """Return the site's apparent celestial pole in one antenna's body frame.
 
     The pole is ``p = (0, cos lat, sin lat)`` in topocentric
     ``(East, North, Up)`` -- the same pole the direction batch's inverse
     horizontal transform and the ``P`` term's parallactic angle are defined
     against, and the pole of the operational ``(North, East)`` basis the solvers
-    transport catalogue polarization into.  With a pointing offset it is mapped
-    by exactly the two steps :func:`_rotate_into_beam_frame` applies to every
-    direction (an azimuth shift about Up, then the tilt about the shifted East
-    axis), so a direction and the pole are expressed in one frame.
+    transport catalogue polarization into.  With a body frame it is mapped by
+    exactly the rotation :func:`_rotate_into_beam_frame` applies to every
+    direction, so a direction and the pole are expressed in one frame.
     """
     cos_latitude = math.cos(latitude_rad)
     sin_latitude = math.sin(latitude_rad)
-    if offset is None:
+    if frame is None:
         return (0.0, cos_latitude, sin_latitude)
-    cos_shift = math.cos(offset.azimuth_offset_rad)
-    sin_shift = math.sin(offset.azimuth_offset_rad)
-    east = -cos_latitude * sin_shift
-    north = cos_latitude * cos_shift
-    up = sin_latitude
-    cos_tilt = math.cos(offset.elevation_offset_rad)
-    sin_tilt = math.sin(offset.elevation_offset_rad)
-    return (
-        east,
-        north * cos_tilt - up * sin_tilt,
-        north * sin_tilt + up * cos_tilt,
-    )
+    return frame.vector_in_body((0.0, cos_latitude, sin_latitude))
 
 
 def _celestial_to_beam_tangent_angle(
@@ -617,9 +591,24 @@ class _BeamEvaluator(Protocol):
     def voltage_feature_scale_rad(self, frequency_hz: float) -> float: ...
 
 
+def _frame_payload(frame: ResolvedBodyFrame) -> dict[str, Any]:
+    """Return the response-identity payload of one antenna's body frame."""
+    if frame.kind == "azimuth_tilt":
+        return {
+            "body_frame": "azimuth_tilt",
+            "azimuth_offset_rad": frame.azimuth_shift_rad,
+            "elevation_offset_rad": frame.tilt_rad,
+        }
+    return {
+        "body_frame": "polar_axis",
+        "hour_angle_rad": frame.hour_angle_rad,
+        "declination_rad": frame.declination_rad,
+    }
+
+
 def _response_key(
     handler_id: str,
-    pointing: ResolvedPointingOffset | None,
+    pointing: ResolvedBodyFrame | None,
     surface_error: ResolvedSurfaceError | None,
     squint_plan: _SquintPlan | None = None,
     efield_plan: _EfieldPlan | None = None,
@@ -649,14 +638,7 @@ def _response_key(
     payload: dict[str, Any] = {
         "kind": "beam_response_key",
         "handler_id": handler_id,
-        "pointing": (
-            None
-            if pointing is None
-            else {
-                "azimuth_offset_rad": pointing.azimuth_offset_rad,
-                "elevation_offset_rad": pointing.elevation_offset_rad,
-            }
-        ),
+        "pointing": None if pointing is None else _frame_payload(pointing),
         "surface_error": (
             None
             if surface_error is None
@@ -696,7 +678,7 @@ class _BeamSystemRuntime:
         "efield_by_antenna",
         "evaluator_by_handler_id",
         "handler_id_by_antenna",
-        "pointing_by_antenna",
+        "frame_by_antenna",
         "response_key_by_antenna",
         "ruze_diagnostic_by_antenna",
         "squint_by_antenna",
@@ -704,7 +686,7 @@ class _BeamSystemRuntime:
     )
     evaluator_by_handler_id: Mapping[str, _BeamEvaluator]
     handler_id_by_antenna: Mapping[AntennaId, str]
-    pointing_by_antenna: Mapping[AntennaId, ResolvedPointingOffset]
+    frame_by_antenna: Mapping[AntennaId, ResolvedBodyFrame]
     surface_error_by_antenna: Mapping[AntennaId, ResolvedSurfaceError]
     ruze_diagnostic_by_antenna: Mapping[AntennaId, _RuzeDiagnosticPlan]
     squint_by_antenna: Mapping[AntennaId, _SquintPlan]
@@ -716,7 +698,7 @@ class _BeamSystemRuntime:
         *,
         evaluator_by_handler_id: dict[str, _BeamEvaluator],
         handler_id_by_antenna: dict[AntennaId, str],
-        pointing_by_antenna: dict[AntennaId, ResolvedPointingOffset],
+        frame_by_antenna: dict[AntennaId, ResolvedBodyFrame],
         surface_error_by_antenna: dict[AntennaId, ResolvedSurfaceError],
         ruze_diagnostic_by_antenna: dict[AntennaId, _RuzeDiagnosticPlan],
         squint_by_antenna: dict[AntennaId, _SquintPlan] | None = None,
@@ -738,8 +720,8 @@ class _BeamSystemRuntime:
         )
         object.__setattr__(
             self,
-            "pointing_by_antenna",
-            MappingProxyType(dict(pointing_by_antenna)),
+            "frame_by_antenna",
+            MappingProxyType(dict(frame_by_antenna)),
         )
         object.__setattr__(
             self,
@@ -768,7 +750,7 @@ class _BeamSystemRuntime:
                 {
                     antenna_id: _response_key(
                         handler_id,
-                        pointing_by_antenna.get(antenna_id),
+                        frame_by_antenna.get(antenna_id),
                         surface_error_by_antenna.get(antenna_id),
                         squint_plans.get(antenna_id),
                         efield_plans.get(antenna_id),
@@ -1331,37 +1313,6 @@ class _UVBeamEfieldEvaluator:  # pyright: ignore[reportUnusedClass]
             )
 
 
-def _require_boresight_pair(
-    squint_plan: _SquintPlan | None,
-    *,
-    boresight_parallactic_rad: float | None,
-    boresight_altitude_rad: float | None,
-) -> None:
-    """Enforce the two-sided boresight rule.
-
-    When the resolved antenna carries squint both values must be exact finite
-    Python floats; when it does not, both must be ``None``.
-    """
-    supplied = (
-        ("boresight_parallactic_rad", boresight_parallactic_rad),
-        ("boresight_altitude_rad", boresight_altitude_rad),
-    )
-    if squint_plan is None:
-        for name, value in supplied:
-            if value is not None:
-                raise BeamEvaluationError(
-                    f"{name} must be None for an antenna that carries no beam "
-                    f"squint; observed {value!r}."
-                )
-        return
-    for name, value in supplied:
-        if type(value) is not float or not math.isfinite(value):
-            raise BeamEvaluationError(
-                f"{name} must be an exact finite Python float for an antenna "
-                f"that carries beam squint; observed {value!r}."
-            )
-
-
 def _evaluate_squinted_response(
     evaluator: _BeamEvaluator,
     squint_plan: _SquintPlan,
@@ -1371,7 +1322,6 @@ def _evaluate_squinted_response(
     beam_azimuth_rad: Any,
     frequency_hz: float,
     time_mjd: float,
-    boresight_parallactic_rad: float,
     boresight_altitude_rad: float,
 ) -> np.ndarray:
     """Return one antenna's composed ``E = C^dagger D_b C``.
@@ -1406,7 +1356,6 @@ def _evaluate_squinted_response(
     offset_rad = math.asin(argument)
     beta_squint_rad = _squint_position_angle_rad(
         squint,
-        boresight_parallactic_rad=boresight_parallactic_rad,
         boresight_altitude_rad=boresight_altitude_rad,
     )
     visible = np.asarray(true_altitude_rad, dtype=np.float64) >= 0.0
@@ -1566,18 +1515,15 @@ class BeamSystem:
         frequency_hz: float,
         time_mjd: float,
         backend: ArrayBackend | None = None,
-        boresight_parallactic_rad: float | None = None,
-        boresight_altitude_rad: float | None = None,
     ) -> np.ndarray | ArrayLike:
         """Evaluate one antenna's canonical Jones response.
 
         The response is the accepted scalar ``e I2`` unless the antenna carries
         native-feed squint, in which case it is the composed
-        ``E = C^dagger D_b C`` and the two boresight values are required: the parallactic
-        angle and true altitude of the antenna's resolved boresight, which the
-        private solver adapter owns and supplies once per antenna and time step.
-        An antenna without squint requires both to be ``None`` and its call
-        surface, behaviour, and results are unchanged.
+        ``E = C^dagger D_b C``, displaced in the antenna's own body frame
+        (:mod:`radiosim.core.beam.body_frame`); the boresight altitude a
+        Nasmyth feed angle needs is read from that frame, which the system
+        resolved at load.
 
         For an antenna assigned a full-efield definition the evaluator
         publishes the complete ``J_native`` matrix, which acts on the beam-frame
@@ -1589,9 +1535,7 @@ class BeamSystem:
         direction; ``psi`` is measured to the beam frame's own pole, so a
         pointing offset rotates the beam's polarization basis rigidly with its
         pattern.  The site latitude that fixes the celestial pole is bound at
-        load.  A full-efield antenna carries no squint, so both boresight
-        keywords stay ``None`` for it and the accepted two-sided rule is
-        unchanged.
+        load.  A full-efield antenna carries no squint.
         """
         antenna_id = _require_lookup_antenna_id(antenna_id)
         try:
@@ -1619,14 +1563,9 @@ class BeamSystem:
                 "loaded beam runtime is inconsistent."
             )
         squint_plan = self.__runtime.squint_by_antenna.get(canonical)
-        _require_boresight_pair(
-            squint_plan,
-            boresight_parallactic_rad=boresight_parallactic_rad,
-            boresight_altitude_rad=boresight_altitude_rad,
-        )
         evaluated_altitude = altitude_rad
         evaluated_azimuth = azimuth_rad
-        offset = self.__runtime.pointing_by_antenna.get(canonical)
+        offset = self.__runtime.frame_by_antenna.get(canonical)
         if offset is not None and type(altitude_rad) is np.ndarray:
             # The horizon gate belongs to the ground, not to the beam frame, so
             # only the visible directions are rotated; the rest keep their true
@@ -1673,8 +1612,9 @@ class BeamSystem:
                 beam_azimuth_rad=evaluated_azimuth,
                 frequency_hz=frequency_hz,
                 time_mjd=time_mjd,
-                boresight_parallactic_rad=cast(float, boresight_parallactic_rad),
-                boresight_altitude_rad=cast(float, boresight_altitude_rad),
+                boresight_altitude_rad=(
+                    math.pi / 2.0 if offset is None else offset.boresight_altitude_rad
+                ),
             )
 
         efield_plan = self.__runtime.efield_by_antenna.get(canonical)
@@ -2026,6 +1966,31 @@ def _efield_site_latitude(
     return site_latitude_rad
 
 
+def _frame_site_latitude(
+    site_latitude_rad: float | None,
+    assignment: ResolvedBeamAssignment,
+) -> float | None:
+    """Return the latitude an antenna's body frame needs, or ``None``.
+
+    Only an equatorial antenna with a pointing offset reads it: its polar axis
+    is set by the latitude.  Missing there, it raises the same ``TypeError`` a
+    missing full-efield latitude does.
+    """
+    if assignment.pointing is None or assignment.mount_type != "equatorial":
+        return None
+    if site_latitude_rad is None:
+        raise TypeError(
+            "load_beam_system requires the site latitude whenever an equatorial "
+            "antenna carries a pointing offset, because its polar axis is set by "
+            "it; pass site_latitude_rad=<geodetic latitude in radians>."
+        )
+    if type(site_latitude_rad) is not float or not math.isfinite(site_latitude_rad):
+        raise TypeError("site_latitude_rad must be an exact finite Python float")
+    if abs(site_latitude_rad) > math.pi / 2.0:
+        raise ValueError("site_latitude_rad must lie in [-pi/2, pi/2]")
+    return site_latitude_rad
+
+
 def _preload_plans(
     resolved_state: ResolvedBeamState,
     *,
@@ -2160,7 +2125,7 @@ def _load_beam_system(
     assignment_handler_ids: list[tuple[AntennaId, str]] = []
     evaluator_by_handler_id: dict[str, _BeamEvaluator] = {}
     handler_id_by_antenna: dict[AntennaId, str] = {}
-    pointing_by_antenna: dict[AntennaId, ResolvedPointingOffset] = {}
+    frame_by_antenna: dict[AntennaId, ResolvedBodyFrame] = {}
     surface_error_by_antenna: dict[AntennaId, ResolvedSurfaceError] = {}
     ruze_diagnostic_by_antenna: dict[AntennaId, _RuzeDiagnosticPlan] = {}
     efield_by_antenna: dict[AntennaId, _EfieldPlan] = {}
@@ -2223,14 +2188,23 @@ def _load_beam_system(
                 feed_rotation_rad=expectation.feed_rotation_rad,
                 celestial_pole_beam_frame=_celestial_pole_in_beam_frame(
                     cast(float, efield_latitude_rad),
-                    assignment.pointing,
+                    resolve_body_frame(
+                        assignment.mount_type,
+                        assignment.pointing,
+                        efield_latitude_rad,
+                    ),
                 ),
             )
         # Pointing and surface errors are per-antenna and are applied around the
         # evaluator, never inside it, so they take no part in the preload
         # deduplication above: two mispointed antennas still share one handler.
-        if assignment.pointing is not None:
-            pointing_by_antenna[antenna_id] = assignment.pointing
+        frame = resolve_body_frame(
+            assignment.mount_type,
+            assignment.pointing,
+            _frame_site_latitude(site_latitude_rad, assignment),
+        )
+        if frame is not None:
+            frame_by_antenna[antenna_id] = frame
         if assignment.surface_error is not None:
             surface_error_by_antenna[antenna_id] = assignment.surface_error
             diagnostic = assignment.surface_error.error_beam_diagnostic
@@ -2268,7 +2242,7 @@ def _load_beam_system(
     runtime = _BeamSystemRuntime(
         evaluator_by_handler_id=evaluator_by_handler_id,
         handler_id_by_antenna=handler_id_by_antenna,
-        pointing_by_antenna=pointing_by_antenna,
+        frame_by_antenna=frame_by_antenna,
         surface_error_by_antenna=surface_error_by_antenna,
         ruze_diagnostic_by_antenna=ruze_diagnostic_by_antenna,
         squint_by_antenna=squint_by_antenna,
@@ -2333,7 +2307,9 @@ def load_beam_system(
     batch and the ``P`` term use.  It is required whenever any antenna is
     assigned a ``uvbeam_peak_common_v1`` definition, because a full-efield
     ``E`` maps the celestial ``(North, East)`` tangent basis, whose pole the
-    latitude fixes in the topocentric frame, and it is neither needed nor read
+    latitude fixes in the topocentric frame, and whenever an equatorial
+    antenna carries a pointing offset, because the latitude sets its polar
+    axis (:mod:`radiosim.core.beam.body_frame`); it is neither needed nor read
     otherwise.
     """
     return _load_beam_system(
