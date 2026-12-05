@@ -47,8 +47,13 @@ Added
     dish-field difference between the formula and the assumed profile, and the
     half-power widths of the two beams and their relative difference. For the
     horn above under ``feed`` with a Gaussian profile: 3.4e-3 and +0.094 %; for
-    the 0.45-wavelength dipole under ``feed``: 0.83 and -2.1 %. Handlers of
-    every other model carry no record, so their snapshots are unchanged.
+    the 0.45-wavelength dipole under ``feed``: 0.83 and -2.1 %. Only
+    ``analytical_illumination`` handlers carry the record; it adds no key to
+    any other handler. In six cases measured (circular aperture with Gaussian,
+    uniform, cosine and parabolic tapers; rectangular; elliptical) the handler
+    snapshots equal the previous code's. ``numerical_illumination`` handler
+    snapshots do change, through their fingerprints, because the resolved model
+    now carries ``pattern``.
   - **Cassegrain needs ``secondary_diameter_m``** and both models leave its
     central shadow unlit, normalized by the unblocked aperture as
     ``aperture_physics`` blockage is. The analytical ring is exact: with a

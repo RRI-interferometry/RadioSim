@@ -820,8 +820,14 @@ content; canonical loading occurs during setup.
 ### Illumination `pattern`, dipole normalization and the Cassegrain shadow
 
 `analytical_illumination` and `numerical_illumination` changed in four ways
-(owner decision D17). Every illumination beam's numbers and fingerprints
-change.
+(owner decision D17). Every illumination beam's fingerprints change, because
+the resolved model now carries `pattern`. Its numbers change under
+`pattern: feed`, for the analytical dipole at any height other than 0.25
+wavelengths, and for every Cassegrain beam (the second mirror's shadow). Under
+`pattern: aperture` at prime focus they need not change: in three cases
+measured (numerical horn, numerical waveguide, analytical horn with a Gaussian
+profile; 200 angles each) the voltages are bit-identical to the previous
+code's.
 
 - **`illumination.pattern` is required** on `corrugated_horn`,
   `open_waveguide` and `dipole_ground_plane`, with no default. Say which kind of
